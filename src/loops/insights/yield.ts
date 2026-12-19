@@ -1,5 +1,8 @@
 import { iterate } from "../../core/db.ts";
+import { effectiveLevel } from "../../context/sources/intake/attention.ts";
+import { runFiltered } from "./filters.ts";
 import { parseLineRef } from "../../context/sources/findings.ts";
+import type { ReadingTier } from "../../context/sources/intake/reading-tier.ts";
 import { KIND_LABEL } from "../../kernel/agent/run/run-scope.ts";
 import type { SourcePassage } from "../../kernel/agent/runs/events.ts";
 import { capabilityAccess } from "../../kernel/identity/capabilities.ts";
@@ -17,11 +20,13 @@ const OUTPUT = {
   memories: "新记忆", findings: "整理结果", items: "事项更新", pages: "页面写入",
   nominations: "提名", notifications: "通知", asks: "提问",
 };
+type RunTier = Exclude<ReadingTier, "store">;
+const TIER_NAMES: Record<RunTier, string> = { follow: "跟", normal: "常规", digest: "汇总" };
 type Output = keyof typeof OUTPUT;
 type Read = SourcePassage & { run: RunRow; at: string };
 
 const backgrounds = new WeakMap<Ctx, RunRow[]>();
-export function backgroundRuns(c: Ctx) {
+function backgroundRuns(c: Ctx) {
   const cached = backgrounds.get(c);
   if (cached) return cached;
   let rows = c.runs.filter(r => (r.started_at !== null || r.status === "done") && originOf(r) === "background");
@@ -31,6 +36,43 @@ export function backgroundRuns(c: Ctx) {
   }
   backgrounds.set(c, rows);
   return rows;
+}
+
+function visibleMaterials(c: Ctx, ids: string[]) {
+  const materials = new Map<string, SourceSummary>();
+  const access = capabilityAccess(c.app, c.viewer);
+  readableSourceIds(c.app, c.viewer, ids, c.f.space, materials);
+  for (const s of materials.values()) {
+    if (!access.source("sources.view", s.space_id) || classify("sources", s).some(k => k !== "chats")) materials.delete(s.id);
+  }
+  return materials;
+}
+
+// 只入库没有运行。概览和明细共用这份清单，按最后更新时间和当前档位统计。
+const storedByContext = new WeakMap<Ctx, RecordRef[]>();
+function storedSources(c: Ctx): RecordRef[] {
+  if (runFiltered(c.f)) return [];
+  const cached = storedByContext.get(c);
+  if (cached) return cached;
+  const stored = new Map<string, string>();
+  type Stored = Parameters<typeof effectiveLevel>[0] & { id: string; updated_at: string; reading_tier: string | null };
+  for (const r of iterate<Stored>(c.app.db,
+    `select s.id,s.updated_at,s.reading_tier,s.attention,s.attention_by,s.node_level,s.node_level_by
+     from sources s join kv k on k.key='ingest_to:' || s.id
+     where s.updated_at>=? and s.updated_at<? and s.deleted_at is null
+     and (s.reading_tier='store' or s.attention in ('reference','ignore') or s.node_level in ('reference','ignore'))`, c.f.start, c.f.end)) {
+    if (r.reading_tier === "store" || ["reference", "ignore"].includes(effectiveLevel(r).level)) stored.set(r.id, r.updated_at);
+  }
+  const records: RecordRef[] = [];
+  if (stored.size) for (const { id, title } of visibleMaterials(c, [...stored.keys()]).values()) {
+    records.push({ id, at: stored.get(id)!, label: title, link: `#/sources/${encodeURIComponent(id)}` });
+  }
+  storedByContext.set(c, records);
+  return records;
+}
+
+export function hasYield(c: Ctx) {
+  return backgroundRuns(c).length > 0 || storedSources(c).length > 0;
 }
 
 // 一个版本一批。聊天按行号排序，重叠的区间并在一起；只相邻的两次读取各算各的。
@@ -82,6 +124,20 @@ function results(c: Ctx, runs: Map<string, RunRow>) {
   const findings: { run: string; sources: string[] }[] = [];
   const sources = new Set<string>();
   const range = [c.f.start, c.f.end];
+  // 轻判跳过的批次也有档位。只有发过提示词的运行才算起了精读，每次运行里的重试只算一次。
+  const tiers = new Map<RunTier, { source: string; run: RunRow; prompted: boolean }[]>();
+  for (const r of iterate<{ id: string; input: string; prompted: number }>(db,
+    `select r.id, r.input, exists(select 1 from run_events e where e.run_id = r.id and e.type = 'prompt') prompted
+     from runs r where r.created_at >= ? and r.created_at < ? and r.kind = 'ingest'`, ...range)) {
+    const run = runs.get(r.id);
+    if (!run) continue;
+    const { readingTiers } = JSON.parse(r.input) as { readingTiers?: Record<string, { tier: RunTier }> };
+    for (const [source, { tier }] of Object.entries(readingTiers ?? {})) {
+      sources.add(source);
+      if (!tiers.has(tier)) tiers.set(tier, []);
+      tiers.get(tier)!.push({ source, run, prompted: !!r.prompted });
+    }
+  }
   for (const e of iterate<{ run_id: string; data: string | null; at: string }>(db,
     `select run_id, at, case when type in ('source-read','source-batch') then data end data
      from run_events where run_id in (select id from runs where created_at >= ? and created_at < ?)
@@ -107,11 +163,7 @@ function results(c: Ctx, runs: Map<string, RunRow>) {
     findings.push({ run: f.run_id, sources: ids });
     for (const id of ids) sources.add(id);
   }
-  const materials = new Map<string, SourceSummary>();
-  readableSourceIds(c.app, c.viewer, [...sources], c.f.space, materials);
-  for (const s of materials.values()) {
-    if (!access.source("sources.view", s.space_id) || classify("sources", s).some(k => k !== "chats")) materials.delete(s.id);
-  }
+  const materials = visibleMaterials(c, [...sources]);
   for (const f of findings) if (f.sources.every(id => materials.has(id))) add(f.run, "findings");
 
   for (const m of iterate<{ run_id: string; space_id: string; user_id: string | null; supersedes: string | null }>(db,
@@ -151,7 +203,7 @@ function results(c: Ctx, runs: Map<string, RunRow>) {
     else writes.add(a.run_id);
   }
   for (const n of runNotices(c, "run")) if (runs.has(n.run_id) && (c.owner || n.user_id === c.viewer)) add(n.run_id, "notifications");
-  return { counts, writes, reads, materials };
+  return { counts, writes, reads, materials, tiers };
 }
 
 export function yieldSection(c: Ctx): Section {
@@ -167,8 +219,11 @@ export function yieldSection(c: Ctx): Section {
     }
     groups.get(r.kind)!.push(r);
   }
+  const stored = storedSources(c);
+  if (stored.length) s.metrics.push(metric(c, "yield:tier:store:sources", "只入库 · 材料", stored.length, stored, "份",
+    "所选日期内最后更新、当前只入库的追加材料。", { table: "按精读档位", row: "只入库", col: "材料" }));
   if (!runs.size) return s;
-  const { counts, writes, reads, materials } = results(c, runs);
+  const { counts, writes, reads, materials, tiers } = results(c, runs);
   const usage = tokenUsage(c);
   for (const [kind, rows] of [...groups].sort((a, b) => b[1].length - a[1].length)) {
     const row = names.get(kind)!;
@@ -190,6 +245,23 @@ export function yieldSection(c: Ctx): Section {
       }
       if (total) cell(key, OUTPUT[key], total, records, "条");
     }
+  }
+  for (const tier of Object.keys(TIER_NAMES) as RunTier[]) {
+    const sources = new Map<string, RecordRef>();
+    const jobs = new Set<RunRow>();
+    for (const { source, run, prompted } of tiers.get(tier) ?? []) {
+      const material = materials.get(source);
+      if (!material) continue;
+      if (prompted) jobs.add(run);
+      if (run.created_at > (sources.get(source)?.at ?? "")) {
+        sources.set(source, { id: source, at: run.created_at, label: material.title, link: `#/sources/${encodeURIComponent(source)}` });
+      }
+    }
+    if (!sources.size) continue;
+    const row = TIER_NAMES[tier], table = "按精读档位";
+    s.metrics.push(metric(c, `yield:tier:${tier}:sources`, `${row} · 材料`, sources.size, [...sources.values()], "份",
+      "同一档里每份材料只算一次，含轻判跳过的材料。", { table, row, col: "材料" }));
+    if (jobs.size) s.metrics.push(metric(c, `yield:tier:${tier}:runs`, `${row} · 精读`, jobs.size, refs([...jobs]), "次", "同一批里每档只算一次，按实际发给 Agent 的批次计数。", { table, row, col: "精读" }));
   }
   const repeated = repeatedReads(materials, reads, names);
   s.metrics.push(metric(c, "yield:repeated", "同一批新内容被几类任务读过", repeated.length, repeated, "份"));

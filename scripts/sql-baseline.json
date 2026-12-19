@@ -409,13 +409,13 @@
       }
     },
     "json_extract": {
-      "count": 724,
+      "count": 725,
       "files": {
         "src/adapters/channels/lark/auth/lark-readers-sync.ts": 3,
         "src/adapters/channels/lark/bot/actions/context.ts": 1,
         "src/adapters/channels/lark/bot/lark-bot.ts": 3,
         "src/adapters/channels/lark/bot/lark-bots.ts": 1,
-        "src/adapters/channels/lark/bot/lark-guest.ts": 1,
+        "src/adapters/channels/lark/bot/lark-guest.ts": 2,
         "src/adapters/channels/lark/bot/messages.ts": 2,
         "src/adapters/channels/lark/bot/notifications.ts": 3,
         "src/adapters/channels/lark/bot/replies.ts": 1,

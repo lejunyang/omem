@@ -15,7 +15,7 @@ import { aiOf, context, dayAdd, filterChoices, localDay, metric, normalizeFilter
 import { coverageSection, othersSection, qualitySection, shieldSection, usageSection } from "./sections.ts";
 import { costSection, deliverySection, distillSection, flowsSection, knowledgeSection, sendsSection, studySection } from "./sections-work.ts";
 import { tokensSection } from "./tokens.ts";
-import { backgroundRuns, yieldSection } from "./yield.ts";
+import { hasYield, yieldSection } from "./yield.ts";
 import type { Breakdown, Overview, RecordRef, Report, ReportOptions, Section, SectionInfo } from "./types.ts";
 
 type Build = (c: Ctx, params: Record<string, string>) => Section;
@@ -29,7 +29,7 @@ const BUILTIN: { id: string; build: Build }[] = [
 const entries = (c: Ctx) => insightEntries<Ctx>(BUILTIN, metric, refs)
   // Model sends belong to the whole instance, with no run or space to filter on.
   .filter(e => e.id !== "sends" || (c.canReadAllRuns && !c.f.space && !runFiltered(c.f)))
-  .filter(e => e.id !== "yield" || backgroundRuns(c).length);
+  .filter(e => e.id !== "yield" || hasYield(c));
 /** A contribution sits in the group its anchor is in, unless it names one; with neither, under 其他. */
 function groupOf(list: InsightEntry<Ctx>[], e: InsightEntry<Ctx>): string {
   if (META[e.id]) return META[e.id].group;

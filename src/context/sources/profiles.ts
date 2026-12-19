@@ -4,6 +4,7 @@ import { HttpError, json, newId, now, truncate } from "../../core/util.ts";
 import { canWrite, normalEmail, OWNER } from "../../core/users.ts";
 import { storedChannelSemantics } from "../../kernel/channels/stored-semantics.ts";
 import { isOwner } from "../../kernel/identity/permissions.ts";
+import { classify } from "../../kernel/modules/context-classes.ts";
 import { anchorHolder, refreshAnchors } from "./links/cite-anchors.ts";
 import { chatName } from "../../kernel/agent/run/run-scope.ts";
 import { PEOPLE_DIR, personEmail, personSlug, WORK_STATE_SPACE } from "../work/work-state.ts";
@@ -22,6 +23,8 @@ import { sourceText } from "./store.ts";
  */
 
 export const CHAT_ASPECTS = ["purpose", "kind", "topic", "driver"] as const;
+export const CHAT_KIND_CODES = ["temporary", "project", "duty", "public", "notice"] as const;
+type ChatKindCode = (typeof CHAT_KIND_CODES)[number];
 export const PERSON_ASPECTS = ["role", "works_on", "key_in"] as const;
 export type ProfileAspect = (typeof CHAT_ASPECTS)[number] | (typeof PERSON_ASPECTS)[number];
 /** Facts about a topic: they name it. */
@@ -40,13 +43,13 @@ export const STALE_AFTER_DAYS: Readonly<Record<string, number>> = { topic: STALE
 const DAY = 86400_000;
 
 /** As the HTTP API and the tools give it (field names fixed by the API). */
-export type ProfileFact = { id: string; aspect: ProfileAspect; topic: string | null; text: string; refs: string[]; itemId: string | null; updatedAt: string; stale: boolean; by: string };
+export type ProfileFact = { id: string; aspect: ProfileAspect; kindCode?: ChatKindCode; topic: string | null; text: string; refs: string[]; itemId: string | null; updatedAt: string; stale: boolean; by: string };
 export type Profile = { subject: string; name: string | null; facts: ProfileFact[] };
 
 type Row = {
   id: string; subject: string; aspect: string; topic: string | null; text: string; refs: string; run_id: string | null; by: string;
   reason: string | null; retracted: number; revises: string | null; superseded_at: string | null; superseded_by: string | null;
-  stale_at: string | null; item_id: string | null; created_at: string; updated_at: string;
+  stale_at: string | null; item_id: string | null; kind_code: ChatKindCode | null; created_at: string; updated_at: string;
 };
 
 // ------------------------------------------------------------------ who a subject is
@@ -209,7 +212,8 @@ export function subjectName(app: App, subject: string, userId: string): string |
 
 export type ProfileFactInput = {
   subject: string; aspect: string; topic?: string | null; text: string; refs: string[]; revises?: string | null; reason?: string | null;
-  /** What a person works on: the item or work line it is (undefined on a revision: the old one's). */
+  kindCode?: ChatKindCode;
+  /** An item the person works on or is key to. works_on also accepts a line. */
   itemId?: string | null;
 };
 
@@ -223,10 +227,11 @@ function checkAspect(kind: "chat" | "person", aspect: string, topic: string | nu
 }
 
 /** The item a person's work points at: one the writer may read, in the spaces the run may find items in, still open. */
-function checkFactItem(app: App, itemId: string, w: Writer) {
+function checkFactItem(app: App, itemId: string, aspect: string, w: Writer) {
   const item = findItem(app, itemId);
   const spaces = w.itemScope !== undefined ? w.itemScope : w.scope;
   if (!item || !itemAccess(app, w.userId, item, "read") || (spaces && !spaces.includes(item.spaceId))) throw new HttpError(404, `事项不存在或这次不能读：${itemId}`);
+  if (aspect === "key_in" && classify("items", item).length) throw new HttpError(400, "key_in 的 item_id 只接受普通事项");
   if (isClosed(item.status)) throw new HttpError(400, `事项 ${itemId} 已经结束（${item.status}），不算在做的事`);
 }
 
@@ -318,7 +323,8 @@ export async function writeProfileFact(app: App, input: ProfileFactInput, w: Wri
   const text = input.text.trim();
   if (!text) throw new HttpError(400, "text 不能为空");
   checkAspect(kind, input.aspect, topic);
-  if (input.itemId && input.aspect !== "works_on") throw new HttpError(400, "item_id 只用在 works_on（他在做的是哪件事项或哪条线）");
+  if (input.kindCode && input.aspect !== "kind") throw new HttpError(400, "kind_code 只用在 kind（群类型）");
+  if (input.itemId && input.aspect !== "works_on" && input.aspect !== "key_in") throw new HttpError(400, "item_id 只用在 works_on 和 key_in");
   const lines = await checkLineRefs(app, input.refs, w);
   checkRefsShowSubject(app, subject, lines, w.userId);
   const refs = lines.map((r) => r.ref);
@@ -328,11 +334,11 @@ export async function writeProfileFact(app: App, input: ProfileFactInput, w: Wri
     const old = currentFact(app, input.revises, w.userId, w.scope ?? null);
     if (!subjects.includes(old.subject)) throw new HttpError(400, `要修订的 ${old.id} 是 ${old.subject} 的，不是 ${subject} 的`);
     const itemId = input.itemId === undefined ? old.item_id : input.itemId;
-    if (input.itemId) checkFactItem(app, input.itemId, w);
+    if (input.itemId) checkFactItem(app, input.itemId, input.aspect, w);
     return tx(app.db, () => {
       const id = newId("pf");
-      run(app.db, `insert into profile_facts(id,subject,aspect,topic,text,refs,run_id,"by",reason,revises,item_id,created_at,updated_at) values(?,?,?,?,?,?,?,?,?,?,?,?,?)`,
-        id, subject, input.aspect, topic, text, JSON.stringify(refs), w.runId, w.by, input.reason?.trim() || null, old.id, itemId ?? null, at, at);
+      run(app.db, `insert into profile_facts(id,subject,aspect,topic,text,refs,run_id,"by",reason,revises,item_id,kind_code,created_at,updated_at) values(?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+        id, subject, input.aspect, topic, text, JSON.stringify(refs), w.runId, w.by, input.reason?.trim() || null, old.id, itemId ?? null, input.kindCode ?? null, at, at);
       const done = run(app.db, "update profile_facts set superseded_at = ?, superseded_by = ?, updated_at = ? where id = ? and superseded_at is null", at, id, at, old.id);
       if (!Number(done.changes)) throw new HttpError(409, `画像事实 ${old.id} 刚被修订过，重读后再改`);
       anchorHolder(app, `pf:${id}`);
@@ -340,12 +346,13 @@ export async function writeProfileFact(app: App, input: ProfileFactInput, w: Wri
     });
   }
   const itemId = input.itemId ?? null;
-  if (itemId) checkFactItem(app, itemId, w);
+  if (itemId) checkFactItem(app, itemId, input.aspect, w);
   const same = one<Row>(app.db, "select * from profile_facts where subject in (select value from json_each(?)) and aspect = ? and coalesce(topic,'') = ? and text = ? and superseded_at is null and retracted = 0",
     JSON.stringify(subjects), input.aspect, topic ?? "", text);
   if (same) {
     const merged = [...new Set([...json<string[]>(same.refs, []), ...refs])];
-    run(app.db, "update profile_facts set refs = ?, item_id = coalesce(?, item_id), updated_at = ?, stale_at = null where id = ?", JSON.stringify(merged), itemId, at, same.id);
+    run(app.db, "update profile_facts set refs = ?, item_id = coalesce(?, item_id), kind_code = coalesce(?, kind_code), updated_at = ?, stale_at = null where id = ?",
+      JSON.stringify(merged), itemId, input.kindCode ?? null, at, same.id);
     // Seen again as it is now: a cited passage that had changed is the one it rests on from here.
     refreshAnchors(app, `pf:${same.id}`);
     return { id: same.id, subject, action: "merged" };
@@ -354,8 +361,8 @@ export async function writeProfileFact(app: App, input: ProfileFactInput, w: Wri
   if (there)
     throw new HttpError(409, `${subject} 已有一条${ASPECT_WORDS[input.aspect] ?? input.aspect}：${there.id}「${truncate(there.text, 80)}」。说法变了就带 revises=${there.id} 和 reason 修订；只是又看到同一件事，照抄原文再交一次（补上引用）`);
   const id = newId("pf");
-  run(app.db, `insert into profile_facts(id,subject,aspect,topic,text,refs,run_id,"by",item_id,created_at,updated_at) values(?,?,?,?,?,?,?,?,?,?,?)`,
-    id, subject, input.aspect, topic, text, JSON.stringify(refs), w.runId, w.by, itemId, at, at);
+  run(app.db, `insert into profile_facts(id,subject,aspect,topic,text,refs,run_id,"by",item_id,kind_code,created_at,updated_at) values(?,?,?,?,?,?,?,?,?,?,?,?)`,
+    id, subject, input.aspect, topic, text, JSON.stringify(refs), w.runId, w.by, itemId, input.kindCode ?? null, at, at);
   anchorHolder(app, `pf:${id}`);
   return { id, subject, action: "added" };
 }
@@ -402,7 +409,7 @@ function isStale(app: App, r: Row, at = Date.now()) {
 function toFact(app: App, r: Row, userId: string): ProfileFact {
   const item = r.item_id ? findItem(app, r.item_id) : undefined;
   return {
-    id: r.id, aspect: r.aspect as ProfileAspect, topic: r.topic, text: r.text, refs: json<string[]>(r.refs, []),
+    id: r.id, aspect: r.aspect as ProfileAspect, ...(r.kind_code && { kindCode: r.kind_code }), topic: r.topic, text: r.text, refs: json<string[]>(r.refs, []),
     itemId: item && itemAccess(app, userId, item, "read") ? item.id : null, updatedAt: r.updated_at, stale: isStale(app, r), by: r.by,
   };
 }

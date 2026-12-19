@@ -39,6 +39,20 @@ it("精读默认等安静 30 分钟，读旧配置时沿用指定的等待时间
   expect(loadConfig(home).ingest).toMatchObject({ quietMinutes: 25, maxWaitMinutes: 120, chatWaitMinutes: 12 });
 });
 
+it("精读按档位配置，常规档逐项沿用实例的等待时间", () => {
+  const tiers = (ingest: object) => configSchema.parse({ ingest }).ingest.tiers;
+  expect(tiers({})).toEqual({
+    follow: { quietMinutes: 10, maxWaitMinutes: 30, maxRunsPerDay: 12 },
+    normal: { quietMinutes: 30, maxWaitMinutes: 180, maxRunsPerDay: 6 },
+    digest: { quietMinutes: 240, maxWaitMinutes: 720, maxRunsPerDay: 2 },
+  });
+  expect(tiers({ chatWaitMinutes: 9 }).normal.quietMinutes).toBe(9);
+  expect(tiers({ quietMinutes: 8, chatWaitMinutes: 9, maxWaitMinutes: 45 }).normal)
+    .toEqual({ quietMinutes: 8, maxWaitMinutes: 45, maxRunsPerDay: 6 });
+  expect(tiers({ quietMinutes: 8, maxWaitMinutes: 45, tiers: { normal: { quietMinutes: 7, maxRunsPerDay: 3 } } }).normal)
+    .toEqual({ quietMinutes: 7, maxWaitMinutes: 45, maxRunsPerDay: 3 });
+});
+
 it("旧流程配置补齐提交检查默认值，并保持各次加载独立", () => {
   const home = mkdtempSync(join(tmpdir(), "omem-commits-config-"));
   writeFileSync(join(home, "config.json"), JSON.stringify({ flows: {} }));

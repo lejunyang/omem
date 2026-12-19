@@ -52,6 +52,15 @@ export function listSituations(app: App, userId: string, opts: { contextId?: str
 export function instanceOfThread(app: App, id: string) {
   return one<SituationInstance>(app.db, `select ${columns} from situation_instances where conversation_id=?`, id) ?? null;
 }
+
+export function situationReason(app: App, chatId: string, userId: string) {
+  const rounds = all<Pick<SituationInstance, "startedAt" | "windowUntil" | "quietUntil">>(app.db,
+    `select s.started_at startedAt,s.window_until windowUntil,s.quiet_until quietUntil
+      from situation_instances s join listen_contexts c on c.id=s.context_id
+      where s.chat_id=? and s.user_id=? and s.status='active' and s.closing_run is null
+        and c.user_id=s.user_id and c.kind='situation' and c.status='active' and (c.expires_at is null or c.expires_at>?)`, chatId, userId, now());
+  if (rounds.some(r => situationResumable(app, r))) return "这个会话有正在进行的持续跟进";
+}
 /** The round an item is, for its page: the situation's id and name. Only its own person, as everywhere here. */
 export function instanceOfItem(app: App, userId: string, itemId: string) {
   if (userId !== OWNER) return null;
