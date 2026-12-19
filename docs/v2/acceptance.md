@@ -5620,6 +5620,7 @@ PATH 上 aad 先找到的是 osdk 的 shim（在宿主上能用）时，执行�
 | ds-08 | `POST /api/distill/backlog {"start":["tasks"]}`，等回扫空闲或回扫跑完一批 | 排出补提名运行，从最新的件开始，不交 `review_reply_outcomes`；下一批接着上一批，每天不超过 6 批 | `test/context/wiki/distill.test.ts` |
 | ds-09 | `POST /api/distill/backlog {"start":["files"]}` 后等一次巡检；再 `POST /api/work-files/records {"action":"undo"}` | 过程记录变成不进检索，再巡检不重复；退回后全部恢复原样 | `test/context/wiki/distill.test.ts` |
 | ds-10 | 打开数据页“知识”一章 | 有“留下了什么”，数字和 `distill_nominations` 对得上 | `test/loops/insights/insights.test.ts` |
+| W8 | 让回答、更正提名、收录、补写和做梦分别写知识页，再手写一页。用两组各 6 页、写成 31 天的记录看“留下了什么” | 回答和更正记 `asked`，后台整理记 `guess`，手写和来由不明的留空。记忆按写入版本归类。本人查看全库时，两组的搜到率分别为 50% 和 0%，打开率为 33.3% 和 0%。只计满 30 天的新页，每组至少 5 页。成员看不到图 | `test/context/wiki/origin.test.ts`、`test/loops/insights/insights-page-producers.test.ts` |
 | ds-11 | 主助手回答时用 `nominate_distill` 提名：不带 `detail`；`target` 指向不存在的文件或页面；已有条目的对象不填 `target`；正确地指向条目 | 前三次被拒，第三次给出已有条目的 `src:`；最后一条来源是 `run`，带 `target`、草稿和这次运行 | `test/context/wiki/distill.test.ts` |
 | ds-12 | 另一次运行提名同一份条目；同一次运行提第 6 条 | 前者并进原来那条（草稿里有“另一次提名”，依据合并）；后者被拒 | `test/context/wiki/distill.test.ts` |
 | ds-13 | 有改动前的查数记录和一条整理读到的定义，开始存量“以前的查数记录”后等巡检 | 宿主以前逐条做的待写数据提名不见了，记录和定义变成线索，排出一个“核查口径线索”运行；它提名的带 `leads`，其余用 `settle_leads` 交，两次没结论的放下 | `test/context/wiki/distill.test.ts` |
