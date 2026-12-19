@@ -19,6 +19,10 @@ export const studiesModule: ModuleManifest = {
   requires: ["flows", "coding"],
   label: "研究",
   description: "按方向逐个试验、归并发现、交给改的研究流程，和另一台设备派来的试验",
+  modelTasks: roles => [
+    ...roles.map(role => ({ id: `study-trial:${role}`, label: "本机研究试验", lane: "P0" as const })),
+    ...roles.map(role => ({ id: `peer-trial:${role}`, label: "跨设备研究试验", lane: "P0" as const })),
+  ],
   adopts: { runKinds: ["peer-trial"] },
   toolGroups: [
     { id: "study", capability: "owner", label: "研究：方向、试验和发现", doc: "flows", tools: ["propose_directions", "trial_report", "read_ledger", "record_finding", "revise_study_finding", "queue_study_fixes", "close_direction", "study_push"] },

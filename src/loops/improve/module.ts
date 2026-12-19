@@ -19,6 +19,10 @@ export const improveModule: ModuleManifest = {
   id: "improve",
   label: "评测与复盘",
   description: "评测集（收题、冻结证据、几套配置并排重答）和夜间复盘（回到提问时重答、盲评，把结论用到记忆、材料级别和技能上）",
+  modelTasks: () => [
+    { id: "replay-arm:assistant", label: "复盘重答", lane: "P3" },
+    { id: "eval-arm:assistant", label: "评测重答", lane: "P3" },
+  ],
   adopts: {
     roles: ["replay-judge", "eval-judge"],
     runKinds: ["replay", "replay-arm", "replay-judge", "eval", "eval-arm", "eval-judge"],

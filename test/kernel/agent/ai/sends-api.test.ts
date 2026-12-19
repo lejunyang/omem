@@ -1,7 +1,7 @@
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { startServer } from "../../../../src/app/http/server.ts";
 import { createApiToken, createUser } from "../../../../src/core/users.ts";
-import { recordModelSend } from "../../../../src/kernel/agent/ai/model-sends.ts";
+import { modelSendStats, recordModelSend } from "../../../../src/kernel/agent/ai/model-sends.ts";
 import { testApp } from "../../../helpers.ts";
 
 describe("GET /api/runs/sends", () => {
@@ -30,26 +30,27 @@ describe("GET /api/runs/sends", () => {
   });
 
   it("groups sends by local day and sums the same task across sites over seven days", async () => {
-    const { daily, bySite, byTask } = (await server.inject({ url })).json();
+    const { daily, bySite, byTask, byLane } = (await server.inject({ url })).json();
     expect(daily).toHaveLength(3);
     expect(daily).toEqual(expect.arrayContaining([
-      { ...target, day: "2026-12-20", site: "decision", task: "triage", outcome: "ok", sends: 2, tokens_in: 12, tokens_out: 3 },
-      { ...target, day: "2026-12-19", site: "decision", task: "triage", outcome: "refused", sends: 1, tokens_in: 0, tokens_out: 0 },
-      { ...target, day: "2026-12-14", site: "oneoff", task: "triage", outcome: "ok", sends: 1, tokens_in: 3, tokens_out: 4 },
+      { ...target, day: "2026-12-20", site: "decision", task: "triage", lane: "P1", outcome: "ok", sends: 2, tokens_in: 12, tokens_out: 3 },
+      { ...target, day: "2026-12-19", site: "decision", task: "triage", lane: "P1", outcome: "refused", sends: 1, tokens_in: 0, tokens_out: 0 },
+      { ...target, day: "2026-12-14", site: "oneoff", task: "triage", lane: "P1", outcome: "ok", sends: 1, tokens_in: 3, tokens_out: 4 },
     ]));
     expect(bySite).toHaveLength(2);
     expect(bySite).toEqual(expect.arrayContaining([
       { site: "decision", sends: 3, tokens_in: 12, tokens_out: 3 },
       { site: "oneoff", sends: 1, tokens_in: 3, tokens_out: 4 },
     ]));
-    expect(byTask).toEqual([{ task: "triage", sends: 4, tokens_in: 15, tokens_out: 7 }]);
+    expect(byTask).toEqual([{ task: "triage", label: "有人找你分诊", lane: "P1", sends: 4, tokens_in: 15, tokens_out: 7 }]);
+    expect(byLane).toEqual([{ lane: "P1", sends: 4, tokens_in: 15, tokens_out: 7 }]);
   });
 
   it("applies the day range to rows and totals and accepts up to 90 days", async () => {
     const today = (await server.inject({ url: url + "?days=1" })).json();
     expect(today.daily).toHaveLength(1);
     expect(today.bySite).toEqual([{ site: "decision", sends: 2, tokens_in: 12, tokens_out: 3 }]);
-    expect(today.byTask).toEqual([{ task: "triage", sends: 2, tokens_in: 12, tokens_out: 3 }]);
+    expect(today.byTask).toEqual([{ task: "triage", label: "有人找你分诊", lane: "P1", sends: 2, tokens_in: 12, tokens_out: 3 }]);
     expect((await server.inject({ url: url + "?days=90" })).json().daily).toHaveLength(4);
     expect((await server.inject({ url: url + "?days=91" })).statusCode).toBe(400);
   });
@@ -61,6 +62,23 @@ describe("GET /api/runs/sends", () => {
     const sends = await server.inject({ url, headers });
     expect(filters.statusCode).toBe(200);
     expect(sends.statusCode).toBe(filters.statusCode);
-    expect(sends.json()).toEqual({ daily: [], bySite: [], byTask: [] });
+    expect(sends.json()).toEqual({ daily: [], bySite: [], byTask: [], byLane: [] });
   });
+});
+
+it("按发送时的通道汇总，未登记任务和向量调用都记空通道", () => {
+  const app = testApp();
+  try {
+    const target = { provider: "demo", model: "small", at: Date.now() };
+    recordModelSend(app, { ...target, site: "agent", task: "ingest:ingest" }, "ok", { input: 8, output: 3 });
+    recordModelSend(app, { ...target, site: "oneoff", task: "unknown" }, "failed", { input: 2 });
+    recordModelSend(app, { ...target, site: "oneoff", task: "embed" }, "ok", { input: 5 });
+    const { daily, byLane, byTask } = modelSendStats(app, 1);
+    expect(daily.map(r => [r.task, r.lane])).toEqual([["ingest:ingest", "P2"], ["embed", ""], ["unknown", ""]]);
+    expect(byLane).toEqual([
+      { lane: "P2", sends: 1, tokens_in: 8, tokens_out: 3 },
+      { lane: "", sends: 2, tokens_in: 7, tokens_out: 0 },
+    ]);
+    expect(byTask).toContainEqual({ task: "unknown", label: "unknown", lane: "", sends: 1, tokens_in: 2, tokens_out: 0 });
+  } finally { app.db.close(); }
 });

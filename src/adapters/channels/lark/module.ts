@@ -18,6 +18,14 @@ declare module "../../../kernel/agent/run/run-kinds.ts" {
 export const larkModule: ModuleManifest = {
   id: "lark",
   label: "飞书",
+  modelTasks: () => [
+    { id: "guest", label: "访客提问", lane: "P0", onNoJudge: "run" },
+    { id: "gatekeeper", label: "访客把关", lane: "P0", onNoJudge: "run" },
+    { id: "lark-command", label: "私聊指令", lane: "P0" },
+    { id: "meeting", label: "会议旁听预筛", lane: "P1", onNoJudge: "run" },
+    { id: "curate:curator", label: "筛选关注群", lane: "P3" },
+    { id: "kb-scout:kb-scout", label: "知识库筛选", lane: "P3" },
+  ],
   adopts: {
     roles: ["curator", "kb-scout"],
     runKinds: ["guest", "lark-command", "lark-resource-parse", "curate", "kb-scout"],

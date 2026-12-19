@@ -115,7 +115,7 @@ describe.skipIf(sqliteOnly("设备间拉取按 SQLite 文件打包、合并"))("
   it.each([true, false])("keeps model sends and injection renders local in snapshots and on overwrite (strip=%s)", async strip => {
     const local = testApp(), remote = testApp();
     for (const [app, n] of [[local, 1], [remote, 2]] as const) {
-      run(app.db, "insert into model_sends values('2026-12-19','oneoff','embed','demo','small','ok',?,0,0)", n);
+      run(app.db, "insert into model_sends(day,site,task,provider,model,outcome,sends,tokens_in,tokens_out) values('2026-12-19','oneoff','embed','demo','small','ok',?,0,0)", n);
       run(app.db, "insert into injection_renders values('2026-12-19','work.summary','turn',?,20,0,1)", n);
     }
     const copy = await snapshot(remote, { parts: ["files"], strip });

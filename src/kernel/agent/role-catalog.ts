@@ -30,6 +30,7 @@ const coreRoles = [
   ["tab-organizer", "adapters/remote"],
 ] as const;
 const coreNames = coreRoles.map(([name]) => name);
+export { coreNames as coreRoleNames };
 const coreFiles = new Map<string, URL>(coreRoles.map(([name, dir]) => [name, new URL(`../../${dir}/roles/${name}.md`, import.meta.url)]));
 coreFiles.set("_common", new URL("./roles/_common.md", import.meta.url));
 export interface ModuleRoles {}

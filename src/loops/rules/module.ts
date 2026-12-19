@@ -41,6 +41,14 @@ export const rulesModule: ModuleManifest = {
   id: RULES_MODULE,
   label: "规则",
   description: "业务规则与自动触发，不影响操作审批、成员身份撤回和 Agent 的临时唤醒",
+  modelTasks: () => [
+    { id: "firstlook", label: "帮你回复判断", lane: "P1", onNoJudge: "run" },
+    { id: "first-look:first-look", label: "帮你回复", lane: "P1", onNoJudge: "run" },
+    { id: "rule-judge", label: "规则条件判断", lane: "P1", onNoJudge: "run" },
+    { id: "rule-check", label: "规则检查动作", lane: "P1", onNoJudge: "run" },
+    { id: "rule-compile", label: "编写规则", lane: "P0" },
+    { id: "rule-approver", label: "规则审批人判断", lane: "P1" },
+  ],
   consumers: consumers.filter(c => !coreConsumerIds.includes(c.id)),
   adopts: { runKinds: ["rule-fire", "rule-script"] },
   runKinds: {

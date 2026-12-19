@@ -34,6 +34,20 @@ export const wikiModule: ModuleManifest = {
   id: "wiki",
   label: "Wiki",
   description: "空间的知识页：写作、核对、巡检、整理、沉淀",
+  modelTasks: () => [
+    { id: "distill:wiki-planner", label: "沉淀页面规划", lane: "P2" },
+    { id: "distill:wiki-writer", label: "沉淀页面写作", lane: "P2" },
+    { id: "distill-scout:distill-scout", label: "沉淀线索核查", lane: "P2" },
+    { id: "file-scout:file-scout", label: "沉淀文件核查", lane: "P2" },
+    { id: "miss-scout:miss-scout", label: "未搜到的核查", lane: "P3" },
+    { id: "wiki-plan:wiki-planner", label: "补写页面规划", lane: "P3" },
+    { id: "wiki-write:wiki-writer", label: "补写页面", lane: "P3" },
+    { id: "wiki-write:wiki-checker", label: "补写页面核对", lane: "P3" },
+    { id: "wiki-lint:wiki-linter", label: "页面巡检", lane: "P3" },
+    { id: "wiki-organize:wiki-organizer", label: "页面目录整理", lane: "P3" },
+    { id: "wiki-resolve:wiki-writer", label: "处理未决问题", lane: "P3" },
+    { id: "wiki-sweep:wiki-checker", label: "指正排查", lane: "P3" },
+  ],
   // Every name was the core's: runs, schedules and role settings stored under them carry on.
   adopts: {
     roles: ["wiki-planner", "wiki-writer", "wiki-linter", "wiki-organizer", "distill-scout", "file-scout", "miss-scout"],

@@ -14,6 +14,10 @@ export const superviseJobs: { queueBrief?: (app: App) => void } = {};
 
 export const superviseModule: ModuleManifest = {
   id: "supervise", label: "简报与长任务", description: "工作日简报、每周周报和长任务跟进；关闭后保留已有记录和普通巡检",
+  modelTasks: () => [
+    { id: "brief:brief", label: "日报和周报", lane: "P2" },
+    { id: "supervise:supervisor", label: "长任务跟进", lane: "P1" },
+  ],
   adopts: { roles: ["brief", "supervisor"], runKinds: ["brief", "supervise"], schedules: ["brief", "weekly-report"] },
   roles: ["brief", "supervisor"].map(name => ({ name, group: "work", file: new URL(`./roles/${name}.md`, import.meta.url) })),
   consumers: consumers.filter(c => c.id !== "heartbeat" && c.id !== "wake"),

@@ -16,6 +16,9 @@ export const workModule: ModuleManifest = {
   id: "work",
   label: "工作近况",
   description: "每晚整理本人的工作近况和人物卡，在对话里带上近况",
+  modelTasks: () => [
+    { id: "work-state:work-state", label: "工作状态", lane: "P2" },
+  ],
   requires: ["wiki"],
   adopts: { schedules: ["work-state"] },
   roles: [{ name: "work-state", file: new URL("./roles/work-state.md", import.meta.url), group: "work", upkeep: true }],
