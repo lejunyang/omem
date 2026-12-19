@@ -109,7 +109,7 @@ export function improveUntil(time: string | undefined, timezone: string, at = Da
 async function locked<T>(app: App, root: string, fn: () => Promise<T>): Promise<T> {
   const key = `improve-lock:${root}`, value = String(Date.now());
   tx(app.db, () => {
-    run(app.db, "delete from kv where key = ? and cast(value as integer) < ?", key, Date.now() - 45 * 60000);
+    run(app.db, "delete from kv where key = :key and case when key = :key then cast(value as integer) end < :cutoff", { key, cutoff: Date.now() - 45 * 60000 });
     if (one(app.db, "select key from kv where key = ?", key)) throw new HttpError(409, "宿主正在度量或回退这次交办");
     run(app.db, "insert into kv(key,value) values(?,?)", key, value);
   });
