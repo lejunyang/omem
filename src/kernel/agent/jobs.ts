@@ -26,6 +26,7 @@ import { recheckAnswer } from "../../loops/chat/awareness.ts";
 import { reviseHollow } from "../../loops/chat/reply-check.ts";
 import { stageResult } from "../../loops/coding/tasks/stage-results.ts";
 import { retireRecordedSession } from "./session/session-cleanup.ts";
+import { takeGuestSession } from "./session/guest.ts";
 import { maybeSummarize, threadTurn } from "./session/sessions.ts";
 import { readAgentSpec } from "./prompt/specs.ts";
 import { addMessage, getThread, handedReportAgent, threadMessages, updateThread, messagesById } from "./session/threads.ts";
@@ -353,7 +354,9 @@ async function runAgentTask(ctx: RunContext) {
   if (!spec && !assistantScope) throw new Error("临时助手任务缺少调用者权限范围");
   // A round of multi-agent work: the agent continues its own session from its last round in this
   // work, and is told what happened in the work since (the owner's words, other agents' reports).
-  let resumeSessionId: string | undefined = resumeRule;
+  const handover = ctx.run.input.handover as { thread: "new" | "continue" } | undefined;
+  const guest = handover?.thread === "continue" ? takeGuestSession(ctx.app, ctx.run.lane!) : undefined;
+  let resumeSessionId: string | undefined = resumeRule ?? guest?.resumeSessionId;
   let fullTask = task;
   if (triggers && (triggers.length + (moreTriggers ?? 0) > 1 || ctx.run.input.frontRuleContinuation)) {
     const { markRuleFrontHandled, triggerNote } = await import("../../loops/chat/steer.ts");
@@ -436,6 +439,7 @@ async function runAgentTask(ctx: RunContext) {
       runId: ctx.run.id,
       signal: ctx.signal,
       onEvent: (e) => ctx.event(e.type, e),
+      ...(resume && guest),
       resumeSessionId: resume,
       // A rule's run keeps its session for a trigger that joins after it ends (rules/actions.ts).
       persistSession: (!!agentWorkId && !ctx.run.input.boardTaskId) || !!silent || !!meeting || (!!triggers && !!ctx.run.lane),

@@ -20,6 +20,7 @@ export const guestSchema = z.object({
   approver: z.enum(["owner", "members"]).optional(),
   perDay: z.number().int().positive().default(30),
   perChatDay: z.number().int().positive().default(200),
+  whenMemberPresent: z.enum(["guest", "open"]).optional().describe("群里有 omem 用户时仍按访客权限回答（guest，默认），或交给主助手（open）"),
 });
 
 /** Check at save time. Disabling a credential plugin must leave the rest of the profile readable. */

@@ -6,7 +6,7 @@ import { getThread } from "../../kernel/agent/session/threads.ts";
 import { all, one, run } from "../../core/db.ts";
 import { deleteSchedule, upsertSchedule } from "../../kernel/runs/scheduler.ts";
 import { HttpError, json, newId, now } from "../../core/util.ts";
-import { readAgentSpec } from "../../kernel/agent/prompt/specs.ts";
+import { readAgentSpec, requireGuestSpec } from "../../kernel/agent/prompt/specs.ts";
 import { validateExecution } from "../../kernel/agent/execution.ts";
 import { fieldsOf } from "./conditions.ts";
 import { checkWaitRule } from "./fast.ts";
@@ -232,6 +232,7 @@ export function persistRule(app: App, input: RuleSaveInput, by: "user" | "agent"
   for (const n of r.actions.flatMap((a) => (a.type === "probe" ? [a.name] : a.type === "agent" ? a.probes ?? [] : [])))
     if (!probeExists(app, n)) throw new HttpError(400, `预查库里没有「${n}」：先在预查页保存它`);
   for (const a of r.actions) {
+    if (a.type === "guest") requireGuestSpec(app, a.spec);
     if (a.type === "agent" || a.type === "watch") {
       if (a.type === "agent" && a.space) getSpace(app, a.space);
       // The backend must exist and offer the model and effort (checked against its last detection).
@@ -252,7 +253,7 @@ export function persistRule(app: App, input: RuleSaveInput, by: "user" | "agent"
   // Every meeting the owner joins is a reasonable rule (the card asks first), so is every change of the
   // documents a rule lists; every message is not.
   const everyListedDoc = r.trigger.event === "doc" && !!r.trigger.docs?.length;
-  if (r.judge !== "ai" && !r.conditions && r.trigger.event !== "schedule" && r.trigger.event !== "meeting" && r.trigger.event !== "object" && r.trigger.event !== "omem" && !everyListedDoc)
+  if (r.judge !== "ai" && !r.conditions && !["schedule", "meeting", "member-added", "object", "omem"].includes(r.trigger.event) && !everyListedDoc)
     throw new HttpError(400, r.trigger.event === "doc" ? "文档变化规则要么列出盯哪些文档，要么写条件（或交给 AI 判断）" : "按条件判断需要条件；没有条件就选“交给 AI 判断”，或先从规则原话生成条件");
   if (r.trigger.event === "schedule" && !r.trigger.cron) throw new HttpError(400, "定时规则需要 cron，例如 0 9 * * 1-5");
   if (r.trigger.event === "schedule" && r.actions.some((a) => a.type === "invite-bot" || a.type === "capture" || a.type === "watch" || (a.type === "agent" && a.ownTopic)))

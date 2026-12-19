@@ -1,7 +1,9 @@
 import { larkConfig } from "../module/config.ts";
 import type { App } from "../../../../core/app.ts";
+import { noteGroupUsers } from "../../../../kernel/channels/events.ts";
+import { hostAccount } from "../../../../kernel/identity/space-jobs.ts";
 import { all, one, run, tx } from "../../../../core/db.ts";
-import { findUser, OWNER } from "../../../../core/users.ts";
+import { activeUser, findUser, OWNER } from "../../../../core/users.ts";
 import { forgetReaders, openIdsOf } from "../../../../kernel/identity/chat-readers.ts";
 import { docObjType } from "../../../../kernel/identity/visibility.ts";
 import { readProcess } from "../../../../context/search/read-process.ts";
@@ -45,6 +47,12 @@ function userOfOpenId(app: App, openId: string): string | null {
   if (!p) return null;
   const byEmail = p.email ? one<{ id: string }>(app.db, "select id from users where lower(email) = lower(?)", p.email)?.id : undefined;
   return byEmail ?? viaIdentity(p.cli === openId ? p.bot : p.cli);
+}
+
+/** Capture and previews see the same person under either the CLI's or the bot's open_id. */
+export function capturedUser(app: App, senderId: string | null) {
+  const user = senderId && userOfOpenId(app, senderId);
+  return user && activeUser(findUser(app, user)) ? user : null;
 }
 
 /** The Feishu ids of everyone here but the owner, active or not (only to put the chats they spoke in first). */
@@ -117,7 +125,9 @@ export async function syncChatMembers(app: App, limit = BUDGET.chats) {
       run(app.db, "insert into lark_chat_member_sync(chat_id, checked_at, ok, error) values(?, ?, 0, ?) on conflict(chat_id) do update set checked_at = excluded.checked_at, ok = 0, error = excluded.error", chat_id, at, "列不出成员（本人和机器人都不在群里，或没有权限）");
       continue;
     }
-    const users = new Set(listed.ids.map((id) => userOfOpenId(app, id)).filter((u): u is string => !!u && u !== OWNER && findUser(app, u)?.status === "active"));
+    const members = listed.ids.map((id) => userOfOpenId(app, id));
+    const host = hostAccount(app).userId;
+    const users = new Set(members.filter((u): u is string => !!u && u !== host && findUser(app, u)?.status === "active"));
     const had = new Set(all<{ user_id: string }>(app.db, "select user_id from lark_chat_members where chat_id = ?", chat_id).map((r) => r.user_id));
     const starts = new Map<string, number | null>();
     for (const u of users) if (!had.has(u)) starts.set(u, await historyStart(app, u, chat_id));
@@ -129,6 +139,8 @@ export async function syncChatMembers(app: App, limit = BUDGET.chats) {
       if (listed.complete) for (const u of had) if (!users.has(u)) run(app.db, "delete from lark_chat_members where chat_id = ? and user_id = ?", chat_id, u);
       run(app.db, "insert into lark_chat_member_sync(chat_id, checked_at, ok, error) values(?, ?, 1, null) on conflict(chat_id) do update set checked_at = excluded.checked_at, ok = 1, error = null", chat_id, at);
     });
+    // The reader table deliberately leaves out the host. Rules count everyone on the roster.
+    noteGroupUsers(app, chat_id, members.includes(host) ? [host] : [], listed.complete);
     changed++;
   }
   if (changed) forgetReaders(app);

@@ -3,8 +3,9 @@
 // Loaded wherever a data directory is opened (core/app.ts) and wherever the tools are (agents/tools.ts),
 // so the manifests themselves can stay thin (src/app/module-list.ts).
 import "./context-code.ts";
-import "../loops/flows/ports/item-heartbeat.ts";
 import { extend } from "../kernel/modules/extension-points.ts";
+import { groupUserCount } from "../context/sources/intake/chat-copies.ts";
+import "../loops/flows/ports/item-heartbeat.ts";
 import { itemsFollowing } from "../loops/flows/follow/sources.ts";
 import { listenReason } from "../loops/intake/listen.ts";
 import { situationReason } from "../loops/situations/instances.ts";
@@ -50,6 +51,7 @@ import { distillNominationProposalKind } from "../context/wiki/distill/proposal-
 extend("items", "ingestItemsFollowing", itemsFollowing);
 extend("intake", "ingestChatWatch", listenReason);
 extend("situations", "ingestChatWatch", situationReason);
+extend("sources", "groupUserCount", groupUserCount);
 
 // The wiki module (src/context/wiki/module.ts): its tools in the order the core had them, and its two proposal kinds.
 registerPageReadTools();

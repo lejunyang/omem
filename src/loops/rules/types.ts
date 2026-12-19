@@ -17,10 +17,14 @@ export const FIELDS = {
   "chat.kind": "会话类型（group / p2p）",
   "chat.event": "群变化（updated / disbanded / member-added）",
   "chat.bots": "群里的机器人（名字）",
+  "chat.users": "群里的 omem 用户数（含本人）",
   "chat.hasOwnBot": "群里有 omem 自己的机器人（按应用 id 判断，不看名字）",
   "sender.name": "发送人",
   "sender.email": "发送人邮箱",
   "sender.kind": "发送人类型（owner / user / bot）",
+  "sender.guest": "发送人是访客",
+  "member.kind": "进群的人（owner 本人 / user 成员 / guest 访客）",
+  "member.name": "进群人的名字",
   "message.text": "消息内容",
   "message.type": "消息类型（text / post / interactive 卡片 / image / file…）",
   "message.mentionsOwner": "@ 了本人",
@@ -91,8 +95,9 @@ export const FIELDS = {
 } as const;
 export type Field = keyof typeof FIELDS;
 /** Which fields each trigger has: a meeting has no chat or message, a message no meeting, a document change, an object's state or omem's own event none of those. */
-export const EVENT_FIELDS: Record<"message" | "meeting" | "doc" | "object" | "omem", Field[]> = {
-  message: (Object.keys(FIELDS) as Field[]).filter((f) => !/^(meeting|doc|change|object|omem)\./.test(f)),
+export const EVENT_FIELDS: Record<"message" | "member-added" | "meeting" | "doc" | "object" | "omem", Field[]> = {
+  message: (Object.keys(FIELDS) as Field[]).filter((f) => /^(chat|sender|message)\./.test(f)),
+  "member-added": (Object.keys(FIELDS) as Field[]).filter((f) => /^(chat|member)\./.test(f)),
   meeting: (Object.keys(FIELDS) as Field[]).filter((f) => f.startsWith("meeting.")),
   doc: (Object.keys(FIELDS) as Field[]).filter((f) => /^(doc|change)\./.test(f)),
   object: (Object.keys(FIELDS) as Field[]).filter((f) => f.startsWith("object.")),
@@ -159,7 +164,8 @@ export const actionSchema = z.discriminatedUnion("type", [
     space: z.string().transform(v => v || undefined).optional(),
     task: z.string().default(""),
     ownTopic: z.boolean().default(false),
-    reply: agentReply.default("none"),
+    reply: agentReply.optional(),
+    handover: z.union([z.literal(true), z.object({ thread: z.enum(["new", "continue"]).default("new") })]).optional(),
     hideThinking: z.boolean().optional(),
     failureTo: z.enum(["owner", "chat"]).optional(),
     allowUrgent: z.boolean().optional(),
@@ -203,7 +209,8 @@ export const actionSchema = z.discriminatedUnion("type", [
     firstLook: z.boolean().optional(),
     probes: z.array(z.string().trim().min(1).max(40)).max(8).optional(),
     firstTo: z.enum(["chat", "dm", "ephemeral"]).optional(),
-  }),
+  }).transform(a => ({ ...a, reply: a.reply ?? (a.handover ? "draft" : "none") })),
+  z.object({ type: z.literal("guest"), spec: z.string().trim().min(1) }),
   z.object({ type: z.literal("watch"), spec: z.string(), on: z.enum(["all", "mention", "keyword"]).default("mention"), pattern: z.string().optional(), reply: reply.default("draft") }),
   /**
    * 交给关注: hand the event to a 「关注」 (channels/listen.ts, its id): it lands in that 关注's conversation
@@ -326,7 +333,7 @@ export const ruleInputSchema = z.object({
   description: z.string().trim().min(1).max(2000),
   enabled: z.boolean().default(false),
   trigger: z.object({
-    event: z.enum(["message", "chat-new", "schedule", "meeting", "doc", "object", "omem"]).default("message"),
+    event: z.enum(["message", "chat-new", "member-added", "schedule", "meeting", "doc", "object", "omem"]).default("message"),
     /** Documents a `doc` rule watches (links): omem subscribes to their changes as the bot. */
     docs: z.array(z.string().trim().min(1).max(500)).max(200).optional(),
     /** An `object` rule: which kind of plugin object (its full name, `github:pull-request`); left out, any. */

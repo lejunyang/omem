@@ -17,7 +17,8 @@ import { hostAccount } from "../../../kernel/identity/space-jobs.ts";
 import { persistChatMessages, isApp, keepResources, learnPeople, mentionIds, messageText, quotedMessages, timeMs, type LarkMessage, type ResourceRef } from "./messages/lark-messages.ts";
 import { routeWatchedMessages, type ChatMessage } from "./messages/lark-watch.ts";
 import { queueMention } from "./messages/lark-mentions.ts";
-import { emitChannelEvents, type ChannelEvent } from "../../../kernel/channels/events.ts";
+import { emitChannelEvents, groupUserCount, type ChannelEvent } from "../../../kernel/channels/events.ts";
+import { capturedUser } from "./auth/lark-readers-sync.ts";
 import { getSubscriptions, type ChatKind, type LarkChat, ownBotChat, listLarkChats, capturePolicyFor, setCapturePolicy, planBackfill, startBackfill, ownerOpenId } from "./personal/chats.ts";
 import { fetchMessages, cursor, saveCursor, newer, DOC_LINK } from "./personal/messages.ts";
 import { larkConfig } from "./module/config.ts";
@@ -84,6 +85,7 @@ const wantsIngest = (policy: CapturePolicy, involved: boolean) => policy === "in
 export async function capturedRuleMessage(app: App, chat: NonNullable<ChannelEvent["chat"]>, m: LarkMessage, owner?: string): Promise<ChannelEvent> {
   const senderId = m.sender?.id;
   const byOwner = !!owner && senderId === owner;
+  const kind = isApp(m) ? "bot" : byOwner ? "owner" : "user";
   const email = senderId ? one<{ email: string | null }>(app.db, "select email from lark_people where cli_open_id = ?", senderId)?.email ?? null : null;
   const text = messageText(m);
   const botMention = chat.kind === "group" && m.mentions?.length
@@ -92,8 +94,8 @@ export async function capturedRuleMessage(app: App, chat: NonNullable<ChannelEve
     key: `lark:${m.message_id}`,
     kind: "message",
     at: new Date(timeMs(m.create_time)).toISOString(),
-    chat,
-    sender: { id: senderId, name: m.sender?.name ?? senderId ?? "?", email, kind: isApp(m) ? "bot" : byOwner ? "owner" : "user" },
+    chat: chat.kind === "group" && !("users" in chat) ? { ...chat, users: groupUserCount(app, chat.id) } : chat,
+    sender: { id: senderId, name: m.sender?.name ?? senderId ?? "?", email, kind, guest: kind === "user" && !capturedUser(app, senderId ?? null) },
     message: { id: m.message_id, text, type: m.msg_type, mentionsOwner: !!owner && mentionIds(m).includes(owner), ...botMention, topicId: m.thread_id ?? null, cardTitle: /<card title="([^"]*)"/.exec(text)?.[1] ?? null },
     via: "capture",
   };
@@ -101,7 +103,8 @@ export async function capturedRuleMessage(app: App, chat: NonNullable<ChannelEve
 
 /** Rule events for a captured batch: the chat when it is read for the first time, then each message. */
 async function ruleEvents(app: App, chat: LarkChat, messages: LarkMessage[], owner: string | undefined, first: boolean) {
-  const where = { id: chat.chatId, name: chat.name, kind: chat.mode === "p2p" ? ("p2p" as const) : ("group" as const) };
+  const where = { id: chat.chatId, name: chat.name, kind: chat.mode === "p2p" ? ("p2p" as const) : ("group" as const),
+    users: chat.mode === "p2p" ? undefined : groupUserCount(app, chat.chatId) };
   const out: ChannelEvent[] = first ? [{ key: `chat-new:${chat.chatId}`, kind: "chat-new", at: new Date().toISOString(), chat: where, via: "capture" }] : [];
   for (const m of messages) if (m.msg_type !== "system") out.push(await capturedRuleMessage(app, where, m, owner));
   return out;
