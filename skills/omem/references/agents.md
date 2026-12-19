@@ -20,6 +20,8 @@
 
 `save_agent` 的 `guest` 段可写 `notice`（首次回答前的声明，默认空）、`commands`（默认 `[help, stop]`，只填已有访客指令）、`perDay`（每人每天提问上限，默认 30）和 `perChatDay`（每群每天回答上限，默认 200）。本人在飞书群用 `/guest help-desk` 绑定已启用的档案，用 `/guest off` 清除。
 
+`guest.whenMemberPresent` 默认 `guest`，本人或成员在场时也按访客档案的限制回答。本人要求群里有 omem 用户时直接交给主助手，才设为 `open`。按群名等条件选档案用 `save_rule` 的 `guest` 动作，见 [规则](./owner.md#规则)。
+
 关掉 `fullAccess`，明确列出 `tools`。只读 `space`、`spaces` 和群所在的非个人空间。技能限 `skills` 列出的条目，按需列出 `list_skills` 和 `read_skill`。访客禁用浏览器、网页、桌面工具、外接 MCP、派发、工作板、编码启动、记忆和页面写入、技能写入和跨会话发送。
 
 本人可在 `guest.allow` 列出凭据插件声明的命令，如 `[{ command: "acct", prefix: ["user", "get"] }]`。省略 `prefix` 时允许整个程序。只读查询用本人的登录，其他调用用审批人的登录。`guest.approver` 默认 `owner`，设为 `members` 时原群里有登录的成员也能批准。要提前申请，在 `tools` 里单独列出 `request_command_approval`。

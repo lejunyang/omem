@@ -152,6 +152,7 @@ skills: [duty-guide]
 space: project-a
 guest:
   notice: "当前是访客模式。我会根据项目资料回答，请勿发送个人信息。"
+  whenMemberPresent: guest
   commands: [help, stop]
   perDay: 30
   perChatDay: 200
@@ -159,7 +160,7 @@ guest:
 查值班手册回答问题，写清依据。资料里找不到就告诉对方。
 ```
 
-本人在群里发 `@机器人 /guest help-desk` 绑定，发 `@机器人 /guest` 查看，发 `@机器人 /guest off` 解除。绑定后，访客提问先过门卫，即使本人也在群里。机器人把回答发回提问的会话。
+本人在群里发 `@机器人 /guest help-desk` 绑定，发 `@机器人 /guest` 查看，发 `@机器人 /guest off` 解除。默认先由门卫把关，再由档案回答。机器人把回答发回提问的会话。
 
 - `guest: {}` 使用默认值。每个群、话题和档案单独开会话，每位访客各自续聊。机器人在会话的第一条回答前加上 `notice`，留空就省略。空闲超过 `idleHours` 后重新开会话，再发一次声明。
 - `commands` 写指令名，默认允许 `/help` 和 `/stop`。访客只能停自己在当前会话的任务。原有访客指令里的 `复盘`、`跟进`、`调研` 和 `pair` 只会回各自的拒绝说明。名单外的指令由机器人直接提示不可用。
@@ -181,6 +182,58 @@ guest:
 - 只读查询直接用你的登录。写操作和判不出只读的调用每次都要批准。规则或插件禁止的命令仍会被拒绝。
 - `approver` 默认是 `owner`，审批卡私发给你。设为 `members` 时卡片发到提问的群，群里有该命令登录的 omem 成员也能批准。谁批准就用谁的登录。超时后本次调用失败，访客要等有权限的同事处理。
 - 后端的终端无法运行命令时，在 `tools` 里列出 `run_protected_command`。要提前申请，再单独列出 `request_command_approval`。运行详情会列出放行的命令、用的登录和拒绝原因。
+
+#### 用规则选群
+
+如果每次值班都新开群，可以请助手保存下面这条[规则](./rules)。启用后，访客在“项目 A 答疑 1 群”“项目 A 答疑 2 群”里 `@` 机器人，都由 `help-desk` 回答。
+
+```json
+{
+  "name": "项目 A 访客答疑",
+  "description": "项目 A 的答疑群里，访客提问交给 help-desk。",
+  "trigger": { "event": "message" },
+  "conditions": { "all": [
+    { "field": "sender.guest", "op": "is", "value": true },
+    { "field": "chat.kind", "op": "equals", "value": "group" },
+    { "field": "chat.name", "op": "startsWith", "value": "项目 A 答疑" }
+  ] },
+  "actions": [{ "type": "guest", "spec": "help-desk" }]
+}
+```
+
+群里用 `/guest` 绑过档案就优先用它。其余群按创建顺序取第一条命中的 `guest` 规则。也可以按群里的机器人名字选群，或让模型判断。都没命中就按原来的访客设置回答。允许访客私聊机器人时，私聊也能用规则选档案。
+
+#### 成员进群后的交接
+
+群里绑了访客档案，或近 7 天有访客档案回答过问题时，每进来一个人就会触发一次入群事件。下面这条规则只在新来的是 omem 成员时让主助手接手。要把你自己也算上，把第二个条件改成 `{ "field": "member.kind", "op": "in", "value": ["owner", "user"] }`。
+
+```json
+{
+  "name": "项目 A 答疑交接",
+  "description": "项目 A 的答疑群有成员进群时，交给主助手接着查。",
+  "trigger": { "event": "member-added" },
+  "conditions": { "all": [
+    { "field": "chat.name", "op": "startsWith", "value": "项目 A 答疑" },
+    { "field": "member.kind", "op": "equals", "value": "user" }
+  ] },
+  "actions": [{
+    "type": "agent",
+    "handover": true,
+    "task": "交代访客问了什么、查到什么，接着查还没确认的事，拟一条群回复。"
+  }]
+}
+```
+
+主助手收到群里最近 20 轮的访客提问、回答要点、查过的命令和待答问题。默认在新会话里查，群回复先发确认卡，确认后由机器人发到群里。没有访客会话时，主助手照常按任务说明做。
+
+接手时用哪个会话、访客再问时由谁回答，分别设置。
+
+| 设置 | 默认做法 | 群里有 omem 用户时可选的做法（含你自己） |
+| --- | --- | --- |
+| 规则动作 `handover` | `true` 和 `{ "thread": "new" }` 都新开会话，访客看不到接手会话 | `{ "thread": "continue" }` 接在最近的访客会话里，能看到这段会话的全部往来 |
+| 档案 `guest.whenMemberPresent` | `guest` 仍由访客档案按原有权限回答 | `open` 跳过门卫，直接交给主助手回答 |
+
+群里没有 omem 用户或人数未知时，两个选项都按默认做法处理。
 
 ### 一件事还在做时，别人又 `@` 机器人
 
