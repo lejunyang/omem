@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, ref } from "vue";
-import { get } from "../../../api";
+import { get, put } from "../../../api";
 import { loadSpaces, state, toast } from "../../../store";
 import { hasPerm } from "../../../lib/caps";
 import { useSettings } from "../lib/ctx";
@@ -63,6 +63,26 @@ async function saveLibrary(id: string) {
     savingLibrary.value = false;
   }
 }
+/**
+ * Background runs on a member's behalf (精读、归档、跟进、沉淀、复核) first use the shared backend the owner set for the
+ * role (`agents.members.backgroundShared`, src/kernel/agent/accounts/member-run-ai.ts). Saved through the members'
+ * AI endpoint with the whole object it returns, so the order and login settings stay as they are.
+ */
+const backgroundShared = computed(() => config.value?.agents?.members?.backgroundShared !== false);
+const savingShared = ref(false);
+async function saveBackgroundShared(on: boolean) {
+  if (savingShared.value || !config.value) return;
+  savingShared.value = true;
+  try {
+    const current = await get<Record<string, unknown>>("/api/agent-accounts/members");
+    config.value.agents.members = await put("/api/agent-accounts/members", { ...current, backgroundShared: on });
+    toast(on ? "成员名下的后台任务先用共享后端" : "成员名下的后台任务先用成员自己的登录", "ok");
+  } catch (e) {
+    toast((e as Error).message, "error");
+  } finally {
+    savingShared.value = false;
+  }
+}
 function saveOwnerBelow(raw: string) {
   const n = Number(raw);
   const v = Number.isFinite(n) && raw.trim() !== "" ? Math.max(0, Math.min(100, Math.round(n))) : 70;
@@ -88,9 +108,12 @@ function saveOwnerBelow(raw: string) {
         </SetRow>
       </SetCard>
       <AgentAccountsAdmin :names="names" @policies="(v) => config && (config.agents.accounts = v)" @mode="saveIsolation" />
-      <SetCard v-if="config" id="set-member-space-work" title="成员空间里的后台任务" :keys="['agents.members']">
-        <template #help>整理、沉淀、写作、复核这类没人等着的任务，在某个成员的个人空间里跑时，算是替他做的。打开后先用他自己登录的 AI 账号或豆包授权；他没有能用的，才用你的。只在这次任务读的空间他都能看时这样做。谁出额度不改变这次任务能读写的范围。</template>
-        <SetRow label="先用成员自己的 AI 账号">
+      <SetCard v-if="config" id="set-member-space-work" title="成员的后台任务" :keys="['agents.members']">
+        <template #help>精读、整理、沉淀、复核这类没人等着的任务，替成员做时先用谁的 AI。成员名下的任务默认先用你给后台角色配的共享后端，缺密钥、暂停或排不上时才找成员自己的登录。你在某个成员的个人空间里跑的任务算是替他做的：打开第二项后先用他自己登录的 AI 账号或豆包授权，他没有能用的才用你的，只在这次任务读的空间他都能看时这样做。谁出额度不改变这次任务能读写的范围。</template>
+        <SetRow label="成员名下的后台任务先用后台角色指定的共享后端" hint="关掉后先用成员自己的登录。">
+          <UiCheckbox :model-value="backgroundShared" :disabled="savingShared" switch aria-label="成员名下的后台任务先用后台角色指定的共享后端" @change="(v: boolean) => saveBackgroundShared(v)" />
+        </SetRow>
+        <SetRow label="成员空间里的后台任务先用成员自己的 AI 账号">
           <UiCheckbox :model-value="spaceWork.own" switch aria-label="成员空间里的后台任务先用成员自己的 AI 账号" @change="(v: boolean) => saveSpaceWork({ own: v }, v ? '成员空间里的后台任务先用成员自己的账号' : '成员空间里的后台任务照旧用你的账号')" />
         </SetRow>
         <SetRow v-if="spaceWork.own" label="你的额度用到多少以下时也可以用你的" hint="0–100%。看你这个后端各个额度窗口里用得最多的那个；读不到额度的不用。给角色或这次任务指定了 AI 时不受这条限制；API key 和豆包 OpenAPI 这类不按人算额度的后端照常可用">
