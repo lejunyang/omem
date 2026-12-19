@@ -1,6 +1,7 @@
 // The sections about use and answers: 用了多少, 用在哪, 替你挡了多少, 给别人带来什么, 做得怎么样.
 import { all } from "../../core/db.ts";
 import { DECISION_SCENES } from "../../kernel/asks/decision-scenes.ts";
+import { runNotices } from "../../kernel/asks/notify-outcome.ts";
 import { sceneOf, scenes } from "./scenes.ts";
 import { section } from "./meta.ts";
 import type { RunRow } from "./slots.ts";
@@ -62,19 +63,6 @@ export function samples(c: Ctx) {
   return all<Sample>(c.app.db, "select id, handle_run, created_at, last_ms, owner_reply_at, decision from reply_samples where created_at >= ? and created_at < ?", c.f.start, c.f.end).filter(r => c.ids.has(r.id));
 }
 export function sampleRefs(c: Ctx, xs: Sample[]): RecordRef[] { return xs.map(r => ({ id: r.id, label: `回复样本 · ${r.decision ?? "未决定"}`, at: r.created_at, link: `#/runs/${r.id}` })); }
-/** 按通知日期看提醒，或按运行的创建日期归集这次运行发出的通知。 */
-export function runNotices(c: Ctx, by: "notice" | "run") {
-  // 用文本表达式和 JSON 表达式比较，SQLite 才能走 notifications_run。
-  return all<{ id: string; at: string; outcome: string | null; run_id: string; user_id: string }>(c.app.db,
-    `with notices as not materialized (
-      select id, at, outcome, user_id, json_extract(context, '$.runId') run_id from notifications
-      where coalesce(json_extract(context, '$.urgency'), '') != 'silent' and json_extract(context, '$.replacedBy') is null and json_extract(context, '$.bundle') is null
-        and coalesce(outcome, '') != 'bundled')
-     select * from notices where ? = 'notice' and user_id = 'owner' and at >= ? and at < ?
-     union all
-     select n.* from runs r cross join notices n where ? = 'run' and r.created_at >= ? and r.created_at < ? and n.run_id = (r.id || '')`,
-    by, c.f.start, c.f.end, by, c.f.start, c.f.end);
-}
 export function shieldSection(c: Ctx): Section {
   const s = section("shield");
   if (!c.owner) return { ...s, empty: "这一块只有主人能看。" };
@@ -84,7 +72,8 @@ export function shieldSection(c: Ctx): Section {
   const handled = rs.filter(r => r.handled || r.joined);
   const ss = samples(c).filter(x => handled.some(r => r.id === x.id));
   const answers = ss.filter(x => ["sent", "edited", "auto"].includes(x.decision ?? ""));
-  const notices = runNotices(c, "notice").filter(n => c.ids.has(n.run_id) && (c.runs.find(r => r.id === n.run_id)?.via === "mention" || c.runs.find(r => r.id === n.run_id)?.kind === "mention"));
+  const notices = runNotices(c.app, { by: "notice", userId: c.viewer, start: c.f.start, end: c.f.end })
+    .filter(n => c.ids.has(n.run_id) && (c.runs.find(r => r.id === n.run_id)?.via === "mention" || c.runs.find(r => r.id === n.run_id)?.kind === "mention"));
   const noticeRefs = (ns: typeof notices) => ns.map(n => ({ id: n.id, at: n.at, label: `通知 · ${n.outcome ?? "待标注"}`, link: "#/notifications", value: n.outcome ?? "待标注", run: n.run_id }));
   const delivered = rs.filter(r => answers.some(a => a.id === r.id) || notices.some(n => n.run_id === r.id || n.run_id === r.handled || n.run_id === r.joined));
   const steps: [string, string, RunRow[]][] = [["reached", "找你的（批）", rs], ["screened", "不用管，直接筛掉", screened], ["triaged", "分诊过的", triaged], ["handled", "替你去查的", handled], ["delivered", "提醒了你或替你答了", delivered]];

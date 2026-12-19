@@ -1,9 +1,13 @@
-import { iterate } from "../../core/db.ts";
+import { all, iterate } from "../../core/db.ts";
+import { now } from "../../core/util.ts";
 import { effectiveLevel } from "../../context/sources/intake/attention.ts";
+import { readingPace } from "../../context/sources/intake/reading.ts";
+import { getSource } from "../../context/sources/store.ts";
 import { runFiltered } from "./filters.ts";
 import { parseLineRef } from "../../context/sources/findings.ts";
 import type { ReadingTier } from "../../context/sources/intake/reading-tier.ts";
 import { KIND_LABEL } from "../../kernel/agent/run/run-scope.ts";
+import { runNotices } from "../../kernel/asks/notify-outcome.ts";
 import type { SourcePassage } from "../../kernel/agent/runs/events.ts";
 import { capabilityAccess } from "../../kernel/identity/capabilities.ts";
 import { readableSourceIds, type SourceSummary } from "../../kernel/identity/visibility.ts";
@@ -11,7 +15,6 @@ import { classify } from "../../kernel/modules/context-classes.ts";
 import { runTaskLabel } from "../../kernel/modules/model-tasks.ts";
 import { metric, originOf, ratio, refRun, refs, type Ctx } from "./counting.ts";
 import { section } from "./meta.ts";
-import { runNotices } from "./sections.ts";
 import type { RunRow } from "./slots.ts";
 import { tokenUsage } from "./tokens.ts";
 import type { RecordRef, Section } from "./types.ts";
@@ -71,8 +74,34 @@ function storedSources(c: Ctx): RecordRef[] {
   return records;
 }
 
+// 当前档位跟材料详情一致。先按次数和到期时间取候选，只为可见的会话算档位。
+type Pace = { demoted: RecordRef[]; temporary: RecordRef[] };
+const paceByContext = new WeakMap<Ctx, Pace>();
+function currentPace(c: Ctx) {
+  if (runFiltered(c.f)) return;
+  const cached = paceByContext.get(c);
+  if (cached) return cached;
+  const pace: Pace = { demoted: [], temporary: [] };
+  const threshold = c.app.config.ingest.tiers.demoteAfterEmpty;
+  const candidates = all<{ id: string }>(c.app.db,
+    `select id from sources where ? > 0 and reading_empty >= ? and kind = 'chat'
+     union select source_id from source_reading_pace where expires_at > ? and cancelled_at is null`, threshold, threshold, now());
+  if (candidates.length) for (const { id, title } of visibleMaterials(c, candidates.map(s => s.id)).values()) {
+    const source = getSource(c.app, id);
+    const choice = readingPace(c.app, source, c.viewer);
+    if (choice.fixed || choice.tier === "store") continue;
+    const record = { id, at: source.updatedAt, label: title, link: `#/sources/${encodeURIComponent(id)}` };
+    if (choice.demoted.active) pace.demoted.push(record);
+    if (choice.temporary) pace.temporary.push(record);
+  }
+  paceByContext.set(c, pace);
+  return pace;
+}
+
 export function hasYield(c: Ctx) {
-  return backgroundRuns(c).length > 0 || storedSources(c).length > 0;
+  if (backgroundRuns(c).length || storedSources(c).length) return true;
+  const pace = currentPace(c);
+  return !!(pace?.demoted.length || pace?.temporary.length);
 }
 
 // 一个版本一批。聊天按行号排序，重叠的区间并在一起；只相邻的两次读取各算各的。
@@ -209,7 +238,8 @@ function results(c: Ctx, runs: Map<string, RunRow>) {
     if (a.kind === "question") add(a.run_id, "asks");
     else writes.add(a.run_id);
   }
-  for (const n of runNotices(c, "run")) if (runs.has(n.run_id) && (c.owner || n.user_id === c.viewer)) add(n.run_id, "notifications");
+  for (const n of runNotices(c.app, { by: "run", start: c.f.start, end: c.f.end }))
+    if (runs.has(n.run_id) && (c.owner || n.user_id === c.viewer)) add(n.run_id, "notifications");
   return { counts, writes, reads, materials, tiers, follows };
 }
 
@@ -229,6 +259,11 @@ export function yieldSection(c: Ctx): Section {
   const stored = storedSources(c);
   if (stored.length) s.metrics.push(metric(c, "yield:tier:store:sources", "只入库 · 材料", stored.length, stored, "份",
     "所选日期内最后更新、当前只入库的追加材料。", { table: "按精读档位", row: "只入库", col: "材料" }));
+  const pace = currentPace(c);
+  if (pace && hasYield(c)) {
+    s.metrics.push(metric(c, "yield:pace:demoted", "当前自动降档的会话", pace.demoted.length, pace.demoted, "个"),
+      metric(c, "yield:pace:temporary", "生效中的临时设置", pace.temporary.length, pace.temporary, "个"));
+  }
   if (!runs.size) return s;
   const { counts, writes, reads, materials, tiers, follows } = results(c, runs);
   const usage = tokenUsage(c);

@@ -12,6 +12,24 @@ type Context = { urgency?: string; replacedBy?: string; bundle?: string[]; pushe
 type Row = { id: string; at: string; read_at: string | null; context: string | null; outcome: Outcome };
 const empty = (): OutcomeStats => ({ sent: 0, acted: 0, known: 0, read: 0, unread: 0, negative: 0 });
 
+/** 数据页按通知或运行日期汇总提醒。精读结束时只查刚读过的这一批。 */
+export function runNotices(app: App, query: { by: "notice"; userId: string; start: string; end: string }
+  | { by: "run"; start: string; end: string } | { by: "id"; runId: string }) {
+  const { by } = query;
+  const [start, end] = by === "id" ? [null, null] : [query.start, query.end];
+  // 用文本表达式和 JSON 表达式比较，SQLite 才能走 notifications_run。
+  return all<{ id: string; at: string; outcome: string | null; run_id: string; user_id: string }>(app.db,
+    `with notices as not materialized (
+      select id, at, outcome, user_id, json_extract(context, '$.runId') run_id from notifications
+      where coalesce(json_extract(context, '$.urgency'), '') != 'silent' and json_extract(context, '$.replacedBy') is null and json_extract(context, '$.bundle') is null
+        and coalesce(outcome, '') != 'bundled')
+     select * from notices where ? = 'notice' and user_id = ? and at >= ? and at < ?
+     union all
+     select n.* from runs r cross join notices n where ? = 'run' and r.created_at >= ? and r.created_at < ? and n.run_id = (r.id || '')
+     union all
+     select * from notices where run_id = ?`, by, by === "notice" ? query.userId : null, start, end, by, start, end, by === "id" ? query.runId : null);
+}
+
 /** Resolve only cited source IDs: primary-key lookups, never a scan of the source library. */
 function chats(app: App, refs: string[] = []) {
   const ids = [...new Set(refs.flatMap((ref) => /^src:([\w-]+)(?:#|$)/.exec(ref)?.[1] ?? []))];

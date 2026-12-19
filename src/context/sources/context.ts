@@ -4,7 +4,7 @@ export const contextDeclarations: readonly ContextDeclaration[] = [
   {
     id: "sources", label: "材料", switchable: false,
     scopes: ["personal", "space"],
-    storage: { tables: ["sources", "chunks", "symbols", "code_refs", "source_findings", "source_notes"] },
+    storage: { tables: ["sources", "chunks", "symbols", "code_refs", "source_findings", "source_notes", "source_reading_pace"] },
     read: {
       tools: ["search", "scan", "find_symbol", "read_source", "source_outline", "list_sources", "read_findings"],
       search: true,
@@ -13,7 +13,7 @@ export const contextDeclarations: readonly ContextDeclaration[] = [
     },
     write: {
       tools: [
-        "import_url", "save_note", "write_file", "move_file", "describe_source", "classify_source", "set_source_attention",
+        "import_url", "save_note", "write_file", "move_file", "describe_source", "classify_source", "set_source_attention", "set_reading_pace",
         "annotate_source", "review_notes", "record_findings", "revise_source_finding", "lark_wiki_crawl", "peer_read",
         "save_rule", "save_situation", "wake",
       ],

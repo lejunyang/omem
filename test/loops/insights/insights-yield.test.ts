@@ -2,6 +2,7 @@ import { rmSync } from "node:fs";
 import { afterEach, beforeEach, expect, it } from "vitest";
 import { callTool } from "../../../src/agents/tools.ts";
 import { readsOf } from "../../../src/context/sources/findings.ts";
+import { ingestKept } from "../../../src/context/sources/intake/ingest-result.ts";
 import { run } from "../../../src/core/db.ts";
 import { createSpace } from "../../../src/core/spaces.ts";
 import { addMember, createUser, removeMember } from "../../../src/core/users.ts";
@@ -111,6 +112,58 @@ it("精读按事项去重、按变化逐条计数，合掉的跟进含预判跳�
   expect(insightBreakdown(app, member.id, period, "yield:ingest:itemChanges").records).toMatchObject([{ id: "read", value: 2 }]);
 });
 
+it("精读计入提醒的标准和数据页相同，工作线变化和普通工具写入不算精读产出", () => {
+  for (const runId of ["quiet", "notice", "line", "item"]) task(runId, "ingest", "owner", "personal");
+  for (const [id, context] of Object.entries({
+    silent: { runId: "quiet", urgency: "silent" }, old: { runId: "quiet", replacedBy: "n" },
+    bundle: { runId: "quiet", bundle: ["n"] }, bundled: { runId: "quiet" }, n: { runId: "notice" },
+  })) {
+    run(app.db, "insert into notifications(id,at,title,user_id,context,outcome) values(?,?,'提醒','owner',?,?)",
+      id, at, JSON.stringify(context), id === "bundled" ? "bundled" : null);
+  }
+  event("quiet", 1, "tool-write", { name: "set_reading_pace" });
+  for (const [id, kind] of [["line", "line"], ["item", "todo"]]) {
+    run(app.db, "insert into items(id,space_id,kind,title,created_at,updated_at) values(?,'personal',?,'项目 A',?,?)", id, kind, at, at);
+    run(app.db, "insert into item_events(item_id,at,kind,text,run_id) values(?,?,'note','进展',?)", id, at, id);
+  }
+  expect(ingestKept(app, "quiet")).toBe(false);
+  expect(ingestKept(app, "notice")).toBe(true);
+  expect(ingestKept(app, "line")).toBe(false);
+  expect(ingestKept(app, "item")).toBe(true);
+  expect(insightBreakdown(app, "owner", period, "yield:ingest:notifications").records).toMatchObject([{ id: "notice", value: 1 }]);
+});
+
+it("按当前档位数自动降档和临时设置，排除过期、取消、手动固定和查看者看不到的会话", () => {
+  const member = createUser(app, { id: "member-f", name: "小林" });
+  createSpace(app, { id: "shared", name: "项目 A" });
+  addMember(app, "shared", member.id);
+  for (const id of ["project", "temporary", "fixed", "expired", "cancelled", "hidden", "private"]) {
+    chat(id, `材料 ${id}`, id === "private" ? "personal" : "shared");
+  }
+  run(app.db, "update sources set uri='lark:oc_project', reading_empty=3 where id='project'");
+  run(app.db, `insert into profile_facts(id,subject,aspect,text,kind_code,refs,by,created_at,updated_at)
+    values('p','chat:oc_project','kind','项目群','project','["src:project#L1"]','owner',?,?)`, at, at);
+  run(app.db, "update sources set visibility='restricted' where id='hidden'");
+  run(app.db, "update sources set reading_tier='normal',reading_tier_by='owner' where id='fixed'");
+  const future = new Date(Date.now() + 3600_000).toISOString();
+  const past = new Date(Date.now() - 3600_000).toISOString();
+  for (const id of ["temporary", "fixed", "expired", "cancelled", "hidden", "private"]) {
+    run(app.db, `insert into source_reading_pace(source_id,user_id,tier,reason,expires_at,cancelled_at)
+      values(?,'owner','follow','临近发布',?,?)`, id, id === "expired" ? past : future, id === "cancelled" ? past : null);
+  }
+  const view = { ...period, compare: true };
+  const [s] = insights(app, member.id, view, onlyYield).sections;
+  const pace = s.metrics.filter(m => m.key.startsWith("yield:pace:"));
+  expect(pace).toMatchObject([{ key: "yield:pace:demoted", value: 1 }, { key: "yield:pace:temporary", value: 1 }]);
+  expect(pace.some(m => m.previous !== undefined)).toBe(false);
+  expect(insightBreakdown(app, member.id, view, "yield:pace:demoted").records).toMatchObject([{ id: "project", link: "#/sources/project" }]);
+  expect(insightBreakdown(app, member.id, view, "yield:pace:temporary").records).toMatchObject([{ id: "temporary" }]);
+  expect(insightBreakdown(app, "owner", { ...period, space: "shared" }, "yield:pace:temporary").value).toBe(2);
+  expect(insightBreakdown(app, "owner", period, "yield:pace:temporary").value).toBe(3);
+  removeMember(app, "shared", member.id);
+  expect(insights(app, member.id, view, onlyYield).sections).toEqual([]);
+});
+
 it("按档位数可见材料和实际精读的批次，同档去重，轻判跳过只算材料", () => {
   const member = createUser(app, { id: "member-d", name: "小林" });
   createSpace(app, { id: "shared", name: "项目 A" });
@@ -159,7 +212,11 @@ it("所选日期只有只入库的追加材料，概览和明细仍显示可见�
   run(app.db, "update sources set visibility='restricted' where id='hidden'");
   expect(insightsOverview(app, member.id, period).index.map(s => s.id)).toContain("yield");
   const [s] = insights(app, member.id, period, onlyYield).sections;
-  expect(s.metrics).toMatchObject([{ key: "yield:tier:store:sources", value: 1 }]);
+  expect(s.metrics).toMatchObject([
+    { key: "yield:tier:store:sources", value: 1 },
+    { key: "yield:pace:demoted", value: 0 },
+    { key: "yield:pace:temporary", value: 0 },
+  ]);
   expect(insightBreakdown(app, member.id, period, "yield:tier:store:sources").records).toMatchObject([{ id: "stored", link: "#/sources/stored" }]);
   expect(insights(app, member.id, { ...period, origin: "background" }, onlyYield).sections).toEqual([]);
   expect(insights(app, "owner", { ...period, space: "personal" }, onlyYield).sections).toEqual([]);

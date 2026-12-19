@@ -29,6 +29,7 @@ const coreTasks: readonly ModelTask[] = [
   { id: "agent:assistant", label: "后台助手任务", lane: "P2" },
   { id: "notify-learn", label: "学习通知偏好", lane: "P2" },
   { id: "ingest-precheck", label: "新增材料精读预判", lane: "P2", onNoJudge: "run" },
+  { id: "ingest-condition", label: "精读临时条件", lane: "P2", onNoJudge: "run" },
   { id: "ingest:ingest", label: "新增材料精读", lane: "P2" },
   { id: "ingest-shadow:ingest", label: "新增材料对照精读", lane: "P2" },
   { id: "archive:archivist", label: "自动归档", lane: "P2" },
