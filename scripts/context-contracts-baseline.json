@@ -125,9 +125,6 @@
     "implementation | item-takeover | read | asks | src/loops/flows/takeover.ts | - | SQL read asks": 3,
     "implementation | item-takeover | read | asks | src/loops/flows/takeover.ts | - | 封装 read src/kernel/asks/asks.ts:createAsk": 3,
     "implementation | item-takeover | read | asks | src/loops/flows/takeover.ts | - | 封装 read src/kernel/asks/asks.ts:getAsk": 1,
-    "implementation | items.lines | read | flows | src/context/items/changes/lifecycle.ts | - | SQL read item_flow_reviews": 1,
-    "implementation | items.lines | read | flows | src/context/items/changes/lifecycle.ts | - | SQL read item_flows": 5,
-    "implementation | items.lines | read | flows | src/context/items/members/shared-lines.ts | - | SQL read flow_objects": 1,
     "implementation | items.lines | read | memory | src/context/items/members/shared-lines.ts | - | SQL read memories": 1,
     "implementation | items.lines | read | memory | src/context/items/work/lines.ts | - | SQL read memories": 1,
     "implementation | items.lines | write | metrics | src/context/items/changes/lifecycle.ts | - | SQL write metrics": 2,
@@ -207,5 +204,5 @@
     "implementation | wiki.coverage | read | items | src/context/wiki/coverage.ts | - | SQL read item_materials": 1,
     "implementation | wiki.coverage | read | items | src/context/wiki/coverage.ts | - | SQL read items": 1
   },
-  "ambiguities": 1232
+  "ambiguities": 1227
 }

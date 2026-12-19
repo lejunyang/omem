@@ -1,6 +1,7 @@
 import { all, iterate } from "../../core/db.ts";
 import { personalSpaceId } from "../../core/users.ts";
 import { now } from "../../core/util.ts";
+import { teamLineResults } from "../../context/items/members/team-line-results.ts";
 import { effectiveLevel } from "../../context/sources/intake/attention.ts";
 import { readingPace } from "../../context/sources/intake/reading.ts";
 import type { ReadingStoreChange } from "../../context/sources/intake/reading-store.ts";
@@ -19,7 +20,7 @@ import { classify } from "../../kernel/modules/context-classes.ts";
 import { runTaskLabel } from "../../kernel/modules/model-tasks.ts";
 import { proposalFromRow, type ProposalRow } from "../../kernel/proposals/repository.ts";
 import { proposalVisible } from "../../kernel/proposals/service.ts";
-import { aiOf, metric, originOf, ratio, refRun, refs, type Ctx } from "./counting.ts";
+import { aiOf, matchesFilters, metric, originOf, ratio, refRun, refs, type Ctx } from "./counting.ts";
 import { section } from "./meta.ts";
 import type { RunRow } from "./slots.ts";
 import { tokenUsage } from "./tokens.ts";
@@ -124,8 +125,24 @@ function currentPace(c: Ctx) {
   return pace;
 }
 
+// 巡检运行属于宿主。按空间筛选时，问进度这行看的是线所在的空间。
+const lineResults = new WeakMap<Ctx, ReturnType<typeof teamLineResults>>();
+function lineAsks(c: Ctx) {
+  if (!c.owner || c.app.config.work.teamLines.ask === "off") return;
+  if (!lineResults.has(c)) {
+    const filter = { ...c.f, space: undefined };
+    const ids = new Set(c.base.filter(r => r.kind === "heartbeat" && matchesFilters(filter, r)).map(r => r.id));
+    const lines = c.f.space && new Set(all<{ id: string }>(c.app.db,
+      "select id from items where space_id = ? and kind = 'line'", c.f.space).map(i => i.id));
+    lineResults.set(c, teamLineResults(c.app, Date.parse(c.f.start), Date.parse(c.f.end),
+      (line, _item, run) => ids.has(run) && (!lines || lines.has(line))));
+  }
+  const result = lineResults.get(c)!;
+  if (result.asked.length || result.noChat.length) return result;
+}
+
 export function hasYield(c: Ctx) {
-  if (backgroundRuns(c).length || storedSources(c).length) return true;
+  if (backgroundRuns(c).length || storedSources(c).length || lineAsks(c)) return true;
   const pace = currentPace(c);
   return !!(pace?.demoted.length || pace?.temporary.length || pace?.fixed.length || pace?.pending.length);
 }
@@ -305,6 +322,15 @@ export function yieldSection(c: Ctx): Section {
     groups.get(r.kind)!.push(r);
   }
   const stored = storedSources(c);
+  const asks = lineAsks(c);
+  if (asks) {
+    const row = "团队线问进度";
+    for (const [key, col] of [["asked", "提问"], ["answered", "已答"], ["unanswered", "没回答"], ["noChat", "没处问"]] as const) {
+      const records = asks[key].map(({ runId, itemId, at }) => ({ id: itemId, at, label: row, link: `#/runs/${runId}` }));
+      s.metrics.push(metric(c, `yield:team-line:${key}`, `${row} · ${col}`, records.length, records,
+        key === "noChat" ? "件" : "次", undefined, { table: "按运行种类", row, col }));
+    }
+  }
   if (stored.length) s.metrics.push(metric(c, "yield:tier:store:sources", "只入库 · 材料", stored.length, stored, "份",
     "所选日期内最后更新、当前只入库的追加材料。", { table: "按精读档位", row: "只入库", col: "材料" }));
   const pace = currentPace(c);

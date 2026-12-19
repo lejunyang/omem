@@ -5,7 +5,7 @@ import { startServer } from "../../../../src/app/http/server.ts";
 import * as db from "../../../../src/core/db.ts";
 import { createSpace } from "../../../../src/core/spaces.ts";
 import { addMember, createApiToken, createUser, personalSpaceId } from "../../../../src/core/users.ts";
-import { teamLineOverview } from "../../../../src/context/items/members/line-overview.ts";
+import { teamLineOverview, teamLineProgressItems } from "../../../../src/context/items/members/line-overview.ts";
 import { addPerson } from "../../../../src/context/items/members/people.ts";
 import { upsertItem, type Item } from "../../../../src/context/items/store.ts";
 import { upsertSource } from "../../../../src/context/sources/store.ts";
@@ -149,6 +149,67 @@ it("材料、聊天引用和当前发现都能关联群，移除的群不再算�
   expect(missing()).toEqual(["attached", "cited", "found", "none"]);
   saveContext(app, { kind: "item", id: ctx.id, chats: ["oc_new"], added: ["oc_new"] });
   expect(missing()).toEqual([]);
+});
+
+it("问进度先取事项最近有消息的群，再用线绑定的群，忽略私聊和移除的群", () => {
+  app.config.work.teamLines.ask = "group";
+  const source = (chat: string) => upsertSource(app, { spaceId: "proj", kind: "chat", uri: `lark:${chat}`, title: "项目 A", text: "准备交付" });
+  item("linked", "xl", { sourceRefs: [`src:${source("oc_recent").id}#L1`] });
+  material("linked", "source", source("oc_old").id);
+  material("linked", "source", source("oc_private").id);
+  db.run(app.db, "insert into lark_cursors(chat_id,chat_mode) values('oc_private','p2p')");
+  for (const [i, chat] of ["oc_old", "oc_recent", "oc_private", "oc_line"].entries())
+    db.run(app.db, "insert into lark_messages(chat_id,message_id,create_ms) values(?,?,?)", chat, `om_${i}`, now - 10 + i);
+  item("plain", "xl");
+  material("plain", "conversation", ensureConversation(app, { spaceId: "proj" }));
+  const groups = () => Object.fromEntries(teamLineProgressItems(app, line, now, 5).map(i => [i.id, i.chatId]));
+  expect(groups()).toEqual({ linked: "oc_recent", plain: null });
+  const c = saveContext(app, { kind: "item", itemId: line.id, chats: ["oc_line"], added: ["oc_line"] });
+  expect(groups()).toEqual({ linked: "oc_recent", plain: "oc_line" });
+  db.run(app.db, "insert into item_chat_follow(item_id,chat_id,state,updated_at) values('linked','oc_recent','removed',?)", ago(1));
+  expect(groups().linked).toBe("oc_old");
+  saveContext(app, { id: c.id, kind: "item", dropped: ["oc_old"] });
+  expect(groups().linked).toBe("oc_line");
+});
+
+it("按事项挂的飞书话题取群，机器人私聊不算", () => {
+  app.config.work.teamLines.ask = "group";
+  item("thread", "xl");
+  for (const [i, chat] of ["oc_a", "oc_b", "oc_private"].entries()) {
+    const c = ensureConversation(app, { spaceId: "proj", channel: "lark", externalId: chat + "#omt_topic" });
+    db.run(app.db, "update conversations set settings = ? where id = ?", JSON.stringify({ group: chat !== "oc_private" }), c);
+    db.run(app.db, "insert into messages(id,conversation_id,role,text,created_at) values(?,?,'user','进展',?)", `msg_${i}`, c, ago(4 - i));
+    material("thread", "conversation", c);
+  }
+  db.run(app.db, "insert into lark_messages(chat_id,message_id,create_ms) values('oc_a','om_elsewhere',?)", now - 10);
+  expect(teamLineProgressItems(app, line, now, 5)[0].chatId).toBe("oc_b");
+});
+
+it("线主人失去读取权限后，该线没有能问的事项", () => {
+  app.config.work.teamLines.ask = "group";
+  item("task", "xl", { updatedAt: ago(6) });
+  db.run(app.db, "update users set disabled_at=? where id='xw'", ago(1));
+  expect(teamLineProgressItems(app, line, now, 5)).toEqual([]);
+});
+
+it("巡看用线主人能读的本空间全部事项，跳过独自推进和先放着的事", () => {
+  app.config.work.teamLines.ask = "group";
+  item("solo", "xw");
+  item("later", "xw", { status: "snoozed", waitingOn: "小林" });
+  item("hidden", "xl", { status: "waiting" });
+  item("away", "xw", { spaceId: personalSpaceId("xw"), waitingOn: "小林" });
+  item("together", "xw", { waitingOn: "user:xl" });
+  item("parent", "xw");
+  item("child", "xl", { parentId: "parent" });
+  item("stage", "xw");
+  db.run(app.db, "insert into item_flows(item_id,flow_id,definition,started_by,started_at,updated_at) values('stage','f','{}','xw',?,?)", ago(9), ago(9));
+  db.run(app.db, "insert into item_stages(item_id,stage_id,state,assignee,since,updated_at) values('stage','s','doing','xl',?,?)", ago(9), ago(9));
+  db.withinTx(app.db, () => {
+    for (let i = 0; i < 200; i++) item(`task-${i}`, "xl", { updatedAt: ago(8) });
+  });
+  const ids = teamLineProgressItems(app, line, now, 5).map(i => i.id);
+  expect(ids).toHaveLength(204);
+  expect(ids.slice(200)).toEqual(["parent", "stage", "together", "child"]);
 });
 
 it("线详情同类权限，读不到返回 403 或 404，个人线和没挂人的线返回 400", async () => {

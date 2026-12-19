@@ -4,7 +4,11 @@ import type { App } from "../../../core/app.ts";
 import { contextActive } from "../../../kernel/modules/context-state.ts";
 
 /** 同一件事挂到共同的线上，线的新变化按关注点告诉线上的人（members/shared-lines.ts sharedLinesDue）。 */
-export async function sharedLinesDue(app: App): Promise<{ joined: number; told: number }> {
+export async function sharedLinesDue(app: App, runId?: string): Promise<{ joined: number; told: number }> {
   if (!contextActive("lines")) return { joined: 0, told: 0 };
-  return (await import("../members/shared-lines.ts")).sharedLinesDue(app);
+  const result = await (await import("../members/shared-lines.ts")).sharedLinesDue(app);
+  if (runId && app.config.work.teamLines.ask !== "off") {
+    await (await import("../members/team-line-ask.ts")).askTeamLines(app, runId);
+  }
+  return result;
 }

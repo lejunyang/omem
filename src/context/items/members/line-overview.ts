@@ -4,12 +4,13 @@ import { nameForOthers } from "../../../core/users.ts";
 import { HttpError, zonedParts, zoneMidnight } from "../../../core/util.ts";
 import { capabilityAccess } from "../../../kernel/identity/capabilities.ts";
 import { requireOpenClass } from "../../../kernel/modules/context-classes.ts";
-import { chatSourceLinks } from "../../sources/profiles.ts";
+import { chatSourceLinks, lastGroupMessage } from "../../sources/profiles.ts";
 import { itemAccess } from "../access.ts";
 import { getItem, isClosed, toItem, type Item, type ItemRow } from "../store.ts";
 import { chatFollowChoices, larkChatOfUri } from "../work/chat-follow-state.ts";
 import { seesItem, seesLine, viewerOf } from "./member-work.ts";
 import { joinableLine } from "./people.ts";
+import { teamLineAskCounts } from "./team-line-results.ts";
 
 const DAY = 86_400_000;
 const LIMIT = 200;
@@ -18,11 +19,14 @@ type Detail = Pick<Item, "id" | "title" | "status" | "kind" | "dueAt" | "waiting
 };
 type Wait = { from: string; to: string; itemIds: string[] };
 
-type Row = ItemRow & { user_name: string; progress: string | null; link_kind: string | null; ref: string | null };
+type Row = ItemRow & {
+  user_name: string; progress: string | null; link_kind: string | null; ref: string | null;
+  channel: string | null; settings: string | null; last_message: string | null; answered_at: string | null;
+};
 
 // 只登记了跟进人的 linked 事项不在树上。先按事项汇总时间线，再关联会话，避免事件和会话相乘。
 // 进展沿用事项收尾的人工操作和带来源的记录，排除系统自动跟群等带来源的事件。
-function overviewRows(app: App, lineId: string) {
+function overviewRows(app: App, lineId: string, forAsk: boolean) {
   return all<Row>(app.db, `with recursive branch(id, depth) as (
       select id, 0 from items where id = ?
       union all select i.id, b.depth + 1 from items i join branch b on i.parent_id = b.id where i.status <> 'candidate'
@@ -30,39 +34,54 @@ function overviewRows(app: App, lineId: string) {
       select e.item_id, max(e.at) as last_at from item_events e join branch b on b.id = e.item_id
       where e.kind not in ('auto','reminded','reminder-failed','expiry-review') and e.actor not in ('host','system')
         and (e.actor in ('user','owner','person') or e.source_refs <> '[]') group by e.item_id
-    ), links(item_id, kind, ref) as (
-      select m.item_id, m.kind, coalesce(c.external_id, m.ref)
-        from item_materials m join branch b on b.id = m.item_id left join conversations c on m.kind = 'conversation' and c.id = m.ref
+    ), links(item_id, kind, ref, answered_at) as (
+      select m.item_id, m.kind, m.ref, null from item_materials m join branch b on b.id = m.item_id
         where m.kind in ('conversation', 'source')
-      union all select f.item_id, 'finding', f.chat_id from source_findings f join branch b on b.id = f.item_id
+      union all select f.item_id, 'finding', f.chat_id, null from source_findings f join branch b on b.id = f.item_id
         where f.chat_id is not null and f.superseded_at is null and f.retracted = 0
-      union all select r.item_id, 'removed', r.chat_id from item_chat_follow r join branch b on b.id = r.item_id
+      union all select r.item_id, 'removed', r.chat_id, null from item_chat_follow r join branch b on b.id = r.item_id
         where r.state = 'removed'
+      union all select s.item_id, 'stage', s.assignee, null from item_stages s join branch b on b.id = s.item_id
+        join item_flows f on f.item_id = s.item_id
+        where ? = 1 and s.assignee is not null and s.state in ('doing','blocked','gated') and f.ended_at is null
+      union all select c.item_id, 'answer', cast(a.context as text), c.at from item_changes c join branch b on b.id = c.item_id
+        join asks a on a.id = substr(c.source_key, 5) where ? = 1 and c.origin = 'member'
     )
-    select i.*, coalesce(u.name, i.user_id) as user_name, p.last_at as progress, l.kind as link_kind, l.ref
+    select i.*, coalesce(u.name, i.user_id) as user_name, p.last_at as progress, l.kind as link_kind, coalesce(c.external_id, l.ref) as ref,
+      l.answered_at, c.channel, c.settings,
+      case when ? = 1 and c.id is not null then (select max(m.created_at) from messages m where m.conversation_id = c.id) end as last_message
       from branch b join items i on i.id = b.id left join users u on u.id = i.user_id
       left join progress p on p.item_id = i.id left join links l on l.item_id = i.id
-      order by b.depth, i.created_at, i.id`, lineId);
+      left join conversations c on l.kind = 'conversation' and c.id = l.ref
+      order by b.depth, i.created_at, i.id`, lineId, Number(forAsk), Number(app.config.work.teamLines.ask !== "off"), Number(forAsk));
 }
 
 /** 和 chatOpenItems 一样看聊天材料、有效发现和来源引用。线自己加的群适用于全线，子项的群只算在自己身上。 */
-function withoutChat(app: App, line: Item, open: Item[], rows: Row[]) {
+function linkedChats(app: App, line: Item, open: Item[], rows: Row[], forAsk: boolean) {
   const { added, dropped } = chatFollowChoices(app, line.id);
-  if (added.size || !open.length) return [];
+  const linked = new Map<string, Map<string, number>>();
+  linked.set(line.id, new Map([...added].map(chat => [chat, 0])));
+  if ((!forAsk && added.size) || !open.length) return linked;
   const sources = new Map<string, string[]>();
   for (const item of [line, ...open]) {
     sources.set(item.id, item.sourceRefs.filter(r => r.startsWith("src:")).map(r => r.slice(4).split("#")[0]));
   }
   const removed = new Set(rows.filter(r => r.link_kind === "removed").map(r => r.id + ":" + r.ref));
-  const linked = new Set<string>();
-  function link(id: string, chat: string) {
-    if (!dropped.has(chat) && !removed.has(id + ":" + chat)) linked.add(id);
+  function link(id: string, chat: string, at = 0) {
+    if (dropped.has(chat) || removed.has(id + ":" + chat)) return;
+    if (!linked.has(id)) linked.set(id, new Map());
+    const chats = linked.get(id)!;
+    chats.set(chat, Math.max(at, chats.get(chat) ?? 0));
   }
-  for (const { id, link_kind, ref } of rows) {
+  for (const { id, link_kind, ref, channel, settings, last_message } of rows) {
     const refs = sources.get(id);
     if (!refs || !ref) continue;
     if (link_kind === "source") refs.push(ref);
-    if (link_kind === "finding" || link_kind === "conversation") link(id, ref.split("#")[0]);
+    if (link_kind === "finding") link(id, ref.split("#")[0]);
+    if (link_kind === "conversation") {
+      if (forAsk && (!channel?.startsWith("lark") || JSON.parse(settings!).group === false)) continue;
+      link(id, ref.split("#")[0], last_message ? Date.parse(last_message) : 0);
+    }
   }
   const ids = [...new Set([...sources.values()].flat())];
   if (ids.length) {
@@ -72,14 +91,36 @@ function withoutChat(app: App, line: Item, open: Item[], rows: Row[]) {
       if (chat) link(id, chat);
     }
   }
-  return linked.has(line.id) ? [] : open.filter(i => !linked.has(i.id)).map(i => i.id);
+  return linked;
 }
 
-/** 共同的线的近况。先按线详情的可见范围取事项，汇总和等待关系都在裁剪明细前计算。 */
-export function teamLineOverview(app: App, lineId: string, viewerId: string, now = Date.now(), stallDays = 5, spaces?: readonly string[] | null) {
-  const line = getItem(app, lineId);
+/** 有关联话题的先比较话题发言时间。只挂了群时，才比较整群的最近消息。 */
+function recentGroups(app: App, linked: Map<string, Map<string, number>>) {
+  const ids = [...new Set([...linked.values()].flatMap(chats => [...chats.keys()]))].filter(id => id.startsWith("oc_"));
+  const result = new Map<string, string>();
+  const latest = new Map(ids.map(id => [id, lastGroupMessage(app, id)]));
+  for (const [id, chats] of linked) {
+    let last = -1, latestConversation = 0;
+    for (const [chat, at] of chats) {
+      const captured = latest.get(chat);
+      if (captured == null) continue;
+      if (at > latestConversation || (at === latestConversation && captured > last)) {
+        result.set(id, chat);
+        latestConversation = at;
+        last = captured;
+      }
+    }
+  }
+  return result;
+}
+
+function overviewData(app: App, line: Item, viewerId: string, now: number, stallDays: number, spaces: readonly string[] | null | undefined, forAsk: boolean) {
+  const lineId = line.id;
   const access = capabilityAccess(app, viewerId);
-  if (!itemAccess(app, viewerId, line, "read", access)) throw new HttpError(404, "工作线不存在");
+  if (!itemAccess(app, viewerId, line, "read", access)) {
+    if (forAsk) return null;
+    throw new HttpError(404, "工作线不存在");
+  }
   if (spaces && !spaces.includes(line.spaceId)) throw new HttpError(403, "这条线不在这次运行能用的空间里");
   requireOpenClass("items", line, `读工作线 ${line.id}`);
   const members = all<{ user_id: string; name: string }>(app.db,
@@ -99,10 +140,19 @@ export function teamLineOverview(app: App, lineId: string, viewerId: string, now
   });
   const people = new Map(members.map(p => [p.user_id, person(p.user_id, p.name)]));
 
-  const rows = overviewRows(app, lineId);
+  const rows = overviewRows(app, lineId, forAsk);
+  const unique = new Map<string, Row>();
+  const together = new Set<string>();
+  for (const row of rows) {
+    const item = unique.get(row.id) ?? row;
+    // 成员回答经 recordChange 写入变化台账，和事项事件一起算进展。
+    if (row.answered_at && row.answered_at > (item.progress ?? "") && JSON.parse(row.ref!).teamLineId === lineId) item.progress = row.answered_at;
+    if (row.link_kind === "stage" && row.ref !== line.userId) together.add(row.id);
+    unique.set(row.id, item);
+  }
   const visible = new Set([lineId]);
   const open: (Item & { lastProgressAt: string })[] = [];
-  for (const row of new Map(rows.map(r => [r.id, r])).values()) {
+  for (const row of unique.values()) {
     if (row.id === lineId) continue;
     const item = toItem(row);
     if (!itemAccess(app, viewerId, item, "read", access) || !visible.has(row.parent_id!) ||
@@ -141,9 +191,29 @@ export function teamLineOverview(app: App, lineId: string, viewerId: string, now
   const due = (i: Detail) => i.dueAt ? Date.parse(i.dueAt) : Infinity;
   items.sort((a, b) => Number(due(b) < now) - Number(due(a) < now) || b.stalledDays - a.stalledDays ||
     Number(due(b) <= soon) - Number(due(a) <= soon) || due(a) - due(b));
+  return { people, waits, items, visible, open, together, linked: linkedChats(app, line, open, rows, forAsk) };
+}
+
+/** 共同的线的近况。先按线详情的可见范围取事项，汇总和等待关系都在裁剪明细前计算。 */
+export function teamLineOverview(app: App, lineId: string, viewerId: string, now = Date.now(), stallDays = 5, spaces?: readonly string[] | null) {
+  const line = getItem(app, lineId);
+  const { people, waits, items, visible, open, linked } = overviewData(app, line, viewerId, now, stallDays, spaces, false)!;
+  const noChat = linked.get(lineId)!.size ? [] : open.filter(i => !linked.has(i.id)).map(i => i.id);
   return {
     line: { id: line.id, title: line.title, ownerId: line.userId, spaceId: line.spaceId },
     people: [...people.values()], items: items.slice(0, LIMIT), more: items.length > LIMIT,
-    waits: [...waits.values()], noChat: withoutChat(app, line, open, rows), generatedAt: new Date(now).toISOString(),
+    waits: [...waits.values()], noChat, generatedAt: new Date(now).toISOString(),
+    ...(app.config.work.teamLines.ask === "off" ? {} : { asks: teamLineAskCounts(app, lineId, visible, now) }),
   };
+}
+
+/** 巡看按线主人的可见范围看完整清单。只有其他人也参与的事才问线主人。 */
+export function teamLineProgressItems(app: App, line: Item, now: number, stallDays: number) {
+  const data = overviewData(app, line, line.userId, now, stallDays, [line.spaceId], true);
+  if (!data) return [];
+  const { items, open, linked, together } = data;
+  const groups = recentGroups(app, linked);
+  for (const item of open) if (item.userId !== line.userId) together.add(item.parentId!);
+  return items.filter(i => i.status !== "snoozed" && (i.ownerId !== line.userId || together.has(i.id) ||
+    (i.blockedBy && i.blockedBy !== line.userId))).map(i => ({ ...i, chatId: groups.get(i.id) ?? groups.get(line.id) ?? null }));
 }

@@ -12,7 +12,8 @@ import type { BotRef } from "./lark-bots.ts";
 import { larkSenderNames } from "../identity/lark-sender.ts";
 import { markLarkSent } from "../cards/lark-feedback.ts";
 import { CHAT_GONE, larkErrorText } from "../messages/lark-send.ts";
-import { endTurnCard, answerNote, type ContentLookups, kv } from "./messages.ts";
+import { endTurnCard, answerNote, type ContentLookups, type Inbound, kv } from "./messages.ts";
+import { extensions } from "../../../../kernel/modules/extension-points.ts";
 import { larkUiLink } from "../ui-link.ts";
 import { larkOpenIdOf } from "../identity/open-id.ts";
 import { OWNER } from "../../../../core/users.ts";
@@ -197,7 +198,20 @@ export function registerBotReplies(app: App, ref: BotRef, client: any, channel: 
     await sent((await reply(chatId, markdown, quote, typeof meta.larkInThread === "boolean" ? meta.larkInThread : !!topic, note, { runId: cite.runId, conversationId: thread.id, ...(meta.recoverReply ? { uuid: `reply-${runId ?? omemId}` } : {}) })).messageId);
   }
 
-  return { nameOf, reply, lookups };
+  const groupAnswer = async (m: Inbound, who: (m: Inbound) => string | null, spoken: (m: Inbound, verbatim: boolean) => string) => {
+    for (const claim of extensions("groupAnswers")) {
+      if (!claim.enabled(app)) continue;
+      const userId = who(m);
+      const text = spoken(m, true).trim();
+      if (!userId || !text) return false;
+      const { chatId, messageId, rootId, topicId } = m;
+      // 和采集的 parentOf 一样，话题里默认带的根消息不算引用。
+      const parentId = topicId && m.parentId === rootId ? undefined : m.parentId;
+      if (await claim.take(app, { chatId, messageId, parentId, rootId, topicId, userId, text, at: Number(m.createTime) })) return true;
+    }
+    return false;
+  };
+  return { nameOf, reply, lookups, groupAnswer };
 }
 
 /** A failed view falls back to text with the same access, without finishing the turn a second time. */

@@ -12,7 +12,7 @@ import { lineRoutine } from "./member-routine.ts";
 import { materialViews } from "../work/materials.ts";
 import { nextOf, type NextLite } from "../work/lines.ts";
 import { pendingView } from "../pending.ts";
-import { eligiblePeople, followedLines, isShared, joinableLine, linePeople, managesLine, mayFollow, sharedLine, sharedRootOf } from "./people.ts";
+import { eligiblePeople, followedLines, isShared, joinableLine, lineAskOn, linePeople, managesLine, mayFollow, sharedLine, sharedRootOf } from "./people.ts";
 import { joinsOf } from "./shared-lines.ts";
 import { getItem, isClosed, listItems, type Item } from "../store.ts";
 import { ancestorIds, descendantIds, lineLike, MAX_DEPTH, rootOf } from "../tree.ts";
@@ -297,6 +297,7 @@ export function linePeopleView(app: App, line: Item, userId: string, visible: Se
     return [{ id: j.id, itemId: own || j.mode !== "linked" ? j.itemId : null, userId: j.userId, name: displayName(app, j.userId), mode: j.mode, basis: j.basis, auto: j.auto, at: j.at, title, mine: own }];
   });
   return {
+    ...(people.length && app.config.work.teamLines.ask !== "off" ? { settings: { ask: lineAskOn(app, line.id) } } : {}),
     people: {
       list: people.map((p) => ({ ...p, ...(p.userId === userId || userId === OWNER ? {} : { part: null, partAt: null }) })),
       can: { manage, join: !on && userId !== line.userId && mayFollow(app, userId, line), owner: userId === OWNER },

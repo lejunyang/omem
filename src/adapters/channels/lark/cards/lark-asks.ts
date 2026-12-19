@@ -259,11 +259,11 @@ function answeredCard(app: App, ask: Ask): Record<string, unknown> {
 }
 
 /** Where an ask goes in Feishu, or null when this channel is not the one to show it. */
-function targetFor(app: App, ask: Ask, ownerOpenId: string | undefined): { target: Target; chatId: string | null; bot: string } | null {
+function targetFor(app: App, ask: Ask, ownerOpenId: string | undefined): { target: Target; chatId: string | null; bot: string; scheduled?: boolean } | null {
   // A command held by the command rules sends its own card to its approver (agents/command-gate.ts).
   if (ask.handler === "command-gate") return null;
   const context = one<{ context: string | null }>(app.db, "select context from asks where id = ?", ask.id)?.context;
-  const deliverTo = (JSON.parse(context ?? "{}") as { deliverTo?: ChatAddress }).deliverTo;
+  const { deliverTo, teamLineId } = JSON.parse(context ?? "{}") as { deliverTo?: ChatAddress; teamLineId?: string };
   if (deliverTo) {
     if (deliverTo.channel !== "lark" && !deliverTo.channel.startsWith("lark:")) return null;
     const bot = botOfChannel(deliverTo.channel);
@@ -298,7 +298,8 @@ function targetFor(app: App, ask: Ask, ownerOpenId: string | undefined): { targe
   // No Feishu conversation: the person's private chat with the bot (suggestions only live under a reply).
   if (ask.kind === "suggestion") return null;
   const openId = ask.userId === OWNER ? ownerOpenId : larkOpenIdOf(app, ask.userId);
-  return openId ? { target: { userId: openId, bot: "main" }, chatId: null, bot: "main" } : null;
+  // 团队线巡看已经按收件人自己的安静时段挑过发送时间。
+  return openId ? { target: { userId: openId, bot: "main" }, chatId: null, bot: "main", scheduled: ask.handler === "member-progress" && !!teamLineId } : null;
 }
 
 /** A user's tenant-wide user_id (known from the main bot's id for them), for cards of the other bots. */
@@ -480,7 +481,7 @@ export function larkAskParts(app: App, ownerOpenId: () => string | undefined) {
       const to = targetFor(app, ask, ownerOpenId());
       if (!to) return false;
       // A deadline check can be the owner’s explicit timed reminder, not an additional nudge.
-      const scheduled = ask.handler === "item-deadline-check" && !!one(app.db, "select 1 from asks where id=? and json_extract(context,'$.scheduledReminder')=1", ask.id);
+      const scheduled = to.scheduled || (ask.handler === "item-deadline-check" && !!one(app.db, "select 1 from asks where id=? and json_extract(context,'$.scheduledReminder')=1", ask.id));
       const plan = deliveryPlan(app, { outlet: "lark", urgency: askUrgency(app, ask), scheduled });
       if (plan.when === "later") {
         run(app.db, "update asks set context = json_set(coalesce(context,'{}'), '$.deferredUntil', ?) where id = ?", plan.at!, ask.id);

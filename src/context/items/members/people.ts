@@ -79,6 +79,11 @@ export function sharedLine(app: App, id: string): Item | null {
   return item && joinableLine(app, item) && hasPeople(app, id) ? item : null;
 }
 export const isShared = (app: App, item: Pick<Item, "id" | "parentId" | "kind" | "spaceId">) => joinableLine(app, item) && hasPeople(app, item.id);
+
+/** 只有明确关掉的线才跳过总设置。 */
+export function lineAskOn(app: App, lineId: string) {
+  return !one(app.db, "select 1 from kv where key = ?", `line_ask:${lineId}`);
+}
 /** The top of an item's tree when it is a shared line (the item itself when it is one), or null. */
 export function sharedRootOf(app: App, id: string): Item | null {
   let cur = id;

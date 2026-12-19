@@ -1352,7 +1352,7 @@
       }
     },
     "on conflict": {
-      "count": 248,
+      "count": 247,
       "files": {
         "src/adapters/channels/lark/auth/lark-readers-sync.ts": 5,
         "src/adapters/channels/lark/bot/lark-bots.ts": 1,
@@ -1384,7 +1384,6 @@
         "src/context/items/changes/expiry.ts": 3,
         "src/context/items/changes/lifecycle.ts": 1,
         "src/context/items/choices.ts": 1,
-        "src/context/items/members/member-progress.ts": 1,
         "src/context/items/members/member-routine.ts": 1,
         "src/context/items/members/people.ts": 2,
         "src/context/items/members/shared-lines.ts": 1,
