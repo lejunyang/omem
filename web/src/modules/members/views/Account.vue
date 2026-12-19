@@ -6,6 +6,7 @@ import UiSelect from "../../../ui/UiSelect.vue";
 import AssistantsSettings from "../../settings/components/AssistantsSettings.vue";
 import AgentAccounts from "../../agent/components/AgentAccounts.vue";
 import MyCloudLevels from "../../agent/components/security/MyCloudLevels.vue";
+import MyDecisionPlan from "../../agent/components/decision/MyDecisionPlan.vue";
 import ModuleSlot from "../../ModuleSlot.vue";
 import NotifyOutlets from "../../asks/components/NotifyOutlets.vue";
 import UiCheckbox from "../../../ui/UiCheckbox.vue";
@@ -343,6 +344,8 @@ async function setOthers(v: string) {
   }
 }
 const ownerName = computed(() => ownerCalled(state.me));
+// 精读轻判的题: members change their own layer here (src/kernel/asks/plans/manage.ts planEditor); the owner does it in 设置 → 决策.
+const planEditor = computed(() => !!state.me && !["owner", "viewer", "observer"].includes(state.me.role));
 const routineHint = computed(() => {
   const r = routine.value;
   if (!r) return "";
@@ -551,6 +554,8 @@ onMounted(() => Promise.all([load(), loadManaged(), loadConnections(), loadToken
           </div>
         </div>
       </template>
+
+      <MyDecisionPlan v-if="planEditor" />
 
       <template v-if="sessionOthers">
         <h2 class="section-title">别人补充我的会话</h2>
