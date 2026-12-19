@@ -16,7 +16,7 @@ const profile = { name: "help-desk", description: "答疑助手", prompt: "查�
 it("checks guest settings on structured and raw saves, including tool groups and aliases", () => {
   const app = testApp();
   try {
-    expect(saveAgentSpec(app, profile, "user").guest).toEqual({ notice: "", commands: ["help", "stop"], perDay: 30, perChatDay: 200 });
+    expect(saveAgentSpec(app, profile, "user").guest).toEqual({ notice: "", noticeEvery: "chat", commands: ["help", "stop"], perDay: 30, perChatDay: 200 });
     expect(() => saveAgentSpec(app, { ...profile, fullAccess: true }, "user")).toThrow(/fullAccess/);
     expect(() => saveAgentSpec(app, { ...profile, tools: [] }, "user")).toThrow(/tools/);
     expect(() => saveAgentSpec(app, { ...profile, guest: { commands: ["help", "as"] } }, "user")).toThrow(/\/as/);

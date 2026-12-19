@@ -10,6 +10,8 @@ export const guestCommands = new Set(["help", "stop", "复盘", "跟进", "调�
 
 export const guestSchema = z.object({
   notice: z.string().default(""),
+  /** Where the notice is repeated in a topic group: once for the group (default), or in every topic. */
+  noticeEvery: z.enum(["chat", "topic"]).default("chat"),
   commands: z.array(z.string().refine(name => guestCommands.has(name), {
     error: issue => `访客不能用指令 /${issue.input}`,
   })).default(["help", "stop"]),

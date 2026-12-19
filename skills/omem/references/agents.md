@@ -18,7 +18,7 @@
 
 ### 访客专用档案
 
-`save_agent` 的 `guest` 段可写 `notice`（首次回答前的声明，默认空）、`commands`（默认 `[help, stop]`，只填已有访客指令）、`perDay`（每人每天提问上限，默认 30）和 `perChatDay`（每群每天回答上限，默认 200）。本人在飞书群用 `/guest help-desk` 绑定已启用的档案，用 `/guest off` 清除。
+`save_agent` 的 `guest` 段可写 `notice`（这个群第一次回答前的声明，默认空）、`noticeEvery`（话题群里声明带几次：默认 `chat` 整个群一次，`topic` 每个话题第一次回答都带）、`commands`（默认 `[help, stop]`，只填已有访客指令）、`perDay`（每人每天提问上限，默认 30）和 `perChatDay`（每群每天回答上限，默认 200）。本人在飞书群用 `/guest help-desk` 绑定已启用的档案，用 `/guest off` 清除。
 
 `guest.whenMemberPresent` 默认 `guest`，本人或成员在场时也按访客档案的限制回答。本人要求群里有 omem 用户时直接交给主助手，才设为 `open`。按群名等条件选档案用 `save_rule` 的 `guest` 动作，见 [规则](./owner.md#规则)。
 

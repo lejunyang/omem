@@ -352,6 +352,27 @@ describe("answers in groups and where thinking bubbles go", async () => {
     expect(guestRun("om_new_day").output.verdict).toBe("answer");
   }, 90_000);
 
+  it("话题群里声明默认整个群只带一次，noticeEvery 设为 topic 时每个话题的第一次回答都带", async () => {
+    const notice = "访客模式，仅查值班资料。";
+    const guests = testLarkConfig(app).guests;
+    testLarkConfig(app).guests = { ...guests, ownerPresent: "free", fullAccess: true, spaces: ["personal"] };
+    createSpace(app, { id: "duty-topics", name: "值班资料（话题群）" });
+    const ask = (id: string, chat: string, topic: string) => send(event({ id, chat, text: "值班手册写了什么？", sender: "ou_visitor", topic }));
+    try {
+      for (const [chat, name, every, repeated] of [["oc_topics_once", "help-desk-once", undefined, false], ["oc_topics_each", "help-desk-each", "topic", true]] as const) {
+        saveAgentSpec(app, { ...duty, name, space: "duty-topics", guest: { notice, ...(every && { noticeEvery: every }) } }, "user");
+        setChatSettings(app, "lark", chat, { guestSpec: name });
+        await ask(`om_${name}_a`, chat, "omt_a");
+        expect(answerTo(`om_${name}_a`)?.content).toContain(notice);
+        await ask(`om_${name}_b`, chat, "omt_b");
+        expect(guestRun(`om_${name}_b`).lane).not.toBe(guestRun(`om_${name}_a`).lane);
+        expect(!!answerTo(`om_${name}_b`)?.content.includes(notice)).toBe(repeated);
+      }
+    } finally {
+      testLarkConfig(app).guests = guests;
+    }
+  }, 120_000);
+
   it("生成回答时档案收回了空间，旧范围里的回答不发出，也不消耗首次声明", async () => {
     const chat = "oc_revoke";
     const name = "duty-revoked";
