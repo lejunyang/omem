@@ -1,0 +1,37 @@
+import { HttpError } from "../../../core/util.ts";
+import { submitProposal } from "../../proposals/service.ts";
+import { def } from "../../tools/registry.ts";
+import { planSource } from "../plans/layers.ts";
+import { planEditor, planQuery, proposePlan, readDecisionPlan, saveDecisionPlan, savePlan } from "../plans/manage.ts";
+
+export function registerDecisionPlanTools() {
+  def({
+    name: "read_decision_plan", schema: planQuery,
+    description: "查看精读轻判（task=ingest-precheck）对当前用户生效的题目、锁定项和各层修改。可用 chat 指定会话 id 或材料 id。",
+    handler(ctx, args) {
+      if (ctx.role !== "assistant" && ctx.role !== "ingest") throw new HttpError(403, "只有主助手和精读可以查看判断方案");
+      return JSON.stringify(readDecisionPlan(ctx, args));
+    },
+  });
+  def({
+    name: "save_decision_plan", schema: savePlan, write: true, available: planEditor,
+    description: "用户明确要求改精读轻判（task=ingest-precheck）时用。先查 read_decision_plan，只传要改的项和 reason。成员限 mine，本人可设 global 或 chat。返回近 7 天回放和生效方案。7 天内用 revert=true 撤回。",
+    async handler(ctx, args) {
+      if (ctx.role !== "assistant" || ctx.spec) throw new HttpError(403, "只有主助手可以保存判断方案");
+      return JSON.stringify(await saveDecisionPlan(ctx, args, ctx.actor));
+    },
+  });
+  def({
+    name: "propose_decision_plan", schema: proposePlan, write: true,
+    description: "精读发现需要长期调整轻判题目时，提议修改 ingest-precheck 的 global 层或本批会话的 chat 层。填写 reason，宿主回放最近 7 天，本人采纳后生效。",
+    async handler(ctx, args) {
+      if (ctx.role !== "ingest") throw new HttpError(403, "只有精读可以提议修改判断方案");
+      if (args.scope === "chat") {
+        if (!args.chat) throw new HttpError(400, "请指定会话 id 或材料 id");
+        args.chat = planSource(args.task).resolveChat(ctx.app, args.chat, ctx.userId, ctx.spaces);
+      }
+      const p = await submitProposal(ctx.app, { userId: ctx.userId, runId: ctx.runId }, { kind: "decision-plan", input: args });
+      return JSON.stringify({ ref: p.ref, state: p.state, change: p.change });
+    },
+  });
+}

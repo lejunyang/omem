@@ -1,0 +1,110 @@
+import { afterEach, beforeEach, expect, it } from "vitest";
+import { callTool } from "../../../../src/agents/tools.ts";
+import { ingestPlan } from "../../../../src/context/sources/ingest-plan.ts";
+import { appendToSource } from "../../../../src/context/sources/store.ts";
+import { all, run } from "../../../../src/core/db.ts";
+import { createUser, personalSpaceId } from "../../../../src/core/users.ts";
+import { overlayDecisionPlan } from "../../../../src/kernel/asks/plans/layers.ts";
+import { testApp } from "../../../helpers.ts";
+
+const task = ingestPlan.task;
+const add = [{ id: "release", instructions: "项目 A 的交付时间变了吗？" }];
+let app: ReturnType<typeof testApp>;
+beforeEach(() => {
+  app = testApp();
+  createUser(app, { id: "lin", name: "小林" });
+});
+afterEach(() => app.db.close());
+
+function call(userId: string, name: string, args: object, role = "assistant") {
+  return callTool({ app, userId, role, actor: "agent", spaceId: personalSpaceId(userId), spaces: null, tools: null, runId: null },
+    name, { task, ...args });
+}
+const save = (user: string, patch: object) => call(user, "save_decision_plan", { scope: "mine", reason: "跟进项目 A", ...patch });
+const read = async (user: string, chat?: string) => JSON.parse((await call(user, "read_decision_plan", { chat })).text);
+
+it("按全局、会话和个人依次应用，锁题覆盖已有的个人停用，内置题保持原样", () => {
+  const global = { scope: "global" as const, patch: { edit: [{ id: "mine", instructions: "有人等回复吗？" }],
+    locked: ["mine"], combine: { mode: "all" as const }, context: { chat: 200 } } };
+  const chat = { scope: "chat" as const, patch: { edit: [{ id: "mine", weight: 2, instructions: "小王等回复吗？" }],
+    combine: { threshold: 0.8 }, context: { chat: 250 }, locked: ["alert"] } };
+  const personal = { scope: "member" as const, patch: { add, disable: ["facts", "alert"] } };
+  const { plan, locked } = overlayDecisionPlan(ingestPlan, [global, chat, personal]);
+  expect(plan.questions.map(q => q.id)).toEqual(["mine", "alert", "profile", "release"]);
+  expect(plan.questions[0]).toMatchObject({ instructions: "小王等回复吗？", weight: 2 });
+  expect(plan.combine).toEqual({ mode: "all", threshold: 0.8 });
+  expect(plan.context.chat).toBe(250);
+  expect(locked).toEqual(["mine", "alert"]);
+  expect(ingestPlan.combine).toEqual({ mode: "any", threshold: 0.7 });
+  expect(ingestPlan.questions[0].instructions).toContain("新行");
+});
+
+it("本人 mine 等同全局，修改按层累积，7 天内撤回只退一版", async () => {
+  const first = JSON.parse((await save("owner", { add, locked: ["mine"] })).text);
+  expect(first).toMatchObject({ layers: [{ scope: "global", by: "agent", by_user: "owner", created_at: expect.any(String) }],
+    replay: { recomputed: 0 }, locked: ["mine"] });
+  const second = JSON.parse((await save("owner", { scope: "global", edit: [{ id: "release", weight: 3 }],
+    combine: { mode: "score", threshold: 2 }, context: { chat: 800 } })).text);
+  expect(second.layers[0].replaces).toBe(first.layers[0].id);
+  expect(second.plan.questions.at(-1)).toMatchObject({ ...add[0], weight: 3 });
+  expect(second.plan.combine).toEqual({ mode: "score", threshold: 2 });
+  const source = appendToSource(app, { spaceId: "personal", uri: "lark:oc_a", kind: "chat", title: "项目 A", lines: ["周五验收"] });
+  expect((await save("owner", { scope: "chat", chat: source.id, disable: ["facts"] })).isError).toBe(false);
+  expect((await save("owner", { revert: true })).isError).toBe(false);
+  expect((await read("owner")).layers).toEqual(first.layers);
+  expect((await read("owner", "oc_a")).layers.map((l: { scope: string }) => l.scope)).toEqual(["global", "chat"]);
+  expect(all(app.db, "select id from decision_plan_layers where scope='global' and status='active'")).toEqual([{ id: first.layers[0].id }]);
+  run(app.db, "update decision_plan_layers set created_at=? where id=?", new Date(Date.now() - 8 * 86400_000).toISOString(), first.layers[0].id);
+  expect((await save("owner", { revert: true })).text).toContain("7 天");
+});
+
+it("成员只能改自己的题、停用未锁的题，不能动上层的问法、权重、合成和背景", async () => {
+  await save("owner", { locked: ["mine"] });
+  for (const patch of [
+    { scope: "global", add }, { scope: "chat", chat: "oc_a", add }, { disable: ["mine"] },
+    { edit: [{ id: "mine", instructions: "有人等回复吗？" }] }, { edit: [{ id: "alert", weight: 3 }] },
+    { combine: { mode: "all" } }, { combine: { threshold: 1 } }, { context: { chat: 0 } }, { locked: [] },
+  ]) expect((await save("lin", patch)).isError, JSON.stringify(patch)).toBe(true);
+  expect((await save("lin", { add, disable: ["facts"] })).isError).toBe(false);
+  expect((await save("lin", { add: [{ ...add[0], id: "facts" }] })).isError).toBe(true);
+  expect((await save("lin", { edit: [{ id: "release", weight: 0.5 }] })).isError).toBe(false);
+  const mine = await read("lin");
+  expect(mine.layers[1]).toMatchObject({ scope: "member", scope_id: "lin", by_user: "lin" });
+  expect(mine.plan.questions.at(-1)).toMatchObject({ id: "release", weight: 0.5 });
+  expect(mine.plan.questions.map((q: { id: string }) => q.id)).toEqual(["mine", "alert", "profile", "release"]);
+  expect((await read("owner")).plan).toEqual(ingestPlan);
+  await save("lin", { revert: true });
+  await save("lin", { revert: true });
+  expect((await read("lin")).layers).toHaveLength(1);
+});
+
+it("成员可停用会话单独加的题，锁题后该群恢复提问", async () => {
+  const chat = "oc_a";
+  appendToSource(app, { spaceId: personalSpaceId("lin"), uri: "lark:" + chat, kind: "chat", title: "项目 A", lines: ["周五验收"] });
+  expect((await save("owner", { scope: "chat", chat, add })).isError).toBe(false);
+  expect((await save("lin", { disable: ["release"] })).isError).toBe(false);
+  expect((await read("lin", chat)).plan.questions).toEqual(ingestPlan.questions);
+  expect((await save("owner", { scope: "chat", chat, locked: ["release"] })).isError).toBe(false);
+  expect((await read("lin", chat)).plan.questions.at(-1)).toMatchObject(add[0]);
+});
+
+it("保存时校验题 id、问法、题数和背景总量，跨层叠加也不能超限", async () => {
+  const extra = Array.from({ length: 5 }, (_, i) => ({ id: `q${i}`, instructions: "题".repeat(200) }));
+  for (const patch of [
+    { add: extra }, { add: [...add, ...add] }, { add: [{ ...add[0], id: "facts" }] },
+    { disable: ingestPlan.questions.map(q => q.id) }, { edit: [{ id: "mine", instructions: "题".repeat(201) }] },
+    { context: { people: 1201 } }, { context: { unknown: 1 } },
+  ]) expect((await save("owner", patch)).isError, JSON.stringify(patch)).toBe(true);
+  expect((await save("owner", { add: extra.slice(0, 4), context: { people: 1200 } })).isError).toBe(false);
+  expect((await save("lin", { add })).isError).toBe(true);
+  expect((await read("lin")).plan.questions).toHaveLength(8);
+});
+
+it("访客、精读和其他后台角色不能直接保存", async () => {
+  const args = { scope: "mine", add, reason: "跟进项目 A" };
+  for (const role of ["guest", "ingest", "dreamer"]) expect((await call("owner", "save_decision_plan", args, role)).isError).toBe(true);
+  for (const role of ["viewer", "observer"]) {
+    createUser(app, { id: role, name: "小王", role });
+    expect((await save(role, { add })).isError).toBe(true);
+  }
+});

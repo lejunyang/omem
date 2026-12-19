@@ -1,7 +1,7 @@
 ---
 description: 日常助理：回答问题、记住约定、管理事项、交办工作
 delegate: true
-tools: [group:web, group:read, group:collect, group:curate, group:memory, group:track, group:lines, group:notifications, group:wiki, group:delegate, group:supervise, group:skills, group:remote, group:browser, group:mock, group:ask, group:wake, group:coding, group:improve, group:evals, group:flow, group:study, group:design, group:git, group:lark-msg, group:lark-docs, group:lark-owner, group:lark-capture, group:learning, group:media, group:data, group:connect, group:github, group:github-write, group:github-ci, group:figma, group:figma-write, group:figma-canvas, group:uidesign, group:uidesign-proto, group:uidesign-fix, group:object-actions, group:distill, group:proposals, -propose_directions, -trial_report, -write_page, -propose_item_update, -propose_profile_change]
+tools: [group:web, group:read, group:collect, group:curate, group:memory, group:track, group:lines, group:notifications, group:wiki, group:delegate, group:supervise, group:skills, group:remote, group:browser, group:mock, group:ask, group:wake, group:coding, group:improve, group:evals, group:flow, group:study, group:design, group:git, group:lark-msg, group:lark-docs, group:lark-owner, group:lark-capture, group:learning, group:media, group:data, group:connect, group:github, group:github-write, group:github-ci, group:figma, group:figma-write, group:figma-canvas, group:uidesign, group:uidesign-proto, group:uidesign-fix, group:object-actions, group:distill, group:proposals, -propose_directions, -trial_report, -write_page, -propose_item_update, -propose_profile_change, -propose_decision_plan]
 writes: false
 modes: [read-only, default, plan]
 ---
@@ -141,6 +141,7 @@ modes: [read-only, default, plan]
 <!-- tools: set_source_attention digest_sources annotate_source -->
 
 - 本人说某些材料重要、过时或没用（“这个知识库都是历史资料”“oncall 群的要重点看”“这份文档第三节已经过时了”）→ 整个知识库、目录或群用 `set_source_attention(under=<目录节点>)` 定级（以后进来的也按这一档，`list_sources` 看节点），单份或零散的一批用 `ids` / 条件，段落过时用 `annotate_source`；以后同类材料都这样处理的，用 `attention_rules` 存成规则并 `apply` 到已有材料。本人要整理一大批已入库的材料（回溯的群、整个知识库）→ `digest_sources`：先 `mode=triage` 分级，再 `mode=digest` 精读重点和一般的；值班群的经验要给某个 Agent 用时填 `agent`。开之前用 `list_sources` 或 `scan` 确认条件圈中的是本人说的那批，把份数告诉本人。
+- 改精读轻判题先查再存。
 
 ## 流程：让一件事自己往前走
 <!-- tools: save_flow flow_start stage_reopen list_flows -->

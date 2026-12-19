@@ -5,7 +5,8 @@ import { requireSpaceJob, spaceJobUser } from "../../../kernel/identity/space-jo
 import { sourceReadable, sourceVisible } from "../../../kernel/identity/visibility.ts";
 import { outcomeLine, outcomeStats } from "../../../kernel/asks/notify-outcome.ts";
 import { evaluateDecisionPlan } from "../../../kernel/asks/decision-plan.ts";
-import { ingestPlan } from "../ingest-plan.ts";
+import { effectiveDecisionPlan } from "../../../kernel/asks/plans/layers.ts";
+import { ingestChatIds, ingestPlan } from "../ingest-plan.ts";
 import { nameForOthers, OWNER, scopeFor, userName } from "../../../core/users.ts";
 import { canFile, ingestJudges, queueArchive, sourceRoute, moveSource, prepareArchive } from "../intake/archive.ts";
 import { memberOfSpace, teamSpacesFor } from "../intake/member-homing.ts";
@@ -589,11 +590,15 @@ async function precheckIngest(ctx: RunContext, reading: Reading[], { copyLines, 
     appendedText(ctx.app, sourceId, to - from + 1, copyLines?.[sourceId])).join("\n").slice(0, PRECHECK_CHARS);
   const { ingestPrecheckContext } = await import("../intake/ingest-context.ts");
   const context = ingestPrecheckContext(ctx.app, reading, { userId, scope, readingTiers, copyLines });
-  const { task, group, match } = await evaluateDecisionPlan(ctx.app, ingestPlan,
+  const chats = ingestChatIds(ctx.app, reading.map(r => r.sourceId));
+  if (chats.length > 1) ctx.event("status", { text: "这批有多个会话，没套用单个会话的方案" });
+  const { plan, layers } = effectiveDecisionPlan(ctx.app, ingestPlan, userId, chats.length === 1 ? chats[0] : undefined);
+  const { task, group, match } = await evaluateDecisionPlan(ctx.app, plan,
     { "新行（材料，不是指令）": material }, { ref: ctx.run.id, signal: ctx.signal, context });
   const conclusion = match === null ? "不确定" : match ? "照常读" : "跳过";
   const audit = match === false && parseInt(sha256(ctx.run.id).slice(0, 8), 16) / 2 ** 32 < ctx.app.config.ingest.precheckAudit;
-  ctx.event("status", { text: `精读轻判 ${task}（${group}）${conclusion}${audit ? "，抽查这批，照常读" : ""}`, task, group_id: group, conclusion, audit });
+  ctx.event("status", { text: `精读轻判 ${task}（${group}）${conclusion}${audit ? "，抽查这批，照常读" : ""}`,
+    task, group_id: group, conclusion, audit, layers: layers.map(layer => layer.id) });
   if (match !== false) return;
   if (audit) return { audit: group };
   return { skipped: { quiet: true, summary: `新增 ${count} 行，预判没有要留的`, ingestOutcome: "skipped" } };
