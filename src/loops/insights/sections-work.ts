@@ -306,8 +306,17 @@ export function sendsSection(c: Ctx): Section {
   const daily = new Map(days.map(day => [day, { decision: 0, oneoff: 0, agent: 0 }]));
   const tasks = new Map<string, { sends: number; refused: number; failed: number }>();
   const models = new Map<string, { provider: string; model: string | undefined; sends: number }>();
-  let input = 0, output = 0;
+  const lanes = {
+    P1: { label: "P1 保时效", sends: 0 }, P2: { label: "P2 常规", sends: 0 }, P3: { label: "P3 可延迟", sends: 0 },
+    P0: { label: "P0 即时", sends: 0 }, "": { label: "没分通道", sends: 0 },
+  };
+  let input = 0, output = 0, held = 0;
   for (const r of rows) {
+    if (r.outcome === "held") {
+      held += r.sends;
+      continue;
+    }
+    lanes[r.lane].sends += r.sends;
     daily.get(r.day)![r.site] += r.sends;
     const task = tasks.get(r.task) ?? { sends: 0, refused: 0, failed: 0 };
     task.sends += r.sends;
@@ -333,6 +342,7 @@ export function sendsSection(c: Ctx): Section {
   s.metrics.push(metric(c, "sends:total", "发出的请求", total.sends, [], "次"),
     metric(c, "sends:refused", "被拒绝", total.refused, [], "次"),
     metric(c, "sends:failed", "失败", total.failed, [], "次"));
+  if (held) s.metrics.push(metric(c, "sends:held", "被上限拦下", held, [], "次"));
   if (input || output) s.metrics.push(metric(c, "sends:input", "输入 token", input, [], "token"),
     metric(c, "sends:output", "输出 token", output, [], "token"));
 
@@ -351,6 +361,9 @@ export function sendsSection(c: Ctx): Section {
   const top = [...models.values()].sort((a, b) => b.sends - a.sends).slice(0, 12);
   s.charts.push({ title: "按模型", kind: "hbar", unit: "次", labels: top.map(m => `${m.provider} · ${c.names.model(m.model)}`),
     series: [{ name: "发出的请求", values: top.map(m => m.sends) }] });
+  const byLane = Object.values(lanes);
+  s.charts.push({ title: "按通道", kind: "hbar", unit: "次", labels: byLane.map(l => l.label),
+    series: [{ name: "发出的请求", values: byLane.map(l => l.sends) }] });
   s.notes.push("2026-12-19 起开始记，之前的没有。token 只算对方报了用量的那些。");
   return s;
 }

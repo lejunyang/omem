@@ -43,7 +43,7 @@ describe("GET /api/runs/sends", () => {
       { site: "oneoff", sends: 1, tokens_in: 3, tokens_out: 4 },
     ]));
     expect(byTask).toEqual([{ task: "triage", label: "有人找你分诊", lane: "P1", sends: 4, tokens_in: 15, tokens_out: 7 }]);
-    expect(byLane).toEqual([{ lane: "P1", sends: 4, tokens_in: 15, tokens_out: 7 }]);
+    expect(byLane).toEqual([{ lane: "P1", sends: 4, tokens_in: 15, tokens_out: 7, perDay: null, held: 0 }]);
   });
 
   it("applies the day range to rows and totals and accepts up to 90 days", async () => {
@@ -76,9 +76,35 @@ it("按发送时的通道汇总，未登记任务和向量调用都记空通道"
     const { daily, byLane, byTask } = modelSendStats(app, 1);
     expect(daily.map(r => [r.task, r.lane])).toEqual([["ingest:ingest", "P2"], ["embed", ""], ["unknown", ""]]);
     expect(byLane).toEqual([
-      { lane: "P2", sends: 1, tokens_in: 8, tokens_out: 3 },
-      { lane: "", sends: 2, tokens_in: 7, tokens_out: 0 },
+      { lane: "P2", sends: 1, tokens_in: 8, tokens_out: 3, perDay: null, held: 0 },
+      { lane: "", sends: 2, tokens_in: 7, tokens_out: 0, perDay: null, held: 0 },
     ]);
     expect(byTask).toContainEqual({ task: "unknown", label: "unknown", lane: "", sends: 1, tokens_in: 2, tokens_out: 0 });
   } finally { app.db.close(); }
+});
+
+it("按通道列出今天的上限和所选天数内拦下的次数，各项发送小计都只算发出的请求", () => {
+  const app = testApp();
+  vi.useFakeTimers({ toFake: ["Date"] });
+  try {
+    app.config.timezone = "UTC";
+    app.config.agents.capacity.lanes = { P2: { perDay: 1 }, P3: { perDay: 2 } };
+    const turn = { site: "decision", provider: "demo", model: "small", task: "heartbeat", at: Date.now() } as const;
+    recordModelSend(app, turn, "refused");
+    recordModelSend(app, turn, "held");
+    recordModelSend(app, { ...turn, at: turn.at - 86_400_000 }, "held");
+    recordModelSend(app, { ...turn, site: "agent", task: "digest:distiller" }, "held");
+    const { daily, byLane, byTask, bySite } = modelSendStats(app, 2);
+    expect(daily.filter(r => r.outcome === "held")).toHaveLength(3);
+    expect(byLane).toEqual(expect.arrayContaining([
+      { lane: "P2", sends: 1, tokens_in: 0, tokens_out: 0, perDay: 1, held: 2 },
+      { lane: "P3", sends: 0, tokens_in: 0, tokens_out: 0, perDay: 2, held: 1 },
+    ]));
+    expect(byTask).toMatchObject([{ task: "heartbeat", sends: 1 }]);
+    expect(bySite).toMatchObject([{ site: "decision", sends: 1 }]);
+    expect(modelSendStats(app, 1).byLane.find(r => r.lane === "P2")?.held).toBe(1);
+  } finally {
+    vi.useRealTimers();
+    app.db.close();
+  }
 });

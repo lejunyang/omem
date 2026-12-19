@@ -151,6 +151,7 @@ export class ResumeRunAt extends Error {
 }
 /** The account login may succeed while this attempt is returning to the queue. */
 export class ResumeAfterAiLogin extends ResumeRunAt {}
+export class ResumeAfterSendBudget extends ResumeRunAt {}
 const controllers = new Map<string, AbortController>();
 /**
  * Kinds that may be someone's answer: a conversation turn that a person's own message started (an
@@ -356,6 +357,7 @@ export function queueReason(app: App, r: Run): string | null {
   if (end && end.expiresAt > now() && one(app.db, "select 1 from runs where id = ? and status in ('queued','running')", end.runId)) return (r.input as import("../../../loops/supervise/wakes.ts").WakeInput).childReport ? `等交办它的那一轮 ${end.runId} 结束` : `等编码轮次 ${end.runId} 结束`;
   const login = r.input.aiLoginWait as import("../credentials/credential-wait.ts").AiLoginWait | undefined;
   if (login && !login.ready && row.not_before && row.not_before > now()) return "等待成员登录 " + login.name;
+  if (row.not_before && row.not_before > now() && r.output.sendBudgetUntil === row.not_before) return "这一档今天的模型请求到上限了，零点后继续";
   // A coding round put back for a spent quota (code-stops.ts quotaPlan).
   if (r.kind === "code" && r.output.quotaWait && row.not_before && row.not_before > now()) return `等 AI 额度恢复，${localStamp(row.not_before, app.config.timezone)} 接着做`;
   if (row.not_before && row.not_before > now()) return `定时，${localStamp(row.not_before, app.config.timezone)} 开始`;
@@ -552,10 +554,11 @@ function kick(app: App) {
         if (error instanceof ResumeRunAt && !controller.signal.aborted) {
           // A dependency may have finished before this run became visible as queued.
           const { wait } = error;
+          if (error instanceof ResumeAfterSendBudget) setRunOutput(app, r.id, { sendBudgetUntil: error.at });
           run(app.db, `update runs set status='queued',input=coalesce(?,input),not_before=case
             when ? and json_extract(input, '$.aiLoginWait.ready') = 1 then null else ? end where id=?`,
             wait ? JSON.stringify(wait.input) : null, Number(error instanceof ResumeAfterAiLogin), wait?.ready() ? now() : error.at, r.id);
-          if (wait) app.emit({ type: "run", runId: r.id, status: "queued" });
+          if (wait || error instanceof ResumeAfterSendBudget) app.emit({ type: "run", runId: r.id, status: "queued" });
           return;
         }
         const failure = controller.signal.reason;

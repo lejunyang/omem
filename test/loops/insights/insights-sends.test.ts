@@ -52,7 +52,27 @@ it("按实例日期取三天中的两天，跨发送处合并任务，按提供�
       { name: "发出的请求", values: [4, 2, 1] }, { name: "被拒绝", values: [2, 0, 0] }, { name: "失败", values: [1, 1, 0] },
     ] },
     { kind: "hbar", unit: "次", labels: ["demo · 模型 A", "agent-a · 模型 A", "demo · small"], series: [{ values: [4, 2, 1] }] },
+    { title: "按通道", kind: "hbar", unit: "次", labels: ["P1 保时效", "P2 常规", "P3 可延迟", "P0 即时", "没分通道"],
+      series: [{ name: "发出的请求", values: [4, 0, 0, 2, 1] }] },
   ]);
+});
+
+it("拦下的请求单列次数，日图、任务、模型和通道都只数发出的请求", () => {
+  const attempt = { ...decision, task: "heartbeat" };
+  recordModelSend(app, attempt, "ok");
+  recordModelSend(app, attempt, "held");
+  recordModelSend(app, attempt, "held");
+  recordModelSend(app, { ...decision, task: "reply-outcome", model: "other" }, "held");
+  const [s] = insights(app, "owner", period, onlySends).sections;
+  expect(s.metrics.map(m => [m.label, m.value])).toEqual([
+    ["发出的请求", 1], ["被拒绝", 0], ["失败", 0], ["被上限拦下", 3],
+  ]);
+  const [days, tasks, models, lanes] = s.charts;
+  expect(days.series[0].values).toEqual([1, 0]);
+  expect(tasks.labels).toEqual(["heartbeat"]);
+  expect(tasks.series[0].values).toEqual([1]);
+  expect(models.series[0].values).toEqual([1]);
+  expect(lanes.series[0].values).toEqual([0, 1, 0, 0, 0]);
 });
 
 it("空窗口只给空状态，有请求时补齐空白日期，输入和输出都是零才省去 token", () => {

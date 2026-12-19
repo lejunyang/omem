@@ -6,6 +6,7 @@ import type { Config } from "../../../core/config.ts";
 import { json } from "../../../core/util.ts";
 import { inlineImages } from "../../base/media/image-tokens.ts";
 import { recordModelSend } from "./model-sends.ts";
+import { startHttpSend } from "./lane-admission.ts";
 
 type Provider = Config["ai"]["providers"][number];
 type Settle = (tokens: number) => void;
@@ -135,7 +136,7 @@ export async function requestModelText(
   let at: number | undefined;
   const attempt = () => {
     // fetch rejects an already aborted request without sending it.
-    if (!wait.signal?.aborted) at = Date.now();
+    if (!wait.signal?.aborted) return startHttpSend(app, target, start => { at = start; return send(); });
     return send();
   };
   const retry = (text: string) => {
