@@ -167,7 +167,7 @@ async function apply() {
         </template>
         <p v-if="problem" role="alert" class="err">{{ problem }} <button v-if="!catalog" class="btn sm" @click="refreshPresets">重试</button></p>
         <template v-if="preview">
-          <div class="small muted">预览版本 {{ preview.revision.slice(0, 12) }} · {{ preview.changes.length }} 项改动{{ preview.requiresRestart ? ' · 重启后生效' : '' }}</div>
+          <div class="small muted">预览版本 {{ preview.revision.slice(0, 12) }} · {{ preview.changes.length }} 项改动{{ preview.requiresRestart ? ' · 模块开关重启后生效，定时任务立即生效' : '' }}</div>
           <div v-if="blocked" role="alert" class="err">以下冲突会阻止保存，请先处理：</div>
           <div v-for="issue in preview.conflicts.filter(entry => entry.blocking)" :key="issue.phase + issue.path + issue.code" class="err small">{{ field(issue.phase, issue.path) }}：{{ issues[issue.code] ?? issue.code }}</div>
           <div v-for="channel in preview.channels" :key="channel.id" class="small">{{ channel.id === 'lark' ? '飞书' : channel.id }}{{ channel.connected ? '已连接' : '尚未连接，需要时请另行配置' }}。</div>
