@@ -482,7 +482,7 @@ export function setApprovalExecutor(e: Executor) {
   executor = e;
 }
 
-type AnswerInput = { choice?: number | null; text?: string; value?: Record<string, unknown>; approved?: boolean; by: string; viaMessage?: boolean; deferEffects?: boolean };
+type AnswerInput = { choice?: number | null; text?: string; value?: Record<string, unknown>; approved?: boolean; by: string; viaMessage?: boolean; viaCommandCard?: boolean; deferEffects?: boolean };
 
 /**
  * Record an answer: a choice (index into the options), free text, or approve/refuse. Then an
@@ -529,7 +529,7 @@ async function recordAnswer(app: App, before: Ask, context: Record<string, unkno
       ? text ?? truncate(JSON.stringify(value), 2000)
       : [option?.label, text].filter(Boolean).join("：") || null;
   const handler = before.handler ? askHandlers.get(before.handler) : undefined;
-  handler?.guard?.(app, before, context, input.by, { ...before, answer, choice: option ? input.choice! : null, answeredBy: input.by });
+  handler?.guard?.(app, before, context, input.by, { ...before, answer, choice: option ? input.choice! : null, answeredBy: input.by }, input.viaCommandCard);
   if (handler?.prepare) await handler.prepare(app, before, context, input.by, { ...before, answer, choice: option ? input.choice! : null, answeredBy: input.by });
   const action = before.handler ? askActions.get(before.handler) : undefined;
   const changed = tx(app.db, () => {

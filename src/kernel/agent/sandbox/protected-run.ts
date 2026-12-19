@@ -3,12 +3,12 @@ import { statSync } from "node:fs";
 import { isAbsolute, join, posix } from "node:path";
 import { getSpace, spaceDir } from "../../../core/spaces.ts";
 import { truncate } from "../../../core/util.ts";
-import { commandGateDir, gatePaths, withGatePath } from "../commands/command-gate.ts";
+import { commandGate, commandGateDir, gatePaths, withGatePath } from "../commands/command-gate.ts";
 import { credentialCommand } from "../credentials/credential-outcome.ts";
 import { credentialReadOnly, describeCall, noteOperationFactHit } from "../commands/operation-facts.ts";
 import { OWNER } from "../../../core/users.ts";
 import { commandDeclarations, protectedCommandLabels } from "../credentials/credential-registry.ts";
-import { executableName } from "../commands/operation-policy.ts";
+import { executableName, operationWho } from "../commands/operation-policy.ts";
 import { under } from "./own-sandbox.ts";
 import { onToolTokenRevoked } from "../../../agents/tools.ts";
 import type { ToolContext } from "../../tools/context.ts";
@@ -40,7 +40,9 @@ export async function runProtectedCommand(ctx: ToolContext, a: Args) {
   if (!ctx.token || !ctx.runId || ctx.actor !== "agent") return "只有 omem 的运行能用这个工具。";
   const command = a.command.trim();
   if (/[\\/]/.test(command)) return "command 只写程序名（不带路径）。";
+  const guestSpec = ctx.role === "guest" && operationWho(ctx).guestSpec;
   if (!protectedCall(ctx, command, a.args)) {
+    if (guestSpec) return (await commandGate(app, ctx, { command, args: a.args, cwd: a.cwd ?? "" })).message!;
     const known = protectedCommandLabels(app.config.security.protectedCommands);
     return `${[command, ...a.args.slice(0, 2)].join(" ")} 不是 omem 登记的受保护命令，用你自己的终端运行。${known.length ? `经这个工具运行的是：${known.join("、")}。` : ""}`;
   }
@@ -57,16 +59,17 @@ export async function runProtectedCommand(ctx: ToolContext, a: Args) {
   const cwd = asked ?? privateTmp ?? space.rootPath ?? spaceDir(app, space.id);
   if (!isAbsolute(cwd)) return "cwd 要写绝对路径。";
   try { if (!statSync(cwd).isDirectory()) return `cwd 不是目录：${cwd}`; } catch { return `cwd 不存在：${cwd}`; }
-  const entry = ctx.via === "cloud-http" ? credentialCommand(command, a.args) : null;
+  const cloudRead = ctx.via === "cloud-http" && !guestSpec;
+  const entry = cloudRead ? credentialCommand(command, a.args) : null;
   const call = { command, argv: a.args, cwd, member: ctx.userId, runId: ctx.runId };
   const operation = entry ? await describeCall(app, entry, call) : null;
-  if (ctx.via === "cloud-http" && (!entry || !(await credentialReadOnly(app, entry, { ...call, member: OWNER }, operation)).read))
+  if (cloudRead && (!entry || !(await credentialReadOnly(app, entry, { ...call, member: OWNER }, operation)).read))
     return `${[command, ...a.args.slice(0, 3)].join(" ")} 不是登记为只读的调用：云端运行经这个工具只能跑只读命令，没有执行。要写的操作交给本机的后端（run_agent），或在结果里写明该用哪条命令。`;
   // A sandboxed run's wrapper is the one inside its sandbox (`isolated`): every allowed call runs in the
   // run's executor and streams back, nothing on this host directly.
   const script = sandboxed ? gatePaths(join(app.home, "bin", "sandbox")).script : gatePaths(app.home).script;
   const base = Object.fromEntries(Object.entries(process.env).filter(([k, v]) => v !== undefined && !notForCommands.test(k))) as Record<string, string>;
-  const env = withGatePath({ ...base, OMEM_URL: app.baseUrl, OMEM_TOKEN: ctx.token }, gateDir);
+  const env = withGatePath({ ...base, OMEM_URL: app.baseUrl, OMEM_TOKEN: ctx.token, ...(guestSpec && { OMEM_GUEST_SPEC: guestSpec }) }, gateDir);
   const started = Date.now();
   const result = await new Promise<{ code: number | null; signal: string | null; stdout: string; stderr: string; cutOut: boolean; cutErr: boolean; timedOut: boolean; ended: boolean; error?: string }>(resolve => {
     const child = spawn(process.execPath, [script, command, ...a.args], { cwd, env, stdio: ["pipe", "pipe", "pipe"], windowsHide: true });

@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { HttpError } from "../../../core/util.ts";
 import { def } from "../../../kernel/tools/registry.ts";
 import { listAgentSpecs, saveAgentSpec, findAgentSpec } from "../../../kernel/agent/prompt/specs.ts";
 import { guestSchema } from "../../../kernel/agent/prompt/guest-policy.ts";
@@ -55,6 +56,8 @@ export function registerAgentProfileTools() {
     }),
     handler: (ctx, a) => {
       const { draft, change_effect, change_reason, owner_request, ...rest } = a;
+      if ((a.guest?.allow || a.guest?.approver) && !isOwner(ctx.app, ctx.userId))
+        throw new HttpError(403, "只有本人能设置访客命令名单和审批人");
       const target = { kind: "agent", id: a.name } as const;
       const before = beforeBehavior(ctx, target);
       const spec = saveAgentSpec(ctx.app, { ...rest, status: draft ? "draft" : (findAgentSpec(ctx.app, a.name)?.status ?? "active") } as never, ctx.actor);
