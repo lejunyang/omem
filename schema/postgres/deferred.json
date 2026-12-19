@@ -2433,32 +2433,27 @@
     },
     {
       "file": "src/context/search/sqlite-text-index.ts",
-      "line": 31,
+      "line": 30,
+      "sql": "select rowid from ${…} where ${…} = ?"
+    },
+    {
+      "file": "src/context/search/sqlite-text-index.ts",
+      "line": 35,
       "sql": "insert into ${…}(rowid,${…}) values(?,?,?)"
     },
     {
       "file": "src/context/search/sqlite-text-index.ts",
-      "line": 32,
+      "line": 36,
       "sql": "delete from ${…} where rowid = ?"
     },
     {
       "file": "src/context/search/sqlite-text-index.ts",
-      "line": 42,
-      "sql": "select rowid from ${…} where ${…} = ?"
-    },
-    {
-      "file": "src/context/search/sqlite-text-index.ts",
-      "line": 51,
+      "line": 55,
       "sql": "delete from ${…} where rowid = ?"
     },
     {
       "file": "src/context/search/sqlite-text-index.ts",
-      "line": 53,
-      "sql": "select rowid from ${…} where ${…} = ?"
-    },
-    {
-      "file": "src/context/search/sqlite-text-index.ts",
-      "line": 56,
+      "line": 60,
       "sql": "delete from ${…} where rowid = ?"
     },
     {

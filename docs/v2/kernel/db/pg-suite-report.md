@@ -266,6 +266,9 @@ npx vitest run --shard=<片号>/4 --maxWorkers=2 --cache=false
 | --- | --- | --- |
 | `sql-dialect-equivalence` 的 EXISTS | 子查询先扫描内表，启动时写入的时间戳被当成 JSON，报 22P02 | 清空测试库的 `kv` 后只写这组 JSON 样本，保留原查询和预期行 |
 | `first-look-channel` 关闭渠道后分享 | jsonb 重排卡片的对象键，读出的字符串与写入前不同 | 先解析并核对完整卡片及状态，操作后把存储的原文与操作前逐字比较 |
+| `context-prompt-equivalence` 的 with-vectors | 两条记忆的向量同分，PostgreSQL 更新后先读到后写的那条，提示词第 50,113 字节出现差异 | 没有问法向量时，自动召回按空间、再按写入顺序取候选。同分时沿用 SQLite 索引的顺序 |
+
+SQLite 用 `EXPLAIN QUERY PLAN` 核对不限空间、单个空间和多个空间的查询，改前改后都用 `memories_embedded`，直接按索引读。全文索引写入和删除共用同一条编号查询。两种库各跑 4 个文件，43 条通过，含原提示词逐字节对照。
 
 ### JSON 对象键序复核
 

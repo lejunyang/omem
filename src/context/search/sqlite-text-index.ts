@@ -25,6 +25,10 @@ export class SQLiteTextIndex implements TextIndexBackend {
     exec(this.db, `create virtual table if not exists ${d.table} using fts5(${d.columns}, content='', contentless_delete=1, tokenize="unicode61 remove_diacritics 2")`);
     if (d.map) exec(this.db, `create table if not exists ${d.map}(rowid integer primary key, ${d.key} text unique not null)`);
   }
+  private mappedRowid(kind: Exclude<TextKind, "chunk">, id: string) {
+    const d = definitions[kind];
+    return one<{ rowid: number }>(this.db, `select rowid from ${d.map} where ${d.key} = ?`, id)?.rowid;
+  }
   put(kind: TextKind, records: TextRecord[]) {
     if (!records.length) return;
     const d = definitions[kind];
@@ -39,9 +43,9 @@ export class SQLiteTextIndex implements TextIndexBackend {
       return;
     }
     for (const record of records) {
-      const existing = one<{ rowid: number }>(this.db, `select rowid from ${d.map} where ${d.key} = ?`, record.id);
-      if (existing) remove.run(existing.rowid);
-      const rowid = existing?.rowid ?? Number(run(this.db, `insert into ${d.map}(${d.key}) values(?)`, record.id).lastInsertRowid);
+      const existing = this.mappedRowid(kind, record.id);
+      if (existing !== undefined) remove.run(existing);
+      const rowid = existing ?? Number(run(this.db, `insert into ${d.map}(${d.key}) values(?)`, record.id).lastInsertRowid);
       insert.run(rowid, record.titleTerms.join(" "), record.bodyTerms.join(" "));
     }
   }
@@ -50,7 +54,7 @@ export class SQLiteTextIndex implements TextIndexBackend {
     const d = definitions[kind];
     const remove = stmt(this.db, `delete from ${d.table} where rowid = ?`);
     for (const id of ids) {
-      const rowid = kind === "chunk" ? Number(id) : one<{ rowid: number }>(this.db, `select rowid from ${d.map} where ${d.key} = ?`, id)?.rowid;
+      const rowid = kind === "chunk" ? Number(id) : this.mappedRowid(kind, id);
       if (rowid !== undefined) {
         remove.run(rowid);
         if (d.map) run(this.db, `delete from ${d.map} where rowid = ?`, rowid);
