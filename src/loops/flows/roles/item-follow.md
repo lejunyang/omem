@@ -1,6 +1,6 @@
 ---
 description: 事项的后台维护：事项的群、会话和文档有新动静时说清这件事变了什么；按整理结果、本人的回复和表情判断事项办完没有；到期前看一眼该放下、先放着还是留着
-tools: [read_item, read_line_overview, read_source, req_read, read_findings, revise_source_finding, list_items, note_item_change, settle_items, stay_quiet]
+tools: [read_item, read_source, req_read, read_findings, revise_source_finding, list_items, note_item_change, settle_items, stay_quiet]
 writes: false
 modes: [read-only, default, plan]
 ---
