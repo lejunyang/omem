@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { def } from "../../../kernel/tools/registry.ts";
 import { listAgentSpecs, saveAgentSpec, findAgentSpec } from "../../../kernel/agent/prompt/specs.ts";
+import { guestSchema } from "../../../kernel/agent/prompt/guest-policy.ts";
 import { listRoleStates } from "../../../kernel/agent/prompt/builtin-roles.ts";
 import { meshAgents } from "../../../kernel/peers/mesh.ts";
 import { isOwner } from "../../../kernel/identity/permissions.ts";
@@ -46,6 +47,7 @@ export function registerAgentProfileTools() {
       spaces: z.array(z.string()).optional(),
       cwd: z.string().optional(),
       skills: z.array(z.string()).optional(),
+      guest: guestSchema.optional().describe("允许这份档案回答群里访客的提问。notice 是首次回复的声明，commands 限定访客指令，perDay 和 perChatDay 是每人和每群的每日上限。"),
       mcp: z.record(z.string(), z.any()).optional().describe('额外 MCP，如 {"github": {"command": "gh-mcp", "args": []}} 或 {"x": {"url": "https://…"}}；只读的服务器加 "readOnly": true（夜间复盘只放行这些）'),
       traits: z.array(z.string()).optional().describe("档案的类型标记：research 表示研究档案（查本库之外的材料，夜间复盘的 R3 轴交给它）"),
       instructions: z.string().optional().describe("像 AGENTS.md 那样的长期约定"),

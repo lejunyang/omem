@@ -1,4 +1,6 @@
 import { spacesWithCapability } from "../../../../kernel/identity/capabilities.ts";
+import { isOwner } from "../../../../kernel/identity/permissions.ts";
+import { setChatSettings } from "../../../../kernel/agent/session/threads.ts";
 import type { FastifyInstance } from "fastify";
 import { z } from "zod";
 import type { App } from "../../../../core/app.ts";
@@ -72,9 +74,16 @@ export function registerLarkCaptureRoutes(server: FastifyInstance, app: App) {
   server.get("/api/lark/fill-files", async () => (await import("../messages/lark-messages.ts")).fillResourcesStatus());
   server.put("/api/lark/chats/:id/policy", async (req) => {
     const { setCapturePolicy, capturedChats } = await import("../lark-personal.ts");
-    const b = q(z.object({ policy: z.enum(["ingest", "involved", "store", "skip"]).nullable() }), req.body);
+    const b = q(z.object({
+      policy: z.enum(["ingest", "involved", "store", "skip"]).nullish(),
+      guestSpec: z.string().min(1).nullish(),
+    }).refine(v => v.policy !== undefined || v.guestSpec !== undefined, "请指定 policy 或 guestSpec"), req.body);
     const id = (req.params as { id: string }).id;
-    setCapturePolicy(app, id, b.policy);
+    if (b.guestSpec !== undefined) {
+      if (!isOwner(app, who(req))) throw new HttpError(403, "只有本人可以设置访客档案。");
+      setChatSettings(app, "lark", id, { guestSpec: b.guestSpec ?? undefined });
+    }
+    if (b.policy !== undefined) setCapturePolicy(app, id, b.policy);
     return { chat: capturedChats(app).find((c) => c.chatId === id) ?? null };
   });
   // Always read this chat and organize it (into `spaceId`, or where it goes now), or stop.

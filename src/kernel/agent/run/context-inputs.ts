@@ -119,9 +119,9 @@ export function environmentBlocks(base: InjectionBase, input: EnvironmentInputs)
   const { app, tools } = base;
   const env = { ...base, slot: "environment" as const };
   const { guest, boardAccess, shadow, replay, namedSkills } = input;
-  const mounted = !tools.has("read_skill") ? [] : mountedSkills(app, input.skillSpaces);
+  const mounted = guest || !tools.has("read_skill") ? [] : mountedSkills(app, input.skillSpaces);
   const mountedNames = mounted.map(s => s.name);
-  const index = !tools.has("read_skill") ? { entries: [], groups: {} } : skillIndexEntries(app, mountedNames, input.skillsOutside ?? skillsOutsideScope(app, namedSkills, []));
+  const index = !tools.has("read_skill") ? { entries: [], groups: {} } : skillIndexEntries(app, mountedNames, input.skillsOutside ?? skillsOutsideScope(app, namedSkills, []), guest ? namedSkills : undefined);
   // The person's own skills (personal-skills.ts), in runs for them only: not a guest's turn, a borrowed device, a shadow run or a replay arm.
   const personalSkills = !tools.has("read_skill") || guest || boardAccess || shadow || replay ? "" : extensions("personalSkillLines").map(lines => lines(app, input.userId)).filter(Boolean).join("\n");
   const agents = input.roleName === "assistant" && !input.spec && input.agentUse ? listAgentSpecs(app) : [];
