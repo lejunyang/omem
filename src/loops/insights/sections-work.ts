@@ -271,6 +271,8 @@ export function distillSection(c: Ctx): Section {
     const link = out.startsWith("page:") ? `#/wiki/${out.slice(5).split("/").map(encodeURIComponent).join("/")}` : out.startsWith("mem:") ? (n.batch_run ? `#/runs/${n.batch_run}` : "#/memory") : out.startsWith("src:") ? `#/sources/${encodeURIComponent(out.slice(4))}` : out.startsWith("skill:") ? `#/agents?tab=skills&name=${encodeURIComponent(out.slice(6))}` : n.write_run ? `#/runs/${n.write_run}` : n.batch_run ? `#/runs/${n.batch_run}` : "#/insights";
     return { id: n.id, at: n.created_at, label: `${KIND_LABELS[n.kind] ?? n.kind} · ${STATUS[n.status] ?? n.status} · ${truncate(n.conclusion, 60)}`, link };
   };
+  if (st.expired.length) s.metrics.push(metric(c, "distill:expired", "因为没人问而过期的提名", st.expired.length,
+    st.expired.map(n => ({ ...ref(n), at: n.updated_at }))));
   if (st.rows.length) {
     s.metrics.push(metric(c, "distill:nominated", "提名", st.rows.length, st.rows.map(ref)));
     for (const [kind, label] of [["case", "写成案例"], ["knowledge", "写成知识页"], ["experience", "写成经验"], ["data", "写成口径条目"], ["method", "写成查法技能"]] as const) {
@@ -307,7 +309,7 @@ export function distillSection(c: Ctx): Section {
   }
   if (st.backfill.started && st.backfill.all) s.metrics.push(metric(c, "distill:backfill", "以前回扫过的件看过的占比", ratio(st.backfill.done, st.backfill.all), [], "%", `共 ${st.backfill.all} 件，看过 ${st.backfill.done} 件；回扫没有新回答要扫时，每天在回扫的时段里补看几批，最新的先。不受期间限制。`));
   if (!s.metrics.length) s.empty = "这段时间还没有提名。回扫判完一件、事项收尾时，值得留下的会在这里出现。";
-  s.notes.push("按提名的时间计；结果是提名现在的状态。“写成后被用上”只算写成以后的使用。");
+  s.notes.push("过期按过期时间计，其余按提名时间计。结果是提名现在的状态。“写成后被用上”只算写成以后的使用。");
   return s;
 }
 

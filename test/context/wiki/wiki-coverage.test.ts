@@ -84,6 +84,21 @@ describe("重点文档覆盖", () => {
     expect(personal.uncovered(1)).toHaveLength(1);
   });
 
+  it("补写跳过零分材料，冷却后只重排改过的那份", () => {
+    const start = Date.now();
+    vi.useFakeTimers({ toFake: ["Date"], now: start });
+    try {
+      doc("zero", "personal", { updated_at: ago(100) });
+      doc("changed"); doc("same");
+      const plan = () => runCoverage(app, { nightly: true }).flatMap(r => r.sourceIds);
+      expect(plan()).toEqual(["changed", "same"]);
+      vi.setSystemTime(start + 31 * 86400_000);
+      expect(plan()).toEqual([]);
+      run(app.db, "update sources set updated_at = ? where id = 'changed'", at());
+      expect(plan()).toEqual(["changed"]);
+    } finally { vi.useRealTimers(); }
+  });
+
   it("does not retry within 30 days, retries later, and drops a now-cited original", () => {
     doc('yesterday'); doc('old'); doc('now-covered');
     attempt('yesterday', 1); attempt('old', 31); attempt('now-covered', 31);

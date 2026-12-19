@@ -126,6 +126,61 @@ describe("沉淀：回扫只提名，写作交给 Wiki 角色", () => {
     expect(await callTool(ctx, "nominate_distill", { ...nomination, task: "rt-p", refs: [`run:${personal}`] })).toMatchObject({ text: expect.stringContaining("待写") });
   });
 
+  it("页面批次和规划任务都按同空间近 30 天的查询次数排", async () => {
+    const app = fresh();
+    const at = Date.now();
+    const add = (conclusion: string, topic: string, space = "shop") => {
+      const source = createRun(app, { userId: "owner", kind: "ask", spaceId: space, title: conclusion });
+      return distill.nominate(app, { userId: "owner", origin: "run", runId: source.id, space, kind: "knowledge", conclusion, topic }).id;
+    };
+    for (const name of ["差旅费用报销", "库存管理办法", "盘点收货规则", "供货周期调整"]) add(name, "a", "personal");
+    run(app.db, "update distill_nominations set created_at = ? where space_id = 'personal'", ago(72));
+    const cold = add("物流运费计算", "a"), once = add("发票开具流程", "b"), hot = add("退款到账时间", "c");
+    const answer = createRun(app, { userId: "owner", kind: "ask", spaceId: "shop", title: "售后" });
+    for (const [i, q] of [...Array(5).fill("退款到账"), "发票开具", "物流运费"].entries())
+      run(app.db, "insert into search_log(id,at,run_id,user_id,purpose,query,query_hash,spaces,results) values(?,?,?,'owner','answer',?,?,1,'[]')",
+        String(i), ago(i === 6 ? 31 * 24 : 1), answer.id, q, q);
+    expect(distill.nextBatch(app, at)?.ids).toEqual([hot, once, cold]);
+    const batch = (await distill.scheduleDistill(app, at)).find(r => r.kind === "distill")!;
+    await handle(app, "distill", batch.id);
+    expect(calls.find(c => c.role === "wiki-planner")!.task).toMatch(/退款到账时间[\s\S]*发票开具流程[\s\S]*物流运费计算/);
+  });
+
+  it("回扫、没搜到的问题和指正各算一次，同分仍按主题排", () => {
+    const app = fresh();
+    const source = createRun(app, { userId: "owner", kind: "ask", spaceId: "shop", title: "售后" });
+    const scout = createRun(app, { userId: "owner", kind: "miss-scout", spaceId: "shop", title: "没搜到的问题" });
+    run(app.db, "insert into distill_leads(id,kind,ref_id,space_id,created_at,run_id) values('miss','miss',?,'shop',?,?)", source.id, ago(1), scout.id);
+    const common = { userId: "owner", kind: "knowledge", space: "shop" } as const;
+    const cold = distill.nominate(app, { ...common, origin: "run", runId: source.id, topic: "a", conclusion: "商品包装说明" });
+    const sweep = distill.nominate(app, { ...common, origin: "sweep", topic: "b", conclusion: "优惠券使用规则" });
+    const miss = distill.nominate(app, { ...common, origin: "scout", runId: scout.id, leads: ["miss"], topic: "c", conclusion: "发票开具时间" });
+    const corrected = distill.nominate(app, { ...common, origin: "run", runId: source.id, wrong: "日期有误", topic: "d", conclusion: "退款到账时间" });
+    expect(distill.nextBatch(app)?.ids).toEqual([sweep.id, miss.id, corrected.id, cold.id]);
+  });
+
+  it("只过期等满 30 天且无人问的页面提名，数据明细按过期日列出", async () => {
+    const app = fresh();
+    const at = Date.now();
+    const add = (kind: "case" | "experience" | "knowledge", conclusion: string, days: number) => {
+      const { id } = distill.nominate(app, { userId: "owner", origin: "ingest", space: "shop", kind, conclusion });
+      run(app.db, "update distill_nominations set created_at = ? where id = ?", ago(days * 24), id);
+      return id;
+    };
+    const expired = add("case", "库存同步失败", 31);
+    const asked = add("knowledge", "退款到账时间", 31);
+    const young = add("knowledge", "发票开具流程", 29);
+    const exp = add("experience", "先查物流记录", 31);
+    const answer = createRun(app, { userId: "owner", kind: "ask", spaceId: "shop", title: "退款" });
+    run(app.db, "insert into search_log(id,at,run_id,user_id,purpose,query,query_hash,spaces,results) values('q',?,?,'owner','answer','退款到账','q',1,'[]')", ago(1), answer.id);
+    expect(distill.nextBatch(app, at)?.ids).toEqual([asked, young]);
+    expect(one(app.db, "select status,note from distill_nominations where id = ?", expired))
+      .toEqual({ status: "rejected", note: "30 天没有人问到这个主题" });
+    expect(one(app.db, "select status from distill_nominations where id = ?", exp)).toEqual({ status: "pending" });
+    const { insightRecords } = await import("../../../src/loops/insights/insights.ts");
+    expect(insightRecords(app, "owner", { space: "shop" }, "distill:expired").records.map(r => r.id)).toEqual([expired]);
+  });
+
   it("各类提名轮流成批：数据口径再多，也不会占满一天的批次", () => {
     const app = fresh();
     const exp = [0, 1, 2].map((i) => { task(app, { id: `re${i}` }); return distill.nominate(app, { userId: "owner", kind: "experience", conclusion: `退款失败先核对售后单的第 ${i + 1} 种情况`, taskId: `re${i}`, origin: "backfill" }).id; });
