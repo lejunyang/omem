@@ -78,6 +78,30 @@ describe("翻译：jsonb 列在哪里保持 jsonb", () => {
 });
 
 describe("两种库同样的结果", () => {
+  it("同名表别名只在当前查询可见，相关子查询可以引用外层的 JSON 列", () => {
+    same(`select length(t.opened) n from search_log t where t.id='j1'
+      and exists(select 1 from kv k where length(t.opened)>0)
+      and exists(select 1 from kv t where t.key='asks_fts_cursor')`, [{ n: 10 }]);
+    same(`with t as (select 'default' create_ms)
+      select coalesce(json_extract('{"s":"text"}','$.s'), t.create_ms) v from t
+      where not exists(select 1 from lark_messages t where t.create_ms < 0)`, [{ v: "text" }]);
+  });
+  it("UNION 分支里的同名别名分别指向 CTE 和 json_each", () => {
+    same(`with vals as (select '{"k":"plain"}' value)
+      select json_extract(j.value,'$.k') k from vals j
+      union all select json_extract(j.value,'$.k') from json_each('[{"k":"list"}]') j order by k`,
+    [{ k: "list" }, { k: "plain" }]);
+  });
+  it("UNION 同一列既有 JSON 列又有 CASE 生成的文本，保留第一列的名字", () => {
+    same(`select opened from (
+      select l.opened from search_log l where l.id='j1'
+      union all select case when 1 then json_array('page:b') else '[]' end
+    ) order by opened`, [{ opened: '["page:a"]' }, { opened: '["page:b"]' }]);
+  });
+  it("EXISTS 的输出别名只影响读取对应子查询的聚合", () => {
+    same(`with flags as (select exists(select 1 from search_log) n), amounts as (select 1.5 n)
+      select sum(n) v from flags union all select sum(n) from amounts order by v`, [{ v: 1 }, { v: 1.5 }]);
+  });
   it("读回的是紧凑的 JSON 文本", () => {
     same("select results, opened from search_log where id = 'j1'", [{ results: '[{"ref":"page:a","kind":"page"},{"ref":"mem:b","kind":"memory"}]', opened: '["page:a"]' }]);
     same("select id from search_log where opened != '[]' order by id", [{ id: "j1" }]);

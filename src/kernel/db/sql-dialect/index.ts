@@ -2,8 +2,9 @@ import { tokenize, isCode, word, identifier, type Token } from "./lexer.ts";
 import baselineColumns from "../../../../schema/postgres/columns.json" with { type: "json" };
 import { outputShape } from "./shape.ts";
 import { recursiveTerms } from "./recursive.ts";
+import { querySources } from "./sources.ts";
 import { updateIgnore } from "./update-ignore.ts";
-import { type Dialect, type TableShape, REPLACE_MARKER, type TranslationContext, type Parameter, type Translation, RULES } from "./rules.ts";
+import { type Dialect, type TableShape, REPLACE_MARKER, type TranslationContext, type Parameter, type Translation, JSON_SCALARS, RULES } from "./rules.ts";
 import { type Part, lit, nameSql, decode, partsOf, closing, splitArgs, atomStart, atomEnd, expressionRules } from "./expressions.ts";
 
 export { type Dialect, type TableShape, REPLACE_MARKER, type TranslationContext, type Parameter, type Rule, type Translation, RULES } from "./rules.ts";
@@ -52,14 +53,11 @@ export function translate(sql: string, dialect: Dialect, context: TranslationCon
     if (!positions.has(slot)) { positions.set(slot, postgres); result.parameters.push({ postgres, sqlite: slot, ...(name ? { name } : {}) }); }
     p.text = `$${postgres}`; use("parameters");
   }
-  const { replace, isNumeric, references, refTables, functions, MINIFY, jsonbOf, booleanExpression } =
-    expressionRules(parts, context, result, render, use, fail);
-  const eachAliases = new Set<string>();
-  for (let i = 0; i < parts.length; i++) if (word(parts[i]) === "json_each" && parts[i + 1]?.text === "(") {
-    const end = closing(parts, i + 1), alias = word(parts[end + 1]) === "as" ? parts[end + 2] : parts[end + 1];
-    if (alias) eachAliases.add(identifier(alias).toLowerCase());
-  }
-  const eachValue = (p: Part[]) => p.length === 3 && p[1].text === "." && word(p[2]) === "value" && eachAliases.has(word(p[0]));
+  const sources = querySources(parts, known);
+  const { replace, isNumeric, functions, MINIFY, jsonbOf, booleanExpression } =
+    expressionRules(parts, sources, result, render, use, fail);
+  const eachValue = (p: Part[]) => (p.length === 1 || p.length === 3 && p[1].text === ".") &&
+    word(p.at(-1)) === "value" && sources(p.at(-1)!, p.length === 3 ? p[0] : undefined).some(r => r.each);
   for (let i = 0; i < parts.length; i++) {
     if (["=", "!=", "<>", "<", ">", "<=", ">="].includes(parts[i].text)) {
       const left = atomStart(parts, i - 1), right = atomEnd(parts, i + 1);
@@ -69,9 +67,9 @@ export function translate(sql: string, dialect: Dialect, context: TranslationCon
     }
     if (word(parts[i]) === "in" && parts[i + 1]?.text === "(" && isNumeric(parts.slice(atomStart(parts, i - 1), i))) {
       const end = closing(parts, i + 1), select = i + 2;
-      if (word(parts[select]) === "select" && parts.slice(select, end).some(p => word(p) === "json_each")) {
+      if (word(parts[select]) === "select") {
         const valueEnd = atomEnd(parts, select + 1), value = parts.slice(select + 1, valueEnd + 1);
-        if (value.length === 1 && word(value[0]) === "value" || eachValue(value)) {
+        if (eachValue(value)) {
           use("json-each-number"); replace(parts, select + 1, valueEnd, `(${render(value).trim()})::bigint`);
         }
       }
@@ -95,7 +93,8 @@ export function translate(sql: string, dialect: Dialect, context: TranslationCon
     }
   }
   for (let i = 0; i < parts.length; i++) if (word(parts[i]) === "rowid") {
-    const table = parts[i - 1]?.text === "." ? references.get(identifier(parts[i - 2]).toLowerCase()) : refTables.length === 1 ? refTables[0] : undefined;
+    const refTables = sources(parts[i], parts[i - 1]?.text === "." ? parts[i - 2] : undefined).flatMap(r => r.table ?? []);
+    const table = refTables.length === 1 ? refTables[0] : undefined;
     if (table?.rowid && table.rowid !== "rowid") parts[i].text = nameSql(table.rowid);
     else if (!table && refTables.some(t => t.rowid && t.rowid !== "rowid")) fail("rowid-scope", "跨查询的 rowid 别名需按查询作用域解析");
   }
@@ -139,57 +138,15 @@ export function translate(sql: string, dialect: Dialect, context: TranslationCon
       if (!nameLike(p[i - 2]) || p[i - 3]?.text === ".") return;
       const qualifier = identifier(p[i - 2]).toLowerCase();
       // EXCLUDED is the proposed row of the INSERT's target.
-      return jsonbIn(qualifier === "excluded" ? insertTarget : references.get(qualifier), identifier(t)) ? [i - 2, i] : undefined;
+      return jsonbIn(qualifier === "excluded" ? insertTarget : sources(t, p[i - 2])[0]?.table, identifier(t)) ? [i - 2, i] : undefined;
     }
     if (t.kind === "keyword" && !["trigger", "view"].includes(word(t))) return;
     const prev = p[i - 1];
     // An alias follows a value; a column starts an expression.
     if (prev && (["identifier", "quoted", "string", "number", "parameter"].includes(prev.kind) || prev.text.endsWith(")") || NOT_COLUMN_BEFORE.has(word(prev)))) return;
-    const name = identifier(t);
-    // Resolve the name like SQL does: the sources of the innermost SELECT first, then the enclosing ones. A CTE,
-    // a subquery or a table function among the sources may be what provides it: then it is not known as jsonb.
-    for (let at = i; ;) {
-      const sel = enclosingSelect(p, at);
-      if (!sel) { const owners = refTables.filter(r => columnOf(r, name)); return owners.length && owners.every(r => jsonbIn(r, name)) ? [i, i] : undefined; }
-      const { tables, opaque } = sourcesOf(p, sel.select), owners = tables.filter(r => columnOf(r, name));
-      if (owners.length) return owners.every(r => jsonbIn(r, name)) ? [i, i] : undefined;
-      if (opaque || sel.open < 0) return;
-      at = sel.open;
-    }
+    const owners = sources(t);
+    return owners.length && owners.every(r => jsonbIn(r.table, identifier(t))) ? [i, i] : undefined;
   };
-  /** The SELECT whose block holds position at, and the parenthesis that opens that block (-1 at the top). */
-  function enclosingSelect(p: Part[], at: number): { select: number; open: number } | undefined {
-    let depth = 0, select = -1;
-    for (let k = at - 1; k >= 0; k--) {
-      if (p[k].text === ")") depth++;
-      else if (p[k].text === "(") {
-        if (depth) { depth--; continue; }
-        if (["select", "with"].includes(word(p[k + 1]))) return select < 0 ? undefined : { select, open: k };
-      } else if (!depth && select < 0 && word(p[k]) === "select") select = k;
-      else if (!depth && p[k].text === ";") break;
-    }
-    return select < 0 ? undefined : { select, open: -1 };
-  }
-  /** Known tables in the FROM clause of the SELECT at sel; opaque when another kind of source is there too. */
-  function sourcesOf(p: Part[], sel: number): { tables: TableShape[]; opaque: boolean } {
-    const tables: TableShape[] = []; let opaque = false, depth = 0, inFrom = false, expect = false;
-    for (let k = sel + 1; k < p.length; k++) {
-      const t = p[k], w = word(t);
-      if (t.text === "(") { if (expect && !depth) { opaque = true; expect = false; } depth++; continue; }
-      if (t.text === ")") { if (!depth) break; depth--; continue; }
-      if (depth) continue;
-      if (t.text === ";" || ["union", "intersect", "except"].includes(w)) break;
-      if (w === "from" || w === "join") { inFrom = true; expect = true; continue; }
-      if (inFrom && t.text === ",") { expect = true; continue; }
-      if (inFrom && ["where", "group", "order", "limit", "having", "window", "returning"].includes(w)) break;
-      if (expect && nameLike(t)) {
-        expect = false;
-        const table = p[k + 1]?.text === "(" || p[k + 1]?.text === "." ? undefined : context.tables?.find(x => x.name.toLowerCase() === identifier(t).toLowerCase());
-        if (table) tables.push(table); else opaque = true;
-      }
-    }
-    return { tables, opaque };
-  }
   const insertAt = parts.findIndex((t, n) => word(t) === "into" && ["insert", "replace", "ignore"].includes(word(parts[n - 1])));
   const insertTarget = insertAt < 0 ? undefined : context.tables?.find(t => t.name.toLowerCase() === identifier(parts[insertAt + 1]).toLowerCase());
   const jsonLiteral = (t: Part | undefined) => { const text = decode(t); if (text === undefined) return false; try { JSON.parse(text); return true; } catch { return false; } };
@@ -254,7 +211,7 @@ export function translate(sql: string, dialect: Dialect, context: TranslationCon
     i = ref[0];
   }
   functions(parts);
-  compoundBooleans(parts);
+  compoundColumns(parts);
   /**
    * A value written into a jsonb column must be jsonb: PostgreSQL has no implicit text→jsonb cast and none is
    * added. Parameters and literals take the column's type; JSON built by the JSON functions goes in as the
@@ -420,7 +377,7 @@ export function translate(sql: string, dialect: Dialect, context: TranslationCon
    * needs one type per output column: where a column mixes booleans with other values, the booleans become
    * integers. A column that is boolean in every branch stays boolean.
    */
-  function compoundBooleans(p: Part[]) {
+  function compoundColumns(p: Part[]) {
     const groups = new Map<string, number[]>(), compound = new Set<string>(), stack: number[] = [-1];
     let statement = 0;
     for (let i = 0; i < p.length; i++) {
@@ -430,7 +387,7 @@ export function translate(sql: string, dialect: Dialect, context: TranslationCon
       else if (["union", "intersect", "except"].includes(word(p[i]))) compound.add(key);
     }
     const stops = ["from", "union", "intersect", "except", "where", "group", "order", "limit", "having", "window"];
-    const wraps: Array<[number, number]> = [];
+    const wraps: Array<[number, number, string]> = [];
     for (const [key, selects] of groups) {
       if (!compound.has(key) || selects.length < 2) continue;
       // Each branch's output expressions, without their aliases.
@@ -453,17 +410,29 @@ export function translate(sql: string, dialect: Dialect, context: TranslationCon
           if (e - 1 > s && word(before) === "as") e -= 2;
           else if (e > s && ["identifier", "quoted"].includes(p[e].kind) && !operator && (before.kind !== "keyword" || ["end", "null"].includes(word(before)))) e -= 1;
           const sql = render(p.slice(s, e + 1));
-          return { s, e, kind: word(p[s]) === "null" && s === e ? "null" : booleanExpression(sql) ? "boolean" : "other" };
+          const json = jsonbRef(p, e);
+          const kind = word(p[s]) === "null" && s === e ? "null" : json?.[0] === s ? "jsonb" :
+            booleanExpression(sql, p[s]) ? "boolean" : "other";
+          return { s, e, kind };
         });
       });
       const width = Math.min(...branches.map(b => b.length));
       for (let column = 0; column < width; column++) {
         const kinds = new Set(branches.map(b => b[column].kind));
-        if (kinds.has("boolean") && kinds.has("other")) for (const b of branches) if (b[column].kind === "boolean") wraps.push([b[column].s, b[column].e]);
+        if (!kinds.has("other")) continue;
+        for (const branch of branches) {
+          const { s, e, kind } = branch[column];
+          if (kind !== "boolean" && kind !== "jsonb") continue;
+          // JSON builders and CASE expressions yield SQLite's JSON text. A bare jsonb column
+          // in the same position must also be text, preserving its output name.
+          const value = render(p.slice(s, e + 1)).slice(p[s].before.length);
+          use(kind === "boolean" ? "compound-boolean" : "jsonb-text");
+          const bare = [",", ")", ";"].includes(p[e + 1]?.text) || stops.includes(word(p[e + 1])) || !p[e + 1];
+          wraps.push([s, e, kind === "boolean" ? `(${value})::integer` : `${MINIFY}${value})${bare ? " as " + nameSql(identifier(p[e])) : ""}`]);
+        }
       }
     }
-    if (wraps.length) use("compound-boolean");
-    for (const [s, e] of wraps.sort((x, y) => y[0] - x[0])) replace(p, s, e, `(${render(p.slice(s, e + 1)).slice(p[s].before.length)})::integer`);
+    for (const [s, e, text] of wraps.sort((x, y) => y[0] - x[0])) replace(p, s, e, text);
   }
   /**
    * SQLite's REPLACE deletes every row that conflicts on any unique key, then inserts: omitted columns take their
@@ -539,7 +508,7 @@ export function translate(sql: string, dialect: Dialect, context: TranslationCon
   const recursive = recursiveTerms(result.sql);
   if (recursive !== result.sql) use('recursive-terms');
   result.sql = recursive;
-  const each = eachValueDocuments(result.sql, context.tables ?? []);
+  const each = eachValueDocuments(result.sql, known);
   if (each !== result.sql) use("json-each-value");
   result.sql = each;
   return result;
@@ -549,37 +518,36 @@ const VALUE_READERS = new Set(["json_extract", "json_numeric", "json_value", "js
 /**
  * A JSON function whose document is a json_each value (`json_extract(h.value,'$.ref')`) would print the element
  * as text and parse it again; json_each_j gives each value as jsonb too, and the function reads that. Only for
- * a json_each whose value is read that way; an unaliased json_each's bare `value` only when it is the sole
- * source of the statement (a table with a value column would make the name ambiguous).
+ * the table function that supplies the referenced column in this query block.
  */
-function eachValueDocuments(sql: string, tables: TableShape[]): string {
+function eachValueDocuments(sql: string, known: Map<string, TableShape>): string {
   const code = tokenize(sql, "postgres").tokens.filter(isCode);
-  const calls: Array<{ name: number; alias: string }> = [];
-  for (let i = 0; i + 3 < code.length; i++) {
-    if (word(code[i]) !== "omem_compat" || code[i + 1].text !== "." || word(code[i + 2]) !== "json_each" || code[i + 3].text !== "(") continue;
-    let end = i + 3, depth = 0;
-    for (; end < code.length; end++) { if (code[end].text === "(") depth++; else if (code[end].text === ")" && --depth === 0) break; }
-    const next = word(code[end + 1]) === "as" ? code[end + 2] : code[end + 1];
-    const alias = next && ["identifier", "quoted"].includes(next.kind) ? identifier(next).toLowerCase() : "";
-    calls.push({ name: i + 2, alias });
-  }
-  if (!calls.length) return sql;
-  const sources = code.filter((t, n) => ["from", "join"].includes(word(code[n - 1])) && tables.some(x => x.name.toLowerCase() === identifier(t).toLowerCase())).length;
-  const edits: Array<{ at: Token; text: string }> = [];
-  for (const call of calls) {
-    const sites: Token[] = [];
-    for (let k = 0; k + 3 < code.length; k++) {
-      if (word(code[k]) !== "omem_compat" || code[k + 1].text !== "." || !VALUE_READERS.has(word(code[k + 2])) || code[k + 3].text !== "(") continue;
-      const a = code[k + 4], dot = code[k + 5], b = code[k + 6];
-      if (call.alias && dot?.text === "." && identifier(a).toLowerCase() === call.alias && word(b) === "value" && [",", ")"].includes(code[k + 7]?.text)) sites.push(b);
-      else if (!call.alias && calls.length === 1 && !sources && word(a) === "value" && [",", ")"].includes(dot?.text)) sites.push(a);
+  if (!code.some(t => word(t) === "json_each")) return sql;
+  const sources = querySources(code, known), edits = new Map<Token, string>();
+  for (let k = 0; k + 3 < code.length; k++) {
+    if (word(code[k]) !== "omem_compat" || code[k + 1].text !== "." || !VALUE_READERS.has(word(code[k + 2])) || code[k + 3].text !== "(") continue;
+    const qualifier = code[k + 5]?.text === "." ? code[k + 4] : undefined;
+    const i = k + (qualifier ? 6 : 4);
+    if (word(code[i]) !== "value" || ![",", ")"].includes(code[i + 1]?.text)) continue;
+    const owners = sources(code[i], qualifier);
+    if (owners.length !== 1 || !owners[0].each) continue;
+    const each = owners[0].each;
+    if (!edits.has(each)) edits.set(each, "json_each_j");
+    edits.set(code[i], "jvalue");
+    // For a declared string field the native text operator needs no per-element type dispatch.
+    if (word(code[k + 2]) === "json_extract" && code[i + 2]?.kind === "string" && code[i + 3]?.text === ")") {
+      const start = code.indexOf(each) + 2, q = code[start + 1]?.text === "." ? code[start] : undefined;
+      const col = start + (q ? 2 : 0), field = /^'\$\.([\w]+)'$/.exec(code[i + 2].text)?.[1];
+      if (!field || code[col + 1]?.text !== ")") continue;
+      const table = sources(code[col], q)[0]?.table;
+      const column = identifier(code[col]).toLowerCase();
+      if (table?.columnTypes?.[column] !== "jsonb" || JSON_SCALARS[`${table.name}.${column}`]?.[`$[*].${field}`] !== "string") continue;
+      edits.set(each, "json_each_array");
+      edits.set({ ...code[k], end: code[k + 3].end }, "(");
+      edits.set({ ...code[i + 1], end: code[i + 2].end }, ` ->> ${lit(field)}`);
     }
-    if (!sites.length) continue;
-    edits.push({ at: code[call.name], text: "json_each_j" }, ...sites.map(at => ({ at, text: "jvalue" })));
   }
-  // Calls in different branches may share an alias: each site is changed once, and every such call gives jvalue.
-  const unique = [...new Map(edits.map(e => [e.at.start, e])).values()];
   let out = sql;
-  for (const { at, text } of unique.sort((x, y) => y.at.start - x.at.start)) out = out.slice(0, at.start) + text + out.slice(at.end);
+  for (const [at, text] of [...edits].sort(([a], [b]) => b.start - a.start)) out = out.slice(0, at.start) + text + out.slice(at.end);
   return out;
 }
