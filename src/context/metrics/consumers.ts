@@ -17,7 +17,7 @@ export const consumers: readonly ConsumerDeclaration[] = [
       { kind: "metrics", required: true }, { kind: "items", required: false }, { kind: "lines", required: false },
       { kind: "chats", required: false },
     ],
-    files: ["metrics.ts", "fixed-window.ts"],
+    files: ["metrics.ts", "fixed-window.ts", "window-policy.ts"],
   },
   // agent-collection.ts：主助手采指标；metric_record 仍经 tellChange 写关联事项和会话。
   {

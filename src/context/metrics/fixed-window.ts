@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import { z } from "zod";
 import type { CallContext } from "../../../packages/plugin-sdk/server.ts";
 import type { App } from "../../core/app.ts";
-import { one, run, setKv } from "../../core/db.ts";
+import { one, run, setKv, withinTx } from "../../core/db.ts";
 import { canWrite } from "../../core/users.ts";
 import { json, stableJson } from "../../core/util.ts";
 import { can } from "../../kernel/identity/permissions.ts";
@@ -10,6 +10,7 @@ import { contextActive } from "../../kernel/modules/context-state.ts";
 import { moduleEnabled } from "../../kernel/modules/switch.ts";
 import { nodeId } from "../../kernel/peers/peers.ts";
 import { metricProviders } from "../../kernel/modules/plugins/hooks/process-hooks.ts";
+import { projectWindow, type FixedWindowLease, type Projection } from "./window-policy.ts";
 import type { Metric, MetricSchedule } from "./metrics.ts";
 
 // One bounded local shadow receipt per metric. Not a metric_point, event, notification, or transferable cursor.
@@ -23,7 +24,7 @@ type Status = "running" | "complete" | "partial" | "missing" | "stale" | "invali
 type BlockReason = "provider-unavailable" | "source-version" | "authorization" | "connection";
 type Attempt = { at: string; window: Window; status: Status; revision?: number; reason?: BlockReason };
 const dims = z.record(z.string().min(1).max(40), z.string().max(120)).refine(x => Object.keys(x).length <= 8);
-const sample = z.strictObject({ value: z.number().finite(), dims: dims.optional() });
+const sample = z.strictObject({ value: z.number().finite(), dims: dims.optional(), sampleCount: z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER).optional() });
 const rev = z.number().int().min(0).max(Number.MAX_SAFE_INTEGER);
 const resultSchema = z.discriminatedUnion("status", [
   z.strictObject({ status: z.literal("complete"), revision: rev, coveredFrom: z.iso.datetime({ offset: true }), coveredThrough: z.iso.datetime({ offset: true }),
@@ -39,8 +40,10 @@ type State = {
   coveredThrough?: string;
   lastSuccessAt?: string;
   snapshots: Snapshot[];
+  projection?: Projection;
 };
 const key = (id: string) => "metric-fixed-window:v1:" + id;
+const receiptKey = (id: string, lease?: FixedWindowLease) => lease ? "metric-round-window:v1:" + lease.slot : key(id);
 const iso = (at: number) => new Date(at).toISOString();
 const configured = (m: Metric) => m.status === "active" && m.schedule !== "none";
 
@@ -50,30 +53,31 @@ function binding(app: App, m: Metric, entry: Entry) {
     m.unit, m.source, m.fixedWindowVersion, entry.def.fixedWindow?.sourceVersion,
   ])).digest("hex");
 }
-function stored(app: App, id: string) {
-  return one<{ value: string }>(app.db, "select value from kv where key=?", key(id))?.value ?? null;
+function stored(app: App, id: string, lease?: FixedWindowLease) {
+  return one<{ value: string }>(app.db, "select value from kv where key=?", receiptKey(id, lease))?.value ?? null;
 }
 function stateOf(raw: string | null, bind: string): State {
   const s = json<State | null>(raw, null);
   return s?.binding === bind ? s : { binding: bind, snapshots: [] };
 }
-function replace(app: App, id: string, expected: string | null, state: State, metricVersion?: string) {
-  const encoded = JSON.stringify(state);
-  if (expected === null) return setKv(app.db, key(id), encoded, false) ? encoded : null;
+function replace(app: App, id: string, expected: string | null, state: State, metricVersion?: string, lease?: FixedWindowLease) {
+  const encoded = JSON.stringify(state), k = receiptKey(id, lease);
+  if (expected === null) return setKv(app.db, k, encoded, false) ? encoded : null;
   const result = metricVersion === undefined
-    ? run(app.db, "update kv set value=? where key=? and value=?", encoded, key(id), expected)
+    ? run(app.db, "update kv set value=? where key=? and value=?", encoded, k, expected)
     : run(app.db, "update kv set value=? where key=? and value=? and exists(select 1 from metrics where id=? and updated_at=?)",
-      encoded, key(id), expected, id, metricVersion);
+      encoded, k, expected, id, metricVersion);
   return result.changes === 1 ? encoded : null;
 }
-function target(m: Metric, state: State, at: number): Window | null {
-  if (m.schedule === "none") return null;
-  const width = PERIOD[m.schedule], origin = m.schedule === "weekly" ? MONDAY : 0;
+function target(m: Metric, state: State, at: number, lease?: FixedWindowLease): Window | null {
+  const width = lease ? lease.policy.minutes * 60_000 : m.schedule === "none" ? 0 : PERIOD[m.schedule];
+  if (!width) return null;
+  const origin = m.schedule === "weekly" ? MONDAY : 0;
   const seal = Math.floor((at - origin) / width) * width + origin;
   // Only a fully observed, contiguous window moves the coverage watermark. A later ordinary
   // invocation uses exactly the same window while the previous one is missing or being retried.
   const from = state.coveredThrough ? Date.parse(state.coveredThrough)
-    : state.attempt ? Date.parse(state.attempt.window.from) : seal - width;
+    : state.attempt ? Date.parse(state.attempt.window.from) : lease ? Math.ceil(lease.since / width) * width : seal - width;
   return from + width <= seal ? { from: iso(from), to: iso(from + width) } : null;
 }
 function allowed(app: App, m: Metric, entry: Entry) {
@@ -104,30 +108,46 @@ export function fixedWindowStatus(app: App, m: Metric, viewerUserId: string | un
   };
 }
 
+/** A private evaluation only, not raw measurements or authority to deliver a notice. */
+export function roundWindowStatus(app: App, m: Metric, lease: FixedWindowLease) {
+  const entry = m.providerId && metricProviders.get(m.providerId);
+  if (!entry || !lease.live() || !allowed(app, m, entry)) return null;
+  const state = stateOf(stored(app, m.id, lease), binding(app, m, entry) + ":" + lease.generation);
+  const p = state.projection;
+  const episode = p ?? lease.carry;
+  return { result: !state.attempt || state.attempt.status === "running" ? "unknown" : p?.result ?? "unknown",
+    reason: state.attempt?.status === "running" ? "running" : p?.reason ?? (!state.attempt ? "waiting" : null),
+    window: state.attempt?.window ?? null, episodeOpen: episode?.episodeOpen ?? false, marks: episode?.marks ?? 0, lastMark: episode?.lastMark ?? null };
+}
+
 const connectionStamp = (c: { account: string; scopes: string[]; features?: string[]; base: string | null }) =>
   stableJson([c.account, [...c.scopes].sort(), [...(c.features ?? [])].sort(), c.base]);
 
-export async function collectFixedWindow(app: App, m: Metric, entry: Entry, at: number, get: (id: string) => Metric | null) {
+export async function collectFixedWindow(app: App, m: Metric, entry: Entry, at: number, get: (id: string) => Metric | null, lease?: FixedWindowLease) {
   const def = entry.def;
-  if (!def.fixedWindow || m.fixedWindowVersion !== def.fixedWindow.sourceVersion || !configured(m)) return;
-  const bind = binding(app, m, entry), raw = stored(app, m.id), state = stateOf(raw, bind);
-  if (state.attempt && at - Date.parse(state.attempt.at) < RETRY_MS) return;
-  const window = target(m, state, at);
+  const eligible = (metric: Metric) => lease ? metric.status === "active" && metric.schedule === "none" && lease.live() : configured(metric);
+  if (!def.fixedWindow || m.fixedWindowVersion !== def.fixedWindow.sourceVersion || !eligible(m)) return;
+  const salt = lease ? ":" + lease.generation : "";
+  const bind = binding(app, m, entry) + salt, raw = stored(app, m.id, lease), state = stateOf(raw, bind);
+  if (state.attempt && at - Date.parse(state.attempt.at) < Math.min(RETRY_MS, lease ? lease.policy.minutes * 60_000 : RETRY_MS)) return;
+  const window = target(m, state, at, lease);
   if (!window) return;
   const attemptedAt = iso(at);
   const previous = state.attempt;
   const attempt: Attempt = { at: attemptedAt, window, status: "running",
     ...(previous?.window.to === window.to && previous.revision !== undefined ? { revision: previous.revision } : {}) };
-  const claim = replace(app, m.id, raw, { ...state, attempt });
+  const claim = replace(app, m.id, raw, { ...state, attempt }, undefined, lease);
   if (claim === null) return; // another process claimed or changed the same metric/window
   const current = () => {
     const current = get(m.id);
-    return moduleEnabled("metrics") && contextActive("metrics") && current && configured(current)
-      && current.updatedAt === m.updatedAt && binding(app, current, entry) === bind;
+    return moduleEnabled("metrics") && contextActive("metrics") && current && eligible(current)
+      && current.updatedAt === m.updatedAt && binding(app, current, entry) + salt === bind;
   };
   const permitted = () => current() && metricProviders.get(m.providerId!) === entry && allowed(app, m, entry);
   const stop = (status: Status, revision = attempt.revision, s = state, reason?: BlockReason) => {
-    if (current()) replace(app, m.id, claim, { ...s, attempt: { ...attempt, revision, status, reason } }, m.updatedAt);
+    const save = () => current() && replace(app, m.id, claim, { ...s, attempt: { ...attempt, revision, status, reason },
+      ...(lease ? { projection: projectWindow(lease.policy, state.projection ?? lease.carry, status, window, revision, s.snapshots.at(-1)?.samples) } : {}) }, m.updatedAt, lease);
+    if (lease) withinTx(app.db, save); else save();
   };
   const blocked = (reason: BlockReason = metricProviders.get(m.providerId!) !== entry ? "provider-unavailable" : "authorization") =>
     stop("blocked", attempt.revision, state, reason);
@@ -140,6 +160,7 @@ export async function collectFixedWindow(app: App, m: Metric, entry: Entry, at: 
     let changedConnection = false;
     const readContext: CallContext = { userId: ctx.userId, spaceId: ctx.spaceId, signal: ctx.signal, async connection(id: string) {
       ctx.signal.throwIfAborted();
+      if (lease && !lease.live()) throw new Error("轮次已失效");
       const c = await ctx.connection(id);
       if (!c) { changedConnection = true; return null; }
       const stamp = connectionStamp(c);
@@ -153,6 +174,7 @@ export async function collectFixedWindow(app: App, m: Metric, entry: Entry, at: 
             ["x-http-method-override", "x-http-method", "x-method-override"].some(key => headers.has(key)))
             throw new Error("固定取数只允许通过连接 GET / HEAD");
           ctx.signal.throwIfAborted();
+          if (lease && !lease.live()) throw new Error("轮次已失效");
           const response = await c.fetch(path, { ...init, method, headers, redirect: "manual" });
           // The connection adapter does not follow a redirect to another endpoint.
           if (response.status >= 300 && response.status < 400) throw new Error("固定取数不跟随连接重定向");
@@ -176,8 +198,8 @@ export async function collectFixedWindow(app: App, m: Metric, entry: Entry, at: 
       const samples = new Map<string, z.infer<typeof sample>>();
       for (const p of parsed.data.samples) {
         const dim = stableJson(p.dims ?? {});
-        if (samples.has(dim) && samples.get(dim)!.value !== p.value) return null;
-        samples.set(dim, { value: p.value, dims: JSON.parse(dim) as Record<string, string> });
+        if (samples.has(dim) && (samples.get(dim)!.value !== p.value || samples.get(dim)!.sampleCount !== p.sampleCount)) return null;
+        samples.set(dim, { ...p, dims: JSON.parse(dim) as Record<string, string> });
       }
       return { ...parsed.data, dataAt: iso(Date.parse(dataAt)), samples: [...samples.entries()].sort(([a], [b]) => a < b ? -1 : a > b ? 1 : 0).map(([, p]) => p) };
     };

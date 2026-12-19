@@ -21,6 +21,8 @@ export const consumers: readonly ConsumerDeclaration[] = [
     ],
     files: ["awareness.ts", "chat.ts", "escalations.ts", "http.ts", "instances.ts", "marks.ts", "settings.ts", "watch.ts"],
   },
+  { id: "situations.metric-observation", roles: [], runs: [], reads: [{ kind: "metrics", required: true }],
+    writes: [{ kind: "metrics", required: true }], files: ["metric-observation.ts"] },
   // teaching.ts + itemRoleTools：propose_situation 替代事项收尾；提议存运行/跟进对象。
   {
     id: "situations.teaching",
