@@ -5,7 +5,9 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { afterAll, describe, expect, it, vi } from "vitest";
 import { applyEffects, checkArm, combine, crossCheck, JUDGE_NOT_CHOSEN, judgeChoice, modelStep, replayDigest, resolveEffect, scheduleReplays, selectQuestions, touchedBy } from "../../../src/loops/improve/replay.ts";
-import { axisApplies, precheck, questionOf } from "../../../src/loops/improve/replay.ts";
+import { runRole } from "../../../src/kernel/agent/run/runner.ts";
+import { REPLAY_AXES, REPLAY_SIGNALS } from "../../../src/core/config.ts";
+import { chooseAxis, axisApplies, precheck, questionOf } from "../../../src/loops/improve/replay.ts";
 import { fittingSkills, skillCandidates, skillTally } from "../../../src/loops/improve/replay-skills.ts";
 import { findSkill, saveAgentSpec, saveSkill, readSkill, skillEditedByOwner } from "../../../src/kernel/agent/prompt/specs.ts";
 import { createProposal } from "../../../src/context/profiles/proposals/store.ts";
@@ -280,6 +282,18 @@ describe("replay: checks, judge, effects", () => {
     expect(replayDigest(app, at(30))).toBeNull();
   });
 
+  it("counts the injection as helpful when removing it loses", () => {
+    const base = pastAsk(app, "项目 A 怎么查进度", "读周报").runId;
+    for (const [verdict, effect] of [["win", "hurt"], ["loss", "helped"]]) {
+      const id = `rp-injection-${verdict}`;
+      run(app.db, "insert into replays(id, signal, axis, variant, as_of, base_run_id, verdict, status, at) values(?, 'normal', 'I1', ?, ?, ?, ?, 'done', ?)",
+        id, JSON.stringify({ injection: "skills.index" }), at(-60), base, verdict, at(-5));
+      applyEffects(app, id);
+      expect(one(app.db, "select target_kind, target_id, effect from replay_effects where replay_id = ?", id))
+        .toEqual({ target_kind: "injection", target_id: "skills.index", effect });
+    }
+  });
+
   it("turns model-axis replays into routing evidence per model and task type (n < 3 left out)", async () => {
     const { replayModelEvidence } = await import("../../../src/loops/improve/replay.ts");
     const add = (verdict: string, type: string) => {
@@ -352,6 +366,7 @@ describe("replay: choosing questions", () => {
 
 describe("replay end to end over ACP: both arms read only, the judge in both orders", async () => {
   const home = mkdtempSync(join(tmpdir(), "omem-replay-"));
+  const promptLog = join(home, "prompts.jsonl");
   const judgeSays = JSON.stringify({ better: "乙", reason: "乙引用了原文", taskType: "事实查询" });
   writeFileSync(
     join(home, "config.json"),
@@ -360,7 +375,7 @@ describe("replay end to end over ACP: both arms read only, the judge in both ord
         default: "fake",
         roles: { "replay-judge": "fake-judge" },
         profiles: [
-          { id: "fake", transport: "acp", command: process.execPath, args: [resolve("test/fake-acp-agent.ts")] },
+          { ...FAKE, env: { FAKE_PROMPT_LOG: promptLog } },
           { id: "fake-judge", transport: "acp", command: process.execPath, args: [resolve("test/fake-acp-agent.ts")], env: { FAKE_SAY: judgeSays } },
         ],
       },
@@ -429,6 +444,39 @@ describe("replay end to end over ACP: both arms read only, the judge in both ord
     expect(toolsOf(arm.output.answer)).toBeLessThan(toolsOf(original.output.answer));
     expect(one<{ n: number }>(app.db, "select count(*) n from memories")!.n).toBe(memoriesBefore);
     expect(all(app.db, "select * from shadow_writes where run_id in (?, ?)", rp.baseline_run_id, rp.arm_run_id)).toHaveLength(0);
+  }, 180_000);
+  it("I1 only runs by opt-in and drops one rendered block per replay", async () => {
+    const { runId, asOf } = pastAsk(app, "项目 A 什么时候同步", "周四");
+    const q = questionOf(app, one(app.db, "select * from runs where id = ?", runId)!, "owner")!;
+    const tried = new Set<string>(REPLAY_AXES.filter(x => x !== "I1"));
+    const ctx = { q, tried, touched: { memories: [], sources: [], pages: [] }, pre: { own: 0, other: 0, ignored: 0, pages: 0 } };
+    for (const signal of REPLAY_SIGNALS) expect(chooseAxis(app, { ...ctx, signal })).toBeNull();
+    await expect(scheduleReplays(app, { runId, axis: "I1" }, "owner")).rejects.toThrow("replay.plan");
+    await expect(runRole(app, { role: "assistant", runId, spaceId: "personal", task: q.question,
+      replay: { view: { asOf }, tools: [], injection: { omit: "skills.index" } } })).rejects.toThrow("只有重答臂");
+    app.config.replay.plan.normal = ["I1"];
+    expect(chooseAxis(app, { ...ctx, signal: "normal" })).toBe("I1");
+    saveSkill(app, { name: "sync-time", description: "核对同步时间", body: "查日历。", status: "active" });
+    saveSkill(app, { name: "sync-place", description: "核对同步地点", body: "查地点。", status: "active" });
+    run(app.db, "update spaces set settings = ? where id = 'personal'", JSON.stringify({ skills: ["sync-time"] }));
+    const markers = { "skills.mounted": "核对同步时间", "skills.index": "核对同步地点" };
+    const omitted = new Set<string>();
+    for (let i = 0; i < 2; i++) {
+      const scheduled = await scheduleReplays(app, { runId, axis: "I1" }, "owner");
+      const task = await waitForRun(app, scheduled.runs[0]);
+      expect(task.error).toBeNull();
+      const row = one<{ variant: string; verdict: string; baseline_run_id: string; arm_run_id: string }>(app.db, "select * from replays where task_run_id = ?", task.id)!;
+      expect(row.verdict).toBe("tie");
+      const { injection } = JSON.parse(row.variant);
+      omitted.add(injection);
+      const [base, variant] = readFileSync(promptLog, "utf8").trim().split("\n").slice(-2).map(line => JSON.parse(line) as string);
+      for (const [id, marker] of Object.entries(markers)) {
+        expect(base.includes(marker), marker).toBe(true);
+        expect(variant.includes(marker), id).toBe(id !== injection);
+      }
+      expect(all(app.db, "select * from shadow_writes where run_id in (?, ?)", row.baseline_run_id, row.arm_run_id)).toHaveLength(0);
+    }
+    expect(omitted).toEqual(new Set(Object.keys(markers)));
   }, 180_000);
 });
 

@@ -10,14 +10,15 @@ import { listAgentSpecs, mountedSkills, readSkill, skillIndexEntries, skillsOuts
 import type { AgentsIndexEnvironmentInput, AgentsSkillsEnvironmentInput } from "../prompt/injection.ts";
 import { extensions } from "../../modules/extension-points.ts";
 import type { passiveForTurn, skillsForTurn } from "../session/recall.ts";
-import type { LessonSet } from "./lessons.ts";
+import type { LessonSet, ReplayArm } from "./lessons.ts";
 import type { PreparedRun, taskSkillHints } from "./prepare.ts";
 
 /** 各槽共有的输入；slot 和专有字段由调用点补上。 */
-export type InjectionBase = Omit<InjectionInput, "slot"> & ConditionInput;
+type ReplayInput = { replayInjection?: ReplayArm["injection"] };
+export type InjectionBase = ReplayInput & Omit<InjectionInput, "slot"> & ConditionInput;
 
 /** 运行一次定下的部分：受益人是交付归属，取数仍用入口自己的 userId。 */
-export type ContextBase = Pick<InjectionInput, "runId" | "beneficiary" | "spaceId" | "readable">;
+export type ContextBase = ReplayInput & Pick<InjectionInput, "runId" | "beneficiary" | "spaceId" | "readable">;
 
 export function runContextBase(app: App, runId: string | null, userId: string, spaceId: string, readable: string[] | null): ContextBase {
   return { runId, beneficiary: runId ? runBeneficiary(app, runId) : userId, spaceId, readable };
@@ -52,6 +53,12 @@ export function injectionBase(app: App, prep: Pick<PreparedRun, "contextBase" | 
   return { app, ...prep.contextBase, tools: prep.tools, scene: prep.scene, localTools: prep.capabilities.localTools };
 }
 
+// 重答的被动记忆按提问时间单独取，和各槽共用这个开关。
+export function replayBlock(injection: ReplayArm["injection"], id: string, text: string) {
+  if (injection && "collect" in injection && text) injection.collect.add(id);
+  return injection && "omit" in injection && injection.omit === id ? "" : text;
+}
+
 function declared(id: string) {
   for (const { declaration } of contextDeclarations()) {
     const injection = declaration.read.injections.find(i => i.id === id);
@@ -64,7 +71,7 @@ function declared(id: string) {
  * 种类没有登记这段注入、或声明它的种类不在有效快照里（context-state.ts）时它不生效（空段），不调 predicate 和 renderer；
  * 声明了这个槽却没有绑定实现时直接报错，不退回旧函数。
  */
-export function injected<S extends Slot, I extends InjectionInput<S> & ConditionInput>(id: string, input: I): string {
+export function injected<S extends Slot, I extends InjectionInput<S> & ConditionInput>(id: string, input: I & ReplayInput): string {
   const found = declared(id);
   if (!found || !contextActive(found.kind)) return "";
   const { injection } = found;
@@ -73,7 +80,7 @@ export function injected<S extends Slot, I extends InjectionInput<S> & Condition
   if (!binding) throw new Error(`context 注入 ${id} 槽 ${input.slot} 没有登记实现`);
   if (binding.value.mode === "async") throw new Error(`context 注入 ${id} 槽 ${input.slot} 是 async 端口，运行和会话入口同步拼接`);
   if (!matchesContextCondition(injection.condition ?? {}, input.slot, input)) return "";
-  const rendered = binding.value.render(input) as string;
+  const rendered = replayBlock(input.replayInjection, id, binding.value.render(input) as string);
   if (rendered.length) observeInjectionRender(input.app, injection.id, input.slot, rendered.length, binding.value.renderedItems?.(input));
   return rendered;
 }
