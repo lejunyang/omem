@@ -7,7 +7,7 @@ import * as inbox from "../../../src/kernel/agent/session/inbox.ts";
 import { getThread } from "../../../src/kernel/agent/session/threads.ts";
 import { saveContext } from "../../../src/loops/intake/listen.ts";
 import { listSituations, routeSituation } from "../../../src/loops/situations/instances.ts";
-import { escalateSituation, inviteEscalationPeople, tickEscalations } from "../../../src/loops/situations/escalations.ts";
+import { escalateSituation, inviteEscalationPeople, noteEscalationPresence, tickEscalations } from "../../../src/loops/situations/escalations.ts";
 import { setLarkClient } from "../../../src/adapters/channels/lark/messages/lark-send.ts";
 import { rememberPerson } from "../../../src/adapters/channels/lark/identity/lark-people.ts";
 import type { Escalation } from "../../../src/loops/situations/escalation-schema.ts";
@@ -66,9 +66,15 @@ describe("保留升级发送与邀请的渠道边界", () => {
     expect(send).not.toHaveBeenCalled();
     expect(invite).not.toHaveBeenCalled();
     expect(all(app.db, "select action from audit_events where action='situation.invite'")).toEqual([]);
-    expect(JSON.parse(one<{ steps: string }>(app.db, "select steps from situation_escalations")!.steps))
-      .toEqual([expect.objectContaining({ kind: step.kind,
-        error: "飞书机器人未连接：在 omem setup → 渠道 里配置飞书机器人并重启服务" })]);
+    // A group member entering is not an acknowledgement of a command that could not be sent.
+    noteEscalationPresence(app, "oc_demo", [{ id: "ou_demo", name: "小王" }], Date.now(), true);
+    const pending = one<{ status: string; step_at: string | null; targets: string; steps: string }>(app.db,
+      "select status,step_at,targets,steps from situation_escalations")!;
+    const error = "飞书机器人未连接：在 omem setup → 渠道 里配置飞书机器人并重启服务";
+    expect(pending).toMatchObject({ status: "waiting", step_at: null, targets: "[]" });
+    expect(JSON.parse(pending.steps)).toEqual([expect.objectContaining({ kind: step.kind, error, targets: [] })]);
+    const mark = one<{ data: string }>(app.db, "select data from situation_marks where instance_id=? and kind='escalation'", instance.id)!;
+    expect(JSON.parse(mark.data)).toMatchObject({ kind: step.kind, status: "error", error, targets: [] });
   });
 
   it("关闭后待接续的邀请不执行，重新开启后原邀请链路与审计继续生效", async () => {
