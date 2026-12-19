@@ -6,8 +6,7 @@ import { extensions } from "../modules/extension-points.ts";
  * Reading the chat positions of cited messages (citations.ts prefetchLarkPositions) as whoever the current
  * work is for. Both halves stay in the caller's async context: a channel that keeps the acting person
  * there (Feishu: lark-cli's actor, with a rule member's consent checks or a switched run's guard) must
- * not be handed a fresh context for the same person, so `points.ts` `citationPositions.fetch`, which
- * starts one, is not what citations use.
+ * keep those checks when reading positions.
  */
 export type CitationReader = {
   channel: string;

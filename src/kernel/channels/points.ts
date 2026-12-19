@@ -31,10 +31,6 @@ export type RunFeedback = {
 };
 
 export type CitationPosition = { messageId: string; position: number };
-export type CitationPositions = {
-  channel: string;
-  fetch(app: App, userId: string, messageIds: string[]): Promise<CitationPosition[]>;
-};
 
 export type GuestPolicy = {
   channel: string;
@@ -98,7 +94,6 @@ export type ChannelScope = {
 declare module "../modules/extension-points.ts" {
   interface ExtensionPoints {
     runFeedback: RunFeedback;
-    citationPositions: CitationPositions;
     guestPolicy: GuestPolicy;
     captureRouting?: CaptureRouting;
     guestIdentity?: GuestIdentity;
@@ -111,7 +106,6 @@ declare module "../modules/extension-points.ts" {
 }
 
 export const runFeedbackHandlers = (): RunFeedback[] => extensions("runFeedback");
-export const citationPositionHandlers = (): CitationPositions[] => extensions("citationPositions");
 export const guestPolicyHandlers = (): GuestPolicy[] => extensions("guestPolicy");
 export const guestPolicyOf = (channel: string): GuestPolicy | null =>
   guestPolicyHandlers().find(handler => handler.channel === channel) ?? null;
