@@ -1,0 +1,68 @@
+import type { App } from "../../../../core/app.ts";
+import { one } from "../../../../core/db.ts";
+import { chatSettings } from "../../../../kernel/agent/session/threads.ts";
+import { getRun } from "../../../../kernel/agent/run/runs.ts";
+import { emitChannelEvents, groupUserCount, noteGroupUsers, type ChannelEvent } from "../../../../kernel/channels/events.ts";
+import { audit } from "../../../../kernel/identity/permissions.ts";
+import { hostAccount } from "../../../../kernel/identity/space-jobs.ts";
+import { moduleEnabled } from "../../../../kernel/modules/switch.ts";
+import { capturedUser } from "../auth/lark-readers-sync.ts";
+import { botChannel, botRoster, larkUser, type BotRef } from "./lark-bots.ts";
+import { firstDelivery, type Inbound } from "./messages.ts";
+
+function ruleUser(app: App, bot: BotRef, id: string, userId?: string) {
+  return larkUser(app, { open_id: id, user_id: userId }, bot) ?? (bot === "main" ? capturedUser(app, id) : null);
+}
+
+/** The same event feeds ordinary rules and the choice of a guest profile. */
+export function botRuleMessage(app: App, bot: BotRef, m: Inbound, name: string, owner: string | null | undefined): ChannelEvent {
+  // open_ids are the main bot's in lark_people. Other bots know people by user_id.
+  const email = (bot !== "main"
+    ? m.senderUserId ? one<{ email: string | null }>(app.db, "select email from lark_people where user_id = ?", m.senderUserId) : undefined
+    : one<{ email: string | null }>(app.db, "select email from lark_people where bot_open_id = ?", m.senderId))?.email ?? null;
+  const kind = m.fromApp ? "bot" : m.senderId === owner ? "owner" : "user";
+  const guest = kind === "user" && !ruleUser(app, bot, m.senderId, m.senderUserId);
+  // The record keeper may receive a guest's @ before the other bot that was addressed.
+  const asksPeer = guest && !m.mentionsBot && m.mentions.length > 0
+    && botRoster(app).some(peer => peer.ref !== bot && m.mentions.includes(
+      one<{ value: string }>(app.db, "select value from kv where key = ?", `lark_peer:${bot}:${peer.ref}`)?.value ?? ""));
+  return {
+    key: `lark:${m.messageId}`, kind: "message", via: "bot", bot,
+    at: new Date(Number(m.createTime) || Date.now()).toISOString(),
+    chat: { id: m.chatId, name, kind: m.chatType, users: m.chatType === "group" ? groupUserCount(app, m.chatId) : undefined },
+    sender: { id: m.senderId, name: m.senderName, email, kind, guest },
+    message: { id: m.messageId, text: m.text, type: m.type ?? "text", mentionsOwner: !!owner && m.mentions.includes(owner),
+      mentionsBot: m.mentionsBot, ...(asksPeer && { botWillAnswer: true }), topicId: m.topicId ?? null, cardTitle: /<card title="([^"]*)"/.exec(m.text)?.[1] ?? null },
+  };
+}
+
+/** Each G1 answer records lark.guest-answer. A refusal or an ordinary guest turn does not. */
+export async function emitMemberAdded(app: App, bot: BotRef, chatId: string, eventId: string,
+  people: { id: string; name: string; userId?: string }[], groupName: () => Promise<string>) {
+  const since = new Date(Date.now() - 7 * 86400_000).toISOString();
+  // Only the bound bot or the most recent answering bot emits the event in a shared chat.
+  const bound = botRoster(app).find(b => chatSettings(app, botChannel(b.ref), chatId).guestSpec);
+  if (bound) {
+    if (bound.ref !== bot) return;
+  } else {
+    const recent = one<{ detail: string }>(app.db,
+      "select detail from audit_events where target = ? and action = 'lark.guest-answer' and at >= ? order by at desc, id desc limit 1", chatId, since);
+    if (!recent || (getRun(app, JSON.parse(recent.detail).runId).input.bot ?? "main") !== bot) return;
+  }
+  if (!firstDelivery(app, `${chatId}:${eventId}`, "lark-member-added")) return;
+  const host = hostAccount(app).userId;
+  const joined = people.map(p => ({ ...p, user: ruleUser(app, bot, p.id, p.userId) }));
+  noteGroupUsers(app, chatId, joined.flatMap(p => p.user ? [p.user] : []));
+  if (!moduleEnabled("rules")) return;
+  const users = groupUserCount(app, chatId);
+  const name = await groupName();
+  const at = new Date().toISOString();
+  const events = joined.map(({ id, name: memberName, user }): ChannelEvent => {
+    const kind = user === host ? "owner" : user ? "user" : "guest";
+    const key = `chat:${chatId}:member-added:${eventId}:${id}`;
+    audit(app, host, "lark.member-added", chatId, { key, kind, bot });
+    return { key, at, kind: "member-added", via: "bot", bot, member: { kind, name: memberName },
+      chat: { id: chatId, name, kind: "group", event: "member-added", users } };
+  });
+  await emitChannelEvents(app, events);
+}

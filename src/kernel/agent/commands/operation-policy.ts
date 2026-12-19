@@ -6,6 +6,7 @@ import { isDeepStrictEqual } from "node:util";
 import type { App } from "../../../core/app.ts";
 import { legacyCommand, migrateCommands, operationRulesSchema, saveConfig, type OperationRule } from "../../../core/config.ts";
 import { beneficiaryFor } from "../../identity/run-subjects.ts";
+import { getRun } from "../runs/read.ts";
 import { toolCommand } from "../../../core/tools.ts";
 import { egressSupport } from "../sandbox/sandbox.ts";
 import { audit } from "../../identity/permissions.ts";
@@ -17,10 +18,13 @@ export type Operation =
   | { kind: "http"; source?: HttpSource; method: string; url: string; body?: unknown; bodyTruncated?: boolean; redactedBodyPaths?: string[]; tunnel?: boolean }
   | { kind: "file"; operation: "read"|"write"|"delete"|"rename"; path: string }
   | { kind: "tool"; server?: string; name: string; args: unknown };
-export type OperationWho = { member: string; role?: string; profile?: string; space?: string; backend?: string; runId?: string|null; skill?: string };
+export type OperationWho = { member: string; role?: string; profile?: string; space?: string; backend?: string; runId?: string|null; skill?: string; guest?: true; guestSpec?: string };
 export function operationWho(ctx: ToolContext): OperationWho {
+  // 门卫和访客档案共用一次运行，只有回答的角色使用档案的命令权限。
+  const guestSpec = ctx.role === "guest" && ctx.runId ? getRun(ctx.app, ctx.runId).input.guestSpec as string | undefined : undefined;
   // A rule run working for a member it switched to (act_as, runAsFor member): rules and `approver: caller` see that member.
-  return { member: beneficiaryFor(ctx), role: ctx.role, profile: ctx.spec, space: ctx.spaceId, backend: ctx.agentProfile, runId: ctx.runId };
+  return { member: beneficiaryFor(ctx), role: ctx.role, profile: ctx.spec, space: ctx.spaceId, backend: ctx.agentProfile, runId: ctx.runId,
+    ...(guestSpec && { guest: true, guestSpec }) };
 }
 /** Where each kind of rule is acted on. `browser`: a browser session driven by aad asks before a page's request goes out (agents/http-gate.ts). */
 export function enforcedBy() {
@@ -131,6 +135,7 @@ function target({ match: m, action }: OperationRule, op: Operation): boolean | u
 export function ruleApplies(rule: OperationRule, who: OperationWho) {
   const s = rule.scope;
   return rule.enabled && !((s?.members && !s.members.includes(who.member)) ||
+    (s?.guest && !who.guest) || (s?.guestSpec && s.guestSpec !== who.guestSpec) ||
     (s?.skill && s.skill !== who.skill) ||
     (s?.roles && !s.roles.some(r => r === who.role || r === who.profile)) ||
     (s?.spaces && !s.spaces.includes(who.space ?? "")) || (s?.backends && !s.backends.includes(who.backend ?? "")));

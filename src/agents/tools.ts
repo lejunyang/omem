@@ -373,7 +373,10 @@ async function runTool(ctx: ToolContext, tool: Tool, name: string, data: unknown
     }
     const output = await runWithChannelIdentity(ctx, tool, parsed.data as Record<string, unknown>);
     const text = typeof output === "string" ? output : output.text;
-    if (ctx.runId && tool.write && one(ctx.app.db, "select id from runs where id=?", ctx.runId)) addRunEvent(ctx.app, ctx.runId, "tool-write", { name, args: parsed.data, result: String(text).slice(0, 400) });
+    if (ctx.runId && tool.write && one(ctx.app.db, "select id from runs where id=?", ctx.runId)) {
+      const guestCommand = ctx.role === "guest" && ctx.spec && (name === "run_protected_command" || name === "request_command_approval");
+      addRunEvent(ctx.app, ctx.runId, "tool-write", guestCommand ? { name } : { name, args: parsed.data, result: String(text).slice(0, 400) });
+    }
     const moved = STEERS_CODE.has(name) ? await followFrom(ctx, (parsed.data as { run_id?: string }).run_id) : tool.write ? followWork(ctx, parsed.data as Record<string, unknown>) : "";
     const linked = await afterToolCall(ctx.app, ctx.runId, ctx.userId, name, parsed.data as Record<string, unknown>, String(text));
     return { text: text + moved + linked + (await steering(ctx)), isError: false, ...(typeof output !== "string" && { image: output.image }) };

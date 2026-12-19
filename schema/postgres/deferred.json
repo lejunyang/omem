@@ -1,5 +1,5 @@
 {
-  "sqliteVersion": 292,
+  "sqliteVersion": 293,
   "objects": [
     {
       "name": "chunks_fts",
@@ -1026,7 +1026,7 @@
       "references": [
         {
           "file": "src/kernel/asks/decision-log.ts",
-          "line": 197,
+          "line": 207,
           "static": true
         }
       ]
@@ -2002,7 +2002,7 @@
         },
         {
           "file": "src/context/sources/jobs/ingest.ts",
-          "line": 299,
+          "line": 300,
           "static": true
         },
         {

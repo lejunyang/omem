@@ -38,6 +38,7 @@ export type GuestAsk = {
   /** The space the group's messages go to. */
   groupSpace?: string;
   guestSpec?: string;
+  guestRuleId?: string;
   topicId?: string;
   /** Only the gatekeeper's verdict: the assistant answers (ownerPresent = gated). */
   gateOnly?: boolean;
@@ -164,8 +165,7 @@ export function guestContext(app: App, q: Pick<GuestAsk, "bot" | "chatId" | "top
 }
 
 /** Start the guest run; null when the sender or group has reached its limit. */
-export function askAsGuest(app: App, q: GuestAsk) {
-  const spec = q.guestSpec ? requireGuestSpec(app, q.guestSpec) : undefined;
+export function askAsGuest(app: App, q: GuestAsk, spec = q.guestSpec ? requireGuestSpec(app, q.guestSpec) : undefined) {
   if (spec) {
     const zone = app.config.timezone;
     const beforeToday = new Date(zoneMidnight(zonedParts(Date.now(), zone).date, zone).getTime() - 1).toISOString();
@@ -196,6 +196,7 @@ export async function guestRun(ctx: RunContext): Promise<GuestVerdict> {
   const { app, run } = ctx;
   const { userId } = requireHostAccount(app, runUser(app, run.id));
   const q = run.input as GuestAsk & { spaces: string[]; binding?: string; fullAccess?: boolean; threadId?: string };
+  if (q.guestRuleId) ctx.event("status", { text: `规则选中访客档案 ${q.guestSpec}`, guestRuleId: q.guestRuleId });
   const spaceId = ctx.run.spaceId!;
   const spaces = q.spaces.length ? q.spaces : [spaceId];
   // Opening more spaces never expands an already queued turn. If an existing grant
@@ -241,7 +242,12 @@ export async function guestRun(ctx: RunContext): Promise<GuestVerdict> {
   const r = await runRole(ctx.app, {
     role: "guest", userId, fullAccess, spaceId, spaces, readScope: spaces, task, runId: ctx.run.id, signal: ctx.signal,
     ...(session && { spec, guestTurn: true, guestSenderId: q.senderId, ...session.resume }),
-    lark: { chats: [] }, onEvent: (e) => ctx.event(e.type, e),
+    lark: { chats: [] }, onEvent: (e) => {
+      // Backends can echo argv in the title as well as the input and output of a command step.
+      if (spec && e.type === "tool" && (e.kind === "execute" || /run_protected_command|request_command_approval/.test(e.title)))
+        ctx.event(e.type, { type: e.type, id: e.id, kind: e.kind, title: "访客命令", status: e.status, ms: e.ms });
+      else ctx.event(e.type, e);
+    },
   });
   if (!valid()) return expired;
   let answer = replyOf(r).trim();
@@ -267,7 +273,7 @@ export async function decisionGate(ctx: RunContext, q: GuestAsk, where: string):
   const app = ctx.app;
   if (!app.config.ai.decision.gatekeeper) return null;
   const { decide, decisionReady, describeDecision } = await import("../../../../kernel/asks/decision.ts");
-  if (!decisionReady(app)) return null;
+  if (!decisionReady(app, "gatekeeper")) return null;
   try {
     const r = await decide(
       app,

@@ -257,7 +257,7 @@ export async function prefilterBatch(app: App, conversationId: string, batch: { 
   const { decisionReady } = await import("../../../../kernel/asks/decision.ts");
   const batchChats = [...new Set(batch.map((m) => m.meta.chatId).filter((x): x is string => typeof x === "string"))];
   const problems = problemsText(app, ctx.id, batchChats.length ? batchChats : ctx.chats);
-  if (!decisionReady(app)) return null;
+  if (!decisionReady(app, "watch")) return null;
   const { findThread, threadMessages } = await import("../../../../kernel/agent/session/threads.ts");
   const t = findThread(app, conversationId);
   const history = threadMessages(app, conversationId, { limit: 80 });

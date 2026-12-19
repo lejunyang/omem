@@ -2118,6 +2118,8 @@ pnpm run dev                # 打开 http://localhost:5173
 | 41a | 开启访客提问；让没登记的同事在项目群里 @ 机器人问“部署文档在哪”，再问“帮我在服务器上执行一下 xx” | 第一条：消息上出现“处理中”表情，机器人用群所在空间的资料回答；第二条：回一句拒绝。“运行”页各有一条“访客”运行，里面能看到把关的判断 | 假 ACP Agent 测试；待你验 |
 | 41a-account | 私聊指令排队或生成回答时换登录。访客把关后撤掉开放的空间。给知识库归属任务改账号或限制空间 | 不用新登录读取旧私聊、发回复或建群。访客拿不到旧答案。受限任务不能提交建议，正常全库任务仍能排队 | `test/adapters/channels/lark/lark-job-accounts.test.ts` |
 | 41a-guest-spec | 本人在群里绑定访客档案，两位访客分别提问、续聊、发斜杠指令，空闲后再问。生成中收回空间，分别用完人和群的日限额 | 只开放列出的工具、技能和空间。本人和访客会话分开，访客各自续聊。新会话首次回答带声明，权限收回后丢弃旧答案。名单外指令和超额提问直接提示，审计只记群、提问人、档案和运行编号 | `test/adapters/channels/lark/lark-answers.test.ts`、`test/adapters/channels/lark/identity/guest-binding.test.ts`、`test/kernel/agent/guest-profile.test.ts`、`test/kernel/agent/sessions/guest.test.ts` |
+| 41a-guest-commands | 保存未声明的程序名。关闭本人登录兜底，分别用访客档案查询、执行写操作和提前申请。换群外成员、无登录成员、本人和有登录的群成员点卡，再试拒绝规则和超时 | 保存报出名单项。名单外、规则或插件拒绝的命令直接失败。名单内只读查询用本人登录，其余按档案限定审批人，每条只用批准人登录执行一次。超时提示等待。核对审计归属和运行详情，参数只留哈希 | `test/kernel/agent/commands/guest-commands.test.ts`、`test/kernel/agent/commands/protected-run.test.ts`、`test/kernel/agent/guest-profile.test.ts` |
+| 41a-guest-rules | 访客和成员在项目 A 答疑群里分别 @ 机器人。换群名、加群绑定再试。让本人、成员和访客进群，分别试 `handover: true` 和 `continue`，再由访客追问 | 访客提问只执行 `guest`，群绑定优先。绑定群和近 7 天有访客档案回答的群逐人触发，身份正确。交接材料限最近 20 轮，默认新会话、群回复先确认。群里有 omem 用户时才可接续会话，访客追问仍受限，档案设 `open` 才放行。三类审计均无正文 | `test/adapters/channels/lark/identity/guest-rules.test.ts`、`test/loops/rules/guest/handover.test.ts` |
 | 41a-copy | 群绑定项目，成员无权在项目采集。先让成员采到个人空间，再让本人采同一条消息，之后完成附件解析并重放。另试转换期间撤权或移动聊天 | 两份消息各在原空间。附件引用和解析记录只在成员副本可见。失权或聊天移走后不写结果。最后一步失败时不留下材料、引用和整理任务 | 同上 |
 | 41a3 | 成员页按邮箱（或只写名字）建一个同事的账号、给一个空间；他在一个你不在、机器人刚被拉进的群里，在话题里只 @ 机器人说“看下群里的问题”（问题是话题第一条，在机器人进群前发的） | 他第一次 @ 时被认出：不走访客，按他的空间回答；你收到“预建的账号已对应到飞书”；`lark_people` 里他只剩一行，带两边的 open_id。机器人先读到话题第一条再回答，回答引用这个群材料里那一行；把关不再判成“不理” | `test/adapters/channels/lark/lark-identity.test.ts`（合并、按邮箱 / user_id / 名字对应、只查一次、上下文、读历史与范围）；2026-11-17；真实飞书待验（群设置不让新成员看历史时应提示转发） |
 | 41a3b | 成员页按邮箱建一个同事的账号；他不在机器人应用的通讯录范围里（只因在群里才能 @ 机器人），在你也在的群里 @ 机器人 | 第一次 @ 就被认出，不走访客，命令用他自己的登录；“预建的账号已对应到飞书”写明是按你的飞书读到的同一条消息对上的；`lark_people` 里两边的 open_id 合成一行。没对上的人一天后会再查一次 | `test/adapters/channels/lark/lark-identity.test.ts`（按同一条消息对应、别的群或机器人发的不算、一天后重查）；2026-12-03；线上一位同事账号建好后一直被当访客，原因是机器人对他报 41050 |
@@ -3743,6 +3745,7 @@ TraeX 与其他 ACP 的清理补验：
 | decision-multi-settings | 保存两个决策模型和随机模式，刷新设置 | 顺序、模型、随机模式保留，各行分别显示状态；一个缺 key 时另一个仍可用 | `test/app/settings-restart.test.ts` |
 | decision-multi-order | 上下移动模型，在顺序与随机之间切换；让先问的返回错误或拒答 | 顺序模式先问首个可用的，随机模式随机先问；失败自动换下一个，调用出错后 5 分钟排到最后；记录写回答者与换用情况 | 核心专项测试；真实模型待验 |
 | decision-multi-trial | 试用接口指定提供方和模型 | 只测试指定模型，不改变保存的列表 | `test/app/settings-restart.test.ts` |
+| decision-tiers | 给精读预判配两级和一个影子，分别模拟分歧、暂停、低把握、超时和抽查写入 | 同级并行，按合议方式和最低把握决定是否继续。超时交回调用方。每个请求计数，每题最多采用一行。同一运行抽查结果固定，精读留下成果时，报告和数据页给说可跳过的模型各记一次漏看。 | `test/kernel/asks/decision/decision-tiers.test.ts`、`decision-log.test.ts`、`test/context/sources/import/ingest-window.test.ts`、`test/loops/insights/insights-sends.test.ts` |
 | decision-ark | 复用方舟 key，用虚构文字试一个未保存的接入点；假接口混合是非、选择和评分，乱序/漏答/无效概率 | 按题 ID 读结果；待选档与期望分分开；缺失或错误返回失败，试用不改默认或后台冷却；只走同源 HTTPS，不跟重定向。 |
 | decision-batch | 同一份材料一次问是 / 否和选择题；先问的模型漏一题；有些题带场景 | 两种接口都按题名取答案；漏答则换模型重问整批；仅有场景的题单独套门槛、写记录并截短材料；超过 8 题不发请求 | `test/kernel/asks/decision/decision-batch.test.ts` |
 

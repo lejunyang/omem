@@ -42,6 +42,7 @@ export type RuleContextChannel = {
   hasOwnApp?(app: App): boolean;
   /** 本机采集账号在采集消息里的发送人 id。 */
   capturedOwnerId?(): Promise<string | undefined>;
+  capturedGuest?(app: App, senderId: string | null): boolean;
   /** 最近记录的会议，按原采集顺序和条数返回。 */
   recentMeetings?(app: App, limit: number): RuleEvent[] | Promise<RuleEvent[]>;
   /** fromCli 的只读讨论列表；存储合并和参与判断仍由规则环节负责。 */

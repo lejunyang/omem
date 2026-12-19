@@ -10,9 +10,9 @@ import { citationUrl } from "../../channels/citations.ts";
 import { canReadRun } from "../../identity/permissions.ts";
 import { audit } from "../../identity/permissions.ts";
 import { addRunEvent } from "../run/runs.ts";
-import type { Ask } from "../../asks/asks.ts";
+import { createAsk, type Ask } from "../../asks/asks.ts";
 import type { ToolContext } from "../../tools/context.ts";
-import { commandLine, type Approver, type Remember, withEntry, rememberLabel } from "./policy.ts";
+import { commandLine, fence, type Approver, type Remember, withEntry, rememberLabel } from "./policy.ts";
 
 /** Grants are per conversation, else per chain of runs (a wake continues its parent's chain). */
 export function chainOf(app: App, runId: string | null): string {
@@ -99,6 +99,7 @@ export type GateContext = Partial<OperationGrant> & {
 
 /** Who may answer a pre-request's card, where it was posted, and the calls one click approves (each runs once). */
 export type PreRequest = {
+  guestSpec?: string;
   approvers: { userId: string; name: string; lark: string; larkIds: string[] }[];
   title: string;
   summary: string;
@@ -152,7 +153,7 @@ export function record(app: App, runId: string | null, actor: string, action: st
   const grant = c.askId ? safeJson(one<{context:string}>(app.db,"select context from asks where id=?",c.askId)?.context) as GateContext : undefined;
   audit(app, actor, action.replace(/^command\./,(grant?.kind ?? "command")+"."), c.command, { kind: grant?.kind ?? "command", member: grant?.member ?? actor, ruleId: grant?.ruleId, revision: grant?.revision, command: c.command, argsHash: grant?.argsHash ?? digest(c.args), cwd: c.cwd, runId, approver: c.approver ?? null, result: c.result, rule: c.rule ?? null, askId: c.askId ?? null });
   if (runId && one(app.db, "select 1 from runs where id = ?", runId))
-    addRunEvent(app, runId, "status", { text: `命令拦截：${truncate(commandLine(c.command, c.args), 200)} → ${c.result}`, commandGate: { command: c.command, action, approver: c.approver ?? null, askId: c.askId ?? null } });
+    addRunEvent(app, runId, "status", { text: `命令拦截：${grant?.pre?.guestSpec ? c.command : truncate(commandLine(c.command, c.args), 200)} → ${c.result}`, commandGate: { command: c.command, action, approver: c.approver ?? null, askId: c.askId ?? null } });
 }
 
 /** Reserve a one-shot for this prompt or consume it at the final check. */
@@ -175,6 +176,19 @@ export const preEligible = (ctx: ToolContext) => !!ctx.runId && ctx.actor === "a
 /** The working directory as an approval binds it (a trailing slash does not make it another one). */
 export const cwdKey = (cwd: string) => cwd.trim().replace(/[\\/]+$/, "") || cwd.trim();
 export const contextOf = (app: App, id: string) => safeJson(one<{ context: string }>(app.db, "select context from asks where id = ?", id)?.context) as GateContext;
+
+/** The same one-shot command list is used for a request in advance and for guest approvals. */
+export function createPreAsk(app: App, runId: string, userId: string, context: GateContext) {
+  const { title, summary, guestSpec } = context.pre!;
+  const commands = context.pre!.commands!;
+  const lines = commands.map((p) => commandLine(p.command, p.shown)).join("\n");
+  const dirs = [...new Set(commands.map((p) => p.cwd ?? "不限"))].join("、");
+  const question = [`${title}\n\n${summary}`, `\`\`\`\n${fence(truncate(lines, 4000))}\n\`\`\``, `目录：${dirs}`,
+    ...[...new Set(commands.flatMap((p) => p.judgeReason ? [p.judgeReason] : []))].map((r) => `插件判定：${r}`),
+    `可以批准：${context.approverName}（${guestSpec ? "" : "卡片发在群里，"}一次批准这${commands.length > 1 ? ` ${commands.length} 条命令，每条` : "条命令，"}只放行一次）`].join("\n\n");
+  return createAsk(app, { runId, conversationId: null, userId, kind: "approval", question,
+    options: [{ label: "批准" }], tool: "command", args: { commands: commands.map((p) => ({ command: p.command, args: p.shown, cwd: p.cwd })) }, context, allowText: true });
+}
 
 /** The approval rule a policy decision stands for, in the shape the cards and grants keep. */
 export function approvalRule(policy: OperationRule, command: string): CommandRule {

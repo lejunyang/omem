@@ -15,7 +15,7 @@ export const consumers: readonly ConsumerDeclaration[] = [
     ],
     writes: [
       { kind: "metrics", required: true }, { kind: "items", required: false }, { kind: "lines", required: false },
-      { kind: "chats", required: false },
+      { kind: "chats", required: false }, { kind: "asks", required: false },
     ],
     files: ["metrics.ts"],
   },

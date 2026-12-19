@@ -28,9 +28,9 @@
 一条规则（表 `rules`）：
 
 - `description`：本人的原话，规则的依据。条件和动作都可以重新从它生成。
-- `trigger`：`message`（新消息，含卡片）、`chat-new`（第一次看到的群）、`schedule`（cron）、`meeting`（本人加入飞书视频会议，见下文“会议规则”）、`doc`（飞书文档、电子表格、多维表格有变化，见下文“文档变化规则”；`trigger.docs` 列出要盯的文档链接）、`object`（事项上挂的平台对象变了状态或有更新，见下文“对象状态变化规则”；`trigger.objectKind` 选对象类型、`trigger.objectStatuses` 选新状态、`trigger.objectChanges` 选哪些变化）、`omem`（omem 自己的事：运行结束、评审结束、提问被回答、事项和流程阶段变化……，见下文“omem 里发生的事”；`trigger.omemTypes` 选哪几种）。`once: "event" | "chat"`：每条消息都可能触发，或每个群只触发一次（拉机器人、开始监听这类）。
+- `trigger`：`message`（新消息，含卡片）、`chat-new`（第一次看到的群）、`member-added`（有人进入使用访客档案的群）、`schedule`（cron）、`meeting`（本人加入飞书视频会议，见下文“会议规则”）、`doc`（飞书文档、电子表格、多维表格有变化，见下文“文档变化规则”；`trigger.docs` 列出要盯的文档链接）、`object`（事项上挂的平台对象变了状态或有更新，见下文“对象状态变化规则”；`trigger.objectKind` 选对象类型、`trigger.objectStatuses` 选新状态、`trigger.objectChanges` 选哪些变化）、`omem`（omem 自己的事：运行结束、评审结束、提问被回答、事项和流程阶段变化……，见下文“omem 里发生的事”；`trigger.omemTypes` 选哪几种）。`once: "event" | "chat"`：每条消息都可能触发，或每个群只触发一次（拉机器人、开始监听这类）。
 - `conditions`：确定的条件（JSON，见下），可以为空。
-- `judge`：`code`（只看条件）、`ai`（只交给模型）、`code+ai`（条件先筛，命中的再请模型确认）。条件为空时只能是 `ai`。
+- `judge` 可选 `code`（只看条件）、`ai`（只交给模型）、`code+ai`（条件先筛，命中的再请模型确认）。消息规则的条件为空时只能选 `ai`。入群规则省略条件且选 `code` 时，每位新进群的人都会触发。
 - `judgeWith`：模型判断（含“模型判断”这一步）用哪个：`decision`（默认，有决策模型时用它，只给是 / 否和概率）或 `general`（通用模型，写理由）。见 [ai-models.md](../kernel/ai-models.md)。
 - `actions`：按顺序执行。
 - `enabled`：本人在扩展里登记观察任务时，宿主直接启用对应规则。助理替本人建的规则默认不启用；会话中保存后，在回复之后展示启用确认卡片，点击立即启用，也可在规则页启用。
@@ -45,7 +45,7 @@
 ] }
 ```
 
-字段：`chat.id`、`chat.name`、`chat.kind`（group / p2p）、`chat.bots`（群里的机器人名字，第一次用到时用本人的 lark-cli 读成员，缓存一天）、`chat.hasOwnBot`（群里有没有 omem 自己的机器人，按 `lark.appId` 比对成员的应用 id，不看名字；机器人收到的消息直接算有；读不到成员时视为未知，is true / is false 都不成立）、`sender.name`、`sender.email`、`sender.kind`（owner / user / bot）、`message.text`、`message.type`（text / post / interactive（卡片）/ image / file…）、`message.mentionsOwner`、`message.mentionsBot`、`message.inTopic`、`message.cardTitle`。运算：`equals`、`contains`、`startsWith`、`endsWith`、`matches`（正则）、`in`（列表）、`is`（布尔）、`gte` / `lte`（比数字，用于在会人数和会邀人数）。组合：`all`、`any`、`not`。会议规则只用会议字段：`meeting.title`、`meeting.no`、`meeting.participants`（名字列表，`contains` / `in` 判断某人在不在）、`meeting.participantCount`、`meeting.host`。文档变化规则只用文档和变化的字段：`doc.title`、`doc.type`（docx / sheet / bitable）、`doc.url`、`doc.location`（知识库和目录）、`doc.space`、`change.kind`（edit / comment / record / field）、`change.text`、`change.added`、`change.sheet` / `change.row`（电子表格的工作表名和行号）、`change.recordId` / `change.tableId`（多维表格记录）、`change.action`（added / edited / deleted）、`change.editor`、`change.editorEmail`、`change.editorId`（修改人在机器人这边的 open_id，可用于 @）、`change.byOwner`（修改人只有本人；不知道修改人时不成立）、`change.mentions`、`change.mentionsOwner`、`change.mentionsBot`。对象状态变化规则只用对象的字段：`object.kind`（全名，如 `github:pull-request`）、`object.title`、`object.status`（新状态的标识，如 `merged`）、`object.from`（原来的状态）、`object.link`、`object.items`（关联事项的标题）、`object.change`（`status` 状态变了 / `updated` 有更新）、`object.note`（插件给的“这次变了什么”）。omem 内部事件的规则只用 `omem.*` 字段：`omem.type`、`omem.title`、`omem.kind`（运行类型 / 事项类型 / 信号 kind）、`omem.profile`、`omem.space`、`omem.via`、`omem.status`、`omem.from`、`omem.item`、`omem.flow`、`omem.stage`、`omem.repo`、`omem.branch`、`omem.text`、`omem.plugin`、`omem.newFindings`、`omem.fixed`、`omem.still`（后三个用 `gte` / `lte` 比数）。
+字段：`chat.id`、`chat.name`、`chat.kind`（group / p2p）、`chat.bots`（群里的机器人名字，第一次用到时用本人的 lark-cli 读成员，缓存一天）、`chat.hasOwnBot`（群里有没有 omem 自己的机器人，按 `lark.appId` 比对成员的应用 id，不看名字；机器人收到的消息直接算有；读不到成员时视为未知，is true / is false 都不成立）、`sender.name`、`sender.email`、`sender.kind`（owner / user / bot）、`sender.guest`、`chat.users`、`message.text`、`message.type`（text / post / interactive（卡片）/ image / file…）、`message.mentionsOwner`、`message.mentionsBot`、`message.inTopic`、`message.cardTitle`。运算：`equals`、`contains`、`startsWith`、`endsWith`、`matches`（正则）、`in`（列表）、`is`（布尔）、`gte` / `lte`（比数字，用于群里的 omem 用户数、在会人数和会邀人数）。组合：`all`、`any`、`not`。会议规则只用会议字段：`meeting.title`、`meeting.no`、`meeting.participants`（名字列表，`contains` / `in` 判断某人在不在）、`meeting.participantCount`、`meeting.host`。文档变化规则只用文档和变化的字段：`doc.title`、`doc.type`（docx / sheet / bitable）、`doc.url`、`doc.location`（知识库和目录）、`doc.space`、`change.kind`（edit / comment / record / field）、`change.text`、`change.added`、`change.sheet` / `change.row`（电子表格的工作表名和行号）、`change.recordId` / `change.tableId`（多维表格记录）、`change.action`（added / edited / deleted）、`change.editor`、`change.editorEmail`、`change.editorId`（修改人在机器人这边的 open_id，可用于 @）、`change.byOwner`（修改人只有本人；不知道修改人时不成立）、`change.mentions`、`change.mentionsOwner`、`change.mentionsBot`。对象状态变化规则只用对象的字段：`object.kind`（全名，如 `github:pull-request`）、`object.title`、`object.status`（新状态的标识，如 `merged`）、`object.from`（原来的状态）、`object.link`、`object.items`（关联事项的标题）、`object.change`（`status` 状态变了 / `updated` 有更新）、`object.note`（插件给的“这次变了什么”）。omem 内部事件的规则只用 `omem.*` 字段：`omem.type`、`omem.title`、`omem.kind`（运行类型 / 事项类型 / 信号 kind）、`omem.profile`、`omem.space`、`omem.via`、`omem.status`、`omem.from`、`omem.item`、`omem.flow`、`omem.stage`、`omem.repo`、`omem.branch`、`omem.text`、`omem.plugin`、`omem.newFindings`、`omem.fixed`、`omem.still`（后三个用 `gte` / `lte` 比数）。
 
 网页观察事件另有 `omem.watchId`、`omem.label`、`omem.url`、`omem.condition`、`omem.oldText`、`omem.newText`。新旧文字是外来材料；`omem.watchId equals` 按大小写精确匹配任务 id。
 
@@ -155,9 +155,38 @@
 - 讨论来自已存的消息（机器人实时收到的、本人采集的）加一次本人 lark-cli 的只读列表（话题全部，或群里前后半小时），`src/loops/rules/context.ts`。
 - 设了等待或跳过的规则，模型判断（`code+ai`、`ai`）也放到动手时做，并且带上这段讨论：本人已在讨论、对方只是 @ 本人时通常判为不处理。
 
-### 有人直接 @ 机器人时规则让开
+### 直接提问和访客档案
 
-规则管的是没人找机器人的消息。一个人（不是机器人）@ 了 omem 机器人，而机器人会直接回答他（本人、登记的用户，或开了访客提问时任何人），这条消息就记为“已被直接回答”（`rule_handled` 里的 `@bot`），所有规则——包括等待、静默排查和对 Agent 跟进话题的接续——都跳过它，不管它后来从机器人还是本人采集送到规则。别的机器人 @ omem 机器人时照常交给规则；没有规则接手，再由访客模式的把关角色判断它说的事要不要处理。
+真人直接 @ 机器人提问时，`markAddressed` 在 `rule_handled` 里记 `@bot`。机器人和本人采集送来的同一条消息都跳过普通规则，包括等待、静默排查和接续话题。别的机器人 @ omem 机器人时照常交给规则，没人接手时再由门卫判断。
+
+消息的 `sender.kind` 仍把访客和成员都记作 `user`。只有未登记为 omem 用户的真人发言时，`sender.guest` 才为 `true`。
+
+`chat.users` 按 `peopleInGroup` 统计，含本人。机器人也会把群聊副本写入个人空间，所以只在成员名单或本人采集游标能确认本人在群时才计入本人。新进群的用户立即计入，完整名单同步后按新名单算。人数未知时，人数条件和它的 `not` 都不命中。
+
+访客 @ 机器人时，先用群上的 `guestSpec`。群里没有绑定，或访客在允许私聊的情况下私聊机器人时，只看带 `guest` 动作的消息规则，按创建顺序取首条命中的档案。模型判断沿用消息规则的次数上限和计费。
+
+动作写成 `{ "type": "guest", "spec": "help-desk" }`。保存时检查 `spec` 指向已启用且带 `guest` 段的档案。访客提问只用这个动作选档案，同一条规则里的其他动作都跳过。其他消息跳过 `guest` 动作。选中后按[访客档案的权限](../adapters/channel-identity.md#3-访客)回答，都没命中时按原来的访客设置回答。
+
+### 成员进群后的交接
+
+群上绑定了访客档案，或近 7 天有访客档案回答过问题时，飞书 `memberAdded` 为每位新进群的人发一条规则事件。`trigger.event` 和 `chat.event` 都是 `member-added`。条件可以用 `member.name` 和 `member.kind`（本人 `owner`、成员 `user`、访客 `guest`）。
+
+同群有多个机器人时，由绑定了访客档案的机器人发事件。群上没有绑定时，由最近一次用访客档案回答的机器人发事件。
+
+`agent` 动作设 `handover: true` 时，宿主从同一机器人在这个群的访客档案会话取最近 20 轮，逐条截长。材料列出提问、回答要点和待答问题。查询只带命令或工具名称、执行状态，结论取同轮档案的回答。没有访客会话时按原任务运行。
+
+| `handover` | 接手的会话 |
+| --- | --- |
+| `true` 或 `{ "thread": "new" }` | 新开规则会话，访客和接手者各自续聊 |
+| `{ "thread": "continue" }` | `chat.users` 大于 0 时接在最近的访客会话里，能看到这段会话的全部往来。该访客再问时另起后端会话。人数为 0 或未知时新开会话 |
+
+接手的运行沿用 `runAs` 和 `runAsFor`。`reply` 默认 `draft`，明确指定时按规则的值。选档案、入群和交接可查规则触发记录和运行详情。审计只记标识和处理方式。
+
+| 触发记录 | 运行详情 | 审计 |
+| --- | --- | --- |
+| `guest` 动作选中的档案 | 访客运行的 `input.guestRuleId` 指向规则。放行到主助手时记 `status` 事件 | `rule.guest` |
+| 入群的人和身份 | 规则运行的 `input.triggers[]` 带 `event: "member-added"` 和 `member.kind`、`member.name` | `lark.member-added` |
+| 交接方式和轮数 | `input.handover.thread` 为实际采用的 `new` 或 `continue`，`input.handover.turns` 为交接轮数 | `rule.handover` |
 
 ### 和“有人找你”的先后
 

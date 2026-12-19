@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
-import { decide, fingerprint, saveOperationRules } from "../../../../src/kernel/agent/commands/operation-policy.ts";
+import { decide, fingerprint, operationWho, saveOperationRules } from "../../../../src/kernel/agent/commands/operation-policy.ts";
 import type { Operation } from "../../../../src/kernel/agent/commands/operation-policy.ts";
+import { createRun } from "../../../../src/kernel/agent/run/runs.ts";
 import { jsonPattern, loadConfig, operationRuleSchema, type OperationRule } from "../../../../src/core/config.ts";
 import type { App } from "../../../../src/core/app.ts";
 import { testApp } from "../../../helpers.ts";
@@ -14,6 +15,27 @@ describe("operation rules", () => {
     for (const key of ["members","roles","spaces","backends"]) expect(run(op,{...r,scope:{[key]:["other"]}}).rule).toBeUndefined();
     expect(run(op,r,{...r,action:"allow"}).action).toBe("deny");
     expect(fingerprint(op,r)).not.toBe(fingerprint({...op,cwd:"/other"},r));
+  });
+  it("按运行输入匹配所有访客档案或指定档案，只限制档案回答的那一轮", () => {
+    const app = testApp();
+    try {
+      const op = { kind: "command", executable: "acct" } as const;
+      const deny = rule(op);
+      saveOperationRules(app, [
+        { ...deny, scope: { guestSpec: "duty", spaces: ["project-a"] } },
+        { ...deny, id: "all-guests", action: "log", scope: { guest: true } },
+      ]);
+      app.config.security.operationRules = loadConfig(app.home).security.operationRules;
+      const userId = "owner";
+      const ask = (guestSpec?: string) => createRun(app, { kind: "guest", title: "访客提问", userId, input: { guestSpec } }).id;
+      const ctx = { app, runId: ask("duty"), userId, actor: "agent" as const, spaces: [], tools: null, spaceId: "project-a", role: "guest", spec: "duty" };
+      expect(decide(app, op, operationWho(ctx)).action).toBe("deny");
+      expect(decide(app, op, operationWho({ ...ctx, spaceId: "project-b" })).action).toBe("log");
+      expect(decide(app, op, operationWho({ ...ctx, runId: ask("other"), spec: "other" })).action).toBe("log");
+      expect(decide(app, op, operationWho({ ...ctx, role: "gatekeeper", spec: undefined })).action).toBe("allow");
+      expect(decide(app, op, operationWho({ ...ctx, runId: ask(), spec: undefined })).action).toBe("allow");
+      expect(decide(app, op, operationWho({ ...ctx, role: "assistant", runId: null })).action).toBe("allow");
+    } finally { app.db.close(); }
   });
   it.each([
     { argv: ["mr", "show", "id"], possible: true, certain: true },

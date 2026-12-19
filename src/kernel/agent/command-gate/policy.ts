@@ -65,7 +65,8 @@ export type PolicyDecision = ReturnType<typeof decide> & { plugin?: string; judg
 
 export async function commandPolicy(app: App, op: Operation, who: ReturnType<typeof operationWho>, description?: DescribedOperation | null): Promise<PolicyDecision> {
   const first = decide(app, op, who);
-  if (first.rule || op.kind !== "command" || !op.argv || !op.cwd) return first;
+  // A guest profile cannot override the plugin's refusal with a matching allow rule.
+  if ((first.rule && (!who.guestSpec || first.action === "deny")) || op.kind !== "command" || !op.argv || !op.cwd) return first;
   const entry = credentialCommand(op.executable, op.argv);
   if (!entry?.command.judge) return first;
   const { method } = entry;
@@ -73,7 +74,7 @@ export async function commandPolicy(app: App, op: Operation, who: ReturnType<typ
   if (description === undefined) description = await describeCall(app, entry, call);
   const verdict = await judgeCredential(app, method, entry.command.judge, describedCall(call, description));
   const current = decide(app, op, who);
-  if (current.rule) return current;
+  if (current.rule && (!who.guestSpec || current.action === "deny" || verdict?.action !== "deny")) return current;
   if (method.signal.aborted) return { action: "deny" };
   if (!verdict) return { ...first, plugin: method.kind };
   const factAllowed = verdict.action === "approve" && verdict.askEffect && (verdict.approver !== "caller" || who.member === OWNER) &&

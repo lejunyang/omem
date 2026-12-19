@@ -325,8 +325,8 @@ export function decisionChoices(config: Config): DecisionChoice[] {
 }
 
 /** Whether one decision model (named in settings or not yet) is usable now. */
-export const decisionStatus = (config: Config, c: DecisionChoice, home?: string): CategoryStatus & DecisionChoice => {
-  const s = statusOf(config, "decision", c, home);
+export const decisionStatus = (config: Config, c: DecisionChoice, home?: string, tier = false): CategoryStatus & DecisionChoice => {
+  const s = statusOf(config, "decision", c, home, tier);
   return { ...s, provider: c.provider, model: s.model ?? c.model };
 };
 
@@ -339,7 +339,7 @@ export function decisionStatuses(config: Config, home?: string): (CategoryStatus
   });
 }
 
-function statusOf(config: Config, cat: Category, c: { provider: string; model: string; api?: string }, home?: string): CategoryStatus {
+function statusOf(config: Config, cat: Category, c: { provider: string; model: string; api?: string }, home?: string, tier = false): CategoryStatus {
   if (cat === "decision" && c.provider === "startlux") {
     const g = config.guard;
     const ready = g.provider === "startlux" && !!(g.url || g.modelDir);
@@ -348,7 +348,8 @@ function statusOf(config: Config, cat: Category, c: { provider: string; model: s
   if (!c.provider) return { ready: false, detail: "没有选择提供方" };
   const p = config.ai.providers.find((x) => x.id === c.provider);
   if (!p) return { ready: false, detail: `提供方 ${c.provider} 不存在` };
-  if (!CATEGORY_KINDS[cat].includes(p.kind)) return { ready: false, detail: `${p.name || p.id} 不提供这类模型` };
+  if (!CATEGORY_KINDS[cat].includes(p.kind) && !(tier && p.kind === "openai-compatible" && p.baseUrl))
+    return { ready: false, detail: `${p.name || p.id} 不提供这类模型` };
   if (!keyOf(p.id, home)) return { ready: false, detail: `${p.name || p.id} 还没有填写 API key` };
   if (cat === "decision" && p.kind === "ark" && !arkDecisionUrl(p)) return { ready: false, detail: "方舟决策需要以 /api/v3 结尾的 HTTPS 接口地址" };
   if (p.kind === "cloudflare" && !baseOf(p)) return { ready: false, detail: `${p.name || p.id} 还没有填写 Cloudflare 账号 ID` };

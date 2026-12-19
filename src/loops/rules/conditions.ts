@@ -2,8 +2,8 @@ import { HttpError } from "../../core/util.ts";
 import { FIELDS, type Condition, type Field, type Leaf, type RuleEvent } from "./types.ts";
 
 /**
- * Evaluate a rule's conditions against an event. Fields the event does not have are "unknown":
- * a leaf on an unknown field is false (a negated one is true), so a rule never fires on a guess.
+ * Fields absent from the event keep their original false result. An unknown user count stays
+ * unknown through negation, so a rule cannot mistake a missing roster for an empty one.
  * `chat.bots` / `chat.hasOwnBot` are looked up only when a condition asks for them.
  */
 export type FieldReader = (field: Field) => Promise<unknown> | unknown;
@@ -26,6 +26,8 @@ export function eventReader(e: RuleEvent, lookups: { chatBots?: (chatId: string)
         return e.chat?.event;
       case "chat.kind":
         return e.chat?.kind;
+      case "chat.users":
+        return e.chat?.users;
       case "chat.bots":
         return (await readBots())?.map((b) => b.name) ?? undefined;
       case "chat.hasOwnBot": {
@@ -42,6 +44,12 @@ export function eventReader(e: RuleEvent, lookups: { chatBots?: (chatId: string)
         return e.sender?.email ?? undefined;
       case "sender.kind":
         return e.sender?.kind;
+      case "sender.guest":
+        return e.sender?.guest;
+      case "member.kind":
+        return e.member?.kind;
+      case "member.name":
+        return e.member?.name;
       case "message.text":
         return e.message?.text;
       case "message.type":
@@ -213,16 +221,26 @@ function safeRegex(p: string) {
 }
 
 export async function evaluate(c: Condition, read: FieldReader): Promise<boolean> {
-  if ("all" in c) {
-    for (const x of c.all) if (!(await evaluate(x, read))) return false;
-    return true;
+  return (await truth(c, read)) === true;
+}
+
+async function truth(c: Condition, read: FieldReader): Promise<boolean | undefined> {
+  if ("all" in c || "any" in c) {
+    const all = "all" in c;
+    let unknown = false;
+    for (const x of all ? c.all : c.any) {
+      const value = await truth(x, read);
+      if (value === undefined) unknown = true;
+      else if (value !== all) return value;
+    }
+    return unknown ? undefined : all;
   }
-  if ("any" in c) {
-    for (const x of c.any) if (await evaluate(x, read)) return true;
-    return false;
+  if ("not" in c) {
+    const value = await truth(c.not, read);
+    return value === undefined ? undefined : !value;
   }
-  if ("not" in c) return !(await evaluate(c.not, read));
   const value = await read(c.field);
+  if (c.field === "chat.users" && value == null) return undefined;
   // Extension-generated ids are case sensitive, as are their database keys.
   if (c.field === "omem.watchId" && c.op === "equals") return value === c.value;
   return leafMatches(c, value);

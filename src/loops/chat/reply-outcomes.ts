@@ -275,7 +275,7 @@ export async function labelReplies(app: App, { limit = 12, at = now() }: { limit
         else run(app.db, "update reply_outcomes set due_at = ? where run_id = ?", new Date(Date.parse(at) + RETRY_MS).toISOString(), o.run_id);
       };
       if (!lines.length) { save(emoji.negative ? "corrected" : emoji.positive ? "resolved" : "silent", emoji.lines.length ? "表情" : "宿主", null); continue; }
-      if (!decisionReady(app)) { later(); continue; }
+      if (!decisionReady(app, "reply-outcome")) { later(); continue; }
       try {
         const { asked, answer } = exchange(app, o);
         const r = await decide(app, { 问题: asked || "（没有记录到提问）", 助手的回答: answer || "（没有记录到回答）", 回答之后的消息: [...lines, ...emoji.lines].map((l) => `${l.who}：${l.text}`) }, QUESTION, { task: "reply-outcome", timeoutMs: 20_000 });

@@ -97,7 +97,7 @@ export const consumers: readonly ConsumerDeclaration[] = [
     runs: ["agent"],
     reads: [{ kind: "chats", required: false }, { kind: "cases", required: false }],
     writes: [{ kind: "chats", required: false }, { kind: "cases", required: false }, { kind: "asks", required: false }],
-    files: ["listen-meetings.ts"],
+    files: ["listen-meetings.ts", "meeting-answers.ts"],
   },
 ];
 

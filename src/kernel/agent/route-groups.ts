@@ -34,12 +34,15 @@ export async function routeGroups(app: App, o: {
   }));
   const question: DecisionQuestion = { type: "choice", instructions: "按任务类别、任务内容、各组的用途和本人的偏好，选择最适合的一组。", options };
   const threshold = sceneThreshold(app, "route");
-  const deadline = AbortSignal.timeout(o.conversation ? 8000 : 20000);
+  const timeoutMs = o.conversation ? 8000 : 20000;
+  const deadline = AbortSignal.timeout(timeoutMs);
   const signal = o.signal ? AbortSignal.any([deadline, o.signal]) : deadline;
-  const [first] = decisionOrder(app);
+  const tiered = app.config.ai.decision.routes?.route;
+  const [first] = tiered ? [] : decisionOrder(app);
   let result: Routing = { by: "static", order: ids, reason: "没有配置可用的决策模型，按默认先后" };
   await decideScene(app, "route", material, question, {
-    only: first, signal, ref: o.runId,
+    only: first, signal: tiered ? o.signal : signal, ref: o.runId,
+    ...(tiered && { timeoutMs, stop: (answer: DecisionResult) => !!rankRoute(ids, answer, threshold, app.config.ai.decision.routeMinGap) }),
     route: { model: first?.detail ?? "", settle(answer, error) {
       const ranked = answer && rankRoute(ids, answer, threshold, app.config.ai.decision.routeMinGap);
       if (answer) {

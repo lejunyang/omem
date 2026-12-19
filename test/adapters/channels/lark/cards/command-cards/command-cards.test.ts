@@ -6,10 +6,11 @@ import { createUser, linkIdentity } from "../../../../../../src/core/users.ts";
 import { answerAsk, getAsk, listAsks } from "../../../../../../src/kernel/asks/asks.ts";
 import { createRun } from "../../../../../../src/kernel/agent/run/runs.ts";
 import { commandGate, expireCommandAsks, requestCommandApproval } from "../../../../../../src/kernel/agent/commands/command-gate.ts";
+import { commandApprovals } from "../../../../../../src/kernel/agent/commands/channel-points.ts";
 import type { GateContext } from "../../../../../../src/kernel/agent/command-gate/requests.ts";
 import { syncModules } from "../../../../../../src/kernel/modules/host.ts";
 import { handleCardAction } from "../../../../../../src/adapters/channels/lark/bot/lark-actions.ts";
-import { buildCard, setLarkClient } from "../../../../../../src/adapters/channels/lark/messages/lark-send.ts";
+import { buildCard, setLarkBotClient, setLarkClient } from "../../../../../../src/adapters/channels/lark/messages/lark-send.ts";
 import { commandCard } from "../../../../../../src/adapters/channels/lark/cards/renderers/command-cards.ts";
 import { legacyCardFor } from "../../../../../../src/adapters/channels/lark/cards/legacy-cards.ts";
 
@@ -142,6 +143,22 @@ it("网页上批准：同一张卡改成已批准", async () => {
   await vi.waitFor(() => expect(patched).toHaveLength(1));
   same("web-approved", stable({ patched, ask: askView(askId), row: interactions()[0].status }, [runId, askId]));
 });
+
+it.each([[null, "open_id", "ou_wang"], ["helper", "user_id", "u_wang"]] as const)(
+  "访客命令审批用发卡机器人 %s 的 %s 核对群成员，只列出群内有登录的人", async (bot, type, memberId) => {
+    run(app.db, "insert into lark_people(bot_open_id,user_id,name,updated_at) values(?,?,?,?)", "ou_wang", "u_wang", "小王", new Date().toISOString());
+    run(app.db, "insert into lark_people(bot_open_id,user_id,name,updated_at) values(?,?,?,?)", "ou_lin", "u_lin", "小林", new Date().toISOString());
+    const get = vi.fn().mockResolvedValueOnce({ data: { items: [{ member_id: "ou_other" }], has_more: true, page_token: "next" } })
+      .mockResolvedValueOnce({ data: { items: [{ member_id: memberId }], has_more: false } });
+    setLarkBotClient(bot ?? "main", { im: { chatMembers: { get } } });
+    try {
+      expect(await commandApprovals()!.guestApprovers(app, "oc_duty", bot, ["xiaowang", "xiaolin"])).toEqual([
+        { userId: "xiaowang", name: "小王", lark: memberId, larkIds: ["ou_wang", "u_wang"] },
+      ]);
+      expect(get).toHaveBeenCalledTimes(2);
+      expect(get).toHaveBeenLastCalledWith({ path: { chat_id: "oc_duty" }, params: { member_id_type: type, page_size: 100, page_token: "next" } });
+    } finally { setLarkBotClient(bot ?? "main", null); }
+  });
 
 it("业务群里的预先审批卡：发到群里、@ 审批人、只有卡上的人能点", async () => {
   rule("owner");
