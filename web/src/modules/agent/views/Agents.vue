@@ -37,6 +37,8 @@ import {
   type RoleState, type Skill, type Options, type RoleDetail, type RoleSummary, useAgentCatalog,
 } from "../lib/agent-catalog";
 import { useSpecEditor } from "../lib/spec-editor";
+import GuestMode from "../components/guest/GuestMode.vue";
+import { guestBlocked, guestDenied } from "../lib/guest-mode";
 
 const catalog = useAgentCatalog(go);
 const {
@@ -49,8 +51,12 @@ const {
 const {
   form, specDetail, fullSpec, raw, rawMode, dirty, detailLoading, saving, loadSpec, startNew, NAME, nameError,
   saveSpec, approveSpec, removeSpec, toggleRaw, spaceOptions, readableOptions, skillOptions, formTools,
-  formSpaces, formSkills, missingMcp, invalidateSpec,
+  formSpaces, formSkills, missingMcp, invalidateSpec, saveError,
 } = useSpecEditor(catalog);
+// 访客模式: the tools a guest profile may never have, and the server's refusal when it was about the guest block.
+const guestBlockedList = computed(() => [...guestBlocked(options.value.tools, options.value.toolGroups)]);
+const guestDeniedList = computed(() => (form.value.guest ? guestDenied(form.value.tools, options.value.tools, options.value.toolGroups) : []));
+const guestError = computed(() => (form.value.guest && /访客|guest/.test(saveError.value) ? saveError.value : ""));
 let roleSeq = 0, skillSeq = 0;
 // A built-in role's tools: edited here as a list in the profile syntax, saved as an overlay (the role goes on following the source).
 const roleToolList = ref<string[]>([]);
@@ -567,8 +573,10 @@ async function takeBack() {
             </label>
             <div class="field">
               <span>omem 工具</span>
-              <ToolPicker v-model="formTools" :tools="options.tools" :groups="options.toolGroups" />
-              <small class="muted">不选时用默认的只读工具（{{ options.defaultTools.length }} 个：检索、读材料、读记忆和会话等）</small>
+              <ToolPicker v-model="formTools" :tools="options.tools" :groups="options.toolGroups" :blocked="form.guest ? guestBlockedList : []" blocked-label="访客不能用" />
+              <small v-if="form.guest && guestDeniedList.length" class="warn-line">访客不能用 {{ guestDeniedList.join("、") }}，保存前去掉</small>
+              <small v-else-if="form.guest && !form.tools.length" class="warn-line">访客档案要在这里逐个列出工具，不能留空</small>
+              <small v-else class="muted">不选时用默认的只读工具（{{ options.defaultTools.length }} 个：检索、读材料、读记忆和会话等）</small>
             </div>
             <div class="field">
               <span>还能读的空间</span>
@@ -582,9 +590,10 @@ async function takeBack() {
               <UiCheckbox v-model="form.writes" switch @change="dirty = true">可以改工作目录里的文件</UiCheckbox>
             </div>
             <div class="field">
-              <UiCheckbox :model-value="!!form.fullAccess" switch @change="(v: boolean) => { form.fullAccess = v; dirty = true; }">完全访问：命令不进沙箱、不经审批</UiCheckbox>
-              <small class="muted">{{ accessHint(form.agent) }}</small>
+              <UiCheckbox :model-value="!form.guest && !!form.fullAccess" switch :disabled="!!form.guest" @change="(v: boolean) => { form.fullAccess = v; dirty = true; }">完全访问：命令不进沙箱、不经审批</UiCheckbox>
+              <small class="muted">{{ form.guest ? "访客档案不能开完全访问" : accessHint(form.agent) }}</small>
             </div>
+            <GuestMode :model-value="form.guest" :saved="!creating && !!fullSpec?.guest" :owner="owner" :error="guestError" @update:model-value="(g) => { form.guest = g; if (g) form.fullAccess = false; dirty = true; }" />
             <div class="field">
               <span>MCP 服务</span>
               <p v-if="mcpError" class="error">{{ mcpError }}</p>
