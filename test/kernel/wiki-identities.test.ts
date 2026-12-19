@@ -42,6 +42,7 @@ it("个人 Wiki 的定时整理、巡检和夜间查证归空间主人，停用�
   const { app, handle, doc, page } = setup();
   const source = doc(own, "refund.md", "初版");
   page(own, "guide/flow", `[依据](src:${source}#L1-L1)`);
+  run(app.db, "insert into page_reads(space_id, slug, day, n) values(?, 'guide/flow', ?, 1)", own, new Date().toISOString().slice(0, 10));
   doc(own, "refund.md", "新版");
   for (let i = 0; i <= LOOSE_PAGES; i++) page(own, `page-${i}`, "办理流程");
   addQuestions(app, own, "guide/flow", [{ question: "何时到账？" }], { source: "writer" });
