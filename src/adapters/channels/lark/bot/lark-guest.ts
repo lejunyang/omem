@@ -241,7 +241,12 @@ export async function guestRun(ctx: RunContext): Promise<GuestVerdict> {
   const r = await runRole(ctx.app, {
     role: "guest", userId, fullAccess, spaceId, spaces, readScope: spaces, task, runId: ctx.run.id, signal: ctx.signal,
     ...(session && { spec, guestTurn: true, guestSenderId: q.senderId, ...session.resume }),
-    lark: { chats: [] }, onEvent: (e) => ctx.event(e.type, e),
+    lark: { chats: [] }, onEvent: (e) => {
+      // Backends can echo argv in the title as well as the input and output of a command step.
+      if (spec && e.type === "tool" && (e.kind === "execute" || /run_protected_command|request_command_approval/.test(e.title)))
+        ctx.event(e.type, { type: e.type, id: e.id, kind: e.kind, title: "访客命令", status: e.status, ms: e.ms });
+      else ctx.event(e.type, e);
+    },
   });
   if (!valid()) return expired;
   let answer = replyOf(r).trim();

@@ -19,7 +19,8 @@ import type { ToolContext } from "../../tools/context.ts";
 import { approvalOwnerId, approverByName, commandApprovals, type CommandCardState } from "./channel-points.ts";
 import { channelDirectId } from "../../identity/channel-ids/channel-points.ts";
 import { commandLine, legacyArgs, safeReason, type Approver, entryMatches, type PolicyDecision, commandPolicy, guestReadsAllowed, findMember, fence, requestLine } from "../command-gate/policy.ts";
-import { chainOf, safeJson, type OperationGrant, type GateContext, type PreRequest, type PreCommand, type BrowserCheck, type Decision, signalDecision, waitDecision, record, useGrant, type CommandOp, preEligible, cwdKey, contextOf, approvalRule, preCommands, latestPre, usePreCommand, markPre, holderLogin, shownName, commandChoices, effectChoice, rememberJudged, settled, tellRun } from "../command-gate/requests.ts";
+import { chainOf, safeJson, type OperationGrant, type GateContext, type PreRequest, type PreCommand, type BrowserCheck, type Decision, signalDecision, waitDecision, record, useGrant, type CommandOp, preEligible, cwdKey, contextOf, approvalRule, preCommands, latestPre, usePreCommand, markPre, holderLogin, shownName, commandChoices, effectChoice, rememberJudged, settled, tellRun, createPreAsk } from "../command-gate/requests.ts";
+import { gateGuestCommand, requestGuestApproval } from "../command-gate/guest.ts";
 
 export { GATE_EXIT, gateBurst, gatePaths, remoteOnlyGit, syncCommandGate, GATE_SCRIPT, commandGateDir, withGatePath } from "../command-gate/wrapper.ts";
 export { matchCommandRule, commandLine, findMember, withEntry, approverChoices } from "../command-gate/policy.ts";
@@ -92,6 +93,7 @@ export async function gateOperation(app: App, ctx: ToolContext, op: Operation, r
    */
   lend?: { lender: string; ask?: { ruleId: string; host: string; title: string } }} = {}, session?: string, egress?: { evaluate: () => ReturnType<typeof decide>; fallback: boolean; waitSeconds: number; fieldSummary?: string; signal?: AbortSignal }): Promise<Decision> {
   const who = operationWho(ctx);
+  if (op.kind === "command" && who.guestSpec) return gateGuestCommand(ctx, who, op, req);
   const beneficiaryId = who.member;
   if (req.lend) who.member = req.lend.lender;
   const lendAsk = req.lend?.ask;
@@ -351,10 +353,11 @@ export type ApprovalCall = { command: string; args: string[]; cwd?: string };
 export async function requestCommandApproval(ctx: ToolContext, a: { calls: ApprovalCall[]; chatId: string;
   target: { chatId?: string; replyTo?: string; inThread?: boolean }; approvers: string[]; mentions?: string[]; title: string; summary: string; expireHours?: number }): Promise<string> {
   const { app } = ctx;
+  const who = operationWho(ctx);
+  if (who.guestSpec) return requestGuestApproval(ctx, who, a);
   if (!preEligible(ctx) || !ctx.runId) throw new HttpError(403, "只有 Agent 自己的运行能请求命令审批（访客、旁观的运行不行）");
   if (!a.calls.length || a.calls.length > 5) throw new HttpError(400, "一张卡片列 1 到 5 条命令");
   const runId = ctx.runId;
-  const who = operationWho(ctx);
   const chain = chainOf(app, runId);
   type Needed = { op: CommandOp; cwd: string | null; policy: PolicyDecision & { rule: OperationRule }; rule: CommandRule };
   const needed: Needed[] = [], skipped: string[] = [];
@@ -397,13 +400,7 @@ export async function requestCommandApproval(ctx: ToolContext, a: { calls: Appro
     argsHash: commands[0].argsHash, runKey: "", ownerChoices: false,
     pre: { approvers: people, title: truncate(a.title, 60), summary: truncate(a.summary, 1000), chatId: a.chatId, bot, commands },
   };
-  const lines = commands.map((p) => commandLine(p.command, p.shown)).join("\n");
-  const dirs = [...new Set(commands.map((p) => p.cwd ?? "不限"))].join("、");
-  const question = [`${context.pre!.title}\n\n${context.pre!.summary}`, `\`\`\`\n${fence(truncate(lines, 4000))}\n\`\`\``, `目录：${dirs}`,
-    ...[...new Set(commands.flatMap((p) => p.judgeReason ? [p.judgeReason] : []))].map((r) => `插件判定：${r}`),
-    `可以批准：${names}（卡片发在群里，一次批准这${commands.length > 1 ? ` ${commands.length} 条命令，每条` : "条命令，"}只放行一次）`].join("\n\n");
-  const ask = createAsk(app, { runId, conversationId: null, userId: people.find((p) => p.userId === who.member)?.userId ?? people[0].userId, kind: "approval", question,
-    options: [{ label: "批准" }], tool: "command", args: { commands: commands.map((p) => ({ command: p.command, args: p.shown, cwd: p.cwd })) }, context, allowText: true });
+  const ask = createPreAsk(app, runId, people.find((p) => p.userId === who.member)?.userId ?? people[0].userId, context);
   const sent = await commandApprovals()!.sendPre(app, { askId: ask.id, context, runId, chatId: a.chatId, target: a.target, bot, mentions,
     allowed: [...new Set(people.flatMap((p) => p.larkIds))] });
   for (const p of commands) record(app, runId, who.member, "command.ask", { command: p.command, args: p.shown, cwd: p.cwd ?? "", approver: names, result: `等 ${names} 在群里批准（Agent 预先请求）`, rule: context.rule, askId: ask.id });
@@ -427,12 +424,12 @@ async function preAnswered(app: App, ask: Ask, c: GateContext, by: string) {
   const calls = preCommands(c);
   run(app.db, "update asks set context=json_set(context,'$.grantUntil',?) where id=?", new Date(Date.now() + c.expireHours * 3600_000).toISOString(), ask.id);
   audit(app, ask.answeredBy ?? "", ask.approved ? "operation.approve" : "operation.reject", c.command, { kind: c.kind, ruleId: c.ruleId, revision: c.revision, member: c.member,
-    runId: ask.runId, approver: ask.answeredBy, approverWhy: "群里的审批卡片", result: ask.approved ? "批准" : "拒绝", argsHashes: calls.map((x) => x.argsHash), chatId: c.pre!.chatId, pre: true });
-  for (const x of calls) record(app, ask.runId, ask.answeredBy ?? "", ask.approved ? "command.approve" : "command.reject", { command: x.command, args: x.shown, cwd: x.cwd ?? "", approver: by,
+    runId: ask.runId, approver: ask.answeredBy, approverWhy: c.pre!.guestSpec ? c.approverWhy : "群里的审批卡片", result: ask.approved ? "批准" : "拒绝", argsHashes: calls.map((x) => x.argsHash), chatId: c.pre!.chatId, pre: true });
+  if (!c.pre!.guestSpec) for (const x of calls) record(app, ask.runId, ask.answeredBy ?? "", ask.approved ? "command.approve" : "command.reject", { command: x.command, args: x.shown, cwd: x.cwd ?? "", approver: by,
     result: ask.approved ? `${by} 在群里批准` : `${by} 在群里拒绝${ask.answer ? `：${truncate(ask.answer, 200)}` : ""}`, rule: c.rule, askId: ask.id });
   const fresh = getAsk(app, ask.id);
   await closeCard(app, fresh, c).catch(() => {});
-  if (signalDecision(fresh)) return;
+  if (signalDecision(fresh) || c.pre!.guestSpec) return;
   const list = calls.map((x) => `\`${truncate(commandLine(x.command, x.shown), 300)}\`${x.cwd ? `（目录 ${x.cwd}）` : ""}`).join("、");
   const these = calls.length > 1 ? `这 ${calls.length} 条命令` : "这条命令";
   await tellRun(app, fresh, c, ask.approved
@@ -559,7 +556,7 @@ export async function decideCommandCard(app: App, payload: { askId?: string }, a
     const { answerAsk } = await import("../../asks/asks.ts");
     const index = typeof choice === "string" ? commandChoices(c).findIndex(o => o.action === choice)
       : choice === 2 && ask.options[1]?.label === "以后不再审批" ? 1 : choice;
-    ask = await answerAsk(app, id, { approved: approve, by, choice: ask.options.length ? index : undefined });
+    ask = await answerAsk(app, id, { approved: approve, by, choice: ask.options.length ? index : undefined, viaCommandCard: true });
   }
   return { context: c, runId: ask.runId, state: settled(app, ask) };
 }
@@ -573,7 +570,8 @@ export async function expireCommandAsks(app: App) {
     const c = safeJson(one<{ context: string }>(app.db, "select context from asks where id = ?", r.id)?.context) as GateContext;
     record(app, ask.runId, "omem", "command.expire", { command: c.command, args: c.shown ?? c.args, cwd: c.cwd, approver: c.approverName, result: "审批过期，没有放行", rule: c.rule, askId: r.id });
     await closeCard(app, ask, c).catch(() => {});
-    if (!c.browser) await tellRun(app, ask, c, `命令 ${c.pre ? preCommands(c).map((p) => `\`${truncate(commandLine(p.command, p.shown), 300)}\``).join("、") : `\`${truncate(commandLine(c.command, c.args), 300)}\``} 的审批过期了（${c.approverName === "本人" ? nameForOthers(app, OWNER) : c.approverName} 没有批准）。没有执行；还需要的话再提一次。`);
+    if (c.pre?.guestSpec) signalDecision(ask);
+    else if (!c.browser) await tellRun(app, ask, c, `命令 ${c.pre ? preCommands(c).map((p) => `\`${truncate(commandLine(p.command, p.shown), 300)}\``).join("、") : `\`${truncate(commandLine(c.command, c.args), 300)}\``} 的审批过期了（${c.approverName === "本人" ? nameForOthers(app, OWNER) : c.approverName} 没有批准）。没有执行；还需要的话再提一次。`);
   }
   return due.length;
 }
@@ -624,12 +622,13 @@ registerAskHandler("command-gate", async (app, ask, context) => {
       ? `${by} 已批准命令 ${line}（目录 ${c.cwd || "未知"}）。请在同一目录原样重新执行这条命令${ask.choice == null && ask.answeredBy === OWNER && c.reuse === "window" ? `；${c.expireHours} 小时内同样的命令不用再批` : ""}。`
       : `${by} 拒绝了命令 ${line}${ask.answer ? `，理由：${ask.answer}` : ""}。没有执行；不要换方式绕过，按理由调整做法，或把情况告诉提问的人。`,
   );
-}, (app, ask, context, by, answer) => {
+}, (app, ask, context, by, answer, viaCommandCard) => {
   const c = context as GateContext;
   if (c.callerOnly && by !== ask.userId) throw new HttpError(403, "只有这次运行的调用者能批准");
   if (c.expiresAt <= now()) throw new Error("审批卡片已过期");
   if (c.pre) {
     if (!c.pre.approvers.some((p) => p.userId === by)) throw new HttpError(403, `只有卡片上列出的审批人（${c.approverName}）能批准或拒绝`);
+    if (c.pre.guestSpec && by !== ask.userId && !viaCommandCard) throw new HttpError(403, "成员只能在群里的命令审批卡片上批准或拒绝");
     if ((answer.choice ?? 0) > 0) throw new HttpError(400, "这张卡片只能批准这一次");
     if (by !== OWNER && !activeUser(findUser(app, by))) throw new HttpError(403, "审批人已不是有效的成员");
     return;
