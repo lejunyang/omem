@@ -46,8 +46,11 @@ export const archiveCondition: z.ZodType<ArchiveCondition> = z.lazy(() => z.unio
 ]));
 export const archiveRuleSchema = z.object({ name: z.string().trim().min(1).max(60), description: z.string().max(2000).default(""), enabled: z.boolean().default(false), target: z.string().min(1), conditions: archiveCondition });
 export type ArchiveRule = Omit<z.infer<typeof archiveRuleSchema>, "conditions"> & { id: string; conditions: ArchiveCondition | null; migrationNote?: string };
+function orderedRules(app: App) {
+  return all<{ id: string; body: string }>(app.db, "select id, body from archive_rules order by rowid");
+}
 export function listArchiveRules(app: App): ArchiveRule[] {
-  return all<{ id: string; body: string }>(app.db, "select id, body from archive_rules order by rowid").map(r => {
+  return orderedRules(app).map(r => {
     const body = json<Record<string, unknown>>(r.body, {});
     const parsed = archiveRuleSchema.safeParse(body);
     if (parsed.success) return { ...parsed.data, id: r.id };
@@ -70,7 +73,7 @@ export function saveArchiveRule(app: App, input: unknown, id = newId("ar")) {
 }
 /** Rules match top-down; the order is the table's row order, so reordering rewrites the rows. */
 export function orderArchiveRules(app: App, ids: string[]) {
-  const rows = all<{ id: string; body: string }>(app.db, "select id, body from archive_rules order by rowid");
+  const rows = orderedRules(app);
   if (ids.length !== rows.length || rows.some((r) => !ids.includes(r.id))) throw new HttpError(409, "归档规则已变化，请刷新后再排序");
   tx(app.db, () => {
     run(app.db, "delete from archive_rules");
