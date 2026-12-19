@@ -1,7 +1,8 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { rmSync } from "node:fs";
 import { recordLarkSent } from "../../../src/adapters/channels/lark/cards/lark-feedback.ts";
-import { previewLarkMentionClaims, queueMention } from "../../../src/adapters/channels/lark/messages/lark-mentions.ts";
+import { previewMentionClaims } from "../../../src/app/replay/mention-claims.ts";
+import { larkMentionReplaySource, queueMention } from "../../../src/adapters/channels/lark/messages/lark-mentions.ts";
 import { recordInteraction } from "../../../src/adapters/channels/lark/messages/lark-send.ts";
 import { persistChatMessages, type LarkMessage } from "../../../src/adapters/channels/lark/messages/lark-messages.ts";
 import { routeWatchedMessages } from "../../../src/adapters/channels/lark/messages/lark-watch.ts";
@@ -11,7 +12,8 @@ import { createAsk } from "../../../src/kernel/asks/asks.ts";
 import { createRun } from "../../../src/kernel/agent/run/runs.ts";
 import { noteHandling } from "../../../src/kernel/runs/handling.ts";
 import { saveContext } from "../../../src/loops/intake/listen.ts";
-import { attentionPrecheck, type AttentionClaim, type AttentionKey } from "../../../src/loops/mentions/attention-claim.ts";
+import type { AttentionClaim, AttentionKey } from "../../../src/kernel/channels/attention-evidence.ts";
+import { attentionPrecheck } from "../../../src/loops/mentions/attention-claim.ts";
 import { FOLLOW_WAIT_MS } from "../../../src/loops/mentions/handling.ts";
 import { endJudging, markAddressed, recordFiring, saveRule, startJudging } from "../../../src/loops/rules/store.ts";
 import { testApp, testLarkConfig } from "../../helpers.ts";
@@ -59,7 +61,7 @@ describe("B1 read-only replay of the real capture -> watch -> structured owner m
     // SQLite rejects accidental writes at the storage boundary. PG remains covered by the same host assertions.
     const sqlite = dbBackend(app.db) === "sqlite";
     if (sqlite) sqliteExec(app.db, "pragma query_only = on");
-    try { return previewLarkMentionClaims(app, group, messages, host, { nowMs, waitStartedAtMs }); }
+    try { return previewMentionClaims(app, larkMentionReplaySource(app, group, messages, host), { nowMs, waitStartedAtMs }); }
     finally { if (sqlite) sqliteExec(app.db, "pragma query_only = off"); }
   }
   const claimRun = (m: LarkMessage) => one<{ run_id: string | null }>(app.db, "select run_id from handled_messages where channel = 'lark' and message_id = ?", m.message_id)?.run_id;

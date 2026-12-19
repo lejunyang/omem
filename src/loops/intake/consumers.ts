@@ -81,6 +81,15 @@ export const consumers: readonly ConsumerDeclaration[] = [
     ],
     files: ["tools/metrics.ts"],
   },
+  // 仅回放时核验关注会话中的输入，不触发关注或发送消息。
+  {
+    id: "intake.watch-attention",
+    roles: [],
+    runs: [],
+    reads: [{ kind: "chats", required: true }],
+    writes: [],
+    files: ["watch-attention.ts"],
+  },
   // watch-trial.ts：关注说明和草稿决定写回会话，回复样本记录发送结果。
   {
     id: "intake.watch-trial",

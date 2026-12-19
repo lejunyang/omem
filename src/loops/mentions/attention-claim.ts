@@ -1,27 +1,4 @@
-/** A side effect has its own identity: a group reply, mere observation, or another person's
- * reminder must not substitute for getting this specific event in front of this beneficiary. */
-export type AttentionKey = Readonly<{
-  channel: string;
-  eventId: string;
-  chatId: string;
-  topicId: string | null;
-  occurredAtMs: number;
-  beneficiaryId: string;
-  effect: "private-attention";
-}>;
-
-type Receipt = Readonly<{ key: AttentionKey; runId: string; sentAtMs: number; messageId: string }>;
-
-/** Only a trusted, read-only adapter can supply this evidence, after proving current access and
- * attachment to the actual run. A group registration or "handled" marker isn't evidence. */
-export type AttentionClaim = Readonly<{
-  key: AttentionKey;
-  runId: string;
-  acceptedAtMs: number;
-  pending: boolean;
-  notBeforeMs?: number;
-  receipt?: Receipt;
-}>;
+import type { AttentionKey, AttentionClaim } from "../../kernel/channels/attention-evidence.ts";
 
 export type AttentionPrecheck =
   | { action: "continue"; reason: "unproven" | "finished-without-receipt" | "wait-expired" }
