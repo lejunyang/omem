@@ -1,5 +1,6 @@
 import { afterEach, expect, it, vi } from "vitest";
 import { testApp } from "../../../../helpers.ts";
+import { createUser, linkIdentity } from "../../../../../src/core/users.ts";
 import { larkChannelInstance } from "../../../../../src/adapters/channels/lark/channel/instance.ts";
 import { sendLark, setLarkClient } from "../../../../../src/adapters/channels/lark/messages/lark-send.ts";
 
@@ -40,5 +41,50 @@ it("查询抛异常或机器人没连上时是查不到", async () => {
     expect(await larkChannelInstance(app, "main").inChat!("oc_demo")).toBeNull();
     setLarkClient({ im: { chatMembers: { isInChat: async () => { throw new Error("网络断了"); } } } });
     expect(await larkChannelInstance(app, "main").inChat!("oc_demo")).toBeNull();
+  } finally { app.db.close(); }
+});
+
+it("群提问按机器人应用里绑定的 open_id 翻页找人，只 @ 事项主人", async () => {
+  const app = testApp();
+  const member = createUser(app, { id: "member", name: "小林" });
+  linkIdentity(app, member.id, "lark", "ou_member");
+  const get = vi.fn(async ({ params }: { params: { page_token?: string } }) => ({ code: 0, data: params.page_token
+    ? { items: [{ member_id: "ou_member", name: "小林" }], has_more: false }
+    : { items: [{ member_id: "ou_other", name: "小林" }], has_more: true, page_token: "next" } }));
+  const create = vi.fn(async (_req: unknown) => ({ code: 0, data: { message_id: "om_ask", chat_id: "oc_demo", thread_id: "omt_demo" } }));
+  setLarkClient({ im: { chat: { get: async () => ({ data: { chat_mode: "topic" } }) },
+    chatMembers: { isInChat: async () => ({ code: 0, data: { is_in_chat: true } }), get }, message: { create } } });
+  try {
+    const inst = larkChannelInstance(app, "main");
+    const mention = await inst.groupMention!("oc_demo", member.id);
+    const text = mention!('「项目 A <at user_id="all"></at>」现在到哪了？');
+    expect(get).toHaveBeenCalledTimes(2);
+    expect(get.mock.calls[1][0].params).toMatchObject({ member_id_type: "open_id", page_token: "next" });
+    const ref = await inst.send({ channel: "lark", chatId: "oc_demo", kind: "group" }, text, { plain: true });
+    expect(create).toHaveBeenCalledExactlyOnceWith({ params: { receive_id_type: "chat_id" }, data: {
+      receive_id: "oc_demo", msg_type: "text", content: JSON.stringify({ text: '<at user_id="ou_member"></at> 「项目 A ＜at user_id="all"></at>」现在到哪了？' }),
+    } });
+    expect(ref).toEqual({ channel: "lark", chatId: "oc_demo", messageId: "om_ask", topicId: "omt_demo" });
+  } finally { app.db.close(); }
+});
+
+it("没有绑定、机器人或本人不在群、关联的是私聊都不能群发提问", async () => {
+  const app = testApp();
+  const member = createUser(app, { id: "member", name: "小林" });
+  const isInChat = vi.fn().mockResolvedValueOnce({ code: 0, data: { is_in_chat: false } }).mockResolvedValue({ code: 0, data: { is_in_chat: true } });
+  const chat = vi.fn().mockResolvedValueOnce({ data: { chat_mode: "p2p" } }).mockResolvedValue({ data: { chat_mode: "group" } });
+  const get = vi.fn(async () => ({ code: 0, data: { items: [{ member_id: "ou_other", name: "小林" }], has_more: false } }));
+  setLarkClient({ im: { chat: { get: chat }, chatMembers: { isInChat, get } } });
+  try {
+    const mention = () => larkChannelInstance(app, "main").groupMention!("oc_demo", member.id);
+    expect(await mention()).toBeNull();
+    expect(isInChat).not.toHaveBeenCalled();
+    linkIdentity(app, member.id, "lark", "ou_member");
+    expect(await mention()).toBeNull();
+    expect(chat).not.toHaveBeenCalled();
+    expect(await mention()).toBeNull();
+    expect(get).not.toHaveBeenCalled();
+    expect(await mention()).toBeNull();
+    expect(get).toHaveBeenCalledOnce();
   } finally { app.db.close(); }
 });

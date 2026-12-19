@@ -3,7 +3,10 @@ import { join } from "node:path";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { testApp, testLarkConfig } from "../../../helpers.ts";
 import { one, run } from "../../../../src/core/db.ts";
-import { createUser, linkIdentity } from "../../../../src/core/users.ts";
+import { createSpace } from "../../../../src/core/spaces.ts";
+import { addMember, createUser, linkIdentity } from "../../../../src/core/users.ts";
+import { upsertItem } from "../../../../src/context/items/store.ts";
+import { createAsk, getAsk } from "../../../../src/kernel/asks/asks.ts";
 import { __testHandlers, createRun, getRun } from "../../../../src/kernel/agent/run/runs.ts";
 import * as runner from "../../../../src/kernel/agent/run/runner.ts";
 import "../../../../src/kernel/agent/jobs.ts";
@@ -178,6 +181,45 @@ it("sendTo 的请求与 sendLark 相同，并保留发送记录", async () => {
   expect(mainRequests[1]).toEqual(mainRequests[0]);
   expect(ref).toMatchObject({ channel: "lark", chatId: "oc_demo", messageId: "om_main_2" });
   expect(one(app.db, "select bot,purpose from lark_sent where message_id=?", ref!.messageId)).toEqual({ bot: "main", purpose: "answer" });
+});
+
+it.each([
+  { label: "引用", ids: { parent_id: "om_ask" }, atBot: true },
+  { label: "同话题接话", ids: { parent_id: "om_ask", root_id: "om_ask", thread_id: "omt_demo" }, atBot: false },
+])("团队线提问收到成员的$label，按原话记进时间线且不再向机器人提问", async ({ ids, atBot }) => {
+  const bot = await setupLarkBot(app, "main", sdk.clients.get("cli_demo"));
+  stops.push(bot.stop);
+  const member = createUser(app, { name: "小林", id: "member" });
+  linkIdentity(app, member.id, "lark", "ou_member");
+  createSpace(app, { id: "proj", name: "项目 A" });
+  addMember(app, "proj", member.id, "contributor");
+  const line = upsertItem(app, undefined, { spaceId: "proj", userId: "owner", kind: "line", title: "项目 A" }, "user");
+  const item = upsertItem(app, undefined, { spaceId: "proj", userId: member.id, kind: "todo", title: "联调" }, "user");
+  run(app.db, "update items set parent_id = ? where id = ?", line.id, item.id);
+  const ask = createAsk(app, { runId: null, userId: member.id, question: "联调到哪了？", allowText: true,
+    context: { noCard: true, handler: "member-progress", teamLineId: line.id, progressItem: item.id, title: item.title,
+      group: { channel: "lark", chatId: "oc_demo", messageId: "om_ask" } } });
+  const send = async (messageId: string, text: string, atBot: boolean, at = Date.now()) => {
+    const mentions = atBot ? [{ key: "@_user_1", id: { open_id: "ou_main" }, name: "小助手" }] : [];
+    await bot.message({ sender: { sender_id: { open_id: "ou_member" }, sender_type: "user" }, message: {
+      chat_id: "oc_demo", chat_type: "group", message_id: messageId, message_type: "text", ...ids, mentions,
+      content: JSON.stringify({ text }), create_time: String(at),
+    } });
+    await bot.settled();
+  };
+  await send("om_disabled", "开关关着", false);
+  expect(getAsk(app, ask.id).status).toBe("pending");
+  app.config.work.teamLines.ask = "group";
+  if (!atBot) {
+    await send("om_late", "另一件事", false, Date.now() + 25 * 3600_000);
+    expect(getAsk(app, ask.id).status).toBe("pending");
+  }
+  await send("om_reply", atBot ? "@_user_1 联调已结束" : "联调已结束", atBot);
+  expect(getAsk(app, ask.id)).toMatchObject({ status: "answered", answer: "联调已结束", answeredBy: member.id });
+  expect(one(app.db, "select detail from item_changes where item_id = ? and source_key = ?", item.id, `ask:${ask.id}`))
+    .toEqual({ detail: "联调已结束" });
+  expect(mainRequests).toEqual([]);
+  expect(one(app.db, "select id from runs where kind = 'ask'")).toBeUndefined();
 });
 
 function ruleReply(bot?: string) {

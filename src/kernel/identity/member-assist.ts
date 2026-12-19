@@ -1,7 +1,7 @@
 import { resolveSetting, selfAssistSchema } from "../config/setting-levels.ts";
 import type { App } from "../../core/app.ts";
 import { configSchema, memberAssistOverride, memberAssistValues, saveConfig, type MemberAssist, type MemberAssistOverride } from "../../core/config.ts";
-import { findUser, listUsers, OWNER, updateUser } from "../../core/users.ts";
+import { findUser, listUsers, OWNER, updateUser, type UserSettings } from "../../core/users.ts";
 import { HttpError } from "../../core/util.ts";
 
 /**
@@ -25,9 +25,10 @@ import { HttpError } from "../../core/util.ts";
 /** How the account sources read on pages and in reasons. */
 export const ACCOUNT_USE_LABEL = { own: "成员自己的账号", shared: "共享的 AI", owner: "本人的账号" } as const;
 
-export const SELF_KEYS = selfAssistSchema.keyof().options;
+export const SELF_KEYS = selfAssistSchema.pick({ push: true, today: true }).keyof().options;
+const quietKeys = ["quietStart", "quietEnd"] as const;
 export type SelfKey = (typeof SELF_KEYS)[number];
-export type SelfAssist = Partial<Record<SelfKey, boolean>>;
+export type SelfAssist = NonNullable<UserSettings["assist"]>;
 
 const cleaned = (o: MemberAssistOverride) => Object.fromEntries(Object.entries(o).filter(([, v]) => v !== undefined)) as MemberAssistOverride;
 
@@ -42,7 +43,10 @@ export function ownerAssist(app: App, userId: string): MemberAssist {
 /** The member's own choices for what they may switch themselves. */
 export function selfAssist(app: App, userId: string): SelfAssist {
   const s = findUser(app, userId)?.settings.assist ?? {};
-  return Object.fromEntries(SELF_KEYS.flatMap((k) => (typeof s[k] === "boolean" ? [[k, s[k]]] : []))) as SelfAssist;
+  return Object.fromEntries([
+    ...SELF_KEYS.filter(k => typeof s[k] === "boolean").map(k => [k, s[k]]),
+    ...quietKeys.filter(k => s[k] !== undefined).map(k => [k, s[k]]),
+  ]);
 }
 
 /** Whether the owner's override for this member says off: then the member cannot turn it on. */
@@ -117,12 +121,12 @@ function clearLegacyRoutine(app: App, userId: string) {
   if (u && u.settings.lineRoutine !== undefined) updateUser(app, userId, { settings: { lineRoutine: undefined } });
 }
 
-/** A member switches `push` / `today` for themselves (null: back to what the owner gives them). */
-export function setSelfAssist(app: App, userId: string, patch: Partial<Record<SelfKey, boolean | null>>) {
+/** 成员设置自己的推送、每日事项卡和团队线提问时段。null 恢复默认。 */
+export function setSelfAssist(app: App, userId: string, patch: { [K in keyof SelfAssist]?: SelfAssist[K] | null }) {
   if (userId === OWNER) throw new HttpError(400, "本人的推送和“今天”在 设置 → 通知与打扰 里改");
   const u = findUser(app, userId);
   if (!u) throw new HttpError(404, "没有这个人");
-  if (!selfAssistSchema.safeParse(patch).success) throw new HttpError(400, "只可设置自己的推送和每日事项卡");
+  if (!selfAssistSchema.safeParse(patch).success) throw new HttpError(400, "只可设置自己的推送、每日事项卡和团队线提问时段");
   const next: SelfAssist = { ...selfAssist(app, userId) };
   for (const k of SELF_KEYS) {
     const v = patch[k];
@@ -130,6 +134,11 @@ export function setSelfAssist(app: App, userId: string, patch: Partial<Record<Se
     if (v === true && ownerSaysOff(app, userId, k)) throw new HttpError(409, k === "push" ? "本人给你关掉了推到飞书，打不开" : "本人给你关掉了每天的事项卡，打不开");
     if (v === null) delete next[k];
     else next[k] = v;
+  }
+  for (const k of quietKeys) {
+    const v = patch[k];
+    if (v === null) delete next[k];
+    else if (v !== undefined) next[k] = v;
   }
   updateUser(app, userId, { settings: { assist: Object.keys(next).length ? next : undefined } });
   return selfAssist(app, userId);

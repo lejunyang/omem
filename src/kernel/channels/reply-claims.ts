@@ -15,8 +15,25 @@ export type ClaimedReply = {
   images(): Promise<{ data: Uint8Array; name: string }[]>;
 };
 
+/** 群里的引用回复或话题发言。at 是消息的发送时间（毫秒）。 */
+export type GroupAnswer = {
+  chatId: string;
+  messageId: string;
+  parentId?: string;
+  rootId?: string;
+  topicId?: string;
+  userId: string;
+  text: string;
+  at: number;
+};
+
 declare module "../modules/extension-points.ts" {
   interface ExtensionPoints {
+    /** 模块问到具体的人时，可以直接收下他的回答。 */
+    groupAnswers: {
+      enabled(app: App): boolean;
+      take(app: App, answer: GroupAnswer): Promise<boolean>;
+    };
     /**
      * `owns`: whether a reply under `parentId` (or in the thread of `rootId`) is the module's; then the
      * channel hands it to `take` and stops there. `take` returns true when it kept something (the

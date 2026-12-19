@@ -550,6 +550,15 @@ export function chatSourceLinks(app: App, ids: string[]) {
       where s.kind = 'chat' and s.deleted_at is null and s.id in (select value from json_each(?))`, JSON.stringify(ids));
 }
 
+/** 工作线选群用。排除已知的私聊，每个群只取时间索引上的最后一条。 */
+export function lastGroupMessage(app: App, chatId: string) {
+  const row = one<{ latest: number | null }>(app.db,
+    `select (select max(create_ms) from lark_messages where chat_id = ?) as latest
+       where not exists (select 1 from lark_cursors where chat_id = ?
+         and (chat_mode = 'p2p' or kind in ('p2p','bot','own-bot')))`, chatId, chatId);
+  return row ? row.latest ?? 0 : null;
+}
+
 /**
  * The open items of this person a chat is tied to: the chat's sources are among an item's materials,
  * some current finding of the chat points at it, or the item came from lines of this chat (its

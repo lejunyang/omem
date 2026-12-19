@@ -1,14 +1,15 @@
 import type { FastifyInstance, FastifyRequest } from "fastify";
 import { z } from "zod";
 import { audit, can } from "../../../kernel/identity/permissions.ts";
+import { requireOpenClass } from "../../../kernel/modules/context-classes.ts";
 import type { App } from "../../../core/app.ts";
-import { all, one, run } from "../../../core/db.ts";
+import { all, one, run, setKv } from "../../../core/db.ts";
 import { accessibleSpaces, findUser, OWNER } from "../../../core/users.ts";
 import { HttpError, json, newId, now, zonedParts, zoneMidnight } from "../../../core/util.ts";
 import { requireItem, writableParents } from "../access.ts";
 import { teamLineOverview } from "../members/line-overview.ts";
 import { changeFilter, displayName, linePeopleView, memberDetail, memberEnded, memberOverview, seesLine, sharedView, viewerOf } from "../members/member-work.ts";
-import { addPerson, followedLines, isShared, managesLine, personOn, removePerson, setLineOwner, sharedRootOf, updatePerson } from "../members/people.ts";
+import { addPerson, followedLines, isShared, managesLine, personOn, removePerson, setLineOwner, sharedLine, sharedRootOf, updatePerson } from "../members/people.ts";
 import { undoJoin } from "../members/shared-lines.ts";
 import { accountProblem, assistView, lineRoutine, membersAssist, setLineRoutine } from "../members/member-routine.ts";
 import { selfAssistSchema } from "../../../kernel/config/setting-levels.ts";
@@ -321,7 +322,7 @@ export function registerWorkCoreRoutes(server: FastifyInstance, app: App, who: (
     return { ...assistView(app, id), defaults: app.config.members.assist.defaults, ownerTodayAt: todayAtFor(app, OWNER) };
   });
   server.get("/api/me/assist", async (req) => (who(req) === OWNER ? { owner: true } : assistView(app, who(req))));
-  // What a member may switch for themselves: push to Feishu and the daily card, off (or back on unless the owner turned it off for them).
+  // 成员自己的推送、每日事项卡和团队线提问时段。
   server.put("/api/me/assist", async (req) => {
     if (who(req) === OWNER) throw new HttpError(400, "本人的推送和每天的卡在 设置 → 通知与打扰 里改");
     const b = body(selfAssistSchema, req.body);
@@ -372,6 +373,20 @@ export function registerLineRoutes(server: FastifyInstance, app: App, who: (req:
     const { id } = req.params as { id: string };
     const { stallDays } = body(z.object({ stallDays: z.coerce.number().int().positive().optional() }), req.query);
     return teamLineOverview(app, id, who(req), Date.now(), stallDays);
+  });
+  server.put("/api/lines/:id/settings", async (req) => {
+    const { id } = req.params as { id: string };
+    const { ask } = body(z.strictObject({ ask: z.boolean() }), req.body);
+    const line = sharedLine(app, id);
+    const actor = who(req);
+    if (!line || !(line.userId === actor && can(app, actor, "items.edit", line) || can(app, actor, "space.manage", line.spaceId)))
+      throw new HttpError(403, "只有共同的线的主人和所在空间的管理员可以设置是否问进度");
+    requireOpenClass("items", line, "设置团队线问进度");
+    if (ask) run(app.db, "delete from kv where key = ?", `line_ask:${id}`);
+    else setKv(app.db, `line_ask:${id}`, "false", false);
+    audit(app, actor, "line.ask", id, { ask });
+    app.emit({ type: "changed", entity: "item", id, spaceId: line.spaceId });
+    return { ask };
   });
   server.get("/api/work/:id", async (req) => {
     const id = (req.params as { id: string }).id;

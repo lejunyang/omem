@@ -5603,6 +5603,8 @@ PATH 上 aad 先找到的是 osdk 的 shim（在宿主上能用）时，执行�
 | ig-14 | 共同的线《退款改造》的关注读着群 A，小王是跟进人；小林（有“观察自己的群”和“看工作线”）新建关注选群 A；小郑（只读这个空间）同样选群 A | 小林的对话框提示《退款改造》在读群 A，有“加入这条线”，点了后他成了跟进人、提示变成“你已经在跟这条线”；小王看到的提示直接是已在跟；小郑看不到提示；三人都仍能照样建关注 | `test/context/items/lines/shared-lines.test.ts` 的 sharedLinesForChats；网页待真机 |
 | ig-15 | 小王、小林各有事项挂在项目 A 的共同线上。用两人的身份读近况接口和 `read_line_overview` | 每人只看到自己能读的事项。按人核对未结、卡住、等人、临期和本周关闭的件数。小王等小林的几件事合成一行。线绑定会话后，`noChat` 为空。 | `test/context/items/lines/line-overview.test.ts` |
 | ig-16 | 同一条线从 1 件增到 300 件未结事项 | 查询次数相同。接口按逾期、卡住天数、临期排序，返回前 200 件和 `more: true`，汇总仍计 300 件。工具先列每人的汇总，全文最多 3000 字。 | `test/context/items/lines/line-overview.test.ts` |
+| ig-17 | 实例主人打开团队线问进度，给小王挂上 4 件逾期、卡住或临期的事。再让空间管理员关掉其中一条线 | 默认关闭时零提问。开启后每人每天最多问 3 件，同群合并。单线关闭后跳过。私聊要同时满足总设置、找不到可用群和成员开启推送。免打扰结束再问 | `test/context/items/lines/team-line-ask.test.ts`、`line-ask-settings.test.ts`、`test/kernel/config/team-lines.test.ts` |
+| ig-18 | 小王引用群里的进度提问，或在 24 小时内接话。三天后查看提问和近况 | 只收被问者的回答，点名标题时只记对应事项，分不清时逐件注明“一起回答的”。未答的记为“没回答”。线近况和数据页能核对提问、已答、没回答和没处问的数 | `test/context/items/lines/team-line-ask.test.ts`、`test/adapters/channels/lark/lark-instance.test.ts` |
 
 ## 整理时一起判断归属（2026-12-03，docs/v2/loops/archive-routing.md）
 
