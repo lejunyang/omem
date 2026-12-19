@@ -207,10 +207,10 @@ export function qualitySection(c: Ctx): Section {
   for (const [key, label] of [["win", "夜间复盘：改了更好"], ["tie", "夜间复盘：没差别"], ["loss", "夜间复盘：改了更差"]]) if (replay.length) {
     const rs = replay.filter(r => r.verdict === key); s.metrics.push(metric(c, `quality:replay:${key}`, label, rs.length, replayRefs(rs)));
   }
-  const decisions = c.owner ? all<{ id: string; at: string; scene: keyof typeof DECISION_SCENES; choice: string; taken: string; label: string | null; ref: string | null }>(c.app.db, 'select id, at, scene, choice, taken, label, ref from decisions where at >= ? and at < ?', c.f.start, c.f.end).filter(d => d.ref && c.ids.has(d.ref)) : [];
+  const decisions = c.owner ? all<{ id: string; at: string; scene: keyof typeof DECISION_SCENES; choice: string; taken: string; stop_choice: string | null; label: string | null; ref: string | null }>(c.app.db, 'select id, at, scene, choice, taken, stop_choice, label, ref from decisions where adopted=1 and at >= ? and at < ?', c.f.start, c.f.end).filter(d => d.ref && c.ids.has(d.ref)) : [];
   if (decisions.length) {
     const dr = (xs: typeof decisions) => xs.map(d => ({ id: d.id, at: d.at, label: `决策 · ${DECISION_SCENES[d.scene]?.label ?? d.scene}`, link: `#/runs/${d.ref}` }));
-    const misses = decisions.filter(d => DECISION_SCENES[d.scene] && d.taken === DECISION_SCENES[d.scene].risky && d.label === "needed");
+    const misses = decisions.filter(d => d.taken === (d.stop_choice ?? DECISION_SCENES[d.scene]?.risky) && d.label === "needed");
     const lowered = decisions.filter(d => d.choice !== d.taken);
     s.metrics.push(metric(c, "quality:misses", "决策已知漏看", misses.length, dr(misses)), metric(c, "quality:lowered", "决策模型把握不够、改按谨慎处理", lowered.length, dr(lowered)));
   }

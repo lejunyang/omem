@@ -210,7 +210,7 @@ function partialWork(app: App, runId: string): string {
 /** The decision model's second opinion on an `answered`; null without one (the fast model is trusted). */
 async function enough(app: App, r: Run, input: FirstLookInput, messages: LookMessage[], o: Outcome, results: ProbeResult[], signal: AbortSignal) {
   const { decisionReady } = await import("../../../kernel/asks/decision.ts");
-  if (!decisionReady(app)) return null;
+  if (!decisionReady(app, "firstlook")) return null;
   const { decideScene } = await import("../../../kernel/asks/decision-log.ts");
   try {
     return await decideScene(app, "firstlook", {

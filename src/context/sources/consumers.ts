@@ -19,6 +19,7 @@ export const consumers: readonly ConsumerDeclaration[] = [
       { kind: "sources", required: true }, { kind: "pages", required: false }, { kind: "people", required: false },
       { kind: "work", required: false }, { kind: "cases", required: false }, { kind: "memory", required: false },
       { kind: "items", required: false }, { kind: "lines", required: false },
+      { kind: "asks", required: false }, // 精读抽查给决策记录标注结果。
     ],
     files: ["jobs/ingest.ts", "intake/reading-tier.ts"],
   },

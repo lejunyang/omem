@@ -162,7 +162,7 @@ function holdReason(s: AnswerState, set: ReturnType<typeof answerSettings>, from
 async function gate(app: App, row: Meeting, l: AnswerLine, calls: string[], via: "chat" | "spoken", context: string): Promise<{ go: boolean; why: string } | null> {
   if (!app.config.ai.decision.gatekeeper) return null;
   const { decide, decisionReady, describeDecision } = await import("../../kernel/asks/decision.ts");
-  if (!decisionReady(app)) return null;
+  if (!decisionReady(app, "meeting-answer")) return null;
   try {
     const r = await decide(
       app,
