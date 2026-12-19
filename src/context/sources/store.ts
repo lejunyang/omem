@@ -494,13 +494,13 @@ export function markIngestRead(app: App, id: string, from: number, to: number, u
   noteIngestRead(app, userId, [{ sourceId: id, from, to, version }]);
 }
 /**
- * `meta.appendedFrom` of a source that just got lines from `firstNew` on: the first line no ingest
- * run was handed yet. Lines appended earlier and still unread (several messages before the first
- * request to digest them) keep their earlier start, so the run does not begin at the last message.
+ * Keep the first unread line and its arrival time across appends, even before a poll queues ingest.
  */
-export function appendedStart(app: App, existing: { id: string; meta: Record<string, unknown> } | null | undefined, firstNew: number) {
+export function appendedRange(app: App, existing: { id: string; meta: Record<string, unknown> } | null | undefined, firstNew: number) {
   const before = existing?.meta.appendedFrom;
-  return existing && typeof before === "number" && before < firstNew && ingestedTo(app, existing.id) < before ? before : firstNew;
+  if (existing && typeof before === "number" && before < firstNew && ingestedTo(app, existing.id) < before)
+    return { appendedFrom: before, unreadSince: existing.meta.unreadSince ?? Date.now() };
+  return { appendedFrom: firstNew, unreadSince: Date.now() };
 }
 
 /** Append lines to a conversation-like source (chat transcripts). */
@@ -510,6 +510,6 @@ export function appendToSource(app: App, input: Omit<UpsertInput, "text"> & { li
   const text = (prev ? prev + "\n" : "") + input.lines.join("\n");
   // Returned: where these lines begin. Kept in meta: where the lines no ingest run has read begin.
   const appendedFrom = prev ? prev.split("\n").length + 1 : 1;
-  const unread = appendedStart(app, existing && !existing.deletedAt ? existing : null, appendedFrom);
-  return { ...upsertSource(app, { ...input, text, previousText: prev, meta: { ...(existing?.meta ?? {}), ...(input.meta ?? {}), appendedFrom: unread } }), appendedFrom };
+  const unread = appendedRange(app, existing && !existing.deletedAt ? existing : null, appendedFrom);
+  return { ...upsertSource(app, { ...input, text, previousText: prev, meta: { ...(existing?.meta ?? {}), ...(input.meta ?? {}), ...unread } }), appendedFrom };
 }

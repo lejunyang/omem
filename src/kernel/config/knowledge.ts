@@ -57,16 +57,19 @@ export const knowledgeFields = {
       maxWaitDays: z.number().int().min(1).max(30).default(7),
     }).default(() => ({ minMemories: 10, minSaid: 15, maxWaitDays: 7 })),
   }).default(() => ({ consolidate: { min: 30, perNight: 2 }, gate: { minMemories: 10, minSaid: 15, maxWaitDays: 7 } })),
-  /**
-   * New lines in a chat (agents/jobs.ts scheduleIngest): a few short ones wait `chatWaitMinutes` to be
-   * read with whatever follows; `chatLines` lines or `chatChars` characters not yet read, a note with the
-   * request, or a document in the same batch has the batch read within half a minute.
-   */
+  /** 追加的材料从最后一次追加算安静时间，从这批第一行算最长等待时间。 */
   ingest: z.object({
-    chatLines: z.number().int().min(1).max(500).default(15),
-    chatChars: z.number().int().min(1).max(20000).default(500),
-    chatWaitMinutes: z.number().int().min(1).max(240).default(15),
-  }).default(() => ({ chatLines: 15, chatChars: 500, chatWaitMinutes: 15 })),
+    chatLines: z.number().int().min(1).max(500).default(300),
+    chatChars: z.number().int().min(1).default(30_000),
+    chatWaitMinutes: z.number().int().min(1).max(240).optional(),
+    quietMinutes: z.number().int().min(1).optional(),
+    maxWaitMinutes: z.number().int().min(1).default(180),
+  }).prefault({}).transform(s => ({
+    ...s,
+    quietMinutes: s.quietMinutes ?? s.chatWaitMinutes ?? 30,
+    // 事项跟进仍用旧键计算等整理结果的时限。
+    chatWaitMinutes: s.chatWaitMinutes ?? 15,
+  })),
   /**
    * Material leaving the owner's personal space (src/context/sources/intake/homing.ts): `autoMove` lets the archivist
    * move what it judged to belong to a business space (off: its judgement waits for the owner);
