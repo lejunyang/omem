@@ -17,6 +17,10 @@ it("checks guest settings on structured and raw saves, including tool groups and
   const app = testApp();
   try {
     expect(saveAgentSpec(app, profile, "user").guest).toEqual({ notice: "", noticeEvery: "chat", commands: ["help", "stop"], perDay: 30, perChatDay: 200 });
+    // 留空不动，写 null 才去掉访客配置。
+    expect(saveAgentSpec(app, { name: profile.name, description: "改了说明" }, "user").guest).toBeDefined();
+    expect(saveAgentSpec(app, { name: profile.name, guest: null }, "user").guest).toBeUndefined();
+    expect(saveAgentSpec(app, profile, "user").guest).toBeDefined();
     expect(() => saveAgentSpec(app, { ...profile, fullAccess: true }, "user")).toThrow(/fullAccess/);
     expect(() => saveAgentSpec(app, { ...profile, tools: [] }, "user")).toThrow(/tools/);
     expect(() => saveAgentSpec(app, { ...profile, guest: { commands: ["help", "as"] } }, "user")).toThrow(/\/as/);
