@@ -10,7 +10,11 @@ export function registerDecisionPlanTools() {
     description: "查看精读轻判（task=ingest-precheck）对当前用户生效的题目、锁定项和各层修改。可用 chat 指定会话 id 或材料 id。",
     handler(ctx, args) {
       if (ctx.role !== "assistant" && ctx.role !== "ingest") throw new HttpError(403, "只有主助手和精读可以查看判断方案");
-      return JSON.stringify(readDecisionPlan(ctx, args));
+      const { disabled, ...view } = readDecisionPlan(ctx, args).view;
+      if (!disabled.length) return JSON.stringify(view);
+      const scope = { global: "全局", chat: "会话", member: "个人" };
+      const lines = disabled.map(q => `${q.id}（${scope[q.disabledIn]}层停用，${q.canEnable ? "可恢复" : "由本人恢复"}）${q.instructions}`);
+      return JSON.stringify({ ...view, disabled: lines }, null, 2);
     },
   });
   def({

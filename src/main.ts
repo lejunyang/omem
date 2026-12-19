@@ -74,6 +74,8 @@ registerScheduleKind("archive-sweep", (app) => {
   // Members' documents from before filing into team spaces was on (sources/member-homing.ts): a bounded batch a night.
   import("./context/sources/intake/member-homing.ts").then((m) => m.sweepMemberHoming(app)).catch((e) => console.warn("[omem] 成员文档归入团队空间的巡检失败：", e.message));
 });
+// Group chats that kept reading empty, put to their reader as one proposal to stop reading them (sources/intake/reading-store.ts).
+registerScheduleKind("reading-store", (app) => void import("./context/sources/intake/reading-store.ts").then((m) => m.proposeReadingStore(app)).catch((e) => console.warn(`[omem] 只入库提议没有提成：${(e as Error).message}`)));
 registerScheduleKind("platform-sync", (app) => void import("./kernel/modules/plugins/catalog/platforms.ts").then((m) => m.syncWatches(app)).catch((e) => console.warn(`[omem] 平台同步失败：${(e as Error).message}`)));
 
 export type BootOptions = { port?: number; host?: string; quiet?: boolean; background?: boolean };
