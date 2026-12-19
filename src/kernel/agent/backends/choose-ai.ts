@@ -311,7 +311,7 @@ export async function chooseAI(
   };
   if (useDecision) {
     try {
-      const d = await decide(app, material, { type: "choice", instructions, options: Object.fromEntries(Object.entries(opts).map(([k, v]) => [k, v.text])) }, { signal: o.signal, timeoutMs: 20_000 });
+      const d = await decide(app, material, { type: "choice", instructions, options: Object.fromEntries(Object.entries(opts).map(([k, v]) => [k, v.text])) }, { task: "choose-ai", signal: o.signal, timeoutMs: 20_000 });
       if (d && opts[d.choice]) return done(ranked(keys, d.probabilities, d.choice), describeDecision(d, Object.fromEntries(Object.entries(opts).map(([k, v]) => [k, v.pick ? label(v.pick) : "按原来的设置"]))), "decision");
       if (mode !== "always") {
         record({ outcome: "failed", by: "决策模型", reason: "决策模型没有给出选择，按原来的设置", options });
@@ -335,7 +335,7 @@ export async function chooseAI(
     "选项：",
     ...Object.entries(opts).map(([k, v]) => `- ${k}：${v.text}`),
   ].join("\n");
-  const v = jsonIn<{ order?: unknown; choice?: string; reason?: string }>(await askModel(app, prompt, { timeoutMs: 60_000, signal: o.signal, userId: o.userId, memberRouting: !!member }).catch(() => null));
+  const v = jsonIn<{ order?: unknown; choice?: string; reason?: string }>(await askModel(app, prompt, { task: "choose-ai", timeoutMs: 60_000, signal: o.signal, userId: o.userId, memberRouting: !!member }).catch(() => null));
   const given = [...(Array.isArray(v?.order) ? v!.order : []), v?.choice].filter((k): k is string => typeof k === "string" && !!opts[k]);
   if (!given.length) {
     record({ outcome: "failed", by: "通用模型", reason: "没有给出可用的选择，按原来的设置", options });
@@ -391,7 +391,7 @@ export async function fallbackOrder(
     ...(guidance ? { 成员的选型偏好: guidance } : {}),
   };
   try {
-    const d = await decide(app, material, { type: "choice", instructions: "原来的 AI 现在用不了，要换一个接手。按本人的偏好、成员的选型偏好和每项适用场景排序；同样合适时选空闲的、额度宽裕的，不选快用完和刚出过故障的。", options: opts }, { signal: o.signal, timeoutMs: 20_000 });
+    const d = await decide(app, material, { type: "choice", instructions: "原来的 AI 现在用不了，要换一个接手。按本人的偏好、成员的选型偏好和每项适用场景排序；同样合适时选空闲的、额度宽裕的，不选快用完和刚出过故障的。", options: opts }, { task: "fallback-order", signal: o.signal, timeoutMs: 20_000 });
     if (!d || !opts[d.choice]) return keep("决策模型没有给出顺序");
     const keys = ranked(Object.keys(opts), d.probabilities, d.choice);
     const reason = describeDecision(d, Object.fromEntries(Object.keys(opts).map((k, i) => [k, names[i]])));

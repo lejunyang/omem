@@ -403,7 +403,7 @@ it("keeps a decision model away as long as its error says", async () => {
     setDecisionFetchForTests((async (url: string) => String(url).includes("cloudflare")
       ? new Response(body({ success: false, errors: [{ code: 3036, message: "daily free allocation used up" }] }), { status: 429 })
       : new Response(body({ answers: { q: { type: "noul", noul: 0.9 } } }))) as unknown as typeof fetch);
-    expect((await decide(app, "材料", { type: "yesno", instructions: "要不要看" }))?.by).toMatch(/jev-latest/);
+    expect((await decide(app, "材料", { type: "yesno", instructions: "要不要看" }, { task: "watch" }))?.by).toMatch(/jev-latest/);
     // Out until the owner's midnight, not the usual five minutes.
     expect(decisionOrder(app).map((s) => s.provider)).toEqual(["j", "cf"]);
     const { relayStats } = await import("../../../../src/kernel/agent/ai/ai-relay.ts");

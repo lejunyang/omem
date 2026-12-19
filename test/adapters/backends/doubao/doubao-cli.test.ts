@@ -244,7 +244,7 @@ describe("doubao cli", () => {
       ] as const) {
         setSandboxSupportForTests(support ? undefined : { ok: false, reason: "fixture" });
         app.config.agents.fullAccess = mode;
-        const answer = await askModel(app, "判断", { userId: "owner" });
+        const answer = await askModel(app, "判断", { task: "judge", userId: "owner" });
         expect(JSON.parse(answer!)).toMatchObject({ reason: expected });
         const events: string[] = [];
         const r = await runRole(app, { role: "guest", fullAccess: true, spaceId: "personal",

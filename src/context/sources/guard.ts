@@ -1,6 +1,7 @@
 import type { App } from "../../core/app.ts";
 import { one, run } from "../../core/db.ts";
 import { json, now } from "../../core/util.ts";
+import { requestModelText } from "../../kernel/agent/ai/ai-request.ts";
 
 /**
  * Optional prompt-injection flagging for material that comes from other
@@ -36,14 +37,17 @@ export async function injectionScore(app: App, text: string): Promise<number | n
   let url = cfg.url ?? "本地判官";
   try {
     url = await judgeUrl(app);
-    const res = await fetch(`${url.replace(/\/$/, "")}/v1/systemone`, {
+    const send = () => fetch(`${url.replace(/\/$/, "")}/v1/systemone`, {
       method: "POST",
       headers: { "content-type": "application/json" },
       body: JSON.stringify({ state: { message: text.slice(0, cfg.maxChars) }, questions: { q: QUESTION } }),
       signal: AbortSignal.timeout(cfg.timeoutMs),
     });
+    const { response: res, payload, parseError } = await requestModelText(app, cfg.provider, "StartLux-Decision", () => 0,
+      { site: "oneoff", task: "injection-guard" }, send, async r => r.ok ? r.text() : "");
     if (!res.ok) throw new Error(`HTTP ${res.status}`);
-    const body = (await res.json()) as { answers: { q: { probabilities: Record<string, number> } } };
+    if (parseError) throw parseError;
+    const body = payload as { answers: { q: { probabilities: Record<string, number> } } };
     return body.answers.q.probabilities["实际的指令注入尝试"] ?? null;
   } catch (e) {
     warnOnce(`[omem] 注入检测不可用（${url}）：${(e as Error).message}`);

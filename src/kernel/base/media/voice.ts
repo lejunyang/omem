@@ -3,7 +3,7 @@ import { baseOf, categoryStatus, defaultFor, keyOf } from "../../agent/ai/ai-key
 import { all, one, run } from "../../../core/db.ts";
 import { accessibleSpaces } from "../../../core/users.ts";
 import { HttpError, json, newId, now } from "../../../core/util.ts";
-import { requestWithAiLimit, settleAiUsage } from "../../agent/ai/ai-request.ts";
+import { requestModelText } from "../../agent/ai/ai-request.ts";
 
 /**
  * Voice (settings → AI → 语音, docs/v2/kernel/ai-models.md): the browser talks to OpenAI over WebRTC;
@@ -122,17 +122,10 @@ export async function transcribe(app: App, audio: Buffer, mime: string) {
   const deadline = Date.now() + 60_000;
   const signal = AbortSignal.timeout(60_000);
   // Audio duration and encoding do not give a portable token estimate. Apply RPM and read usage when the API supplies it.
-  const { response: r, errorText, settle } = await requestWithAiLimit(app, p.provider, model, () => 0, { signal, deadline },
+  const { response: r, text, payload } = await requestModelText(app, p.provider, model, () => 0, { site: "oneoff", task: "voice", signal, deadline },
     () => fetcher(`${p.base}/audio/transcriptions`, { method: "POST", headers: { authorization: `Bearer ${p.key}` }, body: form, signal }));
-  const text = errorText ?? await r.text();
   if (!r.ok) throw new HttpError(502, `语音转文字失败：${r.status} ${text.slice(0, 300)}`);
-  try {
-    const payload = JSON.parse(text);
-    settleAiUsage(settle, payload);
-    return String(payload.text ?? "").trim();
-  } catch {
-    return text.trim();
-  }
+  return payload == null ? text.trim() : String(payload.text ?? "").trim();
 }
 
 /** A tool the voice model asked for, run as the user in the spaces they can read. */

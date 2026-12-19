@@ -166,7 +166,7 @@ export async function advanceNow(app: App, itemId: string, _cause: string, at = 
         }
         if (d.when && !s.control.whenYes && s.control.whenAttempt !== s.attempt + 1) {
           let answer: Awaited<ReturnType<typeof decide>> = null;
-          try { if (decisionReady(app)) answer = await decide(app, { title: item.title, detail: item.detail, stages: rows.map((r) => ({ id: r.id, state: r.state })) }, { type: "yesno", instructions: d.when }); } catch { /* Failure asks the owner; never treats uncertainty as consent. */ }
+          try { if (decisionReady(app)) answer = await decide(app, { title: item.title, detail: item.detail, stages: rows.map((r) => ({ id: r.id, state: r.state })) }, { type: "yesno", instructions: d.when }, { task: "flow-when" }); } catch { /* Failure asks the owner; never treats uncertainty as consent. */ }
           if (!answer || !["yes", "no"].includes(answer.choice)) { gate(app, f, d, s, "when"); changed = true; continue; }
           const yes = answer.choice === "yes";
           s = changeStage(app, itemId, d.id, yes ? s.state : "skipped", { control: { ...s.control, whenYes: yes, whenNo: !yes, whenAttempt: s.attempt + 1 } }, host, `条件判断：${describeDecision(answer)}`);
