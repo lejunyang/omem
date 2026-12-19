@@ -1,4 +1,4 @@
-import { afterAll, describe, expect, it, vi } from "vitest";
+import { afterAll, describe, expect, it, onTestFinished, vi } from "vitest";
 import { __testHandlers as handlers, createRun, getRun, queueReason, startWorker, stopWorker } from "../../../src/kernel/agent/run/runs.ts";
 import { run } from "../../../src/core/db.ts";
 import { backupOnly, scheduleHeld } from "../../../src/kernel/base/node-mode.ts";
@@ -8,6 +8,7 @@ import { testApp } from "../../helpers.ts";
 describe("backup-only instance", () => {
   it("holds every schedule but the backup, also when making up missed ones, and shows them with no next time", () => {
     const app = testApp();
+    onTestFinished(() => app.db.close());
     app.config.timezone = "Asia/Shanghai";
     const fired: string[] = [];
     registerScheduleKind("test-node-nightly", (_app, s) => fired.push(s.id));

@@ -11,6 +11,7 @@ import { useKeyHome } from "../kernel/agent/ai/ai-keys.ts";
 import { useModelNames } from "../kernel/agent/ai/model-names.ts";
 import { recordIncident } from "../kernel/base/diagnostics/incidents.ts";
 import { syncModules } from "../kernel/modules/host.ts";
+import { stopScheduler } from "../kernel/runs/scheduler.ts";
 import "../app/module-code.ts";
 
 export type AppEvent =
@@ -58,7 +59,7 @@ export class App {
     this.db = db;
     useModelNames(this);
     const close = db.close.bind(db);
-    db.close = () => { close(); this.events.emit("close"); };
+    db.close = () => { stopScheduler(this); close(); this.events.emit("close"); };
     this.events.setMaxListeners(100);
     this.libraryDir = join(this.home, "library");
     this.filesDir = join(this.home, "files");

@@ -3,7 +3,7 @@ import type { App } from "../../../src/core/app.ts";
 import { one, run } from "../../../src/core/db.ts";
 import { __testHandlers, listRuns, type Run } from "../../../src/kernel/agent/run/runs.ts";
 import * as runner from "../../../src/kernel/agent/run/runner.ts";
-import { ensureDefaultSchedules, restartScheduler, triggerSchedule } from "../../../src/kernel/runs/scheduler.ts";
+import { ensureDefaultSchedules, restartScheduler, triggerSchedule, upsertSchedule } from "../../../src/kernel/runs/scheduler.ts";
 import { testApp } from "../../helpers.ts";
 
 const apps: App[] = [];
@@ -26,14 +26,20 @@ function setup(id: ScheduleId) {
 }
 
 afterEach(() => {
-  for (const app of apps.splice(0)) {
-    run(app.db, "update schedules set enabled = 0");
-    restartScheduler(app);
-    app.db.close();
-  }
+  for (const app of apps.splice(0)) app.db.close();
   vi.clearAllTimers();
   vi.useRealTimers();
   vi.restoreAllMocks();
+});
+
+it("关库前停掉记忆定时任务和每分钟的补跑巡查", () => {
+  const app = testApp();
+  vi.useFakeTimers();
+  try {
+    upsertSchedule(app, { id: "memory-review", kind: "memory-review", cron: "20 1 * * *", enabled: true });
+    expect(vi.getTimerCount()).toBe(2);
+  } finally { app.db.close(); }
+  expect(vi.getTimerCount()).toBe(0);
 });
 
 let seq = 0;

@@ -69,7 +69,6 @@
 **2c 留下的**
 
 - 规则和关注的消费者没有迁进模块，`src/app/context-list.ts` 里仍由核心登记。所以关着时靠各处手工判断（约 250 处），和“照 2b”不一样。
-- N18b：`src/loops/mentions/triage.ts`、`handling.ts` 直接引入 `src/loops/intake/injection.ts`，设计要求经扩展点。
 - 有人找你的分诊和接手，材料读取范围收成了“本轮限定”；关注经验文件限定在关注所在的空间，并按材料权限过滤。放在别的空间的旧经验文件会读不到，存量有没有没查。
 - 模块清单多了两个字段：`ownsLegacyRun`（靠任务文字认旧队列，只有关注用）、`recoveredReplyAllowed`（只有持续跟进用）；多了两个扩展点 `workHeartbeat`、`beforeWorkRecovery`。
 - 持续跟进关着启动时，会取消等待中的升级，清掉还没转达的反馈副本（原事件在事项历史里）。
@@ -80,14 +79,11 @@
 - Q0 让定时和模块开关一起等重启生效，为此加了 `_presetScheduleIntent`（写在 config.json 里）、KV 回执、手动改动的指纹、启动补跑的下界。意图或回执格式坏了，启动会直接退出；上一次的意图没被消费时不能再应用一次。应用时直接改定时那几行就不需要这一套。
 - Q0 和设计不同的：开关接口是 `PUT /api/context` 带 `{id, enabled}`，设计是 `/:id`（模块开关沿用它，带 `{module, enabled}`）；值班预设把回答回扫关了，设计写“可开”；团队研发预设多开了关注。
 - U0：成员打开 `/graph` 现在要有 `wiki.view`；`/api/modules/context` 返回 404 以外的错误时前端初始化会失败；没开飞书时“回复”设置里代答那一块整块隐藏；`/items/:id/flow` 的路由守卫挪进了 `App.vue` 的 watch。
-- Telegram、OneBot 的设置段加了 `fields: {"": {owner: true}}`，看起来整段变成只有本人能改，没核实。
 - `/ai拉群` 的首答判断从“有内容”改成了“不是 null”，空字符串也会发出去（`2cc064dcd`）。
 
 **更早留下的，还在**
 
-- `src/kernel/channels/citation-readers.ts` 旁边的 `citationPositions.fetch` 扩展点没人用。
 - 设置页的搜索索引里没有 `members.librarySpace`。
-- `test/kernel/modules/context-module-integration.test.ts` 里定时器有先后竞争，偶尔会慢。
 - 通知链接仍指 `#/ui/<askId>`，由网页桥接到统一详情。
 
 ## 5. 要本人做或定的

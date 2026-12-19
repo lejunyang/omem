@@ -6,9 +6,10 @@ import { injected } from "../../kernel/agent/run/context-inputs.ts";
 import { registerContextInjection } from "../../kernel/modules/context-registry.ts";
 import { contextActive } from "../../kernel/modules/context-state.ts";
 import type { InjectionInput } from "../../kernel/modules/context-types.ts";
+import { extend } from "../../kernel/modules/extension-points.ts";
 import { intakeEnabled } from "./enabled.ts";
 import { casesText, nearCases, playbookOf } from "./listen-cases.ts";
-import type { ListenContext } from "./listen.ts";
+import { defaultContext, type ListenContext } from "./listen.ts";
 
 type Subject = Pick<InjectionInput, "runId" | "beneficiary" | "spaceId" | "readable">;
 type Target = Parameters<typeof nearCases>[1];
@@ -20,10 +21,16 @@ export type CasesPlaybookTurnInput = CaseBase<"turn"> & { context: () => ListenC
 export const caseInputsOn = () => intakeEnabled() && contextActive("cases");
 
 /** 老案例没有完整的、不可变的原始材料范围。能读这个群或某个关注，不等于能读全实例的草稿/个人反应。 */
-export const globalCaseHistory = (app: App, userId: string, readable: Subject["readable"]) =>
+const globalCaseHistory = (app: App, userId: string, readable: Subject["readable"]) =>
   caseInputsOn() && readable === null && hasAllSpaces(app, userId);
 
+const mentionCases = { caseInputsOn, globalCaseHistory, caseSite, defaultContext };
+declare module "../../kernel/modules/extension-points.ts" {
+  interface ExtensionPoints { mentionCases: typeof mentionCases }
+}
+
 export function registerCaseInjections() {
+  extend("intake", "mentionCases", mentionCases);
   registerContextInjection<"task", CasesNearTaskInput>("intake", "cases.near", "task", "CasesNearTaskInput", {
     mode: "sync", render: i => i.target && globalCaseHistory(i.app, i.userId, i.readable) ? casesText(nearCases(i.app, i.target, 12).filter(c => c.chat_kind !== "item").slice(0, 6)) : "",
   });

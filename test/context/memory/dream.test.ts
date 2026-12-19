@@ -1,4 +1,4 @@
-import { describe, expect, it, vi } from "vitest";
+import { describe, expect, it, onTestFinished, vi } from "vitest";
 import { dreamSince, dreamStockBatch } from "../../../src/kernel/agent/jobs.ts";
 import { createRun, __testHandlers } from "../../../src/kernel/agent/run/runs.ts";
 import { one, run } from "../../../src/core/db.ts";
@@ -165,6 +165,7 @@ describe("nightly dream", () => {
 describe("missed schedules", () => {
   it("makes up a daily task the timer missed, once, and leaves frequent, new and long-missed ones", () => {
     const app = testApp();
+    onTestFinished(() => app.db.close());
     app.config.timezone = "Asia/Shanghai";
     const fired: string[] = [];
     registerScheduleKind("test-nightly", (_app, s) => fired.push(s.id));

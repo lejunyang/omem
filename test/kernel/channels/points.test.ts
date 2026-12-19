@@ -3,7 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { App } from "../../../src/core/app.ts";
 import { createUser } from "../../../src/core/users.ts";
 import { commandMountHandlers, loginTroubleHandlers } from "../../../src/kernel/agent/commands/channel-points.ts";
-import { captureRoutingOf, citationPositionHandlers, guestPolicyHandlers, runFeedbackHandlers } from "../../../src/kernel/channels/points.ts";
+import { captureRoutingOf, guestPolicyHandlers, runFeedbackHandlers } from "../../../src/kernel/channels/points.ts";
 import { sourceImporters } from "../../../src/context/sources/importers.ts";
 import { extend, registeredExtensions } from "../../../src/kernel/modules/extension-points.ts";
 import { syncModules } from "../../../src/kernel/modules/host.ts";
@@ -12,12 +12,11 @@ import * as cli from "../../../src/adapters/channels/lark/lark-cli.ts";
 import * as feedback from "../../../src/adapters/channels/lark/cards/lark-feedback.ts";
 import * as guests from "../../../src/adapters/channels/lark/bot/lark-guest.ts";
 import * as docs from "../../../src/adapters/channels/lark/docs/lark-docs.ts";
-import * as messages from "../../../src/adapters/channels/lark/messages/lark-messages.ts";
 import { testApp, testHome } from "../../helpers.ts";
 
 const points = [
   ["commandMounts", commandMountHandlers], ["loginTroubles", loginTroubleHandlers],
-  ["runFeedback", runFeedbackHandlers], ["citationPositions", citationPositionHandlers],
+  ["runFeedback", runFeedbackHandlers],
   ["guestPolicy", guestPolicyHandlers], ["sourceImporters", sourceImporters],
 ] as const;
 
@@ -132,30 +131,6 @@ describe("飞书处理者调用既有实现", () => {
     expect(() => handler.positiveCount(app, member.id, reaction.at)).toThrow("只有这台机器的主人能操作");
     expect(negative).toHaveBeenCalledTimes(1);
     expect(positive).toHaveBeenCalledTimes(1);
-  });
-
-  it.each(["messages", "items"])("citationPositions 用指定身份读 %s，并用 positionOf 解析位置", async (key) => {
-    const member = createUser(app, { id: "reader-a", name: "小林" });
-    const input = [
-      { message_id: "message-a", message_position: "0" }, { message_id: "message-b", message_position: 7 },
-      { message_id: "message-c", message_position: "" }, { message_id: "message-d", message_position: -1 },
-    ];
-    let reader: string | undefined;
-    const read = vi.spyOn(cli, "larkCli").mockImplementation(async () => {
-      reader = cli.larkActor.getStore()?.userId;
-      return { data: { [key]: input } };
-    });
-    const position = vi.spyOn(messages, "positionOf");
-    const handler = citationPositionHandlers()[0];
-    expect(handler.channel).toBe("lark");
-    expect(await handler.fetch(app, member.id, ["message-a", "message-b"])).toEqual([
-      { messageId: "message-a", position: 0 }, { messageId: "message-b", position: 7 },
-    ]);
-    expect(read).toHaveBeenCalledExactlyOnceWith(["im", "+messages-mget", "--message-ids", "message-a,message-b", "--no-reactions", "--as", "user", "--format", "json"], 15_000);
-    expect(reader).toBe(member.id);
-    expect(position).toHaveBeenCalledTimes(input.length);
-    input.forEach((message, index) => expect(position).toHaveBeenNthCalledWith(index + 1, message));
-    expect(cli.larkActor.getStore()).toBeUndefined();
   });
 
   it("guestPolicy 的四个方法分别调用原来的空间和提问判定函数", () => {
