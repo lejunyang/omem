@@ -6,6 +6,7 @@ import { addRunEvent, getRun, runUser } from "../../../kernel/agent/run/runs.ts"
 import { canFile, ingestJudges, moveSource, prepareArchive, queueArchive, sourceRoute } from "./archive.ts";
 import { archiveEvidenceFor, noteJudged, previousJudgement, visibleEvidence, type Evidence } from "./homing.ts";
 import { runSpaceLimit } from "../../../kernel/identity/run-subjects.ts";
+import { chatOfSource } from "./chat-copies.ts";
 import { memberOfSpace, teamSpacesFor } from "./member-homing.ts";
 import { getSource, sourceText } from "../store.ts";
 
@@ -189,11 +190,13 @@ export function finishJudging(app: App, runId: string, spaceId: string, starts: 
 }
 
 /** Sources a call's arguments name: `src:` citations, ids given as they are, and the chats of chat sources (`chat:<id>`, chat_id). */
-function named(app: App, args: unknown, judge: string[]) {
+function named(app: App, args: unknown, judge: string[], byChatId: boolean) {
   const chats = new Map<string, string>();
   for (const r of all<{ id: string; chat: string | null }>(app.db,
-    `select id, json_extract(meta, '$.chatId') chat from sources where kind = 'chat' and id in (${judge.map(() => "?").join(",")})`, ...judge))
-    if (r.chat) chats.set(r.chat, r.id);
+    `select id, json_extract(meta, '$.chatId') chat from sources where kind = 'chat' and id in (${judge.map(() => "?").join(",")})`, ...judge)) {
+    const chat = r.chat ?? (byChatId && chatOfSource(app, r.id));
+    if (chat) chats.set(chat, r.id);
+  }
   const out = new Set<string>();
   const visit = (v: unknown) => {
     if (typeof v === "string") {
@@ -214,7 +217,7 @@ function named(app: App, args: unknown, judge: string[]) {
 export function judgingGate(app: App, runId: string, spaceId: string, tool: string, args: unknown): string | null {
   const judge = json<{ judge?: string[] }>(one<{ input: string }>(app.db, "select input from runs where id = ?", runId)?.input, {}).judge;
   if (!judge?.length) return null;
-  for (const id of named(app, args, judge)) {
+  for (const id of named(app, args, judge, tool === "set_reading_pace")) {
     const s = one<{ space_id: string }>(app.db, "select space_id from sources where id = ?", id);
     if (!s) continue;
     if (s.space_id !== spaceId)

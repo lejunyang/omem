@@ -3,14 +3,16 @@ import type { FastifyInstance } from "fastify";
 import { z } from "zod";
 import { addSourceNote, applyAttentionRulesToExisting, deleteAttentionRule, LEVEL_LABELS, LEVELS, levelCounts, levelOf, listAttentionRules, NOTE_KINDS, removeSourceNote, saveAttentionRule, selectSources, setAttention, setReadingTier, sourceFilter, sourceNotes, reviewQueue, reviewSourceNote, reviewNodeLevel, reviewLevelAudit } from "../intake/attention.ts";
 import type { App } from "../../../core/app.ts";
+import { tx } from "../../../core/db.ts";
 import { HttpError } from "../../../core/util.ts";
 import { hiddenSourceIds, setVisibility, sourceVisible, viewersOf } from "../../../kernel/identity/visibility.ts";
 import { OWNER, scopeFor } from "../../../core/users.ts";
 import { getSource, listSources } from "../store.ts";
 import { READING_TIERS, supportsReadingTier } from "../intake/reading-tier.ts";
+import { readingPaceSchema, setReadingPace } from "../intake/reading-pace.ts";
 import { retimeIngest } from "../jobs/ingest.ts";
 import { readingDetails } from "../intake/reading.ts";
-import { isOwner } from "../../../kernel/identity/permissions.ts";
+import { isOwner, requirePerm } from "../../../kernel/identity/permissions.ts";
 import { q, who, ownerOnly } from "../../../kernel/http/request.ts";
 
 export function registerSourceAttentionRoutes(server: FastifyInstance, app: App) {
@@ -40,14 +42,24 @@ export function registerSourceAttentionRoutes(server: FastifyInstance, app: App)
     const b = q(z.object({
       level: z.enum(LEVELS).nullable().optional(),
       readingTier: z.enum(READING_TIERS).nullable().optional(),
-    }).refine(v => v.level !== undefined || v.readingTier !== undefined, "请指定关注级别或精读档位"), req.body);
+      readingTemp: readingPaceSchema.nullable().optional(),
+    }).refine(v => v.level !== undefined || v.readingTier !== undefined || v.readingTemp !== undefined, "请指定关注级别或精读档位"), req.body);
     const id = (req.params as { id: string }).id;
     const user = who(req), by = isOwner(app, user) ? "owner" : "member";
-    if (b.readingTier !== undefined && !supportsReadingTier(getSource(app, id))) throw new HttpError(400, "这类材料没有精读档位");
-    if (b.level !== undefined) setAttention(app, [id], b.level, by);
-    if (b.readingTier === undefined) return levelOf(app, id);
-    const source = getSource(app, id);
-    if (setReadingTier(app, id, b.readingTier, by)) retimeIngest(app, source);
+    let source = getSource(app, id);
+    if (b.level !== undefined || b.readingTier !== undefined) requirePerm(app, user, "sources.edit", source.spaceId);
+    if (b.readingTier !== undefined && !supportsReadingTier(source)) throw new HttpError(400, "这类材料没有精读档位");
+    const pinned = tx(app.db, () => {
+      if (b.level !== undefined) {
+        setAttention(app, [id], b.level, by);
+        source = getSource(app, id);
+      }
+      const changed = b.readingTier !== undefined && setReadingTier(app, id, b.readingTier, by);
+      if (b.readingTemp !== undefined) setReadingPace(app, source, user, null, b.readingTemp);
+      return changed;
+    });
+    if (b.readingTier === undefined && b.readingTemp === undefined) return levelOf(app, id);
+    if (pinned || b.readingTemp !== undefined) retimeIngest(app, source);
     return { ...levelOf(app, id), readingTier: readingDetails(app, source, user) };
   });
   server.post("/api/sources/attention", async (req) => {

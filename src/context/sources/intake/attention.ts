@@ -1,6 +1,6 @@
 import { z } from "zod";
 import type { App } from "../../../core/app.ts";
-import { all, one, run, tx, stmt } from "../../../core/db.ts";
+import { all, one, run, tx, withinTx, stmt } from "../../../core/db.ts";
 import { HttpError, json, newId, now, truncate } from "../../../core/util.ts";
 import { archiveCondition, matchesArchive, type ArchiveCondition } from "./archive.ts";
 import { hashOf, passageOf, quoteOf, locate } from "../links/anchor.ts";
@@ -37,8 +37,8 @@ export const NOTE_WEIGHT = { outdated: 0.5, wrong: 0.35, key: 1.3, note: 1, excl
 const RANK: Record<SetBy, number> = { rule: 0, agent: 1, member: 2, owner: 3 };
 
 export function fixedReadingTier(app: App, id: string) {
-  return one<{ tier: ReadingTier | null; by: SetBy | null }>(app.db,
-    "select reading_tier as tier, reading_tier_by as by from sources where id = ?", id)!;
+  return one<{ tier: ReadingTier | null; by: SetBy | null; empty: number }>(app.db,
+    "select reading_tier as tier, reading_tier_by as by, reading_empty as empty from sources where id = ?", id)!;
 }
 
 export function setReadingTier(app: App, id: string, tier: ReadingTier | null, by: "owner" | "member") {
@@ -75,7 +75,7 @@ export function setAttention(app: App, ids: string[], level: Level | null, by: S
   let changed = 0;
   let kept = 0;
   const done: string[] = [];
-  tx(app.db, () => {
+  withinTx(app.db, () => {
     for (const id of new Set(ids)) {
       const row = one<{ attention: string | null; attention_by: SetBy | null; attention_at: string | null }>(app.db, "select attention, attention_by, attention_at from sources where id = ?", id);
       if (!row) continue;

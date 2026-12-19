@@ -1,7 +1,11 @@
 import { z } from "zod";
 import { def } from "../../../kernel/tools/registry.ts";
 import { getSource, sourceOutline } from "../store.ts";
-import { requireReadable } from "../../../kernel/identity/visibility.ts";
+import { requireReadable, sourceReadable } from "../../../kernel/identity/visibility.ts";
+import { one } from "../../../core/db.ts";
+import { chatCopies } from "../intake/chat-copies.ts";
+import { readingPaceSchema, setReadingPace } from "../intake/reading-pace.ts";
+import { retimeIngest } from "../jobs/ingest.ts";
 import { beneficiaryFor } from "../../../kernel/identity/run-subjects.ts";
 import { OWNER } from "../../../core/users.ts";
 import { truncate, HttpError } from "../../../core/util.ts";
@@ -71,7 +75,54 @@ export function catalogListing(ctx: ToolContext, spaceId: string, under: string,
 ${out.join("\n") || "（没有）"}`;
 }
 
+/** 精读只在本批读聊天时拿到调档工具。归档或权限筛掉的材料已从 readingTiers 剔除。 */
+function ingestChats(app: ToolContext["app"], runId: string | null) {
+  const row = one<{ input: string }>(app.db, "select input from runs where id=? and kind='ingest'", runId);
+  if (!row) return [];
+  const { sourceIds, readingTiers } = JSON.parse(row.input) as { sourceIds: string[]; readingTiers?: Record<string, unknown> };
+  return sourceIds.filter(id => (!readingTiers || Object.hasOwn(readingTiers, id))
+    && one(app.db, "select 1 from sources where id=? and kind='chat'", id));
+}
+
+/** 按会话找材料时，沿用共读的副本次序。精读只选本轮真正分到的那份。 */
+async function paceSource(ctx: ToolContext, ref: string) {
+  const { app, userId, runId } = ctx;
+  const batch = ctx.role === "ingest" ? ingestChats(app, runId) : undefined;
+  const scope = ctx.writable ?? ctx.spaces;
+  const direct = one<{ id: string; spaceId: string }>(app.db,
+    'select id, space_id as "spaceId" from sources where id=? and deleted_at is null', ref.replace(/^src:/, ""));
+  let candidates = direct ? [direct] : chatCopies(app, ref);
+  if (!candidates.length) candidates = selectSources(app, { kind: "chat", chat_id: ref }, scope).map(row => ({ id: row.id, spaceId: row.space_id }));
+  for (const { id, spaceId } of candidates) {
+    if ((batch && !batch.includes(id)) || (scope && !scope.includes(spaceId))) continue;
+    if (await sourceReadable(app, userId, id)) return getSource(app, id);
+  }
+  if (batch) throw new HttpError(403, "精读只能调整这一轮正在读的材料");
+  throw new HttpError(404, "找不到可读的聊天材料");
+}
+
 export function registerAttentionTools() {
+  def({
+    name: "set_reading_pace",
+    available: (app, _user, turn) => turn?.role !== "ingest" || ingestChats(app, turn.runId).length > 0,
+    description: "本人或成员要让一个会话这几天读快一点，或只盯某类动静时用。source 填材料 id 或聊天会话 id。tier 选 follow（跟）、normal（常规）、digest（汇总），reason 写一句理由。默认 24 小时，最长 168 小时。写了 condition 就只在新内容符合条件时立即精读，平时沿用原档位。手动固定优先。取消时只传 source 和 clear=true。",
+    write: true,
+    schema: readingPaceSchema.partial({ tier: true, reason: true }).extend({
+      source: z.string().trim().min(1),
+      clear: z.boolean().optional(),
+    }),
+    handler: async (ctx, a) => {
+      const source = await paceSource(ctx, a.source);
+      let pace = null;
+      if (!a.clear) {
+        if (!a.tier || !a.reason) throw new HttpError(400, "请指定临时档位 tier 和理由 reason");
+        pace = { tier: a.tier, reason: a.reason, hours: a.hours, condition: a.condition };
+      }
+      const until = setReadingPace(ctx.app, source, ctx.userId, ctx.runId, pace);
+      retimeIngest(ctx.app, source);
+      return until ? `材料 ${source.id} 已设临时精读档位 ${a.tier}，${until} 到期。` : `已取消材料 ${source.id} 的临时精读设置。`;
+    },
+  });
   def({
     name: "set_source_attention",
     description:

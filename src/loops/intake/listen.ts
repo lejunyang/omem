@@ -1,3 +1,4 @@
+import { extensions } from "../../kernel/modules/extension-points.ts";
 import { moduleEnabled } from "../../kernel/modules/switch.ts";
 import { intakeEnabled } from "./enabled.ts";
 import { DEFAULT_CONTEXT_ID } from "../../context/cases/records.ts";
@@ -400,6 +401,8 @@ export function saveContext(app: App, input: SaveContextInput, chatName: (chatId
   const ctx = getContext(app, id)!;
   if (kind !== "default" && kind !== "situation") ensureConversation(app, ctx);
   indexChats(app, [...new Set([...(prev?.chats ?? []), ...chats])]);
+  if (status === "active" && chats.length && (kind === "place" || kind === "item"))
+    for (const linked of extensions("ingestLinked")) linked(app, { chats });
   if (kind === "situation" && input.knobs && "quietDays" in input.knobs) {
     run(app.db, `update situation_instances set quiet_until=case when ? is null then null else strftime('%Y-%m-%dT%H:%M:%fZ',
       coalesce((select create_ms/1000.0 from lark_messages where chat_id=situation_instances.chat_id and sender_kind in ('owner','user') order by create_ms desc limit 1),unixepoch(started_at)),

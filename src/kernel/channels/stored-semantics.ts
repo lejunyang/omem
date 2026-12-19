@@ -30,8 +30,8 @@ export type StoredChannelSemantics = {
   ownerIds(app: App, userId: string): StoredOwnerIds;
   /** The authors of the unread lines assigned to this copy of the chat. */
   speakersFrom(app: App, sourceId: string, from: number): string[];
-  /** Whether this person spoke or was mentioned in the given period. */
-  participatedSince(app: App, chatId: string, userId: string, ids: ReadonlySet<string>, since: number): boolean;
+  /** Whether this person spoke or was mentioned since a timestamp or from a line of this copy. */
+  participatedSince(app: App, chatId: string, userId: string, ids: ReadonlySet<string>, since: number | { sourceId: string; from: number }): boolean;
   /** Whether a stored message from the owner carries the channel's mark of one sent for them (signed), not by their hand. */
   isSyntheticOwnerMessage(app: App, message: StoredOwnerMessage): boolean;
 };

@@ -45,7 +45,8 @@ async function read(id: string) {
 it.each(["reference", "ignore"] as const)("关注级别 %s 只入库，沿用跳过和游标", level => {
   const id = append("chat:a");
   setAttention(app, [id], level, "member");
-  expect(details(id)).toEqual({ tier: "store", reason: level === "ignore" ? "关注级别为忽略" : "关注级别为仅检索", fixed: false, readsToday: 0 });
+  expect(details(id)).toEqual({ tier: "store", reason: level === "ignore" ? "关注级别为忽略" : "关注级别为仅检索", fixed: false, readsToday: 0,
+    demoted: { active: false, count: 0 }, temporary: null });
   expect(scheduleIngest(app, space, [id])).toBeNull();
   expect(ingestedTo(app, id)).toBe(1);
 });
@@ -58,8 +59,8 @@ it("汇总和跟在一起按最早到期，两份一起读，汇总再追加也�
   const batch = scheduleIngest(app, space, [a])!;
   expect(batch.id).toBe(first.id);
   expect(batch.input.readingTiers).toEqual({
-    [a]: { tier: "follow", reason: "成员手动固定" },
-    [b]: { tier: "digest", reason: "近 14 天没有发言或被 @ 的记录" },
+    [a]: { tier: "follow", reason: "成员手动固定", mode: "fixed" },
+    [b]: { tier: "digest", reason: "近 14 天没有发言或被 @ 的记录", mode: "auto" },
   });
   vi.setSystemTime(epoch + 5 * minute);
   scheduleIngest(app, space, [append("chat:b")]);
@@ -108,7 +109,8 @@ it("常规档第七次等到实例午夜，积压和其他材料都不能带它�
   const a = cappedSource();
   append("chat:a", Array(300).fill("好"));
   const job = scheduleIngest(app, space, [a])!;
-  expect(details(a)).toEqual({ tier: "normal", reason: "本人手动固定", fixed: true, readsToday: 6 });
+  expect(details(a)).toEqual({ tier: "normal", reason: "本人手动固定", fixed: true, readsToday: 6,
+    demoted: { active: false, count: 0 }, temporary: null });
   expect(due(job.id)).toBe(midnight);
   const b = append("chat:b");
   setReadingTier(app, b, "follow", "member");
@@ -116,7 +118,7 @@ it("常规档第七次等到实例午夜，积压和其他材料都不能带它�
   expect(due(job.id)).toBe(epoch + 10 * minute);
   vi.setSystemTime(due(job.id));
   await read(job.id);
-  expect(getRun(app, job.id).input.readingTiers).toEqual({ [b]: { tier: "follow", reason: "成员手动固定" } });
+  expect(getRun(app, job.id).input.readingTiers).toEqual({ [b]: { tier: "follow", reason: "成员手动固定", mode: "fixed" } });
   expect(ingestedTo(app, a)).toBe(0);
   const [next] = listRuns(app, { kind: "ingest", status: "queued" });
   expect(due(next.id)).toBe(midnight);

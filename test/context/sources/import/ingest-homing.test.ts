@@ -62,6 +62,16 @@ describe("整理 judges where new material belongs as it reads it", () => {
     expect(one(app.db, "select 1 from archive_evidence where source_id = ?", a.id)).toBeTruthy();
   });
 
+  it("待归属聊天只记录了会话地址时，用会话 id 调档也要先判断归属", async () => {
+    const app = setup();
+    const a = upsertSource(app, { ...chat("周五上线"), meta: {} });
+    scheduleIngest(app, "personal", [a.id]);
+    const r = started(app);
+    await startJudging(app, r.id, "personal", [a.id], starts(r));
+    const out = await callTool(reading(app, r), "set_reading_pace", { source: "oc_refund", tier: "follow", reason: "周五上线" });
+    expect(out.text).toContain("还没判断归属：先用 classify_source");
+  });
+
   it("refuses writes about a source before it is judged; kept, it is read and written about as usual", async () => {
     const app = setup();
     const a = upsertSource(app, doc("doc/mine", "周末安排", "周末安排\n周六带孩子去公园"));
