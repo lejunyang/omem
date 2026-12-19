@@ -391,8 +391,8 @@ export function userName(app: App, userId: string | null | undefined) {
  * A person as someone else reads the name: the owner by their own name (“本人” is the owner's word for
  * themselves). An owner who never set one in omem goes by the name of their Feishu login, else “主人”.
  */
-export function nameForOthers(app: App, userId: string | null | undefined) {
-  if (userId && userId !== OWNER) return userName(app, userId);
+export function nameForOthers(app: App, userId: string | null | undefined, knownName?: string) {
+  if (userId && userId !== OWNER) return knownName ?? userName(app, userId);
   const n = findUser(app, OWNER)?.name?.trim();
   if (n && n !== "本人") return n;
   return one<{ value: string }>(app.db, "select value from kv where key = 'owner_lark_name'")?.value || "主人";

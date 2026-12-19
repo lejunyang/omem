@@ -15,9 +15,9 @@ export function itemScope(app: App, userId: string, spaces: string[] | null = nu
 }
 
 type Mode = "read" | "write" | "operate" | "flow";
-export function itemAccess(app: App, userId: string, item: Pick<Item, "userId" | "spaceId">, mode: Mode) {
+export function itemAccess(app: App, userId: string, item: Pick<Item, "userId" | "spaceId">, mode: Mode, access?: ReturnType<typeof capabilityAccess>) {
   const cap = { read: "items.view", write: "items.edit", operate: "items.operate", flow: "flows.operate" } as const;
-  return can(app, userId, cap[mode], item);
+  return can(app, userId, cap[mode], item, access);
 }
 
 export function requireItem(app: App, id: string, userId: string, mode: Mode) {

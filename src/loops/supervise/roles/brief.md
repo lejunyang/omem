@@ -1,6 +1,6 @@
 ---
 description: 按时生成简报：今天要做什么、在等什么、发生了什么变化；每周五写周报
-tools: [search, scan, read_source, source_outline, list_sources, list_pages, read_page, recall, list_items, read_item, list_runs, read_run, notify, upsert_item, write_file]
+tools: [search, scan, read_source, source_outline, list_sources, list_pages, read_page, recall, list_items, read_item, read_line_overview, list_runs, read_run, notify, upsert_item, write_file]
 writes: false
 modes: [read-only, default, plan]
 ---

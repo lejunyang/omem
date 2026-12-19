@@ -1,7 +1,7 @@
 import { z } from "zod";
 import { moduleDef } from "../../../kernel/tools/registry.ts";
 import { lineStateSchema, proposeSchema } from "../work/line-schemas.ts";
-import { HttpError } from "../../../core/util.ts";
+import { HttpError, localStamp, truncate } from "../../../core/util.ts";
 import { CHANGE_TYPES } from "../changes/changes.ts";
 import { OWNER, nameForOthers, findUser } from "../../../core/users.ts";
 import { findItem } from "../store.ts";
@@ -16,6 +16,42 @@ export function registerWorkLineTools() {
     handler: async (ctx, a) => {
       if (!ctx.runId) throw new HttpError(403, "只有看工作线现状的运行能交");
       return (await import("../work/lines.ts")).submitLineState(ctx.app, ctx.runId, a);
+    },
+  });
+
+  def({
+    name: "read_line_overview",
+    description: "读共同的线的近况。按人统计未结、卡住、等人、临期或逾期和本周关闭的事项，列出谁在等谁、最近进展时间和缺少会话的事项。只统计本次能读的事项。",
+    schema: z.object({
+      line: z.string().trim().min(1).describe("共同的线的事项 id"),
+      stallDays: z.number().int().positive().optional().describe("超过多少天没进展算卡住，默认 5 天"),
+    }),
+    handler: async (ctx, a) => {
+      const { teamLineOverview } = await import("../members/line-overview.ts");
+      const view = teamLineOverview(ctx.app, a.line, ctx.userId, Date.now(), a.stallDays, ctx.spaces);
+      const { line, people } = view;
+      const names = new Map(people.map(p => [p.userId, p.name]));
+      const stamp = (at: string) => localStamp(at, ctx.app.config.timezone);
+      const noChat = new Set(view.noChat);
+      const limit = 3000;
+      let text = [
+        `「${truncate(line.title, 120)}」${line.id}（空间 ${line.spaceId}，主人 ${names.get(line.ownerId)}）截至 ${stamp(view.generatedAt)}`,
+        "成员｜未结｜卡住｜等人｜3 天内到期或已过期｜本周关闭",
+        ...people.map(p => [p.name, p.open, p.stalled, p.waiting, p.dueSoon, p.closedThisWeek].join("｜")),
+      ].join("\n");
+      for (const item of view.items) {
+        const waiting = item.blockedBy ? names.get(item.blockedBy) : item.waitingOn;
+        text += "\n" + [
+          `- ${item.id} [${item.kind}/${item.status}] ${item.title}`,
+          `${names.get(item.ownerId)}${waiting ? `在等${waiting}` : ""}`,
+          `最近进展 ${stamp(item.lastProgressAt)}`,
+          item.stalledDays && `卡住 ${item.stalledDays} 天`,
+          item.dueAt && `截止 ${stamp(item.dueAt)}`,
+          noChat.has(item.id) && "未关联会话",
+        ].filter(Boolean).join(" · ");
+        if (text.length > limit) break;
+      }
+      return truncate(text, limit);
     },
   });
 
