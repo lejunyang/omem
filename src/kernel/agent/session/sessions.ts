@@ -1,4 +1,5 @@
 import { moduleEnabled } from "../../modules/switch.ts";
+import { extensions } from "../../modules/extension-points.ts";
 import { memberSpend,requireMemberSpend,sameMemberSpend } from "../backends/member-spend.ts";
 import { ModelRestrictedError, modelRestrictionNotices } from "../backends/model-restriction.ts";
 import { backendEligibilityReason } from "../backends/backend-eligibility.ts";
@@ -96,7 +97,7 @@ export async function threadTurn(ctx: RunContext, threadId: string, messages: Th
   if (situation && !moduleEnabled("situations")) throw new Error("持续跟进模块已关闭");
   // Older queued asks were not marked in run.input. Do not start a background watch on restart
   // with intake off. Manual turns and separately owned situation threads still work.
-  if (!moduleEnabled("intake") && t.channel === "listen" && !situation && messages.length
+  if (!extensions("watchContexts").length && t.channel === "listen" && !situation && messages.length
       && messages.every(m => typeof m.meta.speaker === "string" && (m.meta.chatId || m.meta.rule || m.meta.recheck || m.meta.firstLook)))
     throw new Error("关注模块已关闭");
   await refreshForRun(app);

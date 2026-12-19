@@ -1,4 +1,4 @@
-import { moduleEnabled } from "../../../kernel/modules/switch.ts";
+import { extensions } from "../../../kernel/modules/extension-points.ts";
 import { spawn, type ChildProcess } from "node:child_process";
 import type { App } from "../../../core/app.ts";
 import { hostCaptureSpace } from "../../../kernel/identity/capture-space.ts";
@@ -12,7 +12,7 @@ import { larkCli, larkCliCommand } from "./lark-cli.ts";
 import { ownerContextText } from "../../../loops/chat/owner-now.ts";
 import { outcomesTask } from "../../../loops/improve/meeting-outcomes.ts";
 import { answersText, MEETING_KINDS, meetingScope, suggestedText } from "../../../loops/intake/meeting-answers.ts";
-import { considerMeeting, groupMeetingWanted, listenMeetingHead, ownerMeetingsWanted, type ListenMeetingRun } from "../../../loops/intake/listen-meetings.ts";
+import { considerMeeting, groupMeetingWanted, ownerMeetingsWanted, type ListenMeetingRun } from "../../../loops/intake/listen-meetings.ts";
 import {
   JOINED, ENDED, REDISPATCH_MS, type MeetingPlan, type MeetingInfo, type Joined, getRow, LIVE, isLive, PENDING, adoptMeetingId, peopleOf, update, meetingRulesOn,
   groupMeetingRulesOn, readParticipants, countOf, invitedCount, foldPeople, dispatchMeeting, botName, startPlan, type GroupMeeting,
@@ -371,7 +371,7 @@ async function listen(app: App, row: Row): Promise<void> {
   if (plan.importShared && (plan.record || plan.spec)) for (const s of shares) await importShared(app, fresh, s);
   const owner = await ownerIds(app);
   // Questions put to one of our bots and the owner's /ai 停, held by the rule's answer settings (meeting-answers.ts).
-  if ((!plan.contextId || moduleEnabled("intake")) && (plan.answer || plan.proactive)) {
+  if ((!plan.contextId || extensions("meetingBrief").length) && (plan.answer || plan.proactive)) {
     const { considerLines } = await import("../../../loops/intake/meeting-answers.ts");
     await considerLines(app, fresh, plan, bots, lines, added, owner);
   }
@@ -392,7 +392,7 @@ const screened = new Map<string, number>();
  * with the next one.
  */
 async function considerWindow(app: App, row: Row, plan: MeetingPlan, ownerName: string | null) {
-  if (!plan.spec || plan.listen === "after" || (plan.contextId && !moduleEnabled("intake"))) return;
+  if (!plan.spec || plan.listen === "after" || (plan.contextId && !extensions("meetingBrief").length)) return;
   const lane = `meeting:${row.meeting_id}`;
   const fresh = all<LineRow>(app.db, "select seq, at_ms, kind, speaker, text from lark_meeting_lines where meeting_id = ? and seq > ? order by at_ms, seq", row.meeting_id, row.agent_seq);
   if (!fresh.some((l) => l.kind === "transcript" || l.kind === "chat")) return;
@@ -464,7 +464,8 @@ async function importShared(app: App, row: Row, s: { url: string; title: string 
  * never speaks in the meeting: questions put to a bot are answered by meeting-answers.ts.
  */
 function startAgent(app: App, row: Row, plan: MeetingPlan, opts: { final?: boolean } = {}) {
-  if (plan.contextId && !moduleEnabled("intake")) return;
+  const brief = plan.contextId ? extensions("meetingBrief")[0] : undefined;
+  if (plan.contextId && !brief) return;
   if (!plan.spec) return;
   const lane = `meeting:${row.meeting_id}`;
   const fresh = all<LineRow>(app.db, "select seq, at_ms, kind, speaker, text from lark_meeting_lines where meeting_id = ? and seq > ? order by at_ms, seq", row.meeting_id, row.agent_seq);
@@ -481,7 +482,7 @@ function startAgent(app: App, row: Row, plan: MeetingPlan, opts: { final?: boole
   const away = row.owner_in === 0;
   const head = [
     // A 关注's meeting: its brief, lessons and conversation say what is worth noting (listen-meetings.ts).
-    ...(plan.contextId ? listenMeetingHead(app, plan.contextId, away) : [`本人的规则「${plan.ruleName}」：${plan.ruleDescription}`, plan.task ? `\n本人要你特别留意：${plan.task}` : ""]),
+    ...(plan.contextId ? brief!(app, plan.contextId, away) : [`本人的规则「${plan.ruleName}」：${plan.ruleDescription}`, plan.task ? `\n本人要你特别留意：${plan.task}` : ""]),
     `\n会议「${row.topic || "无标题"}」，会议号 ${row.meeting_no ?? "—"}，${new Date(row.started_at).toLocaleString("zh-CN", { hour12: false })} 开始；现在在会的：${people.map((p) => p.name).join("、") || "（不清楚）"}。`,
     row.source_id ? `之前的完整记录在材料 ${row.source_id}（read_source 读）。` : "",
   ];
@@ -656,7 +657,7 @@ async function mergeMinutes(app: App, row: Row) {
   tx(app.db, () => {
     if (getRow(app, row.meeting_id)!.minutes_token) return;
     const plan = json<MeetingPlan | null>(fresh.plan, null);
-    if (src?.substantial && plan?.spec && (!plan.contextId || moduleEnabled("intake"))) {
+    if (src?.substantial && plan?.spec && (!plan.contextId || extensions("meetingBrief").length)) {
       const lark = { chats: [], draft: false };
       const { userId } = hostAccount(app);
       createRun(app, { kind: "agent", userId, lane: `meeting:${row.meeting_id}`, spaceId: space,

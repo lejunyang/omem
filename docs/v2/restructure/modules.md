@@ -536,6 +536,15 @@ export interface ExtensionPoints {
 | `replyClaims` | `lark-bot.ts` 约 1320 行 | `comments.ts` 的 `versionOfLarkMessage` + 记批注 |
 | `pluginProbe` | `plugins/blocks.ts` 约 155、`plugins/sandbox.ts` 约 174 行 | `probe-store.ts` 的 `savePluginProbe` |
 
+关注和规则用到的扩展点（L4）
+
+| 登记点 | 谁登记 | 调用方和用途 |
+| --- | --- | --- |
+| `watchContexts` | 关注的 `watch-contexts.ts` | 飞书分发群消息、显示关注目的和列表、补历史消息、设置关注和发言。“有人找你”据此让出回复。会话检查旧批次，规则交接消息，巡检查哪些群有人在看。 |
+| `meetingBrief` | 关注的 `watch-contexts.ts` 登记 `listenMeetingHead` | 飞书对带 `contextId` 的计划按此处理会中答复、分段旁听、总结和补妙记。旁听任务从这里取关注说明。 |
+| `memberAddedEvents` | 规则的 `channel-events.ts` 登记 `emitChannelEvents` | 飞书先去重、记录进群成员。有接收方时再查群名、记审计、发事件。 |
+| `taskRuleSeeds` | 规则清单 `module.ts` | 技能播种按清单指定的目录读取任务规则。插件导入规则时用同一个解析方法。 |
+
 事件不另设字段：模块在 `serve` 里用 `app.events.on("event", …)`，返回的停止函数里 `off`。`uidesign` 现在的三个监听（`watchFixes`、`watchPromotions`、`registerPreviewCommentHooks`）藏在路由注册函数里，搬进 `serve`。“材料入库”“事项变化”的订阅同样走总线；需要“认领”或“返回值”的（消息到达、交付检查）才用登记点。
 
 ### 3.5 开关语义

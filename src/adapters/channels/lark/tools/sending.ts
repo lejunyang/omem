@@ -1,4 +1,4 @@
-import { moduleEnabled } from "../../../../kernel/modules/switch.ts";
+import { extensions } from "../../../../kernel/modules/extension-points.ts";
 import { z } from "zod";
 import type { ToolContext } from "../../../../kernel/tools/context.ts";
 import { larkConfig } from "../module/config.ts";
@@ -98,7 +98,7 @@ export async function larkPost(ctx: ToolContext, t: LarkTargetArgs, content: imp
   // A 关注's handler posting in one of its groups (channels/listen.ts): one 关注 answers a message, and
   // what it posts is a case.
   const listening = chat && !t.user_id ? trial.contextOfRun(ctx.app, ctx.runId) : null;
-  if (listening && listening.kind !== "situation" && !moduleEnabled("intake")) throw new HttpError(409, "关注模块已关闭");
+  if (listening && listening.kind !== "situation" && !extensions("watchContexts").length) throw new HttpError(409, "关注模块已关闭");
   const watched = listening && listening.chats.includes(chat!) ? listening : null;
   const textual = !("card" in content) && !("image" in content) && !("file" in content);
   // A member's run in a 关注 (his own, channels/listen-member.ts): only a text reply in its groups, as a draft card to him.
@@ -278,9 +278,9 @@ export function registerLarkFileAndWatchTools() {
       remove: z.boolean().optional().describe("不再关注（本人说不用关注了时）"),
     }),
     handler: async (ctx, a) => {
-      if (!moduleEnabled("intake")) throw new HttpError(409, "关注模块已关闭");
+      const L = extensions("watchContexts")[0];
+      if (!L) throw new HttpError(409, "关注模块已关闭");
       if (ctx.userId !== "owner") throw new HttpError(403, "只有本人可以设置关注");
-      const L = await import("../../../../loops/intake/listen.ts");
       const I = await import("../../../../loops/intake/listen-items.ts");
       // A work item under a line is followed in the line's 关注 (items/tree.ts).
       if (a.item) a = { ...a, item: (await import("../../../../context/items/tree.ts")).rootOf(ctx.app, a.item) };

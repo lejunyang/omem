@@ -1,4 +1,4 @@
-import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, rmSync } from "node:fs";
+import { mkdtempSync, mkdirSync, writeFileSync, readdirSync, readFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { describe, expect, it } from "vitest";
@@ -17,6 +17,19 @@ function fixture(files: Record<string, string>) {
 }
 
 describe("分层与依赖方向", () => {
+  it("模块外通过扩展点使用关注和规则", () => {
+    const checks: Record<string, string[]> = { intake: [], rules: [] };
+    for (const path of readdirSync("src", { recursive: true, encoding: "utf8" })) {
+      if (!path.endsWith(".ts")) continue;
+      const file = "src/" + path.replaceAll("\\", "/");
+      const from = placeOf(file);
+      for (const [, id] of readFileSync(file, "utf8").matchAll(/\bmoduleEnabled\s*\(\s*["'`](intake|rules)["'`]\s*\)/g)) {
+        if (from?.layer !== "loops" || from.module !== id) checks[id].push(file);
+      }
+    }
+    expect(checks).toEqual({ intake: [], rules: [] });
+  }, 60_000);
+
   it("仓库里逆向和跨模块的引入只减不增，src 下每个文件都有归属", () => {
     const inventory = collectLayers();
     const baseline = JSON.parse(readFileSync(new URL("../../scripts/structure-layers-baseline.json", import.meta.url), "utf8")) as LayerBaseline;
