@@ -211,7 +211,7 @@ export async function ownerAlreadySaid(app: App, item: Item, f: ItemFlow, d: Flo
   const from = stageName(f, said.stage_id);
   try {
     const answer = await decide(app, { 事项: item.title, 本人在上一段说的: { 阶段: from, 原话: said.note }, 这一段: { 名称: d.name, 本人要做的: d.note ?? "", 完成条件: typeof d.done === "string" ? d.done : "本人说做完了" } },
-      { type: "yesno", instructions: "本人完成上一段时写了这句话。按这句话，这一段要本人做的事是否已经定了（等于本人对这一段说了“做完了”）？只是相关、只说了一部分、或还要本人另外去做，答否。" });
+      { type: "yesno", instructions: "本人完成上一段时写了这句话。按这句话，这一段要本人做的事是否已经定了（等于本人对这一段说了“做完了”）？只是相关、只说了一部分、或还要本人另外去做，答否。" }, { task: "flow-done" });
     return answer?.choice === "yes" && (answer.probabilities.yes ?? 1) >= 0.7 ? { from, note: said.note } : null;
   } catch { return null; }
 }

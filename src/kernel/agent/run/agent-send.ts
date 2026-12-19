@@ -1,0 +1,40 @@
+import type { App } from "../../../core/app.ts";
+import type { AgentProfile } from "../../../core/config.ts";
+import { recordModelSend } from "../ai/model-sends.ts";
+import { isQuotaMessage } from "../backends/capacity.ts";
+import { isAgentRunError, type AgentEvent, type AgentResult } from "../types.ts";
+
+/** One backend turn. Write in the caller's finally, outside its backend retry handling. */
+export function agentSend(app: App, site: "agent" | "oneoff", task: string) {
+  let sent: { provider: string; model: string; at: number } | undefined;
+  let outcome: "ok" | "failed" | "refused" = "ok";
+  const tokens = { input: 0, output: 0 };
+  return {
+    event(e: AgentEvent) {
+      // ACP and CLI already choose the backend's own counts or the relay's for each prompt.
+      if (e.type === "tokens") {
+        tokens.input += e.input;
+        tokens.output += e.output;
+      }
+    },
+    async run(profile: AgentProfile, turn: () => Promise<AgentResult>) {
+      sent = { provider: profile.id, model: profile.model ?? "", at: Date.now() };
+      try {
+        const result = await turn();
+        sent.model = result.model ?? sent.model;
+        return result;
+      } catch (e) {
+        if (isAgentRunError(e)) {
+          sent.model = e.model ?? sent.model;
+          outcome = e.kind === "quota" || e.kind === "rate-limit" ? "refused" : "failed";
+        } else {
+          outcome = e instanceof Error && (isQuotaMessage(e.message) || /rate.?limit|too many requests|429/i.test(e.message)) ? "refused" : "failed";
+        }
+        throw e;
+      }
+    },
+    record() {
+      if (sent) recordModelSend(app, { site, task, ...sent }, outcome, tokens);
+    },
+  };
+}

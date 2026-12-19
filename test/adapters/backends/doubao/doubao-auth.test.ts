@@ -98,12 +98,12 @@ it("uses the member's grant for commands and short calls without a run id", asyn
   expect(selected(OWNER)).toBeUndefined();
   ownerToken(app);
   const backend = vi.spyOn(dispatch, "runBackend").mockResolvedValue({ text: "完成", agent: "fake", stopReason: "end_turn" });
-  expect(await askModel(app, "判断", { userId })).toBe("完成");
+  expect(await askModel(app, "判断", { task: "judge", userId })).toBe("完成");
   expect(backend.mock.calls[0][1].id).toBe(cloud.id);
   expect(backend.mock.calls[0][2].userId).toBe(userId);
   setFeatureOff(app, userId, "lark", "doubao", true);
   backend.mockClear();
-  await askModel(app, "判断", { userId });
+  await askModel(app, "判断", { task: "judge", userId });
   expect(backend.mock.calls.some(([, p]) => p.id === cloud.id)).toBe(false);
   expect(selected(userId)).toBeUndefined();
   expect(selected(OWNER)).toBe(cloud.id);

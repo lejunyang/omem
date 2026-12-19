@@ -145,7 +145,7 @@ describe("API-key providers", () => {
     expect(JSON.parse(readFileSync(join(claudeEnv.CLAUDE_CONFIG_DIR, "settings.json"), "utf8"))).toEqual({ skipWebFetchPreflight: true });
   });
 
-  it("reads what a listing says about each model, finds the Anthropic address and calls the model once", async () => {
+  it("reads what a listing says about each model, finds the Anthropic address and calls the model once", async ({ onTestFinished }) => {
     const p = { id: "ark", name: "", kind: "openai-compatible" as const, baseUrl: "https://ark.example.com/api/v3", backends: [] };
     const listing = (async () => Response.json({ data: [
       { id: "glm-5", domain: "LLM", api_supported: { "chat/completions": true, responses: true, messages: true }, features: { tools: { function_calling: true } }, effort: { default_level: "high", supported_levels: ["low", "medium", "high", "minimal"] } },
@@ -163,11 +163,13 @@ describe("API-key providers", () => {
     expect(asked[0]).toBe("https://ark.example.com/api/compatible/v1/models");
     expect(await findAnthropicUrl("https://other.example.com/v1", "k", (async () => new Response("", { status: 404 })) as unknown as typeof fetch)).toBeNull();
     const refuse = (async () => Response.json({ error: { code: "ModelIDAccessDisabled", message: "use an endpoint ID. Request id: 42" } }, { status: 404 })) as unknown as typeof fetch;
+    const rate = { app: testApp(), provider: p };
+    onTestFinished(() => rate.app.db.close());
     // Model names refused: the key takes endpoint IDs only.
-    expect(await tryBackendModel({ ...p, model: "glm-5" }, "k", refuse)).toEqual({ ok: false, detail: "模型 glm-5 调不通（OpenAI 格式：这个 key 不能直接用模型名，只能用接入点 ID）", endpointOnly: true });
+    expect(await tryBackendModel({ ...p, model: "glm-5" }, "k", refuse, p.kind, rate)).toEqual({ ok: false, detail: "模型 glm-5 调不通（OpenAI 格式：这个 key 不能直接用模型名，只能用接入点 ID）", endpointOnly: true });
     // An endpoint answers as the model behind it.
-    expect(await tryBackendModel({ ...p, model: "ep-1", anthropicUrl: "https://ark.example.com/api/compatible" }, "k", (async () => Response.json({ model: "glm-5-260101" })) as unknown as typeof fetch)).toEqual({ ok: true, detail: "模型 ep-1 可以调用（背后是 glm-5-260101）", served: "glm-5-260101" });
-    expect(await tryBackendModel({ ...p, model: "x" }, "k", (async () => Response.json({ error: { code: "ModelNotOpen", message: "not open" } }, { status: 404 })) as unknown as typeof fetch)).toMatchObject({ ok: false, detail: "模型 x 调不通（OpenAI 格式 404：ModelNotOpen：not open（模型或接入点不对））" });
+    expect(await tryBackendModel({ ...p, model: "ep-1", anthropicUrl: "https://ark.example.com/api/compatible" }, "k", (async () => Response.json({ model: "glm-5-260101" })) as unknown as typeof fetch, p.kind, rate)).toEqual({ ok: true, detail: "模型 ep-1 可以调用（背后是 glm-5-260101）", served: "glm-5-260101" });
+    expect(await tryBackendModel({ ...p, model: "x" }, "k", (async () => Response.json({ error: { code: "ModelNotOpen", message: "not open" } }, { status: 404 })) as unknown as typeof fetch, p.kind, rate)).toMatchObject({ ok: false, detail: "模型 x 调不通（OpenAI 格式 404：ModelNotOpen：not open（模型或接入点不对））" });
   });
 
   it("waits for the shared RPM window before starting the second format's probe timeout", async () => {

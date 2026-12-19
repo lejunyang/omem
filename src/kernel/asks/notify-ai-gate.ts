@@ -18,7 +18,7 @@ export async function aiIgnoreMatch(
     .replace("{rules}", rules.map((r) => `- id=${r.id}：${r.rule}`).join("\n"))
     .replace("{title}", n.title)
     .replace("{body}", (n.body ?? "").slice(0, 1000));
-  const verdict = jsonIn<{ mute?: boolean; ruleId?: string | null; reason?: string }>(await askModel(app, prompt, { userId: n.userId }));
+  const verdict = jsonIn<{ mute?: boolean; ruleId?: string | null; reason?: string }>(await askModel(app, prompt, { task: "notify-ignore", userId: n.userId }));
   if (!verdict || verdict.mute !== true || !verdict.ruleId) return null;
   const rule = rules.find((r) => r.id === verdict.ruleId);
   if (!rule) return null;
@@ -37,7 +37,7 @@ const LEARN_PROMPT = `本人点了一条通知的“忽略”。请总结成一�
 /** Summarize an ignored notification into a reusable rule (best-effort). */
 export async function learnIgnoreFromNotification(app: App, n: { userId: string; title: string; body?: string }): Promise<IgnoreRule | null> {
   const prompt = LEARN_PROMPT.replace("{title}", n.title).replace("{body}", (n.body ?? "").slice(0, 1000));
-  const rule = (jsonIn<{ rule?: string }>(await askModel(app, prompt, { userId: n.userId }))?.rule ?? "").trim();
+  const rule = (jsonIn<{ rule?: string }>(await askModel(app, prompt, { task: "notify-learn", userId: n.userId }))?.rule ?? "").trim();
   if (rule.length < 6) return null;
   return addIgnoreRule(app, rule, n.title);
 }

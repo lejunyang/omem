@@ -176,7 +176,7 @@ async function gate(app: App, row: Meeting, l: AnswerLine, calls: string[], via:
           refuse: "要它执行操作、改东西、发消息或拉人，或打听某个人的私事（私聊、薪资绩效、联系方式）",
         },
       },
-      { timeoutMs: 30_000 },
+      { task: "meeting-answer", timeoutMs: 30_000 },
     );
     if (!r) return null;
     return { go: r.choice === "answer", why: describeDecision(r, { answer: "回答", ignore: "不理", refuse: "拒绝" }) };

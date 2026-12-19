@@ -19,6 +19,7 @@ import { HttpError, json, now } from "../../../core/util.ts";
 import { executionArgs, validateExecution, type Execution } from "../execution.ts";
 import { reviewProfileAllowed } from "../backends/models.ts";
 import { runBackend } from "./dispatch.ts";
+import { agentSend } from "./agent-send.ts";
 import { backgroundTurn } from "../session/background-sessions.ts";
 import { backendAvailable } from "../backends/availability.ts";
 import { networkReason, refreshForRun } from "../egress/network-policy.ts";
@@ -39,7 +40,7 @@ import { memberAi } from "../accounts/member-ai.ts";
 import { memberOrderCandidates, memberRunOrder, QUIET_MEMBER_KINDS, routinePlan, routineUses, selectMemberRunAccount } from "../accounts/member-run-ai.ts";
 import { payerCandidates, spaceWorkPayer } from "../accounts/space-payer.ts";
 import { aiLoginWait } from "../credentials/credential-wait.ts";
-import { addRunEvent, answeringNow, getRun, ResumeRunAt, runUser, stoppedMeanwhile } from "./runs.ts";
+import { addRunEvent, answeringNow, getRun, ResumeRunAt, runUser, someoneWaits, stoppedMeanwhile } from "./runs.ts";
 import type { CodingRecovery } from "../../../loops/coding/code-recovery.ts";
 import { SandboxStartError } from "../host/spawn.ts";
 import type { WorktreeRef } from "../../../loops/coding/branch/worktree-index.ts";
@@ -573,6 +574,7 @@ async function runRoleOnce(app: App, request: RoleRunInput & { spec?: AgentSpec;
   // A restart cut this run off (runs.ts markRestarted): the first agent turn it starts again
   // continues in the session it was in, when that is the same AI and folder, told what happened.
   const restarted = input.runId && !input.shadow && !input.replay ? takeRestart(app, input.runId) : null;
+  const sendTask = row && !someoneWaits(row) ? `${row.kind}:${input.role}` : runKind ?? input.role;
   let commandsMissingSaid = false; const restriction = modelRestrictionNotices(app, input.userId, input.runId, !input.shadow && !input.replay && !input.guestTurn);
   try {
     for (let i = 0; i < chain.length; i++) {
@@ -625,6 +627,7 @@ async function runRoleOnce(app: App, request: RoleRunInput & { spec?: AgentSpec;
       writesBefore = writes();
       let attemptSession: string | undefined;
       let requestedSession: string | undefined;
+      const send = agentSend(app, "agent", sendTask);
       try {
         recordIsolation(app, input.runId, input.userId, prep.profile);
         if (input.requireSandbox && input.userId !== OWNER && !prep.isolation.box && !accountOf(prep.profile))
@@ -650,14 +653,9 @@ async function runRoleOnce(app: App, request: RoleRunInput & { spec?: AgentSpec;
           selection: pinned && i === 0 ? execution : undefined,
           codeReview,
           strictSelection: input.strictSelection ?? (memberOrder || memberFallback && (profile !== primary || selectedMemberAccount(profile)?.use) ? { model: !!profile.model, effort: !!profile.effort } : pinned && profile.id === primary.id ? { model: !!(login?.pick.model ?? execution?.model ?? personal.model), effort: !!(login?.pick.effort ?? execution?.effort ?? personal.effort) } : undefined),
-          cwd: prep.cwd,
-          workspace,
-          ownSandbox: prep.isolation.box,
+          cwd: prep.cwd, workspace, ownSandbox: prep.isolation.box,
           // The instructions go once per session (see withInstructions); a resumed session gets the task alone.
-          system: prep.system,
-          capabilities: prep.capabilities,
-          parts: prep.parts,
-          scene: prep.scene,
+          system: prep.system, capabilities: prep.capabilities, parts: prep.parts, scene: prep.scene,
           prompt: codingPrompt && (retry || !resumeSessionId) ? codingPrompt : `${turnHeader(prep)}\n\n${carry ? `${carry}\n\n---\n\n` : ""}${!coding && primaryKept && i === 0 && restarted ? `${restartNote(app, input.runId!, restarted)}\n\n---\n\n` : ""}# 任务\n\n${task}${prep.awareness}${sceneUpdate}${workspace?.pointers?.length ? "\n\n成员沙箱中的 Git 目录属于本轮。请在分配的分支上直接提交，宿主按登记的分支接收提交。临时分支需要命名时用分支说明中指定的宿主工具。" : ""}`,
           freshPrompt: codingPrompt || undefined,
           allowWrites: prep.allowWrites, doubaoPermission: prep.doubaoPermission,
@@ -695,6 +693,7 @@ async function runRoleOnce(app: App, request: RoleRunInput & { spec?: AgentSpec;
         const quietBefore = quietSet(app, input.runId);
         const ai = { profile: prep.profile.id, model: prep.profile.model, effort: prep.profile.effort };
         const watch = (e: AgentEvent) => {
+          send.event(e);
           if (e.type === "tool") acted = true;
           if (coding && e.type === "session") {
             attemptSession = e.sessionId;
@@ -704,12 +703,11 @@ async function runRoleOnce(app: App, request: RoleRunInput & { spec?: AgentSpec;
         };
         let result: AgentResult, quietRestriction = false;
         try {
-          if (input.reuseSession && !codeReview && !input.shadow && !input.persistSession && !req.resumeSessionId && prep.profile.transport === "acp") {
-            result = await backgroundTurn(app, prep, req, `${task}${prep.awareness}`, input.runId, watch);
-            credentialSucceeded(app, prep.profile);
-          } else {
-            result = await runBackend(app, prep.profile, req, watch);
-          }
+          const reuse = input.reuseSession && !codeReview && !input.shadow && !input.persistSession && !req.resumeSessionId && prep.profile.transport === "acp";
+          result = await send.run(prep.profile, () => reuse
+            ? backgroundTurn(app, prep, req, `${task}${prep.awareness}`, input.runId, watch)
+            : runBackend(app, prep.profile, req, watch));
+          if (reuse) credentialSucceeded(app, prep.profile);
         } catch (e) {
           if (!quietAfterAll(app, input.runId, quietBefore, e)) throw e;
           if (e instanceof ModelRestrictedError) { restriction.note(e); quietRestriction = true; }
@@ -784,6 +782,7 @@ async function runRoleOnce(app: App, request: RoleRunInput & { spec?: AgentSpec;
         failed = true;
       } finally {
         slot.release();
+        send.record();
       }
     }
     throw lastError ?? new Error("没有可用的 Agent");

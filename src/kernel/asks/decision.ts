@@ -5,7 +5,7 @@ import { modelLabel } from "../agent/ai/model-names.ts";
 import { classifyError, pauseFor } from "../agent/ai/ai-errors.ts";
 import { noteProviderError, resumeAt } from "../agent/ai/ai-relay.ts";
 import { AI_MINUTE, AiRateLimitWaitExpired } from "../agent/ai/ai-rate-limit.ts";
-import { estimatedAiTokens, MINUTE_LIMIT_EXHAUSTED, requestWithAiLimit, settleAiUsage } from "../agent/ai/ai-request.ts";
+import { estimatedAiTokens, MINUTE_LIMIT_EXHAUSTED, requestModelText } from "../agent/ai/ai-request.ts";
 import type { Config } from "../../core/config.ts";
 import { arkDecisionUrl, baseOf, categoryStatus, clefModel, decisionStatus, decisionStatuses, type CategoryStatus, type DecisionChoice, type DecisionMedia, keyOf } from "../agent/ai/ai-keys.ts";
 
@@ -56,7 +56,7 @@ type Usable = CategoryStatus & DecisionChoice;
 type Material = string | Record<string, unknown>;
 type Questions = [string, DecisionQuestion][];
 type Answer = Omit<DecisionResult, "by">;
-export type DecisionOptions = { timeoutMs?: number; signal?: AbortSignal; media?: DecisionMediaInput; only?: DecisionChoice; probe?: boolean };
+export type DecisionOptions = { task: string; timeoutMs?: number; signal?: AbortSignal; media?: DecisionMediaInput; only?: DecisionChoice; probe?: boolean };
 const MAX_QUESTIONS = 8;
 
 /** A decision model that just failed is asked after the others for this long, not first on every call. */
@@ -126,12 +126,12 @@ export function decisionOrder(app: App, rand: () => number = Math.random): Usabl
  * and the next is asked; throws when none of them answers. `only`: ask this one and no other (trying
  * one out from settings, whether or not it is among the configured ones).
  */
-export async function decide(app: App, material: Material, q: DecisionQuestion, opts: DecisionOptions = {}): Promise<DecisionResult | null> {
+export async function decide(app: App, material: Material, q: DecisionQuestion, opts: DecisionOptions): Promise<DecisionResult | null> {
   return (await decideQuestions(app, material, [["q", q]], opts, true))?.q ?? null;
 }
 
 /** Ask every named question against the same material. Never mix answers from different models. */
-export async function decideMany(app: App, material: Material, questions: Record<string, DecisionQuestion>, opts: DecisionOptions = {}): Promise<Record<string, DecisionResult> | null> {
+export async function decideMany(app: App, material: Material, questions: Record<string, DecisionQuestion>, opts: DecisionOptions): Promise<Record<string, DecisionResult> | null> {
   const entries = Object.entries(questions);
   if (entries.length > MAX_QUESTIONS) throw new Error(`一次最多问 ${MAX_QUESTIONS} 个决策问题`);
   if (!entries.length) return {};
@@ -159,7 +159,7 @@ async function decideQuestions(app: App, material: Material, questions: Question
   for (const s of asked) {
     try {
       const deadline = Date.now() + each;
-      const { answers, by } = await ask(app, s, material, questions, AbortSignal.any([AbortSignal.timeout(each), ...(opts.signal ? [opts.signal] : [])]), media, single, deadline);
+      const { answers, by } = await ask(app, s, material, questions, AbortSignal.any([AbortSignal.timeout(each), ...(opts.signal ? [opts.signal] : [])]), media, single, deadline, opts.task);
       if (!opts.probe) down.delete(choiceKey(s));
       if (spentUntil(app, s)) setSpent(app, (st) => { delete st[choiceKey(s)]; });
       const via = passed.length ? `${by}；${passed.join("、")}没答上，换了一个` : by;
@@ -228,13 +228,13 @@ function pauseAfter(app: App, s: Usable, e: unknown) {
   return { until: pauseFor(c.kind, now, (at) => resumeAt(app, "daily", at).getTime()) ?? now + COOL_MS, kind: c.kind };
 }
 
-async function ask(app: App, s: Usable, material: Material, questions: Questions, signal: AbortSignal, media: DecisionMediaInput, single: boolean, deadline: number) {
-  if (s.provider === "startlux") return startlux(app, material, questions, signal, single);
+async function ask(app: App, s: Usable, material: Material, questions: Questions, signal: AbortSignal, media: DecisionMediaInput, single: boolean, deadline: number, task: string) {
+  if (s.provider === "startlux") return startlux({ app, provider: s.provider, model: s.model, deadline, task }, material, questions, signal, single);
   const p = app.config.ai.providers.find((x) => x.id === s.provider)!;
   const key = keyOf(p.id, app.home);
   const by = `${p.name || p.id} · ${modelLabel(s.model)}`;
   const model = p.kind === "cloudflare" ? clefModel(s.model) : s.model;
-  const rate = { app, provider: p, model, deadline };
+  const rate = { app, provider: p, model, deadline, task };
   if (p.kind === "openai") return { answers: await openaiDecide(baseOf(p), key, model, material, questions, signal, single, rate), by };
   if (p.kind === "ark") {
     const url = arkDecisionUrl(p);
@@ -246,24 +246,17 @@ async function ask(app: App, s: Usable, material: Material, questions: Questions
   return { answers: await systemOne(url, { authorization: `Bearer ${key}` }, model, material, questions, signal, { single, media, rate }), by };
 }
 
-type RateContext = { app: App; provider: Config["ai"]["providers"][number]; model: string; deadline: number };
-async function post(url: string, headers: Record<string, string>, body: Record<string, unknown>, signal: AbortSignal, rate?: RateContext, ark = false) {
+type RateContext = { app: App; provider: Config["ai"]["providers"][number] | "startlux"; model: string; deadline: number; task: string };
+async function post(url: string, headers: Record<string, string>, body: Record<string, unknown>, signal: AbortSignal, rate: RateContext, ark = false) {
   const encoded = JSON.stringify(body);
   const send = () => fetcher(url, { method: "POST", headers: { "content-type": "application/json", ...headers }, body: encoded, signal, ...(ark ? { redirect: "error" as const } : {}) });
-  const { response: r, errorText, settle, minuteRetriesExhausted } = rate
-    ? await requestWithAiLimit(rate.app, rate.provider, rate.model, () => estimatedAiTokens(encoded, body, 256), { signal, deadline: rate.deadline }, send)
-    : { response: await send() };
-  const text = errorText ?? await r.text();
+  const { response: r, text, payload, minuteRetriesExhausted } = await requestModelText(rate.app, rate.provider, rate.model,
+    () => estimatedAiTokens(encoded, body, 256), { site: "decision", task: rate.task, signal, deadline: rate.deadline }, send);
   // Refused for the minute with no minute left before the deadline: skipped like a wait that would not fit, not set aside.
-  if (!r.ok && minuteRetriesExhausted && rate && Date.now() + AI_MINUTE >= rate.deadline) throw new AiRateLimitWaitExpired();
+  if (!r.ok && minuteRetriesExhausted && Date.now() + AI_MINUTE >= rate.deadline) throw new AiRateLimitWaitExpired();
   if (!r.ok) throw Object.assign(new Error(ark ? `方舟决策接口返回 ${r.status}` : `决策模型返回 ${r.status}：${text.slice(0, 300)}`), { status: r.status, body: text, minuteRetriesExhausted });
-  try {
-    const payload = JSON.parse(text);
-    settleAiUsage(settle, payload);
-    return payload;
-  } catch {
-    throw new Error(ark ? "方舟决策接口返回的不是 JSON" : `决策模型返回的不是 JSON：${text.slice(0, 200)}`);
-  }
+  if (payload === undefined) throw new Error(ark ? "方舟决策接口返回的不是 JSON" : `决策模型返回的不是 JSON：${text.slice(0, 200)}`);
+  return payload;
 }
 
 const best = (probs: Record<string, number>) => Object.entries(probs).sort((a, b) => b[1] - a[1])[0]?.[0] ?? "";
@@ -331,7 +324,7 @@ function readArkAnswer(a: SystemOneAnswer, q: DecisionQuestion): Answer {
 }
 /** Jev's System One shape (TypeSafe, OpenRouter, Clef, StartLux). `model` empty for StartLux. */
 async function systemOne(url: string, headers: Record<string, string>, model: string, material: Material, questions: Questions, signal: AbortSignal,
-  { single, yesNoAsChoice = false, media = {}, rate, ark = false }: { single: boolean; yesNoAsChoice?: boolean; media?: DecisionMediaInput; rate?: RateContext; ark?: boolean }) {
+  { single, yesNoAsChoice = false, media = {}, rate, ark = false }: { single: boolean; yesNoAsChoice?: boolean; media?: DecisionMediaInput; rate: RateContext; ark?: boolean }) {
   const items = Object.fromEntries(questions.map(([name, q]) => {
     if (q.type === "choice") return [name, { type: "choice", instructions: q.instructions, criteria: q.options }];
     if (q.type === "score") {
@@ -355,13 +348,14 @@ async function systemOne(url: string, headers: Record<string, string>, model: st
   });
 }
 
-async function startlux(app: App, material: Material, questions: Questions, signal: AbortSignal, single: boolean) {
+async function startlux(rate: RateContext, material: Material, questions: Questions, signal: AbortSignal, single: boolean) {
+  const { app } = rate;
   const { judgeDone, judgeUrl } = await import("../../context/sources/judge.ts");
   try {
     const url = await judgeUrl(app);
     // The local server reads `state` as an object of named parts.
     const state = typeof material === "string" ? { material } : material;
-    const answers = await systemOne(`${url.replace(/\/$/, "")}/v1/systemone`, {}, "", state, questions, signal, { single, yesNoAsChoice: true });
+    const answers = await systemOne(`${url.replace(/\/$/, "")}/v1/systemone`, {}, "", state, questions, signal, { single, yesNoAsChoice: true, rate });
     return { answers, by: "StartLux-Decision（本机）" };
   } finally {
     judgeDone(app);
@@ -383,7 +377,7 @@ export type YesNo = { yes: boolean; reason: string; by: "decision" | "general" }
  */
 export async function judgeYesNo(
   app: App,
-  o: { preferDecision: boolean; instructions: string; material: string | Record<string, unknown>; yes?: string; no?: string; general: () => Promise<{ yes: boolean; reason: string } | null>; signal?: AbortSignal },
+  o: { task: string; preferDecision: boolean; instructions: string; material: string | Record<string, unknown>; yes?: string; no?: string; general: () => Promise<{ yes: boolean; reason: string } | null>; signal?: AbortSignal },
 ): Promise<YesNo | null> {
   const viaGeneral = async (prefix = "") => {
     const v = await o.general();
@@ -391,7 +385,7 @@ export async function judgeYesNo(
   };
   if (!o.preferDecision || !decisionReady(app)) return viaGeneral();
   try {
-    const r = await decide(app, o.material, { type: "yesno", instructions: o.instructions, yes: o.yes, no: o.no }, { signal: o.signal });
+    const r = await decide(app, o.material, { type: "yesno", instructions: o.instructions, yes: o.yes, no: o.no }, { task: o.task, signal: o.signal });
     if (r) return { yes: r.choice === "yes", reason: describeDecision(r), by: "decision" };
   } catch (e) {
     const why = (e as Error).message.slice(0, 200);

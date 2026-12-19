@@ -87,7 +87,7 @@ export async function draftRule(app: App, userId: string, description: string, c
     "- 未指定专用档案的任务交给 assistant（主助手），不选择第一个或最接近的档案。本人点名的档案不存在时不要替换，改用 notify 提示缺档案。定时任务允许 reply=auto 发回创建时的会话。",
     "- 本人说“交给某某关注”“放进某某那个关注里处理”，而上面列出了这个关注时，动作用 context（写它的 id）；本人没点名关注就不用 context，点名的关注不在列表里时不要猜，改用 notify 提示没有这个关注。",
   ].join("\n");
-  const out = await askModel(app, prompt, { userId, timeoutMs: 120_000 });
+  const out = await askModel(app, prompt, { task: "rule-compile", userId, timeoutMs: 120_000 });
   const response = jsonIn<Record<string, unknown>>(out);
   const raw = response?.rule && typeof response.rule === "object" && !Array.isArray(response.rule) ? response.rule as Record<string, unknown> : response;
   if (!raw) return { error: "模型没有给出可用的规则，请换个说法或手动填写" };
@@ -153,11 +153,12 @@ export async function aiJudge(app: App, rule: Rule, e: RuleEvent, discussion = "
       : "",
   ].join("\n");
   const general = async () => {
-    const v = jsonIn<{ match?: boolean; reason?: string }>(await askModel(app, prompt, { userId: previewUser ?? ruleAccount(app, rule).userId, timeoutMs: 60_000 }));
+    const v = jsonIn<{ match?: boolean; reason?: string }>(await askModel(app, prompt, { task: "rule-judge", userId: previewUser ?? ruleAccount(app, rule).userId, timeoutMs: 60_000 }));
     return v && typeof v.match === "boolean" ? { yes: v.match, reason: String(v.reason ?? "") } : null;
   };
   const { judgeYesNo } = await import("../../kernel/asks/decision.ts");
   const v = await judgeYesNo(app, {
+    task: "rule-judge",
     preferDecision: rule.judgeWith !== "general",
     instructions: `这件事是否满足本人的这条规则：${rule.description}。本人已经在讨论里、对方只是在讨论里 @ 本人时算不满足。`,
     yes: "满足规则，应该处理",

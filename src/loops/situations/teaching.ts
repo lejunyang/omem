@@ -106,7 +106,7 @@ export async function proposeSituation(app: App, itemId: string, runId: string, 
       "select target,reason from owner_choices where user_id=? and kind='situation' and choice='drop' order by at desc limit 30", userId);
     if (declined.length) {
       const same = await decide(app, { name: input.name, recognize: input.recognize, declined }, { type: "yesno",
-        instructions: "这条新提议和本人说过不用的某一类是同类吗？同一类事情换了名字或例子仍算同类；有不同的开始信号和对象才不算。" }, { timeoutMs: 5000 }).catch(() => null);
+        instructions: "这条新提议和本人说过不用的某一类是同类吗？同一类事情换了名字或例子仍算同类；有不同的开始信号和对象才不算。" }, { task: "situation-teaching", timeoutMs: 5000 }).catch(() => null);
       if (same?.choice === "yes") return "本人说过同类的持续跟进不用再提。";
     }
   }
