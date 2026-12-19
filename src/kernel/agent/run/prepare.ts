@@ -408,6 +408,7 @@ export function prepareRun(
   // Only what this run can do with them: an assistant run by a rule may consult but not hand work over.
   const agentUse = tools.has("run_agent") ? "可用 run_agent 交给它们" : tools.has("ask_agent") ? "这次运行不能交办，需要它们的专长时用 ask_agent 请教" : "";
   const contextBase = runContextBase(app, input.runId, userId, space.id, readable);
+  if (input.replay?.injection) contextBase.replayInjection = input.replay.injection;
   const routing = !guest && DELEGATING.some((t) => tools.has(t)) ? routingGuide(app, profile, userId) : "";
   // HTTP sessions have no MCP help or shell bridge to discover replacements for tools mentioned in mixed sections.
   const unavailable = access?.mode ? new Set([...toolList().map(t => t.name), "omem_call", "omem_help"].filter(name => !tools.has(name))) : undefined;

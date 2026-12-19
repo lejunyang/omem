@@ -5,10 +5,10 @@ import { z } from "zod";
  * variant arm may change: retrieval (R1 deep search, R2 related spaces, R3 a research profile), source
  * levels (S1 focus+reference only, S2 ignore too), memories (M1 without the ones the run touched, M2
  * none, M3 without digest-written experience), the Wiki (W1 no pages, W2 pages first), the model
- * (A1 one step down, A2 one step up). `random` picks any axis that applies (a control).
+ * (A1 one step down, A2 one step up). `random` excludes the opt-in injection comparison (I1) and picks an applicable axis (a control).
  */
 export const REPLAY_SIGNALS = ["negative", "correction", "notFound", "timeout", "slow", "normal", "positive"] as const;
-export const REPLAY_AXES = ["R1", "R2", "R3", "S1", "S2", "M1", "M2", "M3", "W1", "W2", "A1", "A2", "K1"] as const;
+export const REPLAY_AXES = ["R1", "R2", "R3", "S1", "S2", "M1", "M2", "M3", "W1", "W2", "A1", "A2", "K1", "I1"] as const;
 export type ReplaySignal = (typeof REPLAY_SIGNALS)[number];
 export type ReplayAxis = (typeof REPLAY_AXES)[number];
 export const DEFAULT_REPLAY_TASK_TYPES = ["事实查询", "汇总计数", "代码路径", "时间线与变化", "排查", "写作"];

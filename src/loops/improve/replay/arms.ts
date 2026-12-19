@@ -1,3 +1,5 @@
+import { replayBlock } from "../../../kernel/agent/run/context-inputs.ts";
+import type { ReplayArm } from "../../../kernel/agent/run/lessons.ts";
 import { hostAccount } from "../../../kernel/identity/space-jobs.ts";
 import { privateStudyUser, studyRunUser } from "../study-user.ts";
 import { mkdtempSync, rmSync } from "node:fs";
@@ -152,7 +154,7 @@ const VARIANT_NOTE: Partial<Record<ReplayAxis, string>> = {
 };
 
 /** The task an arm gets: the question as it was asked, with the conversation before it. `extra`: what an evaluation's configuration adds (skills given with the task, a note). */
-export async function armTask(app: App, q: Question, view: RunView, axis: ReplayAxis | null, spec: AgentSpec | null, skill?: SkillCandidate, extra?: string) {
+export async function armTask(app: App, q: Question, view: RunView, axis: ReplayAxis | null, spec: AgentSpec | null, skill?: SkillCandidate, extra?: string, injection?: ReplayArm["injection"]) {
   const userId = hostAccount(app).userId, when = localTime(app, q.asOf);
   const note = extra ?? (axis === "K1" && skill ? `这次多给你一份做法（候选技能「${skill.name}」）。适用就照着做，不适用就忽略：\n\n${skill.text.slice(0, 6000)}` : axis ? VARIANT_NOTE[axis] : undefined);
   const head = `这是一次重答：下面的问题是在 ${when} 提的，把现在当作那个时间照常回答。这次只能读：写入、发消息、交办都用不了，也不需要；直接回答问题，引用照常写 src:/mem:。`;
@@ -165,6 +167,7 @@ export async function armTask(app: App, q: Question, view: RunView, axis: Replay
     const ok = visibleMemories(app, view, hits.map((h) => h.memory.id));
     passive = passiveBlock(hits.filter((h) => ok.has(h.memory.id)), q.kind === "agent" ? "这次任务" : "这条消息");
   } catch {}
+  passive = replayBlock(injection, "memory.passive", passive);
   if (q.kind === "agent") return [`${head}${note ? `\n\n${note}` : ""}\n\n---\n\n${q.question}`, passive].filter(Boolean).join("\n\n");
   return [
     head,
@@ -178,7 +181,7 @@ export async function armTask(app: App, q: Question, view: RunView, axis: Replay
 
 type ArmResult = { runId: string; answer: string; error: string | null; ms: number; peak: number; ai: AI | null };
 
-export async function runArm(app: App, parent: RunContext, q: Question, label: string, opts: { view: RunView; axis: ReplayAxis | null; ai: AI; spec: AgentSpec | null; spaces?: string[] | null; skill?: SkillCandidate }): Promise<ArmResult> {
+export async function runArm(app: App, parent: RunContext, q: Question, label: string, opts: { injection?: ReplayArm["injection"]; view: RunView; axis: ReplayAxis | null; ai: AI; spec: AgentSpec | null; spaces?: string[] | null; skill?: SkillCandidate }): Promise<ArmResult> {
   const id = childRun(app, parent.run.id, "replay-arm", `${label}：${q.question.replace(/\s+/g, " ")}`, q.spaceId, { baseRunId: q.run.id, axis: opts.axis, asOf: q.asOf, model: opts.ai });
   const cwd = mkdtempSync(join(tmpdir(), "omem-replay-"));
   const started = Date.now();
@@ -188,7 +191,7 @@ export async function runArm(app: App, parent: RunContext, q: Question, label: s
   timer.unref();
   parent.signal.addEventListener("abort", () => ctrl.abort(), { once: true });
   try {
-    const task = await armTask(app, q, opts.view, opts.axis, opts.spec, opts.skill);
+    const task = await armTask(app, q, opts.view, opts.axis, opts.spec, opts.skill, undefined, opts.injection);
     const tools = opts.view.noPages ? REPLAY_TOOLS.filter((t) => !PAGE_TOOLS.includes(t)) : REPLAY_TOOLS;
     const res = await runRole(app, {
       role: "assistant",
@@ -205,7 +208,7 @@ export async function runArm(app: App, parent: RunContext, q: Question, label: s
       userId: studyRunUser(app, id),
       lark: { chats: [] },
       shadow: { parentRunId: id },
-      replay: { view: opts.view, tools },
+      replay: { view: opts.view, tools, injection: opts.injection },
       onEvent: (e: AgentEvent) => {
         if (e.type === "usage") peak = Math.max(peak, e.used);
         addRunEvent(app, id, e.type, e);
