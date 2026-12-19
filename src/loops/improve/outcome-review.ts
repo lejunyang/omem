@@ -1,5 +1,8 @@
 import type { App } from "../../core/app.ts";
-import { all, one, run } from "../../core/db.ts";
+import { all, one, run, stmt, withinTx } from "../../core/db.ts";
+import { classify } from "../../kernel/modules/context-classes.ts";
+import { contextActive } from "../../kernel/modules/context-state.ts";
+import { pageKind } from "../../kernel/modules/plugins/catalog/formats.ts";
 import { hostAccount, isLibraryJob, requireLibraryJob } from "../../kernel/identity/space-jobs.ts";
 import { HttpError, json, localStamp, now, truncate } from "../../core/util.ts";
 import { notifyHost } from "../../kernel/asks/notify.ts";
@@ -244,6 +247,66 @@ export function sweepStatus(app: App, at = Date.now()) {
 
 type Line = { at: string; text: string };
 
+/** 给判官看的清单也是 helped 的取值范围。同一条记忆只占一格，列全它的来路。 */
+function answerKnowledge(app: App, runId: string) {
+  const memories = new Map<string, { via: Set<string>; content: string }>();
+  if (contextActive("memory")) {
+    const rows = all<{ memory_id: string; via: string; content: string }>(app.db,
+      `select r.memory_id, r.via, m.content from memory_recalls r join memories m on m.id = r.memory_id
+       where r.run_id = ? and r.purpose = 'answer' order by r.id`, runId);
+    for (const r of rows) {
+      const ref = `mem:${r.memory_id}`;
+      const memory = memories.get(ref);
+      if (memory) memory.via.add(r.via);
+      else memories.set(ref, { via: new Set([r.via]), content: r.content });
+    }
+  }
+  // page_reads 只记日期。检索记录里只有 opened 能指明这次回答读过哪一页。
+  const pages = new Map<string, [string, string]>();
+  if (contextActive("pages")) {
+    const logs = all<{ opened: string }>(app.db, "select opened from search_log where run_id = ? order by at, id", runId);
+    const opened = new Set(logs.flatMap(log => JSON.parse(log.opened) as string[]));
+    const lookup = stmt(app.db, "select kind from pages where id = ?");
+    for (const ref of opened) {
+      if (!ref.startsWith("page:")) continue;
+      const id = ref.slice(5), slash = id.indexOf("/");
+      const space = id.slice(0, slash), slug = id.slice(slash + 1);
+      const kind = lookup.get(id)?.kind as string | undefined;
+      if (!classify("pages", { slug, kind }).length && !pageKind(space, kind)) pages.set(ref, [space, slug]);
+    }
+  }
+  const refs = new Map<string, string | [string, string]>();
+  const lines: string[] = [];
+  for (const [ref, m] of [...memories].slice(0, 12)) {
+    refs.set(ref, ref.slice(4));
+    lines.push(`  - ${ref}（${[...m.via].join("、")}）${truncate(m.content.replace(/\s+/g, " "), 50)}`);
+  }
+  if (memories.size > 12) lines.push(`  - 另有 ${memories.size - 12} 条记忆`);
+  for (const [ref, page] of [...pages].slice(0, 8)) {
+    refs.set(ref, page);
+    lines.push(`  - ${ref}`);
+  }
+  if (pages.size > 8) lines.push(`  - 另有 ${pages.size - 8} 条页面记录`);
+  return { refs, text: lines.length ? `\n  这次带上的记忆和读过的页面\n${lines.join("\n")}` : "" };
+}
+
+function markHelped(app: App, answer: OutcomeRow, helped: string[]) {
+  const { refs } = answerKnowledge(app, answer.run_id);
+  const ignored: string[] = [];
+  for (const ref of new Set(helped)) {
+    const item = refs.get(ref);
+    if (!item) ignored.push(ref);
+    else if (typeof item === "string") {
+      run(app.db, "update memory_recalls set helped = 1 where run_id = ? and memory_id = ? and purpose = 'answer'", answer.run_id, item);
+    } else {
+      const key = [...item, answer.at.slice(0, 10)];
+      if (!run(app.db, "update page_helps set n = n + 1 where space_id = ? and slug = ? and day = ?", ...key).changes)
+        run(app.db, "insert into page_helps(space_id, slug, day, n) values(?,?,?,1)", ...key);
+    }
+  }
+  return ignored;
+}
+
 /** The question a run answered and who asked: the asker of its trigger, else the last person who spoke before it. */
 function askedBy(app: App, runId: string) {
   const r = one<{ trigger_by: string | null; created_at: string }>(app.db, "select trigger_by, created_at from runs where id = ?", runId);
@@ -265,19 +328,19 @@ function stretchText(app: App, rows: OutcomeRow[], n: number, at: number): strin
   const end = Math.min(Date.parse(last.at) + DAY, at, later ? Date.parse(later) - 1 : Infinity);
   const lines: Line[] = [];
   const seen = new Set<string>();
-  const add = (iso: string, text: string, body: string, max: number) => {
+  const add = (iso: string, text: string, body: string, max: number, knowledge = "") => {
     const t = body.replace(/\s+/g, " ").trim();
     const key = messageKey(t);
-    if (!t || seen.has(key)) return;
+    if (!t || (seen.has(key) && !knowledge)) return;
     seen.add(key);
-    lines.push({ at: iso, text: `- [${stamp(iso)}] ${text}${truncate(t, max)}` });
+    lines.push({ at: iso, text: `- [${stamp(iso)}] ${text}${truncate(t, max)}${knowledge}` });
   };
   // The answers first, so their copies in the chat are known when the chat is read.
   for (const o of rows) {
     const { answer } = exchange(app, o);
     const who = askers.get(o.run_id)!.asker;
     const emoji = reactions(app, o.run_id).lines.map((l) => `${l.who}${l.text}`);
-    add(o.at, `**回答 ${o.run_id}**（答${who.name}${who.kind === "owner" ? "" : `，${ASKER_KINDS[who.kind]}`}${emoji.length ? `；表情：${emoji.join("，")}` : ""}）：`, answer || "（没有记录到回答）", 1500);
+    add(o.at, `**回答 ${o.run_id}**（答${who.name}${who.kind === "owner" ? "" : `，${ASKER_KINDS[who.kind]}`}${emoji.length ? `；表情：${emoji.join("，")}` : ""}）：`, answer || "（没有记录到回答）", 1500, answerKnowledge(app, o.run_id).text);
   }
   if (conv) {
     for (const m of all<{ role: string; text: string; meta: string; created_at: string; run_id: string | null }>(app.db,
@@ -379,7 +442,7 @@ export function reviewTask(app: App, picks: BatchPick[], at = Date.now()): strin
 export type SubmittedTask = {
   task?: string; title: string; type: string; new_type?: { parent?: string; description: string }; topics?: string[];
   outcome: "done" | "unfinished" | "handed_over" | "unclear"; note?: string;
-  answers: { run_id: string; label: string; why: string; missing?: string }[];
+  answers: { run_id: string; label: string; why: string; missing?: string; helped?: string[] }[];
   queries?: { run_id: string; question: string; definition?: string; sources?: string[]; result?: string }[];
 };
 /** New kinds one run may define: a stretch that wants more is splitting hairs. */
@@ -436,7 +499,13 @@ export function submitTasks(app: App, sweepRunId: string, by: string, tasks: Sub
       run(app.db, "update reply_tasks set title = ?, type_id = ?, topics = ?, outcome = ?, note = ?, last_at = max(last_at, ?), \"by\" = ?, run_id = ?, updated_at = ? where id = ?",
         truncate(t.title.trim(), 120), typeId, JSON.stringify((t.topics ?? []).slice(0, 5)), t.outcome, truncate(t.note?.trim() ?? "", 200), ordered[ordered.length - 1]!.at, by, sweepRunId, at, id);
     }
-    for (const a of t.answers) sweepReply(app, a.run_id, { label: a.label, by, why: a.why, missing: a.missing, taskId: id });
+    for (const [i, a] of t.answers.entries()) withinTx(app.db, () => {
+      sweepReply(app, a.run_id, { label: a.label, by, why: a.why, missing: a.missing, taskId: id });
+      if (a.helped?.length) {
+        const ignored = markHelped(app, rows[i]!, a.helped);
+        if (ignored.length) out.push(`${a.run_id} 的清单里没有，已忽略：${ignored.join("、")}`);
+      }
+    });
     recountTask(app, id);
     let q = 0;
     for (const d of t.queries ?? []) {

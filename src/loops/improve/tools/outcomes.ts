@@ -18,6 +18,7 @@ export function registerReviewReplyOutcomesTool() {
           label: z.enum(["resolved", "next", "supplement", "corrected", "taken_over", "unrelated", "silent"]),
           why: z.string().trim().min(2).max(400),
           missing: z.string().trim().max(80).optional(),
+          helped: z.array(z.string()).optional().describe("这次回答清单里帮上忙的 mem:<id> 或 page:<空间>/<路径>"),
         })).min(1).max(40),
         outcome: z.enum(["done", "unfinished", "handed_over", "unclear"]),
         note: z.string().trim().max(200).optional(),

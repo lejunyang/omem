@@ -90,7 +90,7 @@ describe.skipIf(sqliteOnly("设备间拉取按 SQLite 文件打包、合并"))("
       // Takeover steps can hold live execution approvals; pull merges the change, not its execution queue.
       "item_change_steps",
       // Who wrote and who read each page on this device, and what its nightly audits found (quality/audit.ts).
-      "page_writes", "page_reads", "quality_audits",
+      "page_writes", "page_reads", "page_helps", "quality_audits",
       // Subscriptions and pending external writes are tied to this device's connections.
       "item_provider_targets", "external_item_links", "item_provider_writes",
       // Decision material and the source-to-sweep links remain private to this device.
