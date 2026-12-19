@@ -6,7 +6,7 @@ import type { App } from "../../core/app.ts";
 import { all, one, run, setKv, withinTx } from "../../core/db.ts";
 import { canWrite } from "../../core/users.ts";
 import { HttpError, json, newId, stableJson } from "../../core/util.ts";
-import { collectFixedWindow, roundWindowStatus } from "../../context/metrics/fixed-window.ts";
+import { collectFixedWindow, fixedConnectionBinding, roundWindowStatus } from "../../context/metrics/fixed-window.ts";
 import { getMetric, type Metric } from "../../context/metrics/metrics.ts";
 import { windowPolicy, type FixedWindowLease, type Episode } from "../../context/metrics/window-policy.ts";
 import { nodeId } from "../../kernel/peers/peers.ts";
@@ -44,14 +44,16 @@ function source(app: App, i: SituationInstance, metricId: string) {
     m.providerUserId === i.userId && entry && entry.def.fixedWindow?.sourceVersion && entry.def.fixedWindow.sourceVersion === m.fixedWindowVersion &&
     (!entry.spaces.length || entry.spaces.includes(i.spaceId)) && canWrite(app, i.userId, i.spaceId) && can(app, i.userId, "metrics.view", i.spaceId) ? { m, entry } : null;
 }
-const metricStamp = (app: App, m: Metric) => createHash("sha256").update(stableJson([nodeId(app), app.home,
-  m.updatedAt, m.spaceId, m.providerUserId, m.providerId, m.providerQuery, m.source, m.fixedWindowVersion, m.unit])).digest("hex");
+const metricStamp = (app: App, m: Metric, connectorStamp?: string) => createHash("sha256").update(stableJson([nodeId(app), app.home,
+  m.updatedAt, m.spaceId, m.providerUserId, m.providerId, m.providerQuery, m.source, m.fixedWindowVersion, m.unit, ...(connectorStamp ? [connectorStamp] : [])])).digest("hex");
 function current(app: App, i: SituationInstance, g: Grant) {
   const c = liveRound(app, i);
   if (!c || c.updatedAt !== g.contextVersion || i.id !== g.round || i.spaceId !== g.space || i.userId !== g.user ||
     i.startedAt !== g.started || i.chatId !== g.audience || !(g.since <= Date.now() && Date.now() < g.until)) return null;
   const s = source(app, i, g.metricId);
-  return s && metricStamp(app, s.m) === g.metricVersion && s.m.providerId === g.source ? s : null;
+  if (!s) return null;
+  const connector = fixedConnectionBinding(app, i.userId, s.entry.def.fixedWindow?.connection);
+  return connector !== null && metricStamp(app, s.m, connector) === g.metricVersion && s.m.providerId === g.source ? s : null;
 }
 
 /** Authenticated resource-owner control. The body cannot provide start times, identity, round status or destination. */
@@ -60,6 +62,10 @@ export function confirmObservation(app: App, user: string, round: string, input:
     const i = requireInstance(app, user, round);
     const c = liveRound(app, i), s = c && source(app, i, input.metricId);
     if (!c || !s) throw new HttpError(409, "需要当前已开始的跟进轮次和同空间、本人已授权、无独立定时的固定窗口径");
+    const fixed = s.entry.def.fixedWindow!;
+    const connector = fixedConnectionBinding(app, i.userId, fixed.connection);
+    if (connector === null) throw new HttpError(409, "先连接并确认本人的工作指标数据源");
+    if (fixed.maxMinutes !== undefined && input.policy.minutes > fixed.maxMinutes) throw new HttpError(409, "采样窗口超出数据源的支持范围");
     const prev = saved(app, c.id);
     if (prev?.round === i.id && (prev.started !== i.startedAt || prev.audience !== i.chatId || prev.user !== user || prev.space !== i.spaceId))
       throw new HttpError(409, "轮次受众或身份已变，请在新轮次确认");
@@ -67,7 +73,7 @@ export function confirmObservation(app: App, user: string, round: string, input:
     if (!prev || !current(app, i, prev) || prev.metricId !== input.metricId || stableJson(prev.policy) !== stableJson(input.policy)) {
       // Edits to the same evidence series keep an open episode, but cannot replay the previous window.
       const old = prev && prev.metricId === input.metricId && stableJson(prev.policy.dims) === stableJson(input.policy.dims) ? observationReceipt(app, i) : null;
-      const grant: Grant = { ...input, user, space: i.spaceId, source: s.m.providerId!, metricVersion: metricStamp(app, s.m),
+      const grant: Grant = { ...input, user, space: i.spaceId, source: s.m.providerId!, metricVersion: metricStamp(app, s.m, connector),
         ...(old ? { carry: { episodeOpen: old.episodeOpen, marks: old.marks, lastMark: old.lastMark } } : {}),
         contextVersion: c.updatedAt, round: i.id, started: i.startedAt, audience: i.chatId, since: Date.now(),
         until: Math.min(Date.parse(i.windowUntil), i.quietUntil ? Date.parse(i.quietUntil) : Infinity), generation: newId("obs") };

@@ -158,7 +158,10 @@ export function registerProcessHooks(manifest: PluginManifest, undo: (() => void
       if (!manifest.permissions.metricProvider) throw new Error("缺少 permissions.metricProvider");
       if (def.fixedWindow !== undefined) z.strictObject({
         readOnly: z.literal(true), sourceVersion: z.string().regex(/^[a-zA-Z0-9][a-zA-Z0-9._-]{0,47}$/),
-      }).parse(def.fixedWindow);
+        connection: z.string().optional(), maxMinutes: z.number().int().positive().max(10_080).optional(),
+        maxLagWindows: z.number().int().positive().max(24).optional(),
+      }).refine(d => !d.connection || manifest.connectors.some(c => c.provider === d.connection),
+        "固定窗使用的连接器须在插件清单的 connectors 声明").parse(def.fixedWindow);
       add(metricProviders, def);
     },
     ciProvider(def) {

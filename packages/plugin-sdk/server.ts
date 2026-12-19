@@ -58,7 +58,15 @@ export type WindowMetricProvider = MetricProviderBase & {
    * No destructive read, cursor consumption, or async export. This runs only as a trusted process provider:
    * the connection adapter restricts GET/HEAD and redirects, not arbitrary execution inside trusted code.
    */
-  fixedWindow: { readOnly: true; sourceVersion: string };
+  fixedWindow: {
+    readOnly: true; sourceVersion: string;
+    /** Optional declared personal connector. The host invalidates evidence when its local binding changes. */
+    connection?: string;
+    /** Maximum supported exact window, in minutes. */
+    maxMinutes?: number;
+    /** For a live source, abandon unrepairable gaps once this many newer windows have sealed. */
+    maxLagWindows?: number;
+  };
   collect(ctx: CallContext, req: MetricRequest): Promise<MetricWindowResult>;
 };
 export type DiffAnchor = { path: string; line: number; startLine?: number; side: "LEFT" | "RIGHT"; head: string };
