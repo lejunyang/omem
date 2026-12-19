@@ -27,6 +27,7 @@ import { recordRunStart } from "../../../kernel/agent/run/run-scope.ts";
 import { nearMemories } from "../../memory/passive.ts";
 import { broughtBy } from "../../memory/digest.ts";
 import { agent, quietOf } from "../../../kernel/agent/jobs/role.ts";
+import { prepareIngestFollow, type Reading } from "./ingest-follow.ts";
 
 // The entry point supplies channel and follow-up operations. Load them only at the original call sites.
 type IngestHooks = {
@@ -588,7 +589,6 @@ const PRECHECK_LINES = 60;
 const PRECHECK_CHARS = 12_000;
 /** A skip moves the read cursor for good: only a "no" this sure counts, anything less is read as usual. */
 const PRECHECK_SURE = 0.7;
-type Reading = { sourceId: string; from: number; to: number; version: string };
 
 /** Only the lines assigned to this copy. A missing answer leaves the normal reading in place. */
 async function precheckIngest(ctx: RunContext, reading: Reading[], copyLines: IngestInput["copyLines"]) {
@@ -643,8 +643,7 @@ async function readBatch(ctx: RunContext, batch: IngestInput & { copySkips?: Rec
       ctx.event("status", { text: `材料 ${id} 疑似含有针对助理的指令：${describeFlags(fresh)}` });
     }
   }
-  // What this run reads of each source (a chat from its new lines to the end now, a document whole):
-  // once it finishes, the follow-up of an item takes 整理's findings for these lines (loops/flows/follow/findings.ts).
+  // 精读和本批事项跟进共用这份行号、版本快照。
   const reading: Reading[] = [];
   for (const id of sourceIds) {
     try {
@@ -656,6 +655,7 @@ async function readBatch(ctx: RunContext, batch: IngestInput & { copySkips?: Rec
   }
   // The same Agent must still decide where pending material belongs.
   const precheck = batch.appendWindow && !judging.candidates.length ? await precheckIngest(ctx, reading, batch.copyLines) : undefined;
+  const follow = await prepareIngestFollow(ctx, user, spaces, reading, batch.copyLines, !!precheck?.skipped);
   if (precheck?.skipped) return precheck.skipped;
   const lines = sourceIds.map((id) => {
     try {
@@ -728,7 +728,7 @@ async function readBatch(ctx: RunContext, batch: IngestInput & { copySkips?: Rec
   // Judging where material belongs needs these two; a batch with nothing to judge goes without them (and their instructions).
   let r: Awaited<ReturnType<typeof agent>>;
   try {
-    r = await agent(ctx, "ingest", spaceId, task, undefined, spaces, judging.candidates.length ? undefined : ["classify_source", "list_spaces"]);
+    r = await agent(ctx, "ingest", spaceId, task, undefined, spaces, judging.candidates.length ? undefined : ["classify_source", "list_spaces"], follow?.options);
   } finally {
     // Those it wrote for are told once, whatever became of the rest of the run (items/read-for.ts).
     if (groupNote) try { (await import("../../items/members/read-for.ts")).tellReadFor(ctx.app, ctx.run.id); } catch (e) { ctx.event("status", { text: `没能告诉被整理的人：${(e as Error).message}` }); }
@@ -737,7 +737,9 @@ async function readBatch(ctx: RunContext, batch: IngestInput & { copySkips?: Rec
   const notHere = new Set(judging.candidates.map((c) => c.id).filter((id) => {
     try { return getSource(ctx.app, id).spaceId !== ctx.run.spaceId || !!sourceRoute(ctx.app, id)?.pending; } catch { return true; }
   }));
-  (await findings()).noteIngestRead(ctx.app, user, reading.filter((x) => !notHere.has(x.sourceId)));
+  const read = await findings();
+  await follow?.finish(notHere);
+  read.noteIngestRead(ctx.app, user, reading.filter((x) => !notHere.has(x.sourceId)));
   // One batch of 整理 per chat it wrote findings about: chats it said nothing about an item for long enough are put down.
   try { (await places()).settleIngestBatch(ctx.app, ctx.run.id); } catch (e) { ctx.event("status", { text: `事项跟进的群没有更新：${(e as Error).message}` }); }
   if (precheck?.audit) labelPrecheckAudit(ctx, precheck.audit);

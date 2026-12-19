@@ -6,6 +6,7 @@ import { parseLineRef, refsVisible, FINDING_KIND_LABELS, type FindingKind, type 
 import { findItem } from "../../../context/items/store.ts";
 import { ingestRead, noteIngestRead, type IngestReads } from "../../../context/sources/store.ts";
 import { descendantIds } from "../../../context/items/tree.ts";
+import type { IngestItem } from "./sources.ts";
 
 /**
  * 事项跟进读整理结果 (docs/v2/context/source-findings.md, 第二期): what 整理 already read of an item's chats and
@@ -83,11 +84,12 @@ export function newFindings(app: App, item: { id: string; userId: string }, mark
       and (created_at > ? or (created_at = ? and id > ?)) and created_at < ?
     order by created_at, id limit ?`, JSON.stringify(tree), mark.at, mark.at, mark.id, before, MAX_FINDINGS * 2);
   const cache = new Map<string, boolean>();
-  const runs = new Map<string, { kind: string; status: string; started: string; itemId: unknown }>();
+  type Origin = { kind: string; status: string; started: string; input: { itemId?: string; followItems?: IngestItem[] } };
+  const runs = new Map<string, Origin | null>();
   const runOf = (id: string) => {
     if (!runs.has(id)) {
-      const r = one<{ kind: string; status: string; started: string; item: string | null }>(app.db, "select kind,status,coalesce(started_at,created_at) started,json_extract(input,'$.itemId') item from runs where id=?", id);
-      runs.set(id, r ? { kind: r.kind, status: r.status, started: r.started, itemId: r.item } : { kind: "", status: "", started: "", itemId: null });
+      const r = one<{ kind: string; status: string; started: string; input: string }>(app.db, "select kind,status,coalesce(started_at,created_at) started,input from runs where id=?", id);
+      runs.set(id, r ? { ...r, input: json<Origin["input"]>(r.input, {}) } : null);
     }
     return runs.get(id)!;
   };
@@ -98,7 +100,10 @@ export function newFindings(app: App, item: { id: string; userId: string }, mark
     const by = r.run_id ? runOf(r.run_id) : null;
     if (by?.kind === "ingest" && by.status === "running" && at.getTime() - Date.parse(by.started) < ingestWaitMs(app)) { waiting = true; break; }
     through = { at: r.created_at, id: r.id };
-    if (by?.kind === "item-follow" && by.itemId === item.id) continue;
+    if (by?.kind === "item-follow" && by.input.itemId === item.id) continue;
+    // 只略过这一轮替这件事项跟过的材料，别的事项和前面没读的整理结果仍按原顺序交接。
+    if (by?.kind === "ingest" && by.status === "done" &&
+      by.input.followItems?.some(i => i.itemId === item.id && i.parts.some(p => p.source === r.source_id))) continue;
     const refs = json<string[]>(r.refs, []);
     if (!refsVisible(app, item.userId, refs, spaces, cache)) continue;
     const parsed = refs.map(parseLineRef).filter((x): x is LineRef => !!x);

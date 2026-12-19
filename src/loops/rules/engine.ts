@@ -148,9 +148,10 @@ async function consider(app: App, rule: Rule, e: RuleEvent) {
   if (rule.actions.every(a => a.type === "guest")) return;
   if (rule.temporary && rule.temporary.expiresAt < e.at) return;
   // Someone asked the bot directly: it answers, the rules stay out of it (core/handling.ts REPLY_ORDER).
-  // Capture may see a guest question before the bot marks it addressed.
+  // Capture may see a guest question before the bot marks it addressed. A rule that belongs to something
+  // else (a situation's signal) is never skipped here: it yields to the answer in its own way.
   const guestQuestion = e.sender?.guest && (e.message?.mentionsBot || e.message?.botWillAnswer);
-  if (e.kind === "message" && (guestQuestion || (!(rule.origin && "kind" in rule.origin) && addressed(app, e.key)))) {
+  if (e.kind === "message" && !(rule.origin && "kind" in rule.origin) && (guestQuestion || addressed(app, e.key))) {
     noteYield(app, { event: e.key.replace(/^lark:/, ""), actor: "rule", to: HANDLERS.direct, reason: "有人 @ 了机器人，由当场回答的那一轮处理，规则不再看" });
     return;
   }

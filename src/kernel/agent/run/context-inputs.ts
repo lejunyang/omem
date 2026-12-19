@@ -1,6 +1,6 @@
 // 运行和会话入口按槽取登记的注入实现：这里构造各槽的专有输入；取数的条件和时点照原入口。
 import type { App } from "../../../core/app.ts";
-import { contextDeclarations, contextInjection } from "../../modules/context-registry.ts";
+import { contextDeclarations, contextInjection, taskSkills } from "../../modules/context-registry.ts";
 import { matchesContextCondition, type ConditionInput } from "../../modules/context-conditions.ts";
 import { contextActive } from "../../modules/context-state.ts";
 import { observeInjectionRender } from "../../base/diagnostics/injection-observability.ts";
@@ -80,7 +80,9 @@ export function injected<S extends Slot, I extends InjectionInput<S> & Condition
   if (!binding) throw new Error(`context 注入 ${id} 槽 ${input.slot} 没有登记实现`);
   if (binding.value.mode === "async") throw new Error(`context 注入 ${id} 槽 ${input.slot} 是 async 端口，运行和会话入口同步拼接`);
   if (!matchesContextCondition(injection.condition ?? {}, input.slot, input)) return "";
-  const rendered = replayBlock(input.replayInjection, id, binding.value.render(input) as string);
+  const text = binding.value.render(input) as string;
+  const rendered = replayBlock(input.replayInjection, id, text && injection.taskSkill
+    ? `${text}\n\n${readSkill(input.app, injection.taskSkill).body}` : text);
   if (rendered.length) observeInjectionRender(input.app, injection.id, input.slot, rendered.length, binding.value.renderedItems?.(input));
   return rendered;
 }
@@ -121,7 +123,8 @@ export function environmentBlocks(base: InjectionBase, input: EnvironmentInputs)
   const { guest, boardAccess, shadow, replay, namedSkills } = input;
   const mounted = guest || !tools.has("read_skill") ? [] : mountedSkills(app, input.skillSpaces);
   const mountedNames = mounted.map(s => s.name);
-  const index = !tools.has("read_skill") ? { entries: [], groups: {} } : skillIndexEntries(app, mountedNames, input.skillsOutside ?? skillsOutsideScope(app, namedSkills, []), guest ? namedSkills : undefined);
+  const attached = [...taskSkills()].filter(name => !namedSkills?.includes(name));
+  const index = !tools.has("read_skill") ? { entries: [], groups: {} } : skillIndexEntries(app, [...mountedNames, ...attached], input.skillsOutside ?? skillsOutsideScope(app, namedSkills, []), guest ? namedSkills : undefined);
   // The person's own skills (personal-skills.ts), in runs for them only: not a guest's turn, a borrowed device, a shadow run or a replay arm.
   const personalSkills = !tools.has("read_skill") || guest || boardAccess || shadow || replay ? "" : extensions("personalSkillLines").map(lines => lines(app, input.userId)).filter(Boolean).join("\n");
   const agents = input.roleName === "assistant" && !input.spec && input.agentUse ? listAgentSpecs(app) : [];
@@ -139,11 +142,12 @@ export function environmentBlocks(base: InjectionBase, input: EnvironmentInputs)
 }
 
 /** task 槽：相关记忆和相近技能，接在任务正文后面。hits 的引用已由调用方按现在的材料改写（passive.ts citedHits）。 */
-export function taskBlocks(base: InjectionBase, input: { task: string; hits: MemoryHits; canRecall: boolean; suggest: boolean; replay: boolean; skillHits: SkillsSuggestTaskEntryInput["taskHits"] }): string[] {
+export function taskBlocks(base: InjectionBase, input: { task: string; hits: MemoryHits; canRecall: boolean; suggest: boolean; replay: boolean; skillHits: SkillsSuggestTaskEntryInput["taskHits"]; ingestItems?: string[] }): string[] {
   const task = { ...base, slot: "task" as const, task: input.task };
   return [
     injected<"task", PassiveTaskEntryInput & ConditionInput>("memory.passive", { ...task, hits: input.hits, canRecall: input.canRecall }),
     injected<"task", SkillsSuggestTaskEntryInput & ConditionInput>("skills.suggest", { ...task, suggest: input.suggest, replay: input.replay, taskHits: input.skillHits }),
+    ...(input.ingestItems ? [injected("items.ingest", { ...task, items: input.ingestItems })] : []),
   ];
 }
 

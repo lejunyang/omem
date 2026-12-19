@@ -21,7 +21,7 @@ import { retractFindingAs } from "../../../src/context/sources/findings.ts";
 import { ingestChatContext } from "../../../src/context/sources/intake/ingest-context.ts";
 import { saveContext } from "../../../src/loops/intake/listen.ts";
 import { setItemListening } from "../../../src/loops/intake/listen-items.ts";
-import { testApp } from "../../helpers.ts";
+import { testApp, testHome } from "../../helpers.ts";
 
 const apps: App[] = [];
 const MIN = 60_000;
@@ -34,7 +34,8 @@ afterEach(async () => {
 
 /** An item in a flow that follows the 退款改造群 chat, and a decision model that would call every batch unrelated. */
 async function setup() {
-  const app = testApp(); apps.push(app);
+  // 未装载技能的精读仍把整理结果交给独立跟进。这组用例验证这条路径。
+  const app = testApp(testHome({ context: { disabled: ["skills"] } })); apps.push(app);
   const item = upsertItem(app, undefined, { title: "示例商城退款改造", detail: "部分发货的订单也能退款" }, "user");
   const src = appendToSource(app, { spaceId: "personal", kind: "chat", uri: "lark:oc_refund", title: "退款改造群", lines: ["原来的需求"], meta: { chatId: "oc_refund" } });
   run(app.db, "insert into lark_messages(message_id,chat_id,source_id,line,content,create_ms) values('history','oc_refund',?,1,'原来的需求',?)", src.id, Date.now() - 3600_000);

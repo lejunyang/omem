@@ -49,6 +49,7 @@ import { distillNominationProposalKind } from "../context/wiki/distill/proposal-
 
 // 追加材料排队时，同步问各环节这个人正在跟什么。
 extend("items", "ingestItemsFollowing", itemsFollowing);
+extend("items", "ingestFollow", async (...args) => (await import("../loops/flows/follow/index.ts")).ingestFollow(...args));
 extend("intake", "ingestChatWatch", listenReason);
 extend("situations", "ingestChatWatch", situationReason);
 extend("sources", "groupUserCount", groupUserCount);

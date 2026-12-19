@@ -80,6 +80,37 @@ it("按三类后台运行数产出和安静占比，输入取每次最后一条�
   expect(insightBreakdown(app, "owner", period, "yield:item-follow:ratio").records.map(r => r.id).sort()).toEqual(["item-follow-2", "item-follow-3"]);
 });
 
+it("精读按事项去重、按变化逐条计数，合掉的跟进含预判跳过的批次，明细回到精读运行", () => {
+  const member = createUser(app, { id: "member-f", name: "小林" });
+  createSpace(app, { id: "shared", name: "项目 A" });
+  addMember(app, "shared", member.id);
+  for (const id of ["read", "skipped", "failed", "other"]) {
+    task(id, "ingest", id === "other" ? "owner" : member.id, "shared");
+    run(app.db, "update runs set output=? where id=?", JSON.stringify({
+      followRuns: id === "read" ? 2 : 1, ...(id === "skipped" ? { ingestOutcome: "skipped" } : {}),
+    }), id);
+  }
+  run(app.db, "update runs set status='failed' where id='failed'");
+  run(app.db, "insert into items(id,user_id,space_id,kind,title,created_at,updated_at) values('i1',?,'shared','todo','项目 A',?,?)", member.id, at, at);
+  for (const [type, origin] of [["deadline", "follow"], ["blocker", "follow"], ["info", "context"]]) {
+    run(app.db, "insert into item_changes(id,item_id,at,type,summary,refs,run_id,updated_at,origin) values(?,'i1',?,?,'进展','[]','read',?,?)",
+      type, at, type, at, origin);
+  }
+  run(app.db, "insert into item_events(item_id,at,kind,text,run_id) values('i1',?,'updated','改期','read')", at);
+  run(app.db, "insert into item_update_proposals(id,item_id,user_id,from_space,run_id,note,source_refs,status,created_at) values('p1','i1',?,'shared','read','进展','[]','apply',?)", member.id, at);
+  const [s] = insights(app, member.id, period, onlyYield).sections;
+  expect(Object.fromEntries(s.metrics.map(m => [m.key, m.value]))).toMatchObject({
+    "yield:ingest:items": 1, "yield:ingest:itemChanges": 2, "yield:ingest:followRuns": 3, "yield:ingest:quiet": 1,
+  });
+  const detail = insightBreakdown(app, member.id, period, "yield:ingest:followRuns");
+  expect(detail).toMatchObject({ label: "精读顺手做掉的事项跟进", total: 2, value: 3 });
+  expect(detail.records).toEqual(expect.arrayContaining([
+    expect.objectContaining({ id: "read", link: "#/runs/read", value: 2 }),
+    expect.objectContaining({ id: "skipped", link: "#/runs/skipped", value: 1 }),
+  ]));
+  expect(insightBreakdown(app, member.id, period, "yield:ingest:itemChanges").records).toMatchObject([{ id: "read", value: 2 }]);
+});
+
 it("按档位数可见材料和实际精读的批次，同档去重，轻判跳过只算材料", () => {
   const member = createUser(app, { id: "member-d", name: "小林" });
   createSpace(app, { id: "shared", name: "项目 A" });

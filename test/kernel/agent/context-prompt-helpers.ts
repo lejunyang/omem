@@ -30,7 +30,7 @@ export const branches = [
   "session-first", "session-continue", "session-rebuild", "experience-over-threshold",
   "with-vectors", "without-vectors", "guest", "member", "with-profile",
   "board", "shadow", "replay", "with-focus", "without-focus", "work-state-updated", "scene-capability-changed",
-  "task-with-vectors", "task-without-vectors", "task-experience-over-threshold", "guest-role",
+  "task-with-vectors", "task-without-vectors", "task-experience-over-threshold", "guest-role", "task-ingest",
 ] as const;
 export type Branch = typeof branches[number];
 export type PromptReceipt = { system: string; message: string; systemSent: boolean };
@@ -165,7 +165,8 @@ export async function generatePrompt(branch: Branch, real = false) {
       server = await startServer(app, { port: 0, quiet: true });
     }
     if (["board", "shadow", "replay", "guest-role"].includes(branch) || branch.startsWith("task-")) {
-      await runRole(app, { role: branch === "guest-role" ? "guest" : "assistant", userId: "owner", spaceId: "project-a", runId: null, profileId: "baseline", task: "核对项目 A 的配送验收。",
+      await runRole(app, { role: branch === "guest-role" ? "guest" : branch === "task-ingest" ? "ingest" : "assistant", userId: "owner", spaceId: "project-a", runId: null, profileId: "baseline", task: "核对项目 A 的配送验收。",
+        ...(branch === "task-ingest" ? { scene: { kind: "ingest" as const, chat: false }, denyTools: ["classify_source", "list_spaces"] } : {}),
         ...(branch === "board" ? { boardAccess: "read" as const } : {}),
         ...(branch === "shadow" ? { shadow: { parentRunId: null } } : {}),
         ...(branch === "replay" ? { replay: { view: { asOf: FIXED_NOW }, tools: ["search", "read_source", "read_skill", "recall"] } } : {}) });
