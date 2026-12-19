@@ -1,5 +1,6 @@
+import type { App } from "../../../../core/app.ts";
 import { one } from "../../../../core/db.ts";
-import { OWNER } from "../../../../core/users.ts";
+import { nameForOthers, OWNER } from "../../../../core/users.ts";
 import { larkOpenIdOf } from "../identity/open-id.ts";
 import { HttpError, truncate } from "../../../../core/util.ts";
 import { cancelAsk, markAskSent } from "../../../../kernel/asks/asks.ts";
@@ -13,7 +14,7 @@ import { commandCard } from "../cards/renderers/command-cards.ts";
 import { loginDestination, sendAiLoginCard, sendAiLoginStatus } from "../identity/lark-ai-login.ts";
 import { credentialChatOf, remindHolderInGroup } from "../identity/lark-credential-confirm.ts";
 import { applyCardMentions, resolveMention } from "../identity/lark-people.ts";
-import { buildCard, closeInteraction, larkOwnerOpenId, larkPrivateChat, recordInteraction, sendLark, updateLarkCard } from "../messages/lark-send.ts";
+import { buildCard, closeInteraction, larkClientFor, larkOwnerOpenId, larkPrivateChat, recordInteraction, sendLark, updateLarkCard } from "../messages/lark-send.ts";
 import { larkConfig } from "../module/config.ts";
 // Only for the load order: lark-asks.ts loads the host first, so legacy-cards.ts has finished loading before the other hooks register in it.
 import "../cards/lark-asks.ts";
@@ -29,14 +30,39 @@ import { registerLegacyCard, type LegacyCard } from "../cards/legacy-cards.ts";
 // takes an approver named lark:<owner> for the owner and offers him the wider grants.
 registerApprovalOwner((app) => larkOwnerOpenId(app, "main"));
 
+function cardIds(app: App, userId: string, bot: string | null) {
+  const openId = userId === OWNER ? larkOwnerOpenId(app, "main") : larkOpenIdOf(app, userId);
+  if (!openId) return;
+  const larkUser = one<{ id: string }>(app.db, "select user_id id from lark_people where bot_open_id = ? and user_id is not null limit 1", openId)?.id;
+  return { lark: !bot || bot === "main" ? openId : larkUser, larkIds: [openId, ...(larkUser ? [larkUser] : [])] };
+}
+
 extend("lark", "commandApprovals", {
   approverIds(app, userId, name, bot) {
-    const main = !bot || bot === "main";
-    const openId = userId === OWNER ? larkOwnerOpenId(app, "main") : larkOpenIdOf(app, userId);
-    if (!openId) throw new HttpError(400, `${name} 在 omem 里没有关联飞书账号，没法在卡片上批准`);
-    const larkUser = one<{ id: string }>(app.db, "select user_id id from lark_people where bot_open_id = ? and user_id is not null limit 1", openId)?.id;
-    if (!main && !larkUser) throw new HttpError(400, `机器人 ${bot} 认不出 ${name}：这张审批卡片改用主机器人发`);
-    return { lark: main ? openId : larkUser!, larkIds: [openId, ...(larkUser ? [larkUser] : [])] };
+    const ids = cardIds(app, userId, bot);
+    if (!ids) throw new HttpError(400, `${name} 在 omem 里没有关联飞书账号，没法在卡片上批准`);
+    if (!ids.lark) throw new HttpError(400, `机器人 ${bot} 认不出 ${name}：这张审批卡片改用主机器人发`);
+    return { lark: ids.lark, larkIds: ids.larkIds };
+  },
+  async guestApprovers(app, chatId, bot, users) {
+    const people = users.flatMap(userId => {
+      const ids = cardIds(app, userId, bot);
+      return ids?.lark ? [{ userId, name: nameForOthers(app, userId), lark: ids.lark, larkIds: ids.larkIds }] : [];
+    });
+    if (!people.length) return [];
+    // 主机器人的 open_id 只在自己的应用里有效，其他机器人按租户内的 user_id 查群成员。
+    const client = larkClientFor(bot ?? "main");
+    const type = !bot || bot === "main" ? "open_id" : "user_id";
+    const members = new Set<string>();
+    let token: string | undefined;
+    do {
+      const page = await client.im.chatMembers.get({ path: { chat_id: chatId },
+        params: { member_id_type: type, page_size: 100, page_token: token } });
+      if (page.code || page.data.trigger_security_conf_limit) throw new HttpError(400, "无法确认审批人所在的群");
+      for (const m of page.data.items) members.add(m.member_id);
+      token = page.data.has_more ? page.data.page_token : undefined;
+    } while (token);
+    return people.filter(p => members.has(p.lark));
   },
   async send(app, askId, c, runId) {
     if (!larkConfig(app).enabled || !c.lark) return;

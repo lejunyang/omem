@@ -11,7 +11,7 @@ import { commandRateLimited, commandFailedElsewhere, commandSucceeded, learnedTr
 import type { CommandOutcomeCall } from "../../../../packages/plugin-sdk/credential.ts";
 import { alreadyResumed, waitForCredential } from "./credential-wait.ts";
 import { reportTrouble, undeclaredDenial } from "../run/run-trouble.ts";
-import { digest, executableName, field } from "../commands/operation-policy.ts";
+import { digest, executableName, field, operationWho } from "../commands/operation-policy.ts";
 
 import type { ToolContext } from "../../tools/context.ts";
 import { nameForOthers, OWNER, userName } from "../../../core/users.ts";
@@ -28,7 +28,7 @@ export function reportable(ctx: ToolContext) {
  * runs on the owner's login only after the owner approves that call (command-gate.ts).
  */
 export function guestCredential(ctx: ToolContext, name: string, args: string[] = []) {
-  if (ctx.commandHomeUser !== null || ctx.actor !== "agent" || !ctx.runId || ctx.role === "guest" || ctx.shadow || ctx.view || ctx.boardAccess ||
+  if (ctx.commandHomeUser !== null || ctx.actor !== "agent" || !ctx.runId || (ctx.role === "guest" && !operationWho(ctx).guestSpec) || ctx.shadow || ctx.view || ctx.boardAccess ||
       beneficiaryFor(ctx) !== OWNER) return undefined;
   return credentialCommand(name, args);
 }

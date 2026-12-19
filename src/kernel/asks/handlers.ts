@@ -15,7 +15,7 @@ export const disabledAskModule = (handler: string | null) => handler ? disabledH
 
 /** The host acts on these answers instead of sending them to an agent as a message. */
 type AskHandler = (app: App, ask: Ask, context: Record<string, unknown>) => Promise<void>;
-type AskGuard = (app: App, ask: Ask, context: Record<string, unknown>, by: string, answer: Ask) => void;
+type AskGuard = (app: App, ask: Ask, context: Record<string, unknown>, by: string, answer: Ask, viaCommandCard?: boolean) => void;
 type AnswerScope = (app: App, context: Record<string, unknown>, answer: () => Promise<Ask>) => Promise<Ask>;
 /** A small receipt or state change that must commit with the answer. The handler still delivers it. */
 type AnswerCommit = (app: App, ask: Ask, context: Record<string, unknown>) => string | undefined;

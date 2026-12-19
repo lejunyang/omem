@@ -1,8 +1,13 @@
 import { expect, it } from "vitest";
+import { setLarkBotClient } from "../../../src/adapters/channels/lark/messages/lark-send.ts";
 import { callTool, revokeToolToken } from "../../../src/agents/tools.ts";
 import { createSpace, updateSpace } from "../../../src/core/spaces.ts";
+import { createUser } from "../../../src/core/users.ts";
+import { registerCredential } from "../../../src/kernel/agent/credentials/credential-registry.ts";
 import { requireGuestSpec, saveAgentSpec, saveRaw, saveSkill } from "../../../src/kernel/agent/prompt/specs.ts";
 import { prepareRun } from "../../../src/kernel/agent/run/prepare.ts";
+import { createRun } from "../../../src/kernel/agent/run/runs.ts";
+import { saveRole } from "../../../src/kernel/identity/permissions.ts";
 import { toolContextForToken } from "../../../src/kernel/tools/tokens.ts";
 import { testApp } from "../../helpers.ts";
 
@@ -16,7 +21,7 @@ it("checks guest settings on structured and raw saves, including tool groups and
     expect(() => saveAgentSpec(app, { ...profile, tools: [] }, "user")).toThrow(/tools/);
     expect(() => saveAgentSpec(app, { ...profile, guest: { commands: ["help", "as"] } }, "user")).toThrow(/\/as/);
     for (const tool of ["run_agent", "ask_agent", "dispatch_work", "browser_replay", "borrow_browser_profile", "web_read",
-      "delegate_code", "remember", "write_page", "save_skill", "lark_send", "request_command_approval",
+      "delegate_code", "remember", "write_page", "save_skill", "lark_send",
       "lark_read", "lark_doc_fetch", "wait_answer", "act_as", "flow_start", "save_rule", "plugin_put"]) {
       expect(() => saveAgentSpec(app, { name: profile.name, tools: [tool] }, "user"), tool).toThrow(tool);
     }
@@ -26,6 +31,67 @@ it("checks guest settings on structured and raw saves, including tool groups and
     saveAgentSpec(app, { ...profile, status: "draft" }, "user");
     expect(() => requireGuestSpec(app, profile.name)).toThrow(/启用/);
   } finally { app.db.close(); }
+});
+
+it("访客名单只收凭据插件登记的命令，结构化保存和原文保存都指出出错的项", () => {
+  const app = testApp();
+  const drop = registerCredential("fixture", { id: "account", name: "示例账号", login: async () => ({ user: "demo" }), provides: { commands: [{ name: "acct" }] } });
+  app.config.security.protectedCommands = [{ name: "other-cli", state: [], loginEnv: [] }];
+  try {
+    const allow = [{ command: "acct", prefix: ["user", "get"] }];
+    const spec = saveAgentSpec(app, { ...profile, guest: { allow, approver: "members" } }, "user");
+    expect(spec.guest).toMatchObject({ allow, approver: "members" });
+    expect(() => saveAgentSpec(app, { ...profile, tools: ["group:lark-msg"] }, "user")).toThrow("request_command_approval");
+    for (const command of ["other-cli", "unknown"]) {
+      expect(() => saveAgentSpec(app, { ...profile, guest: { allow: [...allow, { command }] } }, "user")).toThrow(`第 2 项的命令「${command}」`);
+    }
+    for (const entry of ["{}", "null", "{ command: ' ' }", "{ command: acct, prefix: [''] }", "{ command: acct, prefix: [] }", "{ command: unknown }"]) {
+      const raw = `---\ndescription: 答疑\ntools: [search]\nguest:\n  allow: [{command: acct}, ${entry}]\n---\n查资料。`;
+      expect(() => saveRaw(app, "agent", profile.name, raw), entry).toThrow(/"allow",\s+1|第 2 项/);
+    }
+    expect(requireGuestSpec(app, profile.name).guest).toEqual(spec.guest);
+  } finally { drop(); app.db.close(); }
+});
+
+it("有档案管理权的成员不能通过 save_agent 授予访客命令权限", async () => {
+  const app = testApp();
+  try {
+    saveRole(app, { id: "profiles", name: "档案管理", scope: "global", permissions: ["agents.manage"] });
+    createUser(app, { id: "member", name: "小林", role: "profiles" });
+    const ctx = { app, actor: "agent" as const, userId: "member", runId: null, spaceId: "personal", spaces: null, tools: null };
+    for (const guest of [{ allow: [{ command: "acct" }] }, { approver: "members" }]) {
+      const denied = await callTool(ctx, "save_agent", { ...profile, guest });
+      expect(denied.isError).toBe(true);
+      expect(denied.text).toContain("只有本人能设置访客命令");
+    }
+  } finally { app.db.close(); }
+});
+
+it("访客档案明确列出的命令工具可以用，申请审批限提问的群和机器人", async () => {
+  const app = testApp();
+  app.baseUrl = "http://127.0.0.1:1";
+  const drop = registerCredential("fixture", { id: "account", name: "示例账号", login: async () => ({ user: "demo" }),
+    ownerLogin: async () => ({ user: "demo" }), provides: { commands: [{ name: "acct" }, { name: "other-cli" }] } });
+  const tools = ["run_protected_command", "request_command_approval"];
+  const spec = saveAgentSpec(app, { ...profile, tools, guest: { allow: [{ command: "acct", prefix: ["user", "get"] }] } }, "user");
+  const runId = createRun(app, { kind: "guest", userId: "owner", spaceId: "personal", title: "访客提问",
+    input: { guestSpec: spec.name, chatId: "oc_project", bot: "duty" } }).id;
+  const prep = prepareRun(app, { actor: { spec }, role: "guest", guestTurn: true, userId: "owner", runId, spaceId: "personal" });
+  setLarkBotClient("duty", { im: { message: { get: async () => ({ data: { items: [{ chat_id: "oc_other" }] } }) } } } as never);
+  try {
+    expect([...prep.tools]).toEqual(tools);
+    expect(prep.mcp.env).toMatchObject({ OMEM_GUEST_SPEC: spec.name });
+    expect(prep.system).toContain("acct user get");
+    expect(prep.system).not.toContain("other-cli");
+    const ctx = toolContextForToken(app, prep.token)!;
+    for (const target of [{ chat_id: "oc_other" }, { reply_to: "om_other" }]) {
+      const denied = await callTool(ctx, "request_command_approval", { ...target, command: "acct", args: ["user", "get"],
+        approvers: ["本人"], title: "查询", summary: "查项目 A 的资料" });
+      expect(denied.isError).toBe(true);
+      expect(denied.text).toContain("本次任务不能往这个飞书会话发消息");
+    }
+    expect(ctx.larkChats).toEqual([]);
+  } finally { setLarkBotClient("duty", null); revokeToolToken(prep.token); drop(); app.db.close(); }
 });
 
 it("gives the guest token only profile tools, with no hidden skill, space, personal login or external MCP", async () => {

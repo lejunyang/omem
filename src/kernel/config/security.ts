@@ -33,6 +33,7 @@ const pattern = z.string().max(2000).refine(s => { try { new RegExp(s); return t
 const names = z.array(z.string().min(1).max(200)).max(200);
 export const jsonPattern = z.object({ jsonPath: z.string().max(500).regex(jsonPathPattern), regex: pattern }).strict();
 export const operationScopeSchema = z.object({ members: names.optional(), roles: names.optional(), spaces: names.optional(), backends: names.optional(),
+  guest: z.literal(true).optional(), guestSpec: z.string().min(1).optional(),
   skill: z.string().regex(/^[a-z0-9][a-z0-9-]{0,47}$/).optional() }).strict();
 export const operationRuleSchema = z.object({
   id: z.string().min(1).max(200), revision: z.number().int().positive(), enabled: z.boolean(), title: z.string().max(1000).optional(),

@@ -68,7 +68,8 @@ async function runWith(ctx: Caller, entry: Entry, args: string[], holder: string
     const approved = rule.action === "approve" && (holder === ctx.userId || owner && !!event?.ownerApproved || !!event?.holderApproved);
     if (rule.action !== "allow" && rule.action !== "log" && !approved) throw new Error("持有人的命令规则需要另行放行");
     if (holder !== ctx.userId && !event?.ownerApproved && !event?.holderApproved) noteOperationFactHit(app, runId, ctx.operation ?? null);
-    if (event) {
+    // Guest profile calls already have a per-holder audit and run event at the gate.
+    if (event && !(event.holderApproved && ctx.role === "guest")) {
       const detail = { runId, holder, command: command.name, argsHash: digest(args), resource: commandResource(command, args) ?? null, reason: event.reason };
       if (event.audited) audit(app, ctx.userId, event.audited, method.kind, detail);
       addRunEvent(app, runId, "status", { ...detail, text: event.text, ...(event.failed ? { failed: event.failed } : {}) });

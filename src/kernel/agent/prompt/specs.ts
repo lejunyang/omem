@@ -1,5 +1,5 @@
 import { validatePolicy } from "./ai-policy.ts";
-import { guestSchema, validateGuestSpec } from "./guest-policy.ts";
+import { guestSchema, validateGuestCommands, validateGuestSpec } from "./guest-policy.ts";
 import { classPolicySchema, classSchema, specAiSchema } from "../ai/ai-policy-schema.ts";
 import { toolSections } from "./instruction-sections.ts";
 import { mountedSkillsText, skillIndexText, type SkillIndexEntry, type SkillIndexGroups } from "./skill-text.ts";
@@ -175,13 +175,13 @@ function checkProfileWrite(app: App, name: string, plugin?: unknown) {
   if (existsSync(file)) checkProfile(app, name, splitFrontmatter(readFileSync(file, "utf8")).meta.plugin, true);
   checkProfile(app, name, plugin, true);
 }
-
 export function saveAgentSpec(app: App, input: Partial<z.input<typeof agentSpecSchema>> & { name: string; prompt?: string }, actor: "user" | "agent" = "agent") {
   checkSpecName(input.name);
   checkProfileWrite(app, input.name, input.plugin);
   const prev = findAgentSpec(app, input.name);
   const { prompt, ...rest } = input;
   const merged = agentSpecSchema.parse({ ...(prev ?? {}), ...Object.fromEntries(Object.entries(rest).filter(([, v]) => v !== undefined)) });
+  validateGuestCommands(merged.guest);
   // `group:<id>` is expanded when the profile runs (tool-help.ts expandTools): a group that does not exist would silently give nothing.
   if (merged.ai) {
     const classId = merged.class ?? "agents";
@@ -605,7 +605,7 @@ export function saveRaw(app: App, kind: "agent" | "skill", name: string, raw: st
   const { meta, body } = splitFrontmatter(raw);
   if (kind === "agent") {
     checkProfileWrite(app, name, meta.plugin);
-    agentSpecSchema.parse({ ...meta, name });
+    validateGuestCommands(agentSpecSchema.parse({ ...meta, name }).guest);
     if (!body) throw new HttpError(400, "需要写 system prompt（正文）");
     mkdirSync(agentsDir(app), { recursive: true });
     writeFileSync(join(agentsDir(app), `${name}.md`), raw.endsWith("\n") ? raw : raw + "\n");
