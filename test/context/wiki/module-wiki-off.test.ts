@@ -330,7 +330,7 @@ it("关闭后重启取消排队的 Wiki 运行，保留页面、提名和生成�
   run(app.db, "insert into wiki_questions(id,space_id,page,question,source,status,created_at,updated_at,run_id) values('wq1','personal','guide','项目 A 的口径是什么','write','open',?,?,?)", at, at, writer.id);
   run(app.db, "insert into wiki_questions(id,space_id,page,question,source,status,created_at,updated_at,run_id) values('wq2','personal','guide','示例流程是什么','write','open',?,?,?)", at, at, written.id);
   run(app.db, "insert into wiki_coverage_tries(space_id,source_id,at,generation_id) values('personal','s1',?,'g1')", at);
-  run(app.db, "insert into page_corrections(id,space_id,slug,wrong,right,by,at,updated_at) values('pc1','personal','guide','三天','五天','owner',?,?)", at, at);
+  run(app.db, `insert into page_corrections(id,space_id,slug,wrong,"right","by",at,updated_at) values('pc1','personal','guide','三天','五天','owner',?,?)`, at, at);
   run(app.db, `insert into distill_nominations(id,kind,conclusion,why,detail,target,space_id,origin_space,refs,status,created_at,updated_at,tries,write_run)
     values('n1','data','按用户去重统计','统一统计口径','先按用户去重',null,'personal','personal','[]','pending',?,?,1,?)`, at, at, writer.id);
   run(app.db, "insert into distill_leads(id,kind,ref_id,space_id,created_at) values('l1','file','s1','personal',?)", at);

@@ -33,11 +33,12 @@ describe("passive recall", () => {
     const { app, ids } = await setup();
     const input = { text: "项目 A 周二发布前要做什么？", spaces: ["personal"], userId: "owner", threshold: 0, limit: 3 };
     const carried = async () => (await passiveRecall(app, input)).map(h => h.memory.id);
-    vi.useFakeTimers({ toFake: ["Date"] });
+    const at = Date.now();
+    vi.useFakeTimers({ toFake: ["Date"], now: at - 91 * 86_400_000 });
     try {
       recordRecalls(app, [ids.other, ids.deploy], { runId: "old", via: "passive" });
       markUsed(app, "old", [ids.deploy]);
-      vi.setSystemTime(Date.now() + 91 * 86_400_000);
+      vi.setSystemTime(at);
       for (let i = 0; i < 19; i++) recordRecalls(app, [ids.deploy, ids.pref, ids.other], { runId: `chat-${i}`, via: "passive" });
       const before = await carried();
       expect(new Set(before)).toEqual(new Set([ids.deploy, ids.pref, ids.other]));

@@ -240,6 +240,16 @@ npx vitest run --shard=<片号>/4 --maxWorkers=2 --cache=false
 - 执行 0280–0288，在 `model_sends` 写入计数，再执行 0289–0292。核对 13 条版本记录。旧计数落在空通道，旧召回的 `helped` 为 0，旧页面写入的 `origin` 为空，旧材料的阅读档位和旧档案的 `kind_code` 为空。
 - 版本相同时，`0297-compat-indexes.sql` 按旧定义替换 `rules_full_access`、`flow_runner_deadlines`。用 `pg_get_indexdef` 和基线逐个对照，再次升级核对索引 OID。该脚本只改 PostgreSQL 表达式索引。
 
+### 合并后的定向检查
+
+升级相关 4 个文件 38 条通过。新增表读写的 14 个文件 213 条通过。合并带来的另 30 个文件中 27 个通过、3 个失败，284 条通过、3 条失败。三个失败文件复跑时两种库各过 48 条。
+
+| 用例 | 原因和处理 |
+| --- | --- |
+| `passive-recall` 的 90 天窗口 | 测试把宿主时钟拨快 91 天，真实时间的检索子进程算出的 `statement_timeout` 超过整数范围，报 22023。改为在 91 天前写旧记录，在当前时间检索 |
+| `module-wiki-off` 的重启 | 造数语句把关键字 `right` 当列名，报 42601。沿用产品写法给 `"right"` 和 `"by"` 加双引号 |
+| `heartbeat-handler` 的精读预筛 | 首次返回“还没读到”。同一个用例两库原样复跑通过 |
+
 ### 六万次检索，每次十条结果
 
 - `search_log.results` 的元素由写入方生成，`ref` 是字符串。PostgreSQL 用 `jsonb_array_elements` 展开，直接取 `->>'ref'`。每种活动各存一列去重后的引用，与可见清单关联后计数。
