@@ -108,7 +108,10 @@ export const sessionCommands: Record<string, Command> = {
       const lane = runsInLane(app, thread.id);
       const paired = !inb.asker && !inb.speaker && person !== OWNER && stopPair(app, thread.id, person);
       const whole = person === OWNER && !inb.speaker;
-      const stopped = whole ? lane : lane.filter(r => r.kind === "ask" && !inb.speaker && isTurnAuthor(person, turnPerson(app, r)));
+      const stopped = whole ? lane : lane.filter(r => !inb.speaker && (
+        r.kind === "ask" && isTurnAuthor(person, turnPerson(app, r)) ||
+        r.kind === "guest" && r.input.guestSpec && r.input.senderId && person === `guest:${r.input.senderId}`
+      ));
       const count = whole ? stopConversationRuns(app, thread.id) : stopped.map(r => cancelRun(app, r.id)).length + (paired ? 1 : 0);
       if (!count && lane.length) return `只有这轮的发起人或${nameForOthers(app, OWNER)}可以停止它。`;
       // Each stopped turn says “已停止” under its own question, with its run id: a second line here would only repeat it.
