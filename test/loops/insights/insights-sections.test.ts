@@ -141,3 +141,27 @@ it("知识一块的“看哪类”只留那一类的数，别的块不受影响"
   expect(keys("page").some(k => k.startsWith("knowledge:recall:"))).toBe(false);
   expect(keys("nonsense")).toContain("knowledge:recall:answer");
 });
+
+it("自动带上的知识按所选日期合并各槽，按字数降序画成两张图，只在本人看全库时出现", () => {
+  const a = setup();
+  run(a.db, `insert into injection_renders(day, injection, slot, blocks, chars, items, blocks_without_items) values
+    ('2026-11-04', 'memory.passive', 'turn', 5, 900, 8, 0),
+    ('2026-11-05', 'memory.passive', 'turn', 2, 120, 3, 0),
+    ('2026-11-05', 'memory.passive', 'task', 1, 60, 1, 0),
+    ('2026-11-05', 'skills.index', 'environment', 2, 200, 0, 2),
+    ('2026-11-05', 'sample.block', 'cold', 1, 40, 0, 1)`);
+  const day = { from: "2026-11-05", to: "2026-11-05" };
+  const options = { sections: ["knowledge"] };
+  const section = insights(a, "owner", day, options).sections[0];
+  expect(section.empty).toBeUndefined();
+  type Shown = ReturnType<typeof insights>["sections"][number];
+  const carried = (shown: Shown) => shown.charts.find(chart => chart.title.startsWith("提示里自动带上的知识"));
+  expect(carried(section)).toMatchObject({ kind: "hbar", unit: "字", labels: ["技能", "记忆", "sample.block"], series: [{ name: "字数", values: [200, 180, 40] }] });
+  expect(section.charts.find(chart => chart.title === "各带了几次")).toMatchObject({ labels: ["技能", "记忆", "sample.block"], series: [{ name: "次数", values: [2, 3, 1] }] });
+  const all = carried(insights(a, "owner", filters, options).sections[0])!;
+  expect([all.labels[0], all.series[0].values[0]]).toEqual(["记忆", 1080]);
+  expect(carried(insights(a, "member-a", day, options).sections[0])).toBeUndefined();
+  expect(carried(insights(a, "owner", { ...day, space: "personal" }, options).sections[0])).toBeUndefined();
+  expect(carried(insights(a, "owner", { ...day, model: "model-m" }, options).sections[0])).toBeUndefined();
+  expect(carried(insights(a, "owner", day, { ...options, params: { knowledge: { kind: "memory" } } }).sections[0])).toBeUndefined();
+});

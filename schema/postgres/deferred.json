@@ -1,5 +1,5 @@
 {
-  "sqliteVersion": 287,
+  "sqliteVersion": 288,
   "objects": [
     {
       "name": "chunks_fts",
@@ -1195,6 +1195,11 @@
     },
     {
       "table": "incidents",
+      "column": "rowid",
+      "references": []
+    },
+    {
+      "table": "injection_renders",
       "column": "rowid",
       "references": []
     },

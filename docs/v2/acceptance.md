@@ -5721,6 +5721,7 @@ PATH 上 aad 先找到的是 osdk 的 shim（在宿主上能用）时，执行�
 | sl-03 | 回答引用页面、材料和记忆后结束运行 | 本轮各条记录回填 `cited`，结束清掉内存；以后读取不再归到旧轮 | `test/context/search/search-log.test.ts` |
 | sl-04 | 让记录插入失败；清理超过30天的记录 | 检索结果不变，只警告；每批最多2000条，首次命中保留，两张表不参与设备合并 | `test/context/search/search-log.test.ts`、`test/kernel/peers/pull-complete.test.ts` |
 | sl-05 | 查询页面、有效记忆和口径的合成数据 | 三类漏斗按不同对象去重；旧知识从没命中的数量与最多50条清单一致 | `test/loops/insights/search-log-insights.test.ts` |
+| W1 | 在实例当地同一天发起两次对话。另造两天的注入记录，只查其中一天 | 同一天、同一注入和槽只存一行。字数等于渲染结果的 UTF-16 长度之和，缺条数的块单独计数。本人查看全库时，“知识用上了没有”里“提示里自动带上的知识”两张图只汇总所选日期，同一注入跨槽合计，按字数降序排列。快照排除计数，覆盖后保留本机原值 | `test/kernel/agent/injection-renders.test.ts`、`test/kernel/agent/injection-observability.test.ts`、`test/loops/insights/insights-sections.test.ts`、`test/kernel/peers/pull-complete.test.ts` |
 | sl-06 | 一轮所有检索没打开，另一轮只部分没打开，关联回扫任务 | 次数、占比和整轮数量分开；经 `reply_outcomes.task_id` 关联不同任务，给未完成、更正、补充的件数 | `test/loops/insights/search-log-insights.test.ts` |
 | sl-07 | 成员查漏斗、查无权空间、查候选；本人查候选 | 漏斗只含可见空间和本人期间检索；无权空间和成员候选403；本人候选默认50、最大200 | `test/loops/insights/search-log-insights.test.ts` |
 | sl-08 | 查询六万次检索、每次十个结果的记录 | 漏斗和候选单次各小于1秒，不扫描运行事件 | `test/loops/insights/search-log-insights.test.ts` |

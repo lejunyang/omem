@@ -60,7 +60,7 @@ describe.skipIf(sqliteOnly("设备间拉取按 SQLite 文件打包、合并"))("
     const device = new Set(["pair_doubles", "pair_looks", "pair_checks", "pair_notes", "incidents", "search_log", "search_seen", "browser_watches", "cloud_tool_usage", "egress_runs", "kv", "api_tokens", "lark_cursors", "pull_aliases", "pulled_repositories", "lark_meetings", "lark_meeting_lines", "shares", "source_note_hits", "lark_kb_reads", "lark_kb_pending", "lark_kb_failures", "auth_sessions", "peer_grants", "fed_outbox", "auth_states", "invites", "login_links", "cli_logins", "audit_events", "peer_shares", "change_log", "peer_subscriptions", "peer_aliases", "session_cleanup", "agent_hosts", "remote_recordings", "remote_grants", "lark_doc_subscriptions", "platform_watches", "run_artifacts", "req_tests",
       "credential_kinds", "credential_holds", "credential_onboarding", "credential_access", "credential_run_grants",
       // Local provider keys and reservations: never replay external calls on a pulled device.
-      "web_usage", "web_research_tasks", "model_sends",
+      "web_usage", "web_research_tasks", "model_sends", "injection_renders",
       // Previews run on this device: what an id was started from and its key links (agents/preview-access.ts).
       "preview_records", "preview_keys",
       // What omem learned from failed commands (agents/command-learning.ts): this device's plugins, logins and repositories.
@@ -112,20 +112,28 @@ describe.skipIf(sqliteOnly("设备间拉取按 SQLite 文件打包、合并"))("
     expect(tables.map((t) => t.name).filter((n) => !derived.has(n) && !device.has(n) && !covered.has(n))).toEqual([]);
   });
 
-  it.each([true, false])("keeps model sends local in snapshots and on overwrite (strip=%s)", async strip => {
+  it.each([true, false])("keeps model sends and injection renders local in snapshots and on overwrite (strip=%s)", async strip => {
     const local = testApp(), remote = testApp();
-    for (const [app, n] of [[local, 1], [remote, 2]] as const)
+    for (const [app, n] of [[local, 1], [remote, 2]] as const) {
       run(app.db, "insert into model_sends values('2026-12-19','oneoff','embed','demo','small','ok',?,0,0)", n);
+      run(app.db, "insert into injection_renders values('2026-12-19','work.summary','turn',?,20,0,1)", n);
+    }
     const copy = await snapshot(remote, { parts: ["files"], strip });
     local.db.close();
     remote.db.close();
     try {
       const opened = App.open(copy.dbDir);
-      try { expect(all(opened.db, "select sends from model_sends")).toEqual([]); }
+      try {
+        expect(all(opened.db, "select sends from model_sends")).toEqual([]);
+        expect(all(opened.db, "select blocks from injection_renders")).toEqual([]);
+      }
       finally { opened.db.close(); }
       overwriteLocal(local.home, copy);
       const restored = App.open(local.home);
-      try { expect(all(restored.db, "select sends from model_sends")).toEqual([{ sends: 1 }]); }
+      try {
+        expect(all(restored.db, "select sends from model_sends")).toEqual([{ sends: 1 }]);
+        expect(all(restored.db, "select blocks from injection_renders")).toEqual([{ blocks: 1 }]);
+      }
       finally { restored.db.close(); }
     } finally { cleanupFetched(copy); }
   });
