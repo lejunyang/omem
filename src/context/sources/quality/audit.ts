@@ -9,6 +9,7 @@ import { json, newId, now, truncate } from "../../../core/util.ts";
 import { createRun, registerHandler, type RunContext } from "../../../kernel/agent/run/runs.ts";
 import { stageResult } from "../../../loops/coding/tasks/stage-results.ts";
 import { readPage } from "../../wiki/store.ts";
+import { UNOPENED_PAGE_DAYS, unopenedWikiPages } from "../../search/search-log.ts";
 import { checkPublished, FACT_KINDS, pageChecks, type Finding } from "../../wiki/verify.ts";
 import { auditLevel, levelCandidates } from "./levels.ts";
 import { aiText, aiTextLabel } from "../../../kernel/agent/ai/model-names.ts";
@@ -62,8 +63,9 @@ export type Candidate = {
   runId: string | null;
   ai: string;
   reads: number;
-  /** 0 wrong sibling or unfinished check, 1 corrected sibling or split/off/open page, 2 read by answering runs, 3 the rest. */
+  /** 0 wrong sibling or unfinished check, 1 corrected sibling or split/off/open/unopened page, 2 read by answering runs, 3 the rest. */
   rank: number;
+  unopened?: boolean;
   why: string;
 };
 
@@ -86,27 +88,33 @@ function wikiWritePriority(app: App, spaceId: string, slug: string, kind: string
   return from && from !== slug ? { rank: 1, why: `从 ${from} 页拆出来的新页` } : null;
 }
 
-/** Pages an agent wrote lately on its own that no audit has looked at in this version (one the checker did not finish gets a second try, not a third). */
+/** Recent agent writes and frequently returned, unused pages. Check a version once (twice if unfinished). */
 export function auditCandidates(app: App, at = Date.now(), spaces: string[] | null = null): Candidate[] {
   // Pages are checked by the wiki module's checker: while it is off only levels are audited.
   if (!moduleEnabled("wiki")) return [];
   const cfg = app.config.quality.audit;
+  const unopened = unopenedWikiPages(app, at);
+  // An older page can first reach the threshold long after the usual write window.
+  const sinceWrite = daysAgo(at, cfg.lookbackDays);
   const rows = all<{ space_id: string; slug: string; at: string; run_id: string | null; kind: string | null; ai: string | null; page_kind: string | null }>(
     app.db,
     `select w.space_id, w.slug, w.at, w.run_id, r.kind, r.ai, p.kind as page_kind
      from page_writes w join pages p on p.id = w.space_id || '/' || w.slug left join runs r on r.id = w.run_id
-     where w.at > ? and w.actor = 'agent'
+     where (w.at > ? or w.id in (
+       select (select max(x.id) from page_writes x where x.space_id = u.space_id and x.slug = u.slug)
+       from pages u where u.id in (select value from json_each(?)))) and w.actor = 'agent'
        and w.id = (select max(x.id) from page_writes x where x.space_id = w.space_id and x.slug = w.slug)
        and not exists (select 1 from quality_audits a where a.space_id = w.space_id and a.target = w.slug and a.written_at >= w.at and a.verdict != 'unchecked')
        and (select count(*) from quality_audits a where a.space_id = w.space_id and a.target = w.slug and a.written_at >= w.at and a.verdict = 'unchecked') < 2`,
-    daysAgo(at, cfg.lookbackDays),
+    sinceWrite, JSON.stringify([...unopened.keys()]),
   ).flatMap((r) => {
     if (r.kind === "quality-audit" || (spaces && !spaces.includes(r.space_id))) return [];
     const kind = r.page_kind ?? "page";
     if (!kind || kind === "index" || kind === "log" || r.slug === "index" || r.slug.endsWith("/index")) return [];
-    const priority = r.kind === "wiki-write" ? wikiWritePriority(app, r.space_id, r.slug, kind, r.run_id!) : null;
-    if (r.kind === "wiki-write" && !priority) return [];
-    return [{ ...r, priority }];
+    const priority = r.at > sinceWrite && r.kind === "wiki-write" ? wikiWritePriority(app, r.space_id, r.slug, kind, r.run_id!) : null;
+    const onlyUnopened = r.at <= sinceWrite || (r.kind === "wiki-write" && !priority);
+    if (onlyUnopened && !unopened.has(`${r.space_id}/${r.slug}`)) return [];
+    return [{ ...r, priority, onlyUnopened }];
   });
   if (!rows.length) return [];
   const reads = new Map(
@@ -127,7 +135,10 @@ export function auditCandidates(app: App, at = Date.now(), spaces: string[] | nu
     const key = `${r.space_id}/${r.slug}`;
     if (findSpace(app, r.space_id)?.kind === "worktree") continue;
     const n = reads.get(key) ?? 0;
-    const rank = r.priority?.rank ?? (r.run_id && wrongRuns.has(r.run_id) ? 0 : r.run_id && correctedRuns.has(r.run_id) ? 1 : n > 0 ? 2 : 3);
+    const shows = unopened.get(key);
+    const priority = r.onlyUnopened ? undefined : r.priority?.rank ?? (r.run_id && wrongRuns.has(r.run_id) ? 0 : r.run_id && correctedRuns.has(r.run_id) ? 1 : undefined);
+    const unused = priority === undefined && shows !== undefined;
+    const rank = priority ?? (unused ? 1 : n > 0 ? 2 : 3);
     out.push({
       spaceId: r.space_id,
       slug: r.slug,
@@ -137,7 +148,9 @@ export function auditCandidates(app: App, at = Date.now(), spaces: string[] | nu
       ai: aiName(r.ai),
       reads: n,
       rank,
-      why: r.priority?.why ?? ["同一次运行写的另一页抽检出了事实问题", "本人改过同一次运行写的另一页", `近 ${READ_DAYS} 天被读过 ${n} 次`, "随机抽到"][rank],
+      ...(unused ? { unopened: true } : {}),
+      why: unused ? `近 ${UNOPENED_PAGE_DAYS} 天搜到 ${shows} 次，没人打开或引用` :
+        r.priority?.why ?? ["同一次运行写的另一页抽检出了事实问题", "本人改过同一次运行写的另一页", `近 ${READ_DAYS} 天被读过 ${n} 次`, "随机抽到"][rank],
     });
   }
   return out;
@@ -166,7 +179,7 @@ export function pickSamples(cands: Candidate[], opts: { max: number; perPipeline
       strict++;
       taken.push(c.rank < 2 ? c : { ...c, why: `这类运行写的页面在加严，每页都看；${c.why}` });
     } else {
-      const exempt = c.rank === 0 || (c.rank === 1 && c.pipeline !== "wiki-write");
+      const exempt = c.rank === 0 || (c.rank === 1 && c.pipeline !== "wiki-write" && !c.unopened);
       if (normal >= opts.max || (!exempt && n >= opts.perPipeline)) continue;
       normal++;
       taken.push(c);
