@@ -16,12 +16,16 @@ export function recordModelSend(app: App, send: Send & { at: number }, outcome: 
   day, send.site, send.task, send.provider, send.model, outcome, counts?.input ?? 0, counts?.output ?? 0);
 }
 
+export function modelSendRows(app: App, from: string, to: string) {
+  return all<Send & Totals & { day: string; outcome: Outcome }>(app.db,
+    `select day,site,task,provider,model,outcome,sends,tokens_in,tokens_out from model_sends
+     where day between ? and ? order by day desc, site, task, provider, model, outcome`, from, to);
+}
+
 export function modelSendStats(app: App, days: number) {
   const today = zonedParts(Date.now(), app.config.timezone).date;
   const first = new Date(Date.parse(today) - (days - 1) * 86_400_000).toISOString().slice(0, 10);
-  const daily = all<Send & Totals & { day: string; outcome: Outcome }>(app.db,
-    `select day,site,task,provider,model,outcome,sends,tokens_in,tokens_out from model_sends
-     where day between ? and ? order by day desc, site, task, provider, model, outcome`, first, today);
+  const daily = modelSendRows(app, first, today);
   // Both subtotals use the same rows even if a send completes while this request is running.
   function subtotal(key: "site" | "task") {
     const totals = new Map<string, Totals>();

@@ -1,7 +1,7 @@
 // The data page's report (GET /api/insights and friends): which sections there are, each counted on its
 // own when asked for, kept a few minutes per viewer and filters, and taken apart for the drawer.
 import { insightCacheKey, insightEntries, type InsightEntry, type NormalFilters as Normal, type RunRow } from "./slots.ts";
-import type { Filters, SectionParams } from "./filters.ts";
+import { runFiltered, type Filters, type SectionParams } from "./filters.ts";
 export { insightFilters, type Filters } from "./filters.ts";
 export { DAILY_SQL, modelKey, normalizeFilters, RUN_COLUMNS } from "./counting.ts";
 import type { App } from "../../core/app.ts";
@@ -13,7 +13,7 @@ import { sceneOf, scenes, sceneTable } from "./scenes.ts";
 import { GROUPS, META, paramsOf, section } from "./meta.ts";
 import { aiOf, context, dayAdd, filterChoices, localDay, metric, normalizeFilters, ORIGIN_LABELS, originOf, refs, RUN_COLUMNS, RUN_STATUS, UNKNOWN, type Ctx, type Names } from "./counting.ts";
 import { coverageSection, othersSection, qualitySection, shieldSection, usageSection } from "./sections.ts";
-import { costSection, deliverySection, distillSection, flowsSection, knowledgeSection, studySection } from "./sections-work.ts";
+import { costSection, deliverySection, distillSection, flowsSection, knowledgeSection, sendsSection, studySection } from "./sections-work.ts";
 import { tokensSection } from "./tokens.ts";
 import type { Breakdown, Overview, RecordRef, Report, ReportOptions, Section, SectionInfo } from "./types.ts";
 
@@ -21,10 +21,13 @@ type Build = (c: Ctx, params: Record<string, string>) => Section;
 const BUILTIN: { id: string; build: Build }[] = [
   { id: "usage", build: usageSection }, { id: "coverage", build: coverageSection }, { id: "shield", build: shieldSection }, { id: "others", build: othersSection },
   { id: "quality", build: qualitySection }, { id: "delivery", build: deliverySection }, { id: "flows", build: flowsSection }, { id: "study", build: studySection },
-  { id: "knowledge", build: knowledgeSection }, { id: "distill", build: distillSection }, { id: "tokens", build: tokensSection }, { id: "cost", build: costSection },
+  { id: "knowledge", build: knowledgeSection }, { id: "distill", build: distillSection },
+  { id: "tokens", build: tokensSection }, { id: "sends", build: sendsSection }, { id: "cost", build: costSection },
 ];
 /** The sections in their place (built-in, then contributions by their anchors), as the modules stand now. */
-const entries = () => insightEntries<Ctx>(BUILTIN, metric, refs);
+const entries = (c: Ctx) => insightEntries<Ctx>(BUILTIN, metric, refs)
+  // Model sends belong to the whole instance, with no run or space to filter on.
+  .filter(e => e.id !== "sends" || (c.canReadAllRuns && !c.f.space && !runFiltered(c.f)));
 /** A contribution sits in the group its anchor is in, unless it names one; with neither, under 其他. */
 function groupOf(list: InsightEntry<Ctx>[], e: InsightEntry<Ctx>): string {
   if (META[e.id]) return META[e.id].group;
@@ -110,7 +113,7 @@ const head = (app: App, e: Entry) => ({ from: e.f.from, to: e.f.to, timezone: ap
  */
 export function insights(app: App, viewer: string, input: Filters = {}, opts: { sections?: string[] | null; params?: SectionParams } = {}): Report {
   const e = entryFor(app, viewer, input);
-  const list = entries();
+  const list = entries(e.c);
   const plain = !opts.sections && !Object.keys(opts.params ?? {}).length;
   if (plain && e.full) return e.full;
   const wanted = opts.sections ? new Set(opts.sections) : null;
@@ -126,7 +129,7 @@ const KEYS: [string, string][] = [["usage", "usage:total"], ["usage", "usage:suc
 /** What the page reads first: the sections in order with their groups and filters, the key numbers, the filters' choices. */
 export function insightsOverview(app: App, viewer: string, input: Filters = {}): Overview {
   const e = entryFor(app, viewer, input);
-  const list = entries();
+  const list = entries(e.c);
   const keys = KEYS.flatMap(([id, key]) => {
     const m = built(app, e, list, id, undefined).metrics.find(x => x.key === key);
     return m && m.value !== null ? [m] : [];
@@ -137,7 +140,7 @@ export function insightsOverview(app: App, viewer: string, input: Filters = {}):
 function owning(app: App, viewer: string, input: Filters, metricKey: string, params?: SectionParams) {
   const e = entryFor(app, viewer, input);
   const id = metricKey.slice(0, metricKey.indexOf(":"));
-  const list = entries();
+  const list = entries(e.c);
   if (!list.some(x => x.id === id)) throw new HttpError(404, "没有这项统计的明细");
   const s = built(app, e, list, id, params?.[id]);
   return { e, s, list, id };

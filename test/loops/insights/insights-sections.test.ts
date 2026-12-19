@@ -78,7 +78,7 @@ it("概览先给顺序、分组、块自己的筛选和关键数，不算别的�
   const o = insightsOverview(a, "owner", { ...filters, compare: true });
   expect(later).not.toHaveBeenCalled();
   expect(o.groups.map(g => g.id)).toEqual(["use", "spend", "notify", "answers", "code", "knowledge", "more", "system"]);
-  expect(o.index.map(s => `${s.group}/${s.id}`)).toEqual(["use/usage", "use/coverage", "spend/tokens", "spend/cost", "notify/shield", "answers/others", "answers/quality",
+  expect(o.index.map(s => `${s.group}/${s.id}`)).toEqual(["use/usage", "use/coverage", "spend/tokens", "spend/sends", "spend/cost", "notify/shield", "answers/others", "answers/quality",
     "code/delivery", "code/flows", "code/study", "knowledge/knowledge", "knowledge/distill", "knowledge/later", "more/loose"]);
   expect(o.index.find(s => s.id === "tokens")!.filters!.map(f => [f.key, f.choices[0].value])).toEqual([["by", "model"], ["part", "all"]]);
   expect(o.index.find(s => s.id === "flows")!.optional).toBe(true);

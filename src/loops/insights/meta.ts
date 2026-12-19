@@ -30,6 +30,7 @@ export const META: Record<string, Meta> = {
   distill: { group: "knowledge", title: "留下了什么", description: "回扫和事项收尾提名的值得留下的事，由 Wiki 的写作角色核实后写成页面、经验、查法技能或口径条目，或者否掉；写成的之后有没有被用上。" },
   tokens: { group: "spend", title: "用了多少 token", description: "各次运行报上来的输入、输出和缓存读 token，按模型、后端、任务、谁发起的等拆开看。不是每种后端都报 token：没报的不当零，单独数出来。",
     filters: [{ key: "by", label: "按什么拆", choices: TOKEN_SPLITS }, { key: "part", label: "看哪部分", kind: "segmented", choices: TOKEN_PARTS }] },
+  sends: { group: "spend", title: "发了多少次模型请求", description: "决策模型、不建运行的一次性调用和 Agent 启动各发了多少次，被限流或额度拒绝了多少。只数真正发出去的请求，排队等到过期的不算。" },
   cost: { group: "spend", title: "花了多少时间", description: "各个后端和模型跑了多少次、一共跑了多久。几件事同时跑的时间会相加；这不是账单，也不是费用。" },
 };
 export const section = (id: string): Section => ({ id, title: META[id]?.title ?? id, description: META[id]?.description ?? "", metrics: [], charts: [], notes: [] });
