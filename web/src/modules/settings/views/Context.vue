@@ -12,7 +12,7 @@ import Skeleton from "../../../ui/Skeleton.vue";
 import SetCard from "../components/SetCard.vue";
 import SetRow from "../components/SetRow.vue";
 
-type Catalog = { presets: { id: string; label: string }[]; presetId: string | null; pendingSchedules: boolean };
+type Catalog = { presets: { id: string; label: string }[]; presetId: string | null };
 type Value = string | boolean | null;
 type Phase = "config" | "schedules";
 type Preview = {
@@ -21,7 +21,7 @@ type Preview = {
   conflicts: { phase: Phase; path: string; code: string; blocking: boolean }[];
   warnings: string[]; channels: { id: string; connected: boolean }[];
 };
-type Receipt = { status: "saved" | "unchanged"; requiresRestart: boolean; pendingSchedules: boolean };
+type Receipt = { status: "saved" | "unchanged"; requiresRestart: boolean };
 const { load } = useSettings();
 const editable = computed(() => settingsArea("system", "edit"));
 const presetsAllowed = computed(() => state.me?.role === "owner" && editable.value);
@@ -140,7 +140,7 @@ async function apply() {
     })) return;
     preview.value = undefined;
     const result = await post<Receipt>(`/api/presets/${encodeURIComponent(plan.presetId)}/apply`, { revision: plan.revision });
-    notice.value = (result.status === "saved" ? "预设已保存。" : "设置没有变化。") + (result.requiresRestart || result.pendingSchedules ? "请手动重启服务后刷新页面。" : "");
+    notice.value = (result.status === "saved" ? "预设已保存。" : "设置没有变化。") + (result.requiresRestart ? "请手动重启服务后刷新页面。" : "");
     await Promise.all([refreshContext(), refreshPresets(), load().catch(() => { notice.value += " 其他设置未能刷新，请重新加载页面。"; })]);
   } catch (error) {
     problem.value = (error as Error).message;
@@ -163,7 +163,7 @@ async function apply() {
             <UiSegmented size="sm" aria-label="启动预设" :model-value="selected" :options="choices" @change="selected = $event; preview = undefined; problem = ''" />
             <button class="btn sm" :disabled="busy" @click="inspect">{{ problem || preview ? '重新预览' : '预览差异' }}</button>
           </div>
-          <div v-if="catalog.presetId" class="muted small">上次保存：{{ presetName(catalog.presetId) }}。{{ catalog.pendingSchedules ? '定时任务等待重启生效。' : '' }}</div>
+          <div v-if="catalog.presetId" class="muted small">上次保存：{{ presetName(catalog.presetId) }}。</div>
         </template>
         <p v-if="problem" role="alert" class="err">{{ problem }} <button v-if="!catalog" class="btn sm" @click="refreshPresets">重试</button></p>
         <template v-if="preview">

@@ -200,10 +200,6 @@ export function editConfigDocument<T>(home: string, edit: (raw: Record<string, u
   });
 }
 
-const presetScheduleIntents = new WeakMap<Config, unknown>();
-/** Private value captured alongside the same config snapshot. Consumer validates it before use. */
-export const configPresetScheduleIntent = (config: Config): unknown => presetScheduleIntents.get(config);
-
 export function loadConfig(home = omemHome()): Config {
   mkdirSync(home, { recursive: true });
   const path = configPath(home);
@@ -213,9 +209,7 @@ export function loadConfig(home = omemHome()): Config {
   // keep it local now.
   if (raw.host === "127.0.0.1") delete raw.host;
   moveOldSettings(raw);
-  const { _presetScheduleIntent, ...settings } = raw;
-  const config = configSchema.parse(settings);
-  if (_presetScheduleIntent !== undefined) presetScheduleIntents.set(config, _presetScheduleIntent);
+  const config = configSchema.parse(raw);
   config.ai.decision.thresholds ??= decisionThresholdDefaults();
   if (process.env.OMEM_PORT) config.port = Number(process.env.OMEM_PORT);
   config.database = databaseSelection(config.database);
@@ -320,8 +314,6 @@ export function prepareConfigSave(config: Config, home: string) {
   } catch {
     theirs = undefined;
   }
-  const intent = isObject(theirs) ? theirs._presetScheduleIntent : undefined;
-  if (isObject(theirs)) delete theirs._presetScheduleIntent;
   let merged = base && isObject(theirs) ? mergeConfig(base, config, theirs) : config;
   let parsed: Config | undefined;
   if (merged !== config) {
@@ -336,8 +328,6 @@ export function prepareConfigSave(config: Config, home: string) {
     const security = candidate.security;
     const persisted: Record<string, unknown> = { ...(merged as Config), security: { egress: security.egress, operationRules: security.operationRules,
       ...(security.protectedCommands.length > 0 && { protectedCommands: security.protectedCommands }) } };
-    delete persisted._presetScheduleIntent;
-    if (intent !== undefined) persisted._presetScheduleIntent = intent;
     withConfigWriter(home, target => {
       if (configBytes(target) !== before) throw new HttpError(409, "设置已在别处修改，请重新读取后再保存");
       writeConfigDocument(target, persisted);

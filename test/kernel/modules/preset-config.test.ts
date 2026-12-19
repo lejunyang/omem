@@ -84,7 +84,7 @@ it("旧库只计划列出的叶子设置和官方定时行，已配置值的冲�
   expect(previewPreset("on-call", { ...input, connectedChannels: ["lark"] }).channels).toEqual([{ id: "lark", connected: true }]);
 });
 
-it("revision 绑定预设相关设置和标准行，不绑定未管理配置；同 ID 的异 kind 阻止应用", () => {
+it("revision 绑定预设相关设置和标准行，不绑定未管理配置；同 ID 的异 kind 只跳过该行", () => {
   const config = { ...modules(), embeddings: { provider: "api", keyRef: "fixture-a" } };
   const input = { config, schedules: [{ id: "heartbeat", kind: "heartbeat", enabled: true }] };
   const p = previewPreset("personal-notes", input);
@@ -92,8 +92,9 @@ it("revision 绑定预设相关设置和标准行，不绑定未管理配置；�
   expect(previewPreset("personal-notes", { ...input, config: { ...config, embeddings: { provider: "local" } } }).revision).not.toBe(p.revision);
   expect(previewPreset("personal-notes", { ...input, schedules: [{ ...input.schedules[0], enabled: false }] }).revision).not.toBe(p.revision);
   const bad = previewPreset("personal-notes", { ...input, schedules: [{ ...input.schedules[0], kind: "rule" }] });
-  expect(bad.status).toBe("blocked");
-  expect(bad.conflicts).toContainEqual({ phase: "schedules", path: "heartbeat", code: "schedule-kind", blocking: true });
+  expect(bad.status).toBe("ready");
+  expect(bad.conflicts).toContainEqual({ phase: "schedules", path: "heartbeat", code: "schedule-kind", blocking: false });
+  expect(bad.skipped).toEqual([{ id: "heartbeat", reason: "definition-changed" }]);
   expect(bad.schedules.some(s => s.id === "heartbeat")).toBe(false);
   expect(() => previewPreset("invented", input)).toThrow("没有这个预设");
   const invalid = previewPreset("team-development", { ...input, config: { embeddings: { provider: "fixture-sensitive-invalid" } } });

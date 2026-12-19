@@ -502,8 +502,8 @@ export async function setupInteractive(app: App) {
   let presetSaved = false;
   if (sections.includes("presets")) try {
     if (JSON.stringify(config.database) !== beforeDb) throw new Error("本轮已改数据连接，请重新打开该库后再预览预设");
-    const { applyPreset, listPresets, previewPresetApplication } = await import("./app/preset-apply.ts");
-    const { presetPreviewText, presetReceiptText } = await import("./app/cli-presets.ts");
+    const { listPresets, previewPresetApplication } = await import("./app/preset-apply.ts");
+    const { applyCliPreset, presetPreviewText, presetReceiptText } = await import("./app/cli-presets.ts");
     const userId = (await import("./kernel/identity/space-jobs.ts")).hostAccount(app).userId;
     const list = listPresets(app, userId);
     const id = await select({ message: "选一套预设（先查看改动）", default: "",
@@ -512,7 +512,7 @@ export async function setupInteractive(app: App) {
       const preview = previewPresetApplication(app, userId, id);
       out(presetPreviewText(preview));
       if (preview.status === "ready" && await confirm({ message: "按这份预览保存预设？", default: false })) {
-        const receipt = applyPreset(app, userId, id, preview.revision);
+        const receipt = await applyCliPreset(app, userId, id, preview.revision);
         presetSaved = receipt.status === "saved";
         out(presetReceiptText(receipt));
       }
