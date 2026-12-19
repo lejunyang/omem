@@ -19,7 +19,8 @@ import { ownerContextParts } from "../chat/owner-now.ts";
  * A "no" skips the agent for this tick. What was skipped is not lost: it is kept and handed to the
  * agent in the next full sweep (at least every `heartbeat.sweepHours`), so a wrong "no" delays a
  * notice, it does not drop it. Without a decision model, with the gate off, with more new material
- * than the gate can be shown, or when the model fails, the agent runs as before.
+ * than the gate can be shown, or when the model fails, the default gate runs the agent as before.
+ * The explicit batchGate pilot below instead records unjudged sources for a bounded future sweep.
  */
 type Revision = { updated_at: string; hash: string };
 export type Fresh = FreshSource & { revision?: Revision };
@@ -155,16 +156,61 @@ export type Gate = { look: boolean; why: string };
 export async function heartbeatGate(app: App, watching: Item[], fresh: Fresh[], sent: { title: string }[], signal?: AbortSignal, extra: Record<string, string> = {}, ref?: string): Promise<Gate> {
   if (app.config.heartbeat.gate === "off") return { look: true, why: "" };
   if (fresh.length > MAX_FRESH) return { look: true, why: `新材料 ${fresh.length} 份，超过预筛能看的 ${MAX_FRESH} 份，直接交给助手` };
+  const result = await judgeGroup(app, watching, fresh, sent, signal, extra, ref);
+  return { look: result.verdict !== "defer", why: result.why };
+}
+
+async function judgeGroup(app: App, watching: Item[], fresh: Fresh[], sent: { title: string }[], signal: AbortSignal | undefined,
+  extra: Record<string, string>, ref?: string, allowed?: () => boolean): Promise<{ verdict: "look" | "defer" | "unknown"; why: string }> {
   const { decisionReady } = await import("../../kernel/asks/decision.ts");
-  if (!decisionReady(app)) return { look: true, why: "" };
+  if (signal?.aborted || allowed?.() === false || !decisionReady(app)) return { verdict: "unknown", why: "" };
   try {
-    const r = await decideScene(app, "heartbeat", gateMaterial(app, watching, fresh, sent, extra), { type: "yesno", instructions: INSTRUCTIONS, yes: "要看", no: "不用看" }, { signal, ref, sources: fresh.map((s) => s.id) });
-    if (!r) return { look: true, why: "" };
+    const material = gateMaterial(app, watching, fresh, sent, extra);
+    // A small number of sources need not mean a small request (watch lists, titles, prior notices).
+    // In the pilot never truncate unseen input into a negative classification.
+    if (allowed && Buffer.byteLength(JSON.stringify(material)) > 32 * 1024) return { verdict: "unknown", why: "" };
+    const r = await decideScene(app, "heartbeat", material, { type: "yesno", instructions: INSTRUCTIONS, yes: "要看", no: "不用看" }, { signal, ref, sources: fresh.map((s) => s.id) });
+    if (!r) return { verdict: "unknown", why: "" };
     const said = describeScene(r, { yes: "要看", no: "不用看" });
-    return r.taken === "yes" ? { look: true, why: `预筛：${said}` } : { look: false, why: `预筛：新材料和关注、等待的事项无关（${said}）` };
+    return r.taken === "yes" ? { verdict: "look", why: `预筛：${said}` } : { verdict: "defer", why: `预筛：新材料和关注、等待的事项无关（${said}）` };
   } catch (e) {
-    return { look: true, why: `预筛没成（${(e as Error).message.slice(0, 120)}），直接交给助手` };
+    return { verdict: "unknown", why: `预筛没成（${(e as Error).message.slice(0, 120)}），直接交给助手` };
   }
+}
+
+// Five light judgments at most for a 60-source tick. At high water, admit at most one group
+// and drain at most two older groups even before their normal sweep is due.
+export const GATE_GROUP = 12;
+export const patrolPressure = (app: App) => skippedIds(app).length > KEEP - PATROL_BATCH;
+export const canDefer = (app: App, sources: Fresh[]) => skippedWith(app, sources).length <= KEEP;
+
+/** Only explicit watched source IDs bypass the classifier. Due sweep candidates bypass it at the caller. */
+export async function batchHeartbeatGate(app: App, watching: Item[], current: Fresh[], sent: { title: string }[], signal: AbortSignal,
+  extra: Record<string, string>, ref: string, allowed: () => boolean) {
+  const refs = new Set(watching.flatMap(i => {
+    const selected = Array.isArray(i.watch?.sources) ? i.watch.sources.filter(x => typeof x === "string") : [];
+    return refIds([...i.sourceRefs, ...selected]);
+  }));
+  const look = current.filter(s => refs.has(s.id)), ordinary = current.filter(s => !refs.has(s.id));
+  const direct = look.length;
+  const later: Fresh[] = [];
+  let unknown = 0;
+  const budget = AbortSignal.any([signal, AbortSignal.timeout(15_000)]);
+  for (let i = 0; i < ordinary.length; i += GATE_GROUP) {
+    signal.throwIfAborted();
+    const group = ordinary.slice(i, i + GATE_GROUP);
+    const { verdict } = budget.aborted ? { verdict: "unknown" } : await judgeGroup(app, watching, group, sent, budget, extra, ref, allowed);
+    if (verdict === "unknown") {
+      unknown = ordinary.length - i;
+      later.push(...ordinary.slice(i)); // No further model calls this tick. Not a negative verdict.
+      break;
+    }
+    (verdict === "look" ? look : later).push(...group);
+  }
+  signal.throwIfAborted();
+  if (!allowed()) return null;
+  const why = `巡检分批预筛：事项直接引用 ${direct} 份，要看 ${look.length - direct} 份，不用看 ${later.length - unknown} 份，未判定 ${unknown} 份`;
+  return { look, later, why };
 }
 
 /** Serialize edits to both deferred KV values (SQLite writer transaction, PostgreSQL row lock). */
@@ -209,12 +255,12 @@ function skippedIds(app: App): string[] {
 
 /**
  * The skipped sources a sweep is due for: those still there, once `sweepHours` have passed since the
- * last sweep (or since the first skip). Empty when no sweep is due.
+ * last sweep (or since the first skip), or earlier if the caller needs queue space.
  */
-export function sweepDue(app: App): Fresh[] {
+export function sweepDue(app: App, pressure = false): Fresh[] {
   const due = () => {
     const at = Date.parse(kv(app, SWEEP_AT) ?? "");
-    return !Number.isFinite(at) || Date.now() - at >= app.config.heartbeat.sweepHours * 3600_000;
+    return pressure || !Number.isFinite(at) || Date.now() - at >= app.config.heartbeat.sweepHours * 3600_000;
   };
   if (!skippedIds(app).length || !due()) return [];
   return tx(app.db, () => {
