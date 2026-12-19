@@ -133,6 +133,8 @@ describe.skipIf(!!reason)("service entry on PostgreSQL", () => {
         insert into spaces(id,name,created_at,updated_at) values ('a','项目 A','t','t');
         insert into sources(id,space_id,kind,uri,title,hash,text,captured_at,updated_at) values ('s','a','doc','doc:a','项目 A','h','正文','t','t');
         insert into profile_facts(id,subject,aspect,text,"by",created_at,updated_at) values ('f','小林','工作','项目 A','user','t','t');
+        insert into decisions(id,at,scene,"by",question,material,probabilities,choice,taken,threshold)
+          values ('d','t','heartbeat','model','{}','项目 A','{}','看','看',0.5);
         insert into page_writes(space_id,slug,at,actor) values ('a','p','t','user');
         insert into memory_recalls(memory_id,at) values ('m','t');`);
 
@@ -147,6 +149,8 @@ describe.skipIf(!!reason)("service entry on PostgreSQL", () => {
       expect(driver.native("select slug,origin from page_writes")).toEqual([{ slug: "p", origin: null }]);
       expect(driver.native("select id,reading_tier,reading_tier_by from sources")).toEqual([{ id: "s", reading_tier: null, reading_tier_by: null }]);
       expect(driver.native("select id,kind_code from profile_facts")).toEqual([{ id: "f", kind_code: null }]);
+      expect(driver.native("select id,group_id,tier,shadow,adopted,task,stop_choice from decisions"))
+        .toEqual([{ id: "d", group_id: null, tier: null, shadow: 0, adopted: 1, task: null, stop_choice: null }]);
       expect(driver.native("select memory_id,helped from memory_recalls")).toEqual([{ memory_id: "m", helped: 0 }]);
       expect(driver.native("select lane,sends,tokens_in,tokens_out from model_sends")).toEqual([{ lane: "", sends: 2, tokens_in: 20, tokens_out: 4 }]);
 
