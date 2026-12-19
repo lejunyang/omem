@@ -1,4 +1,5 @@
 import { ruleCanRun } from "./module/activation.ts";
+import { extensions } from "../../kernel/modules/extension-points.ts";
 import { consented, runAsOf } from "./run-as.ts";
 import type { App } from "../../core/app.ts";
 import { CODE_STARTERS } from "../../agents/tool-help.ts";
@@ -320,8 +321,9 @@ async function runAction(app: App, rule: Rule, a: Exclude<RuleAction, { type: "g
  * not routed to it again (lark-watch.ts).
  */
 async function contextAction(app: App, rule: Rule, a: Extract<RuleAction, { type: "context" }>, e: RuleEvent, reason: string): Promise<ActionResult> {
-  if (!(await import("../../kernel/modules/switch.ts")).moduleEnabled("intake")) return { action: "context", ok: false, detail: "关注模块已关闭" };
-  const { adoptChat, getContext, LISTEN_CHANNEL } = await import("../intake/listen.ts");
+  const watch = extensions("watchContexts")[0];
+  if (!watch) return { action: "context", ok: false, detail: "关注模块已关闭" };
+  const { adoptChat, getContext } = watch;
   let c = getContext(app, a.context);
   if (!c || c.kind === "default") throw new HttpError(404, `没有这个关注：${a.context}`);
   if (c.status !== "active" || (c.expiresAt && c.expiresAt <= now())) throw new HttpError(409, `关注「${c.name}」已经停下，没有交过去；要接着交，先在 连接 → 飞书会话 里重新打开它`);
@@ -358,10 +360,10 @@ async function contextAction(app: App, rule: Rule, a: Extract<RuleAction, { type
   const { receive } = await import("../../kernel/agent/session/inbox.ts");
   const r = await receive(app, {
     conversationId,
-    channel: LISTEN_CHANNEL,
+    channel: watch.channel,
     // The 关注's person: a line's 关注 belongs to the item's person, and runs as him.
     userId: c.userId,
-    runInput: (await import("../intake/listen-member.ts")).listenRunInput(app, c.userId),
+    runInput: watch.runInput(app, c.userId),
     // Never the owner's own words: a person's message keeps its sender, anything else is the rule's.
     speaker: e.sender?.name || `规则「${rule.name}」`,
     text,

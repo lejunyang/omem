@@ -12,11 +12,11 @@ import { flattenReplies, isApp, mentionIds, messageText, timeMs, type LarkMessag
 import { larkCli } from "../lark-cli.ts";
 import { larkConfig } from "../module/config.ts";
 import { ownerAlreadyHandled } from "../../../../kernel/asks/notify-gate.ts";
-import { contextsOfChat } from "../../../../loops/intake/listen.ts";
+import { extensions } from "../../../../kernel/modules/extension-points.ts";
 import { OWNER } from "../../../../core/users.ts";
 
 /** A 关注 that may reply reads this group: it handles the messages for the owner there (one that only reads leaves them to this path). */
-const repliedByContext = (app: App, chatId: string) => moduleEnabled("intake") && contextsOfChat(app, chatId, OWNER).some((c) => c.knobs.reply !== "none");
+const repliedByContext = (app: App, chatId: string) => extensions("watchContexts").some(w => w.contextsOfChat(app, chatId, OWNER).some((c) => c.knobs.reply !== "none"));
 import { resolveCitationsSync } from "../../../../kernel/channels/citations.ts";
 import { larkReply, settleAnsweredDrafts } from "./mention-reply.ts";
 import { buildCard, type CardBlock, type CardButton } from "./lark-send.ts";

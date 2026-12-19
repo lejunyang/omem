@@ -16,6 +16,7 @@ import { releaseAll } from "../../../../../src/kernel/agent/session/sessions.ts"
 import { setChatSettings } from "../../../../../src/kernel/agent/session/threads.ts";
 import { groupUserCount, type ChannelEvent } from "../../../../../src/kernel/channels/events.ts";
 import { auditLog } from "../../../../../src/kernel/identity/permissions.ts";
+import { syncModules } from "../../../../../src/kernel/modules/host.ts";
 import { listFirings, saveRule } from "../../../../../src/loops/rules/store.ts";
 import { boot } from "../../../../../src/main.ts";
 import { readyHome, testLarkConfig } from "../../../../helpers.ts";
@@ -169,6 +170,18 @@ describe("飞书访客提问和成员进群", async () => {
       expect(arrivals.some(e => e.chat?.id === id)).toBe(false);
     }
   }, 120_000);
+
+  it("关掉规则仍记录进群成员，跳过群名查询、审计和进群事件", async () => {
+    const chat = "oc_paused";
+    setChatSettings(app, "lark", chat, { guestSpec: "bound" });
+    syncModules({ modules: { disabled: ["rules"] } });
+    try {
+      await emitMemberAdded(app, "main", chat, "paused", [{ id: "ou_member", name: "小林" }], async () => { throw new Error("查了群名"); });
+      expect(groupUserCount(app, chat)).toBe(1);
+      expect(auditLog(app).some(a => a.action === "lark.member-added" && a.target === chat)).toBe(false);
+      expect(arrivals.some(e => e.chat?.id === chat)).toBe(false);
+    } finally { syncModules({}); }
+  });
 
   it("只有选了 open 且有成员在群里才交给主助手", async () => {
     const chat = "oc_open";

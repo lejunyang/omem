@@ -9,7 +9,8 @@ import { buildToday } from "../../../src/context/items/today.ts";
 import { getItem, itemEvents, listItems } from "../../../src/context/items/store.ts";
 import { listNotifications } from "../../../src/kernel/asks/notify.ts";
 import { nextRuns } from "../../../src/kernel/runs/scheduler.ts";
-import { deleteRule, getRule, saveRule } from "../../../src/loops/rules/store.ts";
+import { syncModules } from "../../../src/kernel/modules/host.ts";
+import { deleteRule, findRule, getRule, saveRule } from "../../../src/loops/rules/store.ts";
 import { testApp } from "../../helpers.ts";
 
 const root = resolve(".");
@@ -19,6 +20,18 @@ function enable(app: ReturnType<typeof testApp>) {
 }
 
 describe("指派清点", () => {
+  it("关掉规则时跳过播种，重开后仍能补上", () => {
+    const app = testApp();
+    try {
+      syncModules({ modules: { disabled: ["rules"] } });
+      seedBundledTaskRules(app, root);
+      expect(findRule(app, ASSIGNED_SWEEP_RULE)).toBeNull();
+      syncModules({});
+      seedBundledTaskRules(app, root);
+      expect(getRule(app, ASSIGNED_SWEEP_RULE).enabled).toBe(false);
+    } finally { syncModules({}); app.db.close(); rmSync(app.home, { recursive: true, force: true }); }
+  });
+
   it("在已有库播种技能和默认关闭的普通定时规则，不覆盖本人启停或删除", () => {
     const app = testApp();
     try {

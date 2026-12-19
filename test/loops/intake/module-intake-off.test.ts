@@ -1,8 +1,10 @@
 import { afterEach, expect, it } from "vitest";
 import "../../../src/main.ts";
-import { toolList } from "../../../src/agents/tools.ts";
+import { callTool, toolList } from "../../../src/agents/tools.ts";
 import { startServer, registeredRoutes } from "../../../src/app/http/server.ts";
-import { routeWatchedMessages } from "../../../src/adapters/channels/lark/messages/lark-watch.ts";
+import { setLarkClient } from "../../../src/adapters/channels/lark/messages/lark-send.ts";
+import { listWatches, routeWatchedMessages, seedContext, watchChat, watchPurpose } from "../../../src/adapters/channels/lark/messages/lark-watch.ts";
+import { run } from "../../../src/core/db.ts";
 import { createRun, listRuns } from "../../../src/kernel/agent/run/runs.ts";
 import { threadTurn } from "../../../src/kernel/agent/session/sessions.ts";
 import { threadMessages } from "../../../src/kernel/agent/session/threads.ts";
@@ -20,6 +22,27 @@ import { testApp } from "../../helpers.ts";
 
 const off = { modules: { disabled: ["intake"] } };
 afterEach(() => { syncModules({}); registeredRoutes.clear(); });
+
+it("关闭关注后飞书隐藏关注和群目的，跳过历史消息，拒绝旧批次发言和设置关注", async () => {
+  const app = testApp();
+  setLarkClient({});
+  try {
+    const c = saveContext(app, { userId: "owner", kind: "place", name: "项目 A", chats: ["oc_a"], knobs: { backlog: "off", reply: "auto" } });
+    const batch = createRun(app, { kind: "ask", userId: "owner", title: "旧批次", spaceId: "personal", input: { conversationId: c.conversationId } });
+    const ctx = { app, runId: batch.id, spaceId: "personal", spaces: null, tools: null, actor: "agent" as const, userId: "owner", larkChats: c.chats };
+    run(app.db, "insert into lark_messages(message_id,chat_id,sender_name,sender_kind,content,create_ms) values('om_old','oc_a','小王','user','周五验收',?)", Date.parse(c.since) - 1000);
+    expect(watchPurpose(app, "oc_a")).toContain(c.name);
+    expect(listWatches(app)).toMatchObject([{ contextId: c.id }]);
+    syncModules(off);
+    expect(watchPurpose(app, "oc_a")).toBe("");
+    expect(listWatches(app)).toEqual([]);
+    expect(await seedContext(app, c)).toBe(0);
+    expect(threadMessages(app, c.conversationId!)).toEqual([]);
+    await expect(watchChat(app, "oc_a", { spec: "assistant", on: "all", reply: "none" })).rejects.toMatchObject({ status: 409, message: "关注模块已关闭" });
+    expect(await callTool(ctx, "set_chat_watch", { context: c.id, remove: true })).toMatchObject({ isError: true, text: "关注模块已关闭" });
+    expect(await callTool(ctx, "lark_send", { chat_id: "oc_a", text: "收到" })).toMatchObject({ isError: true, text: "关注模块已关闭" });
+  } finally { setLarkClient(null); app.db.close(); }
+});
 
 it("关闭关注后新的消息仍可作为材料写入，不进关注、不派工作；原记录保留且到期照常停", async () => {
   const app = testApp();

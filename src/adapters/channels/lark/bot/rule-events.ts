@@ -2,10 +2,10 @@ import type { App } from "../../../../core/app.ts";
 import { one } from "../../../../core/db.ts";
 import { chatSettings } from "../../../../kernel/agent/session/threads.ts";
 import { getRun } from "../../../../kernel/agent/run/runs.ts";
-import { emitChannelEvents, groupUserCount, noteGroupUsers, type ChannelEvent } from "../../../../kernel/channels/events.ts";
+import { groupUserCount, noteGroupUsers, type ChannelEvent } from "../../../../kernel/channels/events.ts";
 import { audit } from "../../../../kernel/identity/permissions.ts";
 import { hostAccount } from "../../../../kernel/identity/space-jobs.ts";
-import { moduleEnabled } from "../../../../kernel/modules/switch.ts";
+import { extensions } from "../../../../kernel/modules/extension-points.ts";
 import { capturedUser } from "../auth/lark-readers-sync.ts";
 import { botChannel, botRoster, larkUser, type BotRef } from "./lark-bots.ts";
 import { firstDelivery, type Inbound } from "./messages.ts";
@@ -53,7 +53,8 @@ export async function emitMemberAdded(app: App, bot: BotRef, chatId: string, eve
   const host = hostAccount(app).userId;
   const joined = people.map(p => ({ ...p, user: ruleUser(app, bot, p.id, p.userId) }));
   noteGroupUsers(app, chatId, joined.flatMap(p => p.user ? [p.user] : []));
-  if (!moduleEnabled("rules")) return;
+  const emit = extensions("memberAddedEvents")[0];
+  if (!emit) return;
   const users = groupUserCount(app, chatId);
   const name = await groupName();
   const at = new Date().toISOString();
@@ -64,5 +65,5 @@ export async function emitMemberAdded(app: App, bot: BotRef, chatId: string, eve
     return { key, at, kind: "member-added", via: "bot", bot, member: { kind, name: memberName },
       chat: { id: chatId, name, kind: "group", event: "member-added", users } };
   });
-  await emitChannelEvents(app, events);
+  await emit(app, events);
 }
