@@ -17,7 +17,7 @@ import type { BrowserContextJob } from "./browser/browser-context-worker.ts";
 export type ReadJob =
   | { op: "text-query"; kind: import("./text-index.ts").TextKind; args: import("./text-index.ts").TextQuery; stage: string }
   | { op: "ask-vectors"; vector: Float32Array; options: import("./asks/ask-vectors.ts").AskVectorOptions }
-  | { op: "memory-vectors"; vector: Float32Array; sql: string; params: SQLInputValue[]; threshold: number; limit: number }
+  | { op: "memory-vectors"; vector: Float32Array; sql: string; params: SQLInputValue[]; threshold: number; limit: number; exclude?: Set<string>; passiveAt?: string }
   | BrowserContextJob
   | { op: "sql"; sql: string; params: SQLInputValue[]; stage?: string }
   | ({ op: "scan-lines"; sql: string; params: SQLInputValue[]; stage?: string } & import("./scan-lines.ts").ScanLinesJob)
