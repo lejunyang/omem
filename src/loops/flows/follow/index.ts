@@ -7,6 +7,7 @@ import { notify } from "../../../kernel/asks/notify.ts";
 import { mayRunRoutine, routineRunInput } from "../../../context/items/members/member-routine.ts";
 import { decideScene } from "../../../kernel/asks/decision-log.ts";
 import { createRun, getRun, registerHandler, setRunOutput, type Run } from "../../../kernel/agent/run/runs.ts";
+import { recordSourceBatch } from "../../../kernel/agent/runs/events.ts";
 import { answerAsk, cancelAsk, createAsk, registerAskHandler } from "../../../kernel/asks/asks.ts";
 import { addItemEvent, getItem, isClosed, upsertItem, type Item } from "../../../context/items/store.ts";
 import { prepareMaterials, materialsBrief } from "../../../context/items/work/materials.ts";
@@ -546,6 +547,9 @@ registerHandler("item-follow", async (ctx) => {
     const spaces = ctx.run.input.spaces as string[];
     const known = await itemRunContext(ctx.app, [id], item.userId, spaces, [...batch.parts.flatMap((p) => speakersOfLines(ctx.app, p.source, p.from, p.to, 4)), ...sendersOfFindings(ctx.app, batch.findings?.ids ?? [])]);
     const task = known ? `${String(ctx.run.input.task)}\n\n${known}` : String(ctx.run.input.task);
+    recordSourceBatch(ctx.app, ctx.run.id, batch.parts.flatMap(p => p.lines.map(l => ({
+      source: p.source, from: l.line, to: l.line, version: p.updatedAt,
+    }))));
     const result = await runRole(ctx.app, { role: ITEM_ROLE, stageKey: "item-follow/batch", ...itemRoleTools("item-follow"), spaceId: item.spaceId, spaces, task, runId: ctx.run.id, userId: item.userId, signal: ctx.signal, onEvent: (e) => ctx.event(e.type, e) });
     await finishFollow(ctx.app, ctx.run);
     return { quiet: true, text: result.text };

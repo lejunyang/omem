@@ -10,6 +10,7 @@ import { chatFacts, factLine, type Reader } from "../sources/intake/chat-brief.t
 import { executionSchema, type Execution } from "../../kernel/agent/execution.ts";
 import { quietReason } from "../../loops/chat/quiet.ts";
 import { runRole } from "../../kernel/agent/run/runner.ts";
+import { recordSourceBatch, type SourcePassage } from "../../kernel/agent/runs/events.ts";
 import { createRun, getRun, registerHandler, ResumeAfterSendBudget, runUser, type RunContext } from "../../kernel/agent/run/runs.ts";
 import { can, isOwner } from "../../kernel/identity/permissions.ts";
 import { runReadScope } from "../../kernel/identity/run-subjects.ts";
@@ -336,7 +337,7 @@ function chatNotes(app: App, s: { id: string; kind: string; uri: string; meta: s
   return lines.length ? `\n${lines.join("\n")}` : "";
 }
 
-function sourceLines(app: App, ids: string[], head: number, reader: Reader | null, spaceId?: string) {
+function sourceLines(app: App, ids: string[], head: number, reader: Reader | null, reads: SourcePassage[], spaceId?: string) {
   const cat = spaceId ? catalog(app, spaceId) : null;
   return ids.map((id) => {
     const s = one<{ id: string; kind: string; title: string; uri: string; meta: string; attention: string | null; attention_by: string | null; node_level: string | null; node_level_by: string | null; updated_at: string; text: string }>(
@@ -352,6 +353,7 @@ function sourceLines(app: App, ids: string[], head: number, reader: Reader | nul
     const notes = sourceNotes(app, id);
     const came = reader ? broughtBy(app, meta) : "";
     const top = head ? `\n  开头：${truncate(s.text.slice(0, head).replace(/\s+/g, " "), head)}` : "";
+    if (head && s.text) reads.push({ source: id, from: 1, to: s.text.slice(0, head).trimEnd().split("\n").length, version: s.updated_at });
     const chat = reader && head && s.kind === "chat" ? chatNotes(app, s, reader) : "";
     return `- ${s.id} 〔${s.kind}〕${s.title}${where ? `（${where}）` : ""} · ${lines} 行 · 更新于 ${s.updated_at.slice(0, 10)}${came ? ` · ${came}` : ""}${level}${notes.length ? `\n  已有标注：${notes.map(noteText).join(" ")}` : ""}${chat}${top}`;
   }).filter(Boolean).join("\n");
@@ -361,10 +363,10 @@ function sourceLines(app: App, ids: string[], head: number, reader: Reader | nul
  * The sources' text for the task, numbered by line, within the budget; what does not fit says how
  * many lines are left to read with read_source.
  */
-function sourceBodies(app: App, ids: string[], budget: number) {
+function sourceBodies(app: App, ids: string[], budget: number, reads: SourcePassage[]) {
   let left = budget;
   return ids.map((id) => {
-    const s = one<{ id: string; title: string; text: string }>(app.db, "select id, title, text from sources where id = ?", id);
+    const s = one<{ id: string; title: string; text: string; updated_at: string }>(app.db, "select id, title, text, updated_at from sources where id = ?", id);
     if (!s) return "";
     const lines = s.text.split("\n");
     const out: string[] = [];
@@ -372,6 +374,7 @@ function sourceBodies(app: App, ids: string[], budget: number) {
       out.push(`${i + 1}│${lines[i]}`);
       left -= lines[i].length + 1;
     }
+    if (out.length && s.text) reads.push({ source: id, from: 1, to: out.length, version: s.updated_at });
     const rest = lines.length - out.length;
     const more = rest ? `\n…（还有 ${rest} 行没附上，需要时 read_source(${s.id}) 从第 ${out.length + 1} 行读）` : "";
     return `### ${s.id} ${s.title}\n\n${out.join("\n")}${more}`;
@@ -419,15 +422,17 @@ async function runBatch(ctx: RunContext, mode: "triage" | "digest") {
   // Hand-picked examples, full folders, other documents and chat history may include private sources.
   const choices = mode === "triage" && reader ? ownerChoices(ctx.app, job.spaceId) : "";
   const folders = mode === "triage" && reader ? folderLines(ctx.app, job.spaceId, sourceIds) : "";
+  const reads: SourcePassage[] = [];
   const task = mode === "triage"
-    ? `给下面 ${sourceIds.length} 份材料分级（空间 ${job.spaceId}）。${goal}${choices ? `\n\n## 本人在这个空间定过的档\n\n${choices}` : ""}${folders ? `\n\n## 所在目录\n\n${folders}` : ""}\n\n## 材料\n\n${sourceLines(ctx.app, sourceIds, 300, reader, reader ? job.spaceId : undefined)}`
-    : `整理下面 ${sourceIds.length} 份已经入库的材料（空间 ${job.spaceId}）。${goal}${forAgent}\n\n## 材料（重点关注的在前）\n\n${sourceLines(ctx.app, sourceIds, 0, reader)}\n\n## 正文（带行号，标注时用这些行号）\n\n${sourceBodies(ctx.app, sourceIds, b.chars ?? DIGEST_CHARS)}`;
+    ? `给下面 ${sourceIds.length} 份材料分级（空间 ${job.spaceId}）。${goal}${choices ? `\n\n## 本人在这个空间定过的档\n\n${choices}` : ""}${folders ? `\n\n## 所在目录\n\n${folders}` : ""}\n\n## 材料\n\n${sourceLines(ctx.app, sourceIds, 300, reader, reads, reader ? job.spaceId : undefined)}`
+    : `整理下面 ${sourceIds.length} 份已经入库的材料（空间 ${job.spaceId}）。${goal}${forAgent}\n\n## 材料（重点关注的在前）\n\n${sourceLines(ctx.app, sourceIds, 0, reader, reads)}\n\n## 正文（带行号，标注时用这些行号）\n\n${sourceBodies(ctx.app, sourceIds, b.chars ?? DIGEST_CHARS, reads)}`;
   let ok = false, deferred = false;
   try {
     if (!sourceIds.length) {
       ok = true;
       return { quiet: true, summary: "本批没有仍可读取的材料" };
     }
+    recordSourceBatch(ctx.app, ctx.run.id, reads);
     const r = await runRole(ctx.app, {
       role: mode === "triage" ? "triager" : "distiller",
       userId,

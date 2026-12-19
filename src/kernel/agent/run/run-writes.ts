@@ -116,7 +116,11 @@ export function writeVisible(app: App, user: string, w: RunWrite) {
 /** Tool arguments and free-form results may describe several objects. Project from the identified target. */
 export function visibleRunEvent<T extends { type: string; data: unknown }>(app: App, user: string, event: T, showReview: boolean) {
   if (hasAllSpaces(app, user)) return event;
-  if (!showReview) return { ...event, data: {} };
+  if (!showReview || event.type === "source-batch") return { ...event, data: {} };
+  if (event.type === "source-read") {
+    const { source, from, to } = event.data as { source: string; from: number; to: number };
+    return { ...event, data: { source, from, to } };
+  }
   const data = event.data as { name?: string; id?: string; status?: string; args?: { id?: string }; result?: string } | null;
   if (event.type === "tool") return { ...event, data: { id: data?.id, status: data?.status } };
   if (event.type !== "tool-write") return event;

@@ -60,3 +60,10 @@ onModuleSync(() => {
 });
 
 export const modelTask = (id: string) => tasks.get(id);
+
+/** 同名的轻判和 Agent 是两项任务。按运行种类汇总时用 Agent 的登记名。 */
+export function runTaskLabel(kind: string) {
+  const roles = [...tasks.values()].filter(t => t.id.startsWith(`${kind}:`));
+  if (roles.length === 1) return roles[0].label;
+  return tasks.get(`${kind}:${kind}`)?.label ?? (roles.length ? undefined : tasks.get(kind)?.label);
+}

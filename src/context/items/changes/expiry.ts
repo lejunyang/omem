@@ -1,4 +1,5 @@
 import { runUser } from "../../../kernel/identity/run-subjects.ts";
+import type { SourcePassage } from "../../../kernel/agent/runs/events.ts";
 import type { App } from "../../../core/app.ts";
 import { all, one, run } from "../../../core/db.ts";
 import { accessibleSpaces, OWNER } from "../../../core/users.ts";
@@ -388,10 +389,14 @@ const findingLine = (f: SettleFinding, item: Item) => {
   return `- ${f.id} [${f.kind} ${FINDING_KIND_LABELS[f.kind] ?? ""}] ${truncate(f.summary, 200)}${about} ${f.refs.slice(0, 3).join(" ")}`;
 };
 
-export function candidatesTask(app: App, cs: Candidate[]) {
+export function candidatesTask(app: App, cs: Candidate[], reads?: SourcePassage[]) {
   return cs
     .map((c) => {
       const i = c.item;
+      for (const line of c.lines) {
+        const ref = parseLineRef(line.ref);
+        if (ref) reads?.push({ source: ref.sourceId, from: ref.from, to: ref.to });
+      }
       const fmt = (ms: number) => localStamp(ms, app.config.timezone);
       return [
         `### ${i.id} [${i.kind}/${i.status}] ${i.title}`,
