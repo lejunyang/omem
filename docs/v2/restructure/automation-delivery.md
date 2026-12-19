@@ -16,6 +16,7 @@
 | 追加材料按人和空间合并，默认等 30 分钟没有新行再读，最长等 3 小时。整批自动追加合计不超过 60 行时先轻判，判定没有要留的就记为已读，拿不到结论照常精读。 | 第 2.1 节、第 6 节 P2，切片 I1 | `src/context/sources/jobs/ingest.ts`、`src/loops/insights/sections-work.ts` |
 | 巡检预查整批材料的精读结果，预筛逐份看结论。`heartbeat.minGapMinutes` 默认 120：间隔没到的材料留在原地，到了再过预查和预筛；手动巡检和事项直接引用的来源照常处理。数据页按轮统计预查跳过、间隔推后和深查后无事可报。 | 第 2.1 节、第 6 节 P2，H1 | `src/loops/supervise/heartbeat-gate.ts`、`src/loops/insights/sections-work.ts` |
 | 注入的公共出口按实例日期、注入和槽把渲染量累加到本机主库。“知识用上了没有”的接口按注入汇总选定日期内的块数、已知条数和字数 | 8.1 第一步已做 | `injection_renders`、`src/kernel/base/diagnostics/injection-observability.ts`、`src/loops/insights/sections-work.ts` |
+| 数据页按后台任务列出启动次数、安静占比、输入 token 和各类产出。点开明细看安静结束的运行，以及哪些任务读过同一版本的材料或同一段聊天。 | 8.1 已做 Y1 | `run_events`、`src/loops/insights/yield.ts` |
 
 模块在各自的 `module.ts` 登记任务，常驻任务列在 `src/kernel/modules/model-tasks.ts`。关掉模块仍能查到历史任务的名称和通道。定时巡检读取 `heartbeat:heartbeat` 的登记，实例可用 `ai.decision.tasks["heartbeat:heartbeat"].onNoJudge` 覆盖。
 
