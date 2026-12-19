@@ -1,12 +1,13 @@
 /**
- * 判断方案（`/api/ai/decision/plans`，src/kernel/asks/plans/）在页面上的读法：每道题从哪来、哪一层停用了它，
- * 草稿和服务端补丁（add / disable / edit / combine / context / locked）之间的换算，回放结果的一句话。
- * 服务端只给生效的方案和生效的各层；被停用的内置题只剩 id。
+ * 判断方案（`/api/ai/decision/plans`，src/kernel/asks/plans/）在页面上的读法：每道题从哪来，
+ * 草稿和服务端补丁（add / disable / enable / edit / combine / context / locked）之间的换算，回放结果的一句话，
+ * 历史上每一版比它前一版改了什么。服务端给生效的方案、生效的各层、停用的题（`disabled`）和最近 20 版（`history`）。
  */
 export type PlanQuestion = { id: string; instructions: string; weight?: number; type: string };
 export type PlanPatch = {
   add?: { id: string; instructions: string; weight?: number }[];
   disable?: string[];
+  enable?: string[];
   edit?: { id: string; instructions?: string; weight?: number }[];
   combine?: { mode?: CombineMode; threshold?: number };
   context?: Record<string, number>;
@@ -21,7 +22,16 @@ export type Plan = {
   task: string; questions: PlanQuestion[]; context: Record<string, number>; contextLimit?: number;
   combine: { mode: CombineMode; threshold: number };
 };
-export type PlanView = { plan: Plan; layers: PlanLayer[]; locked: string[] };
+/** 停用的题：`disabledIn` 是停用它的那一层，`canEnable` 说这个人能不能恢复（成员只能恢复自己停用的）。 */
+export type DisabledQuestion = {
+  id: string; instructions: string; weight?: number;
+  source: "builtin" | PlanLayer["scope"]; disabledIn: PlanLayer["scope"]; canEnable: boolean;
+};
+/** 一版：替换和撤回都留着，新的在前。 */
+export type PlanVersion = Omit<PlanLayer, "replaces"> & {
+  state: "active" | "replaced" | "reverted"; replaced_at?: string | null; reverted_at?: string | null; reverted_by?: string;
+};
+export type PlanView = { plan: Plan; layers: PlanLayer[]; locked: string[]; disabled?: DisabledQuestion[]; history?: PlanVersion[] };
 export type Replay = { recomputed: number; unavailable: number; more: number; less: number; missed: number; missedGroups: string[] };
 export type Scope = "global" | "chat" | "mine";
 
@@ -44,20 +54,18 @@ export const BY_LABEL: Record<PlanLayer["by"], string> = { agent: "对话", prop
 const layerOf = (scope: Scope): PlanLayer["scope"] => (scope === "mine" ? "member" : scope);
 export const SCOPE_WORD: Record<PlanLayer["scope"], string> = { global: "全局", chat: "这个群", member: "你自己" };
 
-/** 一道题从哪来：最上面一层里加它的那一层；都没加就是内置的。 */
+/**
+ * 一道题从哪来：最上面一层里加它的那一层；都没加就是内置的。成员只拿到自己那一层，
+ * 别处来的题分不出内置还是全局加的，统称“共用”。
+ */
 export function originOf(id: string, layers: PlanLayer[], owner = true): { text: string; scope: PlanLayer["scope"] | null } {
   for (const l of [...layers].reverse()) {
     if (l.patch.add?.some((q) => q.id === id)) return { text: l.scope === "global" ? (owner ? "你设的全局" : "全局加的") : l.scope === "chat" ? "这个群加的" : "你自己加的", scope: l.scope };
   }
-  return { text: "内置", scope: null };
+  return { text: owner ? "内置" : "共用", scope: null };
 }
 export const editedIn = (id: string, layers: PlanLayer[]) => layers.filter((l) => l.patch.edit?.some((e) => e.id === id)).map((l) => l.scope);
-/** 被哪一层停用的题（只剩 id），按层的先后。 */
-export function disabledByLayers(layers: PlanLayer[], shown: Set<string>) {
-  const out: { id: string; scope: PlanLayer["scope"] }[] = [];
-  for (const l of layers) for (const id of l.patch.disable ?? []) if (!shown.has(id) && !out.some((d) => d.id === id)) out.push({ id, scope: l.scope });
-  return out;
-}
+export const DISABLED_IN: Record<PlanLayer["scope"], string> = { global: "全局停用的", chat: "这个群停用的", member: "你自己停用的" };
 
 // ---------------------------------------------------------------- the draft
 export type DraftQuestion = { id: string; instructions: string; weight: string; added: boolean; off: boolean };
@@ -68,6 +76,8 @@ export type Draft = {
   context: Record<string, string>;
   /** 这一层自己锁的题；下面几层锁的另算（`inheritedLocks`），这里改不了。 */
   locked: string[];
+  /** 停用的题里要恢复的（保存后生效）。 */
+  enable: string[];
   reason: string;
 };
 
@@ -81,6 +91,7 @@ export function draftFrom(view: PlanView, scope: Scope): Draft {
     threshold: String(view.plan.combine.threshold),
     context: Object.fromEntries(Object.entries(view.plan.context).map(([k, v]) => [k, String(v)])),
     locked: [...(ownLayer(view, scope)?.patch.locked ?? [])],
+    enable: [],
     reason: "",
   };
 }
@@ -112,6 +123,7 @@ export function patchFrom(view: PlanView, scope: Scope, d: Draft): { patch: Plan
     if (w !== undefined && w !== old.weight) edit.weight = w;
     if (Object.keys(edit).length > 1) (patch.edit ??= []).push(edit);
   }
+  if (d.enable.length) patch.enable = [...d.enable];
   if (scope !== "mine") {
     const t = Number(d.threshold);
     if (!Number.isFinite(t) || d.threshold.trim() === "") return { patch, error: "门槛要是数字" };
@@ -143,15 +155,48 @@ export function replayText(r: Replay, days = 7) {
   return `${head}${missed}${gap}。`;
 }
 
-/** 这一层的累积改动，说成一行。 */
-export function patchSummary(p: PlanPatch) {
+// ---------------------------------------------------------------- history
+const ids = (list: string[]) => list.map((id) => `「${id}」`).join("");
+const fresh = (now: string[] = [], before: string[] = []) => now.filter((id) => !before.includes(id));
+
+/**
+ * 一版比它前一版改了什么，说成一行。每一版存的是这一层累积的补丁，所以和前一版比；
+ * 没有前一版（这一层第一次改，或更早的不在最近 20 版里）时，整份补丁都算这一版改的。
+ */
+export function versionChange(p: PlanPatch, before: PlanPatch = {}) {
   const parts: string[] = [];
-  if (p.add?.length) parts.push(`加了 ${p.add.map((q) => q.id).join("、")}`);
-  if (p.disable?.length) parts.push(`停用 ${p.disable.join("、")}`);
-  if (p.edit?.length) parts.push(`改了 ${p.edit.map((q) => q.id).join("、")}`);
-  if (p.combine?.mode) parts.push(`合起来：${COMBINE.find((c) => c.value === p.combine!.mode)?.label}`);
-  if (p.combine?.threshold != null) parts.push(`门槛 ${p.combine.threshold}`);
-  if (p.context && Object.keys(p.context).length) parts.push(`背景 ${Object.entries(p.context).map(([k, v]) => `${contextLabel(k)} ${v} 字`).join("、")}`);
-  if (p.locked?.length) parts.push(`锁住 ${p.locked.join("、")}`);
-  return parts.join("；") || "没有改动";
+  const addedBefore = new Map((before.add ?? []).map((q) => [q.id, q]));
+  const added = (p.add ?? []).filter((q) => !addedBefore.has(q.id)).map((q) => q.id);
+  if (added.length) parts.push(`加了${ids(added)}`);
+  const reworded = (p.add ?? []).filter((q) => {
+    const old = addedBefore.get(q.id);
+    return old && (old.instructions !== q.instructions || old.weight !== q.weight);
+  }).map((q) => q.id);
+  const editBefore = new Map((before.edit ?? []).map((e) => [e.id, e]));
+  for (const e of p.edit ?? []) {
+    const old = editBefore.get(e.id);
+    if (!old || old.instructions !== e.instructions || old.weight !== e.weight) reworded.push(e.id);
+  }
+  if (reworded.length) parts.push(`改了${ids(reworded)}的问法或权重`);
+  const off = fresh(p.disable, before.disable);
+  if (off.length) parts.push(`停用${ids(off)}`);
+  const back = [...fresh(before.disable, p.disable), ...fresh(p.enable, before.enable)].filter((id) => !off.includes(id));
+  if (back.length) parts.push(`恢复${ids([...new Set(back)])}`);
+  const mode = p.combine?.mode;
+  if (mode && mode !== before.combine?.mode) parts.push(`合起来改成“${COMBINE.find((c) => c.value === mode)?.label ?? mode}”`);
+  const threshold = p.combine?.threshold;
+  if (threshold != null && threshold !== before.combine?.threshold) parts.push(`门槛改成 ${threshold}`);
+  const context = Object.entries(p.context ?? {}).filter(([k, v]) => before.context?.[k] !== v);
+  if (context.length) parts.push(`${context.map(([k, v]) => `${contextLabel(k)}改成 ${v} 字`).join("、")}`);
+  const locked = fresh(p.locked, before.locked);
+  if (locked.length) parts.push(`锁住${ids(locked)}`);
+  const unlocked = fresh(before.locked, p.locked);
+  if (unlocked.length) parts.push(`解锁${ids(unlocked)}`);
+  return parts.join("；") || "和前一版一样";
+}
+
+/** 历史里每一版的前一版：同一层里比它早、没被撤回的那一版（撤回的版本不会再被接着改）。 */
+export function previousVersion(history: PlanVersion[], i: number) {
+  const v = history[i];
+  return history.slice(i + 1).find((o) => o.scope === v.scope && o.scope_id === v.scope_id && o.state !== "reverted");
 }
