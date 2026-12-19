@@ -1912,6 +1912,7 @@ pnpm run dev                # 打开 http://localhost:5173
 | 19-link | 通知正文不带 URL，仅 link 为外部 HTTPS 地址；再试站内路由与事项已有同一链接 | 飞书卡片有可打开的外链按钮；站内路由和非法协议不生成按钮；事项保留已处理/忽略且外链不重复 | 假客户端回归：`test/kernel/asks/notify/notification-card.test.ts` |
 | 19a | 普通群消息本人已读、非紧急、已处理 | 不推送通知；高优先级/过期/定时提醒仍推送，夜间普通提醒静默而定时提醒照发 | 2026-10-20 待真机验 |
 | 19b | 巡检遇到能自己查清楚的问题 | 先查清再通知结论，需要继续的在单独话题里推进，不把原话和失败尝试发给本人 | 2026-10-20 待验 |
+| 19a-ingest-covered | 背景捕获的普通文档整理全读、无变化且正常结案；重复捕获或放进含新材料的批次 | 同账号同空间、版本/来历/范围未变时去掉旧材料，全重复不启动助手；错误、重启未完成、改版或强制请求重新读 | `test/context/sources/import/ingest-coverage.test.ts` 通过真实整理 handler、宿主工具和模拟后端验证 |
 | 19b-gate-no | 有等待事项，新增一份无关材料，决策模型返回“不用看”（概率 0.1） | 不创建 Agent 会话、不发 prompt；运行输出 `quiet: true`、`gated: true`，摘要含“不用看”；`heartbeat_skipped` 保存材料 ID | `test/loops/supervise/heartbeat-handler.test.ts` 假决策模型与真实 ACP 路径覆盖 |
 | 19b-gate-yes | 同样的事项和材料，决策模型返回“要看” | 助手启动，任务列出新材料 | 同上；真实模型判断待验 |
 | 19b-gate-sweep | 跳过材料后将 `heartbeat_sweep_at` 移到 13 小时前，再巡检（无新增材料） | 不询问决策模型，助手任务带上跳过的材料；完成后 `heartbeat_skipped` 为 `[]` | 同上 |

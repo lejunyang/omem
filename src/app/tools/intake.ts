@@ -21,7 +21,9 @@ export function registerStayQuietTool() {
       const trial = await import("../../loops/intake/watch-trial.ts");
       const listening = trial.contextOfRun(ctx.app, r.id);
       if (listening) trial.noteQuiet(ctx.app, listening, r.id, ((r.input as { messageIds?: string[] }).messageIds ?? []), a.reason.trim());
-      addRunEvent(ctx.app, r.id, "status", { text: `这一轮不发回答：${a.reason.trim()}` });
+      addRunEvent(ctx.app, r.id, "status", {
+        text: `这一轮不发回答：${a.reason.trim()}`, ...(r.kind === "ingest" ? { ingestQuiet: a.state } : {}),
+      });
       // A final message left empty fails on some providers ("empty stream"): a few words close the turn; they are not posted.
       return "好，这一轮不发回答。用一句很短的话（比如“已结束”）结束这一轮，不要留空：这句话不会发出去。";
     },
