@@ -42,6 +42,11 @@ export type ProposalKind = keyof typeof proposalContent;
 export type SkillShare = z.infer<typeof proposalContent.share>;
 export { SHARE_ALL, shareWhere, shareChange };
 
+/** jsonb reorders keys. Hash the stored fields in the same order as createProposal's parsed content. */
+export function profileBodyVersion(kind: Exclude<ProposalKind, "share">, body: string) {
+  return contentVersion(JSON.stringify(JSON.parse(body), Object.keys(proposalContent[kind].shape)));
+}
+
 export function profileExists(app: App, name: string) {
   return isBuiltinRole(name) || !!findAgentSpec(app, name);
 }
