@@ -11,6 +11,7 @@ import { docTokens } from "../sources/links/doc-links.ts";
 import { generateWiki } from "./generate.ts";
 
 const DAY = 86400_000;
+const MIN_COVERAGE_SCORE = 1;
 const RETRY_DAYS = 30;
 const RECENT_DAYS = 90;
 const POST_WEIGHT = 1, PEOPLE_WEIGHT = 2, CITE_WEIGHT = 3, ITEM_WEIGHT = 3, OWNER_WEIGHT = 2, RECENT_WEIGHT = 1;
@@ -54,7 +55,7 @@ function uncovered(app: App, where: CoverageFilter, limit: number): Uncovered[] 
   const rows = all<{ id: string; title: string; uri: string; meta: string; updated_at: string; attention: string | null; attention_by: string | null; node_level: string | null; node_level_by: string | null }>(app.db,
     `select s.id, s.title, s.uri, s.meta, s.updated_at, s.attention, s.attention_by, s.node_level, s.node_level_by
      from sources s where ${where.sql} and ${uncited} and not exists
-     (select 1 from wiki_coverage_tries t where t.space_id = s.space_id and t.source_id = s.id and t.at > ?)`,
+     (select 1 from wiki_coverage_tries t where t.space_id = s.space_id and t.source_id = s.id and (t.at > ? or t.at >= s.updated_at))`,
     ...where.params, new Date(at - RETRY_DAYS * DAY).toISOString());
   if (!rows.length) return [];
   const ids = JSON.stringify(rows.map((r) => r.id));
@@ -103,7 +104,7 @@ export function runCoverage(app: App, opts: { nightly: true } | { spaceId: strin
       if (!auto) throw new HttpError(403, "补写需要查看材料和写入 Wiki 的权限");
       return [];
     }
-    return reader.uncovered(perSpace).map(doc => ({ ...doc, spaceId, userId }));
+    return reader.uncovered(perSpace).filter(doc => doc.score >= MIN_COVERAGE_SCORE).map(doc => ({ ...doc, spaceId, userId }));
   })
     .sort((a, b) => b.score - a.score || b.updatedAt.localeCompare(a.updatedAt) || a.sourceId.localeCompare(b.sourceId)).slice(0, budget);
   const groups = new Map<string, { userId: string; sourceIds: string[] }>();
