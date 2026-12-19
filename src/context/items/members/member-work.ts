@@ -39,8 +39,7 @@ type Row = { id: string; parentId: string | null; userId: string; spaceId: strin
 /** The owner's items a reader of the line does not get to see even with 看事项. */
 const PRIVATE_STATUSES = ["candidate", "waiting", "snoozed"];
 
-export function viewerOf(app: App, userId: string): Viewer {
-  const access = capabilityAccess(app, userId);
+export function viewerOf(app: App, userId: string, access = capabilityAccess(app, userId)): Viewer {
   return { userId, shared: new Set(access.range("items.view") ?? []), work: new Set(access.range("work.view") ?? []), own: new Set(access.range("items.view", true) ?? []) };
 }
 

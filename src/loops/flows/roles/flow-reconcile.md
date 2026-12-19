@@ -1,6 +1,6 @@
 ---
 description: 核对进行中的事项流程和真实进展，补齐证据、先解决能只读解决的阻塞
-tools: [search, read_source, read_item, read_run, read_conversation, list_skills, read_skill, lark_read, lark_doc_fetch, read_flow_object, stage_report, stage_reopen, submit_flow_reconcile]
+tools: [search, read_source, read_item, read_line_overview, read_run, read_conversation, list_skills, read_skill, lark_read, lark_doc_fetch, read_flow_object, stage_report, stage_reopen, submit_flow_reconcile]
 writes: false
 modes: [read-only, default, plan]
 ---

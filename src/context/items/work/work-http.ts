@@ -6,6 +6,7 @@ import { all, one, run } from "../../../core/db.ts";
 import { accessibleSpaces, findUser, OWNER } from "../../../core/users.ts";
 import { HttpError, json, newId, now, zonedParts, zoneMidnight } from "../../../core/util.ts";
 import { requireItem, writableParents } from "../access.ts";
+import { teamLineOverview } from "../members/line-overview.ts";
 import { changeFilter, displayName, linePeopleView, memberDetail, memberEnded, memberOverview, seesLine, sharedView, viewerOf } from "../members/member-work.ts";
 import { addPerson, followedLines, isShared, managesLine, personOn, removePerson, setLineOwner, sharedRootOf, updatePerson } from "../members/people.ts";
 import { undoJoin } from "../members/shared-lines.ts";
@@ -366,6 +367,11 @@ export function registerLineRoutes(server: FastifyInstance, app: App, who: (req:
   server.get("/api/work/today", async (req) => {
     const built = await buildToday(app, new Date(), who(req));
     return { text: built ? todayText(built) : null };
+  });
+  server.get("/api/work/lines/:id/overview", async (req) => {
+    const { id } = req.params as { id: string };
+    const { stallDays } = body(z.object({ stallDays: z.coerce.number().int().positive().optional() }), req.query);
+    return teamLineOverview(app, id, who(req), Date.now(), stallDays);
   });
   server.get("/api/work/:id", async (req) => {
     const id = (req.params as { id: string }).id;

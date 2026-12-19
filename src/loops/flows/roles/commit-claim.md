@@ -1,6 +1,6 @@
 ---
 description: 本人直接在仓库里做了提交，确定属于哪件在办事项的就挂上去，不问本人
-tools: [read_item, search, read_source, claim_commits, stay_quiet]
+tools: [read_item, read_line_overview, search, read_source, claim_commits, stay_quiet]
 writes: false
 modes: [read-only, default, plan]
 ---
