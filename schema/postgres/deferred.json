@@ -788,11 +788,6 @@
           "file": "src/context/sources/intake/archive.ts",
           "line": 50,
           "static": true
-        },
-        {
-          "file": "src/context/sources/intake/archive.ts",
-          "line": 73,
-          "static": true
         }
       ]
     },
@@ -2002,7 +1997,7 @@
       "references": [
         {
           "file": "src/context/sources/intake/archive.ts",
-          "line": 268,
+          "line": 271,
           "static": true
         },
         {
@@ -2396,7 +2391,13 @@
     {
       "table": "wiki_nodes",
       "column": "rowid",
-      "references": []
+      "references": [
+        {
+          "file": "src/context/sources/catalog.ts",
+          "line": 60,
+          "static": true
+        }
+      ]
     },
     {
       "table": "wiki_questions",
