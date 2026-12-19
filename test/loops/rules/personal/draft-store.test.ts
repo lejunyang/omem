@@ -5,11 +5,12 @@ import { App } from "../../../../src/core/app.ts";
 import { all, dbBackend, exec, one, run, tx } from "../../../../src/core/db.ts";
 import { createSpace } from "../../../../src/core/spaces.ts";
 import { addMember, createUser, linkIdentity, updateUser } from "../../../../src/core/users.ts";
+import { createSession } from "../../../../src/kernel/identity/login/sessions.ts";
 import { can } from "../../../../src/kernel/identity/permissions.ts";
 import { readerChats } from "../../../../src/kernel/identity/chat-readers.ts";
 import { listRules, persistRule } from "../../../../src/loops/rules/store.ts";
 import { PERSONAL_RULE_DRAFT_TRIAL_DDL } from "../../../../src/loops/rules/personal/draft-schema.ts";
-import { personalRuleDraft, type PersonalRuleDraftResult } from "../../../../src/loops/rules/personal/draft-store.ts";
+import { personalProjectDraft, personalRuleDraft, type PersonalRuleDraftResult } from "../../../../src/loops/rules/personal/draft-store.ts";
 import { testApp } from "../../../helpers.ts";
 
 const apps: App[] = [];
@@ -114,9 +115,9 @@ it("复用同一个请求主体也会重新检查本机授权和停用；两种�
   expect(one(app.db, "select revision from personal_rule_drafts where id=? and personal_owner_id=?", a.id, alice)).toEqual({ revision: 1 });
 });
 
-function worker(app: App, control: Int32Array, request: unknown) {
+function worker(app: App, control: Int32Array, request: unknown, project?: { id: string; sessionHash: string }) {
   const job = new Worker(new URL("./draft-worker.ts", import.meta.url), {
-    workerData: { home: app.home, userId: alice, request, signal: control.buffer },
+    workerData: { home: app.home, userId: alice, request, project, signal: control.buffer },
   });
   workers.push(job);
   const wait = <T,>(kind: string) => new Promise<T>((resolve, reject) => {
@@ -150,15 +151,21 @@ it("两条独立连接并发编辑同一修订时只有一个提交，过期的�
   expect(personalRuleDraft(app, actor(alice), { op: "delete", ruleId: a.id, revision: 1 })).toEqual({ outcome: "conflict" });
 });
 
-it.each(["grant", "account"] as const)("已经开始的 %s 撤回和另一连接的写入一致排序", async (kind) => {
+it.each(["grant", "account", "project-seat", "session"] as const)("已经开始的 %s 撤回和另一连接的写入一致排序", async (kind) => {
   const app = fixture();
-  const a = created(app);
+  const session = createSession(app, alice, { via: "synthetic" });
+  const auth = { userId: alice, via: "session" as const, restricted: false, sessionHash: session.idHash };
+  const made = personalProjectDraft(app, auth, team, { op: "create", draft });
+  if (made.outcome !== "ok") throw Error("fixture expects a private project draft");
+  const a = made.draft;
   const control = seat();
-  const p = worker(app, control, { op: "update", ruleId: a.id, revision: 1, draft });
+  const p = worker(app, control, { op: "update", ruleId: a.id, revision: 1, draft }, { id: team, sessionHash: session.idHash });
   const { pid } = await p.ready;
   const postgres = dbBackend(app.db) === "postgres";
   tx(app.db, () => {
     if (kind === "grant") run(app.db, "update personal_rule_storage_grants set allowed=0 where personal_owner_id=?", alice);
+    else if (kind === "project-seat") run(app.db, "delete from space_members where space_id=? and user_id=?", team, alice);
+    else if (kind === "session") run(app.db, "delete from auth_sessions where id_hash=?", session.idHash);
     else run(app.db, "update users set disabled_at=? where id=?", "2026-01-01T00:00:00.000Z", alice);
     // Begin the writer while the revoked row is still uncommitted on this connection.
     start(control);
