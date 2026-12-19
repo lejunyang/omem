@@ -1,6 +1,7 @@
 import { rmSync } from "node:fs";
 import { afterEach, expect, it } from "vitest";
 import { setKey } from "../../../src/kernel/agent/ai/ai-keys.ts";
+import { markKeyPaused } from "../../../src/kernel/agent/backends/capacity.ts";
 import { one, run } from "../../../src/core/db.ts";
 import { setDecisionFetchForTests } from "../../../src/kernel/asks/decision.ts";
 import { commitFresh, freshPage, gateMaterial, heartbeatGate, keepSkipped, sweepDue, swept, type Fresh } from "../../../src/loops/supervise/heartbeat-gate.ts";
@@ -81,6 +82,24 @@ it("lets the agent look unless the decision model says there is nothing, and nev
   const failed = await heartbeatGate(app, [waiting], fresh, []);
   expect(failed.look).toBe(true);
   expect(failed.why).toContain("预筛没成");
+});
+
+it("分级预筛全部暂停时，定时巡检沿用任务配置处理普通材料", async () => {
+  const { app, fresh } = setup();
+  const calls = withDecision(app, 0.9);
+  app.config.ai.decision.routes = { heartbeat: ["tiny", "small"] };
+  app.config.ai.decision.tiers = {
+    tiny: { models: [{ provider: "d", model: "a" }], agree: "any" },
+    small: { models: [{ provider: "d", model: "b" }], agree: "all" },
+  };
+  markKeyPaused(app, "d", "a", "daily");
+  const tick = () => heartbeatGate(app, [], [fresh[0]], [], undefined, {}, undefined, { schedule: "heartbeat", active: [] });
+  expect(await tick()).toMatchObject({ look: false, why: expect.stringContaining("留到补看") });
+  app.config.ai.decision.tasks = { "heartbeat:heartbeat": { onNoJudge: "skip" } };
+  expect(await tick()).toMatchObject({ look: false, skip: true });
+  app.config.ai.decision.tasks["heartbeat:heartbeat"].onNoJudge = "run";
+  expect((await tick()).look).toBe(true);
+  expect(calls()).toBe(0);
 });
 
 it("keeps what was skipped for a sweep after sweepHours, and forgets it once swept", () => {

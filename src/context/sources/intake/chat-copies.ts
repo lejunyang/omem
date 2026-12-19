@@ -3,6 +3,8 @@ import { all, one, run } from "../../../core/db.ts";
 import { findSpace } from "../../../core/spaces.ts";
 import { activeUser, findUser, listUsers, OWNER } from "../../../core/users.ts";
 import { json, now } from "../../../core/util.ts";
+import { hostAccount } from "../../../kernel/identity/space-jobs.ts";
+import type { GroupPresence } from "../../../kernel/channels/events.ts";
 import { getSource, ingestedTo } from "../store.ts";
 import { fixedReadingTier } from "./attention.ts";
 
@@ -187,6 +189,18 @@ export function peopleInGroup(app: App, chatId: string): string[] {
   const ids = new Set(all<{ user_id: string }>(app.db, "select user_id from lark_chat_members where chat_id = ?", chatId).map((r) => r.user_id));
   for (const c of chatCopies(app, chatId)) if (c.user) ids.add(c.user);
   return activePeople(app, ids);
+}
+
+/** The bot also writes its own capture in the host's personal space. Only a personal
+ * capture cursor or membership identifies the host as present for guest routing. */
+export function groupUserCount(app: App, chatId: string, presence?: GroupPresence) {
+  const people = new Set(peopleInGroup(app, chatId));
+  const host = hostAccount(app).userId;
+  if (people.has(host) && (presence?.complete || !one(app.db, `select 1 from lark_cursors where chat_id = ?
+    union all select 1 from lark_chat_members where chat_id = ? and user_id = ?`, chatId, chatId, host))) people.delete(host);
+  if (presence) for (const user of activePeople(app, presence.users)) people.add(user);
+  const listed = presence?.complete ?? one(app.db, "select 1 from lark_chat_member_sync where chat_id = ? and ok = 1", chatId);
+  if (people.size || listed) return people.size;
 }
 
 /** Of these ids, the people who use omem now (the owner always), the owner first. */

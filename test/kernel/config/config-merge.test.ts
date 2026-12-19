@@ -23,6 +23,35 @@ it("preserves API key limits for older settings clients and lets the owner clear
   expect(patch({ ...edit, limits: null }).limits).toBeUndefined();
 });
 
+it("决策模型默认用原来的模型池，分级默认全体一致，精读预判默认抽查 5%", () => {
+  const config = configSchema.parse({ ai: { providers: [{ id: "example", kind: "openai" }] } });
+  expect(config.ai.decision).not.toHaveProperty("tiers");
+  expect(config.ai.decision).not.toHaveProperty("routes");
+  expect(config.ingest.precheckAudit).toBe(0.05);
+  const model = { provider: "example", model: "small" };
+  const decision = {
+    tiers: { tiny: { models: [model], shadow: [{ ...model, model: "candidate" }] }, small: { models: [model], agree: "any" } },
+    routes: { "ingest-precheck": ["tiny", "small"] },
+  };
+  const saved = configSchema.parse(settingsPatch(config, { ai: { decision }, ingest: { precheckAudit: 0 } }));
+  expect(saved.ai.decision).toMatchObject(decision);
+  expect(saved.ai.decision.tiers?.tiny.agree).toBe("all");
+  expect(saved.ingest.precheckAudit).toBe(0);
+  expect(configSchema.safeParse({ ingest: { precheckAudit: 1.1 } }).success).toBe(false);
+});
+
+it("决策分级校验指出缺少接入点的模型和引用了未配置级的任务", () => {
+  const models = [{ provider: "missing", model: "small" }];
+  const result = configSchema.safeParse({ ai: { decision: {
+    tiers: { tiny: { models, shadow: models } }, routes: { watch: ["tiny", "unknown"] },
+  } } });
+  expect(result.error?.issues).toMatchObject([
+    { path: ["ai", "decision", "tiers", "tiny", "models", 0, "provider"], message: expect.stringContaining("missing") },
+    { path: ["ai", "decision", "tiers", "tiny", "shadow", 0, "provider"], message: expect.stringContaining("missing") },
+    { path: ["ai", "decision", "routes", "watch", 1], message: expect.stringContaining("unknown") },
+  ]);
+});
+
 it("精读默认等安静 30 分钟，读旧配置时沿用指定的等待时间，显式的新键优先", () => {
   const home = mkdtempSync(join(tmpdir(), "omem-ingest-config-"));
   const fresh = loadConfig(home);

@@ -21,6 +21,8 @@ export type CommandCardState = { context: GateContext; runId: string | null; sta
 export type CommandApprovals = {
   /** A pre-request approver: the id the card @s and the ids whose clicks count. Throws when he cannot approve on the card. */
   approverIds(app: App, userId: string, name: string, bot: string | null): { lark: string; larkIds: string[] };
+  /** Holders of a command login who belong to the guest's group. */
+  guestApprovers(app: App, chatId: string, bot: string | null, users: string[]): Promise<PreRequest["approvers"]>;
   /** The approver's card for an ask that has his id; marks the ask sent and records who may press it. */
   send(app: App, askId: string, context: GateContext, runId: string | null): Promise<void>;
   /** A pre-request's card in the business chat. When it cannot be posted the ask is cancelled and this throws. */

@@ -590,7 +590,7 @@ const JUDGED = (id: string) => `metric_judged:${id}`;
  */
 export async function judgeMetricProposal(app: App, m: { name: string; why: string; unit: string; query: string; schedule: string; itemId: string | null }): Promise<{ ok: boolean; why: string } | null> {
   const { decide, decisionReady, describeDecision } = await import("../../kernel/asks/decision.ts");
-  if (!decisionReady(app)) return null;
+  if (!decisionReady(app, "metric-proposal")) return null;
   const item = m.itemId ? one<{ title: string; detail: string }>(app.db, "select title, detail from items where id = ?", m.itemId) : null;
   const r = await decide(app, {
     指标: `${m.name}${m.unit ? `（${m.unit}）` : ""}`, 回答什么问题: m.why || "（没写）", 怎么取: truncate(m.query || "（没写）", 400), 多久取一次: m.schedule,

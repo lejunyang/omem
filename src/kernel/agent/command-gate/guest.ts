@@ -1,0 +1,162 @@
+import { randomUUID } from "node:crypto";
+import type { App } from "../../../core/app.ts";
+import { activeUser, listUsers, nameForOthers } from "../../../core/users.ts";
+import { HttpError } from "../../../core/util.ts";
+import { cancelAsk, getAsk } from "../../asks/asks.ts";
+import { audit } from "../../identity/permissions.ts";
+import type { ToolContext } from "../../tools/context.ts";
+import { approvalOwnerId, commandApprovals } from "../commands/channel-points.ts";
+import { shownArgv } from "../commands/command-args.ts";
+import type { ApprovalCall } from "../commands/command-gate.ts";
+import { credentialReadOnly, describeCall, noteOperationFactHit } from "../commands/operation-facts.ts";
+import { digest, executableName, type Operation, type OperationWho } from "../commands/operation-policy.ts";
+import { credentialCommand } from "../credentials/credential-outcome.ts";
+import { availableLogin } from "../credentials/credentials.ts";
+import { requireGuestSpec } from "../prompt/specs.ts";
+import { addRunEvent, getRun } from "../run/runs.ts";
+import { commandPolicy } from "./policy.ts";
+import { contextOf, createPreAsk, cwdKey, latestPre, markPre, usePreCommand, waitDecision,
+  type CommandOp, type Decision, type GateContext, type PreRequest } from "./requests.ts";
+
+type Guest = ReturnType<typeof guestRun>;
+type Command = Extract<Operation, { kind: "command" }>;
+const unavailable = "访客模式下这条命令不可用";
+const waiting = "这次没有执行，请告诉访客要等有权限的同事处理。";
+
+function guestRun(app: App, who: OperationWho) {
+  const runId = who.runId!, guestSpec = who.guestSpec!;
+  const { chatId, senderId, senderName, bot } = getRun(app, runId).input as {
+    chatId: string; senderId: string; senderName: string; bot?: string;
+  };
+  const { guest } = requireGuestSpec(app, guestSpec);
+  // A guest thread can be shared by several askers. Only this run can consume its cards.
+  return { app, who, runId, guestSpec, chatId, senderId, senderName, bot: bot ?? null, guest, chain: "guest-spec:" + runId };
+}
+
+function result(g: Guest, op: Command, decision: "allow" | "deny", reason: string, holder?: string, askId?: string): Decision {
+  const { app, runId, guestSpec, chatId, senderId, senderName } = g;
+  const command = op.executable;
+  const detail = { runId, guestSpec, chatId, senderId, asker: senderName, command, argsHash: digest(op.argv ?? []), decision, reason, holder, askId };
+  audit(app, holder ?? g.who.member, "credentials.command", credentialCommand(command, op.argv)?.method.kind ?? command, detail);
+  addRunEvent(app, runId, "status", { ...detail, text: `访客档案 ${guestSpec} ${decision === "allow" ? "放行" : "拒绝"} ${command}，${reason}` });
+  if (decision === "deny") return { decision, message: reason };
+  return holder === g.who.member ? { decision } : { decision, holder };
+}
+
+/** Both a direct command and an advance request need a plugin declaration for this invocation. */
+async function review(g: Guest, op: Command) {
+  const { app, guest, who, runId } = g;
+  const command = executableName(op.executable), argv = op.argv;
+  const entry = credentialCommand(command, argv);
+  if (!entry || !argv || !op.cwd || !guest.allow?.some(a => executableName(a.command) === command &&
+    (!a.prefix || a.prefix.every((word, i) => argv[i] === word)))) return { denied: unavailable };
+  const call = { command, argv, cwd: op.cwd, member: who.member, runId };
+  const description = await describeCall(app, entry, call);
+  const policy = await commandPolicy(app, op, who, description);
+  if (policy.action === "deny") return { denied: policy.plugin ? "凭据插件拒绝了这条命令" : "操作规则拒绝了这条命令" };
+  const { read } = await credentialReadOnly(app, entry, call, description);
+  return { op: { kind: "command" as const, executable: command, argv, cwd: op.cwd }, description, read,
+    kind: entry.method.kind, waitSeconds: policy.rule?.approval?.waitSeconds ?? 90, reason: policy.reason };
+}
+type Reviewed = Exclude<Awaited<ReturnType<typeof review>>, { denied: string }>;
+type Request = { calls: ApprovalCall[]; title: string; summary: string; target: { chatId?: string; replyTo?: string; inThread?: boolean } };
+
+async function openCard(g: Guest, calls: (Reviewed & { cwd: string | null })[], request?: Request) {
+  const { app, guestSpec, runId, chatId, who } = g;
+  const channel = commandApprovals()!;
+  const hasLogins = (id: string) => calls.every(c => availableLogin(app, id, c.kind));
+  const group = g.guest.approver === "members";
+  const bot = group ? g.bot : null;
+  const people: PreRequest["approvers"] = [];
+  if (hasLogins(who.member)) {
+    const open = approvalOwnerId(app);
+    const ids = bot && bot !== "main" ? channel.approverIds(app, who.member, "本人", bot)
+      : { lark: open ?? "", larkIds: open ? [open] : [] };
+    people.push({ userId: who.member, name: nameForOthers(app, who.member), ...ids });
+  }
+  if (group) {
+    const members = listUsers(app).filter(u => u.id !== who.member && u.kind === "person" && activeUser(u) && hasLogins(u.id));
+    people.push(...await channel.guestApprovers(app, chatId, bot, members.map(u => u.id)));
+  }
+  if (!people.length) return;
+  const commands = calls.map(({ op, cwd, reason }) => ({
+    command: op.executable, shown: shownArgv(op.argv), argsHash: digest(op.argv), cwd, judgeReason: reason,
+  }));
+  const first = commands[0], seconds = Math.min(...calls.map(c => c.waitSeconds));
+  const names = people.map(p => p.name).join("、");
+  const context: GateContext = {
+    handler: "command-gate", key: "pre:" + randomUUID(), chain: g.chain, command: first.command, args: [], shown: first.shown,
+    cwd: first.cwd ?? "", rule: -1, reuse: "once", expireHours: seconds / 3600, note: "", reason: "",
+    approverName: names, approverWhy: "访客档案指定的审批人", lark: !group && people[0].lark ? { id: people[0].lark, idType: "open_id" } : null,
+    ownerLark: null, expiresAt: new Date(Date.now() + seconds * 1000).toISOString(), judge: calls[0].kind, member: who.member,
+    kind: "command", ruleId: "guest-spec/" + guestSpec, revision: 1, argsHash: first.argsHash, runKey: "", ownerChoices: false,
+    pre: { guestSpec, approvers: people, chatId, bot, commands, title: request?.title ?? "访客命令审批",
+      summary: `访客档案 ${guestSpec} 替${g.senderName}申请运行命令。批准后用批准人的登录执行。\n${request?.summary ?? ""}`.trim() },
+  };
+  const ask = createPreAsk(app, runId, who.member, context);
+  if (group) await channel.sendPre(app, { askId: ask.id, context, runId, chatId, target: request?.target ?? { chatId }, bot,
+    mentions: [], allowed: [...new Set(people.flatMap(p => p.larkIds))] });
+  else await channel.send(app, ask.id, context, runId);
+  addRunEvent(app, runId, "status", { text: `访客档案 ${guestSpec} 申请运行 ${commands.map(c => c.command).join("、")}，等${names}批准`, askId: ask.id });
+  return { id: ask.id, index: 0 };
+}
+
+export async function requestGuestApproval(ctx: ToolContext, who: OperationWho, request: Request) {
+  const g = guestRun(ctx.app, who);
+  const needed: (Reviewed & { cwd: string | null })[] = [];
+  for (const call of request.calls) {
+    const cwd = call.cwd ? cwdKey(call.cwd) : null;
+    const op: CommandOp = { kind: "command", executable: call.command, argv: call.args, cwd: cwd ?? "." };
+    const checked = await review(g, op);
+    if (checked.denied !== undefined) {
+      result(g, op, "deny", checked.denied);
+      throw new HttpError(403, checked.denied);
+    }
+    if (checked.read || needed.some(c => c.op.executable === checked.op.executable && digest(c.op.argv) === digest(op.argv) && c.cwd === cwd)) continue;
+    needed.push({ ...checked, cwd });
+  }
+  if (!needed.length) return "这些只读命令不需要审批，直接执行即可。";
+  const card = await openCard(g, needed, request);
+  if (!card) {
+    for (const c of needed) result(g, c.op, "deny", waiting);
+    throw new HttpError(403, waiting);
+  }
+  return "已发出审批卡片。请在本轮原样运行卡上的命令，宿主等待批准后用批准人的登录执行，每条只放行一次。";
+}
+
+export async function gateGuestCommand(ctx: ToolContext, who: OperationWho, op: Command,
+  req: { stage?: "before-wrapper" | "wrapper"; holderExecution?: boolean; noApproval?: boolean }): Promise<Decision> {
+  const { app } = ctx, g = guestRun(app, who);
+  // An ACP request for a direct executable skips the wrapper that supplies the approved login.
+  if (!req.stage) return result(g, op, "deny", unavailable);
+  const checked = await review(g, op);
+  if (checked.denied !== undefined) return result(g, op, "deny", checked.denied);
+  const before = req.stage === "before-wrapper";
+  if (checked.read) {
+    if (before) return { decision: "allow" };
+    noteOperationFactHit(app, g.runId, checked.description);
+    return result(g, op, "allow", "替访客用本人的登录运行只读命令", who.member);
+  }
+  if (req.noApproval) return result(g, op, "deny", waiting);
+  const found = latestPre(app, g.chain, checked.op) ?? await openCard(g, [{ ...checked, cwd: cwdKey(checked.op.cwd) }]);
+  if (!found) return result(g, op, "deny", waiting);
+  const { id, index } = found;
+  const pending = getAsk(app, id);
+  const ask = pending.status === "pending" ? await waitDecision(id, Date.parse(contextOf(app, id).expiresAt) - Date.now()) : pending;
+  if (!ask) {
+    cancelAsk(app, id, "访客命令审批超时");
+    await commandApprovals()!.close(app, getAsk(app, id), contextOf(app, id));
+  }
+  if (!ask?.approved) return result(g, op, "deny", ask?.status === "answered" ? "审批人拒绝了这条命令" : waiting, undefined, id);
+  const by = ask.answeredBy!;
+  if (by !== who.member && !before && !req.holderExecution) return result(g, op, "deny", "这里无法用批准人的登录执行", undefined, id);
+  const policy = await commandPolicy(app, checked.op, { ...who, member: by }, checked.description);
+  if (policy.action === "deny") return result(g, op, "deny", "操作规则或插件拒绝用批准人的登录执行", undefined, id);
+  if (!usePreCommand(app, id, index, ctx.commandTurn ?? null, before ? ctx.commandTurn : undefined))
+    return result(g, op, "deny", "这次批准已使用", undefined, id);
+  if (before) return { decision: "allow" };
+  const reason = by === who.member ? "本人批准，用本人的登录执行" : `${nameForOthers(app, by)}批准，用这位成员的登录执行`;
+  markPre(app, id, index, reason);
+  await commandApprovals()!.close(app, ask, contextOf(app, id));
+  return result(g, op, "allow", reason, by, id);
+}

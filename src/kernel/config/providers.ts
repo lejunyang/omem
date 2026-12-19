@@ -10,6 +10,7 @@ const aiMinuteLimits = {
   rpm: z.number().int().positive().optional().describe("每分钟最多发出的请求数"),
   tpm: z.number().int().positive().optional().describe("每分钟输入和输出的 token 总数"),
 };
+const tierModel = z.object({ provider: z.string().min(1), model: z.string().min(1) });
 export type ApiFormat = "openai" | "anthropic";
 /** The API format each of them speaks: OpenCode either (OpenAI's first). */
 export const BACKEND_FORMATS: Record<KeyBackend, ApiFormat[]> = { claude: ["anthropic"], "claude-cli": ["anthropic"], codex: ["openai"], "codex-cli": ["openai"], opencode: ["openai", "anthropic"] };
@@ -109,6 +110,12 @@ export const providersFields = {
         model: z.string().default(""),
         others: z.array(z.object({ provider: z.string().min(1), model: z.string().default("") })).max(8).optional(),
         pick: z.enum(["fixed", "random"]).optional(),
+        tiers: z.record(z.string().min(1), z.object({
+          models: z.array(tierModel).min(1),
+          agree: z.enum(["all", "majority", "any"]).default("all"),
+          shadow: z.array(tierModel).optional(),
+        })).optional(),
+        routes: z.record(z.string().min(1), z.array(z.string().min(1)).min(1)).optional(),
         fallback: z.enum(["general", "none"]).default("general"),
         tasks: z.record(
           z.string().refine(id => modelTask(id)?.onNoJudge !== undefined, "任务未登记轻判不可用时的做法"),
@@ -140,6 +147,21 @@ export const providersFields = {
         size: z.string().default(""),
         quality: z.string().default(""),
       }).default(() => ({ provider: "", model: "", size: "", quality: "" })),
+    }).superRefine(({ providers, decision }, ctx) => {
+      for (const [name, tier] of Object.entries(decision.tiers ?? {})) {
+        for (const group of ["models", "shadow"] as const) {
+          tier[group]?.forEach(({ provider }, i) => {
+            if (!providers.some(p => p.id === provider))
+              ctx.addIssue({ code: "custom", path: ["decision", "tiers", name, group, i, "provider"], message: `决策级 ${name} 的接入点 ${provider} 未配置` });
+          });
+        }
+      }
+      for (const [task, route] of Object.entries(decision.routes ?? {})) {
+        route.forEach((name, i) => {
+          if (!Object.hasOwn(decision.tiers ?? {}, name))
+            ctx.addIssue({ code: "custom", path: ["decision", "routes", task, i], message: `任务 ${task} 引用的决策级 ${name} 未配置` });
+        });
+      }
     })
     .default(() => ({ providers: [], voice: { provider: "", api: "live" as const, model: "", voice: "", transcribeModel: "", delegateModel: "" }, decision: { provider: "", model: "", fallback: "general" as const, gatekeeper: true }, image: { provider: "", model: "", size: "", quality: "" } })),
   /** Optional prompt-injection flagging with a local judge (StartLux-Decision). Flags only, never blocks. */

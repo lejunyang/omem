@@ -106,7 +106,11 @@ export function registerToolRoutes(server: FastifyInstance, app: App) {
     }
     // A backend that shows nothing of its own work (the Doubao CLI): its omem calls are its steps.
     const step = runId && shellToolRuns.has(runId) ? `omem-${started}-${Math.random().toString(36).slice(2, 8)}` : null;
-    if (step) addRunEvent(app, runId!, "tool", { id: step, title: label, kind: "omem", status: "in_progress", input: JSON.stringify(args ?? {}).slice(0, 2000) });
+    if (step) {
+      const guestCommand = ctx.role === "guest" && ctx.spec && /^(?:omem_call → )?(?:run_protected_command|request_command_approval)$/.test(label);
+      addRunEvent(app, runId!, "tool", { id: step, title: label, kind: "omem", status: "in_progress",
+        input: guestCommand ? undefined : JSON.stringify(args ?? {}).slice(0, 2000) });
+    }
     let ok = false;
     let deniedCapability: string | undefined;
     try {

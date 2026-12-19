@@ -199,7 +199,7 @@ function ending(app: App, runId: string) {
  */
 function takeTriggers(app: App, runId: string, lane: string, input: { firstLook?: unknown; rule?: { id?: string; merge?: boolean; mergeReply?: string }; lark?: { chats?: string[] | null } }): string | null {
   if (input.firstLook || (input.rule?.merge === false || input.rule?.mergeReply === "separate") || ending(app, runId)) return null;
-  const next = runsInLane(app, lane).findLast(r => r.kind === "agent" && r.status === "queued" && !r.input.firstLook
+  const next = runsInLane(app, lane).findLast(r => r.kind === "agent" && r.status === "queued" && !r.input.firstLook && !r.input.handover
     && (r.input.rule as { id?: string; mergeReply?: string } | undefined)?.id === input.rule?.id
     && (r.input.rule as { mergeReply?: string } | undefined)?.mergeReply !== "separate"
     && !(r.input.triggers as RuleTrigger[] | undefined)?.some(t => t.front && t.front.targetRunId !== runId));

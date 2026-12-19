@@ -233,7 +233,7 @@ function realCommand() {
 const credentialRules = new Map(/*credential rules*/[]);
 const argsMatch = ${commandArgsMatch.toString()};
 function offline(message) {
-  if (isolated || process.env.OMEM_EVAL_REPLAY) fail(message);
+  if (isolated || process.env.OMEM_EVAL_REPLAY || process.env.OMEM_GUEST_SPEC) fail(message);
   const rules = credentialRules.get(win ? name.toLowerCase() : name);
   try {
     if (rules && !rules.some(rule => argsMatch(rule, args, (pattern, input) => {
@@ -341,7 +341,7 @@ async function ask(retryDenied = false, retryUnknown = false) {
   let res;
   // A command no rule covers may run offline when omem says nothing within seconds; where offline() always refuses
   // (a sandbox, a replay) there is nothing to fall back to, so it waits as long as for a rule. omem's 102 extends either wait.
-  const quick = !isolated && !process.env.OMEM_EVAL_REPLAY && credentialRules.get(win ? name.toLowerCase() : name)?.length === 0;
+  const quick = !isolated && !process.env.OMEM_EVAL_REPLAY && !process.env.OMEM_GUEST_SPEC && credentialRules.get(win ? name.toLowerCase() : name)?.length === 0;
   try {
     res = await request("/api/command-gate", { command: name, args, cwd: process.cwd(), credentialExecution: true, stream: isolated, ...(retryDenied && { retryDenied }), ...(retryUnknown && { retryUnknown }),
       ...(name === "aad" && process.env.AAD_CDP_PORT && { desktopPort: Number(process.env.AAD_CDP_PORT) }),
@@ -377,7 +377,7 @@ function ownDisplay() {
   try { return !win && !!n && statSync("/tmp/.X11-unix/X" + n).isSocket(); } catch { return false; }
 }
 const privateDisplay = isolated && name === "aad" && ownDisplay();
-const v = forwarded || local || privateDisplay ? { decision: "allow" } : await ask();
+const v = forwarded || (!process.env.OMEM_GUEST_SPEC && (local || privateDisplay)) ? { decision: "allow" } : await ask();
 if (v.decision !== "allow") fail(v.message || "omem 的命令规则不允许执行 " + name + "。");
 if (v.notice) process.stderr.write("[omem] " + v.notice + "\n");
 const tape = v.tape ? taper() : null;

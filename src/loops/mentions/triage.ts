@@ -199,7 +199,7 @@ export async function triage(app: App, material: Record<string, string>, opts: {
     return fixed("notify", `${prefix}通用模型没有给出可用的判断，按简短提醒`);
   };
   const noModel = (prefix: string) => (cfg.noDecision === "general" ? viaGeneral(prefix) : Promise.resolve(fixed(cfg.noDecision, `${prefix}按设置${cfg.noDecision === "handle" ? "交给助手" : "简短提醒"}`)));
-  if (!decisionReady(app)) return noModel("没有决策模型，");
+  if (!decisionReady(app, "triage")) return noModel("没有决策模型，");
   try {
     const instructions = criteria(app);
     const d = await decideScene(app, "triage", material, { type: "choice", instructions, options: ACTIONS }, { signal: opts.signal, timeoutMs: 20_000, ref: opts.ref });

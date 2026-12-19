@@ -66,6 +66,7 @@ export const knowledgeFields = {
   }).default(() => ({ consolidate: { min: 30, perNight: 2 }, gate: { minMemories: 10, minSaid: 15, maxWaitDays: 7 } })),
   /** 追加的材料从最后一次追加算安静时间，从这批第一行算最长等待时间。 */
   ingest: z.object({
+    precheckAudit: z.number().min(0).max(1).default(0.05),
     chatLines: z.number().int().min(1).max(500).default(300),
     chatChars: z.number().int().min(1).default(30_000),
     chatWaitMinutes: z.number().int().min(1).max(240).optional(),

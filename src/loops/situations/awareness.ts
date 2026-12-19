@@ -75,7 +75,7 @@ export async function relayOwnerMoves(app: App, i: SituationInstance) {
   if (!c || i.closingRun || i.userId !== OWNER || c.userId !== i.userId) return 0;
   const moves = situationOwnerMoves(app, i);
   const relevant: Move[] = [];
-  const model = decisionReady(app);
+  const model = decisionReady(app, "situation-awareness");
   // Use the decision API's bounded choice; a single message cannot cause an extra instance to open.
   // Split the burst into small concurrent groups so slow calls don't block the rest of this app's work.
   for (let k = 0; k < moves.length; k += 5) {

@@ -101,7 +101,7 @@ export async function proposeSituation(app: App, itemId: string, runId: string, 
   if (listContexts(app, { kind: "situation" }).some(c => c.userId === userId && fingerprint(c.name) === target)) return "已经有同名的持续跟进规则，不另提。";
   const held = mayPropose(app, userId, "situation", target);
   if (!held.ok) return held.why;
-  if (decisionReady(app)) {
+  if (decisionReady(app, "situation-teaching")) {
     const declined = all<{ target: string; reason: string | null }>(app.db,
       "select target,reason from owner_choices where user_id=? and kind='situation' and choice='drop' order by at desc limit 30", userId);
     if (declined.length) {

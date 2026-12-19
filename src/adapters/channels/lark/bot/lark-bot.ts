@@ -53,6 +53,8 @@ import {
 import { larkNotificationOutlet } from "./notifications.ts";
 import { registerBotReplies } from "./replies.ts";
 import { botResources } from "./resources.ts";
+import { botRuleMessage, emitMemberAdded } from "./rule-events.ts";
+import { groupUserCount } from "../../../../kernel/channels/events.ts";
 
 export { answerNote, messageText, CONTENT_ONLY_TYPES, describeLarkContent, attachmentNote, firstDelivery, goneReplyPlace } from "./messages.ts";
 export { larkNotificationOutlet } from "./notifications.ts";
@@ -249,27 +251,12 @@ export async function setupLarkBot(app: App, ref: BotRef, client: any) {
   };
 
   /** Rules see the groups the bot is in as messages arrive (the capture sees them later, deduplicated). */
+  const ruleMessage = (m: Inbound) => botRuleMessage(app, ref, m, m.chatType === "group" ? groupName(m.chatId) : m.senderName, ownerOpenId());
   const dispatchToRules = async (m: Inbound) => {
     if (m.senderId === botOpenId) return;
-    // open_ids are the main bot's in lark_people; the other bots know people by user_id.
-    const email = (extra
-      ? m.senderUserId ? one<{ email: string | null }>(app.db, "select email from lark_people where user_id = ?", m.senderUserId) : undefined
-      : one<{ email: string | null }>(app.db, "select email from lark_people where bot_open_id = ?", m.senderId))?.email ?? null;
-    const owner = ownerOpenId();
-    await import("../../../../loops/rules/engine.ts")
-      .then(({ dispatchRuleEvent }) =>
-        dispatchRuleEvent(app, {
-          key: `lark:${m.messageId}`,
-          kind: "message",
-          at: new Date(Number(m.createTime) || Date.now()).toISOString(),
-          chat: { id: m.chatId, name: groupName(m.chatId), kind: "group" },
-          sender: { id: m.senderId, name: m.senderName, email, kind: m.fromApp ? "bot" : m.senderId === owner ? "owner" : "user" },
-          message: { id: m.messageId, text: m.text, type: m.type ?? "text", mentionsOwner: !!owner && m.mentions.includes(owner), mentionsBot: m.mentionsBot, topicId: m.topicId ?? null, cardTitle: /<card title="([^"]*)"/.exec(m.text)?.[1] ?? null },
-          via: "bot",
-          bot: ref,
-        }),
-      )
-      .catch(() => {});
+    const { dispatchRuleEvent } = await import("../../../../loops/rules/engine.ts");
+    // A rule that fails must not stop the bot from handling the message.
+    await dispatchRuleEvent(app, ruleMessage(m)).catch(() => {});
   };
 
   /**
@@ -310,8 +297,8 @@ export async function setupLarkBot(app: App, ref: BotRef, client: any) {
    * role answers in restricted mode (lark-guest.ts). Another bot's message goes to the rules
    * first; only when no rule took it does the gatekeeper look at it.
    */
-  /** Returns true when the assistant itself should answer (a group the owner is in, `ownerPresent` gated or free). */
-  const answerGuest = async (m: Inbound, ruled: Promise<void> | null): Promise<boolean> => {
+  /** A truthy result passes the question to the assistant. Keep a matched rule for its run log. */
+  const answerGuest = async (m: Inbound, ruled: Promise<void> | null) => {
     if (m.fromApp) {
       if (m.chatType !== "group" || !larkConfig(app).guests.enabled) return false;
       await ruled;
@@ -319,18 +306,23 @@ export async function setupLarkBot(app: App, ref: BotRef, client: any) {
     } else if (!guestsAllowed(app, m.chatType)) return false;
     const text = spoken(m);
     if (!text) return false;
-    const guestSpec = m.chatType === "group" ? chatSettings(app, channel, m.chatId).guestSpec : undefined;
-    if (guestSpec && text.startsWith("/")) {
+    const bound = m.chatType === "group" ? chatSettings(app, channel, m.chatId).guestSpec : undefined;
+    const event = bound ? undefined : ruleMessage(m);
+    const match = event && await (await import("../../../../loops/rules/engine.ts")).selectGuestRule(app, event);
+    const guestSpec = bound ?? match?.spec;
+    const spec = guestSpec ? requireGuestSpec(app, guestSpec) : undefined;
+    if (spec && text.startsWith("/")) {
       lastCapture.delete(m.messageId);
-      const spec = requireGuestSpec(app, guestSpec);
-      const { thread, userId } = guestContext(app, { ...m, bot: ref, groupSpace: groupSpace(m.chatId) }, spec);
+      const { thread, userId } = guestContext(app, { ...m, bot: ref, groupSpace: m.chatType === "group" ? groupSpace(m.chatId) : undefined }, spec);
       const result = await runCommand(app, thread!, text, {
-        channel, chatId: m.chatId, topicId: m.topicId, isGroup: true, userId, text,
+        channel, chatId: m.chatId, topicId: m.topicId, isGroup: m.chatType === "group", userId, text,
         asker: m.senderName || m.senderId, larkSenderId: m.senderId, guestCommands: spec.guest.commands,
       });
       if (typeof result === "string") await reply(m.chatId, await toAsker(m, result), m.messageId, !!m.topicId);
       return false;
     }
+    if (!m.fromApp && m.chatType === "group" && spec?.guest.whenMemberPresent === "open"
+      && ((event ? event.chat?.users : groupUserCount(app, m.chatId)) ?? 0) > 0) return match ?? true;
     const mode = guestSpec ? "guest" : larkConfig(app).guests.ownerPresent;
     const withOwner = !m.fromApp && m.chatType === "group" && mode !== "guest" && (await ownerInChat(app, m.chatId));
     if (withOwner && mode === "free") return true;
@@ -339,7 +331,8 @@ export async function setupLarkBot(app: App, ref: BotRef, client: any) {
       senderId: m.senderId, senderName: m.senderName, fromApp: !!m.fromApp, text,
       context: m.chatType === "group" ? await groupContext(m) : "", groupSpace: m.chatType === "group" ? groupSpace(m.chatId) : undefined,
       gateOnly: withOwner, bot: ref, ...(guestSpec && { guestSpec, topicId: m.topicId }),
-    });
+      ...(match && { guestRuleId: match.ruleId }),
+    }, spec);
     if (!r) {
       if (guestSpec) await reply(m.chatId, await toAsker(m, "访客提问次数已达上限，请稍后再试。"), m.messageId, !!m.topicId);
       return false;
@@ -478,8 +471,11 @@ export async function setupLarkBot(app: App, ref: BotRef, client: any) {
     // In a group the owner is in, the owner may let colleagues talk to the assistant itself.
     let asker: string | undefined;
     let askerId: string | undefined;
+    let guestRule: { ruleId: string; spec: string } | undefined;
     if (!userId) {
-      if (!approved && !(await answerGuest(m, ruled))) return;
+      const pass = !!approved || await answerGuest(m, ruled);
+      if (!pass) return;
+      if (pass !== true) guestRule = pass;
       userId = OWNER;
       asker = m.senderName;
       // Their own grant goes through the main bot's app: its open_id for them (another bot's is another app's).
@@ -552,6 +548,7 @@ export async function setupLarkBot(app: App, ref: BotRef, client: any) {
               transferTurnCard(app, runId, id);
             }
             runId = id;
+            if (guestRule) addRunEvent(app, id, "status", { text: `规则选中访客档案 ${guestRule.spec}，群里有成员，交给主助手`, guestRuleId: guestRule.ruleId });
             if (request?.root) request.conversation = getRun(app, id).input.conversationId as string | undefined;
             // settings → 思考气泡: by default only the owner's own message gets one.
             presentation = startReplyProgress(app, { chatId: m.chatId, messageId: replyMessageId, inThread: replyInThread }, id, { bubble: getRun(app, id).kind !== "front" && showThinking(app, isOwner && !asker && !m.fromApp) });
@@ -755,10 +752,15 @@ export async function setupLarkBot(app: App, ref: BotRef, client: any) {
     },
     memberAdded: async (data: any) => {
       if (!data.chat_id) return {};
-      const people = (data.users ?? []).map((p: any) => ({ id: p.user_id?.open_id ?? p.open_id ?? p.user_id?.user_id ?? "", name: p.name ?? "" })).filter((p: { id: string }) => p.id);
-      (await import("../../../../loops/situations/escalations.ts")).noteEscalationPresence(app, data.chat_id, people, Date.now(), true);
+      const people = (data.users ?? []).map((p: any) => ({ id: p.user_id?.open_id ?? p.open_id ?? p.user_id?.user_id ?? "", name: p.name ?? "", userId: p.user_id?.user_id })).filter((p: { id: string }) => p.id);
+      (await import("../../../../loops/situations/escalations.ts")).noteEscalationPresence(app, data.chat_id,
+        people.map(({ id, name }: { id: string; name: string }) => ({ id, name })), Date.now(), true);
       // Who may read the group's captured talk changed (auth/chat-readers.ts): list it again at the next batch.
       (await import("../auth/lark-readers-sync.ts")).chatMembersChanged(app, data.chat_id);
+      await emitMemberAdded(app, ref, data.chat_id, data.event_id ?? data.create_time ?? Date.now(), people, async () => {
+        await learnName(data.chat_id);
+        return groupName(data.chat_id);
+      });
       return {};
     },
     chatEvent: async (data: any, event: "updated" | "disbanded") => {
