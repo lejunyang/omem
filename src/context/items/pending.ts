@@ -1,6 +1,7 @@
 import type { App } from "../../core/app.ts";
 import { runAudience } from "../../kernel/identity/permissions.ts";
 import { visibleProposalSource } from "../profiles/proposals/list.ts";
+import { profileBodyVersion } from "../profiles/proposals/store.ts";
 import { capabilityAccess } from "../../kernel/identity/capabilities.ts";
 import { all } from "../../core/db.ts";
 import { accessibleSpaces, OWNER } from "../../core/users.ts";
@@ -10,7 +11,7 @@ import { channelOf } from "../../kernel/channels/registry.ts";
 import { plainText } from "../search/present.ts";
 import { CHANGE_COLS, type changeLite } from "./changes/changes.ts";
 import type { Item } from "./store.ts";
-import { contentVersion, fingerprint, mayPropose } from "./choices.ts";
+import { fingerprint, mayPropose } from "./choices.ts";
 import { personStagesFor } from "../../loops/flows/people.ts";
 
 export type PendingAction = {
@@ -83,7 +84,7 @@ export function pendingProfileProposals(app: App, userId: string, limit = 100): 
     from profile_proposals p left join runs r on r.id=p.run_id
     where p.status='pending' and p.kind!='share' and coalesce(r.user_id,'owner')=? and ${visible("r.space_id")} and ${source.sql}
     order by p.expiry_notice_at is null, p.created_at desc limit ?`, userId, ...source.params, limit)
-    .filter((p) => mayPropose(app, userId, "profile", `${p.target}:${p.kind}:${fingerprint(p.title)}`, contentVersion(p.body)).ok).map(({ body: _b, ...p }) => p);
+    .filter((p) => mayPropose(app, userId, "profile", `${p.target}:${p.kind}:${fingerprint(p.title)}`, profileBodyVersion(p.kind, p.body)).ok).map(({ body: _b, ...p }) => p);
 }
 
 /**

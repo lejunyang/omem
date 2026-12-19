@@ -272,6 +272,7 @@
 9. 写锁：一个连接的 immediate 事务持锁时，另一个连接（`lock_timeout` 300 毫秒）的 immediate 事务报 55P03、事务已回滚，deferred 事务不等；前一个提交后后一个能拿到。经 `tx()` 再验一次。
 10. 浏览器上下文：同一批材料（跟踪参数、末尾斜杠、剪藏的 pageUrl、同站别的页、相似域名）和录制，在 SQLite 和 PostgreSQL 上的分组、总数和顺序相同，本人和成员两种范围都比。`test/adapters/remote/browser/browser-context.test.ts` 的查询计划用例分别检查候选查询和引用页面查询走索引。
 11. 手动：`omem setup database --backend postgres --install-driver --check` 后 `--init`，再 `omem serve` 能起；把 `omem_schema_version.version` 改小，`omem serve` 打出 `--migrate` 并退出；`omem db`、`omem pull` 给出 PostgreSQL 不支持的说明。
+12. 两种库分别运行 `test/context/metrics/owner-choices.test.ts` 和 `test/loops/improve/behavior-changes.test.ts`。档案技能提议拒绝或撤回后，同样的内容被拦下，改了挂载选项可以再提。jsonb 重排字段后沿用创建时的内容版本。
 
 ## PostgreSQL 驱动第一期：可选依赖（2026-12-06）
 

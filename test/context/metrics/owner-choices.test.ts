@@ -81,6 +81,17 @@ describe("本人取舍的统一记录", () => {
     expect(mayPropose(app, "owner", "item-candidate", fingerprint("周报")).ok).toBe(true);
   });
 
+  it("档案技能提议读回后沿用创建时的字段顺序计算版本", async () => {
+    const app = fresh();
+    const { createProposal } = await import("../../../src/context/profiles/proposals/store.ts");
+    const { rejectProposal } = await import("../../../src/context/profiles/proposals/apply.ts");
+    const input = { target: "assistant", kind: "skill" as const, title: "检查清单", reason: "评审", runId: null,
+      content: { name: "review-list", description: "检查改动", body: "先看用例", attach: false } };
+    rejectProposal(app, createProposal(app, input), "owner");
+    expect(() => createProposal(app, input)).toThrow(/不再提/);
+    expect(createProposal(app, { ...input, content: { ...input.content, attach: true } })).toBeTruthy();
+  });
+
   it("复盘提的档案改动：说过不要的不再提，内容变了可以；以后再说的不进待处理", async () => {
     const app = fresh();
     const { createProposal } = await import("../../../src/context/profiles/proposals/store.ts");

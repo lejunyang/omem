@@ -12,7 +12,7 @@ import { beforeBehavior, noteBehavior, UNDO_DAYS, type ReviewRef } from "../beha
 import type { ToolContext } from "../../../kernel/tools/context.ts";
 import { OWNER } from "../../../core/users.ts";
 import { contentVersion, mayPropose, recordChoice } from "../../../context/items/choices.ts";
-import { createProposal, profileExists, proposalContent, proposalTarget } from "../../../context/profiles/proposals/store.ts";
+import { createProposal, profileBodyVersion, profileExists, proposalContent, proposalTarget } from "../../../context/profiles/proposals/store.ts";
 import { attachSkills } from "../../../context/profiles/proposals/apply.ts";
 
 type Actor = Pick<ToolContext, "app" | "runId" | "actor" | "shadow">;
@@ -95,7 +95,7 @@ export function reviewChangeUndone(app: App, refs: ReviewRef[], skill: string) {
     const p = one<{ target: string; kind: string; title: string; body: string }>(app.db, "select target, kind, title, body from profile_proposals where id = ?", r.id);
     if (p) {
       run(app.db, "update profile_proposals set status = 'rejected', resolved_at = ?, resolved_by = 'undo' where id = ? and status = 'applied'", now(), r.id);
-      recordChoice(app, { userId: OWNER, kind: "profile", target: proposalTarget(p), version: contentVersion(p.body), choice: "drop", via: "undo" });
+      recordChoice(app, { userId: OWNER, kind: "profile", target: proposalTarget(p), version: profileBodyVersion("skill", p.body), choice: "drop", via: "undo" });
     }
     if (!r.mounted) continue;
     try { attachSkills(app, r.target, [], [skill]); } catch { /* the profile is gone */ }
