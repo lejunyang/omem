@@ -1,13 +1,36 @@
 import type { App, AppEvent } from "../../core/app.ts";
+import { extensions } from "../modules/extension-points.ts";
+
+declare module "../modules/extension-points.ts" {
+  interface ExtensionPoints {
+    groupUserCount: (app: App, chatId: string, presence?: GroupPresence) => number | undefined;
+  }
+}
+
+// Presence for rules only. Arrivals supplement the roster until a complete sync replaces it.
+export type GroupPresence = { users: Set<string>; complete?: boolean };
+const presence = new WeakMap<App, Map<string, GroupPresence>>();
+
+export function noteGroupUsers(app: App, chatId: string, users: string[], complete?: boolean) {
+  const chats = presence.get(app) ?? new Map<string, GroupPresence>();
+  presence.set(app, chats);
+  const previous = complete ? undefined : chats.get(chatId);
+  chats.set(chatId, { users: new Set([...(previous?.users ?? []), ...users]), complete: complete ?? previous?.complete });
+}
+
+export function groupUserCount(app: App, chatId: string) {
+  return extensions("groupUserCount")[0](app, chatId, presence.get(app)?.get(chatId));
+}
 
 /** A channel event, with only the facts its source knows. */
 export type ChannelEvent = {
   /** Dedupe key: one message, chat, meeting or document change is handled once per rule. */
   key: string;
-  kind: "message" | "chat-new" | "meeting" | "doc";
+  kind: "message" | "chat-new" | "member-added" | "meeting" | "doc";
   at: string;
-  chat?: { id: string; name: string; kind: "group" | "p2p"; event?: "updated" | "disbanded" | "member-added" };
-  sender?: { id?: string; name: string; email?: string | null; kind: "owner" | "user" | "bot" };
+  chat?: { id: string; name: string; kind: "group" | "p2p"; event?: "updated" | "disbanded" | "member-added"; users?: number };
+  sender?: { id?: string; name: string; email?: string | null; kind: "owner" | "user" | "bot"; guest?: boolean };
+  member?: { kind: "owner" | "user" | "guest"; name: string };
   message?: {
     id: string; text: string; type: string; mentionsOwner: boolean; mentionsBot: boolean; topicId?: string | null; cardTitle?: string | null;
     /** Capture checked whether an @ is eligible for the addressed bot's direct reply path. */

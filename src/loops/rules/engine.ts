@@ -5,6 +5,8 @@ import { all, one } from "../../core/db.ts";
 import { HttpError, json, now } from "../../core/util.ts";
 import { readerChats } from "../../kernel/identity/chat-readers.ts";
 import { hostAccount } from "../../kernel/identity/space-jobs.ts";
+import { audit } from "../../kernel/identity/permissions.ts";
+import { groupUserCount } from "../../kernel/channels/events.ts";
 import { ruleScope, ruleVisible } from "./visibility.ts";
 import { recordBrowserWatchResult } from "../../adapters/remote/watch/watch-results.ts";
 import { runActions } from "./actions.ts";
@@ -28,7 +30,7 @@ import { OMEM_TYPE_LABEL, ruleInputSchema, type Rule, type RuleEvent, type RuleI
 export async function dispatchRuleEvent(app: App, e: RuleEvent, only?: (r: Rule) => boolean) {
   const on = rulesEnabled();
   if (!on && e.kind !== "message") return;
-  const ended = on ? await (await import("../situations/instances.ts")).endSituationSignal(app, e) : new Set<string>();
+  const ended = on && e.kind !== "member-added" ? await (await import("../situations/instances.ts")).endSituationSignal(app, e) : new Set<string>();
   let rules: Rule[];
   try {
     rules = listRules(app, { enabledOnly: true }).filter((r) => ruleCanRun(r) && r.trigger.event === e.kind && meetingFromOk(r, e) && inScope(app, r, e) && (!only || only(r)));
@@ -118,23 +120,45 @@ export async function fireScheduledRule(app: App, ruleId: string) {
   await consider(app, rule, { key: `schedule:${at.slice(0, 16)}`, kind: "schedule", at, via: "schedule" }).catch((err) => console.warn(`[omem] 规则「${rule.name}」处理失败：${(err as Error).message}`));
 }
 
-function keyFor(rule: Rule, e: RuleEvent) {
-  return rule.trigger.once === "chat" && e.chat ? `chat:${e.chat.id}` : e.key;
+function unhandledKey(app: App, rule: Rule, e: RuleEvent) {
+  const key = rule.trigger.once === "chat" && e.chat ? `chat:${e.chat.id}` : e.key;
+  return one(app.db, "select 1 from rule_handled where rule_id = ? and key = ?", rule.id, key) ? null : key;
+}
+
+/** A direct question stays on the guest path. Only the first matching profile is used. */
+export async function selectGuestRule(app: App, e: RuleEvent) {
+  if (!rulesEnabled() || !e.sender?.guest || !(e.message?.mentionsBot || e.chat?.kind === "p2p")) return;
+  for (const rule of listRules(app, { enabledOnly: true })) {
+    const action = rule.actions.find(a => a.type === "guest");
+    if (!action || rule.trigger.event !== "message" || !ruleCanRun(rule) || !inScope(app, rule, e)) continue;
+    if (rule.temporary && rule.temporary.expiresAt < e.at) continue;
+    const key = unhandledKey(app, rule, e);
+    if (key === null) continue;
+    const d = await judge(app, rule, e);
+    if (!d.match || !claimEvent(app, rule.id, key)) continue;
+    const { spec } = action;
+    recordFiring(app, { ruleId: rule.id, eventKey: key, summary: eventSummary(e), judgedBy: d.by, reason: d.reason,
+      results: [{ action: "guest", ok: true, detail: `交给访客档案「${spec}」` }] });
+    audit(app, ruleAccount(app, rule).userId, "rule.guest", rule.id, { chatId: e.chat?.id, messageId: e.message?.id, guestSpec: spec });
+    return { spec, ruleId: rule.id };
+  }
 }
 
 async function consider(app: App, rule: Rule, e: RuleEvent) {
+  if (rule.actions.every(a => a.type === "guest")) return;
   if (rule.temporary && rule.temporary.expiresAt < e.at) return;
   // Someone asked the bot directly: it answers, the rules stay out of it (core/handling.ts REPLY_ORDER).
-  // (`direct` is the only path before rules there; addressed is its one indexed look-up, run for every rule.)
-  if (e.kind === "message" && !(rule.origin && "kind" in rule.origin) && addressed(app, e.key)) {
+  // Capture may see a guest question before the bot marks it addressed.
+  const guestQuestion = e.sender?.guest && (e.message?.mentionsBot || e.message?.botWillAnswer);
+  if (e.kind === "message" && (guestQuestion || (!(rule.origin && "kind" in rule.origin) && addressed(app, e.key)))) {
     noteYield(app, { event: e.key.replace(/^lark:/, ""), actor: "rule", to: HANDLERS.direct, reason: "有人 @ 了机器人，由当场回答的那一轮处理，规则不再看" });
     return;
   }
   // A topic this rule's silent agent spoke in: new messages there go back to it.
   const followed = e.kind === "message" && e.chat ? followedTopic(app, e.chat.id, e.message?.topicId) : null;
   if (followed?.ruleId === rule.id) return continueFollowed(app, rule, followed, e);
-  const key = keyFor(rule, e);
-  if (one(app.db, "select 1 from rule_handled where rule_id = ? and key = ?", rule.id, key)) return;
+  const key = unhandledKey(app, rule, e);
+  if (key === null) return;
   // A document change this very rule caused: its run wrote the document back (lark_write, as the owner)
   // a moment ago, and the owner is the only one who changed it. Firing again would loop; other rules
   // still see it (own-writes.ts). Logged as a skip, not counted.
@@ -280,8 +304,8 @@ export async function judge(app: App, rule: Pick<Rule, "id" | "description" | "c
     // A meeting rule without conditions is about every meeting the owner joins; a document rule without
     // them, about every change of the documents it lists; an object rule, about every change of the
     // kind and states it names (inScope checked those).
-    if (!rule.conditions && (e.kind === "meeting" || e.kind === "doc" || e.kind === "object" || e.kind === "omem")) {
-      if (rule.judge === "code") return { match: true, by: "code", reason: e.kind === "meeting" ? "每场会议" : e.kind === "doc" ? "盯着的文档有变化" : e.kind === "omem" ? omemReason(e) : e.object?.change === "updated" ? `${e.object.label}有更新${e.object.note ? `：${e.object.note}` : ""}` : `${e.object?.label ?? "对象"}变成了「${e.object?.toLabel ?? ""}」` };
+    if (!rule.conditions && (e.kind === "member-added" || e.kind === "meeting" || e.kind === "doc" || e.kind === "object" || e.kind === "omem")) {
+      if (rule.judge === "code") return { match: true, by: "code", reason: e.kind === "member-added" ? "有人进群" : e.kind === "meeting" ? "每场会议" : e.kind === "doc" ? "盯着的文档有变化" : e.kind === "omem" ? omemReason(e) : e.object?.change === "updated" ? `${e.object.label}有更新${e.object.note ? `：${e.object.note}` : ""}` : `${e.object?.label ?? "对象"}变成了「${e.object?.toLabel ?? ""}」` };
     } else {
       if (!rule.conditions || !(await evaluate(rule.conditions, read))) return { match: false, by: "code", reason: "" };
       if (rule.judge === "code") return { match: true, by: "code", reason: describe(rule.conditions) };
@@ -306,12 +330,15 @@ export function eventFromRow(app: App, r: MessageRow, owner?: string | null): Ru
   const chat = one<{ name: string; chat_mode: string }>(app.db, "select name, chat_mode from lark_cursors where chat_id = ?", r.chat_id);
   const email = r.sender_id ? one<{ email: string | null }>(app.db, "select email from lark_people where cli_open_id = ?", r.sender_id)?.email ?? null : null;
   const mentions = json<{ id: string }[]>(r.mentions, []).map((m) => m.id);
+  const kind = r.sender_kind === "owner" ? "owner" : r.sender_kind === "app" ? "bot" : "user";
+  const guest = kind === "user" ? ruleContext("lark")?.capturedGuest?.(app, r.sender_id) : false;
   return {
     key: `lark:${r.message_id}`,
     kind: "message",
     at: new Date(r.create_ms).toISOString(),
-    chat: { id: r.chat_id, name: chat?.name ?? r.chat_id, kind: chat?.chat_mode === "p2p" ? "p2p" : "group" },
-    sender: { id: r.sender_id ?? undefined, name: r.sender_name, email, kind: r.sender_kind === "owner" ? "owner" : r.sender_kind === "app" ? "bot" : "user" },
+    chat: { id: r.chat_id, name: chat?.name ?? r.chat_id, kind: chat?.chat_mode === "p2p" ? "p2p" : "group",
+      users: chat?.chat_mode === "p2p" ? undefined : groupUserCount(app, r.chat_id) },
+    sender: { id: r.sender_id ?? undefined, name: r.sender_name, email, kind, guest },
     message: {
       id: r.message_id,
       text: r.content,

@@ -38,6 +38,7 @@ export type GuestAsk = {
   /** The space the group's messages go to. */
   groupSpace?: string;
   guestSpec?: string;
+  guestRuleId?: string;
   topicId?: string;
   /** Only the gatekeeper's verdict: the assistant answers (ownerPresent = gated). */
   gateOnly?: boolean;
@@ -158,8 +159,7 @@ export function guestContext(app: App, q: Pick<GuestAsk, "bot" | "chatId" | "top
 }
 
 /** Start the guest run; null when the sender or group has reached its limit. */
-export function askAsGuest(app: App, q: GuestAsk) {
-  const spec = q.guestSpec ? requireGuestSpec(app, q.guestSpec) : undefined;
+export function askAsGuest(app: App, q: GuestAsk, spec = q.guestSpec ? requireGuestSpec(app, q.guestSpec) : undefined) {
   if (spec) {
     const zone = app.config.timezone;
     const beforeToday = new Date(zoneMidnight(zonedParts(Date.now(), zone).date, zone).getTime() - 1).toISOString();
@@ -190,6 +190,7 @@ export async function guestRun(ctx: RunContext): Promise<GuestVerdict> {
   const { app, run } = ctx;
   const { userId } = requireHostAccount(app, runUser(app, run.id));
   const q = run.input as GuestAsk & { spaces: string[]; binding?: string; fullAccess?: boolean; threadId?: string };
+  if (q.guestRuleId) ctx.event("status", { text: `规则选中访客档案 ${q.guestSpec}`, guestRuleId: q.guestRuleId });
   const spaceId = ctx.run.spaceId!;
   const spaces = q.spaces.length ? q.spaces : [spaceId];
   // Opening more spaces never expands an already queued turn. If an existing grant

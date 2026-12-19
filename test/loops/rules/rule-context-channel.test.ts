@@ -68,7 +68,7 @@ it("搜索经处理者保留群点名、私聊命令和原规则事件字段", a
   });
   const got = await ruleContext("lark")!.search(app, identity, ["查看"], at - 60_000, at);
   expect(got).toEqual([{ key: "lark:om_request", kind: "message", at: new Date(at).toISOString(), via: "capture", sourceSpaces: ["personal"],
-    chat: { id: "oc_project", name: "小王", kind: "p2p" }, sender: { id: "ou_wang", name: "小王", email: null, kind: "user" },
+    chat: { id: "oc_project", name: "小王", kind: "p2p" }, sender: { id: "ou_wang", name: "小王", email: null, kind: "user", guest: true },
     message: { id: "om_request", text: "请查看", type: "text", mentionsOwner: false, mentionsBot: false, topicId: null, cardTitle: null } }]);
   const tail = ["--start", "2026-12-13T00:59:00+00:00", "--end", "2026-12-13T01:00:00+00:00", "--page-size", "50", "--no-reactions", "--as", "user", "--format", "json"];
   expect(calls.filter(args => args[0] === "im")).toEqual([

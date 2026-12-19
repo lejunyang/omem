@@ -1,5 +1,6 @@
 import { extend } from "../../../../kernel/modules/extension-points.ts";
 import { asLarkUser } from "../auth/lark-user.ts";
+import { capturedUser } from "../auth/lark-readers-sync.ts";
 import { ownerOpenId } from "../lark-personal.ts";
 import { linkIsDoc } from "../docs/lark-doc-events.ts";
 import { chatBots } from "../identity/forward-group.ts";
@@ -18,6 +19,7 @@ extend("lark", "ruleContext", {
     return !!appId && externalId === appId;
   },
   capturedOwnerId: () => ownerOpenId(),
+  capturedGuest: (app, id) => !capturedUser(app, id),
   recentMeetings: (app, limit) => recentMeetingEvents(app, limit),
   discussion: (app, identity, chatId, topicId, sinceMs) => asLarkUser(app, identity.loginUserId, () => fromCli(app, chatId, topicId, sinceMs)),
   searchAvailable: (app, identity) => asLarkUser(app, identity.loginUserId, async () => !!await ownerOpenId()),
