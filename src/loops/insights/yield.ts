@@ -1,4 +1,5 @@
 import { all, iterate } from "../../core/db.ts";
+import { personalSpaceId } from "../../core/users.ts";
 import { now } from "../../core/util.ts";
 import { effectiveLevel } from "../../context/sources/intake/attention.ts";
 import { readingPace } from "../../context/sources/intake/reading.ts";
@@ -7,13 +8,15 @@ import { runFiltered } from "./filters.ts";
 import { parseLineRef } from "../../context/sources/findings.ts";
 import type { ReadingTier } from "../../context/sources/intake/reading-tier.ts";
 import { KIND_LABEL } from "../../kernel/agent/run/run-scope.ts";
+import type { MemberAccountUse } from "../../kernel/agent/accounts/accounts.ts";
 import { runNotices } from "../../kernel/asks/notify-outcome.ts";
 import type { SourcePassage } from "../../kernel/agent/runs/events.ts";
 import { capabilityAccess } from "../../kernel/identity/capabilities.ts";
+import { hostAccount } from "../../kernel/identity/space-jobs.ts";
 import { readableSourceIds, type SourceSummary } from "../../kernel/identity/visibility.ts";
 import { classify } from "../../kernel/modules/context-classes.ts";
 import { runTaskLabel } from "../../kernel/modules/model-tasks.ts";
-import { metric, originOf, ratio, refRun, refs, type Ctx } from "./counting.ts";
+import { aiOf, metric, originOf, ratio, refRun, refs, type Ctx } from "./counting.ts";
 import { section } from "./meta.ts";
 import type { RunRow } from "./slots.ts";
 import { tokenUsage } from "./tokens.ts";
@@ -156,12 +159,20 @@ function results(c: Ctx, runs: Map<string, RunRow>) {
   // 轻判跳过的批次也有档位。只有发过提示词的运行才算起了精读，每次运行里的重试只算一次。
   const tiers = new Map<RunTier, { source: string; run: RunRow; prompted: boolean }[]>();
   const follows: (RecordRef & { value: number })[] = [];
-  for (const r of iterate<{ id: string; input: string; output: string; prompted: number }>(db,
-    `select r.id, r.input, r.output, exists(select 1 from run_events e where e.run_id = r.id and e.type = 'prompt') prompted
-     from runs r where r.created_at >= ? and r.created_at < ? and r.kind = 'ingest'`, ...range)) {
+  // 通用查询的覆盖索引里没有付费人。这里一起取，只有精读需要读正文和查提示词。
+  const owner = hostAccount(c.app).userId;
+  const accounts = new Map<string, MemberAccountUse>();
+  for (const r of iterate<{ id: string; payer_id: string | null; input: string | null; output: string | null; prompted: number | null }>(db,
+    `select r.id, r.payer_id, case when r.kind = 'ingest' then r.input end input, case when r.kind = 'ingest' then r.output end output,
+       case when r.kind = 'ingest' then exists(select 1 from run_events e where e.run_id = r.id and e.type = 'prompt') end prompted
+     from runs r where r.created_at >= ? and r.created_at < ?`, ...range)) {
     const run = runs.get(r.id);
     if (!run) continue;
-    const { followRuns } = JSON.parse(r.output) as { followRuns?: number };
+    if (aiOf(run).shared) accounts.set(r.id, "shared");
+    else if (r.payer_id === owner) accounts.set(r.id, "owner");
+    else if (r.payer_id && (r.payer_id === run.user_id || run.user_id === owner && run.space_id === personalSpaceId(r.payer_id))) accounts.set(r.id, "own");
+    if (r.input === null) continue;
+    const { followRuns } = JSON.parse(r.output!) as { followRuns?: number };
     if (run.status === "done" && followRuns) follows.push({ ...refRun(run), value: followRuns });
     const { readingTiers } = JSON.parse(r.input) as { readingTiers?: Record<string, { tier: RunTier }> };
     for (const [source, { tier }] of Object.entries(readingTiers ?? {})) {
@@ -240,7 +251,7 @@ function results(c: Ctx, runs: Map<string, RunRow>) {
   }
   for (const n of runNotices(c.app, { by: "run", start: c.f.start, end: c.f.end }))
     if (runs.has(n.run_id) && (c.owner || n.user_id === c.viewer)) add(n.run_id, "notifications");
-  return { counts, writes, reads, materials, tiers, follows };
+  return { counts, writes, reads, materials, tiers, follows, accounts };
 }
 
 export function yieldSection(c: Ctx): Section {
@@ -265,7 +276,7 @@ export function yieldSection(c: Ctx): Section {
       metric(c, "yield:pace:temporary", "生效中的临时设置", pace.temporary.length, pace.temporary, "个"));
   }
   if (!runs.size) return s;
-  const { counts, writes, reads, materials, tiers, follows } = results(c, runs);
+  const { counts, writes, reads, materials, tiers, follows, accounts } = results(c, runs);
   const usage = tokenUsage(c);
   for (const [kind, rows] of [...groups].sort((a, b) => b[1].length - a[1].length)) {
     const row = names.get(kind)!;
@@ -274,6 +285,10 @@ export function yieldSection(c: Ctx): Section {
     const quiet = refs(rows.filter(r => r.status === "done" && !counts.has(r.id) && !writes.has(r.id)));
     const reported = rows.filter(r => usage.has(r.id)).map(r => ({ ...refRun(r), value: usage.get(r.id)!.input }));
     cell("runs", "启动", rows.length, refs(rows), "次");
+    for (const [use, label] of [["shared", "共享后端"], ["own", "成员自己的账号"], ["owner", "本人的账号"]] as const) {
+      const records = refs(rows.filter(r => accounts.get(r.id) === use));
+      cell(use, label, records.length, records, "次");
+    }
     cell("quiet", "安静结束", quiet.length, quiet, "次");
     cell("ratio", "安静占比", ratio(quiet.length, rows.length), quiet, "%");
     cell("input", "输入", reported.length ? reported.reduce((n, r) => n + r.value, 0) : null, reported, "token");

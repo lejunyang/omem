@@ -113,14 +113,15 @@ export function registerAgentAccountRoutes(server: FastifyInstance, app: App, wh
 
   server.get("/api/agent-accounts", async () => allAccounts(app));
   server.get("/api/agent-accounts/members", async () => app.config.agents.members);
-  // Replaces the complete members object, just as PUT /api/settings replaces records and arrays.
+  // The order editor replaces order and login. Keep background settings unless sent.
   server.put("/api/agent-accounts/members", async req => {
     const body = configSchema.shape.agents.unwrap().shape.members.safeParse(req.body);
     if (!body.success) throw new HttpError(400, "成员 AI 顺序或登录方式格式有误");
     const next = configSchema.parse(structuredClone(app.config));
-    // The order and login come from the AI-order editor; background work in members' spaces is set elsewhere: kept unless sent.
-    const sent = !!req.body && typeof req.body === "object" && "spaceWork" in (req.body as object);
-    next.agents.members = sent ? body.data : { ...body.data, spaceWork: app.config.agents.members.spaceWork ?? body.data.spaceWork };
+    const sent = req.body ?? {};
+    if (!Object.hasOwn(sent, "spaceWork")) body.data.spaceWork = next.agents.members.spaceWork;
+    if (!Object.hasOwn(sent, "backgroundShared")) body.data.backgroundShared = next.agents.members.backgroundShared;
+    next.agents.members = body.data;
     const saved = saveConfig(next, app.home, candidate => candidate);
     Object.assign(app.config, saved);
     audit(app, who(req), "settings.update", "settings", { changes: { members: ["agents.members"] } });

@@ -154,7 +154,7 @@ export function withAccount<P extends AgentProfile>(app: App, userId: string, p:
 export const memberAccountChoice = Symbol("memberAccountChoice");
 export class MemberOwnerQuotaChanged extends Error {}
 export type MemberAccountUse = "own" | "owner" | "shared";
-type MemberAccountChoice = { holder: string; reason: string; ownerPressure?: string; use?: MemberAccountUse };
+type MemberAccountChoice = { holder: string; reason: string; ownerPressure?: string; use?: MemberAccountUse; backgroundShared?: true };
 export type AccountPlan<P> = { kind: "ready"; profile: P; reason?: string } | { kind: "blocked"; reason: string } |
   { kind: "login"; entry: AccountEntry; reason: string };
 
