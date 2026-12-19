@@ -119,8 +119,10 @@ function toRule(text: string) {
   guidanceWarning.value = "";
   void router.replace({ query: { tab: "agents", section: "rules", card: "ai-say" } });
 }
-function saveCapacity(v: { concurrency: number; interactiveConcurrency: number; perModel: number; quotaAvoidAbove: number; quotaPerDayBelow: number }) {
-  const capacity = { ...config.value.agents.capacity, perModel: v.perModel, quotaAvoidAbove: v.quotaAvoidAbove, quotaPerDayBelow: v.quotaPerDayBelow };
+function saveCapacity(v: { concurrency: number; interactiveConcurrency: number; perModel: number; quotaAvoidAbove: number; quotaPerDayBelow: number; lanes: Record<"P1" | "P2" | "P3", number | "" | null> }) {
+  // Only the lanes with a number are kept: an absent lane has no cap.
+  const lanes = Object.fromEntries(Object.entries(v.lanes).filter(([, n]) => typeof n === "number").map(([lane, perDay]) => [lane, { perDay }]));
+  const capacity = { ...config.value.agents.capacity, perModel: v.perModel, quotaAvoidAbove: v.quotaAvoidAbove, quotaPerDayBelow: v.quotaPerDayBelow, lanes: Object.keys(lanes).length ? lanes : undefined };
   void saveConfig({ concurrency: v.concurrency, interactiveConcurrency: v.interactiveConcurrency, agents: { ...config.value.agents, capacity } }, "已保存并行设置");
 }
 /** A change from one backend's block (AiBackend.vue): part of config.agents. */
@@ -312,7 +314,7 @@ async function saveEdit() {
       </SetCard>
 
       <AiRouting :value="config.agents.routing" :backends="profiles" :warning="guidanceWarning" @save="saveRouting" @to-rule="toRule" />
-      <AiCapacity :value="{ concurrency: config.concurrency, interactiveConcurrency: config.interactiveConcurrency, perModel: config.agents.capacity?.perModel ?? 3, quotaAvoidAbove: config.agents.capacity?.quotaAvoidAbove ?? 90, quotaPerDayBelow: config.agents.capacity?.quotaPerDayBelow ?? 0 }" @save="saveCapacity" />
+      <AiCapacity :value="{ concurrency: config.concurrency, interactiveConcurrency: config.interactiveConcurrency, perModel: config.agents.capacity?.perModel ?? 3, quotaAvoidAbove: config.agents.capacity?.quotaAvoidAbove ?? 90, quotaPerDayBelow: config.agents.capacity?.quotaPerDayBelow ?? 0, lanes: { P1: config.agents.capacity?.lanes?.P1?.perDay ?? null, P2: config.agents.capacity?.lanes?.P2?.perDay ?? null, P3: config.agents.capacity?.lanes?.P3?.perDay ?? null } }" @save="saveCapacity" />
 
       <SetCard id="set-fallback" title="排队与兜底">
         <template #help>后端排队、被限流、额度快用完或出故障时换一个后端接着做。配了决策模型时，换谁、按什么顺序由它按任务选型里的总体偏好和候选说明决定；下面是没有决策模型时的顺序，也是决策模型没排到的后端的顺序。模型满了时按这个顺序找有空位的。</template>

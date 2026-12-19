@@ -9,7 +9,7 @@
 | 做了什么 | 对应方案 | 在哪 |
 | --- | --- | --- |
 | 本机按发送日、发送处、任务、通道、提供方、模型和结果累加次数与实报 token 数。决策和一次性 HTTP 调用每次请求算一次，通用模型和 Agent 每轮算一次。 | 第 6 节，切片 A 第 1、2 项 | 主库 `model_sends`（0287、0289），`src/kernel/agent/ai/model-sends.ts`，`GET /api/runs/sends?days=7` |
-| P1、P2、P3 分别设每日上限，默认不限。发送前拦下的次数单记为 `held`，服务状态告警合并列出到上限的通道。 | 第 6 节，切片 A 第 3 项 | `agents.capacity.lanes`、`src/kernel/agent/ai/lane-admission.ts`、数据页“按通道” |
+| P1、P2、P3 分别设每日上限，默认不限。发送前拦下的次数单记为 `held`，服务状态告警合并列出到上限的通道。 | 第 6 节，切片 A 第 3 项 | `agents.capacity.lanes`（设置 → Agent → 并行）、`src/kernel/agent/ai/lane-admission.ts`、数据页“按通道” |
 | 决策和一次性 HTTP 调用遇到每日上限或鉴权失败只停当前模型，欠费或余额用完停整把 key。中转照常转发，上述错误按整把 key 记录。 | 第 6 节“额度用尽要记住”，切片 A 第 4 项 | `src/kernel/agent/backends/capacity.ts` 的 `keyPaused`，kv `agent_quota_exhausted` 按 `key:<provider>` 或 `key:<provider>\|<model>` 记录 |
 | 能答的决策模型都在暂停时，定时巡检按任务设置处理普通材料。默认 `hold` 留到补看，`run` 直接交给助手，`skip` 跳过这批。聊天、事项直接引用的来源和手动巡检照常处理。 | 第 6 节，切片 A 第 2 项 | `src/loops/supervise/heartbeat-gate.ts` |
 | 巡检按更新时间分页。助手看完、预筛登记补看或按设置跳过这批后翻页。补看队列满了保留旧材料。 | 第 9 节“扫描游标和处理状态分开” | 同上、`src/kernel/agent/jobs/periodic.ts` |
