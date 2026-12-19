@@ -16,7 +16,7 @@ export type AgentEvent =
   | { type: "tool"; id: string; title: string; kind?: string; status?: string; input?: unknown; /** Duration, on the completed/failed event. */ ms?: number; /** What a command printed (the end of it), on the completed/failed event, so a later round can read it. */ output?: string }
   | { type: "plan"; entries: { content: string; status: string }[] }
   // `choice`: how the AI was chosen before the run (choose-ai.ts ChoiceRecord); `failover`: why it moved to another AI (runner.ts).
-  | { type: "status"; text: string; choice?: Record<string, unknown>; failover?: Record<string, unknown> }
+  | { type: "status"; text: string; choice?: Record<string, unknown>; failover?: Record<string, unknown>; recoveredError?: boolean }
   // The agent session this turn runs in (known before the turn ends).
   | { type: "session"; sessionId: string; resumed: boolean }
   // Provider-side queue (traex session_info_update._meta.trae.queueStatus, or queue text).

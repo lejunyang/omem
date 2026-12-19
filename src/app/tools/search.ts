@@ -14,7 +14,7 @@ import {
 import { def, moduleDef } from "../../kernel/tools/registry.ts";
 import { space, canRead } from "../../kernel/tools/scope.ts";
 import { readerSources, readerAccess, readerAccessNow } from "../../kernel/identity/chat-readers.ts";
-import { sourceText, getSource, readSource, listSources } from "../../context/sources/store.ts";
+import { ingestTextRevision, sourceText, getSource, readSource, listSources } from "../../context/sources/store.ts";
 import { terms } from "../../context/search/tokenize.ts";
 import { recordSearch, recordSearchOpen } from "../../context/search/search-log.ts";
 import { citeTranslate, citedFooter, citeText } from "../../context/sources/links/cite-anchors.ts";
@@ -244,7 +244,8 @@ export function registerSourceSearchTools() {
       const r = readSource(ctx.app, id, from, to);
       const s = r.source;
       if (s.deletedAt) return `材料 ${s.id}（${s.uri}）已在 ${s.deletedAt} 移除，内容不可用。`;
-      noteRead(ctx, { sourceId: s.id, from: r.lineStart, to: r.lineEnd });
+      noteRead(ctx, { sourceId: s.id, from: r.lineStart, to: r.lineEnd,
+        ...(!asReader && ctx.role === "ingest" ? { revision: ingestTextRevision(s) } : {}) });
       let chatText: string | undefined;
       if (asReader?.kind === "chat" && asReader.lines) {
         const visible = asReader.lines;
