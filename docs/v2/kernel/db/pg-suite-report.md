@@ -235,9 +235,10 @@ npx vitest run --shard=<片号>/4 --maxWorkers=2 --cache=false
 
 ### 旧库升级
 
-本地 `main` 第一次合入 `b8d8a7f20`，结构到 0292。第二次合入 `7bfe5070d`，结构到 0293。原来的入口测试把版本调低一版，用临时脚本测执行、回滚和记账。本轮在同一夹具的备用库里建出 0279 的表、索引、视图和外键，调用 `--migrate` 使用的 `migrateSchema`。
+本地 `main` 第一次合入 `b8d8a7f20`，结构到 0292。第二次合入 `7bfe5070d`，结构到 0293。全量结束后同步到 `0da436746`，结构到 0296。原来的入口测试把版本调低一版，用临时脚本测执行、回滚和记账。本轮在同一夹具的备用库里建出 0279 的表、索引、视图和外键，调用 `--migrate` 使用的 `migrateSchema`。
 
-- 执行 0280–0288，在 `model_sends` 写入计数，再执行 0289–0293。核对 14 条版本记录。旧计数落在空通道，旧召回的 `helped` 为 0，旧页面写入的 `origin` 为空，旧材料的阅读档位和旧档案的 `kind_code` 为空。旧决策的 `shadow` 为 0，`adopted` 为 1。
+- 执行 0280–0288，在 `model_sends` 写入计数，再执行 0289–0296。核对 17 条版本记录。旧计数落在空通道，旧召回的 `helped` 为 0，旧页面写入的 `origin` 为空，旧材料的阅读档位和旧档案的 `kind_code` 为空。旧决策的 `shadow` 为 0，`adopted` 为 1。
+- 0294–0296 在旧材料上补的两种空读次数都是 0，入库提示为空。新建的 `source_reading_pace` 和 `decision_plan_layers` 可以读取，初始行数都是 0。
 - 版本相同时，`0297-compat-indexes.sql` 按旧定义替换 `rules_full_access`、`flow_runner_deadlines`。用 `pg_get_indexdef` 和基线逐个对照，再次升级核对索引 OID。该脚本只改 PostgreSQL 表达式索引。
 
 ### 合并后的定向检查
@@ -259,9 +260,16 @@ npx vitest run --shard=<片号>/4 --maxWorkers=2 --cache=false
 - SQLite 用同一批数据交替执行 `721db2771` 和本轮主查询，各三次。原来 2,061.3、1,708.9、1,661.2 毫秒，改后 1,559.1、1,574.3、1,453.9 毫秒，逐行相同。中位数从 1,708.9 降到 1,559.1 毫秒。
 - 原测试还计入未命中清单和首次观察时间。保留用例里两秒的查询断言和含造数在内的一分钟总时限。
 
+### 全量后修正的用例
+
+| 用例 | 原因 | 处理 |
+| --- | --- | --- |
+| `sql-dialect-equivalence` 的 EXISTS | 子查询先扫描内表，启动时写入的时间戳被当成 JSON，报 22P02 | 清空测试库的 `kv` 后只写这组 JSON 样本，保留原查询和预期行 |
+| `first-look-channel` 关闭渠道后分享 | jsonb 重排卡片的对象键，读出的字符串与写入前不同 | 先解析并核对完整卡片及状态，操作后把存储的原文与操作前逐字比较 |
+
 ### JSON 对象键序复核
 
-以本地 `main`（`7bfe5070d`）为准，路径从 `src/` 起。两侧直接调用的比较仍有 23 行、24 次。另查了单侧调用和先保存再比较的写法。
+以本地 `main`（`0da436746`）为准，路径从 `src/` 起。两侧直接调用的比较仍有 23 行、24 次。另查了单侧调用和先保存再比较的写法。
 
 直接和间接比较中，`app/tools/coding/steering.ts:89,91` 改用 `sameJson`。同步前后都从 `runs.output` 读取 `branchSyncRequests`。同列经 `json_set` 写回时（如 `loops/coding/tasks/code-chain.ts:108`），嵌套的请求对象可能换键序。`sameJson` 忽略对象键序，保留数组顺序。
 
@@ -294,7 +302,7 @@ npx vitest run --shard=<片号>/4 --maxWorkers=2 --cache=false
 | --- | --- | --- |
 | `context/items/providers.ts:121,312` | 外部事项快照、关联身份 | `external_item_links.snapshot` 整列赋值，身份字段先按键排序 |
 | `context/metrics/metrics.ts:491` | 指标维度 | `dimsKey` 先按键排序 |
-| `kernel/asks/decision-log.ts:250` | 决策汇总分组 | 任务、模型和影子标记组成的标量数组 |
+| `kernel/asks/decision-log.ts:255` | 决策汇总分组 | 任务、模型和影子标记组成的标量数组 |
 | `kernel/agent/commands/command-args.ts:44` | 参数脱敏前后 | 同一份参数在内存里处理 |
 | `kernel/base/diagnostics/health.ts:433` | 告警处置前后 | 同一内存对象，`kv` 整体写回 |
 | `kernel/modules/plugins/trust.ts:80,93` | 后端声明、凭据声明摘要 | 来自信任文件和插件声明 |
@@ -316,4 +324,6 @@ npx vitest run --shard=<片号>/4 --maxWorkers=2 --cache=false
 | `kernel/agent/session/background-sessions.ts:77`、`kernel/agent/session/live.ts:120` | 会话复用、历史范围 | 前者先排序再取摘要，后者编码会话标识数组 |
 | `kernel/runs/holidays.ts:18`、`kernel/runs/work-hours.ts:60` | 节假日、工作时间缓存 | 工作时间和时区配置 |
 | `loops/coding/code-helpers.ts:252` | 编码助手进度 | 任务状态和 Git 输出组成的数组 |
+| `adapters/remote/emulator/client.ts:75` | 上次发送的状态 | WebSocket 内存缓存 |
+| `adapters/remote/emulator/sessions.ts:55`、`context/items/members/line-overview.ts:184` | 会话摘要和分组键 | 固定顺序的标量数组 |
 | `loops/mocks/proposals.ts:46` | 修改目标的摘要 | 从整份模拟数据快照取值 |
