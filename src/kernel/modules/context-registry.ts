@@ -22,6 +22,11 @@ function emptyRegistry() {
   };
 }
 let registry = emptyRegistry();
+
+export function taskSkills() {
+  return new Set(contextDeclarations().flatMap(({ declaration }) =>
+    declaration.read.injections.flatMap(i => i.taskSkill ? [i.taskSkill] : [])));
+}
 /** 种类或常驻消费者每登记一批加一，测试清空和恢复时也加；有效快照（context-state.ts）按它重算。 */
 let version = 0;
 

@@ -30,10 +30,10 @@ async function heldStage(ctx: ToolContext, itemId: string, stageId: string) {
 
 export function registerNoteItemChangeTool() {
   def({
-    name: "note_item_change", description: "交代这批新内容让本次跟进的事项（或任务里列出的同群其他事项，只能引用这批里那个群的行）变了什么；一条只说一个变化，每条带材料的行引用：批次里给出的材料行，或这批整理结果引用的行（读过前后几行的也可以引用那几行），不引用整理结果的 id。范围内的反馈可用 fold: in-scope 并进流程；deadline 填 due，直接更新。只给 item-follow 角色交结果。",
+    name: "note_item_change", description: "交代这批新内容让本次跟进的事项（或任务里列出的同群其他事项，只能引用这批里那个群的行）变了什么；一条只说一个变化，每条带材料的行引用：批次里给出的材料行，或这批整理结果引用的行（读过前后几行的也可以引用那几行），不引用整理结果的 id。范围内的反馈可用 fold: in-scope 并进流程；deadline 填 due，直接更新。精读只能给任务里“关联的事项”记变化。",
     write: true, schema: changeSchema,
     handler: async (ctx, a) => {
-      if (ctx.role !== "item-follow" || !ctx.runId) throw new HttpError(403, "只有 item-follow 能交事项变化");
+      if (!ctx.runId || ctx.role !== "item-follow" && ctx.role !== "ingest") throw new HttpError(403, "只有 item-follow 和带事项的精读能交事项变化");
       const follow = await import("../../loops/flows/follow/index.ts");
       // Another item following the group this run read (someone else's too): the host checks it is listed
       // and cites only that group's lines of the batch, which its person may read (loops/flows/follow/index.ts).

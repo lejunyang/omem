@@ -17,7 +17,7 @@ import { tokenUsage } from "./tokens.ts";
 import type { RecordRef, Section } from "./types.ts";
 
 const OUTPUT = {
-  memories: "新记忆", findings: "整理结果", items: "事项更新", pages: "页面写入",
+  memories: "新记忆", findings: "整理结果", items: "事项更新", itemChanges: "事项变化", pages: "页面写入",
   nominations: "提名", notifications: "通知", asks: "提问",
 };
 type RunTier = Exclude<ReadingTier, "store">;
@@ -115,9 +115,9 @@ function results(c: Ctx, runs: Map<string, RunRow>) {
   const inSpace = (id: string) => !c.f.space || c.f.space === id;
   const writes = new Set<string>();
   const counts = new Map<string, Partial<Record<Output, number>>>();
-  const add = (id: string, key: Output) => {
+  const add = (id: string, key: Output, amount = 1) => {
     const sum = counts.get(id) ?? {};
-    sum[key] = (sum[key] ?? 0) + 1;
+    sum[key] = (sum[key] ?? 0) + amount;
     counts.set(id, sum);
   };
   const reads = new Map<string, Read[]>();
@@ -126,11 +126,14 @@ function results(c: Ctx, runs: Map<string, RunRow>) {
   const range = [c.f.start, c.f.end];
   // 轻判跳过的批次也有档位。只有发过提示词的运行才算起了精读，每次运行里的重试只算一次。
   const tiers = new Map<RunTier, { source: string; run: RunRow; prompted: boolean }[]>();
-  for (const r of iterate<{ id: string; input: string; prompted: number }>(db,
-    `select r.id, r.input, exists(select 1 from run_events e where e.run_id = r.id and e.type = 'prompt') prompted
+  const follows: (RecordRef & { value: number })[] = [];
+  for (const r of iterate<{ id: string; input: string; output: string; prompted: number }>(db,
+    `select r.id, r.input, r.output, exists(select 1 from run_events e where e.run_id = r.id and e.type = 'prompt') prompted
      from runs r where r.created_at >= ? and r.created_at < ? and r.kind = 'ingest'`, ...range)) {
     const run = runs.get(r.id);
     if (!run) continue;
+    const { followRuns } = JSON.parse(r.output) as { followRuns?: number };
+    if (run.status === "done" && followRuns) follows.push({ ...refRun(run), value: followRuns });
     const { readingTiers } = JSON.parse(r.input) as { readingTiers?: Record<string, { tier: RunTier }> };
     for (const [source, { tier }] of Object.entries(readingTiers ?? {})) {
       sources.add(source);
@@ -173,16 +176,20 @@ function results(c: Ctx, runs: Map<string, RunRow>) {
     if (m.supersedes) writes.add(m.run_id);
     else add(m.run_id, "memories");
   }
-  // 同一轮修改多个字段、补一条进展，或又写了变化台账，按涉及的事项去重。
-  for (const i of iterate<{ run_id: string; space_id: string; user_id: string; kind: string }>(db,
+  // 事项更新按每轮涉及的事项去重，精读中跟进写下的变化另按台账条数统计。
+  for (const i of iterate<{ run_id: string; space_id: string; user_id: string; kind: string; changes: number }>(db,
     `with period as (select id from runs where created_at >= ? and created_at < ?), changed as (
-       select run_id, item_id from item_events where run_id in (select id from period)
-       union select x.run_id, x.item_id from period r cross join item_changes x where x.run_id = r.id
-       union select p.run_id, p.item_id from period r cross join item_update_proposals p where p.run_id = r.id and p.status = 'apply')
-     select c.run_id, i.space_id, i.user_id, i.kind from changed c join items i on i.id = c.item_id`, ...range)) {
+       select run_id, item_id, 0 as followed from item_events where run_id in (select id from period)
+       union all select x.run_id, x.item_id, case when x.origin = 'follow' then 1 else 0 end from period r cross join item_changes x where x.run_id = r.id
+       union all select p.run_id, p.item_id, 0 from period r cross join item_update_proposals p where p.run_id = r.id and p.status = 'apply')
+     select c.run_id, i.space_id, i.user_id, i.kind, sum(c.followed) as changes from changed c join items i on i.id = c.item_id
+     group by c.run_id, c.item_id, i.space_id, i.user_id, i.kind`, ...range)) {
     if (!runs.has(i.run_id) || !inSpace(i.space_id) || (!c.owner && i.user_id !== c.viewer) || !access.source("items.view", i.space_id, i.user_id === c.viewer)) continue;
     if (classify("items", i).length) writes.add(i.run_id);
-    else add(i.run_id, "items");
+    else {
+      add(i.run_id, "items");
+      if (i.changes && runs.get(i.run_id)!.kind === "ingest") add(i.run_id, "itemChanges", i.changes);
+    }
   }
   for (const p of iterate<{ run_id: string; space_id: string; slug: string; kind: string | null }>(db,
     `select w.run_id, w.space_id, w.slug, p.kind from page_writes w left join pages p on p.id = w.space_id || '/' || w.slug
@@ -203,7 +210,7 @@ function results(c: Ctx, runs: Map<string, RunRow>) {
     else writes.add(a.run_id);
   }
   for (const n of runNotices(c, "run")) if (runs.has(n.run_id) && (c.owner || n.user_id === c.viewer)) add(n.run_id, "notifications");
-  return { counts, writes, reads, materials, tiers };
+  return { counts, writes, reads, materials, tiers, follows };
 }
 
 export function yieldSection(c: Ctx): Section {
@@ -223,7 +230,7 @@ export function yieldSection(c: Ctx): Section {
   if (stored.length) s.metrics.push(metric(c, "yield:tier:store:sources", "只入库 · 材料", stored.length, stored, "份",
     "所选日期内最后更新、当前只入库的追加材料。", { table: "按精读档位", row: "只入库", col: "材料" }));
   if (!runs.size) return s;
-  const { counts, writes, reads, materials, tiers } = results(c, runs);
+  const { counts, writes, reads, materials, tiers, follows } = results(c, runs);
   const usage = tokenUsage(c);
   for (const [kind, rows] of [...groups].sort((a, b) => b[1].length - a[1].length)) {
     const row = names.get(kind)!;
@@ -263,10 +270,12 @@ export function yieldSection(c: Ctx): Section {
       "同一档里每份材料只算一次，含轻判跳过的材料。", { table, row, col: "材料" }));
     if (jobs.size) s.metrics.push(metric(c, `yield:tier:${tier}:runs`, `${row} · 精读`, jobs.size, refs([...jobs]), "次", "同一批里每档只算一次，按实际发给 Agent 的批次计数。", { table, row, col: "精读" }));
   }
+  if (groups.has("ingest")) s.metrics.push(metric(c, "yield:ingest:followRuns", "精读顺手做掉的事项跟进",
+    follows.reduce((n, r) => n + r.value, 0), follows, "次", "按每批原本要起的跟进次数统计，含预判跳过的批次。同群合读算一次。"));
   const repeated = repeatedReads(materials, reads, names);
   s.metrics.push(metric(c, "yield:repeated", "同一批新内容被几类任务读过", repeated.length, repeated, "份"));
   s.notes.push("按运行创建日期统计。做完时没有写入记录、也没发通知，算安静结束。占比和用量覆盖率都以启动次数为分母。",
-    "输入只加每次运行最后一次报的分项用量。新记忆只算第一版，事项更新按每次运行改过的事项数，页面按保存次数。",
+    "输入只加每次运行最后一次报的分项用量。新记忆只算第一版，事项更新按每次运行改过的事项数，事项变化按精读跟进时新记的条数，页面按保存次数。",
     "至少两类后台任务读过同一份材料的同一版本才算一份。聊天按重叠的行合并，同一批里每次运行只算一次。");
   return s;
 }

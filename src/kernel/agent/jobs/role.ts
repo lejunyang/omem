@@ -1,7 +1,7 @@
 import type { RoleName } from "../../../core/config.ts";
 import { run } from "../../../core/db.ts";
 import { ITEM_ROLE, itemRoleTools } from "../../../context/items/item-role.ts";
-import { runRole } from "../run/runner.ts";
+import { runRole, type RoleRunInput } from "../run/runner.ts";
 import { quietReason } from "../../../loops/chat/quiet.ts";
 import type { RunContext } from "../run/runs.ts";
 
@@ -22,7 +22,8 @@ const CONNECTION_LOST = /EPIPE|ECONNRESET|connection closed/i;
 /** A failure this soon after starting, before any tool call, did nothing yet. */
 const RETRY_WITHIN_MS = 120_000;
 
-export async function agent(ctx: RunContext, role: RoleName, spaceId: string, task: string, spaces?: string[] | null, readSpaces?: string[], denyTools?: string[]) {
+export async function agent(ctx: RunContext, role: RoleName, spaceId: string, task: string, spaces?: string[] | null, readSpaces?: string[], denyTools?: string[],
+  options?: Pick<RoleRunInput, "addTools" | "profileRole" | "ingestItems">) {
   let acted = false;
   // The item role's tools depend on the kind of run (items/item-role.ts).
   const item = role === ITEM_ROLE ? itemRoleTools(ctx.run.kind, ctx.run.input) : null;
@@ -34,6 +35,7 @@ export async function agent(ctx: RunContext, role: RoleName, spaceId: string, ta
       ...(deny.length ? { denyTools: deny } : {}),
       requiredTools: item?.requiredTools,
       ...(item?.addTools ? { addTools: item.addTools } : {}),
+      ...options,
       spaceId,
       spaces,
       alsoRead: readSpaces,
