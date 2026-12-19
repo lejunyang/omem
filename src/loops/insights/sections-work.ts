@@ -2,6 +2,8 @@
 import { all, one } from "../../core/db.ts";
 import { accessibleSpaces } from "../../core/users.ts";
 import { json, truncate } from "../../core/util.ts";
+import { injectionObservability } from "../../kernel/base/diagnostics/injection-observability.ts";
+import { contextDeclarations } from "../../kernel/modules/context-registry.ts";
 import type { Direction, Trial, Finding } from "../studies/store.ts";
 import { fixVerified } from "../studies/fix.ts";
 import { flowLog, reviewStages, type ReviewStageDef } from "../flows/review.ts";
@@ -190,6 +192,12 @@ export function knowledgeSection(c: Ctx, params: Record<string, string> = {}): S
   const visible = (space: string) => (!c.f.space || space === c.f.space) && (scope === null || scope.includes(space));
   const specific = runFiltered(c.f);
   if (c.owner && !specific) {
+    if (!c.f.space && shows(null)) {
+      const labels = new Map(contextDeclarations().flatMap(({ declaration }) =>
+        declaration.read.injections.map(i => [i.id, declaration.label] as const)));
+      s.firstTurnInjections = injectionObservability(c.app, c.f.from, c.f.to)
+        .map(row => ({ ...row, label: labels.get(row.injection) ?? row.injection }));
+    }
     const pages = all<{ space_id: string; slug: string }>(c.app.db, "select space_id, slug from pages").filter(p => visible(p.space_id));
     const reads = all<{ space_id: string; slug: string; day: string; n: number }>(c.app.db, "select space_id, slug, day, n from page_reads where day >= ? and day <= ?", c.f.from, c.f.to).filter(p => visible(p.space_id));
     const readKeys = new Set(reads.map(p => `${p.space_id}/${p.slug}`));
@@ -232,7 +240,7 @@ export function knowledgeSection(c: Ctx, params: Record<string, string> = {}): S
   }
   const ms = s.metrics.filter(m => m.key.startsWith("knowledge:recall:"));
   if (ms.length) s.charts.push({ title: "记忆被召回是为了什么", kind: "hbar", labels: ms.map(m => m.label), series: [{ name: "召回", values: ms.map(m => m.value!) }], points: ms });
-  if (!s.metrics.length) s.empty = "还没有可归属的知识使用记录；阅读 Wiki、召回记忆或尝试技能后会填入。";
+  if (!s.metrics.length && !s.firstTurnInjections?.length) s.empty = "还没有可归属的知识使用记录；阅读 Wiki、召回记忆或尝试技能后会填入。";
   s.notes.push("技能只数夜间复盘里试用的次数和胜负，不是全部调用。检索后什么都没打开是待核查线索，不能直接当作检索失败。");
   return s;
 }

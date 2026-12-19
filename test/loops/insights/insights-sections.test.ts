@@ -141,3 +141,28 @@ it("知识一块的“看哪类”只留那一类的数，别的块不受影响"
   expect(keys("page").some(k => k.startsWith("knowledge:recall:"))).toBe(false);
   expect(keys("nonsense")).toContain("knowledge:recall:answer");
 });
+
+it("首轮带上的按所选日期合并各槽，按字数降序，只在本人看全库时返回", () => {
+  const a = setup();
+  run(a.db, `insert into injection_renders(day, injection, slot, blocks, chars, items, blocks_without_items) values
+    ('2026-11-04', 'memory.passive', 'turn', 5, 900, 8, 0),
+    ('2026-11-05', 'memory.passive', 'turn', 2, 120, 3, 0),
+    ('2026-11-05', 'memory.passive', 'task', 1, 60, 1, 0),
+    ('2026-11-05', 'skills.index', 'environment', 2, 200, 0, 2),
+    ('2026-11-05', 'sample.block', 'cold', 1, 40, 0, 1)`);
+  const day = { from: "2026-11-05", to: "2026-11-05" };
+  const options = { sections: ["knowledge"] };
+  const section = insights(a, "owner", day, options).sections[0];
+  expect(section.empty).toBeUndefined();
+  expect(section.firstTurnInjections).toEqual([
+    { injection: "skills.index", label: "技能", blocks: 2, chars: 200, items: 0, blocksWithoutItems: 2 },
+    { injection: "memory.passive", label: "记忆", blocks: 3, chars: 180, items: 4, blocksWithoutItems: 0 },
+    { injection: "sample.block", label: "sample.block", blocks: 1, chars: 40, items: 0, blocksWithoutItems: 1 },
+  ]);
+  expect(insights(a, "owner", filters, options).sections[0].firstTurnInjections?.[0])
+    .toMatchObject({ injection: "memory.passive", blocks: 8, chars: 1080, items: 12 });
+  expect(insights(a, "member-a", day, options).sections[0].firstTurnInjections).toBeUndefined();
+  expect(insights(a, "owner", { ...day, space: "personal" }, options).sections[0].firstTurnInjections).toBeUndefined();
+  expect(insights(a, "owner", { ...day, model: "model-m" }, options).sections[0].firstTurnInjections).toBeUndefined();
+  expect(insights(a, "owner", day, { ...options, params: { knowledge: { kind: "memory" } } }).sections[0].firstTurnInjections).toBeUndefined();
+});
