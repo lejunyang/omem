@@ -106,7 +106,7 @@
       "files": {}
     },
     "dynamic": {
-      "count": 707,
+      "count": 706,
       "files": {
         "src/adapters/channels/lark/board-lark-read.ts": 1,
         "src/adapters/channels/lark/bot/lark-actions.ts": 1,
@@ -187,7 +187,7 @@
         "src/context/search/postgres/postgres-text-switch.ts": 5,
         "src/context/search/present.ts": 4,
         "src/context/search/read-process.ts": 1,
-        "src/context/search/read-worker.ts": 3,
+        "src/context/search/read-worker.ts": 2,
         "src/context/search/search.ts": 7,
         "src/context/search/sqlite-text-index.ts": 12,
         "src/context/search/vectors/embedding-index.ts": 7,
@@ -763,7 +763,6 @@
         "src/context/items/work/req-tests.ts": 1,
         "src/context/items/work/work-http.ts": 1,
         "src/context/memory/folders.ts": 1,
-        "src/context/memory/passive.ts": 1,
         "src/context/memory/store.ts": 2,
         "src/context/metrics/definitions.ts": 3,
         "src/context/metrics/metrics.ts": 1,
@@ -806,6 +805,7 @@
         "src/kernel/agent/credentials/credential-access.ts": 1,
         "src/kernel/agent/egress/egress-run.ts": 1,
         "src/kernel/agent/run/artifacts.ts": 1,
+        "src/kernel/agent/run/idle-memories.ts": 1,
         "src/kernel/agent/run/lessons.ts": 1,
         "src/kernel/agent/run/runs.ts": 2,
         "src/kernel/agent/runs/read.ts": 2,

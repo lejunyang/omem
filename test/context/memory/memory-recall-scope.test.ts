@@ -73,6 +73,28 @@ describe("memory recall scope", () => {
     expect([...upkeepRoles].every((name) => (roleNames as readonly string[]).includes(name))).toBe(true);
   });
 
+  it("fills a task lesson slot after 20 unused automatic recalls and restores it when a lookup helped", async () => {
+    const app = setup();
+    app.config.embeddings.provider = "none";
+    vi.useFakeTimers({ toFake: ["Date"] });
+    try {
+      const ids = Array.from({ length: 9 }, (_, i) => {
+        vi.setSystemTime(Date.now() + 1000);
+        return memory(app, `项目 A 发布前的检查步骤 ${i}`).id;
+      }).reverse();
+      const first = ids[0];
+      for (let i = 0; i < 19; i++) recordRecalls(app, [first], { runId: `task-${i}`, via: "lesson" });
+      recordRecalls(app, [first], { runId: "search", via: "recall" });
+      expect(await lessonIdsForTask(app, task())).toEqual(ids.slice(0, 8));
+      recordRecalls(app, [first], { runId: "chat", via: "passive" });
+      expect(await lessonIdsForTask(app, task())).toEqual(ids.slice(1));
+      recordRecalls(app, [first], { runId: "lookup", via: "recall" });
+      expect(await lessonIdsForTask(app, task())).toEqual(ids.slice(1));
+      run(app.db, "update memory_recalls set helped = 1 where run_id = ?", "lookup");
+      expect(await lessonIdsForTask(app, task())).toEqual(ids.slice(0, 8));
+    } finally { vi.useRealTimers(); }
+  });
+
   it("orders folder hints by count, describes them and prefixes spaces only across spaces", () => {
     const app = setup();
     for (let i = 0; i < 3; i++) memory(app, `发布经验 ${i}`, { agent: "investigator", folder: "发布" });
