@@ -57,6 +57,33 @@ it("访客名单只收凭据插件登记的命令，结构化保存和原文保�
   } finally { drop(); app.db.close(); }
 });
 
+it("访客档案保存时核对子命令前的参数名和带值写法，运行时列出可选参数", () => {
+  const app = testApp();
+  app.baseUrl = "http://127.0.0.1:1";
+  const drop = registerCredential("fixture", { id: "account", name: "示例账号", login: async () => ({ user: "demo" }), provides: { commands: [{ name: "acct" }] } });
+  try {
+    const command = "acct", prefix = ["user", "get"], lead = ["--site=", "--json"];
+    const allow = [{ command, prefix, lead }];
+    const spec = saveAgentSpec(app, { ...profile, guest: { allow } }, "user");
+    expect(requireGuestSpec(app, profile.name).guest.allow).toEqual(allow);
+    const prep = prepareRun(app, { actor: { spec }, role: "guest", guestTurn: true, userId: "owner", runId: null, spaceId: "personal" });
+    try {
+      expect(prep.system).toContain("acct [--site=<值>] [--json] user get");
+    } finally { revokeToolToken(prep.token); }
+    for (const [entry, error] of [
+      [{ command, prefix, lead: ["site"] }, "以 - 开头"],
+      [{ command, prefix, lead: ["--"] }, "不能包含 --"],
+      [{ command, prefix, lead: ["--json", "--json"] }, "重复"],
+      [{ command, prefix, lead: ["--site=", "--site"] }, "重复"],
+      [{ command, lead }, "子命令前缀"],
+    ] as const) {
+      const raw = `---\ndescription: 答疑\ntools: [search]\nguest:\n  allow: [${JSON.stringify(entry)}]\n---\n查资料。`;
+      expect(() => saveRaw(app, "agent", profile.name, raw)).toThrow(error);
+    }
+    expect(() => saveAgentSpec(app, { ...profile, guest: { allow: [{ command, lead }] } }, "user")).toThrow("子命令前缀");
+  } finally { drop(); app.db.close(); }
+});
+
 it("有档案管理权的成员不能通过 save_agent 授予访客命令权限", async () => {
   const app = testApp();
   try {

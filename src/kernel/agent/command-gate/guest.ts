@@ -10,6 +10,7 @@ import { shownArgv } from "../commands/command-args.ts";
 import type { ApprovalCall } from "../commands/command-gate.ts";
 import { credentialReadOnly, describeCall, noteOperationFactHit } from "../commands/operation-facts.ts";
 import { digest, executableName, type Operation, type OperationWho } from "../commands/operation-policy.ts";
+import { selectReadLogin } from "../credentials/credential-access.ts";
 import { credentialCommand } from "../credentials/credential-outcome.ts";
 import { availableLogin } from "../credentials/credentials.ts";
 import { requireGuestSpec } from "../prompt/specs.ts";
@@ -40,7 +41,23 @@ function result(g: Guest, op: Command, decision: "allow" | "deny", reason: strin
   audit(app, holder ?? g.who.member, "credentials.command", credentialCommand(command, op.argv)?.method.kind ?? command, detail);
   addRunEvent(app, runId, "status", { ...detail, text: `访客档案 ${guestSpec} ${decision === "allow" ? "放行" : "拒绝"} ${command}，${reason}` });
   if (decision === "deny") return { decision, message: reason };
-  return holder === g.who.member ? { decision } : { decision, holder };
+  if (holder === g.who.member) return { decision };
+  return askId ? { decision, holder } : { decision, holder, guestLoan: reason };
+}
+
+export function matchesGuestArgs(argv: readonly string[], prefix?: readonly string[], lead?: readonly string[]) {
+  if (!prefix) return true;
+  let start = 0;
+  while (lead && argv[start]?.startsWith("-")) {
+    const arg = argv[start++], eq = arg.indexOf("=");
+    if (eq >= 0) {
+      if (!lead.includes(arg.slice(0, eq + 1)) || eq === arg.length - 1) return false;
+    } else if (!lead.includes(arg)) {
+      if (!lead.includes(arg + "=") || !argv[start] || argv[start].startsWith("-")) return false;
+      start++;
+    }
+  }
+  return prefix.every((word, i) => argv[start + i] === word);
 }
 
 /** Both a direct command and an advance request need a plugin declaration for this invocation. */
@@ -49,7 +66,7 @@ async function review(g: Guest, op: Command) {
   const command = executableName(op.executable), argv = op.argv;
   const entry = credentialCommand(command, argv);
   if (!entry || !argv || !op.cwd || !guest.allow?.some(a => executableName(a.command) === command &&
-    (!a.prefix || a.prefix.every((word, i) => argv[i] === word)))) return { denied: unavailable };
+    matchesGuestArgs(argv, a.prefix, a.lead))) return { denied: unavailable };
   const call = { command, argv, cwd: op.cwd, member: who.member, runId };
   const description = await describeCall(app, entry, call);
   const policy = await commandPolicy(app, op, who, description);
@@ -135,6 +152,10 @@ export async function gateGuestCommand(ctx: ToolContext, who: OperationWho, op: 
   if (checked.read) {
     if (before) return { decision: "allow" };
     noteOperationFactHit(app, g.runId, checked.description);
+    if (req.holderExecution && checked.description?.lendable !== false) {
+      const holder = selectReadLogin(app, who.member, checked.kind);
+      if (holder && holder !== who.member) return result(g, op, "allow", "替访客用成员开放的登录运行只读命令", holder);
+    }
     return result(g, op, "allow", "替访客用本人的登录运行只读命令", who.member);
   }
   if (req.noApproval) return result(g, op, "deny", waiting);

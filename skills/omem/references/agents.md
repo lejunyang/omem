@@ -24,7 +24,11 @@
 
 关掉 `fullAccess`，明确列出 `tools`。只读 `space`、`spaces` 和群所在的非个人空间。技能限 `skills` 列出的条目，按需列出 `list_skills` 和 `read_skill`。访客禁用浏览器、网页、桌面工具、外接 MCP、派发、工作板、编码启动、记忆和页面写入、技能写入和跨会话发送。
 
-本人可在 `guest.allow` 列出凭据插件声明的命令，如 `[{ command: "acct", prefix: ["user", "get"] }]`。省略 `prefix` 时允许整个程序。只读查询用本人的登录，其他调用用审批人的登录。`guest.approver` 默认 `owner`，设为 `members` 时原群里有登录的成员也能批准。要提前申请，在 `tools` 里单独列出 `request_command_approval`。
+本人可在 `guest.allow` 列出凭据插件声明的命令，如 `[{ command: "acct", prefix: ["user", "get"], lead: ["--site=", "--json"] }]`。
+
+- `lead` 列出子命令前可带的参数。`--site=` 要带一个值，可写 `--site cn` 或 `--site=cn`。`--json` 是开关。例如 `acct --site cn --json user get x`。参数名以 `-` 开头，同一项里不能重复，也不能填 `--`。
+- 省略 `lead` 时从第一个参数逐词匹配 `prefix`。省略 `prefix` 时允许整个程序，这时也要省略 `lead`。
+- 只读查询先用本人的登录。本人没有可用登录且 `credentials.lending` 为 `auto` 时，可以用成员开放的登录。其他调用用批准人的登录。`guest.approver` 默认 `owner`，设为 `members` 时原群里有登录的成员也能批准。要提前申请，在 `tools` 里单独列出 `request_command_approval`。
 
 ## 豆包云端后端
 

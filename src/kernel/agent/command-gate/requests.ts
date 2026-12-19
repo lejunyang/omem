@@ -117,8 +117,8 @@ type BrowserGrant = {
 };
 export type BrowserCheck = { body?: string; browserId: string; present: boolean; requestKey: string; askId?: string; expiresAt: number; /** Only the host's claimed replay task supplies this. */ skill?: string };
 export type Decision = { reason?: "rule" | "presence" | "approval" | "default"; rule?: string; skill?: string; decision: "allow" | "deny" | "pending"; message?: string; /** The approval being waited for, when pending. */ askId?: string;
-  /** Allowed on this member's login, by his own approval of this exact call (request_command_approval): the host runs it there. */
-  holder?: string };
+  /** The host runs this call on the holder's login. A guest loan uses sharing instead of card approval. */
+  holder?: string; guestLoan?: string };
 
 /** Gate requests waiting for an ask's answer (in this process). */
 const waiting = new Map<string, Set<(a: Ask) => void>>();
