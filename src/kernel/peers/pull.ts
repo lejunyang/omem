@@ -1,3 +1,4 @@
+import { PERSONAL_RULE_LOCAL_DIR } from "../../core/local-state-paths.ts";
 import { recordIncident } from "../base/diagnostics/incidents.ts";
 import { providerDeviceTables } from "../../context/items/provider-schema.ts";
 import { readPluginManifests } from "../modules/plugins/registry.ts";
@@ -134,7 +135,7 @@ export function overwriteLocal(home: string, fetched: Fetched | string) {
   const moved: string[] = [];
   let replacing = false;
   try {
-    for (const name of ["omem.db", "omem.db-wal", "omem.db-shm", "library", "files", "runs", "repos"])
+    for (const name of ["omem.db", "omem.db-wal", "omem.db-shm", "library", "files", "runs", "repos", PERSONAL_RULE_LOCAL_DIR])
       if (existsSync(join(home, name))) { renameSync(join(home, name), join(backup, name)); moved.push(name); }
     replacing = true;
     const staging = mkdtempSync(join(home, ".pull-db-"));
