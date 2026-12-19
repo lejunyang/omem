@@ -177,7 +177,7 @@ Q 类的真实原因和第 3 节写的不同：带偏移的时间本来换算对
 | ~~JSON 值和数值列比较时 JSON 字符串 '4'~~ | `json_compare` | 比较数值列时先转完整数字字符串，比较常量时保留字符串类型（第 9 节） |
 | ~~代码里约 34 处 `JSON.stringify(a) === JSON.stringify(b)`~~ | 产品 | 直接比较共 24 次，另查间接比较。分支同步请求改用 `sameJson`（第 9 节） |
 | ~~条件里的 cast 依赖求值顺序~~ | 产品 | 改进循环和续轮把时间戳转换放进指定键的 `case when` 分支（第 9 节） |
-| 已有 PostgreSQL 库升级时 | compat | `json_each` 函数体变了，`--migrate` 会重建一次基于 compat 函数的索引；`rules_full_access` 的条件变了，已有库里的旧索引不会换（结果对，只是用不上），要等有 `schema/postgres/migrations` |
+| ~~已有 PostgreSQL 库升级时旧索引保留~~ | `--migrate` | 0279 已重建过 `rules_full_access`。0297 专用脚本覆盖版本已相同、仍有旧索引的库，见第 9 节 |
 | ~~`flow_runner_deadlines` 毫秒数按文本比、别名不分作用域~~ | 翻译层 | 期限与索引使用同一数值表达式，别名按查询作用域解析（第 9 节） |
 
 ### 验证
@@ -232,6 +232,13 @@ npx vitest run --shard=<片号>/4 --maxWorkers=2 --cache=false
 - `search-funnel.ts` 按相同用户、用途和时间范围读取命中、打开和引用，跳过空的打开和引用数组。按对象去重、可见范围和首次命中统计沿用原规则。`search_seen` 记录首次命中，按时段、用户统计仍读 `search_log`。
 - 翻译层按每段查询绑定别名，内层可以引用外层的列，重名时取本层。集合运算中 jsonb 列与生成的 JSON 文本合并前统一成紧凑文本。
 - 数值列和 JSON 字符串比较时，`json_compare` 只转换完整数字。与数字常量比较时保留字符串类型。`flow_runner_deadlines` 和查询都按毫秒数取值、排序。
+
+### 旧库升级
+
+合并本地 `main` 的 `b8d8a7f20` 后，共享结构到 0292。原来的入口测试把版本调低一版，用临时脚本测执行、回滚和记账。本轮在同一夹具的备用库里建出 0279 的表、索引、视图和外键，调用 `--migrate` 使用的 `migrateSchema`。
+
+- 执行 0280–0288，在 `model_sends` 写入计数，再执行 0289–0292。核对 13 条版本记录。旧计数落在空通道，旧召回的 `helped` 为 0，旧页面写入的 `origin` 为空，旧材料的阅读档位和旧档案的 `kind_code` 为空。
+- 版本相同时，`0297-compat-indexes.sql` 按旧定义替换 `rules_full_access`、`flow_runner_deadlines`。用 `pg_get_indexdef` 和基线逐个对照，再次升级核对索引 OID。该脚本只改 PostgreSQL 表达式索引。
 
 ### 六万次检索，每次十条结果
 

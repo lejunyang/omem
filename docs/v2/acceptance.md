@@ -275,6 +275,7 @@
 6. 写一条 embedding 后 `vector_log` 有记录，内存索引加载后能检索到它。`test/context/search/vectors.test.ts` 换掉同一批 id 的向量，再清空日志，检索时应重建旧图。
 7. SQLite 专用功能在 PostgreSQL 上给出说明：`sqliteAll` 抛 `SqliteOnlyError`，打包快照拒绝并说明“设备间拉取只在 SQLite 上可用”；`miss_knowledge_query` 在 PostgreSQL 上的结果和 JavaScript 判断一致。
 8. 版本：把版本改小一版，服务不启动并提示 `--migrate`；没有脚本时 `--migrate` 报缺脚本；给一个临时脚本目录后逐版执行、记 `omem_schema_migrations`、再执行一次什么也不做；改大一版提示先升级 omem。
+   再从 0279 的表、索引、视图和外键升级到当前版。逐版核对升级记录、旧行和新增列的值。把两个表达式索引换成旧定义后，同版本升级应恢复基线定义，再执行一次保留两个索引的 OID。
 9. 写锁：一个连接的 immediate 事务持锁时，另一个连接（`lock_timeout` 300 毫秒）的 immediate 事务报 55P03、事务已回滚，deferred 事务不等；前一个提交后后一个能拿到。经 `tx()` 再验一次。
 10. 浏览器上下文：同一批材料（跟踪参数、末尾斜杠、剪藏的 pageUrl、同站别的页、相似域名）和录制，在 SQLite 和 PostgreSQL 上的分组、总数和顺序相同，本人和成员两种范围都比。`test/adapters/remote/browser/browser-context.test.ts` 的查询计划用例分别检查候选查询和引用页面查询走索引。
 11. 手动：`omem setup database --backend postgres --install-driver --check` 后 `--init`，再 `omem serve` 能起；把 `omem_schema_version.version` 改小，`omem serve` 打出 `--migrate` 并退出；`omem db`、`omem pull` 给出 PostgreSQL 不支持的说明。
