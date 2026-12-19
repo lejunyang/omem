@@ -207,6 +207,12 @@ npx vitest run --shard=<片号>/4 --maxWorkers=2 --cache=false
 
 修前在 `721db2771` 跑完第 1 片后改为先修再跑全量。281 个文件里 23 失败、253 通过、5 跳过。2,374 条用例里 64 失败、2,182 通过、128 跳过，另有 6 个未处理错误。修前数字只计这一片。
 
+修后第一次按要求跑 SQLite 检查时，66 个文件包含修前第 1 片的全部 23 个失败文件。单取这 23 个文件，14 个失败、9 个通过，29 条失败、311 条通过、14 条跳过。与修前按用例名交叉看，26 条两边都失败，38 条只在修前的 PostgreSQL 失败。这组 SQLite 对照晚于修复，版本和负载都有变化。
+
+- 这 38 条里，`catalog-incremental` 1 条和 `users` 2 条在修前就用两种库确认了差异。检索统计 1 条超过两秒。另有 `vectors` 的 42601 被两种库共有的目录清理错误覆盖，见下表。
+- `study-fix` 的“最终 unclear”出现过一次队列先后问题，第四轮全量该文件 27 条通过。
+- 其余 33 条分布在 `miss-scout-runtime` 1、`front-desk` 11、`flow-signals` 3、`replay` 3、`doubao` 13、`browser-watches` 1、`ai-keys` 1。主要是超过测试时限、状态还没出现和前一条清理未完。这 38 条在修后四片中逐条通过。
+
 ### 第一片排查
 
 | 用例 | 原因 | 改动或对照 |
@@ -241,11 +247,32 @@ npx vitest run --shard=<片号>/4 --maxWorkers=2 --cache=false
 - 0294–0296 在旧材料上补的两种空读次数都是 0，入库提示为空。新建的 `source_reading_pace` 和 `decision_plan_layers` 可以读取，初始行数都是 0。
 - 版本相同时，`0297-compat-indexes.sql` 按旧定义替换 `rules_full_access`、`flow_runner_deadlines`。用 `pg_get_indexdef` 和基线逐个对照，再次升级核对索引 OID。该脚本只改 PostgreSQL 表达式索引。
 
+### 全量前的定向验证
+
+各组按上面的命令传文件列表，两列均按文件失败 / 通过 / 跳过、用例失败 / 通过 / 跳过排列。括号里是另计的 Vitest 回传超时。
+
+| 文件或筛选范围 | PostgreSQL | SQLite |
+| --- | --- | --- |
+| 修前目录、身份、桌面操作、回放、浏览器观察选跑 | 3/2/0，4/2/82 | 1/4/0，1/5/82 |
+| `vectors`、`search-log-recall` | 1/1/0，2/18/0 | 1/1/0，2/18/0 |
+| `improve`、`code-round-sync` | 1/1/0，2/34/0（1） | 1/1/0，2/34/0 |
+| `catalog-incremental`、`archive`、`users` | 0/3/0，0/43/0（1） | 0/3/0，0/43/0 |
+| `sql-jsonb`、`sql-dialect`、`sql-shape`、流程阻塞、模拟会话、行为变化 | 1/5/0，1/168/0 | 0/6/0，0/169/0 |
+| 档案选择、行为变化、档案 | 1/2/0，1/31/0 | 1/2/0，1/31/0 |
+| `sql-dialect-equivalence`、`pg-json-indexes` | 0/2/0，0/22/0 | 0/2/0，0/21/1 |
+| `search-log-insights` 首次定向跑 | 0/1/0，0/5/0 | 0/1/0，0/5/0 |
+| 同文件分别验数组展开和按列去重，每次 | 1/0/0，1/4/0（1） | 0/1/0，0/5/0 |
+
+向量和编码同步在两种库都遇到临时目录 EPERM。档案组两边各有一次超时，PostgreSQL 聚焦原失败路径时 2 条通过、15 条跳过。检索统计后两次在 PostgreSQL 上连同造数超过一分钟，第四轮全量通过。
+
 ### 合并后的定向检查
 
 升级相关 4 个文件 38 条通过。新增表读写的 14 个文件 213 条通过。合并带来的另 30 个文件中 27 个通过、3 个失败，284 条通过、3 条失败。三个失败文件复跑时两种库各过 48 条。
 
-第二次合并后补跑改动的 15 个文件和升级入口，16 个文件通过，247 条通过、6 条跳过。
+第二次合并后补跑改动的 15 个文件和升级入口，16 个文件通过，247 条通过、6 条跳过。上述升级、读写、30 文件、3 文件和 16 文件各组的 PostgreSQL 运行另有 2、1、2、1、1 次 Vitest 回传超时。
+
+- `agent-sends`、`oneoff-sends`、`lane-admission`、`key-pause` 和 `insights-sends` 验证 `model_sends` 的写入、按通道计数和读出。`injection-renders`、`injection-observability` 验证 `injection_renders` 写入和展示用的统计。
+- `outcome-review` 核对 `memory_recalls.helped` 和 `page_helps` 的值，`memory-recall-scope` 验证召回范围。`origin` 和 `insights-page-producers` 读写 `page_writes`，核对来源。
 
 | 用例 | 原因和处理 |
 | --- | --- |
@@ -291,7 +318,7 @@ npx vitest run --shard=<片号>/4 --maxWorkers=2 --cache=false
 
 ### 四片之后的定向复跑
 
-下面各组用 `npx vitest run <文件> --maxWorkers=2 --cache=false`。单 worker 行加用例名过滤。数字顺序同上。
+下面各组用 `npx vitest run <文件> --maxWorkers=2 --cache=false`。单 worker 行使用 `--maxWorkers=1` 和用例名过滤。数字顺序同上。
 
 | 运行 | 文件 | 用例 | 回传超时 |
 | --- | --- | --- | --- |
@@ -316,6 +343,13 @@ npx vitest run --shard=<片号>/4 --maxWorkers=2 --cache=false
 
 SQLite 用 `EXPLAIN QUERY PLAN` 核对不限空间、单个空间和多个空间的查询，改前改后都用 `memories_embedded`，直接按索引读。全文索引写入和删除共用同一条编号查询。两种库各跑 4 个文件，43 条通过，含原提示词逐字节对照。
 
+### 最后一次合并和检查
+
+本轮最后合入本地 `main` 的 `46f46f722`，结构仍是 0296。补跑 `test/context/wiki/distill`、`test/kernel/db/db-entry-postgres.test.ts`、`test/kernel/db/dialect` 和 `test/kernel/db/postgres/sql-pg-check.test.ts`。PostgreSQL 上 16 个文件通过，354 条通过，驱动依赖测试跳过 2 条。
+
+- `npx tsc -p tsconfig.json --noEmit` 和五个生成脚本通过。SQL 清单 6,421 条，静态 5,716、动态 705。相对合入的主分支，动态 SQL 少 1 条，`rowid` 仍是 112 处，context 的歧义数从 1,227 降到 1,226。结构和层间引用基线相同。
+- SQLite 用 `npx vitest run <涉及的文件和结构检查> --maxWorkers=6 --cache=false`。第一次 19/47/0 个文件，44/1,023/20 条用例，另有 6 次回传超时。收尾时在 `ae4e8068e` 合入后跑 57 个文件，3/54/0 个文件、6/867/6 条用例，另有 4 次回传超时。失败的是 `redact-check` 两条、`vectors` 和 `code-round-sync` 清理临时目录各两条。
+
 ### 后续可以精简的部分
 
 - 当所有在用的 PostgreSQL 库都执行过兼容索引更新，且支持的最早升级起点已越过旧索引版本，可以去掉每次升级检查旧索引的调用。保留历史升级脚本。
@@ -324,7 +358,7 @@ SQLite 用 `EXPLAIN QUERY PLAN` 核对不限空间、单个空间和多个空间
 
 ### JSON 对象键序复核
 
-以本地 `main`（`ae4e8068e`）为准，路径从 `src/` 起。两侧直接调用的比较仍有 23 行、24 次。另查了单侧调用和先保存再比较的写法。
+以本地 `main`（`46f46f722`）为准，路径从 `src/` 起。两侧直接调用的比较仍有 23 行、24 次。另查了单侧调用和先保存再比较的写法。
 
 直接和间接比较中，`app/tools/coding/steering.ts:89,91` 改用 `sameJson`。同步前后都从 `runs.output` 读取 `branchSyncRequests`。同列经 `json_set` 写回时（如 `loops/coding/tasks/code-chain.ts:108`），嵌套的请求对象可能换键序。`sameJson` 忽略对象键序，保留数组顺序。
 
