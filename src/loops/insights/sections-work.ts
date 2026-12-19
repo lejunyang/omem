@@ -1,7 +1,8 @@
-// The sections about work and knowledge: 编码交付, 流程, 研究, 知识用上了没有, 留下了什么, 花了多少时间.
+// The sections about work and knowledge: 编码交付, 流程, 研究, 知识用上了没有, 留下了什么, 发了多少次模型请求, 花了多少时间.
 import { all, one } from "../../core/db.ts";
 import { accessibleSpaces } from "../../core/users.ts";
 import { json, truncate } from "../../core/util.ts";
+import { modelSendRows } from "../../kernel/agent/ai/model-sends.ts";
 import { injectionObservability } from "../../kernel/base/diagnostics/injection-observability.ts";
 import { contextDeclarations } from "../../kernel/modules/context-registry.ts";
 import type { Direction, Trial, Finding } from "../studies/store.ts";
@@ -14,7 +15,7 @@ import { sceneOf } from "./scenes.ts";
 import { section } from "./meta.ts";
 import type { RunRow } from "./slots.ts";
 import type { RecordRef, Section } from "./types.ts";
-import { aiOf, grouped, matchesFilters, median, metric, ratio, refRun, refs, round, RUN_COLUMNS, UNKNOWN, usageRuns, type Ctx } from "./counting.ts";
+import { aiOf, dayAdd, grouped, matchesFilters, median, metric, modelKey, ratio, refRun, refs, round, RUN_COLUMNS, UNKNOWN, usageRuns, type Ctx } from "./counting.ts";
 import { replayRefs, replayRows } from "./sections.ts";
 
 export function deliverySection(c: Ctx): Section {
@@ -295,6 +296,65 @@ export function distillSection(c: Ctx): Section {
   s.notes.push("按提名的时间计；结果是提名现在的状态。“写成后被用上”只算写成以后的使用。");
   return s;
 }
+
+export function sendsSection(c: Ctx): Section {
+  const s = section("sends");
+  const rows = modelSendRows(c.app, c.f.from, c.f.to);
+  if (!rows.length) return { ...s, empty: "这段时间还没有记录。" };
+
+  const days = Array.from({ length: c.f.days }, (_, i) => dayAdd(c.f.from, i));
+  const daily = new Map(days.map(day => [day, { decision: 0, oneoff: 0, agent: 0 }]));
+  const tasks = new Map<string, { sends: number; refused: number; failed: number }>();
+  const models = new Map<string, { provider: string; model: string | undefined; sends: number }>();
+  let input = 0, output = 0;
+  for (const r of rows) {
+    daily.get(r.day)![r.site] += r.sends;
+    const task = tasks.get(r.task) ?? { sends: 0, refused: 0, failed: 0 };
+    task.sends += r.sends;
+    if (r.outcome !== "ok") task[r.outcome] += r.sends;
+    tasks.set(r.task, task);
+    const model = modelKey(r.model);
+    const key = JSON.stringify([r.provider, model]);
+    const pair = models.get(key) ?? { provider: r.provider, model, sends: 0 };
+    pair.sends += r.sends;
+    models.set(key, pair);
+    input += r.tokens_in;
+    output += r.tokens_out;
+  }
+
+  const ranked = [...tasks].sort((a, b) => b[1].sends - a[1].sends);
+  const sum = (items: typeof ranked) => items.reduce((total, [, counts]) => {
+    total.sends += counts.sends;
+    total.refused += counts.refused;
+    total.failed += counts.failed;
+    return total;
+  }, { sends: 0, refused: 0, failed: 0 });
+  const total = sum(ranked);
+  s.metrics.push(metric(c, "sends:total", "发出的请求", total.sends, [], "次"),
+    metric(c, "sends:refused", "被拒绝", total.refused, [], "次"),
+    metric(c, "sends:failed", "失败", total.failed, [], "次"));
+  if (input || output) s.metrics.push(metric(c, "sends:input", "输入 token", input, [], "token"),
+    metric(c, "sends:output", "输出 token", output, [], "token"));
+
+  const sites = [["decision", "决策模型"], ["oneoff", "一次性调用"], ["agent", "Agent 启动"]] as const;
+  s.charts.push({ title: "每天发了多少次", kind: "area", stack: true, unit: "次", labels: days,
+    series: sites.map(([site, name]) => ({ name, values: days.map(day => daily.get(day)![site]) })) });
+  if (ranked.length > 20) {
+    const rest = ranked.splice(19);
+    ranked.push(["其他", sum(rest)]);
+  }
+  s.charts.push({ title: "按任务", kind: "hbar", unit: "次", labels: ranked.map(([task]) => task), series: [
+    { name: "发出的请求", values: ranked.map(([, t]) => t.sends) },
+    { name: "被拒绝", values: ranked.map(([, t]) => t.refused) },
+    { name: "失败", values: ranked.map(([, t]) => t.failed) },
+  ] });
+  const top = [...models.values()].sort((a, b) => b.sends - a.sends).slice(0, 12);
+  s.charts.push({ title: "按模型", kind: "hbar", unit: "次", labels: top.map(m => `${m.provider} · ${c.names.model(m.model)}`),
+    series: [{ name: "发出的请求", values: top.map(m => m.sends) }] });
+  s.notes.push("2026-12-19 起开始记，之前的没有。token 只算对方报了用量的那些。");
+  return s;
+}
+
 export function costSection(c: Ctx): Section {
   const s = section("cost");
   const rs = usageRuns(c);
