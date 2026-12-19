@@ -2,8 +2,8 @@ import { createHash, randomUUID } from "node:crypto";
 import type { App } from "../../core/app.ts";
 import { all, iterate, run, one, tx } from "../../core/db.ts";
 import { now } from "../../core/util.ts";
-import { recallPurpose } from "../memory/recall-stats.ts";
 import { wikiKnowledgePageIds } from "../wiki/checks.ts";
+import { isSearchAnswer } from "./answer.ts";
 import { extractLinks } from "../wiki/store.ts";
 import type { Hit } from "./search.ts";
 import { searchRun } from "./trace.ts";
@@ -76,13 +76,7 @@ export function observeSearchRun(app: App, runId: string, observer: SearchObserv
   return () => map.delete(runId);
 }
 
-/** Answering scenes only; a mention's triage run is followed by an agent with input.mention. */
-export function isSearchAnswer(kind: string, input: Record<string, unknown> = {}) {
-  if (recallPurpose(typeof input.spec === "string" ? input.spec : null) !== "answer") return false;
-  if (kind === "ask" || kind === "front") return !input.wake && !input.coordinate && !input.handoff;
-  // 「下一步」（lineNext）和关注里帮着看的（listenAssist）也是在替人查东西，和有人找你的处理一样算回答。
-  return kind === "guest" || kind === "lark-command" || kind === "first-look" || (kind === "agent" && (!!input.mention || !!input.lineNext || !!input.listenAssist));
-}
+export { isSearchAnswer };
 
 export function beginSearchLog(app: App, ctx: { id: string; kind: string; input: Record<string, unknown>; userId: string; spaceId: string | null }) {
   if (!isSearchAnswer(ctx.kind, ctx.input)) return;
