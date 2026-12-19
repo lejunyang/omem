@@ -104,6 +104,7 @@ export type RoleRunInput = {
   signal?: AbortSignal;
   onEvent?: (e: AgentEvent) => void;
   profileId?: string;
+  profileRole?: RoleName;
   model?: string;
   effort?: string;
   /** Continue this coding Agent's previous session (code delegation rounds reuse one session). */
@@ -138,6 +139,7 @@ export type RoleRunInput = {
   stageKey?: string;
   /** Hand-in tools this run gets on top of its role's (and after a review run is cut to read-only): a task-driven delegation's plan_tasks, verify_tasks… */
   addTools?: string[];
+  ingestItems?: string[];
   /** Running as review-lead of a delegation round: read-only tools plus rule_review. */
   reviewLead?: boolean;
   /** A host investigation: the role’s tools intersect this allowlist, with no full access. */
@@ -150,7 +152,6 @@ export type RoleRunInput = {
    */
   artifacts?: boolean;
 };
-
 export async function runRole(app: App, input: RoleRunInput & { spec?: AgentSpec; userId?: string }): Promise<AgentResult & { profileId: string; ai: { profile: string; model?: string; effort?: string } }> {
   if (!input.stageKey || !input.runId) return runRoleOnce(app, input);
   const { stageResult } = await import("../../../loops/coding/tasks/stage-results.ts");
@@ -158,7 +159,6 @@ export async function runRole(app: App, input: RoleRunInput & { spec?: AgentSpec
     event: (type, data) => input.onEvent ? input.onEvent({ ...data as AgentEvent, type } as AgentEvent) : addRunEvent(app, input.runId!, type, data),
   }, input.stageKey, input.spec?.name ?? input.role, () => runRoleOnce(app, { ...input, hostSlot: input.hostSlot ?? input.stageKey }));
 }
-
 async function runRoleOnce(app: App, request: RoleRunInput & { spec?: AgentSpec; userId?: string }): Promise<AgentResult & { profileId: string; ai: { profile: string; model?: string; effort?: string } }> {
   let input = { ...request, userId: request.userId ?? runUser(app, request.runId) };
   await refreshForRun(app);
@@ -333,8 +333,9 @@ async function runRoleOnce(app: App, request: RoleRunInput & { spec?: AgentSpec;
     if (input.onEvent) input.onEvent(event);
     else if (input.runId) addRunEvent(app, input.runId, "status", event);
   };
+  const aiActor = input.profileRole ? { role: input.profileRole } : actor;
   const notChosen = (reason: string, first?: AgentProfile) => {
-    const current = first ?? resolveRunProfile(app, { actor, userId: input.userId, profileId: input.profileId, model: input.model, effort: input.effort });
+    const current = first ?? resolveRunProfile(app, { actor: aiActor, userId: input.userId, profileId: input.profileId, model: input.model, effort: input.effort });
     recordChoice({ scene, outcome: "skipped", current: aiLabel({ profile: current.id, model: current.model, effort: current.effort }), reason });
   };
   if (internal) {
@@ -345,7 +346,7 @@ async function runRoleOnce(app: App, request: RoleRunInput & { spec?: AgentSpec;
   else if (memberOrder) notChosen("按成员 AI 顺序选择", memberOrder[0]?.profile);
   else if (scope?.classId === "coding" || scope?.classId === "review") notChosen("编码和评审按各自角色的设置，不在运行前自动选");
   else if (input.resumeSessionId) notChosen("接着之前的 Agent 会话，沿用它的 AI");
-  else if (input.profileId || input.model || input.effort) notChosen("发起这次运行时已经定了 AI");
+  else if (input.profileRole || input.profileId || input.model || input.effort) notChosen("发起这次运行时已经定了 AI");
   else {
     const current = resolveRunProfile(app, { actor, userId: input.userId });
     chosen = await chooseAI(app, { scene, scope, runId: input.runId ?? undefined, accepts: supports, task: input.task, who: input.spec?.name ?? input.role, current, userId: input.userId, signal: input.signal, onStatus: say, onRecord: recordChoice, protectedCommands: steerCommands, protectedCommandWrite: commandWrite });
@@ -357,13 +358,13 @@ async function runRoleOnce(app: App, request: RoleRunInput & { spec?: AgentSpec;
   }
   const borrowed = input.borrow;
   if (!borrowed) {
-    const current = resolveRunProfile(app, { ...input, actor });
-    await refreshLoads(app, failoverProfiles(app, actor, current, own, input.userId, scope ?? null)
+    const current = resolveRunProfile(app, { ...input, actor: aiActor });
+    await refreshLoads(app, failoverProfiles(app, aiActor, current, own, input.userId, scope ?? null)
       .filter(p => backendAvailable(p, app.home, app, input.userId)).map(p => accountFor(app, input.userId, p)));
   }
-  const raw = member && !input.selectedProfile ? resolveRunProfile(app, { ...input, actor }) : undefined;
+  const raw = member && !input.selectedProfile ? resolveRunProfile(app, { ...input, actor: aiActor }) : undefined;
   const memberAlternatives = memberFallback ? memberOrderCandidates(app, input.userId, memberFallback)
-    : member && raw && !supervising ? failoverProfiles(app, actor, raw, own, input.userId, scope ?? null).filter(p => p !== raw && supports(p) && meetsFloor(p)) : [];
+    : member && raw && !supervising ? failoverProfiles(app, aiActor, raw, own, input.userId, scope ?? null).filter(p => p !== raw && supports(p) && meetsFloor(p)) : [];
   // A role's AI this run's AI policy leaves out is not one to ask a member to log in to: an allowed failover leads.
   const memberRaw = raw && policyReason(scope, raw) ? memberAlternatives.find(p => !policyReason(scope, p)) ?? raw : raw;
   if (memberRaw) requireMemberSpend(requestedSpend ?? memberSpend(raw),memberRaw);
@@ -373,7 +374,7 @@ async function runRoleOnce(app: App, request: RoleRunInput & { spec?: AgentSpec;
     transport: "acp", command: "omem", args: [], env: { OMEM_HOME: app.home }, idleTimeoutMs: 600000,
     model: input.execution?.model, effort: input.execution?.effort,
   }) : member && memberRaw && !eligibility(memberRaw) ? await selectMemberRunAccount(app, memberRaw, { ...memberOptions, alternatives: memberAlternatives.filter(p => p !== memberRaw) })
-    : accountProfile(app, { ...input, actor }));
+    : accountProfile(app, { ...input, actor: aiActor }));
   const { artifactInbox, collectInbox, takenText } = await import("./artifacts.ts");
   const inbox = input.artifacts && input.runId && !input.shadow ? artifactInbox(app, input.runId) : undefined;
   let reviewTrees: WorktreeRef[] | undefined;
@@ -391,13 +392,12 @@ async function runRoleOnce(app: App, request: RoleRunInput & { spec?: AgentSpec;
   if (execution && primary.id === execution.profile) validateExecution(app, { ...execution, model: primary.model, effort: primary.effort }, input.userId, !!coding, scope ?? null);
   // A named AI waits for capacity and uses even a nearly spent account. On failure, busy or exhausted
   // accounts, failoverProfiles offers other configured backends unless pinnedFallback is never.
-
   // The order to move on in: the chooser's ranking by the owner's routing notes when it ran, then the
   // static order (the role's other backends, the fallbacks, the candidates) for whatever it did not rank.
   const single = !eligibility(primary) && fixed;
   if (eligibility(primary)) say(`跳过后端 ${primary.id}：${eligibility(primary)}`);
   const fallbacks = memberFallback ? memberAlternatives : memberOrder ? memberOrderCandidates(app, input.userId, memberOrder) : single ? [] : [
-    ...(routineOrder ?? []).map(i => i.profile), ...failoverProfiles(app, actor, primary, own, input.userId, scope ?? null),
+    ...(routineOrder ?? []).map(i => i.profile), ...failoverProfiles(app, aiActor, primary, own, input.userId, scope ?? null),
     ...tierProfiles.filter((p): p is AgentProfile => !!p && backendAvailable(p, app.home, app, input.userId)),
   ];
   const spend = requestedSpend ?? memberSpend(raw) ?? memberSpend(primary);
@@ -449,7 +449,7 @@ async function runRoleOnce(app: App, request: RoleRunInput & { spec?: AgentSpec;
   const payer = !member && runKind && !borrowed && !input.shadow && !input.replay && !input.selectedProfile
     ? spaceWorkPayer(app, { kind: runKind, userId: input.userId, spaceId: input.spaceId }, readableSpaces(app, input)) : null;
   if (payer) {
-    const role = input.spec ? undefined : input.role;
+    const role = input.spec ? undefined : input.profileRole ?? input.role;
     const named = namedBeforeChoice ||
       (!!role && (!!app.config.agents.roleGroups[role] || !!app.config.agents.roles[role] || !!app.config.agents.roleModels[role]));
     const { list, note, skipped } = payerCandidates(app, payer, candidates, named);
@@ -635,7 +635,7 @@ async function runRoleOnce(app: App, request: RoleRunInput & { spec?: AgentSpec;
           throw new HttpError(403, `${userName(app, input.userId)}的这次运行没进沙箱（${unisolatedReason(app, input.userId, prep.profile) ?? "这台机器或这个后端不能隔离成员的运行"}），不能在工作区里改文件`);
         if (prep.isolation.note) emit({ type: "status", text: prep.isolation.note });
         const task = [input.task, ...taskBlocks(injectionBase(app, prep), { task: input.task, hits: citedHits(app, hits), canRecall: prep.tools.has("recall"),
-          suggest: !!base.skillSuggest, replay: !!input.replay, skillHits })].filter(Boolean).join("\n\n");
+          suggest: !!base.skillSuggest, replay: !!input.replay, skillHits, ingestItems: input.ingestItems })].filter(Boolean).join("\n\n");
         const workspace = prep.workspace;
         let resumeSessionId = retry ? retry.sessionId : primaryKept && i === 0 ? input.resumeSessionId ?? (!coding && restarted?.sessionId && restarted.profileId === prep.profile.id && restarted.cwd === prep.cwd ? restarted.sessionId : undefined) : undefined;
         if (member && resumeSessionId && prep.profile.transport === "acp") {
@@ -758,7 +758,7 @@ async function runRoleOnce(app: App, request: RoleRunInput & { spec?: AgentSpec;
         const untouched = !acted && writes() === writesBefore;
         if ((spent || e instanceof MemberOwnerQuotaChanged) && member && selectedMemberAccount(prep.profile)?.holder === OWNER && selectedMemberAccount(prep.profile)?.use !== "shared" && untouched && !writesBefore && !input.signal?.aborted) {
           slot.release();
-          const retry = resolveRunProfile(app, { actor, userId: input.userId, profileId: profile.id, model: profile.model, effort: profile.effort });
+          const retry = resolveRunProfile(app, { actor: aiActor, userId: input.userId, profileId: profile.id, model: profile.model, effort: profile.effort });
           const next = await selectMemberRunAccount(app, retry, memberOptions);
           chain.splice(i + 1, 0, next);
           leftBecause = { busy: true, untouched: true, why: "本人额度紧张", first: i === 0 };

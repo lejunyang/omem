@@ -20,6 +20,7 @@ const firstBindings: readonly (readonly [string, Slot, string])[] = [
   ["work.summary", "cold", "WorkSummaryColdInput"],
   ["work.summary", "turn", "WorkSummaryTurnInput"],
   ["items.focus", "turn", "ItemsFocusTurnInput"],
+  ["items.ingest", "task", "IngestItemsTaskInput"],
   ["skills.mounted", "environment", "SkillsMountedEnvironmentInput"],
   ["skills.index", "environment", "SkillsIndexEnvironmentInput"],
   ["skills.personal", "environment", "SkillsPersonalEnvironmentInput"],

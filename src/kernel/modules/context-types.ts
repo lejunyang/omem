@@ -24,6 +24,8 @@ export type Injection = {
   inputs: Readonly<Partial<Record<Slot, string>>>;
   order: number;
   condition?: Condition;
+  /** 宿主随任务附上全文的技能，常驻目录和相近技能不再重复推荐。 */
+  taskSkill?: string;
   budgets?: readonly Budget[];
   /** 共享总预算的组合，截断算法由提供方保留。 */
   group?: string;

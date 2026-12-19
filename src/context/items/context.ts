@@ -29,6 +29,9 @@ export const contextDeclarations: readonly ContextDeclaration[] = [
         budgets: [{ unit: "chars", max: 1800, setting: "sessions.turnContextChars" }],
         // 组合按剩余额截断：线 300、下一步 225、事项 175、阶段 160、待定 260、变化 400、指标 235、取舍 260、关注 200。
         // 此处只声明共享总预算；可选子段由各提供方绑定，首次/hash/20 轮仍由会话入口控制。
+      }, {
+        id: "items.ingest", slots: ["task"], inputs: { task: "IngestItemsTaskInput" }, order: 30,
+        condition: { when: [["ingest"]], tools: [["note_item_change"]] }, taskSkill: "item-follow",
       }],
     },
     write: {

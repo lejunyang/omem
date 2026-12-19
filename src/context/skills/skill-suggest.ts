@@ -7,6 +7,7 @@ import { embeddingId } from "../search/vectors/embedding-index.ts";
 import { embedQuery, embeddingSpaces, embedTexts } from "../search/vectors/embeddings.ts";
 import { groupOf, loadSkillGroups, skillEnabled } from "./skill-groups.ts";
 import { listSkills, skillUsable } from "../../kernel/agent/prompt/specs.ts";
+import { taskSkills } from "../../kernel/modules/context-registry.ts";
 
 /**
  * Skills close to what a turn or a task is about, put in front of the agent with their descriptions
@@ -29,8 +30,9 @@ type Candidate = { name: string; description: string; group?: string; hash: stri
 
 function candidates(app: App, outside?: ReadonlySet<string>): Candidate[] {
   const groups = loadSkillGroups(app, outside);
+  const attached = taskSkills();
   return listSkills(app, { exclude: outside })
-    .filter((s) => skillUsable(app, s) && skillEnabled(groups, s.name))
+    .filter((s) => !attached.has(s.name) && skillUsable(app, s) && skillEnabled(groups, s.name))
     .map((s) => ({ name: s.name, description: s.description, group: groupOf(groups, s.name), hash: hashOf(textOf(s)) }));
 }
 
