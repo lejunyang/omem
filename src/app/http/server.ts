@@ -125,6 +125,10 @@ export async function startServer(app: App, opts: { port?: number; host?: string
   await cleanStaleRunGit(app);
   const server = Fastify({ logger: false, bodyLimit: 50 * 1024 * 1024 });
   server.addHook("onRequest", async (req, reply) => {
+    // Only the standalone emulator tab needs SharedArrayBuffer. Keep other pages' opener behavior.
+    if (req.url.split("?")[0] === "/" && (req.query as { emulator?: string }).emulator === "1") {
+      reply.header("Cross-Origin-Opener-Policy", "same-origin").header("Cross-Origin-Embedder-Policy", "require-corp");
+    }
     if (!TOOL_CALL.test(req.url)) return;
     toolCallsInFlight++;
     // A response's close: sent in full, or the caller went away.
