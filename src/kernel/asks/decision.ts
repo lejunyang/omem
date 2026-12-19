@@ -1,9 +1,9 @@
 import type { App } from "../../core/app.ts";
-import { one, setKv } from "../../core/db.ts";
 import { notifyHostRecurring } from "./notify.ts";
 import { modelLabel } from "../agent/ai/model-names.ts";
 import { classifyError, pauseFor } from "../agent/ai/ai-errors.ts";
-import { noteProviderError, resumeAt } from "../agent/ai/ai-relay.ts";
+import { forgetRelayErrors, noteProviderError } from "../agent/ai/ai-relay.ts";
+import { clearOutOfQuota, keyPaused, markKeyPaused, resumeAt } from "../agent/backends/capacity.ts";
 import { AI_MINUTE, AiRateLimitWaitExpired } from "../agent/ai/ai-rate-limit.ts";
 import { estimatedAiTokens, MINUTE_LIMIT_EXHAUSTED, requestModelText } from "../agent/ai/ai-request.ts";
 import type { Config } from "../../core/config.ts";
@@ -63,26 +63,6 @@ const MAX_QUESTIONS = 8;
 const COOL_MS = 5 * 60_000;
 const down = new Map<string, number>();
 const choiceKey = (c: DecisionChoice) => `${c.provider}\n${c.model}`;
-/**
- * A decision model whose allowance is spent (the day's quota, the account's credit, a refused key) is
- * not asked again until it comes back, and that is remembered across restarts, as it is for the agent
- * backends (backends/capacity.ts). Checking the key in settings clears it; trying one model out asks anyway.
- */
-const SPENT_KEY = "decision_spent";
-const SPENT = new Set(["daily", "quota", "auth"]);
-function spentOf(app: App): Record<string, number> {
-  try { return JSON.parse(one<{ value: string }>(app.db, "select value from kv where key = ?", SPENT_KEY)?.value ?? "{}"); } catch { return {}; }
-}
-const spentUntil = (app: App, s: DecisionChoice, at = Date.now()) => {
-  const until = spentOf(app)[choiceKey(s)];
-  return until > at ? until : 0;
-};
-function setSpent(app: App, change: (st: Record<string, number>) => void) {
-  const st = spentOf(app), at = Date.now();
-  change(st);
-  for (const [k, until] of Object.entries(st)) if (!(until > at)) delete st[k];
-  setKv(app.db, SPENT_KEY, JSON.stringify(st));
-}
 /** Every decision model that could answer is out of quota until `until`; none was asked. */
 export class DecisionCooling extends Error {
   readonly until: number;
@@ -91,10 +71,11 @@ export class DecisionCooling extends Error {
     this.until = until;
   }
 }
-/** The owner checked a key and it works: its decision models are asked in their usual place again. */
-export function clearDecisionPause(app: App, provider: string) {
+/** A successful key check clears the shared pause and the recent failures kept in this process. */
+export function clearProviderPause(app: App, provider: string) {
+  clearOutOfQuota(app, `key:${provider}`);
+  forgetRelayErrors(app, provider);
   for (const k of down.keys()) if (k.startsWith(`${provider}\n`)) down.delete(k);
-  if (Object.keys(spentOf(app)).some((k) => k.startsWith(`${provider}\n`))) setSpent(app, (st) => { for (const k of Object.keys(st)) if (k.startsWith(`${provider}\n`)) delete st[k]; });
 }
 /** Tests start from a clean slate. */
 export function resetDecisionCooldownForTests() {
@@ -108,16 +89,20 @@ export function resetDecisionCooldownForTests() {
  * (`ai.decision`): `fixed` keeps their order, `random` puts any one of them first. One that failed
  * in the last few minutes goes to the back whichever way.
  */
-export function decisionOrder(app: App, rand: () => number = Math.random): Usable[] {
-  const ready = decisionStatuses(app.config, app.home).filter((s) => s.ready);
+export function decisionOrder(app: App, rand: () => number = Math.random, only?: DecisionChoice) {
+  const ready = (only ? [decisionStatus(app.config, only, app.home)] : decisionStatuses(app.config, app.home)).filter((s) => s.ready);
   let order = ready;
   if (app.config.ai.decision.pick === "random" && ready.length > 1) {
     const first = ready[Math.min(ready.length - 1, Math.floor(rand() * ready.length))];
     order = [first, ...ready.filter((s) => s !== first)];
   }
   const t = Date.now();
-  const isDown = (s: Usable) => (down.get(choiceKey(s)) ?? 0) > t;
-  return [...order.filter((s) => !isDown(s)), ...order.filter(isDown)];
+  const choices = order.map(s => {
+    const pause = keyPaused(app, s.provider);
+    return { ...s, pausedUntil: pause ? Date.parse(pause.until) : 0 };
+  });
+  const isDown = (s: typeof choices[number]) => s.pausedUntil > t || (down.get(choiceKey(s)) ?? 0) > t;
+  return [...choices.filter((s) => !isDown(s)), ...choices.filter(isDown)];
 }
 
 /**
@@ -139,7 +124,7 @@ export async function decideMany(app: App, material: Material, questions: Record
 }
 
 async function decideQuestions(app: App, material: Material, questions: Questions, opts: DecisionOptions, single: boolean): Promise<Record<string, DecisionResult> | null> {
-  const order = opts.only ? [decisionStatus(app.config, opts.only, app.home)].filter((s) => s.ready) : decisionOrder(app);
+  const order = decisionOrder(app, Math.random, opts.only);
   if (!order.length) return null;
   const media = Object.fromEntries(Object.entries(opts.media ?? {}).filter(([, v]) => v?.length)) as DecisionMediaInput;
   // Judging without the picture would answer a different question: only the ones that read it are asked.
@@ -150,8 +135,9 @@ async function decideQuestions(app: App, material: Material, questions: Question
   const able = capable.filter((s) => wanted.every((k) => s.media?.includes(k)));
   if (!able.length) throw new Error(`决策模型（${order.map((s) => s.detail).join("、")}）不读${wanted.filter((k) => !order.some((s) => s.media?.includes(k))).map((k) => MEDIA_LABEL[k]).join("、") || wanted.map((k) => MEDIA_LABEL[k]).join("、")}`);
   // Out of quota: not asked until it is back (trying one out from settings asks regardless).
-  const asked = opts.only ? able : able.filter((s) => !spentUntil(app, s));
-  if (!asked.length) throw new DecisionCooling(Math.min(...able.map((s) => spentUntil(app, s))));
+  const trial = !!opts.only && !!opts.probe;
+  const asked = trial ? able : able.filter((s) => !s.pausedUntil);
+  if (!asked.length) throw new DecisionCooling(Math.min(...able.map((s) => s.pausedUntil)));
   // With others to fall back on, a hung one is not waited out in full.
   const each = asked.length > 1 ? Math.min(opts.timeoutMs ?? 30_000, 15_000) : (opts.timeoutMs ?? 30_000);
   const passed: string[] = [];
@@ -159,23 +145,23 @@ async function decideQuestions(app: App, material: Material, questions: Question
   for (const s of asked) {
     try {
       const deadline = Date.now() + each;
-      const { answers, by } = await ask(app, s, material, questions, AbortSignal.any([AbortSignal.timeout(each), ...(opts.signal ? [opts.signal] : [])]), media, single, deadline, opts.task);
+      const { answers, by } = await ask(app, s, material, questions, AbortSignal.any([AbortSignal.timeout(each), ...(opts.signal ? [opts.signal] : [])]), media, single, deadline, opts.task, trial);
       if (!opts.probe) down.delete(choiceKey(s));
-      if (spentUntil(app, s)) setSpent(app, (st) => { delete st[choiceKey(s)]; });
+      if (keyPaused(app, s.provider)) clearOutOfQuota(app, `key:${s.provider}`);
       const via = passed.length ? `${by}；${passed.join("、")}没答上，换了一个` : by;
       return Object.fromEntries(Object.entries(answers).map(([name, answer]) => [name, { ...answer, by: via }]));
     } catch (e) {
       if (opts.signal?.aborted) throw e;
+      if (e instanceof DecisionCooling) {
+        last ??= e;
+        continue;
+      }
       passed.push(s.detail);
       if (e instanceof AiRateLimitWaitExpired) continue;
       last = e;
-      // A refusal is about this question; anything else about the model: keep it out of the way for a
-      // while, as long as the kind of error says (a per-minute limit a minute, a daily one till midnight,
-      // spent credit a day or until the key is checked again; core/ai-errors.ts).
       if (!opts.probe && !(e instanceof DecisionRefused)) {
-        const pause = pauseAfter(app, s, e);
-        down.set(choiceKey(s), pause.until);
-        if (SPENT.has(pause.kind)) setSpent(app, (st) => { st[choiceKey(s)] = pause.until; });
+        const until = pauseAfter(app, s, e);
+        if (until !== null) down.set(choiceKey(s), until);
         tellFailure(app, s, e, asked.length > 1);
       }
     }
@@ -221,20 +207,24 @@ function pauseAfter(app: App, s: Usable, e: unknown) {
   const now = Date.now();
   const { status, body, minuteRetriesExhausted } = e as { status?: number; body?: string; minuteRetriesExhausted?: boolean };
   const p = app.config.ai.providers.find((x) => x.id === s.provider);
-  if (!status || !p) return { until: now + COOL_MS, kind: "other" };
-  const c = classifyError(p.kind, status, body ?? "");
+  if (!status) return now + COOL_MS;
+  const c = classifyError(p?.kind ?? s.provider, status, body ?? "");
   if (minuteRetriesExhausted) c.message = `${c.message} ${MINUTE_LIMIT_EXHAUSTED}`.trim();
-  noteProviderError(app, p.id, status, p.kind === "ark" ? { ...c, code: /^[A-Za-z0-9_.-]{1,80}$/.test(c.code ?? "") ? c.code : "", message: "方舟决策请求未成功" } : c);
-  return { until: pauseFor(c.kind, now, (at) => resumeAt(app, "daily", at).getTime()) ?? now + COOL_MS, kind: c.kind };
+  if (p) noteProviderError(app, p.id, status, p.kind === "ark" ? { ...c, code: /^[A-Za-z0-9_.-]{1,80}$/.test(c.code ?? "") ? c.code : "", message: "方舟决策请求未成功" } : c);
+  if (c.kind === "daily" || c.kind === "quota" || c.kind === "auth") {
+    markKeyPaused(app, s.provider, c.kind);
+    return null;
+  }
+  return pauseFor(p ? c.kind : "other", now, (at) => resumeAt(app, "daily", at).getTime()) ?? now + COOL_MS;
 }
 
-async function ask(app: App, s: Usable, material: Material, questions: Questions, signal: AbortSignal, media: DecisionMediaInput, single: boolean, deadline: number, task: string) {
-  if (s.provider === "startlux") return startlux({ app, provider: s.provider, model: s.model, deadline, task }, material, questions, signal, single);
+async function ask(app: App, s: Usable, material: Material, questions: Questions, signal: AbortSignal, media: DecisionMediaInput, single: boolean, deadline: number, task: string, trial: boolean) {
+  if (s.provider === "startlux") return startlux({ app, provider: s.provider, model: s.model, deadline, task, trial }, material, questions, signal, single);
   const p = app.config.ai.providers.find((x) => x.id === s.provider)!;
   const key = keyOf(p.id, app.home);
   const by = `${p.name || p.id} · ${modelLabel(s.model)}`;
   const model = p.kind === "cloudflare" ? clefModel(s.model) : s.model;
-  const rate = { app, provider: p, model, deadline, task };
+  const rate = { app, provider: p, model, deadline, task, trial };
   if (p.kind === "openai") return { answers: await openaiDecide(baseOf(p), key, model, material, questions, signal, single, rate), by };
   if (p.kind === "ark") {
     const url = arkDecisionUrl(p);
@@ -246,12 +236,14 @@ async function ask(app: App, s: Usable, material: Material, questions: Questions
   return { answers: await systemOne(url, { authorization: `Bearer ${key}` }, model, material, questions, signal, { single, media, rate }), by };
 }
 
-type RateContext = { app: App; provider: Config["ai"]["providers"][number] | "startlux"; model: string; deadline: number; task: string };
+type RateContext = { app: App; provider: Config["ai"]["providers"][number] | "startlux"; model: string; deadline: number; task: string; trial: boolean };
 async function post(url: string, headers: Record<string, string>, body: Record<string, unknown>, signal: AbortSignal, rate: RateContext, ark = false) {
   const encoded = JSON.stringify(body);
   const send = () => fetcher(url, { method: "POST", headers: { "content-type": "application/json", ...headers }, body: encoded, signal, ...(ark ? { redirect: "error" as const } : {}) });
-  const { response: r, text, payload, minuteRetriesExhausted } = await requestModelText(rate.app, rate.provider, rate.model,
-    () => estimatedAiTokens(encoded, body, 256), { site: "decision", task: rate.task, signal, deadline: rate.deadline }, send);
+  const result = await requestModelText(rate.app, rate.provider, rate.model,
+    () => estimatedAiTokens(encoded, body, 256), { site: "decision", task: rate.task, signal, deadline: rate.deadline, trial: rate.trial }, send);
+  if ("pausedUntil" in result) throw new DecisionCooling(Date.parse(result.pausedUntil));
+  const { response: r, text, payload, minuteRetriesExhausted } = result;
   // Refused for the minute with no minute left before the deadline: skipped like a wait that would not fit, not set aside.
   if (!r.ok && minuteRetriesExhausted && Date.now() + AI_MINUTE >= rate.deadline) throw new AiRateLimitWaitExpired();
   if (!r.ok) throw Object.assign(new Error(ark ? `方舟决策接口返回 ${r.status}` : `决策模型返回 ${r.status}：${text.slice(0, 300)}`), { status: r.status, body: text, minuteRetriesExhausted });
