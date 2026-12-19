@@ -1,4 +1,5 @@
 import type { App } from "../../core/app.ts";
+import { DecisionCooling, decisionPause } from "./decision-pause.ts";
 import { notifyHostRecurring } from "./notify.ts";
 import { modelLabel } from "../agent/ai/model-names.ts";
 import { classifyError, pauseFor } from "../agent/ai/ai-errors.ts";
@@ -148,6 +149,7 @@ async function decideQuestions(app: App, material: Material, questions: Question
   const each = able.length > 1 ? Math.min(opts.timeoutMs ?? 30_000, 15_000) : (opts.timeoutMs ?? 30_000);
   const passed: string[] = [];
   let last: unknown;
+  const cooling: DecisionCooling[] = [];
   const meter = decisionMeter(app, questions.length, opts.meter, opts.probe);
   for (const [index, s] of able.entries()) {
     let attempt: DecisionCandidate | undefined;
@@ -164,6 +166,7 @@ async function decideQuestions(app: App, material: Material, questions: Question
       attempt?.rejected(e instanceof DecisionRefused ? "refused" : "invalid-reply");
       passed.push(s.detail);
       if (e instanceof AiRateLimitWaitExpired) continue;
+      if (e instanceof DecisionCooling) { cooling.push(e); continue; }
       last = e;
       // A refusal is about this question; anything else about the model: keep it out of the way for a
       // while, as long as the kind of error says (a per-minute limit a minute, a daily one till midnight,
@@ -174,6 +177,8 @@ async function decideQuestions(app: App, material: Material, questions: Question
       }
     }
   }
+  // Only this typed result proves *every* applicable candidate was held. A mixed failure stays unknown.
+  if (cooling.length === able.length) throw new DecisionCooling(Math.min(...cooling.map(e => e.until)));
   throw last ?? new AiRateLimitWaitExpired();
 }
 
@@ -243,6 +248,9 @@ async function ask(app: App, s: Usable, material: Material, questions: Questions
 type RateContext = { app: App; provider: Config["ai"]["providers"][number]; model: string; deadline: number; meter?: DecisionCandidate; pilot?: Pick<ReturnType<DecisionPilot["prepare"]>, "registeredAccount" | "arm"> };
 async function post(url: string, headers: Record<string, string>, body: Record<string, unknown>, signal: AbortSignal, rate?: RateContext, ark = false) {
   const encoded = JSON.stringify(body);
+  // Registered member pilots have their own authority and admission; never borrow the host key's cooldown.
+  const pause = rate && !rate.pilot && headers.authorization ? decisionPause(rate.app, rate.provider.id, rate.provider.kind, url, rate.model, headers.authorization) : undefined;
+  pause?.check(); // Before a potentially long minute queue; before() checks again on admission.
   let wire: DecisionWire | undefined;
   const currentWire = () => wire;
   let sentCalls = 0;
@@ -260,29 +268,33 @@ async function post(url: string, headers: Record<string, string>, body: Record<s
         signal.throwIfAborted();
       }
       const transport = syntheticTransport ?? (rate?.pilot ? singleHopDecisionTransport : nativeDecisionTransport);
+      if (rate && pause) pause.before(rate.deadline);
       const response = await transport(url, init, sent);
       // A fake transport can omit headers; real Undici already reports them per request (including redirects).
       currentWire()?.headers(response.status);
       return response;
     } catch (e) { currentWire()?.failed(); throw e; }
   };
-  const { response: r, errorText, settle, minuteRetriesExhausted } = rate
-    ? await requestWithAiLimit(rate.app, rate.provider, rate.model, () => estimatedAiTokens(encoded, body, 256), { signal, deadline: rate.deadline, ...(rate.pilot ? { singleAttempt: true, registeredAccount: rate.pilot.registeredAccount } : {}) }, send)
-    : { response: await send() };
-  let text: string;
-  try { text = errorText ?? await r.text(); }
-  catch (e) { currentWire()?.failed(); throw e; }
-  // Refused for the minute with no minute left before the deadline: skipped like a wait that would not fit, not set aside.
-  if (!r.ok && minuteRetriesExhausted && rate && Date.now() + AI_MINUTE >= rate.deadline) throw new AiRateLimitWaitExpired();
-  if (!r.ok) throw Object.assign(new Error(ark ? `方舟决策接口返回 ${r.status}` : `决策模型返回 ${r.status}：${text.slice(0, 300)}`), { status: r.status, body: text, minuteRetriesExhausted });
   try {
-    const payload = JSON.parse(text);
-    settleAiUsage(settle, payload);
-    currentWire()?.usage(payload);
-    return payload;
-  } catch {
-    throw new Error(ark ? "方舟决策接口返回的不是 JSON" : `决策模型返回的不是 JSON：${text.slice(0, 200)}`);
-  }
+    const { response: r, errorText, settle, minuteRetriesExhausted } = rate
+      ? await requestWithAiLimit(rate.app, rate.provider, rate.model, () => estimatedAiTokens(encoded, body, 256), { signal, deadline: rate.deadline, onRefused: pause?.refused, ...(rate.pilot ? { singleAttempt: true, registeredAccount: rate.pilot.registeredAccount } : {}) }, send)
+      : { response: await send() };
+    let text: string;
+    try { text = errorText ?? await r.text(); }
+    catch (e) { currentWire()?.failed(); if (!r.ok) pause?.refused(r, ""); throw e; }
+    if (!r.ok && errorText === undefined) pause?.refused(r, text);
+    // Refused for the minute with no minute left before the deadline: skipped like a wait that would not fit, not set aside.
+    if (!r.ok && minuteRetriesExhausted && rate && Date.now() + AI_MINUTE >= rate.deadline) throw new AiRateLimitWaitExpired();
+    if (!r.ok) throw Object.assign(new Error(ark ? `方舟决策接口返回 ${r.status}` : `决策模型返回 ${r.status}：${text.slice(0, 300)}`), { status: r.status, body: text, minuteRetriesExhausted });
+    try {
+      const payload = JSON.parse(text);
+      settleAiUsage(settle, payload);
+      currentWire()?.usage(payload);
+      return payload;
+    } catch {
+      throw new Error(ark ? "方舟决策接口返回的不是 JSON" : `决策模型返回的不是 JSON：${text.slice(0, 200)}`);
+    }
+  } finally { pause?.finish(); }
 }
 
 const best = (probs: Record<string, number>) => Object.entries(probs).sort((a, b) => b[1] - a[1])[0]?.[0] ?? "";

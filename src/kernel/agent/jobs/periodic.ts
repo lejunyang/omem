@@ -319,7 +319,8 @@ export async function heartbeat(ctx: RunContext, { offerDeadlineChecks, queueDea
       }
     }
   } else if (!handed.length) {
-    const g = await gate.heartbeatGate(app, watching, fresh, sent, ctx.signal, extra, ctx.run.id);
+    const scheduled = ctx.run.trigger?.via === "schedule" && ctx.run.trigger.source?.id === "heartbeat";
+    const g = await gate.heartbeatGate(app, watching, fresh, sent, ctx.signal, extra, ctx.run.id, scheduled);
     if (g.why) ctx.event("status", { text: g.why });
     ctx.signal.throwIfAborted();
     if (!canFinish()) return idle;

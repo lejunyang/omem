@@ -7,7 +7,7 @@ import { createRun, runEvents, waitForRun } from "../../../src/kernel/agent/run/
 import { setKey } from "../../../src/kernel/agent/ai/ai-keys.ts";
 import { addNotificationSink, notify } from "../../../src/kernel/asks/notify.ts";
 import { one, run } from "../../../src/core/db.ts";
-import { resetDecisionCooldownForTests, setDecisionFetchForTests } from "../../../src/kernel/asks/decision.ts";
+import { decide, resetDecisionCooldownForTests, setDecisionFetchForTests } from "../../../src/kernel/asks/decision.ts";
 import { upsertItem } from "../../../src/context/items/store.ts";
 import { boot } from "../../../src/main.ts";
 import { readyHome } from "../../helpers.ts";
@@ -125,6 +125,24 @@ describe("巡检 handler 的预筛与补看（真实 ACP 路径）", async () =>
     expect(promptLog()).toEqual([]);
     expect(runEvents(app, done.id).filter((e) => e.type === "prompt" || e.type === "session")).toEqual([]);
     expect(skipped()).toEqual([sourceId]);
+  }, 60_000);
+
+  it.each(["定时", "手动", "直接关注"] as const)("%s 巡检遇到有据的持续冷却：只延后定时的普通材料，不让这批丢失", async mode => {
+    setKey(home, "d", "isolated-test-" + mode);
+    try {
+      setDecisionFetchForTests(async () => { asked++; return new Response("{}", { status: 429, headers: { "retry-after": "900" } }); });
+      await expect(decide(app, "合成限流样本", { type: "yesno", instructions: "要看吗" })).rejects.toThrow("429");
+      if (mode === "直接关注") upsertItem(app, undefined, { spaceId: "personal", kind: "watch", title: "跟这份材料", sourceRefs: [sourceId] }, "user");
+      const queued = createRun(app, { userId: "owner", kind: "heartbeat", spaceId: "personal", title: "巡检",
+        trigger: mode === "手动" ? { via: "member" } : { via: "schedule", source: { kind: "schedule", id: "heartbeat", name: "巡检" } } });
+      const done = await waitForRun(app, queued.id);
+      expect(done.status).toBe("done");
+      expect(asked).toBe(1); // Only the seed reached the provider.
+      if (mode === "定时") {
+        expect(done.output).toMatchObject({ gated: true, summary: expect.stringContaining("未判") });
+        expect(promptLog()).toEqual([]); expect(skipped()).toContain(sourceId);
+      } else { expectStarted(done.id); expect(done.output.gated).toBeUndefined(); }
+    } finally { setKey(home, "d", "test-key"); }
   }, 60_000);
 
   it("预筛认为要看时启动 Agent，任务列出新材料", async () => {

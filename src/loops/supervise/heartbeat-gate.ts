@@ -1,3 +1,4 @@
+import { DecisionCooling } from "../../kernel/asks/decision-pause.ts";
 import { decideScene, describeScene, recordDecisionSweep } from "../../kernel/asks/decision-log.ts";
 import type { App } from "../../core/app.ts";
 import { all, one, run, setKv, tx } from "../../core/db.ts";
@@ -150,18 +151,30 @@ export function gateMaterial(app: App, watching: Item[], fresh: Fresh[], sent: {
 const INSTRUCTIONS =
   "这是定期巡检前的预筛。材料里有本人关注或在等的事项，和上次巡检以来新增或变化的材料（标题和一小段内容；聊天给的是最新的一段）。判断这些新材料里有没有值得助手读一遍的：对方回复了本人在等的事、关注的项目有新进展或新阻塞、有人点名本人或给本人派了事、截止时间变了、和某个事项说的是同一件事。有任何一份可能是，就选“要看”。新材料都和这些事项无关（别的群的闲聊、系统通知、无关的文档），或者说的是本人此刻就在场、已经知道的事，选“不用看”。拿不准选“要看”。";
 
+const explicitRefs = (watching: Item[]) => new Set(watching.flatMap(i => {
+  const selected = Array.isArray(i.watch?.sources) ? i.watch.sources.filter(x => typeof x === "string") : [];
+  return refIds([...i.sourceRefs, ...selected]);
+}));
+
 export type Gate = { look: boolean; why: string };
 
 /** Whether the agent should look at this tick's new material; `why` goes on the run. */
-export async function heartbeatGate(app: App, watching: Item[], fresh: Fresh[], sent: { title: string }[], signal?: AbortSignal, extra: Record<string, string> = {}, ref?: string): Promise<Gate> {
+export async function heartbeatGate(app: App, watching: Item[], fresh: Fresh[], sent: { title: string }[], signal?: AbortSignal, extra: Record<string, string> = {}, ref?: string, scheduled = false): Promise<Gate> {
   if (app.config.heartbeat.gate === "off") return { look: true, why: "" };
   if (fresh.length > MAX_FRESH) return { look: true, why: `新材料 ${fresh.length} 份，超过预筛能看的 ${MAX_FRESH} 份，直接交给助手` };
   const result = await judgeGroup(app, watching, fresh, sent, signal, extra, ref);
+  if (result.verdict === "cooling") {
+    const refs = explicitRefs(watching);
+    if (scheduled && fresh.length && fresh.every(s => s.kind !== "chat" && !refs.has(s.id))) {
+      return { look: false, why: "决策模型仍在限流；这批普通材料未判，留到补看，不启动助手" };
+    }
+    return { look: true, why: "预筛限流；这批材料照常交给助手" };
+  }
   return { look: result.verdict !== "defer", why: result.why };
 }
 
 async function judgeGroup(app: App, watching: Item[], fresh: Fresh[], sent: { title: string }[], signal: AbortSignal | undefined,
-  extra: Record<string, string>, ref?: string, allowed?: () => boolean): Promise<{ verdict: "look" | "defer" | "unknown"; why: string }> {
+  extra: Record<string, string>, ref?: string, allowed?: () => boolean): Promise<{ verdict: "look" | "defer" | "unknown" | "cooling"; why: string }> {
   const { decisionReady } = await import("../../kernel/asks/decision.ts");
   if (signal?.aborted || allowed?.() === false || !decisionReady(app)) return { verdict: "unknown", why: "" };
   try {
@@ -174,6 +187,7 @@ async function judgeGroup(app: App, watching: Item[], fresh: Fresh[], sent: { ti
     const said = describeScene(r, { yes: "要看", no: "不用看" });
     return r.taken === "yes" ? { verdict: "look", why: `预筛：${said}` } : { verdict: "defer", why: `预筛：新材料和关注、等待的事项无关（${said}）` };
   } catch (e) {
+    if (e instanceof DecisionCooling) return { verdict: "cooling", why: "" };
     return { verdict: "unknown", why: `预筛没成（${(e as Error).message.slice(0, 120)}），直接交给助手` };
   }
 }
@@ -187,10 +201,7 @@ export const canDefer = (app: App, sources: Fresh[]) => skippedWith(app, sources
 /** Only explicit watched source IDs bypass the classifier. Due sweep candidates bypass it at the caller. */
 export async function batchHeartbeatGate(app: App, watching: Item[], current: Fresh[], sent: { title: string }[], signal: AbortSignal,
   extra: Record<string, string>, ref: string, allowed: () => boolean) {
-  const refs = new Set(watching.flatMap(i => {
-    const selected = Array.isArray(i.watch?.sources) ? i.watch.sources.filter(x => typeof x === "string") : [];
-    return refIds([...i.sourceRefs, ...selected]);
-  }));
+  const refs = explicitRefs(watching);
   const look = current.filter(s => refs.has(s.id)), ordinary = current.filter(s => !refs.has(s.id));
   const direct = look.length;
   const later: Fresh[] = [];
@@ -200,7 +211,7 @@ export async function batchHeartbeatGate(app: App, watching: Item[], current: Fr
     signal.throwIfAborted();
     const group = ordinary.slice(i, i + GATE_GROUP);
     const { verdict } = budget.aborted ? { verdict: "unknown" } : await judgeGroup(app, watching, group, sent, budget, extra, ref, allowed);
-    if (verdict === "unknown") {
+    if (verdict === "unknown" || verdict === "cooling") {
       unknown = ordinary.length - i;
       later.push(...ordinary.slice(i)); // No further model calls this tick. Not a negative verdict.
       break;
