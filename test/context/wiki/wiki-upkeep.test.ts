@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { all, one } from "../../../src/core/db.ts";
+import { all, one, run } from "../../../src/core/db.ts";
 import { getSpace, updateSpace } from "../../../src/core/spaces.ts";
 import { appendToSource, upsertSource } from "../../../src/context/sources/store.ts";
 import { listPages, pageContext, staleDetail, writePage } from "../../../src/context/wiki/store.ts";
@@ -17,6 +17,7 @@ describe("automatic wiki upkeep", () => {
     const app = testApp();
     const ids = Array.from({ length: BATCH + 3 }, (_, i) => doc(app, `d${i}.md`, "v1\n").id);
     ids.forEach((id, i) => page(app, `docs/p${i}`, `[引](src:${id}#L1-L1)`));
+    run(app.db, "insert into page_reads(space_id, slug, day, n) select space_id, slug, ?, 1 from pages where space_id = 'personal' and slug like 'docs/p%'", new Date().toISOString().slice(0, 10));
     expect(runWikiUpkeep(app, later(SETTLE_MS * 2))).toEqual([]); // nothing changed yet
 
     ids.forEach((_, i) => doc(app, `d${i}.md`, "v2\n"));
@@ -87,6 +88,7 @@ describe("automatic wiki upkeep", () => {
     const app = testApp();
     const d = doc(app, "y.md", "a\n");
     page(app, "py", `[y](src:${d.id}#L1-L1)`);
+    run(app.db, "insert into page_reads(space_id, slug, day, n) values('personal', 'py', ?, 1)", new Date().toISOString().slice(0, 10));
     expect(upkeepStatus(app, "personal")).toMatchObject({ auto: true, waiting: 0, lastCheck: null });
     doc(app, "y.md", "b\n");
     expect(upkeepStatus(app, "personal", later(SETTLE_MS + 1000))).toMatchObject({ waiting: 1, running: false });

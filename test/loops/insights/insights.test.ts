@@ -239,6 +239,30 @@ it("知识按purpose计召回与used引用率，没有阅读用途时说清楚",
   expect(metric(a, "knowledge:read").note).toContain("无法区分");
   expect(report(a, { by: "user:owner" }).sections.find(s => s.id === "knowledge")!.metrics.find(m => m.key === "knowledge:read")).toBeUndefined();
 });
+it("新增材料只统计已完成的预判跳过和合并精读，按可见运行筛选，零批次隐藏", () => {
+  const a = setup();
+  const skipped = { ingestOutcome: "skipped" }, merged = { ingestOutcome: "merged" };
+  const skipKey = "distill:ingest:skipped", mergeKey = "distill:ingest:merged";
+  seed(a, "ingest", { quiet: true });
+  seed(a, "ingest", { output: merged, status: "failed" });
+  seed(a, "ingest-shadow", { output: skipped });
+  seed(a, "ingest", { output: skipped, at: "2026-10-31T02:00:00.000Z" });
+  expect(metric(a, skipKey)).toBeUndefined();
+  expect(metric(a, mergeKey)).toBeUndefined();
+
+  createUser(a, { id: "member-a", name: "小王" });
+  createSpace(a, { id: "shared", name: "项目 A" });
+  addMember(a, "shared", "member-a");
+  seed(a, "ingest", { output: skipped, quiet: true });
+  const mine = seed(a, "ingest", { user: "member-a", space: "shared", output: skipped, quiet: true });
+  const read = seed(a, "ingest", { user: "owner", space: "shared", output: merged, quiet: true });
+  expect(metric(a, skipKey)).toMatchObject({ label: "精读前预判为不用读的批次", value: 2 });
+  expect(metric(a, mergeKey)).toMatchObject({ label: "合并等待后一次读完的批次", value: 1 });
+  expect(metric(a, skipKey, { space: "shared" }).value).toBe(1);
+  expect(metric(a, mergeKey, {}, "member-a")).toBeUndefined();
+  expect(insightRecords(a, "member-a", filters, skipKey).records.map(r => r.link)).toEqual([`#/runs/${mine}`]);
+  expect(insightRecords(a, "owner", filters, mergeKey).records.map(r => r.link)).toEqual([`#/runs/${read}`]);
+});
 it("成本按后端、模型与场景计时，缺失AI独立列出，后台默认排除", () => {
   const a = setup(); seed(a, "ask", { seconds: 3600 }); seed(a, "ingest", { seconds: 7200 });
   expect(metric(a, "cost:backend:test-backend").value).toBe(1); expect(metric(a, "cost:backend:hours:test-backend").value).toBe(1);

@@ -1,4 +1,5 @@
 import { usesMemberModels } from "../../kernel/agent/backends/member-spend.ts";
+import { guestCommands } from "../../kernel/agent/prompt/guest-policy.ts";
 import { PAIR_LABELS, PAIR_COMMAND_ALIASES, pairUsage } from "./pair/pair-labels.ts";
 import { doubleRequestAllowed } from "./pair/pair-double-request.ts";
 import { aiLine, backendLabel, modelLabel } from "../../kernel/agent/ai/model-names.ts";
@@ -64,7 +65,7 @@ const commands: Record<string, Command> = {
         ...["new", "topic", "status", "stop", "sessions", "resume", "link", "summary", "compact", "context", "idle", PAIR_COMMAND_ALIASES.name].map(line),
         "",
         "**路由**",
-        ...["space", "agent", "model", "ai", "as", "agents", "skills", "approve", "mode", "watch"].map(line),
+        ...["space", "agent", "model", "ai", "as", "guest", "agents", "skills", "approve", "mode", "watch"].map(line),
         "",
         "**快捷**",
         ...["remember", "todo", "search", "review", "复盘", "跟进", "调研", "runs", "whoami", "login", "演示", "演示结束"].map(line),
@@ -487,9 +488,6 @@ type ChainStep =
   | { kind: "command"; name: string; args: string; text: string }
   | { kind: "ai"; spec: AiSpec; save: boolean; text: string };
 
-/** Help, stopping one's own turn, and commands that give guests a specific refusal. */
-const guestCommands = new Set(["help", "stop", "复盘", "跟进", "调研", PAIR_COMMAND_ALIASES.name]);
-
 /**
  * The commands written together at the start of a message (`/opus5.5 /topic 问题`), with the words
  * they leave for the task. A `/word` after the first command starts the next one only when it is a
@@ -609,13 +607,17 @@ async function runChain(app: App, thread: Thread, steps: ChainStep[], task: stri
 }
 
 /** Run a slash command, or several written together; null when the text is not a known command. */
-export async function runCommand(app: App, thread: Thread, text: string, inb: Inbound): Promise<CommandResult | null> {
+export async function runCommand(app: App, thread: Thread, text: string, inb: Inbound & { guestCommands?: string[] }): Promise<CommandResult | null> {
   if (!inb.userId?.trim()) throw new HttpError(400, "执行会话命令需要明确发送人");
   const p = parseCommand(text);
   const cmd = p && Object.hasOwn(commands, p.name) ? commands[p.name] : undefined;
   // Quoted material and answers to host questions must not act as the receiving account.
   if (inb.fromAsk || inb.meta) return null;
-  const guest = !!(inb.asker || inb.speaker);
+  const guest = !!(inb.asker || inb.speaker || inb.guestCommands);
+  if (inb.guestCommands) {
+    if (!p || !cmd || !guestCommands.has(p.name) || !inb.guestCommands.includes(p.name)) return "访客模式下不能使用这条指令。";
+    if (p.name === "help") return inb.guestCommands.map(line).join("\n");
+  }
   if (guest && (!cmd || !p || !guestCommands.has(p.name))) return null;
   try {
     if (!guest) {
@@ -655,7 +657,7 @@ export function expandShortcut(app: App, text: string): string | null {
 export const builtinCommands = () => {
   const groups: [string, string[]][] = [
     ["会话", ["new", "topic", "status", "stop", "sessions", "resume", "link", "summary", "compact", "context", "idle"]],
-    ["选 AI 与路由", ["ai", "model", "agent", "as", "agents", "skills", "approve", "space", "mode", "watch"]],
+    ["选 AI 与路由", ["ai", "model", "agent", "as", "guest", "agents", "skills", "approve", "space", "mode", "watch"]],
     ["快捷", ["remember", "todo", "search", "review", "复盘", "跟进", "演示", "演示结束", "runs", "whoami", "login", "help"]],
   ];
   const listed = new Set(groups.flatMap(([, names]) => names));

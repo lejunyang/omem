@@ -2,7 +2,7 @@ import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, wri
 import { dirname, join, relative, sep } from "node:path";
 import YAML from "yaml";
 import type { App } from "../../../core/app.ts";
-import { all, one, run, tx } from "../../../core/db.ts";
+import { all, one, run, tx, withinTx } from "../../../core/db.ts";
 import { canonicalSourceId } from "../../sources/links/duplicates.ts";
 import { APPEND_ONLY } from "../../sources/links/anchor.ts";
 import { anchorHolder, dropHolder, refreshAnchors } from "../../sources/links/cite-anchors.ts";
@@ -13,6 +13,8 @@ import { HttpError, now, sha256 } from "../../../core/util.ts";
 import { cleanAsks } from "../../search/asks.ts";
 import { terms } from "../../search/tokenize.ts";
 import { textIndex } from "../../search/text-index.ts";
+import { pageOrigin } from "../origin.ts";
+import { isWikiKnowledgePage } from "./kind.ts";
 
 export type PageMeta = {
   title: string;
@@ -130,6 +132,11 @@ function linkTarget(app: App, spaceId: string, to: string) {
   return a ? `${sp}/${a.slug}` : id;
 }
 
+export function indexPageLinks(app: App, id: string, spaceId: string, body: string) {
+  run(app.db, "delete from page_links where from_id = ?", id);
+  for (const to of extractLinks(body)) run(app.db, "insert or ignore into page_links(from_id,to_id) values(?,?)", id, linkTarget(app, spaceId, to));
+}
+
 function indexPageText(app: App, id: string, slug: string, meta: PageMeta, body: string) {
   textIndex(app).put("page", [{ id, spaceId: id.slice(0, id.indexOf("/")), titleTerms: terms(`${meta.title} ${meta.summary ?? ""} ${slug} ${(meta.asks ?? []).join(" ")}`), bodyTerms: terms(body) }]);
 }
@@ -147,7 +154,7 @@ export function indexPage(app: App, spaceId: string, slug: string, meta: PageMet
   const hash = sha256(serializePage(meta, body));
   const existing = one<{ hash: string }>(app.db, "select hash from pages where id = ?", id);
   if (existing?.hash === hash) return false;
-  tx(app.db, () => {
+  withinTx(app.db, () => {
     const was = new Map(keep ? all<{ source_id: string; entry_id: string | null; hash: string }>(app.db, "select source_id, entry_id, hash from page_cites where page_id = ?", keep.fromId).map((r) => [citeKey(r.source_id, r.entry_id), r.hash]) : []);
     run(
       app.db,
@@ -166,8 +173,7 @@ export function indexPage(app: App, spaceId: string, slug: string, meta: PageMet
       createdAt ?? null,
     );
     indexPageText(app, id, slug, meta, body);
-    run(app.db, "delete from page_links where from_id = ?", id);
-    for (const to of extractLinks(body)) run(app.db, "insert or ignore into page_links(from_id,to_id) values(?,?)", id, linkTarget(app, spaceId, to));
+    indexPageLinks(app, id, spaceId, body);
     run(app.db, "delete from page_aliases where space_id = ? and slug = ?", spaceId, slug);
     for (const a of aliasesOf(meta)) if (a !== slug) run(app.db, "insert or replace into page_aliases(space_id,alias,slug) values(?,?,?)", spaceId, a, slug);
     run(app.db, "delete from page_cites where page_id = ?", id);
@@ -183,14 +189,26 @@ export function indexPage(app: App, spaceId: string, slug: string, meta: PageMet
   return true;
 }
 
-export function removeIndex(app: App, id: string) {
+/** 移动链接和改别名只更新页面文件和索引，沿用原有的引用核对结果。 */
+export function savePageEdit(app: App, spaceId: string, slug: string, meta: PageMeta, body: string, createdAt?: string) {
+  const file = pageFile(app, spaceId, slug);
+  writeFileSync(file, serializePage(meta, body));
+  indexPage(app, spaceId, slug, meta, body.trim() + "\n", statSync(file).mtime.toISOString(), { fromId: `${spaceId}/${slug}` }, createdAt);
+}
+
+/** 并成别名后原件仍在，保留它的引用哈希和锚，撤销时沿用。 */
+export function archivePageIndex(app: App, id: string) {
   textIndex(app).remove("page", [id]);
   run(app.db, "delete from pages where id = ?", id);
   run(app.db, "delete from page_links where from_id = ?", id);
-  run(app.db, "delete from page_cites where page_id = ?", id);
-  dropHolder(app, `page:${id}`);
   const sp = id.slice(0, id.indexOf("/"));
   run(app.db, "delete from page_aliases where space_id = ? and slug = ?", sp, id.slice(sp.length + 1));
+}
+
+export function removeIndex(app: App, id: string) {
+  archivePageIndex(app, id);
+  run(app.db, "delete from page_cites where page_id = ?", id);
+  dropHolder(app, `page:${id}`);
 }
 
 export function writePage(
@@ -202,7 +220,16 @@ export function writePage(
 ): Page {
   const slug = checkSlug(slugInput);
   // Who wrote this version: an agent's run or the owner (a page mirrored from another node is neither).
-  if (opts.actor !== "peer") run(app.db, "insert into page_writes(space_id, slug, at, actor, run_id) values(?,?,?,?,?)", spaceId, slug, now(), opts.actor === "user" ? "user" : "agent", opts.runId ?? null);
+  let createdAt: string | undefined;
+  if (opts.actor !== "peer") {
+    const at = now();
+    const actor = opts.actor === "user" ? "user" : "agent";
+    const origin = actor === "agent" && opts.runId && isWikiKnowledgePage(spaceId, slug, input.meta.kind)
+      ? pageOrigin(app, opts.runId, spaceId, slug) : null;
+    // 有来由的知识页用建页时间认出第一笔写入，改写时索引保留原建页时间。
+    if (origin) createdAt = at;
+    run(app.db, "insert into page_writes(space_id, slug, at, actor, run_id, origin) values(?,?,?,?,?,?)", spaceId, slug, at, actor, opts.runId ?? null, origin);
+  }
   const file = pageFile(app, spaceId, slug);
   mkdirSync(dirname(file), { recursive: true });
   // A rewrite keeps the paths the page used to have (move_page records them): links and memories
@@ -212,7 +239,7 @@ export function writePage(
   const aliases = [...new Set([...aliasesOf(before), ...aliasesOf(input.meta)])].filter((a) => a !== slug);
   const meta = { ...input.meta, ...(asks.length || input.meta.asks !== undefined || before.asks !== undefined ? { asks } : {}), ...(aliases.length ? { aliases } : {}), updated: now().slice(0, 10) };
   writeFileSync(file, serializePage(meta, input.body));
-  indexPage(app, spaceId, slug, meta, input.body.trim() + "\n", now());
+  indexPage(app, spaceId, slug, meta, input.body.trim() + "\n", now(), undefined, createdAt);
   if (opts.commit !== false) commitLibrary(app.libraryDir, opts.message ?? `${opts.actor ?? "agent"}: update ${spaceId}/${slug}`);
   return readPage(app, spaceId, slug);
 }

@@ -33,6 +33,7 @@ import { moduleEnabled } from "../../kernel/modules/switch.ts";
 import { prepareWikiReading, wikiWriter } from "./reader.ts";
 import { json, newId, now, truncate } from "../../core/util.ts";
 import { createRun, getRun, setRunOutput, type Run, type RunContext } from "../../kernel/agent/run/runs.ts";
+import { recordSourceBatch, type SourcePassage } from "../../kernel/agent/runs/events.ts";
 import { registerAskHandler } from "../../kernel/asks/asks.ts";
 import type { RoleName } from "../../core/config.ts";
 import { extractCites, folderOverview, listPages, pageExists, writePage, appendLog } from "./store.ts";
@@ -154,8 +155,9 @@ async function role(ctx: RunContext, name: RoleName, spaceId: string, task: stri
 }
 
 /** The lines a page cites, quoted for the checker (as much as fits). */
-export function citedExcerpts(app: App, body: string, userId: string, readSpaces: string[], budget = 14000) {
+export function citedExcerpts(app: App, body: string, userId: string, readSpaces: string[], budget = 14000, runId?: string) {
   const parts: string[] = [];
+  const reads: SourcePassage[] = [];
   let used = 0;
   const seen = new Set<string>();
   const visible = new Map<string, boolean>();
@@ -168,10 +170,12 @@ export function citedExcerpts(app: App, body: string, userId: string, readSpaces
     if (entry === null || (entry === undefined && !refsVisible(app, userId, [`src:${c.ref}`], readSpaces, visible))) continue;
     seen.add(key);
     let part = entry;
+    let passage: SourcePassage | undefined;
     if (part === undefined) {
-      const s = one<{ id: string; title: string; text: string }>(app.db, "select id, title, text from sources where id = ? and deleted_at is null", c.ref);
+      const s = one<{ id: string; title: string; text: string; updated_at: string }>(app.db, "select id, title, text, updated_at from sources where id = ? and deleted_at is null", c.ref);
       if (!s) continue;
       const { a, b, quote } = quoted(s.text, c);
+      if (quote) passage = { source: s.id, from: a, to: b, version: s.updated_at };
       part = `### src:${s.id}#L${a}-L${b}（${s.title}）\n${quote}`;
     }
     if (used + part.length > budget) {
@@ -179,8 +183,10 @@ export function citedExcerpts(app: App, body: string, userId: string, readSpaces
       break;
     }
     used += part.length;
+    if (passage) reads.push(passage);
     parts.push(part);
   }
+  if (runId) recordSourceBatch(app, runId, reads);
   return parts.join("\n\n");
 }
 
@@ -198,7 +204,7 @@ export async function checkPublished(ctx: RunContext, spaceId: string, page: { s
     const app = ctx.app;
     const draft: Draft = { slug: page.slug, title: page.title, summary: page.summary, kind: page.kind, body: page.body };
     const brief: PageBrief = { slug: page.slug, title: page.title, kind: page.kind, question: page.summary || page.title, outline: "", entry_points: [] };
-    const r = await check(ctx, spaceId, [checkerTask(app, userId, spaceId, brief, draft, readSpaces, 1, [], "", [], true), focus].filter(Boolean).join("\n\n"), readSpaces, slot);
+    const r = await check(ctx, spaceId, [checkerTask(ctx, userId, spaceId, brief, draft, readSpaces, 1, [], "", [], true), focus].filter(Boolean).join("\n\n"), readSpaces, slot);
     if (!r.got && r.error) throw new Error(r.error);
     return r.got ? { ...r.got, ai: r.ai } : null;
   });
@@ -233,7 +239,8 @@ async function check(ctx: RunContext, spaceId: string, task: string, readSpaces:
   return { got: null, ai, error };
 }
 
-function checkerTask(app: App, userId: string, spaceId: string, brief: PageBrief, draft: Draft, readSpaces: string[], round: number, history: CheckRecord["history"], writerReply: string, notes: string[], published = false) {
+function checkerTask(ctx: RunContext, userId: string, spaceId: string, brief: PageBrief, draft: Draft, readSpaces: string[], round: number, history: CheckRecord["history"], writerReply: string, notes: string[], published = false) {
+  const { app } = ctx;
   const related = relatedIds(app, spaceId).filter((id) => readSpaces.includes(id));
   const relatedPages = related
     .map((id) => {
@@ -251,7 +258,7 @@ function checkerTask(app: App, userId: string, spaceId: string, brief: PageBrief
     `这页要回答：${brief.question}`,
     correctionLessons(app, spaceId),
     `## 草稿全文\n\n${draft.body}`,
-    `## 草稿引用的材料行（宿主按引用摘出）\n\n${citedExcerpts(app, draft.body, userId, readSpaces) || "（草稿没有可读的引用材料）"}`,
+    `## 草稿引用的材料行（宿主按引用摘出）\n\n${citedExcerpts(app, draft.body, userId, readSpaces, undefined, ctx.run.id) || "（草稿没有可读的引用材料）"}`,
     `## 可以查的代码空间\n\n${codeSpaces(app, spaceId, readSpaces).join("、")}`,
     relatedPages.length ? `## 相关空间已有的页面\n\n${relatedPages.join("\n\n")}` : "相关空间还没有页面。",
     same.length ? `标题相近的页面（先读它们，看是不是同一主题）：${same.map((p) => `${p.space}:${p.slug}「${p.title}」`).join("、")}` : "",
@@ -356,7 +363,7 @@ export async function writeAndVerify(ctx: RunContext) {
   for (let round = 1; round <= CHECK_ROUNDS; round++) {
     const draft = draftOf(app, ctx.run.id)!;
     const checkScope = runReadScope(app, ctx.run.id, [...new Set([...readSpaces, ...relatedIds(app, spaceId)])]);
-    const checked = await stageResult(ctx, `wiki/check/${round}`, `Wiki 第 ${round} 轮核对`, async () => check(ctx, spaceId, checkerTask(app, userId, spaceId, brief, draft, checkScope, round, history, round > 1 ? reply.text : "", [...((getRun(app, ctx.run.id).output.writeNotes as string[] | undefined) ?? []), ...(/```\s*mermaid/i.test(draft.body) && !(await mermaidCheckable()) ? ["宿主这次没能检查 mermaid 图的语法（mermaid 没有加载成功），请按第 8 条看一下图"] : [])]), checkScope, `wiki/check/${round}`));
+    const checked = await stageResult(ctx, `wiki/check/${round}`, `Wiki 第 ${round} 轮核对`, async () => check(ctx, spaceId, checkerTask(ctx, userId, spaceId, brief, draft, checkScope, round, history, round > 1 ? reply.text : "", [...((getRun(app, ctx.run.id).output.writeNotes as string[] | undefined) ?? []), ...(/```\s*mermaid/i.test(draft.body) && !(await mermaidCheckable()) ? ["宿主这次没能检查 mermaid 图的语法（mermaid 没有加载成功），请按第 8 条看一下图"] : [])]), checkScope, `wiki/check/${round}`));
     const got = checked.got;
     if (!got) {
       // Published as it is and marked unchecked: the nightly audit takes such pages first (quality/audit.ts).

@@ -58,7 +58,7 @@ it("写作角色新建知识页后，收录角色可以更新", async () => {
   expect(readPage(app, spaceId, page.page).body.trim()).toBe("差旅报销交财务审核。");
 });
 
-it("本人在对话里提名新页，回执里有提名编号、状态和查看位置", async () => {
+it("主助手自己没有 write_page：提名新页的回执里有提名编号、状态和查看位置", async () => {
   const ask = createRun(app, { userId: "owner", kind: "ask", title: "写一页报销流程", spaceId });
   run(app.db, "update runs set status = 'done' where id = ?", ask.id);
   const prep = prepareRun(app, { actor: { role: "assistant" }, userId: "owner", spaceId, runId: ask.id, scene: { kind: "ask", chat: true } });
@@ -105,4 +105,23 @@ it("同一次提交有多个错误也只计一次，按角色和模型分列，�
   const chart = shown.charts.find(x => x.title.startsWith("被退回的页面写入"))!;
   const count = (role: string, model: string) => chart.series[0].values[chart.labels.findIndex(l => l.startsWith(role) && l.includes(model))];
   expect([count("wiki-writer", "model-a"), count("wiki-writer", "model-b"), count("wiki-linter", "model-a")]).toEqual([1, 1, 1]);
+});
+
+it("有人在对话里要这一页时直接新建（回答的那一轮和它交办出去的运行），后台运行里仍须提名", async () => {
+  const answer = createRun(app, { userId: "owner", kind: "ask", title: "建一页发票流程", spaceId, input: { answer: true } });
+  const background = createRun(app, { userId: "owner", kind: "ask", title: "后台跟进", spaceId });
+  const args = { page: "guide/invoice", title: "发票开具", summary: "多久开出来", body: `发票在申请后三个工作日内开出，寄到登记的地址。[制度](src:${source.id}#L1)` };
+  const denied = await callTool({ ...ctx, role: "assistant", runId: background.id }, "write_page", args);
+  expect(denied).toMatchObject({ isError: true, text: expect.stringContaining("nominate_distill") });
+  const saved = await callTool({ ...ctx, role: "assistant", runId: answer.id }, "write_page", args);
+  expect(saved.isError, saved.text).toBe(false);
+  expect(pageExists(app, spaceId, "guide/invoice")).toBe(true);
+  // The answering run handed the writing on: the agent it started may create the page too.
+  const handed = createRun(app, { userId: "owner", kind: "agent", title: "写发票寄送", spaceId, parentId: answer.id });
+  const child = await callTool({ ...ctx, role: "researcher", runId: handed.id }, "write_page",
+    { page: "guide/invoice-post", title: "发票寄送", summary: "寄到哪", body: `纸质发票只寄到登记过的公司地址，电子发票发到申请人的邮箱。[制度](src:${source.id}#L1)` });
+  expect(child.isError, child.text).toBe(false);
+  // The shape checks still apply to a page asked for in the conversation.
+  const empty = await callTool({ ...ctx, role: "assistant", runId: answer.id }, "write_page", { ...args, page: "guide/blank", body: "无" });
+  expect(empty.isError).toBe(true);
 });

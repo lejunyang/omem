@@ -1,13 +1,20 @@
 import { afterEach, expect, it, vi } from "vitest";
 import { rmSync } from "node:fs";
+import { callTool } from "../../../src/agents/tools.ts";
+import { upsertSource } from "../../../src/context/sources/store.ts";
+import { writePage } from "../../../src/context/wiki/store.ts";
+import { runWikiUpkeep, SETTLE_MS } from "../../../src/context/wiki/upkeep.ts";
 import { run } from "../../../src/core/db.ts";
 import { createSpace } from "../../../src/core/spaces.ts";
 import { addMember, createUser } from "../../../src/core/users.ts";
+import { recordRecalls } from "../../../src/context/memory/recall-stats.ts";
+import { remember } from "../../../src/context/memory/store.ts";
 import { setModulesForTests, syncModules } from "../../../src/kernel/modules/host.ts";
 import { moduleList } from "../../../src/app/module-list.ts";
 import { startServer } from "../../../src/app/http/server.ts";
 import { modelDisplayName } from "../../../src/kernel/agent/ai/ai-keys.ts";
-import { clearInsightsCache, insightRecords, insights, insightsOverview, type Filters } from "../../../src/loops/insights/insights.ts";
+import { listRuns } from "../../../src/kernel/agent/run/runs.ts";
+import { clearInsightsCache, insightBreakdown, insightRecords, insights, insightsOverview, type Filters } from "../../../src/loops/insights/insights.ts";
 import type { InsightSection } from "../../../src/loops/insights/slots.ts";
 import type { Overview, Report, Section } from "../../../src/loops/insights/types.ts";
 import { testApp } from "../../helpers.ts";
@@ -78,7 +85,7 @@ it("概览先给顺序、分组、块自己的筛选和关键数，不算别的�
   const o = insightsOverview(a, "owner", { ...filters, compare: true });
   expect(later).not.toHaveBeenCalled();
   expect(o.groups.map(g => g.id)).toEqual(["use", "spend", "notify", "answers", "code", "knowledge", "more", "system"]);
-  expect(o.index.map(s => `${s.group}/${s.id}`)).toEqual(["use/usage", "use/coverage", "spend/tokens", "spend/sends", "spend/cost", "notify/shield", "answers/others", "answers/quality",
+  expect(o.index.map(s => `${s.group}/${s.id}`)).toEqual(["use/usage", "use/coverage", "spend/tokens", "spend/sends", "spend/yield", "spend/cost", "notify/shield", "answers/others", "answers/quality",
     "code/delivery", "code/flows", "code/study", "knowledge/knowledge", "knowledge/distill", "knowledge/later", "more/loose"]);
   expect(o.index.find(s => s.id === "tokens")!.filters!.map(f => [f.key, f.choices[0].value])).toEqual([["by", "model"], ["part", "all"]]);
   expect(o.index.find(s => s.id === "flows")!.optional).toBe(true);
@@ -175,6 +182,41 @@ it("记忆按来路并列引用和回扫标记，只算可见的回答与办事�
   expect(insightRecords(a, "member-a", filters, "knowledge:helped:passive").records.map(r => r.link)).toEqual(["#/runs/member-run"]);
 });
 
+it("本人看全库时能查到不再自动带的记忆和各自的次数，近 90 天没有这类记忆时隐藏", () => {
+  const a = setup();
+  const key = "knowledge:idleMemories";
+  const metric = (viewer: string, f: Filters = {}, kind = "all") => insights(a, viewer, f, {
+    sections: ["knowledge"], params: { knowledge: { kind } },
+  }).sections[0].metrics.find(m => m.key === key);
+  vi.useFakeTimers({ toFake: ["Date"] });
+  try {
+    const first = remember(a, { spaceId: "personal", kind: "experience", content: "周报先写结论" });
+    const second = remember(a, { spaceId: "shared", kind: "experience", content: "发布前先跑回归测试" });
+    for (let i = 0; i < 20; i++) recordRecalls(a, [first.id, second.id], { runId: `task-${i}`, via: "lesson" });
+    vi.setSystemTime(Date.now() + 60 * 86_400_000);
+    recordRecalls(a, [second.id], { runId: "chat", via: "passive" });
+    recordRecalls(a, [first.id], { runId: "lookup", via: "recall" });
+    expect(metric("owner")).toMatchObject({ label: "因为带了没用上而不再自动带的记忆", value: 2, unit: "条" });
+    expect(metric("owner", {}, "memory")?.value).toBe(2);
+    expect(metric("owner", {}, "page")).toBeUndefined();
+    expect(metric("owner", { space: "shared" })).toBeUndefined();
+    expect(metric("owner", { by: "user:owner" })).toBeUndefined();
+    expect(metric("member-a")).toBeUndefined();
+    expect(() => insightBreakdown(a, "member-a", {}, key)).toThrow("没有这项统计的明细");
+    const { records, previous } = insightBreakdown(a, "owner", {}, key);
+    expect(previous).toBeUndefined();
+    for (const [m, value] of [[first, 20], [second, 21]] as const) {
+      expect(records.find(r => r.id === m.id)).toMatchObject({ label: expect.stringContaining(m.content), value, link: "#/memory" });
+    }
+    a.config.members.ownerSeesPersonal = false;
+    expect(metric("owner")).toBeUndefined();
+    expect(() => insightBreakdown(a, "owner", {}, key)).toThrow("没有这项统计的明细");
+    a.config.members.ownerSeesPersonal = true;
+    vi.setSystemTime(Date.now() + 31 * 86_400_000);
+    expect(metric("owner")).toBeUndefined();
+  } finally { vi.useRealTimers(); }
+});
+
 it("页面漏斗按现有页面去重，明细累加期间次数，按空间筛选，成员和按运行筛选时隐藏", () => {
   const a = setup();
   const knowledge = (user: string, f = filters) => insights(a, user, f, { sections: ["knowledge"] }).sections[0];
@@ -192,6 +234,53 @@ it("页面漏斗按现有页面去重，明细累加期间次数，按空间筛�
   expect(funnel(knowledge("owner", { from: "2026-11-02", to: "2026-11-03" })).labels).toHaveLength(4);
   expect(funnel(knowledge("member-a")).labels).toHaveLength(4);
   expect(knowledge("owner", { ...filters, by: "user:owner" }).metrics.some(m => m.key === "knowledge:helped:page")).toBe(false);
+});
+
+it("留下了什么按当前状态列待改页，按实际写回时间列用到后补改的页", async () => {
+  const app = testApp();
+  apps.push(app);
+  app.config.timezone = "UTC";
+  createSpace(app, { id: "shared", name: "项目 A" });
+  createUser(app, { id: "member-a", name: "小林" });
+  addMember(app, "shared", "member-a");
+  const start = new Date().setUTCHours(10, 0, 0, 0);
+  vi.useFakeTimers({ toFake: ["Date"], now: start });
+  try {
+    const day = new Date().toISOString().slice(0, 10);
+    const period = { from: day, to: day, compare: true };
+    const counts = (f: Filters, viewer = "owner") => insights(app, viewer, f, { sections: ["distill"] }).sections[0].metrics;
+    const slug = "guides/steps";
+    for (const spaceId of ["personal", "shared"]) {
+      const source = (text: string) => upsertSource(app, { spaceId, kind: "doc", uri: "guide.md", title: "指引", text });
+      const doc = source("初版");
+      writePage(app, spaceId, slug, { meta: { title: "办理步骤" }, body: `[指引](src:${doc.id}#L1-L1)` }, { commit: false });
+      source("新版");
+    }
+    vi.setSystemTime(start + SETTLE_MS + 1);
+    runWikiUpkeep(app);
+    expect(counts(period)).toMatchObject([{ key: "distill:waitingForUse", value: 2 }]);
+    expect(counts(period)[0].previous).toBeUndefined();
+    const shared = { ...period, space: "shared" };
+    const waiting = insightBreakdown(app, "owner", shared, "distill:waitingForUse");
+    expect(waiting.previous).toBeUndefined();
+    expect(waiting.records).toMatchObject([{ label: "办理步骤", link: "#/wiki/shared/guides/steps" }]);
+    expect(counts(shared, "member-a")).toEqual([]);
+    await callTool({ app, spaceId: "personal", userId: "owner", actor: "agent", runId: null, spaces: null, tools: null }, "read_page", { page: slug });
+    const [lint] = listRuns(app, { kind: "wiki-lint" });
+    clearInsightsCache(app);
+    expect(counts({ ...period, space: "personal" })).toEqual([]);
+    vi.setSystemTime(start + 86400_000);
+    for (const page of [slug, slug, "other"]) {
+      writePage(app, "personal", page, { meta: { title: "办理步骤" }, body: "新版" }, { commit: false, runId: lint.id });
+    }
+    const next = new Date().toISOString().slice(0, 10);
+    const updated = { from: next, to: next, space: "personal" };
+    expect(counts(period)).toMatchObject([{ key: "distill:waitingForUse", value: 1 }]);
+    expect(counts(updated)).toMatchObject([{ key: "distill:rewrittenOnUse", value: 1 }]);
+    expect(insightRecords(app, "owner", updated, "distill:rewrittenOnUse").records)
+      .toMatchObject([{ id: `personal/${slug}`, link: `#/wiki/personal/${slug}`, run: lint.id }]);
+    expect(counts({ ...updated, space: "shared" })).toMatchObject([{ key: "distill:waitingForUse", value: 1 }]);
+  } finally { vi.useRealTimers(); }
 });
 
 it("只展示所选日期判完的注入对照，两边都报输入量才累计差值", () => {

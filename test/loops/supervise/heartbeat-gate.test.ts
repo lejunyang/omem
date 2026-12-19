@@ -41,8 +41,10 @@ it("shows the decision model the items, each new source with a piece of it, and 
   expect(lines[0]).toContain("项目 A 退款群");
   expect(lines[0]).toContain("事项「等小王补齐审计材料」的来源");
   expect(lines[0]).toContain("审计材料已经发你邮箱了");
-  expect(lines[1]).toContain("食堂本周菜单");
-  expect(lines[1]).toContain("番茄炒蛋");
+  expect(lines[1]).toBe("  精读：还没读到");
+  expect(lines[2]).toContain("食堂本周菜单");
+  expect(lines[2]).toContain("番茄炒蛋");
+  expect(lines[3]).toBe("  精读：还没读到");
   expect(m["这段时间已经发给本人的通知"]).toContain("简报 · 周一");
 });
 

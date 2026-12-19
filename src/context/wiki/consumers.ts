@@ -102,7 +102,7 @@ export const consumers: readonly ConsumerDeclaration[] = [
     id: "distill",
     roles: [],
     runs: ["distill"],
-    files: ["distill.ts"],
+    files: ["distill.ts", "origin.ts"],
     reads: [
       { kind: "sources", required: true }, { kind: "chats", required: false }, { kind: "pages", required: true },
       { kind: "definitions", required: false }, { kind: "memory", required: false }, { kind: "requirements", required: false },
@@ -159,7 +159,7 @@ export const consumers: readonly ConsumerDeclaration[] = [
     writes: [{ kind: "search", required: false }],
     files: ["miss-leads.ts", "miss-scout.ts"],
   },
-  // verify.ts：Wiki 未决调查，宿主保存页面问题处理。
+  // verify.ts 调查未决问题，同一夜间任务还从检索记录找重复页。
   {
     id: "wiki-resolve",
     roles: [],
@@ -175,6 +175,7 @@ export const consumers: readonly ConsumerDeclaration[] = [
       { kind: "pages", required: true }, { kind: "people", required: false }, { kind: "work", required: false },
       { kind: "cases", required: false }, { kind: "asks", required: false },
     ],
+    files: ["proposals/duplicates.ts"],
   },
   // migrate.ts：旧未决段迁到页面问题记录。
   {

@@ -4,6 +4,10 @@
 // so the manifests themselves can stay thin (src/app/module-list.ts).
 import "./context-code.ts";
 import "../loops/flows/ports/item-heartbeat.ts";
+import { extend } from "../kernel/modules/extension-points.ts";
+import { itemsFollowing } from "../loops/flows/follow/sources.ts";
+import { listenReason } from "../loops/intake/listen.ts";
+import { situationReason } from "../loops/situations/instances.ts";
 import "../loops/supervise/bind.ts";
 import "./proposal-code.ts";
 import "../loops/intake/tools/metrics.ts";
@@ -41,6 +45,11 @@ import { registerNominateDistillTool } from "../loops/rules/tools/wiki.ts";
 import { registerProposalKind } from "../kernel/proposals/registry.ts";
 import { wikiPromotionProposalKind } from "../context/wiki/proposals/provider.ts";
 import { distillNominationProposalKind } from "../context/wiki/distill/proposal-provider.ts";
+
+// 追加材料排队时，同步问各环节这个人正在跟什么。
+extend("items", "ingestItemsFollowing", itemsFollowing);
+extend("intake", "ingestChatWatch", listenReason);
+extend("situations", "ingestChatWatch", situationReason);
 
 // The wiki module (src/context/wiki/module.ts): its tools in the order the core had them, and its two proposal kinds.
 registerPageReadTools();

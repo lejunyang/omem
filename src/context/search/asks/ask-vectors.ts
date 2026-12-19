@@ -1,7 +1,8 @@
 import type { SQLInputValue } from "node:sqlite";
 import type { App } from "../../../core/app.ts";
 import { all, type Db, iterate } from "../../../core/db.ts";
-import { readProcess } from "../read-process.ts";
+import { idleMemories } from "../../../kernel/agent/run/idle-memories.ts";
+import { readProcess, type ReadJob } from "../read-process.ts";
 import { classExclusion, type ClassRule } from "../../../kernel/modules/context-classes.ts";
 
 export type AskVectorHit = { type: "page" | "memory"; id: string; score: number; matchedAsk?: string };
@@ -52,10 +53,12 @@ export function askVectorMatches(app: App, q: Float32Array, opts: AskVectorOptio
 }
 
 /** Passive recall keeps its original row order (including tie order), and hydrates questions in bounded batches. */
-export function scanMemoryVectors(db: Db, q: Float32Array, sql: string, params: SQLInputValue[], threshold: number, limit: number): MemoryVectorHit[] {
+export function scanMemoryVectors(db: Db, job: Extract<ReadJob, { op: "memory-vectors" }>): MemoryVectorHit[] {
+  const { vector: q, sql, params, threshold, limit, exclude, passiveAt } = job;
   const scored: MemoryVectorHit[] = [];
-  const iterator = iterate(db, sql, ...params);
-  let batch: { id: string; embedding: Uint8Array | null }[] = [];
+  type Row = { id: string; embedding: Uint8Array | null };
+  const iterator = iterate<Row>(db, sql, ...params);
+  let batch: Row[] = [];
   const flush = () => {
     const asks = all<{ target_id: string; ask: string; embedding: Uint8Array }>(db,
       "select target_id,ask,embedding from ask_vectors where target_type='memory' and target_id in (select value from json_each(?)) and embedding is not null", JSON.stringify(batch.map(r => r.id)));
@@ -72,9 +75,20 @@ export function scanMemoryVectors(db: Db, q: Float32Array, sql: string, params: 
     batch = [];
   };
   for (const row of iterator) {
-    batch.push(row as { id: string; embedding: Uint8Array | null });
+    if (exclude?.has(row.id)) continue;
+    batch.push(row);
     if (batch.length === 256) flush();
   }
   if (batch.length) flush();
-  return scored.sort((a, b) => b.score - a.score).slice(0, limit);
+  scored.sort((a, b) => b.score - a.score);
+  if (!passiveAt) return scored.slice(0, limit);
+  // Filter before cutting the vector pool, including when the pool goes on to reranking.
+  const hits: MemoryVectorHit[] = [];
+  const size = Math.max(64, limit);
+  for (let i = 0; i < scored.length && hits.length < limit; i += size) {
+    const candidates = scored.slice(i, i + size);
+    const idle = new Set(idleMemories(db, candidates, passiveAt).map(r => r.id));
+    hits.push(...candidates.filter(r => !idle.has(r.id)));
+  }
+  return hits.slice(0, limit);
 }

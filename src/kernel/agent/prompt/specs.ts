@@ -1,4 +1,5 @@
 import { validatePolicy } from "./ai-policy.ts";
+import { guestSchema, validateGuestSpec } from "./guest-policy.ts";
 import { classPolicySchema, classSchema, specAiSchema } from "../ai/ai-policy-schema.ts";
 import { toolSections } from "./instruction-sections.ts";
 import { mountedSkillsText, skillIndexText, type SkillIndexEntry, type SkillIndexGroups } from "./skill-text.ts";
@@ -23,8 +24,7 @@ import { BROWSER_STEPS_FILE, validateBrowserSteps } from "../../../adapters/remo
 import { reconcileSkillBrowserRules } from "../../../adapters/remote/browser/browser-skill-rules.ts";
 
 /**
- * What the assistant learns to delegate to, kept as files in the library
- * (a Git repository, so every change has history):
+ * Profiles and skills have Git history in the library.
  *
  * - Agent specs  `library/_agents/<name>.md` — frontmatter (backend agent,
  *   model, omem tools, extra MCP servers, skills, space, working directory,
@@ -61,6 +61,7 @@ export const agentSpecSchema = z.object({
   effort: z.string().optional(),
   /** omem tools it may use; empty = the assistant's read tools. */
   tools: z.array(z.string()).default([]),
+  guest: guestSchema.optional(),
   /** May edit files in its working directory. */
   writes: z.boolean().default(false),
   cloud: z.boolean().optional(),
@@ -97,7 +98,7 @@ export const agentSpecSchema = z.object({
     when: z.unknown().optional(),
     guide: z.string().trim().max(2000).optional(),
   }).optional(),
-});
+}).superRefine(validateGuestSpec);
 export type AgentSpec = z.infer<typeof agentSpecSchema> & { prompt: string; updatedBy?: string };
 
 export const DEFAULT_SPEC_TOOLS = ["list_spaces", "search", "scan", "read_source", "source_outline", "list_sources", "find_symbol", "list_pages", "read_page", "recall", "list_items", "list_conversations", "read_conversation", "list_skills", "read_skill"];
@@ -160,6 +161,12 @@ export function readAgentSpec(app: App, name: string): AgentSpec {
     if (text?.includes("<!-- when:")) toolSections(text, new Set());
   }
   return { ...parsed, prompt: body };
+}
+
+export function requireGuestSpec(app: App, name: string) {
+  const spec = readAgentSpec(app, name);
+  if (!spec.guest || spec.status !== "active") throw new HttpError(400, `访客档案 ${name} 需要启用并写明 guest 段`);
+  return { ...spec, guest: spec.guest };
 }
 
 // Protect the existing file even if the replacement drops the plugin key.
@@ -548,9 +555,9 @@ export function skillIndex(app: App, names?: string[], mounted: string[] = [], o
 }
 
 /** The directory's entries and the titles of their groups, before formatting (skillIndex; the run entry hands them to skills.index). */
-export function skillIndexEntries(app: App, mounted: readonly string[], outside: ReadonlySet<string>): { entries: SkillIndexEntry[]; groups: SkillIndexGroups } {
+export function skillIndexEntries(app: App, mounted: readonly string[], outside: ReadonlySet<string>, only?: readonly string[]): { entries: SkillIndexEntry[]; groups: SkillIndexGroups } {
   const groups = loadSkillGroups(app, outside);
-  const list = listSkills(app, { exclude: outside }).filter((s) => skillUsable(app, s) && skillEnabled(groups, s.name) && !mounted.includes(s.name));
+  const list = listSkills(app, { exclude: outside }).filter((s) => (!only || only.includes(s.name)) && skillUsable(app, s) && skillEnabled(groups, s.name) && !mounted.includes(s.name));
   const entries = list.map((s) => ({ name: s.name, description: s.description, group: groupOf(groups, s.name) }));
   return { entries, groups: Object.fromEntries(entries.filter(s => s.group).map(s => [s.group!, { title: groupTitle(groups, s.group!), description: groups.groups[s.group!]?.description?.trim() || "" }])) };
 }

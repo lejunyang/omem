@@ -3,6 +3,7 @@ import type { App } from "../../core/app.ts";
 import { readProcess } from "../search/read-process.ts";
 import type { MemoryVectorHit } from "../search/asks/ask-vectors.ts";
 import { all, one } from "../../core/db.ts";
+import { now } from "../../core/util.ts";
 import { embedQuery, embeddingSpaces } from "../search/vectors/embeddings.ts";
 import { rerankScores } from "../search/rerank.ts";
 import { citeText } from "../sources/links/cite-anchors.ts";
@@ -29,6 +30,8 @@ type NearInput = {
   spec?: string | null;
   /** Preferences and experience only once the reviewer (or the owner) accepted them, as in the lessons every run is told. */
   vettedLessons?: boolean;
+  /** Only automatic recall filters memories by their usage at this time. */
+  passiveAt?: string;
   exclude?: Set<string>;
   kind?: "query" | "passage";
 };
@@ -48,9 +51,9 @@ export async function nearMemories(app: App, input: NearInput): Promise<PassiveH
   if (input.spec !== undefined) where.push("(agent is null or agent = ?)") && params.push(input.spec ?? "");
   if (input.userId) where.push("(user_id is null or user_id = ?)") && params.push(input.userId);
   if (spaces) where.push(`space_id in (${spaces.map(() => "?").join(",")})`) && params.push(...spaces);
-  if (input.exclude?.size) { where.push("id not in (select value from json_each(?))"); params.push(JSON.stringify([...input.exclude])); }
   const scored = await readProcess(app, "vector").request<MemoryVectorHit[]>({ op: "memory-vectors", vector: q,
-    sql: `select id, embedding from memories where ${where.join(" and ")}`, params, threshold: input.threshold, limit: input.limit }, 30_000);
+    sql: `select id, embedding from memories where ${where.join(" and ")}`, params, threshold: input.threshold, limit: input.limit,
+    exclude: input.exclude, passiveAt: input.passiveAt }, 30_000);
   return scored.map(({ id, ...hit }) => ({ memory: getMemory(app, id), ...hit }));
 }
 
@@ -71,12 +74,12 @@ const RERANK_WAIT_MS = 3000;
  */
 export async function passiveRecall(
   app: App,
-  input: { text: string; spaces: string[] | null; sourceSpaces?: readonly string[]; userId: string; spec?: string | null; exclude?: Set<string>; threshold?: number; limit?: number },
+  input: { text: string; spaces: string[] | null; sourceSpaces?: readonly string[]; userId: string; spec?: string | null; exclude?: Set<string>; threshold?: number; limit?: number; asOf?: string },
 ): Promise<PassiveHit[]> {
   if (!moduleEnabled("memory")) return [];
   const cfg = app.config.memory.passive;
   if (!cfg.enabled) return [];
-  const near = { ...input, spec: input.spec ?? null, vettedLessons: app.config.memory.review.enabled };
+  const near = { ...input, spec: input.spec ?? null, vettedLessons: app.config.memory.review.enabled, passiveAt: input.asOf ?? now() };
   const threshold = input.threshold ?? cfg.threshold;
   const limit = input.limit ?? cfg.limit;
   const rr = app.config.rerank;

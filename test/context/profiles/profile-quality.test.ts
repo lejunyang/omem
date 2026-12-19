@@ -130,4 +130,34 @@ describe("writing profiles that hold", async () => {
     expect(c.facts.extraSubjectsForSamePerson).toBe(0);
     expect(JSON.stringify(c)).not.toMatch(/小王|wang|退款/);
   });
+
+  it("adds a code to a chat kind, keeps it on repeated citations and replaces it on revision", async () => {
+    const fact = { subject: "chat:oc_refund", aspect: "kind", text: "项目群", refs: [`src:${chat.id}#L1-L1`] };
+    const current = () => profileFacts(app, owner.userId, fact.subject).find(f => f.aspect === "kind")!;
+    expect((await write({ ...fact, kind_code: "unknown" })).isError).toBe(true);
+    expect((await write({ ...fact, aspect: "purpose", kind_code: "project" })).text).toContain("kind_code 只用在 kind");
+    expect((await write(fact)).isError).toBe(false);
+    const first = current();
+    expect(first).not.toHaveProperty("kindCode");
+    expect((await write({ ...fact, kind_code: "project" })).isError).toBe(false);
+    expect((await write(fact)).isError).toBe(false);
+    expect(current()).toMatchObject({ id: first.id, kindCode: "project" });
+    await callTool(owner, "read_source", { source: chat.id, from: 1, to: 1 });
+    const changed = await write({ ...fact, text: "通知群", kind_code: "notice", revises: first.id, reason: "群用途变了" });
+    expect(changed.isError, changed.text).toBe(false);
+    expect(current()).toMatchObject({ text: "通知群", kindCode: "notice" });
+  });
+
+  it("links a key person to an open item and retires the fact when the item closes", async () => {
+    const task = upsertItem(app, undefined, { spaceId: "proj", title: "项目 A 对账" }, "user");
+    const fact = { subject: "person:ou_zhao", aspect: "key_in", topic: "对账", text: "小赵负责对账", refs: [`src:${chat.id}#L2-L2`], item_id: task.id };
+    const key = () => readProfile(app, owner.userId, fact.subject).facts.find(f => f.aspect === "key_in");
+    const line = upsertItem(app, undefined, { spaceId: "proj", kind: "line", title: "项目 A 交付" }, "user");
+    expect((await write({ ...fact, item_id: line.id })).text).toContain("只接受普通事项");
+    expect((await write(fact)).isError).toBe(false);
+    expect(key()?.itemId).toBe(task.id);
+    upsertItem(app, task.id, { status: "done" }, "user");
+    expect(key()).toBeUndefined();
+    expect((await write(fact)).text).toContain("已经结束");
+  });
 });

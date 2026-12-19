@@ -2,7 +2,8 @@ import { moduleEnabled } from "../../../../kernel/modules/switch.ts";
 import { larkConfig } from "../module/config.ts";
 import { recordIncident } from "../../../../kernel/base/diagnostics/incidents.ts";
 import { parseAiCommand } from "../../../../kernel/agent/backends/ai-command.ts";
-import { commandNames, expandShortcut, parseCommand } from "../../../../loops/chat/commands.ts";
+import { commandNames, expandShortcut, parseCommand, runCommand } from "../../../../loops/chat/commands.ts";
+import { requireGuestSpec } from "../../../../kernel/agent/prompt/specs.ts";
 import { noteTopicRoot } from "../../../../kernel/agent/host/home.ts";
 import { isApp, persistChatMessages, type LarkMessage } from "../messages/lark-messages.ts";
 import { resourceKeys } from "../docs/lark-resource-keys.ts";
@@ -38,7 +39,7 @@ import {
 import { chatRecordSpace, readChatHistory } from "./lark-bot-history.ts";
 import { larkAppSecret } from "../lark-setup.ts";
 import { answeredDirectly, routeWatchedMessages, watchPurpose } from "../messages/lark-watch.ts";
-import { answersHumanGroupAsk, askAsGuest, guestApprovalCard, guestsAllowed, onGuestApproved, ownerInChat, waitGuest, type GuestApproval } from "./lark-guest.ts";
+import { answersHumanGroupAsk, askAsGuest, guestApprovalCard, guestContext, guestsAllowed, onGuestApproved, ownerInChat, waitGuest, type GuestApproval } from "./lark-guest.ts";
 import { claimedByRule, endJudging, markAddressed, startJudging } from "../../../../loops/rules/store.ts";
 import { onLarkReaction, recordLarkSent } from "../cards/lark-feedback.ts";
 import { DOC_EVENTS, onDocEvent } from "../docs/lark-doc-events.ts";
@@ -177,7 +178,6 @@ export async function setupLarkBot(app: App, ref: BotRef, client: any) {
     setInterval(() => void outlet.sendDeferred().catch(() => {}), 5 * 60_000).unref();
   }
 
-  const pending = new Map<string, NodeJS.Timeout>();
   const lastCapture = new Map<string, string>();
   const groupSpace = (chatId: string) => chatSpace(app, "lark", chatId);
   const captureGroup = (m: Inbound) => {
@@ -196,17 +196,7 @@ export async function setupLarkBot(app: App, ref: BotRef, client: any) {
     // Someone @-ing the owner here: triaged, maybe handled, before the owner is told (lark-mentions.ts); an @ of the bot is the bot's to answer.
     if (!m.mentions.includes(botOpenId ?? "")) queueMention(app, { id: m.chatId, name: before?.title ?? groupName(m.chatId), kind: "group" }, [message], ownerOpenId());
     if (r.status === "unchanged") return;
-    // Debounce: hand a burst of messages to the ingest role once.
-    const sourceId = r.id;
-    const key = `${spaceId}:${sourceId}`;
-    clearTimeout(pending.get(key));
-    pending.set(
-      key,
-      setTimeout(() => {
-        pending.delete(key);
-        scheduleIngest(app, spaceId, [sourceId], "飞书群新消息");
-      }, 5 * 60_000),
-    );
+    scheduleIngest(app, spaceId, [r.id], "", { origin: "飞书群新消息" });
   };
 
   /** What was said just before an @mention, in the same topic when there is one. */
@@ -329,16 +319,31 @@ export async function setupLarkBot(app: App, ref: BotRef, client: any) {
     } else if (!guestsAllowed(app, m.chatType)) return false;
     const text = spoken(m);
     if (!text) return false;
-    const mode = larkConfig(app).guests.ownerPresent;
+    const guestSpec = m.chatType === "group" ? chatSettings(app, channel, m.chatId).guestSpec : undefined;
+    if (guestSpec && text.startsWith("/")) {
+      lastCapture.delete(m.messageId);
+      const spec = requireGuestSpec(app, guestSpec);
+      const { thread, userId } = guestContext(app, { ...m, bot: ref, groupSpace: groupSpace(m.chatId) }, spec);
+      const result = await runCommand(app, thread!, text, {
+        channel, chatId: m.chatId, topicId: m.topicId, isGroup: true, userId, text,
+        asker: m.senderName || m.senderId, larkSenderId: m.senderId, guestCommands: spec.guest.commands,
+      });
+      if (typeof result === "string") await reply(m.chatId, await toAsker(m, result), m.messageId, !!m.topicId);
+      return false;
+    }
+    const mode = guestSpec ? "guest" : larkConfig(app).guests.ownerPresent;
     const withOwner = !m.fromApp && m.chatType === "group" && mode !== "guest" && (await ownerInChat(app, m.chatId));
     if (withOwner && mode === "free") return true;
     const r = askAsGuest(app, {
       chatId: m.chatId, chatType: m.chatType, chatName: m.chatType === "group" ? groupName(m.chatId) : undefined, messageId: m.messageId,
       senderId: m.senderId, senderName: m.senderName, fromApp: !!m.fromApp, text,
       context: m.chatType === "group" ? await groupContext(m) : "", groupSpace: m.chatType === "group" ? groupSpace(m.chatId) : undefined,
-      gateOnly: withOwner, bot: ref,
+      gateOnly: withOwner, bot: ref, ...(guestSpec && { guestSpec, topicId: m.topicId }),
     });
-    if (!r) return false; // over the hourly limit: quietly
+    if (!r) {
+      if (guestSpec) await reply(m.chatId, await toAsker(m, "访客提问次数已达上限，请稍后再试。"), m.messageId, !!m.topicId);
+      return false;
+    }
     const working = await reactLark(m.messageId, "OnIt").catch(() => undefined);
     const v = await waitGuest(app, r.id).catch(() => null);
     if (working) await unreactLark(m.messageId, working);

@@ -28,6 +28,7 @@ const coreTasks: readonly ModelTask[] = [
   { id: "notify-ignore", label: "通知忽略判断", lane: "P1" },
   { id: "agent:assistant", label: "后台助手任务", lane: "P2" },
   { id: "notify-learn", label: "学习通知偏好", lane: "P2" },
+  { id: "ingest-precheck", label: "新增材料精读预判", lane: "P2", onNoJudge: "run" },
   { id: "ingest:ingest", label: "新增材料精读", lane: "P2" },
   { id: "ingest-shadow:ingest", label: "新增材料对照精读", lane: "P2" },
   { id: "archive:archivist", label: "自动归档", lane: "P2" },
@@ -60,3 +61,10 @@ onModuleSync(() => {
 });
 
 export const modelTask = (id: string) => tasks.get(id);
+
+/** 同名的轻判和 Agent 是两项任务。按运行种类汇总时用 Agent 的登记名。 */
+export function runTaskLabel(kind: string) {
+  const roles = [...tasks.values()].filter(t => t.id.startsWith(`${kind}:`));
+  if (roles.length === 1) return roles[0].label;
+  return tasks.get(`${kind}:${kind}`)?.label ?? (roles.length ? undefined : tasks.get(kind)?.label);
+}

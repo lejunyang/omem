@@ -1,14 +1,24 @@
 // The sections about work and knowledge: 编码交付, 流程, 研究, 知识用上了没有, 留下了什么, 发了多少次模型请求, 花了多少时间.
-import { all, one } from "../../core/db.ts";
+import { all, iterate, one } from "../../core/db.ts";
 import { accessibleSpaces } from "../../core/users.ts";
-import { json, truncate } from "../../core/util.ts";
+import { json, now, truncate } from "../../core/util.ts";
 import { modelSendRows } from "../../kernel/agent/ai/model-sends.ts";
+import { IDLE_MEMORY_DAYS, idleMemories } from "../../kernel/agent/run/idle-memories.ts";
+import { DECISION_SCENES } from "../../kernel/asks/decision-scenes.ts";
 import { injectionObservability } from "../../kernel/base/diagnostics/injection-observability.ts";
 import { contextDeclarations } from "../../kernel/modules/context-registry.ts";
+import { findProposalKind } from "../../kernel/proposals/registry.ts";
+import { proposalFromRow, type ProposalRow } from "../../kernel/proposals/repository.ts";
+import { proposalVisible } from "../../kernel/proposals/service.ts";
 import type { Direction, Trial, Finding } from "../studies/store.ts";
 import { fixVerified } from "../studies/fix.ts";
 import { flowLog, reviewStages, type ReviewStageDef } from "../flows/review.ts";
+import { UNOPENED_PAGE_DAYS, UNOPENED_PAGE_MIN_SHOWS, unopenedWikiPages } from "../../context/search/search-log.ts";
 import { distillStats, KIND_LABELS } from "../../context/wiki/distill.ts";
+import { waitingForUse } from "../../context/wiki/upkeep.ts";
+import { isWikiKnowledgePage } from "../../context/wiki/checks.ts";
+import { memoryOrigin } from "../../context/wiki/origin.ts";
+import { isWikiMerge } from "../../context/wiki/proposals/merge.ts";
 import { searchFunnel, searchMissSummary } from "./search-funnel.ts";
 import { runFiltered } from "./filters.ts";
 import { sceneOf } from "./scenes.ts";
@@ -246,11 +256,24 @@ export function knowledgeSection(c: Ctx, params: Record<string, string> = {}): S
       const helps = new Map(all<{ id: string; n: number }>(c.app.db,
         `select p.id, sum(h.n) n from page_helps h join pages p on p.space_id = h.space_id and p.slug = h.slug
          where h.day >= ? and h.day <= ? and p.created_at < ? group by p.id`, c.f.from, c.f.to, c.f.end).map(p => [p.id, p.n]));
-      for (const p of pr) if (helps.has(p.id)) helpedPages.push({ ...p, value: helps.get(p.id) });
+      const showsByPage = unopenedWikiPages(c.app);
+      const unopenedPages: RecordRef[] = [];
+      for (const p of pr) {
+        if (helps.has(p.id)) helpedPages.push({ ...p, value: helps.get(p.id) });
+        if (showsByPage.has(p.id)) unopenedPages.push({ ...p, value: showsByPage.get(p.id) });
+      }
       s.metrics.push(metric(c, "knowledge:pages", "现有页面", pages.length, pr), metric(c, "knowledge:read", "被读过的页面占比", ratio(readPages.length, pages.length), pr, "%", "全部阅读，无法区分回答或整理；明细为现存页面，值 1 表示期间读过、0 表示没读过。page_reads.day 按 UTC 日期记录。"));
       const point = metric(c, "knowledge:readPages", "被读过的页面", readPages.length, readPages);
       s.metrics.push(point);
+      if (unopenedPages.length) s.metrics.push(metric(c, "knowledge:unopenedPages", "常被搜到却没人打开的页", unopenedPages.length, unopenedPages, "页",
+        `最近 ${UNOPENED_PAGE_DAYS} 天，回答时搜到至少 ${UNOPENED_PAGE_MIN_SHOWS} 次、从未打开或引用的 Wiki 知识页。明细列出每页出现在前十名的次数。`));
       s.charts.push({ title: "页面被读的情况", kind: "hbar", labels: ["现存页面", "期间读过"], series: [{ name: "页面", values: [pages.length, readPages.length] }], points: [s.metrics[0], point] });
+    }
+    if (scope === null && !c.f.space && shows("memory")) {
+      const memories = idleMemories(c.app.db, null, now());
+      if (memories.length) s.metrics.push(metric(c, "knowledge:idleMemories", "因为带了没用上而不再自动带的记忆", memories.length,
+        memories.map(m => ({ id: m.id, at: "", label: truncate(m.subject ? `${m.subject} · ${m.content}` : m.content, 100), link: "#/memory", value: m.shown })),
+        "条", `明细列出每条记忆最近 ${IDLE_MEMORY_DAYS} 天自动带上的次数。`));
     }
     const lessons = all<{ id: string; space_id: string; hits: number; last_hit_at: string | null }>(c.app.db, "select id, space_id, hits, last_hit_at from repo_lessons").filter(p => visible(p.space_id));
     if (lessons.length && shows(null)) s.metrics.push(metric(c, "knowledge:lessons", "仓库约定命中（累计）", lessons.reduce((n, p) => n + p.hits, 0), lessons.map(p => ({ id: p.id, at: p.last_hit_at ?? "", label: `仓库约定 · ${p.space_id}`, link: `#/settings?tab=spaces&space=${encodeURIComponent(p.space_id)}`, value: p.hits })), undefined, "累计值，没有逐次命中时间；不受期间限制，不做上一段对比。"));
@@ -306,6 +329,73 @@ export function knowledgeSection(c: Ctx, params: Record<string, string> = {}): S
   s.notes.push("技能只数夜间复盘里试用的次数和胜负，不是全部调用。检索后什么都没打开是待核查线索，不能直接当作检索失败。");
   return s;
 }
+
+const WRITE_ORIGINS = { asked: "有人问过", guess: "推测会用到" };
+
+function pageProducerChart(c: Ctx, s: Section) {
+  const period = 30 * 86400_000;
+  const cutoff = new Date(Math.min(Date.now(), Date.parse(c.f.end)) - period).toISOString();
+  // 移动页面保留建页时间，按原路径找建页记录。同一毫秒写多次，只取第一笔。
+  // 阅读和检索按现存路径和有效别名归属，已被其他页面占用的路径只算在现存页面上。
+  type Row = { id: string; space_id: string; slug: string; kind: string; path: string; at: string; producer: string; origin: "asked" | "guess"; first_at: string | null; read_day: string | null };
+  const paths = all<Row>(c.app.db, `with paths as (
+      select space_id, slug, slug as path from pages union all select space_id, slug, alias from page_aliases
+    ), created as (
+      select p.id, min(w.id) as write_id from pages p join paths x on x.space_id=p.space_id and x.slug=p.slug
+      join page_writes w on w.space_id=p.space_id and w.slug=x.path and w.at=p.created_at
+      where p.created_at <= ? group by p.id
+    )
+    select p.id,p.space_id,p.slug,p.kind,x.path,w.at,r.kind as producer,w.origin,h.first_at,
+      (select min(d.day) from page_reads d where d.space_id=p.space_id and d.slug=x.path and d.day >= substr(w.at,1,10) and d.n>0) as read_day
+    from created b join pages p on p.id=b.id join paths x on x.space_id=p.space_id and x.slug=p.slug
+    join page_writes w on w.id=b.write_id join runs r on r.id=w.run_id
+    left join search_seen h on h.ref='page:' || p.id
+    where w.origin is not null and (x.path=p.slug or not exists(select 1 from pages live where live.id=p.space_id || '/' || x.path))
+    order by r.kind, w.origin`, cutoff);
+  type PageUse = { from: string; to: string; found: boolean; opened: boolean };
+  const byRef = new Map<string, PageUse>(), groups = new Map<string, PageUse[]>();
+  let first = cutoff, last = "";
+  for (const p of paths) {
+    if (!isWikiKnowledgePage(p.space_id, p.slug, p.kind)) continue;
+    const ref = `page:${p.id}`;
+    let page = byRef.get(ref);
+    if (!page) {
+      const to = new Date(Date.parse(p.at) + period).toISOString();
+      if (p.at < first) first = p.at;
+      if (to > last) last = to;
+      // search_log 的明细保留 30 天，search_seen 保留 results 里的首次命中。
+      page = { from: p.at, to, found: !!p.first_at && p.first_at >= p.at && p.first_at < to, opened: false };
+      byRef.set(ref, page);
+      const label = `${p.producer} · ${WRITE_ORIGINS[p.origin]}`;
+      const group = groups.get(label) ?? [];
+      group.push(page);
+      groups.set(label, group);
+    }
+    byRef.set(`page:${p.space_id}/${p.path}`, page);
+    if (p.read_day && p.read_day < page.to.slice(0, 10)) page.opened = true;
+  }
+  const shown = [...groups].filter(([, pages]) => pages.length >= 5);
+  if (!shown.length) return;
+  for (const log of iterate<{ at: string; results: string; opened: string }>(c.app.db,
+    "select at,results,opened from search_log where purpose='answer' and at>=? and at<? and (results like '%page:%' or opened<>'[]')", first, last)) {
+    for (const { ref } of JSON.parse(log.results)) {
+      const page = byRef.get(ref);
+      if (page && log.at >= page.from && log.at < page.to) page.found = true;
+    }
+    for (const ref of JSON.parse(log.opened)) {
+      const page = byRef.get(ref);
+      if (page && log.at >= page.from && log.at < page.to) page.opened = true;
+    }
+  }
+  s.charts.push({ title: "写成 30 天后，各类生产者的页面被搜到、被打开的比例", kind: "hbar", unit: "%",
+    labels: shown.map(([label, pages]) => `${label}（${pages.length} 页）`),
+    series: [
+      { name: "被搜到", values: shown.map(([, pages]) => ratio(pages.filter(p => p.found).length, pages.length)!) },
+      { name: "被打开", values: shown.map(([, pages]) => ratio(pages.filter(p => p.opened).length, pages.length)!) },
+    ] });
+  s.notes.push("按建页运行和来由分组，统计截至所选结束日已满 30 天的现存知识页，每组至少 5 页。建页后 30 天内，进过回答类检索前十算搜到，打开过检索结果或读过页面算打开。阅读按 UTC 日期计。");
+}
+
 /**
  * What the sweep and settled items nominated to keep, and what came of it (wiki/distill.ts): written as a
  * page, an experience, a skill or a data definition, merged into what was there, turned down, left for the owner;
@@ -314,11 +404,42 @@ export function knowledgeSection(c: Ctx, params: Record<string, string> = {}): S
  */
 export function distillSection(c: Ctx): Section {
   const s = section("distill");
-  const specific = runFiltered(c.f);
-  if (!c.owner || specific) { s.empty = "提名不按人、场景、模型记，这些筛选下不显示。"; return s; }
+  // Only this section needs ingest output. Keep the daily run query on its covering index.
+  const batches = c.runs.filter(r => r.kind === "ingest" && r.status === "done");
+  if (batches.length) {
+    const rows = iterate<{ id: string; output: string }>(c.app.db,
+      "select id, output from runs where kind = 'ingest' and status = 'done' and created_at >= ? and created_at < ?", c.f.start, c.f.end);
+    const outcomes = new Map<string, string>();
+    for (const { id, output } of rows) if (c.ids.has(id)) outcomes.set(id, JSON.parse(output).ingestOutcome);
+    for (const [key, label] of [["skipped", "精读前预判为不用读的批次"], ["merged", "合并等待后一次读完的批次"]] as const) {
+      const rs = batches.filter(r => outcomes.get(r.id) === key);
+      if (rs.length) s.metrics.push(metric(c, `distill:ingest:${key}`, label, rs.length, refs(rs), "批", "按精读批次排队的时间统计。"));
+    }
+  }
+  if (!c.owner || runFiltered(c.f)) {
+    if (!s.metrics.length) s.empty = "提名不按人、场景、模型记，这些筛选下不显示。";
+    return s;
+  }
   const scope = accessibleSpaces(c.app, c.viewer);
   const spaces = c.f.space ? [c.f.space] : scope;
   const st = distillStats(c.app, { from: c.f.start, to: c.f.end, spaces });
+  const pageLink = (id: string) => `#/wiki/${id.split("/").map(encodeURIComponent).join("/")}`;
+  const waiting = waitingForUse(c.app, spaces);
+  if (waiting.length) s.metrics.push(metric(c, "distill:waitingForUse", "材料变了、等用到再改的页", waiting.length,
+    waiting.map(p => ({ id: p.id, label: p.title, at: p.at, link: pageLink(p.id) })), "页", "按当前状态统计。明细列出引用材料变化的时间。"));
+  const writes = all<{ space_id: string; slug: string; at: string; run_id: string; input: string }>(c.app.db,
+    `select w.space_id, w.slug, w.at, w.run_id, r.input from page_writes w join runs r on r.id = w.run_id and r.space_id = w.space_id
+     where r.kind = 'wiki-lint' and w.at >= ? and w.at < ? order by w.at`, c.f.start, c.f.end);
+  const rewritten = new Map<string, RecordRef>();
+  for (const w of writes) {
+    if (spaces && !spaces.includes(w.space_id)) continue;
+    const input = json<{ onUse?: boolean; pages?: string[] }>(w.input, {});
+    if (!input.onUse || !input.pages?.includes(w.slug)) continue;
+    const id = `${w.space_id}/${w.slug}`;
+    rewritten.set(id, { id, label: id, at: w.at, link: pageLink(id), run: w.run_id });
+  }
+  if (rewritten.size) s.metrics.push(metric(c, "distill:rewrittenOnUse", "因为被用到而补改的页", rewritten.size,
+    [...rewritten.values()], "页", "按所选日期内实际写回的页面统计。同一页改过多次，明细只列最后一次。"));
   const STATUS = { pending: "待写", written: "已写", merged: "并进已有", rejected: "否了", owner: "要主人看", insufficient: "材料不足" } as Record<string, string>;
   const ref = (n: (typeof st.rows)[number]) => {
     const out = json<string[]>(n.result, [])[0] ?? "";
@@ -337,15 +458,36 @@ export function distillSection(c: Ctx): Section {
       const xs = st.rows.filter((n) => n.status === status);
       s.metrics.push(metric(c, `distill:${status}`, label, xs.length, xs.map(ref)));
     }
-    const used = st.used.filter((u) => u.uses > 0);
-    s.metrics.push(metric(c, "distill:used", "写成后被用上的", used.length, used.map((u) => ({ ...ref(u.n), value: u.uses })), undefined, "页面按之后被读的次数，记忆按之后被召回并用上的次数，口径条目按之后被回答或页面引用的次数；明细的值是次数。技能暂无使用次数。"));
-    s.metrics.push(metric(c, "distill:uses", "写成后被用的次数", st.used.reduce((n, u) => n + u.uses, 0), st.used.map((u) => ({ ...ref(u.n), value: u.uses }))));
+    const records = st.used.map(u => {
+      const item = ref(u.n);
+      const origin = c.canReadAllRuns && !c.f.space && u.r.startsWith("mem:") ? memoryOrigin(c.app, u.r.slice(4)) : null;
+      if (origin) item.label += ` · ${WRITE_ORIGINS[origin]}`;
+      return { ...item, value: u.uses };
+    });
+    const used = records.filter(r => r.value > 0);
+    s.metrics.push(metric(c, "distill:used", "写成后被用上的", used.length, used, undefined, "页面按之后被读的次数，记忆按之后被召回并用上的次数，口径条目按之后被回答或页面引用的次数；明细的值是次数。技能暂无使用次数。"));
+    s.metrics.push(metric(c, "distill:uses", "写成后被用的次数", st.used.reduce((n, u) => n + u.uses, 0), records));
     const pts = s.metrics.filter((m) => m.key.startsWith("distill:written:") || ["distill:merged", "distill:rejected", "distill:owner", "distill:pending", "distill:insufficient"].includes(m.key));
     s.charts.push({ title: "提名最后成了什么", kind: "hbar", labels: pts.map((m) => m.label), series: [{ name: "提名", values: pts.map((m) => m.value!) }], points: pts });
   }
   if (st.rechecks.length) {
     const rr = (xs: typeof st.rechecks) => xs.map((x) => ({ id: x.target, at: x.at, label: `${x.target.startsWith("mem:") ? "记忆" : "页面"} · ${x.pending ? "复核中" : x.changed ? "改了" : "没改"}`, link: x.target.startsWith("mem:") ? "#/memory" : `#/wiki/${x.target.slice(5).split("/").map(encodeURIComponent).join("/")}` }));
     s.metrics.push(metric(c, "distill:rechecks", "被纠正后送回复核的旧结论", st.rechecks.length, rr(st.rechecks)), metric(c, "distill:changed", "复核后改了的", st.rechecks.filter((x) => x.changed).length, rr(st.rechecks.filter((x) => x.changed)), undefined, "记忆被改写或撤回，页面经核对的重写已保存。"));
+  }
+  const wiki = findProposalKind("wiki.promote");
+  if (wiki) {
+    const proposals = all<ProposalRow>(c.app.db,
+      `select * from proposals where kind = ? and created_at >= ? and created_at < ?
+       and state in ('pending','applied','rejected') order by created_at desc, id`, wiki.id, c.f.start, c.f.end)
+      .map(proposalFromRow).filter(p => isWikiMerge(p.change) && p.from.level !== "library" && (!c.f.space || c.f.space === p.from.spaceId)
+        && (!scope || scope.includes(p.from.spaceId)) && proposalVisible(c.app, c.viewer, p));
+    const table = "提议合并的重复页";
+    if (proposals.length) for (const [state, col] of [["pending", "待决定"], ["applied", "已并"], ["rejected", "否了"]] as const) {
+      const records = proposals.filter(p => p.state === state).map(p => ({
+        id: p.ref.id, at: p.createdAt, label: p.title, link: `#/evolution?proposal=${encodeURIComponent(`${p.ref.kind}:${p.ref.id}`)}`,
+      }));
+      s.metrics.push(metric(c, `distill:merge:${state}`, `${table} · ${col}`, records.length, records, undefined, undefined, { table, row: "提议数", col }));
+    }
   }
   // Page writes the host turned back (wiki/checks.ts), by the role and model that submitted them.
   const refused = all<{ role: string; model: string | null; space_id: string; n: number }>(c.app.db,
@@ -362,15 +504,31 @@ export function distillSection(c: Ctx): Section {
     s.charts.push({ title: "被退回的页面写入，按角色和模型", kind: "hbar", unit: "次", labels: top.map(([who]) => who), series: [{ name: "退回", values: top.map(([, n]) => n) }] });
   }
   if (st.backfill.started && st.backfill.all) s.metrics.push(metric(c, "distill:backfill", "以前回扫过的件看过的占比", ratio(st.backfill.done, st.backfill.all), [], "%", `共 ${st.backfill.all} 件，看过 ${st.backfill.done} 件；回扫没有新回答要扫时，每天在回扫的时段里补看几批，最新的先。不受期间限制。`));
-  if (!s.metrics.length) s.empty = "这段时间还没有提名。回扫判完一件、事项收尾时，值得留下的会在这里出现。";
+  if (c.canReadAllRuns && !c.f.space) pageProducerChart(c, s);
+  if (!s.metrics.length && !s.charts.length) s.empty = "这段时间还没有提名。回扫判完一件、事项收尾时，值得留下的会在这里出现。";
   s.notes.push("过期按过期时间计，其余按提名时间计。结果是提名现在的状态。“写成后被用上”只算写成以后的使用。");
   return s;
 }
 
 export function sendsSection(c: Ctx): Section {
   const s = section("sends");
+  const heartbeat: Section["metrics"] = [];
+  let precheck = 0, gap = 0;
+  for (const { output } of iterate<{ output: string }>(c.app.db,
+    "select output from runs where kind='heartbeat' and status='done' and created_at>=? and created_at<?", c.f.start, c.f.end)) {
+    const { heartbeatDefer } = json<{ heartbeatDefer?: string }>(output, {});
+    if (heartbeatDefer === "precheck") precheck++;
+    if (heartbeatDefer === "gap") gap++;
+  }
+  const { wasted } = one<{ wasted: number }>(c.app.db,
+    "select count(*) wasted from decisions where scene='heartbeat' and taken=? and label='unneeded' and at>=? and at<?",
+    DECISION_SCENES.heartbeat.cautious, c.f.start, c.f.end)!;
+  if (precheck) heartbeat.push(metric(c, "sends:heartbeat:precheck", "巡检预查直接跳过的轮次", precheck, [], "轮"));
+  if (gap) heartbeat.push(metric(c, "sends:heartbeat:gap", "因为间隔没到而推后的轮次", gap, [], "轮"));
+  if (wasted) heartbeat.push(metric(c, "sends:heartbeat:wasted", "起了 Agent 但没有要说的轮次", wasted, [], "轮"));
+
   const rows = modelSendRows(c.app, c.f.from, c.f.to);
-  if (!rows.length) return { ...s, empty: "这段时间还没有记录。" };
+  if (!rows.length) return heartbeat.length ? { ...s, metrics: heartbeat } : { ...s, empty: "这段时间还没有记录。" };
 
   const days = Array.from({ length: c.f.days }, (_, i) => dayAdd(c.f.from, i));
   const daily = new Map(days.map(day => [day, { decision: 0, oneoff: 0, agent: 0 }]));
@@ -415,6 +573,7 @@ export function sendsSection(c: Ctx): Section {
   if (held) s.metrics.push(metric(c, "sends:held", "被上限拦下", held, [], "次"));
   if (input || output) s.metrics.push(metric(c, "sends:input", "输入 token", input, [], "token"),
     metric(c, "sends:output", "输出 token", output, [], "token"));
+  s.metrics.push(...heartbeat);
 
   const sites = [["decision", "决策模型"], ["oneoff", "一次性调用"], ["agent", "Agent 启动"]] as const;
   s.charts.push({ title: "每天发了多少次", kind: "area", stack: true, unit: "次", labels: days,

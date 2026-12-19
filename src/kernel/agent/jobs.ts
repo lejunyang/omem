@@ -546,10 +546,13 @@ registerHandler("thread-summary", async (ctx) => {
     : undefined;
   const r = await agent(ctx, "summarizer", t.spaceId, task, [t.spaceId]);
   const summary = r.text.trim();
-  if (summary) updateThread(ctx.app, threadId, {
-    summary, summaryAt: fresh[fresh.length - 1].createdAt,
-    ...(origins !== undefined && { settings: { summaryOrigins: { hash: sha256(summary), spaces: origins } } }),
-  });
+  if (summary) {
+    updateThread(ctx.app, threadId, {
+      summary, summaryAt: fresh[fresh.length - 1].createdAt,
+      ...(origins !== undefined && { settings: { summaryOrigins: { hash: sha256(summary), spaces: origins } } }),
+    });
+    ctx.event("summary-written", {});
+  }
   return { summary };
 });
 

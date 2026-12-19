@@ -2,15 +2,20 @@ import { larkConfig } from "../module/config.ts";
 import type { App } from "../../../../core/app.ts";
 import { all, one, run } from "../../../../core/db.ts";
 import { createSpace, findSpace, spaceFamily } from "../../../../core/spaces.ts";
-import { truncate } from "../../../../core/util.ts";
+import { truncate, zoneMidnight, zonedParts } from "../../../../core/util.ts";
 import { captureSpace } from "../../../../kernel/identity/capture-space.ts";
+import { audit } from "../../../../kernel/identity/permissions.ts";
 import { runReadScope, runUser } from "../../../../kernel/identity/run-subjects.ts";
 import { hostAccount, requireHostAccount } from "../../../../kernel/identity/space-jobs.ts";
 import { jsonIn } from "../../../../kernel/agent/backends/oneshot.ts";
+import { requireGuestSpec, type AgentSpec } from "../../../../kernel/agent/prompt/specs.ts";
+import { guestSession } from "../../../../kernel/agent/session/guest.ts";
+import { resolveThread } from "../../../../kernel/agent/session/threads.ts";
 import { runRole } from "../../../../kernel/agent/run/runner.ts";
 import { createRun, getRun, waitForRun, type RunContext } from "../../../../kernel/agent/run/runs.ts";
 import { replyOf } from "../../../../kernel/agent/types.ts";
 import { decidedBlocks, type CardBlock } from "../messages/lark-send.ts";
+import { botChannel } from "./lark-bots.ts";
 
 /**
  * Guest mode: someone who is not a user @-ing the bot in a group (or writing to it one-to-one),
@@ -32,6 +37,8 @@ export type GuestAsk = {
   context?: string;
   /** The space the group's messages go to. */
   groupSpace?: string;
+  guestSpec?: string;
+  topicId?: string;
   /** Only the gatekeeper's verdict: the assistant answers (ownerPresent = gated). */
   gateOnly?: boolean;
   /** The bot that was asked (lark.bots id; main when absent): it reads the chat's earlier messages. */
@@ -91,9 +98,14 @@ export function answersHumanGroupAsk(app: App, userId: string | null) {
  * Spaces a guest's question may read: the group's (unless personal) and the ones opened to guests,
  * each a business space with its repositories (like members' grants, auth/permissions.ts).
  */
-export function guestSpaces(app: App, groupSpace?: string): string[] {
+export function guestSpaces(app: App, groupSpace?: string, spec?: AgentSpec): string[] {
   const out: string[] = [];
   const g = groupSpace ? findSpace(app, groupSpace) : null;
+  // A dedicated profile names individual spaces. Neither related repositories nor general guest grants apply.
+  if (spec) {
+    const ids = [spec.space, ...spec.spaces, g?.kind !== "personal" ? g?.id : undefined];
+    return [...new Set(ids.filter((id): id is string => !!id && !!findSpace(app, id)))];
+  }
   const add = (id: string) => { for (const s of spaceFamily(app, id)) if (!out.includes(s)) out.push(s); };
   if (g && g.kind !== "personal") add(g.id);
   for (const id of larkConfig(app).guests.spaces) if (findSpace(app, id)) add(id);
@@ -110,11 +122,25 @@ export function emptyGuestSpace(app: App) {
   return "guest";
 }
 
+/**
+ * A question counts immediately. A pending run reserves a group reply until the gate decides.
+ * The JSON paths are written out: the index on the sender only serves a literal path.
+ */
+function countGuestRuns(app: App, since: string, key: "senderId" | "chatId", id: string, max: number, spec = "") {
+  if (key === "senderId")
+    return all(app.db, `select id from runs where kind='guest' and created_at>? and json_extract(input,'$.senderId')=?
+      and (?='' or json_extract(input,'$.guestSpec')=?) limit ?`, since, id, spec, spec, max).length;
+  return all(app.db, `select id from runs where kind='guest' and created_at>? and json_extract(input,'$.chatId')=?
+    and (?='' or json_extract(input,'$.guestSpec')=?)
+    and (status in ('queued','running') or (status='done' and json_extract(output,'$.answer')<>''))
+    limit ?`, since, id, spec, spec, max).length;
+}
+
 /** Questions from this sender in the last hour (refused and ignored ones count too). */
 export function recentAsks(app: App, senderId: string) {
   const since = new Date(Date.now() - 3600_000).toISOString();
   const max = larkConfig(app).guests.perHour;
-  return all(app.db, "select id from runs where kind='guest' and created_at>? and json_extract(input,'$.senderId')=? limit ?", since, senderId, max).length
+  return countGuestRuns(app, since, "senderId", senderId, max)
     + all(app.db, "select message_id from situation_guest_asks where sender_id=? and at>? limit ?", senderId, since, max).length;
 }
 
@@ -125,19 +151,38 @@ export function takeSituationGuestAsk(app: App, senderId: string, messageId: str
   return true;
 }
 
-/** Start the guest run; null when the sender is over the hourly limit. */
+/** A slash command and a question in the same topic address the same guest lane. */
+export function guestContext(app: App, q: Pick<GuestAsk, "bot" | "chatId" | "topicId" | "groupSpace">, spec?: AgentSpec) {
+  const { userId } = hostAccount(app);
+  const spaces = guestSpaces(app, q.groupSpace, spec);
+  const spaceId = spaces[0] ?? emptyGuestSpace(app);
+  const thread = spec && resolveThread(app, {
+    channel: botChannel(q.bot ?? "main"), chatId: q.chatId, topicId: q.topicId,
+    guestSpec: spec.name, spaceId, userId, title: `访客档案 ${spec.name}`,
+  }).thread;
+  return { userId, spaces, spaceId, thread };
+}
+
+/** Start the guest run; null when the sender or group has reached its limit. */
 export function askAsGuest(app: App, q: GuestAsk) {
+  const spec = q.guestSpec ? requireGuestSpec(app, q.guestSpec) : undefined;
+  if (spec) {
+    const zone = app.config.timezone;
+    const beforeToday = new Date(zoneMidnight(zonedParts(Date.now(), zone).date, zone).getTime() - 1).toISOString();
+    const { perDay, perChatDay } = spec.guest;
+    if (countGuestRuns(app, beforeToday, "senderId", q.senderId, perDay, spec.name) >= perDay ||
+        countGuestRuns(app, beforeToday, "chatId", q.chatId, perChatDay, spec.name) >= perChatDay) return null;
+  }
   if (recentAsks(app, q.senderId) >= larkConfig(app).guests.perHour) return null;
   // The bot runs the turn under the installation account. The external sender gets only guest grants.
-  const { userId } = hostAccount(app);
-  const spaces = guestSpaces(app, q.groupSpace);
+  const { userId, spaces, spaceId, thread } = guestContext(app, q, spec);
   const binding = q.groupSpace && q.chatType === "group" ? captureSpace(app, "lark", q.chatId, userId) : undefined;
   return createRun(app, {
     kind: "guest",
     userId,
-    spaceId: spaces[0] ?? emptyGuestSpace(app),
-    title: truncate(`${q.fromApp ? "机器人" : "访客"} ${q.senderName}：${q.text.replace(/\s+/g, " ")}`, 80),
-    input: { ...q, spaces, binding, fullAccess: larkConfig(app).guests.fullAccess },
+    spaceId, lane: thread?.id,
+    title: truncate(spec ? `访客档案 ${spec.name} 的回答 · ${q.senderName}` : `${q.fromApp ? "机器人" : "访客"} ${q.senderName}：${q.text.replace(/\s+/g, " ")}`, 80),
+    input: { ...q, spaces, binding, fullAccess: spec ? false : larkConfig(app).guests.fullAccess, threadId: thread?.id },
   });
 }
 
@@ -150,7 +195,7 @@ export async function waitGuest(app: App, runId: string): Promise<GuestVerdict |
 export async function guestRun(ctx: RunContext): Promise<GuestVerdict> {
   const { app, run } = ctx;
   const { userId } = requireHostAccount(app, runUser(app, run.id));
-  const q = run.input as GuestAsk & { spaces: string[]; binding?: string; fullAccess?: boolean };
+  const q = run.input as GuestAsk & { spaces: string[]; binding?: string; fullAccess?: boolean; threadId?: string };
   const spaceId = ctx.run.spaceId!;
   const spaces = q.spaces.length ? q.spaces : [spaceId];
   // Opening more spaces never expands an already queued turn. If an existing grant
@@ -159,7 +204,7 @@ export async function guestRun(ctx: RunContext): Promise<GuestVerdict> {
     requireHostAccount(app, runUser(app, run.id));
     if (q.binding && q.binding !== captureSpace(app, "lark", q.chatId, userId)) return false;
     if (!q.spaces.length) return spaceId === "guest";
-    const allowed = guestSpaces(app, q.groupSpace);
+    const allowed = guestSpaces(app, q.groupSpace, q.guestSpec ? requireGuestSpec(app, q.guestSpec) : undefined);
     return q.spaces.includes(spaceId) && q.spaces.every(id => allowed.includes(id))
       && runReadScope(app, run.id, q.spaces).length === q.spaces.length;
   };
@@ -190,10 +235,22 @@ export async function guestRun(ctx: RunContext): Promise<GuestVerdict> {
     "",
     q.note ?? "你最后写的文字会由机器人原样发给提问的人。",
   ].join("\n");
+  const spec = q.guestSpec ? requireGuestSpec(app, q.guestSpec) : undefined;
+  const session = spec && guestSession(app, q.threadId!, q.senderId, userId, spec, spaces);
   const fullAccess = q.fullAccess !== false && larkConfig(app).guests.fullAccess;
-  const r = await runRole(ctx.app, { role: "guest", userId, fullAccess, spaceId, spaces, readScope: spaces, task, runId: ctx.run.id, signal: ctx.signal, lark: { chats: [] }, onEvent: (e) => ctx.event(e.type, e) });
+  const r = await runRole(ctx.app, {
+    role: "guest", userId, fullAccess, spaceId, spaces, readScope: spaces, task, runId: ctx.run.id, signal: ctx.signal,
+    ...(session && { spec, guestTurn: true, guestSenderId: q.senderId, ...session.resume }),
+    lark: { chats: [] }, onEvent: (e) => ctx.event(e.type, e),
+  });
   if (!valid()) return expired;
-  return { verdict, reason, answer: replyOf(r).trim() };
+  let answer = replyOf(r).trim();
+  if (spec && session && answer) {
+    session.save(r);
+    if (session.first && spec.guest.notice) answer = `${spec.guest.notice}\n\n${answer}`;
+    audit(app, userId, "lark.guest-answer", q.chatId, { senderId: q.senderId, guestSpec: spec.name, runId: run.id });
+  }
+  return { verdict, reason, answer };
 }
 
 /**

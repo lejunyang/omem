@@ -4,6 +4,7 @@ import { findSpace } from "../../../core/spaces.ts";
 import { activeUser, findUser, listUsers, OWNER } from "../../../core/users.ts";
 import { json, now } from "../../../core/util.ts";
 import { getSource, ingestedTo } from "../store.ts";
+import { fixedReadingTier } from "./attention.ts";
 
 /**
  * A Feishu group several people here capture is kept once per space: the owner's copy, each member's,
@@ -86,7 +87,7 @@ export function sharedCopies(app: App, sourceId: string): { chatId: string; copi
 export function digested(app: App, sourceId: string) {
   try {
     const s = getSource(app, sourceId);
-    if (s.deletedAt || s.level?.level === "reference" || s.level?.level === "ignore") return false;
+    if (s.deletedAt || s.level?.level === "reference" || s.level?.level === "ignore" || fixedReadingTier(app, sourceId).tier === "store") return false;
     const space = findSpace(app, s.spaceId);
     return !!space && space.settings.autoIngest !== false && (space.kind !== "repo" || space.settings.autoIngest === true);
   } catch {

@@ -12,6 +12,7 @@ import { catalog, sourcesUnder } from "../sources/catalog.ts";
 import { queryText } from "./text-index.ts";
 import { searchRows } from "./read-process.ts";
 import { traceSearch } from "./trace.ts";
+import { unopenedWikiPages } from "./search-log.ts";
 import { entryScope, projectEntryHits } from "./entry-hits.ts";
 import { andNot, searchOff, sourceColumns, type SearchOff } from "./context-off.ts";
 import { closedClassOf } from "../../kernel/modules/context-classes.ts";
@@ -105,6 +106,7 @@ export type SearchOptions = {
 };
 
 const RRF_K = 60;
+const UNOPENED_PAGE_WEIGHT = 0.7;
 
 function spaceFilter(column: string, spaces?: string[], exclude: string[] = []) {
   if (!spaces?.length) return exclude.length ? { sql: ` and ${column} not in (${exclude.map(() => "?").join(",")})`, params: exclude } : { sql: "", params: [] as string[] };
@@ -242,6 +244,10 @@ function chunkHit(r: ChunkRow, query: string): Ranked["hit"] {
   };
 }
 type PageRow = { id: string; space_id: string; slug: string; title: string; summary: string; body: string; asks?: string };
+function pageRows(app: App, stage: string, ids: string[]) {
+  return searchRows<PageRow & { kind: string }>(app, stage,
+    "select id,space_id,slug,title,summary,body,kind from pages where id in (select value from json_each(?))", JSON.stringify(ids));
+}
 function pageHit(r: PageRow, query: string): Ranked["hit"] {
   return { type: "page", id: r.id, spaceId: r.space_id, title: r.title, path: r.slug, snippet: r.summary || snippet(r.body, query), ...matchedAsk(r.asks, query) };
 }
@@ -277,8 +283,7 @@ async function hydrateRoute(app: App, query: string, opts: SearchOptions, route:
   }
   const pages = ids("page");
   if (pages.length) {
-    const rows = await searchRows<PageRow & { kind: string }>(app, "plugin.pages",
-      "select id,space_id,slug,title,summary,body,kind from pages where id in (select value from json_each(?))", JSON.stringify(pages));
+    const rows = await pageRows(app, "plugin.pages", pages);
     // A plugin's refs to a page of a closed subclass are dropped here, before they are ranked (search/context-off.ts).
     for (const r of rows) if (!off.pages.length || !closedClassOf("pages", r)) add(pageHit(r, query));
   }
@@ -458,7 +463,7 @@ async function searchInner(app: App, query: string, input: SearchOptions): Promi
       const pageIds = vec.filter(h => h.type === "page").map(h => h.id);
       const memIds = vec.filter(h => h.type === "memory").map(h => h.id);
       const byKey = new Map<string, Ranked["hit"]>();
-      if (pageIds.length) for (const r of await searchRows<PageRow>(app, "asks.pages", "select id,space_id,slug,title,summary,body from pages where id in (select value from json_each(?))", JSON.stringify(pageIds))) byKey.set("page:" + r.id, pageHit(r, query));
+      if (pageIds.length) for (const r of await pageRows(app, "asks.pages", pageIds)) byKey.set("page:" + r.id, pageHit(r, query));
       if (memIds.length) for (const r of await searchRows<MemoryRow>(app, "asks.memories", `select id,space_id,kind,subject,content,status from memories where id in (select value from json_each(?)) ${opts.includeHistory ? "" : "and status='active'"}`, JSON.stringify(memIds))) byKey.set("memory:" + r.id, memoryHit(r));
       lists.push(vec.flatMap((v, rank) => {
         const key = v.type + ":" + v.id, hit = byKey.get(key);
@@ -494,7 +499,10 @@ async function searchInner(app: App, query: string, input: SearchOptions): Promi
   const shadow = shadowedFiles(app, opts.spaces, ov.overlays);
   const poolHits = [...fused.values()];
   const visibleHits = opts.shared ? poolHits.filter(opts.shared.filter(poolHits)) : poolHits;
-  const weighed = weigh(app, visibleHits.filter((h) => !(h.uri && shadow.get(h.spaceId)?.has(h.uri))), opts.spaces).sort((a, b) => b.score - a.score);
+  const weighed = weigh(app, visibleHits.filter((h) => !(h.uri && shadow.get(h.spaceId)?.has(h.uri))), opts.spaces);
+  const unopened = unopenedWikiPages(app, Date.now(), { hits: weighed, query });
+  for (const h of weighed) if (h.type === "page" && unopened.has(h.id)) h.score *= UNOPENED_PAGE_WEIGHT;
+  weighed.sort((a, b) => b.score - a.score);
   // A chunk of an original with an entry here is shown as the entry, checked through it, whoever else may read the original.
   const { hits, projected } = entry ? projectEntryHits(app, opts.userId, weighed, entry) : { hits: weighed, projected: null };
   // A symbol hit and a chunk covering the same lines are the same evidence.
@@ -546,7 +554,7 @@ async function searchInner(app: App, query: string, input: SearchOptions): Promi
     if (origin && !sameThing.has(origin)) sameThing.set(origin, h);
     if (out.length >= want) break;
   }
-  if (reranking) await rerankHits(app, query, out, opts);
+  if (reranking) await rerankHits(app, query, out, opts, unopened);
   out.splice(limit);
   // Which notes shaped what was returned (the review list is ordered by this).
   countNoteHits(app, out.flatMap((h) => h.noteIds ?? []));
@@ -562,7 +570,7 @@ async function searchInner(app: App, query: string, input: SearchOptions): Promi
  * whole, as the agent would read it; other hits by title and snippet. Without scores (off,
  * timed out, failed) the fused order stays.
  */
-async function rerankHits(app: App, query: string, hits: Hit[], opts: SearchOptions) {
+async function rerankHits(app: App, query: string, hits: Hit[], opts: SearchOptions, unopened: ReadonlyMap<string, number>) {
   const head = hits.slice(0, app.config.rerank.top);
   if (head.length < 2) return;
   const chunkIds = head.filter((h) => h.type === "chunk").map((h) => Number(h.id));
@@ -578,6 +586,12 @@ async function rerankHits(app: App, query: string, hits: Hit[], opts: SearchOpti
   const { scores, provider } = await rerankScores(app, query, candidates, opts);
   if (!scores) return;
   head.forEach((h, i) => (h.rerank = provider === "local" ? Math.round(scores[i] * 1000) / 1000 : scores[i]));
-  head.sort((a, b) => b.rerank! - a.rerank!);
+  // Preserve the provider's raw relevance. External rerankers can also return negative scores.
+  const relevance = (h: Hit) => {
+    const score = h.rerank!;
+    if (h.type !== "page" || !unopened.has(h.id)) return score;
+    return score < 0 ? score / UNOPENED_PAGE_WEIGHT : score * UNOPENED_PAGE_WEIGHT;
+  };
+  head.sort((a, b) => relevance(b) - relevance(a));
   hits.splice(0, head.length, ...head);
 }

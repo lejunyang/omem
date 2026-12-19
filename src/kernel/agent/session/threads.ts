@@ -11,6 +11,7 @@ import { recordCites } from "../../../context/sources/links/cites.ts";
 import { anchorAnswer } from "../../../context/sources/links/cite-anchors.ts";
 import { appendToSource } from "../../../context/sources/store.ts";
 import { clearPersonSessions } from "./person-sessions.ts";
+import { requireGuestSpec } from "../prompt/specs.ts";
 
 /**
  * A thread is one line of conversation the assistant keeps context for: a
@@ -142,7 +143,7 @@ export function findThread(app: App, id: string): Thread | null {
 
 /** Reading an earlier thread is a separate permission from taking part in this one. */
 export function canReadThread(app: App, userId: string | null, t: Thread | null): t is Thread {
-  return !!userId && !!t && canReadConversation(app, userId, { user_id: t.userId, space_id: t.spaceId });
+  return !!userId && !!t && !t.key?.startsWith("guest:") && canReadConversation(app, userId, { user_id: t.userId, space_id: t.spaceId });
 }
 
 export function backgroundThreads(app: App, t: Thread, userId: string | null) {
@@ -170,6 +171,8 @@ export type ChatSettings = {
   idleHours?: number;
   /** Agent spec that answers in this chat by default. */
   spec?: string;
+  /** /guest: the profile that answers guests in this group. */
+  guestSpec?: string;
   /** Feishu posting scope for threads of this chat (watched chats). */
   lark?: { chats: string[] | null; draft?: boolean };
   /** Watched chats: which spec handles which messages, and how it may reply. */
@@ -228,6 +231,7 @@ export function chatContextOf(cs: ChatSettings): ChatContext {
   return cs.context ?? (cs.mode === "chat" ? "chat" : "topic");
 }
 export function setChatSettings(app: App, channel: string, chatId: string, patch: ChatSettings) {
+  if (patch.guestSpec) requireGuestSpec(app, patch.guestSpec);
   const next = { ...chatSettings(app, channel, chatId), ...patch };
   for (const [k, v] of Object.entries(next)) if (v === undefined || v === null || v === "") delete (next as Record<string, unknown>)[k];
   run(app.db, "insert into chat_settings(channel,chat_id,settings) values(?,?,?) on conflict(channel,chat_id) do update set settings = excluded.settings", channel, chatId, JSON.stringify(next));
@@ -259,6 +263,8 @@ export function createThread(app: App, input: { spaceId: string; channel: string
 export type ThreadAddress = {
   channel: string;
   chatId: string;
+  /** A dedicated guest conversation, separate even when the chat normally shares all topics. */
+  guestSpec?: string;
   /** Topic / thread inside the chat (Feishu thread_id, Telegram message_thread_id). */
   topicId?: string | null;
   isGroup?: boolean;
@@ -274,17 +280,27 @@ export type ThreadAddress = {
  */
 export function resolveThread(app: App, addr: ThreadAddress): { thread: Thread; started: "new" | "renewed" | null } {
   const cs = chatSettings(app, addr.channel, addr.chatId);
-  if (addr.topicId) {
+  if (addr.topicId && !addr.guestSpec) {
     // Explicit work topics keep their own lane even in chat mode. Only isolatedTopic cuts off the group context.
     const own = one<Row>(app.db, `select * from conversations where channel=? and external_id=? and status='active'
       and (json_extract(settings,'$.isolatedTopic')=1 or json_extract(settings,'$.separatedFrom') is not null)
       order by updated_at desc limit 1`, addr.channel, `${addr.chatId}#${addr.topicId}`);
     if (own) return { thread: toThread(own), started: null };
   }
-  const key = chatContextOf(cs) !== "chat" && addr.topicId ? `${addr.chatId}#${addr.topicId}` : addr.chatId;
+  // Same-chat read grants compare the part before '#'. Keep guest profiles out of the ordinary chat.
+  const chat = addr.guestSpec ? `guest:${addr.guestSpec}:${addr.chatId}` : addr.chatId;
+  const key = (addr.guestSpec || chatContextOf(cs) !== "chat") && addr.topicId ? `${chat}#${addr.topicId}` : chat;
   // An isolated work topic waiting for its first reply has the chat's delivery key, but does not own the chat.
   const chatOnly = key === addr.chatId ? " and json_extract(settings, '$.isolatedTopic') is not 1" : "";
   const row = one<Row>(app.db, `select * from conversations where channel = ? and external_id = ? and status = 'active'${chatOnly} order by updated_at desc limit 1`, addr.channel, key);
+  const idleHours = cs.idleHours ?? app.config.sessions.idleHours;
+  const expired = row && idleHours > 0 && (Date.now() - Date.parse(row.updated_at)) / 3_600_000 > idleHours;
+  if (addr.guestSpec) {
+    if (row && !expired) return { thread: toThread(row), started: null };
+    if (row) archiveThread(app, row.id);
+    const thread = createThread(app, { channel: addr.channel, key, spaceId: addr.spaceId!, userId: addr.userId, title: addr.title });
+    return { thread, started: row ? "renewed" : "new" };
+  }
   const settings: ThreadSettings = { ...(cs.spec ? { spec: cs.spec } : {}), ...(cs.lark ? { lark: cs.lark } : {}) };
   if (!row) {
     const spaceId = cs.spaceId ?? addr.spaceId ?? captureSpace(app, addr.channel, addr.chatId, addr.userId);
@@ -293,9 +309,7 @@ export function resolveThread(app: App, addr: ThreadAddress): { thread: Thread; 
     return { thread: createThread(app, { spaceId, channel: addr.channel, key, title: addr.title, parentId: prev?.id ?? null, settings, userId: addr.userId }), started: "new" };
   }
   const t = toThread(row);
-  const idleHours = cs.idleHours ?? app.config.sessions.idleHours;
-  const idle = (Date.now() - Date.parse(t.updatedAt)) / 3_600_000;
-  if (key === addr.chatId && idleHours > 0 && idle > idleHours) {
+  if (key === addr.chatId && expired) {
     archiveThread(app, t.id);
     return { thread: createThread(app, { spaceId: t.spaceId, channel: addr.channel, key, title: addr.title, parentId: t.id, settings: { ...t.settings, links: [] }, userId: t.userId }), started: "renewed" };
   }
@@ -394,7 +408,7 @@ export function threadMessages(app: App, id: string, opts: { limit?: number; aft
 }
 
 export function listThreads(app: App, opts: { channel?: string; spaceId?: string; query?: string; limit?: number; includeArchived?: boolean; userId?: string } = {}) {
-  const where: string[] = [];
+  const where = ["(c.external_id is null or c.external_id not like 'guest:%')"];
   const params: (string | number)[] = [];
   if (opts.userId) where.push("c.user_id = ?") && params.push(opts.userId);
   if (!opts.includeArchived) where.push("c.status = 'active'");
@@ -403,7 +417,7 @@ export function listThreads(app: App, opts: { channel?: string; spaceId?: string
   if (opts.query) where.push("(c.title like ? or c.summary like ?)") && params.push(`%${opts.query}%`, `%${opts.query}%`);
   return all<Row & { messages: number }>(
     app.db,
-    `select c.*, (select count(*) from messages m where m.conversation_id = c.id) messages from conversations c ${where.length ? "where " + where.join(" and ") : ""} order by c.updated_at desc limit ?`,
+    `select c.*, (select count(*) from messages m where m.conversation_id = c.id) messages from conversations c where ${where.join(" and ")} order by c.updated_at desc limit ?`,
     ...params,
     opts.limit ?? 30,
   ).map((r) => ({ ...toThread(r), messages: r.messages }));

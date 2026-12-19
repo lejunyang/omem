@@ -78,20 +78,25 @@ function feishuAllowsSql(app: App, userId: string) {
 
 /** Only sources with known access. The caller must also check the space capability.
  * Selecting from this query before LIMIT keeps inaccessible sources out of counts and entire batches. */
-export function readableSourceQuery(app: App, userId: string, spaceId?: string, ids?: string[]) {
+export function readableSourceQuery(app: App, userId: string, spaceId?: string, ids?: string[], details = false) {
   const restricted = restrictedSourceFilter(app, userId);
   const feishu = feishuAllowsSql(app, userId);
-  const sql = `select sources.id from sources join spaces on spaces.id=sources.space_id
+  const columns = details ? "sources.id, sources.space_id, sources.title, sources.kind, sources.uri" : "sources.id";
+  const sql = `select ${columns} from sources join spaces on spaces.id=sources.space_id
     where ${ids ? "sources.id in (select value from json_each(?)) and " : ""}${restricted.sql}
-    ${spaceId ? "and sources.space_id=? and sources.deleted_at is null" : ""}
+    ${spaceId ? "and sources.space_id=?" : ""} ${spaceId || details ? "and sources.deleted_at is null" : ""}
     and ${feishu.sql}`;
   return { sql, params: [...(ids ? [JSON.stringify(ids)] : []), ...restricted.params, ...(spaceId ? [spaceId] : []), ...feishu.params] };
 }
 
-/** Source text a plugin may receive. */
-export function readableSourceIds(app: App, userId: string, ids: string[], spaceId?: string) {
-  const q = readableSourceQuery(app, userId, spaceId, ids);
-  return new Set(all<{ id: string }>(app.db, q.sql, ...q.params).map(r => r.id));
+export type SourceSummary = Pick<Row, "id" | "space_id" | "kind" | "uri"> & { title: string };
+
+/** A report can take the matching titles in the same indexed lookup as the permission check. */
+export function readableSourceIds(app: App, userId: string, ids: string[], spaceId?: string, details?: Map<string, SourceSummary>) {
+  const q = readableSourceQuery(app, userId, spaceId, ids, !!details);
+  const rows = all<SourceSummary>(app.db, q.sql, ...q.params);
+  if (details) for (const row of rows) details.set(row.id, row);
+  return new Set(rows.map(r => r.id));
 }
 
 /** Hidden IDs for a space's catalog and annotation queue, without checking individual rows. */
