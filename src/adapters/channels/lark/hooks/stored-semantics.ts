@@ -39,6 +39,11 @@ extend("lark", "storedChannelSemantics", {
     // The main bot's `ownerOpenId` is the installation's owner's; an extra bot's never stands in for it.
     return { primary: owner ? larkMainIds(app).ownerOpenId : null, extra };
   },
+  capturedGroup(app, chatId) {
+    const cursor = one<{ kind: string; chat_mode: string }>(app.db, "select kind,chat_mode from lark_cursors where chat_id=?", chatId);
+    const mode = cursor?.kind || cursor?.chat_mode;
+    if (mode) return mode === "group" || mode === "topic";
+  },
   speakersFrom(app, sourceId, from) {
     return all<{ sender_id: string }>(app.db,
       `select distinct m.sender_id from lark_messages m where m.sender_kind in ('user','owner') and m.sender_id is not null
@@ -50,6 +55,7 @@ extend("lark", "storedChannelSemantics", {
   participatedSince(app, chatId, userId, ids, since) {
     if (typeof since !== "number") {
       const { sourceId, from } = since;
+      let spoke = false;
       for (const m of iterate<{ sender_id: string; self: number; mentions: string }>(app.db,
         `select m.sender_id, m.mentions, case when m.sender_kind='owner'
           and (case when p.kind='personal' then p.owner_id=? else ?=1 end)
@@ -58,21 +64,23 @@ extend("lark", "storedChannelSemantics", {
          from lark_messages m left join sources s on s.id=m.source_id left join spaces p on p.id=s.space_id
          where m.chat_id=? and m.message_id in (select message_id from lark_message_lines where source_id=? and line>=?
            union select message_id from lark_messages where source_id=? and line>=?)`,
-        userId, Number(isOwner(app, userId)), userId, chatId, sourceId, from, sourceId, from))
-        if (m.self || ids.has(m.sender_id) || JSON.parse(m.mentions).some((mention: { id: string }) => ids.has(mention.id))) return true;
-      return false;
+        userId, Number(isOwner(app, userId)), userId, chatId, sourceId, from, sourceId, from)) {
+        if (JSON.parse(m.mentions).some((mention: { id: string }) => ids.has(mention.id))) return "mentioned";
+        if (m.self || ids.has(m.sender_id)) spoke = true;
+      }
+      return spoke && "spoke";
     }
     // 个人空间采集的“本人”是该成员，共享空间里是实例本人。
     if (one(app.db, `select 1 from lark_messages m left join sources s on s.id=m.source_id left join spaces p on p.id=s.space_id
       where m.chat_id=? and m.create_ms>? and m.sender_kind='owner'
         and (case when p.kind='personal' then p.owner_id=? else ?=1 end)
         and not exists(select 1 from identities i where i.channel='lark' and i.external_id=m.sender_id and i.user_id<>?) limit 1`,
-      chatId, since, userId, Number(isOwner(app, userId)), userId)) return true;
+      chatId, since, userId, Number(isOwner(app, userId)), userId)) return "spoke";
     if (!ids.size) return false;
     for (const id of ids)
-      if (one(app.db, "select 1 from lark_messages where sender_id=? and chat_id=? and create_ms>? limit 1", id, chatId, since)) return true;
+      if (one(app.db, "select 1 from lark_messages where sender_id=? and chat_id=? and create_ms>? limit 1", id, chatId, since)) return "spoke";
     for (const m of iterate<{ mentions: string }>(app.db, "select mentions from lark_messages where chat_id=? and create_ms>? and mentions!='[]'", chatId, since))
-      if (JSON.parse(m.mentions).some((mention: { id: string }) => ids.has(mention.id))) return true;
+      if (JSON.parse(m.mentions).some((mention: { id: string }) => ids.has(mention.id))) return "mentioned";
     return false;
   },
   isSyntheticOwnerMessage(app, { text, markAt }) {

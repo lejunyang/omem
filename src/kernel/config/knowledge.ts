@@ -74,6 +74,7 @@ export const knowledgeFields = {
     maxWaitMinutes: minutes.default(180),
     tiers: z.object({
       demoteAfterEmpty: z.number().int().min(0).default(3),
+      storeAfterEmpty: z.number().int().min(0).default(10),
       follow: readingTier(10, 30, 12),
       normal: z.object({
         quietMinutes: minutes.optional(),

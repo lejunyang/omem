@@ -1,11 +1,14 @@
 import type { App } from "../../../core/app.ts";
 import { iterate, run } from "../../../core/db.ts";
 import { zonedParts, zoneMidnight } from "../../../core/util.ts";
-import { ingestedTo, type Source } from "../store.ts";
+import { spaceJobUser } from "../../../kernel/identity/space-jobs.ts";
+import { ingestedTo, markIngestedTo, sourceLineCount, type Source } from "../store.ts";
 import { fixedReadingTier } from "./attention.ts";
 import { chatIdOf } from "./chat-brief.ts";
 import { activeReadingPace } from "./reading-pace.ts";
-import { automaticReadingTier, participated, readingOverride } from "./reading-tier.ts";
+import { automaticReadingTier, linkedItemReason, participated, readingOverride, supportsReadingTier } from "./reading-tier.ts";
+
+type Pin = ReturnType<typeof fixedReadingTier>;
 
 export type ReadingChoice = ReturnType<typeof automaticReadingTier> & {
   mode: "auto" | "fixed" | "demoted" | "temporary" | "condition";
@@ -14,7 +17,7 @@ export type ReadingChoice = ReturnType<typeof automaticReadingTier> & {
 };
 
 /** 历史参与能让会话进常规档。只有新发言、被 @ 或转到跟档才清掉连续读空次数。 */
-function automaticPace(app: App, source: Source, userId: string, from: number, empty: number, previous?: ReadingChoice) {
+function automaticPace(app: App, source: Source, userId: string, from: number, { empty, digestEmpty }: Pin, previous?: ReadingChoice) {
   const automatic = automaticReadingTier(app, source, userId, from);
   const chat = chatIdOf(source);
   const reset = empty > 0 && (automatic.tier === "follow" || (chat && participated(app, chat, userId, { sourceId: source.id, from })));
@@ -28,44 +31,71 @@ function automaticPace(app: App, source: Source, userId: string, from: number, e
     if (previous?.mode === "condition" && previous.expiresAt === expiresAt && previous.condition === condition)
       return { choice: previous, demoted, temporary };
   }
-  const active = automatic.tier === "normal" && threshold > 0 && count >= threshold;
+  const normalEmpty = reset ? 0 : empty - digestEmpty;
+  const active = automatic.tier === "normal" && threshold > 0 && normalEmpty >= threshold;
   const choice: ReadingChoice = active
-    ? { mode: "demoted", tier: "digest", reason: `连续 ${count} 次读完没有要留的` }
+    ? { mode: "demoted", tier: "digest", reason: `连续 ${normalEmpty} 次读完没有要留的` }
     : { ...automatic, mode: "auto" };
   return { choice, demoted: { active, count }, temporary };
 }
 
-export function scheduledReading(app: App, source: Source, userId: string, from: number, empty: number, previous?: ReadingChoice) {
-  const pace = automaticPace(app, source, userId, from, empty, previous);
-  if (empty !== pace.demoted.count) run(app.db, "update sources set reading_empty=0 where id=?", source.id);
+export function clearReadingEmpty(app: App, id: string) {
+  run(app.db, "update sources set reading_empty=0, reading_digest_empty=0 where id=?", id);
+}
+
+export function scheduledReading(app: App, source: Source, userId: string, from: number, pin: Pin, previous?: ReadingChoice) {
+  const pace = automaticPace(app, source, userId, from, pin, previous);
+  if (pin.empty !== pace.demoted.count) clearReadingEmpty(app, source.id);
   return pace;
 }
 
 /** 只在精读成功后记一次。上一轮读完时，下一批新行可能已经在等。 */
 export function recordReading(app: App, source: Source, userId: string, from: number, choice: ReadingChoice, kept: boolean) {
-  const threshold = app.config.ingest.tiers.demoteAfterEmpty;
-  const { empty } = fixedReadingTier(app, source.id);
+  const { demoteAfterEmpty: threshold, storeAfterEmpty } = app.config.ingest.tiers;
+  const { empty, digestEmpty } = fixedReadingTier(app, source.id);
   if (kept) {
-    if (empty) run(app.db, "update sources set reading_empty=0 where id=?", source.id);
-    return threshold > 0 && empty >= threshold;
+    if (empty) clearReadingEmpty(app, source.id);
+    return threshold > 0 && empty - digestEmpty >= threshold;
   }
-  if (!threshold) return false;
-  const normal = choice.expiresAt ? automaticReadingTier(app, source, userId, from).tier === "normal"
-    : choice.tier === "normal" || choice.mode === "demoted";
-  if (!normal) return false;
+  const base = choice.expiresAt ? automaticReadingTier(app, source, userId, from).tier
+    : choice.mode === "demoted" ? "normal" : choice.tier;
+  // 原本就在汇总档的读空只计入提议，日后换成工作群时仍按常规档原来的次数升降。
+  if (base === "digest" && storeAfterEmpty)
+    run(app.db, "update sources set reading_empty=reading_empty+1, reading_digest_empty=reading_digest_empty+1 where id=?", source.id);
+  if (base !== "normal" || !threshold) return false;
   run(app.db, "update sources set reading_empty=reading_empty+1 where id=?", source.id);
-  return empty + 1 >= threshold;
+  return empty - digestEmpty + 1 >= threshold;
+}
+
+/** 只入库也会推进游标。推进前只看这次追加的行，提示只给这份材料的精读用户。 */
+export function storeAppend(app: App, source: Source, pin: Pin) {
+  const end = sourceLineCount(app, source.id);
+  if (pin.tier === "store" && source.kind === "chat" && supportsReadingTier(source)) {
+    const from = ingestedTo(app, source.id) + 1;
+    if (from <= end) {
+      const userId = spaceJobUser(app, source.spaceId)!;
+      const chat = chatIdOf(source);
+      const signal = chat && participated(app, chat, userId, { sourceId: source.id, from });
+      const reason = signal === "mentioned" ? "最近有人 @ 你" : signal === "spoke" ? "你最近发过言" : linkedItemReason(app, source, userId);
+      if (reason) run(app.db, "update sources set reading_store_hint=? where id=?", JSON.stringify({ userId, reason }), source.id);
+    }
+  }
+  markIngestedTo(app, source.id, end);
 }
 
 /** 材料详情和数据页都看此刻的设置，只有排期和实际精读写入次数。 */
 export function readingPace(app: App, source: Source, userId: string) {
   const pin = fixedReadingTier(app, source.id);
   const override = readingOverride(app, source, pin);
-  if (override) return { ...override, demoted: { active: false, count: pin.empty },
-    temporary: source.kind === "chat" ? activeReadingPace(app, source.id) : null };
+  if (override) {
+    const hint = pin.hint && JSON.parse(pin.hint);
+    const reason = hint?.userId === userId ? `这个会话已改为只入库，${hint.reason}` : override.reason;
+    return { ...override, reason, ...(pin.by === "proposal" && { by: pin.by }), demoted: { active: false, count: pin.empty },
+      temporary: source.kind === "chat" ? activeReadingPace(app, source.id) : null };
+  }
   const done = ingestedTo(app, source.id);
   const from = done ? done + 1 : Number(source.meta.appendedFrom ?? 1);
-  const { choice: { tier, reason }, demoted, temporary } = automaticPace(app, source, userId, from, pin.empty);
+  const { choice: { tier, reason }, demoted, temporary } = automaticPace(app, source, userId, from, pin);
   return { tier, reason, fixed: false, demoted, temporary };
 }
 

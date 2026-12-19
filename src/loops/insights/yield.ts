@@ -3,6 +3,7 @@ import { personalSpaceId } from "../../core/users.ts";
 import { now } from "../../core/util.ts";
 import { effectiveLevel } from "../../context/sources/intake/attention.ts";
 import { readingPace } from "../../context/sources/intake/reading.ts";
+import type { ReadingStoreChange } from "../../context/sources/intake/reading-store.ts";
 import { getSource } from "../../context/sources/store.ts";
 import { runFiltered } from "./filters.ts";
 import { parseLineRef } from "../../context/sources/findings.ts";
@@ -16,6 +17,8 @@ import { hostAccount } from "../../kernel/identity/space-jobs.ts";
 import { readableSourceIds, type SourceSummary } from "../../kernel/identity/visibility.ts";
 import { classify } from "../../kernel/modules/context-classes.ts";
 import { runTaskLabel } from "../../kernel/modules/model-tasks.ts";
+import { proposalFromRow, type ProposalRow } from "../../kernel/proposals/repository.ts";
+import { proposalVisible } from "../../kernel/proposals/service.ts";
 import { aiOf, metric, originOf, ratio, refRun, refs, type Ctx } from "./counting.ts";
 import { section } from "./meta.ts";
 import type { RunRow } from "./slots.ts";
@@ -77,23 +80,43 @@ function storedSources(c: Ctx): RecordRef[] {
   return records;
 }
 
-// 当前档位跟材料详情一致。先按次数和到期时间取候选，只为可见的会话算档位。
-type Pace = { demoted: RecordRef[]; temporary: RecordRef[] };
+// 当前档位跟材料详情一致。待决定的会话要同时看得见材料和提议。
+type Pace = { demoted: RecordRef[]; temporary: RecordRef[]; fixed: RecordRef[]; adopted: number; pending: RecordRef[] };
 const paceByContext = new WeakMap<Ctx, Pace>();
 function currentPace(c: Ctx) {
   if (runFiltered(c.f)) return;
   const cached = paceByContext.get(c);
   if (cached) return cached;
-  const pace: Pace = { demoted: [], temporary: [] };
+  const pace: Pace = { demoted: [], temporary: [], fixed: [], adopted: 0, pending: [] };
   const threshold = c.app.config.ingest.tiers.demoteAfterEmpty;
-  const candidates = all<{ id: string }>(c.app.db,
-    `select id from sources where ? > 0 and reading_empty >= ? and kind = 'chat'
-     union select source_id from source_reading_pace where expires_at > ? and cancelled_at is null`, threshold, threshold, now());
-  if (candidates.length) for (const { id, title } of visibleMaterials(c, candidates.map(s => s.id)).values()) {
+  const candidates = all<{ id: string; updated_at: string; pinned: string | null }>(c.app.db,
+    `select id,updated_at,case when reading_tier='store' then reading_tier_by end as pinned from sources
+     where (kind='chat' and ((? > 0 and reading_empty - reading_digest_empty >= ?) or reading_tier='store'))
+     or id in (select source_id from source_reading_pace where expires_at > ? and cancelled_at is null)`, threshold, threshold, now());
+  const pending = new Map<string, { at: string; link: string }>();
+  for (const row of iterate<ProposalRow>(c.app.db, "select * from proposals where kind='reading-store' and state='pending'")) {
+    const p = proposalFromRow(row);
+    if (!proposalVisible(c.app, c.viewer, p)) continue;
+    const link = `#/evolution?proposal=${encodeURIComponent(`${p.ref.kind}:${p.ref.id}`)}`;
+    for (const chat of (p.change as ReadingStoreChange).chats) pending.set(chat.sourceId, { at: p.createdAt, link });
+  }
+  const visible = visibleMaterials(c, [...candidates.map(s => s.id), ...pending.keys()]);
+  for (const [id, proposal] of pending) {
+    const chat = visible.get(id);
+    if (chat?.kind === "chat") pace.pending.push({ id, label: chat.title, ...proposal });
+  }
+  for (const { id, updated_at, pinned } of candidates) {
+    const chat = visible.get(id);
+    if (!chat) continue;
+    const record = { id, at: updated_at, label: chat.title, link: `#/sources/${encodeURIComponent(id)}` };
+    if (chat.kind === "chat" && pinned) {
+      if (pinned === "proposal") pace.adopted++;
+      pace.fixed.push({ ...record, value: pinned === "proposal" ? "提议采纳" : "手动固定" });
+      continue;
+    }
     const source = getSource(c.app, id);
     const choice = readingPace(c.app, source, c.viewer);
     if (choice.fixed || choice.tier === "store") continue;
-    const record = { id, at: source.updatedAt, label: title, link: `#/sources/${encodeURIComponent(id)}` };
     if (choice.demoted.active) pace.demoted.push(record);
     if (choice.temporary) pace.temporary.push(record);
   }
@@ -104,7 +127,7 @@ function currentPace(c: Ctx) {
 export function hasYield(c: Ctx) {
   if (backgroundRuns(c).length || storedSources(c).length) return true;
   const pace = currentPace(c);
-  return !!(pace?.demoted.length || pace?.temporary.length);
+  return !!(pace?.demoted.length || pace?.temporary.length || pace?.fixed.length || pace?.pending.length);
 }
 
 // 一个版本一批。聊天按行号排序，重叠的区间并在一起；只相邻的两次读取各算各的。
@@ -289,7 +312,19 @@ export function yieldSection(c: Ctx): Section {
     s.metrics.push(metric(c, "yield:pace:demoted", "当前自动降档的会话", pace.demoted.length, pace.demoted, "个"),
       metric(c, "yield:pace:temporary", "生效中的临时设置", pace.temporary.length, pace.temporary, "个"));
   }
-  if (!runs.size) return s;
+  // 固定以后就不再排精读。所选时段里没有精读运行时，也能查到当前设置和待决定的提议。
+  const withStoreCounts = () => {
+    if (pace && (groups.has("ingest") || pace.fixed.length || pace.pending.length)) {
+      const table = "按运行种类", row = runTaskLabel("ingest") ?? KIND_LABEL.ingest;
+      s.metrics.push(
+        metric(c, "yield:pace:storeFixed", `${row} · 当前固定为只入库`, pace.fixed.length, pace.fixed, "个",
+          `其中 ${pace.adopted} 个会话来自已采纳的提议。`, { table, row, col: "当前固定为只入库" }),
+        metric(c, "yield:pace:storePending", `${row} · 待决定的只入库会话`, pace.pending.length, pace.pending, "个",
+          "一条提议里有几个会话就算几个。", { table, row, col: "待决定的只入库会话" }));
+    }
+    return s;
+  };
+  if (!runs.size) return withStoreCounts();
   const { counts, writes, reads, materials, tiers, follows, accounts, materialAgent, materialIngest, watchItems } = results(c, runs);
   const usage = tokenUsage(c);
   for (const [kind, rows] of [...groups].sort((a, b) => b[1].length - a[1].length)) {
@@ -349,5 +384,5 @@ export function yieldSection(c: Ctx): Section {
   s.notes.push("按运行创建日期统计。做完时没有写入记录、也没发通知，算安静结束。占比和用量覆盖率都以启动次数为分母。",
     "输入只加每次运行最后一次报的分项用量。新记忆只算第一版，事项更新按每次运行改过的事项数，事项变化按精读跟进时新记的条数，页面按保存次数。",
     "至少两类后台任务读过同一份材料的同一版本才算一份。聊天按重叠的行合并，同一批里每次运行只算一次。");
-  return s;
+  return withStoreCounts();
 }

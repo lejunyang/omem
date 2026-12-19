@@ -21,7 +21,7 @@ export function readingOverride(app: App, source: Source, pin = fixedReadingTier
   const level = source.level?.level;
   if (level === "reference" || level === "ignore")
     return { tier: "store" as const, reason: `关注级别为${LEVEL_LABELS[level]}`, fixed: !!pin.tier };
-  if (pin.tier) return { tier: pin.tier, reason: pin.by === "owner" ? "本人手动固定" : "成员手动固定", fixed: true };
+  if (pin.tier) return { tier: pin.tier, reason: pin.by === "proposal" ? "采纳提议后固定" : pin.by === "owner" ? "本人手动固定" : "成员手动固定", fixed: true };
 }
 
 export function supportsReadingTier(source: Pick<Source, "kind" | "uri">) {
@@ -56,7 +56,7 @@ function speakerWorksOnItem(app: App, sourceId: string, userId: string, from: nu
   }));
 }
 
-/** 自动定档看近两周，恢复档位只看这份材料的未读行。 */
+/** 自动定档看近两周，只入库提议看近 30 天，恢复档位只看这份材料的未读行。 */
 export function participated(app: App, chatId: string, userId: string, since: number | { sourceId: string; from: number }) {
   const ids = new Set(openIdsOf(app, userId, findUser(app, userId)?.email));
   const stored = storedChannelSemantics("lark");
@@ -67,23 +67,27 @@ export function participated(app: App, chatId: string, userId: string, since: nu
   return stored.participatedSince(app, chatId, userId, ids, since);
 }
 
-export function automaticReadingTier(app: App, source: Source, userId: string, from: number): { tier: Exclude<ReadingTier, "store">; reason: string } {
+export function linkedItemReason(app: App, source: Source, userId: string) {
+  if (!contextActive("items")) return;
   const chat = chatIdOf(source);
-  const items = contextActive("items");
-  const people = contextActive("people");
-  if (items) {
-    const ordinary = ({ id }: { id: string }) => !classify("items", getItem(app, id)).length;
-    if (chat ? chatOpenItems(app, chat, userId).some(ordinary) : directlyReferenced(app, source.id, userId))
-      return { tier: "follow", reason: "有未结事项关联这份材料" };
-    if (source.kind === "chat" && extensions("ingestItemsFollowing").some(following => following(app, source.id, userId).some(ordinary)))
-      return { tier: "follow", reason: "有未结事项在跟这个会话" };
-  }
+  const ordinary = ({ id }: { id: string }) => !classify("items", getItem(app, id)).length;
+  if (chat ? chatOpenItems(app, chat, userId).some(ordinary) : directlyReferenced(app, source.id, userId))
+    return "有未结事项关联这份材料";
+  if (source.kind === "chat" && extensions("ingestItemsFollowing").some(following => following(app, source.id, userId).some(ordinary)))
+    return "有未结事项在跟这个会话";
+}
+
+export function automaticReadingTier(app: App, source: Source, userId: string, from: number): { tier: Exclude<ReadingTier, "store">; reason: string } {
+  const linked = linkedItemReason(app, source, userId);
+  if (linked) return { tier: "follow", reason: linked };
   if (source.kind !== "chat") return { tier: "normal", reason: "这份材料按常规整理" };
+  const chat = chatIdOf(source);
+  const people = contextActive("people");
   if (chat) for (const watch of extensions("ingestChatWatch")) {
     const reason = watch(app, chat, userId);
     if (reason) return { tier: "follow", reason };
   }
-  if (items && people && speakerWorksOnItem(app, source.id, userId, from))
+  if (contextActive("items") && people && speakerWorksOnItem(app, source.id, userId, from))
     return { tier: "follow", reason: "本批发言人正在做未结事项或是其中的关键人" };
   const code = chat && people ? profileFacts(app, userId, `chat:${chat}`).find(f => f.aspect === "kind")?.kindCode : undefined;
   if (code === "temporary" || code === "project" || code === "duty") return { tier: "normal", reason: "群画像标为工作类" };
