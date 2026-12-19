@@ -1137,7 +1137,7 @@ CREATE INDEX item_stage_log_item_at on item_stage_log(item_id,at);
 CREATE INDEX person_stages on item_stages(assignee);
 
 -- index: flow_runner_deadlines
-CREATE INDEX flow_runner_deadlines on item_stages(omem_compat.json_extract(control,'$.runnerDeadline'))
+CREATE INDEX flow_runner_deadlines on item_stages(omem_compat.json_numeric(control,'$.runnerDeadline'))
      where state='doing' and omem_compat.json_numeric(control,'$.reported') is distinct from  1;
 
 -- index: doing_flow_stages

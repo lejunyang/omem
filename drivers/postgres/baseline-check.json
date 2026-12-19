@@ -285,6 +285,7 @@
     "catalogue",
     "glob",
     "json_each_j",
+    "json_each_array",
     "typeof",
     "miss_knowledge_query"
   ]

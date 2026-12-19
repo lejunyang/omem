@@ -12,8 +12,8 @@ import { applyShare, authorizeShare, closeShareReview, prepareShare, notifyShare
 import { notify } from "../../../kernel/asks/notify.ts";
 import { expandTools } from "../../../agents/tool-help.ts";
 import { OWNER, userName } from "../../../core/users.ts";
-import { contentVersion, recordChoice } from "../../items/choices.ts";
-import { proposalContent, proposalTarget, type ProposalKind } from "./store.ts";
+import { recordChoice } from "../../items/choices.ts";
+import { profileBodyVersion, proposalContent, proposalTarget, type ProposalKind } from "./store.ts";
 import { decidedByCapability, decidesProfileChanges, decidesProfileKind } from "./deciders.ts";
 
 type Row = { id: string; target: string; kind: ProposalKind; body: string; status: string; run_id: string | null };
@@ -109,7 +109,7 @@ export function rejectProposal(app: App, id: string, actor: Decider, reason?: st
   if (p.kind === "share") authorizeShare(app, id, proposalContent.share.parse(JSON.parse(p.body)), by, askId);
   const r = run(app.db, "update profile_proposals set status = 'rejected', resolved_at = ?, resolved_by = ? where id = ? and status = 'pending'", now(), by, id);
   if (!r.changes) throw new HttpError(404, "没有待处理的这条建议");
-  const version = p.kind === "share" ? offeredVersion(proposalContent.share.parse(JSON.parse(p.body))) : contentVersion(p.body);
+  const version = p.kind === "share" ? offeredVersion(proposalContent.share.parse(JSON.parse(p.body))) : profileBodyVersion(p.kind, p.body);
   recordChoice(app, { userId: p.kind === "share" ? by : OWNER, kind: "profile", target: proposalTarget(p), version, choice: "drop", via: askId ? "ask" : by === "owner" || p.kind === "share" ? "web" : by });
   if (p.kind === "skill") {
     const s = proposalContent.skill.safeParse(JSON.parse(p.body));

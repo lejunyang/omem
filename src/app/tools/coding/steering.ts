@@ -2,7 +2,7 @@ import { z } from "zod";
 import { moduleDef } from "../../../kernel/tools/registry.ts";
 import { executionSchema, validateExecution, type Execution } from "../../../kernel/agent/execution.ts";
 import { beneficiaryFor } from "../../../kernel/identity/run-subjects.ts";
-import { HttpError } from "../../../core/util.ts";
+import { HttpError, sameJson } from "../../../core/util.ts";
 import { policyScope } from "../../../kernel/agent/prompt/ai-policy.ts";
 import { queueBranchSync, normalizeBranchSync } from "../../../loops/coding/branch/code-round-sync.ts";
 import { getRun, runUser } from "../../../kernel/agent/run/runs.ts";
@@ -86,9 +86,9 @@ export function registerCodeSteeringTools() {
           return `已登记同步和 ${task?.task.title ?? "本人补充"}，接手后先同步再改（${task?.next?.id ?? round.id}）。${switched}`;
         }
         const root = String(round.input.continueFrom ?? round.id);
-        const before = JSON.stringify(getRun(ctx.app, root).output.branchSyncRequests);
+        const before = getRun(ctx.app, root).output.branchSyncRequests;
         const next = await requestCodeSync(ctx.app, round.id, a.sync, userId);
-        const duplicate = before === JSON.stringify(getRun(ctx.app, root).output.branchSyncRequests);
+        const duplicate = sameJson(before, getRun(ctx.app, root).output.branchSyncRequests);
         const message = `${duplicate ? "同样的同步已登记，没有重复添加" : "已登记待同步请求"}（${next.id}）：${next.input.syncOnly ? "没有待做的项，只同步" : stage === "coding" ? "编码 Agent 下次调用 omem 工具时收到，先同步再做依赖它的修改" : "交给接手的编码会话，先同步再做依赖它的修改"}。`;
         return [message, a.task?.trim() ? await messageRound(ctx, a) : "", switched].filter(Boolean).join("\n");
       }

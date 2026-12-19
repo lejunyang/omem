@@ -65,6 +65,8 @@ describe.skipIf(!!pgReason)("PostgreSQL module migrations" + (pgReason ? `（${p
   const scripts = () => {
     const dir = mkdtempSync(join(tmpdir(), "omem-module-sql-")); homes.push(dir);
     for (const name of ["compat.sql", "triggers.sql", "text-index-state.sql", "text-index.sql"]) copyFileSync(join(schemaDir(), name), join(dir, name));
+    mkdirSync(join(dir, "migrations"));
+    copyFileSync(join(schemaDir(), "migrations/0297-compat-indexes.sql"), join(dir, "migrations/0297-compat-indexes.sql"));
     mkdirSync(join(dir, "modules", "fixture"), { recursive: true });
     return dir;
   };

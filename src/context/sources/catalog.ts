@@ -56,7 +56,8 @@ function wikiData(app: App): WikiData {
   const hit = wikiCaches.get(app);
   if (hit && Date.now() - hit.at < CATALOG_TTL_MS) return hit;
   stats.wikiReads++;
-  const wiki = new Map(all<WikiRow>(app.db, "select token, wiki_space_id, parent_token, title, obj_type, node_type, has_child, error from wiki_nodes").map((r) => [r.token, r]));
+  // Both tree builders visit uncaptured siblings in insertion order, including after a title update.
+  const wiki = new Map(all<WikiRow>(app.db, "select token, wiki_space_id, parent_token, title, obj_type, node_type, has_child, error from wiki_nodes order by rowid").map((r) => [r.token, r]));
   const wikiNames = new Map(all<{ id: string; name: string }>(app.db, "select id, name from wiki_spaces").map((r) => [r.id, r.name]));
   // A knowledge base the owner is not a member of: Feishu gives neither its name nor the folders above
   // the shared pages (131006). It is titled by the top-most page known in it until the owner names it.
