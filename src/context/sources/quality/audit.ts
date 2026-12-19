@@ -12,6 +12,8 @@ import { readPage } from "../../wiki/store.ts";
 import { checkPublished, FACT_KINDS, pageChecks, type Finding } from "../../wiki/verify.ts";
 import { auditLevel, levelCandidates } from "./levels.ts";
 import { aiText, aiTextLabel } from "../../../kernel/agent/ai/model-names.ts";
+import { classify } from "../../../kernel/modules/context-classes.ts";
+import { pageKind } from "../../../kernel/modules/plugins/catalog/formats.ts";
 import { moduleEnabled } from "../../../kernel/modules/switch.ts";
 
 /**
@@ -20,8 +22,8 @@ import { moduleEnabled } from "../../../kernel/modules/switch.ts";
  *
  * - What: Wiki pages whose latest version an agent wrote outside a checked writing run — while taking
  *   material in, fixing pages after a source changed, distilling, answering (page_writes says who
- *   wrote what). Pages written by `wiki-write` were checked before they were saved and are left out,
- *   except one whose check did not finish (published as `unchecked`, wiki/verify.ts): it comes first.
+ *   wrote what). From `wiki-write` take split pages and pages published with an unfinished or
+ *   disabled check or with findings still open (wiki/verify.ts).
  * - Which: pages written by a run another of whose pages was found wrong, or was corrected by the
  *   owner, come first; then pages that runs which answer or act actually read (page_reads); the rest
  *   at random. At most `max` a night and `perPipeline` from one kind of run.
@@ -60,21 +62,39 @@ export type Candidate = {
   runId: string | null;
   ai: string;
   reads: number;
-  /** 0 a sibling of a wrong page (or a page whose own check before publishing did not finish), 1 of a page the owner corrected, 2 read by answering runs, 3 the rest. */
+  /** 0 wrong sibling or unfinished check, 1 corrected sibling or split/off/open page, 2 read by answering runs, 3 the rest. */
   rank: number;
   why: string;
 };
 
 const daysAgo = (at: number, days: number) => new Date(at - days * 86400_000).toISOString();
 
+function wikiWritePriority(app: App, spaceId: string, slug: string, kind: string, runId: string) {
+  const check = pageChecks(app, spaceId, slug).find(c => c.runId === runId);
+  if (check?.status === "unchecked") return { rank: 0, why: "写作时没有核对完" };
+  if (check?.status === "passed" || classify("pages", { slug, kind }).length || pageKind(spaceId, kind)) return null;
+  if (check?.status === "off") return { rank: 1, why: "这个空间关了核对" };
+  if (check?.status === "open") return { rank: 1, why: `核对后仍有 ${check.open.length} 条意见照发` };
+
+  // Only the brief's page gets a check record. A split page was first written by this same run.
+  const writer = one<{ input: string }>(app.db,
+    `select r.input from runs r join pages p on p.space_id = r.space_id
+     where r.id = ? and p.id = ?
+       and r.id = (select w.run_id from page_writes w where w.space_id = p.space_id and w.slug = p.slug
+                   and w.at <= p.created_at order by w.id limit 1)`, runId, `${spaceId}/${slug}`);
+  const from = json<{ brief?: { slug: string } }>(writer?.input, {}).brief?.slug;
+  return from && from !== slug ? { rank: 1, why: `从 ${from} 页拆出来的新页` } : null;
+}
+
 /** Pages an agent wrote lately on its own that no audit has looked at in this version (one the checker did not finish gets a second try, not a third). */
 export function auditCandidates(app: App, at = Date.now(), spaces: string[] | null = null): Candidate[] {
   // Pages are checked by the wiki module's checker: while it is off only levels are audited.
   if (!moduleEnabled("wiki")) return [];
   const cfg = app.config.quality.audit;
-  const rows = all<{ space_id: string; slug: string; at: string; run_id: string | null; kind: string | null; ai: string | null }>(
+  const rows = all<{ space_id: string; slug: string; at: string; run_id: string | null; kind: string | null; ai: string | null; page_kind: string | null }>(
     app.db,
-    `select w.space_id, w.slug, w.at, w.run_id, r.kind, r.ai from page_writes w left join runs r on r.id = w.run_id
+    `select w.space_id, w.slug, w.at, w.run_id, r.kind, r.ai, p.kind as page_kind
+     from page_writes w join pages p on p.id = w.space_id || '/' || w.slug left join runs r on r.id = w.run_id
      where w.at > ? and w.actor = 'agent'
        and w.id = (select max(x.id) from page_writes x where x.space_id = w.space_id and x.slug = w.slug)
        and not exists (select 1 from quality_audits a where a.space_id = w.space_id and a.target = w.slug and a.written_at >= w.at and a.verdict != 'unchecked')
@@ -82,12 +102,13 @@ export function auditCandidates(app: App, at = Date.now(), spaces: string[] | nu
     daysAgo(at, cfg.lookbackDays),
   ).flatMap((r) => {
     if (r.kind === "quality-audit" || (spaces && !spaces.includes(r.space_id))) return [];
-    if (r.kind !== "wiki-write") return [{ ...r, unchecked: false }];
-    // A writing run checks its page before saving; only a page whose check did not finish still needs a look.
-    return r.run_id && pageChecks(app, r.space_id, r.slug).find((c) => c.runId === r.run_id)?.status === "unchecked" ? [{ ...r, unchecked: true }] : [];
+    const kind = r.page_kind ?? "page";
+    if (!kind || kind === "index" || kind === "log" || r.slug === "index" || r.slug.endsWith("/index")) return [];
+    const priority = r.kind === "wiki-write" ? wikiWritePriority(app, r.space_id, r.slug, kind, r.run_id!) : null;
+    if (r.kind === "wiki-write" && !priority) return [];
+    return [{ ...r, priority }];
   });
   if (!rows.length) return [];
-  const kinds = new Map(all<{ space_id: string; slug: string; kind: string | null }>(app.db, "select space_id, slug, kind from pages").map((p) => [`${p.space_id}/${p.slug}`, p.kind ?? "page"]));
   const reads = new Map(
     all<{ space_id: string; slug: string; n: number }>(app.db, "select space_id, slug, sum(n) n from page_reads where day >= ? group by space_id, slug", daysAgo(at, READ_DAYS).slice(0, 10)).map((r) => [`${r.space_id}/${r.slug}`, r.n]),
   );
@@ -104,12 +125,9 @@ export function auditCandidates(app: App, at = Date.now(), spaces: string[] | nu
   const out: Candidate[] = [];
   for (const r of rows) {
     const key = `${r.space_id}/${r.slug}`;
-    const kind = kinds.get(key);
-    // Gone since, an index, a running log (work state, a people card's history): nothing to check against sources.
-    if (!kind || kind === "index" || kind === "log" || r.slug === "index" || r.slug.endsWith("/index")) continue;
     if (findSpace(app, r.space_id)?.kind === "worktree") continue;
     const n = reads.get(key) ?? 0;
-    const sibling = r.unchecked || (r.run_id && wrongRuns.has(r.run_id)) ? 0 : r.run_id && correctedRuns.has(r.run_id) ? 1 : n > 0 ? 2 : 3;
+    const rank = r.priority?.rank ?? (r.run_id && wrongRuns.has(r.run_id) ? 0 : r.run_id && correctedRuns.has(r.run_id) ? 1 : n > 0 ? 2 : 3);
     out.push({
       spaceId: r.space_id,
       slug: r.slug,
@@ -118,8 +136,8 @@ export function auditCandidates(app: App, at = Date.now(), spaces: string[] | nu
       runId: r.run_id,
       ai: aiName(r.ai),
       reads: n,
-      rank: sibling,
-      why: r.unchecked ? "写作时没有核对完" : ["同一次运行写的另一页抽检出了事实问题", "本人改过同一次运行写的另一页", `近 ${READ_DAYS} 天被读过 ${n} 次`, "随机抽到"][sibling],
+      rank,
+      why: r.priority?.why ?? ["同一次运行写的另一页抽检出了事实问题", "本人改过同一次运行写的另一页", `近 ${READ_DAYS} 天被读过 ${n} 次`, "随机抽到"][rank],
     });
   }
   return out;
@@ -133,7 +151,7 @@ function aiName(ai: string | null) {
 /**
  * Tonight's sample. Flagged kinds of run are audited in full (up to `strictMax` pages in all); the
  * others share `max`, at most `perPipeline` each — except pages that came to the front because a
- * sibling was wrong or corrected, which are taken while `max` lasts.
+ * sibling was wrong or corrected or a check did not finish, which are taken while `max` lasts.
  */
 export function pickSamples(cands: Candidate[], opts: { max: number; perPipeline: number; strictMax: number; flagged: Set<string> }, rand: () => number = Math.random): Candidate[] {
   const order = cands.map((c) => ({ c, r: rand() })).sort((a, b) => a.c.rank - b.c.rank || b.c.reads - a.c.reads || a.r - b.r).map((x) => x.c);
@@ -148,7 +166,8 @@ export function pickSamples(cands: Candidate[], opts: { max: number; perPipeline
       strict++;
       taken.push(c.rank < 2 ? c : { ...c, why: `这类运行写的页面在加严，每页都看；${c.why}` });
     } else {
-      if (normal >= opts.max || (c.rank >= 2 && n >= opts.perPipeline)) continue;
+      const exempt = c.rank === 0 || (c.rank === 1 && c.pipeline !== "wiki-write");
+      if (normal >= opts.max || (!exempt && n >= opts.perPipeline)) continue;
       normal++;
       taken.push(c);
     }
@@ -194,7 +213,7 @@ export function updateFlags(app: App, at = Date.now()): { flagged: string[]; add
   const added: PipelineStats[] = [];
   const cleared: PipelineStats[] = [];
   for (const s of pipelineStats(app, at)) {
-    // Of writing runs only the pages whose own check did not finish are looked at: no figure for the kind.
+    // The audit only sees selected exceptions from wiki-write, so it cannot flag the whole pipeline.
     if (s.pipeline === "level" || s.pipeline === "wiki-write") continue;
     if (s.accuracy === null || s.ok + s.style + s.wrong < cfg.minSamples) continue;
     if (s.accuracy < cfg.threshold && !before.has(s.pipeline)) after.add(s.pipeline), added.push(s);

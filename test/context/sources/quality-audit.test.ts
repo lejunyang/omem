@@ -10,6 +10,7 @@ import { auditCandidates, flaggedPipelines, pickSamples, pipelineStats, qualityO
 import { aiText, aiTextLabel } from "../../../src/kernel/agent/ai/model-names.ts";
 import { saveProbe } from "../../../src/loops/improve/probe.ts";
 import { writePage } from "../../../src/context/wiki/store.ts";
+import { recordCheck } from "../../../src/context/wiki/verify.ts";
 import { pgMode, testApp } from "../../helpers.ts";
 import { postgresPlan, usesIndex } from "../../db-backends.ts";
 
@@ -66,6 +67,49 @@ it("takes pages whose latest version an agent wrote outside a checked writing ru
   run(app.db, "delete from quality_audits where target = 'cases/a'");
   // Older than the look-back: left alone.
   run(app.db, "update page_writes set at = ?", new Date(Date.now() - 5 * 86400_000).toISOString());
+  expect(auditCandidates(app)).toEqual([]);
+});
+
+it("prioritizes split, off and open Wiki pages within the nightly and per-pipeline limits", () => {
+  const app = setup();
+  write(app, "popular", { runId: runOf(app, "ingest") });
+  run(app.db, "insert into page_reads(space_id, slug, day, n) values('personal', 'popular', ?, 20)", new Date().toISOString().slice(0, 10));
+  const finding = { kind: "cite", quote: "示例", problem: "引用不符", basis: "原文" };
+  for (const status of ["passed", "off", "open"] as const) {
+    const slug = status === "passed" ? "guide/start" : `guide/${status}`;
+    const { id: runId } = createRun(app, { userId: "owner", kind: "wiki-write", spaceId: "personal", title: slug, input: { brief: { slug } } });
+    if (status === "passed") {
+      write(app, "guide/part", { runId });
+      write(app, "guide/part", { runId });
+    }
+    write(app, slug, { runId });
+    recordCheck(app, "personal", slug, {
+      runId, status, at: new Date().toISOString(), rounds: status === "open" ? 3 : status === "off" ? 0 : 1,
+      open: status === "open" ? [finding, { ...finding, kind: "style" }] : [], fixed: 0, rejected: 0, restored: 0, history: [], notes: [],
+    });
+  }
+  const cands = auditCandidates(app);
+  const opts = { max: 3, perPipeline: 3, strictMax: 1, flagged: new Set<string>() };
+  expect(cands.filter(c => c.pipeline === "wiki-write").map(c => [c.slug, c.rank, c.why]).sort()).toEqual([
+    ["guide/off", 1, "这个空间关了核对"],
+    ["guide/open", 1, "核对后仍有 2 条意见照发"],
+    ["guide/part", 1, "从 guide/start 页拆出来的新页"],
+  ]);
+  expect(pickSamples(cands, opts).map(c => c.pipeline)).toEqual(["wiki-write", "wiki-write", "wiki-write"]);
+  expect(pickSamples(cands, { ...opts, perPipeline: 1 }).map(c => c.pipeline)).toEqual(["wiki-write", "ingest"]);
+  expect(pickSamples(cands, { ...opts, max: 1, flagged: new Set(["ingest"]) }).map(c => c.pipeline)).toEqual(["wiki-write", "ingest"]);
+});
+
+it("excludes edits to existing pages, page subclasses and old check records from the new Wiki samples", () => {
+  const app = setup();
+  const slug = "guide/start";
+  const old = runOf(app, "wiki-write");
+  write(app, slug, { runId: old });
+  recordCheck(app, "personal", slug, { runId: old, status: "off", at: new Date().toISOString(), rounds: 0, open: [], fixed: 0, rejected: 0, restored: 0, history: [], notes: [] });
+  write(app, "guide/existing", { actor: "user" });
+  const { id: runId } = createRun(app, { userId: "owner", kind: "wiki-write", spaceId: "personal", title: slug, input: { brief: { slug } } });
+  for (const page of [slug, "guide/existing", "state/work", "cases/example"]) write(app, page, { runId });
+  write(app, "guide/profile", { runId, kind: "person" });
   expect(auditCandidates(app)).toEqual([]);
 });
 
