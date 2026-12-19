@@ -1,9 +1,10 @@
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import { testApp } from "../../helpers.ts";
 import { queryPlan } from "../../db-backends.ts";
 import { run, tx } from "../../../src/core/db.ts";
 import { createSpace } from "../../../src/core/spaces.ts";
 import { createUser, addMember, createApiToken } from "../../../src/core/users.ts";
+import { insightBreakdown, insights, type Filters } from "../../../src/loops/insights/insights.ts";
 import { searchFunnel, searchMisses, searchMissSummary } from "../../../src/loops/insights/search-funnel.ts";
 import { startServer } from "../../../src/app/http/server.ts";
 
@@ -45,6 +46,37 @@ function fixture() {
 }
 
 describe("search log insights", () => {
+  it("lists frequently returned unopened Wiki pages and their counts within the visible page scope", () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    onTestFinished(() => { vi.useRealTimers(); });
+    const app = setup();
+    const at = new Date(Date.now() - 7 * 86400_000).toISOString();
+    createSpace(app, { id: "team", name: "项目 A" });
+    createUser(app, { id: "member", name: "项目成员" });
+    addMember(app, "team", "member", "reader");
+    page(app, "a/b", "team", at);
+    page(app, "other", "personal", at);
+    for (let i = 0; i < 11; i++) {
+      log(app, `team${i}`, "r1", ["page:team/a/b"], [], [], 0, "team", "owner", at);
+      if (i < 10) log(app, `own${i}`, "r2", ["page:personal/other"], [], [], 0, "personal", "owner", at);
+    }
+    const key = "knowledge:unopenedPages";
+    const metric = (viewer: string, filters: Filters = {}, kind = "all") => insights(app, viewer, filters,
+      { sections: ["knowledge"], params: { knowledge: { kind } } }).sections[0].metrics.find(m => m.key === key);
+    const team = { space: "team", compare: true, from: new Date().toISOString().slice(0, 10) };
+    expect(metric("owner")).toMatchObject({ label: "常被搜到却没人打开的页", value: 2 });
+    const pages = metric("owner", team, "page");
+    expect(pages?.value).toBe(1);
+    expect(pages?.previous).toBeUndefined();
+    const detail = insightBreakdown(app, "owner", team, key);
+    expect(detail.previous).toBeUndefined();
+    expect(detail.records).toMatchObject([{ id: "team/a/b", link: "#/wiki/team/a/b", value: 11 }]);
+    expect(metric("owner", team, "memory")).toBeUndefined();
+    expect(metric("owner", { by: "user:owner" })).toBeUndefined();
+    expect(metric("member", team)).toBeUndefined();
+    vi.setSystemTime(Date.parse(at) + 31 * 86400_000);
+    expect(metric("owner")).toBeUndefined();
+  });
   it("deduplicates the three funnels and lists old unseen knowledge with lifetime observations", () => {
     const app = fixture();
     const f = searchFunnel(app, { from, to, spaces: null });

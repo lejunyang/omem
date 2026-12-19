@@ -100,6 +100,35 @@ it("prioritizes split, off and open Wiki pages within the nightly and per-pipeli
   expect(pickSamples(cands, { ...opts, max: 1, flagged: new Set(["ingest"]) }).map(c => c.pipeline)).toEqual(["wiki-write", "ingest"]);
 });
 
+it("prioritizes frequently returned, unused knowledge pages within the existing audit budgets", () => {
+  const app = setup();
+  const at = Date.now();
+  const writer = runOf(app, "wiki-write");
+  const ingest = runOf(app, "ingest");
+  const slugs = ["guide/one", "guide/two", "guide/three", "guide/four", "cases/example", "guide/mine"];
+  for (const slug of slugs) write(app, slug, { runId: slug === "guide/one" ? writer : ingest });
+  write(app, "guide/mine", { actor: "user" });
+  const old = new Date(at - 40 * 86400_000).toISOString();
+  run(app.db, "update page_writes set at = ?", old);
+  recordCheck(app, "personal", "guide/one", { runId: writer, status: "passed", at: old, rounds: 1, open: [], fixed: 0, rejected: 0, restored: 0, history: [], notes: [] });
+  audited(app, "ingest", "ok", { target: "guide/four", writtenAt: old });
+  // An otherwise ineligible page enters on search history alone, even with a sibling finding.
+  audited(app, "wiki-write", "wrong", { target: "guide/sibling", writerRun: writer, at: new Date(at).toISOString() });
+  write(app, "guide/recent", { runId: ingest });
+  const results = slugs.map(slug => ({ kind: "page", space: "personal", ref: `page:personal/${slug}` }));
+  for (let i = 0; i < 10; i++) run(app.db,
+    "insert into search_log(id,at,run_id,user_id,purpose,query,query_hash,results) values(?,?,'r','owner','answer','报销','q',?)",
+    `s${i}`, new Date(at - i * 86400_000).toISOString(), JSON.stringify(results));
+  const cands = auditCandidates(app, at);
+  expect(cands.filter(c => c.rank === 1).map(c => c.slug).sort()).toEqual(["guide/one", "guide/three", "guide/two"]);
+  expect(cands.find(c => c.slug === "guide/one")?.why).toContain("搜到 10 次");
+  expect(cands.filter(c => c.rank !== 1).map(c => c.slug)).toEqual(["guide/recent"]);
+  const opts = { max: 3, perPipeline: 1, strictMax: 1, flagged: new Set<string>() };
+  expect(pickSamples(cands, opts).map(c => c.pipeline).sort()).toEqual(["ingest", "wiki-write"]);
+  expect(pickSamples(cands, { ...opts, max: 1 }).map(c => c.rank)).toEqual([1]);
+  expect(auditCandidates(app, at, [])).toEqual([]);
+});
+
 it("excludes edits to existing pages, page subclasses and old check records from the new Wiki samples", () => {
   const app = setup();
   const slug = "guide/start";

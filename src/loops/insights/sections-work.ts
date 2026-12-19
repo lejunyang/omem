@@ -8,6 +8,7 @@ import { contextDeclarations } from "../../kernel/modules/context-registry.ts";
 import type { Direction, Trial, Finding } from "../studies/store.ts";
 import { fixVerified } from "../studies/fix.ts";
 import { flowLog, reviewStages, type ReviewStageDef } from "../flows/review.ts";
+import { UNOPENED_PAGE_DAYS, UNOPENED_PAGE_MIN_SHOWS, unopenedWikiPages } from "../../context/search/search-log.ts";
 import { distillStats, KIND_LABELS } from "../../context/wiki/distill.ts";
 import { searchFunnel, searchMissSummary } from "./search-funnel.ts";
 import { runFiltered } from "./filters.ts";
@@ -246,10 +247,17 @@ export function knowledgeSection(c: Ctx, params: Record<string, string> = {}): S
       const helps = new Map(all<{ id: string; n: number }>(c.app.db,
         `select p.id, sum(h.n) n from page_helps h join pages p on p.space_id = h.space_id and p.slug = h.slug
          where h.day >= ? and h.day <= ? and p.created_at < ? group by p.id`, c.f.from, c.f.to, c.f.end).map(p => [p.id, p.n]));
-      for (const p of pr) if (helps.has(p.id)) helpedPages.push({ ...p, value: helps.get(p.id) });
+      const showsByPage = unopenedWikiPages(c.app);
+      const unopenedPages: RecordRef[] = [];
+      for (const p of pr) {
+        if (helps.has(p.id)) helpedPages.push({ ...p, value: helps.get(p.id) });
+        if (showsByPage.has(p.id)) unopenedPages.push({ ...p, value: showsByPage.get(p.id) });
+      }
       s.metrics.push(metric(c, "knowledge:pages", "现有页面", pages.length, pr), metric(c, "knowledge:read", "被读过的页面占比", ratio(readPages.length, pages.length), pr, "%", "全部阅读，无法区分回答或整理；明细为现存页面，值 1 表示期间读过、0 表示没读过。page_reads.day 按 UTC 日期记录。"));
       const point = metric(c, "knowledge:readPages", "被读过的页面", readPages.length, readPages);
       s.metrics.push(point);
+      if (unopenedPages.length) s.metrics.push(metric(c, "knowledge:unopenedPages", "常被搜到却没人打开的页", unopenedPages.length, unopenedPages, "页",
+        `最近 ${UNOPENED_PAGE_DAYS} 天，回答时搜到至少 ${UNOPENED_PAGE_MIN_SHOWS} 次、从未打开或引用的 Wiki 知识页。明细列出每页出现在前十名的次数。`));
       s.charts.push({ title: "页面被读的情况", kind: "hbar", labels: ["现存页面", "期间读过"], series: [{ name: "页面", values: [pages.length, readPages.length] }], points: [s.metrics[0], point] });
     }
     const lessons = all<{ id: string; space_id: string; hits: number; last_hit_at: string | null }>(c.app.db, "select id, space_id, hits, last_hit_at from repo_lessons").filter(p => visible(p.space_id));

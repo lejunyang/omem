@@ -42,6 +42,15 @@ export function isWikiKnowledgePage(spaceId: string, slug: string, kind?: string
   return !isIndex(slug, kind) && !classify("pages", { slug, kind }).length && !pageKind(spaceId, kind);
 }
 
+/** Check the current page class and exact former paths together for a batch of search results. */
+export function wikiKnowledgePageIds(app: App, ids: string[], exceptAlias?: string) {
+  const rows = all<{ id: string; space_id: string; slug: string; kind: string }>(app.db,
+    `select p.id, p.space_id, p.slug, p.kind from pages p where p.id in (select value from json_each(?))
+     and not exists (select 1 from page_aliases a where a.space_id = p.space_id and a.slug = p.slug and a.alias = ?)`,
+    JSON.stringify(ids), exceptAlias ?? null);
+  return rows.filter(p => isWikiKnowledgePage(p.space_id, p.slug, p.kind)).map(p => p.id);
+}
+
 /** A link written on `spaceId`'s page, as `{space, slug}` of the page it opens now (null: no such page). */
 function target(app: App, spaceId: string, link: string): { space: string; slug: string } | null {
   const colon = link.indexOf(":");
