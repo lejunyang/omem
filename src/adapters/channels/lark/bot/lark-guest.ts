@@ -267,7 +267,7 @@ export async function decisionGate(ctx: RunContext, q: GuestAsk, where: string):
   const app = ctx.app;
   if (!app.config.ai.decision.gatekeeper) return null;
   const { decide, decisionReady, describeDecision } = await import("../../../../kernel/asks/decision.ts");
-  if (!decisionReady(app)) return null;
+  if (!decisionReady(app, "gatekeeper")) return null;
   try {
     const r = await decide(
       app,

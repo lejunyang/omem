@@ -282,7 +282,7 @@ export async function heartbeatGate(app: App, watching: Item[], fresh: Fresh[], 
 async function judgeGroup(app: App, watching: Item[], fresh: Preview[], sent: { title: string }[], signal: AbortSignal | undefined,
   extra: Record<string, string>, ref?: string): Promise<{ verdict: "look" | "defer" | "unknown" | "cooling"; why: string }> {
   const { decisionReady, DecisionCooling } = await import("../../kernel/asks/decision.ts");
-  if (signal?.aborted || !decisionReady(app)) return { verdict: "unknown", why: "" };
+  if (signal?.aborted || !decisionReady(app, "heartbeat")) return { verdict: "unknown", why: "" };
   try {
     const material = gateMaterial(app, watching, fresh, sent, extra);
     const r = await decideScene(app, "heartbeat", material, { type: "yesno", instructions: INSTRUCTIONS, yes: "要看", no: "不用看" }, { signal, ref, sources: fresh.map((s) => s.id) });

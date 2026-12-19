@@ -222,6 +222,49 @@ describe("按结果标注", () => {
 });
 
 describe("报告和离线回放", () => {
+  it("同一道题只标注、回放采用行，分级模型和影子各按原答案核对结果", async () => {
+    const app = setup(), ref = ended(app);
+    for (const [id, group, tier, model, choice, adopted, shadow, label] of [
+      ["a1", "a", 1, "甲", "no", 0, 0, null],
+      ["a2", "a", 1, "乙", "yes", 0, 1, null],
+      ["a3", "a", 2, "乙", "no", 1, 0, "needed"],
+      ["b1", "b", 1, "甲", "yes", 0, 0, null],
+      ["b2", "b", 1, "乙", "yes", 0, 1, null],
+      ["b3", "b", 2, "乙", "yes", 1, 0, null],
+      ["c1", "c", 1, "甲", "no", 0, 0, null],
+    ] as const) {
+      run(app.db, `insert into decisions(id,at,scene,"by",question,material,probabilities,choice,taken,threshold,
+        ref,group_id,tier,shadow,adopted,task,stop_choice,label)
+        values(?,?,'heartbeat',?,?,'{}',?,?,?,0.6,?,?,?,?,?,'heartbeat','no',?)`, id, ago(0), model,
+      JSON.stringify(question), JSON.stringify({ [choice]: 0.8 }), choice, choice, ref, group, tier, shadow, adopted, label);
+    }
+    expect(labelDecisions(app)).toBe(1);
+    expect(row(app, "b3").label).toBe("unneeded");
+    expect(row(app, "b2").label).toBeNull();
+    const report = decisionReport(app);
+    expect(report.scenes.find(s => s.scene === "heartbeat")).toMatchObject({ records: 2, labelled: 2, misses: 1, wasted: 1 });
+    expect(report.scenes.find(s => s.scene === "heartbeat")!.thresholds[0].risky).toBe(1);
+    expect(report.models).toHaveLength(3);
+    expect(report.models).toEqual(expect.arrayContaining([
+      { task: "heartbeat", model: "甲", shadow: false, answers: 3, agreement: 2, misses: 1, wasted: 1 },
+      { task: "heartbeat", model: "乙", shadow: false, answers: 2, agreement: 2, misses: 1, wasted: 1 },
+      { task: "heartbeat", model: "乙", shadow: true, answers: 2, agreement: 1, misses: 0, wasted: 1 },
+    ]));
+    fake("yes", { yes: 0.9 });
+    expect(await replayDecisions(app, { scene: "heartbeat", model: "d:candidate" })).toMatchObject({ selected: 2, compared: 2 });
+  });
+  it("单模型统计合并换用同一个模型的记录，用原选项对照门槛改判，按任务和时间分开", async () => {
+    const app = setup();
+    const a = await record(app, "triage", "ignore", { ignore: 0.55 });
+    run(app.db, `update decisions set "by"=?,label='needed' where id=?`, `${a.by}；模型 A没答上，换了一个`, a.id);
+    await record(app, "triage", "notify", { notify: 0.9 });
+    await record(app, "watch", "no", { no: 0.8 });
+    age(app, (await record(app, "watch", "no", { no: 0.8 })).id, 2);
+    expect(decisionReport(app, { days: 1 }).models).toEqual([
+      { task: "triage", model: a.by, shadow: false, answers: 2, agreement: 1, misses: 1, wasted: 0 },
+      { task: "watch", model: a.by, shadow: false, answers: 1, agreement: 1, misses: 0, wasted: 0 },
+    ]);
+  });
   it("统计漏看、多看和改判，建议至少需要 20 条可判断的风险选择", async () => {
     const app = setup();
     for (let i = 0; i < 19; i++) {

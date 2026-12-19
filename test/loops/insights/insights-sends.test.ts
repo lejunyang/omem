@@ -102,6 +102,26 @@ it("巡检按本地日期分开数预查、间隔和多看，只有跳过记录�
   ]);
 });
 
+it("分级决策按本地日期统计，影子另列，零值省略", () => {
+  for (const [id, at, shadow, adopted, choice, label] of [
+    ["early", start - 1, 0, 1, "no", "needed"],
+    ["answer", start, 0, 1, "no", "needed"],
+    ["shadow", start, 1, 0, "yes", null],
+  ] as const) {
+    run(app.db, `insert into decisions(id,at,scene,"by",question,material,probabilities,choice,taken,threshold,label,
+      group_id,tier,shadow,adopted,task,stop_choice)
+      values(?,?,'ingest-precheck','模型 A','{}','{}','{}',?,'no',0.7,?,?,1,?,?,'ingest-precheck','no')`,
+    id, new Date(at).toISOString(), choice, label, String(at), shadow, adopted);
+  }
+  const [s] = insights(app, "owner", period, onlySends).sections;
+  expect(s.metrics.map(m => [m.cell?.row, m.cell?.col, m.value])).toEqual([
+    ["ingest-precheck · 模型 A", "回答", 1],
+    ["ingest-precheck · 模型 A", "与采用结论一致", 1],
+    ["ingest-precheck · 模型 A", "漏看", 1],
+    ["ingest-precheck · 模型 A（影子）", "回答", 1],
+  ]);
+});
+
 it("空窗口只给空状态，有请求时补齐空白日期，输入和输出都是零才省去 token", () => {
   recordModelSend(app, decision, "failed");
   recordModelSend(app, { ...decision, at: start + 86_400_000 }, "ok", { input: 12 });

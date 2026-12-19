@@ -33,7 +33,7 @@ export const consumers: readonly ConsumerDeclaration[] = [
       { kind: "people", required: false }, { kind: "work", required: false }, { kind: "skills", required: false },
       { kind: "cases", required: false },
     ],
-    writes: [],
+    writes: [{ kind: "asks", required: false }],
     files: ["teaching.ts"],
   },
 ];

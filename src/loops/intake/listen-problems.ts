@@ -251,7 +251,7 @@ export function newLines(app: App, p: Problem): NewLine[] {
  */
 export async function worthLooking(app: App, p: Problem, lines: string, opts: { signal?: AbortSignal; ref?: string } = {}): Promise<{ look: boolean; why: string }> {
   const { decisionReady } = await import("../../kernel/asks/decision.ts");
-  if (!decisionReady(app)) return { look: true, why: "没有决策模型，直接看" };
+  if (!decisionReady(app, "watch")) return { look: true, why: "没有决策模型，直接看" };
   const { decideScene, describeScene } = await import("../../kernel/asks/decision-log.ts");
   try {
     const r = await decideScene(app, "watch", {

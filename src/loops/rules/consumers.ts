@@ -36,7 +36,7 @@ export const consumers: readonly ConsumerDeclaration[] = [
       { kind: "skills", required: false }, { kind: "agents", required: false }, { kind: "asks", required: false },
       { kind: "chats", required: false },
     ],
-    files: ["actions.ts", "context.ts", "engine.ts", "omem-events.ts"],
+    files: ["actions.ts", "compile.ts", "context.ts", "engine.ts", "omem-events.ts"],
   },
   // script.ts：执行输入与审批；脚本记录和规则定义不是新增知识种类。
   {

@@ -140,7 +140,7 @@ function planReview(app: App, id: string, at: Date, exceptRun?: string) {
 
 /** One bounded read pass over the persisted records. The ordinary run queue batches and serializes work. */
 export function queueBlockerReviews(app: App, at = new Date()) {
-  const ready = decisionReady(app);
+  const ready = decisionReady(app, SCENE);
   const runs = [];
   for (const { item_id: id } of all<{ item_id: string }>(app.db, "select item_id from item_flows where ended_at is null")) {
     const batch = ready && planReview(app, id, at);
@@ -195,7 +195,7 @@ export function attachBlockerReviews(app: App) {
 
 /** Delivery keeps its original trigger if the quick judgment cannot be used. */
 export function queueDeliveryFallback(app: App, id: string, at: Date) {
-  if (!decisionReady(app)) return queueReconcile(app, id, at, true);
+  if (!decisionReady(app, SCENE)) return queueReconcile(app, id, at, true);
   const target = reconcileTarget(app, id);
   if (!target) return;
   const last = lastReview(app, target.f);

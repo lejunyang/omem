@@ -169,7 +169,7 @@ export const consumers: readonly ConsumerDeclaration[] = [
     roles: [],
     runs: [],
     reads: [{ kind: "chats", required: true }, { kind: "cases", required: false }],
-    writes: [{ kind: "cases", required: true }],
+    writes: [{ kind: "cases", required: true }, { kind: "asks", required: false }],
     files: ["reply-outcomes.ts"],
   },
 ];

@@ -58,7 +58,7 @@ type RouteDecision = {
 export async function decideScene(app: App, scene: DecisionScene, material: Material, question: DecisionQuestion,
   opts: Omit<DecisionOptions, "task"> & SceneContext & { route?: RouteDecision } = {}): Promise<SceneResult | null> {
   const { ref, sources, route, ...ask } = opts;
-  const request = () => decide(app, material, question, { ...ask, task: scene });
+  const request = () => decide(app, material, question, { ...ask, task: scene, scenes: { q: { scene, ref, sources } } });
   if (!route) {
     const answer = await request();
     return answer ? recordDecision(app, scene, question, capMaterial(material), answer, { ref, sources }) : null;
@@ -80,7 +80,8 @@ export async function decideSceneMany<T extends Record<string, SceneQuestion>>(a
   opts: DecisionOptions & SceneContext): Promise<SceneAnswers<T> | null> {
   const { ref, sources, ...ask } = opts;
   const entries = Object.entries(questions);
-  const results = await decideMany(app, material, Object.fromEntries(entries.map(([name, q]) => [name, q.question])), ask);
+  const scenes = Object.fromEntries(entries.map(([name, q]) => [name, { scene: q.scene, ref: q.ref ?? ref, sources: q.sources ?? sources }]));
+  const results = await decideMany(app, material, Object.fromEntries(entries.map(([name, q]) => [name, q.question])), { ...ask, scenes });
   if (!results) return null;
   const recorded = entries.filter(([, q]) => q.scene !== undefined);
   if (recorded.length) {
@@ -94,13 +95,22 @@ export async function decideSceneMany<T extends Record<string, SceneQuestion>>(a
   return results as SceneAnswers<T>;
 }
 
-function recordDecision(app: App, scene: DecisionScene, question: DecisionQuestion, material: string, r: DecisionResult,
-  { ref, sources }: SceneContext, routing?: { taken: string; route: object }): SceneResult {
-  const threshold = sceneThreshold(app, scene);
-  const taken = routing?.taken ?? takeDecision(scene, r, threshold);
-  const id = newId("d");
-  run(app.db, `insert into decisions(id,at,scene,"by",question,material,probabilities,choice,taken,threshold,ref,sources,route)
-    values(?,?,?,?,?,?,?,?,?,?,?,?,?)`, id, now(), scene, r.by, JSON.stringify(question), material, JSON.stringify(r.probabilities), r.choice, taken, threshold, ref ?? null, JSON.stringify(scene === "heartbeat" ? [...new Set(sources ?? [])] : []), routing ? JSON.stringify(routing.route) : null);
+type TierVote = { group: string; tier: number; shadow: boolean; adopted: boolean; task: string; name: string; stop?: string; threshold: number; at: string };
+
+export function recordDecision(app: App, scene: DecisionScene | undefined, question: DecisionQuestion, material: string, r: DecisionResult,
+  { ref, sources }: SceneContext, routing?: { taken: string; route: object }, vote?: TierVote): SceneResult {
+  const threshold = vote?.threshold ?? sceneThreshold(app, scene!);
+  const taken = routing?.taken ?? (scene ? takeDecision(scene, r, threshold) : r.choice);
+  const id = r.id ?? newId("d");
+  if (!r.id) {
+    run(app.db, `insert into decisions(id,at,scene,"by",question,material,probabilities,choice,taken,threshold,ref,sources,route,
+      group_id,tier,shadow,adopted,task,stop_choice) values(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+    id, vote?.at ?? now(), scene ?? vote!.name, r.by, JSON.stringify(question), material, JSON.stringify(r.probabilities), r.choice,
+    taken, threshold, ref ?? null, JSON.stringify(scene === "heartbeat" ? [...new Set(sources ?? [])] : []), routing ? JSON.stringify(routing.route) : null,
+    vote?.group ?? null, vote?.tier ?? null, Number(vote?.shadow ?? false), Number(vote?.adopted ?? true), vote?.task ?? null, vote?.stop ?? null);
+  } else if (routing) {
+    run(app.db, "update decisions set taken=?,route=? where id=?", taken, JSON.stringify(routing.route), id);
+  }
   return { ...r, taken, lowered: taken !== r.choice, id, threshold };
 }
 
@@ -186,7 +196,7 @@ function labelTriageIgnore(app: App, d: DecisionRow): Verdict | null {
 export function labelDecisions(app: App, { limit = 200 } = {}) {
   const size = Number.isFinite(limit) ? Math.max(0, Math.min(200, Math.floor(limit))) : 200;
   const at = now();
-  const rows = all<DecisionRow>(app.db, `select * from decisions where label is null and scene in ('heartbeat','triage') and next_label_at <= ? order by next_label_at, at limit ?`, at, size);
+  const rows = all<DecisionRow>(app.db, `select * from decisions where adopted=1 and label is null and scene in ('heartbeat','triage') and next_label_at <= ? order by next_label_at, at limit ?`, at, size);
   tx(app.db, () => {
     for (const d of rows) {
       const v = d.scene === "heartbeat" ? (d.taken === "yes" ? labelHeartbeatLook(app, d) : labelHeartbeatSkip(app, d)) : d.taken === "ignore" ? labelTriageIgnore(app, d) : labelTriageNotify(app, d);
@@ -215,8 +225,43 @@ function routeReport(app: App, since: string): RouteClassReport[] {
   return [...classes.values()];
 }
 
+/** 同一题只给采用行标注。模型按自己的原始选项对照这次实际采取的做法和事后结果。 */
+export function decisionModelStats(app: App, from: string, to: string, tiersOnly: boolean) {
+  type Counts = Pick<DecisionRow, "scene" | "by" | "choice"> & {
+    task: string | null; shadow: number; stop_choice: string | null; answers: number; agreement: number; needed: number; unneeded: number;
+  };
+  const counts = all<Counts>(app.db, `with votes as (
+    select d.task,d.scene,d."by",d.shadow,d.stop_choice,d.choice,
+      case when d.adopted=1 then d.taken else a.taken end taken,
+      case when d.adopted=1 then d.label else a.label end label
+    from decisions d left join decisions a on a.group_id=d.group_id and a.adopted=1
+    where d.at>=? and d.at<? and d.choice<>'' and (?=0 or d.tier is not null)
+  )
+  select task,scene,"by",shadow,stop_choice,choice,count(*) answers,
+    count(case when choice=taken then 1 end) agreement,
+    count(case when label='needed' then 1 end) needed,
+    count(case when label='unneeded' then 1 end) unneeded
+  from votes group by task,scene,"by",shadow,stop_choice,choice order by task,scene,"by",shadow`, from, to, Number(tiersOnly));
+  const models = new Map<string, DecisionReport["models"][number]>();
+  for (const d of counts) {
+    const task = d.task ?? d.scene, shadow = !!d.shadow;
+    // 旧模型池换过模型时，by 在实际回答者后面附有未能回答的模型名单。
+    const model = d.by.replace(/；.*没答上，换了一个$/, "");
+    const key = JSON.stringify([task, model, shadow]);
+    const row = models.get(key) ?? { task, model, shadow, answers: 0, agreement: 0, misses: 0, wasted: 0 };
+    row.answers += d.answers;
+    row.agreement += d.agreement;
+    const stop = d.stop_choice ?? DECISION_SCENES[d.scene]?.risky;
+    if (d.choice === stop) row.misses += d.needed;
+    else if (stop) row.wasted += d.unneeded;
+    models.set(key, row);
+  }
+  return [...models.values()];
+}
+
 export function decisionReport(app: App, { days = 30 } = {}): DecisionReport {
   days = Math.max(1, Math.min(90, Math.floor(days) || 30));
+  const since = iso(Date.now() - days * DAY);
   const scenes = (Object.entries(DECISION_SCENES) as [DecisionScene, typeof DECISION_SCENES[DecisionScene]][]).filter(([scene]) => scene !== "route").map(([scene, s]) => {
     // Aggregates stay in SQLite; no material or questions enter the report.
     const base = one<{ records: number; risky: number; lowered: number; needed: number; unneeded: number; unclear: number; misses: number; wasted: number; labelledRiskyChoices: number }>(app.db, `select count(*) records,
@@ -224,11 +269,11 @@ export function decisionReport(app: App, { days = 30 } = {}): DecisionReport {
       coalesce(sum(label = 'needed'),0) needed, coalesce(sum(label = 'unneeded'),0) unneeded, coalesce(sum(label = 'unclear'),0) unclear,
       coalesce(sum(taken = ? and label = 'needed'),0) misses, coalesce(sum(taken = ? and label = 'unneeded'),0) wasted,
       coalesce(sum(choice = ? and label in ('needed','unneeded')),0) labelledRiskyChoices
-      from decisions where scene = ? and at >= ?`, s.risky, s.risky, s.cautious, s.risky, scene, iso(Date.now() - days * DAY))!;
+      from decisions where adopted=1 and scene = ? and at >= ?`, s.risky, s.risky, s.cautious, s.risky, scene, since)!;
     const thresholds = THRESHOLDS.map((threshold) => {
       const counts = one<{ risky: number; labelled: number; misses: number }>(app.db, `select count(*) risky,
         coalesce(sum(label in ('needed','unneeded')),0) labelled, coalesce(sum(label = 'needed'),0) misses from decisions
-        where scene = ? and at >= ? and choice = ? and json_extract(probabilities, ?) >= ?`, scene, iso(Date.now() - days * DAY), s.risky, `$.${s.risky}`, threshold)!;
+        where adopted=1 and scene = ? and at >= ? and choice = ? and json_extract(probabilities, ?) >= ?`, scene, since, s.risky, `$.${s.risky}`, threshold)!;
       return { threshold, ...counts };
     });
     const suggested = thresholds.find((t) => base.labelledRiskyChoices >= 20 && t.labelled > 0 && t.misses / t.labelled <= 0.05)?.threshold ?? null;
@@ -236,7 +281,7 @@ export function decisionReport(app: App, { days = 30 } = {}): DecisionReport {
     return { scene, ...s, threshold: sceneThreshold(app, scene), ...base, labelled: base.needed + base.unneeded + base.unclear, labelsEnabled, thresholds, suggested: labelsEnabled ? suggested : null,
       suggestion: !labelsEnabled ? "这个场景只记录，不标注结果" : base.labelledRiskyChoices < 20 ? enough : suggested === null ? "已知漏看仍超过 5%，先按现在的门槛" : `可考虑门槛 ${suggested}，只供参考，不会自动修改` };
   });
-  return { days, scenes, routes: routeReport(app, iso(Date.now() - days * DAY)) };
+  return { days, scenes, routes: routeReport(app, since), models: decisionModelStats(app, since, iso(Date.now() + 1), false) };
 }
 export type { DecisionReport } from "./decision-scenes.ts";
 
@@ -245,7 +290,7 @@ export async function replayDecisions(app: App, { scene, model, days = 30, limit
   const colon = model.indexOf(":");
   if (colon < 1 || !model.slice(colon + 1).trim()) throw new Error("模型写成 <提供方 ID>:<模型>");
   const only = { provider: model.slice(0, colon), model: model.slice(colon + 1) };
-  const rows = all<DecisionRow>(app.db, "select * from decisions where scene = ? and at >= ? order by at desc limit ?", scene, iso(Date.now() - Math.max(1, Math.min(90, days)) * DAY), Math.max(1, Math.min(200, Math.floor(limit))));
+  const rows = all<DecisionRow>(app.db, "select * from decisions where adopted=1 and scene = ? and at >= ? order by at desc limit ?", scene, iso(Date.now() - Math.max(1, Math.min(90, days)) * DAY), Math.max(1, Math.min(200, Math.floor(limit))));
   const threshold = sceneThreshold(app, scene);
   const original = { misses: 0, wasted: 0 }, candidate = { misses: 0, wasted: 0 };
   let compared = 0, agreement = 0, takenAgreement = 0, errors = 0, consecutive = 0;
@@ -279,5 +324,6 @@ export function decisionReportText(report: DecisionReport) {
   return [`最近 ${report.days} 天的决策记录（已知结果仅供校准）`, ...report.scenes.flatMap((s) => [
     `${s.label}：${s.records} 条，放行 ${s.risky}，门槛改判 ${s.lowered}；有结果 ${s.labelled}（需要 ${s.needed} / 不需要 ${s.unneeded} / 不明确 ${s.unclear}），漏看 ${s.misses}，多看 ${s.wasted}`,
     ...s.thresholds.map((t) => `  门槛 ${t.threshold}：放行 ${t.risky}，已知漏看 ${t.misses} / 有结果的 ${t.labelled}`), `  ${s.suggestion}`,
-  ]), ...report.routes.map(r => `${r.name}完成率：采用模型的选择 ${completionRate(r.decision)}，按默认先后 ${completionRate(r.static)}`)].join("\n");
+  ]), ...report.routes.map(r => `${r.name}完成率：采用模型的选择 ${completionRate(r.decision)}，按默认先后 ${completionRate(r.static)}`),
+  ...report.models.map(m => `${m.task} · ${m.model}${m.shadow ? "（影子）" : ""} 回答 ${m.answers} 次，与采用结论一致 ${m.agreement} 次，漏看 ${m.misses} 次，多看 ${m.wasted} 次`)].join("\n");
 }

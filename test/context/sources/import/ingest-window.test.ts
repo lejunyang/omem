@@ -1,14 +1,20 @@
 import { setImmediate } from "node:timers/promises";
 import { afterEach, expect, it, vi } from "vitest";
-import { one, run } from "../../../../src/core/db.ts";
+import { all, one, run } from "../../../../src/core/db.ts";
 import { createSpace } from "../../../../src/core/spaces.ts";
 import { createUser, personalSpaceId } from "../../../../src/core/users.ts";
+import { upsertItem } from "../../../../src/context/items/store.ts";
+import { remember } from "../../../../src/context/memory/store.ts";
+import { recordFinding } from "../../../../src/context/sources/findings.ts";
 import { appendToSource, ingestedTo, ingestReadRanges, upsertSource } from "../../../../src/context/sources/store.ts";
 import { setReadingTier } from "../../../../src/context/sources/intake/attention.ts";
+import { nominate } from "../../../../src/context/wiki/distill/nominations.ts";
+import { setKey } from "../../../../src/kernel/agent/ai/ai-keys.ts";
 import { scheduleIngest } from "../../../../src/kernel/agent/jobs.ts";
 import { __testHandlers, getRun, listRuns, startWorker, stopWorker, waitForRun } from "../../../../src/kernel/agent/run/runs.ts";
 import * as runner from "../../../../src/kernel/agent/run/runner.ts";
 import * as decision from "../../../../src/kernel/asks/decision.ts";
+import { decisionReport } from "../../../../src/kernel/asks/decision-log.ts";
 import { modelTask } from "../../../../src/kernel/modules/host.ts";
 import { testApp, testHome } from "../../../helpers.ts";
 
@@ -29,9 +35,92 @@ function setup(home?: string) {
   return { agent, judge };
 }
 afterEach(() => {
+  decision.setDecisionFetchForTests(null);
   vi.restoreAllMocks();
   vi.useRealTimers();
   app.db.close();
+});
+
+function tiered(precheckAudit?: number) {
+  const { agent, judge } = setup(testHome({
+    ingest: { precheckAudit },
+    ai: {
+      providers: [{ id: "demo", kind: "openai" }],
+      decision: {
+        tiers: { tiny: { models: [{ provider: "demo", model: "a" }], shadow: [{ provider: "demo", model: "b" }] } },
+        routes: { "ingest-precheck": ["tiny"] },
+      },
+    },
+  }));
+  judge.mockRestore();
+  setKey(app.home, "demo", "demo-key");
+  decision.setDecisionFetchForTests(async (_url, init) => Response.json({
+    answers: [{ type: "predicate", name: "q", probability: JSON.parse(String(init!.body)).model === "a" ? 0.1 : 0.9 }],
+  }));
+  return agent;
+}
+
+it("未给预判配置路线时沿用原模型池，跳过后不抽查", async () => {
+  const agent = tiered(1);
+  app.config.ai.decision = { provider: "demo", model: "a", fallback: "general", gatekeeper: true };
+  const { id } = scheduleIngest(app, "personal", [append(["收到"])])!;
+  expect(await read(id)).toMatchObject({ ingestOutcome: "skipped" });
+  expect(agent).not.toHaveBeenCalled();
+  expect(all(app.db, "select id from decisions")).toEqual([]);
+  expect(all(app.db, "select task,model,sends from model_sends")).toEqual([{ task: "ingest-precheck", model: "a", sends: 1 }]);
+});
+
+it("分级预判说没有的概率到 0.7 才跳过", async () => {
+  const agent = tiered(0);
+  for (const probability of [0.3, 0.4]) {
+    decision.setDecisionFetchForTests(async () => Response.json({ answers: [{ type: "predicate", name: "q", probability }] }));
+    const { id } = scheduleIngest(app, "personal", [append(["收到"])])!;
+    await read(id);
+    expect(agent).toHaveBeenCalledTimes(probability === 0.3 ? 0 : 1);
+  }
+});
+
+it.each([["r40", true], ["r1", false]] as const)("默认抽查比例下，同一运行 %s 两次判定抽样结果相同", async (id, picked) => {
+  const agent = tiered();
+  const batch = scheduleIngest(app, "personal", [append(["收到"])])!;
+  run(app.db, "update runs set id=? where id=?", id, batch.id);
+  await read(id);
+  await read(id);
+  expect(agent).toHaveBeenCalledTimes(picked ? 2 : 0);
+  expect(all(app.db, "select label from decisions where ref=? and adopted=1", id)).toEqual(
+    Array(2).fill({ label: picked ? "unneeded" : null }));
+});
+
+it.each(["记忆", "整理结果", "事项", "提名", "工作线"])("精读抽查写入%s，按实际结果标注采用行并统计影子", async kind => {
+  const agent = tiered(1);
+  const source = append(["项目 A 周五上线"]);
+  const { id: runId } = scheduleIngest(app, "personal", [source])!;
+  const title = "项目 A 周五上线";
+  const userId = "owner", spaceId = "personal";
+  agent.mockImplementationOnce(async () => {
+    if (kind === "记忆") remember(app, { spaceId, kind: "fact", content: title, runId });
+    if (kind === "整理结果") await recordFinding(app, { kind: "decision", summary: title, refs: [`src:${source}#L1`] }, { userId, runId, by: "ingest" });
+    if (kind === "事项" || kind === "工作线") upsertItem(app, undefined, { title, userId, spaceId, kind: kind === "事项" ? "todo" : "line" }, "agent", runId);
+    if (kind === "提名") nominate(app, { kind: "knowledge", conclusion: title, origin: "run", runId, userId });
+    return { text: "整理完了", stopReason: "end_turn", agent: "fake", profileId: "fake", ai: { profile: "fake" } };
+  });
+  await read(runId);
+  const kept = kind !== "工作线";
+  expect(all(app.db, "select adopted,label from decisions where ref=? order by shadow", runId)).toEqual([
+    { adopted: 1, label: kept ? "needed" : "unneeded" }, { adopted: 0, label: null },
+  ]);
+  expect(decisionReport(app).models).toEqual(expect.arrayContaining([
+    expect.objectContaining({ task: "ingest-precheck", shadow: false, misses: kept ? 1 : 0, wasted: 0 }),
+    expect.objectContaining({ task: "ingest-precheck", shadow: true, misses: 0, wasted: kept ? 0 : 1 }),
+  ]));
+});
+
+it("抽查精读失败时保留未标注状态", async () => {
+  const agent = tiered(1);
+  agent.mockRejectedValueOnce(new Error("精读失败"));
+  const { id } = scheduleIngest(app, "personal", [append(["收到"])])!;
+  await expect(read(id)).rejects.toThrow("精读失败");
+  expect(one(app.db, "select label from decisions where ref=? and adopted=1", id)).toEqual({ label: null });
 });
 
 const due = (id: string) => Date.parse(one<{ not_before: string }>(app.db, "select not_before from runs where id=?", id)!.not_before) - epoch;
