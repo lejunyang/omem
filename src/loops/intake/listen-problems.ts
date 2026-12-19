@@ -316,7 +316,6 @@ export async function runProblemFollow(ctx: RunContext) {
  * as a note for the handler; a 有人找你 one comes back to its handling. Each recheck once.
  */
 export async function problemsDue(app: App, at = now()) {
-  if (!intakeEnabled()) return;
   const due = all<Row>(app.db, "select * from listen_problems where recheck_at is not null and recheck_at <= ? and state != 'closed' limit 20", at).map(toProblem);
   for (const p of due) {
     run(app.db, "update listen_problems set recheck_at = null where id = ?", p.id);
