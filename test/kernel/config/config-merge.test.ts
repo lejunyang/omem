@@ -72,11 +72,13 @@ it("精读按档位配置，常规档逐项沿用实例的等待时间", () => {
   const tiers = (ingest: object) => configSchema.parse({ ingest }).ingest.tiers;
   expect(tiers({})).toEqual({
     demoteAfterEmpty: 3,
+    storeAfterEmpty: 10,
     follow: { quietMinutes: 10, maxWaitMinutes: 30, maxRunsPerDay: 12 },
     normal: { quietMinutes: 30, maxWaitMinutes: 180, maxRunsPerDay: 6 },
     digest: { quietMinutes: 240, maxWaitMinutes: 720, maxRunsPerDay: 2 },
   });
   expect(tiers({ tiers: { demoteAfterEmpty: 0 } }).demoteAfterEmpty).toBe(0);
+  expect(tiers({ tiers: { storeAfterEmpty: 0 } }).storeAfterEmpty).toBe(0);
   expect(tiers({ chatWaitMinutes: 9 }).normal.quietMinutes).toBe(9);
   expect(tiers({ quietMinutes: 8, chatWaitMinutes: 9, maxWaitMinutes: 45 }).normal)
     .toEqual({ quietMinutes: 8, maxWaitMinutes: 45, maxRunsPerDay: 6 });

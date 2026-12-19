@@ -10,8 +10,9 @@ import { itemUpdateProposalKind } from "../context/items/changes/proposal-provid
 import { policyProposalKind } from "../kernel/agent/prompt/policy-proposal-provider.ts";
 import { historyProposalKind } from "../loops/improve/proposals/history.ts";
 import { decisionPlanProposalKind } from "../kernel/asks/plans/proposal.ts";
+import { readingStoreProposalKind } from "../context/sources/intake/reading-store.ts";
 
 // memory 的晋升提议由 memory 模块自注册（src/context/memory/proposals/provider.ts）；
 // wiki 与提名提议由 wiki 模块经 src/app/module-code.ts 注册；指标仍常驻。
 registerPermanentProposalKinds(() => [skillShareProposalKind, skillPublishProposalKind, skillHintProposalKind, metricPromotionProposalKind, sourceShareProposalKind, profileProposalKind,
-  itemUpdateProposalKind, policyProposalKind, historyProposalKind, decisionPlanProposalKind]);
+  itemUpdateProposalKind, policyProposalKind, historyProposalKind, decisionPlanProposalKind, readingStoreProposalKind]);

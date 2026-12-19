@@ -8,6 +8,7 @@ import { createSpace } from "../../../src/core/spaces.ts";
 import { addMember, createUser, personalSpaceId, removeMember } from "../../../src/core/users.ts";
 import { visibleRunEvent } from "../../../src/kernel/agent/run/run-writes.ts";
 import { recordSourceBatch, runEvents } from "../../../src/kernel/agent/runs/events.ts";
+import { insertProposal } from "../../../src/kernel/proposals/repository.ts";
 import { insightBreakdown, insights, insightsOverview } from "../../../src/loops/insights/insights.ts";
 import { testApp } from "../../helpers.ts";
 
@@ -223,6 +224,58 @@ it("按当前档位数自动降档和临时设置，排除过期、取消、手�
   expect(insightBreakdown(app, "owner", period, "yield:pace:temporary").value).toBe(3);
   removeMember(app, "shared", member.id);
   expect(insights(app, member.id, view, onlyYield).sections).toEqual([]);
+});
+
+it("精读只统计可见会话，列出固定为只入库的总数、其中采纳提议的数量和仍待决定的数量", () => {
+  const member = createUser(app, { id: "member-store", name: "小林" });
+  createSpace(app, { id: "shared", name: "项目 A" });
+  addMember(app, "shared", member.id);
+  for (const id of ["manual", "adopted", "hidden", "other", "doc", "reference", "a", "b", "restricted", "declined"]) {
+    chat(id, `材料 ${id}`, "shared");
+  }
+  run(app.db, "update sources set reading_tier='store',reading_tier_by='proposal' where id in ('adopted','hidden','other','doc')");
+  run(app.db, "update sources set reading_tier='store',reading_tier_by='member' where id='manual'");
+  run(app.db, "update sources set visibility='restricted' where id in ('hidden','restricted')");
+  run(app.db, "update sources set uri='work/数据/口径/项目 A' where id='other'");
+  run(app.db, "update sources set kind='doc' where id='doc'");
+  run(app.db, "update sources set attention='reference' where id='reference'");
+  const personal = personalSpaceId(member.id);
+  chat("private", "个人资料", personal);
+  const add = (id: string, spaceId: string, ids: string[], state: "pending" | "rejected") => {
+    const level = { level: "personal", spaceId, userId: member.id } as const;
+    insertProposal(app.db, {
+      ref: { kind: "reading-store", id }, from: level, to: level, title: "改为只入库",
+      origin: { type: "host", userId: member.id, runId: null }, change: { chats: ids.map(sourceId => ({ sourceId })) },
+      evidence: { refs: [] }, state, nativeState: state, version: "v1", decision: { action: "resource.decide", ownerId: member.id },
+      decided: null, expiresAt: null, undoUntil: null, resultRefs: [], createdAt: at,
+    });
+  };
+  add("group", "shared", ["a", "b", "restricted"], "pending");
+  add("closed", "shared", ["declined"], "rejected");
+  add("mine", personal, ["private"], "pending");
+  task("read", "ingest", member.id, "shared");
+  const view = { ...period, space: "shared", compare: true };
+  const [s] = insights(app, member.id, view, onlyYield).sections;
+  const row = s.metrics.find(m => m.key === "yield:ingest:runs")!.cell!.row;
+  const fixed = "yield:pace:storeFixed", pending = "yield:pace:storePending";
+  const counts = s.metrics.filter(m => m.key === fixed || m.key === pending);
+  expect(counts).toMatchObject([
+    { key: fixed, value: 2, note: "其中 1 个会话来自已采纳的提议。", cell: { table: "按运行种类", row } },
+    { key: pending, value: 2, cell: { table: "按运行种类", row } },
+  ]);
+  expect(counts.some(m => m.previous !== undefined)).toBe(false);
+  const detail = insightBreakdown(app, member.id, view, fixed);
+  expect(detail.previous).toBeUndefined();
+  expect(detail.records).toContainEqual(expect.objectContaining({ id: "adopted", value: "提议采纳", link: "#/sources/adopted" }));
+  expect(detail.records).toContainEqual(expect.objectContaining({ id: "manual", value: "手动固定" }));
+  expect(insightBreakdown(app, member.id, view, pending).records).toMatchObject([
+    { id: "a", link: "#/evolution?proposal=reading-store%3Agroup" }, { id: "b", link: "#/evolution?proposal=reading-store%3Agroup" },
+  ]);
+  expect(insightBreakdown(app, "owner", period, pending).value).toBe(0);
+  const noRuns = { from: "2026-12-11", to: "2026-12-11" };
+  expect(insightBreakdown(app, member.id, noRuns, pending).value).toBe(3);
+  expect(insightBreakdown(app, member.id, { ...noRuns, space: personal }, fixed).value).toBe(0);
+  expect(insights(app, member.id, { ...noRuns, origin: "background" }, onlyYield).sections).toEqual([]);
 });
 
 it("按档位数可见材料和实际精读的批次，同档去重，轻判跳过只算材料", () => {

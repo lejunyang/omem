@@ -1,0 +1,135 @@
+import { z } from "zod";
+import type { App } from "../../../core/app.ts";
+import { all, iterate } from "../../../core/db.ts";
+import { HttpError, newId } from "../../../core/util.ts";
+import { storedChannelSemantics } from "../../../kernel/channels/stored-semantics.ts";
+import { chatLinesSince } from "../../../kernel/identity/chat-readers.ts";
+import { can } from "../../../kernel/identity/permissions.ts";
+import { contextActive } from "../../../kernel/modules/context-state.ts";
+import { extensions } from "../../../kernel/modules/extension-points.ts";
+import { listVisibleProposals, readProposalDetail, submitHostProposal } from "../../../kernel/proposals/service.ts";
+import type { Level, Proposal, ProposalKind } from "../../../kernel/proposals/types.ts";
+import { retimeIngest } from "../jobs/ingest.ts";
+import { getSource, type Source } from "../store.ts";
+import { isPrivateChat } from "./archive.ts";
+import { setReadingTier } from "./attention.ts";
+import { chatOfSource, knownGroup } from "./chat-copies.ts";
+import { ingestKept } from "./ingest-result.ts";
+import { clearReadingEmpty, readingPace } from "./reading.ts";
+import { participated, supportsReadingTier } from "./reading-tier.ts";
+
+declare module "../../../kernel/modules/extension-points.ts" {
+  interface ExtensionPoints {
+    ingestRulesNaming: (app: App, chatId: string, title: string, limit: number) => string;
+  }
+}
+
+const kind = "reading-store";
+const day = 86400_000;
+type Chat = { sourceId: string; title: string; empty: number; lastKeptAt: string | null; newLines: number };
+export type ReadingStoreChange = { chats: Chat[]; exclude: string[] };
+
+/** 成员采集的会话可能只有群成员记录，本机采集的会话还可以从采集游标认出单聊。 */
+function groupChat(app: App, source: Source, chat: string) {
+  if (isPrivateChat(source) || source.meta.chatKind === "bot") return false;
+  return storedChannelSemantics("lark")?.capturedGroup(app, chat) ?? knownGroup(app, chat);
+}
+
+/** 和连续读空一样，按整批精读的结果算。每个空间倒着查一遍，找到最近一次就停。 */
+function lastKept(app: App, userId: string, spaceId: string, chats: Chat[]) {
+  const missing = new Map(chats.map(chat => [chat.sourceId, chat]));
+  for (const row of iterate<{ id: string; input: string; finished_at: string }>(app.db,
+    `select id,input,finished_at from runs where user_id=? and space_id=? and kind='ingest' and status='done'
+     order by finished_at desc`, userId, spaceId)) {
+    const { readingTiers, sourceIds } = JSON.parse(row.input);
+    const ids: string[] = readingTiers ? Object.keys(readingTiers) : sourceIds;
+    const matches = ids.filter(id => missing.has(id));
+    if (!matches.length || !ingestKept(app, row.id)) continue;
+    for (const id of matches) {
+      missing.get(id)!.lastKeptAt = row.finished_at;
+      missing.delete(id);
+    }
+    if (!missing.size) break;
+  }
+}
+
+export async function proposeReadingStore(app: App) {
+  const threshold = app.config.ingest.tiers.storeAfterEmpty;
+  if (!threshold || !contextActive("chats")) return;
+  const since = Date.now() - 30 * day;
+  const pending = new Set<string>(), undone = new Set<string>();
+  for (const row of all<{ state: string; origin: string; from_scope: string; result_refs: string }>(app.db,
+    `select state,origin,from_scope,result_refs from proposals where kind=? and
+      (state='pending' or (state='withdrawn' and decided_at>?))`, kind, new Date(since).toISOString())) {
+    const { userId } = JSON.parse(row.origin);
+    if (row.state === "pending") pending.add(`${userId}/${JSON.parse(row.from_scope).spaceId}`);
+    else for (const ref of JSON.parse(row.result_refs)) undone.add(`${userId}/${ref}`);
+  }
+  const batches = new Map<string, { userId: string; spaceId: string; scope: Level; chats: Chat[] }>();
+  type Row = { id: string; space_id: string; owner_id: string; kind: string; reading_empty: number };
+  for (const { id, space_id: spaceId, owner_id: userId, kind: spaceKind, reading_empty: empty } of iterate<Row>(app.db,
+    `select s.id,s.space_id,p.owner_id,p.kind,s.reading_empty from sources s join spaces p on p.id=s.space_id
+     where s.kind='chat' and s.deleted_at is null and s.reading_tier is null and s.reading_empty>=?
+     order by s.reading_empty desc,s.id`, threshold)) {
+    const key = `${userId}/${spaceId}`;
+    if (pending.has(key) || undone.has(`${userId}/src:${id}`) || batches.get(key)?.chats.length === 20) continue;
+    if (!can(app, userId, "sources.edit", { kind: "source", id })) continue;
+    const source = getSource(app, id);
+    const chat = chatOfSource(app, id);
+    if (!chat || !supportsReadingTier(source) || !groupChat(app, source, chat)) continue;
+    const pace = readingPace(app, source, userId);
+    if (pace.tier !== "digest" || pace.demoted.count < threshold) continue;
+    if (participated(app, chat, userId, since) ||
+        extensions("ingestRulesNaming").some(naming => naming(app, chat, source.title, 1))) continue;
+    const scope: Level = spaceKind === "personal" ? { level: "personal", spaceId, userId } : { level: "space", spaceId };
+    if (!batches.has(key)) batches.set(key, { userId, spaceId, scope, chats: [] });
+    batches.get(key)!.chats.push({ sourceId: id, title: source.title, empty, lastKeptAt: null, newLines: chatLinesSince(app, id, since).size });
+  }
+  for (const { userId, spaceId, scope, chats } of batches.values()) {
+    lastKept(app, userId, spaceId, chats);
+    await submitHostProposal(app, userId, {
+      ref: { kind, id: newId("p") }, from: scope, to: scope,
+      title: `将 ${chats.length} 个长期没有读出结果的会话改为只入库`,
+      change: { chats, exclude: [] } satisfies ReadingStoreChange,
+      evidence: { refs: chats.map(c => `src:${c.sourceId}`) },
+    });
+  }
+}
+
+function summary(p: Proposal) {
+  const { chats } = p.change as ReadingStoreChange;
+  return ["采纳后消息照常保存、可检索，停止自动精读。", ...chats.map(c =>
+    `${c.title}（${c.sourceId}）连续读空 ${c.empty} 次，最近一次读出结果：${c.lastKeptAt ?? "没有"}，近 30 天新增 ${c.newLines} 行。`)].join("\n");
+}
+
+const edit = z.object({ exclude: z.array(z.string()) });
+
+export const readingStoreProposalKind: ProposalKind = {
+  id: kind, label: "只入库", store: "proposals",
+  list: (app, query, caller) => listVisibleProposals(app, caller, { ...query, kind }),
+  read: (app, id, caller) => readProposalDetail(app, caller, { kind, id }),
+  visibleTo: (_app, _userId, entries) => entries.map(() => false),
+  decision: (_app, p) => ({ action: "resource.decide", ownerId: p.origin.userId! }),
+  async validate() {},
+  async preview(_app, p) {
+    return [{ label: "精读档位", before: "汇总", after: summary(p) }];
+  },
+  commit(app, p, caller, action, note) {
+    if (action !== "adopt" && action !== "undo") return;
+    const { chats, exclude } = p.change as ReadingStoreChange;
+    const undo = action === "undo";
+    const omitted = !undo && note ? edit.parse(JSON.parse(note)).exclude : exclude;
+    const resultRefs: string[] = [];
+    for (const { sourceId } of chats) {
+      const ref = `src:${sourceId}`;
+      if (undo ? !p.resultRefs.includes(ref) : omitted.includes(sourceId)) continue;
+      if (!can(app, caller.userId, "sources.edit", { kind: "source", id: sourceId })) throw new HttpError(403, "没有权限修改这份材料的档位");
+      if (!setReadingTier(app, sourceId, undo ? null : "store", "proposal")) continue;
+      if (undo) clearReadingEmpty(app, sourceId);
+      retimeIngest(app, getSource(app, sourceId));
+      resultRefs.push(ref);
+    }
+    return { resultRefs: undo ? p.resultRefs : resultRefs, undoUntil: undo ? null : new Date(Date.now() + 7 * day).toISOString() };
+  },
+  summary: p => ({ text: summary(p), link: null }),
+};
