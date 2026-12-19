@@ -6,6 +6,7 @@ import type { Config } from "../../../core/config.ts";
 import { json } from "../../../core/util.ts";
 import { inlineImages } from "../../base/media/image-tokens.ts";
 import { recordModelSend } from "./model-sends.ts";
+import { keyPaused, markKeyPaused } from "../backends/capacity.ts";
 
 type Provider = Config["ai"]["providers"][number];
 type Settle = (tokens: number) => void;
@@ -21,23 +22,33 @@ export const oversizedText = (model: string, o: { tokens: number; tpm: number })
  * refusal stops the model's queue for a minute and puts the retry at its tail, three times, or for as long
  * as `retryUntil` allows when that is later (background work that may wait).
  */
-export async function requestWithAiLimit(
+export async function requestWithAiLimit<T = never>(
   app: App,
-  provider: Provider,
+  provider: Provider | string,
   model: string,
   estimate: () => number,
   options: { signal?: AbortSignal; deadline?: number; retryUntil?: number; onWait?: (ms: number) => void; priority?: number },
   send: () => Promise<Response>,
   onRetry?: (errorText: string) => void,
-): Promise<Result> {
+  checkPause?: () => T | null,
+): Promise<Result | T> {
+  const { retryUntil, ...rest } = options;
+  const paused = checkPause?.();
+  if (paused) return paused;
+  if (typeof provider === "string") return { response: await send() };
   const queue = aiRateLimit(app, provider, model);
   if (!queue) return { response: await send() };
   const tokens = estimate();
-  const { retryUntil, ...rest } = options;
   const wait = { ...rest, priority: aiPriority(options.priority), signal: options.signal ?? new AbortController().signal };
   for (let retry = 0; ; retry++) {
     const settle = await queue.acquire(tokens, wait);
     wait.signal.throwIfAborted();
+    // Another model on the key may have spent its allowance while this one waited.
+    const paused = checkPause?.();
+    if (paused) {
+      settle(0);
+      return paused;
+    }
     const response = await send();
     if (response.ok) return { response, settle };
     const errorText = await response.text().catch(() => "");
@@ -127,10 +138,10 @@ export function providerTokens(payload: unknown) {
 /** Non-streaming requests. Only the send callback starts an attempt, after any queue wait. */
 export async function requestModelText(
   app: App, provider: Provider | string, model: string, estimate: () => number,
-  options: { site: "decision" | "oneoff"; task: string; signal?: AbortSignal; deadline?: number },
+  options: { site: "decision" | "oneoff"; task: string; signal?: AbortSignal; deadline?: number; trial?: boolean },
   send: () => Promise<Response>, readText: (r: Response) => Promise<string> = r => r.text(),
 ) {
-  const { site, task, ...wait } = options;
+  const { site, task, trial, ...wait } = options;
   const target = { site, task, provider: typeof provider === "string" ? provider : provider.id, model };
   let at: number | undefined;
   const attempt = () => {
@@ -148,9 +159,20 @@ export async function requestModelText(
   let outcome: "ok" | "refused" | "failed" = "failed";
   const usage = new TokenUsage();
   try {
-    const { response, errorText, settle, minuteRetriesExhausted }: Result = typeof provider === "string"
-      ? { response: await attempt() }
-      : await requestWithAiLimit(app, provider, model, estimate, wait, attempt, retry);
+    const result = await requestWithAiLimit(app, provider, model, estimate, wait, attempt, retry, trial ? undefined : () => {
+      const paused = keyPaused(app, target.provider, model);
+      return paused && { paused };
+    });
+    if ("paused" in result) {
+      const { reason, until } = result.paused;
+      const payload = { error: { code: reason, message: `API key 已暂停到 ${until}` } };
+      const response = Response.json(payload, { status: reason === "auth" ? 401 : 429 });
+      const refused = { response, text: await response.text(), payload, parseError: undefined, minuteRetriesExhausted: undefined };
+      if (site === "decision") return { ...refused, pausedUntil: until };
+      recordModelSend(app, { ...target, at: Date.now() }, "refused");
+      return refused;
+    }
+    const { response, errorText, settle, minuteRetriesExhausted } = result;
     const text = errorText ?? await readText(response);
     let payload, parseError;
     try { payload = JSON.parse(text); } catch (e) { parseError = e; }
@@ -160,6 +182,7 @@ export async function requestModelText(
       outcome = "ok";
     } else {
       const kind = classifyError(typeof provider === "string" ? provider : provider.kind, response.status, text).kind;
+      if (site === "oneoff" && (kind === "daily" || kind === "quota" || kind === "auth")) markKeyPaused(app, target.provider, model, kind);
       if (kind === "rate" || kind === "daily" || kind === "quota") outcome = "refused";
     }
     return { response, text, payload, parseError, minuteRetriesExhausted };

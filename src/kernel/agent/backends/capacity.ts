@@ -33,7 +33,8 @@ function state(app: App) {
 }
 
 // model-id-ok: 计数用的键，不显示
-const keyOf = (p: AgentProfile) => `${sourceOf(p)}|${p.model ?? ""}`;
+const modelKey = (source: string, model: string) => source + "|" + model;
+const keyOf = (p: AgentProfile) => modelKey(sourceOf(p), p.model ?? "");
 /** A user's own account (agents/sandbox.ts) is kept apart from the owner's: `acct:<user>/` before the key. */
 const accountScope = (p: AgentProfile) => {
   const a = accountOf(p);
@@ -377,8 +378,30 @@ export function clearDown(app: App, p: AgentProfile, queueModel = p.model) {
  * the fallbacks right away instead of failing one by one. Kept in kv: a restart does not forget it.
  */
 const QUOTA_KEY = "agent_quota_exhausted";
-function quotaState(app: App): Record<string, { until: string; message: string; reason?: "queue"; markedAt?: number }> {
+type KeyPauseReason = "daily" | "quota" | "auth";
+function quotaState(app: App): Record<string, { until: string; message: string; reason?: "queue" | KeyPauseReason; markedAt?: number }> {
   try { return JSON.parse(one<{ value: string }>(app.db, "select value from kv where key = ?", QUOTA_KEY)?.value ?? "{}"); } catch { return {}; }
+}
+/** Settings show the key alone. Direct requests also check their own model. */
+export function keyPaused(app: App, provider: string, model?: string) {
+  const st = quotaState(app);
+  const source = "key:" + provider;
+  for (const k of model === undefined ? [source] : [source, modelKey(source, model)]) {
+    const q = st[k];
+    if (q && Date.parse(q.until) > Date.now()) return { until: q.until, message: q.message, reason: q.reason };
+  }
+  return null;
+}
+
+export const resumeAt = (app: App, kind: KeyPauseReason, at: number) =>
+  kind === "daily" ? quotaResetAt("daily limit", new Date(at), app.config.timezone) : new Date(at + 86_400_000);
+
+/** A direct API call can receive the key or request text back in an error. Store only the cause. */
+export function markKeyPaused(app: App, provider: string, model: string, reason: KeyPauseReason) {
+  const at = new Date();
+  const message = { daily: "今天的用量到上限了", quota: "额度用完或欠费", auth: "API key 被提供方拒绝" }[reason];
+  const source = "key:" + provider;
+  saveQuotaPause(app, reason === "quota" ? source : modelKey(source, model), message, at, resumeAt(app, reason, at.getTime()), reason);
 }
 /**
  * Kept per account (`source`), or per model of an account (`source|model`) when the provider said a
@@ -417,10 +440,13 @@ function outOfQuotaEntry(app: App, p: AgentProfile, at = new Date()) {
 /** `until`: when the provider's own words do not say (an API key's relay knows the kind of limit, not the time). */
 export function markOutOfQuota(app: App, p: AgentProfile, message: string, at = new Date(), until = quotaResetAt(message, at, app.config.timezone), perModel = !!p.model && isModelQuotaMessage(message, p.model), reason?: "queue") {
   recordIncident(app, { area: "backend", code: "quota-exhausted", severity: "warn", message, userId: accountOf(p)?.userId, detail: { backend: p.id, model: p.model, until: until.toISOString() } });
-  const st = Object.fromEntries(Object.entries(quotaState(app)).filter(([, e]) => Date.parse(e.until) > at.getTime()));
-  st[accountScope(p) + (perModel ? keyOf(p) : sourceOf(p))] = { markedAt: at.getTime(), until: until.toISOString(), message: message.slice(0, 300), ...(reason ? { reason } : {}) };
-  run(app.db, "insert into kv(key, value) values(?, ?) on conflict(key) do update set value = excluded.value", QUOTA_KEY, JSON.stringify(st));
+  saveQuotaPause(app, accountScope(p) + (perModel ? keyOf(p) : sourceOf(p)), message, at, until, reason);
   return until;
+}
+function saveQuotaPause(app: App, source: string, message: string, at: Date, until: Date, reason?: "queue" | KeyPauseReason) {
+  const st = Object.fromEntries(Object.entries(quotaState(app)).filter(([, e]) => Date.parse(e.until) > at.getTime()));
+  st[source] = { markedAt: at.getTime(), until: until.toISOString(), message: message.slice(0, 300), ...(reason ? { reason } : {}) };
+  run(app.db, "insert into kv(key, value) values(?, ?) on conflict(key) do update set value = excluded.value", QUOTA_KEY, JSON.stringify(st));
 }
 /** Only lift the account hold. A concurrent refusal, a model limit or a queue hold still stands. */
 export function reconcileAccountQuota(app: App, p: AgentProfile, started: number, windows: import("../accounts/quota.ts").QuotaWindow[]) {
@@ -435,9 +461,13 @@ export function reconcileAccountQuota(app: App, p: AgentProfile, started: number
   });
 }
 /** Owner's "it has more credits now": use the account (or the one model) again. */
-export function clearOutOfQuota(app: App, source: string) {
+export function clearOutOfQuota(app: App, source: string, answeredModel?: string) {
   const st = quotaState(app);
   delete st[source];
+  if (answeredModel !== undefined) delete st[modelKey(source, answeredModel)];
+  else if (source.startsWith("key:") && !source.includes("|")) {
+    for (const k of Object.keys(st)) if (k.startsWith(source + "|")) delete st[k];
+  }
   run(app.db, "insert into kv(key, value) values(?, ?) on conflict(key) do update set value = excluded.value", QUOTA_KEY, JSON.stringify(st));
   const counts = queueCounts(app);
   delete counts[source];

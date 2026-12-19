@@ -5,6 +5,7 @@ import { afterAll, beforeEach, describe, expect, it, vi } from "vitest";
 import * as roles from "../../../src/kernel/agent/jobs/role.ts";
 import { createRun, runEvents, waitForRun } from "../../../src/kernel/agent/run/runs.ts";
 import { setKey } from "../../../src/kernel/agent/ai/ai-keys.ts";
+import { clearOutOfQuota } from "../../../src/kernel/agent/backends/capacity.ts";
 import { addNotificationSink, notify } from "../../../src/kernel/asks/notify.ts";
 import { one, run } from "../../../src/core/db.ts";
 import { decide, resetDecisionCooldownForTests, setDecisionFetchForTests } from "../../../src/kernel/asks/decision.ts";
@@ -138,7 +139,7 @@ describe("巡检 handler 的预筛与补看（真实 ACP 路径）", async () =>
         expect(done.output).toMatchObject({ gated: true, summary: expect.stringContaining("未判") });
         expect(promptLog()).toEqual([]); expect(skipped()).toContain(sourceId);
       } else { expectStarted(done.id); expect(done.output.gated).toBeUndefined(); }
-    } finally { run(app.db, "delete from kv where key = 'decision_spent'"); }
+    } finally { clearOutOfQuota(app, "key:d"); }
   }, 60_000);
 
   it.each(["run", "skip"] as const)("决策模型暂停时，定时巡检按 %s 处理普通材料，下一轮不重读", async onNoJudge => {
