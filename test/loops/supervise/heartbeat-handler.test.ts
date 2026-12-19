@@ -161,7 +161,7 @@ describe("巡检 handler 的预筛与补看（真实 ACP 路径）", async () =>
       expect(promptLog()).toHaveLength(onNoJudge === "run" ? 1 : 0);
     } finally {
       delete app.config.ai.decision.tasks;
-      run(app.db, "delete from kv where key = 'decision_spent'");
+      clearOutOfQuota(app, "key:d");
     }
   }, 60_000);
 

@@ -7,6 +7,7 @@ import { json } from "../../../core/util.ts";
 import { inlineImages } from "../../base/media/image-tokens.ts";
 import { recordModelSend } from "./model-sends.ts";
 import { keyPaused, markKeyPaused } from "../backends/capacity.ts";
+import { SendBudgetHeld, startHttpSend } from "./lane-admission.ts";
 
 type Provider = Config["ai"]["providers"][number];
 type Settle = (tokens: number) => void;
@@ -146,7 +147,7 @@ export async function requestModelText(
   let at: number | undefined;
   const attempt = () => {
     // fetch rejects an already aborted request without sending it.
-    if (!wait.signal?.aborted) at = Date.now();
+    if (!wait.signal?.aborted) return startHttpSend(app, target, start => { at = start; return send(); });
     return send();
   };
   const retry = (text: string) => {
@@ -186,6 +187,11 @@ export async function requestModelText(
       if (kind === "rate" || kind === "daily" || kind === "quota") outcome = "refused";
     }
     return { response, text, payload, parseError, minuteRetriesExhausted };
+  } catch (e) {
+    // The lane's daily cap (lane-admission.ts): nothing was sent, and the hold is already counted there.
+    if (!(e instanceof SendBudgetHeld)) throw e;
+    const response = new Response(e.message, { status: 429 });
+    return { response, text: e.message, payload: undefined, parseError: undefined, minuteRetriesExhausted: undefined };
   } finally {
     if (at !== undefined) recordModelSend(app, { ...target, at }, outcome, usage.measured());
   }

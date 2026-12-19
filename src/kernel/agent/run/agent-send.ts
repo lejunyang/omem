@@ -1,6 +1,7 @@
 import type { App } from "../../../core/app.ts";
 import type { AgentProfile } from "../../../core/config.ts";
 import { recordModelSend } from "../ai/model-sends.ts";
+import { startAgentSend } from "../ai/lane-admission.ts";
 import { isQuotaMessage } from "../backends/capacity.ts";
 import { isAgentRunError, type AgentEvent, type AgentResult } from "../types.ts";
 
@@ -18,7 +19,7 @@ export function agentSend(app: App, site: "agent" | "oneoff", task: string) {
       }
     },
     async run(profile: AgentProfile, turn: () => Promise<AgentResult>) {
-      sent = { provider: profile.id, model: profile.model ?? "", at: Date.now() };
+      sent = startAgentSend(app, site, task, profile);
       try {
         const result = await turn();
         sent.model = result.model ?? sent.model;
