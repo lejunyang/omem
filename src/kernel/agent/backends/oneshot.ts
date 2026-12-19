@@ -8,6 +8,7 @@ import { excluded } from "./capacity.ts";
 import { accountOf } from "../sandbox/sandbox.ts";
 import { runBackend } from "../run/dispatch.ts";
 import { agentSend } from "../run/agent-send.ts";
+import { ResumeAfterSendBudget } from "../run/runs.ts";
 import { profileFor, recordIsolation } from "../run/runner.ts";
 import { replyOf } from "../types.ts";
 
@@ -47,7 +48,8 @@ export async function askModel(app: App, prompt: string, opts: { task: string; t
         const r = await send.run(profile, () => runBackend(app, profile, { cwd, userId: opts.userId, ownSandbox: isolation.box, ...access, prompt, allowWrites: false, modes: ["read-only"], signal: ctrl.signal }, send.event));
         const text = replyOf(r).trim();
         if (text) return text;
-      } catch {
+      } catch (e) {
+        if (e instanceof ResumeAfterSendBudget) return null;
         // next backend
       } finally {
         send.record();

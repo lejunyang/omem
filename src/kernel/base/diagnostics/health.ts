@@ -276,8 +276,8 @@ export function searchStages(app: App, hours = 24, now = Date.now()) {
 
 // ---- judging -----------------------------------------------------------------------------------------
 
-export type AlertKind = "loop" | "search" | "crash" | "memory" | "collect" | "tool" | "run-setup" | "sql-driver" | "command-gate-bypass" | "page-probe";
-type Open = { id: string; since: string; good: number; last: string };
+export type AlertKind = "loop" | "search" | "crash" | "memory" | "collect" | "tool" | "run-setup" | "sql-driver" | "command-gate-bypass" | "page-probe" | "send-budget";
+type Open = { id: string; since: string; good: number; last: string; lanes?: Verdict["lanes"] };
 const ALERTS_KEY = "health_alerts";
 const loadAlerts = (app: App): Partial<Record<AlertKind, Open>> => JSON.parse(one<{ value: string }>(app.db, "select value from kv where key = ?", ALERTS_KEY)?.value ?? "{}");
 const saveAlerts = (app: App, a: Partial<Record<AlertKind, Open>>) =>
@@ -291,7 +291,7 @@ const median = (xs: number[]) => {
 const minutes = (ms: number) => (ms >= 60_000 ? `${Math.round(ms / 60_000)} 分钟` : `${Math.round(ms / 1000)} 秒`);
 const seconds = (ms: number) => (ms >= 10_000 ? `${Math.round(ms / 1000)} 秒` : `${(ms / 1000).toFixed(1)} 秒`);
 
-export type Verdict = { kind: AlertKind; bad: boolean; title: string; body: string };
+export type Verdict = { kind: AlertKind; bad: boolean; title: string; body: string; lanes?: Record<string, { day: string; perDay: number; held: number }> };
 
 /**
  * The hourly numbers judged: the last `BAD_HOURS` complete hours against the same hours of the week
@@ -420,6 +420,7 @@ export function applyVerdicts(app: App, verdicts: Verdict[], goodFor: number, op
             open[v.kind] = { ...cur, id: n.id, last: v.body };
           }
         }
+        if (v.lanes) open[v.kind]!.lanes = v.lanes;
       } else if (cur && ++cur.good >= goodFor) {
         notifyHost(app, { title: `已恢复：${v.title.replace(/^omem /, "")}`, body: `${localStamp(cur.since, app.config.timezone, { short: true })} 提醒的问题，最近 ${goodFor} 次检查都正常了。`, link: LINK, plain: true, replaces: cur.id, tone: "done", urgency: "silent" });
         emitTelemetry(app, "health.alert.closed", () => ({ fields: { metrics: { kind: v.kind, durationMs: Date.now() - Date.parse(cur.since) }, meta: { title: v.title } } }));

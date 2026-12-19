@@ -167,6 +167,7 @@ export const ownSandboxSchema = z.object({
   excludeKinds: sandboxRunKinds.optional(),
 }).strict();
 export const fullAccessMode = z.enum(["per-role", "sandboxed", "all"]);
+const laneLimit = z.object({ perDay: z.number().int().nonnegative() }).optional();
 
 export const agentFields = {
   agents: z
@@ -259,6 +260,7 @@ export const agentFields = {
         perModel: z.number().int().min(1).max(32).default(3),
         /** `perDay`: runs a day on this model at most (omem's own count, the owner's time zone), for providers that cap some models per day without reporting what is left. */
         limits: z.array(z.object({ profile: z.string().min(1), model: z.string().optional(), max: z.number().int().min(0).max(32), perDay: z.number().int().min(0).max(100000).optional() })).max(100).default([]),
+        lanes: z.strictObject({ P1: laneLimit, P2: laneLimit, P3: laneLimit }).optional(),
         quotaAvoidAbove: z.number().min(50).max(100).default(90),
         quotaPerDayBelow: z.number().min(0).max(100).default(0),
         loadMaxAgeMinutes: z.number().positive().max(60).optional(),

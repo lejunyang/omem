@@ -71,6 +71,8 @@ export class DecisionCooling extends Error {
     this.until = until;
   }
 }
+/** The lane this task is in reached its daily cap (ai/lane-admission.ts): no model is asked until then. */
+export class DecisionBudgetHeld extends DecisionCooling {}
 /** A successful key check clears the shared pause and the recent failures kept in this process. */
 export function clearProviderPause(app: App, provider: string) {
   clearOutOfQuota(app, `key:${provider}`);
@@ -151,6 +153,7 @@ async function decideQuestions(app: App, material: Material, questions: Question
       const via = passed.length ? `${by}；${passed.join("、")}没答上，换了一个` : by;
       return Object.fromEntries(Object.entries(answers).map(([name, answer]) => [name, { ...answer, by: via }]));
     } catch (e) {
+      if (e instanceof DecisionBudgetHeld) throw e;
       if (opts.signal?.aborted) throw e;
       if (e instanceof DecisionCooling) {
         last ??= e;
