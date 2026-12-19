@@ -11,7 +11,7 @@ import type { Run } from "../../kernel/agent/run/runs.ts";
 import { collectionScope, metricAccount, queueAgentMetrics } from "./agent-collection.ts";
 import { HttpError, json, newId, now, truncate, sameJson } from "../../core/util.ts";
 import { fingerprint, mayPropose, recordChoice } from "../items/choices.ts";
-import { collectFixedWindow, fixedConnectionBinding, fixedWindowStatus, PERIOD as SCHEDULE_MS } from "./fixed-window.ts";
+import { collectFixedWindow, fixedWindowStatus, PERIOD as SCHEDULE_MS } from "./fixed-window.ts";
 
 /**
  * Metrics: the numbers of the owner's work the assistant keeps an eye on — events tracked by a
@@ -169,18 +169,7 @@ export function defineMetric(app: App, input: MetricInput, by: MetricBy = { by: 
   const userId = by.userId ?? (by.runId ? runBeneficiary(app, by.runId) : hostAccount(app).userId);
   const agent = by.by === "agent";
   const providerId = input.providerId === undefined ? prev?.providerId : input.providerId ?? undefined;
-  const window = providerId && metricProviders.get(providerId)?.def.fixedWindow;
-  const schedule = input.schedule ?? prev?.schedule ?? "none";
-  if ((input.schedule !== undefined || input.providerId !== undefined) && window && window.maxMinutes !== undefined &&
-    schedule !== "none" && SCHEDULE_MS[schedule] > window.maxMinutes * 60_000)
-    throw new HttpError(400, "该数据源不支持此采样周期；请缩短周期或绑定到跟进轮次");
   const providerChanged = input.providerId !== undefined || input.providerQuery !== undefined || (input.spaceId !== undefined && input.spaceId !== prev?.spaceId);
-  // A background rule must not acquire another schedule/selector under someone's personal connection.
-  if (agent && ((window && window.connection) || prev?.fixedWindowVersion) &&
-    (providerChanged || input.schedule !== undefined || input.status === "active"))
-    throw new HttpError(403, "个人连接的指标口径与启用周期要由本人设置");
-  if (window && window.connection && providerChanged && fixedConnectionBinding(app, userId, window.connection) === null)
-    throw new HttpError(409, "请先连接并确认本人的工作指标数据源");
   const providerQuery = input.providerQuery !== undefined ? input.providerQuery : providerId === prev?.providerId ? prev?.providerQuery : undefined;
   if (providerId && providerChanged) {
     const entry = metricProviders.get(providerId);

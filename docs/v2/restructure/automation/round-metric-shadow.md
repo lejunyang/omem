@@ -1,6 +1,6 @@
 # 固定窗指标：跟进轮次中的影子判断
 
-独立定时的指标照原样取数。需要等某件事**实际开始**才采的指标，设为 active、schedule=none，绑定已授权的固定窗取数来源（如[直接连接 Prometheus](prometheus-fixed-window.md)）；计划、群里讨论、模型猜测和单纯建了一次跟进都不会启动这项采样。
+独立定时的指标照原样取数。需要等某件事**实际开始**才采的指标，设为 active、schedule=none，绑定已有只读 fixedWindow provider；计划、群里讨论、模型猜测和单纯建了一次跟进都不会启动这项采样。
 
 在已发生的轮次确认：`POST /api/situation-instances/:id/metric-observation`，请求体例如：
 
