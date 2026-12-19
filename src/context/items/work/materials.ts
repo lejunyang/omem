@@ -1,3 +1,4 @@
+import { extensions } from "../../../kernel/modules/extension-points.ts";
 import { can } from "../../../kernel/identity/permissions.ts";
 import { canReadRun } from "../../../kernel/identity/permissions.ts";
 import { sourceReadable, sourceVisible } from "../../../kernel/identity/visibility.ts";
@@ -164,6 +165,8 @@ function persistMaterials(app: App, itemId: string, list: MaterialInput[], userI
     }
     added.push(toMaterial(one<Row>(app.db, "select * from item_materials where item_id = ? and kind = ? and ref = ?", itemId, m.kind, ref)!));
   }
+  const refs = added.filter(m => m.kind === "source").map(m => "src:" + m.ref);
+  if (refs.length) for (const linked of extensions("ingestLinked")) linked(app, { refs });
   if (added.length) addItemEvent(app, itemId, "updated", `加入材料：${added.map((m) => m.label).join("、")}`, by, [], runId);
   return added;
 }

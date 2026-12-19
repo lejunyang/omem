@@ -1,5 +1,5 @@
 {
-  "sqliteVersion": 293,
+  "sqliteVersion": 294,
   "objects": [
     {
       "name": "chunks_fts",
@@ -2007,7 +2007,7 @@
         },
         {
           "file": "src/context/sources/jobs/ingest.ts",
-          "line": 301,
+          "line": 291,
           "static": true
         },
         {
@@ -2187,6 +2187,11 @@
     {
       "table": "source_notes",
       "column": "id",
+      "references": []
+    },
+    {
+      "table": "source_reading_pace",
+      "column": "rowid",
       "references": []
     },
     {

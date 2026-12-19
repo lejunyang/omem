@@ -10,10 +10,19 @@ import { itemAccess } from "../../items/access.ts";
 import { getItem } from "../../items/store.ts";
 import { chatOpenItems, personIds, profileFacts, speakerProfiles } from "../profiles.ts";
 import type { Source } from "../store.ts";
+import { fixedReadingTier, LEVEL_LABELS } from "./attention.ts";
 import { chatIdOf } from "./chat-brief.ts";
 
 export const READING_TIERS = ["store", "follow", "normal", "digest"] as const;
 export type ReadingTier = (typeof READING_TIERS)[number];
+
+/** 关注级别决定是否整理。能整理的材料再看本人或成员固定的档位。 */
+export function readingOverride(app: App, source: Source, pin = fixedReadingTier(app, source.id)) {
+  const level = source.level?.level;
+  if (level === "reference" || level === "ignore")
+    return { tier: "store" as const, reason: `关注级别为${LEVEL_LABELS[level]}`, fixed: !!pin.tier };
+  if (pin.tier) return { tier: pin.tier, reason: pin.by === "owner" ? "本人手动固定" : "成员手动固定", fixed: true };
+}
 
 export function supportsReadingTier(source: Pick<Source, "kind" | "uri">) {
   return classify("sources", source).every(kind => kind === "chats");
@@ -21,6 +30,7 @@ export function supportsReadingTier(source: Pick<Source, "kind" | "uri">) {
 
 declare module "../../../kernel/modules/extension-points.ts" {
   interface ExtensionPoints {
+    ingestLinked: (app: App, linked: { refs: string[] } | { chats: string[] }) => void;
     ingestItemsFollowing: (app: App, sourceId: string, userId: string) => { id: string }[];
     ingestChatWatch: (app: App, chatId: string, userId: string) => string | undefined;
   }
@@ -46,9 +56,8 @@ function speakerWorksOnItem(app: App, sourceId: string, userId: string, from: nu
   }));
 }
 
-/** 采集游标的 involved 会一直保留。近两周的发言和 @ 要看消息自身的时间。 */
-function participated(app: App, chatId: string, userId: string) {
-  const since = Date.now() - 14 * 86400_000;
+/** 自动定档看近两周，恢复档位只看这份材料的未读行。 */
+export function participated(app: App, chatId: string, userId: string, since: number | { sourceId: string; from: number }) {
   const ids = new Set(openIdsOf(app, userId, findUser(app, userId)?.email));
   const stored = storedChannelSemantics("lark");
   if (!stored) return false;
@@ -78,7 +87,7 @@ export function automaticReadingTier(app: App, source: Source, userId: string, f
     return { tier: "follow", reason: "本批发言人正在做未结事项或是其中的关键人" };
   const code = chat && people ? profileFacts(app, userId, `chat:${chat}`).find(f => f.aspect === "kind")?.kindCode : undefined;
   if (code === "temporary" || code === "project" || code === "duty") return { tier: "normal", reason: "群画像标为工作类" };
-  if (chat && participated(app, chat, userId)) return { tier: "normal", reason: "近 14 天在这个会话发过言或被 @ 过" };
+  if (chat && participated(app, chat, userId, Date.now() - 14 * 86400_000)) return { tier: "normal", reason: "近 14 天在这个会话发过言或被 @ 过" };
   const kind = code === "notice" ? "通知群，" : code === "public" ? "公开讨论群，" : "";
   return { tier: "digest", reason: `${kind}近 14 天没有发言或被 @ 的记录` };
 }

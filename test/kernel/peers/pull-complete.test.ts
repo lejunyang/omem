@@ -102,6 +102,8 @@ describe.skipIf(sqliteOnly("设备间拉取按 SQLite 文件打包、合并"))("
       // Which copy of a group this device's 整理 read each message through (sources/chat-copies.ts): with its ingest cursors.
       // Likewise which copy read each version of a document kept in several copies (sources/doc-copies.ts).
       "chat_reads", "source_reads",
+      // 临时档位只调本机等待读取的批次，拉到别的设备时沿用那里的排期。
+      "source_reading_pace",
       // PostgreSQL ranking metadata and rebuilding cursors belong to this device.
       "text_index_state",
       // Each database owns its structure versions; they never travel as business data.

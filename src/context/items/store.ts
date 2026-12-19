@@ -1,3 +1,4 @@
+import { extensions } from "../../kernel/modules/extension-points.ts";
 import type { App } from "../../core/app.ts";
 import { enqueuePluginEvent } from "../../kernel/modules/plugins/hooks/event-store.ts";
 import { lapseItemAsks } from "../../kernel/asks/ask-expiry.ts";
@@ -216,6 +217,8 @@ export function upsertItem(app: App, id: string | undefined, input: ItemInput, a
     const made = getItem(app, newIdValue);
     // A candidate is not an item yet: rules hear of it when the owner keeps it (item.status).
     if (made.status !== "candidate") emitOmem(app, { type: "item.created", id: made.id, title: made.title, kind: made.kind, status: made.status, space: made.spaceId, item: { id: made.id, title: made.title }, ...(runId ? { runId } : {}) });
+    if (made.sourceRefs.length && !isClosed(made.status))
+      for (const linked of extensions("ingestLinked")) linked(app, { refs: made.sourceRefs });
     return made;
   }
   const old = getItem(app, id);
@@ -263,6 +266,8 @@ export function upsertItem(app: App, id: string | undefined, input: ItemInput, a
     if (changes.length || input.note || JSON.stringify(nextRefs) !== JSON.stringify(old.sourceRefs)) addItemEvent(app, id, changes.length ? "updated" : "note", [input.note, changes.join("；")].filter(Boolean).join("\n"), actor, mode === "remove" ? [] : input.sourceRefs ?? [], runId);
   });
   app.emit({ type: "changed", entity: "item", id, spaceId: old.spaceId });
+  if (!isClosed(next.status) && (reopening || (mode !== "remove" && input.sourceRefs?.length)))
+    for (const linked of extensions("ingestLinked")) linked(app, { refs: reopening ? nextRefs : input.sourceRefs! });
   // What the owner did with an item the assistant made on its own teaches the roles that make them (items/auto-cases.ts).
   if (next.status !== old.status) {
     try { noteAutoOutcome(app, old, next.status, actor); } catch (e) { console.warn(`[omem] 记录自动事项的取舍失败：${(e as Error).message}`); }

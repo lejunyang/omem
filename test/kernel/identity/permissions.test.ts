@@ -85,7 +85,8 @@ describe("roles and permissions", async () => {
     const put = (readingTier: string | null) => ({ method: "PUT", body: JSON.stringify({ readingTier }), headers: { "content-type": "application/json" } });
     expect((await as("ann", path + "/attention", put("normal"))).status).toBe(403);
     expect((await json("bob", path + "/attention", put("follow"))).readingTier)
-      .toEqual({ tier: "follow", reason: "成员手动固定", fixed: true, readsToday: 0 });
+      .toEqual({ tier: "follow", reason: "成员手动固定", fixed: true, readsToday: 0,
+        demoted: { active: false, count: 0 }, temporary: null });
     expect((await fetch(base + path + "/attention", put("normal"))).status).toBe(200);
     expect((await json("bob", path + "/attention", put(null))).readingTier)
       .toMatchObject({ tier: "normal", reason: "本人手动固定", fixed: true });

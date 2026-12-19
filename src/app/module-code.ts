@@ -4,6 +4,7 @@
 // so the manifests themselves can stay thin (src/app/module-list.ts).
 import "./context-code.ts";
 import { extend } from "../kernel/modules/extension-points.ts";
+import { restoreReading } from "../context/sources/jobs/ingest.ts";
 import { groupUserCount } from "../context/sources/intake/chat-copies.ts";
 import "../loops/flows/ports/item-heartbeat.ts";
 import { itemsFollowing } from "../loops/flows/follow/sources.ts";
@@ -52,6 +53,7 @@ extend("items", "ingestItemsFollowing", itemsFollowing);
 extend("items", "ingestFollow", async (...args) => (await import("../loops/flows/follow/index.ts")).ingestFollow(...args));
 extend("intake", "ingestChatWatch", listenReason);
 extend("situations", "ingestChatWatch", situationReason);
+extend("sources", "ingestLinked", restoreReading);
 extend("sources", "groupUserCount", groupUserCount);
 
 // The wiki module (src/context/wiki/module.ts): its tools in the order the core had them, and its two proposal kinds.
