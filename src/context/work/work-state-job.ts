@@ -281,7 +281,7 @@ export function workStateTask(app: App, facts: WorkFacts, people: PersonFacts[],
   return [
     `# 整理本人的工作近况（${localDay(app, Date.now())}）`,
     "",
-    `页面：personal 空间的 ${WORK_STATE_PAGE}（${page ? `已有，上次整理于 ${String(page.meta.updated ?? "")}；先 read_page 读全文，在它的基础上改` : "还没有，这次新建"}）。下面是宿主列出的事实，时间范围从 ${facts.since.slice(0, 10)} 起（${app.config.workState.days} 天）。`,
+    `页面：personal 空间的 ${WORK_STATE_PAGE}（${page ? `已有，上次整理于 ${String(page.meta.updated ?? "")}；先 read_page 读全文，在它的基础上改` : "还没有，提名这页"}）。下面是宿主列出的事实，时间范围从 ${facts.since.slice(0, 10)} 起（${app.config.workState.days} 天）。`,
     mine ? `\n## 本人补充（本人手写，原样保留；里面提到要追踪的对象，按“要追踪的对象”一节查它们的状态）\n\n${truncate(mine.text.replace(/^##[^\n]*\n/, "").trim(), 4000)}` : "",
     "",
     "# 事实",
@@ -302,7 +302,7 @@ export function workStateTask(app: App, facts: WorkFacts, people: PersonFacts[],
             const subject = `person:${personKey(app, p.id)}`;
             const shared = sharedFactLines(app, p.id);
             const wrong = profileMistakes(app, [subject], userId, null, 2).map((m) => `  - ${mistakeLine(m)}`);
-            return `## ${p.name}${p.email ? `（${p.email}）` : ""} → ${p.slug}${p.hasCard ? "（已有，先 read_page 再改）" : "（新建）"}（subject ${subject}）\n私聊 ${p.p2p} 条，@本人 ${p.mentions} 次，在本人说话的群里前后 ${p.near} 条\n${p.lines.join("\n")}\n共享画像：${shared.length ? `\n${shared.join("\n")}` : "还没有"}${wrong.length ? `\n以前记错过的（别再这样记）：\n${wrong.join("\n")}` : ""}`;
+            return `## ${p.name}${p.email ? `（${p.email}）` : ""} → ${p.slug}${p.hasCard ? "（已有，先 read_page 再改）" : "（提名）"}（subject ${subject}）\n私聊 ${p.p2p} 条，@本人 ${p.mentions} 次，在本人说话的群里前后 ${p.near} 条\n${p.lines.join("\n")}\n共享画像：${shared.length ? `\n${shared.join("\n")}` : "还没有"}${wrong.length ? `\n以前记错过的（别再这样记）：\n${wrong.join("\n")}` : ""}`;
           })
           .join("\n\n")}`
       : "",

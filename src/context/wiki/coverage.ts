@@ -114,7 +114,7 @@ export function runCoverage(app: App, opts: { nightly: true } | { spaceId: strin
   }
   return [...groups].map(([spaceId, { userId, sourceIds }]) => tx(app.db, () => {
     const generation = generateWiki(app, { spaceId, sourceIds, userId, autoWrite: true, auto,
-      focus: "把这几份重点文档的内容写进 Wiki：已有讲这件事的页面就补进去并引用它，没有再建新页面。只规划这些材料涉及的内容。" });
+      focus: "只规划这几份重点文档涉及的内容。有同题页就补进去并引用材料，缺页时把新页列入 submit_plan，交给写作角色。" });
     for (const id of sourceIds) run(app.db, "insert into wiki_coverage_tries(space_id,source_id,at,generation_id) values(?,?,?,?)", spaceId, id, now(), generation.id);
     return { spaceId, sourceIds, generationId: generation.id };
   }));

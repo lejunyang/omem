@@ -177,7 +177,7 @@ describe("diagrams", () => {
   }, 60000);
 
   it("write_page refuses a page whose diagram will not draw", async () => {
-    const r = await callTool(agentCtx(null), "write_page", { page: "flows/diagram", title: "图", summary: "s", body: page("flowchart TD\n  A[调用 f(x)] --> B") });
+    const r = await callTool({ ...agentCtx(null), role: "wiki-writer" }, "write_page", { page: "flows/diagram", title: "图", summary: "s", body: page("flowchart TD\n  A[调用 f(x)] --> B") + `[说明](src:${rule}#L1)` });
     expect(r.isError).toBe(true);
     expect(r.text).toContain("mermaid");
   }, 60000);
