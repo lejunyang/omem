@@ -14,8 +14,8 @@ it("飞书开→关→重开没有残留或重复登记；历史身份不随活�
     for (const off of [false, true, false]) {
       syncModules({ modules: { disabled: off ? ["lark"] : [] } });
       expect(mentionChannels().filter(c => c.id === "lark")).toHaveLength(off ? 0 : 1);
-      if (off) expect(() => mentionChannel(undefined)).toThrow("没有渠道 lark");
-      else expect(mentionChannel(undefined)).toBe(mentionChannel("lark"));
+      // A handling's own channel is still found while it is off: the channel then refuses to reply itself.
+      expect(mentionChannel(undefined)).toBe(mentionChannel("lark"));
       const stored = storedChannelSemantics("lark");
       expect(stored?.ownerIds(app, "owner")).toEqual({ primary: "ou_z1_owner", extra: [] });
       expect(stored?.ownerIds(app, "unrelated-member")).toEqual({ primary: null, extra: [] });

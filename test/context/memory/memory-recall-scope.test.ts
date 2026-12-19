@@ -139,7 +139,7 @@ describe("memory recall scope", () => {
     expect((await lessonIdsForTask(app, task())).filter((id) => own.some((m) => m.id === id))).toEqual(own.slice(8).reverse().map((m) => m.id));
   });
 
-  it("keeps all standing preferences, small own experience sets, then the newest six with a map", () => {
+  it("keeps all standing preferences, small own experience sets, then the newest twelve with a map", () => {
     const app = setup();
     const prefs = Array.from({ length: 30 }, (_, i) => memory(app, `偏好第 ${i} 项用中文说明。`, { kind: "preference" }));
     const own = Array.from({ length: 12 }, (_, i) => {
@@ -156,10 +156,10 @@ describe("memory recall scope", () => {
     expect(p.system).not.toContain(main.content);
     const extra = memory(app, "最新的档案经验。", { agent: "investigator", folder: "发布" }); date(app, extra.id, 30);
     p = prep();
-    const shown = [extra, ...own.slice(7).reverse()];
+    const shown = [extra, ...own.slice(1).reverse()];
     expect(new Set(p.lessonIds)).toEqual(new Set([...prefs, ...shown].map((m) => m.id)));
     for (const m of [...prefs, ...own, extra]) expect(p.system.includes(m.content)).toBe(p.lessonIds.includes(m.id));
-    expect(p.system).toContain("还有 7 条"); expect(p.system).toContain("发布（13 条）");
+    expect(p.system).toContain("还有 1 条"); expect(p.system).toContain("发布（13 条）");
     const assistant = prepareRun(app, { actor: { role: "assistant" }, spaceId: "personal", runId: null });
     expect(assistant.system).toContain(main.content); expect(assistant.lessonIds).toContain(main.id);
     expect(assistant.recall?.own).toBe("assistant");

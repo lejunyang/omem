@@ -490,8 +490,8 @@ async function cardWithMentions(card: unknown, where: { chatId?: string; replyTo
   return walk(card);
 }
 
-/** `chatId`: where it went, if reported. `beforeSend`: host recheck after rendering, with no destination fallback. */
-export async function sendLark(to: Target, content: Content, beforeSend?: () => void): Promise<{ messageId: string; threadId?: string; chatId?: string }> {
+/** `chatId`: where it went, when Feishu said (a message to a person by open_id lands in their private chat with the bot). */
+export async function sendLark(to: Target, content: Content): Promise<{ messageId: string; threadId?: string; chatId?: string }> {
   const c = larkClientFor(to.bot);
   const where = { chatId: to.chatId, replyTo: to.replyTo };
   if (mentionResolver && "markdown" in content && content.markdown.includes("@") && (to.chatId || to.replyTo)) {
@@ -500,13 +500,12 @@ export async function sendLark(to: Target, content: Content, beforeSend?: () => 
   }
   if ("card" in content && (to.chatId || to.replyTo)) content = { ...content, card: (await cardWithMentions(content.card, where)) as Record<string, unknown> };
   const p = payload(content);
-  beforeSend?.();
   let d;
   if (to.replyTo) {
     try {
       d = check(await c.im.message.reply({ path: { message_id: to.replyTo }, data: { ...p, reply_in_thread: !!to.inThread, ...(to.uuid ? { uuid: to.uuid } : {}) } }), "发送飞书消息");
     } catch (e) {
-      if (beforeSend || to.onReplyGone === "fail" || !replyTargetGone(e)) throw e;
+      if (to.onReplyGone === "fail" || !replyTargetGone(e)) throw e;
       return postBesideGone(to, content, e);
     }
   } else if (to.chatId) d = check(await c.im.message.create({ params: { receive_id_type: "chat_id" }, data: { receive_id: to.chatId, ...p, ...(to.uuid ? { uuid: to.uuid } : {}) } }), "发送飞书消息");

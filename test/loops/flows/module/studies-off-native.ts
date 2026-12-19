@@ -37,15 +37,6 @@ try {
     const validate = await body("POST", "/api/flows/validate", { yaml: template.raw });
     assert.equal(validate.json().ok, true, validate.body);
     if (mode === "old") {
-      const before = one<{ n: number }>(app.db, "select count(*) n from runs")!.n;
-      const denied = await body("POST", api + "/flow", { flow: "user-study" });
-      assert.equal(denied.statusCode, 409, denied.body);
-      assert.match(denied.json().error, /研究功能不可用/);
-      assert.equal(itemFlow(app, item.id), null);
-      assert.equal(one<{ n: number }>(app.db, "select count(*) n from runs")?.n, before);
-      const rejected = await body("PUT", "/api/flows/another-study", { yaml: template.raw.replace(/^id: user-study$/m, "id: another-study") });
-      assert.equal(rejected.statusCode, 400, rejected.body);
-      assert.match(rejected.json().error, /研究功能不可用/);
       const updated = template.raw.replace("研究：给一个项目找问题和改进点", "研究：留存的示例");
       const saved = await body("PUT", "/api/flows/user-study", { yaml: updated });
       assert.equal(saved.statusCode, 200, saved.body);

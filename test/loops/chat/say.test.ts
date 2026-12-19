@@ -135,7 +135,6 @@ it("sends an interim message over ACP/MCP and the Feishu sender, then retries on
     agents: { default: "fake", restartHold: { enabled: false }, profiles: [{ id: "fake", transport: "acp", command: process.execPath,
       args: [resolve("test/fake-acp-agent.ts")], env: { FAKE_MODE: "thread", FAKE_THREAD_GATE: gate, FAKE_THREAD_COMMAND: "1", FAKE_STEER: "1" } }] },
     sessions: { mergeMs: 0 },
-    lark: { appId: "cli_fixture", ownerOpenId: "ou_fixture" },
   }));
   const { app, server } = await boot(readyHome(home), { port: 0, quiet: true, background: false });
   try {
@@ -147,7 +146,7 @@ it("sends an interim message over ACP/MCP and the Feishu sender, then retries on
     const patches: { path: { message_id: string }; data: { content: string } }[] = [];
     await setupLarkBot(app, "main", {
       request: async () => ({ bot: { open_id: "ou_bot", app_name: "小助手" } }),
-      im: { chatMembers: { get: async () => ({ code: 0, data: { items: [{ member_id: "ou_fixture" }], has_more: false } }) }, message: {
+      im: { message: {
         reply: async (payload: typeof replies[number]) => {
           replies.push(payload);
           return { code: 0, data: { message_id: `om_sent_${replies.length}` } };

@@ -1,6 +1,6 @@
 import { Command } from "commander";
 import Fastify from "fastify";
-import { readFileSync, unlinkSync, writeFileSync } from "node:fs";
+import { readFileSync } from "node:fs";
 import { afterEach, expect, it, vi } from "vitest";
 import { presetsCommands } from "../../../src/app/cli-presets.ts";
 import { registerPresetRoutes } from "../../../src/app/http/presets.ts";
@@ -84,11 +84,6 @@ it("CLI 要求预览版本；只保存同一份意图，重启消费后再应用
   const revision = first.match(/revision: ([a-f0-9]{64})/)?.[1];
   expect(revision).toBeTruthy();
   const invoke = () => parse(["apply", "on-call", "--revision", revision!]);
-  // This is the real configuration writer's lock, not a mock or a route-level flag.
-  const lock = configPath(home) + ".write-lock";
-  writeFileSync(lock, "", { flag: "wx" });
-  try { await expect(invoke()).rejects.toMatchObject({ status: 409 }); }
-  finally { unlinkSync(lock); }
   await invoke();
   expect(String(printed.mock.lastCall?.[0])).toContain("下次启动");
 

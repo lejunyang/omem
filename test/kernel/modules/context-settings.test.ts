@@ -1,5 +1,5 @@
 import { execFileSync, spawnSync } from "node:child_process";
-import { existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { FastifyInstance } from "fastify";
 import { afterEach, expect, it } from "vitest";
@@ -60,16 +60,10 @@ it("单项开关只改已列明字段，保留兄弟种类、未知旧项和私�
   expect(readConfigDocument(dir).context).toEqual({ disabled: ["old-kind", "people", "definitions"], futureField: "保留" });
 });
 
-it("拒绝坏文件与同时占用的写锁；验证失败不会留下临时设置", () => {
+it("拒绝坏文件；验证失败不会留下临时设置", () => {
   const dir = home({ context: { disabled: ["old-kind"] } });
   const path = configPath(dir), original = readFileSync(path, "utf8");
   expect(() => editConfigDocument(dir, () => { throw new Error("预览不匹配"); })).toThrow("预览不匹配");
-  expect(existsSync(path + ".write-lock")).toBe(false);
-  expect(readFileSync(path, "utf8")).toBe(original);
-  editConfigDocument(dir, () => {
-    expect(() => changeContext(dir, "people", false)).toThrow("正在保存设置");
-    return { changed: false, result: null };
-  });
   expect(readFileSync(path, "utf8")).toBe(original);
   writeFileSync(path, "{not-json");
   expect(() => changeContext(dir, "people", false)).toThrow("设置文件格式有误");

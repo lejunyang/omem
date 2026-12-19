@@ -10,6 +10,7 @@ import { upsertSource } from "../../../../src/context/sources/store.ts";
 import { composeFocus, registerItemsFocusInjection, type ItemsFocusTurnInput } from "../../../../src/context/items/injection.ts";
 import { registerMetricsFocusInjection, renderMetricsFocus, type MetricsFocusTurnInput } from "../../../../src/context/metrics/focus-injection.ts";
 import { registerCasesFocusInjection } from "../../../../src/loops/intake/focus-injection.ts";
+import { registerCaseInjections } from "../../../../src/loops/intake/injection.ts";
 import { registerWorkSummaryInjections } from "../../../../src/context/work/injection.ts";
 import { registerPeopleContextInjections } from "../../../../src/context/sources/injection.ts";
 import { contextDeclarations as work } from "../../../../src/context/work/context.ts";
@@ -228,6 +229,7 @@ it("清空表、登记五类提供方及其他首批声明的最小假绑定后�
   registerItemsFocusInjection();
   registerMetricsFocusInjection();
   registerCasesFocusInjection();
+  registerCaseInjections();
   expect(() => sealContextBindings()).not.toThrow();
   const names = [
     ["work.summary", "cold", "WorkSummaryColdInput"], ["work.summary", "turn", "WorkSummaryTurnInput"],

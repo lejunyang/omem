@@ -170,9 +170,6 @@ export function parseFlow(raw: string, installed = true, previous?: FlowDefiniti
 function validateInstalledFlow(flow: FlowDefinition, previous?: FlowDefinition) {
   for (const s of flow.stages) {
     const old = previous?.stages.find(stage => stage.id === s.id);
-    const retained = old ? unavailableStudyReferences(old) : [];
-    const unavailable = unavailableStudyReferences(s).filter(ref => !retained.includes(ref));
-    if (unavailable.length) throw new HttpError(400, `研究功能不可用：${unavailable.join("、")}`);
     if (!sameHook(s.by, old?.by) && typeof s.by === "object" && "runner" in s.by) validateProvider(s.by.runner, stageRunners.get(s.by.runner)?.def, s.by.with);
     if (!sameHook(s.done, old?.done) && typeof s.done === "object" && "signal" in s.done && s.done.signal.includes(":"))
       validateProvider(s.done.signal, flowSignals.get(s.done.signal)?.def, s.done.with);
@@ -185,11 +182,6 @@ function unavailableStudyReferences(stage: FlowStage) {
   const missing = (stage.tools ?? []).filter(name => !active.includes(name));
   if (drivenStage(stage) && !stageDriver(stage) && typeof stage.by === "object" && "object" in stage.by) missing.push(stage.by.object);
   return missing;
-}
-
-export function requireStudyStageAvailable(stages: readonly FlowStage[]) {
-  const missing = [...new Set(stages.flatMap(unavailableStudyReferences))];
-  if (missing.length) throw new HttpError(409, `研究功能不可用：${missing.join("、")}`);
 }
 
 /** Compare the capability and its effective parameters, independently of YAML key order. */

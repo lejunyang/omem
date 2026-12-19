@@ -1521,7 +1521,7 @@
         },
         {
           "file": "src/adapters/channels/lark/bot/replies.ts",
-          "line": 143,
+          "line": 111,
           "static": true
         },
         {
@@ -1531,7 +1531,7 @@
         },
         {
           "file": "src/kernel/agent/session/inbox.ts",
-          "line": 459,
+          "line": 438,
           "static": true
         },
         {
