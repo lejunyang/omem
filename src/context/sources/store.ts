@@ -455,8 +455,8 @@ export function sourceOutline(app: App, id: string) {
  */
 export const ingestedTo = (app: App, id: string) => Number(one<{ value: string }>(app.db, "select value from kv where key = ?", `ingest_to:${id}`)?.value ?? 0);
 export const sourceLineCount = (app: App, id: string) => one<{ n: number }>(app.db, "select length(text) - length(replace(text, char(10), '')) + 1 n from sources where id = ?", id)?.n ?? 0;
-export function markIngestedTo(app: App, id: string) {
-  run(app.db, "insert into kv(key, value) values(?, ?) on conflict(key) do update set value = excluded.value", `ingest_to:${id}`, String(sourceLineCount(app, id)));
+export function markIngestedTo(app: App, id: string, end = sourceLineCount(app, id)) {
+  run(app.db, "insert into kv(key, value) values(?, ?) on conflict(key) do update set value = excluded.value", `ingest_to:${id}`, String(end));
 }
 /**
  * What finished ingest runs read of a source, per person (kv `ingest_read:<user>:<id>`): merged line

@@ -6,6 +6,7 @@ import { situationsModule } from "../loops/situations/module.ts";
 import { announceModules } from "../kernel/modules/sync.ts";
 import { skillsModule } from "../context/skills/module.ts";
 import { memoryModule } from "../context/memory/module.ts";
+import { readingModule } from "../context/sources/intake/module.ts";
 import { workModule } from "../context/work/module.ts";
 import { wikiModule } from "../context/wiki/module.ts";
 import { metricsModule } from "../context/metrics/module.ts";
@@ -33,7 +34,7 @@ import { codingModule } from "../loops/coding/module.ts";
 
 import { superviseModule } from "../loops/supervise/module.ts";
 
-export const moduleList: readonly ModuleManifest[] = [skillsModule, memoryModule, wikiModule, workModule, learnModule, insightsModule, improveModule, profilesModule, studiesModule, designsModule, mocksModule, uidesignModule, emulatorModule, larkModule, telegramModule, onebotModule, metricsModule, itemsModule, linesModule, flowsModule, rulesModule, mentionsModule, situationsModule, codingModule, intakeModule, superviseModule];
+export const moduleList: readonly ModuleManifest[] = [skillsModule, memoryModule, wikiModule, workModule, learnModule, insightsModule, improveModule, profilesModule, studiesModule, designsModule, mocksModule, uidesignModule, emulatorModule, larkModule, telegramModule, onebotModule, metricsModule, itemsModule, linesModule, flowsModule, rulesModule, mentionsModule, situationsModule, codingModule, intakeModule, superviseModule, readingModule];
 
 // Whichever loads first, this list or the host: the host takes the list from here once both are loaded.
 announceModules(moduleList);

@@ -36,15 +36,18 @@ export const NOTE_WEIGHT = { outdated: 0.5, wrong: 0.35, key: 1.3, note: 1, excl
 
 const RANK: Record<SetBy, number> = { rule: 0, agent: 1, member: 2, owner: 3 };
 
+type TierBy = "owner" | "member" | "proposal";
+const TIER_RANK = { ...RANK, proposal: 1 };
 export function fixedReadingTier(app: App, id: string) {
-  return one<{ tier: ReadingTier | null; by: SetBy | null; empty: number }>(app.db,
-    "select reading_tier as tier, reading_tier_by as by, reading_empty as empty from sources where id = ?", id)!;
+  return one<{ tier: ReadingTier | null; by: TierBy | null; empty: number; digestEmpty: number; hint: string | null }>(app.db,
+    `select reading_tier as tier, reading_tier_by as by, reading_empty as empty,
+       reading_digest_empty as "digestEmpty", reading_store_hint as hint from sources where id = ?`, id)!;
 }
 
-export function setReadingTier(app: App, id: string, tier: ReadingTier | null, by: "owner" | "member") {
+export function setReadingTier(app: App, id: string, tier: ReadingTier | null, by: TierBy) {
   const fixed = fixedReadingTier(app, id);
-  if (fixed.by && RANK[fixed.by] > RANK[by]) return false;
-  run(app.db, "update sources set reading_tier = ?, reading_tier_by = ? where id = ?", tier, tier && by, id);
+  if (fixed.by && TIER_RANK[fixed.by] > TIER_RANK[by]) return false;
+  run(app.db, "update sources set reading_tier = ?, reading_tier_by = ?, reading_store_hint = null where id = ?", tier, tier && by, id);
   app.emit({ type: "changed", entity: "source", id });
   return true;
 }

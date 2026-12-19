@@ -13,7 +13,7 @@ import { memberOfSpace, teamSpacesFor } from "../intake/member-homing.ts";
 import { groupReadFor, peopleInGroup, planCopyRead, type CopyPlan } from "../intake/chat-copies.ts";
 import { docReadFor, planDocRead } from "../intake/doc-copies.ts";
 import { archiveEvidenceFor, noteJudged, previousJudgement, visibleEvidence, type Evidence } from "../intake/homing.ts";
-import { recordReading, scheduledReading } from "../intake/reading.ts";
+import { clearReadingEmpty, recordReading, scheduledReading, storeAppend } from "../intake/reading.ts";
 import { fixedReadingTier } from "../intake/attention.ts";
 import { automaticReadingTier, readingOverride, supportsReadingTier } from "../intake/reading-tier.ts";
 import { ingestKept, ingestResult } from "../intake/ingest-result.ts";
@@ -70,7 +70,7 @@ export function scheduleIngest(app: App, spaceId: string, sourceIds: string[], n
     const pin = fixedReadingTier(app, id);
     const override = readingOverride(app, s, pin);
     if (s.deletedAt || override?.tier === "store") {
-      if (appended && !s.deletedAt) markIngestedTo(app, id);
+      if (appended && !s.deletedAt) storeAppend(app, s, pin);
       unread();
       continue;
     }
@@ -90,7 +90,7 @@ export function scheduleIngest(app: App, spaceId: string, sourceIds: string[], n
       queueArchive(app, id, opts.from?.[id] !== undefined ? { start: opts.from[id] } : {});
       continue;
     }
-    const pending: Pending = { source: s, start: 1, empty: pin.empty };
+    const pending: Pending = { source: s, start: 1, pin };
     if (override) pending.fixed = { tier: override.tier, reason: override.reason, mode: "fixed" };
     if (appended) {
       const done = ingestedTo(app, id);
@@ -196,12 +196,12 @@ export function restoreReading(app: App, linked: { refs: string[] } | { chats: s
   for (const key of origins) for (const row of all<{ id: string }>(app.db,
     "select id from sources where origin_key=? and kind='chat' and reading_empty>0 and deleted_at is null", key)) ids.add(row.id);
   for (const id of ids) {
-    const source = getSource(app, id);
-    if (!supportsReadingTier(source) || readingOverride(app, source)) continue;
+    const source = getSource(app, id), pin = fixedReadingTier(app, id);
+    if (!supportsReadingTier(source) || readingOverride(app, source, pin)) continue;
     const userId = spaceJobUser(app, source.spaceId);
     if (!userId || automaticReadingTier(app, source, userId, ingestedTo(app, id) + 1).tier !== "follow") continue;
-    run(app.db, "update sources set reading_empty=0 where id=?", id);
-    retimeIngest(app, source);
+    clearReadingEmpty(app, id);
+    if (pin.empty > pin.digestEmpty) retimeIngest(app, source);
   }
 }
 
@@ -229,7 +229,7 @@ export function retimeIngest(app: App, source: Source) {
   } else {
     const start = input.sourceStarts![id], last = Date.parse(source.updatedAt);
     const append = { since: Number(source.meta.unreadSince ?? last), last, end: window.ends[id] };
-    const reading = choice ? { tier: choice.tier, reason: choice.reason, mode: "fixed" as const } : scheduledReading(app, source, userId, start, pin.empty, input.readingTiers?.[id]).choice;
+    const reading = choice ? { tier: choice.tier, reason: choice.reason, mode: "fixed" as const } : scheduledReading(app, source, userId, start, pin, input.readingTiers?.[id]).choice;
     (input.readingTiers ??= {})[id] = reading;
     (window.deadlines ??= {})[id] = reading.mode === "condition" ? Date.now() : appendDeadline(app, id, start, append, reading.tier);
   }
