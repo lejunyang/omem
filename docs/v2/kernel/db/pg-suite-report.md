@@ -235,14 +235,16 @@ npx vitest run --shard=<片号>/4 --maxWorkers=2 --cache=false
 
 ### 旧库升级
 
-合并本地 `main` 的 `b8d8a7f20` 后，共享结构到 0292。原来的入口测试把版本调低一版，用临时脚本测执行、回滚和记账。本轮在同一夹具的备用库里建出 0279 的表、索引、视图和外键，调用 `--migrate` 使用的 `migrateSchema`。
+本地 `main` 第一次合入 `b8d8a7f20`，结构到 0292。第二次合入 `7bfe5070d`，结构到 0293。原来的入口测试把版本调低一版，用临时脚本测执行、回滚和记账。本轮在同一夹具的备用库里建出 0279 的表、索引、视图和外键，调用 `--migrate` 使用的 `migrateSchema`。
 
-- 执行 0280–0288，在 `model_sends` 写入计数，再执行 0289–0292。核对 13 条版本记录。旧计数落在空通道，旧召回的 `helped` 为 0，旧页面写入的 `origin` 为空，旧材料的阅读档位和旧档案的 `kind_code` 为空。
+- 执行 0280–0288，在 `model_sends` 写入计数，再执行 0289–0293。核对 14 条版本记录。旧计数落在空通道，旧召回的 `helped` 为 0，旧页面写入的 `origin` 为空，旧材料的阅读档位和旧档案的 `kind_code` 为空。旧决策的 `shadow` 为 0，`adopted` 为 1。
 - 版本相同时，`0297-compat-indexes.sql` 按旧定义替换 `rules_full_access`、`flow_runner_deadlines`。用 `pg_get_indexdef` 和基线逐个对照，再次升级核对索引 OID。该脚本只改 PostgreSQL 表达式索引。
 
 ### 合并后的定向检查
 
 升级相关 4 个文件 38 条通过。新增表读写的 14 个文件 213 条通过。合并带来的另 30 个文件中 27 个通过、3 个失败，284 条通过、3 条失败。三个失败文件复跑时两种库各过 48 条。
+
+第二次合并后补跑改动的 15 个文件和升级入口，16 个文件通过，247 条通过、6 条跳过。
 
 | 用例 | 原因和处理 |
 | --- | --- |
@@ -259,7 +261,7 @@ npx vitest run --shard=<片号>/4 --maxWorkers=2 --cache=false
 
 ### JSON 对象键序复核
 
-以本地 `main`（`095669dc5`）为准，路径从 `src/` 起。相对 `721db2771`，这批提交新增的 `JSON.stringify` 用于 SQL 传参。两侧直接调用的比较仍有 23 行、24 次。另查了单侧调用和先保存再比较的写法。
+以本地 `main`（`7bfe5070d`）为准，路径从 `src/` 起。两侧直接调用的比较仍有 23 行、24 次。另查了单侧调用和先保存再比较的写法。
 
 直接和间接比较中，`app/tools/coding/steering.ts:89,91` 改用 `sameJson`。同步前后都从 `runs.output` 读取 `branchSyncRequests`。同列经 `json_set` 写回时（如 `loops/coding/tasks/code-chain.ts:108`），嵌套的请求对象可能换键序。`sameJson` 忽略对象键序，保留数组顺序。
 
@@ -292,6 +294,7 @@ npx vitest run --shard=<片号>/4 --maxWorkers=2 --cache=false
 | --- | --- | --- |
 | `context/items/providers.ts:121,312` | 外部事项快照、关联身份 | `external_item_links.snapshot` 整列赋值，身份字段先按键排序 |
 | `context/metrics/metrics.ts:491` | 指标维度 | `dimsKey` 先按键排序 |
+| `kernel/asks/decision-log.ts:250` | 决策汇总分组 | 任务、模型和影子标记组成的标量数组 |
 | `kernel/agent/commands/command-args.ts:44` | 参数脱敏前后 | 同一份参数在内存里处理 |
 | `kernel/base/diagnostics/health.ts:433` | 告警处置前后 | 同一内存对象，`kv` 整体写回 |
 | `kernel/modules/plugins/trust.ts:80,93` | 后端声明、凭据声明摘要 | 来自信任文件和插件声明 |
