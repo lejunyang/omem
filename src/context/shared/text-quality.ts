@@ -35,15 +35,16 @@ export function isEventLog(text: string) {
 export const DEFAULT_DUPLICATE_THRESHOLD = 0.72;
 export const DUPLICATE_CANDIDATES_PER_SPACE = 8;
 
-function bigrams(s: string) {
+export function bigrams(s: string) {
   const t = s.replace(/[\s，。；、,.;:：！？!?“”"'（）()【】\[\]]/g, "").toLowerCase();
   const out = new Set<string>();
   for (let i = 0; i < t.length - 1; i++) out.add(t.slice(i, i + 2));
   return out;
 }
 export function similarity(a: string, b: string) {
-  const x = bigrams(a);
-  const y = bigrams(b);
+  return bigramSimilarity(bigrams(a), bigrams(b));
+}
+export function bigramSimilarity(x: Set<string>, y: Set<string>) {
   if (!x.size || !y.size) return 0;
   let inter = 0;
   for (const g of x) if (y.has(g)) inter++;

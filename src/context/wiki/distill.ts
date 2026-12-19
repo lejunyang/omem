@@ -14,6 +14,7 @@ import { createRun, getRun, type Run, type RunContext } from "../../kernel/agent
 import { moduleEnabled } from "../../kernel/modules/switch.ts";
 import { pageExists, resolveSourceRef } from "./store.ts";
 import { refsIn } from "./questions.ts";
+import { DEMAND_DAYS, matchedQueryWords } from "./distill/demand.ts";
 import type { NominationKind, NominationStatus, NominationRow } from "./distill/nominations.ts";
 import { scoutTask, nominationText, rowsOf, pageTask, experienceTask, methodTask, fileTask, readSpacesFor, dataTask, briefFor } from "./distill/tasks.ts";
 
@@ -306,8 +307,6 @@ export async function roleBlocked(app: App, role: RoleName, user?: string): Prom
   }
 }
 
-const DEMAND_DAYS = 30;
-const QUERY_COVERAGE = 0.6;
 const EXPIRED_NOTE = "30 天没有人问到这个主题";
 
 function pageDemand(app: App, rows: NominationRow[], at: number, demand: Map<string, number>) {
@@ -320,10 +319,7 @@ function pageDemand(app: App, rows: NominationRow[], at: number, demand: Map<str
   return rows.filter(n => {
     const words = new Set(terms(`${n.object ?? ""} ${n.conclusion}`));
     let score = 0;
-    for (const query of queries) {
-      const shared = query.filter(word => words.has(word)).length;
-      if (shared / query.length >= QUERY_COVERAGE) score++;
-    }
+    for (const query of queries) if (matchedQueryWords(query, words)) score++;
     if (n.created_at > since && (n.corrected || n.origin === "sweep" || n.origin === "backfill" ||
         (n.origin === "scout" && one(app.db, "select 1 from distill_leads where nomination = ? and kind = 'miss'", n.id)))) score++;
     if (!score && !n.corrected && n.created_at <= since) {

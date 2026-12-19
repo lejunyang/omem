@@ -8,7 +8,7 @@ import { entryCite, entryCiteView, ORIGINAL_GONE, type EntryCiteView } from "../
 import { commitLibrary, git } from "../../core/git.ts";
 import { getSpace, spaceDir } from "../../core/spaces.ts";
 import { HttpError, now } from "../../core/util.ts";
-import { type PageMeta, citeStale, checkSlug, wikiDir, pageFile, parsePage, serializePage, indexPage, removeIndex, resolveSlug, aliasesOf, type PageSummary, listPages } from "./pages/storage.ts";
+import { type PageMeta, citeStale, checkSlug, wikiDir, pageFile, parsePage, serializePage, indexPage, removeIndex, resolveSlug, aliasesOf, type PageSummary, listPages, savePageEdit } from "./pages/storage.ts";
 
 export { type PageMeta, type Page, APPEND_ONLY, type PageCite, checkSlug, parsePage, serializePage, extractLinks, extractCites, resolveSourceRef, writePage, addPageAsks, replacePageAsks, deletePage, resolveSlug, readPage, pageExists, pageContext, pageAsOf, pageVersion, type PageSummary, listPages, syncWiki } from "./pages/storage.ts";
 
@@ -271,8 +271,7 @@ export function movePages(app: App, spaceId: string, input: PageMove[], opts: { 
     const { meta, body } = parsePage(readFileSync(file, "utf8"));
     const next = rewriteLinks(body, sp, { space: spaceId, map });
     if (next === body) continue;
-    writeFileSync(file, serializePage(meta, next));
-    indexPage(app, sp, slug, meta, next.trim() + "\n", statSync(file).mtime.toISOString(), { fromId: `${sp}/${slug}` });
+    savePageEdit(app, sp, slug, meta, next);
     linksFixed++;
   }
   commitLibrary(app.libraryDir, opts.message ?? `${opts.actor ?? "agent"}: move ${moves.length} pages in ${spaceId}`);
@@ -338,8 +337,7 @@ export function restoreAliases(app: App, spaceId: string, opts: { dryRun?: boole
     restored.push({ page, aliases: missing });
     if (opts.dryRun) continue;
     const next = { ...meta, aliases: [...have, ...missing] };
-    writeFileSync(file, serializePage(next, body));
-    indexPage(app, spaceId, page, next, body.trim() + "\n", statSync(file).mtime.toISOString(), { fromId: `${spaceId}/${page}` });
+    savePageEdit(app, spaceId, page, next, body);
   }
   if (restored.length && !opts.dryRun) commitLibrary(app.libraryDir, `omem: restore old paths of ${restored.length} pages in ${spaceId}`);
   return { dryRun: !!opts.dryRun, pages: restored.length, aliases: restored.reduce((n, r) => n + r.aliases.length, 0), sample: restored.slice(0, 20) };
@@ -353,8 +351,7 @@ export function restoreAliases(app: App, spaceId: string, opts: { dryRun?: boole
 export function rewritePageBody(app: App, spaceId: string, slug: string, body: string, opts: { message: string; commit?: boolean }) {
   const file = pageFile(app, spaceId, slug);
   const { meta } = parsePage(readFileSync(file, "utf8"));
-  writeFileSync(file, serializePage(meta, body));
-  indexPage(app, spaceId, slug, meta, body.trim() + "\n", statSync(file).mtime.toISOString(), { fromId: `${spaceId}/${slug}` });
+  savePageEdit(app, spaceId, slug, meta, body);
   if (opts.commit !== false) commitLibrary(app.libraryDir, opts.message);
 }
 

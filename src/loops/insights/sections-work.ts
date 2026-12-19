@@ -5,10 +5,14 @@ import { json, truncate } from "../../core/util.ts";
 import { modelSendRows } from "../../kernel/agent/ai/model-sends.ts";
 import { injectionObservability } from "../../kernel/base/diagnostics/injection-observability.ts";
 import { contextDeclarations } from "../../kernel/modules/context-registry.ts";
+import { findProposalKind } from "../../kernel/proposals/registry.ts";
+import { proposalFromRow, type ProposalRow } from "../../kernel/proposals/repository.ts";
+import { proposalVisible } from "../../kernel/proposals/service.ts";
 import type { Direction, Trial, Finding } from "../studies/store.ts";
 import { fixVerified } from "../studies/fix.ts";
 import { flowLog, reviewStages, type ReviewStageDef } from "../flows/review.ts";
 import { distillStats, KIND_LABELS } from "../../context/wiki/distill.ts";
+import { isWikiMerge } from "../../context/wiki/proposals/merge.ts";
 import { searchFunnel, searchMissSummary } from "./search-funnel.ts";
 import { runFiltered } from "./filters.ts";
 import { sceneOf } from "./scenes.ts";
@@ -346,6 +350,21 @@ export function distillSection(c: Ctx): Section {
   if (st.rechecks.length) {
     const rr = (xs: typeof st.rechecks) => xs.map((x) => ({ id: x.target, at: x.at, label: `${x.target.startsWith("mem:") ? "记忆" : "页面"} · ${x.pending ? "复核中" : x.changed ? "改了" : "没改"}`, link: x.target.startsWith("mem:") ? "#/memory" : `#/wiki/${x.target.slice(5).split("/").map(encodeURIComponent).join("/")}` }));
     s.metrics.push(metric(c, "distill:rechecks", "被纠正后送回复核的旧结论", st.rechecks.length, rr(st.rechecks)), metric(c, "distill:changed", "复核后改了的", st.rechecks.filter((x) => x.changed).length, rr(st.rechecks.filter((x) => x.changed)), undefined, "记忆被改写或撤回，页面经核对的重写已保存。"));
+  }
+  const wiki = findProposalKind("wiki.promote");
+  if (wiki) {
+    const proposals = all<ProposalRow>(c.app.db,
+      `select * from proposals where kind = ? and created_at >= ? and created_at < ?
+       and state in ('pending','applied','rejected') order by created_at desc, id`, wiki.id, c.f.start, c.f.end)
+      .map(proposalFromRow).filter(p => isWikiMerge(p.change) && p.from.level !== "library" && (!c.f.space || c.f.space === p.from.spaceId)
+        && (!scope || scope.includes(p.from.spaceId)) && proposalVisible(c.app, c.viewer, p));
+    const table = "提议合并的重复页";
+    if (proposals.length) for (const [state, col] of [["pending", "待决定"], ["applied", "已并"], ["rejected", "否了"]] as const) {
+      const records = proposals.filter(p => p.state === state).map(p => ({
+        id: p.ref.id, at: p.createdAt, label: p.title, link: `#/evolution?proposal=${encodeURIComponent(`${p.ref.kind}:${p.ref.id}`)}`,
+      }));
+      s.metrics.push(metric(c, `distill:merge:${state}`, `${table} · ${col}`, records.length, records, undefined, undefined, { table, row: "提议数", col }));
+    }
   }
   // Page writes the host turned back (wiki/checks.ts), by the role and model that submitted them.
   const refused = all<{ role: string; model: string | null; space_id: string; n: number }>(c.app.db,
