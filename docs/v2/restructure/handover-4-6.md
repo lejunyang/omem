@@ -84,7 +84,6 @@
 **更早留下的，还在**
 
 - 设置页的搜索索引里没有 `members.librarySpace`。
-- `test/kernel/modules/context-module-integration.test.ts` 里定时器有先后竞争，偶尔会慢。
 - 通知链接仍指 `#/ui/<askId>`，由网页桥接到统一详情。
 
 ## 5. 要本人做或定的
