@@ -713,7 +713,7 @@ async function runRoleOnce(app: App, request: RoleRunInput & { spec?: AgentSpec;
         } catch (e) {
           if (!quietAfterAll(app, input.runId, quietBefore, e)) throw e;
           if (e instanceof ModelRestrictedError) { restriction.note(e); quietRestriction = true; }
-          emit({ type: "status", text: `这一轮已经用 stay_quiet 结束，后端收尾时出错（${(e as Error).message.slice(0, 120)}），按已完成处理`, recoveredError: true });
+          emit({ type: "status", text: `这一轮已经用 stay_quiet 结束，后端收尾时出错（${(e as Error).message.slice(0, 120)}），按已完成处理` });
           credentialSucceeded(app, prep.profile);
           result = { text: "", stopReason: "end_turn", agent: prep.profile.name ?? prep.profile.id };
         }

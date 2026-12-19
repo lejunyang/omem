@@ -7,9 +7,7 @@ import { PassThrough, Readable } from "node:stream";
 import { pipeline } from "node:stream/promises";
 import type { App } from "../../core/app.ts";
 import { all, openDb, requireSqlite } from "../../core/db.ts";
-import { assertIncomingPortableDb, snapshotScript } from "./pull-snapshot.ts";
-import { portableScope, pullVerifiedPortableV2, type PortableTarget, type RequiredPortableV2 } from "./portable/source-gate.ts";
-import { verifyPortableSqlitePackage } from "./portable/package-proof.ts";
+import { snapshotScript } from "./pull-snapshot.ts";
 
 /** `parts`: what was asked for (none: everything); `reused`: attachments the other side has that were not transferred because this machine has them. */
 export type Fetched = { dbDir: string; libraryDir: string; filesDir: string; fetchedFiles: string[]; parts?: PullPart[]; reused?: string[] };
@@ -36,10 +34,7 @@ export type PullSelection = { parts: PullPart[]; strip?: boolean; since?: string
  * quarter of an hour); `chunkBytes`: the size of a piece of the snapshot; `retryMs` / `pollMs`: the
  * first wait before asking again, and between looks at a snapshot being made (tests shorten them).
  */
-export type FetchOptions = { selection?: PullSelection; log?: (s: string) => void; dryRun?: boolean; haveFile?: (name: string) => boolean; stallMs?: number; chunkBytes?: number; retryMs?: number; pollMs?: number;
-  /** Internal opt-in only. Strict HTTP verifies the pairing first; ordinary callers do not set this. */
-  portableV2?: RequiredPortableV2<Fetched>;
-};
+export type FetchOptions = { selection?: PullSelection; log?: (s: string) => void; dryRun?: boolean; haveFile?: (name: string) => boolean; stallMs?: number; chunkBytes?: number; retryMs?: number; pollMs?: number };
 
 export function parseParts(value: string | undefined | null): PullPart[] {
   if (value == null) return [...PULL_PARTS];
@@ -94,7 +89,6 @@ export function untar(dir: string, archive: string) {
 function unpack(dir: string, selection: PullSelection): Fetched {
   untar(dir, "snapshot.tar");
   if (!existsSync(join(dir, "omem.db"))) throw new Error("快照里没有 omem.db");
-  assertIncomingPortableDb(dir);
   const filesDir = join(dir, "files");
   mkdirSync(filesDir, { recursive: true });
   return { dbDir: dir, libraryDir: join(dir, "library"), filesDir, fetchedFiles: readdirSync(filesDir), parts: selection.parts };
@@ -158,24 +152,10 @@ export function fileBatches(missing: string[], spare: string[] = [], size = 500)
   return batches;
 }
 
-async function fetchVerifiedSqlite(
-  app: App, target: PortableTarget, selection: PullSelection, dryRun: boolean | undefined, required: RequiredPortableV2<Fetched>,
-) {
-  const scope = portableScope(selection, dryRun);
-  // The protected transport can only provide SQLite data. Both existing pull entry points use this gate.
-  if (!scope || scope.parts.length) return pullVerifiedPortableV2(app, target, null, required);
-  const fetched = await pullVerifiedPortableV2(app, target, scope, required);
-  await verifyPortableSqlitePackage(fetched.dbDir, scope, required.signal);
-  return { dbDir: fetched.dbDir, libraryDir: join(fetched.dbDir, "library"), filesDir: join(fetched.dbDir, "files"),
-    fetchedFiles: [], parts: [] };
-}
-
 /** SSH and HTTP use the same snapshot program; attachments travel separately, only the missing ones. */
 export async function fetchRemote(_app: App, host: string, remoteHome = "~/.omem", opts: FetchOptions = {}): Promise<Fetched> {
   if (!/^[A-Za-z0-9_.@:-]+$/.test(host) || host.startsWith("-")) throw new Error(`主机名不合法：${host}`);
   const selection = opts.selection ?? { parts: [...PULL_PARTS] };
-  if (opts.portableV2 !== undefined)
-    return fetchVerifiedSqlite(_app, { transport: "ssh", host, home: remoteHome }, selection, opts.dryRun, opts.portableV2);
   const log = opts.log ?? (() => {});
   const dir = mkdtempSync(join(tmpdir(), "omem-pull-"));
   const home = remoteHome === "~/.omem" ? "$HOME/.omem" : sh(remoteHome);
@@ -212,7 +192,7 @@ tar -cf - -C "$T" . -C "$H" "$@"`;
   }
 }
 
-export type SnapshotSelection = PullSelection & { separateFiles?: boolean; portableV2?: boolean; dryRun?: boolean };
+export type SnapshotSelection = PullSelection & { separateFiles?: boolean };
 
 /**
  * The snapshot's own files in a new directory (the database, the manifest, repositories), and what tar
@@ -221,19 +201,16 @@ export type SnapshotSelection = PullSelection & { separateFiles?: boolean; porta
  */
 export async function buildSnapshot(app: App, selection?: SnapshotSelection, into = tmpdir(), signal?: AbortSignal): Promise<{ dir: string; members: string[] }> {
   requireSqlite(app.db, "设备间拉取（按 SQLite 文件打包、合并）");
-  const parts = selection?.parts ?? [...PULL_PARTS];
-  const v2 = selection?.portableV2 ? portableScope({ ...selection, parts }, selection.dryRun) : undefined;
-  if (selection?.portableV2 && (!v2 || v2.parts.length)) throw new Error("当前 SQLite portable v2 仅支持范围明确的数据库包");
   const dir = mkdtempSync(join(into, "omem-snap-"));
+  const parts = selection?.parts ?? [...PULL_PARTS];
   try {
     await new Promise<void>((resolve, reject) => {
-      const child = spawn(process.execPath, ["--no-warnings", "-e", snapshotScript, app.home, dir, JSON.stringify({ parts, strip: !!selection?.strip, ...(selection?.since ? { since: selection.since } : {}), portableV2: v2 })], { stdio: ["ignore", "ignore", "pipe"], ...(signal ? { signal } : {}) });
+      const child = spawn(process.execPath, ["--no-warnings", "-e", snapshotScript, app.home, dir, JSON.stringify({ parts, strip: !!selection?.strip, ...(selection?.since ? { since: selection.since } : {}) })], { stdio: ["ignore", "ignore", "pipe"], ...(signal ? { signal } : {}) });
       let error = "";
       child.stderr.on("data", (b: Buffer) => { error = (error + b.toString()).slice(-1000); });
       child.on("error", reject);
       child.on("close", (code) => code === 0 ? resolve() : reject(new Error(`生成快照失败：${error}`)));
     });
-    assertIncomingPortableDb(dir);
     const names = ["library", "files"].filter((name) => parts.includes(name as PullPart) && !(name === "files" && selection?.separateFiles) && existsSync(join(app.home, name)));
     return { dir, members: ["-C", dir, ".", ...(names.length ? ["-C", app.home, ...names] : [])] };
   } catch (e) { rmSync(dir, { recursive: true, force: true }); throw e; }
@@ -392,10 +369,8 @@ async function fetchHeldSnapshot(app: App, peerId: string, selection: PullSelect
 }
 
 export async function fetchPeer(app: App, peerId: string, opts: FetchOptions = {}): Promise<Fetched> {
-  const selection = opts.selection ?? { parts: [...PULL_PARTS] };
-  if (opts.portableV2 !== undefined)
-    return fetchVerifiedSqlite(app, { transport: "http", peerId }, selection, opts.dryRun, opts.portableV2);
   const { peerFetch } = await import("./peers.ts");
+  const selection = opts.selection ?? { parts: [...PULL_PARTS] };
   const log = opts.log ?? (() => {});
   const dir = mkdtempSync(join(tmpdir(), "omem-pull-"));
   log(`从设备 ${peerId} 拉取：数据库、${selection.parts.map((p) => PULL_PART_LABELS[p]).join("、") || "（不带其他内容）"}…`);

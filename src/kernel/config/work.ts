@@ -116,11 +116,10 @@ export const workFields = {
    * The heartbeat (agents/jobs.ts): due reminders are delivered by the host; the agent is only needed
    * when new material may bear on something watched or waited for. `gate: decision` asks the decision
    * model first (agents/heartbeat-gate.ts) and skips the agent on a "no"; what was skipped is handed
-   * to a later sweep. Optional batchGate screens groups, protects explicit item references, and keeps
-   * unjudged sources for a sweep rather than escalating. With gate off the agent looks every time.
+   * to the agent in a full sweep at least every `sweepHours`. `off`: the agent looks every time.
    */
   heartbeat: z
-    .object({ gate: z.enum(["off", "decision"]).default("decision"), batchGate: z.boolean().optional(), sweepHours: z.number().min(1).max(72).default(12) })
+    .object({ gate: z.enum(["off", "decision"]).default("decision"), sweepHours: z.number().min(1).max(72).default(12) })
     .default({ gate: "decision", sweepHours: 12 }),
   /**
    * Nightly replay (docs/v2/loops/replay.md): the scheduled job `replay` (off by default) picks `max` past

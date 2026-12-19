@@ -12,7 +12,6 @@ import { canWrite } from "../../../core/users.ts";
 import { kindList, checkKind } from "../../../kernel/modules/plugins/catalog/formats.ts";
 import { APPEND_ONLY, pageExists, deletePage, listPages, movePages, pageContext, pageVersion, readPage, replacePageAsks, staleDetailFor, syncWiki, wikiNav, writePage } from "../store.ts";
 import { upkeepStatus } from "../upkeep.ts";
-import { isVerifiedWikiReadSpace, suppressUnverifiedWikiIndex, wikiCurrentBodyForReader } from "../publication-read.ts";
 import { q, who, formatScope } from "../../../kernel/http/request.ts";
 
 export function registerWikiRoutes(server: FastifyInstance, app: App) {
@@ -20,7 +19,6 @@ export function registerWikiRoutes(server: FastifyInstance, app: App) {
   server.get("/api/wiki/kinds", async req => kindList(formatScope(app, req, "wiki.view"), (req.query as { templates?: string }).templates === "1"));
   server.get("/api/wiki/:space", async (req) => {
     const space = (req.params as { space: string }).space;
-    suppressUnverifiedWikiIndex(app, space);
     syncWiki(app, space);
     // An original that only grew (a chat with new lines) is not a change for the page: left out here, counted in upkeep.appendOnly.
     const staleList = staleDetailFor(app, space, who(req))
@@ -37,17 +35,9 @@ export function registerWikiRoutes(server: FastifyInstance, app: App) {
       upkeep: upkeepStatus(app, space),
     };
   });
-  server.get("/api/wiki/:space/page/*", async (req, reply) => {
+  server.get("/api/wiki/:space/page/*", async (req) => {
     const { space, "*": slug } = req.params as { space: string; "*": string };
     const v = (req.query as { version?: string }).version;
-    const pilot = isVerifiedWikiReadSpace(app, space);
-    if (pilot) reply.header("Cache-Control", "no-store");
-    const verified = pilot ? wikiCurrentBodyForReader(app, who(req), space, slug, v === undefined) : undefined;
-    if (verified) {
-      // The strict pilot releases only the verified current rendition, not unchecked questions,
-      // back-links, titles of other pages, history, verification metadata or citation expansions.
-      return verified;
-    }
     if (v) return pageVersion(app, space, slug, v);
     const page = readPage(app, space, slug);
     // What the checker found when the page was last written (wiki/verify.ts), and — for those who may
@@ -179,9 +169,7 @@ export function registerWikiRoutes(server: FastifyInstance, app: App) {
   });
   server.get("/api/graph", async (req) => {
     const o = q(z.object({ space: z.string().optional() }), req.query);
-    if (o.space) suppressUnverifiedWikiIndex(app, o.space);
-    const nodes = all<{ id: string; title: string; space_id: string; kind: string }>(app.db, `select id, title, space_id, kind from pages ${o.space ? "where space_id = ?" : ""}`, ...(o.space ? [o.space] : []))
-      .filter(row => !isVerifiedWikiReadSpace(app, row.space_id));
+    const nodes = all<{ id: string; title: string; space_id: string; kind: string }>(app.db, `select id, title, space_id, kind from pages ${o.space ? "where space_id = ?" : ""}`, ...(o.space ? [o.space] : []));
     const ids = new Set(nodes.map((n) => n.id));
     const edges = all<{ from_id: string; to_id: string }>(app.db, "select from_id, to_id from page_links").filter((e) => ids.has(e.from_id) && ids.has(e.to_id));
     return { nodes, edges };

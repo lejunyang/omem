@@ -17,7 +17,7 @@ import { larkUiLink } from "../ui-link.ts";
 import { HttpError, sha256 } from "../../../../core/util.ts";
 import { holderChat, inChat } from "../identity/lark-credential-confirm.ts";
 import { larkConfig } from "../module/config.ts";
-import { boundNoticePerson, ownerReplyDestination, samePrivateRecoveryRecipient } from "./reply-destination.ts";
+import { boundNoticePerson, samePrivateRecoveryRecipient } from "./reply-destination.ts";
 
 export function registerBotReplies(app: App, ref: BotRef, client: any, channel: string, cfg: { ownerOpenId?: string }) {
   const boundOwner = cfg.ownerOpenId, boundApp = larkConfig(app).appId;
@@ -97,15 +97,13 @@ export function registerBotReplies(app: App, ref: BotRef, client: any, channel: 
       if (recovery && (CHAT_GONE.test(larkErrorText(e)) || (typeof meta.autoFollowId === "string" && replyTargetGone(e))))
         throw new HttpError(403, "原群、话题或通知锚点已失效");
       if (recovery || meta.interim === true || !CHAT_GONE.test(larkErrorText(e)) || ownerPrivateChat(chatId)) throw e;
-      // A different recipient is a new disclosure, even for a retry. Never trust a cached chat id.
-      const target = () => ref === "main" && boundApp && larkConfig(app).appId === boundApp ? ownerReplyDestination(app, thread.id, meta, boundOwner) : null;
-      const owner = target();
+      // To the private chat of the person the thread belongs to, never to someone else's.
+      const owner = ref === "main" ? boundNoticePerson(app, thread.userId, boundOwner ?? "") : null;
       if (!owner) throw e;
       const line = homeOf(app, runId);
       const lead = `（${line ? `「${truncateTitle(line.title)}」的后续` : "后续消息"}：原来的${keyTopic || thread.settings.lastTopicId ? "话题" : "群"}发不进去了，改发在这里）\n\n`;
       // Moving to a direct message must not widen how citations from the original chat are rendered.
       const markdown = await resolveCitations(app, text, { ...citationScope(meta, runId), chatId });
-      if (target() !== owner) throw e;
       const posted = await sendLark({ userId: owner, bot: "main", purpose: "answer", runId, conversationId: thread.id }, { markdown: lead + markdown });
       run(app.db, "update messages set meta = json_set(meta, '$.larkMessageId', ?, '$.fallback', 'owner-chat') where id = ?", posted.messageId, omemId);
     }

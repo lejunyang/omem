@@ -89,7 +89,7 @@ export function takeWorkTopicSupplement(app: App, b: Inbound): { thread: Thread;
     const prior = one<{ value: string }>(app.db, "select value from kv where key=?", key);
     const previous = prior && findThread(app, prior.value);
     if (previous) return { thread: previous, reply: null };
-    const { matches, known, truncated } = candidates(app, b);
+    const { matches, truncated } = candidates(app, b);
     let found = matches;
     let quoted = b.quote ? runOfLarkMessage(app, b.quote, b.chatId) : null;
     if (b.quote) {
@@ -102,13 +102,8 @@ export function takeWorkTopicSupplement(app: App, b: Inbound): { thread: Thread;
       // Fail closed on unresolved or unauthorized explicit targets; do not substitute a coincidental match.
       found = quoted ? found.filter(x => x.work.askRunId === quoted || x.work.rounds.some(r => r.runId === quoted)) : [];
     }
-    if (!found.length || (truncated && !quoted)) {
-      const thread = found[0]?.origin ?? known.flatMap(w => [findThread(app, w.rootConversationId), findThread(app, w.workConversationId)])
-        .find(t => t?.channel === b.channel && (t.key === `${b.chatId}#${b.topicId}` || (t.key === b.chatId && t.settings.lastTopicId === b.topicId)));
-      // No active work at all: normal new messages still go through the inbox. For rejected
-      // targets, don't confirm who owns anything or whether the quoted work exists.
-      return thread ? { thread, reply: "这条补充没有归入任务。若要接着已有工作，请引用你发起的那条消息。" } : null;
-    }
+    // Not a supplement to this person's own running work: an ordinary message, handled by the inbox as before.
+    if (!found.length || (truncated && !quoted)) return null;
     if (found.length > 1) return { thread: found[0].origin, reply: "这同一话题有不止一项工作进行中。请引用要补充的那项进度或原消息，我不会把这条补充发给其他任务。" };
     const { work, origin, targets } = found[0];
     if (!setKv(app.db, key, origin.id, false))

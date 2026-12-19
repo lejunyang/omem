@@ -9,15 +9,6 @@ declare module "../../kernel/agent/run/run-kinds.ts" {
 }
 
 const rules: Record<string, RouteRule> = {
-  "GET /api/spaces/:id/personal-rules": "handler",
-  "POST /api/spaces/:id/personal-rules": "handler",
-  "PUT /api/spaces/:id/personal-rules/:ruleId": "handler",
-  "DELETE /api/spaces/:id/personal-rules/:ruleId": "handler",
-  "GET /api/spaces/:id/personal-rules/policy": "handler",
-  "PUT /api/spaces/:id/personal-rules/policy": "handler",
-  "GET /api/spaces/:id/personal-rules/inbox": "handler",
-  "DELETE /api/spaces/:id/personal-rules/inbox": "handler",
-  "POST /api/spaces/:id/personal-rules/inbox/:receipt/ack": "handler",
   "GET /api/rules": cap("rules.view"),
   "GET /api/rules/:id": cap("rules.view"),
   "POST /api/rules": cap("rules.edit"),

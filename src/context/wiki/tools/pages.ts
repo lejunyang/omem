@@ -18,12 +18,11 @@ import { knownKind, checkKind } from "../../../kernel/modules/plugins/catalog/fo
 import { keepOwnerSection } from "../../work/work-state.ts";
 import { setRunOutput, getRun } from "../../../kernel/agent/run/runs.ts";
 import { getMemory } from "../../memory/store.ts";
-import { actingMember, beneficiaryFor } from "../../../kernel/identity/run-subjects.ts";
+import { beneficiaryFor } from "../../../kernel/identity/run-subjects.ts";
 import { executionSchema, validateExecution } from "../../../kernel/agent/execution.ts";
 import { generateWiki } from "../generate.ts";
 import { policyScope } from "../../../kernel/agent/prompt/ai-policy.ts";
 import { closedClassOf, requireOpenClass } from "../../../kernel/modules/context-classes.ts";
-import { isVerifiedWikiReadSpace, suppressUnverifiedWikiIndex, wikiCurrentBodyForReader } from "../publication-read.ts";
 
 // The wiki module's tools (src/context/wiki/module.ts): in the registry only while it is on. add_asks is the search's (its
 // asks are also written for memories and by asks-backfill), so it stays a core tool.
@@ -44,9 +43,7 @@ export function registerPageReadTools() {
     handler: (ctx, a) => {
       if (ctx.view?.noPages) return "（这次不看 Wiki 页面）";
       // Pages of a closed subclass (work state, person cards, case pages: src/kernel/modules/context-classes.ts) are not listed.
-      const id = space(ctx, a.space);
-      suppressUnverifiedWikiIndex(ctx.app, id);
-      const pages = listPages(ctx.app, id).filter((p) => !closedClassOf("pages", p));
+      const pages = listPages(ctx.app, space(ctx, a.space)).filter((p) => !closedClassOf("pages", p));
       if (!pages.length) return "（这个空间还没有页面）";
       const asOf = ctx.view?.asOf;
       const line = (p: (typeof pages)[number]) => `- ${p.slug}「${p.title}」${p.summary ? "：" + truncate(p.summary, 100) : ""}${p.staleSources ? `（${p.staleSources} 个引用材料已变化）` : ""}${asOf && p.updatedAt > asOf ? "（提问之后改过，可能泄题）" : ""}`;
@@ -78,13 +75,6 @@ export function registerPageReadTools() {
       if (!sp && slug.includes("/") && findSpace(ctx.app, slug.split("/")[0])) [sp, slug] = [slug.split("/")[0], slug.split("/").slice(1).join("/")];
       if (ctx.view?.noPages) throw new HttpError(404, "这次不看 Wiki 页面");
       const id = space(ctx, sp);
-      const verified = isVerifiedWikiReadSpace(ctx.app, id) ? wikiCurrentBodyForReader(ctx.app, ctx.userId, id, slug,
-        !ctx.view && !ctx.peer && !ctx.incomingWork && !ctx.via && !ctx.plugin && !ctx.shadow && (!ctx.sourceSpaces || ctx.sourceSpaces.includes(id)),
-        [beneficiaryFor(ctx), actingMember(ctx) ?? ctx.userId]) : undefined;
-      if (verified) {
-        requireOpenClass("pages", { slug: verified.slug, kind: verified.meta.kind ?? "page" }, "读当前 Wiki 页面");
-        return `页面 ${id}/${verified.slug} ·${verified.meta.kind ?? "page"}\n---\n# ${verified.meta.title}\n${verified.body}`;
-      }
       const frozenPage = ctx.view?.frozen?.page(ctx.app, id, slug, ctx.view.cutFrozen ? ctx.view.asOf : undefined);
       if (frozenPage) return frozenPage;
       // The page this writing run is drafting: its draft (wiki/verify.ts).

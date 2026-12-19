@@ -21,6 +21,7 @@ import { v282 } from "../kernel/db/migrations/0282.ts";
 import { v283 } from "../kernel/db/migrations/0283.ts";
 import { v284 } from "../kernel/db/migrations/0284.ts";
 import { v285 } from "../kernel/db/migrations/0285.ts";
+import { v286 } from "../kernel/db/migrations/0286.ts";
 
 export { FILL_WIKI_NODES, METRIC_ORIGIN_MIGRATION };
 
@@ -69,6 +70,7 @@ export const migrations: readonly string[] = [
   ...v283,
   ...v284,
   ...v285,
+  ...v286,
 ];
 
 /**
@@ -133,10 +135,6 @@ const sqliteFiles = new WeakMap<Db, string>();
 export function sqliteFilePath(db: Db): string | null {
   const path = sqliteFiles.get(db);
   return path && path !== ":memory:" ? path : null;
-}
-/** Backing main file reported by a live SQLite handle, including files opened without App migrations. */
-export function sqliteMainFilePath(db: Db): string | null {
-  return dbBackend(db) === "sqlite" && db.isOpen ? db.location("main") : null;
 }
 /** Size of the `-wal` file beside the database (0 when there is none). */
 export function walFileBytes(path: string): number {

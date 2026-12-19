@@ -23,7 +23,6 @@ import { recordRunStart } from "../../../kernel/agent/run/run-scope.ts";
 import { nearMemories } from "../../memory/passive.ts";
 import { broughtBy } from "../../memory/digest.ts";
 import { agent, quietOf } from "../../../kernel/agent/jobs/role.ts";
-import { coverageKey, previouslyCovered, saveCoverage, readEventBoundary } from "./ingest-coverage.ts";
 
 // The entry point supplies channel and follow-up operations. Load them only at the original call sites.
 type IngestHooks = {
@@ -55,13 +54,13 @@ function chatBacklogSmall(app: App, id: string, start: number) {
  * Queue the understanding of new material. `soon`: read within half a minute even when it is a few
  * lines of a chat (someone asked for this chat now, as a rule's “capture”). `from`: the line to read a
  * chat from, whatever the cursor says (a 整理 or 归属判断 run handing over lines it did not read for
- * this space, sources/ingest-homing.ts). `force` asks to read the same completed version again.
+ * this space, sources/ingest-homing.ts).
  *
  * Material still waiting to be judged (source_routes.pending) goes into the batch like any other: the
  * 整理 judges it before writing about it (sources/ingest-homing.ts). Only what no 整理 will read here
  * goes to the 归属判断 run, and what that run already holds waits for it.
  */
-export function scheduleIngest(app: App, spaceId: string, sourceIds: string[], note = "", opts: { soon?: boolean; from?: Record<string, number>; force?: boolean } = {}) {
+export function scheduleIngest(app: App, spaceId: string, sourceIds: string[], note = "", opts: { soon?: boolean; from?: Record<string, number> } = {}) {
   const groups = new Map<string, string[]>();
   const startOf = new Map<string, number>();
   // Chats whose few short new lines may wait `chatWaitMinutes` for more instead of starting a run each.
@@ -136,12 +135,9 @@ export function scheduleIngest(app: App, spaceId: string, sourceIds: string[], n
       let due = r ? one<{ not_before: string | null }>(app.db, "select not_before from runs where id = ?", r.id)?.not_before ?? null : null;
       for (const id of ids) {
         const start = startOf.get(id) ?? 1;
-        // A named capture can safely coalesce *identical* requests. An unnamed/manual request,
-        // an explicit retry from a line, or a priority capture does not ask for that shortcut.
-        const freshOnly = !!note.trim() && !opts.force && !opts.soon && opts.from?.[id] === undefined;
         const soon = new Date(Date.now() + 30_000).toISOString();
         if (r) {
-          const input = addToBatch({ ...r.input, spaceJob: true }, id, start, note, freshOnly);
+          const input = addToBatch({ ...r.input, spaceJob: true }, id, start, note);
           // Counted from the earliest line the batch reads: lines that came while it waited add up.
           const small = chats.has(id) && chatBacklogSmall(app, id, (input.sourceStarts as Record<string, number>)[id]);
           // A few more chat lines never hurry a waiting batch; enough of them, or a document, brings a long wait forward.
@@ -152,7 +148,7 @@ export function scheduleIngest(app: App, spaceId: string, sourceIds: string[], n
         } else {
           const notBefore = chats.has(id) && chatBacklogSmall(app, id, start) ? new Date(Date.now() + app.config.ingest.chatWaitMinutes * 60_000).toISOString() : soon;
           r = createRun(app, { kind: "ingest", spaceId: space, lane: `ingest:${space}`, notBefore, userId,
-            title: "整理新材料（1）", input: { spaceJob: true, sourceIds: [id], sourceStarts: { [id]: start }, note, ...(freshOnly ? { freshOnly: [id] } : {}) } });
+            title: "整理新材料（1）", input: { spaceJob: true, sourceIds: [id], sourceStarts: { [id]: start }, note } });
           due = notBefore;
         }
         first ??= r;
@@ -167,22 +163,17 @@ export function scheduleIngest(app: App, spaceId: string, sourceIds: string[], n
 /** How many sources one 整理 run reads; what is beyond waits for the next run of the space. */
 export const INGEST_BATCH = 40;
 const ingestTitle = (input: Record<string, unknown>) => `整理新材料（${(input.sourceIds as string[]).length}）`;
-type IngestInput = Record<string, unknown> & { spaceJob?: boolean; sourceIds: string[]; sourceStarts?: Record<string, number>; note?: string; sourceNotes?: Record<string, string>; freshOnly?: string[] };
+type IngestInput = Record<string, unknown> & { spaceJob?: boolean; sourceIds: string[]; sourceStarts?: Record<string, number>; note?: string; sourceNotes?: Record<string, string> };
 /** Where a source in a batch came from (its own note once they differ, else the batch's). */
 const noteOf = (input: Record<string, unknown>, id: string) => (input.sourceNotes as Record<string, string> | undefined)?.[id] ?? String(input.note ?? "");
 
 /** A batch with one more source, or the same one again from an earlier line: the note is kept per source once they differ. */
-function addToBatch(input: Record<string, unknown>, id: string, start: number, note: string, freshOnly = false): Record<string, unknown> {
+function addToBatch(input: Record<string, unknown>, id: string, start: number, note: string): Record<string, unknown> {
   const had = (input.sourceIds as string[] | undefined) ?? [];
   const starts = { ...(input.sourceStarts as Record<string, number> | undefined) };
   // Legacy runs have no captured range: read from the beginning rather than lose material.
   starts[id] = Math.min(had.includes(id) ? starts[id] ?? 1 : start, start);
   const out: Record<string, unknown> = { ...input, sourceIds: [...new Set([...had, id])], sourceStarts: starts };
-  const fresh = new Set(input.freshOnly as string[] | undefined);
-  if (freshOnly && (!had.includes(id) || (fresh.has(id) && note === noteOf(input, id)))) fresh.add(id);
-  else fresh.delete(id);
-  if (fresh.size) out.freshOnly = [...fresh];
-  else delete out.freshOnly;
   const notes = input.sourceNotes as Record<string, string> | undefined;
   if (!had.includes(id) && (notes || String(input.note ?? "") !== note)) {
     const earlier = String(input.note ?? "");
@@ -196,11 +187,7 @@ function addToBatch(input: Record<string, unknown>, id: string, start: number, n
 function partOf(input: IngestInput, ids: string[]): IngestInput {
   const pick = <T,>(m: Record<string, T> | undefined) => (m ? Object.fromEntries(ids.filter(id => id in m).map(id => [id, m[id]])) : undefined);
   const notes = pick(input.sourceNotes);
-  const { freshOnly, ...rest } = input;
-  const fresh = new Set(freshOnly);
-  const keep = ids.filter(id => fresh.has(id));
-  return { ...rest, sourceIds: ids, sourceStarts: pick(input.sourceStarts) ?? {},
-    ...(notes ? { sourceNotes: notes } : {}), ...(keep.length ? { freshOnly: keep } : {}) };
+  return { ...input, sourceIds: ids, sourceStarts: pick(input.sourceStarts) ?? {}, ...(notes ? { sourceNotes: notes } : {}) };
 }
 
 /** Folding batches cannot widen the snapshot of either one. A null scope is unrestricted. */
@@ -225,8 +212,7 @@ function queuedIngest(app: App, space: string, userId: string) {
     if (later.input.spaceJob) input = { ...input, spaceJob: true };
     narrowQueuedBatch(app, target.id, runSpaceLimit(app, id));
     const starts = later.input.sourceStarts as Record<string, number> | undefined;
-    const fresh = new Set((later.input as IngestInput).freshOnly);
-    for (const s of (later.input.sourceIds as string[] | undefined) ?? []) input = addToBatch(input, s, starts?.[s] ?? 1, noteOf(later.input, s), fresh.has(s));
+    for (const s of (later.input.sourceIds as string[] | undefined) ?? []) input = addToBatch(input, s, starts?.[s] ?? 1, noteOf(later.input, s));
     if (run(app.db, "update runs set status='cancelled', quiet=1, finished_at=? where id=? and status='queued'", now(), id).changes) {
       setRunOutput(app, id, { mergedInto: target.id, summary: `并入 ${target.id} 一起整理` });
       app.emit({ type: "run", runId: id, status: "cancelled" });
@@ -298,8 +284,7 @@ function takeIngestBatch(ctx: RunContext): IngestInput {
       if (waiting.input.spaceJob) rest.spaceJob = true;
       narrowQueuedBatch(app, waiting.id, limit);
       const starts = waiting.input.sourceStarts as Record<string, number> | undefined;
-      const fresh = new Set((waiting.input as IngestInput).freshOnly);
-      for (const s of waiting.input.sourceIds as string[]) rest = addToBatch(rest, s, starts?.[s] ?? 1, noteOf(waiting.input, s), fresh.has(s));
+      for (const s of waiting.input.sourceIds as string[]) rest = addToBatch(rest, s, starts?.[s] ?? 1, noteOf(waiting.input, s));
       updateQueuedRun(app, waiting.id, { input: rest, title: ingestTitle(rest), notBefore: now() });
     } else {
       if (limit !== null) rest.spaces = limit;
@@ -471,18 +456,8 @@ export async function runIngest(ctx: RunContext, hooks: IngestHooks) {
   const { sourceStarts } = batch;
   const userId = runUser(ctx.app, ctx.run.id);
   const readable: string[] = [];
-  const verified: string[] = [];
-  for (const id of batch.sourceIds) if (await sourceReadable(ctx.app, userId, id)) verified.push(id);
-  const narrow = ctx.run.spaceId ? runReadScope(ctx.app, ctx.run.id, [ctx.run.spaceId, ...relatedIds(ctx.app, ctx.run.spaceId)]) : [];
-  const fresh = new Set(batch.freshOnly);
-  let covered = 0;
-  for (const id of verified) {
-    const key = canReuse(batch, fresh, id) ? coverageKey(ctx, userId, id, noteOf(batch, id), narrow) : null;
-    if (key && previouslyCovered(ctx.app, key, ctx.run.id)) covered++;
-    else readable.push(id);
-  }
-  if (covered) ctx.event("status", { text: `同版本且已全读的材料 ${covered} 份，不重复整理` });
-  if (!readable.length) return { quiet: true, ...(covered ? { covered } : {}), summary: covered ? "这些材料的同一版本已经整理过" : "这批没有可读的新材料" };
+  for (const id of batch.sourceIds) if (await sourceReadable(ctx.app, userId, id)) readable.push(id);
+  if (!readable.length) return { quiet: true, summary: "这批没有可读的新材料" };
   // Where the material that no setting or rule placed belongs is judged in this same reading (sources/ingest-homing.ts).
   const firstLine = (id: string) => {
     try { return sourceStarts?.[id] ?? (getSource(ctx.app, id).meta as { appendedFrom?: number }).appendedFrom; } catch { return undefined; }
@@ -494,14 +469,11 @@ export async function runIngest(ctx: RunContext, hooks: IngestHooks) {
   const sourceIds = judging.keep;
   if (!sourceIds.length) return { quiet: true, summary: "这批材料都交给了别的空间或“判断材料归属”" };
   try {
-    return { ...await readBatch(ctx, { ...batch, sourceIds }, judging, hooks), ...(covered ? { covered } : {}) };
+    return await readBatch(ctx, { ...batch, sourceIds }, judging, hooks);
   } finally {
     homing.finishJudging(ctx.app, ctx.run.id, ctx.run.spaceId!, lineOf);
   }
 }
-
-const canReuse = (batch: IngestInput & { groupUsers?: Record<string, string[]> }, fresh: Set<string>, id: string) =>
-  !!batch.spaceJob && fresh.has(id) && (batch.sourceStarts?.[id] ?? 1) === 1 && !batch.groupUsers?.[id]?.length;
 
 async function readBatch(ctx: RunContext, batch: IngestInput & { copySkips?: Record<string, string>; groupUsers?: Record<string, string[]> }, judging: { candidates: { id: string }[]; section: string }, { handedToMentions, replyLine, guests, findings, places }: IngestHooks) {
   const { sourceIds, note, sourceStarts, sourceNotes, copySkips, groupUsers } = batch;
@@ -588,13 +560,6 @@ async function readBatch(ctx: RunContext, batch: IngestInput & { copySkips?: Rec
   const sharedNote = contextActive("lines") ? (await import("../../items/members/shared-lines.ts")).sharedLinesTask(ctx.app, user, sourceIds, groupUsers ?? {}) : "";
   const task = `新进入的材料：\n${lines.join("\n")}${noteText}${whoNote}${groupNote}${sharedNote}${mentions}${outsideNote}${chatsBefore}${judging.section}${known}${lessons ? `\n\n${lessons}` : ""}`;
   checkIngestPrompt(ctx, user, !!batch.spaceJob, sourceIds, spaces);
-  const fresh = new Set(batch.freshOnly);
-  const possible = sourceIds.flatMap(id => {
-    if (!canReuse(batch, fresh, id)) return [];
-    const key = coverageKey(ctx, user, id, noteOf(batch, id), spaces);
-    return key ? [{ id, key }] : [];
-  });
-  const sinceSeq = possible.length ? readEventBoundary(ctx.app, ctx.run.id) : 0;
   // Comparison: the same material through other backends/models; their writes are only recorded.
   for (const c of ctx.app.config.memory.compare)
     createRun(ctx.app, {
@@ -619,12 +584,6 @@ async function readBatch(ctx: RunContext, batch: IngestInput & { copySkips?: Rec
   (await findings()).noteIngestRead(ctx.app, user, reading.filter((x) => !notHere.has(x.sourceId)));
   // One batch of 整理 per chat it wrote findings about: chats it said nothing about an item for long enough are put down.
   try { (await places()).settleIngestBatch(ctx.app, ctx.run.id); } catch (e) { ctx.event("status", { text: `事项跟进的群没有更新：${(e as Error).message}` }); }
-  if (possible.length && r.stopReason === "end_turn" && !ctx.signal.aborted) try {
-    const actual = ingestAccount(ctx, !!batch.spaceJob);
-    const scope = runReadScope(ctx.app, ctx.run.id, [spaceId, ...relatedIds(ctx.app, spaceId)]);
-    if (actual === user) saveCoverage(ctx, user, possible.filter(({ id, key }) =>
-      !notHere.has(id) && coverageKey(ctx, user, id, noteOf(batch, id), scope)?.stamp === key.stamp), sinceSeq);
-  } catch { /* Failure to record coverage only means a repeat is allowed. */ }
   return quietOf(ctx, r.text);
 }
 

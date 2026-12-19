@@ -10,7 +10,6 @@ import { all, one, run } from "../../src/core/db.ts";
 import { createSpace } from "../../src/core/spaces.ts";
 import { addMember, createUser, removeMember, setUserRole } from "../../src/core/users.ts";
 import { upsertSource } from "../../src/context/sources/store.ts";
-import { addSourceNote, setAttention } from "../../src/context/sources/intake/attention.ts";
 import { createDigestJob, digestsFor, getDigestJob, setDigestStatus, tickDigestJobs, updateDigestJob } from "../../src/context/memory/digest.ts";
 import { testApp } from "../helpers.ts";
 
@@ -76,13 +75,9 @@ it.each(["triage", "digest"] as const)("%s 排队时跳过不可读材料，开�
   const job = createDigestJob(app, userId, { space: spaceId, mode, userId: "owner", batch: 3 });
   const first = getRun(app, job.runId!);
   expect(job.total).toBe(2);
-  expect((first.input.sourceIds as string[]).toSorted()).toEqual([visible, withdrawn].sort());
+  expect((first.input.sourceIds as string[]).sort()).toEqual([visible, withdrawn].sort());
   setVisibility(app, withdrawn, "restricted");
-  const role = vi.spyOn(runner, "runRole").mockImplementation(async (_app, input) => {
-    if (mode === "triage") setAttention(app, [visible], "normal", "agent", { runId: input.runId });
-    else addSourceNote(app, { sourceId: visible, kind: "key", note: "合成核实", by: "agent", runId: input.runId });
-    return result;
-  });
+  const role = vi.spyOn(runner, "runRole").mockResolvedValue(result);
   await handle(first);
   const request = role.mock.calls[0][1];
   expect(request).toMatchObject({ userId, spaces: [spaceId], readScope: [spaceId] });
@@ -106,11 +101,7 @@ it("并行批次、变更后补读、定时重排和等待中的下一个任务�
   vi.spyOn(runner, "runRole").mockImplementationOnce(async () => {
     doc(title, "已经修订");
     return result;
-  }).mockImplementation(async (_app, input) => {
-    const [sourceId] = getRun(app, input.runId!).input.sourceIds as string[];
-    addSourceNote(app, { sourceId, kind: "note", note: "合成核实", by: "agent", runId: input.runId });
-    return result;
-  });
+  }).mockResolvedValue(result);
   await handle(first);
   run(app.db, "update runs set status='done' where id=?", first.id);
   expect(all(app.db, "select source_id from digest_done where job_id=?", job.id)).toHaveLength(0);
