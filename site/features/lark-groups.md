@@ -177,9 +177,19 @@ guest:
 
 **允许档案运行查询命令**
 
-在 `guest` 里写 `allow`。例如 `allow: [{ command: acct, prefix: [user, get] }]` 只允许以 `acct user get` 开头的调用。把 `acct` 换成已安装的凭据插件声明的程序名。省略 `prefix` 会列入这个程序的所有子命令。名单外的调用直接拒绝。
+在访客模式的“能跑的命令”里选凭据插件声明的程序，填子命令前缀。比如选 `acct`，前缀填 `user get`，在“子命令前可带的参数”里填 `--site= --json`。也可以直接编辑档案里的 `guest` 段。
 
-- 只读查询直接用你的登录。写操作和判不出只读的调用每次都要批准。规则或插件禁止的命令仍会被拒绝。
+```yaml
+guest:
+  allow:
+    - command: acct
+      prefix: [user, get]
+      lead: ["--site=", "--json"]
+```
+
+- 子命令前只允许 `lead` 列出的参数。`--site=` 末尾的 `=` 表示要带一个值，`--json` 是开关。`acct --site cn --json user get x` 和 `acct --site=cn user get x` 都能通过。`acct --json danger user get x` 会被拒绝，因为第一个词 `danger` 对不上 `user`。
+- 省略 `lead` 时，从第一个参数开始逐词匹配 `prefix`。省略 `prefix` 时允许整个程序，这时也要省略 `lead`。
+- 只读查询优先用你的登录。开启自动出借后，你没有可用登录时也可以用成员开放的登录。写操作和判不出只读的调用每次都要批准。规则或插件禁止的命令仍会被拒绝。
 - `approver` 默认是 `owner`，审批卡私发给你。设为 `members` 时卡片发到提问的群，群里有该命令登录的 omem 成员也能批准。谁批准就用谁的登录。超时后本次调用失败，访客要等有权限的同事处理。
 - 后端的终端无法运行命令时，在 `tools` 里列出 `run_protected_command`。要提前申请，再单独列出 `request_command_approval`。运行详情会列出放行的命令、用的登录和拒绝原因。
 

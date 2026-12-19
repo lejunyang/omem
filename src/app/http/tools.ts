@@ -227,7 +227,7 @@ export function registerToolRoutes(server: FastifyInstance, app: App) {
         ...(commandReplay && { restore: { root: commandReplay.root, privateTmp: !!ctx.commandSandbox?.workspace.privateTmp } }),
         ...(queried && { notice: "实时查询：结果可能包含提问之后的数据。" }) };
     }
-    const { holder, ...decision } = await commandGate(app, ctx, b, ctx.runId ? undefined : digest(bearer(req)));
+    const { holder, guestLoan, ...decision } = await commandGate(app, ctx, b, ctx.runId ? undefined : digest(bearer(req)));
     if (decision.decision !== "allow") return decision;
     // The backend's own check between turns (a CLI looking at its plugin sources when it starts): no login is
     // supplied for it and no one is asked to sign in because it failed.
@@ -235,7 +235,7 @@ export function registerToolRoutes(server: FastifyInstance, app: App) {
       if (ctx.runId) addRunEvent(app, ctx.runId, "status", { text: `Agent 后端在两轮之间自己运行了 ${[b.command, ...b.args.slice(0, 2)].join(" ")}，不是这一轮的工作，omem 没有为它提供登录` });
       return { decision: "deny", message: "这是 Agent 后端自己在两轮之间运行的命令，不是这一轮的工作，omem 不为它提供登录" };
     }
-    // Approved on a card in the business chat by someone else who holds a login for it: it runs on his login here.
+    // The holder approved this call on a card or shared a login for a guest query.
     if (holder) {
       const held = credentialCommand(b.command, b.args);
       if (!held || !b.credentialExecution || !ctx.runId) return { decision: "deny", message: "这条命令要用批准人的登录执行，这里没法这样执行" };
@@ -245,7 +245,7 @@ export function registerToolRoutes(server: FastifyInstance, app: App) {
       s.once("close", cancel);
       const live = () => !controller.signal.aborted && !s.destroyed && toolContextForToken(app, token)?.runId === runId;
       try {
-        return await approvedExecution(ctx, held, b.args, holder, live, controller.signal, b.cwd);
+        return await approvedExecution(ctx, held, b.args, holder, live, controller.signal, b.cwd, guestLoan);
       } finally { s.off("close", cancel); unsubscribe(); }
     }
     // A turn answering a colleague: the gate allows a declared command only after the owner approved it.

@@ -5,7 +5,7 @@ import Icon from "../../../../ui/Icon.vue";
 import UiCheckbox from "../../../../ui/UiCheckbox.vue";
 import UiSegmented from "../../../../ui/UiSegmented.vue";
 import UiSelect from "../../../../ui/UiSelect.vue";
-import { GUEST_COMMANDS, allowOf, blankGuest, declaredCommands, rowsOf, type AllowRow, type Guest } from "../../lib/guest-mode";
+import { GUEST_COMMANDS, allowOf, blankGuest, declaredCommands, rowsOf, type AllowRow, type Guest, type GuestAllow } from "../../lib/guest-mode";
 
 /**
  * 访客模式 of an Agent profile: the `guest` block (src/kernel/agent/prompt/guest-policy.ts). With it the
@@ -58,7 +58,7 @@ const limit = (v: string) => {
   return Number.isInteger(n) && n > 0 ? n : NaN;
 };
 const badLimit = computed(() => !!props.modelValue && (!(props.modelValue.perDay > 0) || !(props.modelValue.perChatDay > 0)));
-const allowText = (a: { command: string; prefix?: string[] }) => [a.command, ...(a.prefix ?? [])].join(" ");
+const allowText = (a: GuestAllow) => [a.command, ...(a.lead ?? []).map((option) => `[${option}]`), ...(a.prefix ?? [])].join(" ");
 </script>
 
 <template>
@@ -105,9 +105,14 @@ const allowText = (a: { command: string; prefix?: string[] }) => [a.command, ...
             <input v-else class="input sm mono" :value="r.command" placeholder="命令名，如 acct" :aria-label="`第 ${i + 1} 条的命令`" @input="editRow(i, { command: ($event.target as HTMLInputElement).value })" />
             <input class="input sm mono" :value="r.prefix" placeholder="子命令前缀，可不填，如 user get" :aria-label="`第 ${i + 1} 条的子命令前缀`" @input="editRow(i, { prefix: ($event.target as HTMLInputElement).value })" />
             <button type="button" class="btn ghost sm icon" :aria-label="`移除第 ${i + 1} 条`" title="移除" @click="setRows(rows.filter((_, j) => j !== i))"><Icon name="x" :size="14" /></button>
+            <label class="field allow-lead">
+              <span>子命令前可带的参数</span>
+              <input class="input sm mono" :value="r.lead" placeholder="--site= --json" :aria-label="`第 ${i + 1} 条的子命令前可带的参数`" @input="editRow(i, { lead: ($event.target as HTMLInputElement).value })" />
+              <small class="hint">用空格分隔。参数名以 <code>=</code> 结尾表示要带一个值。</small>
+            </label>
           </div>
           <div class="row wrap small">
-            <button type="button" class="btn ghost sm" @click="setRows([...rows, { command: '', prefix: '' }])"><Icon name="plus" :size="13" />加一条</button>
+            <button type="button" class="btn ghost sm" @click="setRows([...rows, { command: '', prefix: '', lead: '' }])"><Icon name="plus" :size="13" />加一条</button>
             <span v-if="declared && !declared.length" class="muted">还没有凭据插件声明命令，名字保存时由服务端核对。</span>
           </div>
         </template>
@@ -117,7 +122,7 @@ const allowText = (a: { command: string; prefix?: string[] }) => [a.command, ...
           </div>
           <span v-else class="muted small">一条都没有</span>
         </template>
-        <small class="hint">判为只读的直接用本人的登录查，其余要审批，名单外的不能跑。不写子命令就是这个命令的全部子命令。</small>
+        <small class="hint">只读查询优先用本人的登录，本人没有可用登录时可用成员开放的登录。其余命令要审批，名单外的不能跑。不写子命令就允许全部子命令。</small>
       </div>
 
       <div class="field">
@@ -176,6 +181,14 @@ const allowText = (a: { command: string; prefix?: string[] }) => [a.command, ...
   grid-template-columns: minmax(0, 2fr) minmax(0, 3fr) auto;
   gap: 8px;
   align-items: center;
+}
+.allow-lead {
+  grid-column: 1 / -2;
+  grid-template-columns: subgrid;
+  align-items: center;
+}
+.allow-lead .hint {
+  grid-column: 1 / -1;
 }
 @media (max-width: 520px) {
   .allow-row {

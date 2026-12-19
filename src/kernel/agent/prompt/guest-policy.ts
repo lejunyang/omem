@@ -18,7 +18,8 @@ export const guestSchema = z.object({
   allow: z.array(z.object({
     command: z.string({ error: "要写命令名" }).trim().min(1, "访客命令名不能为空"),
     prefix: z.array(z.string().trim().min(1, "子命令不能为空")).min(1, "子命令前缀不能为空").optional(),
-  }, { error: "访客命令名单每项要写 command，可选 prefix" }).strict()).optional(),
+    lead: z.array(z.string({ error: "子命令前的参数名要写成字符串" }).trim(), { error: "lead 要写成参数名列表" }).optional(),
+  }, { error: "访客命令名单每项要写 command，可选 prefix 和 lead" }).strict()).optional(),
   approver: z.enum(["owner", "members"]).optional(),
   perDay: z.number().int().positive().default(30),
   perChatDay: z.number().int().positive().default(200),
@@ -29,8 +30,20 @@ export const guestSchema = z.object({
 export function validateGuestCommands(guest?: z.infer<typeof guestSchema>) {
   if (!guest?.allow?.length) return;
   const declared = new Set(commandDeclarations().map(c => executableName(c.name)));
-  for (const [i, { command }] of guest.allow.entries())
-    if (!declared.has(executableName(command))) throw new HttpError(400, `guest.allow 第 ${i + 1} 项的命令「${command}」没有凭据插件声明`);
+  for (const [i, { command, prefix, lead }] of guest.allow.entries()) {
+    const item = `guest.allow 第 ${i + 1} 项`;
+    if (!declared.has(executableName(command))) throw new HttpError(400, `${item}的命令「${command}」没有凭据插件声明`);
+    if (!lead) continue;
+    if (!prefix) throw new HttpError(400, `${item}要先指定子命令前缀 prefix，才能设置 lead`);
+    const names = new Set<string>();
+    for (const option of lead) {
+      const name = option.replace(/=$/, "");
+      if (!/^-[^\s=]+$/.test(name)) throw new HttpError(400, `${item}的 lead 要写以 - 开头的参数名，带值的在末尾加 =`);
+      if (name === "--") throw new HttpError(400, `${item}的 lead 不能包含 --`);
+      if (names.has(name)) throw new HttpError(400, `${item}的 lead 里参数名「${name}」重复了`);
+      names.add(name);
+    }
+  }
 }
 
 /** The bot delivers the answer itself. No access to the owner's conversations or other runs. */
