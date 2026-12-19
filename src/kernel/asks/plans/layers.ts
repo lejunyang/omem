@@ -2,7 +2,7 @@ import { z } from "zod";
 import type { App } from "../../../core/app.ts";
 import { all, one, run, withinTx } from "../../../core/db.ts";
 import { HttpError, newId, now } from "../../../core/util.ts";
-import { audit, can } from "../../identity/permissions.ts";
+import { audit, isOwner } from "../../identity/permissions.ts";
 import { extensions } from "../../modules/extension-points.ts";
 import type { DecisionPlan } from "../decision-plan.ts";
 
@@ -33,6 +33,7 @@ const question = z.strictObject({ id, instructions: z.string().trim().min(1).max
 export const patchSchema = z.strictObject({
   add: z.array(question).optional(),
   disable: z.array(id).optional(),
+  enable: z.array(id).optional(),
   edit: z.array(question.partial({ instructions: true })).optional(),
   combine: z.strictObject({ mode: z.enum(["any", "all", "score"]).optional(), threshold: z.number().optional() }).optional(),
   context: z.record(id, z.number().int().nonnegative()).optional(),
@@ -48,59 +49,101 @@ type Layer = PlanChange & {
 type Row = Omit<Layer, "patch"> & { patch: string };
 const layer = (row: Row): Layer => ({ ...row, patch: JSON.parse(row.patch) });
 
-/** 上层后来锁题时，已有的个人停用设置也要让位。 */
+/** 各层都套用完再拿掉停用题，单个会话恢复全局停用的题时保留原来的问法和位置。 */
 export function overlayDecisionPlan(base: DecisionPlan, layers: Pick<Layer, "scope" | "patch">[]) {
   let plan = base;
   const locked = new Set<string>();
+  const added = new Map<string, Target["scope"]>();
+  const off = new Map<string, Target["scope"]>();
   for (const { scope, patch } of layers) {
     for (const key of patch.locked ?? []) locked.add(key);
-    const questions = plan.questions
-      .filter(q => !patch.disable?.includes(q.id) || scope === "member" && locked.has(q.id))
-      .map(q => ({ ...q, ...patch.edit?.find(e => e.id === q.id) }));
-    for (const q of patch.add ?? []) questions.push({ ...q, type: "yesno" });
+    if (scope === "chat") for (const key of patch.enable ?? []) off.delete(key);
+    for (const key of patch.disable ?? []) {
+      if (scope === "member" && (locked.has(key) || off.has(key))) continue;
+      off.set(key, scope);
+    }
+    const questions = plan.questions.map(q => ({ ...q, ...patch.edit?.find(e => e.id === q.id) }));
+    for (const q of patch.add ?? []) {
+      questions.push({ ...q, type: "yesno" });
+      added.set(q.id, scope);
+    }
     plan = { ...plan, questions, context: { ...plan.context, ...patch.context }, combine: { ...plan.combine, ...patch.combine } };
   }
-  return { plan, locked: [...locked] };
+  const disabled = plan.questions.flatMap(({ id, instructions, weight }) => {
+    const disabledIn = off.get(id);
+    return disabledIn ? [{ id, instructions, weight, source: added.get(id) ?? "builtin", disabledIn }] : [];
+  });
+  if (off.size) plan = { ...plan, questions: plan.questions.filter(q => !off.has(q.id)) };
+  return { plan, locked: [...locked], disabled };
 }
 
 export function effectiveDecisionPlan(app: App, base: DecisionPlan, userId: string, chatId?: string) {
-  const memberId = can(app, userId, "settings.manage") ? null : userId;
+  const memberId = isOwner(app, userId) ? null : userId;
   const layers = all<Row>(app.db, `select * from decision_plan_layers where task=? and status='active'
     and (scope='global' or (scope='chat' and scope_id=?) or (scope='member' and scope_id=?))
     order by case scope when 'global' then 1 when 'chat' then 2 else 3 end`, base.task, chatId ?? null, memberId).map(layer);
-  return { ...overlayDecisionPlan(base, layers), layers };
+  const { plan, locked, disabled } = overlayDecisionPlan(base, layers);
+  return { plan, locked, layers, disabled: disabled.map(q => ({ ...q, canEnable: memberId === null || q.disabledIn === "member" })) };
 }
 
-/** 每版只存这一层的累积改动。改自加题就改 add 里的原题，停用它就从 add 去掉。 */
-function mergePatch(old: Patch, change: Patch): Patch {
+/** 替换和撤回都写 reverted_at。沿生效版的 replaces 回溯，链外的旧版才是被撤回的。 */
+export function decisionPlanHistory(app: App, task: string, memberId: string | null, chatId?: string) {
+  type Version = Omit<Row, "task"> & { status: string; reverted_at: string | null; reverted_by: string | null };
+  const rows = all<Version>(app.db, `select l.id,l.scope,l.scope_id,l.patch,l."by",l.by_user,l.reason,l.created_at,
+      l.status,l.replaces,l.reverted_at,r.actor as reverted_by
+    from decision_plan_layers l
+    left join audit_events s on s.action='decision-plan.save' and s.target=l.id
+    left join audit_events r on r.action='decision-plan.revert' and r.target=l.id
+    where l.task=? and ((l.scope='global' and l.scope_id=?) or (l.scope='chat' and l.scope_id=?)
+      or (l.scope='member' and l.scope_id=?))
+    order by l.created_at desc,s.id desc limit 20`,
+  task, memberId === null ? "" : null, memberId === null ? chatId ?? null : null, memberId);
+  const replaced = new Set<string>();
+  return rows.map(({ status, replaces, reverted_at, reverted_by, patch, ...fields }) => {
+    const version = { ...fields, patch: JSON.parse(patch) as Patch };
+    if (status !== "active" && !replaced.has(fields.id))
+      return { ...version, state: "reverted", reverted_at, reverted_by: reverted_by ?? undefined };
+    if (replaces) replaced.add(replaces);
+    return status === "active" ? { ...version, state: "active" } : { ...version, state: "replaced", replaced_at: reverted_at };
+  });
+}
+
+/** 同层恢复只消掉停用记录。会话恢复全局停用的题才需要在这一层保留 enable。 */
+function mergePatch(old: Patch, change: Patch, globalDisabled: string[]): Patch {
   const merged = { ...old, ...change };
   const add = [...(old.add ?? []), ...(change.add ?? [])];
   const edit = new Map(old.edit?.map(e => [e.id, e]));
   const disable = new Set(old.disable);
+  const enable = new Set(old.enable);
   for (const e of change.edit ?? []) {
     const i = add.findIndex(q => q.id === e.id);
     if (i >= 0) add[i] = { ...add[i], ...e };
     else edit.set(e.id, { ...edit.get(e.id), ...e });
   }
   for (const key of change.disable ?? []) {
-    const i = add.findIndex(q => q.id === key);
-    if (i >= 0) add.splice(i, 1);
-    else disable.add(key);
-    edit.delete(key);
+    enable.delete(key);
+    disable.add(key);
+  }
+  for (const key of change.enable ?? []) {
+    disable.delete(key);
+    if (globalDisabled.includes(key)) enable.add(key);
   }
   if (merged.add) merged.add = add;
   if (merged.edit) merged.edit = [...edit.values()];
   if (merged.disable) merged.disable = [...disable];
+  if (enable.size) merged.enable = [...enable];
+  else delete merged.enable;
   if (change.combine) merged.combine = { ...old.combine, ...change.combine };
   if (change.context) merged.context = { ...old.context, ...change.context };
   return merged;
 }
 
-function checkPlan(plan: DecisionPlan) {
+function checkPlan({ plan, disabled }: ReturnType<typeof overlayDecisionPlan>) {
   const count = plan.questions.length;
   if (!count) throw new HttpError(400, "判断方案至少保留一道题");
   if (count > 8) throw new HttpError(400, "判断方案最多 8 道题");
-  if (new Set(plan.questions.map(q => q.id)).size !== count) throw new HttpError(400, "判断方案的题 id 重复");
+  const ids = [...plan.questions, ...disabled].map(q => q.id);
+  if (new Set(ids).size !== ids.length) throw new HttpError(400, "判断方案的题 id 重复");
   if (Object.values(plan.context).reduce((sum, n) => sum + n, 0) > 4000) throw new HttpError(400, "背景上限合计不能超过 4000 字");
 }
 
@@ -116,9 +159,9 @@ function checkCombinations(app: App, target: Target) {
   for (const chat of [undefined, ...chats]) {
     if (target.scope === "chat" && chat?.scope_id !== target.scope_id) continue;
     const before = chat ? [...global, chat] : global;
-    if (target.scope !== "member") checkPlan(overlayDecisionPlan(base, before).plan);
+    if (target.scope !== "member") checkPlan(overlayDecisionPlan(base, before));
     for (const member of members) {
-      if (target.scope !== "member" || sameLayer(target, member)) checkPlan(overlayDecisionPlan(base, [...before, member]).plan);
+      if (target.scope !== "member" || sameLayer(target, member)) checkPlan(overlayDecisionPlan(base, [...before, member]));
     }
   }
 }
@@ -133,37 +176,53 @@ export function preparePlanChange(app: App, change: Omit<PlanChange, "reason">, 
   const parent = scope === "global" ? [] : layers.filter(l => l.scope === "global");
   const current = overlayDecisionPlan(base, old ? [...parent, old] : parent);
   const ids = new Set(current.plan.questions.map(q => q.id));
+  const disabled = new Set(current.disabled.map(q => q.id));
+  let chats: Layer[] = [];
   if (scope === "member") {
-    if (patch.combine || patch.context || patch.locked) throw new HttpError(403, "成员只能加题、改自己加的题或停用没锁的题");
+    if (patch.combine || patch.context || patch.locked) throw new HttpError(403, "成员只能加题、改自己加的题、停用没锁的题或恢复自己停用的题");
     if (patch.disable?.some(id => current.locked.includes(id))) throw new HttpError(403, "成员不能停用锁住的题");
+    if (patch.enable?.some(id => current.locked.includes(id))) throw new HttpError(403, "成员不能恢复锁住的题");
+    if (patch.enable?.some(id => !old?.patch.disable?.includes(id)))
+      throw new HttpError(403, "成员只能恢复自己停用的题，本人停用的题请本人恢复");
     if (patch.edit?.some(e => !old?.patch.add?.some(q => q.id === e.id))) throw new HttpError(403, "成员只能改自己加的题");
-    // 会话单独加的题只在该会话里出现，个人层也可以按 id 停用。
-    const local = patch.disable?.filter(key => !ids.has(key));
-    if (local?.length) {
-      const chats = all<Row>(app.db, "select * from decision_plan_layers where task=? and scope='chat' and status='active'", task).map(layer);
-      for (const key of local) {
-        const chat = chats.find(l => l.patch.add?.some(q => q.id === key) && !l.patch.locked?.includes(key));
-        if (!chat) throw new HttpError(403, "找不到可以停用的会话题");
-        source.resolveChat(app, chat.scope_id, change.scope_id, spaces);
-        ids.add(key);
-      }
+    // 单个会话加的题或恢复的题，个人层也可以按 id 停用。
+    const local = (patch.disable ?? []).filter(key => !ids.has(key));
+    if (local.length || patch.enable?.length)
+      chats = all<Row>(app.db, "select * from decision_plan_layers where task=? and scope='chat' and status='active'", task).map(layer);
+    for (const key of local) {
+      const chat = chats.find(({ patch: p }) => !p.locked?.includes(key) && !p.disable?.includes(key)
+        && (p.add?.some(q => q.id === key) || p.enable?.includes(key)));
+      if (!chat) throw new HttpError(403, "找不到可以停用的会话题");
+      source.resolveChat(app, chat.scope_id, change.scope_id, spaces);
+      ids.add(key);
+    }
+  } else {
+    for (const key of patch.enable ?? []) {
+      if (!disabled.has(key)) throw new HttpError(400, `找不到停用的题「${key}」`);
     }
   }
   for (const key of Object.keys(patch.context ?? {})) {
     if (!Object.hasOwn(base.context, key)) throw new HttpError(400, "没有这类背景");
   }
   for (const q of patch.add ?? []) {
-    if (ids.has(q.id) || old?.patch.disable?.includes(q.id) || base.questions.some(item => item.id === q.id))
+    if (ids.has(q.id) || disabled.has(q.id) || old?.patch.disable?.includes(q.id))
       throw new HttpError(400, "判断方案的题 id 重复");
     ids.add(q.id);
   }
+  for (const key of patch.enable ?? []) ids.add(key);
   for (const key of [...(patch.disable ?? []), ...(patch.edit ?? []).map(q => q.id), ...(patch.locked ?? [])]) {
     if (!ids.has(key)) throw new HttpError(400, `找不到题「${key}」`);
   }
-  const next = { task, scope, scope_id: change.scope_id, patch: mergePatch(old?.patch ?? {}, patch), replaces: old?.id ?? null };
-  const { plan } = overlayDecisionPlan(base, [...parent, next]);
-  checkPlan(plan);
-  return { next, plan };
+  const merged = mergePatch(old?.patch ?? {}, patch, scope === "chat" ? parent[0]?.patch.disable ?? [] : []);
+  const next = { task, scope, scope_id: change.scope_id, patch: merged, replaces: old?.id ?? null };
+  const result = overlayDecisionPlan(base, [...parent, next]);
+  checkPlan(result);
+  // 个人层恢复的题可能只在某个会话里问。回放时按该批材料所属的会话取题。
+  const chatPlans = new Map<string, DecisionPlan>();
+  if (patch.enable?.length) {
+    for (const chat of chats) chatPlans.set(chat.scope_id, overlayDecisionPlan(base, [...parent, chat, next]).plan);
+  }
+  return { next, plan: result.plan, chatPlans };
 }
 
 export const undoWindow = 7 * 86400_000;
