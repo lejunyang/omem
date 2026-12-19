@@ -4,9 +4,10 @@ import type { RunKind } from "../run/run-kinds.ts";
 export { UnknownScene } from "../../modules/context-conditions.ts";
 
 /** `data`: the run's spaces have data work (lookups recorded, a data-source catalog or definitions: data/definitions.ts). */
-export type InstructionScene = { kind?: RunKind; chat: boolean; awareness?: boolean; situation?: boolean; data?: boolean };
+export type InstructionScene = { kind?: RunKind; chat: boolean; awareness?: boolean; situation?: boolean; data?: boolean; itemWatch?: boolean };
 export function sceneWords(scene: InstructionScene, tools: Set<string>) {
   return [scene.chat ? "chat" : "background", ...(scene.kind ? [scene.kind] : []),
+    ...(scene.itemWatch && tools.has("notify") ? ["item-watch"] : []),
     ...(tools.has("remember") || tools.has("supersede") ? ["memory-write"] : []),
     ...(scene.awareness ? ["awareness"] : []), ...(scene.situation ? ["situation"] : []), ...(scene.data ? ["data"] : [])];
 }

@@ -139,7 +139,7 @@ export type RoleRunInput = {
   stageKey?: string;
   /** Hand-in tools this run gets on top of its role's (and after a review run is cut to read-only): a task-driven delegation's plan_tasks, verify_tasks… */
   addTools?: string[];
-  ingestItems?: string[];
+  ingestItems?: { follow: string[]; watch: string[]; recent: string };
   /** Running as review-lead of a delegation round: read-only tools plus rule_review. */
   reviewLead?: boolean;
   /** A host investigation: the role’s tools intersect this allowlist, with no full access. */
@@ -386,7 +386,7 @@ async function runRoleOnce(app: App, request: RoleRunInput & { spec?: AgentSpec;
   const { awarenessNote } = await import("../../../loops/chat/awareness.ts");
   const prepare = (profile: AgentProfile) => prepareRun(app, {
     ...input, actor, profile, reviewTrees, inbox, lessons, lessonIds: told.ids, recallNote: told.recallNote,
-    scene: input.scene ?? { kind: runKind, chat: !internal && (runKind === "ask" || runKind === "guest" || runKind === "lark-command"), awareness: !internal && !!runInput.turnContext, data: runKind !== "guest" && dataActive(app, [input.spaceId, ...(input.spaces ?? []), ...(input.alsoRead ?? [])]) },
+    scene: input.scene ?? { kind: runKind, chat: !internal && (runKind === "ask" || runKind === "guest" || runKind === "lark-command"), awareness: !internal && !!runInput.turnContext, data: runKind !== "guest" && dataActive(app, [input.spaceId, ...(input.spaces ?? []), ...(input.alsoRead ?? [])]), itemWatch: !!input.ingestItems?.watch.length },
     awarenessNote: internal ? undefined : withTools => awarenessNote(app, input.runId, withTools),
   });
   if (execution && primary.id === execution.profile) validateExecution(app, { ...execution, model: primary.model, effort: primary.effort }, input.userId, !!coding, scope ?? null);

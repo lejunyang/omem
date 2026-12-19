@@ -21,7 +21,7 @@ export const settingSections = {
   wiki: "knowledge", replies: "assistant", notes: "knowledge", citations: "knowledge", memory: "knowledge", embeddings: "knowledge",
   web: "ai", search: "knowledge", rerank: "knowledge", documents: "knowledge", ai: "ai", guard: "security",
   telegram: "channels", mentions: "assistant", notify: "assistant", mcp: "ai",
-  quality: "assistant", heartbeat: "assistant", feedback: "assistant", agentSkills: "ai",
+  quality: "assistant", heartbeat: "assistant", supervise: "assistant", feedback: "assistant", agentSkills: "ai",
   replay: "assistant", items: "assistant", studies: "assistant", flows: "assistant", workLines: "assistant",
   workState: "assistant", media: "knowledge", diag: "system", onebot: "channels", ingest: "knowledge",
   firstLook: "assistant", longTasks: "assistant", workHours: "assistant", commands: "ai",

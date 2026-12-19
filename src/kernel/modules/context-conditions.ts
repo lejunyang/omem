@@ -3,7 +3,7 @@ import { contextDeclaration, contextPredicate } from "./context-registry.ts";
 import type { Condition, InjectionInput, Slot } from "./context-types.ts";
 import { modules } from "./sync.ts";
 
-const known = new Set<string>(["chat", "background", "memory-write", "awareness", "situation", "data", ...runKinds]);
+const known = new Set<string>(["chat", "background", "memory-write", "awareness", "situation", "data", "item-watch", ...runKinds]);
 
 export class UnknownScene extends Error {}
 
