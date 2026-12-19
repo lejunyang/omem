@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
-import { copyFileSync, existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Worker } from "node:worker_threads";
@@ -12,7 +12,7 @@ import { closeReadProcess } from "../../../src/context/search/read-process.ts";
 import { refTables } from "../../../src/context/sources/links/duplicates.ts";
 import { postgresDriver } from "../../../src/kernel/db/sql-driver/open.ts";
 import { initPostgres } from "../../../src/kernel/db/sql-driver/setup.ts";
-import { baselineVersion, migrateSchema, missingMigrationScripts, POSTGRES_FIRST_VERSION, POSTGRES_SEED, readSchemaState, MIGRATION_GENERATOR } from "../../../src/kernel/db/sql-driver/schema.ts";
+import { baselineVersion, migrateSchema, missingMigrationScripts, POSTGRES_FIRST_VERSION, POSTGRES_SEED, readSchemaState, schemaDir, MIGRATION_GENERATOR } from "../../../src/kernel/db/sql-driver/schema.ts";
 import { importText } from "../../../src/context/sources/import.ts";
 import { upsertSource } from "../../../src/context/sources/store.ts";
 import { remember, getMemory } from "../../../src/context/memory/store.ts";
@@ -25,6 +25,7 @@ import { knowledgeQuery } from "../../../src/context/wiki/miss-leads.ts";
 import { buildSnapshot } from "../../../src/kernel/peers/pull-transfer.ts";
 import { MemoryIndex } from "../../../src/context/search/vectors/vectors.ts";
 import { pack } from "../../../src/context/search/vectors/vector-codec.ts";
+import { inspectSchema } from "../../../scripts/sql-pg-schema.ts";
 import { generateMigration } from "../../../scripts/sql-pg-migration.ts";
 import { postgresSkipReason, startPostgres, type TestPostgres } from "../../postgres-instance.ts";
 
@@ -113,6 +114,56 @@ describe.skipIf(!!reason)("service entry on PostgreSQL", () => {
     expect(() => initPostgres(loadConfig(spare), spare)).toThrow(/不是空的/);
   }, 120000);
 
+  it("从 0279 升到当前结构，保留旧数据并在版本相同时换掉旧表达式索引", () => {
+    const old = openDb(":memory:", { through: 279 });
+    const { objects } = inspectSchema(old);
+    old.close();
+    const dir = home(db.spare);
+    const driver = postgresDriver(dir, loadConfig(dir));
+    try {
+      driver.nativeScript(readFileSync(join(schemaDir(), "compat.sql"), "utf8"));
+      driver.nativeScript(objects.map(o => o.sql + ";").join("\n"));
+      const indexes = () => driver.native(`select indexrelid::integer as id, pg_get_indexdef(indexrelid) as ddl from pg_index
+        where indexrelid in ('rules_full_access'::regclass,'flow_runner_deadlines'::regclass) order by indexrelid::regclass::text`);
+      const fresh = indexes().map(row => row.ddl);
+      driver.nativeScript(`create table omem_schema_version (
+          singleton integer primary key, dialect text, version integer, baseline_version integer, updated_at text);
+        insert into omem_schema_version values (1,'postgres',279,279,'t');
+        create table omem_schema_migrations (version integer primary key, sha256 text not null, applied_at text not null);
+        insert into spaces(id,name,created_at,updated_at) values ('a','项目 A','t','t');
+        insert into sources(id,space_id,kind,uri,title,hash,text,captured_at,updated_at) values ('s','a','doc','doc:a','项目 A','h','正文','t','t');
+        insert into profile_facts(id,subject,aspect,text,"by",created_at,updated_at) values ('f','小林','工作','项目 A','user','t','t');
+        insert into page_writes(space_id,slug,at,actor) values ('a','p','t','user');
+        insert into memory_recalls(memory_id,at) values ('m','t');`);
+
+      expect(migrateSchema(driver, { required: 288 }).applied).toEqual([280, 281, 282, 283, 284, 285, 286, 287, 288]);
+      driver.native(`insert into model_sends(day,site,task,provider,model,outcome,sends,tokens_in,tokens_out)
+        values ('2026-12-19','agent','ask','demo','m1','ok',2,20,4)`);
+      const current = migrations.length;
+      expect(migrateSchema(driver)).toEqual({ from: 288, to: current, applied: migrations.slice(288).map((_, i) => i + 289) });
+      expect(readSchemaState(driver)).toMatchObject({ kind: "versioned", version: current, baselineVersion: 279 });
+      expect(driver.native("select version from omem_schema_migrations order by version").map(row => row.version))
+        .toEqual(migrations.slice(279).map((_, i) => i + 280));
+      expect(driver.native("select slug,origin from page_writes")).toEqual([{ slug: "p", origin: null }]);
+      expect(driver.native("select id,reading_tier,reading_tier_by from sources")).toEqual([{ id: "s", reading_tier: null, reading_tier_by: null }]);
+      expect(driver.native("select id,kind_code from profile_facts")).toEqual([{ id: "f", kind_code: null }]);
+      expect(driver.native("select memory_id,helped from memory_recalls")).toEqual([{ memory_id: "m", helped: 0 }]);
+      expect(driver.native("select lane,sends,tokens_in,tokens_out from model_sends")).toEqual([{ lane: "", sends: 2, tokens_in: 20, tokens_out: 4 }]);
+
+      driver.nativeScript(`drop index rules_full_access;
+        create index rules_full_access on rules(id,name) where omem_compat.instr(((actions)::jsonb)::text, '"fullAccess":true') > 0;
+        drop index flow_runner_deadlines;
+        create index flow_runner_deadlines on item_stages(omem_compat.json_extract(control,'$.runnerDeadline'))
+          where state='doing' and omem_compat.json_numeric(control,'$.reported') is distinct from 1;`);
+      indexes().forEach((row, i) => expect(row.ddl).not.toBe(fresh[i]));
+      expect(migrateSchema(driver).applied).toEqual([]);
+      const upgraded = indexes();
+      expect(upgraded.map(row => row.ddl)).toEqual(fresh);
+      expect(migrateSchema(driver).applied).toEqual([]);
+      expect(indexes()).toEqual(upgraded);
+    } finally { driver.close(); }
+  }, 120000);
+
   it("writes and reads through the SQL entry: sources, memories, runs, full text, rollback", async () => {
     const source = importText(main, "personal", { title: "退款审批流程", text: "退款审批需要财务复核，超过五千元还要主管签字。" });
     expect(Number(one<{ n: number }>(main.db, "select count(*) n from chunks where source_id=?", source.id)!.n)).toBeGreaterThan(0);
@@ -172,7 +223,7 @@ describe.skipIf(!!reason)("service entry on PostgreSQL", () => {
     expect(() => App.open(mainHome)).toThrow(new RegExp(`结构版本是 ${migrations.length - 1}，这一版 omem 需要 ${migrations.length}.*omem setup database --migrate`));
     const dir = mkdtempSync(join(tmpdir(), "omem-pg-scripts-")); homes.push(dir);
     mkdirSync(join(dir, "migrations"));
-    copyFileSync(new URL("../../../schema/postgres/compat.sql", import.meta.url), join(dir, "compat.sql"));
+    for (const file of ["compat.sql", "migrations/0297-compat-indexes.sql"]) copyFileSync(join(schemaDir(), file), join(dir, file));
     // The repository ships the real scripts; a directory without the one needed refuses to upgrade.
     const bare = postgresDriver(mainHome, loadConfig(mainHome));
     try { expect(() => migrateSchema(bare, { dir })).toThrow(/缺少 PostgreSQL 升级脚本/); } finally { bare.close(); }

@@ -234,7 +234,9 @@ omem setup database --check      # 打印连接、表结构版本、全文排序
 - **兼容函数变了要重建索引**：JSON 表达式索引存的是兼容函数算出的值，换掉函数体不会重算，旧值留在索引里，按索引查就会漏行。所以重放前后各取一次每个函数的定义摘要，有任何一个变了，就在同一个事务里 `reindex` 所有用到 `omem_compat` 函数的索引（现在约 40 个）。不只重建直接写了那个函数的索引：SQL 函数体里调用的别的函数（`json_extract` 调 `json_scalar`、`json_path`）PostgreSQL 不记依赖。函数没变时什么都不做。重建期间这些表的写入要等，大库上可能要几分钟。
 - **守卫**：`test/kernel/db/db-entry-postgres.test.ts` 不需要 PostgreSQL 就检查两件事：基线版本等于 `migrations.length`，264 之后每版都有脚本。缺了就失败，信息里给出生成命令。
 
-第一份基线是 264 版；之后每一版都有升级脚本（`0265`–`0279`），其中 `0279` 是手写的：把 JSON 列改成 jsonb（先删这些表上的索引和视图、`alter column … type jsonb`、再按基线重建）。已有库里有不是 JSON 的旧值时它整体失败、库不变，不会自动清洗。
+第一份基线是 264 版。版本脚本从 `0265` 接到当前版本。`0279` 把 JSON 列改成 jsonb，先删涉及的索引和视图，换完列类型后按基线重建。旧值无法转为 JSON 时，整个事务回滚。
+
+`--migrate` 跑完版本脚本后执行 PostgreSQL 专用的 `0297-compat-indexes.sql`。它检查 `rules_full_access` 对 `omem_compat.json(jsonb)` 的依赖和 `flow_runner_deadlines` 的索引键类型。只有旧定义才重建，版本已相同的库也能更新。共享结构版本由主库迁移数决定。
 
 ### 基线里的 JSON 表达式索引和外键
 

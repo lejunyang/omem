@@ -232,6 +232,7 @@ export function migrateSchema(driver: PostgresDriver, options: { dir?: string; r
     }
   }
   driver.tx(() => {
+    driver.nativeScript(readFileSync(join(dir, "migrations", "0297-compat-indexes.sql"), "utf8"));
     driver.nativeScript(`create table if not exists ${MODULE_VERSIONS_TABLE} (module text primary key, version integer not null, updated_at text not null)`);
   });
   for (const m of modules()) {
