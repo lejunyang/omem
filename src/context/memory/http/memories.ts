@@ -122,9 +122,9 @@ export function registerMemoryRoutes(server: FastifyInstance, app: App) {
           ...w,
           args: JSON.parse(w.args),
         })),
-        rejected: all<{ content: string; codes: string }>(app.db, "select content, codes from memory_rejections where run_id = ?", s.id).map((x) => ({ content: x.content, codes: JSON.parse(x.codes) })),
+        rejected: all<{ content: string; codes: string }>(app.db, "select content, codes from memory_rejections where tool <> 'write_page' and run_id = ?", s.id).map((x) => ({ content: x.content, codes: JSON.parse(x.codes) })),
       })),
-      rejected: all<{ content: string; codes: string }>(app.db, "select content, codes from memory_rejections where run_id = ?", r.id).map((x) => ({ content: x.content, codes: JSON.parse(x.codes) })),
+      rejected: all<{ content: string; codes: string }>(app.db, "select content, codes from memory_rejections where tool <> 'write_page' and run_id = ?", r.id).map((x) => ({ content: x.content, codes: JSON.parse(x.codes) })),
     }));
     return {
       stats: memoryQualityStats(app, days),

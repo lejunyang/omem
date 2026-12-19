@@ -167,7 +167,9 @@ it("can turn off source-change upkeep for one kind", async () => {
   const source = importText(app, "personal", { uri: "doc", kind: "doc", text: "旧版" });
   const body = `[材料](src:${source.id}#L1-L1)`;
   for (const kind of ["manual", "guide"]) {
-    expect((await callTool(ctx, "write_page", { page: kind, title: kind, kind, summary: "示例", body })).isError).toBe(false);
+    const writer = kind === "guide" ? { ...ctx, role: "wiki-writer" } : ctx;
+    const args = { page: kind, title: kind, kind, summary: "示例", body: kind === "guide" ? "指南适用于旧版。" + body : body };
+    expect((await callTool(writer, "write_page", args)).isError).toBe(false);
   }
   importText(app, "personal", { uri: "doc", kind: "doc", text: "新版" });
   const due = pagesToCheck(app, "personal", Date.now() + 86400000);

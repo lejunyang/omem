@@ -10,7 +10,7 @@ import { decideNomination, type NominationRow } from "./nominations.ts";
 type Row = NominationRow & { run_user: string | null };
 const kindId = "distill.nomination";
 const states: Record<NominationRow["status"], ProposalState> = {
-  owner: "pending", pending: "processing", written: "applied", merged: "applied", rejected: "rejected",
+  owner: "pending", pending: "processing", insufficient: "processing", written: "applied", merged: "applied", rejected: "rejected",
 };
 const select = `select n.*,r.user_id run_user from distill_nominations n left join runs r on r.id=n.run_id`;
 // The original HTTP routes are installation-owner-only. Generic reads keep that boundary.

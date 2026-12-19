@@ -135,7 +135,13 @@ export async function writeWiki({ p, prompt, say, sessions }: Scenario): Promise
       return { stopReason: "end_turn" as const };
     }
     // A writer told what the checker found: it revises the page. FAKE_WIKI_WRITE_FILE=skip: it writes nothing.
-    if (!names.includes("submit_plan") && control("FAKE_WIKI_WRITE_FILE", "write") === "skip") {
+    const writeMode = control("FAKE_WIKI_WRITE_FILE", "write");
+    if (writeMode === "insufficient" || (writeMode === "insufficient-after-check" && prompt.includes("核对角色看了你提交的页面"))) {
+      await call("stay_quiet", { reason: "材料缺少退款上限的正式规定。" });
+      await say("已结束");
+      return { stopReason: "end_turn" as const };
+    }
+    if (!names.includes("submit_plan") && writeMode === "skip") {
       await say(JSON.stringify({ prompt, skipped: true }));
       return { stopReason: "end_turn" as const };
     }
@@ -149,7 +155,7 @@ export async function writeWiki({ p, prompt, say, sessions }: Scenario): Promise
       return { stopReason: "end_turn" as const };
     }
     if (prompt.includes("核对角色看了你提交的页面")) {
-      const written = await call("write_page", { page: /页面 ([^\s「]+)「/.exec(prompt)?.[1] ?? "overview", title: "概览", kind: "guide", summary: "示例说明", body: "示例正文（已按核对改）" });
+      const written = await call("write_page", { page: /页面 ([^\s「]+)「/.exec(prompt)?.[1] ?? "overview", title: "概览", kind: "guide", summary: "示例说明", body: "示例正文（已按核对改）[材料](src:README.md#L1-L1)" });
       await say(JSON.stringify({ prompt, revised: true, written }));
       return { stopReason: "end_turn" as const };
     }
@@ -159,12 +165,12 @@ export async function writeWiki({ p, prompt, say, sessions }: Scenario): Promise
     const planner = names.includes("submit_plan");
     if (planner) await call("submit_plan", { pages: [{ slug: "overview", title: "概览", kind: "guide", question: "如何开始？", outline: "以示例说明", entry_points: ["materials:README.md"] }] });
     // FAKE_WIKI_WRITE_FILE=long: the first version is far too long; questions: it hands in one question it left out.
-    const writeMode = control("FAKE_WIKI_WRITE_FILE", "write");
-    const body = planner ? "- [[overview|概览]]" : writeMode === "long" ? "这一段讲退款的一个步骤。".repeat(700) : "示例正文";
     const evidenceRun = !planner && /run:(r[a-z0-9]+)/.exec(prompt)?.[1];
+    const body = planner ? "- [[overview|概览]]" : writeMode === "long" ? "这一段讲退款的一个步骤。".repeat(700)
+      : writeMode === "corrections" ? "示例正文" : evidenceRun ? "先查退款单状态。[材料](src:README.md#L1-L1)" : "示例正文[材料](src:README.md#L1-L1)";
     const evidence = evidenceRun && names.includes("read_run") ? await call("read_run", { run_id: evidenceRun, call: 1 }) : undefined;
     const target = writeMode === "corrections" || evidenceRun ? /^页面：([^「]+)「/m.exec(prompt)?.[1] ?? "overview" : "overview";
-    const written = await call("write_page", { page: planner ? "index" : target, title: planner ? "目录" : "概览", kind: planner ? "index" : "guide", summary: "示例说明", body, ...(writeMode === "questions" && !planner ? { questions: ["退款是原路退回还是退到余额？"] } : {}) });
+    const written = await call("write_page", { page: planner ? "index" : target, title: planner ? "目录" : evidenceRun ? "退款查询" : "概览", kind: planner ? "index" : "guide", summary: "示例说明", body, ...(writeMode === "questions" && !planner ? { questions: ["退款是原路退回还是退到余额？"] } : {}) });
     await say(JSON.stringify({ prompt, read, blockedRead, blockedWrite, written, ...(evidenceRun ? { evidence, names } : {}) }));
   } finally { await client.close(); }
   return { stopReason: "end_turn" as const };

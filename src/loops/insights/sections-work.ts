@@ -265,7 +265,7 @@ export function distillSection(c: Ctx): Section {
   const scope = accessibleSpaces(c.app, c.viewer);
   const spaces = c.f.space ? [c.f.space] : scope;
   const st = distillStats(c.app, { from: c.f.start, to: c.f.end, spaces });
-  const STATUS = { pending: "待写", written: "已写", merged: "并进已有", rejected: "否了", owner: "要主人看" } as Record<string, string>;
+  const STATUS = { pending: "待写", written: "已写", merged: "并进已有", rejected: "否了", owner: "要主人看", insufficient: "材料不足" } as Record<string, string>;
   const ref = (n: (typeof st.rows)[number]) => {
     const out = json<string[]>(n.result, [])[0] ?? "";
     const link = out.startsWith("page:") ? `#/wiki/${out.slice(5).split("/").map(encodeURIComponent).join("/")}` : out.startsWith("mem:") ? (n.batch_run ? `#/runs/${n.batch_run}` : "#/memory") : out.startsWith("src:") ? `#/sources/${encodeURIComponent(out.slice(4))}` : out.startsWith("skill:") ? `#/agents?tab=skills&name=${encodeURIComponent(out.slice(6))}` : n.write_run ? `#/runs/${n.write_run}` : n.batch_run ? `#/runs/${n.batch_run}` : "#/insights";
@@ -277,19 +277,33 @@ export function distillSection(c: Ctx): Section {
       const xs = st.rows.filter((n) => n.kind === kind && n.status === "written");
       s.metrics.push(metric(c, `distill:written:${kind}`, label, xs.length, xs.map(ref), undefined, undefined, { table: "提名的结果", row: KIND_LABELS[kind], col: "已写" }));
     }
-    for (const [status, label] of [["merged", "并进已有"], ["rejected", "否了"], ["owner", "要主人看"], ["pending", "待写"]] as const) {
+    for (const [status, label] of [["merged", "并进已有"], ["rejected", "否了"], ["owner", "要主人看"], ["pending", "待写"], ["insufficient", "材料不足"]] as const) {
       const xs = st.rows.filter((n) => n.status === status);
       s.metrics.push(metric(c, `distill:${status}`, label, xs.length, xs.map(ref)));
     }
     const used = st.used.filter((u) => u.uses > 0);
     s.metrics.push(metric(c, "distill:used", "写成后被用上的", used.length, used.map((u) => ({ ...ref(u.n), value: u.uses })), undefined, "页面按之后被读的次数，记忆按之后被召回并用上的次数，口径条目按之后被回答或页面引用的次数；明细的值是次数。技能暂无使用次数。"));
     s.metrics.push(metric(c, "distill:uses", "写成后被用的次数", st.used.reduce((n, u) => n + u.uses, 0), st.used.map((u) => ({ ...ref(u.n), value: u.uses }))));
-    const pts = s.metrics.filter((m) => m.key.startsWith("distill:written:") || ["distill:merged", "distill:rejected", "distill:owner", "distill:pending"].includes(m.key));
+    const pts = s.metrics.filter((m) => m.key.startsWith("distill:written:") || ["distill:merged", "distill:rejected", "distill:owner", "distill:pending", "distill:insufficient"].includes(m.key));
     s.charts.push({ title: "提名最后成了什么", kind: "hbar", labels: pts.map((m) => m.label), series: [{ name: "提名", values: pts.map((m) => m.value!) }], points: pts });
   }
   if (st.rechecks.length) {
     const rr = (xs: typeof st.rechecks) => xs.map((x) => ({ id: x.target, at: x.at, label: `${x.target.startsWith("mem:") ? "记忆" : "页面"} · ${x.pending ? "复核中" : x.changed ? "改了" : "没改"}`, link: x.target.startsWith("mem:") ? "#/memory" : `#/wiki/${x.target.slice(5).split("/").map(encodeURIComponent).join("/")}` }));
     s.metrics.push(metric(c, "distill:rechecks", "被纠正后送回复核的旧结论", st.rechecks.length, rr(st.rechecks)), metric(c, "distill:changed", "复核后改了的", st.rechecks.filter((x) => x.changed).length, rr(st.rechecks.filter((x) => x.changed)), undefined, "记忆被改写或撤回，页面经核对的重写已保存。"));
+  }
+  // Page writes the host turned back (wiki/checks.ts), by the role and model that submitted them.
+  const refused = all<{ role: string; model: string | null; space_id: string; n: number }>(c.app.db,
+    "select kind as role, model, space_id, count(*) as n from memory_rejections where tool = 'write_page' and at >= ? and at < ? group by kind, model, space_id", c.f.start, c.f.end)
+    .filter(r => !spaces || spaces.includes(r.space_id));
+  if (refused.length) {
+    const by = new Map<string, number>();
+    for (const r of refused) {
+      const who = `${r.role} · ${c.names.model(modelKey(r.model))}`;
+      by.set(who, (by.get(who) ?? 0) + r.n);
+    }
+    const top = [...by].sort((a, b) => b[1] - a[1]).slice(0, 12);
+    s.metrics.push(metric(c, "distill:refused", "被退回的页面写入", refused.reduce((n, r) => n + r.n, 0), [], "次", "空页、新页没有出处、流水账、免责话、和已有页重复，或引用不成立的写入，保存前被退回。同一次提交算一次。"));
+    s.charts.push({ title: "被退回的页面写入，按角色和模型", kind: "hbar", unit: "次", labels: top.map(([who]) => who), series: [{ name: "退回", values: top.map(([, n]) => n) }] });
   }
   if (st.backfill.started && st.backfill.all) s.metrics.push(metric(c, "distill:backfill", "以前回扫过的件看过的占比", ratio(st.backfill.done, st.backfill.all), [], "%", `共 ${st.backfill.all} 件，看过 ${st.backfill.done} 件；回扫没有新回答要扫时，每天在回扫的时段里补看几批，最新的先。不受期间限制。`));
   if (!s.metrics.length) s.empty = "这段时间还没有提名。回扫判完一件、事项收尾时，值得留下的会在这里出现。";

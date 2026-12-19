@@ -79,7 +79,7 @@ export function shortcomings(app: App, opts: { since?: string; limit?: number } 
 
   const rejected = all<{ content: string; codes: string }>(app.db,
     `select w.content, w.codes from memory_rejections w left join runs r on r.id=w.run_id
-       where w.shadow=0 and w.at>? and w.space_id in (select id from spaces where kind <> 'personal' or owner_id = ?)
+       where w.tool <> 'write_page' and w.shadow=0 and w.at>? and w.space_id in (select id from spaces where kind <> 'personal' or owner_id = ?)
          and coalesce(r.beneficiary_id,r.user_id,?)=? order by w.at desc limit 200`, since, userId, userId, userId);
   const codes: Record<string, number> = {};
   for (const r of rejected) for (const c of JSON.parse(r.codes) as string[]) codes[c] = (codes[c] ?? 0) + 1;

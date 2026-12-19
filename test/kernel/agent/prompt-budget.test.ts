@@ -48,8 +48,8 @@ supervisor: ["supervise", 5703, 5650, 2612, 2559],
   // 实测 2026-12-04：加了“发现缺的或过时的就提名”（nominate_distill 进了主助手）之后。
   // 实测 2026-12-07：流程阶段交给指定的人（`by` / `gate: { person }`、ask_member_progress 不写人、“交给你的那一段”）之后。
 "assistant": ["agent", 22043, 20643, 1732, 1581],
-// 实测 2026-12-05：调研角色与 research 技能。
-"researcher": ["agent", 9254, 9201, 1902, 1849],
+// 实测 2026-12-19：researcher、dreamer 和 distiller 增加 nominate_distill，带上共同的提名说明。
+"researcher": ["agent", 9646, 9593, 1902, 1849],
   // 实测 2026-11-29：新页面放进目录、参照知识库层级的一条之后。
   // 实测 2026-11-30：四档改成对着“这个空间收什么”来定之后（ingest、triager）。
   // 实测 2026-12-02：整理改交整理结果（record_findings，带 whole_chat）、加“群和人的画像”一节之后。
@@ -58,7 +58,8 @@ supervisor: ["supervise", 5703, 5650, 2612, 2559],
   // 同日：画像一节改成照抄任务里的 subject、works_on 带事项、同一方面修订不并排、记错过的别再犯之后再量。
   // 实测 2026-12-05：去掉 forget、加 nominate_distill 和“发现缺的或过时的就提名”之后。
   // 实测 2026-12-07：一份材料替几个人读（“这次整理也替下面这些人读”一句）之后。
-"ingest": ["ingest", 13866, 13722, 5984, 5931],
+  // 实测 2026-12-19：缺知识页时改成提名（“提名一页”“把路径写进提名”）之后。
+"ingest": ["ingest", 13968, 13824, 6086, 6033],
   // 实测 2026-11-29：加了成员个人空间里的文档怎么归（member / allowed / stay）之后。
   // 实测 2026-12-02：旁证多了群画像（chatProfile）之后。
   // 实测 2026-12-03：判断标准移进共同说明（和整理共用一段），角色只写交到这里的是哪几种之后。
@@ -77,7 +78,7 @@ supervisor: ["supervise", 5703, 5650, 2612, 2559],
   // 实测 2026-12-02：事项通知按 need（decide / act / result / fyi）写、交 did 之后。
   // 实测 2026-12-03：加“对着本人和团队在做的事判断、聊天只读标出的新行”一段之后。
 "heartbeat": ["heartbeat", 8565, 8421, 4166, 4113],
-"dreamer": ["dream", 11479, 11230, 5269, 5216],
+"dreamer": ["dream", 11864, 11615, 5269, 5216],
   // 实测 2026-11-25：同一会话处理同步冲突后，固定场景为 7344 / 2915 字符（不含专用交办工具）。
   // 实测 2026-12-10：加了“界面规范”一节（交之前跑 uidesign_lint，交付时宿主也查）之后。
 "coder": ["code", 7625, 7572, 2968, 2915],
@@ -86,7 +87,7 @@ supervisor: ["supervise", 5703, 5650, 2612, 2559],
 "brief": ["brief", 8465, 8216, 3881, 3828],
 "curator": ["curate", 5889, 5745, 1874, 1821],
 "triager": ["triage", 5596, 5648, 3127, 3074],
-"distiller": ["digest", 8710, 8762, 3654, 3601],
+"distiller": ["digest", 9098, 9150, 3654, 3601],
 "summarizer": ["thread-summary", 2919, 2866, 1904, 1851],
 // 实测 2026-12-05：复核后可给真实记忆补问法，提案不补。
 "memory-reviewer": ["memory-review", 5410, 5357, 2812, 2759],
@@ -195,7 +196,7 @@ it("bounds standing instructions for a fixed space, skill library and four lesso
       const prep = prepareRun(app, { actor: { role: "ingest" }, profileId: profile.id, spaceId: "project-a", runId: null, lessons, scene: { chat: false, kind: "ingest" }, denyTools: ["classify_source", "list_spaces"] });
       revokeToolToken(prep.token);
       expect(prep.system).not.toContain("判断材料归哪个空间");
-      checkBudget(prep, 12332 + (transport === "doubao-cli" ? 39 : 0), "ingest");
+      checkBudget(prep, 12434 + (transport === "doubao-cli" ? 39 : 0), "ingest");
       // With them, every tool of a 整理 run is still listed directly (tool-help.ts DIRECT_ALL), none behind omem_call.
       const judging = prepareRun(app, { actor: { role: "ingest" }, profileId: profile.id, spaceId: "project-a", runId: null, lessons, scene: { chat: false, kind: "ingest" } });
       revokeToolToken(judging.token);

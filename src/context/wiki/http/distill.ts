@@ -9,7 +9,7 @@ export function registerDistillRoutes(server: FastifyInstance, app: App) {
   // What the sweep and settled items nominated to keep (../distill.ts): the owner's to look at, and to
   // send on (back to writing, into another space) or turn down.
   server.get("/api/distill/nominations", async (req) => {
-    const q = z.object({ status: z.enum(["pending", "written", "merged", "rejected", "owner"]).optional(), limit: z.coerce.number().int().min(1).max(500).optional() }).parse(req.query ?? {});
+    const q = z.object({ status: z.enum(["pending", "written", "merged", "rejected", "owner", "insufficient"]).optional(), limit: z.coerce.number().int().min(1).max(500).optional() }).parse(req.query ?? {});
     const { backfillProgress } = await import("../distill.ts");
     const rows = all(app.db, `select * from distill_nominations ${q.status ? "where status = ?" : ""} order by updated_at desc limit ?`, ...(q.status ? [q.status] : []), q.limit ?? 100);
     return { nominations: rows, backfill: backfillProgress(app) };

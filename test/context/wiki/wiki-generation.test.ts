@@ -1,16 +1,18 @@
 import { resolve } from "node:path";
-import { afterAll, expect, it } from "vitest";
+import { afterAll, expect, it, vi } from "vitest";
 import "../../../src/kernel/agent/jobs.ts";
 import { createRun, listRuns, startWorker, waitForRun } from "../../../src/kernel/agent/run/runs.ts";
 import { callTool, type ToolContext } from "../../../src/agents/tools.ts";
 import { prepareRun } from "../../../src/kernel/agent/run/runner.ts";
 import { agentProfileSchema } from "../../../src/core/config.ts";
-import { one } from "../../../src/core/db.ts";
+import { one, run } from "../../../src/core/db.ts";
 import { createSpace, relateSpaces } from "../../../src/core/spaces.ts";
 import { addMember, createUser } from "../../../src/core/users.ts";
 import { startServer } from "../../../src/app/http/server.ts";
 import { importText } from "../../../src/context/sources/import.ts";
 import { generateWiki } from "../../../src/context/wiki/generate.ts";
+import { nominate } from "../../../src/context/wiki/distill.ts";
+import { pageChecks } from "../../../src/context/wiki/verify.ts";
 import { pageExists } from "../../../src/context/wiki/store.ts";
 import { testApp } from "../../helpers.ts";
 
@@ -60,6 +62,8 @@ it("runs planning and writing through ACP/MCP, preserving requirements, user and
   const written = await waitForRun(app, children[0].id);
   expect(written.status, written.error ?? "").toBe("done");
   expect(written.input).toMatchObject({ instructions: focus, readSpaces: ["project", "materials"] });
+  expect(written.output).toMatchObject({ page: "project/overview", published: true, draft: { slug: "overview" } });
+  expect(pageChecks(app, "project", "overview")[0]).toMatchObject({ runId: written.id, status: written.output.check });
   for (const run of [planned, written]) {
     expect(one<{ user_id: string }>(app.db, "select user_id from runs where id = ?", run.id)?.user_id).toBe("reader");
     const result = JSON.parse(String(run.output.summary));
@@ -80,14 +84,18 @@ it("lets a checked distillation writer read the numbered query evidence over ACP
   const evidence = createRun(app, { userId: "owner", kind: "ask", spaceId: "materials", title: "查退款失败" });
   app.db.prepare("update runs set status = 'done' where id = ?").run(evidence.id);
   recordCommand(app, evidence.id, { command: "demo-cli", args: ["logs", "--since", "20m"], code: 0, stdout: "REFUND_IN_PROGRESS", stderr: "" });
+  const { id } = nominate(app, { userId: "owner", origin: "run", runId: evidence.id, space: "project", kind: "knowledge", conclusion: "退款要先查单据状态" });
   const writing = createRun(app, { userId: "owner", kind: "wiki-write", spaceId: "project", title: "沉淀：退款查询", input: {
     brief: { slug: "refund-query", title: "退款查询", kind: "guide", question: "怎么查？", outline: "按查对的路径写", entry_points: [] },
-    distillEvidence: true, readSpaces: ["project", "materials"], instructions: `核实排查的依据 run:${evidence.id}`,
+    distillEvidence: true, distill: [id], readSpaces: ["project", "materials"], instructions: `核实排查的依据 run:${evidence.id}`,
   } });
+  run(app.db, "update distill_nominations set write_run = ? where id = ?", writing.id, id);
   startWorker(app);
   const finished = await waitForRun(app, writing.id);
   expect(finished.status, finished.error ?? "").toBe("done");
   expect(finished.output.check).toBe("passed");
+  await vi.waitFor(() => expect(one(app.db, "select status, result from distill_nominations where id = ?", id))
+    .toEqual({ status: "written", result: '["page:project/refund-query"]' }));
   const writer = JSON.parse(String(finished.output.summary));
   expect(writer.names).toContain("read_run");
   expect(writer.names).not.toContain("save_skill");
