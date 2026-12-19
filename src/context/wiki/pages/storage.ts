@@ -13,6 +13,8 @@ import { HttpError, now, sha256 } from "../../../core/util.ts";
 import { cleanAsks } from "../../search/asks.ts";
 import { terms } from "../../search/tokenize.ts";
 import { textIndex } from "../../search/text-index.ts";
+import { pageOrigin } from "../origin.ts";
+import { isWikiKnowledgePage } from "./kind.ts";
 
 export type PageMeta = {
   title: string;
@@ -202,7 +204,16 @@ export function writePage(
 ): Page {
   const slug = checkSlug(slugInput);
   // Who wrote this version: an agent's run or the owner (a page mirrored from another node is neither).
-  if (opts.actor !== "peer") run(app.db, "insert into page_writes(space_id, slug, at, actor, run_id) values(?,?,?,?,?)", spaceId, slug, now(), opts.actor === "user" ? "user" : "agent", opts.runId ?? null);
+  let createdAt: string | undefined;
+  if (opts.actor !== "peer") {
+    const at = now();
+    const actor = opts.actor === "user" ? "user" : "agent";
+    const origin = actor === "agent" && opts.runId && isWikiKnowledgePage(spaceId, slug, input.meta.kind)
+      ? pageOrigin(app, opts.runId, spaceId, slug) : null;
+    // 有来由的知识页用建页时间认出第一笔写入，改写时索引保留原建页时间。
+    if (origin) createdAt = at;
+    run(app.db, "insert into page_writes(space_id, slug, at, actor, run_id, origin) values(?,?,?,?,?,?)", spaceId, slug, at, actor, opts.runId ?? null, origin);
+  }
   const file = pageFile(app, spaceId, slug);
   mkdirSync(dirname(file), { recursive: true });
   // A rewrite keeps the paths the page used to have (move_page records them): links and memories
@@ -212,7 +223,7 @@ export function writePage(
   const aliases = [...new Set([...aliasesOf(before), ...aliasesOf(input.meta)])].filter((a) => a !== slug);
   const meta = { ...input.meta, ...(asks.length || input.meta.asks !== undefined || before.asks !== undefined ? { asks } : {}), ...(aliases.length ? { aliases } : {}), updated: now().slice(0, 10) };
   writeFileSync(file, serializePage(meta, input.body));
-  indexPage(app, spaceId, slug, meta, input.body.trim() + "\n", now());
+  indexPage(app, spaceId, slug, meta, input.body.trim() + "\n", now(), undefined, createdAt);
   if (opts.commit !== false) commitLibrary(app.libraryDir, opts.message ?? `${opts.actor ?? "agent"}: update ${spaceId}/${slug}`);
   return readPage(app, spaceId, slug);
 }

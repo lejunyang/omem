@@ -102,7 +102,7 @@ export const consumers: readonly ConsumerDeclaration[] = [
     id: "distill",
     roles: [],
     runs: ["distill"],
-    files: ["distill.ts"],
+    files: ["distill.ts", "origin.ts"],
     reads: [
       { kind: "sources", required: true }, { kind: "chats", required: false }, { kind: "pages", required: true },
       { kind: "definitions", required: false }, { kind: "memory", required: false }, { kind: "requirements", required: false },

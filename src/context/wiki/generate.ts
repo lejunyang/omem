@@ -26,6 +26,7 @@ export function generateWiki(app: App, input: {
   ai?: Execution;
   /** Existing pages to revise as the focus says: each goes straight to a writer, nothing is planned. */
   pages?: string[];
+  correctionId?: string;
   /** Plan only from these originals, merging into existing pages where the topic fits. */
   sourceIds?: string[];
   /** A correction sweep sends one report after its checked writes finish. */
@@ -62,7 +63,7 @@ export function generateWiki(app: App, input: {
       const p = existing.get(slug)!;
       return createRun(app, {
         kind: "wiki-write", spaceId, title: `写作：${p.title}`, userId, parentId: input.parentId,
-        input: { brief: { slug, title: p.title, kind: p.kind, question: p.summary || p.title, outline: "按本人的补充要求修改这一页，其余内容保留", entry_points: [] }, instructions: input.focus, readSpaces, ai: input.ai },
+        input: { brief: { slug, title: p.title, kind: p.kind, question: p.summary || p.title, outline: "按本人的补充要求修改这一页，其余内容保留", entry_points: [] }, instructions: input.focus, readSpaces, ai: input.ai, correctionId: input.correctionId },
       });
     });
     // Reported together when the last of them ends (verify.ts).
