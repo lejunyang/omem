@@ -217,8 +217,11 @@ async function groupUp(ctx: RunContext, c: Command, transcript: string, other: {
     spaceId: runSpace ?? chatSpace(app, "lark", c.chatId),
     userId,
   }, { onStart(id) { transferTurnCard(app, runId, id); runId = id; } });
-  if (answer !== null) {
-    const messageId = await postBotAnswer(app, runId, { chatId }, answer);
+  // 空回答：群照建，不发消息。这一轮在群里留过进度卡时仍把卡收尾，免得一直转。
+  const started = runId as string | null;
+  const card = answer === "" && started ? (await import("../cards/lark-progress.ts")).turnCard(app, started) : null;
+  if (answer || card) {
+    const messageId = await postBotAnswer(app, runId, { chatId }, answer ?? "");
     if (messageId) rememberBotAnswer(app, runId, chatId, messageId);
   }
   return { chatId, name, answer };
