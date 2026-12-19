@@ -13,7 +13,7 @@ export const consumers: readonly ConsumerDeclaration[] = [
       { kind: "memory", required: false }, { kind: "items", required: false }, { kind: "lines", required: false },
       { kind: "flows", required: false }, { kind: "cases", required: false }, { kind: "metrics", required: false },
       { kind: "search", required: false }, { kind: "skills", required: false }, { kind: "agents", required: false },
-      { kind: "people", required: false }, { kind: "work", required: false },
+      { kind: "people", required: false }, { kind: "work", required: false }, { kind: "asks", required: false },
     ],
     writes: [],
     files: ["insights.ts", "counting.ts", "sections.ts", "sections-work.ts", "tokens.ts", "search-funnel.ts"],

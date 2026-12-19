@@ -4,6 +4,7 @@ import { accessibleSpaces } from "../../core/users.ts";
 import { json, now, truncate } from "../../core/util.ts";
 import { modelSendRows } from "../../kernel/agent/ai/model-sends.ts";
 import { IDLE_MEMORY_DAYS, idleMemories } from "../../kernel/agent/run/idle-memories.ts";
+import { DECISION_SCENES } from "../../kernel/asks/decision-scenes.ts";
 import { injectionObservability } from "../../kernel/base/diagnostics/injection-observability.ts";
 import { contextDeclarations } from "../../kernel/modules/context-registry.ts";
 import type { Direction, Trial, Finding } from "../studies/store.ts";
@@ -492,8 +493,23 @@ export function distillSection(c: Ctx): Section {
 
 export function sendsSection(c: Ctx): Section {
   const s = section("sends");
+  const heartbeat: Section["metrics"] = [];
+  let precheck = 0, gap = 0;
+  for (const { output } of iterate<{ output: string }>(c.app.db,
+    "select output from runs where kind='heartbeat' and status='done' and created_at>=? and created_at<?", c.f.start, c.f.end)) {
+    const { heartbeatDefer } = json<{ heartbeatDefer?: string }>(output, {});
+    if (heartbeatDefer === "precheck") precheck++;
+    if (heartbeatDefer === "gap") gap++;
+  }
+  const { wasted } = one<{ wasted: number }>(c.app.db,
+    "select count(*) wasted from decisions where scene='heartbeat' and taken=? and label='unneeded' and at>=? and at<?",
+    DECISION_SCENES.heartbeat.cautious, c.f.start, c.f.end)!;
+  if (precheck) heartbeat.push(metric(c, "sends:heartbeat:precheck", "巡检预查直接跳过的轮次", precheck, [], "轮"));
+  if (gap) heartbeat.push(metric(c, "sends:heartbeat:gap", "因为间隔没到而推后的轮次", gap, [], "轮"));
+  if (wasted) heartbeat.push(metric(c, "sends:heartbeat:wasted", "起了 Agent 但没有要说的轮次", wasted, [], "轮"));
+
   const rows = modelSendRows(c.app, c.f.from, c.f.to);
-  if (!rows.length) return { ...s, empty: "这段时间还没有记录。" };
+  if (!rows.length) return heartbeat.length ? { ...s, metrics: heartbeat } : { ...s, empty: "这段时间还没有记录。" };
 
   const days = Array.from({ length: c.f.days }, (_, i) => dayAdd(c.f.from, i));
   const daily = new Map(days.map(day => [day, { decision: 0, oneoff: 0, agent: 0 }]));
@@ -538,6 +554,7 @@ export function sendsSection(c: Ctx): Section {
   if (held) s.metrics.push(metric(c, "sends:held", "被上限拦下", held, [], "次"));
   if (input || output) s.metrics.push(metric(c, "sends:input", "输入 token", input, [], "token"),
     metric(c, "sends:output", "输出 token", output, [], "token"));
+  s.metrics.push(...heartbeat);
 
   const sites = [["decision", "决策模型"], ["oneoff", "一次性调用"], ["agent", "Agent 启动"]] as const;
   s.charts.push({ title: "每天发了多少次", kind: "area", stack: true, unit: "次", labels: days,
