@@ -25,7 +25,7 @@ flowchart TD
   E -- 是 --> N[网页通知里一条记录：写了什么、自动修了几处；不推送]
 ```
 
-- 只有在 `src/context/wiki/module.ts` 里声明了 `createsPages` 的 `wiki-writer` 能用 `write_page` **新建 Wiki 知识页**。其他角色有权限就直接改旧页，缺少知识页时用 `nominate_distill` 提名。网页手工写入走原来的 HTTP 接口。
+- 只有在 `src/context/wiki/module.ts` 里声明了 `createsPages` 的 `wiki-writer` 能用 `write_page` **新建 Wiki 知识页**。回答某个人的那一轮（`isAnswer` 的运行）和它交办出去的运行里，对方明说要建的页也直接建，形态检查照常；主助手自己没有 `write_page`，用 `generate_wiki` 或交给能写页面的 Agent。其他角色有权限就直接改旧页，缺少知识页时用 `nominate_distill` 提名。网页手工写入走原来的 HTTP 接口。
 - 规划角色直接写首页，目录整理角色直接写目录说明页。工作近况、人物卡、案例页和插件登记的页面照各自的规则写入。
 - **草稿**。开启核对时，`wiki-write` 把计划指定页存进运行的 `draft`，同一运行的 `read_page` 也读草稿。核对结束后 `writePage` 一次发布并提交 Git。写作者拆出的其他页和其他角色的改稿通过写入检查后直接保存。
 - **核对**：在同一个运行里调 `wiki-checker`（`runRole` 的 `ownAI`：用这个角色在 Agent 页选的 AI，不跟写作这次运行的 `ai`，也不走任务选型）。任务里有草稿全文、宿主按引用摘出的材料行（约 14000 字以内）、可查的代码空间、相关空间的页面列表和标题相近的页面、写入时的提示、前几轮的问题和写作者的回复。它用 `submit_page_check` 交结构化结论：每条是原句、类型（cite / code / negative / duplicate / conflict / wording / length / other）、问题、依据、建议。

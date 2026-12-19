@@ -16,7 +16,7 @@ import { canonicalSourceId } from "../../sources/links/duplicates.ts";
 import { isRestricted } from "../../../kernel/identity/visibility.ts";
 import { knownKind, checkKind } from "../../../kernel/modules/plugins/catalog/formats.ts";
 import { keepOwnerSection } from "../../work/work-state.ts";
-import { setRunOutput, getRun } from "../../../kernel/agent/run/runs.ts";
+import { setRunOutput, getRun, isAnswer } from "../../../kernel/agent/run/runs.ts";
 import { getMemory } from "../../memory/store.ts";
 import { logRejection } from "../../memory/quality.ts";
 import { provenance } from "../../memory/tools/validation.ts";
@@ -240,8 +240,16 @@ export function registerPageWriteTools() {
       // Neither the page as it is nor as it would be may be of a closed subclass: a person card does not become a plain page.
       for (const k of new Set([kind, previous?.meta.kind ?? kind])) requireOpenClass("pages", { slug, kind: k }, `写页面 ${id}/${slug}`);
       if (!knownKind(id, kind) && previous?.meta.kind !== kind) throw new HttpError(400, "未注册的页面类型：" + kind);
-      if (!existed && wc.isWikiKnowledgePage(id, slug, kind) && !wikiRoles.some(role => role.name === ctx.role && role.createsPages))
-        refuse(["nomination-required"], "只有 Wiki 写作角色可以新建知识页。请用 nominate_distill 提名，kind 填 knowledge，detail 写草稿，refs 写依据，新页省略 target。", 403);
+      // A page somebody asked for in the conversation is theirs to have at once, also when the answering run
+      // handed the writing to another agent; what a run finds missing by itself is nominated.
+      let forSomeone = false;
+      for (let at = ctx.runId, hops = 0; at && !forSomeone && hops < 6; hops++) {
+        const r = getRun(ctx.app, at);
+        forSomeone = isAnswer(r);
+        at = r.parentId ?? null;
+      }
+      if (!existed && !forSomeone && wc.isWikiKnowledgePage(id, slug, kind) && !wikiRoles.some(role => role.name === ctx.role && role.createsPages))
+        refuse(["nomination-required"], "后台运行里只有 Wiki 写作角色可以新建知识页。请用 nominate_distill 提名，kind 填 knowledge，detail 写草稿，refs 写依据，新页省略 target。", 403);
       const checked = wc.checkPageWrite(ctx.app, { spaceId: id, slug, kind, title: a.title, body: a.body.replace(/^#\s+.+\n+/, ""), before, readable: ctx.spaces, restoreLost: wv.refusals(ctx.app, ctx.runId, "lost-entries") > 0 || !ctx.runId, writer: { userId: ctx.userId, spaces: ctx.spaces } });
       // Diagrams that will not draw (mermaid's own parser, the one the web page uses).
       checked.errors.push(...(await wc.mermaidIssues(checked.body)));
