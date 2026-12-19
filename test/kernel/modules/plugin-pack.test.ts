@@ -9,6 +9,7 @@ import { saveAgentSpec, saveSkill } from "../../../src/kernel/agent/prompt/specs
 import { listMcpServers, saveMcpServer } from "../../../src/kernel/agent/mcp-servers.ts";
 import { setKey } from "../../../src/kernel/agent/ai/ai-keys.ts";
 import { createApiToken, createUser } from "../../../src/core/users.ts";
+import { syncModules } from "../../../src/kernel/modules/host.ts";
 import { manifestSchema } from "../../../src/kernel/modules/plugins/registry.ts";
 import { ROUTE_RULES } from "../../../src/kernel/identity/routes.ts";
 import { startServer } from "../../../src/app/http/server.ts";
@@ -168,6 +169,19 @@ describe("场景包与插件带来的配置", () => {
     await reloadPlugin(app, "packrules");
     expect(listRules(app)).toHaveLength(0);
     expect(describePlugin(getPlugin("packrules")).rules[0]).toMatchObject({ id: null, created: true });
+  });
+
+  it("关掉规则仍导入插件的 MCP，重开规则后再导入停用的任务规则", async () => {
+    const app = testApp();
+    fixture(app, "packpaused", "rules: [first]\nmcp: { search: { url: https://search.example/mcp } }\n", { "rules/first.yaml": YAML.stringify(rule) });
+    syncModules({ modules: { disabled: ["rules"] } });
+    try {
+      const plugin = await reloadPlugin(app, "packpaused");
+      expect(plugin.rules[0]).toMatchObject({ created: false, error: null });
+      expect(listMcpServers(app)).toMatchObject([{ name: "packpaused-search" }]);
+    } finally { syncModules({}); }
+    await reloadPlugin(app, "packpaused");
+    expect(listRules(app)).toMatchObject([{ enabled: false, origin: { plugin: "packpaused", file: "first" } }]);
   });
 
   it("URL MCP 保留未填的密钥名，命令 MCP 等信任；短名解析，不覆盖已有服务", async () => {

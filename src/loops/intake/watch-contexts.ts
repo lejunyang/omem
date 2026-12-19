@@ -1,0 +1,41 @@
+import type { App } from "../../core/app.ts";
+import { all } from "../../core/db.ts";
+import { json, now } from "../../core/util.ts";
+import { extend } from "../../kernel/modules/extension-points.ts";
+import { moduleEnabled } from "../../kernel/modules/switch.ts";
+import { listenMeetingHead } from "./listen-meetings.ts";
+import { listenRunInput } from "./listen-member.ts";
+import { followProblemMessages } from "./listen-problems.ts";
+import { adoptChat, contextByIdOrName, contextsOfChat, expireContexts, getContext, itemContext, LISTEN_CHANNEL, listContexts, saveContext } from "./listen.ts";
+
+/** 巡检预查也要看持续跟进的活动实例，已经开始收尾的除外。 */
+function watchesAnyChat(app: App, userId: string, chats: string[]) {
+  const at = now();
+  const contexts = all<{ chats: string }>(app.db,
+    `select chats from listen_contexts where user_id=? and kind in ('place','item') and status='active'
+      and (expires_at is null or expires_at>?)`, userId, at);
+  if (contexts.some(c => json<string[]>(c.chats, []).some(chat => chats.includes(chat)))) return true;
+  return moduleEnabled("situations") && all<{ chat_id: string }>(app.db,
+    `select s.chat_id from situation_instances s join listen_contexts c on c.id=s.context_id
+      where s.user_id=? and s.status='active' and s.closing_run is null and s.chat_id is not null
+        and c.user_id=? and c.kind='situation' and c.status='active' and (c.expires_at is null or c.expires_at>?)`,
+    userId, userId, at).some(r => chats.includes(r.chat_id));
+}
+
+const watchContexts = {
+  contextsOfChat, listContexts, getContext, contextByIdOrName, itemContext, saveContext, adoptChat,
+  followProblemMessages, expireContexts, watchesAnyChat,
+  // 从会话入口加载时，这两个常量要等模块初始化完才能读。
+  get channel() { return LISTEN_CHANNEL; },
+  get runInput() { return listenRunInput; },
+};
+
+declare module "../../kernel/modules/extension-points.ts" {
+  interface ExtensionPoints {
+    watchContexts: typeof watchContexts;
+    meetingBrief: typeof listenMeetingHead;
+  }
+}
+
+extend("intake", "watchContexts", watchContexts);
+extend("intake", "meetingBrief", listenMeetingHead);

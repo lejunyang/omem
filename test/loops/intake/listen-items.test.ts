@@ -10,6 +10,7 @@ import { appendToSource } from "../../../src/context/sources/store.ts";
 import { getItem, upsertItem } from "../../../src/context/items/store.ts";
 import { addMaterials, removeMaterials } from "../../../src/context/items/work/materials.ts";
 import { createRun, getRun, listRuns } from "../../../src/kernel/agent/run/runs.ts";
+import { syncModules } from "../../../src/kernel/modules/host.ts";
 import { listAsks } from "../../../src/kernel/asks/asks.ts";
 import { createThread, findThread, threadMessages } from "../../../src/kernel/agent/session/threads.ts";
 import { itemFocus } from "../../../src/kernel/agent/session/turn-context.ts";
@@ -289,6 +290,19 @@ describe("事情型关注", () => {
 });
 
 describe("规则交给关注", () => {
+  it("只关关注时，规则交接返回失败，消息不进关注会话", async () => {
+    const app = testApp(); apps.push(app);
+    const c = saveContext(app, { userId: "owner", kind: "place", name: "项目 A", chats: ["oc_ops"] });
+    const rule = saveRule(app, { name: "交给项目 A", description: "群里报错交给项目 A", judge: "code",
+      conditions: { all: [{ field: "chat.id", op: "equals", value: "oc_ops" }] }, actions: [{ type: "context", context: c.id }] });
+    syncModules({ modules: { disabled: ["intake"] } });
+    try {
+      expect(await runActions(app, rule, msgEvent("om_a", "oc_ops", "页面报错了"), ""))
+        .toEqual([{ action: "context", ok: false, detail: "关注模块已关闭" }]);
+      expect(threadMessages(app, c.conversationId!)).toEqual([]);
+    } finally { syncModules({}); }
+  });
+
   it("hands the event to the 关注's conversation once, whichever comes first, and says so on the confirmation card", async () => {
     const app = testApp(); apps.push(app);
     const c = saveContext(app, { userId: "owner", kind: "place", name: "值班群", chats: ["oc_ops"], knobs: { reply: "none" } });

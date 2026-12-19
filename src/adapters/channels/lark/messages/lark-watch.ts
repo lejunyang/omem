@@ -1,4 +1,5 @@
 import { moduleEnabled } from "../../../../kernel/modules/switch.ts";
+import { extensions } from "../../../../kernel/modules/extension-points.ts";
 import { decideScene, describeScene } from "../../../../kernel/asks/decision-log.ts";
 import type { App } from "../../../../core/app.ts";
 import { larkConfig } from "../module/config.ts";
@@ -9,14 +10,14 @@ import { HttpError, now } from "../../../../core/util.ts";
 import { receive } from "../../../../kernel/agent/session/inbox.ts";
 import { rulesNaming } from "../../../../loops/rules/store.ts";
 import { ownerContextParts } from "../../../../loops/chat/owner-now.ts";
-import { chatListened, contextOfConversation, contextsOfChat, expireContexts, LISTEN_CHANNEL, listContexts, type ListenContext } from "../../../../loops/intake/listen.ts";
+import { chatListened, contextOfConversation, contextsOfChat, type ListenContext } from "../../../../loops/intake/listen.ts";
 import { briefText, lessonsText } from "../../../../loops/intake/watch-trial.ts";
-import { followProblemMessages, problemsText } from "../../../../loops/intake/listen-problems.ts";
+import { problemsText } from "../../../../loops/intake/listen-problems.ts";
 import { HANDLERS, noteYield } from "../../../../kernel/runs/handling.ts";
 import { hostAccount } from "../../../../kernel/identity/space-jobs.ts";
 import { accessibleSpaces, OWNER, personalSpaceId } from "../../../../core/users.ts";
 import { queuedInLane } from "../../../../kernel/agent/run/runs.ts";
-import { listenRunInput, memberRunBlock, noteSkip, personOf, stillReads, type Person } from "../../../../loops/intake/listen-member.ts";
+import { memberRunBlock, noteSkip, personOf, stillReads, type Person } from "../../../../loops/intake/listen-member.ts";
 import { needsTriage, queueTriage, watchBatchLimit, watchBatchUsesPrefilter } from "../../../../loops/intake/listen-triage.ts";
 
 /**
@@ -104,14 +105,15 @@ function memberMayTake(app: App, c: ListenContext, chatId: string) {
  * which of them handle it; one person's 关注 alone go on as before.
  */
 export async function routeWatchedMessages(app: App, chatId: string, chatName: string, messages: ChatMessage[], opts: { botOpenId?: string | null; ownerId?: string } = {}) {
-  if (!moduleEnabled("intake")) return 0;
+  const watch = extensions("watchContexts")[0];
+  if (!watch) return 0;
   // A problem 有人找你 is following here (listen-problems.ts): its follow-up looks at the new messages a while later.
-  followProblemMessages(app, chatId, messages, opts);
+  watch.followProblemMessages(app, chatId, messages, opts);
   if (!chatListened(app, chatId)) return 0;
-  await expireContexts(app);
+  await watch.expireContexts(app);
   // A matter's 关注 that only reads is followed by loops/flows/follow/index.ts (item-follow notes what changed): its
   // handler is not also run on every batch. With replies on, it reads the groups here like a place.
-  const ctxs = contextsOfChat(app, chatId).filter((c) => c.kind !== "item" || c.knobs.reply !== "none");
+  const ctxs = watch.contextsOfChat(app, chatId).filter((c) => c.kind !== "item" || c.knobs.reply !== "none");
   if (!ctxs.length) return 0;
   // Capture (lark-cli) sees people with its own ids: the owner as capture knows them.
   const { ownerOpenId, appId } = larkConfig(app);
@@ -157,7 +159,7 @@ export async function routeWatchedMessages(app: App, chatId: string, chatName: s
       const others = takers.filter((x) => x.id !== c.id).map((x) => x.name);
       const r = await receive(app, {
         conversationId: c.conversationId,
-        channel: LISTEN_CHANNEL,
+        channel: watch.channel,
         // His own 关注 runs as him: his spaces, his AI account sources, his cap (listen-member.ts).
         userId: c.userId,
         // Never empty: a message without a speaker reads as the owner's own words (the batch would skip the screening and could not stay quiet).
@@ -178,7 +180,7 @@ export async function routeWatchedMessages(app: App, chatId: string, chatName: s
         mergeMs,
         // A busy group must not keep pushing the batch back: the window starts with its first message.
         fixedWindow: true,
-        ...(joint ? { hold: true as const } : { runInput: listenRunInput(app, c.userId) }),
+        ...(joint ? { hold: true as const } : { runInput: watch.runInput(app, c.userId) }),
       });
       if (joint && r.messageId) {
         toTriage.push({ contextId: c.id, messageId: r.messageId });
@@ -209,8 +211,7 @@ export function answeredDirectly(app: App, chatId: string, messageId: string) {
 
 /** What the owner wants from a group, for the run that answers someone @-ing the bot there. */
 export function watchPurpose(app: App, chatId: string) {
-  if (!moduleEnabled("intake")) return "";
-  const ctxs = contextsOfChat(app, chatId, OWNER);
+  const ctxs = extensions("watchContexts").flatMap(w => w.contextsOfChat(app, chatId, OWNER));
   if (!ctxs.length) return "";
   const lines = ctxs.map((c) => `「${c.name}」：${c.note ?? "（没有写目的）"}${c.brief ? `\n${briefText(c)}` : ""}`);
   return `本人关注着这个群：\n${lines.join("\n")}\n这条消息 @ 了你，由你在这里回答，关注那一路不再处理它；群里别的消息仍由那一路看。`;
@@ -221,8 +222,7 @@ export { inviteOwnBot } from "../identity/lark-invite.ts";
 
 /** Groups that a 关注 reads, for the rules page (each place 关注, by its first group). */
 export function listWatches(app: App) {
-  if (!moduleEnabled("intake")) return [];
-  return listContexts(app, { kind: "place", activeOnly: true, userId: OWNER }).map((c) => ({
+  return extensions("watchContexts").flatMap(w => w.listContexts(app, { kind: "place", activeOnly: true, userId: OWNER })).map((c) => ({
     contextId: c.id,
     chatId: c.chats[0],
     chats: c.chats,
@@ -338,7 +338,7 @@ export function groupName(app: App, chatId: string) {
  * still be answered); the rest is background in the conversation, summarized right away.
  */
 export async function seedContext(app: App, c: ListenContext) {
-  if (!moduleEnabled("intake")) return 0;
+  if (!extensions("watchContexts").length) return 0;
   if (!c.conversationId) return 0;
   const since = Date.parse(c.since);
   const backlogFrom = since - BACKLOG_MS[c.knobs.backlog];
@@ -383,11 +383,11 @@ export async function seedContext(app: App, c: ListenContext) {
  * 关注 of that group alone is made or updated. The profile's instructions say what to do, so no brief is asked.
  */
 export async function watchChat(app: App, chatId: string, w: { spec: string; on: "all" | "mention" | "keyword"; pattern?: string; reply: "none" | "draft" | "auto"; note?: string }) {
-  if (!moduleEnabled("intake")) throw new HttpError(409, "关注模块已关闭");
-  const { saveContext } = await import("../../../../loops/intake/listen.ts");
+  const watch = extensions("watchContexts")[0];
+  if (!watch) throw new HttpError(409, "关注模块已关闭");
   const { userId } = hostAccount(app);
-  const prev = contextsOfChat(app, chatId, userId).find((c) => c.kind === "place" && c.chats.length === 1);
-  return saveContext(app, {
+  const prev = watch.contextsOfChat(app, chatId, userId).find((c) => c.kind === "place" && c.chats.length === 1);
+  return watch.saveContext(app, {
     id: prev?.id,
     userId,
     kind: "place",

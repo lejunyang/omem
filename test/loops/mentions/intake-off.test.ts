@@ -4,7 +4,7 @@ import { one } from "../../../src/core/db.ts";
 import { createRun } from "../../../src/kernel/agent/run/runs.ts";
 import { syncModules } from "../../../src/kernel/modules/host.ts";
 import { moduleEnabled } from "../../../src/kernel/modules/switch.ts";
-import { getContext } from "../../../src/loops/intake/listen.ts";
+import { getContext, saveContext } from "../../../src/loops/intake/listen.ts";
 import { problemsOf, trackProblem } from "../../../src/loops/intake/listen-problems.ts";
 import { mentionChannel } from "../../../src/loops/mentions/channel.ts";
 import { recentHandling, startHandling } from "../../../src/loops/mentions/handling.ts";
@@ -18,6 +18,17 @@ const input = { chatId: "oc_a", chatName: "项目 A", chatKind: "group" as const
 const triage = { action: "handle" as const, what: "核对验收时间", handler: "assistant", urgency: "normal" as const, canProgress: false, reason: "核对", by: "设置" as const };
 
 afterEach(() => { syncModules({}); });
+
+it("关闭关注后，有人找你继续处理原先由群关注回复的消息", () => {
+  const app = testApp();
+  try {
+    const channel = mentionChannel("lark");
+    saveContext(app, { userId: "owner", kind: "place", name: input.chatName, chats: [input.chatId], knobs: { reply: "draft" } });
+    expect(channel.takenElsewhere(app, input.chatId, message)).toBe(true);
+    syncModules(off);
+    expect(channel.takenElsewhere(app, input.chatId, message)).toBe(false);
+  } finally { app.db.close(); }
+});
 
 it("只关关注启动，仍按需建默认关注、记录和查询回复样本，分诊和接手跳过案例", async () => {
   const app = testApp(testHome(off));
