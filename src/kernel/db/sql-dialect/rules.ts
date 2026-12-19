@@ -1,4 +1,9 @@
 export type Dialect = "postgres" | "mysql";
+// JSON fields with a fixed scalar type in their writers. The column is resolved before using a path.
+export const JSON_SCALARS: Record<string, Record<string, "number" | "string">> = {
+  "item_stages.control": { "$.runnerDeadline": "number" },
+  "search_log.results": { "$[*].ref": "string" },
+};
 export interface TableShape { name: string; columns: string[]; primaryKey: string[]; uniqueKeys: string[][]; rowid?: string; columnTypes?: Record<string, string>; columnInfo?: Array<{name:string;notnull:number}>; checks?: string[]; indexes?: Array<{ unique: number; partial: number; sql?:string|null; columns: Array<{ name: string | null }> }>;
   /** Events of the SQLite triggers on this table ("insert" / "update" / "delete"); REPLACE picks its translation from them. */
   triggers?: string[];

@@ -147,6 +147,15 @@ describe("synchronizing a coding round in progress", { timeout: 60_000 }, () => 
     } finally { await close(); }
   });
 
+  it("续轮写回运行信息后，原来的分支同步请求仍算重复", async () => {
+    const { round, caller } = setup();
+    const request = { run_id: round.id, sync: { onto: "main", fetch: false } };
+    expect((await callTool(caller, "continue_code_run", request)).text).toContain("已登记待同步请求");
+    sql(app.db, "update runs set status='done' where id=?", round.id);
+    expect((await callTool(caller, "continue_code_run", request)).text).toContain("没有重复添加");
+    expect(getRun(app, round.id).output.branchSyncRequests).toHaveLength(1);
+  });
+
   it("hands a review-time request to the following coder before it continues working", async () => {
     const tip = commit(repo, "integration.txt", "confirmed\n");
     const { round, caller, chain } = setup();

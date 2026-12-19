@@ -129,7 +129,8 @@ describe("users: the owner's id in a channel's settings is recorded as an identi
       expect(resolve).toHaveBeenCalledWith(app, "ou_boss", owner.id);
       expect(row(app, "ou_boss")).toMatchObject({ user_id: owner.id, kind: "alias", app_id: "cli_main" });
       expect(row(app, "ou_boss")!.verified_at).toBeTruthy();
-      expect(audits(app)).toEqual([{ actor: "system", target: owner.id, detail: JSON.stringify({ externalId: "ou_boss", appId: "cli_main" }) }]);
+      expect(audits(app).map(r => ({ ...r, detail: JSON.parse(r.detail) })))
+        .toEqual([{ actor: "system", target: owner.id, detail: { externalId: "ou_boss", appId: "cli_main" } }]);
       // Nobody else: another id, and the same id in another channel.
       expect(resolveIdentity(app, "lark", "ou_stranger")).toBeNull();
       expect(resolveIdentity(app, "telegram", "ou_boss")).toBeNull();

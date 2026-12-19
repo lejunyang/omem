@@ -183,39 +183,31 @@ language sql immutable as $$
     select null::text, s.d, false, 1::bigint where jsonb_typeof(s.d) not in ('array','object')
   ) e
 $$;
--- json_extract has no column affinity: SQLite compares storage classes, so
--- JSON strings (including "0") and array/object text sort above every number.
--- Arithmetic still uses json_numeric; IS uses numeric equality without coercion.
-create function omem_compat.json_compare(doc text, path_arg text, rhs numeric, op text) returns boolean
+-- Only a numeric column gives the extracted value numeric affinity. Against a
+-- constant or an expression even numeric-looking strings sort above numbers.
+create function omem_compat.json_compare(doc jsonb, path_arg text, rhs anyelement, op text, numeric_affinity boolean) returns boolean
 language plpgsql immutable as $$
 declare value jsonb; comparison integer; n numeric;
 begin
-  value := doc::jsonb #> omem_compat.json_path(path_arg);
+  value := doc #> omem_compat.json_path(path_arg);
   if value is null or value='null'::jsonb or rhs is null then return null; end if;
-  if jsonb_typeof(value) in ('string','array','object') then comparison := 1;
+  if numeric_affinity and jsonb_typeof(value)='string' and
+      (value #>> '{}') ~ '^[[:space:]]*[+-]?([0-9]+(\.[0-9]*)?|\.[0-9]+)([eE][+-]?[0-9]+)?[[:space:]]*$' then
+    n := (value #>> '{}')::numeric;
+  elsif jsonb_typeof(value) in ('string','array','object') then comparison := 1;
   else
     n := case value when 'true'::jsonb then 1 when 'false'::jsonb then 0 else (value #>> '{}')::numeric end;
-    comparison := case when n<rhs then -1 when n>rhs then 1 else 0 end;
   end if;
+  if comparison is null then comparison := case when n<rhs then -1 when n>rhs then 1 else 0 end; end if;
   return case op when '=' then comparison=0 when '!=' then comparison<>0 when '<>' then comparison<>0
     when '<' then comparison<0 when '>' then comparison>0 when '<=' then comparison<=0 when '>=' then comparison>=0 end;
 end $$;
--- A double precision column has no implicit cast to numeric. With this overload an integer or bigint would
--- resolve to double precision (the preferred numeric type), so those get their own exact overloads.
+create function omem_compat.json_compare(doc text, path_arg text, rhs anyelement, op text, numeric_affinity boolean) returns boolean
+language sql immutable as $$ select omem_compat.json_compare(doc::jsonb, path_arg, rhs, op, numeric_affinity) $$;
+create function omem_compat.json_compare(doc text, path_arg text, rhs numeric, op text) returns boolean
+language sql immutable as $$ select omem_compat.json_compare(doc::jsonb, path_arg, rhs, op, false) $$;
 create function omem_compat.json_compare(doc text, path_arg text, rhs double precision, op text) returns boolean
-language plpgsql immutable as $$
-declare value jsonb; comparison integer; n double precision;
-begin
-  value := doc::jsonb #> omem_compat.json_path(path_arg);
-  if value is null or value='null'::jsonb or rhs is null then return null; end if;
-  if jsonb_typeof(value) in ('string','array','object') then comparison := 1;
-  else
-    n := case value when 'true'::jsonb then 1 when 'false'::jsonb then 0 else (value #>> '{}')::double precision end;
-    comparison := case when n<rhs then -1 when n>rhs then 1 else 0 end;
-  end if;
-  return case op when '=' then comparison=0 when '!=' then comparison<>0 when '<>' then comparison<>0
-    when '<' then comparison<0 when '>' then comparison>0 when '<=' then comparison<=0 when '>=' then comparison>=0 end;
-end $$;
+language sql immutable as $$ select omem_compat.json_compare(doc::jsonb, path_arg, rhs, op, false) $$;
 create function omem_compat.json_compare(doc text, path_arg text, rhs bigint, op text) returns boolean
 language sql immutable as $$ select omem_compat.json_compare(doc, path_arg, rhs::numeric, op) $$;
 create function omem_compat.json_compare(doc text, path_arg text, rhs integer, op text) returns boolean
@@ -408,6 +400,15 @@ $$;
 create function omem_compat.json_each_j(doc text, path_arg text default '$')
 returns table(key text, value text, type text, atom text, id bigint, parent bigint, fullkey text, path text, jvalue jsonb)
 language sql immutable as $$ select * from omem_compat.json_each_j(doc::jsonb, path_arg) $$;
+-- An array column needs only the array branch. Inlining lets PostgreSQL skip unused outputs.
+create function omem_compat.json_each_array(doc jsonb)
+returns table(key text, value text, type text, atom text, id bigint, parent bigint, fullkey text, path text, jvalue jsonb)
+language sql immutable as $$
+  select (a.n-1)::text, omem_compat.json_scalar(a.v), omem_compat.json_kind(a.v),
+    case when jsonb_typeof(a.v) in ('array','object') then null else omem_compat.json_scalar(a.v) end,
+    a.n, null::bigint, '$['||(a.n-1)||']', '$'::text, a.v
+  from jsonb_array_elements(doc) with ordinality a(v,n)
+$$;
 -- json(x) of a jsonb column: compact text in jsonb's member order (the text version keeps the written order).
 create function omem_compat.json(doc jsonb) returns text
 language sql immutable strict as $$ select omem_compat.json_minify(doc) $$;

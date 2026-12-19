@@ -1,5 +1,6 @@
 import { tokenize, isCode, word, identifier, type Token } from "./lexer.ts";
-import { type TableShape, type TranslationContext, type Translation, RULES } from "./rules.ts";
+import { type Translation, JSON_SCALARS, RULES } from "./rules.ts";
+import type { querySources } from "./sources.ts";
 
 export interface Part extends Token { before: string }
 export const lit = (s: string) => `'${s.replaceAll("'", "''")}'`;
@@ -49,24 +50,25 @@ export function atomEnd(p: Part[], start: number): number {
 
 /** 每条 SQL 的表达式规则共用原始参数、别名和表结构。完成列类型推断后再改写函数调用。 */
 export function expressionRules(
-  parts: Part[], context: TranslationContext, result: Translation,
+  parts: Part[], sources: ReturnType<typeof querySources>, result: Translation,
   render: (value: Part[]) => string, use: (name: string) => void,
   fail: (code: string, message: string, offset?: number) => void,
 ) {
   const replace = (p: Part[], start: number, end: number, text: string) => {
     const first = p[start]; p.splice(start, end - start + 1, { ...first, kind: "punctuation", text });
   };
-  function isNumeric(p: Part[]): boolean {
+  function isNumeric(p: Part[], origin = p[0]): boolean {
     if (p.length === 1 && p[0].kind === "number") return true;
     if (p.length === 2 && ["-", "+"].includes(p[0].text) && p[1].kind === "number") return true;
     if (p.length === 1 && p[0].text.includes("omem_compat.json_numeric(")) return true;
     if (p.length === 1 && p[0].text.trim().startsWith("coalesce(")) {
       const code = partsOf(tokenize(p[0].text).tokens).parts;
-      return splitArgs(code.slice(2, -1)).every(isNumeric);
+      return splitArgs(code.slice(2, -1)).every(arg => isNumeric(arg, origin));
     }
-    const column = identifier(p.at(-1));
-    const tables = p.length === 3 && p[1].text === "." ? [references.get(identifier(p[0]).toLowerCase())] : refTables;
-    const types = tables.flatMap(t => t?.columnTypes?.[column] ? [t.columnTypes[column]] : []);
+    if (p.length !== 1 && !(p.length === 3 && p[1].text === ".")) return false;
+    const column = p.at(-1)!;
+    const types = sources(column, p.length === 3 ? p[0] : undefined, origin)
+      .flatMap(r => r.table?.columnTypes?.[identifier(column).toLowerCase()] ?? []);
     return types.length > 0 && types.every(t => ["bigint", "numeric", "double precision"].includes(t));
   }
   /**
@@ -76,7 +78,7 @@ export function expressionRules(
   function dynamicOperand(p: Part[]): boolean {
     if (p.length === 1 && p[0].kind === "punctuation" && p[0].text.trim().startsWith("omem_compat.json_extract(")) return true;
     const column = p.length === 1 && ["identifier", "quoted"].includes(p[0].kind) || p.length === 3 && p[1].text === "." && ["identifier", "quoted"].includes(p[2].kind);
-    return column && !isNumeric(p) && !booleanAliases.has(identifier(p.at(-1)).toLowerCase());
+    return column && !isNumeric(p);
   }
   const numericJson = (sql: string) => {
     if (sql.trim().startsWith("omem_compat.json_extract(")) { use("json-numeric"); return sql.replace("omem_compat.json_extract(", "omem_compat.json_numeric("); }
@@ -114,12 +116,7 @@ export function expressionRules(
     if (value.trim().startsWith("omem_compat.json_extract(")) value = value.replace("omem_compat.json_extract(", "omem_compat.json_value(");
     return `coalesce(to_jsonb(${value}),'null'::jsonb)`;
   };
-  const booleanAliases = new Set<string>();
-  for (let i = 0; i < parts.length; i++) if (word(parts[i]) === "exists" && parts[i + 1]?.text === "(") {
-    const end = closing(parts, i + 1), alias = word(parts[end + 1]) === "as" ? parts[end + 2] : parts[end + 1];
-    if (alias && ["identifier", "quoted"].includes(alias.kind) && [",", "from"].includes(word(parts[word(parts[end + 1]) === "as" ? end + 3 : end + 2]) || parts[word(parts[end + 1]) === "as" ? end + 3 : end + 2]?.text)) booleanAliases.add(identifier(alias).toLowerCase());
-  }
-  const booleanExpression = (sql: string): boolean => {
+  const booleanExpression = (sql: string, origin: Part): boolean => {
     if (sql.trim().endsWith("::integer")) return false;
     if (sql.trim().startsWith("omem_compat.json_compare(")) return true;
     const code = tokenize(sql).tokens.filter(isCode);
@@ -128,7 +125,11 @@ export function expressionRules(
       for (let n = 0; n < code.length; n++) { if (code[n].text === "(") d++; else if (code[n].text === ")" && --d === 0) { end = n; break; } }
       if (end !== code.length - 1) break; code.shift(); code.pop();
     }
-    if (word(code[0]) === "exists" || code.length === 1 && booleanAliases.has(identifier(code[0]).toLowerCase())) return true;
+    if (word(code[0]) === "exists") return true;
+    if (code.length === 1 || code.length === 3 && code[1].text === ".") {
+      const col = code.at(-1)!;
+      return sources(col, code.length === 3 ? code[0] : undefined, origin).some(r => r.booleans?.has(identifier(col).toLowerCase()));
+    }
     if (['select','case'].includes(word(code[0]))) return false;
     let depth = 0;
     return code.some(t => { if (t.text === "(") depth++; else if (t.text === ")") depth--; return !depth && (["in", "is", "like", "glob", "and", "or", "between"].includes(word(t)) || ["=", "!=", "<>", "<", ">", "<=", ">="].includes(t.text)); });
@@ -146,7 +147,7 @@ export function expressionRules(
       let out: string | undefined;
       const arity = (...counts: number[]) => { if (counts.includes(a.length)) return true; fail("function-arity", `${name} 的参数个数未覆盖：${a.length}`); return false; };
       if (["min", "max"].includes(name) && a.length >= 2) { use("scalar-minmax"); out = `(case when array_position(array[${a.join(",")}],null) is not null then null else ${name === "max" ? "greatest" : "least"}(${a.join(",")}) end)`; }
-      else if (["sum", "min", "max"].includes(name) && a.length === 1 && booleanExpression(a[0])) { use("boolean-arithmetic"); out = `${name}((${a[0]})::integer)`; }
+      else if (["sum", "min", "max"].includes(name) && a.length === 1 && booleanExpression(a[0], args[0][0])) { use("boolean-arithmetic"); out = `${name}((${a[0]})::integer)`; }
       else if (["sum", "avg"].includes(name) && a.length === 1 && dynamicOperand(args[0])) { use("aggregate-numeric"); out = name === "avg" ? `(avg(omem_compat.num(${a[0]})))::double precision` : `sum(omem_compat.num(${a[0]}))`; }
       else if (name === "round" && a.length === 2) { use("round-digits"); out = `(round((omem_compat.num(${a[0]}))::numeric,${a[1]}))::double precision`; }
       else if (name === "substr" && args[1]?.[0]?.text === "-") { use("substr-negative"); if (arity(2, 3)) out = `omem_compat.substr(${a.join(",")})`; }
@@ -158,6 +159,11 @@ export function expressionRules(
         if (arity(...counts)) {
           if (name === "instr" && args[0].length === 1 && args[0][0].text.endsWith("::jsonb")) a[0] = `(${a[0]})::text`;
           out = `omem_compat.${name}(${a.join(",")})`;
+          if (name === "json_extract" && args[1].length === 1 && (args[0].length === 1 || args[0].length === 3 && args[0][1].text === ".")) {
+            const column = args[0].at(-1)!, table = sources(column, args[0].length === 3 ? args[0][0] : undefined)[0]?.table;
+            const path = decode(args[1][0]);
+            if (table && path && JSON_SCALARS[`${table.name}.${identifier(column).toLowerCase()}`]?.[path] === "number") out = numericJson(out);
+          }
         }
       } else if (name === "group_concat") {
         use("group-concat"); if (arity(1, 2)) {
@@ -228,7 +234,7 @@ export function expressionRules(
           use("coalesce-types");
           // A numeric branch (a literal or a numeric column) gives every branch the same type.
           if (args.some(arg => isNumeric(arg))) {
-            out = `coalesce(${a.map(value => booleanExpression(value) ? `(${value})::integer` : numericJson(value)).join(",")})`;
+            out = `coalesce(${a.map((value, n) => booleanExpression(value, args[n][0]) ? `(${value})::integer` : numericJson(value)).join(",")})`;
           }
         }
         if (out !== undefined) { replace(p, i, end, out); continue; }
@@ -258,7 +264,9 @@ export function expressionRules(
               const json = (jsonLeft ? lhs : rhs).trim(), value = jsonLeft ? rhs : lhs;
               const inverse: Record<string, string> = { "<": ">", ">": "<", "<=": ">=", ">=": "<=" };
               const op = jsonLeft ? operator.text : inverse[operator.text] ?? operator.text;
-              replace(p, left, right, `omem_compat.json_compare(${json.slice("omem_compat.json_extract(".length, -1)},${value},${lit(op)})`); i = left; continue;
+              const other = jsonLeft ? p.slice(i + 1, right + 1) : p.slice(left, i);
+              const column = other.length === 3 && other[1].text === "." || other.length === 1 && ["identifier", "quoted"].includes(other[0].kind);
+              replace(p, left, right, `omem_compat.json_compare(${json.slice("omem_compat.json_extract(".length, -1)},${value},${lit(op)}${column ? ",true" : ""})`); i = left; continue;
             }
           }
           if (p[i + 1]?.kind === "number" || isNumeric(p.slice(i + 1, right + 1))) {
@@ -275,7 +283,7 @@ export function expressionRules(
       }
       if (p[i]?.text === "+") {
         const end = atomEnd(p, i + 1);
-        if (end >= 0 && booleanExpression(render(p.slice(i + 1, end + 1)))) {
+        if (end >= 0 && booleanExpression(render(p.slice(i + 1, end + 1)), p[i + 1])) {
           use("boolean-arithmetic"); replace(p, i + 1, end, `(${render(p.slice(i + 1, end + 1)).trim()})::integer`);
         }
       }
@@ -370,20 +378,9 @@ export function expressionRules(
     if (parts[i].text === "+" && parts[i + 1]?.text === "(" || word(parts[i]) === "sum" && parts[i + 1]?.text === "(" && parts.slice(i + 2, closing(parts, i + 1)).some(t => ["in", "is", "like"].includes(word(t)) || ["=", "!=", "<", ">"].includes(t.text))) use("boolean-arithmetic");
     if (word(parts[i]) === "rowid" && word(parts[i - 1]) !== "without") use("rowid");
   }
-  const references = new Map<string, TableShape>();
   for (let i=0;i<parts.length;i++) if(word(parts[i])==='cast'&&parts[i+1]?.text==='(') {
     const end=closing(parts,i+1);
     if(word(parts[end-2])==='as'&&word(parts[end-1])==='integer'){parts[end-1].text='bigint';use('cast-integer');}
   }
-  for (let i = 0; i < parts.length; i++) {
-    const table = context.tables?.find(t => t.name.toLowerCase() === identifier(parts[i]).toLowerCase());
-    // CREATE INDEX … ON t: its expressions and conditions are about t.
-    if (table && (["from", "join", "into", "update"].includes(word(parts[i - 1])) || word(parts[i - 1]) === "on" && word(parts[0]) === "create" && parts.slice(0, i).some(t => word(t) === "index"))) {
-      references.set(table.name.toLowerCase(), table);
-      const alias = word(parts[i + 1]) === "as" ? parts[i + 2] : parts[i + 1];
-      if (alias && ["identifier", "quoted"].includes(alias.kind)) references.set(identifier(alias).toLowerCase(), table);
-    }
-  }
-  const refTables = [...new Set(references.values())];
-  return { replace, isNumeric, references, refTables, functions, MINIFY, jsonbOf, booleanExpression };
+  return { replace, isNumeric, functions, MINIFY, jsonbOf, booleanExpression };
 }
