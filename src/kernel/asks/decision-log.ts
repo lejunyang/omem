@@ -95,12 +95,12 @@ export async function decideSceneMany<T extends Record<string, SceneQuestion>>(a
   return results as SceneAnswers<T>;
 }
 
-type TierVote = { group: string; tier: number; shadow: boolean; adopted: boolean; task: string; name: string; stop?: string; threshold: number; at: string };
+type TierVote = { group: string; tier: number | null; shadow: boolean; adopted: boolean; task: string; name: string; stop?: string; threshold: number; at: string; taken?: string };
 
 export function recordDecision(app: App, scene: DecisionScene | undefined, question: DecisionQuestion, material: string, r: DecisionResult,
   { ref, sources }: SceneContext, routing?: { taken: string; route: object }, vote?: TierVote): SceneResult {
   const threshold = vote?.threshold ?? sceneThreshold(app, scene!);
-  const taken = routing?.taken ?? (scene ? takeDecision(scene, r, threshold) : r.choice);
+  const taken = routing?.taken ?? vote?.taken ?? (scene ? takeDecision(scene, r, threshold) : r.choice);
   const id = r.id ?? newId("d");
   if (!r.id) {
     run(app.db, `insert into decisions(id,at,scene,"by",question,material,probabilities,choice,taken,threshold,ref,sources,route,
@@ -225,8 +225,11 @@ function routeReport(app: App, since: string): RouteClassReport[] {
   return [...classes.values()];
 }
 
-/** 同一题只给采用行标注。模型按自己的原始选项对照这次实际采取的做法和事后结果。 */
-export function decisionModelStats(app: App, from: string, to: string, tiersOnly: boolean) {
+/** 原模型池换过模型时，实际回答者后面附有未能回答的模型名单。 */
+export const decisionModelName = (by: string) => by.replace(/；.*没答上，换了一个$/, "");
+
+/** 同一题只给采用行标注。分级和原模型池的方案都按组和题目找采用行。 */
+export function decisionModelStats(app: App, from: string, to: string, groupedOnly: boolean) {
   type Counts = Pick<DecisionRow, "scene" | "by" | "choice"> & {
     task: string | null; shadow: number; stop_choice: string | null; answers: number; agreement: number; needed: number; unneeded: number;
   };
@@ -234,21 +237,22 @@ export function decisionModelStats(app: App, from: string, to: string, tiersOnly
     select d.task,d.scene,d."by",d.shadow,d.stop_choice,d.choice,
       case when d.adopted=1 then d.taken else a.taken end taken,
       case when d.adopted=1 then d.label else a.label end label
-    from decisions d left join decisions a on a.group_id=d.group_id and a.adopted=1
-    where d.at>=? and d.at<? and d.choice<>'' and (?=0 or d.tier is not null)
+    from decisions d left join decisions a on a.group_id=d.group_id and a.scene=d.scene and a.adopted=1
+    where d.at>=? and d.at<? and d.choice<>'' and (?=0 or d.group_id is not null)
   )
   select task,scene,"by",shadow,stop_choice,choice,count(*) answers,
     count(case when choice=taken then 1 end) agreement,
     count(case when label='needed' then 1 end) needed,
     count(case when label='unneeded' then 1 end) unneeded
-  from votes group by task,scene,"by",shadow,stop_choice,choice order by task,scene,"by",shadow`, from, to, Number(tiersOnly));
+  from votes group by task,scene,"by",shadow,stop_choice,choice order by task,scene,"by",shadow`, from, to, Number(groupedOnly));
   const models = new Map<string, DecisionReport["models"][number]>();
   for (const d of counts) {
     const task = d.task ?? d.scene, shadow = !!d.shadow;
-    // 旧模型池换过模型时，by 在实际回答者后面附有未能回答的模型名单。
-    const model = d.by.replace(/；.*没答上，换了一个$/, "");
-    const key = JSON.stringify([task, model, shadow]);
-    const row = models.get(key) ?? { task, model, shadow, answers: 0, agreement: 0, misses: 0, wasted: 0 };
+    // 已登记的场景仍按任务汇总。判断方案用 scene 记题目 id。
+    const questionId = task !== d.scene && !Object.hasOwn(DECISION_SCENES, task) ? d.scene : undefined;
+    const model = decisionModelName(d.by);
+    const key = JSON.stringify([task, questionId, model, shadow]);
+    const row = models.get(key) ?? { task, questionId, model, shadow, answers: 0, agreement: 0, misses: 0, wasted: 0 };
     row.answers += d.answers;
     row.agreement += d.agreement;
     const stop = d.stop_choice ?? DECISION_SCENES[d.scene]?.risky;
@@ -325,5 +329,5 @@ export function decisionReportText(report: DecisionReport) {
     `${s.label}：${s.records} 条，放行 ${s.risky}，门槛改判 ${s.lowered}；有结果 ${s.labelled}（需要 ${s.needed} / 不需要 ${s.unneeded} / 不明确 ${s.unclear}），漏看 ${s.misses}，多看 ${s.wasted}`,
     ...s.thresholds.map((t) => `  门槛 ${t.threshold}：放行 ${t.risky}，已知漏看 ${t.misses} / 有结果的 ${t.labelled}`), `  ${s.suggestion}`,
   ]), ...report.routes.map(r => `${r.name}完成率：采用模型的选择 ${completionRate(r.decision)}，按默认先后 ${completionRate(r.static)}`),
-  ...report.models.map(m => `${m.task} · ${m.model}${m.shadow ? "（影子）" : ""} 回答 ${m.answers} 次，与采用结论一致 ${m.agreement} 次，漏看 ${m.misses} 次，多看 ${m.wasted} 次`)].join("\n");
+  ...report.models.map(m => `${m.task}${m.questionId ? ` · ${m.questionId}` : ""} · ${m.model}${m.shadow ? "（影子）" : ""} 回答 ${m.answers} 次，与采用结论一致 ${m.agreement} 次，漏看 ${m.misses} 次，多看 ${m.wasted} 次`)].join("\n");
 }

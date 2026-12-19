@@ -504,14 +504,24 @@ export type BatchPerson = { id: string; subject: string; name: string | null; sa
  * work is the nightly write-up's), and so are apps and ids nobody knows. Most involved first (a
  * message counts one, being @-ed two), at most `limit`.
  */
-export function batchPeople(app: App, sourceId: string, from: number, reader: { userId: string; scope?: string[] | null }, limit = 8): BatchPerson[] {
-  const { userId } = reader;
+export function batchPeople(app: App, sourceId: string, from: number, reader: {
+  userId: string; scope?: string[] | null; speakers?: { to: number; lines?: number[] };
+}, limit = 8): BatchPerson[] {
+  const { userId, speakers } = reader;
+  // 轻判只看本批实际送判的行。同一群有几份副本时，发言人也按分给这份副本的行取。
+  const lines = speakers?.lines ? `,${speakers.lines.join(",")},` : "";
+  const params = [sourceId, from, speakers?.to ?? null, lines, lines];
   const said = all<{ id: string; n: number }>(app.db,
-    "select sender_id id, count(*) n from lark_messages where source_id = ? and line >= ? and sender_kind = 'user' and sender_id is not null group by sender_id order by n desc limit 40", sourceId, from);
-  const mentioned = all<{ id: string; n: number }>(app.db,
+    `select sender_id id, count(*) n from lark_messages where source_id = ? and line between ? and coalesce(?,line)
+      and (?='' or ? like '%,' || line || ',%') and sender_kind = 'user' and sender_id is not null
+      group by sender_id order by n desc limit 40`, ...params);
+  const mentioned = speakers ? [] : all<{ id: string; n: number }>(app.db,
     `select json_extract(j.value, '$.id') id, count(*) n from lark_messages m, json_each(m.mentions) j
       where m.source_id = ? and m.line >= ? and m.mentions != '[]' and json_extract(j.value, '$.id') is not null group by 1 order by n desc limit 40`, sourceId, from);
-  const ownerIds = [configuredOwnerId(app), ...all<{ id: string }>(app.db, "select distinct sender_id id from lark_messages where source_id = ? and line >= ? and sender_kind = 'owner' and sender_id is not null", sourceId, from).map((r) => r.id)].filter((x): x is string => !!x);
+  const ownerIds = [configuredOwnerId(app), ...all<{ id: string }>(app.db,
+    `select distinct sender_id id from lark_messages where source_id = ? and line between ? and coalesce(?,line)
+      and (?='' or ? like '%,' || line || ',%') and sender_kind = 'owner' and sender_id is not null`,
+    ...params).map((r) => r.id)].filter((x): x is string => !!x);
   const owners = new Set(ownerIds.map((id) => personKey(app, id)));
   const byKey = new Map<string, { id: string; said: number; mentioned: number }>();
   const add = (id: string, k: "said" | "mentioned", n: number) => {
