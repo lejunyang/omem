@@ -39,6 +39,13 @@ export const distillLimitsSchema = z.object({
 });
 export type DistillLimits = z.infer<typeof distillLimitsSchema>;
 
+const minutes = z.number().int().min(1);
+const readingTier = (quiet: number, wait: number, limit: number) => z.object({
+  quietMinutes: minutes.default(quiet),
+  maxWaitMinutes: minutes.default(wait),
+  maxRunsPerDay: z.number().int().min(1).default(limit),
+}).prefault({});
+
 export const knowledgeFields = {
   dream: z.object({
     consolidate: z.object({
@@ -62,11 +69,28 @@ export const knowledgeFields = {
     chatLines: z.number().int().min(1).max(500).default(300),
     chatChars: z.number().int().min(1).default(30_000),
     chatWaitMinutes: z.number().int().min(1).max(240).optional(),
-    quietMinutes: z.number().int().min(1).optional(),
-    maxWaitMinutes: z.number().int().min(1).default(180),
+    quietMinutes: minutes.optional(),
+    maxWaitMinutes: minutes.default(180),
+    tiers: z.object({
+      follow: readingTier(10, 30, 12),
+      normal: z.object({
+        quietMinutes: minutes.optional(),
+        maxWaitMinutes: minutes.optional(),
+        maxRunsPerDay: z.number().int().min(1).default(6),
+      }).prefault({}),
+      digest: readingTier(240, 720, 2),
+    }).prefault({}),
   }).prefault({}).transform(s => ({
     ...s,
     quietMinutes: s.quietMinutes ?? s.chatWaitMinutes ?? 30,
+    tiers: {
+      ...s.tiers,
+      normal: {
+        quietMinutes: s.tiers.normal.quietMinutes ?? s.quietMinutes ?? s.chatWaitMinutes ?? 30,
+        maxWaitMinutes: s.tiers.normal.maxWaitMinutes ?? s.maxWaitMinutes,
+        maxRunsPerDay: s.tiers.normal.maxRunsPerDay,
+      },
+    },
     // 事项跟进仍用旧键计算等整理结果的时限。
     chatWaitMinutes: s.chatWaitMinutes ?? 15,
   })),

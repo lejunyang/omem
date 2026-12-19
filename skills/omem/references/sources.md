@@ -65,7 +65,11 @@
 - **读画像**：`read_profile(subject, include_stale?)`，`subject` 写 `chat:<群 id>` 或 `person:<open_id / 邮箱 / 人物卡页面 people/…>`。人按飞书邮箱认（和人物卡同一个人，不同应用下的 open_id 归到同一份），没有邮箱按 open_id。过期的默认不给：最近在谈的事两周、人在做的事三周、谁在推和关键人物一个月没有新引用，或在做的事指向的事项已经结束。
 - **交整理结果（仅整理角色）**：`record_findings(findings: [{ kind, summary, refs, item_id?, topic?, people?, whole_chat? }])`。kind 取 `progress` 进展、`decision` 决定、`deadline` 改期、`blocker` 阻塞、`result` 结果、`ask` 有人要本人做或答、`owner_reply` 本人回复或办了、`info` 背景、`definition` 数据口径（讲清了某个事件、表、数据集、指标是什么或怎么算，`topic` 写对象的叫法；进口径条目的整理，不记事项时间线）；`people` 是 `{ id: open_id, role }`，role 取 `driver` `asker` `decider` `helper`。群和话题由宿主从引用的行推出来，不用填。带 `item_id` 且是本人开着的事项时，summary 记到事项时间线（和 `propose_item_update` 同一条路，同样的进展不重复记，`info` 不记）。整个群都在谈这件事（为它拉的临时群、它的项目群）时带 `whole_chat: true`：宿主把这个群挂进事项材料（备注“整理关联”）并从当前末尾开始跟进；本人移除过、从关注里拿掉过的群不挂回，本人自己加进关注列表的不重复挂。助手挂上的群之后连续 5 批整理都没有这件事的整理结果，就不再跟进（材料保留）。这个工具只给整理角色，不随分组授出。
 - **改整理结果**：`revise_source_finding(finding_id, reason, kind? / item_id? / summary? / refs? / topic?, wrong?)`。先用 `read_source` 读这条引用的行（新给的引用也要读过），再改；没读过会被拒。`item_id: null` 去掉事项关联，`wrong: true` 标整条误判。旧的留在修订链里。
-- **写画像**：`update_profile(subject, aspect, text, refs, topic?, item_id?, revises?, reason?, retract?)`。群的 aspect：`purpose` 用途、`kind` 类型（单事临时群 / 项目群 / 值班工单群 / 公开讨论群 / 通知群）、`topic` 最近在谈的事、`driver` 某话题谁在推；人的 aspect：`role` 角色和团队、`works_on` 在做什么、`key_in` 在哪个群或话题里是关键人物。`topic` / `driver` / `key_in` 要写 `topic`；`works_on` 对得上本人的事项或工作线时带 `item_id`，那件事结束后这条就算过去的事。同一条事实再交一次只会补引用、算作最近又提到。修订带 `revises` 和 `reason`，新引用要先 `read_source` 读过；`retract: true` 加 `revises` 标那条有误。怎么和某人打交道不写这里，写本人的人物卡。宿主会拒绝的：
+- **写画像** 用 `update_profile(subject, aspect, text, refs, kind_code?, topic?, item_id?, revises?, reason?, retract?)`。
+  - 群的 `aspect` 有 `purpose` 用途、`kind` 类型、`topic` 最近在谈的事、`driver` 某话题谁在推。`kind` 可带 `kind_code`，精读用这个代码判断档位。单事临时群填 `temporary`，项目群填 `project`，值班工单群填 `duty`，公开讨论群填 `public`，通知群填 `notice`。
+  - 人的 `aspect` 有 `role` 角色和团队、`works_on` 在做什么、`key_in` 在哪个群或话题里是关键人物。`works_on` 对得上本人的事项或工作线时带 `item_id`，`key_in` 可以带普通事项的 `item_id`。那件事结束后这条就算过去的事。怎么和某人打交道写在本人的人物卡里。
+  - `topic`、`driver`、`key_in` 要写 `topic`。同一条事实再交一次可以补引用和群类型代码，算作最近又提到。修订带 `revises` 和 `reason`，新引用要先用 `read_source` 读过。`retract: true` 加 `revises` 标那条有误。
+- **宿主会拒绝的写入**
   - 认不出的人（编出来的 open_id、通讯录里没有的邮箱、同名不止一个时只写名字）：`subject` 照抄任务或 `read_profile` 里给的；
   - 引用的行看不出这个人（不是他说的、没有 @ 他、没点到他的名字，也不是和他的私聊），或群的事实引用的不是这个群的行；
   - 同一方面已经有一条时并排的第二条（群的用途和类型、人的角色、同一话题、同一事项）：说法变了就修订那条。
