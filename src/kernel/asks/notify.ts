@@ -5,7 +5,7 @@ import { plainAgentMarkup } from "../base/agent-markup.ts";
 import { all, one, run } from "../../core/db.ts";
 import { addItemEvent, getItem, itemEvents } from "../../context/items/store.ts";
 import { validateItemRefs } from "../../context/items/work/evidence.ts";
-import { canWrite, OWNER } from "../../core/users.ts";
+import { canWrite, findUser, OWNER } from "../../core/users.ts";
 import { hostAccount } from "../identity/space-jobs.ts";
 import { itemPushMuted } from "../../context/items/item-push.ts";
 import { HttpError, json, localStamp, newId, now, truncate, webLink, zonedParts } from "../../core/util.ts";
@@ -55,9 +55,11 @@ export async function channelAllows(channel: string, n: Notification) {
   return g ? g(n) : true;
 }
 
-export function inQuietHours(app: App, at = new Date()) {
+export function inQuietHours(app: App, at = new Date(), userId?: string) {
   const h = zonedParts(at, app.config.timezone).hour;
-  const { quietStart, quietEnd } = app.config.notify;
+  const own = userId ? findUser(app, userId)?.settings.assist : undefined;
+  const quietStart = own?.quietStart ?? app.config.notify.quietStart;
+  const quietEnd = own?.quietEnd ?? app.config.notify.quietEnd;
   return quietStart > quietEnd ? h >= quietStart || h < quietEnd : h >= quietStart && h < quietEnd;
 }
 

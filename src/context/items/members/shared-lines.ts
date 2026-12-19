@@ -331,7 +331,7 @@ async function candidatesOf(app: App, line: Item, k: Key): Promise<Item[]> {
 
 /** At most this many shared lines are matched in one heartbeat (the newest moved first). */
 const LINES_PER_ROUND = 50;
-const openSharedLines = (app: App, limit = LINES_PER_ROUND) => all<{ id: string }>(app.db, `select i.id from items i where i.parent_id is null and i.kind = 'line'
+export const openSharedLines = (app: App, limit = LINES_PER_ROUND) => all<{ id: string }>(app.db, `select i.id from items i where i.parent_id is null and i.kind = 'line'
   and i.status not in ('done','cancelled','expired','candidate') and exists(select 1 from item_people p where p.item_id = i.id) order by i.updated_at desc limit ?`, limit)
   .map((r) => sharedLine(app, r.id)).filter((x): x is Item => !!x);
 

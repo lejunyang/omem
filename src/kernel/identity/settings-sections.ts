@@ -22,7 +22,7 @@ export const settingSections = {
   web: "ai", search: "knowledge", rerank: "knowledge", documents: "knowledge", ai: "ai", guard: "security",
   telegram: "channels", mentions: "assistant", notify: "assistant", mcp: "ai",
   quality: "assistant", heartbeat: "assistant", supervise: "assistant", feedback: "assistant", agentSkills: "ai",
-  replay: "assistant", items: "assistant", studies: "assistant", flows: "assistant", workLines: "assistant",
+  replay: "assistant", items: "assistant", studies: "assistant", flows: "assistant", workLines: "assistant", work: "assistant",
   workState: "assistant", media: "knowledge", diag: "system", onebot: "channels", ingest: "knowledge",
   firstLook: "assistant", longTasks: "assistant", workHours: "assistant", commands: "ai",
   pairing: "assistant", members: "members", modules: "system", context: "system",
@@ -177,6 +177,7 @@ export const ownerControls: Record<string, string[]> = {
   "notify.outlets": [],
   "notify.outletAskGrants": [],
   "notify.itemPush": [],
+  "work.teamLines.ask": [],
   // What the owner turns on for the members' assistants (core/member-assist.ts); a member's own switches are /api/me/assist.
   "members.ownerSeesPersonal": [],
   "members.assist": [
@@ -306,6 +307,7 @@ export function settingsPatch(config: Config, body: unknown): Values {
     }
     if ((splitRoots.has(key) || key === "node") && object(val)) {
       const merged = { ...(config[key as keyof Config] as Values), ...val };
+      if (key === "work" && object(val.teamLines)) merged.teamLines = { ...config.work.teamLines, ...val.teamLines };
       if (key === "longTasks" && object(val.auto)) merged.auto = { ...config.longTasks.auto, ...val.auto };
       if (key === "embeddings") {
         for (const field of ["keyRef", "url", "dimensions"]) if (merged[field] === null) delete merged[field];
@@ -331,6 +333,7 @@ export function settingsPatch(config: Config, body: unknown): Values {
   return result;
 }
 export function changedSettings(before: Config, after: Config, editable: (s: Section) => boolean, owner: boolean) {
+  if (!owner && before.work.teamLines.ask !== after.work.teamLines.ask) throw new HttpError(403, "没有修改设置 work.teamLines.ask 的权限");
   const old = new Map(entries(before)), next = new Map(entries(after));
   const changes: Partial<Record<Section, string[]>> = {};
   for (const path of new Set([...old.keys(), ...next.keys()])) {
