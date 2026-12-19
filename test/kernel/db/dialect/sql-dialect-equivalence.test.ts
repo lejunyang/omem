@@ -15,6 +15,8 @@ beforeAll(() => {
   if (pgMode) apps.push(testApp());
   dbs = apps.map(app => app.db);
   for (const db of dbs) {
+    // EXISTS 可以先扫内表。这里测 JSON 的真值，表里只放本组的 JSON，去掉启动时写的时间戳。
+    run(db, "delete from kv");
     const rows: Array<[string, unknown]> = [
       ["eq:t", { flag: true, n: 2, ms: 5, text: "1x", ref: "eq:f" }], ["eq:f", { flag: false, n: 3, ms: "7", text: "abc", ref: "eq:t" }],
       ["eq:z", { flag: 0, n: "4", obj: { a: 1 }, text: "", ref: "eq:none" }], ["eq:q", { change: { files: { "_skills/a.b/SKILL.md": { after: { text: "新版" } } } }, "中文 键": 1 }],

@@ -46,10 +46,13 @@ it("飞书关闭时分享沿用没有触发消息的错误，不发通知也不�
   const look = createRun(app, { userId: "owner", kind: "first-look", title: "核对导出", input });
   const payload: CardPayload = { lookRunId: look.id, stage: "first", body: { title: "帮你回复", color: "green", blocks: [{ markdown: "模板需要更新。" }] }, buttons: { share: true, dismiss: true }, share: "模板需要更新。", chatId: "oc_example", replyTo: "om_question", source: "rule" };
   run(app.db, "insert into card_interactions(id,message_id,purpose,allowed,payload,created_at,status,bot) values (?,?,?,?,?,?,'open','main')", "old-interaction", "om_old", "first-look", '["ou_owner"]', JSON.stringify(payload), new Date().toISOString());
+  const interactions = () => all<{ status: string; payload: string }>(app.db, "select status,payload from card_interactions");
+  const before = interactions();
+  expect(before.map(r => ({ status: r.status, payload: JSON.parse(r.payload) }))).toEqual([{ status: "open", payload }]);
   disable();
   const result = await handleCardAction(app, { operator: { open_id: "ou_owner" }, context: { open_message_id: "om_old" }, action: { value: { action: "share" } } }, async () => "本人");
   expect(result.toast).toEqual({ type: "error", content: "没有办成：需要 chatId、userId 或 replyTo" });
-  expect(all(app.db, "select status,payload from card_interactions")).toEqual([{ status: "open", payload: JSON.stringify(payload) }]);
+  expect(interactions()).toEqual(before);
   expect(calls).toEqual([]); expect(all(app.db, "select id from notifications")).toEqual([]);
 });
 it("飞书关闭再打开时原处理者重新可用", () => {
