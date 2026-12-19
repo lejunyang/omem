@@ -125,6 +125,9 @@ export const workFields = {
       minGapMinutes: z.number().min(0).default(120),
     })
     .default({ gate: "decision", sweepHours: 12, minGapMinutes: 120 }),
+  supervise: z.object({
+    heartbeat: z.object({ material: z.enum(["ingest", "agent"]).default("ingest") }).prefault({}),
+  }).prefault({}),
   /**
    * Nightly replay (docs/v2/loops/replay.md): the scheduled job `replay` (off by default) picks `max` past
    * questions a night and answers each again as of its time, a baseline re-run against one variant.

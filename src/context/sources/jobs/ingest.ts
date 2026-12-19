@@ -144,6 +144,8 @@ export function scheduleIngest(app: App, spaceId: string, sourceIds: string[], n
         const { source, append } = p;
         const id = source.id;
         const start = input.sourceStarts![id];
+        if (p.copyLines) (input.copyLines ??= {})[id] = p.copyLines;
+        else if (input.copyLines) delete input.copyLines[id];
         if (supportsReadingTier(source)) planAppend(app, userId, p, input, window, checks);
         if (!append) {
           delete window.ends[id];
@@ -258,7 +260,7 @@ function partOf(input: IngestInput, ids: string[]): IngestInput {
   const pick = <T,>(m: Record<string, T> | undefined) => (m ? Object.fromEntries(ids.filter(id => id in m).map(id => [id, m[id]])) : undefined);
   const notes = pick(input.sourceNotes);
   const appendWindow = input.appendWindow && { ...input.appendWindow, ends: pick(input.appendWindow.ends)!, deadlines: pick(input.appendWindow.deadlines) ?? {} };
-  return { ...input, sourceIds: ids, sourceStarts: pick(input.sourceStarts) ?? {}, readingTiers: pick(input.readingTiers), appendWindow, ...(notes ? { sourceNotes: notes } : {}) };
+  return { ...input, sourceIds: ids, sourceStarts: pick(input.sourceStarts) ?? {}, readingTiers: pick(input.readingTiers), copyLines: pick(input.copyLines), appendWindow, ...(notes ? { sourceNotes: notes } : {}) };
 }
 
 function joinBatches(input: IngestInput, later: IngestInput) {
@@ -275,6 +277,7 @@ function joinBatches(input: IngestInput, later: IngestInput) {
   }
   input.appendWindow = Object.keys(ends).length ? { ends, deadlines, merged: true } : undefined;
   input.readingTiers = { ...input.readingTiers, ...later.readingTiers };
+  if (later.copyLines) input.copyLines = { ...input.copyLines, ...later.copyLines };
   return input;
 }
 
@@ -724,7 +727,7 @@ async function readBatch(ctx: RunContext, batch: IngestInput & { copySkips?: Rec
     try { return getSource(ctx.app, id).spaceId !== ctx.run.spaceId || !!sourceRoute(ctx.app, id)?.pending; } catch { return true; }
   }));
   const read = await findings();
-  await follow?.finish(notHere);
+  await follow?.finish?.(notHere);
   read.noteIngestRead(ctx.app, user, reading.filter((x) => !notHere.has(x.sourceId)));
   // One batch of 整理 per chat it wrote findings about: chats it said nothing about an item for long enough are put down.
   try { (await places()).settleIngestBatch(ctx.app, ctx.run.id); } catch (e) { ctx.event("status", { text: `事项跟进的群没有更新：${(e as Error).message}` }); }

@@ -31,7 +31,11 @@ export const contextDeclarations: readonly ContextDeclaration[] = [
         // 此处只声明共享总预算；可选子段由各提供方绑定，首次/hash/20 轮仍由会话入口控制。
       }, {
         id: "items.ingest", slots: ["task"], inputs: { task: "IngestItemsTaskInput" }, order: 30,
-        condition: { when: [["ingest"]], tools: [["note_item_change"]] }, taskSkill: "item-follow",
+        condition: { when: [["ingest"]], tools: [["note_item_change", "notify"]] },
+        taskSkill: [
+          { name: "item-follow", condition: { tools: [["note_item_change"]] } },
+          { name: "item-watch", condition: { when: [["item-watch"]] } },
+        ],
       }],
     },
     write: {

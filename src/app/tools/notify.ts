@@ -5,8 +5,8 @@ import { beneficiaryFor } from "../../kernel/identity/run-subjects.ts";
 import { OWNER } from "../../core/users.ts";
 import { requireItem } from "../../context/items/access.ts";
 import { inScope } from "../../kernel/tools/scope.ts";
-import { HttpError } from "../../core/util.ts";
-import { itemEvents } from "../../context/items/store.ts";
+import { HttpError, truncate } from "../../core/util.ts";
+import { addItemEvent, itemEvents, type ItemEvent } from "../../context/items/store.ts";
 import { validateItemRefs } from "../../context/items/work/evidence.ts";
 import { getRun } from "../../kernel/agent/run/runs.ts";
 import { isBackgroundNotification } from "../../loops/chat/awareness.ts";
@@ -46,11 +46,13 @@ export function registerNotifyTool() {
       if (handedIn) return handedIn;
       // In a rule working for the member it switched to (runAsFor member), that member gets it (their private chat).
       const to = beneficiaryFor(ctx);
+      let events: ItemEvent[] = [];
       if (a.entity_id) {
         const item = requireItem(ctx.app, a.entity_id, to, "write");
         inScope(ctx, item.spaceId, "事项通知");
         if (item.userId !== to) throw new HttpError(403, "不能通知他人的事项");
-        const event = a.event_id === undefined ? itemEvents(ctx.app, item.id).at(-1) : itemEvents(ctx.app, item.id).find((e) => e.id === a.event_id);
+        events = itemEvents(ctx.app, item.id);
+        const event = a.event_id === undefined ? events.at(-1) : events.find(e => e.id === a.event_id);
         validateItemRefs(ctx.app, a.source_refs ?? event?.sourceRefs ?? [], to, ctx.spaces);
       } else validateItemRefs(ctx.app, a.source_refs ?? [], to, ctx.spaces);
       const from = ctx.runId ? getRun(ctx.app, ctx.runId) : null;
@@ -58,17 +60,16 @@ export function registerNotifyTool() {
       const background = ctx.actor === "agent" && !!from && isBackgroundNotification(ctx.app, from);
       const notice = a.entity_id ? await import("../../context/items/notice.ts") : null;
       const need = a.entity_id ? a.need : undefined;
+      const watched = from?.kind === "ingest" && (from.input.watchItems as { itemId: string }[] | undefined)?.some(i => i.itemId === a.entity_id);
       if (notice && ctx.actor === "agent") {
         notice.checkItemNotice({ title: a.title, body: a.body, need, ask: a.ask, did: a.did, options: a.options }, { background, structured: background && notice.STRUCTURED_KINDS.has(from!.kind) });
         // Another path already on this matter (a 有人找你 handling, a 持续跟进 round) tells the owner: this one writes it down.
         const busy = background && need !== "fyi" ? notice.busyElsewhere(ctx.app, ctx.runId, a.entity_id, a.source_refs ?? []) : null;
         if (busy) throw new HttpError(409, `${busy}，由它告诉本人，这里不再提醒。你读到的新情况用 upsert_item 记到这件事项上（note，source_refs 带材料），在处理的那一路会看到；没有新情况就不用记。`);
-        // 整理 cannot look into anything: what wants the owner goes to the 有人找你 handling first, which looks
-        // into it, settles what it can and puts to the owner only what is theirs (mentions.ts handFound).
-        // Only the owner's: 有人找你 is the owner's flow; what 整理 reads for a member is told to that member.
+        // 本批代巡检看的事项直接发事项通知。其余本人的事项照旧先交给“有人找你”。
         if (from?.kind === "ingest" && to === OWNER && (need === "decide" || need === "act")) {
           await notOwnersBusiness(ctx, a.source_refs ?? []);
-          const handed = await (await import("../../loops/mentions/mentions.ts")).handFound(ctx.app, { refs: a.source_refs ?? [], what: a.ask ?? a.title, itemId: a.entity_id, by: ctx.runId! });
+          const handed = !watched && await (await import("../../loops/mentions/mentions.ts")).handFound(ctx.app, { refs: a.source_refs ?? [], what: a.ask ?? a.title, itemId: a.entity_id, by: ctx.runId! });
           if (handed && "run" in handed) return `没有直接提醒本人：已交给“有人找你”的处理先查清楚（运行 ${handed.run}）。它会分诊，值得的先查背景、能办的办掉，只把要本人定或做的发成一张卡片。你这边把事项和整理结果记好就行。`;
           if (handed) return `没有提醒本人：${handed.already}，由那边告诉本人。你读到的补充记到事项上即可。`;
         }
@@ -116,6 +117,11 @@ export function registerNotifyTool() {
         // A handling of someone looking for the owner starts only after the owner had their time with the message (mentions/mentions.ts).
         ...(stage || ctx.runId && one(ctx.app.db, "select 1 from runs where id = ? and json_extract(input, '$.mention') is not null", ctx.runId) ? { graceDone: true } : {}),
       });
+      // record_findings 并入的进展没有 run_id，按这次提醒所引的事件或原文认同一条变化。
+      if (watched && n.entityId && (need === "act" || need === "decide") &&
+          !events.some(e => e.kind !== "created" && (e.id === n.eventId || n.sourceRefs?.length && n.sourceRefs.every(r => e.sourceRefs.includes(r))))) {
+        addItemEvent(ctx.app, n.entityId, "note", truncate(`${n.title}\n${n.body}`.trim(), 1200), "agent", n.sourceRefs, ctx.runId!);
+      }
       if (stage?.itemId) keepFlowCard(ctx.app, stage.itemId, n.id);
       if (stage) return `${replaces ? `已更新这件事的卡片（新 id ${n.id}）` : `已记下（id ${n.id}）`}${urgency === "later" && !replaces ? "：阶段做完的结果不单独推，和别的进展一起在固定时点发给本人" : ""}`;
       if (n.need === "fyi") return `已记下（id ${n.id}）：不推送，本人在事项页和网页的通知列表里能看到。`;

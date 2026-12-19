@@ -112,6 +112,41 @@ it("精读按事项去重、按变化逐条计数，合掉的跟进含预判跳�
   expect(insightBreakdown(app, member.id, period, "yield:ingest:itemChanges").records).toMatchObject([{ id: "read", value: 2 }]);
 });
 
+it("新材料按巡检轮次和实际精读批次计数，提醒只数同一批带上的关注和等待事项", () => {
+  for (const id of ["agent", "handed", "mixed", "idle"]) task(id, "heartbeat", "owner", "personal");
+  run(app.db, "update runs set output=? where id in ('handed','mixed')", JSON.stringify({ materialIngest: true }));
+  event("agent", 1, "prompt", {});
+  event("agent", 2, "prompt", {});
+  event("mixed", 1, "prompt", {});
+  const member = createUser(app, { id: "member-w", name: "小林" });
+  createSpace(app, { id: "shared", name: "项目 A" });
+  addMember(app, "shared", member.id);
+  const parts = [{ sourceId: "a", from: 1, to: 3, version: at }];
+  for (const id of ["read", "skipped", "other"]) {
+    task(id, "ingest", id === "other" ? "owner" : member.id, "shared");
+    run(app.db, "update runs set input=? where id=?", JSON.stringify({
+      watchItems: [{ itemId: "watch", parts }, { itemId: "wait", parts }],
+    }), id);
+    if (id !== "skipped") event(id, 1, "prompt", {});
+  }
+  event("read", 2, "prompt", {});
+  for (const [id, context] of Object.entries({
+    watch: { entityId: "watch" }, wait: { entityId: "wait" }, unrelated: { entityId: "other" },
+    silent: { entityId: "watch", urgency: "silent" }, old: { entityId: "wait", replacedBy: "wait" },
+  })) {
+    run(app.db, "insert into notifications(id,at,title,user_id,context) values(?,?,'提醒',?,?)", id, at, member.id, JSON.stringify({ runId: "read", ...context }));
+  }
+  const [s] = insights(app, "owner", period, onlyYield).sections;
+  expect(Object.fromEntries(s.metrics.map(m => [m.key, m.value]))).toMatchObject({
+    "yield:heartbeat:materialAgent": 2, "yield:heartbeat:materialIngest": 2, "yield:heartbeat:quiet": 4,
+    "yield:ingest:watchBatches": 2, "yield:ingest:watchNotices": 2, "yield:ingest:notifications": 3, "yield:ingest:quiet": 2,
+  });
+  expect(insightBreakdown(app, "owner", period, "yield:heartbeat:materialAgent").records.map(r => r.id).sort()).toEqual(["agent", "mixed"]);
+  expect(insightBreakdown(app, "owner", period, "yield:heartbeat:materialIngest").records.map(r => r.id).sort()).toEqual(["handed", "mixed"]);
+  expect(insightBreakdown(app, member.id, period, "yield:ingest:watchBatches").records).toMatchObject([{ id: "read", link: "#/runs/read" }]);
+  expect(insightBreakdown(app, member.id, period, "yield:ingest:watchNotices").records).toMatchObject([{ id: "read", value: 2 }]);
+});
+
 it("精读计入提醒的标准和数据页相同，工作线变化和普通工具写入不算精读产出", () => {
   for (const runId of ["quiet", "notice", "line", "item"]) task(runId, "ingest", "owner", "personal");
   for (const [id, context] of Object.entries({

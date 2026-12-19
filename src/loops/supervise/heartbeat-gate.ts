@@ -3,6 +3,7 @@ import type { App } from "../../core/app.ts";
 import { all, one, run, setKv, tx } from "../../core/db.ts";
 import { json, now } from "../../core/util.ts";
 import { hostAccount } from "../../kernel/identity/space-jobs.ts";
+import { runReadScope } from "../../kernel/identity/run-subjects.ts";
 import { sourceVisible } from "../../kernel/identity/visibility.ts";
 import { classify, closedClassOf } from "../../kernel/modules/context-classes.ts";
 import { contextActive } from "../../kernel/modules/context-state.ts";
@@ -12,7 +13,10 @@ import { getRun } from "../../kernel/agent/runs/read.ts";
 import { runWrites } from "../../kernel/agent/run/run-writes.ts";
 import { chatsOfSources } from "../../context/sources/run-context.ts";
 import { ingestedTo, ingestRead, sourceLineCount } from "../../context/sources/store.ts";
-import type { FreshSource } from "./heartbeat-material.ts";
+import { digested } from "../../context/sources/intake/chat-copies.ts";
+import { watchMatches, type Reading, type WatchItem } from "../../context/sources/jobs/ingest-follow.ts";
+import type { IngestInput } from "../../context/sources/jobs/ingest-schedule.ts";
+import { newChatLines, type FreshSource } from "./heartbeat-material.ts";
 import type { Item } from "../../context/items/store.ts";
 import { ownerContextParts } from "../chat/owner-now.ts";
 
@@ -55,6 +59,65 @@ function revisionOf(app: App, s: Fresh) {
 
 const sameRevision = (a: Revision | undefined, b: Revision | undefined) =>
   !!a && !!b && a.updated_at === b.updated_at && a.hash === b.hash;
+
+/** 一轮巡检可能跨几批精读。排队的按档位和副本分工算，开读后只认任务实际带的事项和行。 */
+export function patrolRemainder(app: App, userId: string, watching: Item[], fresh: Fresh[], since: string) {
+  if (!fresh.length || app.config.supervise.heartbeat.material === "agent" || !contextActive("skills")) return fresh;
+  const sources = new Map(fresh.map(s => [s.id, s]));
+  const earliest = fresh.map(s => s.since ?? since).sort()[0];
+  const batches = all<{ id: string; space_id: string; status: string; input: string }>(app.db,
+    `select id,space_id,status,input from runs where user_id=? and kind='ingest'
+      and (status in ('queued','running') or (status='done' and profile_id is not null and finished_at>=?))`, userId, earliest);
+  const coverage = new Map<string, (Reading & { itemId?: string })[]>();
+  for (const r of batches) {
+    const input = JSON.parse(r.input) as IngestInput & { watchItems?: WatchItem[] };
+    if (r.status === "queued") {
+      for (const id of input.sourceIds) {
+        const s = sources.get(id);
+        if (!s || s.space_id !== r.space_id || !input.readingTiers?.[id] || !digested(app, id)) continue;
+        if (!runReadScope(app, r.id, [s.space_id]).length) continue;
+        const from = input.sourceStarts?.[id] ?? 1, to = sourceLineCount(app, id);
+        const part = { sourceId: id, version: s.revision!.updated_at, from, to };
+        const rows = input.copyLines?.[id]?.map(line => ({ ...part, from: line, to: line })) ?? [part];
+        coverage.set(id, [...coverage.get(id) ?? [], ...rows]);
+      }
+      continue;
+    }
+    for (const { itemId, parts } of input.watchItems ?? []) for (const part of parts) {
+      const s = sources.get(part.sourceId);
+      if (!s || s.space_id !== r.space_id || (s.kind !== "chat" && part.version !== s.revision!.updated_at)) continue;
+      if (r.status === "done" && part.version === s.revision!.updated_at && ingestRead(app, userId, s.id).v !== part.version) continue;
+      if (!coverage.has(s.id)) coverage.set(s.id, []);
+      coverage.get(s.id)!.push({ ...part, itemId });
+    }
+  }
+
+  const reading: Reading[] = [];
+  for (const [id, ranges] of coverage) {
+    const s = sources.get(id)!;
+    const version = s.revision!.updated_at;
+    if (!ranges.some(r => r.version === version)) continue;
+    ranges.sort((a, b) => a.from - b.from);
+    const lines = s.kind === "chat" && newChatLines(app, id, s.since ?? since, userId);
+    reading.push({ sourceId: id, version, from: lines ? lines.from : ranges[0].from, to: sourceLineCount(app, id) });
+  }
+  if (!reading.length) return fresh;
+  const matches = [...watchMatches(app, userId, watching, reading).values()];
+  for (const part of reading) {
+    const s = sources.get(part.sourceId)!;
+    const linked = matches.filter(m => m.parts.includes(part));
+    if (linked.length && linked.every(({ item }) => {
+      if (item.spaceId !== s.space_id) return false; // 关联空间只读，精读不能为那里的事项发通知。
+      let next = part.from;
+      for (const r of coverage.get(s.id)!) {
+        if (r.from > next) break;
+        if (!r.itemId || r.itemId === item.id) next = Math.max(next, r.to + 1);
+      }
+      return next > part.to;
+    })) sources.delete(s.id);
+  }
+  return [...sources.values()];
+}
 
 export function patrolReadable(app: App, userId: string, spaces: string[], sources: Fresh[], pinned = false): Fresh[] {
   const allowed = new Set(spaces);
