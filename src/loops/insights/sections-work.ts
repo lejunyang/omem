@@ -527,10 +527,10 @@ export function sendsSection(c: Ctx): Section {
   if (gap) judgments.push(metric(c, "sends:heartbeat:gap", "因为间隔没到而推后的轮次", gap, [], "轮"));
   if (wasted) judgments.push(metric(c, "sends:heartbeat:wasted", "起了 Agent 但没有要说的轮次", wasted, [], "轮"));
   for (const m of decisionModelStats(c.app, c.f.start, c.f.end, true)) {
-    const row = `${m.task} · ${m.model}${m.shadow ? "（影子）" : ""}`;
+    const row = `${m.task}${m.questionId ? ` · ${m.questionId}` : ""} · ${m.model}${m.shadow ? "（影子）" : ""}`;
     for (const [key, col] of [["answers", "回答"], ["agreement", "与采用结论一致"], ["misses", "漏看"], ["wasted", "多看"]] as const) {
-      if (m[key]) judgments.push(metric(c, `sends:decision:${m.task}:${m.model}:${m.shadow ? "shadow" : "vote"}:${key}`,
-        `${row} · ${col}`, m[key], [], "次", undefined, { table: "分级决策按任务和模型", row, col }));
+      if (m[key]) judgments.push(metric(c, `sends:decision:${m.task}${m.questionId ? `:${m.questionId}` : ""}:${m.model}:${m.shadow ? "shadow" : "vote"}:${key}`,
+        `${row} · ${col}`, m[key], [], "次", undefined, { table: "决策按任务、题目和模型", row, col }));
     }
   }
 

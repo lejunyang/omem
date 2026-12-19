@@ -3745,6 +3745,7 @@ TraeX 与其他 ACP 的清理补验：
 | decision-multi-order | 上下移动模型，在顺序与随机之间切换；让先问的返回错误或拒答 | 顺序模式先问首个可用的，随机模式随机先问；失败自动换下一个，调用出错后 5 分钟排到最后；记录写回答者与换用情况 | 核心专项测试；真实模型待验 |
 | decision-multi-trial | 试用接口指定提供方和模型 | 只测试指定模型，不改变保存的列表 | `test/app/settings-restart.test.ts` |
 | decision-tiers | 给精读预判配两级和一个影子，分别模拟分歧、暂停、低把握、超时和抽查写入 | 同级并行，按合议方式和最低把握决定是否继续。超时交回调用方。每个请求计数，每题最多采用一行。同一运行抽查结果固定，精读留下成果时，报告和数据页给说可跳过的模型各记一次漏看。 | `test/kernel/asks/decision/decision-tiers.test.ts`、`decision-log.test.ts`、`test/context/sources/import/ingest-window.test.ts`、`test/loops/insights/insights-sends.test.ts` |
+| decision-R6 | 假模型分别走原模型池和分级路线。让成员读群消息，模拟漏答、抽查、重试和临时条件命中，按运行编号分页查判断。 | 背景只列可读的事项，超过 3000 字从末尾裁。四题全否且每题把握至少 0.7 才可跳过。运行事件和逐题答案共用组号。抽查按题标注，报告和数据页按题对照。临时条件命中仍立即读。只有本人能查记录和材料，按运行可见范围返回。 | `test/kernel/asks/decision/decision-plan.test.ts`、`decision-records.test.ts`、`test/context/sources/import/ingest-precheck-context.test.ts`、`ingest-window.test.ts`、`reading-pace.test.ts`、`test/loops/insights/insights-sends.test.ts` |
 | decision-ark | 复用方舟 key，用虚构文字试一个未保存的接入点；假接口混合是非、选择和评分，乱序/漏答/无效概率 | 按题 ID 读结果；待选档与期望分分开；缺失或错误返回失败，试用不改默认或后台冷却；只走同源 HTTPS，不跟重定向。 |
 | decision-batch | 同一份材料一次问是 / 否和选择题；先问的模型漏一题；有些题带场景 | 两种接口都按题名取答案；漏答则换模型重问整批；仅有场景的题单独套门槛、写记录并截短材料；超过 8 题不发请求 | `test/kernel/asks/decision/decision-batch.test.ts` |
 
