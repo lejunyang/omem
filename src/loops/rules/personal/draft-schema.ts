@@ -8,9 +8,11 @@ export const PERSONAL_RULE_DRAFT_TRIAL_DDL = `
   create table personal_rule_drafts (
     personal_owner_id text not null references users(id),
     id text not null,
+    scope_space_id text not null default '',
     name text not null,
     description text not null,
     revision integer not null check (revision > 0),
     primary key (personal_owner_id, id)
   );
+  create index personal_rule_drafts_scope on personal_rule_drafts(personal_owner_id, scope_space_id, id);
 `;
