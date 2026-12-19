@@ -29,6 +29,7 @@ import { createServer as createHttpServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import { invite, savePeers } from "../src/kernel/peers/peers.ts";
 import { setKey } from "../src/kernel/agent/ai/ai-keys.ts";
+import { recordModelSend } from "../src/kernel/agent/ai/model-sends.ts";
 import { pluginStore, readSettingsRecord, writeSettingsRecord } from "../src/kernel/modules/plugins/store.ts";
 import { registerFormats } from "../src/kernel/modules/plugins/catalog/formats.ts";
 import type { PluginManifest } from "../src/kernel/modules/plugins/registry.ts";
@@ -1578,6 +1579,16 @@ run(app.db, "update items set updated_at = ? where id = ?", ago(0, 6), ticketLin
       if (kind !== "ingest" && rnd() < 0.5) run(app.db, "insert into memory_recalls(memory_id,run_id,used,at,purpose) values(?,?,?,?,?)", "m_demo", id, rnd() < 0.4 ? 1 : 0, new Date(at).toISOString(), "answer");
       if (kind === "ingest" && rnd() < 0.5) run(app.db, "insert into memory_recalls(memory_id,run_id,used,at,purpose) values(?,?,?,?,?)", "m_demo", id, rnd() < 0.2 ? 1 : 0, new Date(at).toISOString(), "upkeep");
     }
+  }
+  for (const [daysAgo, count] of [3, 5, 7, 4].entries()) {
+    const at = Date.now() - daysAgo * 86400_000;
+    const decision = { at, site: "decision", task: "watch", provider: "demo", model: "model-b" } as const;
+    const agent = { at, site: "agent", task: "ask", provider: "codex", model: "model-a" } as const;
+    for (let i = 0; i < count; i++) recordModelSend(app, decision, "ok", { input: 850, output: 65 });
+    recordModelSend(app, { at, site: "oneoff", task: "embed", provider: "demo", model: "embedding-a" }, "ok", { input: 1200 });
+    for (let i = 0; i < count - 2; i++) recordModelSend(app, agent, "ok", { input: 18_400, output: 2150 });
+    if (daysAgo === 2) recordModelSend(app, decision, "refused");
+    if (daysAgo === 1) recordModelSend(app, agent, "failed");
   }
 }
 
