@@ -28,7 +28,7 @@ function agreeOn(answers: Answer[], count: number, agree: "all" | "majority" | "
 
 /** 一次请求仍可带多道题。下一级只问还没定下来的题，每题用自己的场景和门槛。 */
 export async function decideByTier(app: App, material: string | Record<string, unknown>, questions: Questions, opts: DecisionOptions,
-  route: string[], ask: (model: DecisionChoice, pending: Questions, timeoutMs: number) => Promise<Answers | null>): Promise<Answers | null> {
+  route: string[], ask: (model: DecisionChoice, pending: Questions, timeoutMs: number, tier: number, shadow: boolean) => Promise<Answers | null>): Promise<Answers | null> {
   const deadline = Date.now() + (opts.timeoutMs ?? BACKGROUND_TIMEOUT);
   const batch = questions.map(([name, question]) => {
     const { scene, ref, sources } = opts.scenes?.[name] ?? { ref: opts.ref };
@@ -47,7 +47,7 @@ export async function decideByTier(app: App, material: string | Record<string, u
     const pending = batch.filter(q => !results[q.name]);
     const entries: Questions = pending.map(q => [q.name, q.question]);
     const poll = async (models: DecisionChoice[], shadow: boolean) => {
-      const replies = await Promise.allSettled(models.map(model => ask(model, entries, timeout)));
+      const replies = await Promise.allSettled(models.map(model => ask(model, entries, timeout, index + 1, shadow)));
       for (const reply of replies) {
         if (reply.status !== "fulfilled" || !reply.value) continue;
         for (const q of pending) {
@@ -71,13 +71,13 @@ export async function decideByTier(app: App, material: string | Record<string, u
     const timedOut = replies.some(r => r.status === "rejected"
       && (r.reason instanceof AiRateLimitWaitExpired || r.reason.name === "TimeoutError"));
     for (const q of pending) {
-      const answers = q.votes.filter(v => v.tier === index + 1 && !v.shadow).map(v => v.answer);
+      const answers = q.votes.filter(v => v.tier === index + 1 && !v.shadow && (!opts.planVotes || v.answer.choice)).map(v => v.answer);
       const answer = agreeOn(answers, models.length, agree, q.stop);
       if (!answer) continue;
       const stop = typeof opts.stop === "function" ? opts.stop(answer)
         : !q.stop || (answer.choice === q.stop && answer.confidence >= q.threshold);
-      // 末级的场景仍按原规则改判。普通预判把握不足时，交还调用方。
-      if (stop || (index === route.length - 1 && (q.scene || answer.choice !== q.stop))) results[q.name] = answer;
+      // 末级把握不足时，由场景或判断方案按自己的门槛处理。
+      if (stop || (index === route.length - 1 && (q.scene || opts.planVotes || answer.choice !== q.stop))) results[q.name] = answer;
     }
     if (timedOut || replies.every(r => r.status === "rejected" || !r.value) || batch.every(q => results[q.name])) break;
   }
@@ -85,6 +85,11 @@ export async function decideByTier(app: App, material: string | Record<string, u
   // 同一题的原始回答一起落库。整批没能交给调用方时，保留答案但不标采用。
   await Promise.all(shadows);
   const complete = !opts.signal?.aborted && batch.every(q => results[q.name]);
+  // 方案要把所有题记到同一组，和原模型池共用记录逻辑。
+  if (opts.planVotes) {
+    for (const q of batch) for (const vote of q.votes) opts.planVotes.push({ name: q.name, ...vote });
+    return complete ? results : null;
+  }
   const snapshot = capMaterial(material), at = now();
   tx(app.db, () => {
     for (const q of batch) {

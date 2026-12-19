@@ -1,7 +1,18 @@
 import type { App } from "../../../core/app.ts";
 import { one } from "../../../core/db.ts";
+import { nameForOthers } from "../../../core/users.ts";
 import { truncate } from "../../../core/util.ts";
+import { classify } from "../../../kernel/modules/context-classes.ts";
+import { contextActive } from "../../../kernel/modules/context-state.ts";
+import { extensions } from "../../../kernel/modules/extension-points.ts";
+import { itemAccess } from "../../items/access.ts";
+import { getItem } from "../../items/store.ts";
+import type { Reading } from "../jobs/ingest-follow.ts";
+import type { IngestInput } from "../jobs/ingest-schedule.ts";
 import { batchPeople, chatOpenItems, chatProfile, lastFindings, mistakeLine, profileMistakes, type ProfileFact } from "../profiles.ts";
+import { getSource } from "../store.ts";
+import { chatIdOf } from "./chat-brief.ts";
+import { activeReadingPace } from "./reading-pace.ts";
 import { itemsFollowing } from "../../../loops/flows/follow/index.ts";
 
 /**
@@ -19,6 +30,42 @@ const LIMITS = { chatFacts: 12, people: 8, personFacts: 4, mistakes: 3, items: 1
 const GAP_WORDS: Record<string, string> = { purpose: "用途（purpose）", kind: "类型（kind）" };
 
 const factLine = (f: ProfileFact) => `${f.id} [${f.aspect}${f.topic ? `：${truncate(f.topic, 30)}` : ""}] ${truncate(f.text, 120)}${f.itemId ? `（事项 ${f.itemId}）` : ""} ${f.refs.slice(0, 2).join(" ")}`;
+
+/** 轻判按类别汇集整批背景，方便方案优先保留每个群的画像和发言人。 */
+export function ingestPrecheckContext(app: App, reading: Reading[], opts: {
+  userId: string; scope: string[] | null; readingTiers?: IngestInput["readingTiers"]; copyLines?: IngestInput["copyLines"];
+}) {
+  const { userId, scope, readingTiers, copyLines } = opts;
+  const chat: string[] = [], people = [`本人是${nameForOthers(app, userId)}`], items: string[] = [], findings: string[] = [], pace: string[] = [];
+  for (const { sourceId, from, to } of reading) {
+    const source = getSource(app, sourceId);
+    const title = `「${truncate(source.title, 40)}」`;
+    const choice = readingTiers?.[sourceId];
+    if (choice) {
+      const condition = choice.condition ?? (source.kind === "chat" && activeReadingPace(app, sourceId)?.condition);
+      pace.push(`${title}档位 ${choice.tier}（${choice.reason}）${condition ? `，临时条件「${condition}」` : ""}`);
+    }
+    const id = chatIdOf(source);
+    if (!id) continue;
+    if (contextActive("people")) {
+      const profile = chatProfile(app, id, userId, scope).facts.filter(f => f.aspect === "kind" || f.aspect === "purpose");
+      if (profile.length) chat.push(`${title}群画像 ${profile.map(f => truncate(f.text, 120)).join("，")}`);
+      const speakers = batchPeople(app, sourceId, from, { userId, scope, speakers: { to, lines: copyLines?.[sourceId] } }, LIMITS.people);
+      if (speakers.length) people.push(`${title}发言人 ${speakers.map(p =>
+        [p.name ?? p.id, ...p.facts.slice(0, 2).map(f => truncate(f.text, 100))].join(" ")).join("、")}`);
+    }
+    if (contextActive("items")) {
+      const linked = [...chatOpenItems(app, id, userId), ...extensions("ingestItemsFollowing").flatMap(f => f(app, sourceId, userId))];
+      const open = [...new Set(linked.map(i => i.id))].map(key => getItem(app, key))
+        .filter(i => !classify("items", i).length && (!scope || scope.includes(i.spaceId)) && itemAccess(app, userId, i, "read"));
+      if (open.length) items.push(`${title}未结事项\n${open.slice(0, LIMITS.items).map(i =>
+        `- ${truncate(i.title, 60)}（${i.status}${i.waitingOn ? `，等${i.waitingOn}` : ""}）${truncate(i.detail, 100)}`).join("\n")}`);
+    }
+    const recent = lastFindings(app, { chat: id }, userId, 5, scope);
+    if (recent.length) findings.push(`${title}最近的整理结果\n${recent.map(f => `- ${truncate(f.summary, 120)}`).join("\n")}`);
+  }
+  return { chat: chat.join("\n"), people: people.join("\n"), items: items.join("\n"), findings: findings.join("\n"), pace: pace.join("\n") };
+}
 
 function chatContext(app: App, sourceId: string, chat: string, from: number, userId: string, scope: string[] | null): string {
   const parts: string[] = [];

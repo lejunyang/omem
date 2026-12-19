@@ -26,7 +26,7 @@ export type DecisionSceneReport = {
 export type RouteResults = { completed: number; settled: number; pending: number };
 export type RouteClassReport = { classId: string; name: string; decision: RouteResults; static: RouteResults };
 export type DecisionModelReport = {
-  task: string; model: string; shadow: boolean; answers: number; agreement: number; misses: number; wasted: number;
+  task: string; questionId?: string; model: string; shadow: boolean; answers: number; agreement: number; misses: number; wasted: number;
 };
 export type DecisionReport = { days: number; scenes: DecisionSceneReport[]; routes: RouteClassReport[]; models: DecisionModelReport[] };
 
