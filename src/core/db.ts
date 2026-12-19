@@ -31,6 +31,7 @@ import { v292 } from "../kernel/db/migrations/0292.ts";
 import { v293 } from "../kernel/db/migrations/0293.ts";
 import { v294 } from "../kernel/db/migrations/0294.ts";
 import { v295 } from "../kernel/db/migrations/0295.ts";
+import { v296 } from "../kernel/db/migrations/0296.ts";
 
 export { FILL_WIKI_NODES, METRIC_ORIGIN_MIGRATION };
 
@@ -89,6 +90,7 @@ export const migrations: readonly string[] = [
   ...v293,
   ...v294,
   ...v295,
+  ...v296,
 ];
 
 /**

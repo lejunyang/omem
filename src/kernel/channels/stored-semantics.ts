@@ -28,10 +28,12 @@ export type StoredChannelSemantics = {
   channel: string;
   /** The ids the channel's settings name `userId` by; none when they name nobody so. */
   ownerIds(app: App, userId: string): StoredOwnerIds;
+  /** 采集时记录的是群聊还是单聊。没有采集记录时由材料自身判断。 */
+  capturedGroup(app: App, chatId: string): boolean | undefined;
   /** The authors of the unread lines assigned to this copy of the chat. */
   speakersFrom(app: App, sourceId: string, from: number): string[];
   /** Whether this person spoke or was mentioned since a timestamp or from a line of this copy. */
-  participatedSince(app: App, chatId: string, userId: string, ids: ReadonlySet<string>, since: number | { sourceId: string; from: number }): boolean;
+  participatedSince(app: App, chatId: string, userId: string, ids: ReadonlySet<string>, since: number | { sourceId: string; from: number }): "spoke" | "mentioned" | false;
   /** Whether a stored message from the owner carries the channel's mark of one sent for them (signed), not by their hand. */
   isSyntheticOwnerMessage(app: App, message: StoredOwnerMessage): boolean;
 };

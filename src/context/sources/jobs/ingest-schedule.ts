@@ -31,7 +31,7 @@ export function appendedText(app: App, id: string, lines: number, selected?: num
 
 export type AppendWindow = { ends: Record<string, number>; deadlines: Record<string, number>; merged?: boolean };
 type Append = { since: number; last: number; end: number };
-export type Pending = { source: Source; start: number; append?: Append; empty: number; fixed?: ReadingChoice; copyLines?: number[] };
+export type Pending = { source: Source; start: number; append?: Append; pin: ReturnType<typeof fixedReadingTier>; fixed?: ReadingChoice; copyLines?: number[] };
 
 /** Each automatic append keeps its own clock, even when a request brings the batch forward. */
 export function appendDeadline(app: App, id: string, start: number, { since, last, end }: Append, tier?: ReadingChoice["tier"]) {
@@ -60,14 +60,14 @@ const CONDITION_LIMIT = 12;
 
 /** 同一批已经等过的行不再送判。命中后即使又来一行，也保留这次提前读。 */
 export function planAppend(app: App, userId: string, pending: Pending, input: IngestInput, window: AppendWindow, checks: ConditionCheck[]) {
-  const { source, fixed, empty, append, copyLines } = pending;
+  const { source, fixed, pin, append, copyLines } = pending;
   const id = source.id, start = input.sourceStarts![id];
   const tiers = input.readingTiers!;
   if (fixed) {
     tiers[id] = fixed;
     return;
   }
-  const { choice, temporary } = scheduledReading(app, source, userId, start, empty, append && tiers[id]);
+  const { choice, temporary } = scheduledReading(app, source, userId, start, pin, append && tiers[id]);
   tiers[id] = choice;
   if (!append || !temporary?.condition || choice.mode === "condition") return;
   const from = window.ends[id] === undefined ? start : window.ends[id] + 1;
@@ -130,7 +130,7 @@ export async function beforeReading(ctx: RunContext) {
     }
     const source = getSource(app, id);
     const start = input.sourceStarts![id], last = Date.parse(source.updatedAt);
-    const reading = scheduledReading(app, source, userId, start, fixedReadingTier(app, id).empty).choice;
+    const reading = scheduledReading(app, source, userId, start, fixedReadingTier(app, id)).choice;
     input.readingTiers![id] = reading;
     deadlines[id] = appendDeadline(app, id, start, { since: Number(source.meta.unreadSince ?? last), last, end: ends[id] }, reading.tier);
     changed = true;

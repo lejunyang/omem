@@ -1,5 +1,5 @@
 {
-  "sqliteVersion": 295,
+  "sqliteVersion": 296,
   "objects": [
     {
       "name": "chunks_fts",
@@ -833,7 +833,7 @@
       "references": [
         {
           "file": "src/context/sources/intake/attention.ts",
-          "line": 366,
+          "line": 369,
           "static": true
         }
       ]

@@ -229,7 +229,7 @@ export function insightBreakdown(app: App, viewer: string, input: Filters, metri
   const offset = Math.max(0, Math.floor(opts.offset ?? 0) || 0);
   let previous = m?.previous;
   // Against the period before, unless the section already compared it (or the number has no earlier self).
-  if (previous === undefined && m && !/^(knowledge:(lessons|pages|read|unopenedPages|idleMemories)|distill:waitingForUse$|usage:(week|day):|tokens:top:)/.test(metricKey) && !/:\d{4}-\d{2}-\d{2}/.test(metricKey)) {
+  if (previous === undefined && m && !/^(knowledge:(lessons|pages|read|unopenedPages|idleMemories)|distill:waitingForUse$|usage:(week|day):|tokens:top:|yield:pace:store)/.test(metricKey) && !/:\d{4}-\d{2}-\d{2}/.test(metricKey)) {
     try {
       const before = entryFor(app, viewer, { ...e.input, from: dayAdd(e.f.from, -e.f.days), to: dayAdd(e.f.from, -1), compare: false });
       const p = built(app, before, list, id, opts.params?.[id]).metrics.find(x => x.key === metricKey);

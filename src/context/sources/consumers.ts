@@ -21,7 +21,7 @@ export const consumers: readonly ConsumerDeclaration[] = [
       { kind: "items", required: false }, { kind: "lines", required: false },
       { kind: "asks", required: false }, // 精读抽查给决策记录标注结果。
     ],
-    files: ["jobs/ingest.ts", "jobs/ingest-schedule.ts", "jobs/ingest-follow.ts", "intake/reading-tier.ts", "intake/reading.ts", "intake/reading-pace.ts", "intake/ingest-context.ts", "intake/ingest-result.ts"],
+    files: ["jobs/ingest.ts", "jobs/ingest-schedule.ts", "jobs/ingest-follow.ts", "intake/reading-tier.ts", "intake/reading.ts", "intake/reading-pace.ts", "intake/reading-store.ts", "intake/ingest-context.ts", "intake/ingest-result.ts"],
   },
   // jobs/ingest.ts / archivist.md：classify_source 改归属。
   {

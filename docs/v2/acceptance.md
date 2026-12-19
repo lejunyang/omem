@@ -5589,6 +5589,8 @@ PATH 上 aad 先找到的是 osdk 的 shim（在宿主上能用）时，执行�
 | ig-02f | 让常规群精读 3 次，穿插预判跳过。再试第 2 次有结果。降档后分别试发言、被 @ 和关联未结事项。 | 连续 3 次没有结果才按汇总排队，预判跳过不计。发言或被 @ 会清零次数，关联未结事项或关注、精读有结果也会清零。跟档、手动固定和关闭自动降档的会话保持原档。 | `test/context/sources/import/reading-pace.test.ts` |
 | ig-02g | 给聊天设临时档位，再设“提到上线回滚”这个条件。让决策模型回答有、没有或不可用。一天内命中 13 次。 | 临时档位到期自动恢复，手动固定优先。条件命中时立即精读，任务带条件原文，每天另计 12 次。第 13 次、没命中或拿不到结论时按原档位排队。 | `test/context/sources/import/reading-pace.test.ts` |
 | ig-02h | 成员和精读分别调用 `set_reading_pace`，再查材料详情，用 `readingTemp: null` 取消。 | 成员只能设可读会话，精读限本轮材料。只入库或超过 168 小时的设置被拒绝。详情返回连续次数和临时设置，设置和取消各有审计。数据页按可读范围统计自动降档和生效中的临时设置。 | `test/context/sources/import/reading-pace-tool.test.ts`、`test/loops/insights/insights-yield.test.ts` |
+| ig-02i | 给本人和成员各放一批连续读空的汇总群，混入单聊、手动固定、近 30 天发言或被 @、关联事项、关注和规则的会话。连续跑两次周任务，再把门槛设为 0。 | 每人每空间只收到一批符合条件的群，按次数取前 20 个。成员个人提议只给成员看。门槛为 0 时停止提议。 | `test/context/sources/import/reading-store.test.ts` |
+| ig-02j | 分别整批采纳、排除一个群后采纳，再追加 @ 消息，查详情和精读行，撤销后重试。 | 采纳的群停止排精读，详情显示固定来源，只给被 @ 的人提示。精读行按权限统计固定数、其中采纳数和待决定的会话数。撤销只恢复采纳的群，读空清零，30 天内跳过。 | `test/context/sources/import/reading-store.test.ts`、`test/loops/insights/insights-yield.test.ts` |
 | ig-03 | 设置 → 通知与打扰 → 事项提醒推到飞书：成员默认关；本人打开某位成员；本人关掉自己的 | 成员的整理提醒只在网页列表、飞书没收到；打开后下一条推到他的飞书；本人关掉自己后整理提醒只在网页；对话里要的提醒、审批卡照常推；成员改这个设置得到 403 | `test/context/items/item-push.test.ts` |
 | ig-04 | 成员没登录 AI，他的个人空间有新材料、有到期的事项 | 整理和事项收尾借本人账号跑完，他没收到登录卡或“用你自己的账号”的提醒；他登录后下一次用他自己的 | `test/kernel/agent/accounts/member-ai.test.ts`、`test/context/items/item-expiry.test.ts` |
 | ig-05 | 本人和两位成员都采同一个群，群里来一条 @ 其中一位成员的消息 | 只起一次整理；`chat_reads` 能查到读它的运行；被 @ 的成员名下多一件事项，本人没有；另两份副本的游标前进、之后不重复整理；只有一人采集的群和私聊照旧 | `test/context/sources/chat/chat-copies.test.ts`；真实 Agent 待验 |
