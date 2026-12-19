@@ -430,6 +430,15 @@ HTTP 请求通过认证后才有用户身份。本机免登录由认证入口判
 
 `GET /api/me/sessions/settings` 兼容原响应。传 `?space=` 后先检查读权限，再返回 `spaceOthers` 和 `level`。空间覆盖写入原来的 `spaces.settings`，个人选择仍在 `users.settings`，无须搬数据。
 
+### 精读判断方案
+
+| 接口 | 权限 | 处理依据 |
+| --- | --- | --- |
+| `GET /api/ai/decision/plans` | `self` | 看对登录用户生效的判断方案和各层版本。指定会话时须能读到对应材料 |
+| `PUT /api/ai/decision/plans` | `self` | 有 `settings.manage` 可改全局或会话，成员只能改自己的题。服务端按登录用户确定成员编号 |
+| `POST /api/ai/decision/plans/replay` | `self` | 按保存时的权限试算，只取登录用户自己可读的运行。单会话方案只算该会话单独轻判的批次 |
+| `POST /api/ai/decision/plans/revert` | `self` | 按保存时的权限在 7 天内恢复该层的上一版 |
+
 ## 6. 谁能看成员的个人空间
 
 `members.ownerSeesPersonal` 是实例设置。旧配置和普通新安装默认开，只有实例主人能改。关闭时，实例管理权保留，空间读写只包括自己的个人空间、共享空间。账号接口 `/api/auth/account` 告诉成员当前状态。

@@ -1,0 +1,75 @@
+import { all, one } from "../../../core/db.ts";
+import { HttpError, newId, now } from "../../../core/util.ts";
+import { spaceHome } from "../../identity/context-ownership.ts";
+import { listVisibleProposals, readProposalDetail } from "../../proposals/service.ts";
+import type { Proposal, ProposalKind } from "../../proposals/types.ts";
+import { batchChats, preparePlanChange, revertPlanLayer, undoWindow, writePlanLayer, type PlanChange } from "./layers.ts";
+import { proposePlan } from "./manage.ts";
+import { replayDecisionPlan } from "./replay.ts";
+
+const kind = "decision-plan";
+type Change = PlanChange & { replay: Awaited<ReturnType<typeof replayDecisionPlan>> };
+
+function summary(p: Proposal) {
+  const { reason, replay: r } = p.change as Change;
+  return `${reason}\n最近 7 天重算 ${r.recomputed} 组，多读 ${r.more} 组，少读 ${r.less} 组，其中抽查漏看 ${r.missed} 组。另有 ${r.unavailable} 组没法重算。`;
+}
+
+export const decisionPlanProposalKind: ProposalKind = {
+  id: kind, label: "判断方案", store: "proposals", schema: proposePlan,
+  async create(app, input, caller) {
+    const row = one<{ space_id: string; input: string }>(app.db,
+      "select space_id,input from runs where id=? and kind='ingest' and user_id=?", caller.runId, caller.userId);
+    if (!row) throw new HttpError(403, "只有精读运行可以提议改判断方案");
+    const { task, scope, chat, reason, ...patch } = input as typeof proposePlan._output;
+    if (scope === "chat" && (!chat || !batchChats(app, task, row.input).includes(chat)))
+      throw new HttpError(403, "精读只能提议改这批正在读的会话");
+    const change = { task, scope, scope_id: scope === "chat" ? chat! : "", patch, reason };
+    const { plan } = preparePlanChange(app, change, null);
+    const replay = await replayDecisionPlan(app, task, plan, { userId: caller.userId, chatId: change.scope_id || undefined });
+    const home = spaceHome(app, row.space_id);
+    return {
+      ref: { kind, id: newId("p") }, to: { level: "library" },
+      from: home?.level === "personal" ? { ...home, spaceId: row.space_id } : { level: "space", spaceId: row.space_id },
+      title: `修改${change.scope_id || "全局"}的精读轻判方案`, change: { ...change, replay },
+      origin: { type: "agent", ...caller }, evidence: { refs: [] }, state: "pending", nativeState: "pending",
+      version: "", decision: null, decided: null, expiresAt: null, undoUntil: null, resultRefs: [], createdAt: now(),
+    };
+  },
+  list: (app, query, caller) => listVisibleProposals(app, caller, { ...query, kind }),
+  read: (app, id, caller) => readProposalDetail(app, caller, { kind, id }),
+  // 方案按当前用户和会话读取，含抽查组号的提议只给提出者和决定者。
+  visibleTo: (_app, _userId, entries) => entries.map(() => false),
+  // 通路从确定决定权到插入提议同步执行。并发回放完成后，在这里占用最后的名额。
+  decision(app, p) {
+    if (p.state === "draft") {
+      const { task } = p.change as Change;
+      const pending = all<{ change: string }>(app.db, "select change from proposals where kind=? and state='pending'", kind);
+      if (pending.filter(row => JSON.parse(row.change).task === task).length >= 3)
+        throw new HttpError(409, "这个任务已有 3 条待决定的判断方案提议，请先处理一条");
+    }
+    return { action: "settings.manage" };
+  },
+  // 创建时在回放前校验补丁，采纳时在写入事务中与当前版本合并。
+  async validate() {},
+  async preview(_app, p) {
+    const { patch, replay } = p.change as Change;
+    return [
+      { label: "修改内容", before: null, after: JSON.stringify(patch, null, 2) },
+      { label: "回放", before: null, after: [summary(p), ...replay.missedGroups].join("\n") },
+    ];
+  },
+  commit(app, p, caller, action, note) {
+    const change = p.change as Change;
+    if (action === "adopt") {
+      const { next } = preparePlanChange(app, change, null);
+      const id = writePlanLayer(app, { ...next, reason: change.reason }, "proposal", caller.userId);
+      return { resultRefs: [id], undoUntil: new Date(Date.now() + undoWindow).toISOString() };
+    }
+    if (action === "undo") {
+      revertPlanLayer(app, change, caller.userId, note, p.resultRefs[0]);
+      return { resultRefs: p.resultRefs, undoUntil: null };
+    }
+  },
+  summary: p => ({ text: summary(p), link: null }),
+};

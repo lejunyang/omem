@@ -5,7 +5,7 @@ import { accessibleSpaces, OWNER, personalSpaceId, userName } from "../../../cor
 import { can } from "../../identity/permissions.ts";
 import { trimTools } from "../../identity/tools.ts";
 import { HttpError, newId, now, truncate } from "../../../core/util.ts";
-import { ROLE_TOOLS, TOOL_GROUPS, WORK_BOARD_TOOLS } from "../../../agents/tool-help.ts";
+import { DECISION_PLAN_TOOLS, ROLE_TOOLS, TOOL_GROUPS, WORK_BOARD_TOOLS } from "../../../agents/tool-help.ts";
 import { addRunEvent, createRun, flushRunText, getRun, setRunOutput } from "../run/runs.ts";
 import { callTool, dropUnavailable, mcpTools, toolList } from "../../../agents/tools.ts";
 import type { ToolContext } from "../../tools/context.ts";
@@ -31,7 +31,7 @@ import type { ToolContext } from "../../tools/context.ts";
  * test/kernel/peers/peer-tools.test.ts fails when a new tool is in neither this list nor PEER_ALLOWED.
  */
 export const PEER_DENY = new Set([
-  ...WORK_BOARD_TOOLS, "start_long_task", "message_supervisor",
+  ...WORK_BOARD_TOOLS, ...DECISION_PLAN_TOOLS, "start_long_task", "message_supervisor",
   "propose_directions", "trial_report", "read_ledger", "record_finding", "revise_study_finding", "queue_study_fixes", "close_direction", "study_push",
   "report_rule_failure",
   "lark_send", "lark_react", "meeting_suggest", "lark_card", "request_command_approval", "lark_send_file", "lark_message_file", "lark_chat_history", "lark_read", "lark_write", "lark_invite", "lark_chat_create", "lark_doc_fetch", "lark_doc_create", "lark_doc_update", "lark_doc_move", "lark_doc_copy", "lark_doc_authorize", "lark_wiki_crawl",

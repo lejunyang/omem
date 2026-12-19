@@ -270,6 +270,11 @@ export function prepareRun(
   }
   if (!guestSpec) for (const t of input.addTools ?? []) tools.add(t);
   if (guest || input.guestTurn) tools.delete("collect_eval_case");
+  const planChat = roleName === "assistant" && !spec && input.scene?.chat && !input.guestTurn && !input.shadow;
+  const planBatch = roleName === "ingest" && input.runId && !input.shadow;
+  if (!planChat) tools.delete("save_decision_plan");
+  if (!planBatch) tools.delete("propose_decision_plan");
+  if (!planChat && !planBatch) tools.delete("read_decision_plan");
   if (input.guestTurn || spec || roleName !== "assistant" || input.shadow || input.scene?.chat !== true)
     for (const t of ["browser_tabs", "browser_read", "browser_act", "browser_fetch", "browser_wait", "browser_tabs_overview", "browser_tabs_propose"]) tools.delete(t);
   // A replay arm reads and nothing else, whatever its role or profile may do elsewhere.

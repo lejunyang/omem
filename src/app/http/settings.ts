@@ -1,5 +1,6 @@
 import { registerMemberModelRoutes } from "../../kernel/agent/http/member-models.ts";
 import { registerDecisionRecordRoutes } from "../../kernel/asks/http/decision-records.ts";
+import { registerDecisionPlanRoutes } from "../../kernel/asks/http/decision-plans.ts";
 import { groupsSchema, policySchema } from "../../kernel/agent/ai/ai-policy-schema.ts";
 import { policyBackends, policyUsage, validatePolicy } from "../../kernel/agent/prompt/ai-policy.ts";
 import { classIds, runClasses } from "../../kernel/agent/run/run-classes.ts";
@@ -288,6 +289,7 @@ export async function registerSettingsRoutes(server: FastifyInstance, app: App) 
     return (await import("../../kernel/asks/decision-log.ts")).decisionReport(app, b);
   });
   registerDecisionRecordRoutes(server, app);
+  registerDecisionPlanRoutes(server, app);
 
   server.post("/api/ai/policy/propose", async req => {
     const { startPolicyDraft, policyText } = await import("../../kernel/agent/prompt/ai-policy-proposal.ts");

@@ -31,6 +31,8 @@ export const CODE_STARTERS = ["delegate_code", "review_branch", "continue_code_r
 
 /** Local conversation work. The writes require run_agent; none are lent to workers. */
 export const WORK_BOARD_TOOLS = ["dispatch_work", "work_status", "work_review", "work_cancel"];
+// 只给主助手对话和精读批次。它们是可选工具，不属于角色必须交结果的 ROLE_TOOLS。
+export const DECISION_PLAN_TOOLS = ["read_decision_plan", "save_decision_plan", "propose_decision_plan"];
 export const WEB_TOOL_NAMES = ["web_search", "web_read", "web_research", "web_research_status"] as const;
 
 export const ROLE_TOOLS = ["pair_progress", "pair_note", "pair_verdict", "pair_look", "pair_merge","submit_tab_plan", "name_work_branch", "claim_commits", "note_item_change", "submit_item_step", "describe_source", "classify_source", "propose_archive_rule", "review_notes", "review_memories", "settle_items", "submit_review", "submit_change_points", "review_task", "code_workspace", "rule_review", "propose_knowledge_mapping", "plan_tasks", "finish_task", "report_task", "ask_reviewer", "dispatch_tasks", "verify_tasks", "plan_review", "rule_dispute", "attach_artifact", "report_tests", "submit_brief", "meeting_suggest", "submit_playbook", "review_reply_outcomes", "submit_line_state", "propose_lines", "meeting_outcomes", "read_flow_object", "submit_flow_reconcile", "update_situation", "escalate_situation", "mark_situation", "read_situation_review", "propose_situation", "sync_assigned_item", "first_look_outcome", "listen_triage"];
@@ -77,7 +79,7 @@ export const TOOL_GROUPS: { capability: ToolCapability; id: string; label: strin
   { id: "skills", capability: "agents.manage", label: "技能与档案", doc: "agents", tools: ["list_skills", "read_skill", "save_skill", "share_skill", "organize_skills", "save_agent", "propose_profile_change", "read_change", "revise_proposal"] },
   { id: "browser", capability: "owner", label: "本人的浏览器", doc: "browser", tools: ["browser_tabs", "browser_read", "browser_act", "browser_fetch", "browser_wait", "browser_replay", "browser_login_state", "browser_login_propose", "browser_login_switch", "browser_tabs_overview", "browser_tabs_propose", "submit_tab_plan"] },
   { id: "remote", capability: "owner", label: "远程操作的录制，借用别人的浏览器资料", doc: "remote", tools: ["list_recordings", "read_recording", "propose_operation_rule", "borrow_browser_profile"] },
-  { id: "ask", capability: "owner", label: "问人与通知", doc: "owner", tools: ["ask_user", "ask_member_progress", "wait_answer", "withdraw_ask", "suggest_next", "say", "show", "ui_page", "notify", "stay_quiet"] },
+  { id: "ask", capability: "owner", label: "问人、通知与判断方案", doc: "owner", tools: ["ask_user", "ask_member_progress", "wait_answer", "withdraw_ask", "suggest_next", "say", "show", "ui_page", "notify", "stay_quiet", ...DECISION_PLAN_TOOLS] },
   { id: "wake", capability: "owner", label: "唤醒、规则与在跟的问题", doc: "owner", tools: ["wake", "cancel_wake", "track_problem", "list_rules", "save_rule", "report_rule_failure", "act_as", "save_situation", "start_situation", "update_situation", "escalate_situation", "mark_situation", "propose_situation", "propose_probe", "first_look_outcome"] },
   { id: "coding", capability: "code.delegate", label: "编码交办与跟进", doc: "code", tools: ["propose_repo_lesson", "delegate_code", "review_branch", "share_review", "continue_code_run", "revise_finding", "stop_code_run", "resplit_change_points", "retry_code_progress", "apply_code_run", "settle_code_task"] },
   { id: "improve", capability: "code.delegate", label: "改进循环：度量、留下或回退", doc: "code", tools: ["improve_start", "improve_round", "improve_status"] },
