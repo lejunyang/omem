@@ -11,6 +11,8 @@ import "./styles.css";
 const routes: RouteRecordRaw[] = [
   view("/quality", () => import("./modules/sources/views/Quality.vue")),
   view("/insights", () => import("./modules/insights/views/Insights.vue")),
+  // 判断记录: what the decision model was asked, with what material, and what it answered (owner only).
+  view("/decisions", () => import("./modules/insights/views/DecisionRecords.vue")),
   // The start page: the work lines, by time and by stage (views/Work.vue); a line's or work item's own page.
   view("/", () => import("./modules/work/views/Work.vue")),
   view("/work/:id", () => import("./modules/work/views/WorkDetail.vue"), "/work"),
@@ -87,7 +89,7 @@ setNavigation((to) => void router.isReady().then(() => router.replace(to)));
 // After the first view has settled, pull every other chunk at idle; a share link or a login page
 // (opened by someone who may never see the app) does not.
 const BARE_START = /^\/(share\/|login|cli-login)/;
-router.isReady().then(() => !BARE_START.test(router.currentRoute.value.path) && preloadWhenIdle(["/", "/work", "/ask", "/graph", "/wiki", "/items", "/code", "/code/designs", "/code/reqs", "/memory", "/sources", "/sources/kb", "/learn", "/plugin", "/runs", "/remote", "/agents", "/evolution", "/rules", "/rules/archive", "/rules/probes", "/flows", "/notifications", "/settings", "/listen", "/account"]));
+router.isReady().then(() => !BARE_START.test(router.currentRoute.value.path) && preloadWhenIdle(["/", "/work", "/ask", "/graph", "/wiki", "/items", "/code", "/code/designs", "/code/reqs", "/memory", "/sources", "/sources/kb", "/learn", "/plugin", "/runs", "/remote", "/agents", "/evolution", "/decisions", "/rules", "/rules/archive", "/rules/probes", "/flows", "/notifications", "/settings", "/listen", "/account"]));
 
 // After the service is updated, chunks the open page knows by their old names are gone. Opening a
 // view that needs one reloads once (the new index points at the new chunks); a part of a page that

@@ -181,6 +181,8 @@ const grouped = computed(() => {
   for (const m of report.value?.models ?? []) by.set(m.task, [...(by.get(m.task) ?? []), m]);
   return [...by].map(([task, rows]) => ({ task, rows: [...rows].sort((a, b) => Number(a.shadow) - Number(b.shadow) || b.answers - a.answers) }));
 });
+/** One row of the results opens 判断记录 on the same task, question and model. */
+const recordsLink = (m: DecisionReport["models"][number]) => ({ path: "/decisions", query: { task: m.task, ...(m.questionId ? { scene: m.questionId } : {}), model: m.model, range: "30d" } });
 const pct = (n: number, of: number) => (of ? `${Math.round((100 * n) / of)}%` : "—");
 </script>
 
@@ -251,7 +253,7 @@ const pct = (n: number, of: number) => (of ? `${Math.round((100 * n) / of)}%` : 
     </template>
 
     <div class="results">
-      <div class="row wrap"><strong class="small">各模型的结果</strong><span class="muted small">最近 30 天</span><span class="spacer" /><button class="btn ghost sm" type="button" :disabled="reportLoading" @click="loadReport">刷新</button></div>
+      <div class="row wrap"><strong class="small">各模型的结果</strong><span class="muted small">最近 30 天</span><span class="spacer" /><router-link class="small" :to="{ path: '/decisions', query: { range: '30d' } }">看判断记录</router-link><button class="btn ghost sm" type="button" :disabled="reportLoading" @click="loadReport">刷新</button></div>
       <Skeleton v-if="reportLoading && !report" :rows="3" />
       <p v-else-if="reportError" class="hint" role="alert">读不到结果：{{ reportError }}</p>
       <p v-else-if="report && !grouped.length" class="small muted">最近 30 天还没有决策记录。</p>
@@ -261,7 +263,7 @@ const pct = (n: number, of: number) => (of ? `${Math.round((100 * n) / of)}%` : 
           <tbody v-for="g in grouped" :key="g.task">
             <tr class="task-row"><th colspan="5" scope="rowgroup">{{ taskName(g.task) }}<span v-if="taskName(g.task) !== g.task" class="mono muted task-id">{{ g.task }}</span></th></tr>
             <tr v-for="m in g.rows" :key="`${m.model}|${m.shadow}|${m.questionId ?? ''}`" :class="{ shadow: m.shadow }">
-              <th scope="row" class="col-model"><span class="model-cell"><span class="model-name" :title="modelLabel(m.model)">{{ modelLabel(m.model) }}</span><code v-if="m.questionId" class="muted small">{{ m.questionId }}</code><span v-if="m.shadow" class="badge">影子</span></span></th>
+              <th scope="row" class="col-model"><span class="model-cell"><router-link class="model-name" :to="recordsLink(m)" :title="`看 ${modelLabel(m.model)} 的判断记录`">{{ modelLabel(m.model) }}</router-link><code v-if="m.questionId" class="muted small">{{ m.questionId }}</code><span v-if="m.shadow" class="badge">影子</span></span></th>
               <td>{{ m.answers }}</td>
               <td>{{ m.agreement }}<span class="muted pct"> · {{ pct(m.agreement, m.answers) }}</span></td>
               <td>{{ m.misses }}</td>
