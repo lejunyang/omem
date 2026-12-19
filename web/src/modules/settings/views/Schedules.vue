@@ -10,6 +10,7 @@ import { moduleOn, kindOn, hasPerm } from "../../../lib/caps";
 import CronEditor from "../../runs/components/CronEditor.vue";
 import Icon from "../../../ui/Icon.vue";
 import SetCard from "../components/SetCard.vue";
+import UiSegmented from "../../../ui/UiSegmented.vue";
 import SetRow from "../components/SetRow.vue";
 import ReadingTiers from "../components/ReadingTiers.vue";
 import Skeleton from "../../../ui/Skeleton.vue";
@@ -127,6 +128,16 @@ async function saveCoverage(key: "nightly" | "perSpace", event: Event) {
 async function saveHeartbeat(patch: { gate?: "off" | "decision"; sweepHours?: number }) {
   await saveConfig({ heartbeat: { ...config.value.heartbeat, ...patch } }, "已保存巡检预筛设置");
 }
+/** Who looks at new material that bears on watched items (`supervise.heartbeat.material`): 精读 alongside its reading, or a patrol of its own. */
+const MATERIAL = [
+  { value: "ingest" as const, label: "精读时一起看", title: "精读已经带着这件事排队或读过时，由精读判断要不要提醒你" },
+  { value: "agent" as const, label: "巡检另起一次", title: "巡检照旧单独看这批材料，再决定要不要提醒你" },
+];
+const materialHint = { ingest: "精读带着这件事排队或读过时由它判断要不要提醒，巡检不再另看一遍", agent: "巡检单独再看一遍这批材料，多花一次运行" } as const;
+async function saveMaterial(material: "ingest" | "agent") {
+  const supervise = config.value.supervise ?? {};
+  await saveConfig({ supervise: { ...supervise, heartbeat: { ...supervise.heartbeat, material } } }, material === "ingest" ? "和在盯的事有关的新消息由精读一起看" : "和在盯的事有关的新消息由巡检另起一次看");
+}
 async function saveSweepHours(raw: string) {
   const n = Number(raw);
   if (!raw.trim() || !Number.isFinite(n) || n < 1 || n > 72) return toast("小时数要在 1 到 72 之间", "error");
@@ -205,6 +216,9 @@ async function saveIngest(key: "chatLines" | "chatChars" | "chatWaitMinutes", e:
             <SetRow label="先预筛新材料">
               <template #hint><span>先让决策模型看新材料和关注、等待中的事项有没有关系，没关系就不启动助手；没配决策模型时不起作用（<RouterLink :to="{ path: '/settings', query: { tab: 'agents', section: 'decision' } }">AI → 决策</RouterLink>）</span></template>
               <UiCheckbox :model-value="config.heartbeat.gate === 'decision'" switch aria-label="先预筛新材料" @change="(v) => saveHeartbeat({ gate: v ? 'decision' : 'off' })" />
+            </SetRow>
+            <SetRow label="新消息里和在盯的事有关的" :hint="materialHint[config.supervise?.heartbeat?.material === 'agent' ? 'agent' : 'ingest']">
+              <UiSegmented :model-value="config.supervise?.heartbeat?.material ?? 'ingest'" size="sm" aria-label="新消息里和在盯的事有关的" :options="MATERIAL" @change="(v) => saveMaterial(v)" />
             </SetRow>
             <SetRow label="跳过的材料隔几小时完整补看" hint="1–72">
               <input class="input set-num" type="number" inputmode="decimal" min="1" max="72" step="any" aria-label="完整补看的间隔（小时）" :value="config.heartbeat.sweepHours" @change="saveSweepHours(($event.target as HTMLInputElement).value)" />
