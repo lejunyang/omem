@@ -26,7 +26,9 @@ export const decisionPlanProposalKind: ProposalKind = {
       throw new HttpError(403, "精读只能提议改这批正在读的会话");
     const change = { task, scope, scope_id: scope === "chat" ? chat! : "", patch, reason };
     const { plan } = preparePlanChange(app, change, null);
-    const replay = await replayDecisionPlan(app, task, plan, { userId: caller.userId, chatId: change.scope_id || undefined });
+    const replay = await replayDecisionPlan(app, task, plan, {
+      userId: caller.userId, chatId: change.scope_id || undefined, enable: patch.enable,
+    });
     const home = spaceHome(app, row.space_id);
     return {
       ref: { kind, id: newId("p") }, to: { level: "library" },
