@@ -20,7 +20,7 @@ export const consumers: readonly ConsumerDeclaration[] = [
       { kind: "work", required: false }, { kind: "cases", required: false }, { kind: "memory", required: false },
       { kind: "items", required: false }, { kind: "lines", required: false },
     ],
-    files: ["jobs/ingest.ts"],
+    files: ["jobs/ingest.ts", "intake/reading-tier.ts"],
   },
   // jobs/ingest.ts / archivist.md：classify_source 改归属。
   {

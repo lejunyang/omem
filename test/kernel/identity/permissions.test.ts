@@ -79,6 +79,25 @@ describe("roles and permissions", async () => {
     fetch(base + path, { ...init, headers: { authorization: `Bearer ${tokens[user]}`, ...(init.body ? { "content-type": "application/json" } : {}), ...(init.headers as Record<string, string>) } });
   const json = async (user: string, path: string, init: RequestInit = {}) => (await as(user, path, init)).json();
 
+  it("材料详情按访问者显示精读档位，固定和解除沿用改关注级别的权限", async () => {
+    const { id } = upsertSource(app, { spaceId: "team", kind: "chat", title: "项目 A", uri: "chat:project-a", text: "周五交付" });
+    const path = "/api/sources/" + id;
+    const put = (readingTier: string | null) => ({ method: "PUT", body: JSON.stringify({ readingTier }), headers: { "content-type": "application/json" } });
+    expect((await as("ann", path + "/attention", put("normal"))).status).toBe(403);
+    expect((await json("bob", path + "/attention", put("follow"))).readingTier)
+      .toEqual({ tier: "follow", reason: "成员手动固定", fixed: true, readsToday: 0 });
+    expect((await fetch(base + path + "/attention", put("normal"))).status).toBe(200);
+    expect((await json("bob", path + "/attention", put(null))).readingTier)
+      .toMatchObject({ tier: "normal", reason: "本人手动固定", fixed: true });
+    expect((await json("ann", path)).readingTier.tier).toBe("normal");
+    expect((await fetch(base + path + "/attention", put(null))).status).toBe(200);
+    expect((await json("bob", path)).readingTier).toMatchObject({ tier: "digest", fixed: false });
+    const other = upsertSource(app, { spaceId: "team", kind: "work", title: "口径", uri: "work/数据/口径/项目A.md", text: "按自然月统计" });
+    const otherPath = "/api/sources/" + other.id;
+    expect(await json("bob", otherPath)).not.toHaveProperty("readingTier");
+    expect((await as("bob", otherPath + "/attention", put("follow"))).status).toBe(400);
+  });
+
   it("preserves the four original roles' representative route responses", async () => {
     for (const [path, expected] of [
       ["/api/work", [200, 403, 403, 403]],

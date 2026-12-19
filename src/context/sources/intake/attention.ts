@@ -8,6 +8,7 @@ import { catalog, catalogSourceChanged, nodePath, ROW_SQL, sourcesUnder, type Ca
 import { timed } from "../../../kernel/base/diagnostics/loop-monitor.ts";
 import { spacePredicate } from "../../../kernel/identity/permissions.ts";
 import type { UpsertInput } from "../store.ts";
+import type { ReadingTier } from "./reading-tier.ts";
 
 /**
  * How much an original matters to the owner. Not every collected document or chat deserves the same
@@ -34,6 +35,19 @@ export const LEVEL_WEIGHT: Record<Level, number> = { focus: 1.6, normal: 1, refe
 export const NOTE_WEIGHT = { outdated: 0.5, wrong: 0.35, key: 1.3, note: 1, exclude: 0.2 } as const;
 
 const RANK: Record<SetBy, number> = { rule: 0, agent: 1, member: 2, owner: 3 };
+
+export function fixedReadingTier(app: App, id: string) {
+  return one<{ tier: ReadingTier | null; by: SetBy | null }>(app.db,
+    "select reading_tier as tier, reading_tier_by as by from sources where id = ?", id)!;
+}
+
+export function setReadingTier(app: App, id: string, tier: ReadingTier | null, by: "owner" | "member") {
+  const fixed = fixedReadingTier(app, id);
+  if (fixed.by && RANK[fixed.by] > RANK[by]) return false;
+  run(app.db, "update sources set reading_tier = ?, reading_tier_by = ? where id = ?", tier, tier && by, id);
+  app.emit({ type: "changed", entity: "source", id });
+  return true;
+}
 
 /**
  * The level that counts for a source: its own, unless a folder above it (a catalog node, see
