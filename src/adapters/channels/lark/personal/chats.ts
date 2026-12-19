@@ -144,7 +144,7 @@ export function capturedChats(app: App) {
       from: r.oldest_ms ? new Date(r.oldest_ms).toISOString() : null,
       // Only chats with history requested can be backfilling; the full status costs a count per chat.
       backfilling: r.backfill_to_ms != null && backfillStatus(app, r.chat_id).pending,
-      /** What the chat's commands set for the bot's answers there (/context, /mode, /idle, /as); null when nothing. The space is `spaceId`. */
+      /** What the chat's commands set for the bot's answers there (/context, /mode, /idle, /as, /guest); null when nothing. The space is `spaceId`. */
       answering: answering.get(r.chat_id) ?? null,
     };
   });
@@ -152,7 +152,7 @@ export function capturedChats(app: App) {
 
 /** Per chat, the settings its slash commands left for the bot's answers (the main bot's first, then another bot's). */
 function botChatSettings(app: App) {
-  const out = new Map<string, { context?: "chat" | "isolated"; reply?: "topic"; idleHours?: number; spec?: string }>();
+  const out = new Map<string, { context?: "chat" | "isolated"; reply?: "topic"; idleHours?: number; spec?: string; guestSpec?: string }>();
   const rows = all<{ channel: string; chat_id: string; settings: string }>(app.db, "select channel, chat_id, settings from chat_settings where channel = 'lark' or channel like 'lark:%' order by case when channel = 'lark' then 0 else 1 end, channel");
   for (const r of rows) {
     if (out.has(r.chat_id)) continue;
@@ -163,6 +163,7 @@ function botChatSettings(app: App) {
       ...(cs.reply === "topic" ? { reply: "topic" as const } : {}),
       ...(typeof cs.idleHours === "number" ? { idleHours: cs.idleHours } : {}),
       ...(cs.spec ? { spec: cs.spec } : {}),
+      ...(r.channel === "lark" && cs.guestSpec ? { guestSpec: cs.guestSpec } : {}),
     };
     if (Object.keys(v).length) out.set(r.chat_id, v);
   }

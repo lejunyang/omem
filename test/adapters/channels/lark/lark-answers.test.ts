@@ -1,10 +1,13 @@
-import { mkdtempSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { afterAll, describe, expect, it, vi } from "vitest";
-import { createRun } from "../../../../src/kernel/agent/run/runs.ts";
+import { createRun, getRun } from "../../../../src/kernel/agent/run/runs.ts";
 import { saveAgentSpec } from "../../../../src/kernel/agent/prompt/specs.ts";
-import { createThread, updateThread } from "../../../../src/kernel/agent/session/threads.ts";
+import { createThread, setChatSettings, updateThread } from "../../../../src/kernel/agent/session/threads.ts";
+import { setOwnerInChatForTests } from "../../../../src/adapters/channels/lark/bot/lark-guest.ts";
+import { createSpace } from "../../../../src/core/spaces.ts";
+import { createUser, linkIdentity } from "../../../../src/core/users.ts";
 import { releaseAll } from "../../../../src/kernel/agent/session/sessions.ts";
 import { newId } from "../../../../src/core/util.ts";
 import { one, run } from "../../../../src/core/db.ts";
@@ -12,7 +15,7 @@ import { setupLarkBot } from "../../../../src/adapters/channels/lark/bot/lark-bo
 import { setCotSdk } from "../../../../src/adapters/channels/lark/cards/lark-cot.ts";
 import { setLarkBotClient } from "../../../../src/adapters/channels/lark/messages/lark-send.ts";
 import { boot } from "../../../../src/main.ts";
-import { readyHome } from "../../../helpers.ts";
+import { readyHome, testLarkConfig } from "../../../helpers.ts";
 
 const fake = (id: string, env: Record<string, string>) => ({ id, transport: "acp", command: process.execPath, args: [resolve("test/fake-acp-agent.ts")], env });
 
@@ -261,4 +264,113 @@ describe("answers in groups and where thinking bubbles go", async () => {
     await expect.poll(() => recalled.filter((id) => id.startsWith("om_cot_")).length >= created() && created() <= 1, { timeout: 5_000 }).toBe(true);
     if (created()) expect(recalled).toContain(`om_cot_${cots.findIndex((c) => c.origin === "om_alert") + 1}`);
   }, 60_000);
+
+  const guestRunId = (message: string) => one<{ id: string }>(app.db,
+    "select id from runs where kind='guest' and json_extract(input,'$.messageId')=?", message)?.id;
+  const guestRun = (message: string) => getRun(app, guestRunId(message)!);
+  const duty = { name: "help-desk", description: "值班答疑", tools: ["search", "read_source"], prompt: "请查阅值班手册。" };
+
+  it("访客按群和档案续聊，声明只加在首次回答，空闲续开后重发", async () => {
+    const chat = "oc_duty";
+    const notice = "访客模式，仅查值班资料。";
+    const guests = testLarkConfig(app).guests;
+    setOwnerInChatForTests(chat, true);
+    testLarkConfig(app).guests = { ...guests, ownerPresent: "free", fullAccess: true, spaces: ["personal"] };
+    createSpace(app, { id: "duty", name: "值班资料" });
+    createSpace(app, { id: "project", name: "项目 A" });
+    saveAgentSpec(app, { ...duty, space: "duty", guest: { notice } }, "user");
+    setChatSettings(app, "lark", chat, { idleHours: 1, spaceId: "project" });
+    const ask = (id: string, text: string, sender = "ou_visitor") => send(event({ id, chat, text, sender }));
+    try {
+      await ask("om_bind", "/guest help-desk", "ou_owner");
+      expect(answerTo("om_bind")?.content).toContain(duty.name);
+      await ask("om_help", "/help");
+      expect(answerTo("om_help")?.content).toContain("/stop");
+      expect(answerTo("om_help")?.content).not.toContain("/new");
+      await ask("om_stop", "/stop");
+      expect(answerTo("om_stop")?.content).toContain("没有正在运行的任务");
+      for (const [id, cmd] of [["om_rebind", "/guest off"], ["om_bad", "/new /as help-desk"], ["om_unknown", "/abc-123"]]) {
+        await ask(id, cmd);
+        expect(answerTo(id)?.content).toContain("访客模式下不能使用这条指令");
+      }
+      expect(one(app.db, "select id from runs where kind='guest' and json_extract(input,'$.chatId')=?", chat)).toBeUndefined();
+      await ask("om_first", "值班手册写了什么？");
+      const first = guestRun("om_first");
+      expect(first).toMatchObject({ status: "done", input: { guestSpec: duty.name, spaces: ["duty", "project"], fullAccess: false } });
+      expect(first.title).toContain("访客档案 help-desk 的回答");
+      expect(first.lane).toBe(first.input.threadId);
+      expect(answerTo("om_first")?.content).toContain(notice);
+      expect(first.output.answer).toMatch(/^访客模式，仅查值班资料。\n\n/);
+      const initial = JSON.parse(String(first.output.answer).slice(notice.length + 2));
+      expect(initial).toMatchObject({ role: duty.description, resumed: false });
+      const audit = one<{ target: string; detail: string }>(app.db, "select target,detail from audit_events where action='lark.guest-answer' and target=?", chat)!;
+      expect(audit.target).toBe(chat);
+      expect(JSON.parse(audit.detail)).toEqual({ senderId: "ou_visitor", guestSpec: duty.name, runId: first.id });
+      await ask("om_second", "再说说第二条。");
+      const next = guestRun("om_second");
+      expect(next.lane).toBe(first.lane);
+      expect(answerTo("om_second")?.content).not.toContain(notice);
+      expect(JSON.parse(String(next.output.answer))).toMatchObject({ session: initial.session, resumed: true });
+      await ask("om_another", "周末谁值班？", "ou_other");
+      expect(JSON.parse(String(guestRun("om_another").output.answer))).toMatchObject({ resumed: false });
+      linkIdentity(app, createUser(app, { id: "duty-member", name: "小林" }).id, "lark", "ou_member");
+      for (const sender of ["ou_owner", "ou_member"]) {
+        const id = "om_duty_" + sender;
+        await ask(id, "今天有何安排？", sender);
+        expect(guestRunId(id)).toBeUndefined();
+        expect(answerTo(id)?.content).toContain("<at id=" + sender + ">");
+        expect(answerTo(id)?.content).not.toContain(duty.description);
+      }
+      run(app.db, "update conversations set updated_at=? where id=?", new Date(Date.now() - 7200_000).toISOString(), first.lane);
+      await ask("om_again", "继续问个问题。");
+      expect(guestRun("om_again").lane).not.toBe(first.lane);
+      expect(answerTo("om_again")?.content).toContain(notice);
+    } finally {
+      testLarkConfig(app).guests = guests;
+    }
+  }, 120_000);
+
+  it("个人提问和全群回答分别按日计数，达到上限就直接回话", async () => {
+    const chat = "oc_limits";
+    const name = "duty-limits";
+    saveAgentSpec(app, { ...duty, name, guest: { perDay: 1, perChatDay: 2, commands: ["help"] } }, "user");
+    setChatSettings(app, "lark", chat, { guestSpec: name });
+    const ask = (id: string, sender: string, text = "今天怎么值班？") => send(event({ id, chat, sender, text }));
+    await ask("om_no_stop", "ou_a", "/stop");
+    expect(answerTo("om_no_stop")?.content).toContain("访客模式下不能使用这条指令");
+    await ask("om_a", "ou_a");
+    await ask("om_a_more", "ou_a");
+    await ask("om_b", "ou_b");
+    await ask("om_c", "ou_c");
+    for (const id of ["om_a", "om_b"]) expect(guestRun(id).output.verdict).toBe("answer");
+    for (const id of ["om_a_more", "om_c"]) {
+      expect(guestRunId(id)).toBeUndefined();
+      expect(answerTo(id)?.content).toContain("访客提问次数已达上限");
+    }
+    run(app.db, "update runs set created_at=? where id=?", new Date(Date.now() - 2 * 86400_000).toISOString(), guestRun("om_a").id);
+    await ask("om_new_day", "ou_a");
+    expect(guestRun("om_new_day").output.verdict).toBe("answer");
+  }, 90_000);
+
+  it("生成回答时档案收回了空间，旧范围里的回答不发出，也不消耗首次声明", async () => {
+    const chat = "oc_revoke";
+    const name = "duty-revoked";
+    createSpace(app, { id: "manual", name: "项目 A 手册" });
+    app.config.agents.profiles.push({ ...app.config.agents.profiles[0], id: "hold", env: { FAKE_MODE: "thread", FAKE_FRONT_GATE: home } });
+    saveAgentSpec(app, { ...duty, name, agent: "hold", spaces: ["manual"], guest: { notice: "仅供访客查阅" } }, "user");
+    setChatSettings(app, "lark", chat, { guestSpec: name, spaceId: "personal" });
+    const pending = send(event({ chat, text: "查一下手册 @hold revoke", sender: "ou_reader", id: "om_revoke" }));
+    try {
+      await expect.poll(() => existsSync(join(home, "revoke.ready")), { timeout: 30_000 }).toBe(true);
+      saveAgentSpec(app, { name, spaces: [] }, "user");
+    } finally {
+      writeFileSync(join(home, "revoke.go"), "");
+      await pending;
+    }
+    expect(guestRun("om_revoke")).toMatchObject({ input: { spaces: ["manual"] }, output: { verdict: "ignore" } });
+    expect(answerTo("om_revoke")).toBeUndefined();
+    await send(event({ chat, text: "现在可以查什么？", sender: "ou_reader", id: "om_after" }));
+    expect(guestRun("om_after").input.spaces).toEqual([]);
+    expect(answerTo("om_after")?.content).toContain("仅供访客查阅");
+  }, 90_000);
 });

@@ -38,6 +38,7 @@ import { listAgentSpecs, DEFAULT_SPEC_TOOLS, skillsOutsideScope, type AgentSpec,
 import { skillBlock, skillSuggestReady, suggestSkills } from "../../../context/skills/skill-suggest.ts";
 import { expandTools, WEB_TOOL_NAMES } from "../../../agents/tool-help.ts";
 import { GUEST_ROLES, roleOverlay, rolesDir } from "../prompt/builtin-roles.ts";
+import { guestToolForbidden } from "../prompt/guest-policy.ts";
 import { agentToolEnv } from "../../../agents/tool-cli.ts";
 import { mcpServersFor } from "../mcp-servers.ts";
 import { commandGateDir } from "../commands/command-gate.ts";
@@ -207,7 +208,7 @@ export function sandboxKind(input: { scene?: { kind?: string }; reviewCheck?: bo
 
 export function prepareRun(
   app: App,
-  input: { actor: Actor; noExtraMcp?: boolean; browser?: import("../../../adapters/remote/browser/browser-tools.ts").BrowserOrigin; investigationTools?: readonly string[]; itemTakeoverRead?: boolean; boardAccess?: "read" | "write"; scene?: InstructionScene; awarenessNote?: (withTools: boolean) => string; profile?: AgentProfile; spaceId: string; spaces?: string[] | null; alsoRead?: string[]; readScope?: string[]; runId: string | null; cwd?: string; profileId?: string; userId?: string; model?: string; effort?: string; lark?: LarkAccess; shadow?: { parentRunId: string | null }; denyTools?: string[]; reviewCheck?: boolean; checkName?: string; guestTurn?: boolean; guestSenderId?: string; reviewLead?: boolean; addTools?: string[]; lessons?: string; recallNote?: string; lessonIds?: string[]; replay?: ReplayArm; fullAccess?: boolean; worktrees?: RoleRunInput["worktrees"]; reviewTrees?: RoleRunInput["worktrees"]; worktreeAccess?: "read" | "commit"; inbox?: string },
+  input: { actor: Actor; role?: RoleName; noExtraMcp?: boolean; browser?: import("../../../adapters/remote/browser/browser-tools.ts").BrowserOrigin; investigationTools?: readonly string[]; itemTakeoverRead?: boolean; boardAccess?: "read" | "write"; scene?: InstructionScene; awarenessNote?: (withTools: boolean) => string; profile?: AgentProfile; spaceId: string; spaces?: string[] | null; alsoRead?: string[]; readScope?: string[]; runId: string | null; cwd?: string; profileId?: string; userId?: string; model?: string; effort?: string; lark?: LarkAccess; shadow?: { parentRunId: string | null }; denyTools?: string[]; reviewCheck?: boolean; checkName?: string; guestTurn?: boolean; guestSenderId?: string; reviewLead?: boolean; addTools?: string[]; lessons?: string; recallNote?: string; lessonIds?: string[]; replay?: ReplayArm; fullAccess?: boolean; worktrees?: RoleRunInput["worktrees"]; reviewTrees?: RoleRunInput["worktrees"]; worktreeAccess?: "read" | "commit"; inbox?: string },
 ): PreparedRun {
   const userId = input.userId ?? runUser(app, input.runId);
   const spec = "spec" in input.actor ? input.actor.spec : null;
@@ -219,7 +220,8 @@ export function prepareRun(
     throw new HttpError(404, `空间不存在：${spaceId}`);
   // An evaluation arm comparing versions of a role's instructions runs on the text it was given.
   const role = spec ? null : input.replay?.roleText ? roleFromText((input.actor as { role: RoleName }).role, input.replay.roleText, app) : loadRole((input.actor as { role: RoleName }).role, app);
-  const roleName = role ? (input.actor as { role: RoleName }).role : "assistant";
+  const guestSpec = input.role === "guest" ? spec : null;
+  const roleName = role ? (input.actor as { role: RoleName }).role : guestSpec ? "guest" : "assistant";
   // A member's run uses their own account of the backend when they logged in to it (agents/accounts.ts);
   // not logged in to one that must be their own, it may move on in the run's fallback order (`own-or-other`).
   // A keyed Codex / Claude Code keeps a member's sessions in a config directory of their own (core/ai-keys.ts).
@@ -228,30 +230,28 @@ export function prepareRun(
   if (role && input.runId && !input.shadow) run(app.db, "update runs set roles = coalesce(roles, '|') || ? || '|' where id = ? and instr(coalesce(roles, ''), ?) = 0", roleName, input.runId, `|${roleName}|`);
   if (!app.baseUrl) throw new Error("omem 服务尚未启动，无法为 Agent 提供工具");
   const cwd = input.cwd ?? spec?.cwd ?? space.rootPath ?? spaceDir(app, space.id);
-  const tools = new Set(spec ? (spec.tools.length ? expandTools(spec.tools) : DEFAULT_SPEC_TOOLS) : role!.tools);
-  /**
-   * Answering someone who is not a user (guest role): only the role's own tools and the spaces it
-   * was given — no skills (they may describe internal systems), no related spaces, none of the
-   * owner's preferences or experience.
-   */
-  const guest = !spec && GUEST_ROLES.includes(roleName);
+  const tools = new Set(spec ? (guestSpec || spec.tools.length ? expandTools(spec.tools) : DEFAULT_SPEC_TOOLS) : role!.tools);
+  // Guest profiles get only the declared tools and skills. Neither guest path inherits
+  // related spaces, personal skills, preferences or experience.
+  const guest = GUEST_ROLES.includes(roleName);
+  if (guestSpec) {
+    for (const t of tools) if (guestToolForbidden(t)) tools.delete(t);
+    if (!guestSpec.skills.length) {
+      tools.delete("list_skills");
+      tools.delete("read_skill");
+    }
+  }
   // Skills are offered to everyone who can read them, while the skills module is on (it defines the two tools).
   if (!guest && moduleEnabled("skills")) {
     tools.add("list_skills");
     tools.add("read_skill");
   }
-  // Agents (and the main assistant) can ask one another a question; background roles cannot.
-  if (spec || roleName === "assistant") { tools.add("ask_agent"); tools.add("list_ai_backends"); }
-  // …and the owner: a question, or next steps as buttons under the reply. Waiting is for anyone
-  // whose tool call is held for approval.
-  if (spec || roleName === "assistant") for (const t of ["ask_user", "suggest_next", "withdraw_ask"]) tools.add(t);
-  // Working files: where a long task keeps its current results and a scheduled rule its report.
-  if (spec || roleName === "assistant") tools.add("write_file");
-  // Wake-ups for its own follow-up work (after a while, or on a message in a chat).
-  if (spec || roleName === "assistant") for (const t of ["wake", "cancel_wake"]) tools.add(t);
+  // Agents and the main assistant can ask one another or the owner, keep working files and wake up.
+  if (!guest && (spec || roleName === "assistant"))
+    for (const t of ["ask_agent", "list_ai_backends", "ask_user", "suggest_next", "withdraw_ask", "write_file", "wake", "cancel_wake"]) tools.add(t);
   if (!guest) tools.add("wait_answer");
   // A thread that may post into specific Feishu chats (watched groups) gets the bot's voice and notify.
-  if (input.lark?.chats?.length) for (const t of ["lark_send", "lark_react", "lark_card", "lark_send_file", "notify"]) tools.add(t);
+  if (!guestSpec && input.lark?.chats?.length) for (const t of ["lark_send", "lark_react", "lark_card", "lark_send_file", "notify"]) tools.add(t);
   // …and, for an agent working there, the host's approval card for a protected command it is about to run.
   if (input.lark?.chats?.length && (spec || roleName === "assistant") && !guest) tools.add("request_command_approval");
   // A run whose commands omem sees (the command gate's wrappers: a credential plugin's commands, command rules,
@@ -268,7 +268,7 @@ export function prepareRun(
     tools.add(input.reviewLead ? "rule_review" : "submit_review");
     if (input.reviewCheck) tools.add("submit_change_points");
   }
-  for (const t of input.addTools ?? []) tools.add(t);
+  if (!guestSpec) for (const t of input.addTools ?? []) tools.add(t);
   if (guest || input.guestTurn) tools.delete("collect_eval_case");
   if (input.guestTurn || spec || roleName !== "assistant" || input.shadow || input.scene?.chat !== true)
     for (const t of ["browser_tabs", "browser_read", "browser_act", "browser_fetch", "browser_wait", "browser_tabs_overview", "browser_tabs_propose"]) tools.delete(t);
@@ -282,7 +282,7 @@ export function prepareRun(
   if (input.investigationTools) for (const t of tools) if (!input.investigationTools.includes(t)) tools.delete(t);
   // Not what the person it works for may not do (src/kernel/identity/tools.ts), nor what needs something they lack.
   dropUnavailable(app, userId, tools);
-  if (GUEST_ROLES.includes(roleName) || input.guestTurn)
+  if (guest || input.guestTurn)
     for (const name of WEB_TOOL_NAMES) tools.delete(name);
   // A role may name a plugin's tool outright (the follow-up reads a pull request's checks): while that plugin
   // is off there is no such tool to give, and the role's section about it (`<!-- tools: … -->`) goes with it.
@@ -308,7 +308,7 @@ export function prepareRun(
   const related = guest ? [] : relatedSpaces(app, space.id).filter((r) => !allowed || allowed.includes(r.space));
   const readable = scoped ? [...new Set([...scoped, ...related.map((r) => r.space), ...(input.alsoRead ?? []).filter((id) => !allowed || allowed.includes(id))])] : null;
   const sourceSpaces = spec?.plugin ? pluginSourceSpaces(app, spec.plugin, userId)?.filter(id => (!allowed || allowed.includes(id)) && (!input.spaces || input.spaces.includes(id))) : undefined;
-  const writable = input.boardAccess === "read" ? [] : scoped ?? undefined;
+  const writable = guestSpec || input.boardAccess === "read" ? [] : scoped ?? undefined;
   // Modules may preserve hand-in tools for a member's specialized run.
   const fixKept = userId !== OWNER ? [...tools].filter((t) => extensions("runToolGrants").some((grant) => grant(app, userId, input.runId, t))) : [];
   trimTools(app, userId, tools, { spaces: readable, writable });
@@ -318,20 +318,20 @@ export function prepareRun(
   if (input.lark?.ownWatch && userId !== OWNER && input.lark.draft && input.lark.chats?.length && !guest && !input.guestTurn)
     for (const t of ["lark_send", "track_problem"]) if (!input.denyTools?.includes(t) && registered.has(t)) tools.add(t);
   // Feishu posting: the owner's own runs may post anywhere they are asked to; others only where their thread lives.
-  const lark = input.lark ?? { chats: userId === OWNER ? null : [] };
+  const lark: LarkAccess = guestSpec ? { chats: [] } : input.lark ?? { chats: userId === OWNER ? null : [] };
   const account = accountOf(profile);
   const base = new URL(app.baseUrl);
   if (egressRequested(app.config,profile) && egressSupport().ok) base.hostname = "127.0.0.1";
   let toolBase = base.origin;
   const reconciling = roleName === "flow-reconcile";
-  const browserRun = !reconciling && (spec || !GUEST_ROLES.includes(roleName)) && !input.boardAccess && !input.investigationTools && !input.itemTakeoverRead && !input.replay && !input.shadow && !input.reviewCheck && !input.reviewLead && !profile.peer && capabilities.localTools;
-  const readOnly = reconciling || !!(input.boardAccess || input.investigationTools || input.itemTakeoverRead || input.reviewCheck || input.reviewLead || input.replay);
+  const browserRun = !reconciling && !guest && !input.boardAccess && !input.investigationTools && !input.itemTakeoverRead && !input.replay && !input.shadow && !input.reviewCheck && !input.reviewLead && !profile.peer && capabilities.localTools;
+  const readOnly = reconciling || !!(guestSpec || input.boardAccess || input.investigationTools || input.itemTakeoverRead || input.reviewCheck || input.reviewLead || input.replay);
   // 完全访问: a run's own setting (a rule's switch, or the guest setting for a turn answering a guest) wins;
   // otherwise the profile's or the built-in role's, for the owner's own runs only. Checks, replays and comparisons never.
   const ownDefault = userId === OWNER && (spec ? spec.fullAccess : !GUEST_ROLES.includes(roleName) && !!roleOverlay(app, roleName).fullAccess);
   const legacyFull = !readOnly && !input.shadow && (input.fullAccess ?? ownDefault);
   const allowWrites = !readOnly && (spec ? spec.writes : role!.writes);
-  const guestTurn = !!input.guestTurn || (!spec && GUEST_ROLES.includes(roleName));
+  const guestTurn = !!input.guestTurn || guest;
   const mounts = (readOnly: boolean) => {
     // The evaluation creates this private cwd just for this arm, so restoring relative outputs need
     // not make the library or a repository writable.
@@ -377,7 +377,7 @@ export function prepareRun(
     if (under(target, isolation.box.data) && !under(target, canonical(space.rootPath ?? spaceDir(app, space.id))))
       throw new Error("档案的工作目录不属于本空间，不能从 omem 数据目录挂回沙箱");
   }
-  const accessMode = runAccess(reconciling ? "per-role" : app.config.agents.fullAccess, {
+  const accessMode = runAccess(reconciling || guestSpec ? "per-role" : app.config.agents.fullAccess, {
     owner: userId === OWNER && !input.shadow && !input.boardAccess && !input.investigationTools && !input.itemTakeoverRead, guest: guestTurn, box: isolation.box, allowWrites, legacyFull,
   });
   const acpBackend = profile.transport === "acp" || (profile.transport === "doubao-cli" && doubaoFeatures(profile).acp);
@@ -393,16 +393,16 @@ export function prepareRun(
   // A built-in role learns like a spec: its own experience and preferences, its regular skills first.
   // The main assistant's own are the ones taught to `assistant` (a nightly review writes them there).
   const told: LessonSet = guest ? { text: "", ids: [] } : input.lessons !== undefined ? { text: input.lessons, recallNote: input.recallNote, ids: input.lessonIds ?? [] } : standingLessons(app, space.id, userId, spec?.name ?? roleName, tools.has("recall"));
-  const profileSkills = input.boardAccess ? spec?.skills ?? role!.skills : undefined;
+  const profileSkills = guestSpec || input.boardAccess ? spec?.skills ?? role!.skills : undefined;
   // With vectors for every skill, the directory is names only and each message or task brings the
   // descriptions of the skills close to it; a replay arm keeps the directory it is compared on.
-  const suggest = tools.has("read_skill") && !input.replay && skillSuggestReady(app);
+  const suggest = !guestSpec && tools.has("read_skill") && !input.replay && skillSuggestReady(app);
   const namedSkills = spec ? spec.skills : roleName === "assistant" && !suggest ? undefined : role!.skills;
   // An evaluation arm whose configuration runs without some skills: they are not in its directory either.
   const hideSkills = input.replay?.view.hideSkills;
   // What the role or profile names in its own `skills`: with the skills kind off, the only skills it gets (agents.skills).
   const roleSkills = guest ? [] : (spec ? spec.skills : role!.skills).filter(name => !hideSkills?.includes(name));
-  const skillsOutside = hideSkills?.length
+  const skillsOutside = guestSpec ? new Set<string>() : hideSkills?.length
     ? new Set([...(profileSkills ? skillsOutsideScope(app, profileSkills, readable) : skillsOutsideScope(app, namedSkills, [])), ...hideSkills])
     : profileSkills && skillsOutsideScope(app, profileSkills, readable);
   // Only what this run can do with them: an assistant run by a rule may consult but not hand work over.
@@ -479,7 +479,7 @@ export function prepareRun(
     commandSandbox!.workspace = { ...commandSandbox!.workspace, privateTmp: tmp.path };
   }
   const gateDir = commandGateDir(app, !!commandSandbox);
-  const token = issueToolToken({ browser: input.browser, commandSandbox, commandHomeUser: guestTurn ? null : account?.userId ?? OWNER, browserProfilesRoot, incomingWork: input.scene?.kind === "peer-work" ? { chatPages: new Map() } : undefined, boardAccess: input.boardAccess, profileSkills, runId: input.runId, spaceId: space.id, spaces: readable, writable, sourceSpaces, itemDiscoverySpaces: !spec && roleName === "ingest" ? (input.spaces === undefined ? allowed : scoped) : undefined, tools, actor: "agent", userId, larkChats: lark.chats, larkDraft: !!lark.draft, larkPowers: larkPowers(lark, userId), larkBot: lark.bot, agentProfile: profile.id, model: profile.model, effort: profile.effort, role: spec ? undefined : roleName, spec: spec?.name, ...(input.checkName ? { check: input.checkName } : {}), plugin: spec?.plugin, shadow: input.shadow, view: input.replay?.view });
+  const token = issueToolToken({ browser: input.browser, commandSandbox, commandHomeUser: guestTurn ? null : account?.userId ?? OWNER, browserProfilesRoot, incomingWork: input.scene?.kind === "peer-work" ? { chatPages: new Map() } : undefined, boardAccess: input.boardAccess, profileSkills, runId: input.runId, spaceId: space.id, spaces: readable, writable, sourceSpaces, itemDiscoverySpaces: !spec && roleName === "ingest" ? (input.spaces === undefined ? allowed : scoped) : undefined, tools, actor: "agent", userId, larkChats: lark.chats, larkDraft: !!lark.draft, larkPowers: larkPowers(lark, userId), larkBot: lark.bot, agentProfile: profile.id, model: profile.model, effort: profile.effort, role: spec && !guestSpec ? undefined : roleName, spec: spec?.name, ...(input.checkName ? { check: input.checkName } : {}), plugin: spec?.plugin, shadow: input.shadow, view: input.replay?.view });
   if (tmp) {
     const off = onToolTokenRevoked(token, () => {
       off();
@@ -522,9 +522,9 @@ export function prepareRun(
     } },
     // Its own MCP servers: the ones written into the profile, and the ones it names from the owner's list
     // (mcp-servers.ts) — those only on the owner's own runs, since they carry the owner's keys.
-    extraMcp: (input.boardAccess && profile.peer) || input.noExtraMcp || input.reviewCheck || input.reviewLead || (roleName === "front-desk" || roleName === "tab-organizer" || roleName === "pair-scout" || roleName === "pair-checker") ? {} : extraMcpFor({ ...(guest || userId !== OWNER ? {} : mcpServersFor(app, spec ? spec.mcpServers : (roleOverlay(app, roleName).mcp ?? []))), ...(spec?.mcp ?? {}) }, readOnly),
+    extraMcp: guest || (input.boardAccess && profile.peer) || input.noExtraMcp || input.reviewCheck || input.reviewLead || (roleName === "front-desk" || roleName === "tab-organizer" || roleName === "pair-scout" || roleName === "pair-checker") ? {} : extraMcpFor({ ...(userId !== OWNER ? {} : mcpServersFor(app, spec ? spec.mcpServers : (roleOverlay(app, roleName).mcp ?? []))), ...(spec?.mcp ?? {}) }, readOnly),
     allowWrites,
-    modes: readOnly ? ["read-only", "default", "plan"] : spec ? (spec.writes ? ["acceptEdits", "default"] : ["read-only", "default", "plan"]) : role!.modes,
+    modes: guestSpec ? ["read-only"] : readOnly ? ["read-only", "default", "plan"] : spec ? (spec.writes ? ["acceptEdits", "default"] : ["read-only", "default", "plan"]) : role!.modes,
     label: spec ? spec.name : roleName,
     lessonIds: told.ids,
     // Guests never see the owner's memories unasked. `agent` names the run in the recall accounting
