@@ -12,6 +12,7 @@ import { metricProviders } from "../../../kernel/modules/plugins/hooks/process-h
 import { getItem } from "../../items/store.ts";
 import { visibleBranchIds } from "../../items/members/member-work.ts";
 import { rootOf } from "../../items/tree.ts";
+import { fixedConnectionBinding } from "../fixed-window.ts";
 import { listDefinitions } from "../definitions.ts";
 import { changeOf, defineMetric, latestOf, listMetrics, metricPoints, metricTable, metricViewSchema, nextTake, readMetric, requireMetric, tileSeries } from "../metrics.ts";
 
@@ -27,10 +28,14 @@ export function registerMetricRoutes(server: FastifyInstance, app: App, who: (re
     const user = who(req);
     return visibleBranchIds(app, requireItem(app, id, user, "read"), user);
   };
-  server.get("/api/metrics/providers", async (req) => {
+  server.get("/api/metrics/providers", async (req, reply) => {
+    reply.header("Cache-Control", "private, no-store");
     const spaces = readable(req);
     return [...metricProviders].filter(([, entry]) => !entry.spaces.length || !spaces || entry.spaces.some(id => spaces.includes(id)))
-      .map(([id, { def }]) => ({ id, label: def.label, querySchema: z.toJSONSchema(def.querySchema, { io: "input" }) }));
+      .map(([id, { def }]) => ({ id, label: def.label, querySchema: z.toJSONSchema(def.querySchema, { io: "input" }),
+        ...(def.fixedWindow ? { fixedWindow: { maxMinutes: def.fixedWindow.maxMinutes ?? null,
+          connection: def.fixedWindow.connection ?? null, connectionReady: fixedConnectionBinding(app, who(req), def.fixedWindow.connection) !== null } } : {}),
+      }));
   });
 
   server.get("/api/metrics", async (req) => {

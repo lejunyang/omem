@@ -1,0 +1,8 @@
+id: prometheus
+name: Prometheus 固定窗取数
+description: 用采集者自己的只读连接读取 Prometheus 原始采样，空窗、断采和歧义不算零；不修改监控、发消息或调用模型
+icon: activity
+connectors: [{ provider: prometheus-read }]
+permissions:
+  metricProvider: true
+  connectors: [prometheus-read]

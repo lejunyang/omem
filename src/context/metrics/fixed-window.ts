@@ -5,6 +5,8 @@ import type { App } from "../../core/app.ts";
 import { one, run, setKv, withinTx } from "../../core/db.ts";
 import { canWrite } from "../../core/users.ts";
 import { json, stableJson } from "../../core/util.ts";
+import { apiBaseOf, loginProvider, offeredConnectors } from "../../kernel/identity/connections/providers.ts";
+import { findConnection } from "../../kernel/identity/vault.ts";
 import { can } from "../../kernel/identity/permissions.ts";
 import { contextActive } from "../../kernel/modules/context-state.ts";
 import { moduleEnabled } from "../../kernel/modules/switch.ts";
@@ -47,10 +49,20 @@ const receiptKey = (id: string, lease?: FixedWindowLease) => lease ? "metric-rou
 const iso = (at: number) => new Date(at).toISOString();
 const configured = (m: Metric) => m.status === "active" && m.schedule !== "none";
 
+/** Local connection metadata only. Do not decrypt the token or return this fingerprint to an API caller. */
+export function fixedConnectionBinding(app: App, user: string | undefined, connector: string | undefined) {
+  if (!connector) return undefined; // older providers do not declare one
+  if (!user || !can(app, user, "connector.use") || !offeredConnectors(app).includes(connector)) return null;
+  const p = loginProvider(connector), c = findConnection(app, user, connector);
+  const base = p && apiBaseOf(app, p);
+  if (!base || c?.status !== "active" || (p?.credentialBinding && !p.credentialBinding(app, c.accountId))) return null;
+  return createHash("sha256").update(stableJson([connector, base, c.id, c.accountId, c.updatedAt])).digest("hex");
+}
 function binding(app: App, m: Metric, entry: Entry) {
   return createHash("sha256").update(stableJson([
     nodeId(app), app.home, m.id, m.providerId, m.spaceId, m.providerUserId, m.providerQuery, m.schedule,
     m.unit, m.source, m.fixedWindowVersion, entry.def.fixedWindow?.sourceVersion,
+    ...(entry.def.fixedWindow?.connection ? [fixedConnectionBinding(app, m.providerUserId, entry.def.fixedWindow.connection)] : []),
   ])).digest("hex");
 }
 function stored(app: App, id: string, lease?: FixedWindowLease) {
@@ -69,15 +81,18 @@ function replace(app: App, id: string, expected: string | null, state: State, me
       encoded, k, expected, id, metricVersion);
   return result.changes === 1 ? encoded : null;
 }
-function target(m: Metric, state: State, at: number, lease?: FixedWindowLease): Window | null {
+function target(m: Metric, state: State, at: number, lease?: FixedWindowLease, maxLagWindows?: number): Window | null {
   const width = lease ? lease.policy.minutes * 60_000 : m.schedule === "none" ? 0 : PERIOD[m.schedule];
   if (!width) return null;
   const origin = m.schedule === "weekly" ? MONDAY : 0;
   const seal = Math.floor((at - origin) / width) * width + origin;
   // Only a fully observed, contiguous window moves the coverage watermark. A later ordinary
   // invocation uses exactly the same window while the previous one is missing or being retried.
-  const from = state.coveredThrough ? Date.parse(state.coveredThrough)
+  let from = state.coveredThrough ? Date.parse(state.coveredThrough)
     : state.attempt ? Date.parse(state.attempt.window.from) : lease ? Math.ceil(lease.since / width) * width : seal - width;
+  // Live scrape sources cannot repair an old permanent hole. Resume at today's closed window
+  // without marking over the gap; coverage restarts only on a completely observed later window.
+  if (maxLagWindows !== undefined && seal - (from + width) >= maxLagWindows * width) from = seal - width;
   return from + width <= seal ? { from: iso(from), to: iso(from + width) } : null;
 }
 function allowed(app: App, m: Metric, entry: Entry) {
@@ -91,6 +106,7 @@ export function fixedWindowStatus(app: App, m: Metric, viewerUserId: string | un
   const entry = metricProviders.get(m.providerId);
   if (!entry?.def.fixedWindow) return m.fixedWindowVersion ? { status: "blocked" as const, reason: "provider-unavailable" as const } : undefined;
   if (entry.def.fixedWindow.sourceVersion !== m.fixedWindowVersion) return { status: "blocked" as const, reason: "source-version" as const };
+  if (fixedConnectionBinding(app, viewerUserId, entry.def.fixedWindow.connection) === null) return { status: "blocked" as const, reason: "connection" as const };
   const s = stateOf(stored(app, m.id), binding(app, m, entry));
   // Never read retained samples through a disabled/rebound connector or a revoked run subject.
   if (!allowed(app, m, entry)) return { status: "blocked" as const, reason: "authorization" as const };
@@ -101,7 +117,7 @@ export function fixedWindowStatus(app: App, m: Metric, viewerUserId: string | un
       : s.attempt?.status ?? "waiting",
     lastAttemptAt: s.attempt?.at ?? null, lastSuccessAt: s.lastSuccessAt ?? null,
     coveredFrom: s.coveredFrom ?? null, coveredThrough: s.coveredThrough ?? null, dataAt: last?.dataAt ?? null,
-    window: s.attempt?.window ?? null, dueWindow: configured(m) ? target(m, s, Date.now()) : null,
+    window: s.attempt?.window ?? null, dueWindow: configured(m) ? target(m, s, Date.now(), undefined, entry.def.fixedWindow.maxLagWindows) : null,
     ...(s.attempt?.reason ? { reason: s.attempt.reason } : {}),
     // Keep previous successful evidence separate; never treat it as the active unknown window.
     latestComplete: last ?? null,
@@ -115,8 +131,12 @@ export function roundWindowStatus(app: App, m: Metric, lease: FixedWindowLease) 
   const state = stateOf(stored(app, m.id, lease), binding(app, m, entry) + ":" + lease.generation);
   const p = state.projection;
   const episode = p ?? lease.carry;
+  const latest = state.attempt?.status === "complete" ? state.snapshots.at(-1) : undefined;
+  const evidence = latest?.samples.find(s => stableJson(s.dims ?? {}) === stableJson(lease.policy.dims));
   return { result: !state.attempt || state.attempt.status === "running" ? "unknown" : p?.result ?? "unknown",
     reason: state.attempt?.status === "running" ? "running" : p?.reason ?? (!state.attempt ? "waiting" : null),
+    ...(latest && evidence ? { measurement: { dataAt: latest.dataAt, sampleCount: evidence.sampleCount ?? null,
+      ...(p?.result !== "unknown" ? { value: evidence.value } : {}) } } : {}),
     window: state.attempt?.window ?? null, episodeOpen: episode?.episodeOpen ?? false, marks: episode?.marks ?? 0, lastMark: episode?.lastMark ?? null };
 }
 
@@ -126,12 +146,13 @@ const connectionStamp = (c: { account: string; scopes: string[]; features?: stri
 export async function collectFixedWindow(app: App, m: Metric, entry: Entry, at: number, get: (id: string) => Metric | null, lease?: FixedWindowLease) {
   const def = entry.def;
   const eligible = (metric: Metric) => lease ? metric.status === "active" && metric.schedule === "none" && lease.live() : configured(metric);
-  if (!def.fixedWindow || m.fixedWindowVersion !== def.fixedWindow.sourceVersion || !eligible(m)) return;
+  if (!def.fixedWindow || m.fixedWindowVersion !== def.fixedWindow.sourceVersion || !eligible(m) ||
+    fixedConnectionBinding(app, m.providerUserId, def.fixedWindow.connection) === null) return;
   const salt = lease ? ":" + lease.generation : "";
   const bind = binding(app, m, entry) + salt, raw = stored(app, m.id, lease), state = stateOf(raw, bind);
   if (state.attempt && at - Date.parse(state.attempt.at) < Math.min(RETRY_MS, lease ? lease.policy.minutes * 60_000 : RETRY_MS)) return;
-  const window = target(m, state, at, lease);
-  if (!window) return;
+  const window = target(m, state, at, lease, def.fixedWindow.maxLagWindows);
+  if (!window || (def.fixedWindow.maxMinutes !== undefined && Date.parse(window.to) - Date.parse(window.from) > def.fixedWindow.maxMinutes * 60_000)) return;
   const attemptedAt = iso(at);
   const previous = state.attempt;
   const attempt: Attempt = { at: attemptedAt, window, status: "running",
@@ -228,7 +249,7 @@ export async function collectFixedWindow(app: App, m: Metric, entry: Entry, at: 
     if (data.revision < (attempt.revision ?? -1)) { stop("stale", attempt.revision, corrected); return; }
     if (data.status !== "complete") { stop(data.status, data.revision, corrected); return; }
     snapshots.push({ ...window, revision: data.revision, dataAt: data.dataAt, samples: data.samples });
-    stop("complete", data.revision, { ...state, coveredFrom: state.coveredFrom ?? window.from, coveredThrough: window.to, lastSuccessAt: attemptedAt, snapshots: snapshots.slice(-MAX_WINDOW) });
+    stop("complete", data.revision, { ...state, coveredFrom: state.coveredThrough === window.from ? state.coveredFrom ?? window.from : window.from, coveredThrough: window.to, lastSuccessAt: attemptedAt, snapshots: snapshots.slice(-MAX_WINDOW) });
   } catch {
     if (permitted()) stop("failed"); // no upstream token, message, query, or URL in diagnostics
     else blocked();
