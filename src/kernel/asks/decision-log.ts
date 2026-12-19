@@ -56,9 +56,9 @@ type RouteDecision = {
 };
 
 export async function decideScene(app: App, scene: DecisionScene, material: Material, question: DecisionQuestion,
-  opts: DecisionOptions & SceneContext & { route?: RouteDecision } = {}): Promise<SceneResult | null> {
+  opts: Omit<DecisionOptions, "task"> & SceneContext & { route?: RouteDecision } = {}): Promise<SceneResult | null> {
   const { ref, sources, route, ...ask } = opts;
-  const request = () => decide(app, material, question, ask);
+  const request = () => decide(app, material, question, { ...ask, task: scene });
   if (!route) {
     const answer = await request();
     return answer ? recordDecision(app, scene, question, capMaterial(material), answer, { ref, sources }) : null;
@@ -77,7 +77,7 @@ export async function decideScene(app: App, scene: DecisionScene, material: Mate
 
 /** Ask together, then apply each question's own scene and record the decisions as a batch. */
 export async function decideSceneMany<T extends Record<string, SceneQuestion>>(app: App, material: Material, questions: T,
-  opts: DecisionOptions & SceneContext = {}): Promise<SceneAnswers<T> | null> {
+  opts: DecisionOptions & SceneContext): Promise<SceneAnswers<T> | null> {
   const { ref, sources, ...ask } = opts;
   const entries = Object.entries(questions);
   const results = await decideMany(app, material, Object.fromEntries(entries.map(([name, q]) => [name, q.question])), ask);
@@ -258,7 +258,7 @@ export async function replayDecisions(app: App, { scene, model, days = 30, limit
   for (const d of rows) {
     try {
       const question = JSON.parse(d.question) as DecisionQuestion;
-      const r = await decide(app, JSON.parse(d.material) as Material, question, { only });
+      const r = await decide(app, JSON.parse(d.material) as Material, question, { task: "decision-replay", only });
       if (!r) throw new Error("候选模型不可用");
       const order: string[] = d.route ? JSON.parse(d.route).defaultOrder : [];
       const take = (answer: Pick<DecisionResult, "choice" | "probabilities">) => rank

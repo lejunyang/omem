@@ -7,6 +7,7 @@ import { accountBlocked, accountFor, memberAccountPlan } from "../accounts/accou
 import { excluded } from "./capacity.ts";
 import { accountOf } from "../sandbox/sandbox.ts";
 import { runBackend } from "../run/dispatch.ts";
+import { agentSend } from "../run/agent-send.ts";
 import { profileFor, recordIsolation } from "../run/runner.ts";
 import { replyOf } from "../types.ts";
 
@@ -15,7 +16,7 @@ import { replyOf } from "../types.ts";
  * notification muted, merge two versions of a role). The assistant's backend first, one other
  * as fallback; null when none answers, and callers fall back to doing nothing.
  */
-export async function askModel(app: App, prompt: string, opts: { timeoutMs?: number; signal?: AbortSignal; userId: string; memberRouting?: boolean }): Promise<string | null> {
+export async function askModel(app: App, prompt: string, opts: { task: string; timeoutMs?: number; signal?: AbortSignal; userId: string; memberRouting?: boolean }): Promise<string | null> {
   const profiles = allProfiles(app.config);
   let base: AgentProfile | undefined;
   try {
@@ -36,17 +37,20 @@ export async function askModel(app: App, prompt: string, opts: { timeoutMs?: num
     }) : available.filter(p => !accountBlocked(app, opts.userId, p));
     for (const candidate of eligible.slice(0, 2)) {
       if (ctrl.signal.aborted) break;
+      const send = agentSend(app, "oneoff", opts.task);
       try {
         const profile = opts.memberRouting ? candidate : accountFor(app, opts.userId, candidate);
         const cwd = accountOf(profile)?.home ?? app.home;
         const isolation = ownRun(app, profile, cwd, true, undefined, { userId: opts.userId, kind: opts.userId !== "owner" ? null : undefined });
         const access = runAccess(app.config.agents.fullAccess, { owner: opts.userId === "owner", box: isolation.box, allowWrites: false });
         recordIsolation(app, null, opts.userId, profile);
-        const r = await runBackend(app, profile, { cwd, userId: opts.userId, ownSandbox: isolation.box, ...access, prompt, allowWrites: false, modes: ["read-only"], signal: ctrl.signal }, () => {});
+        const r = await send.run(profile, () => runBackend(app, profile, { cwd, userId: opts.userId, ownSandbox: isolation.box, ...access, prompt, allowWrites: false, modes: ["read-only"], signal: ctrl.signal }, send.event));
         const text = replyOf(r).trim();
         if (text) return text;
       } catch {
         // next backend
+      } finally {
+        send.record();
       }
     }
     return null;

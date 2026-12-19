@@ -278,7 +278,7 @@ export async function labelReplies(app: App, { limit = 12, at = now() }: { limit
       if (!decisionReady(app)) { later(); continue; }
       try {
         const { asked, answer } = exchange(app, o);
-        const r = await decide(app, { 问题: asked || "（没有记录到提问）", 助手的回答: answer || "（没有记录到回答）", 回答之后的消息: [...lines, ...emoji.lines].map((l) => `${l.who}：${l.text}`) }, QUESTION, { timeoutMs: 20_000 });
+        const r = await decide(app, { 问题: asked || "（没有记录到提问）", 助手的回答: answer || "（没有记录到回答）", 回答之后的消息: [...lines, ...emoji.lines].map((l) => `${l.who}：${l.text}`) }, QUESTION, { task: "reply-outcome", timeoutMs: 20_000 });
         if (!r) later();
         else {
           // How sure it was: the probability it gave its own choice (the model's separate confidence field when it has no probabilities).

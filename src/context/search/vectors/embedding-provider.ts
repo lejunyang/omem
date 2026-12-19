@@ -16,7 +16,7 @@ export type EmbeddingProvider = {
 
 export function apiEmbedder(app: App, cfg: Config["embeddings"], id: string): EmbeddingProvider {
   return { id, dimensions: cfg.dimensions, maxBatch: cfg.batch, async embed(input, _kind, signal) {
-    const body = await searchPost(app, cfg, "/embeddings", { model: cfg.model, input, dimensions: cfg.dimensions }, signal) as
+    const body = await searchPost(app, cfg, "embed", "/embeddings", { model: cfg.model, input, dimensions: cfg.dimensions }, signal) as
       { data?: { index?: number; embedding: number[] }[] };
     if (!Array.isArray(body?.data)) throw new Error("响应缺少 data 数组");
     const rows = [...body.data];

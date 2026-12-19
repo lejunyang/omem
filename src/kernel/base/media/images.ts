@@ -3,7 +3,7 @@ import { join } from "node:path";
 import type { App } from "../../../core/app.ts";
 import { baseOf, categoryStatus, keyOf } from "../../agent/ai/ai-keys.ts";
 import { HttpError, sha256 } from "../../../core/util.ts";
-import { estimatedAiTokens, MINUTE_LIMIT_EXHAUSTED, requestWithAiLimit, settleAiUsage } from "../../agent/ai/ai-request.ts";
+import { estimatedAiTokens, MINUTE_LIMIT_EXHAUSTED, requestModelText } from "../../agent/ai/ai-request.ts";
 
 /**
  * Image generation (settings → AI → 图片生成, docs/v2/kernel/ai-models.md): OpenAI's Images API,
@@ -34,17 +34,11 @@ export async function generateImage(app: App, o: { prompt: string; size?: string
   const deadline = Date.now() + 180_000;
   const signal = AbortSignal.any([AbortSignal.timeout(180_000), ...(o.signal ? [o.signal] : [])]);
   const encoded = JSON.stringify(body);
-  const { response: r, errorText, settle, minuteRetriesExhausted } = await requestWithAiLimit(app, p, st.model!, () => estimatedAiTokens(encoded, body, 0), { signal, deadline },
+  const { response: r, text, payload, minuteRetriesExhausted } = await requestModelText(app, p, st.model!, () => estimatedAiTokens(encoded, body, 0), { site: "oneoff", task: "image", signal, deadline },
     () => fetcher(`${baseOf(p)}/images/generations`, { method: "POST", headers: { "content-type": "application/json", authorization: `Bearer ${keyOf(p.id, app.home)}` }, body: encoded, signal }));
-  const text = errorText ?? await r.text();
   if (!r.ok) throw new HttpError(502, `图片模型返回 ${r.status}：${text.slice(0, 300)}${minuteRetriesExhausted ? ` ${MINUTE_LIMIT_EXHAUSTED}` : ""}`);
-  let data: { data?: { b64_json?: string; revised_prompt?: string }[] };
-  try {
-    data = JSON.parse(text);
-  } catch {
-    throw new HttpError(502, `图片模型返回的不是 JSON：${text.slice(0, 200)}`);
-  }
-  settleAiUsage(settle, data);
+  if (payload === undefined) throw new HttpError(502, `图片模型返回的不是 JSON：${text.slice(0, 200)}`);
+  const data: { data?: { b64_json?: string; revised_prompt?: string }[] } = payload;
   const b64 = data.data?.[0]?.b64_json;
   if (!b64) throw new HttpError(502, "图片模型没有返回图片");
   const buf = Buffer.from(b64, "base64");

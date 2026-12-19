@@ -6,6 +6,13 @@
 - Linux 上用空白进程 HOME 启动两种 ACP，假上游仅接受各自完整模型 ID；每个正常请求只发往预期账户。API key 类型的共享转发令牌不能使用此接口，模型撤销、退出、重新加载插件均不复活旧进程的授权。
 - 自动验收：`test/kernel/http/member-model-isolation.test.ts`、`test/kernel/agent/credentials/member-model-launch.test.ts`。后者的真实 ACP 用例只在无外网的临时环境，设 `OMEM_TEST_MEMBER_ACP=1` 后手动运行，不打真实供应方。
 
+## 本机每天发了多少次模型请求（2026-12-19）
+
+- 假决策服务一次回答两题，`decision` 只加一次。再返回 429、请求超时，各记一次 `refused`、`failed`。排队过期时次数不变。
+- 用通用模型分诊一次，再复用同一个后台 Agent 会话跑两轮。`oneoff` 加一次，`agent` 加两次。输入和输出只累加后端报告的 token 数。
+- 跨实例时区的午夜发送，查 `GET /api/runs/sends`。默认查含今天的 7 天，最多 90 天。`daily` 按发送日分开，按发送处和任务分别求和，结果与 `bySite`、`byTask` 一致。运行可见范围受限的成员收到三个空数组。
+- 拉取快照和覆盖本机数据后，发送次数仍是本机原来的数。
+
 ## 每次运行记下 token 数（2026-12-16）
 
 - 用 Claude、Codex（ACP）、TraeX 各问一句：运行事件最后一条带 `input` 的 `usage` 有整数 `input`、`output`、`cached`，`turn` 是这一轮的数；`input` 不小于 `cached`，和后端自己显示的这一轮用量对得上（TraeX 的 `inputTokens` 本来就含缓存，Claude、Codex 的要加上缓存读写）。

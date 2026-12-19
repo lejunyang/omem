@@ -3,7 +3,9 @@ import { classifyError, isMinuteRateLimit } from "./ai-errors.ts";
 import { AI_MINUTE, aiPriority, aiRateLimit } from "./ai-rate-limit.ts";
 import type { App } from "../../../core/app.ts";
 import type { Config } from "../../../core/config.ts";
+import { json } from "../../../core/util.ts";
 import { inlineImages } from "../../base/media/image-tokens.ts";
+import { recordModelSend } from "./model-sends.ts";
 
 type Provider = Config["ai"]["providers"][number];
 type Settle = (tokens: number) => void;
@@ -26,6 +28,7 @@ export async function requestWithAiLimit(
   estimate: () => number,
   options: { signal?: AbortSignal; deadline?: number; retryUntil?: number; onWait?: (ms: number) => void; priority?: number },
   send: () => Promise<Response>,
+  onRetry?: (errorText: string) => void,
 ): Promise<Result> {
   const queue = aiRateLimit(app, provider, model);
   if (!queue) return { response: await send() };
@@ -52,6 +55,7 @@ export async function requestWithAiLimit(
     // Background work refused: it waits, an answer behind it still gets its own try.
     queue.defer(Date.now() + AI_MINUTE, wait.priority);
     settle(0);
+    onRetry?.(errorText);
   }
 }
 
@@ -103,6 +107,11 @@ class TokenUsage {
     return { input, output: this.output, ...(cached !== undefined ? { cached } : {}) };
   }
 
+  // Embeddings can report just the input. A total alone gives no input/output split.
+  measured() {
+    return { input: (this.input ?? 0) + this.cacheCreation + (this.cacheRead ?? 0), output: this.output };
+  }
+
   apply(settle: Settle) {
     const total = this.total ?? (this.input === undefined ? undefined : this.input + (this.output ?? 0) + this.cacheCreation + (this.cacheRead ?? 0));
     if (total !== undefined) settle(total);
@@ -115,11 +124,48 @@ export function providerTokens(payload: unknown) {
   return usage.counts();
 }
 
-export function settleAiUsage(settle: Settle | undefined, payload: unknown) {
-  if (!settle) return;
+/** Non-streaming requests. Only the send callback starts an attempt, after any queue wait. */
+export async function requestModelText(
+  app: App, provider: Provider | string, model: string, estimate: () => number,
+  options: { site: "decision" | "oneoff"; task: string; signal?: AbortSignal; deadline?: number },
+  send: () => Promise<Response>, readText: (r: Response) => Promise<string> = r => r.text(),
+) {
+  const { site, task, ...wait } = options;
+  const target = { site, task, provider: typeof provider === "string" ? provider : provider.id, model };
+  let at: number | undefined;
+  const attempt = () => {
+    // fetch rejects an already aborted request without sending it.
+    if (!wait.signal?.aborted) at = Date.now();
+    return send();
+  };
+  const retry = (text: string) => {
+    const sent = at!;
+    at = undefined;
+    const usage = new TokenUsage();
+    usage.read(json(text, undefined));
+    recordModelSend(app, { ...target, at: sent }, "refused", usage.measured());
+  };
+  let outcome: "ok" | "refused" | "failed" = "failed";
   const usage = new TokenUsage();
-  usage.read(payload);
-  usage.apply(settle);
+  try {
+    const { response, errorText, settle, minuteRetriesExhausted }: Result = typeof provider === "string"
+      ? { response: await attempt() }
+      : await requestWithAiLimit(app, provider, model, estimate, wait, attempt, retry);
+    const text = errorText ?? await readText(response);
+    let payload, parseError;
+    try { payload = JSON.parse(text); } catch (e) { parseError = e; }
+    usage.read(payload);
+    if (response.ok) {
+      if (settle) usage.apply(settle);
+      outcome = "ok";
+    } else {
+      const kind = classifyError(typeof provider === "string" ? provider : provider.kind, response.status, text).kind;
+      if (kind === "rate" || kind === "daily" || kind === "quota") outcome = "refused";
+    }
+    return { response, text, payload, parseError, minuteRetriesExhausted };
+  } finally {
+    if (at !== undefined) recordModelSend(app, { ...target, at }, outcome, usage.measured());
+  }
 }
 
 const MAX_USAGE_FRAME = 8 * 1024 * 1024;

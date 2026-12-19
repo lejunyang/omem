@@ -304,7 +304,7 @@ export async function registerSettingsRoutes(server: FastifyInstance, app: App) 
     try {
       // One of the listed models tried on its own, or whichever the settings would ask.
       const only = b.provider ? { provider: b.provider, model: b.model } : undefined;
-      const r = await decide(app, b.material, question, { only, probe: true });
+      const r = await decide(app, b.material, question, { task: "decision-test", only, probe: true });
       if (!r) throw new HttpError(400, (only ? decisionStatus(app.config, only, app.home) : categoryStatus(app.config, "decision", app.home)).detail);
       return { ...r, ms: Date.now() - started };
     } catch (e) {

@@ -79,7 +79,7 @@ async function getScorer(app: App): Promise<Scorer | null> {
 export async function apiScores(app: App, cfg: Config["rerank"], query: string, passages: string[], budget: number) {
   if (!cfg.api) throw new Error("请填写云端重排模型和接口");
   type Row = { index: number; relevance_score?: number; score?: number };
-  const body = await searchPost(app, cfg.api, "/rerank", {
+  const body = await searchPost(app, cfg.api, "rerank", "/rerank", {
     model: cfg.api.model, query: query.slice(0, 1000),
     // Estimate one token as two UTF-16 code units.
     documents: passages.map(p => p.slice(0, cfg.maxTokens * 2)), top_n: passages.length,

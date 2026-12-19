@@ -1,7 +1,7 @@
 import { keyOf } from "../../kernel/agent/ai/ai-keys.ts";
 import type { App } from "../../core/app.ts";
 import type { Config } from "../../core/config.ts";
-import { estimatedAiTokens, MINUTE_LIMIT_EXHAUSTED, requestWithAiLimit, settleAiUsage } from "../../kernel/agent/ai/ai-request.ts";
+import { estimatedAiTokens, MINUTE_LIMIT_EXHAUSTED, requestModelText } from "../../kernel/agent/ai/ai-request.ts";
 
 type Connection = { url?: string; keyRef?: string; apiKeyEnv: string };
 export function searchBase(config: Config, cfg: Connection) {
@@ -24,7 +24,7 @@ function isTransportTimeout(error: unknown) {
     || e?.code === "UND_ERR_HEADERS_TIMEOUT" || e?.code === "UND_ERR_BODY_TIMEOUT";
 }
 
-export async function searchPost(app: App, cfg: Connection, path: string, body: Record<string, unknown> & { model: string }, signal: AbortSignal): Promise<unknown> {
+export async function searchPost(app: App, cfg: Connection, task: string, path: string, body: Record<string, unknown> & { model: string }, signal: AbortSignal): Promise<unknown> {
   const key = cfg.keyRef ? keyOf(cfg.keyRef, app.home) : process.env[cfg.apiKeyEnv];
   const provider = cfg.keyRef && app.config.ai.providers.find(p => p.id === cfg.keyRef);
   if (cfg.keyRef && (!key || !provider)) throw new Error("AI 服务商或密钥不存在");
@@ -35,17 +35,15 @@ export async function searchPost(app: App, cfg: Connection, path: string, body: 
       headers: { "content-type": "application/json", ...(key && { authorization: "Bearer " + key }) },
       body: encoded,
     });
-    const { response, errorText, settle, minuteRetriesExhausted } = provider
-      ? await requestWithAiLimit(app, provider, body.model, () => estimatedAiTokens(encoded, body, 0), { signal }, send)
-      : { response: await send() };
+    const { response, text, payload, parseError, minuteRetriesExhausted } = await requestModelText(
+      app, provider || new URL(searchBase(app.config, cfg)).host, body.model, () => estimatedAiTokens(encoded, body, 0), { site: "oneoff", task, signal }, send,
+      r => r.ok ? r.text() : r.text().catch(() => ""));
     if (!response.ok) {
       // The status determines retries even if the optional error detail cannot be read.
-      const detail = errorText ?? await response.text().catch(() => "");
-      const safe = key ? detail.replaceAll(key, "[已隐藏]") : detail;
+      const safe = key ? text.replaceAll(key, "[已隐藏]") : text;
       throw new SearchApiError(`HTTP ${response.status} ${safe.slice(0, 240)}${minuteRetriesExhausted ? ` ${MINUTE_LIMIT_EXHAUSTED}` : ""}`.trim(), response.status === 429 || response.status >= 500);
     }
-    const payload = await response.json();
-    settleAiUsage(settle, payload);
+    if (parseError) throw parseError;
     return payload;
   } catch (err) {
     const error = err as Error;

@@ -2,6 +2,7 @@ import { spacesWithCapability } from "../../kernel/identity/capabilities.ts";
 import type { FastifyInstance } from "fastify";
 import { z } from "zod";
 import { codeDiffView } from "../../loops/coding/code.ts";
+import { modelSendStats } from "../../kernel/agent/ai/model-sends.ts";
 import { countRuns, getRun, listRuns, runAis, queueReason, runEvents, runUser, shownRun } from "../../kernel/agent/run/runs.ts";
 import type { App } from "../../core/app.ts";
 import { all, one } from "../../core/db.ts";
@@ -47,6 +48,12 @@ export function registerRunRoutes(server: FastifyInstance, app: App) {
   server.delete("/api/assistants/:id", async (req) => (await import("../../loops/chat/assistants.ts")).removeAssistant(app, who(req), (req.params as { id: string }).id));
   // Backends and models of recent runs (the run page's “后端 / 模型” filter), within the runs this person may read.
   server.get("/api/runs/ais", async (req) => ({ backends: runAis(app, { visibleTo: runAudience(app, who(req)) }) }));
+  server.get("/api/runs/sends", async (req) => {
+    const { days } = q(z.object({ days: z.coerce.number().int().min(1).max(90).default(7) }), req.query);
+    // Instance totals have no user or space to filter by.
+    if (runAudience(app, who(req))) return { daily: [], bySite: [], byTask: [] };
+    return modelSendStats(app, days);
+  });
   // People behind recent runs (the run page's “触发人” filter); someone other than the owner sees those of their own runs.
   server.get("/api/runs/triggerers", async (req) => {
     const { triggerers } = await import("../../kernel/runs/run-trigger.ts");
