@@ -55,7 +55,7 @@ export async function captureForMember(app: App, userId: string) {
     if (features.includes("calendar")) await captureCalendar(app, touched, who).catch((e) => console.warn(`[omem] ${userName(app, userId)} 的飞书日程读取失败：${(e as Error).message}`));
     if (features.includes("minutes")) await captureMinutes(app, touched, who).catch((e) => console.warn(`[omem] ${userName(app, userId)} 的妙记读取失败：${(e as Error).message}`));
     if (features.includes("docs") && docCaptureOf(app, userId).on) await captureRecentDocs(app, touched, who).catch((e) => console.warn(`[omem] ${userName(app, userId)} 最近打开的飞书文档读取失败：${(e as Error).message}`));
-    for (const [spaceId, ids] of touched) scheduleIngest(app, spaceId, [...ids], `${userName(app, userId)}的飞书新消息、日程或妙记`);
+    for (const [spaceId, ids] of touched) scheduleIngest(app, spaceId, [...ids], "", { origin: `${userName(app, userId)}的飞书新消息、日程或妙记` });
     return kept;
   });
 }

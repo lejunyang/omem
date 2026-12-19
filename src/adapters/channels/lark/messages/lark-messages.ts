@@ -10,7 +10,7 @@ import { hostAccount } from "../../../../kernel/identity/space-jobs.ts";
 import { importCapturedFile, keepOriginal, needsDocumentConversion } from "../../../../context/sources/import.ts";
 import { resourceKeys } from "../docs/lark-resource-keys.ts";
 import { queueResourceParsing } from "../docs/lark-resource-parse.ts";
-import { appendedStart, findSourceByUri, sourceText, upsertSource, type UpsertResult } from "../../../../context/sources/store.ts";
+import { appendedRange, findSourceByUri, sourceText, upsertSource, type UpsertResult } from "../../../../context/sources/store.ts";
 import { larkActing, larkCli } from "../lark-cli.ts";
 import { rollChatSource, rollDue } from "./lark-chat-roll.ts";
 import { noteDocLinks } from "../../../../context/sources/links/doc-links.ts";
@@ -742,7 +742,7 @@ function persistInto(app: App, input: PersistInput, inBatch: Map<string, LarkMes
     // Where the lines no ingest run has read begin (agents/jobs.ts scheduleIngest): without it every
     // new message had the whole chat read again from its first line. A replayed message changes no count.
     const added = target.writes.filter(w => w.line > target.had).map(w => w.line);
-    if (added.length) meta.appendedFrom = appendedStart(app, source ? { id: source.id, meta } : null, Math.min(...added));
+    if (added.length) Object.assign(meta, appendedRange(app, source ? { id: source.id, meta } : null, Math.min(...added)));
     const uri = source?.uri ?? `lark:${input.chatId}${input.archive ? `@${input.archive}` : ""}`;
     // The newest month of a live source, for putting it aside when the next one begins (lark-chat-roll.ts).
     if (!uri.includes("@") && added.length) {

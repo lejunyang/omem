@@ -1,5 +1,5 @@
 // The sections about work and knowledge: 编码交付, 流程, 研究, 知识用上了没有, 留下了什么, 发了多少次模型请求, 花了多少时间.
-import { all, one } from "../../core/db.ts";
+import { all, iterate, one } from "../../core/db.ts";
 import { accessibleSpaces } from "../../core/users.ts";
 import { json, truncate } from "../../core/util.ts";
 import { modelSendRows } from "../../kernel/agent/ai/model-sends.ts";
@@ -314,8 +314,22 @@ export function knowledgeSection(c: Ctx, params: Record<string, string> = {}): S
  */
 export function distillSection(c: Ctx): Section {
   const s = section("distill");
-  const specific = runFiltered(c.f);
-  if (!c.owner || specific) { s.empty = "提名不按人、场景、模型记，这些筛选下不显示。"; return s; }
+  // Only this section needs ingest output. Keep the daily run query on its covering index.
+  const batches = c.runs.filter(r => r.kind === "ingest" && r.status === "done");
+  if (batches.length) {
+    const rows = iterate<{ id: string; output: string }>(c.app.db,
+      "select id, output from runs where kind = 'ingest' and status = 'done' and created_at >= ? and created_at < ?", c.f.start, c.f.end);
+    const outcomes = new Map<string, string>();
+    for (const { id, output } of rows) if (c.ids.has(id)) outcomes.set(id, JSON.parse(output).ingestOutcome);
+    for (const [key, label] of [["skipped", "精读前预判为不用读的批次"], ["merged", "合并等待后一次读完的批次"]] as const) {
+      const rs = batches.filter(r => outcomes.get(r.id) === key);
+      if (rs.length) s.metrics.push(metric(c, `distill:ingest:${key}`, label, rs.length, refs(rs), "批", "按精读批次排队的时间统计。"));
+    }
+  }
+  if (!c.owner || runFiltered(c.f)) {
+    if (!s.metrics.length) s.empty = "提名不按人、场景、模型记，这些筛选下不显示。";
+    return s;
+  }
   const scope = accessibleSpaces(c.app, c.viewer);
   const spaces = c.f.space ? [c.f.space] : scope;
   const st = distillStats(c.app, { from: c.f.start, to: c.f.end, spaces });
@@ -363,7 +377,7 @@ export function distillSection(c: Ctx): Section {
   }
   if (st.backfill.started && st.backfill.all) s.metrics.push(metric(c, "distill:backfill", "以前回扫过的件看过的占比", ratio(st.backfill.done, st.backfill.all), [], "%", `共 ${st.backfill.all} 件，看过 ${st.backfill.done} 件；回扫没有新回答要扫时，每天在回扫的时段里补看几批，最新的先。不受期间限制。`));
   if (!s.metrics.length) s.empty = "这段时间还没有提名。回扫判完一件、事项收尾时，值得留下的会在这里出现。";
-  s.notes.push("过期按过期时间计，其余按提名时间计。结果是提名现在的状态。“写成后被用上”只算写成以后的使用。");
+  s.notes.push("过期提名按过期时间计，其他提名按提名时间计。结果是提名现在的状态。“写成后被用上”只算写成以后的使用。");
   return s;
 }
 

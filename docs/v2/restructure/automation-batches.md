@@ -10,7 +10,7 @@
 
 | 任务 | 发送计数的 `task` | 通道 | 轻判不可用时 | 当前一批 / 限制 | 先做的改动 |
 | --- | --- | --- | --- | --- | --- |
-| [新增材料精读](../../../src/context/sources/jobs/ingest.ts#L164) | `ingest:ingest`、`ingest-shadow:ingest` | P2 | — | `INGEST_BATCH=40` 份；同主体/空间排队合并，大批拆分。40 是每批材料的上限，模型发送次数按实际启动的轮次计。 | 原件及索引与后续精读拆开。同主体及范围、同工作目标短窗等待；先过滤版本未变、已覆盖、来源噪声。 |
+| [新增材料精读](../../../src/context/sources/jobs/ingest.ts) | `ingest-precheck`、`ingest:ingest`、`ingest-shadow:ingest` | P2 | `run` | 同一人、同一空间合并排队，每批最多 40 份（`INGEST_BATCH`）。默认从最后一次追加起等 30 分钟，从最早未读行起最多等 180 分钟。积压达 300 行或 30000 字就读。 | 全是自动追加且合计不超过 60 行时，先判有没有要留的。判定没有就推进已读位置，拿不到结论照常精读。整份文档、手动整理、带要求或优先采集的仍等半分钟。 |
 | [自动归档](../../../src/context/sources/intake/archive.ts#L264) | `archive:archivist` | P2 | — | 每批上限 40 份；执行阶段重查硬归档、版本。 | 用空间/来源路径的硬规则处理高确定性路由，低置信只建议；不同 ACL 不共批。默认不自动跨空间搬迁。 |
 | [存量材料整理](../../../src/context/memory/digest.ts#L39) | `triage:triager`、`digest:distiller` | P3 | — | 选择查询一轮最多约 400 份另加在途；粗筛默认每批 150 份；精读默认 40 份、约 15 万字符，首份过大目前仍收；可设 1–300 份、1–60 万字符和并行 1–16，API 默认并行 1。 | 沿用 [DigestJobs](../../../web/src/modules/sources/components/DigestJobs.vue) 已有的范围估算、暂停与批量设置（新建表单默认并行 2）。补足过滤预览、真实批次账本、超大切片和可验证产出；hash 未变或 run 完成不算新产出。 |
 | [标注、记忆复核](../../../src/kernel/config/knowledge.ts#L128) | `note-review:note-reviewer`、`memory-review:memory-reviewer` | P2 | — | 默认每空间累计 10 条，或等待约 24 小时进入复核；批上限分别 20 / 30。引用变化默认最多 20 条/滚动 24 小时。实际触发时间取决于检查周期。 | 先排除无关段落变化、重复哈希和已经处理过的版本。纠正/来源失效优先；已有确定性质量规则保留。重复错误聚类后修一次。 |
