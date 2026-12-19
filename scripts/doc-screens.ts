@@ -2761,14 +2761,22 @@ if (serveOnly) {
     run(app.db, "update runs set status = 'done', quiet = 1, created_at = ?, started_at = ?, finished_at = ? where id = ?", at, at, at, r.id);
     precheckRuns.push(r.id);
   }
-  // One change to the pre-check's questions (设置 → 决策 → 精读轻判的题): a global question added in a conversation.
+  // Changes to the pre-check's questions (设置 → 决策 → 精读轻判的题): a global question added in a conversation, then a
+  // built-in one disabled on the page (the first version is replaced), then a threshold change taken back (reverted);
+  // 小林 disables one for himself (账号 → 精读轻判的题). Dated back so the history reads in order.
   {
-    const { preparePlanChange, writePlanLayer } = await import("../src/kernel/asks/plans/layers.ts");
-    const { next } = preparePlanChange(app, { task: precheck.task, scope: "global", scope_id: "", patch: {
-      add: [{ id: "review", instructions: "新行里有没有人在等本人评审、确认或签字？", weight: 2 }],
-      combine: { threshold: 0.6 },
-    } }, null);
-    writePlanLayer(app, { ...next, reason: "项目 A 上线前评审多，小王几次等确认都被跳过了" }, "agent", "owner");
+    const { preparePlanChange, revertPlanLayer, writePlanLayer } = await import("../src/kernel/asks/plans/layers.ts");
+    const change = (scope: "global" | "member", scope_id: string, patch: Parameters<typeof preparePlanChange>[1]["patch"], reason: string, by: "agent" | "user", userId: string) =>
+      writePlanLayer(app, { ...preparePlanChange(app, { task: precheck.task, scope, scope_id, patch }, null).next, reason }, by, userId);
+    const v1 = change("global", "", { add: [{ id: "review", instructions: "新行里有没有人在等本人评审、确认或签字？", weight: 2 }], combine: { threshold: 0.6 } },
+      "项目 A 上线前评审多，小王几次等确认都被跳过了", "agent", "owner");
+    const v2 = change("global", "", { disable: ["profile"] }, "群画像这道题几乎每批都答“否”，白占一次调用", "user", "owner");
+    const v3 = change("global", "", { combine: { threshold: 0.4 } }, "试试放低门槛", "user", "owner");
+    revertPlanLayer(app, { task: precheck.task, scope: "global", scope_id: "" }, "owner", "多读了一倍，先退回去");
+    const v4 = change("member", xiaolin.id, { disable: ["facts"] }, "我的群里很少有要记的事实", "user", xiaolin.id);
+    const day = 86_400_000;
+    for (const [id, at, gone] of [[v1, 6 * day, 3 * day], [v2, 3 * day, null], [v3, 1 * day, 20 * 3_600_000], [v4, 2 * day, null]] as const)
+      run(app.db, "update decision_plan_layers set created_at=?, reverted_at=? where id=?", new Date(Date.now() - at).toISOString(), gone === null ? null : new Date(Date.now() - gone).toISOString(), id);
   }
   console.log(`判断记录 ${url}/#/decisions；带轻判的整理运行 ${url}/#/runs/${precheckRuns[0]}`);
   console.log(`精读档位：群 ${url}/#/sources/${chat}、设置 ${url}/#/settings?card=reading-tiers；决策分级 ${url}/#/settings?tab=agents&section=decision、精读轻判的题 ${url}/#/settings?tab=agents&section=decision&card=decision-plan`);
