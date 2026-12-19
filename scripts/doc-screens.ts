@@ -30,6 +30,8 @@ import type { AddressInfo } from "node:net";
 import { invite, savePeers } from "../src/kernel/peers/peers.ts";
 import { setKey } from "../src/kernel/agent/ai/ai-keys.ts";
 import { recordModelSend } from "../src/kernel/agent/ai/model-sends.ts";
+import { setReadingPace } from "../src/context/sources/intake/reading-pace.ts";
+import { recordDecision } from "../src/kernel/asks/decision-log.ts";
 import { observeInjectionRender } from "../src/kernel/base/diagnostics/injection-observability.ts";
 import { pluginStore, readSettingsRecord, writeSettingsRecord } from "../src/kernel/modules/plugins/store.ts";
 import { registerFormats } from "../src/kernel/modules/plugins/catalog/formats.ts";
@@ -69,7 +71,7 @@ import { resolveCitationsNow } from "../src/kernel/channels/citations.ts";
 import { recordFiring, saveRule } from "../src/loops/rules/store.ts";
 import { saveProbe } from "../src/loops/rules/probes/probes.ts";
 import { startServer } from "../src/app/http/server.ts";
-import { upsertSource } from "../src/context/sources/store.ts";
+import { getSource, upsertSource } from "../src/context/sources/store.ts";
 import { addSourceNote, setAttention, setNodeLevel } from "../src/context/sources/intake/attention.ts";
 import { recordWikiNodes } from "../src/adapters/channels/lark/docs/lark-wiki.ts";
 import { writePage } from "../src/context/wiki/store.ts";
@@ -2716,6 +2718,18 @@ if (serveOnly) {
     { id: "check", name: "对账口径", note: "和财务对一遍导出金额的口径，结论记在事项里。", by: { person: xiaolin.id }, fixed: false },
     { id: "ship", name: "上线", note: "发布导出功能。", by: "owner", gate: { person: xiaolin.id }, fixed: false },
   ] }, { actor: "owner", userId: "owner" });
+  // A temporary reading tier on the refund group (materials page), and decision tiers with a route and some answers (设置 → 决策).
+  setReadingPace(app, getSource(app, chat), "owner", null, { tier: "follow", hours: 48, reason: "项目 A 这两天上线，群里的消息要及时看", condition: "有人提到上线、回滚或退款失败" });
+  app.config.ai.decision.tiers = {
+    快: { models: [{ provider: "demo-cloud", model: "demo-judge-mini" }], agree: "any" },
+    稳: { models: [{ provider: "demo-cloud", model: "demo-judge-pro" }, { provider: "demo-cloud", model: "demo-judge-mini" }], agree: "all", shadow: [{ provider: "demo-cloud", model: "demo-judge-next-preview-2026-long-name" }] },
+  };
+  app.config.ai.decision.routes = { "ingest-precheck": ["快", "稳"] };
+  recordModelSend(app, { at: Date.now(), site: "decision", task: "ingest-precheck", provider: "demo-cloud", model: "demo-judge-mini" }, "ok", { input: 500, output: 20 });
+  for (const [by, tier, shadow, choice, n] of [["示例云 · demo-judge-mini", 1, false, "no", 9], ["示例云 · demo-judge-pro", 2, false, "yes", 4], ["示例云 · demo-judge-next-preview-2026-long-name", 2, true, "yes", 3]] as const)
+    for (let i = 0; i < n; i++) recordDecision(app, undefined, { type: "yesno", instructions: "这批消息要不要精读？" }, "示例材料", { choice, probabilities: { yes: choice === "yes" ? 0.8 : 0.2, no: choice === "yes" ? 0.2 : 0.8 }, confidence: null, by },
+      {}, undefined, { group: `dg_demo_${tier}_${i}`, at: new Date(Date.now() - i * 3_600_000).toISOString(), task: "ingest-precheck", name: "ingest-precheck", tier, shadow, adopted: !shadow && (tier === 2 || i % 3 !== 0), stop: "no", threshold: 0.7 });
+  console.log(`精读档位：群 ${url}/#/sources/${chat}、设置 ${url}/#/settings?card=reading-tiers；决策分级 ${url}/#/settings?tab=agents&section=decision`);
   console.log(`交给小林的阶段：本人看 ${url}/#/items/${handed.id}/flow，小林看 ${url}/?token=${xiaolinToken}#/items/${handed.id}/flow`);
   console.log(`引用锚（回答和事项时间线引用的段落后来变了）：回答 ${url}/#/ask/${citeThread}、事项 ${url}/#/items/${item.id}`);
   console.log(`整理结果与画像：群 ${url}/#/sources/${chat}、测试群 ${url}/#/sources/${qaChat}、工作线 ${url}/#/work/${refundLine.id}?tab=findings、事项 ${url}/#/items/${negDefect.id}、人物卡 ${url}/#/wiki/personal/people/${encodeURIComponent("小王-xiaowang")}`);

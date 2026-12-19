@@ -62,6 +62,8 @@ onModuleSync(() => {
 });
 
 export const modelTask = (id: string) => tasks.get(id);
+/** 经过轻判的任务：决策模型分级的路线只对它们有意义。 */
+export const judgedTasks = () => [...tasks.values()].filter(t => t.onNoJudge).map(({ id, label }) => ({ id, label }));
 
 /** 同名的轻判和 Agent 是两项任务。按运行种类汇总时用 Agent 的登记名。 */
 export function runTaskLabel(kind: string) {

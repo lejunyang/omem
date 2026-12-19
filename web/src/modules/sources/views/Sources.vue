@@ -18,6 +18,7 @@ import Icon from "../../../ui/Icon.vue";
 import { confirmDialog } from "../../../lib/dialog";
 import Markdown from "../../../ui/Markdown.vue";
 import SourceAttention from "../components/SourceAttention.vue";
+import SourceReadingTier from "../components/SourceReadingTier.vue";
 import DigestJobs from "../components/DigestJobs.vue";
 import SourceStructured from "../components/SourceStructured.vue";
 import ChatDigest from "../components/ChatDigest.vue";
@@ -445,6 +446,7 @@ const kindIcon: Record<string, string> = { code: "code", doc: "file", chat: "cha
             <button class="btn ghost sm icon danger" title="移除" @click="remove"><Icon name="trash" :size="14" /></button>
           </div>
           <SourceAttention v-if="!detail.source.deletedAt && !['code','conversation','activity','work'].includes(detail.source.kind)" :source="detail.source" :notes="detail.notes ?? []" @changed="attentionChanged" @go-line="(a, b) => goLine(a, b)" />
+          <SourceReadingTier v-if="!detail.source.deletedAt && detail.readingTier" :source="detail.source" :reading="detail.readingTier" @changed="loadDetail()" />
           <div v-if="!detail.source.deletedAt && managesSpace(detail.source.spaceId) && detail.source.spaceId.split('-')[0] !== 'personal'" class="row wrap small visibility">
             <span class="muted">谁能看</span>
             <UiSegmented :model-value="(detail.source as Source & { visibility?: string }).visibility ?? 'space'" size="sm" aria-label="谁能看" :options="visibilityOptions(detail.source)" @change="setVisibility" />

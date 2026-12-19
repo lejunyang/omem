@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { loadModelNames, modelLabel } from "../lib/model-names";
 import DecisionCalibration from "../../insights/components/DecisionCalibration.vue";
+import DecisionTiers from "./DecisionTiers.vue";
 import HelpText from "../../../ui/HelpText.vue";
 import Skeleton from "../../../ui/Skeleton.vue";
 import { computed, onMounted, ref, watch } from "vue";
@@ -292,6 +293,8 @@ function setCat(patch: Record<string, unknown>, note = `已保存${cat.value ? C
   emit("save", { ...props.config.ai, [cat.value]: { ...props.config.ai[cat.value], ...patch } }, note);
 }
 const status = computed(() => (cat.value && view.value ? view.value.status[cat.value] : null));
+/** Tiers name a configured key and a model (the local judge has no key: not offered there). */
+const tierProviders = computed(() => providerOptions.value.filter((p) => p.value && p.value !== "startlux"));
 type DecisionRow = { provider: string; model: string };
 function decisionStatus(row: DecisionRow) {
   const unique = decisionRows.value.filter((r, i, all) => r.provider && all.findIndex((x) => x.provider === r.provider && x.model === r.model) === i);
@@ -521,7 +524,8 @@ const noProviders = computed(() => cat.value && cat.value !== "decision" && prov
         </div>
       </template>
     </div>
-    <DecisionCalibration v-if="cat === 'decision'" :thresholds="catValue.thresholds" @save="(thresholds) => setCat({ thresholds })" />
+    <DecisionTiers v-if="cat === 'decision'" :decision="catValue" :providers="tierProviders" :choices="view?.choices" @save="(patch) => setCat(patch, '已保存决策分级')" />
+    <DecisionCalibration v-if="cat === 'decision'":thresholds="catValue.thresholds" @save="(thresholds) => setCat({ thresholds })" />
     <form v-if="cat === 'decision'" class="card pad stack" @submit.prevent="tryDecision">
       <div class="section-title">试一下</div>
       <HelpText>这里只试这次，不保存为默认配置。实际调用可能计费用量，测试时请用虚构或脱敏材料。</HelpText>
