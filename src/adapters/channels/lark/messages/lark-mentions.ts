@@ -1,15 +1,14 @@
 import type { App } from "../../../../core/app.ts";
+import type { AttentionReplaySource } from "../../../../kernel/channels/attention-evidence.ts";
+import { hostAccount } from "../../../../kernel/identity/space-jobs.ts";
+import { larkEphemeralDraftReceipt, larkWatchReservation } from "./lark-mention-claim.ts";
 import { all, one } from "../../../../core/db.ts";
 import { hostCaptureSpace } from "../../../../kernel/identity/capture-space.ts";
 import { storedChannelSemantics } from "../../../../kernel/channels/stored-semantics.ts";
 import { truncate } from "../../../../core/util.ts";
-import { addressed, ruleClaim, rulesJudging } from "../../../../loops/rules/store.ts";
+import { addressed } from "../../../../loops/rules/store.ts";
 import { handledKey, registerMentionChannel, type MentionChannel, type MentionChat, type MentionMessage } from "../../../../loops/mentions/channel.ts";
 import { moduleEnabled } from "../../../../kernel/modules/switch.ts";
-import { attentionPrecheck, type AttentionKey, type AttentionPrecheck } from "../../../../loops/mentions/attention-claim.ts";
-import { FOLLOW_WAIT_MS } from "../../../../loops/mentions/handling.ts";
-import { hostAccount } from "../../../../kernel/identity/space-jobs.ts";
-import { larkWatchAttentionClaim } from "./lark-mention-claim.ts";
 import { queueMentions } from "../../../../loops/mentions/mentions.ts";
 import { LIMITS, localTime } from "../../../../loops/mentions/triage.ts";
 import { flattenReplies, isApp, mentionIds, messageText, timeMs, type LarkMessage } from "./lark-messages.ts";
@@ -45,40 +44,28 @@ function looksForOwner(appId: string | undefined, chat: MentionChat, m: LarkMess
   return chat.kind === "p2p" ? true : mentionIds(m).includes(owner);
 }
 
-/**
- * Explicit replay entry for a captured group batch, after storage and watch routing.
- * Not called from live capture, the bot or search-ahead: no writes, scheduling, model or sends.
- * The caller supplies the trusted capture identity (bot and CLI IDs differ). Bot / rule priority
- * remains external to watch evidence; this reports rather than consumes their existing claim.
- */
-export function previewLarkMentionClaims(app: App, chat: MentionChat, messages: LarkMessage[], owner: string | undefined,
-  opts: { nowMs?: number; waitStartedAtMs?: number } = {}) {
-  const verdicts: { eventId: string; legacyWatchSuppresses: boolean; precheck: AttentionPrecheck | { action: "defer"; reason: "bot-addressed" | "rules-judging" | "rule-claim" } }[] = [];
-  if (!moduleEnabled("mentions") || !app.config.mentions.enabled || !owner || chat.kind !== "group") return verdicts;
-  const { userId } = hostAccount(app);
-  const { appId } = larkConfig(app);
-  const nowMs = opts.nowMs ?? Date.now();
-  const legacyGroup = repliedByContext(app, chat.id);
-  const seen = new Set<string>();
-  for (const m of messages) {
-    const occurredAtMs = timeMs(m.create_time);
-    if (!m.message_id || seen.has(m.message_id) || m.deleted || (m.chat_id && m.chat_id !== chat.id) ||
-        !Number.isSafeInteger(occurredAtMs) || occurredAtMs > nowMs || !looksForOwner(appId, chat, m, owner, nowMs)) continue;
-    seen.add(m.message_id);
-    const eventId = m.message_id;
-    const ruleKey = `lark:${eventId}`;
-    const legacyWatchSuppresses = legacyGroup || legacyWatchRow(app, eventId);
-    const rule = ruleClaim(app, ruleKey, `chat:${chat.id}`, new Date(occurredAtMs).toISOString());
-    const priority = rulesJudging(ruleKey) ? "rules-judging" : rule && !rule.failed ? "rule-claim" : addressed(app, ruleKey) ? "bot-addressed" : null;
-    if (priority) {
-      verdicts.push({ eventId, legacyWatchSuppresses, precheck: { action: "defer", reason: priority } });
-      continue;
-    }
-    const key: AttentionKey = { channel: "lark", eventId, chatId: chat.id, topicId: m.thread_id ?? null, occurredAtMs, beneficiaryId: userId, effect: "private-attention" };
-    const proof = larkWatchAttentionClaim(app, key, nowMs);
-    verdicts.push({ eventId, legacyWatchSuppresses, precheck: attentionPrecheck(key, proof, { nowMs, waitMs: FOLLOW_WAIT_MS, startedAtMs: opts.waitStartedAtMs }) });
-  }
-  return verdicts;
+/** Bind read-only transport evidence to a captured group batch and the trusted capture identity.
+ * Constructing a replay never enqueues a run; the live capture path does not call this. */
+export function larkMentionReplaySource(app: App, chat: MentionChat, messages: LarkMessage[], owner: string | undefined): AttentionReplaySource {
+  return {
+    *events(nowMs) {
+      if (!owner || chat.kind !== "group") return;
+      const { userId } = hostAccount(app), { appId } = larkConfig(app);
+      const legacyGroup = repliedByContext(app, chat.id), seen = new Set<string>();
+      for (const m of messages) {
+        const eventId = m.message_id, occurredAtMs = timeMs(m.create_time);
+        if (!eventId || seen.has(eventId) || m.deleted || (m.chat_id && m.chat_id !== chat.id) ||
+            !Number.isSafeInteger(occurredAtMs) || occurredAtMs > nowMs || !looksForOwner(appId, chat, m, owner, nowMs)) continue;
+        seen.add(eventId);
+        yield {
+          key: { channel: "lark", eventId, chatId: chat.id, topicId: m.thread_id ?? null, occurredAtMs, beneficiaryId: userId, effect: "private-attention" },
+          ruleKey: `lark:${eventId}`, ruleScope: `chat:${chat.id}`, legacyWatchSuppresses: legacyGroup || legacyWatchRow(app, eventId),
+        };
+      }
+    },
+    reservation: key => larkWatchReservation(app, key),
+    receipt: (key, runId, contextId, conversationId) => larkEphemeralDraftReceipt(app, key, runId, contextId, conversationId),
+  };
 }
 
 /**
