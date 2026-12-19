@@ -5,7 +5,7 @@ import { afterEach, expect, it, vi } from "vitest";
 import "../../src/kernel/agent/jobs.ts";
 import { __testHandlers, cancelRun, getRun, listRuns, runUser, type Run } from "../../src/kernel/agent/run/runs.ts";
 import { canReadRun, saveRole } from "../../src/kernel/identity/permissions.ts";
-import { one } from "../../src/core/db.ts";
+import { one, run } from "../../src/core/db.ts";
 import { runPeerCommand } from "../../src/kernel/peers/peer-exec.ts";
 import { createSpace, getSpace } from "../../src/core/spaces.ts";
 import { addMember, createApiToken, createUser, removeMember } from "../../src/core/users.ts";
@@ -165,6 +165,7 @@ it("同步用成员的解析权限，只有能写 Wiki 的成员才接着巡检"
     await sync();
     const doc = findSourceByUri(app, "project", "guide.md")!;
     writePage(app, "project", "guide", { meta: { title: "说明", summary: "说明", kind: "guide" }, body: `[说明](src:${doc.id}#L1-L1)` }, { commit: false });
+    run(app.db, "insert into page_reads(space_id, slug, day, n) values('project', 'guide', ?, 1)", new Date().toISOString().slice(0, 10));
     writeFileSync(join(root, "guide.md"), "改过的第二版\n");
     await sync();
     expect(listRuns(app, { kind: "wiki-lint" })).toHaveLength(0);

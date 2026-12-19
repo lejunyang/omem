@@ -24,6 +24,7 @@ import { wikiRoles } from "../module.ts";
 import { beneficiaryFor } from "../../../kernel/identity/run-subjects.ts";
 import { executionSchema, validateExecution } from "../../../kernel/agent/execution.ts";
 import { generateWiki } from "../generate.ts";
+import { checkOnUse } from "../upkeep.ts";
 import { policyScope } from "../../../kernel/agent/prompt/ai-policy.ts";
 import { closedClassOf, requireOpenClass } from "../../../kernel/modules/context-classes.ts";
 
@@ -93,14 +94,16 @@ export function registerPageReadTools() {
         throw e;
       }
       requireOpenClass("pages", { slug: p.slug, kind: p.meta.kind ?? "page" }, `读页面 ${id}/${p.slug}`);
-      // Which pages are actually used: counted for the runs that answer or act (the nightly audit looks at those first).
-      if (ctx.actor === "agent" && !ctx.view && !upkeepRoles.has(ownProfile(ctx) ?? ""))
-        run(ctx.app.db, "insert into page_reads(space_id, slug, day, n) values(?,?,?,1) on conflict(space_id, slug, day) do update set n = n + 1", id, p.slug, new Date().toISOString().slice(0, 10));
       const asOf = ctx.view?.asOf;
       // A replay reads the page as it was at the question when the library's history has that version.
       const then = asOf && p.updatedAt > asOf ? pageAsOf(ctx.app, id, p.slug, asOf) : null;
       if (then) return `页面 ${id}/${p.slug} ·${then.meta.kind ?? "page"} · 提问时的版本（${then.at.slice(0, 10)}）\n---\n# ${then.meta.title}\n${then.meta.summary ? "> " + then.meta.summary + "\n" : ""}\n${then.body}`;
       const c = pageContext(ctx.app, id, p.slug, { viewer: ctx.userId, scope: ctx.spaces });
+      // 先看这次打开之前的使用记录，巡检自己读页面时不再排巡检。
+      const reading = !ctx.view && !upkeepRoles.has(ownProfile(ctx) ?? "");
+      const notice = reading && !ctx.shadow && c.sources.some(s => s.stale) ? checkOnUse(ctx.app, p) : undefined;
+      if (ctx.actor === "agent" && reading)
+        run(ctx.app.db, "insert into page_reads(space_id, slug, day, n) values(?,?,?,1) on conflict(space_id, slug, day) do update set n = n + 1", id, p.slug, new Date().toISOString().slice(0, 10));
       if (!ctx.view && !ctx.shadow) recordSearchOpen(ctx.app, ctx.runId, `page:${id}/${p.slug}`, c.sources.map(s => `src:${s.sourceId}`));
       // A share entry's citation (sources/shared/cites.ts) is named by the entry; one revoked or whose original was deleted says which.
       const stale = c.sources.filter((s) => (s.entry ? s.entry === "active" && s.stale : s.stale || s.deleted));
@@ -114,6 +117,7 @@ export function registerPageReadTools() {
       return [
         `页面 ${id}/${p.slug}${p.slug !== slug ? `（原路径 ${slug} 已移到这里）` : ""} ·${p.meta.kind ?? "page"} · 更新于 ${p.meta.updated ?? p.updatedAt.slice(0, 10)}`,
         asOf && p.updatedAt > asOf ? "注意：这页在提问之后改过，这里只有最新版，内容可能包含提问之后的信息。" : "",
+        notice,
         stale.length ? `注意：${stale.length} 个引用材料在写作后已变化：${stale.map((s) => (s.entry ? `src:${s.sourceId}` : s.uri)).join(", ")}` : "",
         closed.length ? `注意：这些引用读不到了：${closed.map((s) => `src:${s.sourceId}（${s.note}）`).join("、")}` : "",
         `---\n# ${p.meta.title}\n${p.meta.summary ? "> " + p.meta.summary + "\n" : ""}\n${citeText(ctx.app, `page:${id}/${p.slug}`, p.body)}`,

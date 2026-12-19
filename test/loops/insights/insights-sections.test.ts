@@ -1,5 +1,9 @@
 import { afterEach, expect, it, vi } from "vitest";
 import { rmSync } from "node:fs";
+import { callTool } from "../../../src/agents/tools.ts";
+import { upsertSource } from "../../../src/context/sources/store.ts";
+import { writePage } from "../../../src/context/wiki/store.ts";
+import { runWikiUpkeep, SETTLE_MS } from "../../../src/context/wiki/upkeep.ts";
 import { run } from "../../../src/core/db.ts";
 import { createSpace } from "../../../src/core/spaces.ts";
 import { addMember, createUser } from "../../../src/core/users.ts";
@@ -7,7 +11,8 @@ import { setModulesForTests, syncModules } from "../../../src/kernel/modules/hos
 import { moduleList } from "../../../src/app/module-list.ts";
 import { startServer } from "../../../src/app/http/server.ts";
 import { modelDisplayName } from "../../../src/kernel/agent/ai/ai-keys.ts";
-import { clearInsightsCache, insightRecords, insights, insightsOverview, type Filters } from "../../../src/loops/insights/insights.ts";
+import { listRuns } from "../../../src/kernel/agent/run/runs.ts";
+import { clearInsightsCache, insightBreakdown, insightRecords, insights, insightsOverview, type Filters } from "../../../src/loops/insights/insights.ts";
 import type { InsightSection } from "../../../src/loops/insights/slots.ts";
 import type { Overview, Report, Section } from "../../../src/loops/insights/types.ts";
 import { testApp } from "../../helpers.ts";
@@ -192,6 +197,53 @@ it("页面漏斗按现有页面去重，明细累加期间次数，按空间筛�
   expect(funnel(knowledge("owner", { from: "2026-11-02", to: "2026-11-03" })).labels).toHaveLength(4);
   expect(funnel(knowledge("member-a")).labels).toHaveLength(4);
   expect(knowledge("owner", { ...filters, by: "user:owner" }).metrics.some(m => m.key === "knowledge:helped:page")).toBe(false);
+});
+
+it("留下了什么按当前状态列待改页，按实际写回时间列用到后补改的页", async () => {
+  const app = testApp();
+  apps.push(app);
+  app.config.timezone = "UTC";
+  createSpace(app, { id: "shared", name: "项目 A" });
+  createUser(app, { id: "member-a", name: "小林" });
+  addMember(app, "shared", "member-a");
+  const start = new Date().setUTCHours(10, 0, 0, 0);
+  vi.useFakeTimers({ toFake: ["Date"], now: start });
+  try {
+    const day = new Date().toISOString().slice(0, 10);
+    const period = { from: day, to: day, compare: true };
+    const counts = (f: Filters, viewer = "owner") => insights(app, viewer, f, { sections: ["distill"] }).sections[0].metrics;
+    const slug = "guides/steps";
+    for (const spaceId of ["personal", "shared"]) {
+      const source = (text: string) => upsertSource(app, { spaceId, kind: "doc", uri: "guide.md", title: "指引", text });
+      const doc = source("初版");
+      writePage(app, spaceId, slug, { meta: { title: "办理步骤" }, body: `[指引](src:${doc.id}#L1-L1)` }, { commit: false });
+      source("新版");
+    }
+    vi.setSystemTime(start + SETTLE_MS + 1);
+    runWikiUpkeep(app);
+    expect(counts(period)).toMatchObject([{ key: "distill:waitingForUse", value: 2 }]);
+    expect(counts(period)[0].previous).toBeUndefined();
+    const shared = { ...period, space: "shared" };
+    const waiting = insightBreakdown(app, "owner", shared, "distill:waitingForUse");
+    expect(waiting.previous).toBeUndefined();
+    expect(waiting.records).toMatchObject([{ label: "办理步骤", link: "#/wiki/shared/guides/steps" }]);
+    expect(counts(shared, "member-a")).toEqual([]);
+    await callTool({ app, spaceId: "personal", userId: "owner", actor: "agent", runId: null, spaces: null, tools: null }, "read_page", { page: slug });
+    const [lint] = listRuns(app, { kind: "wiki-lint" });
+    clearInsightsCache(app);
+    expect(counts({ ...period, space: "personal" })).toEqual([]);
+    vi.setSystemTime(start + 86400_000);
+    for (const page of [slug, slug, "other"]) {
+      writePage(app, "personal", page, { meta: { title: "办理步骤" }, body: "新版" }, { commit: false, runId: lint.id });
+    }
+    const next = new Date().toISOString().slice(0, 10);
+    const updated = { from: next, to: next, space: "personal" };
+    expect(counts(period)).toMatchObject([{ key: "distill:waitingForUse", value: 1 }]);
+    expect(counts(updated)).toMatchObject([{ key: "distill:rewrittenOnUse", value: 1 }]);
+    expect(insightRecords(app, "owner", updated, "distill:rewrittenOnUse").records)
+      .toMatchObject([{ id: `personal/${slug}`, link: `#/wiki/personal/${slug}`, run: lint.id }]);
+    expect(counts({ ...updated, space: "shared" })).toMatchObject([{ key: "distill:waitingForUse", value: 1 }]);
+  } finally { vi.useRealTimers(); }
 });
 
 it("只展示所选日期判完的注入对照，两边都报输入量才累计差值", () => {
