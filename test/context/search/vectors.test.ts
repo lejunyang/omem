@@ -430,9 +430,8 @@ describe("graph spaces", () => {
 
       // Rows that differ from the database without the log saying so (a replaced database).
       const p = ids(app, "personal");
-      app.db.prepare("delete from vector_log").run();
-      app.db.exec("drop trigger if exists vector_log_update");
       for (const id of p) run(app.db, "update chunks set embedding = ? where id = ?", blob(spread(id + 7777)), id);
+      run(app.db, "delete from vector_log");
       const replaced = new MemoryIndex({ snapshotDir: dir, graph: inProcess(app, dir) });
       await replaced.prepare(app, ["personal"]);
       expect(replaced.counters).toMatchObject({ graphOpens: 0, fullLoads: 1 });

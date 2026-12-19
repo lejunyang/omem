@@ -266,7 +266,7 @@
 3. 拒绝启动：空库报 `--init`，端口没人听报“连不上”，驱动目录不对报 `--install-driver`；三种都说明不会改用 SQLite，数据目录没有 `omem.db`。有一张别的表、没有版本记录的库也拒绝，`--init` 拒绝非空库，重复初始化报“已经初始化过”。
 4. 初始化后 `App.open` 用 PostgreSQL：本人账号和 kv 种子在，`ensurePersonalSpace` 建出个人空间，全文状态的当前排序是初始化选的那种。
 5. 经 `db.ts` 入口写读：导入材料有片段，记忆可读回，运行有记录；全文查询经检索读进程（自己的连接，库里能看到至少两个连接）查到片段和记忆；事务里抛错后整体回滚。附件引用线程在 PostgreSQL 上开自己的连接，正常退出。
-6. 向量：写一条 embedding 后 `vector_log` 有记录，内存索引加载后能检索到它。
+6. 写一条 embedding 后 `vector_log` 有记录，内存索引加载后能检索到它。`test/context/search/vectors.test.ts` 换掉同一批 id 的向量，再清空日志，检索时应重建旧图。
 7. SQLite 专用功能在 PostgreSQL 上给出说明：`sqliteAll` 抛 `SqliteOnlyError`，打包快照拒绝并说明“设备间拉取只在 SQLite 上可用”；`miss_knowledge_query` 在 PostgreSQL 上的结果和 JavaScript 判断一致。
 8. 版本：把版本改小一版，服务不启动并提示 `--migrate`；没有脚本时 `--migrate` 报缺脚本；给一个临时脚本目录后逐版执行、记 `omem_schema_migrations`、再执行一次什么也不做；改大一版提示先升级 omem。
 9. 写锁：一个连接的 immediate 事务持锁时，另一个连接（`lock_timeout` 300 毫秒）的 immediate 事务报 55P03、事务已回滚，deferred 事务不等；前一个提交后后一个能拿到。经 `tx()` 再验一次。
