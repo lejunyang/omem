@@ -51,8 +51,10 @@ export async function nearMemories(app: App, input: NearInput): Promise<PassiveH
   if (input.spec !== undefined) where.push("(agent is null or agent = ?)") && params.push(input.spec ?? "");
   if (input.userId) where.push("(user_id is null or user_id = ?)") && params.push(input.userId);
   if (spaces) where.push(`space_id in (${spaces.map(() => "?").join(",")})`) && params.push(...spaces);
+  // 同分时沿用 SQLite 的 memories_embedded 索引顺序。带问法的候选走另一条查询。
+  const order = input.passiveAt && !hasAsks ? " order by space_id, rowid" : "";
   const scored = await readProcess(app, "vector").request<MemoryVectorHit[]>({ op: "memory-vectors", vector: q,
-    sql: `select id, embedding from memories where ${where.join(" and ")}`, params, threshold: input.threshold, limit: input.limit,
+    sql: `select id, embedding from memories where ${where.join(" and ")}${order}`, params, threshold: input.threshold, limit: input.limit,
     exclude: input.exclude, passiveAt: input.passiveAt }, 30_000);
   return scored.map(({ id, ...hit }) => ({ memory: getMemory(app, id), ...hit }));
 }
