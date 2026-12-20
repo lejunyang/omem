@@ -10,7 +10,7 @@ import { upsertItem } from "../../../src/context/items/store.ts";
 import { saveFlow } from "../../../src/loops/flows/definitions.ts";
 import { advance, flowStageCards, reportStage, startFlow } from "../../../src/loops/flows/engine.ts";
 import { changeStage, getStage, stageLog } from "../../../src/loops/flows/store.ts";
-import { stageCardText, stageCardUi, type StageCard } from "../../../src/loops/flows/stages/card.ts";
+import { flowEvidenceLinks, stageCardText, stageCardUi, type StageCard } from "../../../src/loops/flows/stages/card.ts";
 import { askCard } from "../../../src/adapters/channels/lark/cards/lark-asks.ts";
 
 vi.mock("../../../src/kernel/asks/decision.ts", async (original) => ({ ...await original<typeof import("../../../src/kernel/asks/decision.ts")>(), decisionReady: vi.fn(() => false), decide: vi.fn() }));
@@ -136,4 +136,13 @@ it("旧卡片里重复的标签在显示时也只出现一次", () => {
   expect(text).toContain("**原文与运行**");
   const ui = JSON.stringify(stageCardUi(card));
   expect(ui.split("现在").length - 1).toBe(1);
+});
+
+it("依据里的方案链到网页上有的方案页（#/design/<id>）", () => {
+  const app = testApp(); apps.push(app);
+  app.config.webUrl = "https://omem.example.test/";
+  const links = flowEvidenceLinks(app, "item_a", ["design:dsg_a", "run:run_a"]);
+  expect(links).toContain("[看方案](https://omem.example.test/#/design/dsg_a)");
+  expect(links).not.toContain("#/designs/");
+  expect(links).toContain("[看运行](https://omem.example.test/#/runs/run_a)");
 });

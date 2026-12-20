@@ -15,6 +15,7 @@ import UiCheckbox from "../../../ui/UiCheckbox.vue";
 import UiSegmented from "../../../ui/UiSegmented.vue";
 import UiSelect from "../../../ui/UiSelect.vue";
 import { FIRST_TO_EFFECT, firstLookOptions, type FirstLookOptions, type FirstTo } from "../../rules/lib/first-look";
+import ProbePicker from "../../rules/components/ProbePicker.vue";
 
 /**
  * 设置 → 助手 → 代你回复: someone looking for the owner (有人找你), people who are not users asking the bot,
@@ -60,7 +61,31 @@ onMounted(() => {
 const FIRST_TO: { value: FirstTo; label: string }[] = [{ value: "dm", label: "私聊发给我" }, { value: "ephemeral", label: "群里只有我看得到" }, { value: "chat", label: "发到群里" }];
 const firstTo = computed<FirstTo>(() => config.value?.firstLook?.to ?? fl.value?.to ?? "dm");
 function saveFirstTo(v: FirstTo) {
-  void saveConfig({ firstLook: { ...(config.value.firstLook ?? {}), to: v } }, `第一条默认${FIRST_TO.find((x) => x.value === v)?.label}`);
+  saveFirstLook({ to: v }, `第一条默认${FIRST_TO.find((x) => x.value === v)?.label}`);
+}
+function saveFirstLook(patch: Record<string, unknown>, note = "已保存") {
+  void saveConfig({ firstLook: { ...(config.value.firstLook ?? {}), ...patch } }, note);
+}
+const rulePerDay = computed(() => config.value?.firstLook?.rulePerDay ?? fl.value?.rulePerDay ?? 30);
+/** 规则模块自己的一段（`rules`，src/loops/rules/module/activation.ts）：每条规则每小时最多请模型判断几次。 */
+const aiPerHour = computed(() => config.value?.rules?.aiPerHour ?? 60);
+const saveAiPerHour = (raw: string) => {
+  const n = Math.max(0, Math.round(Number(raw)));
+  const v = Number.isFinite(n) && raw.trim() !== "" ? n : 60;
+  void saveConfig({ rules: { ...(config.value.rules ?? {}), aiPerHour: v } }, v ? `每条规则每小时最多请模型判断 ${v} 次` : "规则不再请模型判断");
+};
+/**
+ * 有人找你的“先帮你回复”（`mentions.firstLook`）：开关，或写成对象带预查和“接着查”（对象也算开着）。
+ * 关掉就写回 false；开着时改预查或“接着查”写成对象。
+ */
+const mentionLook = computed(() => {
+  const v = config.value?.mentions?.firstLook;
+  const obj = v && typeof v === "object" ? (v as { probes?: string[]; canContinue?: boolean }) : null;
+  return { on: !!v, probes: obj?.probes ?? [], canContinue: !!obj?.canContinue };
+});
+function saveMentionLook(patch: { probes?: string[]; canContinue?: boolean }, note: string) {
+  const { probes, canContinue } = { probes: mentionLook.value.probes, canContinue: mentionLook.value.canContinue, ...patch };
+  saveMentions({ firstLook: probes.length || canContinue ? { probes, canContinue } : true }, note);
 }
 /**
  * The AI a first look runs on, worked out the way the server does (src/loops/rules/listen/first-look.ts firstLookAI):
@@ -219,8 +244,16 @@ const outcomeOff = computed(() => config.value?.replies?.outcome?.enabled === fa
       </div>
       <SetRow :keys="['mentions.firstLook']" label="先帮你回复" :off="off">
         <template #hint><HelpText>值得查的先交给快模型（Agent 页的“帮你回复”角色）在 {{ fl?.budgetSec ?? 90 }} 秒内看一眼：答得了就马上提醒你结论，拟好给对方的回复附在下面（“替你回复对方”是自动也只拟草稿，你点了才发；关着时写在提醒里）；要你拍板的提醒你定；不用回的不打扰你；答不了才交给主助手接着查，带上它看到的。比直接交给主助手快、省，但它答完的不会顺手记事项、跟进问题。</HelpText></template>
-        <UiCheckbox :model-value="!!config.mentions?.firstLook" switch :disabled="off" aria-label="先帮你回复" @change="(v) => saveMentions({ firstLook: v }, v ? '值得查的先帮你回复' : '值得查的直接交给主助手')" />
+        <UiCheckbox :model-value="mentionLook.on" switch :disabled="off" aria-label="先帮你回复" @change="(v) => saveMentions({ firstLook: v }, v ? '值得查的先帮你回复' : '值得查的直接交给主助手')" />
       </SetRow>
+      <template v-if="mentionLook.on">
+        <SetRow v-if="fl" :keys="['mentions.firstLook']" label="先跑哪些预查" hint="默认不跑；选了的在快模型看之前先跑，结果一起交给它" :off="off">
+          <ProbePicker :model-value="mentionLook.probes" :options="fl" :disabled="off" width="220px" @change="(v) => saveMentionLook({ probes: v }, v.length ? `先跑 ${v.length} 个预查` : '不跑预查')" />
+        </SetRow>
+        <SetRow :keys="['mentions.firstLook']" label="卡片上带“接着查”" hint="默认不带；打开后可以在结论卡片上写一句，交给分诊选的处理者接着查" :off="off">
+          <UiCheckbox :model-value="mentionLook.canContinue" switch :disabled="off" aria-label="卡片上带接着查" @change="(v) => saveMentionLook({ canContinue: v }, v ? '帮你回复的卡片上带“接着查”' : '帮你回复的卡片上不带“接着查”')" />
+        </SetRow>
+      </template>
 
       <SetRow label="次数和时限" hint="没有决策模型时怎么分诊、每天最多几次、查多久" :off="off">
         <button class="btn ghost sm" :aria-expanded="showMore" @click="showMore = !showMore">{{ showMore ? "收起" : "展开" }}</button>
@@ -253,7 +286,7 @@ const outcomeOff = computed(() => config.value?.replies?.outcome?.enabled === fa
       </template>
     </SetCard>
 
-    <SetCard v-if="moduleOn('rules') || moduleOn('intake') || moduleOn('mentions')" id="set-first-look" title="快速通道" :keys="['firstLook']">
+    <SetCard v-if="moduleOn('rules') || moduleOn('intake') || moduleOn('mentions')" id="set-first-look" title="快速通道和规则次数" :keys="['firstLook', 'rules']">
       <template #help>规则或关注打开“帮你回复”后，消息一来先跑选的预查，再让快模型在 {{ fl?.budgetSec ?? 90 }} 秒内看一眼：答完了、要接着查、要你定。只有要接着查才起深查。这里定第一条消息默认发到哪，每条规则和每个关注可以自己改。有人找你用上面的“先帮你回复”，结论总是作为提醒发给你。</template>
       <SetRow label="第一条消息默认发到哪" block>
         <UiSegmented :model-value="firstTo" size="sm" :options="FIRST_TO" aria-label="第一条消息默认发到哪" @change="(v) => saveFirstTo(v as FirstTo)" />
@@ -269,6 +302,15 @@ const outcomeOff = computed(() => config.value?.replies?.outcome?.enabled === fa
       </SetRow>
       <SetRow v-if="fl && moduleOn('rules')" label="预查库" :hint="fl.probes.length ? `${fl.probes.length} 个预查：${fl.probes.slice(0, 3).map((p) => p.name).join('、')}${fl.probes.length > 3 ? ' 等' : ''}` : '还没有预查'">
         <router-link to="/rules/probes" class="btn sm">管理预查</router-link>
+      </SetRow>
+      <SetRow v-if="moduleOn('rules')" label="每条规则每天最多帮你回复" hint="默认 30 次；超过的照原来的路径交给规则的 Agent">
+        <input class="input set-num" type="number" inputmode="numeric" min="0" aria-label="每条规则每天最多帮你回复几次" :value="rulePerDay" @change="saveFirstLook({ rulePerDay: intIn($event, 0, 100000, 30) }, '已保存每条规则每天帮你回复的次数')" />
+      </SetRow>
+      <SetRow v-if="moduleOn('rules')" :keys="['rules']" label="每条规则每小时最多请模型判断" hint="默认 60 次；超过的这一小时按没命中算，0 是不请模型">
+        <input class="input set-num" type="number" inputmode="numeric" min="0" aria-label="每条规则每小时最多请模型判断几次" :value="aiPerHour" @change="saveAiPerHour(($event.target as HTMLInputElement).value)" />
+      </SetRow>
+      <SetRow v-if="moduleOn('situations')" label="持续跟进的卡片上带“接着查”" hint="默认不带；打开后可以在帮你回复的卡片上写一句，交回这一回的处理者接着查">
+        <UiCheckbox :model-value="!!config.firstLook?.situationCanContinue" switch aria-label="持续跟进的卡片上带接着查" @change="(v) => saveFirstLook({ situationCanContinue: v }, v ? '持续跟进的卡片上带“接着查”' : '持续跟进的卡片上不带“接着查”')" />
       </SetRow>
     </SetCard>
 
