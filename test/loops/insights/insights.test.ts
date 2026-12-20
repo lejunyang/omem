@@ -7,7 +7,7 @@ import { createSpace } from "../../../src/core/spaces.ts";
 import { addMember, createUser, removeMember } from "../../../src/core/users.ts";
 import { sceneOf, scenes, sceneTable } from "../../../src/loops/insights/scenes.ts";
 import { clearInsightsCache, DAILY_SQL, exportInsights, insightRecords, insights, normalizeFilters, type Filters } from "../../../src/loops/insights/insights.ts";
-import { testApp } from "../../helpers.ts";
+import { testApp, testLarkConfig } from "../../helpers.ts";
 import { queryPlan } from "../../db-backends.ts";
 import { upsertItem } from "../../../src/context/items/store.ts";
 
@@ -155,9 +155,22 @@ it("定时的空转不算使用：安静结束的巡检、唤醒归后台，提�
   expect(sceneOf({ kind: "mention", quiet: 1 })).toBe("提醒与跟进");
 });
 
-it("每个板块有明确空状态，不用零冒充结果", () => {
-  const r = report(setup()); expect(r.sections).toHaveLength(11);
-  for (const s of r.sections) { expect(s.empty).toBeTruthy(); expect(s.error).toBeUndefined(); expect(s.metrics).toEqual([]); }
+it.each([
+  ["旧做法", "legacy", "legacy"],
+  ["共用阶梯", "shared", "single"],
+] as const)("%s下没有运行时，空板块有明确空状态，不用零冒充结果", (_, ladder, claim) => {
+  const a = setup();
+  a.config.firstLook.ladder = ladder;
+  testLarkConfig(a).replyClaim = claim;
+  const { sections } = report(a);
+  const empty = sections.filter(s => s.id !== "yield");
+  expect(empty).toHaveLength(11);
+  for (const s of empty) { expect(s.empty).toBeTruthy(); expect(s.error).toBeUndefined(); expect(s.metrics).toEqual([]); }
+  const totals = sections.filter(s => s.id === "yield");
+  if (ladder === "legacy") expect(totals).toEqual([]);
+  else expect(totals).toMatchObject([{
+    claims7d: 0, handoffs7d: 0, ladderToday: { quick: { used: 0, limit: null }, deep: { used: 0, limit: null } },
+  }]);
 });
 it("用量按本地天分场景、周内身份去重，整理单列且不进入成功率", () => {
   const a = setup();

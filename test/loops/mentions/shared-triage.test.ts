@@ -45,9 +45,10 @@ function requests(choice: string, progress: number) {
   return () => send.mock.calls.map(([, init]) => Object.keys(JSON.parse(String(init!.body)).questions));
 }
 
-it("先查原来分两次问，本人启用共用阶梯后只问一次，成员沿用原来的两次", async () => {
+it("先查按旧做法分两次问，共用阶梯下本人只问一次，成员仍问两次", async () => {
   const calls = requests("handle", 0.7);
   const expected = { action: "handle", handler: "demo", canProgress: false };
+  app.config.firstLook.ladder = "legacy";
   expect(await judge("owner")).toMatchObject(expected);
   app.config.firstLook.ladder = "shared";
   expect(await judge("owner")).toMatchObject(expected);
@@ -62,7 +63,7 @@ it("先查原来分两次问，本人启用共用阶梯后只问一次，成员�
     Array(3).fill({ choice: "yes", taken: "no", threshold: 0.8 }));
 });
 
-it("原来八题分诊后另问两题，现在合问，按加题上调后的结论选处理者", async () => {
+it("旧做法八题分诊后另问两题，共用阶梯合问，按加题上调后的结论选处理者", async () => {
   const ids = ["handler", "progress", "time", "delivery", "sign", "review", "meeting"];
   await saveDecisionPlan({ app, userId: "owner", spaces: null }, {
     task: "triage", scope: "global", reason: "核对交付情况",
@@ -70,6 +71,7 @@ it("原来八题分诊后另问两题，现在合问，按加题上调后的结�
   }, "user");
   const calls = requests("ignore", 0.9);
   const expected = { action: "handle", handler: "demo", canProgress: true };
+  app.config.firstLook.ladder = "legacy";
   expect(await judge("owner")).toMatchObject(expected);
   app.config.firstLook.ladder = "shared";
   expect(await judge("owner")).toMatchObject(expected);
@@ -79,9 +81,10 @@ it("原来八题分诊后另问两题，现在合问，按加题上调后的结�
   ]);
 });
 
-it("原来只提醒时不问处理者和直接答复，现在一起问，答复权限仍只在先查时采用", async () => {
+it("旧做法只提醒时不问处理者和直接答复，共用阶梯一起问，答复权限仍只在先查时采用", async () => {
   const calls = requests("notify", 0.95);
   const expected = { action: "notify", handler: "assistant", canProgress: false };
+  app.config.firstLook.ladder = "legacy";
   expect(await judge("owner")).toMatchObject(expected);
   app.config.firstLook.ladder = "shared";
   expect(await judge("owner")).toMatchObject(expected);
@@ -89,13 +92,14 @@ it("原来只提醒时不问处理者和直接答复，现在一起问，答复�
   expect(all(app.db, "select choice from decisions where scene='progress'")).toEqual([]);
 });
 
-it("原来第一级模型已经判定忽略就停，现在合问的直接答复题没过门槛也不单独追问", async () => {
+it("旧做法第一级模型判定忽略就停，共用阶梯合问的直接答复题没过门槛也不单独追问", async () => {
   app.config.ai.decision.routes = { triage: ["tiny", "next"] };
   app.config.ai.decision.tiers = {
     tiny: { agree: "all", models: [{ provider: "demo", model: "first" }] },
     next: { agree: "all", models: [{ provider: "demo", model: "second" }] },
   };
   const calls = requests("ignore", 0.7);
+  app.config.firstLook.ladder = "legacy";
   expect((await judge("owner")).action).toBe("ignore");
   app.config.firstLook.ladder = "shared";
   expect((await judge("owner")).action).toBe("ignore");
