@@ -25,6 +25,7 @@ const coreTasks: readonly ModelTask[] = [
   { id: "decision-replay", label: "重跑决策", lane: "P0" },
   { id: "ask:assistant", label: "后台对话跟进", lane: "P1", onNoJudge: "run" },
   { id: "notify-known", label: "通知知情判断", lane: "P1", onNoJudge: "run" },
+  { id: "notify-known-replay", label: "通知知情判断回放", lane: "P3" },
   { id: "notify-ignore", label: "通知忽略判断", lane: "P1" },
   { id: "agent:assistant", label: "后台助手任务", lane: "P2" },
   { id: "notify-learn", label: "学习通知偏好", lane: "P2" },

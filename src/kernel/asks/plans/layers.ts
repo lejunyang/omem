@@ -10,10 +10,13 @@ declare module "../../modules/extension-points.ts" {
   interface ExtensionPoints {
     decisionPlan: {
       task: string;
-      proposer: string;
+      proposer?: string;
+      /** 有人找你的分诊由接手这条消息的主助手提议，运行种类与角色名不同。 */
+      handling?: { tool: string; chat(input: string): string | undefined };
+      globalOnly?: boolean;
       label: string;
       plan(app: App): DecisionPlan;
-      chatIds(app: App, sourceIds: string[]): string[];
+      chatIds?(app: App, sourceIds: string[]): string[];
       resolveChat(app: App, chat: string, userId: string, spaces: string[] | null): string;
     };
   }
@@ -32,20 +35,21 @@ export function batchChats(app: App, task: string, input: string, runId: string)
   if (scene) {
     const row = one<{ sources: string }>(app.db,
       "select sources from decisions where ref=? and scene=? order by at desc limit 1", runId, scene.name);
-    return row ? source.chatIds(app, JSON.parse(row.sources)) : [];
+    return row ? source.chatIds!(app, JSON.parse(row.sources)) : [];
   }
   const { sourceIds, readingTiers } = JSON.parse(input) as { sourceIds: string[]; readingTiers?: Record<string, unknown> };
-  return source.chatIds(app, sourceIds.filter(id => !readingTiers || Object.hasOwn(readingTiers, id)));
+  return source.chatIds!(app, sourceIds.filter(id => !readingTiers || Object.hasOwn(readingTiers, id)));
 }
 
 const id = z.string().trim().min(1);
-// 400：内置题里最长的一道（巡检预查沿用的原预筛说明）有两百多字，改它的问法不该先被上限挡住。
-const question = z.strictObject({ id, instructions: z.string().trim().min(1).max(400), weight: z.number().optional() });
+const wording = z.string().trim().min(1);
+const question = z.strictObject({ id, instructions: wording.max(400), weight: z.number().optional(), atLeast: id.optional() });
 export const patchSchema = z.strictObject({
   add: z.array(question).optional(),
   disable: z.array(id).optional(),
   enable: z.array(id).optional(),
-  edit: z.array(question.partial({ instructions: true })).optional(),
+  // 分诊主问题沿用整份角色说明，其他题仍限 400 字。
+  edit: z.array(question.extend({ instructions: wording.max(2000).optional(), options: z.record(id, wording).optional() })).optional(),
   combine: z.strictObject({ mode: z.enum(["any", "all", "score"]).optional(), threshold: z.number().optional() }).optional(),
   context: z.record(id, z.number().int().nonnegative()).optional(),
   locked: z.array(id).optional(),
@@ -73,23 +77,30 @@ export function overlayDecisionPlan(base: DecisionPlan, layers: Pick<Layer, "sco
       if (scope === "member" && (locked.has(key) || off.has(key))) continue;
       off.set(key, scope);
     }
-    const questions = plan.questions.map(q => ({ ...q, ...patch.edit?.find(e => e.id === q.id) }));
+    const questions = plan.questions.map(q => {
+      const edit = patch.edit?.find(e => e.id === q.id);
+      if (!edit || (scope === "member" && locked.has(q.id))) return q;
+      return q.type === "choice" ? { ...q, ...edit, options: { ...q.options, ...edit.options } } : { ...q, ...edit };
+    });
     for (const q of patch.add ?? []) {
       questions.push({ ...q, type: "yesno" });
       added.set(q.id, scope);
     }
-    plan = { ...plan, questions, context: { ...plan.context, ...patch.context }, combine: { ...plan.combine, ...patch.combine } };
+    const combine = plan.combine.mode === "choice" ? plan.combine : { ...plan.combine, ...patch.combine };
+    plan = { ...plan, questions, context: { ...plan.context, ...patch.context }, combine };
   }
-  const disabled = plan.questions.flatMap(({ id, instructions, weight }) => {
+  const disabled = plan.questions.flatMap(q => {
+    const { id, instructions, weight } = q;
     const disabledIn = off.get(id);
-    return disabledIn ? [{ id, instructions, weight, source: added.get(id) ?? "builtin", disabledIn }] : [];
+    return disabledIn ? [{ id, instructions, weight, ...(q.type === "yesno" && q.atLeast ? { atLeast: q.atLeast } : {}),
+      source: added.get(id) ?? "builtin", disabledIn }] : [];
   });
   if (off.size) plan = { ...plan, questions: plan.questions.filter(q => !off.has(q.id)) };
   return { plan, locked: [...locked], disabled };
 }
 
-export function effectiveDecisionPlan(app: App, base: DecisionPlan, userId: string, chatId?: string) {
-  const memberId = isOwner(app, userId) ? null : userId;
+export function effectiveDecisionPlan(app: App, base: DecisionPlan, userId: string | null, chatId?: string) {
+  const memberId = userId && isOwner(app, userId) ? null : userId;
   const layers = all<Row>(app.db, `select * from decision_plan_layers where task=? and status='active'
     and (scope='global' or (scope='chat' and scope_id=?) or (scope='member' and scope_id=?))
     order by case scope when 'global' then 1 when 'chat' then 2 else 3 end`, base.task, chatId ?? null, memberId).map(layer);
@@ -129,7 +140,10 @@ function mergePatch(old: Patch, change: Patch, globalDisabled: string[]): Patch 
   for (const e of change.edit ?? []) {
     const i = add.findIndex(q => q.id === e.id);
     if (i >= 0) add[i] = { ...add[i], ...e };
-    else edit.set(e.id, { ...edit.get(e.id), ...e });
+    else {
+      const previous = edit.get(e.id);
+      edit.set(e.id, { ...previous, ...e, ...(e.options ? { options: { ...previous?.options, ...e.options } } : {}) });
+    }
   }
   for (const key of change.disable ?? []) {
     enable.delete(key);
@@ -181,6 +195,21 @@ export function preparePlanChange(app: App, change: Omit<PlanChange, "reason">, 
   const { task, scope, patch } = change;
   const source = planSource(task);
   const base = source.plan(app);
+  const choice = base.combine.mode === "choice" ? base.combine : null;
+  const main = choice && base.scene!.questionId;
+  if (choice && patch.combine) throw new HttpError(400, "主问题的选项顺序和门槛由场景指定");
+  if (main && patch.disable?.includes(main)) throw new HttpError(400, "主问题不能停用");
+  for (const q of [...patch.add ?? [], ...patch.edit ?? []]) {
+    if (choice && q.weight !== undefined) throw new HttpError(400, "多选一方案按选项顺序判断，不能设权重");
+    if (q.atLeast && (!choice || q.id === main || choice.order.indexOf(q.atLeast) < 1))
+      throw new HttpError(400, "atLeast 只能填主问题中更谨慎的选项");
+  }
+  if (choice && patch.add?.some(q => !q.atLeast)) throw new HttpError(400, "加题要用 atLeast 指定答是时至少按哪个选项处理");
+  for (const q of patch.edit ?? []) {
+    if (q.id !== main && (q.instructions?.length ?? 0) > 400) throw new HttpError(400, "问法最多 400 字");
+    if (q.options && (q.id !== main || Object.keys(q.options).some(key => !choice!.order.includes(key))))
+      throw new HttpError(400, "只能改主问题已有选项的说明");
+  }
   const layers = all<Row>(app.db, `select * from decision_plan_layers where task=? and status='active'
     and (scope='global' or (scope=? and scope_id=?))`, task, scope, change.scope_id).map(layer);
   const old = layers.find(l => sameLayer(l, change));
@@ -198,7 +227,9 @@ export function preparePlanChange(app: App, change: Omit<PlanChange, "reason">, 
     if (patch.enable?.some(id => current.locked.includes(id))) throw new HttpError(403, "成员不能恢复锁住的题");
     if (patch.enable?.some(id => !old?.patch.disable?.includes(id)))
       throw new HttpError(403, "成员只能恢复自己停用的题，本人停用的题请本人恢复");
-    if (patch.edit?.some(e => !old?.patch.add?.some(q => q.id === e.id))) throw new HttpError(403, "成员只能改自己加的题");
+    if (main && patch.edit?.some(e => e.id === main && current.locked.includes(e.id))) throw new HttpError(403, "成员不能修改锁住的题");
+    if (patch.edit?.some(e => e.id !== main && !old?.patch.add?.some(q => q.id === e.id)))
+      throw new HttpError(403, main ? "成员只能改自己加的题和未锁的主问题" : "成员只能改自己加的题");
     // 单个会话加的题或恢复的题，个人层也可以按 id 停用。
     for (const key of local) {
       const chat = chats.find(({ patch: p }) => !p.locked?.includes(key) && !p.disable?.includes(key)
