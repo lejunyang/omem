@@ -10,6 +10,7 @@ import { addItemEvent, itemEvents, type ItemEvent } from "../../context/items/st
 import { validateItemRefs } from "../../context/items/work/evidence.ts";
 import { getRun } from "../../kernel/agent/run/runs.ts";
 import { isBackgroundNotification } from "../../loops/chat/awareness.ts";
+import { noteBatchAction } from "../../loops/intake/watch-trial.ts";
 import { stageNotice, withoutBareIds, keepFlowCard } from "../../loops/flows/stages/notice.ts";
 import { nameIds, notify } from "../../kernel/asks/notify.ts";
 import { one } from "../../core/db.ts";
@@ -117,6 +118,7 @@ export function registerNotifyTool() {
         // A handling of someone looking for the owner starts only after the owner had their time with the message (mentions/mentions.ts).
         ...(stage || ctx.runId && one(ctx.app.db, "select 1 from runs where id = ? and json_extract(input, '$.mention') is not null", ctx.runId) ? { graceDone: true } : {}),
       });
+      if (from) noteBatchAction(ctx.app, from, "notify");
       // record_findings 并入的进展没有 run_id，按这次提醒所引的事件或原文认同一条变化。
       if (watched && n.entityId && (need === "act" || need === "decide") &&
           !events.some(e => e.kind !== "created" && (e.id === n.eventId || n.sourceRefs?.length && n.sourceRefs.every(r => e.sourceRefs.includes(r))))) {

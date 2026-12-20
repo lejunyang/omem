@@ -12,7 +12,7 @@ try {
     order by case type when 'table' then 1 when 'index' then 2 when 'view' then 3 when 'trigger' then 4 end, rowid`);
   // Seed timestamps belong to installation time, not to the database used for this export.
   const seed = `insert into users(id, name, role, created_at) values ('owner', '本人', 'owner', strftime('%Y-%m-%dT%H:%M:%fZ', 'now'));
-insert into kv(key, value) values ('item_expiry_since', strftime('%Y-%m-%dT%H:%M:%fZ', 'now')), ('asks_fts_cursor', '');`;
+insert into kv(key, value) values ('item_expiry_since', strftime('%Y-%m-%dT%H:%M:%fZ', 'now'));`;
   const sql = [`-- SQLite 第 ${SCHEMA_VERSION} 版，由 node scripts/sqlite-baseline.ts 生成。`, ...objects.map(o => o.sql + ";"), seed];
   writeFileSync(new URL("../src/kernel/db/baseline.sql", import.meta.url), sql.join("\n\n") + "\n");
   console.log(`SQLite 第 ${SCHEMA_VERSION} 版，${objects.length} 个对象`);

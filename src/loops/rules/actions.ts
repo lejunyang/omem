@@ -8,6 +8,7 @@ import { captureSpace as chatSpace, archivedMessageSpaces } from "../../kernel/i
 import { canJoinRuleRun, ruleAccount } from "./account.ts";
 import { requireHostRun } from "../../kernel/identity/space-jobs.ts";
 import { audit } from "../../kernel/identity/permissions.ts";
+import { noteVerdict } from "../../kernel/runs/handling.ts";
 import { all, one, run } from "../../core/db.ts";
 import { HttpError, now, truncate } from "../../core/util.ts";
 import { createRun, getRun, runsInLane, updateQueuedRun, type Run } from "../../kernel/agent/run/runs.ts";
@@ -22,6 +23,16 @@ import { runProbes, stepOutputsText, type StepOutput } from "./probes/probes.ts"
 import { ruleAction, type RuleActionKind, type RuleChannelIdentity } from "./channel-points.ts";
 
 export type ActionResult = { action: string; ok: boolean; detail: string; runId?: string };
+
+/** 规则按实际做完的动作记账。持续跟进的信号由持续跟进自己记。 */
+export function noteRuleVerdict(app: App, rule: Rule, e: RuleEvent, stage: string, runId?: string) {
+  if (rule.origin && "kind" in rule.origin) return;
+  if (e.kind !== "message" && e.kind !== "doc" && e.kind !== "meeting") return;
+  const verdict = stage === "miss" || stage === "skip" ? "quiet"
+    : stage === "notify" ? "notify"
+    : stage === "agent" || stage === "context" || stage === "wake" ? "escalate" : null;
+  noteVerdict(app, { event: e.message?.id ?? e.key, actor: "rule", stage, verdict, by: rule.id, runId });
+}
 
 type AgentAction = Extract<RuleAction, { type: "agent" }>;
 /** What runs carry along: the discussion around the event, and what probe and script steps printed (later actions use it). */
@@ -188,6 +199,10 @@ export async function runActions(app: App, rule: Rule, e: RuleEvent, reason: str
     } catch (err) {
       out.push({ action: a.type, ok: false, detail: (err as Error).message });
     }
+  }
+  for (const result of out) {
+    if (!result.ok || ["delay", "wait-message", "probe", "check"].includes(result.action)) continue;
+    noteRuleVerdict(app, rule, e, result.action, result.runId);
   }
   return out;
 }

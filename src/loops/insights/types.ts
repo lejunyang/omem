@@ -9,6 +9,10 @@ export type Section = {
   id: string; title: string; description: string; empty?: string; error?: string; off?: string; metrics: Metric[]; charts: Chart[]; notes: string[];
   /** The models that swept this period's answers (most answers first): reply outcomes of two periods compare only under the same ones. */
   judges?: string[];
+  /** 后台任务按入口统计最近七天的处理结论，空值单列。 */
+  verdicts7d?: Record<"rule" | "watch" | "situation" | "mention", {
+    quiet: number; notify: number; answered: number; owner: number; escalate: number; unclassified: number;
+  }>;
 };
 /** One record in a number's breakdown: who started it, how long it took and how it ended, when it is a run (or belongs to one). */
 export type BreakdownRecord = RecordRef & { by?: string; seconds?: number; result?: string };

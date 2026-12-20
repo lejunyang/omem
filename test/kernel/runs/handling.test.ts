@@ -2,7 +2,7 @@ import { rmSync } from "node:fs";
 import { afterEach, describe, expect, it } from "vitest";
 import type { App } from "../../../src/core/app.ts";
 import { run } from "../../../src/core/db.ts";
-import { handlingOf, noteYield, replyHolder, REPLY_ORDER, yieldTo } from "../../../src/kernel/runs/handling.ts";
+import { handlingOf, handlingText, messageClaims, noteHandling, noteVerdict, noteYield, replyHolder, REPLY_ORDER, yieldTo } from "../../../src/kernel/runs/handling.ts";
 import { appendToSource } from "../../../src/context/sources/store.ts";
 import { upsertItem } from "../../../src/context/items/store.ts";
 import { recordChange } from "../../../src/context/items/changes/changes.ts";
@@ -23,6 +23,29 @@ const fresh = () => { const app = testApp(); apps.push(app); return app; };
 const tool = (app: App) => ({ app, runId: null, spaceId: "personal", spaces: null, tools: null, actor: "agent" as const, userId: "owner" });
 
 describe("处理归属：谁接手了，后来的让开", () => {
+  it("补记四个入口的结论后，认领的每个字段和原来的处理记录都相同", () => {
+    const app = fresh();
+    const event = "om_results";
+    // getter 在读时查库，每次都在写入前展开。
+    const snapshot = () => ({
+      claims: { ...messageClaims(app, { channel: "lark", messageId: event, userId: "owner", chatId: "oc_a", entry: "mention" }) },
+      history: handlingOf(app, event), text: handlingText(app, event),
+    });
+    const before = snapshot();
+    noteVerdict(app, { event, actor: "watch", stage: "reply", verdict: "answered" });
+    noteVerdict(app, { event, actor: "rule", stage: "notify", verdict: "notify" });
+    noteVerdict(app, { event, actor: "mention", stage: "triage", verdict: "escalate" });
+    noteVerdict(app, { event, actor: "situation", stage: "new", verdict: null });
+    expect(snapshot()).toStrictEqual(before);
+
+    noteHandling(app, { event, actor: "situation", decision: "drafted", verdict: "owner", runId: "r" });
+    const draft = snapshot();
+    expect(draft.claims.toldOwner).toMatchObject({ actor: "watch", decision: "drafted", runId: "r" });
+    for (let i = 0; i < 41; i++) noteVerdict(app, { event, actor: "rule", stage: "miss", by: `r${i}`, verdict: "quiet" });
+    run(app.db, "update handled_messages set at='2000-01-01' where channel like 'handled:rule:verdict:%'");
+    expect(snapshot()).toStrictEqual(draft);
+  });
+
   it("回复的顺序只写在一处：当场回答、规则、关注、有人找你", () => {
     expect(REPLY_ORDER).toEqual(["direct", "rule", "watch", "mention"]);
     const app = fresh();

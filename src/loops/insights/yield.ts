@@ -20,7 +20,8 @@ import { classify } from "../../kernel/modules/context-classes.ts";
 import { runTaskLabel } from "../../kernel/modules/model-tasks.ts";
 import { proposalFromRow, type ProposalRow } from "../../kernel/proposals/repository.ts";
 import { proposalVisible } from "../../kernel/proposals/service.ts";
-import { aiOf, matchesFilters, metric, originOf, ratio, refRun, refs, type Ctx } from "./counting.ts";
+import type { Verdict, VerdictEntry } from "../../kernel/runs/handling.ts";
+import { aiOf, matchesFilters, metric, originOf, ratio, refRun, refs, runsById, type Ctx } from "./counting.ts";
 import { section } from "./meta.ts";
 import type { RunRow } from "./slots.ts";
 import { tokenUsage } from "./tokens.ts";
@@ -35,15 +36,17 @@ const TIER_NAMES: Record<RunTier, string> = { follow: "跟", normal: "常规", d
 type Output = keyof typeof OUTPUT;
 type Read = SourcePassage & { run: RunRow; at: string };
 
+function visibleRuns(c: Ctx, rows: RunRow[]) {
+  if (!rows.length || c.canReadAllRuns) return rows;
+  const access = capabilityAccess(c.app, c.viewer);
+  return rows.filter(r => !r.space_id || access.source("runs.view", r.space_id, r.user_id === c.viewer));
+}
+
 const backgrounds = new WeakMap<Ctx, RunRow[]>();
 function backgroundRuns(c: Ctx) {
   const cached = backgrounds.get(c);
   if (cached) return cached;
-  let rows = c.runs.filter(r => (r.started_at !== null || r.status === "done") && originOf(r) === "background");
-  if (rows.length && !c.canReadAllRuns) {
-    const access = capabilityAccess(c.app, c.viewer);
-    rows = rows.filter(r => !r.space_id || access.source("runs.view", r.space_id, r.user_id === c.viewer));
-  }
+  const rows = visibleRuns(c, c.runs.filter(r => (r.started_at !== null || r.status === "done") && originOf(r) === "background"));
   backgrounds.set(c, rows);
   return rows;
 }
@@ -141,10 +144,37 @@ function lineAsks(c: Ctx) {
   if (result.asked.length || result.noChat.length) return result;
 }
 
+// 日期按台账写入时间算。成员和带筛选的查询只计入能对上可见运行的记录。
+const verdictsByContext = new WeakMap<Ctx, Section["verdicts7d"]>();
+function verdicts7d(c: Ctx) {
+  if (verdictsByContext.has(c)) return verdictsByContext.get(c);
+  const limited = !c.canReadAllRuns || !c.owner || !!c.f.space || runFiltered(c.f);
+  const at = Date.now(), start = new Date(at - 7 * 86400_000).toISOString(), end = new Date(at).toISOString();
+  const rows = all<{ actor: VerdictEntry; verdict: Verdict | null; visible_run: string | null; n: number }>(c.app.db,
+    `select actor, verdict, case when ? = 1 then run_id end as visible_run, count(*) n from handled_messages
+     where actor in ('rule','watch','situation','mention') and channel like 'handled:%' and at >= ? and at <= ?
+     group by actor, verdict, visible_run`, Number(limited), start, end);
+  let ids: Set<string> | undefined;
+  if (limited) {
+    const missing = [...new Set(rows.flatMap(r => r.visible_run && !c.ids.has(r.visible_run) ? [r.visible_run] : []))];
+    const extra = [...runsById(c, missing).values()].filter(r => matchesFilters(c.f, r));
+    ids = new Set(visibleRuns(c, c.runs.concat(extra)).map(r => r.id));
+  }
+  const empty = { quiet: 0, notify: 0, answered: 0, owner: 0, escalate: 0, unclassified: 0 };
+  let counts: Section["verdicts7d"];
+  for (const r of rows) {
+    if (ids && (!r.visible_run || !ids.has(r.visible_run))) continue;
+    counts ??= { rule: { ...empty }, watch: { ...empty }, situation: { ...empty }, mention: { ...empty } };
+    counts[r.actor][r.verdict ?? "unclassified"] += r.n;
+  }
+  verdictsByContext.set(c, counts);
+  return counts;
+}
+
 export function hasYield(c: Ctx) {
   if (backgroundRuns(c).length || storedSources(c).length || lineAsks(c)) return true;
   const pace = currentPace(c);
-  return !!(pace?.demoted.length || pace?.temporary.length || pace?.fixed.length || pace?.pending.length);
+  return !!(pace?.demoted.length || pace?.temporary.length || pace?.fixed.length || pace?.pending.length || verdicts7d(c));
 }
 
 // 一个版本一批。聊天按行号排序，重叠的区间并在一起；只相邻的两次读取各算各的。
@@ -310,6 +340,7 @@ function results(c: Ctx, runs: Map<string, RunRow>) {
 
 export function yieldSection(c: Ctx): Section {
   const s = section("yield");
+  s.verdicts7d = verdicts7d(c);
   const groups = new Map<string, RunRow[]>();
   const names = new Map<string, string>();
   const runs = new Map<string, RunRow>();

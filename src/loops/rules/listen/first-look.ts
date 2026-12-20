@@ -1,7 +1,7 @@
 import { quickRoleAI } from "../../../kernel/agent/backends/quick-role-ai.ts";
 import type { App } from "../../../core/app.ts";
 import { all, one, run as sql } from "../../../core/db.ts";
-import { noteHandling } from "../../../kernel/runs/handling.ts";
+import { noteHandling, noteVerdict } from "../../../kernel/runs/handling.ts";
 import { notify } from "../../../kernel/asks/notify.ts";
 import { OWNER } from "../../../core/users.ts";
 import { requireHostRun } from "../../../kernel/identity/space-jobs.ts";
@@ -312,6 +312,7 @@ export async function firstLookRun(ctx: RunContext) {
       const took = listen.batchTook(app, input, messages);
       if (took) {
         listen.yieldToBatch(app, r.id, messages, took);
+        noteLookVerdict(app, r, input, messages, o.outcome);
         ctx.output({ stages, yielded: took });
         return { answer: o.text, outcome: o.outcome, stages, yielded: took, quiet: true };
       }
@@ -321,14 +322,21 @@ export async function firstLookRun(ctx: RunContext) {
       const answered = listen.answeredMeanwhile(app, input, messages, r.createdAt);
       if (answered) {
         listen.yieldAnswered(app, r.id, messages, answered);
+        noteLookVerdict(app, r, input, messages, o.outcome);
         ctx.output({ stages, yielded: answered });
         return { answer: o.text, outcome: o.outcome, stages, yielded: answered, quiet: true };
       }
     }
     // 4. the first message
-    if (input.situation && !situation?.lookStillNeeded(app, input.situation.instanceId)) return { quiet: true };
+    if (input.situation && !situation?.lookStillNeeded(app, input.situation.instanceId)) {
+      noteLookVerdict(app, r, input, messages, o.outcome);
+      return { quiet: true };
+    }
     const tookUpMeanwhile = situation?.ownerTookItUp(app, input, messages, r.id);
-    if (tookUpMeanwhile) return yieldToOwner(ctx, stages, tookUpMeanwhile, o);
+    if (tookUpMeanwhile) {
+      noteLookVerdict(app, r, input, messages, o.outcome);
+      return yieldToOwner(ctx, stages, tookUpMeanwhile, o);
+    }
     ctx.output({ firstLookResult: { outcome: o.outcome, text: o.text, evidence: o.evidence, next: o.next, reason: o.reason, by: o.by }, lookedMessageIds: messages.map((message) => message.id) });
     const delivered = await deliverFirst(app, r, input, messages, o);
     stages.first = { at: delivered.at, to: delivered.to, why: delivered.why };
@@ -453,6 +461,17 @@ async function situationOfLook(app: App, input: FirstLookInput) {
   return { instance, context: requireSituation(app, input.userId, instance.contextId), deliverSituation };
 }
 
+function lookEntry(input: FirstLookInput, source: FirstLookInput["source"]) {
+  return { actor: source === "listen" ? "watch" : source,
+    by: input.rule?.id ?? input.listen?.contextId ?? input.situation?.contextId } as const;
+}
+
+function noteLookVerdict(app: App, r: Run, input: FirstLookInput, messages: LookMessage[], verdict: OutcomeKind | null) {
+  const events = messages.map(m => m.id);
+  if (!events.length && input.situation) events.push(String(input.situation.event.key ?? `situation:${input.situation.instanceId}`));
+  for (const event of events) noteVerdict(app, { ...lookEntry(input, input.source), event, stage: "first-look", verdict, runId: r.id });
+}
+
 /**
  * The first message. answered: the conclusion; escalate: what is known and what is still being looked
  * into, with 不用查了; owner: the question, to the user only. A look that found nothing to say
@@ -460,23 +479,32 @@ async function situationOfLook(app: App, input: FirstLookInput) {
  */
 export async function deliverFirst(app: App, r: Run, input: FirstLookInput, messages: LookMessage[], o: Outcome): Promise<Delivered> {
   const replyTo = messages.at(-1)?.id ?? "";
+  const entry = lookEntry(input, input.source);
+  // 没有原回复记录时，按快看最后的判断补记。关注交给本人定的记录由 settle 写。
+  function recordOnly(verdict: OutcomeKind | null) {
+    if (input.listen && verdict === "owner") return;
+    noteLookVerdict(app, r, input, messages, verdict);
+  }
   if (input.situation) {
     const { instance: i, context } = await situationOfLook(app, input);
     // Shadow keeps the group out of it, not the owner: what only the owner can decide still goes to him
     // (resolveDest sends an owner outcome to him alone), so nothing else has to step in for it (有人找你).
     if (context.knobs.reply === "shadow" && o.outcome !== "owner") {
       if (o.outcome !== "quiet") (await import("../../situations/marks.ts")).recordSituationMark(app, i, "shadow", { content: o.text, evidence: o.evidence ?? "", source: "first-look" }, r.id);
+      recordOnly(null);
       return { to: "none", why: ["影子档不发第一条"], messageId: null, interactionId: null, chatId: input.chat?.id ?? "", replyTo, at: now() };
     }
   }
   // Nothing to answer and nothing the user needs to see: no card, only the run and the handling ledger say so
   // (a situation's handler follows this time up all the same).
   if (o.outcome === "quiet") {
-    if (!input.situation) for (const m of messages) noteHandling(app, { event: m.id, actor: input.source === "rule" ? "rule" : "watch", decision: "ignored", by: input.rule?.id ?? input.listen?.contextId ?? null, runId: r.id, reason: `帮你回复：不用处理${o.text ? `（${truncate(o.text, 120)}）` : ""}` });
+    if (input.situation) recordOnly(o.outcome);
+    else for (const m of messages) noteHandling(app, { ...entry, event: m.id, decision: "ignored", verdict: o.outcome, runId: r.id, reason: `帮你回复：不用处理${o.text ? `（${truncate(o.text, 120)}）` : ""}` });
     return { to: "none", why: ["帮你回复认为不用处理，不发"], messageId: null, interactionId: null, chatId: input.chat?.id ?? "", replyTo, at: now() };
   }
   // Nothing found yet: no card that only says it is still looking. The deep run's conclusion is the first word.
   if (withholdFirst(o)) {
+    recordOnly(o.outcome);
     const why = [o.by === "host" ? `快模型没看完（${o.reason ?? "没交结果"}），不发第一条，更强的模型接着查` : "还没查实什么，不发第一条，查完发结论"];
     return { to: "none", why, messageId: null, interactionId: null, chatId: input.chat?.id ?? "", replyTo, at: now(), withheld: true };
   }
@@ -488,6 +516,7 @@ export async function deliverFirst(app: App, r: Run, input: FirstLookInput, mess
   }
   const channel = firstLookChannel();
   if (!channel) {
+    recordOnly(o.outcome);
     why.push("没有发出去：飞书机器人未连接：在 omem setup → 渠道 里配置飞书机器人并重启服务");
     return { to: "none", why, messageId: null, interactionId: null, chatId: input.chat?.id ?? "", replyTo, at: now() };
   }
@@ -502,17 +531,15 @@ export async function deliverFirst(app: App, r: Run, input: FirstLookInput, mess
       const i = (await import("../../situations/instances.ts")).requireInstance(app, input.userId, input.situation.instanceId);
       (await import("../../situations/marks.ts")).recordSituationMark(app, i, "first-response", { by: "bot", messageId: sent.messageId, elapsedMs: Date.now() - Date.parse(i.startedAt) }, r.id);
     }
-    if (sent.to !== "none") noteSent(app, input, messages, sent.to, r.id);
+    if (sent.to === "none" || !messages.length) recordOnly(o.outcome);
+    else for (const m of messages) noteHandling(app, { ...entry, event: m.id, decision: sent.to === "chat" ? "replied" : "drafted",
+      verdict: o.outcome, runId: r.id, reason: `帮你回复${sent.to === "chat" ? "在群里答了" : "给本人看了"}` });
     return { to: sent.to, why, messageId: sent.messageId, interactionId: sent.interactionId, chatId: payload.chatId, replyTo, at: now() };
   } catch (e) {
+    recordOnly(o.outcome);
     why.push(`没有发出去：${truncate((e as Error).message, 120)}`);
     return { to: "none", why, messageId: null, interactionId: null, chatId: payload.chatId, replyTo, at: now() };
   }
-}
-
-/** Who answered a message, in the handling ledger (core/handling.ts): the rule or the 关注 that looked first. */
-function noteSent(app: App, input: FirstLookInput, messages: LookMessage[], to: Dest, runId: string) {
-  for (const m of messages) noteHandling(app, { event: m.id, actor: input.source === "rule" ? "rule" : "watch", decision: to === "chat" ? "replied" : "drafted", by: input.rule?.id ?? input.listen?.contextId ?? input.situation?.contextId ?? null, runId, reason: `帮你回复${to === "chat" ? "在群里答了" : "给本人看了"}` });
 }
 
 // ------------------------------------------------------------------ the deep run
@@ -661,7 +688,7 @@ async function continueFirstLook(app: App, look: Run, by: string, direction: str
   const detail = `${OWNER_CONTINUED}${direction ? `（方向：${truncate(direction, 60)}）` : ""}：${deep.detail}`;
   setRunOutput(app, look.id, { deep: { runId: deep.runId }, deepDelivered: null, stages: { ...(look.output.stages as Record<string, unknown> | undefined), deep: { runId: deep.runId, at, detail, by } } });
   addRunEvent(app, look.id, "status", { text: `深查：${detail}` });
-  for (const message of messages) noteHandling(app, { event: message.id, actor: input.mention ? "mention" : input.rule ? "rule" : "watch", decision: "handed", by: input.rule?.id ?? input.listen?.contextId ?? input.situation?.contextId, runId: deep.runId, reason: `${OWNER_CONTINUED}，已交给深查`, stage: "deep" });
+  for (const message of messages) noteHandling(app, { ...lookEntry(input, input.source), event: message.id, decision: "handed", verdict: "escalate", runId: deep.runId, reason: `${OWNER_CONTINUED}，已交给深查`, stage: "deep" });
   return "started";
 }
 
@@ -693,8 +720,7 @@ export async function decideCard(app: App, interactionId: string, payload: CardP
     const channel = firstLookChannel();
     if (!channel) throw new HttpError(400, "需要 chatId、userId 或 replyTo");
     await channel.reply(app, { replyTo: payload.replyTo, bot: payload.bot, runId: look.id }, payload.share);
-    const { noteHandling } = await import("../../../kernel/runs/handling.ts");
-    noteHandling(app, { event: payload.replyTo, actor: payload.source === "rule" ? "rule" : "watch", decision: "replied", by: input.rule?.id ?? input.listen?.contextId ?? input.situation?.contextId ?? null, runId: look.id, reason: `${by}按了“发给大家”` });
+    noteHandling(app, { ...lookEntry(input, payload.source), event: payload.replyTo, decision: "replied", verdict: "answered", runId: look.id, reason: `${by}按了“发给大家”` });
     buttons = { ...buttons, share: false, dismiss: false };
     note = `${by} ${at} 发给了大家`;
     toast = "已发到群里";
