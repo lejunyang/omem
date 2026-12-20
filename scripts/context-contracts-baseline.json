@@ -66,7 +66,7 @@
     "implementation | designs.store | read | chats | src/loops/designs/tools/objects.ts | - | SQL read conversations": 1,
     "implementation | designs.store | read | chats | src/loops/designs/tools/objects.ts | - | SQL read messages": 1,
     "implementation | designs.store | read | chats | src/loops/designs/tools/objects.ts | - | 封装 read src/context/sources/tools/resolve.ts:resolveSource": 1,
-    "implementation | first-look | write | asks | src/loops/rules/listen/first-look.ts | - | 封装 write src/kernel/asks/decision-log.ts:decideScene": 1,
+    "implementation | first-look | write | asks | src/kernel/agent/first-look/first-look.ts | - | 封装 write src/kernel/asks/decision-log.ts:decideScene": 1,
     "implementation | flow-blocker-check | read | requirements | src/loops/flows/blocker-facts.ts | - | SQL read req_nodes": 1,
     "implementation | flow-blocker-check | write | asks | src/loops/flows/blocker-review.ts | - | 封装 write src/kernel/asks/decision-log.ts:decideSceneMany": 1,
     "implementation | flow-reconcile | read | asks | src/loops/flows/reconcile.ts | - | SQL read asks": 4,

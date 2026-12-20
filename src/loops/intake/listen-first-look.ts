@@ -1,18 +1,20 @@
 import { intakeEnabled } from "./enabled.ts";
 import type { App } from "../../core/app.ts";
 import { all, one, run as sql } from "../../core/db.ts";
-import { noteHandling, noteYield } from "../../kernel/runs/handling.ts";
+import { noteYield } from "../../kernel/runs/handling.ts";
+import { noteLadderHeld, sharedLadder } from "../../kernel/runs/ladder.ts";
 import { personalSpaceId } from "../../core/users.ts";
 import { now, truncate } from "../../core/util.ts";
 import { addRunEvent, cancelRun, createRun, queuedInLane, updateQueuedRun, type Run, type RunContext } from "../../kernel/agent/run/runs.ts";
 import { addMessage } from "../../kernel/agent/session/threads.ts";
 import { probesText, type ProbeResult } from "../rules/probes/probes.ts";
-import { DEST_TEXT, firstSentText, unfinishedText, type Delivered, type FirstLookInput, type LookMessage, type Outcome } from "../rules/listen/first-look.ts";
+import { noteLookVerdict } from "../../kernel/agent/first-look/first-look-claims.ts";
+import { DEST_TEXT, firstSentText, unfinishedText, type Delivered, type FirstLookInput, type LookMessage, type Outcome } from "../../kernel/agent/first-look/first-look.ts";
 import { watchChannel } from "./channel-points.ts";
 import { contextOfConversation, getContext, LISTEN_CHANNEL, type ListenContext } from "./listen.ts";
 import { briefText } from "./watch-trial.ts";
 import { listenRunInput } from "./listen-member.ts";
-import { pullFromTriage, watchBatchLimit } from "./listen-triage.ts";
+import { markTriaged, pullFromTriage, TRIAGE_KIND, watchBatchLimit } from "./listen-triage.ts";
 
 /**
  * A 「关注」 with the fast path on (knob `firstLook`, docs/v2/loops/first-look.md). Its messages still join the
@@ -69,7 +71,10 @@ export function queueListenLook(app: App, c: ListenContext, chat: { id: string; 
     const messages = [...((waiting.input.messages as LookMessage[] | undefined) ?? []), m].slice(-20);
     if (updateQueuedRun(app, waiting.id, { input: { ...waiting.input, messages } })) return waiting.id;
   }
-  if (!opts.addressed && looksToday(app, c.id) >= c.knobs.perDay) return null;
+  if (!opts.addressed && looksToday(app, c.id) >= c.knobs.perDay) {
+    noteLadderHeld(app, c.userId, "quick");
+    return null;
+  }
   const input: FirstLookInput & ReturnType<typeof listenRunInput> = {
     source: "listen",
     userId: c.userId,
@@ -105,13 +110,24 @@ function rowsOf(app: App, conversationId: string, messages: LookMessage[]) {
 /** Batches held back while a first look works, with when each was due. */
 export type Held = { id: string; notBefore: string | null }[];
 
+function holdBatches(app: App, left: ReturnType<typeof rowsOf>): Held {
+  const held: Held = [];
+  for (const id of new Set(left.map((x) => x.row?.run_id).filter((x): x is string => !!x))) {
+    const r = one<{ status: string; not_before: string | null }>(app.db, "select status, not_before from runs where id = ?", id);
+    if (r?.status !== "queued") continue;
+    if (updateQueuedRun(app, id, { notBefore: new Date(Date.now() + HOLD_MS).toISOString() })) held.push({ id, notBefore: r.not_before });
+  }
+  return held;
+}
+
 export async function prepareListen(ctx: RunContext, input: FirstLookInput): Promise<{ done: Record<string, unknown> } | { messages: LookMessage[]; held: Held; prefilter?: string }> {
   const { app } = ctx;
   const l = input.listen!;
   const c = getContext(app, l.contextId);
   if (!c || c.status !== "active" || !c.knobs.firstLook) return { done: { skipped: "关注已经停下，或关掉了帮你回复：交回这一批照常处理" } };
   const rows = rowsOf(app, l.conversationId, input.messages);
-  const taken = rows.filter((x) => x.row?.kind === "ask" && (x.row.status === "running" || x.row.status === "done"));
+  const shared = sharedLadder(app, c.userId);
+  const taken = rows.filter(({ row }) => (row?.kind === "ask" || (shared && row?.kind === TRIAGE_KIND)) && (row.status === "running" || row.status === "done"));
   for (const x of taken) noteYield(app, { event: x.m.id, actor: "watch", to: "关注的这一批", reason: "这一批已经开始处理这条，帮你回复让开", runId: ctx.run.id });
   const left = rows.filter((x) => !taken.includes(x));
   if (!left.length) return { done: { skipped: "这几条已经由关注的这一批在处理" } };
@@ -123,24 +139,24 @@ export async function prepareListen(ctx: RunContext, input: FirstLookInput): Pro
   const batch = left.filter((x) => x.row).map((x) => ({ id: x.row!.id, text: x.row!.text, meta: JSON.parse(x.row!.meta) as Record<string, unknown> }));
   const channel = batch.length ? watchChannel("lark") : null;
   let skipped: string | null = null;
+  let held: Held | undefined;
   if (channel?.prefilter) {
-    skipped = await channel.prefilter(app, l.conversationId, batch, ctx.signal, { ref: ctx.run.id, reason: (text) => ctx.event("status", { text }) });
+    // 共用阶梯时，从轻判开始就扣住批次。到每日上限、关闭预筛等情形仍由批次自己处理。
+    skipped = await channel.prefilter(app, l.conversationId, batch, ctx.signal, {
+      ref: ctx.run.id, reason: (text) => ctx.event("status", { text }),
+      ...(shared ? { screening: () => { held = holdBatches(app, left); } } : {}),
+    });
   } else if (batch.length && !batch.some((m) => m.meta.addressed)) {
     const context = contextOfConversation(app, l.conversationId);
-    if (context) skipped = watchBatchLimit(app, context, l.conversationId);
+    if (context) skipped = watchBatchLimit(app, context, l.conversationId, "quick");
   }
   if (skipped) {
-    ctx.event("status", { text: `预筛：不用看（${skipped}），这一批照常` });
+    if (held) skipBatch(app, ctx.run, input, left.map(x => x.m), held, skipped);
+    ctx.event("status", { text: `预筛：不用看（${skipped}）${held ? "" : "，这一批照常"}` });
     return { done: { prefiltered: skipped, skipped: `预筛：${skipped}` } };
   }
-  // The batch waits until this look is done (at most HOLD_MS, in case this run dies).
-  const held: Held = [];
-  for (const id of new Set(left.map((x) => x.row?.run_id).filter((x): x is string => !!x))) {
-    const r = one<{ status: string; not_before: string | null }>(app.db, "select status, not_before from runs where id = ?", id);
-    if (r?.status !== "queued") continue;
-    if (updateQueuedRun(app, id, { notBefore: new Date(Date.now() + HOLD_MS).toISOString() })) held.push({ id, notBefore: r.not_before });
-  }
-  return { messages: left.map((x) => x.m), held, ...(batch.length ? { prefilter: "看过，要看" } : {}) };
+  if (held) markTriaged(app, batch, ctx.run.id);
+  return { messages: left.map((x) => x.m), held: held ?? holdBatches(app, left), ...(batch.length ? { prefilter: "看过，要看" } : {}) };
 }
 
 const DRAFT_WAITS_MS = 24 * 3600_000;
@@ -220,10 +236,8 @@ export function yieldToBatch(app: App, runId: string, messages: LookMessage[], b
   for (const m of messages) noteYield(app, { event: m.id, actor: "watch", to: `关注的这一批（${batchId}）`, reason: "帮你回复还没发，这一批已经开始处理这条，帮你回复让开", runId });
 }
 
-/** answered / owner / quiet: the messages are done with; they leave the batch, and the conversation says what came of them. */
-export function settle(app: App, r: Run, input: FirstLookInput, messages: LookMessage[], o: Outcome, d: Delivered, held: Held) {
-  const l = input.listen!;
-  const rows = rowsOf(app, l.conversationId, messages).filter((x) => x.row);
+function takeFromBatch(app: App, r: Run, input: FirstLookInput, selected: ReturnType<typeof rowsOf>, held: Held) {
+  const rows = selected.filter((x) => x.row);
   const ids = new Set(rows.map((x) => x.row!.id));
   for (const batchId of new Set(rows.map((x) => x.row!.run_id).filter((x): x is string => !!x))) {
     const b = one<{ status: string; input: string }>(app.db, "select status, input from runs where id = ?", batchId);
@@ -237,10 +251,23 @@ export function settle(app: App, r: Run, input: FirstLookInput, messages: LookMe
     }
   }
   for (const id of ids) sql(app.db, "update messages set run_id = ? where id = ?", r.id, id);
+  return ids;
+}
+
+export function skipBatch(app: App, r: Run, input: FirstLookInput, messages: LookMessage[], held: Held, skipped: string) {
+  const conversationId = input.listen!.conversationId;
+  const ids = takeFromBatch(app, r, input, rowsOf(app, conversationId, messages), held);
+  addMessage(app, conversationId, "assistant", `（预筛跳过这 ${ids.size} 条：${skipped}）`, r.id, { replyTo: [...ids], prefiltered: true });
+}
+
+/** answered / owner / quiet: the messages are done with; they leave the batch, and the conversation says what came of them. */
+export function settle(app: App, r: Run, input: FirstLookInput, messages: LookMessage[], o: Outcome, d: Delivered, held: Held) {
+  const l = input.listen!;
+  const ids = takeFromBatch(app, r, input, rowsOf(app, l.conversationId, messages), held);
   const where = d.to === "none" ? "没有发出去" : `发到${DEST_TEXT[d.to]}`;
   const what = o.outcome === "owner" ? `把这几条交给本人定，${where}` : o.outcome === "quiet" ? "看过这几条，不用处理，没有发" : `已经答了这几条，${where}`;
   addMessage(app, l.conversationId, "assistant", `（帮你回复${what}：${truncate(o.text || o.reason || "", 600)}）`, r.id, { replyTo: [...ids], firstLook: r.id });
-  if (o.outcome === "owner") for (const m of messages) noteHandling(app, { event: m.id, actor: "watch", decision: "handed", verdict: o.outcome, by: l.contextId, runId: r.id, reason: "帮你回复：要本人定" });
+  if (o.outcome === "owner") noteLookVerdict(app, r, input, messages, o.outcome, { decision: "handed", reason: "帮你回复：要本人定" });
 }
 
 /**
@@ -256,7 +283,7 @@ export async function escalate(app: App, r: Run, input: FirstLookInput, messages
     // The 关注 is still the one this look was started for: its person, its state, its conversation and its
     // groups (帮你回复 runs as the person whose 关注 it is).
     if (!context || context.userId !== input.userId || context.status !== "active" || (context.expiresAt && context.expiresAt <= now()) || context.conversationId !== l.conversationId || !input.chat || !context.chats.includes(input.chat.id)) return { runId: null, detail: "这个关注已停用或不再处理这个群" };
-    const limit = watchBatchLimit(app, context, l.conversationId);
+    const limit = sharedLadder(app, context.userId) ? null : watchBatchLimit(app, context, l.conversationId);
     if (limit) return { runId: null, detail: limit };
   }
   const o = "outcome" in material ? material.outcome : null;
@@ -294,7 +321,7 @@ export async function deliverRequestedLooks(app: App, batch: Run, messages: { me
   const spoke = !!one(app.db, "select 1 from lark_sent where run_id = ? limit 1", batch.id)
     || !!one(app.db, "select 1 from card_interactions where run_id = ? limit 1", batch.id)
     || TOLD_OWNER.some((tool) => !!one(app.db, "select 1 from run_events where run_id = ? and type = 'tool' and data like ? limit 1", batch.id, `%"title":"${tool}"%`));
-  const { deliverDeep } = await import("../rules/listen/first-look.ts");
+  const { deliverDeep } = await import("../../kernel/agent/first-look/first-look.ts");
   for (const id of [...requested, ...escalated]) await deliverDeep(app, batch, requested.has(id) || !spoke ? answer : null, id).catch((error: Error) => addRunEvent(app, batch.id, "status", { text: `深查结论没发出去：${truncate(error.message, 120)}` }));
 }
 

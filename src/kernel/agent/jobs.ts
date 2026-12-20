@@ -163,6 +163,7 @@ async function answerTurn(ctx: RunContext) {
       skipped = await handler?.screen(ctx.app, input.conversationId, msgs, ctx.signal, { ref: ctx.run.id, reason: (text) => ctx.event("status", { text }) }) ?? null;
       if (skipped) break;
     }
+    skipped ??= extensions("watchContexts")[0]?.watchDeepLimit(ctx.app, input.conversationId, msgs) ?? null;
     if (skipped) {
       ctx.event("status", { text: `预筛：这一批不用看（${skipped}）` });
       // Kept in the conversation, so the next batch's handler knows these were seen.
@@ -506,15 +507,15 @@ async function runAgentTask(ctx: RunContext) {
   if (silent || meeting || getRun(ctx.app, ctx.run.id).output.ruleFailure) {
     // Whatever it had to say it already posted (or told the owner); the text stays in the run.
   } else if (rule && quietReason(ctx.app, ctx.run.id)) {
-    // A first look's deep run with nothing to add: its first message is told so (rules/first-look.ts).
-    if (ctx.run.input.firstLook) await (await import("../../loops/rules/listen/first-look.ts")).deliverDeep(ctx.app, getRun(ctx.app, ctx.run.id), null);
+    // A first look's deep run with nothing to add: its first message is told so (first-look/first-look.ts).
+    if (ctx.run.input.firstLook) await (await import("./first-look/first-look.ts")).deliverDeep(ctx.app, getRun(ctx.app, ctx.run.id), null);
     // Nothing more to say. When it already posted (lark_send, to @ someone) its bubble stays: it did
     // work; with nothing posted the bubble goes too.
     if (!one(ctx.app.db, "select 1 from lark_sent where run_id = ? limit 1", ctx.run.id)) return { answer, quiet: true, ai: r.ai, ...(r.sessionId ? { sessionId: r.sessionId } : {}) };
   } else if (rule) {
     // Deliver to the rule's configured destination or notify the beneficiary privately.
     for (const claim of claims) claim.finish();
-    if (ctx.run.input.firstLook) await (await import("../../loops/rules/listen/first-look.ts")).deliverDeep(ctx.app, getRun(ctx.app, ctx.run.id), answer);
+    if (ctx.run.input.firstLook) await (await import("./first-look/first-look.ts")).deliverDeep(ctx.app, getRun(ctx.app, ctx.run.id), answer);
     else if (threadId) await deliverToThread(ctx.app, threadId, answer, { runId: ctx.run.id, agent: name, rule: rule.id, ...topLevel });
     else if (replyAt) {
       // Reply under the trigger, in its topic unless inThread is false. Resolve @names as the bot
@@ -594,8 +595,8 @@ registerHandler("heartbeat", ctx => heartbeat(ctx, {
   deferredAsks: channelList,
 }));
 
-// 快速通道 (rules/first-look.ts): probes, the fast first look, and a deep run only when it asks for one.
-registerHandler("first-look", async (ctx) => (await import("../../loops/rules/listen/first-look.ts")).firstLookRun(ctx));
+// 快速通道 (first-look/first-look.ts): probes, the fast first look, and a deep run only when it asks for one.
+registerHandler("first-look", async (ctx) => (await import("./first-look/first-look.ts")).firstLookRun(ctx));
 // A probe runs inside its caller (rules/probes.ts); one a restart left queued just ends, its caller runs it again.
 registerHandler("probe", async (ctx) => (await import("../../loops/rules/probes/probes.ts")).orphanProbe(ctx.run));
 

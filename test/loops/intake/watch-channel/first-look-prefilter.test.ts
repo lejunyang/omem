@@ -9,7 +9,7 @@ import * as runner from "../../../../src/kernel/agent/run/runner.ts";
 import * as decision from "../../../../src/kernel/asks/decision.ts";
 import { syncModules } from "../../../../src/kernel/modules/host.ts";
 import { saveContext } from "../../../../src/loops/intake/listen.ts";
-import { firstLookRun } from "../../../../src/loops/rules/listen/first-look.ts";
+import { firstLookRun } from "../../../../src/kernel/agent/first-look/first-look.ts";
 import { testApp, testLarkConfig } from "../../../helpers.ts";
 
 let app: App;

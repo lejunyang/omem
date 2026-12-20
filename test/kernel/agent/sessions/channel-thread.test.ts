@@ -15,7 +15,7 @@ import { larkThread } from "../../../../src/adapters/channels/lark/channel/threa
 import * as runner from "../../../../src/kernel/agent/run/runner.ts";
 import * as dispatch from "../../../../src/kernel/agent/run/dispatch.ts";
 import * as acp from "../../../../src/kernel/agent/acp/acp.ts";
-import * as looks from "../../../../src/loops/rules/listen/first-look-material.ts";
+import * as looks from "../../../../src/kernel/agent/first-look/first-look-material.ts";
 import type { Actor } from "../../../../src/kernel/agent/run/runner.ts";
 import type { AcpHandle } from "../../../../src/kernel/agent/acp/types.ts";
 import type { ChannelInstance } from "../../../../src/kernel/channels/contract.ts";

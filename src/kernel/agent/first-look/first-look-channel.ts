@@ -1,5 +1,5 @@
 import type { App } from "../../../core/app.ts";
-import { extend, extensions } from "../../../kernel/modules/extension-points.ts";
+import { extend, extensions } from "../../modules/extension-points.ts";
 import type { FirstLookInput, LookMessage } from "./first-look.ts";
 
 export type CardBody = { title: string; subtitle?: string; color: string; blocks: Record<string, unknown>[] };
@@ -27,7 +27,7 @@ export type FirstLookChannel = {
   edit(messageId: string, body: CardBody, buttons: Buttons, note: string, bot: string): Promise<void>;
   close(app: App, id: string, by: string): void;
 };
-declare module "../../../kernel/modules/extension-points.ts" {
+declare module "../../modules/extension-points.ts" {
   interface ExtensionPoints { firstLookCards: FirstLookChannel }
 }
 export const firstLookChannel = () => extensions("firstLookCards")[0];

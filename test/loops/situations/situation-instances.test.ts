@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { testApp, testLarkConfig } from "../../helpers.ts";
 import { setLarkClient } from "../../../src/adapters/channels/lark/messages/lark-send.ts";
-import { deliverFirst, type FirstLookInput } from "../../../src/loops/rules/listen/first-look.ts";
+import { deliverFirst, type FirstLookInput } from "../../../src/kernel/agent/first-look/first-look.ts";
 import { queryPlan } from "../../db-backends.ts";
 import { all, run } from "../../../src/core/db.ts";
 import { getContext, saveContext } from "../../../src/loops/intake/listen.ts";

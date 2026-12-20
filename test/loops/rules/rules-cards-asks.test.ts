@@ -4,7 +4,7 @@ import { testApp, testLarkConfig } from "../../helpers.ts";
 import { all } from "../../../src/core/db.ts";
 import { createRun } from "../../../src/kernel/agent/run/runs.ts";
 import { syncModules } from "../../../src/kernel/modules/host.ts";
-import { deliverFirst, deliverDeep, firstLookCardSpec, type FirstLookInput } from "../../../src/loops/rules/listen/first-look.ts";
+import { deliverFirst, deliverDeep, firstLookCardSpec, type FirstLookInput } from "../../../src/kernel/agent/first-look/first-look.ts";
 import { buildCard, setLarkClient } from "../../../src/adapters/channels/lark/messages/lark-send.ts";
 import "../../../src/adapters/channels/lark/hooks/rules-cards.ts";
 

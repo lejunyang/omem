@@ -125,6 +125,14 @@ export const channelsFields = {
   firstLook: z
     .object({
       to: z.enum(["chat", "dm", "ephemeral"]).default("dm"),
+      ladder: z.enum(["legacy", "shared"]).default("legacy"),
+      perDay: z.object({
+        quick: z.number().int().nonnegative().nullable().default(null),
+        deep: z.number().int().nonnegative().nullable().default(null),
+      }).prefault({}),
+      situationFollowup: z.boolean().default(false),
+      ruleCanContinue: z.boolean().default(true),
+      watchCanContinue: z.boolean().default(true),
       rulePerDay: z.number().int().nonnegative().default(RULE_FIRST_LOOKS_PER_DAY),
       situationCanContinue: z.boolean().default(false),
     })

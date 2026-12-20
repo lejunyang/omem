@@ -1,5 +1,5 @@
 import { once } from "node:events";
-import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { dispatchLarkMessages } from "../../../../src/adapters/channels/lark/messages/dispatch.ts";
 import { saveAgentSpec } from "../../../../src/kernel/agent/prompt/specs.ts";
 import { listRuns } from "../../../../src/kernel/agent/run/runs.ts";
@@ -28,8 +28,10 @@ const agent = { type: "agent", spec: "assistant", reply: "auto" } as const;
 const rule = { name: "查验收时间", description: "通知群里验收时间", enabled: true, conditions, actions: [agent] };
 const owner = "ou_owner";
 
+describe.each(["legacy", "shared"] as const)("single 认领，%s 阶梯", ladder => {
 beforeEach(() => {
   app = testApp();
+  app.config.firstLook.ladder = ladder;
   testLarkConfig(app).replyClaim = "single";
   app.config.mentions.enabled = true;
   setDiscussionForTests(async () => []);
@@ -185,4 +187,5 @@ it("原来同群另一个问题不唤醒持续跟进，现在也沿用原唤醒�
   await capture("om_else", "明天几点开会？");
   expect(claims("om_else", "mention").lease?.actor).toBe("mention");
   expect(listRuns(app, { kind: "ask" })).toHaveLength(1);
+});
 });

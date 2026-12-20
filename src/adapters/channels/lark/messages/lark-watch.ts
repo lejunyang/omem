@@ -11,9 +11,10 @@ import { receive } from "../../../../kernel/agent/session/inbox.ts";
 import { rulesNaming } from "../../../../loops/rules/store.ts";
 import { ownerContextParts } from "../../../../loops/chat/owner-now.ts";
 import { chatListened, contextOfConversation, contextsOfChat, type ListenContext } from "../../../../loops/intake/listen.ts";
-import { briefText, lessonsText, noteBatchVerdict } from "../../../../loops/intake/watch-trial.ts";
+import { briefText, lessonsText, noteBatchVerdict, replyUser } from "../../../../loops/intake/watch-trial.ts";
 import { problemsText } from "../../../../loops/intake/listen-problems.ts";
 import { HANDLERS, messageClaims, noteYield } from "../../../../kernel/runs/handling.ts";
+import { sharedLadder } from "../../../../kernel/runs/ladder.ts";
 import { hostAccount } from "../../../../kernel/identity/space-jobs.ts";
 import { accessibleSpaces, OWNER, personalSpaceId } from "../../../../core/users.ts";
 import { queuedInLane } from "../../../../kernel/agent/run/runs.ts";
@@ -259,20 +260,21 @@ export function listWatches(app: App) {
  * Messages that @ the owner or the bot always go through; by default so does a batch when the model fails. The day's
  * limit (`perDay`) applies whatever the mode. Returns why the batch is skipped, or null to hand it over.
  */
-export async function prefilterBatch(app: App, conversationId: string, batch: { id?: string; text: string; meta: Record<string, unknown> }[], signal?: AbortSignal, log?: { ref: string; reason: (text: string) => void }): Promise<string | null> {
+export async function prefilterBatch(app: App, conversationId: string, batch: { id?: string; text: string; meta: Record<string, unknown> }[], signal?: AbortSignal, log?: { ref: string; reason: (text: string) => void; screening?: () => void }): Promise<string | null> {
   if (!moduleEnabled("situations") && batch.some(m => typeof m.meta.situation === "string")) return "持续跟进模块已关闭";
   const ctx = contextOfConversation(app, conversationId);
   if (!ctx) return null;
-  const limit = batch.some((m) => m.meta.addressed) ? null : watchBatchLimit(app, ctx, conversationId);
+  const limit = batch.some((m) => m.meta.addressed) ? null : watchBatchLimit(app, ctx, conversationId, log?.screening ? "quick" : "batch");
   if (limit) return limit;
-  // The group's triage already picked these for this 关注 (listen-triage.ts): not screened a second time.
-  if (batch.length && batch.every((m) => m.meta.triaged)) return null;
+  // 预筛只问整批有没有值得看的消息。分诊、快看预筛或归属判断已选中一条，整批就值得看。
+  if (batch.some(m => m.meta.triaged) && (batch.every(m => m.meta.triaged) || sharedLadder(app, replyUser(app, ctx)))) return null;
   if (!watchBatchUsesPrefilter(app, ctx)) return null;
   if (batch.some((m) => m.meta.addressed)) return null;
   const { decisionReady } = await import("../../../../kernel/asks/decision.ts");
   const batchChats = [...new Set(batch.map((m) => m.meta.chatId).filter((x): x is string => typeof x === "string"))];
   const problems = problemsText(app, ctx.id, batchChats.length ? batchChats : ctx.chats);
   if (!decisionReady(app, "watch")) return null;
+  log?.screening?.();
   const unjudged = noJudgeAction(app, "watch", "failed") === "skip" ? "预筛没有结论，按设置跳过" : null;
   const { findThread, threadMessages } = await import("../../../../kernel/agent/session/threads.ts");
   const t = findThread(app, conversationId);

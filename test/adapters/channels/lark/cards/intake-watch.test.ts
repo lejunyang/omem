@@ -16,7 +16,7 @@ import { getInteraction } from "../../../../../src/adapters/channels/lark/messag
 import * as guest from "../../../../../src/adapters/channels/lark/bot/lark-guest.ts";
 import { handleCardAction } from "../../../../../src/adapters/channels/lark/bot/lark-actions.ts";
 import { setDisabledModules } from "../../../../../src/kernel/modules/switch.ts";
-import type { FirstLookInput } from "../../../../../src/loops/rules/listen/first-look.ts";
+import type { FirstLookInput } from "../../../../../src/kernel/agent/first-look/first-look.ts";
 
 const fixtures = JSON.parse(readFileSync(new URL("./intake-meetings-fixtures.json", import.meta.url), "utf8")) as { purpose: string; data: Record<string, unknown>; expected: Record<string, unknown> }[];
 const deliveries: (() => void)[] = [];

@@ -3,6 +3,7 @@
 // Loaded wherever a data directory is opened (core/app.ts) and wherever the tools are (agents/tools.ts),
 // so the manifests themselves can stay thin (src/app/module-list.ts).
 import "./context-code.ts";
+import "./first-look.ts";
 import { extend } from "../kernel/modules/extension-points.ts";
 import { contextActive } from "../kernel/modules/context-state.ts";
 import { restoreReading } from "../context/sources/jobs/ingest.ts";

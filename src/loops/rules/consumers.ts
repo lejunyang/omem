@@ -3,7 +3,7 @@ import type { ConsumerDeclaration } from "../../kernel/modules/context-types.ts"
 // required 表示缺少此种类就失去本消费者的职责；工具可用不表示每轮都会使用。
 // 共享 search/read_source/read_page 的子类按能力展开，种类开关与空间权限另行判定。
 export const consumers: readonly ConsumerDeclaration[] = [
-  // listen/first-look.ts：消息、预查与背景输入；first_look_outcome 交分诊到运行，intake/listen-first-look.ts 写回关注会话。
+  // 快看是常驻角色。规则只负责排运行，共用实现放在内核。
   {
     id: "first-look",
     roles: ["first-look"],
