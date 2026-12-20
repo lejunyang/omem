@@ -57,7 +57,7 @@ function watchBatch(person: string, meta: Record<string, unknown> = {}) {
 }
 
 it.each(["legacy", "shared"] as const)("%s 下规则同批只算一次，深查总数先到时只有共用阶梯会挡下关注和静默规则", async ladder => {
-  expect(app.config.firstLook).toMatchObject({ ladder: "legacy", perDay: { quick: null, deep: null } });
+  expect(app.config.firstLook).toMatchObject({ ladder: "shared", perDay: { quick: null, deep: null } });
   app.config.firstLook.ladder = ladder;
   app.config.firstLook.perDay.deep = 1;
   const turn = fakeTurn();

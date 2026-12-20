@@ -125,7 +125,7 @@ export const channelsFields = {
   firstLook: z
     .object({
       to: z.enum(["chat", "dm", "ephemeral"]).default("dm"),
-      ladder: z.enum(["legacy", "shared"]).default("legacy"),
+      ladder: z.enum(["legacy", "shared"]).default("shared"),
       perDay: z.object({
         quick: z.number().int().nonnegative().nullable().default(null),
         deep: z.number().int().nonnegative().nullable().default(null),

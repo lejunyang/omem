@@ -57,7 +57,7 @@
 
 ### 四个入口共用处理阶梯
 
-`firstLook.ladder` 默认 `legacy`。选 `shared` 后，实例主人按资格和预查、轻判、快看、深查处理。各入口沿用自己的触发条件和发送范围，按需跳级。成员沿用原来的处理方式。飞书认领单独读 `lark.replyClaim`。
+`firstLook.ladder` 默认 `shared`（设回 `legacy` 是原来各入口各走各的做法）：实例主人按资格和预查、轻判、快看、深查处理。各入口沿用自己的触发条件和发送范围，按需跳级。成员沿用原来的处理方式。飞书认领单独读 `lark.replyClaim`。
 
 快看答完直接采用结论。`noteLookVerdict` 把静默、提醒、答完、请本人定、接着查分别记成 `quiet`、`notify`、`answered`、`owner`、`escalate`。第一条按各入口的设置发送。本人点“接着查”直接交给原处理者。
 
