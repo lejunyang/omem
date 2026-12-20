@@ -16,7 +16,7 @@ import { larkConfig } from "../module/config.ts";
 
 export { type LarkDocMeta, normalizeDocUrl, readLarkDocument, csvRows, csvToTable, sheetCsv, boldAsHtml } from "./content.ts";
 export {
-  type LarkDocResult, refreshLarkWikiLocation, importLarkDocument, isPermanent, migrateMissingDocReaders, missingDocs, ignoreMissingDocs, unreadableReason,
+  type LarkDocResult, refreshLarkWikiLocation, importLarkDocument, isPermanent, missingDocs, ignoreMissingDocs, unreadableReason,
   withLarkDocReader, relinkParent,
 } from "./import.ts";
 export { type MediaCost, newMediaCost, noteMediaCost, mediaDownloadState } from "./media.ts";

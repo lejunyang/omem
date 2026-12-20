@@ -467,25 +467,6 @@ export function checkedOf(app: App, runId: string | null) {
   return checkedLine(rows.map(r => String(r.title ?? "")));
 }
 
-/**
- * Once: cases saved before “查了什么” was kept short held whole commands (tens of thousands of
- * characters) and the backends' tool wrappers. Worked out again from the run's steps; where those
- * are gone, cut to the limit.
- */
-export function shortenCheckedOnce(app: App) {
-  const key = "reply_samples_checked_short";
-  if (one(app.db, "select 1 from kv where key = ?", key)) return 0;
-  let n = 0;
-  for (const r of all<{ id: string; handle_run: string | null; checked: string }>(app.db, "select id, handle_run, checked from reply_samples where checked is not null")) {
-    const again = r.handle_run && one(app.db, "select 1 from run_events where run_id = ? and type = 'tool' limit 1", r.handle_run) ? checkedOf(app, r.handle_run) : truncate(r.checked, CHECKED_MAX);
-    if (again === r.checked) continue;
-    run(app.db, "update reply_samples set checked = ? where id = ?", again, r.id);
-    n++;
-  }
-  run(app.db, "insert into kv(key, value) values(?, ?) on conflict(key) do update set value = excluded.value", key, new Date().toISOString());
-  return n;
-}
-
 /** A 关注's handler looked at a batch and said nothing: a case (the owner replying there later teaches when to speak). */
 export function noteQuiet(app: App, c: ListenContext, runId: string, messageIds: string[], reason: string) {
   if (!intakeEnabled()) return;

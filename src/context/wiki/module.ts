@@ -20,7 +20,7 @@ declare module "../../kernel/agent/role-catalog.ts" {
 
 declare module "../../kernel/agent/run/run-kinds.ts" {
   interface ModuleRunKinds {
-    "wiki-plan": true; "wiki-write": true; "wiki-lint": true; "wiki-organize": true; "wiki-resolve": true; "wiki-migrate": true; "wiki-sweep": true;
+    "wiki-plan": true; "wiki-write": true; "wiki-lint": true; "wiki-organize": true; "wiki-resolve": true; "wiki-sweep": true;
     distill: true; "distill-scout": true; "file-scout": true; "miss-scout": true;
   }
 }
@@ -57,7 +57,7 @@ export const wikiModule: ModuleManifest = {
   // Every name was the core's: runs, schedules and role settings stored under them carry on.
   adopts: {
     roles: ["wiki-planner", "wiki-writer", "wiki-linter", "wiki-organizer", "distill-scout", "file-scout", "miss-scout"],
-    runKinds: ["wiki-plan", "wiki-write", "wiki-lint", "wiki-organize", "wiki-resolve", "wiki-migrate", "wiki-sweep", "distill", "distill-scout", "file-scout", "miss-scout"],
+    runKinds: ["wiki-plan", "wiki-write", "wiki-lint", "wiki-organize", "wiki-resolve", "wiki-sweep", "distill", "distill-scout", "file-scout", "miss-scout"],
     schedules: ["wiki-coverage", "wiki-resolve", "miss-scout"],
   },
   // Shared roles (wiki-checker, distiller and asks-writer) are registered in the core.
@@ -66,8 +66,6 @@ export const wikiModule: ModuleManifest = {
     { id: "wiki", capability: "wiki.write", label: "Wiki", doc: "wiki", tools: ["list_pages", "read_page", "write_page", "correct_page", "move_page", "confirm_page", "generate_wiki", "submit_plan", "submit_page_check", "settle_wiki_question", "answer_wiki_question"] },
   ],
   toolMarks: { handIn: ["submit_plan", "submit_page_check", "settle_wiki_question", "settle_leads", "settle_nominations"] },
-  // The forms that put a space's open questions to the owner (verify.ts); main.ts retires the ones still open.
-  askHandlers: ["wiki-questions"],
   consumers: consumers.filter(c => !core.has(c.id)),
   ...data, ...http, ...hooks,
 };

@@ -8,7 +8,8 @@ import { setKey } from "../../../src/kernel/agent/ai/ai-keys.ts";
 import { createApiToken, createUser } from "../../../src/core/users.ts";
 import { configPath, configSchema, saveConfig } from "../../../src/core/config.ts";
 import { embedPending, embedQuery, embeddingHealth, resumeEmbedding, testEmbedding } from "../../../src/context/search/vectors/embeddings.ts";
-import { storedModel, vectorCounts } from "../../../src/context/search/vectors/embedding-index.ts";
+import { run } from "../../../src/core/db.ts";
+import { embeddingId, recordModel, storedModel, vectorCounts } from "../../../src/context/search/vectors/embedding-index.ts";
 import { pack } from "../../../src/context/search/vectors/vector-codec.ts";
 import { remember } from "../../../src/context/memory/store.ts";
 import { upsertSource } from "../../../src/context/sources/store.ts";
@@ -245,10 +246,10 @@ it("确认重建后写配置失败，保留原模型和可用向量", async () =
   expect(await embedQuery(app, "核对材料")).not.toBeNull();
 });
 
-it("旧 openai 索引升级沿用向量，地址变更仍要求确认", async () => {
+it("同一服务沿用向量，地址变更要求确认", async () => {
   const { app } = await setup();
   app.config.embeddings.dimensions = undefined;
-  app.db.prepare("insert or replace into kv(key,value) values('embedding_model','openai:m')").run();
+  recordModel(app, embeddingId(app.config)!);
   const old = pack(new Float32Array([0.6, 0.8]));
   const first = app.db.prepare("select min(id) as id from chunks").get()!.id;
   app.db.prepare("update chunks set embedding=? where id=?").run(old, first);
@@ -259,10 +260,11 @@ it("旧 openai 索引升级沿用向量，地址变更仍要求确认", async ()
   expect(modelChange(app, { ...app.config, embeddings: { ...app.config.embeddings, url: "https://example.org/v1" } })).not.toBeNull();
 });
 
-it.each(["packed", "float", "memory"])("旧 %s 向量保留实际维度，同名服务改变长度后确认才重建", async format => {
+it.each(["packed", "float", "memory"])("已有 %s 向量时，同名服务改变长度后确认才重建", async format => {
   const { app } = await setup();
   delete app.config.embeddings.dimensions;
-  app.db.prepare("insert into kv(key,value) values('embedding_model','openai:m')").run();
+  recordModel(app, embeddingId(app.config)!);
+  run(app.db, "insert into kv(key,value) values('embedding_dimensions','3')");
   const old = new Float32Array([1, 0, 0]);
   if (format === "memory") {
     const memory = remember(app, { kind: "fact", spaceId: "personal", content: "这条记忆已经有旧向量。" });

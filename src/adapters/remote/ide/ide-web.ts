@@ -1,6 +1,5 @@
-import { spawnSync } from "node:child_process";
 import { createHash, randomBytes } from "node:crypto";
-import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { request, type IncomingMessage, type Server } from "node:http";
 import { connect, type Socket } from "node:net";
 import { dirname, join } from "node:path";
@@ -115,7 +114,6 @@ export function ensureIdeWeb(app: App): Promise<number> {
       if (ours) killPid(kept.pid);
       clearIdeProcess(app.home);
     }
-    reapOrphan(join(dir, "serve-web.pid"));
     reapServers(join(dir, "server"));
     const p = await freePort();
     const t = randomBytes(24).toString("hex");
@@ -265,22 +263,6 @@ async function prepareIde(app: App) {
  */
 function reapServers(serverData: string) {
   for (const p of findProcesses(/server-main\.js/)) if (p.cmd.includes(`--server-data-dir ${serverData}`) && p.cmd.includes(`--server-base-path ${IDE_BASE}`)) killPid(p.pid);
-}
-
-/**
- * A serve-web recorded by an omem from before 2026-12-08 (`serve-web.pid`; it stopped serve-web with
- * itself, so one left over means it was killed): stopped before starting another, if the recorded
- * process still is one.
- */
-function reapOrphan(file: string) {
-  if (!existsSync(file)) return;
-  const pid = Number(readFileSync(file, "utf8").trim());
-  rmSync(file, { force: true });
-  if (!pid || pid === process.pid) return;
-  const cmd = process.platform === "win32"
-    ? spawnSync("powershell", ["-NoProfile", "-Command", `(Get-CimInstance Win32_Process -Filter "ProcessId=${pid}").CommandLine`], { encoding: "utf8", windowsHide: true }).stdout
-    : spawnSync("ps", ["-p", String(pid), "-o", "args="], { encoding: "utf8" }).stdout;
-  if (cmd?.includes("serve-web") && cmd.includes("--connection-token")) killPid(pid);
 }
 
 /** Stop the serve-web this omem uses and forget it (tests; `omem service stop` uses stopIdeProcess). */

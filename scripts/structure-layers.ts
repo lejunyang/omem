@@ -19,7 +19,7 @@ export type LayerBaseline = { pairs: Record<string, number> };
  */
 const RULES: [Layer, string, string][] = [
   // Assembly.
-  ["app", "app", "cli.ts cli-*.ts main.ts setup.ts remote-client.ts remote-commands.ts migrate-v1.ts hooks.ts mcp-bridge.ts"],
+  ["app", "app", "cli.ts cli-*.ts main.ts setup.ts remote-client.ts remote-commands.ts hooks.ts mcp-bridge.ts"],
 
   // src/agents: what is not the agent runtime, by file name.
   ["adapters", "backends/doubao", "agents/doubao.ts agents/doubao-*"],

@@ -99,12 +99,12 @@ MySQL 同表 AFTER 触发器无法 UPDATE 正在写入的表，不能直接照�
 | item_materials | 13 | `src/core/pull-data.ts:332`、`src/core/pull-data.ts:349`、`src/core/pull-data.ts:363`、`src/core/pull.ts:182`、`src/core/pull.ts:347`、`src/core/pull.ts:363`、`src/core/pull.ts:368`、`src/flows/objects.ts:76`、`src/flows/plugin-objects.ts:168`、`src/flows/plugin-objects.ts:179`、`src/items/materials.ts:131`、`src/items/materials.ts:162`、`src/sources/duplicates.ts:127` |
 | item_update_proposals | 6 | `src/agents/tools.ts:4173`、`src/core/pull-data.ts:332`、`src/core/pull.ts:363`、`src/core/pull.ts:368`、`src/items/update-proposals.ts:39`、`src/items/update-proposals.ts:56` |
 | lark_messages | 16 | `src/channels/citations.ts:181`、`src/channels/lark-message-files.ts:91`、`src/channels/lark-messages.ts:254`、`src/channels/lark-messages.ts:500`、`src/channels/lark-resource-parse.ts:24`、`src/channels/lark-resource-parse.ts:42`、`src/channels/lark-resource-parse.ts:70`、`src/channels/lark-resource-parse.ts:77`、`src/core/pull-data.ts:304`、`src/core/pull-data.ts:332`、`src/core/pull.ts:344`、`src/core/pull.ts:345`、`src/core/pull.ts:363`、`src/core/pull.ts:368`、`src/sources/duplicates.ts:123`、`src/sources/duplicates.ts:124` |
-| memories | 22 | `src/agents/replay.ts:741`、`src/core/federation.ts:346`、`src/core/pull-data.ts:332`、`src/core/pull.ts:167`、`src/core/pull.ts:363`、`src/core/pull.ts:368`、`src/memory/folders.ts:112`、`src/memory/folders.ts:137`、`src/memory/quality.ts:210`、`src/memory/store.ts:137`、`src/memory/store.ts:182`、`src/memory/store.ts:202`、`src/memory/store.ts:203`、`src/memory/store.ts:204`、`src/memory/store.ts:205`、`src/memory/store.ts:215`、`src/memory/store.ts:226`、`src/memory/store.ts:255`、`src/search/asks-index.ts:34`、`src/search/embedding-index.ts:111`、`src/search/embeddings.ts:214`、`src/wiki/distill.ts:326` |
+| memories | 21 | `src/agents/replay.ts:741`、`src/core/federation.ts:346`、`src/core/pull-data.ts:332`、`src/core/pull.ts:167`、`src/core/pull.ts:363`、`src/core/pull.ts:368`、`src/memory/folders.ts:112`、`src/memory/folders.ts:137`、`src/memory/quality.ts:210`、`src/memory/store.ts:137`、`src/memory/store.ts:182`、`src/memory/store.ts:202`、`src/memory/store.ts:203`、`src/memory/store.ts:204`、`src/memory/store.ts:205`、`src/memory/store.ts:215`、`src/memory/store.ts:226`、`src/memory/store.ts:255`、`src/search/embedding-index.ts:111`、`src/search/embeddings.ts:214`、`src/wiki/distill.ts:326` |
 | memory_recalls | 7 | `src/core/pull-data.ts:332`、`src/core/pull-data.ts:349`、`src/core/pull-data.ts:363`、`src/core/pull.ts:363`、`src/core/pull.ts:368`、`src/memory/recall-stats.ts:25`、`src/memory/recall-stats.ts:43` |
 | messages | 27 | `src/agents/code-chain.ts:248`、`src/agents/code-chain.ts:388`、`src/agents/code-chain.ts:452`、`src/agents/code-chain.ts:501`、`src/agents/front-separate.ts:53`、`src/agents/inbox.ts:281`、`src/agents/inbox.ts:384`、`src/agents/inbox.ts:411`、`src/agents/long-tasks.ts:160`、`src/agents/pair-scout.ts:93`、`src/agents/steer.ts:138`、`src/agents/steer.ts:139`、`src/agents/steer.ts:215`、`src/agents/threads.ts:408`、`src/agents/wakes.ts:137`、`src/channels/citations.ts:183`、`src/channels/lark-bot.ts:1143`、`src/channels/lark-bot.ts:608`、`src/channels/lark-bot.ts:623`、`src/channels/listen-first-look.ts:208`、`src/core/message-origins.ts:70`、`src/core/pull-data.ts:332`、`src/core/pull.ts:363`、`src/designs/work.ts:279`、`src/flows/takeover.ts:278`、`src/remote/demos.ts:133`、`src/rules/actions.ts:311` |
 | mock_set_revisions | 4 | `src/core/pull-data.ts:332`、`src/core/pull.ts:363`、`src/core/pull.ts:368`、`src/mocks/store.ts:93` |
 | mock_sets | 7 | `src/core/pull-data.ts:332`、`src/core/pull.ts:363`、`src/core/pull.ts:368`、`src/mocks/conversation.ts:38`、`src/mocks/store.ts:112`、`src/mocks/store.ts:90`、`src/mocks/store.ts:91` |
-| pages | 4 | `src/search/asks-index.ts:21`、`src/wiki/store.ts:136`、`src/wiki/store.ts:176`、`src/wiki/store.ts:222` |
+| pages | 3 | `src/wiki/store.ts:136`、`src/wiki/store.ts:176`、`src/wiki/store.ts:222` |
 | profile_proposals | 16 | `src/agents/evolution-follow.ts:55`、`src/agents/proposals.ts:110`、`src/agents/proposals.ts:145`、`src/agents/proposals.ts:164`、`src/agents/proposals.ts:185`、`src/agents/proposals.ts:194`、`src/agents/proposals.ts:233`、`src/agents/proposals.ts:338`、`src/agents/proposals.ts:350`、`src/agents/proposals.ts:367`、`src/agents/proposals.ts:46`、`src/agents/proposals.ts:69`、`src/agents/replay-skills.ts:109`、`src/core/pull-data.ts:332`、`src/core/pull.ts:363`、`src/core/pull.ts:368` |
 | review_findings | 26 | `src/agents/code-loop.ts:147`、`src/agents/code-loop.ts:734`、`src/agents/code-loop.ts:871`、`src/agents/code-tasks.ts:434`、`src/agents/code-tasks.ts:451`、`src/agents/rereview.ts:123`、`src/agents/rereview.ts:150`、`src/agents/rereview.ts:179`、`src/agents/review-fix.ts:185`、`src/agents/review-fix.ts:305`、`src/agents/review-fix.ts:309`、`src/agents/review-fix.ts:463`、`src/agents/review-fix.ts:48`、`src/agents/review-fix.ts:69`、`src/agents/review-fix.ts:86`、`src/agents/review-sync.ts:145`、`src/agents/review-sync.ts:168`、`src/agents/review.ts:476`、`src/agents/review.ts:542`、`src/core/pull-data.ts:332`、`src/core/pull-data.ts:349`、`src/core/pull-data.ts:363`、`src/core/pull-data.ts:368`、`src/core/pull-data.ts:384`、`src/core/pull.ts:363`、`src/core/pull.ts:368` |
 | reviews | 6 | `src/agents/review.ts:465`、`src/agents/review.ts:467`、`src/core/pull-data.ts:332`、`src/core/pull.ts:182`、`src/core/pull.ts:363`、`src/core/pull.ts:368` |
@@ -162,7 +162,7 @@ MySQL 同表 AFTER 触发器无法 UPDATE 正在写入的表，不能直接照�
 
 ## 全文检索的四个索引
 
-C 期 SQLite 收口已完成（2026-12-06）：14 处写语句、七处查询、三张映射和全部独立入口都经 `TextIndex`。下表保留抽取前清单，实际接口、逐项迁移及实测见 [C 期交付报告](text-index-sqlite-report.md)。C 期按交办要求保持行为不变，页面删除、记忆编辑事务与权限过滤前置另做。D 期已交付独立 PostgreSQL 后端、四表 DDL、批次重建与公开集对照，服务仍使用 SQLite；结果见 [D 期交付报告](text-index-postgres-report.md)。
+C 期 SQLite 收口已完成（2026-12-06）：现存的 10 处写语句、七处查询、三张映射和全部独立入口都经 `TextIndex`。下表保留抽取前清单，实际接口、逐项迁移及实测见 [C 期交付报告](text-index-sqlite-report.md)。C 期按交办要求保持行为不变，页面删除、记忆编辑事务与权限过滤前置另做。D 期已交付独立 PostgreSQL 后端、四表 DDL、批次重建与公开集对照，服务仍使用 SQLite；结果见 [D 期交付报告](text-index-postgres-report.md)。
 
 | 表 | 索引内容 | 查询点 | FTS5 用法 |
 | --- | --- | --- | --- |
@@ -175,7 +175,7 @@ C 期 SQLite 收口已完成（2026-12-06）：14 处写语句、七处查询、
 
 ### 原始写语句与调用路径
 
-四张 FTS 表共有 14 处原始 DML，分布在 6 个文件；按源码语句位置计数，预编译语句的声明与循环执行合计一处。下表排除建表迁移和测试，列出当前事务边界。后面的调用表补充共用语句背后的独立入口。
+四张 FTS 表现有 10 处原始 DML，分布在 5 个文件；按源码语句位置计数，预编译语句的声明与循环执行合计一处。下表排除建表迁移和测试，列出当前事务边界。后面的调用表补充共用语句背后的独立入口。
 
 | 表 | 原始 SQL（参数为 `?`） | 文件与行号 | 当前事务边界 |
 | --- | --- | --- | --- |
@@ -185,12 +185,8 @@ C 期 SQLite 收口已完成（2026-12-06）：14 处写语句、七处查询、
 | `pages_fts` | `delete from pages_fts where rowid = ?` | `src/wiki/store.ts:123` | `indexPageText` 跟随 `indexPage` 或 `replacePageAsks` 的事务 |
 | `pages_fts` | `insert into pages_fts(rowid,title,body) values(?,?,?)` | `src/wiki/store.ts:125` | 同上，与主表及映射分配同事务 |
 | `pages_fts` | `delete from pages_fts where rowid = ?` | `src/wiki/store.ts:173` | `removeIndex` 自己不建事务；当前删除、同步清理、移动入口逐条提交 |
-| `pages_fts` | `delete from pages_fts where rowid=?` | `src/search/asks-index.ts:22` | 页面批次的 `tx`（`:18`），与问法 UPDATE、插入和游标推进同事务 |
-| `pages_fts` | `insert into pages_fts(rowid,title,body) values(?,?,?)` | `src/search/asks-index.ts:23` | 同上，沿用已有映射行号 |
 | `memories_fts` | `delete from memories_fts where rowid = ?` | `src/memory/store.ts:96` | `index` 跟随调用者；新增、更正和 pull 有外层事务，直接编辑、改问法没有 |
 | `memories_fts` | `insert into memories_fts(rowid, subject, content) values(?,?,?)` | `src/memory/store.ts:98` | 同上，替换时先删后插，保留已有映射行号 |
-| `memories_fts` | `delete from memories_fts where rowid=?` | `src/search/asks-index.ts:35` | 记忆批次的 `tx`（`:32`），与主表 UPDATE、插入和游标推进同事务 |
-| `memories_fts` | `insert into memories_fts(rowid,subject,content) values(?,?,?)` | `src/search/asks-index.ts:36` | 同上，沿用已有映射行号 |
 | `reqs_fts` | `delete from reqs_fts where rowid = ?` | `src/items/requirements.ts:149` | `indexReq` 跟随 `saveReqs` 或 pull 的外层事务；非 active 或 test 节点只删除 |
 | `reqs_fts` | `insert into reqs_fts(rowid, title, body) values(?,?,?)` | `src/items/requirements.ts:155` | 同上，主表、版本、映射与索引同事务 |
 
@@ -207,7 +203,6 @@ C 期 SQLite 收口已完成（2026-12-06）：14 处写语句、七处查询、
 | 需求批量新增、修改、删除、恢复及祖先标题变化 | `src/items/requirements.ts:349`，外层 `tx` 在 `:247` | 遍历 `touched` 后走 `put/remove('requirement', …)`，覆盖受祖先路径变化影响的后代；只索引 active 且非 test 的节点 |
 | pull 的记忆和需求批量重建 | `src/core/pull.ts:383`、`:384` | 已合并记录分别经 `reindexMemory/reindexReq` → `put/remove`，仍在 `:273` 的同一合并事务；dryRun 不写索引 |
 | pull 后 Wiki 文件合并重建 | `src/core/pull.ts:393`、`:394` | 数据合并事务结束后 `syncWiki`，保存与删除分别走上述页面入口，不误标成整个 pull 同事务 |
-| 启动游标式增量重建 | `src/main.ts:389` → `src/search/asks-index.ts:8` | 通过下述 `reindex` 批次接口；页面、记忆各批次把问法、FTS 和游标一起提交 |
 
 记忆取代与撤回保留旧主表及其映射、FTS，供历史状态检索；`supersede` 只重建新版本，`retract`（`src/memory/store.ts:215`）没有原始 FTS DELETE。迁移时保持查询侧状态过滤，不能把撤回擅自变成物理移除。
 
@@ -215,8 +210,8 @@ C 期 SQLite 收口已完成（2026-12-06）：14 处写语句、七处查询、
 
 | 映射表（建表位置） | 分配点 | 删除点 | 复用与独立读路径 |
 | --- | --- | --- | --- |
-| `page_rowids`（`src/core/db.ts:194`） | `src/wiki/store.ts:124`：`insert into page_rowids(page_id) values(?)` | `src/wiki/store.ts:174`：`delete from page_rowids where rowid = ?`，先删 FTS，再删映射和页面 | `:122` 查已有值；启动批次在 `src/search/asks-index.ts:15` JOIN 映射，不另分配。移动旧路径删除后，新页面 id 重新分配 |
-| `memory_rowids`（`src/core/db.ts:217`） | `src/memory/store.ts:97`：`insert into memory_rowids(memory_id) values(?)` | 当前 `src/` 没有专门删除语句；更正、取代、撤回均保留旧映射 | `:95` 查已有值；启动批次在 `src/search/asks-index.ts:31` JOIN 映射，不另分配。更正的新版本是新 id，另分配行号 |
+| `page_rowids`（`src/core/db.ts:194`） | `src/wiki/store.ts:124`：`insert into page_rowids(page_id) values(?)` | `src/wiki/store.ts:174`：`delete from page_rowids where rowid = ?`，先删 FTS，再删映射和页面 | `:122` 查已有值。移动旧路径删除后，新页面 id 重新分配 |
+| `memory_rowids`（`src/core/db.ts:217`） | `src/memory/store.ts:97`：`insert into memory_rowids(memory_id) values(?)` | 当前 `src/` 没有专门删除语句；更正、取代、撤回均保留旧映射 | `:95` 查已有值。更正的新版本是新 id，另分配行号 |
 | `req_rowids`（`src/core/db.ts:1173`） | `src/items/requirements.ts:154`：`insert into req_rowids(node_id) values(?)` | `src/items/requirements.ts:151`：`delete from req_rowids where rowid = ?`；非 active 或 test 节点先删 FTS，再删映射 | `:148` 查已有值；恢复为 active 的非 test 节点重新分配。pull 经 `reindexReq` 复用或分配 |
 
 推荐把三张映射表的查找、分配、删除与查询 JOIN 全部收进 `TextIndex` 实现内部。调用方只传业务 id，启动与 pull 也不再直接访问映射表。SQLite 继续维护映射。2026-12-06 的 D 期交办改为 PostgreSQL 直接用业务 id：三张旧映射仍留在 PG 基线，但新后端不读写它们。独立 DDL 暂不并入基线，等触发器分支合并后再更新 deferred 清单。
@@ -249,7 +244,7 @@ interface TextIndex {
   }): { id: string; rank: number; score?: number }[];
   rebuild(kind: TextKind): void;
   reindex(kind: TextKind, args: {
-    job: 'asks-upgrade' | 'full'; after: string; limit: number;
+    job: 'full'; after: string; limit: number;
   }): { scanned: number; indexed: number; nextCursor: string; done: boolean };
 }
 ```
@@ -258,15 +253,11 @@ interface TextIndex {
 
 增删索引和主表写在同一事务。`put` 接收完整两列词表，用稳定 id 替换原索引；SQLite contentless_delete 仍先删后插。C 期按交办要求保留上表列出的页面删除和记忆编辑事务缺口；另做行为修正时再补齐并验回滚。外部搜索服务不具备同事务能力时需 outbox 与明确的可见延迟契约。
 
-`create/rebuild` 由有建索引权限的初始化命令执行；`rebuild` 是管理入口，逐批调用 `reindex(job: 'full')`，不在一次事务中扫描全索引。`reindex` 属于共用的批次协调层：按类型读取主表与原文、准备词表、执行元数据更新、调用所选数据库的 `put/remove`，并提交任务游标。两种数据库共用这套流程，各自只实现索引与映射的内部操作。
+`create/rebuild` 由有建索引权限的初始化命令执行；`rebuild` 是管理入口，逐批调用 `reindex(job: 'full')`，不在一次事务中扫描全索引。`reindex` 属于共用的批次协调层：按类型读取主表与原文、准备词表、执行元数据更新、调用所选数据库的 `put/remove`，并返回下一批的游标。两种数据库共用这套流程，各自只实现索引与映射的内部操作。
 
-`rebuildAsksIndexBatch` 保留启动调度职责，改为读取 `asks_fts_cursor` 并调用 `reindex(job: 'asks-upgrade')`。这个任务只用于 page/memory，迁移时保持以下行为：
-
-- **扫描与限额**：主表业务 id 升序、`id > after`，默认 100、限制在 1–500；每批至多读这些页面的文件。首次等价迁移沿用已有映射的 JOIN 范围，缺映射修复另走 full 任务，不能在升级批次中悄悄扩大范围。
-- **准备与提交**：页面文件在写事务前读取；在批次事务内更新页面 asks、替换 FTS，并推进 `kv` 游标。记忆保留 `update memories set asks=asks`，让问法向量触发器收到升级事件；FTS 替换与游标同事务。批次失败整体回滚，重试同一游标。
-- **游标含义**：`scanned` 按选出的主表行计，`indexed` 按实际写入的记录计；有扫描行时，`nextCursor` 取最后扫描的业务 id，即使该页文件不存在也推进游标。`full` 任务另按页面同步规则清理缺文件的索引。
-- **阶段与恢复**：空页面批次返回 `done: true`、`nextCursor: ''`，在同一事务把 checkpoint 换成 `{kind: 'memory', after: ''}`；调度仍继续下一批。空记忆批次完成并删除 checkpoint，后续启动返回 0。有后续批次时，返回的 `nextCursor` 与持久 checkpoint 的 after 一致；进程重启从最后提交批次恢复，不改页面/记忆的正文、更新时间和引用复核状态。
-- **权限**：启动升级使用已建好的索引，只需数据 DML 与任务游标权限；不要求服务账号获得 DDL 权限。初始化全重建有独立的管理权限，不把启动批次停留在直接写 FTS 表的路径上。
+- 按业务 id 升序读主表，条件是 `id > after`，默认每批 100 条，范围为 1–500 条。
+- 写事务前读取页面文件。每批在同一事务里更新页面问法和索引。页面文件缺失时，删除对应的索引和映射。
+- `scanned` 计主表行数，`indexed` 计实际写入数。`nextCursor` 取最后扫描的业务 id。空批次返回 `done: true` 和空游标。
 
 分期 C/D 的对照夹具应逐条走上面的独立入口。除查询结果外，按业务 id 比较三张映射与索引的成员集合，检查孤立索引、重复映射、删除后残留及替换时行号稳定性；跨库按映射对应，不要求序列值相等。
 
@@ -311,7 +302,7 @@ PostgreSQL 初版用 `to_tsvector('simple', terms.join(' '))`，不使用英语�
 | --- | --- | --- |
 | A 触发器契约（已实现） | 逐组夹具、派生表导入/比较、触发器时机与外键闭包 | 2–3 工程日 |
 | B PG 一致性（已实现） | 80 个触发器的 PG 版本、基线安装与全组回滚/差分 | 4–6 工程日 |
-| C TextIndex SQLite | 已完成行为不变的收口：14处写语句、七查询点、三张映射、独立入口与游标批次；事务缺口和权限过滤前置另做。308组基准一致，公开集 nDCG@10 69.01 → 69.01 | 已交付（2026-12-06） |
+| C TextIndex SQLite | 已完成行为不变的收口：现有 10 处写语句、七查询点、三张映射、独立入口与游标批次；事务缺口和权限过滤前置另做。当前夹具 231 组基准一致，公开集 nDCG@10 69.01 → 69.01 | 已交付（2026-12-06） |
 | D PostgreSQL 检索 | 已交付独立 tsvector/GIN 后端、业务主键、过滤对照、同事务 full 重建及公开集预算对照；排序测量最佳仍 ts_rank(0)，向量融合 PG 83.94 / SQLite 86.48，差 2.54 个百分点，建议开启向量时保留默认排序；三排序自动选择、强制回退与可恢复重建已完成；服务接入、并入基线另做 | 测量已完成（2026-12-06），见 D 期报告 |
 | E MySQL | 触发器/JSON/全文部署参数与同一套夹具 | 另 5–8 工程日 |
 

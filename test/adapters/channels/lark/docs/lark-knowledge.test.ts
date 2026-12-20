@@ -480,15 +480,3 @@ describe("feishu knowledge bases: peer commands", () => {
     expect(list.discovery.last.found).toBe(2);
   });
 });
-
-describe("knowledge-base crawls", () => {
-  it("move from the old single value to a key each, once", () => {
-    const app = testApp();
-    const c = { id: "wc_old", spaceId: "personal", root: `${ORIGIN}/wiki/Root`, depth: 2, maxDocs: 10, batch: 2, status: "paused", queue: [], seen: [], read: 1, failed: 0, skipped: 0, ids: [], errors: [], startedAt: "2026-10-01T00:00:00Z", updatedAt: "2026-10-01T00:00:00Z" };
-    run(app.db, "insert into kv(key, value) values('lark_wiki_crawls', ?)", JSON.stringify([c]));
-    expect(getCrawl(app, "wc_old")).toMatchObject({ status: "paused", read: 1 });
-    expect(listCrawls(app).map((x) => x.id)).toEqual(["wc_old"]);
-    expect(one(app.db, "select 1 from kv where key = 'lark_wiki_crawls'")).toBeUndefined();
-    expect(one(app.db, "select 1 from kv where key = 'lark_wiki_crawl/wc_old'")).toBeTruthy();
-  });
-});

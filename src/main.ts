@@ -8,7 +8,6 @@ import { addRunEvent, createRun, listRuns, startWorker } from "./kernel/agent/ru
 import { startSessionCleanup } from "./kernel/agent/session/session-cleanup.ts";
 import { extensions } from "./kernel/modules/extension-points.ts";
 import { App } from "./core/app.ts";
-import { presets } from "./app/presets.ts";
 import { ensureDefaultSchedules, registerScheduleKind, restartScheduler } from "./kernel/runs/scheduler.ts";
 import { hostAccount, isHostJob } from "./kernel/identity/space-jobs.ts";
 import { backupOnly } from "./kernel/base/node-mode.ts";
@@ -95,30 +94,13 @@ export async function boot(home?: string, opts: BootOptions = {}) {
   const { simplifyRoleCopies } = await import("./kernel/agent/prompt/builtin-roles.ts");
   for (const n of simplifyRoleCopies(app)) console.log(`[omem] 内置角色 ${n} 只多挂了技能或工具：改成叠加设置，以后跟着源码更新`);
   // What starts here goes by the snapshot opening the data directory settled (kernel/modules/context-state.ts: the
-  // modules and `context.disabled`): a closed kind's index, seeding and one-time upkeep wait for the start after it is on again.
+  // modules and `context.disabled`): a closed kind's index and seeding wait for the start after it is on again.
   if (contextActive("pages")) for (const s of listSpaces(app)) syncWiki(app, s.id);
-  // Once: the old template's “还没查清” sections leave the pages for their open questions (wiki/migrate.ts).
-  if (consumerActive("wiki-migrate")) (await import("./context/wiki/migrate.ts")).queueMigration(app);
-  // Forms that put a space's Wiki questions to the owner are no longer sent: the ones still open are closed, their
-  // questions stay on their pages (wiki/questions.ts). With a Feishu bot this waits until it is up, so the cards
-  // already in the chat turn into closed records saying why.
-  const retireWikiForms = async () => {
-    const r = (await import("./context/wiki/questions.ts")).retireQuestionAsks(app);
-    if (r.asks || r.questions) console.log(`[omem] Wiki 未决问题不再发卡片问本人：关掉 ${r.asks} 张还开着的问题卡片，${r.questions} 个问题留在页面的未决问题清单里${r.restored ? `（其中 ${r.restored} 个从卡片补回）` : ""}`);
-  };
-  if (opts.background === false || backupOnly(app) || !moduleEnabled("lark")) await retireWikiForms();
-  // The lark module says when its bot's start succeeded or failed (adapters/channels/lark/module/bound.ts LARK_BOT_SETTLED).
-  else app.events.once("lark-bot-settled", () => void retireWikiForms().catch((e) => console.warn("[omem] 关掉旧的 Wiki 问题卡片失败：", e.message)));
   if (moduleEnabled("coding")) await (await import("./loops/coding/branch/worktree-index.ts")).sweepWorktreeSpaces(app);
   // Snapshots an earlier process kept for a puller (core/pull-held.ts): gigabytes nobody can ask for any more.
   (await import("./kernel/peers/pull-held.ts")).clearHeldSnapshots(app);
   {
-    // repo-sync on for libraries that never ran it; overlays left from before they expired go now.
     const ci = await import("./context/sources/code/code-index.ts");
-    const presetId = (app.config as Record<string, unknown>).presetId;
-    const presetManagesSync = presets.find(p => p.id === presetId)?.schedules.some(s => s.id === "repo-sync");
-    if (consumerActive("sources.repo-sync") && ci.adoptRepoSyncDefault(app, presetManagesSync))
-      console.log("[omem] 打开了每小时同步代码仓库（之前关着、从没运行过）");
     void ci.expireOverlays(app).then((r) => r.dropped.length && console.log(`[omem] 清理了 ${r.dropped.length} 个过期的分支或交办索引`)).catch((e) => console.warn(`[omem] 清理分支索引失败：${(e as Error).message}`));
   }
   const { seedBuiltinSkills } = await import("./kernel/agent/prompt/specs.ts");
@@ -130,9 +112,6 @@ export async function boot(home?: string, opts: BootOptions = {}) {
   // Flows need items (src/loops/flows/context/declarations.ts): with items off they are off, and nothing listens for them.
   if (contextActive("flows")) (await import("./loops/flows/definitions.ts")).seedBuiltinFlows(app, packageRoot());
   if (consumerActive("flows.engine")) (await import("./loops/flows/engine.ts")).attachFlows(app);
-  // Groups watched the old way become 「关注」(channels/listen.ts).
-  const moved = (await import("./loops/intake/listen.ts")).migrateWatches(app);
-  if (moved) console.log(`[omem] 把 ${moved} 个盯群换成了关注`);
   // Items whose flow runs get their matter's 关注 (channels/listen-items.ts).
   if (consumerActive("intake.items")) {
     const listenItems = await import("./loops/intake/listen-items.ts");
@@ -142,11 +121,6 @@ export async function boot(home?: string, opts: BootOptions = {}) {
     const folded = listenItems.foldChildContexts(app);
     if (folded) console.log(`[omem] 把 ${folded} 个工作项的关注并进了上层`);
   }
-  // The routine switch a member kept on their account page goes into the owner's 成员的助手 for them (core/member-assist.ts).
-  try {
-    const routine = (await import("./kernel/identity/member-assist.ts")).moveLegacyRoutine(app);
-    if (routine) console.log(`[omem] 把 ${routine} 个成员的例行整理开关并进了 设置 → 成员 → 成员的助手`);
-  } catch (e) { console.warn(`[omem] 迁移成员的例行整理开关失败：${(e as Error).message}`); }
   // omem's own events (runs, reviews, questions, items, flow stages, plugin signals) as rule triggers.
   (await import("./loops/rules/omem-events.ts")).attachOmemEvents(app);
   // A rule's run that failed or was cancelled gives the messages 有人找你 left to it back (mentions/rule-return.ts).
@@ -191,32 +165,12 @@ export async function boot(home?: string, opts: BootOptions = {}) {
     if (r.closed || r.woken || r.moved) console.log(`[omem] 修改项：关掉 ${r.closed} 张已经不等本人的卡片，为 ${r.woken} 个交办叫醒发起的助手，${r.moved} 个没有助手的交办交给本人`);
   }
   {
-    // What piled up before questions lapsed by themselves (agents/ask-expiry.ts), and notifications
-    // pushed before that was recorded (channels/notify-read.ts): cleared at start, not one by one later.
     const { sweepStaleAsks } = await import("./kernel/asks/ask-expiry.ts");
     const s = sweepStaleAsks(app);
     if (s.message + s.work + s.item + s.stale + s.module) console.log(`[omem] 失效的提问：本人已接着说了别的 ${s.message}，交办已结束 ${s.work}，事项已关闭 ${s.item}，太久没回答 ${s.stale}，模块已关闭 ${s.module}`);
     // The assistant's own changes to its ways stand unless taken back in a week (agents/behavior-changes.ts).
     const kept = (await import("./loops/improve/behavior-changes.ts")).settleOldChanges(app);
     if (kept) console.log(`[omem] ${kept} 条助手改动的通知过了撤回期，改动留下`);
-    // Once: reviews' skill proposals still waiting take effect the way new ones do, told in one notice (agents/proposals.ts).
-    if (contextActive("skills")) try {
-      const adopted = (await import("./loops/improve/proposals/learning.ts")).adoptPendingReviewSkills(app);
-      if (adopted && adopted.applied + adopted.left) console.log(`[omem] 复盘提的技能改动：${adopted.applied} 条直接生效，${adopted.left} 条仍等本人定`);
-    } catch (e) { console.warn(`[omem] 处理待定的复盘技能改动失败：${(e as Error).message}`); }
-    // Once: the drafts agents wrote while skills still waited for a replay or `/approve` are switched on, told in one notice (agents/proposals.ts).
-    if (contextActive("skills")) try {
-      const drafts = (await import("./loops/improve/proposals/learning.ts")).adoptDraftSkills(app);
-      if (drafts && drafts.applied + drafts.left) console.log(`[omem] 存量的技能草稿：${drafts.applied} 个启用，${drafts.left} 个没有动`);
-    } catch (e) { console.warn(`[omem] 启用存量的技能草稿失败：${(e as Error).message}`); }
-    const { backfillPushed } = await import("./kernel/asks/notify-read.ts");
-    const n = backfillPushed(app);
-    if (n) console.log(`[omem] ${n} 条以前推到飞书的通知记为已推送，网页不再算未读`);
-    // Once: cases whose “查了什么” held whole commands are worked out again, short (channels/watch-trial.ts).
-    if (contextActive("cases")) try {
-      const shortened = (await import("./loops/intake/watch-trial.ts")).shortenCheckedOnce(app);
-      if (shortened) console.log(`[omem] ${shortened} 个关注案例的“查了什么”改成了简短摘要`);
-    } catch (e) { console.warn(`[omem] 缩短关注案例的“查了什么”失败：${(e as Error).message}`); }
   }
   for (const m of (await import("./kernel/modules/host.ts")).enabledModules()) {
     const stop = await m.start?.({ app, background: opts.background !== false });
@@ -291,10 +245,6 @@ export async function boot(home?: string, opts: BootOptions = {}) {
       mark("定时：持续跟进");
       import("./loops/situations/awareness.ts").then(m => m.tickSituations(app)).catch(e => console.warn("[omem] 持续跟进的检查失败：", e.message));
     }, 15_000).unref();
-    // Answers given before citations were counted count too (once).
-    import("./context/sources/links/cites.ts")
-      .then((m) => m.backfillCites(app))
-      .catch((e) => console.warn("[omem] 统计材料被引用次数失败：", e.message));
     // Citations written before anchors existed get theirs, once, in slices; one cut short by a restart
     // continues (sources/cite-backfill.ts). A minute after start, when the start's own work has settled.
     setTimeout(() => {
@@ -323,30 +273,6 @@ export async function boot(home?: string, opts: BootOptions = {}) {
     setInterval(() => {
       void import("./context/search/vectors/vectors.ts").then((m) => m.pruneVectorLog(app)).catch((e) => console.warn("[omem] 清理向量变更记录失败：", (e as Error).message));
     }, 3600_000).unref();
-    // Rebuild question/tag FTS rows after an upgrade, independently of the vector provider.
-    void import("./context/search/asks/asks-index.ts").then((m) => {
-      const step = () => {
-        try {
-          if (m.rebuildAsksIndexBatch(app) > 0) setTimeout(step, 1000).unref();
-        } catch (e) {
-          console.warn("[omem] 问法全文索引重建失败：", (e as Error).message);
-          setTimeout(step, 60_000).unref();
-        }
-      };
-      setTimeout(step, 3000).unref();
-    });
-    // Vectors stored as float32 values are stored packed, a small batch a second, until none are left (search/vectors.ts).
-    void import("./context/search/vectors/vectors.ts").then((m) => {
-      const step = () => {
-        try {
-          if (m.packStoredVectors(app) > 0) setTimeout(step, 1000).unref();
-        } catch (e) {
-          console.warn("[omem] 向量改存紧凑格式失败：", (e as Error).message);
-          setTimeout(step, 60_000).unref();
-        }
-      };
-      setTimeout(step, 20_000).unref();
-    });
     {
       const loop = async () => {
         try {

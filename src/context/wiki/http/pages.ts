@@ -55,13 +55,12 @@ export function registerWikiRoutes(server: FastifyInstance, app: App) {
   server.get("/api/wiki/:space/questions", async (req) => {
     const space = (req.params as { space: string }).space;
     const { listQuestions, questionCounts } = await import("../questions.ts");
-    const { migrateState } = await import("../migrate.ts");
     const titles = new Map(listPages(app, space).map((p) => [p.slug, p.title]));
     const status = q(z.object({ status: z.enum(["unsettled", "lapsed"]).default("unsettled") }), req.query ?? {}).status;
     const questions = listQuestions(app, { spaceId: space, ...(status === "lapsed" ? { status: ["lapsed" as const] } : {}) }).map((q) => ({ ...q, pageTitle: titles.get(q.page) ?? q.page }));
     const resolving = one<{ id: string }>(app.db, "select id from runs where kind = 'wiki-resolve' and space_id = ? and status in ('queued','running')", space)?.id ?? null;
     const lapsed = one<{ n: number }>(app.db, "select count(*) n from wiki_questions where space_id = ? and status = 'lapsed'", space)?.n ?? 0;
-    return { questions, counts: questionCounts(app, space), lapsed, migration: migrateState(app), resolving };
+    return { questions, counts: questionCounts(app, space), lapsed, resolving };
   });
   server.post("/api/wiki/:space/questions/:id/answer", async (req) => {
     const { space, id } = req.params as { space: string; id: string };

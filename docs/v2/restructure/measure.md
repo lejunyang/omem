@@ -226,7 +226,7 @@ pnpm dlx knip@6.55.0 --config "$MEASURE_DIR/knip.json" \
 
 ### 2.2 按目录计数
 
-统计保留 `exports`、`nsExports`、`types`、`nsTypes` 四类，合并称为导出候选。按文件、名字、类别计数，首次的 1,446 条均对应不同导出位置。目录包含子目录；根目录文件合并单列。附录 C 分列对照范围的 1,442 条与新脚本的 4 条，合起来是首次完整清单；附录 D 给出校准后退出的 22 条和新增的 1 条。
+统计保留 `exports`、`nsExports`、`types`、`nsTypes` 四类，合并称为导出候选。按文件、名字、类别计数，首次的 1,446 条均对应不同导出位置。目录包含子目录；根目录文件合并单列。首次清单包括对照范围的 1,442 条和新脚本的 4 条。附录 D 给出校准后退出的 22 条和新增的 1 条。
 
 | 目录 | 文件 | 值导出 | 命名空间值 | 类型 | 命名空间类型 | 导出合计 |
 | --- | --- | --- | --- | --- | --- | --- |
@@ -608,11 +608,11 @@ pnpm dlx knip@6.55.0 --config "$MEASURE_DIR/knip-calibrated.json" \
 | `test/fixture-mcp-server.ts` |
 | `test/session-cleanup-child.ts` |
 
-## 附录 C. 首次未使用导出完整清单
+## 附录 C. 首次未使用导出清单
 
-共 **1,446 条**，分成与评审版本对齐的 1,442 条和新合入脚本的 4 条。类型及命名空间类别保留原样；这些是静态候选，核对结果见第 2.4 节与附录 G。位置按源码行号，转发导出的行号指向转发处。
+首次扫描共 **1,446 条**。下表略去两条已删除的导出，保留对照范围的 1,440 条和新合入脚本的 4 条。类型及命名空间类别保留原样；这些是静态候选，核对结果见第 2.4 节与附录 G。位置按源码行号，转发导出的行号指向转发处。
 
-### C.1 与评审版本对齐的 1,442 条
+### C.1 与评审版本对齐的导出
 
 | 位置 | 导出名 | 类别 |
 | --- | --- | --- |
@@ -1437,7 +1437,6 @@ pnpm dlx knip@6.55.0 --config "$MEASURE_DIR/knip-calibrated.json" \
 | `src/evals/tape.ts:55` | `ENTRY_MAX` | exports |
 | `src/evals/tape.ts:59` | `RUN_MAX` | exports |
 | `src/evals/tape.ts:61` | `KEEP_DAYS` | exports |
-| `src/flows/commits.ts:105` | `withdrawLegacyAsks` | exports |
 | `src/flows/definitions.ts:27` | `tierSchema` | exports |
 | `src/flows/engine.ts:1264` | `stageCaller` | nsExports |
 | `src/flows/objects.ts:95` | `flowObjects` | exports |
@@ -1891,7 +1890,6 @@ pnpm dlx knip@6.55.0 --config "$MEASURE_DIR/knip-calibrated.json" \
 | `src/wiki/distill.ts:673` | `nominationText` | exports |
 | `src/wiki/distill.ts:851` | `settleWrites` | exports |
 | `src/wiki/distill.ts:968` | `backfillPending` | exports |
-| `src/wiki/migrate.ts:23` | `MIGRATE_BATCH` | exports |
 | `src/wiki/miss-leads.ts:9` | `MissQuery` | types |
 | `src/wiki/miss-scout.ts:10` | `missScoutConfig` | exports |
 | `src/wiki/questions.ts:44` | `UNSETTLED` | exports |
@@ -2162,7 +2160,7 @@ print("export sample", random.Random(20261212).sample(exports, 30))
 PY
 ```
 
-仅复跑 Knip 时，用下面的脚本核对目录汇总、完整清单、校准进出项和新样本。它读取附录 A 配置产生的两份 JSON，与正文逐项核对。
+仅复跑 Knip 时，用下面的脚本核对目录汇总、完整清单、校准进出项和新样本。复核时用 `git show 05e62419e:docs/v2/restructure/measure.md` 取回原报告，放在下方脚本读取的路径。脚本用附录 A 配置产生的两份 JSON 逐项核对原报告。
 
 ```bash
 python3 - "$MEASURE_DIR" <<'PY'
@@ -2381,7 +2379,7 @@ PY
 
 ## 附录 G. 与评审版本对齐的 30 条固定样本
 
-从新首次 JSON 中仅扣除 C.2 的 4 条新脚本导出，得到 1,442 条范围。按 `(file, category, name)` 排序，用独立的 `random.Random(20261212).sample(exports, 30)` 抽取。此范围与附录 C.1 一致，与当前 HEAD 的 1,446 条抽样分开。
+从新首次 JSON 中仅扣除 C.2 的 4 条新脚本导出，得到 1,442 条范围。按 `(file, category, name)` 排序，用独立的 `random.Random(20261212).sample(exports, 30)` 抽取。此范围与原报告的附录 C.1 一致，与当前 HEAD 的 1,446 条抽样分开。
 
 | 序号 | 位置 | 导出 | 核对结果 |
 | --- | --- | --- | --- |

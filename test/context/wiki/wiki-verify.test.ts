@@ -209,7 +209,7 @@ it("takes what nobody is sure of out of the page and asks nobody; an answer hand
   expect([...(rec.questions ?? [])].sort()).toEqual(["A 业务的退款上限是多少？", "退款是原路退回还是退到余额？"].sort());
   // Both became the page's open questions, outside the page; an agent looked and settled one itself, the other waits on the page.
   expect(readPage(app, "project", "overview").body).not.toMatch(/待确认|还没查清/);
-  const qs = listQuestions(app, { spaceId: "project", page: "overview", status: ["open", "needs-owner", "asked", "answered", "resolved"] });
+  const qs = listQuestions(app, { spaceId: "project", page: "overview", status: ["open", "needs-owner", "answered", "resolved"] });
   // Both are written in the same millisecond, so which one the investigation reads first (and settles) can be either.
   expect(qs.map((q) => [q.question, q.source]).sort()).toEqual([
     ["A 业务的退款上限是多少？", "checker"],

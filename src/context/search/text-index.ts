@@ -37,7 +37,7 @@ export type TextData = {
   requirement: { id: string; space_id: string; kind: string; title: string; body: string; acceptance: string };
 };
 export type TextMatch<K extends TextKind> = { id: string; rank: number; score: number; data: TextData[K] };
-export type TextBatch = { job: "asks-upgrade" | "full"; after: string; limit: number };
+export type TextBatch = { job: "full"; after: string; limit: number };
 export type TextBatchResult = { scanned: number; indexed: number; nextCursor: string; done: boolean };
 /** Backend preparation data; neither the coordinator nor callers see storage row numbers. */
 export type TextOwner = { id: string; spaceId: string; title: string; body: string; indexable: boolean; slug?: string; asks?: string; tags?: string };

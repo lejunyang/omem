@@ -10,15 +10,13 @@
  * writer is putting it into the page → `resolved`) — or until new material settles it (a rewrite of
  * the page, the nightly investigation coming back to it). The owner can answer or drop one in the
  * web list at any time. `dropped`: the owner said it does not matter. `lapsed`: an old one on a page
- * nobody reads. `asked` is the state of questions once put to the owner in a form (no longer done;
- * retireQuestionAsks turns them back into `needs-owner`).
+ * nobody reads.
  */
 import type { App } from "../../core/app.ts";
 import { all, one, run } from "../../core/db.ts";
 import { json, newId, now } from "../../core/util.ts";
-import { lapseAsk } from "../../kernel/asks/asks.ts";
 
-export type QuestionStatus = "open" | "needs-owner" | "asked" | "answered" | "resolved" | "dropped" | "lapsed";
+export type QuestionStatus = "open" | "needs-owner" | "answered" | "resolved" | "dropped" | "lapsed";
 export type WikiQuestion = {
   id: string;
   spaceId: string;
@@ -41,7 +39,7 @@ export type WikiQuestion = {
 export type QuestionInput = { question: string; why?: string; refs?: string[] };
 
 /** Not settled yet. */
-export const UNSETTLED: QuestionStatus[] = ["open", "needs-owner", "asked", "answered"];
+export const UNSETTLED: QuestionStatus[] = ["open", "needs-owner", "answered"];
 /** Questions one investigation run takes on. */
 export const RESOLVE_LIMIT = 20;
 /** A question an investigation could not settle is looked into again this many days later, while its page is still read. */
@@ -56,7 +54,7 @@ const toQuestion = (r: Row): WikiQuestion => ({
   reads30: r.reads30 ?? 0,
 });
 
-/** `src:…` references in a piece of text (a migrated item, a finding's basis). */
+/** `src:…` references in a piece of text (a question or a finding's basis). */
 export const refsIn = (text: string) => [...new Set([...text.matchAll(/src:[^\s)\]，。、；]+/g)].map((m) => m[0]))];
 
 /** Add questions to a page; one already there and unsettled (same text) is not added twice. Returns the ids. */
@@ -142,11 +140,11 @@ export function questionCounts(app: App, spaceId: string): Record<string, number
   return Object.fromEntries(all<{ page: string; n: number }>(app.db, `select page, count(*) n from wiki_questions where space_id = ? and status in (${marks}) group by page`, spaceId, ...UNSETTLED).map((r) => [r.page, r.n]));
 }
 
-export function updateQuestion(app: App, id: string, patch: { status?: QuestionStatus; importance?: number; answer?: string | null; note?: string; askId?: string | null }) {
+export function updateQuestion(app: App, id: string, patch: { status?: QuestionStatus; importance?: number; answer?: string | null; note?: string }) {
   const q = getQuestion(app, id);
   if (!q) return null;
-  run(app.db, "update wiki_questions set status = ?, importance = ?, answer = ?, note = ?, ask_id = ?, updated_at = ? where id = ?",
-    patch.status ?? q.status, Math.min(3, Math.max(1, patch.importance ?? q.importance)), patch.answer === undefined ? q.answer : patch.answer, patch.note ?? q.note, patch.askId === undefined ? q.askId : patch.askId, now(), id);
+  run(app.db, "update wiki_questions set status = ?, importance = ?, answer = ?, note = ?, updated_at = ? where id = ?",
+    patch.status ?? q.status, Math.min(3, Math.max(1, patch.importance ?? q.importance)), patch.answer === undefined ? q.answer : patch.answer, patch.note ?? q.note, now(), id);
   app.emit({ type: "changed", entity: "page", id: `${q.spaceId}/${q.page}`, spaceId: q.spaceId });
   return getQuestion(app, id);
 }
@@ -163,7 +161,7 @@ export function questionsText(qs: WikiQuestion[]) {
  * gets the questions alone.
  */
 export function readerNote(app: App, spaceId: string, page: string, opts: { canAnswer: boolean; canSettle?: boolean }) {
-  const list = listQuestions(app, { spaceId, page, status: ["needs-owner", "asked", "open"] });
+  const list = listQuestions(app, { spaceId, page, status: ["needs-owner", "open"] });
   if (!list.length) return "";
   const shown = list.slice(0, READER_LIMIT);
   const withId = opts.canAnswer || opts.canSettle;
@@ -178,28 +176,4 @@ export function readerNote(app: App, spaceId: string, page: string, opts: { canA
         ? "这次读到的材料能定下其中一点时：把结论写进页面（带引用），再 settle_wiki_question(id, outcome=resolved, note)。"
         : "你要用的结论落在其中一点上时，回答里明说这一点还没确认，不要猜。",
   ].filter(Boolean).join("\n");
-}
-
-/**
- * Forms that once put questions to the owner (`wiki-questions` asks, one a space a night) are closed:
- * nobody is asked any more. Their questions go back to waiting on their pages (`needs-owner`); one
- * the table no longer has is put back first, so nothing is lost. Run at start (main.ts, once the Feishu bot is up so the cards say so); does nothing once clean.
- */
-export function retireQuestionAsks(app: App) {
-  const asks = all<{ id: string; context: string }>(app.db, "select id, context from asks where status = 'pending' and json_extract(context, '$.handler') = 'wiki-questions'");
-  let restored = 0;
-  for (const a of asks) {
-    const ctx = json<{ spaceId?: string; items?: { id?: string; slug?: string; question?: string }[] }>(a.context, {});
-    for (const it of ctx.items ?? []) {
-      if (!it.id || !ctx.spaceId || !it.slug || !it.question?.trim() || getQuestion(app, it.id)) continue;
-      const at = now();
-      run(app.db, "insert into wiki_questions(id,space_id,page,question,why,refs,source,status,importance,note,created_at,updated_at) values(?,?,?,?,'','[]','writer','needs-owner',2,?,?,?)",
-        it.id, ctx.spaceId, it.slug, it.question.trim().slice(0, 1000), "从以前发给本人的问题卡片里补回", at, at);
-      restored++;
-    }
-    lapseAsk(app, a.id, "Wiki 的未决问题不再发卡片来问，留在页面的未决问题清单里，用到时再确认");
-  }
-  // `asked` only ever meant "in a form to the owner": with the forms gone they wait on their pages like the rest.
-  const back = run(app.db, "update wiki_questions set status = 'needs-owner', ask_id = null, updated_at = ? where status = 'asked'", now()).changes;
-  return { asks: asks.length, questions: Number(back), restored };
 }

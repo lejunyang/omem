@@ -25,7 +25,8 @@ it("内置模块全部启用时，每条本人专属接口有且只有一个判�
     if (categories.includes(kind)) reviewed.set(route, kind);
     else {
       expect(reviewed.delete(route), route).toBe(true);
-      expect(routes[route], route).toEqual(kind === "`self`" ? "self" : { cap: kind.replaceAll("`", ""), at: "global" });
+      if (kind === "已撤下") expect(routes[route], route).toBeUndefined();
+      else expect(routes[route], route).toEqual(kind === "`self`" ? "self" : { cap: kind.replaceAll("`", ""), at: "global" });
     }
   }
   expect([...reviewed.keys()].sort()).toEqual(Object.keys(routes).filter(key => routes[key] === "owner").sort());

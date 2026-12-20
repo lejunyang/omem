@@ -1,7 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { countsAsUnread, listNotifications, markPushed, markQuiet, notify, setNotificationCard } from "../../../../src/kernel/asks/notify.ts";
-import { backfillPushed, markCardRead, syncNotificationReads } from "../../../../src/kernel/asks/notify-read.ts";
-import { recordInteraction } from "../../../../src/adapters/channels/lark/messages/lark-send.ts";
+import { markCardRead, syncNotificationReads } from "../../../../src/kernel/asks/notify-read.ts";
 import { larkChannelInstance } from "../../../../src/adapters/channels/lark/channel/instance.ts";
 import { registerChannel } from "../../../../src/kernel/channels/registry.ts";
 import { addMessage, createThread } from "../../../../src/kernel/agent/session/threads.ts";
@@ -90,21 +89,5 @@ describe("web notifications follow Feishu", () => {
       setLarkCliForTests(null);
       app.db.close();
     }
-  });
-
-  it("once after the upgrade, notifications pushed before this was recorded count as pushed", () => {
-    const app = testApp();
-    try {
-      const withCard = notify(app, { userId: "owner", title: "有卡片 id 的" });
-      const itemCard = notify(app, { userId: "owner", title: "事项卡片" });
-      notify(app, { userId: "owner", title: "从没推过" });
-      run(app.db, "update notifications set context = json_set(context, '$.larkMessageId', 'om_old') where id = ?", withCard.id);
-      recordInteraction(app, { messageId: "om_item", chatId: null, conversationId: null, runId: null, purpose: "agent", allowed: [], payload: { itemId: "i1", notificationId: itemCard.id, userId: "owner" } });
-      expect(backfillPushed(app)).toBe(2);
-      expect(unreadOf(app)).toEqual(["从没推过"]);
-      // Only once.
-      run(app.db, "update notifications set context = json_remove(context, '$.pushed') where id = ?", itemCard.id);
-      expect(backfillPushed(app)).toBe(0);
-    } finally { app.db.close(); }
   });
 });

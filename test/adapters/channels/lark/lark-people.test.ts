@@ -2,13 +2,12 @@ import { afterEach, describe, expect, it } from "vitest";
 import { createThread } from "../../../../src/kernel/agent/session/threads.ts";
 import { callTool, issueToolToken, toolContextForToken } from "../../../../src/agents/tools.ts";
 import { setLarkCliForTests } from "../../../../src/adapters/channels/lark/lark-cli.ts";
-import { cleanUpLarkIds, formatLine, learnPeople, sourceMessages, storeMessages } from "../../../../src/adapters/channels/lark/messages/lark-messages.ts";
+import { formatLine, learnPeople, sourceMessages, storeMessages } from "../../../../src/adapters/channels/lark/messages/lark-messages.ts";
 import { applyCardMentions, applyMentions, learnCliPeople, peopleByCliIds, rememberPerson, resolveMention } from "../../../../src/adapters/channels/lark/identity/lark-people.ts";
 import { setLarkClient } from "../../../../src/adapters/channels/lark/messages/lark-send.ts";
 import { one } from "../../../../src/core/db.ts";
 import { withBot } from "../../../../src/adapters/channels/lark/bot-context.ts";
 import { setLarkBotClient } from "../../../../src/adapters/channels/lark/messages/lark-send.ts";
-import { search } from "../../../../src/context/search/search.ts";
 import { upsertSource } from "../../../../src/context/sources/store.ts";
 import { testApp } from "../../../helpers.ts";
 
@@ -307,20 +306,5 @@ describe("people across Feishu apps", () => {
     expect(view.messages[1].mentions).toEqual([{ name: "小李", email: "li@example.com" }]);
     // The stored row keeps the id.
     expect(one<{ content: string }>(app.db, "select content from lark_messages where message_id = 'om_c'")!.content).toContain(A);
-  });
-
-  it("cleans ids out of chats captured before, once", async () => {
-    const app = testApp();
-    fakeContacts({ [A]: { name: "小王", email: "wang@example.com" } });
-    const src = upsertSource(app, { spaceId: "personal", kind: "chat", uri: "lark:oc_old", title: "旧群", text: `[2026-10-10 10:00] 审批: <card> ⏎ @小王(${A}) 请审批 (om_1)\n[2026-10-10 10:01] 小王: 好 (om_2)` });
-    storeMessages(app, "oc_old", [{ message_id: "om_1", msg_type: "interactive", content: `@小王(${A}) 请审批`, create_time: "1", sender: { id: "cli_x", sender_type: "app" } }] as never, {});
-    expect((await search(app, A, { userId: "owner", limit: 5 })).length).toBeGreaterThan(0);
-    await cleanUpLarkIds(app);
-    const text = one<{ text: string }>(app.db, "select text from sources where id = ?", src.id)!.text;
-    expect(text).toBe("[2026-10-10 10:00] 审批: <card> ⏎ @小王 请审批 (om_1)\n[2026-10-10 10:01] 小王: 好 (om_2)");
-    // Search no longer finds the id.
-    expect(await search(app, A, { userId: "owner", limit: 5 })).toEqual([]);
-    expect((await search(app, "请审批", { userId: "owner", limit: 5 })).length).toBeGreaterThan(0);
-    expect(peopleByCliIds(app, [A]).get(A)?.email).toBe("wang@example.com");
   });
 });

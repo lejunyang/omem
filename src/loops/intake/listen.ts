@@ -12,7 +12,7 @@ import { HttpError, json, newId, now } from "../../core/util.ts";
 import { captureSpace } from "../../kernel/identity/capture-space.ts";
 import { activeUser, findUser, OWNER, personalSpaceId } from "../../core/users.ts";
 import { hostAccount } from "../../kernel/identity/space-jobs.ts";
-import { addMessage, chatSettings, createThread, findThread, setChatSettings, updateThread, type WatchBrief, type WatchRule } from "../../kernel/agent/session/threads.ts";
+import { addMessage, chatSettings, createThread, findThread, setChatSettings, updateThread, type WatchBrief } from "../../kernel/agent/session/threads.ts";
 import { findAgentSpec } from "../../kernel/agent/prompt/specs.ts";
 
 /**
@@ -299,8 +299,6 @@ export type ContextInput = {
   added?: string[];
   dropped?: string[];
   expiresAt?: string | null;
-  /** An existing conversation to keep (a watch moved here). */
-  conversationId?: string;
   /** Whose a new place 关注 is (a member's own, listen-member.ts); fixed once made. A matter's is the item's person's. */
   userId?: string;
 };
@@ -390,11 +388,11 @@ export function saveContext(app: App, input: SaveContextInput, chatName: (chatId
   withinTx(app.db, () => {
     run(
       app.db,
-      `insert into listen_contexts(id,kind,name,chats,item_id,spec,space_id,conversation_id,settings,status,expires_at,created_at,updated_at,user_id) values(?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+      `insert into listen_contexts(id,kind,name,chats,item_id,spec,space_id,settings,status,expires_at,created_at,updated_at,user_id) values(?,?,?,?,?,?,?,?,?,?,?,?,?)
        on conflict(id) do update set name = excluded.name, chats = excluded.chats, item_id = excluded.item_id, spec = excluded.spec, space_id = excluded.space_id,
-         conversation_id = coalesce(excluded.conversation_id, listen_contexts.conversation_id), settings = excluded.settings, status = excluded.status,
+         settings = excluded.settings, status = excluded.status,
          expires_at = excluded.expires_at, updated_at = excluded.updated_at, user_id = excluded.user_id`,
-      id, kind, name, JSON.stringify(chats), itemId, spec, spaceId, input.conversationId ?? prev?.conversationId ?? null,
+      id, kind, name, JSON.stringify(chats), itemId, spec, spaceId,
       JSON.stringify(stored), status, expiresAt, prev?.createdAt ?? at, at, userId,
     );
   });
@@ -444,7 +442,7 @@ function indexChats(app: App, chats: string[]) {
     const mine = contextsOfChat(app, chatId);
     // Where the group's material goes: the owner's place says so, never a member's own 关注.
     const place = mine.find((c) => c.kind === "place" && c.spaceId && c.userId === OWNER);
-    setChatSettings(app, "lark-watch", chatId, { contexts: mine.length ? mine.map((c) => c.id) : undefined, spaceId: place?.spaceId ?? undefined, watch: undefined, lark: undefined, spec: undefined, mode: undefined, idleHours: undefined });
+    setChatSettings(app, "lark-watch", chatId, { contexts: mine.length ? mine.map((c) => c.id) : undefined, spaceId: place?.spaceId ?? undefined });
   }
 }
 
@@ -532,56 +530,6 @@ export function defaultContext(app: App): ListenContext {
 export function itemContext(app: App, itemId: string): ListenContext | null {
   const r = one<Row>(app.db, "select * from listen_contexts where kind = 'item' and item_id = ? order by created_at limit 1", itemId);
   return r ? toContext(r) : null;
-}
-
-/**
- * Groups watched the old way (chat_settings `lark-watch.watch`) become place 关注, keeping their
- * conversation; their decision log becomes cases. Idempotent: a moved watch leaves no `watch` behind.
- */
-export function migrateWatches(app: App) {
-  const rows = all<{ chat_id: string; settings: string }>(app.db, "select chat_id, settings from chat_settings where channel = 'lark-watch' and json_extract(settings, '$.watch') is not null");
-  let moved = 0;
-  for (const r of rows) {
-    const w = json<{ watch?: WatchRule & { log?: { at: string; decision: string; reason?: string; ask?: string; draft?: string; final?: string; messageId?: string }[] } }>(r.settings, {}).watch;
-    if (!w) continue;
-    const conv = one<{ id: string; title: string }>(app.db, "select id, title from conversations where channel = 'lark-watch' and external_id = ? order by updated_at desc limit 1", r.chat_id);
-    const listen: ListenKnobs["listen"] = w.on === "mention" ? "addressed" : "relevant";
-    const ctx = saveContext(app, {
-      kind: "place",
-      userId: hostAccount(app).userId,
-      name: conv?.title || r.chat_id,
-      chats: [r.chat_id],
-      spec: w.spec,
-      spaceId: w.spaceId ?? null,
-      note: w.note,
-      brief: w.brief,
-      knobs: {
-        listen,
-        ...(w.on === "keyword" && w.pattern ? { pattern: w.pattern } : {}),
-        reply: w.reply,
-        ...(w.wantsAuto ? { wantsAuto: true } : {}),
-        ...(w.promoteAskedAt ? { promoteAskedAt: w.promoteAskedAt } : {}),
-        batchMinutes: w.batchMinutes ?? DEFAULT_BATCH_MINUTES,
-        ...(w.prefilter !== undefined ? { prefilter: w.prefilter } : {}),
-        // An old watch never looked back: keep it that way.
-        backlog: "off",
-      },
-      since: w.since,
-      expiresAt: w.expiresAt ?? null,
-      conversationId: conv?.id,
-    });
-    for (const d of w.log ?? []) {
-      run(
-        app.db,
-        `insert into reply_samples(id,handle_run,channel,chat_id,chat_kind,chat_name,asker_name,ask,last_ms,draft,decision,final,reason,decided_at,created_at,context_id,source,reply_id)
-         values(?,null,'lark',?,'group',?,?,?,?,?,?,?,?,?,?,?,'watch',?)`,
-        newId("rs"), r.chat_id, ctx.name, (d.ask ?? "").split("：")[0] ?? "", d.ask ?? "", Date.parse(d.at) || Date.now(), d.draft ?? null,
-        d.decision, d.final ?? null, d.reason ?? null, d.at, d.at, ctx.id, d.messageId ?? null,
-      );
-    }
-    moved++;
-  }
-  return moved;
 }
 
 /** Note in a 关注's conversation that the host did something there (no turn of its own). */

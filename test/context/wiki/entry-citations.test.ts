@@ -21,7 +21,8 @@ import { citeIssues } from "../../../src/context/wiki/checks.ts";
 import { citedExcerpts } from "../../../src/context/wiki/verify.ts";
 import { entryLines } from "../../../src/context/wiki/entry-lines.ts";
 import { stalePages } from "../../../src/context/wiki/jobs/pages.ts";
-import { confirmPage, listPages, movePages, pageContext, rewritePageBody, staleDetail, staleDetailFor, writePage } from "../../../src/context/wiki/store.ts";
+import { savePageEdit } from "../../../src/context/wiki/pages/storage.ts";
+import { confirmPage, listPages, movePages, pageContext, readPage, staleDetail, staleDetailFor, writePage } from "../../../src/context/wiki/store.ts";
 
 /**
  * 重构第 4 期 P14b-2（docs/v2/restructure/proposals.md §2.5）：页面经材料分享条目引用个人原件。
@@ -221,7 +222,7 @@ it("原件改动和行移动跟着原件：引用锚、过期和改写都按原�
   setVisibility(app, original.id, "space");
   // A re-save that is not a re-check keeps each citation's own state: the entry is not mixed with the original cited directly.
   const old = one<{ hash: string }>(app.db, "select hash from page_cites where entry_id = ?", entry.id)!.hash;
-  rewritePageBody(app, "project-a", "refund", `[依据](src:${entry.id}#L2-L2)\n[原件](src:${original.id}#L1)`, { message: "test", commit: false });
+  savePageEdit(app, "project-a", "refund", readPage(app, "project-a", "refund").meta, `[依据](src:${entry.id}#L2-L2)\n[原件](src:${original.id}#L1)`);
   const now = one<{ hash: string }>(app.db, "select hash from sources where id = ?", original.id)!.hash;
   expect(byEntry(all<{ entry_id: string | null; hash: string }>(app.db, "select entry_id, hash from page_cites where page_id = 'project-a/refund'"))).toEqual([
     { entry_id: null, hash: now }, { entry_id: entry.id, hash: old },

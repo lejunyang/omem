@@ -30,7 +30,6 @@ export const sourceFiles: Record<string, [string, string][]> = {
     ["src/cli-miss-scout.ts", "src/app/cli/miss-scout.ts"],
     ["src/remote-client.ts", "src/app/cli/remote-client.ts"],
     ["src/remote-commands.ts", "src/app/cli/remote-commands.ts"],
-    ["src/migrate-v1.ts", "src/app/migrate-v1.ts"],
     ["src/hooks.ts", "src/app/hooks.ts"],
   ],
   "knowledge": [
@@ -55,7 +54,7 @@ export const sourceFiles: Record<string, [string, string][]> = {
       "api.ts", "asks.ts", "local-models.ts", "present.ts", "providers.ts", "read-process.ts",
       "read-worker.ts", "rerank.ts", "scan-lines.ts", "search-log.ts", "search.ts", "sqlite-text-index.ts",
       "text-index.ts", "text-reindex.ts", "tokenize.ts", "trace.ts"),
-    ...group("search", "context/search/asks", "ask-vectors.ts", "asks-backfill.ts", "asks-index.ts"),
+    ...group("search", "context/search/asks", "ask-vectors.ts", "asks-backfill.ts"),
     ...group("search", "context/search/browser",
       "browser-context-query.ts", "browser-context-worker.ts", "browser-context.ts", "browser-url.ts"),
     ...group("search", "context/search/postgres",
@@ -80,7 +79,7 @@ export const sourceFiles: Record<string, [string, string][]> = {
       "anchor.ts", "cite-anchors.ts", "cite-backfill.ts", "cites.ts", "doc-links.ts", "duplicates.ts",
       "reach.ts"),
     ...group("wiki", "context/wiki",
-      "checks.ts", "corrections.ts", "coverage.ts", "distill.ts", "generate.ts", "migrate.ts", "miss-leads.ts",
+      "checks.ts", "corrections.ts", "coverage.ts", "distill.ts", "generate.ts", "miss-leads.ts",
       "miss-scout.ts", "questions.ts", "store.ts", "upkeep.ts", "verify.ts"),
   ],
   "loop-sources": [

@@ -32,7 +32,7 @@ import { notePersonalSkillRead, promoteTick } from "../../../src/context/skills/
 import { createProposal } from "../../../src/context/profiles/proposals/store.ts";
 import { applyProposal } from "../../../src/context/profiles/proposals/apply.ts";
 import { browserContext } from "../../../src/context/search/browser/browser-context.ts";
-import { adoptDraftSkills, adoptPendingReviewSkills, applyReviewSkill } from "../../../src/loops/improve/proposals/learning.ts";
+import { applyReviewSkill } from "../../../src/loops/improve/proposals/learning.ts";
 import { runCommand } from "../../../src/loops/chat/commands.ts";
 import { testApp, testHome, writeHomeConfig } from "../../helpers.ts";
 
@@ -261,7 +261,7 @@ it("每分钟的收取只在后台服务里起：接管开着时收取，停掉�
   } finally { app.db.close(); }
 });
 
-it("关着时核心里对技能的直接调用停下，再开照常：播种、技能提议、复盘改技能、对话命令、账号目录的入口、启动时的两件一次性处理", async () => {
+it("关着时核心里对技能的直接调用停下，再开照常：播种、技能提议、复盘改技能、对话命令、账号目录的入口", async () => {
   const home = testHome();
   let app = testApp(home);
   const account = mkdtempSync(join(tmpdir(), "omem-account-"));
@@ -279,11 +279,6 @@ it("关着时核心里对技能的直接调用停下，再开照常：播种、�
       const seeded = seedBuiltinSkills(app, fileURLToPath(new URL("../../../", import.meta.url)));
       expect(seeded.includes("research")).toBe(!off);
       expect(existsSync(join(app.libraryDir, "_skills", "research", "SKILL.md"))).toBe(!off);
-
-      // The two one-offs at start: skipped while off (nothing marked done), done once it is on.
-      expect(adoptPendingReviewSkills(app) === null).toBe(off);
-      expect(adoptDraftSkills(app) === null).toBe(off);
-      for (const key of ["review_skills_direct_at", "draft_skills_direct_at"]) expect(!!one(app.db, "select 1 from kv where key = ?", key), key).toBe(!off);
 
       // A skill proposal waits while off (not adopted, not half adopted); adopted once on.
       if (off) expect(() => applyProposal(app, proposal, "owner")).toThrow(/技能模块已关闭/);

@@ -25,7 +25,7 @@ it("migrates the config file without changing ordered legacy approval settings",
   expect(loadConfig(home).security).toEqual(config.security);
 });
 
-it("protects owner routes, versions edits and preserves scoped rules through the legacy endpoint", async () => {
+it("protects owner routes, versions edits and keeps scoped rules when adding a command", async () => {
   const app = testApp();
   const server = await startServer(app, { port: 0, host: "127.0.0.1", quiet: true });
   try {
@@ -62,7 +62,9 @@ it("protects owner routes, versions edits and preserves scoped rules through the
     const edited = await server.inject({ url, method: "PUT", payload: { rules: [{ ...rules[0], action: "deny" }, rules[1]] } });
     expect(edited.json().rules[0].revision).toBe(rules[0].revision + 1);
     expect((await server.inject({ url, method: "PUT", payload: { rules: [{ ...http, match: { ...http.match, pathRegex: "(" } }] } })).statusCode).toBe(400);
-    await server.inject({ url: "/api/security/command-rules", method: "PUT", payload: { rules: [{ command: "acme", args: "^read", action: "allow" }] } });
+    const read = { id: "read", revision: 1, enabled: true, action: "allow", match: { kind: "command", executable: "acme", argsRegex: "^read" } };
+    await server.inject({ url, method: "PUT", payload: { rules: [...edited.json().rules, read] } });
+    expect((await server.inject({ url: "/api/security/command-rules" })).json().rules).toMatchObject([{ command: "acme", args: "^read", action: "allow" }]);
     expect((await server.inject({ url })).json().rules.slice(0, 2)).toEqual(edited.json().rules);
   } finally {
     setSandboxSupportForTests(undefined);

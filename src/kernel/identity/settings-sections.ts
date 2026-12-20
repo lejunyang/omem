@@ -59,7 +59,6 @@ export const ownerControls: Record<string, string[]> = {
     "POST /api/security/rule-packs/:id/disable",
     "PUT /api/security/operation-rules",
     "GET /api/security/command-rules",
-    "PUT /api/security/command-rules",
   ],
   "approvals": [],
   "agents.accounts": [

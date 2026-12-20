@@ -5,7 +5,7 @@ export const runClasses = {
   watch: { name: "巡检与分诊", description: "频繁触发，需要快速发现和分诊问题", kinds: ["heartbeat", "triage", "mention", "first-look", "listen-triage", "digest", "problem-follow", "item-deadline-check", "kb-scout", "wake", "listen-coach"], roles: ["heartbeat", "triager", "mention-triage", "first-look", "listen-triage", "distiller", "kb-scout", "listen-coach"] },
   pair: { name: PAIR_LABELS.name, description: "替正在回答的助手查遗漏的材料，短时并行；帮查与检查默认用省组，盯着不低于工作轮，双答选同档的另一家", kinds: ["pair-scout", "pair-check", "pair-watch", "pair-second"], roles: ["pair-scout", "pair-checker", "pair-watcher"] },
   chat: { name: "对话", description: "有人在等回答", kinds: ["ask", "pair-followup", "front", "lark-command", "guest", "tutor", "tab-plan"], roles: ["assistant", "front-desk", "gatekeeper", "guest", "tutor", "coach", "tab-organizer"] },
-  writing: { name: "写作", description: "写作与组织知识，输出长", kinds: ["wiki-plan", "wiki-write", "wiki-organize", "wiki-resolve", "wiki-migrate", "wiki-sweep", "distill", "brief", "dream", "work-state"], roles: ["wiki-planner", "wiki-writer", "wiki-organizer", "wiki-checker", "brief", "dreamer", "work-state"] },
+  writing: { name: "写作", description: "写作与组织知识，输出长", kinds: ["wiki-plan", "wiki-write", "wiki-organize", "wiki-resolve", "wiki-sweep", "distill", "brief", "dream", "work-state"], roles: ["wiki-planner", "wiki-writer", "wiki-organizer", "wiki-checker", "brief", "dreamer", "work-state"] },
   // 巡检和写作分开：写的要强，巡检次数多、用省的就行，两边的规则互不影响。
   lint: { name: "Wiki 巡检", description: "定期检查页面有没有过时、断链、和材料对不上；次数多，用省的就行", kinds: ["wiki-lint"], roles: ["wiki-linter"] },
   coding: { name: "编码", description: "按编码角色的设置实现需求", kinds: ["code", "design", "req-split"], roles: ["coder", "tech-designer", "req-splitter", "business-analyst"] },

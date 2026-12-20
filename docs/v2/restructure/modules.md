@@ -158,7 +158,7 @@
 | 2 | 个人空间、默认定时、内置角色副本整理、各空间 Wiki 同步、技能 / 规则 / 流程播种、`attachFlows`、几项数据迁移、`attachOmemEvents`、`attachRuleReturns` | 播种要在插件加载前（插件的技能按同名补缺） |
 | 3 | `loadPlugins(app)` → `startNotifierOutlets` | 插件工具要在服务开始接请求、运行开始跑之前注册 |
 | 4 | `startServer(app, opts)`：注册全部路由（含 13 个懒加载的功能路由；`uidesign` 的几个 `register*Routes` 里同时启动了 `watchFixes`、`watchPromotions`、`registerPreviewCommentHooks`）；有预览端口时注册 `registerPreviewMock`（约 4915 行） | 路由只能在 listen 之前注册，Fastify 不支持运行中删路由 |
-| 5 | 一批启动清理（归属判断、旧卡片、提问过期、技能草稿……） | 依赖库和服务 |
+| 5 | 一批启动清理（归属判断、旧卡片、提问过期等） | 依赖库和服务 |
 | 6 | `startWorker(app)`：开始跑队列里的运行 | 必须在全部 `registerHandler` 之后（被引入即登记，所以只要引入过就行） |
 | 7 | 后台（`opts.background !== false`）：内存和 WAL、`setSceneCapture`（`uidesign/protos.ts` ← `probe-server.ts`，约 272 行）、`restartScheduler`、额度、多设备、插件目录监视、账号刷新、CI、Wiki 维护、各种 `setInterval`、Telegram / OneBot / 飞书机器人 | 仅备份模式（`backupOnly`）在 `startMesh` 之后提前返回 |
 

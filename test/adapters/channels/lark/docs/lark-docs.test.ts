@@ -194,7 +194,7 @@ describe("feishu docs as originals", () => {
     expect(missingDocs(app)).toEqual([]);
   });
 
-  it("moves legacy failures to their recorded reader and parks entries with conflicting evidence", async () => {
+  it("forces retries only for failures with a recorded reader", async () => {
     const app = testApp();
     testLarkConfig(app).appId = "cli_test";
     const member = createUser(app, { id: "member", name: "小王" });
@@ -204,10 +204,10 @@ describe("feishu docs as originals", () => {
     const memberParent = parent(personal, member.id);
     const ownerParent = parent("personal", "owner");
     const entry = (token: string, spaceId: string, parents: string[]) => ({ url: `${ORIGIN}/docx/${token}`, spaceId, parents, error: "没有权限", since: new Date().toISOString(), tries: 0, lastTry: 0 });
-    run(app.db, "insert into kv(key,value) values('lark_doc_missing', ?)", JSON.stringify([
-      entry("MemberLink", personal, [memberParent]),
-      entry("OwnerLink", "personal", [ownerParent]),
-      entry("MixedLink", personal, [memberParent, ownerParent]),
+    run(app.db, "insert into kv(key,value) values(?, ?)", "lark_doc_missing:reader:" + member.id, JSON.stringify([entry("MemberLink", personal, [memberParent])]));
+    run(app.db, "insert into kv(key,value) values(?, ?)", OWNER_QUEUE, JSON.stringify([entry("OwnerLink", "personal", [ownerParent])]));
+    run(app.db, "insert into kv(key,value) values('lark_doc_missing:unattributed', ?)", JSON.stringify([
+      { ...entry("MixedLink", personal, [memberParent, ownerParent]), gaveUp: "reader" },
     ]));
     const reads: [string, string | undefined][] = [];
     fakeCli({ MemberLink: "denied", OwnerLink: "denied", MixedLink: "denied" }, (args, reader) => {
@@ -215,7 +215,6 @@ describe("feishu docs as originals", () => {
     });
     expect(await retryMissingDocs(app, { force: true })).toEqual({ tried: 2, imported: [] });
     expect(reads).toEqual(expect.arrayContaining([[`${ORIGIN}/docx/MemberLink`, member.id], [`${ORIGIN}/docx/OwnerLink`, undefined]]));
-    expect(one(app.db, "select 1 from kv where key = 'lark_doc_missing'")).toBeUndefined();
     expect(missingDocs(app, { all: true }).find((m) => m.url.endsWith("/MixedLink"))).toMatchObject({ gaveUp: "reader", tries: 0 });
   });
 

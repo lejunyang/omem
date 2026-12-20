@@ -343,18 +343,6 @@ export function restoreAliases(app: App, spaceId: string, opts: { dryRun?: boole
   return { dryRun: !!opts.dryRun, pages: restored.length, aliases: restored.reduce((n, r) => n + r.aliases.length, 0), sample: restored.slice(0, 20) };
 }
 
-/**
- * Replace a page's body without re-checking it (a mechanical edit: a section moved out): meta, old
- * paths and the recorded state of what each remaining citation was when written are kept, so a page
- * whose originals changed still says so. `commit: false` leaves the commit to the caller (batches).
- */
-export function rewritePageBody(app: App, spaceId: string, slug: string, body: string, opts: { message: string; commit?: boolean }) {
-  const file = pageFile(app, spaceId, slug);
-  const { meta } = parsePage(readFileSync(file, "utf8"));
-  savePageEdit(app, spaceId, slug, meta, body);
-  if (opts.commit !== false) commitLibrary(app.libraryDir, opts.message);
-}
-
 /** The page was checked and still holds: its recorded state of what it cited is brought up to date. Content is untouched. */
 export function confirmPage(app: App, spaceId: string, slugInput: string) {
   const slug = resolveSlug(app, spaceId, slugInput);

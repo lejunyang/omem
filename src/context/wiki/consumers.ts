@@ -177,18 +177,6 @@ export const consumers: readonly ConsumerDeclaration[] = [
     ],
     files: ["proposals/duplicates.ts"],
   },
-  // migrate.ts：旧未决段迁到页面问题记录。
-  {
-    id: "wiki-migrate",
-    roles: [],
-    runs: ["wiki-migrate"],
-    reads: [
-      { kind: "pages", required: true }, { kind: "people", required: false }, { kind: "work", required: false },
-      { kind: "cases", required: false },
-    ],
-    writes: [{ kind: "pages", required: true }],
-    files: ["migrate.ts"],
-  },
   // corrections.ts：页面更正回扫。
   {
     id: "wiki-sweep",
