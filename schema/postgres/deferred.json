@@ -2427,11 +2427,6 @@
   ],
   "unresolvedRowidReferences": [
     {
-      "file": "src/context/items/provider-schema.ts",
-      "line": 32,
-      "sql": "\n      insert into external_item_links(item_id,target_id,provider,user_id,subjects,external_key,synced_at,snapshot,dismissed,revision,error)\n        select l.item_id,t.id,t.provider,t.user_id,t.subjects,l.external_key,l.synced_at,l.snapshot,l.dismissed,json_extract(l.snapshot,'$.revision'),w.error\n        from item_provider_links l join item_provider_targets t on t.id=l.target_id\n        left join legacy_provider_writes w on w.item_id=l.item_id order by l.rowid\n        on conflict(provider,user_id,subjects,external_key) do nothing;\n      insert into item_provider_writes select w.* from legacy_provider_writes w join external_item_links l on l.item_id=w.item_id;\n      drop table legacy_provider_writes;\n      drop table item_provider_links;\n    "
-    },
-    {
       "file": "src/context/search/sqlite-text-index.ts",
       "line": 30,
       "sql": "select rowid from ${…} where ${…} = ?"
@@ -2463,12 +2458,12 @@
     },
     {
       "file": "src/kernel/db/sql-driver/import-sqlite.ts",
-      "line": 661,
+      "line": 662,
       "sql": "select min(rowid) as lo, max(rowid) as hi from ${…}"
     },
     {
       "file": "src/kernel/db/sql-driver/import-sqlite.ts",
-      "line": 666,
+      "line": 667,
       "sql": "select rowid as k0, ${…} from ${…} where rowid >= ? order by rowid limit 1"
     },
     {
@@ -2478,27 +2473,27 @@
     },
     {
       "file": "src/kernel/peers/pull-data.ts",
-      "line": 382,
+      "line": 388,
       "sql": "select rowid as _rowid, * from ${…} where source_id is not null"
     },
     {
       "file": "src/kernel/peers/pull-data.ts",
-      "line": 386,
+      "line": 392,
       "sql": "update ${…} set line = ?, sync_updated_at = sync_updated_at where rowid = ?"
     },
     {
       "file": "src/kernel/peers/pull-data.ts",
-      "line": 389,
+      "line": 395,
       "sql": "update ${…} set line_start = ?, line_end = ? where rowid = ?"
     },
     {
       "file": "src/kernel/peers/pull-data.ts",
-      "line": 414,
+      "line": 420,
       "sql": "update ${…} set ${…} where rowid = ?"
     },
     {
       "file": "src/kernel/peers/pull-data.ts",
-      "line": 484,
+      "line": 490,
       "sql": "update ${…} set ${…} = ? where rowid = ?"
     },
     {

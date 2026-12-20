@@ -4,7 +4,7 @@ import { resetLarkAuthForTests } from "../../../src/adapters/channels/lark/ident
 import { setLarkCliForTests } from "../../../src/adapters/channels/lark/lark-cli.ts";
 import { importLarkDocument, startRefresh } from "../../../src/adapters/channels/lark/docs/lark-docs.ts";
 import { clearWikiLocationCache, wikiChildren } from "../../../src/adapters/channels/lark/docs/lark-wiki.ts";
-import { all, FILL_WIKI_NODES, one, run } from "../../../src/core/db.ts";
+import { all, one, run } from "../../../src/core/db.ts";
 import { createSpace } from "../../../src/core/spaces.ts";
 import { search } from "../../../src/context/search/search.ts";
 import { applyNodeLevels, levelCounts, levelOf, reviewNodeLevel, setAttention, setNodeLevel } from "../../../src/context/sources/intake/attention.ts";
@@ -169,22 +169,20 @@ describe("the catalog of a space", () => {
     expect((await callTool(ctx, "list_sources", { under: "nope" })).isError).toBe(true);
   });
 
-  it("fills the knowledge-base tree from what earlier captures kept, without the network", () => {
+  it("groups wiki and document copies at the same knowledge-base node", () => {
     const app = testApp();
     const meta = { via: "lark-cli", wikiSpaceId: "kb1", wikiSpaceName: "项目 A 知识库", wikiNodeToken: "n2", wikiParentNodeToken: "n1", wikiParentTitle: "方案", documentId: "dx2", wikiMetadataCheckedAt: "2026-10-01" };
     const wikiCopy = upsertSource(app, { spaceId: "personal", kind: "doc", uri: `${ORIGIN}/wiki/n2`, title: "退款方案", text: "a", meta: { ...meta, url: `${ORIGIN}/wiki/n2` } }).id;
     upsertSource(app, { spaceId: "personal", kind: "doc", uri: `${ORIGIN}/docx/dx2`, title: "退款方案", text: "a", meta: { ...meta, url: `${ORIGIN}/docx/dx2` } });
-    run(app.db, "delete from wiki_nodes");
-    run(app.db, "delete from wiki_spaces");
-    app.db.exec(FILL_WIKI_NODES);
-    app.db.exec(FILL_WIKI_NODES);
+    run(app.db, "insert into wiki_spaces(id, name) values('kb1', '项目 A 知识库')");
+    run(app.db, `insert into wiki_nodes(token, wiki_space_id, parent_token, title, source_id) values
+      ('n1','kb1',null,'方案',null), ('n2','kb1','n1','退款方案',?)`, wikiCopy);
     expect(all(app.db, "select token, wiki_space_id, parent_token, title, source_id, checked_at from wiki_nodes order by token")).toEqual([
       { token: "n1", wiki_space_id: "kb1", parent_token: null, title: "方案", source_id: null, checked_at: null },
       { token: "n2", wiki_space_id: "kb1", parent_token: "n1", title: "退款方案", source_id: wikiCopy, checked_at: null },
     ]);
     expect(one(app.db, "select name from wiki_spaces where id = 'kb1'")).toEqual({ name: "项目 A 知识库" });
     catalogChanged(app);
-    // Both copies sit at the node; the parent read from meta is its folder.
     const cat = catalog(app, "personal");
     expect(chainOf(cat, wikiCopy)).toEqual(["wiki:kb1", "wn:n1", "wn:n2"]);
     expect(treeChildren(app, "personal", "wn:n2").nodes).toHaveLength(1);

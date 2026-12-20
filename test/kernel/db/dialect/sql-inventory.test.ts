@@ -29,6 +29,19 @@ export const migrationSql = "create index partial on things(id) where id > 0;";
 export const migrations = [migrationSql, ["things"].map(table => \`create trigger t after insert on \${table} begin select json_each(new.data); end;\`).join("\\n")];`;
 
 describe("SQL AST 清点", () => {
+  it("核心迁移从基线的下一版起算，基线 SQL 单独存放", () => {
+    const inventory = fixture({
+      "src/core/db.ts": `import { v297 } from "../kernel/db/migrations/0297.ts";
+        export const BASELINE_VERSION = 296;
+        export const migrations = [...v297];`,
+      "src/kernel/db/baseline.sql": "create table t(id integer primary key autoincrement);",
+      "src/kernel/db/migrations/0297.ts": 'export const v297 = ["alter table t add column x text;"];',
+    });
+    expect(inventory.statements.filter(e => e.origin === "migration")).toMatchObject([
+      { migration: 297, file: "src/kernel/db/migrations/0297.ts" },
+    ]);
+    expect(inventory.literals.map(e => e.file)).toEqual(["src/kernel/db/migrations/0297.ts"]);
+  });
   it("模块迁移里的 SQL 同样计入方言基线", () => {
     const inventory = fixture({ "src/core/db.ts": database,
       "src/kernel/example/module.ts": `export const module = { id: "example", migrations: ["create index example_partial on things(id) where id > 0;"] };`,

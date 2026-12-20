@@ -192,7 +192,7 @@ BEGIN、查询、COMMIT、ROLLBACK 使用同一连接。COMMIT 如果回答 ROLL
 
 | 情况 | 服务怎么做 |
 | --- | --- |
-| `database.backend` 是 `sqlite`（默认） | 打开数据目录的 `omem.db`，启动时自己迁移，和以前一样 |
+| `database.backend` 是 `sqlite`（默认） | 打开数据目录的 `omem.db`，按 [SQLite 基线与升级](external-services.md#sqlite-基线与升级) 建库或升级 |
 | 选了 PostgreSQL，驱动依赖没装好 | 不启动，报缺的包和 `omem setup database --install-driver --check` |
 | 连接设置有误、密钥文件权限不对 | 不启动，报原因和 `omem setup database --check` |
 | 连不上 | 不启动，报驱动的错误类别和 `omem setup database --check` |
@@ -229,8 +229,8 @@ PostgreSQL 的升级起点固定在第 296 版（`POSTGRES_FIRST_VERSION`）。�
 
 每次在 SQLite 的 `migrations` 末尾追加一版，都要提交对应的 `schema/postgres/migrations/<四位版本号>.sql`，下一份是 `0297.sql`。
 
-1. 运行 `node scripts/sql-pg-migration.ts <版本>`。生成器对比上一版和这一版的 SQLite 结构，生成 PostgreSQL 的结构变更，再翻译迁移里的数据语句。遇到无法生成的改动，按 TODO 手写并删掉脚本中占位的报错语句。
-2. 运行 `node scripts/sql-pg-schema.ts` 更新基线。`test/kernel/db/db-entry-postgres.test.ts` 核对 `baseline.sql` 第二行的版本和 `migrations.length`，并逐版检查脚本。缺脚本时会列出生成命令。
+1. 运行 `node scripts/sql-pg-migration.ts <版本>`。生成器从 SQLite 基线分别建到上一版和这一版，对比两版结构，生成 PostgreSQL 的结构变更，再翻译迁移里的数据语句。遇到无法生成的改动，按 TODO 手写并删掉脚本中占位的报错语句。
+2. 运行 `node scripts/sql-pg-schema.ts` 更新基线。`test/kernel/db/db-entry-postgres.test.ts` 核对 `baseline.sql` 第二行的版本是否等于 `SCHEMA_VERSION`（SQLite 基线版本加上后续迁移数），并逐版检查脚本。缺脚本时会列出生成命令。
 
 `omem setup database --migrate` 先用 `refreshCompat` 在一个事务里重放 `compat.sql`。`create or replace` 能补函数、替换函数体。参数名或返回类型变了，PostgreSQL 会拒绝替换并报错。`--check` 发现缺函数时会提示运行 `--migrate`。
 
@@ -269,7 +269,6 @@ PostgreSQL 的升级起点固定在第 296 版（`POSTGRES_FIRST_VERSION`）。�
 | `omem db`（文件大小、空闲页、vacuum） | `cli-main.ts`、`core/sqlite-file.ts` | 拒绝，提示用数据库自己的工具 |
 | 占用扫描（dbstat） | `core/storage.ts`、`core/storage-scan.ts` | 不扫，在占用页的错误里说明原因 |
 | 设备的只读 SQL（`peer call … sql`） | `core/peer-exec.ts` | 用服务的连接在只读事务里执行（翻译层照常改写） |
-| 事项提供方的旧表判断 | `items/provider-schema.ts` | 只在 SQLite 的 `openDb` 里跑；PostgreSQL 的基线已是最终结构，按版本表处理 |
 | 凭据库 | `auth/vault.ts` | 独立的 SQLite 文件，不变 |
 | `sqlite_master` / `pragma table_info` 枚举 | `core/spaces.ts`、`sources/duplicates.ts`、`sources/profile-coverage.ts` | 翻译层改写成 `omem_compat.catalogue()` / `table_info()`，照用；差别见缺口 |
 

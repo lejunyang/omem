@@ -1,26 +1,15 @@
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { DatabaseSync } from "node:sqlite";
 import { expect, it } from "vitest";
-import { migrations } from "../../../src/core/db.ts";
 import { ensurePersonalSpace } from "../../../src/core/spaces.ts";
 import { importText } from "../../../src/context/sources/import.ts";
 import { purgeSource } from "../../../src/context/sources/store.ts";
-import { openHome, pgMode } from "../../helpers.ts";
+import { openHome } from "../../helpers.ts";
 import { postgresPlan, sqlitePlan, usesIndex } from "../../db-backends.ts";
 
-// Builds a library one migration behind by running every SQLite migration: over 20 seconds on a slow machine.
-it("upgrades existing libraries so purging a source uses indexed lookups and preserves other sources", { timeout: 120_000 }, () => {
+it("purging a source uses indexed lookups and preserves other sources", { timeout: 120_000 }, () => {
   const home = mkdtempSync(join(tmpdir(), "omem-purge-index-"));
-  // SQLite: a library one migration behind. PostgreSQL has no upgrade path of its own (the baseline is
-  // installed whole), so there the same checks run against the baseline.
-  if (!pgMode) {
-    const old = new DatabaseSync(join(home, "omem.db"));
-    for (const migration of migrations.slice(0, -1)) old.exec(migration);
-    old.exec(`pragma user_version=${migrations.length - 1}`);
-    old.close();
-  }
   const app = openHome(home);
   try {
     ensurePersonalSpace(app);

@@ -4,13 +4,11 @@ import "../../../src/kernel/agent/jobs.ts";
 import { startServer } from "../../../src/app/http/server.ts";
 import { testApp } from "../../helpers.ts";
 import { agentProfileSchema } from "../../../src/core/config.ts";
-import { run } from "../../../src/core/db.ts";
 import { createApiToken, createUser } from "../../../src/core/users.ts";
 import { releaseAll } from "../../../src/kernel/agent/session/sessions.ts";
 import { startWorker, stopWorker } from "../../../src/kernel/agent/run/runs.ts";
 import { getContext } from "../../../src/loops/intake/listen.ts";
 import { findRule, saveRule } from "../../../src/loops/rules/store.ts";
-import { SITUATION_RULE_NAME_MIGRATION } from "../../../src/loops/situations/schema.ts";
 import { requireSituation, saveSituation, situationRuleId } from "../../../src/loops/situations/settings.ts";
 
 /**
@@ -117,14 +115,4 @@ describe("持续跟进的规则在规则页改", () => {
     expect(findRule(app, id)).toMatchObject({ name: "项目 B 演练", enabled: true, conditions: before.conditions });
     expect(requireSituation(app, "owner", c.id).name).toBe("项目 B 演练");
   }, 90_000);
-
-  it("启动迁移去掉旧的“情境：”前缀，别的规则不动", () => {
-    run(app.db, `insert into rules(id,name,description,enabled,trigger,conditions,judge,judge_with,actions,created_by,created_at,updated_at,origin)
-      values('situation:ctx_old','情境：项目 C 演练','x',1,'{"event":"message"}',null,'code','decision','[]','user',datetime('now'),datetime('now'),'{"kind":"situation","contextId":"ctx_old","name":"项目 C 演练"}'),
-            ('rule_plain','情境：一条普通规则','x',1,'{"event":"message"}',null,'code','decision','[]','user',datetime('now'),datetime('now'),null)`);
-    app.db.exec(SITUATION_RULE_NAME_MIGRATION);
-    expect(findRule(app, "situation:ctx_old")!.name).toBe("项目 C 演练");
-    expect(findRule(app, "rule_plain")!.name).toBe("情境：一条普通规则");
-    run(app.db, "delete from rules where id in ('situation:ctx_old','rule_plain')");
-  });
 });

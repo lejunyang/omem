@@ -2,7 +2,7 @@ import { copyFileSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "nod
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
-import { all, exec, migrations, one, openDb, run, type Db } from "../../src/core/db.ts";
+import { all, one, openDb, run, SCHEMA_VERSION, type Db } from "../../src/core/db.ts";
 import { modules, setModulesForTests, syncModules } from "../../src/kernel/modules/host.ts";
 import type { ModuleManifest } from "../../src/kernel/modules/manifest.ts";
 import { App } from "../../src/core/app.ts";
@@ -76,10 +76,10 @@ describe.skipIf(!!pgReason)("PostgreSQL module migrations" + (pgReason ? `（${p
     writeFileSync(join(dir, "baseline.sql"), generated["baseline.sql"]);
     expect(baselineModuleVersions(dir)).toEqual({ fixture: 2 });
     const driver = postgresDriver(target, loadConfig(target));
-    try { expect(initSchema(driver, "ts_rank", dir)).toEqual({ version: migrations.length }); }
+    try { expect(initSchema(driver, "ts_rank", dir)).toEqual({ version: SCHEMA_VERSION }); }
     finally { driver.close(); }
     const db = open(target);
-    expect(one(db, "select version from omem_schema_version")).toEqual({ version: migrations.length });
+    expect(one(db, "select version from omem_schema_version")).toEqual({ version: SCHEMA_VERSION });
     expect(one(db, "select version from omem_module_versions where module = 'fixture'")).toEqual({ version: 2 });
     run(db, "insert into fixture_rows(id, value, extra) values ('a', 'kept', 'extra')");
     expect(one(db, "select extra from fixture_rows")).toEqual({ extra: "extra" });
@@ -95,18 +95,18 @@ describe.skipIf(!!pgReason)("PostgreSQL module migrations" + (pgReason ? `（${p
       expect(() => open(target)).toThrow(/模块 fixture 的结构版本是 0.*需要 1/);
       expect(() => migrateSchema(driver, { dir })).toThrow(/缺少 PostgreSQL 模块升级脚本/);
       writeFileSync(join(dir, "modules/fixture/0001.sql"), generateMigration(1, "fixture").sql);
-      expect(migrateSchema(driver, { dir })).toEqual({ from: migrations.length, to: migrations.length, applied: [] });
+      expect(migrateSchema(driver, { dir })).toEqual({ from: SCHEMA_VERSION, to: SCHEMA_VERSION, applied: [] });
       const first = open(target);
       run(first, "insert into fixture_rows(id, value) values ('a', 'kept')"); first.close();
       setModulesForTests([fixture]);
       expect(() => open(target)).toThrow(/模块 fixture 的结构版本是 1.*需要 2/);
       writeFileSync(join(dir, "modules/fixture/0002.sql"), "alter table fixture_rows add column extra text; insert into missing_table values (1);");
       expect(() => migrateSchema(driver, { dir })).toThrow(/missing_table/);
-      expect(readSchemaState(driver)).toMatchObject({ version: migrations.length, moduleVersions: { fixture: 1 } });
+      expect(readSchemaState(driver)).toMatchObject({ version: SCHEMA_VERSION, moduleVersions: { fixture: 1 } });
       expect(driver.native("select column_name from information_schema.columns where table_name = 'fixture_rows' order by ordinal_position").map(r => r.column_name)).toEqual(["id", "value", "rowid"]);
       writeFileSync(join(dir, "modules/fixture/0002.sql"), generateMigration(2, "fixture").sql);
       migrateSchema(driver, { dir });
-      expect(readSchemaState(driver)).toMatchObject({ version: migrations.length, moduleVersions: { fixture: 2 } });
+      expect(readSchemaState(driver)).toMatchObject({ version: SCHEMA_VERSION, moduleVersions: { fixture: 2 } });
       expect(driver.native("select version from omem_schema_migrations")).toEqual([]);
       const db = open(target);
       expect(one(db, "select id, value, extra from fixture_rows")).toEqual({ id: "a", value: "kept", extra: null }); db.close();
@@ -133,7 +133,7 @@ describe.skipIf(!!pgReason)("PostgreSQL module migrations" + (pgReason ? `（${p
       driver.nativeScript("drop table omem_module_versions");
       const old = open(target); old.close();
       const before = driver.native("select version, updated_at from omem_schema_version");
-      expect(migrateSchema(driver)).toEqual({ from: migrations.length, to: migrations.length, applied: [] });
+      expect(migrateSchema(driver)).toEqual({ from: SCHEMA_VERSION, to: SCHEMA_VERSION, applied: [] });
       expect(driver.native("select version, updated_at from omem_schema_version")).toEqual(before);
       expect(driver.native("select * from omem_module_versions")).toEqual([]);
       expect(driver.native("select * from omem_schema_migrations")).toEqual([]);
@@ -146,7 +146,7 @@ describe("SQLite module migrations", () => {
   it("opens a new database at version 2 even when the module is disabled", () => {
     setModulesForTests([fixture]); syncModules({ modules: { disabled: [fixture.id] } });
     const db = database();
-    expect(one(db, "pragma user_version")).toEqual({ user_version: migrations.length });
+    expect(one(db, "pragma user_version")).toEqual({ user_version: SCHEMA_VERSION });
     expect(all(db, "select module, version from omem_module_versions")).toEqual([{ module: "fixture", version: 2 }]);
     run(db, "insert into fixture_rows(id, value, extra) values ('a', 'value', 'extra')");
     expect(one(db, "select extra from fixture_rows")).toEqual({ extra: "extra" });
@@ -157,18 +157,19 @@ describe("SQLite module migrations", () => {
     run(db, "insert into fixture_rows(id, value) values ('a', 'kept')"); db.close();
     setModulesForTests([fixture]);
     const upgraded = database(path);
-    expect(one(upgraded, "pragma user_version")).toEqual({ user_version: migrations.length });
+    expect(one(upgraded, "pragma user_version")).toEqual({ user_version: SCHEMA_VERSION });
     expect(one(upgraded, "select * from fixture_rows")).toEqual({ id: "a", value: "kept", extra: null });
     expect(one(upgraded, "select version from omem_module_versions where module = 'fixture'")).toEqual({ version: 2 });
     upgraded.close(); expect(() => database(path)).not.toThrow();
   });
-  it("adds the version table to an existing core database without creating module version rows", () => {
+  it("creates an empty module version table and keeps it empty when reopened", () => {
     const db = database(), path = join(homes.at(-1)!, "db.sqlite");
     expect(modules().every(m => !m.migrations?.length)).toBe(true);
-    exec(db, "drop table omem_module_versions"); db.close();
-    const upgraded = database(path);
-    expect(one(upgraded, "pragma user_version")).toEqual({ user_version: migrations.length });
-    expect(all(upgraded, "select * from omem_module_versions")).toEqual([]);
+    expect(all(db, "select * from omem_module_versions")).toEqual([]);
+    db.close();
+    const reopened = database(path);
+    expect(one(reopened, "pragma user_version")).toEqual({ user_version: SCHEMA_VERSION });
+    expect(all(reopened, "select * from omem_module_versions")).toEqual([]);
   });
   it("rolls back a failed version with its data and retries that version on reopening", () => {
     setModulesForTests([{ ...fixture, migrations: [fixture.migrations![0], "alter table fixture_rows add column extra text; insert into missing_table values (1);"] }]);

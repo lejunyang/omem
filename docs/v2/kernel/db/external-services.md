@@ -97,9 +97,28 @@ PostgreSQL 接入原估约六到九周，包含触发器 A、B 期。两期已�
 
 **部署时还要另外确认的**（和选哪种数据库无关）：容器的本地盘通常不持久，数据目录里的文件要一起搬到对象存储；容器里能不能用 bubblewrap 做沙箱不一定，可能要换成远程的沙箱；访问公网模型和代码托管的出口要单独申请。
 
+### SQLite 基线与升级
+
+`src/core/db.ts` 的 `openDb` 按 `pragma user_version` 判断从哪一版开始升级。
+
+| SQLite 库 | 打开时的处理 |
+| --- | --- |
+| 空库 | 执行 `src/kernel/db/baseline.sql`，把版本记为 296，再逐版执行后续迁移 |
+| 第 1 到 295 版 | 保留原库，提示先用提交 `dbece9793` 打开一次，升到第 296 版。拉取另一台设备的快照也检查版本，对方先升级再重拉 |
+| 第 296 版及以后 | 从库里记录的下一版开始执行，每版的 SQL 和版本号在同一个事务里提交 |
+
+基线包含事项提供方的三张表和模块版本表 `omem_module_versions`。新库写入本人账号，在 `kv` 里把 `item_expiry_since` 设为建库时间，把 `asks_fts_cursor` 设为空字符串。核心迁移执行完，`migrateModules` 再按各模块自己的版本升级。
+
+**下次合并基线**
+
+1. 先建一个新库，保存 `select type, name, tbl_name, sql from sqlite_schema where name not like 'sqlite_%' order by type, name` 的结果作对照。
+2. 运行 `node scripts/sqlite-baseline.ts`。脚本用现有基线和后续核心迁移建库，按原列序导出普通表和虚表，再依次导出索引、视图和触发器。FTS5 的影子表由 SQLite 自己建。
+3. 核对种子数据，更新 `BASELINE_VERSION` 和旧库提示里的提交号，再移除已并入基线的迁移。
+4. 用新基线建库，执行第 1 步的查询，逐行核对结果。重跑 `node scripts/sql-pg-schema.ts`，确认 PostgreSQL 基线相同。
+
 ### 第 3 步：PostgreSQL 正式基线（2026-12-06）
 
-`node scripts/sql-pg-schema.ts` 创建全新 SQLite 文件，跑完全部迁移和初始化，再读取最终元数据。生成过程不解析历史迁移文本。新库依次安装 `schema/postgres/` 下的 `compat.sql`、`baseline.sql` 和 `triggers.sql`。
+`node scripts/sql-pg-schema.ts` 创建全新 SQLite 文件，执行基线和后续迁移，再读取最终元数据。新库依次安装 `schema/postgres/` 下的 `compat.sql`、`baseline.sql` 和 `triggers.sql`。
 
 迁移或兼容函数变化后重新运行这个脚本。它还会更新安装程序使用的 `drivers/postgres/baseline-check.json`。即使没有 PostgreSQL，测试也会核对表名和函数名，并逐字节比对 `schema/postgres/` 里的三份 SQL、`columns.json` 和 `deferred.json`。
 

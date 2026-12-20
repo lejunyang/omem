@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import { existsSync, readFileSync, readdirSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { migrations } from "../../../core/db.ts";
+import { SCHEMA_VERSION } from "../../../core/db.ts";
 import type { PostgresDriver } from "./index.ts";
 import { WRITER_LOCK_KEY } from "./index.ts";
 import { modules } from "../../modules/host.ts";
@@ -11,7 +11,7 @@ export { MODULE_VERSIONS_TABLE } from "../../modules/migrations.ts";
 import type { TextRanking } from "../../../context/search/postgres/postgres-text-ranking.ts";
 
 /**
- * PostgreSQL structure versions. A PostgreSQL database records which SQLite migration count its
+ * PostgreSQL structure versions. A PostgreSQL database records which SQLite version its
  * structure corresponds to: a new database installs the current baseline (generated from a fully
  * migrated SQLite file by scripts/sql-pg-schema.ts), and an older one runs one script per later
  * SQLite migration from schema/postgres/migrations/<version>.sql. The service only reads the version.
@@ -20,7 +20,7 @@ export const SCHEMA_TABLE = "omem_schema_version";
 export const SCHEMA_MIGRATIONS_TABLE = "omem_schema_migrations";
 /** Fixed upgrade floor. Every later SQLite migration needs a PostgreSQL script. */
 export const POSTGRES_FIRST_VERSION = 296;
-export const requiredVersion = () => migrations.length;
+export const requiredVersion = () => SCHEMA_VERSION;
 export const INIT_COMMAND = "omem setup database --init";
 export const MIGRATE_COMMAND = "omem setup database --migrate";
 export const MIGRATION_GENERATOR = "node scripts/sql-pg-migration.ts";

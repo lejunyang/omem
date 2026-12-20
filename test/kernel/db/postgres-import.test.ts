@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { App } from "../../../src/core/app.ts";
 import { loadConfig } from "../../../src/core/config.ts";
-import { all, exec, migrations, one, openSqliteFile, run, sqliteExec } from "../../../src/core/db.ts";
+import { all, exec, one, openSqliteFile, run, SCHEMA_VERSION, sqliteExec } from "../../../src/core/db.ts";
 import { initPostgres } from "../../../src/kernel/db/sql-driver/setup.ts";
 import { setupDatabaseSection } from "../../../src/setup.ts";
 import { postgresDriver } from "../../../src/kernel/db/sql-driver/open.ts";
@@ -156,13 +156,16 @@ describe.skipIf(!!reason)("importing a SQLite database into PostgreSQL", () => {
     const empty = home(pg.createDatabase("empty"));
     await expect(importSqlite({ home: empty, config: loadConfig(empty), source })).rejects.toThrow(/库是空的.*--init/);
     const { dir } = initialized("refuse");
-    await expect(importSqlite({ home: dir, config: loadConfig(dir), source, sourceVersion: migrations.length + 1 })).rejects.toThrow(/结构版本是 \d+，这一版 omem 是 \d+.*先用这一版 omem 打开一次/);
+    await expect(importSqlite({ home: dir, config: loadConfig(dir), source, sourceVersion: SCHEMA_VERSION + 1 })).rejects.toThrow(/结构版本是 \d+，这一版 omem 是 \d+.*先用这一版 omem 打开一次/);
     // A column only the SQLite file has would be lost: nothing starts.
     const extra = join(mkdtempSync(join(tmpdir(), "omem-pg-import-src-")), "omem.db"); dirs.push(join(extra, ".."));
     copyFileSync(source, extra);
     const db = openSqliteFile(extra);
     try { sqliteExec(db, "alter table kv add column note text"); } finally { db.close(); }
     await expect(importSqlite({ home: dir, config: loadConfig(dir), source: extra })).rejects.toThrow(/表 kv 的列 note 在 PostgreSQL 里没有/);
+    const old = openSqliteFile(extra);
+    try { sqliteExec(old, "pragma user_version=295"); } finally { old.close(); }
+    await expect(importSqlite({ home: dir, config: loadConfig(dir), source: extra })).rejects.toThrow(/第 295 版.*dbece9793.*升到 296/);
     // A running service on this data directory's port.
     const server: Server = createServer((_, res) => { res.end("{}"); });
     await new Promise<void>(resolve => server.listen(port, "127.0.0.1", resolve));
