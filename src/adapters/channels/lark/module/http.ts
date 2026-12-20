@@ -42,10 +42,14 @@ export const http = {
       "POST /api/lark/kb-home": { g: "settings.manage" },
       "PUT /api/lark/kb-home/dir": { g: "settings.manage" },
       "POST /api/lark/kb/:id": { g: "settings.manage" },
+      "GET /api/lark/reception": { cap: "lark.reception", at: "global" },
+      "PUT /api/lark/reception": { cap: "lark.reception", at: "global" },
+      "POST /api/lark/reception/preview": "public",
+      "POST /api/lark/reception/create": "public",
       "POST /api/lark/jsapi-sign": "self",
       "POST /api/lark/message-action/source": { cap: "ask.send", at: "global" },
       "POST /api/lark/chat-action": { cap: "ask.send", at: "global" },
-      "POST /api/lark/message-action/recall": "owner",
+      "POST /api/lark/message-action/recall": { cap: "lark.recall", at: "global" },
       "POST /api/lark/message-action": { cap: "ask.send", at: "global" },
       "GET /api/lark/chats": { g: "settings.manage" },
       "GET /api/lark/captured": { cap: "settings.knowledge.view", at: "global" },
@@ -74,6 +78,7 @@ export const http = {
     ],
     async register(server, app) {
       const { OWNER } = await import("../../../../core/users.ts");
+      (await import("../http/reception.ts")).registerReception(server, app);
       await registerLarkMessageRoutes(server, app, OWNER);
       await registerLarkFolderRoutes(server, app);
       await registerLarkRoutes(server, app, OWNER);

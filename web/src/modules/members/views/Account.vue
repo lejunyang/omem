@@ -3,6 +3,7 @@ import { computed, onMounted, ref, watch } from "vue";
 import { useRoute } from "vue-router";
 import { del, get, logout, patch, post, put } from "../../../api";
 import UiSelect from "../../../ui/UiSelect.vue";
+import ReceptionLink from "../components/ReceptionLink.vue";
 import AssistantsSettings from "../../settings/components/AssistantsSettings.vue";
 import AgentAccounts from "../../agent/components/AgentAccounts.vue";
 import MyCloudLevels from "../../agent/components/security/MyCloudLevels.vue";
@@ -20,7 +21,7 @@ import RunAsConsents from "../../rules/components/RunAsConsents.vue";
 import MonoLine from "../../../ui/MonoLine.vue";
 import { fmtTime, state, toast } from "../../../store";
 import { confirmDialog } from "../../../lib/dialog";
-import { featureOn as active, kindOn, moduleOn, capAnywhere } from "../../../lib/caps";
+import { featureOn as active, kindOn, moduleOn, hasCap, capAnywhere } from "../../../lib/caps";
 import { OTHERS, othersLabel, spaceOthersOptions, type Others } from "../../../lib/session-others";
 import { ownerCalled } from "../../../lib/owner-name";
 import { selfHint, SWITCH_LABEL, usesText, type AssistView } from "../lib/member-assist";
@@ -397,6 +398,7 @@ onMounted(() => Promise.all([load(), loadManaged(), loadConnections(), loadToken
       </div>
       <p v-if="aliases.length" class="muted small aliases"><span>渠道里的身份（机器人靠它认出你）：</span><span v-for="a in aliases" :key="`${a.provider}:${a.externalId}`" class="alias">{{ a.provider }} <MonoLine :text="a.externalId" copy /></span></p>
 
+      <ReceptionLink v-if="moduleOn('lark') && hasCap('lark.reception')" />
       <AssistantsSettings v-if="moduleOn('lark')" own />
 
       <h2 class="section-title">已连接的应用</h2>

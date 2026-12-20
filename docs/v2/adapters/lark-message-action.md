@@ -1,6 +1,6 @@
 # 飞书快捷操作
 
-消息菜单、聊天框加号和机器人私聊共用 `/lark/`。消息菜单保留原来的链接。后两个入口不依赖选中的消息。工作台打开应用仍进主站。2026-12-20 已用模拟飞书客户端和浏览器验证，真机待验。
+消息菜单、聊天框加号和机器人私聊共用 `/lark/`。消息菜单和加号共用原来的侧边栏链接。后两个入口不依赖选中的消息。工作台打开应用仍进主站。2026-12-20 已用模拟飞书客户端和浏览器验证，真机待验。
 
 ## 1. 飞书提供什么（按开放平台文档核对过）
 
@@ -19,7 +19,7 @@
 
 文档里没写、要真机确认的：
 
-- 后台填的是不带 `lk_target_url` 的 AppLink 时打开的是网页应用主页 `/lark/`；飞书把 `from`、`bdp_launch_query` 加在 `?` 里，`#` 路由不受影响。需要确认聊天框加号是否把触发码带到 `lk_target_url` 指定的页面。
+- 后台填的是不带 `lk_target_url` 的 AppLink 时打开的是网页应用主页 `/lark/`；飞书把 `from`、`bdp_launch_query` 加在 `?` 里，`#` 路由不受影响。真机检查加号菜单在桌面和手机上能否带回触发码。
 - `openChatId` 是否就是机器人和 lark-cli 用的 `chat_id`（按飞书 ID 说明，chat_id 在租户内跨应用一致，应该是）。
 - 桌面端侧边栏里 `h5sdk.config` 的签名是否认 `?from=…&bdp_launch_query=…` 这一整串。
 
@@ -27,7 +27,9 @@
 
 ### 2.1 页面
 
-`shortcut.ts` 优先认 `shortcut=chat` 和 `shortcut=create`。旧链接按 `from`、`required_launch_ability` 或 `bdp_launch_query` 分流。普通授权回跳时 `LarkApp.vue` 保留入口参数。超出回跳长度上限的参数暂存本标签页，回跳后取回并清除。
+[聊天框加号](https://open.feishu.cn/document/ukTMukTMukTM/ukDN1YjL5QTN24SO0UjN)在桌面端带 `from=plus_menu_p2p` 或 `from=plus_menu_group`，移动端带 `required_launch_ability=chat_action`。加号和消息菜单都可能带 `bdp_launch_query`，`shortcut.ts` 先认场景，再从里面取 `__trigger_id__` 或 `trigger_id`。只带触发参数时保留消息菜单的旧行为。
+
+页面仍识别 `shortcut=chat` 和 `shortcut=create`。普通授权回跳时 `LarkApp.vue` 保留入口参数。超出回跳长度上限的参数暂存本标签页，回跳后取回并清除。
 
 加号菜单调用 `getTriggerContext` 后，页面展示群名或私聊对方，提交按钮写明是否邀请机器人。没认出会话就提示重试，也可以写明联系人另建群。机器人私聊入口直接填建群要求。
 
@@ -46,7 +48,8 @@
 **识别和撤回**
 
 - `POST /api/lark/message-action/source` 接收 `chatId`、可选的 `messageIds` 或 `chatShortcut`。群聊核对机器人和提交人能否操作。加号打开私聊时，用提交人的 `im +chat-list --types p2p` 在最近 300 个私聊中按会话 ID 查找对方，只认用户。
-- 实例主人选中的消息及其直接回复的原消息，由主机器人读取。仅返回同会话、未删除且发送应用 ID 属于主机器人的撤回目标。确认后 `POST /api/lark/message-action/recall` 再查一次，撤回目标并写 `lark.recall`。飞书的撤回时限仍然生效。
+- 实例主人和获授 `lark.recall` 的成员可以撤回。成员先用当前应用的身份核对群成员名单，私聊用自己的飞书连接核对最近 300 个单聊。预览和提交都要核实。
+- 选中的消息及其直接回复的原消息由主机器人读取。仅返回同会话、未删除且发送应用 ID 属于主机器人的撤回目标。确认后 `POST /api/lark/message-action/recall` 再查一次，撤回目标并写 `lark.recall`。飞书的撤回时限仍然生效。
 
 **没有选中消息**
 
@@ -69,7 +72,21 @@
 
 ### 2.3 设置
 
-设置 → 渠道 → 飞书机器人 → 飞书网页应用按主应用和网页地址生成三条链接。消息快捷操作沿用 `https://applink.feishu.cn/client/web_app/open?appId=<主机器人 appId>&mode=sidebar`。聊天框加号和机器人私聊加上 `reload=true`，避免桌面端重复显示上次的会话。`lk_target_url` 分别填编码后的 `<网页地址>/lark/?shortcut=chat` 和 `<网页地址>/lark/?shortcut=create`。在开发者后台分别填写并发布。
+设置 → 渠道 → 飞书机器人 → 飞书网页应用提供三个入口。消息快捷操作和聊天框加号都填 `https://applink.feishu.cn/client/web_app/open?appId=<主机器人 appId>&mode=sidebar`。仅机器人私聊快捷操作加上 `reload=true` 和 `lk_target_url`，目标为编码后的 `<网页地址>/lark/?shortcut=create`。在开发者后台分别填写并发布。
+
+### 2.4 签名建群
+
+`/lark/#/reception/<随机码>` 直接打开 `Reception.vue`，跳过工作台、飞书 JSSDK 和 omem 登录。访客不需要账号。页面不提交点击者信息，也没有指定群主、群名或其他成员的参数。
+
+| 接口 | 约束 |
+| --- | --- |
+| `GET`、`PUT /api/lark/reception` | 只读写当前账号的设置，需 `lark.reception`。生成时绑定主应用、创建人的飞书身份和群名模板。停用会删除旧码。 |
+| `POST /api/lark/reception/preview` | 传签名随机码，返回群主显示名和 10 分钟内有效的确认码。标签页刷新可以带回原确认码。打开页面不会创建群。 |
+| `POST /api/lark/reception/create` | 两个码要匹配。重新检查权限和绑定，机器人建群，核实内部群和群主后获取[群分享链接](https://open.feishu.cn/document/server-docs/group/chat/link)。 |
+
+群名由服务端展开 `{姓名}`、`{日期}`、`{时间}`、`{序号}`，最长 60 字。序号按链接分配，保存模板不重置，建群失败可能跳号。重复提交共用一次请求，飞书按同一 UUID 去重。建群成功但取链接失败时只重试取链接。
+
+每个服务进程按来源 IP 限制 10 分钟 5 次，按群主限制每小时 20 次。确认码和短期计数存在进程内存中。停用签名不撤销已给出的飞书入群链接。飞书入群链接有效期选 7 天，最终由飞书校验能否加入。
 
 ## 3. 和现有做法的关系
 

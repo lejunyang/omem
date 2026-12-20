@@ -16,6 +16,8 @@ const toolCapabilities: Record<string, ToolCapability> = {
   lark_invite: "ask.send",
   // A new group made by omem's bot, owned by whoever asks (members too): their own words this turn, or their OK on a card.
   lark_chat_create: "ask.send",
+  // Either grant makes the tool visible. The handler checks the specific action again on approval.
+  lark_chat_manage: "ask.send",
   // A member's own turn in a Feishu chat: the bot reads that chat's earlier messages and attachments and sends a
   // file into it. The handlers keep a member to the chat of the turn (lark_chat_history's chat_id, larkGuard, messageFile's chat).
   lark_chat_history: "ask.send", lark_message_file: "ask.send", lark_send_file: "ask.send",
@@ -117,6 +119,8 @@ export function memberToolAccess(app: App, userId: string, scope: ToolScope = un
     if (cap === "owner") return userId === OWNER && access.preset === "owner"
       ? allowedScope : { ...denied, reason: `这项操作仅限${nameForOthers(app, OWNER)}` };
     if (access.preset === "owner") return allowedScope;
+    if (name === "lark_chat_manage" && !access.source("lark.pin") && !access.source("lark.rename"))
+      return { deniedCapability: cap, reason: "请在设置 → 成员中授权飞书 Pin 和取消 Pin，或修改群名" };
     if (name === "save_skill") return access.source("skills.own") || can(app, userId, "agents.manage") ? allowedScope : denied;
     // Retrieval metadata can belong to either kind; the handler checks the target permission.
     if (name === "add_asks") {

@@ -1,6 +1,8 @@
 import type { App } from "../../../../core/app.ts";
 import { HttpError } from "../../../../core/util.ts";
-import { audit, isOwner } from "../../../../kernel/identity/permissions.ts";
+import { larkOpenIdOf } from "../identity/open-id.ts";
+import { memberIn, privateChatOnList } from "../identity/chat-access.ts";
+import { audit, can, isOwner } from "../../../../kernel/identity/permissions.ts";
 import { larkConfig } from "../module/config.ts";
 import { larkClientFor, larkErrorText } from "./lark-send.ts";
 
@@ -28,7 +30,13 @@ function sentByMain(app: App, message: Message) {
 
 /** Selecting a reply can also expose its immediate parent. Never follow a quote into another chat. */
 export async function recallTargets(app: App, userId: string, chatId: string, ids: string[]) {
-  if (!isOwner(app, userId) || !larkConfig(app).enabled) return [];
+  if (!ids.length || !larkConfig(app).enabled || !can(app, userId, "lark.recall")) return [];
+  if (!isOwner(app, userId)) {
+    // A group roster or the submitter’s own private chat list proves access. The live sender check
+    // below still has to match the main app in that exact chat, including for private messages.
+    const inGroup = await memberIn(chatId, larkOpenIdOf(app, userId));
+    if (!inGroup && !(await privateChatOnList(app, userId, chatId))) return [];
+  }
   const found: { selected: string; messageId: string }[] = [];
   const selected = new Set(ids);
   const reads = new Map<string, Promise<Message | null>>();
@@ -54,7 +62,7 @@ export async function recallTargets(app: App, userId: string, chatId: string, id
 }
 
 export async function recallBotMessage(app: App, userId: string, chatId: string, selected: string, messageId: string) {
-  if (!isOwner(app, userId)) throw new HttpError(403, "只有实例主人能撤回机器人消息");
+  if (!can(app, userId, "lark.recall")) throw new HttpError(403, "没有撤回机器人消息的权限");
   try {
     const targets = await recallTargets(app, userId, chatId, [selected]);
     if (!targets.some(t => t.messageId === messageId)) throw new HttpError(403, "无法确认这是当前会话里主机器人发出的有效消息");
