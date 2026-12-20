@@ -1,4 +1,4 @@
-import { hostCaptureSpace as chatSpace, sharedCopyFor } from "../../../kernel/identity/capture-space.ts";
+import { captureSpace, sharedCopyFor } from "../../../kernel/identity/capture-space.ts";
 import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -15,9 +15,8 @@ import { larkCli } from "./lark-cli.ts";
 import { docSkipper } from "./docs/lark-doc-filter.ts";
 import { hostAccount } from "../../../kernel/identity/space-jobs.ts";
 import { persistChatMessages, isApp, keepResources, learnPeople, mentionIds, messageText, quotedMessages, timeMs, type LarkMessage, type ResourceRef } from "./messages/lark-messages.ts";
-import { routeWatchedMessages, type ChatMessage } from "./messages/lark-watch.ts";
-import { queueMention } from "./messages/lark-mentions.ts";
-import { emitChannelEvents, groupUserCount, type ChannelEvent } from "../../../kernel/channels/events.ts";
+import { dispatchLarkMessages } from "./messages/dispatch.ts";
+import { groupUserCount, type ChannelEvent } from "../../../kernel/channels/events.ts";
 import { capturedUser } from "./auth/lark-readers-sync.ts";
 import { getSubscriptions, type ChatKind, type LarkChat, ownBotChat, listLarkChats, capturePolicyFor, setCapturePolicy, planBackfill, startBackfill, ownerOpenId } from "./personal/chats.ts";
 import { fetchMessages, cursor, saveCursor, newer, DOC_LINK } from "./personal/messages.ts";
@@ -180,7 +179,8 @@ async function captureChat(app: App, chat: LarkChat, c: CaptureCtx) {
 
     const finalPolicy = kind === chat.kind ? policy : capturePolicyFor(app, { ...chat, kind });
     const ingest = wantsIngest(finalPolicy, involved);
-    const spaceId = chatSpace(app, "lark", chat.chatId);
+    const { userId } = hostAccount(app);
+    const spaceId = captureSpace(app, "lark", chat.chatId, userId);
     const ids = touched.get(spaceId) ?? new Set<string>();
     const resources = dir ? await keepResources(app, spaceId, chat.chatId, messages, dir, ingest) : new Map<string, Record<string, ResourceRef>>();
     await quotedMessages(app, chat.chatId, messages, owner);
@@ -203,21 +203,10 @@ async function captureChat(app: App, chat: LarkChat, c: CaptureCtx) {
     // First time this chat is read: queue its history if its policy asks for that.
     if (!prev) planBackfill(app, chat.chatId, finalPolicy, startMs);
 
-    const watched: ChatMessage[] = messages.map((m) => ({
-      id: m.message_id,
-      time: m.create_time,
-      sender: m.sender?.name ?? m.sender?.id ?? "?",
-      senderId: m.sender?.id,
-      text: messageText(m),
-      topicId: m.thread_id,
-      mentions: mentionIds(m),
-    }));
-    await routeWatchedMessages(app, chat.chatId, chat.name, watched, { ownerId: c.owner });
-    // Mark the batch as judging before waking a mention found by search; do not wait for the rules.
-    // Building the events may read a message through the bot (an @ of it), so they are ready first.
-    const events = await ruleEvents(app, chat, messages, owner, !prev).catch(() => null);
-    if (events) void emitChannelEvents(app, events).catch(() => {});
-    if (kind === "p2p" || kind === "group" || kind === "topic") queueMention(app, { id: chat.chatId, name: chat.name, kind: kind === "p2p" ? "p2p" : "group" }, messages, owner);
+    await dispatchLarkMessages(app, {
+      route: "personal", userId, chatId: chat.chatId, name: chat.name, messages, owner, kind,
+      ruleEvents: () => ruleEvents(app, chat, messages, owner, !prev),
+    });
     return messages.length;
   } finally {
     if (dir) rmSync(dir, { recursive: true, force: true });
@@ -308,10 +297,12 @@ async function captureMentions(app: App, endMs: number, touched: Map<string, Set
   );
   for (const m of found) {
     if (chatSettings(app, "lark-capture", m.chat_id!).policy === "skip") continue;
-    const r = persistChatMessages(app, { chatId: m.chat_id!, spaceId: chatSpace(app, "lark", m.chat_id!), name: m.chat_name ?? m.chat_id!, messages: [m], owner });
+    const { userId } = hostAccount(app);
+    const chatId = m.chat_id!, name = m.chat_name ?? chatId;
+    const r = persistChatMessages(app, { chatId, spaceId: captureSpace(app, "lark", chatId, userId), name, messages: [m], owner });
     if (r.id) touched.set(r.spaceId, (touched.get(r.spaceId) ?? new Set()).add(r.id));
     // Found ahead of the read of the chat itself, which is what hands messages to the rules.
-    queueMention(app, { id: m.chat_id!, name: m.chat_name ?? m.chat_id!, kind: "group" }, [m], owner, { ahead: true });
+    dispatchLarkMessages(app, { route: "search", userId, chatId, name, messages: [m], owner });
   }
   await learnPeople(app, found);
   run(app.db, "insert into kv(key,value) values('lark_mentions_since_ms', ?) on conflict(key) do update set value = excluded.value", String(endMs));

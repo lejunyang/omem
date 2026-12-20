@@ -5,6 +5,14 @@ kind: reference
 updated: 2026-12-20
 ---
 
+## 2026-12-20　飞书消息按到达路分发（B1）
+
+- 四条路共用 `src/adapters/channels/lark/messages/dispatch.ts` 的 `dispatchLarkMessages`。入口顺序和等待方式写在 `LARK_DISPATCH_ORDER` 里。
+- 机器人收到群消息，先在采集时排“有人找你”，再看持续跟进和当场回答。轮到规则和关注时，启动规则就把消息交给关注。
+- 本人采集先等关注处理完，再构造并发出整批规则事件，接着排“有人找你”。成员采集只交给关注，搜 @我只排“有人找你”。
+- `test/adapters/channels/lark/messages/dispatch.test.ts` 用替身记录各入口的调用和等待点，逐路对照 `36603a5e5`。
+
+
 ## 2026-12-20　从一处查谁接手了消息（B1）
 
 - `src/kernel/runs/handling.ts` 的 `messageClaims` 按渠道、消息和用户查认领记录。入口可以查到谁在等、谁接手了回复、谁已答复或拟好草稿。
