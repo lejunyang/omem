@@ -10,6 +10,8 @@ import { BY_LABEL, UNDO_MS, previousVersion, versionChange, type PlanVersion } f
  * 每版写哪一层、从哪改的、谁改的、为什么、比前一版改了什么、现在的状态；这一层生效中的那版 7 天内能撤回。
  */
 const props = defineProps<{
+  /** 哪个任务的方案：背景各块的名字和“合起来算”的说法按它。 */
+  task: string;
   history: PlanVersion[];
   /** 这一层生效中的那一版，只有它能撤回。 */
   current?: string;
@@ -21,7 +23,7 @@ const emit = defineEmits<{ revert: [] }>();
 
 const SHOWN = 5;
 const all = ref(false);
-const rows = computed(() => props.history.map((v, i) => ({ v, change: versionChange(v.patch, previousVersion(props.history, i)?.patch) })));
+const rows = computed(() => props.history.map((v, i) => ({ v, change: versionChange(props.task, v.patch, previousVersion(props.history, i)?.patch) })));
 const shown = computed(() => (all.value ? rows.value : rows.value.slice(0, SHOWN)));
 const young = (v: PlanVersion) => Date.now() - Date.parse(v.created_at) < UNDO_MS;
 const STATE: Record<PlanVersion["state"], string> = { active: "生效中", replaced: "被替换", reverted: "已撤回" };
