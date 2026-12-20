@@ -4,7 +4,9 @@
 
 - 起两名测试成员、个人/团队同名模型及假供应方。来源默认关闭；非管理员的修改被拒；个人目录不读其他成员的模型。会话令牌不能换后端、协议、模型或成员。
 - Linux 上用空白进程 HOME 启动两种 ACP，假上游仅接受各自完整模型 ID；每个正常请求只发往预期账户。API key 类型的共享转发令牌不能使用此接口，模型撤销、退出、重新加载插件均不复活旧进程的授权。
-- 自动验收：`test/kernel/http/member-model-isolation.test.ts`、`test/kernel/agent/credentials/member-model-launch.test.ts`。后者的真实 ACP 用例只在无外网的临时环境，设 `OMEM_TEST_MEMBER_ACP=1` 后手动运行，不打真实供应方。
+- 开启一种运行方式后，「后端」只新增对应的一行。展开后同名模型按方案分开。凭据失效时清掉旧列表并提供账号链接，目录请求失败时可以重试。关闭来源后该行消失。
+- 两人各自在同一后端保存默认值，刷新后只看到自己的选择。切换模型清空旧强度，不支持的档位在保存和启动时都被拒绝。只指定后端时沿用已保存的方案和强度，临时指定别的模型不继承旧强度。清除默认值后不能自动改用另一方案。
+- 自动验收：`test/kernel/agent/runs/member-model-spend.test.ts`、`test/web/browser/member-source-ui.browser.test.ts`、`test/kernel/http/member-model-isolation.test.ts`、`test/kernel/agent/credentials/member-model-launch.test.ts`。后者的真实 ACP 用例只在无外网的临时环境，设 `OMEM_TEST_MEMBER_ACP=1` 后手动运行，不打真实供应方。
 
 ## 后台任务留下了什么（2026-12-19）
 

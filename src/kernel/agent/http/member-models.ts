@@ -4,13 +4,15 @@ import type { App } from "../../../core/app.ts";
 import { HttpError } from "../../../core/util.ts";
 import { who } from "../../http/request.ts";
 import { OWNER } from "../../../core/users.ts";
-import { forwardBound, ownModels, setSourceSwitch, sourceViews } from "../credentials/member-models.ts";
+import { forwardBound, ownModels, setSourceSwitch, personalSourceViews, saveModelDefault } from "../credentials/member-models.ts";
 export function registerMemberModelRoutes(server:FastifyInstance,app:App) {
-  server.get("/api/ai/member-sources",async()=>({sources:sourceViews(app)}));
+  server.get("/api/ai/member-sources",async req=>({sources:personalSourceViews(app,who(req))}));
   server.put<{Params:{id:string}}>("/api/ai/member-sources/:id",async req=>{
     if (who(req)!==OWNER) throw new HttpError(403,"仅所有者可以修改");
-    setSourceSwitch(app,req.params.id,req.body);return {sources:sourceViews(app)};
+    setSourceSwitch(app,req.params.id,req.body);return {sources:personalSourceViews(app,who(req))};
   });
+  server.put<{Params:{id:string}}>("/api/ai/member-sources/:id/defaults", async req =>
+    saveModelDefault(app, req.params.id, who(req), req.body));
   server.get<{Params:{id:string}}>("/api/ai/member-sources/:id/models",async req=>ownModels(app,req.params.id,who(req)));
   server.post<{Params:{format:string}}>("/api/ai/member-relay/v1/:format",{bodyLimit:32*1024*1024},async(req,reply)=>{
     const auth=req.headers.authorization?.match(/^Bearer ([A-Za-z0-9_-]{43})$/i)?.[1]??req.headers["x-api-key"];

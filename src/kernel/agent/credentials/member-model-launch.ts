@@ -37,7 +37,8 @@ export async function materializeModelLaunch(app:App,p:AgentProfile) {
     mkdirSync(i.home,{mode:0o700});made=true;
     const dir=join(i.home,cap.runtime==="codex"?".codex":".claude");mkdirSync(dir,{mode:0o700});
     const selected=cap.models.find(m=>m.id===p.model)!;
-    const levels=(m:typeof selected)=>(m.efforts??[]).filter(e=>["none","minimal","low","medium","high","xhigh","max"].includes(e));
+    const levels = (m: typeof selected) => m.efforts ?? [];
+    const effort = p.effort ?? (selected.defaultEffort && levels(selected).includes(selected.defaultEffort) ? selected.defaultEffort : undefined);
     if(p.effort && !levels(selected).includes(p.effort)) throw new HttpError(400,"所选模型没有这个思考强度");
     const url=base+"/api/ai/member-relay";let env:Record<string,string>;
     if(cap.runtime==="codex"){
@@ -56,7 +57,7 @@ export async function materializeModelLaunch(app:App,p:AgentProfile) {
         "[model_providers.member]",...Object.entries(provider).map(([k,v])=>k+" = "+JSON.stringify(v)),""].join("\n"),{flag:"wx",mode:0o600});
       env={CODEX_HOME:dir,CODEX_CONFIG:JSON.stringify(cfg),MODEL_PROVIDER:"member",OMEM_MEMBER_SESSION:cap.token,OPENAI_API_KEY:cap.token};
     }else{
-      writeFileSync(join(dir,"settings.json"),JSON.stringify({model:p.model,skipWebFetchPreflight:true,...(p.effort && {effortLevel:p.effort}),modelPicker:{replaceBuiltInOptions:true,options:cap.models.map(m=>({model:m.id,label:m.name,description:m.group}))}}),{flag:"wx",mode:0o600});
+      writeFileSync(join(dir,"settings.json"),JSON.stringify({model:p.model,skipWebFetchPreflight:true,...(effort && {effortLevel:effort}),modelPicker:{replaceBuiltInOptions:true,options:cap.models.map(m=>({model:m.id,label:m.name,description:m.group}))}}),{flag:"wx",mode:0o600});
       env={CLAUDE_CONFIG_DIR:dir,ANTHROPIC_BASE_URL:url,ANTHROPIC_AUTH_TOKEN:cap.token,ANTHROPIC_MODEL:p.model!,ANTHROPIC_DEFAULT_MODEL:p.model!,ANTHROPIC_SMALL_FAST_MODEL:p.model!,
         ANTHROPIC_DEFAULT_OPUS_MODEL:p.model!,ANTHROPIC_DEFAULT_SONNET_MODEL:p.model!,ANTHROPIC_DEFAULT_HAIKU_MODEL:p.model!,
         CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC:"1",DISABLE_AUTOUPDATER:"1"};
