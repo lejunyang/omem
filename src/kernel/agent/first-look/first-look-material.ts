@@ -1,9 +1,9 @@
 import type { App } from "../../../core/app.ts";
 import { all, one } from "../../../core/db.ts";
-import { getRun, type Run } from "../../../kernel/agent/run/runs.ts";
+import { getRun, type Run } from "../run/runs.ts";
 import { truncate } from "../../../core/util.ts";
 import type { FirstLookInput, LookMessage, Outcome } from "./first-look.ts";
-import { probesText, type ProbeResult } from "../probes/probes.ts";
+import { lookParts, type ProbeResult } from "./first-look.ts";
 
 export function splitFirstLookText(text: string): { lead: string; more?: string } {
   if (text.length <= 120 || /[\r\n]/.test(text) || /^\s*[-*+]\s/.test(text)) return { lead: text };
@@ -44,7 +44,7 @@ function lookFindings(app: App, look: Run, input: FirstLookInput): string[] {
     outcome?.evidence ? `依据：\n${outcome.evidence}` : "",
     outcome?.next ? `还要查：${outcome.next}` : "",
     outcome?.reason ? `帮你回复的说明：${outcome.reason}` : "",
-    results.length ? `预查结果：\n${probesText(results, 2500)}` : "",
+    results.length ? `预查结果：\n${lookParts().probesText(results, 2500)}` : "",
     missing ? `预查结果见帮你回复运行 ${look.id}` : "",
   ];
 }

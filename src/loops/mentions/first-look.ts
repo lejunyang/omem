@@ -4,7 +4,7 @@ import { noteHandling as noteLedger, noteVerdict, noteYield, singleReply } from 
 import { notify } from "../../kernel/asks/notify.ts";
 import { requireHostRun } from "../../kernel/identity/space-jobs.ts";
 import { truncate } from "../../core/util.ts";
-import { resumeDirections, unfinishedText, type FirstLookInput, type LookMessage, type Outcome } from "../rules/listen/first-look.ts";
+import { resumeDirections, unfinishedText, type FirstLookInput, type LookMessage, type Outcome } from "../../kernel/agent/first-look/first-look.ts";
 import { probesText, type ProbeResult } from "../rules/probes/probes.ts";
 import { mentionChannel, type MentionChannel, type MentionMessage } from "./channel.ts";
 import { cardLinks, mentionInfo, replyMode, ruleTook, startHandling, type MentionRunInput } from "./mentions.ts";

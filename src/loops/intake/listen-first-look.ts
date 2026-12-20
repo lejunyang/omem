@@ -7,7 +7,7 @@ import { now, truncate } from "../../core/util.ts";
 import { addRunEvent, cancelRun, createRun, queuedInLane, updateQueuedRun, type Run, type RunContext } from "../../kernel/agent/run/runs.ts";
 import { addMessage } from "../../kernel/agent/session/threads.ts";
 import { probesText, type ProbeResult } from "../rules/probes/probes.ts";
-import { DEST_TEXT, firstSentText, unfinishedText, type Delivered, type FirstLookInput, type LookMessage, type Outcome } from "../rules/listen/first-look.ts";
+import { DEST_TEXT, firstSentText, unfinishedText, type Delivered, type FirstLookInput, type LookMessage, type Outcome } from "../../kernel/agent/first-look/first-look.ts";
 import { watchChannel } from "./channel-points.ts";
 import { contextOfConversation, getContext, LISTEN_CHANNEL, type ListenContext } from "./listen.ts";
 import { briefText } from "./watch-trial.ts";
@@ -294,7 +294,7 @@ export async function deliverRequestedLooks(app: App, batch: Run, messages: { me
   const spoke = !!one(app.db, "select 1 from lark_sent where run_id = ? limit 1", batch.id)
     || !!one(app.db, "select 1 from card_interactions where run_id = ? limit 1", batch.id)
     || TOLD_OWNER.some((tool) => !!one(app.db, "select 1 from run_events where run_id = ? and type = 'tool' and data like ? limit 1", batch.id, `%"title":"${tool}"%`));
-  const { deliverDeep } = await import("../rules/listen/first-look.ts");
+  const { deliverDeep } = await import("../../kernel/agent/first-look/first-look.ts");
   for (const id of [...requested, ...escalated]) await deliverDeep(app, batch, requested.has(id) || !spoke ? answer : null, id).catch((error: Error) => addRunEvent(app, batch.id, "status", { text: `深查结论没发出去：${truncate(error.message, 120)}` }));
 }
 

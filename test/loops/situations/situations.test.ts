@@ -10,7 +10,7 @@ import { setKey } from "../../../src/kernel/agent/ai/ai-keys.ts";
 import { setDecisionFetchForTests } from "../../../src/kernel/asks/decision.ts";
 import { setLarkClient } from "../../../src/adapters/channels/lark/messages/lark-send.ts";
 import { handleCardAction } from "../../../src/adapters/channels/lark/bot/lark-actions.ts";
-import { setFirstLookBudgetForTests } from "../../../src/loops/rules/listen/first-look.ts";
+import { setFirstLookBudgetForTests } from "../../../src/kernel/agent/first-look/first-look.ts";
 import { saveProbe } from "../../../src/loops/rules/probes/probes.ts";
 import { receive } from "../../../src/kernel/agent/session/inbox.ts";
 import { createRun, getRun, listRuns, startWorker, stopWorker, waitForRun } from "../../../src/kernel/agent/run/runs.ts";

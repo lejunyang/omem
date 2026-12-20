@@ -18,7 +18,7 @@ import { handlingOf } from "../../../src/kernel/runs/handling.ts";
 import { listNotifications } from "../../../src/kernel/asks/notify.ts";
 import { OWNER } from "../../../src/core/users.ts";
 import { runActions } from "../../../src/loops/rules/actions.ts";
-import { deliverFirst, resolveDest, RULE_FIRST_LOOKS_PER_DAY, setFirstLookBudgetForTests, type Delivered, type FirstLookInput } from "../../../src/loops/rules/listen/first-look.ts";
+import { deliverFirst, resolveDest, RULE_FIRST_LOOKS_PER_DAY, setFirstLookBudgetForTests, type Delivered, type FirstLookInput } from "../../../src/kernel/agent/first-look/first-look.ts";
 import { getProbe, listProbes, matchProbe, runProbes, saveProbe } from "../../../src/loops/rules/probes/probes.ts";
 import { saveRule } from "../../../src/loops/rules/store.ts";
 import type { RuleEvent } from "../../../src/loops/rules/types.ts";
