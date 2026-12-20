@@ -31,7 +31,7 @@ const sends: { kind: string; runId: string }[] = [];
 beforeEach(() => {
   app = testApp();
   const settings = testLarkConfig(app);
-  expect(settings.replyClaim).toBe("legacy");
+  expect(settings.replyClaim).toBe("single");
   Object.assign(settings, { replyClaim: "single", ownerOpenId: owner });
   setLarkClient({ im: { message: { get: async () => ({ code: 0, data: { items: [{ chat_id: chat.id }] } }) } } } as never);
   setDiscussionForTests(async () => []);

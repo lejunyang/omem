@@ -5,7 +5,7 @@ import type { App } from "../../../src/core/app.ts";
 import type { ChannelEvent } from "../../../src/kernel/channels/events.ts";
 
 const { dispatchRuleEvents } = vi.hoisted(() => ({ dispatchRuleEvents: vi.fn() }));
-vi.mock("../../../src/loops/rules/engine.ts", () => ({ dispatchRuleEvents }));
+vi.mock("../../../src/loops/rules/engine.ts", () => ({ dispatchRuleEvents, replyCandidates: vi.fn().mockResolvedValue({}) }));
 vi.mock("../../../src/kernel/agent/run/runs.ts", async (importOriginal) => ({
   ...await importOriginal<typeof import("../../../src/kernel/agent/run/runs.ts")>(),
   startWorker: vi.fn(),

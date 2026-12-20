@@ -66,7 +66,7 @@
 
 ### 关注
 
-飞书的 `lark.replyClaim` 默认是 `legacy`。设成 `single` 后，只有本人的关注按消息认领。规则还在等时，消息照常进关注批次，关注先让开，避免两边各发一张草稿卡。
+飞书的 `lark.replyClaim` 默认是 `single`：只有本人的关注按消息认领（设回 `legacy` 是原来的做法）。规则还在等时，消息照常进关注批次，关注先让开，避免两边各发一张草稿卡。
 批次开始时逐条看谁接手了，前面的入口已放手，能回复的关注就可以接手。批次选了 `stay_quiet` 且没告诉本人，就把这条消息交回去。
 
 关注的设置（`knobs`）新增同样三项：`firstLook`、`probes`、`firstTo`。打开后（`src/loops/intake/listen-first-look.ts`）：
