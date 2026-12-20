@@ -204,7 +204,7 @@ function whereFrom(app: App, messages: ActionMessage[]) {
 }
 
 /** The open_id the main bot knows this user by (the page signed them in through that app). */
-function openIdOf(app: App, userId: string) {
+export function openIdOf(app: App, userId: string) {
   return userId === OWNER ? larkConfig(app).ownerOpenId : larkOpenIdOf(app, userId);
 }
 
@@ -373,14 +373,14 @@ export async function handleMessageAction(app: App, userId: string, input: Messa
   if (isGroup) {
     const inv = await import("../identity/lark-invite.ts");
     const name = truncate(input.groupName?.trim() || `跟进：${instruction.replace(/\s+/g, " ")}`, 60);
-    const resolved = await inv.resolveNewChat(app, { name, description: "从飞书消息快捷操作建的群", people: [] }, userId, "main");
+    const resolved = await inv.resolveNewChat(app, { name, description: "从飞书消息快捷操作建的群", people: [] }, userId, "main", "main");
     if (input.inviteSenders) {
       // The bot's own messages are among the picked ones often enough: it is already in the group.
       const { larkBotInfo } = await import("../messages/lark-send.ts");
       const seen = new Set<string>([me ?? "", larkBotInfo("main")?.openId ?? ""]);
       for (const m of input.messages) {
         const id = m.sender?.open_id;
-        if (!id || seen.has(id) || !id.startsWith("ou_")) continue;
+        if (m.status === false || !id || seen.has(id) || !id.startsWith("ou_")) continue;
         seen.add(id);
         const uid = one<{ user_id: string | null }>(app.db, "select user_id from lark_people where bot_open_id = ? and user_id is not null", id)?.user_id;
         resolved.people.push({ openId: id, name: m.sender?.name || id, email: null, ids: { openId: id, ...(uid ? { userId: uid } : {}) } });
@@ -407,6 +407,22 @@ export async function handleMessageAction(app: App, userId: string, input: Messa
   return await handOver(app, userId, { chatId, chatName, isGroup, opening: opening.messageId, instruction, lines, attachments, problems, from });
 }
 
+export async function ensureBotHere(app: App, userId: string, chatId: string, src: ChatSource, via: "message-action" | "chat-action") {
+  if (!src.canHere) throw new HttpError(src.kind === "p2p" ? 400 : 403, `选不了“当前群聊”：${src.why ?? "认不出这个会话"}`);
+  if (!src.botIn) {
+    const { inviteOwnBot } = await import("../identity/lark-invite.ts");
+    const { audit } = await import("../../../../kernel/identity/permissions.ts");
+    const { asLarkUser } = await import("../auth/lark-user.ts");
+    try {
+      await asLarkUser(app, userId, () => inviteOwnBot(app, chatId, { requireJoined: via === "chat-action" }));
+      audit(app, userId, "lark.invite-own-bot", chatId, { via, name: src.name });
+    } catch (e) {
+      audit(app, userId, "lark.invite-own-bot", chatId, { via, name: src.name, error: (e as Error).message });
+      throw new HttpError(502, `没能用你的飞书身份把机器人拉进「${src.name ?? chatId}」：${(e as Error).message}`);
+    }
+  }
+}
+
 /**
  * “当前群聊”: the answer goes into the group the messages are in, as a reply to the last of them. The
  * bot not being there yet, the submit brings it in with the submitter's own Feishu identity (the owner's
@@ -417,23 +433,11 @@ export async function handleMessageAction(app: App, userId: string, input: Messa
 async function answerInPlace(app: App, userId: string, h: { instruction: string; messages: ActionMessage[]; lines: string[]; attachments: Attachment[]; problems: string[]; from: ReturnType<typeof whereFrom> }): Promise<MessageActionResult> {
   if (h.from.chats.length !== 1) throw new HttpError(400, h.from.chats.length ? "这几条不在同一个会话里，选不了“当前群聊”" : "飞书没说这几条在哪个会话（客户端版本低于 3.40），选不了“当前群聊”");
   const chatId = h.from.chats[0];
-  const src = await chatSource(app, userId, chatId);
-  if (!src.canHere) throw new HttpError(src.kind === "p2p" ? 400 : 403, `选不了“当前群聊”：${src.why ?? "认不出这个会话"}`);
-  if (!src.botIn) {
-    const { inviteOwnBot } = await import("../identity/lark-invite.ts");
-    const { audit } = await import("../../../../kernel/identity/permissions.ts");
-    const { asLarkUser } = await import("../auth/lark-user.ts");
-    try {
-      await asLarkUser(app, userId, () => inviteOwnBot(app, chatId));
-      audit(app, userId, "lark.invite-own-bot", chatId, { via: "message-action", name: src.name });
-    } catch (e) {
-      audit(app, userId, "lark.invite-own-bot", chatId, { via: "message-action", name: src.name, error: (e as Error).message });
-      throw new HttpError(502, `没能用你的飞书身份把机器人拉进「${src.name ?? chatId}」：${(e as Error).message}`);
-    }
-  }
   // The newest of the picked messages that still exists is the one the answer quotes.
   const target = [...h.messages].filter((m) => m.openMessageId && m.status !== false).sort((a, b) => (a.createTime ?? 0) - (b.createTime ?? 0)).pop();
   if (!target?.openMessageId) throw new HttpError(400, "这几条都已撤回或没有消息 id，没有可以引用回复的");
+  const src = await chatSource(app, userId, chatId);
+  await ensureBotHere(app, userId, chatId, src, "message-action");
   // A reply lands in the chat of the message it quotes: it must be this group's.
   const at = await chatOfMessage(target.openMessageId);
   if (at && at !== chatId) throw new HttpError(400, "要引用的那条消息不在这个群里");
@@ -501,6 +505,10 @@ async function handOver(app: App, userId: string, h: { chatId: string; chatName:
       markAddressed(app, `lark:${id}`);
       noteHandling(app, { event: id, actor: "direct", decision: "taken", by: OWNER, runId: r.runId ?? null, reason: "本人用消息快捷操作交给了助手" });
     }
+  }
+  if (r.runId && h.here?.joined) {
+    const { addRunEvent } = await import("../../../../kernel/agent/runs/events.ts");
+    addRunEvent(app, r.runId, "status", { text: "已用你的飞书身份把机器人拉进当前群", chatId: h.chatId, actingAs: userId });
   }
   if (r.runId) void showProgress(app, h.chatId, h.opening, r.runId, userId);
   return {

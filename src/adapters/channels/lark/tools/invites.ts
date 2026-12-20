@@ -3,6 +3,10 @@ import { z } from "zod";
 import type { ResolvedInvite } from "../identity/lark-invite.ts";
 import type { ToolContext } from "../../../../kernel/tools/context.ts";
 import { OWNER, userName } from "../../../../core/users.ts";
+import type { QuickCreate } from "../bot/chat-action.ts";
+import { getRun } from "../../../../kernel/agent/runs/read.ts";
+import { isOwner, requirePerm } from "../../../../kernel/identity/permissions.ts";
+import { hostAccount } from "../../../../kernel/identity/space-jobs.ts";
 import { ownTurn } from "../../../../kernel/tools/turn.ts";
 import { one } from "../../../../core/db.ts";
 import { HttpError } from "../../../../core/util.ts";
@@ -156,7 +160,7 @@ export function registerLarkChatCreateTool() {
     write: true,
     schema: z.object({
       name: z.string().trim().min(1).max(60).describe("群名，60 字以内"),
-      people: z.array(z.string().trim().min(1)).min(1).max(49),
+      people: z.array(z.string().trim().min(1)).max(49).describe("快捷建群时，当前私聊对方已自动加入，只填其他联系人，可传空数组"),
       bots: z.array(z.string().trim().min(1)).max(4).optional(),
       description: z.string().trim().max(100).optional().describe("群描述，100 字以内"),
       message: z.string().trim().min(1).max(4000).optional().describe("建好后机器人在群里发的第一条（Markdown）"),
@@ -170,8 +174,21 @@ export function registerLarkChatCreateTool() {
       const requester = ctx.userId;
       const bot = ctx.larkBot || "main";
       const inv = await import("../identity/lark-invite.ts");
-      // People are looked up in the owner's directory, as for lark_invite; the group itself is the bot's.
-      const resolved = await asLarkUser(ctx.app, OWNER, () => inv.resolveNewChat(ctx.app, { name: a.name, description: a.description, people: a.people, bots: a.bots }, requester, bot), ctx.runId);
+      const quick = ctx.runId && bot === "main" ? getRun(ctx.app, ctx.runId).input.larkQuickCreate as QuickCreate | undefined : undefined;
+      const shortcut = quick?.requester === requester;
+      if (!shortcut && !a.people.length) throw new HttpError(400, "请指定要加入新群的人");
+      const people = shortcut && quick.peer ? [...new Set([quick.peer.openId, ...a.people])] : a.people;
+      if (people.length > 49) throw new HttpError(400, "加上私聊对方，最多邀请 49 人");
+      const memberApp = shortcut && !isOwner(ctx.app, requester);
+      if (memberApp && people.length) requirePerm(ctx.app, requester, "connector.use");
+      const directoryUser = shortcut ? requester : hostAccount(ctx.app).userId;
+      const resolved = await asLarkUser(ctx.app, directoryUser, () =>
+        inv.resolveNewChat(ctx.app, { name: a.name, description: a.description, people, bots: a.bots }, requester, bot, memberApp ? "main" : "cli"), ctx.runId);
+      if (shortcut) {
+        const ids = [resolved.owner, ...resolved.people.map(p => p.ids)];
+        if (!ids.every(x => x.userId) && !ids.every(x => x.openId))
+          throw new HttpError(400, "机器人暂时无法把名单上的人一次加齐，请核对邮箱和通讯录权限，别先建群");
+      }
       const normalized = {
         name: resolved.name,
         ...(resolved.description && { description: resolved.description }),

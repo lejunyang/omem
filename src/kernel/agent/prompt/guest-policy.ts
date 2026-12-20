@@ -56,7 +56,7 @@ const GUEST_FORBIDDEN_TOOLS = new Set([
   "write_page", "correct_page", "move_page", "confirm_page", "generate_wiki", "settle_wiki_question", "answer_wiki_question",
   "save_skill", "share_skill", "organize_skills", "save_agent", "propose_profile_change", "revise_proposal",
   "ask_user", "ask_member_progress", "notify", "reply_to_asker", "say", "show",
-  "lark_send", "lark_send_file", "lark_card", "lark_react", "lark_chat_create", "lark_invite", "lark_write",
+  "lark_send", "lark_send_file", "lark_card", "lark_react", "lark_chat_create", "lark_chat_manage", "lark_invite", "lark_write",
   "lark_read", "lark_doc_fetch", "lark_message_file", "lark_wiki_crawl", "list_lark_chats",
   "lark_doc_create", "lark_doc_update", "lark_doc_move", "lark_doc_copy", "lark_doc_authorize",
   "collect_eval_case",
