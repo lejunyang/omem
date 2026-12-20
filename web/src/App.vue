@@ -10,7 +10,7 @@ import Skeleton from "./ui/Skeleton.vue";
 import UiSelect from "./ui/UiSelect.vue";
 import Icon from "./ui/Icon.vue";
 import { get, setLiveEvents } from "./api";
-import { loadSpaces, refreshUnread, state } from "./store";
+import { loadSpaces, refreshUnread, state, toast } from "./store";
 import { canShowRemote, type RemoteAvailability } from "./modules/remote/lib/devices";
 import { spaceOptions } from "./modules/spaces/lib/spaces";
 import { activeContextIds, capAnywhere, hasCap, hasPerm, moduleOn, runningModules, settingsAnywhere, settingsArea, type RuntimeModule } from "./lib/caps";
@@ -167,11 +167,19 @@ watch([pathOpen, workFlow], ([ok, redirect]) => {
 watch(bare, (b) => setLiveEvents(!b), { immediate: true });
 // One remote session on a page of its own (Remote.vue): no sidebar, still logged in, dialogs and toasts.
 const solo = computed(() => /^\/remote\/[^/]+/.test(route.path));
-async function runtimeInfo<T>(path: string) {
-  try { return await get<T>(path); }
-  catch (error) {
-    if ((error as { status?: number }).status === 404) return undefined;
-    throw error;
+/**
+ * The knowledge kinds in effect. Not getting them (an error, a malformed answer) does not stop the page:
+ * every kind counts as on (module and permission checks still apply) and a notice says so.
+ */
+async function loadActiveContext(): Promise<ReadonlySet<string> | null> {
+  try {
+    const context = await get<{ activeContextIds: string[] }>("/api/modules/context");
+    if (!Array.isArray(context?.activeContextIds) || !context.activeContextIds.every(id => typeof id === "string")) throw new Error("生效的知识种类列表格式有误");
+    return new Set(context.activeContextIds);
+  } catch (e) {
+    if ((e as { login?: boolean }).login) throw e;
+    toast(`没取到哪些知识种类开着，先都按开着显示：${(e as Error).message}`, "error");
+    return null;
   }
 }
 onMounted(async () => {
@@ -181,16 +189,10 @@ onMounted(async () => {
     // Publishing me enables both the nav and deep links. Wait for both runtime lists first.
     if (!state.me) {
       const me = await get<NonNullable<typeof state.me>>("/api/me");
-      const [modules, context] = await Promise.all([
-        runtimeInfo<RuntimeModule[]>("/api/modules"),
-        runtimeInfo<{ activeContextIds: string[] }>("/api/modules/context"),
-      ]);
-      if (modules !== undefined && !Array.isArray(modules)) throw new Error("模块列表格式有误");
-      if (context !== undefined && (!Array.isArray(context?.activeContextIds) || !context.activeContextIds.every(id => typeof id === "string"))) {
-        throw new Error("生效的知识种类列表格式有误");
-      }
-      runningModules.value = modules ?? null;
-      activeContextIds.value = context ? new Set(context.activeContextIds) : null;
+      const [modules, context] = await Promise.all([get<RuntimeModule[]>("/api/modules"), loadActiveContext()]);
+      if (!Array.isArray(modules)) throw new Error("模块列表格式有误");
+      runningModules.value = modules;
+      activeContextIds.value = context;
       state.me = me;
     }
     setTimeZone(state.me?.timezone);

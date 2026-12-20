@@ -120,30 +120,31 @@ built.each([1440, 390])("普通成员有记忆和 Wiki 权限，模块都开，�
 
 built.each([
   { name: "记忆开启", status: 200, body: { activeContextIds: [...active.body.activeContextIds, "memory"] }, outcome: "open" },
-  { name: "旧后端", status: 404, body: { error: "未找到接口" }, outcome: "open" },
   { name: "生效列表为空", status: 200, body: { activeContextIds: [] }, outcome: "redirect" },
-  { name: "读取被拒", status: 403, body: { error: "无权读取" }, outcome: "error" },
-  { name: "读取失败", status: 503, body: { error: "暂时不可用" }, outcome: "error" },
-  { name: "响应缺少列表", status: 200, body: {}, outcome: "error" },
+  // 读不到生效列表不拦住页面：种类都按开着，右下角提示一次。
+  { name: "接口不在", status: 404, body: { error: "未找到接口" }, outcome: "notice" },
+  { name: "读取被拒", status: 403, body: { error: "无权读取" }, outcome: "notice" },
+  { name: "读取失败", status: 503, body: { error: "暂时不可用" }, outcome: "notice" },
+  { name: "响应缺少列表", status: 200, body: {}, outcome: "notice" },
 ])("普通成员冷启动直达记忆：$name", async runtime => {
   const browser = await chromium.launch({ executablePath: process.env.CHROMIUM });
   try {
     const page = await browser.newPage();
     const { calls, writes, errors } = await fixture(page, "none", runtime);
     await page.goto(`${origin}/#/memory`);
-    if (runtime.outcome === "open") {
+    const opens = runtime.outcome === "open" || runtime.outcome === "notice";
+    if (opens) {
       await page.getByRole("heading", { name: "记忆", exact: true }).waitFor();
       await expect.poll(() => calls).toContain("/api/memories");
-    } else if (runtime.outcome === "redirect") {
+    } else {
       await page.waitForURL(url => url.hash === "#/ask");
       await page.locator(".side a[href='#/ask']").waitFor();
-    } else {
-      await page.locator("main .err").waitFor();
-      expect(await page.locator(".side nav a").count()).toBe(0);
     }
-    expect(await page.locator(".side a[href='#/memory'], .side a[href='#/wiki']").count()).toBe(runtime.outcome === "open" ? 2 : 0);
+    expect(await page.locator(".toast.error", { hasText: "没取到哪些知识种类开着" }).count()).toBe(runtime.outcome === "notice" ? 1 : 0);
+    expect(await page.locator("main .err").count()).toBe(0);
+    expect(await page.locator(".side a[href='#/memory'], .side a[href='#/wiki']").count()).toBe(opens ? 2 : 0);
     expect(await page.locator(".side a[href='#/items'], .side a[href='#/settings']").count()).toBe(0);
-    if (runtime.outcome !== "open") expect(calls).not.toContain("/api/memories");
+    if (!opens) expect(calls).not.toContain("/api/memories");
     expect(calls).toContain("/api/modules/context");
     expect(calls).not.toContain("/api/context");
     expect(writes).toEqual([]);

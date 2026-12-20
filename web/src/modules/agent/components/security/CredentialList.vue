@@ -2,11 +2,10 @@
 import { computed, nextTick, onBeforeUnmount, onMounted, ref } from "vue";
 import { useRoute, useRouter } from "vue-router";
 import { del, get, post, put } from "../../../../api";
-import { fmtTime, state, toast } from "../../../../store";
+import { fmtTime, toast } from "../../../../store";
 import { confirmDialog } from "../../../../lib/dialog";
-import { hasCap } from "../../../../lib/caps";
 import {
-  stateLabel, SCOPE_LABEL, canCancel, coverage, credAnchor, expiryText, lendCandidates, lendingNote, needsAction, settled, sharingBody, sharingSaved, stateTone,
+  stateLabel, SCOPE_LABEL, canCancel, coverage, credAnchor, expiryText, lendingNote, needsAction, settled, sharingBody, sharingSaved, stateTone,
   type Credential, type SharingScope,
 } from "../../lib/security/credentials";
 import ChipPicker from "../../../../ui/ChipPicker.vue";
@@ -29,9 +28,6 @@ const busy = ref<string | null>(null);
 const open = ref<Record<string, boolean>>({});
 /** Who one can lend to: `candidates` of GET /api/credentials (every active person but the owner and oneself). */
 const people = ref<{ value: string; label: string }[] | null>(null);
-const peopleAsked = ref(false);
-/** The server sent its list (possibly empty: nobody else to lend to), so the member list is not needed. */
-const candidatesSent = ref(false);
 let timer: ReturnType<typeof setTimeout> | undefined;
 /** Polling a login stops after this long even if the server still says 登录中 (it gives up at 11 minutes). */
 const POLL_FOR = 12 * 60_000;
@@ -40,12 +36,9 @@ let pollUntil = 0;
 async function load() {
   const before = list.value ?? [];
   try {
-    const res = await get<{ credentials: Credential[]; candidates?: { id: string; name: string }[] }>("/api/credentials");
+    const res = await get<{ credentials: Credential[]; candidates: { id: string; name: string }[] }>("/api/credentials");
     list.value = res.credentials;
-    if (Array.isArray(res.candidates)) {
-      candidatesSent.value = true;
-      people.value = res.candidates.length ? res.candidates.map((c) => ({ value: c.id, label: c.name })) : null;
-    }
+    people.value = res.candidates.length ? res.candidates.map((c) => ({ value: c.id, label: c.name })) : null;
   } catch {
     list.value = list.value ?? [];
   }
@@ -56,19 +49,6 @@ async function load() {
   clearTimeout(timer);
   // A login going on ends on the provider's page: look again until it does (as 我的 AI 账号 does).
   if (list.value.some((c) => c.state === "logging-in") && Date.now() < pollUntil) timer = setTimeout(load, 3000);
-}
-async function loadPeople() {
-  try {
-    // An older server without candidates: only someone who may read the member list can pick people.
-    if (!candidatesSent.value && hasCap("settings.members")) {
-      const users = await get<{ id: string; name: string; role: string; status?: string; disabledAt?: string | null }[]>("/api/users");
-      people.value = lendCandidates(users, state.me?.id ?? "owner");
-    }
-  } catch {
-    people.value = null;
-  } finally {
-    peopleAsked.value = true;
-  }
 }
 const route = useRoute();
 const router = useRouter();
@@ -87,7 +67,6 @@ onMounted(async () => {
   pollUntil = Date.now() + POLL_FOR;
   await load();
   await loginFromLink();
-  if (list.value?.length) await loadPeople();
 });
 onBeforeUnmount(() => { clearTimeout(timer); typed.value = {}; });
 defineExpose({ reload: load });
@@ -271,7 +250,6 @@ const fullTime = (ms?: number) => (ms === undefined ? "" : fmtTime(new Date(ms).
         <p v-if="c.error && c.state !== 'logging-in'" class="small warn-text err">{{ c.error }}</p>
         <p v-if="c.missingInstall.length" class="small muted" :title="c.missingInstall.join('\n')">这台机器上缺 {{ c.missingInstall.length }} 个安装目录，用到的命令行可能跑不了。</p>
       </div>
-      <p v-if="peopleAsked && !people && !candidatesSent" class="cred-foot small muted">要借给指定的几个人，得能看成员名单；现在可以选只给自己或所有成员。</p>
     </div>
   </template>
 </template>
@@ -299,13 +277,8 @@ const fullTime = (ms?: number) => (ms === undefined ? "" : fmtTime(new Date(ms).
 .cred:first-child {
   border-top: 0;
 }
-.cred > p,
-.cred-foot {
+.cred > p {
   margin: 0;
-}
-.cred-foot {
-  padding: 8px 16px;
-  border-top: 1px solid var(--line);
 }
 .cred:focus-visible,
 .cred.flash {

@@ -1,5 +1,5 @@
 import { reactive, ref } from "vue";
-import { ApiError, get } from "../../../api";
+import { get } from "../../../api";
 import { modelFamily } from "../../../../../src/kernel/agent/backends/families";
 import type { QuotaView } from "./quota-load";
 import { modelLabel } from "./model-names";
@@ -33,14 +33,14 @@ export const BUILTIN_GROUPS: Record<string, string> = { strong: "强", standard:
 export const defaultOrder = (classId: string): ClassOrder => (classId === "coding" || classId === "review" ? "fixed" : "choose");
 
 /**
- * One copy for the tab. `missing`: the server is older than the rules (no such route). Loaded again
+ * One copy for the tab. Loaded again
  * after a save here, a confirmed proposal, or a change to the backends.
  */
-export const aiPolicy = reactive<{ data: PolicyView | null; error: string; missing: boolean; loading: boolean }>({ data: null, error: "", missing: false, loading: false });
+export const aiPolicy = reactive<{ data: PolicyView | null; error: string; loading: boolean }>({ data: null, error: "", loading: false });
 let seq = 0;
 let pending: Promise<void> | null = null;
 export function loadAiPolicy(force = false): Promise<void> {
-  if (!force && (aiPolicy.data || aiPolicy.missing)) return Promise.resolve();
+  if (!force && aiPolicy.data) return Promise.resolve();
   if (!force && pending) return pending;
   const mine = ++seq;
   aiPolicy.loading = true;
@@ -48,11 +48,9 @@ export function loadAiPolicy(force = false): Promise<void> {
     if (mine !== seq) return;
     aiPolicy.data = v;
     aiPolicy.error = "";
-    aiPolicy.missing = false;
   }).catch((e) => {
     if (mine !== seq) return;
-    if (e instanceof ApiError && e.status === 404) aiPolicy.missing = true;
-    else aiPolicy.error = (e as Error).message;
+    aiPolicy.error = (e as Error).message;
   }).finally(() => {
     if (mine === seq) {
       aiPolicy.loading = false;

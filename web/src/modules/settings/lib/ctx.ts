@@ -54,7 +54,7 @@ export function provideSettings(): SettingsCtx {
   const embeddingSource = ref<ModelSource | null>(null);
   const ownerName = computed(() => ownerCalled(state.me));
   async function loadSections() {
-    // An older server has no areas: the page falls back to the old permissions (lib/caps.ts).
+    // The areas could not be read: the page falls back to the old permissions (lib/caps.ts).
     setSettingsSections(await get<SettingsSections>("/api/settings/sections").catch(() => null));
   }
   async function load() {

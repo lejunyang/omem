@@ -31,7 +31,7 @@ async function load() {
     sync.value = r;
     if (!r.objects.some((o) => o.id === target.value)) target.value = r.objects[0]?.id ?? "";
   } catch {
-    // An older server, or a run that is no review: nothing to show.
+    // A run that is no review, or the sync cannot be read: nothing to show.
     if (n === seq) sync.value = null;
   }
 }

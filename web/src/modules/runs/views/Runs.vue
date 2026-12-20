@@ -49,7 +49,7 @@ function hintOf(r: { title: string; input?: Record<string, unknown> }) {
 const taskLong = computed(() => taskText.value.split("\n").length > 14 || taskText.value.length > 1200);
 const taskOpen = ref(false);
 watch(id, () => (taskOpen.value = false));
-/** Whether the progress view answered: an older server has none, and the board shows on its own then. */
+/** Whether the progress view answered: when it could not be read, the board shows on its own. */
 const progressState = ref<"ready" | "empty" | "error" | null>(null);
 watch(id, () => (progressState.value = null));
 const finalText = computed(() => out.value.answer ?? out.value.summary ?? "");
@@ -280,7 +280,7 @@ const kindOptions = computed(() => [
         <RunResult :key="detail.run.id" :text="String(finalText)" :reply="ctxInfo?.reply" :space="detail.run.spaceId ?? undefined" />
 
         <!-- The whole work this run belongs to, block by block (the board's own track opens from its block);
-             an older server without the view keeps the board alone. -->
+             when the view cannot be read the board stays alone. -->
         <ProgressBoard class="block" :run="detail.run.id" :focus="detail.board?.taskId" label="分头在做的" @state="(s) => (progressState = s)" />
         <section v-if="detail.board && progressState === 'error'" class="block">
           <TaskBoard :work-id="detail.board.workId" :focus="detail.board.taskId" />

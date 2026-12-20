@@ -32,6 +32,7 @@ import { setKey } from "../src/kernel/agent/ai/ai-keys.ts";
 import { recordModelSend } from "../src/kernel/agent/ai/model-sends.ts";
 import { setReadingPace } from "../src/context/sources/intake/reading-pace.ts";
 import { recordDecision } from "../src/kernel/asks/decision-log.ts";
+import { noteVerdict } from "../src/kernel/runs/handling.ts";
 import { observeInjectionRender } from "../src/kernel/base/diagnostics/injection-observability.ts";
 import { pluginStore, readSettingsRecord, writeSettingsRecord } from "../src/kernel/modules/plugins/store.ts";
 import { registerFormats } from "../src/kernel/modules/plugins/catalog/formats.ts";
@@ -2847,6 +2848,23 @@ if (serveOnly) {
     }
     for (const [id, at, gone] of [[v1, 6 * day, 3 * day], [v2, 3 * day, null], [v3, 1 * day, 20 * 3_600_000], [v4, 2 * day, null], [v5, 4 * day, null], [v6, 2 * day, null]] as const)
       run(app.db, "update decision_plan_layers set created_at=?, reverted_at=? where id=?", new Date(Date.now() - at).toISOString(), gone === null ? null : new Date(Date.now() - gone).toISOString(), id);
+  }
+  // 四个入口近 7 天的结论（数据页“后台任务”一节的小表，src/loops/insights/yield.ts verdicts7d），和开着“一条消息只让一个入口答”时的认领行。
+  {
+    const seen: [string, "rule" | "watch" | "situation" | "mention", string, "quiet" | "notify" | "answered" | "owner" | "escalate" | null][] = [];
+    const add = (actor: (typeof seen)[number][1], stage: string, counts: Partial<Record<"quiet" | "notify" | "answered" | "owner" | "escalate" | "none", number>>) => {
+      for (const [verdict, n] of Object.entries(counts)) for (let i = 0; i < n!; i++) seen.push([`om_demo_verdict_${actor}_${stage}_${verdict}_${i}`, actor, stage, verdict === "none" ? null : verdict as never]);
+    };
+    add("rule", "look", { quiet: 9, notify: 4, answered: 6, owner: 2, escalate: 3, none: 1 });
+    add("watch", "look", { quiet: 14, notify: 5, answered: 2, escalate: 1 });
+    add("situation", "round", { quiet: 3, notify: 2, owner: 1, escalate: 2 });
+    add("mention", "triage", { quiet: 7, notify: 8, answered: 3, owner: 4, escalate: 2, none: 2 });
+    for (const [event, actor, stage, verdict] of seen) noteVerdict(app, { event, actor, stage, verdict });
+    for (let i = 0; i < 12; i++) {
+      const at = new Date(Date.now() - (i + 1) * 9 * 3_600_000).toISOString();
+      run(app.db, "insert into handled_messages(channel,message_id,at,actor,decision,rule,reason) values(?,?,?,?,?,?,?)", "claim:lark:owner", `om_demo_claim_${i}`, at,
+        i < 3 ? "mention" : "watch", "done", JSON.stringify({ candidates: {}, expiresAt: Date.parse(at) + 600_000 }), i < 3 ? "handoff" : null);
+    }
   }
   console.log(`判断记录 ${url}/#/decisions；带轻判的整理运行 ${url}/#/runs/${precheckRuns[0]}`);
   console.log(`精读档位：群 ${url}/#/sources/${chat}、设置 ${url}/#/settings?card=reading-tiers；决策分级 ${url}/#/settings?tab=agents&section=decision、判断方案 ${url}/#/settings?tab=agents&section=decision&card=decision-plan（巡检预查加 &task=heartbeat-precheck）`);

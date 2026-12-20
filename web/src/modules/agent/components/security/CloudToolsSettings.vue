@@ -3,7 +3,7 @@ import { computed, onMounted, ref } from "vue";
 import { get, post } from "../../../../api";
 import { relTime, state, toast } from "../../../../store";
 import { confirmDialog } from "../../../../lib/dialog";
-import { cloudConfig, probeState, toolOptions, type CloudProbe, type CloudStatus, type CloudToolsConfig } from "../../lib/security/cloud-tools";
+import { cloudConfig, probeState, toolOptions, type CloudStatus, type CloudToolsConfig } from "../../lib/security/cloud-tools";
 import { runName } from "../../../runs/lib/run-titles";
 import { useSettings } from "../../../settings/lib/ctx";
 import CloudLevelPanel from "./CloudLevelPanel.vue";
@@ -24,7 +24,6 @@ import UiSelect from "../../../../ui/UiSelect.vue";
  */
 const { profiles, saveConfig } = useSettings();
 const status = ref<CloudStatus | null>(null);
-const missing = ref(false);
 const error = ref("");
 const local = computed(() => state.me?.via === "local");
 async function load() {
@@ -32,8 +31,7 @@ async function load() {
   try {
     status.value = await get<CloudStatus>("/api/cloud-tools");
   } catch (e) {
-    if ((e as { status?: number }).status === 404) missing.value = true;
-    else error.value = (e as Error).message;
+    error.value = (e as Error).message;
   }
 }
 onMounted(() => {
@@ -75,28 +73,6 @@ function number(e: Event, key: "ttlMinutes" | "maxCalls", max: number, fallback:
   void save({ [key]: v }, key === "ttlMinutes" ? `凭据 ${v} 分钟内有效` : `每次运行最多调 ${v} 次`);
 }
 
-const probing = ref<string | null>(null);
-async function probe(backend: string) {
-  probing.value = backend;
-  try {
-    const r = await post<CloudProbe>("/api/cloud-tools/probe", { backend });
-    toast(r.mode ? `${name(backend)}探测通过，确认后可以启用` : `${name(backend)}探测没通过：${r.reason}`, r.mode ? "ok" : "error");
-  } catch (e) {
-    toast((e as Error).message, "error");
-  } finally {
-    probing.value = null;
-    await load();
-  }
-}
-async function confirmProbe(backend: string, p: CloudProbe) {
-  try {
-    await post("/api/cloud-tools/probe/confirm", { backend, id: p.id });
-    toast(`已确认${name(backend)}的探测`, "ok");
-  } catch (e) {
-    toast((e as Error).message, "error");
-  }
-  await load();
-}
 async function revoke() {
   if (!(await confirmDialog("作废现在有效的全部凭据？", {
     message: "正在跑的云端运行之后调不了工具，只能用手里已有的材料答完。要不再签发新凭据，同时关掉上面的总开关。",
@@ -153,7 +129,7 @@ async function askMembers() {
 </script>
 
 <template>
-  <SetCard v-if="!missing" id="set-cloud-tools" title="云端后端调工具">
+  <SetCard id="set-cloud-tools" title="云端后端调工具">
     <template #help>没有 MCP 的云端后端经这台 omem 的地址调几个工具（读材料，以及研究的阶段交结果），每次运行一个短期凭据，限工具、空间和次数，本轮结束就作废。默认关。</template>
     <p v-if="local" class="set-pad small muted">这张卡要用登录后的会话或令牌打开：直接在运行 omem 的机器上打开的页面不算本人登录，服务端不认。</p>
     <Skeleton v-else-if="!status && !error" :rows="3" />
@@ -181,16 +157,9 @@ async function askMembers() {
                 <template v-if="p.probe"> · {{ relTime(p.probe.at) }}</template>
               </span>
             </div>
-            <!-- An older server has no levels: probe and confirm stay on this row. -->
-            <template v-if="p.level === undefined">
-              <button v-if="probeState(p.probe, status.url).confirm" class="btn sm primary" @click="confirmProbe(p.backend, p.probe!)">确认</button>
-              <button class="btn ghost sm" :disabled="probing === p.backend || !status.url" :title="status.url ? '让这个后端读一次回执，约一分钟' : '先配好 webUrl'" @click="probe(p.backend)">{{ probing === p.backend ? "探测中…" : "探测" }}</button>
-            </template>
             <UiCheckbox :model-value="status.backends.includes(p.backend)" switch :aria-label="`对${name(p.backend)}启用`" @change="(v) => save({ backends: v ? [...status!.backends, p.backend] : status!.backends.filter((b) => b !== p.backend) }, v ? `已对${name(p.backend)}启用` : `不再对${name(p.backend)}启用`)" />
           </div>
-          <CloudLevelPanel v-if="p.level !== undefined" :status="p" :name="name(p.backend)" :url="status.url" :probe-blocked="status.url ? null : '先配好 webUrl'" @changed="load" />
-          <span v-else-if="p.probe && !p.probe.mode" class="ct-reason" :title="p.probe.reason">{{ p.probe.reason }}</span>
-          <span v-else-if="p.reason && status.backends.includes(p.backend) && status.enabled" class="ct-reason" :title="p.reason">现在用不了：{{ p.reason }}</span>
+          <CloudLevelPanel :status="p" :name="name(p.backend)" :url="status.url" :probe-blocked="status.url ? null : '先配好 webUrl'" @changed="load" />
         </div>
       </div>
       <SetRow v-if="hasDoubao && members" label="成员的豆包授权" :hint="memberHint">
@@ -268,7 +237,6 @@ async function askMembers() {
 .ok-text {
   color: var(--ok);
 }
-.ct-reason,
 .ct-err {
   font-size: 12px;
   color: var(--danger);
