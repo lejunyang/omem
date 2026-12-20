@@ -215,8 +215,8 @@ export async function postIntakeQuestion(app: App, input: IntakeQuestion, chatId
 
 /** Keep retryable domain effects and the recorded answer under the same per-question lock. */
 const answering = new WeakMap<App, Map<string, Promise<unknown>>>();
-export function registerIntakeHandler(name: string, decide: IntakeCardBehavior["decide"], restore: IntakeCardBehavior["restore"]) {
-  intakeCardBehaviors.set(name, { decide, restore });
+export function registerIntakeHandler(name: string, decide: IntakeCardBehavior["decide"]) {
+  intakeCardBehaviors.set(name, { decide });
   const settle = async (app: App, ask: Ask, context: Record<string, unknown>) => {
     if (!intakeCards()) throw new HttpError(503, "飞书机器人未连接：在 omem setup → 渠道 里配置飞书机器人并重启服务");
     const actions = context.actions as string[];
@@ -234,7 +234,7 @@ export function registerIntakeHandler(name: string, decide: IntakeCardBehavior["
       throw e;
     }
   }, undefined, async (app, context, answer) => {
-    const key = String(context.legacyCard ?? context.intakeKey);
+    const key = String(context.intakeKey);
     const locks = answering.get(app) ?? new Map<string, Promise<unknown>>();
     answering.set(app, locks);
     const before = locks.get(key) ?? Promise.resolve();
@@ -247,9 +247,4 @@ export function registerIntakeHandler(name: string, decide: IntakeCardBehavior["
     if (!answer.ui?.fields?.length) await settle(app, answer, context);
   });
 }
-registerIntakeHandler("listen-meeting", (app, p, action, _form, by) => decideListenMeeting(app, p as ListenMeetingCard, action, by), (app, p, userId) => {
-  if (typeof p.meetingId !== "string" || typeof p.contextId !== "string") return null;
-  const row = meetingChannel()?.findMeetingRow(app, p.meetingId);
-  const c = getContext(app, p.contextId);
-  return row && c ? listenMeetingQuestion(userId, c, row) : null;
-});
+registerIntakeHandler("listen-meeting", (app, p, action, _form, by) => decideListenMeeting(app, p as ListenMeetingCard, action, by));

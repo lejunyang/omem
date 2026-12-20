@@ -12,7 +12,6 @@ import { syncModules } from "../../../../../../src/kernel/modules/host.ts";
 import { handleCardAction } from "../../../../../../src/adapters/channels/lark/bot/lark-actions.ts";
 import { buildCard, setLarkBotClient, setLarkClient } from "../../../../../../src/adapters/channels/lark/messages/lark-send.ts";
 import { commandCard } from "../../../../../../src/adapters/channels/lark/cards/renderers/command-cards.ts";
-import { legacyCardFor } from "../../../../../../src/adapters/channels/lark/cards/legacy-cards.ts";
 
 /**
  * Command approval cards after their drawing and sending moved to Feishu (hooks/command-cards.ts): the faces, the
@@ -212,10 +211,4 @@ it("各种命令审批卡的卡面（待批、已批、已拒、过期）逐字�
   for (const [name, c] of Object.entries(faces)) for (const withRun of [runId, null])
     out[`${name}${withRun ? "" : "-norun"}`] = states.map((s) => buildCard(commandCard(app, c, withRun, s) as never));
   same("faces", stable(out, [runId]));
-});
-
-it("command-gate 的旧卡登记成不换绑：转换器还原不了，点击原样交回旧回调", () => {
-  const card = legacyCardFor("command-gate")!;
-  expect(card.convert(app, {} as never)).toBeNull();
-  expect(card.click({} as never, { value: { action: "approve" } })).toEqual({ value: { action: "approve" } });
 });

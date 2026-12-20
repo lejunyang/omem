@@ -4,10 +4,11 @@ import { noteSync, sqlName } from "../kernel/base/diagnostics/loop-monitor.ts";
 import { SQL_RECORDING, recordSql, recordCall, recordIterator } from "../kernel/db/sql-record.ts";
 import { migrateModules } from "../kernel/modules/migrations.ts";
 import { v297 } from "../kernel/db/migrations/0297.ts";
+import { v298 } from "../kernel/db/migrations/0298.ts";
 
 export const BASELINE_VERSION = 296;
 /** Append core migrations in order. The first entry upgrades the baseline to version 297. */
-export const migrations: readonly string[] = [...v297];
+export const migrations: readonly string[] = [...v297, ...v298];
 export const SCHEMA_VERSION = BASELINE_VERSION + migrations.length;
 
 export function sqliteUpgradeMessage(version: number): string {

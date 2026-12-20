@@ -9,7 +9,6 @@ import "./intake-chats.ts";
 import "./intake-meetings.ts";
 import "./chat.ts";
 import "./situations.ts";
-import "./mentions.ts";
 import "./supervise.ts";
 import "./context.ts";
 import "./kernel.ts";

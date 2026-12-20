@@ -9,7 +9,6 @@ import { actionHandlers as intakeChats } from "./intake-chats.ts";
 import { actionHandlers as intakeMeetings } from "./intake-meetings.ts";
 import { actionHandlers as chat } from "./chat.ts";
 import { actionHandlers as situations } from "./situations.ts";
-import { actionHandlers as mentions } from "./mentions.ts";
 import { actionHandlers as supervise } from "./supervise.ts";
 import { actionHandlers as context } from "./context.ts";
 import { actionHandlers as kernel } from "./kernel.ts";
@@ -26,7 +25,6 @@ export const purposeHandlers = new Map<string, CardActionHandler>([
   ...Object.entries(intakeMeetings),
   ...Object.entries(chat),
   ...Object.entries(situations),
-  ...Object.entries(mentions),
   ...Object.entries(supervise),
   ...Object.entries(context),
   ...Object.entries(kernel),

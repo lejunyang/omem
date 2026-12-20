@@ -34,10 +34,9 @@ export type DraftPayload = { runId: string; text: string; head?: DraftHead };
 export type Decided = { by: string; at: string; timeZone: string };
 /** What a draft turned down does from now on, in a sentence (“记下了：…”), and whether it began a rest from drafts. */
 export type DropEffect = { line: string; rested: boolean };
-/** A draft card still waiting (MentionChannel.reply.drafts.waiting); `shown`: it reached the chat; `askId`: the question it answers (cards from before drafts were questions have none). */
-export type OpenDraft = { id: string; runId: string; payload: DraftPayload; shown: boolean; askId?: string };
+export type OpenDraft = { id: string; runId: string; payload: DraftPayload; askId: string };
 
-/** The handler of a draft's question; a card from before kept this as its purpose. */
+/** The handler of a draft's question. */
 export const DRAFT_HANDLER = "mention-reply";
 /** The draft question's first field: 发送, or 不发 with why. */
 export const SEND = "发送";
@@ -75,7 +74,7 @@ function readDraftAnswer(answer: string | null) {
 /**
  * The draft as a question: asked of `userId` alone (the person the handling works for, the one its card
  * lets click), not listed on the web (its card is where it is answered), carrying what the decision
- * needs. Also what an old draft card is rebound to (the channel's legacy converter).
+ * needs.
  */
 export function draftAsk(m: Pick<MentionInfo, "chatKind" | "senderName" | "chatName" | "what">, draft: DraftPayload, userId: string): Parameters<typeof createAsk>[1] {
   const about = draft.head ? `${draft.head.title}\n\n${draft.head.markdown}` : `回复 ${m.senderName} 吗？\n\n${whereOf(m)}${m.what ? `：${m.what}` : ""}`;
@@ -140,9 +139,7 @@ export async function draftMentionReply(app: App, runId: string, m: MentionInfo,
 }
 
 /**
- * The owner answered the draft's question (its card, or the web): sent or not, decided as a click on the
- * old card was (decideMentionReply), before the answer is kept. A send that fails leaves the question
- * open and its card usable for another try; the card shows what came of it.
+ * Decide before keeping the answer. A failed send leaves the question open and the card usable.
  */
 async function answerDraft(app: App, ask: Ask, context: Record<string, unknown>, by: string, answer: Ask) {
   const draft = { runId: String(context.runId), text: String(context.text ?? ""), ...(context.head ? { head: context.head as DraftHead } : {}) };
@@ -167,15 +164,14 @@ async function answerDraft(app: App, ask: Ask, context: Record<string, unknown>,
 registerAskHandler(DRAFT_HANDLER, async () => {}, undefined, undefined, undefined, answerDraft);
 registerAskAction(DRAFT_HANDLER, (_app, ask) => (ask.value?.send === SEND ? "已回复" : "不回复"));
 
-/** The handler of 还是继续拟's question; a card from before kept this as its purpose. */
+/** The handler of 还是继续拟's question. */
 export const REST_HANDLER = "mention-reply-rest";
 /** What 还是继续拟 carries: the channel and kind of chat whose drafts rest, and the card it ended as (the channel's own). */
 export type RestPayload = { runId: string; channel: string; kind: "p2p" | "group"; card: unknown };
 
 /**
  * 还是继续拟 as a question, offered on the card of the draft that began a rest from drafts: asked of
- * `userId` alone (the one its card lets click), not listed on the web. Also what an old such card is
- * rebound to (the channel's legacy converter).
+ * `userId` alone (the one its card lets click), not listed on the web.
  */
 export function restAsk(p: RestPayload, userId: string): Parameters<typeof createAsk>[1] {
   return {
@@ -190,7 +186,7 @@ export function restAsk(p: RestPayload, userId: string): Parameters<typeof creat
   };
 }
 
-/** The owner answered 还是继续拟 (its card, or the web): drafts again, as a click on the old card did. A failure leaves the card usable. */
+/** The owner answered 还是继续拟 (its card, or the web): drafts again. A failure leaves the card usable. */
 async function answerRest(app: App, ask: Ask, context: Record<string, unknown>, by: string) {
   const payload = { channel: String(context.channel), kind: String(context.kind), card: context.ended };
   const drafts = draftsOf(payload);
@@ -282,9 +278,9 @@ export async function settleAnsweredDrafts(app: App, chatId?: string) {
       settled++;
       noteOwnerAnswered(app, d.runId, said, false);
       mentionRecords().dropProblemOf(app, d.runId, "本人在那里自己回了，不再跟");
-      if (d.shown) await drafts.answered(app, d, m, said, dropEffect(app, m, "self", null));
+      await drafts.answered(app, d, m, said, dropEffect(app, m, "self", null));
       // Its question closes too: no answer from the web afterwards. The card shows what it says above.
-      if (d.askId) lapseAsk(app, d.askId, "本人在那里自己回了", "你已经自己回了");
+      lapseAsk(app, d.askId, "本人在那里自己回了", "你已经自己回了");
     }
   }
   return settled;

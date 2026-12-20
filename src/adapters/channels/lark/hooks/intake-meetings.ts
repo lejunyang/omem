@@ -4,8 +4,7 @@ import { HttpError } from "../../../../core/util.ts";
 import { findUser, userName } from "../../../../core/users.ts";
 import { larkOpenIdOf } from "../identity/open-id.ts";
 import { hostAccount, requireHostAccount } from "../../../../kernel/identity/space-jobs.ts";
-import { intakeCardBehaviors, type MeetingChannel, type IntakeQuestion } from "../../../../loops/intake/channel-points.ts";
-import { registerLegacyCard } from "../cards/legacy-cards.ts";
+import { type MeetingChannel, type IntakeQuestion } from "../../../../loops/intake/channel-points.ts";
 import { renderIntakeCard } from "../cards/renderers/intake-meetings.ts";
 import * as meetings from "../lark-meetings.ts";
 import { askAsGuest, waitGuest } from "../bot/lark-guest.ts";
@@ -76,9 +75,9 @@ async function sendQuestion(app: App, input: IntakeQuestion, chatId: string | nu
   const owner = userId === hostAccount(app).userId;
   const openId = owner ? (await import("../messages/lark-send.ts")).larkOwnerOpenId(app, "main") : larkOpenIdOf(app, userId);
   const actionable = context.handler !== "meeting-answer" || !!context.payload.bot;
-  // Observers can still answer their own legacy cards. resource.decide deliberately excludes them.
+  // Observers use their own card directly because resource.decide excludes them.
   const ask = openId && actionable && findUser(app, userId)!.role !== "observer" ? createAsk(app, input) : null;
-  const payload = ask ? { ...context.payload, askId: ask.id, legacyPurpose: context.handler } : context.payload;
+  const payload = ask ? { ...context.payload, askId: ask.id } : context.payload;
   const purpose = ask ? "ask" : context.handler;
   try {
     if (context.handler !== "meeting-answer") {
@@ -106,7 +105,8 @@ const actions: Record<string, string[]> = {
   "listen-meeting": ["join", "skip", "never"], "meeting-answer": ["send", "skip", "pause"],
   "watch-brief": ["confirm", "stop"], "watch-draft": ["send", "drop:not-ours", "drop:owner-decides", "drop:wrong", "drop:useless", "drop:self"], "watch-promote": ["auto", "draft"],
 };
-function click(purpose: string, action: { name?: string; value?: unknown; formValue?: unknown }) {
+export function intakeCardClick(purpose: string, action: { name?: string; value?: unknown; formValue?: unknown }) {
+  if (!Object.hasOwn(actions, purpose)) return action;
   const form = action.formValue as Record<string, unknown> | undefined;
   const act = String((action.value as { action?: string } | undefined)?.action ?? "");
   if (form && (action.name === "submit" || !act || act === "confirm" || act === "send") && (purpose === "watch-brief" || purpose === "watch-draft")) {
@@ -115,12 +115,3 @@ function click(purpose: string, action: { name?: string; value?: unknown; formVa
   }
   return { ...action, name: `opt_${actions[purpose].indexOf(act)}` };
 }
-for (const purpose of ["listen-meeting", "meeting-answer", "watch-brief", "watch-draft", "watch-promote"] as const) registerLegacyCard({
-  purpose,
-  convert(app, row) {
-    if (row.allowedUsers?.length !== 1 || findUser(app, row.allowedUsers[0])!.role === "observer") return null;
-    const input = intakeCardBehaviors.get(purpose)!.restore(app, row.payload, row.allowedUsers[0]);
-    return input ? { create: input } : null;
-  },
-  click: (_row, action) => click(purpose, action),
-});

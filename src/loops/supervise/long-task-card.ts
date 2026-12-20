@@ -51,7 +51,7 @@ declare module "../../kernel/modules/extension-points.ts" {
   }
 }
 
-/** The old supervisor callback and a rebound card use the same operation, permission and reply. */
+/** Direct notifications and progress questions share the same operations and permissions. */
 export async function supervisorCardAction(app: App, taskId: string, op: LongTaskCardOp | undefined, userId: string | null) {
   const task = getLongTask(app, taskId);
   if (task.userId !== userId || !canWrite(app, task.userId, task.spaceId)) return { toast: { type: "error", content: "只有任务发起人可以操作" } };

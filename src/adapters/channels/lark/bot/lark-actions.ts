@@ -128,10 +128,16 @@ async function actOnCard(app: App, data: any, nameOf: (openId: string) => Promis
   const named = /^(opt_\d+|answer|approve|reject)__(ci[a-z0-9]+)$/.exec(action.name ?? "");
   const earlyId = named?.[2] ?? (typeof value?.interactionId === "string" ? value.interactionId : null);
   let inter = messageId ? interactionForMessage(app, messageId) : null;
-  if (!inter && messageId && earlyId) {
-    const pending = getInteraction(app, earlyId);
+  const pending = !inter && messageId && earlyId ? getInteraction(app, earlyId) : null;
+  const card = inter ?? pending;
+  const ask = card?.purpose === "ask" ? one<{ handler: string | null; legacyCard: string | null }>(app.db,
+    "select json_extract(context,'$.handler') handler, json_extract(context,'$.legacyCard') legacyCard from asks where id=?", String(card.payload.askId)) : null;
+  // Retired cards cannot bind a message, notify a decider or mark a notification read.
+  if (card && (["mention-reply", "mention-reply-rest"].includes(card.purpose) || ask?.legacyCard != null))
+    return { toast: { type: "warning", content: "这张卡已失效" } };
+  if (pending) {
     const chatId = data.context?.open_chat_id;
-    if (pending?.purpose === "ask" && pending.status === "open" && !pending.messageId && pending.bot === currentBot() && (!pending.chatId || chatId === pending.chatId) &&
+    if (pending.purpose === "ask" && pending.status === "open" && !pending.messageId && pending.bot === currentBot() && (!pending.chatId || chatId === pending.chatId) &&
       pending.allowed.length && mayAct(app, pending.allowed, operator, data.operator?.user_id)) {
       bindInteraction(app, pending.id, messageId);
       inter = getInteraction(app, pending.id);
@@ -151,7 +157,7 @@ async function actOnCard(app: App, data: any, nameOf: (openId: string) => Promis
   const notificationId = (inter.payload as { notificationId?: unknown } | null)?.notificationId;
   if (typeof notificationId === "string") markReadIds(app, [notificationId]);
   const opName = operatorUser() === OWNER ? "本人" : await quickName(nameOf, operator);
-  const context = { app, inter, operator, operatorUser, messageId, action, value, named, notificationId, opName, nameOf };
+  const context = { app, inter, askHandler: ask?.handler, operator, operatorUser, messageId, action, value, named, notificationId, opName, nameOf };
   let handler = purposeHandlers.get(inter.purpose) ?? fallbackAction;
   if (handler === fallbackAction || inter.purpose === "model") {
     handler = isConversationModelCard(context) ? purposeHandlers.get("model")! : fallbackAction;

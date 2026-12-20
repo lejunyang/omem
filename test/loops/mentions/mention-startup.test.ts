@@ -7,17 +7,15 @@ import type { App } from "../../../src/core/app.ts";
 import { createRun, getRun, stopWorker } from "../../../src/kernel/agent/run/runs.ts";
 import { notify } from "../../../src/kernel/asks/notify.ts";
 import { modules, setModulesForTests, syncModules } from "../../../src/kernel/modules/host.ts";
-import { getInteraction, recordInteraction } from "../../../src/adapters/channels/lark/messages/lark-send.ts";
 import * as watches from "../../../src/loops/intake/listen-items.ts";
 import { queueMentions } from "../../../src/loops/mentions/mentions.ts";
 import type { MentionChannel } from "../../../src/loops/mentions/channel.ts";
 import * as state from "../../../src/loops/mentions/state.ts";
 import { testApp, testHome, writeHomeConfig } from "../../helpers.ts";
 
-it("启动先清旧草稿、划定关闭区间，再恢复关注、监听和启动模块；每次只同步一次", async () => {
+it("启动先清待发通知里的草稿、划定关闭区间，再恢复关注、监听和启动模块；每次只同步一次", async () => {
   const home = testHome({ modules: { disabled: ["lark"] } });
   const app = testApp(home);
-  const card = recordInteraction(app, { purpose: "mention-reply", messageId: null, chatId: null, conversationId: null, runId: null, allowed: ["owner"], payload: {} });
   const old = createRun(app, { kind: "mention", title: "旧的待运行分诊", userId: "owner", input: {} });
   const note = notify(app, { title: "旧提醒", body: "示例", replyDraft: "示例草稿", runId: old.id, userId: "owner" }, { push: false });
   app.db.close();
@@ -30,7 +28,6 @@ it("启动先清旧草稿、划定关闭区间，再恢复关注、监听和启�
   const order: string[] = [];
   const observe = (running: App, boundary: string) => {
     order.push(boundary);
-    expect(getInteraction(running, card)?.status).toBe("expired");
     const context = JSON.parse(one<{ context: string }>(running.db, "select context from notifications where id=?", note.id)!.context);
     expect(context.replyDraft).toBeUndefined();
     expect(context.quiet).toContain("已关闭");

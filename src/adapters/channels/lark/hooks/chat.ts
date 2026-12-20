@@ -2,13 +2,11 @@ import { larkConfig } from "../module/config.ts";
 import { registerAssistantChannel, registerChatWatch, registerChatModelCard } from "../../../../loops/chat/channel-points.ts";
 import { saveConfig } from "../../../../core/config.ts";
 import { one } from "../../../../core/db.ts";
-import { onModuleSync } from "../../../../kernel/modules/sync.ts";
 import { larkBotInfo } from "../messages/lark-send.ts";
 import { checkLarkApp, saveLarkSecret, registerLarkBot } from "../lark-setup.ts";
 import { watchChat, unwatchChat } from "../messages/lark-watch.ts";
 import { modelCard } from "../bot/lark-model-card.ts";
 import { chatContext } from "../bot/lark-bots.ts";
-import { registerLegacyCard, type LegacyCard } from "../cards/legacy-cards.ts";
 
 registerAssistantChannel("lark", {
   id: "lark",
@@ -40,12 +38,3 @@ registerChatWatch("lark", { channel: "lark", watch: watchChat, unwatch: unwatchC
   // With chatContext's default channel (`lark`) also for another bot's conversation, as front-separate.ts read it before.
   chatContext: (app, chatId, topicId) => chatContext(app, chatId, topicId) });
 registerChatModelCard("lark", { channel: "lark", modelCard });
-
-// Backend, model and effort can be changed repeatedly, repainting this same card each time.
-// Keep the model purpose on its existing callback until questions support that interaction.
-export const modelLegacyCard: LegacyCard = { purpose: "model", convert: () => null, click: (_row, action) => action };
-let undo: (() => void) | undefined;
-onModuleSync(enabled => {
-  undo?.();
-  undo = enabled.some(m => m.id === "lark") ? registerLegacyCard(modelLegacyCard) : undefined;
-});

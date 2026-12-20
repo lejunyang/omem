@@ -4712,7 +4712,7 @@ TraeX 与其他 ACP 的清理补验：
 
 | # | 步骤 | 期望 | 状态 |
 | --- | --- | --- | --- |
-| 43a | 有人找你的草稿卡片上点“不发：太啰嗦”（或“没有结论”“不用回”“我自己回”） | 卡片变成“没有回复”，写明原因；`reply_samples` 里这条的 `decision = dropped`、`reason` 是点的那一项；设置 → 代你回复 → 有人找你 的统计里“没发”和原因各加一 | `test/loops/mentions/reply-learn.test.ts` 覆盖记录与统计；真实卡片的按钮回调待验 |
+| 43a | 有人找你的草稿卡片上选“内容不合适”（或“没有结论”“不用回”“我自己回”），点“不发” | 卡片变成“没有回复”，写明原因；`reply_samples` 里这条的 `decision = dropped`、`reason` 是点的那一项；设置 → 代你回复 → 有人找你 的统计里“没发”和原因各加一 | `test/loops/mentions/reply-learn.test.ts` 覆盖记录与统计；真实卡片的按钮回调待验 |
 | 43b | 同一个人之后又找本人，交给助手处理 | 处理运行的任务里有“本人以往怎么回”：近 60 天草稿的去向、这个人上次的问题和本人实际回的话（或“本人没回”）；分诊材料里有“本人以往回不回”一行 | `test/loops/mentions/reply-learn.test.ts`；真实模型下草稿是否变短、少拟待看几天的统计 |
 | 43c | 本人自己的回复攒到 5 条以后，助手拟了一段远长于平时的回复 | `reply_to_asker` 第一次被拒，提示本人通常多少字、让它改短；原样再交一次通过 | 代码检查；待真机 |
 | 43d | 本人在对方消息后 24 小时内自己在那个会话里回了话（不带 `/ai` 署名的） | 样本的 `owner_reply` 是这段话；过了 24 小时没回的记为“没回”；omem 替本人发出的带署名回复不算本人自己的话 | `test/loops/mentions/reply-learn.test.ts` |
@@ -5568,7 +5568,7 @@ PATH 上 aad 先找到的是 osdk 的 shim（在宿主上能用）时，执行�
 | mr-02 | 同上，但本人在草稿卡发出以后才在话题里回 | 采集读到那条后卡片变灰，标“你已经自己回了”，有本人那句开头和“打开原消息”；卡片上没有按钮；待办里不再有这张卡 | `test/loops/mentions/lark-mentions.test.ts`；真实卡片待验 |
 | mr-03 | 草稿卡下拉选“结论不对”、写一句“名单上周改过”，点“不发” | 卡片写“决定不发（结论不对）：名单上周改过”和“记下了：之后处理群里找你的消息时先核对……”；下一次同一类会话的处理任务开头有“本人最近说你查得不对的” | `test/loops/mentions/reply-learn.test.ts` |
 | mr-04 | 群里的草稿连续 5 次点“不用回 / 我自己回”（或自己先回了） | 第 5 次的卡片写 7 天内群里找你的消息不再拟回复并有“还是继续拟”；设置 → 代你回复 → 有人找你 的“飞书群里”一行显示同样的话和按钮；这期间群里有人找你只有提醒；点“还是继续拟”后恢复，审计有 `mention-reply.rest-end` | `test/loops/mentions/reply-ladder.test.ts`、`test/loops/mentions/lark-mentions.test.ts` |
-| mr-05 | 旧的草稿卡（一排“不发：…”按钮）点“不发：太啰嗦” | 照旧生效 | `test/loops/mentions/lark-mentions.test.ts` |
+| mr-05 | 升级到 0298 后，分别点旧回复草稿、“还是继续拟”和旧卡改绑的提问。换一个人再点 | 点击者只看到“这张卡已失效”。核对数据库写入数和异常日志均为零。重复执行迁移，记录保持原样 | `test/adapters/channels/lark/cards/legacy-cards.test.ts` |
 
 ## 事项通知（2026-12-03，docs/v2/context/item-maintenance.md“事项通知”）
 
@@ -5732,7 +5732,7 @@ PATH 上 aad 先找到的是 osdk 的 shim（在宿主上能用）时，执行�
 | hl-11 | 再读一次位置没变的知识库节点；把它挪到另一个节点下 | 前者目录树缓存还在；后者重建 | `test/context/sources/node-levels-pass.test.ts` |
 | hl-12 | 一个仓库空间跟着几个分支，看每小时第 5 分的 repo-sync 前后的服务日志；让一个交办分支过期，清退核对途中重启；从另一台设备发一次远程升级 | 同一个共享仓库这一轮只跑一次 `for-each-ref`，同步期间计时器和请求照常响应，卡顿日志里没有几十秒的 git；分支索引的文件（子目录、中文、换行文件名、大小上限、二进制过滤）和以前一样；重启后接着核对，把材料引用迁到基线，已删的小索引不再重复报过期；等升级脚本期间服务照常响应，超时、输出截断和退出码和以前一样 | `test/loops/coding/git/git-refs.test.ts`、`test/kernel/peers/peer-sh.test.ts`、`test/context/sources/code-index.test.ts`；手动 |
 | hl-13 | 在有几个十几 MB 群聊的空间里用常见词 `scan`，再带时间段和回放时间点各扫一次；让读进程超时；用精确地址、唯一后缀、多个同后缀分别 `read_source`；打开大空间的详情，删一个空空间和一个只有切块的空间 | 卡顿日志里没有 scan 的长停顿，命中行、上下文、记忆和统计与以前一致，回放时间点之后的行照常藏起；超时时提示缩小空间、时间段或换更具体的词，不返回空结果；精确地址不起后缀查询，后缀多候选照常报；空间详情计数和逐表 count 相同；空空间直接删、不做完整计数，只有切块的空间被拒；飞书阅读范围同步的结果不变，公开范围查询走 `sources_doc_token` | `test/context/search/stall-queries.test.ts`、`test/kernel/identity/spaces.test.ts`、`test/kernel/identity/connections/chat-readers.test.ts` |
-| hl-14 | 在数据目录里手改一个技能的 SKILL.md 后发起一次运行；在技能页停用、删除另一个技能；升级后打开 设置 → 定时任务 | 运行看到改后的说明，停用和删除立即生效；高频任务仍显示“每 N 分钟”，下次运行时间不在整点，repo-sync 在每小时第 5 分；本人改过间隔的任务保持原样；整点附近不再连着出现多条 `schedule …` 卡顿 | `test/context/skills/skill-cache.test.ts`、`test/kernel/runs/schedule-stagger.test.ts`；手动 |
+| hl-14 | 在数据目录里手改一个技能的 SKILL.md 后发起一次运行；在技能页停用、删除另一个技能；升级后打开 设置 → 定时任务 | 运行看到改后的说明，停用和删除立即生效；新建的高频任务显示“每 N 分钟”，默认错开整点，repo-sync 在每小时第 5 分。已有定时保留原来的 cron 和开关。用默认配置新建的任务在整点附近没有连续的 `schedule …` 卡顿 | `test/context/skills/skill-cache.test.ts`、`test/kernel/runs/schedule-stagger.test.ts`；手动 |
 | hl-15 | 服务跑一阵后看 `omem diag` 的 `memory.spawner`，抓一次飞书知识库；`kill -9` 辅助进程；再 `kill -STOP` 新的那个；同时读几篇图多的飞书文档 | `pid` 是常驻的小进程（RSS 几十 MB），`handled` 随 lark-cli 和 git 调用增长、`direct` 不涨；kill 后下一次调用照常成功，`crashes` 加 1、`pid` 换新；STOP 后在等的调用在时限过后约 20 秒内报“辅助进程没有响应”，之后换新进程照常成功；同时跑的 `+media-download` 不超过 4 个；卡顿来源里不再有起 lark-cli 的几十毫秒停顿 | `test/kernel/runs/spawner.test.ts`、`test/kernel/runs/spawner-wedge.test.ts`、`test/adapters/channels/lark/docs/lark-docs.test.ts`；手动 |
 | hl-16 | 在设了目录定级的空间里连续进同一个群的消息、加新月份存档、加几个代码文件；再删除一条、把一条移到别的空间、改一个聊天的类型 | 前三步 `/api/diag` 的 `eventLoop.catalog.builds` 不增加，`patched` / `same` 增加，新月份存档几秒内拿到群的定级；后三步之后目录页和重启后整棵重建看到的一样 | `test/context/sources/catalog-incremental.test.ts` |
 | hl-17 | 在一个上万行的群聊材料上追加一条消息；再编辑一条中间的旧消息 | 追加后 `chunks` 里除最后一两块外 id 和向量都不变，编辑只重写涉及的窗口；切块结果和对整段文本重新切块完全一致；采集时不再整段读出这个群聊材料 | `test/context/sources/chat/chat-index.test.ts` |

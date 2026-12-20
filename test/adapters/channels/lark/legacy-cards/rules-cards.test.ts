@@ -6,7 +6,6 @@ import { createRun, getRun } from "../../../../../src/kernel/agent/run/runs.ts";
 import { syncModules } from "../../../../../src/kernel/modules/host.ts";
 import { getInteraction, recordInteraction, setLarkClient } from "../../../../../src/adapters/channels/lark/messages/lark-send.ts";
 import { handleCardAction } from "../../../../../src/adapters/channels/lark/bot/lark-actions.ts";
-import { legacyCardFor } from "../../../../../src/adapters/channels/lark/cards/legacy-cards.ts";
 import { start as larkStart } from "../../../../../src/adapters/channels/lark/module/start.ts";
 import { setLarkCliForTests } from "../../../../../src/adapters/channels/lark/lark-cli.ts";
 import { getProbe } from "../../../../../src/loops/rules/probes/probes.ts";
@@ -26,7 +25,7 @@ beforeEach(() => {
   requests.length = 0;
   setLarkClient({ im: { message: { create: async () => { requests.push("create"); return { code: 0 }; }, patch: async () => { requests.push("patch"); return { code: 0 }; } } } });
   setLarkCliForTests(async () => ({ code: 0, data: {} }));
-  // The real module start still migrates; its connection and unrelated recovery jobs stay local.
+  // Exercise module startup with a local client and no recovery jobs.
   vi.spyOn(bot, "startLarkBot").mockResolvedValue({ stop() {} } as never);
   vi.spyOn(docs, "resumeRefresh").mockReturnValue(false);
   vi.spyOn(wiki, "resumeCrawls").mockImplementation(() => {});
@@ -50,12 +49,10 @@ function oldCard(kind: Kind, allowed = ["ou_owner"], payload?: Record<string, un
   return { id, messageId, job };
 }
 const click = (card: { messageId: string }, act: string, who = "ou_owner") => handleCardAction(app, { operator: { open_id: who }, context: { open_message_id: card.messageId }, action: { value: { action: act } } });
-const askIds = (card: string) => all<{ id: string }>(app.db, "select id from asks where json_extract(context, '$.legacyCard') = ? order by created_at,id", card).map(a => a.id);
-it.each<Kind>(["rule-script", "probe-proposal"])("%s 完整材料仍留旧路，两次真实模块启动不重发、不改卡", async kind => {
+it.each<Kind>(["rule-script", "probe-proposal"])("%s 两次模块启动后仍保留原卡", async kind => {
   const card = oldCard(kind); const before = getInteraction(app, card.id)!;
   await start(); await start();
-  expect(getInteraction(app, card.id)).toEqual(before); expect(askIds(card.id)).toEqual([]);
-  expect(legacyCardFor(kind)?.convert(app, { ...before, allowedUsers: ["owner"] })).toBeNull();
+  expect(getInteraction(app, card.id)).toEqual(before);
   expect(requests).toEqual([]);
 });
 it.each<Kind>(["rule-script", "probe-proposal"])("%s 缺少 payload 或外部审批人仍保留原卡", async kind => {
@@ -64,7 +61,6 @@ it.each<Kind>(["rule-script", "probe-proposal"])("%s 缺少 payload 或外部审
   const before = [getInteraction(app, missing.id), getInteraction(app, external.id)];
   await start(); await start();
   expect([getInteraction(app, missing.id), getInteraction(app, external.id)]).toEqual(before);
-  expect(askIds(missing.id)).toEqual([]); expect(askIds(external.id)).toEqual([]);
 });
 it.each([ ["rule-script", "approve"], ["rule-script", "decline"], ["probe-proposal", "save"], ["probe-proposal", "drop"] ] as const)("%s 升级后旧按钮 %s 的权限、提醒和效果仍相同", async (kind, act) => {
   const card = oldCard(kind); await start();
@@ -77,7 +73,6 @@ it.each([ ["rule-script", "approve"], ["rule-script", "decline"], ["probe-propos
   expect(getInteraction(app, card.id)?.status).toBe("done");
   if (kind === "rule-script") expect(getRun(app, card.job!.id).input.approval).toMatchObject({ status: act === "approve" ? "approved" : "declined", decidedBy: "本人" });
   else expect(getProbe(app, proposal.name)?.via ?? null).toBe(act === "save" ? "proposal" : null);
-  expect(askIds(card.id)).toEqual([]);
 });
 it.each<Kind>(["rule-script", "probe-proposal"])("%s 外部审批人只让原来的人答，效果只做一次", async kind => {
   const card = oldCard(kind, ["ou_external"]); await start();
@@ -99,12 +94,11 @@ function oldFirstLook(allowed = ["ou_owner"]) {
   const id = recordInteraction(app, { messageId, chatId: "oc_example", conversationId: null, runId: look.id, purpose: "first-look", allowed, payload, bot: "main" });
   return { id, messageId, payload };
 }
-it("先看一眼保留旧路，多次按钮和原地修改仍按当前 payload 生效", async () => {
+it("先看一眼多次点击和原地修改仍按当前 payload 生效", async () => {
   const replies: string[] = [];
   setLarkClient({ im: { message: { reply: async ({ data }: any) => { replies.push(data.content); return { code: 0, data: { message_id: "om_reply" } }; } } } });
   const card = oldFirstLook(); await start(); await start();
-  expect(getInteraction(app, card.id)?.purpose).toBe("first-look"); expect(askIds(card.id)).toEqual([]);
-  expect(legacyCardFor("first-look")?.convert(app, { ...getInteraction(app, card.id)!, allowedUsers: ["owner"] })).toBeNull();
+  expect(getInteraction(app, card.id)?.purpose).toBe("first-look");
   expect((await click(card, "share", "ou_reader")).toast.type).toBe("error");
   const attempts = await Promise.all([click(card, "share"), click(card, "share")]);
   expect(attempts.filter(r => r.toast.content === "已发到群里")).toHaveLength(1); expect(replies).toHaveLength(1);
@@ -122,7 +116,7 @@ it("先看一眼处理失败仍可再答；空 allowed 的接着查照旧拒绝"
   expect((await click(card, "share")).toast.content).toContain("没有办成"); expect(getInteraction(app, card.id)?.status).toBe("open");
   failing = false; expect((await click(card, "share")).toast.content).toBe("已发到群里");
   const unknown = oldFirstLook([]); const before = getInteraction(app, unknown.id); await start(); await start();
-  expect(getInteraction(app, unknown.id)).toEqual(before); expect(askIds(unknown.id)).toEqual([]);
+  expect(getInteraction(app, unknown.id)).toEqual(before);
   const reply = await handleCardAction(app, { operator: { open_id: "ou_owner" }, context: { open_message_id: unknown.messageId }, action: { name: "submit", form_value: { direction: "核对模板" } } });
   expect(reply.toast.content).toBe("无法确认卡片的主人"); expect(getInteraction(app, unknown.id)?.status).toBe("open");
 });

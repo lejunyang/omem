@@ -55,7 +55,7 @@ export function setup() {
   run(app.db, "insert into lark_meetings(meeting_id,meeting_no,topic,status,started_at,updated_at,chat_id,chat_name,started_by,context_id) values('m_a','123456789','方案评审','seen',?,?,'oc_a','项目 A 群','小王',?)", new Date().toISOString(), new Date().toISOString(), c.id);
   const row = meetingRow(app, "m_a")!;
   const d = { kind: "question" as const, meetingId: "m_a", topic: "方案评审", bot: "main", botName: "小助理", runId: "", asker: "小王", question: "上线时间定了吗？", answer: "定在周一。" };
-  const inter = (handler: string) => one<{ id: string; message_id: string; payload: string }>(app.db, "select id,message_id,payload from card_interactions where purpose='ask' and json_extract(payload,'$.legacyPurpose')=? order by created_at desc,rowid desc limit 1", handler)!;
+  const inter = (handler: string) => one<{ id: string; message_id: string; payload: string }>(app.db, "select id,message_id,payload from card_interactions where purpose='ask' and (select json_extract(context,'$.handler') from asks where id=json_extract(card_interactions.payload,'$.askId'))=? order by created_at desc,rowid desc limit 1", handler)!;
   const click = (handler: string, action: string, operator = "ou_owner", form?: Record<string, unknown>) => handleCardAction(app, { operator: { open_id: operator }, context: { open_message_id: inter(handler).message_id }, action: { value: { action }, ...(form ? { name: "submit", form_value: form } : {}) } }, async () => "小林");
   return { app, c, row, d, requests, inter, click };
 }
