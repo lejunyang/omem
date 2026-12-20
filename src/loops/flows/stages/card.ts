@@ -103,7 +103,7 @@ export function stageCardText(card: StageCard) {
 }
 
 export function flowEvidenceLinks(app: App, itemId: string, evidence: string[]) {
-  return [...new Set(evidence.map(ref => /^(src|msg):/.test(ref) ? `[看原文](${ref})` : ref.startsWith("object:") ? `[看事项上的对象](${webLink(app, `#/work/${itemId}`)})` : ref.startsWith("design:") ? `[看方案](${webLink(app, `#/designs/${ref.slice(7)}`)})` : `[看运行](${webLink(app, `#/runs/${ref.replace(/^(run:|code-work:)/, "")}`)})`))].join("　");
+  return [...new Set(evidence.map(ref => /^(src|msg):/.test(ref) ? `[看原文](${ref})` : ref.startsWith("object:") ? `[看事项上的对象](${webLink(app, `#/work/${itemId}`)})` : ref.startsWith("design:") ? `[看方案](${webLink(app, `#/design/${ref.slice(7)}`)})` : `[看运行](${webLink(app, `#/runs/${ref.replace(/^(run:|code-work:)/, "")}`)})`))].join("　");
 }
 
 export function stageCardActions(ask: Ask) {
