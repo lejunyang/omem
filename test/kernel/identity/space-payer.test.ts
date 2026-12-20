@@ -1,8 +1,10 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { AgentProfile } from "../../../src/core/config.ts";
-import { createUser, personalSpaceId } from "../../../src/core/users.ts";
+import { createUser, personalSpaceId, updateUser } from "../../../src/core/users.ts";
+import * as credentials from "../../../src/kernel/agent/credentials/credentials.ts";
 import { selectedMemberAccount } from "../../../src/kernel/agent/accounts/accounts.ts";
 import { recordRunAI, runAccount } from "../../../src/kernel/agent/accounts/run-account.ts";
+import { planSpaceWork, recordIsolation } from "../../../src/kernel/agent/run/profiles.ts";
 import { createRun } from "../../../src/kernel/agent/run/runs.ts";
 import { runSubjects } from "../../../src/kernel/identity/run-subjects.ts";
 import { payerCandidates, spaceWorkPayer } from "../../../src/kernel/agent/accounts/space-payer.ts";
@@ -51,6 +53,36 @@ describe("background work in a member's personal space", () => {
     expect(spaceWorkPayer(app, { kind: "wiki-write", userId: "owner", spaceId: space }, null)).toBeNull();
     app.config.agents.members.spaceWork.own = false;
     expect(spaceWorkPayer(app, { kind: "wiki-write", userId: "owner", spaceId: space }, [space])).toBeNull();
+  });
+
+  it("核对个人空间时检查空间成员的登录，保留运行发起人的身份，等待中权限变化就停止", () => {
+    const { app, member, space } = setup();
+    const work = planSpaceWork(app, { userId: "owner", role: "wiki-checker", spaceId: space, runId: null, task: "核对" }, "quality-audit", false)!;
+    logins.add(`${member.id}:traex`);
+    used.set("traex", 20);
+    const [own, fallback] = payerCandidates(app, work.payer, [traex], work.named).list;
+    const start = (p: AgentProfile) => recordIsolation(app, null, "owner", p, work);
+    expect(() => start(own)).not.toThrow();
+    expect(() => start(fallback)).not.toThrow();
+    const credential = { holder: member.id, requester: member.id, backend: traex.id, kind: "example" };
+    const use = (holder: string, requester: string) => ({ ...own, [credentials.credentialUse]: { ...credential, holder, requester } });
+    const valid = vi.spyOn(credentials, "mayUseCredential").mockReturnValue(true);
+    try {
+      expect(() => start(use(member.id, member.id))).not.toThrow();
+      expect(() => start(use("other", member.id))).toThrow(/凭据/);
+      expect(() => start(use(member.id, "other"))).toThrow(/凭据/);
+      valid.mockReturnValue(false);
+      expect(() => start(use(member.id, member.id))).toThrow(/凭据/);
+    } finally { valid.mockRestore(); }
+    expect(() => recordIsolation(app, null, "owner", own)).toThrow();
+    used.set("traex", 95);
+    expect(() => start(fallback)).toThrow(/不能再使用/);
+    logins.clear();
+    expect(() => start(own)).toThrow(/登录已变化/);
+    logins.add(`${member.id}:traex`);
+    updateUser(app, member.id, { disabled: true });
+    expect(() => start(own)).toThrow(/成员权限已变化/);
+    expect(() => start(fallback)).toThrow(/成员权限已变化/);
   });
 
   it("goes to the member's own logins first, then the owner's only where named or plentiful", () => {
