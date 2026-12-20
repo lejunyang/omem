@@ -76,6 +76,22 @@ async function saveItemDays(kind: string, raw: string) {
   if (!Number.isFinite(n) || n < 1 || n > 365) return toast("天数要在 1 到 365 之间", "error");
   await saveItems({ days: { ...config.value.items.days, [kind]: n } });
 }
+/** work.teamLines (src/context/items/members/team-line-ask.ts): asking the people on shared lines about progress. Only the instance owner turns `ask` on. */
+const TEAM_ASK: Record<string, { label: string; hint: string }> = {
+  off: { label: "不问", hint: "默认。共同的线上的事卡住或快到期时，不去问人。" },
+  group: { label: "在相关的群里问", hint: "机器人在事项关联的群里 @ 它的人问一句；没有关联群、或人不在群里的事不问。" },
+  "group-and-private": { label: "群里问不到时私聊问", hint: "先在相关的群里问；群里问不到时，私聊问开着“推到飞书”的人。" },
+};
+const TEAM_DEFAULTS = { ask: "off", stallDays: 5, repeatDays: 2, perPersonDay: 3 };
+async function saveTeamLines(patch: Record<string, unknown>, note: string) {
+  const work = config.value.work ?? {};
+  await saveConfig({ work: { ...work, teamLines: { ...TEAM_DEFAULTS, ...(work.teamLines ?? {}), ...patch } } }, note);
+}
+async function saveTeamNum(key: "stallDays" | "repeatDays" | "perPersonDay", raw: string) {
+  const n = Math.round(Number(raw));
+  if (!Number.isFinite(n) || n < 1 || n > 365) return toast("要填 1 到 365 之间的整数", "error");
+  await saveTeamLines({ [key]: n }, key === "stallDays" ? `${n} 天没进展算卡住` : key === "repeatDays" ? `同一件事隔 ${n} 天再问` : `每人每天最多问 ${n} 件`);
+}
 </script>
 
 <template>
@@ -150,6 +166,23 @@ async function saveItemDays(kind: string, raw: string) {
       </SetRow>
       <SetRow label="你回过话的交给助理判断是否已办" hint="在来源会话里回过话、回了表情的事项；DONE 表情直接关">
         <UiCheckbox :model-value="config.items.infer" switch aria-label="你回过话的事项交给助理判断是否已办" @change="(v) => saveItems({ infer: v })" />
+      </SetRow>
+    </SetCard>
+
+    <SetCard v-if="featureOn('lines') && config.work" id="set-team-line-ask" title="团队线问进度" :keys="['work']">
+      <template #help>共同的线上有事卡住或快到期时，机器人每天在事项相关的群里问一句它的人，回答记进事项。默认关着；每条线还能在它的“人和群”里单独关掉，成员可以在账号页设自己不被问的时段。</template>
+      <SetRow :keys="['work.teamLines.ask']" label="问不问、在哪问">
+        <template #hint>{{ TEAM_ASK[config.work.teamLines?.ask ?? 'off']?.hint }}</template>
+        <UiSegmented :model-value="config.work.teamLines?.ask ?? 'off'" size="sm" aria-label="团队线问进度" :options="Object.entries(TEAM_ASK).map(([value, o]) => ({ value, label: o.label }))" @change="(v) => saveTeamLines({ ask: v }, TEAM_ASK[v].label === '不问' ? '团队线不再问进度' : `团队线问进度：${TEAM_ASK[v].label}`)" />
+      </SetRow>
+      <SetRow label="几天没进展算卡住" :off="(config.work.teamLines?.ask ?? 'off') === 'off'">
+        <input class="input set-num" type="number" inputmode="numeric" min="1" max="365" aria-label="几天没进展算卡住" :value="config.work.teamLines?.stallDays ?? 5" @change="saveTeamNum('stallDays', ($event.target as HTMLInputElement).value)" />
+      </SetRow>
+      <SetRow label="同一件事隔几天再问" :off="(config.work.teamLines?.ask ?? 'off') === 'off'">
+        <input class="input set-num" type="number" inputmode="numeric" min="1" max="365" aria-label="同一件事隔几天再问" :value="config.work.teamLines?.repeatDays ?? 2" @change="saveTeamNum('repeatDays', ($event.target as HTMLInputElement).value)" />
+      </SetRow>
+      <SetRow label="每人每天最多问几件" hint="几条线加起来算" :off="(config.work.teamLines?.ask ?? 'off') === 'off'">
+        <input class="input set-num" type="number" inputmode="numeric" min="1" max="365" aria-label="每人每天最多问几件" :value="config.work.teamLines?.perPersonDay ?? 3" @change="saveTeamNum('perPersonDay', ($event.target as HTMLInputElement).value)" />
       </SetRow>
     </SetCard>
 

@@ -74,6 +74,13 @@ it("按人统计全部可见事项，按逾期、停滞天数、临期排序，�
   expect(v.items[3]).toMatchObject({ waitingOn: "等外部确认", blockedBy: null });
   expect(v.waits).toEqual([{ from: "xw", to: "xl", itemIds: ["late", "stalled"] }]);
   expect(v.more).toBe(false);
+  // 不带天数时跟着设置走：和每天问进度用的是同一个门槛。
+  const before = app.config.work.teamLines.stallDays;
+  app.config.work.teamLines.stallDays = 8;
+  try {
+    expect(teamLineOverview(app, line.id, "xw", now).people.map(p => p.stalled)).toEqual([0, 1]);
+    expect(teamLineOverview(app, line.id, "xw", now, 5).people.map(p => p.stalled)).toEqual([1, 1]);
+  } finally { app.config.work.teamLines.stallDays = before; }
 });
 
 it("按最后一条进展算天数，只有系统事件时用更新时间，刚好到门槛时还没超过", () => {
