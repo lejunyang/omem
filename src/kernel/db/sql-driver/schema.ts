@@ -18,8 +18,8 @@ import type { TextRanking } from "../../../context/search/postgres/postgres-text
  */
 export const SCHEMA_TABLE = "omem_schema_version";
 export const SCHEMA_MIGRATIONS_TABLE = "omem_schema_migrations";
-/** The SQLite migration count of the first PostgreSQL baseline: no PostgreSQL database is older. */
-export const POSTGRES_FIRST_VERSION = 264;
+/** Fixed upgrade floor. Every later SQLite migration needs a PostgreSQL script. */
+export const POSTGRES_FIRST_VERSION = 296;
 export const requiredVersion = () => migrations.length;
 export const INIT_COMMAND = "omem setup database --init";
 export const MIGRATE_COMMAND = "omem setup database --migrate";
@@ -231,10 +231,7 @@ export function migrateSchema(driver: PostgresDriver, options: { dir?: string; r
       throw error;
     }
   }
-  driver.tx(() => {
-    driver.nativeScript(readFileSync(join(dir, "migrations", "0297-compat-indexes.sql"), "utf8"));
-    driver.nativeScript(`create table if not exists ${MODULE_VERSIONS_TABLE} (module text primary key, version integer not null, updated_at text not null)`);
-  });
+  driver.tx(() => driver.nativeScript(`create table if not exists ${MODULE_VERSIONS_TABLE} (module text primary key, version integer not null, updated_at text not null)`));
   for (const m of modules()) {
     const chain = m.migrations ?? [];
     const from = Number(driver.native(`select version from ${MODULE_VERSIONS_TABLE} where module = $1`, [m.id])[0]?.version ?? 0);
