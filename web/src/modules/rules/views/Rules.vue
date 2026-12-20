@@ -1,7 +1,8 @@
 <script setup lang="ts">
 import { moduleOn } from "../../../lib/caps";
 import RichText from "../../../ui/RichText.vue";
-import { reactive } from "vue";
+import { computed, reactive } from "vue";
+import RuleReplay from "../components/RuleReplay.vue";
 import Icon from "../../../ui/Icon.vue";
 import RuleTabs from "../components/RuleTabs.vue";
 import RuleConditions from "../components/RuleConditions.vue";
@@ -41,6 +42,13 @@ const {
   objectStatuses, setObjectKind, toggleObjectChange, toggleOmemType, toggleObjectStatus, fieldOps,
   meetingSpecOptions, onTrigger, toggleBot,
 } = useRuleActions(editor);
+/** 草稿按保存时的写法交给对比（空间也带上，否则旧版的空间会让结果看起来都变了）；还没建好的新群会话不带。 */
+const replayDraft = computed(() => {
+  const f = form.value;
+  if (!f) return null;
+  const conversation = f.conversationId && !f.conversationId.startsWith("group:") ? { conversationId: f.conversationId } : {};
+  return { spaceId: f.spaceId, ...conversation, name: f.name || "对比", description: f.description || "对比", trigger: f.trigger, conditions: f.conditions, judge: f.judge, judgeWith: f.judgeWith, actions: f.actions };
+});
 const SPACE_HINT = "消息和第一次看到的群只看这个空间的会话，文档变化只看这个空间的文档，对象状态变化只看这个空间的事项，会议记录放进这个空间；交给 Agent 时它默认在这个空间里查资料，读不到别的空间的工作文件（两个空间相关时除外）。全局规则不限空间，在每个空间的规则列表里都会列出。";
 </script>
 
@@ -617,6 +625,7 @@ const SPACE_HINT = "消息和第一次看到的群只看这个空间的会话，
               <div v-if="m.action">入会方式：{{ m.action }}</div>
             </div>
           </template>
+          <RuleReplay v-if="form.id && dirty && !isFollow && replayDraft" :rule-id="form.id" :rule="replayDraft" :chat-id="testChat" />
         </section>
 
         </template>

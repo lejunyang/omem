@@ -3,6 +3,7 @@ import { loadModelNames, modelLabel } from "../lib/model-names";
 import DecisionCalibration from "../../insights/components/DecisionCalibration.vue";
 import DecisionTiers from "./decision/DecisionTiers.vue";
 import DecisionPlan from "./decision/DecisionPlan.vue";
+import DecisionNoJudge from "./decision/DecisionNoJudge.vue";
 import HelpText from "../../../ui/HelpText.vue";
 import Skeleton from "../../../ui/Skeleton.vue";
 import { computed, onMounted, ref, watch } from "vue";
@@ -517,6 +518,7 @@ const noProviders = computed(() => cat.value && cat.value !== "decision" && prov
         </div>
         <UiCheckbox :model-value="catValue.gatekeeper !== false" switch @change="(v) => setCat({ gatekeeper: v })">访客提问的把关先用决策模型（拒绝时回固定的一句话；关掉则由“访客提问把关”角色判断）</UiCheckbox>
         <p class="muted small">规则的 AI 判断在每条规则里选“决策模型优先”或“通用模型”，默认决策模型优先。</p>
+        <DecisionNoJudge :tasks="catValue.tasks" @save="(tasks) => setCat({ tasks }, '已保存轻判拿不到结论时的做法')" />
       </template>
       <template v-else>
         <div class="grid2">

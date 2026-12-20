@@ -9,7 +9,7 @@ import UiCheckbox from "../../../ui/UiCheckbox.vue";
 import UiSegmented from "../../../ui/UiSegmented.vue";
 import UiSelect from "../../../ui/UiSelect.vue";
 import VirtualList from "../../../ui/VirtualList.vue";
-import { isPlanTask } from "../../agent/lib/decision-plan";
+import { isPlanTask, memberTask } from "../../agent/lib/decision-plan";
 import { modelLabel } from "../../agent/lib/model-names";
 import DecisionRecordSheet from "../components/DecisionRecordSheet.vue";
 import { DECISION_SCENES, type DecisionReport } from "../../../../../src/kernel/asks/decision-scenes";
@@ -30,9 +30,12 @@ const PAGE = 100;
 
 const str = (v: unknown) => (typeof v === "string" ? v : "");
 const task = computed(() => str(route.query.task));
+// 分诊和“本人已经知道”的旧记录只有场景没有任务：按任务筛的用任务，否则用场景。成员看不到只有本人一层的任务。
 const planLink = computed(() => {
-  const query: Record<string, string> = { card: "decision-plan", ...(isPlanTask(task.value) ? { task: task.value } : {}) };
-  return !state.me || state.me.role === "owner" ? { path: "/settings", query: { tab: "agents", section: "decision", ...query } } : { path: "/account", query };
+  const owner = !state.me || state.me.role === "owner";
+  const which = [task.value, scene.value].find((t) => (owner ? isPlanTask(t) : memberTask(t)));
+  const query: Record<string, string> = { card: "decision-plan", ...(which ? { task: which } : {}) };
+  return owner ? { path: "/settings", query: { tab: "agents", section: "decision", ...query } } : { path: "/account", query };
 });
 const scene = computed(() => str(route.query.scene));
 const model = computed(() => str(route.query.model));
