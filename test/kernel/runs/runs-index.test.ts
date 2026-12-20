@@ -1,14 +1,13 @@
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { DatabaseSync } from "node:sqlite";
 import { expect, it } from "vitest";
-import { migrations, run } from "../../../src/core/db.ts";
+import { run } from "../../../src/core/db.ts";
 import { ensurePersonalSpace } from "../../../src/core/spaces.ts";
 import { codeChainRounds } from "../../../src/loops/coding/tasks/code-chain.ts";
 import { lastRound } from "../../../src/loops/coding/tasks/code-tasks.ts";
 import { createRun, runUser } from "../../../src/kernel/agent/run/runs.ts";
-import { openHome, pgMode } from "../../helpers.ts";
+import { openHome } from "../../helpers.ts";
 import { postgresPlan, sqlitePlan, usesIndex } from "../../db-backends.ts";
 
 // The shapes the coding loop uses (code-tasks.ts lastRound, code-loop.ts advanceWork and the split
@@ -22,17 +21,8 @@ const SHAPES = [
   "select id from runs where parent_id = ? order by created_at",
 ];
 
-// Builds a library one migration behind by running every SQLite migration: over 20 seconds on a slow machine.
-it("upgrades existing libraries so a delegation's rounds and a chain's runs are found by index", { timeout: 120_000 }, () => {
+it("a delegation's rounds and a chain's runs are found by index", { timeout: 120_000 }, () => {
   const home = mkdtempSync(join(tmpdir(), "omem-runs-index-"));
-  // SQLite: a library one migration behind. PostgreSQL has no upgrade path of its own (the baseline is
-  // installed whole), so there the same checks run against the baseline.
-  if (!pgMode) {
-    const old = new DatabaseSync(join(home, "omem.db"));
-    for (const migration of migrations.slice(0, -1)) old.exec(migration);
-    old.exec(`pragma user_version=${migrations.length - 1}`);
-    old.close();
-  }
   const app = openHome(home);
   try {
     ensurePersonalSpace(app);

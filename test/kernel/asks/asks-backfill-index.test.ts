@@ -1,36 +1,19 @@
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { DatabaseSync } from "node:sqlite";
 import { expect, it, vi } from "vitest";
-import { migrations, openDb } from "../../../src/core/db.ts";
+import { openDb, run } from "../../../src/core/db.ts";
 import { askCandidates } from "../../../src/context/search/asks/asks-backfill.ts";
 import { writePage } from "../../../src/context/wiki/store.ts";
 import { pgMode, testApp } from "../../helpers.ts";
 import { postgresPlan, sqlitePlan, usesIndex } from "../../db-backends.ts";
 
-// Builds a library one migration behind by running every SQLite migration: over 20 seconds on a slow machine.
 it("preserves the backlinks index without reading links in scoped or unscoped backfill queries", { timeout: 120_000 }, () => {
   const home = mkdtempSync(join(tmpdir(), "omem-backlinks-index-"));
   const path = join(home, "omem.db");
-  // Stop at this migration's predecessor even after later migrations are appended.
-  const version = migrations.findIndex(sql => sql.includes("create index page_links_to "));
-  expect(version).toBeGreaterThan(0);
-  // SQLite: a library from before the index. PostgreSQL installs the baseline whole; there the same
-  // checks run against it.
-  if (!pgMode) {
-    const old = new DatabaseSync(path);
-    try {
-      for (const migration of migrations.slice(0, version)) old.exec(migration);
-      old.exec(`pragma user_version=${version}`);
-      old.exec(`insert into page_links(from_id,to_id) values
-        ('personal/a','personal/target'), ('personal/b','personal/target'), ('personal/a','personal/other')`);
-      const plan = old.prepare("explain query plan select count(*) from page_links where to_id=?").all("personal/target");
-      expect(plan.some(row => String(row.detail).includes("SCAN page_links"))).toBe(true);
-    } finally { old.close(); }
-  }
-
   const app = testApp(home);
+  run(app.db, `insert into page_links(from_id,to_id) values
+    ('personal/a','personal/target'), ('personal/b','personal/target'), ('personal/a','personal/other')`);
   const prepare = app.db.prepare.bind(app.db);
   const plans: string[][] = [];
   const spy = vi.spyOn(app.db, "prepare").mockImplementation(sql => {

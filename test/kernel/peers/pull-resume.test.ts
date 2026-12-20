@@ -1,10 +1,13 @@
-import { existsSync, mkdtempSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { createServer, request } from "node:http";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
-import { afterAll, beforeEach, describe, expect, it } from "vitest";
+import { Command } from "commander";
+import { afterAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { SCHEMA_VERSION, sqliteExec } from "../../../src/core/db.ts";
+import { peerCommands } from "../../../src/kernel/peers/cli/peers.ts";
 import { addPeer, invite, peerFetch } from "../../../src/kernel/peers/peers.ts";
 import { cleanupFetched, fetchPeer } from "../../../src/kernel/peers/pull.ts";
 import { byteRange, sweepHeldSnapshotsForTests } from "../../../src/kernel/peers/pull-held.ts";
@@ -86,6 +89,30 @@ describe("pulling a snapshot over a link that breaks", async () => {
   };
   const quick = { chunkBytes: 256 * 1024, retryMs: 5, pollMs: 20 };
   const heldOnDisk = () => (existsSync(join(A.home, "tmp", "pull-held")) ? readdirSync(join(A.home, "tmp", "pull-held")) : []);
+
+  pullIt.each([false, true])("rejects a pre-baseline snapshot and cleans both copies (overwrite=%s)", async overwrite => {
+    const command = new Command();
+    peerCommands(command, () => B, async () => null);
+    const target = overwrite ? join(homeB, "replacement") : homeB;
+    const options = overwrite ? ["--overwrite", "--to", target] : ["--only", "files"];
+    const file = "0123456789abcdef.pdf";
+    writeFileSync(join(A.filesDir, file), "pdf");
+    const downloads = mkdtempSync(join(homeB, "downloads-"));
+    vi.stubEnv("TEMP", downloads).stubEnv("TMPDIR", downloads);
+    try {
+      expect(tmpdir()).toBe(downloads);
+      sqliteExec(A.db, "pragma user_version = 295");
+      await expect(command.parseAsync(["peer", "pull", "server", ...options], { from: "user" }))
+        .rejects.toThrow("这份库是第 295 版，比基线（296）旧；先用并基线之前的版本（dbece9793）打开一次升到 296");
+      expect(existsSync(join(target, "files", file))).toBe(false);
+      expect(readdirSync(downloads)).toEqual([]);
+      expect(heldOnDisk()).toEqual([]);
+    } finally {
+      vi.unstubAllEnvs();
+      sqliteExec(A.db, `pragma user_version = ${SCHEMA_VERSION}`);
+      rmSync(join(A.filesDir, file));
+    }
+  }, 60_000);
 
   pullIt("goes on from the byte a broken piece stopped at, and the other side drops its copy afterwards", async () => {
     link.cutDataAfter = 100 * 1024;

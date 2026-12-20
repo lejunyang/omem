@@ -6,7 +6,6 @@ import { ruleVisible, ruleSummary } from "../../../src/loops/rules/visibility.ts
 import { ruleInputSchema } from "../../../src/loops/rules/types.ts";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { DatabaseSync } from "node:sqlite";
 import { join } from "node:path";
 import { afterAll, describe, expect, it, vi } from "vitest";
 import { createRun, stopWorker } from "../../../src/kernel/agent/run/runs.ts";
@@ -23,26 +22,9 @@ import { readyHome } from "../../helpers.ts";
 import { registeredRoutes } from "../../../src/app/http/server.ts";
 import { remember } from "../../../src/context/memory/store.ts";
 import { writePage } from "../../../src/context/wiki/store.ts";
-import { migrations, run as sqlRun } from "../../../src/core/db.ts";
+import { run as sqlRun } from "../../../src/core/db.ts";
 
 describe("roles and permissions", async () => {
-  it.each(["global", "space"])("preserves a pre-existing custom observer role (%s) on upgrade", scope => {
-    const db = new DatabaseSync(":memory:");
-    try {
-      db.exec(`create table roles(id text primary key,scope text); create table users(id text,role text);
-        create table space_members(user_id text,space_id text,role text); create table rules(space_id text,created_at text);
-        create table invites(role text,spaces text);`);
-      db.prepare("insert into roles values ('observer',?),('observer-custom',?)").run(scope, scope);
-      db.exec(`insert into users values('demo','observer'); insert into space_members values('demo','team','observer');
-        insert into invites values('observer','[{"space":"team","role":"observer"}]');`);
-      db.exec(migrations.find(m => m.includes("create table member_capability_overrides"))!);
-      expect(db.prepare("select scope from roles where id='observer-custom-old'").get()?.scope).toBe(scope);
-      const assignment = scope === "global" ? "users" : "space_members";
-      expect(db.prepare(`select role from ${assignment}`).get()?.role).toBe("observer-custom-old");
-      const invite = db.prepare("select role,json_extract(spaces,'$[0].role') space from invites").get()!;
-      expect(invite[scope === "global" ? "role" : "space"]).toBe("observer-custom-old");
-    } finally { db.close(); }
-  });
   it("keeps repository lesson curation owner-only", () => {
     for (const key of ["GET /api/spaces/:id/lessons", "POST /api/spaces/:id/lessons", "PUT /api/spaces/:id/lessons/:lesson", "DELETE /api/spaces/:id/lessons/:lesson"])
       expect(ROUTE_RULES[key]).toBe("owner");

@@ -2,7 +2,7 @@ import { existsSync, mkdirSync, statSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import type { SQLOutputValue } from "node:sqlite";
-import { openSqliteFile, sqliteAll, sqliteOne, sqlDriverDb, migrations, type Db, type SqlRow } from "../../../core/db.ts";
+import { BASELINE_VERSION, openSqliteFile, SCHEMA_VERSION, sqliteAll, sqliteOne, sqliteUpgradeMessage, sqlDriverDb, type Db, type SqlRow } from "../../../core/db.ts";
 import type { Config } from "../../../core/config.ts";
 import { App } from "../../../core/app.ts";
 import { postgresOptions } from "./config.ts";
@@ -70,7 +70,7 @@ export type ImportOptions = {
   /** After each committed batch: the table and how many of its rows are in PostgreSQL now. */
   onBatch?: (table: string, rows: number) => void;
   /**
-   * The SQLite structure version the file must have; default this omem's (migrations.length). Only
+   * The SQLite structure version the file must have; default this omem's (SCHEMA_VERSION). Only
    * measurement scripts lower it (an older file into the current structure: its later tables stay empty).
    */
   sourceVersion?: number;
@@ -457,8 +457,9 @@ export async function importSqlite(options: ImportOptions): Promise<ImportReport
   let client: PgClient | undefined;
   try {
     report.source.version = Number(sqliteOne<{ user_version: number }>(src, "pragma user_version")!.user_version);
-    const wanted = options.sourceVersion ?? migrations.length;
-    if (report.source.version !== wanted) throw new ImportError(report.source.version < wanted
+    const wanted = options.sourceVersion ?? SCHEMA_VERSION;
+    if (report.source.version !== wanted) throw new ImportError(report.source.version < BASELINE_VERSION
+      ? sqliteUpgradeMessage(report.source.version) : report.source.version < wanted
       ? `SQLite 文件的结构版本是 ${report.source.version}，这一版 omem 是 ${wanted}：先用这一版 omem 打开一次 SQLite（比如 SQLite 后端下 omem serve 启动后停掉），让它自己升级，再搬`
       : `SQLite 文件的结构版本是 ${report.source.version}，比这一版 omem（${wanted}）新：先升级 omem`);
     const dataVersion = Number(sqliteOne<{ data_version: number }>(src, "pragma data_version")!.data_version);

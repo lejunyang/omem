@@ -20,7 +20,7 @@ import { App } from "../../core/app.ts";
 import { all, one, openDb, run, tx, sqliteRun, sqliteExec, requireSqlite } from "../../core/db.ts";
 import { commitLibrary, git } from "../../core/git.ts";
 import { listSpaces } from "../../core/spaces.ts";
-import { columns, mergeEntryRevocations, pauseImportedLongTasks, prepareData, pullTables, rewriteLibrary, type Row } from "./pull-data.ts";
+import { columns, copyForMerge, mergeEntryRevocations, pauseImportedLongTasks, prepareData, pullTables, rewriteLibrary, type Row } from "./pull-data.ts";
 import { installRepositories, readManifest, registerPulledRepositories, relocate } from "./pull-repos.ts";
 import { now, sha256 } from "../../core/util.ts";
 import { PULL_PARTS, type Fetched, type PullPart } from "./pull-transfer.ts";
@@ -107,7 +107,7 @@ export function overwriteLocal(home: string, fetched: Fetched | string) {
   const lib = typeof fetched === "string" ? join(dir, "library") : fetched.libraryDir;
   const files = typeof fetched === "string" ? join(dir, "files") : fetched.filesDir;
   // Validate the snapshot and schema before moving any local data.
-  openDb(join(dir, "omem.db")).close();
+  openDb(join(dir, "omem.db"), { snapshot: true }).close();
   readManifest(dir);
   // Meetings this device is following (lark-meetings.ts) stay with it; their records travel as sources.
   // Share links point at this device's web address, so they stay too; so do remote recordings,
@@ -252,8 +252,9 @@ export const PULL_SQLITE_ONLY = "设备间拉取（按 SQLite 文件打包、合
 export function mergeLibrary(app: App, fetched: Fetched | string, opts: { dryRun?: boolean; log?: (s: string) => void; preferRemote?: boolean } = {}): MergeReport {
   requireSqlite(app.db, PULL_SQLITE_ONLY);
   const log = opts.log ?? (() => {});
-  if (typeof fetched !== "string") narrow(fetched);
   const dir = typeof fetched === "string" ? fetched : fetched.dbDir;
+  const databasePath = copyForMerge(dir);
+  if (typeof fetched !== "string") narrow(fetched);
   const files = typeof fetched === "string" ? join(dir, "files") : fetched.filesDir;
   const lib = typeof fetched === "string" ? join(dir, "library") : fetched.libraryDir;
   const report = {} as MergeReport;
@@ -268,7 +269,7 @@ export function mergeLibrary(app: App, fetched: Fetched | string, opts: { dryRun
   }
   // A dry run never fetches into existing checkouts or restores files.
   const { paths, copies } = opts.dryRun ? { paths: new Map<string, string>(), copies: [] } : installRepositories(app.home, db, dir, log);
-  const prepared = prepareData(db, dir, paths);
+  const prepared = prepareData(db, databasePath, paths);
   const destinations = opts.dryRun ? [] : readPluginManifests(app).flatMap(manifest => {
     const declared = manifest.permissions.telemetry;
     return declared?.sendsTo.some(entry => entry.startsWith("setting:"))
