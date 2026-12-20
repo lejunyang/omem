@@ -3,17 +3,23 @@
  * 草稿和服务端补丁（add / disable / enable / edit / combine / context / locked）之间的换算，回放结果的一句话，
  * 历史上每一版比它前一版改了什么。服务端给生效的方案、生效的各层、停用的题（`disabled`）和最近 20 版（`history`）。
  */
-export type PlanQuestion = { id: string; instructions: string; weight?: number; type: string };
+/**
+ * 题有两种：是非题（`yesno`），和多选一的主问题（`choice`，有人找你的分诊：`options` 是三种处理的说明）。
+ * 多选一方案里加的题都是是非题，`atLeast` 写答“是”时至少按哪种处理。
+ */
+export type PlanQuestion = { id: string; instructions: string; weight?: number; type: string; options?: Record<string, string>; atLeast?: string };
 export type PlanPatch = {
-  add?: { id: string; instructions: string; weight?: number }[];
+  add?: { id: string; instructions: string; weight?: number; atLeast?: string }[];
   disable?: string[];
   enable?: string[];
-  edit?: { id: string; instructions?: string; weight?: number }[];
+  edit?: { id: string; instructions?: string; weight?: number; atLeast?: string; options?: Record<string, string> }[];
   combine?: { mode?: CombineMode; threshold?: number };
   context?: Record<string, number>;
   locked?: string[];
 };
 export type CombineMode = "any" | "all" | "score";
+/** 多选一方案的合法：主问题先按门槛选定，加的题只能往 `order` 后面（更谨慎的）抬；门槛和顺序由场景定，这里改不了。 */
+export type PlanCombine = { mode: CombineMode; threshold: number } | { mode: "choice"; threshold: number; order: string[] };
 export type PlanLayer = {
   id: string; scope: "global" | "chat" | "member"; scope_id: string; patch: PlanPatch;
   by: "agent" | "user" | "proposal"; by_user: string; reason: string; created_at: string; replaces: string | null;
@@ -21,11 +27,11 @@ export type PlanLayer = {
 /** `context` 里的 null 是整块都给、不截（巡检预查沿用原预筛的几项）。 */
 export type Plan = {
   task: string; questions: PlanQuestion[]; context: Record<string, number | null>; contextLimit?: number;
-  combine: { mode: CombineMode; threshold: number };
+  combine: PlanCombine;
 };
 /** 停用的题：`disabledIn` 是停用它的那一层，`canEnable` 说这个人能不能恢复（成员只能恢复自己停用的）。 */
 export type DisabledQuestion = {
-  id: string; instructions: string; weight?: number;
+  id: string; instructions: string; weight?: number; atLeast?: string;
   source: "builtin" | PlanLayer["scope"]; disabledIn: PlanLayer["scope"]; canEnable: boolean;
 };
 /** 一版：替换和撤回都留着，新的在前。 */
@@ -33,40 +39,68 @@ export type PlanVersion = Omit<PlanLayer, "replaces"> & {
   state: "active" | "replaced" | "reverted"; replaced_at?: string | null; reverted_at?: string | null; reverted_by?: string;
 };
 export type PlanView = { plan: Plan; layers: PlanLayer[]; locked: string[]; disabled?: DisabledQuestion[]; history?: PlanVersion[] };
-export type Replay = { recomputed: number; unavailable: number; more: number; less: number; missed: number; missedGroups: string[] };
+export type Transition = { from: string; to: string; count: number };
+/** 是非题方案回放给多 / 少；多选一方案给每种“从哪种处理变成哪种”的批数（`transitions`）。 */
+export type Replay =
+  | { recomputed: number; unavailable: number; more: number; less: number; missed: number; missedGroups: string[]; transitions?: undefined }
+  | { recomputed: number; unavailable: number; transitions: Transition[]; more?: undefined; less?: undefined; missed?: undefined; missedGroups?: undefined };
 export type Scope = "global" | "chat" | "mine";
 
 /**
- * 有判断方案的任务。没有接口列出它们（服务端的扩展点 `decisionPlan` 带 `label`，但不对外），所以写死这两项，
- * 和 src/context/sources/ingest-plan.ts、src/loops/supervise/heartbeat-plan.ts 对齐；`context` 是各自背景的键，按给模型的顺序。
+ * 有判断方案的任务。没有接口列出它们（服务端的扩展点 `decisionPlan` 带 `label`，但不对外），所以写死这四项，
+ * 和 src/context/sources/ingest-plan.ts、src/loops/supervise/heartbeat-plan.ts、src/loops/mentions/triage.ts、
+ * src/kernel/asks/owner-notification-knowledge.ts 对齐；`context` 是各自背景的键，按给模型的顺序。
  */
 export type PlanTask = {
   value: string; label: string; line: string;
-  /** 判断为“是”之后做的事，用在“任一题为是就精读”“会多巡检 3 次”。 */
+  /** 判断为“是”之后做的事，用在“任一题为是就精读”。 */
   act: string; unit: string;
+  /** 回放里“答是的多了 / 少了”怎么说：“多精读”“少发”。 */
+  more: string; less: string;
   context: Record<string, string>;
   /** 背景合计会再截到 `contextLimit`（默认 3000 字）；巡检预查的各块直接进材料，不再截。 */
   capped: boolean;
   chatNote: string;
   /** 加题时输入框里的例子。 */
   example: string;
+  /** 只有本人的全局一层：不能按群改，成员看不到（`notify-known`）。 */
+  globalOnly?: boolean;
+  /** 多选一的主问题：各选项的名字，按从不管到最谨慎的顺序（服务端的 `combine.order`）。 */
+  choices?: Record<string, string>;
 };
 export const PLAN_TASKS: PlanTask[] = [
   {
-    value: "ingest-precheck", label: "精读轻判", line: "新消息攒成一批后要不要让模型精读", act: "精读", unit: "批",
+    value: "ingest-precheck", label: "精读轻判", line: "新消息攒成一批后要不要让模型精读", act: "精读", unit: "批", more: "多精读", less: "少精读",
     context: { chat: "群画像", people: "发言人和本人是谁", items: "能读的未结事项", findings: "最近的整理结果", pace: "会话档位和理由" },
     capped: true, chatNote: "这个群的改动只在这批消息全来自它时生效。", example: "新行里有没有人在等本人评审或确认？",
   },
   {
-    value: "heartbeat-precheck", label: "巡检预查", line: "上次巡检以来的新材料要不要起一次巡检", act: "巡检", unit: "次",
+    value: "heartbeat-precheck", label: "巡检预查", line: "上次巡检以来的新材料要不要起一次巡检", act: "巡检", unit: "次", more: "多巡检", less: "少巡检",
     context: { items: "关注和等待中的事项", preview: "每份新材料的正文", sent: "已发给本人的通知", extra: "本人现状等附加信息" },
     capped: false, chatNote: "这个群的改动只在这次巡检的新材料全来自它时生效。", example: "新材料里有没有人催本人交周报？",
+  },
+  {
+    value: "triage", label: "有人找你", line: "有人找你的消息是不用管、简短提醒，还是先查再提醒", act: "处理", unit: "批", more: "", less: "",
+    context: {}, capped: false, chatNote: "这个群的改动只管这个群里找你的消息。", example: "对方是不是在等本人今天给答复？",
+    choices: { ignore: "不用管", notify: "简短提醒", handle: "先查再提醒" },
+  },
+  {
+    value: "notify-known", label: "你已经知道", line: "后台要发给你的通知，你是不是已经知道了（知道就不发）", act: "不发", unit: "条", more: "少发", less: "多发",
+    context: {}, capped: false, chatNote: "", example: "本人是不是已经在群里说过这条通知的结论？", globalOnly: true,
   },
 ];
 export const planTask = (task: unknown) => PLAN_TASKS.find((t) => t.value === task) ?? PLAN_TASKS[0];
 export const isPlanTask = (task: unknown): task is string => PLAN_TASKS.some((t) => t.value === task);
+/** 成员能改的任务：只有本人一层的不算。 */
+export const memberTask = (task: unknown): task is string => PLAN_TASKS.some((t) => t.value === task && !t.globalOnly);
+export const choiceLabel = (task: string, id: string) => planTask(task).choices?.[id] ?? id;
 export const UNDO_MS = 7 * 86400_000;
 export const MAX_QUESTIONS = 8;
+/** 分诊的主问题沿用整份角色说明，最多 2000 字；别的题 400 字（src/kernel/asks/plans/layers.ts）。 */
+export const MAIN_MAX = 2000;
+export const QUESTION_MAX = 400;
+/** 多选一方案的主问题：`type: "choice"` 的那一道。 */
+export const mainOf = (plan: Plan) => (plan.combine.mode === "choice" ? plan.questions.find((q) => q.type === "choice")?.id ?? null : null);
 
 export function combineOptions(task: string): { value: CombineMode; label: string; title: string }[] {
   const { act, unit } = planTask(task);
@@ -96,10 +130,14 @@ export const editedIn = (id: string, layers: PlanLayer[]) => layers.filter((l) =
 export const DISABLED_IN: Record<PlanLayer["scope"], string> = { global: "全局停用的", chat: "这个群停用的", member: "你自己停用的" };
 
 // ---------------------------------------------------------------- the draft
-export type DraftQuestion = { id: string; instructions: string; weight: string; added: boolean; off: boolean };
+/** `options` 只有多选一的主问题有；`atLeast` 只有多选一方案里加的是非题有。 */
+export type DraftQuestion = {
+  id: string; instructions: string; weight: string; added: boolean; off: boolean;
+  options?: Record<string, string>; atLeast?: string;
+};
 export type Draft = {
   questions: DraftQuestion[];
-  mode: CombineMode;
+  mode: CombineMode | "choice";
   threshold: string;
   /** 生效值是 null（不限）的块不在这里：补丁只收数字，改了就回不到不限，页面上只读。 */
   context: Record<string, string>;
@@ -115,7 +153,10 @@ export function ownLayer(view: PlanView, scope: Scope) {
 }
 export function draftFrom(view: PlanView, scope: Scope): Draft {
   return {
-    questions: view.plan.questions.map((q) => ({ id: q.id, instructions: q.instructions, weight: q.weight == null ? "" : String(q.weight), added: false, off: false })),
+    questions: view.plan.questions.map((q) => ({
+      id: q.id, instructions: q.instructions, weight: q.weight == null ? "" : String(q.weight), added: false, off: false,
+      ...(q.options ? { options: { ...q.options } } : {}), ...(q.atLeast ? { atLeast: q.atLeast } : {}),
+    })),
     mode: view.plan.combine.mode,
     threshold: String(view.plan.combine.threshold),
     context: Object.fromEntries(Object.entries(view.plan.context).flatMap(([k, v]) => (v === null ? [] : [[k, String(v)]]))),
@@ -130,18 +171,23 @@ const num = (s: string) => (s.trim() === "" ? undefined : Number(s));
 export function patchFrom(view: PlanView, scope: Scope, d: Draft): { patch: PlanPatch; error?: string } {
   const patch: PlanPatch = {};
   const before = new Map(view.plan.questions.map((q) => [q.id, q]));
+  const main = mainOf(view.plan);
+  const choice = view.plan.combine.mode === "choice";
   for (const q of d.questions) {
     const text = q.instructions.trim();
-    const w = num(q.weight);
+    const w = choice ? undefined : num(q.weight);
     if (!q.off && !text) return { patch, error: `题「${q.id || "新题"}」的问法不能空着` };
-    // 没改问法就不查长度；改了的和新加的最多 400 字（和服务端一致）。
+    // 没改问法就不查长度；改了的和新加的最多 400 字，分诊的主问题 2000 字（和服务端一致）。
     const changed = q.added || text !== before.get(q.id)?.instructions.trim();
-    if (!q.off && changed && text.length > 400) return { patch, error: `题「${q.id}」的问法最多 400 字` };
+    const max = q.id === main ? MAIN_MAX : QUESTION_MAX;
+    if (!q.off && changed && text.length > max) return { patch, error: `题「${q.id}」的问法最多 ${max} 字` };
     if (w !== undefined && !Number.isFinite(w)) return { patch, error: `题「${q.id}」的权重要是数字` };
+    if (choice && q.id !== main && !q.off && !q.atLeast) return { patch, error: `题「${q.id}」要选答是时至少怎么处理` };
+    const atLeast = choice && q.id !== main ? { atLeast: q.atLeast } : {};
     if (q.added) {
       if (q.off) continue;
       if (!q.id.trim()) return { patch, error: "新题要有 id" };
-      (patch.add ??= []).push({ id: q.id.trim(), instructions: text, ...(w !== undefined ? { weight: w } : {}) });
+      (patch.add ??= []).push({ id: q.id.trim(), instructions: text, ...(w !== undefined ? { weight: w } : {}), ...atLeast });
       continue;
     }
     if (q.off) {
@@ -152,16 +198,28 @@ export function patchFrom(view: PlanView, scope: Scope, d: Draft): { patch: Plan
     const edit: NonNullable<PlanPatch["edit"]>[number] = { id: q.id };
     if (text !== old.instructions.trim()) edit.instructions = text;
     if (w !== undefined && w !== old.weight) edit.weight = w;
+    if (atLeast.atLeast && atLeast.atLeast !== old.atLeast) edit.atLeast = atLeast.atLeast;
+    if (q.options && old.options) {
+      const options: Record<string, string> = {};
+      for (const [k, v] of Object.entries(q.options)) {
+        if (!v.trim()) return { patch, error: `「${choiceLabel(view.plan.task, k)}」的说明不能空着` };
+        if (v.trim() !== old.options[k]?.trim()) options[k] = v.trim();
+      }
+      if (Object.keys(options).length) edit.options = options;
+    }
     if (Object.keys(edit).length > 1) (patch.edit ??= []).push(edit);
   }
   if (d.enable.length) patch.enable = [...d.enable];
   if (scope !== "mine") {
-    const t = Number(d.threshold);
-    if (!Number.isFinite(t) || d.threshold.trim() === "") return { patch, error: "门槛要是数字" };
-    const combine: PlanPatch["combine"] = {};
-    if (d.mode !== view.plan.combine.mode) combine.mode = d.mode;
-    if (t !== view.plan.combine.threshold) combine.threshold = t;
-    if (Object.keys(combine).length) patch.combine = combine;
+    // 多选一方案的门槛和顺序由场景定，服务端不收 combine。
+    if (!choice && d.mode !== "choice") {
+      const t = Number(d.threshold);
+      if (!Number.isFinite(t) || d.threshold.trim() === "") return { patch, error: "门槛要是数字" };
+      const combine: PlanPatch["combine"] = {};
+      if (d.mode !== view.plan.combine.mode) combine.mode = d.mode;
+      if (t !== view.plan.combine.threshold) combine.threshold = t;
+      if (Object.keys(combine).length) patch.combine = combine;
+    }
     const context: Record<string, number> = {};
     for (const [k, raw] of Object.entries(d.context)) {
       const n = Number(raw);
@@ -179,16 +237,27 @@ export const emptyPatch = (p: PlanPatch) => !Object.keys(p).length;
 
 /** 回放结果的一句话。 */
 export function replayText(r: Replay, task: string, days = 7) {
-  const { label, act, unit } = planTask(task);
+  const { label, more, less, unit } = planTask(task);
   if (!r.recomputed && !r.unavailable) return `最近 ${days} 天没有能重算的${label}记录。`;
-  const head = `最近 ${days} 天重算了 ${r.recomputed} ${unit}：会多${act} ${r.more} ${unit}，少${act} ${r.less} ${unit}`;
-  const missed = r.less ? `，其中 ${r.missed} ${unit}抽查时发现过漏看` : "";
   const gap = r.unavailable ? `；${r.unavailable} ${unit}缺答案没法重算` : "";
+  if (r.transitions) {
+    const moved = r.transitions.reduce((s, t) => s + t.count, 0);
+    return `最近 ${days} 天重算了 ${r.recomputed} ${unit}：${moved ? `${moved} ${unit}的处理会变` : "处理都不变"}${gap}。`;
+  }
+  const head = `最近 ${days} 天重算了 ${r.recomputed} ${unit}：会${more} ${r.more} ${unit}，${less} ${r.less} ${unit}`;
+  const missed = r.less ? `，其中 ${r.missed} ${unit}抽查时发现过漏看` : "";
   return `${head}${missed}${gap}。`;
+}
+/** 多选一回放的一行：“不用管 → 简短提醒：3 批”，按批数从多到少。 */
+export function transitionRows(r: Replay, task: string) {
+  const { unit } = planTask(task);
+  return [...(r.transitions ?? [])].sort((a, b) => b.count - a.count)
+    .map((t) => ({ key: `${t.from}>${t.to}`, text: `${choiceLabel(task, t.from)} → ${choiceLabel(task, t.to)}：${t.count} ${unit}` }));
 }
 
 // ---------------------------------------------------------------- history
-const ids = (list: string[]) => list.map((id) => `「${id}」`).join("");
+/** 题的名字：分诊的主问题（id 就是任务名）叫“主问题”，别的写 id。 */
+const namesOf = (list: string[], task: string) => list.map((id) => (planTask(task).choices && id === task ? "主问题" : `「${id}」`)).join("");
 const fresh = (now: string[] = [], before: string[] = []) => now.filter((id) => !before.includes(id));
 
 /**
@@ -197,6 +266,7 @@ const fresh = (now: string[] = [], before: string[] = []) => now.filter((id) => 
  */
 export function versionChange(task: string, p: PlanPatch, before: PlanPatch = {}) {
   const parts: string[] = [];
+  const ids = (list: string[]) => namesOf(list, task);
   const addedBefore = new Map((before.add ?? []).map((q) => [q.id, q]));
   const added = (p.add ?? []).filter((q) => !addedBefore.has(q.id)).map((q) => q.id);
   if (added.length) parts.push(`加了${ids(added)}`);
@@ -205,11 +275,23 @@ export function versionChange(task: string, p: PlanPatch, before: PlanPatch = {}
     return old && (old.instructions !== q.instructions || old.weight !== q.weight);
   }).map((q) => q.id);
   const editBefore = new Map((before.edit ?? []).map((e) => [e.id, e]));
+  const options: string[] = [];
+  const floors: string[] = [];
   for (const e of p.edit ?? []) {
     const old = editBefore.get(e.id);
-    if (!old || old.instructions !== e.instructions || old.weight !== e.weight) reworded.push(e.id);
+    if (!old || old.instructions !== e.instructions || old.weight !== e.weight) {
+      if (e.instructions !== undefined || e.weight !== undefined) reworded.push(e.id);
+    }
+    if (e.options && Object.entries(e.options).some(([k, v]) => old?.options?.[k] !== v)) options.push(e.id);
+    if (e.atLeast && e.atLeast !== old?.atLeast) floors.push(`${ids([e.id])}答是时至少${choiceLabel(task, e.atLeast)}`);
   }
-  if (reworded.length) parts.push(`改了${ids(reworded)}的问法或权重`);
+  for (const q of p.add ?? []) {
+    const old = addedBefore.get(q.id);
+    if (old && q.atLeast && old.atLeast !== q.atLeast) floors.push(`${ids([q.id])}答是时至少${choiceLabel(task, q.atLeast)}`);
+  }
+  if (reworded.length) parts.push(`改了${ids(reworded)}的${planTask(task).choices ? "问法" : "问法或权重"}`);
+  if (options.length) parts.push(`改了${ids(options)}的选项说明`);
+  if (floors.length) parts.push(floors.join("、"));
   const off = fresh(p.disable, before.disable);
   if (off.length) parts.push(`停用${ids(off)}`);
   const back = [...fresh(before.disable, p.disable), ...fresh(p.enable, before.enable)].filter((id) => !off.includes(id));

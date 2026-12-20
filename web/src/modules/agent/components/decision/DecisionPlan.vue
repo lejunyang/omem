@@ -11,9 +11,10 @@ import Skeleton from "../../../../ui/Skeleton.vue";
 import UiSegmented from "../../../../ui/UiSegmented.vue";
 import UiSelect from "../../../../ui/UiSelect.vue";
 import DecisionPlanHistory from "./DecisionPlanHistory.vue";
+import DecisionPlanMain from "./DecisionPlanMain.vue";
 import {
-  DISABLED_IN, MAX_QUESTIONS, PLAN_TASKS, SCOPE_WORD, combineOptions, contextLabel, draftFrom, editedIn, emptyPatch,
-  isPlanTask, originOf, ownLayer, patchFrom, planTask, replayText,
+  DISABLED_IN, MAX_QUESTIONS, PLAN_TASKS, QUESTION_MAX, SCOPE_WORD, choiceLabel, combineOptions, contextLabel, draftFrom, editedIn, emptyPatch,
+  isPlanTask, mainOf, memberTask, originOf, ownLayer, patchFrom, planTask, replayText, transitionRows,
   type DisabledQuestion, type Draft, type DraftQuestion, type PlanVersion, type PlanView, type Replay, type Scope,
 } from "../../lib/decision-plan";
 
@@ -33,21 +34,24 @@ const scope = ref<Scope>(owner.value ? "global" : "mine");
 const SCOPES = [{ value: "global" as Scope, label: "全局" }, { value: "chat" as Scope, label: "某个群" }];
 
 // ---------------------------------------------------------------- which task
-const task = ref(isPlanTask(route.query.task) ? route.query.task : PLAN_TASKS[0].value);
+/** 成员（和账号页）只有能按人改的任务；“你已经知道”只有本人的全局一层。 */
+const offered = (t: unknown): t is string => (owner.value ? isPlanTask(t) : memberTask(t));
+const TASKS = computed(() => PLAN_TASKS.filter((t) => offered(t.value)));
+const task = ref(offered(route.query.task) ? route.query.task : PLAN_TASKS[0].value);
 const info = computed(() => planTask(task.value));
-const TASKS = PLAN_TASKS.map((t) => ({ value: t.value, label: t.label, title: t.line }));
 const COMBINE = computed(() => combineOptions(task.value));
-/** 换任务会丢掉草稿：有没保存的改动先问。 */
+/** 换任务会丢掉草稿：有没保存的改动先问。只有全局一层的任务把“某个群”换回全局。 */
 async function pickTask(next: string) {
   if (next === task.value) return;
   if (dirty.value && !(await confirmDialog("丢掉没保存的改动？", {
     message: `「${info.value.label}」的草稿还没保存，换到「${planTask(next).label}」会丢掉。`, okText: "丢掉并切换", danger: true,
   }))) return;
+  if (planTask(next).globalOnly && scope.value === "chat") scope.value = "global";
   task.value = next;
 }
 // A link to another task while the card is open (the settings page stays mounted).
 watch(() => route.query.task, (t) => {
-  if (isPlanTask(t)) void pickTask(t);
+  if (offered(t)) void pickTask(t);
 });
 
 // ---------------------------------------------------------------- chats to pick from
@@ -106,15 +110,19 @@ onMounted(load);
 
 const draft = ref<Draft | null>(null);
 const editing = ref<string | null>(null);
+/** 草稿换了一份（载入、保存、放弃）就重画主问题那一块，收起它的编辑框。 */
+const drafted = ref(0);
 function show(r: PlanView) {
   view.value = { plan: r.plan, layers: r.layers, locked: r.locked, disabled: r.disabled ?? view.value?.disabled ?? [], history: r.history ?? view.value?.history ?? [] };
   draft.value = draftFrom(view.value, scope.value);
   editing.value = null;
+  drafted.value++;
 }
 function reset() {
   if (!view.value) return;
   draft.value = draftFrom(view.value, scope.value);
   editing.value = null;
+  drafted.value++;
   replay.value = null;
   saveError.value = "";
 }
@@ -132,9 +140,17 @@ const mineLayer = computed(() => (view.value ? ownLayer(view.value, scope.value)
 const inheritedLocks = computed(() => new Set(view.value?.locked.filter((id) => !(mineLayer.value?.patch.locked ?? []).includes(id)) ?? []));
 const isLocked = (id: string) => !!draft.value?.locked.includes(id) || inheritedLocks.value.has(id);
 const addedHere = (id: string) => !!mineLayer.value?.patch.add?.some((q) => q.id === id);
-const canEdit = (q: DraftQuestion) => q.added || owner.value || addedHere(q.id);
-const canDisable = (q: DraftQuestion) => owner.value || q.added || !view.value?.locked.includes(q.id);
-const canLock = computed(() => owner.value && scope.value !== "mine");
+/** 多选一方案（分诊）的主问题和它的选项顺序；是非题方案两者都是空的。 */
+const mainId = computed(() => (view.value ? mainOf(view.value.plan) : null));
+const order = computed(() => (view.value?.plan.combine.mode === "choice" ? view.value.plan.combine.order : []));
+const raises = computed(() => order.value.slice(1).map((id) => ({ value: id, label: `至少${choiceLabel(task.value, id)}` })));
+const mainQ = computed(() => draft.value?.questions.find((q) => q.id === mainId.value) ?? null);
+const listed = computed(() => draft.value?.questions.filter((q) => q.id !== mainId.value) ?? []);
+// 成员能改没锁的主问题（服务端 preparePlanChange），别的题只能改自己加的。
+const canEdit = (q: DraftQuestion) => q.added || owner.value || addedHere(q.id) || (q.id === mainId.value && !isLocked(q.id));
+const canDisable = (q: DraftQuestion) => q.id !== mainId.value && (owner.value || q.added || !view.value?.locked.includes(q.id));
+/** 只有本人一层的任务不用锁：锁是挡成员的。 */
+const canLock = computed(() => owner.value && scope.value !== "mine" && !info.value.globalOnly);
 function toggleLock(id: string) {
   const d = draft.value!;
   d.locked = d.locked.includes(id) ? d.locked.filter((x) => x !== id) : [...d.locked, id];
@@ -158,7 +174,8 @@ function toggleEnable(d: DisabledQuestion) {
 const enableHint = (d: DisabledQuestion) => (d.disabledIn === "member" ? "你停用的" : `只有${ownerName.value}能恢复`);
 
 // ---------------------------------------------------------------- add a question
-const fresh = ref({ id: "", instructions: "", weight: "" });
+const blank = () => ({ id: "", instructions: "", weight: "", atLeast: "" });
+const fresh = ref(blank());
 const freshError = ref("");
 function addQuestion() {
   const d = draft.value!;
@@ -169,8 +186,12 @@ function addQuestion() {
   if (!/^[\w-]{1,40}$/.test(id)) return void (freshError.value = "id 只用字母、数字、下划线或短横，最多 40 个");
   if (d.questions.some((q) => q.id === id) || disabled.value.some((q) => q.id === id)) return void (freshError.value = `已经有一道题叫「${id}」`);
   if (liveCount.value >= MAX_QUESTIONS) return void (freshError.value = `最多 ${MAX_QUESTIONS} 道题，先停用一道`);
-  d.questions.push({ id, instructions: text, weight: fresh.value.weight.trim(), added: true, off: false });
-  fresh.value = { id: "", instructions: "", weight: "" };
+  if (mainId.value && !fresh.value.atLeast) return void (freshError.value = "选答是时至少怎么处理");
+  d.questions.push({
+    id, instructions: text, weight: mainId.value ? "" : fresh.value.weight.trim(), added: true, off: false,
+    ...(mainId.value ? { atLeast: fresh.value.atLeast } : {}),
+  });
+  fresh.value = blank();
 }
 
 // ---------------------------------------------------------------- preview, save, revert
@@ -247,9 +268,10 @@ const contextTotal = computed(() => Object.values(draft.value?.context ?? {}).re
 /** 背景各块按方案自己的键排，null（不限）的只读。 */
 const contextRows = computed(() => Object.entries(view.value?.plan.context ?? {}).map(([key, limit]) => ({ key, label: contextLabel(task.value, key), unlimited: limit === null })));
 watch(task, () => {
-  fresh.value = { id: "", instructions: "", weight: "" };
+  fresh.value = blank();
   freshError.value = "";
 });
+const transitions = computed(() => (replay.value ? transitionRows(replay.value, task.value) : []));
 </script>
 
 <template>
@@ -257,14 +279,20 @@ watch(task, () => {
     <div v-if="!member" class="section-title">判断方案</div>
     <HelpText v-if="!member">先让决策模型答几道题，再决定要不要往下做。改动先留在这里，看过影响再保存。</HelpText>
 
-    <div class="task-row">
-      <UiSegmented :model-value="task" size="sm" aria-label="哪个任务的题" :options="TASKS" @change="(v) => void pickTask(v as string)" />
-      <span class="small muted">这些题决定{{ info.line }}。</span>
+    <div class="tasks" role="group" aria-label="哪个任务的题">
+      <button
+        v-for="t in TASKS" :key="t.value" type="button" class="task" :class="{ on: t.value === task }" :aria-pressed="t.value === task"
+        @click="void pickTask(t.value)"
+      >
+        <span class="task-name">{{ t.label }}</span>
+        <span class="task-line">{{ t.line }}</span>
+      </button>
     </div>
 
     <div class="row wrap scope-row">
-      <UiSegmented v-if="owner" v-model="scope" size="sm" aria-label="改哪一层" :options="SCOPES" />
-      <span v-else class="small muted">你的改动只影响为你做的{{ info.act }}；锁住的题只能由{{ ownerName }}改。</span>
+      <span v-if="info.globalOnly" class="small muted">这是你自己的通知，只有全局一层，不按群分，成员看不到。</span>
+      <UiSegmented v-else-if="owner" v-model="scope" size="sm" aria-label="改哪一层" :options="SCOPES" />
+      <span v-else class="small muted">你的改动只影响为你做的判断；锁住的题只能由{{ ownerName }}改。</span>
       <template v-if="scope === 'chat'">
         <UiSelect :model-value="chat" size="sm" width="240px" placeholder="选一个群…" :options="chats" :search-at="8" aria-label="选一个群" @change="(v) => (chat = v as string)" />
         <input v-model="typedChat" class="input sm mono chat-input" placeholder="或填会话 id / 材料 id" aria-label="会话 id 或材料 id" @keydown.enter.prevent="useTypedChat" />
@@ -276,8 +304,15 @@ watch(task, () => {
     <Skeleton v-else-if="loading" variant="lines" :rows="5" />
     <p v-else-if="loadError" class="small bad" role="alert">{{ loadError }} <button class="btn ghost sm" type="button" @click="load">重试</button></p>
     <template v-else-if="view && draft">
-      <ul class="questions" aria-label="题目">
-        <li v-for="q in draft.questions" :key="q.id" class="q" :class="{ off: q.off, fresh: q.added }">
+      <DecisionPlanMain
+        :key="drafted"
+        v-if="mainQ" :q="mainQ" :task="task" :order="order" :origin="originOf(mainQ.id, layers, owner).text" :edited="editedIn(mainQ.id, layers).length > 0"
+        :can-edit="canEdit(mainQ)" :can-lock="canLock" :locked="draft.locked.includes(mainQ.id)" :inherited-lock="inheritedLocks.has(mainQ.id)"
+        @lock="toggleLock(mainQ.id)"
+      />
+      <p v-if="mainQ" class="small muted">加的题都是“是 / 否”题，答“是”时把处理往更谨慎的一档提，不会往下降。</p>
+      <ul class="questions" :aria-label="mainQ ? '加的题' : '题目'">
+        <li v-for="q in listed" :key="q.id" class="q" :class="{ off: q.off, fresh: q.added }">
           <div class="q-head">
             <code class="qid">{{ q.id }}</code>
             <span v-if="q.added" class="badge accent">新加</span>
@@ -293,12 +328,17 @@ watch(task, () => {
           </div>
           <p v-if="editing !== q.id" class="q-text">{{ q.instructions }}</p>
           <div v-else class="q-edit">
-            <textarea v-model="q.instructions" class="textarea" rows="3" maxlength="400" :aria-label="`题「${q.id}」的问法`" />
+            <textarea v-model="q.instructions" class="textarea" rows="3" :maxlength="QUESTION_MAX" :aria-label="`题「${q.id}」的问法`" />
             <div class="row wrap">
-              <span class="small" :class="q.instructions.trim().length > 400 ? 'warn' : 'muted'">{{ q.instructions.trim().length }} / 400</span>
+              <span class="small" :class="q.instructions.trim().length > QUESTION_MAX ? 'warn' : 'muted'">{{ q.instructions.trim().length }} / {{ QUESTION_MAX }}</span>
               <span class="spacer" />
-              <label class="small muted weight">权重 <input v-model="q.weight" class="input sm set-num" inputmode="decimal" placeholder="1" :aria-label="`题「${q.id}」的权重`" /></label>
+              <label v-if="!mainId" class="small muted weight">权重 <input v-model="q.weight" class="input sm set-num" inputmode="decimal" placeholder="1" :aria-label="`题「${q.id}」的权重`" /></label>
             </div>
+          </div>
+          <div v-if="mainId && !q.off" class="row wrap floor">
+            <span class="small muted">答是时</span>
+            <UiSelect v-if="q.added || editing === q.id" :model-value="q.atLeast ?? ''" size="sm" width="150px" :options="raises" placeholder="选一种…" :aria-label="`题「${q.id}」答是时至少怎么处理`" @change="(v) => (q.atLeast = v as string)" />
+            <span v-else class="small">至少{{ choiceLabel(task, q.atLeast ?? "") }}</span>
           </div>
         </li>
         <li v-for="d in disabled" :key="`off-${d.id}`" class="q" :class="{ off: !enabling(d), back: enabling(d) }">
@@ -320,11 +360,12 @@ watch(task, () => {
         <div class="add-body">
           <div class="add-row">
             <input v-model="fresh.id" class="input sm mono" placeholder="id，比如 review" aria-label="新题的 id" maxlength="40" />
-            <input v-model="fresh.weight" class="input sm set-num" inputmode="decimal" placeholder="权重" aria-label="新题的权重（可不填）" />
+            <UiSelect v-if="mainId" :model-value="fresh.atLeast" size="sm" width="150px" :options="raises" placeholder="答是时至少…" aria-label="新题答是时至少怎么处理" @change="(v) => (fresh.atLeast = v as string)" />
+            <input v-else v-model="fresh.weight" class="input sm set-num" inputmode="decimal" placeholder="权重" aria-label="新题的权重（可不填）" />
           </div>
-          <textarea v-model="fresh.instructions" class="textarea" rows="2" maxlength="400" :placeholder="info.example" aria-label="新题的问法" />
+          <textarea v-model="fresh.instructions" class="textarea" rows="2" :maxlength="QUESTION_MAX" :placeholder="info.example" aria-label="新题的问法" />
           <div class="row wrap">
-            <span class="small muted">{{ fresh.instructions.trim().length }} / 400 · 用“是 / 否”能答的问法</span>
+            <span class="small muted">{{ fresh.instructions.trim().length }} / {{ QUESTION_MAX }} · 用“是 / 否”能答的问法</span>
             <span class="spacer" />
             <button class="btn ghost sm" type="button" :disabled="liveCount >= MAX_QUESTIONS" @click="addQuestion">加进草稿</button>
           </div>
@@ -332,7 +373,11 @@ watch(task, () => {
         </div>
       </details>
 
-      <div class="combine">
+      <div v-if="mainId" class="combine">
+        <div class="sub small"><strong>门槛 {{ view.plan.combine.threshold }}</strong></div>
+        <p class="small muted">主问题答“{{ choiceLabel(task, order[0]) }}”的把握不到它，就按“{{ choiceLabel(task, order[1]) }}”；加的题答“是”的把握到它才算数。{{ owner ? "门槛在下面“决策门槛与结果”里按场景改。" : `门槛由${ownerName}定。` }}</p>
+      </div>
+      <div v-else class="combine">
         <div class="sub small"><strong>怎么合起来算</strong></div>
         <template v-if="scope !== 'mine'">
           <div class="seg"><UiSegmented v-model="draft.mode" size="sm" aria-label="怎么合起来算" :options="COMBINE" /></div>
@@ -341,7 +386,7 @@ watch(task, () => {
         <p v-else class="small">{{ COMBINE.find((c) => c.value === draft!.mode)?.label }}，门槛 {{ draft.threshold }}</p>
       </div>
 
-      <div class="context">
+      <div v-if="contextRows.length" class="context">
         <div class="sub small"><strong>给模型的背景</strong><span class="muted"> · 每块最多几个字<template v-if="info.capped">，合计 {{ contextTotal }} 字，最多给 {{ view.plan.contextLimit ?? 3000 }} 字</template><template v-else>，正文按每份新材料算</template></span></div>
         <div class="ctx-grid">
           <template v-for="c in contextRows" :key="c.key">
@@ -370,7 +415,10 @@ watch(task, () => {
         </template>
         <div v-if="replay" class="impact">
           <p class="small"><strong>{{ replay.preview ? "如果这样改" : "已保存" }}：</strong>{{ replayText(replay, task) }}</p>
-          <p v-if="replay.missedGroups.length" class="small">
+          <ul v-if="transitions.length" class="moves" aria-label="处理会怎么变">
+            <li v-for="t in transitions" :key="t.key" class="small">{{ t.text }}</li>
+          </ul>
+          <p v-if="replay.missedGroups?.length" class="small">
             抽查漏看过的：<template v-for="(g, i) in replay.missedGroups" :key="g"><span v-if="i"> · </span><router-link :to="missedLink(g)">第 {{ i + 1 }} {{ info.unit }}</router-link></template>
           </p>
         </div>
@@ -395,16 +443,45 @@ watch(task, () => {
 .warn {
   color: var(--warn);
 }
-.task-row {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 6px 10px;
+.tasks {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
+  gap: 6px;
   min-width: 0;
 }
-.task-row > .small {
-  flex: 1 1 220px;
+.task {
+  display: grid;
+  gap: 2px;
+  align-content: start;
+  padding: 7px 10px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--panel);
+  color: var(--ink);
+  text-align: left;
+  cursor: pointer;
   min-width: 0;
+}
+.task.on {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+}
+.task-name {
+  font-size: 13.5px;
+  font-weight: 600;
+}
+.task-line {
+  font-size: 12.5px;
+  color: var(--muted);
+  overflow-wrap: anywhere;
+}
+.floor {
+  gap: 6px;
+  align-items: center;
+}
+.moves {
+  margin: 2px 0 0;
+  padding-left: 18px;
 }
 .scope-row {
   gap: 8px;
@@ -497,6 +574,9 @@ watch(task, () => {
   padding-top: 12px;
   border-top: 1px solid var(--line);
   min-width: 0;
+}
+.combine > p {
+  margin: 0;
 }
 .sub {
   overflow-wrap: anywhere;
