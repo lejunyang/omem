@@ -500,6 +500,25 @@ const rule = saveRule(app, {
   actions: [{ type: "agent", spec: "assistant", task: "整理问题和下一步", reply: "draft", ownTopic: true, mergeReply: "separate" }],
 } as never);
 
+// 规则页“和已保存的版本对比”：值班群里提到退款就告诉我；值班群最近一天的几条消息给它对比（改条件后再点“对比”）。
+run(app.db, "insert or ignore into lark_cursors(chat_id, name, chat_mode, updated_at) values(?,?,?,?)", "oc_demo_oncall", "示例商城值班群", "group", new Date().toISOString());
+for (const [i, [who, text]] of ([
+  ["小王", "项目 A 有用户反馈部分发货的退款金额多退了，订单号在共享表里"],
+  ["小林", "支付回调又超时了，先重试一次看看"],
+  ["小王", "多退的那几单我先手动冲正，退款口径等本人确认"],
+  ["小林", "今晚 22 点发版，退款页面的文案也一起改"],
+  ["小王", "值班表下周换人，记得交接"],
+] as const).entries()) run(app.db, "insert or ignore into lark_messages(message_id, chat_id, sender_name, content, create_ms) values(?,?,?,?,?)", `om_demo_oncall_${i}`, "oc_demo_oncall", who, text, Date.now() - (i + 1) * 47 * 60_000);
+saveRule(app, {
+  name: "值班群提到退款就告诉我",
+  description: "值班群里有人提到退款时通知我。",
+  enabled: true,
+  trigger: { event: "message" },
+  conditions: { all: [{ field: "chat.name", op: "contains", value: "值班" }, { field: "message.text", op: "contains", value: "退款" }] },
+  judge: "code",
+  actions: [{ type: "notify", urgent: false }],
+} as never);
+
 // A meeting rule with conditional confirmation; all bot and meeting data here is fictional.
 larkConfig(app).appId = "cli_demo_meeting";
 larkConfig(app).appSecretEnv = "OMEM_DEMO_UNUSED_SECRET";
