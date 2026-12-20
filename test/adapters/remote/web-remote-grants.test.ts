@@ -1,21 +1,8 @@
 import { describe, expect, it } from "vitest";
-import { endedMessage, endedText, expiryLabel, fromCandidates, grantCandidates, isEnded, modesFor } from "../../../web/src/modules/remote/lib/remote-grants.ts";
+import { endedMessage, endedText, expiryLabel, fromCandidates, isEnded, modesFor } from "../../../web/src/modules/remote/lib/remote-grants.ts";
 
 describe("handing a remote session to a member (web/src/lib/remote-grants.ts)", () => {
-  it("offers only active members with a remote capability, not yet given this session", () => {
-    const users = [
-      { id: "owner", name: "本人", role: "owner" },
-      { id: "a", name: "小周", role: "observer" },
-      { id: "b", name: "小林", role: "member" },
-      { id: "c", name: "小吴", role: "member" },
-      { id: "d", name: "小陈", role: "member", disabledAt: "2026-11-01T00:00:00Z" },
-      { id: "e", name: "小赵", role: "member" },
-    ];
-    const caps = { a: ["remote.view"], b: ["remote.view", "remote.operate"], c: [], d: ["remote.view"], e: ["remote.view"] };
-    expect(grantCandidates(users, caps, { sessionOwner: "owner", granted: ["e"] })).toEqual([
-      { id: "a", name: "小周", view: true, operate: false },
-      { id: "b", name: "小林", view: true, operate: true },
-    ]);
+  it("offers a watching mode to anyone with either capability, operating only with its own", () => {
     expect(modesFor({ view: true, operate: false })).toEqual(["view"]);
     expect(modesFor({ view: true, operate: true })).toEqual(["view", "operate"]);
     expect(modesFor(null)).toEqual(["view"]);

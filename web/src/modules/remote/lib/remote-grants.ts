@@ -14,21 +14,7 @@ export const DURATIONS = [1, 2, 8, 24];
 export const durationLabel = (h: number) => (h < 1 ? `${Math.round(h * 60)} 分钟` : `${h} 小时`);
 
 /**
- * Who can be handed a session: active people other than the owner and the session's owner, holding
- * 看授权给他的远程会话 or 操作授权给他的远程会话, and not already given this one.
- */
-export function grantCandidates(
-  users: { id: string; name: string; role: string; status?: string; disabledAt?: string | null }[],
-  caps: Record<string, string[] | null | undefined>,
-  opts: { sessionOwner: string; granted: string[] },
-): GrantCandidate[] {
-  return users
-    .filter((u) => u.role !== "owner" && u.id !== opts.sessionOwner && !u.disabledAt && (u.status ?? "active") === "active" && !opts.granted.includes(u.id))
-    .map((u) => ({ id: u.id, name: u.name, view: !!caps[u.id]?.includes("remote.view"), operate: !!caps[u.id]?.includes("remote.operate") }))
-    .filter((c) => c.view || c.operate);
-}
-/**
- * The same from `GET /api/remote/grant-candidates` (members holding either capability, logged in, as the
+ * Who can be handed a session, from `GET /api/remote/grant-candidates` (members holding either capability, logged in, as the
  * server sees it; also when the session's owner is not the owner of omem): minus those already given it.
  */
 export function fromCandidates(rows: { id: string; name: string; caps: string[] }[], granted: string[] = []): GrantCandidate[] {
