@@ -79,6 +79,19 @@ function takes(c: ListenContext, m: ChatMessage, who: Who, at: number | null) {
   return true;
 }
 
+/** 分发时沿用投递的范围、关键词和批次窗口，只算能回复的关注。 */
+export function watchReplyWindow(app: App, userId: string, chatId: string, m: ChatMessage, opts: { ownerId?: string; botOpenId?: string | null }) {
+  if (!chatListened(app, chatId)) return null;
+  const { ownerOpenId, appId } = larkConfig(app);
+  if (m.senderId && (m.senderId === opts.botOpenId || m.senderId === appId)) return null;
+  const who = { person: personOf(app, userId, [opts.ownerId, ownerOpenId]), botOpenId: opts.botOpenId };
+  const at = sentMs(m.time);
+  const lead = contextsOfChat(app, chatId, userId).find(c => c.knobs.reply !== "none" && takes(c, m, who, at));
+  if (!lead) return null;
+  const batch = lead.knobs.batchMinutes * 60_000;
+  return mentioned(m, who) ? Math.min(batch, MENTION_MS) : batch;
+}
+
 /**
  * A member's 关注 reads a group only while he may still watch it and still reads it, and its runs only
  * while one of his AI account sources can take one and his daily cap has room (listen-member.ts). A
@@ -191,9 +204,10 @@ export async function routeWatchedMessages(app: App, chatId: string, chatName: s
       const triage = queueTriage(app, { id: chatId, name: chatName }, toTriage, Number.isFinite(triageMs) ? triageMs : 0, takers);
       if (triage) run(app.db, "update handled_messages set run_id = ? where channel = 'lark' and message_id = ?", triage, m.id);
     }
-    // 关注的帮你回复在排队时不看规则是否也在帮你回复。现状如此，统一见后续切片。
+    // 前面的入口仍在等时保留关注批次，等批次开跑再看是否轮到它。
     const fast = (lead ?? takers[0]).knobs.firstLook ? (lead ?? takers[0]) : null;
-    if (fast && !before) (await import("../../../../loops/intake/listen-first-look.ts")).queueListenLook(app, fast, { id: chatId, name: chatName }, { id: m.id, text: m.text, sender: m.sender || SYSTEM_SPEAKER, topicId: m.topicId ?? null, at: at ? new Date(at).toISOString() : now() }, { addressed: fast ? mentioned(m, whoOf(fast)) : anyAddressed });
+    if (fast && !before && !messageClaims(app, { channel: "lark", messageId: m.id, entry: "watch", userId: fast.userId }).blocked)
+      (await import("../../../../loops/intake/listen-first-look.ts")).queueListenLook(app, fast, { id: chatId, name: chatName }, { id: m.id, text: m.text, sender: m.sender || SYSTEM_SPEAKER, topicId: m.topicId ?? null, at: at ? new Date(at).toISOString() : now() }, { addressed: fast ? mentioned(m, whoOf(fast)) : anyAddressed });
     n++;
   }
   return n;

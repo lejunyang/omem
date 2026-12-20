@@ -3,10 +3,10 @@ import { all, one } from "../../../../core/db.ts";
 import { hostCaptureSpace } from "../../../../kernel/identity/capture-space.ts";
 import { storedChannelSemantics } from "../../../../kernel/channels/stored-semantics.ts";
 import { truncate } from "../../../../core/util.ts";
-import { messageClaims } from "../../../../kernel/runs/handling.ts";
+import { messageClaims, singleReply } from "../../../../kernel/runs/handling.ts";
 import { handledKey, registerMentionChannel, type MentionChannel, type MentionChat, type MentionMessage } from "../../../../loops/mentions/channel.ts";
 import { moduleEnabled } from "../../../../kernel/modules/switch.ts";
-import { queueMentions } from "../../../../loops/mentions/mentions.ts";
+import { mentionCutoff, queueMentions } from "../../../../loops/mentions/mentions.ts";
 import { LIMITS, localTime } from "../../../../loops/mentions/triage.ts";
 import { flattenReplies, isApp, mentionIds, messageText, timeMs, type LarkMessage } from "./lark-messages.ts";
 import { larkCli } from "../lark-cli.ts";
@@ -32,10 +32,17 @@ const inboxClaims = (app: App, chatId: string, messageId: string) =>
   messageClaims(app, { channel: "lark", chatId, messageId, userId: OWNER, entry: "mention" });
 
 /** Whether this message is someone (not the owner, not a bot) looking for the owner. */
-function looksForOwner(appId: string | undefined, chat: MentionChat, m: LarkMessage, owner: string) {
+function looksForOwner(appId: string | undefined, kind: string, m: LarkMessage, owner: string) {
   if (m.msg_type === "system" || !m.sender?.id || m.sender.id === owner || isApp(m) || m.sender.id === appId) return false;
   if (Date.now() - timeMs(m.create_time) > FRESH_MS) return false;
-  return chat.kind === "p2p" ? true : mentionIds(m).includes(owner);
+  return kind === "p2p" || mentionIds(m).includes(owner);
+}
+
+/** 分发时只用渠道已知的事实。提前搜到和正常采集沿用相同的时限和点名条件。 */
+export function mentionCandidate(app: App, kind: string, m: LarkMessage, owner: string | undefined) {
+  if (!moduleEnabled("mentions") || !app.config.mentions.enabled || !owner) return false;
+  if (kind === "p2p" ? !app.config.mentions.p2p : kind !== "group" && kind !== "topic") return false;
+  return timeMs(m.create_time) >= mentionCutoff(app) && looksForOwner(larkConfig(app).appId, kind, m, owner);
 }
 
 /**
@@ -49,10 +56,10 @@ export function queueMention(app: App, chat: MentionChat, messages: LarkMessage[
   if (!moduleEnabled("mentions") || !app.config.mentions.enabled || !owner) return null;
   // The owner wrote here: a draft card waiting on a message here may be one they answered themselves (mention-reply.ts).
   if (messages.some((m) => m.sender?.id === owner && m.msg_type !== "system")) void settleAnsweredDrafts(app, chat.id).catch((e) => console.warn(`[omem] 看你有没有自己回时出错：${(e as Error).message}`));
-  // 排队前只查本人能回复的群关注，整批共用。现状如此，统一见后续切片。
-  if (messages.length && inboxClaims(app, chat.id, messages[0].message_id).replyContext) return null;
+  // single 先排原来的运行，关注让出消息时还能唤醒它。
+  if (!singleReply(app) && messages.length && inboxClaims(app, chat.id, messages[0].message_id).replyContext) return null;
   const { appId } = larkConfig(app);
-  const picked = messages.filter((m) => looksForOwner(appId, chat, m, owner)).map((m) => ({ id: m.message_id, topicId: m.thread_id ?? null, sender: m.sender?.name ?? "", atMs: timeMs(m.create_time) }));
+  const picked = messages.filter((m) => looksForOwner(appId, chat.kind, m, owner)).map((m) => ({ id: m.message_id, topicId: m.thread_id ?? null, sender: m.sender?.name ?? "", atMs: timeMs(m.create_time) }));
   return picked.length ? queueMentions(app, lark, chat, picked, opts) : null;
 }
 
@@ -142,7 +149,7 @@ const lark: MentionChannel = {
   },
   takenElsewhere(app, chatId, m) {
     const claims = inboxClaims(app, chatId, m.id);
-    // 只读关注仍交给有人找你，群里可回复的关注、非只读投递或 @bot 都让开。现状如此，统一见后续切片。
+    if (claims.lease) return claims.blocked;
     return !!claims.replyContext || claims.delivery?.readOnly === false || claims.addressed;
   },
   ruleKey: (id) => `lark:${id}`,

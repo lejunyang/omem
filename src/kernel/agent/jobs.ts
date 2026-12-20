@@ -1,4 +1,5 @@
 import { batchScreenHandlers, guestPolicyHandlers, runBubbleHandlers, withinChannel } from "../channels/points.ts";
+import { extensions } from "../modules/extension-points.ts";
 import { channelList, channelOf, deliverTo } from "../channels/registry.ts";
 import { cardRunAccount, runBeneficiary } from "../identity/run-subjects.ts";
 import { can } from "../identity/permissions.ts";
@@ -14,6 +15,7 @@ import type { App } from "../../core/app.ts";
 import type { RuleTrigger } from "../../loops/rules/actions.ts";
 import { one, run } from "../../core/db.ts";
 import { notify } from "../asks/notify.ts";
+import { ruleRunClaims } from "../runs/handling.ts";
 import { sameJson, sha256, newId, truncate, localStamp } from "../../core/util.ts";
 import { offerDeadlineChecks, queueDeadlineCheck } from "../../context/items/changes/deadline-check.ts";
 import { ASSIGNED_SWEEP_RULE, isAssignedSweepRule, notifyAssignedSweep } from "../../context/items/members/assigned-sweep.ts";
@@ -117,7 +119,8 @@ async function answerTurn(ctx: RunContext) {
   const input = ctx.run.input as { conversationId: string; messageIds?: string[]; messageId?: string; userId?: string };
   const ids = input.messageIds ?? (input.messageId ? [input.messageId] : []);
   const all = threadMessages(ctx.app, input.conversationId, { limit: 400 });
-  const msgs = all.filter((m) => ids.includes(m.id));
+  const pending = all.filter((m) => ids.includes(m.id));
+  const msgs = extensions("watchContexts")[0]?.prepareWatchBatch(ctx.app, input.conversationId, pending) ?? pending;
   const instance = (await import("../../loops/situations/instances.ts")).instanceOfThread(ctx.app, input.conversationId);
   if (instance?.status === "ended") return { answer: "", quiet: true, skipped: "这一次跟进已结束" };
   if (!msgs.length) return { answer: "", skipped: "消息已不存在" };
@@ -339,6 +342,8 @@ async function runAgentTask(ctx: RunContext) {
     resumeSessionId?: string;
   };
   const assignedSweep = name === "assistant" && rule?.id === ASSIGNED_SWEEP_RULE;
+  const claims = ruleRunClaims(ctx.app, ctx.run);
+  if (claims.length && claims.every(c => c.blocked)) return { quiet: true };
   if (assignedSweep && !isAssignedSweepRule(ctx.app, rule?.id)) return { quiet: true };
   // Started while the rule's run for this chat was in progress (rules/actions.ts joinLane): the
   // triggers that joined since come with the task, and it continues that run's session.
@@ -497,6 +502,7 @@ async function runAgentTask(ctx: RunContext) {
     for (const handler of runBubbleHandlers()) await handler?.end(ctx.app, ctx.run.id, { ok: true, quiet });
     if (quiet) return { answer, quiet: true, ai: r.ai, ...(r.sessionId ? { sessionId: r.sessionId } : {}) };
   }
+  if (claims.some(c => c.blocked)) return { answer, quiet: true, ai: r.ai };
   if (silent || meeting || getRun(ctx.app, ctx.run.id).output.ruleFailure) {
     // Whatever it had to say it already posted (or told the owner); the text stays in the run.
   } else if (rule && quietReason(ctx.app, ctx.run.id)) {
@@ -507,6 +513,7 @@ async function runAgentTask(ctx: RunContext) {
     if (!one(ctx.app.db, "select 1 from lark_sent where run_id = ? limit 1", ctx.run.id)) return { answer, quiet: true, ai: r.ai, ...(r.sessionId ? { sessionId: r.sessionId } : {}) };
   } else if (rule) {
     // Deliver to the rule's configured destination or notify the beneficiary privately.
+    for (const claim of claims) claim.finish();
     if (ctx.run.input.firstLook) await (await import("../../loops/rules/listen/first-look.ts")).deliverDeep(ctx.app, getRun(ctx.app, ctx.run.id), answer);
     else if (threadId) await deliverToThread(ctx.app, threadId, answer, { runId: ctx.run.id, agent: name, rule: rule.id, ...topLevel });
     else if (replyAt) {

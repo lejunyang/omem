@@ -3,6 +3,8 @@ import { all, one, run } from "../../core/db.ts";
 import { json, now } from "../../core/util.ts";
 import { mentionChannel } from "./channel.ts";
 import { moduleEnabled } from "../../kernel/modules/switch.ts";
+import { runBeneficiary } from "../../kernel/identity/run-subjects.ts";
+import { messageClaims, ruleRunClaims, singleReply } from "../../kernel/runs/handling.ts";
 import { queueReturned, type MentionRunInput } from "./mentions.ts";
 
 /**
@@ -54,6 +56,15 @@ export function returnFromRule(app: App, runId: string) {
   const ruleId = input.rule?.id ?? input.ruleId;
   if (!ruleId) return [];
   const since = new Date(Date.now() - RETURN_MS).toISOString();
+  // single 的运行还在等。交回时释放原消息，唤醒它；同一轮 Agent 可合并多条触发消息。
+  if (singleReply(app)) {
+    const claims = ruleRunClaims(app, { id: runId, input });
+    if (!claims.length) {
+      const key = input.event?.key ?? eventKeyOf(app, runId, ruleId, input, since)?.replace(/^follow:/, "");
+      if (key?.startsWith("lark:")) claims.push(messageClaims(app, { channel: "lark", messageId: key.slice(5), entry: "rule", userId: runBeneficiary(app, runId) }));
+    }
+    for (const claim of claims) if (!ruleStillAtIt(app, runId, ruleId, `lark:${claim.messageId}`, since)) claim.release(ruleId);
+  }
   // Nothing left to a rule lately: nothing to give back (the usual case, one indexed read).
   const asides = all<Aside>(app.db, "select message_id, run_id from handled_messages where channel = 'yield:mention' and at >= ? and rule like '规则「%'", since);
   if (!asides.length) return [];

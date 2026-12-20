@@ -1,6 +1,9 @@
 import type { App } from "../../core/app.ts";
-import { all, one, run } from "../../core/db.ts";
+import { all, one, run, withinTx } from "../../core/db.ts";
 import { now, truncate } from "../../core/util.ts";
+import type { Run } from "../agent/run/runs.ts";
+import { runBeneficiary } from "../identity/run-subjects.ts";
+import { rawModuleSection } from "../modules/config.ts";
 import { extensions, registeredExtensions } from "../modules/extension-points.ts";
 
 /**
@@ -25,6 +28,7 @@ import { extensions, registeredExtensions } from "../modules/extension-points.ts
 export const HANDLERS = {
   direct: "当场回答（有人 @ 了机器人）",
   rule: "规则",
+  situation: "持续跟进",
   watch: "关注",
   mention: "有人找你",
   follow: "跟进（item-follow）",
@@ -41,7 +45,9 @@ export type VerdictEntry = "rule" | "watch" | "situation" | "mention";
  * 关注 step aside, lark-bot.ts markAddressed / answeredDirectly); a rule that took the message comes before
  * the 关注 reading the group (its batch only notes it); 有人找你 is for what nobody else took.
  */
-export const REPLY_ORDER: readonly Handler[] = ["direct", "rule", "watch", "mention"];
+export const CLAIM_ORDER = ["direct", "rule", "situation", "watch", "mention"] as const;
+// 旧台账把持续跟进的信号算在规则里。
+export const REPLY_ORDER: readonly Handler[] = CLAIM_ORDER.filter(entry => entry !== "situation");
 export type HandlingDecision = "replied" | "drafted" | "noted" | "ignored" | "handed" | "acted" | "taken" | "read" | "yielded";
 export type Handling = { actor: Handler; label: string; decision: HandlingDecision; by: string | null; runId: string | null; changeId: string | null; reason: string | null; at: string };
 
@@ -55,7 +61,7 @@ type MessageQuery = {
   ruleKey?: string;
   /** 分发给各人之前，按整条消息去重的入口传 null。 */
   userId: string | null;
-  entry: "direct" | "rule" | "watch" | "situation" | "mention";
+  entry: typeof CLAIM_ORDER[number];
 };
 const claimKey = (q: MessageQuery) => q.ruleKey ?? `${q.channel}:${q.messageId}`;
 
@@ -130,8 +136,8 @@ function fromRow(app: App, r: Row): Handling | null {
 export function handlingOf(app: App, event: string | MessageQuery): Handling[] {
   const id = typeof event === "string" ? event.replace(/^lark:/, "") : event.messageId;
   const key = typeof event === "string" ? `lark:${id}` : claimKey(event);
-  // 补记的结论不占处理记录的 40 个名额。
-  const out = all<Row>(app.db, "select * from handled_messages where message_id = ? and channel not like 'handled:%:verdict:%' order by at limit 40", id).map((r) => fromRow(app, r)).filter((h): h is Handling => !!h);
+  // 分发认领和补记的结论不占处理记录的 40 个名额。
+  const out = all<Row>(app.db, "select * from handled_messages where message_id = ? and channel not like 'handled:%:verdict:%' and channel not like 'claim:lark:%' order by at limit 40", id).map((r) => fromRow(app, r)).filter((h): h is Handling => !!h);
   const rules = ruleRecords();
   // 台账把持续跟进的信号规则也列作规则，按原消息和 follow 两种键查。现状如此，统一见后续切片。
   for (const { ruleId, at, direct, fired } of rules.history(app, key)) {
@@ -152,7 +158,7 @@ export function handlingOf(app: App, event: string | MessageQuery): Handling[] {
  * woken conversation. A rule that only forwarded it, told the owner, pulled the bot in or kept it did
  * something else with it and holds no reply.
  */
-const REPLY_ACTIONS = new Set(["agent", "watch", "context", "wake"]);
+export const REPLY_ACTIONS = new Set(["agent", "watch", "context", "wake"]);
 function handsOnReply(results: string) {
   try {
     return (JSON.parse(results) as { action?: string; ok?: boolean }[]).some((r) => r.ok !== false && REPLY_ACTIONS.has(r.action ?? ""));
@@ -182,11 +188,141 @@ export function yieldTo(app: App, actor: Handler | "situation", event: string | 
   return h.actor === "rule" && h.decision !== "handed" ? null : h;
 }
 
+type Entry = MessageQuery["entry"];
+type Lease = { actor: Entry; status: "waiting" | "held" | "done" | "released"; expiresAt: number };
+type Candidate = { waitMs: number; waiting?: boolean; ruleIds?: string[] };
+// 缺项表示这条到达路没看到，null 表示已经放弃或错过了这一批。两条路共用同一行。
+type Candidates = Partial<Record<Entry, Candidate | null>>;
+type ClaimRow = { actor: Entry; decision: Lease["status"]; rule: string; reason: string | null };
+type Change = { offer: Candidates } | { entry: Entry; action: "finish" | "skip" | "release"; ruleId?: string } | "mention";
+
+export function singleReply(app: App) {
+  return (rawModuleSection(app, "lark") as { replyClaim?: string } | undefined)?.replyClaim === "single";
+}
+
+const minute = 60_000;
+// 判规则最多等 8 分钟，跟进等 5 分钟再加 2 分钟合批，关注帮你回复可按住批次 5 分钟。
+// Agent 排队按实例上限，运行按默认空闲超时 10 分钟。直接回答在交给会话时结案。
+const STAGE_MS = { direct: 0, rule: 8 * minute, situation: 7 * minute, watch: 5 * minute,
+  mention: (4 + 8 + 5 + 3) * minute }; // 搜 @、规则、跟进、整理
+const mentionWindow = (app: App) => ({ waitMs: minute * (app.config.mentions.delayMinutes +
+  app.config.mentions.timeoutMinutes + app.config.notify.firstNudgeDelayMinutes) });
+
+function leaseOf(app: App, entry: Entry, c: Candidate): Lease {
+  const agent = entry === "mention" || entry === "direct" ? 0 : (app.config.agents.queueTimeoutMinutes + 10) * minute;
+  return { actor: entry, status: entry === "direct" ? "done" : c.waiting ? "waiting" : "held",
+    expiresAt: Date.now() + c.waitMs + STAGE_MS[entry] + agent };
+}
+
+const claimChannel = (userId: string) => `claim:lark:${userId}`;
+
+// 在原行换人。at 保留第一次认领的时间，reason 只在释放后真的有人接手时标记一次。
+function changeLease(app: App, userId: string, messageId: string, change?: Change): Lease | null {
+  const channel = claimChannel(userId);
+  const row = one<ClaimRow>(app.db, "select actor,decision,rule,reason from handled_messages where channel=? and message_id=?", channel, messageId);
+  const data = row ? JSON.parse(row.rule) as { candidates: Candidates; expiresAt: number; declined?: Partial<Record<Entry, string[]>> } : null;
+  const before: Lease | null = row && data ? { actor: row.actor, status: row.decision, expiresAt: data.expiresAt } : null;
+  if (before?.status === "done") return before;
+  const expired = before && before.status !== "released" && before.expiresAt <= Date.now();
+  if (!change && !expired) return before;
+  if (!change) return withinTx(app.db, () => changeLease(app, userId, messageId, { offer: {} }));
+  const candidates = data?.candidates ?? {};
+  const previous = before?.actor;
+  let declined = data?.declined;
+  let extend = false;
+  if (expired) {
+    candidates[before.actor] = null;
+    if (declined) delete declined[before.actor];
+  }
+  let finish = false;
+  if (change === "mention") {
+    if (row && !("mention" in candidates)) candidates.mention = mentionWindow(app);
+  } else if ("offer" in change) {
+    for (const entry of CLAIM_ORDER) {
+      const offer = change.offer[entry];
+      if (!offer) continue;
+      if (!(entry in candidates)) candidates[entry] = offer;
+      else if (offer.ruleIds?.length) {
+        // 快规则先找到消息，常规采集随后可能命中别的规则。已经放弃的那几条不再参与。
+        const current = candidates[entry];
+        const passed = declined?.[entry];
+        const fresh = offer.ruleIds.filter(id => !passed?.includes(id) && !current?.ruleIds?.includes(id));
+        if (!fresh.length || (!current && !passed)) continue;
+        candidates[entry] = { waitMs: Math.max(current?.waitMs ?? 0, offer.waitMs),
+          waiting: !!current?.waiting || offer.waiting, ruleIds: [...(current?.ruleIds ?? []), ...fresh] };
+        if (entry === previous) extend = true;
+      }
+    }
+  } else {
+    const { entry, action, ruleId } = change;
+    const c = candidates[entry];
+    if (c && (action === "skip" || entry === previous || (ruleId && c.ruleIds?.includes(ruleId)))) {
+      if (action === "finish") finish = true;
+      else if (ruleId && c.ruleIds?.includes(ruleId)) {
+        declined ??= {};
+        (declined[entry] ??= []).push(ruleId);
+        c.ruleIds = c.ruleIds.filter(id => id !== ruleId);
+        if (!c.ruleIds.length) candidates[entry] = null;
+      } else if (!ruleId || !c.ruleIds) {
+        candidates[entry] = null;
+        if (declined) delete declined[entry];
+      }
+    }
+  }
+  const actor = CLAIM_ORDER.find(entry => candidates[entry]);
+  if (!before && !actor) return null;
+  let lease: Lease;
+  if (!actor) lease = { ...before!, status: "released" };
+  else if (before && actor === previous && !extend) lease = finish ? { ...before, status: "done" } : before;
+  else lease = leaseOf(app, actor, candidates[actor]!);
+  const rule = JSON.stringify({ candidates, expiresAt: lease.expiresAt, declined });
+  if (row?.decision === lease.status && row.rule === rule && row.actor === lease.actor) return before;
+  const takeover = previous && actor && actor !== previous && !candidates[previous];
+  if (row) run(app.db, "update handled_messages set actor=?, decision=?, rule=?, reason=? where channel=? and message_id=?",
+    lease.actor, lease.status, rule, takeover ? "handoff" : row.reason, channel, messageId);
+  else run(app.db, "insert into handled_messages(channel,message_id,at,actor,decision,rule) values(?,?,?,?,?,?)",
+    channel, messageId, now(), lease.actor, lease.status, rule);
+  if (before && (previous !== lease.actor || before.status !== lease.status)) app.events.emit("reply-claim", messageId);
+  return lease;
+}
+
+export function claimMessage(app: App, userId: string, messageId: string, facts: {
+  direct?: boolean; rule?: Candidate; situation?: Candidate; watchMs?: number | null; mention?: boolean;
+}) {
+  const offer: Candidates = {};
+  if (facts.direct) offer.direct = { waitMs: 0 };
+  if (facts.rule) offer.rule = facts.rule;
+  if (facts.situation) offer.situation = facts.situation;
+  if (facts.watchMs != null) offer.watch = { waitMs: facts.watchMs };
+  if (facts.mention) offer.mention = mentionWindow(app);
+  if (Object.keys(offer).length) return withinTx(app.db, () => changeLease(app, userId, messageId, { offer }));
+}
+
+export function replyCounts(app: App, userId: string) {
+  const end = Date.now();
+  const counts = one<{ claims: number; handoffs: number }>(app.db, `select count(*) as claims, count(case when reason='handoff' then 1 end) as handoffs
+    from handled_messages where channel=? and at between ? and ?`, claimChannel(userId), new Date(end - 7 * 86400_000).toISOString(), new Date(end).toISOString())!;
+  return { claims7d: counts.claims, handoffs7d: counts.handoffs };
+}
+
 /** 只查调用方要看的记录。按人配置的群关注、整条消息的投递记录和处理台账可以同时有结果。 */
 export function messageClaims(app: App, q: MessageQuery) {
-  const { chatId, userId } = q;
+  const { chatId, userId, messageId, entry } = q;
   const key = claimKey(q);
-  return {
+  function change(action: Change) {
+    if (userId && q.channel === "lark" && singleReply(app)) withinTx(app.db, () => changeLease(app, userId, messageId, action));
+  }
+  const claims = {
+    messageId,
+    get lease() { return userId && q.channel === "lark" && singleReply(app) ? changeLease(app, userId, messageId) : null; },
+    get blocked(): boolean {
+      const lease = this.lease;
+      return !!lease && (lease.actor !== entry || lease.status === "released");
+    },
+    finish() { change({ entry, action: "finish" }); },
+    release(ruleId?: string) { change({ entry, action: "release", ruleId }); },
+    skip() { change({ entry, action: "skip" }); },
+    offerMention() { change("mention"); },
     get addressed() { return ruleRecords().addressed(app, key); },
     get claimedByRule() { return ruleRecords().claimedByRule(app, key); },
     get rule() { return ruleRecords().ruleClaim(app, key, chatId ? `chat:${chatId}` : null, q.since ?? null); },
@@ -196,7 +332,7 @@ export function messageClaims(app: App, q: MessageQuery) {
       return round ? { actor: "situation" as const, ...round } : null;
     },
     get watched() { return !!chatId && extensions("watchContexts").some(w => w.chatListened(app, chatId)); },
-    get replyContext() {
+    get replyContext(): string | null {
       if (!chatId || !userId) return null;
       return extensions("watchContexts").flatMap(w => w.contextsOfChat(app, chatId, userId)).find(c => c.knobs.reply !== "none")?.id ?? null;
     },
@@ -207,12 +343,46 @@ export function messageClaims(app: App, q: MessageQuery) {
       return row ? deliveryOf(row.rule, !!row.reading) : null;
     },
     get holder() { return replyHolder(app, q); },
-    get yieldTo() { return yieldTo(app, q.entry, this.holder); },
+    get yieldTo() {
+      const lease = this.lease;
+      if (!lease) return yieldTo(app, q.entry, this.holder);
+      if (lease.actor === entry || lease.status === "released") return null;
+      return { actor: lease.actor, label: HANDLERS[lease.actor], decision: "taken" as const };
+    },
     get toldOwner() {
       // 只看关注和规则的回复或草稿，含 listen-reply。现状如此，统一见后续切片。
       return handlingOf(app, q).find(h => (h.actor === "watch" || h.actor === "rule") && (h.decision === "replied" || h.decision === "drafted")) ?? null;
     },
   };
+  // 展开台账快照时只取读到的字段，写入操作留在查询对象上。
+  return Object.defineProperties(claims, {
+    finish: { enumerable: false }, release: { enumerable: false },
+    skip: { enumerable: false }, offerMention: { enumerable: false },
+  });
+}
+
+/** 同一次快看或分诊只能为仍归这个入口的消息出卡。 */
+export function replyBatch<T extends { id: string }>(app: App, userId: string, entry: Entry, messages: T[], ruleId?: string) {
+  const claims = singleReply(app) ? messages.map(m =>
+    messageClaims(app, { channel: "lark", messageId: m.id, entry, userId })) : [];
+  return {
+    get blocked() { return claims.some(c => c.blocked); },
+    get available() { return claims.length ? messages.filter((_, i) => !claims[i].blocked) : messages; },
+    finish() { for (const claim of claims) claim.finish(); },
+    release() { for (const claim of claims) claim.release(ruleId); },
+  };
+}
+
+/** 合并到规则会话的每个触发消息仍有自己的认领。 */
+export function ruleRunClaims(app: App, job: Pick<Run, "input" | "id">) {
+  if (!job.input.rule || !singleReply(app)) return [];
+  const { triggers, silent } = job.input as { triggers?: { messageId: string | null }[]; silent?: { messageId?: string } };
+  const userId = runBeneficiary(app, job.id);
+  return (triggers ?? (silent ? [silent] : [])).flatMap(t => {
+    if (!t.messageId) return [];
+    const claims = messageClaims(app, { channel: "lark", messageId: t.messageId, userId, entry: "rule" });
+    return claims.lease ? [claims] : [];
+  });
 }
 
 const DECISION: Record<HandlingDecision, string> = { replied: "回复了", drafted: "起草了回复", noted: "记成了变化", ignored: "判断不用管", handed: "交给了别处", acted: "做了别的动作（转发、通知这类），没有接手回复", taken: "接手了", read: "只读了", yielded: "让开了" };
@@ -233,7 +403,7 @@ export function handlingOfLines(app: App, sourceId: string, from: number, to: nu
   const ids = [...new Set(lines.map((l) => l.message_id))];
   const marks = ids.map(() => "?").join(",");
   const had = new Set([
-    ...all<{ message_id: string }>(app.db, `select distinct message_id from handled_messages where message_id in (${marks}) and channel not like 'lark-bot%' and channel not like 'handled:%:verdict:%'`, ...ids).map((r) => r.message_id),
+    ...all<{ message_id: string }>(app.db, `select distinct message_id from handled_messages where message_id in (${marks}) and channel not like 'lark-bot%' and channel not like 'handled:%:verdict:%' and channel not like 'claim:lark:%'`, ...ids).map((r) => r.message_id),
     ...ruleRecords().claimedKeys(app, ids.map(id => `lark:${id}`)).map(key => key.slice(5)),
   ]);
   const out: string[] = [];

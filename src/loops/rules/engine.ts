@@ -1,5 +1,6 @@
 import { captureSpace, hostCaptureSpace, messageSourceSpaces } from "../../kernel/identity/capture-space.ts";
 import { moduleConfig } from "../../kernel/modules/config.ts";
+import { extensions } from "../../kernel/modules/extension-points.ts";
 import { RULES_MODULE, ruleCanRun, rulesEnabled, ruleSettings } from "./module/activation.ts";
 import type { App } from "../../core/app.ts";
 import { all, one } from "../../core/db.ts";
@@ -7,11 +8,12 @@ import { HttpError, json, now, sameJson } from "../../core/util.ts";
 import { readerChats } from "../../kernel/identity/chat-readers.ts";
 import { hostAccount } from "../../kernel/identity/space-jobs.ts";
 import { audit } from "../../kernel/identity/permissions.ts";
-import { groupUserCount } from "../../kernel/channels/events.ts";
+import { groupUserCount, type ChannelEvent } from "../../kernel/channels/events.ts";
+import { runUser } from "../../kernel/identity/run-subjects.ts";
 import { ruleScope, ruleVisible } from "./visibility.ts";
 import { recordBrowserWatchResult } from "../../adapters/remote/watch/watch-results.ts";
-import { noteRuleVerdict, runActions } from "./actions.ts";
-import { ruleAccount } from "./account.ts";
+import { answersTrigger, noteRuleVerdict, runActions } from "./actions.ts";
+import { replyEntry, ruleAccount, ruleReply } from "./account.ts";
 import { aiJudge, eventSummary } from "./compile.ts";
 import { describe, evaluate, eventReader, type ChatBot } from "./conditions.ts";
 import { meetingConfirmation } from "./listen/meeting.ts";
@@ -20,8 +22,63 @@ import { createRun, type Run } from "../../kernel/agent/run/runs.ts";
 import { discussion, discussionText, engagement, followedTopic, storedSaid, unfollowTopic, type Followed } from "./context.ts";
 import { claimEvent, deleteRule, endJudging, getRule, listRules, recordFiring, startJudging } from "./store.ts";
 import { ownWriteOf } from "./own-writes.ts";
-import { HANDLERS, messageClaims, noteYield } from "../../kernel/runs/handling.ts";
+import { CLAIM_ORDER, HANDLERS, messageClaims, noteYield } from "../../kernel/runs/handling.ts";
 import { OMEM_TYPE_LABEL, ruleInputSchema, type Rule, type RuleEvent, type RuleInput } from "./types.ts";
+
+type Candidate = { waiting: boolean; waitMs: number; ruleIds: string[] };
+// 分发和执行共享同一次代码判断，特别是需要查群机器人的条件。采集和机器人各有自己的消息对象。
+const checked = new WeakMap<NonNullable<ChannelEvent["message"]>, {
+  code: Map<string, Decision>; roundOnly?: () => boolean;
+}>();
+
+function directlyAsked(app: App, e: RuleEvent) {
+  if (e.sender?.guest && (e.message?.mentionsBot || e.message?.botWillAnswer)) return true;
+  return messageClaims(app, { channel: "lark", messageId: e.key.replace(/^lark:/, ""), ruleKey: e.key, entry: "rule", userId: null }).addressed;
+}
+
+/** 分发只看范围和代码条件。等人回复、等下一步和模型判断都留给原来的规则运行。 */
+export async function replyCandidates(app: App, e: RuleEvent, fastRules?: Rule[]) {
+  const out: Partial<Record<"rule" | "situation", Candidate>> = {};
+  if (e.kind !== "message" || !e.message) return out;
+  const { userId } = hostAccount(app);
+  const [situations] = extensions("situationReply");
+  const round = situations?.match(app, userId, e);
+  const [watch] = extensions("watchContexts");
+  const followed = e.chat && followedTopic(app, e.chat.id, e.message.topicId);
+  const code = new Map<string, Decision>();
+  const direct = directlyAsked(app, e);
+  for (const r of fastRules ?? listRules(app, { enabledOnly: true })) {
+    if (r.trigger.event !== "message" || !ruleCanRun(r) || !inScope(app, r, e)) continue;
+    if (r.temporary && r.temporary.expiresAt < e.at) continue;
+    const by = r.temporary?.setBy;
+    if (by && (by.userId ?? runUser(app, by.runId)) !== userId) continue;
+    const entry = replyEntry(r);
+    if (entry === "situation" ? !round : direct) continue;
+    if (!r.actions.some(a => {
+      if (a.type !== "context") return answersTrigger(a.type);
+      const c = watch?.getContext(app, a.context);
+      // 持续跟进为同意的成员工作时，只有开头的帮你回复仍给本人。
+      return c?.userId === userId && (c.knobs.firstLook || !c.knobs.forMember || !situations?.member(app, c.id));
+    })) continue;
+    if (followed?.ruleId === r.id) {
+      if (e.sender?.kind === "owner" || one(app.db, "select 1 from rule_handled where rule_id = ? and key = ?", r.id, `follow:${e.key}`)) continue;
+    } else {
+      if (unhandledKey(app, r, e) === null) continue;
+      const d = await judge(app, r, e, { ai: false });
+      code.set(r.id, d);
+      if (!d.match) continue;
+    }
+    const wait = r.actions.reduce((m, a) => m + (a.type === "delay" || a.type === "wait-message" ? a.minutes : 0), r.trigger.waitMinutes);
+    const candidate: Candidate = out[entry] ??= { waiting: false, waitMs: 0, ruleIds: [] };
+    candidate.ruleIds.push(r.id);
+    candidate.waiting ||= wait > 0 || r.judge !== "code" || r.actions.some(a => a.type === "check");
+    candidate.waitMs = Math.max(candidate.waitMs, wait * 60_000);
+  }
+  const roundOnly = !fastRules && !out.situation && round?.active ? round.received : undefined;
+  if (roundOnly) out.situation = { waiting: false, waitMs: 0, ruleIds: [] };
+  checked.set(e.message, { code, roundOnly });
+  return out;
+}
 
 /**
  * Hand one event to every enabled rule that listens for it. Sources call this and forget it:
@@ -32,6 +89,10 @@ export async function dispatchRuleEvent(app: App, e: RuleEvent, only?: (r: Rule)
   const on = rulesEnabled();
   if (!on && e.kind !== "message") return;
   const ended = on && e.kind !== "member-added" ? await (await import("../situations/instances.ts")).endSituationSignal(app, e) : new Set<string>();
+  const plan = e.message && checked.get(e.message);
+  // 同群已有一回，但没有信号、接手人发言或登记标识唤醒它。本次没有处理机会。
+  if (e.message && plan?.roundOnly && !plan.roundOnly())
+    messageClaims(app, { channel: "lark", messageId: e.message.id, entry: "situation", userId: hostAccount(app).userId }).skip();
   let rules: Rule[];
   try {
     rules = listRules(app, { enabledOnly: true }).filter((r) => ruleCanRun(r) && r.trigger.event === e.kind && meetingFromOk(r, e) && inScope(app, r, e) && (!only || only(r)));
@@ -39,13 +100,17 @@ export async function dispatchRuleEvent(app: App, e: RuleEvent, only?: (r: Rule)
     return;
   }
   if (!rules.length) return;
+  if (plan) rules.sort((a, b) => CLAIM_ORDER.indexOf(replyEntry(a)) - CLAIM_ORDER.indexOf(replyEntry(b)));
   if ((e.chat || e.message) && !e.sourceSpaces) e = snapshotRuleEvents(app, [e])[0];
   startJudging(e.key);
   try {
     for (const rule of rules) {
-      if (rule.origin && "kind" in rule.origin && ended.has(rule.origin.contextId)) continue;
+      if (rule.origin && "kind" in rule.origin && ended.has(rule.origin.contextId)) {
+        ruleReply(app, rule, e)?.release(rule.id);
+        continue;
+      }
       try {
-        await consider(app, rule, e);
+        await consider(app, rule, e, plan?.code.get(rule.id));
       } catch (err) {
         recordBrowserWatchResult(app, e, { status: "error", matched: null, reason: (err as Error).message }, rule.id);
         console.warn(`[omem] 规则「${rule.name}」处理失败：${(err as Error).message}`);
@@ -145,24 +210,25 @@ export async function selectGuestRule(app: App, e: RuleEvent) {
   }
 }
 
-async function consider(app: App, rule: Rule, e: RuleEvent) {
+async function consider(app: App, rule: Rule, e: RuleEvent, code?: Decision) {
   if (rule.actions.every(a => a.type === "guest")) return;
   if (rule.temporary && rule.temporary.expiresAt < e.at) return;
   // Capture may see a guest question before the bot marks it addressed.
-  const guestQuestion = e.sender?.guest && (e.message?.mentionsBot || e.message?.botWillAnswer);
-  // 普通规则只让访客提问和 @bot，持续跟进自己判断。现状如此，统一见后续切片。
-  if (e.kind === "message" && !(rule.origin && "kind" in rule.origin)) {
+  // 普通规则让访客提问和 @bot，持续跟进自己判断。
+  if (e.kind === "message" && replyEntry(rule) === "rule" && directlyAsked(app, e)) {
     const messageId = e.key.replace(/^lark:/, "");
-    if (guestQuestion || messageClaims(app, { channel: "lark", messageId, ruleKey: e.key, entry: "rule", userId: null }).addressed) {
-      noteYield(app, { event: messageId, actor: "rule", to: HANDLERS.direct, reason: "有人 @ 了机器人，由当场回答的那一轮处理，规则不再看" });
-      return;
-    }
+    noteYield(app, { event: messageId, actor: "rule", to: HANDLERS.direct, reason: "有人 @ 了机器人，由当场回答的那一轮处理，规则不再看" });
+    return;
   }
   // A topic this rule's silent agent spoke in: new messages there go back to it.
   const followed = e.kind === "message" && e.chat ? followedTopic(app, e.chat.id, e.message?.topicId) : null;
   if (followed?.ruleId === rule.id) return continueFollowed(app, rule, followed, e);
   const key = unhandledKey(app, rule, e);
-  if (key === null) return;
+  if (key === null) {
+    // 同一批消息按会话只触发一次，前一条可能已取走这个名额。
+    if (code?.match && rule.trigger.once === "chat") ruleReply(app, rule, e)?.release(rule.id);
+    return;
+  }
   // A document change this very rule caused: its run wrote the document back (lark_write, as the owner)
   // a moment ago, and the owner is the only one who changed it. Firing again would loop; other rules
   // still see it (own-writes.ts). Logged as a skip, not counted.
@@ -178,8 +244,9 @@ async function consider(app: App, rule: Rule, e: RuleEvent) {
   const waits = rule.trigger.waitMinutes > 0 || rule.trigger.unless.length > 0;
   // Without a wait or an engagement check the model judges right away, as before; with them the
   // conditions narrow it down now and the model looks at the discussion when it is time to act.
-  const d = await judge(app, rule, e, { ai: waits ? false : undefined });
+  const d = await judge(app, rule, e, { ai: waits ? false : undefined, code });
   if (!d.match) {
+    if (d.by !== "code") ruleReply(app, rule, e)?.release(rule.id);
     // 条件没命中是常态，不记台账（每条消息每条规则各记一行会把台账撑大）；模型判过的才记。
     if (d.by === "ai" || d.by === "code+ai") noteRuleVerdict(app, rule, e, "miss");
     recordBrowserWatchResult(app, e, { status: d.by === "limit" ? "skipped" : "processed", matched: d.by === "limit" ? null : false,
@@ -239,6 +306,7 @@ async function act(app: App, rule: Rule, e: RuleEvent, key: string) {
   const said = e.message ? await discussion(app, e) : [];
   const talk = discussionText(e, said, 30, app.config.timezone);
   const skip = (why: string) => {
+    ruleReply(app, rule, e)?.release(rule.id);
     recordBrowserWatchResult(app, e, { status: "skipped", matched: null, reason: why }, rule.id);
     recordFiring(app, { ruleId: rule.id, eventKey: key, summary: eventSummary(e), judgedBy: "code", reason: why, results: [{ action: "skip", ok: true, detail: why }] }, { skipped: true });
     noteRuleVerdict(app, rule, e, "skip");
@@ -255,6 +323,7 @@ async function act(app: App, rule: Rule, e: RuleEvent, key: string) {
     const v = await aiJudge(app, rule, e, talk);
     // 模型判为不匹配时只记结论，沿用原来的点火计数。
     if (!v?.match) {
+      ruleReply(app, rule, e)?.release(rule.id);
       if (v) noteRuleVerdict(app, rule, e, "miss");
       recordBrowserWatchResult(app, e, { status: "processed", matched: v ? false : null, reason: v?.reason ?? "模型没有给出判断" }, rule.id);
       return `模型判断不处理：${v?.reason ?? "没有给出判断"}`;
@@ -288,7 +357,9 @@ async function continueFollowed(app: App, rule: Rule, f: Followed, e: RuleEvent)
   if (one(app.db, "select 1 from runs where lane = ? and status = 'queued'", lane)) return;
   const said = await discussion(app, e);
   const { followUp } = await import("./actions.ts");
+  if (ruleReply(app, rule, e)?.blocked) return;
   const r = await followUp(app, rule, f, e, discussionText(e, said, 30, app.config.timezone), lane);
+  if (!r.ok) ruleReply(app, rule, e)?.release(rule.id);
   recordFiring(app, { ruleId: rule.id, eventKey: key, summary: eventSummary(e), judgedBy: "code", reason: "Agent 跟进的话题有新消息", results: [r] });
   if (r.ok) noteRuleVerdict(app, rule, e, r.action, r.runId);
 }
@@ -306,7 +377,7 @@ function takeAiBudget(app: App, ruleId: string) {
   aiBudget.set(ruleId, { hour, used: used + 1 });
 }
 
-export async function judge(app: App, rule: Pick<Rule, "id" | "description" | "conditions" | "judge">, e: RuleEvent, opts: { ai?: boolean; previewUser?: string; replayBots?: Map<string, ChatBot[] | null> } = {}): Promise<Decision> {
+export async function judge(app: App, rule: Pick<Rule, "id" | "description" | "conditions" | "judge">, e: RuleEvent, opts: { ai?: boolean; previewUser?: string; replayBots?: Map<string, ChatBot[] | null>; code?: Decision } = {}): Promise<Decision> {
   // A schedule tick has nothing to look at: it fires (the agent it starts does the looking).
   if (e.kind === "schedule") return { match: true, by: "code", reason: "定时" };
   const useHost = !opts.previewUser || opts.previewUser === hostAccount(app).userId;
@@ -318,7 +389,9 @@ export async function judge(app: App, rule: Pick<Rule, "id" | "description" | "c
     },
     isOwnApp: ownAppCheck(app, ruleContext("lark")),
   });
-  if (rule.judge !== "ai") {
+  if (opts.code) {
+    if (!opts.code.match || rule.judge === "code" || opts.ai === false) return opts.code;
+  } else if (rule.judge !== "ai") {
     // A meeting rule without conditions is about every meeting the owner joins; a document rule without
     // them, about every change of the documents it lists; an object rule, about every change of the
     // kind and states it names (inScope checked those).
