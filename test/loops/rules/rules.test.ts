@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { saveAgentSpec } from "../../../src/kernel/agent/prompt/specs.ts";
 import { callTool } from "../../../src/agents/tools.ts";
 import { all, one, run } from "../../../src/core/db.ts";
@@ -9,7 +9,9 @@ import { larkChannelInstance } from "../../../src/adapters/channels/lark/channel
 import { registerChannel } from "../../../src/kernel/channels/registry.ts";
 import { issueToolToken, toolContextForToken } from "../../../src/agents/tools.ts";
 import { followedTopic, setDiscussionForTests, type Said } from "../../../src/loops/rules/context.ts";
-import { dispatchRuleEvent, fireAfterWait, fireScheduledRule, testRule } from "../../../src/loops/rules/engine.ts";
+import { dispatchRuleEvent, fireAfterWait, fireScheduledRule, judge, testRule } from "../../../src/loops/rules/engine.ts";
+import * as compile from "../../../src/loops/rules/compile.ts";
+import { settingsPatch, settingsView } from "../../../src/kernel/identity/settings-sections.ts";
 import { createThread } from "../../../src/kernel/agent/session/threads.ts";
 import { deleteRule, getRule, listFirings, saveRule } from "../../../src/loops/rules/store.ts";
 import type { Condition, RuleEvent } from "../../../src/loops/rules/types.ts";
@@ -82,6 +84,32 @@ describe("rule conditions", () => {
 });
 
 describe("rules", () => {
+  it.each([[undefined, 60], [1, 1], [0, 0]] as const)("rules.aiPerHour 设为 %s 时，每条规则每小时最多判断 %i 次", async (configured, limit) => {
+    const app = testApp();
+    const model = vi.spyOn(compile, "aiJudge").mockResolvedValue({ match: false, reason: "无关" });
+    const at = Date.now();
+    const clock = vi.spyOn(Date, "now").mockReturnValue(at);
+    setDiscussionForTests(async () => []);
+    try {
+      expect(() => settingsPatch(app.config, { rules: { aiPerHour: -1 } })).toThrow();
+      if (configured !== undefined) Object.assign(app.config, settingsPatch(app.config, { rules: { aiPerHour: configured } }));
+      expect(settingsView(app.config, s => s === "assistant", true)).toHaveProperty("rules.aiPerHour", limit);
+      const rule = saveRule(app, { name: "值班", description: "提醒我处理报警", enabled: true, judge: "ai", actions: [{ type: "notify" }] });
+      for (let i = 0; i < limit; i++) expect((await judge(app, rule, msg())).by).toBe("ai");
+      const reason = `这一小时已请模型判断 ${limit} 次`;
+      expect(await judge(app, rule, msg())).toEqual({ match: false, by: "limit", reason });
+      expect((await fireAfterWait(app, rule.id, "lark:om_wait", msg({ id: "om_wait" }))).summary).toBe(`跳过：${reason}`);
+      expect(model).toHaveBeenCalledTimes(limit);
+      clock.mockReturnValue(at + 3600_000);
+      expect((await judge(app, rule, msg())).by).toBe(limit ? "ai" : "limit");
+    } finally {
+      setDiscussionForTests(null);
+      clock.mockRestore();
+      model.mockRestore();
+      app.db.close();
+    }
+  });
+
   it("fires once per event (or once per chat), logs it and runs its actions", async () => {
     const app = testApp();
     const r = saveRule(app, { name: "报警卡片", description: "报警群里的报警卡片通知我", enabled: true, conditions: { all: [{ field: "chat.name", op: "contains", value: "报警" }, { field: "message.type", op: "equals", value: "interactive" }] }, judge: "code", actions: [{ type: "notify", urgent: true }] });

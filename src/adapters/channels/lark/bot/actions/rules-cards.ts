@@ -1,6 +1,7 @@
 import { run } from "../../../../../core/db.ts";
+import { getRun } from "../../../../../kernel/agent/run/runs.ts";
 import { rawCard, safeJson, type CardActionContext, type CardActionHandlers } from "./shared.ts";
-import { decideScript, decideProposal, decideCard, DIRECTION_FIELD } from "../../hooks/rules-cards.ts";
+import { decideScript, decideProposal, decideCard, continueFromCard, DIRECTION_FIELD } from "../../hooks/rules-cards.ts";
 import { proposalCard, scriptDecisionCard, firstLookDecisionCard } from "../../cards/renderers/rules-cards.ts";
 import { buildCard, closeInteraction, getInteraction } from "../../messages/lark-send.ts";
 
@@ -23,14 +24,15 @@ async function handleRuleScript(context: CardActionContext) {
   }
 }
 
-async function handleFirstLook(context: CardActionContext) {
+export async function handleFirstLook(context: CardActionContext) {
   let { app, inter, operator, action, value, opName } = context;
   // 快速通道 (docs/v2/loops/first-look.md): a proposed probe (保存 / 不要), or a first look's card (发给大家 / 不用查了 / 不用了,
   // and its box: which way to look, submitted with 接着查).
   const form = action.form_value ? (typeof action.form_value === "string" ? safeJson(action.form_value) : action.form_value) as Record<string, unknown> | null : null;
   const direction = form && typeof form.direction === "string" ? form.direction : "";
-  const act = form && inter.purpose === "first-look" ? "continue" : String((value as { action?: string } | undefined)?.action ?? "");
-  if (inter.purpose === "first-look") {
+  const mention = inter.purpose === "ask" || inter.payload.source === "mention";
+  const act = mention || (form && inter.purpose === "first-look") ? "continue" : String((value as { action?: string } | undefined)?.action ?? "");
+  if (inter.purpose !== "probe-proposal") {
     if (act === "continue" && !inter.allowed.length) return { toast: { type: "error", content: "无法确认卡片的主人" } };
     if (!run(app.db, "update card_interactions set status = 'done', handled_at = ?, handled_by = ? where id = ? and status = 'open'", new Date().toISOString(), operator, inter.id).changes) return { toast: { type: "info", content: "已经处理过了" } };
     inter = getInteraction(app, inter.id)!;
@@ -40,6 +42,14 @@ async function handleFirstLook(context: CardActionContext) {
       const decision = decideProposal(app, inter.payload as never, act, opName);
       const card = proposalCard(inter.payload.proposal as never, decision, app.config.timezone);
       return { toast: { type: "success", content: act === "save" ? "已保存" : "不要了" }, card: rawCard(buildCard(card as never)) };
+    }
+    // Keep the original reminder and its answer buttons open.
+    if (mention) {
+      const look = getRun(app, inter.runId!);
+      if (!look.input.mentionLook) throw new Error("这张卡片不能接着查");
+      const { toast } = await continueFromCard(app, look, opName, direction);
+      run(app.db, "update card_interactions set status = 'open', handled_at = null, handled_by = null where id = ?", inter.id);
+      return { toast: { type: "success", content: toast } };
     }
     const r = await decideCard(app, inter.id, inter.payload as never, act, opName, direction);
     if (r.keepOpen) run(app.db, "update card_interactions set status = 'open', handled_at = null, handled_by = null where id = ?", inter.id);

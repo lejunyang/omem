@@ -1,7 +1,9 @@
+import { z } from "zod";
 import { moduleEnabled } from "../../../kernel/modules/switch.ts";
 import type { Rule } from "../types.ts";
 
 export const RULES_MODULE = "rules";
+export const ruleSettings = z.object({ aiPerHour: z.number().int().nonnegative().default(60) });
 export const rulesEnabled = () => moduleEnabled(RULES_MODULE);
 
 /** The core wake tool's own temporary, code-only message rule, not a temporary business policy. */

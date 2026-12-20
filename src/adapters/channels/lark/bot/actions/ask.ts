@@ -1,4 +1,6 @@
 import { getInteraction } from "../../messages/lark-send.ts";
+import { handleFirstLook } from "./rules-cards.ts";
+import { MENTION_CONTINUE } from "../../hooks/rules-cards.ts";
 import { rawCard, safeJson, loadLongTaskCard, type CardActionContext, type CardActionHandlers } from "./shared.ts";
 
 export const actionHandlers = {
@@ -8,6 +10,7 @@ export const actionHandlers = {
 async function handleAsk(context: CardActionContext) {
   const { app, operator, operatorUser, action, named } = context;
   let { inter, value } = context;
+  if (action.name === MENTION_CONTINUE) return handleFirstLook(context);
   // A question, suggested step or approval (agents/asks.ts): answered here, no agent turn of its own.
   const { handleAskAction, handleAskJoin } = await import("../../cards/lark-asks.ts");
   let formValue = typeof action.form_value === "string" ? safeJson(action.form_value) : action.form_value;

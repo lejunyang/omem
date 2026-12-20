@@ -11,7 +11,7 @@ import { setLarkClient } from "../../../src/adapters/channels/lark/messages/lark
 import { routeWatchedMessages } from "../../../src/adapters/channels/lark/messages/lark-watch.ts";
 import { getContext, saveContext } from "../../../src/loops/intake/listen.ts";
 import { setKey } from "../../../src/kernel/agent/ai/ai-keys.ts";
-import { agentProfileSchema } from "../../../src/core/config.ts";
+import { agentProfileSchema, configSchema } from "../../../src/core/config.ts";
 import { all, one, run } from "../../../src/core/db.ts";
 import { setDecisionFetchForTests } from "../../../src/kernel/asks/decision.ts";
 import { handlingOf } from "../../../src/kernel/runs/handling.ts";
@@ -154,6 +154,30 @@ describe("预查库", () => {
 });
 
 describe("规则：帮你回复", () => {
+  it("每条规则默认每天帮你回复 30 次，设置拒绝负数和小数", async () => {
+    expect(app.config.firstLook.rulePerDay).toBe(30);
+    expect((await server.inject({ url: "/api/first-look/options" })).json().rulePerDay).toBe(30);
+    for (const rulePerDay of [-1, 0.5]) expect(configSchema.safeParse({ firstLook: { rulePerDay } }).success).toBe(false);
+  });
+
+  it("每日上限改成一次后，接着查和后续消息都按新上限处理", async () => {
+    useClient();
+    const previous = app.config.firstLook.rulePerDay;
+    app.config.firstLook.rulePerDay = 1;
+    try {
+      expect((await server.inject({ url: "/api/first-look/options" })).json().rulePerDay).toBe(1);
+      const r = rule("每日一次", [{ type: "agent", spec: "assistant", reply: "none", firstLook: true, firstTo: "dm" }]);
+      const [first] = await runActions(app, r, event("om_limit1", "UID 1 [answered]"), "");
+      const look = await waitForRun(app, first.runId!);
+      const delivery = look.output.delivered as Delivered;
+      expect((await click(delivery.messageId!, "continue")).toast.content).toContain("今天帮你回复的上限（1 次）");
+      const [next] = await runActions(app, r, event("om_limit2", "UID 2"), "");
+      expect((await waitForRun(app, next.runId!)).kind).toBe("agent");
+    } finally {
+      app.config.firstLook.rulePerDay = previous;
+    }
+  }, 120_000);
+
   it("answered: the probe output reaches the fast model, the answer goes to the chat, no deep run", async () => {
     useClient();
     const r = rule("报 UID 直接回", [{ type: "agent", spec: "assistant", reply: "auto", firstLook: true, probes: ["uid"], firstTo: "chat" }]);

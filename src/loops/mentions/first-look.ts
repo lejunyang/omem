@@ -4,7 +4,7 @@ import { noteHandling as noteLedger, noteYield } from "../../kernel/runs/handlin
 import { notify } from "../../kernel/asks/notify.ts";
 import { requireHostRun } from "../../kernel/identity/space-jobs.ts";
 import { truncate } from "../../core/util.ts";
-import { unfinishedText, type FirstLookInput, type LookMessage, type Outcome } from "../rules/listen/first-look.ts";
+import { resumeDirections, unfinishedText, type FirstLookInput, type LookMessage, type Outcome } from "../rules/listen/first-look.ts";
 import { probesText, type ProbeResult } from "../rules/probes/probes.ts";
 import { mentionChannel, type MentionChannel, type MentionMessage } from "./channel.ts";
 import { cardLinks, mentionInfo, replyMode, ruleTook, startHandling, type MentionRunInput } from "./mentions.ts";
@@ -12,6 +12,8 @@ import { mentionTitle, ownerText, pointText } from "./wording.ts";
 import { afterPreempted } from "./reply-ladder.ts";
 import { noteDraft, noteHandling as noteSample, noteOwnerAnswered, ownerAnswered } from "./reply-learn.ts";
 import { localTime, PEOPLE_CHATS, type Triage } from "./triage.ts";
+
+export { resumeDirections };
 
 /**
  * 帮你回复 for 有人找你 (setting `mentions.firstLook`, docs/v2/loops/first-look.md “有人找你”): after the triage
@@ -41,6 +43,7 @@ const handlerName = (t: Triage) => (t.handler === "assistant" ? "主助手" : t.
 export function queueMentionLook(app: App, channel: MentionChannel, from: { id: string; spaceId: string | null }, input: MentionRunInput, open: MentionMessage[], t: Triage, material: Record<string, string>): Run {
   const { userId, runSpace } = requireHostRun(app, from.id);
   const last = open[open.length - 1];
+  const firstLook = app.config.mentions.firstLook;
   const reply = replyMode(app, channel, input.chatKind) === "off" ? "off" : "draft";
   const brief = [
     `${channel.label}上${whereOf(input, last.sender)}里有人找本人，本人还没看。${t.what ? `分诊看来：${t.what}。` : ""}`,
@@ -53,7 +56,7 @@ export function queueMentionLook(app: App, channel: MentionChannel, from: { id: 
     chat: { id: input.chatId, name: input.chatKind === "p2p" ? last.sender : input.chatName, kind: input.chatKind },
     messages: open.map((m): LookMessage => ({ id: m.id, text: m.text, sender: m.sender, topicId: m.topicId, at: new Date(m.atMs).toISOString() })),
     brief,
-    probes: [],
+    probes: typeof firstLook === "boolean" ? [] : firstLook.probes,
     to: "dm",
     direct: false,
     ...(material["前后的聊天"] ? { discussion: material["前后的聊天"] } : {}),
@@ -86,6 +89,18 @@ function lookedText(o: Outcome, results: ProbeResult[]) {
   ].filter(Boolean).join("\n");
 }
 
+/** Both an unfinished look and a request on its card go to the handler chosen in triage. */
+export function handOffMentionLook(app: App, input: FirstLookInput, looked: string | { requested: string; lookRunId: string }) {
+  const ml = input.mentionLook!;
+  const channel = mentionChannel(input.mention!.channel);
+  const open = channel.messages(app, ml.input.messageIds);
+  if (!open.length) return null;
+  const material = getRun(app, ml.from.id).output.material as Record<string, string> | undefined;
+  const h = startHandling(app, channel, ml.from, ml.input, open, ml.triage, null, material, undefined, looked);
+  setRunOutput(app, ml.from.id, { handleRun: h.id });
+  return { runId: h.id, detail: `交给${handlerName(ml.triage)}接着查（${h.id}）` };
+}
+
 /** The look ended (firstLookRun): tell the owner, say nothing, or hand on to the handling. */
 export async function settleMentionLook(app: App, r: Run, input: FirstLookInput, messages: LookMessage[], o: Outcome, results: ProbeResult[]): Promise<{ to: "dm" | "none"; why: string[]; deep?: { runId: string; detail: string } }> {
   const { userId } = requireHostRun(app, r.id);
@@ -102,13 +117,9 @@ export async function settleMentionLook(app: App, r: Run, input: FirstLookInput,
     return { to: "none", why: ["帮你回复认为对方不用回、本人也不用知道，没有提醒"] };
   }
   if (o.outcome === "escalate") {
-    const channel = mentionChannel(m.channel);
-    const open = channel.messages(app, ml.input.messageIds);
-    if (!open.length) return { to: "none", why: ["消息已经不在了，没有接着查"] };
-    const material = getRun(app, ml.from.id).output.material as Record<string, string> | undefined;
-    const h = startHandling(app, channel, ml.from, ml.input, open, ml.triage, null, material, undefined, lookedText(o, results));
-    setRunOutput(app, ml.from.id, { handleRun: h.id });
-    return { to: "none", why: ["答不完：交给处理者接着查，查完再提醒"], deep: { runId: h.id, detail: `交给${handlerName(ml.triage)}接着查（${h.id}）` } };
+    const deep = handOffMentionLook(app, input, lookedText(o, results));
+    if (!deep) return { to: "none", why: ["消息已经不在了，没有接着查"] };
+    return { to: "none", why: ["答不完：交给处理者接着查，查完再提醒"], deep };
   }
   // answered / owner: the reminder; an answer with the reply drafted under it, a decision with its choices as buttons.
   // The owner answered there themselves while it looked: no draft to click, and the answer is not a ping (the day's summary).

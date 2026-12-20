@@ -5,6 +5,14 @@ kind: reference
 updated: 2026-12-20
 ---
 
+## 2026-12-20　四个入口的帮你回复和轻判设置（B1）
+
+- “有人找你”的 `mentions.firstLook` 仍可写开关。写成对象也会开启，`probes` 选预查，`canContinue` 打开卡片上的“接着查”。默认预查名单为空，按钮关闭。
+- 持续跟进用 `firstLook.situationCanContinue` 打开“接着查”，默认关闭。本人点了以后，原来这一回的处理者接着查。
+- 每条规则每天帮你回复默认 30 次（`firstLook.rulePerDay`），每小时请模型判断条件默认 60 次（`rules.aiPerHour`）。每小时的次数仍在进程内统计。
+- 轻判出错时，`ai.decision.tasks[任务名].onNoJudge` 可选 `run` 或 `skip`。关注、事项跟进和会议旁听的预筛默认继续，持续跟进归属判断默认跳过，改为 `run` 就开新的一回。
+
+
 ## 2026-12-20　PostgreSQL 从第 296 版开始升级
 
 - 新库直接安装当前基线。仓库移除了 0265 到 0296 的升级脚本，下一版 SQLite 迁移要配 `0297.sql`。

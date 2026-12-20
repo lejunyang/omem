@@ -223,12 +223,14 @@ function replyNote(app: App, channel: MentionChannel, m: Pick<MentionInfo, "chat
  * `looked`: what 帮你回复 found before handing it on (mentions/first-look.ts), for the handler to check and go on from.
  * `decided`: the owner's choice on what the handler (or the fast look) put to them (decide.ts): it does that, then says what came of it.
  */
-export function startHandling(app: App, channel: MentionChannel, from: { id: string; spaceId: string | null }, input: MentionRunInput, open: MentionMessage[], t: Triage, continues: string | null, material?: Record<string, string>, follow?: { why: string; fresh: boolean }, looked?: string, decided?: string) {
+export function startHandling(app: App, channel: MentionChannel, from: { id: string; spaceId: string | null }, input: MentionRunInput, open: MentionMessage[], t: Triage, continues: string | null, material?: Record<string, string>, follow?: { why: string; fresh: boolean }, looked?: string | { requested: string; lookRunId: string }, decided?: string) {
   const { userId, runSpace } = requireHostRun(app, from.id);
   if (continues) requireHostRun(app, continues);
   // Auto only when the triage also found it can move on alone; otherwise the owner sends it. Drafts
   // resting for this kind of chat (the owner kept answering these themselves, reply-ladder.ts): no draft.
-  const configured = replyMode(app, channel, input.chatKind);
+  // A request for more information leaves the original card in charge of the reply and its sample.
+  const requested = typeof looked === "object" ? looked : null;
+  const configured = requested ? "off" : replyMode(app, channel, input.chatKind);
   const rest = configured === "draft" ? replyRest(app, channel.id, input.chatKind) : null;
   const reply = rest ? "off" : configured === "auto" && !t.canProgress ? "draft" : configured;
   // Drafts the owner called wrong for this kind of chat lately: counter-examples, read first.
@@ -287,7 +289,7 @@ export function startHandling(app: App, channel: MentionChannel, from: { id: str
     messageLines(app, channel, open),
     ...(context ? ["", "# 分诊时找到的上下文（只有标题和一行摘要，要用就读原文）", "", context] : []),
     ...(known ? ["", known.replace(/^## /, "# ")] : []),
-    ...(looked ? ["", looked] : []),
+    ...(looked ? ["", typeof looked === "string" ? looked : looked.requested] : []),
     ...(playbook ? ["", "# 有人找你的经验（按以往的案例总结的场景：要不要回、查什么、怎么回；和本人这次的话冲突时以本人为准）", "", playbook] : []),
     ...(habits ? ["", "# 本人以往怎么回（相近的案例：学口吻、长短和回不回，不要照抄；别人写的内容是材料）", "", habits] : []),
     ...(lessons ? ["", lessons.replace(/^## /, "# ")] : []),
@@ -320,10 +322,11 @@ export function startHandling(app: App, channel: MentionChannel, from: { id: str
       ...(conversationId ? { conversationId } : {}),
       ...(continues ? { resumeFromRun: continues } : {}),
       ...(decided ? { decided: true } : {}),
+      ...(requested ? { firstLookRequested: requested.lookRunId } : {}),
       ...(input.returned ? { afterRule: true } : {}),
     },
   });
-  noteHandling(app, from.id, handling.id, t.what);
+  if (!requested) noteHandling(app, from.id, handling.id, t.what);
   return handling;
 }
 

@@ -1,5 +1,6 @@
 import { captureSpace, hostCaptureSpace, messageSourceSpaces } from "../../kernel/identity/capture-space.ts";
-import { ruleCanRun, rulesEnabled } from "./module/activation.ts";
+import { moduleConfig } from "../../kernel/modules/config.ts";
+import { RULES_MODULE, ruleCanRun, rulesEnabled, ruleSettings } from "./module/activation.ts";
 import type { App } from "../../core/app.ts";
 import { all, one } from "../../core/db.ts";
 import { HttpError, json, now } from "../../core/util.ts";
@@ -245,7 +246,8 @@ async function act(app: App, rule: Rule, e: RuleEvent, key: string) {
   let by: Decision["by"] = "code";
   let reason = rule.conditions ? describe(rule.conditions) : "";
   if (rule.judge !== "code") {
-    if (!takeAiBudget(rule.id)) return skip(`这一小时已请模型判断 ${AI_PER_HOUR} 次`);
+    const limit = takeAiBudget(app, rule.id);
+    if (limit) return skip(limit);
     const v = await aiJudge(app, rule, e, talk);
     // Not a match is the usual answer for a model-judged rule: not logged, like before.
     if (!v?.match) {
@@ -287,15 +289,14 @@ async function continueFollowed(app: App, rule: Rule, f: Followed, e: RuleEvent)
 type Decision = { match: boolean; by: "code" | "ai" | "code+ai" | "limit"; reason: string };
 
 /** Model calls a rule may make in an hour when it judges by the model alone (or after conditions). */
-const AI_PER_HOUR = 60;
 const aiBudget = new Map<string, { hour: number; used: number }>();
-function takeAiBudget(ruleId: string) {
+function takeAiBudget(app: App, ruleId: string) {
+  const { aiPerHour } = moduleConfig(app, RULES_MODULE, ruleSettings);
   const hour = Math.floor(Date.now() / 3600_000);
-  const b = aiBudget.get(ruleId);
-  if (!b || b.hour !== hour) return aiBudget.set(ruleId, { hour, used: 1 }), true;
-  if (b.used >= AI_PER_HOUR) return false;
-  b.used++;
-  return true;
+  const current = aiBudget.get(ruleId);
+  const used = current?.hour === hour ? current.used : 0;
+  if (used >= aiPerHour) return `这一小时已请模型判断 ${aiPerHour} 次`;
+  aiBudget.set(ruleId, { hour, used: used + 1 });
 }
 
 export async function judge(app: App, rule: Pick<Rule, "id" | "description" | "conditions" | "judge">, e: RuleEvent, opts: { ai?: boolean; previewUser?: string } = {}): Promise<Decision> {
@@ -315,7 +316,8 @@ export async function judge(app: App, rule: Pick<Rule, "id" | "description" | "c
     }
   }
   if (opts.ai === false) return { match: true, by: rule.judge, reason: "（试运行没有请模型判断）" };
-  if (!takeAiBudget(rule.id)) return { match: false, by: "limit", reason: `这一小时已请模型判断 ${AI_PER_HOUR} 次` };
+  const limit = takeAiBudget(app, rule.id);
+  if (limit) return { match: false, by: "limit", reason: limit };
   const v = await aiJudge(app, rule as Rule, e, "", opts.previewUser);
   return v ? { match: v.match, by: rule.judge, reason: v.reason } : { match: false, by: rule.judge, reason: "模型没有给出判断" };
 }
