@@ -90,7 +90,7 @@ describe("JSON 路径与比较（compat）", () => {
     same(`select json_extract(value, ?) t, json_type(value, ?) k from kv where key='eq:q'`, [{ t: "新版", k: "text" }], '$.change.files."_skills/a.b/SKILL.md".after.text', '$.change.files."_skills/a.b/SKILL.md".after.text');
     same(`select cast(json_extract(value, '$.中文 键') as integer) n from kv where key='eq:q'`, [{ n: 1 }]);
   });
-  it("和实数列比较（json_compare 的 double precision 版），整数列和常量照旧", () => {
+  it("和实数列、整数列以及常量比较", () => {
     for (const db of dbs) {
       run(db, "insert into metrics(id,name,status,created_at,updated_at) values('eq:p','实数','proposed','t','t')");
       run(db, "insert into metric_points(metric_id,at,value,created_at) values('eq:p','t',2.5,'t')");
@@ -99,6 +99,20 @@ describe("JSON 路径与比较（compat）", () => {
     same(sql(">"), [{ key: "eq:f" }, { key: "eq:z" }]);
     same(sql("<"), [{ key: "eq:t" }]);
     same("select key from kv k join lark_messages m on m.message_id='eq:m1' where key in ('eq:t','eq:f') and json_extract(k.value,'$.n') < m.position and json_extract(k.value,'$.n') >= 3 order by key", [{ key: "eq:f" }]);
+  });
+  it("jsonb 和文本里的 JSON 都能和大整数、小数、实数表达式及嵌套的 JSON 文本比较", () => {
+    const doc = '{"n":9007199254740993,"v":2.5,"obj":{"n":1}}';
+    for (const db of dbs) {
+      run(db, "insert into metrics(id,name,status,created_at,updated_at) values('eq:c','比较','proposed','t','t')");
+      run(db, "insert into metric_points(metric_id,at,value,dims,note,created_at) values('eq:c','t',2.5,?,?,'t')", doc, doc);
+    }
+    for (const col of ["dims", "note"]) {
+      same(`select metric_id from metric_points where metric_id='eq:c'
+        and json_extract(${col},'$.n') > 9007199254740992
+        and json_extract(${col},'$.v') = 2.5 and json_extract(${col},'$.v') = coalesce(value,0)
+        and json_extract(${col},'$.obj') = json_object('n',coalesce(json_extract(note,'$.obj.n'),0))`,
+      [{ metric_id: "eq:c" }]);
+    }
   });
   it("数值列会转换完整的数字字符串，常量和表达式保留 JSON 字符串的类型", () => {
     same(`select k.key from kv k join lark_messages m on m.message_id='eq:m1'

@@ -271,14 +271,14 @@
 准备：PATH 或 `OMEM_PG_BIN` 里有 PostgreSQL 16 的 `initdb` / `pg_ctl` / `psql`，`OMEM_SQL_DRIVER_DIR` 指向装好的驱动目录。缺任一项时入口用例跳过并打印原因，结构版本的三条照常跑。
 
 1. `npx vitest run test/kernel/db/db-entry-postgres.test.ts --maxWorkers=2`：测试自己起一个只听 127.0.0.1、随机端口、随机密码的临时实例，结束后停掉并删目录。
-2. 不需要 PostgreSQL 的三条：`schema/postgres/baseline.sql` 的版本等于 `migrations.length`；264 之后每版都有 `schema/postgres/migrations/<版本>.sql`，缺了失败并给出 `node scripts/sql-pg-migration.ts <版本>`；新 SQLite 文件迁移完只有 `users` 的 owner 和 `kv` 的两个键，和 PostgreSQL 的种子一致；264 版生成的升级脚本是一句加列加一句翻译后的 update，没有 TODO。
+2. 无需 PostgreSQL 即可核对 `baseline.sql` 的版本等于 `migrations.length`，从 0297 起每版都有 `schema/postgres/migrations/<版本>.sql`。临时目录中缺首版、只放下一版时都应报出缺失版本，补齐后通过。新 SQLite 文件的种子行与 PostgreSQL 一致。用 SQLite 第 264 版测试生成器，生成加列和更新语句，`manual` 为空。
 3. 拒绝启动：空库报 `--init`，端口没人听报“连不上”，驱动目录不对报 `--install-driver`；三种都说明不会改用 SQLite，数据目录没有 `omem.db`。有一张别的表、没有版本记录的库也拒绝，`--init` 拒绝非空库，重复初始化报“已经初始化过”。
 4. 初始化后 `App.open` 用 PostgreSQL：本人账号和 kv 种子在，`ensurePersonalSpace` 建出个人空间，全文状态的当前排序是初始化选的那种。
 5. 经 `db.ts` 入口写读：导入材料有片段，记忆可读回，运行有记录；全文查询经检索读进程（自己的连接，库里能看到至少两个连接）查到片段和记忆；事务里抛错后整体回滚。附件引用线程在 PostgreSQL 上开自己的连接，正常退出。
 6. 写一条 embedding 后 `vector_log` 有记录，内存索引加载后能检索到它。`test/context/search/vectors.test.ts` 换掉同一批 id 的向量，再清空日志，检索时应重建旧图。
 7. SQLite 专用功能在 PostgreSQL 上给出说明：`sqliteAll` 抛 `SqliteOnlyError`，打包快照拒绝并说明“设备间拉取只在 SQLite 上可用”；`miss_knowledge_query` 在 PostgreSQL 上的结果和 JavaScript 判断一致。
-8. 版本：把版本改小一版，服务不启动并提示 `--migrate`；没有脚本时 `--migrate` 报缺脚本；给一个临时脚本目录后逐版执行、记 `omem_schema_migrations`、再执行一次什么也不做；改大一版提示先升级 omem。
-   再从 0279 的表、索引、视图和外键升级到当前版。逐版核对升级记录、旧行和新增列的值。升到 0296 时，旧材料的两种空读次数都是 0，入库提示为空。把两个表达式索引换成旧定义后，同版本升级应恢复基线定义，再执行一次保留两个索引的 OID。
+8. 结构版本小一版时，服务提示 `--migrate`，缺脚本时报出文件名。临时脚本执行后核对 `omem_schema_migrations` 和兼容函数，重复执行时 `applied` 为空。版本大一版时提示先升级 omem。
+   在当前基线上用两份临时脚本依次建表、更新。第二版失败后核对第一版的记录和数据。修好后让两个连接从同一版本开始升级，第二版只提交一次，基线版本保持不变。
 9. 写锁：一个连接的 immediate 事务持锁时，另一个连接（`lock_timeout` 300 毫秒）的 immediate 事务报 55P03、事务已回滚，deferred 事务不等；前一个提交后后一个能拿到。经 `tx()` 再验一次。
 10. 浏览器上下文：同一批材料（跟踪参数、末尾斜杠、剪藏的 pageUrl、同站别的页、相似域名）和录制，在 SQLite 和 PostgreSQL 上的分组、总数和顺序相同，本人和成员两种范围都比。`test/adapters/remote/browser/browser-context.test.ts` 的查询计划用例分别检查候选查询和引用页面查询走索引。
 11. 手动：`omem setup database --backend postgres --install-driver --check` 后 `--init`，再 `omem serve` 能起；把 `omem_schema_version.version` 改小，`omem serve` 打出 `--migrate` 并退出；`omem db`、`omem pull` 给出 PostgreSQL 不支持的说明。

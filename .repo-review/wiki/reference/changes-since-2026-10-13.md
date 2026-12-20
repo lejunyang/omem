@@ -5,6 +5,13 @@ kind: reference
 updated: 2026-12-20
 ---
 
+## 2026-12-20　PostgreSQL 从第 296 版开始升级
+
+- 新库直接安装当前基线。仓库移除了 0265 到 0296 的升级脚本，下一版 SQLite 迁移要配 `0297.sql`。
+- 基线直接建好权限和运行器期限索引。`--migrate` 省去旧索引检查，兼容函数的定义有变时仍重建相关索引。
+- `json_compare` 用两个数值入口分别接收 jsonb 和文本，保留整数精度。比较数值列时才把 JSON 里的数字字符串转成数值。
+
+
 ## 2026-12-20　飞书消息按到达路分发（B1）
 
 - 四条路共用 `src/adapters/channels/lark/messages/dispatch.ts` 的 `dispatchLarkMessages`。入口顺序和等待方式写在 `LARK_DISPATCH_ORDER` 里。

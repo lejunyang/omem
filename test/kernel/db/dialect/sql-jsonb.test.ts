@@ -1,8 +1,8 @@
 // JSON columns are jsonb on PostgreSQL. Each statement gives the same rows on SQLite and, in a PostgreSQL run
 // (OMEM_TEST_DATABASE=postgres), on PostgreSQL; without PostgreSQL the SQLite side still pins the rows. The
-// translation shapes, the column list and the upgrade script are checked here as well.
+// translation shapes and the column list are checked here as well.
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { readFileSync, rmSync } from "node:fs";
+import { rmSync } from "node:fs";
 import { all, one, run, type Db } from "../../../../src/core/db.ts";
 import { translate } from "../../../../src/kernel/db/sql-dialect/index.ts";
 import { compactJson, jsonbSafe } from "../../../../src/kernel/db/sql-driver/values.ts";
@@ -10,9 +10,7 @@ import { addRunEvent, createRun } from "../../../../src/kernel/agent/run/runs.ts
 import { dbBackend } from "../../../../src/core/db.ts";
 import { sameJson, stableJson } from "../../../../src/core/util.ts";
 import columns from "../../../../schema/postgres/columns.json" with { type: "json" };
-import { isJsonColumn, JSON_COLUMNS_WITHOUT_DEFAULT, JSON_TEXT_COLUMNS, schemaObjects, inspectSchema } from "../../../../scripts/sql-pg-schema.ts";
-import { findPostgres, withPostgres } from "../../../../scripts/sql-pg-check.ts";
-import { openDb } from "../../../../src/core/db.ts";
+import { isJsonColumn, JSON_COLUMNS_WITHOUT_DEFAULT, JSON_TEXT_COLUMNS } from "../../../../scripts/sql-pg-schema.ts";
 import { pgMode, sqliteTestApp, testApp } from "../../../helpers.ts";
 
 type App = ReturnType<typeof testApp>;
@@ -177,33 +175,4 @@ describe("比较和哈希不看键的顺序", () => {
     expect(compactJson('[]')).toBe("[]");
     expect(compactJson('"a \\" b"')).toBe('"a \\" b"');
   });
-});
-
-const tools = findPostgres();
-describe.skipIf(!tools || process.getuid?.() === 0)("升级脚本 0279：已有库的 JSON 列改 jsonb", () => {
-  it("text 的 JSON 列改成 jsonb，数据和视图都在；有 jsonb 不收的值时整个脚本失败", async () => {
-    const fresh = openDb(":memory:"); const schema = inspectSchema(fresh); fresh.close();
-    const textObjects = [...schemaObjects(schema, false), ...schema.objects.filter(o => o.kind === "view")];
-    const script = readFileSync("schema/postgres/migrations/0279.sql", "utf8");
-    await withPostgres(tools!, async pg => {
-      await pg.psql(readFileSync("schema/postgres/compat.sql", "utf8"), true);
-      await pg.psql("begin;\n" + textObjects.map(o => o.sql + ";").join("\n") + "\ncommit;", true);
-      expect((await pg.psql("select data_type from information_schema.columns where table_name='search_log' and column_name='results'", true)).stdout.trim()).toBe("text");
-      await pg.psql(`insert into search_log(id,at,run_id,user_id,purpose,query,query_hash,results) values('a','t','r','u','answer','q','h','[{"b":1,  "a":2}]');
-        insert into rules(id,name,description,trigger,actions,created_at,updated_at) values('r','n','d','{"on":"message"}','[]','t','t')`, true);
-      // \u0000 in a JSON string: jsonb refuses it, so the upgrade stops and changes nothing.
-      await pg.psql(String.raw`insert into card_interactions(id,purpose,payload,created_at) values('bad','p','{"t":"a\u0000b"}','t')`, true);
-      const failed = await pg.psql("begin;\n" + script + "\ncommit;");
-      expect(failed.stderr).toMatch(/ERROR/);
-      expect((await pg.psql("select data_type from information_schema.columns where table_name='search_log' and column_name='results'", true)).stdout.trim()).toBe("text");
-      await pg.psql("delete from card_interactions where id='bad'", true);
-      await pg.psql("begin;\n" + script + "\ncommit;", true);
-      const types = (await pg.psql(`select count(*) filter (where data_type='jsonb') || '/' || count(*) from information_schema.columns c
-        join (values ${schema.jsonColumns.map(j => `('${j.table}','${j.column}')`).join(",")}) j(t,c) on c.table_name=j.t and c.column_name=j.c`, true)).stdout.trim();
-      expect(types).toBe(`${schema.jsonColumns.length}/${schema.jsonColumns.length}`);
-      expect((await pg.psql("select results->0->>'a' || ',' || (select trigger->>'on' from rules) from search_log", true)).stdout.trim()).toBe("2,message");
-      expect((await pg.psql("select column_default from information_schema.columns where table_name='search_log' and column_name='opened'", true)).stdout.trim()).toMatch(/'\[\]'/);
-      expect((await pg.psql("select count(*) from information_schema.views where table_schema=current_schema()", true)).stdout.trim()).toBe(String(schema.objects.filter(o => o.kind === "view").length));
-    });
-  }, 180000);
 });
