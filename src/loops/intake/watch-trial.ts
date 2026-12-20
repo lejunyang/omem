@@ -6,11 +6,12 @@ import { notify } from "../../kernel/asks/notify.ts";
 import { audit } from "../../kernel/identity/permissions.ts";
 import { accessibleSpaces, personalSpaceId, userName } from "../../core/users.ts";
 import { HttpError, json, newId, now, truncate } from "../../core/util.ts";
-import { addMessage, messagesById, type WatchBrief } from "../../kernel/agent/session/threads.ts";
-import { noteVerdict, type Verdict as HandlingVerdict } from "../../kernel/runs/handling.ts";
+import { addMessage, messagesById, type ThreadMessage, type WatchBrief } from "../../kernel/agent/session/threads.ts";
+import { messageClaims, noteVerdict, singleReply, type Verdict as HandlingVerdict } from "../../kernel/runs/handling.ts";
 import type { Run } from "../../kernel/agent/run/runs.ts";
 import { WATCH_DROP_REASONS, type IntakeContent as Content, type IntakeDelivery as Delivery, type IntakeTarget as Target } from "./channel-points.ts";
 import { hostAccount } from "../../kernel/identity/space-jobs.ts";
+import { extensions } from "../../kernel/modules/extension-points.ts";
 import { intakeCards, intakeQuestion, postIntakeQuestion, registerIntakeHandler } from "./listen-meetings.ts";
 import { contextOfConversation, getContext, requireContext, saveContext, type ListenContext } from "./listen.ts";
 
@@ -71,25 +72,74 @@ export function contextOfRun(app: App, runId: string | null | undefined): Listen
 }
 
 // 群关注每条消息有一个 externalId。持续跟进的一条信号可以合并多条群消息。
+function eventIds(meta: Record<string, unknown>) {
+  const { externalId, situationEvent, situationWatch, situationQuestion } = meta as {
+    externalId?: string; situationEvent?: string; situationWatch?: string[]; situationQuestion?: { messageId: string };
+  };
+  const ids = situationQuestion ? [situationQuestion.messageId]
+    : situationEvent ? [situationEvent] : situationWatch ?? (externalId && typeof meta.speaker === "string" ? [externalId] : []);
+  return ids.map(id => id.replace(/^lark:/, ""));
+}
+
+function replyUser(app: App, c: ListenContext) {
+  return c.knobs.forMember ? extensions("situationReply")[0]?.member(app, c.id) ?? c.userId : c.userId;
+}
+
+function claimsFor(app: App, c: ListenContext, meta: Record<string, unknown>, userId: string) {
+  const entry = c.kind === "situation"
+    ? meta.situationQuestion ? "direct" : meta.ruleReply ? "rule" : "situation"
+    : meta.rule ? "rule" : "watch";
+  return eventIds(meta).map(messageId => messageClaims(app, { channel: "lark", messageId, userId, entry }));
+}
+
+// 混合批次只把能答的消息交给这一轮。整批都让位时，照常读和记事项，发送工具看同一份认领。
+export function prepareWatchBatch(app: App, conversationId: string, messages: ThreadMessage[]): ThreadMessage[] {
+  if (!singleReply(app) || !messages.some(m => typeof m.meta.speaker === "string")) return messages;
+  const c = contextOfConversation(app, conversationId);
+  if (!c || c.kind === "default") return messages;
+  const userId = replyUser(app, c);
+  const mine = messages.filter(({ meta }) => {
+    const claims = claimsFor(app, c, meta, userId);
+    const blocked = claims.filter(claim => claim.blocked);
+    if (c.kind === "situation" || (c.knobs.reply !== "none" && !meta.lead)) {
+      for (const claim of blocked) claim.skip();
+    }
+    return !claims.length || blocked.length < claims.length;
+  });
+  return mine.length ? mine : messages;
+}
+
+/** 发给群或本人前，按本轮原消息读认领，含运行中并入的消息。 */
+export function watchRunClaims(app: App, r: Run, target: { chatId?: string; replyTo?: string }): ReturnType<typeof messageClaims>[] {
+  const c = contextOfConversation(app, r.input.conversationId as string);
+  if (!c || c.kind === "default") return [];
+  const userId = replyUser(app, c);
+  const batch = messagesById(app, c.conversationId!, [...((r.input.messageIds as string[] | undefined) ?? []), ...((r.output.steered as string[] | undefined) ?? [])]);
+  const claims = batch.filter(m => !target.chatId || c.kind === "situation" || m.meta.chatId === target.chatId).flatMap(m => claimsFor(app, c, m.meta, userId));
+  if (target.replyTo && !claims.some(q => q.messageId === target.replyTo))
+    claims.push(messageClaims(app, { channel: "lark", messageId: target.replyTo, userId, entry: c.kind === "situation" ? "situation" : "watch" }));
+  return claims;
+}
+
 export function noteBatchVerdict(app: App, c: ListenContext, batch: { meta: Record<string, unknown> }[], stage: string, verdict: HandlingVerdict | null, runId?: string) {
   const actor = c.kind === "situation" ? "situation" : "watch";
+  const quiet = actor === "watch" && verdict === "quiet" && (stage === "stay_quiet" || stage === "triage") && singleReply(app);
   for (const { meta } of batch) {
-    const { externalId, situationEvent, situationWatch, situationQuestion } = meta as {
-      externalId?: string; situationEvent?: string; situationWatch?: string[]; situationQuestion?: { messageId: string };
-    };
-    const ids = situationQuestion ? [situationQuestion.messageId]
-      : situationEvent ? [situationEvent] : situationWatch ?? (externalId && typeof meta.speaker === "string" ? [externalId] : []);
-    for (const id of ids) noteVerdict(app, { event: id.replace(/^lark:/, ""), actor, stage, verdict, runId, by: c.id });
+    for (const event of eventIds(meta)) noteVerdict(app, { event, actor, stage, verdict, runId, by: c.id });
+    if (quiet && (meta.rule || c.knobs.reply !== "none" && !meta.lead)) {
+      for (const claim of claimsFor(app, c, meta, c.userId)) claim.skip();
+    }
   }
 }
 
 /** 指定回复对象时只记这一条。整批的通知和发到群里的结论记在本轮读到的消息上。 */
-export function noteBatchAction(app: App, r: Run, verdict: "notify" | "answered" | null, target?: { chatId: string; replyTo?: string }) {
+export function noteBatchAction(app: App, r: Run, verdict: "notify" | "answered" | null, replies: { messageId: string }[], target?: { chatId: string; replyTo?: string }) {
   if (r.kind !== "ask") return;
   const c = contextOfConversation(app, r.input.conversationId as string);
   if (!c || c.kind === "default") return;
-  if (target?.replyTo) {
-    noteVerdict(app, { event: target.replyTo, actor: c.kind === "situation" ? "situation" : "watch", stage: "reply", verdict, runId: r.id, by: c.id });
+  if (target?.replyTo || replies.length) {
+    const events = target?.replyTo ? [target.replyTo] : replies.map(q => q.messageId);
+    for (const event of events) noteVerdict(app, { event, actor: c.kind === "situation" ? "situation" : "watch", stage: target ? "reply" : "notify", verdict, runId: r.id, by: c.id });
   } else {
     const batch = messagesById(app, c.conversationId!, r.input.messageIds)
       .filter(m => !target || c.kind === "situation" || m.meta.chatId === target.chatId);

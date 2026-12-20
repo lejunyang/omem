@@ -20,7 +20,7 @@ import { classify } from "../../kernel/modules/context-classes.ts";
 import { runTaskLabel } from "../../kernel/modules/model-tasks.ts";
 import { proposalFromRow, type ProposalRow } from "../../kernel/proposals/repository.ts";
 import { proposalVisible } from "../../kernel/proposals/service.ts";
-import type { Verdict, VerdictEntry } from "../../kernel/runs/handling.ts";
+import { replyCounts, singleReply, type Verdict, type VerdictEntry } from "../../kernel/runs/handling.ts";
 import { aiOf, matchesFilters, metric, originOf, ratio, refRun, refs, runsById, type Ctx } from "./counting.ts";
 import { section } from "./meta.ts";
 import type { RunRow } from "./slots.ts";
@@ -171,7 +171,13 @@ function verdicts7d(c: Ctx) {
   return counts;
 }
 
+// 认领先于运行，只有本人查看全部运行、没有限定空间或运行时才列这两项。
+function showClaims(c: Ctx) {
+  return c.owner && c.canReadAllRuns && !c.f.space && !runFiltered(c.f) && singleReply(c.app);
+}
+
 export function hasYield(c: Ctx) {
+  if (showClaims(c)) return true;
   if (backgroundRuns(c).length || storedSources(c).length || lineAsks(c)) return true;
   const pace = currentPace(c);
   return !!(pace?.demoted.length || pace?.temporary.length || pace?.fixed.length || pace?.pending.length || verdicts7d(c));
@@ -341,6 +347,7 @@ function results(c: Ctx, runs: Map<string, RunRow>) {
 export function yieldSection(c: Ctx): Section {
   const s = section("yield");
   s.verdicts7d = verdicts7d(c);
+  if (showClaims(c)) Object.assign(s, replyCounts(c.app, c.viewer));
   const groups = new Map<string, RunRow[]>();
   const names = new Map<string, string>();
   const runs = new Map<string, RunRow>();

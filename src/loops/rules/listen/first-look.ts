@@ -1,7 +1,8 @@
 import { quickRoleAI } from "../../../kernel/agent/backends/quick-role-ai.ts";
 import type { App } from "../../../core/app.ts";
 import { all, one, run as sql } from "../../../core/db.ts";
-import { noteHandling, noteVerdict } from "../../../kernel/runs/handling.ts";
+import { noteHandling, singleReply } from "../../../kernel/runs/handling.ts";
+import { lookClaims, lookEntry, noteLookVerdict } from "./first-look-claims.ts";
 import { notify } from "../../../kernel/asks/notify.ts";
 import { OWNER } from "../../../core/users.ts";
 import { requireHostRun } from "../../../kernel/identity/space-jobs.ts";
@@ -251,10 +252,11 @@ export async function firstLookRun(ctx: RunContext) {
   if (input.situation && !situation?.lookStillNeeded(app, input.situation.instanceId)) return { quiet: true };
   const stages: Record<string, unknown> = {};
   const listen = input.listen ? await import("../../intake/listen-first-look.ts") : null;
-  let messages = input.messages;
+  let messages = lookClaims(app, input, input.messages).available;
+  if (input.messages.length && !messages.length) return { quiet: true, yielded: "这几条由别的入口处理" };
   let held: import("../../intake/listen-first-look.ts").Held = [];
   if (listen) {
-    const prep = await listen.prepareListen(ctx, input);
+    const prep = await listen.prepareListen(ctx, { ...input, messages });
     if ("done" in prep) {
       ctx.output({ ...prep.done, stages });
       return { ...prep.done, quiet: true };
@@ -461,17 +463,6 @@ async function situationOfLook(app: App, input: FirstLookInput) {
   return { instance, context: requireSituation(app, input.userId, instance.contextId), deliverSituation };
 }
 
-function lookEntry(input: FirstLookInput, source: FirstLookInput["source"]) {
-  return { actor: source === "listen" ? "watch" : source,
-    by: input.rule?.id ?? input.listen?.contextId ?? input.situation?.contextId } as const;
-}
-
-function noteLookVerdict(app: App, r: Run, input: FirstLookInput, messages: LookMessage[], verdict: OutcomeKind | null) {
-  const events = messages.map(m => m.id);
-  if (!events.length && input.situation) events.push(String(input.situation.event.key ?? `situation:${input.situation.instanceId}`));
-  for (const event of events) noteVerdict(app, { ...lookEntry(input, input.source), event, stage: "first-look", verdict, runId: r.id });
-}
-
 /**
  * The first message. answered: the conclusion; escalate: what is known and what is still being looked
  * into, with 不用查了; owner: the question, to the user only. A look that found nothing to say
@@ -480,6 +471,8 @@ function noteLookVerdict(app: App, r: Run, input: FirstLookInput, messages: Look
 export async function deliverFirst(app: App, r: Run, input: FirstLookInput, messages: LookMessage[], o: Outcome): Promise<Delivered> {
   const replyTo = messages.at(-1)?.id ?? "";
   const entry = lookEntry(input, input.source);
+  const claims = lookClaims(app, input, messages);
+  if (o.outcome === "quiet") claims.release();
   // 没有原回复记录时，按快看最后的判断补记。关注交给本人定的记录由 settle 写。
   function recordOnly(verdict: OutcomeKind | null) {
     if (input.listen && verdict === "owner") return;
@@ -525,6 +518,8 @@ export async function deliverFirst(app: App, r: Run, input: FirstLookInput, mess
   const continueDeep = to !== "chat" && canContinue(app, input);
   const buttons: Buttons = { share: to === "ephemeral" && o.outcome !== "owner" && !!share && input.chat?.kind === "group", continueDeep, stop: !input.situation && o.outcome === "escalate", dismiss: to === "ephemeral" };
   const payload = { lookRunId: r.id, stage: "first" as const, share, chatId: input.chat?.id ?? "", replyTo, bot: input.bot, source: input.source };
+  if (claims.blocked) return { to: "none", why: ["已有别的入口接手"], messageId: null, interactionId: null, chatId: payload.chatId, replyTo, at: now() };
+  claims.finish();
   try {
     const sent = await sendTo(app, r, input, to, body, buttons, payload, why, channel);
     if (sent.to === "chat" && input.situation) {
@@ -585,9 +580,14 @@ export async function deliverDeep(app: App, deep: Run, answer: string | null, lo
   const to: Dest = !d || d.to === "none" ? resolveDest(input, "escalate").to : d.to;
   // A 关注's batch answering in the chat does so itself; to the user only, it comes here (also when the first was held back).
   if (input.listen && ((look.output.deep as { runId?: string } | undefined)?.runId !== deep.id || look.output.deepDelivered || !d || (d.to === "none" && !d.withheld) || to === "chat")) return;
-  const replyTo = d?.replyTo ?? input.messages.at(-1)!.id;
+  const ids = singleReply(app) ? look.output.lookedMessageIds as string[] | undefined : undefined;
+  const messages = ids ? input.messages.filter(m => ids.includes(m.id)) : input.messages;
+  const replyTo = d?.replyTo ?? messages.at(-1)!.id;
   let sent: { to: Dest | "none"; messageId: string | null } = { to: "none", messageId: null };
   if (answer) {
+    const claims = lookClaims(app, input, messages);
+    if (claims.blocked) return;
+    claims.finish();
     if (to === "chat") {
       const { resolveCitations } = await import("../../../kernel/channels/common.ts");
       const res = await channel.reply(app, { replyTo, bot: input.bot, runId: deep.id }, await resolveCitations(app, answer, { runId: deep.id, chatId: input.chat!.id }));
@@ -595,7 +595,7 @@ export async function deliverDeep(app: App, deep: Run, answer: string | null, lo
     } else {
       const { resolveCitationsSync } = await import("../../../kernel/channels/common.ts");
       const subtitle = input.situation ? `持续跟进「${input.situation.name}」` : `${input.chat!.kind === "p2p" ? "私聊" : "群"}「${input.chat!.name}」`;
-      const body: CardBody = { title: "深查结论", subtitle, color: "green", blocks: [...(input.messages.length ? [channel.quote(input.messages)] : []), { markdown: resolveCitationsSync(app, truncate(answer, 6000)) }] };
+      const body: CardBody = { title: "深查结论", subtitle, color: "green", blocks: [...(messages.length ? [channel.quote(messages)] : []), { markdown: resolveCitationsSync(app, truncate(answer, 6000)) }] };
       const why: string[] = [];
       const res = await sendTo(app, deep, input, to, body, { share: !!input.rule && to === "ephemeral" && input.chat?.kind === "group", dismiss: to === "ephemeral", continueDeep: canContinue(app, input) }, { lookRunId: look.id, stage: "deep", share: truncate(answer, 6000), chatId: input.chat?.id ?? "", replyTo, bot: input.bot, source: input.source }, why, channel);
       sent = { to: res.to, messageId: res.messageId };

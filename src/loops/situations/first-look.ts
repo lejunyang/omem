@@ -14,7 +14,7 @@ import type { SituationInstance } from "./instances.ts";
 
 /** Put the look immediately ahead of the first handler turn in the same lane. A failure,
  * cancellation or restart cannot strand the handler waiting on an in-process callback. */
-export function queueSituationLook(app: App, i: SituationInstance, c: ListenContext, text: string, e?: RuleEvent, parentId?: string) {
+export function queueSituationLook(app: App, i: SituationInstance, c: ListenContext, text: string, e?: RuleEvent, parentId?: string, ruleReply?: string) {
   if (!moduleEnabled("situations")) return null;
   if (!c.knobs.firstLook || looksToday(app, c.id) >= c.knobs.perDay) return null;
   const message = e?.kind === "message" ? e.message : undefined;
@@ -25,7 +25,7 @@ export function queueSituationLook(app: App, i: SituationInstance, c: ListenCont
     brief: `本人的说明：${c.note ?? ""}\n什么时候开始：${c.recognize ?? ""}`,
     probes: c.knobs.probes ?? [], to: c.knobs.firstTo ?? app.config.firstLook.to,
     direct: chat?.kind === "group" && c.knobs.reply === "auto", bot: chat ? e?.bot : undefined,
-    situation: { instanceId: i.id, contextId: c.id, name: c.name, text, event: probeEvent(text, e) },
+    situation: { instanceId: i.id, contextId: c.id, name: c.name, text, event: { ...probeEvent(text, e), ...(ruleReply ? { ruleReply } : {}) } },
   };
   return createRun(app, { kind: "first-look", input, spaceId: i.spaceId, lane: i.conversationId, userId: i.userId, parentId,
     title: truncate(`帮你回复（持续跟进「${c.name}」）：${i.current}`, 80) }).id;

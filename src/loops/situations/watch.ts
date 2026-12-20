@@ -79,6 +79,12 @@ export function forgetWatch(app: App) {
 type Pending = { ids: Map<string, Set<string>>; timer?: ReturnType<typeof setTimeout> };
 const pending = new WeakMap<App, Pending>();
 
+/** 入库时已命中某一回登记的标识，等这一批送进该轮会话。 */
+export function pendingWatchSignals(app: App, messageId: string) {
+  const batch = pending.get(app);
+  return batch ? watchedRounds(app).filter(w => batch.ids.get(w.id)?.has(messageId)).map(w => w.contextId) : [];
+}
+
 function queue(app: App, instanceId: string, messageId: string) {
   let p = pending.get(app);
   if (!p) pending.set(app, p = { ids: new Map() });

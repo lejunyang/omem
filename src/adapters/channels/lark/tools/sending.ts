@@ -3,6 +3,7 @@ import { z } from "zod";
 import type { ToolContext } from "../../../../kernel/tools/context.ts";
 import { larkConfig } from "../module/config.ts";
 import { getRun } from "../../../../kernel/agent/run/runs.ts";
+import { requireReply } from "../../../../kernel/runs/reply-tools.ts";
 import { HttpError, now, localStamp } from "../../../../core/util.ts";
 import { one } from "../../../../core/db.ts";
 import { OWNER, userName } from "../../../../core/users.ts";
@@ -105,13 +106,16 @@ export async function larkPost(ctx: ToolContext, t: LarkTargetArgs, content: imp
   const memberWatch = ctx.userId !== OWNER ? trial.contextOfRun(ctx.app, ctx.runId) : null;
   if (memberWatch && (!watched || !textual || memberWatch.userId !== ctx.userId))
     throw new HttpError(403, "成员的关注只能在它的群里回复文字，先作为草稿给他确认");
+  const replies = requireReply(ctx.app, ctx.runId, { chatId: chat ?? undefined, replyTo: target.replyTo });
   if (watched) {
     const why = trial.claimReply(ctx.app, watched, target.replyTo);
     if (why) throw new HttpError(409, why);
   }
   const situation = situationOfRun(ctx.app, ctx.runId, ctx.userId);
+  // 发起网络请求后，另一条到达路不能再换人。
+  const startDelivery = () => { for (const claim of replies) claim.finish(); };
   const noteReply = (verdict: "answered" | null) => {
-    if (watched || situation) trial.noteBatchAction(ctx.app, getRun(ctx.app, ctx.runId!), verdict, { chatId: chat!, replyTo: target.replyTo });
+    if (watched || situation) trial.noteBatchAction(ctx.app, getRun(ctx.app, ctx.runId!), verdict, replies, { chatId: chat!, replyTo: target.replyTo });
   };
   if (situation) {
     const { chats, draft } = situationChatScope(ctx.app, situation);
@@ -125,6 +129,7 @@ export async function larkPost(ctx: ToolContext, t: LarkTargetArgs, content: imp
   }
   if (watched && textual && (ctx.larkDraft || trial.mustDraft(ctx.app, watched, target.replyTo))) {
     // A card only the owner sees, editable, and what they decide is learned from.
+    startDelivery();
     await trial.draftWatchReply(ctx.app, { contextId: watched.id, chatId: chat!, runId: ctx.runId ?? null, target, content, delivery });
     noteReply(null);
     const to = watched.userId === OWNER ? "本人" : userName(ctx.app, watched.userId);
@@ -142,11 +147,13 @@ export async function larkPost(ctx: ToolContext, t: LarkTargetArgs, content: imp
       color: "orange",
       blocks: [{ markdown: `将发到 ${chat ?? t.user_id}${t.reply_to && !delivery.onlyTo ? `，回复 ${t.reply_to}${t.in_thread ? "（话题内）" : ""}` : ""}${deliveryNote(delivery)}：` }, { markdown: preview.slice(0, 6000) }, { buttons: [{ text: "发送", value: "send", style: "primary" }, { text: "不发", value: "drop" }] }],
     });
+    startDelivery();
     const sent = await send.sendLark({ userId: ownerTarget }, { card });
     send.recordInteraction(ctx.app, { messageId: sent.messageId, chatId: null, conversationId: runThread(ctx), runId: ctx.runId, purpose: "draft", allowed: [ownerTarget], payload: { target, content, delivery, ...(situation && { situationChat: chat }) } });
     noteReply(null);
     return `已作为草稿发给${member ? userName(ctx.app, member) : "本人"}确认（还没有发出）。${skippedNote}`;
   }
+  startDelivery();
   const sent = await send.deliverLark({ ...target, runId: ctx.runId ?? null, conversationId: runThread(ctx) }, content, delivery);
   noteReply("answered");
   if (situation) recordSituationMark(ctx.app, situation, "first-response", { messageId: sent.messageId, elapsedMs: Date.now() - Date.parse(situation.startedAt), by: "bot" }, ctx.runId);

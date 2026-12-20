@@ -3,8 +3,17 @@ import { activeUser, findUser } from "../../core/users.ts";
 import { HttpError } from "../../core/util.ts";
 import { runReadScope, runUser } from "../../kernel/identity/run-subjects.ts";
 import { hostAccount, requireHostAccount, requireHostRun } from "../../kernel/identity/space-jobs.ts";
+import { messageClaims, singleReply } from "../../kernel/runs/handling.ts";
 import type { Run } from "../../kernel/agent/run/runs.ts";
-import type { Rule } from "./types.ts";
+import type { Rule, RuleEvent } from "./types.ts";
+
+export const replyEntry = (rule: Rule) => rule.origin && "kind" in rule.origin && rule.origin.kind === "situation" ? "situation" : "rule";
+
+/** 事件键可以按群去重，回复始终按触发消息认领。 */
+export function ruleReply(app: App, rule: Rule, e: RuleEvent) {
+  if (e.kind !== "message" || !e.message || !singleReply(app)) return null;
+  return messageClaims(app, { channel: "lark", messageId: e.message.id, entry: replyEntry(rule), userId: ruleAccount(app, rule).userId });
+}
 
 /** Installation rules start under the account that owns the inbox, regardless of the
  * message sender or an action's list of potential act_as targets. A message wake

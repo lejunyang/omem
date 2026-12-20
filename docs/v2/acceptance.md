@@ -10,7 +10,7 @@
 
 ## 后台任务留下了什么（2026-12-19）
 
-- 请求 `GET /api/insights?sections=yield`，核对 `sections` 中 `id` 为 `yield` 的 `verdicts7d`。按 `rule`、`watch`、`situation`、`mention` 分别数最近 7 天的处理记录。旧记录和结论留空的记录都计入 `unclassified`。成员只统计自己能看的运行。
+- 请求 `GET /api/insights?sections=yield`，核对 `sections` 中 `id` 为 `yield` 的 `verdicts7d`。按 `rule`、`watch`、`situation`、`mention` 分别数最近 7 天的处理记录。旧记录和结论留空的记录都计入 `unclassified`。成员只统计自己能看的运行。 开 `single` 后，本人看全部运行，核对 `claims7d` 和 `handoffs7d`。同一条消息两路到达、升级或多次交回，两个数各最多计一次。
 - 在数据页“花费”组核对三类后台任务。某类启动 3 次，1 次做完且没有写入或通知，2 次报了分项用量。安静占比应为 33.3%，用量覆盖率为 66.7%。输入只加这两次各自最后报的数。逐类核对七种产出，数量为零的省去。
 - 点安静次数或占比，只列安静结束的运行。只写了会话摘要的运行也算有写入。成员只看到自己在可见空间里的运行和材料。筛选后这一节各项都为空时，目录和报告都隐藏这一节。
 - 精读和巡检读了同一段聊天，重复读计 1 份，明细列出两类和各自的次数。只有一类任务读过、两段聊天只相邻或两类任务各读一个版本时，重复读都计 0 份。见 `test/loops/insights/insights-yield.test.ts`。
@@ -2089,6 +2089,7 @@ pnpm run dev                # 打开 http://localhost:5173
 | 39 | `omem setup` 选“读取所有有新消息的会话”，开启采集定时任务 | 每个群和私聊一份聊天材料，只增量拉取；话题回复、附件、文档链接、日程、妙记入库；整理出事项和记忆 | 模拟 lark-cli 测试；待你验 |
 | 39a | 用替身记录四条飞书路径调用各入口的顺序和等待点 | 机器人启动规则后等关注。本人采集先等关注和规则事件构造，发出整批事件后就排“有人找你”。成员采集只等关注，搜 @我只排“有人找你”。记录和 `LARK_DISPATCH_ORDER` 都与 `36603a5e5` 一致。 | `test/adapters/channels/lark/messages/dispatch.test.ts` |
 | 39b | 规则发通知，关注批次静默，持续跟进快看答完，“有人找你”先查再请本人决定 | 台账依次记 `notify`、`quiet`、`answered`、`escalate`、`owner`。持续跟进开新一回、并入和影子回复的结论留空。补记前后 `messageClaims` 各字段及消息的处理记录相同。 | `test/kernel/runs/handling.test.ts`、`test/loops/rules/verdict.test.ts`、`test/loops/intake/batch-verdict.test.ts`、`test/loops/situations/situation-instances.test.ts`、`test/loops/mentions/verdict.test.ts` |
+| 39c | 把 `lark.replyClaim` 从 `legacy` 切到 `single`，让两路先后收到同一条找本人的消息，分别试等规则、两份帮你回复、持续跟进判无关和只读关注 | 每条消息只有一个入口答复、出草稿或提醒本人。后到的入口可按顺序升级。规则还在等时重启，仍由规则认领。放弃或租约到期后，下一个有机会的入口接手。成员照常处理自己的关注。 | `test/kernel/runs/handling/dispatch-claim.test.ts`、`test/loops/rules/channel-context/dispatch-claim.test.ts`、`test/loops/mentions/dispatch-claim.test.ts`、`test/loops/intake/watch-claims.test.ts` |
 | 40 | 建 alert-handler 档案，在报警群发 `/watch alert-handler keyword:P[01] draft` | P0/P1 告警交给它处理；它的回复先变成给你的草稿卡片，点“发送”才发出，卡片变成绿色“已发送”；点“不发”卡片变成灰色“没有发送”、按钮消失 | 测试已验（2026-10-31 不发后卡片更新）；待你验 |
 | 40a | 在一个项目群 @ 机器人：“帮我盯一下这个群两天，有人问接口进度就帮我回” | 规则页出现“正在盯的群”，写着主助手、每 10 分钟一批、两天后停止；群里闲聊不触发回复，有人问接口进度时它查完后回复（先给你确认）；有人 @ 你时半分钟内处理；运行列表默认不显示“没事”的批次 | 测试已验；待你验 |
 | 40r1 | 规则页给报警规则的“交给 Agent”打开“完全访问”，提示里看当前后端支不支持；保存后等一次触发（或“立即运行”）；再让助手用 save_rule 改这条规则的任务说明 | 运行页“使用 AI”行带“完全访问”，状态有“完全访问：agent-full-access”，事件里不再出现“允许操作：Run command”；助手改完后开关仍开着；Agent 页档案打开同一开关后其运行同样如此 | 2026-11-09 测试覆盖，真机待验 |

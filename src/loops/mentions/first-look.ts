@@ -1,6 +1,6 @@
 import type { App } from "../../core/app.ts";
 import { createRun, getRun, setRunOutput, type Run } from "../../kernel/agent/run/runs.ts";
-import { noteHandling as noteLedger, noteVerdict, noteYield } from "../../kernel/runs/handling.ts";
+import { noteHandling as noteLedger, noteVerdict, noteYield, singleReply } from "../../kernel/runs/handling.ts";
 import { notify } from "../../kernel/asks/notify.ts";
 import { requireHostRun } from "../../kernel/identity/space-jobs.ts";
 import { truncate } from "../../core/util.ts";
@@ -8,6 +8,7 @@ import { resumeDirections, unfinishedText, type FirstLookInput, type LookMessage
 import { probesText, type ProbeResult } from "../rules/probes/probes.ts";
 import { mentionChannel, type MentionChannel, type MentionMessage } from "./channel.ts";
 import { cardLinks, mentionInfo, replyMode, ruleTook, startHandling, type MentionRunInput } from "./mentions.ts";
+import { mentionReplyClaims } from "./handling.ts";
 import { mentionTitle, ownerText, pointText } from "./wording.ts";
 import { afterPreempted } from "./reply-ladder.ts";
 import { noteDraft, noteHandling as noteSample, noteOwnerAnswered, ownerAnswered } from "./reply-learn.ts";
@@ -93,7 +94,7 @@ function lookedText(o: Outcome, results: ProbeResult[]) {
 export function handOffMentionLook(app: App, input: FirstLookInput, looked: string | { requested: string; lookRunId: string }) {
   const ml = input.mentionLook!;
   const channel = mentionChannel(input.mention!.channel);
-  const open = channel.messages(app, ml.input.messageIds);
+  const open = channel.messages(app, singleReply(app) ? input.mention!.messageIds : ml.input.messageIds);
   if (!open.length) return null;
   const material = getRun(app, ml.from.id).output.material as Record<string, string> | undefined;
   const h = startHandling(app, channel, ml.from, ml.input, open, ml.triage, null, material, undefined, looked);
@@ -109,6 +110,11 @@ export async function settleMentionLook(app: App, r: Run, input: FirstLookInput,
   const recordOutcome = () => {
     for (const x of messages) noteVerdict(app, { event: x.id, actor: "mention", stage: "first-look", verdict: o.outcome, runId: r.id });
   };
+  const claims = mentionReplyClaims(app, userId, m.channel, m.messageIds);
+  if (claims.blocked) {
+    recordOutcome();
+    return { to: "none", why: ["别的入口已经接手，这里不再提醒"] };
+  }
   // A rule took the messages while this looked (the rules were handed them later): it handles them, nothing from here.
   const rule = ml.input.returned ? null : ruleTook(app, userId, m);
   if (rule) {
@@ -117,6 +123,7 @@ export async function settleMentionLook(app: App, r: Run, input: FirstLookInput,
     return { to: "none", why: [`规则「${rule.rule}」${rule.waiting ? "接下了" : "处理了"}这条消息，这里不再提醒`] };
   }
   if (o.outcome === "quiet") {
+    claims.release();
     for (const x of messages) noteLedger(app, { event: x.id, actor: "mention", decision: "ignored", verdict: o.outcome, runId: r.id, reason: `帮你回复：不用告诉本人${o.text ? `（${truncate(o.text, 120)}）` : ""}` });
     return { to: "none", why: ["帮你回复认为对方不用回、本人也不用知道，没有提醒"] };
   }
@@ -151,6 +158,7 @@ export async function settleMentionLook(app: App, r: Run, input: FirstLookInput,
   ].filter(Boolean).join("\n\n");
   let ask: { id: string } | null = null;
   try {
+    claims.finish();
     if (decide) ask = (await import("./decide.ts")).askDecision(app, r.id, m, { title, body, question, options, links: await cardLinks(app, r.id) });
     notify(app, {
       userId,
