@@ -17,9 +17,9 @@ import { meetingConfirmation } from "./listen/meeting.ts";
 import { ownAppCheck, ruleContext } from "./channel-points.ts";
 import { createRun, type Run } from "../../kernel/agent/run/runs.ts";
 import { discussion, discussionText, engagement, followedTopic, unfollowTopic, type Followed } from "./context.ts";
-import { addressed, claimEvent, deleteRule, endJudging, listRules, recordFiring, startJudging } from "./store.ts";
+import { claimEvent, deleteRule, endJudging, listRules, recordFiring, startJudging } from "./store.ts";
 import { ownWriteOf } from "./own-writes.ts";
-import { HANDLERS, noteYield } from "../../kernel/runs/handling.ts";
+import { HANDLERS, messageClaims, noteYield } from "../../kernel/runs/handling.ts";
 import { OMEM_TYPE_LABEL, ruleInputSchema, type Rule, type RuleEvent, type RuleInput } from "./types.ts";
 
 /**
@@ -147,13 +147,15 @@ export async function selectGuestRule(app: App, e: RuleEvent) {
 async function consider(app: App, rule: Rule, e: RuleEvent) {
   if (rule.actions.every(a => a.type === "guest")) return;
   if (rule.temporary && rule.temporary.expiresAt < e.at) return;
-  // Someone asked the bot directly: it answers, the rules stay out of it (core/handling.ts REPLY_ORDER).
-  // Capture may see a guest question before the bot marks it addressed. A rule that belongs to something
-  // else (a situation's signal) is never skipped here: it yields to the answer in its own way.
+  // Capture may see a guest question before the bot marks it addressed.
   const guestQuestion = e.sender?.guest && (e.message?.mentionsBot || e.message?.botWillAnswer);
-  if (e.kind === "message" && !(rule.origin && "kind" in rule.origin) && (guestQuestion || addressed(app, e.key))) {
-    noteYield(app, { event: e.key.replace(/^lark:/, ""), actor: "rule", to: HANDLERS.direct, reason: "有人 @ 了机器人，由当场回答的那一轮处理，规则不再看" });
-    return;
+  // 普通规则只让访客提问和 @bot，持续跟进自己判断。现状如此，统一见后续切片。
+  if (e.kind === "message" && !(rule.origin && "kind" in rule.origin)) {
+    const messageId = e.key.replace(/^lark:/, "");
+    if (guestQuestion || messageClaims(app, { channel: "lark", messageId, ruleKey: e.key, entry: "rule", userId: null }).addressed) {
+      noteYield(app, { event: messageId, actor: "rule", to: HANDLERS.direct, reason: "有人 @ 了机器人，由当场回答的那一轮处理，规则不再看" });
+      return;
+    }
   }
   // A topic this rule's silent agent spoke in: new messages there go back to it.
   const followed = e.kind === "message" && e.chat ? followedTopic(app, e.chat.id, e.message?.topicId) : null;

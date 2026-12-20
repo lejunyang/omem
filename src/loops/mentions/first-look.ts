@@ -92,7 +92,7 @@ export async function settleMentionLook(app: App, r: Run, input: FirstLookInput,
   const m = input.mention!;
   const ml = input.mentionLook!;
   // A rule took the messages while this looked (the rules were handed them later): it handles them, nothing from here.
-  const rule = ml.input.returned ? null : ruleTook(app, m);
+  const rule = ml.input.returned ? null : ruleTook(app, userId, m);
   if (rule) {
     for (const x of messages) noteYield(app, { event: x.id, actor: "mention", to: `规则「${rule.rule}」`, reason: `帮你回复看的时候规则${rule.waiting ? "接下了" : "处理了"}这条消息`, runId: r.id });
     return { to: "none", why: [`规则「${rule.rule}」${rule.waiting ? "接下了" : "处理了"}这条消息，这里不再提醒`] };

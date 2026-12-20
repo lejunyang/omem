@@ -13,7 +13,7 @@ import { ownerContextParts } from "../../../../loops/chat/owner-now.ts";
 import { chatListened, contextOfConversation, contextsOfChat, type ListenContext } from "../../../../loops/intake/listen.ts";
 import { briefText, lessonsText } from "../../../../loops/intake/watch-trial.ts";
 import { problemsText } from "../../../../loops/intake/listen-problems.ts";
-import { HANDLERS, noteYield } from "../../../../kernel/runs/handling.ts";
+import { HANDLERS, messageClaims, noteYield } from "../../../../kernel/runs/handling.ts";
 import { hostAccount } from "../../../../kernel/identity/space-jobs.ts";
 import { accessibleSpaces, OWNER, personalSpaceId } from "../../../../core/users.ts";
 import { queuedInLane } from "../../../../kernel/agent/run/runs.ts";
@@ -127,10 +127,10 @@ export async function routeWatchedMessages(app: App, chatId: string, chatName: s
   const origins = messageSourceSpaces(app, "lark", messages.map(m => ({ id: m.id, chatId })));
   let n = 0;
   for (const [index, m] of messages.entries()) {
-    // Each message once, whichever path saw it first. Asked of the bot itself: the 关注 step aside, and say so.
-    const seen = one<{ rule: string }>(app.db, "select rule from handled_messages where channel = 'lark' and message_id = ?", m.id);
+    // 各人的关注共用一条投递记录，这里只认 direct，不查 @bot。现状如此，统一见后续切片。
+    const seen = messageClaims(app, { channel: "lark", messageId: m.id, entry: "watch", userId: null }).delivery;
     if (seen) {
-      if (seen.rule === "direct") noteYield(app, { event: m.id, actor: "watch", to: HANDLERS.direct, reason: "有人 @ 了机器人，由当场回答的那一轮处理" });
+      if (seen.actor === "direct") noteYield(app, { event: m.id, actor: "watch", to: HANDLERS.direct, reason: "有人 @ 了机器人，由当场回答的那一轮处理" });
       continue;
     }
     // Never react to our own posts (the bot's open_id in real time, its app id when captured).
@@ -191,7 +191,7 @@ export async function routeWatchedMessages(app: App, chatId: string, chatName: s
       const triage = queueTriage(app, { id: chatId, name: chatName }, toTriage, Number.isFinite(triageMs) ? triageMs : 0, takers);
       if (triage) run(app.db, "update handled_messages set run_id = ? where channel = 'lark' and message_id = ?", triage, m.id);
     }
-    // 快速通道: the one 关注 that answers here (or the first reading one) looks first, without waiting for its batch.
+    // 关注的帮你回复在排队时不看规则是否也在帮你回复。现状如此，统一见后续切片。
     const fast = (lead ?? takers[0]).knobs.firstLook ? (lead ?? takers[0]) : null;
     if (fast && !before) (await import("../../../../loops/intake/listen-first-look.ts")).queueListenLook(app, fast, { id: chatId, name: chatName }, { id: m.id, text: m.text, sender: m.sender || SYSTEM_SPEAKER, topicId: m.topicId ?? null, at: at ? new Date(at).toISOString() : now() }, { addressed: fast ? mentioned(m, whoOf(fast)) : anyAddressed });
     n++;
@@ -204,7 +204,8 @@ export async function routeWatchedMessages(app: App, chatId: string, chatName: s
  * chat do not take it as well. Recorded as handled, so the owner's capture seeing it later leaves it too.
  */
 export function answeredDirectly(app: App, chatId: string, messageId: string) {
-  if (!chatListened(app, chatId)) return false;
+  // 只要有人关注这个群就记 direct，包括只读关注。现状如此，统一见后续切片。
+  if (!messageClaims(app, { channel: "lark", chatId, messageId, entry: "direct", userId: null }).watched) return false;
   run(app.db, "insert or ignore into handled_messages(channel,message_id,rule,at) values('lark',?,'direct',?)", messageId, now());
   return true;
 }

@@ -18,7 +18,7 @@ import { forgetRunAs, syncRunAs } from "./run-as.ts";
 import { isOwner } from "../../kernel/identity/permissions.ts";
 import { moveRuleWorkFiles } from "../../context/sources/work.ts";
 import { pluginObjectKind } from "../../kernel/modules/plugins/catalog/objects.ts";
-import { extensions } from "../../kernel/modules/extension-points.ts";
+import { extend, extensions } from "../../kernel/modules/extension-points.ts";
 import { getContext } from "../intake/listen.ts";
 import { probeExists } from "./probes/probe-key.ts";
 
@@ -354,6 +354,7 @@ export function rulesJudging(key: string) {
   return judging.has(key);
 }
 
+type RuleClaim = { rule: string; ruleId: string; key: string; waiting: boolean; firingId?: number; failed?: boolean };
 /**
  * The rule that took a message, for 有人找你 (src/loops/mentions/mentions.ts), which steps aside for it: one
  * that fired on it (whatever its actions; a skip because the owner or someone else was already on it
@@ -363,10 +364,11 @@ export function rulesJudging(key: string) {
  * fired but none of whose actions worked comes back marked `failed`.
  * `chatKey` (`chat:<id>`): a rule firing once per chat counts from `since` (the message's time) on.
  */
-export function ruleClaim(app: App, key: string, chatKey: string, since: string): { rule: string; waiting: boolean; failed?: boolean } | null {
+export function ruleClaim(app: App, key: string, chatKey: string | null, since: string | null): RuleClaim | null {
   if (!rulesEnabled()) return null;
-  const fired = all<{ name: string; results: string }>(app.db,
-    `select r.name, f.results from rule_firings f join rules r on r.id = f.rule_id
+  type Claim = Pick<RuleClaim, "rule" | "ruleId" | "key">;
+  const fired = all<Claim & { firingId: number; results: string }>(app.db,
+    `select r.name as rule, r.id as ruleId, f.event_key as key, f.id as firingId, f.results from rule_firings f join rules r on r.id = f.rule_id
       where coalesce(json_extract(r.origin, '$.kind'), '') != 'situation' and (f.event_key in (?, ?) or (f.event_key = ? and f.at >= ?)) order by f.id desc limit 5`,
     key, `follow:${key}`, chatKey, since);
   // A firing none of whose actions worked did nothing with the message (`failed`): for the caller to weigh.
@@ -374,18 +376,43 @@ export function ruleClaim(app: App, key: string, chatKey: string, since: string)
     const list = json<{ ok?: boolean }[]>(results, []);
     return list.length > 0 && list.every((x) => x.ok === false);
   };
+  const firing = ({ rule, ruleId, key, firingId }: typeof fired[number]) => ({ rule, ruleId, key, firingId, waiting: false });
   const stands = fired.find((f) => !nothingDone(f.results));
-  if (stands) return { rule: stands.name, waiting: false };
-  const pending = one<{ name: string }>(app.db,
-    `select r.name from rule_handled h join rules r on r.id = h.rule_id
+  if (stands) return firing(stands);
+  // 等待只查原消息和会话，不查 follow，也不筛 origin。现状如此，统一见后续切片。
+  const pending = one<Claim>(app.db,
+    `select r.name as rule, h.rule_id as ruleId, h.key from rule_handled h join rules r on r.id = h.rule_id
       where r.enabled = 1 and (h.key = ? or (h.key = ? and h.at >= ?))
         and exists (select 1 from runs where kind = 'rule-fire' and status in ('queued','running')
                      and json_extract(input, '$.ruleId') = h.rule_id and json_extract(input, '$.key') = h.key)
       limit 1`,
     key, chatKey, since);
-  if (pending) return { rule: pending.name, waiting: true };
-  return fired.length ? { rule: fired[0].name, waiting: false, failed: true } : null;
+  if (pending) return { ...pending, waiting: true };
+  return fired.length ? { ...firing(fired[0]), failed: true } : null;
 }
+
+/** 台账还要展示已停用的规则和持续跟进的信号规则。 */
+const ruleClaims = {
+  addressed, claimedByRule, ruleClaim,
+  name: (app: App, id: string) => one<{ name: string }>(app.db, "select name from rules where id = ?", id)?.name ?? id,
+  history(app: App, key: string) {
+    const rows = all<{ rule_id: string; at: string }>(app.db, "select rule_id, at from rule_handled where key in (?, ?) limit 20", key, `follow:${key}`);
+    return rows.map(r => ({
+      ruleId: r.rule_id, at: r.at, direct: r.rule_id === ADDRESSED,
+      fired: r.rule_id === ADDRESSED ? undefined : one<{ reason: string; results: string }>(app.db,
+        "select reason, results from rule_firings where rule_id = ? and event_key in (?, ?) order by id desc limit 1", r.rule_id, key, `follow:${key}`),
+    }));
+  },
+  claimedKeys(app: App, keys: string[]) {
+    return all<{ key: string }>(app.db, `select distinct key from rule_handled where key in (${keys.map(() => "?").join(",")})`, ...keys).map(r => r.key);
+  },
+};
+
+declare module "../../kernel/modules/extension-points.ts" {
+  interface ExtensionPoints { ruleClaims: typeof ruleClaims }
+}
+extend("rules", "ruleClaims", ruleClaims);
+
 export function releaseEvent(app: App, ruleId: string, key: string) {
   run(app.db, "delete from rule_handled where rule_id = ? and key = ?", ruleId, key);
 }
