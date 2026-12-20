@@ -63,6 +63,8 @@ type Answer = Omit<DecisionResult, "by">;
 export type DecisionOptions = {
   task: string; timeoutMs?: number; signal?: AbortSignal; media?: DecisionMediaInput; only?: DecisionChoice; probe?: boolean;
   stop?: string | ((answer: DecisionResult) => boolean); threshold?: number; ref?: string;
+  /** 多选一方案只需主问题有结论，加题没答上也保留主问题的选择。 */
+  main?: string;
   planVotes?: { name: string; answer: DecisionResult; tier: number | null; shadow: boolean }[];
   scenes?: Record<string, { scene?: DecisionScene; ref?: string; sources?: string[] }>;
 };

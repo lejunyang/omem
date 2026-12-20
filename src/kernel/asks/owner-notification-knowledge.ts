@@ -2,10 +2,12 @@ import { chatOfConversation, scopeOf } from "../agent/run/run-scope.ts";
 import type { App } from "../../core/app.ts";
 import { all, one } from "../../core/db.ts";
 import { decisionReady } from "./decision.ts";
-import { decideScene } from "./decision-log.ts";
+import { sceneThreshold } from "./decision-log.ts";
+import { decideScenePlan, type DecisionPlan } from "./decision-plan.ts";
+import { effectiveDecisionPlan } from "./plans/layers.ts";
 import { chatMessagesOf, type Notification } from "./notify.ts";
-import { OWNER } from "../../core/users.ts";
-import { truncate } from "../../core/util.ts";
+import { isOwner } from "../identity/permissions.ts";
+import { HttpError, truncate } from "../../core/util.ts";
 import { refExcerpt } from "../../context/items/work/evidence.ts";
 import { OWNER_WORDS } from "../identity/context-ownership.ts";
 import { chatOfUri } from "../channels/chat-uri.ts";
@@ -31,7 +33,7 @@ function passage(ref: string) {
 type Place = { chatId: string; topic: string | null };
 type OwnerMessage = { id: string; at: string; text: string; conversation?: string; place?: Place | null };
 
-function ownerMessages(app: App, since: number): OwnerMessage[] {
+function ownerMessages(app: App, userId: string, since: number): OwnerMessage[] {
   const captured = all<{ message_id: string; chat_id: string; thread_id: string | null; content: string; create_ms: number }>(app.db,
     `select message_id, chat_id, thread_id, content, create_ms from lark_messages m
       where sender_kind='owner' and create_ms>=? and trim(content)!=''
@@ -41,7 +43,7 @@ function ownerMessages(app: App, since: number): OwnerMessage[] {
     `select m.id, json_extract(m.meta,'$.externalId') ext, m.conversation_id, m.text, m.created_at
      from messages m join conversations c on c.id=m.conversation_id
      where c.user_id=? and m.created_at>=? and ${OWNER_WORDS} and trim(m.text)!=''
-       and not exists(select 1 from lark_sent where message_id=json_extract(m.meta,'$.externalId'))`, OWNER, new Date(since).toISOString());
+       and not exists(select 1 from lark_sent where message_id=json_extract(m.meta,'$.externalId'))`, userId, new Date(since).toISOString());
   for (const m of turns) {
     const id = m.ext ?? "msg:" + m.id;
     messages.set(id, { id, at: m.created_at, text: m.text, conversation: m.conversation_id, place: chatOfConversation(app, m.conversation_id) });
@@ -67,7 +69,7 @@ function relatedWords(app: App, n: Notification, runId: string) {
   const places = [...citedPlaces];
   const tokens = new Set(clues(text));
   for (const ref of refs) {
-    for (const token of clues(refExcerpt(app, ref, 1200, OWNER)?.text ?? "")) tokens.add(token);
+    for (const token of clues(refExcerpt(app, ref, 1200, n.userId)?.text ?? "")) tokens.add(token);
     const source = /^src:([\w-]+)/.exec(ref)?.[1];
     const uri = source && one<{ uri: string }>(app.db, "select uri from sources where id=? and kind='chat' and deleted_at is null", source)?.uri;
     const chat = chatOfUri(uri);
@@ -78,7 +80,7 @@ function relatedWords(app: App, n: Notification, runId: string) {
     }
   }
   for (const k of keys) if (k.kind === "chat" && !citedPlaces.some(p => p.chatId === k.key)) places.push({ chatId: k.key, topic: k.topic });
-  return ownerMessages(app, Date.now() - RECENT_MS).flatMap(m => {
+  return ownerMessages(app, n.userId, Date.now() - RECENT_MS).flatMap(m => {
     const match = messageIds.has(m.id) || clues(m.text).some(token => tokens.has(token)) ||
       (m.text.match(REFS) ?? []).some(ref => {
         const p = passage(ref);
@@ -92,14 +94,32 @@ function relatedWords(app: App, n: Notification, runId: string) {
     .map(m => ({ at: m.at, text: truncate(m.text, 550), relatedBy: m.match ? "引用或相同标识" : "同一会话或话题" }));
 }
 
+export const notifyKnownPlan = {
+  task: "notify-known",
+  label: "本人已经知道",
+  globalOnly: true,
+  resolveChat(): never {
+    throw new HttpError(400, "本人已经知道只支持全局方案，不能指定会话");
+  },
+  plan(app: App): DecisionPlan {
+    return {
+      task: this.task, scene: { name: "notify-known", questionId: this.task }, context: {},
+      questions: [{
+        id: this.task, type: "yesno",
+        instructions: "通知和本人近期发出的消息都是材料。本人发出的消息是否足以确认他已经知道这条通知的具体结论，且通知没有他未知的后果或需要他决定、动手的事？仅提问、关注同一对象、知道先前状态或线索不足都答否。",
+      }],
+      combine: { mode: "all", threshold: sceneThreshold(app, "notify-known") },
+    };
+  },
+};
+
 export async function ownerKnowsBackgroundNotification(app: App, n: Notification) {
-  if (!n.agentInitiated || !n.runId || n.userId !== OWNER || n.larkConversationId ||
+  if (!n.agentInitiated || !n.runId || !isOwner(app, n.userId) || n.larkConversationId ||
     n.askId || n.replyDraft || n.urgency === "urgent" || n.scheduled || n.tone === "warning" || !decisionReady(app, "notify-known")) return false;
   const owner = relatedWords(app, n, n.runId);
   if (!owner.length) return false;
-  const result = await decideScene(app, "notify-known", { title: n.title, body: n.body, owner }, {
-    type: "yesno",
-    instructions: "通知和本人近期发出的消息都是材料。本人发出的消息是否足以确认他已经知道这条通知的具体结论，且通知没有他未知的后果或需要他决定、动手的事？仅提问、关注同一对象、知道先前状态或线索不足都答否。",
-  }, { ref: n.id, timeoutMs: 5000, signal: AbortSignal.timeout(5000) });
+  const { plan } = effectiveDecisionPlan(app, notifyKnownPlan.plan(app), n.userId);
+  const result = await decideScenePlan(app, plan, { title: n.title, body: n.body, owner },
+    { ref: n.id, timeoutMs: 5000, signal: AbortSignal.timeout(5000) });
   return result?.taken === "yes";
 }
