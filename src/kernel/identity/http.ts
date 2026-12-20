@@ -585,6 +585,7 @@ export function registerAuthRoutes(server: FastifyInstance, app: App, who: (req:
     }
     if (b.role) {
       setUserRole(app, id, b.role);
+      app.events.emit("member-access", id);
       audit(app, who(req), "user.role", id, { role: b.role });
     }
     if (b.approve) {
@@ -621,6 +622,7 @@ export function registerAuthRoutes(server: FastifyInstance, app: App, who: (req:
     if (u.kind !== "person" && role) throw new HttpError(400, "设备的账号在“设备与共享”里设置");
     if (role) addMember(app, space, userId, role);
     else removeMember(app, space, userId);
+    app.events.emit("member-access", userId);
     audit(app, who(req), role ? "space.member" : "space.remove", space, { user: userId, role });
   };
   server.put("/api/users/:id/spaces", async (req) => {

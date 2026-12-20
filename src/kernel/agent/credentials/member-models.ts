@@ -1,7 +1,8 @@
 import { randomBytes } from "node:crypto";
 import { z } from "zod";
 import type { App } from "../../../core/app.ts";
-import { one, setKv } from "../../../core/db.ts";
+import type { AgentProfile } from "../../../core/config.ts";
+import { one, run, setKv } from "../../../core/db.ts";
 import { HttpError } from "../../../core/util.ts";
 import { activeUser,findUser } from "../../../core/users.ts";
 import { credentialMethods } from "./credential-registry.ts";
@@ -10,9 +11,10 @@ import { acpCatalog } from "../backends/catalog.ts";
 import type { ModelRuntime } from "../../../../packages/plugin-sdk/credential.ts";
 export const sourceSwitch = z.object({enabled:z.boolean(),runtimes:z.object({codex:z.boolean(),claude:z.boolean()}).strict()}).strict();
 const modes = ["codex","claude"] as const;
+const effortLevels = new Set(["none","minimal","low","medium","high","xhigh","max"]);
 const modelSchema = z.array(z.object({
   id:z.string().min(1).max(512).regex(/^[^\s\x00-\x1f\x7f]+$/),name:z.string().min(1).max(500),group:z.string().min(1).max(240),
-  runtimes:z.array(z.enum(modes)).min(1).max(2),efforts:z.array(z.string().regex(/^[a-z][a-z0-9_-]{0,31}$/)).max(16).optional(),defaultEffort:z.string().max(32).optional(),contextWindow:z.number().int().positive().optional(),maxOutputTokens:z.number().int().positive().optional()
+  runtimes:z.array(z.enum(modes)).min(1).max(2),efforts:z.array(z.string().regex(/^[a-z][a-z0-9_-]{0,31}$/)).max(16).transform(values => [...new Set(values.filter(v => effortLevels.has(v)))]).optional(),defaultEffort:z.string().max(32).optional(),contextWindow:z.number().int().positive().optional(),maxOutputTokens:z.number().int().positive().optional()
 })).max(4096);
 function catalogSources() {
   return credentialMethods().flatMap(method=>{
@@ -48,10 +50,69 @@ export function sourceBackendEnabled(app:App,id:string) {
 export async function ownModels(app:App,id:string,member:string,signal=AbortSignal.timeout(25_000)) {
   const s=source(id), cfg=switches(app,id), ctx=ownModelContext(app,member,s.method,signal);
   if (!ctx || !cfg.enabled || !modes.some(k=>cfg.runtimes[k])) return {authenticated:!!ctx,models:[]};
-  const parsed=modelSchema.safeParse(await s.def.catalog(ctx));
+  let models;
+  try {
+    models = await s.def.catalog(ctx);
+  } catch (error) {
+    // A saved login may have expired upstream. Never relay provider errors or credentials.
+    if (error instanceof Error && "code" in error && error.code === "MODEL_LOGIN_REQUIRED")
+      return { authenticated: false, models: [] };
+    throw new HttpError(502, "模型来源暂不可用");
+  }
+  const parsed=modelSchema.safeParse(models);
   if (!parsed.success || new Set(parsed.data.map(m=>m.id)).size!==parsed.data.length) throw new HttpError(502,"供应方模型目录无效");
   return {authenticated:true,models:parsed.data.map(m=>({...m,runtimes:m.runtimes.filter(k=>cfg.runtimes[k])})).filter(m=>m.runtimes.length)};
 }
+// Defaults belong to a person and a specific backend. Never put a billable plan ID in shared settings.
+const preferenceKey = (member: string, backend: string) => "member-model-default:" + JSON.stringify([member, backend]);
+const preference = z.object({ model: z.string().min(1).max(512), effort: z.string().min(1).max(32).optional() }).strict();
+const defaultPatch = z.object({ runtime: z.enum(modes), defaults: preference.nullable() }).strict();
+
+function readPreference(app: App, member: string, backend: string) {
+  const row = one<{ value: string }>(app.db, "select value from kv where key=?", preferenceKey(member, backend));
+  return row ? preference.parse(JSON.parse(row.value)) : undefined;
+}
+
+export function personalSourceViews(app: App, member: string) {
+  return sourceViews(app).map(s => {
+    const view = (runtime: ModelRuntime) => {
+      const r = s.runtimes[runtime];
+      return { ...r, defaults: s.enabled && r.enabled ? readPreference(app, member, r.backend) : undefined };
+    };
+    return { ...s, runtimes: { codex: view("codex"), claude: view("claude") } };
+  });
+}
+
+export async function saveModelDefault(app: App, id: string, member: string, body: unknown) {
+  const patch = defaultPatch.safeParse(body);
+  if (!patch.success) throw new HttpError(400, "请选择有效的运行方式、模型和思考强度");
+  const { runtime, defaults } = patch.data;
+  const s = source(id);
+  const backend = s.backends[runtime];
+  const key = preferenceKey(member, backend);
+  if (!defaults) {
+    run(app.db, "delete from kv where key=?", key);
+    return { defaults: null };
+  }
+  if (!sourceBackendEnabled(app, backend)) throw new HttpError(403, "此运行方式未启用");
+  const signal = AbortSignal.any([s.method.signal, modelLoginLifetime(app, member, s.method.kind)]);
+  const { models } = await ownModels(app, id, member);
+  const selected = models.find(m => m.id === defaults.model && m.runtimes.includes(runtime));
+  if (signal.aborted || !sourceBackendEnabled(app, backend) || !selected)
+    throw new HttpError(403, "当前账号无法使用这个方案和模型，请刷新模型");
+  if (defaults.effort && !selected.efforts?.includes(defaults.effort))
+    throw new HttpError(400, "所选模型没有这个思考强度");
+  setKv(app.db, key, JSON.stringify(defaults));
+  return { defaults };
+}
+
+export function withModelDefault(app: App, member: string, profile: AgentProfile): AgentProfile {
+  if (!memberBackend(profile.id)) return profile;
+  const saved = readPreference(app, member, profile.id);
+  if (!saved || (profile.model && profile.model !== saved.model)) return profile;
+  return { ...profile, model: saved.model, effort: profile.effort ?? saved.effort };
+}
+
 type Bound = {id:string; member:string; backend:string; runtime:ModelRuntime; model:string; registration:AbortSignal; lifetime:AbortController};
 const sessions=new WeakMap<App,Map<string,Bound>>();
 export async function bindModelSession(app:App,backend:string,member:string,model:string|undefined) {

@@ -27,7 +27,7 @@ beforeEach(async()=>{
  declarePluginBackends(plugin,"Fixture",[{id:"code",name:"Code",command:"codex-acp",memberModelSource:"source",launchConfig:{env:"CODEX_CONFIG",model:"model"}},{id:"assistant",name:"Assistant",command:"claude-agent-acp",memberModelSource:"source"}]);
  off=registerPluginBackends(plugin);
  unregister=registerCredential(plugin,{id:"login",name:"Fixture login",provides:{},async login(){return {user:"test"};},
-   modelSource:{id:"source",name:"Source",runtimes:{codex:"code",claude:"assistant"},async catalog(){return [{id:model,name:"Sample",group:"A",runtimes:["codex","claude"],contextWindow:64000}]},
+   modelSource:{id:"source",name:"Source",runtimes:{codex:"code",claude:"assistant"},async catalog(){return [{id:model,name:"Sample",group:"A",runtimes:["codex","claude"],contextWindow:64000,efforts:["low","high"],defaultEffort:"low"}]},
    async forward(ctx,r){
      log.push({member:ctx.userId,runtime:r.runtime,model:r.model});
      if(r.runtime==="codex"){
@@ -57,6 +57,17 @@ it("两名成员使用独立的空白配置；启动前已经写入目录和供�
   expect(JSON.parse(readFileSync(join(first.env.CODEX_HOME,"models.json"),"utf8")).models.map((m:{slug:string})=>m.slug)).toEqual([model]);
   expect(JSON.parse(readFileSync(join(claude.env.CLAUDE_CONFIG_DIR,"settings.json"),"utf8")).modelPicker.options[0].model).toBe(model);
  }finally{first.close();second.close();claude.close();}
+});
+it("按模型的可用档位将指定强度写入两种启动配置，未指定时跟随模型", async () => {
+  const code = await materializeModelLaunch(app, {...profile("code","first"), effort:"high"});
+  const custom = await materializeModelLaunch(app, {...profile("assistant","second"), effort:"high"});
+  const automatic = await materializeModelLaunch(app, profile("assistant","first"));
+  try {
+    expect(JSON.parse(code.env.CODEX_CONFIG).model_reasoning_effort).toBe("high");
+    expect(JSON.parse(readFileSync(join(custom.env.CLAUDE_CONFIG_DIR,"settings.json"),"utf8")).effortLevel).toBe("high");
+    expect(JSON.parse(readFileSync(join(automatic.env.CLAUDE_CONFIG_DIR,"settings.json"),"utf8")).effortLevel).toBe("low");
+    await expect(materializeModelLaunch(app, {...profile("assistant","first"), effort:"max"})).rejects.toThrow("思考强度");
+  } finally { code.close(); custom.close(); automatic.close(); }
 });
 it.skipIf(!real).each([["code","codex"],["assistant","claude"]])("真实 ACP 从 %s 发起一轮：仅允许在隔离网络命名空间中手动执行",async(key,runtime)=>{
  const h=await openAcp(profile(key,"first"),{app,cwd:work,signal:AbortSignal.timeout(35_000),workspace:{ro:[],rw:[work]}});

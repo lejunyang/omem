@@ -39,11 +39,11 @@ describe.skipIf(process.platform === "win32")("member model source, real HTTP pe
     return server.inject({method:"POST", url:"/api/ai/member-relay/v1/"+format, headers:headers(token), payload:{model:id,stream:false}});
   }
 
-  function registerSource() {
+  function registerSource(failure?: Error) {
     return registerCredential(plugin,{id:"sso",name:"Fixture account",provides:{backends:[codex,claude]},
       async login(ctx) { return {user:ctx.userId}; },
       modelSource:{id:"source",name:"Fixture source",runtimes:{codex:"editor",claude:"assistant"},
-        async catalog(ctx){return catalogues[ctx.userId]??[];},
+        async catalog(ctx){if (failure) throw failure; return catalogues[ctx.userId]??[];},
         async forward(ctx,r){calls.push({member:ctx.userId,model:r.model,runtime:r.runtime});return Response.json({model:r.model});},
       }},()=>({}),app);
   }
@@ -81,6 +81,47 @@ describe.skipIf(process.platform === "win32")("member model source, real HTTP pe
     const rows=await server.inject({url:management,headers:headers(bob)});
     expect(rows.body).not.toContain(aModel);expect(rows.body).not.toContain(bModel);
     expect(calls).toEqual([]);
+  });
+
+  it("saves personal defaults per runtime, validates the live catalogue and allows clearing revoked choices", async () => {
+    await config();
+    catalogues.ann[0].efforts = ["low","high","unknown"];
+    catalogues.ann[1].runtimes = ["codex"];
+    const defaults = {model:aModel, effort:"high"};
+    const save = (token: string, value: unknown) => server.inject({method:"PUT", url:settingsPath+"/defaults",
+      headers:headers(token), payload:{runtime:"claude", defaults:value}});
+    const read = async (token: string) => (await server.inject({url:management, headers:headers(token)})).json().sources
+      .find((s: {id:string}) => s.id === src).runtimes;
+    expect((await save(ann,{...defaults,member:"bob"})).statusCode).toBe(400);
+    expect((await save(ann,defaults)).json()).toEqual({defaults});
+    expect((await read(ann)).claude.defaults).toEqual(defaults);
+    expect((await read(ann)).codex.defaults).toBeUndefined();
+    expect((await read(bob)).claude.defaults).toBeUndefined();
+    expect((await read(owner)).claude.defaults).toBeUndefined();
+    expect((await save(bob,defaults)).statusCode).toBe(403);
+    expect((await save(ann,{model:other})).statusCode).toBe(403);
+    expect((await save(ann,{...defaults,effort:"unknown"})).statusCode).toBe(400);
+    expect((await read(ann)).claude.defaults).toEqual(defaults);
+    catalogues.ann = [];
+    expect((await save(ann,defaults)).statusCode).toBe(403);
+    expect((await save(ann,null)).statusCode).toBe(200);
+    expect((await read(ann)).claude.defaults).toBeUndefined();
+    await config({...enabled,enabled:false});
+    expect((await save(ann,defaults)).statusCode).toBe(403);
+  });
+
+  it("distinguishes a rejected login from catalogue failure without exposing provider errors", async () => {
+    await config();
+    const get = () => server.inject({url:settingsPath+"/models",headers:headers(ann)});
+    removeCredential();
+    removeCredential = registerSource(Object.assign(new Error("private detail"), {code:"MODEL_LOGIN_REQUIRED"}));
+    expect((await get()).json()).toEqual({authenticated:false,models:[]});
+    await expect(bindModelSession(app,claude,"ann",aModel)).rejects.toMatchObject({status:403});
+    removeCredential();
+    removeCredential = registerSource(new Error("private detail"));
+    const response = await get();
+    expect(response.statusCode).toBe(502);
+    expect(response.body).not.toContain("private detail");
   });
 
   it("the bound credential carries the selected full model ID and runtime for each member",async()=>{

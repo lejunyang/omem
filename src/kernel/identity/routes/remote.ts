@@ -17,7 +17,7 @@ export const remoteRoutes: Record<string, RouteRule> = {
   "GET /api/remote/profiles": "handler", // adapters/remote/http.ts: one's own profiles, for whoever may open a browser
   "DELETE /api/remote/profiles/:name": "handler", // adapters/remote/http.ts: same
   "PATCH /api/remote/profiles/:name": "handler", // adapters/remote/http.ts: same
-  "POST /api/remote/sessions": "handler", // adapters/remote/http.ts: the owner, or someone with remote.browser (a browser only)
+  "POST /api/remote/sessions": "handler", // Browser, desktop, direct device and provider each have their own checks.
   "POST /api/remote/sessions/:id/view": "handler",
   "POST /api/remote/sessions/:id/grants": "self",
   "PATCH /api/remote/sessions/:id/grants/:grantId": "self",
@@ -27,7 +27,7 @@ export const remoteRoutes: Record<string, RouteRule> = {
   "PUT /api/remote/settings": "handler", // adapters/remote/http.ts: the owner, or someone with remote.browser (a browser only)
   "POST /api/remote/settings/probe": "handler", // adapters/remote/http.ts: the owner, or someone with remote.browser (a browser only)
   "POST /api/remote/sessions/:id/navigate": "handler",
-  "DELETE /api/remote/sessions/:id": "handler", // adapters/remote/http.ts: the owner, or someone with remote.browser (a browser only)
+  "DELETE /api/remote/sessions/:id": "handler", // Check the opener and the session kind, or the lender taking a profile back.
   "POST /api/remote/sessions/:id/recording": desktopControl,
   "DELETE /api/remote/sessions/:id/recording": desktopControl,
   "GET /api/remote/recordings": desktopControl,

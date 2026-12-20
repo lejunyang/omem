@@ -218,6 +218,7 @@ export type ModelRuntime = "codex" | "claude";
 export type MemberSourceModel = {id: string; name: string; group: string; runtimes: ModelRuntime[]; efforts?: string[]; defaultEffort?: string; contextWindow?: number; maxOutputTokens?: number};
 export type MemberModelSource = {
   id: string; name: string; runtimes: Record<ModelRuntime,string>;
+  /** Throw an Error with code MODEL_LOGIN_REQUIRED when the provider requires a fresh login. */
   catalog(ctx: CredentialContext): Promise<MemberSourceModel[]>;
   forward(ctx: CredentialContext, request: {runtime: ModelRuntime; model: string; body: Record<string,unknown>; signal: AbortSignal}): Promise<Response>;
 };

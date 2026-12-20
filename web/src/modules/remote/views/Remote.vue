@@ -16,10 +16,14 @@ import { confirmDialog, promptDialog } from "../../../lib/dialog";
 import { relTime, toast } from "../../../store";
 import { hasPerm } from "../../../lib/caps";
 import { endedMessage, endedText, expiryLabel, isEnded, type EndedGrant, type EndReason } from "../lib/remote-grants";
-import { canShowRemote, canStartRemote, deviceLine, deviceName, expiresIn, kindIcon, type DeviceTool, type RemoteKind } from "../lib/devices";
+import { canShowRemote, canStartRemote, deviceLine, deviceName, expiresIn, kindIcon, remoteKinds, type DeviceTool, type RemoteKind } from "../lib/devices";
 import { type Session, useRemoteViewer } from "../lib/remote-viewer";
 
 type BrowserProfile = { browser: "chrome" | "edge" | "brave"; id: string; name: string };
+type RemoteStatus = {
+  available: boolean; version: string | null; sessions: (Session | EndedGrant)[]; profiles: string[];
+  windowAvailable: boolean; mayBrowse?: boolean; desktop?: boolean; device?: DeviceTool; emulator?: boolean;
+};
 type Recording = { id: string; kind: "browser" | "desktop"; goal: string; target: string; status: "recording" | "done" | "failed"; summary: Record<string, any>; conversationId: string | null; skill: string | null; createdAt: string };
 type Screens = { monitors: { monitor: number; name: string; primary?: boolean; width: number; height: number }[]; windows: { window: string; title: string }[]; recordable: { resourceId: string; name: string; process: string | null }[] };
 
@@ -54,12 +58,13 @@ const screens = ref<Screens | null>(null);
 // How the picture is sent (components/remote/RemoteViewerSettings), kept once opened.
 const showSettings = ref(false);
 const settingsUsed = ref(false);
-/** `aactl` on this machine: device sessions, for the owner only. */
 const deviceTool = ref<DeviceTool | null>(null);
 const emulator = ref(false);
-const showRemote = computed(() => canShowRemote({
-  available: available.value, desktop: machine.value, device: deviceTool.value, sessions: sessions.value, emulator: emulator.value,
+const availability = computed(() => ({
+  available: available.value, desktop: machine.value, mayBrowse: mayBrowse.value, device: deviceTool.value, sessions: sessions.value, emulator: emulator.value,
 }));
+const showRemote = computed(() => canShowRemote(availability.value));
+const kinds = computed(() => remoteKinds(availability.value));
 
 // The address bar a browser session's viewer does not have.
 const address = ref("");
@@ -85,17 +90,21 @@ function setConversation(id: string | null) {
   } catch { /* private mode */ }
 }
 
+function applyAvailability(r: RemoteStatus) {
+  mayBrowse.value = r.mayBrowse ?? hasPerm("desktop.control");
+  machine.value = r.desktop ?? hasPerm("desktop.control");
+  deviceTool.value = r.device ?? null;
+  emulator.value = !!r.emulator;
+  available.value = r.available;
+  version.value = r.version;
+  if (!kinds.value.some(k => k.value === kind.value)) kind.value = kinds.value[0]?.value ?? "browser";
+}
 async function load() {
   try {
-    const r = await get<{ available: boolean; version: string | null; sessions: (Session | EndedGrant)[]; profiles: string[]; windowAvailable: boolean; mayBrowse?: boolean; desktop?: boolean; device?: DeviceTool; emulator?: boolean }>("/api/remote");
-    mayBrowse.value = r.mayBrowse ?? hasPerm("desktop.control");
-    machine.value = r.desktop ?? hasPerm("desktop.control");
-    deviceTool.value = r.device ?? null;
-    emulator.value = !!r.emulator;
-    // Without aad only a phone can be opened here.
-    kind.value = !machine.value ? "browser" : !r.available && r.device?.available ? "device" : kind.value;
-    available.value = r.available;
-    version.value = r.version;
+    const r = await get<RemoteStatus>("/api/remote");
+    applyAvailability(r);
+    const pickDevice = route.query.tab === "device" && kinds.value.some(k => k.value === "device");
+    if (pickDevice || (!r.available && kinds.value.some(k => k.value === "device"))) kind.value = "device";
     sessions.value = live(r.sessions);
     profiles.value = r.profiles;
     windowAvailable.value = r.windowAvailable;
@@ -104,7 +113,7 @@ async function load() {
       recordings.value = await get<Recording[]>("/api/remote/recordings");
       void loadBrowserProfiles();
     }
-    if (r.available) openFromLink();
+    if (r.available && !pickDevice) openFromLink();
     if (soloId.value) {
       const s = sessions.value.find((x) => x.id === soloId.value);
       const gone = r.sessions.find((x): x is EndedGrant => isEnded(x) && x.id === soloId.value);
@@ -113,7 +122,7 @@ async function load() {
       else ended.value = true;
     }
     // Back on the page with a session still open: show it again (the viewer cookie comes with it).
-    else if (!active.value && sessions.value.length) await show(sessions.value[0]);
+    else if (!active.value && !pickDevice && sessions.value.length) await show(sessions.value[0]);
   } finally {
     loading.value = false;
   }
@@ -126,9 +135,9 @@ async function load() {
  */
 const mayBrowse = ref(hasPerm("desktop.control"));
 const machine = ref(hasPerm("desktop.control"));
-const canControl = computed(() => canStartRemote({
-  available: available.value, desktop: machine.value, mayBrowse: mayBrowse.value, device: deviceTool.value,
-}));
+const canControl = computed(() => canStartRemote(availability.value));
+const canAdjust = computed(() => machine.value ? available.value || deviceTool.value?.available :
+  mayBrowse.value && available.value && (active.value?.kind ?? kind.value) !== "device");
 /** The owner opening a browser to hand to members: kept off this machine's addresses like theirs. */
 const forMembers = ref(false);
 /**
@@ -164,14 +173,34 @@ const live = (list: (Session | EndedGrant)[]) => list.filter((s): s is Session =
  * sentence saying why, not an error; a changed mode loads the picture again with it.
  */
 async function refresh() {
-  const r = await get<{ sessions: (Session | EndedGrant)[] }>("/api/remote").catch(() => null);
+  const current = active.value?.id;
+  const r = await get<RemoteStatus>("/api/remote").catch(e => {
+    if (e.status === 403) {
+      clearReconnect();
+      sessions.value = [];
+      active.value = deviceTool.value = null;
+      machine.value = available.value = mayBrowse.value = emulator.value = false;
+      lost.value = "远程操作权限已收回";
+    }
+    return null;
+  });
   if (!r) return;
+  applyAvailability(r);
+  if (active.value?.id !== current) return;
   sessions.value = live(r.sessions);
   const a = active.value;
   if (!a) return;
   const now = sessions.value.find((s) => s.id === a.id);
   const gone = r.sessions.find((s): s is EndedGrant => isEnded(s) && s.id === a.id);
-  if (!now) return void (a.grant ? endHanded(a, gone?.ended) : undefined);
+  if (!now) {
+    if (a.grant) endHanded(a, gone?.ended);
+    else if (a.kind === "device") {
+      clearReconnect();
+      active.value = null;
+      lost.value = "设备会话已经结束";
+    }
+    return;
+  }
   const modeChanged = !!a.grant && !!now.grant && now.grant.mode !== a.grant.mode;
   active.value = { ...a, ...now, src: a.src };
   if (modeChanged) void reconnect(true);
@@ -446,7 +475,7 @@ const counts = (r: Recording) => {
     </div>
     <template v-else>
       <section class="stage">
-        <div v-if="!soloId" class="bar">
+        <div v-if="!soloId && (sessions.length || canAdjust)" class="bar">
           <div v-if="sessions.length" class="stabs" role="tablist" aria-label="远程会话">
             <div
               v-for="s in sessions"
@@ -479,29 +508,23 @@ const counts = (r: Recording) => {
             </button>
           </div>
           <span v-else class="spacer" />
-          <a v-if="emulator && (canControl || active)" class="btn sm nowrap" href="/?emulator=1#/remote/emulator" target="_blank" rel="noopener"><Icon name="phone" :size="14" />Android 模拟器<Icon name="external" :size="13" /></a>
-          <div v-if="canControl" class="tools">
+          <div v-if="canAdjust" class="tools">
             <span class="muted small nowrap ver">{{ [available && `aad ${version}`, machine && deviceTool?.available && `aactl ${deviceTool.version}`].filter(Boolean).join(" · ") }}</span>
             <button class="btn sm" :class="showSettings ? 'primary' : 'ghost'" :aria-expanded="showSettings" @click="(showSettings = !showSettings), (settingsUsed = true)"><Icon name="settings" :size="14" />画面设置</button>
           </div>
         </div>
 
-        <RemoteViewerSettings v-if="settingsUsed && !soloId && canControl" v-show="showSettings" :active="active?.mine === false ? null : active" :desktop-available="available" :version="version" @close="showSettings = false" @applied="(n) => active?.id === n.id && (active = { ...active, ...n })" />
+        <RemoteViewerSettings v-if="settingsUsed && !soloId && canAdjust" v-show="showSettings" :active="active?.mine === false ? null : active" :desktop-available="available" :version="version" @close="showSettings = false" @applied="(n) => active?.id === n.id && (active = { ...active, ...n })" />
 
-        <div v-if="!active && !canControl && emulator" class="handed-empty card pad">
-          <h2>Android 模拟器</h2>
-          <p class="muted small">在单独的标签页里启动手机，随时让助手接手。</p>
-          <a class="btn primary" href="/?emulator=1#/remote/emulator" target="_blank" rel="noopener">打开模拟器</a>
-        </div>
-        <div v-else-if="!active && !canControl" class="handed-empty card pad" role="status">
+        <div v-if="!active && !canControl" class="handed-empty card pad" role="status">
           <h2>{{ lost || "现在没有交给你的远程会话" }}</h2>
           <p class="muted small">{{ sessions.length ? "上面是别人交给你的会话，点一个打开。" : "有人把浏览器或设备会话交给你时，会出现在这里。" }}</p>
         </div>
         <div v-else-if="!active" class="opener card pad stack">
           <p v-if="lost" class="lost small" role="status">{{ lost }}</p>
-          <h2>打开远程画面</h2>
-          <UiSegmented v-if="machine" v-model="kind" :options="[{ value: 'browser', label: '浏览器' }, { value: 'desktop', label: '桌面' }, ...(deviceTool ? [{ value: 'device' as const, label: '设备' }] : [])]" aria-label="打开什么" @change="kind === 'desktop' && available && loadScreens(true)" />
-          <RemoteDevices v-if="machine && kind === 'device'" :tool="deviceTool" @opened="(s) => adopt(s as Session)" @show="showById" />
+          <h2>{{ kinds.length === 1 && kind === 'device' ? '设备' : '打开远程画面' }}</h2>
+          <UiSegmented v-if="kinds.length > 1" v-model="kind" :options="kinds" aria-label="打开什么" @change="kind === 'desktop' && available && loadScreens(true)" />
+          <RemoteDevices v-if="kind === 'device'" :tool="deviceTool" :local="machine" :emulator="emulator" @opened="(s) => adopt(s as Session)" @show="showById" />
           <div v-else-if="!available" class="stack">
             <p class="muted">这台机器还没有装 ai-auto-desktop（aad），打不开浏览器和桌面。到 设置 → 设备 → 桌面与浏览器控制 里安装。</p>
             <router-link to="/settings?card=desktop" class="btn sm manage">去设置</router-link>

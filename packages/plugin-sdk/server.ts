@@ -86,14 +86,21 @@ export type DeviceLease = {
   /** The person held this device before this call: omem leaves it held when the session closes. */
   held?: boolean;
 };
+/** A declared member credential belongs to this caller and this plugin. Never sent to the browser. */
+export type DeviceContext = CallContext & { login?: import("./credential.ts").CredentialContext };
+export type DeviceWriteContext = DeviceContext & WriteContext;
 export type DeviceProvider = {
   id: string; label: string;
+  /** Existing providers stay owner-only. Members also need remote.devices and access to the plugin's space. */
+  access?: "owner" | "members";
+  /** In-process providers only. Require the member's own login of this plugin before calling the provider. */
+  memberCredential?: string;
   /** Devices this person holds (`held`) or may take now. */
-  list(ctx: CallContext): Promise<DeviceOffer[]>;
+  list(ctx: DeviceContext): Promise<DeviceOffer[]>;
   /** Take one (the named one, or any when no key) for about `minutes`. */
-  acquire(ctx: WriteContext, req: { key?: string; minutes?: number }): Promise<DeviceLease>;
-  release(ctx: WriteContext, req: { key: string }): Promise<void>;
-  renew?(ctx: WriteContext, req: { key: string; minutes: number }): Promise<{ expiresAt?: string }>;
+  acquire(ctx: DeviceWriteContext, req: { key?: string; minutes?: number }): Promise<DeviceLease>;
+  release(ctx: DeviceWriteContext, req: { key: string }): Promise<void>;
+  renew?(ctx: DeviceWriteContext, req: { key: string; minutes: number }): Promise<{ expiresAt?: string }>;
 };
 export type RetrievalKind ="chunk" | "page" | "memory";
 export type RetrievalRef = { type: RetrievalKind | "source"; id: string; score?: number };

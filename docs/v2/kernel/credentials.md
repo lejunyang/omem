@@ -60,7 +60,11 @@ omem 给一个团队用以后，Agent 跑的命令行工具（公司内部的命
 
 受信任的凭据插件可在 `api.supportsMemberModelSources` 存在时，通过 `credential.modelSource` 提供一组后端。在 manifest 的两个 ACP 后端上填同一 `memberModelSource` 局部 ID，声明中的 `runtimes.codex`、`runtimes.claude` 指向对应后端的局部 ID。宿主只登记双向互相指向的来源。成员共享登录、共享 API key 与命令借用设置均不参与。
 
-`catalog(ctx)` 返回本人的模型行（唯一完整 `id`、`name`、`group`、支持的 `runtimes`；可选上下文和输出上限）。`forward(ctx,{runtime,model,body,signal})` 在宿主内转发至插件信任的固定供应方，返回 JSON 或 SSE，不把上游令牌交给沙箱。管理员开关默认为关。会话绑定成员、注册生命周期、具体后端及具体模型，没有默认模型代选，额度不足或上游 429 也不进入其他后端或方案的候选链；每次推理前重读目录、重查授权。要求 Linux 进程沙箱；独立进程 HOME 不继承使用者原有登录，不支持跨服务重启接管旧进程。
+`catalog(ctx)` 返回本人的模型行（唯一完整 `id`、`name`、`group`、支持的 `runtimes`；可选上下文和输出上限）。如果供应方要求重新登录，抛出带 `code: "MODEL_LOGIN_REQUIRED"` 的 Error。宿主返回 `authenticated: false` 和空列表。其他查询异常返回 502，隐藏供应方的原始报错。
+
+`PUT /api/ai/member-sources/:id/defaults` 接收 `{ runtime, defaults: { model, effort? } }`，传 `defaults: null` 清除。宿主按当前用户和后端在本机保存，`GET /api/ai/member-sources` 只在本人已开启的运行方式上返回 `defaults`。保存时按实时目录核对方案、运行方式和强度，启动时再次核对。角色、档案和单次指定的选择优先，换模型不沿用原模型的强度。
+
+`forward(ctx,{runtime,model,body,signal})` 在宿主内转发至插件信任的固定供应方，返回 JSON 或 SSE，不把上游令牌交给沙箱。管理员开关默认为关。会话绑定成员、注册生命周期、具体后端及具体模型，未选择模型且未保存默认值时不自动选模型，额度不足或上游 429 也不进入其他后端或方案的候选链；每次推理前重读目录、重查授权。要求 Linux 进程沙箱；独立进程 HOME 不继承使用者原有登录，不支持跨服务重启接管旧进程。
 
 ## 插件登记一种凭据
 

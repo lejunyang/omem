@@ -105,6 +105,13 @@ export function saveRole(app: App, input: { id?: string; name: string; scope: Ro
     "insert into roles(id,name,scope,description,permissions,created_at,updated_at) values(?,?,?,?,?,?,?) on conflict(id) do update set name = excluded.name, description = excluded.description, permissions = excluded.permissions, updated_at = excluded.updated_at",
     id, input.name, input.scope, input.description ?? "", JSON.stringify(perms), now(), now(),
   );
+  // Recheck active remote sessions when a shared role changes, even on a silent connection.
+  if (old) {
+    const users = input.scope === "global"
+      ? all<{ id: string }>(app.db, "select id from users where role = ?", id)
+      : all<{ id: string }>(app.db, "select distinct user_id as id from space_members where role = ?", id);
+    for (const user of users) app.events.emit("member-access", user.id);
+  }
   return findRole(app, id)!;
 }
 export function deleteRole(app: App, id: string) {

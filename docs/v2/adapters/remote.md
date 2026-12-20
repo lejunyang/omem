@@ -1,10 +1,10 @@
 # 远程操作与录制技能
 
-本人在网页上打开 omem 所在机器的一个浏览器页面或整个桌面，远程用键鼠操作；需要把一件事教给助手时，先用一句话说要做什么，开始录制，自己做一遍，停下后助手把录到的步骤、页面变化和网络请求整理成技能，在同一页上和本人对话改到满意再保存。看、操作、录制都由 ai-auto-desktop（`aad`）完成，omem 只负责起停进程、转发画面、保存录制和对话。页面只在这台机器装了 `aad` 时出现。
+本人在网页上打开 omem 所在机器的一个浏览器页面或整个桌面，远程用键鼠操作；需要把一件事教给助手时，先用一句话说要做什么，开始录制，自己做一遍，停下后助手把录到的步骤、页面变化和网络请求整理成技能，在同一页上和本人对话改到满意再保存。看、操作、录制都由 ai-auto-desktop（`aad`）完成，omem 只负责起停进程、转发画面、保存录制和对话。只装 `aactl` 或模拟器的机器也能显示「远程」入口。
 
-第三种会话是设备：一台经 ADB 连在这台机器上的 Android 手机，画面和人工操作由 ai-auto-android（`aactl`）提供，omem 同样只起停进程、转发画面和管授权；设备会话不录制。只装了 `aactl` 时，本人可以新建设备会话。获授权的成员可以从导航或直达链接查看交给自己的设备。
+第三种会话是设备。ai-auto-android（`aactl`）提供 Android 真机的画面和人工操作。本人可以直连手机，获准使用插件设备的成员可以在设备池选机。其他成员依照逐台授权查看或操作。设备会话不录制。
 
-也可以在“远程”页单独打开 [Android 模拟器](#android-模拟器)。用户选择在自己的浏览器里运行，或由本人在服务端启动。用户手动授权后，右侧对话和本人的飞书私聊可以操作这台手机。
+从「远程 → 设备」打开 [Android 模拟器](#android-模拟器)。成员按权限选择在自己的浏览器或服务端运行。手机在单独的标签页里启动。用户可以授权右侧对话操作这台手机，也可以另开飞书私聊授权。
 
 ## 用法
 
@@ -55,7 +55,7 @@
 
 ## 成员自己的浏览器（2026-11-25）
 
-- 能力 `remote.browser`（用自己的远程浏览器，所有预设默认都没有；在成员的“能做什么”里或自定义角色里给）。有它的人在远程页只开得了浏览器：桌面、`/screens`、复制本机浏览器的登录、在电脑桌面上显示窗口都只有本人能用。长期资料存在 `remote/profiles/@<成员>/`，只有他自己能用。旧的 `desktop.control` 给了别人时也按这一条走。
+- 能力 `remote.browser`（用自己的远程浏览器，所有预设默认都没有；在成员的“能做什么”里或自定义角色里给）。它只授权浏览器，设备和模拟器另行分配。桌面、`/screens`、复制本机浏览器的登录、在电脑桌面上显示窗口都只有本人能用。长期资料存在 `remote/profiles/@<成员>/`，只有他自己能用。旧的 `desktop.control` 给了别人时也按这一条走。
 - 本机地址守卫（`src/adapters/remote/bridge/browser-guard.ts`）：不是本人的浏览器（成员开的，或本人勾“给成员用”开的）由 `aad mcp` 用去掉桌面代理来源、`all_proxy` / `http(s)_proxy` 指向守卫、`no_proxy=<-loopback>` 的环境启动。Chromium 在 Linux 上没有桌面代理设置时按环境变量走代理，`<-loopback>` 去掉它对回环的默认直连，所以页面、框架、worker、WebSocket 和解析到 127.0.0.1 的名字都经过守卫。守卫复用 `egress-proxy.ts`，自己解析名字、只连检查过的地址，拒绝本机地址（回环、未指定地址、本机各网卡地址）和链路本地地址（169.254/16、fe80::/10，云上的元数据服务在这里）；其余内网地址放行，公司的站点和单点登录通常在内网（进了沙箱的运行里开的浏览器不经过这个守卫，见下面一条）。打开和换地址时先查一次，给出明确的拒绝原因。只在 Linux 上可用，别的系统拒绝给成员开浏览器。
 - 交给成员：只有守卫下的浏览器能交给成员“操作”；普通浏览器只能交给成员看，已有的操作授权在这种会话上按“只看”处理。
 - 成员运行里助手开的浏览器，分两种：
@@ -112,11 +112,11 @@
 | --- | --- | --- |
 | 浏览器 | `aad mcp --allow-input`（每个会话一个，stdio JSON-RPC；复制本机资料时加 `--allow-profile-copy`）+ `aad assist --browser-port <port> --page <id>`（再加画面设置的参数，下同） | `browser_open` 起浏览器（临时资料，数据目录 `remote/profiles/<名>`，或 `copy_profile` 复制本机某份资料、`close_running` 先关掉用这份资料的浏览器（长期资料也传入）），返回调试端口和页面；`assist` 用同一个端口出画面、收键鼠。本机有哪些资料：`GET /api/remote/browser-profiles`（`browser_profiles`）。录制用同一个 MCP 进程的 `browser_record_start/stop`。 |
 | 桌面 | `aad assist --desktop [--monitor N \| --window W]` | 录制时另起 `aad record <窗口> --until-stdin-closes`，停止时关它的标准输入。共享一个窗口时，录制对象按窗口句柄（不行就按进程和标题）在 `aad apps` 里找到这个窗口；共享整个屏幕时由本人在 `aad apps` 列出的程序里选。 |
-| 设备 | `aactl assist --device SERIAL --until-stdin-closes` | 本人打开。同一序列号已有本人的会话时复用。设备掉线时 assist 退出，omem 结束会话。录制和网址导航返回 400。 |
+| 设备 | `aactl assist --device SERIAL --until-stdin-closes` | 本人能直连，成员可以从获准使用的设备池选机。同一序列号只复用自己的会话。设备掉线时 assist 退出，omem 结束会话。录制和网址导航返回 400。 |
 
 - `assist` 只监听本机回环地址，带一次性 token。omem 在 `/remote/<会话>/` 下转发它的查看页（HTTP）和 `/remote/<会话>/ws`（WebSocket）。查看页按自己的地址连 WebSocket（ai-auto-desktop#12 之后的版本），经 https 和路径前缀都能用。开发时 Vite 也代理 `/remote`。
 - `POST /api/remote/sessions/:id/view` 给有权查看的人签发仅用于 `/remote/<会话>` 的 Cookie，升级请求检查 Origin；带本人令牌的转发（`omem peer open <设备>`）也放行。`/remote` 加进 `tunneled`，所以经别的设备转发打开时画面也能过去。
-- 会话不入库，进程随 omem 退出、本人关闭或 30 分钟没人看（没有查看连接）结束；关闭时先等待 `browser_close` 返回，让 aad 关闭浏览器并释放资料，再结束 `aad mcp`；不会在浏览器清理过程中按旧的 3 秒超时强制结束。录制入库；omem 启动时把还标着录制中的改成中断（会话已经随进程没了）。
+- 会话不入库，进程随 omem 退出、会话主人关闭或 30 分钟没人看（没有查看连接）结束；关闭时先等待 `browser_close` 返回，让 aad 关闭浏览器并释放资料，再结束 `aad mcp`；不会在浏览器清理过程中按旧的 3 秒超时强制结束。录制入库；omem 启动时把还标着录制中的改成中断（会话已经随进程没了）。
 - 开发 aad 时可以用 `OMEM_TOOL_AAD=<本地构建的 aad>` 指定程序（一般形式 `OMEM_TOOL_<名>`），omem 和它启动的 Agent 都用这个；后台服务启动 / 重启也显式传入 `OMEM_TOOL_*`，避免被早已启动的 PM2 丢掉。
 - Android 设备用 `omem setup device` 或设置页经 osdk 安装完整的 ai-auto-android 发布包。自定义安装可用 `OMEM_TOOL_AACTL` 指定程序，保持程序、`platform-tools` 和 APK 同目录。设备会话只供人工操作。
 
@@ -124,17 +124,19 @@
 
 ### 设备接口与设备来源
 
-会话的 `device` 字段是 `{ serial, model, provider, expiresAt }`。直接连接的设备没有来源或租约到期时间，相应字段为 `null`。来源字段使用 `插件 id:来源 id`，型号来自 aactl 的启动公告。浏览器和桌面会话的 `device` 为 `null`。
+会话的 `device` 字段是 `{ serial, model, provider, expiresAt }`。成员看到的 `serial` 用设备名称代替，真实 ADB 端点和控制令牌留在服务机。直接连接的设备没有来源或租约到期时间，相应字段为 `null`。来源字段使用 `插件 id:来源 id`，型号来自 aactl 的启动公告。浏览器和桌面会话的 `device` 为 `null`。
 
 | 接口 | 参数与结果 |
 | --- | --- |
-| `GET /api/remote` | `device: { available, version }` 对应 aactl，`available`、`version` 对应 aad。`emulator` 表示当前用户是否能看到模拟器入口。 |
-| `GET /api/remote/devices` | 仅本人。返回 `{ devices, providers }`。ADB 列表每项有 `serial, model, state, session`。型号未知或没有会话时相应字段为 `null`。来源每项有 `id, label, offers`，单个来源失败时该项带 `error`，其余照常返回。 |
+| `GET /api/remote` | `device: { available, version, providers }` 给出 aactl 状态和有权使用的来源是否存在。`available`、`version` 对应 aad。`emulator` 表示当前用户能从「设备」打开模拟器。 |
+| `GET /api/remote/devices` | 返回 `{ devices, providers }`。仅本人列本机设备，成员的 `devices` 为空。来源每项有 `id, label, offers`，缺少个人登录时返回 `login: { kind, name }`，单个来源出错时带 `error`。 |
 | `POST /api/remote/devices/connect` | 仅本人。提交 `{ address }`，格式为 `host:port`。连接后返回 `{ serial }`。 |
-| `POST /api/remote/sessions` | 本人可提交 `{ kind: "device", serial }`，或 `{ kind: "device", provider, key?, minutes? }`。 |
+| `POST /api/remote/sessions` | 只有本人能用 `{ kind: "device", serial }`。有设备池权限的人可以提交 `{ kind: "device", provider, key?, minutes? }`。 |
 | `GET /api/device`、`POST /api/device/install` | 设置页用的状态和安装、更新接口。返回 `installed, version, via, spec, installable, reason`。安装由本人发起，系统没有对应发布包时返回 409。 |
 
-设备来源由插件用 `api.deviceProvider` 注册。宿主以开会话的人调用插件，默认占用 15 分钟，每次调用最多等待 30 秒。来源返回网络端点就连接 ADB，返回已连设备的序列号就直接打开。有人在看时，在到期前 1 分钟尝试续 15 分钟，失败后最多每 10 秒再试一次，直到到期。无人观看期间不续期。续期还没返回时，仍按原期限断开画面并停止访问。迟到的续期不会重开会话。
+插件用 `api.deviceProvider` 注册来源。成员须有 `remote.devices`，插件须声明 `access: "members"`，并且成员能读插件的空间。未指定空间时优先用成员个人空间。成员不能转交设备。撤权后断开画面，仍用原成员的登录归还新占的设备。退出或更换账号后原会话失效，无法归还的租约由设备池到期回收。
+
+宿主以开会话的人调用插件，默认占用 15 分钟，每次调用最多等待 30 秒。来源返回网络端点就连接 ADB，返回已连设备的序列号就直接打开。其他人的同一台设备或同一个 ADB 端点不能复用。有人在看时，在到期前 1 分钟尝试续 15 分钟，失败后最多每 10 秒再试一次，直到到期。无人观看期间不续期。续期还没返回时，仍按原期限断开画面并停止访问。迟到的续期不会重开会话。
 
 停用、更新或移除设备池插件时，先关闭它提供的设备会话，在插件退出前归还本次占用的设备。撤销信任会立即停用插件代码并断开访问，宿主不再调用它归还设备。
 
@@ -142,7 +144,7 @@
 
 来源在 `acquire` 的结果里带 `held: true` 表示这台设备在这次调用前就由这个人占着（比如他在别处占用后来这里看画面）：这种设备不记占用审计，关会话时不归还。ADB 端点在打开前已经连着的，关会话时也不断开，只断开这次会话自己连上的。
 
-会话关闭时，omem 关掉 assist 的标准输入，等待进程退出，再断开为该租约连接的 ADB 端点并归还设备。占用成功后遇到连接或启动失败，也执行同样的清理。断开或归还失败会记日志，归还结果和占用都记在 `audit_events`。aactl 0.0.1 缺少 `devices disconnect`，宿主用 `aactl doctor --json` 找到它实际使用的 adb，再执行 `adb disconnect`。
+会话关闭时，omem 关掉 assist 的标准输入，等待进程退出，再断开为该租约连接的 ADB 端点并归还设备。占用成功后遇到连接或启动失败，也执行同样的清理。断开或归还失败会记日志，占用、续期和归还结果都记在 `audit_events`。aactl 0.0.1 缺少 `devices disconnect`，宿主用 `aactl doctor --json` 找到它实际使用的 adb，再执行 `adb disconnect`。
 
 ### Android 模拟器
 
@@ -152,20 +154,22 @@
 
 | 接口 | 作用 |
 | --- | --- |
-| `GET /api/emulator/status` | 安装情况、能否使用服务端和网络、当前用户在线的手机。 |
+| `GET /api/emulator/status` | 安装情况，浏览器、服务端、联网、调试和对话权限（`browser`、`host`、`network`、`adb`、`chat`），当前用户有权使用的在线手机。 |
 | `POST /api/emulator/phones` | 传 `mode`（`browser` 或 `host`）、`name`、`memory`（2048、3072、4096 MiB，默认 3072）、`network`、`adb`。后两项默认关闭。每人最多四台，不能重复启动同一份资料。 |
 | `POST /api/emulator/phones/:id/access` | `access` 为 `off`、`chat` 或 `direct`。首次授权创建独立网页对话，`direct` 还允许这个人的飞书私聊。同一个人只能授权一台手机接收私聊操作。 |
 | `POST /api/emulator/phones/:id/act` | 人工截图、点按、滑动、按键、输入或存档。人工输入先收回对话授权。 |
-| `GET /api/emulator/phones/:id/frame` | 仅本人查看自己服务端手机的缩略画面。浏览器手机在本地显示。 |
+| `GET /api/emulator/phones/:id/frame` | 持有服务端权限的用户只能看自己启动的服务端手机。浏览器手机在本地显示。 |
 | `DELETE /api/emulator/phones/:id` | 停止手机、收回授权、关闭中继和调试端口。保存期间不能停止。 |
 
-用户须有个人空间读取权和自己的远程浏览器权限。只读访客和观察者不能启动。只有本人能在服务端开手机。服务端从 omem 回环地址启动独立的无头 Chromium，使用一次性启动票据。勾选 ADB 才把手机调试端口转到服务端 `127.0.0.1` 的随机端口，本机装有 aactl 时尝试自动连接。仍需在手机上确认调试密钥。
+用户须有个人空间读取权。`emulator.browser` 和 `emulator.host` 分别允许在自己浏览器和服务端开机，独立于 `remote.browser`。只读访客和观察者不能启动。服务端从 omem 回环地址启动独立的无头 Chromium，使用一次性启动票据。只有本人可以勾选 ADB，把自己手机的调试端口转到服务端 `127.0.0.1` 的随机端口。本机装有 aactl 时尝试自动连接，仍需在手机上确认调试密钥。
 
-模拟器页为 `/?emulator=1#/remote/emulator`。代理要保留 `Cross-Origin-Opener-Policy: same-origin`、`Cross-Origin-Embedder-Policy: require-corp`，转发 `/phone/` 的 HTTP、Range、WebSocket 请求和原始主机名。页面和工作线程的存储按用户、运行位置、名称、内存、联网选项分开。存档留在运行手机的浏览器资料里。数据盘 4 GiB，存档内未压缩的变更块上限 2 GiB。
+模拟器页为 `/?emulator=1#/remote/emulator`。代理要保留 `Cross-Origin-Opener-Policy: same-origin`、`Cross-Origin-Embedder-Policy: require-corp`，转发 `/phone/` 的 HTTP、Range、WebSocket 请求和原始主机名。
+
+页面和工作线程的存储按用户、运行位置、名称、内存、联网选项分开。从设备列表重新进入手机时，启动表单同步这台手机的配置，ADB 仍需单独勾选。存档留在运行手机的浏览器资料里。数据盘 4 GiB，存档内未压缩的变更块上限 2 GiB。
 
 每台手机的 `/phone/:id/` 使用单独的 HttpOnly Cookie。控制通道只接受固定操作，串行执行，按请求编号核对返回。网络通道用 Wisp v1，仅在用户勾选联网并有 `emulator.network` 能力时开放。服务端检查 DNS 结果，直接连接通过检查的公网地址，限制 TCP 80 和 443。用 Fake IP 代理时，可用 `OMEM_EMULATOR_FAKE_IP_DOMAINS` 列出允许解析到 `198.18.*` 的域名后缀，逗号分隔。禁止直接传入这段地址。
 
-`emulator_status` 和 `emulator_control` 从本次提问找手机，不接受模型传入的设备号。运行须由同一用户在个人空间主动提问，且在授权后创建。群聊、后台任务、转交、其他网页对话不能调用。每次操作前和收到结果后都核对授权，收回授权后不再交付截图。授权和操作记审计，助手操作还记运行事件。服务重启或手机掉线会结束授权。
+`emulator_status` 和 `emulator_control` 从本次提问找手机，不接受模型传入的设备号。运行须由同一用户在个人空间主动提问，且在授权后创建。群聊、后台任务、转交、其他网页对话不能调用。每次操作前和收到结果后都核对授权，收回授权后不再交付截图。授权和操作记审计，助手操作还记运行事件。服务重启或手机掉线会结束授权。只收回 `ask.send` 时，助手交还控制权，手机仍可手动操作。收回运行位置或手机正在使用的联网权限时，对应的手机会停止。
 
 ## 录制
 

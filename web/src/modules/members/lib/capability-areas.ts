@@ -8,7 +8,7 @@ export const CAPABILITY_AREAS: { label: string; areas: string[] }[] = [
   { label: "规则与流程", areas: ["rules", "flows"] },
   { label: "运行与编码", areas: ["runs", "code.work", "code.review"] },
   { label: "对话与通知", areas: ["conversations", "ask", "notifications"] },
-  { label: "远程", areas: ["remote"] },
+  { label: "远程", areas: ["remote", "emulator"] },
   { label: "成员管理", areas: ["settings"] },
 ];
 export function groupCapabilities<T extends { area: string }>(catalog: T[]) {

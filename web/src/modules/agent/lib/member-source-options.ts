@@ -1,9 +1,10 @@
 /** A catalogue is scoped to the signed-in member. The model id is opaque, including its plan. */
-export const runtimeNames = { codex: "Codex", claude: "Claude" } as const;
+export const runtimeNames = { codex: "Codex", claude: "Claude Code" } as const;
 export type Runtime = keyof typeof runtimeNames;
 export const runtimes: Runtime[] = ["codex", "claude"];
-export type MemberSource = { id: string; name: string; credentialKind: string; enabled: boolean; runtimes: Record<Runtime, { backend: string; enabled: boolean }> };
-export type MemberModel = { id: string; name: string; group: string; runtimes: Runtime[]; contextWindow?: number; maxOutputTokens?: number };
+export type ModelDefault = { model: string; effort?: string };
+export type MemberSource = { id: string; name: string; credentialKind: string; enabled: boolean; runtimes: Record<Runtime, { backend: string; enabled: boolean; defaults?: ModelDefault }> };
+export type MemberModel = { id: string; name: string; group: string; runtimes: Runtime[]; efforts?: string[]; defaultEffort?: string; contextWindow?: number; maxOutputTokens?: number };
 export type Catalogue = { authenticated: boolean; models: MemberModel[] };
 export type SourceBinding = { source: MemberSource; runtime: Runtime };
 export function findSource(sources: MemberSource[], backend?: string): SourceBinding | undefined {
