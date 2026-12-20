@@ -1,5 +1,5 @@
 import type { App, AppEvent } from "../../core/app.ts";
-import { all, one, run } from "../../core/db.ts";
+import { all, one, run, withinTx } from "../../core/db.ts";
 import { hostAccount, requireHostRun } from "../../kernel/identity/space-jobs.ts";
 import { runUser } from "../../kernel/identity/run-subjects.ts";
 import { chatMessagesOf, notify } from "../../kernel/asks/notify.ts";
@@ -10,17 +10,18 @@ import { mentionCutoff, mentionsEnabled } from "./state.ts";
 import { quietReason } from "../chat/quiet.ts";
 import { larkBy } from "../../kernel/runs/run-trigger.ts";
 import { rulesJudging } from "../rules/store.ts";
-import { messageClaims, noteVerdict, noteYield, type Verdict } from "../../kernel/runs/handling.ts";
+import { HANDLERS, messageClaims, noteVerdict, noteYield, singleReply, type Verdict } from "../../kernel/runs/handling.ts";
 import { handledKey, mentionChannel, mentionChannels, type MentionChannel, type MentionChat, type MentionInfo, type MentionMessage, type Replied } from "./channel.ts";
-import { triage, triageMaterial, triageSummary, triageText, type TriageInput, reminderPoint } from "./triage.ts";
+import { triage, triageMaterial, triageSummary, triageText, type Triage, type TriageInput, reminderPoint } from "./triage.ts";
 import { noteAsk, noteOwnerAnswered, ownerAnswered, settleSamples } from "./reply-learn.ts";
 import { afterPreempted } from "./reply-ladder.ts";
 import { mentionTitle, ownerText, pointText } from "./wording.ts";
-import { RULE_WAIT_MS, AHEAD_WAIT_MS, INGEST_WAIT_MS, FOLLOW_WAIT_MS, HANDED_MS, type MentionWait, type MentionRunInput, type Found, type PickedMessage, spend, capNote, stillThere, laterUrgency, shortReminder, recentHandling, foundLine, replyMode, mentionInfo, messageLines, startHandling, type MentionResult, cardLinks } from "./handling.ts";
+import { RULE_WAIT_MS, AHEAD_WAIT_MS, INGEST_WAIT_MS, FOLLOW_WAIT_MS, HANDED_MS, type MentionWait, type MentionRunInput, type Found, type PickedMessage, spend, capNote, stillThere, laterUrgency, shortReminder, recentHandling, foundLine, replyMode, mentionInfo, messageLines, startHandling, type MentionResult, cardLinks, mentionReplyClaims } from "./handling.ts";
 
 export { mentionDeniedTools, type MentionRunInput, type Found, type PickedMessage, mentionUsage, replyMode, mentionInfo, startHandling, mentionTools, type MentionResult, submitMentionResult, notifyAsResult, continueProblem, continueDecided, cardLinks, mentionOf, replyToAsker } from "./handling.ts";
 
 export type { MentionChannel, MentionChat, MentionInfo, MentionMessage } from "./channel.ts";
+export { mentionCutoff };
 
 // The card a handling's decision is put on: its answer handler is registered when the service starts, for cards left from before a restart.
 import "./decide.ts";
@@ -61,6 +62,7 @@ export function queueMentions(app: App, channel: MentionChannel, chat: MentionCh
   if (!cfg.enabled || (chat.kind === "p2p" && !cfg.p2p)) return null;
   // This inbox listens on the installation's channel. The trigger records who sent the message.
   const { userId } = hostAccount(app);
+  if (opts.found) for (const m of messages) messageClaims(app, { channel: channel.id, messageId: m.id, userId, entry: "mention" }).offerMention();
   const picked = messages.filter((m) => run(app.db, "insert or ignore into handled_messages(channel,message_id,rule,at) values(?,?,?,?)", handledKey(channel), m.id, chat.id, now()).changes > 0);
   let last = null;
   // One run per topic: a private chat, or a group's main stream, is one topic of its own.
@@ -70,15 +72,20 @@ export function queueMentions(app: App, channel: MentionChannel, chat: MentionCh
     const topicId = topic || null;
     const lane = laneOf(chat.id, topicId);
     const ids = msgs.map((m) => m.id);
+    const latest = Math.max(...msgs.map((m) => m.atMs));
+    const startAt = Math.max(Date.now() + 1_000, latest + cfg.delayMinutes * 60_000);
     const waiting = queuedInLane(app, lane, "mention");
     if (waiting && waiting.input.channel === channel.id && runUser(app, waiting.id) === userId) {
       const input = waiting.input as MentionRunInput;
-      updateQueuedRun(app, waiting.id, { input: { ...input, messageIds: [...new Set([...input.messageIds, ...ids])], ...(opts.ahead ? { ahead: true } : {}), ...(opts.found && !input.found ? { found: opts.found } : {}) } });
+      // 其他消息还在等认领者时，这批新消息到自己的分诊时间就能处理。
+      const due = input.wait?.kind === "claim" && one<{ not_before: string }>(app.db, "select not_before from runs where id=?", waiting.id)!.not_before;
+      updateQueuedRun(app, waiting.id, {
+        ...(due && startAt < Date.parse(due) ? { notBefore: new Date(startAt).toISOString() } : {}),
+        input: { ...input, messageIds: [...new Set([...input.messageIds, ...ids])], ...(opts.ahead ? { ahead: true } : {}), ...(opts.found && !input.found ? { found: opts.found } : {}) },
+      });
       last = getRun(app, waiting.id);
       continue;
     }
-    const latest = Math.max(...msgs.map((m) => m.atMs));
-    const startAt = Math.max(Date.now() + 1_000, latest + cfg.delayMinutes * 60_000);
     const who = msgs[0].sender || "有人";
     last = createRun(app, {
       kind: "mention",
@@ -142,6 +149,7 @@ export function queueReturned(app: App, channel: MentionChannel, chat: Pick<Ment
   const found = channel.messages(app, ids).filter(m => m.atMs >= cutoff);
   if (!found.length) return null;
   const { userId } = hostAccount(app);
+  for (const m of found) claimsFor(app, userId, channel, chat.chatId, m).offerMention();
   const who = [...new Set(found.map((m) => m.sender))].join("、");
   return createRun(app, {
     kind: "mention",
@@ -159,8 +167,10 @@ function claimsFor(app: App, userId: string, channel: MentionChannel, chatId: st
     ruleKey: channel.ruleKey(m.id), since: new Date(m.atMs).toISOString() });
 }
 
-function ruleOn({ rule: claim }: ReturnType<typeof messageClaims>) {
-  // 有人找你也让等待中的规则、跳过和只通知的规则，全部动作失败的交回。现状如此，统一见后续切片。
+function ruleOn(claims: ReturnType<typeof messageClaims>) {
+  // 有分发认领时按它接手，先前点火的记录仍留在原处。
+  if (claims.lease) return null;
+  const claim = claims.rule;
   return claim?.failed ? null : claim;
 }
 
@@ -175,6 +185,10 @@ function ingestPending(app: App, sourceIds: string[], by: string) {
 }
 
 function waitReady(app: App, wait: MentionWait, ingestBy: string, runId: string) {
+  if (wait.kind === "claim") {
+    const pending = pendingClaims(app, runUser(app, runId), wait.keys);
+    return pending.keys.length !== wait.keys.length || pending.until !== wait.until;
+  }
   if (wait.kind === "ingest") return !ingestPending(app, wait.sources, ingestBy);
   if (wait.kind === "ahead") return wait.keys.every((key) => withRules.has(key));
   if (wait.kind === "follow") {
@@ -184,9 +198,22 @@ function waitReady(app: App, wait: MentionWait, ingestBy: string, runId: string)
   return !wait.keys.some(rulesJudging);
 }
 
+/** 同一话题沿用原来的等待运行。最早的一条到期时重读，换人或办完也能提前醒来。 */
+function pendingClaims(app: App, userId: string, ids: string[]) {
+  const wait = { kind: "claim" as const, keys: [] as string[], until: Infinity };
+  for (const messageId of ids) {
+    const claim = messageClaims(app, { channel: "lark", messageId, userId, entry: "mention" }).lease;
+    if (claim && claim.actor !== "mention" && (claim.status === "waiting" || claim.status === "held")) {
+      wait.keys.push(messageId);
+      wait.until = Math.min(wait.until, claim.expiresAt);
+    }
+  }
+  return wait;
+}
+
 function followLooking(app: App, userId: string, chatId: string, messageId: string) {
-  // 有人找你只等持续跟进这一轮的帮你回复，单有认领照常分诊。现状如此，统一见后续切片。
-  return !!messageClaims(app, { channel: "lark", messageId, chatId, userId, entry: "mention" }).situation?.runId;
+  const claims = messageClaims(app, { channel: "lark", messageId, chatId, userId, entry: "mention" });
+  return !claims.lease && !!claims.situation?.runId;
 }
 
 function wakeWaitingMentions(app: App, kind: MentionWait["kind"], matches: (wait: MentionWait) => boolean = () => true) {
@@ -201,7 +228,7 @@ function wakeWaitingMentions(app: App, kind: MentionWait["kind"], matches: (wait
 
 registerRequeueHook((app) => {
   if (!moduleEnabled("mentions")) return;
-  const wake = (kind: "ingest" | "rules", key?: string) => {
+  const wake = (kind: "ingest" | "rules" | "claim", key?: string) => {
     if (!app.db.isOpen) return;
     try {
       wakeWaitingMentions(app, kind, (wait) => !key || ("keys" in wait && wait.keys.includes(key)));
@@ -216,15 +243,19 @@ registerRequeueHook((app) => {
     queueMicrotask(() => wake("ingest"));
   };
   const onJudged = (key: string) => wake("rules", key);
+  const onClaim = (id: string) => wake("claim", id);
   app.events.on("event", onRun);
   app.events.on("rules-judged", onJudged);
+  app.events.on("reply-claim", onClaim);
   app.events.once("close", () => {
     app.events.off("event", onRun);
     app.events.off("rules-judged", onJudged);
+    app.events.off("reply-claim", onClaim);
   });
   // An ingest may have ended offline; in-process rule judgments do not survive a restart.
   wake("ingest");
   wake("rules");
+  wake("claim");
 });
 
 /**
@@ -249,8 +280,8 @@ function holdReminder(app: App, from: RunContext["run"], input: MentionRunInput,
 async function nudgeIfUnanswered(app: App, userId: string, channel: MentionChannel, runId: string, input: MentionRunInput, stored: MentionMessage[]) {
   const open: MentionMessage[] = [];
   for (const m of stored) {
-    // 延后提醒不再单独让给点火或等待中的规则。现状如此，统一见后续切片。
-    if (channel.takenElsewhere(app, input.chatId, m) || claimsFor(app, userId, channel, input.chatId, m).toldOwner) continue;
+    const claims = claimsFor(app, userId, channel, input.chatId, m);
+    if (channel.takenElsewhere(app, input.chatId, m) || (!claims.lease && claims.toldOwner)) continue;
     if (await channel.ownerSeen(app, m, app.config.mentions.skipWhen)) continue;
     open.push(m);
   }
@@ -264,22 +295,39 @@ async function nudgeIfUnanswered(app: App, userId: string, channel: MentionChann
 export async function runMention(ctx: RunContext) {
   const { app } = ctx;
   const { userId } = requireHostRun(app, ctx.run.id);
-  const input = ctx.run.input as MentionRunInput;
+  let input = ctx.run.input as MentionRunInput;
   const channel = mentionChannel(input.channel);
-  const stored = channel.messages(app, input.messageIds);
-  if (input.nudge) return nudgeIfUnanswered(app, userId, channel, ctx.run.id, input, stored);
+  let stored = channel.messages(app, input.messageIds);
   const ingestBy = input.ingestBy ?? now();
   // Older queued retries have only the first look's timestamp.
   const started = input.waitStartedAt ?? (input.ingestBy ? Date.parse(input.ingestBy) : undefined);
   const canWait = (ms: number) => started === undefined || Date.now() < started + ms;
-  const later = (wait: MentionWait, ms: number, text: string): never => {
+  const later = (wait: MentionWait, text: string): never => {
     const waitStartedAt = started ?? Date.now();
     ctx.event("status", { text });
-    throw new ResumeRunAt(waitStartedAt + ms, {
+    const at = wait.kind === "claim" ? wait.until : waitStartedAt + { ahead: AHEAD_WAIT_MS, rules: RULE_WAIT_MS, follow: FOLLOW_WAIT_MS, ingest: INGEST_WAIT_MS }[wait.kind];
+    throw new ResumeRunAt(at, {
       input: { ...input, wait, waitStartedAt, ingestBy },
       ready: () => waitReady(app, wait, ingestBy, ctx.run.id),
     });
   };
+  if (singleReply(app) && channel.id === "lark") {
+    const wait = pendingClaims(app, userId, stored.map(m => m.id));
+    if (wait.keys.length) {
+      if (input.triagedBy || wait.keys.length === stored.length) later(wait, "等认领这几条消息的入口处理完");
+      // 同一话题还混有可以分诊的消息。原运行处理这些，未决部分在同一条队列继续等。
+      const pending = new Set(wait.keys);
+      stored = stored.filter(m => !pending.has(m.id));
+      const deferred = { ...input, messageIds: wait.keys, wait, ingestBy, waitStartedAt: started ?? Date.now() };
+      input = { ...input, messageIds: stored.map(m => m.id) };
+      withinTx(app.db, () => {
+        run(app.db, "update runs set input=? where id=?", JSON.stringify(input), ctx.run.id);
+        const { lane, spaceId, title, parentId, trigger } = ctx.run;
+        createRun(app, { kind: "mention", userId, lane, spaceId, title, parentId, trigger, input: deferred, notBefore: new Date(wait.until).toISOString() });
+      });
+    }
+  }
+  if (input.nudge) return nudgeIfUnanswered(app, userId, channel, ctx.run.id, input, stored);
   // Rules first: found ahead of them, wait until the chat's own read hands them the messages;
   // while they are still judging these messages, wait for their answer.
   // Handed back by a rule whose run did not finish (rule-return.ts): the rules had their turn, no waiting or stepping aside for them.
@@ -287,16 +335,16 @@ export async function runMention(ctx: RunContext) {
   if (returned) ctx.event("status", { text: `规则「${returned.rule}」接手过这条消息，但它的运行${returned.why}，交回这里照常处理` });
   if (!returned && input.ahead && canWait(AHEAD_WAIT_MS)) {
     const keys = stored.map((m) => `${channel.id}:${m.id}`).filter((key) => !withRules.has(key));
-    if (keys.length) later({ kind: "ahead", keys }, AHEAD_WAIT_MS, "等群里读到这几条消息，交给规则");
+    if (keys.length) later({ kind: "ahead", keys }, "等群里读到这几条消息，交给规则");
   }
   if (!returned && canWait(RULE_WAIT_MS)) {
     const keys = stored.map((m) => channel.ruleKey(m.id)).filter(rulesJudging);
-    if (keys.length) later({ kind: "rules", keys }, RULE_WAIT_MS, "规则还在判断这几条消息");
+    if (keys.length) later({ kind: "rules", keys }, "规则还在判断这几条消息");
   }
   // A persistent follow of the chat is looking at these: wait for what it tells the owner.
   if (!returned && canWait(FOLLOW_WAIT_MS)) {
     const keys = stored.filter((m) => followLooking(app, userId, input.chatId, m.id)).map((m) => m.id);
-    if (keys.length) later({ kind: "follow", chatId: input.chatId, keys }, FOLLOW_WAIT_MS, "持续跟进还在看这几条消息");
+    if (keys.length) later({ kind: "follow", chatId: input.chatId, keys }, "持续跟进还在看这几条消息");
   }
   // Still the owner's to answer: no rule took it, not read, reacted to or answered meanwhile, and nothing else took it.
   const open: MentionMessage[] = [];
@@ -304,19 +352,26 @@ export async function runMention(ctx: RunContext) {
   const claimsOf = (m: MentionMessage) => claimsFor(app, userId, channel, input.chatId, m);
   for (const m of stored) {
     const claims = claimsOf(m);
+    const lease = claims.lease;
+    if (lease && claims.blocked) {
+      const to = HANDLERS[lease.actor];
+      taken.push(`${to}已经接手`);
+      noteYield(app, { event: m.id, actor: "mention", to, reason: "分发时已认领", runId: ctx.run.id });
+      continue;
+    }
     const rule = returned ? null : ruleOn(claims);
     if (rule) {
       taken.push(`规则「${rule.rule}」${rule.waiting ? "在等着处理" : "处理了"}`);
       noteYield(app, { event: m.id, actor: "mention", to: `规则「${rule.rule}」`, reason: rule.waiting ? "规则在等着处理这条消息" : "规则处理了这条消息", runId: ctx.run.id });
       continue;
     }
-    if (channel.takenElsewhere(app, input.chatId, m)) {
+    if (!lease && channel.takenElsewhere(app, input.chatId, m)) {
       // Who: the path before this one that took it (core/handling.ts REPLY_ORDER), or the 关注 replying in this chat.
       const holder = claims.yieldTo;
       noteYield(app, { event: m.id, actor: "mention", to: holder?.label ?? "这个群的关注", reason: holder ? `${holder.label}已经接手` : "这个群的关注在管这里的回复", runId: ctx.run.id });
       continue;
     }
-    const told = claims.toldOwner;
+    const told = !lease && claims.toldOwner;
     if (told) {
       taken.push(`${told.label}${told.decision === "replied" ? "已经在群里答了" : "已经告诉你了"}`);
       noteYield(app, { event: m.id, actor: "mention", to: told.label, reason: `${told.label}已经接手`, runId: ctx.run.id });
@@ -330,13 +385,14 @@ export async function runMention(ctx: RunContext) {
   // The ingest run on these lines first: its items are what the triage and the handler see, not duplicates.
   if (open.length && canWait(INGEST_WAIT_MS)) {
     const sources = [...new Set(open.map((m) => m.sourceId).filter((s): s is string => !!s))];
-    if (ingestPending(app, sources, ingestBy)) later({ kind: "ingest", sources }, INGEST_WAIT_MS, "等这几条消息的整理结束");
+    if (ingestPending(app, sources, ingestBy)) later({ kind: "ingest", sources }, "等这几条消息的整理结束");
   }
   // Sample once, after waiting, so it includes messages merged into the queued run.
   settleSamples(app);
-  noteAsk(app, ctx.run.id, channel, input, open.length ? open : stored.filter((m) => !ruleOn(claimsOf(m))));
+  noteAsk(app, ctx.run.id, channel, input, open.length ? open : stored.filter((m) => !claimsOf(m).blocked && !ruleOn(claimsOf(m))));
   if (!open.length && recalled) return { quiet: true, summary: "对方已经撤回了消息，不用提醒" };
   if (!open.length) return { quiet: true, summary: taken.length ? `${[...new Set(taken)].join("；")}，这里不再处理` : "本人已经看过或回复了，或者已经有别的处理者在管，不用提醒" };
+  if (input.triagedBy && open.length !== input.messageIds.length) return { quiet: true, summary: "已有消息交给了别的处理者，原来的合并提醒不再发送" };
   // The same person in the same topic, a handling still around: the new messages go to it, no new triage.
   const earlier = recentHandling(app, input, [...new Set(open.map((m) => m.senderId).filter((s): s is string => !!s))]);
   if (earlier) {
@@ -352,21 +408,43 @@ export async function runMention(ctx: RunContext) {
     const r = startHandling(app, channel, ctx.run, input, open, { action: "handle", what: m.what, handler: String(prev.input.spec ?? "assistant"), urgency: m.urgency, canProgress: m.reply === "auto", reason: `接着 ${earlier.id}`, by: "设置" }, earlier.id);
     return { summary: "同一个人在同一话题又发了消息，交给接着处理的那次运行（在下面的“后续任务”里）", handleRun: r.id };
   }
-  if (!spend(app, "triage")) {
+  if (!input.triagedBy && !spend(app, "triage")) {
     shortReminder(app, input, open, ctx.run.id, { note: capNote(app, "triage", true) });
     for (const m of open) noteVerdict(app, { event: m.id, actor: "mention", stage: "triage", verdict: "notify", runId: ctx.run.id });
     return { summary: capNote(app, "triage", false) };
   }
-  const tInput: TriageInput = { chatId: input.chatId, chatName: input.chatName, chatKind: input.chatKind, topicId: input.topicId, spaceId: ctx.run.spaceId ?? channel.spaceOf(app, input.chatId, open[0].id), messages: open };
-  const material = await triageMaterial(app, channel, tInput, ctx.run.id);
-  // Handed over by 整理 (handFound): nobody may have @-ed the owner; what it read the owner is wanted for is part of the case.
-  if (input.found) material["整理读到的（这些消息没有点名本人时，是整理判断要本人做或定的事）"] = foundLine(app, input.found);
-  const t = await triage(app, material, { needProgress: replyMode(app, channel, input.chatKind) === "auto", signal: ctx.signal, ref: ctx.run.id, chatId: input.chatId });
-  ctx.event("status", { text: triageText(t), triage: t });
-  setRunOutput(app, ctx.run.id, { triage: t, material });
-  const verdict = t.unsure ? null : ({ ignore: "quiet", notify: "notify", handle: "escalate" } as const)[t.action];
-  for (const m of open) noteVerdict(app, { event: m.id, actor: "mention", stage: "triage", verdict, runId: ctx.run.id });
-  if (t.action === "ignore") return { quiet: true, summary: triageSummary(t), triage: t };
+  let t: Triage, material: Record<string, string>;
+  if (input.triagedBy) {
+    ({ triage: t, material } = getRun(app, input.triagedBy).output as { triage: Triage; material: Record<string, string> });
+    setRunOutput(app, ctx.run.id, { triage: t, material });
+  } else {
+    const tInput: TriageInput = { chatId: input.chatId, chatName: input.chatName, chatKind: input.chatKind, topicId: input.topicId, spaceId: ctx.run.spaceId ?? channel.spaceOf(app, input.chatId, open[0].id), messages: open };
+    material = await triageMaterial(app, channel, tInput, ctx.run.id);
+    // Handed over by 整理 (handFound): nobody may have @-ed the owner; what it read the owner is wanted for is part of the case.
+    if (input.found) material["整理读到的（这些消息没有点名本人时，是整理判断要本人做或定的事）"] = foundLine(app, input.found);
+    t = await triage(app, material, { needProgress: replyMode(app, channel, input.chatKind) === "auto", signal: ctx.signal, ref: ctx.run.id, chatId: input.chatId });
+    ctx.event("status", { text: triageText(t), triage: t });
+    setRunOutput(app, ctx.run.id, { triage: t, material });
+    const verdict = t.unsure ? null : ({ ignore: "quiet", notify: "notify", handle: "escalate" } as const)[t.action];
+    for (const m of open) noteVerdict(app, { event: m.id, actor: "mention", stage: "triage", verdict, runId: ctx.run.id });
+  }
+  const claims = mentionReplyClaims(app, userId, channel.id, open.map(m => m.id));
+  if (claims.blocked) {
+    const messageIds = open.map(m => m.id);
+    const wait = pendingClaims(app, userId, messageIds);
+    if (wait.keys.length) {
+      if (input.triagedBy) later(wait, "等认领这几条消息的入口处理完");
+      // 分诊已经做过，放在原来的延后提醒里等，后来的消息仍能单独分诊。
+      createRun(app, { kind: "mention", userId, parentId: ctx.run.id, spaceId: ctx.run.spaceId, title: ctx.run.title,
+        lane: `${laneOf(input.chatId, input.topicId)}#nudge`, notBefore: new Date(wait.until).toISOString(),
+        input: { ...input, messageIds, wait, ingestBy, triagedBy: ctx.run.id } satisfies MentionRunInput });
+    }
+    return { quiet: true, summary: triageSummary(t, "分诊期间别的入口接手了。"), triage: t };
+  }
+  if (t.action === "ignore") {
+    claims.release();
+    return { quiet: true, summary: triageSummary(t), triage: t };
+  }
   if (t.action === "notify") {
     // What is wanted of the owner, in a sentence (a decision model picks, it does not write). Nothing
     // wanted of them, or a reminder the judge would rather have dropped: not a ping, the day's summary.
@@ -429,6 +507,8 @@ export async function runMentionHandling(ctx: RunContext, inner: (ctx: RunContex
   };
   // A choice or a request to investigate on the card is the owner's own, with a new result about the same messages.
   const requested = !!(ctx.run.input.decided || ctx.run.input.firstLookRequested);
+  const claims = mentionReplyClaims(app, userId, m.channel, m.messageIds);
+  if (!requested && claims.blocked) return { quiet: true, summary: "别的入口已经接手，没有再查" };
   // Its own (the owner's choice), or handed back by a rule whose run did not finish (rule-return.ts): it does not step aside for a rule.
   const own = requested || !!ctx.run.input.afterRule;
   const yielded = (rule: { rule: string; waiting: boolean }, when: string) => {
@@ -461,7 +541,12 @@ export async function runMentionHandling(ctx: RunContext, inner: (ctx: RunContex
     // Nothing for the owner: the draft goes nowhere either.
     if (quietReason(app, ctx.run.id)) {
       drop("这一轮没有要告诉本人的");
+      if (!sent) claims.release();
       record(sent ? "answered" : "quiet");
+      return { ...out, quiet: true };
+    }
+    if (!requested && claims.blocked) {
+      drop("别的入口已经接手");
       return { ...out, quiet: true };
     }
     // A rule took it while this looked into it: its run tells the owner what there is to tell.
@@ -484,6 +569,7 @@ export async function runMentionHandling(ctx: RunContext, inner: (ctx: RunContex
       }
     }
     if (notified() && draft && channel.reply) {
+      claims.finish();
       const id = await channel.reply.draft(app, ctx.run.id, m, draft).catch((e) => void console.warn(`[omem] 有人找你的回复草稿没有发出：${(e as Error).message}`));
       if (id) {
         setRunOutput(app, ctx.run.id, { mentionReply: { draft: id } });
@@ -528,6 +614,7 @@ export async function runMentionHandling(ctx: RunContext, inner: (ctx: RunContex
         const later = (!!result?.later || !!self) && !draft && !decide && m.urgency !== "urgent";
         let ask: { id: string } | null = null;
         try {
+          claims.finish();
           ask = decide ? (await import("./decide.ts")).askDecision(app, ctx.run.id, m, { title, body, ...decide, links: await cardLinks(app, ctx.run.id) }) : null;
           notify(app, {
             userId,

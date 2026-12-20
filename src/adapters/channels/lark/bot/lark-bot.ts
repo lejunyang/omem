@@ -42,7 +42,8 @@ import { watchPurpose } from "../messages/lark-watch.ts";
 import { dispatchLarkMessages, type GroupDispatch } from "../messages/dispatch.ts";
 import { answersHumanGroupAsk, askAsGuest, guestApprovalCard, guestContext, guestsAllowed, onGuestApproved, ownerInChat, waitGuest, type GuestApproval } from "./lark-guest.ts";
 import { endJudging, markAddressed, startJudging } from "../../../../loops/rules/store.ts";
-import { messageClaims } from "../../../../kernel/runs/handling.ts";
+import { claimMessage, messageClaims, singleReply } from "../../../../kernel/runs/handling.ts";
+import { hostAccount } from "../../../../kernel/identity/space-jobs.ts";
 import { onLarkReaction, recordLarkSent } from "../cards/lark-feedback.ts";
 import { DOC_EVENTS, onDocEvent } from "../docs/lark-doc-events.ts";
 import { realMentions } from "../identity/lark-people.ts";
@@ -254,11 +255,11 @@ export async function setupLarkBot(app: App, ref: BotRef, client: any) {
 
   /** Rules see the groups the bot is in as messages arrive (the capture sees them later, deduplicated). */
   const ruleMessage = (m: Inbound) => botRuleMessage(app, ref, m, m.chatType === "group" ? groupName(m.chatId) : m.senderName, ownerOpenId());
-  const dispatchToRules = async (m: Inbound) => {
+  const dispatchToRules = async (m: Inbound, event?: ReturnType<typeof ruleMessage>) => {
     if (m.senderId === botOpenId) return;
     const { dispatchRuleEvent } = await import("../../../../loops/rules/engine.ts");
     // A rule that fails must not stop the bot from handling the message.
-    await dispatchRuleEvent(app, ruleMessage(m)).catch(() => {});
+    await dispatchRuleEvent(app, event ?? ruleMessage(m)).catch(() => {});
   };
 
   /**
@@ -437,7 +438,7 @@ export async function setupLarkBot(app: App, ref: BotRef, client: any) {
             const { claimSituationQuestion } = await import("../../../../loops/situations/chat.ts");
             return claimSituationQuestion(app, { chatId: m.chatId, messageId: m.messageId, senderId: m.senderId, senderName: m.senderName, userId: who(m), text: spoken(m), topicId: m.topicId, bot: ref, at: Number(m.createTime) });
           },
-          supervisorTopic, answersHumanGroupAsk, markAddressed, rules: () => dispatchToRules(m),
+          supervisorTopic, answersHumanGroupAsk, markAddressed, rules: event => dispatchToRules(m, event),
         });
         if (!group.addressed) return;
       } finally {
@@ -655,6 +656,7 @@ export async function setupLarkBot(app: App, ref: BotRef, client: any) {
     if (m.parentId && !fromApp && !m.mentionsBot && (m.chatType === "p2p" || keeps)) {
       for (const claim of extensions("replyClaims")) {
         if (!(await claim.owns(app, { parentId: m.parentId, rootId: m.rootId }))) continue;
+        if (m.chatType === "group" && singleReply(app)) claimMessage(app, hostAccount(app).userId, m.messageId, { direct: true });
         await claim.take(app, { messageId: m.messageId, parentId: m.parentId, rootId: m.rootId, userId: who(m), senderName: m.senderName, text: m.text, images: () => replyImages(msg) }).then(async (kept) => kept && (await reactLark(m.messageId, "DONE").catch(() => {}))).catch((e) => console.warn(`[omem] 回复没记下：${(e as Error).message}`));
         if (m.chatType === "group") captureGroup(m);
         return;

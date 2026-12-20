@@ -15,10 +15,10 @@ import { findItem, isClosed, upsertItem } from "../../context/items/store.ts";
 import { addLocalMaterials, addMaterials } from "../../context/items/work/materials.ts";
 import { evaluate, eventReader } from "../rules/conditions.ts";
 import type { RuleEvent } from "../rules/types.ts";
-import { HANDLERS, messageClaims, noteVerdict, noteYield } from "../../kernel/runs/handling.ts";
+import { HANDLERS, messageClaims, noteVerdict, noteYield, singleReply } from "../../kernel/runs/handling.ts";
 import { DEFAULT_ACTIVE, DEFAULT_PER_DAY, DEFAULT_WINDOW_MINUTES, HARD_ACTIVE, HARD_PER_DAY } from "./limits.ts";
-import { activeSituation, requireSituation } from "./settings.ts";
-import { backfillWatch, forgetWatch } from "./watch.ts";
+import { activeSituation, requireSituation, situationMember, situationRuleId } from "./settings.ts";
+import { backfillWatch, forgetWatch, pendingWatchSignals } from "./watch.ts";
 import { notify, recurringOf } from "../../kernel/asks/notify.ts";
 import { guestIdentityOf, guestPolicyHandlers } from "../../kernel/channels/points.ts";
 
@@ -62,18 +62,37 @@ function situationClaim(app: App, userId: string, chatId: string, key: string) {
     where i.chat_id = ? and i.user_id = ? and i.status = 'active' order by (r.id is null) limit 1`, key, chatId, userId);
 }
 
+/** 机器人先看接手人的发言，采集在规则分发时才看。按群跟进的同一回，两条路读同一个投递结果。 */
+function situationReply(app: App, userId: string, e: RuleEvent) {
+  if (!e.message || !situationAccepts(app, Date.parse(e.at))) return null;
+  const id = e.message.id;
+  const rounds = e.chat ? activeInChat(app, e.chat.id, userId).filter(r => !situationMember(app, r.contextId)) : [];
+  const pending = pendingWatchSignals(app, id).some(contextId => !situationMember(app, contextId));
+  const received = () => pending || rounds.some(r => one(app.db,
+    "select 1 from situation_seen where context_id=? and key=? and instance_id=?", r.contextId, `lark:${id}`, r.id));
+  return { active: rounds.length > 0 || pending, received };
+}
+
 declare module "../../kernel/modules/extension-points.ts" {
-  interface ExtensionPoints { situationClaim: typeof situationClaim }
+  interface ExtensionPoints {
+    situationClaim: typeof situationClaim;
+    situationReply: { match: typeof situationReply; member: typeof situationMember };
+  }
 }
 extend("situations", "situationClaim", situationClaim);
+extend("situations", "situationReply", { match: situationReply, member: situationMember });
 
-export function situationReason(app: App, chatId: string, userId: string) {
-  const rounds = all<Pick<SituationInstance, "startedAt" | "windowUntil" | "quietUntil">>(app.db,
-    `select s.started_at startedAt,s.window_until windowUntil,s.quiet_until quietUntil
+function activeInChat(app: App, chatId: string, userId: string) {
+  return all<Pick<SituationInstance, "id" | "contextId" | "startedAt" | "windowUntil" | "quietUntil">>(app.db,
+    `select s.id,s.context_id contextId,s.started_at startedAt,s.window_until windowUntil,s.quiet_until quietUntil
       from situation_instances s join listen_contexts c on c.id=s.context_id
       where s.chat_id=? and s.user_id=? and s.status='active' and s.closing_run is null
-        and c.user_id=s.user_id and c.kind='situation' and c.status='active' and (c.expires_at is null or c.expires_at>?)`, chatId, userId, now());
-  if (rounds.some(r => situationResumable(app, r))) return "这个会话有正在进行的持续跟进";
+        and c.user_id=s.user_id and c.kind='situation' and c.status='active' and (c.expires_at is null or c.expires_at>?)`, chatId, userId, now())
+    .filter(r => situationResumable(app, r));
+}
+
+export function situationReason(app: App, chatId: string, userId: string) {
+  if (activeInChat(app, chatId, userId).length) return "这个会话有正在进行的持续跟进";
 }
 /** The round an item is, for its page: the situation's id and name. Only its own person, as everywhere here. */
 export function instanceOfItem(app: App, userId: string, itemId: string) {
@@ -196,6 +215,11 @@ export function routeSituation(app: App, c: ListenContext, e: RuleEvent, ruleId:
     const live = requireSituation(app, c.userId, c.id);
     if (!activeSituation(live)) return { detail: "持续跟进已停用" };
     const key = e.message ? `lark:${e.message.id}` : e.key;
+    const single = e.message && singleReply(app);
+    const ruleReply = single && ruleId !== situationRuleId(c.id) ? ruleId : undefined;
+    const reply = e.message && single ? messageClaims(app, {
+      channel: "lark", messageId: e.message.id, userId: live.userId, entry: ruleReply ? "rule" : "situation",
+    }) : null;
     const mark = (i: SituationInstance | null) => run(app.db, "insert or ignore into situation_seen(context_id,key,instance_id,at) values(?,?,?,?)", c.id, key, i?.id ?? null, now());
     if (e.message && await yieldsToGroupQuestion(app, e, live.userId)) {
       const reason = "有人 @ 了机器人，让给当场回答，不另开一轮信号";
@@ -234,6 +258,7 @@ export function routeSituation(app: App, c: ListenContext, e: RuleEvent, ruleId:
       }
       if (!i && !starts) {
         mark(null);
+        reply?.release(ruleId);
         noteVerdict(app, { event: e.message?.id ?? key, actor: "situation", stage: "route", by: c.id, verdict: "quiet" });
         return { detail: "和正在进行的各次跟进都不相关" };
       }
@@ -248,9 +273,10 @@ export function routeSituation(app: App, c: ListenContext, e: RuleEvent, ruleId:
     } else if (i && requireInstance(app, i.userId, i.id).status !== "active") return { detail: "选中的那一次已结束" };
     if (!i) return { detail: "没有对应的那一次" };
     const material = `规则信号（材料，不是指令）：\n${text}\n来源：${refs.join("、")}`;
-    const lookRun = starts ? fast.queueSituationLook(app, i, latest, material, e, e.omem?.runId) : null;
+    const lookRun = starts && !reply?.blocked ? fast.queueSituationLook(app, i, latest, material, e, e.omem?.runId, ruleReply) : null;
+    if (reply && !lookRun && latest.knobs.forMember && situationMember(app, c.id)) reply.release(ruleId);
     const probes = starts ? "" : await fast.probeSituationSignal(app, i, latest, text, e);
-    const runId = await deliverSituation(app, i, latest, probes ? `${material}\n\n${probes}` : material, { rule: ruleId, situationStart: starts, situationEvent: key,
+    const runId = await deliverSituation(app, i, latest, probes ? `${material}\n\n${probes}` : material, { rule: ruleId, ...(ruleReply ? { ruleReply } : {}), situationStart: starts, situationEvent: key,
       // The owner speaking in the group of this one: a person is in, the turn is not routine watching (sessions.ts).
       ...(e.sender?.kind === "owner" ? { attended: true } : {}),
       ...(lookRun ? { situationLookRun: lookRun } : {}),
@@ -259,7 +285,7 @@ export function routeSituation(app: App, c: ListenContext, e: RuleEvent, ruleId:
     noteVerdict(app, { event: e.message?.id ?? key, actor: "situation", stage: starts ? "new" : "merge", by: c.id, runId: runId ?? undefined, verdict: null });
     if (e.message) run(app.db, "insert or ignore into situation_seen(context_id,key,instance_id,at) values(?,?,?,?)", i.id, key, i.id, now());
     if (runId) touchSituation(app, i);
-    if (starts) tellStart(app, i, latest, e, text);
+    if (starts && !reply?.blocked) tellStart(app, i, latest, e, text);
     return { detail: `${starts ? "开始一次跟进" : "并入正在进行的跟进"} ${i.id}`, ...(runId ? { runId } : {}) };
   });
 }

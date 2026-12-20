@@ -9,6 +9,7 @@ import { HttpError, truncate } from "../../core/util.ts";
 import { addItemEvent, itemEvents, type ItemEvent } from "../../context/items/store.ts";
 import { validateItemRefs } from "../../context/items/work/evidence.ts";
 import { getRun } from "../../kernel/agent/run/runs.ts";
+import { requireReply } from "../../kernel/runs/reply-tools.ts";
 import { isBackgroundNotification } from "../../loops/chat/awareness.ts";
 import { noteBatchAction } from "../../loops/intake/watch-trial.ts";
 import { stageNotice, withoutBareIds, keepFlowCard } from "../../loops/flows/stages/notice.ts";
@@ -97,6 +98,7 @@ export function registerNotifyTool() {
         ...(forPerson(a.did) ? { did: forPerson(a.did) } : {}),
         ...(a.options?.length ? { options: a.options.map((o) => ({ label: o.label, ...(forPerson(o.then, false) ? { then: forPerson(o.then, false) } : {}) })) } : {}),
       } : {};
+      const replies = requireReply(ctx.app, ctx.runId, { sourceRefs: a.source_refs });
       const n = notify(ctx.app, {
         ...structure,
         title: agent ? withoutBareIds(ctx.app, title) || title : title,
@@ -118,7 +120,8 @@ export function registerNotifyTool() {
         // A handling of someone looking for the owner starts only after the owner had their time with the message (mentions/mentions.ts).
         ...(stage || ctx.runId && one(ctx.app.db, "select 1 from runs where id = ? and json_extract(input, '$.mention') is not null", ctx.runId) ? { graceDone: true } : {}),
       });
-      if (from) noteBatchAction(ctx.app, from, "notify");
+      for (const claim of replies) claim.finish();
+      if (from) noteBatchAction(ctx.app, from, "notify", replies);
       // record_findings 并入的进展没有 run_id，按这次提醒所引的事件或原文认同一条变化。
       if (watched && n.entityId && (need === "act" || need === "decide") &&
           !events.some(e => e.kind !== "created" && (e.id === n.eventId || n.sourceRefs?.length && n.sourceRefs.every(r => e.sourceRefs.includes(r))))) {

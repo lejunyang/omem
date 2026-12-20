@@ -11,6 +11,7 @@ const defaultSecretEnv = "OMEM_LARK_APP_SECRET";
 export const larkSectionSchema = z
   .object({
     enabled: z.boolean().default(false),
+    replyClaim: z.enum(["legacy", "single"]).default("legacy"),
     appId: z.string().optional(),
     appSecretEnv: z.string().default(defaultSecretEnv),
     /**
@@ -228,6 +229,7 @@ export const larkSectionSchema = z
   })
   .default({
     enabled: false,
+    replyClaim: "legacy",
     appSecretEnv: defaultSecretEnv,
     webApp: false,
     defaultSpace: "personal",
@@ -292,6 +294,7 @@ export const larkModuleConfig = {
     appId: { owner: true },
     appSecretEnv: { owner: true },
     ownerOpenId: { owner: true },
+    replyClaim: { owner: true },
     bots: { owner: true },
     capture: { section: "knowledge", owner: true },
     knowledge: { section: "knowledge", owner: true },

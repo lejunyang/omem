@@ -1,10 +1,11 @@
 import { rulesEnabled } from "./module/activation.ts";
 import type { App } from "../../core/app.ts";
-import { ruleAccount } from "./account.ts";
+import { ruleAccount, ruleReply } from "./account.ts";
 import type { Run } from "../../kernel/agent/run/runs.ts";
 import { one, run } from "../../core/db.ts";
 import { HttpError } from "../../core/util.ts";
 import { notify } from "../../kernel/asks/notify.ts";
+import { claimMessage, singleReply } from "../../kernel/runs/handling.ts";
 import { ruleContext } from "./channel-points.ts";
 import type { Condition, Rule, RuleAction, RuleEvent } from "./types.ts";
 
@@ -44,7 +45,7 @@ export async function pollFastRules(app: App) {
     const start = Math.max(since - 2 * 60_000, end - 15 * 60_000);
     const words = [...new Set(rules.flatMap((r) => textWords(r.conditions)))];
     const queries = words.length ? words : [""];
-    const { dispatchRuleEvent } = await import("./engine.ts");
+    const { dispatchRuleEvent, replyCandidates } = await import("./engine.ts");
     const seen = new Set<string>();
     const events: RuleEvent[] = [];
     for (const e of await channel.search(app, identity, queries, start, end)) {
@@ -54,7 +55,10 @@ export async function pollFastRules(app: App) {
       if (e.chat!.kind === "p2p" || e.message!.mentionsOwner) events.push(e);
     }
     const ids = new Set(rules.map((r) => r.id));
-    for (const e of events.sort((a, b) => a.at.localeCompare(b.at))) await dispatchRuleEvent(app, e, (r) => ids.has(r.id));
+    for (const e of events.sort((a, b) => a.at.localeCompare(b.at))) {
+      if (singleReply(app)) claimMessage(app, userId, e.message!.id, await replyCandidates(app, e, rules));
+      await dispatchRuleEvent(app, e, (r) => ids.has(r.id));
+    }
     run(app.db, "insert into kv(key,value) values('rule_fast_since_ms', ?) on conflict(key) do update set value = excluded.value", String(end));
     return events.length;
   } finally {
@@ -115,7 +119,11 @@ export async function waitThenAct(app: App, input: { ruleId: string; key: string
     await new Promise((r) => setTimeout(r, Math.min(10_000, Math.max(1000, until - Date.now()))));
   }
   if (signal?.aborted) throw new HttpError(499, "CANCELLED");
-  if (input.wait.onTimeout === "notify") notify(app, { userId, title: `规则「${rule.name}」`, body: `等了 ${input.wait.minutes} 分钟，「${name}」没有新的${input.wait.contains ? `含“${input.wait.contains}”的` : ""}消息，后面的动作没有做。`, link: `#/rules?id=${rule.id}` });
+  const reply = ruleReply(app, rule, input.event);
+  if (input.wait.onTimeout === "notify" && !reply?.blocked) {
+    notify(app, { userId, title: `规则「${rule.name}」`, body: `等了 ${input.wait.minutes} 分钟，「${name}」没有新的${input.wait.contains ? `含“${input.wait.contains}”的` : ""}消息，后面的动作没有做。`, link: `#/rules?id=${rule.id}` });
+    reply?.finish();
+  } else reply?.release(rule.id);
   return { summary: `${input.wait.minutes} 分钟内「${name}」没有符合的新消息，后面的动作没有做` };
 }
 
