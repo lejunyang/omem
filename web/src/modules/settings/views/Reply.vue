@@ -159,6 +159,10 @@ function saveCommands(patch: Record<string, unknown>, note = "已保存私聊指
 }
 const commandsOff = computed(() => !config.value?.lark?.commands?.enabled);
 
+/** 分发时给本人的一条消息只定一个答复入口（`lark.replyClaim`，src/adapters/channels/lark/module/config.ts；默认 legacy）。 */
+const replyClaim = computed(() => config.value?.lark?.replyClaim === "single");
+const saveReplyClaim = (on: boolean) => saveConfig({ lark: { ...config.value.lark, replyClaim: on ? "single" : "legacy" } }, on ? "一条消息只让一个入口答" : "各入口照原来的顺序各自处理");
+
 async function saveReplyHours(raw: string) {
   const n = Number(raw);
   const v = Number.isFinite(n) && raw.trim() !== "" ? Math.max(1, Math.min(72, Math.round(n))) : 6;
@@ -203,6 +207,11 @@ const outcomeOff = computed(() => config.value?.replies?.outcome?.enabled === fa
       </SetRow>
       <SetRow v-if="moduleOn('lark')" :keys="['mentions.to']" label="群里的提醒发到" hint="发在原来的群里时只有你看得到，不能引用回复接着聊，用卡片上的按钮或网页；你或机器人不在那个群、发不出时改发私聊。附了回复草稿的提醒仍发私聊" :off="off">
         <UiSegmented size="sm" aria-label="群里的提醒发到" :model-value="config.mentions?.to ?? 'ephemeral'" :options="[{ value: 'ephemeral', label: '原来的群，只有你看得到' }, { value: 'dm', label: '和机器人的私聊' }]" @change="(v: string) => saveMentions({ to: v }, v === 'dm' ? '群里的提醒改发私聊' : '群里的提醒发在原来的群，只有你看得到')" />
+      </SetRow>
+      <SetRow v-if="moduleOn('lark')" :keys="['lark.replyClaim']">
+        <template #label>一条消息只让一个入口答 <span class="badge">试用</span></template>
+        <template #hint>按当场回答 → 规则 → 持续跟进 → 能回复的关注 → 有人找你的顺序定一个，只管你自己的消息。<br>打开后，关注看过没管的消息，之后还会作为“有人找你”提醒你。</template>
+        <UiCheckbox :model-value="replyClaim" switch aria-label="一条消息只让一个入口答" @change="saveReplyClaim" />
       </SetRow>
       <SetRow label="你做了这些就算处理过" hint="都不勾时，只要没有规则接手，过了上面的时间就分诊" :off="off">
         <UiCheckbox v-for="k in skipKeys" :key="k.key" size="sm" :model-value="config.mentions?.skipWhen?.[k.key] !== false" :disabled="off" @change="(v) => saveMentions({ skipWhen: { read: true, reacted: true, replied: true, ...(config.mentions?.skipWhen ?? {}), [k.key]: v } }, v ? `${k.label}算已处理` : `${k.label}不再算已处理`)">{{ k.label }}</UiCheckbox>
