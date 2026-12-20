@@ -133,14 +133,6 @@ export function settled(before: Pick<Credential, "kind" | "state">[], after: Pic
   return after.filter((c) => was.get(c.kind) === "logging-in" && c.state !== "logging-in").map((c) => ({ kind: c.kind, name: c.name, ok: c.state === "ok" || c.state === "expiring", error: c.error }));
 }
 
-/** The people one can lend to: active persons other than oneself and the owner, by name. */
-export function lendCandidates(users: { id: string; name: string; role: string; status?: string; disabledAt?: string | null }[], self: string) {
-  return users
-    .filter((u) => u.id !== self && u.role !== "owner" && !u.disabledAt && (u.status ?? "active") === "active")
-    .map((u) => ({ value: u.id, label: u.name }))
-    .sort((a, b) => a.label.localeCompare(b.label, "zh"));
-}
-
 /** What the lending mode means for a holder looking at their own (empty when the server does not say). */
 export function lendingNote(l?: Lending) {
   return l === "off" ? "管理员关了出借" : l === "confirm" ? "别人要用时会先问你" : "";

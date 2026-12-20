@@ -10,7 +10,7 @@ export type CloudLevel = 0 | 1 | 2 | 3;
 export type CloudIdentity = { source: string; authenticator: string; userId: string; expiresAt: string | null; reason: string | null };
 /**
  * One probe (src/kernel/agent/backends/cloud-probe.ts `Probe`, docs/v2/kernel/external-access.md “豆包按人探测和运行票”). The
- * level fields are absent from an older server: then only `mode` says anything.
+ * level fields are absent from probes stored before levels existed: then only `mode` says anything.
  */
 export type CloudProbe = {
   id: string; url: string; at: string; mode: false | "header" | "url"; reason: string; confirmed: boolean;
@@ -22,7 +22,7 @@ export type CloudProbe = {
 };
 /** One cloud backend for one person: the level in effect, the latest probe and the confirmed one. */
 /** `shared`: a member's view of the owner's probe and confirmation, which apply to them too (read only). */
-export type CloudProfileStatus = { backend: string; name?: string; userId?: string; probe: CloudProbe | null; active?: CloudProbe | null; level?: CloudLevel; reason?: string; shared?: boolean };
+export type CloudProfileStatus = { backend: string; name?: string; userId?: string; probe: CloudProbe | null; active?: CloudProbe | null; level: CloudLevel; reason?: string; shared?: boolean };
 export type CloudStatus = CloudToolsConfig & {
   url: string | null; addressError: string | null; activeCredentials: number;
   /** `title`: the run's own title (null when the run is gone; absent from an older server). */

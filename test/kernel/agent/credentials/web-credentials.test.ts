@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
-  canCancel, coverage, credAnchor, expiryText, lendCandidates, lendingNote, lentTo, needsAction, overviewLines, settled, sharingBody, sharingSaved, sharingText, stateLabel, stateTone, suppliedBy,
+  canCancel, coverage, credAnchor, expiryText, lendingNote, lentTo, needsAction, overviewLines, settled, sharingBody, sharingSaved, sharingText, stateLabel, stateTone, suppliedBy,
   type CredentialOverview,
 } from "../../../../web/src/modules/agent/lib/security/credentials.ts";
 
@@ -42,18 +42,6 @@ describe("credentials on the account and members pages (web/src/lib/credentials.
     expect(sharingSaved({ scope: "members", members: ["a"] }, name)).toBe("已保存：小王能借");
     expect([lentTo({ scope: "self", members: [] }), lentTo({ scope: "all", members: [] }), lentTo({ scope: "members", members: ["a", "b"] }, name), lentTo({ scope: "members", members: [] })])
       .toEqual(["不借出", "借给所有成员", "借给 小王、小李", "指定成员，还没选人"]);
-  });
-  it("offers to lend to active people other than oneself and the owner, by name", () => {
-    const users = [
-      { id: "owner", name: "本人", role: "owner" },
-      { id: "b", name: "小李", role: "member" },
-      { id: "a", name: "小王", role: "member" },
-      { id: "c", name: "小陈", role: "member", disabledAt: "2026-11-01T00:00:00Z" },
-      { id: "d", name: "小赵", role: "member", status: "pending" },
-      { id: "e", name: "小周", role: "observer" },
-    ];
-    expect(lendCandidates(users, "a").map((o) => o.value)).toEqual(["b", "e"]);
-    expect(lendCandidates(users, "owner").map((o) => o.label)).toEqual(["小李", "小王", "小周"].sort((x, y) => x.localeCompare(y, "zh")));
   });
   it("finds the credential that supplies a backend: the one that logged it in, else one covering it that was logged in", () => {
     const list = [

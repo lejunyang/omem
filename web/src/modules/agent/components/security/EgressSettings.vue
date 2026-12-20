@@ -15,18 +15,16 @@ import UiSegmented from "../../../../ui/UiSegmented.vue";
  * 设置 → 安全 → 出网代理 (src/kernel/agent/egress/egress-run.ts, docs/v2/kernel/command-gate.md “出网代理”): members' sandboxed
  * runs reach the network only through a proxy on this machine, which judges each host by the operation
  * rules (HTTP kind). The owner's: the whole setting is saved at once (`PUT /api/security/egress`), and
- * below it which hosts recent runs reached and what was refused. A server without it (404) shows nothing.
+ * below it which hosts recent runs reached and what was refused.
  */
 const status = ref<EgressStatus | null>(null);
-const missing = ref(false);
 const error = ref("");
 async function load() {
   error.value = "";
   try {
     status.value = await get<EgressStatus>("/api/security/egress");
   } catch (e) {
-    if ((e as { status?: number }).status === 404) missing.value = true;
-    else error.value = (e as Error).message;
+    error.value = (e as Error).message;
   }
 }
 onMounted(load);
@@ -75,7 +73,7 @@ const runs = computed(() => (status.value?.runs ?? []).slice(0, allRuns.value ? 
 </script>
 
 <template>
-  <SetCard v-if="!missing" id="set-egress" title="出网代理">
+  <SetCard id="set-egress" title="出网代理">
     <template #help>成员在沙箱里跑的命令行工具只能经这台机器上的代理出网，每个主机按操作规则里的 HTTP 规则判定。借别的设备跑的运行不经这台的代理。</template>
     <template v-if="status" #aside>
       <span class="badge" :class="status.support.ok ? 'ok' : 'warn'" :title="status.support.reason ?? ''">{{ status.support.ok ? "这台能用" : "这台用不了" }}</span>

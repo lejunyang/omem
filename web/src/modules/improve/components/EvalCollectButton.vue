@@ -24,7 +24,7 @@ async function look(id: string) {
     existing.value = r.cases.map((c) => ({ id: c.id, title: c.title, turnCount: c.turnCount }));
     known.value = true;
   } catch {
-    // Not the owner, or an older server: no button.
+    // Not the owner, or the list cannot be read: no button.
   }
 }
 watch(

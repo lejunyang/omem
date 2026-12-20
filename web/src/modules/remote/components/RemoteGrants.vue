@@ -2,7 +2,7 @@
 import { computed, onMounted, ref, watch } from "vue";
 import { del, get, patch, post } from "../../../api";
 import { confirmDialog } from "../../../lib/dialog";
-import { DURATIONS, durationLabel, expiryLabel, fromCandidates, grantCandidates, MODE_LABEL, modesFor, type GrantCandidate, type GrantMode, type RemoteGrant } from "../lib/remote-grants";
+import { DURATIONS, durationLabel, expiryLabel, fromCandidates, MODE_LABEL, modesFor, type GrantCandidate, type GrantMode, type RemoteGrant } from "../lib/remote-grants";
 import { toast } from "../../../store";
 import Icon from "../../../ui/Icon.vue";
 import SideSheet from "../../../ui/SideSheet.vue";
@@ -12,8 +12,7 @@ import UiSelect from "../../../ui/UiSelect.vue";
 /**
  * 交给成员 (Remote.vue): who this browser session is handed to — one line each, its mode, until when,
  * whether they are watching now, and change / extend / take back — and handing it to one more.
- * Only people holding 看 / 操作授权给他的远程会话 are offered (`GET /api/remote/grant-candidates`; an older
- * server without it: the member list and each one's capabilities).
+ * Only people holding 看 / 操作授权给他的远程会话 are offered (`GET /api/remote/grant-candidates`).
  */
 const props = defineProps<{ session: { id: string; title: string; ownerId: string; grants?: RemoteGrant[] } }>();
 const emit = defineEmits<{ close: []; changed: [] }>();
@@ -30,17 +29,6 @@ async function loadPeople() {
     const others = rows.filter((r) => r.id !== props.session.ownerId);
     capsOf.value = Object.fromEntries(fromCandidates(others).map((c) => [c.id, c]));
     people.value = fromCandidates(others, grants.value.map((g) => g.userId));
-    peopleError.value = "";
-    return;
-  } catch {
-    // An older server has no such list (404, or 403 for a member): read the members as before.
-  }
-  try {
-    const users = await get<{ id: string; name: string; role: string; status?: string; disabledAt?: string | null }[]>("/api/users");
-    const others = users.filter((u) => u.role !== "owner" && u.id !== props.session.ownerId && !u.disabledAt);
-    const caps = Object.fromEntries(await Promise.all(others.map(async (u) => [u.id, (await get<{ caps: string[] }>(`/api/members/${encodeURIComponent(u.id)}/capabilities`).catch(() => ({ caps: [] }))).caps] as const)));
-    capsOf.value = Object.fromEntries(grantCandidates(others, caps, { sessionOwner: props.session.ownerId, granted: [] }).map((c) => [c.id, c]));
-    people.value = grantCandidates(others, caps, { sessionOwner: props.session.ownerId, granted: grants.value.map((g) => g.userId) });
     peopleError.value = "";
   } catch (e) {
     people.value = [];
