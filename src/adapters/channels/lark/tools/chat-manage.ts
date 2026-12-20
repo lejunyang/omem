@@ -1,7 +1,10 @@
 import { z } from "zod";
 import { all, one } from "../../../../core/db.ts";
 import { HttpError, json } from "../../../../core/util.ts";
-import { audit, isOwner } from "../../../../kernel/identity/permissions.ts";
+import { larkOpenIdOf } from "../identity/open-id.ts";
+import { memberIn } from "../identity/chat-access.ts";
+import { audit, can, isOwner } from "../../../../kernel/identity/permissions.ts";
+import { beneficiaryFor } from "../../../../kernel/identity/run-subjects.ts";
 import { held } from "../../../../kernel/tools/approval.ts";
 import { moduleDef } from "../../../../kernel/tools/registry.ts";
 import { liveMessage } from "../messages/chat-actions.ts";
@@ -14,7 +17,7 @@ const tool = "lark_chat_manage";
 export function registerLarkChatManageTool() {
   moduleDef("lark")({
     name: tool,
-    description: "用当前机器人管理飞书群。rename 只改群名，pin 或 unpin 只操作该群指定消息。普通群先私聊请本人批准，能核实是这个机器人建的群可直接执行。chat_id 省略时用当前群。",
+    description: "用当前机器人管理飞书群。rename 只改群名，pin 或 unpin 只操作该群指定消息。普通群先私聊请发起人批准，能核实是这个机器人建的群可直接执行。chat_id 省略时用当前群。",
     write: true,
     schema: z.object({
       action: z.enum(["rename", "pin", "unpin"]),
@@ -25,8 +28,11 @@ export function registerLarkChatManageTool() {
     }),
     handler: async (ctx, a) => {
       const { app, userId, runId } = ctx;
-      if (!isOwner(app, userId)) throw new HttpError(403, "只有实例主人可以管理群");
       const rename = a.action === "rename";
+      const actor = beneficiaryFor(ctx);
+      const permission = rename ? "lark.rename" : "lark.pin";
+      if (!can(app, userId, permission) || (actor !== userId && !can(app, actor, permission)))
+        throw new HttpError(403, rename ? "没有修改群名的权限" : "没有 Pin 和取消 Pin 的权限");
       if (rename ? !a.name || a.message_id : !a.message_id || a.name) throw new HttpError(400, "改群名只填 name，Pin 或取消 Pin 只填 message_id");
       const chat = await larkGuard(ctx, { chat_id: a.chat_id });
       if (!chat || !/^oc_[\w-]+$/.test(chat)) throw new HttpError(400, "请指定飞书群 chat_id");
@@ -34,6 +40,8 @@ export function registerLarkChatManageTool() {
       const cfg = larkConfig(app);
       const appId = bot === "main" ? cfg.appId : cfg.bots.find(b => b.id === bot && b.enabled)?.appId;
       if (!cfg.enabled || !appId) throw new HttpError(400, "飞书机器人未启用");
+      if (!isOwner(app, actor) && !(await memberIn(chat, larkOpenIdOf(app, actor, appId), bot)))
+        throw new HttpError(403, "无法确认你是这个群的成员");
       const client = larkClientFor(bot);
       const group = await client.im.chat.get({ path: { chat_id: chat } });
       if (group?.code !== 0 || !["group", "topic"].includes(group.data?.chat_mode)) throw new HttpError(400, "机器人无法确认目标群");
@@ -57,7 +65,7 @@ export function registerLarkChatManageTool() {
         if (r.isError) throw new HttpError(403, r.text);
         return r.text;
       }
-      const detail = { ...args, appId, approved, created, runId };
+      const detail = { ...args, appId, approved, created, runId, actor };
       try {
         const result = rename ? await client.im.chat.update({ path: { chat_id: chat }, data: { name: a.name } })
           : a.action === "pin" ? await client.im.pin.create({ data: { message_id: a.message_id } })

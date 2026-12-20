@@ -12,6 +12,7 @@ import { createApiToken, createUser, linkIdentity } from "../../../../../src/cor
 import { getRun, runEvents } from "../../../../../src/kernel/agent/run/runs.ts";
 import { findThread, threadMessages } from "../../../../../src/kernel/agent/session/threads.ts";
 import { answerAsk, listAsks } from "../../../../../src/kernel/asks/asks.ts";
+import { toolAllowed } from "../../../../../src/kernel/identity/tools.ts";
 import { audit } from "../../../../../src/kernel/identity/permissions.ts";
 import { scopesFor } from "../../../../../src/kernel/identity/features.ts";
 import { storeConnection } from "../../../../../src/kernel/identity/vault.ts";
@@ -53,6 +54,7 @@ describe("Feishu sidebar and group operations", () => {
   let app: ReturnType<typeof testApp>;
   let writes: { action: string; data: any }[];
   let inGroup: boolean;
+  let joined: boolean;
   let inPrivate: boolean;
   let sender: string;
   const record = (action: string, data: any) => {
@@ -64,6 +66,7 @@ describe("Feishu sidebar and group operations", () => {
     app.config.approvals.waitSeconds = 0;
     Object.assign(testLarkConfig(app), { enabled: true, webApp: true, appId: "cli_test", ownerOpenId: "ou_me" });
     inGroup = true;
+    joined = true;
     inPrivate = true;
     sender = "cli_test";
     writes = [];
@@ -83,13 +86,15 @@ describe("Feishu sidebar and group operations", () => {
           update: async (a: any) => record("rename", a),
           create: async (a: any) => ({ ...record("create", a), data: { chat_id: "oc_new" } }),
         },
-        chatMembers: { get: async () => ({ code: 0, data: { items: [{ member_id: "u_peer" }, { member_id: "u_wang" }] } }) },
+        chatMembers: { get: async ({ path, params }: any) => ({ code: 0, data: {
+          items: params.member_id_type === "open_id" ? (joined && path.chat_id === "oc_group" ? [{ member_id: "ou_member" }] : []) : [{ member_id: "u_peer" }, { member_id: "u_wang" }],
+        } }) },
         pin: { create: async (a: any) => record("pin", a), delete: async (a: any) => record("unpin", a) },
         message: {
           create: async (a: any) => ({ ...record("send", a), data: { chat_id: "oc_bot", message_id: "om_sent" } }),
           delete: async (a: any) => record("recall", a),
           get: async ({ path: { message_id: id } }: any) => ({ code: 0, data: { items: [{
-            message_id: id, chat_id: id === "om_other" ? "oc_else" : "oc_group",
+            message_id: id, chat_id: id === "om_other" ? "oc_else" : id === "om_dm" ? "oc_dm" : "oc_group",
             deleted: id === "om_deleted", parent_id: id === "om_reply" ? "om_bot" : undefined,
             sender: id === "om_reply" || id === "om_user" ? { sender_type: "user", id: "ou_person" } : { sender_type: "app", id_type: "app_id", id: sender },
           }] } }),
@@ -223,7 +228,7 @@ describe("Feishu sidebar and group operations", () => {
     const member = createUser(app, { name: "小王" });
     linkIdentity(app, member.id, "lark", "ou_wang");
     expect(await recallTargets(app, member.id, "oc_group", ids)).toEqual([]);
-    await expect(recallBotMessage(app, member.id, "oc_group", "om_bot", "om_bot")).rejects.toThrow("实例主人");
+    await expect(recallBotMessage(app, member.id, "oc_group", "om_bot", "om_bot")).rejects.toThrow("没有撤回");
     sender = "cli_else";
     await expect(recallBotMessage(app, "owner", "oc_group", "om_reply", "om_bot")).rejects.toThrow("无法确认");
     sender = "cli_test";
@@ -231,6 +236,100 @@ describe("Feishu sidebar and group operations", () => {
     await recallBotMessage(app, "owner", "oc_group", "om_reply", "om_bot");
     expect(writes).toEqual([{ action: "recall", data: { path: { message_id: "om_bot" } } }]);
   });
+
+  async function grantsTest(run: (user: string, grant: (...keys: string[]) => Promise<void>, server: Awaited<ReturnType<typeof startServer>>) => Promise<void>) {
+    const member = createUser(app, { name: "小林", role: "member" });
+    linkIdentity(app, member.id, "lark", "ou_member", { kind: "alias", appId: "cli_test" });
+    const server = await startServer(app, { port: 0, quiet: true });
+    const grant = async (...keys: string[]) => {
+      const response = await server.inject({ method: "PUT", url: `/api/members/${member.id}/capabilities`,
+        headers: { authorization: "Bearer " + createApiToken(app, "owner") },
+        payload: { preset: "member", overrides: keys.map(capability => ({ capability, scope_kind: "global", effect: "allow" })) },
+      });
+      expect(response.statusCode, response.body).toBe(200);
+    };
+    try { await run(member.id, grant, server); } finally { await server.close(); }
+  }
+
+  it("allows only the owner to grant recall, rechecking membership, sender and permission on submit", () => grantsTest(async (user, grant, server) => {
+    const admin = createUser(app, { name: "小王", role: "admin" });
+    const target = { chatId: "oc_group", selected: "om_reply", messageId: "om_bot" };
+    const request = (id: string, action: string, payload: object) => server.inject({ method: "POST", url: "/api/lark/message-action/" + action,
+      headers: { authorization: "Bearer " + createApiToken(app, id) }, payload });
+    const options = () => request(user, "source", { chatId: target.chatId, messageIds: [target.selected] });
+    const submit = () => request(user, "recall", target);
+    expect((await options()).json().recalls).toEqual([]);
+    expect((await request(admin.id, "recall", target)).statusCode).toBe(403);
+    const res = await server.inject({ method: "PUT", url: `/api/members/${user}/capabilities`,
+      headers: { authorization: "Bearer " + createApiToken(app, admin.id) },
+      payload: { preset: "member", overrides: [{ capability: "lark.recall", scope_kind: "global", effect: "allow" }] },
+    });
+    expect(res.statusCode).toBe(403);
+    expect(res.body).toContain("只有主人");
+    await grant("lark.recall");
+    expect(toolAllowed(app, user, "lark_chat_manage")).toBe(false);
+    expect((await options()).json().recalls).toEqual([{ selected: "om_reply", messageId: "om_bot" }]);
+    joined = false;
+    expect((await submit()).statusCode).toBe(403);
+    expect((await options()).json().recalls).toEqual([]);
+    joined = true;
+    sender = "cli_other";
+    expect((await submit()).statusCode).toBe(403);
+    sender = "cli_test";
+    expect((await submit()).json()).toEqual({ recalled: true });
+    await grant();
+    expect((await submit()).statusCode).toBe(403);
+    expect(writes.map(w => w.action)).toEqual(["recall"]);
+  }));
+
+  it("requires the member’s own private chat and never falls back to another person’s connection", () => grantsTest(async (user, grant) => {
+    await grant("lark.recall");
+    storeConnection(app, { userId: user, provider: "lark", accountId: "member_lark", accountName: "小林", scopes: scopesFor("lark", ["messages"]), accessToken: "test-token" });
+    setLarkCliForTests(async (_args, _cwd, actor) => {
+      expect(actor).toBe(user);
+      return { data: { chats: inPrivate ? [{ chat_id: "oc_dm", chat_mode: "p2p", p2p_target_type: "bot", p2p_target_id: "ou_bot" }] : [] } };
+    });
+    expect(await recallTargets(app, user, "oc_dm", ["om_dm"])).toHaveLength(1);
+    inPrivate = false;
+    await expect(recallBotMessage(app, user, "oc_dm", "om_dm", "om_dm")).rejects.toThrow("无法确认");
+    expect(writes).toEqual([]);
+  }));
+
+  it("separates pin from rename and rechecks each after private approval", () => grantsTest(async (user, grant) => {
+    const turn = await handleChatAction(app, user, { action: "here", chatId: "oc_group", instruction: "保留排查结论" });
+    const c = { ...ctx(turn.runId!), userId: user, larkChats: ["oc_group"] };
+    const manage = (action: string) => callTool(c, "lark_chat_manage", {
+      action, reason: "保留排查结论", ...(action === "rename" ? { name: "项目 A 进度" } : { message_id: "om_user" }),
+    });
+    const approve = async () => {
+      const [ask] = listAsks(app, { status: "pending", userId: user });
+      expect(ask.userId).toBe(user);
+      await answerAsk(app, ask.id, { by: user, approved: true });
+    };
+    expect(toolAllowed(app, user, "lark_chat_manage")).toBe(false);
+    await grant("lark.pin");
+    expect(toolAllowed(app, user, "lark_chat_manage")).toBe(true);
+    expect((await manage("rename")).isError).toBe(true);
+    expect((await manage("pin")).text).toContain("批准");
+    expect(writes).toEqual([]);
+    await approve();
+    expect(writes.map(w => w.action)).toEqual(["pin"]);
+    expect((await manage("unpin")).text).toContain("批准");
+    await grant("lark.rename");
+    await approve();
+    expect((await manage("pin")).isError).toBe(true);
+    expect((await manage("rename")).text).toContain("批准");
+    joined = false;
+    await approve();
+    expect(writes.map(w => w.action)).toEqual(["pin"]);
+    audit(app, "owner", "lark.chat-create", "oc_group", { appId: "cli_test", result: { added: [], failed: [] } });
+    expect((await manage("rename")).isError).toBe(true);
+    joined = true;
+    expect((await manage("rename")).text).toContain("已在");
+    await grant("lark.pin");
+    expect((await manage("unpin")).text).toContain("已在");
+    expect(writes.map(w => w.action)).toEqual(["pin", "rename", "unpin"]);
+  }));
 
   it("pins only after approval and rechecks the group, message and run scope", async () => {
     const c = ctx((await groupTurn()).runId!);
