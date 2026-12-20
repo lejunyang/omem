@@ -1,12 +1,12 @@
 import type { App } from "../../core/app.ts";
-import { all } from "../../core/db.ts";
+import { all, one } from "../../core/db.ts";
 import { json, now } from "../../core/util.ts";
 import { extend } from "../../kernel/modules/extension-points.ts";
 import { moduleEnabled } from "../../kernel/modules/switch.ts";
 import { listenMeetingHead } from "./listen-meetings.ts";
 import { listenRunInput } from "./listen-member.ts";
 import { followProblemMessages } from "./listen-problems.ts";
-import { adoptChat, contextByIdOrName, contextsOfChat, expireContexts, getContext, itemContext, LISTEN_CHANNEL, listContexts, saveContext } from "./listen.ts";
+import { adoptChat, chatListened, contextByIdOrName, contextsOfChat, expireContexts, getContext, itemContext, LISTEN_CHANNEL, listContexts, saveContext } from "./listen.ts";
 
 /** 巡检预查也要看持续跟进的活动实例，已经开始收尾的除外。 */
 function watchesAnyChat(app: App, userId: string, chats: string[]) {
@@ -24,7 +24,8 @@ function watchesAnyChat(app: App, userId: string, chats: string[]) {
 
 const watchContexts = {
   contextsOfChat, listContexts, getContext, contextByIdOrName, itemContext, saveContext, adoptChat,
-  followProblemMessages, expireContexts, watchesAnyChat,
+  followProblemMessages, expireContexts, watchesAnyChat, chatListened,
+  contextName: (app: App, id: string) => one<{ name: string }>(app.db, "select name from listen_contexts where id = ?", id)?.name ?? id,
   // 从会话入口加载时，这两个常量要等模块初始化完才能读。
   get channel() { return LISTEN_CHANNEL; },
   get runInput() { return listenRunInput; },

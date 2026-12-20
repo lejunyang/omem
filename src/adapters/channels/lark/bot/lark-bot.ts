@@ -40,7 +40,8 @@ import { chatRecordSpace, readChatHistory } from "./lark-bot-history.ts";
 import { larkAppSecret } from "../lark-setup.ts";
 import { answeredDirectly, routeWatchedMessages, watchPurpose } from "../messages/lark-watch.ts";
 import { answersHumanGroupAsk, askAsGuest, guestApprovalCard, guestContext, guestsAllowed, onGuestApproved, ownerInChat, waitGuest, type GuestApproval } from "./lark-guest.ts";
-import { claimedByRule, endJudging, markAddressed, startJudging } from "../../../../loops/rules/store.ts";
+import { endJudging, markAddressed, startJudging } from "../../../../loops/rules/store.ts";
+import { messageClaims } from "../../../../kernel/runs/handling.ts";
 import { onLarkReaction, recordLarkSent } from "../cards/lark-feedback.ts";
 import { DOC_EVENTS, onDocEvent } from "../docs/lark-doc-events.ts";
 import { realMentions } from "../identity/lark-people.ts";
@@ -293,16 +294,15 @@ export async function setupLarkBot(app: App, ref: BotRef, client: any) {
   };
 
   /**
-   * Someone who is not a user (or another bot) asked the bot: the gatekeeper decides, the guest
-   * role answers in restricted mode (lark-guest.ts). Another bot's message goes to the rules
-   * first; only when no rule took it does the gatekeeper look at it.
+   * The gatekeeper decides, then the guest role answers in restricted mode (lark-guest.ts).
+   * 只有其他机器人来问才等规则，只看原消息的普通规则认领。现状如此，统一见后续切片。
+   * A truthy result passes the question to the assistant. Keep a matched rule for its run log.
    */
-  /** A truthy result passes the question to the assistant. Keep a matched rule for its run log. */
   const answerGuest = async (m: Inbound, ruled: Promise<void> | null) => {
     if (m.fromApp) {
       if (m.chatType !== "group" || !larkConfig(app).guests.enabled) return false;
       await ruled;
-      if (claimedByRule(app, `lark:${m.messageId}`)) return false;
+      if (messageClaims(app, { channel: "lark", messageId: m.messageId, entry: "direct", userId: null }).claimedByRule) return false;
     } else if (!guestsAllowed(app, m.chatType)) return false;
     const text = spoken(m);
     if (!text) return false;

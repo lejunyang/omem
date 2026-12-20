@@ -1,6 +1,7 @@
 import type { App } from "../../core/app.ts";
 import { all, one, run } from "../../core/db.ts";
 import { now, truncate } from "../../core/util.ts";
+import { extensions, registeredExtensions } from "../modules/extension-points.ts";
 
 /**
  * Who handled an event and who stepped aside for it (docs/v2/architecture.md “变化台账”). An event is a
@@ -18,9 +19,8 @@ import { now, truncate } from "../../core/util.ts";
  *
  * Rules keep their own claims (`rule_handled`, `rule_firings`): read here too, not copied.
  *
- * Only one path answers a message. Which one is REPLY_ORDER: the first that took it replies, the later
- * ones step aside and say so (yieldTo, noteYield). Noting what a message changed is not answering it:
- * any path may add to a change (items/changes.ts recordChange).
+ * REPLY_ORDER orders the recorded claims. Each caller decides which of them to yield to. Any path
+ * may note what the message changed (items/changes.ts recordChange).
  */
 export const HANDLERS = {
   direct: "当场回答（有人 @ 了机器人）",
@@ -43,6 +43,20 @@ export const REPLY_ORDER: readonly Handler[] = ["direct", "rule", "watch", "ment
 export type HandlingDecision = "replied" | "drafted" | "noted" | "ignored" | "handed" | "acted" | "taken" | "read" | "yielded";
 export type Handling = { actor: Handler; label: string; decision: HandlingDecision; by: string | null; runId: string | null; changeId: string | null; reason: string | null; at: string };
 
+type MessageQuery = {
+  channel: string;
+  messageId: string;
+  chatId?: string;
+  /** 按会话只触发一次的规则，从消息发出时算起。 */
+  since?: string;
+  /** 渠道给规则的事件键。 */
+  ruleKey?: string;
+  /** 分发给各人之前，按整条消息去重的入口传 null。 */
+  userId: string | null;
+  entry: "direct" | "rule" | "watch" | "situation" | "mention";
+};
+const claimKey = (q: MessageQuery) => q.ruleKey ?? `${q.channel}:${q.messageId}`;
+
 const actorOf = (origin: string): Handler | null =>
   origin === "follow" ? "follow" : origin === "owner" ? "assistant" : origin === "problem" ? "watch" : origin === "meeting" ? "meeting" : null;
 export { actorOf as handlerOfOrigin };
@@ -64,8 +78,14 @@ export function noteYield(app: App, y: { event: string; actor: Handler; to: stri
 }
 
 type Row = { channel: string; message_id: string; rule: string; run_id: string | null; at: string; actor: string | null; decision: string | null; change_id: string | null; reason: string | null };
-const contextName = (app: App, id: string) => one<{ name: string }>(app.db, "select name from listen_contexts where id = ?", id)?.name ?? id;
-const ruleName = (app: App, id: string) => one<{ name: string }>(app.db, "select name from rules where id = ?", id)?.name ?? id;
+// 关掉模块仍能读以前的记录和名称。
+const ruleRecords = () => registeredExtensions("ruleClaims")[0].handler;
+const contextName = (app: App, id: string) => registeredExtensions("watchContexts")[0].handler.contextName(app, id);
+
+function deliveryOf(rule: string, readOnly = rule.startsWith("read:")) {
+  if (rule === "direct") return { actor: "direct" as const, readOnly: false, by: null };
+  return { actor: "watch" as const, readOnly, by: readOnly ? rule.slice(5) : rule };
+}
 
 function fromRow(app: App, r: Row): Handling | null {
   const base = { runId: r.run_id, changeId: r.change_id, reason: r.reason, at: r.at };
@@ -78,12 +98,11 @@ function fromRow(app: App, r: Row): Handling | null {
     return { ...base, actor, label: HANDLERS[actor] ?? actor, decision: (r.decision as HandlingDecision) ?? "noted", by: r.rule || null };
   }
   if (r.channel === "lark") {
-    if (r.rule === "direct") return { ...base, actor: "direct", label: HANDLERS.direct, decision: (r.decision as HandlingDecision) ?? "taken", by: null };
-    const reading = r.rule.startsWith("read:");
-    const id = reading ? r.rule.slice(5) : r.rule;
-    return { ...base, actor: "watch", label: `关注「${contextName(app, id)}」`, decision: (r.decision as HandlingDecision) ?? (reading ? "read" : "taken"), by: id };
+    const d = deliveryOf(r.rule);
+    const label = d.actor === "direct" ? HANDLERS.direct : `关注「${contextName(app, d.by)}」`;
+    return { ...base, actor: d.actor, label, decision: (r.decision as HandlingDecision) ?? (d.readOnly ? "read" : "taken"), by: d.by };
   }
-  if (r.channel.startsWith("listen:")) return { ...base, actor: "rule", label: `规则「${ruleName(app, r.rule)}」交给关注「${contextName(app, r.channel.slice(7))}」`, decision: "handed", by: r.rule };
+  if (r.channel.startsWith("listen:")) return { ...base, actor: "rule", label: `规则「${ruleRecords().name(app, r.rule)}」交给关注「${contextName(app, r.channel.slice(7))}」`, decision: "handed", by: r.rule };
   if (r.channel === "listen-reply") return { ...base, actor: "watch", label: `关注「${contextName(app, r.rule)}」`, decision: (r.decision as HandlingDecision) ?? "drafted", by: r.rule };
   if (r.channel.endsWith("-mention")) return { ...base, actor: "mention", label: HANDLERS.mention, decision: (r.decision as HandlingDecision) ?? "taken", by: null };
   // Delivery bookkeeping (a bot's first delivery of an event), not a handling.
@@ -94,14 +113,21 @@ function fromRow(app: App, r: Row): Handling | null {
  * Everything recorded about one event, oldest first: who took it, what it became, who stepped aside.
  * Indexed lookups (handled_messages by message id, rule claims by key); a handful of rows.
  */
-export function handlingOf(app: App, event: string): Handling[] {
-  const id = event.replace(/^lark:/, "");
+export function handlingOf(app: App, event: string | MessageQuery): Handling[] {
+  const id = typeof event === "string" ? event.replace(/^lark:/, "") : event.messageId;
+  const key = typeof event === "string" ? `lark:${id}` : claimKey(event);
   const out = all<Row>(app.db, "select * from handled_messages where message_id = ? order by at limit 40", id).map((r) => fromRow(app, r)).filter((h): h is Handling => !!h);
-  for (const r of all<{ rule_id: string; at: string }>(app.db, "select rule_id, at from rule_handled where key in (?, ?) limit 20", `lark:${id}`, `follow:lark:${id}`)) {
-    if (r.rule_id === "@bot") { if (!out.some((h) => h.actor === "direct")) out.push({ actor: "direct", label: HANDLERS.direct, decision: "taken", by: null, runId: null, changeId: null, reason: null, at: r.at }); continue; }
-    const fired = one<{ reason: string; results: string }>(app.db, "select reason, results from rule_firings where rule_id = ? and event_key in (?, ?) order by id desc limit 1", r.rule_id, `lark:${id}`, `follow:lark:${id}`);
+  const rules = ruleRecords();
+  // 台账把持续跟进的信号规则也列作规则，按原消息和 follow 两种键查。现状如此，统一见后续切片。
+  for (const { ruleId, at, direct, fired } of rules.history(app, key)) {
+    if (direct) {
+      if (!out.some(h => h.actor === "direct")) out.push({ actor: "direct", label: HANDLERS.direct, decision: "taken", by: null, runId: null, changeId: null, reason: null, at });
+      continue;
+    }
     const skipped = fired && /"action":"skip"/.test(fired.results);
-    out.push({ actor: "rule", label: `规则「${ruleName(app, r.rule_id)}」`, decision: !fired ? "taken" : skipped ? "ignored" : handsOnReply(fired.results) ? "handed" : "acted", by: r.rule_id, runId: null, changeId: null, reason: fired?.reason ? truncate(fired.reason, 200) : null, at: r.at });
+    const decision = !fired ? "taken" : skipped ? "ignored" : handsOnReply(fired.results) ? "handed" : "acted";
+    out.push({ actor: "rule", label: `规则「${rules.name(app, ruleId)}」`, decision, by: ruleId,
+      runId: null, changeId: null, reason: fired?.reason ? truncate(fired.reason, 200) : null, at });
   }
   return out.sort((a, b) => a.at.localeCompare(b.at));
 }
@@ -121,7 +147,7 @@ function handsOnReply(results: string) {
 }
 
 /** The one answering this message, by REPLY_ORDER: the earliest path that took it (not only read it, noted it or did something else with it). */
-export function replyHolder(app: App, event: string): Handling | null {
+export function replyHolder(app: App, event: string | MessageQuery): Handling | null {
   const taken = handlingOf(app, event).filter((h) => h.decision !== "yielded" && h.decision !== "read" && h.decision !== "noted" && h.decision !== "ignored" && h.decision !== "acted" && REPLY_ORDER.includes(h.actor));
   return taken.sort((a, b) => REPLY_ORDER.indexOf(a.actor) - REPLY_ORDER.indexOf(b.actor))[0] ?? null;
 }
@@ -132,12 +158,46 @@ export function replyHolder(app: App, event: string): Handling | null {
  * it may still decline, and the message would be left unanswered (有人找你 waits for it on its own,
  * mentions.ts).
  */
-export function yieldTo(app: App, actor: Handler, event: string): Handling | null {
-  const mine = REPLY_ORDER.indexOf(actor);
+export function yieldTo(app: App, actor: Handler | "situation", event: string | Handling | null): Handling | null {
+  const mine = REPLY_ORDER.findIndex(a => a === actor);
   if (mine < 0) return null;
-  const h = replyHolder(app, event);
+  const h = typeof event === "string" ? replyHolder(app, event) : event;
   if (!h || REPLY_ORDER.indexOf(h.actor) >= mine) return null;
+  // 先选第一条，再看规则是不是 handed，不往下找第二条。现状如此，统一见后续切片。
   return h.actor === "rule" && h.decision !== "handed" ? null : h;
+}
+
+/** 只查调用方要看的记录。按人配置的群关注、整条消息的投递记录和处理台账可以同时有结果。 */
+export function messageClaims(app: App, q: MessageQuery) {
+  const { chatId, userId } = q;
+  const key = claimKey(q);
+  return {
+    get addressed() { return ruleRecords().addressed(app, key); },
+    get claimedByRule() { return ruleRecords().claimedByRule(app, key); },
+    get rule() { return ruleRecords().ruleClaim(app, key, chatId ? `chat:${chatId}` : null, q.since ?? null); },
+    get situation() {
+      // 关掉持续跟进后仍按库里已有的运行状态判断是否要等。现状如此，统一见后续切片。
+      const round = chatId && userId && registeredExtensions("situationClaim")[0].handler(app, userId, chatId, key);
+      return round ? { actor: "situation" as const, ...round } : null;
+    },
+    get watched() { return !!chatId && extensions("watchContexts").some(w => w.chatListened(app, chatId)); },
+    get replyContext() {
+      if (!chatId || !userId) return null;
+      return extensions("watchContexts").flatMap(w => w.contextsOfChat(app, chatId, userId)).find(c => c.knobs.reply !== "none")?.id ?? null;
+    },
+    get delivery() {
+      // 有人找你沿用 SQL 的 LIKE，历史台账按字面前缀。现状如此，统一见后续切片。
+      const row = one<{ rule: string; reading: number }>(app.db,
+        "select rule, rule like 'read:%' as reading from handled_messages where channel = ? and message_id = ?", q.channel, q.messageId);
+      return row ? deliveryOf(row.rule, !!row.reading) : null;
+    },
+    get holder() { return replyHolder(app, q); },
+    get yieldTo() { return yieldTo(app, q.entry, this.holder); },
+    get toldOwner() {
+      // 只看关注和规则的回复或草稿，含 listen-reply。现状如此，统一见后续切片。
+      return handlingOf(app, q).find(h => (h.actor === "watch" || h.actor === "rule") && (h.decision === "replied" || h.decision === "drafted")) ?? null;
+    },
+  };
 }
 
 const DECISION: Record<HandlingDecision, string> = { replied: "回复了", drafted: "起草了回复", noted: "记成了变化", ignored: "判断不用管", handed: "交给了别处", acted: "做了别的动作（转发、通知这类），没有接手回复", taken: "接手了", read: "只读了", yielded: "让开了" };
@@ -159,7 +219,7 @@ export function handlingOfLines(app: App, sourceId: string, from: number, to: nu
   const marks = ids.map(() => "?").join(",");
   const had = new Set([
     ...all<{ message_id: string }>(app.db, `select distinct message_id from handled_messages where message_id in (${marks}) and channel not like 'lark-bot%'`, ...ids).map((r) => r.message_id),
-    ...all<{ key: string }>(app.db, `select distinct key from rule_handled where key in (${marks})`, ...ids.map((id) => `lark:${id}`)).map((r) => r.key.slice(5)),
+    ...ruleRecords().claimedKeys(app, ids.map(id => `lark:${id}`)).map(key => key.slice(5)),
   ]);
   const out: string[] = [];
   for (const l of lines) {
