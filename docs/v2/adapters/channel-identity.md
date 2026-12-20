@@ -25,7 +25,7 @@
 
 ## 3. 访客
 
-不是用户的人（群里的同事、私聊机器人的人）和别的机器人 @ 机器人时走访客模式（`lark.guests`，默认关）：`gatekeeper` 角色先判断回答 / 拒绝 / 不理，`guest` 角色只读群所在的空间（不读个人空间）和本人开放的空间，没有技能、记忆写入和发消息工具，也不带本人的偏好（`src/adapters/channels/lark/bot/lark-guest.ts`、`runner.ts` 的 `guest`）；本人也在的群可由本人设置为把关后或直接交给主助手（`guests.ownerPresent`）。真人 @ 机器人时普通规则让开（`markAddressed`），由机器人直接回答。本人创建并打开 `claimChat` 的持续跟进绑定群，真人 @ 交给该次的会话与档案，非成员仍受访客小时上限约束。
+不是用户的人（群里的同事、私聊机器人的人）和别的机器人 @ 机器人时走访客模式（`lark.guests`，默认关）：`gatekeeper` 角色先判断回答 / 拒绝 / 不理，`guest` 角色只读群所在的空间（不读个人空间）和本人开放的空间，没有技能、记忆写入和发消息工具，也不带本人的偏好（`src/adapters/channels/lark/bot/lark-guest.ts`、`runner.ts` 的 `guest`）；本人也在的群可由本人设置为把关后或直接交给主助手（`guests.ownerPresent`）。真人 @ 机器人且机器人能当场回答时，普通规则让开（`markAddressed`）。各入口的调用顺序见 [`LARK_DISPATCH_ORDER`](../../../src/adapters/channels/lark/messages/dispatch.ts)。本人创建并打开 `claimChat` 的持续跟进绑定群，真人 @ 交给该次的会话与档案，非成员仍受访客小时上限约束。
 
 本人在飞书群里用 `/guest <档案名>` 设置 `chat_settings.guestSpec`，用 `/guest off` 清除。群上绑定的档案优先，其次用首条命中 `guest` 动作的规则指定的档案。默认先过门卫，再由访客档案回答。把关和回答用实例主人的 AI 账号，回复由机器人发回原会话。
 
