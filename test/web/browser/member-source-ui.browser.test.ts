@@ -8,7 +8,9 @@ import { expect, it } from "vitest";
 import { sdkAlias } from "../../../web/vite-plugin-pages.ts";
 const executable = process.env.CHROMIUM || chromium.executablePath();
 const entry = `
-import { createApp, h } from "vue";
+import { createApp, h, ref } from "vue";
+import { useBackends } from "/web/src/modules/settings/lib/ctx.ts";
+import MemberBackend from "/web/src/modules/settings/components/MemberBackend.vue";
 import { createRouter, createMemoryHistory } from "vue-router";
 import "/web/src/styles.css";
 import { state } from "/web/src/store.ts";
@@ -19,7 +21,15 @@ const admin = location.search.includes("admin");
 state.me = {id: admin ? "demo-admin" : "demo-user", role: admin ? "owner" : "member", perms: []};
 window.addEventListener("fixture-switch-user", () => { state.me = {...state.me, id:"other-demo-user"}; });
 const router = createRouter({history: createMemoryHistory(), routes: [{path:"/",component:{}},{path:"/account",component:Accounts}]});
-const app = createApp({setup(){const {sources} = useSources(); return () => admin ? sources.value.map(s => h(Card,{source:s,key:s.id})) : h(Accounts);}});
+const app = createApp({setup(){
+  if (!admin) return () => h(Accounts);
+  const {sources, loadSources} = useSources();
+  const {memberBackends} = useBackends(ref(["sample-c","sample-a"].map(id => ({ id, name:id, installed:true }))));
+  return () => [
+    ...sources.value.map(s => h(Card,{source:s,key:s.id})),
+    ...memberBackends.value.map(b => h(MemberBackend,{...b,key:b.id,onRefresh:()=>loadSources(true)})),
+  ];
+}});
 app.use(router); app.mount("#app");
 `;
 it.skipIf(!existsSync(executable))("saves runtime flags, picks and saves an exact plan model, and drops revoked and late results", async () => {
@@ -44,7 +54,8 @@ it.skipIf(!existsSync(executable))("saves runtime flags, picks and saves an exac
     const source = { id: "sample", name: "Sample provider", credentialKind: "sample-creds", enabled: false, runtimes: { codex: { backend: "sample-c", enabled: false }, claude: { backend: "sample-a", enabled: false } } };
     const profiles = ["sample-c", "sample-a"].map(id => ({ id, name: id, pluginBackend: { memberModelSource: source.id } }));
     const saves: unknown[] = [];
-    let authenticated = true;
+    let savedDefault: { model: string; effort?: string } | null = null;
+    let authenticated = true, failed = false;
     let otherUser = false;
     let credentialsLoginRequests = 0;
     let returnLate: (() => void) | undefined;
@@ -61,13 +72,22 @@ it.skipIf(!existsSync(executable))("saves runtime flags, picks and saves an exac
         for (const r of ["claude", "codex"] as const) source.runtimes[r].enabled = patch.runtimes[r];
         return json({});
       }
-      if (path === "/api/ai/member-sources") return json({ sources: [source] });
+      if (path === "/api/ai/member-sources/sample/defaults") {
+        const patch = route.request().postDataJSON();
+        saves.push(patch);
+        savedDefault = patch.defaults;
+        return json({ defaults: savedDefault });
+      }
+      if (path === "/api/ai/member-sources") return json({ sources: [{ ...source, runtimes: {
+        ...source.runtimes, codex: { ...source.runtimes.codex, defaults: savedDefault ?? undefined },
+      } }] });
       if (path.endsWith("/sample/models")) {
+        if (failed) return route.fulfill({status:502,json:{error:"upstream unavailable"}});
         const oldMember = !otherUser;
         if (hold) { hold = false; await new Promise<void>(resolve => { returnLate = resolve; }); }
         return json({ authenticated, models: !oldMember ? [] : [
           { id: "p:01", group: "Personal", name: "Shared", runtimes: ["codex"] },
-          { id: "p:02", group: "Team", name: "Shared", runtimes: ["codex"] },
+          { id: "p:02", group: "Team", name: "Shared", runtimes: ["codex"], efforts: ["low","high"], defaultEffort: "low" },
           { id: "elsewhere", group: "Team", name: "Other runtime", runtimes: ["claude"] },
         ] });
       }
@@ -85,6 +105,55 @@ it.skipIf(!existsSync(executable))("saves runtime flags, picks and saves an exac
     await runner.click();
     await page.waitForFunction(() => document.querySelector('[aria-label="Sample provider · Codex"]')?.getAttribute("aria-checked") === "true");
     expect(saves).toEqual([{ enabled: true, runtimes: { codex: false, claude: false } }, { enabled: true, runtimes: { codex: true, claude: false } }]);
+    const row = page.locator(".member-backend");
+    await row.getByText("已登录 · 2 个可用模型").waitFor();
+    expect(await row.count()).toBe(1);
+    await row.getByText("按方案查看模型").click();
+    expect(await row.innerText()).toMatch(/Personal.*Shared/);
+    expect(await row.innerText()).toMatch(/Team.*Shared/);
+    expect(await row.innerText()).not.toContain("Other runtime");
+    const defaultModel = row.getByRole("combobox", { name: "默认模型" });
+    const strength = row.getByRole("combobox", { name: "思考强度" });
+    const save = row.getByRole("button", { name: "保存默认值" });
+    expect(await strength.isDisabled()).toBe(true);
+    await defaultModel.click();
+    await page.getByRole("option", { name: /Shared · Team/ }).click();
+    expect(await strength.innerText()).toContain("跟随模型（low）");
+    await strength.click();
+    await page.getByRole("option", { name: "high", exact: true }).click();
+    await save.click();
+    await expect.poll(() => saves.at(-1)).toEqual({ runtime:"codex", defaults:{model:"p:02",effort:"high"} });
+    await page.reload();
+    await expect.poll(() => strength.innerText()).toContain("high");
+    expect(await defaultModel.innerText()).toContain("Shared · Team");
+    await defaultModel.click();
+    await page.getByRole("option", { name: /Shared · Personal/ }).click();
+    expect(await strength.isDisabled()).toBe(true);
+    await save.click();
+    await expect.poll(() => saves.at(-1)).toEqual({ runtime:"codex", defaults:{model:"p:01"} });
+    await defaultModel.click();
+    await page.getByRole("option", { name: "不设默认模型" }).click();
+    await save.click();
+    await expect.poll(() => saves.at(-1)).toEqual({ runtime:"codex", defaults:null });
+    authenticated = false;
+    await row.getByText("刷新模型").click();
+    await row.getByText("请先登录或重新授权").waitFor();
+    expect(await row.innerText()).not.toContain("Shared");
+    expect(await row.getByRole("link").getAttribute("href")).toContain("credential=sample-creds");
+    failed = true;
+    await row.getByText("刷新模型").click();
+    await row.getByText("暂时无法读取模型列表").waitFor();
+    failed = false; authenticated = true;
+    await row.getByText("重试").click();
+    await row.getByText("已登录 · 2 个可用模型").waitFor();
+    await runner.click();
+    await expect.poll(() => row.count()).toBe(0);
+    await page.getByRole("switch", { name: "Sample provider · Claude Code" }).click();
+    await row.getByText("已登录 · 1 个可用模型").waitFor();
+    expect(await row.innerText()).toContain("sample-a");
+    await parent.click();
+    await expect.poll(() => row.count()).toBe(0);
+    source.enabled = true; source.runtimes.codex.enabled = true; source.runtimes.claude.enabled = false;
     await page.setViewportSize({ width: 390, height: 844 });
     await page.goto(url + "/fixture");
     const model = page.getByRole("combobox", { name: "模型", exact: true });

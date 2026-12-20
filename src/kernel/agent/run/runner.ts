@@ -1,4 +1,4 @@
-import { memberSpend,requireMemberSpend,sameMemberSpend } from "../backends/member-spend.ts";
+import { memberSpend, requireMemberSpend, sameMemberSpend, usesMemberModels } from "../backends/member-spend.ts";
 import { ModelRestrictedError, modelRestrictionNotices } from "../backends/model-restriction.ts";
 import { loadRole } from "../load-role.ts";
 import { workRepos, backendEligibilityReason } from "../backends/backend-eligibility.ts";
@@ -238,7 +238,9 @@ async function runRoleOnce(app: App, request: RoleRunInput & { spec?: AgentSpec;
   if (login) input = { ...input, profileId: login.pick.profile, model: login.pick.model, effort: login.pick.effort, resumeSessionId: undefined };
   else if (!execution && specified) input = { ...input, profileId: personal.profile, model: personal.model, effort: personal.effort };
   // Capture the named spending decision before any coding resume, quota avoidance or account selection can replace it.
-  const requestedSpend=memberSpend(input.selectedProfile ?? (input.profileId ? {id:input.profileId,model:input.model} : undefined));
+  const named = input.selectedProfile ?? (input.profileId ? { id: input.profileId, model: input.model } : undefined);
+  const requestedSpend = memberSpend(named && !named.model && !input.selectedProfile && usesMemberModels(named)
+    ? resolveRunProfile(app, { ...input, actor: input.profileRole ? { role: input.profileRole } : actor }) : named);
   const tiers = ["cheap", "standard", "strong"] as const;
   // Capability comes from every configured member, regardless of its current availability.
   const tierMembers = coding ? tiers.map(tier => groupProfiles(app, tier).filter(p => !policyReason(scope, p))) : [];

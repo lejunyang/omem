@@ -61,6 +61,7 @@ export const ROUTE_RULES: Record<string, RouteRule> = {
   "GET /api/ai/member-sources": "self",
   "PUT /api/ai/member-sources/:id": "owner",
   "GET /api/ai/member-sources/:id/models": "self",
+  "PUT /api/ai/member-sources/:id/defaults": "self",
   "POST /api/ai/member-relay/v1/:format": "public",
   "GET /api/ai/model-names": "self",
   "PUT /api/ai/policy": cap("settings.ai.edit"),
