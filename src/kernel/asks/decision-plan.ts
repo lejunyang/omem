@@ -91,7 +91,7 @@ export async function decideScenePlan(app: App, plan: DecisionPlan, material: Re
 
 /** 一次发出所有题。每次判断留一组记录，没答上的题也保留问法和材料。 */
 export async function evaluateDecisionPlan(app: App, plan: DecisionPlan, material: Record<string, unknown>,
-  { ref, signal, context, sources, modelTask = plan.task, timeoutMs }: PlanOptions) {
+  { ref, signal, context, sources, modelTask = plan.task, timeoutMs, alsoAsk }: PlanOptions & Pick<DecisionOptions, "alsoAsk">) {
   const { task } = plan, scene = plan.scene?.name;
   const background = context && Object.entries(plan.context).map(([key, limit]) => context[key].slice(0, limit ?? undefined))
     .filter(Boolean).join("\n").slice(0, plan.contextLimit ?? 3000);
@@ -99,8 +99,8 @@ export async function evaluateDecisionPlan(app: App, plan: DecisionPlan, materia
   const { questions, stop, threshold, scenes, main } = planRequest(plan);
   const planVotes: NonNullable<DecisionOptions["planVotes"]> = [];
   const first = plan.questions[0].id;
-  const single = plan.questions.length === 1 && first === plan.scene?.questionId;
-  const opts = { task: modelTask, stop, threshold, signal, ref, planVotes, scenes, main: single ? undefined : main, timeoutMs };
+  const single = !alsoAsk?.size && plan.questions.length === 1 && first === plan.scene?.questionId;
+  const opts = { task: modelTask, stop, threshold, signal, ref, planVotes, scenes, main: single ? undefined : main, timeoutMs, alsoAsk };
   let answers: Record<string, DecisionResult> | null = null;
   let failure: unknown;
   try {

@@ -10,6 +10,7 @@ import { mentionCutoff, mentionsEnabled } from "./state.ts";
 import { quietReason } from "../chat/quiet.ts";
 import { larkBy } from "../../kernel/runs/run-trigger.ts";
 import { rulesJudging } from "../rules/store.ts";
+import { sharedLadder, noteLadderHeld } from "../../kernel/runs/ladder.ts";
 import { HANDLERS, messageClaims, noteVerdict, noteYield, singleReply, type Verdict } from "../../kernel/runs/handling.ts";
 import { handledKey, mentionChannel, mentionChannels, type MentionChannel, type MentionChat, type MentionInfo, type MentionMessage, type Replied } from "./channel.ts";
 import { triage, triageMaterial, triageSummary, triageText, type Triage, type TriageInput, reminderPoint } from "./triage.ts";
@@ -409,6 +410,7 @@ export async function runMention(ctx: RunContext) {
     return { summary: "同一个人在同一话题又发了消息，交给接着处理的那次运行（在下面的“后续任务”里）", handleRun: r.id };
   }
   if (!input.triagedBy && !spend(app, "triage")) {
+    noteLadderHeld(app, userId, "triage");
     shortReminder(app, input, open, ctx.run.id, { note: capNote(app, "triage", true) });
     for (const m of open) noteVerdict(app, { event: m.id, actor: "mention", stage: "triage", verdict: "notify", runId: ctx.run.id });
     return { summary: capNote(app, "triage", false) };
@@ -445,13 +447,15 @@ export async function runMention(ctx: RunContext) {
     claims.release();
     return { quiet: true, summary: triageSummary(t), triage: t };
   }
-  if (t.action === "notify") {
+  const shared = sharedLadder(app, userId);
+  const quick = !!app.config.mentions.firstLook;
+  if (t.action === "notify" && !(shared && quick)) {
     // What is wanted of the owner, in a sentence (a decision model picks, it does not write). Nothing
     // wanted of them, or a reminder the judge would rather have dropped: not a ping, the day's summary.
-    const point = t.what ? null : await reminderPoint(app, material, ctx.signal);
-    const told = { ...t, what: pointText(t.what || point?.what, 60) };
+    const point = shared || t.what ? null : await reminderPoint(app, material, ctx.signal);
+    const told = { ...t, what: pointText(shared ? open.at(-1)!.text : t.what || point?.what, 60) };
     const later = t.urgency !== "urgent" && (!!t.unsure || !!point?.none);
-    if (point) setRunOutput(app, ctx.run.id, { triage: told });
+    if (shared || point) setRunOutput(app, ctx.run.id, { triage: told });
     if (!later && t.urgency !== "urgent") {
       const held = holdReminder(app, ctx.run, input, open, triageSummary(told), told.what);
       return { summary: triageSummary(told, `对方是私聊或点名找你，飞书已经提醒过你，这里不再转一遍原话：${app.config.notify.firstNudgeDelayMinutes} 分钟后你还没回、也没表态，再提醒一次（看下面“后续任务”里的那次运行）。`), triage: told, nudgeRun: held.id };
@@ -462,13 +466,16 @@ export async function runMention(ctx: RunContext) {
   // A rule may have taken these while the triage was judging (the rule fires on the same message): it goes first.
   const late = returned ? null : open.map((m) => ruleOn(claimsOf(m))).find(Boolean);
   if (late) return { quiet: true, summary: triageSummary(t, `分诊期间规则「${late.rule}」${late.waiting ? "接下了" : "处理了"}，这里不再处理。`), triage: t };
-  if (!spend(app, "handle")) {
-    shortReminder(app, input, open, ctx.run.id, { note: capNote(app, "handle", true), what: t.what, urgency: t.urgency });
+  // 共用阶梯的快看在预查之后扣份额。转交深查只再扣深查总数。
+  const allowed = shared && quick ? true : spend(app, "handle", shared ? { userId, kind: "deep" } : undefined);
+  if (allowed !== true) {
+    const note = allowed === "total" ? "今天的深查次数已到上限，只发简短提醒" : capNote(app, "handle", true);
+    shortReminder(app, input, open, ctx.run.id, { note, what: t.what, urgency: t.urgency });
     for (const m of open) noteVerdict(app, { event: m.id, actor: "mention", stage: "handle", verdict: "notify", runId: ctx.run.id });
-    return { summary: triageSummary(t, `没有交出去：${capNote(app, "handle", false)}。`), triage: t };
+    return { summary: triageSummary(t, `没有交出去：${allowed === "total" ? note : capNote(app, "handle", false)}。`), triage: t };
   }
   // 帮你回复 on: the fast first look tries first, and hands on to the same handling only what it cannot answer.
-  if (app.config.mentions.firstLook) {
+  if (quick) {
     const look = (await import("./first-look.ts")).queueMentionLook(app, channel, ctx.run, input, open, t, material);
     return { summary: triageSummary(t, `先交给“帮你回复”快速看一眼：答得了就带着拟好的回复提醒你，答不了再交给${t.handler === "assistant" ? "主助手" : t.handler}，看下面“后续任务”里的那次运行。`), triage: t, lookRun: look.id };
   }

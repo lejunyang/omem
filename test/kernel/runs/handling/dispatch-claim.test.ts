@@ -1,5 +1,5 @@
 import { once } from "node:events";
-import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { dispatchLarkMessages, type GroupDispatch } from "../../../../src/adapters/channels/lark/messages/dispatch.ts";
 import { setLarkClient } from "../../../../src/adapters/channels/lark/messages/lark-send.ts";
 import { callTool, issueToolToken, toolContextForToken } from "../../../../src/agents/tools.ts";
@@ -28,8 +28,11 @@ const text = "何时验收？";
 const answer = { outcome: "answered", by: "probe", text: "周五验收" } as const;
 let app: ReturnType<typeof testApp>;
 const sends: { kind: string; runId: string }[] = [];
+
+describe.each(["legacy", "shared"] as const)("single 认领，%s 阶梯", ladder => {
 beforeEach(() => {
   app = testApp();
+  app.config.firstLook.ladder = ladder;
   const settings = testLarkConfig(app);
   expect(settings.replyClaim).toBe("legacy");
   Object.assign(settings, { replyClaim: "single", ownerOpenId: owner });
@@ -216,3 +219,4 @@ it("随机组合四个入口的资格、结论和发送顺序，群回复、私�
   expect(seen.size).toBe(4);
   expect(new Set(sends.map(s => s.kind))).toEqual(new Set(["reply", "dm"]));
 }, 20_000);
+});

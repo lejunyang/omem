@@ -2,12 +2,25 @@ import type { App } from "../../../core/app.ts";
 import { one } from "../../../core/db.ts";
 import { sameJson, truncate } from "../../../core/util.ts";
 import type { Run } from "../../../kernel/agent/run/runs.ts";
+import { noteLadderHeld } from "../../../kernel/runs/ladder.ts";
 import { DEST_TEXT, resolveDest, type Delivered, type FirstLookInput } from "../../../kernel/agent/first-look/first-look.ts";
-import { ruleAccount } from "../account.ts";
+import { ruleAccount, ruleReply } from "../account.ts";
 import { eventSummary } from "../compile.ts";
 import type { Rule, RuleAction, RuleEvent } from "../types.ts";
 
 type AgentAction = Extract<RuleAction, { type: "agent" }>;
+
+/** 快看总次数用完，与本规则快看份额用完一样，走原来的 Agent 动作。 */
+export async function fallbackRuleAgent(app: App, input: FirstLookInput) {
+  const { id, action, event, reason } = input.rule!;
+  const { findRule } = await import("../store.ts");
+  const rule = findRule(app, id);
+  if (!rule?.enabled) return { runId: null, detail: "规则已停用或删除，没有起深查" };
+  const { runRuleAgent } = await import("../actions.ts");
+  const res = await runRuleAgent(app, rule, action, event, reason, input);
+  if (!res.ok) ruleReply(app, rule, event)?.release(id);
+  return { runId: res.runId ?? null, detail: res.detail };
+}
 
 export async function deepRule(app: App, r: Run, input: FirstLookInput, d: Delivered, material: string, requested = false) {
   const { findRule } = await import("../store.ts");
@@ -38,7 +51,10 @@ export function ruleLooksToday(app: App, ruleId: string) {
  */
 export async function ruleFirstLook(app: App, rule: Rule, a: AgentAction, e: RuleEvent, reason: string, extra: { discussion?: string; outputs?: string }) {
   if (!e.chat || !e.message) return null;
-  if (ruleLooksToday(app, rule.id) >= app.config.firstLook.rulePerDay) return null;
+  if (ruleLooksToday(app, rule.id) >= app.config.firstLook.rulePerDay) {
+    if (app.config.firstLook.ladder === "shared") noteLadderHeld(app, ruleAccount(app, rule).userId, "quick");
+    return null;
+  }
   const { captureSpace } = await import("../../../kernel/identity/capture-space.ts");
   const { createRun } = await import("../../../kernel/agent/run/runs.ts");
   const { userId } = ruleAccount(app, rule);

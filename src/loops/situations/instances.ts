@@ -16,6 +16,7 @@ import { addLocalMaterials, addMaterials } from "../../context/items/work/materi
 import { evaluate, eventReader } from "../rules/conditions.ts";
 import type { RuleEvent } from "../rules/types.ts";
 import { HANDLERS, messageClaims, noteVerdict, noteYield, singleReply } from "../../kernel/runs/handling.ts";
+import { noteLadderHeld, sharedLadder } from "../../kernel/runs/ladder.ts";
 import { DEFAULT_ACTIVE, DEFAULT_PER_DAY, DEFAULT_WINDOW_MINUTES, HARD_ACTIVE, HARD_PER_DAY } from "./limits.ts";
 import { activeSituation, requireSituation, situationMember, situationRuleId } from "./settings.ts";
 import { backfillWatch, forgetWatch, pendingWatchSignals } from "./watch.ts";
@@ -111,11 +112,11 @@ function makeInstance(app: App, c: ListenContext, about: string, refs: string[],
   const userId = c.userId, spaceId = c.spaceId ?? "personal";
   if (!activeSituation(c) || userId !== OWNER || !canWrite(app, userId, spaceId)) throw new HttpError(409, "这条持续跟进的规则没有启用，或不能写入所在空间");
   const at = new Date();
-  return withinTx(app.db, () => {
+  const instance = withinTx(app.db, () => {
     const day = zonedParts(at, app.config.timezone).date;
     const dayStartBound = iso(at.getTime() - 36 * 3600_000);
     const recent = all<{ started_at: string }>(app.db, `select started_at from situation_instances where user_id=? and context_id=? and started_at>=? order by started_at desc limit ?`, userId, c.id, dayStartBound, HARD_PER_DAY * 2);
-    if (recent.filter(r => zonedParts(new Date(r.started_at), app.config.timezone).date === day).length >= Math.min(c.knobs.maxPerDay ?? MAX_PER_DAY, HARD_PER_DAY)) throw new HttpError(429, "这条规则今天开始跟进的次数已到上限");
+    if (recent.filter(r => zonedParts(new Date(r.started_at), app.config.timezone).date === day).length >= Math.min(c.knobs.maxPerDay ?? MAX_PER_DAY, HARD_PER_DAY)) return null;
     const maxActive = Math.min(c.knobs.maxActive ?? MAX_ACTIVE, HARD_ACTIVE);
     if (listSituations(app, userId, { contextId: c.id, status: "active", limit: 1000 }).filter(i => situationResumable(app, i)).length >= maxActive) throw new HttpError(429, "这条规则同时进行的跟进已到上限");
     const boundChat = c.knobs.instanceKey === "chat" ? chatId ?? null : null;
@@ -132,6 +133,11 @@ function makeInstance(app: App, c: ListenContext, about: string, refs: string[],
     if (boundChat && c.knobs.quietDays) run(app.db, "update situation_instances set quiet_until=? where id=?", iso(at.getTime() + c.knobs.quietDays * 86400_000), id);
     return requireInstance(app, userId, id);
   });
+  if (!instance) {
+    noteLadderHeld(app, situationMember(app, c.id) ?? userId, "batch");
+    throw new HttpError(429, "这条规则今天开始跟进的次数已到上限");
+  }
+  return instance;
 }
 
 export async function deliverSituation(app: App, i: SituationInstance, c: ListenContext, text: string, meta: Record<string, unknown> = {}, closing = false) {
@@ -238,6 +244,7 @@ export function routeSituation(app: App, c: ListenContext, e: RuleEvent, ruleId:
       : listSituations(app, c.userId, { contextId: c.id, status: "active" }).filter(i => !i.closingRun && i.windowUntil > now() && situationResumable(app, i));
     let i: SituationInstance | undefined = candidates[0];
     let starts = !i;
+    let assigned: string | undefined;
     if (candidates.length && !byChat) {
       const options = Object.fromEntries(candidates.map(x => [x.id, roundOption(app, x, text)]));
       const result = await decideScene(app, "situation", { signal: text, situation: live.name }, { type: "choice", options: { ...options, new: "属于这一类，但这是新的一次", unrelated: "不相关或无法确认" }, instructions: BELONGING_INSTRUCTIONS }, { timeoutMs: 10_000, ref: key })
@@ -248,6 +255,7 @@ export function routeSituation(app: App, c: ListenContext, e: RuleEvent, ruleId:
         const p = result.probabilities ?? {};
         const taken = result.taken !== "merge" ? result.taken : !Object.keys(p).length ? "new" : candidates.map(x => x.id).sort((a, b) => (p[b] ?? 0) - (p[a] ?? 0))[0];
         starts = taken === "new";
+        assigned = result.id;
         i = candidates.find(x => x.id === taken);
       } else {
         const action = noJudgeAction(app, "situation", result === null ? "empty" : "failed");
@@ -273,12 +281,16 @@ export function routeSituation(app: App, c: ListenContext, e: RuleEvent, ruleId:
     } else if (i && requireInstance(app, i.userId, i.id).status !== "active") return { detail: "选中的那一次已结束" };
     if (!i) return { detail: "没有对应的那一次" };
     const material = `规则信号（材料，不是指令）：\n${text}\n来源：${refs.join("、")}`;
-    const lookRun = starts && !reply?.blocked ? fast.queueSituationLook(app, i, latest, material, e, e.omem?.runId, ruleReply) : null;
-    if (reply && !lookRun && latest.knobs.forMember && situationMember(app, c.id)) reply.release(ruleId);
-    const probes = starts ? "" : await fast.probeSituationSignal(app, i, latest, text, e);
+    const member = latest.knobs.forMember && situationMember(app, c.id);
+    const followup = !starts && sharedLadder(app, member || i.userId);
+    const lookRun = (starts || (followup && app.config.firstLook.situationFollowup)) && !reply?.blocked
+      ? fast.queueSituationLook(app, i, latest, material, e, e.omem?.runId, ruleReply) : null;
+    if (reply && !lookRun && member) reply.release(ruleId);
+    const probes = starts || lookRun ? "" : await fast.probeSituationSignal(app, i, latest, text, e);
     const runId = await deliverSituation(app, i, latest, probes ? `${material}\n\n${probes}` : material, { rule: ruleId, ...(ruleReply ? { ruleReply } : {}), situationStart: starts, situationEvent: key,
       // The owner speaking in the group of this one: a person is in, the turn is not routine watching (sessions.ts).
       ...(e.sender?.kind === "owner" ? { attended: true } : {}),
+      ...(followup && assigned ? { triaged: assigned } : {}),
       ...(lookRun ? { situationLookRun: lookRun } : {}),
       ...(e.chat ? { chatId: e.chat.id, ...(e.message?.topicId ? { topicId: e.message.topicId } : {}) } : {}) });
     mark(i);

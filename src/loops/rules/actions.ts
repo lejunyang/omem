@@ -9,6 +9,7 @@ import { canJoinRuleRun, ruleAccount, ruleReply } from "./account.ts";
 import { requireHostRun } from "../../kernel/identity/space-jobs.ts";
 import { audit } from "../../kernel/identity/permissions.ts";
 import { noteVerdict, REPLY_ACTIONS } from "../../kernel/runs/handling.ts";
+import { takeLadder } from "../../kernel/runs/ladder.ts";
 import { all, one, run } from "../../core/db.ts";
 import { HttpError, now, truncate } from "../../core/util.ts";
 import { createRun, getRun, runsInLane, updateQueuedRun, type Run } from "../../kernel/agent/run/runs.ts";
@@ -324,12 +325,13 @@ async function runAction(app: App, rule: Rule, a: Exclude<RuleAction, { type: "g
       return { action: "meeting-bot", ok: true, detail };
     }
     case "agent": {
+      const context = { discussion: extra.discussion, outputs: outputsOf(extra) };
       // 快速通道: probes and a fast model first, this agent only when that asks to look deeper (first-look.ts).
       if (a.firstLook) {
-        const looked = await (await import("./listen/first-look.ts")).ruleFirstLook(app, rule, a, e, reason, { discussion: extra.discussion, outputs: outputsOf(extra) });
+        const looked = await (await import("./listen/first-look.ts")).ruleFirstLook(app, rule, a, e, reason, context);
         if (looked) return looked;
       }
-      return a.reply === "silent" ? silentAgent(app, rule, a, e, reason, extra.discussion ?? "", undefined, outputsOf(extra)) : agentAction(app, rule, a, e, reason, { outputs: outputsOf(extra) });
+      return runRuleAgent(app, rule, a, e, reason, context);
     }
     case "script":
       return (await import("./script.ts")).scriptAction(app, rule, a, e, reason);
@@ -446,6 +448,12 @@ export function assistantScope(spec: string, space: string, lark: { chats: strin
 /** A first look's deep run (first-look.ts): what it found, and where the conclusion goes (the host posts it there). */
 export type DeepFrom = { material: string; lookRunId: string; to: "chat" | "dm" | "ephemeral"; toText: string };
 
+export function runRuleAgent(app: App, rule: Rule, a: AgentAction, e: RuleEvent, reason: string, extra: { discussion?: string; outputs?: string }) {
+  return a.reply === "silent" ? silentAgent(app, rule, a, e, reason, extra.discussion ?? "", undefined, extra.outputs) : agentAction(app, rule, a, e, reason, { outputs: extra.outputs });
+}
+
+const deepLimit: ActionResult = { action: "agent", ok: false, detail: "今天的深查次数已到上限" };
+
 /** The deep run after a first look that asked to look deeper: the rule's agent, with what the look found. */
 export function deepAgent(app: App, rule: Rule, a: AgentAction, e: RuleEvent, reason: string, pre: DeepFrom, outputs?: string) {
   return agentAction(app, rule, a, e, reason, { pre, outputs });
@@ -513,6 +521,7 @@ async function agentAction(app: App, rule: Rule, a: AgentAction, e: RuleEvent, r
   const lane = handover?.conversationId ?? ruleLane(rule.id, e.chat?.id);
   const slot = pre ? { lane, triggers: [triggerOf(e)] } : joinLane(app, rule, a, e, lane, userId, space);
   if ("joined" in slot) return slot.joined;
+  if (!pre && !takeLadder(app, userId, "deep")) return deepLimit;
   // Only a Feishu chat can hold a draft for confirmation; a web conversation is read by the owner alone,
   // so "show me first" there means posting the answer into it.
   const reply = pre ? (pre.to === "chat" ? "auto" : "none") : origin && !larkOrigin && a.reply === "draft" ? "auto" : a.reply;
@@ -651,6 +660,7 @@ async function silentAgent(app: App, rule: Rule, a: AgentAction, e: RuleEvent, r
   const handover = follow ? undefined : guestHandover(app, rule, a, e, userId);
   const slot = follow ? null : joinLane(app, rule, a, e, handover?.conversationId ?? ruleLane(rule.id, chatId), userId, space);
   if (slot && "joined" in slot) return slot.joined;
+  if (!follow && !takeLadder(app, userId, "deep")) return deepLimit;
   const task = [
     follow ? `# 你跟进的话题有新消息（规则「${rule.name}」）` : `# 规则「${rule.name}」触发：静默排查`,
     "",

@@ -1,10 +1,11 @@
-import { decideScene, decideSceneMany, sceneThreshold, type SceneResult } from "../../kernel/asks/decision-log.ts";
-import { decideScenePlan, type DecisionPlan } from "../../kernel/asks/decision-plan.ts";
+import { capMaterial, decideScene, decideSceneMany, recordDecision, sceneThreshold, type SceneResult } from "../../kernel/asks/decision-log.ts";
+import { decideScenePlan, evaluateDecisionPlan, type DecisionPlan } from "../../kernel/asks/decision-plan.ts";
 import { effectiveDecisionPlan } from "../../kernel/asks/plans/layers.ts";
 import { outcomeLine, outcomeStats } from "../../kernel/asks/notify-outcome.ts";
 import type { App } from "../../core/app.ts";
 import { all, one } from "../../core/db.ts";
-import { decide, decisionReady, type DecisionResult } from "../../kernel/asks/decision.ts";
+import { decide, decisionReady, type DecisionOptions, type DecisionResult } from "../../kernel/asks/decision.ts";
+import { sharedLadder } from "../../kernel/runs/ladder.ts";
 import { listIgnoreRules } from "../../kernel/asks/notify-lessons.ts";
 import { findSpace, relatedIds } from "../../core/spaces.ts";
 import { hostAccount } from "../../kernel/identity/space-jobs.ts";
@@ -206,11 +207,13 @@ export const triagePlan = {
   },
 };
 
-/**
- * Judge. With a decision model: the action, then (for handle) who handles it and, when the reply may
- * go out by itself, whether it can move on alone. Ask those last two together when both are needed. Without a decision model: the general model
- * once, writing everything (settings `noDecision: general`), or the setting's fixed answer.
- */
+/** 加题的 id 由用户取，和处理者、直接答复这两道题分开。 */
+function questionName(plan: DecisionPlan, name: string) {
+  while (plan.questions.some(q => q.id === name)) name = "_" + name;
+  return name;
+}
+
+/** 共用阶梯在分诊时一起问处理者和直接答复，只有先查时才采用这两项。 */
 export async function triage(app: App, material: Record<string, string>, opts: { needProgress: boolean; signal?: AbortSignal; ref?: string; chatId?: string }): Promise<Triage> {
   const cfg = app.config.mentions;
   const handlers = handlerOptions(app);
@@ -223,8 +226,20 @@ export async function triage(app: App, material: Record<string, string>, opts: {
   const noModel = (prefix: string) => (cfg.noDecision === "general" ? viaGeneral(prefix) : Promise.resolve(fixed(cfg.noDecision, `${prefix}按设置${cfg.noDecision === "handle" ? "交给助手" : "简短提醒"}`)));
   if (!decisionReady(app, "triage")) return noModel("没有决策模型，");
   try {
-    const { plan } = effectiveDecisionPlan(app, triagePlan.plan(app), opts.ref ? runUser(app, opts.ref) : null, opts.chatId);
-    const d = await decideScenePlan(app, plan, material, { signal: opts.signal, timeoutMs: 20_000, ref: opts.ref });
+    const userId = opts.ref ? runUser(app, opts.ref) : null;
+    const { plan } = effectiveDecisionPlan(app, triagePlan.plan(app), userId, opts.chatId);
+    const pickHandler = Object.keys(handlers).length > 1;
+    const who = { type: "choice", instructions: "这件事交给谁先查：问题明显属于某个 Agent 档案说明的领域就选它，否则选主助手。", options: handlers } as const;
+    const mayReply = { type: "yesno", instructions: "查清以后，能不能不经本人拍板就直接答复对方？涉及承诺、排期、审批、权限或本人的意见时答否。", yes: "能直接答复", no: "要本人定" } as const;
+    const ask = { signal: opts.signal, timeoutMs: 20_000, ref: opts.ref };
+    const handlerId = questionName(plan, "handler"), progressId = questionName(plan, "progress");
+    const alsoAsk: NonNullable<DecisionOptions["alsoAsk"]> = new Map();
+    if (userId && sharedLadder(app, userId)) {
+      if (pickHandler) alsoAsk.set(handlerId, { question: who });
+      if (opts.needProgress) alsoAsk.set(progressId, { question: mayReply, scene: "progress" });
+    }
+    const joined = alsoAsk.size ? await evaluateDecisionPlan(app, plan, material, { ...ask, alsoAsk }) : null;
+    const d = joined ? joined.decision : await decideScenePlan(app, plan, material, ask);
     if (!d || !(d.choice in ACTIONS)) return noModel("决策模型没有给出选择，");
     const action = d.taken as TriageAction;
     const labels = { ignore: "不用管", notify: "简短提醒", handle: "先查再告诉本人" };
@@ -235,23 +250,22 @@ export async function triage(app: App, material: Record<string, string>, opts: {
     let handler = "assistant";
     let canProgress = false;
     if (action === "handle") {
-      const pickHandler = Object.keys(handlers).length > 1;
-      const who = { type: "choice", instructions: "这件事交给谁先查：问题明显属于某个 Agent 档案说明的领域就选它，否则选主助手。", options: handlers } as const;
-      const mayReply = { type: "yesno", instructions: "查清以后，能不能不经本人拍板就直接答复对方？涉及承诺、排期、审批、权限或本人的意见时答否。", yes: "能直接答复", no: "要本人定" } as const;
-      const ask = { signal: opts.signal, timeoutMs: 20_000, ref: opts.ref };
-      const both = pickHandler && opts.needProgress ? await decideSceneMany(app, material, {
+      const both = !joined && pickHandler && opts.needProgress ? await decideSceneMany(app, material, {
         handler: { question: who }, progress: { scene: "progress", question: mayReply },
       }, { ...ask, task: "progress" }).catch((e) => {
         if (opts.signal?.aborted) throw e;
         // If one backend cannot answer both, the old path can still get each answer separately.
         return null;
       }) : null;
-      const h = pickHandler ? both?.handler ?? await decide(app, material, who, { ...ask, task: "handler" }) : null;
+      const h = joined ? joined.answers?.[handlerId] : pickHandler ? both?.handler ?? await decide(app, material, who, { ...ask, task: "handler" }) : null;
       if (h && h.choice in handlers) {
         handler = h.choice;
         parts.push(part("交给", h, Object.fromEntries(Object.keys(handlers).map((k) => [k, k === "assistant" ? "主助手" : k]))));
       }
-      const p = opts.needProgress ? both?.progress ?? await decideScene(app, "progress", material, mayReply, ask) : null;
+      const progress = joined?.answers?.[progressId];
+      const p = joined
+        ? progress?.choice && recordDecision(app, "progress", mayReply, capMaterial(material), progress, ask)
+        : opts.needProgress ? both?.progress ?? await decideScene(app, "progress", material, mayReply, ask) : null;
       if (p) {
         canProgress = p.taken === "yes";
         parts.push(part("查清后", p, { yes: "能直接答复", no: "要本人定" }));
