@@ -43,7 +43,7 @@ export type ContextSettings = {
   kinds: ContextKind[]; restartRequired: boolean; unknown: string[]; refused: { id: string; reason: string }[];
 };
 export const runningModules = shallowRef<RuntimeModule[] | null>(null);
-/** After sign-in, null means an older server without /api/modules/context. An empty set is authoritative. */
+/** After sign-in, null means /api/modules/context could not be read (App.vue): every kind counts as on. An empty set is authoritative. */
 export const activeContextIds = shallowRef<ReadonlySet<string> | null>(null);
 export const contextSettings = shallowRef<ContextSettings | null>(null);
 
@@ -54,7 +54,7 @@ export function moduleOn(id: string, me: Who = current()) {
 export function kindOn(id: string) {
   if (!current()) return false;
   if (activeContextIds.value) return activeContextIds.value.has(id);
-  // Older servers: keep module and permission checks, plus any effective flags already loaded in settings.
+  // The list could not be read: keep module and permission checks, plus any effective flags already loaded in settings.
   return contextSettings.value?.kinds.find(kind => kind.id === id)?.effectiveEnabled ?? true;
 }
 export const featureOn = (id: string, kind = id) => moduleOn(id) && kindOn(kind);
