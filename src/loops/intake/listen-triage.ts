@@ -2,6 +2,7 @@ import { intakeEnabled } from "./enabled.ts";
 import type { App } from "../../core/app.ts";
 import { all, one, run } from "../../core/db.ts";
 import { larkBy } from "../../kernel/runs/run-trigger.ts";
+import { noteLadderHeld, sharedLadder } from "../../kernel/runs/ladder.ts";
 import { findSpace } from "../../core/spaces.ts";
 import { listUsers, OWNER, personalSpaceId, userName } from "../../core/users.ts";
 import { json, now, truncate } from "../../core/util.ts";
@@ -9,7 +10,7 @@ import { createRun, getRun, queuedInLane, runUser, updateQueuedRun, type RunCont
 import { addMessage, findThread } from "../../kernel/agent/session/threads.ts";
 import { contextOfConversation, type ListenContext } from "./listen.ts";
 import { listenRunInput, memberRunBlock, noteSkip } from "./listen-member.ts";
-import { briefText, noteBatchVerdict } from "./watch-trial.ts";
+import { briefText, noteBatchVerdict, replyUser } from "./watch-trial.ts";
 import { watchChannel } from "./channel-points.ts";
 
 /**
@@ -155,7 +156,7 @@ async function decide(ctx: RunContext, input: TriageInput, groups: Group[]): Pro
 }
 
 /** Mark the rows a triage handed on, so the turn does not screen them again (lark-watch.ts prefilterBatch). */
-function markTriaged(app: App, rows: Row[], runId: string) {
+export function markTriaged(app: App, rows: Pick<Row, "id" | "meta">[], runId: string) {
   for (const r of rows) run(app.db, "update messages set meta = ? where id = ?", JSON.stringify({ ...r.meta, triaged: runId }), r.id);
 }
 
@@ -166,9 +167,11 @@ function handledToday(app: App, conversationId: string) {
   return one<{ n: number }>(app.db, "select count(*) n from runs where kind = 'ask' and lane = ? and created_at >= ? and status in ('done','running') and json_extract(output, '$.prefiltered') is null", conversationId, start.toISOString())?.n ?? 0;
 }
 
-export function watchBatchLimit(app: App, context: ListenContext, conversationId: string) {
+export function watchBatchLimit(app: App, context: ListenContext, conversationId: string, kind: "batch" | "quick" = "batch") {
   const done = handledToday(app, conversationId);
-  return done >= context.knobs.perDay ? `今天已经处理了 ${done} 批，到了这个关注每天的上限（${context.knobs.perDay}）` : null;
+  if (done < context.knobs.perDay) return null;
+  noteLadderHeld(app, replyUser(app, context), kind);
+  return `今天已经处理了 ${done} 批，到了这个关注每天的上限（${context.knobs.perDay}）`;
 }
 
 export async function runListenTriage(ctx: RunContext) {
@@ -192,6 +195,7 @@ export async function runListenTriage(ctx: RunContext) {
     if (block) noteSkip(app, g.c.userId, `关注「${g.c.name}」：${block}`);
     if (limit || block) decided.push({ context: g.c.id, handle: false, reason: limit ?? `${userName(app, g.c.userId)}的关注这次不处理：${block}`, g, by: "host" });
     else if (addressed || !watchBatchUsesPrefilter(app, g.c)) decided.push({ context: g.c.id, handle: true, reason: addressed ? "有消息点了它的人" : "这个关注要看每一批", g, by: "host" });
+    else if (sharedLadder(app, g.c.userId) && g.rows.some(x => x.meta.triaged)) decided.push({ context: g.c.id, handle: true, reason: "帮你回复已预筛过，要看", g, by: "host" });
     else ask.push(g);
   }
   if (ask.length) {

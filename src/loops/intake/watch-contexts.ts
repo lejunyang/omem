@@ -6,7 +6,7 @@ import { moduleEnabled } from "../../kernel/modules/switch.ts";
 import { listenMeetingHead } from "./listen-meetings.ts";
 import { listenRunInput } from "./listen-member.ts";
 import { followProblemMessages } from "./listen-problems.ts";
-import { prepareWatchBatch, watchRunClaims } from "./watch-trial.ts";
+import { prepareWatchBatch, watchDeepLimit, watchRunClaims } from "./watch-trial.ts";
 import { adoptChat, chatListened, contextByIdOrName, contextsOfChat, expireContexts, getContext, itemContext, LISTEN_CHANNEL, listContexts, saveContext } from "./listen.ts";
 
 /** 巡检预查也要看持续跟进的活动实例，已经开始收尾的除外。 */
@@ -25,7 +25,7 @@ function watchesAnyChat(app: App, userId: string, chats: string[]) {
 
 const watchContexts = {
   contextsOfChat, listContexts, getContext, contextByIdOrName, itemContext, saveContext, adoptChat,
-  followProblemMessages, expireContexts, watchesAnyChat, chatListened, prepareWatchBatch, watchRunClaims,
+  followProblemMessages, expireContexts, watchesAnyChat, chatListened, prepareWatchBatch, watchDeepLimit, watchRunClaims,
   contextName: (app: App, id: string) => one<{ name: string }>(app.db, "select name from listen_contexts where id = ?", id)?.name ?? id,
   // 从会话入口加载时，这两个常量要等模块初始化完才能读。
   get channel() { return LISTEN_CHANNEL; },

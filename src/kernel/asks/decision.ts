@@ -66,6 +66,8 @@ export type DecisionOptions = {
   stop?: string | ((answer: DecisionResult) => boolean); threshold?: number; ref?: string;
   /** 多选一方案只需主问题有结论，加题没答上也保留主问题的选择。 */
   main?: string;
+  /** 和方案一起问的后续处理选项，独立于方案的八道题。 */
+  alsoAsk?: Map<string, { question: DecisionQuestion; scene?: DecisionScene }>;
   planVotes?: { name: string; answer: DecisionResult; tier: number | null; shadow: boolean }[];
   scenes?: Record<string, { scene?: DecisionScene; ref?: string; sources?: string[] }>;
 };
@@ -133,6 +135,7 @@ export async function decide(app: App, material: Material, q: DecisionQuestion, 
 export async function decideMany(app: App, material: Material, questions: Record<string, DecisionQuestion>, opts: DecisionOptions): Promise<Record<string, DecisionResult> | null> {
   const entries = Object.entries(questions);
   if (entries.length > MAX_QUESTIONS) throw new Error(`一次最多问 ${MAX_QUESTIONS} 个决策问题`);
+  for (const [name, { question }] of opts.alsoAsk ?? []) entries.push([name, question]);
   if (!entries.length) return {};
   return askTask(app, material, entries, opts, false);
 }

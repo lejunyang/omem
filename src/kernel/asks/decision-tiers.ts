@@ -31,10 +31,11 @@ export async function decideByTier(app: App, material: string | Record<string, u
   route: string[], ask: (model: DecisionChoice, pending: Questions, timeoutMs: number, tier: number, shadow: boolean) => Promise<Answers | null>): Promise<Answers | null> {
   const deadline = Date.now() + (opts.timeoutMs ?? BACKGROUND_TIMEOUT);
   const batch = questions.map(([name, question]) => {
-    const { scene, ref, sources } = opts.scenes?.[name] ?? { ref: opts.ref };
-    const preset = scene && !opts.planVotes;
+    const extra = opts.alsoAsk?.get(name);
+    const { scene, ref, sources } = opts.scenes?.[name] ?? { scene: extra?.scene, ref: opts.ref };
+    const preset = scene && (extra || !opts.planVotes);
     const stop = typeof opts.stop === "function" ? undefined : preset ? DECISION_SCENES[scene].risky
-      : opts.main && name !== opts.main ? "no" : opts.stop;
+      : extra ? undefined : opts.main && name !== opts.main ? "no" : opts.stop;
     const threshold = preset ? sceneThreshold(app, scene) : opts.threshold ?? 0;
     return { name, question, scene, ref, sources, stop, threshold, votes: [] as Vote[] };
   });
@@ -81,7 +82,8 @@ export async function decideByTier(app: App, material: string | Record<string, u
       // 末级把握不足时，由场景或判断方案按自己的门槛处理。
       if (stop || (index === route.length - 1 && (q.scene || opts.planVotes || answer.choice !== q.stop))) results[q.name] = answer;
     }
-    if (timedOut || replies.every(r => r.status === "rejected" || !r.value) || batch.every(q => results[q.name])) break;
+    // 方案已经判完时，不为顺带问的处理选项单独再发请求。
+    if (timedOut || replies.every(r => r.status === "rejected" || !r.value) || batch.every(q => results[q.name] || opts.alsoAsk?.has(q.name))) break;
   }
 
   // 同一题的原始回答一起落库。整批没能交给调用方时，保留答案但不标采用。

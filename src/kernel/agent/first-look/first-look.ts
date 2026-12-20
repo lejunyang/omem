@@ -1,7 +1,8 @@
 import { quickRoleAI } from "../backends/quick-role-ai.ts";
 import type { App } from "../../../core/app.ts";
 import { all, one, run as sql } from "../../../core/db.ts";
-import { noteHandling, singleReply } from "../../runs/handling.ts";
+import { sharedLadder, takeLadder } from "../../runs/ladder.ts";
+import { noteHandling, singleReply, type Verdict } from "../../runs/handling.ts";
 import { lookClaims, lookEntry, noteLookVerdict } from "./first-look-claims.ts";
 import { notify } from "../../asks/notify.ts";
 import { OWNER } from "../../../core/users.ts";
@@ -26,7 +27,7 @@ export interface LookDetails {}
  * 1. 预查 — the probes named for it (rules/probes.ts), each a run of its own under this one;
  * 2. 帮你回复 — the built-in role `first-look` on a cheap model at a low effort, a few tool calls at most,
  *    handing in one of answered / escalate / owner / quiet (`first_look_outcome`) within FIRST_LOOK_BUDGET_MS;
- *    running out of time, failing or handing in nothing is escalate. An `answered` is checked by the
+ *    running out of time, failing or handing in nothing is escalate. On the legacy ladder an `answered` is checked by the
  *    decision model (scene `firstlook`) when there is one: below its threshold it is escalate after all.
  *    A `quiet` (nothing to answer, nothing the user needs to see) sends nothing;
  * 3. 深查 — on escalate or the owner's request: the rule's agent run (or the 关注's batch, at once), with the probe output
@@ -48,7 +49,7 @@ export function setFirstLookBudgetForTests(ms: number | null) {
 export { RULE_FIRST_LOOKS_PER_DAY } from "../../config/channels.ts";
 
 export type Dest = "chat" | "dm" | "ephemeral";
-export type OutcomeKind = "answered" | "escalate" | "owner" | "quiet";
+export type OutcomeKind = Exclude<Verdict, "notify">;
 /** What the first look found: `by` model (its hand-in), probe (a `direct` probe's output as is), host (no hand-in, a time-out, an error). */
 export type Outcome = { outcome: OutcomeKind; text: string; evidence?: string; next?: string; by: "model" | "probe" | "host"; reason?: string;
   /** by host: what the fast model had done when it stopped (its tool calls and their results, its last words), for whoever takes over. */
@@ -277,11 +278,27 @@ export async function firstLookRun(ctx: RunContext) {
     // 2. the first look
     const l0 = Date.now();
     const direct = directOutcome(results);
+    const subject = input.situation && app.config.firstLook.ladder === "shared"
+      ? (await lookParts().settings()).situationMember(app, input.situation.contextId) ?? input.userId : input.userId;
+    const shared = sharedLadder(app, subject);
+    if (shared && (!direct || input.mention)) {
+      const allowed = input.mention ? (await lookParts().mention()).admitMentionLook(app, r, input, messages, direct ? "direct" : "quick")
+        : takeLadder(app, subject, "quick");
+      if (!allowed) {
+        // 规则回到原动作。关注解开下方批次的等待，持续跟进沿用已经排好的会话。
+        const action = input.rule ? await (await lookParts().rule()).fallbackRuleAgent(app, input) : null;
+        const skipped = "今天的帮你回复次数已到上限";
+        const out = { stages, skipped, ...(input.mention ? { outcome: "notify" } : { quiet: true }),
+          ...(action ? { deep: { runId: action.runId, detail: action.detail } } : {}) };
+        ctx.output(out);
+        return out;
+      }
+    }
     let o: Outcome & { ai?: unknown } = direct ?? (await look(ctx, input, messages, results));
     stages.look = { ms: Date.now() - l0, outcome: o.outcome, by: o.by, ...(o.reason ? { reason: o.reason } : {}), ...(o.ai ? { ai: o.ai } : {}) };
     ctx.event("status", { text: `帮你回复（${Date.now() - l0} 毫秒）：${KIND_TEXT[o.outcome]}${o.reason ? `（${o.reason}）` : ""}` });
     // 3. is an answer enough?
-    if (o.outcome === "answered" && o.by === "model") {
+    if (!shared && o.outcome === "answered" && o.by === "model") {
       const d = await enough(app, r, input, messages, o, results, ctx.signal);
       if (d) {
         const { describeScene } = await import("../../asks/decision-log.ts");
@@ -301,9 +318,9 @@ export async function firstLookRun(ctx: RunContext) {
       const at = now();
       stages.first = { at, to: res.to, why: res.why };
       if (res.deep) stages.deep = { runId: res.deep.runId, at, detail: res.deep.detail };
-      ctx.event("status", { text: res.to === "dm" ? "提醒发给了本人" : res.why.join("；") });
+      ctx.event("status", { text: res.to !== "none" ? "提醒发给了本人" : res.why.join("；") });
       const delivered: Delivered = { to: res.to, why: res.why, messageId: null, interactionId: null, chatId: input.chat?.id ?? "", replyTo: messages.at(-1)?.id ?? "", at };
-      const out = { answer: o.text || o.reason || "", outcome: o.outcome, stages, delivered, ...(res.deep ? { deep: { runId: res.deep.runId } } : {}) };
+      const out = { answer: o.text || o.reason || "", outcome: res.outcome ?? o.outcome, stages, delivered, ...(res.deep ? { deep: { runId: res.deep.runId } } : {}) };
       ctx.output(out);
       return out;
     }
@@ -338,6 +355,19 @@ export async function firstLookRun(ctx: RunContext) {
       return yieldToOwner(ctx, stages, tookUpMeanwhile, o);
     }
     ctx.output({ firstLookResult: { outcome: o.outcome, text: o.text, evidence: o.evidence, next: o.next, reason: o.reason, by: o.by }, lookedMessageIds: messages.map((message) => message.id) });
+    // 第一条会说“还在查”。规则和关注先占好这一次深查，持续跟进由自己的会话计数。
+    if (shared && o.outcome === "escalate" && (input.rule || listen) && !takeLadder(app, subject, listen ? "batch" : "deep")) {
+      const skipped = "今天的深查次数已到上限";
+      noteLookVerdict(app, r, input, messages, o.outcome);
+      lookClaims(app, input, messages).release();
+      if (listen) {
+        listen.skipBatch(app, r, input, messages, held, skipped);
+        held = [];
+      }
+      const out = { stages, outcome: o.outcome, quiet: true, skipped };
+      ctx.output(out);
+      return out;
+    }
     const delivered = await deliverFirst(app, r, input, messages, o);
     stages.first = { at: delivered.at, to: delivered.to, why: delivered.why };
     ctx.output({ stages, delivered, outcome: o.outcome, ...(situation ? { situationLook: situation.lookMaterial(o, delivered) } : {}) });
@@ -468,7 +498,6 @@ async function situationOfLook(app: App, input: FirstLookInput) {
  */
 export async function deliverFirst(app: App, r: Run, input: FirstLookInput, messages: LookMessage[], o: Outcome): Promise<Delivered> {
   const replyTo = messages.at(-1)?.id ?? "";
-  const entry = lookEntry(input, input.source);
   const claims = lookClaims(app, input, messages);
   if (o.outcome === "quiet") claims.release();
   // 没有原回复记录时，按快看最后的判断补记。关注交给本人定的记录由 settle 写。
@@ -482,7 +511,8 @@ export async function deliverFirst(app: App, r: Run, input: FirstLookInput, mess
     // (resolveDest sends an owner outcome to him alone), so nothing else has to step in for it (有人找你).
     if (context.knobs.reply === "shadow" && o.outcome !== "owner") {
       if (o.outcome !== "quiet") (await lookParts().marks()).recordSituationMark(app, i, "shadow", { content: o.text, evidence: o.evidence ?? "", source: "first-look" }, r.id);
-      recordOnly(null);
+      const member = app.config.firstLook.ladder === "shared" && (await lookParts().settings()).situationMember(app, context.id);
+      recordOnly(!member && sharedLadder(app, input.userId) ? o.outcome : null);
       return { to: "none", why: ["影子档不发第一条"], messageId: null, interactionId: null, chatId: input.chat?.id ?? "", replyTo, at: now() };
     }
   }
@@ -490,7 +520,7 @@ export async function deliverFirst(app: App, r: Run, input: FirstLookInput, mess
   // (a situation's handler follows this time up all the same).
   if (o.outcome === "quiet") {
     if (input.situation) recordOnly(o.outcome);
-    else for (const m of messages) noteHandling(app, { ...entry, event: m.id, decision: "ignored", verdict: o.outcome, runId: r.id, reason: `帮你回复：不用处理${o.text ? `（${truncate(o.text, 120)}）` : ""}` });
+    else noteLookVerdict(app, r, input, messages, o.outcome, { decision: "ignored", reason: `帮你回复：不用处理${o.text ? `（${truncate(o.text, 120)}）` : ""}` });
     return { to: "none", why: ["帮你回复认为不用处理，不发"], messageId: null, interactionId: null, chatId: input.chat?.id ?? "", replyTo, at: now() };
   }
   // Nothing found yet: no card that only says it is still looking. The deep run's conclusion is the first word.
@@ -525,8 +555,7 @@ export async function deliverFirst(app: App, r: Run, input: FirstLookInput, mess
       (await lookParts().marks()).recordSituationMark(app, i, "first-response", { by: "bot", messageId: sent.messageId, elapsedMs: Date.now() - Date.parse(i.startedAt) }, r.id);
     }
     if (sent.to === "none" || !messages.length) recordOnly(o.outcome);
-    else for (const m of messages) noteHandling(app, { ...entry, event: m.id, decision: sent.to === "chat" ? "replied" : "drafted",
-      verdict: o.outcome, runId: r.id, reason: `帮你回复${sent.to === "chat" ? "在群里答了" : "给本人看了"}` });
+    else noteLookVerdict(app, r, input, messages, o.outcome, { decision: sent.to === "chat" ? "replied" : "drafted", reason: `帮你回复${sent.to === "chat" ? "在群里答了" : "给本人看了"}` });
     return { to: sent.to, why, messageId: sent.messageId, interactionId: sent.interactionId, chatId: payload.chatId, replyTo, at: now() };
   } catch (e) {
     recordOnly(o.outcome);
@@ -618,13 +647,15 @@ export const firstLookCardSpec = (body: CardBody, buttons: Buttons, note?: strin
 // ------------------------------------------------------------------ the buttons
 
 /** Used both when drawing a private card and when accepting its direction. */
-export function canContinue(app: App, input: Pick<FirstLookInput, "source" | "rule" | "listen" | "situation">) {
+export function canContinue(app: App, input: Pick<FirstLookInput, "userId" | "source" | "rule" | "listen" | "situation"> | { source: "mention" }) {
   if (input.source === "mention") {
     const look = app.config.mentions.firstLook;
     return typeof look === "object" && look.canContinue;
   }
   if (input.situation) return app.config.firstLook.situationCanContinue;
-  return input.source === "rule" ? !!input.rule : input.source === "listen" && !!input.listen;
+  const shared = sharedLadder(app, input.userId);
+  return input.source === "rule" ? !!input.rule && (!shared || app.config.firstLook.ruleCanContinue)
+    : input.source === "listen" && !!input.listen && (!shared || app.config.firstLook.watchCanContinue);
 }
 
 type Direction = { by: string; at: string; text: string; runId: string; delivered?: boolean };
@@ -656,7 +687,7 @@ async function continueFirstLook(app: App, look: Run, by: string, direction: str
   }
   const ids = look.output.lookedMessageIds as string[] | undefined;
   const messages = ids ? input.messages.filter((message) => ids.includes(message.id)) : input.messages;
-  if (input.rule && (await lookParts().rule()).ruleLooksToday(app, input.rule.id) >= app.config.firstLook.rulePerDay) throw new Error(`这条规则已到今天帮你回复的上限（${app.config.firstLook.rulePerDay} 次）`);
+  if (input.rule && !sharedLadder(app, input.userId) && (await lookParts().rule()).ruleLooksToday(app, input.rule.id) >= app.config.firstLook.rulePerDay) throw new Error(`这条规则已到今天帮你回复的上限（${app.config.firstLook.rulePerDay} 次）`);
   const material = continuedMaterial(app, look, input, messages, direction);
   let deep;
   if (input.rule) deep = await (await lookParts().rule()).deepRule(app, look, input, delivered, material, true);
