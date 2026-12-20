@@ -317,6 +317,26 @@ describe("how the listening agent paces itself", () => {
     expect(final.meetingWindow).toBeUndefined();
   });
 
+  it.each([undefined, "skip"] as const)("旁听预筛失败默认照常看，选 skip 留到下一段（%s）", async action => {
+    const { app, look } = await listening("screen", { listenEvery: 5 });
+    app.config.ai.providers = [{ id: "judge-meeting", name: "决策", kind: "openai", backends: [] }];
+    app.config.ai.decision.provider = "judge-meeting";
+    setKey(app.home, "judge-meeting", "example-key");
+    if (action) app.config.ai.decision.tasks = { meeting: { onNoJudge: action } };
+    setDecisionFetchForTests(async () => { throw new Error("决策模型超时"); });
+    await look(6, [said("a1", 1, "项目 A 周五验收")]);
+    if (!action) {
+      expect(windows(app, "screen")[0].task).toContain("项目 A 周五验收");
+      return;
+    }
+    expect(windows(app, "screen")).toHaveLength(0);
+    app.config.ai.decision.provider = "";
+    await look(12, [said("a2", 12, "小王负责验收")]);
+    const [w] = windows(app, "screen");
+    expect(w.task).toContain("项目 A 周五验收");
+    expect(w.task).toContain("小王负责验收");
+  });
+
   it("a stretch the pre-filter passes over goes with the next one", async () => {
     const { app, look } = await listening("p3", { listenEvery: 5 });
     app.config.ai.providers = [{ id: "d", name: "决策", kind: "openai" as never, backends: [] }];

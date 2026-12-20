@@ -93,6 +93,10 @@
 
 ## 判断方案
 
+轻判出错时，实例设置 `ai.decision.tasks[任务名].onNoJudge` 决定这次照常处理（`run`）还是跳过（`skip`）。关注批次 `watch`、事项跟进 `follow`、会议旁听 `meeting` 的预筛默认 `run`。持续跟进归属判断 `situation` 默认 `skip`，改成 `run` 就开新的一回。这四项都只接受 `run` 和 `skip`。
+
+“有人找你”分诊看 `mentions.noDecision`（默认 `general`，也可设 `notify` 或 `handle`）。规则的模型判断看 `ai.decision.fallback`（默认 `general`，也可设 `none`）。这两项和 `onNoJudge` 都写在实例设置里。
+
 | `task` | 判断的事 | 生效范围 |
 | --- | --- | --- |
 | `ingest-precheck` | 精读轻判，决定要不要读这批材料 | 全局、单个会话、成员 |
@@ -121,10 +125,12 @@
 
 ## 预查
 
-- 预查是本人存好的只读脚本（名字、一句话说明、可选的匹配正则、node / python / bash、代码、超时、`direct`），规则和关注的“帮你回复”在看消息前先跑它，见 docs/v2/loops/first-look.md。只有本人能存、改、删。
+- 预查是本人存好的只读脚本（名字、一句话说明、可选的匹配正则、node / python / bash、代码、超时、`direct`）。规则、关注、持续跟进和“有人找你”都可以在帮你回复前跑预查，见 docs/v2/loops/first-look.md。只有本人能存、改、删。
 - `propose_probe(name, description, match?, runtime, code, why, timeout_sec?, direct?)`：同一类消息你每次都要先跑同样几条只读查询（同一个命令、同一个接口、同一段 SQL）时提议存成预查。宿主把完整代码发给本人，本人点“保存”才进预查库，点“不要”以后不再提同名的；已有同名的会被拒绝。
 - 代码写法：只读，不改任何东西；从标准输入读事件 JSON（也在环境变量 `OMEM_EVENT`），正则取到的值在 `captures` 里（`"0"` 是整段匹配，`"1"` 起是分组，命名组按名字；也在 `OMEM_CAPTURES`）。不要把消息内容拼进命令行或 SQL。输出写清楚、短，后面的模型直接读它；`direct: true` 只给输出本身就是答案的预查（结果会原样发出，不经模型）。
 - 规则里：`agent` 动作可写 `firstLook: true`、`probes: ["名字"]`、`firstTo`（`chat` / `dm` / `ephemeral`）；单独的 `{"type": "probe", "name": …}` 动作当场跑一个预查，输出交给后面的动作。
+- 每条规则默认每天帮你回复 30 次（`firstLook.rulePerDay`），每小时请模型判断条件 60 次（`rules.aiPerHour`，进程内计数）。两个上限都在实例设置里填非负整数。
+- “有人找你”的 `mentions.firstLook` 默认 `false`。写 `true` 或对象都开启。`mentions.firstLook.probes` 默认空，最多填 8 个预查名。`mentions.firstLook.canContinue` 默认关，开了可在提醒卡上点“接着查”，交给分诊选的处理者。
 - `first_look_outcome(outcome, text, evidence?, next?)`：只给 first-look 角色交结果，见 src/loops/rules/roles/first-look.md。`escalate` 的 `text` 只写查实的，没有就留空（宿主不发第一条）。
   `text` 第一行一句结论（四十字以内），必要时另起最多三条行动要点；`owner` 第一行写要本人定的问题，要点写备选做法和倾向。原因、背景、排查过程和引用放 `evidence`。
 
@@ -145,7 +151,7 @@
 
 - `save_situation(name, note, recognize, id?, space?, spec?, reply?, max_active?, max_per_day?, window_minutes?, quiet_days?, owner_requested?)`：仅本人对话的主助手。`recognize` 是一句话描述什么时候开始，宿主编成触发条件；本人在规则页手改过条件的，改这句话不会覆盖条件（工具结果会说明）。说明写本人要的，不编步骤；修改带 id，回复对照原说明和新说明。只有本轮明确要求建或改才传 `owner_requested=true`，其余等宿主卡片。
 - 规则开了新的一回（并入已有的一回不算）时，宿主在本人的通知列表里记一句：哪条持续跟进、因为哪条消息、这一回在盯什么，不推到飞书；同一条持续跟进 10 分钟内只记一次。处理者不必再为“开始了”另发 `notify`，查到要本人定或做的再按“事项通知”发。
-- 打开“帮你回复”时，手工开始也会先跑所选预查，再私聊第一条；不管它的结论如何，处理者都会接着跟这一次。
+- 打开“帮你回复”时，手工开始也会先跑所选预查，再私聊第一条。处理者照常跟进。实例设置 `firstLook.situationCanContinue` 默认关，打开后本人可以在自己的卡片上点“接着查”，交给这一次的处理者。
 - `start_situation(name, about)`：本人明确开始一次；`name` 是现有持续跟进规则的名字或 id，`about` 是这次的范围。
 - `update_situation(current?, mode?, extend_minutes?, summary?, title?, watch?)`：仅这一次的处理会话；更新现状、延长窗口或用小结结束。复查用窗口内的 `wake`，异常用 `notify` 私下说。
 - `update_situation` 的 `title` 和 `watch`：开始时查清范围后，`title` 改成看得出是哪一次的标题（事项和会话一起改，前面保留规则名）；`watch` 登记这一回要盯的标识（服务名、发布单名或单号、项目名，最多 12 个，整组替换，`[]` 清空，少于 3 个字符或纯数字的忽略）。登记后，本人能看到的任何飞书会话里新采集到的消息（包括机器人卡片、本人私聊）只要按整词出现其中一个（不分大小写），就会作为信号送进这一回，同一条只送一次，短时间里的多条合成一次；所在会话加进事项材料。登记时也会补看这一回开始以来已采集的消息。这一回结束即失效。

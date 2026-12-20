@@ -133,6 +133,7 @@ async function present(app: App, askId: string, m: MentionInfo, draft: DraftPayl
   const dm = one<{ value: string }>(app.db, "select value from kv where key = 'lark_owner_chat'")?.value;
   if (!to && !owner && !dm) throw new HttpError(400, "主机器人还不知道你是谁，没法发草稿卡片");
   const card = draftCard(app, m, draft);
+  if (draft.head) (await import("../hooks/rules-cards.ts")).appendMentionContinue(app, draft.runId, card);
   const target = (to ?? (dm ? { chatId: dm, bot: "main" } : { userId: owner!, bot: "main" })) as Parameters<typeof sendLark>[0];
   const sent = await sendLark({ ...target, runId: draft.runId, purpose: "card" } as Parameters<typeof sendLark>[0], { card });
   const chatId = (target as { chatId?: string }).chatId ?? dm ?? null;

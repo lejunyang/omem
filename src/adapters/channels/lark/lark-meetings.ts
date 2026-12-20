@@ -418,7 +418,7 @@ async function considerWindow(app: App, row: Row, plan: MeetingPlan, ownerName: 
 
 /** The decision model's word on a stretch (旁听预筛): why it can be passed over, or null to look. */
 async function prefilter(app: App, row: Row, plan: MeetingPlan, fresh: LineRow[], ownerName: string | null): Promise<string | null> {
-  const { decideScene, describeScene } = await import("../../../kernel/asks/decision-log.ts");
+  const { decideScene, describeScene, noJudgeAction } = await import("../../../kernel/asks/decision-log.ts");
   // The newest lines matter most: what was passed over before was judged then.
   const text = fresh.map(lineText).join("\n");
   const tail = text.length > 8000 ? `……\n${text.slice(-8000)}` : text;
@@ -439,10 +439,11 @@ async function prefilter(app: App, row: Row, plan: MeetingPlan, fresh: LineRow[]
       ].filter(Boolean).join(""),
       ...labels,
     }, { timeoutMs: 20_000, ref: `meeting:${row.meeting_id}` });
-    if (!r || r.taken === "yes") return null;
+    if (!r) return noJudgeAction(app, "meeting", "empty") === "skip" ? "预筛没有结论，按设置跳过" : null;
+    if (r.taken === "yes") return null;
     return describeScene(r, labels);
   } catch {
-    return null;
+    return noJudgeAction(app, "meeting", "failed") === "skip" ? "预筛没有结论，按设置跳过" : null;
   }
 }
 

@@ -4,15 +4,16 @@ import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
 import "../../../src/kernel/agent/jobs.ts";
 import { startServer } from "../../../src/app/http/server.ts";
 import { testApp, testLarkConfig } from "../../helpers.ts";
-import { agentProfileSchema } from "../../../src/core/config.ts";
+import { agentProfileSchema, configSchema } from "../../../src/core/config.ts";
 import { all, one, run } from "../../../src/core/db.ts";
 import { setKey } from "../../../src/kernel/agent/ai/ai-keys.ts";
 import { setDecisionFetchForTests } from "../../../src/kernel/asks/decision.ts";
 import { setLarkClient } from "../../../src/adapters/channels/lark/messages/lark-send.ts";
+import { handleCardAction } from "../../../src/adapters/channels/lark/bot/lark-actions.ts";
 import { setFirstLookBudgetForTests } from "../../../src/loops/rules/listen/first-look.ts";
 import { saveProbe } from "../../../src/loops/rules/probes/probes.ts";
 import { receive } from "../../../src/kernel/agent/session/inbox.ts";
-import { createRun, listRuns, startWorker, stopWorker, waitForRun } from "../../../src/kernel/agent/run/runs.ts";
+import { createRun, getRun, listRuns, startWorker, stopWorker, waitForRun } from "../../../src/kernel/agent/run/runs.ts";
 import { releaseAll } from "../../../src/kernel/agent/session/sessions.ts";
 import { addMessage, createThread, threadMessages } from "../../../src/kernel/agent/session/threads.ts";
 import { answerAsk } from "../../../src/kernel/asks/asks.ts";
@@ -115,6 +116,44 @@ describe("持续跟进的规则", () => {
       app.config.agents.profiles = app.config.agents.profiles.filter(p => p.id !== "fake-look");
       setLarkClient(null);
     });
+
+    it("持续跟进默认照常跟，私聊卡片没有接着查", async () => {
+      expect(app.config.firstLook.situationCanContinue).toBe(false);
+      expect(configSchema.safeParse({ firstLook: { situationCanContinue: 1 } }).success).toBe(false);
+      const { context: c } = await saveSituation(app, "owner", { name: "例行核对", note: "核对进度", recognize: "群里说了演练开始", knobs: { firstLook: true } });
+      try {
+        const { instance, runId } = await startSituation(app, "owner", c.id, "项目 A [answered]");
+        const look = await waitForRun(app, lookOf(instance.conversationId)[0].id);
+        expect(look.output.delivered).toMatchObject({ to: "dm" });
+        expect(JSON.stringify(sent)).not.toContain("接着查");
+        expect((await waitForRun(app, runId!)).status).toBe("done");
+      } finally { await deleteSituation(app, "owner", c.id); }
+    }, 90_000);
+
+    it("手工开始的跟进也能从私聊卡片接着查，原会话收到方向，结论回私聊", async () => {
+      const { context: c } = await saveSituation(app, "owner", { name: "查演练日期", note: "核对演练日期", recognize: "群里说了演练开始", knobs: { firstLook: true } });
+      app.config.firstLook.situationCanContinue = true;
+      try {
+        const { instance, runId } = await startSituation(app, "owner", c.id, "项目 A 演练 [answered]");
+        const look = await waitForRun(app, lookOf(instance.conversationId)[0].id);
+        expect((await waitForRun(app, runId!)).status).toBe("done");
+        expect(JSON.stringify(sent)).toContain("接着查");
+        const { messageId } = look.output.delivered as { messageId: string };
+        const click = await handleCardAction(app, { open_message_id: messageId, operator: { open_id: "ou_owner" },
+          action: { form_value: { direction: "核对周三的时间" } } });
+        expect(click.toast.content).toBe("已交给深查");
+        const deep = getRun(app, look.id).output.deep as { runId: string };
+        const handled = await waitForRun(app, deep.runId);
+        expect(handled).toMatchObject({ kind: "ask", status: "done", lane: instance.conversationId });
+        expect(promptsOf().find(p => p.includes("核对周三的时间"))).toContain("快速结论 answered");
+        expect(getRun(app, look.id).output.deepDelivered).toMatchObject({ runId: deep.runId, to: "dm" });
+        expect(JSON.stringify(sent)).toContain("深查结论");
+        expect(listSituations(app, "owner", { contextId: c.id })).toHaveLength(1);
+      } finally {
+        app.config.firstLook.situationCanContinue = false;
+        await deleteSituation(app, "owner", c.id);
+      }
+    }, 90_000);
 
     it("首个规则信号先查再看；答完照常处理，后续信号只跑预查", async () => {
       const { context: c } = await saveSituation(app, "owner", { name: "项目 B 演练", note: "核对项目 B 的演练范围", recognize: "群里说了演练开始",

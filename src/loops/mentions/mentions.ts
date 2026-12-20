@@ -420,10 +420,10 @@ export async function runMentionHandling(ctx: RunContext, inner: (ctx: RunContex
   const timeout = AbortSignal.timeout(minutes * 60_000);
   const notified = () => !!one(app.db, "select 1 from notifications where json_extract(context, '$.runId') = ?", ctx.run.id);
   const found = () => channel.messages(app, m.messageIds);
-  // The owner chose what this run does (decide.ts): no rule stands in its way, and its result is news about the same messages.
-  const decided = !!ctx.run.input.decided;
+  // A choice or a request to investigate on the card is the owner's own, with a new result about the same messages.
+  const requested = !!(ctx.run.input.decided || ctx.run.input.firstLookRequested);
   // Its own (the owner's choice), or handed back by a rule whose run did not finish (rule-return.ts): it does not step aside for a rule.
-  const own = decided || !!ctx.run.input.afterRule;
+  const own = requested || !!ctx.run.input.afterRule;
   const yielded = (rule: { rule: string; waiting: boolean }, when: string) => {
     for (const id of m.messageIds) noteYield(app, { event: id, actor: "mention", to: `规则「${rule.rule}」`, reason: `${when}规则${rule.waiting ? "接下了" : "处理了"}这条消息`, runId: ctx.run.id });
     ctx.event("status", { text: `${when}规则「${rule.rule}」${rule.waiting ? "接下了" : "处理了"}这条消息，这里不再提醒` });
@@ -439,6 +439,8 @@ export async function runMentionHandling(ctx: RunContext, inner: (ctx: RunContex
   }
   try {
     const out = await inner({ ...ctx, signal: AbortSignal.any([ctx.signal, timeout]) });
+    const lookId = ctx.run.input.firstLookRequested;
+    if (typeof lookId === "string") await (await import("./first-look.ts")).resumeDirections(app, lookId, ctx.run.id);
     const output = getRun(app, ctx.run.id).output;
     // A reply drafted for the owner (reply_to_asker in draft mode), not sent yet.
     const held = output.mentionReply as { pending?: string } | undefined;
@@ -478,10 +480,12 @@ export async function runMentionHandling(ctx: RunContext, inner: (ctx: RunContex
       const result = output.mentionResult as MentionResult | undefined;
       const answer = String(out.answer ?? "").trim();
       const text = ownerText(app, result ? result.body : answer === "（没有输出）" ? "" : answer);
+      // The next request on the same card reads this run's answer.
+      if (lookId && result) out.answer = text;
       // The owner answered there themselves while this looked into it: no draft for them to click, and
       // what it found is not a ping — the day's summary, where the send-time check drops what their own
       // words already cover (reply-learn.ts ownerAnswered; the sample says they answered first).
-      const self = !decided && !replied?.via ? ownerAnswered(app, m) : null;
+      const self = !requested && !replied?.via ? ownerAnswered(app, m) : null;
       let rested = "";
       if (self) {
         if (draft) {
@@ -507,7 +511,7 @@ export async function runMentionHandling(ctx: RunContext, inner: (ctx: RunContex
           ask = decide ? (await import("./decide.ts")).askDecision(app, ctx.run.id, m, { title, body, ...decide, links: await cardLinks(app, ctx.run.id) }) : null;
           notify(app, {
             userId,
-            title, body, sourceRefs: decided ? [] : m.refs, runId: ctx.run.id, link: ask ? `#/ui/${ask.id}` : `#/runs/${ctx.run.id}`,
+            title, body, sourceRefs: requested ? [] : m.refs, runId: ctx.run.id, link: ask ? `#/ui/${ask.id}` : `#/runs/${ctx.run.id}`,
             urgency: later ? laterUrgency(app) : m.urgency, agentInitiated: true,
             ...(draft ? { replyDraft: draft } : {}), ...(ask ? { askId: ask.id } : {}),
           });
