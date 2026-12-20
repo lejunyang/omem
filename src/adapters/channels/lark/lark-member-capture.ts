@@ -9,8 +9,8 @@ import { captureSpace, sharedCopyFor } from "../../../kernel/identity/capture-sp
 import { one, run } from "../../../core/db.ts";
 import { json } from "../../../core/util.ts";
 import { larkCli } from "./lark-cli.ts";
-import { mentionIds, messageText, persistChatMessages, timeMs, type LarkMessage } from "./messages/lark-messages.ts";
-import { routeWatchedMessages } from "./messages/lark-watch.ts";
+import { persistChatMessages, timeMs, type LarkMessage } from "./messages/lark-messages.ts";
+import { dispatchLarkMessages } from "./messages/dispatch.ts";
 import { chatListened } from "../../../loops/intake/listen.ts";
 import { docCaptureOf } from "./docs/lark-doc-filter.ts";
 import { captureCalendar, captureMinutes, captureRecentDocs, fetchMessages } from "./lark-personal.ts";
@@ -93,15 +93,7 @@ async function captureChats(app: App, userId: string, touched: Map<string, Set<s
       // A group in someone's 关注 (his own, the owner's) gets what his capture saw first: each message once,
       // whichever path sees it first (lark-watch.ts). Private chats are never in a 关注.
       if (fresh.length && chat.chat_mode !== "p2p" && chatListened(app, chat.chat_id)) {
-        await routeWatchedMessages(app, chat.chat_id, chat.name || chat.chat_id, fresh.map((m) => ({
-          id: m.message_id,
-          time: m.create_time,
-          sender: m.sender?.name ?? m.sender?.id ?? "?",
-          senderId: m.sender?.id,
-          text: messageText(m),
-          topicId: m.thread_id,
-          mentions: mentionIds(m),
-        })));
+        await dispatchLarkMessages(app, { route: "member", userId, chatId: chat.chat_id, name: chat.name || chat.chat_id, messages: fresh });
       }
     } catch (e) {
       console.warn(`[omem] 读取 ${userName(app, userId)} 的飞书会话失败 ${chat.name ?? chat.chat_id}：${(e as Error).message}`);
