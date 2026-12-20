@@ -110,7 +110,7 @@ export function registerReplyCases(fixture: MentionFixture) {
   };
   const sample = (id: string) => one<{ decision: string | null; reason: string | null; note: string | null; owner_reply: string | null }>(app.db, "select decision, reason, note, owner_reply from reply_samples where handle_run = ?", id)!;
 
-  it("draft card: 不发 says why in a dropdown with a sentence, says what it does from now on; old drop:<reason> buttons still work", async () => {
+  it("draft card: 不发 says why in a dropdown with a sentence, says what it does from now on", async () => {
     testLarkConfig(app).enabled = true;
     app.config.mentions.reply.lark.group = "draft";
     run(app.db, "insert into kv(key,value) values('lark_owner_chat','oc_owner') on conflict(key) do update set value = excluded.value");
@@ -137,10 +137,10 @@ export function registerReplyCases(fixture: MentionFixture) {
     const none = JSON.stringify(await click(b.r.messageId, { tag: "button", name: "drop", value: {}, form_value: { reply: "周四可以。", reason: "", why: "" } }));
     expect(none).toContain("决定不发（不用回）");
     expect(none).toContain("再有 4 次就先停 7 天不拟");
-    // A card from before: its own 不发：太啰嗦 button.
+    // The question's own 不发 form also records its choice.
     const c = await draftOnCard("周四可以上线，已经确认过排期。");
-    const old = JSON.stringify(await click(c.r.messageId, { tag: "button", value: { action: "drop:verbose" } }));
-    expect(old).toContain("决定不发（太啰嗦）");
+    const verbose = JSON.stringify(await click(c.r.messageId, { tag: "button", name: "submit", form_value: { f_send: "不发", f_reason: "太啰嗦" } }));
+    expect(verbose).toContain("决定不发（太啰嗦）");
     expect(sample(c.id)).toMatchObject({ decision: "dropped", reason: "verbose" });
     app.config.mentions.reply.lark.group = "off";
     freshLadder();
@@ -165,6 +165,8 @@ export function registerReplyCases(fixture: MentionFixture) {
       await ownerWrites(`周四吧 ${i}`);
       await vi.waitFor(() => expect(one<{ status: string }>(app.db, "select status from card_interactions where id = ?", last!.r.id)!.status).toBe("done"));
       await vi.waitFor(() => expect(sent.length).toBeGreaterThan(before));
+      await vi.waitFor(() => expect(one(app.db, "select status, json_extract(context,'$.lapsed') reason from asks where id=(select json_extract(payload,'$.askId') from card_interactions where id=?)", last!.r.id))
+        .toEqual({ status: "cancelled", reason: "本人在那里自己回了" }));
       const patched = sent[sent.length - 1];
       expect(patched.to).toBe(`patch:${last.r.messageId}`);
       expect(patched.content).toContain("你已经自己回了");
@@ -177,7 +179,7 @@ export function registerReplyCases(fixture: MentionFixture) {
     // The fifth in a row: drafts rest for group chats, said once on that card with a way back.
     expect(sent[sent.length - 1].content).toContain("还是继续拟");
     expect(replyRest(app, "lark", "group")).toBeTruthy();
-    const undo = one<{ message_id: string }>(app.db, "select message_id from card_interactions where json_extract(payload, '$.legacyPurpose') = 'mention-reply-rest' and status = 'open' and run_id = ?", last!.id)!;
+    const undo = one<{ message_id: string }>(app.db, "select message_id from card_interactions where (select json_extract(context,'$.handler') from asks where id=json_extract(card_interactions.payload,'$.askId')) = 'mention-reply-rest' and status = 'open' and run_id = ?", last!.id)!;
     const back = JSON.stringify(await handleCardAction(app, { operator: { open_id: "ou_owner" }, context: { open_message_id: undo.message_id }, action: { tag: "button", value: { action: "keep-drafting" } } }));
     expect(back).toContain("照常拟回复");
     expect(back).not.toContain("keep-drafting");
@@ -210,7 +212,7 @@ export function registerReplyCases(fixture: MentionFixture) {
     const n = notifiedBy(h.id)!;
     expect(JSON.parse(n.context).replyDraft).toBeUndefined();
     expect(JSON.parse(n.context).urgency).toMatch(/later|silent/);
-    expect(one(app.db, "select 1 from card_interactions where purpose = 'mention-reply' and run_id = ?", h.id)).toBeUndefined();
+    expect(one(app.db, "select 1 from card_interactions c join asks a on a.id=json_extract(c.payload,'$.askId') where c.purpose='ask' and json_extract(a.context,'$.handler')='mention-reply' and c.run_id=?", h.id)).toBeUndefined();
     expect(sample(h.id)).toMatchObject({ decision: "preempted", owner_reply: "按行算" });
     app.config.mentions.reply.lark.group = "off";
     freshLadder();
@@ -233,7 +235,7 @@ export function registerReplyCases(fixture: MentionFixture) {
     expect(getRun(app, h.id).output.mentionReply).toEqual({ pending: "按未发货的行算，已发货的不退。" });
     expect(JSON.parse(notifiedBy(h.id)!.context).replyDraft).toBe("按未发货的行算，已发货的不退。");
     // No card of the handling's own: the reminder (the channel's sink) is the one message.
-    expect(one(app.db, "select 1 from card_interactions where purpose = 'mention-reply' and run_id = ?", h.id)).toBeUndefined();
+    expect(one(app.db, "select 1 from card_interactions c join asks a on a.id=json_extract(c.payload,'$.askId') where c.purpose='ask' and json_extract(a.context,'$.handler')='mention-reply' and c.run_id=?", h.id)).toBeUndefined();
     app.config.agents.default = "handle-reply-quiet";
     const m2 = msg("@勒 退款口径？", { thread_id: "omt_d2" });
     store([m2]);
@@ -241,7 +243,7 @@ export function registerReplyCases(fixture: MentionFixture) {
     await waitForRun(app, h2.id);
     expect(getRun(app, h2.id).output.mentionReply).toMatchObject({ dropped: "按未发货的行算。" });
     expect(notifiedBy(h2.id)).toBeUndefined();
-    expect(one(app.db, "select 1 from card_interactions where purpose = 'mention-reply' and run_id = ?", h2.id)).toBeUndefined();
+    expect(one(app.db, "select 1 from card_interactions c join asks a on a.id=json_extract(c.payload,'$.askId') where c.purpose='ask' and json_extract(a.context,'$.handler')='mention-reply' and c.run_id=?", h2.id)).toBeUndefined();
     app.config.mentions.reply.lark.group = "off";
     app.config.agents.default = "handle";
   }, 90000);

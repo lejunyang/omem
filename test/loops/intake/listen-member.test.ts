@@ -174,7 +174,7 @@ describe("成员的观察，同一个群只分诊一次", () => {
     expect(out.isError).toBe(false);
     // Nothing went to the group: one card, to her in private, only she may press it.
     expect(posted.map((p) => [p.to, p.type])).toEqual([["ou_ann", "interactive"]]);
-    expect(one<{ allowed: string; chat_id: string | null }>(app.db, "select allowed, chat_id from card_interactions where purpose = 'watch-draft' or (purpose = 'ask' and json_extract(payload, '$.legacyPurpose') = 'watch-draft') order by created_at desc limit 1")).toEqual({ allowed: JSON.stringify(["ou_ann"]), chat_id: null });
+    expect(one<{ allowed: string; chat_id: string | null }>(app.db, "select allowed, chat_id from card_interactions where purpose = 'watch-draft' or (purpose = 'ask' and (select json_extract(context,'$.handler') from asks where id=json_extract(card_interactions.payload,'$.askId')) = 'watch-draft') order by created_at desc limit 1")).toEqual({ allowed: JSON.stringify(["ou_ann"]), chat_id: null });
     // Not another group (though the run may post there), and no cards at all.
     expect((await callTool(handler, "lark_send", { chat_id: "oc_bot", markdown: "顺便说一句" })).text).toContain("成员的关注只能在它的群里回复文字");
     expect((await callTool(handler, "lark_card", { chat_id: "oc_cap", title: "卡", blocks: [{ markdown: "x" }] })).text).toContain("不可用");

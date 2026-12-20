@@ -6,6 +6,7 @@ export type CardActionResult = { toast: { type: string; content: string }; card?
 export type CardActionContext = {
   app: App;
   inter: Interaction;
+  askHandler?: string | null;
   operator: string;
   operatorUser: () => string | null;
   messageId: string;

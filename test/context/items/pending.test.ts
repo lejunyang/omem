@@ -37,7 +37,7 @@ describe("pending actions", () => {
     const recentDraft = new Date(Date.now() - 86_400_000).toISOString();
     const oldDraft = new Date(Date.now() - 3 * 86_400_000).toISOString();
     run(app.db, "insert into card_interactions(id,purpose,created_at) values('old-draft','draft',?)", oldDraft);
-    for (const [n, purpose] of ["draft", "mention-reply", "watch-draft", "meeting-answer", "draft"].entries()) {
+    for (const [n, purpose] of ["draft", "watch-draft", "meeting-answer", "draft"].entries()) {
       run(app.db, "insert into card_interactions(id,purpose,created_at) values(?,?,?)", `recent-${n}`, purpose, recentDraft);
     }
     for (const id of ["a", "b"])
@@ -71,8 +71,12 @@ describe("pending actions", () => {
     expect((await workOverview(app, "owner")).waiting.candidates).toEqual([]);
   });
   it("groups only the last two days of drafts by purpose", async () => {
-    expect(via("draft")).toHaveLength(4);
-    expect(via("draft")).toContainEqual(expect.objectContaining({ id: "draft:draft", count: 2 }));
+    const recent = new Date(Date.now() - 86_400_000).toISOString();
+    run(app.db, `insert into asks(id,kind,status,created_at,context) values('reply','question','pending',?,'{"handler":"mention-reply","notificationOnly":true}')`, recent);
+    run(app.db, `insert into card_interactions(id,purpose,payload,created_at) values('reply-card','ask','{"askId":"reply"}',?)`, recent);
+    const drafts = (await pendingActions(app, "owner")).filter(a => a.via === "draft");
+    expect(drafts).toHaveLength(4);
+    expect(drafts).toContainEqual(expect.objectContaining({ id: "draft:draft", count: 2 }));
     expect((await workOverview(app, "owner")).waiting.drafts).toBe(5);
   });
   it("includes cross-space update proposals still waiting for a look", () => expect(via("item-update")).toMatchObject([{ id: "item-update:u", lineId: "line" }]));

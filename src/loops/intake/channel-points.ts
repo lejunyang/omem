@@ -66,9 +66,8 @@ export type IntakeCards = {
   deliver(target: IntakeTarget, content: IntakeContent, delivery?: IntakeDelivery): Promise<{ messageId: string }>;
 };
 
-/** Business-owned card restoration and decisions; adapters keep transport and rendering. */
+/** Business-owned card decisions; adapters keep transport and rendering. */
 export type IntakeCardBehavior = {
-  restore(app: App, payload: Record<string, unknown>, userId: string): IntakeQuestion | null;
   decide(app: App, payload: Record<string, unknown>, action: string, form: Record<string, unknown> | null, by: string): Promise<Record<string, unknown>>;
 };
 export const intakeCardBehaviors = new Map<string, IntakeCardBehavior>();

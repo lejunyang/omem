@@ -65,7 +65,7 @@ function setup() {
   setLarkCliForTests(async () => ({ ok: true, data: {} }));
   const ephemeral = () => calls.filter((c) => c.url === "/open-apis/ephemeral/v1/send");
   const joins = () => calls.filter((c) => c.url.endsWith("/bots/join"));
-  const asked = () => all<{ message_id: string; payload: string }>(app.db, "select message_id, coalesce((select json_extract(context, '$.payload') from asks where id = json_extract(card_interactions.payload, '$.askId')), payload) as payload from card_interactions where purpose = 'listen-meeting' or (purpose = 'ask' and json_extract(payload, '$.legacyPurpose') = 'listen-meeting') order by rowid");
+  const asked = () => all<{ message_id: string; payload: string }>(app.db, "select message_id, coalesce((select json_extract(context, '$.payload') from asks where id = json_extract(card_interactions.payload, '$.askId')), payload) as payload from card_interactions where purpose = 'listen-meeting' or (purpose = 'ask' and (select json_extract(context,'$.handler') from asks where id=json_extract(card_interactions.payload,'$.askId')) = 'listen-meeting') order by rowid");
   const click = (messageId: string, action: string) => handleCardAction(app, { operator: { open_id: "ou_owner" }, context: { open_message_id: messageId }, action: { tag: "button", value: { action } } });
   const cases = (contextId: string) => all<{ decision: string; reason: string | null; ask: string; source: string; chat_kind: string }>(app.db, "select decision, reason, ask, source, chat_kind from reply_samples where context_id = ? order by rowid", contextId);
   return { app, calls, cards, botEvents, ephemeral, joins, asked, click, cases };

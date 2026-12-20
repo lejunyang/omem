@@ -1,5 +1,5 @@
 -- 由 node scripts/sql-pg-schema.ts 生成；不要手改。
--- SQLite 最终结构版本 297；PostgreSQL 16+。先安装 compat.sql。
+-- SQLite 最终结构版本 298；PostgreSQL 16+。先安装 compat.sql。
 begin;
 
 -- table: agent_hosts
@@ -845,11 +845,11 @@ CREATE INDEX browser_watches_rule on browser_watches(rule_id);
 -- index: browser_watches_url
 CREATE INDEX browser_watches_url on browser_watches(user_id,url_key,created_at);
 
+-- index: pending_drafts
+CREATE INDEX pending_drafts on card_interactions(status,created_at desc,purpose);
+
 -- index: card_ask_id
 CREATE INDEX card_ask_id on card_interactions(omem_compat.json_extract(payload,'$.askId')) where purpose='ask';
-
--- index: pending_drafts
-CREATE INDEX pending_drafts on card_interactions(created_at desc) where status='open' and purpose in ('draft','mention-reply','watch-draft','meeting-answer');
 
 -- index: card_interactions_msg
 CREATE INDEX card_interactions_msg on card_interactions(message_id);

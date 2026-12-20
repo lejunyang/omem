@@ -14,7 +14,7 @@ import { testApp } from "../../../helpers.ts";
 
 const purposes = [
   "supervisor", "ask", "guest-approval", "meeting-join", "listen-meeting", "meeting-answer",
-  "rule-script", "command-gate", "mention-reply", "mention-reply-rest",
+  "rule-script", "command-gate",
   "watch-brief", "watch-draft", "watch-promote", "probe-proposal", "first-look", "draft", "agent", "model",
 ];
 const directory = new URL("../../../../src/adapters/channels/lark/bot/actions/", import.meta.url);

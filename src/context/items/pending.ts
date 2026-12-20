@@ -181,7 +181,7 @@ export async function pendingView(app: App, userId: string) {
     const draftSince = new Date(Date.now() - 2 * 86_400_000).toISOString();
     const cards = rows<{ purpose: string; at: string; count: number }>(`select purpose,max(at) at,count(*) count from (
       select c.purpose,c.created_at at from card_interactions c left join runs r on r.id=c.run_id left join conversations t on t.id=c.conversation_id
-      where c.status='open' and c.purpose in ('draft','mention-reply','watch-draft','meeting-answer')
+      where c.status='open' and c.purpose in ('draft','watch-draft','meeting-answer')
         and c.created_at >= ? and coalesce(r.user_id,t.user_id,'owner')=? and ${visible("r.space_id")} and ${visible("t.space_id")}
       union all
       select json_extract(a.context,'$.handler'),c.created_at from asks a join card_interactions c on c.purpose='ask' and json_extract(c.payload,'$.askId')=a.id

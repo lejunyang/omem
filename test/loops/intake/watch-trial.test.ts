@@ -34,7 +34,7 @@ function fakeClient() {
 afterEach(() => setLarkClient(null));
 
 const BRIEF = { handle: ["用户报的页面问题，带 UID 或截图的"], skip: ["问本人或要本人拍板的", "找别人或别的机器人的"], valid: "有日志或代码依据，说得出原因或该找谁" };
-const cardOf = (app: ReturnType<typeof testApp>, purpose: string) => one<{ message_id: string }>(app.db, "select message_id from card_interactions where purpose = ? or (purpose = 'ask' and json_extract(payload, '$.legacyPurpose') = ?) order by rowid desc limit 1", purpose, purpose)!.message_id;
+const cardOf = (app: ReturnType<typeof testApp>, purpose: string) => one<{ message_id: string }>(app.db, "select message_id from card_interactions where purpose = ? or (purpose = 'ask' and (select json_extract(context,'$.handler') from asks where id=json_extract(card_interactions.payload,'$.askId')) = ?) order by rowid desc limit 1", purpose, purpose)!.message_id;
 const click = (app: ReturnType<typeof testApp>, messageId: string, action: Record<string, unknown>) =>
   handleCardAction(app, { operator: { open_id: "ou_owner" }, context: { open_message_id: messageId }, action } as never);
 const ctxOf = (app: ReturnType<typeof testApp>) => contextsOfChat(app, "oc_oncall")[0];

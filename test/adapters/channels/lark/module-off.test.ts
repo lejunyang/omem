@@ -16,10 +16,8 @@ import { boot } from "../../../../src/main.ts";
 import { scheduleScout } from "../../../../src/adapters/channels/lark/docs/lark-knowledge.ts";
 import { larkModule } from "../../../../src/adapters/channels/lark/module.ts";
 import type { ModuleManifest } from "../../../../src/kernel/modules/manifest.ts";
-import { migrateLegacyCards, registerLegacyCard, type LegacyCard } from "../../../../src/adapters/channels/lark/cards/legacy-cards.ts";
-import { getInteraction, recordInteraction, type Interaction } from "../../../../src/adapters/channels/lark/messages/lark-send.ts";
+import { getInteraction, recordInteraction } from "../../../../src/adapters/channels/lark/messages/lark-send.ts";
 import { setLarkCliForTests } from "../../../../src/adapters/channels/lark/lark-cli.ts";
-import { askHandlers, registerAskHandler } from "../../../../src/kernel/asks/handlers.ts";
 import { stopWorker, waitForRun } from "../../../../src/kernel/agent/run/runs.ts";
 import { loadRole } from "../../../../src/kernel/agent/load-role.ts";
 import { listRoleStates } from "../../../../src/kernel/agent/prompt/builtin-roles.ts";
@@ -318,32 +316,15 @@ it("多设备 HTTP 入口随模块关闭和重开，七种消息查询保持只�
 
 const larkKinds = ["guest", "lark-command", "lark-resource-parse", "curate", "kb-scout"];
 const larkSchedules = ["lark-curate", "lark-docs-watch", "lark-readers", "lark-poll", "lark-kb-discover", "lark-kb-read"];
-/** A card kind and a handler only these tests know: no business card is involved. */
-const PURPOSE = "test-module-start" as Interaction["purpose"];
-const HANDLER = "test-module-start-send";
 
-/** A converter for PURPOSE that records when it runs; the card goes to 小王 (ou_wang). */
-function fakeConverter() {
-  registerAskHandler(HANDLER, async () => {});
-  const off = registerLegacyCard({
-    purpose: PURPOSE,
-    convert: (_app, row) => {
-      sdk.order.push("convert");
-      return { create: { userId: "wang", runId: row.runId, question: "要发这条草稿吗？", options: [{ label: "发送" }, { label: "不发" }], context: { handler: HANDLER } } };
-    },
-    click: (_row, action) => action,
-  } satisfies LegacyCard);
-  return () => { off(); askHandlers.delete(HANDLER); };
-}
-function oldCard(app: ReturnType<typeof testApp>) {
+function draftCard(app: ReturnType<typeof testApp>) {
   createUser(app, { id: "wang", name: "小王" });
   linkIdentity(app, "wang", "lark", "ou_wang", { kind: "alias" });
-  return recordInteraction(app, { messageId: "om_old_card", chatId: "oc_group", conversationId: null, runId: null, purpose: PURPOSE, allowed: ["ou_wang"], payload: { text: "今天下午三点开会" } });
+  return recordInteraction(app, { messageId: "om_draft", chatId: "oc_group", conversationId: null, runId: null, purpose: "draft", allowed: ["ou_wang"], payload: { text: "今天下午三点开会" } });
 }
 
-it("开着时经真实的模块 start 先换绑旧卡再建长连接，停止时清掉定时器并断开机器人", async () => {
+it("模块 start 建长连接时保留草稿卡，停止时清掉定时器并断开机器人", async () => {
   const app = testApp();
-  const undo = fakeConverter();
   setLarkCliForTests(async () => ({}));
   vi.stubEnv(testLarkConfig(app).appSecretEnv, "demo-secret");
   Object.assign(testLarkConfig(app), { enabled: true, appId: "cli_demo", ownerOpenId: "ou_owner", bots: [] });
@@ -352,16 +333,14 @@ it("开着时经真实的模块 start 先换绑旧卡再建长连接，停止时
   const intervals = vi.spyOn(globalThis, "setInterval");
   const cleared = vi.spyOn(globalThis, "clearInterval");
   try {
-    const card = oldCard(app);
-    // The row as the bot finds it when the connection starts: rebinding has already returned.
+    const card = draftCard(app);
     let purpose: string | undefined;
     sdk.atConnect.push(() => { purpose = getInteraction(app, card)!.purpose; });
     const before = intervals.mock.results.length;
     const stop = await larkModule.start!({ app, background: true });
     await startBot.mock.results[0].value;
-    expect(sdk.order).toEqual(["convert", "client", "connect"]);
-    expect(purpose).toBe("ask");
-    expect(migrateLegacyCards(app)).toEqual({ moved: 0, kept: 0, failed: 0 });
+    expect(sdk.order).toEqual(["client", "connect"]);
+    expect(purpose).toBe("draft");
     const mine = intervals.mock.results.slice(before, before + 4).map(r => r.value);
     expect(intervals.mock.calls.slice(before, before + 4).map(c => c[1])).toEqual([60_000, 60_000, 15_000, 60_000]);
     expect(typeof stop).toBe("function");
@@ -377,7 +356,6 @@ it("开着时经真实的模块 start 先换绑旧卡再建长连接，停止时
     cleared.mockRestore();
     vi.unstubAllEnvs();
     setLarkCliForTests(null);
-    undo();
     app.db.close();
   }
 }, 30_000);
@@ -424,8 +402,7 @@ it("关着重启：六种定时不列出、模块 start 不调、旧名的排队
   run(prepared.db, "insert into wiki_spaces(id,name,discovered_at,updated_at) values(?,?,?,?)", "kb-example", "示例知识库", now(), now());
   saveRoleOverride(prepared, "curator", "---\ndescription: 自定义群筛选\ntools: [search]\n---\n只筛选有待决事项的群。\n");
   saveRoleOverride(prepared, "kb-scout", "---\ndescription: 给飞书知识库提归属建议\ntools: [search]\n---\n只按本人写的方向提建议。\n");
-  const undo = fakeConverter();
-  const card = oldCard(prepared);
+  const card = draftCard(prepared);
   sdk.order.length = 0;
   const insertOld = (app: ReturnType<typeof testApp>, kind: string, input: Record<string, unknown> = {}, spaceId: string | null = "personal") => {
     const id = `old-${kind}-${Math.random().toString(36).slice(2, 8)}`;
@@ -443,7 +420,7 @@ it("关着重启：六种定时不列出、模块 start 不调、旧名的排队
   try {
     expect(start).not.toHaveBeenCalled();
     expect(sdk.order).toEqual([]);
-    expect(getInteraction(app, card)!.purpose).toBe(PURPOSE);
+    expect(getInteraction(app, card)!.purpose).toBe("draft");
     for (const id of queued) expect(await waitForRun(app, id)).toMatchObject({ status: "cancelled", error: "模块 lark 已关闭" });
     const ids = () => listSchedules(app).map(s => s.id);
     for (const id of larkSchedules) {
@@ -491,7 +468,6 @@ it("关着重启：六种定时不列出、模块 start 不调、旧名的排队
     stopWorker();
     start.mockRestore();
     setLarkCliForTests(null);
-    undo();
     await server.close();
     app.db.close();
   }

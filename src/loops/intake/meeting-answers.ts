@@ -419,7 +419,4 @@ export function answersText(row: Pick<Meeting, "answers">) {
 registerIntakeHandler("meeting-answer", async (app, p, action) => {
   const spec = await decideMeetingAnswer(app, p as DraftPayload, action);
   return intakeCards()!.render("meeting-answer-build", { spec });
-}, (_app, p, userId) => {
-  if (!["meetingId", "topic", "botName", "runId", "asker", "question", "answer"].every(key => typeof p[key] === "string") || typeof p.bot !== "string") return null;
-  return meetingAnswerQuestion(userId, p as DraftPayload);
 });

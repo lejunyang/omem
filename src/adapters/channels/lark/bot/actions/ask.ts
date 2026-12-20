@@ -1,4 +1,5 @@
-import { getInteraction } from "../../messages/lark-send.ts";
+import { supervisorOperations } from "../../hooks/supervise.ts";
+import { intakeCardClick } from "../../hooks/intake-meetings.ts";
 import { handleFirstLook } from "./rules-cards.ts";
 import { MENTION_CONTINUE } from "../../hooks/rules-cards.ts";
 import { rawCard, safeJson, loadLongTaskCard, type CardActionContext, type CardActionHandlers } from "./shared.ts";
@@ -8,22 +9,26 @@ export const actionHandlers = {
 } satisfies CardActionHandlers;
 
 async function handleAsk(context: CardActionContext) {
-  const { app, operator, operatorUser, action, named } = context;
-  let { inter, value } = context;
+  const { app, inter, askHandler, operator, operatorUser, action, named } = context;
+  let { value } = context;
   if (action.name === MENTION_CONTINUE) return handleFirstLook(context);
   // A question, suggested step or approval (agents/asks.ts): answered here, no agent turn of its own.
   const { handleAskAction, handleAskJoin } = await import("../../cards/lark-asks.ts");
   let formValue = typeof action.form_value === "string" ? safeJson(action.form_value) : action.form_value;
   let name: string | undefined = named?.[1] ?? action.name;
-  const legacyPurpose = (inter.payload as { legacyPurpose?: unknown }).legacyPurpose;
-  if (typeof legacyPurpose === "string") {
-    // An old card rebound to a question (cards/legacy-cards.ts): a duplicate question pulled in meanwhile
-    // is settled first, then the click on its old buttons is put the way the question's card says it.
-    const { settleLegacyCard, legacyCardFor, legacyRow } = await import("../../cards/legacy-cards.ts");
-    settleLegacyCard(app, inter.id);
-    inter = getInteraction(app, inter.id) ?? inter;
-    const card = legacyCardFor(legacyPurpose);
-    if (card && !askCardClick(name, value, formValue)) ({ name, value, formValue } = card.click(legacyRow(app, inter), { name, value, formValue }));
+  // Custom renderers use their own button values and field names. Route them by the question's handler.
+  if (askHandler && !askCardClick(name, value, formValue)) {
+    if (askHandler === "mention-reply") {
+      const { draftCardClick } = await import("../../messages/mention-reply.ts");
+      formValue = draftCardClick(name, formValue);
+    } else if (askHandler === "mention-reply-rest") {
+      name = "opt_0";
+    } else if (askHandler === "supervisor") {
+      const op = supervisorOperations[value?.action as keyof typeof supervisorOperations];
+      if (op) value = { action: `long-task:${op}:${inter.payload.longTaskId}` };
+    } else {
+      ({ name, value, formValue } = intakeCardClick(askHandler, { name, value, formValue }));
+    }
   }
   const by = operatorUser() ?? operator;
   // A button beside the answer (ui.actions): it does its own thing and the question stays open, card as it is.
