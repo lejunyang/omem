@@ -185,8 +185,9 @@ language sql immutable as $$
   ) e
 $$;
 -- Only a numeric column gives the extracted value numeric affinity. Against a
--- constant or an expression even numeric-looking strings sort above numbers.
-create function omem_compat.json_compare(doc jsonb, path_arg text, rhs anyelement, op text, numeric_affinity boolean) returns boolean
+-- constant or an expression the translator omits the flag. Keep the RHS type
+-- so a bigint never rounds to double precision during overload resolution.
+create function omem_compat.json_compare(doc jsonb, path_arg text, rhs anyelement, op text, numeric_affinity boolean default false) returns boolean
 language plpgsql immutable as $$
 declare value jsonb; comparison integer; n numeric;
 begin
@@ -203,16 +204,8 @@ begin
   return case op when '=' then comparison=0 when '!=' then comparison<>0 when '<>' then comparison<>0
     when '<' then comparison<0 when '>' then comparison>0 when '<=' then comparison<=0 when '>=' then comparison>=0 end;
 end $$;
-create function omem_compat.json_compare(doc text, path_arg text, rhs anyelement, op text, numeric_affinity boolean) returns boolean
+create function omem_compat.json_compare(doc text, path_arg text, rhs anyelement, op text, numeric_affinity boolean default false) returns boolean
 language sql immutable as $$ select omem_compat.json_compare(doc::jsonb, path_arg, rhs, op, numeric_affinity) $$;
-create function omem_compat.json_compare(doc text, path_arg text, rhs numeric, op text) returns boolean
-language sql immutable as $$ select omem_compat.json_compare(doc::jsonb, path_arg, rhs, op, false) $$;
-create function omem_compat.json_compare(doc text, path_arg text, rhs double precision, op text) returns boolean
-language sql immutable as $$ select omem_compat.json_compare(doc::jsonb, path_arg, rhs, op, false) $$;
-create function omem_compat.json_compare(doc text, path_arg text, rhs bigint, op text) returns boolean
-language sql immutable as $$ select omem_compat.json_compare(doc, path_arg, rhs::numeric, op) $$;
-create function omem_compat.json_compare(doc text, path_arg text, rhs integer, op text) returns boolean
-language sql immutable as $$ select omem_compat.json_compare(doc, path_arg, rhs::numeric, op) $$;
 -- Against a TEXT column SQLite applies text affinity to json_extract's value: a JSON number compares as its
 -- text, strings compare bytewise (BINARY), objects and arrays as their JSON text.
 create function omem_compat.json_compare(doc text, path_arg text, rhs text, op text) returns boolean
@@ -425,14 +418,6 @@ create function omem_compat.json_minify(value text) returns text
 language sql immutable strict as $$ select omem_compat.json(value) $$;
 create function omem_compat.json_text(doc jsonb, path_arg text, entry_key text default null, field_arg text default null) returns text
 language sql immutable as $$ select omem_compat.json_text(doc::text, path_arg, entry_key, field_arg) $$;
-create function omem_compat.json_compare(doc jsonb, path_arg text, rhs numeric, op text) returns boolean
-language sql immutable as $$ select omem_compat.json_compare(doc::text, path_arg, rhs, op) $$;
-create function omem_compat.json_compare(doc jsonb, path_arg text, rhs double precision, op text) returns boolean
-language sql immutable as $$ select omem_compat.json_compare(doc::text, path_arg, rhs, op) $$;
-create function omem_compat.json_compare(doc jsonb, path_arg text, rhs bigint, op text) returns boolean
-language sql immutable as $$ select omem_compat.json_compare(doc::text, path_arg, rhs::numeric, op) $$;
-create function omem_compat.json_compare(doc jsonb, path_arg text, rhs integer, op text) returns boolean
-language sql immutable as $$ select omem_compat.json_compare(doc::text, path_arg, rhs::numeric, op) $$;
 create function omem_compat.json_compare(doc jsonb, path_arg text, rhs text, op text) returns boolean
 language sql immutable as $$ select omem_compat.json_compare(doc::text, path_arg, rhs, op) $$;
 

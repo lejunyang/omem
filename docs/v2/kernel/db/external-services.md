@@ -177,7 +177,7 @@ PostgreSQL 上 JSON 列用原生 jsonb，读 JSON 不用再把文本解析一遍
 
 检索漏斗仍过不了测试的 1 秒线：60 万个元素逐个展开，json_each 每行要走对象、数组、标量三个分支（还有一层 Memoize），`json_extract` 的取值和判类型比原生 `->>` 慢几倍；物化的 `logs` CTE 复制六万行 jsonb 约 160 ms。
 
-**已有的库**：升级脚本 `schema/postgres/migrations/0279.sql`（SQLite 第 279 版迁移只是占位）。先删依赖这些列的视图和这些表上的索引（索引条件是按 text 存的，换类型时 PostgreSQL 重新解析会遇到 `jsonb = text`），再 `alter column … type jsonb using …::jsonb`，最后按基线重建索引和视图，并更新检索记录的触发器。有一行不是 JSON（或含 `\u0000`、落单的代理项；升级前写进 text 列的旧值可能有）时整个脚本失败、库不变。大库上要重写这些表，期间写入要等。
+第 296 版 PostgreSQL 基线直接创建 jsonb 列及相关索引和视图。初始化时再用 `triggers.sql` 安装触发器。后续结构变更从 `0297.sql` 开始逐版执行。
 
 ### 第 1 步的入口与保留项（2026-12-05）
 
