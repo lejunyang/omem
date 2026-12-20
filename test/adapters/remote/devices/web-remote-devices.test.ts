@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { addressProblem, canShowRemote, canStartRemote, deviceFormat, deviceLine, deviceName, deviceState, expiresIn, kindIcon, sortDevices } from "../../../../web/src/modules/remote/lib/devices.ts";
+import { addressProblem, canShowRemote, canStartRemote, deviceFormat, deviceLine, deviceName, deviceState, expiresIn, kindIcon, remoteKinds, sortDevices } from "../../../../web/src/modules/remote/lib/devices.ts";
 
 describe("device sessions on the remote page (web/src/modules/remote/lib/devices.ts)", () => {
   it("只装设备工具时，本人能开设备，成员要有可见的设备会话才能进入", () => {
@@ -11,7 +11,19 @@ describe("device sessions on the remote page (web/src/modules/remote/lib/devices
     expect(canShowRemote({ available: true })).toBe(true);
     expect(canShowRemote({ available: false })).toBe(false);
     expect(canShowRemote({ available: false, emulator: true })).toBe(true);
-    expect(canStartRemote({ available: false, emulator: true })).toBe(false);
+    expect(canStartRemote({ available: false, emulator: true })).toBe(true);
+  });
+
+  it("按当前用户能打开的内容提供设备、浏览器和桌面入口", () => {
+    const device = { available: true, providers: true };
+    const member = { available: false, device };
+    expect(canShowRemote(member)).toBe(true);
+    expect(canStartRemote(member)).toBe(true);
+    expect(remoteKinds(member).map(k => k.value)).toEqual(["device"]);
+    expect(remoteKinds({ available: true, emulator: true }).map(k => k.value)).toEqual(["device"]);
+    expect(remoteKinds({ available: true, emulator: true, mayBrowse: true }).map(k => k.value)).toEqual(["browser", "device"]);
+    expect(remoteKinds({ ...member, desktop: true }).map(k => k.value)).toEqual(["browser", "desktop", "device"]);
+    expect(remoteKinds({ available: false, sessions: [{ kind: "device" }] })).toEqual([]);
   });
 
   it("成员有浏览器权限但机器只装了 aactl 时，能看交来的手机，不能新建会话", () => {

@@ -342,7 +342,7 @@ describe("remote Android device sessions", () => {
     writeFileSync(join(dir, "server.mjs"), `
       import { writeFileSync } from "node:fs";
       export default api => api.deviceProvider({
-        id: "pool", label: "隔离设备池",
+        id: "pool", label: "隔离设备池", access: "members",
         async list(ctx) { return [{ key: "usb", label: ctx.userId }]; },
         async acquire(ctx, { key }) { return { key, label: ctx.userId, adb: "demo-usb" }; },
         async release(ctx, { key }) {
@@ -355,6 +355,10 @@ describe("remote Android device sessions", () => {
       expect((await trustPlugin(app, "isolateddemo", "isolated")).runMode).toBe("isolated");
       const { providers } = await (await api("/devices")).json();
       expect(providers).toContainEqual({ id: "isolateddemo:pool", label: "隔离设备池", offers: [{ key: "usb", label: "owner" }] });
+      run(app.db, "insert into member_capability_overrides(user_id,capability,scope_kind,scope_id,effect,created_at,created_by) values(?,'remote.devices','global','','allow','','owner')", member);
+      expect(await (await api("/devices", "GET", undefined, token)).json()).toEqual({
+        devices: [], providers: [{ id: "isolateddemo:pool", label: "隔离设备池", offers: [{ key: "usb", label: member }] }],
+      });
       const before = commands().length;
       const s = await (await open({ provider: "isolateddemo:pool", key: "usb" })).json();
       expect(s.device).toEqual({ serial: "demo-usb", model: "示例手机", provider: "isolateddemo:pool", expiresAt: null });
@@ -369,6 +373,9 @@ describe("remote Android device sessions", () => {
       expect(reopened.device?.serial).toBe("demo-usb");
       untrustPlugin(app, "isolateddemo");
       expect((await api(`/sessions/${reopened.id}/view`, "POST")).status).toBe(404);
-    } finally { forgetPlugin("isolateddemo"); }
+    } finally {
+      run(app.db, "delete from member_capability_overrides where user_id=? and capability='remote.devices'", member);
+      forgetPlugin("isolateddemo");
+    }
   });
 });

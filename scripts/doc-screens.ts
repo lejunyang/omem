@@ -3297,7 +3297,7 @@ const shots: { name: string; path: string; width?: number; dark?: boolean; space
   } },
   { name: "remote-emulator", path: "/remote/emulator", before: async p => {
     await p.route("**/api/emulator/status", r => r.fulfill({ json: {
-      installed: true, host: true, network: true, chromium: true, version: "v0.0.1", phones: [],
+      installed: true, browser: true, host: true, adb: true, chat: true, network: true, chromium: true, version: "v0.0.1", phones: [],
     } }));
   }, prepare: async p => {
     await p.getByRole("radio", { name: "omem 服务端" }).click();

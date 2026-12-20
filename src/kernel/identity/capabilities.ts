@@ -41,6 +41,7 @@ const coreDefinitions = {
   "metrics.view": ["space", "看指标", "查看空间里的指标和变化"],
   "remote.view": ["global", "看远程会话", "看授权给他的远程会话"],
   "remote.operate": ["global", "操作远程会话", "操作授权给他的远程会话"],
+  "remote.devices": ["global", "使用插件设备", "在远程页从向成员开放的设备池里选设备、操作和归还。不能连接服务机上的手机或手填 ADB 地址"],
   "remote.browser": ["global", "用自己的远程浏览器", "在远程页开自己的浏览器、保存自己的登录配置；不能连桌面，也访问不了运行 omem 的机器上的地址"],
   "settings.members": ["global", "管理成员权限", "修改成员的预设和能力覆盖"],
   "listen.own":["global", "观察自己的群", "建自己的关注：看自己采集的群和机器人也在的群，按他自己的身份和本人给的 AI 账号来源分诊和处理，回复只出草稿给他确认"],

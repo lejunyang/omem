@@ -8,7 +8,6 @@ import { changeGrant, grantCandidates } from "./grants.ts";
 import { ask } from "../../kernel/agent/jobs.ts";
 import type { App } from "../../core/app.ts";
 import { desktopControl, deviceControl, installArgs, installTool, installUnavailable } from "../../core/tools.ts";
-import { OWNER } from "../../core/users.ts";
 import { HttpError } from "../../core/util.ts";
 import { attachRecording, getDemo, listDemos, requireDemo, startDemo, stopDemo } from "./demos.ts";
 import { importRecording, importSchema } from "./import.ts";
@@ -19,6 +18,7 @@ import { deleteProfile, listProfiles, profilesRoot, renameProfile, setExpiry, sw
 import { existsSync, readdirSync } from "node:fs";
 import { cachedProbe, deviceViewerArgs, probeRunning, probeVideo, readSettings, remoteSettingsSchema, saveSettings, viewerArgs } from "./settings.ts";
 import { connectDevice, deviceSerial } from "./devices/aactl.ts";
+import { hasDeviceProvider, mayUseProviders } from "./devices/access.ts";
 import { listDeviceProviders } from "./devices/leases.ts";
 
 import { REMOTE_BASE, proxyHttp, viewerCookie } from "./proxy.ts";
@@ -28,10 +28,6 @@ export { REMOTE_BASE, attachRemoteUpgrade } from "./proxy.ts";
 const profiles = (app: App, userId: string) => {
   const dir = profilesRoot(app, userId);
   return existsSync(dir) ? readdirSync(dir, { withFileTypes: true }).filter((d) => d.isDirectory() && !d.name.startsWith("@")).map((d) => d.name) : [];
-};
-/** This machine's own browsers carry the owner's logins: only the owner starts from a copy of them. */
-const ownerOnly = (userId: string) => {
-  if (userId !== OWNER) throw new HttpError(403, "只有本人能打开这台机器的桌面和设备，或使用本机浏览器的登录");
 };
 /** Is allowed to open browser sessions of their own (sessions.ts mayBrowse). */
 const browsesFor = (app: App) => (userId: string) => {
@@ -59,6 +55,9 @@ async function organize(app: App, r: Recording, userId: string, conversationId?:
 }
 
 export function registerRemoteRoutes(server: FastifyInstance, app: App, who: (req: FastifyRequest) => string) {
+  const ownerOnly = (userId: string) => {
+    if (!isOwner(app, userId)) throw new HttpError(403, "只有本人能打开桌面、直连本机设备或使用本机浏览器的登录");
+  };
   const browses = browsesFor(app);
   markInterrupted(app);
   // Nothing lent to a run survives a restart (lending.ts).
@@ -79,7 +78,8 @@ export function registerRemoteRoutes(server: FastifyInstance, app: App, who: (re
   const view = (s: ReturnType<typeof getSession>, reply: FastifyReply, userId: string) => {
     const access = viewerAccess(app, s, userId);
     reply.header("set-cookie", viewerCookie(app, s.id, userId, access)).header("cache-control", "no-store");
-    return { ...sessionView(s), src: access.grantId ? `/remote/${s.id}/?token=viewer&lang=zh` : viewerPath(s) };
+    return { ...sessionView(s, s.kind === "device" && !isOwner(app, userId)),
+      src: access.grantId || access.masked ? `/remote/${s.id}/?token=viewer&lang=zh` : viewerPath(s) };
   };
 
   // Desktop and Android control in Settings → Devices.
@@ -105,14 +105,16 @@ export function registerRemoteRoutes(server: FastifyInstance, app: App, who: (re
     const status = desktopControl.status();
     const device = deviceControl.status();
     const user = who(req), desktop = isOwner(app, user), may = mayBrowse(app, user);
-    const emulator = moduleEnabled("emulator") && may && canEmulate(app, user) &&
+    const emulator = moduleEnabled("emulator") && (canEmulate(app, user) || canEmulate(app, user, true)) &&
       ((desktop && (status.installed || device.installed)) || await emulatorInstalled(app.home));
-    return { available: status.installed, version: status.version, device: { available: device.installed, version: device.version }, emulator, sessions: listSessions(app, user), profiles: may ? profiles(app, user) : [], mayBrowse: may, desktop, windowAvailable: browserWindowAvailable() };
+    return { available: status.installed, version: status.version,
+      device: { available: device.installed, version: device.version, providers: hasDeviceProvider(app, user) },
+      emulator, sessions: listSessions(app, user), profiles: may ? profiles(app, user) : [], mayBrowse: may, desktop, windowAvailable: browserWindowAvailable() };
   });
   server.get("/api/remote/devices", async req => {
     const userId = who(req);
-    ownerOnly(userId);
-    const devices = await listDevices(userId);
+    if (!mayUseProviders(app, userId)) throw new HttpError(403, "没有使用插件设备的权限");
+    const devices = isOwner(app, userId) ? await listDevices(userId) : [];
     return { devices, providers: await listDeviceProviders(app, userId) };
   });
   server.post("/api/remote/devices/connect", async req => {
@@ -169,12 +171,13 @@ export function registerRemoteRoutes(server: FastifyInstance, app: App, who: (re
   server.post("/api/remote/sessions", async (req, reply) => {
     if ((req.body as { kind?: unknown } | null)?.kind === "device") {
       const userId = who(req);
-      ownerOnly(userId);
+      if (!mayUseProviders(app, userId)) throw new HttpError(403, "没有使用设备的权限");
       const b = q(z.object({
         serial: deviceSerial.optional(), provider: z.string().min(1).max(128).optional(), key: z.string().min(1).optional(),
         minutes: z.number().int().positive().optional(), title: z.string().max(200).optional(),
       }).refine(b => b.provider ? !b.serial : !!b.serial && b.key === undefined && b.minutes === undefined,
         "请选择已连接的设备或一个设备来源"), req.body);
+      if (!b.provider) ownerOnly(userId);
       const title = b.title?.slice(0, 60);
       const s = b.provider ? await openProviderDevice(app, { ...b, provider: b.provider, userId, title })
         : await openDevice(app, { serial: b.serial!, userId, title });
@@ -220,8 +223,9 @@ export function registerRemoteRoutes(server: FastifyInstance, app: App, who: (re
     // The owner of a lent profile takes it back: the borrowing run's browsers close and the lend ends (lending.ts).
     const lend = getSession(id).lend;
     if (lend && lend.lender === who(req) && getSession(id).userId !== who(req)) { await revokeLend(app, lend.id, who(req)); return { ok: true }; }
-    browses(who(req));
-    getSession(id, who(req));
+    const session = getSession(id, who(req));
+    if (session.device?.lease) viewerAccess(app, session, who(req));
+    else browses(who(req));
     await closeSession(app, id);
     return { ok: true };
   });

@@ -2,7 +2,7 @@ import type { App, AppEvent } from "../../core/app.ts";
 import { all, one, run, withinTx } from "../../core/db.ts";
 import { activeUser, findUser, OWNER } from "../../core/users.ts";
 import { HttpError, newId, now } from "../../core/util.ts";
-import { audit } from "../../kernel/identity/permissions.ts";
+import { audit, isOwner } from "../../kernel/identity/permissions.ts";
 
 export type Mode = "view" | "operate";
 type Session = { id: string; userId: string; kind: string; guarded?: boolean };
@@ -95,6 +95,7 @@ type Edit = { userId?: string; mode?: Mode; hours?: number };
 const canShare = (session: Session) => session.kind === "browser" || session.kind === "device";
 
 export function changeGrant(app: App, s: Session, actor: string, edit: Edit | null, id?: string) {
+  if (s.kind === "device" && (actor !== s.userId || !isOwner(app, actor))) throw new HttpError(403, "仅本人能交接自己打开的设备会话");
   if (actor !== OWNER && actor !== s.userId) throw new HttpError(403, "只有会话主人能管理授权");
   if (!canShare(s)) throw new HttpError(400, "只能授权浏览器和设备会话");
   // Operating a browser that can reach this machine would hand over the owner's local access (browser-guard.ts).

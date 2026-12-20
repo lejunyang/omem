@@ -38,7 +38,7 @@ type Declared = {
   parsers: Omit<import("../types.ts").SourceParser, "parse">[];
   kinds: (Omit<import("../types.ts").WikiPageKind, "check"> & { checked: boolean })[];
   items: (Pick<import("../types.ts").ItemProvider, "id" | "label" | "statuses" | "targetHint"> & { writable: boolean })[];
-  devices: (Pick<import("../types.ts").DeviceProvider, "id" | "label"> & { renews: boolean })[];
+  devices: (Pick<import("../types.ts").DeviceProvider, "id" | "label" | "access"> & { renews: boolean })[];
   retrievers: { id: string; label: string }[];
   rerankers: { id: string; label: string }[];
   embedders: Omit<import("../types.ts").EmbedderProvider, "embed">[];
@@ -284,7 +284,7 @@ export async function startSandbox(
     }
     for (const def of declared.devices ?? []) {
       const invoke = proxy("device", def.id);
-      opts.deviceProvider({ id: def.id, label: def.label, list: ctx => invoke(ctx, "list", null),
+      opts.deviceProvider({ id: def.id, label: def.label, access: def.access, list: ctx => invoke(ctx, "list", null),
         acquire: (ctx, req) => invoke(ctx, "acquire", req), release: (ctx, req) => invoke(ctx, "release", req),
         renew: def.renews ? (ctx, req) => invoke(ctx, "renew", req) : undefined });
     }

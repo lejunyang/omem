@@ -723,6 +723,8 @@ Content-Type: application/json
 
 在 `plugin.yaml` 声明 `permissions.deviceProvider: true`，经 `api.deviceProvider` 注册。宿主用 `插件 id:来源 id` 标记这个来源，以打开会话的用户调用插件。进程内和隔离运行都支持。方法签名见 SDK 的 [设备来源](../../packages/plugin-sdk/README.md#设备来源)，会话与租约的行为见 [远程操作](adapters/remote.md#设备接口与设备来源)。
 
+旧来源默认只给本人。来源声明 `access: "members"` 后，获准「使用插件设备」的成员可以自己选机。要用成员个人登录的进程内插件再声明 `memberCredential`，值为本插件的凭据名。宿主在列设备、占用、续期和归还时分别检查该成员的登录，缺少登录时给出连接入口，不借用其他账号。
+
 ## 接进检索
 
 在 `plugin.yaml` 中声明 `permissions.retriever: true` 或 `permissions.reranker: true`。召回、重排和向量提供者都支持进程内和隔离运行。注册方法及请求类型见 `@omem-ai/plugin-sdk/server`。下面以插件 `demo` 为例。

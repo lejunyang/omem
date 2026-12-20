@@ -17,7 +17,10 @@ type Phone = {
   debugging?: "waiting" | "listening" | "failed"; width: number; height: number;
   phase: keyof typeof phases; problem?: string; access: Access; spaceId: string; conversationId?: string;
 };
-type Status = { installed: boolean; host: boolean; network: boolean; chromium: boolean; version: string; phones: Phone[] };
+type Status = {
+  installed: boolean; browser: boolean; host: boolean; network: boolean; adb: boolean; chat: boolean;
+  chromium: boolean; version: string; phones: Phone[];
+};
 const status = ref<Status>(), current = ref(""), src = ref(""), problem = ref("");
 const mode = ref<Phone["mode"]>("browser"), memory = ref(3072), name = ref("Android");
 const adb = ref(false), network = ref(false), busy = ref(""), saved = ref(false);
@@ -43,14 +46,26 @@ async function refresh() {
   try {
     const data = await get<Status>("/api/emulator/status");
     if (seq !== serial) return;
+    // During a service upgrade the previous API allowed browser mode and reserved host for the owner.
+    data.browser ??= true;
+    data.adb ??= data.host;
+    data.chat ??= true;
     status.value = data;
+    if (!data[mode.value]) mode.value = data.host ? "host" : "browser";
+    if (!data.adb) adb.value = false;
+    if (!data.network) network.value = false;
     problem.value = "";
     if (current.value && !active.value) {
       current.value = src.value = "";
       toast("模拟器已经断开，授权已收回");
     }
   } catch (e) {
-    if (seq === serial) problem.value = (e as Error).message;
+    if (seq !== serial) return;
+    if ((e as { status?: number }).status === 403) {
+      status.value = undefined;
+      current.value = src.value = "";
+    }
+    problem.value = (e as Error).message;
   }
 }
 async function task(label: string, work: () => Promise<void>) {
@@ -62,6 +77,12 @@ async function task(label: string, work: () => Promise<void>) {
   finally { busy.value = ""; }
 }
 function open(p: Phone, path = "") {
+  // A phone reopened from the running list must keep the same save slot after a stop.
+  name.value = p.name;
+  mode.value = p.mode;
+  memory.value = p.memory;
+  network.value = p.network;
+  if (!path) adb.value = false;
   current.value = p.id;
   src.value = path;
   saved.value = false;
@@ -139,7 +160,7 @@ onBeforeUnmount(() => {
   <div class="emulator">
     <header class="bar">
       <div class="title">
-        <a class="btn ghost sm" href="/#/remote" aria-label="返回远程页"><Icon name="monitor" :size="16" />远程</a>
+        <a class="btn ghost sm" href="/#/remote?tab=device" aria-label="返回远程设备"><Icon name="phone" :size="16" />设备</a>
         <span class="muted">/</span>
         <h1 class="ellipsis">{{ active?.name ?? "Android 模拟器" }}</h1>
       </div>
@@ -176,8 +197,8 @@ onBeforeUnmount(() => {
         <h2>启动手机</h2>
         <div class="field">
           <span>运行位置</span>
-          <UiSegmented v-if="status.host" v-model="mode" :options="[{ value: 'browser', label: '我的浏览器' }, { value: 'host', label: 'omem 服务端' }]" aria-label="运行位置" />
-          <strong v-else>我的浏览器</strong>
+          <UiSegmented v-if="status.host && status.browser" v-model="mode" :options="[{ value: 'browser', label: '我的浏览器' }, { value: 'host', label: 'omem 服务端' }]" aria-label="运行位置" />
+          <strong v-else>{{ status.host ? "omem 服务端" : "我的浏览器" }}</strong>
           <p class="muted small">{{ mode === "host" ? "用服务端的 Chromium 运行。关掉网页后仍会继续，适合从飞书私聊操作。" : "由当前设备运行，从 omem 按需读取镜像。存档保存在这个浏览器，关闭标签页会断开。" }}</p>
         </div>
         <label class="field"><span>手机名称</span><input v-model="name" class="input" required maxlength="32" autocomplete="off" /></label>
@@ -187,7 +208,7 @@ onBeforeUnmount(() => {
           <p class="muted small">用相同的名称、运行位置、内存和联网设置恢复存档。虚拟数据盘为 4 GiB，存档最多保留 2 GiB 的磁盘变更。</p>
         </div>
         <UiCheckbox v-if="status.network" v-model="network">经服务端联网（公网 TCP 80 和 443）</UiCheckbox>
-        <UiCheckbox v-if="mode === 'host'" v-model="adb">允许服务端本机通过 ADB 调试</UiCheckbox>
+        <UiCheckbox v-if="status.adb && mode === 'host'" v-model="adb">允许服务端本机通过 ADB 调试</UiCheckbox>
         <p v-if="adb && mode === 'host'" class="muted small">仅监听回环地址。本机其他进程也能请求连接，请核对手机上的调试指纹。</p>
         <div v-if="browserError" class="err small" role="alert">{{ browserError }}
           <a v-if="mode === 'browser' && !isolated" href="/?emulator=1#/remote/emulator">重新打开</a>
@@ -218,13 +239,13 @@ onBeforeUnmount(() => {
           <p v-if="active.adb">ADB <code>{{ active.adb }}</code> · 首次连接需在手机上确认</p>
           <p v-else-if="active.debugging">{{ active.debugging === "waiting" ? "正在启动 ADB" : "ADB 启动失败" }}</p>
         </div>
-        <div class="grant">
+        <div v-if="status?.chat || locked" class="grant">
           <h2>对话助手</h2>
           <button v-if="locked" class="btn sm" :disabled="busy === 'access'" @click="access(active, 'off')">我来接管</button>
         </div>
         <div v-if="!locked" class="stack">
-          <p class="muted small">授权后，助手可以看截图、点按、滑动和输入。操作记录会保留在个人空间。你可以随时接管。</p>
-          <button class="btn primary" :disabled="!ready || !!busy" @click="access(active, 'chat')">授权当前对话</button>
+          <p v-if="status?.chat" class="muted small">授权后，助手可以看截图、点按、滑动和输入。操作记录会保留在个人空间。你可以随时接管。</p>
+          <button v-if="status?.chat" class="btn primary" :disabled="!ready || !!busy" @click="access(active, 'chat')">授权当前对话</button>
           <p class="muted small">{{ active.mode === "host" ? "离开页面不会停止手机。结束测试前先存档，再停止手机。" : "应用和登录只随存档保留。离开此页前请先存档。" }}</p>
         </div>
         <template v-else>

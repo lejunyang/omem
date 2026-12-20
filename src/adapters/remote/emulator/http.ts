@@ -21,13 +21,15 @@ export function registerEmulator(server: FastifyInstance, app: App, who: (req: F
   registerTransport(server, app);
   server.get("/api/emulator/status", async (req, reply) => {
     const user = who(req);
-    if (!allowed(app, user)) throw new HttpError(403, "请先取得使用自己远程浏览器的权限");
+    const browser = allowed(app, user), host = allowed(app, user, true);
+    if (!browser && !host) throw new HttpError(403, "没有运行 Android 模拟器的权限");
     reply.header("Cache-Control", "no-store");
-    const host = isOwner(app, user);
+    const network = can(app, user, "emulator.network");
     return {
-      installed: await installed(app.home), version, host, chromium: host && !!chromium(),
-      network: can(app, user, "emulator.network"),
-      phones: [...phones(app).values()].filter(p => p.userId === user && (host || p.mode === "browser")).map(view),
+      installed: await installed(app.home), version, browser, host, chromium: host && !!chromium(),
+      network, adb: host && isOwner(app, user), chat: can(app, user, "ask.send"),
+      phones: [...phones(app).values()].filter(p => p.userId === user &&
+        (p.mode === "host" ? host : browser) && (!p.network || network)).map(view),
     };
   });
   server.post("/api/emulator/phones", async (req, reply) => {

@@ -5,11 +5,13 @@ import { WebSocketServer } from "ws";
 import type { App } from "../../../core/app.ts";
 import { sameOrigin } from "../../../kernel/http/origin.ts";
 import { cookies } from "../../../kernel/identity/login/sessions.ts";
+import { can } from "../../../kernel/identity/permissions.ts";
+import { grant } from "./access.ts";
 import { asset, range } from "./bundle.ts";
 import { phoneClient } from "./client.ts";
 import { relay } from "./network.ts";
 import { image } from "./release.ts";
-import { allowed, attachControl, base, cookie, phones, stop } from "./sessions.ts";
+import { allowed, attachControl, base, cookie, phones, stop, type Phone } from "./sessions.ts";
 
 export function isolation(reply: FastifyReply) {
   return reply.header("Cross-Origin-Opener-Policy", "same-origin")
@@ -87,13 +89,25 @@ export function registerTransport(server: FastifyInstance, app: App) {
       } else p.bridge!.attach(m[3], ws);
     });
   });
+  const check = (p: Phone) => {
+    if (!allowed(app, p.userId, p.mode === "host", p.network)) stop(app, p);
+    else if (p.access !== "off" && !can(app, p.userId, "ask.send")) grant(app, p, "off");
+  };
+  const recheck = (user: string) => {
+    for (const p of sessions.values()) if (p.userId === user) check(p);
+  };
+  app.events.on("member-access", recheck);
   const sweep = setInterval(() => {
     for (const p of sessions.values()) {
-      if (!allowed(app, p.userId, p.mode === "host", p.network) || Date.now() - p.lastSeen > (p.socket ? 45000 : 60000)) stop(app, p);
-      else p.socket?.ping();
+      if (Date.now() - p.lastSeen > (p.socket ? 45000 : 60000)) stop(app, p);
+      else {
+        check(p);
+        if (sessions.has(p.id)) p.socket?.ping();
+      }
     }
   }, 10000).unref();
   server.addHook("preClose", async () => {
+    app.events.off("member-access", recheck);
     clearInterval(sweep);
     for (const p of sessions.values()) stop(app, p);
     sockets.close();
