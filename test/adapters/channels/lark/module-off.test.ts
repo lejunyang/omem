@@ -56,7 +56,7 @@ const expected: [string, string, string][] = [
   ["lark_message_file", "lark-msg", "ask.send"],
   ["lark_chat_history", "lark-msg", "ask.send"],
   ["lark_chat_create", "lark-msg", "ask.send"],
-  ["lark_chat_manage", "lark-msg", "owner"],
+  ["lark_chat_manage", "lark-msg", "ask.send"],
   ["lark_doc_fetch", "lark-docs", "connector.use"],
   ["lark_doc_create", "lark-docs", "connector.use"],
   ["lark_doc_update", "lark-docs", "connector.use"],
@@ -141,7 +141,7 @@ it("关闭时飞书和旧地址返回 404，开启和重开后路由与规则恢
   const { ROUTE_RULES } = await import("../../../../src/kernel/identity/routes.ts");
   const { http } = await import("../../../../src/adapters/channels/lark/module/http.ts");
   const migrated = Object.keys(http.routes.rules);
-  expect(migrated).toHaveLength(43);
+  expect(migrated).toHaveLength(47);
   expect(migrated).toEqual(expect.arrayContaining(["POST /api/lark/chat-action", "POST /api/lark/message-action/recall"]));
   expect(http.routes.legacy).toHaveLength(7);
   for (const disabled of [[], ["lark"], []]) {

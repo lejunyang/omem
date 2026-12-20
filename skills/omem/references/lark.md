@@ -41,9 +41,9 @@
 
 ### 管理群名和 Pin
 
-- 实例主人可用 `lark_chat_manage(action, reason, chat_id?, name?, message_id?)`，省略 `chat_id` 时用当前群。改名用 `action="rename"` 和 `name`，Pin 或取消 Pin 用 `action="pin"` 或 `"unpin"` 和群里那条消息的 `message_id`。写清理由。
-- 普通群先私聊请本人批准。只有能核实是当前机器人创建的群才免批，草稿模式仍要批准。遇到审批用 `wait_answer` 等结果。飞书拒绝时说明原因，不换个人账号重试。
-- 撤回由本人在消息快捷操作里确认，限主机器人自己的消息。
+- 实例主人和获授权的成员可用 `lark_chat_manage(action, reason, chat_id?, name?, message_id?)`，省略 `chat_id` 时用当前群。改名用 `action="rename"` 和 `name`，Pin 或取消 Pin 用 `action="pin"` 或 `"unpin"` 和群里那条消息的 `message_id`。写清理由。
+- 成员只能操作自己加入的群。改名需 `lark.rename`，Pin 和取消 Pin 需 `lark.pin`。普通群先私聊请发起人批准。只有能核实是当前机器人创建的群才免批，草稿模式仍要批准。遇到审批用 `wait_answer` 等结果。飞书拒绝时说明原因，不换个人账号重试。
+- 撤回由实例主人或有 `lark.recall` 的成员在自己会话的消息快捷操作里确认，限主机器人自己的消息。
 
 ### 新建群
 
