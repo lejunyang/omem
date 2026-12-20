@@ -279,12 +279,12 @@ omem setup database --check      # 打印连接、表结构版本、全文排序
 
 - **已有 SQLite 库搬进来**：`omem setup database --import-sqlite`，见 [从 SQLite 搬到 PostgreSQL](postgres-import.md)。搬的过程中库处于 `importing` 状态（版本行暂存在 `omem_import_progress`），服务、`--init`、`--migrate` 都拒绝；搬完序列推过最大 id 和 `sqlite_sequence`（写契约二）。
 
-- **现有测试整套在 PostgreSQL 上跑**：夹具已有（`OMEM_TEST_DATABASE=postgres`，共享临时集群、模板库和库池），第一次全量有 315 条只在 PostgreSQL 上失败，已按原因归类，见 [PostgreSQL 全量测试报告](pg-suite-report.md)。翻译层、驱动值形状、compat 函数和少数产品 SQL 还要按类修。
+- **第四轮全量**用两个 worker 分四片跑 10,283 条。108 条失败中，63 条在 SQLite 也失败，另 45 条在 PostgreSQL 定向复跑中全部通过。分片数据、复跑范围和 Windows 临时目录、排序规则的限制见[测试报告第 9 节](pg-suite-report.md)。
 - **写契约**：显式主键后的序列水位、REPLACE 的删除再插入已对齐，见“事务与写入契约”；剩下的少数差别列在写契约一节的缺口里。
 - **目录枚举会看到派生表**：`omem_compat.catalogue()` 列出当前 schema 的全部表，包括全文索引表（`chunks_text`、`*_bm25*` 等，带 `space_id`）和版本表。空间内容统计（`spaceContent`）可能把索引表算进去、按表名显示；有材料片段时它们才有行，所以“空间是否为空”的判断不受影响。
 - **设备间拉取、占用扫描**：PostgreSQL 上只拒绝，没有对应的实现。
 - **jsonb 的分组和排序**：`group by` / `order by` 一个 jsonb 列时按 jsonb 的规则比较，和 SQLite 按文本排的先后不同；翻译层对 jsonb 列位置的判断靠写法规则，CTE 原样传出的 jsonb 列碰到 `like` / `length` 仍会报错（`instr`、`glob` 有 jsonb 版兜住）。
-- **检索统计的 1 秒线**。检索结果的 `ref` 由写入方保证是字符串。翻译层对 `search_log.results` 直接展开数组，按 `->>'ref'` 取值。六万条下的耗时和执行计划见[第四轮测试](pg-suite-report.md)。
+- **检索统计的 1 秒线**。检索结果的 `ref` 由写入方保证是字符串。翻译层对 `search_log.results` 直接展开数组，按 `->>'ref'` 取值。六万条、每条十个结果时，第四轮全量中漏斗统计用时 973.6 毫秒。执行计划和两库对照见[第四轮测试](pg-suite-report.md)。
 - ~~**检索读进程的连接**：不是只读会话，靠代码只发读任务。~~ 已改（2026-12-11）：读进程用启动参数 `default_transaction_read_only=on` 连库（重连也保留），经它发的写语句被 PostgreSQL 拒绝；只有全文检索那一步单开 `set transaction read write` 的事务（它要拿索引状态的 `FOR SHARE` 行锁，状态表可能要建）。每个任务开始前按剩余时间设 `statement_timeout`（剩余加 1 秒，至少 1 秒），服务因超时杀掉读进程后服务端的查询也会停；读进程收到 57014 时按检索超时报回。
 - **连接数**：服务一个连接，检索读进程每个通道一个，导入进程和附件引用线程用时各一个；没有连接池。
 

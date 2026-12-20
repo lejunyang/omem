@@ -106,7 +106,7 @@
       "files": {}
     },
     "dynamic": {
-      "count": 706,
+      "count": 705,
       "files": {
         "src/adapters/channels/lark/board-lark-read.ts": 1,
         "src/adapters/channels/lark/bot/lark-actions.ts": 1,
@@ -189,7 +189,7 @@
         "src/context/search/read-process.ts": 1,
         "src/context/search/read-worker.ts": 2,
         "src/context/search/search.ts": 7,
-        "src/context/search/sqlite-text-index.ts": 12,
+        "src/context/search/sqlite-text-index.ts": 11,
         "src/context/search/vectors/embedding-index.ts": 7,
         "src/context/search/vectors/embeddings.ts": 3,
         "src/context/search/vectors/vectors.ts": 1,
@@ -1549,7 +1549,8 @@
         "src/context/items/provider-schema.ts": 1,
         "src/context/items/providers.ts": 1,
         "src/context/items/work/req-tests.ts": 1,
-        "src/context/search/sqlite-text-index.ts": 9,
+        "src/context/memory/passive.ts": 1,
+        "src/context/search/sqlite-text-index.ts": 8,
         "src/context/sources/catalog.ts": 1,
         "src/context/sources/code/callgraph.ts": 2,
         "src/context/sources/intake/archive.ts": 2,

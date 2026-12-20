@@ -148,6 +148,10 @@ describe.skipIf(!!reason)("service entry on PostgreSQL", () => {
         .toEqual(migrations.slice(279).map((_, i) => i + 280));
       expect(driver.native("select slug,origin from page_writes")).toEqual([{ slug: "p", origin: null }]);
       expect(driver.native("select id,reading_tier,reading_tier_by from sources")).toEqual([{ id: "s", reading_tier: null, reading_tier_by: null }]);
+      expect(driver.native("select id,reading_empty,reading_digest_empty,reading_store_hint from sources"))
+        .toEqual([{ id: "s", reading_empty: 0, reading_digest_empty: 0, reading_store_hint: null }]);
+      expect(driver.native("select source_id from source_reading_pace")).toEqual([]);
+      expect(driver.native("select id from decision_plan_layers")).toEqual([]);
       expect(driver.native("select id,kind_code from profile_facts")).toEqual([{ id: "f", kind_code: null }]);
       expect(driver.native("select id,group_id,tier,shadow,adopted,task,stop_choice from decisions"))
         .toEqual([{ id: "d", group_id: null, tier: null, shadow: 0, adopted: 1, task: null, stop_choice: null }]);
