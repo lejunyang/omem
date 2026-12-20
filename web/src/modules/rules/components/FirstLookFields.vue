@@ -3,7 +3,7 @@ import { computed, onMounted, ref } from "vue";
 import { FIRST_TO_EFFECT, firstLookOptions, type FirstLookFields, type FirstLookOptions, type FirstTo } from "../lib/first-look";
 import UiCheckbox from "../../../ui/UiCheckbox.vue";
 import UiSegmented from "../../../ui/UiSegmented.vue";
-import UiSelect from "../../../ui/UiSelect.vue";
+import ProbePicker from "./ProbePicker.vue";
 
 /**
  * 快速通道's three settings (docs/v2/loops/first-look.md): look first with a fast model, which probes to run
@@ -27,12 +27,7 @@ function set(patch: Partial<FirstLookFields>) {
   emit("change", next);
 }
 const on = computed(() => !!props.modelValue.firstLook);
-/** The probes there are, and any this one names that the library no longer has (still shown, so saving says why). */
-const probeOptions = computed(() => {
-  const list = (options.value?.probes ?? []).map((p) => ({ value: p.name, label: p.name, hint: p.description + (p.direct ? " · 结果直接发" : "") }));
-  for (const n of props.modelValue.probes ?? []) if (!list.some((o) => o.value === n)) list.push({ value: n, label: n, hint: "预查库里没有了：保存会被拒绝" });
-  return list;
-});
+const noProbes = computed(() => !!options.value && !options.value.probes.length && !props.modelValue.probes?.length);
 const DEST_ORDER: FirstTo[] = ["dm", "ephemeral", "chat"];
 const destLabel = (v: FirstTo) => options.value?.destinations.find((d) => d.value === v)?.label ?? { chat: "发到群里", dm: "私聊发给我", ephemeral: "群里只有我看得到" }[v];
 const destOptions = computed(() => [
@@ -56,10 +51,10 @@ const DEEP: Record<typeof props.where, string> = {
     <template v-if="on">
       <div class="line">
         <span class="small label">先跑哪些预查</span>
-        <UiSelect :model-value="modelValue.probes ?? []" multiple size="sm" width="280px" :disabled="disabled" :options="probeOptions" :search-at="8" placeholder="不跑预查" aria-label="先跑哪些预查" @update:model-value="(v) => set({ probes: (v as string[]).slice(0, 8) })" />
+        <ProbePicker :model-value="modelValue.probes ?? []" :options="options" :disabled="disabled" @change="(v) => set({ probes: v })" />
         <router-link to="/rules/probes" class="small">管理预查库</router-link>
       </div>
-      <p v-if="!probeOptions.length && options" class="hint">预查库还是空的：预查是你存好的只读脚本，在<router-link to="/rules/probes">规则 → 预查</router-link>里写。不跑预查也能用。</p>
+      <p v-if="noProbes" class="hint">预查库还是空的：预查是你存好的只读脚本，在<router-link to="/rules/probes">规则 → 预查</router-link>里写。不跑预查也能用。</p>
       <div class="line">
         <span class="small label">第一条发到哪</span>
         <UiSegmented class="dest" :model-value="modelValue.firstTo ?? ''" size="sm" :options="destOptions" aria-label="第一条发到哪" @update:model-value="(v) => !disabled && set({ firstTo: (v || undefined) as FirstTo | undefined })" />

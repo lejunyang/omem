@@ -45,7 +45,7 @@ const TAB_KEYS: Record<Tab, { keys: string[]; legacy?: boolean }> = {
   search: { keys: ["embeddings", "rerank", "memory", "notes", "search", "citations"] },
   storage: { keys: ["media"], legacy: true },
   notify: { keys: ["notify", "agents.progress"] },
-  reply: { keys: ["mentions", "firstLook", "lark.guests", "lark.commands", "lark.invite", "replies"] },
+  reply: { keys: ["mentions", "firstLook", "rules", "lark.guests", "lark.commands", "lark.invite", "replies"] },
   advance: { keys: ["agents.autoAdvance", "flows", "agents.design", "agents.codeCi", "items", "studies"] },
   review: { keys: ["quality", "replay", "pairing"] },
   schedules: { keys: ["timezone", "heartbeat", "supervise", "workState"] },
