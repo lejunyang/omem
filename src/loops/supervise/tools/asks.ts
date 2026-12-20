@@ -6,6 +6,7 @@ import { one, all } from "../../../core/db.ts";
 import { HttpError } from "../../../core/util.ts";
 import { checkBrief } from "../brief.ts";
 import { getRun } from "../../../kernel/agent/run/runs.ts";
+import { requireReply } from "../../../kernel/runs/reply-tools.ts";
 import { createWorkerAsk } from "../supervisor-code.ts";
 import { askOption, ASK_WAIT_MAX, fillPages, fillImages, toOptions } from "../../../kernel/tools/display.ts";
 
@@ -60,11 +61,13 @@ export function registerAskUserTool() {
         if (a.fields?.length && a.view.some((c) => c.type === "page")) throw new HttpError(400, "交互页和 fields 不能放在同一个提问里：要么让页面用 omem.submit 交回选择，要么用表单");
       }
       const { cancelAsk, createAsk, describeAnswer, waitForAnswer } = await import("../../../kernel/asks/asks.ts");
+      const replies = a.to ? [] : requireReply(ctx.app, ctx.runId);
       // A form asked again in the same run (a retried turn, a corrected form) replaces the one not yet filled in.
       if (a.fields?.length && ctx.runId) for (const old of all<{ id: string }>(ctx.app.db, "select id from asks where run_id = ? and status = 'pending' and kind = 'question' and json_extract(ui, '$.fields') is not null", ctx.runId)) cancelAsk(ctx.app, old.id);
       const ui = a.fields || a.view ? { ...(a.fields ? { fields: a.fields } : {}), ...(a.view ? { view: a.view } : {}), ...(a.submit_label ? { submitLabel: a.submit_label } : {}) } : null;
       const askQuestion = !a.to && ctx.role !== "supervisor" ? createWorkerAsk : createAsk;
       const ask = askQuestion(ctx.app, { runId: ctx.runId, userId: target, kind: "question", question: a.question, options: toOptions(a.options), allowText: a.allow_text ?? true, ui, ...(context ? { context } : {}) });
+      for (const claim of replies) claim.finish();
       if (ask.toName === "助手" && !a.to) {
         const got = await waitForAnswer(ctx.app, ask.id, (a.wait_seconds ?? 40) * 1000);
         return got.status === "pending" ? `已交给助手跟进（${ask.id}）。可以先做别的部分，再用 wait_answer 等回答。` : describeAnswer(got);

@@ -5,10 +5,10 @@ import type { App } from "../../core/app.ts";
 import { CODE_STARTERS } from "../../agents/tool-help.ts";
 import { notify } from "../../kernel/asks/notify.ts";
 import { captureSpace as chatSpace, archivedMessageSpaces } from "../../kernel/identity/capture-space.ts";
-import { canJoinRuleRun, ruleAccount } from "./account.ts";
+import { canJoinRuleRun, ruleAccount, ruleReply } from "./account.ts";
 import { requireHostRun } from "../../kernel/identity/space-jobs.ts";
 import { audit } from "../../kernel/identity/permissions.ts";
-import { noteVerdict } from "../../kernel/runs/handling.ts";
+import { noteVerdict, REPLY_ACTIONS } from "../../kernel/runs/handling.ts";
 import { all, one, run } from "../../core/db.ts";
 import { HttpError, now, truncate } from "../../core/util.ts";
 import { createRun, getRun, runsInLane, updateQueuedRun, type Run } from "../../kernel/agent/run/runs.ts";
@@ -23,6 +23,9 @@ import { runProbes, stepOutputsText, type StepOutput } from "./probes/probes.ts"
 import { ruleAction, type RuleActionKind, type RuleChannelIdentity } from "./channel-points.ts";
 
 export type ActionResult = { action: string; ok: boolean; detail: string; runId?: string };
+
+// 旧台账也把 watch 记作交给处理者，它只负责这个群之后的消息。
+export const answersTrigger = (type: string) => type !== "watch" && REPLY_ACTIONS.has(type);
 
 /** 规则按实际做完的动作记账。持续跟进的信号由持续跟进自己记。 */
 export function noteRuleVerdict(app: App, rule: Rule, e: RuleEvent, stage: string, runId?: string) {
@@ -134,11 +137,14 @@ export const WAIT_LOOKBACK_MS = 60_000;
 export async function runActions(app: App, rule: Rule, e: RuleEvent, reason: string, given: Extra = {}, actions: RuleAction[] = rule.actions): Promise<ActionResult[]> {
   if (!ruleCanRun(rule) || (actions !== rule.actions && !ruleCanRun({ ...rule, actions }))) return [];
   const { userId, spaceId: personal } = ruleAccount(app, rule);
+  const reply = ruleReply(app, rule, e);
   const out: ActionResult[] = [];
   const extra: Extra = { ...given, outputs: [...(given.outputs ?? [])] };
   for (let i = 0; i < actions.length; i++) {
     const a = actions[i];
     if (a.type === "guest") continue;
+    // 采集、转发和记录材料照常做。交给关注或持续跟进的消息在批次里按原入口读认领。
+    if ((a.type === "agent" || a.type === "wake" || a.type === "notify") && reply?.blocked) continue;
     if (a.type === "delay") {
       const rest = actions.slice(i + 1);
       if (!rest.length) break;
@@ -195,11 +201,16 @@ export async function runActions(app: App, rule: Rule, e: RuleEvent, reason: str
       continue;
     }
     try {
-      out.push(await runAction(app, rule, a, e, reason, extra));
+      const result = await runAction(app, rule, a, e, reason, extra);
+      out.push(result);
+      if (result.ok && a.type === "wake") reply?.finish();
     } catch (err) {
       out.push({ action: a.type, ok: false, detail: (err as Error).message });
     }
   }
+  if (reply && rule.actions.some(a => answersTrigger(a.type))
+    && !out.some(r => r.ok && (answersTrigger(r.action) || ["notify", "delay", "wait-message"].includes(r.action))))
+    reply.release(rule.id);
   for (const result of out) {
     if (!result.ok || ["delay", "wait-message", "probe", "check"].includes(result.action)) continue;
     noteRuleVerdict(app, rule, e, result.action, result.runId);
@@ -271,6 +282,7 @@ async function runAction(app: App, rule: Rule, a: Exclude<RuleAction, { type: "g
     case "notify": {
       const got = outputsOf(extra, 1500);
       notify(app, { userId: ruleAccount(app, rule).userId, title: `规则「${rule.name}」`, body: `${eventSummary(e)}${reason ? `\n\n判断：${reason}` : ""}${got ? `\n\n前面的步骤拿到的：\n${got}` : ""}`, urgency: a.urgent ? "urgent" : "normal", link: `#/rules?id=${rule.id}` });
+      ruleReply(app, rule, e)?.finish();
       return { action: "notify", ok: true, detail: "已通知本人" };
     }
     case "invite-bot": {

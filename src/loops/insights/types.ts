@@ -13,6 +13,8 @@ export type Section = {
   verdicts7d?: Record<"rule" | "watch" | "situation" | "mention", {
     quiet: number; notify: number; answered: number; owner: number; escalate: number; unclassified: number;
   }>;
+  claims7d?: number;
+  handoffs7d?: number;
 };
 /** One record in a number's breakdown: who started it, how long it took and how it ended, when it is a run (or belongs to one). */
 export type BreakdownRecord = RecordRef & { by?: string; seconds?: number; result?: string };

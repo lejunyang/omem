@@ -8,7 +8,7 @@ import { notify } from "../../kernel/asks/notify.ts";
 import { hostAccount, requireHostRun } from "../../kernel/identity/space-jobs.ts";
 import { HttpError, truncate, webLink } from "../../core/util.ts";
 import { createRun, getRun, setRunOutput } from "../../kernel/agent/run/runs.ts";
-import { noteYield } from "../../kernel/runs/handling.ts";
+import { noteYield, replyBatch, singleReply } from "../../kernel/runs/handling.ts";
 import { mentionChannel, MENTION_FOLLOW_MS, type MentionChannel, type MentionInfo, type MentionMessage, type Replied, type ReplyMode } from "./channel.ts";
 import { localTime, PEOPLE_CHATS, type Triage } from "./triage.ts";
 import { mentionRecords, noteDraft, noteHandling, replyHabits, typicalReplyLength, wrongDrafts } from "./reply-learn.ts";
@@ -65,7 +65,8 @@ export const HANDED_MS = 6 * 3600_000;
  */
 export const mentionDeniedTools = () => [...CODE_STARTERS, "apply_code_run", "code_branch", "clean_code_runs", "set_code_workspaces", "code_git_action", "code_ci", "save_rule", "set_chat_watch", "run_agent", "ask_agent", "lark_write", "lark_invite", "lark_chat_create", "lark_chat_manage", "lark_doc_create", "lark_doc_update", "lark_doc_move", "lark_doc_copy", "lark_doc_authorize"];
 
-export type MentionWait = { kind: "ahead" | "rules"; keys: string[] } | { kind: "ingest"; sources: string[] } | { kind: "follow"; chatId: string; keys: string[] };
+export type MentionWait = { kind: "ahead" | "rules"; keys: string[] } | { kind: "ingest"; sources: string[] } | { kind: "follow"; chatId: string; keys: string[] }
+  | { kind: "claim"; keys: string[]; until: number };
 export type MentionRunInput = { channel?: string; chatId: string; chatName: string; chatKind: "p2p" | "group"; topicId: string | null; messageIds: string[]; ingestBy?: string; waitStartedAt?: number; wait?: MentionWait;
   /** Some of the messages were found ahead of the rules (queueMentions `ahead`): the run waits for the chat's own read to hand them over. */
   ahead?: boolean;
@@ -73,6 +74,8 @@ export type MentionRunInput = { channel?: string; chatId: string; chatName: stri
   returned?: { rule: string; why: string };
   /** Another path (整理) read these and found something for the owner in them (handFound): what it found, and the item it is about. */
   found?: Found;
+  /** 分诊期间另一条路认领了消息。交回时沿用这次分诊的结论和材料。 */
+  triagedBy?: string;
   /** A short reminder held back (mentions.ts holdReminder): told only if the owner has not answered by then. */
   nudge?: { what: string; summary: string } };
 /** What another path handed over: what it found the owner is wanted for, the item, the run that found it. */
@@ -119,13 +122,22 @@ export async function stillThere(app: App, channel: MentionChannel, open: Mentio
 /** Not now: with the day's summary (`notify.laterTimes`); with none set, on the web only. */
 export const laterUrgency = (app: App) => (app.config.notify.laterTimes.length ? "later" as const : "silent" as const);
 
+/** 同一份草稿或提醒涉及的消息一起检查。运行等模型或等本人时，另一条到达路可能升级了认领。 */
+export function mentionReplyClaims(app: App, userId: string, channel: string | undefined, ids: string[]) {
+  const messages = singleReply(app) && mentionChannel(channel).id === "lark" ? ids.map(id => ({ id })) : [];
+  return replyBatch(app, userId, "mention", messages);
+}
+
 /**
  * The short reminder: the title says who, where and (when known) in a sentence what is wanted of the
  * owner; the body is what they wrote. The card opens the message itself (channels/mention-card.ts).
  * `later`: nothing in it for the owner to do now — it waits for the day's summary.
  */
-export function shortReminder(app: App, input: { chatKind: "p2p" | "group"; chatName: string }, messages: MentionMessage[], runId: string, opts: { note?: string; what?: string; urgency?: "normal" | "urgent"; later?: boolean } = {}) {
+export function shortReminder(app: App, input: Pick<MentionRunInput, "channel" | "chatKind" | "chatName">, messages: MentionMessage[], runId: string, opts: { note?: string; what?: string; urgency?: "normal" | "urgent"; later?: boolean } = {}) {
   const { userId } = requireHostRun(app, runId);
+  const claims = mentionReplyClaims(app, userId, input.channel, messages.map(m => m.id));
+  if (claims.blocked) return null;
+  claims.finish();
   const senders = [...new Set(messages.map((m) => m.sender))];
   const title = mentionTitle({ ...input, senderName: senders[0] ?? "有人" }, opts.what, false, senders);
   const body = [
@@ -439,7 +451,7 @@ export function mentionOf(app: App, runId: string | null | undefined): MentionIn
 export async function replyToAsker(app: App, runId: string | null | undefined, text: string): Promise<string> {
   const m = mentionOf(app, runId);
   if (!m || !runId) throw new HttpError(403, "只有处理“有人找你”的运行能回复对方");
-  requireHostRun(app, runId);
+  const { userId } = requireHostRun(app, runId);
   const done = getRun(app, runId).output.mentionReply as Replied | { draft: string } | { pending: string } | undefined;
   if (done && !("pending" in done)) throw new HttpError(409, "这次已经回复过对方（或已经给本人发了草稿），不再重复");
   const reply = mentionChannel(m.channel).reply;
@@ -458,6 +470,9 @@ export async function replyToAsker(app: App, runId: string | null | undefined, t
     noteDraft(app, runId, text);
     return `已拟好${done ? "（替换了之前拟的）" : ""}，还没有发出：它会附在给本人的提醒下面，本人确认后才发。提醒正文里不要再抄这段回复；最后调用 stay_quiet 的话它不会发出。`;
   }
+  const claims = mentionReplyClaims(app, userId, m.channel, m.messageIds);
+  if (claims.blocked) throw new HttpError(409, "这条消息已交给别的入口处理");
+  claims.finish();
   const r = await reply.send(app, runId, text, "auto");
   noteDraft(app, runId, text, true);
   return `已回复对方：${r.where}${r.note}。在给本人的提醒里写清回了什么。`;
