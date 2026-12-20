@@ -224,7 +224,10 @@ async function check(ctx: RunContext, spaceId: string, task: string, readSpaces:
     if (getRun(ctx.app, ctx.run.id).output.pageCheckSlot !== slot) setRunOutput(ctx.app, ctx.run.id, { pageCheck: null, pageCheckSlot: slot });
     error = "";
     try {
-      const r = await role(ctx, "wiki-checker", spaceId, attempt === 1 ? task : `${CHECK_AGAIN}\n\n${task}`, { spaces: [spaceId], readSpaces, ownAI: true, hostSlot: slot });
+      // The same role also audits source levels. That owner-only hand-in is unrelated to a page check.
+      const r = await role(ctx, "wiki-checker", spaceId, attempt === 1 ? task : `${CHECK_AGAIN}\n\n${task}`, {
+        spaces: [spaceId], readSpaces, ownAI: true, hostSlot: slot, denyTools: ["submit_level_check"],
+      });
       // IDs, as the audit keeps the writer's (quality/audit.ts): the quality page reads both by name.
       ai = aiText(r.ai);
     } catch (e) {

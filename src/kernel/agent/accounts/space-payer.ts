@@ -57,7 +57,7 @@ function onTheirAccount(app: App, payer: SpacePayer, p: AgentProfile): AgentProf
 }
 
 /** Why the owner's account may take this backend for the member's work, or null when it may not. */
-function ownerMay(app: App, p: AgentProfile, pinned: boolean): string | null {
+export function ownerMayTakeSpaceWork(app: App, p: AgentProfile, pinned: boolean): string | null {
   if (pinned) return "这次运行指定了 AI，用本人的账号";
   if (p.transport === "doubao" || p.keyRef || !accountEntryFor(app, p)) return "不按人算额度的后端";
   const used = ownerUsed(app, p);
@@ -78,7 +78,7 @@ export function payerCandidates(app: App, payer: SpacePayer, candidates: AgentPr
     if (mine) { theirs.push(mine); if (!reasons.length) reasons.push(selectedMemberAccount(mine)!.reason); }
   }
   for (const c of candidates) {
-    const why = ownerMay(app, c, pinned);
+    const why = ownerMayTakeSpaceWork(app, c, pinned);
     if (why) { owner.push(selectedMemberAccount(c) ? c : { ...c, [memberAccountChoice]: { holder: OWNER, reason: `在 ${payer.name} 的空间，${why}`, use: "owner" } } as AgentProfile); if (!theirs.length && !reasons.length) reasons.push(`${payer.name} 没有能用的自己的账号，${why}`); }
     else skipped.push(`${c.name ?? c.id}${c.model ? ` · ${modelLabel(c.model, c.id)}` : ""}（本人额度${ownerUsed(app, c) === null ? "未知" : "不够充足"}）`);
   }

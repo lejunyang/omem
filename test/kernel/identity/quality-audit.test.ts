@@ -48,6 +48,46 @@ function setup() {
   return { app, writer, handle, ctx, page, level };
 }
 
+it("成员核对页面只交页面结论，定级抽检仍只给本机账号", async () => {
+  const { app, ctx } = setup();
+  const job = createRun(app, { userId, spaceId, kind: "wiki-write", title: "核对示例页" });
+  const spy = vi.spyOn(runner, "runRole").mockImplementation(async (app, input) => {
+    setRunOutput(app, job.id, { pageCheck: { findings: [] } });
+    return { text: "", stopReason: "end_turn", agent: "fake", profileId: "fake", ai: { profile: "fake" } };
+  });
+  await verify.checkPublished(ctx(job), spaceId, { slug: "refund", title: "示例", summary: "", kind: "guide", body: "退款" }, [spaceId]);
+  expect(spy.mock.calls[0][1]).toMatchObject({ userId, role: "wiki-checker", denyTools: ["submit_level_check"] });
+});
+
+it("补核指定的未核完版本，跳过已更新或已抽检的页，不夹带定级抽检", async () => {
+  const { app, handle, level } = setup();
+  const writer = createRun(app, { userId, kind: "wiki-write", spaceId, title: "写示例页" });
+  const ids = [writer.id];
+  const page = (slug: string, status: "unchecked" | "passed") => {
+    writePage(app, spaceId, slug, { meta: { title: slug, kind: "guide" }, body: "示例" }, { actor: "agent", runId: writer.id, commit: false });
+    verify.recordCheck(app, spaceId, slug, { runId: writer.id, status, at: new Date().toISOString(), rounds: 0, fixed: 0, rejected: 0, restored: 0, open: [], notes: [], history: [] });
+  };
+  page("ready", "unchecked");
+  const at = new Date().toISOString();
+  for (const id of ["one", "two"]) run(app.db,
+    "insert into quality_audits(id, at, pipeline, space_id, target, written_at, writer_run, verdict, wrong) values(?,?,?,?,?,?,?,?,?)",
+    id, at, "wiki-write", spaceId, "ready", at, writer.id, "unchecked", 0);
+  expect(auditCandidates(app)).toEqual([]);
+  page("later", "unchecked");
+  page("checked", "passed");
+  level(spaceId);
+  expect(() => scheduleAudit(app, userId, ids)).toThrow();
+  expect(scheduleAudit(app, "owner", ["unknown"])).toBeNull();
+  const job = scheduleAudit(app, "owner", ids)!;
+  writePage(app, spaceId, "later", { meta: { title: "已更新", kind: "guide" }, body: "新版" }, { actor: "user", commit: false });
+  const check = vi.spyOn(verify, "checkPublished").mockResolvedValue({ findings: [], ai: "fake" });
+  await handle(job);
+  expect(check).toHaveBeenCalledTimes(1);
+  expect(check.mock.calls[0][2].slug).toBe("ready");
+  expect(all(app.db, "select category,writer_run from quality_audits where verdict != 'unchecked'")).toEqual([{ category: "page", writer_run: writer.id }]);
+  expect(auditCandidates(app, Date.now(), null, ids)).toEqual([]);
+});
+
 it("抽检记录原作者，抽检、报告和交回修改都归本机账号，不能借成员的角色启动全库抽检", async () => {
   const { app, writer, page, handle } = setup();
   page(spaceId);

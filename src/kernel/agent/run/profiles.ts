@@ -22,6 +22,7 @@ import { OWNER, scopeFor } from "../../../core/users.ts";
 import type { AgentSpec } from "../prompt/specs.ts";
 import { ROLE_TOOLS } from "../../../agents/tool-help.ts";
 import { accountPolicy, isAiMember, memberAccountPlan, MemberOwnerQuotaChanged, remindOwnAiLogin, selectedMemberAccount, unisolatedReason, withAccount } from "../accounts/accounts.ts";
+import { ownerMayTakeSpaceWork, spaceWorkPayer } from "../accounts/space-payer.ts";
 import { addRunEvent } from "./runs.ts";
 export { recordRunAI } from "../accounts/run-account.ts";
 import { accountOf } from "../sandbox/sandbox.ts";
@@ -101,18 +102,44 @@ export function accountProfile(app: App, input: Parameters<typeof resolveRunProf
   return withAccount(app, input.userId, resolved, () => failoverProfiles(app, input.actor, resolved, undefined, input.userId).slice(1));
 }
 
+/** Keep the run's principal separate from the member whose space pays for this step. */
+export function planSpaceWork(app: App, input: RoleRunInput & { userId: string; spec?: AgentSpec }, kind: string, namedBeforeChoice: boolean) {
+  const current = () => spaceWorkPayer(app, { kind, userId: input.userId, spaceId: input.spaceId }, readableSpaces(app, input));
+  const payer = current();
+  if (!payer) return null;
+  const role = input.spec ? undefined : input.profileRole ?? input.role;
+  const named = namedBeforeChoice || !!(role && (app.config.agents.roleGroups[role] || app.config.agents.roles[role] || app.config.agents.roleModels[role]));
+  return { payer, current, named, requester: input.userId };
+}
+
 /** Called for the selected attempt, including a conversation reusing a live process. */
-export function recordIsolation(app: App, runId: string | null, userId: string, profile: AgentProfile) {
+export function recordIsolation(app: App, runId: string | null, userId: string, profile: AgentProfile, work?: ReturnType<typeof planSpaceWork>) {
   const choice = selectedMemberAccount(profile);
-  if (choice) {
+  if (work) {
+    // Capacity waits may outlive a space reassignment, a grant, or the member's login.
+    const member = work.current();
+    if (!choice || work.requester !== userId || !member || member.userId !== work.payer.userId) throw new Error("空间归属或成员权限已变化，请重新选择账号");
+    if (choice.use === "own") {
+      if (choice.holder !== member.userId || memberAccountPlan(app, member.userId, profile, true, false, "own").kind !== "ready")
+        throw new Error("空间成员的 AI 登录已变化，请重新选择账号");
+    } else if (choice.use !== "owner" || choice.holder !== userId || !ownerMayTakeSpaceWork(app, profile, work.named)) {
+      throw new MemberOwnerQuotaChanged("这次空间任务不能再使用本人的 AI 账号");
+    }
+  } else if (choice) {
     if (!isAiMember(app, userId)) throw new Error("成员已停用");
     if (choice.holder === OWNER && choice.use !== "shared" && (outOfQuotaUntil(app, profile) || quotaPressure(app, profile).plan || choice.use === "owner" && memberAccountPlan(app, userId, profile).kind !== "ready"))
       throw new MemberOwnerQuotaChanged("本人额度刚变紧张，需要改用成员的 AI 账号");
+  }
+  if (choice) {
     if (runId) addRunEvent(app, runId, "status", { text: choice.reason, account: { ...choice, profile: profile.id } });
   }
   const use = selectedCredential(profile);
   if (use) {
-    if (!mayUseCredential(app, use) || use.requester !== userId || use.holder !== userId && accountPolicy(app, use.backend) !== "owner")
+    // For background space work the selected login must be the payer's own.
+    // A grant to borrow somebody else's credential cannot substitute for it.
+    const matches = work ? use.requester === choice?.holder && use.holder === choice.holder
+      : use.requester === userId && (use.holder === userId || accountPolicy(app, use.backend) === "owner");
+    if (!matches || !mayUseCredential(app, use))
       throw new Error("凭据或出借设置已变化，请重新选择账号");
     if (use.holder !== userId) {
       const detail = { ...use, runId, reason: choice?.reason ?? "发起人没有自己的后端登录" };

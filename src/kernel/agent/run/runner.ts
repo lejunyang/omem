@@ -37,7 +37,7 @@ import { answerRelay } from "../ai/ai-relay-addr.ts";
 import { accountBlocked, accountFor, isAiMember, memberAccountPlan, MemberOwnerQuotaChanged, selectedMemberAccount, unisolatedReason } from "../accounts/accounts.ts";
 import { memberAi } from "../accounts/member-ai.ts";
 import { backgroundFallback, backgroundShared, memberOrderCandidates, memberRunOrder, orderRoutineAccounts, QUIET_MEMBER_KINDS, routinePlan, routineUses, selectMemberRunAccount } from "../accounts/member-run-ai.ts";
-import { payerCandidates, spaceWorkPayer } from "../accounts/space-payer.ts";
+import { payerCandidates } from "../accounts/space-payer.ts";
 import { aiLoginWait } from "../credentials/credential-wait.ts";
 import { addRunEvent, answeringNow, getRun, ResumeRunAt, runUser, someoneWaits, stoppedMeanwhile } from "./runs.ts";
 import type { CodingRecovery } from "../../../loops/coding/code-recovery.ts";
@@ -45,7 +45,7 @@ import { SandboxStartError } from "../host/spawn.ts";
 import type { WorktreeRef } from "../../../loops/coding/branch/worktree-index.ts";
 import { accountOf } from "../sandbox/sandbox.ts";
 import { type LessonSet, ABOUT_CHARS, lessonsOfTask, type ReplayArm } from "./lessons.ts";
-import { remoteCompletionUnknown, skipRemainingSource, type Actor, resolveRunProfile, readableSpaces, recordRunAI, accountProfile, recordIsolation, distinctProfiles, isBackendDown, noteBreakdown, quietSet, quietAfterAll, actorScope, failoverProfiles, isRetryableAgentError, noteQuota, handInTools, takeRestart, restartNote } from "./profiles.ts";
+import { planSpaceWork, remoteCompletionUnknown, skipRemainingSource, type Actor, resolveRunProfile, readableSpaces, recordRunAI, accountProfile, recordIsolation, distinctProfiles, isBackendDown, noteBreakdown, quietSet, quietAfterAll, actorScope, failoverProfiles, isRetryableAgentError, noteQuota, handInTools, takeRestart, restartNote } from "./profiles.ts";
 import { type LarkAccess, turnHeader, prepareRun, taskSkillHints, reportAiUsage } from "./prepare.ts";
 import { injectionBase, taskBlocks } from "./context-inputs.ts";
 import { backendLabel, modelLabel } from "../ai/model-names.ts";
@@ -443,12 +443,11 @@ async function runRoleOnce(app: App, request: RoleRunInput & { spec?: AgentSpec;
   });
   if (member && uses) spare = orderRoutineAccounts(app, member, uses, primary, candidates, spare);
   // Member runs have already chosen the payer. Only the owner's work in a member's space uses space-payer.ts.
-  const payer = !member && runKind && !borrowed && !input.shadow && !input.replay && !input.selectedProfile
-    ? spaceWorkPayer(app, { kind: runKind, userId: input.userId, spaceId: input.spaceId }, readableSpaces(app, input)) : null;
-  if (payer) {
-    const role = input.spec ? undefined : input.profileRole ?? input.role;
-    const named = namedBeforeChoice ||
-      (!!role && (!!app.config.agents.roleGroups[role] || !!app.config.agents.roles[role] || !!app.config.agents.roleModels[role]));
+  const spaceWork = !member && runKind && !borrowed && !input.shadow && !input.replay && !input.selectedProfile
+    ? planSpaceWork(app, input, runKind, namedBeforeChoice) : null;
+  if (spaceWork) {
+    const { payer, named } = spaceWork;
+    spare = payerCandidates(app, payer, spare, named).list;
     const { list, note, skipped } = payerCandidates(app, payer, candidates, named);
     if (!list.length) throw new Error(`这是 ${payer.name} 空间里的后台任务，先用他自己的 AI 账号：他没有能用的，本人的也不在可用条件里（${skipped.join("；") || "没有候选"}）`);
     candidates.splice(0, candidates.length, ...list);
@@ -627,7 +626,7 @@ async function runRoleOnce(app: App, request: RoleRunInput & { spec?: AgentSpec;
       let requestedSession: string | undefined;
       const send = agentSend(app, "agent", sendTask);
       try {
-        recordIsolation(app, input.runId, input.userId, prep.profile);
+        recordIsolation(app, input.runId, input.userId, prep.profile, spaceWork);
         if (input.requireSandbox && input.userId !== OWNER && !prep.isolation.box && !accountOf(prep.profile))
           throw new HttpError(403, `${userName(app, input.userId)}的这次运行没进沙箱（${unisolatedReason(app, input.userId, prep.profile) ?? "这台机器或这个后端不能隔离成员的运行"}），不能在工作区里改文件`);
         if (prep.isolation.note) emit({ type: "status", text: prep.isolation.note });

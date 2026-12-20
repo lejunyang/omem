@@ -1,7 +1,8 @@
 import type { FastifyInstance } from "fastify";
 import type { App } from "../../core/app.ts";
 import { one } from "../../core/db.ts";
-import { who } from "../../kernel/http/request.ts";
+import { z } from "zod";
+import { q, who } from "../../kernel/http/request.ts";
 
 export function registerQualityRoutes(server: FastifyInstance, app: App) {
   server.get("/api/pairing/display", async () => {
@@ -16,7 +17,8 @@ export function registerQualityRoutes(server: FastifyInstance, app: App) {
   });
   server.post("/api/quality/audit", async (req) => {
     const { scheduleAudit, auditUnderway } = await import("../../context/sources/quality/audit.ts");
-    const queued = scheduleAudit(app, who(req));
+    const { writerRuns } = q(z.object({ writerRuns: z.array(z.string().trim().min(1).max(100)).min(1).max(50).optional() }).strict(), req.body);
+    const queued = scheduleAudit(app, who(req), writerRuns);
     return queued ? { runId: queued.id } : { runId: null, reason: !app.config.quality.audit.enabled ? "disabled" : auditUnderway(app) ? "already under way" : "nothing to audit" };
   });
 }

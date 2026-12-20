@@ -89,28 +89,36 @@ function wikiWritePriority(app: App, spaceId: string, slug: string, kind: string
 }
 
 /** Recent agent writes and frequently returned, unused pages. Check a version once (twice if unfinished). */
-export function auditCandidates(app: App, at = Date.now(), spaces: string[] | null = null): Candidate[] {
+export function auditCandidates(app: App, at = Date.now(), spaces: string[] | null = null, writerRuns?: string[]): Candidate[] {
   // Pages are checked by the wiki module's checker: while it is off only levels are audited.
   if (!moduleEnabled("wiki")) return [];
   const cfg = app.config.quality.audit;
-  const unopened = unopenedWikiPages(app, at);
+  if (writerRuns && !writerRuns.length) return [];
+  const unopened = writerRuns ? new Map<string, number>() : unopenedWikiPages(app, at);
   // An older page can first reach the threshold long after the usual write window.
   const sinceWrite = daysAgo(at, cfg.lookbackDays);
   const rows = all<{ space_id: string; slug: string; at: string; run_id: string | null; kind: string | null; ai: string | null; page_kind: string | null }>(
     app.db,
-    `select w.space_id, w.slug, w.at, w.run_id, r.kind, r.ai, p.kind as page_kind
+    `with requested as (select value from json_each(?))
+     select w.space_id, w.slug, w.at, w.run_id, r.kind, r.ai, p.kind as page_kind
      from page_writes w join pages p on p.id = w.space_id || '/' || w.slug left join runs r on r.id = w.run_id
-     where (w.at > ? or w.id in (
-       select (select max(x.id) from page_writes x where x.space_id = u.space_id and x.slug = u.slug)
-       from pages u where u.id in (select value from json_each(?)))) and w.actor = 'agent'
+     where ((? = 1 and w.run_id in (select value from requested))
+       or (? = 0 and (w.at > ? or w.id in (
+         select (select max(x.id) from page_writes x where x.space_id = u.space_id and x.slug = u.slug)
+         from pages u where u.id in (select value from requested))))) and w.actor = 'agent'
        and w.id = (select max(x.id) from page_writes x where x.space_id = w.space_id and x.slug = w.slug)
        and not exists (select 1 from quality_audits a where a.space_id = w.space_id and a.target = w.slug and a.written_at >= w.at and a.verdict != 'unchecked')
-       and (select count(*) from quality_audits a where a.space_id = w.space_id and a.target = w.slug and a.written_at >= w.at and a.verdict = 'unchecked') < 2`,
-    sinceWrite, JSON.stringify([...unopened.keys()]),
+       and (? = 1 or (select count(*) from quality_audits a where a.space_id = w.space_id and a.target = w.slug and a.written_at >= w.at and a.verdict = 'unchecked') < 2)`,
+    JSON.stringify(writerRuns ?? [...unopened.keys()]), Number(!!writerRuns), Number(!!writerRuns), sinceWrite, Number(!!writerRuns),
   ).flatMap((r) => {
     if (r.kind === "quality-audit" || (spaces && !spaces.includes(r.space_id))) return [];
     const kind = r.page_kind ?? "page";
     if (!kind || kind === "index" || kind === "log" || r.slug === "index" || r.slug.endsWith("/index")) return [];
+    // A manual catch-up follows the specified version even outside the sampling window.
+    if (writerRuns) {
+      if (r.kind !== "wiki-write" || !pageChecks(app, r.space_id, r.slug).some(c => c.runId === r.run_id && c.status === "unchecked")) return [];
+      return [{ ...r, priority: { rank: 0, why: "写作时没有核对完" }, onlyUnopened: false }];
+    }
     const priority = r.at > sinceWrite && r.kind === "wiki-write" ? wikiWritePriority(app, r.space_id, r.slug, kind, r.run_id!) : null;
     const onlyUnopened = r.at <= sinceWrite || (r.kind === "wiki-write" && !priority);
     if (onlyUnopened && !unopened.has(`${r.space_id}/${r.slug}`)) return [];
@@ -287,11 +295,17 @@ export function auditUnderway(app: App) {
 }
 
 /** The installation authorizes the audit. A sampled writer is provenance, never the auditor. */
-export function scheduleAudit(app: App, caller?: string) {
+export function scheduleAudit(app: App, caller?: string, writerRuns?: string[]) {
   if (!app.config.quality.audit.enabled) return null;
   const { userId, spaceId } = caller === undefined ? hostAccount(app) : requireHostAccount(app, caller);
   if (auditUnderway(app)) return null;
   const spaces = accessibleSpaces(app, userId);
+  if (writerRuns) {
+    const pending = auditCandidates(app, Date.now(), spaces, writerRuns);
+    if (!pending.length) return null;
+    return createRun(app, { kind: "quality-audit", userId, spaceId, title: `补核 Wiki 页面（${pending.length} 页）`,
+      input: { writerRuns: pending.map(c => c.runId) } });
+  }
   if (!auditCandidates(app, Date.now(), spaces).length && !levelCandidates(app, Math.min(1, app.config.quality.audit.levels), spaces).length) return null;
   return createRun(app, { kind: "quality-audit", userId, spaceId, title: "抽检页面与定级" });
 }
@@ -308,7 +322,10 @@ registerHandler("quality-audit", async (ctx: RunContext) => {
   const { userId } = requireHostAccount(app, runUser(app, ctx.run.id));
   const spaces = runSpaceLimit(app, ctx.run.id);
   const cfg = app.config.quality.audit;
-  const { picks, levels } = await stageResult(ctx, "audit/samples", "抽检样本", async () => ({
+  const { writerRuns } = (ctx.run.input ?? {}) as { writerRuns?: string[] };
+  const { picks, levels } = await stageResult(ctx, "audit/samples", "抽检样本", async () => writerRuns ? {
+    picks: auditCandidates(app, Date.now(), spaces, writerRuns), levels: [],
+  } : ({
     picks: pickSamples(auditCandidates(app, Date.now(), spaces), { max: cfg.max, perPipeline: cfg.perPipeline, strictMax: cfg.strictMax, flagged: new Set(flaggedPipelines(app)) }),
     levels: levelCandidates(app, cfg.levels, spaces),
   }));
