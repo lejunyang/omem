@@ -345,7 +345,6 @@ function assistantTurnFor(app: App, rootId: string) {
  */
 export function reportConversation(app: App, chain: CodeChain, r?: Run) {
   if (chain.separate) return chain.conversationId;
-  // The owner carried the work on elsewhere (agents/home.ts; older chains kept it as codeReportTo).
   const home = chain.askRunId ? homeOf(app, chain.askRunId) : null;
   if (home && home.movedAt !== undefined) return home.conversationId;
   const work = (r ? workForChild(app, r) : null) ?? (chain.askRunId ? refreshWork(app, chain.askRunId) : null);

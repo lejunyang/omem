@@ -1,5 +1,5 @@
 import type { App } from "../../../core/app.ts";
-import { all, one, run, stmt } from "../../../core/db.ts";
+import { all, stmt } from "../../../core/db.ts";
 import { now } from "../../../core/util.ts";
 import { recordSearchCites } from "../../search/search-log.ts";
 
@@ -40,13 +40,4 @@ export function citeCounts(app: App, ids: string[]): Map<string, number> {
   for (const r of all<{ source_id: string; n: number }>(app.db, "select source_id, count(distinct page_id) n from page_cites where source_id in (select value from json_each(?)) group by 1", list))
     out.set(r.source_id, (out.get(r.source_id) ?? 0) + r.n);
   return out;
-}
-
-/** Once: the answers already in the library count too (assistant messages that cite sources). */
-export function backfillCites(app: App) {
-  if (one(app.db, "select 1 from kv where key = 'source_cites_backfill'")) return 0;
-  let n = 0;
-  for (const m of all<{ id: string; text: string }>(app.db, "select id, text from messages where role = 'assistant' and instr(text, 'src:') > 0")) n += recordCites(app, m.text, `msg:${m.id}`);
-  run(app.db, "insert or replace into kv(key, value) values('source_cites_backfill', ?)", now());
-  return n;
 }

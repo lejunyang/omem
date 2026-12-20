@@ -1,11 +1,11 @@
 import type { App } from "../../../core/app.ts";
 import type { Db } from "../../../core/db.ts";
-import { all, dbBackend, iterate, one, run, stmt, tx } from "../../../core/db.ts";
+import { all, dbBackend, iterate, one, run } from "../../../core/db.ts";
 import { EventEmitter } from "node:events";
 import { createHash } from "node:crypto";
 import { mkdir, open, readFile, rename, rm } from "node:fs/promises";
 import { join } from "node:path";
-import { dimsOf, isPacked, pack, unpackInto } from "./vector-codec.ts";
+import { dimsOf, unpackInto } from "./vector-codec.ts";
 import { GRAPH_CANDIDATES, GraphRows, buildRunning, removeOtherGenerations } from "./vector-graph.ts";
 
 /** Read-only search processes drop their matrices when the host clears them (model change). */
@@ -624,30 +624,6 @@ function removeIds(m: SpaceMatrix, ids: Set<number>) {
       g.n--;
     }
   }
-}
-
-/**
- * Store the next vectors still held as float32 values packed (vector-codec.ts), a batch at a time,
- * oldest chunk first; returns how many it looked at (0: none are left). The packed form is exactly
- * what the index quantizes a vector to, so nothing is logged (the `vector_log_update` trigger leaves a
- * re-encoding out) and loaded matrices and their snapshot files stay as they are. The file only
- * gets smaller after a `vacuum` (`omem db vacuum`, with the service stopped).
- */
-export function packStoredVectors(app: App, batch = 500): number {
-  if (one<{ value: string }>(app.db, "select value from kv where key = 'vector_packed'")?.value === "1") return 0;
-  const cursor = Number(one<{ value: string }>(app.db, "select value from kv where key = 'vector_pack_cursor'")?.value ?? 0) || 0;
-  const rows = all<{ id: number; embedding: Uint8Array | null }>(app.db, "select id, embedding from chunks where id > ? order by id limit ?", cursor, batch);
-  const set = (key: string, value: string) => run(app.db, "insert into kv(key, value) values(?, ?) on conflict(key) do update set value = excluded.value", key, value);
-  if (!rows.length) {
-    set("vector_packed", "1");
-    return 0;
-  }
-  const upd = stmt(app.db, "update chunks set embedding = ? where id = ?");
-  tx(app.db, () => {
-    for (const r of rows) if (r.embedding && !isPacked(r.embedding) && r.embedding.byteLength % 4 === 0) upd.run(pack(new Float32Array(r.embedding.buffer.slice(r.embedding.byteOffset, r.embedding.byteOffset + r.embedding.byteLength))), r.id);
-    set("vector_pack_cursor", String(rows[rows.length - 1].id));
-  });
-  return rows.length;
 }
 
 /**

@@ -329,7 +329,7 @@ omem 现在按对象 id 存：结构化消息 `lark_messages` 的主键是 `mess
 | 流程回顾 | `flowReview` | 关 | 本人 |
 | 推到飞书 | `push` | 关 | 本人开，成员能关 |
 
-成员自己的那两项存在 `users.settings.assist`（`GET` / `PUT /api/me/assist`，账号页 → 助手替我做的事）：他只能关，关了以后本人的默认再打开也不算数；本人单独给他关了的（`people.<id>.push === false`），他要打开会被拒（409）。旧的 `users.settings.lineRoutine` 和 `notify.itemPush.members` / `people` 在启动和读配置时迁进这里，值保留。
+成员自己的那两项存在 `users.settings.assist`（`GET` / `PUT /api/me/assist`，账号页 → 助手替我做的事）：他只能关，关了以后本人的默认再打开也不算数；本人单独给他关了的（`people.<id>.push === false`），他要打开会被拒（409）。读配置时把 `notify.itemPush.members` / `people` 的原值迁进这里。
 
 ### 助手替本人向成员要进展
 

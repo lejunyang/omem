@@ -10,9 +10,7 @@ import { legacyCardFor } from "../../../../../src/adapters/channels/lark/cards/l
 import { start as larkStart } from "../../../../../src/adapters/channels/lark/module/start.ts";
 import { setLarkCliForTests } from "../../../../../src/adapters/channels/lark/lark-cli.ts";
 import * as bot from "../../../../../src/adapters/channels/lark/bot/lark-bot.ts";
-import * as messages from "../../../../../src/adapters/channels/lark/messages/lark-messages.ts";
 import * as docs from "../../../../../src/adapters/channels/lark/docs/lark-docs.ts";
-import * as roll from "../../../../../src/adapters/channels/lark/messages/lark-chat-roll.ts";
 import * as wiki from "../../../../../src/adapters/channels/lark/docs/lark-wiki.ts";
 import * as knowledge from "../../../../../src/adapters/channels/lark/docs/lark-knowledge.ts";
 import * as auth from "../../../../../src/adapters/channels/lark/identity/lark-auth.ts";
@@ -27,10 +25,7 @@ beforeEach(() => {
   setLarkClient({ im: { message: { create: async () => { requests.push("create"); return { code: 0 }; }, patch: async () => { requests.push("patch"); return { code: 0 }; } } } });
   setLarkCliForTests(async () => ({ code: 0, data: {} }));
   vi.spyOn(bot, "startLarkBot").mockResolvedValue({ stop() {} } as never);
-  vi.spyOn(messages, "cleanUpLarkIds").mockResolvedValue(undefined);
-  vi.spyOn(docs, "migrateMissingDocReaders").mockImplementation(() => {});
   vi.spyOn(docs, "resumeRefresh").mockReturnValue(false);
-  vi.spyOn(roll, "startChatRollMigration").mockImplementation(() => {});
   vi.spyOn(wiki, "resumeCrawls").mockImplementation(() => {});
   vi.spyOn(knowledge, "backfillFailures").mockReturnValue(0);
   vi.spyOn(auth, "watchOwnerLogin").mockImplementation(() => {});

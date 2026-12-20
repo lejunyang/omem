@@ -9,7 +9,6 @@ import { createRun, runUser, getRun, setRunOutput } from "../../../src/kernel/ag
 import { createAsk, getAsk } from "../../../src/kernel/asks/asks.ts";
 import { createThread } from "../../../src/kernel/agent/session/threads.ts";
 import { loadPlugins } from "../../../src/kernel/modules/plugins/registry.ts";
-import { packStoredVectors } from "../../../src/context/search/vectors/vectors.ts";
 import { upsertSource } from "../../../src/context/sources/store.ts";
 import { testApp } from "../../helpers.ts";
 import { dropFailure, failWrites } from "../../db-backends.ts";
@@ -69,21 +68,6 @@ it("插件规则登记失败回滚新规则，其他规则仍继续导入，保�
   failWrites(app.db, "plugin_records", "insert", "registration failure", "new.collection = '_setup' and json_type(new.data, '$.first') is not null");
   await loadPlugins(app, undefined, manifest => manifest.id === "sample");
   expect(all(app.db, "select name from rules order by name")).toEqual([{ name: "second" }]);
-  expect(inTx(app.db)).toBe(false);
-});
-
-it("向量压缩写游标失败回滚整个批次，保留原二进制与日志", () => {
-  const app = fixture();
-  upsertSource(app, { spaceId: "personal", kind: "note", uri: "vector", title: "向量", text: "正文" });
-  const vector = new Uint8Array(new Float32Array([1, 0, 0, 0]).buffer);
-  run(app.db, "update chunks set embedding=?", vector);
-  const before = all(app.db, "select id,embedding from chunks order by id");
-  const log = all(app.db, "select * from vector_log order by seq");
-  const cursor = failWrites(app.db, "kv", "insert", "cursor failure", "new.key='vector_pack_cursor'");
-  expect(() => packStoredVectors(app)).toThrow(cursor.error);
-  expect(all(app.db, "select id,embedding from chunks order by id")).toEqual(before);
-  expect(all(app.db, "select * from vector_log order by seq")).toEqual(log);
-  expect(one(app.db, "select value from kv where key='vector_pack_cursor'")).toBeUndefined();
   expect(inTx(app.db)).toBe(false);
 });
 

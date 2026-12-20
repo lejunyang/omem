@@ -24,7 +24,7 @@ export async function retryRun(app: App, id: string, expectedUserId?: string): P
     throw new HttpError(403, "编码续轮与原交办必须属于同一用户");
   if (r.input.itemStepApproval) throw new HttpError(409, "已确认的外部操作不能重试；请先只读核对结果");
   if (r.input.boardTaskId) throw new HttpError(409, "任务板子任务请用 work_review 退回重做，以便保留验收和尝试记录");
-  const off = disabledModuleForRun(app, { kind: r.kind, input: JSON.stringify(r.input), lane: r.lane });
+  const off = disabledModuleForRun(app, { kind: r.kind, input: JSON.stringify(r.input) });
   if (off) throw new HttpError(404, `模块 ${off} 已关闭`);
   // A coding round waiting in the queue for a spent quota: going on means trying now (code-steer.ts).
   if (r.kind === "code" && r.status === "queued" && r.output.quotaWait && (await import("../../../loops/coding/code-steer.ts")).endQuotaWait(app, r.id)) return { ...getRun(app, r.id), continued: true };

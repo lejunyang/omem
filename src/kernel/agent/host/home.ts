@@ -14,7 +14,6 @@ import { now } from "../../../core/util.ts";
  * Kept on the line's first run (`output.home`): { conversationId, anchor, movedAt }. `anchor` is
  * the work's latest Feishu message in its home, the only message a later post may quote; a work
  * without one posts without quoting rather than quoting whatever the chat said last.
- * (`output.codeReportTo` is the older form, a coding delegation's home without a time.)
  */
 export type Home = {
   /** The line's first run, where the home is kept. */
@@ -25,7 +24,7 @@ export type Home = {
   conversationId: string;
   /** The work's latest Feishu message in its home conversation, if known. */
   anchor: string | null;
-  /** When the owner moved it (absent: never moved; "" an older move without a time). */
+  /** When the owner moved it (absent: never moved). */
   movedAt?: string;
 };
 
@@ -55,18 +54,17 @@ export function homeOf(app: App, runId: string | null | undefined): Home | null 
   if (!root) return null;
   const r = one<{ title: string; input: string; output: string | null }>(app.db, "select title, input, output from runs where id = ?", root)!;
   const input = JSON.parse(r.input || "{}") as { conversationId?: string; threadId?: string };
-  const out = (r.output ? JSON.parse(r.output) : {}) as { home?: Stored; codeReportTo?: string };
+  const out = (r.output ? JSON.parse(r.output) : {}) as { home?: Stored };
   const startedIn = input.conversationId ?? input.threadId ?? null;
   // A home whose conversation is gone (archived, deleted) falls back to where the work started.
   const stored = out.home && live(app, out.home.conversationId) ? out.home : undefined;
-  const legacy = !stored && live(app, out.codeReportTo) ? out.codeReportTo : undefined;
-  const conversationId = stored?.conversationId ?? legacy ?? (live(app, startedIn) ? startedIn : null);
+  const conversationId = stored?.conversationId ?? (live(app, startedIn) ? startedIn : null);
   if (!conversationId) return null;
   let anchor = stored?.anchor ?? null;
   // Nothing posted yet: the owner's own message that started it, where it started.
   if (!anchor && conversationId === startedIn)
     anchor = one<{ id: string | null }>(app.db, "select json_extract(meta, '$.externalId') id from messages where run_id = ? and conversation_id = ? and role = 'user' and json_extract(meta, '$.externalId') is not null order by created_at desc limit 1", root, conversationId)?.id ?? null;
-  return { root, title: r.title, startedIn, conversationId, anchor, ...(stored?.movedAt !== undefined ? { movedAt: stored.movedAt } : legacy ? { movedAt: "" } : {}) };
+  return { root, title: r.title, startedIn, conversationId, anchor, ...(stored?.movedAt !== undefined ? { movedAt: stored.movedAt } : {}) };
 }
 
 function store(app: App, root: string, home: Stored) {

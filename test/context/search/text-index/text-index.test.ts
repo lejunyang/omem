@@ -11,7 +11,6 @@ import { mergeSources } from "../../../../src/context/sources/links/duplicates.t
 import { writePage, replacePageAsks, deletePage, movePages, syncWiki } from "../../../../src/context/wiki/store.ts";
 import { remember, updateMemoryText, replaceMemoryAsks, supersede, retract, reindexMemory } from "../../../../src/context/memory/store.ts";
 import { saveReqs, reindexReq } from "../../../../src/context/items/work/requirements.ts";
-import { rebuildAsksIndexBatch } from "../../../../src/context/search/asks/asks-index.ts";
 import { search, type SearchOptions } from "../../../../src/context/search/search.ts";
 import { closeReadProcess } from "../../../../src/context/search/read-process.ts";
 import { matchQuery } from "../../../../src/context/search/tokenize.ts";
@@ -22,7 +21,7 @@ vi.mock("../../../../src/core/util.ts", async importOriginal => ({
   newId: (prefix: string) => `${prefix}fixture${String(++sequence.value).padStart(6, "0")}`,
   now: () => "2026-01-02T00:00:00.000Z",
 }));
-// About 5 MB of JSON (mostly the four indexes' full vocabularies), kept gzipped.
+// About 4 MB of JSON (mostly the four indexes' full vocabularies), kept gzipped.
 const baselineFile = new URL("../../../fixtures/text-index-baseline.json.gz", import.meta.url);
 const words = ["退款 refundPayment json_extract", "事务 sqlQuery sync_key", "权限 accessToken user_id", "页面 wikiPage source_id", "订单 orderTotal item_count"];
 const queries = ["退款", "refundPayment", "json_extract", "sqlQuery", "refund", "refun", "订单 事务", "accessToken user_id", "wikiPage", "不存在的词 zzznone", ""];
@@ -105,10 +104,6 @@ describe("SQLite text index compatibility", () => {
       save([{ op: "restore", id: requirements[2] }]);
       reindexReq(app, requirements[4]);
       captured.updated = { index: indexState(app), raw: rawCandidates(app), search: await results(app) };
-      run(app.db, "insert or replace into kv(key,value) values('asks_fts_cursor','')");
-      const batches: number[] = [];
-      for (let n = 0; n < 30; n++) { const count = rebuildAsksIndexBatch(app, 17); batches.push(count); if (!count) break; }
-      captured.upgraded = { batches, index: indexState(app), raw: rawCandidates(app), search: await results(app) };
       const remote = sqliteTestApp();
       const fetched = join(app.home, "fetched");
       try {
@@ -214,7 +209,7 @@ describe("TextIndex boundary", () => {
     } finally { closeReadProcess(app); app.db.close(); rmSync(app.home, { recursive: true, force: true }); }
   });
 
-  it("keeps the upgrade checkpoint and index atomic on failure, then resumes after reopening", async () => {
+  it("rolls back a failed batch and rebuilds missing page mappings after reopening", async () => {
     let app = sqliteTestApp();
     const home = app.home;
     try {
@@ -222,25 +217,18 @@ describe("TextIndex boundary", () => {
       const { SQLiteTextIndex } = await import("../../../../src/context/search/sqlite-text-index.ts");
       const { App } = await import("../../../../src/core/app.ts");
       for (let i = 0; i < 3; i++) writePage(app, "personal", `resume-${i}`, { meta: { title: "退款", asks: ["怎样检查退款"] }, body: "退款" }, { commit: false });
-      remember(app, { spaceId: "personal", kind: "fact", content: "退款" });
       rmSync(join(spaceDir(app, "personal"), "wiki", "resume-0.md"));
-      textIndex(app).remove("page", ["personal/resume-2"]); // Missing mappings stay outside the upgrade job.
-      run(app.db, "insert or replace into kv(key,value) values('asks_fts_cursor','')");
+      textIndex(app).remove("page", ["personal/resume-2"]);
       const before = indexState(app);
       const original = SQLiteTextIndex.prototype.put;
       const spy = vi.spyOn(SQLiteTextIndex.prototype, "put").mockImplementationOnce(function(this: import("../../../../src/context/search/sqlite-text-index.ts").SQLiteTextIndex, kind, records) { original.call(this, kind, records); throw new Error("batch failed"); });
-      try { expect(() => textIndex(app).reindex("page", { job: "asks-upgrade", after: "", limit: 2 })).toThrow("batch failed"); }
+      try { expect(() => textIndex(app).reindex("page", { job: "full", after: "", limit: 2 })).toThrow("batch failed"); }
       finally { spy.mockRestore(); }
       expect(indexState(app)).toEqual(before);
-      expect(all(app.db, "select value from kv where key='asks_fts_cursor'")).toEqual([{ value: "" }]);
-      const result = textIndex(app).reindex("page", { job: "asks-upgrade", after: "", limit: 2 });
+      const result = textIndex(app).reindex("page", { job: "full", after: "", limit: 2 });
       expect(result).toEqual({ scanned: 2, indexed: 1, nextCursor: "personal/resume-1", done: false });
       app.db.close();
       app = App.open(home);
-      expect(rebuildAsksIndexBatch(app, 2)).toBe(1); // Empty page phase switches to memory.
-      expect(rebuildAsksIndexBatch(app, 2)).toBe(1);
-      expect(rebuildAsksIndexBatch(app, 2)).toBe(0);
-      expect(rebuildAsksIndexBatch(app, 2)).toBe(0);
       expect(all(app.db, "select * from page_rowids where page_id='personal/resume-2'")).toEqual([]);
       await textIndex(app).rebuild("page");
       expect(all(app.db, "select * from page_rowids where page_id='personal/resume-0'")).toEqual([]);

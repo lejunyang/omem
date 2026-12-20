@@ -3,12 +3,11 @@ import "../../src/kernel/agent/jobs.ts";
 import * as runner from "../../src/kernel/agent/run/runner.ts";
 import { __testHandlers, createRun, getRun, listRuns, runUser, setRunOutput, type Run } from "../../src/kernel/agent/run/runs.ts";
 import { setVisibility } from "../../src/kernel/identity/visibility.ts";
-import { one, run } from "../../src/core/db.ts";
+import { run } from "../../src/core/db.ts";
 import { createSpace, relateSpaces } from "../../src/core/spaces.ts";
 import { addMember, createUser, personalSpaceId, removeMember, updateUser } from "../../src/core/users.ts";
 import { upsertSource } from "../../src/context/sources/store.ts";
 import { generateWiki } from "../../src/context/wiki/generate.ts";
-import { migrateState, queueMigration } from "../../src/context/wiki/migrate.ts";
 import { addQuestions } from "../../src/context/wiki/questions.ts";
 import { LOOSE_PAGES, pageExists, writePage } from "../../src/context/wiki/store.ts";
 import { runWikiUpkeep, SETTLE_MS } from "../../src/context/wiki/upkeep.ts";
@@ -155,15 +154,4 @@ it("规划目录不列受限文件，选入以后才撤权的材料也会在启�
   await handle(generateWiki(app, { spaceId, userId }));
   expect(role.mock.calls[0][1].task).toContain("shared.md");
   expect(role.mock.calls[0][1].task).not.toContain("special.md");
-});
-
-it("跨空间的旧页面迁移只能由实例启动，不能冒用成员运行继续迁移", async () => {
-  const { app, handle, page } = setup();
-  page(spaceId, "guide/refund", "退款流程\n\n## 待确认\n\n- 到账日期\n");
-  const queued = queueMigration(app)!;
-  expect(one(app.db, "select user_id from runs where id=?", queued.id)).toEqual({ user_id: "owner" });
-  const prior = migrateState(app);
-  const bad = createRun(app, { kind: "wiki-migrate", title: "迁移", userId });
-  await expect(handle(bad)).rejects.toMatchObject({ status: 403 });
-  expect(migrateState(app)).toEqual(prior);
 });

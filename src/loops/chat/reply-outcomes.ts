@@ -212,16 +212,6 @@ const QUESTION: DecisionQuestion = {
 };
 
 /**
- * Once, when this first runs on a library that already has answers: the last week's are noted too
- * (by when their last message went out), so the first numbers do not take a week to appear.
- */
-export function backfillReplies(app: App, days = 7): number {
-  if (one(app.db, "select 1 from kv where key = 'reply_outcomes_backfill'")) return 0;
-  run(app.db, "insert or replace into kv(key, value) values('reply_outcomes_backfill', ?)", now());
-  return registerReplies(app, new Date(Date.now() - days * 86400_000).toISOString());
-}
-
-/**
  * For a sweep further back than replies were noted (docs/v2/loops/reply-sweep.md): answers since `since` that
  * have no row yet are noted now, already marked 没判 so the first pass leaves them to the sweep.
  */
@@ -233,7 +223,7 @@ export function registerPastReplies(app: App, since: string): number {
   return n;
 }
 
-function registerReplies(app: App, since: string, skip: Set<string> = new Set()): number {
+function registerReplies(app: App, since: string, skip: Set<string>): number {
   const runs = all<{ id: string; input: string; created_at: string; finished_at: string | null }>(app.db, "select id, input, created_at, finished_at from runs where created_at >= ? and kind in ('ask','front','guest','lark-command','agent','rule-fire') and status = 'done'", since).filter((r) => !skip.has(r.id));
   let n = 0;
   for (const r of runs) {
@@ -259,7 +249,6 @@ export async function labelReplies(app: App, { limit = 12, at = now() }: { limit
   if (!app.config.replies.outcome.enabled || labelling) return 0;
   labelling = true;
   try {
-    backfillReplies(app);
     const rows = all<Row>(app.db, "select * from reply_outcomes indexed by reply_outcomes_due where label is null and due_at <= ? order by due_at limit ?", at, Math.max(1, Math.min(50, Math.floor(limit))));
     let done = 0;
     for (const o of rows) {

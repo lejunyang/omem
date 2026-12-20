@@ -311,26 +311,6 @@ export async function learnPeople(app: App, messages: LarkMessage[]) {
   await learnCliPeople(app, ids).catch((e) => console.warn(`[omem] 记录飞书联系人失败：${(e as Error).message}`));
 }
 
-/**
- * Once: chat sources captured before ids were dropped from chat lines lose their `(ou_…)` after @names
- * (same lines, so citations keep pointing at the same place), and the people in stored messages get
- * names and emails.
- */
-export async function cleanUpLarkIds(app: App) {
-  if (one(app.db, "select 1 from kv where key = 'lark_open_ids_cleaned_v2'")) return;
-  for (const s of all<{ id: string; space_id: string; kind: string; uri: string; title: string; text: string; meta: string }>(
-    app.db,
-    "select id, space_id, kind, uri, title, text, meta from sources where kind = 'chat' and deleted_at is null and text like '%(ou_%'",
-  )) {
-    const text = withoutOpenIds(s.text);
-    if (text !== s.text) upsertSource(app, { spaceId: s.space_id, kind: "chat", uri: s.uri, title: s.title, text, meta: json(s.meta, {}) });
-  }
-  const rows = all<{ content: string; mentions: string; sender_id: string | null; sender_kind: string }>(app.db, "select content, mentions, sender_id, sender_kind from lark_messages");
-  const ids = rows.flatMap((r) => cliIdsIn(r.content, [r.sender_kind === "app" ? undefined : (r.sender_id ?? undefined), ...json<{ id: string }[]>(r.mentions, []).map((x) => x.id)]));
-  await learnCliPeople(app, ids).catch(() => {});
-  run(app.db, "insert into kv(key,value) values('lark_open_ids_cleaned_v2', ?) on conflict(key) do update set value = excluded.value", new Date().toISOString());
-}
-
 /** Quoted (replied-to) messages: from what is stored, else fetched once and stored as context. */
 export async function quotedMessages(app: App, chatId: string, messages: LarkMessage[], owner?: string): Promise<Map<string, Quoted>> {
   const out = new Map<string, Quoted>();

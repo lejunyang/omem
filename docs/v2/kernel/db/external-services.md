@@ -200,10 +200,10 @@ SQLite 文件专用模块按用途圈定，以下路径均在 `src/` 下；完�
 - **设备快照与恢复**：`core/pull.ts`、`pull-data.ts`、`pull-snapshot.ts`、`pull-repos.ts`。
 - **文件统计与回填**：`core/storage-scan.ts`、`core/file-refs-worker.ts`。
 - **只读检索**：`search/read-worker.ts`。
-- **旧版与密钥库**：`migrate-v1.ts`、`auth/vault.ts`。
+- **密钥库**：`auth/vault.ts`。
 - **文件管理命令**：`core/sqlite-file.ts`。
 
-设备快照、Git 副本恢复、文件页占用、只读工作进程、旧版导入和独立密钥库不走服务端数据库。
+设备快照、Git 副本恢复、文件页占用、只读工作进程和独立密钥库不走服务端数据库。
 
 `peer-exec.ts` 的按文件只读查询和 `cli-main.ts` 的空闲页、压缩操作已挪进 `sqlite-file.ts`，其余业务代码照常经入口。`file-refs.ts` 和 `items/provider-schema.ts` 参与应用库初始化，按普通模块管理；`browser-context-worker.ts` 使用调用方提供的连接，也按普通模块管理。
 
@@ -220,10 +220,9 @@ SQLite 文件专用模块按用途圈定，以下路径均在 `src/` 下；完�
 | `agents/code-chain.ts` · `settleCodeChain` | BEGIN IMMEDIATE；提前返回由 finally 提交；失败回滚 | `tx`；成功与提前返回提交，异常回滚链状态和消息 |
 | `agents/review-fix.ts` · `queueStandaloneFix` | BEGIN IMMEDIATE；创建轮次、登记备注后 COMMIT，再关闭旧询问 | `tx` 返回轮次和原轮次列表；关闭询问仍在提交后。登记失败回滚，关闭询问失败保留已提交的新轮次 |
 | `plugins/contributions.ts` · `seedContributions` | BEGIN；新规则与导入登记一起提交，失败回滚后继续其他规则 | `tx` 的 deferred 模式；失败后的清理和继续导入保留 |
-| `search/vectors.ts` · `packStoredVectors` | BEGIN IMMEDIATE；整个批次与游标一起提交或回滚 | `tx`；更新句柄仍在事务外只编译一次 |
 | `core/file-refs.ts` · `backfillFileRefs` | 每批 BEGIN IMMEDIATE；无游标时先提交再退出；失败回滚 | 每批 `tx` 返回是否继续；没有游标也结束事务，当前批引用和进度一起回滚 |
 
-五处均有 `test/kernel/db/db-entry-transactions.test.ts` 的故障注入覆盖；`test/kernel/db/db-entry.test.ts` 覆盖普通 / 立即事务、加入事务、命名参数、句柄复用、迭代提前退出、计时和无迁移只读连接。
+四处均有 `test/kernel/db/db-entry-transactions.test.ts` 的故障注入覆盖；`test/kernel/db/db-entry.test.ts` 覆盖普通 / 立即事务、加入事务、命名参数、句柄复用、迭代提前退出、计时和无迁移只读连接。
 
 2026-12-05 的本机内存写入小基准：每轮 10 万次，交替运行裸句柄与入口句柄，预热两轮后取六轮中位数。裸句柄 43.872 ms，入口句柄 56.282 ms，增加 12.410 ms（28.3%），每次约 124 ns。两边都只编译一次；此数只描述内存热循环，文件提交与锁等待另计。
 

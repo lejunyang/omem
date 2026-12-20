@@ -380,10 +380,14 @@ net.Socket.prototype.connect = function () { process.nextTick(() => this.destroy
   });
 
   it("only the owner reads or changes the rules; the general settings route leaves them alone", async () => {
-    const put = await server.inject({ method: "PUT", url: "/api/security/command-rules", payload: { rules: [{ command: "acmectl", args: "^deploy", approver: "owner" }] } });
+    const putRule = (argsRegex: string) => server.inject({ method: "PUT", url: "/api/security/operation-rules", payload: { rules: [{
+      id: "deploy", revision: 1, enabled: true, action: "approve", approval: { approver: "owner" },
+      match: { kind: "command", executable: "acmectl", argsRegex },
+    }] } });
+    const put = await putRule("^deploy");
     expect(put.statusCode).toBe(200);
     expect(app.config.security.commandRules).toHaveLength(1);
-    expect((await server.inject({ method: "PUT", url: "/api/security/command-rules", payload: { rules: [{ command: "acmectl", args: "(" }] } })).statusCode).toBe(400);
+    expect((await putRule("(")).statusCode).toBe(400);
     await server.inject({ method: "PUT", url: "/api/settings", payload: { security: { commandRules: [] } } });
     expect(app.config.security.commandRules).toHaveLength(1);
     // The gate route is not for other machines or other credentials.

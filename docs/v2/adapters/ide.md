@@ -83,7 +83,7 @@
   - **记录**：进程号、端口、connection token、运行的提交、用的 CLI、给它的环境（omem 地址、令牌、数据目录）的摘要记在 `ide/serve-web.json`（0600）。token 照旧每次启动随机生成，只在这个文件和 omem 的内存里。
   - **接着用**：omem 启动后第一次用到 `/ide` 时读这个记录：进程还在、命令行确实是那个端口上的 serve-web、端口能连上、提交、CLI 和环境摘要都没变，就用它的端口和 token；否则结束它（命令行对得上才动）再起一个新的。接着用时不重装 omem 插件，下次起新的 serve-web 时才换。
   - **停止**：只有 `omem service stop` 结束它（PM2 停掉 omem 之后）。前台跑的 `omem serve` 退出后它也留着，下次启动接着用。
-  - 2026-12-08 以前的 omem 退出时会结束 serve-web，记在 `ide/serve-web.pid`；这个文件还在时，启动前照旧先结束遗留的那个（核对命令行确实是带 connection token 的 serve-web 才动）。WebSocket 任一端断开就关掉两端。
+  - WebSocket 任一端断开就关掉两端。
   - 以前每次部署（`peer call <设备> update`）都会换一个 token 不同的 serve-web，开着的窗口重连时服务端回 `Unauthorized client refused: auth mismatch`，VS Code 弹“无法重新连接。请重新加载窗口。”。现在部署时窗口只显示“正在尝试重新连接”，omem 回来后自己接上；换了服务端版本、CLI 或 omem 的地址、令牌时仍要重新加载一次。
 - **经 `omem peer open`**：`/ide` 和 `/api/ide/open` 不走 fetch 式的转发（它跟随跳转、只转部分请求头、不转 WebSocket），而是原样转发（`src/kernel/peers/peer-tunnel.ts`）：本机的 `peer open` 把请求连同 WebSocket 升级发给路上第一台直连的设备，带配对令牌；中间设备在 `/api/peers/<id>/ide…` 上同样原样转给下一台（升级请求不经过钩子，单独核对本人令牌，最多 4 跳）。目标设备上本人令牌也能进 `/ide`。所以常驻服务器经中转也能用网页版。
 - **地址**：serve-web 按请求的 Host 告诉浏览器 WebSocket 连哪里，omem 转发时要把 Host 改成它的回环端口，所以另带 `X-Forwarded-Host`（浏览器实际用的地址，经 `peer open` 时由第一跳加上、之后各跳不改）。少了它，浏览器会去连 `127.0.0.1:<serve-web 端口>`：在 omem 那台机器上碰巧能连上，换一台就是 1006 断开。

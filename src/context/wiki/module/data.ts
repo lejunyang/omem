@@ -22,7 +22,6 @@ export const data: Partial<ModuleManifest> = {
     "wiki-organize": async ctx => (await pages()).organizeWiki(ctx),
     // Investigating open questions, and the one-time move of old “还没查清” sections.
     "wiki-resolve": async ctx => (await import("../verify.ts")).runResolve(ctx),
-    "wiki-migrate": async ctx => (await import("../migrate.ts")).runMigrate(ctx),
     // A page the owner corrected: the same mistake looked for in the space's other pages.
     "wiki-sweep": async ctx => (await import("../corrections.ts")).runSweep(ctx),
     distill: async ctx => (await distill()).runDistill(ctx),

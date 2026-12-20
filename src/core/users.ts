@@ -37,11 +37,6 @@ export interface UserSettings {
   connectionSharing?: Record<string, { scope: "members" | "all"; members: string[] }>;
   /** `docs`: their recently opened documents (on when never set, as before it existed). */
   larkCapture?: { group?: boolean; p2p?: boolean; docs?: boolean };
-  /**
-   * The routine work on the person's own lines, as kept before the owner's `members.assist` (core/member-assist.ts):
-   * read until startup moves it there, then cleared.
-   */
-  lineRoutine?: boolean;
   /** 成员自己的推送和每日事项卡开关，以及团队线问进度的免打扰时段。 */
   assist?: { push?: boolean; today?: boolean; quietStart?: number; quietEnd?: number };
   memberAi?: import("../kernel/agent/accounts/member-ai.ts").MemberAi;

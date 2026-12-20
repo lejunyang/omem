@@ -10,7 +10,7 @@ import { agent, quietOf } from "../../../../kernel/agent/jobs/role.ts";
 import { consumerActive } from "../../../../kernel/modules/context-state.ts";
 import { backupOnly } from "../../../../kernel/base/node-mode.ts";
 import { mark } from "../../../../kernel/base/diagnostics/loop-monitor.ts";
-import { bound, LARK_BOT_SETTLED } from "./bound.ts";
+import { bound } from "./bound.ts";
 
 /** The weekly screening of Feishu groups worth watching, by the direction the owner set. */
 export async function curateRun(ctx: RunContext) {
@@ -82,12 +82,8 @@ export async function startLark({ app, background }: { app: App; background: boo
   const stop = () => { for (const t of timers) clearInterval(t); bot?.stop(); };
   // The Feishu channel of 有人找你 (runs queued before a restart find it registered).
   await import("../messages/lark-mentions.ts");
-  (await import("../docs/lark-docs.ts")).migrateMissingDocReaders(app);
   // A backup-only instance (kernel/base/node-mode.ts) keeps no channels.
-  if (!background || backupOnly(app)) {
-    app.events.emit(LARK_BOT_SETTLED);
-    return stop;
-  }
+  if (!background || backupOnly(app)) return stop;
   const every = (ms: number, tick: () => void) => { const t = setInterval(tick, ms); t.unref(); timers.push(t); };
   // The owner's commands in one-to-one chats (lark.commands; nothing happens while it is off).
   every(60_000, () => {
@@ -103,18 +99,10 @@ export async function startLark({ app, background }: { app: App; background: boo
     mark("定时：会议");
     import("../lark-meetings.ts").then((m) => m.tickMeetings(app)).catch((e) => console.warn("[omem] 跟进会议失败：", e.message));
   });
-  import("../messages/lark-messages.ts")
-    .then((m) => m.cleanUpLarkIds(app))
-    .catch((e) => console.warn("[omem] 整理飞书聊天里的 id 失败：", e.message));
   // Long jobs interrupted by a restart carry on (runs are re-queued by the worker itself).
   import("../docs/lark-docs.ts")
     .then((m) => m.resumeRefresh(app))
     .catch((e) => console.warn("[omem] 继续重新读取飞书文档失败：", e.message));
-  // Long chats captured whole over months are put aside as history, so new messages stop rewriting
-  // them (messages/lark-chat-roll.ts): a few minutes after start, a few chats at a time, once.
-  import("../messages/lark-chat-roll.ts")
-    .then((m) => m.startChatRollMigration(app))
-    .catch((e) => console.warn("[omem] 安排拆分大群聊材料失败：", e.message));
   import("../docs/lark-wiki.ts")
     .then((m) => m.resumeCrawls(app))
     .catch((e) => console.warn("[omem] 继续爬取飞书知识库失败：", e.message));
@@ -138,14 +126,11 @@ export async function startLark({ app, background }: { app: App; background: boo
     void (await import("../identity/lark-auth.ts")).cliUser().then((u) => noteOwnerLarkName(app, u?.name), () => {});
     const { startLarkBot } = await import("../bot/lark-bot.ts");
     (await import("../cards/legacy-cards.ts")).migrateLegacyCards(app);
-    startLarkBot(app)
-      .then((b) => { bot = b; }, (e) => console.warn("[omem] 飞书机器人启动失败：", e.message))
-      // src/main.ts waits for this to close the Wiki question cards still open in the chat.
-      .finally(() => app.events.emit(LARK_BOT_SETTLED));
+    startLarkBot(app).then((b) => { bot = b; }, (e) => console.warn("[omem] 飞书机器人启动失败：", e.message));
     if (larkConfig(app).bots.some((b) => b.enabled)) {
       const { startLarkBots } = await import("../bot/lark-bots.ts");
       void startLarkBots(app);
     }
-  } else app.events.emit(LARK_BOT_SETTLED);
+  }
   return stop;
 }

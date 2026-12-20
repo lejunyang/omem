@@ -16,7 +16,7 @@ omem serve                                  # 前台启动服务（默认 http:/
 omem service start|stop|restart|status|logs # 后台常驻服务管理（独立 PM2，崩溃自动重启）
 omem service enable|disable                 # 设置或取消开机自启
 omem run <运行ID> --cancel-login-wait       # 撤销已结束运行的登录续跑，不影响其他会话
-omem db                                     # 查看数据库大小、空闲页与向量 int8 紧凑化进度（omem db vacuum 回收磁盘）
+omem db                                     # 查看数据库大小和空闲页（omem db vacuum 回收磁盘）
 ```
 
 ### 2. 空间、材料与问答

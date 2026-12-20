@@ -4,7 +4,7 @@
 
 从 `src/search/text-index.ts` 读接口，`src/search/sqlite-text-index.ts` 读 SQLite，`src/search/text-reindex.ts` 读批次。对照测试是 `test/text-index.test.ts`，改前数据固定在 `test/fixtures/text-index-baseline.json.gz`（gzip 压缩的 JSON）。原始清单见 [迁移设计](sql-triggers-fts-plan.md)。
 
-## 14 处写语句与独立入口
+## 10 处写语句与独立入口
 
 下表编号按设计文档“原始写语句与调用路径”的顺序；位置保留抽取前的行号，便于对照。索引实现通过 `src/core/db.ts` 的入口执行 SQL。
 
@@ -16,14 +16,10 @@
 | 4 | `src/wiki/store.ts:123` | 页面 FTS DELETE | `indexPageText` → `put('page')` 内部替换 |
 | 5 | `src/wiki/store.ts:125` | 页面 FTS INSERT | 同上，复用或分配映射 |
 | 6 | `src/wiki/store.ts:173` | 页面删除 FTS DELETE | `removeIndex` → `remove('page')` |
-| 7 | `src/search/asks-index.ts:22` | 启动页面批次 FTS DELETE | `reindex('page', job: 'asks-upgrade')` → `put` 内部替换 |
-| 8 | `src/search/asks-index.ts:23` | 启动页面批次 FTS INSERT | 同上，问法、索引和游标同批提交 |
-| 9 | `src/memory/store.ts:96` | 记忆 FTS DELETE | `reindexMemory` → `put('memory')` 内部替换 |
-| 10 | `src/memory/store.ts:98` | 记忆 FTS INSERT | 同上，复用或分配映射 |
-| 11 | `src/search/asks-index.ts:35` | 启动记忆批次 FTS DELETE | `reindex('memory', job: 'asks-upgrade')` → `put` 内部替换 |
-| 12 | `src/search/asks-index.ts:36` | 启动记忆批次 FTS INSERT | 同上，保留 `asks=asks` 触发更新 |
-| 13 | `src/items/requirements.ts:149` | 需求 FTS DELETE | active 且非 test 走 `put` 替换，其余走 `remove` |
-| 14 | `src/items/requirements.ts:155` | 需求 FTS INSERT | `indexReq` → `put('requirement')` |
+| 7 | `src/memory/store.ts:96` | 记忆 FTS DELETE | `reindexMemory` → `put('memory')` 内部替换 |
+| 8 | `src/memory/store.ts:98` | 记忆 FTS INSERT | 同上，复用或分配映射 |
+| 9 | `src/items/requirements.ts:149` | 需求 FTS DELETE | active 且非 test 走 `put` 替换，其余走 `remove` |
+| 10 | `src/items/requirements.ts:155` | 需求 FTS INSERT | `indexReq` → `put('requirement')` |
 
 独立调用路径也全部沿用上述入口：
 
@@ -31,9 +27,8 @@
 - **页面**：保存、文件同步、移动、链接和别名改写、追加或替换问法；删除、同步清理、移动旧路径。pull 后文件合并仍在数据事务结束后同步页面。
 - **记忆**：新增、更正、正文编辑、问法修改及 pull 后重建。取代和撤回仍保留旧索引与映射，由查询的状态条件过滤。
 - **需求**：批量新增、修改、删除、恢复、祖先路径变化及 pull 后重建，仍只索引 active 的非 test 节点。
-- **启动**：`rebuildAsksIndexBatch` 只读 checkpoint 并调用批次接口，不再访问 FTS 或映射。
 
-`page_rowids`、`memory_rowids`、`req_rowids` 的分配、复用、删除、查询 JOIN 和升级扫描 JOIN 都在 SQLite 实现中。`put` 保留已有映射；`remove` 删除对应索引和映射。片段直接使用真实整数主键，接口传十进制字符串。
+`page_rowids`、`memory_rowids`、`req_rowids` 的分配、复用、删除、查询 JOIN 都在 SQLite 实现中。`put` 保留已有映射；`remove` 删除对应索引和映射。片段直接使用真实整数主键，接口传十进制字符串。
 
 ## 实际接口与草案差异
 
@@ -46,7 +41,7 @@ type TextQuery = {
   terms: string[]; spaces?: string[]; limit: number;
   visibility?: TextVisibility; weights?: [number, number];
 };
-type TextBatch = { job: 'asks-upgrade' | 'full'; after: string; limit: number };
+type TextBatch = { job: 'full'; after: string; limit: number };
 type TextBatchResult = {
   scanned: number; indexed: number; nextCursor: string; done: boolean;
 };
@@ -65,19 +60,19 @@ interface TextIndex {
 - **默认参数**：`spaces` 缺省查全部，空数组无候选。`visibility` 和标题/正文比例可省略；默认比例仍是片段和页面 4:1、记忆 2:1、需求 3:1。
 - **结构化过滤**：`TextVisibility` 提供排除空间、材料类型、材料 id、忽略档、历史状态、排除记录、排除运行和 as-of 时间，不接受 SQL 或回调。它只承接原查询中的过滤，不提前执行原来的后置权限回调。
 - **批次与全重建**：每批 1–500 条，默认全重建每批 100 条；`rebuild` 返回 Promise，在批次间让出事件循环。`full` 读取全部主表对应记录并修复缺映射；页面缺文件时删除索引和映射。它不重新切分材料，材料片段重建仍用 `reindexSource`。
-- **游标归属**：升级任务持久化原 `asks_fts_cursor`，空页面批次转记忆，空记忆批次删除 checkpoint。`full` 的 `nextCursor` 交给调用者，便捷 `rebuild` 从头逐批执行，没有新增持久任务或管理命令。
+- `reindex` 把 `nextCursor` 交给调用者。`rebuild` 从头开始，逐批推进游标。
 
 `queryTerms` 保留原来的去重、停词回退和 64 词上限。接口只传词数组；SQLite 内部生成原 OR 查询、BM25、整数行号及两列词表。前缀字符串仍按原来的整词规则检索，没有新增前缀操作符。
 
-写操作不额外开事务。`put('chunk')` 支持按稳定主键替换，内部先删后插；正常材料写入的 id 来自新插入的片段，删除没有旧匹配行。`create` 供显式初始化使用，启动升级不调用 DDL；历史迁移原样保留。
+写操作不额外开事务。`put('chunk')` 支持按稳定主键替换，内部先删后插；正常材料写入的 id 来自新插入的片段，删除没有旧匹配行。`create` 供显式初始化使用。
 
 ## 行为对照结果
 
 初始夹具有两个空间、120 份材料、240 个片段、120 个页面、120 条记忆、120 个需求。中文、英文、驼峰和下划线词混合，11 条查询与 7 种过滤组合，共 77 组。
 
-初始、删改后、升级后、pull 后四个 checkpoint 的 **308 组融合候选 id、顺序和分数完全相同**。四张索引的成员、三张映射的逐行记录，以及所有词、列和词位也完全相同。额外用七个原始查询契约比较新接口的业务 id、名次和 BM25 分数，全部相同。
+初始、删改后、pull 后三个阶段的 **231 组融合候选 id、顺序和分数完全相同**。四张索引的成员、三张映射的逐行记录，以及所有词、列和词位也完全相同。额外用七个原始查询契约比较新接口的业务 id、名次和 BM25 分数，全部相同。
 
-回滚和恢复覆盖：缺页面文件仍推进扫描游标；缺映射不扩大升级范围；批次失败回滚问法、索引和 checkpoint，重新打开库后继续；pull dry-run 不改索引，合并中索引写失败后五张主表、映射和索引整体回滚。
+回滚和恢复覆盖：缺页面文件仍推进扫描游标；全量重建补齐缺失的映射。批次失败时问法和索引一起回滚，重新打开库后可以重建；pull dry-run 不改索引，合并中索引写失败后五张主表、映射和索引整体回滚。
 
 ## 公开集与规模耗时
 

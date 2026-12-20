@@ -32,7 +32,7 @@
 | `agent-runtime` | `src/kernel/agent/` 等 | 账号、协议、会话、命令审批、沙箱和 Agent 运行 |
 | `foundation` | `src/kernel/` | 身份、调度、设备、存储、插件宿主和公共服务 |
 | `platforms` | `src/adapters/` | 消息平台、远程浏览器、IDE 和联网检索 |
-| `cli-support` | `src/app/` | 子命令、轻量客户端共用代码、旧库导入与外部钩子 |
+| `cli-support` | `src/app/` | 子命令、轻量客户端共用代码与外部钩子 |
 | `channel-clients` | 飞书适配层和各调用模块 | 登录、机器人上下文、关注、通知、提及和引用 |
 | `db-driver` | `src/kernel/db/` | SQL 方言、PostgreSQL 驱动、文件引用索引和 Worker |
 | `test-files` | `test/<层>/<模块>/` | 702 份测试相关文件及一份挂载快照 |

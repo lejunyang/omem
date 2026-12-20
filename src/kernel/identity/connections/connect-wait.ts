@@ -4,7 +4,7 @@ import { notify } from "../../asks/notify.ts";
 import { json, now, webLink } from "../../../core/util.ts";
 import { activeUser, findUser, OWNER, userName } from "../../../core/users.ts";
 import { canResumeLogin } from "../run-subjects.ts";
-import { featuresOf, grantedFeatures, LARK_COMMENT_READ_SCOPE, LARK_DOC_READ_SCOPE, LARK_LEGACY_DOC_SCOPE, LARK_LEGACY_WIKI_SCOPE, LARK_WIKI_COPY_SCOPE, scopesFor } from "../features.ts";
+import { featuresOf, grantedFeatures, scopesFor } from "../features.ts";
 import { loginProvider } from "./providers.ts";
 import { findConnection } from "../vault.ts";
 
@@ -19,9 +19,6 @@ type Waiting = { provider?: string; conversationId: string; features: string[]; 
 /** A request older than this is not picked up again: the person has moved on. */
 const KEEP_MS = 6 * 3600_000;
 const key = (userId: string) => `connect_wait:${userId}`;
-const legacyRead = `读取飞书文档缺少飞书权限 ${LARK_LEGACY_DOC_SCOPE}`;
-const legacyCopy = `以本人身份复制飞书文档缺少飞书权限 ${LARK_LEGACY_WIKI_SCOPE}`;
-const legacyComments = "读取飞书（drive +list-comments）缺少飞书权限 drive:drive";
 const providerOf = (w: Waiting) => w.provider ?? "lark";
 const labelOf = (provider: string) => provider === "lark" ? "飞书" : loginProvider(provider)?.label ?? provider;
 
@@ -106,12 +103,7 @@ export function connectionGranted(app: App, userId: string, provider: string) {
   const granted = (w: Waiting, c = findConnection(app, userId, provider)) => {
     if (!c || c.status !== "active") return false;
     const have = new Set(grantedFeatures(provider, c.scopes)), scopes = new Set(c.scopes);
-    return w.features.every((f) => have.has(f)) && w.scopes.every((s) => {
-      if (s === LARK_LEGACY_DOC_SCOPE && w.reason === legacyRead) return scopes.has(LARK_DOC_READ_SCOPE) || scopes.has(s);
-      if (s === LARK_LEGACY_WIKI_SCOPE && w.reason === legacyCopy) return scopes.has(LARK_WIKI_COPY_SCOPE) || scopes.has(s);
-      if (s === "drive:drive" && w.reason === legacyComments) return scopes.has(LARK_COMMENT_READ_SCOPE) || scopes.has(s);
-      return scopes.has(s);
-    });
+    return w.features.every((f) => have.has(f)) && w.scopes.every((s) => scopes.has(s));
   };
   const connection = findConnection(app, userId, provider);
   const ready = list.filter(w => granted(w, connection));

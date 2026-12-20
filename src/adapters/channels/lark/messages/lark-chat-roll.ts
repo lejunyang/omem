@@ -2,7 +2,6 @@ import type { App } from "../../../../core/app.ts";
 import { one, run, tx } from "../../../../core/db.ts";
 import { json, newId, now, sha256 } from "../../../../core/util.ts";
 import { originKeyOf, sourceLineCount } from "../../../../context/sources/store.ts";
-import { readProcess } from "../../../../context/search/read-process.ts";
 
 /**
  * A busy chat's live source (`lark:<chatId>`) is put aside as history when a new month begins, so the
@@ -22,8 +21,6 @@ import { readProcess } from "../../../../context/search/read-process.ts";
 export const CHAT_ROLL = {
   /** A live chat this long (lines) is put aside when a message of a later month arrives. */
   lines: 2000,
-  /** One this long that spans months is put aside by the startup pass even within the current month. */
-  capLines: 20_000,
 };
 
 const monthOf = (ms: number) => new Date(ms).toISOString().slice(0, 7);
@@ -110,75 +107,4 @@ export function rollChatSource(app: App, sourceId: string): { archived: string; 
   app.emit({ type: "changed", entity: "source", id: live, spaceId: s.space_id });
   console.log(`[omem] 群聊材料 ${s.title}（${s.id}）放进历史档 ${uri}（行号不变），之后的消息记到新材料 ${live}`);
   return { archived: s.id, live, uri };
-}
-
-// ---- existing large chats ------------------------------------------------------------------
-
-const PROGRESS = "chat_roll_migration";
-type Progress = { done?: string; skipped: string[] };
-const progress = (app: App): Progress => json<Progress>(one<{ value: string }>(app.db, "select value from kv where key = ?", PROGRESS)?.value, { skipped: [] });
-const saveProgress = (app: App, p: Progress) => tx(app.db, () => {
-  run(app.db, "delete from kv where key = ?", PROGRESS);
-  run(app.db, "insert into kv(key, value) values(?, ?)", PROGRESS, JSON.stringify(p));
-});
-
-/**
- * Live chat sources to put aside now: long ones whose newest month is over, and very long ones that
- * span months. Line counts read every live chat's text, so they are counted in the read-only process.
- */
-export async function rollCandidates(app: App, month = monthOf(Date.now())): Promise<string[]> {
-  const rows = await readProcess(app).request<{ id: string; n: number }[]>({ op: "sql", params: ["\n", CHAT_ROLL.lines], sql:
-    `select id, n from (select id, length(text) - length(replace(text, ?, '')) + 1 n from sources
-      where kind = 'chat' and deleted_at is null and uri like 'lark:oc\\_%' escape '\\' and uri not like '%@%' and uri not like '%/%') c
-      where n >= ? order by id` });
-  const skipped = new Set(progress(app).skipped);
-  return rows.filter((r) => {
-    if (skipped.has(r.id)) return false;
-    const s = one<{ meta: string }>(app.db, "select meta from sources where id = ?", r.id);
-    if (!s) return false;
-    const last = liveLastMonth(app, { id: r.id, meta: json(s.meta, {}) });
-    if (!last) return false;
-    if (last < month) return true;
-    const first = lineMonth(app, r.id, "asc");
-    return r.n >= CHAT_ROLL.capLines && !!first && first < last;
-  }).map((r) => r.id);
-}
-
-/**
- * One pass over existing chats, a few at a time with the event loop free in between (a roll is a
- * handful of row writes, but finding the months reads indexes per chat). Resumable: a chat put aside
- * is no longer a candidate, and one that could not be is remembered and left. Returns how many rolled.
- */
-export async function runChatRollMigration(app: App, opts: { batch?: number; pauseMs?: number; month?: string } = {}): Promise<number> {
-  const p = progress(app);
-  if (p.done) return 0;
-  const ids = await rollCandidates(app, opts.month);
-  let rolled = 0;
-  for (let i = 0; i < ids.length; i += opts.batch ?? 3) {
-    for (const id of ids.slice(i, i + (opts.batch ?? 3))) {
-      try {
-        if (rollChatSource(app, id)) rolled++;
-        else p.skipped.push(id);
-      } catch (e) {
-        console.warn(`[omem] 把群聊材料 ${id} 留作历史失败：${(e as Error).message}`);
-        p.skipped.push(id);
-      }
-    }
-    saveProgress(app, { skipped: p.skipped.slice(-500) });
-    await new Promise((r) => setTimeout(r, opts.pauseMs ?? 2000));
-  }
-  // New chats grow past the threshold later; persistChatMessages rolls those at the next month.
-  saveProgress(app, { done: now(), skipped: p.skipped.slice(-500) });
-  return rolled;
-}
-
-/** Started a few minutes after startup (main.ts), once; a pass cut short by a restart starts over from what is left. */
-export function startChatRollMigration(app: App, delayMs = 5 * 60_000) {
-  if (progress(app).done) return;
-  setTimeout(() => {
-    runChatRollMigration(app).then(
-      (n) => { if (n) console.log(`[omem] 已把 ${n} 个大群聊材料留作历史，之后的消息记到新的材料里`); },
-      (e) => console.warn("[omem] 拆分大群聊材料失败：", (e as Error).message),
-    );
-  }, delayMs).unref();
 }

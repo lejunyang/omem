@@ -8,7 +8,7 @@ import { createRun, getRun, stopWorker } from "../../../src/kernel/agent/run/run
 import { notify } from "../../../src/kernel/asks/notify.ts";
 import { modules, setModulesForTests, syncModules } from "../../../src/kernel/modules/host.ts";
 import { getInteraction, recordInteraction } from "../../../src/adapters/channels/lark/messages/lark-send.ts";
-import * as watches from "../../../src/loops/intake/listen.ts";
+import * as watches from "../../../src/loops/intake/listen-items.ts";
 import { queueMentions } from "../../../src/loops/mentions/mentions.ts";
 import type { MentionChannel } from "../../../src/loops/mentions/channel.ts";
 import * as state from "../../../src/loops/mentions/state.ts";
@@ -22,7 +22,7 @@ it("启动先清旧草稿、划定关闭区间，再恢复关注、监听和启�
   const note = notify(app, { title: "旧提醒", body: "示例", replyDraft: "示例草稿", runId: old.id, userId: "owner" }, { push: false });
   app.db.close();
   const realListen = http.startServer;
-  const realWatches = watches.migrateWatches;
+  const realWatches = watches.migrateItemContexts;
   const sync = vi.spyOn(state, "syncMentionStartup");
   const fetch = vi.spyOn(globalThis, "fetch").mockRejectedValue(new Error("启动夹具不连接外部服务"));
   const attemptedWhileOff = Date.now();
@@ -41,7 +41,7 @@ it("启动先清旧草稿、划定关闭区间，再恢复关注、监听和启�
         [{ id: "during-off", atMs: attemptedWhileOff, sender: "示例", topicId: null }])).toBeNull();
     }
   };
-  vi.spyOn(watches, "migrateWatches").mockImplementation(running => { observe(running, "关注"); return realWatches(running); });
+  vi.spyOn(watches, "migrateItemContexts").mockImplementation(running => { observe(running, "关注"); return realWatches(running); });
   vi.spyOn(http, "startServer").mockImplementation((running, opts) => { observe(running, "HTTP"); return realListen(running, opts); });
   setModulesForTests([...modules(), { id: "startprobe", label: "启动校验", start: ({ app: running }) => { observe(running, "渠道启动"); } }]);
   try {

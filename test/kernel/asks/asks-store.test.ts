@@ -4,7 +4,6 @@ import { join } from "node:path";
 import { testApp } from "../../helpers.ts";
 import { all, one } from "../../../src/core/db.ts";
 import { cleanAsks } from "../../../src/context/search/asks.ts";
-import { rebuildAsksIndexBatch } from "../../../src/context/search/asks/asks-index.ts";
 import { search } from "../../../src/context/search/search.ts";
 import { textIndex } from "../../../src/context/search/text-index.ts";
 import { terms } from "../../../src/context/search/tokenize.ts";
@@ -83,7 +82,7 @@ describe("retrieval questions in storage", () => {
     app.db.close();
   });
 
-  it("rebuilds old FTS rows in bounded resumable batches without rewriting bodies or dates", async () => {
+  it("rebuilds page and memory indexes without rewriting bodies or dates", async () => {
     const app = testApp();
     app.config.embeddings.provider = "none";
     for (let i = 0; i < 3; i++) {
@@ -96,12 +95,8 @@ describe("retrieval questions in storage", () => {
     const memoryDates = all(app.db, "select id,updated_at from memories order by id");
     // Index rows from before questions and tags were indexed: the content alone.
     textIndex(app).put("memory", all<{ id: string; space_id: string }>(app.db, "select id, space_id from memories").map(m => ({ id: m.id, spaceId: m.space_id, titleTerms: [], bodyTerms: terms("检查请求版本") })));
-    expect(rebuildAsksIndexBatch(app, 2)).toBe(2);
-    expect(JSON.parse(one<{ value: string }>(app.db, "select value from kv where key='asks_fts_cursor'")!.value).after).toBe("personal/p1");
-    let total = 0;
-    while (rebuildAsksIndexBatch(app, 2)) total++;
-    expect(total).toBeLessThan(8);
-    expect(rebuildAsksIndexBatch(app, 2)).toBe(0);
+    await textIndex(app).rebuild("page");
+    await textIndex(app).rebuild("memory");
     expect(all(app.db, "select id,updated_at from pages order by id")).toEqual(dates);
     expect(all(app.db, "select id,updated_at from memories order by id")).toEqual(memoryDates);
     expect((await search(app, "一片空白", { userId: "owner", types: ["page"] }))[0].id).toBe("personal/p0");

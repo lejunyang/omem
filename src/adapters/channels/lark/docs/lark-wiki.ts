@@ -246,7 +246,7 @@ export async function personalLibrary(app: App): Promise<string> {
 
 // ---- crawls ------------------------------------------------------------------------------
 
-/** Hand-over counters are kept under `${KEY}:<id>`; before 2026-10-30 every crawl lived in one value under KEY. */
+/** Hand-over counters are kept under `${KEY}:<id>`. */
 const KEY = "lark_wiki_crawls";
 /** Each crawl under a key of its own, so a step of one crawl does not rewrite the others' queues. */
 const ONE = "lark_wiki_crawl/";
@@ -293,25 +293,13 @@ export type WikiCrawl = {
   tracked?: boolean;
 };
 
-const split = new WeakSet<App>();
-/** Crawls saved the old way (all in one value) move to a key each, once. */
-function splitLegacy(app: App) {
-  if (split.has(app)) return;
-  split.add(app);
-  const legacy = one<{ value: string }>(app.db, "select value from kv where key = ?", KEY)?.value;
-  if (legacy === undefined) return;
-  for (const c of json<WikiCrawl[]>(legacy, [])) run(app.db, "insert or ignore into kv(key,value) values(?,?)", ONE + c.id, JSON.stringify(c));
-  run(app.db, "delete from kv where key = ?", KEY);
-}
 function crawls(app: App): WikiCrawl[] {
-  splitLegacy(app);
   return all<{ value: string }>(app.db, "select value from kv where substr(key, 1, ?) = ?", ONE.length, ONE)
     .map((r) => json<WikiCrawl | null>(r.value, null))
     .filter((c): c is WikiCrawl => !!c)
     .sort((a, b) => a.startedAt.localeCompare(b.startedAt));
 }
 function load(app: App, id: string): WikiCrawl | null {
-  splitLegacy(app);
   return json<WikiCrawl | null>(one<{ value: string }>(app.db, "select value from kv where key = ?", ONE + id)?.value, null);
 }
 function put(app: App, c: WikiCrawl) {

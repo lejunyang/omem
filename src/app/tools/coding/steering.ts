@@ -32,7 +32,6 @@ export function registerCodeSteeringTools() {
       execution: executionSchema.optional().describe("编码 AI 的临时选择（换了 AI 就不接着原来的会话）"),
       review_execution: executionSchema.optional().describe("功能评审 AI 的临时选择"),
       new_item: z.boolean().optional().describe("独立的新修改填 true，记为修改项并交给正在编码的会话；细化、纠正或中途交付不填"),
-      this_round: z.boolean().optional().describe("兼容旧调用；独立新修改默认交给活跃的编码会话"),
       item_id: z.string().optional().describe("when=now：这段修改是为另一个事项做的（同一分支上别的事项的交办正在进行，把这件的修改并进去），填那个事项，交办会记到它上面，它的流程跟着这次交办走"),
       sync: syncSchema.optional().describe("Git 同步；正在编码就交给本轮，正在评审则记到下一轮编码前；已结束则随新轮执行"),
       onto_latest_target: z.boolean().optional().describe("只把改动移到目标分支的最新提交上（目标分支有了新提交、应用失败时用），task 可简单写原因；冲突交给编码 Agent，解决不了会问本人"),
@@ -228,7 +227,7 @@ export function registerCodeSteeringTools() {
   });
 }
 
-type ContinueArgs = { run_id: string; task?: string; fix?: number[]; later?: number[]; wontfix?: { id: number; reason: string }[]; new_item?: boolean; this_round?: boolean; item_id?: string; apply_first?: boolean; review_checks?: string[]; split?: boolean; rotate_models?: boolean; review_executions?: Record<string, Execution>; sync?: unknown };
+type ContinueArgs = { run_id: string; task?: string; fix?: number[]; later?: number[]; wontfix?: { id: number; reason: string }[]; new_item?: boolean; item_id?: string; apply_first?: boolean; review_checks?: string[]; split?: boolean; rotate_models?: boolean; review_executions?: Record<string, Execution>; sync?: unknown };
 
 /** continue_code_run with findings: their decisions, then the fix (review-fix.ts startFix). */
 async function fixFindings(ctx: ToolContext, a: ContinueArgs, execution: Execution | undefined, reviewExecution: Execution | undefined) {
