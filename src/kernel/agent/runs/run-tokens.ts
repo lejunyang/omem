@@ -20,8 +20,12 @@ export function runTokenUsage(app: App, runId: string, data: unknown): Record<st
   const last = one<{ data: string }>(app.db, `select data from run_events indexed by progress_tokens where run_id=? and type='usage'
     and json_type(data,'$.input')='integer' and json_type(data,'$.output')='integer' order by seq desc limit 1`, runId);
   const before = last ? JSON.parse(last.data) as TokenCounts : null;
+  return { ...tags, type: "usage", ...addTokenCounts(before, turn), turn };
+}
+
+export function addTokenCounts(before: TokenCounts | null, turn: TokenCounts): TokenCounts {
   const total: TokenCounts = before ? { input: before.input + turn.input, output: before.output + turn.output } : { input: turn.input, output: turn.output };
   const cachedTotal = !before ? turn.cached : before.cached !== undefined && turn.cached !== undefined ? before.cached + turn.cached : undefined;
   if (cachedTotal !== undefined) total.cached = cachedTotal;
-  return { ...tags, type: "usage", ...total, turn };
+  return total;
 }

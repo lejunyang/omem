@@ -205,6 +205,12 @@ new AgentSideConnection(
     async cancel() {},
     async prompt(p) {
       const prompt = p.prompt.map((b) => (b.type === "text" ? b.text : "")).join("");
+      if (process.env.FAKE_USAGE_FILE) {
+        const count = (n: number) => ({ input_tokens: 10 * n, output_tokens: n, cached_input_tokens: 5 * n, total_tokens: 11 * n });
+        const payload = { thread_id: p.sessionId, turn_id: "turn-b", turn_token_usage: count(2), thread_token_usage: count(7) };
+        appendFileSync(process.env.FAKE_USAGE_FILE, JSON.stringify({ type: "token_usage_record", timestamp: new Date().toISOString(), payload }) + "\n");
+        if (process.env.FAKE_USAGE_FAIL) throw RequestError.internalError({ details: "interrupted" });
+      }
       // FAKE_PROMPT_LOG=file: each turn's prompt, one JSON string a line (what the host sent).
       if (process.env.FAKE_PROMPT_LOG) appendFileSync(process.env.FAKE_PROMPT_LOG, JSON.stringify(prompt) + "\n");
       const say = (text: string) => conn.sessionUpdate({ sessionId: p.sessionId, update: { sessionUpdate: "agent_message_chunk", content: { type: "text", text } } });

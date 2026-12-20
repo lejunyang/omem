@@ -6,6 +6,7 @@ import type { App } from "../../../core/app.ts";
 import { all, one, run } from "../../../core/db.ts";
 import { json, now } from "../../../core/util.ts";
 import { keepPromptTexts } from "../prompt/prompt-log.ts";
+import type { TokenCounts } from "../types.ts";
 import { runTokenUsage } from "./run-tokens.ts";
 
 // ---- events -------------------------------------------------------------
@@ -23,12 +24,17 @@ function nextSeq(app: App, runId: string) {
   return s;
 }
 
-function writeEvent(app: App, runId: string, type: string, data: unknown) {
+function writeEvent(app: App, runId: string, type: string, data: unknown, at = now()) {
   const seq = nextSeq(app, runId);
-  const at = now();
   run(app.db, "insert into run_events(run_id,seq,at,type,data) values(?,?,?,?,?)", runId, seq, at, type, JSON.stringify(data));
   app.emit({ type: "run-event", runId, seq, event: { type, data, at } });
   return seq;
+}
+
+/** Offline recovery keeps the original turn time even when the event is appended days later. */
+export function recoverRunTokens(app: App, runId: string, counts: TokenCounts, at: string) {
+  const total = runTokenUsage(app, runId, { ...counts, source: "rollout" });
+  if (total) writeEvent(app, runId, "usage", total, at);
 }
 
 export function flushRunText(app: App, runId: string) {

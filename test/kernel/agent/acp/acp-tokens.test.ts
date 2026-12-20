@@ -1,4 +1,5 @@
 import { resolve } from "node:path";
+import { mkdirSync } from "node:fs";
 import { afterEach, describe, expect, it } from "vitest";
 import { releaseBackgroundSessions } from "../../../../src/kernel/agent/session/background-sessions.ts";
 import { openAcp } from "../../../../src/kernel/agent/acp/acp.ts";
@@ -51,6 +52,8 @@ describe("token counts from ACP turns", () => {
     const first = await invoke();
     const second = await invoke({ task: "第二份材料" });
     expect(second.session).toBe(first.session);
+    expect(runEvents(app, second.runId).filter(e => e.type === "session").map(e => e.data))
+      .toMatchObject([{ sessionId: first.session, resumed: true }]);
     expect(latestUsage(app, first.runId).usage).toMatchObject({ input: 23886, output: 4, cached: 11315 });
     // The second run counts only its own turn, not the session's first one.
     expect(latestUsage(app, second.runId).usage).toMatchObject({ input: 25753, output: 5, cached: 13092 });
@@ -107,6 +110,27 @@ describe("token counts from ACP turns", () => {
     expect(latestUsage(app, runId).usage).toMatchObject({ reported: 0, missing: 1 });
   }, 60000);
 });
+
+it.each(["cumulative", "missing", "failed", "normal"])("核对恢复会话后的第一轮用量 %s", async mode => {
+  counts("turn");
+  const app = testApp();
+  const session = "00000000-0000-4000-8000-000000000001";
+  const dir = resolve(app.home, "sessions");
+  mkdirSync(dir, { recursive: true });
+  const profile = fakeProfile({ FAKE_MODE: "echo", FAKE_USAGE_FILE: resolve(dir, "rollout-date-" + session + ".jsonl"),
+    ...(mode === "failed" ? { FAKE_USAGE_FAIL: "1" } : {}),
+    ...(mode === "cumulative" || mode === "normal" ? { FAKE_TOKENS: JSON.stringify(mode === "normal"
+      ? { inputTokens: 31, outputTokens: 4 } : { inputTokens: 70, outputTokens: 7, cachedReadTokens: 35, totalTokens: 77 }) } : {}) });
+  profile.sessionHistory = { format: "codex-rollout", root: app.home };
+  const handle = await openAcp(profile, { app, cwd: app.home, resumeSessionId: session });
+  cleanups.push(() => { handle.close(); app.db.close(); });
+  const tokens: unknown[] = [];
+  const response = handle.prompt("测试", e => { if (e.type === "tokens") tokens.push(e); });
+  if (mode === "failed") await expect(response).rejects.toThrow();
+  else await response;
+  expect(tokens).toEqual([mode === "normal" ? { type: "tokens", input: 31, output: 4 }
+    : { type: "tokens", input: 20, output: 2, cached: 10, source: "rollout" }]);
+}, 60000);
 
 describe("promptUsageReader", () => {
   const u = (inputTokens: number, outputTokens: number, more: Record<string, number> = {}) => ({ inputTokens, outputTokens, totalTokens: inputTokens + outputTokens, ...more });
