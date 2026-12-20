@@ -6,7 +6,7 @@ import { appendToSource, upsertSource } from "../../../../src/context/sources/st
 import { insertEntry, markRevoked } from "../../../../src/context/sources/shared/entries.ts";
 import { createSpace } from "../../../../src/core/spaces.ts";
 import { cleanupFetched, mergeLibrary } from "../../../../src/kernel/peers/pull.ts";
-import { prepareData, pullTables, rewriteLibrary, rewriteRefs } from "../../../../src/kernel/peers/pull-data.ts";
+import { copyForMerge, prepareData, pullTables, rewriteLibrary, rewriteRefs } from "../../../../src/kernel/peers/pull-data.ts";
 import { entry, pair, snapshot } from "./fixtures.ts";
 
 afterEach(() => new Promise<void>(r => setImmediate(r)));
@@ -26,7 +26,7 @@ describe("材料条目准备副本", () => {
     const fetched = snapshot(remote), keep = localFirst ? "entry-local" : "entry-remote", drop = localFirst ? "entry-remote" : "entry-local";
     try {
       writeFileSync(join(fetched.libraryDir, "evidence.md"), `[依据](src:${drop})`);
-      const prepared = prepareData(local.db, fetched.dbDir, new Map());
+      const prepared = prepareData(local.db, copyForMerge(fetched.dbDir), new Map());
       const db = openDb(prepared.databasePath);
       try {
         expect(all(db, "select id,source_id from source_entries where revoked_at is null")).toEqual([{ id: keep, source_id: mine.id }]);
@@ -55,7 +55,7 @@ describe("材料条目准备副本", () => {
       expect(markRevoked(local, "entry-local", "owner", "撤回分享")).toBe(true);
       createSpace(local, { id: "shop-b", name: "示例项目 B", kind: "project" });
       insertEntry(local, { spaceId: "shop-b", sourceId: mine.id, proposalId: null, createdBy: "owner" });
-      const prepared = prepareData(local.db, fetched.dbDir, new Map());
+      const prepared = prepareData(local.db, copyForMerge(fetched.dbDir), new Map());
       expect(prepared.entryIds.get("entry-remote")).toBe("entry-local");
       expect(prepared.aliases).toContainEqual(["source_entries", "entry-remote", "entry-local"]);
       expect(rewriteRefs("src:entry-remote#L1", prepared)).toBe("src:entry-local#L1");
@@ -70,7 +70,7 @@ describe("材料条目准备副本", () => {
     entry(remote, "entry-remote", theirs.id, -10_000);
     const fetched = snapshot(remote);
     try {
-      const prepared = prepareData(local.db, fetched.dbDir, new Map());
+      const prepared = prepareData(local.db, copyForMerge(fetched.dbDir), new Map());
       expect(prepared.lines.get("entry-remote")).toBe(prepared.lines.get(theirs.id));
       expect(rewriteRefs("src:entry-remote#L3-L5", prepared)).toBe("src:entry-local#L4-L6");
       const legacy = { ids: prepared.ids, lines: new Map([[theirs.id, prepared.lines.get(theirs.id)!]]) };

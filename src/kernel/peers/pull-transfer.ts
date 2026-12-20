@@ -389,7 +389,7 @@ export async function fetchPeer(app: App, peerId: string, opts: FetchOptions = {
     if (!existsSync(join(dir, "pull-manifest.json"))) {
       // Compatibility with old peers: include originals already present locally too,
       // because overwrite moves the existing store into the backup.
-      const db = openDb(join(dir, "omem.db"));
+      const db = openDb(join(dir, "omem.db"), { snapshot: true });
       const wanted = new Set<string>();
       try {
         for (const row of all<{ text: string; meta: string }>(db, "select text, meta from sources where deleted_at is null")) {

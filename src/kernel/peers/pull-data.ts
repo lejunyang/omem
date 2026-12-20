@@ -302,11 +302,17 @@ export function mergeEntryRevocations(db: DatabaseSync) {
     and x.revoked_at>coalesce(l.revoked_at,l.created_at) and x.source_id in (select id from main.sources)`).changes);
 }
 
-export function prepareData(local: DatabaseSync, dir: string, paths: Map<string, string>): Prepared {
-  const original = openDb(join(dir, "omem.db"));
-  const databasePath = join(mkdtempSync(join(dir, "merge-")), "omem.db");
-  sqliteRun(original, "vacuum into ?", databasePath);
-  original.close();
+/** Open the snapshot before the merge copies any attachments or installs repositories. */
+export function copyForMerge(dir: string): string {
+  const original = openDb(join(dir, "omem.db"), { snapshot: true });
+  try {
+    const databasePath = join(mkdtempSync(join(dir, "merge-")), "omem.db");
+    sqliteRun(original, "vacuum into ?", databasePath);
+    return databasePath;
+  } finally { original.close(); }
+}
+
+export function prepareData(local: DatabaseSync, databasePath: string, paths: Map<string, string>): Prepared {
   const remote = openDb(databasePath);
   sqliteExec(remote, "pragma foreign_keys = off");
   for (const t of all<{ name: string }>(remote, "select name from sqlite_master where type = 'trigger' and name glob '*_sync_*'")) exec(remote, `drop trigger ${t.name}`);

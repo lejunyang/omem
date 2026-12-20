@@ -39,6 +39,9 @@
 ## 5. 验证与交付
 
 - 新代码不要再加直接开数据库连接的地方；SQL 一律经 `src/core/db.ts` 的入口函数，不直接 `prepare` / `exec`。新的 SQL 尽量用标准写法；SQLite 特有写法的数量由 `test/kernel/db/dialect/sql-inventory.test.ts` 管着，原因见 `docs/v2/kernel/db/external-services.md`。
+- SQLite 的核心迁移从第 296 版[基线](kernel/db/external-services.md#sqlite-基线与升级)接着编号。下一版写在 `src/kernel/db/migrations/0297.ts`，只在 `src/core/db.ts` 的 `migrations` 末尾追加。当前结构版本 `SCHEMA_VERSION` 等于 `BASELINE_VERSION + migrations.length`。
+  - 每版都要配一份 [PostgreSQL 升级脚本](kernel/db/postgres-driver.md#升级)。先跑 `node scripts/sql-pg-migration.ts 297`，补齐脚本里的手写部分，再跑 `node scripts/sql-pg-schema.ts` 更新 PostgreSQL 基线。
+  - 合并多版迁移时才运行 `node scripts/sqlite-baseline.ts` 更新 SQLite 基线。模块迁移按各自的版本单独登记。
 - 重构期间的结构守卫（`docs/v2/restructure.md`），都是带基线的只减不增：
   - **依赖方向**（`test/structure/layers.test.ts`）：`src` 下每个文件属于内核、context、环节、适配、组装里的一层和一个模块，下层不引入上层，环节之间、适配之间不直接引入。新文件直接放进 `src/<kernel|context|loops|adapters>/<模块>/`；旧目录里的文件归属写在 `scripts/structure-layers.ts` 的 `RULES`。
   - **体量和写死的东西**（`test/structure/inventory.test.ts`）：一个目录直接放的源文件不超过 25 个，一个源文件不超过 800 行，`OWNER` 的引用数不增加（新代码写明为谁做、用谁的账号、谁能决定），渠道之外不直接引入某一家渠道的实现。

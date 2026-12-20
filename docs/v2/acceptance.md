@@ -266,12 +266,19 @@
 3. `test/kernel/db/coverage/sql-dynamic-coverage.test.ts` 直接调用当前 itemRuns，覆盖无关联材料、共享、会话和群聊材料，重复范围只返回一行且 item 优先。合并前的 3 个旧完整 SQL 退出当前录制检查；源 SQL 改前改后等价测试继续通过。
 4. 类型检查、指定 SQL/入口测试及共同回归通过；完整命令和批次结果见 kernel/db/sql-pg-diff-report.md“验收记录”。初始三类测试缺口精确数未重建，当前所有未覆盖点的原因保留在 kernel/db/sql-pg-uncovered.md。写差分、同步驱动代价与 MySQL 独立检查见 kernel/db/external-services.md。
 
+## SQLite 基线与升级（2026-12-20）
+
+1. 合并前后各建一个空库，执行 `select type, name, tbl_name, sql from sqlite_schema where name not like 'sqlite_%' order by type, name`。结果逐行相同，包括 FTS5 自动创建的影子表。
+2. `test/kernel/db/sqlite-baseline.test.ts` 核对新库版本和重开行为。打开第 295 版的库，错误提示里有原版本、基线版本和过渡提交 `dbece9793`，原文件不变。
+3. `test/kernel/peers/pull-resume.test.ts` 分别用合并和覆盖方式拉取旧快照。两次都提示先升级对方的库。目标目录里没有对方的附件，两端的临时文件都已清理。
+4. 运行 `npm run build`，用 `node dist/src/cli.js` 在空数据目录执行只读命令。构建产物能读到基线并建出当前版本的库。
+
 ## PostgreSQL 服务入口：初始化、版本与升级（2026-12-09）
 
-准备：PATH 或 `OMEM_PG_BIN` 里有 PostgreSQL 16 的 `initdb` / `pg_ctl` / `psql`，`OMEM_SQL_DRIVER_DIR` 指向装好的驱动目录。缺任一项时入口用例跳过并打印原因，结构版本的三条照常跑。
+把 PostgreSQL 16 的 `initdb` / `pg_ctl` / `psql` 放在 PATH 或 `OMEM_PG_BIN` 指向的目录里，把 `OMEM_SQL_DRIVER_DIR` 指向装好的驱动目录。缺任一项时入口用例跳过并打印原因，结构版本用例照常跑。
 
 1. `npx vitest run test/kernel/db/db-entry-postgres.test.ts --maxWorkers=2`：测试自己起一个只听 127.0.0.1、随机端口、随机密码的临时实例，结束后停掉并删目录。
-2. 无需 PostgreSQL 即可核对 `baseline.sql` 的版本等于 `migrations.length`，从 0297 起每版都有 `schema/postgres/migrations/<版本>.sql`。临时目录中缺首版、只放下一版时都应报出缺失版本，补齐后通过。新 SQLite 文件的种子行与 PostgreSQL 一致。用 SQLite 第 264 版测试生成器，生成加列和更新语句，`manual` 为空。
+2. 无需 PostgreSQL 即可核对 `schema/postgres/baseline.sql` 的版本等于 `SCHEMA_VERSION`，从 0297 起每版都有 `schema/postgres/migrations/<版本>.sql`。临时目录中缺首版、只放下一版时都应报出缺失版本，补齐后通过。新 SQLite 文件的种子行与 PostgreSQL 一致。临时追加一版 SQLite 迁移，生成器能生成加列和更新语句，`manual` 为空。
 3. 拒绝启动：空库报 `--init`，端口没人听报“连不上”，驱动目录不对报 `--install-driver`；三种都说明不会改用 SQLite，数据目录没有 `omem.db`。有一张别的表、没有版本记录的库也拒绝，`--init` 拒绝非空库，重复初始化报“已经初始化过”。
 4. 初始化后 `App.open` 用 PostgreSQL：本人账号和 kv 种子在，`ensurePersonalSpace` 建出个人空间，全文状态的当前排序是初始化选的那种。
 5. 经 `db.ts` 入口写读：导入材料有片段，记忆可读回，运行有记录；全文查询经检索读进程（自己的连接，库里能看到至少两个连接）查到片段和记忆；事务里抛错后整体回滚。附件引用线程在 PostgreSQL 上开自己的连接，正常退出。
@@ -6346,7 +6353,7 @@ PATH 上 aad 先找到的是 osdk 的 shim（在宿主上能用）时，执行�
 | 命名空间 | 权限项必须以模块 id 加点开头，接口规则必须在 `/api/<模块id>/` 下，兼容旧地址须在清单逐条列出请求方法和路径，错误声明在启动同步时抛错 | 同上 |
 | 设计模块迁移 | 默认启用时原接口、权限、Figma 插件通道、样式修复、走查、统计和预览 Mock 的行为保持；关闭时所有设计路由和权限撤掉，注册的路由与规则表相等，两项工具扩展为空 | `test/kernel/module-routes.test.ts`；`test/kernel/identity/permissions.test.ts`、`test/loops/uidesign/uidesign-preview-mock.test.ts`、`test/loops/uidesign/figma-plugin-channel.test.ts`、`test/loops/uidesign/uidesign-walk.test.ts`、`test/loops/uidesign/uidesign-stats.test.ts`、`test/loops/uidesign/uidesign-fix.test.ts`、`test/loops/uidesign/uidesign-lint.test.ts` |
 | 启动和停止 | `boot` 在 worker 前等待启用模块的 `start`；独立 `startServer` 同样接起设计监听与预览钩子，两个入口只登记一次，关闭服务撤掉预览钩子 | `test/kernel/identity/permissions.test.ts`（`boot`）；`test/loops/uidesign/uidesign-preview-mock.test.ts`、`test/loops/uidesign/uidesign-comments.test.ts`（独立服务器） |
-| SQLite 模块迁移 | 假模块第 1 版建表、第 2 版加列；新库到第 2 版，已有库从第 1 版升级，旧数据保留；关闭仍升级，依赖先跑；失败版回滚后可重试。既有核心库补版本表，核心版本不变、模块版本表为空 | `npx vitest run test/kernel/module-migrations.test.ts --maxWorkers=2` |
+| SQLite 模块迁移 | 假模块第 1 版建表，第 2 版加列。新库到第 2 版，已有库从第 1 版升级，旧数据保留。关闭仍升级，依赖先跑，失败版回滚后可重试。SQLite 基线建好模块版本表。没有模块迁移时，重开后表仍为空，核心版本不变 | `npx vitest run test/kernel/module-migrations.test.ts --maxWorkers=2` |
 | PostgreSQL 模块迁移 | 在真实 PostgreSQL 16 用假模块生成基线并初始化到第 2 版；已有库逐版执行生成脚本到第 2 版，核心版本不变。基线版本不符、缺脚本、数据库版本较新时拒绝；失败版回滚，补好脚本后接着升。没有模块迁移的既有库仍能启动，升级只补空的模块版本表 | `OMEM_TEST_DATABASE=postgres OMEM_SQL_DRIVER_DIR=<已安装驱动目录> npx vitest run test/kernel/module-migrations.test.ts test/kernel/db/db-entry-postgres.test.ts --maxWorkers=2` |
 | 模块数据拉取 | 设计七项规则和本机字段保持不变，关掉再打开不丢规则、不重复；假模块的表关闭时仍合并，本机表和 `omem_module_versions` 保留本地内容；所有业务表仍有明确归属 | `npx vitest run test/kernel/module-pull.test.ts test/kernel/peers/pull-complete.test.ts --maxWorkers=2` |
 | T5 编码启动边界 | 设计模块开启、关闭、重开：“有人找你”交给主助手或设计档案、规则交给设计档案时，任务处理器准备出的工具令牌不含 `uidesign_fix` / `uidesign_proto_promote`，直接调用也报错；`run_agent` 借这两个工具或 `uidesign_proto_handoff` 均失败，不创建下游运行 | `pnpm exec vitest run test/kernel/module-code-boundaries.test.ts --maxWorkers=2`；运行桩替代 Agent，真实任务处理器、`prepareRun` 和 `callTool` |

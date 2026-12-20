@@ -12,7 +12,7 @@ import { createRun } from "../../../src/kernel/agent/run/runs.ts";
 import { setSandboxSupportForTests } from "../../../src/kernel/agent/sandbox/sandbox.ts";
 import { getContext, saveContext } from "../../../src/loops/intake/listen.ts";
 import { allProfiles, memberAssistValues } from "../../../src/core/config.ts";
-import { exec, migrations, one, run } from "../../../src/core/db.ts";
+import { one, run } from "../../../src/core/db.ts";
 import { moveLegacyRoutine, ownerAssist, setAssist, setSelfAssist } from "../../../src/kernel/identity/member-assist.ts";
 import { listNotifications } from "../../../src/kernel/asks/notify.ts";
 import { createUser, linkIdentity, personalSpaceId, updateUser } from "../../../src/core/users.ts";
@@ -199,12 +199,10 @@ describe("成员的助手：例行推进的账号来源、每天上限、事项�
     return vi.waitFor(() => expect(notices().map((n) => n.title)).toEqual(["「上线退款」的流程「发布」走完了"]));
   });
 
-  it("成员线的关注记在成员名下：新建的和迁移前的都是", () => {
+  it("新建成员线的关注记在成员名下", () => {
     const line = upsertItem(app, undefined, { spaceId: personalSpaceId("ann"), kind: "line", title: "会员体系", userId: "ann" } as never, "user");
     const c = saveContext(app, { kind: "item", itemId: line.id, name: line.title });
     expect(getContext(app, c.id)!.userId).toBe("ann");
-    run(app.db, "update listen_contexts set user_id = 'owner' where id = ?", c.id);
-    exec(app.db, migrations.find((m) => m.includes("update listen_contexts set user_id"))!);
     expect(one<{ u: string }>(app.db, "select user_id u from listen_contexts where id = ?", c.id)!.u).toBe("ann");
   });
 });
