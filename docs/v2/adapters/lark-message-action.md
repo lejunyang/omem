@@ -1,6 +1,6 @@
 # 飞书快捷操作
 
-消息菜单、聊天框加号和机器人私聊共用 `/lark/`。消息菜单保留原来的链接。后两个入口不依赖选中的消息。工作台打开应用仍进主站。2026-12-20 已用模拟飞书客户端和浏览器验证，真机待验。
+消息菜单、聊天框加号和机器人私聊共用 `/lark/`。消息菜单和加号共用原来的侧边栏链接。后两个入口不依赖选中的消息。工作台打开应用仍进主站。2026-12-20 已用模拟飞书客户端和浏览器验证，真机待验。
 
 ## 1. 飞书提供什么（按开放平台文档核对过）
 
@@ -19,7 +19,7 @@
 
 文档里没写、要真机确认的：
 
-- 后台填的是不带 `lk_target_url` 的 AppLink 时打开的是网页应用主页 `/lark/`；飞书把 `from`、`bdp_launch_query` 加在 `?` 里，`#` 路由不受影响。需要确认聊天框加号是否把触发码带到 `lk_target_url` 指定的页面。
+- 后台填的是不带 `lk_target_url` 的 AppLink 时打开的是网页应用主页 `/lark/`；飞书把 `from`、`bdp_launch_query` 加在 `?` 里，`#` 路由不受影响。真机检查加号菜单在桌面和手机上能否带回触发码。
 - `openChatId` 是否就是机器人和 lark-cli 用的 `chat_id`（按飞书 ID 说明，chat_id 在租户内跨应用一致，应该是）。
 - 桌面端侧边栏里 `h5sdk.config` 的签名是否认 `?from=…&bdp_launch_query=…` 这一整串。
 
@@ -27,7 +27,9 @@
 
 ### 2.1 页面
 
-`shortcut.ts` 优先认 `shortcut=chat` 和 `shortcut=create`。旧链接按 `from`、`required_launch_ability` 或 `bdp_launch_query` 分流。普通授权回跳时 `LarkApp.vue` 保留入口参数。超出回跳长度上限的参数暂存本标签页，回跳后取回并清除。
+[聊天框加号](https://open.feishu.cn/document/ukTMukTMukTM/ukDN1YjL5QTN24SO0UjN)在桌面端带 `from=plus_menu_p2p` 或 `from=plus_menu_group`，移动端带 `required_launch_ability=chat_action`。加号和消息菜单都可能带 `bdp_launch_query`，`shortcut.ts` 先认场景，再从里面取 `__trigger_id__` 或 `trigger_id`。只带触发参数时保留消息菜单的旧行为。
+
+页面仍识别 `shortcut=chat` 和 `shortcut=create`。普通授权回跳时 `LarkApp.vue` 保留入口参数。超出回跳长度上限的参数暂存本标签页，回跳后取回并清除。
 
 加号菜单调用 `getTriggerContext` 后，页面展示群名或私聊对方，提交按钮写明是否邀请机器人。没认出会话就提示重试，也可以写明联系人另建群。机器人私聊入口直接填建群要求。
 
@@ -69,7 +71,7 @@
 
 ### 2.3 设置
 
-设置 → 渠道 → 飞书机器人 → 飞书网页应用按主应用和网页地址生成三条链接。消息快捷操作沿用 `https://applink.feishu.cn/client/web_app/open?appId=<主机器人 appId>&mode=sidebar`。聊天框加号和机器人私聊加上 `reload=true`，避免桌面端重复显示上次的会话。`lk_target_url` 分别填编码后的 `<网页地址>/lark/?shortcut=chat` 和 `<网页地址>/lark/?shortcut=create`。在开发者后台分别填写并发布。
+设置 → 渠道 → 飞书机器人 → 飞书网页应用提供三个入口。消息快捷操作和聊天框加号都填 `https://applink.feishu.cn/client/web_app/open?appId=<主机器人 appId>&mode=sidebar`。仅机器人私聊快捷操作加上 `reload=true` 和 `lk_target_url`，目标为编码后的 `<网页地址>/lark/?shortcut=create`。在开发者后台分别填写并发布。
 
 ## 3. 和现有做法的关系
 

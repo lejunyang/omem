@@ -26,16 +26,28 @@ it("keeps the message link, identifies both empty launches, and leaves the workb
     expect(shortcutEntry(message)).toBe("message");
     expect(triggerCode(message)).toBeNull();
   }
-  for (const entry of [chat, create]) {
-    expect(new URL(entry.url).searchParams.get("reload")).toBe("true");
-    const page = new URL(new URL(entry.url).searchParams.get("lk_target_url")!);
-    expect(page.pathname).toBe("/lark/");
-    page.searchParams.set("bdp_launch_query", JSON.stringify({ __trigger_id__: "one-time" }));
-    expect(shortcutEntry(page.searchParams)).toBe(entry === chat ? "chat" : "create");
-    expect(triggerCode(page.searchParams)).toBe("one-time");
-  }
+  expect(chat.url).toBe(old.url);
+  expect(new URL(create.url).searchParams.get("reload")).toBe("true");
+  const page = new URL(new URL(create.url).searchParams.get("lk_target_url")!);
+  expect(page.pathname).toBe("/lark/");
+  expect(shortcutEntry(page.searchParams)).toBe("create");
+  expect(shortcutEntry(new URLSearchParams("shortcut=chat"))).toBe("chat");
+  expect(shortcutEntry(new URLSearchParams("bdp_launch_query={}"))).toBe("message");
   expect(triggerCode(new URLSearchParams("triggerCode=code"))).toBe("code");
 });
+
+it.each(["from=plus_menu_p2p", "from=plus_menu_group", "required_launch_ability=chat_action"])(
+  "recognizes a chat plus launch before the shared trigger payload (%s)", scene => {
+    const params = new URLSearchParams(scene);
+    expect(shortcutEntry(params)).toBe("chat");
+    for (const key of ["__trigger_id__", "trigger_id"]) {
+      params.set("bdp_launch_query", JSON.stringify({ [key]: "one-time" }));
+      const opened = new URLSearchParams(params.toString());
+      expect(shortcutEntry(opened)).toBe("chat");
+      expect(triggerCode(opened)).toBe("one-time");
+    }
+  },
+);
 
 describe("Feishu sidebar and group operations", () => {
   let app: ReturnType<typeof testApp>;
