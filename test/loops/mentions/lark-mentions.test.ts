@@ -1,5 +1,5 @@
 import { testLarkConfig } from "../../helpers.ts";
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { prepareRun } from "../../../src/kernel/agent/run/runner.ts";
 import { cancelRun, createRun, getRun, stopRun, waitForRun } from "../../../src/kernel/agent/run/runs.ts";
 import type { AppEvent } from "../../../src/core/app.ts";
@@ -19,6 +19,8 @@ import { registerHandlingCases } from "./mention-handling.ts";
 describe("someone looking for the owner: free checks, a small triage, then maybe a handling", async () => {
   const fixture = await mentionFixture();
   const { app, decision, useDecision, read, recalled, msg, store, group, handlingOf, notBefore, waitingOn, mentionIdsFor, futureIngest, notifiedBy, nudgeOf, reminded, ruleEvent } = fixture;
+  const defaultLadder = app.config.firstLook.ladder;
+  afterEach(() => { app.config.firstLook.ladder = defaultLadder; });
 
   it("picks people @-ing the owner (or writing one-to-one), once each, one waiting run per topic", async () => {
     app.config.mentions.delayMinutes = 30;
@@ -201,6 +203,17 @@ describe("someone looking for the owner: free checks, a small triage, then maybe
     }
   }, 10000);
 
+  it("旧做法下分诊只提醒时，通用模型另写一句要点放在标题里", async () => {
+    app.config.firstLook.ladder = "legacy";
+    useDecision(true);
+    decision.action = "notify";
+    const m = msg("@本人 周五下午评审，记得来", { thread_id: "omt_legacy_point" });
+    store([m]);
+    const told = await waitForRun(app, queueMention(app, group, [m], "ou_owner")!.id);
+    expect(told.output.triage).toMatchObject({ action: "notify", what: "约周五下午评审，要你到场" });
+    expect((await reminded(told.id))!.title).toBe("小王 在「项目 A 讨论群」找你：约周五下午评审，要你到场");
+  }, 60_000);
+
   it("the decision model triages: ignore, a short reminder, or a handling by the assistant; the triage is on the run", async () => {
     useDecision(true);
     decision.action = "ignore";
@@ -217,21 +230,20 @@ describe("someone looking for the owner: free checks, a small triage, then maybe
     expect(Object.keys(material)).toEqual(expect.arrayContaining(["会话", "发送人", "可以交给", "现在"]));
 
     decision.action = "notify";
-    const b = msg("@勒 周五下午评审，记得来", { thread_id: "omt_b" });
+    const b = msg("@本人 周五下午评审，记得来", { thread_id: "omt_b" });
     store([b]);
     const told = await waitForRun(app, queueMention(app, group, [b], "ou_owner")!.id);
     // Not copied over at once: the owner was @-ed, Feishu told them. It waits; unanswered by then, it goes.
     expect(notifiedBy(told.id)).toBeUndefined();
     expect(String(told.output.summary)).toContain("不再转一遍原话");
     const nudge = await nudgeOf(told.id);
-    // The title says what is wanted of the owner (the general model's sentence: a decision model does not write);
-    // the body is what they wrote, without a link of its own (the card's button opens the message).
-    expect(notifiedBy(nudge.id)!.title).toBe("小王 在「项目 A 讨论群」找你：约周五下午评审，要你到场");
+    // With first look off, the title quotes the message and the card's button opens it.
+    expect(notifiedBy(nudge.id)!.title).toBe("小王 在「项目 A 讨论群」找你：@本人 周五下午评审，记得来");
     expect(notifiedBy(nudge.id)!.body).toContain("周五下午评审，记得来");
     expect(notifiedBy(nudge.id)!.body).toContain("还没回");
     expect(notifiedBy(nudge.id)!.body).not.toContain("原消息");
     expect(JSON.parse(notifiedBy(nudge.id)!.context).urgency).toBe("normal");
-    expect(told.output.triage).toMatchObject({ action: "notify", what: "约周五下午评审，要你到场" });
+    expect(told.output.triage).toMatchObject({ action: "notify", what: "@本人 周五下午评审，记得来" });
     expect(told.output.handleRun).toBeUndefined();
     // Answered (or reacted to) meanwhile: nothing is sent.
     const b1 = msg("@勒 周五下午评审，会议室换了", { thread_id: "omt_b1" });
@@ -283,15 +295,23 @@ describe("someone looking for the owner: free checks, a small triage, then maybe
     expect(mentionTools({ reply: "off" } as MentionInfo)).not.toContain("reply_to_asker");
   });
 
-  it("without a decision model: the general model triages, or the setting's fixed answer", async () => {
+  it.each([
+    ["旧做法", "legacy", "约周五评审"],
+    ["共用阶梯", "shared", "@本人 周五评审行吗"],
+  ] as const)("%s下没有决策模型，由通用模型分诊，简短提醒的标题与记录的要点一致", async (_, ladder, what) => {
+    app.config.firstLook.ladder = ladder;
     useDecision(false);
     app.config.agents.default = "triage-notify";
-    const m = msg("@勒 周五评审行吗", { thread_id: "omt_g" });
+    const m = msg("@本人 周五评审行吗", { thread_id: `omt_g_${ladder}` });
     store([m]);
     const r = await waitForRun(app, queueMention(app, group, [m], "ou_owner")!.id);
-    expect(r.output.triage).toMatchObject({ action: "notify", what: "约周五评审", by: "通用模型" });
-    expect((await reminded(r.id))!.title).toBe("小王 在「项目 A 讨论群」找你：约周五评审");
+    expect(r.output.triage).toMatchObject({ action: "notify", what, by: "通用模型" });
+    expect((await reminded(r.id))!.title).toBe(`小王 在「项目 A 讨论群」找你：${what}`);
     app.config.agents.default = "handle";
+  }, 60_000);
+
+  it("没有决策模型时按设置只提醒", async () => {
+    useDecision(false);
     app.config.mentions.noDecision = "notify";
     const m2 = msg("@勒 看下这个", { thread_id: "omt_g2" });
     store([m2]);

@@ -8,8 +8,9 @@ import { testApp } from "../../helpers.ts";
 
 afterEach(() => setDecisionFetchForTests(null));
 
-it("分诊决定先查后才合问处理者和回复权限，回复权限仍逐题套门槛", async () => {
+it("旧做法在分诊决定先查后才合问处理者和回复权限，回复权限仍逐题套门槛", async () => {
   const app = testApp();
+  app.config.firstLook.ladder = "legacy";
   saveAgentSpec(app, { name: "demo", description: "负责项目 A", prompt: "核对项目 A 的信息。" }, "user");
   app.config.ai.providers = [{ id: "d", kind: "openai", name: "测试决策", backends: [] }];
   app.config.ai.decision = { provider: "d", model: "", fallback: "none", gatekeeper: true, thresholds: { ...app.config.ai.decision.thresholds!, progress: 0.8 } };

@@ -76,7 +76,11 @@ it("私聊卡片只让本人交接一次，旧预查没有全文时链接运行"
   expect(getRun(app, deep.id).status).toBe("cancelled");
 });
 
-it("关注被拿空的批次另起，结论只回个人卡片", async () => {
+it.each([
+  ["旧做法等提高上限后接着查", "legacy"],
+  ["共用阶梯到上限仍可接着查", "shared"],
+] as const)("%s，关注被拿空的批次另起，结论只回个人卡片", async (_, ladder) => {
+  app.config.firstLook.ladder = ladder;
   const context = saveContext(app, { userId: "owner", kind: "place", name: "项目 A", chats: [chat.id], knobs: { listen: "all", reply: "none", firstLook: true, firstTo: "ephemeral", perDay: 1 } });
   await routeWatchedMessages(app, chat.id, chat.name, [{ id: "om_export", time: String(Date.now()), sender: "小王", text: "导出失败" }]);
   const [look] = listRuns(app, { kind: "first-look" });
@@ -89,8 +93,10 @@ it("关注被拿空的批次另起，结论只回个人卡片", async () => {
   expect(getRun(app, oldBatch.id).status).toBe("cancelled");
   const active = createRun(app, { userId: "owner", kind: "ask", title: "正在处理的一批", lane: context.conversationId, input: { conversationId: context.conversationId } });
   run(app.db, "update runs set status = 'running' where id = ?", active.id);
-  expect((await click(delivered.messageId!, "continue")).toast.content).toContain("这个关注每天的上限");
-  saveContext(app, { id: context.id, kind: "place", knobs: { perDay: 2 } });
+  if (ladder === "legacy") {
+    expect((await click(delivered.messageId!, "continue")).toast.content).toContain("这个关注每天的上限");
+    saveContext(app, { id: context.id, kind: "place", knobs: { perDay: 2 } });
+  }
   expect((await click(delivered.messageId!, "continue")).toast.content).toBe("已交给深查");
   const deepId = (getRun(app, look.id).output.deep as { runId: string }).runId;
   expect(deepId).not.toBe(oldBatch.id);

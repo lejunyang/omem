@@ -2,7 +2,6 @@ import { testLarkConfig } from "../../helpers.ts";
 import { expect, it } from "vitest";
 import { cancelRun, createRun, getRun, waitForRun } from "../../../src/kernel/agent/run/runs.ts";
 import { all, one, run } from "../../../src/core/db.ts";
-import { setDecisionFetchForTests } from "../../../src/kernel/asks/decision.ts";
 import { notify } from "../../../src/kernel/asks/notify.ts";
 import { OWNER } from "../../../src/core/users.ts";
 import { queueMention } from "../../../src/adapters/channels/lark/messages/lark-mentions.ts";
@@ -106,31 +105,19 @@ export function registerHandlingCases(fixture: MentionFixture) {
   }, 90000);
 
   it("a rule that fires on the message while the triage judges it takes it", async () => {
-    useDecision(true);
     decision.action = "handle";
     const told = saveRule(app, { name: "被 @ 就通知", description: "有人 @ 我就通知我", enabled: true, conditions: { field: "message.mentionsOwner", op: "is", value: true }, judge: "code", actions: [{ type: "notify" }] });
     const m = msg("退款单 456 怎么算？", { thread_id: "omt_race" });
     store([m]);
     // The rule fires during the triage's model call.
-    let fired = false;
     const before = decision.calls;
-    const wrap = (async (url: string, init: RequestInit) => {
-      if (!fired) { fired = true; await dispatchRuleEvent(app, ruleEvent(m)); }
-      decision.calls++;
-      const q = JSON.parse(String(init.body)).questions[0];
-      if (q.type === "predicate") return new Response(JSON.stringify({ answers: [{ type: "predicate", name: "q", probability: 0.9 }] }));
-      const values = (q.choices as { value: string }[]).map((c) => c.value);
-      const choice = values.includes("ignore") ? "handle" : "assistant";
-      return new Response(JSON.stringify({ answers: [{ type: "choice", name: "q", choice, probabilities: values.map((v) => ({ value: v, probability: v === choice ? 0.8 : 0.1 })) }] }));
-    }) as unknown as typeof fetch;
-    setDecisionFetchForTests(wrap);
+    useDecision(true, () => dispatchRuleEvent(app, ruleEvent(m)));
     const r = await waitForRun(app, queueMention(app, group, [m], "ou_owner")!.id);
     expect(decision.calls).toBeGreaterThan(before);
     expect(r.quiet).toBe(true);
     expect(r.output.summary).toContain("分诊期间规则「被 @ 就通知」处理了");
     expect(r.output.handleRun).toBeUndefined();
     deleteRule(app, told.id);
-    useDecision(true);
   }, 60000);
 
   it("a handler that only writes its answer: the host's title, the text without separators or a lone link to the message", async () => {
@@ -298,16 +285,20 @@ export function registerHandlingCases(fixture: MentionFixture) {
     }
   }, 180000);
 
-  it("帮你回复 leaves it to the owner: its choices are buttons, and the choice starts the handling the triage chose", async () => {
+  it.each([
+    ["旧做法发私聊", "legacy", "dm"],
+    ["共用阶梯按默认设置发群内个人卡片", "shared", "ephemeral"],
+  ] as const)("帮你回复要本人定时，%s，点选项后交给分诊选定的处理者", async (_, ladder, to) => {
     useDecision(false);
+    app.config.firstLook.ladder = ladder;
     app.config.mentions.firstLook = true;
     app.config.agents.default = "look-decide";
     try {
-      const m = msg("@本人 周三能上线吗 [owner]", { thread_id: "omt_fl_owner" });
+      const m = msg("@本人 周三能上线吗 [owner]", { thread_id: `omt_fl_owner_${ladder}` });
       store([m]);
       const ran = await waitForRun(app, queueMention(app, group, [m], "ou_owner")!.id);
       const look = await waitForRun(app, String(ran.output.lookRun));
-      expect(look.output).toMatchObject({ outcome: "owner", delivered: { to: "dm" } });
+      expect(look.output).toMatchObject({ outcome: "owner", delivered: { to } });
       const n = notifiedBy(look.id)!;
       expect(n.title).toBe("小王 在「项目 A 讨论群」找你，要你定：周三上线要你点头");
       expect(n.body).toContain("**要你定**：快速结论 owner");
