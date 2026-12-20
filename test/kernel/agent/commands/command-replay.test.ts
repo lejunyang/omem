@@ -7,7 +7,9 @@ import type { FastifyInstance } from "fastify";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { commandGateDir } from "../../../../src/kernel/agent/commands/command-gate.ts";
 import { sandboxSupport } from "../../../../src/kernel/agent/sandbox/sandbox.ts";
-import { commandGateCheck, watchCommandGate } from "../../../../src/kernel/agent/commands/command-gate-watch.ts";
+import { commandGateCheck, sawCommandGate, watchCommandGate } from "../../../../src/kernel/agent/commands/command-gate-watch.ts";
+import { digest } from "../../../../src/kernel/agent/commands/operation-policy.ts";
+import { audit } from "../../../../src/kernel/identity/permissions.ts";
 import { registerCredential } from "../../../../src/kernel/agent/credentials/credential-registry.ts";
 import { addRunEvent, createRun, runEvents, startWorker, stopWorker, waitForRun } from "../../../../src/kernel/agent/run/runs.ts";
 import { addMessage, ensureConversation } from "../../../../src/kernel/agent/session/threads.ts";
@@ -114,7 +116,7 @@ printf 'REAL %s\\n' "$*"
     execute(seen, ["acmectl", "lookup"]);
     execute(seen, "echo 'acmectl lookup'; command -v acmectl", "quoted");
     expect(warnings(seen)).toHaveLength(0);
-    const count = () => one<{ n: number }>(app.db, "select count(*) n from notifications where title like '受管命令没有经过%'")!.n;
+    const count = () => one<{ n: number }>(app.db, "select count(*) n from notifications where title like '受管命令缺少拦截记录%'")!.n;
     for (const mode of ["login", "pipeline", "partial"]) {
       const id = newRun().id;
       const stop = watchCommandGate(app, id, guarded);
@@ -268,6 +270,47 @@ printf 'REAL %s\\n' "$*"
 });
 
 describe("command gate bypass watch", () => {
+  it("does not infer a bypass from blocked or unobserved failures and still checks the next successful call", () => {
+    const app = testApp();
+    try {
+      const dir = join(app.home, "guarded");
+      mkdirSync(dir);
+      writeFileSync(join(dir, "acmectl"), "");
+      const id = createRun(app, { userId: "owner", kind: "ask", spaceId: "personal", title: "示例" }).id;
+      watchCommandGate(app, id, dir);
+      const call = (key: string, status: string, output?: string) =>
+        addRunEvent(app, id, "tool", { id: key, kind: "execute", input: { command: "acmectl list" }, status, output });
+      const warnings = () => runEvents(app, id).filter(e => (e.data as { kind?: string }).kind === "command-gate-bypass");
+      call("one", "failed", "[omem] 连不上 omem：connect EPERM 127.0.0.1。命令 acmectl 受命令规则保护，连不上时不执行。");
+      call("two", "failed");
+      sawCommandGate(app, id, "acmectl");
+      call("retry", "completed");
+      expect(warnings()).toHaveLength(0);
+      call("missing1", "completed");
+      call("missing2", "completed");
+      expect(warnings()).toHaveLength(1);
+    } finally { app.db.close(); rmSync(app.home, { recursive: true, force: true }); }
+  });
+
+  it("matches pre-restart approval only for the same run and arguments", () => {
+    const app = testApp();
+    try {
+      const dir = join(app.home, "guarded");
+      mkdirSync(dir);
+      writeFileSync(join(dir, "acmectl"), "");
+      for (const mode of ["same", "other-run", "other-args"]) {
+        const id = createRun(app, { userId: "owner", kind: "ask", spaceId: "personal", title: "示例" }).id;
+        const call = { id: "pending", kind: "execute", input: { command: "acmectl list 'project A'" } };
+        addRunEvent(app, id, "tool", { ...call, status: "in_progress" });
+        audit(app, "owner", "command.allow", "acmectl", { runId: mode === "other-run" ? "another" : id,
+          argsHash: digest(["list", mode === "other-args" ? "project B" : "project A"]) });
+        watchCommandGate(app, id, dir);
+        addRunEvent(app, id, "tool", { ...call, status: "completed" });
+        expect(runEvents(app, id).some(e => (e.data as { kind?: string }).kind === "command-gate-bypass")).toBe(mode !== "same");
+      }
+    } finally { app.db.close(); rmSync(app.home, { recursive: true, force: true }); }
+  });
+
   it("does not count local git, which the wrapper runs without asking omem; a push it does count", () => {
     const app = testApp();
     try {

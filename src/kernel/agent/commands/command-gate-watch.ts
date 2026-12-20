@@ -5,17 +5,17 @@ import { promisify } from "node:util";
 import type { App, AppEvent } from "../../../core/app.ts";
 import { withAgentPath } from "../../../core/tools.ts";
 import { applyVerdicts } from "../../base/diagnostics/health.ts";
-import { one } from "../../../core/db.ts";
+import { all, one } from "../../../core/db.ts";
 import { allProfiles } from "../../../core/config.ts";
 import { addRunEvent } from "../run/runs.ts";
-import { executableName } from "./operation-policy.ts";
+import { digest, executableName } from "./operation-policy.ts";
 import { gatePaths } from "./command-gate.ts";
 import { remoteGit } from "../git/git-command.ts";
 import { agentToolEnv } from "../../../agents/tool-cli.ts";
 
 export const GATE_PROFILE_FIX = "运行 omem setup shell-gate：它在 bash、zsh 的启动文件末尾写一段只在 omem 的 Agent 里生效的 PATH 设置，写完逐个检查。然后重新开始 Agent 会话。";
 const WHY = "常见原因是登录 shell 的配置文件把别的目录插到了 PATH 最前面。";
-const TITLE = "受管命令没有经过 omem 的拦截";
+const TITLE = "受管命令缺少拦截记录";
 
 function managedNames(dir: string) {
   try { return new Set(readdirSync(dir).map(executableName)); } catch { return new Set<string>(); }
@@ -122,7 +122,7 @@ function namesIn(words: string[], managed: ReadonlySet<string>, depth: number): 
   return [];
 }
 
-type Call = { id?: string; status?: string; kind?: string; title?: string; input?: unknown };
+type Call = { id?: string; status?: string; kind?: string; title?: string; input?: unknown; output?: unknown };
 type Watch = { managed: Set<string>; finished: Set<string>; calls: Map<string, Call>; seen: Map<string, number>; expected: Map<string, number>; warned: boolean };
 const watching = new WeakMap<App, Map<string, Watch>>();
 
@@ -153,6 +153,28 @@ export function sawCommandGate(app: App, runId: string | null, command: string) 
   }
 }
 
+// After a service restart ACP can finish a call whose start and gate receipt belonged to
+// the previous process. Only credit the same call, run, program and arguments.
+function allowedBeforeReconnect(app: App, runId: string, id: string, name: string, argv: string[]) {
+  // Bound the lookback for late completions in long sessions. Missing evidence
+  // leaves the normal bypass check in force.
+  const recent = all<{ at: string; data: string }>(app.db, `select at, data from run_events
+    where run_id=? and type='tool' order by seq desc limit 64`, runId);
+  const start = recent.find(row => {
+    const event = JSON.parse(row.data) as Call;
+    return event?.id === id && (event.status === "pending" || event.status === "in_progress");
+  });
+  if (!start) return false;
+  // An agent sometimes reports the start shortly after its shell contacted us.
+  const since = new Date(Date.parse(start.at) - 5000).toISOString();
+  const hash = digest(argv);
+  return all<{ detail: string }>(app.db, `select detail from audit_events where action='command.allow'
+    and target=? and at>=? order by id desc limit 128`, name, since).some(row => {
+    const receipt = JSON.parse(row.detail);
+    return receipt?.runId === runId && receipt.argsHash === hash;
+  });
+}
+
 export function noteCommandGateEvent(app: App, runId: string, type: string, data: unknown) {
   if (type !== "tool") return;
   const w = watching.get(app)?.get(runId);
@@ -170,6 +192,19 @@ export function noteCommandGateEvent(app: App, runId: string, type: string, data
   const command = raw?.command ?? raw?.cmd ?? (raw?.executable ? [raw.executable, ...(vector(raw.argv) ? raw.argv : vector(raw.args) ? raw.args : [])] : raw?.argv) ?? call.input;
   const words = vector(command) ? [command] : shellCommands(typeof command === "string" ? command : call.title ?? "");
   const names = words.flatMap(cmd => namesIn(cmd, w.managed, 3));
+  if (!names.length) return;
+  // With no output ACP only tells us the attempt failed. In particular, a backend may
+  // block the wrapper's loopback connection before the program starts. Consume any gate
+  // receipts for the failed call, without counting unconfirmed attempts against a retry.
+  if (e.status === "failed" && (!call.output || /\[omem\].*(?:连不上时不执行|没有 omem 运行的令牌|没有放行命令)/.test(String(call.output)))) {
+    for (const name of names) {
+      const n = w.expected.get(name) ?? 0;
+      if (n < (w.seen.get(name) ?? 0)) w.expected.set(name, n + 1);
+    }
+    return;
+  }
+  if (!previous && words.length === 1 && names.length === 1 && executableName(words[0][0]) === names[0]
+    && allowedBeforeReconnect(app, runId, e.id, names[0], words[0].slice(1))) return;
   for (const name of names) w.expected.set(name, (w.expected.get(name) ?? 0) + 1);
   const missing = [...new Set(names)].filter(name => {
     const seen = w.seen.get(name) ?? 0;
@@ -179,7 +214,7 @@ export function noteCommandGateEvent(app: App, runId: string, type: string, data
   if (!missing.length) return;
   w.warned = true;
   if (one(app.db, "select 1 from run_events where run_id = ? and type = 'status' and json_extract(data, '$.kind') = 'command-gate-bypass' limit 1", runId)) return;
-  const text = `这一轮的受管命令（${missing.join("、")}）没有经过 omem 的拦截，未拦截的调用没有应用命令规则、审批和录像。${WHY}\n${GATE_PROFILE_FIX}`;
+  const text = `这一轮的受管命令（${missing.join("、")}）缺少对应的拦截记录，命令规则、审批和录像可能没有生效。${WHY}\n${GATE_PROFILE_FIX}`;
   addRunEvent(app, runId, "status", { kind: "command-gate-bypass", text, commands: missing });
   applyVerdicts(app, [{ kind: "command-gate-bypass", bad: true, title: TITLE, body: text }], 1, { repeatDaily: true });
 }
