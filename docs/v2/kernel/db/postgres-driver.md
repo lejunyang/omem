@@ -210,7 +210,7 @@ BEGIN、查询、COMMIT、ROLLBACK 使用同一连接。COMMIT 如果回答 ROLL
 ```bash
 omem setup database --backend postgres --install-driver --check   # 装驱动、检查连接
 omem setup database --init       # 空库：装基线、记版本
-omem setup database --migrate    # 旧库：执行之后各版的升级脚本
+omem setup database --migrate    # 刷新兼容函数，按版本执行升级脚本
 omem setup database --check      # 打印连接、表结构版本、全文排序
 ```
 
@@ -225,18 +225,20 @@ omem setup database --check      # 打印连接、表结构版本、全文排序
 
 ### 升级
 
-`migrations` 数组以后还会在末尾追加。新库总是装当前基线，基线由 `node scripts/sql-pg-schema.ts` 从迁移完的 SQLite 重新生成，版本写在 `baseline.sql` 第二行。已有的 PostgreSQL 库靠升级脚本跟上：
+PostgreSQL 的升级起点固定在第 296 版（`POSTGRES_FIRST_VERSION`）。目前只有测试用的临时库，首批部署直接安装当前基线，因此仓库只保留 296 之后的升级脚本。新库按基线创建 jsonb 列和表达式索引，`--migrate` 已去掉对 `rules_full_access` 和 `flow_runner_deadlines` 旧定义的检查。
 
-- **每版一个脚本**：`POSTGRES_FIRST_VERSION`（264，第一份基线的版本）之后的每一版 SQLite 迁移，都要有 `schema/postgres/migrations/<四位版本号>.sql`。
-- **生成**：`node scripts/sql-pg-migration.ts <版本>`。它把迁移到上一版和这一版的两个新 SQLite 文件分别生成 PostgreSQL 对象（和基线用同一个生成器），比较出新表、新列、索引、外键和视图；迁移里的数据语句（insert/update/delete）经翻译层翻译。推不出来的（已有列或约束变了、去掉外键、SQLite 触发器变了、翻译不了的语句）写成 TODO，并留一条会失败的语句，手写完删掉。用 264 版（加列加更新）和 263 版（新表加索引）试过，都不需要手写。
-- **执行**：`omem setup database --migrate` 每个脚本一个事务，脚本、版本更新和记录同时提交，并先取写锁，两处同时升级也只执行一次。`scripts/upgrade.ts` 在选了 PostgreSQL 时装完驱动就自动执行；失败只提示，服务因版本不符不启动，错误信息说明原因。
-- **兼容函数**：`omem_compat` 的函数不算进结构版本。`--migrate` 每次先在一个事务里把 `compat.sql` 按 `create or replace` 重放一遍（`refreshCompat`），新加的函数补上、改过的函数体换成新的；参数名或返回类型变了的函数不能原地替换，PostgreSQL 会拒绝，升级停在这里并报出原因。`--check` 报缺函数时提示运行 `--migrate`。
-- **兼容函数变了要重建索引**：JSON 表达式索引存的是兼容函数算出的值，换掉函数体不会重算，旧值留在索引里，按索引查就会漏行。所以重放前后各取一次每个函数的定义摘要，有任何一个变了，就在同一个事务里 `reindex` 所有用到 `omem_compat` 函数的索引（现在约 40 个）。不只重建直接写了那个函数的索引：SQL 函数体里调用的别的函数（`json_extract` 调 `json_scalar`、`json_path`）PostgreSQL 不记依赖。函数没变时什么都不做。重建期间这些表的写入要等，大库上可能要几分钟。
-- **守卫**：`test/kernel/db/db-entry-postgres.test.ts` 不需要 PostgreSQL 就检查两件事：基线版本等于 `migrations.length`，264 之后每版都有脚本。缺了就失败，信息里给出生成命令。
+每次在 SQLite 的 `migrations` 末尾追加一版，都要提交对应的 `schema/postgres/migrations/<四位版本号>.sql`，下一份是 `0297.sql`。
 
-第一份基线是 264 版。版本脚本从 `0265` 接到当前版本。`0279` 把 JSON 列改成 jsonb，先删涉及的索引和视图，换完列类型后按基线重建。旧值无法转为 JSON 时，整个事务回滚。
+1. 运行 `node scripts/sql-pg-migration.ts <版本>`。生成器对比上一版和这一版的 SQLite 结构，生成 PostgreSQL 的结构变更，再翻译迁移里的数据语句。遇到无法生成的改动，按 TODO 手写并删掉脚本中占位的报错语句。
+2. 运行 `node scripts/sql-pg-schema.ts` 更新基线。`test/kernel/db/db-entry-postgres.test.ts` 核对 `baseline.sql` 第二行的版本和 `migrations.length`，并逐版检查脚本。缺脚本时会列出生成命令。
 
-`--migrate` 跑完版本脚本后执行 PostgreSQL 专用的 `0297-compat-indexes.sql`。它检查 `rules_full_access` 对 `omem_compat.json(jsonb)` 的依赖和 `flow_runner_deadlines` 的索引键类型。只有旧定义才重建，版本已相同的库也能更新。共享结构版本由主库迁移数决定。
+`omem setup database --migrate` 先用 `refreshCompat` 在一个事务里重放 `compat.sql`。`create or replace` 能补函数、替换函数体。参数名或返回类型变了，PostgreSQL 会拒绝替换并报错。`--check` 发现缺函数时会提示运行 `--migrate`。
+
+表达式索引保存函数算出的值。`refreshCompat` 比较重放前后的函数定义摘要。只要已有函数的定义有变，就在同一事务里重建所有用到 `omem_compat` 函数的索引。这样也覆盖 PostgreSQL 没有记录的间接调用，例如 `json_extract` 调用 `json_scalar` 和 `json_path`。重建期间相关表的写入要等。
+
+接着按版本执行脚本。每版单独开事务，先取写锁再读版本，两处同时升级只执行一次。脚本、版本号和升级记录一起提交。失败只回滚这一版，修好后从这里继续。最后按各模块的版本执行模块脚本。
+
+选用 PostgreSQL 时，`scripts/upgrade.ts` 装好驱动后自动执行升级。升级失败时会提示原因，服务在结构版本对上后才能启动。
 
 ### 基线里的 JSON 表达式索引和外键
 
