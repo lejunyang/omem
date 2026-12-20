@@ -14,6 +14,7 @@ export const mentionsModule: ModuleManifest = {
   description: "分诊找本人的消息，调查并拟回复",
   modelTasks: () => [
     { id: "triage", label: "有人找你分诊", lane: "P1", onNoJudge: "run" },
+    { id: "triage-replay", label: "有人找你分诊回放", lane: "P3" },
     { id: "progress", label: "直接答复判断", lane: "P1", onNoJudge: "run" },
     { id: "handler", label: "选择接手人", lane: "P1", onNoJudge: "run" },
     { id: "reminder-point", label: "提醒补要点", lane: "P1" },

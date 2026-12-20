@@ -22,6 +22,7 @@ export function planEditor(app: App, userId: string) {
 
 export function readDecisionPlan({ app, userId, spaces }: Caller, { task, chat }: z.infer<typeof planQuery>) {
   const source = planSource(task);
+  if (source.globalOnly && !isOwner(app, userId)) throw new HttpError(403, `只有本人可以查看${source.label}的全局方案`);
   const chatId = chat && source.resolveChat(app, chat, userId, spaces);
   return { chatId, view: effectiveDecisionPlan(app, source.plan(app), userId, chatId) };
 }
@@ -29,6 +30,8 @@ export function readDecisionPlan({ app, userId, spaces }: Caller, { task, chat }
 function targetFor({ app, userId, spaces }: Caller, { task, chat, scope }: z.infer<typeof planEdit>): Target {
   if (!planEditor(app, userId)) throw new HttpError(403, "只有本人和成员可以改判断方案");
   if (!isOwner(app, userId)) {
+    const source = planSource(task);
+    if (source.globalOnly) throw new HttpError(403, `${source.label}只供本人设置全局方案，成员不能修改`);
     if (scope !== "mine") throw new HttpError(403, "成员只能改自己的判断方案（scope=mine）");
     return { task, scope: "member", scope_id: userId };
   }

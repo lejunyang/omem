@@ -33,7 +33,8 @@ export async function decideByTier(app: App, material: string | Record<string, u
   const batch = questions.map(([name, question]) => {
     const { scene, ref, sources } = opts.scenes?.[name] ?? { ref: opts.ref };
     const preset = scene && !opts.planVotes;
-    const stop = typeof opts.stop === "function" ? undefined : preset ? DECISION_SCENES[scene].risky : opts.stop;
+    const stop = typeof opts.stop === "function" ? undefined : preset ? DECISION_SCENES[scene].risky
+      : opts.main && name !== opts.main ? "no" : opts.stop;
     const threshold = preset ? sceneThreshold(app, scene) : opts.threshold ?? 0;
     return { name, question, scene, ref, sources, stop, threshold, votes: [] as Vote[] };
   });
@@ -85,11 +86,11 @@ export async function decideByTier(app: App, material: string | Record<string, u
 
   // 同一题的原始回答一起落库。整批没能交给调用方时，保留答案但不标采用。
   await Promise.all(shadows);
-  const complete = !opts.signal?.aborted && batch.every(q => results[q.name]);
+  const complete = !opts.signal?.aborted && (opts.main ? !!results[opts.main] : batch.every(q => results[q.name]));
   // 方案要把所有题记到同一组，和原模型池共用记录逻辑。
   if (opts.planVotes) {
     for (const q of batch) for (const vote of q.votes) opts.planVotes.push({ name: q.name, ...vote });
-    if (cooling && opts.scenes) throw cooling;
+    if (cooling && opts.scenes && (!opts.main || !complete)) throw cooling;
     return complete ? results : null;
   }
   const snapshot = capMaterial(material), at = now();

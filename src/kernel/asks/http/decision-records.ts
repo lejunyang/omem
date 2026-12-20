@@ -25,7 +25,7 @@ function showRecord(d: RecordRow) {
   const patrol = d.task === "heartbeat-precheck" || (d.scene === "heartbeat" && (!d.task || d.task === "heartbeat"));
   return {
     id: d.id, at: d.at, task: patrol ? "heartbeat-precheck" : d.task ?? d.scene, scene: d.scene,
-    questionId: patrol ? question.id ?? "related" : d.scene,
+    questionId: question.id ?? (patrol ? "related" : d.scene),
     question: question.instructions, model: decisionModelName(d.by),
     tier: d.tier, shadow: !!d.shadow, adopted: !!d.adopted, probabilities: JSON.parse(d.probabilities),
     choice: d.choice, taken: d.taken, threshold: d.threshold, label: d.label, labelWhy: d.label_why,
@@ -46,7 +46,8 @@ export function registerDecisionRecordRoutes(server: FastifyInstance, app: App) 
         and (f.task is null or coalesce(d.task,d.scene)=f.task
           or (f.task='heartbeat-precheck' and d.scene='heartbeat' and coalesce(d.task,d.scene)='heartbeat')
           or (f.task='heartbeat' and d.task='heartbeat-precheck' and d.scene='heartbeat'))
-        and (f.scene is null or d.scene=f.scene or d.task='heartbeat-precheck' or (d.scene='heartbeat' and f.scene='related'))
+        and (f.scene is null or d.scene=f.scene or d.task='heartbeat-precheck' or (d.scene='heartbeat' and f.scene='related')
+          or (d.task in ('triage','notify-known') and d.scene=d.task || ':' || f.scene))
         and (f.model is null or d."by"=f.model or d."by" like ? escape '!')
         and (f.run_id is null or r.id=f.run_id) and (f.label is null or coalesce(d.label,'unlabelled')=f.label)
       order by d.at desc,d.id desc`,

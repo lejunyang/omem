@@ -8,6 +8,8 @@ import { contextActive } from "../kernel/modules/context-state.ts";
 import { restoreReading } from "../context/sources/jobs/ingest.ts";
 import { ingestPlan, ingestChatIds, resolvePlanChat } from "../context/sources/ingest-plan.ts";
 import { heartbeatPlan } from "../loops/supervise/heartbeat-plan.ts";
+import { notifyKnownPlan } from "../kernel/asks/owner-notification-knowledge.ts";
+import { triagePlan } from "../loops/mentions/triage.ts";
 import { groupUserCount } from "../context/sources/intake/chat-copies.ts";
 import "../loops/flows/ports/item-heartbeat.ts";
 import { itemsFollowing } from "../loops/flows/follow/sources.ts";
@@ -74,6 +76,8 @@ extend("sources", "decisionPlan", {
 });
 // 普通巡检和材料一起常驻，关闭简报与长任务后仍会运行。
 extend("sources", "decisionPlan", { ...heartbeatPlan, resolveChat: resolvePlanChat });
+extend("asks", "decisionPlan", notifyKnownPlan);
+extend("mentions", "decisionPlan", { ...triagePlan, resolveChat: resolvePlanChat });
 
 // The wiki module (src/context/wiki/module.ts): its tools in the order the core had them, and its two proposal kinds.
 registerPageReadTools();

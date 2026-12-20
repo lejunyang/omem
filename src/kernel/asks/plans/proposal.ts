@@ -12,6 +12,10 @@ type Change = PlanChange & { replay: Awaited<ReturnType<typeof replayDecisionPla
 
 function summary(p: Proposal) {
   const { reason, replay: r } = p.change as Change;
+  if ("transitions" in r) {
+    const changes = r.transitions.map(t => `${t.from} → ${t.to} ${t.count} 组`).join("，");
+    return `${reason}\n最近 7 天重算 ${r.recomputed} 组，${changes || "去向没变"}。另有 ${r.unavailable} 组没法重算。`;
+  }
   return `${reason}\n最近 7 天重算 ${r.recomputed} 组，多读 ${r.more} 组，少读 ${r.less} 组，其中抽查漏看 ${r.missed} 组。另有 ${r.unavailable} 组没法重算。`;
 }
 
@@ -19,11 +23,13 @@ export const decisionPlanProposalKind: ProposalKind = {
   id: kind, label: "判断方案", store: "proposals", schema: proposePlan,
   async create(app, input, caller) {
     const { task, scope, chat, reason, ...patch } = input as typeof proposePlan._output;
-    const { proposer, label } = planSource(task);
+    const { proposer, label, handling } = planSource(task);
+    if (!proposer) throw new HttpError(403, `${label}只能由本人修改`);
     const row = one<{ id: string; space_id: string; input: string }>(app.db,
-      "select id,space_id,input from runs where id=? and kind=? and user_id=?", caller.runId, proposer, caller.userId);
-    if (!row) throw new HttpError(403, `只有执行${label}的运行可以提议改这份方案`);
-    if (scope === "chat" && (!chat || !batchChats(app, task, row.input, row.id).includes(chat)))
+      "select id,space_id,input from runs where id=? and kind=? and user_id=?", caller.runId, handling ? "agent" : proposer, caller.userId);
+    const currentChat = row && handling?.chat(row.input);
+    if (!row || (handling && !currentChat)) throw new HttpError(403, `只有执行${label}的运行可以提议改这份方案`);
+    if (scope === "chat" && (!chat || (handling ? chat !== currentChat : !batchChats(app, task, row.input, row.id).includes(chat))))
       throw new HttpError(403, "只能提议改这批正在读的会话");
     const change = { task, scope, scope_id: scope === "chat" ? chat! : "", patch, reason };
     const { plan, chatPlans } = preparePlanChange(app, change, null);
@@ -59,7 +65,7 @@ export const decisionPlanProposalKind: ProposalKind = {
     const { patch, replay } = p.change as Change;
     return [
       { label: "修改内容", before: null, after: JSON.stringify(patch, null, 2) },
-      { label: "回放", before: null, after: [summary(p), ...replay.missedGroups].join("\n") },
+      { label: "回放", before: null, after: [summary(p), ...("missedGroups" in replay ? replay.missedGroups : [])].join("\n") },
     ];
   },
   commit(app, p, caller, action, note) {
