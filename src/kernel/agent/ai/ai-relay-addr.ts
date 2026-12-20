@@ -38,10 +38,15 @@ export const CONVERSATION_RELAY_WAIT_MS = 90_000;
 // has begun must never charge that next prompt. Prefer the agent's own prompt report.
 export function relayUsage() {
   let total: TokenCounts | undefined;
+  let failure: Error | undefined;
   let report: ((counts: TokenCounts) => void) | undefined;
   return {
     current: () => report,
+    // A refusal can arrive after the next turn has started on the same process.
+    refuse(sink: (counts: TokenCounts) => void, error: Error) { if (sink === report) failure = error; },
+    failure: () => failure,
     begin() {
+      failure = undefined;
       total = undefined;
       const sink = (c: TokenCounts) => {
         if (report !== sink) return;

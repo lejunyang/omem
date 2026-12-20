@@ -348,8 +348,8 @@ describe("the API-key relay", () => {
     expect(stats().waits.count).toBe(1);
   });
 
-  it("sends a request larger than the model's whole TPM into an empty minute and retries it like any other", async () => {
-    const { app, call } = await setupLimited({ tpm: 1000, backgroundWaitMinutes: 3 });
+  it("gives a large background request one empty-minute retry, then switches without waiting out the key", async () => {
+    const { app, call } = await setupLimited({ tpm: 1000, backgroundWaitMinutes: 30 });
     let refuse = true;
     const fetchUpstream = vi.fn(async () => refuse
       ? Response.json({ error: { code: "RateLimitExceeded.EndpointTPMExceeded" } }, { status: 429 })
@@ -362,13 +362,44 @@ describe("the API-key relay", () => {
     await vi.advanceTimersByTimeAsync(AI_MINUTE);
     expect((await first).statusCode).toBe(200);
     expect(fetchUpstream).toHaveBeenCalledTimes(2);
-    // Refused every time: given up when another minute would pass the key's background wait.
+    // The estimate alone is not a refusal. Two explicit TPM refusals suffice.
     refuse = true;
     const second = call("responses", { input: "长".repeat(6000), max_tokens: 10 });
-    for (let i = 0; i < 3; i++) await vi.advanceTimersByTimeAsync(AI_MINUTE);
-    expect((await second).statusCode).toBe(429);
-    expect(fetchUpstream).toHaveBeenCalledTimes(5);
-    expect(relayStats(app, "ark")?.last.message).toMatch(/比 ep-example 每分钟 1K tokens 的上限还大，空出整分钟再发仍被拒绝/);
+    await vi.advanceTimersByTimeAsync(AI_MINUTE);
+    await vi.waitFor(() => expect(fetchUpstream).toHaveBeenCalledTimes(3));
+    await vi.advanceTimersByTimeAsync(AI_MINUTE);
+    const response = await second;
+    expect(response.statusCode).toBe(400);
+    expect(response.headers["x-omem-relay-status"]).toBe("429");
+    expect(fetchUpstream).toHaveBeenCalledTimes(4);
+    expect(relayStats(app, "ark")?.last.message).toContain("超过 ep-example 每分钟 1K tokens");
+  });
+
+  it("isolates an oversized answer from other prompts and does not treat RPM as TPM", async () => {
+    const { app, call } = await setupLimited({ tpm: 1000 });
+    const usage = relayUsage();
+    const client = registerRelayClient("codex@ark", vi.fn(), { usage, ...answerRelay(() => true) });
+    const profile = keyedProfiles(app.config).find(p => p.id === "codex@ark")!;
+    const started = Date.now();
+    let code = "RateLimitExceeded.EndpointTPMExceeded";
+    const upstream = vi.fn(async () => Response.json({ error: { code } }, { status: 429 }));
+    setRelayFetchForTests(upstream);
+    const send = () => call("responses", { input: "长".repeat(6000) }, "codex", client.token);
+    try {
+      usage.begin();
+      expect((await send()).statusCode).toBe(400);
+      expect(upstream).toHaveBeenCalledTimes(1);
+      expect(usage.failure()).toMatchObject({ kind: "rate-limit" });
+      expect(relayFailure(app, profile, started)).toBeNull();
+      usage.end();
+      usage.begin();
+      code = "RateLimitExceeded.EndpointRPMExceeded";
+      const rpm = send();
+      await vi.waitFor(() => expect(upstream).toHaveBeenCalledTimes(2));
+      await vi.advanceTimersByTimeAsync(AI_MINUTE);
+      expect((await rpm).statusCode).toBe(429);
+      expect(usage.failure()).toBeUndefined();
+    } finally { client.close(); }
   });
 
   it("keeps retrying background work past three refusals within the key's wait, then passes it on; never waits on a daily error", async () => {

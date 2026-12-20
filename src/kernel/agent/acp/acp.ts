@@ -712,8 +712,8 @@ async function openAcpOnce(profile: AgentProfile, opts: AcpOpenOptions & { toler
           // no exit code means it was killed, possibly by a restart of omem (runs.ts graceForInterrupt).
           const whyClosed = async (e: unknown) => e instanceof Error && e.message === "ACP connection closed" && !signal?.aborted
             ? await Promise.race([failed.catch((x: unknown) => x), new Promise<unknown>((ok) => setTimeout(() => ok(e), 500).unref())]) : e;
-          const turnError = (e: unknown) => sourceOf(profile) === "traex" && isTraeModelRestriction(e)
-            ? noteModelRestriction(opts.app, profile, !gotOutput && !usedTool && !refused && !held) : promptError(e);
+          const turnError = (e: unknown) => (signal?.aborted ? undefined : usage.failure()) ?? (sourceOf(profile) === "traex" && isTraeModelRestriction(e)
+            ? noteModelRestriction(opts.app, profile, !gotOutput && !usedTool && !refused && !held) : promptError(e));
           let result = await Promise.race([asked, failed]).catch(async (e) => { throw turnError(await whyClosed(e)); });
           // Each response gives its own prompt's tokens, a refused step's too (the run adds them up, runs/run-tokens.ts).
           const spent = (r: { usage?: unknown }) => {
@@ -721,6 +721,7 @@ async function openAcpOnce(profile: AgentProfile, opts: AcpOpenOptions & { toler
             const tokens = tokensOf(r.usage);
             if (tokens) emit({ type: "tokens", ...tokens });
             else if (fallback) emit({ type: "tokens", ...fallback, source: "relay" });
+            if (!signal?.aborted && usage.failure()) throw usage.failure();
           };
           spent(result);
           // Some agents (codex and its kin) end the whole turn when one operation is refused. A refusal

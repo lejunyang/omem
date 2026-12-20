@@ -1,5 +1,5 @@
 import type { TokenCounts } from "../types.ts";
-import { classifyError, isMinuteRateLimit } from "./ai-errors.ts";
+import { classifyError, isMinuteRateLimit, isTokenMinuteLimit } from "./ai-errors.ts";
 import { AI_MINUTE, aiPriority, aiRateLimit } from "./ai-rate-limit.ts";
 import type { App } from "../../../core/app.ts";
 import type { Config } from "../../../core/config.ts";
@@ -14,9 +14,9 @@ type Settle = (tokens: number) => void;
 type Result = { response: Response; errorText?: string; settle?: Settle; minuteRetriesExhausted?: boolean; oversized?: { tokens: number; tpm: number } };
 const MINUTE_RETRIES = 3;
 export const MINUTE_LIMIT_EXHAUSTED = "按 API key 的分钟限额排队重试过，上游仍然拒绝。请核对 RPM / TPM 设置和同一账号的其他流量。";
-/** A request larger than the model's whole minute allowance, sent each time into an empty minute and still refused. */
+/** The request estimate exceeds this model’s minute allowance and the provider refused it for TPM. */
 export const oversizedText = (model: string, o: { tokens: number; tpm: number }) =>
-  `这一次请求约 ${Math.round(o.tokens / 1000)}K tokens，比 ${model} 每分钟 ${Math.round(o.tpm / 1000)}K tokens 的上限还大，空出整分钟再发仍被拒绝：换每分钟上限更大的模型，或换新会话让上下文变小。`;
+  `这次请求约 ${Math.ceil(o.tokens / 1000)}K tokens，超过 ${model} 每分钟 ${Math.ceil(o.tpm / 1000)}K tokens 的上限。上游已按 token 限流，停止重发这次请求。有备选时换模型，否则请缩短上下文。`;
 
 /**
  * Admit every upstream attempt, including retries, through the same key/model queue. A minute-limit
@@ -54,13 +54,17 @@ export async function requestWithAiLimit<T = never>(
     if (response.ok) return { response, settle };
     const errorText = await response.text().catch(() => "");
     wait.signal.throwIfAborted();
-    if (!isMinuteRateLimit(classifyError(provider.kind, response.status, errorText))) return { response, errorText };
+    const error = classifyError(provider.kind, response.status, errorText);
+    if (!isMinuteRateLimit(error)) return { response, errorText };
+    const tpm = queue.limits.tpm;
+    // An estimate includes reserved output. Give a background call one empty-minute
+    // retry for shared traffic, but never spend the full wait on an impossible request.
+    const oversized = tpm && tokens > tpm && isTokenMinuteLimit(error) ? { tokens, tpm } : undefined;
     // Another minute would pass the caller's deadline, or the retries (and the time allowed for more) are used up.
     const late = wait.deadline !== undefined && Date.now() + AI_MINUTE >= wait.deadline;
-    if (late || (retry >= MINUTE_RETRIES && !(retryUntil && Date.now() + AI_MINUTE < retryUntil))) {
+    if (late || (oversized && (!retryUntil || retry > 0)) || (retry >= MINUTE_RETRIES && !(retryUntil && Date.now() + AI_MINUTE < retryUntil))) {
       settle(0);
-      const tpm = queue.limits.tpm;
-      return { response, errorText, minuteRetriesExhausted: true, ...(tpm && tokens > tpm ? { oversized: { tokens, tpm } } : {}) };
+      return { response, errorText, minuteRetriesExhausted: true, oversized };
     }
     // The provider may be counting traffic from other processes or keys on the same account.
     // Stop this model's queue for a full minute, then put the retry at its tail.

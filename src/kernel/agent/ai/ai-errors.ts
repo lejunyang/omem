@@ -98,6 +98,11 @@ export function classifyError(providerKind: string, status: number, body: string
   return { kind: kind ?? byWords(status, `${code} ${message}`), code, message };
 }
 
+export function isTokenMinuteLimit({ kind, code, message }: ProviderError) {
+  return kind === "rate" && (/^(ModelAccount(?:Flex)?TpmRateLimitExceeded|RateLimitExceeded\.Endpoint(?:Flex)?TPMExceeded)$/i.test(code)
+    || /\bTPM\b|tokens? per[ -]min|每分钟.{0,12}token/i.test(message));
+}
+
 /** A minute allowance, distinct from bursts, concurrency limits and generic 429 responses. */
 export function isMinuteRateLimit({ kind, code, message }: ProviderError) {
   return kind === "rate" && (
