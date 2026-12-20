@@ -20,6 +20,7 @@ declare module "../../../kernel/identity/capabilities.ts" {
     "lark.recall": true;
     "lark.pin": true;
     "lark.rename": true;
+    "lark.reception": true;
   }
 }
 
@@ -29,6 +30,7 @@ export const larkModule: ModuleManifest = {
   capabilities: {
     "lark.recall": ["global", "撤回机器人消息", "在自己参与的会话中，通过消息快捷操作撤回主机器人发的消息"],
     "lark.pin": ["global", "Pin 和取消 Pin", "让机器人在自己加入的群里 Pin 或取消 Pin 消息，普通群需私聊确认"],
+    "lark.reception": ["global", "签名建群链接", "在账号页生成自己的链接，让拿到链接的人发起建群，由自己当群主"],
     "lark.rename": ["global", "修改群名", "让机器人修改自己加入的群的名称，普通群需私聊确认"],
   },
   modelTasks: () => [
