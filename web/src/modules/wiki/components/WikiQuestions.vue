@@ -26,14 +26,12 @@ export type WikiQuestion = {
   note: string;
   answer: string | null;
 };
-type Migration = { pages: number; questions: number; done: boolean } | null;
 
 const props = defineProps<{ space: string }>();
 const emit = defineEmits<{ close: []; open: [slug: string] }>();
 const items = ref<WikiQuestion[]>([]);
 type Correction = { id: string; slug: string; title: string; wrong: string; right: string; at: string; checked: number; fixed: number; status: string; sweep_run_id: string | null };
 const corrections = ref<Correction[]>([]);
-const migration = ref<Migration>(null);
 const resolving = ref<string | null>(null);
 const loading = ref(true);
 const filter = ref<"unsettled" | "lapsed">("unsettled");
@@ -52,13 +50,12 @@ async function load() {
   corrections.value = [];
   try {
     const [r, recent] = await Promise.all([
-      get<{ questions: WikiQuestion[]; migration: Migration; resolving: string | null }>(`/api/wiki/${space}/questions?status=${status}`),
+      get<{ questions: WikiQuestion[]; resolving: string | null }>(`/api/wiki/${space}/questions?status=${status}`),
       get<Correction[]>(`/api/wiki/${space}/corrections`),
     ]);
     if (seq !== loadSeq || space !== props.space || status !== filter.value) return;
     items.value = r.questions;
     corrections.value = recent;
-    migration.value = r.migration;
     resolving.value = r.resolving;
   } catch (e) {
     if (seq === loadSeq) toast((e as Error).message, "error");
@@ -127,7 +124,6 @@ async function recheck() {
         <button class="btn ghost sm" :disabled="!counts.open || !!resolving" @click="resolve"><Icon name="search" :size="14" />{{ resolving ? "助手正在查" : "让助手先查一遍（最多 20 个）" }}</button>
         <button class="btn ghost sm" title="把没核对过的页面按现在的写法要求过一遍，一次 10 页" @click="recheck"><Icon name="refresh" :size="14" />重新核对已有页面（10 页）</button>
       </div>
-      <div v-if="migration && migration.pages" class="muted small">升级时从 {{ migration.pages }} 页移出了旧的“还没查清”一节，变成 {{ migration.questions }} 个问题{{ migration.done ? "" : "（还在进行）" }}。</div>
       <Skeleton v-if="loading" :rows="5" variant="lines" />
       <section v-if="!loading && corrections.length" class="group corrections">
         <strong>本人指正（最近 20 条）</strong>
