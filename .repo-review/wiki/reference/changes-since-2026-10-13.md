@@ -5,6 +5,13 @@ kind: reference
 updated: 2026-12-20
 ---
 
+## 2026-12-20　四个入口共用五个词记处理结论（B1）
+
+- 规则、关注、持续跟进和“有人找你”在处理台账里记 `quiet`、`notify`、`answered`、`owner`、`escalate`。分诊、预筛和后续处理可以分别留下一条结论。
+- 补记和原来的回复分开存。谁接手、谁让开、是否提醒过本人，仍按原来的处理记录判断。
+- `GET /api/insights?sections=yield` 返回各入口最近 7 天的结论数。旧行、转发等动作、影子回复和无法归类的判断计入“未归类”。
+- 迁移 0297 增加 `handled_messages.verdict`，删除旧的 `asks_fts_cursor`。SQLite 和 PostgreSQL 的新库同步去掉这条种子。
+
 ## 2026-12-20　四个入口的帮你回复和轻判设置（B1）
 
 - “有人找你”的 `mentions.firstLook` 仍可写开关。写成对象也会开启，`probes` 选预查，`canContinue` 打开卡片上的“接着查”。默认预查名单为空，按钮关闭。

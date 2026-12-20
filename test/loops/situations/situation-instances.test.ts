@@ -1,5 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { testApp } from "../../helpers.ts";
+import { testApp, testLarkConfig } from "../../helpers.ts";
+import { setLarkClient } from "../../../src/adapters/channels/lark/messages/lark-send.ts";
+import { deliverFirst, type FirstLookInput } from "../../../src/loops/rules/listen/first-look.ts";
 import { queryPlan } from "../../db-backends.ts";
 import { all, run } from "../../../src/core/db.ts";
 import { getContext, saveContext } from "../../../src/loops/intake/listen.ts";
@@ -17,6 +19,41 @@ const event = (id: string, chat = "oc_demo"): RuleEvent => ({ key: id, kind: "me
 const make = async (app: ReturnType<typeof testApp>, knobs = {}) => (await saveSituation(app, "owner", { name: "项目 A 跟进", note: "调查问题", rule: { trigger: { event: "message", once: "event", waitMinutes: 0, unless: [] }, judge: "code", conditions: { field: "message.text", op: "contains", value: "问题" } }, knobs: { batchMinutes: 0, ...knobs } })).context;
 
 describe("持续跟进每条规则的窗口和按群分次", () => {
+  it("归属和影子档单列，持续跟进的快看按最后的判断记账", async () => {
+    const app = testApp();
+    testLarkConfig(app).ownerOpenId = "ou_demo";
+    const send = vi.fn(async () => ({ code: 0, data: { message_id: "om_card" } }));
+    setLarkClient({ im: { message: { create: send } } } as never);
+    try {
+      const c = await make(app);
+      const verdicts = (id: string) => all(app.db, "select actor,verdict from handled_messages where message_id=? and channel like 'handled:%'", id);
+      await routeSituation(app, c, event("start"), "rule");
+      const [i] = listSituations(app, "owner", { contextId: c.id });
+      vi.mocked(decide).mockResolvedValueOnce({ choice: i.id, by: "fake", probabilities: {}, confidence: null });
+      await routeSituation(app, c, event("merge"), "rule");
+      vi.mocked(decide).mockResolvedValueOnce({ choice: "unrelated", by: "fake", probabilities: {}, confidence: null });
+      await routeSituation(app, c, event("unrelated"), "rule");
+      for (const id of ["start", "merge"]) expect(verdicts(id)).toEqual([{ actor: "situation", verdict: null }]);
+      expect(verdicts("unrelated")).toEqual([{ actor: "situation", verdict: "quiet" }]);
+
+      for (const id of ["quiet", "answered", "escalate", "owner", "shadow"] as const) {
+        if (id === "shadow") saveContext(app, { id: c.id, kind: "situation", knobs: { reply: "shadow" } });
+        const input: FirstLookInput = {
+          source: "situation", userId: i.userId, chat: event(id).chat, brief: c.name, probes: [], to: "dm", direct: false,
+          messages: [{ id, text: "何时验收", sender: "小王", at: event(id).at }],
+          situation: { instanceId: i.id, contextId: c.id, name: c.name, text: "项目 A", event: event(id) },
+        };
+        const look = createRun(app, { kind: "first-look", title: c.name, input, userId: i.userId });
+        await deliverFirst(app, look, input, input.messages, { outcome: id === "shadow" ? "answered" : id, text: "周一验收", by: "model" });
+        expect(verdicts(id)).toEqual([{ actor: "situation", verdict: id === "shadow" ? null : id }]);
+      }
+      expect(send).toHaveBeenCalledTimes(3);
+    } finally {
+      setLarkClient(null);
+      app.db.close();
+    }
+  });
+
   it("默认值保持 3、12、4 小时；新开与续信号使用规则时长", async () => {
     const app = testApp();
     const c = await make(app);

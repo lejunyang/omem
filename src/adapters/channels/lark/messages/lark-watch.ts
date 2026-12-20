@@ -11,7 +11,7 @@ import { receive } from "../../../../kernel/agent/session/inbox.ts";
 import { rulesNaming } from "../../../../loops/rules/store.ts";
 import { ownerContextParts } from "../../../../loops/chat/owner-now.ts";
 import { chatListened, contextOfConversation, contextsOfChat, type ListenContext } from "../../../../loops/intake/listen.ts";
-import { briefText, lessonsText } from "../../../../loops/intake/watch-trial.ts";
+import { briefText, lessonsText, noteBatchVerdict } from "../../../../loops/intake/watch-trial.ts";
 import { problemsText } from "../../../../loops/intake/listen-problems.ts";
 import { HANDLERS, messageClaims, noteYield } from "../../../../kernel/runs/handling.ts";
 import { hostAccount } from "../../../../kernel/identity/space-jobs.ts";
@@ -271,6 +271,7 @@ export async function prefilterBatch(app: App, conversationId: string, batch: { 
   const group = before.filter((m) => typeof m.meta.speaker === "string").slice(-10);
   const batchText = batch.map((m) => `${String(m.meta.speaker ?? "?")}：${m.text.slice(0, 600)}`).join("\n");
   const { playbookText } = await import("../../../../loops/intake/watch-trial.ts");
+  let skipped: string | null;
   try {
     const r = await decideScene(app, "watch", {
       关注: `${ctx.name}（${ctx.chats.length} 个群）`,
@@ -299,11 +300,12 @@ export async function prefilterBatch(app: App, conversationId: string, batch: { 
     const pYes = r.probabilities.yes;
     const look = ctx.knobs.strictness !== undefined && typeof pYes === "number" ? pYes >= ctx.knobs.strictness : r.taken === "yes";
     if (r.lowered) log?.reason(`预筛：${describeScene(r, { yes: "要看", no: "不用看" })}`);
-    if (look) return null;
-    return describeScene(r, { yes: "要看", no: "不用看" });
+    skipped = look ? null : describeScene(r, { yes: "要看", no: "不用看" });
   } catch {
     return unjudged;
   }
+  noteBatchVerdict(app, ctx, batch, "prefilter", skipped === null ? "escalate" : "quiet", log?.ref);
+  return skipped;
 }
 
 /**

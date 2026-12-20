@@ -275,7 +275,7 @@ function noteHandled(app: App, c: ChangeInput, keys: string[], changeId: string)
   if (!actor) return;
   for (const k of keys) {
     const event = k.startsWith("lark:") ? k.slice(5) : k.startsWith("meeting:") ? k.split("#")[0] : null;
-    if (event) noteHandling(app, { event, actor, decision: "noted", runId: c.runId ?? null, changeId });
+    if (event) noteHandling(app, { event, actor, decision: "noted", verdict: actor === "watch" ? "quiet" : null, runId: c.runId ?? null, changeId });
   }
 }
 

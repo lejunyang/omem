@@ -20,6 +20,7 @@ import { all, one, run } from "../../../src/core/db.ts";
 import { git } from "../../../src/core/git.ts";
 import { cleanupFetched, fetchRemote, mergeLibrary, overwriteLocal, snapshotStream, type Fetched } from "../../../src/kernel/peers/pull.ts";
 import { pullTables } from "../../../src/kernel/peers/pull-data.ts";
+import { noteHandling, noteVerdict } from "../../../src/kernel/runs/handling.ts";
 import { modules } from "../../../src/kernel/modules/host.ts";
 import { createSpace, getSpace } from "../../../src/core/spaces.ts";
 import { remember } from "../../../src/context/memory/store.ts";
@@ -187,6 +188,19 @@ describe.skipIf(sqliteOnly("设备间拉取按 SQLite 文件打包、合并"))("
       remote.db.close();
       cleanupFetched(f);
     }
+  });
+
+  it("设备合并保留同一条消息的回复和补记的结论", async () => {
+    const local = testApp(), remote = testApp();
+    noteHandling(remote, { event: "om_a", actor: "watch", decision: "drafted", verdict: "answered" });
+    noteVerdict(remote, { event: "om_a", actor: "watch", stage: "prefilter", verdict: "escalate" });
+    const copy = await snapshot(remote, { parts: ["files"], strip: true });
+    try {
+      mergeLibrary(local, copy);
+      expect(all(local.db, "select decision, verdict from handled_messages where message_id='om_a' order by channel")).toEqual([
+        { decision: "drafted", verdict: "answered" }, { decision: null, verdict: "escalate" },
+      ]);
+    } finally { cleanupFetched(copy); local.db.close(); remote.db.close(); }
   });
 
   it.each([false, true])("holiday caches stay local in snapshots and merges (strip=%s)", async strip => {

@@ -3695,4 +3695,4 @@ CREATE TRIGGER asks_memories_update after update of asks,space_id on memories be
       end;
 
 insert into users(id, name, role, created_at) values ('owner', '本人', 'owner', strftime('%Y-%m-%dT%H:%M:%fZ', 'now'));
-insert into kv(key, value) values ('item_expiry_since', strftime('%Y-%m-%dT%H:%M:%fZ', 'now')), ('asks_fts_cursor', '');
+insert into kv(key, value) values ('item_expiry_since', strftime('%Y-%m-%dT%H:%M:%fZ', 'now'));

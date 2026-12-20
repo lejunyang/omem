@@ -10,7 +10,7 @@ import { mentionCutoff, mentionsEnabled } from "./state.ts";
 import { quietReason } from "../chat/quiet.ts";
 import { larkBy } from "../../kernel/runs/run-trigger.ts";
 import { rulesJudging } from "../rules/store.ts";
-import { messageClaims, noteYield } from "../../kernel/runs/handling.ts";
+import { messageClaims, noteVerdict, noteYield, type Verdict } from "../../kernel/runs/handling.ts";
 import { handledKey, mentionChannel, mentionChannels, type MentionChannel, type MentionChat, type MentionInfo, type MentionMessage, type Replied } from "./channel.ts";
 import { triage, triageMaterial, triageSummary, triageText, type TriageInput, reminderPoint } from "./triage.ts";
 import { noteAsk, noteOwnerAnswered, ownerAnswered, settleSamples } from "./reply-learn.ts";
@@ -354,6 +354,7 @@ export async function runMention(ctx: RunContext) {
   }
   if (!spend(app, "triage")) {
     shortReminder(app, input, open, ctx.run.id, { note: capNote(app, "triage", true) });
+    for (const m of open) noteVerdict(app, { event: m.id, actor: "mention", stage: "triage", verdict: "notify", runId: ctx.run.id });
     return { summary: capNote(app, "triage", false) };
   }
   const tInput: TriageInput = { chatId: input.chatId, chatName: input.chatName, chatKind: input.chatKind, topicId: input.topicId, spaceId: ctx.run.spaceId ?? channel.spaceOf(app, input.chatId, open[0].id), messages: open };
@@ -363,6 +364,8 @@ export async function runMention(ctx: RunContext) {
   const t = await triage(app, material, { needProgress: replyMode(app, channel, input.chatKind) === "auto", signal: ctx.signal, ref: ctx.run.id, chatId: input.chatId });
   ctx.event("status", { text: triageText(t), triage: t });
   setRunOutput(app, ctx.run.id, { triage: t, material });
+  const verdict = t.unsure ? null : ({ ignore: "quiet", notify: "notify", handle: "escalate" } as const)[t.action];
+  for (const m of open) noteVerdict(app, { event: m.id, actor: "mention", stage: "triage", verdict, runId: ctx.run.id });
   if (t.action === "ignore") return { quiet: true, summary: triageSummary(t), triage: t };
   if (t.action === "notify") {
     // What is wanted of the owner, in a sentence (a decision model picks, it does not write). Nothing
@@ -383,6 +386,7 @@ export async function runMention(ctx: RunContext) {
   if (late) return { quiet: true, summary: triageSummary(t, `分诊期间规则「${late.rule}」${late.waiting ? "接下了" : "处理了"}，这里不再处理。`), triage: t };
   if (!spend(app, "handle")) {
     shortReminder(app, input, open, ctx.run.id, { note: capNote(app, "handle", true), what: t.what, urgency: t.urgency });
+    for (const m of open) noteVerdict(app, { event: m.id, actor: "mention", stage: "handle", verdict: "notify", runId: ctx.run.id });
     return { summary: triageSummary(t, `没有交出去：${capNote(app, "handle", false)}。`), triage: t };
   }
   // 帮你回复 on: the fast first look tries first, and hands on to the same handling only what it cannot answer.
@@ -420,6 +424,9 @@ export async function runMentionHandling(ctx: RunContext, inner: (ctx: RunContex
   const timeout = AbortSignal.timeout(minutes * 60_000);
   const notified = () => !!one(app.db, "select 1 from notifications where json_extract(context, '$.runId') = ?", ctx.run.id);
   const found = () => channel.messages(app, m.messageIds);
+  const record = (verdict: Verdict) => {
+    for (const event of m.messageIds) noteVerdict(app, { event, actor: "mention", stage: "handle", verdict, runId: ctx.run.id });
+  };
   // A choice or a request to investigate on the card is the owner's own, with a new result about the same messages.
   const requested = !!(ctx.run.input.decided || ctx.run.input.firstLookRequested);
   // Its own (the owner's choice), or handed back by a rule whose run did not finish (rule-return.ts): it does not step aside for a rule.
@@ -449,12 +456,14 @@ export async function runMentionHandling(ctx: RunContext, inner: (ctx: RunContex
       if (draft) setRunOutput(app, ctx.run.id, { mentionReply: { dropped: draft, why } });
       draft = "";
     };
+    const replied = output.mentionReply as Partial<Replied> | undefined;
+    const sent = replied?.via && replied.ok !== false;
     // Nothing for the owner: the draft goes nowhere either.
     if (quietReason(app, ctx.run.id)) {
       drop("这一轮没有要告诉本人的");
+      record(sent ? "answered" : "quiet");
       return { ...out, quiet: true };
     }
-    const replied = output.mentionReply as Partial<Replied> | undefined;
     // A rule took it while this looked into it: its run tells the owner what there is to tell.
     const during = own || replied?.via || notified() ? null : ruleTook(app, userId, m);
     if (during) {
@@ -462,6 +471,8 @@ export async function runMentionHandling(ctx: RunContext, inner: (ctx: RunContex
       yielded(during, "查的时候");
       return { ...out, quiet: true };
     }
+    // 草稿可能在本人先回或交给本人定时撤下，按最后留下的结果记。
+    let verdict: Verdict = sent ? "answered" : "notify";
     // It told the owner itself (an Agent 档案 with its own notify): the draft comes as its own card.
     if (notified() && draft && channel.reply) {
       // Not when the owner already answered there (the sample says so; nothing to click).
@@ -474,7 +485,10 @@ export async function runMentionHandling(ctx: RunContext, inner: (ctx: RunContex
     }
     if (notified() && draft && channel.reply) {
       const id = await channel.reply.draft(app, ctx.run.id, m, draft).catch((e) => void console.warn(`[omem] 有人找你的回复草稿没有发出：${(e as Error).message}`));
-      if (id) setRunOutput(app, ctx.run.id, { mentionReply: { draft: id } });
+      if (id) {
+        setRunOutput(app, ctx.run.id, { mentionReply: { draft: id } });
+        verdict = "answered";
+      }
     }
     if (!notified()) {
       const result = output.mentionResult as MentionResult | undefined;
@@ -496,12 +510,18 @@ export async function runMentionHandling(ctx: RunContext, inner: (ctx: RunContex
         ctx.event("status", { text: `你已经在那里自己回了（${truncate(self.text.replace(/\s+/g, " "), 40)}），${text || result?.point ? "查到的放进汇总，不附回复草稿" : "不再提醒"}` });
         for (const id of m.messageIds) noteYield(app, { event: id, actor: "mention", to: "本人", reason: "本人已经自己回复", runId: ctx.run.id });
       }
-      if (self && !text && !result?.point) return { ...out, quiet: true };
+      if (self && !text && !result?.point) {
+        record("quiet");
+        return { ...out, quiet: true };
+      }
       if (!text && !result?.point) shortReminder(app, m, found(), ctx.run.id, { note: "查背景的运行没有写出结论", what: m.what, urgency: m.urgency });
       else {
         const decide = result?.decide?.options.length ? result.decide : undefined;
         // What is the owner's to decide comes first: a reply drafted before they chose is not sent.
-        if (decide) drop("交给本人定了");
+        if (decide) {
+          drop("交给本人定了");
+          verdict = "owner";
+        } else if (draft) verdict = "answered";
         const title = mentionTitle(m, result?.point || m.what, !!decide);
         const body = [text, replied?.via ? (replied.ok === false ? `（回复对方没有成功：${replied.problem ?? replied.where}）` : `（已替你回复对方：${replied.where}）`) : "", rested ? `（${rested}。）` : ""].filter(Boolean).join("\n\n");
         // Nothing to do or to know now waits for the day's summary; something to send or to decide never does.
@@ -522,13 +542,17 @@ export async function runMentionHandling(ctx: RunContext, inner: (ctx: RunContex
         }
       }
     }
+    record(verdict);
     return out;
   } catch (e) {
     // Cancelled by hand or by a restart (the run comes back): no reminder from here.
     if (ctx.signal.aborted && !timeout.aborted) throw e;
     const why = timeout.aborted ? `查背景超过 ${minutes} 分钟` : `查背景失败（${truncate((e as Error).message, 120)}）`;
     // Whatever it notified before failing stands; only the silence is filled.
-    if (!notified() && (own || !ruleTook(app, userId, m))) shortReminder(app, m, found(), ctx.run.id, { note: why, what: m.what, urgency: m.urgency });
+    if (!notified() && (own || !ruleTook(app, userId, m))) {
+      shortReminder(app, m, found(), ctx.run.id, { note: why, what: m.what, urgency: m.urgency });
+      record("notify");
+    }
     throw new Error(`${why}，已发出简短提醒`);
   }
 }

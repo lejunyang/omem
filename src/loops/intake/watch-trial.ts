@@ -6,7 +6,9 @@ import { notify } from "../../kernel/asks/notify.ts";
 import { audit } from "../../kernel/identity/permissions.ts";
 import { accessibleSpaces, personalSpaceId, userName } from "../../core/users.ts";
 import { HttpError, json, newId, now, truncate } from "../../core/util.ts";
-import { addMessage, type WatchBrief } from "../../kernel/agent/session/threads.ts";
+import { addMessage, messagesById, type WatchBrief } from "../../kernel/agent/session/threads.ts";
+import { noteVerdict, type Verdict as HandlingVerdict } from "../../kernel/runs/handling.ts";
+import type { Run } from "../../kernel/agent/run/runs.ts";
 import { WATCH_DROP_REASONS, type IntakeContent as Content, type IntakeDelivery as Delivery, type IntakeTarget as Target } from "./channel-points.ts";
 import { hostAccount } from "../../kernel/identity/space-jobs.ts";
 import { intakeCards, intakeQuestion, postIntakeQuestion, registerIntakeHandler } from "./listen-meetings.ts";
@@ -66,6 +68,33 @@ export function contextOfRun(app: App, runId: string | null | undefined): Listen
   if (!runId) return null;
   const conv = one<{ c: string | null }>(app.db, "select coalesce(json_extract(input, '$.conversationId'), json_extract(input, '$.threadId')) c from runs where id = ?", runId)?.c;
   return contextOfConversation(app, conv);
+}
+
+// 群关注每条消息有一个 externalId。持续跟进的一条信号可以合并多条群消息。
+export function noteBatchVerdict(app: App, c: ListenContext, batch: { meta: Record<string, unknown> }[], stage: string, verdict: HandlingVerdict | null, runId?: string) {
+  const actor = c.kind === "situation" ? "situation" : "watch";
+  for (const { meta } of batch) {
+    const { externalId, situationEvent, situationWatch, situationQuestion } = meta as {
+      externalId?: string; situationEvent?: string; situationWatch?: string[]; situationQuestion?: { messageId: string };
+    };
+    const ids = situationQuestion ? [situationQuestion.messageId]
+      : situationEvent ? [situationEvent] : situationWatch ?? (externalId && typeof meta.speaker === "string" ? [externalId] : []);
+    for (const id of ids) noteVerdict(app, { event: id.replace(/^lark:/, ""), actor, stage, verdict, runId, by: c.id });
+  }
+}
+
+/** 指定回复对象时只记这一条。整批的通知和发到群里的结论记在本轮读到的消息上。 */
+export function noteBatchAction(app: App, r: Run, verdict: "notify" | "answered" | null, target?: { chatId: string; replyTo?: string }) {
+  if (r.kind !== "ask") return;
+  const c = contextOfConversation(app, r.input.conversationId as string);
+  if (!c || c.kind === "default") return;
+  if (target?.replyTo) {
+    noteVerdict(app, { event: target.replyTo, actor: c.kind === "situation" ? "situation" : "watch", stage: "reply", verdict, runId: r.id, by: c.id });
+  } else {
+    const batch = messagesById(app, c.conversationId!, r.input.messageIds)
+      .filter(m => !target || c.kind === "situation" || m.meta.chatId === target.chatId);
+    noteBatchVerdict(app, c, batch, target ? "reply" : "notify", verdict, r.id);
+  }
 }
 
 function chatName(app: App, chatId: string) {
@@ -471,10 +500,11 @@ export function checkedOf(app: App, runId: string | null) {
 export function noteQuiet(app: App, c: ListenContext, runId: string, messageIds: string[], reason: string) {
   if (!intakeEnabled()) return;
   if (!c.conversationId || !messageIds.length) return null;
-  const msgs = all<{ text: string; meta: string }>(app.db, `select text, meta from messages where conversation_id = ? and id in (${messageIds.map(() => "?").join(",")}) order by created_at`, c.conversationId, ...messageIds)
-    .map((m) => ({ text: m.text.replace(/\n（飞书消息[\s\S]*$/, "").trim(), meta: json<{ speaker?: string; chatId?: string; externalId?: string; backlog?: boolean }>(m.meta, {}) }))
-    // Only people's messages from a group: the host's own (a 持续跟进 wake, a rule's hand-over) are no case.
-    .filter((m) => typeof m.meta.speaker === "string" && !!m.meta.externalId && !m.meta.backlog);
+  const batch = all<{ text: string; meta: string }>(app.db, `select text, meta from messages where conversation_id = ? and id in (${messageIds.map(() => "?").join(",")}) order by created_at`, c.conversationId, ...messageIds)
+    .map((m) => ({ text: m.text.replace(/\n（飞书消息[\s\S]*$/, "").trim(), meta: json<{ speaker?: string; chatId?: string; externalId?: string; backlog?: boolean }>(m.meta, {}) }));
+  noteBatchVerdict(app, c, batch, "stay_quiet", "quiet", runId);
+  // Only people's messages from a group: the host's own (a 持续跟进 wake, a rule's hand-over) are no case.
+  const msgs = batch.filter((m) => typeof m.meta.speaker === "string" && !!m.meta.externalId && !m.meta.backlog);
   if (!msgs.length) return null;
   const first = msgs[0];
   const chatId = first.meta.chatId ?? c.chats[0];

@@ -56,9 +56,10 @@ describe("PostgreSQL structure versions", () => {
         .filter(name => one<{ n: number }>(db, `select count(*) n from "${name}"`)!.n > 0);
       expect(tables.sort()).toEqual(["kv", "users"]);
       expect(all(db, "select id from users").map(r => r.id)).toEqual(["owner"]);
-      expect(all(db, "select key from kv order by key").map(r => r.key)).toEqual(["asks_fts_cursor", "item_expiry_since"]);
+      expect(all(db, "select key from kv order by key").map(r => r.key)).toEqual(["item_expiry_since"]);
       expect(POSTGRES_SEED).toContain("'owner'");
-      for (const key of ["asks_fts_cursor", "item_expiry_since"]) expect(POSTGRES_SEED).toContain(`'${key}'`);
+      expect(POSTGRES_SEED).toContain("'item_expiry_since'");
+      expect(POSTGRES_SEED).not.toContain("'asks_fts_cursor'");
     } finally { db.close(); rmSync(dir, { recursive: true, force: true }); }
   });
   it("derives an upgrade script from two generated structures and the translated data statements", () => {
@@ -119,7 +120,7 @@ describe.skipIf(!!reason)("service entry on PostgreSQL", () => {
     expect(dbBackend(main.db)).toBe("postgres");
     ensurePersonalSpace(main);
     expect(all(main.db, "select id from users").map(r => r.id)).toEqual(["owner"]);
-    expect(all(main.db, "select key from kv where key in ('asks_fts_cursor','item_expiry_since') order by key").map(r => r.key)).toEqual(["asks_fts_cursor", "item_expiry_since"]);
+    expect(all(main.db, "select key from kv where key in ('asks_fts_cursor','item_expiry_since') order by key").map(r => r.key)).toEqual(["item_expiry_since"]);
     expect(one(main.db, "select id from spaces where id='personal'")).toEqual({ id: "personal" });
     expect(one(main.db, "select active, building from text_index_state")).toEqual({ active: "bm25", building: null });
     // A database with tables but no version record is not taken over.
