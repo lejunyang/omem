@@ -7,6 +7,7 @@ import AssistantsSettings from "../../settings/components/AssistantsSettings.vue
 import AgentAccounts from "../../agent/components/AgentAccounts.vue";
 import MyCloudLevels from "../../agent/components/security/MyCloudLevels.vue";
 import MyDecisionPlan from "../../agent/components/decision/MyDecisionPlan.vue";
+import MemberQuietHours from "../components/MemberQuietHours.vue";
 import ModuleSlot from "../../ModuleSlot.vue";
 import NotifyOutlets from "../../asks/components/NotifyOutlets.vue";
 import UiCheckbox from "../../../ui/UiCheckbox.vue";
@@ -552,6 +553,7 @@ onMounted(() => Promise.all([load(), loadManaged(), loadConnections(), loadToken
             <span class="spacer" />
             <UiCheckbox :model-value="assist.push.on" switch size="sm" :disabled="assist.push.locked" aria-label="助手自己发起的事项提醒推到我的飞书" @change="(v) => setSelf('push', v)" />
           </div>
+          <MemberQuietHours v-if="active('lines')" :assist="assist" @update="(v) => (assist = v)" />
         </div>
       </template>
 

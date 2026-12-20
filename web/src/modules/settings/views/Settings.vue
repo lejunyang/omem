@@ -108,7 +108,7 @@ const CARDS: Record<string, Tab> = {
   presets: "context", context: "context",
   mentions: "reply", "first-look": "reply", others: "reply", guests: "reply", commands: "reply", invite: "reply", "reply-check": "reply", "reply-outcome": "reply",
   "notify-times": "notify", "notify-outlets": "notify", "item-push": "notify", progress: "notify",
-  "auto-advance": "advance", "flow-follow": "advance", "gate-ladder": "advance", "commit-claim": "advance", design: "advance", "code-ci": "advance", "study-envs": "advance", "item-expiry": "advance", "item-sync": "advance",
+  "auto-advance": "advance", "flow-follow": "advance", "gate-ladder": "advance", "commit-claim": "advance", design: "advance", "code-ci": "advance", "study-envs": "advance", "item-expiry": "advance", "team-line-ask": "advance", "item-sync": "advance",
   audit: "review", replay: "review", pairing: "review",
   backends: "agents", "default-ai": "agents", fallback: "agents", "ai-say": "agents", "decision-plan": "agents", "ai-rules": "agents", "ai-groups": "agents",
   "memory-quality": "search", rerank: "search", embeddings: "search", "passive-memory": "search", "run-context": "search", "search-providers": "search", "asks-backfill": "search", "distill-limits": "search", citations: "search",

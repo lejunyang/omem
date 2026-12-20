@@ -15,6 +15,7 @@ import LineAsk from "../components/LineAsk.vue";
 import Markdown from "../../../ui/Markdown.vue";
 import RichText from "../../../ui/RichText.vue";
 import ItemExternal from "../../items/components/ItemExternal.vue";
+import LineOverview from "../components/LineOverview.vue";
 import LinePeople from "../components/LinePeople.vue";
 import type { ItemExternal as External } from "../../items/lib/item-sync";
 import Skeleton from "../../../ui/Skeleton.vue";
@@ -59,6 +60,8 @@ type Detail = {
   can?: { edit: boolean; operate: boolean }; mine?: boolean; partial?: boolean; person?: { id: string; name: string };
   /** A top-level line in a shared space: who follows it and the items put on it (src/context/items/members/people.ts, shared-lines.ts). */
   people?: People;
+  /** Only while asking for progress is on (`work.teamLines.ask`): whether this shared line is asked about (PUT /api/lines/:id/settings). */
+  settings?: { ask: boolean };
 };
 type Tab = "timeline" | "findings" | "items" | "flow" | "people" | "listen" | "data";
 
@@ -525,6 +528,8 @@ const editing = ref(false);
 
           <!-- 人和群 -->
           <template v-else-if="tab === 'people'">
+            <!-- 近况 of a shared line (a top-level line with people on it): the overview answers 400 for any other. -->
+            <LineOverview v-if="top && d.people?.list.length" :line-id="item.id" :settings="d.settings ?? null" @changed="load" />
             <LinePeople v-if="d.people" :line-id="item.id" :people="d.people" @changed="load" />
             <section v-if="!shared" class="sub">
               <h3 class="sh">{{ d.people?.list.length ? "现状里写到的人" : "工作伙伴" }}</h3>
