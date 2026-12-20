@@ -2789,9 +2789,9 @@ if (serveOnly) {
     run(app.db, "update runs set status = 'done', quiet = 1, created_at = ?, started_at = ?, finished_at = ? where id = ?", at, at, at, r.id);
     precheckRuns.push(r.id);
   }
-  // Changes to the pre-check's questions (设置 → 决策 → 精读轻判的题): a global question added in a conversation, then a
+  // Changes to the pre-check's questions (设置 → 决策 → 判断方案): a global question added in a conversation, then a
   // built-in one disabled on the page (the first version is replaced), then a threshold change taken back (reverted);
-  // 小林 disables one for himself (账号 → 精读轻判的题). Dated back so the history reads in order.
+  // 小林 disables one for himself (账号 → 判断方案). Dated back so the history reads in order.
   {
     const { preparePlanChange, revertPlanLayer, writePlanLayer } = await import("../src/kernel/asks/plans/layers.ts");
     const change = (scope: "global" | "member", scope_id: string, patch: Parameters<typeof preparePlanChange>[1]["patch"], reason: string, by: "agent" | "user", userId: string) =>
@@ -2803,11 +2803,15 @@ if (serveOnly) {
     revertPlanLayer(app, { task: precheck.task, scope: "global", scope_id: "" }, "owner", "多读了一倍，先退回去");
     const v4 = change("member", xiaolin.id, { disable: ["facts"] }, "我的群里很少有要记的事实", "user", xiaolin.id);
     const day = 86_400_000;
-    for (const [id, at, gone] of [[v1, 6 * day, 3 * day], [v2, 3 * day, null], [v3, 1 * day, 20 * 3_600_000], [v4, 2 * day, null]] as const)
+    // 巡检预查也有一版全局的：加了一道问截止时间的题。
+    const v5 = writePlanLayer(app, { ...preparePlanChange(app, { task: "heartbeat-precheck", scope: "global", scope_id: "", patch: {
+      add: [{ id: "deadline", instructions: "新材料里有没有提到本人手上事项的截止时间变了？" }] } }, null).next,
+    reason: "项目 A 的上线日期在群里改过两次，巡检都没起来" }, "user", "owner");
+    for (const [id, at, gone] of [[v1, 6 * day, 3 * day], [v2, 3 * day, null], [v3, 1 * day, 20 * 3_600_000], [v4, 2 * day, null], [v5, 4 * day, null]] as const)
       run(app.db, "update decision_plan_layers set created_at=?, reverted_at=? where id=?", new Date(Date.now() - at).toISOString(), gone === null ? null : new Date(Date.now() - gone).toISOString(), id);
   }
   console.log(`判断记录 ${url}/#/decisions；带轻判的整理运行 ${url}/#/runs/${precheckRuns[0]}`);
-  console.log(`精读档位：群 ${url}/#/sources/${chat}、设置 ${url}/#/settings?card=reading-tiers；决策分级 ${url}/#/settings?tab=agents&section=decision、精读轻判的题 ${url}/#/settings?tab=agents&section=decision&card=decision-plan`);
+  console.log(`精读档位：群 ${url}/#/sources/${chat}、设置 ${url}/#/settings?card=reading-tiers；决策分级 ${url}/#/settings?tab=agents&section=decision、判断方案 ${url}/#/settings?tab=agents&section=decision&card=decision-plan（巡检预查加 &task=heartbeat-precheck）`);
   console.log(`交给小林的阶段：本人看 ${url}/#/items/${handed.id}/flow，小林看 ${url}/?token=${xiaolinToken}#/items/${handed.id}/flow`);
   console.log(`引用锚（回答和事项时间线引用的段落后来变了）：回答 ${url}/#/ask/${citeThread}、事项 ${url}/#/items/${item.id}`);
   console.log(`整理结果与画像：群 ${url}/#/sources/${chat}、测试群 ${url}/#/sources/${qaChat}、工作线 ${url}/#/work/${refundLine.id}?tab=findings、事项 ${url}/#/items/${negDefect.id}、人物卡 ${url}/#/wiki/personal/people/${encodeURIComponent("小王-xiaowang")}`);

@@ -9,6 +9,7 @@ import UiCheckbox from "../../../ui/UiCheckbox.vue";
 import UiSegmented from "../../../ui/UiSegmented.vue";
 import UiSelect from "../../../ui/UiSelect.vue";
 import VirtualList from "../../../ui/VirtualList.vue";
+import { isPlanTask } from "../../agent/lib/decision-plan";
 import { modelLabel } from "../../agent/lib/model-names";
 import DecisionRecordSheet from "../components/DecisionRecordSheet.vue";
 import { DECISION_SCENES, type DecisionReport } from "../../../../../src/kernel/asks/decision-scenes";
@@ -24,11 +25,15 @@ import {
 const route = useRoute();
 const router = useRouter();
 // Members change their own questions on the account page; the AI settings are the owner's.
-const planLink = computed(() => (!state.me || state.me.role === "owner" ? "/settings?tab=agents&section=decision&card=decision-plan" : "/account?card=decision-plan"));
+// The link opens the plan of the task filtered here, when it has one.
 const PAGE = 100;
 
 const str = (v: unknown) => (typeof v === "string" ? v : "");
 const task = computed(() => str(route.query.task));
+const planLink = computed(() => {
+  const query: Record<string, string> = { card: "decision-plan", ...(isPlanTask(task.value) ? { task: task.value } : {}) };
+  return !state.me || state.me.role === "owner" ? { path: "/settings", query: { tab: "agents", section: "decision", ...query } } : { path: "/account", query };
+});
 const scene = computed(() => str(route.query.scene));
 const model = computed(() => str(route.query.model));
 const label = computed(() => str(route.query.label) as LabelFilter);
@@ -171,7 +176,7 @@ function clearFilters() {
         <p>决策模型每次轻判问了什么、看了哪些材料、怎么答的。记录保留 90 天。</p>
       </div>
       <span class="spacer" />
-      <router-link class="btn ghost sm" :to="planLink">精读轻判的题</router-link>
+      <router-link class="btn ghost sm" :to="planLink">判断方案</router-link>
       <router-link class="btn ghost sm" to="/settings?tab=agents&section=decision">决策设置</router-link>
       <button class="btn ghost sm" type="button" :disabled="loading" @click="load()">刷新</button>
     </div>
