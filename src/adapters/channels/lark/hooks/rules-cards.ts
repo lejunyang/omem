@@ -4,18 +4,31 @@ import { HttpError } from "../../../../core/util.ts";
 import { registerProbeProposalChannel, decideProposal, type Proposal } from "../../../../loops/rules/probes/probes.ts";
 import { onModuleSync } from "../../../../kernel/modules/sync.ts";
 import { registerRuleScriptChannel, scriptTrigger, decideScript, type ScriptInput, type ScriptDecision } from "../../../../loops/rules/script.ts";
-import { decideCard, registerFirstLookChannel, DIRECTION_FIELD } from "../../../../loops/rules/listen/first-look.ts";
+import { canContinue, continueFromCard, decideCard, registerFirstLookChannel, DIRECTION_FIELD } from "../../../../loops/rules/listen/first-look.ts";
 import { OWNER } from "../../../../core/users.ts";
 import { larkOpenIdOf } from "../identity/open-id.ts";
 import { registerLegacyCard, type LegacyCard } from "../cards/legacy-cards.ts";
-import { scriptCard, proposalCard, firstLookCard, firstLookQuote } from "../cards/renderers/rules-cards.ts";
+import { scriptCard, proposalCard, firstLookCard, firstLookQuote, continueForm } from "../cards/renderers/rules-cards.ts";
 import { resolveMention } from "../identity/lark-people.ts";
 import { buildCard, larkOwnerOpenId, recordInteraction, sendLark, sendEphemeral, getInteraction, updateLarkCard, closeInteraction } from "../messages/lark-send.ts";
 import { ownerInChatKnown } from "../bot/lark-guest.ts";
 
-export { decideScript, decideProposal, decideCard };
+export { decideScript, decideProposal, decideCard, continueFromCard };
 export type { ScriptInput, ScriptDecision, Proposal };
 export { DIRECTION_FIELD };
+export const MENTION_CONTINUE = "mention_continue";
+
+/** The reminder keeps its own links, draft or decision. Only the extra form asks for a deeper look. */
+export function appendMentionContinue(app: App, runId: string | null | undefined, card: Record<string, unknown>) {
+  if (!runId || !canContinue(app, { source: "mention" })) return;
+  const row = one<{ input: string }>(app.db, "select input from runs where id = ? and kind = 'first-look'", runId);
+  if (!row || JSON.parse(row.input).source !== "mention") return;
+  const owner = larkOwnerOpenId(app, "main");
+  if (!owner) return;
+  const form = buildCard({ blocks: [continueForm(DIRECTION_FIELD, false, MENTION_CONTINUE)] });
+  (card.body as { elements: unknown[] }).elements.push(...(form.body as { elements: unknown[] }).elements);
+  return owner;
+}
 export type { CardBody, Buttons, CardDecision, LookMessage } from "../../../../loops/rules/listen/first-look.ts";
 
 registerFirstLookChannel("lark", {

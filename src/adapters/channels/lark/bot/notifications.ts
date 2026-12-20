@@ -13,10 +13,19 @@ import { botOfChannel, withBot } from "../bot-context.ts";
 import { bundledNotifications, deliveryPlan, inQuietHours, laterSummary, summaryLine, QUIET_HANDLED } from "../../../../kernel/asks/notify.ts";
 import { quietHandledNotification } from "../../../../kernel/asks/notify-gate.ts";
 import { postNotificationAsk } from "../cards/lark-asks.ts";
-import { buildCard, sendLark, type Target } from "../messages/lark-send.ts";
+import { buildCard, recordInteraction, sendLark, type Target } from "../messages/lark-send.ts";
+import { appendMentionContinue } from "../hooks/rules-cards.ts";
 import { kv } from "./messages.ts";
 
 export function larkNotificationOutlet(app: App) {
+  // A plain reminder has no ask to carry the form's callback.
+  const sendReminder = async (n: Notification, card: Record<string, unknown>, send: () => Promise<{ messageId: string }>, group?: string) => {
+    const owner = appendMentionContinue(app, n.runId, card);
+    const sent = await send();
+    if (owner) recordInteraction(app, { messageId: sent.messageId, chatId: group ?? null, conversationId: null, runId: n.runId!, purpose: "first-look",
+      allowed: [owner], payload: { source: "mention", notificationId: n.id, ephemeral: !!group }, bot: "main" });
+    return sent;
+  };
   // Background work tied to a conversation goes there (its Feishu topic, through its bot), never as
   // a private DM; the rest reaches the owner through the main bot.
   const notifyConversation = (n: Notification) => {
@@ -59,9 +68,12 @@ export function larkNotificationOutlet(app: App) {
     try {
       const ask = withAsk && n.askId ? (await import("../../../../kernel/asks/asks.ts")).getAsk(app, n.askId) : null;
       if (ask && ask.status !== "pending") return false;
-      const sent = ask
-        ? await (await import("../cards/lark-asks.ts")).postEphemeralAsk(app, ask, m.chatId, "main", owner, n.title)
-        : await sendEphemeral(m.chatId, owner, notificationCard(app, n, images), "main");
+      let sent;
+      if (ask) sent = await (await import("../cards/lark-asks.ts")).postEphemeralAsk(app, ask, m.chatId, "main", owner, n.title);
+      else {
+        const card = notificationCard(app, n, images);
+        sent = await sendReminder(n, card, () => sendEphemeral(m.chatId, owner, card, "main"), m.chatId);
+      }
       setNotificationCard(app, n.id, sent.messageId, "main");
       return true;
     } catch (e) {
@@ -158,7 +170,7 @@ export function larkNotificationOutlet(app: App) {
       setNotificationCard(app, n.id, sent.messageId, notifyConversation(n)?.bot);
       return;
     }
-    const sent = await sendLark(target, { card });
+    const sent = await sendReminder(n, card, () => sendLark(target, { card }));
     setNotificationCard(app, n.id, sent.messageId, notifyConversation(n)?.bot);
   });
   return {

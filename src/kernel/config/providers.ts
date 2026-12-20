@@ -162,6 +162,10 @@ export const providersFields = {
             ctx.addIssue({ code: "custom", path: ["decision", "routes", task, i], message: `任务 ${task} 引用的决策级 ${name} 未配置` });
         });
       }
+      for (const task of ["watch", "situation", "follow", "meeting"]) {
+        if (decision.tasks?.[task]?.onNoJudge === "hold")
+          ctx.addIssue({ code: "custom", path: ["decision", "tasks", task, "onNoJudge"], message: `任务 ${task} 没有待判队列，不能选 hold，请选 run 或 skip` });
+      }
     })
     .default(() => ({ providers: [], voice: { provider: "", api: "live" as const, model: "", voice: "", transcribeModel: "", delegateModel: "" }, decision: { provider: "", model: "", fallback: "general" as const, gatekeeper: true }, image: { provider: "", model: "", size: "", quality: "" } })),
   /** Optional prompt-injection flagging with a local judge (StartLux-Decision). Flags only, never blocks. */

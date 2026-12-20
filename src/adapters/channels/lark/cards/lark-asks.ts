@@ -425,6 +425,7 @@ async function postAsk(app: App, ask: Ask, to: NonNullable<ReturnType<typeof tar
   const images = ask.ui?.view?.length ? await cardImages(ask.ui.view, to.bot, app) : undefined;
   try {
     const card = await pendingCard(app, ask, id, { mention: ephemeralTo || title ? null : groupMention(app, to.chatId, who), title, images });
+    if (ask.handler === "mention-decide") (await import("../hooks/rules-cards.ts")).appendMentionContinue(app, ask.runId, card);
     const sent = ephemeralTo ? await sendEphemeral(to.chatId!, ephemeralTo, card, to.bot) : await sendLark(to.target, { card });
     bindInteraction(app, id, sent.messageId);
     markAskSent(app, ask.id);

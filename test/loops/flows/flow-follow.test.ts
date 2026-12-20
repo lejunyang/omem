@@ -293,6 +293,22 @@ describe("流程上下文跟进", () => {
     setKey(t.app.home, "decision", "example-key"); setDecisionFetchForTests(async () => { throw new Error("暂不可用"); });
     t.message(); await followContexts(t.app); expect(t.queued()).toHaveLength(2);
   });
+  it("预筛失败选 skip 时推进游标，记录跳过原因，不排事项跟进", async () => {
+    const t = await setup();
+    t.app.config.ai.decision.tasks = { follow: { onNoJudge: "skip" } };
+    const { r } = await t.processing();
+    run(t.app.db, "update runs set status='done' where id=?", r.id);
+    await finishFollow(t.app, r);
+    t.app.config.ai.providers = [{ id: "decision", name: "决策", kind: "openai", backends: [] }];
+    t.app.config.ai.decision.provider = "decision";
+    setKey(t.app.home, "decision", "example-key");
+    setDecisionFetchForTests(async () => { throw new Error("决策模型超时"); });
+    t.message();
+    await followContexts(t.app);
+    expect(t.queued()).toHaveLength(1);
+    expect(flowView(t.app, t.item.id).follow[0]).toMatchObject({ line: 3, pending: 0 });
+    expect(all(t.app.db, "select outcome from flow_signals where type='context.batch'")).toContainEqual({ outcome: "预筛没有结论，按设置跳过" });
+  });
   it("工具只接受本次运行的事项、批次内的行和这件事的阶段，且只给 item-follow", async () => {
     const t = await setup(); const { r, ref } = await t.processing();
     const a = { item: t.item.id, type: "scope" as const, summary: "小王提出退运费", refs: [ref], stages: ["code"] };

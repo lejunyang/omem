@@ -1,6 +1,6 @@
 import { moduleEnabled } from "../../../../kernel/modules/switch.ts";
 import { extensions } from "../../../../kernel/modules/extension-points.ts";
-import { decideScene, describeScene } from "../../../../kernel/asks/decision-log.ts";
+import { decideScene, describeScene, noJudgeAction } from "../../../../kernel/asks/decision-log.ts";
 import type { App } from "../../../../core/app.ts";
 import { larkConfig } from "../module/config.ts";
 import { all, one, run } from "../../../../core/db.ts";
@@ -242,7 +242,7 @@ export function listWatches(app: App) {
  * anything an assistant can usefully step in on, given the brief, the lessons and the group: most batches
  * of a busy group end with the handler saying nothing. Only for `listen: relevant` (addressed ones are few
  * already, `all` hands everything), unless the 关注 turned screening off, and only with a decision model.
- * Messages that @ the owner or the bot always go through; so does a batch when the model fails. The day's
+ * Messages that @ the owner or the bot always go through; by default so does a batch when the model fails. The day's
  * limit (`perDay`) applies whatever the mode. Returns why the batch is skipped, or null to hand it over.
  */
 export async function prefilterBatch(app: App, conversationId: string, batch: { id?: string; text: string; meta: Record<string, unknown> }[], signal?: AbortSignal, log?: { ref: string; reason: (text: string) => void }): Promise<string | null> {
@@ -259,6 +259,7 @@ export async function prefilterBatch(app: App, conversationId: string, batch: { 
   const batchChats = [...new Set(batch.map((m) => m.meta.chatId).filter((x): x is string => typeof x === "string"))];
   const problems = problemsText(app, ctx.id, batchChats.length ? batchChats : ctx.chats);
   if (!decisionReady(app, "watch")) return null;
+  const unjudged = noJudgeAction(app, "watch", "failed") === "skip" ? "预筛没有结论，按设置跳过" : null;
   const { findThread, threadMessages } = await import("../../../../kernel/agent/session/threads.ts");
   const t = findThread(app, conversationId);
   const history = threadMessages(app, conversationId, { limit: 80 });
@@ -293,7 +294,7 @@ export async function prefilterBatch(app: App, conversationId: string, batch: { 
       yes: "要看",
       no: "不用看",
     }, { signal, ref: log?.ref });
-    if (!r) return null;
+    if (!r) return unjudged;
     // The 关注's own strictness: the least probability that it concerns the brief for it to be looked at.
     const pYes = r.probabilities.yes;
     const look = ctx.knobs.strictness !== undefined && typeof pYes === "number" ? pYes >= ctx.knobs.strictness : r.taken === "yes";
@@ -301,7 +302,7 @@ export async function prefilterBatch(app: App, conversationId: string, batch: { 
     if (look) return null;
     return describeScene(r, { yes: "要看", no: "不用看" });
   } catch {
-    return null;
+    return unjudged;
   }
 }
 
