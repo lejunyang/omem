@@ -1,5 +1,6 @@
 import { situationAccepts, situationResumable } from "./state.ts";
 import { moduleEnabled } from "../../kernel/modules/switch.ts";
+import { extend } from "../../kernel/modules/extension-points.ts";
 import { noteSituationHuman, recordSituationMark } from "./marks.ts";
 import type { App } from "../../core/app.ts";
 import { all, one, run, withinTx } from "../../core/db.ts";
@@ -14,8 +15,7 @@ import { findItem, isClosed, upsertItem } from "../../context/items/store.ts";
 import { addLocalMaterials, addMaterials } from "../../context/items/work/materials.ts";
 import { evaluate, eventReader } from "../rules/conditions.ts";
 import type { RuleEvent } from "../rules/types.ts";
-import { addressed } from "../rules/store.ts";
-import { HANDLERS, noteYield } from "../../kernel/runs/handling.ts";
+import { HANDLERS, messageClaims, noteYield } from "../../kernel/runs/handling.ts";
 import { DEFAULT_ACTIVE, DEFAULT_PER_DAY, DEFAULT_WINDOW_MINUTES, HARD_ACTIVE, HARD_PER_DAY } from "./limits.ts";
 import { activeSituation, requireSituation } from "./settings.ts";
 import { backfillWatch, forgetWatch } from "./watch.ts";
@@ -52,6 +52,20 @@ export function listSituations(app: App, userId: string, opts: { contextId?: str
 export function instanceOfThread(app: App, id: string) {
   return one<SituationInstance>(app.db, `select ${columns} from situation_instances where conversation_id=?`, id) ?? null;
 }
+
+/** 同群多轮都认领过时，先列仍在帮你回复的那一轮。 */
+function situationClaim(app: App, userId: string, chatId: string, key: string) {
+  // 同一轮里有帮你回复在排队或运行就等，不再核对那次运行的输入。现状如此，统一见后续切片。
+  return one<{ instanceId: string; runId: string | null }>(app.db, `select i.id as instanceId, r.id as runId from situation_instances i
+      join rule_handled h on h.rule_id = 'situation:' || i.context_id and h.key = ?
+      left join runs r on r.lane = i.conversation_id and r.kind = 'first-look' and r.status in ('queued','running')
+    where i.chat_id = ? and i.user_id = ? and i.status = 'active' order by (r.id is null) limit 1`, key, chatId, userId);
+}
+
+declare module "../../kernel/modules/extension-points.ts" {
+  interface ExtensionPoints { situationClaim: typeof situationClaim }
+}
+extend("situations", "situationClaim", situationClaim);
 
 export function situationReason(app: App, chatId: string, userId: string) {
   const rounds = all<Pick<SituationInstance, "startedAt" | "windowUntil" | "quietUntil">>(app.db,
@@ -160,9 +174,10 @@ export function eventRefs(app: App, e: RuleEvent) {
   return [`event:${e.key}`];
 }
 
-async function yieldsToGroupQuestion(app: App, e: RuleEvent, key: string) {
+async function yieldsToGroupQuestion(app: App, e: RuleEvent, subject: string) {
   if (e.chat?.kind !== "group" || !e.message || !e.sender || e.sender.kind === "bot") return false;
-  if (addressed(app, key)) return true;
+  // 持续跟进看 @bot，另外还看提问会由谁接管。现状如此，统一见后续切片。
+  if (messageClaims(app, { channel: "lark", messageId: e.message.id, userId: subject, entry: "situation" }).addressed) return true;
   if (!e.message.mentionsBot) return false;
   if (e.message.botWillAnswer) return true;
   const { claimingSituation } = await import("./chat.ts");
@@ -182,7 +197,7 @@ export function routeSituation(app: App, c: ListenContext, e: RuleEvent, ruleId:
     if (!activeSituation(live)) return { detail: "持续跟进已停用" };
     const key = e.message ? `lark:${e.message.id}` : e.key;
     const mark = (i: SituationInstance | null) => run(app.db, "insert or ignore into situation_seen(context_id,key,instance_id,at) values(?,?,?,?)", c.id, key, i?.id ?? null, now());
-    if (e.message && await yieldsToGroupQuestion(app, e, key)) {
+    if (e.message && await yieldsToGroupQuestion(app, e, live.userId)) {
       const reason = "有人 @ 了机器人，让给当场回答，不另开一轮信号";
       mark(null);
       noteYield(app, { event: e.message.id, actor: "rule", to: HANDLERS.direct, reason });
