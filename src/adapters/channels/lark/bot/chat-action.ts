@@ -3,9 +3,8 @@ import { HttpError } from "../../../../core/util.ts";
 import { receive } from "../../../../kernel/agent/session/inbox.ts";
 import { addRunEvent } from "../../../../kernel/agent/runs/events.ts";
 import { captureSpace } from "../../../../kernel/identity/capture-space.ts";
-import { can, isOwner } from "../../../../kernel/identity/permissions.ts";
-import { asLarkUser } from "../auth/lark-user.ts";
-import { larkCli } from "../lark-cli.ts";
+import { isOwner } from "../../../../kernel/identity/permissions.ts";
+import { privateChatOnList } from "../identity/chat-access.ts";
 import { sendLark } from "../messages/lark-send.ts";
 import { larkConfig } from "../module/config.ts";
 import { chatSource, ensureBotHere, openIdOf, type MessageActionResult } from "./lark-message-action.ts";
@@ -13,27 +12,10 @@ import { chatSource, ensureBotHere, openIdOf, type MessageActionResult } from ".
 type Peer = { openId: string; name: string };
 export type QuickCreate = { requester: string; peer?: Peer };
 
-type ListedChat = { chat_id: string; chat_mode: string; name?: string; p2p_target_type?: string; p2p_target_id?: string };
-
-/** A chat id is shared across apps, the other person's open_id is not. Use the submitter's own list. */
 export async function privatePeer(app: App, userId: string, chatId: string): Promise<Peer | null> {
-  if (!can(app, userId, "connector.use")) return null;
-  return asLarkUser(app, userId, async () => {
-    const args = ["im", "+chat-list", "--types", "p2p", "--sort", "active_time", "--page-size", "100", "--as", "user", "--format", "json"];
-    let token: string | undefined;
-    for (let page = 0; page < 3; page++) {
-      const r = await larkCli(token ? [...args, "--page-token", token] : args, 15_000);
-      const d = r?.data ?? r;
-      const c = (d?.chats as ListedChat[] | undefined)?.find(c => c.chat_id === chatId);
-      if (c) {
-        if (c.chat_mode !== "p2p" || c.p2p_target_type !== "user" || !c.p2p_target_id || !/^ou_[\w-]+$/.test(c.p2p_target_id)) return null;
-        return { openId: c.p2p_target_id, name: c.name?.trim() || "私聊对方" };
-      }
-      token = d?.has_more ? d.page_token : undefined;
-      if (!token) break;
-    }
-    return null;
-  }).catch(() => null);
+  const c = await privateChatOnList(app, userId, chatId);
+  if (c?.p2p_target_type !== "user" || !c.p2p_target_id || !/^ou_[\w-]+$/.test(c.p2p_target_id)) return null;
+  return { openId: c.p2p_target_id, name: c.name?.trim() || "私聊对方" };
 }
 
 type ChatAction = { action: "here" | "create"; chatId?: string; instruction: string };

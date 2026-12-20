@@ -48,7 +48,8 @@
 **识别和撤回**
 
 - `POST /api/lark/message-action/source` 接收 `chatId`、可选的 `messageIds` 或 `chatShortcut`。群聊核对机器人和提交人能否操作。加号打开私聊时，用提交人的 `im +chat-list --types p2p` 在最近 300 个私聊中按会话 ID 查找对方，只认用户。
-- 实例主人选中的消息及其直接回复的原消息，由主机器人读取。仅返回同会话、未删除且发送应用 ID 属于主机器人的撤回目标。确认后 `POST /api/lark/message-action/recall` 再查一次，撤回目标并写 `lark.recall`。飞书的撤回时限仍然生效。
+- 实例主人和获授 `lark.recall` 的成员可以撤回。成员先用当前应用的身份核对群成员名单，私聊用自己的飞书连接核对最近 300 个单聊。预览和提交都要核实。
+- 选中的消息及其直接回复的原消息由主机器人读取。仅返回同会话、未删除且发送应用 ID 属于主机器人的撤回目标。确认后 `POST /api/lark/message-action/recall` 再查一次，撤回目标并写 `lark.recall`。飞书的撤回时限仍然生效。
 
 **没有选中消息**
 

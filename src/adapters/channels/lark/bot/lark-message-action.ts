@@ -1,3 +1,4 @@
+import { memberIn } from "../identity/chat-access.ts";
 import { larkConfig } from "../module/config.ts";
 import { createHash, randomBytes } from "node:crypto";
 import type { App } from "../../../../core/app.ts";
@@ -323,24 +324,6 @@ async function personView(app: App, userId: string, chatId: string): Promise<{ k
     } catch {}
     return { kind, name, in: isIn };
   });
-}
-
-/** Whether this open_id (the main app's) is a member of a chat the bot is in. */
-async function memberIn(chatId: string, openId: string | null | undefined): Promise<boolean> {
-  if (!openId) return false;
-  const { larkClientFor } = await import("../messages/lark-send.ts");
-  const client = larkClientFor("main");
-  let page: string | undefined;
-  try {
-    for (let i = 0; i < 20; i++) {
-      const m = (await client.im.chatMembers.get({ path: { chat_id: chatId }, params: { member_id_type: "open_id", page_size: 100, ...(page && { page_token: page }) } } as never)) as { code?: number; data?: { items?: { member_id?: string }[]; has_more?: boolean; page_token?: string } };
-      if (m?.code) return false;
-      if ((m?.data?.items ?? []).some((x) => x.member_id === openId)) return true;
-      page = m?.data?.has_more ? m.data.page_token : undefined;
-      if (!page) return false;
-    }
-  } catch {}
-  return false;
 }
 
 /** The chat a message is in, as the bot reads it; null when it cannot read it. */
