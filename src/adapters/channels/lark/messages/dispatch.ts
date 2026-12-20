@@ -1,7 +1,7 @@
 import type { App } from "../../../../core/app.ts";
 import { emitChannelEvents, type ChannelEvent } from "../../../../kernel/channels/events.ts";
 import { hostAccount } from "../../../../kernel/identity/space-jobs.ts";
-import { registeredExtensions } from "../../../../kernel/modules/extension-points.ts";
+import { extensions } from "../../../../kernel/modules/extension-points.ts";
 import { claimMessage, messageClaims, singleReply } from "../../../../kernel/runs/handling.ts";
 import { currentBot } from "../bot-context.ts";
 import { botRuleMessage } from "../bot/rule-events.ts";
@@ -131,7 +131,8 @@ export function dispatchLarkMessages(app: App, d: Bot | Personal | Member | Sear
             message_id: m.messageId, msg_type: m.type ?? "text", create_time: m.createTime, content: m.text,
             sender: { id: m.senderId, sender_type: m.fromApp ? "app" : "user" }, mentions: m.mentions.map(id => ({ id })),
           }, owner);
-          return registeredExtensions("replyCandidates")[0].handler(app, e).then(facts => {
+          // 规则模块关着时没有规则候选，认领按其余入口定。
+          return Promise.resolve(extensions("replyCandidates")[0]?.(app, e) ?? {}).then(facts => {
             claimMessage(app, userId, m.messageId, { ...facts, direct: e.message?.botWillAnswer, mention,
               watchMs: watchReplyWindow(app, userId, m.chatId, watched, { botOpenId: d.botOpenId }) });
           });
@@ -171,11 +172,11 @@ export function dispatchLarkMessages(app: App, d: Bot | Personal | Member | Sear
       events = batch;
       if (!single) return;
       const byId = new Map(batch?.map(e => [e.message?.id, e]));
-      const choose = registeredExtensions("replyCandidates")[0].handler;
+      const choose = extensions("replyCandidates")[0];
       return Promise.all(messages.map(async (m, i) => {
         const e = byId.get(m.message_id);
         const direct = e?.message?.botWillAnswer;
-        const facts = e && !direct ? await choose(app, e) : {};
+        const facts = e && !direct && choose ? await choose(app, e) : {};
         claimMessage(app, d.userId, m.message_id, { ...facts, direct,
           watchMs: watchReplyWindow(app, d.userId, chatId, watched[i], { ownerId: d.owner }),
           mention: mentionCandidate(app, d.kind, m, d.owner) });
