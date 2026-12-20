@@ -9,8 +9,8 @@ import { moduleEnabled } from "../../kernel/modules/switch.ts";
 import { mentionCutoff, mentionsEnabled } from "./state.ts";
 import { quietReason } from "../chat/quiet.ts";
 import { larkBy } from "../../kernel/runs/run-trigger.ts";
-import { ruleClaim, rulesJudging } from "../rules/store.ts";
-import { handlingOf, noteYield, yieldTo } from "../../kernel/runs/handling.ts";
+import { rulesJudging } from "../rules/store.ts";
+import { messageClaims, noteYield } from "../../kernel/runs/handling.ts";
 import { handledKey, mentionChannel, mentionChannels, type MentionChannel, type MentionChat, type MentionInfo, type MentionMessage, type Replied } from "./channel.ts";
 import { triage, triageMaterial, triageSummary, triageText, type TriageInput, reminderPoint } from "./triage.ts";
 import { noteAsk, noteOwnerAnswered, ownerAnswered, settleSamples } from "./reply-learn.ts";
@@ -154,9 +154,13 @@ export function queueReturned(app: App, channel: MentionChannel, chat: Pick<Ment
   });
 }
 
-function ruleOn(app: App, channel: MentionChannel, chatId: string, m: MentionMessage) {
-  const claim = ruleClaim(app, channel.ruleKey(m.id), `chat:${chatId}`, new Date(m.atMs).toISOString());
-  // A rule that fired without one of its actions working did nothing with the message: it stays here.
+function claimsFor(app: App, userId: string, channel: MentionChannel, chatId: string, m: MentionMessage) {
+  return messageClaims(app, { channel: channel.id, messageId: m.id, chatId, userId, entry: "mention",
+    ruleKey: channel.ruleKey(m.id), since: new Date(m.atMs).toISOString() });
+}
+
+function ruleOn({ rule: claim }: ReturnType<typeof messageClaims>) {
+  // 有人找你也让等待中的规则、跳过和只通知的规则，全部动作失败的交回。现状如此，统一见后续切片。
   return claim?.failed ? null : claim;
 }
 
@@ -170,27 +174,19 @@ function ingestPending(app: App, sourceIds: string[], by: string) {
     by, ...sourceIds);
 }
 
-function waitReady(app: App, wait: MentionWait, ingestBy: string) {
+function waitReady(app: App, wait: MentionWait, ingestBy: string, runId: string) {
   if (wait.kind === "ingest") return !ingestPending(app, wait.sources, ingestBy);
   if (wait.kind === "ahead") return wait.keys.every((key) => withRules.has(key));
-  if (wait.kind === "follow") return !wait.keys.some((id) => followLooking(app, wait.chatId, id));
+  if (wait.kind === "follow") {
+    const userId = runUser(app, runId);
+    return !wait.keys.some(id => followLooking(app, userId, wait.chatId, id));
+  }
   return !wait.keys.some(rulesJudging);
 }
 
-/**
- * A persistent follow of this chat claimed the message and its first look is still under way: it may tell
- * the owner itself (rules/first-look.ts; in shadow too, what only the owner can decide), so this waits for it.
- */
-function followLooking(app: App, chatId: string, messageId: string) {
-  return !!one(app.db, `select 1 from situation_instances i
-      join rule_handled h on h.rule_id = 'situation:' || i.context_id and h.key = ?
-      join runs r on r.lane = i.conversation_id and r.kind = 'first-look' and r.status in ('queued','running')
-    where i.chat_id = ? and i.status = 'active' limit 1`, `lark:${messageId}`, chatId);
-}
-
-/** Another path already answered the message in its chat or told the owner about it (a 关注 or persistent follow's 帮你回复, a rule); taking it up is not telling (a rule that gives it back). */
-function toldOwner(app: App, messageId: string) {
-  return handlingOf(app, messageId).find((h) => (h.actor === "watch" || h.actor === "rule") && (h.decision === "replied" || h.decision === "drafted")) ?? null;
+function followLooking(app: App, userId: string, chatId: string, messageId: string) {
+  // 有人找你只等持续跟进这一轮的帮你回复，单有认领照常分诊。现状如此，统一见后续切片。
+  return !!messageClaims(app, { channel: "lark", messageId, chatId, userId, entry: "mention" }).situation?.runId;
 }
 
 function wakeWaitingMentions(app: App, kind: MentionWait["kind"], matches: (wait: MentionWait) => boolean = () => true) {
@@ -199,7 +195,7 @@ function wakeWaitingMentions(app: App, kind: MentionWait["kind"], matches: (wait
     where kind = 'mention' and status = 'queued' and not_before > ? and json_extract(input, '$.wait.kind') = ?`, at, kind);
   for (const row of rows) {
     const { wait, ingestBy } = JSON.parse(row.input) as MentionRunInput;
-    if (wait && ingestBy && matches(wait) && waitReady(app, wait, ingestBy)) updateQueuedRun(app, row.id, { notBefore: at });
+    if (wait && ingestBy && matches(wait) && waitReady(app, wait, ingestBy, row.id)) updateQueuedRun(app, row.id, { notBefore: at });
   }
 }
 
@@ -250,10 +246,11 @@ function holdReminder(app: App, from: RunContext["run"], input: MentionRunInput,
 }
 
 /** The held reminder is due: what is still unanswered goes to the owner; nothing when they answered, reacted, or another path took it. */
-async function nudgeIfUnanswered(app: App, channel: MentionChannel, runId: string, input: MentionRunInput, stored: MentionMessage[]) {
+async function nudgeIfUnanswered(app: App, userId: string, channel: MentionChannel, runId: string, input: MentionRunInput, stored: MentionMessage[]) {
   const open: MentionMessage[] = [];
   for (const m of stored) {
-    if (channel.takenElsewhere(app, input.chatId, m) || toldOwner(app, m.id)) continue;
+    // 延后提醒不再单独让给点火或等待中的规则。现状如此，统一见后续切片。
+    if (channel.takenElsewhere(app, input.chatId, m) || claimsFor(app, userId, channel, input.chatId, m).toldOwner) continue;
     if (await channel.ownerSeen(app, m, app.config.mentions.skipWhen)) continue;
     open.push(m);
   }
@@ -266,11 +263,11 @@ async function nudgeIfUnanswered(app: App, channel: MentionChannel, runId: strin
 
 export async function runMention(ctx: RunContext) {
   const { app } = ctx;
-  requireHostRun(app, ctx.run.id);
+  const { userId } = requireHostRun(app, ctx.run.id);
   const input = ctx.run.input as MentionRunInput;
   const channel = mentionChannel(input.channel);
   const stored = channel.messages(app, input.messageIds);
-  if (input.nudge) return nudgeIfUnanswered(app, channel, ctx.run.id, input, stored);
+  if (input.nudge) return nudgeIfUnanswered(app, userId, channel, ctx.run.id, input, stored);
   const ingestBy = input.ingestBy ?? now();
   // Older queued retries have only the first look's timestamp.
   const started = input.waitStartedAt ?? (input.ingestBy ? Date.parse(input.ingestBy) : undefined);
@@ -280,7 +277,7 @@ export async function runMention(ctx: RunContext) {
     ctx.event("status", { text });
     throw new ResumeRunAt(waitStartedAt + ms, {
       input: { ...input, wait, waitStartedAt, ingestBy },
-      ready: () => waitReady(app, wait, ingestBy),
+      ready: () => waitReady(app, wait, ingestBy, ctx.run.id),
     });
   };
   // Rules first: found ahead of them, wait until the chat's own read hands them the messages;
@@ -298,14 +295,16 @@ export async function runMention(ctx: RunContext) {
   }
   // A persistent follow of the chat is looking at these: wait for what it tells the owner.
   if (!returned && canWait(FOLLOW_WAIT_MS)) {
-    const keys = stored.filter((m) => followLooking(app, input.chatId, m.id)).map((m) => m.id);
+    const keys = stored.filter((m) => followLooking(app, userId, input.chatId, m.id)).map((m) => m.id);
     if (keys.length) later({ kind: "follow", chatId: input.chatId, keys }, FOLLOW_WAIT_MS, "持续跟进还在看这几条消息");
   }
   // Still the owner's to answer: no rule took it, not read, reacted to or answered meanwhile, and nothing else took it.
   const open: MentionMessage[] = [];
   const taken: string[] = [];
+  const claimsOf = (m: MentionMessage) => claimsFor(app, userId, channel, input.chatId, m);
   for (const m of stored) {
-    const rule = returned ? null : ruleOn(app, channel, input.chatId, m);
+    const claims = claimsOf(m);
+    const rule = returned ? null : ruleOn(claims);
     if (rule) {
       taken.push(`规则「${rule.rule}」${rule.waiting ? "在等着处理" : "处理了"}`);
       noteYield(app, { event: m.id, actor: "mention", to: `规则「${rule.rule}」`, reason: rule.waiting ? "规则在等着处理这条消息" : "规则处理了这条消息", runId: ctx.run.id });
@@ -313,11 +312,11 @@ export async function runMention(ctx: RunContext) {
     }
     if (channel.takenElsewhere(app, input.chatId, m)) {
       // Who: the path before this one that took it (core/handling.ts REPLY_ORDER), or the 关注 replying in this chat.
-      const holder = yieldTo(app, "mention", m.id);
+      const holder = claims.yieldTo;
       noteYield(app, { event: m.id, actor: "mention", to: holder?.label ?? "这个群的关注", reason: holder ? `${holder.label}已经接手` : "这个群的关注在管这里的回复", runId: ctx.run.id });
       continue;
     }
-    const told = toldOwner(app, m.id);
+    const told = claims.toldOwner;
     if (told) {
       taken.push(`${told.label}${told.decision === "replied" ? "已经在群里答了" : "已经告诉你了"}`);
       noteYield(app, { event: m.id, actor: "mention", to: told.label, reason: `${told.label}已经接手`, runId: ctx.run.id });
@@ -335,7 +334,7 @@ export async function runMention(ctx: RunContext) {
   }
   // Sample once, after waiting, so it includes messages merged into the queued run.
   settleSamples(app);
-  noteAsk(app, ctx.run.id, channel, input, open.length ? open : stored.filter((m) => !ruleOn(app, channel, input.chatId, m)));
+  noteAsk(app, ctx.run.id, channel, input, open.length ? open : stored.filter((m) => !ruleOn(claimsOf(m))));
   if (!open.length && recalled) return { quiet: true, summary: "对方已经撤回了消息，不用提醒" };
   if (!open.length) return { quiet: true, summary: taken.length ? `${[...new Set(taken)].join("；")}，这里不再处理` : "本人已经看过或回复了，或者已经有别的处理者在管，不用提醒" };
   // The same person in the same topic, a handling still around: the new messages go to it, no new triage.
@@ -380,7 +379,7 @@ export async function runMention(ctx: RunContext) {
     return { summary: triageSummary(told, later ? `没有要你现在做的事，不单独推送：${app.config.notify.laterTimes.length ? "放进当天的汇总" : "只留在网页的通知里"}。` : "已发简短提醒。"), triage: told };
   }
   // A rule may have taken these while the triage was judging (the rule fires on the same message): it goes first.
-  const late = returned ? null : open.map((m) => ruleOn(app, channel, input.chatId, m)).find(Boolean);
+  const late = returned ? null : open.map((m) => ruleOn(claimsOf(m))).find(Boolean);
   if (late) return { quiet: true, summary: triageSummary(t, `分诊期间规则「${late.rule}」${late.waiting ? "接下了" : "处理了"}，这里不再处理。`), triage: t };
   if (!spend(app, "handle")) {
     shortReminder(app, input, open, ctx.run.id, { note: capNote(app, "handle", true), what: t.what, urgency: t.urgency });
@@ -396,10 +395,10 @@ export async function runMention(ctx: RunContext) {
 }
 
 /** The rule that took one of a handling's messages since it was queued (rules come first, whenever they come). */
-export function ruleTook(app: App, m: Pick<MentionInfo, "channel" | "chatId" | "messageIds">) {
+export function ruleTook(app: App, userId: string, m: Pick<MentionInfo, "channel" | "chatId" | "messageIds">) {
   const channel = mentionChannel(m.channel);
   for (const x of channel.messages(app, m.messageIds)) {
-    const rule = ruleOn(app, channel, m.chatId, x);
+    const rule = ruleOn(claimsFor(app, userId, channel, m.chatId, x));
     if (rule) return rule;
   }
   return null;
@@ -433,7 +432,7 @@ export async function runMentionHandling(ctx: RunContext, inner: (ctx: RunContex
   const asked = found();
   if (asked.length && await stillThere(app, channel, asked) && !asked.length) return { quiet: true, summary: "对方已经撤回了消息，没有再查" };
   // A rule took the messages between the triage and now (the rules were handed them later): it handles them.
-  const before = own ? null : ruleTook(app, m);
+  const before = own ? null : ruleTook(app, userId, m);
   if (before) {
     yielded(before, "开始查之前");
     return { quiet: true, summary: `规则「${before.rule}」${before.waiting ? "接下了" : "处理了"}这条消息，没有再查` };
@@ -455,7 +454,7 @@ export async function runMentionHandling(ctx: RunContext, inner: (ctx: RunContex
     }
     const replied = output.mentionReply as Partial<Replied> | undefined;
     // A rule took it while this looked into it: its run tells the owner what there is to tell.
-    const during = own || replied?.via || notified() ? null : ruleTook(app, m);
+    const during = own || replied?.via || notified() ? null : ruleTook(app, userId, m);
     if (during) {
       drop(`规则「${during.rule}」接手了`);
       yielded(during, "查的时候");
@@ -525,7 +524,7 @@ export async function runMentionHandling(ctx: RunContext, inner: (ctx: RunContex
     if (ctx.signal.aborted && !timeout.aborted) throw e;
     const why = timeout.aborted ? `查背景超过 ${minutes} 分钟` : `查背景失败（${truncate((e as Error).message, 120)}）`;
     // Whatever it notified before failing stands; only the silence is filled.
-    if (!notified() && (own || !ruleTook(app, m))) shortReminder(app, m, found(), ctx.run.id, { note: why, what: m.what, urgency: m.urgency });
+    if (!notified() && (own || !ruleTook(app, userId, m))) shortReminder(app, m, found(), ctx.run.id, { note: why, what: m.what, urgency: m.urgency });
     throw new Error(`${why}，已发出简短提醒`);
   }
 }
