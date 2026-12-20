@@ -345,7 +345,7 @@ async function setOthers(v: string) {
   }
 }
 const ownerName = computed(() => ownerCalled(state.me));
-// 精读轻判的题: members change their own layer here (src/kernel/asks/plans/manage.ts planEditor); the owner does it in 设置 → 决策.
+// 判断方案: members change their own layer here (src/kernel/asks/plans/manage.ts planEditor); the owner does it in 设置 → 决策.
 const planEditor = computed(() => !!state.me && !["owner", "viewer", "observer"].includes(state.me.role));
 const routineHint = computed(() => {
   const r = routine.value;
