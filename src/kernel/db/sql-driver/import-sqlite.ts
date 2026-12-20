@@ -33,7 +33,7 @@ import { PostgresTextSwitch } from "../../../context/search/postgres/postgres-te
 /** What `--init` leaves in an otherwise empty database (POSTGRES_SEED in schema.ts; the tests keep them in step). */
 export const INIT_SEED: Record<string, { column: string; values: string[] }> = {
   users: { column: "id", values: ["owner"] },
-  kv: { column: "key", values: ["item_expiry_since", "asks_fts_cursor"] },
+  kv: { column: "key", values: ["item_expiry_since"] },
 };
 export const REPORT_FILE = "postgres-import-report.json";
 const META = "@meta";

@@ -5,13 +5,12 @@ import { runFiltered, type Filters, type SectionParams } from "./filters.ts";
 export { insightFilters, type Filters } from "./filters.ts";
 export { DAILY_SQL, modelKey, normalizeFilters, RUN_COLUMNS } from "./counting.ts";
 import type { App } from "../../core/app.ts";
-import { all } from "../../core/db.ts";
 import { accessibleSpaces } from "../../core/users.ts";
 import { runReadableSpaces } from "../../kernel/identity/permissions.ts";
 import { HttpError } from "../../core/util.ts";
 import { sceneOf, scenes, sceneTable } from "./scenes.ts";
 import { GROUPS, META, paramsOf, section } from "./meta.ts";
-import { aiOf, context, dayAdd, filterChoices, localDay, metric, normalizeFilters, ORIGIN_LABELS, originOf, refs, RUN_COLUMNS, RUN_STATUS, UNKNOWN, type Ctx, type Names } from "./counting.ts";
+import { aiOf, context, dayAdd, filterChoices, localDay, metric, normalizeFilters, ORIGIN_LABELS, originOf, refs, runsById, RUN_STATUS, UNKNOWN, type Ctx, type Names } from "./counting.ts";
 import { coverageSection, othersSection, qualitySection, shieldSection, usageSection } from "./sections.ts";
 import { costSection, deliverySection, distillSection, flowsSection, knowledgeSection, sendsSection, studySection } from "./sections-work.ts";
 import { tokensSection } from "./tokens.ts";
@@ -185,11 +184,7 @@ export function insightBreakdown(app: App, viewer: string, input: Filters, metri
   // The run behind each record: named, linked, or the record is the run itself.
   const runOf = (r: RecordRef) => r.run ?? r.link.match(/^#\/runs\/([^/?#]+)/)?.[1] ?? (runs.has(r.id) ? r.id : undefined);
   const missing = [...new Set(records.map(runOf).filter((x): x is string => !!x && !runs.has(x)))].slice(0, 5000);
-  const extra = new Map<string, RunRow>();
-  for (let i = 0; i < missing.length; i += 500) {
-    const ids = missing.slice(i, i + 500);
-    for (const r of all<RunRow>(app.db, `select ${RUN_COLUMNS} from runs where id in (${ids.map(() => "?").join(",")})`, ...ids)) if (e.c.visible(r)) extra.set(r.id, r);
-  }
+  const extra = runsById(e.c, missing);
   const rowOf = (r: RecordRef) => { const x = runOf(r); return x ? runs.get(x) ?? extra.get(x) : undefined; };
   const picks = (opts.picks ?? []).flatMap(p => { const i = p.indexOf(":"); const dim = DIMS.find(d => d.key === p.slice(0, i)); return i > 0 && dim ? [{ dim, value: p.slice(i + 1) }] : []; });
   const valueOf = (d: typeof DIMS[number], row: RunRow | undefined) => row ? d.of(row) ?? UNKNOWN : null;

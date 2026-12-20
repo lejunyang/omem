@@ -12,17 +12,20 @@ it("builds the baseline in an empty file and leaves changed seeds alone on reope
     try {
       expect(sqliteOne(db, "pragma user_version")).toEqual({ user_version: 296 });
       expect(sqliteOne(db, "select id, name, role from users")).toEqual({ id: "owner", name: "本人", role: "owner" });
-      expect(sqliteOne(db, "select value from kv where key='asks_fts_cursor'")).toEqual({ value: "" });
+      expect(sqliteOne(db, "select value from kv where key='asks_fts_cursor'")).toBeUndefined();
       expect(sqliteOne(db, "select value from kv where key='item_expiry_since'")!.value).toMatch(/^\d{4}-\d\d-\d\dT.*Z$/);
       expect(sqliteAll(db, "select name from pragma_table_list where type='virtual' order by name").map(r => r.name))
         .toEqual(["chunks_fts", "memories_fts", "pages_fts", "reqs_fts"]);
-      sqliteExec(db, "delete from kv where key='asks_fts_cursor'; update users set name='小林'");
+      sqliteExec(db, `insert into kv(key,value) values('asks_fts_cursor','old');
+        insert into handled_messages(channel,message_id,at,actor,decision) values('handled:rule','m','2026-12-01','rule','handed');
+        update users set name='小林'`);
     } finally { db.close(); }
 
     const reopened = openDb(path);
     try {
       expect(sqliteOne(reopened, "pragma user_version")).toEqual({ user_version: SCHEMA_VERSION });
       expect(sqliteOne(reopened, "select value from kv where key='asks_fts_cursor'")).toBeUndefined();
+      expect(sqliteOne(reopened, "select decision,verdict from handled_messages where message_id='m'")).toEqual({ decision: "handed", verdict: null });
       expect(sqliteOne(reopened, "select name from users")).toEqual({ name: "小林" });
     } finally { reopened.close(); }
   } finally { rmSync(dir, { recursive: true, force: true }); }

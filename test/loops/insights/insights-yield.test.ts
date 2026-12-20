@@ -9,6 +9,7 @@ import { addMember, createUser, personalSpaceId, removeMember } from "../../../s
 import { visibleRunEvent } from "../../../src/kernel/agent/run/run-writes.ts";
 import { recordSourceBatch, runEvents } from "../../../src/kernel/agent/runs/events.ts";
 import { insertProposal } from "../../../src/kernel/proposals/repository.ts";
+import { noteHandling, noteVerdict, noteYield } from "../../../src/kernel/runs/handling.ts";
 import { insightBreakdown, insights, insightsOverview } from "../../../src/loops/insights/insights.ts";
 import { testApp } from "../../helpers.ts";
 
@@ -36,6 +37,35 @@ function chat(id: string, title: string, space: string) {
   run(app.db, "insert into sources(id,space_id,kind,uri,title,hash,text,captured_at,updated_at) values(?,?,'chat',?,?,?,?,?,?)",
     id, space, id, title, id, Array.from({ length: 30 }, (_, i) => `第 ${i + 1} 行`).join("\n"), at, at);
 }
+
+it("最近七天按入口统计五种结论和未归类，成员只看可见运行", () => {
+  const user = createUser(app, { id: "reader", name: "小王" });
+  task("batch", "ask", user.id, personalSpaceId(user.id));
+  task("private", "mention", "owner", "personal");
+  run(app.db, "update runs set created_at=? where id in ('batch','private')", new Date(Date.now() - 10 * 86400_000).toISOString());
+  noteVerdict(app, { event: "m", actor: "rule", stage: "notify", verdict: "notify" });
+  noteVerdict(app, { event: "m", actor: "rule", stage: "agent", verdict: "escalate" });
+  noteVerdict(app, { event: "m", actor: "watch", stage: "stay_quiet", verdict: "quiet", runId: "batch" });
+  noteHandling(app, { event: "m", actor: "situation", decision: "drafted", verdict: "owner" });
+  noteHandling(app, { event: "m", actor: "mention", decision: "drafted", verdict: "answered", runId: "private" });
+  noteHandling(app, { event: "old", actor: "watch", decision: "handed" });
+  noteHandling(app, { event: "other", actor: "follow", decision: "noted" });
+  noteYield(app, { event: "m", actor: "rule", to: "关注", reason: "已处理" });
+  noteVerdict(app, { event: "expired", actor: "mention", stage: "triage", verdict: "notify" });
+  run(app.db, "update handled_messages set at=? where message_id='expired'", new Date(Date.now() - 8 * 86400_000).toISOString());
+  const zero = { quiet: 0, notify: 0, answered: 0, owner: 0, escalate: 0, unclassified: 0 };
+  expect(insights(app, "owner", {}, onlyYield).sections[0].verdicts7d).toEqual({
+    rule: { ...zero, notify: 1, escalate: 1 }, watch: { ...zero, quiet: 1, unclassified: 1 },
+    situation: { ...zero, owner: 1 }, mention: { ...zero, answered: 1 },
+  });
+  expect(insights(app, user.id, period, onlyYield).sections[0].verdicts7d).toEqual({
+    rule: zero, watch: { ...zero, quiet: 1 }, situation: zero, mention: zero,
+  });
+  app.config.members.ownerSeesPersonal = false;
+  expect(insights(app, "owner", period, onlyYield).sections[0].verdicts7d).toEqual({
+    rule: zero, watch: zero, situation: zero, mention: { ...zero, answered: 1 },
+  });
+});
 
 it("按三类后台运行数产出和安静占比，输入取每次最后一条分项用量", () => {
   for (const kind of ["ingest", "heartbeat", "item-follow"]) {

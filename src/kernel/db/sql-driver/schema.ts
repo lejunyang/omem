@@ -113,7 +113,7 @@ const textDdl: Record<TextRanking, string[]> = { ts_rank: ["text-index.sql"], bm
  * with a freshly migrated SQLite file).
  */
 export const POSTGRES_SEED = `insert into users(id, name, role, created_at) values ('owner', '本人', 'owner', omem_compat.now_ms());
-insert into kv(key, value) values ('item_expiry_since', omem_compat.now_ms()), ('asks_fts_cursor', '');
+insert into kv(key, value) values ('item_expiry_since', omem_compat.now_ms());
 `;
 
 /** Install the current baseline into an empty database, in one transaction. Refuses anything else. */

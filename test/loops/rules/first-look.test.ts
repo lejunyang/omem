@@ -367,6 +367,19 @@ describe("第一条发到哪", () => {
   const look = () => createRun(app, { userId: "owner", kind: "first-look", title: "测试", input: {}, lane: "test-hold-look", notBefore: "2999-01-01T00:00:00Z" });
   const answered = { outcome: "answered" as const, text: "是缓存没刷新", evidence: "预查第一行", by: "model" as const };
 
+  it("规则和关注的快看按四种结论记账，私聊卡片和没有首条的深查也按结论记", async () => {
+    useClient();
+    for (const source of ["rule", "listen"] as const) {
+      const actor = source === "rule" ? "rule" : "watch";
+      for (const outcome of ["quiet", "answered", "owner", "escalate"] as const) {
+        const id = `om_${source}_${outcome}`;
+        const x = input({ source, to: "dm", messages: [{ ...input().messages[0], id }] });
+        await deliverFirst(app, look(), x, x.messages, { ...answered, outcome, text: outcome === "escalate" ? "" : answered.text });
+        expect(all(app.db, "select actor,verdict from handled_messages where message_id=?", id)).toEqual([{ actor, verdict: outcome }]);
+      }
+    }
+  });
+
   it("downgrades: no direct replies → ephemeral; private chat → dm; owner → only the owner", () => {
     expect(resolveDest(input(), "answered").to).toBe("chat");
     expect(resolveDest(input({ direct: false }), "answered").to).toBe("ephemeral");

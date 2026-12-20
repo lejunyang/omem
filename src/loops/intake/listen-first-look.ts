@@ -240,7 +240,7 @@ export function settle(app: App, r: Run, input: FirstLookInput, messages: LookMe
   const where = d.to === "none" ? "没有发出去" : `发到${DEST_TEXT[d.to]}`;
   const what = o.outcome === "owner" ? `把这几条交给本人定，${where}` : o.outcome === "quiet" ? "看过这几条，不用处理，没有发" : `已经答了这几条，${where}`;
   addMessage(app, l.conversationId, "assistant", `（帮你回复${what}：${truncate(o.text || o.reason || "", 600)}）`, r.id, { replyTo: [...ids], firstLook: r.id });
-  if (o.outcome === "owner") for (const m of messages) noteHandling(app, { event: m.id, actor: "watch", decision: "handed", by: l.contextId, runId: r.id, reason: "帮你回复：要本人定" });
+  if (o.outcome === "owner") for (const m of messages) noteHandling(app, { event: m.id, actor: "watch", decision: "handed", verdict: o.outcome, by: l.contextId, runId: r.id, reason: "帮你回复：要本人定" });
 }
 
 /**
