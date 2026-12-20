@@ -16,6 +16,7 @@ import ServiceHealth from "../components/ServiceHealth.vue";
 import MetricFiles from "../components/MetricFiles.vue";
 import InsightDrawer from "../components/InsightDrawer.vue";
 import SearchFunnel from "../components/SearchFunnel.vue";
+import EntryVerdicts from "../components/EntryVerdicts.vue";
 import ReportSection from "../components/ReportSection.vue";
 import InsightsNav from "../components/InsightsNav.vue";
 import InsightsFilters from "../components/InsightsFilters.vue";
@@ -346,6 +347,7 @@ const answered = computed(() => loader.block("shield").section?.metrics.find(m =
                 <ReportSection v-if="!item.client" :info="item" :block="loader.block(item.id)" :layout="layout" :values="ownParams(item.id)"
                   :funnel="item.id === 'knowledge' && funnelShown" @param="(k, v) => setOwn(item, k, v)" @retry="loader.again(item.id)">
                   <SearchFunnel v-if="item.id === 'knowledge' && funnelShown" :from="overview.from" :to="overview.to" :space="q('space') || undefined" :owner="owner" :kind="ownParams('knowledge').kind" />
+                  <EntryVerdicts v-if="item.id === 'yield' && loader.block(item.id).section" :section="loader.block(item.id).section!" />
                 </ReportSection>
                 <LazyBlock v-else :id="item.id" :show="mounted.has(item.id)" @empty="onDrawn(item.id, $event)">
                   <NotifyEffect v-if="item.client === 'notify'" />
