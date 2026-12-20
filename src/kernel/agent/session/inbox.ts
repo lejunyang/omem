@@ -131,6 +131,10 @@ export async function receive(app: App, inb: Inbound, selected?: CommandTask): P
     throw new HttpError(403, "复盘会话只能由本人在网页里继续。");
   if (inb.externalMessageId) thread = updateThread(app, thread.id, { settings: { ...thread.settings, lastMessageId: inb.externalMessageId, ...(inb.chatId ? { lastTopicId: inb.topicId ?? null } : {}), ...(inb.chatId && inb.isGroup !== undefined ? { group: inb.isGroup } : {}) } });
 
+  // A sidebar action can start directly in a group without quoting any message or prior topic.
+  if (inb.postAnswer && inb.isGroup && !inb.externalMessageId)
+    thread = updateThread(app, thread.id, { settings: { ...thread.settings, group: true, lastMessageId: undefined, lastTopicId: null } });
+
   const ownerOrigin = inb.ownerText && thread.channel === "listen"
     ? { sourceSpaces: item && item.spaceId !== thread.spaceId ? [thread.spaceId, item.spaceId] : [thread.spaceId] }
     : {};
@@ -200,7 +204,7 @@ export async function receive(app: App, inb: Inbound, selected?: CommandTask): P
   }
 
   // Owner input belongs to this task even while a worker question is waiting for a card answer.
-  if (!inb.fromAsk && !inb.speaker && !inb.asker && thread.userId === userId) {
+  if (!inb.postAnswer && !inb.fromAsk && !inb.speaker && !inb.asker && thread.userId === userId) {
     const { longTaskInThread, changeLongTask } = await import("../../../loops/supervise/long-tasks.ts");
     const task = longTaskInThread(app, thread.id);
     if (isFollowOptOut(text)) {
@@ -332,8 +336,8 @@ export function queueTurn(app: App, thread: Thread, messages: Pick<ThreadMessage
   // A front burst uses the same reader and target throughout. An ask keeps its original user's permissions.
   const waitingUser = waiting ? (waiting.input.userId as string | undefined) ?? runUser(app, waiting.id) : OWNER;
   const fromFront = input.passedOn || opts.handedFromFront;
-  // A transfer is authorized for exactly the messages from its front run. Never mix it with direct input.
-  const compatibleTransfer = !input.passedOn && !waiting?.input.passedOn && !input.cardTurnOf && !waiting?.input.cardTurnOf;
+  // A transfer or sidebar request has its own authorized messages and delivery target.
+  const compatibleTransfer = !input.postAnswer && !waiting?.input.postAnswer && !input.passedOn && !waiting?.input.passedOn && !input.cardTurnOf && !waiting?.input.cardTurnOf;
   if (waiting && (workingRunId ? waitingUser === userId && waiting.input.frontPerson === messagePerson(messages)
     && sameJson(waiting.input.workingRunIds ?? [waiting.input.workingRunId], workingRunIds)
     && sameJson(waiting.input.turnAi ?? null, input.turnAi ?? null)

@@ -5,13 +5,11 @@ import Skeleton from "../ui/Skeleton.vue";
 import UiCheckbox from "../ui/UiCheckbox.vue";
 import UiSegmented from "../ui/UiSegmented.vue";
 
-/**
- * Feishu's message action (docs/v2/adapters/lark-message-action.md): opened from “更多 → omem” on picked
- * messages. Feishu puts a trigger code in the address (`bdp_launch_query`); with a signed
- * `h5sdk.config` the JSSDK turns it into the messages. The person adds a line of what to do and where
- * the result goes; the host hands it to the assistant in their private chat with the bot, a new group,
- * or (messages from a group) that group, the answer quoting the last of them.
- */
+import { confirmDialog } from "../lib/dialog";
+import { triggerCode } from "./shortcut";
+
+const props = defineProps<{ entry: "message" | "chat" | "create" }>();
+const picked = props.entry === "message";
 type ActionMessage = {
   messageType: string;
   sender?: { name?: string; open_id?: string };
@@ -23,13 +21,22 @@ type ActionMessage = {
   openMessageId?: string;
 };
 type Sdk = { config: (o: Record<string, unknown>) => void; error?: (fn: (e: unknown) => void) => void };
-type Tt = { getBlockActionSourceDetail?: (o: { triggerCode: string; success: (r: { content?: { messages?: ActionMessage[] } }) => void; fail: (e: Record<string, unknown>) => void }) => void };
+type SourceDetail = { content?: { messages?: ActionMessage[] }; openChatId?: string };
+type ReadSource = (o: { triggerCode: string; success: (r: SourceDetail) => void; fail: (e: Record<string, unknown>) => void }) => void;
+type Tt = { getBlockActionSourceDetail?: ReadSource; getTriggerContext?: ReadSource };
+type Recall = { selected: string; messageId: string };
 type Done = { chatId: string; chatName: string | null; link: string; attachments: number; problems: string[] };
-type Source = { kind: "group" | "topic" | "p2p" | null; name: string | null; botIn: boolean; canHere: boolean; why: string | null; botOpenId: string | null; authorize?: string | null };
+type Source = { peer?: boolean; recalls?: Recall[]; kind: "group" | "topic" | "p2p" | null; name: string | null; botIn: boolean; canHere: boolean; why: string | null; botOpenId: string | null; authorize?: string | null };
 type Deliver = "dm" | "group" | "here";
 
 const loading = ref(true);
 const problem = ref("");
+const originChat = ref("");
+const recalled = ref<string[]>([]);
+const here = computed(() => !picked && !!source.value?.canHere);
+const peer = computed(() => !picked && source.value?.peer);
+const fallback = ref("");
+const title = computed(() => picked ? "交给 omem" : here.value ? "在当前群聊处理" : "新建群聊");
 const messages = ref<ActionMessage[]>([]);
 const instruction = ref("");
 const deliver = ref<Deliver>("dm");
@@ -51,29 +58,18 @@ const PRESETS = [
 const presetText = (p: (typeof PRESETS)[number]) => (deliver.value === "here" && p.here ? p.here : p.text);
 
 /** Who can be brought into the group: senders Feishu gave an open_id for (the host invites by it), not omem's own bot. */
-const senders = computed(() => [...new Set(messages.value.filter((m) => m.sender?.open_id && m.sender.open_id !== source.value?.botOpenId).map((m) => m.sender?.name || "某人"))]);
+const senders = computed(() => [...new Set(messages.value.filter((m) => m.status !== false && m.sender?.open_id && m.sender.open_id !== source.value?.botOpenId).map((m) => m.sender?.name || "某人"))]);
 const options = computed(() => [
   { value: "dm" as Deliver, label: "机器人私聊" },
-  ...(source.value?.canHere ? [{ value: "here" as Deliver, label: "当前群聊" }] : []),
+  ...(source.value?.canHere && quoted.value ? [{ value: "here" as Deliver, label: "当前群聊" }] : []),
   { value: "group" as Deliver, label: "新建跟踪群" },
 ]);
-/** Who the answer in the group quotes: the newest picked message that still exists. */
 // The main web app lives at the root; a link without a configured web address is only its hash route.
 const authorizeHref = computed(() => {
   const a = source.value?.authorize;
   return !a ? null : a.startsWith("#/") ? `/${a}` : a;
 });
 const quoted = computed(() => [...messages.value].filter((m) => m.openMessageId && m.status !== false).sort((a, b) => (a.createTime ?? 0) - (b.createTime ?? 0)).pop());
-
-function triggerCode(): string | null {
-  const q = new URLSearchParams(location.search).get("bdp_launch_query");
-  if (!q) return null;
-  try {
-    return (JSON.parse(q) as { __trigger_id__?: string }).__trigger_id__ ?? null;
-  } catch {
-    return null;
-  }
-}
 
 /** What Feishu said when it refused, with its code: a bare “fail” tells nobody what to fix. */
 function said(what: string, e: unknown) {
@@ -90,12 +86,14 @@ function said(what: string, e: unknown) {
   return new Error(`${what}（${code !== undefined ? `${code} ` : ""}${msg}）${code !== undefined && hint[String(code)] ? `：${hint[String(code)]}` : ""}`);
 }
 
-async function fetchMessages(): Promise<ActionMessage[]> {
-  const code = triggerCode();
-  if (!code) throw new Error("地址里没有飞书给的触发码：在飞书消息上点“更多”，选 omem 打开这一页");
+async function readSource(): Promise<SourceDetail> {
+  const code = triggerCode(new URLSearchParams(location.search));
+  if (!code) throw new Error(picked ? "没有触发码，请从消息的“更多”重新打开" : "没有触发码，请从聊天框的 + 号重新打开");
   const sdk = window.h5sdk as unknown as Sdk | undefined;
   const tt = window.tt as unknown as Tt | undefined;
-  if (!sdk?.config || !tt?.getBlockActionSourceDetail) throw new Error("这一页要在飞书里打开：在消息上点“更多”，选 omem");
+  const method = picked ? "getBlockActionSourceDetail" : "getTriggerContext";
+  const read = tt?.[method];
+  if (!sdk?.config || !read) throw new Error("当前客户端不支持这个入口，请升级飞书后再试");
   const s = await post<{ appId: string; timestamp: number; nonceStr: string; signature: string }>("/api/lark/jsapi-sign", { url: location.href.split("#")[0] });
   return new Promise((resolve, reject) => {
     const timer = setTimeout(() => reject(new Error("飞书没有回应，关掉侧边栏再点一次")), 15_000);
@@ -109,15 +107,15 @@ async function fetchMessages(): Promise<ActionMessage[]> {
       timestamp: s.timestamp,
       nonceStr: s.nonceStr,
       signature: s.signature,
-      jsApiList: ["getBlockActionSourceDetail"],
+      jsApiList: [method],
       onSuccess: () =>
-        tt.getBlockActionSourceDetail!({
+        read.call(tt, {
           triggerCode: code,
           success: (r) => {
             clearTimeout(timer);
-            resolve(r?.content?.messages ?? []);
+            resolve(r);
           },
-          fail: fail("飞书没给消息"),
+          fail: fail(picked ? "飞书没给消息" : "飞书没给会话信息"),
         }),
       onFail: fail("飞书没通过这一页的接口鉴权"),
     });
@@ -127,26 +125,55 @@ async function fetchMessages(): Promise<ActionMessage[]> {
 async function load() {
   loading.value = true;
   problem.value = "";
+  fallback.value = "";
+  source.value = null;
+  originChat.value = "";
   try {
-    const got = await fetchMessages();
-    if (!got.length) throw new Error("飞书没给任何消息");
-    messages.value = got;
-    void loadSource(got);
+    if (props.entry === "create") return;
+    const detail = await readSource();
+    if (picked) {
+      const got = detail?.content?.messages ?? [];
+      if (!got.length) throw new Error("飞书没给任何消息");
+      messages.value = got;
+      const chats = [...new Set(got.map(m => m.openChatId).filter(Boolean))];
+      if (chats.length !== 1) return;
+      originChat.value = chats[0]!;
+      // Reading the messages as the bot may take a moment. Private handover still works without it.
+      const messageIds = got.flatMap(m => m.status !== false && m.openMessageId?.startsWith("om_") ? [m.openMessageId] : []);
+      void post<Source>("/api/lark/message-action/source", { chatId: originChat.value, messageIds })
+        .then(s => source.value = s).catch(() => fallback.value = "没查到会话信息，仍可交给机器人私聊或新建群聊。");
+    } else {
+      if (!detail.openChatId) throw new Error("飞书没提供会话 ID");
+      originChat.value = detail.openChatId;
+      source.value = await post<Source>("/api/lark/message-action/source", { chatId: originChat.value, chatShortcut: true });
+      if (!here.value && !peer.value) fallback.value = source.value.kind === "p2p" ? "没查到私聊对方，请在指令里写明要邀请的人。" : source.value.why || "无法识别当前会话，请写明要邀请的人。";
+    }
   } catch (e) {
-    problem.value = (e as Error).message;
+    if (picked) problem.value = (e as Error).message;
+    else fallback.value = (e as Error).message;
   } finally {
     loading.value = false;
   }
 }
 
-/** Whether the messages are in a group and the bot can answer there: only then is “当前群聊” offered. */
-async function loadSource(got: ActionMessage[]) {
-  const chats = [...new Set(got.map((m) => m.openChatId).filter(Boolean))];
-  if (chats.length !== 1) return;
+async function recall(target: Recall) {
+  if (sending.value) return;
+  const direct = target.selected === target.messageId;
+  if (!await confirmDialog(direct ? "撤回这条机器人消息？" : "撤回它引用的机器人消息？", {
+    message: direct ? "会话里的所有人都将看不到这条消息。" : "选中的回复会保留。机器人发出的原消息将从会话中撤回。",
+    okText: "撤回", danger: true,
+  })) return;
+  sending.value = true;
+  problem.value = "";
   try {
-    source.value = await post<Source>("/api/lark/message-action/source", { chatId: chats[0] });
-  } catch {
-    source.value = null;
+    await post("/api/lark/message-action/recall", { chatId: originChat.value, ...target });
+    recalled.value.push(target.messageId);
+    for (const m of messages.value) if (m.openMessageId === target.messageId) m.status = false;
+    if (!quoted.value && deliver.value === "here") deliver.value = "dm";
+  } catch (e) {
+    problem.value = (e as Error).message;
+  } finally {
+    sending.value = false;
   }
 }
 
@@ -182,6 +209,15 @@ async function submit() {
   sending.value = true;
   problem.value = "";
   try {
+    if (!picked) {
+      sentTo.value = here.value ? "here" : "dm";
+      done.value = await post<Done>("/api/lark/chat-action", {
+        action: here.value ? "here" : "create",
+        instruction: instruction.value.trim(),
+        ...(here.value || peer.value ? { chatId: originChat.value } : {}),
+      });
+      return;
+    }
     sentTo.value = deliver.value;
     done.value = await post<Done>("/api/lark/message-action", {
       messages: messages.value,
@@ -201,23 +237,25 @@ onMounted(load);
 
 <template>
   <main class="action">
-    <h1>交给 omem</h1>
+    <h1>{{ loading && !picked ? "飞书快捷操作" : title }}</h1>
     <Skeleton v-if="loading" :rows="5" />
     <template v-else-if="done">
       <section class="card pad stack">
-        <p v-if="sentTo === 'here'"><strong>已交给助手。</strong>回答会引用那条消息回在{{ done.chatName ? `「${done.chatName}」` : "这个群" }}里，这一页可以关掉了。</p>
+        <p v-if="!picked && sentTo === 'dm'">建群请求已交给助手。名单需要确认时，助手会在私聊里问你。</p>
+        <p v-else-if="!picked">已交给助手，回答会发在{{ done.chatName ? `「${done.chatName}」` : "当前群聊" }}里。</p>
+        <p v-else-if="sentTo === 'here'"><strong>已交给助手。</strong>回答会引用那条消息回在{{ done.chatName ? `「${done.chatName}」` : "这个群" }}里，这一页可以关掉了。</p>
         <p v-else><strong>已交给助手。</strong>{{ done.chatName ? `新建了群「${done.chatName}」，` : "" }}结果会回在{{ done.chatName ? "那个群" : "你和机器人的私聊" }}里，这一页可以关掉了。</p>
         <p v-if="done.attachments" class="muted small">带上了 {{ done.attachments }} 个图片或文件。</p>
         <p v-for="p in done.problems" :key="p" class="small warn-text">{{ p }}</p>
         <div class="row"><a class="btn primary" :href="done.link">打开{{ sentTo === "dm" ? "私聊" : "群" }}</a></div>
       </section>
     </template>
-    <template v-else-if="!messages.length">
+    <template v-else-if="picked && !messages.length">
       <p class="warn-text">{{ problem }}</p>
       <div class="row"><button class="btn" @click="load">重试</button></div>
     </template>
     <template v-else>
-      <section class="picked" :aria-label="`选中的 ${messages.length} 条消息`">
+      <section v-if="picked" class="picked" :aria-label="`选中的 ${messages.length} 条消息`">
         <p class="muted small">选中的 {{ messages.length }} 条消息</p>
         <ol class="msgs">
           <li v-for="(m, i) in messages" :key="m.openMessageId ?? i" class="msg">
@@ -225,21 +263,43 @@ onMounted(load);
               <strong>{{ m.sender?.name || "某人" }}</strong><span class="muted small">{{ time(m) }}</span>
             </div>
             <p class="text">{{ preview(m) }}</p>
+            <div v-for="target in source?.recalls?.filter(t => t.selected === m.openMessageId)" :key="target.messageId" class="row">
+              <span v-if="recalled.includes(target.messageId)" class="small muted" role="status">已撤回机器人消息</span>
+              <button v-else type="button" class="btn danger sm" :disabled="sending" @click="recall(target)">
+                {{ target.selected === target.messageId ? "撤回机器人消息" : "撤回引用的机器人消息" }}
+              </button>
+            </div>
           </li>
         </ol>
       </section>
 
+      <section v-else-if="here" class="stack">
+        <strong>{{ source?.name || "当前群聊" }}</strong>
+        <div v-if="!source?.botIn" class="small warn-text">提交时会用你的飞书账号邀请机器人进群。</div>
+        <div class="muted small">回答发给全群。你写的要求不会原样发到群里。</div>
+      </section>
+      <section v-else class="stack">
+        <strong>{{ peer ? `你、${source?.name} 和机器人` : "你和机器人" }}</strong>
+        <div class="small muted">你当群主，助手按要求起群名。{{ peer ? "还想邀请谁，" : "想邀请谁，" }}写名字、拼音或邮箱都可以。人选拿不准时，助手会在私聊里问你。</div>
+      </section>
+      <div v-if="fallback" class="stack small warn-text">
+        <span>{{ fallback }}<a v-if="authorizeHref" :href="authorizeHref" target="_blank" rel="noopener">去授权</a></span>
+        <div v-if="!picked" class="row wrap">
+          <span>当前只会新建群聊。</span><button class="btn sm" :disabled="sending" @click="load">重新识别</button>
+        </div>
+      </div>
+
       <section class="stack">
         <label class="field">
-          <span>要做什么</span>
-          <textarea v-model="instruction" class="textarea" rows="3" placeholder="比如：查清楚超时的原因，给个结论" @keydown.ctrl.enter="submit" @keydown.meta.enter="submit" />
+          <span>{{ picked || here ? "要做什么" : "建群要求" }}</span>
+          <textarea v-model="instruction" class="textarea" rows="4" maxlength="4000" :placeholder="picked ? '比如，查清楚超时的原因，给个结论' : here ? '比如，整理今天讨论的结论和分工' : '比如，拉小王和 xiaolin 一起讨论退款接口超时，先在群里说明情况'" @keydown.ctrl.enter="submit" @keydown.meta.enter="submit" />
         </label>
-        <div class="presets row wrap">
+        <div v-if="picked" class="presets row wrap">
           <button v-for="p in PRESETS" :key="p.label" class="btn sm" type="button" @click="instruction = presetText(p)">{{ p.label }}</button>
         </div>
       </section>
 
-      <section class="stack">
+      <section v-if="picked" class="stack">
         <div class="field">
           <span>结果发到</span>
           <UiSegmented v-model="deliver" aria-label="结果发到" :options="options" />
@@ -262,7 +322,9 @@ onMounted(load);
 
       <p v-if="problem" class="warn-text small">{{ problem }}</p>
       <div class="row">
-        <button class="btn primary" :class="{ busy: sending }" :disabled="!instruction.trim() || sending" @click="submit">交给助手</button>
+        <button class="btn primary" :class="{ busy: sending }" :disabled="!instruction.trim() || sending" @click="submit">
+          {{ picked ? "交给助手" : here ? source?.botIn ? "在群里处理" : "邀请机器人进群并处理" : "交给助手建群" }}
+        </button>
       </div>
     </template>
   </main>
@@ -270,6 +332,8 @@ onMounted(load);
 
 <style scoped>
 .action {
+  overflow-wrap: anywhere;
+  grid-template-columns: minmax(0, 1fr);
   max-width: 640px;
   margin: 0 auto;
   padding: 20px 16px 40px;
@@ -294,12 +358,14 @@ h1 {
   margin: 0;
   padding: 0;
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 1px;
   border: 1px solid var(--line);
   border-radius: 8px;
   overflow: hidden;
   background: var(--line);
   max-height: 46vh;
+  grid-auto-rows: max-content;
   overflow-y: auto;
 }
 .msg {

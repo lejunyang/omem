@@ -93,7 +93,7 @@ export async function queueAgentMetrics(app: App, metrics: Metric[], at: number,
         spaces,
         metricBinding: binding(ms),
         metricCollect: ms.map((m) => m.id),
-        assistantScope: { spaces, readScope: spaces, userId, denyTools: ["delegate_code", "review_branch", "continue_code_run", "settle_code_task", "apply_code_run", "code_git_action", "code_ci", "save_rule", "set_chat_watch", "lark_send", "lark_card", "request_command_approval", "lark_write", "lark_invite", "lark_chat_create", "run_agent", "upsert_item"], lark: { chats: [], draft: true } },
+        assistantScope: { spaces, readScope: spaces, userId, denyTools: ["delegate_code", "review_branch", "continue_code_run", "settle_code_task", "apply_code_run", "code_git_action", "code_ci", "save_rule", "set_chat_watch", "lark_send", "lark_card", "request_command_approval", "lark_write", "lark_invite", "lark_chat_create", "lark_chat_manage", "run_agent", "upsert_item"], lark: { chats: [], draft: true } },
       },
     });
     created.push(r.id);

@@ -6,7 +6,7 @@
 
 飞书分两种身份：机器人（node SDK，租户身份，可发消息、卡片、表情）和个人采集（lark-cli，本人身份，默认只读）。以本人身份写飞书只有这几处，都要本人亲自发起：
 
-- 把 omem 自己的机器人（`lark.appId`）拉进群——规则里配置的“拉机器人进群”和“转发到”（本人在规则页选的目标群里没有机器人时；目标是某人的私聊时，建一个本人、对方和机器人的群，只建一次；目标选“回到触发的会话”时，同样对触发的群或私聊对方这样做，`src/loops/rules/forward.ts`；在飞书消息快捷操作里选“当前群聊”交出、机器人不在那个群时，用提交的人自己的身份拉（本人或授权了“拉人进群”的成员，`src/adapters/channels/lark/bot/lark-message-action.ts`，写 `audit_events`）；实现是 `src/adapters/channels/lark/identity/lark-invite.ts` 的 `inviteOwnBot`）
+- 把 omem 自己的机器人（`lark.appId`）拉进群——规则里配置的“拉机器人进群”和“转发到”（本人在规则页选的目标群里没有机器人时；目标是某人的私聊时，建一个本人、对方和机器人的群，只建一次；目标选“回到触发的会话”时，同样对触发的群或私聊对方这样做，`src/loops/rules/forward.ts`；在飞书消息快捷操作选“当前群聊”，或从群聊加号提交“邀请机器人进群并处理”时，用提交的人自己的身份拉（本人或授权了“拉人进群”的成员，`src/adapters/channels/lark/bot/lark-message-action.ts`，写 `audit_events` 和运行事件，打开页面不邀请）；实现是 `src/adapters/channels/lark/identity/lark-invite.ts` 的 `inviteOwnBot`）
 - 助手把指定的人或机器人拉进本人所在的群（`lark_invite`，同一文件；拉人时机器人在目标群里就由机器人拉，拉不进的才用本人身份）——有人的调用由本人在卡片上批准（卡片发到本人私聊，列出每个群和每个人，批准后一次全部执行；成员在对话里提出的、目标群里有他不在的（比如拉他自己进本人的群），同样发这张卡给本人，成员自己批不了；目标群他都在时，机器人代他做同样的事：按他自己的飞书连接认人，卡片发给他自己批准，机器人拉不进的用他的身份拉（他的连接要授权“拉人进群”），写 `audit_events`；唯一不用卡片的是和机器人说话的人这一轮亲口要把人拉进正在说话的这个群，此时只用机器人身份），只拉 omem 自己的机器人或在本人群里见过、认得出名字的机器人时默认直接执行并写 `audit_events`、在回复里告诉本人（`lark.invite.botApproval` 打开后机器人也要批准，只有本人在自己的消息里要求拉 omem 自己的机器人那一轮除外）
 - 只读命令借用凭据时，持有人在确认卡上点了“进入群聊”、机器人无法把他拉进触发群且本人打开了 `credentials.confirm.inviteAsOwner`，宿主才以本人身份邀请该持有人（不点不拉），每次写 `audit_events` 并通知本人（`src/adapters/channels/lark/identity/lark-credential-confirm.ts`）。飞书模块关着时确认卡没有“进入群聊”，这条路走不到
 - 有人 @ 本人或私聊本人后处理完的回复（“有人找你”，流程在 `src/loops/mentions/`，飞书的回复设置是 `mentions.reply.lark`，实现在 `src/loops/mentions/mention-reply.ts`）——群里只用本人身份把 omem 的机器人拉进群、由机器人回复，私聊按设置建本人、对方和机器人的群（同一个函数，只建一次）或在那个私聊里发一条带署名的回复
@@ -18,6 +18,12 @@
 - 此外只有本人手动的试发（`omem doubao send-test`、设置页按钮）给本人自己发一条
 - 本人让助手写的飞书文档（`lark_doc_*`；群里同事请助手改他自己的文档时用机器人身份 `identity: "bot"`，机器人没有权限时同事经授权链接只授予“添加协作者”，宿主用它把 omem 的机器人加为那篇的可编辑协作者，`src/kernel/identity/connections/grants.ts`，不用本人的身份），以及表格、多维表格、幻灯片、云空间 Markdown 文件、任务和评论（`lark_write`，`src/adapters/channels/lark/lark-cli-tools.ts`：只放行 lark-cli 自己标为 write 的命令，不在本人自己的文件里或是任务时先经本人批准，high-risk-write 一律不执行）。`lark_read` 以本人身份只读 lark-cli 标为 read 的命令。经本人的 Chrome 扩展操作名单内的飞书站点时，助手可用本人的网页登录发消息。写请求按操作规则和本人在场与否判定，每次写 `audit_events`。不要新增别的以本人身份写的路径，也不要让 Agent 的工具能以本人身份发消息、发邮件或发日程邀请。上述 Chrome 扩展路径是本人明确要求的例外。会议规则（`src/adapters/channels/lark/lark-meetings.ts`）以本人身份只读入会事件和会中事件
 - 入会、会中发言、离会都用机器人自己的应用身份。
+
+### 机器人建群、管理群和撤回
+
+快捷建群时用提交人的连接核实私聊对象和查联系人。群由主机器人创建，发起人当群主。主机器人发送建群进度和回复，整个过程不代用户发言。
+
+只有实例主人能用 `lark_chat_manage`。普通群先私聊审批，本次运行的机器人应用 ID 和成功建群记录相符时才免批。改群名、Pin 和取消 Pin 都用机器人身份，写 `lark.chat-manage`。消息快捷操作的撤回也限实例主人，服务端向飞书核实主应用和会话后用主机器人撤回，写 `lark.recall`。
 
 ## 2. 以成员身份读写
 

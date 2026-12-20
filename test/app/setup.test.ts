@@ -33,9 +33,9 @@ describe("feishu bot setup", () => {
     expect(seen.addons.events.items.tenant).toContain("im.message.receive_v1");
     expect(seen.addons.callbacks.items).toContain("card.action.trigger");
     expect(seen.addons.scopes.tenant).toEqual(expect.arrayContaining(["im:message", "im:message:send_as_bot", "im:resource", "cardkit:card:write"]));
-    // Adding people to a group the bot is in, nothing wider: no group admin, deletion or permission scopes.
-    expect(LARK_BOT_ADDONS.scopes.tenant).toContain("im:chat.members:write_only");
-    expect(LARK_BOT_ADDONS.scopes.tenant.some((s) => /permission|chat:delete|^im:chat$|chat:update/.test(s))).toBe(false);
+    // Membership, renaming, pins and recall, without deletion or blanket chat administration.
+    expect(LARK_BOT_ADDONS.scopes.tenant).toEqual(expect.arrayContaining(["im:chat.members:write_only", "im:chat:update", "im:message.pins:write_only", "im:message:recall"]));
+    expect(LARK_BOT_ADDONS.scopes.tenant.some((s) => /permission|chat:delete|^im:chat$/.test(s))).toBe(false);
   });
 
   it("updates an existing app and refuses credentials for a different one", async () => {
@@ -76,7 +76,9 @@ describe("feishu bot setup", () => {
     const calls: string[] = [];
     const fake = (async (url: string) => {
       calls.push(url);
-      const body = url.includes("tenant_access_token") ? { code: 0, tenant_access_token: "t" } : url.includes("bot/v3") ? { code: 0, bot: { open_id: "ou_bot", app_name: "助理" } } : { code: 0, data: { app: { scopes: [{ scope: "im:message" }] } } };
+      const body = url.includes("tenant_access_token") ? { code: 0, tenant_access_token: "t" } : url.includes("bot/v3") ? { code: 0, bot: { open_id: "ou_bot", app_name: "助理" } } : { code: 0, data: { app: { scopes: [
+        { scope: "im:message" }, { scope: "im:chat:update", token_types: ["user"] }, { scope: "im:message.pins:write_only", token_types: ["tenant"] },
+      ] } } };
       return { json: async () => body } as Response;
     }) as typeof fetch;
     const r = await checkLarkApp("cli_a", "s", fake);
@@ -84,6 +86,9 @@ describe("feishu bot setup", () => {
     // Compared with everything the bot needs, including what @-mentions take.
     expect(r.missingScopes).toEqual(expect.arrayContaining(["im:message:send_as_bot", "im:resource", "contact:user.id:readonly", "contact:user.employee_id:readonly"]));
     expect(r.missingScopes).not.toContain("im:message");
+    expect(r.missingScopes).toContain("im:chat:update");
+    expect(r.grantedScopes).toContain("im:chat:update");
+    expect(r.missingScopes).not.toContain("im:message.pins:write_only");
     expect(r.scopesUnknown).toBeUndefined();
     expect(calls.every((u) => !/message\/|messages/.test(u))).toBe(true);
     const bad = await checkLarkApp("cli_a", "s", (async () => ({ json: async () => ({ code: 10014, msg: "app secret invalid" }) }) as Response) as typeof fetch);

@@ -232,7 +232,7 @@ export function lineNextDue(app: App, at = new Date(), userId: string) {
 }
 
 /** Tools a next step's run may not use: it does not post, invite, make rules or watches; it codes only when the step is coding. */
-export const nextDenied = (kind: NextKind) => ["lark_send", "lark_card", "request_command_approval", "lark_write", "lark_invite", "lark_chat_create", "save_rule", "set_chat_watch", "notify", ...(kind === "code" ? [] : CODE_STARTERS)];
+export const nextDenied = (kind: NextKind) => ["lark_send", "lark_card", "request_command_approval", "lark_write", "lark_invite", "lark_chat_create", "lark_chat_manage", "save_rule", "set_chat_watch", "notify", ...(kind === "code" ? [] : CODE_STARTERS)];
 
 function nextTask(app: App, n: NextLite, line: ReturnType<typeof getItem>, actor: "user" | "agent" = "user", notice?: NoticeStep) {
   const others = nextOf(app, line.id).filter((x) => x.id !== n.id);

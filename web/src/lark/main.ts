@@ -1,6 +1,7 @@
 import { createApp } from "vue";
 import { createRouter, createWebHashHistory } from "vue-router";
 import "../styles.css";
+import { compositionGuard } from "../lib/composition";
 import LarkApp from "./LarkApp.vue";
 
 /**
@@ -16,4 +17,4 @@ const router = createRouter({
     { path: "/:rest(.*)*", component: () => import("./LarkHome.vue") },
   ],
 });
-createApp(LarkApp).use(router).mount("#app");
+createApp(LarkApp).use(compositionGuard).use(router).mount("#app");
