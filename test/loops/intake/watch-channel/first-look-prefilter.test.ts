@@ -70,14 +70,18 @@ function disableLark() {
   syncModules(app.config);
 }
 
-it("保留飞书预筛的决定记录、运行事件和跳过结果", async () => {
+it.each([
+  ["旧做法", "legacy", "，这一批照常"],
+  ["共用阶梯", "shared", ""],
+] as const)("%s下保留飞书预筛的决定记录、运行事件和跳过结果", async (_, ladder, suffix) => {
+  app.config.firstLook.ladder = ladder;
   const model = decisionModel();
   const fast = fastModel();
   const { look, event, execute } = await queuedLook();
   const skipped = { prefiltered: skipReason, skipped: `预筛：${skipReason}` };
   expect(await execute()).toEqual({ ...skipped, quiet: true });
   expect(getRun(app, look.id).output).toMatchObject(skipped);
-  expect(event).toHaveBeenCalledWith("status", { text: `预筛：不用看（${skipReason}），这一批照常` });
+  expect(event).toHaveBeenCalledWith("status", { text: `预筛：不用看（${skipReason}）${suffix}` });
   expect(one(app.db, "select scene, taken from decisions where ref = ?", look.id)).toEqual({ scene: "watch", taken: "no" });
   expect(model).toHaveBeenCalledOnce();
   expect(fast).not.toHaveBeenCalled();

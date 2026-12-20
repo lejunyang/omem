@@ -30,6 +30,8 @@ import { testApp, testLarkConfig } from "../../helpers.ts";
  * FAKE_MODE=first-look (test/fake-acp-agent.ts), handing in with first_look_outcome over the bridge.
  */
 const app = testApp();
+const defaultLadder = app.config.firstLook.ladder;
+const ladders = [["旧做法", "legacy"], ["共用阶梯", "shared"]] as const;
 testLarkConfig(app).ownerOpenId = "ou_owner";
 app.config.agents.routing.choose.rules = "off";
 const fake = (id: string) => agentProfileSchema.parse({ id, transport: "acp", command: process.execPath, args: [resolve("test/fake-acp-agent.ts")], env: { FAKE_MODE: "first-look" }, idleTimeoutMs: 60000 });
@@ -69,6 +71,7 @@ const useClient = (opts: { ephemeralFails?: boolean } = {}) => {
   return client;
 };
 afterEach(() => {
+  app.config.firstLook.ladder = defaultLadder;
   setDecisionFetchForTests(null);
   setFirstLookBudgetForTests(null);
 });
@@ -160,7 +163,8 @@ describe("规则：帮你回复", () => {
     for (const rulePerDay of [-1, 0.5]) expect(configSchema.safeParse({ firstLook: { rulePerDay } }).success).toBe(false);
   });
 
-  it("每日上限改成一次后，接着查和后续消息都按新上限处理", async () => {
+  it("旧做法下每日上限改成一次后，接着查和后续消息都按新上限处理", async () => {
+    app.config.firstLook.ladder = "legacy";
     useClient();
     const previous = app.config.firstLook.rulePerDay;
     app.config.firstLook.rulePerDay = 1;
@@ -178,10 +182,12 @@ describe("规则：帮你回复", () => {
     }
   }, 120_000);
 
-  it("answered: the probe output reaches the fast model, the answer goes to the chat, no deep run", async () => {
+  it.each(ladders)("%s下快模型拿到预查结果，答完直接发到群里，不起深查", async (_, ladder) => {
+    app.config.firstLook.ladder = ladder;
     useClient();
     const r = rule("报 UID 直接回", [{ type: "agent", spec: "assistant", reply: "auto", firstLook: true, probes: ["uid"], firstTo: "chat" }]);
-    const [res] = await runActions(app, r, event("om_a1", "UID 42 打不开 [answered]"), "报了 UID");
+    const messageId = `om_a1_${ladder}`;
+    const [res] = await runActions(app, r, event(messageId, "UID 42 打不开 [answered]"), "报了 UID");
     expect(res.detail).toMatch(/帮你回复/);
     const look = await waitForRun(app, res.runId!);
     expect(look.status, look.error ?? "").toBe("done");
@@ -189,32 +195,38 @@ describe("规则：帮你回复", () => {
     const stages = look.output.stages as Record<string, any>;
     expect(stages.probes.results[0]).toMatchObject({ name: "uid", ok: true });
     expect(stages.look).toMatchObject({ outcome: "answered", by: "model" });
-    expect(stages.decision).toMatchObject({ skipped: expect.stringContaining("没有决策模型") });
+    if (ladder === "legacy") expect(stages.decision).toMatchObject({ skipped: expect.stringContaining("没有决策模型") });
+    else expect(stages.decision).toBeUndefined();
     expect(typeof stages.look.ms).toBe("number");
     const reply = client.calls.find((c) => c.op === "reply")!;
-    expect(reply.args.path.message_id).toBe("om_a1");
+    expect(reply.args.path.message_id).toBe(messageId);
     expect(JSON.stringify(reply.args)).toContain("快速结论 answered 看到 42");
     expect(client.sent()).not.toContain("接着查");
     expect(listRuns(app, { parentId: look.id, kind: "agent" })).toHaveLength(0);
     expect(listRuns(app, { parentId: look.id, kind: "probe" })).toHaveLength(1);
   }, 120_000);
 
-  it("answered 的私聊卡片只让本人交给规则指定的 AI 一次，到上限可稍后再试", async () => {
+  it.each(ladders)("%s下快看达到上限后，answered 的私聊卡片只让本人交给规则指定的 AI 一次", async (_, ladder) => {
+    app.config.firstLook.ladder = ladder;
     useClient();
     app.config.agents.profiles.push(fake("fake-deep"));
     try {
       const r = rule("核对导出", [{ type: "agent", spec: "assistant", ai: { profile: "fake-deep" }, reply: "draft", firstLook: true, probes: ["uid"], firstTo: "dm" }]);
-      const [res] = await runActions(app, r, event("om_rule_continue", "UID 18 导出失败 [answered]"), "");
+      const messageId = `om_rule_continue_${ladder}`;
+      const [res] = await runActions(app, r, event(messageId, "UID 18 导出失败 [answered]"), "");
       const look = await waitForRun(app, res.runId!);
       const delivery = look.output.delivered as Delivered;
       expect(look.output.firstLookResult).toMatchObject({ outcome: "answered", text: "快速结论 answered 看到 18", evidence: "预查输出第一行" });
       expect(client.sent()).toContain("接着查");
       expect((await click(delivery.messageId!, "continue", "ou_other")).toast.type).toBe("error");
       const capped = Array.from({ length: RULE_FIRST_LOOKS_PER_DAY - 1 }, () => createRun(app, { userId: "owner", kind: "first-look", title: "配额用例", input: { rule: { id: r.id } }, notBefore: "2999-01-01T00:00:00Z" }));
-      expect((await click(delivery.messageId!, "continue")).toast.content).toContain("今天帮你回复的上限");
-      expect(listRuns(app, { parentId: look.id, kind: "agent" })).toHaveLength(0);
-      for (const cap of capped) run(app.db, "delete from runs where id = ?", cap.id);
+      if (ladder === "legacy") {
+        expect((await click(delivery.messageId!, "continue")).toast.content).toContain("今天帮你回复的上限");
+        expect(listRuns(app, { parentId: look.id, kind: "agent" })).toHaveLength(0);
+        for (const cap of capped) run(app.db, "delete from runs where id = ?", cap.id);
+      }
       const attempts = await Promise.all([click(delivery.messageId!, "continue"), click(delivery.messageId!, "continue")]);
+      if (ladder === "shared") for (const cap of capped) run(app.db, "delete from runs where id = ?", cap.id);
       const clicked = attempts.filter((attempt) => attempt.toast.content === "已交给深查");
       expect(clicked).toHaveLength(1);
       expect(JSON.stringify(clicked[0].card)).toContain("让接着查");
@@ -226,7 +238,7 @@ describe("规则：帮你回复", () => {
       for (const text of ["本人要求接着查", "快速结论 answered 看到 18", "预查输出第一行", "PROBE-OUT:18"]) expect(deep.input.task).toContain(text);
       expect(deep.input.execution).toMatchObject({ profile: "fake-deep" });
       expect(getRun(app, look.id).output.stages).toMatchObject({ deep: { runId: deep.id, detail: expect.stringContaining("本人要求接着查") } });
-      expect(handlingOf(app, "om_rule_continue")).toEqual(expect.arrayContaining([
+      expect(handlingOf(app, messageId)).toEqual(expect.arrayContaining([
         expect.objectContaining({ decision: "drafted", runId: look.id }),
         expect.objectContaining({ decision: "handed", runId: deep.id }),
       ]));
@@ -273,7 +285,7 @@ describe("规则：帮你回复", () => {
     expect(JSON.stringify(posted.args)).toContain("深查结论");
   }, 180_000);
 
-  it("a time-out and a failure are escalate; the decision model can overturn an answered", async () => {
+  it("快看超时或失败时交给深查", async () => {
     useClient();
     setOwnerInChatForTests("oc_oncall", true);
     setFirstLookBudgetForTests(4000);
@@ -290,10 +302,17 @@ describe("规则：帮你回复", () => {
       expect(deep.input.task).toContain("帮你回复（快模型）没有结论");
       expect(deep.input.task).toContain("本人还没看到任何东西");
       if (id === slow.runId) expect(deep.input.task).toContain("它最后的想法：先查名单库里有没有这个 UID");
+      await waitForRun(app, deep.id);
     }
     expect(String((getRun(app, slow.runId!).output.stages as any).look.reason)).toMatch(/秒内没看完/);
     expect(String((getRun(app, fail.runId!).output.stages as any).look.reason)).toMatch(/快模型出错/);
-    // With a decision model that is not sure enough, an answer is looked into after all.
+  }, 180_000);
+
+  it("旧做法下决策模型复核没过门槛，将 answered 改成深查", async () => {
+    app.config.firstLook.ladder = "legacy";
+    useClient();
+    setOwnerInChatForTests("oc_oncall", true);
+    const r = rule("报 UID 复核", [{ type: "agent", spec: "assistant", reply: "auto", firstLook: true, firstTo: "chat" }]);
     app.config.ai.providers = [{ id: "d", name: "决策", kind: "openai" as never, backends: [] }];
     app.config.ai.decision = { provider: "d", model: "", fallback: "general", gatekeeper: true };
     setKey(app.home, "d", "key-1");
@@ -304,9 +323,9 @@ describe("规则：帮你回复", () => {
       expect(look.status, look.error ?? "").toBe("done");
       expect(look.output.outcome).toBe("escalate");
       expect((look.output.stages as any).decision).toMatchObject({ taken: "no", threshold: 0.7 });
-      expect(listRuns(app, { parentId: look.id, kind: "agent" })).toHaveLength(1);
-      // The deep runs finish here, not in the next test.
-      for (const id of [slow.runId!, fail.runId!, look.id]) await waitForRun(app, listRuns(app, { parentId: id, kind: "agent" })[0].id);
+      const children = listRuns(app, { parentId: look.id, kind: "agent" });
+      expect(children).toHaveLength(1);
+      await waitForRun(app, children[0].id);
     } finally {
       app.config.ai.decision = { provider: "", model: "", fallback: "general", gatekeeper: true };
     }
@@ -484,7 +503,8 @@ describe("关注：帮你回复", () => {
     expect(one(app.db, "select decision from handled_messages where channel = 'handled:watch' and message_id = 'om_lq1'")).toMatchObject({ decision: "ignored" });
   }, 120_000);
 
-  it("关注答完后接着查另起一批，配额拦住时不消耗卡片", async () => {
+  it("旧做法下关注答完后接着查另起一批，配额拦住时不消耗卡片", async () => {
+    app.config.firstLook.ladder = "legacy";
     useClient();
     const chat = "oc_watch_continue";
     setOwnerInChatForTests(chat, true);

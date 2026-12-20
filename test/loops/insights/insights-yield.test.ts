@@ -11,7 +11,7 @@ import { recordSourceBatch, runEvents } from "../../../src/kernel/agent/runs/eve
 import { insertProposal } from "../../../src/kernel/proposals/repository.ts";
 import { noteHandling, noteVerdict, noteYield } from "../../../src/kernel/runs/handling.ts";
 import { insightBreakdown, insights, insightsOverview } from "../../../src/loops/insights/insights.ts";
-import { testApp } from "../../helpers.ts";
+import { testApp, testLarkConfig } from "../../helpers.ts";
 
 let app: ReturnType<typeof testApp>;
 beforeEach(() => {
@@ -456,13 +456,29 @@ it("成员只数自己可见空间里的运行，明细还要过滤不可见的�
   expect(() => insightBreakdown(app, member.id, period, "yield:repeated")).toThrow("没有这项统计的明细");
 });
 
-it("只有本人或成员发起的对话、排队和启动前取消的任务时，概览和明细都不列这一节", () => {
+it.each([
+  ["旧做法下概览和明细都不列后台任务", "legacy"],
+  ["共用阶梯下概览和明细保留今日额度", "shared"],
+] as const)("只有本人或成员发起的对话、排队和启动前取消的任务时，%s", (_, ladder) => {
+  // 认领统计也会单独显示这一节，这里只比较阶梯开关。
+  testLarkConfig(app).replyClaim = "legacy";
+  app.config.firstLook.ladder = ladder;
   const member = createUser(app, { id: "member-b", name: "小林" });
   task("chat", "ask", "owner", "personal", "chat");
   task("member", "ask", member.id, "personal-member-b", "member");
   for (const status of ["queued", "cancelled"]) {
     run(app.db, "insert into runs(id,kind,status,created_at,user_id,space_id) values(?,'ingest',?,?,'owner','personal')", status, status, at);
   }
-  expect(insightsOverview(app, "owner", period).index.map(s => s.id)).not.toContain("yield");
-  expect(insights(app, "owner", period, onlyYield).sections).toEqual([]);
+  const ids = insightsOverview(app, "owner", period).index.map(s => s.id);
+  const { sections } = insights(app, "owner", period, onlyYield);
+  if (ladder === "legacy") {
+    expect(ids).not.toContain("yield");
+    expect(sections).toEqual([]);
+  } else {
+    expect(ids).toContain("yield");
+    expect(sections).toMatchObject([{
+      id: "yield", ladderToday: { quick: { used: 0 }, deep: { used: 0 } },
+    }]);
+    expect(sections[0].metrics.map(m => m.key)).toEqual(["yield:pace:demoted", "yield:pace:temporary"]);
+  }
 });

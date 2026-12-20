@@ -4,7 +4,7 @@ import { run } from "../../../src/core/db.ts";
 import { createSpace } from "../../../src/core/spaces.ts";
 import { addMember, createUser } from "../../../src/core/users.ts";
 import { clearInsightsCache, insightBreakdown, insightRecords, type Filters } from "../../../src/loops/insights/insights.ts";
-import { testApp } from "../../helpers.ts";
+import { testApp, testLarkConfig } from "../../helpers.ts";
 
 const apps: ReturnType<typeof testApp>[] = [];
 afterEach(() => { for (const a of apps.splice(0)) { a.db.close(); rmSync(a.home, { recursive: true, force: true }); } });
@@ -86,6 +86,8 @@ it("成员只看到自己触发的部分，通知按它所属的运行拆开", (
 
 it("一次读出这段时间的运行，记录里提到的段外运行分批补读，不逐条查库", () => {
   const a = setup();
+  // 读入飞书默认设置。全库报表根据认领开关决定是否列出后台统计。
+  expect(testLarkConfig(a).replyClaim).toBe("single");
   for (let i = 0; i < 40; i++) seed(a, "ask", { at: `2026-11-0${1 + (i % 9)}T02:00:00.000Z` });
   const queries: string[] = [];
   const prepare = a.db.prepare.bind(a.db);

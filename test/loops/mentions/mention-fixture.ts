@@ -61,7 +61,7 @@ export async function mentionFixture() {
 
   // The decision model: answers per question, counted.
   const decision = { action: "handle", progress: 0.9, calls: 0, sure: 0.8 };
-  const useDecision = (on: boolean) => {
+  const useDecision = (on: boolean, onFirstRequest?: () => Promise<void>) => {
     if (!on) {
       app.config.ai.decision = { provider: "", model: "", fallback: "general", gatekeeper: true };
       setDecisionFetchForTests(null);
@@ -70,15 +70,24 @@ export async function mentionFixture() {
     app.config.ai.providers = [{ id: "d", name: "决策", kind: "openai", backends: [] } as never];
     app.config.ai.decision = { provider: "d", model: "", fallback: "general", gatekeeper: true };
     setKey(home, "d", "key-1");
-    setDecisionFetchForTests((async (_url: string, init: RequestInit) => {
+    setDecisionFetchForTests(async (_url, init) => {
+      if (onFirstRequest) {
+        const fire = onFirstRequest;
+        onFirstRequest = undefined;
+        await fire();
+      }
       decision.calls++;
-      const q = JSON.parse(String(init.body)).questions[0];
-      if (q.type === "predicate") return new Response(JSON.stringify({ answers: [{ type: "predicate", name: "q", probability: decision.progress }] }));
-      const values = (q.choices as { value: string }[]).map((c) => c.value);
-      const choice = values.includes("ignore") ? decision.action : "assistant";
-      const sure = values.includes("ignore") ? decision.sure : 0.8;
-      return new Response(JSON.stringify({ answers: [{ type: "choice", name: "q", choice, probabilities: values.map((v) => ({ value: v, probability: v === choice ? sure : (1 - sure) / 2 })) }] }));
-    }) as unknown as typeof fetch);
+      const questions: { name: string; type: string; choices: { value: string }[] }[] = JSON.parse(String(init!.body)).questions;
+      return Response.json({ answers: questions.map(({ name, type, choices }) => {
+        if (type === "predicate") return { type, name, probability: decision.progress };
+        const triage = choices.some(c => c.value === "ignore");
+        const choice = triage ? decision.action : "assistant";
+        const sure = triage ? decision.sure : 0.8;
+        return { type, name, choice, probabilities: choices.map(({ value }) => ({
+          value, probability: value === choice ? sure : (1 - sure) / (choices.length - 1),
+        })) };
+      }) });
+    });
   };
 
   const read = new Set<string>();
