@@ -19,7 +19,6 @@ import { upsertItem } from "../../../src/context/items/store.ts";
 import { all, one, run } from "../../../src/core/db.ts";
 import { git } from "../../../src/core/git.ts";
 import { cleanupFetched, fetchRemote, mergeLibrary, overwriteLocal, snapshotStream, type Fetched } from "../../../src/kernel/peers/pull.ts";
-import { backfillPulledRepositories } from "../../../src/kernel/peers/pull-repos.ts";
 import { pullTables } from "../../../src/kernel/peers/pull-data.ts";
 import { modules } from "../../../src/kernel/modules/host.ts";
 import { createSpace, getSpace } from "../../../src/core/spaces.ts";
@@ -51,6 +50,18 @@ function repo() {
 }
 
 describe.skipIf(sqliteOnly("设备间拉取按 SQLite 文件打包、合并"))("complete portable pulls", () => {
+  it("rejects an empty version-zero snapshot instead of initializing it", () => {
+    const dir = mkdtempSync(join(tmpdir(), "omem-empty-snapshot-"));
+    const app = testApp();
+    try {
+      writeFileSync(join(dir, "omem.db"), "");
+      expect(() => mergeLibrary(app, dir)).toThrow(/第 0 版.*dbece9793.*升到 296/);
+      expect(() => overwriteLocal(app.home, dir)).toThrow(/第 0 版.*dbece9793.*升到 296/);
+      expect(readdirSync(dir)).toEqual(["omem.db"]);
+      expect(readFileSync(join(dir, "omem.db")).length).toBe(0);
+    } finally { app.db.close(); cleanupFetched(dir); }
+  });
+
   it("accounts for every business table explicitly", () => {
     const app = testApp();
     // lark_message_lines: a pulled chat keeps its first copy in lark_messages.source_id / line; source_viewers is what this device saw.
@@ -211,7 +222,7 @@ describe.skipIf(sqliteOnly("设备间拉取按 SQLite 文件打包、合并"))("
     const copy = await snapshot(app, { parts: ["files"], strip });
     const restored = App.open(copy.dbDir);
     try {
-      for (const table of ["item_provider_targets", "external_item_links", "item_provider_writes", "plugin_events", "plugin_deliveries", "plugin_subscriptions"]) {
+      for (const table of ["item_provider_targets", legacy ? "item_provider_links" : "external_item_links", "item_provider_writes", "plugin_events", "plugin_deliveries", "plugin_subscriptions"]) {
         expect(one(restored.db, `select count(*) n from ${table}`)).toEqual({ n: 0 });
       }
       expect(one(restored.db, "select title from items where id=?", item.id)).toEqual({ title: "外部条目" });
@@ -472,10 +483,6 @@ describe.skipIf(sqliteOnly("设备间拉取按 SQLite 文件打包、合并"))("
       mergeLibrary(local, f);
       const dest = getSpace(local, "demo").rootPath!;
       const expectedCopies = [{ space_id: "demo", checkout: basename(dest) }];
-      expect(all(local.db, "select * from pulled_repositories")).toEqual(expectedCopies);
-      // Upgrade a store whose only recorded checkout was the space's adopted root.
-      run(local.db, "delete from pulled_repositories");
-      backfillPulledRepositories(local.db, local.home);
       expect(all(local.db, "select * from pulled_repositories")).toEqual(expectedCopies);
       expect(dest).not.toBe(root);
       expect(readFileSync(join(dest, "app.txt"), "utf8")).toBe("unstaged\n");

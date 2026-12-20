@@ -5,24 +5,24 @@ import { expect, it } from "vitest";
 import { createRun, getRun, registerHandler, requeueRun, startWorker, stopWorker, waitForRun } from "../../src/kernel/agent/run/runs.ts";
 import { recordRunAI } from "../../src/kernel/agent/accounts/run-account.ts";
 import { agentProfileSchema } from "../../src/core/config.ts";
-import { migrations, one, openDb, run } from "../../src/core/db.ts";
+import { one, openDb, run, SCHEMA_VERSION } from "../../src/core/db.ts";
 import { createUser } from "../../src/core/users.ts";
 import { activeAssignment, assignRun, beneficiaryFor, runBeneficiary, runSubjects, runUser } from "../../src/kernel/identity/run-subjects.ts";
 import { actingFor, actingMember, endActing } from "../../src/loops/rules/acting.ts";
 import { testApp } from "../helpers.ts";
 
-it("旧库不回填临时授权，缺少用户的历史子运行仍能沿父运行找到受益人", () => {
+it("重开后缺少用户的历史子运行能沿父运行找到受益人，临时授权仍为空", () => {
   const dir = mkdtempSync(join(tmpdir(), "omem-subjects-"));
   try {
     const path = join(dir, "db.sqlite");
-    const before = openDb(path, { through: 279 });
+    const before = openDb(path);
     try {
       run(before, "insert into runs(id,kind,user_id,created_at) values(?,?,?,?)", "original", "ask", "editor", new Date().toISOString());
       run(before, "insert into runs(id,kind,parent_id,created_at) values(?,?,?,?)", "old-child", "agent", "original", new Date().toISOString());
     } finally { before.close(); }
     const db = openDb(path);
     try {
-      expect(one(db, "pragma user_version")).toEqual({ user_version: migrations.length });
+      expect(one(db, "pragma user_version")).toEqual({ user_version: SCHEMA_VERSION });
       expect(runSubjects({ db }, "old-child")).toEqual({ beneficiaryId: "editor", identityId: "editor", payerId: null });
       expect(one(db, "select beneficiary_id, identity_id, payer_id from runs where id='original'"))
         .toEqual({ beneficiary_id: null, identity_id: null, payer_id: null });

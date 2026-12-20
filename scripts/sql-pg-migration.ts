@@ -13,7 +13,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
-import { migrations, openDb } from "../src/core/db.ts";
+import { BASELINE_VERSION, migrations, openDb, SCHEMA_VERSION } from "../src/core/db.ts";
 import { translate } from "../src/kernel/db/sql-dialect/index.ts";
 import { tokenize, isCode, word } from "../src/kernel/db/sql-dialect/lexer.ts";
 import { migrationName, POSTGRES_FIRST_VERSION } from "../src/kernel/db/sql-driver/schema.ts";
@@ -25,7 +25,7 @@ import { migrateModules } from "../src/kernel/modules/migrations.ts";
 function schemaThrough(version: number, module?: string): CheckSchema {
   const dir = mkdtempSync(join(tmpdir(), "omem-pg-migration-"));
   try {
-    const db = openDb(join(dir, "fresh.sqlite"), { through: module ? migrations.length : version });
+    const db = openDb(join(dir, "fresh.sqlite"), { through: module ? SCHEMA_VERSION : version });
     if (module) {
       const list = modules(), index = list.findIndex(m => m.id === module);
       migrateModules(db, [...list.slice(0, index), { ...list[index], migrations: list[index].migrations!.slice(0, version) }]);
@@ -52,7 +52,8 @@ const DATA = new Set(["insert", "update", "delete", "replace", "with"]);
 export function generateMigration(version: number, module?: string): { sql: string; manual: string[] } {
   const chain = module ? modules().find(m => m.id === module)?.migrations : migrations;
   if (!chain) throw new Error(`没有模块 ${module} 的迁移链`);
-  if (!Number.isInteger(version) || version < 1 || version > chain.length) throw new Error(`没有第 ${version} 版 ${module ?? "SQLite"} 迁移（现在共 ${chain.length} 版）`);
+  const base = module ? 0 : BASELINE_VERSION;
+  if (!Number.isInteger(version) || version <= base || version > base + chain.length) throw new Error(`没有第 ${version} 版 ${module ?? "SQLite"} 迁移（当前版本 ${base + chain.length}）`);
   const before = schemaThrough(version - 1, module), after = schemaThrough(version, module);
   const key = (o: SchemaObject) => `${o.kind}:${o.kind === "foreign-key" ? o.sql : o.name}`;
   const old = new Map(before.objects.map(o => [key(o), o])), now = new Map(after.objects.map(o => [key(o), o]));
@@ -85,7 +86,7 @@ export function generateMigration(version: number, module?: string): { sql: stri
   for (const name of new Set([...oldTriggers.keys(), ...newTriggers.keys()]))
     if (oldTriggers.get(name) !== newTriggers.get(name)) manual.push(`SQLite 触发器 ${name} ${!newTriggers.has(name) ? "删掉了" : !oldTriggers.has(name) ? "是新加的" : "变了"}：PostgreSQL 版在 scripts/sql-pg-triggers.ts 的手写源里改，这里写对应的 create/drop`);
   const data: string[] = [];
-  for (const statement of splitStatements(chain[version - 1])) {
+  for (const statement of splitStatements(chain[version - base - 1])) {
     const first = word(tokenize(statement).tokens.filter(isCode)[0]);
     if (!DATA.has(first)) continue;
     const result = translate(statement, "postgres", { tables: after.tables });

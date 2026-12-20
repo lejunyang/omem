@@ -340,7 +340,7 @@ export function collectInventory(root = resolve(dirname(fileURLToPath(import.met
       }
       return [];
     }
-    // Historical migrations are spread into one version sequence. Follow named imports without
+    // Core migrations follow the separate baseline.sql. Follow named imports without
     // executing the module. Keep each unresolved spread as a visible entry, as for dynamic SQL.
     function migrationItems(node: ts.Expression, seen = new Set<ts.Node>()): ts.Expression[] | undefined {
       if (seen.has(node)) return;
@@ -402,7 +402,9 @@ export function collectInventory(root = resolve(dirname(fileURLToPath(import.met
         }
       }
       if (ts.isVariableDeclaration(node) && node.name.getText(source) === "migrations" && node.initializer && ts.isArrayLiteralExpression(node.initializer)) {
-        migrationItems(node.initializer)!.forEach((element, i) => add(element, "migration", element, i + 1));
+        const base = locals.get("BASELINE_VERSION");
+        const offset = base && ts.isNumericLiteral(base) ? Number(base.text) : 0;
+        migrationItems(node.initializer)!.forEach((element, i) => add(element, "migration", element, offset + i + 1));
       }
       if (ts.isCallExpression(node)) {
         const callee = node.expression;
@@ -540,7 +542,7 @@ export function renderMarkdown(inventory: Inventory): string {
   for (const name of [...new Set(inventory.entryCalls.map(e => e.name))].sort()) rows.push(`| ${name} | ${inventory.entryCalls.filter(e => e.name === name && e.file !== "src/core/db.ts").length} |`);
   rows.push("", "### 显式例外", "", ...(DIRECT_SQL_EXCEPTIONS.length ? DIRECT_SQL_EXCEPTIONS.map(e => `- ${e.file} · ${e.function ?? e.marker} · ${e.kind}：${e.reason}`) : ["无。快照子进程的三处连接属于专用模块内的嵌入脚本，保留原样。"]));
   const migrations = entries.filter(e => e.origin === "migration");
-  rows.push("", `## 迁移中的 DDL（${migrations.length} 项迁移）`, "", "一项迁移可同时包含 DDL 和数据搬迁。下表列迁移项中已展开的写法，包含表达式索引、触发器体和生成模板；条数按迁移项计。经对象字段或任意函数返回值拼入的片段可能未展开，其方言仍在来源字面量表和基线中计数。", "", "| 写法 | 迁移项数 | 迁移序号 |", "| --- | ---: | --- |");
+  rows.push("", `## 迁移中的 DDL（${migrations.length} 项迁移）`, "", "只统计 SQLite 基线之后追加的迁移，序号沿用 user_version。每项可同时包含 DDL 和数据搬迁。下表按迁移项统计已展开的表达式索引、触发器体和生成模板。经对象字段或函数返回值拼入的片段可能未展开，其方言仍在来源字面量表和基线中计数。", "", "| 写法 | 迁移项数 | 迁移序号 |", "| --- | ---: | --- |");
   for (const { name } of SQLITE_PATTERNS) {
     const group = migrations.filter(e => e.sqlite.includes(name));
     if (group.length) rows.push(`| ${name} | ${group.length} | ${group.map(e => e.migration).join(", ")} |`);

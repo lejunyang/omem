@@ -7,7 +7,7 @@ import { describe, expect, it, vi } from "vitest";
 import { createRun, listRuns } from "../../../src/kernel/agent/run/runs.ts";
 import { threadMessages } from "../../../src/kernel/agent/session/threads.ts";
 import { callTool, issueToolToken, toolContextForToken } from "../../../src/agents/tools.ts";
-import { all, METRIC_ORIGIN_MIGRATION, one, openDb, run } from "../../../src/core/db.ts";
+import { all, one, run } from "../../../src/core/db.ts";
 import { saveContext } from "../../../src/loops/intake/listen.ts";
 import { collectDue, defineMetric, getMetric, listMetrics, metricLessons, metricPoints, metricText, readMetric, recordPoints, HOST_DROPPED, sweepMetricProposals } from "../../../src/context/metrics/metrics.ts";
 import { snapshotOmemUsage } from "../../../src/context/metrics/omem-usage.ts";
@@ -358,25 +358,6 @@ describe("where metrics come from and what the owner decides", () => {
     } finally {
       await server.close();
     }
-  });
-
-  it("migrates: work metrics defined before become proposals, omem's own count as kept", async () => {
-    const { mkdtempSync } = await import("node:fs");
-    const { tmpdir } = await import("node:os");
-    const { join } = await import("node:path");
-    const path = join(mkdtempSync(join(tmpdir(), "omem-metrics-")), "omem.db");
-    // The metrics table as it was before this migration, with three metrics in it; then the migration.
-    const db = openDb(path);
-    for (const c of ["why", "plan_ref", "defined_by", "defined_run", "confirmed_at", "dropped_at", "owner_note", "view"]) db.exec(`alter table metrics drop column ${c}`);
-    const at = new Date().toISOString();
-    for (const [id, source, status] of [["m1", "前端监控", "active"], ["m2", "埋点平台", "paused"], ["omem.runs", "omem", "active"]]) db.prepare("insert into metrics(id,name,source,query,status,created_at,updated_at) values(?,?,?,?,?,?,?)").run(id, id, source, "q", status, at, at);
-    db.exec(METRIC_ORIGIN_MIGRATION);
-    expect(db.prepare("select id, status, defined_by, confirmed_at is not null confirmed from metrics order by id").all().map((r) => ({ ...r }))).toEqual([
-      { id: "m1", status: "proposed", defined_by: "agent", confirmed: 0 },
-      { id: "m2", status: "paused", defined_by: "agent", confirmed: 0 },
-      { id: "omem.runs", status: "active", defined_by: "omem", confirmed: 1 },
-    ]);
-    db.close();
   });
 
   it("lists reports: files under 数据/报表/ and work files with charts, an item's and those under it", async () => {

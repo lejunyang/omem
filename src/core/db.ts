@@ -1,97 +1,17 @@
-import { closeSync, openSync, readSync, statSync } from "node:fs";
-import { dirname } from "node:path";
-import { backfillPulledRepositories, PULLED_REPOSITORIES_MIGRATION } from "../kernel/peers/pull-repos.ts";
-import { SITUATIONS_MIGRATION, SITUATION_CHAT_MIGRATION, SITUATION_RULE_NAME_MIGRATION, SITUATION_SPEAKER_MIGRATION, SITUATION_WATCH_MIGRATION } from "../loops/situations/schema.ts";
-import { migrateItemProviders } from "../context/items/provider-schema.ts";
-import { FILE_REFS_MIGRATION, FILE_REF_TOMBSTONES_MIGRATION } from "../kernel/db/file-refs.ts";
-import { HOOK_BODY_HASH_MIGRATION, HOOK_INBOX_MIGRATION } from "../kernel/modules/plugins/hooks/hook-schema.ts";
+import { closeSync, openSync, readFileSync, readSync, statSync } from "node:fs";
 import { DatabaseSync, type SQLInputValue, type SQLOutputValue, type FunctionOptions } from "node:sqlite";
 import { noteSync, sqlName } from "../kernel/base/diagnostics/loop-monitor.ts";
 import { SQL_RECORDING, recordSql, recordCall, recordIterator } from "../kernel/db/sql-record.ts";
 import { migrateModules } from "../kernel/modules/migrations.ts";
-import { v1To25 } from "../kernel/db/migrations/0001-0025.ts";
-import { FILL_WIKI_NODES, v26To65 } from "../kernel/db/migrations/0026-0065.ts";
-import { v66To110 } from "../kernel/db/migrations/0066-0110.ts";
-import { METRIC_ORIGIN_MIGRATION, v111To147 } from "../kernel/db/migrations/0111-0147.ts";
-import { MEMBER_CAPABILITIES_MIGRATION, METRIC_SERIES_INDEX, CHANGE_LEDGER_MIGRATION, v150To183 } from "../kernel/db/migrations/0150-0183.ts";
-import { v191To200 } from "../kernel/db/migrations/0191-0200.ts";
-import { v202To221 } from "../kernel/db/migrations/0202-0221.ts";
-import { v223To279 } from "../kernel/db/migrations/0223-0279.ts";
-import { v282 } from "../kernel/db/migrations/0282.ts";
-import { v283 } from "../kernel/db/migrations/0283.ts";
-import { v284 } from "../kernel/db/migrations/0284.ts";
-import { v285 } from "../kernel/db/migrations/0285.ts";
-import { v286 } from "../kernel/db/migrations/0286.ts";
-import { v287 } from "../kernel/db/migrations/0287.ts";
-import { v288 } from "../kernel/db/migrations/0288.ts";
-import { v289 } from "../kernel/db/migrations/0289.ts";
-import { v290 } from "../kernel/db/migrations/0290.ts";
-import { v291 } from "../kernel/db/migrations/0291.ts";
-import { v292 } from "../kernel/db/migrations/0292.ts";
-import { v293 } from "../kernel/db/migrations/0293.ts";
-import { v294 } from "../kernel/db/migrations/0294.ts";
-import { v295 } from "../kernel/db/migrations/0295.ts";
-import { v296 } from "../kernel/db/migrations/0296.ts";
 
-export { FILL_WIKI_NODES, METRIC_ORIGIN_MIGRATION };
+export const BASELINE_VERSION = 296;
+/** Append core migrations in order. The first entry upgrades the baseline to version 297. */
+export const migrations: readonly string[] = [];
+export const SCHEMA_VERSION = BASELINE_VERSION + migrations.length;
 
-/**
- * One SQLite file holds everything that is not a human-readable file:
- * sources and their chunks, the search index, memories, items, runs.
- * Wiki pages live as Markdown in the library (a Git repository); the
- * `pages` table is only their search projection.
- * Array positions are persisted in SQLite user_version and the PostgreSQL migration filenames.
- * Keep the existing order and append new core migrations at the end.
- */
-export const migrations: readonly string[] = [
-  ...v1To25,
-  ...v26To65,
-  ...v66To110,
-  ...v111To147,
-  FILE_REFS_MIGRATION,
-  FILE_REF_TOMBSTONES_MIGRATION,
-  ...v150To183,
-  SITUATIONS_MIGRATION,
-  `create table item_change_steps (
-     id text primary key, change_id text not null references item_changes(id) on delete cascade,
-     batch_id text not null, anchor text not null, item_id text not null, who text not null,
-     step text not null, done_when text not null, waiting_for text, check_at text, state text not null,
-     run_id text, ask_id text, result text, refs text, updated_at text not null);
-   create index item_change_steps_change on item_change_steps(change_id,id);
-   create index item_change_steps_batch on item_change_steps(batch_id,id);
-   create index item_change_steps_ready on item_change_steps(check_at,batch_id) where state in ('pending','waiting');`,
-  SITUATION_CHAT_MIGRATION,
-  SITUATION_RULE_NAME_MIGRATION,
-  HOOK_INBOX_MIGRATION,
-  HOOK_BODY_HASH_MIGRATION,
-  SITUATION_SPEAKER_MIGRATION,
-  ...v191To200,
-  PULLED_REPOSITORIES_MIGRATION,
-  ...v202To221,
-  SITUATION_WATCH_MIGRATION,
-  ...v223To279,
-  `alter table runs add column beneficiary_id text;
-   alter table runs add column identity_id text;
-   alter table runs add column payer_id text;`,
-  `create table ask_other_recipients (user_id text not null, ask_id text not null references asks(id) on delete cascade,
-    primary key(user_id,ask_id));
-   create index ask_other_by_ask on ask_other_recipients(ask_id);`,
-  ...v282,
-  ...v283,
-  ...v284,
-  ...v285,
-  ...v286,
-  ...v287,
-  ...v288,
-  ...v289,
-  ...v290,
-  ...v291,
-  ...v292,
-  ...v293,
-  ...v294,
-  ...v295,
-  ...v296,
-];
+export function sqliteUpgradeMessage(version: number): string {
+  return `这份库是第 ${version} 版，比基线（${BASELINE_VERSION}）旧；先用并基线之前的版本（dbece9793）打开一次升到 ${BASELINE_VERSION}`;
+}
 
 /**
  * The application's database handle. SQLite is `DatabaseSync` itself; an external database (PostgreSQL)
@@ -204,51 +124,40 @@ function walDetail(db: Db, start: number): string | undefined {
     : `WAL ${file}`;
 }
 
-/** `through` stops after that many migrations: only the PostgreSQL script generator (scripts/sql-pg-migration.ts) uses it. */
-export function openDb(path: string, options: { through?: number } = {}): Db {
-  const db = openSqliteFile(path);
-  // synchronous = NORMAL: in WAL mode a commit no longer waits for fsync (the WAL is synced at
-  // checkpoints); a power loss can drop the last commits but cannot corrupt the file.
-  // wal_autocheckpoint: core/wal-checkpoint.ts checkpoints in a worker thread every few seconds; the
-  // automatic checkpoint inside a commit (on this thread) is only the fallback that keeps the WAL
-  // bounded when that worker is not running (about 40 MB of 4 KB pages, instead of SQLite's 1000).
-  // journal_size_limit: a WAL that grew past 64 MB is cut back to it when it starts over.
-  db.exec("pragma journal_mode = wal; pragma foreign_keys = on; pragma busy_timeout = 5000; pragma synchronous = normal; pragma wal_autocheckpoint = 10000; pragma journal_size_limit = 67108864;");
-  sqliteFiles.set(db, path);
-  let version = (db.prepare("pragma user_version").get() as { user_version: number }).user_version;
-  // Plugin and operation branches used the first file-reference slot for their own schema.
-  if (version === migrations.indexOf(FILE_REFS_MIGRATION) + 1 &&
-      !db.prepare("select 1 from sqlite_schema where type='table' and name='stored_file_refs'").get()) {
-    version--;
-  }
-  // The egress branch used the ledger's version for egress_runs. Replay the ledger
-  // for those databases before applying the idempotent egress migration.
-  if (version === migrations.indexOf(CHANGE_LEDGER_MIGRATION) + 1 &&
-      !db.prepare("select 1 from sqlite_schema where type='table' and name='owner_choices'").get()) {
-    version--;
-  }
-  for (let i = version; i < (options.through ?? migrations.length); i++) {
-    db.exec("begin");
-    try {
-      // A capabilities database may already have migrated its observer role at the
-      // version main used for the metric series index. Supply that missing index once.
-      const fromCapabilitiesBranch = migrations[i] === MEMBER_CAPABILITIES_MIGRATION
-        && db.prepare("select 1 from sqlite_schema where type='table' and name='member_capability_overrides'").get();
-      db.exec(fromCapabilitiesBranch ? METRIC_SERIES_INDEX : migrations[i]);
-      if (migrations[i] === PULLED_REPOSITORIES_MIGRATION) backfillPulledRepositories(db, dirname(path));
-      db.exec(`pragma user_version = ${i + 1}`);
-      db.exec("commit");
-    } catch (error) {
-      db.exec("rollback");
-      throw error;
+/** `through` is an absolute core version. A peer snapshot must already have a version, even if empty. */
+export function openDb(path: string, options: { through?: number; snapshot?: boolean } = {}): Db {
+  const db = openSqliteFile(path, { timeout: 5000 });
+  try {
+    let version = sqliteOne<{ user_version: number }>(db, "pragma user_version")!.user_version;
+    // Changing journal_mode writes the file, so reject old databases first.
+    if (version < BASELINE_VERSION && (version !== 0 || options.snapshot || sqliteOne(db, "select 1 from sqlite_schema limit 1"))) {
+      throw new Error(sqliteUpgradeMessage(version));
     }
+    // synchronous = NORMAL: in WAL mode a commit no longer waits for fsync (the WAL is synced at
+    // checkpoints); a power loss can drop the last commits but cannot corrupt the file.
+    // wal_autocheckpoint: core/wal-checkpoint.ts checkpoints in a worker thread every few seconds; the
+    // automatic checkpoint inside a commit (on this thread) is only the fallback that keeps the WAL
+    // bounded when that worker is not running (about 40 MB of 4 KB pages, instead of SQLite's 1000).
+    // journal_size_limit: a WAL that grew past 64 MB is cut back to it when it starts over.
+    exec(db, "pragma journal_mode = wal; pragma foreign_keys = on; pragma synchronous = normal; pragma wal_autocheckpoint = 10000; pragma journal_size_limit = 67108864;");
+    sqliteFiles.set(db, path);
+    while (version < (options.through ?? SCHEMA_VERSION)) {
+      const next = version === 0 ? BASELINE_VERSION : version + 1;
+      const sql = version === 0
+        ? readFileSync(new URL("../kernel/db/baseline.sql", import.meta.url), "utf8").replaceAll("\r\n", "\n")
+        : migrations[version - BASELINE_VERSION];
+      tx(db, () => {
+        exec(db, sql);
+        exec(db, `pragma user_version = ${next}`);
+      });
+      version = next;
+    }
+    if (options.through === undefined) migrateModules(db);
+    return db;
+  } catch (error) {
+    db.close();
+    throw error;
   }
-  exec(db, `create table if not exists omem_module_versions (
-    module text primary key, version integer not null, updated_at text not null
-  )`);
-  if (options.through === undefined) try { migrateModules(db); } catch (error) { db.close(); throw error; } // no open handle left behind: the caller never got it
-  migrateItemProviders(db);
-  return db;
 }
 
 /** Join the caller's transaction when composing synchronous store operations. */

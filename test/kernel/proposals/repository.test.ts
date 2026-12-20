@@ -1,27 +1,19 @@
-import { mkdtempSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
-import { afterEach, expect, it, vi } from "vitest";
-import { all, migrations, one, openDb, run } from "../../../src/core/db.ts";
-import { v282 } from "../../../src/kernel/db/migrations/0282.ts";
+import { expect, it, vi } from "vitest";
+import { all, one, SCHEMA_VERSION } from "../../../src/core/db.ts";
 import { testApp, pgMode } from "../../helpers.ts";
 import type { App } from "../../../src/core/app.ts";
 import { decodeProposalCursor, insertProposal, listMergedProposals, listProposals,
   ProposalConflictError, readProposal, updateProposalState } from "../../../src/kernel/proposals/repository.ts";
 import type { Proposal, ProposalKind, ProposalQuery } from "../../../src/kernel/proposals/types.ts";
 
-const homes: string[] = [];
-afterEach(() => { for (const home of homes.splice(0)) rmSync(home, { recursive: true, force: true }); });
-function home() { const dir = mkdtempSync(join(tmpdir(), "omem-proposals-")); homes.push(dir); return dir; }
-
 it("新库直接有提议表，只有两个业务索引", () => {
   const app = testApp();
   try {
     expect(all(app.db, "select * from proposals")).toEqual([]);
     if (pgMode) {
-      expect(one(app.db, "select version from omem_schema_version")).toEqual({ version: migrations.length });
+      expect(one(app.db, "select version from omem_schema_version")).toEqual({ version: SCHEMA_VERSION });
     } else {
-      expect(one(app.db, "pragma user_version")).toEqual({ user_version: migrations.length });
+      expect(one(app.db, "pragma user_version")).toEqual({ user_version: SCHEMA_VERSION });
       expect(all<{ name: string }>(app.db, "select name from sqlite_schema where type='index' and tbl_name='proposals' and sql is not null order by name")
         .map(row => row.name)).toEqual(["proposals_kind_time", "proposals_state_time"]);
     }
@@ -151,24 +143,4 @@ it.each([1, 2, 3, 4, 7, 200])("两路原表加新表按时间、kind、id 稳定
     expect((await listMergedProposals(app, [left, right], { limit, kind: "middle" }, caller)).entries.every(p => p.ref.kind === "middle")).toBe(true);
     expect((await listMergedProposals(app, [left, right], { limit, state: "expired" }, caller))).toEqual({ entries: [], next: null });
   } finally { app.db.close(); }
-});
-
-// The version that added the proposals table; later core migrations are not part of this upgrade.
-const PROPOSALS = migrations.indexOf(v282[0]) + 1;
-
-it("SQLite 从上一版升级，只新增提议表和索引，旧表及数据原样保留", () => {
-  const path = join(home(), "old.sqlite");
-  const old = openDb(path, { through: PROPOSALS - 1 });
-  run(old, "insert into kv(key,value) values('proposal-fixture','kept')");
-  const before = all(old, "select type,name,tbl_name,sql from sqlite_schema order by type,name");
-  old.close();
-  const upgraded = openDb(path, { through: PROPOSALS });
-  try {
-    expect(all(upgraded, "select type,name,tbl_name,sql from sqlite_schema where tbl_name <> 'proposals' order by type,name")).toEqual(before);
-    expect(one(upgraded, "select value from kv where key='proposal-fixture'")).toEqual({ value: "kept" });
-    expect(all(upgraded, "select * from proposals")).toEqual([]);
-    expect(one(upgraded, "pragma user_version")).toEqual({ user_version: PROPOSALS });
-  } finally { upgraded.close(); }
-  const reopened = openDb(path, { through: PROPOSALS });
-  try { expect(all(reopened, "select * from proposals")).toEqual([]); } finally { reopened.close(); }
 });

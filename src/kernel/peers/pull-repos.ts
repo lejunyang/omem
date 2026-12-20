@@ -1,29 +1,14 @@
-import { stmt, all, one, run } from "../../core/db.ts";
+import { stmt, one, run } from "../../core/db.ts";
 import { cpSync, existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
-import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
+import { basename, isAbsolute, join, relative, resolve, sep } from "node:path";
 import type { DatabaseSync } from "node:sqlite";
 import { git } from "../../core/git.ts";
-
-export const PULLED_REPOSITORIES_MIGRATION = `create table pulled_repositories (
-  space_id text not null references spaces(id) on delete cascade,
-  checkout text not null, primary key(space_id, checkout)
-);`;
 
 type PulledRepository = { space: string; checkout: string };
 
 export function registerPulledRepositories(db: DatabaseSync, copies: PulledRepository[]) {
   const insert = stmt(db, "insert into pulled_repositories(space_id, checkout) values(?, ?) on conflict do nothing");
   for (const copy of copies) insert.run(copy.space, copy.checkout);
-}
-
-/** Older pulls recorded the remote root on the space only when they adopted its checkout. */
-export function backfillPulledRepositories(db: DatabaseSync, home: string) {
-  const spaces = all(db, `select id, root_path from spaces where kind='repo' and root_path is not null
-    and json_type(settings, '$.remoteRootPath')='text'`) as { id: string; root_path: string }[];
-  const pulled = resolve(home, "repos", "pulled");
-  registerPulledRepositories(db, spaces.filter(s => dirname(s.root_path) === pulled
-    && existsSync(join(s.root_path, ".git", "omem-pull-revision")))
-    .map(s => ({ space: s.id, checkout: basename(s.root_path) })));
 }
 
 type Repository = { key: string; root: string; target: string | null; space: string | null; parent?: string | null; subpath?: string | null; origin?: string | null; branch: string | null; head: string | null; revision: string };

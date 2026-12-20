@@ -1,5 +1,5 @@
 import { expect, it } from "vitest";
-import { all, exec, migrations, openDb, run } from "../../../src/core/db.ts";
+import { all, openDb, run } from "../../../src/core/db.ts";
 
 const seed = `insert into model_sends(day,site,task,provider,model,outcome,sends,tokens_in,tokens_out) values
   ('2026-12-19','agent','ingest:ingest','demo','m1','ok',3,30,6),
@@ -10,11 +10,10 @@ const next = `insert into model_sends(day,site,task,lane,provider,model,outcome,
 const totals = `select lane, count(*) as rows, sum(sends) as sends, sum(tokens_in) as input, sum(tokens_out) as output
   from model_sends group by lane order by lane`;
 
-it("SQLite 0288 升至 0289 保留原计数，旧行与同日同任务的新通道分开累计", () => {
-  const db = openDb(":memory:", { through: 288 });
+it("SQLite 同日同任务的空通道和指定通道分开累计", () => {
+  const db = openDb(":memory:");
   try {
     run(db, seed);
-    exec(db, migrations[288]);
     run(db, next);
     expect(all(db, totals)).toEqual([
       { lane: "", rows: 3, sends: 6, input: 42, output: 9 },

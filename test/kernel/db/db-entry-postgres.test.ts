@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { Worker } from "node:worker_threads";
 import { App } from "../../../src/core/app.ts";
 import { loadConfig } from "../../../src/core/config.ts";
-import { all, dbBackend, inTx, migrations, one, openDb, run, sqliteAll, SqliteOnlyError, tx, type Db } from "../../../src/core/db.ts";
+import { all, dbBackend, inTx, migrations, one, openDb, run, SCHEMA_VERSION, sqliteAll, SqliteOnlyError, tx, type Db } from "../../../src/core/db.ts";
 import { databaseTarget } from "../../../src/kernel/db/database.ts";
 import { ensurePersonalSpace, createSpace, spaceContent } from "../../../src/core/spaces.ts";
 import { closeReadProcess } from "../../../src/context/search/read-process.ts";
@@ -31,10 +31,10 @@ import { postgresSkipReason, startPostgres, type TestPostgres } from "../../post
 // No PostgreSQL needed: what keeps the PostgreSQL structure in step with the SQLite migrations.
 describe("PostgreSQL structure versions", () => {
   it("has the baseline at the current SQLite version and an upgrade script for every later migration", () => {
-    expect(baselineVersion(), "schema/postgres/baseline.sql 落后于 migrations：运行 node scripts/sql-pg-schema.ts").toBe(migrations.length);
+    expect(baselineVersion(), "schema/postgres/baseline.sql 落后于 SQLite 结构版本：运行 node scripts/sql-pg-schema.ts").toBe(SCHEMA_VERSION);
     const missing = missingMigrationScripts();
     expect(missing, `缺 PostgreSQL 升级脚本：${missing.map(v => `${MIGRATION_GENERATOR} ${v}`).join("；")}，补完 TODO 后提交 schema/postgres/migrations/`).toEqual([]);
-    expect(POSTGRES_FIRST_VERSION).toBeLessThanOrEqual(migrations.length);
+    expect(POSTGRES_FIRST_VERSION).toBeLessThanOrEqual(SCHEMA_VERSION);
   });
   it("reports the missing version even if a later script exists", () => {
     const dir = mkdtempSync(join(tmpdir(), "omem-pg-gap-"));
@@ -62,10 +62,14 @@ describe("PostgreSQL structure versions", () => {
     } finally { db.close(); rmSync(dir, { recursive: true, force: true }); }
   });
   it("derives an upgrade script from two generated structures and the translated data statements", () => {
-    const { sql, manual } = generateMigration(264);
-    expect(manual).toEqual([]);
-    expect(sql).toContain('alter table "session_cleanup" add column "command" text;');
-    expect(sql).toMatch(/update session_cleanup set attempts = 0/);
+    const chain = migrations as string[];
+    chain.push("alter table session_cleanup add column note text; update session_cleanup set attempts = 0 where note is null;");
+    try {
+      const { sql, manual } = generateMigration(SCHEMA_VERSION + 1);
+      expect(manual).toEqual([]);
+      expect(sql).toContain('alter table "session_cleanup" add column "note" text;');
+      expect(sql).toMatch(/update session_cleanup set attempts = 0/);
+    } finally { chain.pop(); }
   }, 60000);
 });
 
@@ -109,7 +113,7 @@ describe.skipIf(!!reason)("service entry on PostgreSQL", () => {
   it("initializes an empty database once, then the service opens it", () => {
     mainHome = home(db.entry);
     const result = initPostgres(loadConfig(mainHome), mainHome);
-    expect(result).toMatchObject({ version: migrations.length, ranking: { ranking: "bm25" } });
+    expect(result).toMatchObject({ version: SCHEMA_VERSION, ranking: { ranking: "bm25" } });
     expect(() => initPostgres(loadConfig(mainHome), mainHome)).toThrow(/已经初始化过/);
     main = open(mainHome);
     expect(dbBackend(main.db)).toBe("postgres");
@@ -129,7 +133,7 @@ describe.skipIf(!!reason)("service entry on PostgreSQL", () => {
   it("逐版提交，失败只回滚该版，两个升级者读到同一版本时只执行一次", () => {
     const dir = home(db.spare), settings = loadConfig(dir);
     const driver = postgresDriver(dir, settings), other = postgresDriver(dir, settings);
-    const base = migrations.length, first = base + 1, second = base + 2;
+    const base = SCHEMA_VERSION, first = base + 1, second = base + 2;
     mkdirSync(join(dir, "migrations"));
     copyFileSync(join(schemaDir(), "compat.sql"), join(dir, "compat.sql"));
     writeFileSync(migrationPath(first, dir), "create table probe(n integer); insert into probe values (1);");
@@ -212,28 +216,28 @@ describe.skipIf(!!reason)("service entry on PostgreSQL", () => {
 
   it("checks the structure version at start and upgrades with the scripts", () => {
     main.db.close();
-    pg.psql(`update omem_schema_version set version = ${migrations.length - 1}`, db.entry);
-    expect(() => App.open(mainHome)).toThrow(new RegExp(`结构版本是 ${migrations.length - 1}，这一版 omem 需要 ${migrations.length}.*omem setup database --migrate`));
+    pg.psql(`update omem_schema_version set version = ${SCHEMA_VERSION - 1}`, db.entry);
+    expect(() => App.open(mainHome)).toThrow(new RegExp(`结构版本是 ${SCHEMA_VERSION - 1}，这一版 omem 需要 ${SCHEMA_VERSION}.*omem setup database --migrate`));
     const dir = mkdtempSync(join(tmpdir(), "omem-pg-scripts-")); homes.push(dir);
     mkdirSync(join(dir, "migrations"));
     copyFileSync(join(schemaDir(), "compat.sql"), join(dir, "compat.sql"));
     const bare = postgresDriver(mainHome, loadConfig(mainHome));
     try { expect(() => migrateSchema(bare, { dir })).toThrow(/缺少 PostgreSQL 升级脚本/); } finally { bare.close(); }
-    writeFileSync(migrationPath(migrations.length, dir), "begin;\ncreate table pg_entry_probe(id integer);\ncommit;\n");
+    writeFileSync(migrationPath(SCHEMA_VERSION, dir), "begin;\ncreate table pg_entry_probe(id integer);\ncommit;\n");
     // A database from an older release: a compat function this one added is missing, another has an old body.
     pg.psql("drop function omem_compat.truth(text); create or replace function omem_compat.now_ms() returns text language sql stable as $$ select 'old' $$;", db.entry);
     const driver = postgresDriver(mainHome, loadConfig(mainHome));
     try {
-      expect(migrateSchema(driver, { dir })).toEqual({ from: migrations.length - 1, to: migrations.length, applied: [migrations.length] });
+      expect(migrateSchema(driver, { dir })).toEqual({ from: SCHEMA_VERSION - 1, to: SCHEMA_VERSION, applied: [SCHEMA_VERSION] });
       expect(driver.native("select omem_compat.truth('1') as t, omem_compat.now_ms() <> 'old' as fresh")[0]).toEqual({ t: 1, fresh: 1 });
       expect(migrateSchema(driver, { dir }).applied).toEqual([]);
-      expect(readSchemaState(driver)).toMatchObject({ kind: "versioned", version: migrations.length });
-      expect(driver.native("select version from omem_schema_migrations").map(r => r.version)).toEqual([migrations.length]);
+      expect(readSchemaState(driver)).toMatchObject({ kind: "versioned", version: SCHEMA_VERSION });
+      expect(driver.native("select version from omem_schema_migrations").map(r => r.version)).toEqual([SCHEMA_VERSION]);
       expect(driver.native("select to_regclass('pg_entry_probe') is not null as present")[0].present).toBe(1);
     } finally { driver.close(); }
-    pg.psql(`update omem_schema_version set version = ${migrations.length + 1}`, db.entry);
+    pg.psql(`update omem_schema_version set version = ${SCHEMA_VERSION + 1}`, db.entry);
     expect(() => App.open(mainHome)).toThrow(/比这一版 omem（\d+）新；先升级 omem/);
-    pg.psql(`update omem_schema_version set version = ${migrations.length}`, db.entry);
+    pg.psql(`update omem_schema_version set version = ${SCHEMA_VERSION}`, db.entry);
     main = open(mainHome);
     expect(one(main.db, "select id from spaces where id='personal'")).toEqual({ id: "personal" });
   }, 120000);

@@ -222,11 +222,11 @@ describe("隐式身份线索", () => {
     expect(r.findings.map(f => [f.type, f.migration])).toEqual([["sql-owner", true], ["sql-personal", false], ["sql-owner", false]]);
   });
 
-  it("内核拆出的批量和单版迁移仍算历史 SQL，同名业务文件照常复核", () => {
+  it("内核基线、批量和单版迁移都算历史 SQL，同名业务文件照常复核", () => {
     const sql = parse("export const v1To25 = [\"alter table t add user_id text default 'owner'\"];");
-    for (const file of ["src/kernel/db/migrations/0001-0025.ts", "src/kernel/db/migrations/0282.ts"])
+    for (const file of ["src/kernel/db/baseline.sql", "src/kernel/db/migrations/0001-0025.ts", "src/kernel/db/migrations/0282.ts"])
       expect(scanImplicit(sql, file).findings).toMatchObject([{ type: "sql-owner", migration: true }]);
-    for (const file of ["src/context/wiki/0001-0025.ts", "src/kernel/db/migrations/check.ts"])
+    for (const file of ["src/context/wiki/baseline.sql", "src/context/wiki/0001-0025.ts", "src/kernel/db/migrations/check.ts"])
       expect(scanImplicit(sql, file).findings).toMatchObject([{ type: "sql-owner", migration: false }]);
   });
 

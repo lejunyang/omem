@@ -131,8 +131,8 @@ export function sqlFindings(sql: string) {
 }
 
 function migration(node: ts.Node, file: string) {
-  // Core schema batches moved from the migrations array to numbered files.
-  if (/^src\/kernel\/db\/migrations\/\d{4}(?:-\d{4})?\.ts$/.test(file)) return true;
+  // The baseline carries the same historical defaults as the numbered migrations.
+  if (file === "src/kernel/db/baseline.sql" || /^src\/kernel\/db\/migrations\/\d{4}(?:-\d{4})?\.ts$/.test(file)) return true;
   for (let n = node.parent; n; n = n.parent) {
     if (ts.isVariableDeclaration(n) || ts.isPropertyAssignment(n)) return /^(?:migrations|[A-Z_]+_MIGRATION)$/.test(n.name.getText());
   }

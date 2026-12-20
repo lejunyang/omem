@@ -45,8 +45,6 @@
     "src/kernel/asks/owner-notification-knowledge.ts",
     "src/kernel/base/message-origins.ts",
     "src/kernel/channels/citations.ts",
-    "src/kernel/db/file-refs.ts",
-    "src/kernel/db/migrations/0026-0065.ts",
     "src/kernel/db/storage-scan.ts",
     "src/kernel/identity/chat-readers.ts",
     "src/kernel/identity/stored-files.ts",

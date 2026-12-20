@@ -1,6 +1,5 @@
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { storeConnection } from "../../../src/kernel/identity/vault.ts";
-import { migrateItemProviders } from "../../../src/context/items/provider-schema.ts";
 import { answerAsk, getAsk } from "../../../src/kernel/asks/asks.ts";
 import { all } from "../../../src/core/db.ts";
 import { addMember, createApiToken, createUser } from "../../../src/core/users.ts";
@@ -15,7 +14,7 @@ import { deliverPluginEvents } from "../../../src/kernel/modules/plugins/hooks/e
 import { replaceSubscriptions } from "../../../src/kernel/modules/plugins/hooks/event-store.ts";
 import type { ExternalItem, ItemProvider, PluginEventV1, Subscription } from "../../../src/kernel/modules/plugins/types.ts";
 import { startServer } from "../../../src/app/http/server.ts";
-import { sqliteOnly, testApp } from "../../helpers.ts";
+import { testApp } from "../../helpers.ts";
 
 const ext = { key: "a", url: "https://example.org/items/a", title: "检查库存", status: "open", revision: "1", updatedAt: "2026-11-01T00:00:00Z" };
 let app: ReturnType<typeof testApp>;
@@ -254,27 +253,6 @@ it("includes the provider URL in created and status events without the imported 
     { type: "item.created", data: { links: [ext.url] } }, { type: "item.status", data: { links: [ext.url] } },
   ]);
   expect(bodies.join("")).not.toContain(items[0].summary);
-});
-
-it.skipIf(sqliteOnly("从旧版 SQLite 文件迁移"))("migrates the first legacy mapping and its pending write on reopen", () => {
-  const a = configureTarget(app, "owner", config);
-  const b = configureTarget(app, "owner", { ...config, target: "second" });
-  const original = upsertItem(app, undefined, { title: "初次导入" });
-  const duplicate = upsertItem(app, undefined, { title: "重复导入" });
-  app.db.exec(`drop table item_provider_writes;
-    drop table external_item_links;
-    create table item_provider_links(item_id text primary key, target_id text, external_key text, synced_at text, snapshot text, dismissed integer);
-    create table item_provider_writes(id text primary key, item_id text references item_provider_links(item_id), status text, revision text, ask_id text, state text, error text);`);
-  for (const [target, item] of [[a, original], [b, duplicate]] as const) {
-    app.db.prepare("insert into item_provider_links values(?,?,'a','2026-11-21',?,0)").run(item.id, target.id, JSON.stringify(ext));
-    app.db.prepare("insert into item_provider_writes values(?,?,'closed','1',null,'failed','无法连接')").run(target.id, item.id);
-  }
-  migrateItemProviders(app.db);
-  migrateItemProviders(app.db);
-  expect(all(app.db, "select item_id,revision,error from external_item_links")).toEqual([{ item_id: original.id, revision: "1", error: "无法连接" }]);
-  expect(all(app.db, "select item_id from item_provider_writes")).toEqual([{ item_id: original.id }]);
-  expect(ids()).toHaveLength(2);
-  expect(all(app.db, "pragma foreign_key_check")).toEqual([]);
 });
 
 it("rejects oversized provider fields before saving items or advancing the page", async () => {
