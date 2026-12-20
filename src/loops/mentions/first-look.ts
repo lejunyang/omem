@@ -1,14 +1,16 @@
 import type { App } from "../../core/app.ts";
 import { createRun, getRun, setRunOutput, type Run } from "../../kernel/agent/run/runs.ts";
-import { noteHandling as noteLedger, noteVerdict, noteYield, singleReply } from "../../kernel/runs/handling.ts";
+import { noteLadderHeld, sharedLadder, takeLadder } from "../../kernel/runs/ladder.ts";
+import { noteLookVerdict } from "../../kernel/agent/first-look/first-look-claims.ts";
+import { noteYield, singleReply } from "../../kernel/runs/handling.ts";
 import { notify } from "../../kernel/asks/notify.ts";
 import { requireHostRun } from "../../kernel/identity/space-jobs.ts";
 import { truncate } from "../../core/util.ts";
-import { resumeDirections, unfinishedText, type FirstLookInput, type LookMessage, type Outcome } from "../rules/listen/first-look.ts";
+import { resumeDirections, unfinishedText, type FirstLookInput, type LookMessage, type Outcome } from "../../kernel/agent/first-look/first-look.ts";
 import { probesText, type ProbeResult } from "../rules/probes/probes.ts";
 import { mentionChannel, type MentionChannel, type MentionMessage } from "./channel.ts";
 import { cardLinks, mentionInfo, replyMode, ruleTook, startHandling, type MentionRunInput } from "./mentions.ts";
-import { mentionReplyClaims } from "./handling.ts";
+import { mentionReplyClaims, capNote, spend, shortReminder } from "./handling.ts";
 import { mentionTitle, ownerText, pointText } from "./wording.ts";
 import { afterPreempted } from "./reply-ladder.ts";
 import { noteDraft, noteHandling as noteSample, noteOwnerAnswered, ownerAnswered } from "./reply-learn.ts";
@@ -18,7 +20,7 @@ export { resumeDirections };
 
 /**
  * 帮你回复 for 有人找你 (setting `mentions.firstLook`, docs/v2/loops/first-look.md “有人找你”): after the triage
- * chose a handling, the fast first look (rules/first-look.ts, a run of kind first-look) goes first. It
+ * chose a handling (or a reminder on the shared ladder), the fast first look goes first. It
  * reads what the triage gathered and answers within its budget:
  *
  * - answered: the reminder, the reply drafted under it (the 有人找你 draft card, mention-reply.ts) when the
@@ -40,7 +42,7 @@ const BRIEF_PARTS = ["发送人", PEOPLE_CHATS, "本人的分诊说明", "本人
 const whereOf = (input: Pick<MentionRunInput, "chatKind" | "chatName">, sender: string) => (input.chatKind === "p2p" ? `和 ${sender} 的私聊` : `群「${input.chatName}」`);
 const handlerName = (t: Triage) => (t.handler === "assistant" ? "主助手" : t.handler);
 
-/** Queue the fast look in place of the handling (mentions.ts, after the triage said handle). */
+/** Queue the fast look in place of the handling (mentions.ts, after the triage). */
 export function queueMentionLook(app: App, channel: MentionChannel, from: { id: string; spaceId: string | null }, input: MentionRunInput, open: MentionMessage[], t: Triage, material: Record<string, string>): Run {
   const { userId, runSpace } = requireHostRun(app, from.id);
   const last = open[open.length - 1];
@@ -58,13 +60,13 @@ export function queueMentionLook(app: App, channel: MentionChannel, from: { id: 
     messages: open.map((m): LookMessage => ({ id: m.id, text: m.text, sender: m.sender, topicId: m.topicId, at: new Date(m.atMs).toISOString() })),
     brief,
     probes: typeof firstLook === "boolean" ? [] : firstLook.probes,
-    to: "dm",
+    to: sharedLadder(app, userId) && input.chatKind === "group" ? app.config.mentions.to : "dm",
     direct: false,
     ...(material["前后的聊天"] ? { discussion: material["前后的聊天"] } : {}),
     // As the handling: every space the owner can read.
     spaces: null,
     mention: mentionInfo(channel, input, open, reply, t.urgency, t.what, from.id),
-    mentionLook: { input, triage: t, from },
+    mentionLook: { input, triage: t.action === "notify" ? { ...t, canProgress: false } : t, from },
   };
   const r = createRun(app, {
     kind: "first-look",
@@ -102,14 +104,27 @@ export function handOffMentionLook(app: App, input: FirstLookInput, looked: stri
   return { runId: h.id, detail: `交给${handlerName(ml.triage)}接着查（${h.id}）` };
 }
 
+/** 快看占一份处理次数。快看转交的深查和它共用这份次数。 */
+export function admitMentionLook(app: App, r: Run, input: FirstLookInput, messages: LookMessage[], level: "quick" | "deep" | "direct") {
+  const allowed = level === "deep" ? takeLadder(app, input.userId, level)
+    : spend(app, "handle", level === "direct" ? undefined : { userId: input.userId, kind: level });
+  if (allowed === true) return true;
+  if (level === "direct") noteLadderHeld(app, input.userId, "quick");
+  const m = input.mention!, ml = input.mentionLook!;
+  const note = allowed === "total" || level === "deep"
+    ? `今天的${level === "quick" ? "快看" : "深查"}次数已到上限，只发简短提醒` : capNote(app, "handle", true);
+  const open = mentionChannel(m.channel).messages(app, messages.map(x => x.id));
+  shortReminder(app, ml.input, open, ml.from.id, { note, what: pointText(messages.at(-1)!.text), urgency: m.urgency });
+  noteLookVerdict(app, r, input, messages, "notify");
+  return false;
+}
+
 /** The look ended (firstLookRun): tell the owner, say nothing, or hand on to the handling. */
-export async function settleMentionLook(app: App, r: Run, input: FirstLookInput, messages: LookMessage[], o: Outcome, results: ProbeResult[]): Promise<{ to: "dm" | "none"; why: string[]; deep?: { runId: string; detail: string } }> {
+export async function settleMentionLook(app: App, r: Run, input: FirstLookInput, messages: LookMessage[], o: Outcome, results: ProbeResult[]): Promise<{ to: "dm" | "ephemeral" | "none"; why: string[]; outcome?: "notify"; deep?: { runId: string; detail: string } }> {
   const { userId } = requireHostRun(app, r.id);
   const m = input.mention!;
   const ml = input.mentionLook!;
-  const recordOutcome = () => {
-    for (const x of messages) noteVerdict(app, { event: x.id, actor: "mention", stage: "first-look", verdict: o.outcome, runId: r.id });
-  };
+  const recordOutcome = () => noteLookVerdict(app, r, input, messages, o.outcome);
   const claims = mentionReplyClaims(app, userId, m.channel, m.messageIds);
   if (claims.blocked) {
     recordOutcome();
@@ -124,10 +139,11 @@ export async function settleMentionLook(app: App, r: Run, input: FirstLookInput,
   }
   if (o.outcome === "quiet") {
     claims.release();
-    for (const x of messages) noteLedger(app, { event: x.id, actor: "mention", decision: "ignored", verdict: o.outcome, runId: r.id, reason: `帮你回复：不用告诉本人${o.text ? `（${truncate(o.text, 120)}）` : ""}` });
+    noteLookVerdict(app, r, input, messages, o.outcome, { decision: "ignored", reason: `帮你回复：不用告诉本人${o.text ? `（${truncate(o.text, 120)}）` : ""}` });
     return { to: "none", why: ["帮你回复认为对方不用回、本人也不用知道，没有提醒"] };
   }
   if (o.outcome === "escalate") {
+    if (!admitMentionLook(app, r, input, messages, "deep")) return { to: "none", outcome: "notify", why: ["深查已到上限，改发简短提醒"] };
     recordOutcome();
     const deep = handOffMentionLook(app, input, lookedText(o, results));
     if (!deep) return { to: "none", why: ["消息已经不在了，没有接着查"] };
@@ -178,6 +194,6 @@ export async function settleMentionLook(app: App, r: Run, input: FirstLookInput,
     return { to: "none", why: [`提醒没有发出：${truncate((e as Error).message, 120)}`] };
   }
   if (self) recordOutcome();
-  else for (const x of messages) noteLedger(app, { event: x.id, actor: "mention", decision: o.outcome === "owner" ? "handed" : "drafted", verdict: o.outcome, runId: r.id, reason: o.outcome === "owner" ? "帮你回复：要本人定" : `帮你回复给本人看了${draft ? "，附了拟好的回复" : ""}` });
-  return { to: "dm", why: self ? ["你已经在那里自己回了：不附回复草稿，结论放进汇总"] : draft || o.outcome === "owner" ? [] : ["本人没开回复对方，回复写在提醒里"] };
+  else noteLookVerdict(app, r, input, messages, o.outcome, { decision: o.outcome === "owner" ? "handed" : "drafted", reason: o.outcome === "owner" ? "帮你回复：要本人定" : `帮你回复给本人看了${draft ? "，附了拟好的回复" : ""}` });
+  return { to: !draft && input.to === "ephemeral" ? "ephemeral" : "dm", why: self ? ["你已经在那里自己回了：不附回复草稿，结论放进汇总"] : draft || o.outcome === "owner" ? [] : ["本人没开回复对方，回复写在提醒里"] };
 }

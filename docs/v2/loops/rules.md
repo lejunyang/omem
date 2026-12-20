@@ -84,6 +84,8 @@
 - `probe` 和 `script` 的输出交给后面的动作：Agent 动作的任务、`check` 的材料、`notify` 和 `forward` 的正文，截短后放在 ```` ```text ```` 代码块里。`script` 要批准时照旧排队，拿不到输出；`approval.by = none` 且后面用得到输出时当场执行。输出随 `delay` 带过去，`wait-message` 之后不带。
 - `agent` 动作的 `firstLook`（开关）、`probes`（预查名）、`firstTo`（`chat` / `dm` / `ephemeral`）：先跑预查，再由快模型帮你回复，答完了就不起这个 Agent，只有要接着查时才起，任务里带上预查输出和帮你回复的结论。第一条在群里只在 `reply` 为 `auto` / `silent` 时；每条规则每天先看 30 次，超过走原路径。
 
+**`shared` 下**，快看给出答案后直接按 `firstTo` 和回复权限发卡。`firstLook.ruleCanContinue` 默认开。每条规则的 `firstLook.rulePerDay` 和本人的快看总数先到哪个就停在哪个，随后按原动作尝试深查。深查总数用完，这次动作记下原因。本人点“接着查”仍能查。
+
 ### 文档变化规则
 
 “《差旅报销制度》有人改了、在里面 @ 我时提醒我”：触发 `doc`，`trigger.docs` 写这篇的链接，条件 `change.mentionsOwner is true`，动作通知本人。实现在 `src/adapters/channels/lark/docs/lark-doc-events.ts`。

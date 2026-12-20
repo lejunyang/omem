@@ -9,7 +9,7 @@ import { addMaterials } from "../../../src/context/items/work/materials.ts";
 import { itemRunContext } from "../../../src/context/items/item-role.ts";
 import { setParent } from "../../../src/context/items/parent.ts";
 import { upsertItem } from "../../../src/context/items/store.ts";
-import { lookContext } from "../../../src/loops/rules/listen/first-look.ts";
+import { lookContext } from "../../../src/kernel/agent/first-look/first-look.ts";
 import { chatsOfSources, peopleChatsContext, readerFor, subjectsOfItems } from "../../../src/context/sources/run-context.ts";
 import { noteIngestRead, upsertSource } from "../../../src/context/sources/store.ts";
 import { writePage } from "../../../src/context/wiki/store.ts";

@@ -3,7 +3,7 @@ import { one } from "../../../../core/db.ts";
 import { HttpError } from "../../../../core/util.ts";
 import { registerProbeProposalChannel, decideProposal, type Proposal } from "../../../../loops/rules/probes/probes.ts";
 import { registerRuleScriptChannel, scriptTrigger, decideScript, type ScriptInput, type ScriptDecision } from "../../../../loops/rules/script.ts";
-import { canContinue, continueFromCard, decideCard, registerFirstLookChannel, DIRECTION_FIELD } from "../../../../loops/rules/listen/first-look.ts";
+import { canContinue, continueFromCard, decideCard, registerFirstLookChannel, DIRECTION_FIELD } from "../../../../kernel/agent/first-look/first-look.ts";
 import { OWNER } from "../../../../core/users.ts";
 import { larkOpenIdOf } from "../identity/open-id.ts";
 import { scriptCard, proposalCard, firstLookCard, firstLookQuote, continueForm } from "../cards/renderers/rules-cards.ts";
@@ -27,7 +27,7 @@ export function appendMentionContinue(app: App, runId: string | null | undefined
   (card.body as { elements: unknown[] }).elements.push(...(form.body as { elements: unknown[] }).elements);
   return owner;
 }
-export type { CardBody, Buttons, CardDecision, LookMessage } from "../../../../loops/rules/listen/first-look.ts";
+export type { CardBody, Buttons, CardDecision, LookMessage } from "../../../../kernel/agent/first-look/first-look.ts";
 
 registerFirstLookChannel("lark", {
   userId(app, userId, bot) {
@@ -48,7 +48,7 @@ registerFirstLookChannel("lark", {
     return { messageId: res.messageId, interactionId };
   },
   reply: (_app, target, text) => sendLark({ ...target, inThread: true, purpose: "answer" }, { markdown: text }),
-  interaction: (app, id) => getInteraction(app, id) as ReturnType<import("../../../../loops/rules/listen/first-look.ts").FirstLookChannel["interaction"]>,
+  interaction: (app, id) => getInteraction(app, id) as ReturnType<import("../../../../kernel/agent/first-look/first-look.ts").FirstLookChannel["interaction"]>,
   async edit(messageId, body, buttons, note, bot) {
     await updateLarkCard(messageId, buildCard(firstLookCard(body, buttons, DIRECTION_FIELD, note) as never), bot);
   },

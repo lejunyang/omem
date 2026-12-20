@@ -1,17 +1,21 @@
 import type { App } from "../../../core/app.ts";
-import type { Run } from "../../../kernel/agent/run/runs.ts";
-import { noteVerdict, replyBatch } from "../../../kernel/runs/handling.ts";
-import type { FirstLookInput, LookMessage, OutcomeKind } from "./first-look.ts";
+import type { Run } from "../run/runs.ts";
+import { noteHandling, noteVerdict, replyBatch, type Verdict, type HandlingDecision } from "../../runs/handling.ts";
+import type { FirstLookInput, LookMessage } from "./first-look.ts";
 
 export function lookEntry(input: FirstLookInput, source: FirstLookInput["source"]) {
   return { actor: source === "listen" ? "watch" : source,
     by: input.rule?.id ?? input.listen?.contextId ?? input.situation?.contextId } as const;
 }
 
-export function noteLookVerdict(app: App, r: Run, input: FirstLookInput, messages: LookMessage[], verdict: OutcomeKind | null) {
+export function noteLookVerdict(app: App, r: Run, input: FirstLookInput, messages: LookMessage[], verdict: Verdict | null, handling?: { decision: HandlingDecision; reason: string }) {
   const events = messages.map(m => m.id);
   if (!events.length && input.situation) events.push(String(input.situation.event.key ?? `situation:${input.situation.instanceId}`));
-  for (const event of events) noteVerdict(app, { ...lookEntry(input, input.source), event, stage: "first-look", verdict, runId: r.id });
+  for (const event of events) {
+    const entry = { ...lookEntry(input, input.source), event, verdict, runId: r.id };
+    if (handling) noteHandling(app, { ...entry, ...handling });
+    else noteVerdict(app, { ...entry, stage: "first-look" });
+  }
 }
 
 // 规则交给持续跟进时仍由规则认领。入口自己的快看和深查沿用同一个答复者。

@@ -8,6 +8,7 @@ import { notify } from "../../kernel/asks/notify.ts";
 import { hostAccount, requireHostRun } from "../../kernel/identity/space-jobs.ts";
 import { HttpError, truncate, webLink } from "../../core/util.ts";
 import { createRun, getRun, setRunOutput } from "../../kernel/agent/run/runs.ts";
+import { takeLadder } from "../../kernel/runs/ladder.ts";
 import { noteYield, replyBatch, singleReply } from "../../kernel/runs/handling.ts";
 import { mentionChannel, MENTION_FOLLOW_MS, type MentionChannel, type MentionInfo, type MentionMessage, type Replied, type ReplyMode } from "./channel.ts";
 import { localTime, PEOPLE_CHATS, type Triage } from "./triage.ts";
@@ -92,9 +93,11 @@ export function mentionUsage(app: App): { triage: number; handle: number } {
   return { triage: 0, handle: 0, ...(v ? JSON.parse(v) : {}) };
 }
 /** Take one from today's allowance; false when it is spent. */
-export function spend(app: App, kind: "triage" | "handle") {
+export function spend(app: App, kind: "triage" | "handle", level?: { userId: string; kind: "quick" | "deep" }) {
   const u = mentionUsage(app);
-  if (u[kind] >= app.config.mentions.perDay[kind]) return false;
+  const available = u[kind] < app.config.mentions.perDay[kind];
+  if (level && !takeLadder(app, level.userId, level.kind, available)) return available ? "total" : false;
+  if (!available) return false;
   u[kind]++;
   run(app.db, "insert into kv(key,value) values(?,?) on conflict(key) do update set value = excluded.value", `mention_usage:${today(app)}`, JSON.stringify(u));
   return true;

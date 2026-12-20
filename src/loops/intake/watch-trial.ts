@@ -8,6 +8,7 @@ import { accessibleSpaces, personalSpaceId, userName } from "../../core/users.ts
 import { HttpError, json, newId, now, truncate } from "../../core/util.ts";
 import { addMessage, messagesById, type ThreadMessage, type WatchBrief } from "../../kernel/agent/session/threads.ts";
 import { messageClaims, noteVerdict, singleReply, type Verdict as HandlingVerdict } from "../../kernel/runs/handling.ts";
+import { takeLadder } from "../../kernel/runs/ladder.ts";
 import type { Run } from "../../kernel/agent/run/runs.ts";
 import { WATCH_DROP_REASONS, type IntakeContent as Content, type IntakeDelivery as Delivery, type IntakeTarget as Target } from "./channel-points.ts";
 import { hostAccount } from "../../kernel/identity/space-jobs.ts";
@@ -81,8 +82,18 @@ function eventIds(meta: Record<string, unknown>) {
   return ids.map(id => id.replace(/^lark:/, ""));
 }
 
-function replyUser(app: App, c: ListenContext) {
+export function replyUser(app: App, c: ListenContext) {
   return c.knobs.forMember ? extensions("situationReply")[0]?.member(app, c.id) ?? c.userId : c.userId;
+}
+
+/** 批次通过预筛后计一次深查。快看转交时已经计过，本人点的“接着查”、在跟的问题和直接提问各走原路。 */
+export function watchDeepLimit(app: App, conversationId: string, messages: ThreadMessage[]) {
+  if (app.config.firstLook.ladder === "legacy") return null;
+  const c = contextOfConversation(app, conversationId);
+  if (!c || c.kind === "default") return null;
+  if (messages.some(({ meta }) => meta.firstLookRequested || meta.firstLook || meta.recheck)) return null;
+  if (c.kind === "situation" && !messages.every(({ meta }) => meta.situationEvent || meta.situationWatch)) return null;
+  return takeLadder(app, replyUser(app, c), "batch") ? null : "今天的深查次数已到上限";
 }
 
 function claimsFor(app: App, c: ListenContext, meta: Record<string, unknown>, userId: string) {

@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { dispatchLarkMessages } from "../../../src/adapters/channels/lark/messages/dispatch.ts";
 import { setLarkClient } from "../../../src/adapters/channels/lark/messages/lark-send.ts";
 import { routeWatchedMessages, watchReplyWindow } from "../../../src/adapters/channels/lark/messages/lark-watch.ts";
@@ -19,8 +19,10 @@ const msg = (id: string) => ({ id, text: "何时验收？", sender: "小王", ti
 let app: ReturnType<typeof testApp>;
 const sent: string[] = [];
 
+describe.each(["legacy", "shared"] as const)("single 认领，%s 阶梯", ladder => {
 beforeEach(() => {
   app = testApp(testHome({ agents: { default: "alternate", profiles: [{ id: "alternate", transport: "acp", command: process.execPath, args: ["-e", ""], model: "m1" }] } }));
+  app.config.firstLook.ladder = ladder;
   Object.assign(testLarkConfig(app), { replyClaim: "single", ownerOpenId: owner });
   app.config.mentions.enabled = true;
   sent.length = 0;
@@ -119,4 +121,5 @@ it("原来按关注范围投递，现在认领也看点名、关键词、时间�
   expect(windowOf({ text: "周五开会" })).toBeNull();
   expect(windowOf({ mentions: [] })).toBeNull();
   expect(windowOf({ time: String(Date.now() - 3600_000) })).toBeNull();
+});
 });

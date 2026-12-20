@@ -6,8 +6,10 @@ import { now, truncate } from "../../core/util.ts";
 import { createRun } from "../../kernel/agent/run/runs.ts";
 import { chatAnsweredSince, looksToday } from "../intake/listen-first-look.ts";
 import { noteYield } from "../../kernel/runs/handling.ts";
+import { noteLadderHeld } from "../../kernel/runs/ladder.ts";
+import { situationMember } from "./settings.ts";
 import type { ListenContext } from "../intake/listen.ts";
-import { DEST_TEXT, firstSentText, unfinishedText, type Delivered, type FirstLookInput, type LookMessage, type Outcome } from "../rules/listen/first-look.ts";
+import { DEST_TEXT, firstSentText, unfinishedText, type Delivered, type FirstLookInput, type LookMessage, type Outcome } from "../../kernel/agent/first-look/first-look.ts";
 import { PROBE_NO_MATCH, probesText, runProbes, type ProbeResult } from "../rules/probes/probes.ts";
 import type { RuleEvent } from "../rules/types.ts";
 import type { SituationInstance } from "./instances.ts";
@@ -16,7 +18,11 @@ import type { SituationInstance } from "./instances.ts";
  * cancellation or restart cannot strand the handler waiting on an in-process callback. */
 export function queueSituationLook(app: App, i: SituationInstance, c: ListenContext, text: string, e?: RuleEvent, parentId?: string, ruleReply?: string) {
   if (!moduleEnabled("situations")) return null;
-  if (!c.knobs.firstLook || looksToday(app, c.id) >= c.knobs.perDay) return null;
+  if (!c.knobs.firstLook) return null;
+  if (looksToday(app, c.id) >= c.knobs.perDay) {
+    noteLadderHeld(app, situationMember(app, c.id) ?? i.userId, "quick");
+    return null;
+  }
   const message = e?.kind === "message" ? e.message : undefined;
   const chat = message && e?.chat;
   const input: FirstLookInput = {
@@ -69,7 +75,7 @@ export function lookMaterial(o: Outcome, d: Delivered) {
   ].filter(Boolean).join("\n");
 }
 
-/** Later signals carry probe data only; never send a first-look card for them. */
+/** 后续信号没排快看时，单独跑预查，把结果交给这一轮。 */
 export async function probeSituationSignal(app: App, i: SituationInstance, c: ListenContext, text: string, e: RuleEvent) {
   if (!moduleEnabled("situations")) return "";
   if (!c.knobs.probes?.length) return "";
