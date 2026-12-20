@@ -5756,7 +5756,7 @@ PATH 上 aad 先找到的是 osdk 的 shim（在宿主上能用）时，执行�
 | se-03 | 先只收中间一轮，再收整段；再从同段其他轮次收一次 | 前两题都保留；第三次得到 409 和已有题 id | `test/loops/improve/evals.test.ts` |
 | se-04 | 同一道整段题跑三套配置，分别在第 1 轮、第 2 轮答出参考结论和都没答出 | `resolvedAt` 为 1 / 2 / null，`turns` 为 1 / 2 / 3；第 2 轮看到的是该配置自己第 1 轮的回答；汇总有查到率和平均第几轮 | `test/loops/improve/evals.test.ts` |
 | cr-jwt | 假命令在参数、输出或生成文件中带 JWT，状态预览只截到令牌前半段 | 录像不含令牌、不可重放；工具和状态事件不出现明文 | `test/loops/improve/evals.test.ts` |
-| cr-01 | 假受管命令经 `bash -lc` 执行、没有经过拦截 | 运行状态指出哪条命令没被拦截，修法是运行 `omem setup shell-gate`；同一天服务提醒只发一次 | `test/kernel/agent/commands/command-replay.test.ts` |
+| cr-01 | 假受管命令经 `bash -lc` 成功执行但没有拦截记录。另试无输出失败、垫片拒绝、重启后才收到执行结果 | 成功且缺记录时提示检查登录 shell，每天提醒一次。失败无输出、垫片明确拒绝和重启前有匹配放行记录的调用不误报，换参数后重新检查 | `test/kernel/agent/commands/command-replay.test.ts` |
 | cr-02 | `omem setup shell-gate`，再运行一次，再 `--remove` | 第一次在 bash 的登录文件、`.bashrc`、`.zlogin`、`.zshrc` 末尾各写一段，四种 shell 的 PATH 第一项是命令垫片；第二次“已经有了”；删除后文件回到原样 | `test/kernel/agent/commands/shell-gate.test.ts`；本机实测 |
 | cr-03 | 假 CLI 改写一个相对路径的文本文件、新建一个二进制文件，然后重答 | 重答不执行命令，两个文件在本配置的临时目录里复原；超过 2 MB 的、没改过的不录 | `test/kernel/agent/commands/command-replay.test.ts` |
 | cr-04 | 插件给命令声明 `replay.ignoreOptions` 和 `replay.live`，重答时改了输出格式、改了区域 | 改格式仍命中录像；改区域的只读查询在期限内实跑一次，两个配置共用结果，标“实时查询”；超期、写操作、要审批的只记“当时没有这份数据”，不发卡 | `test/kernel/agent/commands/command-replay.test.ts` |
@@ -5923,7 +5923,7 @@ PATH 上 aad 先找到的是 osdk 的 shim（在宿主上能用）时，执行�
 | --- | --- | --- |
 | 宿主先回 102 | `/api/command-gate` 认过令牌就回 102，之后才判规则、插件和审批；一条等审批的命令在卡片出来前垫片已收到 102，审批结束拿到最终答复 | test/kernel/agent/commands/command-gate.test.ts |
 | 沙箱里不 5 秒放弃 | 沙箱里的垫片问 `git push` 时宿主 5.5 秒才答（没有 102）：垫片照样等到并执行宿主的答复，不报“连不上 omem：omem 请求超时”；非沙箱、没有规则的登记命令仍 5 秒后离线放行 | test/kernel/agent/commands/command-gate.test.ts |
-| 本地 git 不算绕过 | 运行里的 `git worktree list`、`git -C 仓库 status`、`bash -lc "git diff"` 不记“受管命令没有经过 omem 的拦截”；`git -C 仓库 push` 没经过垫片时照常记 | test/kernel/agent/commands/command-replay.test.ts |
+| 本地 git 不算绕过 | `git worktree list`、`git -C 仓库 status`、`bash -lc "git diff"` 不提醒。远程推送执行成功却没有拦截记录时仍提醒 | `test/kernel/agent/commands/command-replay.test.ts` |
 | 后端开场提示 | 会话开始时 `Config warning: … is ignored.`（连同缩进的下几行）、一轮开头和第一句正文同块发来的 `Warning: …` 段落都记成状态，回答里只有正文；模型说过话以后的 `Warning:` 仍是正文 | test/kernel/agent/acp/stall.test.ts |
 | 子会话清理不刷屏 | 保留会话的子会话每分钟清理都同样失败：运行里只记一条失败，过一小时再记一条，恢复正常时记一条“恢复正常” | test/kernel/agent/sessions/session-children.test.ts |
 
