@@ -226,7 +226,7 @@ export async function relayRequest(app: App, req: FastifyRequest, reply: Fastify
           ? `按 API key 的每分钟限额要排队超过 ${Math.round(answerWaitMs / 1000)} 秒，对话不等，换别的 AI`
           : `按 API key 的每分钟限额排队超过 ${Math.round(maxWaitMs / 60_000)} 分钟（后台任务的上限，API key 设置里可改）`;
         activity?.(message);
-        noteProviderError(app, provider, 429, { kind: "rate", code: "omem_relay_wait", message }, profile);
+        if (!client?.replay) noteProviderError(app, provider, 429, { kind: "rate", code: "omem_relay_wait", message }, profile);
         return reply.code(429).header("retry-after", "1").send({ error: { code: "omem_relay_wait", type: "rate_limit_error", message } });
       }
       return reply.code(502).send({ error: { code: "omem_relay_unreachable", message: `omem 转发：连不上 ${new URL(url).host}：${(e as Error).message}` } });
@@ -259,7 +259,7 @@ export async function relayRequest(app: App, req: FastifyRequest, reply: Fastify
       if (gone.signal.aborted) return reply;
       continue;
     }
-    noteProviderError(app, provider, r.status, c, profile);
+    if (!client?.replay) noteProviderError(app, provider, r.status, c, profile);
     // Retrying will not help with these: say so with a status no agent retries.
     const status = c.kind === "daily" || c.kind === "quota" ? 400 : r.status;
     reply.code(status).header("content-type", r.headers.get("content-type") ?? "application/json").header("x-omem-relay-status", String(r.status));

@@ -143,7 +143,8 @@ function omemSummary(o: NonNullable<RuleEvent["omem"]>, textLimit: number) {
   return parts.filter(Boolean).join("，");
 }
 
-export async function aiJudge(app: App, rule: Rule, e: RuleEvent, discussion = "", previewUser?: string): Promise<{ match: boolean; reason: string } | null> {
+export async function aiJudge(app: App, rule: Pick<Rule, "description" | "conditions" | "actions" | "judgeWith" | "spaceId" | "temporary">,
+  e: RuleEvent, discussion = "", previewUser?: string, task: "rule-judge" | "rule-judge-replay" = "rule-judge"): Promise<{ match: boolean; reason: string } | null> {
   const guest = e.sender?.guest && rule.actions.some(a => a.type === "guest");
   const event = eventSummary(e, 8000) + (guest ? `；访客提问${e.chat?.users === undefined ? "" : `，群里有 ${e.chat.users} 位 omem 用户`}` : "");
   const prompt = [
@@ -158,12 +159,12 @@ export async function aiJudge(app: App, rule: Rule, e: RuleEvent, discussion = "
       : "",
   ].join("\n");
   const general = async () => {
-    const v = jsonIn<{ match?: boolean; reason?: string }>(await askModel(app, prompt, { task: "rule-judge", userId: previewUser ?? ruleAccount(app, rule).userId, timeoutMs: 60_000 }));
+    const v = jsonIn<{ match?: boolean; reason?: string }>(await askModel(app, prompt, { task, userId: previewUser ?? ruleAccount(app, rule).userId, timeoutMs: 60_000 }));
     return v && typeof v.match === "boolean" ? { yes: v.match, reason: String(v.reason ?? "") } : null;
   };
   const { judgeYesNo } = await import("../../kernel/asks/decision.ts");
   const v = await judgeYesNo(app, {
-    task: "rule-judge",
+    task,
     preferDecision: rule.judgeWith !== "general",
     instructions: `这件事是否满足本人的这条规则：${rule.description}。本人已经在讨论里、对方只是在讨论里 @ 本人时算不满足。`,
     yes: "满足规则，应该处理",

@@ -29,7 +29,8 @@ function budgetAlert(app: App, lane: Lane, count: Count, perDay?: number) {
 
 /** 等到真正要发时才占一次。并发请求不能等上一条返回、写完用量才计数。 */
 function admitModelSend(app: App, send: Send & { at: number }): number | undefined {
-  const lane = modelTask(send.task)?.lane;
+  const task = modelTask(send.task);
+  const lane = task?.lane;
   if (!lane || lane === "P0") return;
   const limit = app.config.agents.capacity.lanes?.[lane];
   const day = zonedParts(send.at, app.config.timezone).date;
@@ -44,13 +45,13 @@ function admitModelSend(app: App, send: Send & { at: number }): number | undefin
     current[lane] = count = { day, ...totals };
   }
   if (!limit || count.sends < limit.perDay) {
-    if (count.sends === 0) budgetAlert(app, lane, count);
+    if (!task.replayOf && count.sends === 0) budgetAlert(app, lane, count);
     count.sends++;
     return;
   }
   recordModelSend(app, send, "held");
   count.held++;
-  budgetAlert(app, lane, count, limit.perDay);
+  if (!task.replayOf) budgetAlert(app, lane, count, limit.perDay);
   const tomorrow = new Date(Date.parse(day) + 86_400_000).toISOString().slice(0, 10);
   return zoneMidnight(tomorrow, app.config.timezone).getTime();
 }

@@ -68,7 +68,7 @@ export function relayUsage() {
  * `maxWaitMs`: the longest one request may wait there; a longer wait is refused at once as a rate limit, so
  * the turn moves to another AI. `priority`: its place in that queue (ai-rate-limit.ts).
  */
-export type RelayOptions = { usage?: ReturnType<typeof relayUsage>; maxWaitMs?: () => number | undefined; priority?: () => number };
+export type RelayOptions = { usage?: ReturnType<typeof relayUsage>; maxWaitMs?: () => number | undefined; priority?: () => number; replay?: boolean };
 /** While `answering()` says the process's current turn is someone's answer: the front of the queue and at most `CONVERSATION_RELAY_WAIT_MS` in it. */
 export function answerRelay(answering: () => boolean): RelayOptions {
   return { maxWaitMs: () => answering() ? CONVERSATION_RELAY_WAIT_MS : undefined, priority: () => answering() ? ANSWER_PRIORITY : 0 };
