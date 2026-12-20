@@ -39,7 +39,8 @@ export function batchChats(app: App, task: string, input: string, runId: string)
 }
 
 const id = z.string().trim().min(1);
-const question = z.strictObject({ id, instructions: z.string().trim().min(1).max(200), weight: z.number().optional() });
+// 400：内置题里最长的一道（巡检预查沿用的原预筛说明）有两百多字，改它的问法不该先被上限挡住。
+const question = z.strictObject({ id, instructions: z.string().trim().min(1).max(400), weight: z.number().optional() });
 export const patchSchema = z.strictObject({
   add: z.array(question).optional(),
   disable: z.array(id).optional(),

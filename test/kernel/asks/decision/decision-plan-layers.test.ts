@@ -144,7 +144,7 @@ it("保存时校验题 id、问法、题数和背景总量，跨层叠加也不�
   const extra = Array.from({ length: 5 }, (_, i) => ({ id: `q${i}`, instructions: "题".repeat(200) }));
   for (const patch of [
     { add: extra }, { add: [...add, ...add] }, { add: [{ ...add[0], id: "facts" }] },
-    { disable: ingestPlan.questions.map(q => q.id) }, { edit: [{ id: "mine", instructions: "题".repeat(201) }] },
+    { disable: ingestPlan.questions.map(q => q.id) }, { edit: [{ id: "mine", instructions: "题".repeat(401) }] },
     { context: { people: 1201 } }, { context: { unknown: 1 } },
   ]) expect((await save("owner", patch)).isError, JSON.stringify(patch)).toBe(true);
   expect((await save("owner", { add: extra.slice(0, 4), context: { people: 1200 } })).isError).toBe(false);
