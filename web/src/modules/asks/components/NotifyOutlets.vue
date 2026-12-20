@@ -16,7 +16,6 @@ import UiSelect from "../../../ui/UiSelect.vue";
  * own setting. The built-in web and Feishu only say whether they reach you; an outlet a plugin added can be
  * turned on, given the least urgency it gets, tried with a test, and (when it can carry questions) told
  * which kinds of question go there. Shown under 设置 → 通知与打扰 and on the account page.
- * A server without outlets (404) shows nothing.
  *
  * `user`: someone else's outlets, opened from their row in 设置 → 成员 (the owner, or whoever manages
  * members: `GET /api/notify/outlets?user=`): the same list without its card and without the test (it
@@ -24,7 +23,6 @@ import UiSelect from "../../../ui/UiSelect.vue";
  */
 const props = defineProps<{ ownerName?: string; user?: string; userName?: string }>();
 const outlets = ref<Outlet[] | null>(null);
-const missing = ref(false);
 const error = ref("");
 const open = ref<string | null>(null);
 const owner = computed(() => !state.me || state.me.role === "owner");
@@ -40,8 +38,7 @@ async function load() {
   try {
     outlets.value = (await get<{ outlets: Outlet[] }>(path.value)).outlets;
   } catch (e) {
-    if ((e as { status?: number }).status === 404 && !props.user) missing.value = true;
-    else error.value = (e as Error).message;
+    error.value = (e as Error).message;
   }
 }
 onMounted(load);
@@ -94,7 +91,7 @@ async function test(o: Outlet) {
 </script>
 
 <template>
-  <component :is="user ? 'div' : SetCard" v-if="!missing" v-bind="user ? { class: 'ol-embed' } : { id: 'set-notify-outlets', title: '通知出口' }">
+  <component :is="user ? 'div' : SetCard" v-bind="user ? { class: 'ol-embed' } : { id: 'set-notify-outlets', title: '通知出口' }">
     <template v-if="!user" #help>通知和要你回答的问题除了网页，还能发到哪里。插件加的出口在这里打开，每个人各设各的。</template>
     <Skeleton v-if="!outlets && !error" variant="list" :rows="2" />
     <div v-else-if="error" class="set-pad row" role="alert"><span class="grow small">读不到通知出口：{{ error }}</span><button class="btn ghost sm" @click="load">重试</button></div>

@@ -18,7 +18,6 @@ import Skeleton from "../../../../ui/Skeleton.vue";
 const props = defineProps<{ /** Display names by user id (the member list above). */ names?: Record<string, string> }>();
 const data = ref<CredentialOverview | null>(null);
 const failed = ref("");
-const gone = ref(false);
 const query = ref("");
 const may = computed(() => settingsKey("credentials").edit);
 async function load() {
@@ -27,9 +26,7 @@ async function load() {
   try {
     data.value = await get<CredentialOverview>("/api/credentials/all");
   } catch (e) {
-    // A server without credentials (older than the first phase) has no such interface: nothing to show.
-    if ((e as { status?: number }).status === 404) gone.value = true;
-    else failed.value = (e as Error).message;
+    failed.value = (e as Error).message;
   }
 }
 onMounted(load);
@@ -55,7 +52,7 @@ async function logOut(userId: string, person: string, kind: string, name: string
 </script>
 
 <template>
-  <SetCard v-if="may && !gone && (failed || !data || data.kinds.length)" id="set-credential-holds" title="成员的凭据" :keys="['credentials']">
+  <SetCard v-if="may && (failed || !data || data.kinds.length)" id="set-credential-holds" title="成员的凭据" :keys="['credentials']">
     <template #help>各人在账号页登录的凭据：到哪天、借给了谁。快到期和过期的排在前面，替他退出会把这份登录供给的后端和命令行一起退出。</template>
     <template #aside><span v-if="data" class="muted small">{{ people }} 人</span></template>
     <div v-if="failed" class="set-pad small" role="alert">读不到：{{ failed }} <button class="btn ghost sm" @click="load">重试</button></div>

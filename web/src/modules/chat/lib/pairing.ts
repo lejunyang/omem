@@ -43,7 +43,7 @@ export const PAIR_LABEL_DEFAULTS = {
 export type PairLabels = typeof PAIR_LABEL_DEFAULTS;
 export const pairDisplay = reactive<{ labels: PairLabels; command: string; loaded: boolean }>({ labels: { ...PAIR_LABEL_DEFAULTS }, command: "pair", loaded: false });
 let displayLoad: Promise<void> | null = null;
-/** Loads the names once per tab; an older server or a refusal keeps the defaults. */
+/** Loads the names once per tab; an error or a refusal keeps the defaults. */
 export function loadPairDisplay() {
   displayLoad ??= get<{ labels: Partial<PairLabels>; commands: { name: string } }>("/api/pairing/display").then((d) => {
     pairDisplay.labels = { ...PAIR_LABEL_DEFAULTS, ...d.labels };
