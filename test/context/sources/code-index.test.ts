@@ -10,7 +10,7 @@ import { all, one, run as sql } from "../../../src/core/db.ts";
 import { createSpace, findSpace, getSpace, updateSpace } from "../../../src/core/spaces.ts";
 import { search } from "../../../src/context/search/search.ts";
 import { syncBaselineLocally } from "../../../src/context/sources/code/code-baseline.ts";
-import { adoptRepoSyncDefault, codeVersion, expireOverlays, OVERLAY_DAYS, refreshRepoSpaces } from "../../../src/context/sources/code/code-index.ts";
+import { codeVersion, expireOverlays, OVERLAY_DAYS, refreshRepoSpaces } from "../../../src/context/sources/code/code-index.ts";
 import { registerProcessHooks } from "../../../src/kernel/modules/plugins/hooks/process-hooks.ts";
 import { manifestSchema } from "../../../src/kernel/modules/plugins/registry.ts";
 import { fileParsers } from "../../../src/kernel/modules/plugins/catalog/formats.ts";
@@ -283,15 +283,6 @@ describe("folders of one repository and the directory mode", () => {
     await syncDirectoryLocally(app, "plain", fileParsers(app, "plain", "owner"));
     expect(textOf("plain", "a.ts")).toMatchObject({ id, deleted_at: null });
     expect(textOf("plain", "a.ts")!.text).toContain("= 1");
-  });
-
-  it("turns repo-sync on once for a library that never ran it", () => {
-    sql(app.db, "insert or ignore into schedules(id,kind,cron,config,enabled) values('repo-sync','repo-sync','0 * * * *','{}',0)");
-    sql(app.db, "update schedules set enabled = 0, last_run_at = null where id = 'repo-sync'");
-    expect(adoptRepoSyncDefault(app)).toBe(true);
-    expect(one<{ enabled: number }>(app.db, "select enabled from schedules where id = 'repo-sync'")!.enabled).toBe(1);
-    sql(app.db, "update schedules set enabled = 0 where id = 'repo-sync'");
-    expect(adoptRepoSyncDefault(app)).toBe(false);
   });
 });
 

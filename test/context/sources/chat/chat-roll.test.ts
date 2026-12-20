@@ -3,7 +3,7 @@ import { testApp } from "../../../helpers.ts";
 import { all, one, run } from "../../../../src/core/db.ts";
 import { getSource, readSource, sourceText } from "../../../../src/context/sources/store.ts";
 import { persistChatMessages, sourceMessages, type LarkMessage } from "../../../../src/adapters/channels/lark/messages/lark-messages.ts";
-import { CHAT_ROLL, rollCandidates, rollChatSource, runChatRollMigration } from "../../../../src/adapters/channels/lark/messages/lark-chat-roll.ts";
+import { CHAT_ROLL, rollChatSource } from "../../../../src/adapters/channels/lark/messages/lark-chat-roll.ts";
 import { catalog } from "../../../../src/context/sources/catalog.ts";
 import type { App } from "../../../../src/core/app.ts";
 import { OWNER } from "../../../../src/core/users.ts";
@@ -94,31 +94,17 @@ describe("a busy chat's live source at a new month", () => {
     expect(getSource(app, live).uri).toBe("lark:oc_roll");
     expect(lineOf(app, "om_d0")).toEqual({ source_id: live, line: 7 });
   });
-});
 
-describe("existing long chats", () => {
-  const limit = { ...CHAT_ROLL };
-  afterEach(() => Object.assign(CHAT_ROLL, limit));
-
-  it("are put aside a few at a time, and a pass picks up what is left", async () => {
-    Object.assign(CHAT_ROLL, { lines: 5, capLines: 8 });
+  it("keeps the month range and lines of a chat spanning several months", () => {
     const app = testApp();
     const chat = (id: string, at: number[]) => persistChatMessages(app, { chatId: id, spaceId: "personal", name: id, messages: at.map((t, i) => ({ ...msg(`om_${id}_${i}`, t), chat_id: id })) }).id!;
-    // Quiet since November; long and spanning months though still written in December; short.
     const quiet = chat("oc_quiet", Array.from({ length: 6 }, (_, i) => NOV + i));
     const spanning = chat("oc_span", [...Array.from({ length: 5 }, (_, i) => NOV + i), ...Array.from({ length: 5 }, (_, i) => DEC + i)]);
-    chat("oc_short", [NOV, NOV + 1]);
-    expect((await rollCandidates(app, "2026-12")).sort()).toEqual([quiet, spanning].sort());
-
-    // As if an earlier pass was cut short after the first chat.
     rollChatSource(app, quiet);
-    expect(await rollCandidates(app, "2026-12")).toEqual([spanning]);
-    expect(await runChatRollMigration(app, { month: "2026-12", pauseMs: 0, batch: 1 })).toBe(1);
+    rollChatSource(app, spanning);
     expect(getSource(app, spanning).uri).toBe("lark:oc_span@2026-12");
     expect(getSource(app, spanning).meta).toMatchObject({ month: "2026-12", fromMonth: "2026-11" });
     expect(getSource(app, quiet).uri).toBe("lark:oc_quiet@2026-11");
-    expect(JSON.parse(one<{ value: string }>(app.db, "select value from kv where key = 'chat_roll_migration'")!.value).done).toBeTruthy();
-    expect(await runChatRollMigration(app, { month: "2026-12", pauseMs: 0 })).toBe(0);
     // The next December message starts the new live source; the one put aside keeps its lines.
     const next = persistChatMessages(app, { chatId: "oc_span", spaceId: "personal", name: "oc_span", messages: [{ ...msg("om_next", DEC + 99), chat_id: "oc_span" }] });
     expect(next.id).not.toBe(spanning);

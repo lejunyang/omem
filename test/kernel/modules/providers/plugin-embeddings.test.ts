@@ -8,7 +8,7 @@ import { getSource, upsertSource } from "../../../../src/context/sources/store.t
 import { startServer } from "../../../../src/app/http/server.ts";
 import { persistChatMessages } from "../../../../src/adapters/channels/lark/messages/lark-messages.ts";
 import { memoriesFor, routeWatchedMessages, seedContext } from "../../../../src/adapters/channels/lark/messages/lark-watch.ts";
-import { addMessage, createThread, findThread, setChatSettings, threadMessages, updateThread } from "../../../../src/kernel/agent/session/threads.ts";
+import { addMessage, findThread, setChatSettings, threadMessages, updateThread } from "../../../../src/kernel/agent/session/threads.ts";
 import { coldContext, watchedNote } from "../../../../src/kernel/agent/session/sessions.ts";
 import { callTool } from "../../../../src/agents/tools.ts";
 import { receive } from "../../../../src/kernel/agent/session/inbox.ts";
@@ -32,7 +32,7 @@ import { modelChange, replaceIndex, vectorCounts } from "../../../../src/context
 import { embedders, registerProcessHooks } from "../../../../src/kernel/modules/plugins/hooks/process-hooks.ts";
 import { manifestSchema, loadPlugins, trustPlugin, untrustPlugin, getPlugin, describePlugin } from "../../../../src/kernel/modules/plugins/registry.ts";
 import { trustState, setTrust } from "../../../../src/kernel/modules/plugins/trust.ts";
-import { all } from "../../../../src/core/db.ts";
+import { all, run } from "../../../../src/core/db.ts";
 
 const cleanup: (() => void)[] = [];
 afterEach(() => { cleanup.splice(0).reverse().forEach(f => f()); resetEmbedder(); });
@@ -188,8 +188,8 @@ it.each(["个人材料", "项目材料", "混合更新", "旧问题", "未知消
   if (mode === "混合更新" || mode === "旧问题") {
     if (mode === "旧问题") app.db.prepare("update listen_problems set source_spaces=null where context_id=?").run(watch.id);
     // Same problem, clean conversation: the latest run alone only accounts for the owner's update.
-    conversationId = createThread(app, { userId: "owner", channel: "web", spaceId: "personal" }).id;
-    saveContext(app, { kind: watch.kind, id: watch.id, conversationId });
+    run(app.db, "update listen_contexts set conversation_id=null where id=?", watch.id);
+    conversationId = saveContext(app, { kind: watch.kind, id: watch.id }).conversationId!;
     const update = await message("继续查", personal);
     await trackProblem(app, update.runId!, { title, state: "open", recheck_after: "10m" });
     done(update.runId!);
@@ -263,8 +263,8 @@ it("新会话带入旧问题正文后，主动搜索沿用问题来源", async (
   const { app, watch, embed, query, search, conversationId } = watchSearchFixture();
   const first = await receive(app, { userId: "owner", channel: "listen", conversationId, text: query, speaker: "成员", meta: { sourceSpaces: ["allowed"] } });
   await trackProblem(app, first.runId!, { title: "核对时限", state: "open", known: query, done_when: "核对完成" });
-  const fresh = createThread(app, { userId: "owner", channel: "web", spaceId: "personal" });
-  saveContext(app, { kind: watch.kind, id: watch.id, conversationId: fresh.id });
+  run(app.db, "update listen_contexts set conversation_id=null where id=?", watch.id);
+  const fresh = findThread(app, saveContext(app, { kind: watch.kind, id: watch.id }).conversationId!)!;
   const next = await receive(app, { userId: "owner", channel: "listen", conversationId: fresh.id, text: "看看进展", speaker: "成员", meta: { sourceSpaces: ["personal"] } });
   expect(await watchedNote(app, next.thread, threadMessages(app, fresh.id))).toContain("已查清：" + query);
   embed.mockClear();

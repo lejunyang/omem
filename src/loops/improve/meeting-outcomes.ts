@@ -33,7 +33,7 @@ export const outcomesSchema = z.object({
   decisions: z.array(entry).max(20).optional().describe("会上定下来的：谁定的、定了什么"),
   todos: z.array(entry.extend({ due: z.string().date().optional().describe("这件待办自己的截止日期（YYYY-MM-DD）") })).max(20).optional().describe("待办：谁、做什么、什么时候之前"),
   open_questions: z.array(entry).max(20).optional().describe("提了但没定下来的问题"),
-  deadline: z.object({ due: z.string().date(), summary: z.string().trim().min(1).max(300), decided: z.boolean().optional().describe("兼容旧调用，改期直接更新，无需填"), refs: z.array(ref).min(1).max(6) }).optional()
+  deadline: z.object({ due: z.string().date(), summary: z.string().trim().min(1).max(300), refs: z.array(ref).min(1).max(6) }).optional()
     .describe("这件事项本身的截止时间变了才填（不是某个待办的日期）"),
 });
 export type Outcomes = z.infer<typeof outcomesSchema>;

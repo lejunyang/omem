@@ -1,6 +1,6 @@
 # 渠道配置：逐处清点、契约和 L1 拆分计划
 
-这份清点以 `scripts/structure-inventory.ts` 的 `channelConfig` 判定为准：渠道适配目录之外，只要成员访问名为 `lark`，接收者是 `config` 或某对象的 `.config`，文件就进清单。当前基线是 30 个文件；源码有 55 个直接命中行，另有 3 个同文件内的别名读写位置。
+这份清点以 `scripts/structure-inventory.ts` 的 `channelConfig` 判定为准：渠道适配目录之外，只要成员访问名为 `lark`，接收者是 `config` 或某对象的 `.config`，文件就进清单。清点时基线有 30 个文件；源码有 55 个直接命中行，另有 3 个同文件内的别名读写位置。
 
 目标是把渠道外读取降到 0，再把飞书 schema 移进模块。`config.lark` 在飞书适配内部会改成 `moduleConfig(app, "lark", larkConfigSchema)`；适配内部读取不属于这条守卫，但属于最后移 schema 的前置工作。
 
@@ -57,9 +57,8 @@
 | 32 | `src/loops/rules/store.ts` `checkMeetingRule` 约 140–155 行 | `bots[].id`：校验入会机器人名；缺省只允许 `main` | D | 助手目录提供可选机器人 id；关闭后保存规则时仍可校验存量目录，执行时再报渠道不可用 |
 | 33 | `src/loops/situations/chat.ts` `allowSituationInvite` 约 67–75 行 | `appId`：只允许邀请 `self` 或主应用 id；缺省只允许 `self` | D | `ChannelInstance.isOwnApp`；模块关闭时没有可邀请实例，只保留语法校验，执行时报未连接 |
 | 34 | `src/loops/situations/instances.ts` `endSituationSignal` 约 290–304 行 | `appId`：结束条件读取器识别自己的机器人；缺省不认 | D | 共用 `RuleContextChannel.isOwnApp` 和飞书 `hooks/rules-context.ts`；关闭后没有处理者，只用事件的 `via === "bot"` |
-| 35 | `src/main.ts` `boot` 约 124–133 行 | `enabled`：不开飞书时立即退役旧 Wiki 卡；开着时等机器人启动结果 | A | 保留 `opts.background === false` 的立即退役，加上 `backupOnly(app)` 和模块关闭；只有后台、非备份且模块启用才等 `LARK_BOT_SETTLED`。飞书模块在非后台或备份节点的合并早退路径发一次完成事件，机器人未启用时由 `else` 发一次；机器人启用时仍在启动 `.finally` 发 |
 
-表里有 35 行。`src/app/setup/channels.ts` 和 `src/kernel/identity/capture-space.ts` 按函数拆开，第 2 项已经位于飞书适配内。排除这一项后按文件去重是 30 个，与 `scripts/structure-baseline.json` 的 `channelConfig` 逐项相同；源码直接命中 55 行，别名读写另有 `settings.ts:109`、`users.ts:204`、`assistants.ts:90` 三处。当前工作区缺少 `typescript`，运行守卫得到 `ERR_MODULE_NOT_FOUND`；这些数字由当前基线和源码检索复核，正式拆 L1 前仍要在依赖完整的环境重跑守卫。
+清点时有 35 项，表中保留 34 项。`src/app/setup/channels.ts` 和 `src/kernel/identity/capture-space.ts` 按函数拆开，第 2 项已经位于飞书适配内。原清单排除这一项后按文件去重是 30 个，与 `scripts/structure-baseline.json` 的 `channelConfig` 逐项相同；源码直接命中 55 行，别名读写另有 `settings.ts:109`、`users.ts:204`、`assistants.ts:90` 三处。当前工作区缺少 `typescript`，运行守卫得到 `ERR_MODULE_NOT_FOUND`；这些数字由当前基线和源码检索复核，正式拆 L1 前仍要在依赖完整的环境重跑守卫。
 
 ### 1.3 已有能力覆盖
 
@@ -81,7 +80,6 @@
 | 场景 | 今天 | 改后 | 推荐 |
 | --- | --- | --- | --- |
 | 设置和安装 | 仍解析并展示 `lark` 缺省段；显式设置也可读 | 模块设置路由不可用，安装向导不进入飞书段 | 接受变化；这是模块关闭的产品语义 |
-| 备份节点退役旧 Wiki 卡 | 飞书已启用时 `main.ts` 等机器人完成事件，`startLark` 因 `backupOnly(app)` 早退且不发事件，旧卡不会退役 | `main.ts` 在备份节点立即退役；`startLark` 早退前仍发一次完成事件 | 接受变化；备份节点不启动渠道，旧问题留在 Wiki 页面，旧卡应关闭。新增后台备份节点回归 |
 | 访客 `fullAccess=true` | 已排队的访客轮仍拿完全访问 | 没有 `GuestPolicy` 时固定 `false` | 接受收紧；新增关闭模块回归，由 Claude Opus 复核 |
 | `watchPrefilter=false` | 没有单独设置的存量关注，每次分诊和批处理都跟随全局开关 | 模块开着时仍逐次读取；模块关闭且没有处理者时回 `true` | 保持全开部署行为，不把缺省固化进 `knobs.prefilter`。只接受关闭模块后的回退变化 |
 | `capture.space` 指向项目空间 | 历史飞书会话仍以它作无绑定落点 | 没有处理者时回用户个人空间 | 接受变化；模块关着不产生新采集。已有绑定和已有副本仍优先，历史材料位置不变 |
@@ -359,7 +357,7 @@ L1b-5 先把 `ModuleManifest.config` 现有的内联 `{ schema; section }` 形�
 
 | 交办 | 目标与估算 | 只动 | 不要动 | 验收和依赖 |
 | --- | --- | --- | --- | --- |
-| **L1b-1 活跃状态、页面入口和实例身份** | A 类改成实例状态；待处理页使用机器人深链；`ChannelInstance` 增加 `botLink`、`workLink` 和 `isOwnApp`。飞书主实例比较主应用 `appId`，额外实例比较自己的 `appId`。约 430 行 | `src/context/items/pending.ts`、`src/main.ts`、`src/kernel/channels/contract.ts`、飞书 `channel/instance.ts` 和 `module/bind.ts`；对应测试 | `app/http/runs.ts`、`asks.ts`、身份登录、设置、schema | `pending.test.ts`、`lark-instance.test.ts`、`module-off.test.ts`；`appId` 已配置且 `webApp=false` 时，草稿入口仍是主实例的 `client/bot/open` 深链。没有主实例、模块关闭或实例不能生成深链时回 `#/work`；另覆盖主实例和额外实例各自的应用 id。`workLink` 在 `webApp`、`appId`、`webUrl` 任一缺失时返回 `null`；三项齐备时返回 `client/web_app/open`，其中 `lk_target_url` 是 `<webUrl>/lark/<path>`。`main.ts` 在 `opts.background === false`、`backupOnly(app)` 或模块关闭时立即退役，只有后台、非备份且模块启用才等事件。`module/bind.ts` 在 `!background || backupOnly(app)` 早退前发一次 `LARK_BOT_SETTLED`；机器人未启用时走 `else` 再发一次；启用路径继续由启动 Promise 的 `.finally` 发，并留在机器人启用分支内。回归分别覆盖 `background: false`、后台备份节点和机器人未启用，并保留 `convert`、`client`、`connect`、`settled` 的现有顺序断言。B5b、S2 已合并，现在可开；L1c-1 随后再迁移实例内部的配置读取，L1c-3 再迁移 `module/bind.ts` 的配置读取 |
+| **L1b-1 活跃状态、页面入口和实例身份** | A 类改成实例状态；待处理页使用机器人深链；`ChannelInstance` 增加 `botLink`、`workLink` 和 `isOwnApp`。飞书主实例比较主应用 `appId`，额外实例比较自己的 `appId`。约 430 行 | `src/context/items/pending.ts`、`src/kernel/channels/contract.ts`、飞书 `channel/instance.ts` 和 `module/bind.ts`；对应测试 | `app/http/runs.ts`、`asks.ts`、身份登录、设置、schema | `pending.test.ts`、`lark-instance.test.ts`、`module-off.test.ts`；`appId` 已配置且 `webApp=false` 时，草稿入口仍是主实例的 `client/bot/open` 深链。没有主实例、模块关闭或实例不能生成深链时回 `#/work`；另覆盖主实例和额外实例各自的应用 id。`workLink` 在 `webApp`、`appId`、`webUrl` 任一缺失时返回 `null`；三项齐备时返回 `client/web_app/open`，其中 `lk_target_url` 是 `<webUrl>/lark/<path>`。回归覆盖非后台、备份节点和机器人未启用时跳过连接。机器人启用时按 `convert`、`client`、`connect` 的顺序启动。B5b、S2 已合并，现在可开；L1c-1 随后再迁移实例内部的配置读取，L1c-3 再迁移 `module/bind.ts` 的配置读取 |
 | **L1b-2 访客、关注缺省和采集落点契约** | 增加 `GuestPolicy.fullAccess`、`WatchChannel.defaultPrefilter`、`CaptureRouting`；未单独设置的关注在每次分诊和批处理读取全局缺省。约 570 行 | `src/kernel/agent/session/sessions.ts`、`src/loops/chat/front-desk.ts`、`src/loops/intake/listen-triage.ts`、`src/adapters/channels/lark/messages/lark-watch.ts` 的 `prefilterBatch`、`src/kernel/channels/points.ts`、`src/loops/intake/channel-points.ts`、飞书访客和关注 hooks；相关测试 | `capture-space.ts`、飞书采集 hook、助手目录、schema | `front-desk.test.ts`、`lark-guest.test.ts`、`watch-prefilter.test.ts`；用测试内假处理者验证 `captureRoutingOf` 的查找和无处理者回退，真实飞书登记留给 L1b-4。分诊和 `prefilterBatch` 都经飞书 `WatchChannel` 处理者的同一个 `defaultPrefilter` 取全局值；另测全开时修改全局预筛立即影响两条路径的存量关注、模块关闭都回 `true`。B5b、B6b 已合并，现在可开 |
 | **L1b-3 主体和历史消息语义（Opus）** | 配置主体经关闭模块仍可用的只读语义解释；代发判断使用同一类历史语义。约 750 行 | `src/context/sources/people-work.ts`、`profiles.ts`、`src/loops/flows/blocker-facts.ts`、`src/kernel/asks/decision-log.ts`、`notify-outcome.ts`、`owner-notification-knowledge.ts`、新建 `src/kernel/channels/stored-semantics.ts`、飞书新 hook；相关测试 | `kernel/channels/points.ts`、`own-run.ts`、`notifier.ts`、`core/users.ts`、schema | `profiles.test.ts`、`flow-blocker-review.test.ts`、三组 asks 测试；飞书 hook 直接引用 L1b-5 的 `DEFAULT_SIGNATURE`。新增模块关闭后 `storedChannelSemantics` 仍从 `registeredExtensions` 找到处理者，并覆盖原始段缺少、写错和配置非默认署名三种旧消息过滤。没有 `identities` 行且尚无主人入站时，`ownerSubject`、`batchPeople`、`chatFacts` 仍认主应用配置主体；额外机器人的 `ownerOpenId` 在所属用户的 `chatFacts` 中仍算本人，不归到其他用户；缺少主应用主体时，`ownerSubject` 不拿额外机器人主体替代。B13a 已合并；仍等 L1b-5 提供 `rawModuleSection` 和缺省常量，并等 B13b 后登记新 hook |
 | **L1b-4 采集缺省和引用位置** | 引用处理者封装 `capture.mode`；飞书登记 `CaptureRouting`，只替换 `capture.space` 默认落点。约 450 行 | `src/kernel/channels/citations.ts`、`src/kernel/identity/capture-space.ts`、飞书 `hooks/kernel.ts` 及采集 hook；相关测试 | `src/kernel/channels/points.ts`、`visibility.ts`、设置、schema、`captureSpace`/`chatBinding` 的签名和调用方 | citations 全目录、`archive.test.ts`、连接测试；新增模块关闭不发平台请求、没有路由处理者回个人空间、已有绑定仍优先。按会话绑定继续走现有飞书路径，不把本批验收写成“内核不认识渠道”。依赖 L1b-2 的契约；等 **B13b**，`capture-space.ts` 也与第 3 期身份收尾重叠，排在其后 |
@@ -435,7 +433,7 @@ export function testLarkConfig(app: App): TestLarkConfig; // 直接 parse 原始
 | `src/loops/rules/channel-points.ts` | B1b（已合并）、随后 L1b-6 | L1b-6 只补 `isOwnApp`，不改 B1b 已有的 `chatBots` 和其它规则上下文方法 |
 | `src/loops/situations/channel-points.ts` | B9b（已合并） | L1b-6 不改它 |
 | `src/adapters/channels/lark/channel/instance.ts` | L1b-1、随后 L1c-1 | L1b-1 实现 `botLink`、`workLink` 和 `isOwnApp`；L1c-1 只把实例内部的配置读取换到模块入口，严格串行 |
-| `src/adapters/channels/lark/module/bind.ts` | L1b-1、随后 L1c-3 | L1b-1 在非后台或备份节点早退前发一次 `LARK_BOT_SETTLED`，机器人未启用时由 `else` 发一次，启用路径保留 `.finally`；L1c-3 只迁移适配内部的配置读取 |
+| `src/adapters/channels/lark/module/bind.ts` | L1b-1、随后 L1c-3 | 非后台和备份节点在 `startLark` 中提前返回。L1c-3 只迁移适配内部的配置读取 |
 | `src/adapters/channels/lark/hooks/rules-context.ts` | B1b（已合并）、随后 L1b-6、最后 L1c-3 | L1b-6 登记 `isOwnApp`；L1c-3 只把适配内部的配置读取换到模块入口 |
 | `src/adapters/channels/lark/hooks/kernel.ts` | B13a（已合并）、随后 B13b，最后 L1b-4 | 严格串行；L1b-4 只补配置语义，不重写前两批登记 |
 | `src/adapters/channels/lark/module/http.ts` | B15（已合并）、随后 L1b-9 | 串行 |

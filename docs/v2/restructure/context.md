@@ -115,9 +115,9 @@
 
 | 维护对象 | 默认开的任务 | 默认关的任务 | 额外触发和维护实现 |
 | --- | --- | --- | --- |
-| 材料/聊天 | activity、repo-sync、digest、archive-sweep、note-review | 无 | 导入触发整理与归属判断；引用锚回填、群聊拆分、索引刷新在启动段。`sources/jobs/ingest.ts`、`sources/intake/archive.ts`、`sources/quality/audit.ts` |
+| 材料/聊天 | activity、repo-sync、digest、archive-sweep、note-review | 无 | 导入触发整理与归属判断；启动时继续回填引用锚、刷新索引。`sources/jobs/ingest.ts`、`sources/intake/archive.ts`、`sources/quality/audit.ts` |
 | 页面 | wiki-coverage、wiki-resolve、quality-audit | miss-scout | 材料变化触发 linter，写后检查、目录整理、提名写作不全依赖定时。`wiki/upkeep.ts`、`wiki/verify.ts`、`wiki/distill/tasks.ts` |
-| 问法/检索 | 无独立必开的问法补写任务 | asks-backfill | 写页面/记忆时问法更新；问法 FTS 重建、向量打包/补齐在启动循环。`search/asks/*`、`main.ts:423–462` |
+| 问法/检索 | 无独立必开的问法补写任务 | asks-backfill | 写页面和记忆时更新问法。服务启动后定期补齐向量。见 `search/asks/*`、`main.ts` |
 | 记忆 | memory-review、memory-organize、dream | 无 | 写前校验；被引用记忆复核；digest 合并；`memory/jobs/review.ts`、`dream-consolidate.ts` |
 | 人物/工作近况 | work-state | 无 | 整理写共享画像；stale 是读取和维护时判定，不是独立“人物定时”。`sources/profiles.ts`、`work/work-state-job.ts` |
 | 事项/工作线/流程 | heartbeat、item-sweep、item-digest、item-provider-sync | brief | 变化触发跟进、提交归属/对账、提醒；周报 weekly-report 默认开。`items/changes/*`、`loops/flows/engine.ts`、`loops/supervise/weekly-report.ts` |
@@ -726,7 +726,6 @@ Z0 的演示输入固定为虚构项目、笔记和制度，三套用同一文�
 | 动态调用的全量读写覆盖 | 角色工具与直接调用已盘点；静态分析无法证明运行时拼接的属性和 SQL 全部覆盖 | V0 出歧义清单，逐点追真实入口；未覆盖处不能自动补“全部种类” |
 | 模块迁移的准确行数 | 每项已点名接缝与旧测试；研究/编码/流程跨引用、复合 heartbeat 最易超预算 | 开工先量改动；超过 800 行先抽公共端口，后给该目录模块交办，不混一次提交 |
 | 回放关闭后的历史渲染 | 数据/Git/引用保留可确认；停用类型在历史运行页的现有展示是否够用未确认 | U0 定“关闭”提示与恢复操作；不授予额外读权限 |
-| 老库定时默认升级 | ensureDefaultSchedules 保留行，但 boot 的 adoptRepoSyncDefault 会打开某类从没跑过的旧 repo-sync | R2 必须阻止已关闭功能触发这个升级；全开仍沿用旧行为，单测覆盖两种。依据 `main.ts:170–176` |
 
 ### 4.2 restructure.md 中需要改的判断
 

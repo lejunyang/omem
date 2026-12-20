@@ -4,7 +4,6 @@ import type { Config } from "../../../core/config.ts";
 import { HttpError } from "../../../core/util.ts";
 import { one, run, tx } from "../../../core/db.ts";
 import { searchBase } from "../api.ts";
-import { dimsOf } from "./vector-codec.ts";
 import { vectorIndex } from "./vectors.ts";
 import { embedders } from "../../../kernel/modules/plugins/hooks/process-hooks.ts";
 
@@ -20,17 +19,6 @@ export function embeddingId(config: Config) {
 }
 export const storedModel = (app: App) => one<{value: string}>(app.db, "select value from kv where key='embedding_model'")?.value;
 export const recordModel = (app: App, id: string) => run(app.db, "insert or replace into kv(key,value) values('embedding_model',?)", id);
-
-/** Older OpenAI indexes have a model tag but no dimension metadata. Both lookups stop at one indexed row. */
-export function adoptLegacyIndex(app: App, id: string) {
-  tx(app.db, () => {
-    const chunk = one<{ embedding: Uint8Array }>(app.db, "select embedding from chunks indexed by chunks_vector_space where embedding is not null limit 1");
-    const dimensions = chunk ? dimsOf(chunk.embedding) : one<{ n: number }>(app.db,
-      "select length(embedding) / 4 as n from memories indexed by memories_embedded where embedding is not null limit 1")?.n;
-    if (dimensions) run(app.db, "insert or replace into kv(key,value) values('embedding_dimensions',?)", String(dimensions));
-    recordModel(app, id);
-  });
-}
 
 const dimensionChanges = new WeakMap<App, { id: string; dimensions: number }>();
 
@@ -85,9 +73,7 @@ export function modelChange(app: App, next: Config) {
       throw new HttpError(400, "向量插件提供者不可用，请先启用插件并确认它已注册。");
     return null; // Disabled or temporarily unloaded: keep the index.
   }
-  const stored = storedModel(app);
-  const legacy = app.config.embeddings.provider === "api" && !app.config.embeddings.dimensions && stored === "openai:" + app.config.embeddings.model;
-  const from = legacy ? embeddingId(app.config) : stored ?? embeddingId(app.config);
+  const from = storedModel(app) ?? embeddingId(app.config);
   const observed = dimensionChanges.get(app);
   const newDimensions = observed?.id === to ? observed.dimensions : undefined;
   if (from === to && !newDimensions) return null;

@@ -46,7 +46,7 @@
 
 | 项 | 默认 | 说明 |
 | --- | --- | --- |
-| **例行推进** | 关 | 即现在的 `users.settings.lineRoutine`，搬进统一的结构 |
+| **例行推进** | 关 | 本人在 `members.assist` 中设置默认值，也可逐人指定 |
 | **账号来源** | own、shared | 见第 1 节 |
 | **观察（关注）** | 关 | 见第 3 节 |
 | **每天的事项卡** | 关 | 见第 4 节，可设时间（默认跟本人的 `notify.today.at`） |
@@ -54,7 +54,7 @@
 | **推到飞书** | 关 | 即现在的 `notify.itemPush.members` / `people`，合进这张卡 |
 
 - **成员自己能做什么**：在账号页“助手替我做的事”里看到本人给他开了哪些、每种账号来源现在能不能用。推送和每天的卡他可以自己关（存在 `users.settings.assist`，本人单独给他关了的他打不开，接口 409）。例行推进、观察、账号来源要花钱、要权限，只有本人能开关。
-- **配置键**：新增 `members.assist`：`{ defaults: {...}, people: { <userId>: {...} } }`。`notify.itemPush` 和 `lineRoutine` 迁进来，迁移时保留现值。
+- **配置键**：新增 `members.assist`：`{ defaults: {...}, people: { <userId>: {...} } }`。读取旧配置时沿用 `notify.itemPush` 中的成员推送设置。
 
 ## 3. 成员的观察（已实现 2026-12-07）
 

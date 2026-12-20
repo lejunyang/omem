@@ -463,7 +463,7 @@ describe("connections", async () => {
     expect(paused.text).not.toContain("授权链接");
   });
 
-  it("offers the read-only docs feature for a doc fetch and resumes old waits with the new scope", async () => {
+  it("offers the read-only docs feature for a doc fetch and resumes conversations waiting for it", async () => {
     const { callTool } = await import("../../../../src/agents/tools.ts");
     const { createRun } = await import("../../../../src/kernel/agent/run/runs.ts");
     const { connectionGranted } = await import("../../../../src/kernel/identity/connections/connect-wait.ts");
@@ -471,7 +471,7 @@ describe("connections", async () => {
     const userId = "doc-reader", spaceId = "personal-doc-reader";
     createUser(app, { name: "小林", id: userId });
     const thread = createThread(app, { spaceId, channel: "lark", userId });
-    const legacy = createThread(app, { spaceId, channel: "lark", userId });
+    const another = createThread(app, { spaceId, channel: "lark", userId });
     const r = createRun(app, { kind: "agent", spaceId, title: "读文档", input: { conversationId: thread.id }, userId });
     const grant = (scopes: string[]) => storeConnection(app, { userId, provider: "lark", accountId: "on_lin", accountName: "小林", scopes, accessToken: "at_lin", refreshToken: "rt_ok", expiresIn: 7200, refreshExpiresIn: 604800 });
     grant(["offline_access"]);
@@ -491,7 +491,7 @@ describe("connections", async () => {
     const key = `connect_wait:${userId}`;
     const pending = () => JSON.parse(one<{ value: string }>(app.db, "select value from kv where key = ?", key)?.value ?? "[]");
     run(app.db, "update kv set value = ? where key = ?", JSON.stringify([...pending(), {
-      conversationId: legacy.id, features: [], scopes: ["docx:document"], reason: "读取飞书文档缺少飞书权限 docx:document", at: new Date().toISOString(),
+      conversationId: another.id, features: [], scopes: ["docx:document:readonly"], reason: "读取飞书文档", at: new Date().toISOString(),
     }]), key);
     grant(["docx:document:write_only"]);
     connectionGranted(app, userId, "lark");
@@ -499,7 +499,7 @@ describe("connections", async () => {
     grant(["docx:document:readonly"]);
     connectionGranted(app, userId, "lark");
     expect(pending()).toEqual([]);
-    await expect.poll(() => [thread.id, legacy.id].map((id) => !!one(app.db, "select 1 from messages where conversation_id = ? and text like '[授权]%'", id))).toEqual([true, true]);
+    await expect.poll(() => [thread.id, another.id].map((id) => !!one(app.db, "select 1 from messages where conversation_id = ? and text like '[授权]%'", id))).toEqual([true, true]);
   });
 
   it("requests only comment read access, even when the CLI names only the old Drive scope", async () => {
@@ -512,7 +512,7 @@ describe("connections", async () => {
     onTestFinished(() => { enabled.mockRestore(); setLarkCliForTests(null); });
     createUser(app, { name: "小宁", id: userId });
     const thread = createThread(app, { spaceId, channel: "lark", userId });
-    const legacy = createThread(app, { spaceId, channel: "lark", userId });
+    const another = createThread(app, { spaceId, channel: "lark", userId });
     const other = createThread(app, { spaceId, channel: "lark", userId });
     const r = createRun(app, { kind: "agent", spaceId, title: "读评论", input: { conversationId: thread.id }, userId });
     const grant = (scopes: string[]) => storeConnection(app, { userId, provider: "lark", accountId: "on_ning", accountName: "小宁", scopes, accessToken: "at_ning", refreshToken: "rt_ok", expiresIn: 7200 });
@@ -532,14 +532,15 @@ describe("connections", async () => {
     expect(decodeURIComponent(refused.hash)).toContain("当前飞书应用未开通 drive:drive");
     const key = `connect_wait:${userId}`;
     const pending = () => JSON.parse(one<{ value: string }>(app.db, "select value from kv where key = ?", key)?.value ?? "[]");
-    run(app.db, "update kv set value = ? where key = ?", JSON.stringify([...pending(), ...[legacy, other].map((item) => ({
-      conversationId: item.id, features: [], scopes: ["drive:drive"], at: new Date().toISOString(),
-      reason: `读取飞书（drive ${item.id === legacy.id ? "+list-comments" : "+inspect"}）缺少飞书权限 drive:drive`,
-    }))]), key);
+    run(app.db, "update kv set value = ? where key = ?", JSON.stringify([...pending(), {
+      conversationId: another.id, features: [], scopes: [scope], reason: "读取评论", at: new Date().toISOString(),
+    }, {
+      conversationId: other.id, features: [], scopes: ["drive:drive"], reason: "查看文件", at: new Date().toISOString(),
+    }]), key);
     grant([scope]);
     connectionGranted(app, userId, "lark");
     expect(pending()).toMatchObject([{ conversationId: other.id }]);
-    await expect.poll(() => [thread.id, legacy.id].map((id) => !!one(app.db, "select 1 from messages where conversation_id = ? and text like '[授权]%'", id))).toEqual([true, true]);
+    await expect.poll(() => [thread.id, another.id].map((id) => !!one(app.db, "select 1 from messages where conversation_id = ? and text like '[授权]%'", id))).toEqual([true, true]);
     expect((await read()).text).toContain(`当前连接已授权 ${scope}，请检查飞书里的资源访问权限`);
     expect(app.db.prepare("select link from notifications where user_id = ?").all(userId)).toEqual([{ link }]);
   });
@@ -612,7 +613,7 @@ describe("connections", async () => {
     expect(app.db.prepare("select link from notifications where user_id = ?").all(userId)).toHaveLength(1);
   });
 
-  it("requests one combined card before copying a Wiki doc and resumes legacy copy waits", async () => {
+  it("requests one combined card before copying a Wiki doc and resumes conversations waiting for copy access", async () => {
     const { callTool } = await import("../../../../src/agents/tools.ts");
     const { createRun } = await import("../../../../src/kernel/agent/run/runs.ts");
     const { connectionGranted } = await import("../../../../src/kernel/identity/connections/connect-wait.ts");
@@ -620,7 +621,7 @@ describe("connections", async () => {
     const userId = "wiki-copier", spaceId = "personal-wiki-copier";
     createUser(app, { name: "小李", id: userId });
     const thread = createThread(app, { spaceId, channel: "lark", userId });
-    const legacy = createThread(app, { spaceId, channel: "lark", userId });
+    const another = createThread(app, { spaceId, channel: "lark", userId });
     const r = createRun(app, { kind: "agent", spaceId, title: "复制周报", input: { conversationId: thread.id }, userId });
     const grant = (scopes: string[]) => storeConnection(app, { userId, provider: "lark", accountId: "on_li", accountName: "小李", scopes, accessToken: "at_li", refreshToken: "rt_ok", expiresIn: 7200, refreshExpiresIn: 604800 });
     grant(["offline_access", "docx:document:write_only"]);
@@ -639,7 +640,7 @@ describe("connections", async () => {
     const key = `connect_wait:${userId}`;
     const pending = () => JSON.parse(one<{ value: string }>(app.db, "select value from kv where key = ?", key)?.value ?? "[]");
     run(app.db, "update kv set value = ? where key = ?", JSON.stringify([...pending(), {
-      conversationId: legacy.id, features: [], scopes: ["wiki:wiki"], reason: "以本人身份复制飞书文档缺少飞书权限 wiki:wiki", at: new Date().toISOString(),
+      conversationId: another.id, features: [], scopes: ["wiki:node:copy"], reason: "复制飞书文档", at: new Date().toISOString(),
     }]), key);
     grant(scopesFor("lark", ["docs"]));
     connectionGranted(app, userId, "lark");
@@ -647,7 +648,7 @@ describe("connections", async () => {
     grant(scopesFor("lark", ["doc-write"]));
     connectionGranted(app, userId, "lark");
     expect(pending()).toEqual([]);
-    await expect.poll(() => [thread.id, legacy.id].map((id) => !!one(app.db, "select 1 from messages where conversation_id = ? and text like '[授权]%'", id))).toEqual([true, true]);
+    await expect.poll(() => [thread.id, another.id].map((id) => !!one(app.db, "select 1 from messages where conversation_id = ? and text like '[授权]%'", id))).toEqual([true, true]);
     await expect(asLarkUser(app, userId, () => asOwner(app, "复制文档", async () => {
       throw new LarkScopeError(["wiki:wiki", "wiki:node:copy"], "缺少权限");
     }, { feature: "doc-write", alternatives: ["wiki:node:copy", "wiki:wiki"] }))).rejects.toThrow(/当前连接已授权 wiki:node:copy/);

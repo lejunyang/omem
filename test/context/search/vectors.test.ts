@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { mkdtempSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { run } from "../../../src/core/db.ts";
+import { run, tx } from "../../../src/core/db.ts";
 import { MemoryIndex, pruneVectorLog, vectorIndex, type GraphOptions } from "../../../src/context/search/vectors/vectors.ts";
 import { buildGraph } from "../../../src/context/search/vectors/vector-graph-build.ts";
 import { upsertSource } from "../../../src/context/sources/store.ts";
@@ -275,9 +275,8 @@ describe("vectors stored packed", () => {
     expect(rank(await fresh(app, spread(7), ["mixed"]), mixed)).toEqual(rank(await fresh(app, spread(7), ["floats"]), floats));
   });
 
-  it("converts stored float32 vectors in batches without logging a change, leaving search and snapshots as they were", async () => {
-    const { packStoredVectors } = await import("../../../src/context/search/vectors/vectors.ts");
-    const { isPacked } = await import("../../../src/context/search/vectors/vector-codec.ts");
+  it("keeps the log, search and snapshots stable when a vector is re-encoded", async () => {
+    const { isPacked, pack } = await import("../../../src/context/search/vectors/vector-codec.ts");
     const app = testApp();
     const dir = mkdtempSync(join(tmpdir(), "omem-vec-pack-"));
     try {
@@ -291,11 +290,10 @@ describe("vectors stored packed", () => {
       const logged = (app.db.prepare("select count(*) n from vector_log").get() as { n: number }).n;
       const bytes = () => (app.db.prepare("select sum(length(embedding)) n from chunks").get() as { n: number }).n;
       const was = bytes();
+      tx(app.db, () => {
+        for (const [i, id] of ids(app, "personal").entries()) run(app.db, "update chunks set embedding = ? where id = ?", pack(spread(i)), id);
+      });
 
-      let looked = 0;
-      for (let n = packStoredVectors(app, 500); n; n = packStoredVectors(app, 500)) looked += n;
-      expect(looked).toBeGreaterThanOrEqual(1200);
-      expect(packStoredVectors(app)).toBe(0);
       const rows = app.db.prepare("select embedding from chunks where embedding is not null").all() as { embedding: Uint8Array }[];
       expect(rows.every((r) => isPacked(r.embedding))).toBe(true);
       expect(bytes()).toBe(1200 * (8 + 32));

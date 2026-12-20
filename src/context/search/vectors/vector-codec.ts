@@ -3,7 +3,7 @@
  * float32, then one signed byte a dimension — the int8 quantization the in-memory index searches
  * with anyway (search/vectors.ts), a quarter of the float32 values vectors used to be stored as.
  * Older rows hold the float32 values (four bytes a dimension, no mark); both are read, new vectors
- * are written packed, and `packStoredVectors` converts the old ones in the background.
+ * are written packed.
  *
  * A packed vector is what quantizing its float32 values gives, byte for byte: the index, its
  * snapshot files and the search results are the same whichever form a row is in.

@@ -8,7 +8,7 @@ import { onLarkReaction } from "../../../src/adapters/channels/lark/cards/lark-f
 import { setLarkClient } from "../../../src/adapters/channels/lark/messages/lark-send.ts";
 import { routeWatchedMessages } from "../../../src/adapters/channels/lark/messages/lark-watch.ts";
 import { contextsOfChat, getContext } from "../../../src/loops/intake/listen.ts";
-import { CHECKED_MAX, checkedLine, checkedNames, checkedOf, correctionsSinceBrief, lessonsText, noteQuiet, shortenCheckedOnce } from "../../../src/loops/intake/watch-trial.ts";
+import { CHECKED_MAX, checkedLine, checkedNames, checkedOf, correctionsSinceBrief, lessonsText, noteQuiet } from "../../../src/loops/intake/watch-trial.ts";
 import { addRunEvent } from "../../../src/kernel/agent/run/runs.ts";
 import { run } from "../../../src/core/db.ts";
 import { testApp, testLarkConfig } from "../../helpers.ts";
@@ -172,25 +172,13 @@ describe("“查了什么” of a case", () => {
     const shown = line.replace(/ 等 \d+ 项$/, "").split("、").length;
     expect(Number(line.match(/等 (\d+) 项/)![1])).toBe(60 - shown);
   });
-  it("shortens the cases saved with whole commands, once", () => {
+  it("reads the checked names from a run's completed steps", () => {
     const app = testApp();
     const r = createRun(app, { userId: "owner", kind: "ask", title: "跟进" });
     addRunEvent(app, r.id, "tool", { title: "cat ~/.omem/library/_skills/shop/SKILL.md", status: "completed" });
     addRunEvent(app, r.id, "tool", { title: "omem_1a2b3c4d / read_source", status: "completed" });
     addRunEvent(app, r.id, "tool", { title: "shopctl --json release get 42 | jq .", status: "completed" });
     expect(checkedOf(app, r.id)).toBe("read_source、shopctl release");
-    const insert = (id: string, handle: string | null, checked: string) => run(app.db, "insert into reply_samples(id, handle_run, channel, chat_id, chat_kind, ask, last_ms, created_at, checked) values (?, ?, 'lark', 'oc_x', 'group', '问', 0, '2026-12-01T00:00:00Z', ?)", id, handle, checked);
-    const long = "cat ~/.omem/library/_skills/shop/SKILL.md、".repeat(500);
-    insert("rs_a", r.id, long);
-    insert("rs_b", "r_gone", long);
-    insert("rs_c", null, "read_source");
-    expect(shortenCheckedOnce(app)).toBe(2);
-    const checked = (id: string) => one<{ checked: string | null }>(app.db, "select checked from reply_samples where id = ?", id)!.checked;
-    expect(checked("rs_a")).toBe("read_source、shopctl release");
-    expect(checked("rs_b")!.length).toBe(CHECKED_MAX);
-    expect(checked("rs_c")).toBe("read_source");
-    run(app.db, "update reply_samples set checked = ? where id = 'rs_c'", long);
-    expect(shortenCheckedOnce(app)).toBe(0);
     app.db.close();
   });
 });

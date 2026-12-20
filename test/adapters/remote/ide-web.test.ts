@@ -511,19 +511,6 @@ describe("web VS Code under /ide", () => {
       stopIdeWeb();
     }
   }, 30000);
-
-  it("stops a serve-web an earlier omem left running before starting its own", async () => {
-    stopIdeWeb();
-    const orphan = spawn(process.execPath, [join(dir, "fake-serve-web.mjs"), "serve-web", "--host", "127.0.0.1", "--port", "0", "--connection-token", "old"], { stdio: "ignore" });
-    await new Promise((r) => setTimeout(r, 300));
-    mkdirSync(join(app.home, "ide"), { recursive: true });
-    writeFileSync(join(app.home, "ide", "serve-web.pid"), String(orphan.pid));
-    const gone = new Promise((r) => orphan.once("exit", r));
-    const s = await fetch(`${base}/api/ide/open?token=owner-secret`, { redirect: "manual" });
-    expect(s.status).toBe(302);
-    await gone;
-    expect(orphan.exitCode !== null || orphan.signalCode !== null).toBe(true);
-  }, 30000);
 });
 
 describe("serve-web across omem restarts", () => {

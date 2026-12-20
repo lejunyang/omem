@@ -64,7 +64,7 @@ it("停用三天的每小时任务和每日任务从启用时算起，照常补�
   } finally { vi.useRealTimers(); app.db.close(); }
 });
 
-it("启动时默认 cron 和仓库同步迁移保留空间任务", async () => {
+it("启动时默认 cron 保留空间任务", async () => {
   const home = testHome({ modules: { disabled: ["lark", "telegram", "onebot"] } });
   try {
     const before = testApp(home);
@@ -91,7 +91,7 @@ it("启动时默认 cron 和仓库同步迁移保留空间任务", async () => {
   } finally { rmSync(home, { recursive: true, force: true }); }
 }, 30_000);
 
-it.each([0, 1])("预设关闭仓库同步后，旧默认迁移不能反开从未运行的定时（原值 %s）", async enabled => {
+it.each([0, 1])("预设关闭仓库同步后，重启仍保留从未运行的定时设置（原值 %s）", async enabled => {
   const home = testHome({ modules: { disabled: ["lark", "telegram", "onebot"] } });
   try {
     const before = testApp(home);
@@ -106,25 +106,6 @@ it.each([0, 1])("预设关闭仓库同步后，旧默认迁移不能反开从未
     try {
       expect(one(app.db, "select enabled,cron,config,last_run_at from schedules where id='repo-sync'")).toEqual({
         enabled: 0, cron: "13 8 * * *", config: '{"preserve":"演示"}', last_run_at: null,
-      });
-      expect(one(app.db, "select value from kv where key='repo_sync_default_on'")).toBeDefined();
-    } finally { stopWorker(); await server.close(); app.db.close(); }
-  } finally { rmSync(home, { recursive: true, force: true }); }
-}, 30_000);
-
-it("只预览不应用，并不改变旧库原有的仓库同步迁移", async () => {
-  const home = testHome({ modules: { disabled: ["lark", "telegram", "onebot"] } });
-  try {
-    const before = testApp(home);
-    try {
-      run(before.db, "insert into schedules(id,kind,cron,enabled) values(?,?,?,?)", "repo-sync", "repo-sync", "13 8 * * *", 0);
-      expect(previewPresetApplication(before, "owner", "personal-notes").status).toBe("ready");
-      expect(one(before.db, "select value from kv where key='repo_sync_default_on'")).toBeUndefined();
-    } finally { before.db.close(); }
-    const { app, server } = await boot(home, bootOptions);
-    try {
-      expect(one(app.db, "select enabled,cron,last_run_at from schedules where id='repo-sync'")).toEqual({
-        enabled: 1, cron: "13 8 * * *", last_run_at: null,
       });
     } finally { stopWorker(); await server.close(); app.db.close(); }
   } finally { rmSync(home, { recursive: true, force: true }); }

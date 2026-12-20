@@ -10,7 +10,6 @@ import { accessibleSpaces, canWrite } from "../../core/users.ts";
 import { hostAccount, requireHostRun } from "../../kernel/identity/space-jobs.ts";
 import { runSpaceLimit } from "../../kernel/identity/run-subjects.ts";
 import { HttpError, json, now } from "../../core/util.ts";
-import { cancelAsk } from "../../kernel/asks/asks.ts";
 import { createRun, getRun, registerHandler, setRunOutput, type Run } from "../../kernel/agent/run/runs.ts";
 import type { WorktreeRef } from "../coding/branch/worktree-index.ts";
 import type { AppliedTarget } from "../coding/code.ts";
@@ -21,8 +20,7 @@ import { materialCandidates } from "../../context/items/members/places.ts";
 import { itemFlow, getStage } from "./store.ts";
 
 type Commit = { hash: string; title: string; body: string; files: string };
-/** `askId`: a batch from when commits were asked about on a card (withdrawn by `withdrawLegacyAsks`). */
-type Batch = { from: string; to: string; commits: Commit[]; attempts: number; runId?: string; askId?: string };
+type Batch = { from: string; to: string; commits: Commit[]; attempts: number; runId?: string };
 type Cursor = { space_id: string; branch: string; commit_id: string; tip: string; tip_at: string; pending: string | null; processed: string };
 export { claimSchema } from "./claim-schema.ts";
 const readGit = (path: string, args: string[]) => gitAsync(path, args, { timeoutMs: 15_000 });
@@ -103,20 +101,6 @@ export async function finishCommitClaim(app: App, r: Run) {
   }
 }
 
-/**
- * Cards from when commits were asked about ("挂到某事项 / 新建一件事 / 不用管"): withdrawn, and their
- * batches closed without touching any item. Runs with every check; finds nothing once they are gone.
- */
-export function withdrawLegacyAsks(app: App) {
-  for (const c of all<Cursor>(app.db, "select * from git_commit_cursors where pending is not null")) {
-    const b = batchOf(c);
-    if (!b?.askId) continue;
-    cancelAsk(app, b.askId, "不再为提交询问");
-    tx(app.db, () => settle(app, c, b, "以前问过本人、没答，不再问"));
-  }
-  for (const a of all<{ id: string }>(app.db, "select id from asks where status='pending' and json_extract(context,'$.handler')='commit-claim'")) cancelAsk(app, a.id, "不再为提交询问");
-}
-
 const RECENT_DAYS = 60;
 /** Exclude delegated work by recorded branches and exact application ranges, never by branch names. */
 async function ownedWork(app: App, space: string, path: string) {
@@ -165,7 +149,6 @@ export function checkUnclaimedCommits(app: App, at = new Date()): Promise<void> 
   const work = checkNow(app, at).finally(() => checks.delete(app)); checks.set(app, work); return work;
 }
 async function checkNow(app: App, at: Date) {
-  withdrawLegacyAsks(app);
   if (!app.config.flows.commits.enabled) return;
   const { userId } = hostAccount(app);
   // A repository the owner turned this off for (its space's commitClaim setting) is left alone.

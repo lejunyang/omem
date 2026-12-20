@@ -1,7 +1,7 @@
 import { existsSync } from "node:fs";
 import { basename, dirname, resolve } from "node:path";
 import type { App } from "../../../core/app.ts";
-import { embeddingId, storedModel, recordModel, adoptLegacyIndex, checkIndexDimensions, pendingVectorCount, embeddedVectorCounts } from "./embedding-index.ts";
+import { embeddingId, storedModel, recordModel, checkIndexDimensions, pendingVectorCount, embeddedVectorCounts } from "./embedding-index.ts";
 import { apiEmbedder, encodeBatch, type EmbeddingProvider, type Kind } from "./embedding-provider.ts";
 import { vectorIndex } from "./vectors.ts";
 import { pack, toFloats } from "./vector-codec.ts";
@@ -246,11 +246,7 @@ async function writer(app: App) {
   if ((recent.get(app)?.pausedUntil ?? 0) > Date.now()) return null;
   const e = await getEmbedder(app);
   if (!e) return null;
-  const current = storedModel(app);
-  // Old openai configurations stored only the model name. Adopt the existing index on upgrade.
-  if (!current) recordModel(app, e.id);
-  else if (app.config.embeddings.provider === "api" && current === "openai:" + app.config.embeddings.model && !app.config.embeddings.dimensions)
-    adoptLegacyIndex(app, e.id);
+  if (!storedModel(app)) recordModel(app, e.id);
   return stillSelected(app, e) ? e : null;
 }
 

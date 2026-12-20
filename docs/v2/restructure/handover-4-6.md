@@ -74,7 +74,7 @@
   分诊和接手只读本轮限定的材料。经验文件还要在关注所在的空间内，且当前用户有权读取。旧经验文件若放在别的空间会读不到，存量待查。
 - L4 把模块外 15 处关注开关判断改为读取 `watchContexts` 和 `meetingBrief`。关注内部的 21 处 `intakeEnabled()` 仍管消息、会议和手动操作等入口。
   规则的 3 处判断改走 `memberAddedEvents` 和 `taskRuleSeeds`，分别管成员进群事件、内置和插件任务规则的导入。模块外的直接判断由 `test/structure/layers.test.ts` 检查。
-- 模块清单多了两个字段：`ownsLegacyRun`（靠任务文字认旧队列，只有关注用）、`recoveredReplyAllowed`（只有持续跟进用）；多了两个扩展点 `workHeartbeat`、`beforeWorkRecovery`。
+- 持续跟进在模块清单里用 `recoveredReplyAllowed` 判断恢复后能否回复。新增的两个扩展点是 `workHeartbeat`、`beforeWorkRecovery`。
 - 持续跟进关着启动时，会取消等待中的升级，清掉还没转达的反馈副本（原事件在事项历史里）。
 - N16 动了 `src/kernel/agent/session/inbox.ts`、`sessions.ts`，设计写的是不改对话引擎。
 

@@ -68,9 +68,8 @@ export async function queueAgentMetrics(app: App, metrics: Metric[], at: number,
   }
   for (const { space, userId, ms } of batches.values()) {
     if (today + created.length >= COLLECT_PER_DAY) break;
-    const legacy = `metric-collect:${space}`;
-    const lane = `${legacy}:${userId}`;
-    if (runsInLane(app, legacy).length || runsInLane(app, lane).length) continue;
+    const lane = `metric-collect:${space}:${userId}`;
+    if (runsInLane(app, lane).length) continue;
     const spaces = spacesFor(space, userId);
     const task = [
       "# 按时取指标",

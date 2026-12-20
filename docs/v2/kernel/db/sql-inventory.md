@@ -74,7 +74,7 @@
 | insert or replace | 33 | 25 | `src/core/media.ts` (3)、`src/search/embedding-index.ts` (3)、`src/agents/outcome-review.ts` (2)、`src/core/db.ts` (2)、`src/flows/definitions.ts` (2) |
 | on conflict | 236 | 146 | `src/channels/lark-personal.ts` (11)、`src/sources/homing.ts` (7)、`src/core/sql-dialect/index.ts` (6)、`src/agents/jobs.ts` (5)、`src/auth/lark-readers-sync.ts` (5) |
 | returning | 9 | 9 | `src/agents/asks.ts` (1)、`src/agents/long-tasks.ts` (1)、`src/agents/review-fix.ts` (1)、`src/browser/watch-results.ts` (1)、`src/core/sql-dialect/lexer.ts` (1) |
-| rowid | 128 | 60 | `src/core/file-refs.ts` (8)、`src/core/pull-data.ts` (6)、`src/search/asks-index.ts` (6)、`src/wiki/store.ts` (6)、`src/agents/conversation-review.ts` (5) |
+| rowid | 128 | 60 | `src/core/file-refs.ts` (8)、`src/core/pull-data.ts` (6)、`src/wiki/store.ts` (6)、`src/agents/conversation-review.ts` (5) |
 | glob | 28 | 23 | `src/core/db.ts` (3)、`src/agents/board-lark-read.ts` (2)、`src/items/assigned-sweep.ts` (2)、`src/items/chat-follow-state.ts` (2)、`src/agents/accounts.ts` (1) |
 | pragma | 16 | 9 | `src/core/db.ts` (3)、`src/core/pull-snapshot.ts` (3)、`src/core/sqlite-file.ts` (3)、`src/core/pull-data.ts` (2)、`src/auth/vault.ts` (1) |
 | match | 7 | 3 | `src/search/search.ts` (4)、`src/agents/conversation-review.ts` (2)、`src/memory/quality.ts` (1) |
@@ -156,7 +156,6 @@
 | src/core/storage-scan.ts | 只读扫描 SQLite 文件页、dbstat 与附件占用 |
 | src/core/file-refs-worker.ts | 直接打开本机库文件执行引用索引回填 |
 | src/search/read-worker.ts | 独立进程打开本机只读文件，执行检索任务 |
-| src/migrate-v1.ts | 只读打开 v1 文件进行一次性导入 |
 | src/auth/vault.ts | 独立密钥库文件，有自己的表结构与连接生命周期 |
 | src/core/sqlite-file.ts | 按文件只读查询、空闲页统计与 vacuum 压缩 |
 

@@ -7,10 +7,8 @@ import { addMember, createUser, personalSpaceId, updateUser } from "../../../src
 import { createSpace } from "../../../src/core/spaces.ts";
 import { remember } from "../../../src/context/memory/store.ts";
 import { planAsksBackfill, scheduleAsksBackfill } from "../../../src/context/search/asks/asks-backfill.ts";
-import { queueMigration, migrateState } from "../../../src/context/wiki/migrate.ts";
 import { nominate, queueLeads, scheduleDistill, scheduleScout, startBacklog } from "../../../src/context/wiki/distill.ts";
 import { createRun, getRun, __testHandlers, runUser, type Run } from "../../../src/kernel/agent/run/runs.ts";
-import { writePage } from "../../../src/context/wiki/store.ts";
 import { upsertSource } from "../../../src/context/sources/store.ts";
 import { adoptPending, sourceRoute } from "../../../src/context/sources/intake/archive.ts";
 import * as runner from "../../../src/kernel/agent/run/runner.ts";
@@ -62,21 +60,6 @@ it("补问法不替停用成员排队，旧批次换人或越界也不会消耗�
   expect(planAsksBackfill(app, { spaceId: personal })).toEqual([]);
   expect(JSON.parse(one<{ value: string }>(app.db, "select value from kv where key=?", `asks_backfill:mem:${m.id}`)!.value)).toEqual({ runId: job.id });
   expect(model).not.toHaveBeenCalled();
-});
-
-it("受限或冒名的全库迁移既不能推进游标，也不能挡住正常任务", async () => {
-  const { app, handle } = setup();
-  writePage(app, shop, "guide/refund", { meta: { title: "退款办理", kind: "guide", summary: "办理流程" },
-    body: "退款流程\n\n## 待确认\n\n- 到账日期\n" }, { commit: false });
-  const limited = createRun(app, { kind: "wiki-migrate", title: "单个空间", userId: "owner", input: { spaces: [shop] } });
-  const other = createRun(app, { kind: "wiki-migrate", title: "成员", userId });
-  const before = migrateState(app);
-  for (const job of [limited, other]) await expect(handle(job)).rejects.toMatchObject({ status: 403 });
-  expect(migrateState(app)).toEqual(before);
-  const first = queueMigration(app)!;
-  expect(runUser(app, first.id)).toBe("owner");
-  expect(queueMigration(app)).toBeNull();
-  expect(all(app.db, "select id from runs where kind='wiki-migrate'")).toHaveLength(3);
 });
 
 function archiveFixture() {
