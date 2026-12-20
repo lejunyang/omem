@@ -44,6 +44,8 @@ export const http = {
       "POST /api/lark/kb/:id": { g: "settings.manage" },
       "POST /api/lark/jsapi-sign": "self",
       "POST /api/lark/message-action/source": { cap: "ask.send", at: "global" },
+      "POST /api/lark/chat-action": { cap: "ask.send", at: "global" },
+      "POST /api/lark/message-action/recall": "owner",
       "POST /api/lark/message-action": { cap: "ask.send", at: "global" },
       "GET /api/lark/chats": { g: "settings.manage" },
       "GET /api/lark/captured": { cap: "settings.knowledge.view", at: "global" },

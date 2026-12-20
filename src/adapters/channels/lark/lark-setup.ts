@@ -17,7 +17,7 @@ import { FEATURES } from "../../../kernel/identity/features.ts";
  * keeps only the App ID. The env var named by `lark.appSecretEnv` still wins.
  */
 
-/** What the bot needs. Messaging, cards, documents, calendar, tasks and meetings, and making a group (lark_chat_create); no other chat administration or ACL changes. */
+/** What the bot needs. Messaging, cards, documents, calendar, tasks and meetings, group creation, renaming and pins. */
 export const LARK_BOT_ADDONS = {
   preset: false,
   scopes: {
@@ -33,6 +33,7 @@ export const LARK_BOT_ADDONS = {
       "im:message.reactions:read",
       "im:message.reactions:write_only",
       "im:message.pins:read",
+      "im:message.pins:write_only",
       "im:message:recall",
       "im:message.urgent",
       "im:resource",
@@ -40,6 +41,7 @@ export const LARK_BOT_ADDONS = {
       "im:chat.members:read",
       // A new group for whoever asks, with the people in it from the start (lark_chat_create).
       "im:chat:create",
+      "im:chat:update",
       // Adding people to a group the bot is in: lark_invite tries the bot first, a credential holder's 进入群聊,
       // the 拉我进群 of a question asked for someone else (identity/lark-ask-join.ts),
       // and the escalation steps of a follow-up (situations/escalations.ts).
@@ -295,7 +297,7 @@ type AppInfo = {
   code?: number;
   data?: {
     app?: {
-      scopes?: { scope: string }[];
+      scopes?: { scope: string; token_types?: string[] }[];
       online_version_id?: string;
       event?: { subscription_type?: string; subscribed_events?: string[] };
       callback?: { callback_type?: string; subscribed_callbacks?: string[] };
@@ -361,7 +363,8 @@ export async function checkLarkApp(appId: string, appSecret: string, request: ty
       const info = app.code === 0 ? app.data?.app : undefined;
       const have = new Set((info?.scopes ?? []).map((s) => s.scope));
       if (have.size) {
-        missing = LARK_BOT_ADDONS.scopes.tenant.filter((s) => !have.has(s));
+        const tenant = new Set(info?.scopes?.filter(s => !s.token_types || s.token_types.includes("tenant")).map(s => s.scope));
+        missing = LARK_BOT_ADDONS.scopes.tenant.filter((s) => !tenant.has(s));
         unknown = false;
         granted = [...have];
       }

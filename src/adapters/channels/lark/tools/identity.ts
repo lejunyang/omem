@@ -24,7 +24,7 @@ export const LARK_TOOL_IDENTITIES: Readonly<Partial<Record<string, "user" | "bot
   // Posting uses the bot. Resolving a citation may read a missing Feishu message position.
   lark_send: "bot-with-user-read", lark_card: "bot-with-user-read", request_command_approval: "bot-with-user-read",
   lark_send_file: "bot-with-user-read", lark_react: "bot",
-  lark_chat_history: "bot", meeting_suggest: "bot", lark_chat_create: "bot",
+  lark_chat_history: "bot", meeting_suggest: "bot", lark_chat_create: "bot", lark_chat_manage: "bot",
   lark_invite: "owner", reply_to_asker: "owner", update_situation: "owner",
   set_lark_subscription: "owner", set_lark_capture_policy: "owner", set_lark_backfill: "owner",
   propose_knowledge_mapping: "owner", save_rule: "owner",

@@ -1,5 +1,6 @@
 // 导入即登记飞书模块工具。
 import { registerLarkReactTool, registerRequestCommandApprovalTool } from "./delivery.ts";
+import { registerLarkChatManageTool } from "./chat-manage.ts";
 import { registerLarkChatCreateTool } from "./invites.ts";
 import { registerLarkKnowledgeTools } from "./knowledge.ts";
 import { registerLarkDocumentTools } from "./documents.ts";
@@ -32,6 +33,7 @@ registerRequestCommandApprovalTool();
 registerLarkFileAndWatchTools();
 registerLarkInviteTool();
 registerLarkChatCreateTool();
+registerLarkChatManageTool();
 registerLarkKnowledgeTools();
 registerLarkDocumentTools();
 registerLarkChatHistoryTool();

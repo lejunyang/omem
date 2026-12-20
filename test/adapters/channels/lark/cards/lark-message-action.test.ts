@@ -267,6 +267,11 @@ it("a turn handed over with postAnswer posts its own answer into the thread", as
     expect(JSON.parse(posted[0].text).msgs).toEqual(["整理一下"]);
     expect(posted[0].meta.larkReplyTo).toBe("om_open");
     expect(getRun(app, r.runId!).output.channelDelivered).toBe(true);
+    const chat = await receive(app, { userId: "owner", channel: "action-test", chatId: "room", isGroup: true, text: "看看昨天的进度", postAnswer: true, mergeMs: 0, meta: { chatAction: "here" } });
+    expect((await waitForRun(app, chat.runId!)).status).toBe("done");
+    expect(posted).toHaveLength(2);
+    expect(posted[1].meta.larkReplyTo).toBeUndefined();
+    expect(getRun(app, chat.runId!).output.channelDelivered).toBe(true);
   } finally {
     off();
   }

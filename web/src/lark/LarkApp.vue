@@ -2,6 +2,8 @@
 import { onMounted, ref } from "vue";
 import { useRoute } from "vue-router";
 import { get, post } from "../api";
+import { launchKeys } from "./shortcut";
+import DialogHost from "../ui/DialogHost.vue";
 import Skeleton from "../ui/Skeleton.vue";
 import { state } from "../store";
 
@@ -91,8 +93,13 @@ onMounted(async () => {
         if (!recentlyRedirected()) {
           // The message action's own parameters come back too (its trigger code is in them, LarkHome.vue).
           const q = new URLSearchParams(location.search);
-          const keep = new URLSearchParams([...q].filter(([k]) => ["from", "required_launch_ability", "bdp_launch_query"].includes(k)));
-          const back = `/lark/${keep.size ? `?${keep}` : ""}#${location.hash.replace(/^#/, "") || "/"}`.slice(0, 300);
+          const keep = new URLSearchParams([...q].filter(([k]) => launchKeys.includes(k)));
+          let back = `/lark/${keep.size ? `?${keep}` : ""}#${location.hash.replace(/^#/, "") || "/"}`;
+          // OAuth limits the return path to 300 characters. Keep long launch data in this tab.
+          if (back.length > 300 && keep.size) {
+            sessionStorage.setItem("omem-lark-launch", keep.toString());
+            back = "/lark/?resumeShortcut=1#/";
+          }
           // What Feishu said goes along into the service log: the person only sees Feishu's own "授权失败" flash by.
           location.replace(`/api/auth/lark/start?purpose=login&return=${encodeURIComponent(back)}&why=${encodeURIComponent((e as Error).message.slice(0, 200))}`);
           return;
@@ -100,6 +107,12 @@ onMounted(async () => {
         throw e;
       }
       await post("/api/auth/lark/app", { code });
+    }
+    if (new URLSearchParams(location.search).get("resumeShortcut") === "1") {
+      const launch = sessionStorage.getItem("omem-lark-launch");
+      sessionStorage.removeItem("omem-lark-launch");
+      if (!launch) throw new Error("登录已完成，请重新打开快捷操作");
+      history.replaceState(history.state, "", `/lark/?${launch}#/`);
     }
     ready.value = true;
   } catch (e) {
@@ -116,6 +129,7 @@ onMounted(async () => {
     </p>
     <Skeleton v-else-if="!ready" :rows="4" />
     <RouterView v-else :key="route.fullPath" />
+    <DialogHost />
     <div class="toasts" aria-live="polite">
       <div v-for="t in state.toasts" :key="t.id" class="toast" :class="t.kind">{{ t.text }}</div>
     </div>

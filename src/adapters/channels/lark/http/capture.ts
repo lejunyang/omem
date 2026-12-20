@@ -18,10 +18,27 @@ export function registerLarkCaptureRoutes(server: FastifyInstance, app: App) {
     const b = q(z.object({ url: z.string().min(1).max(4000) }), req.body);
     return (await import("../bot/lark-message-action.ts")).jsapiSignature(app, b.url);
   });
-  // Whether the picked messages are in a group, and whether “当前群聊” can be offered there.
+  const chatId = z.string().regex(/^oc_[\w-]+$/).max(200);
+  const messageId = z.string().regex(/^om_[\w-]+$/).max(200);
   server.post("/api/lark/message-action/source", async (req) => {
-    const b = q(z.object({ chatId: z.string().min(1).max(200) }), req.body);
-    return (await import("../bot/lark-message-action.ts")).chatSource(app, who(req), b.chatId);
+    const b = q(z.object({ chatId, messageIds: z.array(messageId).max(20).optional(), chatShortcut: z.boolean().optional() }), req.body);
+    const user = who(req);
+    const { chatSource } = await import("../bot/lark-message-action.ts");
+    const { recallTargets } = await import("../messages/chat-actions.ts");
+    const [source, recalls] = await Promise.all([chatSource(app, user, b.chatId), recallTargets(app, user, b.chatId, b.messageIds ?? [])]);
+    if (b.chatShortcut && (!source.kind || source.kind === "p2p")) {
+      const peer = await (await import("../bot/chat-action.ts")).privatePeer(app, user, b.chatId);
+      if (peer) return { ...source, kind: "p2p", name: peer.name, peer: true, why: null, canHere: false };
+    }
+    return { ...source, recalls };
+  });
+  server.post("/api/lark/message-action/recall", async (req) => {
+    const b = q(z.object({ chatId, selected: messageId, messageId }), req.body);
+    return (await import("../messages/chat-actions.ts")).recallBotMessage(app, who(req), b.chatId, b.selected, b.messageId);
+  });
+  server.post("/api/lark/chat-action", async (req) => {
+    const b = q(z.object({ chatId: chatId.optional(), action: z.enum(["here", "create"]), instruction: z.string().trim().min(1).max(4000) }), req.body);
+    return (await import("../bot/chat-action.ts")).handleChatAction(app, who(req), b);
   });
   server.post("/api/lark/message-action", async (req) => {
     const message = z.object({
