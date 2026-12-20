@@ -1,4 +1,5 @@
 import type { App } from "../../core/app.ts";
+import { modelTask } from "../modules/model-tasks.ts";
 import { notifyHostRecurring } from "./notify.ts";
 import { modelLabel } from "../agent/ai/model-names.ts";
 import { classifyError, pauseFor } from "../agent/ai/ai-errors.ts";
@@ -137,7 +138,7 @@ export async function decideMany(app: App, material: Material, questions: Record
 }
 
 async function askTask(app: App, material: Material, questions: Questions, opts: DecisionOptions, single: boolean) {
-  const route = app.config.ai.decision.routes?.[opts.task];
+  const route = app.config.ai.decision.routes?.[modelTask(opts.task)?.replayOf ?? opts.task];
   if (!route || opts.only || opts.probe) return decideQuestions(app, material, questions, opts, single);
   const { decideByTier } = await import("./decision-tiers.ts");
   return decideByTier(app, material, questions, opts, route, (model, pending, timeoutMs, tier, shadow) =>
@@ -158,6 +159,7 @@ async function decideQuestions(app: App, material: Material, questions: Question
   if (!able.length) throw new Error(`决策模型（${order.map((s) => s.detail).join("、")}）不读${wanted.filter((k) => !order.some((s) => s.media?.includes(k))).map((k) => MEDIA_LABEL[k]).join("、") || wanted.map((k) => MEDIA_LABEL[k]).join("、")}`);
   // Out of quota: not asked until it is back (trying one out from settings asks regardless).
   const trial = !!opts.only;
+  const replay = modelTask(opts.task)?.replayOf;
   const asked = trial ? able : able.filter((s) => !s.pausedUntil);
   if (!asked.length) throw new DecisionCooling(Math.min(...able.map((s) => s.pausedUntil)));
   // With others to fall back on, a hung one is not waited out in full.
@@ -168,8 +170,8 @@ async function decideQuestions(app: App, material: Material, questions: Question
     try {
       const deadline = Date.now() + each;
       const { answers, by } = await ask(app, s, material, questions, AbortSignal.any([AbortSignal.timeout(each), ...(opts.signal ? [opts.signal] : [])]), media, single, deadline, opts, trial);
-      if (!opts.probe) down.delete(choiceKey(s));
-      if (keyPaused(app, s.provider, s.model)) clearOutOfQuota(app, `key:${s.provider}`, s.model);
+      if (!replay && !opts.probe) down.delete(choiceKey(s));
+      if (!replay && keyPaused(app, s.provider, s.model)) clearOutOfQuota(app, `key:${s.provider}`, s.model);
       const via = passed.length ? `${by}；${passed.join("、")}没答上，换了一个` : by;
       // 场景门槛只看选中项的概率。把是非题当单选题回答的模型还会给独立的 confidence。
       if (opts.planVotes && opts.scenes) for (const answer of Object.values(answers)) answer.confidence = null;
@@ -184,7 +186,7 @@ async function decideQuestions(app: App, material: Material, questions: Question
       passed.push(s.detail);
       if (e instanceof AiRateLimitWaitExpired) continue;
       last = e;
-      if (!opts.probe && !(e instanceof DecisionRefused)) {
+      if (!replay && !opts.probe && !(e instanceof DecisionRefused)) {
         const until = pauseAfter(app, s, e);
         if (until !== null) down.set(choiceKey(s), until);
         tellFailure(app, s, e, asked.length > 1);
@@ -407,13 +409,17 @@ export async function judgeYesNo(
     const v = await o.general();
     return v ? { ...v, reason: prefix + v.reason, by: "general" as const } : null;
   };
-  if (!o.preferDecision || !decisionReady(app, o.task)) return viaGeneral();
+  const replayOf = modelTask(o.task)?.replayOf;
+  if (!o.preferDecision || !decisionReady(app, replayOf ?? o.task)) return viaGeneral();
   try {
-    const r = await decide(app, o.material, { type: "yesno", instructions: o.instructions, yes: o.yes, no: o.no }, { task: o.task, signal: o.signal });
+    // 回放只在内存中收集分级投票，原任务的判断记录保持原样。
+    const r = await decide(app, o.material, { type: "yesno", instructions: o.instructions, yes: o.yes, no: o.no },
+      { task: o.task, signal: o.signal, ...(replayOf && { planVotes: [] }) });
     if (r) return { yes: r.choice === "yes", reason: describeDecision(r), by: "decision" };
   } catch (e) {
     const why = (e as Error).message.slice(0, 200);
     if (app.config.ai.decision.fallback === "general") return viaGeneral(`决策模型出错（${why}），改用通用模型：`);
+    if (replayOf) return null;
     return { yes: false, reason: `决策模型出错（${why}），按否处理`, by: "decision" };
   }
   return viaGeneral();

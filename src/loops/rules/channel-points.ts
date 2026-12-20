@@ -35,7 +35,7 @@ export type RuleContextChannel = {
   /** 文档规则里的链接是否指向这篇文档；同步匹配。 */
   matchesDoc?(app: App, link: string, token: string): boolean;
   /** 本机采集账号看到的群机器人；读不到时返回 null。 */
-  chatBots?(app: App, chatId: string): Promise<ChatBot[] | null>;
+  chatBots?(app: App, chatId: string, replay?: Map<string, ChatBot[] | null>): Promise<ChatBot[] | null>;
   /** 外部应用是不是主机器人的应用；不包含额外机器人。 */
   isOwnApp?(app: App, externalId: string): boolean;
   /** 这台有没有配主机器人的应用；没有时“群里有没有自己的机器人”保持未知。 */

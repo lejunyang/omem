@@ -16,20 +16,25 @@ const botsCache = new Map<string, { at: number; bots: ChatBot[] | null }>();
  * The bots in a chat (app id and name), read with the owner's lark-cli once a day per chat.
  * Inviting omem's bot forgets the chat's entry so the next check sees it.
  */
-export async function chatBots(app: App, chatId: string): Promise<ChatBot[] | null> {
+export async function chatBots(app: App, chatId: string, replay?: Map<string, ChatBot[] | null>): Promise<ChatBot[] | null> {
+  if (replay?.has(chatId)) return replay.get(chatId)!;
   const c = botsCache.get(chatId);
-  if (c && Date.now() - c.at < 24 * 3600_000) return c.bots;
+  if (c && Date.now() - c.at < 24 * 3600_000) {
+    replay?.set(chatId, c.bots);
+    return c.bots;
+  }
   let out: ChatBot[] | null = null;
   try {
     const v = await larkCli(["im", "+chat-members-list", "--chat-id", chatId, "--member-types", "bot", "--page-all", "--as", "user", "--format", "json"], 60_000);
     const bots: { app_id?: string; name?: string; bot_name?: string }[] = v?.data?.bots ?? v?.bots ?? [];
     out = bots.map((b) => ({ appId: b.app_id ? String(b.app_id) : undefined, name: String(b.name ?? b.bot_name ?? "") })).filter((b) => b.name || b.appId);
     // Names of bots seen in the owner's groups: `lark_invite` takes a bot by name from these.
-    rememberBots(app, out);
+    if (!replay) rememberBots(app, out);
   } catch {
     out = null;
   }
-  botsCache.set(chatId, { at: Date.now(), bots: out });
+  if (replay) replay.set(chatId, out);
+  else botsCache.set(chatId, { at: Date.now(), bots: out });
   return out;
 }
 export function forgetChatBots(chatId: string) {

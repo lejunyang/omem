@@ -20,14 +20,19 @@ export function setDiscussionForTests(fn: typeof cliOverride) {
   cliOverride = fn;
 }
 
+type StoredMessage = { message_id: string; create_ms: number; sender_name: string; sender_kind: string; content: string; parent_id: string | null; thread_id: string | null };
+export function storedSaid(r: StoredMessage): Said {
+  return { id: r.message_id, at: r.create_ms, who: r.sender_name || "?", kind: r.sender_kind === "owner" ? "owner" : r.sender_kind === "app" ? "bot" : "user", text: r.content, parentId: r.parent_id, topicId: r.thread_id };
+}
+
 function fromStore(app: App, chatId: string, topicId: string | null, sinceMs: number): Said[] {
-  const rows = all<{ message_id: string; create_ms: number; sender_name: string; sender_kind: string; content: string; parent_id: string | null; thread_id: string | null }>(
+  const rows = all<StoredMessage>(
     app.db,
     `select message_id, create_ms, sender_name, sender_kind, content, parent_id, thread_id from lark_messages where chat_id = ? and ${topicId ? "thread_id = ?" : "create_ms >= ?"} and sender_kind != 'system' order by create_ms desc limit 80`,
     chatId,
     topicId ?? sinceMs,
   );
-  return rows.map((r) => ({ id: r.message_id, at: r.create_ms, who: r.sender_name || "?", kind: r.sender_kind === "owner" ? "owner" : r.sender_kind === "app" ? "bot" : "user", text: r.content, parentId: r.parent_id, topicId: r.thread_id }));
+  return rows.map(storedSaid);
 }
 
 /** The discussion an event is part of, oldest first: its topic, or the chat from `sinceMs` on. */

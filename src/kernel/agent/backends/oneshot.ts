@@ -2,6 +2,7 @@ import { backendAvailable } from "./availability.ts";
 import { runAccess } from "../sandbox/own-sandbox.ts";
 import { ownRun } from "../run/own-run.ts";
 import type { App } from "../../../core/app.ts";
+import { modelTask } from "../../modules/model-tasks.ts";
 import { allProfiles, type AgentProfile } from "../../../core/config.ts";
 import { accountBlocked, accountFor, memberAccountPlan } from "../accounts/accounts.ts";
 import { excluded } from "./capacity.ts";
@@ -45,7 +46,8 @@ export async function askModel(app: App, prompt: string, opts: { task: string; t
         const isolation = ownRun(app, profile, cwd, true, undefined, { userId: opts.userId, kind: opts.userId !== "owner" ? null : undefined });
         const access = runAccess(app.config.agents.fullAccess, { owner: opts.userId === "owner", box: isolation.box, allowWrites: false });
         recordIsolation(app, null, opts.userId, profile);
-        const r = await send.run(profile, () => runBackend(app, profile, { cwd, userId: opts.userId, ownSandbox: isolation.box, ...access, prompt, allowWrites: false, modes: ["read-only"], signal: ctrl.signal }, send.event));
+        const r = await send.run(profile, () => runBackend(app, profile, { cwd, userId: opts.userId, ownSandbox: isolation.box, ...access, prompt,
+          ...(modelTask(opts.task)?.replayOf && { relay: { replay: true } }), allowWrites: false, modes: ["read-only"], signal: ctrl.signal }, send.event));
         const text = replyOf(r).trim();
         if (text) return text;
       } catch (e) {

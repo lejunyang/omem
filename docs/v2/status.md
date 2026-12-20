@@ -624,6 +624,7 @@
 | 通知收件人 | 提醒写明收件人。模型超时和命令审批回执按受益人投递。飞书知识库后台读取分别记录所用连接和结果归属。渠道报错和命令诊断发出前复查运行权限 | `test/kernel/asks/notification-identities.test.ts`、`test/loops/rules/rule-run-as-lark.test.ts` |
 | 聊天整理和事项引用 | 聊天按阅读者查已读行，事项收尾只等该成员的整理任务。提醒按收件人能读的范围显示群名、原话和链接，点选后重绘时再查权限 | `test/context/sources/chat/chat-brief.test.ts`、`test/context/items/item-notice.test.ts`、`test/kernel/identity/connections/chat-readers.test.ts` |
 | 规则起草、试用和启用 | 起草和试用按发起人选模型。试用只查成员能读的消息。查看、修改、删除和确认启用都核对规则、条件和动作涉及的空间 | `test/loops/rules/rule-space.test.ts`、`rule-draft.test.ts` |
+| 新消息规则对比回放 | `POST /api/rules/replay` 按试用权限取一次消息，列两版的命中差异和原因或动作变化。两版共抽最多 5 条问模型，回放计入 P3，没判的单列。 | [规则](loops/rules.md)、`test/loops/rules/replay/` |
 | 规则换人后的交办 | 档案交办、同步请教、编码和评审按当前受益人执行。跨用户转交档案时只给交办任务，不沿用原用户的完全访问权限或指定的 AI | `test/kernel/delegated-identities.test.ts` |
 | 交办的决定权 | 评审计划、失败重试、修改、应用和提前交付问原交办用户，答卡和开始执行时复查权限。只改样式的授权限于原仓库和原发起人。跨用户的编码结果回交办用户自己的会话，自动跟进沿用此会话 | `src/kernel/identity/decisions.ts`、`test/kernel/code-identities.test.ts` |
 | 工具审批和多人提问 | 提问必须指定收件人或决定权。工具交办卡按当次授权批准，飞书写入仍问连接主人。评审卡和空间管理提问保存原名单。第 281 版为其他收件人建索引，网页列表、详情和事件按收件人过滤，答卡时再查权限 | `src/kernel/asks/recipients.ts`、`test/kernel/decisions.test.ts` |
