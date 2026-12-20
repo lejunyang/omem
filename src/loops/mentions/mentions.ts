@@ -361,7 +361,7 @@ export async function runMention(ctx: RunContext) {
   const material = await triageMaterial(app, channel, tInput, ctx.run.id);
   // Handed over by 整理 (handFound): nobody may have @-ed the owner; what it read the owner is wanted for is part of the case.
   if (input.found) material["整理读到的（这些消息没有点名本人时，是整理判断要本人做或定的事）"] = foundLine(app, input.found);
-  const t = await triage(app, material, { needProgress: replyMode(app, channel, input.chatKind) === "auto", signal: ctx.signal, ref: ctx.run.id });
+  const t = await triage(app, material, { needProgress: replyMode(app, channel, input.chatKind) === "auto", signal: ctx.signal, ref: ctx.run.id, chatId: input.chatId });
   ctx.event("status", { text: triageText(t), triage: t });
   setRunOutput(app, ctx.run.id, { triage: t, material });
   if (t.action === "ignore") return { quiet: true, summary: triageSummary(t), triage: t };

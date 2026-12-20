@@ -1,4 +1,6 @@
-import { decideScene, decideSceneMany, type SceneResult } from "../../kernel/asks/decision-log.ts";
+import { decideScene, decideSceneMany, sceneThreshold, type SceneResult } from "../../kernel/asks/decision-log.ts";
+import { decideScenePlan, type DecisionPlan } from "../../kernel/asks/decision-plan.ts";
+import { effectiveDecisionPlan } from "../../kernel/asks/plans/layers.ts";
 import { outcomeLine, outcomeStats } from "../../kernel/asks/notify-outcome.ts";
 import type { App } from "../../core/app.ts";
 import { all, one } from "../../core/db.ts";
@@ -15,7 +17,7 @@ import { rulesNaming } from "../rules/store.ts";
 import { peopleChatsContext } from "../../context/sources/run-context.ts";
 import type { MentionChannel, MentionMessage } from "./channel.ts";
 import { habitLine } from "./reply-learn.ts";
-import { runSpaceLimit } from "../../kernel/identity/run-subjects.ts";
+import { runSpaceLimit, runUser } from "../../kernel/identity/run-subjects.ts";
 import { extensions } from "../../kernel/modules/extension-points.ts";
 
 /**
@@ -184,12 +186,32 @@ function criteria(app: App) {
   return toolSections(loadRole("mention-triage", app).body, new Set(), false, ["background", "mention"]);
 }
 
+export const triagePlan = {
+  task: "triage",
+  label: "有人找你分诊",
+  proposer: "assistant",
+  handling: {
+    tool: "mention_result",
+    chat(input: string) {
+      const { spec, mention } = JSON.parse(input);
+      return spec === "assistant" ? mention?.chatId : undefined;
+    },
+  },
+  plan(app: App): DecisionPlan {
+    return {
+      task: this.task, scene: { name: "triage", questionId: this.task }, context: {},
+      questions: [{ id: this.task, type: "choice", instructions: criteria(app), options: ACTIONS }],
+      combine: { mode: "choice", order: ["ignore", "notify", "handle"], threshold: sceneThreshold(app, "triage") },
+    };
+  },
+};
+
 /**
  * Judge. With a decision model: the action, then (for handle) who handles it and, when the reply may
  * go out by itself, whether it can move on alone. Ask those last two together when both are needed. Without a decision model: the general model
  * once, writing everything (settings `noDecision: general`), or the setting's fixed answer.
  */
-export async function triage(app: App, material: Record<string, string>, opts: { needProgress: boolean; signal?: AbortSignal; ref?: string }): Promise<Triage> {
+export async function triage(app: App, material: Record<string, string>, opts: { needProgress: boolean; signal?: AbortSignal; ref?: string; chatId?: string }): Promise<Triage> {
   const cfg = app.config.mentions;
   const handlers = handlerOptions(app);
   const fixed = (action: TriageAction, reason: string): Triage => ({ action, what: "", handler: "assistant", urgency: "normal", canProgress: false, reason, by: "设置" });
@@ -201,11 +223,15 @@ export async function triage(app: App, material: Record<string, string>, opts: {
   const noModel = (prefix: string) => (cfg.noDecision === "general" ? viaGeneral(prefix) : Promise.resolve(fixed(cfg.noDecision, `${prefix}按设置${cfg.noDecision === "handle" ? "交给助手" : "简短提醒"}`)));
   if (!decisionReady(app, "triage")) return noModel("没有决策模型，");
   try {
-    const instructions = criteria(app);
-    const d = await decideScene(app, "triage", material, { type: "choice", instructions, options: ACTIONS }, { signal: opts.signal, timeoutMs: 20_000, ref: opts.ref });
+    const { plan } = effectiveDecisionPlan(app, triagePlan.plan(app), opts.ref ? runUser(app, opts.ref) : null, opts.chatId);
+    const d = await decideScenePlan(app, plan, material, { signal: opts.signal, timeoutMs: 20_000, ref: opts.ref });
     if (!d || !(d.choice in ACTIONS)) return noModel("决策模型没有给出选择，");
     const action = d.taken as TriageAction;
-    const parts = [part("做法", d, { ignore: "不用管", notify: "简短提醒", handle: "先查再告诉本人" })];
+    const labels = { ignore: "不用管", notify: "简短提醒", handle: "先查再告诉本人" };
+    const main = d.initial ?? d.taken;
+    const unsure = main !== d.choice;
+    const parts = [part("做法", { ...d, taken: main, lowered: unsure }, labels)];
+    if (action !== main) parts.push(`加题答是，按「${labels[action]}」处理`);
     let handler = "assistant";
     let canProgress = false;
     if (action === "handle") {
@@ -231,7 +257,7 @@ export async function triage(app: App, material: Record<string, string>, opts: {
         parts.push(part("查清后", p, { yes: "能直接答复", no: "要本人定" }));
       }
     }
-    return { action, what: "", handler, urgency: "normal", canProgress, reason: `决策模型（${d.by}）：${parts.join("；")}`, parts, by: "决策模型", ...(d.lowered && d.choice === "ignore" ? { unsure: true } : {}) };
+    return { action, what: "", handler, urgency: "normal", canProgress, reason: `决策模型（${d.by}）：${parts.join("；")}`, parts, by: "决策模型", ...(unsure && d.choice === "ignore" ? { unsure: true } : {}) };
   } catch (e) {
     const why = truncate((e as Error).message, 160);
     if (app.config.ai.decision.fallback === "general" && cfg.noDecision === "general") return viaGeneral(`决策模型出错（${why}），改用通用模型：`);
