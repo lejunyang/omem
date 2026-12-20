@@ -33,6 +33,10 @@ The plugin format: [docs/v2/plugins.md](https://github.com/lejunyang/omem/blob/m
 
 设备池可以接到 omem 的远程页。在 `plugin.yaml` 声明 `permissions: { deviceProvider: true }`，再在服务端调用 `api.deviceProvider(def)`。`DeviceProvider`、`DeviceOffer` 和 `DeviceLease` 从 `@omem-ai/plugin-sdk/server` 导入类型。隔离运行和进程内运行都支持。
 
+- `access` 省略或填 `"owner"` 时只有实例本人能选机。填 `"members"` 时，还允许有 `remote.devices` 权限并能访问插件空间的成员自行选机。每次占用都要用 `ctx.userId` 检查设备池里的操作权限。
+- 需要个人账号的进程内插件可以声明 `memberCredential: "account"`。同时声明 `permissions.credential: true`，用 `api.credential` 注册本插件的 `account`。成员调用时，宿主提供这个人自己的只读 `ctx.login`。本人登录沿用插件原有的处理方式。
+- 缺登录时页面展示「连接账号」。上游报告登录过期时，插件可抛出带 `code: "DEVICE_LOGIN_REQUIRED"` 的错误。成员登录失效后，旧会话不能改用其他人的账号续期或归还。设备池需支持到期回收。
+
 | 方法 | 约定 |
 | --- | --- |
 | `list(ctx)` | 返回当前用户可占用或已持有的设备。每项有 `key`、`label`，可带 `detail`、`held` 和 `expiresAt`。 |

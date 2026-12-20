@@ -192,8 +192,13 @@ omem 现在按对象 id 存：结构化消息 `lark_messages` 的主键是 `mess
 | --- | --- | --- |
 | `remote.view` | 看授权给他的远程会话 | 默认关闭 |
 | `remote.operate` | 操作授权给他的远程会话 | 默认关闭 |
+| `remote.browser` | 开自己的远程浏览器和管理浏览器资料 | 默认关闭 |
+| `remote.devices` | 自行选择插件向成员开放的设备，使用和归还 | 默认关闭 |
+| `emulator.browser` | 在自己浏览器里运行 Android 模拟器 | 默认关闭 |
+| `emulator.host` | 在服务端运行并查看自己的 Android 模拟器，不含 ADB | 默认关闭 |
+| `emulator.network` | 为自己获准运行的模拟器开启公网中继 | 默认关闭 |
 
-还需会话主人或本人发给该成员的同模式授权。期限和接口见[把会话交给成员](../adapters/remote.md#把会话交给成员)。
+前两项还需会话主人或本人发给该成员的同模式授权。期限和接口见[把会话交给成员](../adapters/remote.md#把会话交给成员)。插件设备和模拟器的使用权限分别授予。收回运行权限时，对应的手机断开，已保存的存档保留。
 
 “决定档案改动提议”（`profiles.proposals.decide`）默认关闭，由本人写进自定义角色或逐人授予，管理员不能转授。`agents.manage` 隐含它，所以内置管理员和带 `agents.manage` 的自定义角色自动带上。持有者的范围：
 

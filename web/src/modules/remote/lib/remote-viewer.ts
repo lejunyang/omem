@@ -147,12 +147,12 @@ canvas{box-shadow:var(--o-shadow)}
       frameKey.value++;
     } catch (e) {
       if (s.grant && !s.mine && ([403, 404].includes((e as { status?: number }).status ?? 0) || /有效授权|已经结束/.test((e as Error).message))) void endHandedWhy(s);
-      else if ((e as { status?: number }).status === 404 || /已经结束/.test((e as Error).message)) {
+      else if ((e as { status?: number }).status === 404 || (s.kind === "device" && (e as { status?: number }).status === 403) || /已经结束/.test((e as Error).message)) {
         toast("远程会话已经结束", "error");
         sessions.value = sessions.value.filter((x) => x.id !== s.id);
         if (active.value?.id === s.id) active.value = null;
         clearReconnect();
-        void loadRecordings();
+        if (s.kind !== "device") void loadRecordings();
       } else scheduleReconnect();
     }
   }

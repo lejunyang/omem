@@ -97,13 +97,14 @@ function route(app: App, req: IncomingMessage) {
   let upstreamPath = path;
   let assist = session.assist;
   if (assist.viewer?.signal.aborted) return 404 as const;
-  if (access.grantId) {
+  if (access.grantId || access.masked) {
     // The assist secret stays on loopback. Construct the upstream URL from known fields only.
     const url = new URL("http://local/" + path.replace(/^\//, ""));
     if (req.method !== "GET" || !["/", "/ws"].includes(url.pathname) &&
         !(access.mode === "operate" && /^\/clipboard\/[\w-]+$/.test(url.pathname))) return 401 as const;
     if (url.searchParams.get("token") !== "viewer") return 401 as const;
     if (url.pathname.startsWith("/clipboard/")) {
+      if (!access.grantId) return 401 as const;
       const operator = operators.get(assist)?.get(access.grantId)?.assist;
       if (!operator) return 404 as const;
       assist = operator;
@@ -223,8 +224,16 @@ export function attachRemoteUpgrade(app: App, server: Server) {
         const allowed = connection.mode === "operate" ? data : !binary && pictureRequest(data);
         if (allowed && upstream.readyState === WebSocket.OPEN) upstream.send(allowed, { binary });
       });
+      // A reservation watches permission and login changes, including on silent connections.
+      // Avoid reloading all memberships on every video frame. Inputs still check on each message.
+      let checkedUntil = 0;
       upstream.on("message", (data, binary) => {
-        if (!r.current()) return close();
+        const lease = r.session.device?.lease;
+        if (lease?.expired) return close();
+        if (!lease || r.access.grantId || Date.now() >= checkedUntil) {
+          if (!r.current()) return close();
+          checkedUntil = Date.now() + 1000;
+        }
         if (client.readyState !== WebSocket.OPEN) return;
         upstream.pause();
         client.send(data, { binary }, error => { if (error) close(); else upstream.resume(); });

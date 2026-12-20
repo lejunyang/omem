@@ -11,28 +11,36 @@ export type AdbDevice = { serial: string; model: string | null; state: string; s
 /** A device a source offers; `held`: this person already has it. */
 export type DeviceOffer = { key: string; label: string; detail?: string; held?: boolean; expiresAt?: string };
 /** A device source (a pool a plugin brings in); `error`: why it could not list its devices just now. */
-export type DeviceProvider = { id: string; label: string; offers: DeviceOffer[]; error?: string };
+export type DeviceProvider = { id: string; label: string; offers: DeviceOffer[]; error?: string; login?: { kind: string; name: string } };
 export type DeviceList = { devices: AdbDevice[]; providers: DeviceProvider[] };
 /** `aactl` on this machine (`device` in `GET /api/remote`). */
-export type DeviceTool = { available: boolean; version: string | null };
+export type DeviceTool = { available: boolean; version: string | null; providers?: boolean };
 
 export type RemoteAvailability = {
   available: boolean;
   desktop?: boolean;
   mayBrowse?: boolean;
   emulator?: boolean;
-  device?: { available: boolean } | null;
+  device?: Pick<DeviceTool, "available" | "providers"> | null;
   sessions?: readonly ({ kind: string } | { ended: string })[];
 };
 
 /** An Android-only host can hand a session to a member without letting them open devices. */
 export function canShowRemote({ available, desktop, device, sessions, emulator }: RemoteAvailability) {
-  return available || !!emulator || !!(desktop && device?.available) || !!sessions?.some(s => "kind" in s && s.kind === "device");
+  return available || !!emulator || !!((desktop || device?.providers) && device?.available) || !!sessions?.some(s => "kind" in s && s.kind === "device");
 }
 
 /** A browser permission is useful only if this machine can open a browser. */
-export function canStartRemote({ available, desktop, mayBrowse, device }: RemoteAvailability) {
-  return !!((available && (desktop || mayBrowse)) || (desktop && device?.available));
+export function canStartRemote({ available, desktop, mayBrowse, device, emulator }: RemoteAvailability) {
+  return !!(emulator || (available && (desktop || mayBrowse)) || ((desktop || device?.providers) && device?.available));
+}
+
+export function remoteKinds({ available, desktop, mayBrowse, device, emulator }: RemoteAvailability) {
+  const options: { value: RemoteKind; label: string }[] = [];
+  if (desktop || (available && mayBrowse)) options.push({ value: "browser", label: "浏览器" });
+  if (desktop) options.push({ value: "desktop", label: "桌面" });
+  if (emulator || (desktop && device) || (device?.providers && device.available)) options.push({ value: "device", label: "设备" });
+  return options;
 }
 
 /** Show the effective aactl format without overwriting a previously saved desktop codec. */

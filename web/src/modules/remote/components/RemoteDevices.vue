@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, ref } from "vue";
+import { computed, onBeforeUnmount, ref, watch } from "vue";
 import { get, post } from "../../../api";
 import Icon from "../../../ui/Icon.vue";
 import Skeleton from "../../../ui/Skeleton.vue";
@@ -11,7 +11,8 @@ import { addressProblem, deviceName, deviceState, expiresIn, sortDevices, type D
  * up (`opened`); a device that already has a session switches to it (`show`).
  */
 type Session = { id: string };
-const props = defineProps<{ tool: DeviceTool | null }>();
+const props = defineProps<{ tool: DeviceTool | null; local: boolean; emulator: boolean }>();
+const showPool = computed(() => props.local || !!props.tool?.providers);
 const emit = defineEmits<{ opened: [session: Session]; show: [id: string] }>();
 
 const list = ref<DeviceList | null>(null);
@@ -21,7 +22,7 @@ const loadError = ref("");
 const missing = ref("");
 let seq = 0;
 async function load() {
-  if (!props.tool?.available) return;
+  if (!showPool.value || !props.tool?.available) return;
   const mine = ++seq;
   loading.value = true;
   try {
@@ -31,6 +32,7 @@ async function load() {
     loadError.value = missing.value = "";
   } catch (e) {
     if (mine !== seq) return;
+    list.value = null;
     if ((e as { status?: number }).status === 409) missing.value = (e as Error).message;
     else loadError.value = `没能列出设备：${(e as Error).message}`;
   } finally {
@@ -68,7 +70,7 @@ const opening = ref<{ key: string; since: number } | null>(null);
 const openError = ref<{ at: string; text: string } | null>(null);
 const now = ref(Date.now());
 const timer = setInterval(() => (now.value = Date.now()), 1000);
-onBeforeUnmount(() => clearInterval(timer));
+onBeforeUnmount(() => { ++seq; clearInterval(timer); });
 const waited = computed(() => (opening.value ? Math.floor((now.value - opening.value.since) / 1000) : 0));
 async function open(key: string, at: string, body: DeviceOpen) {
   if (opening.value) return;
@@ -87,17 +89,38 @@ const isOpening = (key: string) => opening.value?.key === key;
 /** The label of a button that is opening: seconds once it has taken a moment. */
 const openingText = (verb: string) => (waited.value >= 2 ? `${verb} · ${waited.value} 秒` : `${verb}…`);
 
-onMounted(load);
+watch(() => showPool.value && !!props.tool?.available, enabled => {
+  ++seq;
+  list.value = null;
+  missing.value = loadError.value = "";
+  if (enabled) void load();
+}, { immediate: true });
 </script>
 
 <template>
   <div class="devices stack">
-    <div v-if="!tool?.available || missing" class="dv-missing">
+    <section v-if="emulator" class="dv-sec" aria-labelledby="dv-emulator">
+      <div class="dv-head">
+        <strong id="dv-emulator">Android 模拟器</strong>
+        <a class="btn sm" href="/?emulator=1#/remote/emulator" target="_blank" rel="noopener" aria-label="打开 Android 模拟器（新标签页）">打开模拟器<Icon name="external" :size="13" /></a>
+      </div>
+      <p class="muted small">在新标签页启动手机或恢复存档，授权后可以在对话里让助手操作。</p>
+    </section>
+    <div v-if="local && (!tool?.available || missing)" class="dv-missing">
       <p class="muted">{{ missing || "这台机器还没有装 ai-auto-android（aactl）。到 设置 → 设备 里安装后，这里可以看和操作连在这台机器上的 Android 手机。" }}</p>
       <router-link to="/settings?card=device" class="btn sm">去设置</router-link>
     </div>
-    <template v-else>
-      <section class="dv-sec" aria-labelledby="dv-local">
+    <template v-else-if="showPool && tool?.available">
+      <section v-if="!local" class="dv-sec" aria-labelledby="dv-pool">
+        <div class="dv-head">
+          <strong id="dv-pool">设备池</strong>
+          <button type="button" class="btn ghost sm" :disabled="loading" @click="load"><Icon name="refresh" :size="13" />{{ loading && list ? "刷新中…" : "刷新" }}</button>
+        </div>
+        <Skeleton v-if="!list && !loadError && !missing" :rows="2" />
+        <p v-else-if="loadError || missing" class="dv-bad small" role="alert">{{ loadError || missing }}</p>
+        <p v-else-if="!providers.length" class="muted small">暂时没有可用的设备池。</p>
+      </section>
+      <section v-else class="dv-sec" aria-labelledby="dv-local">
         <div class="dv-head">
           <strong id="dv-local">这台机器上的设备</strong>
           <button type="button" class="btn ghost sm" :disabled="loading" title="重新列出设备和设备来源" @click="load"><Icon name="refresh" :size="13" />{{ loading && list ? "刷新中…" : "刷新" }}</button>
@@ -134,8 +157,12 @@ onMounted(load);
       </section>
 
       <section v-for="p in providers" :key="p.id" class="dv-sec" :aria-label="p.label">
-        <div class="dv-head"><strong class="ellipsis" :title="p.label">{{ p.label }}</strong></div>
-        <p v-if="p.error" class="dv-bad small" role="alert">暂时列不出这里的设备：{{ p.error }}</p>
+        <div class="dv-head">
+          <strong class="ellipsis" :title="p.label">{{ p.label }}</strong>
+          <router-link v-if="p.login" :to="{ path: '/account', query: { login: p.login.kind } }" class="btn sm">连接账号</router-link>
+        </div>
+        <p v-if="p.login" class="muted small">请先连接自己的{{ p.login.name }}，再回来刷新设备列表。</p>
+        <p v-else-if="p.error" class="dv-bad small" role="alert">暂时列不出这里的设备：{{ p.error }}</p>
         <template v-else>
           <ul v-if="p.offers.length" class="dv-list">
             <li v-for="o in p.offers" :key="o.key" class="dv-row">
@@ -154,7 +181,7 @@ onMounted(load);
           </ul>
           <p v-else class="dv-empty muted small">现在没有列出可选的设备，可以让它随便分一台。</p>
         </template>
-        <div class="row wrap dv-any">
+        <div v-if="!p.login" class="row wrap dv-any">
           <button type="button" class="btn sm" :disabled="!!opening" @click="open(`any:${p.id}`, p.id, { kind: 'device', provider: p.id })">
             <Icon name="plus" :size="13" /><template v-if="isOpening(`any:${p.id}`)">{{ openingText("正在占用") }}</template><template v-else>占用一台并打开</template>
           </button>
@@ -162,7 +189,7 @@ onMounted(load);
         </div>
         <p v-if="openError?.at === p.id" class="dv-bad small" role="alert">{{ openError.text }}</p>
       </section>
-      <p class="muted small">画面就是手机屏幕，你的点按和输入会转发过去。30 分钟没人看会自动关闭。</p>
+      <p v-if="local || providers.some(p => !p.login)" class="muted small">真机会话连续 30 分钟无人查看时自动关闭。</p>
     </template>
   </div>
 </template>
