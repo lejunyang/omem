@@ -69,7 +69,7 @@ export type ModuleManifest = {
   runKinds?: Record<string, RunHandler>;
   /** 历史计数也要查，按全部内置角色展开，含已关闭模块。 */
   modelTasks?: (roles: readonly string[]) => readonly ModelTask[];
-  schedules?: { id: string; kind: string; cron: string; previous?: readonly string[]; enabled: boolean; label: string; run(app: App, s: Schedule): unknown }[];
+  schedules?: { id: string; kind: string; cron: string; enabled: boolean; label: string; run(app: App, s: Schedule): unknown }[];
   /** The groups its tools are in (tool-help.ts TOOL_GROUPS): `capability` is a capability or permission name, `doc` the page skills/omem/references/<doc>.md. */
   toolGroups?: { id: string; label: string; capability: string; doc: string; tools: string[] }[];
   /** Hand-in tools are only granted directly. Starters can launch coding or review. Review checks may use the tools marked for review. */

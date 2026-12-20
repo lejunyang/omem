@@ -72,7 +72,7 @@ bound.schedules = {
 
 /**
  * The module's start (start.ts): what src/main.ts used to do for Feishu, in the same order and under the same
- * conditions. Old cards are rebound before the bot connects, so no click reaches a card half rebound.
+ * conditions.
  * Returns what to stop at shutdown: the timers, and the main bot once it is connected.
  */
 
@@ -125,7 +125,6 @@ export async function startLark({ app, background }: { app: App; background: boo
     const { noteOwnerLarkName } = await import("../../../../core/users.ts");
     void (await import("../identity/lark-auth.ts")).cliUser().then((u) => noteOwnerLarkName(app, u?.name), () => {});
     const { startLarkBot } = await import("../bot/lark-bot.ts");
-    (await import("../cards/legacy-cards.ts")).migrateLegacyCards(app);
     startLarkBot(app).then((b) => { bot = b; }, (e) => console.warn("[omem] 飞书机器人启动失败：", e.message));
     if (larkConfig(app).bots.some((b) => b.enabled)) {
       const { startLarkBots } = await import("../bot/lark-bots.ts");

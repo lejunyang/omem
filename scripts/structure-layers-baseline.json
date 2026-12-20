@@ -12,7 +12,7 @@
     "adapters:channels/lark>loops:coding": 5,
     "adapters:channels/lark>loops:improve": 6,
     "adapters:channels/lark>loops:intake": 19,
-    "adapters:channels/lark>loops:mentions": 8,
+    "adapters:channels/lark>loops:mentions": 7,
     "adapters:channels/lark>loops:rules": 22,
     "adapters:channels/lark>loops:situations": 12,
     "adapters:channels/lark>loops:supervise": 4,

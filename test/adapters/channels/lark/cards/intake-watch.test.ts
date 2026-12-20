@@ -15,7 +15,6 @@ import { askCard, larkAskParts } from "../../../../../src/adapters/channels/lark
 import { getInteraction } from "../../../../../src/adapters/channels/lark/messages/lark-send.ts";
 import * as guest from "../../../../../src/adapters/channels/lark/bot/lark-guest.ts";
 import { handleCardAction } from "../../../../../src/adapters/channels/lark/bot/lark-actions.ts";
-import { legacyCardFor, migrateLegacyCards, legacyRow } from "../../../../../src/adapters/channels/lark/cards/legacy-cards.ts";
 import { setDisabledModules } from "../../../../../src/kernel/modules/switch.ts";
 import type { FirstLookInput } from "../../../../../src/loops/rules/listen/first-look.ts";
 
@@ -139,7 +138,7 @@ describe("试运行提问", () => {
     expect(t.requests.filter(r => r.op === "reply")).toHaveLength(1);
     expect(one(t.app.db, "select decision,final from reply_samples where context_id=?", t.c.id)).toEqual({ decision: "edited", final: "改到周二。" });
   });
-  it.each(["watch-brief", "watch-draft"] as const)("observer 收到自己的 %s 旧卡，原 allowed 不变且重启不换绑", async purpose => {
+  it.each(["watch-brief", "watch-draft"] as const)("observer 私聊收到自己的 %s 卡，只有本人可以处理", async purpose => {
     const t = setup();
     run(t.app.db, "update users set role='observer' where id='member'");
     const c = saveContext(t.app, { userId: "member", kind: "place", name: "成员关注", chats: ["oc_a"], brief: t.c.brief });
@@ -152,10 +151,6 @@ describe("试运行提问", () => {
     expect(inter.payload.askId).toBeUndefined();
     expect(t.requests.find(r => r.op === "create").data.receive_id).toBe("ou_member");
     expect(t.requests.some(r => r.url === "/open-apis/ephemeral/v1/send")).toBe(false);
-    expect(all(t.app.db, "select id from asks")).toHaveLength(0);
-    expect(legacyCardFor(purpose)!.convert(t.app, legacyRow(t.app, inter))).toBeNull();
-    migrateLegacyCards(t.app); migrateLegacyCards(t.app);
-    expect(getInteraction(t.app, row.id)).toEqual(inter);
     expect(all(t.app.db, "select id from asks")).toHaveLength(0);
     const click = (operator: string) => handleCardAction(t.app, { operator: { open_id: operator }, context: { open_message_id: inter.messageId }, action: purpose === "watch-brief"
       ? { name: "submit", form_value: { handle: "问题排查", skip: "", valid: "有依据" }, value: { action: "confirm" } }

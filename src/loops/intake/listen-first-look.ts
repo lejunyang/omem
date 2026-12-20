@@ -156,7 +156,7 @@ export function answeredMeanwhile(app: App, input: FirstLookInput, messages: Loo
   const said = chatAnsweredSince(app, chat, messages, since);
   if (said) return said;
   const draftSince = new Date(Date.now() - DRAFT_WAITS_MS).toISOString();
-  // A draft card rebound to a question (lark cards/legacy-cards.ts) is found from its pending question.
+  // A watch draft may be posted directly or as a question.
   if (one(app.db, `select 1 from card_interactions where status = 'open' and purpose = 'watch-draft' and conversation_id = ?
     and json_extract(payload, '$.chatId') = ? and created_at >= ?
     union all select 1 from asks a join card_interactions c on c.purpose = 'ask' and json_extract(c.payload, '$.askId') = a.id

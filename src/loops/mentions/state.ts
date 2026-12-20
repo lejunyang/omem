@@ -18,8 +18,6 @@ export function mentionCutoff(app: App): number {
 export function syncMentionStartup(app: App, at = Date.now()) {
   if (!moduleEnabled("mentions")) {
     run(app.db, "insert or ignore into kv(key,value) values(?,?)", OFF_AT, "1");
-    // Older Feishu drafts are cards only, not the prompts expired by the shared ask sweep.
-    run(app.db, "update card_interactions set status='expired' where status='open' and purpose in ('mention-reply','mention-reply-rest')");
     // Keep the historical notification on the web, but do not deliver its deferred draft or reminder.
     run(app.db, `update notifications set context=json_set(json_remove(context, '$.held', '$.deferred', '$.replyDraft'), '$.quiet', ?)
       where read_at is null and json_extract(context, '$.pushed') is null

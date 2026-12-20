@@ -41,7 +41,6 @@ it("原生 Node 启动能切换同一库的编码、规则和督办登记；历�
       const blocked = ["coding","rules","supervise"];
       const state = one => one && { cron:one.cron, enabled:one.enabled, last_run_at:one.last_run_at };
       const ordinary = ["commit-claim","item-follow"];
-      let reopened = false;
       for (const off of [true,false,true]) {
         config(["lark","telegram","onebot",...(off ? [...blocked,"flows"] : [])]);
         const { app, server } = await boot(home,{port:0,host:"127.0.0.1",background:false,quiet:true});
@@ -62,8 +61,7 @@ it("原生 Node 启动能切换同一库的编码、规则和督办登记；历�
             assert.deepEqual(await settleCodeWorks(fail),{pushed:[],superseded:[]});
           }
           assert.deepEqual(state(one(app.db,"select cron,enabled,last_run_at from schedules where id='review-thread-sync'")),
-            {cron:off && !reopened?"*/5 * * * *":"4-59/5 * * * *",enabled:0,last_run_at:"2026-01-01T00:00:00Z"});
-          if(!off) reopened=true;
+            {cron:"*/5 * * * *",enabled:0,last_run_at:"2026-01-01T00:00:00Z"});
         } finally { await server.close(); await stopWorker(app); app.db.close(); }
       }
     } finally { rmSync(home,{recursive:true,force:true}); }

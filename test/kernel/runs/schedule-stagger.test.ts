@@ -28,7 +28,7 @@ describe("built-in schedules start off the hour", () => {
     });
   });
 
-  it("moves a row still on the old default and leaves the owner's own cron alone", () => {
+  it("preserves stored crons even when they match an old default", () => {
     const app = testApp();
     ensureDefaultSchedules(app);
     run(app.db, "update schedules set cron = '*/10 * * * *', enabled = 0, last_run_at = '2026-12-01T00:00:00.000Z' where id = 'digest'");
@@ -38,14 +38,14 @@ describe("built-in schedules start off the hour", () => {
     run(app.db, "update schedules set cron = '0 */2 * * *' where id = 'activity'");
     ensureDefaultSchedules(app);
     const row = (id: string) => one<{ cron: string; enabled: number; last_run_at: string | null }>(app.db, "select cron, enabled, last_run_at from schedules where id = ?", id)!;
-    expect(row("digest")).toEqual({ cron: "1-59/10 * * * *", enabled: 0, last_run_at: "2026-12-01T00:00:00.000Z" });
-    expect(row("repo-sync").cron).toBe("5 * * * *");
-    expect(row("heartbeat").cron).toBe("2-59/15 * * * *");
+    expect(row("digest")).toEqual({ cron: "*/10 * * * *", enabled: 0, last_run_at: "2026-12-01T00:00:00.000Z" });
+    expect(row("repo-sync").cron).toBe("0 * * * *");
+    expect(row("heartbeat").cron).toBe("*/15 * * * *");
     expect(row("lark-readers").cron).toBe("*/7 * * * *");
     expect(row("activity").cron).toBe("0 */2 * * *");
     // Running it again changes nothing.
     ensureDefaultSchedules(app);
-    expect(row("digest").cron).toBe("1-59/10 * * * *");
+    expect(row("digest").cron).toBe("*/10 * * * *");
   });
 
   it("the crons parse, fire at the expected minutes, and the hour no longer starts with a pile-up", () => {

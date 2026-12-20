@@ -33,7 +33,7 @@ export const codingModule: ModuleManifest = {
     "req-split": async ctx => (await import("./tasks/req-split.ts")).runReqSplit(ctx),
   },
   schedules: [{
-    id: "review-thread-sync", kind: "review-thread-sync", cron: "4-59/5 * * * *", previous: ["*/5 * * * *"],
+    id: "review-thread-sync", kind: "review-thread-sync", cron: "4-59/5 * * * *",
     enabled: true, label: "读回平台上的评审讨论",
     async run(app) {
       try { await (await import("./review/review-sync.ts")).refreshThreads(app); }

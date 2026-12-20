@@ -38,7 +38,7 @@ export function longTaskNoticeCard(app: App, n: LongTaskNotice) {
 }
 
 
-/** Preserve the old card values too; its interaction routes them to side actions. */
+/** Progress buttons operate on the task and leave the question open. */
 export const supervisorCard: AskRenderer = (app, ask) => {
   const task = getLongTask(app, String(one<{ task: string }>(app.db, "select json_extract(context,'$.longTaskId') task from asks where id=?", ask.id)!.task));
   const notice = ownerNotice(app, task);

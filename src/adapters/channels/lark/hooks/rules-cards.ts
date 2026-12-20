@@ -2,12 +2,10 @@ import type { App } from "../../../../core/app.ts";
 import { one } from "../../../../core/db.ts";
 import { HttpError } from "../../../../core/util.ts";
 import { registerProbeProposalChannel, decideProposal, type Proposal } from "../../../../loops/rules/probes/probes.ts";
-import { onModuleSync } from "../../../../kernel/modules/sync.ts";
 import { registerRuleScriptChannel, scriptTrigger, decideScript, type ScriptInput, type ScriptDecision } from "../../../../loops/rules/script.ts";
 import { canContinue, continueFromCard, decideCard, registerFirstLookChannel, DIRECTION_FIELD } from "../../../../loops/rules/listen/first-look.ts";
 import { OWNER } from "../../../../core/users.ts";
 import { larkOpenIdOf } from "../identity/open-id.ts";
-import { registerLegacyCard, type LegacyCard } from "../cards/legacy-cards.ts";
 import { scriptCard, proposalCard, firstLookCard, firstLookQuote, continueForm } from "../cards/renderers/rules-cards.ts";
 import { resolveMention } from "../identity/lark-people.ts";
 import { buildCard, larkOwnerOpenId, recordInteraction, sendLark, sendEphemeral, getInteraction, updateLarkCard, closeInteraction } from "../messages/lark-send.ts";
@@ -92,17 +90,4 @@ registerProbeProposalChannel("lark", {
       purpose: "probe-proposal", allowed: owner ? [owner] : [], payload: { proposal, at: new Date().toISOString() }, bot: "main" });
     return { inGroup: false };
   },
-});
-
-// Rebinding changes the generic denial notice before this batch's callback can run.
-// Keep these purposes until that notice has a channel presentation contract.
-export const scriptLegacyCard: LegacyCard = { purpose: "rule-script", convert: () => null, click: (_row, action) => action };
-export const probeLegacyCard: LegacyCard = { purpose: "probe-proposal", convert: () => null, click: (_row, action) => action };
-// Repeated steering, sharing and ephemeral delivery need a repeatable question contract.
-export const firstLookLegacyCard: LegacyCard = { purpose: "first-look", convert: () => null, click: (_row, action) => action };
-
-const undo: (() => void)[] = [];
-onModuleSync(enabled => {
-  for (const remove of undo.splice(0)) remove();
-  if (enabled.some(m => m.id === "lark")) undo.push(registerLegacyCard(scriptLegacyCard), registerLegacyCard(probeLegacyCard), registerLegacyCard(firstLookLegacyCard));
 });

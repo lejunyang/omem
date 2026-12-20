@@ -3,7 +3,6 @@ import { one } from "../../../src/core/db.ts";
 import { notify } from "../../../src/kernel/asks/notify.ts";
 import { toolList } from "../../../src/agents/tools.ts";
 import { startServer, registeredRoutes } from "../../../src/app/http/server.ts";
-import { recordInteraction, getInteraction } from "../../../src/adapters/channels/lark/messages/lark-send.ts";
 import { __testHandlers, createRun } from "../../../src/kernel/agent/run/runs.ts";
 import { roleNames } from "../../../src/kernel/agent/role-catalog.ts";
 import { createAsk, answerAsk, getAsk } from "../../../src/kernel/asks/asks.ts";
@@ -25,7 +24,6 @@ it("关闭有人找你不挡通用入口，草稿与未处理队列不复活", a
   expect(toolList().some(t => t.name === "reply_to_asker")).toBe(true);
   expect(__testHandlers.has("mention")).toBe(true);
   const old = createAsk(app, { userId: "owner", conversationId: null, runId: null, kind: "question", question: "示例草稿", options: [{ label: "发" }], context: { handler: "mention-reply", notificationOnly: true } });
-  const oldCard = recordInteraction(app, { purpose: "mention-reply", messageId: null, chatId: null, conversationId: null, runId: null, allowed: ["owner"], payload: {} });
   const job = createRun(app, { kind: "mention", title: "示例提醒", input: {}, userId: "owner" });
   const pending = notify(app, { title: "旧草稿", body: "示例", replyDraft: "草稿", userId: "owner", runId: job.id }, { push: false });
   app.db.close();
@@ -51,7 +49,6 @@ it("关闭有人找你不挡通用入口，草稿与未处理队列不复活", a
     await expect(answerAsk(app, old.id, { choice: 0, by: "owner" })).rejects.toThrow("模块 mentions 已关闭");
     sweepStaleAsks(app);
     syncMentionStartup(app, at);
-    expect(getInteraction(app, oldCard)?.status).toBe("expired");
     const context = JSON.parse(one<{ context: string }>(app.db, "select context from notifications where id=?", pending.id)!.context);
     expect(context.replyDraft).toBeUndefined();
     expect(context.quiet).toContain("已关闭");
@@ -66,7 +63,6 @@ it("关闭有人找你不挡通用入口，草稿与未处理队列不复活", a
     expect(queueMentions(app, channel, chat, seen("during", at))).toBeNull();
     expect(queueMentions(app, channel, chat, seen("fresh", at + 20))?.kind).toBe("mention");
     expect(getAsk(app, old.id).status).not.toBe("pending");
-    expect(getInteraction(app, oldCard)?.status).toBe("expired");
     const context = JSON.parse(one<{ context: string }>(app.db, "select context from notifications where id=?", pending.id)!.context);
     expect(context.replyDraft).toBeUndefined();
     expect(context.quiet).toContain("已关闭");
