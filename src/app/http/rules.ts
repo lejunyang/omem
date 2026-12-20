@@ -1,4 +1,5 @@
 import { ruleVisible, ruleSummary } from "../../loops/rules/visibility.ts";
+import type { RuleInput } from "../../loops/rules/types.ts";
 import type { FastifyInstance, FastifyRequest } from "fastify";
 import { z } from "zod";
 import type { App } from "../../core/app.ts";
@@ -111,9 +112,14 @@ export function registerRuleRoutes(server: FastifyInstance, app: App) {
     return (await import("../../loops/rules/compile.ts")).draftRule(app, who(req), b.description, b.current as never, b.follow);
   });
   // Try a rule on recent captured messages without firing anything.
+  const trial = z.object({ rule: z.record(z.string(), z.unknown()), chatId: z.string().optional(), days: z.number().optional(), ai: z.boolean().optional() });
   server.post("/api/rules/test", async (req) => {
-    const b = q(z.object({ rule: z.record(z.string(), z.unknown()), chatId: z.string().optional(), days: z.number().optional(), ai: z.boolean().optional() }), req.body);
+    const b = q(trial, req.body);
     return (await import("../../loops/rules/engine.ts")).testRule(app, who(req), b.rule as never, { chatId: b.chatId, days: b.days, ai: b.ai });
+  });
+  server.post("/api/rules/replay", async (req) => {
+    const { oldRule, rule, ...opts } = q(trial.extend({ oldRule: z.union([z.string().min(1), trial.shape.rule]) }), req.body);
+    return (await import("../../loops/rules/engine.ts")).replayRule(app, who(req), oldRule as string | RuleInput, rule as RuleInput, opts);
   });
   registerRuleOptionsRoutes(server, app);
   server.post("/api/rule-conversations", async (req) => {

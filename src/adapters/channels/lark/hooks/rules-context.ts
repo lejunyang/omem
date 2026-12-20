@@ -12,7 +12,7 @@ extend("lark", "ruleContext", {
   id: "lark", label: "飞书",
   matchesDoc: (app, link, token) => linkIsDoc(app, link, token),
   // 保留原调用的 CLI 上下文，不像 discussion 那样重新指定登录用户。
-  chatBots: (app, chatId) => chatBots(app, chatId),
+  chatBots: (...args) => chatBots(...args),
   hasOwnApp: app => !!larkMainIds(app).appId,
   isOwnApp: (app, externalId) => {
     const { appId } = larkMainIds(app);

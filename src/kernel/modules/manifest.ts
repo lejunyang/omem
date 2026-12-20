@@ -39,6 +39,8 @@ export type ModelTask = {
   lane?: "P0" | "P1" | "P2" | "P3";
   /** 只有经过轻判的任务才填。A2 由心跳巡检读取，其余入口在 B1 接入。 */
   onNoJudge?: (typeof noJudgeActions)[number];
+  /** 回放沿用原任务的判断路线，单独计费，结果只返回给发起人。 */
+  replayOf?: string;
 };
 
 export type ModuleManifest = {
