@@ -2336,6 +2336,34 @@ const ownerToken = createApiToken(app, "owner", "演示");
   const { askMemberProgress } = await import("../src/context/items/members/member-progress.ts");
   await askMemberProgress(app, { by: "owner", itemId: refundLine.id, member: xiaolin.id, question: "退款接口的联调到哪了？这周能完吗？" });
 }
+// 共同的线的近况 (src/context/items/members/line-overview.ts; printed with --serve): 小林 and 小张 on one line
+// of the owner's; one of 小林's is past due, one of 小张's has had no progress for 8 days, another waits on 小林,
+// and the last has no group linked (the other three point at the refund chat). Asking for progress is on.
+const teamLine = await (async () => {
+  const { addPerson } = await import("../src/context/items/members/people.ts");
+  const day = 86400_000, back = (d: number) => new Date(Date.now() - d * day).toISOString();
+  // 小张 works on this line only: a member who may see the shop's work lines.
+  const xiaozhang = createUser(app, { id: "xiaozhang", name: "小张", role: "member" });
+  addMember(app, "shop", xiaozhang.id, "contributor");
+  run(app.db, "insert into member_capability_overrides(user_id,capability,scope_kind,scope_id,effect,created_at,created_by,updated_at) values(?,'work.view','space','shop','allow',?,?,?)", xiaozhang.id, back(0), "owner", back(0));
+  const line = upsertItem(app, undefined, { spaceId: "shop", kind: "line", title: "示例商城 · 对账导出", detail: "财务月底用新导出对账：模板、脚本和接口三件一起上。" }, "user");
+  addPerson(app, line.id, xiaolin.id, { role: "前端" }, "owner");
+  addPerson(app, line.id, xiaozhang.id, { role: "后端" }, "owner");
+  const ref = [`src:${chat}#L1-L1`];
+  const hang = (title: string, userId: string, extra: Record<string, unknown>, ago: number) => {
+    const it = upsertItem(app, undefined, { spaceId: "shop", kind: "todo", title, userId, ...extra }, "user");
+    setParent(app, it.id, line.id);
+    run(app.db, "update items set created_at = ?, updated_at = ? where id = ?", back(ago), back(ago), it.id);
+    run(app.db, "update item_events set at = ? where item_id = ?", back(ago), it.id);
+    return it;
+  };
+  hang("导出模板改成财务给的新格式", xiaolin.id, { dueAt: back(1), sourceRefs: ref }, 2);
+  hang("对账脚本迁到新的定时任务", xiaozhang.id, { sourceRefs: ref }, 8);
+  hang("导出接口和前端联调", xiaozhang.id, { waitingOn: `user:${xiaolin.id}`, sourceRefs: ref }, 1);
+  hang("补一份导出字段说明给客服", xiaolin.id, { dueAt: new Date(Date.now() + 2 * day).toISOString() }, 1);
+  app.config.work.teamLines.ask = "group";
+  return line;
+})();
 
 // ---- 今天 (items/today.ts): this morning's card, put together from all of the above ----------------
 // Last night's work-state put one line together by itself (on the work page under “助手自己归的”, not on the card);
@@ -2786,6 +2814,7 @@ if (serveOnly) {
   console.log(`快速通道：${url}/#/rules/probes；${url}/#/rules?id=${FAST_RULE}；帮你回复 ${url}/#/runs/${fl?.lookRun}；持续跟进 ${url}/#/rules?id=situation:${DRILL}&tab=rounds、事项 ${url}/#/items/${fl?.drillItem}`);
   console.log(`演示数据：${url}/#/code/${r.id}（Ctrl+C 结束）；九轮的长交办 ${url}/#/code/${longWork}；流程 ${url}/#/items/${flowItem.id}；插件拦下的 ${url}/#/work/${blockedItem.id}、等标记的 ${url}/#/work/${waitingItem.id}（标记文件 ${join(home, "plugin-data", "stagekit", "ready.txt")}）；分头在做的 ${url}/#/runs/${boardAsk.id}、${url}/#/work/${flowItem.id}；分享页 ${url}/#/share/${shareToken}；数据页 ${url}/#/insights；各种图表 ${url}/#/ui/uv_charts_demo`);
   console.log(`进行中的长轮次（中途消息、前台回应）：${url}/#/ask/${longTurn.id}`);
+  console.log(`共同的线的近况：${url}/#/work/${teamLine.id}?tab=people；问进度的设置 ${url}/#/settings?card=team-line-ask`);
   console.log(`设计：规范 ${url}/#/uidesign/specs/shop-web、简报 ${url}/#/uidesign/briefs/${uidesignDemo.briefId}、原型 ${url}/#/uidesign/protos/${uidesignDemo.protoId}、检查 ${url}/#/uidesign/checks（当前空间选“示例商城”）；转正后的原型 ${url}/#/uidesign/protos/${uidesignDemo.migratedProtoId}、对照检查 ${url}/#/uidesign/checks/${uidesignDemo.compareCheckId}、只改样式的交办 ${url}/#/code/${uidesignDemo.fixRunId}`);
   console.log(`在豆包云端跑的一轮（交换仓库、产物）：${url}/#/runs/${cloudRun.id}；云端级别（本人带令牌）${url}/?token=${ownerToken}#/settings?card=cloud-tools、小林的账号页 ${url}/?token=${xiaolinToken}#/account`);
   console.log(`向量和重排的假云端接口：${fakeApiUrl}（模型名写 missing-model 会失败）`);

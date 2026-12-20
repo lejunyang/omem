@@ -195,7 +195,8 @@ function overviewData(app: App, line: Item, viewerId: string, now: number, stall
 }
 
 /** 共同的线的近况。先按线详情的可见范围取事项，汇总和等待关系都在裁剪明细前计算。 */
-export function teamLineOverview(app: App, lineId: string, viewerId: string, now = Date.now(), stallDays = 5, spaces?: readonly string[] | null) {
+/** `stallDays` left out: the same threshold the daily asking uses (`work.teamLines.stallDays`), so the page and the asking agree. */
+export function teamLineOverview(app: App, lineId: string, viewerId: string, now = Date.now(), stallDays = app.config.work.teamLines.stallDays, spaces?: readonly string[] | null) {
   const line = getItem(app, lineId);
   const { people, waits, items, visible, open, linked } = overviewData(app, line, viewerId, now, stallDays, spaces, false)!;
   const noChat = linked.get(lineId)!.size ? [] : open.filter(i => !linked.has(i.id)).map(i => i.id);

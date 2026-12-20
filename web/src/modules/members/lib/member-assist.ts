@@ -13,7 +13,8 @@ export type SelfSwitch = { on: boolean; locked: boolean; lark: boolean };
 export type AssistView = {
   override: AssistOverride;
   effective: Assist;
-  self: { push?: boolean; today?: boolean };
+  /** The member's own choices; `quietStart` / `quietEnd` (0–23): when 团队线问进度 does not come to ask them. */
+  self: { push?: boolean; today?: boolean; quietStart?: number; quietEnd?: number };
   push: SelfSwitch;
   today: SelfSwitch & { at: string };
   routine: Routine;

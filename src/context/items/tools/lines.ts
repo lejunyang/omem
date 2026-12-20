@@ -24,7 +24,7 @@ export function registerWorkLineTools() {
     description: "读共同的线的近况。按人统计未结、卡住、等人、临期或逾期和本周关闭的事项，列出谁在等谁、最近进展时间和缺少会话的事项。只统计本次能读的事项。",
     schema: z.object({
       line: z.string().trim().min(1).describe("共同的线的事项 id"),
-      stallDays: z.number().int().positive().optional().describe("超过多少天没进展算卡住，默认 5 天"),
+      stallDays: z.number().int().positive().optional().describe("超过多少天没进展算卡住，不填用设置里的天数（默认 5 天）"),
     }),
     handler: async (ctx, a) => {
       const { teamLineOverview } = await import("../members/line-overview.ts");
