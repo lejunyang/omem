@@ -16,7 +16,7 @@ export const consumers: readonly ConsumerDeclaration[] = [
       { kind: "flows", required: false }, { kind: "metrics", required: false }, { kind: "skills", required: false },
     ],
     writes: [{ kind: "items", required: false }, { kind: "lines", required: false }],
-    files: ["heartbeat-gate.ts", "heartbeat-material.ts"],
+    files: ["heartbeat-gate.ts", "heartbeat-material.ts", "heartbeat-plan.ts"],
   },
   // brief.md / periodic.ts：日常简报可写事项和工作文件。
   {

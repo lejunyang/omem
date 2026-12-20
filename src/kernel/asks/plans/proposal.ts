@@ -3,7 +3,7 @@ import { HttpError, newId, now } from "../../../core/util.ts";
 import { spaceHome } from "../../identity/context-ownership.ts";
 import { listVisibleProposals, readProposalDetail } from "../../proposals/service.ts";
 import type { Proposal, ProposalKind } from "../../proposals/types.ts";
-import { batchChats, preparePlanChange, revertPlanLayer, undoWindow, writePlanLayer, type PlanChange } from "./layers.ts";
+import { batchChats, planSource, preparePlanChange, revertPlanLayer, undoWindow, writePlanLayer, type PlanChange } from "./layers.ts";
 import { proposePlan } from "./manage.ts";
 import { replayDecisionPlan } from "./replay.ts";
 
@@ -18,22 +18,23 @@ function summary(p: Proposal) {
 export const decisionPlanProposalKind: ProposalKind = {
   id: kind, label: "判断方案", store: "proposals", schema: proposePlan,
   async create(app, input, caller) {
-    const row = one<{ space_id: string; input: string }>(app.db,
-      "select space_id,input from runs where id=? and kind='ingest' and user_id=?", caller.runId, caller.userId);
-    if (!row) throw new HttpError(403, "只有精读运行可以提议改判断方案");
     const { task, scope, chat, reason, ...patch } = input as typeof proposePlan._output;
-    if (scope === "chat" && (!chat || !batchChats(app, task, row.input).includes(chat)))
-      throw new HttpError(403, "精读只能提议改这批正在读的会话");
+    const { proposer, label } = planSource(task);
+    const row = one<{ id: string; space_id: string; input: string }>(app.db,
+      "select id,space_id,input from runs where id=? and kind=? and user_id=?", caller.runId, proposer, caller.userId);
+    if (!row) throw new HttpError(403, `只有执行${label}的运行可以提议改这份方案`);
+    if (scope === "chat" && (!chat || !batchChats(app, task, row.input, row.id).includes(chat)))
+      throw new HttpError(403, "只能提议改这批正在读的会话");
     const change = { task, scope, scope_id: scope === "chat" ? chat! : "", patch, reason };
-    const { plan } = preparePlanChange(app, change, null);
+    const { plan, chatPlans } = preparePlanChange(app, change, null);
     const replay = await replayDecisionPlan(app, task, plan, {
-      userId: caller.userId, chatId: change.scope_id || undefined, enable: patch.enable,
+      userId: caller.userId, chatId: change.scope_id || undefined, enable: patch.enable, chatPlans,
     });
     const home = spaceHome(app, row.space_id);
     return {
       ref: { kind, id: newId("p") }, to: { level: "library" },
       from: home?.level === "personal" ? { ...home, spaceId: row.space_id } : { level: "space", spaceId: row.space_id },
-      title: `修改${change.scope_id || "全局"}的精读轻判方案`, change: { ...change, replay },
+      title: `修改${change.scope_id || "全局"}的${label}方案`, change: { ...change, replay },
       origin: { type: "agent", ...caller }, evidence: { refs: [] }, state: "pending", nativeState: "pending",
       version: "", decision: null, decided: null, expiresAt: null, undoUntil: null, resultRefs: [], createdAt: now(),
     };
