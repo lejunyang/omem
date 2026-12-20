@@ -8,7 +8,7 @@ import { can, findRole, requirePerm, type GlobalPerm, type SpacePerm } from "./p
 
 const ordinaryRoles = ["member", "viewer", "observer"];
 // Deciding changes to the owner's profiles is the owner's to hand out, as a custom role or one person at a time.
-export const ownerOnlyMemberGrants = new Set<string>(["settings.members.edit", "settings.security.edit", "settings.system.edit", "listen.own", "skills.own", "lark.recall", "lark.pin", "lark.rename", PROFILE_PROPOSALS_DECIDE]);
+export const ownerOnlyMemberGrants = new Set<string>(["settings.members.edit", "settings.security.edit", "settings.system.edit", "listen.own", "skills.own", "lark.recall", "lark.pin", "lark.rename", "lark.reception", PROFILE_PROPOSALS_DECIDE]);
 
 export type MemberAction = "read" | "manage" | "identity" | "revokeInvite";
 
