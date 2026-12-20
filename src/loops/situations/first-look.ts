@@ -7,7 +7,7 @@ import { createRun } from "../../kernel/agent/run/runs.ts";
 import { chatAnsweredSince, looksToday } from "../intake/listen-first-look.ts";
 import { noteYield } from "../../kernel/runs/handling.ts";
 import type { ListenContext } from "../intake/listen.ts";
-import { DEST_TEXT, firstSentText, unfinishedText, type Delivered, type FirstLookInput, type LookMessage, type Outcome } from "../rules/listen/first-look.ts";
+import { DEST_TEXT, firstSentText, unfinishedText, type Delivered, type FirstLookInput, type LookMessage, type Outcome } from "../../kernel/agent/first-look/first-look.ts";
 import { PROBE_NO_MATCH, probesText, runProbes, type ProbeResult } from "../rules/probes/probes.ts";
 import type { RuleEvent } from "../rules/types.ts";
 import type { SituationInstance } from "./instances.ts";

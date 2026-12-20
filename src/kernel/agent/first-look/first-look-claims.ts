@@ -1,6 +1,6 @@
 import type { App } from "../../../core/app.ts";
-import type { Run } from "../../../kernel/agent/run/runs.ts";
-import { noteVerdict, replyBatch } from "../../../kernel/runs/handling.ts";
+import type { Run } from "../run/runs.ts";
+import { noteVerdict, replyBatch } from "../../runs/handling.ts";
 import type { FirstLookInput, LookMessage, OutcomeKind } from "./first-look.ts";
 
 export function lookEntry(input: FirstLookInput, source: FirstLookInput["source"]) {

@@ -342,7 +342,7 @@ export async function threadTurn(ctx: RunContext, threadId: string, messages: Th
     ? await directWatchExperience(ctx, chatId, messages, userId, prep.contextBase.readable)
     : null;
   const earlier = !watched && !coordinate && !handoff && !woken && !promptOverride && chatId && personalTurn && ctx.run.kind !== "guest"
-    ? (await import("../../../loops/rules/listen/first-look-material.ts")).earlierLooksContext(app, chatId, channelThread?.lookedAbout?.(chatId, messages) ?? [], userId) : "";
+    ? (await import("../first-look/first-look-material.ts")).earlierLooksContext(app, chatId, channelThread?.lookedAbout?.(chatId, messages) ?? [], userId) : "";
   if (earlier) ctx.event("status", { text: "带上帮你回复之前在这里查到的" });
   let sentFocus = false;
   const addedTasks = waitingTasksNote(app, handoff, messages);

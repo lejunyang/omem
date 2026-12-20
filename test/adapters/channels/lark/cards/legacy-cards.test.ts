@@ -5,7 +5,7 @@ import { all, exec, run, sqliteOne } from "../../../../../src/core/db.ts";
 import { v298 } from "../../../../../src/kernel/db/migrations/0298.ts";
 import { createAsk, getAsk } from "../../../../../src/kernel/asks/asks.ts";
 import { answeredMeanwhile } from "../../../../../src/loops/intake/listen-first-look.ts";
-import type { FirstLookInput } from "../../../../../src/loops/rules/listen/first-look.ts";
+import type { FirstLookInput } from "../../../../../src/kernel/agent/first-look/first-look.ts";
 import { workOverview } from "../../../../../src/context/items/work/work-http.ts";
 import { sqliteTestApp } from "../../../../helpers.ts";
 
