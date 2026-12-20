@@ -534,15 +534,6 @@ export function watchDraftQuestion(c: ListenContext, p: WatchDraft, name: string
 export function watchPromotionQuestion(c: ListenContext) {
   return intakeQuestion(c.userId, "watch-promote", { contextId: c.id }, { c }, `关注「${c.name}」的回复以后直接发吗？`, ["auto", "draft"], ["以后直接发", "还是先给我看"], c.conversationId);
 }
-function restoreWatchQuestion(app: App, purpose: string, p: Record<string, unknown>, userId: string) {
-  if (typeof p.contextId !== "string") return null;
-  const c = getContext(app, p.contextId);
-  if (!c || c.userId !== userId) return null;
-  if (purpose === "watch-promote") return watchPromotionQuestion(c);
-  if (purpose === "watch-brief") return typeof p.at === "string" && c.brief?.at === p.at ? watchBriefQuestion(c, false) : null;
-  if (!["caseId", "chatId", "draft"].every(key => typeof p[key] === "string") || !p.target || !p.content || typeof p.target !== "object" || typeof p.content !== "object") return null;
-  return watchDraftQuestion(c, p as WatchDraft, chatName(app, String(p.chatId)), 0);
-}
-registerIntakeHandler("watch-brief", (app, p, action, form, by) => decideBrief(app, p as { contextId: string; at: string }, action, form, by), (app, p, userId) => restoreWatchQuestion(app, "watch-brief", p, userId));
-registerIntakeHandler("watch-draft", (app, p, action, form, by) => decideWatchDraft(app, p as WatchDraft, action, form ? String(form.reply ?? "") : null, by), (app, p, userId) => restoreWatchQuestion(app, "watch-draft", p, userId));
-registerIntakeHandler("watch-promote", (app, p, action, _form, by) => decidePromotion(app, p as { contextId: string }, action, by), (app, p, userId) => restoreWatchQuestion(app, "watch-promote", p, userId));
+registerIntakeHandler("watch-brief", (app, p, action, form, by) => decideBrief(app, p as { contextId: string; at: string }, action, form, by));
+registerIntakeHandler("watch-draft", (app, p, action, form, by) => decideWatchDraft(app, p as WatchDraft, action, form ? String(form.reply ?? "") : null, by));
+registerIntakeHandler("watch-promote", (app, p, action, _form, by) => decidePromotion(app, p as { contextId: string }, action, by));

@@ -6,7 +6,6 @@ import { HttpError, truncate } from "../../../../core/util.ts";
 import { cancelAsk, markAskSent } from "../../../../kernel/asks/asks.ts";
 import { settled } from "../../../../kernel/agent/command-gate/requests.ts";
 import { extend } from "../../../../kernel/modules/extension-points.ts";
-import { onModuleSync } from "../../../../kernel/modules/sync.ts";
 import { registerApprovalOwner } from "../../../../kernel/agent/commands/channel-points.ts";
 import type {} from "../../../../kernel/agent/credentials/channel-points.ts";
 import type {} from "../../../../kernel/agent/accounts/channel-points.ts";
@@ -16,9 +15,6 @@ import { credentialChatOf, remindHolderInGroup } from "../identity/lark-credenti
 import { applyCardMentions, resolveMention } from "../identity/lark-people.ts";
 import { buildCard, closeInteraction, larkClientFor, larkOwnerOpenId, larkPrivateChat, recordInteraction, sendLark, updateLarkCard } from "../messages/lark-send.ts";
 import { larkConfig } from "../module/config.ts";
-// Only for the load order: lark-asks.ts loads the host first, so legacy-cards.ts has finished loading before the other hooks register in it.
-import "../cards/lark-asks.ts";
-import { registerLegacyCard, type LegacyCard } from "../cards/legacy-cards.ts";
 
 /**
  * The command rules' approval cards in Feishu (kernel/agent/commands/command-gate.ts holds the asks and decides):
@@ -112,15 +108,4 @@ extend("lark", "aiLoginCards", {
   },
   status: (app, where, text) => sendAiLoginStatus(app, where, text),
   card: (app, where, name, text, reply, meanwhile) => sendAiLoginCard(app, where, name, text, reply, meanwhile),
-});
-
-// Command approvals stay cards of their own in this batch (B4b moves their drawing, it does not make them questions):
-// their asks keep the `command-gate` handler, whose card this file draws and whose clicks bot/actions/commands.ts
-// answers with the same allowed list. Rebinding would hand the clicks to the generic question card instead.
-export const commandLegacyCard: LegacyCard = { purpose: "command-gate", convert: () => null, click: (_row, action) => action };
-
-const undo: (() => void)[] = [];
-onModuleSync(enabled => {
-  for (const remove of undo.splice(0)) remove();
-  if (enabled.some(m => m.id === "lark")) undo.push(registerLegacyCard(commandLegacyCard));
 });

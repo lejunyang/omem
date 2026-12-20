@@ -107,10 +107,10 @@ describe("有人找你的草稿卡改成提问：卡面不变", () => {
   for (const [name, action] of [
     ["drop-wrong-head", { tag: "button", name: "drop", value: {}, form_value: { reply: "周四可以上线。", reason: "wrong", why: "排期改到下周了" } }],
     ["drop-none", { tag: "button", name: "drop", value: {}, form_value: { reply: "周四可以上线。", reason: "", why: "" } }],
-    ["drop-verbose", { tag: "button", value: { action: "drop:verbose" } }],
+    ["drop-verbose", { tag: "button", name: "submit", form_value: { f_send: "不发", f_reason: "太啰嗦" } }],
     ["drop-unfit", { tag: "button", name: "drop", value: {}, form_value: { reply: "周四可以上线。", reason: "unfit", why: "太生硬" } }],
     ["drop-other-head", { tag: "button", name: "drop", value: {}, form_value: { reply: "周四可以上线。", reason: "other", why: "" } }],
-    ["drop-noreason", { tag: "button", value: { action: "drop" } }],
+    ["drop-noreason", { tag: "button", name: "submit", form_value: { reply: "" } }],
   ] as const) {
     it(`${name}：点了以后回给飞书的卡和搬家前一样，提示“不回复”`, async () => {
       const f = before[name];
@@ -128,6 +128,16 @@ describe("有人找你的草稿卡改成提问：卡面不变", () => {
       expect(one(app.db, "select status from card_interactions where id = ?", r.id)).toEqual({ status: "done" });
     });
   }
+
+  it("升级前发的草稿提问仍能点，交互载荷里的 legacyPurpose 不作失效标记", async () => {
+    const app = setup({ group: "draft", p2p: "draft" });
+    const id = handling(app, group);
+    const r = await draftMentionReply(app, id, group, "周四可以上线。");
+    run(app.db, "update card_interactions set payload=json_set(payload,'$.legacyPurpose','mention-reply') where id=?", r.id);
+    const done = await click(app, r.messageId, "ou_owner", { tag: "button", name: "drop", value: {}, form_value: { reason: "wrong" } });
+    expect(done.toast).toEqual({ type: "success", content: "不回复" });
+    expect(getAsk(app, askOf(app, r.id))).toMatchObject({ status: "answered", answeredBy: "owner", result: "不回复" });
+  });
 
   it("本人自己回了、还是继续拟：卡面和搬家前一样", async () => {
     for (const name of ["self-group", "self-head"]) {
@@ -273,7 +283,7 @@ describe("还是继续拟改成提问", () => {
       last = { r, card: done.card!.data };
     }
     expect(replyRest(app, "lark", "group")).toBeTruthy();
-    const rest = one<{ id: string; askId: string }>(app.db, "select id, json_extract(payload, '$.askId') askId from card_interactions where message_id = ? and json_extract(payload, '$.legacyPurpose') = 'mention-reply-rest'", last.r.messageId)!;
+    const rest = one<{ id: string; askId: string }>(app.db, "select id, json_extract(payload, '$.askId') askId from card_interactions where message_id = ? and (select json_extract(context,'$.handler') from asks where id=json_extract(card_interactions.payload,'$.askId')) = 'mention-reply-rest'", last.r.messageId)!;
     return { ...last, rest };
   }
   const keepClick = { tag: "button", value: { action: "keep-drafting" } };

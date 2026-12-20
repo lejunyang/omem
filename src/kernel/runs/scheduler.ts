@@ -20,35 +20,29 @@ const toSchedule = (r: Row): Schedule => ({ id: r.id, kind: r.kind, cron: r.cron
  * by default does not switch it on for libraries that already had it off.
  *
  * Frequent tasks start at different minutes (`1-59/10`, `3-59/10`, …) rather than all on the hour:
- * firing together they blocked the event loop for seconds at every :00. `previous` lists the crons a
- * default used to have; a stored row still holding one of them was never changed by the owner and is
- * moved to the new default, any other value is the owner's and stays.
+ * firing together they blocked the event loop for seconds at every :00.
  */
-const DEFAULTS: { id: string; kind: string; cron: string; previous?: readonly string[]; enabled: boolean; label: string }[] = [
+const DEFAULTS: { id: string; kind: string; cron: string; enabled: boolean; label: string }[] = [
   { id: "holiday-refresh", kind: "holiday-refresh", cron: "0 1 * * *", enabled: true, label: "每天刷新工作时间口径的公开节假日来源；失败时保留上次数据" },
-  { id: "heartbeat", kind: "heartbeat", cron: "2-59/15 * * * *", previous: ["*/15 * * * *"], enabled: true, label: "巡检：到期提醒、等待回复与关注事项" },
-  { id: "activity", kind: "activity", cron: "22-59/30 * * * *", previous: ["*/30 * * * *"], enabled: true, label: "记录代码仓库的活动：新提交和未提交的改动（只读本机 Git）" },
+  { id: "heartbeat", kind: "heartbeat", cron: "2-59/15 * * * *", enabled: true, label: "巡检：到期提醒、等待回复与关注事项" },
+  { id: "activity", kind: "activity", cron: "22-59/30 * * * *", enabled: true, label: "记录代码仓库的活动：新提交和未提交的改动（只读本机 Git）" },
   { id: "asks-backfill", kind: "asks-backfill", cron: "20 4 * * *", enabled: false, label: "补写问法：每批最多 20 个页面或记忆，每天默认最多 5 批；两次没有写成的跳过（config.batchesPerDay 可调每日批数）" },
   { id: "note-review", kind: "note-review", cron: "35 * * * *", enabled: true, label: "复核材料标注：另一个模型保留、撤回，拿不准的留给本人（一个空间攒够一批、或等满设定的小时数才复核）" },
   { id: "item-sweep", kind: "item-sweep", cron: "7 * * * *", enabled: true, label: "事项收尾：没有新进展的按期限自动过期；本人在来源会话里回过、回了表情的，交给助理判断是否已办并关掉（都能在事项页恢复）" },
   { id: "quality-audit", kind: "quality-audit", cron: "10 5 * * *", enabled: true, label: "每晚抽检：从助手自己写的页面里抽几页，由核对角色对照材料和代码看一遍，有事实问题的交回修改；按运行类型统计准确率，掉下来的那一类改成每页都看（没有新写的页面时什么都不做）" },
   { id: "profile-review", kind: "profile-review", cron: "10 4 * * *", enabled: true, label: "复盘 Agent 档案和内置角色：最近的运行和本人随后的纠正沉淀成它们的记忆，提示词、技能和设置的改动提为待确认的建议（最近没有足够运行或没有纠正时什么都不做）" },
   { id: "outcome-review", kind: "outcome-review", cron: "20 5 * * *", enabled: true, label: "回扫回答：发出满一天的回答由 outcome-reviewer 带着整段对话再读一遍，分成一件件事，判每次回答的结果、每件的类型，记下查数记录；只在设定的时段里排（默认凌晨 0–7 点），一段交完接着排下一段；本人标的和按表情记的不碰（时段和每天条数在设置 → 代你回复 里改）" },
-  { id: "repo-sync", kind: "repo-sync", cron: "5 * * * *", previous: ["0 * * * *"], enabled: true, label: "每小时同步代码仓库：拉取远端（只 fetch，不动工作目录），基线或工作目录有变化才重读变了的文件，刷新跟着的分支，清理过期的分支和交办索引，并检查受影响页面（没有变化时只问一次远端各分支的位置，不拉取）" },
-  { id: "digest", kind: "digest", cron: "1-59/10 * * * *", previous: ["*/10 * * * *"], enabled: true, label: "整理存量材料：按本人开的整理任务，一批一批地给材料分级、把重点材料提炼成知识页和记忆（没有进行中的整理任务时什么都不做）" },
-  { id: "platform-sync", kind: "platform-sync", cron: "10-59/20 * * * *", previous: ["*/20 * * * *"], enabled: true, label: "同步盯着的平台内容：Figma、Notion、GitHub 等平台上你让助手盯着的文件、页面、仓库，改过的重新存成材料（以盯的人的连接读；没有盯着的东西时什么都不做）" },
+  { id: "repo-sync", kind: "repo-sync", cron: "5 * * * *", enabled: true, label: "每小时同步代码仓库：拉取远端（只 fetch，不动工作目录），基线或工作目录有变化才重读变了的文件，刷新跟着的分支，清理过期的分支和交办索引，并检查受影响页面（没有变化时只问一次远端各分支的位置，不拉取）" },
+  { id: "digest", kind: "digest", cron: "1-59/10 * * * *", enabled: true, label: "整理存量材料：按本人开的整理任务，一批一批地给材料分级、把重点材料提炼成知识页和记忆（没有进行中的整理任务时什么都不做）" },
+  { id: "platform-sync", kind: "platform-sync", cron: "10-59/20 * * * *", enabled: true, label: "同步盯着的平台内容：Figma、Notion、GitHub 等平台上你让助手盯着的文件、页面、仓库，改过的重新存成材料（以盯的人的连接读；没有盯着的东西时什么都不做）" },
   { id: "archive-sweep", kind: "archive-sweep", cron: "40 1 * * *", enabled: true, label: "每晚把该归到业务空间的材料从个人空间移走：挂在业务事项或规则上的工作文件跟过去；被业务页面、事项或记忆引用、同目录文档已归档、空间或归档规则有变化的个人空间材料，按预算交给归档判断（预算在归档规则页改；没有待判的什么都不做）" },
   { id: "reading-store", kind: "reading-store", cron: "15 9 * * 1", enabled: true, label: "每周汇总长期没有读出结果的群聊，提议改为只入库（ingest.tiers.storeAfterEmpty 为 0 时不提）" },
-  { id: "peer-backup", kind: "peer-backup", cron: "15-59/20 * * * *", previous: ["*/20 * * * *"], enabled: true, label: "备份别的设备的数据：到期的备份看一眼那台设备连不连得上（直连或经别的设备），连得上就把它的数据拉进设定的目录；没有设置备份时什么都不做（omem peer backup）" },
+  { id: "peer-backup", kind: "peer-backup", cron: "15-59/20 * * * *", enabled: true, label: "备份别的设备的数据：到期的备份看一眼那台设备连不连得上（直连或经别的设备），连得上就把它的数据拉进设定的目录；没有设置备份时什么都不做（omem peer backup）" },
 ];
 export const scheduleLabels = Object.fromEntries(DEFAULTS.map((d) => [d.kind, d.label]));
 
 export function ensureDefaultSchedules(app: App) {
-  for (const d of DEFAULTS) {
-    insertScheduleIfMissing(app.db, d);
-    // Only the cron moves; enabled, config and last run stay as they are.
-    for (const old of d.previous ?? []) run(app.db, "update schedules set cron = ? where id = ? and kind = ? and cron = ? and space_id is null", d.cron, d.id, d.kind, old);
-  }
+  for (const d of DEFAULTS) insertScheduleIfMissing(app.db, d);
 }
 
 export function listSchedules(app: App) {

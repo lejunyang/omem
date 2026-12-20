@@ -57,7 +57,7 @@ it("全开沿用学习分组、角色、任务、权限和表顺序，首页与�
     expect(roleFile("tutor").pathname).toMatch(/loops\/learn\/roles\/tutor\.md$/);
     expect(learnModule.adopts).toEqual({ roles: ["tutor"], runKinds: ["tutor", "learn-feed"], schedules: ["learn"] });
     expect(schedule()).toMatchObject({ id: "learn", kind: "learn", cron: "12-59/15 * * * *", enabled: true });
-    expect(learnModule.schedules![0]).toMatchObject({ previous: ["*/15 * * * *"],
+    expect(learnModule.schedules![0]).toMatchObject({
       label: "学习：每天按学习目标出新卡，到点提醒复习（没有学习目标时什么都不做）" });
     for (const [key, rule] of Object.entries(learnModule.routes!.rules)) {
       expect(rule).toBe("owner");

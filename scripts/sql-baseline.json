@@ -401,10 +401,11 @@
       }
     },
     "json_extract": {
-      "count": 670,
+      "count": 668,
       "files": {
         "src/adapters/channels/lark/auth/lark-readers-sync.ts": 3,
         "src/adapters/channels/lark/bot/actions/context.ts": 1,
+        "src/adapters/channels/lark/bot/lark-actions.ts": 1,
         "src/adapters/channels/lark/bot/lark-bot.ts": 3,
         "src/adapters/channels/lark/bot/lark-bots.ts": 1,
         "src/adapters/channels/lark/bot/lark-guest.ts": 2,
@@ -417,7 +418,6 @@
         "src/adapters/channels/lark/cards/lark-progress.ts": 1,
         "src/adapters/channels/lark/cards/lark-ui.ts": 1,
         "src/adapters/channels/lark/cards/lark-work-progress.ts": 1,
-        "src/adapters/channels/lark/cards/legacy-cards.ts": 3,
         "src/adapters/channels/lark/cards/renderers/supervise.ts": 2,
         "src/adapters/channels/lark/docs/lark-doc-approval.ts": 1,
         "src/adapters/channels/lark/docs/lark-doc-events.ts": 2,
@@ -425,7 +425,6 @@
         "src/adapters/channels/lark/docs/lark-knowledge.ts": 2,
         "src/adapters/channels/lark/docs/links.ts": 1,
         "src/adapters/channels/lark/hooks/command-cards.ts": 1,
-        "src/adapters/channels/lark/hooks/supervise.ts": 1,
         "src/adapters/channels/lark/identity/grants.ts": 1,
         "src/adapters/channels/lark/knowledge/reading.ts": 1,
         "src/adapters/channels/lark/lark-meetings.ts": 3,
@@ -556,6 +555,7 @@
         "src/kernel/asks/owner-notification-knowledge.ts": 1,
         "src/kernel/base/message-origins.ts": 1,
         "src/kernel/channels/citations.ts": 1,
+        "src/kernel/db/migrations/0298.ts": 1,
         "src/kernel/db/storage-scan.ts": 3,
         "src/kernel/identity/capabilities.ts": 1,
         "src/kernel/identity/chat-readers.ts": 4,
@@ -900,7 +900,7 @@
       }
     },
     "json_set": {
-      "count": 87,
+      "count": 86,
       "files": {
         "src/adapters/channels/lark/bot/actions/context.ts": 1,
         "src/adapters/channels/lark/bot/messages.ts": 1,
@@ -908,7 +908,6 @@
         "src/adapters/channels/lark/cards/lark-asks.ts": 2,
         "src/adapters/channels/lark/cards/lark-code-progress.ts": 2,
         "src/adapters/channels/lark/cards/lark-work-progress.ts": 1,
-        "src/adapters/channels/lark/cards/legacy-cards.ts": 2,
         "src/adapters/channels/lark/hooks/intake-meetings.ts": 1,
         "src/adapters/channels/telegram/refs.ts": 2,
         "src/adapters/remote/watch/watch-results.ts": 1,
@@ -936,6 +935,7 @@
         "src/kernel/asks/notify.ts": 5,
         "src/kernel/base/message-origins.ts": 1,
         "src/kernel/channels/citations.ts": 1,
+        "src/kernel/db/migrations/0298.ts": 1,
         "src/kernel/peers/pull-repos.ts": 1,
         "src/kernel/peers/pull.ts": 2,
         "src/loops/chat/front-separate.ts": 1,
