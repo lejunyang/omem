@@ -196,7 +196,10 @@ it.skipIf(!support.ok || !existsSync("/dev/fuse"))("HOME 下有挂载点时身�
     views.push(openDataView({ data: remote, socketsHidden: true }, [], undefined, join(home, "drive")));
     views.push(openDataView({ data: remote, socketsHidden: true }, [], undefined, join(home, ".cache", "deep", "portal")));
     expect(homeSubmounts(home).sort()).toEqual([".cache/deep/portal", "drive"]);
+    for (const name of ["ABC123", "state-12345678", "other-12345678", "notes"]) mkdirSync(join(home, ".omem-conformance-" + name));
     const first = await shell(`cd "$HOME"
+      test ! -e .omem-conformance-ABC123; test ! -e .omem-conformance-state-12345678
+      test ! -e .omem-conformance-other-12345678; test -d .omem-conformance-notes
       test "$(cat .config/old)" = old; test ! -e .cache/deep/kept
       echo x > .config/osdk/x; echo x > .cache/x; mkdir .npm; echo x > .npm/x; echo more >> .bashrc; echo x > link/through
       test "$(stat -c %a .private)" = 700; test ! -s .netrc; test "$(cat drive/remote)" = drive; test "$(cat .cache/deep/portal/remote)" = drive

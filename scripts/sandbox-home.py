@@ -4,6 +4,7 @@ import hashlib
 import json
 import os
 from pathlib import Path
+import re
 import shutil
 import stat
 import subprocess
@@ -133,6 +134,11 @@ def split_home(req, run, base):
             parts.append(dict(upper(rel), real=False, sources=[str(skel), *layers(rel)]))
         with os.scandir(home / rel) as entries:
             for entry in entries:
+                # Conformance workspaces and executor fixtures live only for a probe.
+                # The probe mounts its own paths explicitly. Other runs must not use
+                # them as overlay sources: cleanup may precede bwrap's mount.
+                if not rel and re.fullmatch(r"\.omem-conformance-(?:[a-zA-Z0-9]{6}|(?:state|other)-[a-f0-9]{8})", entry.name):
+                    continue
                 child = os.path.join(rel, entry.name) if rel else entry.name
                 dest = skel / entry.name
                 if inside(child, covered):
