@@ -2,10 +2,10 @@ import { createHash, randomBytes } from "node:crypto";
 import { z } from "zod";
 import type { WebSocket } from "ws";
 import type { App } from "../../../core/app.ts";
-import { activeUser, findUser, personalSpaceId } from "../../../core/users.ts";
+import { personalSpaceId } from "../../../core/users.ts";
 import { HttpError } from "../../../core/util.ts";
+import { capabilityAccess } from "../../../kernel/identity/capabilities.ts";
 import { audit, can, isOwner } from "../../../kernel/identity/permissions.ts";
-import { mayBrowse } from "../sessions.ts";
 import { loopbackAdb } from "./adb.ts";
 import { loadRelease, type Package } from "./bundle.ts";
 import type { Manual, Result, State } from "./commands.ts";
@@ -36,10 +36,10 @@ export const cookie = (p: Phone) => `omem_phone=${p.clientKey}; Path=${base(p)};
 const random = () => randomBytes(24).toString("hex");
 
 export function allowed(app: App, userId: string, hosted = false, network = false) {
-  const u = findUser(app, userId);
-  return activeUser(u) && u.kind === "person" && u.role !== "viewer" && u.role !== "observer" &&
-    (hosted ? isOwner(app, userId) : mayBrowse(app, userId)) &&
-    (!network || can(app, userId, "emulator.network")) && can(app, userId, "space.read", personalSpaceId(userId));
+  const u = capabilityAccess(app, userId, null);
+  return u.active && u.kind === "person" && u.preset !== "viewer" && u.preset !== "observer" &&
+    !!u.source(hosted ? "emulator.host" : "emulator.browser") &&
+    (!network || !!u.source("emulator.network")) && can(app, userId, "space.read", personalSpaceId(userId));
 }
 export function owns(app: App, userId: string, id: string) {
   const phone = phones(app).get(id);
@@ -49,9 +49,11 @@ export function owns(app: App, userId: string, id: string) {
 }
 
 export async function createPhone(app: App, userId: string, opts: Options): Promise<Phone> {
-  if (!allowed(app, userId, opts.mode === "host", opts.network) || (opts.adb && opts.mode !== "host")) throw new HttpError(403, "没有使用此模拟器配置的权限");
+  const permitted = () => allowed(app, userId, opts.mode === "host", opts.network) &&
+    (!opts.adb || (opts.mode === "host" && isOwner(app, userId)));
+  if (!permitted()) throw new HttpError(403, "没有使用此模拟器配置的权限");
   const release = await loadRelease(app.home).catch(() => { throw new HttpError(409, "找不到已校验的镜像，请在服务端运行 omem setup emulator"); });
-  if (!allowed(app, userId, opts.mode === "host", opts.network)) throw new HttpError(403, "使用模拟器的权限已失效");
+  if (!permitted()) throw new HttpError(403, "使用模拟器的权限已失效");
   const scope = "phone-" + createHash("sha256").update(JSON.stringify([userId, opts.mode, opts.name, opts.memory, opts.network])).digest("hex");
   const mine = [...phones(app).values()].filter(p => p.userId === userId);
   if (mine.some(p => p.scope === scope)) throw new HttpError(409, "这台模拟器已打开，请先停止或换一个名字");

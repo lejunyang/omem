@@ -165,6 +165,11 @@ export function registerProcessHooks(manifest: PluginManifest, undo: (() => void
     },
     deviceProvider(def) {
       if (!manifest.permissions.deviceProvider) throw new Error("缺少 permissions.deviceProvider");
+      if (def.access !== undefined && def.access !== "members" && def.access !== "owner")
+        throw new Error("设备来源 access 只能是 owner 或 members");
+      if (def.memberCredential !== undefined && (!manifest.permissions.credential || def.access !== "members" ||
+          typeof def.memberCredential !== "string" || !/^[a-z][a-z0-9-]{0,31}$/.test(def.memberCredential)))
+        throw new Error("设备来源的成员登录需要 permissions.credential、members 和本插件的凭据名");
       if (!def.label?.trim() || typeof def.list !== "function" || typeof def.acquire !== "function" ||
           typeof def.release !== "function" || (def.renew !== undefined && typeof def.renew !== "function"))
         throw new Error("设备来源声明无效");

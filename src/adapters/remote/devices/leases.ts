@@ -1,14 +1,12 @@
 import { z } from "zod";
 import type { App } from "../../../core/app.ts";
 import { audit } from "../../../kernel/identity/permissions.ts";
-import { accessibleSpaces } from "../../../core/users.ts";
 import { HttpError, newId, untilAbort } from "../../../core/util.ts";
 import { deviceProviders } from "../../../kernel/modules/plugins/hooks/process-hooks.ts";
 import type { CallContext, DeviceLease, DeviceProvider } from "../../../../packages/plugin-sdk/server.ts";
 import { deviceSerial, disconnectDevice } from "./aactl.ts";
+import { callContext, loginCurrent, providerAccount, providerSpace, requireProvider, type ProviderAccount, type ProviderEntry } from "./access.ts";
 
-type ProviderEntry = NonNullable<ReturnType<typeof deviceProviders.get>>;
-const providerTimeout = 30_000;
 const leaseMinutes = 15;
 const renewBefore = 60_000;
 const renewRetry = 10_000;
@@ -20,34 +18,36 @@ const offersSchema = z.array(expirySchema.extend({
   key: keySchema, label: z.string().min(1), detail: z.string().optional(), held: z.boolean().optional(),
 }));
 
-const providerSpace = (entry: ProviderEntry, spaces: string[] | null) => entry.spaces.length
-  ? entry.spaces.find(id => !spaces || spaces.includes(id))
-  : !spaces || spaces.includes("personal") ? "personal" : spaces[0];
-
-function callContext(app: App, userId: string, entry: ProviderEntry, space: string) {
-  return entry.context(app, userId, space, AbortSignal.timeout(providerTimeout));
-}
-
 async function invoke<T>(entry: ProviderEntry, ctx: CallContext, action: string, work: () => Promise<T>) {
   try { return await untilAbort(ctx.signal, work); }
   catch (e) {
+    if (e instanceof HttpError) throw e;
     const status = ctx.signal.reason?.name === "TimeoutError" ? 504 : 502;
+    // Credentials and upstream diagnostics are private to the plugin.
+    if ("login" in ctx) {
+      if (e instanceof Error && "code" in e && e.code === "DEVICE_LOGIN_REQUIRED") throw new HttpError(403, "请重新连接自己的账号");
+      throw new HttpError(status, `${entry.def.label}${action}失败，请确认账号和设备状态后重试`);
+    }
     throw new HttpError(status, `${entry.def.label}${action}失败：${e instanceof Error ? e.message : String(e)}`);
   }
 }
 
 export async function listDeviceProviders(app: App, userId: string) {
-  const spaces = accessibleSpaces(app, userId);
   const rows = await Promise.all([...deviceProviders].map(async ([id, entry]) => {
-    if (entry.stopping) return null;
-    const space = providerSpace(entry, spaces);
+    const space = providerSpace(app, userId, entry);
     if (!space) return null;
-    const ctx = callContext(app, userId, entry, space);
+    const row = { id, label: entry.def.label, offers: [] };
+    let account: ProviderAccount;
     try {
+      account = providerAccount(app, userId, entry);
+      const ctx = callContext(app, userId, entry, space, account);
       const offers = await invoke(entry, ctx, "列出设备", async () => offersSchema.parse(await entry.def.list(ctx)));
-      return { id, label: entry.def.label, offers };
+      if (space !== providerSpace(app, userId, entry) || !loginCurrent(app, userId, account)) return null;
+      return { ...row, offers };
     } catch (e) {
-      return { id, label: entry.def.label, offers: [], error: (e as Error).message };
+      if (account && e instanceof HttpError && e.status === 403)
+        return { ...row, login: { kind: account.kind, name: account.name } };
+      return { ...row, error: e instanceof HttpError ? e.message : "暂时无法使用这个设备来源" };
     }
   }));
   return rows.filter(row => row !== null);
@@ -57,22 +57,21 @@ export type DeviceRequest = Parameters<DeviceProvider["acquire"]>[1];
 
 export async function acquireDevice(app: App, userId: string, provider: string, req: DeviceRequest,
     alreadyHeld: (key: string) => boolean, closeSessions?: ProviderEntry["closeSessions"]) {
-  const entry = deviceProviders.get(provider);
-  const space = entry && providerSpace(entry, accessibleSpaces(app, userId));
-  if (!entry || !space || entry.stopping) throw new HttpError(404, "找不到这个设备来源");
+  const { entry, space, account } = requireProvider(app, userId, provider);
   entry.closeSessions ??= closeSessions;
-  const ctx = callContext(app, userId, entry, space);
+  const ctx = callContext(app, userId, entry, space, account);
   return invoke(entry, ctx, "占用设备", async () => {
     const raw = await entry.def.acquire({ ...ctx, idempotencyKey: newId("da") }, { ...req, minutes: req.minutes ?? leaseMinutes });
     const parsed = leaseSchema.safeParse(raw);
     if (typeof raw?.key !== "string" || !raw.key) throw new Error("返回的设备租约缺少设备编号");
-    const reservation = new DeviceReservation(app, userId, provider, entry, space, parsed.success ? parsed.data : raw);
+    const reservation = new DeviceReservation(app, userId, provider, entry, space, account, parsed.success ? parsed.data : raw);
     const held = alreadyHeld(raw.key);
     try {
       // A device the person already held was not taken by this call: nothing to record, nothing to return later.
       if (!held && raw.held !== true) audit(app, userId, "remote.device.acquire", provider, { key: raw.key, expiresAt: parsed.data?.expiresAt ?? null });
       ctx.signal.throwIfAborted();
       if (!parsed.success) throw new Error("返回的设备租约无效");
+      if (!reservation.authorized()) throw new HttpError(403, "使用这个设备来源的权限已失效");
       return reservation;
     } catch (e) {
       if (!held) await reservation.close();
@@ -90,13 +89,14 @@ export class DeviceReservation {
   private state: "active" | "expired" | "closed" = "active";
 
   constructor(
-    app: App, userId: string, provider: string, entry: ProviderEntry, space: string, info: DeviceLease,
+    app: App, userId: string, provider: string, entry: ProviderEntry, space: string, account: ProviderAccount, info: DeviceLease,
   ) {
     this.app = app;
     this.userId = userId;
     this.provider = provider;
     this.entry = entry;
     this.space = space;
+    this.account = account;
     this.info = info;
   }
   private readonly app: App;
@@ -104,10 +104,16 @@ export class DeviceReservation {
   readonly provider: string;
   private readonly entry: ProviderEntry;
   private readonly space: string;
+  private readonly account: ProviderAccount;
   readonly info: DeviceLease;
 
   get expired() {
-    return this.state !== "active" || this.entry.lifetime.aborted || Date.parse(this.info.expiresAt ?? "") <= Date.now();
+    return this.state !== "active" || this.entry.lifetime.aborted || !!this.account?.lifetime.aborted ||
+      Date.parse(this.info.expiresAt ?? "") <= Date.now();
+  }
+
+  authorized() {
+    return providerSpace(this.app, this.userId, this.entry) === this.space && loginCurrent(this.app, this.userId, this.account);
   }
 
   track(watching: () => boolean, expire: () => void) {
@@ -118,24 +124,42 @@ export class DeviceReservation {
       expire();
     };
     this.entry.lifetime.addEventListener("abort", end, { once: true });
-    this.detach = () => this.entry.lifetime.removeEventListener("abort", end);
+    const check = (user: string) => { if (user === this.userId && !this.authorized()) end(); };
+    this.app.events.on("member-access", check);
+    this.account?.lifetime.addEventListener("abort", end, { once: true });
+    this.detach = () => {
+      this.entry.lifetime.removeEventListener("abort", end);
+      this.app.events.off("member-access", check);
+      this.account?.lifetime.removeEventListener("abort", end);
+    };
     const refresh = () => {
       clearTimeout(this.timer);
       if (this.state !== "active") return;
+      if (!this.authorized()) return end();
       const expires = Date.parse(this.info.expiresAt ?? "");
-      if (!Number.isFinite(expires)) return;
       const now = Date.now();
+      if (!Number.isFinite(expires)) {
+        this.timer = setTimeout(refresh, 30_000).unref();
+        return;
+      }
       if (now >= expires) return end();
       const renew = !this.renewing && watching() ? this.entry.def.renew : undefined;
       const renewAt = Math.max(expires - renewBefore, this.retryAt);
       // Even while renew is in flight the current deadline still applies.
       const wakeAt = renew && renewAt > now ? Math.min(renewAt, expires) : expires;
-      this.timer = setTimeout(refresh, Math.min(wakeAt - now, 2_147_483_647)).unref();
+      this.timer = setTimeout(refresh, Math.min(wakeAt - now, 30_000)).unref();
       if (renew && renewAt <= now) {
-        const ctx = this.writeContext("dn");
+        let ctx;
+        try { ctx = this.writeContext("dn"); } catch { return end(); }
         this.renewing = invoke(this.entry, ctx, "续期", async () =>
           expirySchema.parse(await renew.call(this.entry.def, ctx, { key: this.info.key, minutes: leaseMinutes })))
-          .then(({ expiresAt }) => { if (expiresAt && !this.expired) this.info.expiresAt = expiresAt; })
+          .then(({ expiresAt }) => {
+            if (expiresAt && !this.expired) this.info.expiresAt = expiresAt;
+            audit(this.app, this.userId, "remote.device.renew", this.provider, { key: this.info.key, ok: true, expiresAt: expiresAt ?? null });
+          }, e => {
+            audit(this.app, this.userId, "remote.device.renew", this.provider, { key: this.info.key, ok: false });
+            throw e;
+          })
           .catch(e => console.warn(`[omem] ${e.message}`))
           .finally(() => {
             this.renewing = undefined;
@@ -149,7 +173,7 @@ export class DeviceReservation {
   }
 
   private writeContext(prefix: string) {
-    return { ...callContext(this.app, this.userId, this.entry, this.space), idempotencyKey: newId(prefix) };
+    return { ...callContext(this.app, this.userId, this.entry, this.space, this.account), idempotencyKey: newId(prefix) };
   }
 
   async close() {
@@ -160,13 +184,16 @@ export class DeviceReservation {
     await this.renewing;
     if (this.address) await disconnectDevice(this.address).catch(e => console.warn(`[omem] 断开设备失败：${e.message}`));
     if (this.info.held === true) return; // theirs before this session: it stays held
-    const ctx = this.writeContext("dr");
     let ok = false;
     try {
+      if (this.entry.lifetime.aborted || !loginCurrent(this.app, this.userId, this.account)) return;
+      const ctx = this.writeContext("dr");
       await invoke(this.entry, ctx, "归还设备", () => this.entry.def.release(ctx, { key: this.info.key }));
       ok = true;
     } catch (e) { console.warn(`[omem] ${(e as Error).message}`); }
-    try { audit(this.app, this.userId, "remote.device.release", this.provider, { key: this.info.key, ok }); }
-    catch (e) { console.warn(`[omem] 写入设备归还审计失败：${(e as Error).message}`); }
+    finally {
+      try { audit(this.app, this.userId, "remote.device.release", this.provider, { key: this.info.key, ok }); }
+      catch (e) { console.warn(`[omem] 写入设备归还审计失败：${(e as Error).message}`); }
+    }
   }
 }

@@ -181,10 +181,11 @@ async function main() {
       declared.items.push({ id: def.id, label: def.label, statuses: def.statuses, targetHint: def.targetHint, writable: !!def.setStatus });
     },
     deviceProvider(def) {
+      if (def.memberCredential !== undefined) throw new Error("只有进程内运行的设备来源可以声明成员凭据");
       if (typeof def.list !== "function" || typeof def.acquire !== "function" || typeof def.release !== "function" ||
           (def.renew !== undefined && typeof def.renew !== "function")) throw new Error("设备来源声明无效");
       devices.set(def.id, def);
-      declared.devices.push({ id: def.id, label: def.label, renews: !!def.renew });
+      declared.devices.push({ id: def.id, label: def.label, access: def.access, renews: !!def.renew });
     },
     metricProvider: unsupported("指标数据源"),
     ciProvider: unsupported("CI 提供者"),

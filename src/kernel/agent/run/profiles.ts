@@ -1,3 +1,4 @@
+import { withModelDefault } from "../credentials/member-models.ts";
 import { memberSpend } from "../backends/member-spend.ts";
 import { policyScope, roleGroupProfiles, scopedProfiles, type PolicyScope } from "../prompt/ai-policy.ts";
 import { modelDisplayName } from "../ai/ai-keys.ts";
@@ -52,7 +53,7 @@ export function resolveRunProfile(app: App, input: { actor: Actor; profileId?: s
   if (grouped) {
     const profile: AgentProfile = { ...grouped, model: input.model ?? grouped.model, effort: input.effort ?? grouped.effort };
     if (input.model && input.model !== grouped.model && input.effort === undefined) profile.effort = undefined;
-    return profile;
+    return withModelDefault(app, input.userId, profile);
   }
   const baseProfile = input.profileId
     ? allProfiles(app.config).find((p) => p.id === input.profileId)
@@ -71,7 +72,7 @@ export function resolveRunProfile(app: App, input: { actor: Actor; profileId?: s
   const profile: AgentProfile = { ...defaults, model: input.model ?? defaults.model, effort: input.effort ?? defaults.effort };
   // Changing only the model does not carry a model-specific default effort across models.
   if (input.model && input.model !== defaults.model && input.effort === undefined) profile.effort = undefined;
-  return profile;
+  return withModelDefault(app, input.userId, profile);
 }
 
 /**

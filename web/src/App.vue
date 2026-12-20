@@ -84,15 +84,16 @@ async function addPluginPages() {
   rest.splice(at, 0, ...plugins.filter((p) => p.page).map((p) => ({ to: `/plugin/${p.id}`, label: p.page!.title, icon: p.icon, member: true })));
   nav.value = rest;
 }
+const remoteCaps = ["remote.browser", "remote.view", "remote.operate", "remote.devices", "emulator.browser", "emulator.host"];
+const maySeeRemote = computed(() => hasPerm("desktop.control") || remoteCaps.some(c => hasCap(c)));
 // The server lists only the live sessions and recent grant endings visible to this user.
 async function addRemotePage() {
-  const handed = hasCap("remote.browser") ? "remote.browser" : hasCap("remote.view") ? "remote.view" : hasCap("remote.operate") ? "remote.operate" : undefined;
-  if (!hasPerm("desktop.control") && !handed) return;
+  if (!maySeeRemote.value) return;
   const r = await get<RemoteAvailability>("/api/remote").catch(() => null);
   if (r && canShowRemote(r) && !nav.value.some((n) => n.to === "/remote")) {
     const list = [...nav.value];
     const at = list.findIndex((n) => n.to === "/runs");
-    list.splice(at < 0 ? list.length : at, 0, { to: "/remote", label: "远程", icon: "monitor", perm: "desktop.control", ...(handed ? { cap: handed } : {}) });
+    list.splice(at < 0 ? list.length : at, 0, { to: "/remote", label: "远程", icon: "monitor", perm: "desktop.control", caps: remoteCaps });
     nav.value = list;
   }
 }
@@ -142,7 +143,7 @@ const moduleOff = computed(() => !!state.me && routed.value && (!pageOn(route.pa
 // proposal's card goes on to the unified detail on 进化).
 const open = computed(() => [...shownNav.value.map((n) => n.to), ...(shownNav.value.some((n) => n.to === "/") ? ["/work"] : []), ...(capAnywhere("wiki.view") ? ["/graph"] : []), "/account", "/ui", ...(settingsEntry.value ? ["/settings"] : []),
   // 远程 joins the nav only after asking whether this machine has it: a link opened straight at it is judged before that.
-  ...(hasPerm("desktop.control") || hasCap("remote.browser") || hasCap("remote.view") || hasCap("remote.operate") ? ["/remote"] : []),
+  ...(maySeeRemote.value ? ["/remote"] : []),
   ...visibleCodeTabs().map(entry => entry.to),
   ...(hasCap("rules.view") ? ["/rules/archive"] : []),
 ]);

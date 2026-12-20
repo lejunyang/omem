@@ -1,7 +1,7 @@
 import { computed, ref, shallowRef, watch } from "vue";
 import { get, put } from "../../../api";
 import { state } from "../../../store";
-import { findSource, modelsFor, sourceOptions, type Catalogue, type MemberSource, type Runtime } from "./member-source-options";
+import { findSource, modelsFor, sourceOptions, type Catalogue, type MemberSource, type ModelDefault, type Runtime } from "./member-source-options";
 
 const sources = ref<MemberSource[]>([]);
 const status = ref<"idle" | "loading" | "ready" | "error">("idle");
@@ -45,6 +45,14 @@ export async function saveSource(source: MemberSource, key: "enabled" | Runtime,
   if (key !== "enabled") flags[key] = value;
   await put("/api/ai/member-sources/" + encodeURIComponent(source.id), { enabled: key === "enabled" ? value : source.enabled, runtimes: flags });
   await loadSources(true);
+}
+export async function saveSourceDefault(id: string, runtime: Runtime, defaults: ModelDefault | null) {
+  const user = state.me?.id;
+  const result = await put<{ defaults: ModelDefault | null }>(
+    "/api/ai/member-sources/" + encodeURIComponent(id) + "/defaults", { runtime, defaults });
+  if (user !== state.me?.id) return;
+  const source = sources.value.find(s => s.id === id);
+  if (source) source.runtimes[runtime].defaults = result.defaults ?? undefined;
 }
 export function useSourceModels(backend: () => string | undefined) {
   useSources();

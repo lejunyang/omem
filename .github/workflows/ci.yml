@@ -1,5 +1,6 @@
 # Checks on every push and every pull request: the typecheck, the tests under test/, and the Chrome
-# extension's check (types, unit tests, build), plus the team and Telegram-only browser scenarios. A pull request from a branch of this repository is
+# extension's check (types, unit tests, build), plus the team, Telegram-only and device browser scenarios.
+# A pull request from a branch of this repository is
 # already checked by the push, so pull_request runs only for pull requests from forks.
 # publish.yml calls this workflow (workflow_call) and publishes nothing unless it passes.
 # The root tests import code from chrome/ and the extension imports contracts from src/, so every job
@@ -123,3 +124,6 @@ jobs:
       - run: pnpm exec vitest run test/scenarios/channel-a.test.ts
         env:
           OMEM_REQUIRE_Z1_BROWSER: '1'
+      - run: pnpm exec vitest run test/web/browser/remote-devices.browser.test.ts
+        env:
+          OMEM_TEST_BUILT_WEB: '1'

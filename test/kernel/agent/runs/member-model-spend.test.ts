@@ -8,7 +8,7 @@ import { accountHome } from "../../../../src/kernel/agent/accounts/state.ts";
 import { declarePluginBackends, registerPluginBackends } from "../../../../src/kernel/agent/backends/catalog.ts";
 import { registerCredential } from "../../../../src/kernel/agent/credentials/credential-registry.ts";
 import { materializeModelLaunch } from "../../../../src/kernel/agent/credentials/member-model-launch.ts";
-import { setSourceSwitch } from "../../../../src/kernel/agent/credentials/member-models.ts";
+import { saveModelDefault, setSourceSwitch } from "../../../../src/kernel/agent/credentials/member-models.ts";
 import { setSandboxSupportForTests } from "../../../../src/kernel/agent/sandbox/sandbox.ts";
 import type { App } from "../../../../src/core/app.ts";
 import type { AgentProfile } from "../../../../src/core/config.ts";
@@ -17,7 +17,7 @@ import { threadTurn, releaseAll } from "../../../../src/kernel/agent/session/ses
 import { addMessage, createThread, threadMessages } from "../../../../src/kernel/agent/session/threads.ts";
 import { createRun } from "../../../../src/kernel/agent/run/runs.ts";
 import * as dispatch from "../../../../src/kernel/agent/run/dispatch.ts";
-import { runRole } from "../../../../src/kernel/agent/run/runner.ts";
+import { resolveRunProfile, runRole } from "../../../../src/kernel/agent/run/runner.ts";
 import { agentRunError, type AgentEvent } from "../../../../src/kernel/agent/types.ts";
 
 const plugin = "spendfixture", source = plugin + ":models", credential = plugin + ":login";
@@ -50,7 +50,7 @@ beforeEach(async () => {
   removeCredential = registerCredential(plugin, { id: "login", name: "Fixture login", provides: {},
     async login(ctx) { return { user: ctx.userId }; },
     modelSource: { id: "models", name: "Fixture source", runtimes: { codex: "codex", claude: "claude" },
-      async catalog() { return [first, alternative].map(id => ({ id, name: "Sample", group: id, runtimes: ["codex", "claude"] })); },
+      async catalog() { return [first, alternative].map(id => ({ id, name: "Sample", group: id, runtimes: ["codex", "claude"], efforts: ["low","high"] })); },
       async forward(ctx, inference) {
         upstream.push({ member: ctx.userId, model: inference.model, runtime: inference.runtime });
         return Response.json({ error: { message: quotaError } }, { status: 429 });
@@ -93,6 +93,24 @@ async function rejectAtRelay(host: App, profile: AgentProfile): Promise<never> {
     throw agentRunError(quotaError, "quota");
   } finally { launch.close(); }
 }
+
+it("applies the caller's exact saved model before spending is pinned, without overriding explicit choices", async () => {
+  const defaults = { model: first, effort: "high" };
+  await saveModelDefault(app, source, member, {runtime:"codex",defaults});
+  const input = { actor: {role:"assistant" as const}, userId:member, profileId:codex };
+  expect(resolveRunProfile(app,input)).toMatchObject(defaults);
+  expect(resolveRunProfile(app,{...input,userId:"owner"}).model).toBeUndefined();
+  expect(resolveRunProfile(app,{...input,profileId:claude}).model).toBeUndefined();
+  expect(resolveRunProfile(app,{...input,effort:"low"}).effort).toBe("low");
+  expect(resolveRunProfile(app,{...input,model:alternative})).toMatchObject({model:alternative,effort:undefined});
+  const execution = vi.spyOn(dispatch, "runBackend").mockImplementation(async (_host, profile) =>
+    ({ agent: profile.id, text: "Done", stopReason: "end_turn" }));
+  await runRole(app, { ...request, execution: { ...pick(), model:undefined } });
+  expect(execution.mock.calls[0][1]).toMatchObject({id:codex,...defaults});
+  await saveModelDefault(app, source, member, {runtime:"codex",defaults:null});
+  await expect(runRole(app, { ...request, profileId:codex })).rejects.toThrow("明确选择");
+  expect(execution).toHaveBeenCalledTimes(1);
+});
 
 it("a named member backend stops on an actual relay 429 without switching model, runtime or account", async () => {
   const events: AgentEvent[] = [];

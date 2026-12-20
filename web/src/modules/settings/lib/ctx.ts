@@ -7,7 +7,7 @@ import { saveRefusal, type SettingsSections } from "./settings-access";
 import { network } from "../../agent/lib/network-status";
 import { detectProbe, probes as shared, reportsModels, seedProbe, type Probe } from "../../agent/lib/probes";
 import { readCatalogue, useSources } from "../../agent/lib/member-sources";
-import { findSource, modelsFor, sourceOptions, type Catalogue } from "../../agent/lib/member-source-options";
+import { findSource, modelsFor, runtimes, sourceOptions, type Catalogue } from "../../agent/lib/member-source-options";
 import { modelLabel } from "../../agent/lib/model-names";
 
 /**
@@ -101,7 +101,15 @@ export function useBackends(profiles: Ref<Profile[]>) {
   const installedProfiles = computed(() => profiles.value.filter((p) => p.installed));
   const { sources, status } = useSources();
   const scoped = (id?: string) => !!profiles.value.find(p => p.id === id)?.pluginBackend?.memberModelSource || !!findSource(sources.value, id);
-  const catalogues = ref<Record<string, Catalogue>>({});
+  // Share the personal catalogue with the model pickers. Missing means loading, null means failed.
+  const catalogues = ref<Record<string, Catalogue | null>>({});
+  const memberBackends = computed(() => sources.value.flatMap(source => source.enabled
+    ? runtimes.filter(runtime => source.runtimes[runtime].enabled).map(runtime => {
+        const id = source.runtimes[runtime].backend;
+        return { id, binding: { source, runtime }, profile: profiles.value.find(p => p.id === id),
+          catalogue: status.value === "error" ? null : catalogues.value[source.id] };
+      })
+    : []));
   const active = computed(() => sources.value.filter(s => s.enabled && Object.values(s.runtimes).some(r => r.enabled && installedProfiles.value.some(p => p.id === r.backend))));
   watch(() => [state.me?.id, status.value, active.value] as const, async ([user, ready, list], _, cleanup) => {
     let current = true; cleanup(() => { current = false; }); catalogues.value = {};
@@ -109,7 +117,7 @@ export function useBackends(profiles: Ref<Profile[]>) {
     await Promise.all(list.map(async s => {
       try { const result = await readCatalogue(s.id);
         if (current) catalogues.value[s.id] = result;
-      } catch { /* An unavailable member catalogue never falls back to a shared probe. */ }
+      } catch { if (current) catalogues.value[s.id] = null; }
     }));
   }, { immediate: true, flush: "sync" });
   const profileOptions = computed(() => installedProfiles.value.map((p) => ({ value: p.id, label: p.name ?? p.id, hint: p.networkReason ?? p.id })));
@@ -132,7 +140,7 @@ export function useBackends(profiles: Ref<Profile[]>) {
   function modelOptionsFor(profileId: string | undefined, key: "model" | "effort", current?: string, model?: string) {
     if (scoped(profileId) && key === "model") {
       const binding = findSource(sources.value, profileId);
-      return sourceOptions(binding ? modelsFor(binding, catalogues.value[binding.source.id]) : [], current, "跟随默认");
+      return sourceOptions(binding ? modelsFor(binding, catalogues.value[binding.source.id] ?? undefined) : [], current, "跟随默认");
     }
     const offered = (key === "model" ? probes.value[profileId ?? ""]?.data?.models : effortsOf(profileId, model ?? profiles.value.find((x) => x.id === profileId)?.model)) ?? [];
     const list = current && !offered.includes(current) ? [current, ...offered] : offered;
@@ -148,7 +156,7 @@ export function useBackends(profiles: Ref<Profile[]>) {
     for (const p of installedProfiles.value) if (!scoped(p.id) && p.canProbe === false) seedProbe(p.id, p.probe);
     await Promise.all(installedProfiles.value.filter((p) => p.canProbe !== false && probeable(p) && !probes.value[p.id]).map((p) => detectProbe(p.id, false)));
   }
-  return { installedProfiles, profileOptions, probes, scoped, effortsOf, modelOptionsFor, loadProbes };
+  return { installedProfiles, memberBackends, profileOptions, probes, scoped, effortsOf, modelOptionsFor, loadProbes };
 }
 
 /** A whole number typed into an input, held between `min` and `max`; `fallback` when it is not a number. */

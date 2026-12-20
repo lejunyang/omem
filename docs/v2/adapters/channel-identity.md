@@ -23,6 +23,8 @@
 
 规则只有在 `act_as(user)` 换成已同意的成员后，才能用他的飞书连接读写。允许写的范围沿用 `lark_doc_*` 和 `lark_write` 的现有规则：他自己的文件直接写，写其他文件、任务或申请目录授权时，机器人私聊发卡片给该成员，只有他能批准，批准按飞书调用者隔离。每次以成员身份写入都记审计和运行事件。动作设了“为成员做”（`runAsFor: member`）时，换人后工具的空间、命令审批、`notify` 和插件看到的调用者也都换成他（`src/loops/rules/acting.ts`），不设时只借他的登录、结果归本人。没有他的登录就提醒他授权并跳过。飞书消息、卡片、表情和发文件仍走机器人。禁止以成员身份发消息、邮件或日程邀请，`lark_invite` 等仅限本人的操作先 `act_as(null)`。持续跟进的规则设了“为成员做”（`knobs.forMember`）时，宿主在私聊里问这位成员一次，他同意后每一轮开始就换成他（`src/loops/situations/settings.ts` 的 `situationMember`），效果同 `runAsFor: member`：草稿确认、通知和卡片发给他；同意前仍为本人做。
 
+成员在「远程 → 设备」自行选机时，宿主用当前用户身份请求设备池。插件声明 `memberCredential` 后，列设备、占用、续期和归还只用该成员自己的登录。缺少登录时提示连接账号。租约操作记入 `audit_events`，没有代办或借用登录的入口。见[设备接口与设备来源](remote.md#设备接口与设备来源)。
+
 ## 3. 访客
 
 不是用户的人（群里的同事、私聊机器人的人）和别的机器人 @ 机器人时走访客模式（`lark.guests`，默认关）：`gatekeeper` 角色先判断回答 / 拒绝 / 不理，`guest` 角色只读群所在的空间（不读个人空间）和本人开放的空间，没有技能、记忆写入和发消息工具，也不带本人的偏好（`src/adapters/channels/lark/bot/lark-guest.ts`、`runner.ts` 的 `guest`）；本人也在的群可由本人设置为把关后或直接交给主助手（`guests.ownerPresent`）。真人 @ 机器人且机器人能当场回答时，普通规则让开（`markAddressed`）。各入口的调用顺序见 [`LARK_DISPATCH_ORDER`](../../../src/adapters/channels/lark/messages/dispatch.ts)。本人创建并打开 `claimChat` 的持续跟进绑定群，真人 @ 交给该次的会话与档案，非成员仍受访客小时上限约束。

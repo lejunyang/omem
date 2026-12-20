@@ -7,7 +7,7 @@ import type { App } from "../../core/app.ts";
 import { HttpError, newId, now } from "../../core/util.ts";
 import { all } from "../../core/db.ts";
 import { capabilityAccess } from "../../kernel/identity/capabilities.ts";
-import { can } from "../../kernel/identity/permissions.ts";
+import { can, isOwner } from "../../kernel/identity/permissions.ts";
 import { effectiveGrant, endSessionGrants, grantsFor, recentlyEnded, type Mode } from "./grants.ts";
 import { OWNER, activeUser, findUser, nameForOthers } from "../../core/users.ts";
 import { canonical } from "../../kernel/agent/sandbox/own-sandbox.ts";
@@ -17,6 +17,7 @@ import { createRecording, recordingDir, recordingSummary, updateRecording, type 
 import { cachedProbe, deviceViewerArgs, probeRunning, probeVideo, readSettings, viewerArgs } from "./settings.ts";
 import { alivePort, checkName, clearStaleLock, closeBrowserAt, markNew, profilesRoot, resolveName } from "./profiles.ts";
 import { attachedDevices, connectDevice, isAdbAddress } from "./devices/aactl.ts";
+import { requireProvider } from "./devices/access.ts";
 import { acquireDevice, type DeviceRequest, type DeviceReservation } from "./devices/leases.ts";
 
 /**
@@ -62,14 +63,14 @@ const ENDED_IDLE_MS = 5 * 60_000;
 const live = new Map<string, Live>();
 let sweeper: NodeJS.Timeout | null = null;
 
-export const sessionView = (s: Live) => ({
+export const sessionView = (s: Live, hideEndpoint = false) => ({
   id: s.id,
   kind: s.kind,
   title: s.title,
   createdAt: s.createdAt,
   browser: s.browser ? { name: s.browser.name, url: s.browser.url, profile: s.browser.profile } : null,
   window: s.window ?? null,
-  device: s.device ? { serial: s.device.serial, model: s.device.model,
+  device: s.device ? { serial: hideEndpoint ? s.device.lease?.info.label ?? s.title : s.device.serial, model: s.device.model,
     provider: s.device.lease?.provider ?? null, expiresAt: s.device.lease?.info.expiresAt ?? null } : null,
   recording: s.recording?.id ?? null,
   viewers: s.connections.size,
@@ -79,6 +80,10 @@ export const sessionView = (s: Live) => ({
 
 export function viewerAccess(app: App, s: Live, user: string) {
   if (s.device?.lease?.expired) throw new HttpError(404, "远程会话已经结束");
+  if (s.device?.lease && s.userId === user) {
+    if (!s.device.lease.authorized()) throw new HttpError(403, "没有使用这个设备来源的权限");
+    return { mode: "operate" as Mode, grantId: null, expiresAt: null, masked: !isOwner(app, user) };
+  }
   const managesBrowser = user === OWNER && s.kind === "browser";
   if (managesBrowser || (s.userId === user && (s.origin ? activeUser(findUser(app, user)) : user === OWNER || (s.kind === "browser" && mayBrowse(app, user)))))
     return { mode: "operate" as Mode, grantId: null, expiresAt: null };
@@ -93,7 +98,7 @@ export function viewerAccess(app: App, s: Live, user: string) {
 
 /**
  * Who may open browser sessions of their own: the owner, and someone given `remote.browser` (or the
- * older `desktop.control`). Desktop sessions stay the owner's alone; others only ever get a browser.
+ * older `desktop.control`). Desktop sessions stay the owner's alone. Device access is independent.
  */
 export function mayBrowse(app: App, user: string) {
   return user === OWNER || can(app, user, "remote.browser") || can(app, user, "desktop.control");
@@ -117,7 +122,8 @@ export function listSessions(app: App, user: string) {
   const manages = (s: Live) => s.userId === user || (user === OWNER && s.kind === "browser");
   const ownsAgentPage = access.active && ownsAgentBrowser(user);
   const lends = sessions.some(s => lentBy(app, s, user));
-  if (!ownsAgentPage && !lends && !desktop && !access.source("remote.view") && !access.source("remote.operate")) throw new HttpError(403, "没有远程会话权限");
+  const devices = access.source("remote.devices") || access.source("emulator.browser") || access.source("emulator.host");
+  if (!ownsAgentPage && !lends && !desktop && !devices && !access.source("remote.view") && !access.source("remote.operate")) throw new HttpError(403, "没有远程会话权限");
   const grants = grantsFor(app, [...live.keys()], sessions.filter(manages).map(s => s.id), user);
   const bySession = new Map<string, typeof grants>();
   for (const grant of grants) {
@@ -134,13 +140,15 @@ export function listSessions(app: App, user: string) {
     const assigned = bySession.get(s.id) ?? [];
     const grant = assigned.find(g => g.userId === user && access.source(`remote.${g.mode}`));
     const lent = lentBy(app, s, user);
-    if (!(manager && desktop) && !(mine && s.origin && access.active) && !grant && !lent) return [];
+    const ownView = s.kind === "device" ? mine && (isOwner(app, user) || s.device?.lease?.authorized()) : manager && desktop;
+    if (!ownView && !(mine && s.origin && access.active) && !grant && !lent) return [];
+    const memberDevice = s.kind === "device" && !isOwner(app, user);
     const connections = [...s.connections];
     const connected = new Set(connections.map(c => c.userId));
     return [{
-      ...sessionView(s), ownerId: s.userId, ownerName: owners.get(s.userId), mine, grant: grant ?? null,
+      ...sessionView(s, memberDevice), ownerId: s.userId, ownerName: owners.get(s.userId), mine, grant: grant ?? null,
       runId: s.origin?.runId ?? null, spaceId: s.origin?.spaceId ?? null, lentOut: lent ? s.lend!.id : null,
-      ...(manager ? { connections, grants: assigned.map(g => ({ ...g, connected: connected.has(g.userId) })) } : {}),
+      ...(manager && !memberDevice ? { connections, grants: assigned.map(g => ({ ...g, connected: connected.has(g.userId) })) } : {}),
     }];
   });
   const shown = new Set(active.map(s => s.id));
@@ -413,13 +421,16 @@ function withDeviceWork<T>(app: App, work: () => Promise<T>) {
   return next;
 }
 
-const deviceSession = (userId: string, serial: string) =>
-  [...live.values()].find(s => s.userId === userId && s.device?.serial === serial);
+// ADB transports are shared by the host. Never reuse or disconnect another person's transport.
+const deviceSession = (serial: string) =>
+  [...live.values()].find(s => s.device?.serial === serial || s.device?.lease?.info.adb === serial);
+const inUse = () => new HttpError(409, "这台设备已有会话，请选择其他设备");
 
 export async function listDevices(userId: string) {
-  return (await attachedDevices()).map(d => {
-    const session = deviceSession(userId, d.serial);
-    return { serial: d.serial, model: d.model || null, state: d.state, session: session && !session.device?.lease?.expired ? session.id : null };
+  return (await attachedDevices()).flatMap(d => {
+    const session = deviceSession(d.serial);
+    if (session && session.userId !== userId) return [];
+    return [{ serial: d.serial, model: d.model || null, state: d.state, session: session && !session.device?.lease?.expired ? session.id : null }];
   });
 }
 
@@ -440,17 +451,25 @@ function closeProviderSessions(app: App, provider: string) {
 export function openProviderDevice(app: App, opts: DeviceOptions & DeviceRequest & { provider: string }) {
   return withDeviceWork(app, async () => {
     assistCommand("aactl");
-    const existing = (key: string) => [...live.values()].find(s => s.userId === opts.userId &&
+    const existing = (key: string) => [...live.values()].find(s =>
       s.device?.lease?.provider === opts.provider && s.device.lease.info.key === key);
+    const reuse = (s: Live) => {
+      if (s.userId !== opts.userId) throw inUse();
+      viewerAccess(app, s, opts.userId);
+      return s;
+    };
     const named = opts.key && existing(opts.key);
-    if (named) return named;
+    if (named) {
+      requireProvider(app, opts.userId, opts.provider);
+      return reuse(named);
+    }
     const lease = await acquireDevice(app, opts.userId, opts.provider, { key: opts.key, minutes: opts.minutes }, key => !!existing(key), closeProviderSessions);
     const held = existing(lease.info.key);
-    if (held) return held;
+    if (held) return reuse(held);
     try {
       const address = lease.info.adb;
-      const attached = deviceSession(opts.userId, address);
-      if (attached) { await lease.close(); return attached; }
+      const attached = deviceSession(address);
+      if (attached) { await lease.close(); return reuse(attached); }
       // Disconnect at close only what this session connected: something else may be using a transport that was already there.
       const present = isAdbAddress(address) && (await attachedDevices()).some(d => d.serial === address && d.state === "device");
       if (isAdbAddress(address) && !present) lease.address = address;
@@ -465,16 +484,18 @@ export function openProviderDevice(app: App, opts: DeviceOptions & DeviceRequest
 
 async function startDevice(app: App, opts: DeviceOptions & { serial: string; lease?: DeviceReservation }) {
   const { serial, lease, userId } = opts;
-  const same = deviceSession(userId, serial);
+  const same = deviceSession(serial);
   if (same) {
     if (lease && same.device?.lease !== lease) {
       lease.address = undefined; // The existing session still needs this transport.
       await lease.close();
     }
+    if (same.userId !== userId) throw inUse();
     return same;
   }
   const checkExpiry = () => {
     if (lease?.expired) throw new HttpError(409, "设备占用已到期，请重新打开");
+    if (lease && !lease.authorized()) throw new HttpError(403, "没有使用这个设备来源的权限");
   };
   checkExpiry();
   const source = ["--device", serial, "--until-stdin-closes"];
@@ -557,6 +578,8 @@ async function adoptBrowser(app: App, opts: { port: number; profile: string; url
 
 export async function closeAll(app: App) {
   await Promise.all([...live.keys()].map((id) => closeSession(app, id)));
+  // finishSession removes the live entry before it awaits aactl and the provider's release.
+  await deviceWork.get(app);
   if (sweeper) clearInterval(sweeper);
   sweeper = null;
 }
