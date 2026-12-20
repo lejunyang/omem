@@ -207,6 +207,12 @@ npx vitest run --shard=<片号>/4 --maxWorkers=2 --cache=false
 
 修前在 `721db2771` 跑完第 1 片后改为先修再跑全量。281 个文件里 23 失败、253 通过、5 跳过。2,374 条用例里 64 失败、2,182 通过、128 跳过，另有 6 个未处理错误。修前数字只计这一片。
 
+修后第一次按要求跑 SQLite 检查时，66 个文件包含修前第 1 片的全部 23 个失败文件。单取这 23 个文件，14 个失败、9 个通过，29 条失败、311 条通过、14 条跳过。与修前按用例名交叉看，26 条两边都失败，38 条只在修前的 PostgreSQL 失败。这组 SQLite 对照晚于修复，版本和负载都有变化。
+
+- 这 38 条里，`catalog-incremental` 1 条和 `users` 2 条在修前就用两种库确认了差异。检索统计 1 条超过两秒。另有 `vectors` 的 42601 被两种库共有的目录清理错误覆盖，见下表。
+- `study-fix` 的“最终 unclear”出现过一次队列先后问题，第四轮全量该文件 27 条通过。
+- 其余 33 条分布在 `miss-scout-runtime` 1、`front-desk` 11、`flow-signals` 3、`replay` 3、`doubao` 13、`browser-watches` 1、`ai-keys` 1。主要是超过测试时限、状态还没出现和前一条清理未完。这 38 条在修后四片中逐条通过。
+
 ### 第一片排查
 
 | 用例 | 原因 | 改动或对照 |
@@ -235,16 +241,38 @@ npx vitest run --shard=<片号>/4 --maxWorkers=2 --cache=false
 
 ### 旧库升级
 
-本地 `main` 第一次合入 `b8d8a7f20`，结构到 0292。第二次合入 `7bfe5070d`，结构到 0293。原来的入口测试把版本调低一版，用临时脚本测执行、回滚和记账。本轮在同一夹具的备用库里建出 0279 的表、索引、视图和外键，调用 `--migrate` 使用的 `migrateSchema`。
+本地 `main` 第一次合入 `b8d8a7f20`，结构到 0292。第二次合入 `7bfe5070d`，结构到 0293。全量结束后同步到 `0da436746`，结构到 0296。原来的入口测试把版本调低一版，用临时脚本测执行、回滚和记账。本轮在同一夹具的备用库里建出 0279 的表、索引、视图和外键，调用 `--migrate` 使用的 `migrateSchema`。
 
-- 执行 0280–0288，在 `model_sends` 写入计数，再执行 0289–0293。核对 14 条版本记录。旧计数落在空通道，旧召回的 `helped` 为 0，旧页面写入的 `origin` 为空，旧材料的阅读档位和旧档案的 `kind_code` 为空。旧决策的 `shadow` 为 0，`adopted` 为 1。
+- 执行 0280–0288，在 `model_sends` 写入计数，再执行 0289–0296。核对 17 条版本记录。旧计数落在空通道，旧召回的 `helped` 为 0，旧页面写入的 `origin` 为空，旧材料的阅读档位和旧档案的 `kind_code` 为空。旧决策的 `shadow` 为 0，`adopted` 为 1。
+- 0294–0296 在旧材料上补的两种空读次数都是 0，入库提示为空。新建的 `source_reading_pace` 和 `decision_plan_layers` 可以读取，初始行数都是 0。
 - 版本相同时，`0297-compat-indexes.sql` 按旧定义替换 `rules_full_access`、`flow_runner_deadlines`。用 `pg_get_indexdef` 和基线逐个对照，再次升级核对索引 OID。该脚本只改 PostgreSQL 表达式索引。
+
+### 全量前的定向验证
+
+各组按上面的命令传文件列表，两列均按文件失败 / 通过 / 跳过、用例失败 / 通过 / 跳过排列。括号里是另计的 Vitest 回传超时。
+
+| 文件或筛选范围 | PostgreSQL | SQLite |
+| --- | --- | --- |
+| 修前目录、身份、桌面操作、回放、浏览器观察选跑 | 3/2/0，4/2/82 | 1/4/0，1/5/82 |
+| `vectors`、`search-log-recall` | 1/1/0，2/18/0 | 1/1/0，2/18/0 |
+| `improve`、`code-round-sync` | 1/1/0，2/34/0（1） | 1/1/0，2/34/0 |
+| `catalog-incremental`、`archive`、`users` | 0/3/0，0/43/0（1） | 0/3/0，0/43/0 |
+| `sql-jsonb`、`sql-dialect`、`sql-shape`、流程阻塞、模拟会话、行为变化 | 1/5/0，1/168/0 | 0/6/0，0/169/0 |
+| 档案选择、行为变化、档案 | 1/2/0，1/31/0 | 1/2/0，1/31/0 |
+| `sql-dialect-equivalence`、`pg-json-indexes` | 0/2/0，0/22/0 | 0/2/0，0/21/1 |
+| `search-log-insights` 首次定向跑 | 0/1/0，0/5/0 | 0/1/0，0/5/0 |
+| 同文件分别验数组展开和按列去重，每次 | 1/0/0，1/4/0（1） | 0/1/0，0/5/0 |
+
+向量和编码同步在两种库都遇到临时目录 EPERM。档案组两边各有一次超时，PostgreSQL 聚焦原失败路径时 2 条通过、15 条跳过。检索统计后两次在 PostgreSQL 上连同造数超过一分钟，第四轮全量通过。
 
 ### 合并后的定向检查
 
 升级相关 4 个文件 38 条通过。新增表读写的 14 个文件 213 条通过。合并带来的另 30 个文件中 27 个通过、3 个失败，284 条通过、3 条失败。三个失败文件复跑时两种库各过 48 条。
 
-第二次合并后补跑改动的 15 个文件和升级入口，16 个文件通过，247 条通过、6 条跳过。
+第二次合并后补跑改动的 15 个文件和升级入口，16 个文件通过，247 条通过、6 条跳过。上述升级、读写、30 文件、3 文件和 16 文件各组的 PostgreSQL 运行另有 2、1、2、1、1 次 Vitest 回传超时。
+
+- `agent-sends`、`oneoff-sends`、`lane-admission`、`key-pause` 和 `insights-sends` 验证 `model_sends` 的写入、按通道计数和读出。`injection-renders`、`injection-observability` 验证 `injection_renders` 写入和展示用的统计。
+- `outcome-review` 核对 `memory_recalls.helped` 和 `page_helps` 的值，`memory-recall-scope` 验证召回范围。`origin` 和 `insights-page-producers` 读写 `page_writes`，核对来源。
 
 | 用例 | 原因和处理 |
 | --- | --- |
@@ -259,9 +287,78 @@ npx vitest run --shard=<片号>/4 --maxWorkers=2 --cache=false
 - SQLite 用同一批数据交替执行 `721db2771` 和本轮主查询，各三次。原来 2,061.3、1,708.9、1,661.2 毫秒，改后 1,559.1、1,574.3、1,453.9 毫秒，逐行相同。中位数从 1,708.9 降到 1,559.1 毫秒。
 - 原测试还计入未命中清单和首次观察时间。保留用例里两秒的查询断言和含造数在内的一分钟总时限。
 
+### 四片全量与 SQLite 对照
+
+全量固定在 `658292ad4`（0293）。下表的两个数字列都按失败、通过、跳过排列。最后一列是 Vitest 回传 `onTaskUpdate` 超时，另计。
+
+| 运行 | 文件 | 用例 | 回传超时 |
+| --- | --- | --- | --- |
+| PostgreSQL 1/4 | 14 / 267 / 5 | 26 / 2,375 / 109 | 3 |
+| PostgreSQL 2/4 | 18 / 259 / 9 | 44 / 2,218 / 148 | 8 |
+| PostgreSQL 3/4 | 15 / 266 / 5 | 32 / 2,781 / 83 | 5 |
+| PostgreSQL 4/4 | 7 / 269 / 7 | 6 / 2,354 / 107 | 1 |
+| PostgreSQL 合计 | 54 / 1,061 / 26 | 108 / 9,728 / 447 | 17 |
+| SQLite 重跑这 54 个文件 | 33 / 21 / 0 | 69 / 539 / 24 | 2 |
+
+按文件路径和完整用例名比较。两边都失败 63 条，只有 SQLite 失败 6 条，只有 PostgreSQL 失败 45 条。另有 `policy-proposal-provider` 在两边都遇到临时目录清理 EPERM，计入失败文件。下面按这 45 条第一次出现的现象和复跑结果分类。
+
+| 条数 | 用例 | 原因和复跑 |
+| ---: | --- | --- |
+| 3 | `sql-dialect-equivalence`、`first-look-channel`、`context-prompt-equivalence` | 分别涉及 JSON 的求值、键序和同分记忆的顺序，修法见下表 |
+| 3 | `entries-search` 批量分享 1 条、`import-process` 仓库和普通目录各 1 条 | 总时限分别为 20 秒和 30 秒。全量、19 文件复跑和单 worker 都超时。给 PostgreSQL 的整条用例分别留 60 秒和 90 秒，保留 2,001 份分享、120 个文件和 HTTP 一秒响应线 |
+| 5 | `channel-points`、`mocks-sites`、`rule-run-as`、`ai-spec`、`lark-code-progress` | 钩子超过 10 秒，原时限复跑通过 |
+| 24 | 记忆晋升 6、指标晋升 3、`flow-commits` 4、`study-workspace` 8、`plugins` 1、`doubao-cli` 1、`entries-search` 1 | 用例超过 20 秒，原时限复跑通过 |
+| 1 | `study-remote` 的改后重跑 | 用例超过 60 秒，原时限复跑通过 |
+| 3 | `study-remote` 两条、`study-workspace` 一条 | 临时库重置超时和连接断开，原文件复跑 27 条通过 |
+| 6 | `context-off` 未收到重排候选，`doubao-cli` 少一次清理，`pair-watch` 等待文件，`homing-scale` 和 `loop-monitor` 超过耗时线，`text-index` 快照不同 | 前五条原样复跑通过。`text-index` 两边都用 SQLite 夹具，四条原断言均通过 |
+
+在 0296 上按原用例名逐条查复跑记录。JSON 和卡片组过 2 条，记忆和全文索引组过 2 条，19 个文件复跑过 38 条，批量组过 3 条，覆盖 45 条。三个批量用例最后用时 18,805、24,984、23,323 毫秒。全量保留第一次运行的计数。
+
+两边共有的故障包括 Windows 路径、临时目录、进程信号和沙箱测试。`text-index-pg-token-audit` 两边都会另起临时集群，本机 PostgreSQL 拒绝环境里的 `C.UTF-8` 排序规则。研究“改后重跑”和修改队列的先后仍待产品决定。
+
+### 四片之后的定向复跑
+
+下面各组用 `npx vitest run <文件> --maxWorkers=2 --cache=false`。单 worker 行使用 `--maxWorkers=1` 和用例名过滤。数字顺序同上。
+
+| 运行 | 文件 | 用例 | 回传超时 |
+| --- | --- | --- | --- |
+| 升级入口、JSON 真值、关闭渠道后分享，两库各 | 0 / 3 / 0 | 0 / 37 / 0 | 0 |
+| 记忆、问法、提示词与全文索引，两库各 | 0 / 4 / 0 | 0 / 43 / 0 | 0 |
+| PostgreSQL 其余文件和清理失败的文件 | 3 / 16 / 0 | 3 / 273 / 7 | 0 |
+| PostgreSQL 原时限，单 worker，批量分享和目录导入 | 2 / 0 / 0 | 3 / 0 / 8 | 0 |
+| PostgreSQL 补跑 0294–0296 的精读、判断、团队线等 | 1 / 39 / 0 | 1 / 429 / 0 | 1 |
+| 团队线单文件确认，PostgreSQL | 1 / 0 / 0 | 1 / 9 / 0 | 0 |
+| 团队线单文件确认，SQLite | 0 / 1 / 0 | 0 / 10 / 0 | 0 |
+| 批量分享、目录导入、团队线修后，两库各 | 0 / 3 / 0 | 0 / 21 / 0 | 0 |
+| PostgreSQL 补跑 `ae4e8068e` 的判断方案、定时和旧库升级 | 0 / 6 / 0 | 0 / 57 / 0 | 0 |
+
+### 全量后修正的用例
+
+| 用例 | 原因 | 处理 |
+| --- | --- | --- |
+| `sql-dialect-equivalence` 的 EXISTS | 子查询先扫描内表，启动时写入的时间戳被当成 JSON，报 22P02 | 清空测试库的 `kv` 后只写这组 JSON 样本，保留原查询和预期行 |
+| `first-look-channel` 关闭渠道后分享 | jsonb 重排卡片的对象键，读出的字符串与写入前不同 | 先解析并核对完整卡片及状态，操作后把存储的原文与操作前逐字比较 |
+| `context-prompt-equivalence` 的 with-vectors | 两条记忆的向量同分，PostgreSQL 更新后先读到后写的那条，提示词第 50,113 字节出现差异 | 没有问法向量时，自动召回按空间、再按写入顺序取候选。同分时沿用 SQLite 索引的顺序 |
+| `team-line-ask` 的巡检（0296 补跑） | `audit_events.detail` 是 jsonb，`run_events.data` 是文本，键顺序不同 | 两边解析后核对完整对象，保留提问、目标、运行和回答的断言 |
+
+SQLite 用 `EXPLAIN QUERY PLAN` 核对不限空间、单个空间和多个空间的查询，改前改后都用 `memories_embedded`，直接按索引读。全文索引写入和删除共用同一条编号查询。两种库各跑 4 个文件，43 条通过，含原提示词逐字节对照。
+
+### 最后一次合并和检查
+
+本轮最后合入本地 `main` 的 `46f46f722`，结构仍是 0296。补跑 `test/context/wiki/distill`、`test/kernel/db/db-entry-postgres.test.ts`、`test/kernel/db/dialect` 和 `test/kernel/db/postgres/sql-pg-check.test.ts`。PostgreSQL 上 16 个文件通过，354 条通过，驱动依赖测试跳过 2 条。
+
+- `npx tsc -p tsconfig.json --noEmit` 和五个生成脚本通过。SQL 清单 6,421 条，静态 5,716、动态 705。相对合入的主分支，动态 SQL 少 1 条，`rowid` 仍是 112 处，context 的歧义数从 1,227 降到 1,226。结构和层间引用基线相同。
+- SQLite 用 `npx vitest run <涉及的文件和结构检查> --maxWorkers=6 --cache=false`。第一次 19/47/0 个文件，44/1,023/20 条用例，另有 6 次回传超时。收尾时在 `ae4e8068e` 合入后跑 57 个文件，3/54/0 个文件、6/867/6 条用例，另有 4 次回传超时。失败的是 `redact-check` 两条、`vectors` 和 `code-round-sync` 清理临时目录各两条。
+
+### 后续可以精简的部分
+
+- 当所有在用的 PostgreSQL 库都执行过兼容索引更新，且支持的最早升级起点已越过旧索引版本，可以去掉每次升级检查旧索引的调用。保留历史升级脚本。
+- 当已部署的旧版本和库内索引都转用同一签名后，可以合并 `json_compare` 中仅转发参数的重载。需先复验 SQL 预编译和两库等价用例。
+- 把 `OMEM_TEST_PG_DEBUG` 的 SQL 日志留到有等价的失败记录功能再收掉。文件拉取、WAL、备份的 `sqliteOnly` 对应 SQLite 文件能力。
+
 ### JSON 对象键序复核
 
-以本地 `main`（`7bfe5070d`）为准，路径从 `src/` 起。两侧直接调用的比较仍有 23 行、24 次。另查了单侧调用和先保存再比较的写法。
+以本地 `main`（`46f46f722`）为准，路径从 `src/` 起。两侧直接调用的比较仍有 23 行、24 次。另查了单侧调用和先保存再比较的写法。
 
 直接和间接比较中，`app/tools/coding/steering.ts:89,91` 改用 `sameJson`。同步前后都从 `runs.output` 读取 `branchSyncRequests`。同列经 `json_set` 写回时（如 `loops/coding/tasks/code-chain.ts:108`），嵌套的请求对象可能换键序。`sameJson` 忽略对象键序，保留数组顺序。
 
@@ -294,7 +391,7 @@ npx vitest run --shard=<片号>/4 --maxWorkers=2 --cache=false
 | --- | --- | --- |
 | `context/items/providers.ts:121,312` | 外部事项快照、关联身份 | `external_item_links.snapshot` 整列赋值，身份字段先按键排序 |
 | `context/metrics/metrics.ts:491` | 指标维度 | `dimsKey` 先按键排序 |
-| `kernel/asks/decision-log.ts:250` | 决策汇总分组 | 任务、模型和影子标记组成的标量数组 |
+| `kernel/asks/decision-log.ts:255` | 决策汇总分组 | 任务、模型和影子标记组成的标量数组 |
 | `kernel/agent/commands/command-args.ts:44` | 参数脱敏前后 | 同一份参数在内存里处理 |
 | `kernel/base/diagnostics/health.ts:433` | 告警处置前后 | 同一内存对象，`kv` 整体写回 |
 | `kernel/modules/plugins/trust.ts:80,93` | 后端声明、凭据声明摘要 | 来自信任文件和插件声明 |
@@ -316,4 +413,6 @@ npx vitest run --shard=<片号>/4 --maxWorkers=2 --cache=false
 | `kernel/agent/session/background-sessions.ts:77`、`kernel/agent/session/live.ts:120` | 会话复用、历史范围 | 前者先排序再取摘要，后者编码会话标识数组 |
 | `kernel/runs/holidays.ts:18`、`kernel/runs/work-hours.ts:60` | 节假日、工作时间缓存 | 工作时间和时区配置 |
 | `loops/coding/code-helpers.ts:252` | 编码助手进度 | 任务状态和 Git 输出组成的数组 |
+| `adapters/remote/emulator/client.ts:75` | 上次发送的状态 | WebSocket 内存缓存 |
+| `adapters/remote/emulator/sessions.ts:55`、`context/items/members/line-overview.ts:184` | 会话摘要和分组键 | 固定顺序的标量数组 |
 | `loops/mocks/proposals.ts:46` | 修改目标的摘要 | 从整份模拟数据快照取值 |

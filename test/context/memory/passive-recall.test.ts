@@ -29,6 +29,15 @@ async function setup() {
 }
 
 describe("passive recall", () => {
+  it("正文向量同分时按空间和写入顺序召回，更新向量后顺序不变", async () => {
+    const { app, ids } = await setup();
+    for (const id of [ids.elsewhere, ids.other, ids.deploy]) {
+      run(app.db, "update memories set embedding=(select embedding from memories where id=?) where id=?", ids.deploy, id);
+    }
+    const hits = await passiveRecall(app, { text: "项目 A 周二发布前要做什么？", spaces: ["proj", "personal"], userId: "owner",
+      exclude: new Set([ids.pref, ids.unreviewed, ids.spec]), threshold: 0, limit: 3 });
+    expect(hits.map(h => h.memory.id)).toEqual([ids.deploy, ids.other, ids.elsewhere]);
+  });
   it("skips only memories carried 20 times without a citation or help in the last 90 days", async () => {
     const { app, ids } = await setup();
     const input = { text: "项目 A 周二发布前要做什么？", spaces: ["personal"], userId: "owner", threshold: 0, limit: 3 };
