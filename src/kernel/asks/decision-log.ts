@@ -1,11 +1,11 @@
 import type { App } from "../../core/app.ts";
 import { all, iterate, one, run, tx } from "../../core/db.ts";
 import { storedChannelSemantics } from "../channels/stored-semantics.ts";
-import { decide, decideMany, describeDecision, type DecisionOptions, type DecisionQuestion, type DecisionResult } from "./decision.ts";
+import { decide, decideMany, decisionReady, describeDecision, type DecisionOptions, type DecisionQuestion, type DecisionResult } from "./decision.ts";
 import { runClasses, type RunClass } from "../agent/run/run-classes.ts";
 import { completionRate, DECISION_SCENES, type DecisionScene, type DecisionReport, type RouteResults, type RouteClassReport } from "./decision-scenes.ts";
 import { json, newId, now, untilAbort } from "../../core/util.ts";
-import { judgedTasks } from "../modules/host.ts";
+import { judgedTasks, modelTask } from "../modules/host.ts";
 
 export { DECISION_SCENES, type DecisionScene } from "./decision-scenes.ts";
 type Material = string | Record<string, unknown>;
@@ -20,6 +20,14 @@ export type DecisionRow = {
 const DAY = 86400_000;
 const iso = (ms: number) => new Date(ms).toISOString();
 export const sceneThreshold = (app: App, scene: DecisionScene) => app.config.ai.decision.thresholds?.[scene] ?? DECISION_SCENES[scene].default;
+
+/** 未配模型时照旧跳级。分级判断没选出答案时，只有显式设置才改变原来的做法。 */
+export function noJudgeAction(app: App, scene: DecisionScene, reason: "failed" | "empty") {
+  const action = app.config.ai.decision.tasks?.[scene]?.onNoJudge;
+  if (reason === "empty") return action && decisionReady(app, scene) ? action : undefined;
+  return action ?? modelTask(scene)!.onNoJudge;
+}
+
 export function takeDecision(scene: DecisionScene, r: Pick<DecisionResult, "choice" | "probabilities">, threshold: number) {
   const s = DECISION_SCENES[scene];
   // Missing or invalid confidence cannot authorise the risky option.

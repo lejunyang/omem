@@ -1,7 +1,7 @@
 import { AGENTS, cap, type RouteRule } from "../../kernel/identity/routes/rule.ts";
 import type { ModuleManifest } from "../../kernel/modules/manifest.ts";
 import { consumers, coreConsumerIds } from "./consumers.ts";
-import { RULES_MODULE } from "./module/activation.ts";
+import { RULES_MODULE, ruleSettings } from "./module/activation.ts";
 import type { StepOutput } from "./probes/probes.ts";
 import { ruleInputSchema, type RuleAction, type RuleEvent } from "./types.ts";
 
@@ -46,6 +46,7 @@ type RuleFire = {
 export const rulesModule: ModuleManifest = {
   id: RULES_MODULE,
   label: "规则",
+  config: { schema: ruleSettings, section: "assistant" },
   description: "业务规则与自动触发，不影响操作审批、成员身份撤回和 Agent 的临时唤醒",
   modelTasks: () => [
     { id: "firstlook", label: "帮你回复判断", lane: "P1", onNoJudge: "run" },

@@ -9,8 +9,8 @@ import { closeDueSituations, endSituationSignal, finishSituation, listSituations
 import type { RuleEvent } from "../../../src/loops/rules/types.ts";
 
 vi.mock("../../../src/kernel/agent/session/inbox.ts", () => ({ receive: vi.fn(async (app, input) => ({ runId: createRun(app, { kind: "ask", title: "测试处理", userId: input.userId, lane: input.conversationId, spaceId: "personal", input: { conversationId: input.conversationId } }).id })) }));
-vi.mock("../../../src/kernel/asks/decision.ts", () => ({ decide: vi.fn() }));
-import { decide } from "../../../src/kernel/asks/decision.ts";
+vi.mock("../../../src/kernel/asks/decision.ts", () => ({ decide: vi.fn(), decisionReady: vi.fn(() => false) }));
+import { decide, decisionReady } from "../../../src/kernel/asks/decision.ts";
 
 afterEach(() => vi.clearAllMocks());
 const event = (id: string, chat = "oc_demo"): RuleEvent => ({ key: id, kind: "message", at: new Date().toISOString(), via: "test", chat: { id: chat, name: "项目 A", kind: "group" }, sender: { id: "ou_demo", kind: "user", name: "小王" }, message: { id, text: "新问题", type: "text", mentionsOwner: false, mentionsBot: false } });
@@ -138,6 +138,26 @@ describe("持续跟进每条规则的窗口和按群分次", () => {
     await routeSituation(app, getContext(app, c.id)!, event("next"), "rule");
     expect(decide).toHaveBeenCalledTimes(1);
     expect(listSituations(app, "owner", { contextId: c.id })).toHaveLength(1);
+    app.db.close();
+  });
+
+  it("归属判断失败默认跳过，选 run 开新一回，没配模型时仍并入最近一回", async () => {
+    const app = testApp();
+    const c = await make(app);
+    await routeSituation(app, c, event("first"), "rule");
+    vi.mocked(decide).mockRejectedValueOnce(new Error("决策模型超时"));
+    expect((await routeSituation(app, c, event("failed"), "rule")).detail).toBe("和正在进行的各次跟进都不相关");
+    expect(listSituations(app, "owner", { contextId: c.id })).toHaveLength(1);
+    app.config.ai.decision.tasks = { situation: { onNoJudge: "run" } };
+    vi.mocked(decide).mockRejectedValueOnce(new Error("决策模型超时"));
+    expect((await routeSituation(app, c, event("new"), "rule")).detail).toContain("开始一次跟进");
+    const rounds = listSituations(app, "owner", { contextId: c.id });
+    expect(rounds).toHaveLength(2);
+    vi.mocked(decide).mockResolvedValueOnce(null);
+    expect((await routeSituation(app, c, event("absent"), "rule")).detail).toContain(`并入正在进行的跟进 ${rounds[0].id}`);
+    vi.mocked(decisionReady).mockReturnValueOnce(true);
+    vi.mocked(decide).mockResolvedValueOnce(null);
+    expect((await routeSituation(app, c, event("no-vote"), "rule")).detail).toContain("开始一次跟进");
     app.db.close();
   });
 });

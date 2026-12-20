@@ -19,6 +19,8 @@ import { peopleChatsContext, readerFor, sendersOf } from "../../../context/sourc
 import type { MentionInfo } from "../../mentions/channel.ts";
 import type { MentionLook } from "../../mentions/first-look.ts";
 
+const mentionLooks = () => import("../../mentions/first-look.ts");
+
 /**
  * 快速通道 (docs/v2/loops/first-look.md): a message a rule or a 「关注」 is set to look at fast goes through three
  * layers, each a step of one run of kind `first-look` (its own interactive slot, not behind background work):
@@ -45,8 +47,7 @@ let budgetMs = FIRST_LOOK_BUDGET_MS;
 export function setFirstLookBudgetForTests(ms: number | null) {
   budgetMs = ms ?? FIRST_LOOK_BUDGET_MS;
 }
-/** A rule's first looks a day; past it the rule's agent runs as it did before (a 关注 keeps its own `perDay`). */
-export const RULE_FIRST_LOOKS_PER_DAY = 30;
+export { RULE_FIRST_LOOKS_PER_DAY } from "../../../kernel/config/channels.ts";
 
 export type Dest = "chat" | "dm" | "ephemeral";
 export type OutcomeKind = "answered" | "escalate" | "owner" | "quiet";
@@ -295,7 +296,7 @@ export async function firstLookRun(ctx: RunContext) {
     // 有人找你: the reminder to the owner (with the reply drafted under it), or the handling the triage chose.
     if (input.mention) {
       ctx.output({ firstLookResult: { outcome: o.outcome, text: o.text, evidence: o.evidence, next: o.next, reason: o.reason, by: o.by, ...(o.point ? { point: o.point } : {}), ...(o.options?.length ? { options: o.options } : {}) }, lookedMessageIds: messages.map((message) => message.id) });
-      const { settleMentionLook } = await import("../../mentions/first-look.ts");
+      const { settleMentionLook } = await mentionLooks();
       const res = await settleMentionLook(app, r, input, messages, o, results);
       const at = now();
       stages.first = { at, to: res.to, why: res.why };
@@ -445,6 +446,13 @@ async function sendTo(app: App, run: Run, input: FirstLookInput, to: Dest, body:
   return { to: "dm" as const, messageId: res.messageId, interactionId };
 }
 
+async function situationOfLook(app: App, input: FirstLookInput) {
+  const { requireInstance, deliverSituation } = await import("../../situations/instances.ts");
+  const { requireSituation } = await import("../../situations/settings.ts");
+  const instance = requireInstance(app, input.userId, input.situation!.instanceId);
+  return { instance, context: requireSituation(app, input.userId, instance.contextId), deliverSituation };
+}
+
 /**
  * The first message. answered: the conclusion; escalate: what is known and what is still being looked
  * into, with 不用查了; owner: the question, to the user only. A look that found nothing to say
@@ -453,12 +461,10 @@ async function sendTo(app: App, run: Run, input: FirstLookInput, to: Dest, body:
 export async function deliverFirst(app: App, r: Run, input: FirstLookInput, messages: LookMessage[], o: Outcome): Promise<Delivered> {
   const replyTo = messages.at(-1)?.id ?? "";
   if (input.situation) {
-    const { requireInstance } = await import("../../situations/instances.ts");
-    const { requireSituation } = await import("../../situations/settings.ts");
-    const i = requireInstance(app, input.userId, input.situation.instanceId);
+    const { instance: i, context } = await situationOfLook(app, input);
     // Shadow keeps the group out of it, not the owner: what only the owner can decide still goes to him
     // (resolveDest sends an owner outcome to him alone), so nothing else has to step in for it (有人找你).
-    if (requireSituation(app, input.userId, i.contextId).knobs.reply === "shadow" && o.outcome !== "owner") {
+    if (context.knobs.reply === "shadow" && o.outcome !== "owner") {
       if (o.outcome !== "quiet") (await import("../../situations/marks.ts")).recordSituationMark(app, i, "shadow", { content: o.text, evidence: o.evidence ?? "", source: "first-look" }, r.id);
       return { to: "none", why: ["影子档不发第一条"], messageId: null, interactionId: null, chatId: input.chat?.id ?? "", replyTo, at: now() };
     }
@@ -487,7 +493,7 @@ export async function deliverFirst(app: App, r: Run, input: FirstLookInput, mess
   }
   const body = await firstBody(app, input, messages, o, channel);
   const share = o.text ? shareText(o) : "";
-  const continueDeep = to !== "chat" && canContinue(input);
+  const continueDeep = to !== "chat" && canContinue(app, input);
   const buttons: Buttons = { share: to === "ephemeral" && o.outcome !== "owner" && !!share && input.chat?.kind === "group", continueDeep, stop: !input.situation && o.outcome === "escalate", dismiss: to === "ephemeral" };
   const payload = { lookRunId: r.id, stage: "first" as const, share, chatId: input.chat?.id ?? "", replyTo, bot: input.bot, source: input.source };
   try {
@@ -561,9 +567,10 @@ export async function deliverDeep(app: App, deep: Run, answer: string | null, lo
       sent = { to: "chat", messageId: res.messageId };
     } else {
       const { resolveCitationsSync } = await import("../../../kernel/channels/common.ts");
-      const body: CardBody = { title: "深查结论", subtitle: `${input.chat!.kind === "p2p" ? "私聊" : "群"}「${input.chat!.name}」`, color: "green", blocks: [channel.quote(input.messages), { markdown: resolveCitationsSync(app, truncate(answer, 6000)) }] };
+      const subtitle = input.situation ? `持续跟进「${input.situation.name}」` : `${input.chat!.kind === "p2p" ? "私聊" : "群"}「${input.chat!.name}」`;
+      const body: CardBody = { title: "深查结论", subtitle, color: "green", blocks: [...(input.messages.length ? [channel.quote(input.messages)] : []), { markdown: resolveCitationsSync(app, truncate(answer, 6000)) }] };
       const why: string[] = [];
-      const res = await sendTo(app, deep, input, to, body, { share: !input.listen && to === "ephemeral" && input.chat?.kind === "group", dismiss: to === "ephemeral", continueDeep: canContinue(input) }, { lookRunId: look.id, stage: "deep", share: truncate(answer, 6000), chatId: input.chat!.id, replyTo, bot: input.bot, source: input.source }, why, channel);
+      const res = await sendTo(app, deep, input, to, body, { share: !!input.rule && to === "ephemeral" && input.chat?.kind === "group", dismiss: to === "ephemeral", continueDeep: canContinue(app, input) }, { lookRunId: look.id, stage: "deep", share: truncate(answer, 6000), chatId: input.chat?.id ?? "", replyTo, bot: input.bot, source: input.source }, why, channel);
       sent = { to: res.to, messageId: res.messageId };
       if (why.length) addRunEvent(app, deep.id, "status", { text: why.join("；") });
     }
@@ -582,10 +589,15 @@ export async function deliverDeep(app: App, deep: Run, answer: string | null, lo
   }
   setRunOutput(app, look.id, { deepDelivered: { runId: deep.id, to: sent.to, messageId: sent.messageId, at: now(), quiet: !answer } });
   addRunEvent(app, deep.id, "status", { text: answer ? `深查结论发到${sent.to === "none" ? "（没发出去）" : DEST_TEXT[sent.to]}，和第一条同一个地方` : "深查没有更多要说的" });
-  // What the user wrote on the card while it ran and it ended before reading: the next round, with it.
-  const missed = directionsOf(getRun(app, look.id)).filter((x) => x.runId === deep.id && !x.delivered);
+  await resumeDirections(app, look.id, deep.id);
+}
+
+/** The run ended before it read a direction the owner added on the card. */
+export async function resumeDirections(app: App, lookId: string, deepId: string) {
+  const look = getRun(app, lookId);
+  const missed = directionsOf(look).filter((x) => x.runId === deepId && !x.delivered);
   if (missed.length) {
-    await continueFirstLook(app, getRun(app, look.id), input, missed.at(-1)!.by, missed.map((x) => x.text).join("\n"), true)
+    await continueFirstLook(app, look, missed.at(-1)!.by, missed.map((x) => x.text).join("\n"), true)
       .catch((e: Error) => addRunEvent(app, look.id, "status", { text: `本人补充的方向没能接着查：${truncate(e.message, 120)}` }));
   }
 }
@@ -595,9 +607,14 @@ export const firstLookCardSpec = (body: CardBody, buttons: Buttons, note?: strin
 
 // ------------------------------------------------------------------ the buttons
 
-/** Cards from a first look the user can continue from: a rule's or a 关注's, not a follow-up's (it carries on by itself). */
-function canContinue(input: FirstLookInput) {
-  return !input.situation && (input.source === "rule" ? !!input.rule : input.source === "listen" && !!input.listen);
+/** Used both when drawing a private card and when accepting its direction. */
+export function canContinue(app: App, input: Pick<FirstLookInput, "source" | "rule" | "listen" | "situation">) {
+  if (input.source === "mention") {
+    const look = app.config.mentions.firstLook;
+    return typeof look === "object" && look.canContinue;
+  }
+  if (input.situation) return app.config.firstLook.situationCanContinue;
+  return input.source === "rule" ? !!input.rule : input.source === "listen" && !!input.listen;
 }
 
 type Direction = { by: string; at: string; text: string; runId: string; delivered?: boolean };
@@ -609,9 +626,10 @@ const directionsOf = (look: Run) => (look.output.directions as Direction[] | und
  * deep run starts with what the first look and the deep run before found, and the direction.
  * `after`: called as a deep run ends, for words it never read.
  */
-async function continueFirstLook(app: App, look: Run, input: FirstLookInput, by: string, direction: string, after = false): Promise<"steered" | "started"> {
+async function continueFirstLook(app: App, look: Run, by: string, direction: string, after = false): Promise<"steered" | "started"> {
+  const input = look.input as unknown as FirstLookInput;
   const delivered = look.output.delivered as Delivered | undefined;
-  if (look.kind !== "first-look" || !delivered || delivered.to === "chat" || delivered.to === "none" || !canContinue(input)) throw new Error("这张卡片不能接着查");
+  if (look.kind !== "first-look" || !delivered || delivered.to === "chat" || delivered.to === "none" || !canContinue(app, input)) throw new Error("这张卡片不能接着查");
   if (look.status !== "done") throw new Error("帮你回复还没结束，请稍后再点");
   const running = after ? null : deepRunOf(app, look);
   if (running) {
@@ -628,18 +646,28 @@ async function continueFirstLook(app: App, look: Run, input: FirstLookInput, by:
   }
   const ids = look.output.lookedMessageIds as string[] | undefined;
   const messages = ids ? input.messages.filter((message) => ids.includes(message.id)) : input.messages;
-  if (input.rule && ruleLooksToday(app, input.rule.id) >= RULE_FIRST_LOOKS_PER_DAY) throw new Error(`这条规则已到今天帮你回复的上限（${RULE_FIRST_LOOKS_PER_DAY} 次）`);
+  if (input.rule && ruleLooksToday(app, input.rule.id) >= app.config.firstLook.rulePerDay) throw new Error(`这条规则已到今天帮你回复的上限（${app.config.firstLook.rulePerDay} 次）`);
   const material = continuedMaterial(app, look, input, messages, direction);
-  const deep = input.rule
-    ? await deepRule(app, look, input, delivered, material, true)
-    : await (await import("../../intake/listen-first-look.ts")).escalate(app, look, input, messages, delivered, [], { requested: material });
+  let deep;
+  if (input.rule) deep = await deepRule(app, look, input, delivered, material, true);
+  else if (input.mention) deep = (await mentionLooks()).handOffMentionLook(app, input, { requested: material, lookRunId: look.id });
+  else if (input.situation) {
+    const { instance, context, deliverSituation } = await situationOfLook(app, input);
+    const runId = await deliverSituation(app, instance, context, material, { firstLookRequested: look.id, attended: true });
+    deep = { runId, detail: runId ? `交给这一次持续跟进（${runId}）` : "这一次跟进已结束" };
+  } else deep = await (await import("../../intake/listen-first-look.ts")).escalate(app, look, input, messages, delivered, [], { requested: material });
   if (!deep?.runId) throw new Error(deep?.detail ?? "没有可接手深查的 Agent");
   const at = now();
   const detail = `${OWNER_CONTINUED}${direction ? `（方向：${truncate(direction, 60)}）` : ""}：${deep.detail}`;
   setRunOutput(app, look.id, { deep: { runId: deep.runId }, deepDelivered: null, stages: { ...(look.output.stages as Record<string, unknown> | undefined), deep: { runId: deep.runId, at, detail, by } } });
   addRunEvent(app, look.id, "status", { text: `深查：${detail}` });
-  for (const message of messages) noteHandling(app, { event: message.id, actor: input.rule ? "rule" : "watch", decision: "handed", by: input.rule?.id ?? input.listen?.contextId, runId: deep.runId, reason: `${OWNER_CONTINUED}，已交给深查`, stage: "deep" });
+  for (const message of messages) noteHandling(app, { event: message.id, actor: input.mention ? "mention" : input.rule ? "rule" : "watch", decision: "handed", by: input.rule?.id ?? input.listen?.contextId ?? input.situation?.contextId, runId: deep.runId, reason: `${OWNER_CONTINUED}，已交给深查`, stage: "deep" });
   return "started";
+}
+
+export async function continueFromCard(app: App, look: Run, by: string, direction: string) {
+  const how = await continueFirstLook(app, look, by, direction.trim().slice(0, 2000));
+  return { how, toast: how === "steered" ? "已补充给正在查的这一轮" : "已交给深查" };
 }
 
 /**
@@ -656,11 +684,11 @@ export async function decideCard(app: App, interactionId: string, payload: CardP
   let toast: string;
   if (act === "continue") {
     if (!buttons.continueDeep) throw new Error("这张卡片已不能接着查");
-    const how = await continueFirstLook(app, look, input, by, direction.trim().slice(0, 2000));
-    buttons = { ...buttons, continueDeep: true, stop: !!deepRunOf(app, getRun(app, look.id)) };
+    const result = await continueFromCard(app, look, by, direction);
+    toast = result.toast;
+    buttons = { ...buttons, continueDeep: true, stop: !input.situation && !!deepRunOf(app, getRun(app, look.id)) };
     const said = direction.trim() ? `：${truncate(direction.trim().replace(/\s+/g, " "), 80)}` : "";
-    note = how === "steered" ? `${by} ${at} 补充了方向${said}` : `${by} ${at} 让接着查${said}`;
-    toast = how === "steered" ? "已补充给正在查的这一轮" : "已交给深查";
+    note = result.how === "steered" ? `${by} ${at} 补充了方向${said}` : `${by} ${at} 让接着查${said}`;
   } else if (act === "share" && buttons.share) {
     const channel = firstLookChannel();
     if (!channel) throw new HttpError(400, "需要 chatId、userId 或 replyTo");
@@ -708,11 +736,11 @@ export function ruleLooksToday(app: App, ruleId: string) {
 /**
  * A rule's agent action with the first look on (rules/actions.ts): a first-look run instead of the agent
  * run, which comes only on escalate. Null — the action runs as before — for an event without a chat
- * message, or past the day's RULE_FIRST_LOOKS_PER_DAY.
+ * message, or past the day's firstLook.rulePerDay.
  */
 export async function ruleFirstLook(app: App, rule: Rule, a: AgentAction, e: RuleEvent, reason: string, extra: { discussion?: string; outputs?: string }) {
   if (!e.chat || !e.message) return null;
-  if (ruleLooksToday(app, rule.id) >= RULE_FIRST_LOOKS_PER_DAY) return null;
+  if (ruleLooksToday(app, rule.id) >= app.config.firstLook.rulePerDay) return null;
   const { captureSpace } = await import("../../../kernel/identity/capture-space.ts");
   const { createRun } = await import("../../../kernel/agent/run/runs.ts");
   const { userId } = ruleAccount(app, rule);

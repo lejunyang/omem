@@ -83,7 +83,7 @@ export function registerProbeRoutes(server: FastifyInstance, app: App, who: (req
     ],
     probes: listProbes(app).map((p) => ({ name: p.name, description: p.description, match: p.match ?? null, direct: p.direct })),
     budgetSec: 90,
-    rulePerDay: (await import("../listen/first-look.ts")).RULE_FIRST_LOOKS_PER_DAY,
+    rulePerDay: app.config.firstLook.rulePerDay,
     probeTimeoutMax: PROBE_TIMEOUT_MAX,
   }));
 }

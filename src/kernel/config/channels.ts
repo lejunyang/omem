@@ -10,6 +10,8 @@ export const DEFAULT_FEEDBACK_EMOJI = {
 export const capturePolicy = z.enum(["ingest", "involved", "store", "skip"]);
 export type CapturePolicy = z.infer<typeof capturePolicy>;
 
+export const RULE_FIRST_LOOKS_PER_DAY = 30;
+
 const outletSetting = z.object({
   id: z.string().regex(/^[a-z][a-z0-9-]*:[a-z][a-z0-9-]*$/),
   minUrgency: z.enum(["later", "normal", "urgent"]).default("later"),
@@ -54,7 +56,11 @@ export const channelsFields = {
       guidance: z.string().max(4000).default(""),
       noDecision: z.enum(["general", "notify", "handle"]).default("general"),
       perDay: z.object({ triage: z.number().int().min(0).max(1000).default(80), handle: z.number().int().min(0).max(10000).default(1000) }).default({ triage: 80, handle: 1000 }),
-      firstLook: z.boolean().default(false),
+      // An object turns on the same first look as true, with the selected probes and card action.
+      firstLook: z.union([z.boolean(), z.object({
+        probes: z.array(z.string().trim().min(1).max(40)).max(8).default([]),
+        canContinue: z.boolean().default(false),
+      }).strict()]).default(false),
       /** Where the reminder of a group mention goes: that group, as a card only the owner sees (falls back to the private chat when it cannot be sent there), or the private chat with the bot. */
       to: z.enum(["ephemeral", "dm"]).default("ephemeral"),
       reply: z
@@ -117,8 +123,12 @@ export const channelsFields = {
    * the group only that user sees (falls back to the private chat when it cannot be sent).
    */
   firstLook: z
-    .object({ to: z.enum(["chat", "dm", "ephemeral"]).default("dm") })
-    .default({ to: "dm" }),
+    .object({
+      to: z.enum(["chat", "dm", "ephemeral"]).default("dm"),
+      rulePerDay: z.number().int().nonnegative().default(RULE_FIRST_LOOKS_PER_DAY),
+      situationCanContinue: z.boolean().default(false),
+    })
+    .prefault({}),
   /**
    * Reactions on what the bots sent (src/adapters/channels/lark/cards/lark-feedback.ts). Feishu emoji_type names, matched
    * without case; anything not listed is neutral. Acknowledgements (OK, DONE, +1…) say "received", not

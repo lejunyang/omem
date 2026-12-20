@@ -11,7 +11,7 @@ export const situationsModule: ModuleManifest = {
   label: "持续跟进",
   description: "持续跟进的开始、会话认领、观察、升级和学习；不影响历史记录及手动结束",
   modelTasks: () => [
-    { id: "situation", label: "持续跟进归属", lane: "P1", onNoJudge: "run" },
+    { id: "situation", label: "持续跟进归属", lane: "P1", onNoJudge: "skip" },
     { id: "situation-awareness", label: "持续跟进进展", lane: "P1", onNoJudge: "run" },
     { id: "situation-teaching", label: "持续跟进提议", lane: "P1", onNoJudge: "run" },
   ],

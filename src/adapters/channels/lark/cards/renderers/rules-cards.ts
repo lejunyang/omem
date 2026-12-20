@@ -47,13 +47,17 @@ export function proposalCard(p: Proposal, state?: { saved: boolean; by: string; 
 
 export const renderers = new Map<string, AskRenderer>();
 
+export function continueForm(directionField: string, running?: boolean, submitName?: string) {
+  return { form: { name: "continue", fields: [{ type: "input" as const, name: directionField, placeholder: running ? "正在接着查；要它换个方向或补查什么，写在这里" : "往哪个方向查、要查什么（可以不写）", multiline: true }], submit: running ? "补充给它" : "接着查", ...(submitName ? { submitName } : {}) } };
+}
+
 export function firstLookCard(body: CardBody, b: Buttons, directionField: string, note?: string) {
   const buttons = [
     ...(b.share ? [{ text: "发给大家", value: "share", style: "primary" }] : []),
     ...(b.stop ? [{ text: "不用查了", value: "stop", style: "danger" }] : []),
     ...(b.dismiss ? [{ text: "不用了", value: "dismiss" }] : []),
   ];
-  const form = b.continueDeep ? [{ form: { name: "continue", fields: [{ type: "input", name: directionField, placeholder: b.stop ? "正在接着查；要它换个方向或补查什么，写在这里" : "往哪个方向查、要查什么（可以不写）", multiline: true }], submit: b.stop ? "补充给它" : "接着查" } }] : [];
+  const form = b.continueDeep ? [continueForm(directionField, b.stop)] : [];
   return { ...body, blocks: [...body.blocks, ...(note ? [{ note }] : []), ...(buttons.length ? [{ buttons }] : []), ...form] };
 }
 

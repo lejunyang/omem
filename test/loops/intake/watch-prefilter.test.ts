@@ -98,6 +98,22 @@ it("screens a watched group's batch with the decision model: chatter is skipped,
   expect(await prefilterBatch(app, conv.id, chatter)).toBeNull();
 });
 
+it("选 skip 只跳过预筛没拿到结论的批次，点名、预筛关闭或没配模型时照常看", async () => {
+  const app = testApp(); apps.push(app);
+  const ctx = saveContext(app, { userId: "owner", kind: "place", name: "项目 A 值班群", chats: ["oc_ops"], knobs: { listen: "relevant" } });
+  const batch = [{ text: "项目 A 今天联调", meta: { speaker: "小王" } }];
+  app.config.ai.decision.tasks = { watch: { onNoJudge: "skip" } };
+  expect(await prefilterBatch(app, ctx.conversationId!, batch)).toBeNull();
+  app.config.ai.providers = [{ id: "judge-watch", name: "决策", kind: "openai", backends: [] }];
+  app.config.ai.decision.provider = "judge-watch";
+  setKey(app.home, "judge-watch", "example-key");
+  setDecisionFetchForTests(async () => { throw new Error("决策模型超时"); });
+  expect(await prefilterBatch(app, ctx.conversationId!, batch)).toContain("按设置跳过");
+  expect(await prefilterBatch(app, ctx.conversationId!, [{ text: "@本人", meta: { addressed: true } }])).toBeNull();
+  saveContext(app, { id: ctx.id, kind: "place", knobs: { prefilter: false } });
+  expect(await prefilterBatch(app, ctx.conversationId!, batch)).toBeNull();
+});
+
 it("gives the decision model the context: the owner's words here, rules on the group, earlier group lines", async () => {
   const app = testApp(); apps.push(app);
   const { addMessage } = await import("../../../src/kernel/agent/session/threads.ts");
