@@ -87,6 +87,8 @@ export type CatalogEntry = {
    * draft words it). Not set: not known, and omem takes no token counts from it rather than guess.
    */
   promptUsage?: "turn" | "session";
+  /** A rollout directory for usage only, for agents without sessionHistory cleanup. */
+  tokenHistory?: { format: "codex-rollout" | "claude-project"; root: string; env: string; subdir: string };
   /**
    * Where the agent finds its own skills (agent-skills.ts takes them over when the owner turns that
    * on): `read` every folder it loads, `write` the one omem puts the omem guide and the group hubs in
@@ -142,7 +144,7 @@ export const acpCatalog: CatalogEntry[] = [
   // headless_queue_status: traex reports the provider queue as session_info_update._meta.trae.queueStatus.
   {
     id: "traex", promptUsage: "turn", statePaths: ["${TRAE_HOME:-~/.trae}"], name: "TraeX", command: "traex", args: ["acp", "serve", "-c", "features.headless_queue_status=true"], ownMemoryOff: { args: ["-c", "features.memories=false"] }, extraWritable: "codex-permissions", commandSandbox: ["sandbox", "linux"], archiveArgs: ["archive"], previousArgs: [["acp", "serve"]], model: "gpt-6.1-sol", effort: "low", install: "安装 TraeX CLI", skills: { read: ["${TRAE_HOME:-~/.trae}/skills", "~/.agents/skills"], write: "~/.agents/skills" },
-    structuredQueue: true,
+    structuredQueue: true, tokenHistory: { format: "codex-rollout", root: "~/.trae", env: "TRAE_HOME", subdir: "cli" },
     quota: { command: "traex", args: ["debug", "models", "--remote"], soft: true, spentLoadThreshold: 150, skipLoadAbove: 200, mapping: {
       items: ["models"], model: ["slug"], usedPercent: ["business_metadata", "internal_daily_usage", "usagePercent"],
       resetsAt: ["business_metadata", "internal_daily_usage", "resetTime"], windowMinutes: 1440, resetUnit: "seconds",
@@ -154,6 +156,7 @@ export const acpCatalog: CatalogEntry[] = [
   },
   {
     id: "claude", promptUsage: "turn", statePaths: ["${CLAUDE_CONFIG_DIR:-~/.claude}"], stateFiles: ["~/.claude.json"], egressHosts: ["api.anthropic.com","platform.claude.com"], name: "Claude Code", command: "claude-agent-acp", npm: "@agentclientprotocol/claude-agent-acp", ownMemoryOff: { env: { CLAUDE_CODE_DISABLE_AUTO_MEMORY: "1" } }, inTurnOnly: { env: { CLAUDE_CODE_DISABLE_BACKGROUND_TASKS: "1" } }, quota: "claude-usage", skills: { read: ["${CLAUDE_CONFIG_DIR:-~/.claude}/skills"], write: "${CLAUDE_CONFIG_DIR:-~/.claude}/skills" },
+    tokenHistory: { format: "claude-project", root: "~/.claude", env: "CLAUDE_CONFIG_DIR", subdir: "projects" },
     // `claude setup-token` prints a long-lived token on the person's own machine; pasted here, it goes in the vault.
     account: { cli: "claude", env: { CLAUDE_CONFIG_DIR: "{home}/.claude" }, dirs: [".claude"], owns: [".claude", ".claude.json"], tokenEnv: "CLAUDE_CODE_OAUTH_TOKEN", login: { args: ["auth", "login"], url: LOGIN_URL, input: "Paste code", timeoutMs: 900_000 }, status: { args: ["auth", "status"], user: "([^\\s\"]+@[^\\s\"]+)" } },
   },

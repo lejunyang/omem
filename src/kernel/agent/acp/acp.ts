@@ -1,4 +1,5 @@
 import { modelLaunchInfo,materializeModelLaunch } from "../credentials/member-model-launch.ts";
+import { rolloutReader } from "./rollout-usage.ts";
 import { pluginBackendStatus } from "../backends/catalog.ts";
 import { isTraeModelRestriction, modelRestriction, noteModelRestriction, sourceOf } from "../backends/model-restriction.ts";
 import { modelDisplayName } from "../ai/ai-keys.ts";
@@ -17,7 +18,7 @@ import { sandboxStartError, idleTimeoutFor, idleWatchdog, launch, stop } from ".
 import { accountOf, privateTmpAlias } from "../sandbox/sandbox.ts";
 import { queueUnavailableReason } from "../backends/capacity.ts";
 import { claudeRateLimitEvent } from "../accounts/quota.ts";
-import { agentRunError, cutSegment, replyFromSegments, sessionPrompt, type AgentEvent, type AgentRequest, type AgentResult, type TokenCounts } from "../types.ts";
+import { agentRunError, cutSegment, replyFromSegments, sessionPrompt, type AgentEvent, type AgentRequest, type AgentResult } from "../types.ts";
 import { keyEnv } from "../ai/ai-keys.ts";
 import { registerRelayClient, relayUsage } from "../ai/ai-relay-addr.ts";
 import { NetworkUnavailableError } from "../egress/network-policy.ts";
@@ -208,15 +209,12 @@ async function openAcpOnce(profile: AgentProfile, opts: AcpOpenOptions & { toler
     dead = true;
     fail(exitError(code));
   });
-  // Everything the agent says goes to the emitter of the turn in progress.
   let replaying = false;
   /** The newest option list the agent sent on its own (`config_option_update`), until setup reads it. */
   let announced: SessionConfigOption[] | null = null;
   let onAnnounced: (() => void) | null = null;
   let text = "";
   let contextUsage: AgentResult["contextUsage"];
-  /** The tokens of each prompt from its response, by what this agent's usage counts (set with the session). */
-  let tokensOf: (usage: unknown) => TokenCounts | null = () => null;
   let sessionId = "";
   let discard: (() => Promise<void>) | undefined;
   /** Set when setup gives up on a session it resumed that is still good (a cut-down catalog): it is not deleted. */
@@ -452,7 +450,9 @@ async function openAcpOnce(profile: AgentProfile, opts: AcpOpenOptions & { toler
       sessionId = session.sessionId!;
     }
     opts.cleanup?.created(sessionId);
-    tokensOf = promptUsageReader(promptUsageOf(profile), !taken && !resumed);
+    const tokensOf = promptUsageReader(promptUsageOf(profile), !taken && !resumed);
+    const rollout = rolloutReader(profile, opts.cwd, sessionId, env);
+    let prompted = false;
     if (taken) hosted!.protectSession(opts.app!, sessionId, taken.hello.hostPid);
     let disposal: Promise<void> | undefined;
     discard = () => disposal ??= (async () => {
@@ -637,7 +637,6 @@ async function openAcpOnce(profile: AgentProfile, opts: AcpOpenOptions & { toler
     if (probes && selectedModel && !profile.keyModels) probes.recordModelId(opts.app!, profile, selectedModel);
     emitSetup({ type: "status", text: taken ? `接回重启前仍在运行的 ${agentName}：这一轮没有中断，等它做完${taken.hello.turn?.done ? "（omem 不在时已经做完）" : ""}` : `${resumed ? "已恢复" : "已连接"} ${agentName}${profile.model ? ` · ${modelDisplayName(profile.model)}` : ""}` });
     setupWatch.close();
-    // Updates between setup and the first prompt (a command list, a config change) are no turn's activity.
     touch = () => {};
     opts.signal?.removeEventListener("abort", onSetupAbort);
     let busy = false;
@@ -679,6 +678,7 @@ async function openAcpOnce(profile: AgentProfile, opts: AcpOpenOptions & { toler
         busy = true;
         opts.cleanup?.active?.(sessionId, true);
         emit = turnEmit;
+        if (prompted) emit({ type: "session", sessionId, resumed: true });
         text = "";
         contextUsage = undefined;
         segments = [""];
@@ -698,6 +698,16 @@ async function openAcpOnce(profile: AgentProfile, opts: AcpOpenOptions & { toler
           if (signal?.reason instanceof NetworkUnavailableError) close();
         };
         signal?.addEventListener("abort", onAbort, { once: true });
+        let since = turnStartedAt;
+        const spent = async (response?: { usage?: unknown }) => {
+          const fallback = usage.end(), tokens = tokensOf(response?.usage);
+          const verified = (tokens ? resumed || taken || prompted : !fallback) && await rollout?.(since, tokens);
+          prompted = true;
+          if (verified) emit(verified);
+          else if (tokens) emit({ type: "tokens", ...tokens });
+          else if (fallback) emit({ type: "tokens", ...fallback, source: "relay" });
+          if (response && !signal?.aborted && usage.failure()) throw usage.failure();
+        };
         const endCommandTurn = guardedToken ? (await import("../../../agents/tools.ts")).beginCommandTurn(guardedToken) : undefined;
         try {
           // The first turn after taking one back from a host is that turn itself: what it said so far is
@@ -715,15 +725,7 @@ async function openAcpOnce(profile: AgentProfile, opts: AcpOpenOptions & { toler
           const turnError = (e: unknown) => (signal?.aborted ? undefined : usage.failure()) ?? (sourceOf(profile) === "traex" && isTraeModelRestriction(e)
             ? noteModelRestriction(opts.app, profile, !gotOutput && !usedTool && !refused && !held) : promptError(e));
           let result = await Promise.race([asked, failed]).catch(async (e) => { throw turnError(await whyClosed(e)); });
-          // Each response gives its own prompt's tokens, a refused step's too (the run adds them up, runs/run-tokens.ts).
-          const spent = (r: { usage?: unknown }) => {
-            const fallback = usage.end();
-            const tokens = tokensOf(r.usage);
-            if (tokens) emit({ type: "tokens", ...tokens });
-            else if (fallback) emit({ type: "tokens", ...fallback, source: "relay" });
-            if (!signal?.aborted && usage.failure()) throw usage.failure();
-          };
-          spent(result);
+          await spent(result);
           // Some agents (codex and its kin) end the whole turn when one operation is refused. A refusal
           // answers that one step, it does not stop the work: say why in the same session and let it go on.
           // Only an end that follows the refusal closely is its doing; a later one is something else (a stop signal).
@@ -736,9 +738,10 @@ async function openAcpOnce(profile: AgentProfile, opts: AcpOpenOptions & { toler
             refused = null;
             emit({ type: "status", text: "一步操作被拒绝后 Agent 结束了这一轮：告诉它原因，让它换个办法接着做" });
             const note = `[omem] 刚才的一步操作没有放行（${message}），这一轮因此被中断。这不是让你停下：${files ? scratch.length ? "改文件的工具这一轮只能动 /tmp（本轮临时目录）里的文件，别处的改不了；要留下跟进记录就用 omem 的 write_file；" : "这一轮不能用改文件的工具，要落临时文件就用命令写到 /tmp；" : "这个操作在这一轮里做不了；"}换个办法把刚才的事接着做完，确实绕不开就在回答里说明卡在哪一步。`;
+            since = Date.now();
             usage.begin();
             result = await Promise.race([connection.prompt({ sessionId, prompt: [{ type: "text", text: note }] }), failed]).catch((e) => { throw turnError(e); });
-            spent(result);
+            await spent(result);
           }
           if (signal?.aborted) throw new Error("CANCELLED");
           // The agent ended the turn as cancelled without omem asking (it got a stop signal: a restart of omem
@@ -752,11 +755,7 @@ async function openAcpOnce(profile: AgentProfile, opts: AcpOpenOptions & { toler
           if (codexError) throw codexError;
           return { text, reply: replyFromSegments(segments), stopReason: result.stopReason, sessionId, agent: agentName, contextUsage, model: profile.keyModels ? profile.model : selectedModel };
         } finally {
-          if (usage.current()) {
-            tokensOf(undefined);
-            const fallback = usage.end();
-            if (fallback) emit({ type: "tokens", ...fallback, source: "relay" });
-          }
+          if (usage.current()) await spent();
           endCommandTurn?.();
           watcher.stop();
           promptQueue = null;

@@ -26,7 +26,7 @@ export type AgentEvent =
 
 /** `input` counts every input token, cache reads and writes included; `cached` is the part read from cache. */
 export type TokenCounts = { input: number; output: number; cached?: number };
-export type TokenEvent = { type: "tokens"; source?: "relay" } & TokenCounts;
+export type TokenEvent = { type: "tokens"; source?: "relay" | "rollout" } & TokenCounts;
 
 export type McpAccess = {
   /** Streamable-HTTP endpoint for agents that support it. */
