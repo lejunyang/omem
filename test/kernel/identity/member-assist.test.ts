@@ -13,7 +13,7 @@ import { setSandboxSupportForTests } from "../../../src/kernel/agent/sandbox/san
 import { getContext, saveContext } from "../../../src/loops/intake/listen.ts";
 import { allProfiles, memberAssistValues } from "../../../src/core/config.ts";
 import { exec, migrations, one, run } from "../../../src/core/db.ts";
-import { moveLegacyRoutine, ownerAssist, setAssist, setSelfAssist } from "../../../src/kernel/identity/member-assist.ts";
+import { ownerAssist, setAssist, setSelfAssist } from "../../../src/kernel/identity/member-assist.ts";
 import { listNotifications } from "../../../src/kernel/asks/notify.ts";
 import { createUser, linkIdentity, personalSpaceId, updateUser } from "../../../src/core/users.ts";
 import { zoneMidnight, zonedParts } from "../../../src/core/util.ts";
@@ -60,7 +60,7 @@ describe("成员的助手：例行推进的账号来源、每天上限、事项�
     app.config.agents.accountIsolation = "prefer";
     app.config.credentials.lending = "auto";
     app.config.members.assist = { defaults: memberAssistValues.parse({}), people: {} };
-    updateUser(app, "ann", { settings: { assist: undefined, lineRoutine: undefined } });
+    updateUser(app, "ann", { settings: { assist: undefined } });
     run(app.db, "delete from kv where key in ('agent_quota', 'agent_quota_exhausted') or key like 'agent_account:%' or key like 'line_routine_skip:%' or key like 'today_card%'");
   });
   afterAll(() => {
@@ -147,18 +147,15 @@ describe("成员的助手：例行推进的账号来源、每天上限、事项�
     if (plan.sqlite !== null) expect(plan.sqlite).toContain("runs_routine");
   });
 
-  it("成员能关掉推送和事项卡，本人给他关了的打不开；例行推进只有本人能开；旧的例行整理开关迁过来", () => {
+  it("成员能关掉推送和事项卡，本人给他关了的打不开；例行推进只有本人能开", () => {
     setAssist(app, { defaults: { today: true } });
     expect(setSelfAssist(app, "ann", { today: false })).toEqual({ today: false });
     expect(setSelfAssist(app, "ann", { today: null })).toEqual({});
     setAssist(app, { people: { ann: { today: false } } });
     expect(() => setSelfAssist(app, "ann", { today: true })).toThrow(/关掉了每天的事项卡/);
     expect(() => setSelfAssist(app, "owner", { push: false })).toThrow();
-    // The switch a member kept on their account before: read until startup moves it into the owner's override.
     setAssist(app, { people: { ann: null } });
-    updateUser(app, "ann", { settings: { lineRoutine: true } });
-    expect(ownerAssist(app, "ann").routine).toBe(true);
-    expect(moveLegacyRoutine(app)).toBe(1);
+    setAssist(app, { people: { ann: { routine: true } } });
     expect(app.config.members.assist.people.ann).toEqual({ routine: true });
     expect(ownerAssist(app, "ann").routine).toBe(true);
   });

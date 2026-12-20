@@ -25,7 +25,6 @@ import { findSourceByUri, upsertSource } from "../../../src/context/sources/stor
 import { auditCandidates } from "../../../src/context/sources/quality/audit.ts";
 import { remember } from "../../../src/context/memory/store.ts";
 import * as distill from "../../../src/context/wiki/distill.ts";
-import { queueMigration } from "../../../src/context/wiki/migrate.ts";
 import { readPage, writePage } from "../../../src/context/wiki/store.ts";
 import { wikiModule } from "../../../src/context/wiki/module.ts";
 import { getGeneration, settleWikiRun, startGeneration } from "../../../src/context/wiki/verify.ts";
@@ -34,7 +33,7 @@ import { testApp, testHome, writeHomeConfig } from "../../helpers.ts";
 const closed = { modules: { disabled: ["wiki"] } };
 const roles = ["wiki-planner", "wiki-writer", "wiki-linter", "wiki-organizer", "distill-scout", "file-scout", "miss-scout"];
 const sharedRoles = ["wiki-checker", "distiller", "asks-writer"];
-const kinds = ["wiki-plan", "wiki-write", "wiki-lint", "wiki-organize", "wiki-resolve", "wiki-migrate", "wiki-sweep", "distill", "distill-scout", "file-scout", "miss-scout"];
+const kinds = ["wiki-plan", "wiki-write", "wiki-lint", "wiki-organize", "wiki-resolve", "wiki-sweep", "distill", "distill-scout", "file-scout", "miss-scout"];
 const tools = ["list_pages", "read_page", "nominate_distill", "settle_leads", "settle_nominations", "correct_page", "write_page", "settle_wiki_question", "answer_wiki_question", "move_page", "confirm_page", "generate_wiki", "submit_plan", "submit_page_check"];
 const handIn = ["submit_plan", "submit_page_check", "settle_wiki_question", "settle_leads", "settle_nominations"];
 const tables = ["wiki_questions", "wiki_coverage_tries", "page_corrections", "distill_nominations", "distill_leads"];
@@ -287,9 +286,7 @@ it("关闭时巡检、回扫、同步、抽检和启动不排 Wiki 的活，同�
       run(app.db, "update reply_tasks set run_id = ? where id = 'rtc'", sweep.id);
       expect(await distill.afterSweep(app, sweep.id)).toMatchObject(off ? { tasks: 0, memories: 0, pages: 0 } : { tasks: 1, memories: 1 });
       expect(one(app.db, "select nominated_at is not null done from reply_tasks where id = 'rtc'")).toEqual({ done: off ? 0 : 1 });
-      // Start-up: the one-time migration of old pages.
       writePage(app, "personal", "notes/a", { meta: { title: "a", summary: "", kind: "howto" }, body: "关于 a 的内容。" }, { actor: "agent", runId: sweep.id, commit: false });
-      expect(queueMigration(app)?.kind).toBe(off ? undefined : "wiki-migrate");
       // The nightly audit: pages an agent wrote on its own are sampled only with the module on.
       expect(auditCandidates(app).map(c => c.slug)).toEqual(off ? [] : ["notes/a"]);
       // Syncing a directory space: always done; the pages it affected are checked only with the module on.

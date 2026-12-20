@@ -20,7 +20,6 @@ export function registerHandler(kind: RunKind, handler: RunHandler) {
 const moduleKinds = new Set<string>();
 const disabledKinds = new Map<string, string>();
 const disabledKeys = new Map<string, string>();
-const legacyOwners = new Map<string, NonNullable<import("../modules/manifest.ts").ModuleManifest["ownsLegacyRun"]>>();
 onModuleSync((enabled) => {
   const owners = new Map<string, string>();
   for (const m of modules()) {
@@ -40,7 +39,6 @@ onModuleSync((enabled) => {
   moduleKinds.clear();
   disabledKinds.clear();
   disabledKeys.clear();
-  legacyOwners.clear();
   for (const m of modules()) {
     const on = enabled.includes(m);
     for (const [kind, handler] of Object.entries(m.runKinds ?? {})) {
@@ -48,17 +46,16 @@ onModuleSync((enabled) => {
       if (on) handlers.set(kind, handler);
       else disabledKinds.set(kind, m.id);
     }
-    if (!on && m.ownsLegacyRun) legacyOwners.set(m.id, m.ownsLegacyRun);
     if (!on) for (const key of m.runInputKeys ?? []) disabledKeys.set(key, m.id);
   }
 });
 
-type Queued = { kind: string; input: string; lane?: string | null };
-export const hasDisabledRuns = () => disabledKeys.size > 0 || disabledKinds.size > 0 || legacyOwners.size > 0;
+type Queued = { kind: string; input: string };
+export const hasDisabledRuns = () => disabledKeys.size > 0 || disabledKinds.size > 0;
 
 /** A module's run cannot fall through to the ordinary agent or coding handler when it is off.
  * A resumed coding turn and its review can carry the guard's marker only on the first turn. */
-export function disabledRunModule(row: Queued, lookup: (id: string) => Queued | undefined, app?: App): string | undefined {
+export function disabledRunModule(row: Queued, lookup: (id: string) => Queued | undefined): string | undefined {
   if (!hasDisabledRuns()) return;
   const seen = new Set<string>();
   let current: Queued | undefined = row;
@@ -68,7 +65,6 @@ export function disabledRunModule(row: Queued, lookup: (id: string) => Queued | 
     const owner = disabledKinds.get(current.kind);
     if (owner) return owner;
     for (const [key, id] of disabledKeys) if (Object.hasOwn(input, key)) return id;
-    if (app && current === row) for (const [id, owns] of legacyOwners) if (owns(app, current, input)) return id;
     const parent = current.kind === "review" ? input.codeRunId : current.kind === "code" ? input.continueFrom : undefined;
     if (typeof parent !== "string" || seen.has(parent)) return;
     seen.add(parent);

@@ -1,4 +1,4 @@
-import { dbBackend, one } from "../../core/db.ts";
+import { dbBackend } from "../../core/db.ts";
 import { sqliteFreeBytes, sqliteCompact } from "../../kernel/db/sqlite-file.ts";
 import { stopScheduler } from "../../kernel/runs/scheduler.ts";
 import { existsSync, readFileSync, statSync } from "node:fs";
@@ -47,27 +47,22 @@ export function serviceCommands(program: Command, { home, open, runningServer }:
 
   program
     .command("db [action]")
-    .description("数据库：不带参数看大小和向量改存紧凑格式的进度；vacuum 回收空闲页让文件变小（要先停服务；库多大就要多少空闲磁盘，十几 GB 的库要几分钟）")
+    .description("数据库：不带参数看大小和空闲页；vacuum 回收空闲页让文件变小（要先停服务；库多大就要多少空闲磁盘，十几 GB 的库要几分钟）")
     .action(async (action: string | undefined) => {
       const app = open();
       if (dbBackend(app.db) === "postgres") {
         app.db.close();
-        throw new Error("omem db 看的是 SQLite 文件的大小和空闲页；当前数据库是 PostgreSQL，用数据库自己的工具（VACUUM、pg_total_relation_size）。向量紧凑格式的进度在 设置 → 占用");
+        throw new Error("omem db 看的是 SQLite 文件的大小和空闲页；当前数据库是 PostgreSQL，用数据库自己的工具（VACUUM、pg_total_relation_size）。");
       }
       const file = join(app.home, "omem.db");
       const gb = () => `${(statSync(file).size / 1e9).toFixed(2)} GB`;
-      const kv = (k: string) => (one(app.db, "select value from kv where key = ?", k) as { value: string } | undefined)?.value;
-      const packed = kv("vector_packed") === "1";
-      const last = Number((one(app.db, "select coalesce(max(id), 0) n from chunks") as { n: number }).n);
-      const progress = packed ? "已全部是紧凑格式" : last ? `改存紧凑格式进行到 ${Math.min(100, Math.round((Number(kv("vector_pack_cursor") ?? 0) / last) * 100))}%（服务运行时在后台进行）` : "还没有向量";
       if (!action || action === "status") {
         const free = sqliteFreeBytes(app.db);
-        console.log(`${file}：${gb()}，其中空闲页 ${(free / 1e9).toFixed(2)} GB（vacuum 后归还磁盘）\n向量：${progress}`);
+        console.log(`${file}：${gb()}，其中空闲页 ${(free / 1e9).toFixed(2)} GB（vacuum 后归还磁盘）`);
         return;
       }
       if (action !== "vacuum") throw new Error("用法：omem db [status | vacuum]");
       if (await runningServer(app)) throw new Error(`${app.home} 的服务正在运行；先 omem service stop（vacuum 期间别的连接写不进去）。`);
-      if (!packed && last) console.error(`注意：向量${progress}，现在 vacuum 回收不到那部分；等它做完再来一次更划算。`);
       const before = gb();
       console.error("正在整理数据库，请不要中断…");
       sqliteCompact(app.db);

@@ -9,7 +9,6 @@ import { accessibleSpaces, addMember, createApiToken, createUser, personalSpaceI
 import { callTool, issueToolToken, toolContextForToken } from "../../../src/agents/tools.ts";
 import { addMessage, createThread } from "../../../src/kernel/agent/session/threads.ts";
 import { sandboxData } from "../../../src/kernel/agent/sandbox/sandbox-data.ts";
-import { queueMigration, migrateState } from "../../../src/context/wiki/migrate.ts";
 import { sweepJudge } from "../../../src/loops/improve/outcome-review.ts";
 import { createRun, stopWorker } from "../../../src/kernel/agent/run/runs.ts";
 import { can, canReadRun, spacesWith } from "../../../src/kernel/identity/permissions.ts";
@@ -133,7 +132,7 @@ describe("personal space visibility", async () => {
     expect((await get(`/api/messages/${msg}`, member)).body).toContain(secret);
   });
 
-  it("applies coverage to batch edits, sandbox data and old global cursors", async () => {
+  it("applies coverage to batch edits, sandbox data and global sweeps", async () => {
     const edit = await server.inject({ method: "POST", url: "/api/sources/attention", headers: headers("owner"),
       payload: { filter: { ids: [src.id, shared.id] }, level: null, dryRun: true } });
     expect(edit.statusCode).toBe(200);
@@ -143,9 +142,6 @@ describe("personal space visibility", async () => {
     expect(link.statusCode).toBe(403);
     expect(sandboxData(app, "owner").spaces).not.toContain(personal);
     expect(sandboxData(app, "owner").spaces).toContain(team);
-    const before = migrateState(app);
-    expect(queueMigration(app)).toBeNull();
-    expect(migrateState(app)).toEqual(before);
     expect(sweepJudge(app).blocked).toContain("全库回扫");
   });
 

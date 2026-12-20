@@ -409,7 +409,7 @@ api.slot("item.panel", { block: "ci_summary", when: { object: "pull-request" } }
 | 文档与知识 | brief、lark-resource-parse |
 | 会议 | 通用 Agent 的 meeting-assistant 档案或角色 |
 | 提醒与跟进 | heartbeat、wake、mention、item-settle、work-state、flow-stage；通用 Agent 的 mention 触发。heartbeat、wake、item-settle、work-state 里安静结束的（定时跑了一次，没有要说的）归到整理（后台）：那是系统在空转，不是有人在用 |
-| 整理（后台） | archive、archive-rule-draft、thread-summary、learn-feed、ingest、ingest-shadow、wiki-plan、wiki-write、wiki-lint、wiki-organize、wiki-resolve、wiki-migrate、wiki-sweep、dream、sync、curate、memory-review、memory-organize、role-merge、profile-review、triage、digest、replay、replay-arm、replay-judge、eval、eval-arm、eval-judge、kb-scout、quality-audit |
+| 整理（后台） | archive、archive-rule-draft、thread-summary、learn-feed、ingest、ingest-shadow、wiki-plan、wiki-write、wiki-lint、wiki-organize、wiki-resolve、wiki-sweep、dream、sync、curate、memory-review、memory-organize、role-merge、profile-review、triage、digest、replay、replay-arm、replay-judge、eval、eval-arm、eval-judge、kb-scout、quality-audit |
 | 其他 | 未识别的旧类型兜底；新增类型仍必须补表 |
 
 通用 Agent 的细分优先级：mention 触发 → 档案 → 角色。`wiki-writer / writer / distiller / summarizer` 归文档与知识，`reviewer / review-lead` 归评审，`coder` 归编码，`investigator` 归排查，`meeting-assistant` 归会议。其他档案、任务规则默认归排查，这是按常用用途选择的固定口径，不代表每轮工具实际用途。后台整理单列，默认不进用量与成本；成功率始终排除它。
@@ -614,7 +614,7 @@ HTTP 约定：
 
 服务端在现有 Git 核对入口顺带检查，不新开定时任务。只看本人可读、有本机目录的 repo 空间，每次最多十个；每仓库半小时最多一次，优先轮到还没检查或最久没检查的仓库。只取 `refs/heads/` 最近动过的二十条本地分支，异步调用 Git；引用和日志读取十五秒超时，旧补丁的独立索引核对沿用六十秒超时。不 fetch，不改仓库。配置 `flows.commits: { enabled: true, quietMinutes: 30 }`，旧配置自动补默认值，关闭后不读 Git。
 
-新表 `git_commit_cursors` 按空间、分支保存已处理位置、观察到的顶端及时间、待处理批次、运行与卡片、尝试次数和已处理提交。首次见到分支只把位置记到当时顶端；历史重写后也重置基线，不追历史。后续只沿第一父链读非合并提交，作者邮箱须严格等于仓库 `git config user.email`；取不到邮箱就跳过仓库。顶端从观察到变化起安静满 quietMinutes，或积攒二十条，才起运行。一次最多取二十条新提交，更多的留在游标后。
+`git_commit_cursors` 按空间、分支保存已处理位置、观察到的顶端及时间、待处理批次、运行 ID、尝试次数和已处理提交。首次见到分支只把位置记到当时顶端；历史重写后也重置基线，不追历史。后续只沿第一父链读非合并提交，作者邮箱须严格等于仓库 `git config user.email`；取不到邮箱就跳过仓库。顶端从观察到变化起安静满 quietMinutes，或积攒二十条，才起运行。一次最多取二十条新提交，更多的留在游标后。
 
 交办工作分支以 `runs.output.worktrees` 的 space、branch 判断，旧单仓库记录兼容 worktree、branch、base；应用落点以 `appliedTo` 的 space、branch、base、head 判断，推送 head 也算已认领。旧的未提交补丁应用复用 Git 信号的补丁树核对，只读留存补丁、不同步重算 diff，能确定提交才排除。原地交办不占用本人整条分支，只排除能核对上的应用提交，本人后续另写的提交仍可判断。事项材料 `kind=repo` 的 ref 是 `<空间>#<分支>`，meta 同时保存 space、branch；分支已挂在未结束事项上就不再判断。已处理提交记在本机游标中，移到另一条已观察的分支后也不再看。游标及其待处理记录与 `flow_signals` 一样不随拉取传播，覆盖拉取保留本机记录。
 
@@ -624,7 +624,7 @@ HTTP 约定：
 
 对不上、拿不准、零碎提交都用 stay_quiet，宿主只前移游标；不从提交新建事项，也不记“已完成的事”。每批结局在 `flow_signals` 写一条 `git.commits`，keys 有仓库、分支、起止提交及本批提交。运行失败（包括没交结果）不动游标，同一批最多尝试两次；后续有新提交才重新组成批次。没有新网页、专用视图或 HTTP 接口：沿用运行详情和事项材料、时间线、阶段视图。不反推需求点、不补录澄清和方案，也不看远端跟踪分支和合并带入的提交。
 
-早先的版本为每批提交发一张选择卡片（挂到某事项 / 新建 / 不用管 / 这个仓库以后不用问）。本人自己做的提交自己清楚，这张卡片只是打扰，已去掉；`checkUnclaimedCommits` 每次检查先收回还没答的旧卡片（`withdrawLegacyAsks`：取消提问、批次按“不再问”结案，不动任何事项，幂等）。仓库空间的 `commitClaim: false` 仍表示不看这个仓库的提交。
+仓库空间设了 `commitClaim: false` 时，`checkUnclaimedCommits` 跳过这个仓库。
 
 ## 第三期的第一步：插件的对象和信号
 

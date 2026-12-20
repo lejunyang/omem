@@ -2,11 +2,11 @@ import { spawnSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
-import { afterEach, expect, it, vi } from "vitest";
+import { afterEach, expect, it } from "vitest";
 import { callTool, toolList, type ToolContext } from "../../../src/agents/tools.ts";
 import { TOOL_GROUPS } from "../../../src/agents/tool-help.ts";
 import type { App } from "../../../src/core/app.ts";
-import { all, exec, openSqliteFile, run } from "../../../src/core/db.ts";
+import { all, run } from "../../../src/core/db.ts";
 import { createSpace } from "../../../src/core/spaces.ts";
 import { addMember, createUser, personalSpaceId } from "../../../src/core/users.ts";
 import { agentProfileSchema } from "../../../src/core/config.ts";
@@ -35,7 +35,6 @@ import { markUsed, recordRecalls } from "../../../src/context/memory/recall-stat
 import { organizeMemories, reviewMemories, scheduleMemoryReview, scheduleMemoryOrganize } from "../../../src/context/memory/jobs/review.ts";
 import { closeReadProcess } from "../../../src/context/search/read-process.ts";
 import { embedPendingMemories, setEmbedderForTests } from "../../../src/context/search/vectors/embeddings.ts";
-import { importV1 } from "../../../src/app/migrate-v1.ts";
 import { fakeEmbedder, testApp, testHome, writeHomeConfig } from "../../helpers.ts";
 
 const closed = { modules: { disabled: ["memory"] } };
@@ -68,7 +67,7 @@ const server = (app: App) => startServer(app, { port: 0, host: "127.0.0.1", quie
 const agent = (app: App): ToolContext => ({ app, runId: null, spaceId: "personal", spaces: null, userId: "owner", actor: "agent", tools: new Set(toolList().map(t => t.name)) });
 
 afterEach(async () => {
-  vi.restoreAllMocks(); setEmbedderForTests(null);
+  setEmbedderForTests(null);
   setModulesForTests(); syncModules({}); registeredRoutes.clear();
   await new Promise<void>(r => setImmediate(r));
 });
@@ -354,36 +353,3 @@ it("命令行 omem memories 在关闭时拒绝所有子命令，再开恢复", (
   expect(listed.status, listed.stderr).toBe(0);
   expect(listed.stdout).toContain("共 0 条");
 }, 120000);
-
-it("v1 迁移关闭时只跳过记忆并说明，材料和事项继续，再开可迁入记忆", () => {
-  const home = testHome(closed);
-  const path = join(home, "v1.db");
-  const v1 = openSqliteFile(path);
-  exec(v1, `
-    create table sources(namespace text, external_id text, head text);
-    create table revisions(id text, title text, body text, created_at text);
-    create table memories(kind text, scope text, head_revision_id text, status text);
-    create table memory_revisions(id text, body text, valid_from text, created_at text);
-    create table tasks(title text, detail text, due_at text, follow_up text, next_step text, status text);
-  `);
-  run(v1, "insert into sources values('manual','note-a','r1')");
-  run(v1, "insert into revisions values('r1','项目 A 约定',?,'2026-12-01')", JSON.stringify({ parts: [{ type: "text", text: "项目 A 每周二发布。" }] }));
-  run(v1, "insert into memories values('claim','personal','mr1','active')");
-  run(v1, "insert into memory_revisions values('mr1','项目 A 每周二发布。','2026-12-01','2026-12-01')");
-  run(v1, "insert into tasks values('完成项目 A 验收','',null,null,'核对回执','open')");
-  v1.close();
-  let app = testApp(home);
-  const warning = vi.spyOn(console, "warn").mockImplementation(() => {});
-  try {
-    expect(importV1(app, path)).toEqual({ sources: 1, skippedSources: 0, memories: 0, items: 1 });
-    expect(warning).toHaveBeenCalledWith("模块 memory 已关闭，跳过 v1 记忆迁移");
-    expect(all(app.db, "select title from sources")).toEqual([{ title: "项目 A 约定" }]);
-    expect(all(app.db, "select title from items")).toEqual([{ title: "完成项目 A 验收" }]);
-    expect(all(app.db, "select id from memories")).toEqual([]);
-  } finally { app.db.close(); }
-  writeHomeConfig(home, {}); app = testApp(home);
-  try {
-    expect(importV1(app, path).memories).toBe(1);
-    expect(all(app.db, "select content from memories")).toEqual([{ content: "项目 A 每周二发布。" }]);
-  } finally { app.db.close(); }
-});

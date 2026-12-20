@@ -8,7 +8,7 @@ import * as gitTools from "../../../src/core/git.ts";
 import * as users from "../../../src/core/users.ts";
 import { createSpace, findSpace, updateSpace } from "../../../src/core/spaces.ts";
 import { createRun, getRun, listRuns, setRunOutput, __testHandlers, type Run } from "../../../src/kernel/agent/run/runs.ts";
-import { createAsk, getAsk, listAsks } from "../../../src/kernel/asks/asks.ts";
+import { listAsks } from "../../../src/kernel/asks/asks.ts";
 import { callTool, type ToolContext } from "../../../src/agents/tools.ts";
 import * as runner from "../../../src/kernel/agent/run/runner.ts";
 import { upsertItem } from "../../../src/context/items/store.ts";
@@ -240,22 +240,6 @@ describe("没人认领的提交", () => {
     await t.scan(90); expect(t.runs()).toHaveLength(3);
     run(t.app.db, "update runs set status='failed' where kind='commit-claim' and status='queued'");
     await t.scan(120); expect(t.runs()).toHaveLength(3); expect(t.cursor().commit_id).toBe(previous);
-  });
-  it("以前发出、还没答的认领卡片在下一次检查时收回：批次结案、不动事项，重复检查不再有动作", async () => {
-    const t = await setup(), item = t.item(), r = await t.processing();
-    run(t.app.db, "update runs set status='done' where id=?", r.id);
-    // What the card-asking version left behind: a pending card and a batch waiting on it.
-    const ask = createAsk(t.app, { runId: r.id, userId: "owner", question: "仓库「示例商城」的 main 分支有 1 条提交：", options: [{ label: `挂到「${item.title}」` }, { label: "不用管" }], allowText: false, context: { handler: "commit-claim", repo: "demo", branch: "main", runId: r.id } });
-    const pending = JSON.parse(t.cursor().pending!);
-    run(t.app.db, "update git_commit_cursors set pending=? where space_id='demo' and branch='main'", JSON.stringify({ ...pending, askId: ask.id, claims: [{ item: item.id, reason: "退款校验" }] }));
-    const orphan = createAsk(t.app, { runId: null, userId: "owner", question: "仓库「示例商城」的 old 分支有 2 条提交：", options: [{ label: "不用管" }], allowText: false, context: { handler: "commit-claim", repo: "demo", branch: "old" } });
-    await t.scan(31);
-    expect(getAsk(t.app, ask.id)).toMatchObject({ status: "cancelled", result: "不再为提交询问" });
-    expect(getAsk(t.app, orphan.id).status).toBe("cancelled");
-    expect(t.cursor().pending).toBeNull(); expect(t.cursor().commit_id).toBe(git(t.path, ["rev-parse", "HEAD"]));
-    expect(itemMaterials(t.app, item.id)).toHaveLength(0);
-    expect(t.outcomes()).toEqual(["以前问过本人、没答，不再问"]);
-    await t.scan(62); expect(t.outcomes()).toHaveLength(1); expect(t.runs()).toHaveLength(1);
   });
   it("安静期内又有新提交：合进同一批，旧运行不能再交结果", async () => {
     const t = await setup(), item = t.item(), r = await t.processing();

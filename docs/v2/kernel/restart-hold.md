@@ -117,7 +117,6 @@
 | 写作 | `wiki-write` | 初稿、补提交、每轮核对与修改分别保存；还原对应草稿，接未完成阶段。`wiki/verify.ts` |
 | 写作 | `wiki-organize`、`brief` | 原轮次；完成结果保留，继续分类或简报收尾。`agents/jobs.ts` |
 | 写作 | `wiki-resolve` | 原轮次；已解决的问题保留，继续未决问题。`wiki/verify.ts` |
-| 写作 | `wiki-migrate` | 按迁移游标从下一批接着做。`wiki/migrate.ts` |
 | 写作 | `wiki-sweep` | 保存候选页、逐页核对及修改批次，只核未完成的页，沿用原修改子运行。`wiki/corrections.ts`、`verify.ts` |
 | 写作 | `distill` | 页面计划及写作结果保留，已创建的页面子运行查重。已结提名跳过。`wiki/distill.ts` |
 | 写作 | `dream`、`work-state` | 准备材料与写作阶段保留；整理游标推进后仍可恢复原批次。`agents/jobs.ts`、`work-state-job.ts` |

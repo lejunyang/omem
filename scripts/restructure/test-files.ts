@@ -46,7 +46,7 @@ export const testFiles: [string, string][] = [
     "web-providers.test.ts", "web-research-providers.test.ts", "web-research.test.ts",
     "web-search-devices.test.ts", "web-search.test.ts"),
   ...group("app",
-    "autostart.test.ts", "hooks.test.ts", "migrate-v1.test.ts", "omem-cli.test.ts",
+    "autostart.test.ts", "hooks.test.ts", "omem-cli.test.ts",
     "service-environment.test.ts", "settings-restart.test.ts", "setup.test.ts"),
   ...group("context/items",
     "assigned-sweep.test.ts", "change-ledger.test.ts", "deadline-check.test.ts", "follow-findings.test.ts",

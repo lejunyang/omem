@@ -1,4 +1,3 @@
-import { randomUUID as operationId } from "node:crypto";
 import { currentRules, enforcedBy, saveOperationRules } from "../commands/operation-policy.ts";
 import { existsSync, statSync } from "node:fs";
 import { homedir } from "node:os";
@@ -10,7 +9,7 @@ import { tx } from "../../../core/db.ts";
 import { clearOperationFact, listOperationFacts, operationEffectSchema, operationFactSchema, operationPluginSchema, setOperationFact } from "../commands/operation-facts.ts";
 import { protectedCommandsSchema } from "../../base/protected-commands.ts";
 import { declaredPaths } from "../credentials/credential-registry.ts";
-import { legacyCommand, migrateCommands, operationRulesSchema, commandRuleSchema, egressSchema, ownSandboxSchema, fullAccessMode, saveConfig } from "../../../core/config.ts";
+import { operationRulesSchema, egressSchema, ownSandboxSchema, fullAccessMode, saveConfig } from "../../../core/config.ts";
 import { approverChoices, commandGateDir } from "../commands/command-gate.ts";
 import { HttpError } from "../../../core/util.ts";
 import { audit } from "../../identity/permissions.ts";
@@ -150,19 +149,5 @@ export function registerSecurityRoutes(server: FastifyInstance, app: App) {
   server.get("/api/security/command-rules", async (req) => {
     if (who(req) !== OWNER) throw new HttpError(403, "命令规则只有本人能看和改");
     return { rules: app.config.security.commandRules, approvers: approverChoices(app), platform: process.platform };
-  });
-  server.put("/api/security/command-rules", async (req) => {
-    if (who(req) !== OWNER) throw new HttpError(403, "命令规则只有本人能看和改");
-    const b = q(z.object({ rules: z.array(commandRuleSchema).max(200) }), req.body);
-    const incoming = migrateCommands(b.rules);
-    const next = currentRules(app).flatMap(r => {
-      if (!legacyCommand(r)) return [r];
-      const replacement = incoming.shift();
-      return replacement ? [{ ...replacement, id: r.id }] : [];
-    });
-    saveOperationRules(app, [...next, ...incoming.map(r => ({ ...r, id: operationId() }))]);
-    commandGateDir(app);
-    audit(app, who(req), "command.rules", "security", { count: b.rules.length });
-    return { rules: app.config.security.commandRules };
   });
 }

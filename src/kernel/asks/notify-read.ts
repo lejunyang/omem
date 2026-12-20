@@ -1,6 +1,6 @@
 import type { App } from "../../core/app.ts";
-import { all, one, run } from "../../core/db.ts";
-import { markPushed, markReadIds } from "./notify.ts";
+import { all, one } from "../../core/db.ts";
+import { markReadIds } from "./notify.ts";
 import { ownerReadsOf } from "./channel-points.ts";
 import { channelOf } from "../channels/registry.ts";
 
@@ -51,25 +51,4 @@ export async function syncNotificationReads(app: App) {
     for (const r of rest) if (read.has(r.m)) done.add(r.id);
   }
   return markReadIds(app, [...done]);
-}
-
-/**
- * Once: notifications pushed before `pushed` was recorded — a card id kept for `replaces`, or the
- * interaction of an item or digest card — are marked pushed, so the web stops counting them.
- */
-export function backfillPushed(app: App) {
-  if (one(app.db, "select 1 from kv where key = 'notify_pushed_backfill'")) return 0;
-  let n = 0;
-  for (const r of all<{ id: string; m: string }>(app.db, "select id, json_extract(context, '$.larkMessageId') m from notifications where json_extract(context, '$.larkMessageId') is not null and json_extract(context, '$.pushed') is null")) {
-    markPushed(app, r.id, "lark", r.m);
-    n++;
-  }
-  for (const r of all<{ id: string; m: string }>(app.db, `select json_extract(c.payload, '$.notificationId') id, c.message_id m from card_interactions c
-      join notifications n on n.id = json_extract(c.payload, '$.notificationId')
-      where c.message_id is not null and json_extract(n.context, '$.pushed') is null`)) {
-    markPushed(app, r.id, "lark", r.m);
-    n++;
-  }
-  run(app.db, "insert into kv(key, value) values('notify_pushed_backfill', ?) on conflict(key) do update set value = excluded.value", new Date().toISOString());
-  return n;
 }

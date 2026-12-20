@@ -57,7 +57,7 @@
 | L1b-6 | 规则、持续跟进结束条件、“有人找你”的跟进和持续跟进邀请认“自己的机器人”经渠道处理者（`isOwnApp`，规则处理者另有 `hasOwnApp`：没配主应用时条件保持未知） | `src/loops/rules/channel-points.ts`、`src/loops/rules/engine.ts`、`src/loops/situations/` |
 | L1b-7 | 助手目录和增改删经 `assistantChannel` 的 `main` / `bindings` / `saveBindings`；飞书模块关着时列表为空、增改删回 503，会议规则不校验机器人 id | `src/loops/chat/assistants.ts`、`src/loops/chat/channel-points.ts`、飞书 `hooks/chat.ts` |
 | L1b-8 | `uiLink` 只给网页链接，飞书卡片和回复经 `larkUiLink` 换成 AppLink（其它出口不再拿到飞书链接）；通知出口的飞书可达性和已读补查问飞书实例 | `src/adapters/channels/lark/ui-link.ts`、`src/kernel/asks/asks.ts`、`src/kernel/modules/plugins/services/notifier.ts` |
-| L1a、L1b-1 | 飞书配置逐处清点和拆分计划（`docs/v2/restructure/channels-config.md`）；渠道实例加 `isOwnApp`、`botLink`、`workLink`，待处理页草稿入口用主实例的机器人深链，备份节点启动时立刻收起旧 Wiki 问题卡 | `src/kernel/channels/contract.ts`、`src/adapters/channels/lark/channel/instance.ts`、`src/context/items/pending.ts` |
+| L1a、L1b-1 | 飞书配置逐处清点和拆分计划（`docs/v2/restructure/channels-config.md`）；渠道实例加 `isOwnApp`、`botLink`、`workLink`，待处理页草稿入口用主实例的机器人深链 | `src/kernel/channels/contract.ts`、`src/adapters/channels/lark/channel/instance.ts`、`src/context/items/pending.ts` |
 | B4c | 凭据确认、成员 AI 登录卡、命令规则 `lark:<名字>` 审批人认人经扩展点（`credentialConfirm`、`aiLoginCards`、`commandApprovals.approverByName`）。飞书关着时：凭据提问不给“进入群聊”、不往群里提醒（也就走不到以本人身份邀请）；AI 登录不发卡，按飞书够不到成员处理；审批人仍按本地人员记录认 | `src/kernel/agent/{credentials,accounts,commands}/channel-points.ts`、`src/adapters/channels/lark/hooks/command-cards.ts` |
 | B13b | 引用位置补读经 `citationReaders`（在调用方的 lark-cli 上下文里读），文档按人权限经 `docAccess`（用本人自己的连接问飞书）。飞书关着时不补读位置，也不问飞书：成员按“还没问过”处理，读不到 | `src/kernel/channels/citation-readers.ts`、`src/kernel/identity/visibility/doc-access.ts`、`src/adapters/channels/lark/docs/doc-access.ts` |
 | S2b | 规则设了非 main 的 `lark.bot` 时，回到触发消息的答案按那个机器人查 @ 名字、找原消息；正文提及缓存按机器人分开 | `src/kernel/agent/jobs.ts`、`src/adapters/channels/lark/identity/lark-people.ts` |
@@ -140,7 +140,7 @@
 
 **2c · N16 持续跟进已合入**：关闭后不认领新消息、不启动或续跑、不发升级；历史读取和已授权的手动结束保留。重开按启动水位只看新信号，历史升级不补发；过期窗口留历史和手动结束。R3b 的合成落盘重启已验证这两点。
 
-**2c · N14a / N18a 已合入**：编码关闭时拦截普通进入和通用重试，旧运行仍可取消；N14b 把 45 条操作接口归入编码模块并保留历史权限；全开时逐项核对 949 条访问规则，未改变。关注关闭后停止关注自动调查与晚到妙记补记，原始材料及规则自己发起的会议照常；没有明确归属证据的旧队列不借同一个会议号归类。仓库经验 N14c 已迁入 task 注入：全开正文不变，关闭时不读取经验、评审或为此查工作树。
+**2c · N14a / N18a 已合入**：编码关闭时拦截普通进入和通用重试，旧运行仍可取消；N14b 把 45 条操作接口归入编码模块并保留历史权限；全开时逐项核对 949 条访问规则，未改变。关注关闭后停止关注自动调查与晚到妙记补记，原始材料及规则自己发起的会议照常。会后补妙记的任务用 `intakeWatch` 标明是否由关注发起。仓库经验 N14c 已迁入 task 注入：全开正文不变，关闭时不读取经验、评审或为此查工作树。
 
 N18b 把关注案例和经验作为任务级输入。“有人找你”经 `mentionCases` 扩展点读取，关闭关注或案例后跳过这些材料。全开时五处提示与改前逐字节一致。
 L2 把规则的 2 个消费者和关注的 6 个消费者迁入各自的模块清单，全开时 125 个消费者的登记顺序和读写声明保持原样。

@@ -16,7 +16,6 @@ import { newMediaCost, noteMediaCost } from "./media.ts";
 import { docLinks, childPages, findLarkDoc, rewriteLinks } from "./links.ts";
 import { larkConfig } from "../module/config.ts";
 
-const LEGACY_MISSING_KEY = "lark_doc_missing";
 export const MISSING_PREFIX = "lark_doc_missing:reader:";
 export const UNATTRIBUTED_MISSING_KEY = "lark_doc_missing:unattributed";
 
@@ -277,32 +276,7 @@ export function saveMissing(app: App, key: string, list: Missing[]) {
   else run(app.db, "insert into kv(key,value) values(?,?) on conflict(key) do update set value = excluded.value", key, JSON.stringify(list));
 }
 
-/** Move old entries out of the shared queue before any retries. An ambiguous entry stays on file. */
-export function migrateMissingDocReaders(app: App) {
-  if (!one(app.db, "select 1 from kv where key = ?", LEGACY_MISSING_KEY)) return;
-  withinTx(app.db, () => {
-    const groups = new Map<string, Missing[]>();
-    const parent = (id: string) => one<{ reader: string | null; fetchedAt: string | null }>(app.db,
-      "select json_extract(meta, '$.capturedBy') reader, json_extract(meta, '$.fetchedAt') fetchedAt from sources where id = ? and deleted_at is null", id);
-    for (const m of missingList(app, LEGACY_MISSING_KEY)) {
-      const first = m.parents[0] ? parent(m.parents[0]) : undefined;
-      // A later fetch can replace capturedBy, so it cannot identify the reader who first queued the link.
-      const reader = first?.reader && (!first.fetchedAt || first.fetchedAt <= m.since)
-        && m.parents.slice(1).every((id) => parent(id)?.reader === first.reader) ? first.reader : null;
-      const key = reader ? MISSING_PREFIX + reader : UNATTRIBUTED_MISSING_KEY;
-      const list = groups.get(key) ?? missingList(app, key);
-      const existing = list.find((d) => d.spaceId === m.spaceId && d.url === m.url);
-      if (existing) existing.parents = [...new Set([...existing.parents, ...m.parents])];
-      else list.push(reader ? m : { ...m, gaveUp: m.gaveUp ?? "reader" });
-      groups.set(key, list);
-    }
-    for (const [key, list] of groups) saveMissing(app, key, list);
-    run(app.db, "delete from kv where key = ?", LEGACY_MISSING_KEY);
-  });
-}
-
 export function missingQueues(app: App) {
-  migrateMissingDocReaders(app);
   return all<{ key: string; value: string }>(app.db, "select key,value from kv where key glob ? or key = ?", MISSING_PREFIX + "*", UNATTRIBUTED_MISSING_KEY);
 }
 
@@ -329,7 +303,6 @@ export function ignoreMissingDocs(app: App, urls: string[] | "all") {
 /** Remember unreadable linked docs; returns the ones not known before (only those are reported). */
 function recordMissing(app: App, reader: string, spaceId: string, parentId: string, parentTitle: string, found: LarkDocResult["missing"]) {
   return withinTx(app.db, () => {
-    migrateMissingDocReaders(app);
     const key = MISSING_PREFIX + reader;
     const list = missingList(app, key);
     const fresh: Missing[] = [];

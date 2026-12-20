@@ -1,13 +1,13 @@
 import { afterEach, describe, expect, it } from "vitest";
 import { listRuns } from "../../../src/kernel/agent/run/runs.ts";
 import { watchedNote } from "../../../src/kernel/agent/session/sessions.ts";
-import { findThread, setChatSettings, threadMessages, createThread, addMessage } from "../../../src/kernel/agent/session/threads.ts";
+import { findThread, threadMessages } from "../../../src/kernel/agent/session/threads.ts";
 import { callTool, issueToolToken, toolContextForToken } from "../../../src/agents/tools.ts";
 import { all, one, run } from "../../../src/core/db.ts";
 import { setLarkClient } from "../../../src/adapters/channels/lark/messages/lark-send.ts";
 import { routeWatchedMessages, seedContext } from "../../../src/adapters/channels/lark/messages/lark-watch.ts";
 import { upsertItem } from "../../../src/context/items/store.ts";
-import { chatListened, contextsOfChat, getContext, migrateWatches, saveContext } from "../../../src/loops/intake/listen.ts";
+import { chatListened, contextsOfChat, getContext, saveContext } from "../../../src/loops/intake/listen.ts";
 import { casesText, nearCases, playbookOf } from "../../../src/loops/intake/listen-cases.ts";
 import { remember } from "../../../src/context/memory/store.ts";
 import { upsertSource } from "../../../src/context/sources/store.ts";
@@ -111,23 +111,6 @@ describe("「关注」", () => {
     run(app.db, "insert into lark_messages(message_id,chat_id,sender_name,sender_kind,content,create_ms) values('om_c1','oc_bg2','小李','user','有人在吗',?)", Date.now() - 3600_000);
     expect(await seedContext(app, d)).toBe(0);
     expect(threadMessages(app, d.conversationId!)[0].text).toContain("有人在吗");
-  });
-
-  it("moves an old watch, its conversation and its decisions into a place 关注", () => {
-    const app = testApp();
-    const t = createThread(app, { userId: "owner", spaceId: "personal", channel: "lark-watch", key: "oc_old", title: "老值班群" });
-    addMessage(app, t.id, "user", "之前的消息", null, { speaker: "小王" });
-    setChatSettings(app, "lark-watch", "oc_old", {
-      watch: { spec: "assistant", on: "mention", reply: "draft", note: "帮我看着", batchMinutes: 5, brief: { handle: ["报错"], skip: [], valid: "有依据", at: "2026-11-19T00:00:00.000Z" }, log: [{ at: "2026-11-19T01:00:00.000Z", decision: "dropped", reason: "owner-decides", ask: "小李：要不要提级", draft: "先不提" }] } as never,
-      lark: { chats: ["oc_old"], draft: true },
-    });
-    expect(migrateWatches(app)).toBe(1);
-    expect(migrateWatches(app)).toBe(0);
-    const c = contextsOfChat(app, "oc_old")[0];
-    expect(c).toMatchObject({ kind: "place", name: "老值班群", note: "帮我看着", conversationId: t.id, knobs: { listen: "addressed", reply: "draft", batchMinutes: 5, backlog: "off" } });
-    expect(findThread(app, t.id)).toMatchObject({ channel: "listen", key: c.id });
-    expect(one(app.db, "select decision, reason, source from reply_samples where context_id = ?", c.id)).toMatchObject({ decision: "dropped", reason: "owner-decides", source: "watch" });
-    expect(one<{ settings: string }>(app.db, "select settings from chat_settings where channel = 'lark-watch' and chat_id = 'oc_old'")!.settings).not.toContain('"watch"');
   });
 
   it("finds the cases closest to a new message: same person, same group, alike in words", () => {

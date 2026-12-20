@@ -34,7 +34,6 @@ import { prepareWikiReading, wikiWriter } from "./reader.ts";
 import { json, newId, now, truncate } from "../../core/util.ts";
 import { createRun, getRun, setRunOutput, type Run, type RunContext } from "../../kernel/agent/run/runs.ts";
 import { recordSourceBatch, type SourcePassage } from "../../kernel/agent/runs/events.ts";
-import { registerAskHandler } from "../../kernel/asks/asks.ts";
 import type { RoleName } from "../../core/config.ts";
 import { extractCites, folderOverview, listPages, pageExists, writePage, appendLog } from "./store.ts";
 import { addQuestions, getQuestion, lapseQuestions, listQuestions, nightlyQuestionCandidates, questionsText, RESOLVE_LIMIT, refsIn, updateQuestion, type QuestionInput } from "./questions.ts";
@@ -557,7 +556,7 @@ export function generationReport(app: App, g: Generation): GenerationReport {
     if (rec.status === "unchecked") report.unchecked.push({ slug: p.slug, title: p.title });
     for (const n of rec.notes) if (!n.startsWith("核对") && !report.notes.includes(n)) report.notes.push(n);
   }
-  const qs = listQuestions(app, { spaceId: g.spaceId, ids: generationQuestions(app, g), status: ["open", "needs-owner", "asked", "answered", "resolved", "dropped"] });
+  const qs = listQuestions(app, { spaceId: g.spaceId, ids: generationQuestions(app, g), status: ["open", "needs-owner", "answered", "resolved", "dropped"] });
   report.resolvedByAgent = qs.filter((q) => q.status === "resolved").length;
   report.questionsLeft = qs.filter((q) => q.status === "open" || q.status === "needs-owner").length;
   return report;
@@ -658,16 +657,6 @@ export async function writeAnswers(app: App, spaceId: string, answered: { id: st
   }
   return runs;
 }
-
-// Forms that put questions to the owner are no longer sent (questions.ts retireQuestionAsks closes the
-// ones left at start). One answered before that, or arriving from a device not yet upgraded, still counts.
-registerAskHandler("wiki-questions", async (app, ask, context) => {
-  const { spaceId, items } = context as { spaceId: string; items: { field: string; id: string }[] };
-  const value = (ask.value ?? {}) as Record<string, unknown>;
-  const answered = items.map((q) => ({ id: q.id, answer: String(value[q.field] ?? "").trim() })).filter((q) => q.answer);
-  for (const q of items) if (!answered.some((a) => a.id === q.id) && getQuestion(app, q.id)?.status === "asked") updateQuestion(app, q.id, { status: "needs-owner", askId: null });
-  if (answered.length) await writeAnswers(app, spaceId, answered, ask.userId, { from: "本人在问题卡片上回答" });
-});
 
 /**
  * Queue an investigation of a space's questions (at most RESOLVE_LIMIT): the ones given (`ids`, the

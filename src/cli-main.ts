@@ -14,7 +14,7 @@ import { cliRuntime } from "./app/cli/runtime.ts";
 import { webCommand, serviceCommands, cloudToolsCommand } from "./app/cli/service.ts";
 import { peerCommands } from "./kernel/peers/cli/peers.ts";
 import { doubaoCommands } from "./adapters/backends/doubao/cli/doubao.ts";
-import { sourceCommands, syncCommand, importV1Command } from "./app/cli/sources.ts";
+import { sourceCommands, syncCommand } from "./app/cli/sources.ts";
 import { pluginCommands } from "./kernel/modules/cli/plugins.ts";
 import { userCommands } from "./kernel/identity/cli/users.ts";
 import { wikiCommands } from "./app/cli/wiki.ts";
@@ -70,7 +70,6 @@ hookCommand(program, open);
 setupCommand(program, runtime);
 
 program.addCommand(memoriesCommand);
-importV1Command(program, open);
 runCommand(program, open);
 
 program.parseAsync().catch((e) => {

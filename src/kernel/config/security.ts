@@ -101,7 +101,7 @@ export const securityFields = {
   asks: z.object({ staleDays: z.number().int().min(0).max(365).default(7) }).default({ staleDays: 7 }),
   /**
    * Commands an agent's processes may not run unchecked (docs/v2/kernel/command-gate.md): a wrapper of the
-   * same name in front of PATH asks omem first. Only the owner changes this (PUT /api/security/command-rules).
+   * same name in front of PATH asks omem first. Only the owner changes this (PUT /api/security/operation-rules).
    */
   security: z.object({ protectedCommands: protectedCommandsSchema.optional(), egress: egressSchema.optional(), operationRules: operationRulesSchema.optional(), commandRules: z.array(commandRuleSchema).max(200).optional() }).default({}).transform(s => {
     const operationRules = s.operationRules ?? migrateCommands(s.commandRules ?? []);
