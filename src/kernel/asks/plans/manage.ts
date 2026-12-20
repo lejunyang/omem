@@ -23,7 +23,7 @@ export function planEditor(app: App, userId: string) {
 export function readDecisionPlan({ app, userId, spaces }: Caller, { task, chat }: z.infer<typeof planQuery>) {
   const source = planSource(task);
   const chatId = chat && source.resolveChat(app, chat, userId, spaces);
-  return { chatId, view: effectiveDecisionPlan(app, source.plan, userId, chatId) };
+  return { chatId, view: effectiveDecisionPlan(app, source.plan(app), userId, chatId) };
 }
 
 function targetFor({ app, userId, spaces }: Caller, { task, chat, scope }: z.infer<typeof planEdit>): Target {
@@ -53,10 +53,10 @@ export async function saveDecisionPlan(caller: Caller, args: z.infer<typeof save
   const chatId = scope === "chat" ? target.scope_id : undefined;
   if (revert) {
     revertPlanLayer(app, target, userId, reason);
-    return effectiveDecisionPlan(app, planSource(task).plan, userId, chatId);
+    return effectiveDecisionPlan(app, planSource(task).plan(app), userId, chatId);
   }
   const { next, plan, chatPlans } = preparePlanChange(app, { ...target, patch }, caller.spaces);
   const replay = await replayDecisionPlan(app, task, plan, { userId, chatId, enable: patch.enable, chatPlans });
   writePlanLayer(app, { ...next, reason }, by, userId);
-  return { ...effectiveDecisionPlan(app, planSource(task).plan, userId, chatId), replay };
+  return { ...effectiveDecisionPlan(app, planSource(task).plan(app), userId, chatId), replay };
 }

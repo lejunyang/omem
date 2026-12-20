@@ -107,7 +107,7 @@ export function recordDecision(app: App, scene: DecisionScene | undefined, quest
     run(app.db, `insert into decisions(id,at,scene,"by",question,material,probabilities,choice,taken,threshold,ref,sources,route,
       group_id,tier,shadow,adopted,task,stop_choice) values(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
     id, vote?.at ?? now(), scene ?? vote!.name, r.by, JSON.stringify(question), material, JSON.stringify(r.probabilities), r.choice,
-    taken, threshold, ref ?? null, JSON.stringify(scene === "heartbeat" ? [...new Set(sources ?? [])] : []), routing ? JSON.stringify(routing.route) : null,
+    taken, threshold, ref ?? null, JSON.stringify(scene === "heartbeat" || vote?.task === "heartbeat-precheck" ? [...new Set(sources ?? [])] : []), routing ? JSON.stringify(routing.route) : null,
     vote?.group ?? null, vote?.tier ?? null, Number(vote?.shadow ?? false), Number(vote?.adopted ?? true), vote?.task ?? null, vote?.stop ?? null);
   } else if (routing) {
     run(app.db, "update decisions set taken=?,route=? where id=?", taken, JSON.stringify(routing.route), id);
@@ -234,12 +234,15 @@ export function decisionModelStats(app: App, from: string, to: string, groupedOn
   type Counts = Pick<DecisionRow, "scene" | "by" | "choice"> & {
     task: string | null; shadow: number; stop_choice: string | null; answers: number; agreement: number; needed: number; unneeded: number;
   };
+  // 巡检首题沿用 heartbeat 统计。原模型池现在也有组号，数据页的分级统计仍只收有级别的巡检票。
   const counts = all<Counts>(app.db, `with votes as (
-    select d.task,d.scene,d."by",d.shadow,d.stop_choice,d.choice,
+    select case when d.scene='heartbeat' and d.task='heartbeat-precheck' then 'heartbeat' else d.task end task,
+      d.scene,d."by",d.shadow,d.stop_choice,d.choice,
       case when d.adopted=1 then d.taken else a.taken end taken,
       case when d.adopted=1 then d.label else a.label end label
     from decisions d left join decisions a on a.group_id=d.group_id and a.scene=d.scene and a.adopted=1
-    where d.at>=? and d.at<? and d.choice<>'' and (?=0 or d.group_id is not null)
+    where d.at>=? and d.at<? and d.choice<>'' and (?=0 or (d.group_id is not null
+      and (coalesce(d.task,'')<>'heartbeat-precheck' or d.scene<>'heartbeat' or d.tier is not null)))
   )
   select task,scene,"by",shadow,stop_choice,choice,count(*) answers,
     count(case when choice=taken then 1 end) agreement,
@@ -250,7 +253,8 @@ export function decisionModelStats(app: App, from: string, to: string, groupedOn
   for (const d of counts) {
     const task = d.task ?? d.scene, shadow = !!d.shadow;
     // 已登记的场景仍按任务汇总。判断方案用 scene 记题目 id。
-    const questionId = task !== d.scene && !Object.hasOwn(DECISION_SCENES, task) ? d.scene : undefined;
+    const questionId = task === "heartbeat-precheck" ? d.scene.slice("heartbeat:".length)
+      : task !== d.scene && !Object.hasOwn(DECISION_SCENES, task) ? d.scene : undefined;
     const model = decisionModelName(d.by);
     const key = JSON.stringify([task, questionId, model, shadow]);
     const row = models.get(key) ?? { task, questionId, model, shadow, answers: 0, agreement: 0, misses: 0, wasted: 0 };

@@ -21,9 +21,12 @@ type RecordRow = Omit<DecisionRow, "material" | "sources" | "route" | "scene"> &
   label_why: string | null; group_id: string | null; run_id: string | null;
 };
 function showRecord(d: RecordRow) {
+  const question = JSON.parse(d.question) as DecisionQuestion & { id?: string };
+  const patrol = d.task === "heartbeat-precheck" || (d.scene === "heartbeat" && (!d.task || d.task === "heartbeat"));
   return {
-    id: d.id, at: d.at, task: d.task ?? d.scene, scene: d.scene, questionId: d.scene,
-    question: (JSON.parse(d.question) as DecisionQuestion).instructions, model: decisionModelName(d.by),
+    id: d.id, at: d.at, task: patrol ? "heartbeat-precheck" : d.task ?? d.scene, scene: d.scene,
+    questionId: patrol ? question.id ?? "related" : d.scene,
+    question: question.instructions, model: decisionModelName(d.by),
     tier: d.tier, shadow: !!d.shadow, adopted: !!d.adopted, probabilities: JSON.parse(d.probabilities),
     choice: d.choice, taken: d.taken, threshold: d.threshold, label: d.label, labelWhy: d.label_why,
     runId: d.run_id, ref: d.ref, group_id: d.group_id,
@@ -40,7 +43,10 @@ export function registerDecisionRecordRoutes(server: FastifyInstance, app: App) 
       d.probabilities,d.choice,d.taken,d.threshold,d.label,d.label_why,d.ref,d.group_id,r.id run_id
       from filters f cross join decisions d left join runs r on r.id=d.ref
       where d.at>=? and (f.until_at is null or d.at<f.until_at)
-        and (f.task is null or coalesce(d.task,d.scene)=f.task) and (f.scene is null or d.scene=f.scene)
+        and (f.task is null or coalesce(d.task,d.scene)=f.task
+          or (f.task='heartbeat-precheck' and d.scene='heartbeat' and coalesce(d.task,d.scene)='heartbeat')
+          or (f.task='heartbeat' and d.task='heartbeat-precheck' and d.scene='heartbeat'))
+        and (f.scene is null or d.scene=f.scene or d.task='heartbeat-precheck' or (d.scene='heartbeat' and f.scene='related'))
         and (f.model is null or d."by"=f.model or d."by" like ? escape '!')
         and (f.run_id is null or r.id=f.run_id) and (f.label is null or coalesce(d.label,'unlabelled')=f.label)
       order by d.at desc,d.id desc`,
@@ -51,9 +57,11 @@ export function registerDecisionRecordRoutes(server: FastifyInstance, app: App) 
     let skip = f.offset;
     for (const d of rows) {
       if (viewer && (!d.run_id || !canAccessRun(app, viewer.userId, d.run_id, "runs.view", viewer))) continue;
+      const record = showRecord(d);
+      if (f.scene && f.scene !== record.scene && f.scene !== record.questionId) continue;
       if (skip-- > 0) continue;
       if (records.length === f.limit) return { records, hasMore: true };
-      records.push(showRecord(d));
+      records.push(record);
     }
     return { records, hasMore: false };
   });

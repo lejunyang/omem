@@ -9,7 +9,10 @@ import type { DecisionPlan } from "../decision-plan.ts";
 declare module "../../modules/extension-points.ts" {
   interface ExtensionPoints {
     decisionPlan: {
-      plan: DecisionPlan;
+      task: string;
+      proposer: string;
+      label: string;
+      plan(app: App): DecisionPlan;
       chatIds(app: App, sourceIds: string[]): string[];
       resolveChat(app: App, chat: string, userId: string, spaces: string[] | null): string;
     };
@@ -17,15 +20,22 @@ declare module "../../modules/extension-points.ts" {
 }
 
 export function planSource(task: string) {
-  const source = extensions("decisionPlan").find(s => s.plan.task === task);
+  const source = extensions("decisionPlan").find(s => s.task === task);
   if (!source) throw new HttpError(400, "找不到这个任务的判断方案");
   return source;
 }
 
-/** 归档分走的材料还在运行输入里，只有本批留下的材料保留了档位。 */
-export function batchChats(app: App, task: string, input: string) {
+/** 巡检把来源留在判断记录里。精读的运行输入还含归档分走的材料，只有本批留下的材料保留了档位。 */
+export function batchChats(app: App, task: string, input: string, runId: string) {
+  const source = planSource(task);
+  const { scene } = source.plan(app);
+  if (scene) {
+    const row = one<{ sources: string }>(app.db,
+      "select sources from decisions where ref=? and scene=? order by at desc limit 1", runId, scene.name);
+    return row ? source.chatIds(app, JSON.parse(row.sources)) : [];
+  }
   const { sourceIds, readingTiers } = JSON.parse(input) as { sourceIds: string[]; readingTiers?: Record<string, unknown> };
-  return planSource(task).chatIds(app, sourceIds.filter(id => !readingTiers || Object.hasOwn(readingTiers, id)));
+  return source.chatIds(app, sourceIds.filter(id => !readingTiers || Object.hasOwn(readingTiers, id)));
 }
 
 const id = z.string().trim().min(1);
@@ -144,14 +154,14 @@ function checkPlan({ plan, disabled }: ReturnType<typeof overlayDecisionPlan>) {
   if (count > 8) throw new HttpError(400, "判断方案最多 8 道题");
   const ids = [...plan.questions, ...disabled].map(q => q.id);
   if (new Set(ids).size !== ids.length) throw new HttpError(400, "判断方案的题 id 重复");
-  if (Object.values(plan.context).reduce((sum, n) => sum + n, 0) > 4000) throw new HttpError(400, "背景上限合计不能超过 4000 字");
+  if (Object.values(plan.context).reduce<number>((sum, n) => sum + (n ?? 0), 0) > 4000) throw new HttpError(400, "背景上限合计不能超过 4000 字");
 }
 
 const sameLayer = (a: Target, b: Target) => a.scope === b.scope && a.scope_id === b.scope_id;
 
 /** 保存时检查这次修改影响的组合，例如已有成员加了题，再加群题也要满足八题上限。 */
 function checkCombinations(app: App, target: Target) {
-  const base = planSource(target.task).plan;
+  const base = planSource(target.task).plan(app);
   const layers = all<Row>(app.db, "select * from decision_plan_layers where task=? and status='active'", target.task).map(layer);
   const global = layers.filter(l => l.scope === "global");
   const chats = layers.filter(l => l.scope === "chat");
@@ -169,7 +179,7 @@ function checkCombinations(app: App, target: Target) {
 export function preparePlanChange(app: App, change: Omit<PlanChange, "reason">, spaces: string[] | null) {
   const { task, scope, patch } = change;
   const source = planSource(task);
-  const base = source.plan;
+  const base = source.plan(app);
   const layers = all<Row>(app.db, `select * from decision_plan_layers where task=? and status='active'
     and (scope='global' or (scope=? and scope_id=?))`, task, scope, change.scope_id).map(layer);
   const old = layers.find(l => sameLayer(l, change));
@@ -177,7 +187,10 @@ export function preparePlanChange(app: App, change: Omit<PlanChange, "reason">, 
   const current = overlayDecisionPlan(base, old ? [...parent, old] : parent);
   const ids = new Set(current.plan.questions.map(q => q.id));
   const disabled = new Set(current.disabled.map(q => q.id));
-  let chats: Layer[] = [];
+  // 巡检的全局或个人修改也要叠上原会话层，才能按当时的整批去向比较。
+  const local = scope === "member" ? (patch.disable ?? []).filter(key => !ids.has(key)) : [];
+  const chats = (base.scene && scope !== "chat") || (scope === "member" && (local.length || patch.enable?.length))
+    ? all<Row>(app.db, "select * from decision_plan_layers where task=? and scope='chat' and status='active'", task).map(layer) : [];
   if (scope === "member") {
     if (patch.combine || patch.context || patch.locked) throw new HttpError(403, "成员只能加题、改自己加的题、停用没锁的题或恢复自己停用的题");
     if (patch.disable?.some(id => current.locked.includes(id))) throw new HttpError(403, "成员不能停用锁住的题");
@@ -186,9 +199,6 @@ export function preparePlanChange(app: App, change: Omit<PlanChange, "reason">, 
       throw new HttpError(403, "成员只能恢复自己停用的题，本人停用的题请本人恢复");
     if (patch.edit?.some(e => !old?.patch.add?.some(q => q.id === e.id))) throw new HttpError(403, "成员只能改自己加的题");
     // 单个会话加的题或恢复的题，个人层也可以按 id 停用。
-    const local = (patch.disable ?? []).filter(key => !ids.has(key));
-    if (local.length || patch.enable?.length)
-      chats = all<Row>(app.db, "select * from decision_plan_layers where task=? and scope='chat' and status='active'", task).map(layer);
     for (const key of local) {
       const chat = chats.find(({ patch: p }) => !p.locked?.includes(key) && !p.disable?.includes(key)
         && (p.add?.some(q => q.id === key) || p.enable?.includes(key)));
@@ -219,8 +229,11 @@ export function preparePlanChange(app: App, change: Omit<PlanChange, "reason">, 
   checkPlan(result);
   // 个人层恢复的题可能只在某个会话里问。回放时按该批材料所属的会话取题。
   const chatPlans = new Map<string, DecisionPlan>();
-  if (patch.enable?.length) {
-    for (const chat of chats) chatPlans.set(chat.scope_id, overlayDecisionPlan(base, [...parent, chat, next]).plan);
+  if (base.scene || patch.enable?.length) {
+    for (const chat of chats) {
+      const layers = scope === "global" ? [next, chat] : [...parent, chat, next];
+      chatPlans.set(chat.scope_id, overlayDecisionPlan(base, layers).plan);
+    }
   }
   return { next, plan: result.plan, chatPlans };
 }

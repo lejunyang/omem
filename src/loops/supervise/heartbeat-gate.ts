@@ -1,9 +1,12 @@
-import { decideScene, describeScene, recordDecisionSweep } from "../../kernel/asks/decision-log.ts";
+import { describeScene, recordDecisionSweep } from "../../kernel/asks/decision-log.ts";
+import { evaluateDecisionPlan, type DecisionPlan } from "../../kernel/asks/decision-plan.ts";
+import { effectiveDecisionPlan } from "../../kernel/asks/plans/layers.ts";
 import type { App } from "../../core/app.ts";
 import { all, one, run, setKv, tx } from "../../core/db.ts";
 import { json, now } from "../../core/util.ts";
 import { hostAccount } from "../../kernel/identity/space-jobs.ts";
-import { runReadScope } from "../../kernel/identity/run-subjects.ts";
+import { isOwner } from "../../kernel/identity/permissions.ts";
+import { runReadScope, runUser } from "../../kernel/identity/run-subjects.ts";
 import { sourceVisible } from "../../kernel/identity/visibility.ts";
 import { classify, closedClassOf } from "../../kernel/modules/context-classes.ts";
 import { contextActive } from "../../kernel/modules/context-state.ts";
@@ -17,6 +20,7 @@ import { digested } from "../../context/sources/intake/chat-copies.ts";
 import { watchMatches, type Reading, type WatchItem } from "../../context/sources/jobs/ingest-follow.ts";
 import type { IngestInput } from "../../context/sources/jobs/ingest-schedule.ts";
 import { newChatLines, type FreshSource } from "./heartbeat-material.ts";
+import { heartbeatContext, heartbeatPlan } from "./heartbeat-plan.ts";
 import type { Item } from "../../context/items/store.ts";
 import { ownerContextParts } from "../chat/owner-now.ts";
 
@@ -38,7 +42,6 @@ const withRevision = ({ updated_at, hash, ...s }: SourceRow): Fresh => ({ ...s, 
 
 /** New sources the gate can be shown; past it nothing is skipped unseen. */
 const MAX_FRESH = 30;
-const SNIPPET = 160;
 const SKIPPED = "heartbeat_skipped";
 const SWEEP_AT = "heartbeat_sweep_at";
 const SKIPPED_SINCE = "heartbeat_skipped_since";
@@ -191,15 +194,14 @@ const refIds = (refs: string[]) => refs.map((r) => r.replace(/^src:/, "").split(
 
 /** A skipped source may have moved into another person's space before the sweep.
  * Check the same boundary for a preview, a sweep and the ids still waiting. */
-function liveSources(app: App, ids: string[], preview = false) {
+function liveSources(app: App, userId: string, ids: string[], preview = 0) {
   if (!ids.length) return [];
-  const { userId } = hostAccount(app);
   return all<SourceRow & { snip: string }>(app.db,
     `select id, space_id, uri, title, kind, updated_at, hash,
-       case when ?=0 then '' when kind='chat' then substr(text, -${SNIPPET}) else substr(text, 1, ${SNIPPET}) end snip
+       case when ?=0 then '' when kind='chat' then substr(text, -cast(? as integer)) else substr(text, 1, ?) end snip
        from sources where deleted_at is null and id in (${ids.map(() => "?").join(",")})
          and space_id in (select id from spaces where kind <> 'personal' or owner_id = ?) order by updated_at desc`,
-    preview ? 1 : 0, ...ids, userId);
+    preview, preview, preview, ...ids, userId);
 }
 
 /** Ingest records writes for a whole run. Never include memory labels or notification text. */
@@ -268,29 +270,35 @@ function watchedChat(app: App, userId: string, fresh: Fresh[]) {
 
 type Preview = Fresh & { ingest?: string };
 
-export function gateMaterial(app: App, watching: Item[], fresh: Preview[], sent: { title: string }[], extra: Record<string, string> = {}): Record<string, string> {
-  const snippets = new Map(liveSources(app, fresh.map(s => s.id), true).map(r => [r.id, r.snip.replace(/\s+/g, " ").trim()]));
+export function gateMaterial(app: App, userId: string, watching: Item[], fresh: Preview[], sent: { title: string }[], extra: Record<string, string> = {},
+  limits: DecisionPlan["context"] = heartbeatContext): Record<string, string> {
+  const snippets = new Map(liveSources(app, userId, fresh.map(s => s.id), limits.preview!).map(r => [r.id, r.snip.replace(/\s+/g, " ").trim()]));
   const from = new Map<string, string[]>();
   for (const i of watching) for (const id of refIds(i.sourceRefs)) from.set(id, [...(from.get(id) ?? []), i.title]);
   // Where an item came from first: a reply there is the likeliest thing to matter.
   const ordered = [...fresh].sort((a, b) => Number(from.has(b.id)) - Number(from.has(a.id)));
+  const owner = isOwner(app, userId) ? ownerContextParts(app, { now: true, state: true }) : {};
+  const details = { ...owner, ...extra };
+  let left = limits.extra;
+  if (left !== null) for (const [key, text] of Object.entries(details)) {
+    if (!left) delete details[key];
+    else {
+      details[key] = text.slice(0, left);
+      left -= details[key].length;
+    }
+  }
   return {
-    关注和等待中的事项: watching.map((i) => `- [${i.kind === "waiting" ? "等待" : "关注"}] ${i.title}${i.waitingOn ? `（等 ${i.waitingOn}）` : ""}${i.watch?.query ? `：关注 ${i.watch.query}` : ""}`).join("\n"),
+    关注和等待中的事项: watching.map((i) => `- [${i.kind === "waiting" ? "等待" : "关注"}] ${i.title}${i.waitingOn ? `（等 ${i.waitingOn}）` : ""}${i.watch?.query ? `：关注 ${i.watch.query}` : ""}`).join("\n").slice(0, limits.items ?? undefined),
     上次巡检以来的新材料: ordered
       .map((s) => {
         const ingest = s.ingest === undefined ? "还没读到" : `已读，${s.ingest || "没留下记忆、事项更新或提醒"}`;
         return `- ${s.space_id}「${s.title}」(${s.kind})${from.has(s.id) ? `，事项「${from.get(s.id)!.join("」「")}」的来源` : ""}${snippets.get(s.id) ? `：${s.kind === "chat" ? "…" : ""}${snippets.get(s.id)}` : ""}\n  精读：${ingest}`;
       })
       .join("\n"),
-    这段时间已经发给本人的通知: sent.map((n) => `- ${n.title}`).join("\n") || "（无）",
-    ...ownerContextParts(app, { now: true, state: true }),
-    // What the caller knows besides (how the owner took earlier reminders of this kind, core/notify-outcome.ts).
-    ...extra,
+    这段时间已经发给本人的通知: (sent.map((n) => `- ${n.title}`).join("\n") || "（无）").slice(0, limits.sent ?? undefined),
+    ...details,
   };
 }
-
-const INSTRUCTIONS =
-  "这是定期巡检前的预筛。材料里有本人关注或在等的事项，和上次巡检以来新增或变化的材料（标题和一小段内容；聊天给的是最新的一段）。判断这些新材料里有没有值得助手读一遍的：对方回复了本人在等的事、关注的项目有新进展或新阻塞、有人点名本人或给本人派了事、截止时间变了、和某个事项说的是同一件事。有任何一份可能是，就选“要看”。新材料都和这些事项无关（别的群的闲聊、系统通知、无关的文档），或者说的是本人此刻就在场、已经知道的事，选“不用看”。精读已读且什么都没留下的材料，除非它关系到列出的事项，否则不用看。拿不准选“要看”。";
 
 const explicitRefs = (watching: Item[]) => new Set(watching.flatMap(i => {
   const selected = Array.isArray(i.watch?.sources) ? i.watch.sources.filter(x => typeof x === "string") : [];
@@ -302,7 +310,7 @@ export type Gate = { look: boolean; why: string; skip?: true; defer?: "precheck"
 /** Whether the agent should look at this tick's new material; `why` goes on the run. */
 export async function heartbeatGate(app: App, watching: Item[], fresh: Fresh[], sent: { title: string }[], signal?: AbortSignal,
   extra: Record<string, string> = {}, ref?: string, tick?: { schedule?: string; active: Item[] }): Promise<Gate> {
-  const { userId } = hostAccount(app);
+  const userId = ref ? runUser(app, ref) : hostAccount(app).userId;
   const refs = explicitRefs((tick?.active ?? watching).filter(i => !classify("items", i).length));
   const related = fresh.some(s => refs.has(s.id));
   const gap = app.config.heartbeat.minGapMinutes;
@@ -318,12 +326,13 @@ export async function heartbeatGate(app: App, watching: Item[], fresh: Fresh[], 
   }
   if (fresh.length > MAX_FRESH) return { look: true, why: `新材料 ${fresh.length} 份，超过预筛能看的 ${MAX_FRESH} 份，直接交给助手` };
   const preview = fresh.map(s => ({ ...s, ingest: results.get(s.id) }));
-  const result = await judgeGroup(app, watching, preview, sent, signal, extra, ref);
+  const result = await judgeGroup(app, userId, watching, preview, sent, signal, extra, ref);
   if (result.verdict === "cooling") {
     const refs = explicitRefs(watching);
     if (tick?.schedule === "heartbeat" && fresh.length && fresh.every(s => s.kind !== "chat" && !refs.has(s.id))) {
       const task = modelTask("heartbeat:heartbeat")!;
-      const action = app.config.ai.decision.tasks?.[task.id]?.onNoJudge ?? task.onNoJudge;
+      const { tasks } = app.config.ai.decision;
+      const action = tasks?.[heartbeatPlan.task]?.onNoJudge ?? tasks?.[task.id]?.onNoJudge ?? task.onNoJudge;
       if (action === "hold") return { look: false, why: "决策模型仍在限流；这批普通材料未判，留到补看，不启动助手" };
       if (action === "skip") return { look: false, skip: true, why: "决策模型仍在限流，跳过这批普通材料" };
     }
@@ -332,16 +341,22 @@ export async function heartbeatGate(app: App, watching: Item[], fresh: Fresh[], 
   return { look: result.verdict !== "defer", why: result.why };
 }
 
-async function judgeGroup(app: App, watching: Item[], fresh: Preview[], sent: { title: string }[], signal: AbortSignal | undefined,
+async function judgeGroup(app: App, userId: string, watching: Item[], fresh: Preview[], sent: { title: string }[], signal: AbortSignal | undefined,
   extra: Record<string, string>, ref?: string): Promise<{ verdict: "look" | "defer" | "unknown" | "cooling"; why: string }> {
   const { decisionReady, DecisionCooling } = await import("../../kernel/asks/decision.ts");
-  if (signal?.aborted || !decisionReady(app, "heartbeat")) return { verdict: "unknown", why: "" };
+  const modelTask = app.config.ai.decision.routes?.[heartbeatPlan.task] ? heartbeatPlan.task : "heartbeat";
+  if (signal?.aborted || !decisionReady(app, modelTask)) return { verdict: "unknown", why: "" };
   try {
-    const material = gateMaterial(app, watching, fresh, sent, extra);
-    const r = await decideScene(app, "heartbeat", material, { type: "yesno", instructions: INSTRUCTIONS, yes: "要看", no: "不用看" }, { signal, ref, sources: fresh.map((s) => s.id) });
-    if (!r) return { verdict: "unknown", why: "" };
-    const said = describeScene(r, { yes: "要看", no: "不用看" });
-    return r.taken === "yes" ? { verdict: "look", why: `预筛：${said}` } : { verdict: "defer", why: `预筛：新材料和关注、等待的事项无关（${said}）` };
+    const sources = fresh.map(s => s.id);
+    const chats = heartbeatPlan.chatIds(app, sources);
+    const { plan } = effectiveDecisionPlan(app, heartbeatPlan.plan(app), userId, chats.length === 1 ? chats[0] : undefined);
+    const material = gateMaterial(app, userId, watching, fresh, sent, extra, plan.context);
+    const { match, decision } = await evaluateDecisionPlan(app, plan, material, { signal, ref, sources, modelTask });
+    if (!decision) return { verdict: "unknown", why: "" };
+    if (plan.questions.length > 1 || plan.questions[0].id !== plan.scene!.questionId || plan.combine.mode !== "any")
+      return { verdict: match ? "look" : "defer", why: `预筛：按巡检预查方案的 ${plan.questions.length} 道题判断，${match ? "要看" : "不用看"}` };
+    const said = describeScene(decision, { yes: "要看", no: "不用看" });
+    return match ? { verdict: "look", why: `预筛：${said}` } : { verdict: "defer", why: `预筛：新材料和关注、等待的事项无关（${said}）` };
   } catch (e) {
     if (e instanceof DecisionCooling) return { verdict: "cooling", why: "" };
     return { verdict: "unknown", why: `预筛没成（${(e as Error).message.slice(0, 120)}），直接交给助手` };
@@ -402,7 +417,7 @@ export function sweepDue(app: App, pressure = false): Fresh[] {
     lockSkipped(app);
     if (!due()) return [];
     const starts = skippedSince(app);
-    return liveSources(app, skippedIds(app)).map(({ snip: _snip, ...s }) => ({
+    return liveSources(app, hostAccount(app).userId, skippedIds(app)).map(({ snip: _snip, ...s }) => ({
       ...withRevision(s), ...(starts[s.id] ? { since: starts[s.id] } : {}),
     }));
   });
@@ -419,7 +434,7 @@ export function swept(app: App, handed: Fresh[], ref?: string, allowed?: () => b
     const { userId } = hostAccount(app);
     const ids = skippedIds(app);
     const starts = skippedSince(app);
-    const live = new Map(liveSources(app, ids).map(r => [r.id, r]));
+    const live = new Map(liveSources(app, userId, ids).map(r => [r.id, r]));
     const done = new Set(handed.filter(s => {
       const current = live.get(s.id);
       return current && starts[s.id] === s.since && sameRevision(current, s.revision) &&

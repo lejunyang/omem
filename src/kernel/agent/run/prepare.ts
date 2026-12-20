@@ -271,7 +271,7 @@ export function prepareRun(
   if (!guestSpec) for (const t of input.addTools ?? []) tools.add(t);
   if (guest || input.guestTurn) tools.delete("collect_eval_case");
   const planChat = roleName === "assistant" && !spec && input.scene?.chat && !input.guestTurn && !input.shadow;
-  const planBatch = roleName === "ingest" && input.runId && !input.shadow;
+  const planBatch = input.runId && !input.shadow && extensions("decisionPlan").some(p => p.proposer === roleName);
   if (!planChat) tools.delete("save_decision_plan");
   if (!planBatch) tools.delete("propose_decision_plan");
   if (!planChat && !planBatch) tools.delete("read_decision_plan");
