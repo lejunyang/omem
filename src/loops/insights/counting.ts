@@ -163,6 +163,15 @@ export function matchesFilters(f: Normal, r: RunRow) {
     && (!f.model || aiOf(r).model === modelKey(f.model)) && (!f.backend || aiOf(r).profile === f.backend)
     && (!f.origin || originOf(r) === f.origin) && (!f.chat || r.place === f.chat);
 }
+/** 记录写下时，关联的运行可能在所选日期之前就已启动。 */
+export function runsById(c: Ctx, missing: string[]) {
+  const extra = new Map<string, RunRow>();
+  for (let i = 0; i < missing.length; i += 500) {
+    const ids = missing.slice(i, i + 500);
+    for (const r of all<RunRow>(c.app.db, `select ${RUN_COLUMNS} from runs where id in (${ids.map(() => "?").join(",")})`, ...ids)) if (c.visible(r)) extra.set(r.id, r);
+  }
+  return extra;
+}
 export function context(app: App, viewer: string, f: Normal): Ctx {
   const owner = viewer === OWNER;
   const allowed = accessibleSpaces(app, viewer);

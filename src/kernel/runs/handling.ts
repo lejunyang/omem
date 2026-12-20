@@ -34,6 +34,8 @@ export const HANDLERS = {
   meeting: "会后整理",
 } as const;
 export type Handler = keyof typeof HANDLERS;
+export type Verdict = "quiet" | "notify" | "answered" | "owner" | "escalate";
+export type VerdictEntry = "rule" | "watch" | "situation" | "mention";
 /**
  * Who answers a message, first to last. Someone @-ing the bot is answered where they asked (rules and
  * 关注 step aside, lark-bot.ts markAddressed / answeredDirectly); a rule that took the message comes before
@@ -61,13 +63,25 @@ const actorOf = (origin: string): Handler | null =>
   origin === "follow" ? "follow" : origin === "owner" ? "assistant" : origin === "problem" ? "watch" : origin === "meeting" ? "meeting" : null;
 export { actorOf as handlerOfOrigin };
 
-/** A path noted something from an event: what it decided, and the change or run it became. */
-export function noteHandling(app: App, h: { event: string; actor: Handler; decision: HandlingDecision; by?: string | null; runId?: string | null; changeId?: string | null; reason?: string | null; stage?: "deep" }) {
-  if (!h.event) return;
-  run(app.db, `insert into handled_messages(channel,message_id,rule,run_id,at,actor,decision,change_id,reason) values(?,?,?,?,?,?,?,?,?)
-    on conflict(channel,message_id) do update set decision = excluded.decision, change_id = coalesce(excluded.change_id, change_id),
+type LedgerNote = { event: string; actor: Handler | "situation"; verdict?: Verdict | null; by?: string | null; runId?: string | null; changeId?: string | null; reason?: string | null };
+function writeHandling(app: App, channel: string, h: LedgerNote, decision: HandlingDecision | null) {
+  run(app.db, `insert into handled_messages(channel,message_id,rule,run_id,at,actor,decision,change_id,reason,verdict) values(?,?,?,?,?,?,?,?,?,?)
+    on conflict(channel,message_id) do update set actor = excluded.actor, verdict = excluded.verdict, decision = excluded.decision, change_id = coalesce(excluded.change_id, change_id),
       run_id = coalesce(excluded.run_id, run_id), reason = coalesce(excluded.reason, reason), at = excluded.at`,
-    `handled:${h.actor}${h.stage ? `:${h.stage}` : ""}`, h.event, h.by ?? "", h.runId ?? null, now(), h.actor, h.decision, h.changeId ?? null, h.reason ? truncate(h.reason, 300) : null);
+    channel, h.event, h.by ?? "", h.runId ?? null, now(), h.actor, decision, h.changeId ?? null, h.reason ? truncate(h.reason, 300) : null, h.verdict ?? null);
+}
+
+/** A path noted something from an event: what it decided, and the change or run it became. */
+export function noteHandling(app: App, h: LedgerNote & { decision: HandlingDecision; stage?: "deep" }) {
+  if (!h.event) return;
+  // 持续跟进沿用关注的回复键。认领和页面按 channel 读，数据页按 actor 区分入口。
+  const actor = h.actor === "situation" ? "watch" : h.actor;
+  writeHandling(app, `handled:${actor}${h.stage ? `:${h.stage}` : ""}`, h, h.decision);
+}
+
+/** 只补结论。每条消息按入口、阶段和规则或关注分开记，保留已有的回复和让位记录。 */
+export function noteVerdict(app: App, h: { event: string; actor: VerdictEntry; stage: string; verdict: Verdict | null; runId?: string; by?: string }) {
+  writeHandling(app, `handled:${h.actor}:verdict:${h.stage}${h.by ? `:${h.by}` : ""}`, h, null);
 }
 
 /** A path stepped aside for an event: for whom, why. Once per path and event (the first reason stays). */
@@ -116,7 +130,8 @@ function fromRow(app: App, r: Row): Handling | null {
 export function handlingOf(app: App, event: string | MessageQuery): Handling[] {
   const id = typeof event === "string" ? event.replace(/^lark:/, "") : event.messageId;
   const key = typeof event === "string" ? `lark:${id}` : claimKey(event);
-  const out = all<Row>(app.db, "select * from handled_messages where message_id = ? order by at limit 40", id).map((r) => fromRow(app, r)).filter((h): h is Handling => !!h);
+  // 补记的结论不占处理记录的 40 个名额。
+  const out = all<Row>(app.db, "select * from handled_messages where message_id = ? and channel not like 'handled:%:verdict:%' order by at limit 40", id).map((r) => fromRow(app, r)).filter((h): h is Handling => !!h);
   const rules = ruleRecords();
   // 台账把持续跟进的信号规则也列作规则，按原消息和 follow 两种键查。现状如此，统一见后续切片。
   for (const { ruleId, at, direct, fired } of rules.history(app, key)) {
@@ -218,7 +233,7 @@ export function handlingOfLines(app: App, sourceId: string, from: number, to: nu
   const ids = [...new Set(lines.map((l) => l.message_id))];
   const marks = ids.map(() => "?").join(",");
   const had = new Set([
-    ...all<{ message_id: string }>(app.db, `select distinct message_id from handled_messages where message_id in (${marks}) and channel not like 'lark-bot%'`, ...ids).map((r) => r.message_id),
+    ...all<{ message_id: string }>(app.db, `select distinct message_id from handled_messages where message_id in (${marks}) and channel not like 'lark-bot%' and channel not like 'handled:%:verdict:%'`, ...ids).map((r) => r.message_id),
     ...ruleRecords().claimedKeys(app, ids.map(id => `lark:${id}`)).map(key => key.slice(5)),
   ]);
   const out: string[] = [];

@@ -10,7 +10,7 @@ import { audit } from "../../kernel/identity/permissions.ts";
 import { groupUserCount } from "../../kernel/channels/events.ts";
 import { ruleScope, ruleVisible } from "./visibility.ts";
 import { recordBrowserWatchResult } from "../../adapters/remote/watch/watch-results.ts";
-import { runActions } from "./actions.ts";
+import { noteRuleVerdict, runActions } from "./actions.ts";
 import { ruleAccount } from "./account.ts";
 import { aiJudge, eventSummary } from "./compile.ts";
 import { describe, evaluate, eventReader, type ChatBot } from "./conditions.ts";
@@ -172,6 +172,7 @@ async function consider(app: App, rule: Rule, e: RuleEvent) {
     const why = `由规则自己的回写引起（运行 ${own.runId} 以本人身份写了这篇），已跳过`;
     console.log(`[omem] 规则「${rule.name}」：${why}`);
     recordFiring(app, { ruleId: rule.id, eventKey: key, summary: eventSummary(e), judgedBy: "code", reason: why, results: [{ action: "skip", ok: true, detail: why, runId: own.runId }] }, { skipped: true });
+    noteRuleVerdict(app, rule, e, "skip", own.runId);
     return;
   }
   const waits = rule.trigger.waitMinutes > 0 || rule.trigger.unless.length > 0;
@@ -179,6 +180,7 @@ async function consider(app: App, rule: Rule, e: RuleEvent) {
   // conditions narrow it down now and the model looks at the discussion when it is time to act.
   const d = await judge(app, rule, e, { ai: waits ? false : undefined });
   if (!d.match) {
+    if (d.by !== "limit") noteRuleVerdict(app, rule, e, "miss");
     recordBrowserWatchResult(app, e, { status: d.by === "limit" ? "skipped" : "processed", matched: d.by === "limit" ? null : false,
       reason: d.reason || "规则条件未命中" }, rule.id);
     return;
@@ -238,6 +240,7 @@ async function act(app: App, rule: Rule, e: RuleEvent, key: string) {
   const skip = (why: string) => {
     recordBrowserWatchResult(app, e, { status: "skipped", matched: null, reason: why }, rule.id);
     recordFiring(app, { ruleId: rule.id, eventKey: key, summary: eventSummary(e), judgedBy: "code", reason: why, results: [{ action: "skip", ok: true, detail: why }] }, { skipped: true });
+    noteRuleVerdict(app, rule, e, "skip");
     return `跳过：${why}`;
   };
   const g = engagement(e, said);
@@ -249,8 +252,9 @@ async function act(app: App, rule: Rule, e: RuleEvent, key: string) {
     const limit = takeAiBudget(app, rule.id);
     if (limit) return skip(limit);
     const v = await aiJudge(app, rule, e, talk);
-    // Not a match is the usual answer for a model-judged rule: not logged, like before.
+    // 模型判为不匹配时只记结论，沿用原来的点火计数。
     if (!v?.match) {
+      if (v) noteRuleVerdict(app, rule, e, "miss");
       recordBrowserWatchResult(app, e, { status: "processed", matched: v ? false : null, reason: v?.reason ?? "模型没有给出判断" }, rule.id);
       return `模型判断不处理：${v?.reason ?? "没有给出判断"}`;
     }
@@ -275,6 +279,7 @@ async function continueFollowed(app: App, rule: Rule, f: Followed, e: RuleEvent)
     unfollowTopic(app, f.chatId, f.topicId);
     const why = "本人接手了这个话题，Agent 不再跟进";
     recordFiring(app, { ruleId: rule.id, eventKey: key, summary: eventSummary(e), judgedBy: "code", reason: why, results: [{ action: "skip", ok: true, detail: why }] }, { skipped: true });
+    noteRuleVerdict(app, rule, e, "skip");
     return;
   }
   const lane = `follow:${f.chatId}#${f.topicId}`;
@@ -284,6 +289,7 @@ async function continueFollowed(app: App, rule: Rule, f: Followed, e: RuleEvent)
   const { followUp } = await import("./actions.ts");
   const r = await followUp(app, rule, f, e, discussionText(e, said, 30, app.config.timezone), lane);
   recordFiring(app, { ruleId: rule.id, eventKey: key, summary: eventSummary(e), judgedBy: "code", reason: "Agent 跟进的话题有新消息", results: [r] });
+  if (r.ok) noteRuleVerdict(app, rule, e, r.action, r.runId);
 }
 
 type Decision = { match: boolean; by: "code" | "ai" | "code+ai" | "limit"; reason: string };

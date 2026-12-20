@@ -110,6 +110,9 @@ export async function larkPost(ctx: ToolContext, t: LarkTargetArgs, content: imp
     if (why) throw new HttpError(409, why);
   }
   const situation = situationOfRun(ctx.app, ctx.runId, ctx.userId);
+  const noteReply = (verdict: "answered" | null) => {
+    if (watched || situation) trial.noteBatchAction(ctx.app, getRun(ctx.app, ctx.runId!), verdict, { chatId: chat!, replyTo: target.replyTo });
+  };
   if (situation) {
     const { chats, draft } = situationChatScope(ctx.app, situation);
     if (!chat || !chats.includes(chat)) throw new HttpError(403, "本次任务不能往这个飞书会话发消息：这一次的群或回复档已改");
@@ -117,11 +120,13 @@ export async function larkPost(ctx: ToolContext, t: LarkTargetArgs, content: imp
   }
   if (situation && getContext(ctx.app, situation.contextId)?.knobs.reply === "shadow") {
     recordSituationMark(ctx.app, situation, "shadow", { content, target, evidence: ("text" in originalContent ? originalContent.text : "markdown" in originalContent ? originalContent.markdown : "post" in originalContent ? originalContent.post.markdown : JSON.stringify(originalContent)) }, ctx.runId);
+    noteReply(null);
     return "已记录为影子回复，没有发到群里。";
   }
   if (watched && textual && (ctx.larkDraft || trial.mustDraft(ctx.app, watched, target.replyTo))) {
     // A card only the owner sees, editable, and what they decide is learned from.
     await trial.draftWatchReply(ctx.app, { contextId: watched.id, chatId: chat!, runId: ctx.runId ?? null, target, content, delivery });
+    noteReply(null);
     const to = watched.userId === OWNER ? "本人" : userName(ctx.app, watched.userId);
     return `已作为草稿发给${to}确认（只有${to}看得到，还没有发出）。${skippedNote}`;
   }
@@ -139,9 +144,11 @@ export async function larkPost(ctx: ToolContext, t: LarkTargetArgs, content: imp
     });
     const sent = await send.sendLark({ userId: ownerTarget }, { card });
     send.recordInteraction(ctx.app, { messageId: sent.messageId, chatId: null, conversationId: runThread(ctx), runId: ctx.runId, purpose: "draft", allowed: [ownerTarget], payload: { target, content, delivery, ...(situation && { situationChat: chat }) } });
+    noteReply(null);
     return `已作为草稿发给${member ? userName(ctx.app, member) : "本人"}确认（还没有发出）。${skippedNote}`;
   }
   const sent = await send.deliverLark({ ...target, runId: ctx.runId ?? null, conversationId: runThread(ctx) }, content, delivery);
+  noteReply("answered");
   if (situation) recordSituationMark(ctx.app, situation, "first-response", { messageId: sent.messageId, elapsedMs: Date.now() - Date.parse(situation.startedAt), by: "bot" }, ctx.runId);
   if (watched) try { trial.noteAutoReply(ctx.app, watched, chat!, sent.messageId, content, target.replyTo); } catch {}
   // A rule's silent agent that spoke in a topic follows it: replies there come back to it.

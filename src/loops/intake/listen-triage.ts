@@ -9,7 +9,7 @@ import { createRun, getRun, queuedInLane, runUser, updateQueuedRun, type RunCont
 import { addMessage, findThread } from "../../kernel/agent/session/threads.ts";
 import { contextOfConversation, type ListenContext } from "./listen.ts";
 import { listenRunInput, memberRunBlock, noteSkip } from "./listen-member.ts";
-import { briefText } from "./watch-trial.ts";
+import { briefText, noteBatchVerdict } from "./watch-trial.ts";
 import { watchChannel } from "./channel-points.ts";
 
 /**
@@ -209,6 +209,8 @@ export async function runListenTriage(ctx: RunContext) {
     const mine = d.handle && d.messages?.length ? rows.filter((x) => d.messages!.includes(String(x.meta.externalId ?? x.id))) : d.handle ? rows : [];
     const keep = d.handle && !mine.length ? rows : mine;
     const left = rows.filter((x) => !keep.includes(x));
+    noteBatchVerdict(app, c, keep, "triage", "escalate", r.id);
+    noteBatchVerdict(app, c, left, "triage", "quiet", r.id);
     if (left.length) addMessage(app, c.conversationId!, "assistant", `（分诊跳过这 ${left.length} 条：${truncate(d.reason, 300)}）`, r.id, { replyTo: left.map((x) => x.id), prefiltered: true, triaged: r.id });
     if (!keep.length) continue;
     markTriaged(app, keep, r.id);

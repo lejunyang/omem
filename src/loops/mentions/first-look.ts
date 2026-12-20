@@ -1,6 +1,6 @@
 import type { App } from "../../core/app.ts";
 import { createRun, getRun, setRunOutput, type Run } from "../../kernel/agent/run/runs.ts";
-import { noteHandling as noteLedger, noteYield } from "../../kernel/runs/handling.ts";
+import { noteHandling as noteLedger, noteVerdict, noteYield } from "../../kernel/runs/handling.ts";
 import { notify } from "../../kernel/asks/notify.ts";
 import { requireHostRun } from "../../kernel/identity/space-jobs.ts";
 import { truncate } from "../../core/util.ts";
@@ -106,17 +106,22 @@ export async function settleMentionLook(app: App, r: Run, input: FirstLookInput,
   const { userId } = requireHostRun(app, r.id);
   const m = input.mention!;
   const ml = input.mentionLook!;
+  const recordOutcome = () => {
+    for (const x of messages) noteVerdict(app, { event: x.id, actor: "mention", stage: "first-look", verdict: o.outcome, runId: r.id });
+  };
   // A rule took the messages while this looked (the rules were handed them later): it handles them, nothing from here.
   const rule = ml.input.returned ? null : ruleTook(app, userId, m);
   if (rule) {
+    recordOutcome();
     for (const x of messages) noteYield(app, { event: x.id, actor: "mention", to: `规则「${rule.rule}」`, reason: `帮你回复看的时候规则${rule.waiting ? "接下了" : "处理了"}这条消息`, runId: r.id });
     return { to: "none", why: [`规则「${rule.rule}」${rule.waiting ? "接下了" : "处理了"}这条消息，这里不再提醒`] };
   }
   if (o.outcome === "quiet") {
-    for (const x of messages) noteLedger(app, { event: x.id, actor: "mention", decision: "ignored", runId: r.id, reason: `帮你回复：不用告诉本人${o.text ? `（${truncate(o.text, 120)}）` : ""}` });
+    for (const x of messages) noteLedger(app, { event: x.id, actor: "mention", decision: "ignored", verdict: o.outcome, runId: r.id, reason: `帮你回复：不用告诉本人${o.text ? `（${truncate(o.text, 120)}）` : ""}` });
     return { to: "none", why: ["帮你回复认为对方不用回、本人也不用知道，没有提醒"] };
   }
   if (o.outcome === "escalate") {
+    recordOutcome();
     const deep = handOffMentionLook(app, input, lookedText(o, results));
     if (!deep) return { to: "none", why: ["消息已经不在了，没有接着查"] };
     return { to: "none", why: ["答不完：交给处理者接着查，查完再提醒"], deep };
@@ -161,8 +166,10 @@ export async function settleMentionLook(app: App, r: Run, input: FirstLookInput,
     });
   } catch (e) {
     if (ask) (await import("../../kernel/asks/asks.ts")).cancelAsk(app, ask.id, "提醒没有发出");
+    recordOutcome();
     return { to: "none", why: [`提醒没有发出：${truncate((e as Error).message, 120)}`] };
   }
-  if (!self) for (const x of messages) noteLedger(app, { event: x.id, actor: "mention", decision: o.outcome === "owner" ? "handed" : "drafted", runId: r.id, reason: o.outcome === "owner" ? "帮你回复：要本人定" : `帮你回复给本人看了${draft ? "，附了拟好的回复" : ""}` });
+  if (self) recordOutcome();
+  else for (const x of messages) noteLedger(app, { event: x.id, actor: "mention", decision: o.outcome === "owner" ? "handed" : "drafted", verdict: o.outcome, runId: r.id, reason: o.outcome === "owner" ? "帮你回复：要本人定" : `帮你回复给本人看了${draft ? "，附了拟好的回复" : ""}` });
   return { to: "dm", why: self ? ["你已经在那里自己回了：不附回复草稿，结论放进汇总"] : draft || o.outcome === "owner" ? [] : ["本人没开回复对方，回复写在提醒里"] };
 }

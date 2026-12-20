@@ -15,7 +15,7 @@ import { findItem, isClosed, upsertItem } from "../../context/items/store.ts";
 import { addLocalMaterials, addMaterials } from "../../context/items/work/materials.ts";
 import { evaluate, eventReader } from "../rules/conditions.ts";
 import type { RuleEvent } from "../rules/types.ts";
-import { HANDLERS, messageClaims, noteYield } from "../../kernel/runs/handling.ts";
+import { HANDLERS, messageClaims, noteVerdict, noteYield } from "../../kernel/runs/handling.ts";
 import { DEFAULT_ACTIVE, DEFAULT_PER_DAY, DEFAULT_WINDOW_MINUTES, HARD_ACTIVE, HARD_PER_DAY } from "./limits.ts";
 import { activeSituation, requireSituation } from "./settings.ts";
 import { backfillWatch, forgetWatch } from "./watch.ts";
@@ -232,7 +232,11 @@ export function routeSituation(app: App, c: ListenContext, e: RuleEvent, ruleId:
           i = undefined;
         }
       }
-      if (!i && !starts) { mark(null); return { detail: "和正在进行的各次跟进都不相关" }; }
+      if (!i && !starts) {
+        mark(null);
+        noteVerdict(app, { event: e.message?.id ?? key, actor: "situation", stage: "route", by: c.id, verdict: "quiet" });
+        return { detail: "和正在进行的各次跟进都不相关" };
+      }
     }
     const fast = await import("./first-look.ts");
     const latest = requireSituation(app, c.userId, c.id);
@@ -252,6 +256,7 @@ export function routeSituation(app: App, c: ListenContext, e: RuleEvent, ruleId:
       ...(lookRun ? { situationLookRun: lookRun } : {}),
       ...(e.chat ? { chatId: e.chat.id, ...(e.message?.topicId ? { topicId: e.message.topicId } : {}) } : {}) });
     mark(i);
+    noteVerdict(app, { event: e.message?.id ?? key, actor: "situation", stage: starts ? "new" : "merge", by: c.id, runId: runId ?? undefined, verdict: null });
     if (e.message) run(app.db, "insert or ignore into situation_seen(context_id,key,instance_id,at) values(?,?,?,?)", i.id, key, i.id, now());
     if (runId) touchSituation(app, i);
     if (starts) tellStart(app, i, latest, e, text);

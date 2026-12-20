@@ -79,7 +79,7 @@ describe("两种库同样的结果", () => {
   it("同名表别名只在当前查询可见，相关子查询可以引用外层的 JSON 列", () => {
     same(`select length(t.opened) n from search_log t where t.id='j1'
       and exists(select 1 from kv k where length(t.opened)>0)
-      and exists(select 1 from kv t where t.key='asks_fts_cursor')`, [{ n: 10 }]);
+      and exists(select 1 from kv t where t.key='item_expiry_since')`, [{ n: 10 }]);
     same(`with t as (select 'default' create_ms)
       select coalesce(json_extract('{"s":"text"}','$.s'), t.create_ms) v from t
       where not exists(select 1 from lark_messages t where t.create_ms < 0)`, [{ v: "text" }]);
