@@ -7,6 +7,7 @@ import { extend } from "../kernel/modules/extension-points.ts";
 import { contextActive } from "../kernel/modules/context-state.ts";
 import { restoreReading } from "../context/sources/jobs/ingest.ts";
 import { ingestPlan, ingestChatIds, resolvePlanChat } from "../context/sources/ingest-plan.ts";
+import { heartbeatPlan } from "../loops/supervise/heartbeat-plan.ts";
 import { groupUserCount } from "../context/sources/intake/chat-copies.ts";
 import "../loops/flows/ports/item-heartbeat.ts";
 import { itemsFollowing } from "../loops/flows/follow/sources.ts";
@@ -68,7 +69,11 @@ extend("rules", "ingestRulesNaming", rulesNaming);
 extend("situations", "ingestChatWatch", situationReason);
 extend("sources", "ingestLinked", restoreReading);
 extend("sources", "groupUserCount", groupUserCount);
-extend("sources", "decisionPlan", { plan: ingestPlan, chatIds: ingestChatIds, resolveChat: resolvePlanChat });
+extend("sources", "decisionPlan", {
+  task: ingestPlan.task, plan: () => ingestPlan, proposer: "ingest", label: "精读轻判", chatIds: ingestChatIds, resolveChat: resolvePlanChat,
+});
+// 普通巡检和材料一起常驻，关闭简报与长任务后仍会运行。
+extend("sources", "decisionPlan", { ...heartbeatPlan, resolveChat: resolvePlanChat });
 
 // The wiki module (src/context/wiki/module.ts): its tools in the order the core had them, and its two proposal kinds.
 registerPageReadTools();

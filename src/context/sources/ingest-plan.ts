@@ -25,11 +25,12 @@ function planChatId({ uri, meta }: ChatSource): string {
 }
 
 /** 同一会话的副本和按月保存的历史只算一次。回放也能用已删除材料留下的地址。 */
-export function ingestChatIds(app: App, sourceIds: string[]): string[] {
+export function ingestChatIds(app: App, sourceIds: string[], requireAll = false): string[] {
   const chats = new Set<string>();
   for (const id of sourceIds) {
     const source = one<ChatSource>(app.db, "select uri,meta from sources where kind='chat' and id=?", id);
     if (source) chats.add(planChatId(source));
+    else if (requireAll) return [];
   }
   return [...chats];
 }

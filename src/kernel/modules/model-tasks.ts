@@ -37,6 +37,8 @@ const coreTasks: readonly ModelTask[] = [
   { id: "note-review:note-reviewer", label: "标注复核", lane: "P2" },
   { id: "thread-summary:summarizer", label: "会话摘要", lane: "P2" },
   { id: "heartbeat", label: "心跳巡检预筛", lane: "P2" },
+  { id: "heartbeat-precheck", label: "巡检预查", lane: "P2", onNoJudge: "hold" },
+  { id: "heartbeat-precheck-replay", label: "巡检预查方案回放", lane: "P3" },
   { id: "heartbeat:heartbeat", label: "心跳巡检", lane: "P2", onNoJudge: "hold" },
   { id: "triage:triager", label: "存量材料分级", lane: "P3" },
   { id: "digest:distiller", label: "存量材料精读", lane: "P3" },

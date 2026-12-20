@@ -31,7 +31,7 @@ export const CODE_STARTERS = ["delegate_code", "review_branch", "continue_code_r
 
 /** Local conversation work. The writes require run_agent; none are lent to workers. */
 export const WORK_BOARD_TOOLS = ["dispatch_work", "work_status", "work_review", "work_cancel"];
-// 只给主助手对话和精读批次。它们是可选工具，不属于角色必须交结果的 ROLE_TOOLS。
+// 只给主助手对话、精读和巡检。它们是可选工具，不属于角色必须交结果的 ROLE_TOOLS。
 export const DECISION_PLAN_TOOLS = ["read_decision_plan", "save_decision_plan", "propose_decision_plan"];
 export const WEB_TOOL_NAMES = ["web_search", "web_read", "web_research", "web_research_status"] as const;
 

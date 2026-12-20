@@ -35,7 +35,7 @@ function withDecision(app: ReturnType<typeof testApp>, probability: number, seen
 
 it("shows the decision model the items, each new source with a piece of it, and which source an item came from", () => {
   const { app, waiting, fresh } = setup();
-  const m = gateMaterial(app, [waiting], fresh, [{ title: "简报 · 周一" }]);
+  const m = gateMaterial(app, waiting.userId, [waiting], fresh, [{ title: "简报 · 周一" }]);
   expect(m["关注和等待中的事项"]).toContain("[等待] 等小王补齐审计材料（等 小王）");
   const lines = m["上次巡检以来的新材料"].split("\n");
   // Where a waited-for item came from goes first, with the end of the chat (its newest lines).
