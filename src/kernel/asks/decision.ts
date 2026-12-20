@@ -169,6 +169,8 @@ async function decideQuestions(app: App, material: Material, questions: Question
       if (!opts.probe) down.delete(choiceKey(s));
       if (keyPaused(app, s.provider, s.model)) clearOutOfQuota(app, `key:${s.provider}`, s.model);
       const via = passed.length ? `${by}；${passed.join("、")}没答上，换了一个` : by;
+      // 场景门槛只看选中项的概率。把是非题当单选题回答的模型还会给独立的 confidence。
+      if (opts.planVotes && opts.scenes) for (const answer of Object.values(answers)) answer.confidence = null;
       return Object.fromEntries(Object.entries(answers).map(([name, answer]) => [name, { ...answer, by: via }]));
     } catch (e) {
       if (e instanceof DecisionBudgetHeld) throw e;
@@ -187,7 +189,7 @@ async function decideQuestions(app: App, material: Material, questions: Question
       }
     }
   }
-  if (opts.planVotes && passed.length) {
+  if (!single && opts.planVotes && passed.length) {
     for (const [name] of questions) opts.planVotes.push({ name, tier: tierModel?.tier ?? null, shadow: tierModel?.shadow ?? false,
       answer: { choice: "", probabilities: {}, by: passed.at(-1)!, confidence: null } });
   }
@@ -244,7 +246,7 @@ function pauseAfter(app: App, s: Usable, e: unknown) {
 }
 
 async function ask(app: App, s: Usable, material: Material, questions: Questions, signal: AbortSignal, media: DecisionMediaInput, single: boolean, deadline: number, opts: DecisionOptions, trial: boolean) {
-  const request = { app, deadline, task: opts.task, trial, partial: !!opts.planVotes };
+  const request = { app, deadline, task: opts.task, trial, partial: !single && !!opts.planVotes };
   if (s.provider === "startlux") return startlux({ ...request, provider: s.provider, model: s.model }, material, questions, signal, single);
   const p = app.config.ai.providers.find((x) => x.id === s.provider)!;
   const key = keyOf(p.id, app.home);
