@@ -200,6 +200,7 @@ export async function runCli(profile: AgentProfile, req: AgentRequest, emit: (e:
       req.signal?.removeEventListener("abort", onAbort);
       line(buffer);
       if (req.signal?.aborted) reject(new Error("CANCELLED"));
+      else if (usage.failure()) reject(usage.failure());
       else if (failure) reject(new Error(failure));
       else if (code !== 0 && !text) reject(sandboxStartError(accountOf(profile), stderr) ?? new Error(`Agent 退出码 ${code}\n${stderr.slice(-800)}`));
       else resolve();

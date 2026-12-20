@@ -85,7 +85,7 @@ export function noteProviderError(app: App, provider: string, status: number, c:
   const e: RelayError = { at: now, status, ...c, backend: profile?.id ?? "" };
   s.errors = [...s.errors.filter((x) => now - x.at < HOUR).slice(-199), e];
   const what = `${c.code || status}${c.message ? `：${c.message}` : ""}`;
-  if (profile && c.kind === "rate") markDown(app, profile, `提供方限流（${what}）`, now, "backend", 60_000);
+  if (profile && c.kind === "rate" && c.code !== "omem_request_tpm") markDown(app, profile, `提供方限流（${what}）`, now, "backend", 60_000);
   if (c.kind === "daily" || c.kind === "quota" || c.kind === "auth") {
     if (profile) markOutOfQuota(app, profile, what, new Date(now), resumeAt(app, c.kind, now), false);
     // Something the owner has to do (top up, raise the limit, a new key): said once in a while, not per request.
@@ -250,7 +250,12 @@ export async function relayRequest(app: App, req: FastifyRequest, reply: Fastify
     if (oversized) {
       const why = oversizedText(fields!.model, oversized);
       activity?.(why);
-      c.message = [c.message, why].filter(Boolean).join(" ");
+      // A 429 would make the backend resend the same body. Some clients return
+      // a 400 as a successful text answer, so also fail this specific prompt.
+      if (report) client?.usage?.refuse(report, agentRunError(why, "rate-limit"));
+      const code = "omem_request_tpm";
+      if (!client?.replay) noteProviderError(app, provider, r.status, { kind: "rate", code, message: why }, report ? undefined : profile);
+      return reply.code(400).header("x-omem-relay-status", String(r.status)).send({ error: { code, message: why, type: "invalid_request_error" } });
     } else if (minuteRetriesExhausted) {
       activity?.(MINUTE_LIMIT_EXHAUSTED);
       c.message = [c.message, MINUTE_LIMIT_EXHAUSTED].filter(Boolean).join(" ");
