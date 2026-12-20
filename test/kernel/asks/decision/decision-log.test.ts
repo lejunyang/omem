@@ -6,6 +6,7 @@ import { Command } from "commander";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { App } from "../../../../src/core/app.ts";
 import { setKey } from "../../../../src/kernel/agent/ai/ai-keys.ts";
+import * as general from "../../../../src/kernel/agent/backends/oneshot.ts";
 import { all, one, run } from "../../../../src/core/db.ts";
 import { decideScene, decisionReport, describeScene, labelDecisions, recordDecisionSweep, replayDecisions, type DecisionRow, type DecisionScene } from "../../../../src/kernel/asks/decision-log.ts";
 import { resetDecisionCooldownForTests, setDecisionFetchForTests, type DecisionQuestion } from "../../../../src/kernel/asks/decision.ts";
@@ -102,18 +103,19 @@ describe("决策门槛和记录", () => {
 
 it("分诊采用改判动作，直接答复也受门槛约束；交给谁仍是普通判断", async () => {
   const app = setup();
+  const askModel = vi.spyOn(general, "askModel").mockResolvedValue(null);
   fake("ignore", { ignore: 0.58, notify: 0.3, handle: 0.12 });
   const t = await triage(app, { 材料: "虚构提问" }, { needProgress: false, ref: "mention-demo" });
   expect(t.action).toBe("notify");
   expect(t.reason).toContain("把握 0.58，不到 0.6，按「简短提醒」处理");
-  setDecisionFetchForTests(async (_url, init) => {
-    const q = JSON.parse(String(init!.body)).questions[0];
-    if (q.type === "predicate") return new Response(JSON.stringify({ answers: [{ type: "predicate", name: "q", probability: 0.65 }] }));
-    return new Response(JSON.stringify({ answers: [{ type: "choice", name: "q", choice: "handle", probabilities: [{ value: "handle", probability: 0.9 }] }] }));
-  });
+  setDecisionFetchForTests(async () => Response.json({ answers: [
+    { type: "choice", name: "triage", choice: "handle", probabilities: [{ value: "handle", probability: 0.9 }] },
+    { type: "predicate", name: "progress", probability: 0.65 },
+  ] }));
   const handle = await triage(app, { 材料: "虚构提问" }, { needProgress: true, ref: "mention-demo" });
   expect(handle.action).toBe("handle"); expect(handle.canProgress).toBe(false);
   expect(handle.reason).toContain("不到 0.7，按「要本人定」处理");
+  expect(askModel).not.toHaveBeenCalled();
   expect(all<{ scene: string; ref: string }>(app.db, "select scene, ref from decisions")).toEqual([
     { scene: "triage", ref: "mention-demo" }, { scene: "triage", ref: "mention-demo" }, { scene: "progress", ref: "mention-demo" },
   ]);

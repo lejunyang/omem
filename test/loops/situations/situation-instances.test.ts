@@ -19,8 +19,12 @@ const event = (id: string, chat = "oc_demo"): RuleEvent => ({ key: id, kind: "me
 const make = async (app: ReturnType<typeof testApp>, knobs = {}) => (await saveSituation(app, "owner", { name: "项目 A 跟进", note: "调查问题", rule: { trigger: { event: "message", once: "event", waitMinutes: 0, unless: [] }, judge: "code", conditions: { field: "message.text", op: "contains", value: "问题" } }, knobs: { batchMinutes: 0, ...knobs } })).context;
 
 describe("持续跟进每条规则的窗口和按群分次", () => {
-  it("归属和影子档单列，持续跟进的快看按最后的判断记账", async () => {
+  it.each([
+    ["旧做法单列影子档", "legacy", null],
+    ["共用阶梯记录影子档结论", "shared", "answered"],
+  ] as const)("%s，持续跟进的快看按最后的判断记账", async (_, ladder, shadowVerdict) => {
     const app = testApp();
+    app.config.firstLook.ladder = ladder;
     testLarkConfig(app).ownerOpenId = "ou_demo";
     const send = vi.fn(async () => ({ code: 0, data: { message_id: "om_card" } }));
     setLarkClient({ im: { message: { create: send } } } as never);
@@ -45,7 +49,7 @@ describe("持续跟进每条规则的窗口和按群分次", () => {
         };
         const look = createRun(app, { kind: "first-look", title: c.name, input, userId: i.userId });
         await deliverFirst(app, look, input, input.messages, { outcome: id === "shadow" ? "answered" : id, text: "周一验收", by: "model" });
-        expect(verdicts(id)).toEqual([{ actor: "situation", verdict: id === "shadow" ? null : id }]);
+        expect(verdicts(id)).toEqual([{ actor: "situation", verdict: id === "shadow" ? shadowVerdict : id }]);
       }
       expect(send).toHaveBeenCalledTimes(3);
     } finally {
