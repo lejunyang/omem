@@ -230,25 +230,7 @@ function rebuildHead(cat: Catalog, head: string, w: WikiData, patched: string, w
       if (own?.sourceId) add({ key: `src:${r.id}`, title: r.title, kind: "source", sourceId: r.id, parent: own.key });
       else add({ ...p.leaf, parent });
     }
-    // Nodes nobody captured, as `build` adds them: a round goes through `wiki_nodes` in order, and a node is
-    // added when what it hangs under is there by then (one added earlier in the same round counts).
-    const kids = wikiKids(w);
-    const heap = new MinHeap<WikiKid>((a, b) => a.i - b.i);
-    for (const k of made) for (const c of kids.get(k) ?? []) heap.push(c);
-    let next: WikiKid[] = [];
-    for (let round = 0; round < 64 && heap.size; round++) {
-      while (heap.size) {
-        const c = heap.pop()!;
-        const key = `wn:${c.n.token}`;
-        if (cat.nodes.has(key)) continue;
-        const ws = c.n.wiki_space_id!;
-        const from = ws === headW ? headHost : hostFor(ws);
-        add({ key, title: nodeTitle(c.n), kind: "wiki-node", parent: greyParent(c.n), uncaptured: true, ...(from ? { url: `${from}/wiki/${c.n.token}` } : {}) });
-        for (const d of kids.get(key) ?? []) (d.i > c.i ? heap : next).push(d);
-      }
-      for (const d of next) heap.push(d);
-      next = [];
-    }
+    addUncaptured(cat, w, made, ws => ws === headW ? headHost : hostFor(ws), add);
   } catch (e) {
     if (e instanceof Tangled) return "知识库互相挂靠";
     throw e;
@@ -271,6 +253,27 @@ function rebuildHead(cat: Catalog, head: string, w: WikiData, patched: string, w
   // Where it sits among the top folders depends on when it was made there: only without an equal neighbour.
   if (top && !insert(cat, top)) return "同级排序相同";
   return mine.filter((r) => r.id !== patched && cat.nodeOf.get(r.id) !== chainBefore.get(r.id)).map((r) => r.id);
+}
+
+/** Follow only children of nodes in this space. Preserve wiki_nodes order and the original 64 passes:
+ * a child before its parent in insertion order becomes eligible on the following pass. */
+export function addUncaptured(cat: Catalog, w: WikiData, parents: Iterable<string>,
+  hostFor: (space: string) => string | undefined, add: (node: Omit<CatalogNode, "sort">) => void) {
+  const kids = wikiKids(w);
+  const heap = new MinHeap<WikiKid>((a, b) => a.i - b.i);
+  for (const k of parents) for (const c of kids.get(k) ?? []) heap.push(c);
+  for (let round = 0; round < 64 && heap.size; round++) {
+    const next: WikiKid[] = [];
+    while (heap.size) {
+      const c = heap.pop()!;
+      const key = `wn:${c.n.token}`;
+      if (cat.nodes.has(key)) continue;
+      const from = hostFor(c.n.wiki_space_id!);
+      add({ key, title: nodeTitle(c.n), kind: "wiki-node", parent: greyParent(c.n), uncaptured: true, ...(from ? { url: `${from}/wiki/${c.n.token}` } : {}) });
+      for (const d of kids.get(key) ?? []) (d.i > c.i ? heap : next).push(d);
+    }
+    for (const d of next) heap.push(d);
+  }
 }
 
 /** A min-heap (the next node of a round in `wiki_nodes` order). */

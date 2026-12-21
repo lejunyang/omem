@@ -1,19 +1,31 @@
 import { dirname, join, relative, sep } from "node:path";
+import { isDeepStrictEqual } from "node:util";
 import { restrictedSourceFilter } from "../../identity/visibility.ts";
 import { spacesWithCapability } from "../../identity/capabilities.ts";
-import { canReadRun } from "../../identity/permissions.ts";
+import { runAudience } from "../../identity/permissions.ts";
 import type { App } from "../../../core/app.ts";
-import { all } from "../../../core/db.ts";
+import { all, one } from "../../../core/db.ts";
 import { listSpaces } from "../../../core/spaces.ts";
 import { accessibleSpaces } from "../../../core/users.ts";
-import { publishedArtifactLinks } from "../run/artifacts.ts";
+import { extensions } from "../../modules/extension-points.ts";
+import { SandboxStartError } from "./sandbox.ts";
+import type { SandboxAssets, SandboxScope } from "./sandbox-assets.ts";
 import { canonical } from "./own-sandbox.ts";
 
-export function sandboxData(app: App, user: string) {
+declare module "../../modules/extension-points.ts" {
+  interface ExtensionPoints {
+    sandboxAssets: (app: App, scope: SandboxScope) => Promise<SandboxAssets>;
+  }
+}
+
+type Roots = { data: string; spaces: string[] | null; repos: Record<string, boolean> };
+export type SandboxData = Roots & SandboxAssets;
+
+function sandboxRoots(app: App, user: string): Roots {
   const data = canonical(app.home);
   const allowed = accessibleSpaces(app, user);
   const known = listSpaces(app);
-  const spaces = allowed && known.map(s => s.id).filter(id => allowed.includes(id));
+  const spaces = allowed && known.map(s => s.id).filter(id => allowed.includes(id)).sort();
   const roots = new Map<string, boolean>();
   const repoDir = join(data, "repos");
   const pulled = join(repoDir, "pulled");
@@ -32,28 +44,40 @@ export function sandboxData(app: App, user: string) {
     const root = join(pulled, copy.checkout);
     if (dirname(root) === pulled && canonical(root) === root) grantRepo(root, copy.space_id);
   }
-  const grants = all<{ id: string; space_id: string | null; run_id: string }>(app.db,
-    "select id, space_id, run_id from run_artifacts" + (spaces ? " where space_id in (select value from json_each(?))" : ""),
-    ...(spaces ? [JSON.stringify(spaces)] : []));
-  const runs = new Map<string, boolean>();
-  const artifacts = grants.filter(a => {
-    if (!spaces) return true;
-    if (!runs.has(a.run_id)) runs.set(a.run_id, canReadRun(app, user, a.run_id));
-    return runs.get(a.run_id);
-  }).map(a => a.id);
-  // Only host-indexed source references confer access. Documents requiring an external
-  // permission check stay behind the existing source API.
-  let files: string[] = [];
-  if (spaces) {
-    const readable = spacesWithCapability(app, user, "sources.view");
-    const restricted = restrictedSourceFilter(app, user);
-    files = all<{ name: string; variant: string | null }>(app.db, `select distinct f.name, v.file variant
-      from stored_file_refs f join sources on sources.id=f.target join spaces s on s.id=sources.space_id
-      left join file_variants v on v.original=f.name and v.status='done'
-      where f.origin in ('sources','lark_messages') and sources.deleted_at is null and ${restricted.sql}
-      and sources.space_id in (select value from json_each(?))
-      and (sources.kind != 'doc' or (coalesce(json_extract(s.settings,'$.larkAccess'),0)=0 and sources.visibility != 'lark-access'))`,
-      ...restricted.params, JSON.stringify(spaces.filter(s => !readable || readable.includes(s)))).flatMap(row => row.variant ? [row.name, row.variant] : [row.name]);
-  }
-  return { data, spaces, repos: Object.fromEntries(roots), artifacts, artifactLinks: publishedArtifactLinks(app, artifacts), files };
+  return { data, spaces, repos: Object.fromEntries(roots) };
+}
+
+function sandboxScope(app: App, user: string, { spaces }: Roots): SandboxScope {
+  if (!spaces) return null;
+  const readable = spacesWithCapability(app, user, "sources.view");
+  const viewer = runAudience(app, user);
+  viewer?.spaces.sort();
+  viewer?.ownSpaces?.sort();
+  return {
+    spaces, viewer, restricted: restrictedSourceFilter(app, user),
+    readable: readable ? spaces.filter(s => readable.includes(s)) : spaces,
+  };
+}
+
+/** Planning is synchronous, including for runs that reconnect without launching a process.
+ * Only a new launch needs to enumerate publications. Its probe and command share one result. */
+export function sandboxData(app: App, user: string): SandboxData | (Roots & { load(): Promise<SandboxData> }) {
+  const roots = sandboxRoots(app, user);
+  if (!one(app.db, "select 1 from run_artifacts limit 1") &&
+      (!roots.spaces || !one(app.db, "select 1 from stored_file_refs where origin in ('sources','lark_messages') limit 1")))
+    return { ...roots, files: [], artifacts: [], artifactLinks: {} };
+
+  const scope = sandboxScope(app, user, roots);
+  return { ...roots, async load() {
+    const read = extensions("sandboxAssets")[0];
+    if (!read) throw new SandboxStartError("沙箱的只读查询未注册");
+    let assets: SandboxAssets;
+    try { assets = await read(app, scope); }
+    catch (error) { throw new SandboxStartError("沙箱读取附件和产物失败：" + (error as Error).message); }
+    // A queued request must not mount files under a space or role grant revoked while it waited.
+    const current = sandboxRoots(app, user);
+    if (!isDeepStrictEqual(current, roots) || !isDeepStrictEqual(sandboxScope(app, user, current), scope))
+      throw new SandboxStartError("准备沙箱期间可读范围已变化");
+    return { ...roots, ...assets };
+  } };
 }

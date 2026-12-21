@@ -15,6 +15,7 @@ import { searchPhases, searchStage } from "./trace.ts";
 import type { BrowserContextJob } from "./browser/browser-context-worker.ts";
 
 export type ReadJob =
+  | { op: "sandbox-assets"; scope: import("../../kernel/agent/sandbox/sandbox-assets.ts").SandboxScope }
   | { op: "text-query"; kind: import("./text-index.ts").TextKind; args: import("./text-index.ts").TextQuery; stage: string }
   | { op: "ask-vectors"; vector: Float32Array; options: import("./asks/ask-vectors.ts").AskVectorOptions }
   | { op: "memory-vectors"; vector: Float32Array; sql: string; params: SQLInputValue[]; threshold: number; limit: number; exclude?: Set<string>; passiveAt?: string }
@@ -153,11 +154,12 @@ export class ReadProcess {
   }
 }
 
-type Lane = "sql" | "vector" | "rerank" | "embedding";
+type Lane = "sql" | "vector" | "rerank" | "embedding" | "sandbox" | "documents";
 const cpus = availableParallelism();
 // SQLite readers can run in parallel. Limit local reranking to two model instances and keep one
 // copy of the vector matrices and one background embedding worker.
-const laneSizes = { sql: Math.min(4, Math.max(2, Math.floor(cpus / 16))), rerank: 2, vector: 1, embedding: 1 };
+// Document imports and sandbox startup must not queue each other or interactive text queries.
+const laneSizes = { sql: Math.min(4, Math.max(2, Math.floor(cpus / 16))), rerank: 2, vector: 1, embedding: 1, sandbox: 1, documents: 1 };
 
 class ReadPool {
   private readonly workers: ReadProcess[] = [];

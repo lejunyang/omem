@@ -500,8 +500,8 @@ export async function crawlLoop(app: App, id: string) {
 async function readCrawl(app: App, id: string) {
   const { findLarkDoc, importLarkDocument, relinkParent } = await import("./lark-docs.ts");
   // The space's copy of a page: by its wiki link, or by the document behind it (a /docx/ copy).
-  const captured = (c: WikiCrawl, url: string, node: WikiNode) =>
-    !!(findLarkDoc(app, c.spaceId, url) ?? (node.objToken ? findLarkDoc(app, c.spaceId, `${new URL(url).origin}/docx/${node.objToken}`) : undefined));
+  const captured = async (c: WikiCrawl, url: string, node: WikiNode) =>
+    !!(await findLarkDoc(app, c.spaceId, url) ?? (node.objToken ? await findLarkDoc(app, c.spaceId, `${new URL(url).origin}/docx/${node.objToken}`) : undefined));
   let inBatch = 0;
   let steps = 0;
   let failedInRow = 0;
@@ -535,7 +535,7 @@ async function readCrawl(app: App, id: string) {
       // Children come with their node; only the root is looked up.
       node = entry.node ?? (await wikiNode(app, entry.url));
       if (node && !isReadableNode(node)) c.skipped++;
-      else if (c.skipCaptured && node && captured(c, entry.url, node)) c.known = (c.known ?? 0) + 1;
+      else if (c.skipCaptured && node && await captured(c, entry.url, node)) c.known = (c.known ?? 0) + 1;
       else {
         // Only this page: its children come from the queue, its links stay links (or local copies).
         onPage.set(id, { title: entry.title ?? node?.title ?? "", url: entry.url, since: Date.now() });

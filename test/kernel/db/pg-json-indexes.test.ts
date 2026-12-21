@@ -143,6 +143,9 @@ const probes: Record<string, Probe> = {
     sql: "select s.id from sources s where json_extract(s.meta, '$.chatId') = ? and s.id != ? and s.deleted_at is null", params: ["oc_1", "s1"] },
   sources_doc_token: { from: "src/adapters/channels/lark/auth/lark-readers-sync.ts",
     sql: "select s.id from sources s where s.kind = 'doc' and s.deleted_at is null and json_extract(s.meta, '$.documentId') = ?", params: ["token-a"] },
+  sources_doc_lookup: { from: "src/context/sources/store.ts",
+    sql: `select id, uri, json_extract(meta,'$.token') token, json_extract(meta,'$.documentId') doc_id
+          from sources indexed by sources_doc_lookup where space_id=? and kind='doc' and deleted_at is null`, params: ["team"] },
 };
 /**
  * JSON indexes no product query can use, on either database. The index stays (this does not change SQLite's

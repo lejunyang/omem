@@ -1,5 +1,5 @@
 -- 由 node scripts/sql-pg-schema.ts 生成；不要手改。
--- SQLite 最终结构版本 298；PostgreSQL 16+。先安装 compat.sql。
+-- SQLite 最终结构版本 300；PostgreSQL 16+。先安装 compat.sql。
 begin;
 
 -- table: agent_hosts
@@ -1661,6 +1661,9 @@ CREATE INDEX rules_full_access on rules(id,name) where omem_compat.instr(omem_co
 -- index: rules_by_space
 CREATE INDEX rules_by_space on rules(space_id,created_at);
 
+-- index: run_artifacts_space_run
+CREATE INDEX run_artifacts_space_run on run_artifacts(space_id, run_id, id);
+
 -- index: run_artifacts_sha
 CREATE INDEX run_artifacts_sha on run_artifacts(sha);
 
@@ -1880,6 +1883,13 @@ CREATE INDEX source_routes_verdict on source_routes(verdict) where verdict is no
 -- index: source_routes_sync
 CREATE UNIQUE INDEX source_routes_sync on source_routes(sync_key) where sync_key != '';
 
+-- index: sources_doc_lookup
+CREATE INDEX sources_doc_lookup on sources(space_id, uri, omem_compat.json_extract(meta,'$.token'), omem_compat.json_extract(meta,'$.documentId'), id)
+    where kind='doc' and deleted_at is null;
+
+-- index: sources_space_visibility
+CREATE INDEX sources_space_visibility on sources(space_id, deleted_at, kind, visibility, id);
+
 -- index: sources_reading_empty
 CREATE INDEX sources_reading_empty on sources(reading_empty);
 
@@ -1934,6 +1944,9 @@ CREATE INDEX spaces_with_skills on spaces(id) where omem_compat.instr(omem_compa
 
 -- index: spaces_parent
 CREATE INDEX spaces_parent on spaces(parent_id) where parent_id is not null;
+
+-- index: stored_files_by_target
+CREATE INDEX stored_files_by_target on stored_file_refs(target, origin, name);
 
 -- index: stored_files_by_name
 CREATE INDEX stored_files_by_name on stored_file_refs(name,origin,target);

@@ -240,7 +240,7 @@
         "src/kernel/agent/run/runs.ts": 5,
         "src/kernel/agent/run/task-types.ts": 1,
         "src/kernel/agent/runs/read.ts": 5,
-        "src/kernel/agent/sandbox/sandbox-data.ts": 2,
+        "src/kernel/agent/sandbox/sandbox-assets.ts": 2,
         "src/kernel/agent/session/session-cleanup.ts": 1,
         "src/kernel/agent/session/threads.ts": 4,
         "src/kernel/agent/session/turn-focus.ts": 1,
@@ -401,7 +401,7 @@
       }
     },
     "json_extract": {
-      "count": 668,
+      "count": 669,
       "files": {
         "src/adapters/channels/lark/auth/lark-readers-sync.ts": 3,
         "src/adapters/channels/lark/bot/actions/context.ts": 1,
@@ -423,7 +423,6 @@
         "src/adapters/channels/lark/docs/lark-doc-events.ts": 2,
         "src/adapters/channels/lark/docs/lark-docs.ts": 4,
         "src/adapters/channels/lark/docs/lark-knowledge.ts": 2,
-        "src/adapters/channels/lark/docs/links.ts": 1,
         "src/adapters/channels/lark/hooks/command-cards.ts": 1,
         "src/adapters/channels/lark/identity/grants.ts": 1,
         "src/adapters/channels/lark/knowledge/reading.ts": 1,
@@ -499,7 +498,7 @@
         "src/context/sources/profiles.ts": 1,
         "src/context/sources/quality/levels.ts": 1,
         "src/context/sources/shared/access.ts": 1,
-        "src/context/sources/store.ts": 1,
+        "src/context/sources/store.ts": 2,
         "src/context/sources/work.ts": 3,
         "src/context/wiki/coverage.ts": 2,
         "src/context/wiki/distill.ts": 6,
@@ -535,7 +534,7 @@
         "src/kernel/agent/run/run-writes.ts": 1,
         "src/kernel/agent/run/runs.ts": 9,
         "src/kernel/agent/runs/read.ts": 8,
-        "src/kernel/agent/sandbox/sandbox-data.ts": 1,
+        "src/kernel/agent/sandbox/sandbox-assets.ts": 1,
         "src/kernel/agent/session/history.ts": 2,
         "src/kernel/agent/session/inbox.ts": 1,
         "src/kernel/agent/session/session-cleanup.ts": 5,
@@ -556,6 +555,7 @@
         "src/kernel/base/message-origins.ts": 1,
         "src/kernel/channels/citations.ts": 1,
         "src/kernel/db/migrations/0298.ts": 1,
+        "src/kernel/db/migrations/0300.ts": 1,
         "src/kernel/db/storage-scan.ts": 3,
         "src/kernel/identity/capabilities.ts": 1,
         "src/kernel/identity/chat-readers.ts": 4,
@@ -708,7 +708,7 @@
       }
     },
     "json_each": {
-      "count": 289,
+      "count": 288,
       "files": {
         "src/adapters/channels/lark/auth/lark-readers-sync.ts": 1,
         "src/adapters/channels/lark/board-lark-read.ts": 2,
@@ -782,12 +782,11 @@
         "src/kernel/agent/backends/cloud-tools.ts": 1,
         "src/kernel/agent/credentials/credential-access.ts": 1,
         "src/kernel/agent/egress/egress-run.ts": 1,
-        "src/kernel/agent/run/artifacts.ts": 1,
         "src/kernel/agent/run/idle-memories.ts": 1,
         "src/kernel/agent/run/lessons.ts": 1,
         "src/kernel/agent/run/runs.ts": 2,
         "src/kernel/agent/runs/read.ts": 2,
-        "src/kernel/agent/sandbox/sandbox-data.ts": 2,
+        "src/kernel/agent/sandbox/sandbox-assets.ts": 2,
         "src/kernel/agent/session/history.ts": 2,
         "src/kernel/agent/session/inbox.ts": 1,
         "src/kernel/agent/session/threads.ts": 1,
@@ -1616,7 +1615,7 @@
       }
     },
     "indexed by": {
-      "count": 66,
+      "count": 67,
       "files": {
         "src/adapters/web-search/research.ts": 1,
         "src/context/memory/passive.ts": 1,
@@ -1625,6 +1624,7 @@
         "src/context/search/search.ts": 1,
         "src/context/search/vectors/embedding-index.ts": 12,
         "src/context/search/vectors/embeddings.ts": 3,
+        "src/context/sources/store.ts": 1,
         "src/context/wiki/distill.ts": 2,
         "src/context/wiki/distill/nominations.ts": 1,
         "src/context/wiki/distill/tasks.ts": 1,
@@ -1660,8 +1660,10 @@
       }
     },
     "partial-index": {
-      "count": 0,
-      "files": {}
+      "count": 1,
+      "files": {
+        "src/kernel/db/migrations/0300.ts": 1
+      }
     },
     "other-sqlite": {
       "count": 77,

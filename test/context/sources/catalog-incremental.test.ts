@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { recordWikiNodes, type WikiNode } from "../../../src/adapters/channels/lark/docs/lark-wiki.ts";
-import { all } from "../../../src/core/db.ts";
+import { all, stmt, tx } from "../../../src/core/db.ts";
 import { createSpace } from "../../../src/core/spaces.ts";
 import { moveSource } from "../../../src/context/sources/intake/archive.ts";
 import { nearestLevel, nodeLevels, setAttention, setNodeLevel, type Level, type SetBy } from "../../../src/context/sources/intake/attention.ts";
@@ -16,6 +16,34 @@ const ORIGIN_B = "https://tenant.feishu.cn";
 const KB = "kb1";
 /** A knowledge base the owner is not a member of: no name, titled by its top-most page. */
 const KB2 = "kb2";
+
+it("普通空间不读知识库，补未采集节点时保留插入顺序和 64 轮上限", () => {
+  const app = testApp();
+  try {
+    for (const id of ["plain", "team"]) createSpace(app, { id, name: id });
+    upsertSource(app, { spaceId: "plain", kind: "note", uri: "note/one", title: "笔记", text: "示例" });
+    const before = catalogStats().wikiReads;
+    buildCatalog(app, "plain");
+    expect(catalogStats().wikiReads).toBe(before);
+    tx(app.db, () => {
+      const node = stmt(app.db, "insert into wiki_nodes(token, wiki_space_id, parent_token, title) values(?,?,?,'同名')");
+      node.run("hidden", KB2, null);
+      node.run("base", KB, null);
+      node.run("sibling", KB, "base");
+      for (let i = 65; i > 0; i--) node.run("child" + i, KB, i === 1 ? "base" : "child" + (i - 1));
+      node.run("last", KB, "base");
+    });
+    upsertSource(app, { spaceId: "team", kind: "doc", uri: ORIGIN + "/wiki/base", title: "入口", text: "示例" });
+    for (let i = 0; i < 2; i++) {
+      const cat = buildCatalog(app, "team");
+      expect(cat.children.get("wn:base")).toEqual(["wn:sibling", "wn:child1", "wn:last"]);
+      expect(cat.nodes.get("wn:child64")).toMatchObject({ uncaptured: true, url: ORIGIN + "/wiki/child64" });
+      expect(cat.nodes.has("wn:child65")).toBe(false);
+      expect(cat.nodes.has("wn:hidden")).toBe(false);
+    }
+    expect(catalogStats().wikiReads).toBe(before + 1);
+  } finally { app.db.close(); }
+});
 
 /** A small deterministic random source (mulberry32), so a failing seed can be run again. */
 function rng(seed: number) {

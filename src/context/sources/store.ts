@@ -337,6 +337,29 @@ export function findSourceByUri(app: App, spaceId: string, uri: string): Source 
   return r ? toSource(r) : null;
 }
 
+type LocalDoc = Pick<Row, "id" | "title" | "updated_at" | "meta">;
+
+/** A doc already in the space, found by its link, its token or its document id.
+ * The URL can be under a different host, so it needs a suffix search. Keep it on the compact
+ * index, apart from the lookup by moved id, and fetch full metadata only for matching rows. */
+export async function findDocumentCopy(app: App, spaceId: string, suffix: string, token: string, includeMoved: boolean): Promise<LocalDoc | undefined> {
+  const path = "%" + suffix;
+  const rows = await readProcess(app, "documents").request<LocalDoc[]>({
+    op: "sql", stage: "document-copy",
+    sql: `select id, title, updated_at, meta from sources where id in (
+      select d.id from (
+        select id, uri, json_extract(meta,'$.token') token, json_extract(meta,'$.documentId') doc_id
+          from sources indexed by sources_doc_lookup where space_id=? and kind='doc' and deleted_at is null
+        union all
+        select id, uri, json_extract(meta,'$.token') token, json_extract(meta,'$.documentId') doc_id
+          from sources where id in (select source_id from source_locations where origin_space=?) and kind='doc' and deleted_at is null
+      ) d where d.uri like ? or d.uri like ? or d.uri like ? or d.token=? or d.doc_id=?
+    ) order by updated_at desc limit 1`,
+    params: [spaceId, includeMoved ? spaceId : "", path, path + "?%", path + "#%", token, token],
+  }, 30_000);
+  return rows[0];
+}
+
 export type SourceUriLookup = { uri: string; space?: string };
 
 /** Exact URI first, then shortest matching suffix. Suffixes may scan the library, so resolve

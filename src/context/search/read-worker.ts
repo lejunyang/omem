@@ -5,9 +5,6 @@ import { dirname, join } from "node:path";
 import type { App } from "../../core/app.ts";
 import type { ReadJob } from "./read-process.ts";
 import type { VectorChange } from "./vectors/vectors.ts";
-import { SQLiteTextIndex } from "./sqlite-text-index.ts";
-import { PostgresTextSwitch } from "./postgres/postgres-text-switch.ts";
-import type { TextIndexBackend } from "./text-index.ts";
 
 // The service's database: the SQLite file read-only, or its own PostgreSQL connection (DatabaseTarget JSON).
 const postgres = process.argv[2].startsWith("{") ? JSON.parse(process.argv[2]) as DatabaseTarget : undefined;
@@ -17,9 +14,8 @@ const home = postgres ? postgres.home : dirname(process.argv[2]);
 // coordinator makes sure its state table exists.
 const pg = postgres ? openPostgres(postgres.home, postgres, { readOnly: true }) : undefined;
 const db = pg ? pg.db : openSqliteFile(process.argv[2], { readOnly: true });
-let text: TextIndexBackend | undefined;
-const textIndex = () => text ??= postgres ? new PostgresTextSwitch({ home } as App, db) : new SQLiteTextIndex(db);
-const textQuery = (job: Extract<ReadJob, { op: "text-query" }>) => pg ? readWrite(pg.driver, () => textIndex().query(job.kind, job.args)) : textIndex().query(job.kind, job.args);
+// Reuse one backend for text jobs only. Its PostgreSQL constructor must run inside readWrite.
+const indexApp = { home, db } as App;
 /**
  * The service stops this process when a request runs past its deadline; PostgreSQL would go on running the
  * query. Each job sets statement_timeout to what is left of its budget (and a second more), so the server
@@ -92,16 +88,26 @@ process.on("message", (message: { id: number; job: ReadJob; deadline?: number; o
       bound(message.deadline);
       let result: unknown;
       if (job.op === "sql") result = await measure(`${job.stage ?? "read"}.sql`, async () => all(db, job.sql, ...job.params));
+      else if (job.op === "sandbox-assets") {
+        const { readSandboxAssets } = await import("../../kernel/agent/sandbox/sandbox-assets.ts");
+        result = readSandboxAssets(db, home, job.scope);
+      }
       else if (job.op === "scan-lines") {
         const { scanLines } = await import("./scan-lines.ts");
         result = await measure(`${job.stage ?? "scan"}.sql`, async () => scanLines(all(db, job.sql, ...job.params) as Parameters<typeof scanLines>[0], job));
       }
-      else if (job.op === "text-query") result = await measure(`${job.stage}.sql`, async () => textQuery(job));
+      else if (job.op === "text-query") {
+        const { textIndex } = await import("./text-index.ts");
+        const query = () => textIndex(indexApp).query(job.kind, job.args);
+        result = await measure(`${job.stage}.sql`, async () => pg ? readWrite(pg.driver, query) : query());
+      }
       else if (job.op === "ask-vectors" || job.op === "memory-vectors") {
         const { scanAskVectors, scanMemoryVectors } = await import("./asks/ask-vectors.ts");
         result = job.op === "ask-vectors" ? scanAskVectors(db, job.vector, job.options) : scanMemoryVectors(db, job);
       }
       else if (job.op === "browser-context") {
+        // The browser reuses this worker for related pages with a much shorter search deadline.
+        await import("./text-index.ts");
         const { queryBrowserContext } = await import("./browser/browser-context-worker.ts");
         result = await queryBrowserContext(db, job);
       }
