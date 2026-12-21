@@ -1,3 +1,4 @@
+import { deliverAnswer } from "../messages/answer.ts";
 import { larkConfig, type LarkConfig } from "../module/config.ts";
 import { rawModuleSection } from "../../../../kernel/modules/config.ts";
 import { larkMainIds } from "../identity/open-id.ts";
@@ -12,7 +13,7 @@ import { currentBot, withBot } from "../bot-context.ts";
 import type { BotRef } from "../bot/lark-bots.ts";
 import { markLarkSent, ownerReactionsSeen, type SentPurpose } from "../cards/lark-feedback.ts";
 import { releaseDeferredAsks, type larkAskParts } from "../cards/lark-asks.ts";
-import { answerOnCard, setTurnCard, startProgress, turnCard } from "../cards/lark-progress.ts";
+import { setTurnCard, startProgress, turnCard } from "../cards/lark-progress.ts";
 import { larkActor } from "../lark-cli.ts";
 import { readMessageIds } from "../lark-read.ts";
 import { buildCard, larkClientFor, larkOwnerOpenId, larkPrivateChat, openLarkTopic, reactLark, sendLark, updateLarkCard, uploadLark, type Target } from "../messages/lark-send.ts";
@@ -148,11 +149,15 @@ export function larkChannelInstance(app: App, bot: BotRef, parts?: ReturnType<ty
       const at = target(to, { runId, purpose: "progress" });
       let markdown = "";
       const pending = withBot(bot, async () => {
-        if (at.replyTo) return startProgress(app, { messageId: at.replyTo, inThread: !!to.topicId }, runId);
+        if (at.replyTo) return startProgress(app, { chatId: to.chatId, messageId: at.replyTo, inThread: !!to.topicId }, runId);
         const messageId = turnCard(app, runId) ?? (await sendLark(at, { card: buildCard({ title: "处理中", blocks: [{ markdown: "正在处理" }] }) })).messageId;
         setTurnCard(app, runId, messageId);
         return { messageId,
-          finish: async (answer: string) => { await answerOnCard(messageId, { messageId, inThread: false }, runId, answer); setTurnCard(app, runId, null); },
+          finish: async (answer: string) => {
+            const holder = await deliverAnswer(app, { chatId: to.chatId, replyTo: messageId, runId, uuid: `reply-${runId}` }, messageId, answer);
+            setTurnCard(app, runId, null);
+            return holder;
+          },
           fail: (message: string) => updateLarkCard(messageId, buildCard({ title: "没有完成", color: "red", blocks: [{ markdown: message }] }), bot),
         };
       });
@@ -160,7 +165,7 @@ export function larkChannelInstance(app: App, bot: BotRef, parts?: ReturnType<ty
         update: (text) => withBot(bot, async () => { markdown = text; await updateLarkCard((await pending).messageId, buildCard({ title: "处理中", blocks: [{ markdown: text }] }), bot); }),
         close: (ok) => withBot(bot, async () => {
           const p = await pending;
-          if (ok) { await p.finish(markdown); markLarkSent(app, p.messageId, { purpose: "answer", runId, chatId: to.chatId, bot }); }
+          if (ok) { const holder = await p.finish(markdown); markLarkSent(app, holder, { purpose: "answer", runId, chatId: to.chatId, bot }); }
           else { await p.fail(markdown); setTurnCard(app, runId, null); }
         }),
       };

@@ -1,3 +1,4 @@
+import { deliverAnswer } from "../messages/answer.ts";
 import { currentBot } from "../bot-context.ts";
 import { markLarkSent } from "../cards/lark-feedback.ts";
 import { attachShareMessage } from "../../../../kernel/identity/shares.ts";
@@ -8,8 +9,8 @@ import { getRun } from "../../../../kernel/agent/run/runs.ts";
 import type { App } from "../../../../core/app.ts";
 import { all, one, run, setKv } from "../../../../core/db.ts";
 import { resolveCitations } from "../../../../kernel/channels/common.ts";
-import { answerOnCard, sayCard, setTurnCard, turnCard } from "../cards/lark-progress.ts";
-import { type Target, sendLark, updateLarkCard } from "../messages/lark-send.ts";
+import { sayCard, setTurnCard, turnCard } from "../cards/lark-progress.ts";
+import { type Target, updateLarkCard } from "../messages/lark-send.ts";
 import { larkPrivateChat, type GoneReplyPlace } from "../messages/lark-send.ts";
 
 /** Events apps often subscribe to that omem reads another way; seen on a real bot during meetings and group changes. */
@@ -68,13 +69,11 @@ export function transferTurnCard(app: App, previous: string | null, next: string
 /** Finish a bot reply, including turns started by a private-chat command or another bot. */
 export async function postBotAnswer(app: App, runId: string | null, to: { chatId: string; replyTo?: string; inThread?: boolean }, markdown: string, note?: string) {
   if (runId && getRun(app, runId).status !== "done") await endTurnCard(app, runId, to.chatId);
-  const card = runId && turnCard(app, runId);
-  if (card && runId) {
-    const holder = await answerOnCard(card, { messageId: to.replyTo ?? card, inThread: !!to.inThread }, runId, markdown, note);
-    setTurnCard(app, runId, null);
-    return holder;
-  }
-  return (await sendLark({ ...to, runId, ...(runId ? { uuid: `reply-${runId}` } : {}) }, { markdown, note })).messageId;
+  const card = runId ? turnCard(app, runId) : null;
+  const holder = await deliverAnswer(app, { ...to, replyTo: to.replyTo ?? card ?? undefined, runId,
+    uuid: runId ? `reply-${runId}` : undefined }, card, markdown, note);
+  if (card && runId) setTurnCard(app, runId, null);
+  return holder;
 }
 
 /** Feedback, quotes and share links must point to the message that actually holds the answer. */
