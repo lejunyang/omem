@@ -27,7 +27,7 @@ async function decideDraft(context: CardActionContext) {
     let retry = !p.situationChat;
     try {
       if (p.situationChat) {
-        const { situationOfRun, situationChatScope, situationSendError } = await import("../../../../../loops/situations/chat.ts");
+        const { situationOfRun, situationChatScope, situationSendError, situationQuestionOfRun } = await import("../../../../../loops/situations/chat.ts");
         const { getContext } = await import("../../../../../loops/intake/listen.ts");
         const { recordSituationMark } = await import("../../../../../loops/situations/marks.ts");
         const owner = hostAccount(app).userId;
@@ -36,7 +36,10 @@ async function decideDraft(context: CardActionContext) {
             getContext(app, situation.contextId)?.knobs.reply !== "draft" || p.target.userId ||
             (p.target.chatId && p.target.chatId !== p.situationChat))
           throw new Error("这一次的群或回复档已改，请不要发这条草稿");
-        const member = extensions("situationReply")[0]?.member(app, situation.contextId);
+        const route = extensions("situationReply")[0];
+        if (p.target.replyTo && !situationQuestionOfRun(app, inter.runId, p.target.replyTo) && route?.otherTarget(app, situation.contextId, p.situationChat, p.target.replyTo))
+          throw new Error("原消息在找别人，这张草稿已失效");
+        const member = route?.member(app, situation.contextId);
         const expected = member ? larkOpenIdOf(app, member) : larkOwnerOpenId(app, inter.bot);
         if (!expected || inter.allowed.length !== 1 || inter.allowed[0] !== expected ||
             (p.reviewerId && p.reviewerId !== (member ?? owner)) ||

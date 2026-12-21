@@ -5253,6 +5253,8 @@ Linux 本机另以新实现检查两个目标站点：默认出口符合预期�
 
 运行 `npx vitest run test/loops/situations/situation-instances.test.ts --maxWorkers=2` 还覆盖结束条件：开始条件不命中的已解决卡片只排一次收尾，群解散可结束绑定实例；安静期限只由真人推进，机器人不影响，定时查询使用 `situation_quiet_due`；检查排队期间真人发言会推进期限，重读后不提前结束。收尾运行超时仍结束实例。
 
+运行 `pnpm exec vitest run test/loops/situations/addressing.test.ts`。只 @ 别人的问题和话题跟帖不占本人回复名额，不建事项、不跑预查。核对机器人、采集与历史重放，检查换话题、本人接手、引用链和旧草稿。
+
 运行 `pnpm exec vitest run test/loops/situations/owner-moves.test.ts`。无共同对象的跨群发言不调模型，跨页同时间消息不漏。命中的发言合批、扣深查次数、不续期。连续两轮只因外部发言唤起且判为无关，临时只收关联会话和群里的本人发言。验证混合批次、重复记录、失败、到期、手动恢复和权限。规则页“各次”在桌面和手机上都能看原因与时限，点恢复后刷新不再显示限制。
 
 运行 `pnpm exec vitest run test/loops/situations/situations.test.ts`。用假 ACP 编译开始条件和处理实例；验证规则启停删除两边一致、无模型归最近一次、有模型能另开或忽略、窗口收尾、其他运行看到现状、外来发现和本人发言回流且不重复、提议的确认与拒绝、实例上限。HTTP 字段见 [持续跟进的规则](loops/situations.md)。

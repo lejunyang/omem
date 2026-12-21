@@ -4,9 +4,10 @@ import type {} from "../../../../loops/situations/channel-points.ts";
 import { requireHostAccount } from "../../../../kernel/identity/space-jobs.ts";
 import { larkUser } from "../bot/lark-bots.ts";
 import { one } from "../../../../core/db.ts";
-import { HttpError } from "../../../../core/util.ts";
+import { HttpError, json } from "../../../../core/util.ts";
 import { withBot } from "../bot-context.ts";
-import { botAddFailure, larkClientFor } from "../messages/lark-send.ts";
+import { larkMainIds } from "../identity/open-id.ts";
+import { botAddFailure, larkBotInfo, larkClientFor } from "../messages/lark-send.ts";
 import { resolveMention } from "../identity/lark-people.ts";
 
 extend("lark", "guestIdentity", {
@@ -17,6 +18,19 @@ extend("lark", "guestIdentity", {
 // Binding a situation's group reads it through lark-cli with the login the call runs under; only the host's own account gets here.
 extend("lark", "situationChats", {
   channel: "lark",
+  audience(app, chatId, messageId) {
+    const m = one<{ mentions: string; sender_kind: string; topicId: string | null; parentId: string | null; at: number }>(app.db,
+      "select mentions,sender_kind,thread_id topicId,parent_id parentId,create_ms at from lark_messages where chat_id=? and message_id=?", chatId, messageId);
+    if (!m || m.sender_kind === "app" || m.sender_kind === "system") return null;
+    const mentions = json<{ id: string | { open_id?: string } }[]>(m.mentions, [])
+      .map(x => typeof x.id === "string" ? x.id : x.id?.open_id).filter((id): id is string => !!id);
+    const { ownerOpenId, appId } = larkMainIds(app);
+    const own = ownerOpenId && one<{ cli: string | null }>(app.db, "select cli_open_id cli from lark_people where bot_open_id=?", ownerOpenId);
+    const bot = larkBotInfo("main")?.openId;
+    return { mentions, fromOwner: m.sender_kind === "owner", topicId: m.topicId, parentId: m.parentId, at: m.at,
+      mentionsOwner: mentions.some(id => id === ownerOpenId || (!!own && id === own.cli)),
+      mentionsBot: mentions.some(id => id === bot || id === appId) };
+  },
   readChat: async (app, userId, chatId) => {
     requireHostAccount(app, userId);
     const { readChat } = await import("../identity/lark-invite.ts");

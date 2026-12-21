@@ -9,6 +9,9 @@ import { extensions } from "../../kernel/modules/extension-points.ts";
  */
 export type SituationChats = {
   channel: string;
+  /** Addressing on an already captured message, with no remote fetch. */
+  audience?(app: App, chatId: string, messageId: string): { mentions: string[]; mentionsOwner: boolean; mentionsBot: boolean;
+    fromOwner: boolean; topicId?: string | null; parentId?: string | null; rootId?: string | null; at: number } | null;
   readChat(app: App, userId: string, chatId: string): Promise<string>;
   resolvePeople?(app: App, people: string[], chatId?: string): Promise<{ id: string; name: string; ids: string[] }[]>;
   /** Each result is consumed before requesting the next batch, so the loop can audit and stop on rejection. */
