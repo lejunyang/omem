@@ -1,13 +1,13 @@
-import { flushRecoveredReplies, retryChannelReply } from "../../../../src/kernel/agent/session/inbox.ts";
-import { registerBotReplies } from "../../../../src/adapters/channels/lark/bot/replies.ts";
+import { flushRecoveredReplies, retryChannelReply } from "../../../../../src/kernel/agent/session/inbox.ts";
+import { registerBotReplies } from "../../../../../src/adapters/channels/lark/bot/replies.ts";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { testApp } from "../../../helpers.ts";
-import { createRun, getRun } from "../../../../src/kernel/agent/run/runs.ts";
-import { addMessage, conversationMessages, createThread } from "../../../../src/kernel/agent/session/threads.ts";
-import { setLarkClient } from "../../../../src/adapters/channels/lark/messages/lark-send.ts";
-import { deliverAnswer } from "../../../../src/adapters/channels/lark/messages/answer.ts";
-import { larkConfig } from "../../../../src/adapters/channels/lark/module/config.ts";
-import { setTurnCard, startProgress, turnCard } from "../../../../src/adapters/channels/lark/cards/lark-progress.ts";
+import { testApp } from "../../../../helpers.ts";
+import { createRun, getRun } from "../../../../../src/kernel/agent/run/runs.ts";
+import { addMessage, conversationMessages, createThread } from "../../../../../src/kernel/agent/session/threads.ts";
+import { setLarkClient } from "../../../../../src/adapters/channels/lark/messages/lark-send.ts";
+import { deliverAnswer } from "../../../../../src/adapters/channels/lark/messages/answer.ts";
+import { larkConfig } from "../../../../../src/adapters/channels/lark/module/config.ts";
+import { setTurnCard, startProgress, turnCard } from "../../../../../src/adapters/channels/lark/cards/lark-progress.ts";
 
 const table = "| 项目 | 数量 |\n| :--- | ---: |\n| 项目 A | 3 |\n\n";
 const long = table.repeat(11) + "最后一行";
