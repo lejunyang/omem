@@ -43,7 +43,7 @@ const DEEP: Record<"listen" | "rule", string> = {
 
 <template>
   <div class="first-look" :class="{ off: !on, situation: where === 'situation' }">
-    <UiCheckbox :model-value="on" switch size="sm" :disabled="disabled" @change="(v) => set({ firstLook: v })">帮你回复</UiCheckbox>
+    <UiCheckbox :model-value="on" switch size="sm" aria-label="帮你回复" :disabled="disabled" @change="(v) => set({ firstLook: v })">帮你回复</UiCheckbox>
     <p class="hint">
       <template v-if="where === 'situation'">你的跟进会先跑所选预查，再让快模型在 {{ options?.budgetSec ?? 90 }} 秒内给出建议。处理者拿到预查结果和建议后继续跟进。</template>
       <template v-else>{{ on ? "" : "打开后，" }}有消息来先跑选的预查，再让便宜的快模型在 {{ options?.budgetSec ?? 90 }} 秒内看一眼，给出“答完了 / 要接着查 / 要你定”；{{ DEEP[where] }}。</template><template v-if="where === 'rule'">每条规则每天最多用 {{ options?.rulePerDay ?? 30 }} 次，超过和没有消息的触发照原来的路径走。</template>
