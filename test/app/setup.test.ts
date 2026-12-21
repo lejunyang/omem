@@ -35,7 +35,11 @@ describe("feishu bot setup", () => {
     expect(seen.addons.scopes.tenant).toEqual(expect.arrayContaining(["im:message", "im:message:send_as_bot", "im:resource", "cardkit:card:write"]));
     // Membership, renaming, pins and recall, without deletion or blanket chat administration.
     expect(LARK_BOT_ADDONS.scopes.tenant).toEqual(expect.arrayContaining(["im:chat.members:write_only", "im:chat:update", "im:message.pins:write_only", "im:message:recall"]));
-    expect(LARK_BOT_ADDONS.scopes.tenant.some((s) => /permission|chat:delete|^im:chat$/.test(s))).toBe(false);
+    expect(LARK_BOT_ADDONS.scopes.tenant.some((s) => /chat:delete|^im:chat$/.test(s))).toBe(false);
+    // Long replies are shared as documents. Only these two document scopes manage access.
+    expect(LARK_BOT_ADDONS.scopes.tenant.filter(s => s.includes("permission")).sort()).toEqual([
+      "docs:permission.member:create", "docs:permission.setting:write_only",
+    ]);
   });
 
   it("updates an existing app and refuses credentials for a different one", async () => {
