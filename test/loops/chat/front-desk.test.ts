@@ -1,15 +1,14 @@
-import { existsSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { join, resolve } from "node:path";
-import { afterAll, describe, expect, it, vi } from "vitest";
-import { workSnapshot } from "../../../src/loops/chat/front-desk.ts";
-import { FRONT_AFTER_MS, receive, registerThreadSender } from "../../../src/kernel/agent/session/inbox.ts";
+import { readFileSync } from "node:fs";
+import { describe, expect, it, vi } from "vitest";
+import { frontFixture } from "./front-fixture.ts";
+import { passToTurn, workSnapshot } from "../../../src/loops/chat/front-desk.ts";
+import { receive, registerThreadSender } from "../../../src/kernel/agent/session/inbox.ts";
 import { ask } from "../../../src/kernel/agent/jobs.ts";
 import { mayStayQuiet } from "../../../src/loops/chat/quiet.ts";
 import { addRunEvent, cancelRun, createRun, runUser, getRun, listRuns, runEvents, setRunOutput, trackAbort, updateQueuedRun, waitForAnswerRun, waitForRun } from "../../../src/kernel/agent/run/runs.ts";
 import * as runner from "../../../src/kernel/agent/run/runner.ts";
 import { takeSteering } from "../../../src/loops/chat/steer.ts";
-import { releaseAll, sinceLastTurn } from "../../../src/kernel/agent/session/sessions.ts";
+import { sinceLastTurn } from "../../../src/kernel/agent/session/sessions.ts";
 import { addMessage, conversationMessages, createThread, getThread, setChatSettings } from "../../../src/kernel/agent/session/threads.ts";
 import { callTool } from "../../../src/agents/tools.ts";
 import { answerFromChannel } from "../../../src/kernel/channels/common.ts";
@@ -22,38 +21,13 @@ import { setLarkBotClient } from "../../../src/adapters/channels/lark/messages/l
 import { run } from "../../../src/core/db.ts";
 import { addMember, createApiToken, createUser, updateUser } from "../../../src/core/users.ts";
 import { createSpace } from "../../../src/core/spaces.ts";
-import { boot } from "../../../src/main.ts";
-import { readyHome, testLarkConfig } from "../../helpers.ts";
+import { testLarkConfig } from "../../helpers.ts";
 
 const future = new Date(Date.now() + 3600_000).toISOString();
 const FRONT_ANSWER = "已经核对退款记录，正在复查差异。";
 
 describe("front desk during a live ask", async () => {
-  const home = mkdtempSync(join(tmpdir(), "omem-front-"));
-  const log = join(home, "prompts.jsonl");
-  const toolsLog = join(home, "tools.jsonl");
-  const steerLog = join(home, "steer.jsonl");
-  writeFileSync(join(home, "config.json"), JSON.stringify({
-    interactiveConcurrency: 4,
-    agents: { default: "fake", profiles: [{ id: "fake", transport: "acp", command: process.execPath,
-      args: [resolve("test/fake-acp-agent.ts")], env: { FAKE_MODE: "thread", FAKE_STEER: "1", FAKE_FRONT_GATE: home, FAKE_PROMPT_LOG: log, FAKE_TOOL_LOG: toolsLog, FAKE_STEER_LOG: steerLog } }] },
-    sessions: { mergeMs: 0, liveMinutes: 5 },
-    lark: { ownerOpenId: "ou_owner", appId: "cli_bot" },
-  }));
-  const { app, server } = await boot(readyHome(home), { port: 0, quiet: true, background: false });
-  afterAll(async () => { releaseAll(); await server.close(); });
-
-  const release = (key: string) => writeFileSync(join(home, key + ".go"), "");
-  const ready = (key: string) => vi.waitFor(() => expect(existsSync(join(home, key + ".ready"))).toBe(true), { timeout: 5000 });
-  const age = (id: string) => run(app.db, "update runs set started_at=? where id=?", new Date(Date.now() - FRONT_AFTER_MS).toISOString(), id);
-  const channel = (key: string) => ({ channel: "front-test", chatId: key, mergeMs: 0 });
-  const held = async (key: string, old = true) => {
-    const first = await receive(app, { userId: "owner", ...channel(key), text: `查清项目 A 的退款差异 @hold ${key}` });
-    await ready(key);
-    if (old) age(first.runId!);
-    return { id: first.runId!, thread: first.thread.id, messageId: first.messageId!, unlock: () => release(key) };
-  };
-  const prompts = () => readFileSync(log, "utf8").trim().split("\n").map(line => JSON.parse(line) as string);
+  const { app, server, lastCall, steerLog, release, ready, age, channel, held, prompts, frontWaiting } = await frontFixture();
 
   it("steers a short turn exactly as before", async () => {
     const work = await held("short", false);
@@ -130,7 +104,7 @@ describe("front desk during a live ask", async () => {
       expect(String(result.output.answer)).not.toContain("勿带入的工具输出");
       const board = await receive(app, { userId: "owner", ...channel("tree"), text: "看任务树 @front-work" });
       expect(String((await waitForRun(app, board.runId!)).output.answer)).toContain(grandchild.id);
-      const called = JSON.parse(readFileSync(toolsLog, "utf8").trim().split("\n").at(-1)!);
+      const called = lastCall();
       expect(called.tools.filter((t: string) => !t.startsWith("omem_"))).toEqual(expect.arrayContaining(["pass_to_turn", "stop_turn", "work_status"]));
       for (const forbidden of ["run_agent", "list_skills", "wait_answer", "lark_send"]) expect(called.tools).not.toContain(forbidden);
       const api = (await server.inject(`/api/conversations/${work.thread}`)).json();
@@ -354,13 +328,39 @@ describe("front desk during a live ask", async () => {
     } finally { cancelRun(app, child.id); release("public"); await waitForRun(app, id); }
   });
 
-  it("closes a front that is still thinking when the work ends, without a reply", async () => {
+  it.each([false, true])("handles the author's follow-up once if work ends while the front is thinking (already passed: %s)", async passed => {
+    const key = passed ? "late-passed" : "late";
+    const work = await held(key);
+    const text = "再核对退款渠道 @front-wait";
+    const started: string[] = [];
+    const reply = answerFromChannel(app, { userId: "owner", ...channel(key), text }, { onStart: id => { started.push(id); } });
+    try {
+      await frontWaiting();
+      expect(getRun(app, started[0])).toMatchObject({ kind: "front", status: "running" });
+      if (passed) await passToTurn(app, getRun(app, started[0]));
+    } finally { work.unlock(); }
+    const answer = await reply;
+    const front = getRun(app, started[0]);
+    if (passed) {
+      expect(front.output.handedTo).toBeUndefined();
+      expect(getRun(app, work.id).output.steered).toEqual(front.input.messageIds);
+      expect(answer).toBeNull();
+      return;
+    }
+    expect(started).toEqual([front.id, front.output.handedTo]);
+    expect(getRun(app, started[1])).toMatchObject({ kind: "ask", lane: work.thread, status: "done",
+      input: { messageIds: front.input.messageIds, answer: true } });
+    expect(JSON.parse(answer!)).toMatchObject({ msgs: [text] });
+    expect(conversationMessages(app, work.thread).filter(m => m.role === "assistant").map(m => m.runId)).toEqual([work.id, started[1]]);
+  });
+
+  it("closes another member's front that is still thinking when the work ends, without a reply", async () => {
     const { first, byMember } = shared("over");
     const work = await first("核对退款 @hold over");
     await ready("over");
     const asked = await byMember("小王问进展 @front-wait");
     try {
-      await ready("front-wait");
+      await frontWaiting();
       expect(getRun(app, asked.runId!).status).toBe("running");
     } finally { release("over"); }
     expect((await waitForRun(app, work.runId!)).status).toBe("done");
@@ -402,7 +402,7 @@ describe("front desk during a live ask", async () => {
     try {
       const r = await receive(app, { userId: "owner", ...channel("own-follow"), text: "你看看最近的需求呢 @front-pass" });
       expect((await waitForRun(app, r.runId!)).output.passedTarget).toBe(work.id);
-      const called = JSON.parse(readFileSync(toolsLog, "utf8").trim().split("\n").at(-1)!);
+      const called = lastCall();
       expect(called.tools).toContain("pass_to_turn");
       expect(called.tools).not.toContain("start_separate");
     } finally { work.unlock(); await waitForRun(app, work.id); }
@@ -414,7 +414,7 @@ describe("front desk during a live ask", async () => {
       const r = await receive(app, { userId: "owner", ...channel("asker"), asker: "小林", askerId: "ou_colleague", larkSenderId: "ou_colleague", text: "问眼下进展 @front-stop" });
       const done = await waitForRun(app, r.runId!);
       expect(done).toMatchObject({ kind: "front", output: { answer: expect.stringContaining("只有这轮的发起人或主人") } });
-      const called = JSON.parse(readFileSync(toolsLog, "utf8").trim().split("\n").at(-1)!);
+      const called = lastCall();
       expect(called.tools).toContain("start_separate");
       expect(called.tools).not.toContain("use_owner_login");
       for (const privateTool of ["list_runs", "read_run", "work_status", "recall", "read_conversation"]) expect(called.tools).not.toContain(privateTool);
@@ -427,7 +427,6 @@ describe("front desk during a live ask", async () => {
     const first = await receive(app, { userId: "owner", ...channel("lend"), ...colleague, text: "查清项目 A 的退款差异 @hold lend" });
     await ready("lend");
     age(first.runId!);
-    const lastCall = () => JSON.parse(readFileSync(toolsLog, "utf8").trim().split("\n").at(-1)!) as { name: string; answer: string; tools: string[] };
     try {
       const theirs = await receive(app, { userId: "owner", ...channel("lend"), ...colleague, text: "用他的权限查吧 @front-login" });
       await waitForRun(app, theirs.runId!);
