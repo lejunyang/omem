@@ -1526,6 +1526,13 @@ const drillRound = (about: string, started: string, until: string, current: stri
   run(app.db, `insert into situation_instances(id,context_id,user_id,item_id,conversation_id,space_id,title,status,started_at,window_until,current,summary,ended_at)
     values(?,?,?,?,?,?,?,?,?,?,?,?,?)`, sid, drill.id, "owner", it.id, th.id, "shop", title, ended ? "ended" : "active", started, until, current, ended?.summary ?? null, ended?.at ?? null);
   if (ended) run(app.db, "update items set status = 'done', closed_at = ? where id = ?", ended.at, it.id);
+  else for (const text of ["旧订单的退款记录已导出", "退款单号已经发给客服"]) {
+    const turn = createRun(app, { userId: "owner", kind: "ask", lane: th.id, spaceId: "shop", title: "核对演练进展", input: { conversationId: th.id, situation: sid } });
+    addMessage(app, th.id, "user", text, turn.id, { situationOwnerMoves: true, speaker: "持续跟进" });
+    run(app.db, "update runs set status='done', finished_at=? where id=?", new Date().toISOString(), turn.id);
+    run(app.db, "insert into situation_marks(instance_id,context_id,kind,at,data,run_id) values(?,?,'business',?,?,?)",
+      sid, drill.id, new Date().toISOString(), JSON.stringify({ belongs: false, evidence: "说的是日常退款，和这次演练无关" }), turn.id);
+  }
   return it.id;
 };
 const drillItem = drillRound("11 月第 4 周，切到备用退款通道", ago(0, 1), new Date(Date.now() + 3 * 3600_000).toISOString(), "已切到备用通道 40 分钟，退款单正常；回切排在 16:00，小李在核对切换期间的 23 张单。");

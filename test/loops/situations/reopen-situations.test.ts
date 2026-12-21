@@ -83,8 +83,8 @@ it("跨落盘重开只接受新信号；旧升级留历史不补送，旧轮仍�
     expect(await routeSituation(app, c, signal("old-replay", "oc_old", t + 200), "rule")).toMatchObject({ yielded: true });
     expect(await routeSituation(app, c, signal("new-start", "oc_new", t + 500), "rule")).not.toMatchObject({ yielded: true });
     addMove("重开后的新进展", t + 600);
-    expect(situationOwnerMoves(app, { ...old, startedAt: iso(t - 100) }).map(m => m.text)).toContain("重开后的新进展");
-    expect(situationOwnerMoves(app, { ...old, startedAt: iso(t - 100) }).map(m => m.text)).not.toContain("停用中的旧进展");
+    expect(situationOwnerMoves(app, { ...old, watch: '["新进展","旧进展"]', startedAt: iso(t - 100) }).map(m => m.text)).toContain("重开后的新进展");
+    expect(situationOwnerMoves(app, { ...old, watch: '["新进展","旧进展"]', startedAt: iso(t - 100) }).map(m => m.text)).not.toContain("停用中的旧进展");
 
     const count = () => one<{ n: number }>(app.db, "select count(*) n from runs")!.n;
     const before = count();

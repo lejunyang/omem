@@ -228,7 +228,7 @@ describe("持续跟进的规则", () => {
     const { context: c } = await make("项目 A 值守");
     const { instance: i, runId } = await startSituation(app, "owner", c.id, "版本 A");
     await waitForRun(app, runId!);
-    updateSituation(app, i, { current: "刚验证项目 A 的入口" }, runId!);
+    updateSituation(app, i, { current: "刚验证项目 A 的入口", watch: ["项目 A"] }, runId!);
     const other = await receive(app, { userId: "owner", channel: "web", text: "请核对项目 A 的表现" });
     expect((await waitForRun(app, other.runId!)).status).toBe("done");
     expect(readFileSync(prompts, "utf8")).toContain("正在进行的跟进");

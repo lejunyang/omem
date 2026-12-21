@@ -92,7 +92,7 @@ export function watchDeepLimit(app: App, conversationId: string, messages: Threa
   const c = contextOfConversation(app, conversationId);
   if (!c || c.kind === "default") return null;
   if (messages.some(({ meta }) => meta.firstLookRequested || meta.firstLook || meta.recheck)) return null;
-  if (c.kind === "situation" && !messages.every(({ meta }) => meta.situationEvent || meta.situationWatch)) return null;
+  if (c.kind === "situation" && !messages.every(({ meta }) => meta.situationEvent || meta.situationWatch || meta.situationOwnerMoves)) return null;
   return takeLadder(app, replyUser(app, c), "batch") ? null : "今天的深查次数已到上限";
 }
 

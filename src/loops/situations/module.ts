@@ -22,7 +22,7 @@ export const situationsModule: ModuleManifest = {
   routes: {
     sharedPrefix: true,
     legacy: [start],
-    rules: { [start]: "owner" },
+    rules: { [start]: "owner", "POST /api/situations/instances/:id/restore-owner-relay": "owner" },
     async register(server, app, who) {
       (await import("./http.ts")).registerSituationStartRoute(server, app, who);
     },

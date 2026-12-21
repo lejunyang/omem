@@ -64,7 +64,8 @@
 
 1. 同一用户的其他对话轮次和后台运行会看到至多三条“正在进行的跟进”。范围可能相符时，先读事项，确认后记录发现；不要把正在进行误当作已经有人处理。
 2. 事项事件和变化写入共用台账；外来变更批量送回实例会话，附作者或来源及运行 id。同一会话的运行自己写的不回流。
-3. 宿主从已有会话和飞书采集读本人的话，逐条判断是否与这一次有关，送达时合为一批，按消息 id 去重；没有可用决策模型只送事项已关联的会话和群里的话。不会因一句话开始另一次。这条路径不代替飞书采集，机器人看不到的群仍要等个人采集读到。
+3. 进行中的各次跟进共用一次本人发言的分页读取，按时间和消息 id 向前读，每 15 分钟回看延迟入库的消息。除了已关联的会话和群，只把含有登记标识、相同的 8 位以上编号或同一对象链接的话交给模型。没有模型只取已关联的会话和群。为成员做的跟进不接收本人的发言回流。
+4. 判为相关的发言合批，受规则每日批次和共享深查额度限制，不插话、不续期。只有这类外部发言的两次独立运行连续用 `mark_situation(kind=business, belongs=false)` 判为无关时，这一次暂时只接收已关联会话和群里的本人发言。混合批次、失败运行、重复记录不多算。限制最长 24 小时，止于本次结束。肯定判断、手动恢复都能提前解除。原规则和群里的提问不变。
 
 ## 怎么教
 
@@ -111,9 +112,10 @@
 | `DELETE /api/rules/situation:<id>` | — | `{ok:true}`，同时删掉这条持续跟进 |
 | `POST /api/rules/draft` | `{description, current?, follow:"<关注 id>" 或 "new"}` | 按这句话生成的开始条件（动作固定） |
 | `POST /api/listen/:id/start` | `{about}`（1–2000 字） | `{instance, runId}`，`runId` 是进入会话的轮次，没排到返回 `null` |
-| `GET /api/situation-instances` | `contextId?`、`status?`（`active` 或 `ended`）、`limit?`（1–100，默认 50） | 实例数组，进行中在前，各组内按开始时间倒序 |
-| `GET /api/situation-instances/:id` | 实例 id | `{instance, item, events}`；事项不存在时 `item:null` |
+| `GET /api/situation-instances` | `contextId?`、`status?`（`active` 或 `ended`）、`limit?`（1–100，默认 50） | 实例数组，进行中在前。临时限制写在 `ownerRelay`，包含原因、到期时间和两条判断的序号 |
+| `GET /api/situation-instances/:id` | 实例 id | `{instance, item, events, ownerRelay}`；事项不存在时 `item:null` |
 | `GET /api/situations/:contextId/marks` | `from?`、`to?`（ISO 时间） | 最多 1000 条，时间倒序；含 seq、instanceId、contextId、kind、at、data 对象、runId |
+| `POST /api/situations/instances/:id/restore-owner-relay` | `{latest}` 填页面显示的 `ownerRelay.marks[0]` | 只解除本次限制。判断已变时返回 409 |
 | `POST /api/situation-instances/:id/end` | `{summary?}`（最长 3000 字，不传用最后的现状） | 结束后的实例；重复结束不改小结 |
 
 实例对象含 `id, contextId, userId, itemId, conversationId, spaceId, title, status, startedAt, windowUntil, current, summary, endedAt, closingRun, closingDeadline`。时间是 ISO 字符串，尚未有的小结和结束信息为 `null`。无权限 `403`，查不到 `404`，停用或并发改动 `409`，开始条件编译失败或事件类型不能开始跟进 `422`，超过实例上限 `429`。名称、说明、一句话描述上限分别为 80、2000、1000 字。通用的规则存储（`saveRule`）仍拒绝写这条规则，写入只走上面这些入口。
