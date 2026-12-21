@@ -135,10 +135,10 @@
 
 1. 运行 `node scripts/sql-inventory.ts`，核对 `docs/v2/kernel/db/sql-inventory.md` 的总数、目录表、方言表、动态排行、连接位置和迁移 DDL 表。运行 `node scripts/sql-inventory.ts --json <路径>`，逐条 JSON 的 statements 含位置、函数、来源、种类、静态标记、骨架、可见片段和 SQLite 写法；literals 含独立 SQL 字面量的行列、骨架和方言；JSON 不提交。
 2. 运行 `node scripts/sql-inventory.ts --check`：与基线相同或减少时退出 0，减少时提示下调；方言按来源字面量计，不按执行点展开结果计；增长时非零退出，说明类别、旧值、新值、新增文件和处理办法。确有必要的增长用 `node scripts/sql-inventory.ts --update-baseline` 更新，并在提交说明写原因。
-3. 运行 `npx vitest run test/kernel/db/dialect/sql-inventory.test.ts --maxWorkers=2`：库函数扫描仓库一次，验证基线；样例覆盖入口别名和命名空间、同名函数及正则 exec 排除、动态变量及追加、迁移生成模板、嵌入脚本和原文件行号、来源写法去重、where.push/数组 join/对象字段/前缀转发中新增 json_each 的增长失败与下降提示。清点只读源码，查询计划另用内存库验证，两者都不启动 Agent。入口分类比较 TypeScript 自身的规范化文件名，Windows 上入口别名和命名空间同样应归为 helper，Windows 真机待验。
+3. 运行 `npx vitest run test/kernel/db/dialect/sql-inventory.test.ts --maxWorkers=2`：库函数扫描仓库一次，验证基线；样例覆盖入口别名和命名空间、同名函数及正则 exec 排除、动态变量及追加、迁移生成模板、嵌入脚本和原文件行号、来源写法去重、where.push/数组 join/对象字段/前缀转发中新增 json_each 的增长失败与下降提示。清点只读源码，不连接数据库或启动 Agent。入口分类比较 TypeScript 自身的规范化文件名，Windows 上入口别名和命名空间同样应归为 helper，Windows 真机待验。
 4. 结构类型句柄的 prepare/exec 首参数接收字符串时应纳入直接调用；类型未知但实参以 SQL 关键字开头时也应纳入。普通数值参数方法和 RegExp.exec（含交叉类型）应排除。第 0 步初始基线中模型探测缓存有两处 prepare；第 1 步后它们经 one/run，db.ts 外仅快照嵌入脚本保留 prepare 10 处。
 5. 第 0 步初始清单的估计留作对照：静态 DML 排除 JSON 展开、FTS、触发器、视图、文件管理和 other-sqlite 后为 4,252 条，其中 81 条含 rowid；固定映射候选应再扣除这 81 条，得到 4,171 条（77.4%）。方案把 rowid 单列，注明依赖第 3 步的同名自增列或逐条改写；此估算不使用来源字面量的方言计数；最新实际编译率与分母见第 2 步实测报告。
-6. 运行 `node scripts/sql-plan-guard.ts` 和 `test/kernel/db/dialect/sql-inventory.test.ts`。在新建的内存库中编译查询。新增整表或整索引扫描、只按来源遍历附件、计划生成失败时须指出文件和行号。相同语句多一处也要报。按材料标识查附件和只读一行的存在性检查应通过。
+6. 对照 `pnpm exec vitest list --filesOnly` 和 `pnpm exec vitest list --config vitest.sql-plans.config.ts --filesOnly`。只有后者列出 `test/sql-plans/*.plan.ts`。单独运行 `pnpm run check:sql-plans`，在新建的内存库中编译查询。新增整表或整索引扫描、只按来源遍历附件、计划生成失败时须指出文件和行号。相同语句多一处也要报。按材料标识查附件和只读一行的存在性检查应通过。
 7. 按[开发约定](dev-conventions.md)用同一组测试录制两次动态 SQL。两次相同时比较应通过。把按空间查材料改成对标题逐行求值，比较时只报新增扫描。测试夹具自己发的 SQL 不计入，录制结果不能用来更新静态基线。
 
 ## 数据库通用化第 2 步第一轮：词法翻译与 PostgreSQL 预编译（2026-12-05）
@@ -827,7 +827,9 @@ HOME 下有挂载点（2026-12-14，`test/kernel/agent/sandbox/sandbox-home.test
 
 用两个空间和一个只能读其中之一的成员检查只读视图。本人能读已跟踪代码和已收取的产物。成员只能读获准的空间。仓库登录配置、未跟踪文件、数据库、密钥和其他运行的上下文保持隐藏。
 
-运行 `test/kernel/agent/sandbox/sandbox-assets.test.ts`。对照逐个检查运行权限的结果，核对受限材料、压缩件与跨空间硬链接。查询超时或排队期间撤销空间授权时，沙箱不能启动。SQLite 和 PostgreSQL 都要按空间查材料，再按材料标识查附件。
+运行 `test/kernel/agent/sandbox/sandbox-assets.test.ts`。对照逐个检查运行权限的结果，核对受限材料、压缩件与跨空间硬链接。查询超时或排队期间撤销空间授权时，沙箱不能启动。
+
+单独运行 `pnpm run check:sql-plans`。SQLite 和 PostgreSQL 都要按空间查材料，再按材料标识查附件。运行增多时，核对权限的查询次数保持不变。
 
 用 `node scripts/bench-scale.ts --sandbox-data` 在临时库测清单准备。可读附件固定为 150 条，总引用从 150 增至 10 万，再把可读运行从 100 增至 1,000。核对每次返回的文件名和产物标识，分别记录首轮耗时、后续各轮的中位数和 p95，另看主线程 5 毫秒定时器的最大间隔。测量包括进程通信，不含 FUSE 挂载。
 
@@ -5745,7 +5747,7 @@ PATH 上 aad 先找到的是 osdk 的 shim（在宿主上能用）时，执行�
 | hl-05 | 本人打开 数据 → omem 自己 | 有“服务状态”，正常时只有一行；展开有 24 小时和 14 天走势、卡在哪、检索各阶段、内存。成员看不到，`/api/health` 对成员返回 403 | 手动 |
 | hl-06 | 构造连续 3 小时每小时 240 次卡顿（此前一周每小时 5 次）；之后连续 2 小时正常 | 本人收到一条“omem 服务最近经常卡住”，每小时更新同一条；恢复后收到“已恢复”。成员收不到 | `test/kernel/base/health.test.ts` |
 | hl-07 | 同一时段的记录不满 3 天时，连续 3 小时每小时 80 次卡顿；再换成每小时冻住 6 分钟 | 前者不提醒，后者提醒 | `test/kernel/base/health.test.ts` |
-| hl-08 | 并发请求两次 `/api/diag`，再查一次。另让其中一项出错或超时 | 诊断走独立的只读进程。每次返回七项计数，并发请求只汇总一次工具耗时。后一次注明缓存时间。出错或超过 5 秒的部分写“没拿到”，其余照常，失败的查询可重试 | `test/kernel/base/health.test.ts` |
+| hl-08 | 并发请求两次 `/api/diag`，再查一次。另让其中一项出错或超时 | 诊断走独立的只读进程。每次返回七项计数，并发请求只汇总一次工具耗时。后一次注明缓存时间。出错或超过 5 秒的部分写“没拿到”，其余照常，失败的查询可重试 | `test/kernel/base/health.test.ts`、`test/sql-plans/reads.plan.ts` |
 | hl-09 | `curl /api/peer/snapshot` 中途断开 | 复制快照的子进程随之结束 | `test/kernel/peers/pull-snapshot-abort.test.ts` |
 | hl-10 | 在设了目录定级的空间里，同一个群连着进来新消息；再进来这个群另一个月份的记录 | 前者不重建目录树、不下发定级；后者拿到这个群的定级 | `test/context/sources/node-levels-pass.test.ts` |
 | hl-11 | 再读一次位置没变的知识库节点；把它挪到另一个节点下 | 前者目录树缓存还在；后者重建 | `test/context/sources/node-levels-pass.test.ts` |
@@ -5760,7 +5762,7 @@ PATH 上 aad 先找到的是 osdk 的 shim（在宿主上能用）时，执行�
 | hl-20 | 一个 2000 行以上的群在月初来了第一条新消息；之后引用旧月份某几行，再在本月回复上个月末的一条消息，等“有人找你”判断；挂着这个群的事项看新消息 | 旧材料地址变成 `lark:<群>@<上月>`，原来的 `src:` 引用打开还是同几行；新材料只有本月消息并继承关注级别和可见性；本月的回复算作已处理；事项的材料里同时有新旧两份 | `test/context/sources/chat/chat-roll.test.ts` |
 | hl-21 | 常驻服务上改一篇知识库文档的标题、新收一篇、删一篇；只有空间 A 收了某知识库的文档时爬取这个知识库；在目录上设关注程度 | `/api/diag` 的 catalog 里 builds 不增加、patched 增加，dropped 里没有“知识库文档”；空间 B 的树保持缓存，不出现它的“定时：目录关注程度”整空间重算；设关注程度后 3 秒内没有“目录树：整棵重建”；删掉 /wiki/ 副本、同节点的 /docx/ 副本成为节点后它的目录关注程度按新位置更新 | `test/context/sources/catalog-incremental.test.ts`、`test/context/sources/node-levels-pass.test.ts` |
 | hl-22 | 给普通空间和含知识库页面的空间分别重建目录，子节点先于父节点入库 | 普通空间不读知识库。其余空间共用父子索引，同名节点保留插入顺序，反向链仍只补 64 轮 | `test/context/sources/catalog-incremental.test.ts` |
-| hl-23 | 用不同域名、带查询参数和片段的链接找已有文档，另放一份更新的归档副本 | 独立进程按空间查文档索引，支持链接、节点标识和文档标识。只在追踪归档时比较迁出的副本，排除已删和无关材料。超时要报错 | `test/adapters/channels/lark/docs/doc-lookup.test.ts` |
+| hl-23 | 用不同域名、带查询参数和片段的链接找已有文档，另放一份更新的归档副本 | 独立进程按空间查文档索引，支持链接、节点标识和文档标识。只在追踪归档时比较迁出的副本，排除已删和无关材料。超时要报错 | `test/adapters/channels/lark/docs/doc-lookup.test.ts`、`test/sql-plans/reads.plan.ts` |
 
 ## 整段会话评测、命令录像补全、查法提名、复盘对话（2026-12-04）
 
