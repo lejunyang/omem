@@ -231,10 +231,11 @@ export function registerLarkCardTool() {
 export function registerLarkFileAndWatchTools() {
   def({
     name: "lark_send_file",
-    description: "用飞书机器人发送本地图片或文件（图片按图片消息发，其他按文件发，≤30MB）。path 写这次运行看得到的文件：在沙箱里就是沙箱里的路径（本轮 /tmp、工作区、$OMEM_ARTIFACTS 里的文件），也可以是 /api/files/ 下的文件，或这次运行的产物地址（/api/artifacts/…，make_qr 返回的）。",
+    description: "用飞书机器人发送本地图片或文件（图片按图片消息发，其他按文件发，≤30MB）。path 写这次运行看得到的文件：在沙箱里就是沙箱里的路径（本轮 /tmp、工作区、$OMEM_ARTIFACTS 里的文件），也可以是 /api/files/ 下的文件，或这次运行的产物地址（/api/artifacts/…，make_qr 返回的）。私发本轮提问人的官方登录码只填 path 和 user_id=self_login_qr，限 PNG，五分钟最多三张，失败不可改发到群。",
     write: true,
     schema: larkTarget.extend({ path: z.string() }),
     handler: async (ctx, a) => {
+      if (a.user_id === "self_login_qr") return (await import("./login-qr.ts")).sendLoginQr(ctx, a);
       const { uploadLark } = await import("../messages/lark-send.ts");
       await larkGuard(ctx, a);
       if (a.only_to?.length) throw new HttpError(400, "图片和文件不能只给部分人看：先发一张只给他们看的卡片说明，再把文件发给需要的人");
