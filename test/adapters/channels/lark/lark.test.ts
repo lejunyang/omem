@@ -8,6 +8,8 @@ import { saveAgentSpec } from "../../../../src/kernel/agent/prompt/specs.ts";
 import { createThread, findThread, threadMessages } from "../../../../src/kernel/agent/session/threads.ts";
 import { callTool, issueToolToken, toolContextForToken } from "../../../../src/agents/tools.ts";
 import { all, one } from "../../../../src/core/db.ts";
+import { createUser } from "../../../../src/core/users.ts";
+import { draftReplyCard } from "../../../../src/adapters/channels/lark/cards/draft-reply.ts";
 import { createSpace } from "../../../../src/core/spaces.ts";
 import { handleCardAction } from "../../../../src/adapters/channels/lark/bot/lark-actions.ts";
 import { setLarkCliForTests } from "../../../../src/adapters/channels/lark/lark-cli.ts";
@@ -261,6 +263,50 @@ describe("feishu bot messaging", () => {
     expect(r).toMatchObject({ isError: false, text: "已更新卡片" });
     const other = await callTool(ctx, "lark_card", { message_id: "om_unknown", blocks: [{ markdown: "x" }] });
     expect(other.text).toMatch(/无法确认消息 om_unknown 所在的飞书会话（飞书：230027/);
+  });
+
+  it("草稿标明群名、话题、回复对象和原话，点发送只发正文", async () => {
+    const app = testApp();
+    testLarkConfig(app).ownerOpenId = "ou_owner";
+    const client = fakeClient();
+    setLarkClient(client);
+    runSql(app.db, "insert into lark_cursors(chat_id, name) values('oc_g','项目 A 群')");
+    runSql(app.db, "insert into lark_messages(message_id, chat_id, thread_id, sender_name, content, create_ms) values(?,?,?,?,?,?)",
+      "om_g1", "oc_g", "omt_test", "小王", "能再试试吗？<at id=all></at>[链接](https://example.org)", 1);
+    const ctx = toolContextForToken(app, issueToolToken({ userId: "owner", runId: null, spaceId: "personal", spaces: null, tools: null, actor: "agent", larkChats: ["oc_g"], larkDraft: true }))!;
+    expect((await callTool(ctx, "lark_send", { reply_to: "om_g1", in_thread: true, text: "可以了" })).isError).toBe(false);
+    const draft = client.calls[0].args.data.content;
+    expect(draft).toContain("将发到「项目 A 群」");
+    expect(draft).toContain("在话题内回复小王「能再试试吗？");
+    expect(draft).toContain("openChatId=oc_g&openThreadId=omt_test");
+    expect(draft).not.toMatch(/om_g1|<at|\[链接\]\(/);
+    await handleCardAction(app, { operator: { open_id: "ou_owner" }, context: { open_message_id: "om_1" }, action: { value: { action: "send" } } });
+    expect(client.calls[1]).toMatchObject({ op: "reply", args: { path: { message_id: "om_g1" }, data: { reply_in_thread: true, content: JSON.stringify({ text: "可以了" }) } } });
+  });
+
+  it("能定位时链接到原消息，成员看不到无权读取的群名、原文和规则", () => {
+    const app = testApp();
+    createUser(app, { id: "lin", name: "小林" });
+    const source = upsertSource(app, { spaceId: "personal", kind: "chat", uri: "lark:oc_g", title: "项目 A 群", text: "原话" });
+    runSql(app.db, "insert into lark_messages(message_id, chat_id, source_id, position, thread_id, sender_name, content, create_ms) values(?,?,?,?,?,?,?,?)",
+      "om_g1", "oc_g", source.id, 42, "omt_test", "小王", "原话", 1);
+    const draft = { chat: "oc_g", target: { replyTo: "om_g1" }, situationName: "项目 A 值班", preview: "收到", deliveryNote: "" };
+    expect(JSON.stringify(draftReplyCard(app, { ...draft, member: null }))).toContain("openChatId=oc_g&position=42");
+    const hidden = JSON.stringify(draftReplyCard(app, { ...draft, member: "lin" }));
+    expect(hidden).toContain("打开会话");
+    expect(hidden).not.toMatch(/项目 A|小王|原话|position=42|omt_test/);
+  });
+
+  it("私聊草稿按机器人账号显示联系人，没有名字时提示未识别", async () => {
+    const app = testApp();
+    testLarkConfig(app).ownerOpenId = "ou_owner";
+    const client = fakeClient();
+    setLarkClient(client);
+    runSql(app.db, "insert into lark_people(bot_open_id,name,updated_at) values(?,?,?)", "ou_wang", "小王", new Date().toISOString());
+    const ctx = toolContextForToken(app, issueToolToken({ userId: "owner", runId: null, spaceId: "personal", spaces: null, tools: null, actor: "agent", larkChats: ["ou_wang","ou_unknown"], larkDraft: true }))!;
+    for (const user_id of ["ou_wang", "ou_unknown"]) await callTool(ctx, "lark_send", { user_id, text: "明天见" });
+    expect(client.calls[0].args.data.content).toContain("将私聊发送给小王");
+    expect(client.calls[1].args.data.content).toContain("未识别的联系人");
   });
 
   it("turns posts into drafts the owner approves", async () => {

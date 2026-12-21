@@ -101,6 +101,7 @@ describe("持续跟进这一次的群", () => {
     expect(boundPrompt.includes("先变成给本人的确认卡片")).toBe(reply === "draft");
     expect(await post(FIRST)).toMatchObject({ isError: false });
     expect(send.mock.calls[0][0].data.receive_id).toBe(reply === "draft" ? OWNER_ID : FIRST);
+    if (reply === "draft") expect(send.mock.calls[0][0].data).toMatchObject({ content: expect.stringContaining("来自持续跟进「项目 A 演练」") });
     expect(await bind(NEXT)).toMatchObject({ isError: false });
     expect(itemMaterials(app, instance.itemId)).toContainEqual(expect.objectContaining({ kind: "source", ref: archive.id }));
     expect(getThread(app, instance.conversationId).settings.lark).toEqual({ chats: [NEXT], draft: reply === "draft" });
