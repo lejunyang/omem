@@ -4,16 +4,24 @@ import type { ToolContext } from "../../../kernel/tools/context.ts";
 import { browserBridge } from "../bridge/browser-bridge.ts";
 import { loginStateResultSchema } from "../bridge/browser-login-contract.ts";
 import { allowed, getTabs } from "../browser/browser-tools.ts";
-import { parameters, type Query, type QueryRequest } from "./contract.ts";
+import { filtered, parameters, type Query, type QueryRequest } from "./contract.ts";
 
 export class LoginRequired extends HttpError {
-  constructor() { super(409, "请共享人在已连接的 Chrome 中打开目标站点，启用一个带同源身份探针的登录档案，核对账号后重试"); }
+  constructor(reason = "请共享人在已连接的 Chrome 中打开目标站点，启用一个带同源身份探针的登录档案，核对账号后重试") { super(409, reason); }
 }
 
 // The browser, endpoint and profile are never chosen by the requesting agent.
 export async function readEndpoint(ctx: ToolContext, request: QueryRequest, input: Record<string, string>,
   check: () => void, expected?: Query["identity"]) {
   const query = parameters(request, input);
+  const result = request.managed
+    ? await (await import("./managed.ts")).readManaged(ctx.app, request, request.managed, query, check, expected)
+    : await readExtension(ctx, request, query, check, expected);
+  return { identity: result.identity, body: filtered(result.body, request.filter) };
+}
+
+async function readExtension(ctx: ToolContext, request: QueryRequest, query: Record<string, string>,
+  check: () => void, expected?: Query["identity"]) {
   const bridge = browserBridge(ctx.app);
   const { origin, browserId, path } = request;
   const deadline = Date.now() + Math.min(60000, ctx.app.config.browserBridge.timeoutSeconds * 1000);

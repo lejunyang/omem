@@ -122,6 +122,7 @@ export async function sharedQuery(ctx: ToolContext, id?: string, input: Record<s
       check();
       notifyRecurring(app, "queries.login." + id, { userId: t.owner, title: "共享查询需要核对登录", body: query.name + " · " + query.request.origin + "\n" + e.message }, { hours: 1 });
     }
+    if (e instanceof LoginRequired) throw new HttpError(409, "需要共享人核对登录后再试");
     if (e instanceof HttpError) throw e;
     throw new HttpError(409, "本次查询未完成");
   } finally {

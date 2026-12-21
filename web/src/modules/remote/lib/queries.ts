@@ -3,13 +3,16 @@ export type Endpoint = { origin: string; path: string; params: Param[]; step?: n
 export type Share = { members: string[]; chat: string; audience: "private" | "group"; mode: "auto" | "confirm"; days: number; limit: number };
 export type Grant = Share & { id: string; paused: boolean; expires: number };
 export type Query = {
-  id: string; name: string; request: Endpoint & { browserId: string };
+  id: string; name: string; request: Endpoint & {
+    browserId: string; managed?: { profile: string; probe: string; field: string };
+    filter?: { array: string; key: string; equals: string };
+  };
   identity: { name: string; label: string }; fields: { path: string }[]; grants: Grant[];
 };
 type Choice = { id: string; name: string };
 export type Catalog = {
   manage: boolean; lending: "off" | "confirm" | "auto";
-  members: Choice[]; groups: Choice[]; browsers: { name: string; browserId: string; sites: string[] }[];
+  profiles?: string[]; members: Choice[]; groups: Choice[]; browsers: { name: string; browserId: string; sites: string[] }[];
   recordings: { id: string; goal: string; createdAt: string; skill?: string }[];
   queries: Query[]; available: { id: string; name: string; fields: string[]; chat: string; expires: number; audience: string }[];
   records: { name: string; actor: string; chat: string; action: string; runId: string; at: string }[];

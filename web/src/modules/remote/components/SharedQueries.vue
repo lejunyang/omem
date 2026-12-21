@@ -126,6 +126,8 @@ async function change(action: "add" | "pause" | "resume" | "revoke" | "delete", 
         <div class="small muted">{{ active.identity.name }} · {{ active.identity.label }}</div>
         <code>GET　{{ active.request.origin }}{{ active.request.path }}</code>
         <div v-for="p in active.request.params" :key="p.name" class="small">{{ p.name }} · {{ p.mode==='fixed'?'固定为 '+p.value:p.mode==='integer'?'正整数':'标识符' }}</div>
+        <div v-if="active.request.managed" class="small">核实账号　{{ active.request.managed.probe }} · {{ active.request.managed.field }}</div>
+        <div v-if="active.request.filter" class="small">仅保留 {{ active.request.filter.array }} 中 {{ active.request.filter.key }} = {{ active.request.filter.equals }} 的记录</div>
         <div class="small">返回 {{ active.fields.map(f=>f.path).join('、') }}</div>
         <div v-for="g in active.grants" :key="g.id" class="line stack">
           <strong>{{ group(g.chat) }}</strong>

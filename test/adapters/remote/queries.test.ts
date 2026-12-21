@@ -40,16 +40,16 @@ it("accepts strict, fixed HTTPS GET templates and projects only sampled scalar l
   for (const data of [{items:[{status:{secret:1}}]}, {items:[{}]}, {items:[{status:1}]}, {}]) expect(()=>project(data,fields)).toThrow();
 });
 
-async function setup(audience: "group"|"private" = "group", limit = 10) {
-  const app = testApp();
+async function setup(audience: "group"|"private" = "group", limit = 10, custom?: {app:ReturnType<typeof testApp>; spec:QueryRequest; identity:typeof identity}) {
+  const app = custom?.app ?? testApp();
   app.baseUrl = "http://127.0.0.1:1";
   clean.push(()=>app.db.close());
   createUser(app, { id:userId, name:"小林" });
   linkIdentity(app,userId,"lark","ou_member");
   const spaceId = personalSpaceId(userId);
   createThread(app, {userId, spaceId, channel:"lark", key:chat+"#old", settings:{group:true}});
-  const [id] = saveQueries(app,"owner",[{name:"订单状态",request,identity,fields}],
-    {members:[userId],chat,mode:"auto",days:1,limit,audience});
+  const [id] = saveQueries(app,"owner",[{name:"订单状态",request:custom?.spec ?? request,identity:custom?.identity ?? identity,fields}],
+    {members:[userId],chat,mode:custom ? "confirm":"auto",days:1,limit,audience});
   const incoming = await receive(app,{userId, spaceId, channel:"lark",chatId:chat,isGroup:true, topicId:"topic", answer:true,
     externalMessageId:"om_request",larkSenderId:"ou_member",text:"查订单 42",mergeMs:0});
   const runId = incoming.runId!;
@@ -147,4 +147,64 @@ it("only extracts the holder's successful read requests without response or sens
   updateRecording(app,"rec",{status:"done"});
   expect(options(app,"owner","rec")).toEqual([{origin,path:"/orders",params:[{name:"id",mode:"fixed",value:"1"}],step:null}]);
   expect(()=>options(app,userId,"rec")).toThrow();
+});
+
+it("limits a long list before field selection, never falls back on a malformed discriminator", async () => {
+  const { filtered } = await import("../../../src/adapters/remote/queries/contract.ts");
+  const filter = { array:"items", key:"id", equals:"123" };
+  const rows = Array.from({length:190}, (_,id)=>({id,status:String(id)}));
+  expect(project(filtered({items:rows},filter), fields)).toEqual({"items[].status":["123"]});
+  expect(project(filtered({items:[]},filter), fields)).toEqual({"items[].status":[]});
+  expect(()=>filtered({items:[...rows,{}]},filter)).toThrow();
+  expect(()=>filtered({items:null},filter)).toThrow();
+  expect(requestSchema.safeParse({...request,filter:{...filter,key:"password"}}).success).toBe(false);
+  for (const patch of [{profile:"../demo"},{probe:"//example.test"},{probe:"/me?name=abc"},{field:"bad"}]) {
+    expect(requestSchema.safeParse({...request,managed:{profile:"demo",probe:"/me",field:"$.id",...patch}}).success).toBe(false);
+  }
+});
+
+it.runIf(process.platform==="linux")("runs on the holder's managed profile only after approval, rechecking the account before private delivery", async () => {
+  const app = testApp();
+  const { readEndpoint } = await import("../../../src/adapters/remote/queries/browser.ts");
+  const profiles = await import("../../../src/adapters/remote/profiles.ts");
+  const tabs = await import("../../../src/adapters/remote/queries/tab.ts");
+  const root = profiles.profilesRoot(app, "owner");
+  const dir = join(root,"work");
+  mkdirSync(dir,{recursive:true});
+  mkdirSync(join(root,"@someone"));
+  mkdirSync(join(root,"temporary"));
+  profiles.markNew(join(root,"temporary"),1);
+  expect(list(app,"owner").profiles).toEqual(["work"]);
+  expect(list(app,userId)).not.toHaveProperty("profiles");
+  vi.spyOn(profiles,"alivePort").mockResolvedValue(6543);
+  const managed = { profile:"work", probe:"/who", field:"$.id" };
+  const spec = { ...request, browserId:"managed:work", managed, filter:{ array:"items", key:"type", equals:"delivery" } };
+  const read = vi.fn(async (url:string, check:()=>void) => {
+    check();
+    return url.endsWith("/who") ? {id:"reader"} : {items:[{type:"other",status:"hidden"},{type:"delivery",status:"dispatched"}]};
+  });
+  const close = vi.fn(async()=>{});
+  const tab = vi.spyOn(tabs,"queryTab").mockResolvedValue({read,close});
+  const { readManaged } = await import("../../../src/adapters/remote/queries/managed.ts");
+  const trial = await readManaged(app,spec,managed,parameters(spec,input),()=>{});
+  expect(tab).toHaveBeenCalledWith(expect.stringMatching(/work$/),6543);
+  expect(trial.identity.label).toBe("reader");
+  const { ctx, id } = await setup("private",10,{app,spec,identity:trial.identity});
+  read.mockClear();
+  const answer = sharedQuery(ctx,id,input);
+  expect(read).not.toHaveBeenCalled();
+  const ask = one<{id:string}>(app.db,"select id from asks where user_id='owner' and status='pending'")!;
+  await answerAsk(app,ask.id,{approved:true,by:"owner"});
+  expect(await answer).not.toContain("dispatched");
+  expect(read.mock.calls.map(c=>c[0])).toEqual([origin+"/who",origin+"/orders?order=42&region=north",origin+"/who"]);
+  expect(one<{body:string}>(app.db,"select body from notifications where user_id=?",userId)?.body).toBe('{"items[].status":["dispatched"]}');
+  read.mockResolvedValueOnce({id:"other"});
+  await expect(readEndpoint(ctx,spec,input,()=>{},trial.identity)).rejects.toThrow(/登录/);
+  expect(read).toHaveBeenCalledTimes(4);
+  read.mockResolvedValueOnce({id:"reader"}).mockResolvedValueOnce({items:[]}).mockResolvedValueOnce({id:"other"});
+  await expect(readEndpoint(ctx,spec,input,()=>{},trial.identity)).rejects.toThrow(/登录/);
+  expect(close).toHaveBeenCalledTimes(4);
+  profiles.markNew(dir,1);
+  await expect(readEndpoint(ctx,spec,input,()=>{},trial.identity)).rejects.toThrow(/登录/);
+  expect(tab).toHaveBeenCalledTimes(4);
 });
