@@ -4,22 +4,27 @@ import { all } from "../../core/db.ts";
 /** Above this p90 a tool call is slow enough that agents give up on omem and work around it. */
 export const SLOW_TOOL_MS = 30_000;
 
-/**
- * How long agents' tool calls took (the `ms` on completed tool events, acp.ts) in runs of the last
- * `hours`: count, p50, p90, max overall and the slowest tools by p90 (at least 5 calls each).
- */
-/** toolLatency reads a day of tool events (47,000 rows, 0.3 to 1.7 s on the main thread): diag reuses it for a while. */
+/** Concurrent reports share one read. Cache only a successful summary, never the individual events. */
 const TOOL_LATENCY_REUSE_MS = 10 * 60_000;
-const toolLatencyCache = new WeakMap<App, { at: number; hours: number; value: ReturnType<typeof toolLatency> }>();
-export function toolLatencyCached(app: App) {
+type Summary = ReturnType<typeof toolLatency>;
+const toolLatencyCache = new WeakMap<App, { at: number; value: Summary }>();
+const pending = new WeakMap<App, Promise<Summary>>();
+export async function toolLatencyCached(app: App, read: () => Promise<Summary>) {
   const hit = toolLatencyCache.get(app);
   if (hit && Date.now() - hit.at < TOOL_LATENCY_REUSE_MS) return { ...hit.value, cachedAt: new Date(hit.at).toISOString() };
-  const value = toolLatency(app);
-  toolLatencyCache.set(app, { at: Date.now(), hours: 24, value });
-  return value;
+  const current = pending.get(app);
+  if (current) return current;
+  const request = read();
+  pending.set(app, request);
+  try {
+    const value = await request;
+    toolLatencyCache.set(app, { at: Date.now(), value });
+    return value;
+  } finally { pending.delete(app); }
 }
 
-export function toolLatency(app: App, hours = 24) {
+/** Tool calls in runs of the last `hours`, overall and by tool (at least five calls each). */
+export function toolLatency(app: Pick<App, "db">, hours = 24) {
   const since = new Date(Date.now() - hours * 3600_000).toISOString();
   const name = (t: string | null) => (t ?? "?").replace(/^omem_call\s*→\s*/, "").replace(/^omem\s*·\s*/, "").replace(/^Tool:\s*omem\//, "").replace(/^mcp[._]omem[._]/, "").replace(/^mcp__\w+__/, "").split(/[\s(:：]/)[0].slice(0, 60) || "?";
   const events = all<{ run_id: string; type: string; title: string | null; ms: number }>(
