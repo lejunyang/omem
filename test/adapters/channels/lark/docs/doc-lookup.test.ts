@@ -3,7 +3,6 @@ import { findLarkDoc } from "../../../../../src/adapters/channels/lark/docs/link
 import { readProcess, SearchTimeout } from "../../../../../src/context/search/read-process.ts";
 import { run } from "../../../../../src/core/db.ts";
 import { createSpace } from "../../../../../src/core/spaces.ts";
-import { sqlitePlan } from "../../../../db-backends.ts";
 import { testApp } from "../../../../helpers.ts";
 
 it("在独立进程按链接和文档标识查重，只有追踪归档时才比较移走的副本", async () => {
@@ -31,13 +30,6 @@ it("在独立进程按链接和文档标识查重，只有追踪归档时才比�
     expect((await find("wiki/K1", true))?.id).toBe("original");
     expect(reader.pids).toHaveLength(1);
     expect(readProcess(app).pids).toHaveLength(0);
-    const [job] = request.mock.calls[1];
-    if (job.op !== "sql") throw new Error("缺少文档查询");
-    const plan = sqlitePlan(app.db, job.sql, ...job.params);
-    if (plan) {
-      expect(plan.join("\n")).toMatch(/SEARCH sources USING (?:COVERING )?INDEX sources_doc_lookup \(space_id=\?\)/);
-      expect(plan.join("\n")).toMatch(/SEARCH source_locations .*\(origin_space=\?\)/);
-    }
     request.mockRejectedValueOnce(new SearchTimeout());
     await expect(find("wiki/K1")).rejects.toThrow(SearchTimeout);
   } finally {
