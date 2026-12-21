@@ -1503,15 +1503,15 @@ run(app.db, "update runs set status = 'done', created_at = ?, started_at = ?, fi
 
 // ---- a 持续跟进 rule: a weekly drill, with one follow-up going on and two ended ----------------------
 const drill = saveContext(app, {
-  id: DRILL, userId: "owner", kind: "situation", name: "项目 A 例行演练", spaceId: "shop", spec: "assistant", status: "active",
+  id: DRILL, userId: "owner", kind: "situation", name: "项目 A 例行演练", spaceId: "refund", spec: "assistant", status: "active",
   note: "演练开始后我在意的是：退款链路有没有被切走、回切后数据对不对得上。每一步卡住超过 15 分钟告诉我；结束时给我一份三行小结，写进演练记录表。",
   recognize: "项目 A 的演练群里有人发“演练开始”，或演练记录表新增了一行",
-  knobs: { firstLook: true, probes: ["release-window"], firstTo: "dm" },
+  knobs: { instanceKey: "chat", firstLook: true, probes: ["release-window"], firstTo: "dm" },
 } as never);
 saveRule(app, {
   id: `situation:${drill.id}`, name: drill.name, description: drill.recognize!, enabled: true,
   trigger: { event: "message", once: "event", waitMinutes: 0, unless: [] },
-  conditions: { all: [{ field: "chat.name", op: "contains", value: "演练" }, { field: "sender.kind", op: "equals", value: "bot" }, { field: "message.text", op: "contains", value: "演练开始" }] },
+  conditions: { all: [{ field: "chat.name", op: "contains", value: "演练" }, { field: "message.text", op: "contains", value: "演练开始" }] },
   judge: "code", actions: [{ type: "context", context: drill.id }],
 } as never, "user", "owner", { origin: { kind: "situation", contextId: drill.id, name: drill.name, manual: true } });
 // Its firings: one a bot's card (its whole JSON, with a long link), the way real ones look.
@@ -1520,14 +1520,14 @@ recordFiring(app, { ruleId: `situation:${drill.id}`, eventKey: "lark:om_demo_dri
 recordFiring(app, { ruleId: `situation:${drill.id}`, eventKey: "lark:om_demo_drill_2", summary: "群「项目 A 演练群」里 演练机器人：演练开始，回切排在 16:00", judgedBy: "code", reason: "", results: [{ action: "context", ok: true, detail: "并入正在进行的跟进 sit_demo_1" }] });
 const drillRound = (about: string, started: string, until: string, current: string, ended?: { at: string; summary: string }) => {
   const title = `${drill.name}：${about}`;
-  const it = upsertItem(app, undefined, { userId: "owner", spaceId: "shop", kind: "todo", title, detail: about, sourceRefs: [] }, "agent");
-  const th = createThread(app, { userId: "owner", spaceId: "shop", channel: "listen", key: `sit_demo_${it.id}`, title, settings: { itemId: it.id } });
+  const it = upsertItem(app, undefined, { userId: "owner", spaceId: "refund", kind: "todo", title, detail: about, sourceRefs: [] }, "agent");
+  const th = createThread(app, { userId: "owner", spaceId: "refund", channel: "listen", key: `sit_demo_${it.id}`, title, settings: { itemId: it.id } });
   const sid = `sit_demo_${it.id.slice(-8)}`;
   run(app.db, `insert into situation_instances(id,context_id,user_id,item_id,conversation_id,space_id,title,status,started_at,window_until,current,summary,ended_at)
-    values(?,?,?,?,?,?,?,?,?,?,?,?,?)`, sid, drill.id, "owner", it.id, th.id, "shop", title, ended ? "ended" : "active", started, until, current, ended?.summary ?? null, ended?.at ?? null);
+    values(?,?,?,?,?,?,?,?,?,?,?,?,?)`, sid, drill.id, "owner", it.id, th.id, "refund", title, ended ? "ended" : "active", started, until, current, ended?.summary ?? null, ended?.at ?? null);
   if (ended) run(app.db, "update items set status = 'done', closed_at = ? where id = ?", ended.at, it.id);
   else for (const text of ["旧订单的退款记录已导出", "退款单号已经发给客服"]) {
-    const turn = createRun(app, { userId: "owner", kind: "ask", lane: th.id, spaceId: "shop", title: "核对演练进展", input: { conversationId: th.id, situation: sid } });
+    const turn = createRun(app, { userId: "owner", kind: "ask", lane: th.id, spaceId: "refund", title: "核对演练进展", input: { conversationId: th.id, situation: sid } });
     addMessage(app, th.id, "user", text, turn.id, { situationOwnerMoves: true, speaker: "持续跟进" });
     run(app.db, "update runs set status='done', finished_at=? where id=?", new Date().toISOString(), turn.id);
     run(app.db, "insert into situation_marks(instance_id,context_id,kind,at,data,run_id) values(?,?,'business',?,?,?)",
@@ -3562,7 +3562,10 @@ const shots: { name: string; path: string; width?: number; dark?: boolean; space
     await p.waitForTimeout(300);
   } },
   { name: "rule-first-look", path: `/rules?id=${FAST_RULE}`, before: seedFastLane, prepare: async (p) => { await p.locator(".fast").first().scrollIntoViewIfNeeded(); await p.waitForTimeout(300); } },
-  { name: "situation-rule", path: `/rules?id=situation:${DRILL}`, before: seedFastLane },
+  { name: "situation-rule", path: `/rules?id=situation:${DRILL}`, before: seedFastLane, prepare: async (p) => {
+    await p.getByRole("switch", { name: "团队私卡" }).waitFor();
+    await p.locator(".sit-form").evaluate(el => el.scrollIntoView({ block: "center" }));
+  } },
   { name: "situation-rounds", path: `/rules?id=situation:${DRILL}&tab=rounds`, before: seedFastLane },
 ];
 let failed = 0;

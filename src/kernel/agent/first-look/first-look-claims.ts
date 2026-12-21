@@ -5,7 +5,7 @@ import type { FirstLookInput, LookMessage } from "./first-look.ts";
 
 export function lookEntry(input: FirstLookInput, source: FirstLookInput["source"]) {
   return { actor: source === "listen" ? "watch" : source,
-    by: input.rule?.id ?? input.listen?.contextId ?? input.situation?.contextId } as const;
+    by: input.rule?.id ?? input.listen?.contextId ?? input.situation?.contextId ?? input.situationTeam?.contextId } as const;
 }
 
 export function noteLookVerdict(app: App, r: Run, input: FirstLookInput, messages: LookMessage[], verdict: Verdict | null, handling?: { decision: HandlingDecision; reason: string }) {

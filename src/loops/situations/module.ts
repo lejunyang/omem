@@ -2,7 +2,7 @@ import type { ModuleManifest } from "../../kernel/modules/manifest.ts";
 import { recoveredSituationReplyAllowed } from "./state.ts";
 import { consumers } from "./consumers.ts";
 
-// The runtime keeps the existing ask, first-look and item-settle kinds. The two keys mark only
+// The runtime keeps the existing ask, first-look and item-settle kinds. The keys mark only
 // work created by this module. Existing round history and the explicit end action stay readable.
 const start = "POST /api/listen/:id/start";
 export const situationsModule: ModuleManifest = {
@@ -17,7 +17,7 @@ export const situationsModule: ModuleManifest = {
   ],
   consumers,
   askHandlers: ["situation-enable", "situation-teach", "situation-teach-edit"],
-  runInputKeys: ["situation", "situationTeaching"],
+  runInputKeys: ["situation", "situationTeaching", "situationTeam"],
   recoveredReplyAllowed: recoveredSituationReplyAllowed,
   routes: {
     sharedPrefix: true,

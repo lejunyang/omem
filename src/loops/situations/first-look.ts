@@ -1,13 +1,24 @@
-import { situationResumable } from "./state.ts";
+import { situationAccepts, situationResumable } from "./state.ts";
 import { moduleEnabled } from "../../kernel/modules/switch.ts";
 import type { App } from "../../core/app.ts";
-import { one } from "../../core/db.ts";
+import { one, run, withinTx } from "../../core/db.ts";
 import { now, truncate } from "../../core/util.ts";
-import { createRun } from "../../kernel/agent/run/runs.ts";
+import { findSpace } from "../../core/spaces.ts";
+import { activeUser, findUser } from "../../core/users.ts";
+import { extensions } from "../../kernel/modules/extension-points.ts";
+import { hostAccount } from "../../kernel/identity/space-jobs.ts";
+import { runUser, runSpaceLimit } from "../../kernel/identity/run-subjects.ts";
+import { can } from "../../kernel/identity/permissions.ts";
+import { firstLookChannel } from "../../kernel/agent/first-look/first-look-channel.ts";
+import { lookClaims, noteLookVerdict } from "../../kernel/agent/first-look/first-look-claims.ts";
+import { broadcast, markSeen, recipients } from "./addressing.ts";
+import { situationChats } from "./channel-points.ts";
+import { DEFAULT_WINDOW_MINUTES } from "./limits.ts";
+import { createRun, type RunContext } from "../../kernel/agent/run/runs.ts";
 import { chatAnsweredSince, looksToday } from "../intake/listen-first-look.ts";
 import { noteYield } from "../../kernel/runs/handling.ts";
 import { noteLadderHeld } from "../../kernel/runs/ladder.ts";
-import { situationMember } from "./settings.ts";
+import { activeSituation, situationMember } from "./settings.ts";
 import type { ListenContext } from "../intake/listen.ts";
 import { DEST_TEXT, firstSentText, unfinishedText, type Delivered, type FirstLookInput, type LookMessage, type Outcome } from "../../kernel/agent/first-look/first-look.ts";
 import { PROBE_NO_MATCH, probesText, runProbes, type ProbeResult } from "../rules/probes/probes.ts";
@@ -85,4 +96,126 @@ export async function probeSituationSignal(app: App, i: SituationInstance, c: Li
   } catch {
     return "预查未能执行，请按原事件继续核对。";
   }
+}
+
+// A team suggestion has no host conversation, probes, ongoing item, or public delivery path.
+function teamEnabled(app: App, c: ListenContext, at: number) {
+  const k = c.knobs;
+  return moduleEnabled("situations") && situationAccepts(app, at) && c.kind === "situation" && activeSituation(c) &&
+    c.userId === hostAccount(app).userId && c.spaceId && findSpace(app, c.spaceId)?.kind === "project" &&
+    k.teamFirstLook && k.instanceKey === "chat" && k.firstLook && !k.forMember && k.reply !== "shadow" &&
+    k.othersAsks !== "handle" && at >= Date.parse(c.updatedAt) &&
+    Date.now() - at < (k.windowMinutes ?? DEFAULT_WINDOW_MINUTES) * 60_000;
+}
+
+function teamRecipient(app: App, c: ListenContext, id: string, via: "bot" | "capture", chatId: string, message: LookMessage) {
+  const channel = firstLookChannel(), chats = situationChats("lark"), space = c.spaceId;
+  if (!space || !channel?.privateSuggestion || !chats?.replied) return null;
+  const p = chats.recipient?.(app, id, via);
+  const member = p && findUser(app, p.userId);
+  if (!p || p.userId === c.userId || !activeUser(member) || member.kind !== "person" ||
+      !one(app.db, "select 1 from space_members where space_id=? and user_id=?", space, p.userId) ||
+      !can(app, p.userId, "space.read", space) || channel.userId(app, p.userId, "main") !== p.address) return null;
+  const original = chats.audience?.(app, chatId, message.id);
+  if (original && (original.fromOwner || original.mentionsOwner || original.mentionsBot ||
+      !original.mentions.some(mention => p.aliases.includes(mention)))) return null;
+  if (chats.replied(app, chatId, message.topicId ?? null, Date.parse(message.at), p.aliases) ||
+      chatAnsweredSince(app, chatId, [message], message.at)) return null;
+  return p;
+}
+
+/** A single opt-in covers only verified people explicitly @-mentioned in this group.
+ * Different rules or duplicate capture must not produce a second suggestion for one person. */
+export function queueTeamLooks(app: App, c: ListenContext, e: RuleEvent) {
+  const m = e.message, chat = e.chat, who = e.sender, via = e.via;
+  const at = Date.parse(e.at);
+  if (!m || !chat || chat.kind !== "group" || !who?.id || who.kind !== "user" || m.mentionsOwner ||
+      m.mentionsBot || m.botWillAnswer || !m.text.trim() || (via !== "bot" && via !== "capture") ||
+      (via === "bot" ? e.bot !== "main" : !!e.bot && e.bot !== "main") || !c.spaceId || !teamEnabled(app, c, at)) return [];
+  const people = recipients(m);
+  if (!people.length || m.mentions?.some(broadcast)) return [];
+  const message = { id: m.id, text: m.text, sender: who.name && who.name !== who.id ? who.name : "提问人", topicId: m.topicId, at: e.at };
+  const space = c.spaceId, jobs: string[] = [];
+  for (const id of people) {
+    if (looksToday(app, c.id) >= c.knobs.perDay) break;
+    const p = teamRecipient(app, c, id, via, chat.id, message);
+    if (!p || p.aliases.includes(who.id)) continue;
+    const member = p.userId;
+    const input: FirstLookInput = {
+      source: "situation", userId: member, chat, messages: [message], spaces: [space], bot: "main",
+      situationTeam: { contextId: c.id, revision: c.updatedAt, via, mention: id, address: p.address },
+      brief: "替群里被 @ 的成员拟一条回复。只用这条消息和该成员能读的本项目资料。能答完就选 answered，只有这时成员才会看到建议。已经有人回答、无需回复或没有可靠依据时选 quiet。不要替人承诺。",
+      probes: [], to: "ephemeral", direct: false,
+    };
+    if (lookClaims(app, input, [message]).blocked) continue;
+    const plan = extensions("watchContexts")[0]?.teamLookPlan(app, member);
+    if (!plan) continue;
+    const audience = `team-look:${member}`;
+    const thread = m.topicId ?? m.rootId ?? m.parentId ?? m.id;
+    const key = JSON.stringify([chat.id, thread]);
+    const created = withinTx(app.db, () => {
+      const last = one<{ at: string }>(app.db, "select at from situation_seen where context_id=? and key=?", audience, key);
+      if (last && at - Date.parse(last.at) < (c.knobs.windowMinutes ?? DEFAULT_WINDOW_MINUTES) * 60_000) return;
+      if (last) run(app.db, "update situation_seen set at=? where context_id=? and key=?", e.at, audience, key);
+      else if (!markSeen(app, audience, key, null, e.at)) return;
+      return createRun(app, { kind: "first-look", userId: member, spaceId: space, input: { ...input, ...plan },
+        lane: `firstlook:listen:${c.id}:team:${member}:${chat.id}`, title: truncate(`帮你回复 · ${chat.name === chat.id ? "群消息" : chat.name}`, 80) });
+    });
+    if (created) jobs.push(created.id);
+  }
+  return jobs;
+}
+
+/** Recheck at execution and again after the model returns. No fallback destination, even
+ * if the channel, rule, project membership, or the member's original id binding went away. */
+export async function runTeamLook(ctx: RunContext, input: FirstLookInput, look: () => Promise<Outcome>) {
+  const { app, run: job } = ctx;
+  const { situationTeam: team, userId, chat, messages } = input;
+  const [message] = messages;
+  const skip = (skipped: string) => {
+    ctx.output({ quiet: true, skipped });
+    return { quiet: true, skipped };
+  };
+  if (!team || input.source !== "situation" || !chat || chat.kind !== "group" || messages.length !== 1 ||
+      !job.spaceId || job.output.teamAttempt || runUser(app, job.id) !== userId || input.spaces?.length !== 1 ||
+      input.spaces[0] !== job.spaceId || input.direct || input.to !== "ephemeral" || input.situation || input.probes.length)
+    return skip("这次不能投递团队私卡");
+  const claims = lookClaims(app, input, messages);
+  const allowed = () => {
+    const watch = extensions("watchContexts")[0];
+    const c = watch?.getContext(app, team.contextId);
+    if (ctx.signal.aborted || claims.blocked || !c || c.spaceId !== job.spaceId || c.updatedAt !== team.revision ||
+        !teamEnabled(app, c, Date.parse(message.at)) || !runSpaceLimit(app, job.id)?.includes(job.spaceId!)) return false;
+    const p = teamRecipient(app, c, team.mention, team.via, chat.id, message);
+    if (p?.userId !== userId || p.address !== team.address) return false;
+    const plan = watch.teamLookPlan(app, userId, true);
+    return !!plan && JSON.stringify(plan.accountUses) === JSON.stringify(job.input.accountUses);
+  };
+  if (!allowed()) return skip("无需再给这位成员拟回复");
+  const start = Date.now();
+  const result = await look();
+  const stages = { look: { ms: Date.now() - start, outcome: result.outcome, by: result.by } };
+  ctx.output({ stages });
+  if (result.by !== "model" || result.outcome !== "answered" || !result.text.trim()) {
+    noteLookVerdict(app, job, input, messages, "quiet");
+    return { stages, quiet: true };
+  }
+  const channel = firstLookChannel();
+  if (!channel?.privateSuggestion || !allowed()) {
+    noteLookVerdict(app, job, input, messages, "quiet");
+    return { stages, quiet: true, withheld: "成员已处理或授权已变，未发团队私卡" };
+  }
+  const body = channel.privateSuggestion(messages, result.text.trim());
+  ctx.output({ teamAttempt: true });
+  let sent;
+  try {
+    sent = await channel.send(app, { kind: "ephemeral", chatId: chat.id, userId: team.address, bot: "main", runId: job.id }, { body, buttons: {} });
+  } catch {
+    return { stages, quiet: true, withheld: "群内私卡投递失败，未转发到别处" };
+  }
+  const delivered: Delivered = { to: "ephemeral", messageId: sent.messageId, chatId: chat.id, replyTo: message.id,
+    interactionId: null, at: now(), why: ["只给原消息点名的项目成员看"] };
+  ctx.output({ delivered });
+  noteLookVerdict(app, job, input, messages, result.outcome);
+  return { stages, delivered, outcome: result.outcome };
 }

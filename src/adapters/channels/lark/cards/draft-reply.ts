@@ -4,6 +4,7 @@ import { truncate } from "../../../../core/util.ts";
 import { chatName } from "../../../../kernel/agent/run/run-scope.ts";
 import { chatLink } from "../../../../kernel/channels/citations.ts";
 import { sourceVisible } from "../../../../kernel/identity/visibility.ts";
+import { readableQuote } from "../identity/open-id.ts";
 import { buildCard, cardText, type CardBlock, type Target } from "../messages/lark-send.ts";
 
 type Reply = {
@@ -35,7 +36,7 @@ export function draftReplyCard(app: App, draft: {
     blocks.push({ markdown: `将发到${title ? `「${title}」` : "飞书会话（名称未知）"}${draft.deliveryNote}　[${open}](${url})` });
     if (target.replyTo) {
       const sender = label(reply?.sender_name, 32);
-      const excerpt = label(reply?.content, 90);
+      const excerpt = label(readableQuote(reply?.content ?? ""), 90);
       blocks.push({ note: `${target.inThread ? "在话题内" : ""}回复${sender || "原消息"}${excerpt ? `「${excerpt}」` : ""}` });
     }
   } else {

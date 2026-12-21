@@ -6,7 +6,7 @@ import { registerRuleScriptChannel, scriptTrigger, decideScript, type ScriptInpu
 import { canContinue, continueFromCard, decideCard, registerFirstLookChannel, DIRECTION_FIELD } from "../../../../kernel/agent/first-look/first-look.ts";
 import { OWNER } from "../../../../core/users.ts";
 import { larkOpenIdOf } from "../identity/open-id.ts";
-import { scriptCard, proposalCard, firstLookCard, firstLookQuote, continueForm } from "../cards/renderers/rules-cards.ts";
+import { scriptCard, proposalCard, firstLookCard, firstLookQuote, privateSuggestion, continueForm } from "../cards/renderers/rules-cards.ts";
 import { resolveMention } from "../identity/lark-people.ts";
 import { buildCard, larkOwnerOpenId, recordInteraction, sendLark, sendEphemeral, getInteraction, updateLarkCard, closeInteraction } from "../messages/lark-send.ts";
 import { ownerInChatKnown } from "../bot/lark-guest.ts";
@@ -35,6 +35,7 @@ registerFirstLookChannel("lark", {
   },
   ownerInChat: (app, chatId) => ownerInChatKnown(app, chatId).catch(() => null),
   quote: firstLookQuote,
+  privateSuggestion,
   spec: (body, buttons, note) => firstLookCard(body, buttons, DIRECTION_FIELD, note),
   async send(app, target, content, interaction) {
     const message = "text" in content ? { markdown: content.text } : { card: buildCard(firstLookCard(content.body, content.buttons, DIRECTION_FIELD, content.note) as never) };

@@ -246,8 +246,10 @@ export function routeSituation(app: App, c: ListenContext, e: RuleEvent, ruleId:
     if (e.message && leaveToOthers(app, live, e, true)) {
       mark(null);
       reply?.release(ruleId);
-      noteVerdict(app, { event: e.message.id, actor: "situation", stage: "route", by: c.id, verdict: "quiet" });
-      return { detail: "这条消息在找别人，本人不接手", yielded: true };
+      const team = live.knobs.teamFirstLook
+        ? (await import("./first-look.ts")).queueTeamLooks(app, requireSituation(app, c.userId, c.id), e) : [];
+      noteVerdict(app, { event: e.message.id, actor: "situation", stage: "route", by: c.id, verdict: team.length ? null : "quiet" });
+      return { detail: team.length ? "只给被点名的项目成员拟回复" : "这条消息在找别人，本人不接手", yielded: true };
     }
     // Auto-created items and their handling turns are not starting signals for another instance.
     if (e.omem && one(app.db, `select 1 from situation_instances where item_id=? or conversation_id=(select lane from runs where id=?)`, e.omem.item?.id ?? "", e.omem.runId ?? "")) return { detail: "持续跟进自己的事项或运行，不作为开始信号" };

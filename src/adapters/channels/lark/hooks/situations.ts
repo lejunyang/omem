@@ -4,6 +4,7 @@ import type {} from "../../../../loops/situations/channel-points.ts";
 import { requireHostAccount } from "../../../../kernel/identity/space-jobs.ts";
 import { larkUser } from "../bot/lark-bots.ts";
 import { one } from "../../../../core/db.ts";
+import { identitiesOf } from "../../../../core/users.ts";
 import { HttpError, json } from "../../../../core/util.ts";
 import { withBot } from "../bot-context.ts";
 import { larkMainIds } from "../identity/open-id.ts";
@@ -30,6 +31,28 @@ extend("lark", "situationChats", {
     return { mentions, fromOwner: m.sender_kind === "owner", topicId: m.topicId, parentId: m.parentId, at: m.at,
       mentionsOwner: mentions.some(id => id === ownerOpenId || (!!own && id === own.cli)),
       mentionsBot: mentions.some(id => id === bot || id === appId) };
+  },
+  recipient(app, id, source) {
+    const { appId, ownerOpenId } = larkMainIds(app);
+    if (!appId || !id.startsWith("ou_") || id === ownerOpenId) return null;
+    // Both open_id columns are unique. Never join on display name or email.
+    const mapped = source === "capture" ? one<{ bot: string | null }>(app.db,
+      "select bot_open_id bot from lark_people where cli_open_id=?", id) : null;
+    const address = mapped ? mapped.bot : id;
+    if (!address?.startsWith("ou_") || address === ownerOpenId) return null;
+    const userId = larkUser(app, { open_id: address }, "main");
+    if (!userId) return null;
+    // A historical automatic name-only match also resolves via larkUser. It is not verified.
+    const ids = identitiesOf(app, userId).filter(i => i.channel === "lark" && i.kind === "alias" && (i.app_id || appId) === appId);
+    if (ids.length !== 1 || ids[0].external_id !== address || !ids[0].verified_at) return null;
+    const person = one<{ cli: string | null; user: string | null }>(app.db,
+      "select cli_open_id cli,user_id user from lark_people where bot_open_id=?", address);
+    if (address !== id && person?.cli !== id) return null;
+    return { userId, address, aliases: [...new Set([id, address, person?.cli, person?.user].filter((v): v is string => !!v))] };
+  },
+  replied(app, chatId, topicId, after, aliases) {
+    return aliases.some(id => !!one(app.db, `select 1 from lark_messages where chat_id=? and create_ms>?
+      and (? is null or thread_id=?) and (sender_id=? or sender_kind='owner') limit 1`, chatId, after, topicId, topicId, id));
   },
   readChat: async (app, userId, chatId) => {
     requireHostAccount(app, userId);

@@ -272,12 +272,13 @@ describe("feishu bot messaging", () => {
     setLarkClient(client);
     runSql(app.db, "insert into lark_cursors(chat_id, name) values('oc_g','项目 A 群')");
     runSql(app.db, "insert into lark_messages(message_id, chat_id, thread_id, sender_name, content, create_ms) values(?,?,?,?,?,?)",
-      "om_g1", "oc_g", "omt_test", "小王", "能再试试吗？<at id=all></at>[链接](https://example.org)", 1);
+      "om_g1", "oc_g", "omt_test", "小王", `能再试试吗？@小林(ou_${"c".repeat(32)})<at id=all></at>[链接](https://example.org)`, 1);
     const ctx = toolContextForToken(app, issueToolToken({ userId: "owner", runId: null, spaceId: "personal", spaces: null, tools: null, actor: "agent", larkChats: ["oc_g"], larkDraft: true }))!;
     expect((await callTool(ctx, "lark_send", { reply_to: "om_g1", in_thread: true, text: "可以了" })).isError).toBe(false);
     const draft = client.calls[0].args.data.content;
     expect(draft).toContain("将发到「项目 A 群」");
-    expect(draft).toContain("在话题内回复小王「能再试试吗？");
+    expect(draft).toContain("在话题内回复小王「能再试试吗？@小林");
+    expect(draft).not.toContain("c".repeat(32));
     expect(draft).toContain("openChatId=oc_g&openThreadId=omt_test");
     expect(draft).not.toMatch(/om_g1|<at|\[链接\]\(/);
     await handleCardAction(app, { operator: { open_id: "ou_owner" }, context: { open_message_id: "om_1" }, action: { value: { action: "send" } } });

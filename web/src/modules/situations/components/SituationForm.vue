@@ -1,9 +1,10 @@
 <script setup lang="ts">
-import { computed, onMounted, ref } from "vue";
+import { computed, onMounted, ref, watch } from "vue";
 import { get } from "../../../api";
 import { state, toast } from "../../../store";
 import { SITUATION_LIMITS, SITUATION_REPLY_OPTIONS, type SituationFormValue, type SituationLimits } from "../../intake/lib/listen";
 import FirstLookFields from "../../rules/components/FirstLookFields.vue";
+import UiCheckbox from "../../../ui/UiCheckbox.vue";
 import UiSelect from "../../../ui/UiSelect.vue";
 import UiSegmented from "../../../ui/UiSegmented.vue";
 
@@ -24,6 +25,19 @@ const specOptions = computed(() => {
   return list;
 });
 const spaceOptions = computed(() => state.spaces.map((s) => ({ value: s.id, label: s.name })));
+
+const teamUnavailable = computed(() => {
+  const f = model.value;
+  if (!f.byChat) return "先打开“按群分次”。";
+  if (!state.spaces.some(s => s.id === f.spaceId && s.kind === "project")) return "先选择项目空间。";
+  if (f.delegated) return "这条规则已指定代办成员。";
+  if (f.handlesOthers) return "这条规则已设为由你接手别人的问题。";
+  if (f.reply === "shadow") return "影子档不发卡。";
+  return "";
+});
+watch(() => [model.value.byChat, model.value.fast.firstLook], ([byChat, fast]) => {
+  if (!byChat || !fast) model.value.teamFirstLook = false;
+});
 
 /** A limit typed in: a whole number in range, otherwise the field goes back to what it was. */
 function setLimit(key: keyof SituationLimits, e: Event, label: string) {
@@ -46,7 +60,11 @@ function setLimit(key: keyof SituationLimits, e: Event, label: string) {
     </label>
     <div class="two">
       <div class="field"><span>处理者</span><UiSelect v-model="model.spec" :options="specOptions" :search-at="8" aria-label="处理者" /><span class="hint">每一次由它查、复查和写小结。</span></div>
-      <div class="field"><span>空间</span><UiSelect v-model="model.spaceId" :options="spaceOptions" aria-label="空间" /><span class="hint">每一次的事项和资料放在这里。</span></div>
+      <div class="field"><span>空间</span><UiSelect v-model="model.spaceId" :options="spaceOptions" aria-label="空间" @change="model.teamFirstLook = false" /><span class="hint">每一次的事项和资料放在这里。</span></div>
+    </div>
+    <div class="field">
+      <UiCheckbox v-model="model.byChat" switch size="sm" aria-label="按群分次">按群分次</UiCheckbox>
+      <span class="hint">同一群的信号交给正在跟进的那一次。明确找别人的问题和跟帖默认让开。</span>
     </div>
     <div class="field">
       <span>这一次的群里</span>
@@ -63,8 +81,13 @@ function setLimit(key: keyof SituationLimits, e: Event, label: string) {
       <span class="hint">同时进行的满了，新的一回开不出来。每来一条相关信号，窗口从那时起再顺延同样的时长；处理者也会按说明自己延长或提前结束。</span>
     </div>
     <div class="field">
-      <span>快速通道</span>
+      <span>你的快速通道</span>
       <FirstLookFields v-model="model.fast" where="situation" />
+    </div>
+    <div v-if="model.fast.firstLook" class="field">
+      <UiCheckbox v-model="model.teamFirstLook" switch size="sm" aria-label="团队私卡" :disabled="!!teamUnavailable">团队私卡</UiCheckbox>
+      <span class="hint">{{ teamUnavailable }}有人在群里 @ 其他项目成员时，回复建议只给被点名的人看。</span>
+      <span v-if="model.teamFirstLook" class="hint">只查成员能读的本项目资料，不跑你的预查。身份或权限不明、私卡发不出时就跳过，不会转给你或公开回复。</span>
     </div>
   </div>
 </template>

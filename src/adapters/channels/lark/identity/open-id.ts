@@ -23,3 +23,10 @@ export function larkOpenIdOf(app: App, userId: string, forApp?: string): string 
   const target = forApp ?? appId;
   return identitiesOf(app, userId).find((i) => i.channel === "lark" && i.kind === "alias" && (i.app_id || appId) === target)?.external_id;
 }
+
+/** Names may have spaces and brackets. Leave the display name, not the app-scoped id. */
+export const MENTION_WITH_ID = /@([^@\n]{1,60}?)\((ou_[0-9a-f]{32})\)/g;
+export const withoutOpenIds = (s: string) => s.replace(MENTION_WITH_ID, "@$1");
+
+/** The bot event may still contain a positional mention without a display name. */
+export const readableQuote = (text: string) => withoutOpenIds(text).replace(/@_user_\d+/g, "@成员");

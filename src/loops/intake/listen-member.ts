@@ -139,6 +139,14 @@ export function memberRunBlock(app: App, c: Pick<ListenContext, "userId" | "kind
   return accountProblem(app, c.userId);
 }
 
+/** A project rule can offer one private suggestion. It grants no right to monitor chats,
+ * borrow logins, or run a member's own watch. Account sources and daily caps still apply. */
+export function teamLookPlan(app: App, userId: string, queued = false) {
+  const policy = ownerAssist(app, userId);
+  if (routineToday(app, userId) + (queued ? 0 : 1) > policy.perDay || accountProblem(app, userId)) return null;
+  return routineRunInput(app, userId);
+}
+
 /** Kept for his 关注 page: why his 关注 did not run (overwritten, once per reason is enough). */
 export function noteSkip(app: App, userId: string, reason: string) {
   if (userId === OWNER) return;
