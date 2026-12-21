@@ -48,7 +48,7 @@ export function validateGuestCommands(guest?: z.infer<typeof guestSchema>) {
 
 /** The bot delivers the answer itself. No access to the owner's conversations or other runs. */
 const GUEST_FORBIDDEN_TOOLS = new Set([
-  ...declaredGroupTools("browser"), "borrow_browser_profile", ...WEB_TOOL_NAMES,
+  ...declaredGroupTools("browser"), "borrow_browser_profile", "shared_query", ...WEB_TOOL_NAMES,
   ...declaredGroupTools("delegate"), "list_conversations", "read_conversation", "peer_search", "peer_read",
   "start_long_task", "message_supervisor", "long_task_status", "wake", "cancel_wake", "digest_sources", "start_situation",
   "act_as", "list_rules", "read_change", "wait_answer", "withdraw_ask",

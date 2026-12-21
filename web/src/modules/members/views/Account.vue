@@ -6,6 +6,7 @@ import UiSelect from "../../../ui/UiSelect.vue";
 import ReceptionLink from "../components/ReceptionLink.vue";
 import AssistantsSettings from "../../settings/components/AssistantsSettings.vue";
 import AgentAccounts from "../../agent/components/AgentAccounts.vue";
+import SharedQueries from "../../remote/components/SharedQueries.vue";
 import MyCloudLevels from "../../agent/components/security/MyCloudLevels.vue";
 import MyDecisionPlan from "../../agent/components/decision/MyDecisionPlan.vue";
 import MemberQuietHours from "../components/MemberQuietHours.vue";
@@ -513,6 +514,7 @@ onMounted(() => Promise.all([load(), loadManaged(), loadConnections(), loadToken
       <p v-if="conns && !shownProviders.length && state.me?.role !== 'owner'" class="muted small">omem 还没有可以连接的平台。</p>
       <ModuleSlot place="account" />
 
+      <SharedQueries v-if="moduleOn('queries')" />
       <AgentAccounts />
       <MyCloudLevels />
 

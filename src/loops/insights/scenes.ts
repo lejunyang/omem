@@ -6,7 +6,7 @@ export type Scene = typeof scenes[number];
 export const sceneTable = {
   "tab-plan": "问答", "pair-scout": "整理（后台）", "pair-check": "整理（后台）", "pair-watch": "整理（后台）", "pair-second": "问答", "pair-followup": "问答",
   ask: "问答", front: "问答", guest: "问答", "peer-agent": "问答", "lark-command": "问答", tutor: "问答",
-  agent: "排查", "agent-followup": "排查", "rule-fire": "排查", "rule-script": "排查", "first-look": "排查", probe: "排查", "study-trial": "排查", "peer-trial": "排查", "peer-work": "排查",
+  agent: "排查", "agent-followup": "排查", "rule-fire": "排查", "rule-script": "排查", "first-look": "排查", probe: "排查", "queries-preview": "排查", "study-trial": "排查", "peer-trial": "排查", "peer-work": "排查",
   code: "编码", "req-split": "编码", design: "编码", review: "评审", "speaking-review": "评审", "note-review": "评审",
   brief: "文档与知识", "lark-resource-parse": "文档与知识",
   supervise: "提醒与跟进", "item-deadline-check": "提醒与跟进", "commit-claim": "提醒与跟进", "item-follow": "提醒与跟进", "item-takeover": "提醒与跟进", "flow-reconcile": "提醒与跟进", "flow-blocker-check": "提醒与跟进", heartbeat: "提醒与跟进", wake: "提醒与跟进", mention: "提醒与跟进", "item-settle": "提醒与跟进", "work-state": "提醒与跟进", "flow-stage": "提醒与跟进", "flow-runner": "提醒与跟进", "problem-follow": "提醒与跟进",

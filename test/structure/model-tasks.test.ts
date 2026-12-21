@@ -46,7 +46,7 @@ it("按运行种类和角色枚举 Agent 启动时的任务", () => {
   const consumers = contextConsumers(moduleList).map(c => c.consumer);
   // 这些运行只调度、直接请求模型、调用裸后端或已停用，自己不走 runRole。
   const withoutAgent = new Set([
-    "agent-followup", "sync", "wake", "peer-agent", "speaking-review", "probe",
+    "queries-preview", "agent-followup", "sync", "wake", "peer-agent", "speaking-review", "probe",
     "replay", "replay-judge", "eval", "eval-judge", "role-merge", "lark-resource-parse",
     "flow-runner", "flow-blocker-check", "rule-fire", "rule-script", "mention", "problem-follow",
   ]);
