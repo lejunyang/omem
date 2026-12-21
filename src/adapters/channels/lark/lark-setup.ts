@@ -58,6 +58,8 @@ export const LARK_BOT_ADDONS = {
       "docx:document:readonly",
       "docx:document:create",
       "docx:document:write_only",
+      "docs:permission.setting:write_only",
+      "docs:permission.member:create",
       "docs:document.content:read",
       "docs:document.comment:read",
       "docs:document.comment:create",

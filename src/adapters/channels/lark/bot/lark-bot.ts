@@ -26,7 +26,7 @@ import { answerFromChannel, resolveCitations } from "../../../../kernel/channels
 import { registerCodeProgress } from "../cards/lark-code-progress.ts";
 import { larkAskParts } from "../cards/lark-asks.ts";
 import { showSuggestions } from "../../../../kernel/asks/asks.ts";
-import { startReplyProgress } from "../cards/lark-progress.ts";
+import { startReplyProgress, turnCard } from "../cards/lark-progress.ts";
 import { closeStaleBubbles, finishCot } from "../cards/lark-cot.ts";
 import { showThinking, watchAgentBubbles } from "../cards/lark-agent-cot.ts";
 import { watchWorkProgress } from "../cards/lark-work-progress.ts";
@@ -47,7 +47,7 @@ import { hostAccount } from "../../../../kernel/identity/space-jobs.ts";
 import { onLarkReaction, recordLarkSent } from "../cards/lark-feedback.ts";
 import { DOC_EVENTS, onDocEvent } from "../docs/lark-doc-events.ts";
 import { realMentions } from "../identity/lark-people.ts";
-import { larkPrivateChat, setMentionResolver, setReplyFallback } from "../messages/lark-send.ts";
+import { buildCard, larkPrivateChat, setMentionResolver, setReplyFallback, updateLarkCard } from "../messages/lark-send.ts";
 import { extensions } from "../../../../kernel/modules/extension-points.ts";
 import {
   QUIET_EVENTS, sdkLogger, postBotAnswer, transferTurnCard, answerNote, type Inbound, CONTENT_ONLY_TYPES, describeLarkContent, attachmentNote, attachmentRequests, type AttachmentRequest, rememberBotAnswer, LATE_DELIVERY_MS,
@@ -572,7 +572,7 @@ export async function setupLarkBot(app: App, ref: BotRef, client: any) {
       const shown = await toAsker(m, renderBotMentions(app, ref, answer));
       // Read the recorded AI after completion so fallbacks show the backend that answered.
       const note = answerNote(app, runId);
-      const sentId = p ? (await p.finish(shown, note), p.messageId)
+      const sentId = p ? await p.finish(shown, note)
         : await postBotAnswer(app, runId, { chatId: m.chatId, replyTo: replyMessageId, inThread: replyInThread }, shown, note);
       delivered = true;
       // The progress card became the answer: reactions on it are about this run.
@@ -586,9 +586,14 @@ export async function setupLarkBot(app: App, ref: BotRef, client: any) {
       if (runId && !answered) finishCot(app, runId, false);
       const p = await presentation?.close();
       if (delivered) console.warn(`[omem] 飞书回复已送达，后续处理失败（${runId}）：${(e as Error).message}`);
-      else if (answered && runId && retryChannelReply(app, runId, { progressMessageId: p?.messageId, replyTo: replyMessageId, inThread: replyInThread })) {
+      else if (answered && runId && retryChannelReply(app, runId, { progressMessageId: p?.messageId ?? turnCard(app, runId) ?? undefined, replyTo: replyMessageId, inThread: replyInThread })) {
         console.warn(`[omem] 飞书回复发送失败，已排队重试（${runId}）：${(e as Error).message}`);
-        if (p) await p.fail("任务已完成，但飞书结果发送失败，正在重试。结果已保存在运行记录里。", true);
+        const notice = "任务已完成，但飞书结果发送失败，正在重试。结果已保存在运行记录里。";
+        if (p) await p.fail(notice, true);
+        else {
+          const card = turnCard(app, runId);
+          if (card) await updateLarkCard(card, buildCard({ title: "结果暂未送达", color: "orange", blocks: [{ markdown: notice }] })).catch(() => {});
+        }
       } else if (p) await p.fail((e as Error).message);
       else throw e;
     } finally {

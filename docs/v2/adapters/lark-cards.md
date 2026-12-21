@@ -57,6 +57,16 @@ Agent 不写卡片 JSON。它交出组件块，只做几个判断：这条结论
 - 卡片大小有上限（约 30 KB），所以表格、图表每张卡各最多 5 个，多的写成文字。
 - 卡片被飞书拒收时，`deliverViews` 改发文字版和网页链接，不会什么都不发。
 
+### 对话的最终回答
+
+[飞书发送消息](https://open.feishu.cn/document/uAjLw4CM/ukTMukTMukTM/reference/im-v1/message/create)限制卡片和富文本消息为 30 KB、文本消息为 150 KB，卡片 2.0 最多 200 个组件或元素。[单个 Markdown 组件](https://open.feishu.cn/document/feishu-cards/feishu-card-cardkit/components/markdown)最多放 4 张表。
+
+`messages/answer.ts` 在卡片构建器截断正文前检查原文，按 UTF-8 算卡片 JSON 大小。超过 28,000 字节、正文超过 20,000 个 UTF-16 码元、表格多于 4 张或接口返回内容超限时，改用以下方式交付。
+
+1. `docs/answer-document.ts` 用当前机器人的应用身份转换 Markdown。一次最多写 1,000 个块，含图片块或超过这个数就保留原文件。新文档先关闭链接分享和对外分享，写完后只给原群或私聊提问人加只读权限。机器人需要 `docs:permission.setting:write_only` 和 `docs:permission.member:create`。同一轮在原会话重试时复用文档。
+2. 无法交付文档时，机器人用 `im:resource` 上传原文为 `.md` 文件。上传失败或文件超出 30 MB 时，按转义后的 UTF-8 字节数拆成文字消息，保留话题和回复位置。
+3. 送达后清除运行里的进度卡 ID，反馈关联到实际承载回答的消息。旧版重试丢了卡片 ID 时，从同一会话、同一轮的中途消息找回。
+
 ## 5. 怎么看卡片画出来的样子
 
 飞书没有离线渲染卡片 JSON 的接口或组件（2026-11-27 调研）。能用的：

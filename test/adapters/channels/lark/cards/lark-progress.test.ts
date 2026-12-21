@@ -1,8 +1,9 @@
+import { deliverAnswer } from "../../../../../src/adapters/channels/lark/messages/answer.ts";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { createRun } from "../../../../../src/kernel/agent/run/runs.ts";
 import { cotEvent, finishCot, setCotSdk } from "../../../../../src/adapters/channels/lark/cards/lark-cot.ts";
 import { getRun } from "../../../../../src/kernel/agent/run/runs.ts";
-import { answerOnCard, sayCard, setTurnCard, startProgress, startReplyProgress, turnCard } from "../../../../../src/adapters/channels/lark/cards/lark-progress.ts";
+import { sayCard, setTurnCard, startProgress, startReplyProgress, turnCard } from "../../../../../src/adapters/channels/lark/cards/lark-progress.ts";
 import { setLarkClient } from "../../../../../src/adapters/channels/lark/messages/lark-send.ts";
 import { testApp } from "../../../../helpers.ts";
 
@@ -142,7 +143,7 @@ it("posts the answer as a reply when the card can no longer be updated", async (
     message: { reply: async (args: any) => { replies.push(args); return { code: 0, data: { message_id: "om_answer" } }; }, patch: async () => { throw new Error("message has been deleted"); } },
     messageReaction: { create: () => reaction(), delete: async () => ({ code: 0 }) },
   } });
-  expect(await answerOnCard("om_said", at, task(), "最终答案", "id r_test")).toBe("om_answer");
+  expect(await deliverAnswer(app, { replyTo: at.messageId, inThread: at.inThread, runId: task() }, "om_said", "最终答案", "id r_test")).toBe("om_answer");
   expect(replies).toHaveLength(1);
   expect(replies[0].path.message_id).toBe("om_question");
   expect(replies[0].data.content).toContain("最终答案");

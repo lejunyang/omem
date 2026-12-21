@@ -1,3 +1,4 @@
+import { deliverAnswer } from "../messages/answer.ts";
 import { updateThread, type Thread } from "../../../../kernel/agent/session/threads.ts";
 import { homeOf, noteAnchor, replyAnchor } from "../../../../kernel/agent/host/home.ts";
 import { registerThreadSender } from "../../../../kernel/agent/session/inbox.ts";
@@ -6,7 +7,7 @@ import { all, one, run } from "../../../../core/db.ts";
 import { withBot } from "../bot-context.ts";
 import { resolveCitations } from "../../../../kernel/channels/common.ts";
 import { showSuggestions } from "../../../../kernel/asks/asks.ts";
-import { answerOnCard, sayCard, setTurnCard, turnCard } from "../cards/lark-progress.ts";
+import { sayCard, setTurnCard, turnCard } from "../cards/lark-progress.ts";
 import { buildCard, sendLark, updateLarkCard } from "../messages/lark-send.ts";
 import type { BotRef } from "./lark-bots.ts";
 import { larkSenderNames } from "../identity/lark-sender.ts";
@@ -87,6 +88,12 @@ export function registerBotReplies(app: App, ref: BotRef, client: any, channel: 
   const ownerPrivateChat = (chatId: string) => chatId === kv(app, "lark_owner_chat");
   const truncateTitle = (t: string) => (t.length > 40 ? `${t.slice(0, 40)}…` : t);
 
+  function interimMessages(threadId: string, runId: string) {
+    return all<{ id: string; text: string; created_at: string; meta: string }>(app.db, `select id, text, created_at, meta from messages
+        where conversation_id = ? and role = 'assistant' and json_extract(meta, '$.interim') = 1 and json_extract(meta, '$.runId') = ?
+        order by created_at, rowid`, threadId, runId);
+  }
+
   async function postToThread(thread: Thread, chatId: string, keyTopic: string | undefined, raw: string, meta: Record<string, unknown>, omemId: string, runId: string | null) {
     const topic = thread.settings.lastTopicId ?? keyTopic;
     // What it became in Feishu: a later citation of it (`msg:`) opens the chat at it; in the work's
@@ -110,9 +117,7 @@ export function registerBotReplies(app: App, ref: BotRef, client: any, channel: 
     if (meta.interim === true) {
       // Everything the turn said on the way sits on one card, appended in place: only the first
       // line posts a message. The turn's answer replaces the card (below, and where the bot replies).
-      const said = runId ? all<{ id: string; text: string; created_at: string }>(app.db, `select id, text, created_at from messages
-        where conversation_id = ? and role = 'assistant' and json_extract(meta, '$.interim') = 1 and json_extract(meta, '$.runId') = ?
-        order by created_at, rowid`, thread.id, runId) : [];
+      const said = runId ? interimMessages(thread.id, runId) : [];
       const lines = await Promise.all(said.filter((m) => m.id !== omemId).map(async (m) => ({ at: m.created_at, markdown: await resolveCitations(app, m.text, cite) })));
       const card = sayCard([...lines, { at: said.find((m) => m.id === omemId)?.created_at ?? new Date().toISOString(), markdown }], app.config.timezone);
       const open = runId ? turnCard(app, runId) : null;
@@ -125,27 +130,26 @@ export function registerBotReplies(app: App, ref: BotRef, client: any, channel: 
       return sent(posted.messageId);
     }
     const note = answerNote(app, runId);
-    // Retry the saved result on its original progress card. This never starts a new AI turn.
-    if (typeof meta.progressMessageId === "string" && runId) {
-      const head = markdown.slice(0, 18000);
-      await updateLarkCard(meta.progressMessageId, buildCard({ blocks: [{ markdown: head || "（没有回答）" }, ...(note ? [{ note }] : [])] }));
-      if (markdown.length > 18000) await sendLark({ replyTo: typeof meta.larkReplyTo === "string" ? meta.larkReplyTo : meta.progressMessageId, inThread: typeof meta.larkInThread === "boolean" ? meta.larkInThread : !!topic, runId, uuid: `reply-tail-${runId}` }, { markdown: markdown.slice(18000) });
-      markLarkSent(app, meta.progressMessageId, { purpose: "answer", runId, chatId, bot: ref });
-      setTurnCard(app, runId, null);
-      await sent(meta.progressMessageId);
-      return;
-    }
-    // The turn's own answer (it answers its messages; a failure notice or a note on the way is not
-    // one) takes the place of the card it spoke on.
     if (runId && meta.failed === true) await endTurnCard(app, runId, chatId);
-    const spoken = runId && meta.failed !== true && Array.isArray(meta.replyTo) ? turnCard(app, runId) : null;
-    if (spoken && runId) {
-      setTurnCard(app, runId, null);
-      const anchor = typeof meta.larkReplyTo === "string" ? meta.larkReplyTo : spoken;
-      const holder = await answerOnCard(spoken, { messageId: anchor, inThread: typeof meta.larkInThread === "boolean" ? meta.larkInThread : !!topic }, runId, markdown, note);
-      markLarkSent(app, holder, { purpose: "answer", runId, chatId, bot: ref });
-      await sent(holder);
-      return;
+    const finalAnswer = meta.failed !== true && (meta.recoverReply || Array.isArray(meta.replyTo));
+    if (runId && finalAnswer) {
+      let card = typeof meta.progressMessageId === "string" ? meta.progressMessageId : turnCard(app, runId);
+      // Older retries cleared the card id before sending. The interim message still names that card.
+      if (!card && meta.recoverReply) {
+        const interim = interimMessages(thread.id, runId).at(-1);
+        const id = interim && JSON.parse(interim.meta).larkMessageId;
+        if (typeof id === "string") card = id;
+      }
+      if (card) {
+        const anchor = typeof meta.larkReplyTo === "string" ? meta.larkReplyTo : card;
+        const holder = await deliverAnswer(app, { chatId, replyTo: anchor,
+          inThread: typeof meta.larkInThread === "boolean" ? meta.larkInThread : !!topic,
+          runId, conversationId: thread.id, uuid: `reply-${runId}` }, card, markdown, note);
+        setTurnCard(app, runId, null);
+        markLarkSent(app, holder, { purpose: "answer", runId, chatId, bot: ref });
+        await sent(holder);
+        return;
+      }
     }
     // Inside a topic any of its messages keeps the reply there. In the chat itself a reply quotes,
     // so it quotes only this work's own latest message there, or nothing — never whatever the chat
@@ -195,7 +199,10 @@ export function registerBotReplies(app: App, ref: BotRef, client: any, channel: 
       await sent((await sendLark({ ...to, purpose: "answer", runId: cite.runId, conversationId: thread.id }, { card })).messageId);
       return;
     }
-    await sent((await reply(chatId, markdown, quote, typeof meta.larkInThread === "boolean" ? meta.larkInThread : !!topic, note, { runId: cite.runId, conversationId: thread.id, ...(meta.recoverReply ? { uuid: `reply-${runId ?? omemId}` } : {}) })).messageId);
+    const inThread = typeof meta.larkInThread === "boolean" ? meta.larkInThread : !!topic;
+    const rec = { runId: cite.runId, conversationId: thread.id, ...(meta.recoverReply ? { uuid: `reply-${runId ?? omemId}` } : {}) };
+    if (finalAnswer && runId) await sent(await deliverAnswer(app, { ...rec, runId, chatId, replyTo: quote, inThread }, null, markdown, note));
+    else await sent((await reply(chatId, markdown, quote, inThread, note, rec)).messageId);
   }
 
   const groupAnswer = async (m: Inbound, who: (m: Inbound) => string | null, spoken: (m: Inbound, verbatim: boolean) => string) => {

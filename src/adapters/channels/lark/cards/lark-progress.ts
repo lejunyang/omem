@@ -1,3 +1,4 @@
+import { deliverAnswer } from "../messages/answer.ts";
 import { currentBot, withBot } from "../bot-context.ts";
 import type { App } from "../../../../core/app.ts";
 import { one } from "../../../../core/db.ts";
@@ -6,7 +7,7 @@ import { buildCard, reactLark, sendLark, unreactLark, updateLarkCard } from "../
 import { getRun, setRunOutput } from "../../../../kernel/agent/run/runs.ts";
 import { cotEvent, cotFailedFor, startCot } from "./lark-cot.ts";
 
-/** One card message carries this much of an answer; the rest follows as messages. */
+/** Character budget for interim progress lines only. */
 const CARD_TEXT_MAX = 18000;
 
 /**
@@ -36,25 +37,10 @@ export function sayCard(lines: { at: string; markdown: string }[], timeZone?: st
   ] });
 }
 
-/**
- * Replace everything a turn's card showed with its answer. Returns the message that now holds the
- * answer: the card, or a new reply when the card can no longer be updated.
- */
-export async function answerOnCard(cardId: string, at: { messageId: string; inThread: boolean }, runId: string, answer: string, note?: string) {
-  // Very long answers do not fit one card: the card keeps the start, the rest follows as messages.
-  const head = answer.length > CARD_TEXT_MAX ? answer.slice(0, CARD_TEXT_MAX) : answer;
-  let holder = cardId;
-  await updateLarkCard(cardId, buildCard({ blocks: [{ markdown: head || "（没有回答）" }, ...(note ? [{ note }] : [])] })).catch(async () => {
-    holder = (await sendLark({ replyTo: at.messageId, inThread: at.inThread, runId, uuid: `reply-${runId}` }, { markdown: head, ...(note ? { note } : {}) })).messageId;
-  });
-  if (answer.length > CARD_TEXT_MAX) await sendLark({ replyTo: at.messageId, inThread: at.inThread, runId, uuid: `reply-tail-${runId}` }, { markdown: answer.slice(CARD_TEXT_MAX) });
-  return holder;
-}
-
 /** A fallback status card; reasoning and partial answers belong only in the native bubble. */
-export type Progress = { messageId: string; finish(answer: string, note?: string): Promise<void>; fail(message: string, delivery?: boolean): Promise<void> };
+export type Progress = { messageId: string; finish(answer: string, note?: string): Promise<string>; fail(message: string, delivery?: boolean): Promise<void> };
 
-export async function startProgress(app: App, at: { messageId: string; inThread: boolean }, runId: string, react = true): Promise<Progress> {
+export async function startProgress(app: App, at: { chatId?: string; messageId: string; inThread: boolean }, runId: string, react = true): Promise<Progress> {
   const started = Date.now();
   const bot = currentBot();
   let reaction: string | undefined;
@@ -75,9 +61,10 @@ export async function startProgress(app: App, at: { messageId: string; inThread:
     finish: (answer: string, extra?: string) => withBot(bot, async () => {
       await close();
       const secs = Math.round((Date.now() - started) / 1000);
-      await answerOnCard(sent.messageId, at, runId, answer, [extra, `${secs} 秒`].filter(Boolean).join(" · "));
+      const holder = await deliverAnswer(app, { chatId: at.chatId, replyTo: at.messageId, inThread: at.inThread, runId, uuid: `reply-${runId}` }, sent.messageId, answer, [extra, `${secs} 秒`].filter(Boolean).join(" · "));
       setTurnCard(app, runId, null);
       await reactLark(at.messageId, "DONE").catch(() => {});
+      return holder;
     }),
     fail: (message: string, delivery = false) => withBot(bot, async () => {
       await close();
