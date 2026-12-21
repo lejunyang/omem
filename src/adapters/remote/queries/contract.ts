@@ -1,5 +1,7 @@
 import { z } from "zod";
 import { HttpError } from "../../../core/util.ts";
+import { PROFILE_NAME } from "../profiles.ts";
+import { jsonPathPattern } from "../../../kernel/base/json-path.ts";
 import { browserId } from "../bridge/browser-bridge.ts";
 import { sensitiveKey, redactRecordedJwts } from "../recording/redact.ts";
 
@@ -10,17 +12,41 @@ const param = z.discriminatedUnion("mode", [
   z.strictObject({ name: key, mode: z.literal("fixed"), value }),
   z.strictObject({ name: key, mode: z.enum(["integer", "identifier"]) }),
 ]);
+const fixedPath = z.string().max(1024).regex(/^\/[a-zA-Z0-9._~/-]*$/).refine(s => !s.includes("//") && !s.split("/").some(p => p === "." || p === ".."), "需要固定路径");
 export const requestSchema = z.strictObject({
   browserId,
   origin: z.string().max(300).refine(s => {
     const u = URL.parse(s);
     return u?.protocol === "https:" && u.origin === s;
   }, "请填 HTTPS 网站来源"),
-  path: z.string().max(1024).regex(/^\/[a-zA-Z0-9._~/-]*$/).refine(s => !s.includes("//") && !s.split("/").some(p => p === "." || p === ".."), "需要固定路径"),
+  path: fixedPath,
+  managed: z.strictObject({
+    profile: z.string().regex(PROFILE_NAME),
+    probe: fixedPath,
+    field: z.string().min(3).max(200).regex(jsonPathPattern),
+  }).optional(),
+  filter: z.strictObject({ array: key, key, equals: value.refine(s => !!s) }).optional(),
   params: z.array(param).max(20).refine(ps => new Set(ps.map(p => p.name.toLowerCase())).size === ps.length, "参数名重复"),
 });
 export const inputSchema = z.record(key, value);
 export type QueryRequest = z.infer<typeof requestSchema>;
+// Filter before sampling and again on every call, including private delivery. A missing
+// discriminator is schema drift, never an invitation to fall back to the unfiltered list.
+export function filtered(body: unknown, filter?: QueryRequest["filter"]) {
+  if (!filter) return body;
+  const invalid = () => new HttpError(409, "列表或筛选字段不匹配，请重新试查");
+  const { array, key, equals } = filter;
+  if (!body || typeof body !== "object" || !Object.hasOwn(body, array)) throw invalid();
+  const rows = (body as Record<string, unknown>)[array];
+  if (!Array.isArray(rows)) throw invalid();
+  const selected = rows.filter(row => {
+    if (!row || typeof row !== "object" || !Object.hasOwn(row, key) || !scalar(row[key])) throw invalid();
+    return String(row[key]) === equals;
+  });
+  if (selected.length > 100) throw invalid();
+  return { ...body, [array]: selected };
+}
+
 export function parameters(request: QueryRequest, input: Record<string, string>) {
   const entries = request.params.map(p => {
     if (p.mode === "fixed") return [p.name, p.value];

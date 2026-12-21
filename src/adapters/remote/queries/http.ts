@@ -5,6 +5,7 @@ import { HttpError } from "../../../core/util.ts";
 import { isOwner } from "../../../kernel/identity/permissions.ts";
 import { requireHostAccount } from "../../../kernel/identity/space-jobs.ts";
 import { q } from "../../../kernel/http/request.ts";
+import { managedProfiles } from "./managed.ts";
 import { browserBridge } from "../bridge/browser-bridge.ts";
 import { getRecording, listRecordings, recordingEndpoints } from "../recording/recordings.ts";
 import { active, changeGrant, definitions, eligible, groups, members, removeQuery, saveQueries, usage } from "./store.ts";
@@ -40,7 +41,7 @@ export function list(app: App, user: string) {
     return { manage, records, lending, available, groups: visible.size ? groups(app).filter(g => visible.has(g.id)) : [] };
   }
   requireHostAccount(app, user);
-  return { manage, lending, records, queries: all.filter(q => q.owner === user), members: members(app, user), groups: groups(app),
+  return { manage, lending, records, profiles: managedProfiles(app, user), queries: all.filter(q => q.owner === user), members: members(app, user), groups: groups(app),
     browsers: browserBridge(app).list().map(({ browserId, name, sites }) => ({ browserId, name, sites })),
     recordings: listRecordings(app, user, 200).filter(r => r.status === "done").map(({ id, goal, createdAt, skill }) => ({ id, goal, createdAt, skill })),
   };

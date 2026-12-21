@@ -216,6 +216,7 @@ export const NOT_KNOWLEDGE_TOOLS: Readonly<Record<string, string>> = {
   add_users: "只读本轮消息的提问人和会话渠道，判断谁能加人（lark/tools/administration.ts 122、134）",
   dispatch_work: "只查会话渠道和触发消息 id，把结果发回原处（app/tools/delegation.ts 150、155）",
   run_agent: "同 dispatch_work：只查会话渠道和触发消息 id 做回投（app/tools/delegation.ts 150、155）",
+  shared_query: "只查会话与原消息核实授权群和发信人，业务字段来自已授权的只读接口（queries/tools/index.ts）",
   lark_react: "按消息 id 查它所在的群再加表情（lark/tools/delivery.ts 45）",
   request_command_approval: "按回复的消息 id 查群，审批卡发回原处（lark/tools/delivery.ts 45）",
   retry_code_progress: "只查会话渠道重发编码进度卡（lark/cards/lark-code-progress.ts 261）",

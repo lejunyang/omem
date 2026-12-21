@@ -15,12 +15,20 @@ const props = defineProps<{ data: Catalog; recording?: string }>();
 const emit = defineEmits<{ close: []; saved: [] }>();
 const source = ref((props.recording || props.data.recordings.length) ? "record" : "manual");
 const recording = ref(props.recording || props.data.recordings[0]?.id || "");
+const profiles = props.data.profiles ?? [];
+const mode = ref(props.data.browsers.length ? "extension" : "managed");
+const managed = computed(() => mode.value === "managed");
 const browser = ref(props.data.browsers[0]?.browserId ?? "");
+const profile = ref(profiles.length === 1 ? profiles[0] : "");
+const probe = ref("");
+const field = ref("");
+const profileOptions = profiles.map(name => ({ value:name, label:name }));
+const canTest = computed(() => managed.value ? profile.value && probe.value && field.value : browser.value);
 const entries = ref<Endpoint[]>([]);
 const loading = ref(false);
 const search = ref("");
 const chosen = ref<number[]>([]);
-type Draft = { name:string; entry:Endpoint; fields:string[]; trial?:Trial };
+type Draft = { name:string; entry:Endpoint; fields:string[]; filter:{array:string; key:string; equals:string}; trial?:Trial };
 const drafts = ref<Draft[]>([]);
 const ready = computed(() => drafts.value.length > 0 && drafts.value.every(d=>d.name.trim() && d.trial && d.fields.length));
 function pick(i:number) {
@@ -66,7 +74,7 @@ async function load() {
 }
 onMounted(load);
 watch(recording, load);
-watch(browser, () => drafts.value.forEach(reset));
+watch([browser, mode, profile, probe, field], () => drafts.value.forEach(reset));
 function reset(d:Draft) {
   d.trial = undefined;
   d.fields = [];
@@ -82,7 +90,7 @@ function next() {
   } else selected = chosen.value.map(i=>entries.value[i]);
   drafts.value = selected.map(item=>({
     entry:{ ...item, params:item.params.map(p => ({...p})) },
-    name:item.path.split("/").filter(Boolean).slice(-2).join(" / "), fields:[],
+    name:item.path.split("/").filter(Boolean).slice(-2).join(" / "), fields:[], filter:{array:"",key:"",equals:""},
   }));
   stage.value = 2;
 }
@@ -95,7 +103,10 @@ async function test(d:Draft, index:number) {
   error.value = "";
   try {
     d.trial = await post<Trial>("/api/queries/preview", {
-      request:{ browserId:browser.value, origin, path, params:params.map(({name,mode,value})=>mode==="fixed"?{name,mode,value}:{name,mode}) },
+      request:{
+        ...(managed.value ? { browserId:"managed:"+profile.value, managed:{ profile:profile.value, probe:probe.value, field:field.value } } : { browserId:browser.value }),
+        ...(Object.values(d.filter).some(Boolean) && { filter:d.filter }),
+        origin, path, params:params.map(({name,mode,value})=>mode==="fixed"?{name,mode,value}:{name,mode}) },
       input:Object.fromEntries(params.filter(p=>p.mode!=="fixed").map(p=>[p.name,p.value])),
     });
   } catch (e) { error.value = (e as Error).message; }
@@ -146,9 +157,26 @@ async function save(withGrant: boolean) {
       </template>
       <template v-else-if="stage === 2">
         <h2>试查并选择返回字段</h2>
-        <div class="field">使用哪台 Chrome
+        <UiSegmented v-if="profiles.length && data.browsers.length" v-model="mode" aria-label="登录来源"
+          :options="[{value:'extension',label:'Chrome 扩展'},{value:'managed',label:'受管浏览器'}]" />
+        <template v-if="managed && profiles.length">
+          <div class="field">远程页的长期资料
+            <UiSelect v-model="profile" aria-label="长期资料" :options="profileOptions" width="100%" placeholder="选择已登录的资料" />
+            <small class="muted">查询时自动打开这份资料，成员只能使用你选定的接口。</small>
+          </div>
+          <label class="field">当前账号的只读接口
+            <input v-model.trim="probe" class="input" placeholder="/api/me" />
+            <small class="muted">只填 {{ drafts[0]?.entry.origin }} 下的路径，不带参数。</small>
+          </label>
+          <label class="field">账号唯一标识的字段路径
+            <input v-model.trim="field" class="input" placeholder="$.data.id" />
+            <small class="muted">每次查询前后都核对这个字段，账号变化时停止返回结果。</small>
+          </label>
+        </template>
+        <div v-else class="field">使用哪台 Chrome
           <UiSelect v-model="browser" aria-label="浏览器" :options="browsers" width="100%" placeholder="没有在线的浏览器" />
           <small class="muted">请在扩展里允许这个网站，保留已登录的页面，启用一个带身份探针的档案。探针应读取唯一账号标识。</small>
+          <small v-if="!profiles.length" class="muted">在 Linux 上也可以先到<router-link to="/remote">远程页</router-link>建立长期资料并登录。</small>
         </div>
         <div class="note small">请确认网站允许代查，所选接口只读。每次试查都会用你的登录发出一次真实请求。</div>
         <div v-for="(d,index) in drafts" :key="index" class="stack query">
@@ -163,8 +191,17 @@ async function save(withGrant: boolean) {
               <input v-model="p.value" @input="reset(d)" class="input" :placeholder="p.mode==='fixed'?'固定值':'试查样例'" :aria-label="p.name+' 的值'" />
             </div>
           </template>
+          <details>
+            <summary>筛选返回列表（可选）{{ d.filter.array ? ' · '+d.filter.array : '' }}</summary>
+            <div class="stack" @input="reset(d)">
+              <small class="muted">只保留顶层列表中字段值相等的记录。筛选条件保存后，成员不能修改。</small>
+              <label class="field">列表名称<input class="input" v-model.trim="d.filter.array" placeholder="例如 items" /></label>
+              <label class="field">记录中的字段<input class="input" v-model.trim="d.filter.key" placeholder="例如 type" /></label>
+              <label class="field">等于<input class="input" v-model="d.filter.equals" placeholder="例如 delivery" /></label>
+            </div>
+          </details>
           <div class="row wrap">
-            <button class="btn" :disabled="!browser || busy" @click="test(d,index)">{{ testing===index ? '正在试查…' : '试查' }}</button>
+            <button class="btn" :disabled="!canTest || busy" @click="test(d,index)">{{ testing===index ? '正在试查…' : '试查' }}</button>
             <span v-if="d.trial" class="small">已核实 {{ d.trial.profile }} · {{ d.trial.label }}</span>
           </div>
           <template v-if="d.trial">
@@ -185,6 +222,7 @@ async function save(withGrant: boolean) {
         <details v-for="(d,i) in drafts" :key="i">
           <summary>{{ d.name }} · {{ d.fields.length }} 个字段</summary>
           <div class="small muted">GET {{ d.entry.path }}</div>
+          <div v-if="d.filter.array" class="small muted">仅保留 {{ d.filter.array }} 中 {{ d.filter.key }} = {{ d.filter.equals }} 的记录</div>
           <pre>{{ preview(d) }}</pre>
         </details>
         <QueryShare v-model="share" :data="data" />
