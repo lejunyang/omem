@@ -17,6 +17,8 @@ import { memberAi, setMemberThreadAi } from "../../../../src/kernel/agent/accoun
 import { noteRateLimit } from "../../../../src/kernel/agent/accounts/quota.ts";
 import { runRole } from "../../../../src/kernel/agent/run/runner.ts";
 import { ResumeAfterAiLogin, createRun, getRun, runEvents, queuedInLane, setRunOutput, updateQueuedRun, startWorker, stopWorker, waitForRun } from "../../../../src/kernel/agent/run/runs.ts";
+import { SandboxStartError } from "../../../../src/kernel/agent/host/spawn.ts";
+import * as sandbox from "../../../../src/kernel/agent/sandbox/sandbox.ts";
 import { setSandboxSupportForTests } from "../../../../src/kernel/agent/sandbox/sandbox.ts";
 import { releaseAll } from "../../../../src/kernel/agent/session/sessions.ts";
 import { callTool } from "../../../../src/agents/tools.ts";
@@ -354,6 +356,19 @@ describe.skipIf(process.platform !== "linux")("成员的 AI 选择和飞书登�
       await runRole(app, { ...base, profileId: "codex" });
       expect(selectedMemberAccount(backend.mock.calls[2][1])?.holder).toBe("ann");
     } finally { backend.mockRestore(); }
+  });
+
+  it("成员会话启动沙箱失败，跳过同一后端的其他模型，仍可换后端", async () => {
+    order();
+    ensureAccountHome(app, "ann");
+    run(app.db, "insert into kv(key,value) values('agent_account:ann:codex',?)", JSON.stringify({ state: "logged-in" }));
+    app.config.agents.members.order.splice(1, 0, { profile: "codex", use: "own", model: "m2" });
+    const launch = vi.spyOn(sandbox, "sandboxCommand").mockImplementationOnce(() => { throw new SandboxStartError("挂载失败"); });
+    try {
+      const done = await answer((await ask("member-sandbox", "核对说明")).runId!);
+      expect(done.ai?.profile).toBe("alternate");
+      expect(runEvents(app, done.id).some(e => JSON.stringify(e.data).includes("挂载失败"))).toBe(true);
+    } finally { launch.mockRestore(); }
   });
 
   it("成员指定的后端临时不可用，按成员顺序回答，保留原选择", async () => {

@@ -25,6 +25,7 @@ import { accountPolicy, isAiMember, memberAccountPlan, MemberOwnerQuotaChanged, 
 import { ownerMayTakeSpaceWork, spaceWorkPayer } from "../accounts/space-payer.ts";
 import { addRunEvent } from "./runs.ts";
 export { recordRunAI } from "../accounts/run-account.ts";
+import { SandboxStartError } from "../host/spawn.ts";
 import { accountOf } from "../sandbox/sandbox.ts";
 import type { RoleRunInput } from "./runner.ts";
 
@@ -193,9 +194,12 @@ export function isTransientUpstream(e: unknown): boolean {
   return e instanceof Error && /stream disconnected|image upload failed|failed to resolve image resource|Client network socket disconnected before secure TLS connection was established|empty (llm )?(response|stream)|llm response empty|RST_STREAM|stream (was )?(terminated|closed|reset)|upstream (error|connect|request timeout|timed out)|bad gateway|service unavailable|gateway time-?out|\b50[234] (bad gateway|service|gateway)|ECONNREFUSED|ETIMEDOUT|unexpected EOF/i.test(e.message);
 }
 
-export function skipRemainingSource(chain: AgentProfile[], step: number, used: AgentProfile) {
-  const source = sourceOf(used);
-  for (let j = chain.length - 1; j > step; j--) if (sourceOf(chain[j]) === source) chain.splice(j, 1);
+/** Switching models cannot fix this profile's sandbox. A remote task of unknown status rules out the whole source. */
+export function skipFailedBackend(chain: AgentProfile[], step: number, used: AgentProfile, error: unknown) {
+  const sandbox = error instanceof SandboxStartError;
+  if (!sandbox && !remoteCompletionUnknown(error)) return;
+  for (let j = chain.length - 1; j > step; j--)
+    if (sandbox ? chain[j].id === used.id : sourceOf(chain[j]) === sourceOf(used)) chain.splice(j, 1);
 }
 
 /** How a backend broke down: its process or connection (`crash`), or the upstream model stream (`transient`); null when it did not. */

@@ -258,7 +258,10 @@ describe("accounts of members", async () => {
       launch.mockImplementation(() => ({
         pinned: new Set(), configs: [], file: process.execPath, args: ["-e", "console.error('bwrap: mount failed'); process.exit(1)"], env: {},
       }));
+      app.config.agents.fallback = [{ profile: fake.id, model: "a" }, { profile: fake.id, model: "b" }];
+      launch.mockClear();
       await expect(start("bob", fake.id).result).rejects.toThrow(/不能隔离成员的运行.*mount failed/);
+      expect(launch).toHaveBeenCalledTimes(1); // Changing the model cannot fix a failed sandbox launch.
       // Cloud token ownership is checked by eligibility, independently of the local process sandbox.
       expect(accountBlocked(app, "bob", { ...fake, transport: "doubao" })).toBeNull();
       expect(accountBlocked(app, "bob", { ...fake, peer: { id: "device", agent: "other" } })).toContain("设备代跑");

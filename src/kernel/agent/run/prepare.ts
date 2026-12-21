@@ -49,6 +49,7 @@ import { addRunEvent, runUser } from "./runs.ts";
 import { environmentBlocks, injectionBase, runContextBase, type ContextBase } from "./context-inputs.ts";
 import { canonical, runAccess, under } from "../sandbox/own-sandbox.ts";
 import { ownCommandWorkspace, ownRun } from "./own-run.ts";
+import { workspaceMountPlan } from "../sandbox/mount-plan.ts";
 import { applyGrants } from "../sandbox/sandbox-grants.ts";
 import { workspaceMounts } from "../../../loops/coding/branch/workspaces.ts";
 import { accountOf, egressRequested, egressSupport, type WorkspaceMounts } from "../sandbox/sandbox.ts";
@@ -365,20 +366,15 @@ export function prepareRun(
     const dir = canonical(cwd);
     if (under(dir, join(canonical(app.runsDir), input.runId, "snap"))) workspace.rw.push(dir);
   }
-  // A member's account sandbox: the owner's card-approved mounts for this user or space. The same
-  // workspace object reaches the command executor (commandWork), so protected commands share them;
-  // a one-off run on a borrowed login replaces the workspace with an empty one and gets none.
-  if (account && !guestTurn && !input.shadow) {
-    const granted = applyGrants(app, { userId, spaceId: space.id, runId: input.runId ?? null,
-      home: canonical(account.home), masked: account.masked });
-    if (granted.grants.length || granted.missing.length) {
-      workspace = { ...(workspace ?? { ro: [], rw: [] }),
-        ro: [...(workspace?.ro ?? []), ...granted.ro], rw: [...(workspace?.rw ?? []), ...granted.rw],
-        grants: granted.grants };
-      if (granted.missing.length && input.runId)
-        addRunEvent(app, input.runId, "status", { text: "本人授权但这台机器上不存在的目录本轮跳过：" + granted.missing.join("、") });
-    }
-  }
+  // Grants are extra mounts. Resolve each sandbox's own default workspace before adding them:
+  // the Agent needs its cwd, while a protected command may only read it or not share it at all.
+  const granted = account && !guestTurn && !input.shadow ? applyGrants(app, {
+    userId, spaceId: space.id, runId: input.runId ?? null, home: canonical(account.home), masked: account.masked,
+  }) : undefined;
+  if (granted?.missing.length && input.runId)
+    addRunEvent(app, input.runId, "status", { text: "本人授权但这台机器上不存在的目录本轮跳过：" + granted.missing.join("、") });
+  const withGrants = (work: WorkspaceMounts): WorkspaceMounts => granted?.grants.length
+    ? { ...work, ...workspaceMountPlan(work, granted), grants: granted.grants } : work;
   if (isolation.box && spec?.cwd && !input.cwd) {
     const target = canonical(cwd);
     if (under(target, isolation.box.data) && !under(target, canonical(space.rootPath ?? spaceDir(app, space.id))))
@@ -468,7 +464,7 @@ export function prepareRun(
     const dir = canonical(cwd);
     const shareCwd = ![canonical(app.home), canonical(account!.home), "/tmp", "/"].some(root => under(root, dir));
     const read = guestTurn || !allowWrites || !!input.shadow;
-    const work = workspace ?? { ro: read && shareCwd ? [dir] : [], rw: !read && shareCwd ? [dir] : [] };
+    const work = withGrants(workspace ?? { ro: read && shareCwd ? [dir] : [], rw: !read && shareCwd ? [dir] : [] });
     return { ...work, rw: [...new Set([...work.rw, ...(input.inbox ? [canonical(input.inbox)] : [])])],
       // Same host-selected paths as this member's Agent environment below. Borrowed one-offs
       // replace the entire workspace, removing these directories and the grants together.
@@ -481,7 +477,7 @@ export function prepareRun(
     if (isolation.box) isolation.box.plan.privateTmp = tmp.path;
     else {
       const dir = canonical(cwd);
-      workspace = { ...(workspace ?? { ro: [], rw: dir === "/tmp" ? [] : [dir] }), privateTmp: tmp.path };
+      workspace = { ...withGrants(workspace ?? { ro: [], rw: dir === "/tmp" ? [] : [dir] }), privateTmp: tmp.path };
     }
     // The protected commands omem runs for the agent see this turn's /tmp too (a command started in
     // /tmp/<dir> runs there, and what it writes is there afterwards); the executor keeps its own

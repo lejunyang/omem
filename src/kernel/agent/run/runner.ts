@@ -45,7 +45,7 @@ import { SandboxStartError } from "../host/spawn.ts";
 import type { WorktreeRef } from "../../../loops/coding/branch/worktree-index.ts";
 import { accountOf } from "../sandbox/sandbox.ts";
 import { type LessonSet, ABOUT_CHARS, lessonsOfTask, type ReplayArm } from "./lessons.ts";
-import { planSpaceWork, remoteCompletionUnknown, skipRemainingSource, type Actor, resolveRunProfile, readableSpaces, recordRunAI, accountProfile, recordIsolation, distinctProfiles, isBackendDown, noteBreakdown, quietSet, quietAfterAll, actorScope, failoverProfiles, isRetryableAgentError, noteQuota, handInTools, takeRestart, restartNote } from "./profiles.ts";
+import { planSpaceWork, remoteCompletionUnknown, skipFailedBackend, type Actor, resolveRunProfile, readableSpaces, recordRunAI, accountProfile, recordIsolation, distinctProfiles, isBackendDown, noteBreakdown, quietSet, quietAfterAll, actorScope, failoverProfiles, isRetryableAgentError, noteQuota, handInTools, takeRestart, restartNote } from "./profiles.ts";
 import { type LarkAccess, turnHeader, prepareRun, taskSkillHints, reportAiUsage } from "./prepare.ts";
 import { injectionBase, taskBlocks } from "./context-inputs.ts";
 import { backendLabel, modelLabel } from "../ai/model-names.ts";
@@ -742,11 +742,9 @@ async function runRoleOnce(app: App, request: RoleRunInput & { spec?: AgentSpec;
         const down = !busy && isBackendDown(e);
         const resumeLost = !!requestedSession && !attemptSession && e instanceof Error && /(?:session|thread|会话).*(?:not found|does not exist|no rollout|missing|不存在|找不到)|no (?:session|thread|rollout)/i.test(e.message);
         const uncertain = remoteCompletionUnknown(e);
-        if (uncertain) {
-          skipRemainingSource(chain, i, prep.profile);
-          skipRemainingSource(spare, -1, prep.profile);
-        }
-        if (!uncertain && coding && !retry && !input.signal?.aborted && (down || resumeLost)) {
+        skipFailedBackend(chain, i, prep.profile, e);
+        skipFailedBackend(spare, -1, prep.profile, e);
+        if (!uncertain && !(e instanceof SandboxStartError) && coding && !retry && !input.signal?.aborted && (down || resumeLost)) {
           retrySame = { index: i, sessionId: resumeLost ? undefined : attemptSession ?? requestedSession };
           emit({ type: "status", text: resumeLost ? "原编码会话已不在，先在同一后端带上已有进展开新会话" : "编码后端中途出错，先在同一后端重试一次，能恢复就沿用原会话" });
           i--;
