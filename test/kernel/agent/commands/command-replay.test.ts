@@ -308,17 +308,30 @@ describe("command gate bypass watch", () => {
       const dir = join(app.home, "guarded");
       mkdirSync(dir);
       writeFileSync(join(dir, "acmectl"), "");
-      for (const mode of ["same", "other-run", "other-args"]) {
+      for (const mode of ["same", "pipeline", "other-run", "other-args", "two-managed", "changed-input", "reused", "late"]) {
         const id = createRun(app, { userId: "owner", kind: "ask", spaceId: "personal", title: "示例" }).id;
-        const call = { id: "pending", kind: "execute", input: { command: "acmectl list 'project A'" } };
+        const tail = mode === "same" ? "" : mode === "two-managed" ? " | acmectl list 'project A'" : " | grep 'a|b' | head";
+        const call = { id: "pending", kind: "execute", input: { command: "acmectl list 'project A'" + tail } };
         addRunEvent(app, id, "tool", { ...call, status: "in_progress" });
+        if (mode === "reused") addRunEvent(app, id, "tool", { ...call, id: "another", status: "in_progress" });
+        if (mode === "late") {
+          vi.useFakeTimers({ toFake: ["Date"] });
+          watchCommandGate(app, id, dir);
+          vi.setSystemTime(Date.now() + 1000);
+        }
         audit(app, "owner", "command.allow", "acmectl", { runId: mode === "other-run" ? "another" : id,
           argsHash: digest(["list", mode === "other-args" ? "project B" : "project A"]) });
         watchCommandGate(app, id, dir);
+        if (mode === "changed-input") call.input.command += " | tail";
         addRunEvent(app, id, "tool", { ...call, status: "completed" });
-        expect(runEvents(app, id).some(e => (e.data as { kind?: string }).kind === "command-gate-bypass")).toBe(mode !== "same");
+        const warned = () => runEvents(app, id).some(e => (e.data as { kind?: string }).kind === "command-gate-bypass");
+        expect(warned(), mode).toBe(!["same", "pipeline", "reused"].includes(mode));
+        if (mode === "reused") {
+          addRunEvent(app, id, "tool", { ...call, id: "another", status: "completed" });
+          expect(warned()).toBe(true);
+        }
       }
-    } finally { app.db.close(); rmSync(app.home, { recursive: true, force: true }); }
+    } finally { vi.useRealTimers(); app.db.close(); rmSync(app.home, { recursive: true, force: true }); }
   });
 
   it("does not count local git, which the wrapper runs without asking omem; a push it does count", () => {

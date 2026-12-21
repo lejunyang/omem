@@ -124,7 +124,8 @@ function namesIn(words: string[], managed: ReadonlySet<string>, depth: number): 
 }
 
 type Call = { id?: string; status?: string; kind?: string; title?: string; input?: unknown; output?: unknown };
-type Watch = { managed: Set<string>; finished: Set<string>; calls: Map<string, Call>; seen: Map<string, number>; expected: Map<string, number>; warned: boolean };
+type Watch = { managed: Set<string>; finished: Set<string>; calls: Map<string, Call>; seen: Map<string, number>; expected: Map<string, number>;
+  startedAt: string; credited: Set<number>; warned: boolean };
 const watching = new WeakMap<App, Map<string, Watch>>();
 
 /** Watch the run, not the token: a reused ACP session keeps its old token on the next turn. */
@@ -141,7 +142,8 @@ export function watchCommandGate(app: App, runId: string, dir: string | null) {
       if (e.type === "run" && e.status !== "running") runs.delete(e.runId);
     });
   }
-  if (!byRun.has(runId)) byRun.set(runId, { managed: managedNames(dir), finished: new Set(), calls: new Map(), seen: new Map(), expected: new Map(), warned: false });
+  if (!byRun.has(runId)) byRun.set(runId, { managed: managedNames(dir), finished: new Set(), calls: new Map(), seen: new Map(), expected: new Map(),
+    startedAt: new Date().toISOString(), credited: new Set(), warned: false });
   return () => { byRun.delete(runId); };
 }
 
@@ -154,25 +156,35 @@ export function sawCommandGate(app: App, runId: string | null, command: string) 
   }
 }
 
+const vector = (v: unknown): v is string[] => Array.isArray(v) && v.every(a => typeof a === "string");
+function commandOf(call: Call) {
+  const raw = call.input as { command?: unknown; cmd?: unknown; executable?: string; argv?: unknown; args?: unknown } | undefined;
+  const command = raw?.command ?? raw?.cmd ?? (raw?.executable ? [raw.executable, ...(vector(raw.argv) ? raw.argv : vector(raw.args) ? raw.args : [])] : raw?.argv) ?? call.input;
+  return vector(command) || typeof command === "string" ? command : call.title ?? "";
+}
+
 // After a service restart ACP can finish a call whose start and gate receipt belonged to
-// the previous process. Only credit the same call, run, program and arguments.
-function allowedBeforeReconnect(app: App, runId: string, id: string, name: string, argv: string[]) {
+// the previous process. Only credit the same call, run, program and arguments, once.
+function allowedBeforeReconnect(app: App, runId: string, watch: Watch, id: string, command: string | string[], direct: string[]) {
   // Bound the lookback for late completions in long sessions. Missing evidence
   // leaves the normal bypass check in force.
   const recent = all<{ at: string; data: string }>(app.db, `select at, data from run_events
     where run_id=? and type='tool' order by seq desc limit 64`, runId);
   const start = recent.find(row => {
     const event = JSON.parse(row.data) as Call;
-    return event?.id === id && (event.status === "pending" || event.status === "in_progress");
+    return row.at <= watch.startedAt && event?.id === id && (event.status === "pending" || event.status === "in_progress")
+      && JSON.stringify(commandOf(event)) === JSON.stringify(command);
   });
   if (!start) return false;
   // An agent sometimes reports the start shortly after its shell contacted us.
   const since = new Date(Date.parse(start.at) - 5000).toISOString();
-  const hash = digest(argv);
-  return all<{ detail: string }>(app.db, `select detail from audit_events where action='command.allow'
-    and target=? and at>=? order by id desc limit 128`, name, since).some(row => {
+  const hash = digest(direct.slice(1));
+  return all<{ id: number; detail: string }>(app.db, `select id, detail from audit_events where action='command.allow'
+    and target=? and at>=? and at<=? order by id desc limit 128`, executableName(direct[0]), since, watch.startedAt).some(row => {
     const receipt = JSON.parse(row.detail);
-    return receipt?.runId === runId && receipt.argsHash === hash;
+    if (watch.credited.has(row.id) || receipt?.runId !== runId || receipt.argsHash !== hash) return false;
+    watch.credited.add(row.id);
+    return true;
   });
 }
 
@@ -188,10 +200,8 @@ export function noteCommandGateEvent(app: App, runId: string, type: string, data
   if (e.status !== "completed" && e.status !== "failed") { w.calls.set(e.id, call); return; }
   w.calls.delete(e.id);
   w.finished.add(e.id);
-  const raw = call.input as { command?: unknown; cmd?: unknown; executable?: string; argv?: unknown; args?: unknown } | undefined;
-  const vector = (v: unknown): v is string[] => Array.isArray(v) && v.every(a => typeof a === "string");
-  const command = raw?.command ?? raw?.cmd ?? (raw?.executable ? [raw.executable, ...(vector(raw.argv) ? raw.argv : vector(raw.args) ? raw.args : [])] : raw?.argv) ?? call.input;
-  const words = vector(command) ? [command] : shellCommands(typeof command === "string" ? command : call.title ?? "");
+  const command = commandOf(call);
+  const words = vector(command) ? [command] : shellCommands(command);
   const names = words.flatMap(cmd => namesIn(cmd, w.managed, 3));
   if (!names.length) return;
   // With no output ACP only tells us the attempt failed. In particular, a backend may
@@ -204,8 +214,12 @@ export function noteCommandGateEvent(app: App, runId: string, type: string, data
     }
     return;
   }
-  if (!previous && words.length === 1 && names.length === 1 && executableName(words[0][0]) === names[0]
-    && allowedBeforeReconnect(app, runId, e.id, names[0], words[0].slice(1))) return;
+  if (!previous && names.length === 1 && (vector(command) || command.length <= 32_000)) {
+    // Filters in a pipeline aren't part of the managed program's argv. Never
+    // use one approval to explain several managed commands or an indirect call.
+    const direct = words.find(cmd => executableName(cmd[0]) === names[0] && namesIn(cmd, w.managed, 0).length === 1);
+    if (direct && allowedBeforeReconnect(app, runId, w, e.id, command, direct)) return;
+  }
   for (const name of names) w.expected.set(name, (w.expected.get(name) ?? 0) + 1);
   const missing = [...new Set(names)].filter(name => {
     const seen = w.seen.get(name) ?? 0;
