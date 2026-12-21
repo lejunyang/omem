@@ -41,6 +41,7 @@ it("关闭持续跟进不认领、不排队、不调用渠道；仍可查历史�
     expect(tools.some(t => t.name === "start_situation")).toBe(false);
     expect(disabledRunModule({ kind: "ask", input: JSON.stringify({ situation: i.id }) }, () => undefined)).toBe("situations");
     expect(disabledRunModule({ kind: "first-look", input: JSON.stringify({ source: "situation", situation: { instanceId: i.id } }) }, () => undefined)).toBe("situations");
+    expect(disabledRunModule({ kind: "first-look", input: JSON.stringify({ source: "situation", situationTeam: { contextId: c.id } }) }, () => undefined)).toBe("situations");
     expect(disabledRunModule({ kind: "item-settle", input: JSON.stringify({ situationTeaching: i.itemId }) }, () => undefined)).toBe("situations");
     expect(disabledRunModule({ kind: "ask", input: "{}" }, () => undefined)).toBeUndefined();
     await expect(answerAsk(app, card.id, { choice: 0, by: "owner" })).rejects.toThrow(/模块.*关闭/);

@@ -19,6 +19,7 @@ export type FirstLookInteraction = { chatId: string | null; conversationId: stri
 export type FirstLookChannel = {
   userId(app: App, userId: string, bot: string): string | null;
   ownerInChat(app: App, chatId: string): Promise<boolean | null>;
+  privateSuggestion?(messages: LookMessage[], text: string): CardBody;
   quote(messages: LookMessage[]): Record<string, unknown>;
   spec(body: CardBody, buttons: Buttons, note?: string): Record<string, unknown>;
   send(app: App, target: FirstLookTarget, content: FirstLookContent, interaction?: FirstLookInteraction): Promise<{ messageId: string; interactionId: string | null }>;

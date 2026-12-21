@@ -9,6 +9,7 @@ import { DEFAULT_ACTIVE, DEFAULT_PER_DAY, DEFAULT_WINDOW_MINUTES, HARD_ACTIVE, H
 import type { App } from "../../core/app.ts";
 import { all, one, run, withinTx } from "../../core/db.ts";
 import { HttpError, json, newId, now } from "../../core/util.ts";
+import { findSpace } from "../../core/spaces.ts";
 import { captureSpace } from "../../kernel/identity/capture-space.ts";
 import { activeUser, findUser, OWNER, personalSpaceId } from "../../core/users.ts";
 import { hostAccount } from "../../kernel/identity/space-jobs.ts";
@@ -84,6 +85,8 @@ export type ListenKnobs = {
    * asks to look deeper. `firstTo`: where the first look's message goes; unset, settings `firstLook.to`.
    */
   firstLook?: boolean;
+  /** Opt in on a project rule. An explicitly addressed member's own private first look only. */
+  teamFirstLook?: boolean;
   probes?: string[];
   firstTo?: "chat" | "dm" | "ephemeral";
   /**
@@ -316,6 +319,16 @@ export function saveContext(app: App, input: SaveContextInput, chatName: (chatId
   const spec = input.spec ?? prev?.spec ?? "assistant";
   if (spec !== "assistant" && !findAgentSpec(app, spec)) throw new HttpError(400, `没有 Agent 档案 ${spec}：先建好处理它的 Agent（说明怎么处理、用哪些技能和工具），或交给 assistant`);
   const knobs = { ...(prev?.knobs ?? { ...DEFAULT_KNOBS, ...KIND_KNOBS[kind] }), ...input.knobs };
+  const spaceId = input.spaceId === undefined ? (prev?.spaceId ?? null) : input.spaceId;
+  if (prev?.knobs.teamFirstLook && input.knobs?.teamFirstLook !== true &&
+      (prev.spaceId !== spaceId || !knobs.firstLook || !knobs.instanceKey || knobs.forMember || knobs.reply === "shadow" || knobs.othersAsks === "handle"))
+    knobs.teamFirstLook = false;
+  if (knobs.teamFirstLook) {
+    if (kind !== "situation" || !spaceId || findSpace(app, spaceId)?.kind !== "project")
+      throw new HttpError(400, "团队私卡只能在项目空间的持续跟进规则里开启");
+    if (!knobs.firstLook || knobs.instanceKey !== "chat" || knobs.forMember || knobs.reply === "shadow" || knobs.othersAsks === "handle")
+      throw new HttpError(400, "团队私卡需要按群分次并打开“帮你回复”，不能同时指定代办成员、使用影子档或接手别人的问题");
+  }
   if (kind === "situation") {
     for (const [key, maximum] of [["maxActive", HARD_ACTIVE], ["maxPerDay", HARD_PER_DAY], ["windowMinutes", MAX_WINDOW_MINUTES]] as const) {
       const value = knobs[key];
@@ -372,7 +385,6 @@ export function saveContext(app: App, input: SaveContextInput, chatName: (chatId
       return { ...(added.length ? { added } : {}), ...(dropped.length ? { dropped } : {}) };
     })(),
   };
-  const spaceId = input.spaceId === undefined ? (prev?.spaceId ?? null) : input.spaceId;
   const expiresAt = input.expiresAt === undefined ? (prev?.expiresAt ?? null) : input.expiresAt;
   const status = input.status ?? prev?.status ?? "active";
   const itemId = input.itemId ?? prev?.itemId ?? null;

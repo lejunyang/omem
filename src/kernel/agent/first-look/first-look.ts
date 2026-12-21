@@ -76,6 +76,8 @@ export type FirstLookInput = {
   rule?: LookDetails["rule"];
   listen?: { contextId: string; conversationId: string; name: string };
   situation?: { instanceId: string; contextId: string; name: string; text: string; event: Record<string, unknown> };
+  /** A single group-private suggestion, isolated from the host's ongoing conversation. */
+  situationTeam?: { contextId: string; revision: string; mention: string; via: "bot" | "capture"; address: string };
   /** 有人找你 (mentions/first-look.ts): who looked for the owner, as a handling carries it (its draft card reads it), and what to go on with. */
   mention?: LookDetails["mention"];
   mentionLook?: LookDetails["mentionLook"];
@@ -131,7 +133,7 @@ function probeEvent(input: FirstLookInput, messages: LookMessage[]) {
  * others there: it is given only what is shared, never the owner's cards or lines.
  */
 export function lookContext(app: App, input: FirstLookInput, messages: LookMessage[], spaceId: string): string {
-  if (input.mention || !input.chat) return "";
+  if (input.mention || input.situationTeam || !input.chat) return "";
   const { readerFor, peopleChatsContext, sendersOf } = lookParts();
   const reader = readerFor(app, input.userId, input.spaces === undefined ? [spaceId] : input.spaces, input.direct);
   return peopleChatsContext(app, { chats: [input.chat.id], people: sendersOf(app, messages.map((m) => m.id)) }, reader, { heading: "## 这个群和发消息的人（整理记下的画像）", lines: !input.direct, maxChars: 1500, maxChats: 1 });
@@ -173,7 +175,10 @@ async function look(ctx: RunContext, input: FirstLookInput, messages: LookMessag
     const ai = await firstLookAI(app, input.userId);
     ctx.event("status", { text: `帮你回复：${ai.why}` });
     const { runRole } = await import("../run/runner.ts");
-    const res = await runRole(app, { role: "first-look", task: lookTask(input, messages, results, lookContext(app, input, messages, r.spaceId ?? "personal")), runId: r.id, spaceId: r.spaceId ?? "personal", ...(input.spaces !== undefined ? { spaces: input.spaces } : {}), signal: controller.signal, userId: input.userId, profileId: ai.profileId, model: ai.model, effort: ai.effort, onEvent: (e) => ctx.event(e.type, e) });
+    const res = await runRole(app, { role: "first-look", task: lookTask(input, messages, results, lookContext(app, input, messages, r.spaceId ?? "personal")), runId: r.id, spaceId: r.spaceId ?? "personal", ...(input.spaces !== undefined ? { spaces: input.spaces } : {}),
+      ...(input.situationTeam && { readScope: [r.spaceId!], investigationTools: ["search", "scan", "read_source", "read_page", "first_look_outcome"],
+        noExtraMcp: true, fullAccess: false }),
+      signal: controller.signal, userId: input.userId, profileId: ai.profileId, model: ai.model, effort: ai.effort, onEvent: (e) => ctx.event(e.type, e) });
     const h = handed();
     if (!h) return { outcome: "escalate", text: "", by: "host", reason: "快模型没有交结论", partial: partialWork(app, r.id), ai: res.ai };
     return { ...h, by: "model", ai: res.ai };
@@ -247,6 +252,7 @@ export async function firstLookRun(ctx: RunContext) {
     throw new HttpError(403, "收件人和运行的账号不一致");
   // Cut off by a restart after it already spoke: what it did stands, nothing is sent twice.
   if (r.output.delivered) return r.output;
+  if (input.situationTeam) return (await lookParts().situation()).runTeamLook(ctx, input, () => look(ctx, input, input.messages, []));
   const situation = input.situation ? await lookParts().situation() : null;
   if (input.situation && !situation?.lookStillNeeded(app, input.situation.instanceId)) return { quiet: true };
   const stages: Record<string, unknown> = {};

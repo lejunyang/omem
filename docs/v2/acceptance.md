@@ -5253,6 +5253,10 @@ Linux 本机另以新实现检查两个目标站点：默认出口符合预期�
 
 运行 `npx vitest run test/loops/situations/situation-instances.test.ts --maxWorkers=2` 还覆盖结束条件：开始条件不命中的已解决卡片只排一次收尾，群解散可结束绑定实例；安静期限只由真人推进，机器人不影响，定时查询使用 `situation_quiet_due`；检查排队期间真人发言会推进期限，重读后不提前结束。收尾运行超时仍结束实例。
 
+运行 `pnpm exec vitest run test/loops/situations/team-look.test.ts test/loops/situations/module-situations-off.test.ts`。核对默认关闭、逐条开启、多人分别收到原群私卡、跨规则去重、成员每日次数和项目范围。成员已回复、移出项目、身份未验证、重复绑定、运行中换绑、停用、快模型没答完或私卡失败时，不找本人也不转群发。
+
+用演示项目在 1440 和 390 宽度打开规则设置，开启团队私卡、保存、刷新。关掉按群分次时开关随之关闭。选择非项目空间时显示原因，不能开启。
+
 运行 `pnpm exec vitest run test/loops/situations/addressing.test.ts`。只 @ 别人的问题和话题跟帖不占本人回复名额，不建事项、不跑预查。核对机器人、采集与历史重放，检查换话题、本人接手、引用链和旧草稿。
 
 运行 `pnpm exec vitest run test/loops/situations/owner-moves.test.ts`。无共同对象的跨群发言不调模型，跨页同时间消息不漏。命中的发言合批、扣深查次数、不续期。连续两轮只因外部发言唤起且判为无关，临时只收关联会话和群里的本人发言。验证混合批次、重复记录、失败、到期、手动恢复和权限。规则页“各次”在桌面和手机上都能看原因与时限，点恢复后刷新不再显示限制。

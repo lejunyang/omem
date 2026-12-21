@@ -12,8 +12,9 @@ type Address = {
   mentions?: string[]; mentionsOwner: boolean; mentionsBot: boolean; botWillAnswer?: boolean;
 };
 
+export const broadcast = (id: string) => ["all", "@all", "@_all"].includes(id);
 export function recipients(m: Pick<Address, "mentions">) {
-  return [...new Set((m.mentions ?? []).filter(id => typeof id === "string" && id && !["all", "@all", "@_all"].includes(id)))];
+  return [...new Set((m.mentions ?? []).filter(id => typeof id === "string" && id && !broadcast(id)))];
 }
 
 // Don't change monitoring-only rules, explicit delegation, or the operator's instruction to
@@ -58,6 +59,7 @@ export function leaveToOthers(app: App, c: ListenContext, e: Signal, remember = 
     return false;
   }
   const explicit = recipients(m).length > 0;
+  if (!explicit && c.knobs.teamFirstLook && m.mentions?.length) return true;
   if (!explicit && !handedOff(app, c, chat, m, at)) return false;
   if (remember) {
     const keep = (key: string) => {

@@ -15,6 +15,8 @@ import { larkActing, larkCli } from "../lark-cli.ts";
 import { rollChatSource, rollDue } from "./lark-chat-roll.ts";
 import { noteDocLinks } from "../../../../context/sources/links/doc-links.ts";
 import { cliIdsIn, learnCliPeople, peopleByCliIds } from "../identity/lark-people.ts";
+import { MENTION_WITH_ID, withoutOpenIds } from "../identity/open-id.ts";
+export { MENTION_WITH_ID, withoutOpenIds };
 
 /**
  * Feishu messages as structured rows (`lark_messages`) next to the chat source text.
@@ -112,10 +114,6 @@ function senderKind(m: LarkMessage, owner?: string) {
   return isApp(m) ? "app" : "user";
 }
 const oneLine = (s: string) => s.replace(/\r?\n/g, " ⏎ ");
-/** `@名字(ou_…)` as lark-cli renders mentions in cards → `@名字`: the id is lark-cli's own, useless elsewhere. */
-export const withoutOpenIds = (s: string) => s.replace(MENTION_WITH_ID, "@$1");
-/** `@名字(ou_…)`; names may have spaces and brackets ("@Deng Zhou (周灯)(ou_…)"). */
-export const MENTION_WITH_ID = /@([^@\n]{1,60}?)\((ou_[0-9a-f]{32})\)/g;
 const plain = (s: string) =>
   s
     .replace(/<at [^>]*>([^<]*)<\/at>/g, "@$1")

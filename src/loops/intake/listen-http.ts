@@ -52,6 +52,7 @@ const knobsSchema = z
     assist: z.enum(["off", "suggest", "act"]).nullable(),
     prefilter: z.boolean().nullable(),
     firstLook: z.boolean().nullable(),
+    teamFirstLook: z.boolean().nullable(),
     probes: z.array(z.string().trim().min(1).max(40)).max(8).nullable(),
     firstTo: z.enum(["chat", "dm", "ephemeral"]).nullable(),
     forMember: z.string().trim().min(1).max(80).nullable(),

@@ -35,18 +35,18 @@ const destOptions = computed(() => [
   ...DEST_ORDER.map((v) => ({ value: v, label: destLabel(v) })),
 ]);
 const effective = computed<FirstTo>(() => props.modelValue.firstTo ?? options.value?.to ?? "dm");
-const DEEP: Record<typeof props.where, string> = {
+const DEEP: Record<"listen" | "rule", string> = {
   rule: "只有它说要接着查，才交给这个 Agent 按上面的设置深查",
   listen: "只有它说要接着查，才把这几条连同它的结论并进这一批，由这个关注照常处理",
-  situation: "不管它答没答完，这一次跟进都照常开始，它的结论和预查结果一起交给处理者",
 };
 </script>
 
 <template>
-  <div class="first-look" :class="{ off: !on }">
+  <div class="first-look" :class="{ off: !on, situation: where === 'situation' }">
     <UiCheckbox :model-value="on" switch size="sm" :disabled="disabled" @change="(v) => set({ firstLook: v })">帮你回复</UiCheckbox>
     <p class="hint">
-      {{ on ? "" : "打开后，" }}有消息来先跑选的预查，再让便宜的快模型在 {{ options?.budgetSec ?? 90 }} 秒内看一眼，给出“答完了 / 要接着查 / 要你定”；{{ DEEP[where] }}。<template v-if="where === 'rule'">每条规则每天最多用 {{ options?.rulePerDay ?? 30 }} 次，超过和没有消息的触发照原来的路径走。</template>
+      <template v-if="where === 'situation'">你的跟进会先跑所选预查，再让快模型在 {{ options?.budgetSec ?? 90 }} 秒内给出建议。处理者拿到预查结果和建议后继续跟进。</template>
+      <template v-else>{{ on ? "" : "打开后，" }}有消息来先跑选的预查，再让便宜的快模型在 {{ options?.budgetSec ?? 90 }} 秒内看一眼，给出“答完了 / 要接着查 / 要你定”；{{ DEEP[where] }}。</template><template v-if="where === 'rule'">每条规则每天最多用 {{ options?.rulePerDay ?? 30 }} 次，超过和没有消息的触发照原来的路径走。</template>
     </p>
     <template v-if="on">
       <div class="line">
@@ -83,6 +83,21 @@ const DEEP: Record<typeof props.where, string> = {
 }
 .dest {
   max-width: 100%;
+}
+.situation {
+  container-type: inline-size;
+}
+@container (max-width: 460px) {
+  .situation .dest {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    width: 100%;
+  }
+  .situation .dest :deep(button) {
+    white-space: normal;
+    min-height: 32px;
+    height: auto;
+  }
 }
 .hint {
   margin: 0;

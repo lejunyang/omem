@@ -1,6 +1,7 @@
 import { truncate } from "../../../../../core/util.ts";
 import type { Proposal, ScriptInput, ScriptDecision, CardBody, Buttons, LookMessage, CardDecision } from "../../hooks/rules-cards.ts";
 import { buildCard, cardText, decidedBlocks } from "../../messages/lark-send.ts";
+import { readableQuote } from "../../identity/open-id.ts";
 import type { AskRenderer } from "./index.ts";
 
 export function scriptCard(input: ScriptInput, trigger: string, state?: "approved" | "declined" | "expired", note?: string, timeZone?: string) {
@@ -63,9 +64,13 @@ export function firstLookCard(body: CardBody, b: Buttons, directionField: string
 
 export function firstLookQuote(messages: LookMessage[]) {
   const last = messages.at(-1)!;
-  return { markdown: `**${cardText(last.sender)}**：${cardText(truncate(last.text.replace(/\s+/g, " "), 300))}${messages.length > 1 ? `\n<font color='grey'>（连同前面 ${messages.length - 1} 条）</font>` : ""}` };
+  return { markdown: `**${cardText(last.sender)}**：${cardText(truncate(readableQuote(last.text).replace(/\s+/g, " "), 300))}${messages.length > 1 ? `\n<font color='grey'>（连同前面 ${messages.length - 1} 条）</font>` : ""}` };
 }
 
+export function privateSuggestion(messages: LookMessage[], text: string): CardBody {
+  return { title: "帮你回复", subtitle: "仅你可见", color: "green",
+    blocks: [firstLookQuote(messages), { hr: true }, { markdown: cardText(readableQuote(text)) }, { note: "这条建议只有你能看到，尚未回复到群里。" }] };
+}
 
 export function firstLookDecisionCard(decision: CardDecision, directionField: string) {
   return buildCard(firstLookCard(decision.body, decision.buttons, directionField, decision.note) as never);
