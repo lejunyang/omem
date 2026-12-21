@@ -96,7 +96,7 @@ export async function importLarkDocument(app: App, spaceId: string, input: strin
   const chain = new Set(opts.chain ?? []).add(url);
   const unreadable = opts.unreadable ?? [];
   const budget = opts.budget ?? { left: cfg.docMaxPerImport };
-  let existing = findLarkDoc(app, spaceId, url, !!opts.archive);
+  let existing = await findLarkDoc(app, spaceId, url, !!opts.archive);
   let prev = json<Partial<LarkDocMeta>>(existing?.meta, {});
   const doc = await fetchDoc(url);
   const { node: wiki, meta: wikiMeta } = await readWikiMetadata(app, url, prev);
@@ -110,11 +110,13 @@ export async function importLarkDocument(app: App, spaceId: string, input: strin
   const home = kbHomeFor(app, wikiMeta, spaceId, larkActing()?.userId);
   let redirected: KbHome | null = null;
   if (home && home.space !== spaceId) {
-    const here = existing ?? (wikiUrl ? findLarkDoc(app, spaceId, wikiUrl, !!opts.archive) : undefined);
+    const here = existing ?? (wikiUrl ? await findLarkDoc(app, spaceId, wikiUrl, !!opts.archive) : undefined);
     const hereSpace = here ? one<{ space_id: string }>(app.db, "select space_id from sources where id = ?", here.id)?.space_id : null;
     if (!(here && hereSpace !== home.space && pinned(sourceRoute(app, here.id)))) {
       const there = hereSpace === home.space ? here
-        : findLarkDoc(app, home.space, url) ?? (wikiUrl ? findLarkDoc(app, home.space, wikiUrl) : undefined) ?? (doc.documentId ? findLarkDoc(app, home.space, `${origin}/docx/${doc.documentId}`) : undefined);
+        : await findLarkDoc(app, home.space, url)
+          ?? (wikiUrl ? await findLarkDoc(app, home.space, wikiUrl) : undefined)
+          ?? (doc.documentId ? await findLarkDoc(app, home.space, `${origin}/docx/${doc.documentId}`) : undefined);
       // No copy at home yet: the one here moves there (a copy at home takes over; the stray one is merged by the nightly pass).
       if (!there && here) moveSource(app, here.id, home.space, home.why, "binding");
       existing = there ?? here;
@@ -124,7 +126,8 @@ export async function importLarkDocument(app: App, spaceId: string, input: strin
     }
   }
   if (!existing && wikiUrl) {
-    existing = findLarkDoc(app, spaceId, wikiUrl, !!opts.archive) ?? (doc.documentId ? findLarkDoc(app, spaceId, `${origin}/docx/${doc.documentId}`, !!opts.archive) : undefined);
+    existing = await findLarkDoc(app, spaceId, wikiUrl, !!opts.archive)
+      ?? (doc.documentId ? await findLarkDoc(app, spaceId, `${origin}/docx/${doc.documentId}`, !!opts.archive) : undefined);
     prev = json<Partial<LarkDocMeta>>(existing?.meta, {});
   }
   // Reached by several routes (given directly and as someone's link): the deepest reach wins.
@@ -167,7 +170,7 @@ export async function importLarkDocument(app: App, spaceId: string, input: strin
   const childUrls = new Set(children.map((c) => c.url));
   for (const link of links.values()) {
     // A linked document may live in its knowledge base's space: found through where it was asked for.
-    const have = findLarkDoc(app, spaceId, link.url, true);
+    const have = await findLarkDoc(app, spaceId, link.url, true);
     const fresh = have && Date.now() - Date.parse(have.updated_at) < (opts.freshMs ?? 86400_000);
     if (have && (fresh || depth <= 0)) {
       local.set(link.url, { id: have.id, title: have.title });

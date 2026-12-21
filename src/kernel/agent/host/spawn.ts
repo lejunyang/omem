@@ -95,6 +95,7 @@ export function launch(command: string, args: string[], opts: LaunchOptions & { 
     let boxed;
     if (opts.ownSandbox) {
       const box = opts.ownSandbox;
+      if (box.dataView && "load" in box.dataView) throw new SandboxStartError("沙箱的只读视图还没有准备好");
       const cwd = canonical(opts.cwd);
       const plan = box.plan;
       for (const dir of [box.runDir, ...box.state]) {

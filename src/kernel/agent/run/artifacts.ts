@@ -4,8 +4,11 @@ import { basename, extname, isAbsolute, join, relative, resolve, sep } from "nod
 import type { App } from "../../../core/app.ts";
 import { all, one, run } from "../../../core/db.ts";
 import { HttpError, newId, now, sameSecret } from "../../../core/util.ts";
+import { artifactPath, publishedLinks, store, type HashedArtifact } from "./artifact-links.ts";
 import { getRun } from "./runs.ts";
 import { z } from "zod";
+
+export { artifactPath };
 
 /**
  * Run artifacts (docs/v2/loops/coding/artifacts.md): screenshots, recordings, test reports and logs a run hands
@@ -105,46 +108,6 @@ const toArtifact = (r: Row): Artifact => ({
   id: r.id, runId: r.run_id, workId: r.work_id, spaceId: r.space_id, task: r.task, req: r.req, name: r.name, caption: r.caption, kind: r.kind,
   mime: r.mime, size: r.size, entry: r.entry, source: r.source, createdBy: r.created_by, createdAt: r.created_at, url: urlOf(r),
 });
-
-const store = (app: App, id = "") => join(app.home, "artifacts", id);
-/** Where an artifact's file (or a page's entry) is on this machine: for an agent that reads images. */
-export const artifactPath = (app: App, a: Pick<Artifact, "id" | "entry">) => join(store(app, a.id), ...a.entry.split("/"));
-
-type HashedArtifact = Pick<Row, "id" | "entry"> & { sha: string };
-
-/** Account for every link to the inode using distinct entries published with the same digest.
- * This works for existing artifacts and for a store restored on a different filesystem. */
-function publishedLinks(app: App, rows: HashedArtifact[], allowed?: Set<string>) {
-  const groups = new Map<string, { count: bigint; stamp: string; entries: HashedArtifact[] }>();
-  for (const row of rows) {
-    const { id, entry, sha } = row;
-    if (basename(id) !== id || basename(entry) !== entry || id.startsWith(".") || entry.startsWith(".")) continue;
-    if (!lstatSync(store(app, id), { throwIfNoEntry: false })?.isDirectory()) continue;
-    const st = lstatSync(artifactPath(app, { id, entry }), { bigint: true, throwIfNoEntry: false });
-    if (!st?.isFile() || st.nlink < 2n) continue;
-    const stamp = `${st.dev}:${st.ino}:${st.ctimeNs}`;
-    const key = sha + ":" + stamp;
-    const group = groups.get(key) ?? { count: st.nlink, stamp, entries: [] };
-    group.entries.push(row);
-    groups.set(key, group);
-  }
-  const verified = new Map<string, string>();
-  for (const { count, stamp, entries } of groups.values()) {
-    if (BigInt(entries.length) !== count) continue;
-    for (const { id, entry } of entries) {
-      if (!allowed || allowed.has(id)) verified.set(`/artifacts/${id}/${entry}`, stamp);
-    }
-  }
-  return verified;
-}
-
-export function publishedArtifactLinks(app: App, ids: string[]) {
-  // Count siblings even if they belong to another run. Only return the caller's own grants.
-  const rows = all<HashedArtifact>(app.db, `select id, entry, sha from run_artifacts where sha in (
-    select sha from run_artifacts where sha in (select sha from run_artifacts where id in (select value from json_each(?)))
-    group by sha having count(*) > 1)`, JSON.stringify(ids));
-  return Object.fromEntries(publishedLinks(app, rows, new Set(ids)));
-}
 
 /** The delegation a run belongs to (a round, a review of it, a helper of a round), or null. */
 export async function workOf(app: App, runId: string): Promise<string | null> {

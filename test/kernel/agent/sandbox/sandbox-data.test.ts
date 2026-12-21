@@ -7,8 +7,10 @@ import { expect, it, vi } from "vitest";
 import { artifactPath, attachPath } from "../../../../src/kernel/agent/run/artifacts.ts";
 import { createRun } from "../../../../src/kernel/agent/run/runs.ts";
 import { ownRun } from "../../../../src/kernel/agent/run/own-run.ts";
+import { launchRun } from "../../../../src/kernel/agent/egress/egress-run.ts";
 import { launch } from "../../../../src/kernel/agent/host/spawn.ts";
 import { sandboxSupport } from "../../../../src/kernel/agent/sandbox/sandbox.ts";
+import { run } from "../../../../src/core/db.ts";
 import { createSpace } from "../../../../src/core/spaces.ts";
 import { addMember, createUser } from "../../../../src/core/users.ts";
 import { agentProfileSchema } from "../../../../src/core/config.ts";
@@ -43,7 +45,7 @@ it.skipIf(!support.ok)("只读视图按空间提供代码、知识和已收取�
     file(join(app.home, "secrets", "login"));
     file(join(app.runsDir, "old", "context.json"));
     file(join(app.runsDir, "old", "patches", "example.patch"));
-    app.db.exec("insert into run_artifacts(id,key,run_id,space_id,name,kind,entry,source,created_at) values('published','test','old','two','example.txt','text','example.txt','check','0')");
+    run(app.db, "insert into run_artifacts(id,key,run_id,space_id,name,kind,entry,source,created_at) values('published','test','old','two','example.txt','text','example.txt','check','0')");
     createUser(app, { id: "reader", name: "reader" });
     addMember(app, "one", "reader", "reader");
     addMember(app, "pulled-one", "reader", "reader");
@@ -64,7 +66,8 @@ it.skipIf(!support.ok)("只读视图按空间提供代码、知识和已收取�
         ...(userId === "owner" ? ['test "$(cat repos/pulled/two-rev/src/readme.txt)" = sample', "test -r artifacts/published/example.txt", "test -r runs/old/patches/example.patch"]
           : ["test ! -e repos/checkout-two", "test ! -e library/two", "test ! -e artifacts/published", "test ! -e runs/old"]),
       ].join("\n");
-      const child = launch("/bin/sh", ["-exc", script, "sh", app.home], { cwd, ownSandbox: box });
+      const child = await launchRun(profile, { ownSandbox: box }, (_, ownSandbox) =>
+        launch("/bin/sh", ["-exc", script, "sh", app.home], { cwd, ownSandbox }));
       let errors = ""; child.stderr.on("data", b => errors += b);
       expect((await once(child, "close"))[0], errors).toBe(0);
     }
@@ -110,7 +113,8 @@ it.skipIf(!support.ok)("重复收取的报告只对本人和获准成员可读 "
       const check = userId === "visitor"
         ? 'test ! -e "$1" && test ! -e "$2"'
         : 'test "$(cat "$1")" = "same report" && test "$(cat "$2")" = "same report"';
-      const child = launch("/bin/sh", ["-ec", 'test ! -e "$3"; ' + check, "sh", ...paths, unknown], { cwd, ownSandbox: box });
+      const child = await launchRun(profile, { ownSandbox: box }, (_, ownSandbox) =>
+        launch("/bin/sh", ["-ec", 'test ! -e "$3"; ' + check, "sh", ...paths, unknown], { cwd, ownSandbox }));
       let errors = ""; child.stderr.on("data", b => errors += b);
       expect((await once(child, "close"))[0], userId + " " + errors).toBe(0);
     }

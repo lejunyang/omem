@@ -1,5 +1,5 @@
 import type { App } from "../../../../core/app.ts";
-import { one } from "../../../../core/db.ts";
+import { extensions } from "../../../../kernel/modules/extension-points.ts";
 import { DOC_URL, normalizeDocUrl, attrs, label, anchor } from "./content.ts";
 
 // ---- linked docs ---------------------------------------------------------------------
@@ -37,21 +37,18 @@ export async function childPages(app: App, url: string, origin: string, max: num
   }
 }
 
-/** A doc already in the space, found by its link, its token or its document id. */
-export function findLarkDoc(app: App, spaceId: string, url: string, includeMoved = false) {
+declare module "../../../../kernel/modules/extension-points.ts" {
+  interface ExtensionPoints {
+    documentCopy: (app: App, spaceId: string, path: string, token: string, includeMoved: boolean) =>
+      Promise<{ id: string; title: string; updated_at: string; meta: string } | undefined>;
+  }
+}
+
+export async function findLarkDoc(app: App, spaceId: string, url: string, includeMoved = false) {
   const { token, type } = normalizeDocUrl(url);
-  return one<{ id: string; title: string; updated_at: string; meta: string }>(
-    app.db,
-    `select id, title, updated_at, meta from sources where (space_id = ? or id in (select source_id from source_locations where origin_space = ?)) and deleted_at is null and kind = 'doc'
-       and (uri like ? or uri like ? or uri like ? or json_extract(meta, '$.token') = ? or json_extract(meta, '$.documentId') = ?) order by updated_at desc limit 1`,
-    spaceId,
-    includeMoved ? spaceId : "",
-    `%/${type}/${token}`,
-    `%/${type}/${token}?%`,
-    `%/${type}/${token}#%`,
-    token,
-    token,
-  );
+  const lookup = extensions("documentCopy")[0];
+  if (!lookup) throw new Error("材料查询未注册");
+  return lookup(app, spaceId, `/${type}/${token}`, token, includeMoved);
 }
 
 /** Rewrite cites and doc links: local copies become `src:` links, the rest stay Feishu links. */

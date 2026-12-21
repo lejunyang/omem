@@ -6,6 +6,7 @@ import "./context-code.ts";
 import "./first-look.ts";
 import { extend } from "../kernel/modules/extension-points.ts";
 import { contextActive } from "../kernel/modules/context-state.ts";
+import { findDocumentCopy } from "../context/sources/store.ts";
 import { restoreReading } from "../context/sources/jobs/ingest.ts";
 import { ingestPlan, ingestChatIds, resolvePlanChat } from "../context/sources/ingest-plan.ts";
 import { heartbeatPlan } from "../loops/supervise/heartbeat-plan.ts";
@@ -59,6 +60,11 @@ import { registerProposalKind } from "../kernel/proposals/registry.ts";
 import { wikiPromotionProposalKind } from "../context/wiki/proposals/provider.ts";
 import { distillNominationProposalKind } from "../context/wiki/distill/proposal-provider.ts";
 
+extend("agent", "sandboxAssets", async (app, scope) => {
+  const { readProcess } = await import("../context/search/read-process.ts");
+  return readProcess(app, "sandbox").request({ op: "sandbox-assets", scope }, 30_000);
+});
+
 extend("lines", "groupAnswers", {
   enabled: app => app.config.work.teamLines.ask !== "off" && contextActive("lines"),
   take: async (app, answer) => (await import("../context/items/members/team-line-replies.ts")).answerTeamLineReply(app, answer),
@@ -72,6 +78,7 @@ extend("intake", "ingestChatWatch", listenReason);
 extend("rules", "ingestRulesNaming", rulesNaming);
 extend("situations", "ingestChatWatch", situationReason);
 extend("sources", "ingestLinked", restoreReading);
+extend("sources", "documentCopy", findDocumentCopy);
 extend("sources", "groupUserCount", groupUserCount);
 extend("sources", "decisionPlan", {
   task: ingestPlan.task, plan: () => ingestPlan, proposer: "ingest", label: "精读轻判", chatIds: ingestChatIds, resolveChat: resolvePlanChat,

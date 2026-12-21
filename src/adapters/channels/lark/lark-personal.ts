@@ -55,10 +55,11 @@ async function importLinkedDocs(app: App, spaceId: string, text: string): Promis
   if (!urls.size) return ids;
   const { userId } = hostAccount(app);
   const skip = docSkipper(app, userId);
+  const { findLarkDoc } = await import("./docs/lark-docs.ts");
   for (const url of urls) {
     if (await skip(url).catch(() => null)) continue;
     // Also one filed into another space since (source_locations remembers where it came from).
-    const updatedAt = findSourceByUri(app, spaceId, url)?.updatedAt ?? (await import("./docs/lark-docs.ts")).findLarkDoc(app, spaceId, url, true)?.updated_at;
+    const updatedAt = findSourceByUri(app, spaceId, url)?.updatedAt ?? (await findLarkDoc(app, spaceId, url, true))?.updated_at;
     // A doc linked again within a day is not re-read.
     if (updatedAt && Date.now() - Date.parse(updatedAt) < 86400_000) continue;
     try {

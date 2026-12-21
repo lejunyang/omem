@@ -41,6 +41,7 @@ export async function checkSandboxTarget(app: App, target: SandboxTarget, runId?
     const sandbox = owner ? undefined : entry ? accountRun(app, userId, entry, false) : localAccount(app, userId, profile.id);
     const ownSandbox = owner ? ownRun(app, profile, cwd, true, null, { userId, spaceId, kind: null }).box : undefined;
     if (!sandbox && !ownSandbox) return "skipped";
+    if (ownSandbox?.dataView && "load" in ownSandbox.dataView) ownSandbox.dataView = await ownSandbox.dataView.load();
     const grants = sandbox && applyGrants(app, { userId, spaceId, home: sandbox.home, masked: sandbox.masked });
     tmp = acquireSandboxTmp(app, null, userId, false);
     const workspace: WorkspaceMounts = ownSandbox?.plan ?? { ...workspaceMountPlan({ ro: [], rw: cwd === "/tmp" ? [] : [cwd] }, grants), grants: grants?.grants };

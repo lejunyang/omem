@@ -6,6 +6,7 @@
  *   node scripts/bench-scale.ts <corpus.jsonl> [--copies 10] [--home DIR] [--queries queries.jsonl] [--dims 512]
  *   node scripts/bench-scale.ts --requirements [--works 20] [--rounds 5] [--payload-kb 128]
  *   node scripts/bench-scale.ts --runs [--count 20000]
+ *   node scripts/bench-scale.ts --sandbox-data [--count 100000] [--rounds 20]
  *   node scripts/bench-scale.ts --source-purge
  *   node scripts/bench-scale.ts --source-uri [--count 100000] [--text-kb 4]
  *   node scripts/bench-scale.ts --code-rounds
@@ -16,6 +17,11 @@
  * measure the cost of the vector search itself, not its quality.
  */
 process.removeAllListeners("warning");
+if (process.argv.includes("--sandbox-data")) {
+  const { benchSandboxData } = await import("./bench/sandbox-data.ts");
+  await benchSandboxData();
+  process.exit(0);
+}
 if (process.argv.includes("--directory-import")) {
   const { mkdtempSync, mkdirSync, writeFileSync, rmSync } = await import("node:fs");
   const { tmpdir } = await import("node:os");

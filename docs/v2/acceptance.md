@@ -825,6 +825,10 @@ HOME 下有挂载点（2026-12-14，`test/kernel/agent/sandbox/sandbox-home.test
 
 用两个空间和一个只能读其中之一的成员检查只读视图。本人能读已跟踪代码和已收取的产物。成员只能读获准的空间。仓库登录配置、未跟踪文件、数据库、密钥和其他运行的上下文保持隐藏。
 
+运行 `test/kernel/agent/sandbox/sandbox-assets.test.ts`。对照逐个检查运行权限的结果，核对受限材料、压缩件与跨空间硬链接。查询超时或排队期间撤销空间授权时，沙箱不能启动。SQLite 和 PostgreSQL 都要按空间查材料，再按材料标识查附件。
+
+用 `node scripts/bench-scale.ts --sandbox-data` 在临时库测清单准备。可读附件固定为 150 条，总引用从 150 增至 10 万，再把可读运行从 100 增至 1,000。核对每次返回的文件名和产物标识，分别记录首轮耗时、后续各轮的中位数和 p95，另看主线程 5 毫秒定时器的最大间隔。测量包括进程通信，不含 FUSE 挂载。
+
 跨设备拉取同一空间的仓库两次。本地工作区保留路径和未提交内容，远端副本只登记一次。在另一工作区启动沙箱，本人和获准成员能读副本里的远端版本，未获准成员列不出副本，按完整路径读取也失败。见 `test/kernel/peers/pull-complete.test.ts`。
 
 1. 本人读 `GET /api/security/sandbox`。核对本机探测、额外目录和示例。成员读、写均返回 403。保存 HOME 或数据目录为可写项返回 400；选 `all` 漏传明确确认也返回 400。成功保存后核对审计事件。
@@ -5753,6 +5757,8 @@ PATH 上 aad 先找到的是 osdk 的 shim（在宿主上能用）时，执行�
 | hl-19 | 本人 `POST /api/cite-anchors/backfill` 启动补建 | 请求马上回 `running`，补建随后分片进行 | `test/context/sources/citations/cite-backfill.test.ts` |
 | hl-20 | 一个 2000 行以上的群在月初来了第一条新消息；之后引用旧月份某几行，再在本月回复上个月末的一条消息，等“有人找你”判断；挂着这个群的事项看新消息 | 旧材料地址变成 `lark:<群>@<上月>`，原来的 `src:` 引用打开还是同几行；新材料只有本月消息并继承关注级别和可见性；本月的回复算作已处理；事项的材料里同时有新旧两份 | `test/context/sources/chat/chat-roll.test.ts` |
 | hl-21 | 常驻服务上改一篇知识库文档的标题、新收一篇、删一篇；只有空间 A 收了某知识库的文档时爬取这个知识库；在目录上设关注程度 | `/api/diag` 的 catalog 里 builds 不增加、patched 增加，dropped 里没有“知识库文档”；空间 B 的树保持缓存，不出现它的“定时：目录关注程度”整空间重算；设关注程度后 3 秒内没有“目录树：整棵重建”；删掉 /wiki/ 副本、同节点的 /docx/ 副本成为节点后它的目录关注程度按新位置更新 | `test/context/sources/catalog-incremental.test.ts`、`test/context/sources/node-levels-pass.test.ts` |
+| hl-22 | 给普通空间和含知识库页面的空间分别重建目录，子节点先于父节点入库 | 普通空间不读知识库。其余空间共用父子索引，同名节点保留插入顺序，反向链仍只补 64 轮 | `test/context/sources/catalog-incremental.test.ts` |
+| hl-23 | 用不同域名、带查询参数和片段的链接找已有文档，另放一份更新的归档副本 | 独立进程按空间查文档索引，支持链接、节点标识和文档标识。只在追踪归档时比较迁出的副本，排除已删和无关材料。超时要报错 | `test/adapters/channels/lark/docs/doc-lookup.test.ts` |
 
 ## 整段会话评测、命令录像补全、查法提名、复盘对话（2026-12-04）
 

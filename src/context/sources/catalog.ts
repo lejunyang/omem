@@ -2,8 +2,8 @@ import type { App } from "../../core/app.ts";
 import { all } from "../../core/db.ts";
 import { syncSpan } from "../../kernel/base/diagnostics/loop-monitor.ts";
 import { effectiveLevel, LEVELS, NOTE_ACTIVE_SQL, nodeLevels, scheduleNodeLevels, scheduleNodeLevelsLater, sourceRow, type Level } from "./intake/attention.ts";
-import { type NodeKind, type CatalogNode, type CatalogRow, type Catalog, ROOT, type WikiRow, type WikiData, nodeTitle, ROW_SQL, toRow, isWikiUri, nodeOrder, type Chat, type Ctx, addToChat, tokensOf, placeRow, chatsOf } from "./catalog/placement.ts";
-import { addLeaves, patchCatalog, sourcesUnder } from "./catalog/patch.ts";
+import { type NodeKind, type CatalogNode, type CatalogRow, type Catalog, ROOT, type WikiRow, type WikiData, ROW_SQL, toRow, isWikiUri, nodeOrder, type Chat, type Ctx, addToChat, tokensOf, placeRow, chatsOf } from "./catalog/placement.ts";
+import { addLeaves, addUncaptured, patchCatalog, sourcesUnder } from "./catalog/patch.ts";
 
 export { type NodeKind, type CatalogNode, type CatalogRow, type Catalog, ROOT, ROW_SQL } from "./catalog/placement.ts";
 export { sourcesUnder, chainOf, nodePath } from "./catalog/patch.ts";
@@ -292,19 +292,8 @@ function build(app: App, spaceId: string): Catalog {
   }
   for (const n of cat.nodes.values()) if (n.sourceId) cat.nodeOf.set(n.sourceId, n.key);
 
-  // Knowledge-base nodes nobody captured, below captured ones or at the top of a knowledge base in this tree.
-  const wiki = ctx.wiki().wiki;
-  for (let round = 0, grew = true; grew && round < 64; round++) {
-    grew = false;
-    for (const n of wiki.values()) {
-      if (cat.nodes.has(`wn:${n.token}`) || !n.wiki_space_id) continue;
-      const parent = n.parent_token ? `wn:${n.parent_token}` : `wiki:${n.wiki_space_id}`;
-      if (!cat.nodes.has(parent)) continue;
-      const origin = origins.get(n.wiki_space_id);
-      add({ key: `wn:${n.token}`, title: nodeTitle(n), kind: "wiki-node", parent, uncaptured: true, ...(origin ? { url: `${origin}/wiki/${n.token}` } : {}) });
-      grew = true;
-    }
-  }
+  // Only placing a wiki page can create a parent for an uncaptured node.
+  if (w) addUncaptured(cat, w, cat.nodes.keys(), ws => origins.get(ws), add);
   for (const list of cat.children.values()) list.sort((a, b) => nodeOrder(cat.nodes.get(a)!, cat.nodes.get(b)!));
   chatsOf.set(cat, chats);
   return cat;

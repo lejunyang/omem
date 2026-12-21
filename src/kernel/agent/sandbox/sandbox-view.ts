@@ -1,10 +1,10 @@
 import { spawnSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, rmdirSync, statSync } from "node:fs";
 import { join } from "node:path";
-import type { sandboxData } from "./sandbox-data.ts";
+import type { SandboxData } from "./sandbox-data.ts";
 import { omemInstallDir } from "./sandbox.ts";
 
-export function openDataView(view: ReturnType<typeof sandboxData> | { data: string; socketsHidden: true }, paths: string[], links?: {path: string; target: string}[], hostedDir?: string) {
+export function openDataView(view: SandboxData | { data: string; socketsHidden: true }, paths: string[], links?: {path: string; target: string}[], hostedDir?: string) {
   const dir = hostedDir ?? mkdtempSync("/tmp/omem-data-view-");
   if (hostedDir) mkdirSync(dir, { mode: 0o700 });
   const mounts = paths.filter(p => p.startsWith(view.data + "/")).map(p =>
