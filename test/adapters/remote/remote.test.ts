@@ -212,7 +212,7 @@ describe("remote operation", () => {
     expect((await api("DELETE", `/api/remote/sessions/${one.id}`)).status).toBe(200);
   });
 
-  it("takes the page to an address, through DevTools when aad's capture of the page is truncated", async () => {
+  it("uses DevTools for a truncated capture or a Chromium load error in the session's main frame", async () => {
     const small = (await api("POST", "/api/remote/sessions", { kind: "browser" })).body;
     expect((await api("POST", `/api/remote/sessions/${small.id}/navigate`, { url: "https://example.test/a" })).status).toBe(200);
     expect(calls()).toContainEqual(["mcp", "tools/call", "control_act", { target: { node_id: "doc" }, action: { type: "navigate", url: "https://example.test/a" } }]);
@@ -246,7 +246,22 @@ describe("remote operation", () => {
       expect(sent).toContainEqual({ method: "Page.navigate", params: { url: "https://example.test/b" } });
       expect(calls()).not.toContainEqual(expect.arrayContaining([{ target: { node_id: "doc" }, action: { type: "navigate", url: "https://example.test/b" } }]));
       expect((await api("DELETE", `/api/remote/sessions/${big.id}`)).status).toBe(200);
+
+      delete process.env.FAKE_AAD_TRUNCATED;
+      process.env.FAKE_AAD_FRAME_URL = "chrome-error://chromewebdata/";
+      const failed = (await api("POST", "/api/remote/sessions", { kind: "browser", url: "https://example.test/timeout" })).body;
+      const path = `/api/remote/sessions/${failed.id}/navigate`;
+      const before = calls().length;
+      sent.length = 0;
+      expect((await api("POST", path, { url: "file:///private" })).status).toBe(400);
+      expect(sent).toHaveLength(0);
+      const url = "https://example.test/retry";
+      expect((await api("POST", path, { url })).body.browser.url).toBe(url);
+      expect(sent).toContainEqual({ method: "Page.navigate", params: { url } });
+      expect(calls().slice(before).map((c) => c[2])).not.toContain("control_observe");
+      expect((await api("DELETE", `/api/remote/sessions/${failed.id}`)).status).toBe(200);
     } finally {
+      delete process.env.FAKE_AAD_FRAME_URL;
       delete process.env.FAKE_AAD_TRUNCATED;
       delete process.env.FAKE_AAD_CDP_PORT;
       wss.close();

@@ -713,6 +713,9 @@ async function goTo(s: Live, url: string) {
   const targets = await mcp.call("control_targets", {});
   const page = (targets.resources ?? []).find((r: any) => r.metadata?.page_id === s.browser!.pageId && r.metadata?.main_frame === true);
   if (!page) throw new HttpError(409, "找不到会话里的页面");
+  // After a failed load Chromium keeps the requested URL on the tab but replaces the
+  // document with an unobservable error page. Only navigate away from that exact page.
+  if (page.metadata.url === "chrome-error://chromewebdata/") return devtoolsNavigate(s.browser!.port, s.browser!.pageId, url);
   const observed = await mcp.call("control_observe", { resource_id: page.resource_id, max_nodes: 20 });
   const doc = (observed.nodes ?? []).find((n: any) => n.role === "document");
   if (observed.truncated !== true && doc) return void (await mcp.call("control_act", { target: doc.target, action: { type: "navigate", url } }, 60_000));
