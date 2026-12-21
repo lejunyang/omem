@@ -14,7 +14,8 @@ export type SituationChats = {
     fromOwner: boolean; topicId?: string | null; parentId?: string | null; rootId?: string | null; at: number } | null;
   /** Resolve an explicit @ in its original id space. Ambiguity must leave the message alone. */
   recipient?(app: App, id: string, source: "bot" | "capture"): { userId: string; address: string; aliases: string[] } | null;
-  replied?(app: App, chatId: string, topicId: string | null, after: number, aliases: string[]): boolean;
+  firstInTopic?(app: App, chatId: string, topicId: string, since: number, until: number): string | undefined;
+  replied?(app: App, chatId: string, topicId: string | null, after: number, aliases: string[], activeSince: number): boolean;
   readChat(app: App, userId: string, chatId: string): Promise<string>;
   resolvePeople?(app: App, people: string[], chatId?: string): Promise<{ id: string; name: string; ids: string[] }[]>;
   /** Each result is consumed before requesting the next batch, so the loop can audit and stop on rejection. */

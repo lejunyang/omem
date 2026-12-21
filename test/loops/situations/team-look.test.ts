@@ -144,6 +144,49 @@ describe("按群跟进的团队私卡", () => {
     expect(one(app.db, "select 1 from items")).toBeUndefined();
   });
 
+  it("首条消息还没有话题号，后续机器人给出根消息或采集补上话题时不重排，窗口从首条算", async () => {
+    const { app, event, route, jobs } = await setup(true, { windowMinutes: 5 });
+    const at = Date.now();
+    const signal = (id: string, offset: number, topic?: string, rootId?: string) => {
+      const e = event(id);
+      e.at = new Date(at + offset * 60_000).toISOString();
+      e.message!.topicId = topic ?? null;
+      e.message!.rootId = rootId;
+      return e;
+    };
+    await route(signal("om_root", 0));
+    await route(signal("om_first_reply", 1, "t1", "om_root"));
+    await route(signal("om_later", 4, "t1"));
+    expect(jobs()).toHaveLength(1);
+    await route(signal("om_new", 6, "t1"));
+    expect(jobs()).toHaveLength(2);
+    await route(signal("om_second", 7));
+    run(app.db, "insert into lark_messages(message_id,chat_id,thread_id,sender_id,create_ms) values(?,?,?,?,?)",
+      "om_second", "oc_demo", "t2", "ou_asker", at + 7 * 60_000);
+    await route({ ...signal("om_capture", 8, "t2"), via: "capture" });
+    expect(jobs()).toHaveLength(3);
+  });
+
+  it("同事已经在话题里处理，后续互相 @ 不再打扰。其他话题和群里新问题不受影响", async () => {
+    const { app, route, jobs, event } = await setup(true);
+    const first = event("om_start");
+    first.message!.topicId = null;
+    await route(first);
+    run(app.db, "insert into lark_messages(message_id,chat_id,thread_id,sender_id,create_ms) values(?,?,?,?,?)",
+      "om_answer", "oc_demo", "topic", "ou_lin", Date.parse(first.at) + 1);
+    const later = (id: string, topic: string | null) => {
+      const e = event(id);
+      e.at = new Date(Date.parse(first.at) + 2).toISOString();
+      e.message!.topicId = topic;
+      return e;
+    };
+    await route(later("om_back", "topic"));
+    expect(jobs()).toHaveLength(1);
+    await route(later("om_elsewhere", "different"));
+    await route(later("om_unrelated", null));
+    expect(jobs()).toHaveLength(3);
+  });
+
   it("关闭快速通道或换项目不继承旧授权，规则单独限额，换账号来源后不再投递", async () => {
     const { app, c, event, route, jobs, request, perform } = await setup(true, { perDay: 1 });
     await route(event("om_first", ["ou_lin", "ou_wang"]));

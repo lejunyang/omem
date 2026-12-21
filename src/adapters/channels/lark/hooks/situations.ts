@@ -50,9 +50,18 @@ extend("lark", "situationChats", {
     if (address !== id && person?.cli !== id) return null;
     return { userId, address, aliases: [...new Set([id, address, person?.cli, person?.user].filter((v): v is string => !!v))] };
   },
-  replied(app, chatId, topicId, after, aliases) {
-    return aliases.some(id => !!one(app.db, `select 1 from lark_messages where chat_id=? and create_ms>?
-      and (? is null or thread_id=?) and (sender_id=? or sender_kind='owner') limit 1`, chatId, after, topicId, topicId, id));
+  firstInTopic(app, chatId, topicId, since, until) {
+    return one<{ id: string }>(app.db, `select message_id id from lark_messages
+      where chat_id=? and create_ms>=? and create_ms<=? and thread_id=? order by create_ms,message_id limit 1`,
+      chatId, since, until, topicId)?.id;
+  },
+  replied(app, chatId, topicId, after, aliases, activeSince) {
+    // In a thread the member may already be handling the exchange. In a flat group
+    // their earlier lines can be a different conversation entirely.
+    return aliases.some(id => !!one(app.db, `select 1 from lark_messages where sender_id=? and chat_id=? and create_ms>?
+      and (? is null or thread_id=?) limit 1`, id, chatId, topicId ? activeSince : after, topicId, topicId))
+      || !!one(app.db, `select 1 from lark_messages where chat_id=? and create_ms>? and sender_kind='owner'
+        and (? is null or thread_id=?) limit 1`, chatId, after, topicId, topicId);
   },
   readChat: async (app, userId, chatId) => {
     requireHostAccount(app, userId);

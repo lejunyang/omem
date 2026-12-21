@@ -119,9 +119,31 @@ function teamRecipient(app: App, c: ListenContext, id: string, via: "bot" | "cap
   const original = chats.audience?.(app, chatId, message.id);
   if (original && (original.fromOwner || original.mentionsOwner || original.mentionsBot ||
       !original.mentions.some(mention => p.aliases.includes(mention)))) return null;
-  if (chats.replied(app, chatId, message.topicId ?? null, Date.parse(message.at), p.aliases) ||
+  const at = Date.parse(message.at);
+  const since = at - (c.knobs.windowMinutes ?? DEFAULT_WINDOW_MINUTES) * 60_000;
+  if (chats.replied(app, chatId, message.topicId ?? original?.topicId ?? null, at, p.aliases, since) ||
       chatAnsweredSince(app, chatId, [message], message.at)) return null;
   return p;
+}
+
+// The opener can arrive before its topic id exists. Carry its original date over to the
+// topic (and vice versa) so duplicate signals cannot renew the hold or queue another look.
+function claimTeamTopic(app: App, member: string, chat: string, m: NonNullable<RuleEvent["message"]>, at: string, window: number) {
+  const audience = `team-look:${member}`, time = Date.parse(at);
+  const root = m.rootId || (m.topicId && situationChats("lark")?.firstInTopic?.(app, chat, m.topicId, time - window, time));
+  const keys = [...new Set([m.topicId, root || m.parentId || m.id].filter(Boolean))];
+  const records = keys.map(id => {
+    const key = JSON.stringify([chat, id]);
+    return { key, previous: one<{ at: string }>(app.db, "select at from situation_seen where context_id=? and key=?", audience, key)?.at };
+  });
+  const latest = records.map(r => r.previous).filter((v): v is string => !!v).sort().at(-1);
+  const held = latest && time - Date.parse(latest) < window;
+  const stamp = held ? latest : at;
+  for (const { key, previous } of records) {
+    if (!previous) markSeen(app, audience, key, null, stamp);
+    else if (previous < stamp) run(app.db, "update situation_seen set at=? where context_id=? and key=?", stamp, audience, key);
+  }
+  return !held;
 }
 
 /** A single opt-in covers only verified people explicitly @-mentioned in this group.
@@ -150,14 +172,8 @@ export function queueTeamLooks(app: App, c: ListenContext, e: RuleEvent) {
     if (lookClaims(app, input, [message]).blocked) continue;
     const plan = extensions("watchContexts")[0]?.teamLookPlan(app, member);
     if (!plan) continue;
-    const audience = `team-look:${member}`;
-    const thread = m.topicId ?? m.rootId ?? m.parentId ?? m.id;
-    const key = JSON.stringify([chat.id, thread]);
     const created = withinTx(app.db, () => {
-      const last = one<{ at: string }>(app.db, "select at from situation_seen where context_id=? and key=?", audience, key);
-      if (last && at - Date.parse(last.at) < (c.knobs.windowMinutes ?? DEFAULT_WINDOW_MINUTES) * 60_000) return;
-      if (last) run(app.db, "update situation_seen set at=? where context_id=? and key=?", e.at, audience, key);
-      else if (!markSeen(app, audience, key, null, e.at)) return;
+      if (!claimTeamTopic(app, member, chat.id, m, e.at, (c.knobs.windowMinutes ?? DEFAULT_WINDOW_MINUTES) * 60_000)) return;
       return createRun(app, { kind: "first-look", userId: member, spaceId: space, input: { ...input, ...plan },
         lane: `firstlook:listen:${c.id}:team:${member}:${chat.id}`, title: truncate(`帮你回复 · ${chat.name === chat.id ? "群消息" : chat.name}`, 80) });
     });

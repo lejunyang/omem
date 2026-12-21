@@ -36,15 +36,30 @@ function messageKey(chat: string, id: string) {
   return "other:message:" + JSON.stringify([chat, id]);
 }
 
-function handedOff(app: App, c: ListenContext, chat: string, m: Address, at: number) {
-  const keys = [m.topicId && threadKey(chat, m.topicId), m.parentId && messageKey(chat, m.parentId),
-    m.rootId && messageKey(chat, m.rootId)];
+function keep(app: App, context: string, key: string, at: string) {
+  if (!markSeen(app, context, key, null, at))
+    run(app.db, "update situation_seen set at=? where context_id=? and key=? and at<?", at, context, key, at);
+}
+
+/** A root can be addressed before the channel has assigned a topic id. When it does,
+ * remember the original handoff time. A takeover overrides even a quote of the old root. */
+function handedOffAt(app: App, c: ListenContext, chat: string, m: Address, at: number) {
   const since = at - (c.knobs.windowMinutes ?? DEFAULT_WINDOW_MINUTES) * 60_000;
-  return keys.some(key => {
-    if (!key) return false;
+  const seen = (key: string) => {
     const t = one<{ at: string }>(app.db, "select at from situation_seen where context_id=? and key=?", c.id, key);
-    return t && Date.parse(t.at) >= since && Date.parse(t.at) <= at;
-  });
+    return t && Date.parse(t.at) >= since && Date.parse(t.at) <= at ? t.at : undefined;
+  };
+  if (m.topicId) {
+    const topic = threadKey(chat, m.topicId);
+    const held = seen(topic);
+    if (held || seen("taken:" + topic)) return held;
+  }
+  if (m.parentId) {
+    const parent = seen(messageKey(chat, m.parentId));
+    if (parent) return parent;
+  }
+  const root = m.rootId || (m.topicId && situationChats("lark")?.firstInTopic?.(app, chat, m.topicId, since, at));
+  return root && root !== m.id ? seen(messageKey(chat, root)) : undefined;
 }
 
 /** Preview is read-only. Only a matched rule records a handoff. Never defer an entire group
@@ -55,19 +70,19 @@ export function leaveToOthers(app: App, c: ListenContext, e: Signal, remember = 
   const chat = e.chat.id, at = Date.parse(e.at);
   const topic = m.topicId && threadKey(chat, m.topicId);
   if (m.mentionsOwner || m.mentionsBot || m.botWillAnswer || e.sender?.kind === "owner") {
-    if (remember && topic) run(app.db, "delete from situation_seen where context_id=? and key=? and at<=?", c.id, topic, e.at);
+    if (remember && topic) {
+      run(app.db, "delete from situation_seen where context_id=? and key=? and at<=?", c.id, topic, e.at);
+      keep(app, c.id, "taken:" + topic, e.at);
+    }
     return false;
   }
   const explicit = recipients(m).length > 0;
   if (!explicit && c.knobs.teamFirstLook && m.mentions?.length) return true;
-  if (!explicit && !handedOff(app, c, chat, m, at)) return false;
+  const since = explicit ? e.at : handedOffAt(app, c, chat, m, at);
+  if (!since) return false;
   if (remember) {
-    const keep = (key: string) => {
-      if (!markSeen(app, c.id, key, null, e.at))
-        run(app.db, "update situation_seen set at=? where context_id=? and key=? and at<?", e.at, c.id, key, e.at);
-    };
-    if (explicit && topic) keep(topic);
-    if (!topic || explicit) keep(messageKey(chat, m.id));
+    if (topic) keep(app, c.id, topic, since);
+    if (!topic || explicit) keep(app, c.id, messageKey(chat, m.id), since);
   }
   return true;
 }
@@ -80,5 +95,5 @@ export function otherTarget(app: App, contextId: string, chatId: string, message
   if (one(app.db, "select 1 from situation_seen where context_id=? and key=?", c.id, messageKey(chatId, messageId))) return true;
   const m = situationChats("lark")?.audience?.(app, chatId, messageId);
   if (!m || m.mentionsOwner || m.mentionsBot || m.fromOwner) return false;
-  return recipients(m).length > 0 || handedOff(app, c, chatId, { ...m, id: messageId }, m.at);
+  return recipients(m).length > 0 || !!handedOffAt(app, c, chatId, { ...m, id: messageId }, m.at);
 }

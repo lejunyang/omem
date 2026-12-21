@@ -76,6 +76,28 @@ describe("按群跟进先看问题在找谁", () => {
     expect(leaveToOthers(app, c, signal("om_third", [], { parentId: "om_child", topicId: null }))).toBe(true);
   });
 
+  it("原问题先到、话题号后到，不带 @ 的跟帖沿用原窗口；本人接手后再引用根消息也不让开", async () => {
+    const { app, at, c, signal, rounds, route } = await setup();
+    await route(signal("om_late", ["ou_other"], { topicId: null }));
+    const later = (id: string, minutes: number, rootId?: string) =>
+      ({ ...signal(id, [], { rootId }), at: new Date(at + minutes * 60_000).toISOString() });
+    await route(later("om_reply", 5, "om_late"));
+    await route(later("om_also", 20));
+    expect(rounds()).toEqual([]);
+    expect(leaveToOthers(app, c, later("om_expired", 31))).toBe(false);
+    await route({ ...signal("om_took", ["ou_self"], { rootId: "om_late" }), at: later("om_took", 21).at });
+    expect(leaveToOthers(app, c, later("om_followup", 22, "om_late"))).toBe(false);
+    expect(rounds()).toHaveLength(1);
+  });
+
+  it("采集后来补齐了话题号，缺根消息的跟帖也能找到被点名的原问题", async () => {
+    const { app, at, c, signal, route } = await setup();
+    await route(signal("om_late", ["ou_other"], { topicId: null }));
+    run(app.db, "insert into lark_messages(message_id,chat_id,thread_id,create_ms) values(?,?,?,?)", "om_late", chat.id, "topic", at);
+    expect(leaveToOthers(app, c, signal("om_again"))).toBe(true);
+    expect(leaveToOthers(app, c, signal("om_else", [], { topicId: "new" }))).toBe(false);
+  });
+
   it("已绑定群后来找别人的消息不并入，旧版本留下的无关草稿在启动时失效", async () => {
     const { app, c, at, signal, rounds, route } = await setup();
     await route(signal("om_own", ["ou_self"]));
