@@ -3,7 +3,10 @@ import { testApp } from "../../helpers.ts";
 import { all } from "../../../src/core/db.ts";
 import { addPoints, applyVerdicts, BAD_HOURS, GOOD_HOURS, healthLines, healthReport, healthSeries, judgeHours, sourceLabel, startHealth } from "../../../src/kernel/base/diagnostics/health.ts";
 import { resetLoopStats, startLoopMonitor, stopLoopMonitor, timed } from "../../../src/kernel/base/diagnostics/loop-monitor.ts";
-import { diag } from "../../../src/kernel/peers/peer-exec.ts";
+import { diag, toolLatency } from "../../../src/kernel/peers/peer-exec.ts";
+import { toolLatencyCached } from "../../../src/kernel/peers/tool-latency.ts";
+import { addRunEvent, createRun } from "../../../src/kernel/agent/run/runs.ts";
+import { readProcess, SearchTimeout } from "../../../src/context/search/read-process.ts";
 import { defineMetric } from "../../../src/context/metrics/metrics.ts";
 
 let app: ReturnType<typeof testApp>;
@@ -143,6 +146,36 @@ it("diag answers with what it has when a part fails", async () => {
   expect(d.lark).toMatchObject({ 没拿到: expect.stringContaining("lark_cursors") });
   expect(d.counts).toMatchObject({ runsQueued: 0 });
   expect(d.health).toMatchObject({ status: "ok" });
+});
+
+it("并发诊断在独立进程计数和汇总工具事件，只读取一次耗时，后续只复用汇总", async () => {
+  const run = createRun(app, { userId: "owner", kind: "ingest", title: "示例" });
+  for (let i = 0; i < 8; i++) {
+    addRunEvent(app, run.id, "tool", { title: "mcp__omem__search", ms: 20 });
+    addRunEvent(app, run.id, "tool-call", { name: "search", phase: "end", ms: 30 + i, ok: true });
+  }
+  const expected = toolLatency(app);
+  const reader = readProcess(app, "diagnostics");
+  const request = vi.spyOn(reader, "request");
+  const reports = await Promise.all([diag(app), diag(app)]);
+  for (const report of reports) {
+    expect(report.toolLatency).toEqual(expected);
+    expect(report.counts).toEqual({ sources: 0, chatMessages: 0, memories: 0, memoriesPendingReview: 0, items: 0, runsQueued: 1, runsRunning: 0 });
+  }
+  expect(reader.pids).toHaveLength(1);
+  expect(readProcess(app, "sql").pids).toEqual([]);
+  addRunEvent(app, run.id, "tool-call", { name: "search", phase: "end", ms: 55, ok: true });
+  expect((await diag(app)).toolLatency).toEqual({ ...expected, cachedAt: expect.any(String) });
+  expect(request.mock.calls.filter(([job]) => job.op === "tool-latency")).toEqual([[{ op: "tool-latency" }, 5000]]);
+  expect(request.mock.calls.filter(([job]) => job.op === "sql" && job.stage === "diagnostic-counts")).toHaveLength(3);
+});
+
+it("诊断超时后可以重试，失败的请求不进缓存", async () => {
+  const result = toolLatency(app);
+  const read = vi.fn(async () => result).mockRejectedValueOnce(new SearchTimeout());
+  await expect(toolLatencyCached(app, read)).rejects.toThrow(SearchTimeout);
+  await expect(toolLatencyCached(app, read)).resolves.toEqual(result);
+  expect(read).toHaveBeenCalledTimes(2);
 });
 
 it("omem service status says in a few lines whether it is fine", () => {

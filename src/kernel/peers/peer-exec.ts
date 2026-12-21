@@ -6,7 +6,7 @@ import { isAbsolute, join } from "node:path";
 import { unpackWorkCommand, workCommands, type WorkCaller } from "../../context/work/peer-work.ts";
 import { z } from "zod";
 import type { App } from "../../core/app.ts";
-import { all, dbBackend, exec, one, tx } from "../../core/db.ts";
+import { all, dbBackend, exec, tx } from "../../core/db.ts";
 import { sqliteReadOnlyQuery } from "../db/sqlite-file.ts";
 import { codeVersion, listPeers, nodeId } from "./peers.ts";
 import { listSchedules, nextRuns, triggerSchedule, upsertSchedule } from "../runs/scheduler.ts";
@@ -18,7 +18,7 @@ import { memoryHistory, memoryNow } from "../base/diagnostics/memory-watch.ts";
 import { loopStats, timed } from "../base/diagnostics/loop-monitor.ts";
 import { vectorIndex } from "../../context/search/vectors/vectors.ts";
 import { searchLatency } from "../../context/search/trace.ts";
-import { readProcessStats } from "../../context/search/read-process.ts";
+import { readProcess, readProcessStats } from "../../context/search/read-process.ts";
 import { spawnerStats } from "../runs/spawner.ts";
 import { toolLatencyCached } from "./tool-latency.ts";
 import { tail, sh, restartSoon } from "./maintenance.ts";
@@ -65,11 +65,27 @@ async function part<T>(name: string, fn: () => T | Promise<T>, ms = PART_MS): Pr
   }
 }
 
+type Counts = Record<"sources" | "chatMessages" | "memories" | "memoriesPendingReview" | "items" | "runsQueued" | "runsRunning", number>;
+
+/** One snapshot and one round trip. Even an index-only count can walk the whole library. */
+async function diagnosticCounts(app: App) {
+  const [totals] = await readProcess(app, "diagnostics").request<Counts[]>({
+    op: "sql", stage: "diagnostic-counts", params: [],
+    sql: `select
+      (select count(*) from sources where deleted_at is null) as sources,
+      (select count(*) from lark_messages) as "chatMessages",
+      (select count(*) from memories where status='active') as memories,
+      (select count(*) from memories where status='active' and created_by='agent' and reviewed_at is null) as "memoriesPendingReview",
+      (select count(*) from items where status in ('open','waiting','snoozed')) as items,
+      (select count(*) from runs where status='queued') as "runsQueued",
+      (select count(*) from runs where status='running') as "runsRunning"`,
+  }, PART_MS);
+  return totals;
+}
+
 /** Health and state in one call. Each part on its own (`part`): what could not be had says so. */
 export async function diag(app: App) {
   const root = packageRoot();
-  const count = (sql: string) => one<{ n: number }>(app.db, sql)?.n ?? 0;
-  const kv = (k: string) => one<{ value: string }>(app.db, "select value from kv where key = ?", k)?.value ?? null;
   const [version, memory, eventLoop, counts, tools, schedules, recentFailures, accounts, health, commandGate, conformance, diagnostics] = await Promise.all([
     part("版本", async () => codeVersion(await root)),
     // RSS minus V8 heap and buffers is native memory (the local embedding model's arena, SQLite).
@@ -78,16 +94,8 @@ export async function diag(app: App) {
     // Main-thread stalls and the synchronous steps behind them (core/loop-monitor.ts).
     // With how often the source trees were built whole and how often a change was patched in (sources/catalog.ts).
     part("事件循环", () => import("../../context/sources/catalog.ts").then((m) => ({ ...loopStats(), catalog: m.catalogStats() }))),
-    part("计数", () => ({
-      sources: count("select count(*) n from sources where deleted_at is null"),
-      chatMessages: count("select count(*) n from lark_messages"),
-      memories: count("select count(*) n from memories where status = 'active'"),
-      memoriesPendingReview: count("select count(*) n from memories where status = 'active' and created_by = 'agent' and reviewed_at is null"),
-      items: count("select count(*) n from items where status in ('open','waiting','snoozed')"),
-      runsQueued: count("select count(*) n from runs where status = 'queued'"),
-      runsRunning: count("select count(*) n from runs where status = 'running'"),
-    })),
-    part("工具耗时", () => toolLatencyCached(app)),
+    part("计数", () => diagnosticCounts(app)),
+    part("工具耗时", () => toolLatencyCached(app, () => readProcess(app, "diagnostics").request({ op: "tool-latency" }, PART_MS))),
     part("定时任务", () => { const next = nextRuns(app); return listSchedules(app).map((s) => ({ id: s.id, enabled: s.enabled, cron: s.cron, lastRunAt: s.lastRunAt, next: next[s.id] })); }),
     part("最近失败", () => all<{ id: string; kind: string; title: string; error: string | null; finished_at: string | null }>(
       app.db,

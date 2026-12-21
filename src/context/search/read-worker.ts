@@ -88,6 +88,10 @@ process.on("message", (message: { id: number; job: ReadJob; deadline?: number; o
       bound(message.deadline);
       let result: unknown;
       if (job.op === "sql") result = await measure(`${job.stage ?? "read"}.sql`, async () => all(db, job.sql, ...job.params));
+      else if (job.op === "tool-latency") {
+        const { toolLatency } = await import("../../kernel/peers/tool-latency.ts");
+        result = toolLatency({ db });
+      }
       else if (job.op === "sandbox-assets") {
         const { readSandboxAssets } = await import("../../kernel/agent/sandbox/sandbox-assets.ts");
         result = readSandboxAssets(db, home, job.scope);

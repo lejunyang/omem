@@ -5743,7 +5743,7 @@ PATH 上 aad 先找到的是 osdk 的 shim（在宿主上能用）时，执行�
 | hl-05 | 本人打开 数据 → omem 自己 | 有“服务状态”，正常时只有一行；展开有 24 小时和 14 天走势、卡在哪、检索各阶段、内存。成员看不到，`/api/health` 对成员返回 403 | 手动 |
 | hl-06 | 构造连续 3 小时每小时 240 次卡顿（此前一周每小时 5 次）；之后连续 2 小时正常 | 本人收到一条“omem 服务最近经常卡住”，每小时更新同一条；恢复后收到“已恢复”。成员收不到 | `test/kernel/base/health.test.ts` |
 | hl-07 | 同一时段的记录不满 3 天时，连续 3 小时每小时 80 次卡顿；再换成每小时冻住 6 分钟 | 前者不提醒，后者提醒 | `test/kernel/base/health.test.ts` |
-| hl-08 | 服务忙时 `curl /api/diag`；让其中一部分出错 | 几秒内返回；出错的部分写“没拿到”，其余照常 | `test/kernel/base/health.test.ts` |
+| hl-08 | 并发请求两次 `/api/diag`，再查一次。另让其中一项出错或超时 | 诊断走独立的只读进程。每次返回七项计数，并发请求只汇总一次工具耗时。后一次注明缓存时间。出错或超过 5 秒的部分写“没拿到”，其余照常，失败的查询可重试 | `test/kernel/base/health.test.ts` |
 | hl-09 | `curl /api/peer/snapshot` 中途断开 | 复制快照的子进程随之结束 | `test/kernel/peers/pull-snapshot-abort.test.ts` |
 | hl-10 | 在设了目录定级的空间里，同一个群连着进来新消息；再进来这个群另一个月份的记录 | 前者不重建目录树、不下发定级；后者拿到这个群的定级 | `test/context/sources/node-levels-pass.test.ts` |
 | hl-11 | 再读一次位置没变的知识库节点；把它挪到另一个节点下 | 前者目录树缓存还在；后者重建 | `test/context/sources/node-levels-pass.test.ts` |
