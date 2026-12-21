@@ -1,4 +1,4 @@
-import { leaveToOthers, markSeen, otherTarget } from "./addressing.ts";
+import { leaveToOthers, markSeen, otherTarget, recipients } from "./addressing.ts";
 import { situationAccepts, situationResumable } from "./state.ts";
 import { moduleEnabled } from "../../kernel/modules/switch.ts";
 import { extend } from "../../kernel/modules/extension-points.ts";
@@ -19,7 +19,7 @@ import type { RuleEvent } from "../rules/types.ts";
 import { HANDLERS, messageClaims, noteVerdict, noteYield, singleReply } from "../../kernel/runs/handling.ts";
 import { noteLadderHeld, sharedLadder } from "../../kernel/runs/ladder.ts";
 import { DEFAULT_ACTIVE, DEFAULT_PER_DAY, DEFAULT_WINDOW_MINUTES, HARD_ACTIVE, HARD_PER_DAY } from "./limits.ts";
-import { activeSituation, requireSituation, situationMember, situationRuleId } from "./settings.ts";
+import { activeSituation, findSituation, requireSituation, situationMember, situationRuleId } from "./settings.ts";
 import { backfillWatch, forgetWatch, pendingWatchSignals } from "./watch.ts";
 import { notify, recurringOf } from "../../kernel/asks/notify.ts";
 import { guestIdentityOf, guestPolicyHandlers } from "../../kernel/channels/points.ts";
@@ -68,9 +68,12 @@ function situationClaim(app: App, userId: string, chatId: string, key: string) {
 function situationReply(app: App, userId: string, e: RuleEvent) {
   if (!e.message || !situationAccepts(app, Date.parse(e.at))) return null;
   const id = e.message.id;
-  const rounds = e.chat ? activeInChat(app, e.chat.id, userId).filter(r => !situationMember(app, r.contextId) &&
-    !leaveToOthers(app, requireSituation(app, userId, r.contextId), e)) : [];
-  const pending = pendingWatchSignals(app, id).some(contextId => !situationMember(app, contextId));
+  const handles = (contextId: string) => {
+    const c = findSituation(app, userId, contextId);
+    return c && !situationMember(app, contextId) && !leaveToOthers(app, c, e);
+  };
+  const rounds = e.chat ? activeInChat(app, e.chat.id, userId).filter(r => handles(r.contextId)) : [];
+  const pending = pendingWatchSignals(app, id).some(handles);
   const received = () => pending || rounds.some(r => one(app.db,
     "select 1 from situation_seen where context_id=? and key=? and instance_id=?", r.contextId, `lark:${id}`, r.id));
   return { active: rounds.length > 0 || pending, received };
@@ -246,10 +249,10 @@ export function routeSituation(app: App, c: ListenContext, e: RuleEvent, ruleId:
     if (e.message && leaveToOthers(app, live, e, true)) {
       mark(null);
       reply?.release(ruleId);
-      const team = live.knobs.teamFirstLook
+      const team = live.knobs.teamFirstLook && recipients(e.message).length
         ? (await import("./first-look.ts")).queueTeamLooks(app, requireSituation(app, c.userId, c.id), e) : [];
       noteVerdict(app, { event: e.message.id, actor: "situation", stage: "route", by: c.id, verdict: team.length ? null : "quiet" });
-      return { detail: team.length ? "只给被点名的项目成员拟回复" : "这条消息在找别人，本人不接手", yielded: true };
+      return { detail: team.length ? "只给被点名的项目成员拟回复" : "这条消息没有找本人，不接手", yielded: true };
     }
     // Auto-created items and their handling turns are not starting signals for another instance.
     if (e.omem && one(app.db, `select 1 from situation_instances where item_id=? or conversation_id=(select lane from runs where id=?)`, e.omem.item?.id ?? "", e.omem.runId ?? "")) return { detail: "持续跟进自己的事项或运行，不作为开始信号" };

@@ -17,6 +17,8 @@ import type { RuleEvent } from "../../../src/loops/rules/types.ts";
 import { routeSituation } from "../../../src/loops/situations/instances.ts";
 import { runTeamLook } from "../../../src/loops/situations/first-look.ts";
 import { saveSituation, situationRuleId } from "../../../src/loops/situations/settings.ts";
+import { flushWatchSignals, forgetWatch, noteCapturedMessages, pendingWatchSignals } from "../../../src/loops/situations/watch.ts";
+import { leaveToOthers, otherTarget } from "../../../src/loops/situations/addressing.ts";
 
 afterEach(() => { setLarkClient(null); });
 
@@ -88,6 +90,56 @@ describe("按群跟进的团队私卡", () => {
       expect(jobs()).toHaveLength(1);
       expect(one(app.db, "select 1 from situation_instances")).toBeUndefined();
     } finally { await server.close(); }
+  });
+
+  it("开团队私卡后没点名就静默，群里已有本人的跟进或等着合批的标识也不代收", async () => {
+    const { app, c, chat, event, jobs, request, send, route } = await setup(true, { probes: [] });
+    const bare = event("om_bare", []);
+    delete bare.message!.mentions;
+    for (const e of [bare, event("om_all", ["all"]), event("om_empty", [])]) {
+      expect(await replyCandidates(app, e)).not.toHaveProperty("situation");
+      await dispatchRuleEvent(app, e);
+      expect(otherTarget(app, c.id, chat.id, e.message!.id)).toBe(true);
+    }
+    expect(jobs()).toEqual([]);
+    expect(one(app.db, "select 1 from items")).toBeUndefined();
+    expect(one(app.db, "select 1 from situation_instances")).toBeUndefined();
+    expect(request).not.toHaveBeenCalled();
+    expect(send).not.toHaveBeenCalled();
+    const mine = event("om_mine", ["ou_owner"], "my_topic");
+    mine.message!.mentionsOwner = true;
+    await route(mine);
+    expect(jobs().some(j => j.user === "owner")).toBe(true);
+    const before = jobs();
+    expect(leaveToOthers(app, c, event("om_follow", [], "my_topic"))).toBe(false);
+    run(app.db, "update situation_instances set watch=? where context_id=?", JSON.stringify(["release-42"]), c.id);
+    forgetWatch(app);
+    const other = event("om_else", [], "other_topic");
+    other.message!.text = "release-42 进度如何";
+    noteCapturedMessages(app, () => [other.message!]);
+    expect(pendingWatchSignals(app, "om_else")).toEqual([c.id]);
+    expect(await replyCandidates(app, other)).not.toHaveProperty("situation");
+    expect(await route(other)).toMatchObject({ yielded: true });
+    expect(await flushWatchSignals(app)).toBe(0);
+    expect(jobs()).toEqual(before);
+  });
+
+  it("本人先接手再出现话题号，跟帖沿用接手时间。未开团队私卡的普通群消息仍按原规则处理", async () => {
+    const { app, c, event } = await setup(true, { windowMinutes: 5 });
+    const mine = event("om_start", []);
+    mine.message!.topicId = null;
+    mine.sender!.kind = "owner";
+    expect(leaveToOthers(app, c, mine, true)).toBe(false);
+    const child = event("om_reply", [], "later");
+    child.message!.rootId = "om_start";
+    child.at = new Date(Date.parse(mine.at) + 60_000).toISOString();
+    expect(leaveToOthers(app, c, child, true)).toBe(false);
+    const later = event("om_quoted", [], "later");
+    later.at = new Date(Date.parse(mine.at) + 4 * 60_000).toISOString();
+    expect(leaveToOthers(app, c, later, true)).toBe(false);
+    const after = { ...later, at: new Date(Date.parse(mine.at) + 6 * 60_000).toISOString() };
+    expect(leaveToOthers(app, c, after)).toBe(true);
+    expect(leaveToOthers(app, { ...c, knobs: { ...c.knobs, teamFirstLook: false } }, after)).toBe(false);
   });
 
   it("同一话题每人至多一张，只投群内私卡；不建个人事项，不给群发、确认或继续查的按钮", async () => {
