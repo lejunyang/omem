@@ -13,7 +13,7 @@ import { prepareRun } from "../../../../src/kernel/agent/run/runner.ts";
 import { all, one, run } from "../../../../src/core/db.ts";
 import { createRun } from "../../../../src/kernel/agent/run/runs.ts";
 import { createApiToken, createUser, OWNER, personalSpaceId } from "../../../../src/core/users.ts";
-import { revokeToolToken } from "../../../../src/agents/tools.ts";
+import { revokeToolToken, toolContextForToken } from "../../../../src/agents/tools.ts";
 import { startServer } from "../../../../src/app/http/server.ts";
 import { testApp } from "../../../helpers.ts";
 
@@ -246,7 +246,7 @@ describe("发卡：offerSandboxGrant", () => {
 });
 
 describe("成员账号沙箱的挂载计划", () => {
-  posixIt("prepareRun 把本人授权的目录放进成员工作区，撤销后下一轮没有", () => {
+  posixIt("成员的额外挂载在路径缺失、生效和撤销时都保留原工作目录与命令权限", () => {
     setSandboxSupportForTests({ ok: true, bwrap: "/usr/bin/bwrap" });
     try {
       createUser(app, { id: "ann", name: "成员 A" });
@@ -254,18 +254,32 @@ describe("成员账号沙箱的挂载计划", () => {
       run(app.db, "insert or replace into kv(key, value) values(?, ?)", "agent_account:ann:codex",
         JSON.stringify({ state: "logged-in", user: "ann", checkedAt: new Date().toISOString() }));
       const shared = join(outside, "member-shared");
+      const input = { actor: { role: "assistant" as const }, spaceId: personalSpaceId("ann"), runId: null, userId: "ann", profileId: "codex" };
+      const check = (active: boolean) => {
+        const prep = prepareRun(app, input);
+        try {
+          const agent = sandboxView({ profile: prep.profile, workspace: prep.workspace! })!;
+          const command = sandboxView(toolContextForToken(app, prep.token)!.commandSandbox)!;
+          expect(pathAccess(agent, prep.cwd).access).toBe("rw");
+          expect(pathAccess(command, prep.cwd).access).toBe("ro");
+          for (const view of [agent, command]) {
+            expect(view.grants).toMatchObject(active ? [{ path: shared, access: "rw" }] : []);
+            expect(view.rw.includes(shared)).toBe(active);
+          }
+        } finally { revokeToolToken(prep.token); }
+      };
+      check(false);
+      const grant = addGrant(app, OWNER, { scopeKind: "user", scopeId: "ann", path: shared, access: "rw", home });
+      check(false);
       mkdirSync(shared);
-      addGrant(app, OWNER, { scopeKind: "user", scopeId: "ann", path: shared, access: "rw", home });
-      const prep = prepareRun(app, { actor: { role: "assistant" }, spaceId: personalSpaceId("ann"), runId: null, userId: "ann", profileId: "codex" });
-      expect(prep.workspace?.rw).toContain(shared);
-      expect(prep.workspace?.grants).toMatchObject([{ path: shared, access: "rw" }]);
-      const view = sandboxView({ profile: prep.profile, workspace: prep.workspace! })!;
-      expect(pathAccess(view, join(shared, "out.txt")).access).toBe("rw");
-      revokeToolToken(prep.token);
-      revokeGrant(app, OWNER, listGrants(app)[0].id);
-      const next = prepareRun(app, { actor: { role: "assistant" }, spaceId: personalSpaceId("ann"), runId: null, userId: "ann", profileId: "codex" });
-      expect(next.workspace?.rw).not.toContain(shared);
-      revokeToolToken(next.token);
+      check(true);
+      const limited = prepareRun(app, { ...input, worktrees: [], worktreeAccess: "read" });
+      try {
+        expect(limited.workspace?.rw).toEqual([shared]);
+        expect(limited.workspace?.ro).toEqual([]);
+      } finally { revokeToolToken(limited.token); }
+      revokeGrant(app, OWNER, grant.id);
+      check(false);
     } finally { setSandboxSupportForTests(undefined); }
   });
 });

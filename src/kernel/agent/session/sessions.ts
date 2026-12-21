@@ -7,7 +7,7 @@ import { PAIR_LABELS } from "../../../loops/chat/pair/pair-labels.ts";
 import { recordIncident } from "../../base/diagnostics/incidents.ts";
 import { pairSettings, checkSettings, watchSettings, doubleSettings, pairHistory, pairWorkerPrompt, startPair, stopPair } from "../../../loops/chat/pair/pair-scout.ts";
 import type { BrowserOrigin } from "../../../adapters/remote/browser/browser-tools.ts";
-import { remoteCompletionUnknown, skipRemainingSource } from "../run/profiles.ts";
+import { remoteCompletionUnknown, skipFailedBackend } from "../run/profiles.ts";
 import { hasRoom } from "../backends/capacity.ts";
 import { pickOf, policyReason, scopedProfiles, waitForPolicy } from "../prompt/ai-policy.ts";
 import { instanceOfThread } from "../../../loops/situations/instances.ts";
@@ -552,7 +552,7 @@ ${WAKE_NOTE}`
   };
   const hasNext = (i: number) => chain.slice(i + 1).some((_, k) => usable(i + 1 + k));
   /** Why the previous backend was left, and what it already wrote (for the one taking over). */
-  if (remoteCompletionUnknown(firstFailure)) skipRemainingSource(chain, 0, prep.profile);
+  if (firstFailure) skipFailedBackend(chain, 0, prep.profile, firstFailure);
   if (firstFailure && !hasNext(0)) {
     if (scope?.strict && !ctx.signal.aborted && !writeCount()) await waitForPolicy(app, scope, ctx.run.id);
     throw firstFailure;
@@ -770,7 +770,7 @@ ${WAKE_NOTE}`
       const down = !busy && isBackendDown(e);
       noteBreakdown(app, used, e, emit);
       if ((e as Error).message === "CANCELLED" || ctx.signal?.aborted || !(busy || down || e instanceof SandboxStartError)) throw e;
-      if (remoteCompletionUnknown(e)) skipRemainingSource(chain, step, used);
+      skipFailedBackend(chain, step, used, e);
       if (!hasNext(step)) {
         if (scope?.strict && !writeCount()) await waitForPolicy(app, scope, ctx.run.id);
         throw e;
