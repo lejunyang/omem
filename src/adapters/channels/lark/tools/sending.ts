@@ -144,12 +144,22 @@ export async function larkPost(ctx: ToolContext, t: LarkTargetArgs, content: imp
     if (!ownerTarget) throw new HttpError(400, member ? `草稿要发给${userName(ctx.app, member)}确认，但他没有关联飞书账号` : "草稿需要知道本人的飞书 open_id（lark.ownerOpenId）");
     const preview = "markdown" in content ? content.markdown : "text" in content ? content.text : "post" in content ? content.post.markdown : "card" in content ? "（一张交互卡片，发送后可见）" : "（图片或文件）";
     const { draftReplyCard } = await import("../cards/draft-reply.ts");
-    const card = draftReplyCard(ctx.app, { chat, target, preview, member, situationName: follow?.name, deliveryNote: send.cardText(deliveryNote(delivery)) });
+    const card = (revision?: string) => draftReplyCard(ctx.app, { chat, target, preview, member, revision, situationName: follow?.name, deliveryNote: send.cardText(deliveryNote(delivery)) });
     startDelivery();
-    const sent = await send.sendLark({ userId: ownerTarget }, { card });
-    send.recordInteraction(ctx.app, { messageId: sent.messageId, chatId: null, conversationId: runThread(ctx), runId: ctx.runId, purpose: "draft", allowed: [ownerTarget], payload: { target, content, delivery, ...(situation && { situationChat: chat }) } });
+    const reviewerId = member ?? ctx.userId;
+    const to = member ? userName(ctx.app, member) : "本人";
+    if (situation && chat) {
+      const { openSituationDraft } = await import("../cards/situation-drafts.ts");
+      const state = await openSituationDraft(ctx.app, { conversationId: situation.conversationId, runId: ctx.runId, to: ownerTarget,
+        payload: { target, content, delivery, situationChat: chat, reviewerId }, card });
+      noteReply(null);
+      const result = { same: "已有相同草稿，未重复发送，等", updated: "已更新原来的草稿，等", replaced: "旧草稿已失效，新草稿已发给", created: "已作为草稿发给" }[state];
+      return `${result}${to}确认（还没有发到群里）。如需改稿，仍回复同一条原消息，只写给群里看的正文。${skippedNote}`;
+    }
+    const sent = await send.sendLark({ userId: ownerTarget }, { card: card() });
+    send.recordInteraction(ctx.app, { messageId: sent.messageId, chatId: null, conversationId: runThread(ctx), runId: ctx.runId, purpose: "draft", allowed: [ownerTarget], payload: { target, content, delivery, reviewerId } });
     noteReply(null);
-    return `已作为草稿发给${member ? userName(ctx.app, member) : "本人"}确认（还没有发出）。${skippedNote}`;
+    return `已作为草稿发给${to}确认（还没有发出）。${skippedNote}`;
   }
   startDelivery();
   const sent = await send.deliverLark({ ...target, runId: ctx.runId ?? null, conversationId: runThread(ctx) }, content, delivery);

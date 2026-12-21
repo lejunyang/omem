@@ -17,7 +17,7 @@ const label = (s: string | null | undefined, max = 64) =>
 /** Only the confirmation card gets this context. Delivery keeps the original target and body. */
 export function draftReplyCard(app: App, draft: {
   chat: string | null; target: Target; preview: string; deliveryNote: string;
-  member: string | null; situationName?: string;
+  member: string | null; situationName?: string; revision?: string;
 }) {
   const { chat, target, member } = draft;
   const blocks: CardBlock[] = [];
@@ -46,7 +46,9 @@ export function draftReplyCard(app: App, draft: {
     blocks.push({ markdown: `将私聊发送给${to}${draft.deliveryNote}` });
   }
   if (draft.situationName && !member) blocks.push({ note: `来自持续跟进「${label(draft.situationName)}」` });
+  const suffix = draft.revision ? `:${draft.revision}` : "";
+  if (draft.revision) blocks.push({ note: "回复已更新，请按下面的内容确认。" });
   blocks.push({ hr: true }, { markdown: draft.preview.slice(0, 6000) },
-    { buttons: [{ text: "发送", value: "send", style: "primary" }, { text: "不发", value: "drop" }] });
+    { buttons: [{ text: "发送", value: "send" + suffix, style: "primary" }, { text: "不发", value: "drop" + suffix }] });
   return buildCard({ title: "待确认的回复", color: "orange", blocks });
 }

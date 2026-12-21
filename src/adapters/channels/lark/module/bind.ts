@@ -84,6 +84,7 @@ export async function startLark({ app, background }: { app: App; background: boo
   await import("../messages/lark-mentions.ts");
   // A backup-only instance (kernel/base/node-mode.ts) keeps no channels.
   if (!background || backupOnly(app)) return stop;
+  (await import("../cards/situation-drafts.ts")).expireDuplicateDrafts(app);
   const every = (ms: number, tick: () => void) => { const t = setInterval(tick, ms); t.unref(); timers.push(t); };
   // The owner's commands in one-to-one chats (lark.commands; nothing happens while it is off).
   every(60_000, () => {
