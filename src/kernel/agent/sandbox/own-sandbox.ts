@@ -18,6 +18,8 @@ export type OwnMountConfig = {
   grants?: import("./sandbox-grants.ts").AppliedGrant[];
   /** Granted folders missing on this machine: mentioned in the run's opening note instead of bound. */
   grantMissing?: string[];
+  /** Replanned from the same workspace without optional writable paths and grants. */
+  minimalPlan?: ReturnType<typeof ownMounts>;
 };
 export type OwnSandbox = OwnMountConfig & { guarded?: string; plan: ReturnType<typeof ownMounts> };
 

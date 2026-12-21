@@ -51,6 +51,7 @@ import { canonical, runAccess, under } from "../sandbox/own-sandbox.ts";
 import { ownCommandWorkspace, ownRun } from "./own-run.ts";
 import { workspaceMountPlan } from "../sandbox/mount-plan.ts";
 import { applyGrants } from "../sandbox/sandbox-grants.ts";
+import { registerSandboxPlan } from "../sandbox/sandbox-recovery.ts";
 import { workspaceMounts } from "../../../loops/coding/branch/workspaces.ts";
 import { accountOf, egressRequested, egressSupport, type WorkspaceMounts } from "../sandbox/sandbox.ts";
 import { currentRules } from "../commands/operation-policy.ts";
@@ -369,10 +370,10 @@ export function prepareRun(
   // Grants are extra mounts. Resolve each sandbox's own default workspace before adding them:
   // the Agent needs its cwd, while a protected command may only read it or not share it at all.
   const granted = account && !guestTurn && !input.shadow ? applyGrants(app, {
-    userId, spaceId: space.id, runId: input.runId ?? null, home: canonical(account.home), masked: account.masked,
+    userId, spaceId: space.id, home: canonical(account.home), masked: account.masked,
   }) : undefined;
   if (granted?.missing.length && input.runId)
-    addRunEvent(app, input.runId, "status", { text: "本人授权但这台机器上不存在的目录本轮跳过：" + granted.missing.join("、") });
+    addRunEvent(app, input.runId, "status", { text: "本轮跳过这台机器上不存在的授权路径。" + granted.missing.join("、") });
   const withGrants = (work: WorkspaceMounts): WorkspaceMounts => granted?.grants.length
     ? { ...work, ...workspaceMountPlan(work, granted), grants: granted.grants } : work;
   if (isolation.box && spec?.cwd && !input.cwd) {
@@ -464,25 +465,34 @@ export function prepareRun(
     const dir = canonical(cwd);
     const shareCwd = ![canonical(app.home), canonical(account!.home), "/tmp", "/"].some(root => under(root, dir));
     const read = guestTurn || !allowWrites || !!input.shadow;
-    const work = withGrants(workspace ?? { ro: read && shareCwd ? [dir] : [], rw: !read && shareCwd ? [dir] : [] });
+    const work = workspace ?? { ro: read && shareCwd ? [dir] : [], rw: !read && shareCwd ? [dir] : [] };
     return { ...work, rw: [...new Set([...work.rw, ...(input.inbox ? [canonical(input.inbox)] : [])])],
       // Same host-selected paths as this member's Agent environment below. Borrowed one-offs
       // replace the entire workspace, removing these directories and the grants together.
       runDirs: { runDir: input.runId ? join(canonical(app.runsDir), input.runId, "scratch") : undefined,
         artifactDir: input.inbox } };
   };
-  const commandSandbox = isolation.box || account ? { profile, own: isolation.box, workspace: commandWork() } : undefined;
+  const commandBase = isolation.box || account ? commandWork() : undefined;
+  const commandSandbox = commandBase && { profile, own: isolation.box, workspace: withGrants(commandBase) };
   const tmp = commandSandbox && acquireSandboxTmp(app, input.shadow || input.replay ? null : input.runId, userId, guestTurn, input.guestSenderId);
   if (tmp) {
-    if (isolation.box) isolation.box.plan.privateTmp = tmp.path;
+    let minimal: { agent: WorkspaceMounts; command: WorkspaceMounts } | undefined;
+    if (isolation.box) {
+      isolation.box.plan.privateTmp = tmp.path;
+      const plan = isolation.box.minimalPlan;
+      if (plan) minimal = { agent: plan, command: plan.work };
+    }
     else {
       const dir = canonical(cwd);
-      workspace = { ...withGrants(workspace ?? { ro: [], rw: dir === "/tmp" ? [] : [dir] }), privateTmp: tmp.path };
+      const base = workspace ?? { ro: [], rw: dir === "/tmp" ? [] : [dir] };
+      if (granted?.grants.length) minimal = { agent: base, command: commandBase! };
+      workspace = { ...withGrants(base), privateTmp: tmp.path };
     }
     // The protected commands omem runs for the agent see this turn's /tmp too (a command started in
     // /tmp/<dir> runs there, and what it writes is there afterwards); the executor keeps its own
     // scratch (TMPDIR) below it, hidden from both.
     commandSandbox!.workspace = { ...commandSandbox!.workspace, privateTmp: tmp.path };
+    if (workspace) registerSandboxPlan(workspace, { userId, spaceId: space.id, command: commandSandbox!, minimal });
   }
   const gateDir = commandGateDir(app, !!commandSandbox);
   const token = issueToolToken({ browser: input.browser, commandSandbox, commandHomeUser: guestTurn ? null : account?.userId ?? OWNER, browserProfilesRoot, incomingWork: input.scene?.kind === "peer-work" ? { chatPages: new Map() } : undefined, boardAccess: input.boardAccess, profileSkills, runId: input.runId, spaceId: space.id, spaces: readable, writable, sourceSpaces, itemDiscoverySpaces: !spec && roleName === "ingest" ? (input.spaces === undefined ? allowed : scoped) : undefined, tools, actor: "agent", userId, larkChats: lark.chats, larkDraft: !!lark.draft, larkPowers: larkPowers(lark, userId), larkBot: lark.bot, agentProfile: profile.id, model: profile.model, effort: profile.effort, role: spec && !guestSpec ? undefined : roleName, spec: spec?.name, ...(input.checkName ? { check: input.checkName } : {}), plugin: spec?.plugin, shadow: input.shadow, view: input.replay?.view });

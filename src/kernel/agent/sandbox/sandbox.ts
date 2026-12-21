@@ -65,15 +65,25 @@ export function accountTag(p: object | null | undefined): string {
 }
 
 let cached: SandboxSupport | undefined;
+let retrySupportAt = 0;
 
-/** Whether this machine can run agents for users' own accounts; checked once per process. */
+/** A transient failure at boot must not disable isolation for the life of the service. */
 export function sandboxSupport(): SandboxSupport {
-  return (cached ??= detectSandbox());
+  if (!cached || !cached.ok && Date.now() >= retrySupportAt) {
+    cached = detectSandbox();
+    retrySupportAt = Date.now() + 60_000;
+  }
+  return cached;
+}
+
+export function refreshSandboxSupport() {
+  cached = networkSupport = undefined;
 }
 
 /** Tests: pretend the check came out this way (undefined: check again). */
 export function setSandboxSupportForTests(v: SandboxSupport | undefined) {
   cached = v;
+  retrySupportAt = Infinity;
   networkSupport = undefined;
 }
 
@@ -165,11 +175,13 @@ export function egressRequested(config: import("../../../core/config.ts").Config
 
 export type SandboxNetwork = { socket: string; secrets?: string; callbackPort?: number; bundle?: string };
 let networkSupport: SandboxSupport | undefined;
+let retryNetworkAt = 0;
 export function egressSupport(): SandboxSupport {
   const s = sandboxSupport();
   if (!s.ok || !s.bwrap) return s;
-  if (networkSupport) return networkSupport;
+  if (networkSupport && (networkSupport.ok || Date.now() < retryNetworkAt)) return networkSupport;
   const probe = exec(s.bwrap, ["--unshare-net", ...PROBE_ARGS]);
+  retryNetworkAt = Date.now() + 60_000;
   return networkSupport = probe.status === 0 ? s : { ok: false, reason: "出网隔离不可用：" + (probe.error?.message ?? probe.stderr.trim()).slice(0, 200) };
 }
 

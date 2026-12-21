@@ -249,19 +249,28 @@ describe("accounts of members", async () => {
       app.config.security.egress.mode = "off";
       setSandboxSupportForTests({ ok: true, bwrap: "test-bwrap" });
       app.config.agents.accountIsolation = "require";
-      launch.mockImplementation((cmd, args, env, _cwd, account) => ({
+      // Preserve the bwrap command boundary. A preflight may run only /bin/true,
+      // and must not receive the backend arguments or the run's tool token.
+      const probe = () => ({ pinned: new Set<string>(), configs: [], file: process.execPath,
+        args: ["-e", "if (process.argv[1] !== '/bin/true' || process.env.OMEM_TOKEN) process.exit(1)", "--", "backend"], env: {} });
+      launch.mockImplementation((cmd, args, env, _cwd, account) => !args.length ? probe() : ({
         pinned: new Set(), configs: [], file: cmd.file, args: [...cmd.prefix, ...args], env: { ...env, HOME: account.home } as Record<string, string>,
       }));
       // Bob cannot borrow the owner's Codex login in strict mode. The configured local ACP can run in his HOME.
       expect((await start("bob", "codex").result).profileId).toBe(fake.id);
       expect(launch.mock.calls.at(-1)?.[4]).toMatchObject({ userId: "bob", home: accountHome(app, "bob") });
-      launch.mockImplementation(() => ({
+      launch.mockImplementation((_cmd, args) => !args.length ? probe() : ({
         pinned: new Set(), configs: [], file: process.execPath, args: ["-e", "console.error('bwrap: mount failed'); process.exit(1)"], env: {},
       }));
       app.config.agents.fallback = [{ profile: fake.id, model: "a" }, { profile: fake.id, model: "b" }];
       launch.mockClear();
       await expect(start("bob", fake.id).result).rejects.toThrow(/不能隔离成员的运行.*mount failed/);
-      expect(launch).toHaveBeenCalledTimes(1); // Changing the model cannot fix a failed sandbox launch.
+      expect(launch.mock.calls.map(call => call[1].length > 0)).toEqual([false, true]); // One check, then one actual start.
+      launch.mockClear();
+      launch.mockImplementation(() => ({ ...probe(), args: ["-e", "console.error('bwrap: mount failed'); process.exit(1)", "--", "backend"] }));
+      await expect(start("bob", fake.id).result).rejects.toThrow(/沙箱预检失败.*mount failed/);
+      expect(launch).toHaveBeenCalledTimes(1); // No backend or model retry after a failed preflight.
+      expect(launch.mock.calls[0]?.[1]).toEqual([]);
       // Cloud token ownership is checked by eligibility, independently of the local process sandbox.
       expect(accountBlocked(app, "bob", { ...fake, transport: "doubao" })).toBeNull();
       expect(accountBlocked(app, "bob", { ...fake, peer: { id: "device", agent: "other" } })).toContain("设备代跑");

@@ -154,6 +154,19 @@ posixIt("沙箱：按这一轮的挂载回答；挂着的路径说沙箱允许�
   expect(login.text).toContain("登录信息");
 });
 
+posixIt("临时文件和凭据刷新不会变成开放上级目录的申请", async () => {
+  const work = join(home, "work"), out = join(home, "reports");
+  mkdirSync(work); mkdirSync(out);
+  const ctx = ownSandboxCtx(work);
+  for (const [file, why, advice] of [["draft.ab123.tmp", "read only", "临时文件"], ["session", "刷新凭据失败", "凭据插件"], [".credentials.123.tmp", "只读", "凭据插件"]]) {
+    const blocked = await report({ kind: "sandbox", target: join(out, file), access: "write", why }, ctx);
+    expect(blocked.text).toContain(advice);
+    expect(blocked.text).toContain("上级目录");
+  }
+  expect(listAsks(app, { status: "pending" })).toHaveLength(0);
+  expect(app.config.agents.ownSandbox.writable).toEqual([]);
+});
+
 posixIt("沙箱：本人沙箱里只读的位置，问本人要不要加进可写目录，同意后写进设置", async () => {
   const work = join(home, "work"), out = join(home, "reports");
   mkdirSync(work); mkdirSync(out);

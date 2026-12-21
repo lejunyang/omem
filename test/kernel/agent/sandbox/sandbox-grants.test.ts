@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync, rmSync, symlinkSync, realpathSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, symlinkSync, realpathSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -185,12 +185,44 @@ describe("挂载计划和沙箱视图", () => {
     const { box, note } = ownRun(app, profile, cwd, false, "run-own", { userId: OWNER, spaceId: "personal" });
     expect(box!.plan.ro).toContain(granted);
     expect(box!.plan.ro).not.toContain(join(outside, "missing"));
-    expect(note).toContain("不存在的目录本轮跳过");
+    expect(note).toContain("本轮跳过这台机器上不存在的授权路径");
   });
 });
 
 describe("发卡：offerSandboxGrant", () => {
   const runId = () => createRun(app, { userId: "owner", kind: "ask", spaceId: "personal", title: "示例", input: {} }).id;
+  posixIt("临时文件和凭据写入不发卡，已有旧卡同意后也不落授权", async () => {
+    const input = { runId: runId(), subject: "ann", need: "write" as const, program: "acme", why: "只读", home };
+    for (const name of [".credentials.json.123456789.tmp", "save.tmp", ".tmp-7nf012", "state.tmp.72345", "token.json", ".secrets/key"]) {
+      const path = join(outside, name);
+      expect(offerSandboxGrant(app, { ...input, path }), name).toBe("unavailable");
+      expect(() => addGrant(app, OWNER, { path, access: "rw", scopeKind: "user", scopeId: "ann", home })).toThrow(/临时|凭据/);
+    }
+    expect(offerSandboxGrant(app, { ...input, path: outside, why: "refresh token failed" })).toBe("unavailable");
+    expect(listAsks(app, { status: "pending" })).toHaveLength(0);
+    const path = join(outside, "notes.md");
+    writeFileSync(path, "");
+    expect(offerSandboxGrant(app, { ...input, path })).toBe("asked");
+    const [ask] = listAsks(app, { status: "pending" });
+    expect(ask.question).toContain("这个文件长期");
+    const row = one<{ context: string }>(app.db, "select context from asks where id = ?", ask.id)!;
+    run(app.db, "update asks set context = ? where id = ?", JSON.stringify({ ...JSON.parse(row.context), path: path + ".tmp", target: undefined }), ask.id);
+    await answerAsk(app, ask.id, { by: OWNER, choice: 1 });
+    expect(listGrants(app)).toEqual([]);
+    expect(listAsks(app, { status: "answered" })[0].result).toContain("临时文件");
+  });
+
+  posixIt("授权目录被换成指向其他位置的链接，不能跟着链接挂入", () => {
+    const path = join(outside, "shared");
+    mkdirSync(path);
+    addGrant(app, OWNER, { path, scopeKind: "user", scopeId: "ann", access: "rw", home });
+    rmSync(path, { recursive: true });
+    symlinkSync(outside, path);
+    const plan = applyGrants(app, { userId: "ann", home });
+    expect(plan.rw).toEqual([]);
+    expect(plan.skipped[0].reason).toContain("指向已改变");
+  });
+
   posixIt("同一（用户、路径）待回答时不重复问；选不行后七天内不再问", async () => {
     const dir = join(outside, "asked");
     mkdirSync(dir);

@@ -22,6 +22,8 @@ export function registerSecurityRoutes(server: FastifyInstance, app: App) {
     conformance: (await import("../sandbox/sandbox-conformance.ts")).conformanceStatus(app) }));
   server.post("/api/security/sandbox/conformance", async req => {
     const { namedReport, runConformance } = await import("../sandbox/sandbox-conformance.ts");
+    (await import("../sandbox/sandbox.ts")).refreshSandboxSupport();
+    await (await import("../sandbox/sandbox-recovery.ts")).recheckSandboxes(app, true);
     const report = await runConformance(app, { force: true });
     audit(app, who(req), "sandbox.conformance.run", "security", { fingerprint: report.fingerprint, available: report.available });
     // Just run on the current fingerprint: not stale.
@@ -35,6 +37,8 @@ export function registerSecurityRoutes(server: FastifyInstance, app: App) {
     const { id } = req.params as { id: string };
     const { revokeGrant } = await import("../sandbox/sandbox-grants.ts");
     const grant = revokeGrant(app, who(req), id);
+    if (grant.askId) await import("../sandbox/sandbox-check.ts").then(m => m.checkGrantChange(app, grant))
+      .catch(() => console.warn("[omem] 撤销授权后的沙箱预检失败"));
     return { grant };
   });
   server.delete("/api/security/sandbox/layers/:identity", async req => {
@@ -74,6 +78,7 @@ export function registerSecurityRoutes(server: FastifyInstance, app: App) {
     audit(app, who(req), "sandbox.settings", "security", { ...next.agents.ownSandbox, fullAccess: next.agents.fullAccess });
     // The sandbox settings are part of the conformance matrix's fingerprint: run it again for the new ones.
     const conformance = await import("../sandbox/sandbox-conformance.ts");
+    (await import("../sandbox/sandbox-recovery.ts")).clearSandboxFaults(app);
     void conformance.refreshConformance(app).catch(e => console.warn("[omem] 改沙箱设置后重跑兼容矩阵失败：" + e.message));
     return { ...status, conformance: conformance.conformanceStatus(app) };
   });

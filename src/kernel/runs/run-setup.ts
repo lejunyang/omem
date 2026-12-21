@@ -67,7 +67,7 @@ export function setupFaultLines(groups: SetupFaultGroup[]): string[] {
     ...bad.slice(0, 3).map((g) => `${g.title ? `「${g.title}」` : g.kind || "运行"}${g.role ? `（角色 ${g.role}）` : ""}最近一天有 ${g.n} 次还没开始就失败：${g.message.slice(0, 200)}`),
     bad.length > 3 ? `另有 ${bad.length - 3} 类。` : "",
     bad.some((g) => g.fault === "missing-tools") ? "缺少必需工具是 omem 自己的配置或代码问题：这类任务每次都会这样失败，重试没有用，要改角色的工具清单或代码。" : "",
-    bad.some((g) => g.fault === "sandbox") ? "成员沙箱没有启动。先检查工作目录、挂载和本机隔离能力，再重试。" : "",
+    bad.some((g) => g.fault === "sandbox") ? "沙箱没有启动。请检查工作目录、挂载和本机隔离能力。相同配置连续预检失败后会自动复查，也可到设置 → 安全 → 运行的沙箱重新检测。" : "",
     bad.some((g) => g.fault === "no-backend") ? "没有能接的 AI：给这个角色换一个能用的 AI，或在 Agent 页放宽这类任务的 AI 规则。" : "",
   ].filter(Boolean);
 }

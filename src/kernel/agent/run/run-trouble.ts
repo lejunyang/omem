@@ -17,7 +17,7 @@ import { truncate } from "../../../core/util.ts";
  * them itself: a login omem cannot start, a refusal no plugin handles, a missing program, a sandbox setting
  * that does not exist.
  */
-export type TroubleArea = "sandbox" | "backend-sandbox" | "access" | "login" | "denied" | "missing-tool";
+export type TroubleArea = "sandbox" | "sandbox-minimal" | "sandbox-check" | "backend-sandbox" | "access" | "login" | "denied" | "missing-tool";
 export type Trouble = { area: TroubleArea; signature: string; line: string; command?: string };
 
 /** Runs whose commands omem itself put in a sandbox (runner.ts), until their tool token is revoked. */
@@ -48,6 +48,9 @@ function textOf(type: string, data: unknown): { text: string; command?: string }
 
 /** What a written run event says about the sandbox, if anything. */
 export function sandboxTrouble(runId: string, type: string, data: unknown): Trouble | null {
+  // A preflight event already has a precise outcome. Its quoted bwrap text
+  // is not another failed command from the backend.
+  if (type === "status" && data && typeof data === "object" && "sandboxRecovery" in data) return null;
   const got = textOf(type, data);
   if (!got?.text) return null;
   const found = got.text.split("\n").map(l => l.trim()).find(l => SANDBOX_LINE.test(l));
@@ -73,6 +76,8 @@ export function undeclaredDenial(commandName: string, words: string[], output: s
 
 const TITLES: Record<TroubleArea, string> = {
   sandbox: "omem 沙箱里的命令出错",
+  "sandbox-minimal": "已跳过附加挂载，基础沙箱预检通过",
+  "sandbox-check": "挂载授权变更后，沙箱预检未通过",
   "backend-sandbox": "后端自己的沙箱挡住了命令",
   access: "凭据插件没认出这是“没权限”",
   login: "命令的登录失效了",
@@ -80,7 +85,9 @@ const TITLES: Record<TroubleArea, string> = {
   "missing-tool": "命令要的程序没装",
 };
 const HINTS: Record<TroubleArea, string> = {
-  sandbox: "这一轮的命令在 omem 的沙箱里运行，报错来自沙箱的挂载或权限，多半要改 omem 的沙箱设置或代码。",
+  sandbox: "请先看运行记录里的挂载和权限提示，再到设置 → 安全 → 运行的沙箱检查授权。",
+  "sandbox-minimal": "无需重发任务。原授权保留，系统会再检查附加路径。",
+  "sandbox-check": "这次检查没有启动任务。下轮启动时会复查，必要时尝试去掉附加挂载。",
   "backend-sandbox": "这一轮不在 omem 的沙箱里，报错来自后端自己的沙箱（通常只让写工作目录）。需要时给这个角色开完全访问，或让它把缓存和临时文件放进工作目录。",
   access: "插件没把这个报错认成没权限：要等助手读了输出报告（report_command_trouble），omem 才会发申请链接、用你的登录兜底，助手没报告就不会。经常出现的报错可以在插件的 outcome 里认出来。",
   login: "助手报告这条命令没登录或登录过期。omem 不能替这个命令发起登录：按下面的办法重新登录（成员的命令在他的账号环境里登录）。",
@@ -104,16 +111,17 @@ function flush(app: App, p: Pending) {
   const latest = visible.at(-1);
   if (!latest) return;
   const { trouble } = latest;
+  const preflight = trouble.area === "sandbox-minimal" || trouble.area === "sandbox-check";
   const users = [...new Set(visible.map(r => r.userId))].map(u => u ? userName(app, u) : "后台");
   const body = [
     HINTS[trouble.area],
-    `报错：${trouble.line}`,
+    preflight ? trouble.line : `报错：${trouble.line}`,
     trouble.command ? `命令：${trouble.command}` : "",
     `涉及：${users.join("、")}；最近的运行：${visible.slice(-5).map(r => `#/runs/${r.runId}`).join("  ")}`,
   ].filter(Boolean).join("\n");
   const title = TITLES[trouble.area];
   notifyRecurring(app, "run-trouble:" + trouble.signature,
-    { userId: recipient, title, body, link: `#/runs/${latest.runId}`, urgency: trouble.area === "backend-sandbox" ? "later" : "normal", tone: "warning" },
+    { userId: recipient, title, body, link: `#/runs/${latest.runId}`, urgency: trouble.area === "backend-sandbox" || preflight ? "later" : "normal", tone: "warning" },
     { hours: 24, again: ({ times, since }) => ({ title: `${title}（${since.slice(5, 16).replace("T", " ")} 起第 ${times} 次通知）` }) });
   p.sentAt = Date.now();
 }
@@ -126,7 +134,8 @@ export function reportTrouble(app: App, runId: string, trouble: Trouble) {
   if (!p) byKey.set(trouble.signature, (p = { runs: [], times: 0, sentAt: 0 }));
   if (p.runs.some(r => r.runId === runId)) return;
   recordIncident(app, { area: trouble.area.includes("sandbox") ? "sandbox" : "command", code: trouble.area,
-    severity: "error", message: trouble.line, fingerprint: trouble.signature, runId, detail: { command: trouble.command } });
+    severity: trouble.area === "sandbox-minimal" || trouble.area === "sandbox-check" ? "warn" : "error",
+    message: trouble.line, fingerprint: trouble.signature, runId, detail: { command: trouble.command } });
   const userId = one<{ user_id: string | null }>(app.db, "select user_id from runs where id = ?", runId)?.user_id ?? null;
   p.runs.push({ runId, trouble, userId });
   if (p.runs.length > 20) p.runs.shift();

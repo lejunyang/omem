@@ -6,7 +6,7 @@
  * Every grant is re-checked against the current login/credential layout when a mount plan is built
  * (`applyGrants`): a folder declared as a login after the grant was given loses to the login mask.
  */
-import { existsSync, lstatSync } from "node:fs";
+import { lstatSync } from "node:fs";
 import { homedir } from "node:os";
 import { posix } from "node:path";
 import { audit } from "../../identity/permissions.ts";
@@ -59,7 +59,24 @@ export function grantsFor(app: App, opts: { userId: string; spaceId?: string | n
       || (g.scopeKind === "space" && !!opts.spaceId && g.scopeId === opts.spaceId));
 }
 
-export type GrantDecision = { ok: true; path: string } | { ok: false; reason: string };
+export type GrantDecision = { ok: true; path: string; target: "file" | "directory" | "missing" } | { ok: false; reason: string };
+
+// A failed write may describe the temporary sibling used for an atomic rename.
+// Check the original target *before* any caller considers opening its parent.
+export function credentialWrite(text: string) {
+  return /(?:refresh|renew|save|write|更新|刷新|保存|写入).{0,24}(?:token|credential|凭据|令牌|登录态)|(?:token|credential|凭据|令牌|登录态).{0,24}(?:refresh|renew|刷新|续期)/i.test(text);
+}
+
+export function credentialPath(path: string) {
+  return path.split("/").some(p => /^\.?(?:credentials?|secrets?|(?:access[-_]?|refresh[-_]?)?tokens?)(?:[.-]|$)|^\.auth$|^auth\.json(?:[.-]|$)/i.test(p));
+}
+
+export function grantProblem(path: string, reason = "") {
+  if (credentialWrite(reason) || credentialPath(path))
+    return "凭据文件和刷新凭据的写入由凭据插件管理，不能授权该路径或改为开放上级目录。";
+  if (path.split("/").some(p => /\.(?:tmp|temp|part|partial|swp)(?:[.-][a-z0-9_-]+)?$|^(?:tmp|temp)[.-][a-z0-9_-]{6,}$|.~$/i.test(p)))
+    return "临时文件不能长期授权，也不要改为开放上级目录。请在本轮私有的 /tmp 或可写工作目录里创建临时文件。";
+}
 
 /**
  * Whether a path may be opened to a sandbox at all, independent of who answers the card. Pure apart from
@@ -84,6 +101,8 @@ export function canGrantPath(
   } catch (e) {
     return { ok: false, reason: "路径无法规范化：" + (e as Error).message };
   }
+  const problem = grantProblem(rawPath) ?? grantProblem(path);
+  if (problem) return { ok: false, reason: problem };
   if (path.length > 1024) return { ok: false, reason: "规范化后的路径过长" };
   if (path === "/") return { ok: false, reason: "不能授权整个根目录" };
   if (path === home) return { ok: false, reason: "不能授权 HOME 根目录" };
@@ -117,9 +136,6 @@ export function canGrantPath(
   // The sandbox's /tmp is always the run's own private folder; the host's /tmp must not be mounted.
   // Checked after the login paths so a HOME kept under /tmp in tests and CI still reports the login reason.
   if (under(path, "/tmp")) return { ok: false, reason: "/tmp 是每轮运行私有的，不能授权主机的 /tmp" };
-  if (under(path, "/run")) {
-    try { if (lstatSync(path).isSocket()) return { ok: false, reason: "/run 下的套接字不能授权" }; } catch { /* a path that does not exist yet is judged by its name */ }
-  }
   if (access === "rw") {
     // Reuse the writable-folder rules of the own sandbox (system folders, /tmp, parents of HOME…).
     try {
@@ -128,7 +144,11 @@ export function canGrantPath(
       return { ok: false, reason: "可写授权不接受这个目录：" + (e as Error).message };
     }
   }
-  return { ok: true, path };
+  try {
+    const stat = lstatSync(path, { throwIfNoEntry: false });
+    if (stat && !stat.isFile() && !stat.isDirectory()) return { ok: false, reason: "只能授权普通文件或目录" };
+    return { ok: true, path, target: !stat ? "missing" : stat.isFile() ? "file" : "directory" };
+  } catch { return { ok: false, reason: "无法核对授权路径" }; }
 }
 
 export type AppliedGrant = { id: string; path: string; access: GrantAccess };
@@ -154,7 +174,8 @@ export function applyGrants(
   for (const grant of chosen.values()) {
     const decision = canGrantPath(app, { rawPath: grant.path, access: grant.access, home: opts.home, masked: opts.masked });
     if (!decision.ok) { out.skipped.push({ path: grant.path, reason: decision.reason }); continue; }
-    if (!existsSync(decision.path)) { out.missing.push(decision.path); continue; }
+    if (decision.path !== grant.path) { out.skipped.push({ path: grant.path, reason: "授权路径的实际指向已改变" }); continue; }
+    if (decision.target === "missing") { out.missing.push(decision.path); continue; }
     out.grants.push(grant);
     (grant.access === "rw" ? out.rw : out.ro).push(decision.path);
     hitIds.push(grant.id);
@@ -165,7 +186,7 @@ export function applyGrants(
 
 /** One hit per run per grant; the run id stays in memory only for this process. */
 const hitRuns = new Map<string, Set<string>>();
-function touchGrantHits(app: App, runId: string | null, ids: string[]) {
+export function touchGrantHits(app: App, runId: string | null, ids: string[]) {
   if (!runId || !ids.length) return;
   const seen = hitRuns.get(runId);
   const fresh = seen ? ids.filter(id => !seen.has(id)) : ids;
@@ -187,6 +208,8 @@ export function addGrant(
   if (actor !== OWNER) throw new HttpError(403, "只有本人能登记沙箱挂载授权");
   const scopeId = b.scopeKind === "all" ? null : (b.scopeId ?? null);
   if (b.scopeKind !== "all" && !scopeId) throw new HttpError(400, "这个授权范围缺少对象");
+  const problem = grantProblem(b.path, b.reason);
+  if (problem) throw new HttpError(400, problem);
   const decision = canGrantPath(app, { rawPath: b.path, access: b.access, home: b.home, masked: b.masked });
   if (!decision.ok) throw new HttpError(400, decision.reason);
   const path = decision.path;
@@ -247,6 +270,7 @@ type GrantChoice = "user-ro" | "user-rw" | "space-ro";
 
 type GrantCardInput = {
   runId: string;
+  profileId?: string;
   /** Whose run was blocked: the owner or a member. */
   subject: string;
   spaceId?: string | null;
@@ -264,6 +288,7 @@ type GrantCardInput = {
  * seven days), "unavailable" (the path cannot be granted now).
  */
 export function offerSandboxGrant(app: App, b: GrantCardInput): "asked" | "again" | "refused" | "unavailable" {
+  if (grantProblem(b.path, b.why)) return "unavailable";
   const decision = canGrantPath(app, { rawPath: b.path, access: b.need === "write" ? "rw" : "ro", home: b.home, masked: b.masked });
   if (!decision.ok) return "unavailable";
   const path = decision.path;
@@ -287,11 +312,12 @@ export function offerSandboxGrant(app: App, b: GrantCardInput): "asked" | "again
   }
   const refuseIndex = options.length;
   options.push({ label: "不行", style: "default" });
-  const question = `${own ? "你的" : "成员的"}运行里的 ${b.program} 要${b.need === "write" ? "写" : "读"} ${shortPath(path, b.home)}（${path}）。要把这个目录开放给沙箱吗？同意后从下一轮运行起生效，在 设置 → 安全 里可以撤销。\nAgent 给出的原因：${truncate(b.why, 200)}`;
+  const target = decision.target === "directory" ? "这个目录" : decision.target === "file" ? "这个文件" : "这个目前不存在的路径";
+  const question = `${own ? "你的" : "成员的"}运行里的 ${b.program} 要${b.need === "write" ? "写" : "读"} ${shortPath(path, b.home)}（${path}）。要把${target}长期开放给沙箱吗？同意后从下一轮运行起生效，在 设置 → 安全 里可以撤销。\nAgent 给出的原因：${truncate(b.why, 200)}`;
   createAsk(app, {
     runId: b.runId, conversationId: null, userId: OWNER, question, options, allowText: false,
     context: { handler: GRANT_HANDLER, key, subject: b.subject, spaceId: b.spaceId ?? null, path, home: b.home,
-      masked: [...(b.masked ?? [])], program: b.program, choices, refuseIndex, reason: b.why },
+      masked: [...(b.masked ?? [])], program: b.program, choices, refuseIndex, reason: b.why, target: decision.target, profileId: b.profileId },
   });
   return "asked";
 }
@@ -300,7 +326,7 @@ registerAskHandler(GRANT_HANDLER, async (app, ask, context) => {
   const refuseIndex = Number(context.refuseIndex ?? -1);
   if (ask.choice === null || ask.choice === refuseIndex) {
     run(app.db, "update asks set context = ?, result = ? where id = ?",
-      JSON.stringify({ ...context, refusedAt: now() }), "没有开放这个目录；七天内不会再为同一路径发问", ask.id);
+      JSON.stringify({ ...context, refusedAt: now() }), "没有开放这个路径。七天内不会再为同一路径发问", ask.id);
     return;
   }
   const choices = (context.choices as GrantChoice[] | undefined) ?? [];
@@ -313,12 +339,22 @@ registerAskHandler(GRANT_HANDLER, async (app, ask, context) => {
   const access: GrantAccess = picked === "user-rw" ? "rw" : "ro";
   const scopeKind: GrantScopeKind = picked === "space-ro" ? "space" : "user";
   const scopeId = scopeKind === "space" ? spaceId : subject;
+  const reason = typeof context.reason === "string" ? context.reason : "";
+  const decision = canGrantPath(app, { rawPath: path, access, home, masked });
+  const issue = !decision.ok ? decision.reason : decision.path !== path || context.target && decision.target !== context.target
+    ? "路径的类型或实际指向已改变" : grantProblem(path, reason);
+  if (issue) {
+    run(app.db, "update asks set result = ? where id = ?", "没有开放该路径。" + issue, ask.id);
+    return;
+  }
   const grant = addGrant(app, OWNER, {
-    scopeKind, scopeId, path, access, home, masked, askId: ask.id, runId: ask.runId,
-    reason: typeof context.reason === "string" ? context.reason : "",
+    scopeKind, scopeId, path, access, home, masked, askId: ask.id, runId: ask.runId, reason,
   });
   const scopeText = scopeKind === "space" ? `空间 ${scopeId} 里的运行` : subject === OWNER ? "本人的运行" : `${subject} 的运行`;
-  const result = `已授权${scopeText}${access === "rw" ? "读写" : "只读"} ${path}，下一轮运行起挂载`;
+  const checked = await import("./sandbox-check.ts").then(m => m.checkGrantChange(app, { askId: ask.id, runId: ask.runId })).catch(() => "failed");
+  const result = `已授权${scopeText}${access === "rw" ? "读写" : "只读"} ${path}。` + (decision.ok && decision.target === "missing" ?
+    "这个路径目前不存在，启动时会跳过，等它出现后再检查。" : checked === "ok" ? "沙箱预检通过，下一轮起挂载。" :
+    checked === "failed" ? "沙箱预检失败，下一轮会尝试去掉附加挂载。请检查设置 → 安全 → 运行的沙箱。" : "下一轮运行启动时检查挂载。");
   run(app.db, "update asks set result = ? where id = ?", result, ask.id);
   if (ask.runId)
     addRunEvent(app, ask.runId, "status", { text: `本人同意沙箱挂载授权：${path}（${access === "rw" ? "读写" : "只读"}，${scopeText}），下一轮起生效`, sandboxGrant: grant.id });

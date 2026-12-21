@@ -201,6 +201,23 @@ it("只有 Agent 说登录过期、插件的登录检查说有效：不标过期
   expect(credentialHold(app, "reader", kind).state).toBe("expired");
 });
 
+it("凭据写入失败只检查本次命令用过的本人凭据，不靠报告发起登录或授权", async () => {
+  const check = vi.fn(async () => ({ state: "ok" as const }));
+  drop();
+  drop = registerCredential("fixture", { id: "account", name: "示例账号", login: waitingLogin, check,
+    provides: { commands: [{ name, state: [".sample"] }] } }, () => ({}), app);
+  const failure = { kind: "sandbox", target: "~/.sample/.credentials.293874.tmp", access: "write", why: "刷新凭据失败" };
+  expect((await report(read, failure)).text).toContain("凭据插件");
+  await outcome(read, 1, "read-only file system");
+  await report(read, failure);
+  expect(check).not.toHaveBeenCalled();
+  await outcome(read, 1, "refresh token failed: read-only file system");
+  expect((await report(read, failure)).text).toContain("凭据插件检查通过");
+  expect(check).toHaveBeenCalledTimes(1);
+  expect(credentialHold(app, "reader", kind).state).toBe("logged-in");
+  expect(listAsks(app, { status: "pending" })).toEqual([]);
+});
+
 it("写命令报告没权限：不自动重跑；原样再跑同一条命令时请本人在卡片上批准", async () => {
   app.config.credentials.ownerFallback = true;
   await outcome(write, 1, deniedText);

@@ -114,5 +114,5 @@ export function openHomeLayer(store: HomeStore, hidden: string[], mounts: string
   return { overlay: { home: store.home, sources: [split ? join(run, "skel") : lower, ...(base ? [base] : []), join(run, "mask")],
     upper: join(run, "upper"), work: join(run, "work"), parts: parts.map((p): HomePart => p.bind ? { path: at(p.path), bind: join(lower, p.path) }
       : { path: at(p.path), sources: [...(p.real ? [join(lower, p.path)] : []), ...p.sources!], upper: p.upper!, work: p.work! }) },
-  close: () => call<boolean>(store.root, "finish", { identity: store.identity, run }) };
+  close: (discard = false) => call<boolean>(store.root, "finish", { identity: store.identity, run, discard }) };
 }
