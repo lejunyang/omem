@@ -152,6 +152,7 @@ async function actOnCard(app: App, data: any, nameOf: (openId: string) => Promis
       await askChoice(app, inter, named?.[1] ?? action.name, value));
     return { toast: { type: "error", content: `只有 ${who} 可以处理${told ? "，已提醒" : ""}` } };
   }
+  if (inter.purpose === "draft" && inter.status === "expired") return { toast: { type: "warning", content: "这张草稿已经失效，请查看最新草稿" } };
   if (inter.status !== "open") return { toast: { type: "info", content: "已经处理过了" } };
   // A button on a notification's card (an item's 已处理 / 忽略, the digest): the notification has been read.
   const notificationId = (inter.payload as { notificationId?: unknown } | null)?.notificationId;

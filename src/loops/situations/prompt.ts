@@ -13,7 +13,8 @@ import { userName } from "../../core/users.ts";
 function replyNote(chatId: string | null, reply: "none" | "draft" | "auto" | "shadow") {
   if (reply === "shadow") return "这一次是影子档：照常调查，用 lark_send 交想回的内容和引用；宿主只记影子，不发群。";
   if (reply === "none") return "这一次不允许在群里发。有要本人知道的用 notify 私下说。";
-  const send = `按说明用 lark_send 发到这一次的群${reply === "draft" ? "（先变成给本人的确认卡片）" : ""}。只该本人知道的仍用 notify；同一件事不要群里和私下各说一遍，除非说明要求。`;
+  const draft = reply === "draft" ? "改稿时仍回复同一条原消息，确认卡会更新。只写准备发给群里的正文，别把改稿说明或给确认人的话写进去。" : "";
+  const send = `按说明用 lark_send 发到这一次的群${reply === "draft" ? "（先变成给本人的确认卡片）" : ""}。${draft}只该本人知道的仍用 notify；同一件事不要群里和私下各说一遍，除非说明要求。`;
   if (chatId) return `这一次的群是 ${chatId}；说明里要往群里发的内容，${send}`;
   return `还没绑定这一次的群。有要本人知道的用 notify 私下说。如果说明要求把进展发到这一次的群，先按说明和已有技能找到群，用 update_situation(chat=群的 chat_id) 绑定，再${send} 找不到或拿不准是哪个群就不绑，用 notify 私下告诉本人并说明没找到。`;
 }

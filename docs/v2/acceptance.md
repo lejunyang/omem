@@ -5265,7 +5265,7 @@ Linux 本机另以新实现检查两个目标站点：默认出口符合预期�
 
 运行 `npx vitest run test/loops/situations/situation-marks.test.ts --maxWorkers=2`：影子档的处理回复和快速首条不发群，记录时间、内容、依据和运行；收尾附首批影子与真人后答，用 `read_situation_review` 分页读全；超过 1000 条影子和同时间真人消息不会丢，处理者判影子只能指本次编号。首次响应只记一次，业务归属、结局、协助转换留记录；接口拒绝成员，最多读 1000 条。`test/kernel/peers/pull-complete.test.ts` 的本机跟进记录用例验证完整和精简快照均不携带 marks、升级等待、访客限额，合并不覆盖本机记录。
 
-运行 `pnpm exec vitest run test/loops/situations/situations-chat.test.ts test/adapters/channels/lark/lark.test.ts`。检查草稿上的持续跟进名称、群名、发言人、原话摘要和话题链接。点发送后只有回复正文进入原话题。私聊显示联系人姓名，查不到时提示未识别。
+运行 `pnpm exec vitest run test/loops/situations/situations-chat.test.ts test/adapters/channels/lark/lark.test.ts`。检查草稿上的持续跟进名称、群名、发言人、原话摘要和话题链接。点发送后只有回复正文进入原话题。私聊显示联系人姓名，查不到时提示未识别。同一位置重复拟稿不打扰，改稿更新原卡，更新失败换卡。旧版本、重复点击、换人后的旧卡都不能发。用 `test/loops/uidesign/uidesign-briefs.test.ts` 核对成员草稿不计入本人待处理。
 
 持续跟进默认不发，绑定不发送；先给本人看和直接发都只面向已绑定的群；私聊、话题 ID、本人未加入或无法确认的群、别的运行均不能绑定。换群写时间线、旧草稿不能发、已有群材料挂到事项；确认改回复档后生效，结束不往群里发小结。
 

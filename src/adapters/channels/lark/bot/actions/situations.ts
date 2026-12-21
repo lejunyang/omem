@@ -1,32 +1,58 @@
 import { addMessage, findThread } from "../../../../../kernel/agent/session/threads.ts";
 import { run } from "../../../../../core/db.ts";
-import { OWNER } from "../../../../../core/users.ts";
+import { canWrite } from "../../../../../core/users.ts";
+import { hostAccount } from "../../../../../kernel/identity/space-jobs.ts";
+import { extensions } from "../../../../../kernel/modules/extension-points.ts";
+import { inDraftOrder, takeDraft, type DraftPayload } from "../../cards/situation-drafts.ts";
+import { larkOpenIdOf } from "../../identity/open-id.ts";
 import { rawCard, type CardActionContext, type CardActionHandlers } from "./shared.ts";
-import { buildCard, closeInteraction, decidedBlocks, deliverLark, type Content, type Delivery, type Target } from "../../messages/lark-send.ts";
+import { buildCard, decidedBlocks, deliverLark, larkOwnerOpenId, type Content } from "../../messages/lark-send.ts";
 
 export const actionHandlers = {
   "draft": handleDraft,
 } satisfies CardActionHandlers;
 
 async function handleDraft(context: CardActionContext) {
-  const { app, inter, operator, messageId, action, value, opName } = context;
-  const choice = (value as { action?: string } | undefined)?.action;
-  closeInteraction(app, inter.id, operator);
-  const p = inter.payload as { target: Target; content: Content; delivery?: Delivery; situationChat?: string };
+  const { app, inter } = context;
+  return inter.payload.situationChat && inter.conversationId
+    ? inDraftOrder(app, inter.conversationId, () => decideDraft(context)) : decideDraft(context);
+}
+
+async function decideDraft(context: CardActionContext) {
+  const { app, inter, operator, value, opName } = context;
+  const choice = takeDraft(app, inter, value?.action, operator);
+  if (!choice) return { toast: { type: "warning", content: "草稿已更新或已处理，请查看最新内容" } };
+  const p = inter.payload as DraftPayload;
   if (choice === "send") {
+    let retry = !p.situationChat;
     try {
       if (p.situationChat) {
         const { situationOfRun, situationChatScope, situationSendError } = await import("../../../../../loops/situations/chat.ts");
-        const situation = situationOfRun(app, inter.runId, OWNER);
+        const { getContext } = await import("../../../../../loops/intake/listen.ts");
+        const { recordSituationMark } = await import("../../../../../loops/situations/marks.ts");
+        const owner = hostAccount(app).userId;
+        const situation = situationOfRun(app, inter.runId, owner);
         if (!situation || !situationChatScope(app, situation, true).chats.includes(p.situationChat) ||
-            (await import("../../../../../loops/intake/listen.ts")).getContext(app, situation.contextId)?.knobs.reply === "shadow")
+            getContext(app, situation.contextId)?.knobs.reply !== "draft" || p.target.userId ||
+            (p.target.chatId && p.target.chatId !== p.situationChat))
           throw new Error("这一次的群或回复档已改，请不要发这条草稿");
-        const sent = await deliverLark(p.target, p.content, p.delivery).catch(error => { throw situationSendError(error); });
-        (await import("../../../../../loops/situations/marks.ts")).recordSituationMark(app, situation, "first-response", { by: "bot", messageId: sent.messageId, elapsedMs: Date.now() - Date.parse(situation.startedAt) }, inter.runId);
+        const member = extensions("situationReply")[0]?.member(app, situation.contextId);
+        const expected = member ? larkOpenIdOf(app, member) : larkOwnerOpenId(app, inter.bot);
+        if (!expected || inter.allowed.length !== 1 || inter.allowed[0] !== expected ||
+            (p.reviewerId && p.reviewerId !== (member ?? owner)) ||
+            (member && (context.operatorUser() !== member || !canWrite(app, member, situation.spaceId))))
+          throw new Error("确认人或授权已变，这张草稿已失效");
+        retry = true;
+        const sent = await deliverLark({ ...p.target, onReplyGone: "fail" }, p.content, p.delivery).catch(error => { throw situationSendError(error); });
+        retry = false;
+        try {
+          recordSituationMark(app, situation, "first-response", { by: "bot", messageId: sent.messageId, elapsedMs: Date.now() - Date.parse(situation.startedAt) }, inter.runId);
+        } catch (e) { console.warn("[omem] 草稿已发出，记录首次回应失败", e); }
       } else await deliverLark(p.target, p.content, p.delivery);
     } catch (e) {
-      // Not sent: the buttons stay usable for another try.
-      run(app.db, "update card_interactions set status = 'open', handled_at = null, handled_by = null where id = ?", inter.id);
+      // A failed delivery may be retried. A stale target or revoked permission may not.
+      if (retry) run(app.db, "update card_interactions set status='open',handled_at=null,handled_by=null where id=? and status='done'", inter.id);
+      else run(app.db, "update card_interactions set status='expired' where id=? and status='done'", inter.id);
       return { toast: { type: "error", content: `没有发出去：${(e as Error).message}`.slice(0, 80) } };
     }
   }

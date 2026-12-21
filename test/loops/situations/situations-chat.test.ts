@@ -7,10 +7,11 @@ import { addMessage, createThread, getThread } from "../../../src/kernel/agent/s
 import { callTool, type ToolContext } from "../../../src/agents/tools.ts";
 import { handleCardAction } from "../../../src/adapters/channels/lark/bot/lark-actions.ts";
 import { setLarkCliForTests } from "../../../src/adapters/channels/lark/lark-cli.ts";
-import { setLarkClient } from "../../../src/adapters/channels/lark/messages/lark-send.ts";
+import { expireDuplicateDrafts } from "../../../src/adapters/channels/lark/cards/situation-drafts.ts";
+import { getInteraction, interactionForMessage, recordInteraction, setLarkClient } from "../../../src/adapters/channels/lark/messages/lark-send.ts";
 import { saveContext, type ListenKnobs } from "../../../src/loops/intake/listen.ts";
 import { registerListenRoutes } from "../../../src/loops/intake/listen-http.ts";
-import { all, one } from "../../../src/core/db.ts";
+import { all, one, run } from "../../../src/core/db.ts";
 import { createSpace } from "../../../src/core/spaces.ts";
 import { itemMaterials } from "../../../src/context/items/work/materials.ts";
 import { saveRule } from "../../../src/loops/rules/store.ts";
@@ -59,6 +60,94 @@ async function setup(reply?: ListenKnobs["reply"]) {
 afterEach(() => { setLarkCliForTests(null); setLarkClient(null); });
 
 describe("持续跟进这一次的群", () => {
+  it("同一次跟进只保留一条当前回复，改稿更新卡面，旧版按钮和重复点击都不生效", async () => {
+    const { app, ctx, send, bind, approve } = await setup("draft");
+    await bind(FIRST);
+    const patch = vi.fn(async (_req: { data: { content: string } }) => ({ code: 0 }));
+    const reply = vi.fn(async (_req: { data: { content: string }; path: { message_id: string } }) => ({ code: 0, data: { message_id: "om_result" } }));
+    setLarkClient({ im: { message: { create: send, patch, reply } } } as never);
+    for (const id of ["om_question", "om_other"]) run(app.db, "insert into lark_messages(message_id,chat_id,sender_name,sender_kind,content,create_ms) values(?,?,'小林','user','怎么处理？',?)", id, FIRST, Date.now());
+    const write = (text: string, reply_to = "om_question", in_thread = true, explicit = false) => callTool(ctx, "lark_send",
+      { ...(explicit && { chat_id: FIRST }), reply_to, in_thread, text });
+    const click = (action: string) => handleCardAction(app, { operator: { open_id: OWNER_ID }, context: { open_message_id: "om_1" }, action: { value: { action } } });
+    expect((await write("先检查订单")).isError).toBe(false);
+    expect((await write("先检查订单", "om_question", true, true)).text).toContain("未重复");
+    expect(patch).not.toHaveBeenCalled();
+    expect((await write("已核对，请刷新订单")).text).toContain("更新");
+    expect(send).toHaveBeenCalledOnce();
+    expect(patch).toHaveBeenCalledOnce();
+    const preview = patch.mock.calls[0][0].data.content;
+    expect(preview).toContain("回复已更新");
+    expect(preview).not.toContain("先检查订单");
+    const version = interactionForMessage(app, "om_1")!.payload.revision;
+    expect(preview).toContain(`send:${version}`);
+    expect((await approve("om_1")).toast.type).toBe("warning");
+    expect((await click("drop")).toast.type).toBe("warning");
+    expect(reply).not.toHaveBeenCalled();
+    expect((await write("另一个问题", "om_other")).isError).toBe(false);
+    expect((await write("主消息区", "om_question", false)).isError).toBe(false);
+    expect(send).toHaveBeenCalledTimes(3);
+    const result = await Promise.all([click(`send:${version}`), click(`send:${version}`)]);
+    expect(result.filter(x => x.toast.type === "success")).toHaveLength(1);
+    expect(reply).toHaveBeenCalledOnce();
+    expect(reply.mock.calls[0][0]).toMatchObject({ path: { message_id: "om_question" }, data: { reply_in_thread: true, content: JSON.stringify({ text: "已核对，请刷新订单" }) } });
+    expect(all(app.db, "select message_id from card_interactions where purpose='draft' and status='open' order by message_id")).toEqual([{ message_id: "om_2" }, { message_id: "om_3" }]);
+  });
+
+  it("更新失败补发新卡，旧卡不能发，并发改稿完成前的点击不能批准新版", async () => {
+    const { app, ctx, send, bind, post, approve } = await setup("draft");
+    await bind(FIRST);
+    await post(FIRST);
+    let finish!: () => void;
+    const pending = new Promise<void>(resolve => { finish = resolve; });
+    const patch = vi.fn(async () => { await pending; throw new Error("不能更新这张卡"); });
+    setLarkClient({ im: { message: { create: send, patch } } } as never);
+    const replacement = callTool(ctx, "lark_send", { chat_id: FIRST, text: "更新了结论" });
+    await vi.waitFor(() => expect(patch).toHaveBeenCalledOnce());
+    expect((await approve("om_1")).toast.type).toBe("warning");
+    finish();
+    expect((await replacement).text).toContain("旧草稿已失效");
+    expect(interactionForMessage(app, "om_1")?.status).toBe("expired");
+    expect((await approve("om_1")).toast.type).toBe("warning");
+    expect((await approve("om_2")).toast.type).toBe("success");
+    expect(send).toHaveBeenCalledTimes(3);
+  });
+
+  it("不能用无效按钮确认，发送失败可重试，不能把回复改发到群主消息区", async () => {
+    const { app, ctx, bind, send, approve } = await setup("draft");
+    await bind(FIRST);
+    const reply = vi.fn().mockRejectedValueOnce(new Error("暂时无法连接"))
+      .mockResolvedValueOnce({ code: 0, data: { message_id: "om_delivered" } });
+    setLarkClient({ im: { message: { create: send, reply } } } as never);
+    run(app.db, "insert into lark_messages(message_id,chat_id,sender_name,sender_kind,content,create_ms) values('om_question',?,'小林','user','怎么处理？',?)", FIRST, Date.now());
+    expect((await callTool(ctx, "lark_send", { reply_to: "om_question", text: "结果已出" })).isError).toBe(false);
+    const invalid = await handleCardAction(app, { operator: { open_id: OWNER_ID }, context: { open_message_id: "om_1" }, action: { value: { action: "send:expired" } } });
+    expect(invalid.toast.type).toBe("warning");
+    expect(reply).not.toHaveBeenCalled();
+    expect((await approve("om_1")).toast.type).toBe("error");
+    expect(interactionForMessage(app, "om_1")?.status).toBe("open");
+    expect((await approve("om_1")).toast.type).toBe("success");
+    expect(interactionForMessage(app, "om_1")?.status).toBe("done");
+    expect(reply).toHaveBeenCalledTimes(2);
+    expect(send).toHaveBeenCalledOnce();
+  });
+
+  it("升级后同一收件人和目标的历史卡只留最新一张，独享范围不同和普通草稿分开", async () => {
+    const { app, ctx, instance, send, bind } = await setup("draft");
+    await bind(FIRST);
+    const add = (n: number, extra = {}, person = OWNER_ID) => {
+      const id = recordInteraction(app, { messageId: `om_prev${n}`, chatId: null, allowed: [person], runId: ctx.runId, conversationId: instance.conversationId,
+        purpose: "draft", payload: { situationChat: FIRST, target: { chatId: FIRST }, content: { text: `第${n}版` }, ...extra } });
+      run(app.db, "update card_interactions set created_at=? where id=?", new Date(n * 1000).toISOString(), id);
+      return id;
+    };
+    const first = add(1), second = add(2), third = add(3, { delivery: { onlyTo: [{ id: "ou_a" }] } }), ordinary = add(4, { situationChat: undefined }), member = add(5, {}, "ou_b");
+    expireDuplicateDrafts(app);
+    expireDuplicateDrafts(app);
+    expect([first, second, third, ordinary, member].map(id => getInteraction(app, id)?.status)).toEqual(["expired", "open", "open", "open", "open"]);
+    expect(send).not.toHaveBeenCalled();
+  });
+
   it("默认不发，不查群、不绑定，提示只私下通知", async () => {
     const { app, context, read, bind, cli } = await setup();
     expect(context.knobs.reply).toBe("none");
