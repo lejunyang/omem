@@ -27,7 +27,8 @@ export async function commandGateCheck(app: App) {
   const dir = gatePaths(app.home).guarded;
   const names = [...managedNames(dir)];
   if (!names.length) return { status: "skipped", message: "本机还没有受管命令垫片。" };
-  const script = 'for name; do path=$(command -v -- "$name") || path=; printf "\\036%s\\t%s\\n" "$name" "$path"; done';
+  // In zsh, assigning to "path" replaces PATH and breaks every lookup after the first.
+  const script = 'for name; do omem_resolved=$(command -v -- "$name") || omem_resolved=; printf "\\036%s\\t%s\\n" "$name" "$omem_resolved"; done';
   const profiles = allProfiles(app.config);
   const profile = profiles.find(p => p.id === (app.config.agents.roles.assistant ?? app.config.agents.default));
   const env = withAgentPath({ ...process.env, ...profile?.env, ...agentToolEnv(app.home, app.baseUrl, "", dir) });
@@ -214,7 +215,9 @@ export function noteCommandGateEvent(app: App, runId: string, type: string, data
   if (!missing.length) return;
   w.warned = true;
   if (one(app.db, "select 1 from run_events where run_id = ? and type = 'status' and json_extract(data, '$.kind') = 'command-gate-bypass' limit 1", runId)) return;
-  const text = `这一轮的受管命令（${missing.join("、")}）缺少对应的拦截记录，命令规则、审批和录像可能没有生效。${WHY}\n${GATE_PROFILE_FIX}`;
+  const pipeline = typeof command === "string" && command.includes("|");
+  const hint = pipeline ? "这条命令带管道，末尾的程序成功不代表前面的命令执行过。先查输出里有没有“连不上时不执行”，再查登录 shell 的 PATH。" : WHY;
+  const text = `这一轮的受管命令（${missing.join("、")}）缺少对应的拦截记录，命令规则、审批和录像可能没有生效。${hint}\n${GATE_PROFILE_FIX}`;
   addRunEvent(app, runId, "status", { kind: "command-gate-bypass", text, commands: missing });
   applyVerdicts(app, [{ kind: "command-gate-bypass", bad: true, title: TITLE, body: text }], 1, { repeatDaily: true });
 }

@@ -343,6 +343,7 @@
 - 用 `omem tool read_source '{"source":"<材料>","from_line":1,"to_line":2}'`：返回“参数错误：read_source 没有参数 from_line（应为 from）、to_line（应为 to）”，不再读全文。`read_conversation` 传 `conversation_id`、`read_item` 传 `id` 同样给出正确的名字。
 - 传一个认不出的多余参数（如 `verbose`）：照常返回结果，末尾一行说明忽略了它、列出这个工具的参数。
 - 让一个工具在一小时里因同一个宿主异常失败 3 次：本人收到“omem 的工具在出错”，写着哪个工具、几次、几次运行和报错原文；服务的错误日志里有调用栈；一小时内不再出现后，30 分钟检查都正常就发“已恢复”。数据页“服务状态”里同时显示这条提醒。
+- 成员工作目录被隐藏且没有挂载点能建出该目录时，启动前报错。工作区里有子目录挂载时允许进入父目录。所有候选都失败、最后报成员沙箱启动错误时，服务状态能看到原因。Wiki 写作和核对遇到启动配置错误时只试一次，核对没交结论时仍再试一次（`test/kernel/agent/accounts/member-run-dir.test.ts`、`test/context/wiki/wiki-verify.test.ts`）。
 - 让一类后台任务因缺少必需工具起不来（例如给角色的一次运行指定它没有的必需工具）：一分钟内本人收到“任务还没开始就失败（omem 的配置问题）”，写着任务标题、角色、最近一天几次和报错原文，并说明重试没有用；“最近的错误”里有这一条，能点到那次运行。同一问题当天只提醒一次，第二天还在发生再提醒一次；一天没再出现后发“已恢复”。没有能接的 AI 这种一天里出现 3 次才提醒。
 - 对没有进行中流程、但有适用流程的事项用 `read_item`：`flow` 只有 `running: null` 和适用流程的 id、名字。
 - 在运行里用 `lark_read` 读 `["sheets", "--help"]`：返回 lark-cli 的帮助文本，不报 `Unexpected token`。
@@ -5758,7 +5759,7 @@ PATH 上 aad 先找到的是 osdk 的 shim（在宿主上能用）时，执行�
 | se-03 | 先只收中间一轮，再收整段；再从同段其他轮次收一次 | 前两题都保留；第三次得到 409 和已有题 id | `test/loops/improve/evals.test.ts` |
 | se-04 | 同一道整段题跑三套配置，分别在第 1 轮、第 2 轮答出参考结论和都没答出 | `resolvedAt` 为 1 / 2 / null，`turns` 为 1 / 2 / 3；第 2 轮看到的是该配置自己第 1 轮的回答；汇总有查到率和平均第几轮 | `test/loops/improve/evals.test.ts` |
 | cr-jwt | 假命令在参数、输出或生成文件中带 JWT，状态预览只截到令牌前半段 | 录像不含令牌、不可重放；工具和状态事件不出现明文 | `test/loops/improve/evals.test.ts` |
-| cr-01 | 假受管命令经 `bash -lc` 成功执行但没有拦截记录。另试无输出失败、垫片拒绝、重启后才收到执行结果 | 成功且缺记录时提示检查登录 shell，每天提醒一次。失败无输出、垫片明确拒绝和重启前有匹配放行记录的调用不误报，换参数后重新检查 | `test/kernel/agent/commands/command-replay.test.ts` |
+| cr-01 | 假受管命令经 `bash -lc` 成功执行但没有拦截记录。另试无输出失败、垫片拒绝、重启后才收到执行结果 | 成功且缺记录时提示检查登录 shell，每天提醒一次，24 小时无新增后退出当前告警。管道要提示核对前面命令的输出。zsh 自检能连续找到多个命令。失败无输出、垫片明确拒绝和重启前有匹配放行记录的调用不误报，换参数后重新检查 | `test/kernel/agent/commands/command-replay.test.ts` |
 | cr-02 | `omem setup shell-gate`，再运行一次，再 `--remove` | 第一次在 bash 的登录文件、`.bashrc`、`.zlogin`、`.zshrc` 末尾各写一段，四种 shell 的 PATH 第一项是命令垫片；第二次“已经有了”；删除后文件回到原样 | `test/kernel/agent/commands/shell-gate.test.ts`；本机实测 |
 | cr-03 | 假 CLI 改写一个相对路径的文本文件、新建一个二进制文件，然后重答 | 重答不执行命令，两个文件在本配置的临时目录里复原；超过 2 MB 的、没改过的不录 | `test/kernel/agent/commands/command-replay.test.ts` |
 | cr-04 | 插件给命令声明 `replay.ignoreOptions` 和 `replay.live`，重答时改了输出格式、改了区域 | 改格式仍命中录像；改区域的只读查询在期限内实跑一次，两个配置共用结果，标“实时查询”；超期、写操作、要审批的只记“当时没有这份数据”，不发卡 | `test/kernel/agent/commands/command-replay.test.ts` |

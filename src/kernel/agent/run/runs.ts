@@ -4,6 +4,8 @@ import { releaseRun } from "../backends/capacity.ts";
 import { finishCodeAssistantTurn, trySettleCodeChain } from "../../../loops/coding/tasks/code-chain.ts";
 import { timed } from "../../base/diagnostics/loop-monitor.ts";
 import { BACKUP_RUNS, backupOnly } from "../../base/node-mode.ts";
+import { RunSetupError, runSetupFault } from "../../runs/run-setup.ts";
+import { SandboxStartError } from "../sandbox/sandbox.ts";
 import { recordRunStart } from "./run-scope.ts";
 import type { App } from "../../../core/app.ts";
 import { enqueuePluginEvent } from "../../modules/plugins/hooks/event-store.ts";
@@ -565,6 +567,10 @@ function kick(app: App) {
         if (controller.signal.aborted && failure instanceof RunFailure) error = failure;
         const cancelled = controller.signal.aborted ? !(failure instanceof RunFailure) : error.message === "CANCELLED";
         run(app.db, "update runs set status=?, error=?, finished_at=? where id=?", cancelled ? "cancelled" : "failed", cancelled ? null : error.message, now(), r.id);
+        // Only a terminal failure, after any allowed fallback. Keep the reason typed for schedulers.
+        if (!cancelled && error instanceof SandboxStartError)
+          error = runSetupFault(app, "sandbox", error.message, { runId: r.id, role: "", kind: r.kind });
+        if (!cancelled && error instanceof RunSetupError) setRunOutput(app, r.id, { setupFault: error.fault });
         if (r.kind === "code") trySettleCodeChain(app, r.id);
         if (r.kind === "review" && typeof r.input.codeRunId === "string") trySettleCodeChain(app, r.input.codeRunId);
         settleWorkRound(app, r);

@@ -15,6 +15,8 @@
  * The host's own checks on every write are in checks.ts. docs/v2/context/wiki-verify.md.
  */
 import { cleanAsks } from "../search/asks.ts";
+import { RunSetupError } from "../../kernel/runs/run-setup.ts";
+import { SandboxStartError } from "../../kernel/agent/sandbox/sandbox.ts";
 import { stageResult } from "../../loops/coding/tasks/stage-results.ts";
 import { kindBrief } from "../../kernel/modules/plugins/catalog/formats.ts";
 import { aiText } from "../../kernel/agent/ai/model-names.ts";
@@ -233,6 +235,7 @@ async function check(ctx: RunContext, spaceId: string, task: string, readSpaces:
     } catch (e) {
       if (ctx.signal.aborted) throw e;
       error = truncate((e as Error).message, 120);
+      if (e instanceof RunSetupError || e instanceof SandboxStartError) return { got: null, ai, error, attempts: attempt };
     }
     const got = getRun(ctx.app, ctx.run.id).output.pageCheck as { findings: Finding[]; summary?: string } | null | undefined;
     if (got) return { got, ai, error: "" };
@@ -369,7 +372,7 @@ export async function writeAndVerify(ctx: RunContext) {
     const got = checked.got;
     if (!got) {
       // Published as it is and marked unchecked: the nightly audit takes such pages first (quality/audit.ts).
-      notes.push(checked.error ? `核对没有完成（试了 ${CHECK_ATTEMPTS} 次：${checked.error}）` : `核对没有完成（核对角色 ${CHECK_ATTEMPTS} 次都没有交结论）`);
+      notes.push(checked.error ? `核对没有完成（试了 ${checked.attempts ?? CHECK_ATTEMPTS} 次：${checked.error}）` : `核对没有完成（核对角色 ${CHECK_ATTEMPTS} 次都没有交结论）`);
       status = "unchecked";
       break;
     }
@@ -496,7 +499,7 @@ export function settleWikiRun(app: App, r: Run) {
   for (const p of g.pages) {
     const last = getRun(app, p.runs.at(-1)!);
     const finished = last.status === "done" && (last.output.stayQuiet || pageExists(app, g.spaceId, p.slug));
-    if (finished || last.status === "cancelled" || p.runs.length >= WRITE_ATTEMPTS) continue;
+    if (finished || last.status === "cancelled" || last.output.setupFault || p.runs.length >= WRITE_ATTEMPTS) continue;
     const again = createRun(app, { kind: "wiki-write", spaceId: g.spaceId, title: `重写：${p.title}（上次没有写成）`, input: { ...last.input, attempt: p.runs.length + 1, generation: g.id.startsWith("solo-") ? undefined : g.id }, parentId: last.parentId, userId: g.userId });
     p.runs.push(again.id);
     retried = true;
@@ -599,7 +602,8 @@ export function reportText(g: Generation, r: GenerationReport) {
   if (r.resolvedByAgent) lines.push(`写作时拿不准的 ${r.resolvedByAgent} 个问题已经查清，写进了页面。`);
   if (r.otherOpen) lines.push(`最后一轮核对还提了 ${r.otherOpen} 条意见没来得及改，记在各页右栏的“核对”里。`);
   if (r.unchecked.length) lines.push(`${r.unchecked.length} 页这次没有核对完（${r.unchecked.slice(0, 6).map(ref).join("、")}${r.unchecked.length > 6 ? " 等" : ""}），已经标成“没有核对完”，留给夜间抽检再核。`);
-  if (r.missing.length) lines.push(`${r.missing.length} 页试了 ${WRITE_ATTEMPTS} 次没写成：${r.missing.slice(0, 6).map((m) => `「${m.title}」（${m.reason}）`).join("；")}${r.missing.length > 6 ? " 等" : ""}。`);
+  const tried = r.missing.every(m => g.pages.some(p => p.slug === m.slug && p.runs.length >= WRITE_ATTEMPTS));
+  if (r.missing.length) lines.push(`${r.missing.length} 页${tried ? `试了 ${WRITE_ATTEMPTS} 次` : ""}没写成：${r.missing.slice(0, 6).map((m) => `「${m.title}」（${m.reason}）`).join("；")}${r.missing.length > 6 ? " 等" : ""}。`);
   if (r.notes.length) lines.push(r.notes.slice(0, 10).map((n) => `- ${n}`).join("\n"));
   if (r.questionsLeft) lines.push(`有 ${r.questionsLeft} 个点没查清，没有写进页面，留在[未决问题清单](${questionsLink(g.spaceId)})里：以后有人用到这几页时再确认，新材料里有答案时会补上。`);
   // A paragraph each: a line right after a list would be read as part of its last entry.

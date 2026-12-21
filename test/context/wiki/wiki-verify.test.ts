@@ -16,6 +16,10 @@ import { getRun } from "../../../src/kernel/agent/run/runs.ts";
 import { callTool, issueToolToken, toolContextForToken } from "../../../src/agents/tools.ts";
 import { listQuestions } from "../../../src/context/wiki/questions.ts";
 import { auditCandidates, qualityOverview, scheduleAudit } from "../../../src/context/sources/quality/audit.ts";
+import * as runner from "../../../src/kernel/agent/run/runner.ts";
+import { RunSetupError } from "../../../src/kernel/runs/run-setup.ts";
+import { SandboxStartError } from "../../../src/kernel/agent/sandbox/sandbox.ts";
+import { judgeRunSetup } from "../../../src/kernel/base/diagnostics/health.ts";
 import { testApp } from "../../helpers.ts";
 
 const app = testApp();
@@ -114,6 +118,26 @@ it("asks a checker that ended without a conclusion once more; still nothing, the
   // The nightly audit takes it first, though a writing run wrote it.
   expect(auditCandidates(app).find((c) => c.slug === "overview")).toMatchObject({ pipeline: "wiki-write", rank: 0, why: "写作时没有核对完" });
 }, 180000);
+
+it("核对缺工具只试一次，写作沙箱起不来时保留失败原因，不再自动重写", async () => {
+  const original = runner.runRole;
+  const turns = vi.spyOn(runner, "runRole").mockImplementation((a, input) => {
+    if (input.role === "wiki-checker") throw new RunSetupError("missing-tools", "缺少核对工具");
+    return original(a, input);
+  });
+  try {
+    const checked = await generate("g-setup", [{ slug: "overview", title: "概览" }]);
+    expect(checked.report!.unchecked).toHaveLength(1);
+    expect(turns.mock.calls.filter(([, input]) => input.role === "wiki-checker")).toHaveLength(1);
+    expect(pageChecks(app, "project", "overview")[0].notes.join()).toContain("试了 1 次");
+    turns.mockRejectedValue(new SandboxStartError("没有挂载工作目录"));
+    const failed = await generate("g-sandbox", [{ slug: "setup", title: "说明" }]);
+    expect(failed.pages[0].runs).toHaveLength(1);
+    expect(getRun(app, failed.pages[0].runs[0]).output.setupFault).toBe("sandbox");
+    expect(reportText(failed, failed.report!)).not.toContain("试了 2 次");
+    expect(judgeRunSetup(app).body).toContain("没有挂载工作目录");
+  } finally { turns.mockRestore(); }
+}, 60000);
 
 it("tries a planned page that was not written once more, then records it as missing without pushing", async () => {
   writeFileSync(checkFile, "pass");

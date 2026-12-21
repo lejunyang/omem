@@ -10,7 +10,7 @@ import { accessSync, constants, existsSync, mkdirSync, readFileSync, readdirSync
 import { delimiter, dirname, extname, isAbsolute, join } from "node:path";
 import { withAgentPath } from "../../../core/tools.ts";
 import { canonical, ownSandboxEnv, under, type OwnSandbox } from "../sandbox/own-sandbox.ts";
-import { bwrapArgs, privateTmpAlias, sandboxSupport, sandboxCommand, type SandboxAccount, type WorkspaceMounts } from "../sandbox/sandbox.ts";
+import { SandboxStartError, bwrapArgs, privateTmpAlias, sandboxSupport, sandboxCommand, type SandboxAccount, type WorkspaceMounts } from "../sandbox/sandbox.ts";
 import { HostedChild, prepareHostedSandbox, startHosted, type HostLaunch } from "./hosted.ts";
 import { commandPath, shownIn } from "../sandbox/mount-plan.ts";
 
@@ -163,7 +163,7 @@ export function launch(command: string, args: string[], opts: LaunchOptions & { 
   }
 }
 
-export class SandboxStartError extends Error {}
+export { SandboxStartError };
 
 /** bubblewrap reports mount/namespace setup errors on stderr before starting the backend. */
 export function sandboxStartError(account: SandboxAccount | undefined, stderr: string): Error | undefined {
