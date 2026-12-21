@@ -307,8 +307,7 @@ export async function runFrontDesk(ctx: RunContext) {
     const ownTurn = current.every(r => r.kind === "ask" && turnPerson(app, r) === person);
     const budget = Math.floor(SNAPSHOT_CHARS / work.length);
     const task = work.map(r => active(r) ? workSnapshot(app, thread.id, r, reader, person, budget) : `## ${r.kind === "ask" ? "对话轮" : "规则运行"}（${r.id}）已结束`).join("\n\n");
-    // A front reply only matters while the work goes on: once the last of it ends, its own answer is
-    // what the person reads, and a front still thinking is closed without a word.
+    // Stop the front when the last work ends. The author's unanswered messages still need a turn.
     const over = new AbortController();
     const watch = (e: { type: string; runId?: string }) => {
       if (e.type === "run" && current.some(r => r.id === e.runId) && !current.some(r => active(getRun(app, r.id)))) over.abort();
@@ -332,15 +331,21 @@ export async function runFrontDesk(ctx: RunContext) {
       answer = result.text.trim();
     } catch (e) {
       if (ctx.signal.aborted || isStopping()) throw e;
-      ctx.event("status", { text: over.signal.aborted ? "原来的工作已经结束，前台不再回应" : `前台回应没完成：${truncate((e as Error).message, 150)}` });
+      if (!over.signal.aborted) ctx.event("status", { text: `前台回应没完成：${truncate((e as Error).message, 150)}` });
     } finally { app.events.off("event", watch); }
     ctx.signal.throwIfAborted();
     if (!answer && !outcome().handedTo) {
       const { stoppedTurn, passedTo } = outcome();
       if (typeof stoppedTurn === "string") answer = stoppedTurn;
-      // The work is over: a message already passed on has become the next turn, which answers it itself.
-      else if (over.signal.aborted) return { silent: true };
-      else if (passedTo || work.length === 1 && work[0].kind === "ask" && isTurnAuthor(person, turnPerson(app, work[0]))) answer = await passToTurn(app, front);
+      else if (over.signal.aborted) {
+        // A transfer already has its own delivery path, even if the original turn never picked it up.
+        if (passedTo || !ownTurn) {
+          ctx.event("status", { text: "原来的工作已经结束，前台不再回应" });
+          return { silent: true };
+        }
+        handToAssistant(app, front, true);
+        ctx.event("status", { text: "原来的工作已经结束，发起人的补充已交给本会话的下一轮" });
+      } else if (passedTo || work.length === 1 && work[0].kind === "ask" && isTurnAuthor(person, turnPerson(app, work[0]))) answer = await passToTurn(app, front);
       // Nothing to say: no stock line. The person is waiting for the work's own answer either way.
       else return { silent: true };
     }
