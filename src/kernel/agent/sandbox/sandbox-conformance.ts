@@ -651,6 +651,9 @@ export function scheduleConformance(app: App) {
   if (scheduled.has(app)) return;
   scheduled.add(app);
   const warn = (error: unknown) => console.warn("[omem] 沙箱兼容矩阵没有跑成：" + (error as Error).message);
+  setInterval(() => {
+    void import("./sandbox-recovery.ts").then(m => m.recheckSandboxes(app)).catch(warn);
+  }, 60_000).unref();
   setTimeout(() => { void whenIdle(app, 30).then(() => runConformance(app)).catch(warn); }, 3 * 60_000).unref();
   setInterval(() => {
     void conformanceFingerprint(app).then(fingerprint => readReport(app)?.fingerprint === fingerprint ? undefined : whenIdle(app, 5).then(() => runConformance(app)))

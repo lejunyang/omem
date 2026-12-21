@@ -39,7 +39,8 @@ import { canonical, normalizeSandbox, shortPath, under } from "../sandbox/own-sa
 import { reportTrouble, type TroubleArea } from "../run/run-trouble.ts";
 import { addRunEvent } from "../run/runs.ts";
 import { grantAt, pathAccess, sandboxView, writableRoots, type SandboxView } from "../sandbox/sandbox-access.ts";
-import { offerSandboxGrant } from "../sandbox/sandbox-grants.ts";
+import { canGrantPath, credentialPath, credentialWrite, grantProblem, offerSandboxGrant } from "../sandbox/sandbox-grants.ts";
+import { beneficiaryFor } from "../../identity/run-subjects.ts";
 import type { ToolContext } from "../../tools/context.ts";
 
 export const TROUBLE_KINDS = ["no_login", "expired", "denied", "sandbox", "missing_tool"] as const;
@@ -258,6 +259,22 @@ async function sandboxReport(ctx: ToolContext, runId: string, a: TroubleReport, 
   const view = sandboxView(ctx.commandSandbox);
   addRunEvent(app, runId, "status", { text: `Agent 报告 ${program} 被沙箱挡住：${target}；${a.why}`.slice(0, 600), commandTrouble: { program, reason: "sandbox", target } });
   const isPath = target.startsWith("/") || target.startsWith("~");
+  if (isPath && (credentialPath(target) || credentialWrite(a.why) || credentialWrite(last?.output ?? ""))) {
+    // An unverified report can only prevent a grant. Check a login only for a matching
+    // failed command on the requester's own credential, never a borrowed one.
+    const entry = last?.plugin && credentialCommand(last.command, last.args);
+    let result = "";
+    if (last && entry && entry.method.kind === last.plugin && entry.method.check && last.holder === beneficiaryFor(ctx)
+      && last.code !== 0 && credentialWrite(last.output) && (!last.reason || last.reason === "failed")) {
+      const { checkCredential } = await import("../credentials/credentials.ts");
+      let checked: string | undefined;
+      await checkCredential(app, last.holder, entry.method.kind, { timeoutMs: 3000, remind: false, onChecked: state => { checked = state; } }).catch(() => {});
+      if (checked) result = checked === "logged-in" ? "凭据插件检查通过，请检查命令声明的可写状态目录。" : "凭据插件检查发现登录缺失或过期，请在账号页检查登录。";
+    }
+    const advice = result || "请在账号页检查登录，并核对凭据插件为这条命令声明的状态目录。";
+    troubleFor(app, runId, "sandbox", program, `${program} 访问凭据文件受阻。${advice}`, program);
+    return seen + "凭据由凭据插件管理，不申请挂载文件或上级目录。不要自行发起登录或重跑命令。" + advice;
+  }
   const host = isPath ? null : hostOf(target);
   const loopback = loopbackRefused(a, last, host);
   if (loopback) return seen + `连不上的是这台机器上的 omem（${loopback}），报的是 EPERM / EACCES：挡住它的是 Agent 后端自己的命令沙箱（它的工作区写入模式不让命令联网，连本机也不行），不是 omem 的沙箱或出网规则。` +
@@ -297,6 +314,8 @@ function blockedPath(ctx: ToolContext, runId: string, view: SandboxView, a: Trou
   if (got.access === "hidden" && got.by === "login")
     return head + "这是登录信息所在的位置，omem 有意不让 Agent 看到；不要绕开。要用这份登录的命令经 omem 运行（凭据插件或命令规则管的命令）。";
   const expanded = target.startsWith("~") ? join(view.home, target.slice(1)) : target;
+  const problem = grantProblem(target, a.why) ?? grantProblem(canonical(expanded));
+  if (problem) return head + problem;
   if (got.access === "hidden" && view.hiddenBySetting.some(h => canonical(expanded).startsWith(canonical(h))))
     return head + "这是本人在沙箱设置里隐藏的位置（设置 → 安全 → 沙箱），本人定的，不要绕开；需要的话告诉本人。";
   // The one setting that opens a place to a run: the owner's own sandbox lists extra writable folders.
@@ -306,8 +325,10 @@ function blockedPath(ctx: ToolContext, runId: string, view: SandboxView, a: Trou
     let path: string | null = null;
     try { path = normalizeSandbox({ mode: "off", writable: [dir], hidden: [] }, canonical(homedir()), canonical(app.home)).writable[0] ?? null; } catch { /* not a folder that may be opened */ }
     // Only inside HOME: a system folder made writable for agents is not a change to offer in passing.
-    if (path && got.access !== "hidden" && under(path, canonical(homedir()))) {
-      const asked = offerChange(app, runId, { kind: "writable", path },
+    if (path && got.access !== "hidden" && under(path, canonical(homedir())) &&
+        canGrantPath(app, { rawPath: path, home: view.home, access: "rw", masked: view.masked }).ok) {
+      const asked = offerChange(app, runId, { kind: "writable", path, requested: canonical(expanded),
+        subject: ctx.userId, spaceId: ctx.spaceId, profileId: ctx.agentProfile },
         `运行里的 ${program} 要${need === "write" ? "写" : "读"} ${shortPath(path)}，本人沙箱${got.access === "absent" ? "没有挂这个位置" : "只让读"}。要把它加进沙箱的可写目录吗？从下一轮起生效（设置 → 安全 → 沙箱里可以再改）。`);
       return head + `已问本人要不要把 ${shortPath(path)} 加进沙箱的可写目录${asked === "again" ? "（之前问过，还在等回答）" : ""}，同意后从下一轮起生效。这一轮先把文件写到可写的地方，或先做别的。`;
     }
@@ -316,7 +337,7 @@ function blockedPath(ctx: ToolContext, runId: string, view: SandboxView, a: Trou
   // ask the owner once and keep the answer as a scoped sandbox grant for the next run.
   const subject = ctx.userId;
   const offered = offerSandboxGrant(app, {
-    runId, subject, spaceId: ctx.spaceId, path: expanded, need, program, why: a.why,
+    runId, subject, spaceId: ctx.spaceId, profileId: ctx.agentProfile, path: expanded, need, program, why: a.why,
     home: view.home, masked: view.masked,
   });
   if (offered === "asked" || offered === "again")
@@ -348,7 +369,8 @@ function blockedHost(ctx: ToolContext, runId: string, view: SandboxView, host: s
   return `默认的出网策略不允许访问 ${host}。已问本人要不要加一条规则允许它${asked === "again" ? "（之前问过，还在等回答）" : ""}，同意后再试；这一轮先做别的，不要换地址或方式绕开。`;
 }
 
-type Change = { kind: "writable"; path: string } | { kind: "egress"; host: string };
+type Change = { kind: "writable"; path: string; requested: string; subject: string; spaceId?: string | null; profileId?: string | null }
+  | { kind: "egress"; host: string };
 const HANDLER = "command-trouble-setting";
 
 /** Ask the owner once whether to make exactly this change; "again" when the same question is still open. */
@@ -357,7 +379,9 @@ function offerChange(app: App, runId: string, change: Change, question: string):
   if (one(app.db, "select 1 from asks where status = 'pending' and json_extract(context, '$.handler') = ? and json_extract(context, '$.key') = ? limit 1", HANDLER, key)) return "again";
   createAsk(app, { runId, conversationId: null, userId: OWNER, question,
     options: [{ label: change.kind === "writable" ? "加进可写目录" : "允许访问" }, { label: "不用" }], allowText: false,
-    context: { handler: HANDLER, key, change } });
+    context: { handler: HANDLER, key, change, ...(change.kind === "writable" && {
+      subject: change.subject, spaceId: change.spaceId, profileId: change.profileId,
+    }) } });
   return "asked";
 }
 
@@ -367,11 +391,19 @@ registerAskHandler(HANDLER, async (app, ask, context) => {
   let result: string;
   if (change.kind === "writable") {
     const box = app.config.agents.ownSandbox;
+    const decision = canGrantPath(app, { rawPath: change.path, access: "rw", home: homedir() });
+    if (!decision.ok || decision.path !== change.path || !change.requested || grantProblem(change.requested)
+      || canonical(change.requested) !== change.requested || directoryOf(change.requested) !== change.path) {
+      run(app.db, "update asks set result = ? where id = ?", "没有开放目录。原申请的路径已变化或不符合授权条件。", ask.id);
+      return;
+    }
     const [path] = normalizeSandbox({ ...box, writable: [change.path], hidden: [] }, canonical(homedir()), canonical(app.home)).writable;
     if (!path) return;
     if (!box.writable.includes(path)) box.writable.push(path);
     saveConfig(app.config, app.home);
-    result = `已把 ${shortPath(path)} 加进本人沙箱的可写目录，下一轮起生效；要改在 设置 → 安全 → 沙箱`;
+    const checked = await import("../sandbox/sandbox-check.ts").then(m => m.checkGrantChange(app, { askId: ask.id, runId: ask.runId })).catch(() => "failed");
+    result = `已把 ${shortPath(path)} 加进本人沙箱的可写目录。` + (checked === "failed" ? "预检失败，请在设置 → 安全 → 运行的沙箱检查。" :
+      checked === "ok" ? "沙箱预检通过，下一轮起生效。" : "下一轮运行启动时检查挂载。");
   } else {
     const id = `egress-allow/${change.host}`;
     if (!currentRules(app).some(r => r.id === id))

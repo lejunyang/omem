@@ -61,7 +61,7 @@ export function commandExists(command: string) {
 
 /** `sandbox`: run for one user's own account, inside bubblewrap (agents/sandbox.ts); the profile carries it (`accountOf`). */
 /** `host`: start it under an agent host that keeps it running through a restart of omem (agents/hosted.ts). */
-type LaunchOptions = { cwd: string; baseEnv?: NodeJS.ProcessEnv; directOnly?: boolean; env?: NodeJS.ProcessEnv; ownSandbox?: OwnSandbox; sandbox?: SandboxAccount; workspace?: WorkspaceMounts; host?: HostLaunch };
+type LaunchOptions = { cwd: string; baseEnv?: NodeJS.ProcessEnv; directOnly?: boolean; env?: NodeJS.ProcessEnv; ownSandbox?: OwnSandbox; sandbox?: SandboxAccount; workspace?: WorkspaceMounts; host?: HostLaunch; sandboxProbe?: boolean };
 export function launch(command: string, args: string[], opts: LaunchOptions & { stdin: "ignore" | number }): Omit<ChildProcessWithoutNullStreams, "stdin"> & { stdin: null };
 export function launch(command: string, args: string[], opts: LaunchOptions & { stdin?: "pipe" }): ChildProcessWithoutNullStreams;
 export function launch(command: string, args: string[], opts: LaunchOptions & { stdin?: "pipe" | "ignore" | number }) {
@@ -119,7 +119,17 @@ export function launch(command: string, args: string[], opts: LaunchOptions & { 
         ...bwrapArgs({ ...plan, masked: [...(plan.masked ?? []), ...desktopPrivate], dataView: view && { source: view.dir, path: box.data }, overlay: layer?.overlay, workLayer: box.workLayer, commandMounts: commands, network: box.network, cwd, command: box.network ? canonical(resolved.file) : resolved.file, args: [...resolved.prefix, ...args] }, ...configFiles) };
     } else boxed = opts.sandbox ? sandboxCommand(resolved, args, { ...runEnv, PATH: env.PATH }, opts.cwd, { ...opts.sandbox, masked: [...(opts.sandbox.masked ?? []), ...desktopPrivate] }, opts.workspace, base, ...configFiles) : null;
     // Read-only config pipes start at fd 3. Pinned mount descriptors follow them.
-    const configs = (boxed?.configs ?? []).map(path => path.endsWith("/.npmrc") ? sandboxNpmrc(path) : sandboxGitConfig(path));
+    if (opts.sandboxProbe) {
+      if (!boxed || host || args.length) throw new Error("预检只能在本机沙箱内运行");
+      // Keep the exact bind, mask and chdir operations. Never run the backend or
+      // egress relay, pass a token, or commit the probe's mount points to HOME.
+      const end = boxed.args.lastIndexOf("--");
+      if (end < 0) throw new Error("预检缺少沙箱命令边界");
+      boxed.args.splice(end + 1, Infinity, "/bin/true");
+      boxed.env = { PATH: "/usr/bin:/bin" };
+    }
+    for (const grant of opts.ownSandbox?.grants ?? opts.workspace?.grants ?? []) boxed?.pinned.add(grant.path);
+    const configs = (boxed?.configs ?? []).map(path => opts.sandboxProbe ? "" : path.endsWith("/.npmrc") ? sandboxNpmrc(path) : sandboxGitConfig(path));
     const start = (argv: string[], fds: number[]) => {
       const feed = (child: { stdio: unknown[] }) => configs.forEach((config, i) => {
         const input = child.stdio[3 + i] as Writable;
@@ -143,7 +153,7 @@ export function launch(command: string, args: string[], opts: LaunchOptions & { 
       const saveHome = layer?.close;
       if (saveHome) child.once("close", () => {
         try {
-          if (saveHome()) opts.ownSandbox?.onSandboxStatus?.("同一身份有并发 HOME 修改，重叠路径采用后结束运行的改动。");
+          if (saveHome(opts.sandboxProbe)) opts.ownSandbox?.onSandboxStatus?.("同一身份有并发 HOME 修改，重叠路径采用后结束运行的改动。");
         } catch (error) { opts.ownSandbox?.onSandboxStatus?.("保存 HOME 层失败：" + (error as Error).message); }
       });
       feed(child);
@@ -157,7 +167,7 @@ export function launch(command: string, args: string[], opts: LaunchOptions & { 
     else {
       homeView?.close();
       view?.close();
-      layer?.close();
+      layer?.close(opts.sandboxProbe);
     }
     throw error;
   }

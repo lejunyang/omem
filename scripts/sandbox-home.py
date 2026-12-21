@@ -300,7 +300,7 @@ def main():
             run = Path(req["run"])
             if run.parent != folder or not run.name.startswith("run-"):
                 raise ValueError("身份层运行目录不匹配")
-            applied = (run / "epoch").read_text() == epoch.read_text() and changed(run)
+            applied = not req.get("discard") and (run / "epoch").read_text() == epoch.read_text() and changed(run)
             concurrent = applied and (run / "base").read_text() != current
             if applied:
                 new = "gen-" + uuid.uuid4().hex

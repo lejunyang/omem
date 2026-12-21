@@ -17,6 +17,7 @@ import { networkEnvironment } from "./network-policy.ts";
 import { backendHosts, egressPolicy } from "./egress-policy.ts";
 import { operationWho } from "../commands/operation-policy.ts";
 import { startProxy, type HostUsage, type Refusal } from "./egress-proxy.ts";
+import { verifySandboxLaunch, type AgentLaunchScope } from "../sandbox/sandbox-recovery.ts";
 
 /** A host a run's proxy refused (`host` with its port, `name` without): the latest refusal (`at`), whose run it was (`member`) and which proxy. */
 export type Denial = Refusal & { host: string; name: string; at: number; member: string; source: "agent" | "executor" };
@@ -81,15 +82,21 @@ export function summarize(app: App, runId: string, hosts: HostUsage[]) {
 }
 
 export async function launchRun<T extends Pick<ChildProcess, "once">>(profile: AgentProfile,
-  req: { app?: App; ownSandbox?: OwnSandbox; source?: "executor"; desktop?: boolean; context?: ToolContext; mcp?: McpAccess; runId?: string | null; signal?: AbortSignal; hostLaunch?: import("../host/hosted.ts").HostLaunch }, start: (account?: SandboxAccount, ownSandbox?: OwnSandbox) => T) {
+  req: AgentLaunchScope & { source?: "executor"; desktop?: boolean; context?: ToolContext; mcp?: McpAccess; hostLaunch?: import("../host/hosted.ts").HostLaunch }, start: (account?: SandboxAccount, ownSandbox?: OwnSandbox) => T) {
   const account = accountOf(profile);
   const app = req.app;
   // Tool-less model calls still use the guarded entry points, which require a token.
   const guarded = app && !req.context && !req.mcp && (account || req.ownSandbox)
     ? (await import("../commands/command-gate.ts")).commandGateDir(app, true) : undefined;
-  const launch = (network?: SandboxNetwork) => {
+  const launch = async (network?: SandboxNetwork) => {
     const extra = { ...(guarded && { guarded }), ...(network && { network }) };
-    return start(account && { ...account, ...extra }, req.ownSandbox && { ...req.ownSandbox, ...extra });
+    const member = account && { ...account, ...extra }, own = req.ownSandbox && { ...req.ownSandbox, ...extra };
+    if (!req.source && req.workspace && (member || own)) {
+      await verifySandboxLaunch(profile, req, member, own);
+      req.signal?.throwIfAborted();
+      if (app && req.mcp && !toolContextForToken(app, req.mcp.token)) throw new Error("本次运行的工具令牌已失效");
+    }
+    return start(member, own);
   };
   if (!app || (!req.desktop && !egressRequested(app.config, profile, !!req.ownSandbox))) return launch();
   const support = egressSupport();
@@ -115,7 +122,7 @@ export async function launchRun<T extends Pick<ChildProcess, "once">>(profile: A
     const envProxy = { ...profile.env, ...networkEnvironment(app, profile) };
     if (req.hostLaunch) {
       req.hostLaunch.egress = { socket, dir, home: app.home, inspect, env: envProxy, callback: callback && { origin: callback.origin, token: callback.token } };
-      return launch({ socket, secrets: join(app.home, "secrets"), bundle: tls?.bundle, callbackPort: callback ? Number(new URL(callback.origin).port || 80) : undefined });
+      return await launch({ socket, secrets: join(app.home, "secrets"), bundle: tls?.bundle, callbackPort: callback ? Number(new URL(callback.origin).port || 80) : undefined });
     }
     function upstreamProxy(protocol: string) {
       const key = protocol === "https:" ? "HTTPS_PROXY" : "HTTP_PROXY";
@@ -159,7 +166,7 @@ export async function launchRun<T extends Pick<ChildProcess, "once">>(profile: A
     req.signal?.throwIfAborted();
     req.signal?.addEventListener("abort", close, { once: true });
     const network = { socket, secrets: join(app.home, "secrets"), bundle: tls?.bundle, callbackPort: callback ? Number(new URL(callback.origin).port || 80) : undefined };
-    const child = launch(network);
+    const child = await launch(network);
     child.once("close", close);
     child.once("error", close);
     return child;

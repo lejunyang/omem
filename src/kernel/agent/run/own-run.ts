@@ -118,7 +118,11 @@ export function ownRun(app: App, profile: AgentProfile, cwd: string, readOnly: b
   const split = overlay.ok && splitHomeNote(box.home, [...box.plan.hide, ...(box.masked ?? [])]);
   return { box, note: (overlay.ok ? "HOME 的修改保存在本身份层。" + (split || "") : "HOME 只读：" + overlay.reason + "。") + "在 omem 沙箱里。可写：" + [...box.plan.rw.map(p => shortPath(p, box.home)), "/tmp（本轮临时目录）"].join("、") + "。"
     + (layered ? "工作目录只读：本轮在里面写的东西不落盘、结束即丢。" : "")
-    + (box.grantMissing?.length ? `本人授权但这台机器上不存在的目录本轮跳过：${box.grantMissing.map(p => shortPath(p, box.home)).join("、")}。` : "") };
+    + (box.grantMissing?.length ? `本轮跳过这台机器上不存在的授权路径。${box.grantMissing.map(p => shortPath(p, box.home)).join("、")}。` : "") };
+}
+
+export function sandboxExecutable(profile: AgentProfile) {
+  return profile.transport === "doubao-cli" ? doubaoExecutable(profile) : profile.command;
 }
 
 function planRun(app: App, profile: AgentProfile | undefined, cwd: string, readOnly: boolean, runId: string | null | undefined, context: MountContext, settings: App["config"]["agents"]["ownSandbox"], stateLayout = backendState(profile, app.config.agents.profiles)): OwnSandbox {
@@ -167,16 +171,18 @@ function planRun(app: App, profile: AgentProfile | undefined, cwd: string, readO
     throw new Error("工作目录位于 omem 私有数据内，不能挂回沙箱");
   if (!readOnly && ([home, data, "/tmp"].some(p => under(p, dir)) || dir === "/"))
     throw new Error("工作目录范围太大，不能在本人沙箱中授予写权限");
-  const exe = profile?.transport === "doubao-cli" ? doubaoExecutable(profile) : profile?.command;
+  const exe = profile && sandboxExecutable(profile);
   const program = exe ? resolveCommand(exe, withAgentPath({ ...process.env, ...profile?.env, ...context.env })) : null;
   // Card-approved mounts for this user/space (sandbox-grants.ts): re-checked against the login layout now.
   // The synthetic "example" run of the status page must not count hits.
   // A restricted run (a guest's turn, a shadow, a read-only investigation) gets none: the owner approved them for ordinary runs.
   const grants = context.restricted ? { ro: [], rw: [], missing: [], grants: [], skipped: [] } : applyGrants(app, { userId: context.userId ?? runUser(app, runId ?? null), spaceId: context.spaceId ?? null,
-    runId: runId && runId !== "example" ? runId : null, home, masked });
-  const planned = ownMounts({ ...box, grantRo: grants.ro, grantRw: grants.rw, grants: grants.grants, grantMissing: grants.missing },
-    dir, context.workspace?.(readOnly), context.inbox, program);
-  return { ...box, grantRo: grants.ro, grantRw: grants.rw, grants: grants.grants, grantMissing: grants.missing, plan: planned };
+    home, masked });
+  const workspace = context.workspace?.(readOnly);
+  const planned = ownMounts({ ...box, grantRo: grants.ro, grantRw: grants.rw }, dir, workspace, context.inbox, program);
+  const minimalPlan = grants.grants.length || box.writable.length
+    ? ownMounts({ ...box, writable: [] }, dir, workspace, context.inbox, program) : undefined;
+  return { ...box, grantRo: grants.ro, grantRw: grants.rw, grants: grants.grants, grantMissing: grants.missing, plan: planned, minimalPlan };
 }
 
 export function sandboxStatus(app: App, config = app.config) {

@@ -6256,6 +6256,9 @@ PATH 上 aad 先找到的是 osdk 的 shim（在宿主上能用）时，执行�
 | 不能授权的位置 | `~/.ssh` 这类登录位置和它的上级（`~/.config`）、下级，指向登录目录的符号链接，凭据插件的状态目录，隐藏目录，omem 数据目录和成员账号目录，HOME 根，`/`，`/proc`，主机 `/tmp`：不发卡，只说明原因。读写授权对 `/etc` 这类系统目录拒绝 | 同上 |
 | 授权后改了登录声明 | 把已授权的目录声明成登录路径，下一轮这条授权被跳过，记录还在、可以撤销 | 同上 |
 | 目录不存在 | 本轮跳过该路径，本人沙箱在运行开头说明，成员沙箱记一条运行事件。目录补建后下一轮挂上。路径缺失、生效或撤销时，成员的 Agent 都能进入原工作目录，受保护命令保留原有读写范围 | 同上 |
+| 临时文件与凭据 | 本人和成员报告临时文件或凭据写入失败，均不发开放路径的卡。旧卡不能批准临时文件。只有本人凭据的实际失败记录与插件相符时才检查登录 | `test/kernel/agent/commands/command-trouble.test.ts`、`test/kernel/agent/credentials/credential-report.test.ts`、`test/kernel/agent/sandbox/sandbox-grants.test.ts` |
+| 沙箱自动恢复 | 批准后立即试挂载，不记命中。附加挂载失败时只启动一次任务，受保护命令也去掉附加权限。去掉只读挂载会扩大写权限时停止。预检时撤销授权或取消运行均生效 | `test/kernel/agent/sandbox/sandbox-recovery.test.ts` |
+| 相同沙箱持续失败 | 相同配置连续两次因同一问题失败，暂停一分钟。其他工作目录可用。定期探测通过后恢复，隔离能力检测失败也可重新检测 | 同上 |
 | 成员沙箱启动失败 | 同一后端配置有多个候选模型时，本轮只尝试启动一次。对话和后台任务仍可换到其他允许的后端 | `test/kernel/agent/accounts/member-ai.test.ts`、`test/kernel/agent/accounts/agent-accounts.test.ts` |
 | 撤销 | `DELETE /api/security/sandbox/grants/:id` 后下一轮不再挂载，审计有 `sandbox.grant.revoke`；成员会话调这两个接口 403 | 同上 |
 | 受限的运行 | 访客轮次报告沙箱挡路径直接被拒、不发卡；访客轮次和影子运行不带本人的授权挂载 | `test/kernel/agent/commands/command-trouble.test.ts` |
