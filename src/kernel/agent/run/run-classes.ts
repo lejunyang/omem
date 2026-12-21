@@ -16,7 +16,7 @@ export const runClasses = {
 } satisfies Record<string, { name: string; description: string; kinds: string[]; roles: string[] }>;
 export type RunClass = keyof typeof runClasses;
 export const classIds = Object.keys(runClasses) as RunClass[];
-export const internalKinds = ["probe", "replay", "replay-arm", "eval", "eval-arm"];
+export const internalKinds = ["probe", "queries-preview", "replay", "replay-arm", "eval", "eval-arm"];
 export function runClass(kind?: string, role?: string, declared?: RunClass): RunClass | undefined {
   if (kind && internalKinds.includes(kind)) return undefined;
   if (declared) return declared;

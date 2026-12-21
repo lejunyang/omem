@@ -181,6 +181,7 @@ export const runKindLabel: Record<string, string> = {
   "problem-follow": "在跟的问题",
   "first-look": "帮你回复",
   probe: "预查",
+  "queries-preview": "试查共享查询",
   "item-takeover": "接手下一步",
   "flow-reconcile": "流程对账",
   "flow-blocker-check": "卡点复核",

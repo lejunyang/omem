@@ -14,7 +14,7 @@ import UiSegmented from "../../../ui/UiSegmented.vue";
 import UiSelect, { type SelectOption } from "../../../ui/UiSelect.vue";
 import { confirmDialog, promptDialog } from "../../../lib/dialog";
 import { relTime, toast } from "../../../store";
-import { hasPerm } from "../../../lib/caps";
+import { hasPerm, moduleOn } from "../../../lib/caps";
 import { endedMessage, endedText, expiryLabel, isEnded, type EndedGrant, type EndReason } from "../lib/remote-grants";
 import { canShowRemote, canStartRemote, deviceLine, deviceName, expiresIn, kindIcon, remoteKinds, type DeviceTool, type RemoteKind } from "../lib/devices";
 import { type Session, useRemoteViewer } from "../lib/remote-viewer";
@@ -641,6 +641,7 @@ const counts = (r: Recording) => {
               <div class="muted small">{{ r.kind === "browser" ? "浏览器" : "桌面" }} · {{ relTime(r.createdAt) }} · {{ counts(r) }}<span v-if="r.skill"> · 技能 {{ r.skill }}</span></div>
             </div>
             <div v-if="r.status === 'done'" class="row acts">
+              <router-link v-if="moduleOn('queries') && machine" class="btn ghost sm" :to="{path: '/account', query: {recording: r.id}}">创建查询</router-link>
               <button class="btn ghost sm" title="交给助手整理成技能" @click="organize(r)"><Icon name="sparkles" :size="13" />整理</button>
             </div>
           </div>

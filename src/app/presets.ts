@@ -10,7 +10,7 @@ import { moduleList } from "./module-list.ts";
 
 const moduleIds = [
   "skills", "memory", "wiki", "work", "learn", "insights", "improve", "profiles", "studies", "designs",
-  "mocks", "uidesign", "metrics", "items", "lines", "flows", "rules", "mentions", "situations", "coding", "intake", "supervise", "emulator",
+  "mocks", "uidesign", "metrics", "items", "lines", "flows", "rules", "mentions", "situations", "coding", "intake", "supervise", "emulator", "queries",
 ] as const;
 const contextIds = [
   "sources", "chats", "people", "pages", "memory", "definitions", "metrics", "search", "items", "lines",
@@ -47,7 +47,7 @@ type Preset = {
 const schedules = (...enabled: BusinessId[]): Preset["schedules"] =>
   businessIds.map(id => ({ id, kind: id, enabled: enabled.includes(id) }));
 const coreContext = ["sources", "search", "asks"] as const;
-const workModules = ["memory", "wiki", "skills", "items", "lines", "work", "profiles", "rules", "situations", "intake", "supervise"] as const;
+const workModules = ["memory", "wiki", "skills", "items", "lines", "work", "profiles", "rules", "situations", "intake", "supervise", "queries"] as const;
 const workContext = [...coreContext, "chats", "people", "pages", "memory", "definitions", "items", "lines", "work", "skills", "agents", "cases"] as const;
 
 export const presets = [

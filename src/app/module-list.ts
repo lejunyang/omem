@@ -23,6 +23,7 @@ import { designsModule } from "../loops/designs/module.ts";
 import { uidesignModule } from "../loops/uidesign/module.ts";
 import { larkModule } from "../adapters/channels/lark/module.ts";
 import { emulatorModule } from "../adapters/remote/emulator/module.ts";
+import { queriesModule } from "../adapters/remote/queries/module.ts";
 import { telegramModule } from "../adapters/channels/telegram/module.ts";
 import { rulesModule } from "../loops/rules/module.ts";
 import { onebotModule } from "../adapters/channels/onebot/module.ts";
@@ -33,7 +34,7 @@ import { codingModule } from "../loops/coding/module.ts";
 
 import { superviseModule } from "../loops/supervise/module.ts";
 
-export const moduleList: readonly ModuleManifest[] = [skillsModule, memoryModule, wikiModule, workModule, learnModule, insightsModule, improveModule, profilesModule, studiesModule, designsModule, mocksModule, uidesignModule, emulatorModule, larkModule, telegramModule, onebotModule, metricsModule, itemsModule, linesModule, flowsModule, rulesModule, mentionsModule, situationsModule, codingModule, intakeModule, superviseModule];
+export const moduleList: readonly ModuleManifest[] = [skillsModule, memoryModule, wikiModule, workModule, learnModule, insightsModule, improveModule, profilesModule, studiesModule, designsModule, mocksModule, uidesignModule, emulatorModule, queriesModule, larkModule, telegramModule, onebotModule, metricsModule, itemsModule, linesModule, flowsModule, rulesModule, mentionsModule, situationsModule, codingModule, intakeModule, superviseModule];
 
 // Whichever loads first, this list or the host: the host takes the list from here once both are loaded.
 announceModules(moduleList);
