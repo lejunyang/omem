@@ -23,6 +23,13 @@ it.skipIf(!support.ok)("成员账号的沙箱看得到本次运行的临时目�
     mkdirSync(member.home, { recursive: true });
     const cwd = join(app.home, "workspaces", "sample");
     mkdirSync(cwd, { recursive: true });
+    // An explicit workspace must not implicitly grant access to the rest of the hidden data tree.
+    const prepare = (rw: string[]) => sandboxCommand({ file: "/bin/true", prefix: [] }, [], {}, cwd, member, { ro: [], rw });
+    expect(() => prepare([])).toThrow("没有挂载工作目录");
+    const child = join(cwd, "child");
+    mkdirSync(child);
+    expect(() => prepare([child])).not.toThrow();
+    expect(() => prepare([cwd])).not.toThrow();
     const scratch = join(app.runsDir, "r1", "scratch");
     const file = join(scratch, "files", "shot.jpg");
     const cat = (env: Record<string, string>) => {

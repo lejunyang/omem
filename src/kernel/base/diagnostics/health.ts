@@ -277,7 +277,7 @@ export function searchStages(app: App, hours = 24, now = Date.now()) {
 // ---- judging -----------------------------------------------------------------------------------------
 
 export type AlertKind = "loop" | "search" | "crash" | "memory" | "collect" | "tool" | "run-setup" | "sql-driver" | "command-gate-bypass" | "page-probe" | "send-budget";
-type Open = { id: string; since: string; good: number; last: string; lanes?: Verdict["lanes"] };
+type Open = { id: string; since: string; lastSeen?: string; good: number; last: string; lanes?: Verdict["lanes"] };
 const ALERTS_KEY = "health_alerts";
 const loadAlerts = (app: App): Partial<Record<AlertKind, Open>> => JSON.parse(one<{ value: string }>(app.db, "select value from kv where key = ?", ALERTS_KEY)?.value ?? "{}");
 const saveAlerts = (app: App, a: Partial<Record<AlertKind, Open>>) =>
@@ -420,6 +420,7 @@ export function applyVerdicts(app: App, verdicts: Verdict[], goodFor: number, op
             open[v.kind] = { ...cur, id: n.id, last: v.body };
           }
         }
+        if (v.kind === "command-gate-bypass") open[v.kind]!.lastSeen = new Date().toISOString();
         if (v.lanes) open[v.kind]!.lanes = v.lanes;
       } else if (cur && ++cur.good >= goodFor) {
         notifyHost(app, { title: `已恢复：${v.title.replace(/^omem /, "")}`, body: `${localStamp(cur.since, app.config.timezone, { short: true })} 提醒的问题，最近 ${goodFor} 次检查都正常了。`, link: LINK, plain: true, replaces: cur.id, tone: "done", urgency: "silent" });
@@ -499,6 +500,9 @@ export function startHealth(app: App, opts: { now?: () => number } = {}) {
 export function healthReport(app: App, now = Date.now()) {
   const open = loadAlerts(app);
   const alerts = Object.entries(open).flatMap(([kind, a]) => {
+    // A missing receipt is an event, not a continuously probed condition. Keep the incident
+    // and audit history, but do not mark the service degraded forever on one observation.
+    if (kind === "command-gate-bypass" && now - Date.parse(a!.lastSeen ?? a!.since) >= 86400_000) return [];
     if (kind === "run-setup") {
       const current = judgeRunSetup(app, now);
       return current.bad ? [{ kind, since: a!.since, title: current.title, body: current.body }] : [];

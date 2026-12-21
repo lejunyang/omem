@@ -17,7 +17,7 @@ import { delimiter, dirname, join } from "node:path";
  */
 
 export { egressRelayPath, bwrapArgs, privateTmpAlias, installRoot, omemInstallDir } from "./mount-plan.ts";
-import { accountMountPlan, bwrapArgs, commandPath, under as inside } from "./mount-plan.ts";
+import { accountMountPlan, bwrapArgs, commandPath, shownIn, under as inside } from "./mount-plan.ts";
 
 /**
  * The clash check between a backend's own login state and the command logins plugins declare
@@ -27,6 +27,8 @@ import { accountMountPlan, bwrapArgs, commandPath, under as inside } from "./mou
  */
 let backendStateCheck: ((backend: string, home: string, paths: string[]) => void) | undefined;
 export function setBackendStateCheck(check: typeof backendStateCheck) { backendStateCheck = check; }
+
+export class SandboxStartError extends Error {}
 
 export type SandboxSupport = { ok: boolean; bwrap?: string; version?: string; reason?: string };
 
@@ -219,6 +221,12 @@ export function sandboxCommand(resolved: { file: string; prefix: string[] }, arg
   if (!s.ok || !s.bwrap) throw new Error(`这台机器不能按账号启动 Agent：${s.reason ?? "没有 bubblewrap"}`);
   if (acct.backendState) backendStateCheck?.(acct.backend, acct.home, acct.backendState.map(rel => join(acct.home, rel)));
   const { plan, hide, nodeBin } = accountMountPlan(resolved, args, runEnv, cwd, acct, workspace);
+  // Only reject a provably absent cwd. A mount point, a pool link or a private directory
+  // can create the cwd (or one of its children) inside a hidden tree. Never grant it here.
+  const created = [...hide, ...plan.ro, ...plan.rw, ...(plan.privateDirs ?? []),
+    ...(plan.links ?? []).map(l => l.path), ...(plan.pointers ?? []).map(p => p.path)];
+  if (hide.some(p => p !== "/tmp" && inside(plan.cwd, p)) && !shownIn(plan)(plan.cwd) && !created.some(p => inside(p, plan.cwd)))
+    throw new SandboxStartError("成员沙箱没有挂载工作目录，请检查空间目录和工作区挂载");
   return {
     file: s.bwrap,
     ...bwrapArgs(plan, ...configFiles),

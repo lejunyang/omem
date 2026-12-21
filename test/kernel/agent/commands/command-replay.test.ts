@@ -127,6 +127,7 @@ printf 'REAL %s\\n' "$*"
       stop();
     }
     expect(healthReport(app).alerts).toContainEqual(expect.objectContaining({ kind: "command-gate-bypass" }));
+    expect(healthReport(app, Date.now() + 86400_000).alerts.some(a => a.kind === "command-gate-bypass")).toBe(false);
     stopSeen();
   });
 
@@ -141,7 +142,14 @@ printf 'REAL %s\\n' "$*"
     try {
       expect(await commandGateCheck(app)).toMatchObject({ status: "warning", mismatched: ["acmectl"] });
       writeFileSync(bash, `#!/bin/sh\nshift\nexec /bin/sh -c "$@"\n`, { mode: 0o755 });
-      expect(await commandGateCheck(app)).toMatchObject({ status: "ok" });
+      // zsh's special path array is tied to PATH. Check more than one name, including in zsh.
+      const extra = join(commandGateDir(app)!, "secondctl");
+      writeFileSync(extra, "#!/bin/sh\n", { mode: 0o755 });
+      try {
+        if (existsSync("/usr/bin/zsh"))
+          writeFileSync(join(dir, "zsh"), '#!/bin/sh\nshift\nexec /usr/bin/zsh -f -c "$@"\n', { mode: 0o755 });
+        expect(await commandGateCheck(app)).toMatchObject({ status: "ok" });
+      } finally { rmSync(extra, { force: true }); }
     } finally { process.env.PATH = previous; }
   });
 
@@ -286,8 +294,10 @@ describe("command gate bypass watch", () => {
       sawCommandGate(app, id, "acmectl");
       call("retry", "completed");
       expect(warnings()).toHaveLength(0);
-      call("missing1", "completed");
-      call("missing2", "completed");
+      addRunEvent(app, id, "tool", { id: "piped", kind: "execute", input: { command: "acmectl list | head" }, status: "completed" });
+      expect(warnings()).toHaveLength(0);
+      addRunEvent(app, id, "tool", { id: "piped2", kind: "execute", input: { command: "acmectl list | head" }, status: "completed" });
+      expect(warnings()[0]?.data).toMatchObject({ text: expect.stringContaining("末尾的程序成功") });
       expect(warnings()).toHaveLength(1);
     } finally { app.db.close(); rmSync(app.home, { recursive: true, force: true }); }
   });
