@@ -39,7 +39,11 @@
 ## 5. 验证与交付
 
 - 新代码不要再加直接开数据库连接的地方；SQL 一律经 `src/core/db.ts` 的入口函数，不直接 `prepare` / `exec`。新的 SQL 尽量用标准写法；SQLite 特有写法的数量由 `test/kernel/db/dialect/sql-inventory.test.ts` 管着，原因见 `docs/v2/kernel/db/external-services.md`。
-- SQLite 的核心迁移从第 296 版[基线](kernel/db/external-services.md#sqlite-基线与升级)接着编号。下一版写在 `src/kernel/db/migrations/0297.ts`，只在 `src/core/db.ts` 的 `migrations` 末尾追加。当前结构版本 `SCHEMA_VERSION` 等于 `BASELINE_VERSION + migrations.length`。
+- 改了大表查询，先跑 `node scripts/sql-plan-guard.ts`。`pnpm run check` 也会在空的 SQLite 内存库里对能静态还原的查询跑 `EXPLAIN QUERY PLAN`。材料、消息、运行等表新增全表或整索引扫描、附件只按来源查、生成计划失败，都会报出位置和 SQL。
+  - 先看索引实际用了哪几列。例如，按材料取附件要用到 `target`，只用 `origin` 也会显示 `SEARCH`。确实要遍历全库时，说明为什么、怎样避免阻塞主线程，再用 `node scripts/sql-plan-guard.ts --update-baseline` 更新基线，逐条检查差异并在提交里写明原因。
+  - 动态拼出的 SQL 用虚构数据录制。在改动前后各用一个新文件跑 `OMEM_SQL_RECORD=<临时文件> pnpm exec vitest run <测试路径>`，再跑 `node scripts/sql-plan-guard.ts --record <改后文件> --before <改前文件>`。两份记录都用当前结构生成计划。省略 `--before` 可查看这一轮的全部风险。录制文件留在仓库外。
+  - 对频繁执行的查询，在测试里用 `sqlitePlan` 和 `postgresPlan` 核对过滤列，增加行数后检查 SQL 调用次数。再用 `scripts/bench-scale.ts` 分别增加无关数据和可见数据，对比首轮、热态 p95 和主线程定时器最大间隔。沙箱的例子见 `--sandbox-data`。
+- SQLite 的核心迁移从第 296 版[基线](kernel/db/external-services.md#sqlite-基线与升级)接着编号。每版新建一个文件，如 `src/kernel/db/migrations/0297.ts`，只在 `src/core/db.ts` 的 `migrations` 末尾追加。当前结构版本 `SCHEMA_VERSION` 等于 `BASELINE_VERSION + migrations.length`。
   - 每版都要配一份 [PostgreSQL 升级脚本](kernel/db/postgres-driver.md#升级)。先跑 `node scripts/sql-pg-migration.ts 297`，补齐脚本里的手写部分，再跑 `node scripts/sql-pg-schema.ts` 更新 PostgreSQL 基线。
   - 合并多版迁移时才运行 `node scripts/sqlite-baseline.ts` 更新 SQLite 基线。模块迁移按各自的版本单独登记。
 - 重构期间的结构守卫（`docs/v2/restructure.md`），都是带基线的只减不增：
