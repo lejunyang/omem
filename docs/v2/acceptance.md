@@ -135,9 +135,11 @@
 
 1. 运行 `node scripts/sql-inventory.ts`，核对 `docs/v2/kernel/db/sql-inventory.md` 的总数、目录表、方言表、动态排行、连接位置和迁移 DDL 表。运行 `node scripts/sql-inventory.ts --json <路径>`，逐条 JSON 的 statements 含位置、函数、来源、种类、静态标记、骨架、可见片段和 SQLite 写法；literals 含独立 SQL 字面量的行列、骨架和方言；JSON 不提交。
 2. 运行 `node scripts/sql-inventory.ts --check`：与基线相同或减少时退出 0，减少时提示下调；方言按来源字面量计，不按执行点展开结果计；增长时非零退出，说明类别、旧值、新值、新增文件和处理办法。确有必要的增长用 `node scripts/sql-inventory.ts --update-baseline` 更新，并在提交说明写原因。
-3. 运行 `npx vitest run test/kernel/db/dialect/sql-inventory.test.ts --maxWorkers=2`：库函数扫描仓库一次，验证基线；样例覆盖入口别名和命名空间、同名函数及正则 exec 排除、动态变量及追加、迁移生成模板、嵌入脚本和原文件行号、来源写法去重、where.push/数组 join/对象字段/前缀转发中新增 json_each 的增长失败与下降提示。检查只读源码，不连接数据库或启动 Agent；入口分类比较 TypeScript 自身的规范化文件名，Windows 上入口别名和命名空间同样应归为 helper，Windows 真机待验。
+3. 运行 `npx vitest run test/kernel/db/dialect/sql-inventory.test.ts --maxWorkers=2`：库函数扫描仓库一次，验证基线；样例覆盖入口别名和命名空间、同名函数及正则 exec 排除、动态变量及追加、迁移生成模板、嵌入脚本和原文件行号、来源写法去重、where.push/数组 join/对象字段/前缀转发中新增 json_each 的增长失败与下降提示。清点只读源码，查询计划另用内存库验证，两者都不启动 Agent。入口分类比较 TypeScript 自身的规范化文件名，Windows 上入口别名和命名空间同样应归为 helper，Windows 真机待验。
 4. 结构类型句柄的 prepare/exec 首参数接收字符串时应纳入直接调用；类型未知但实参以 SQL 关键字开头时也应纳入。普通数值参数方法和 RegExp.exec（含交叉类型）应排除。第 0 步初始基线中模型探测缓存有两处 prepare；第 1 步后它们经 one/run，db.ts 外仅快照嵌入脚本保留 prepare 10 处。
 5. 第 0 步初始清单的估计留作对照：静态 DML 排除 JSON 展开、FTS、触发器、视图、文件管理和 other-sqlite 后为 4,252 条，其中 81 条含 rowid；固定映射候选应再扣除这 81 条，得到 4,171 条（77.4%）。方案把 rowid 单列，注明依赖第 3 步的同名自增列或逐条改写；此估算不使用来源字面量的方言计数；最新实际编译率与分母见第 2 步实测报告。
+6. 运行 `node scripts/sql-plan-guard.ts` 和 `test/kernel/db/dialect/sql-inventory.test.ts`。在新建的内存库中编译查询。新增整表或整索引扫描、只按来源遍历附件、计划生成失败时须指出文件和行号。相同语句多一处也要报。按材料标识查附件和只读一行的存在性检查应通过。
+7. 按[开发约定](dev-conventions.md)用同一组测试录制两次动态 SQL。两次相同时比较应通过。把按空间查材料改成对标题逐行求值，比较时只报新增扫描。测试夹具自己发的 SQL 不计入，录制结果不能用来更新静态基线。
 
 ## 数据库通用化第 2 步第一轮：词法翻译与 PostgreSQL 预编译（2026-12-05）
 
