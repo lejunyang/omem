@@ -70,7 +70,7 @@ function normalize(ref: string): string {
  */
 export const citationMark = (n: number) => `(${n})`;
 /** A message in a topic without a known position opens its topic: the chat alone would show its latest messages. */
-const chatLink = (chat: string, position?: number | null, thread?: string | null) =>
+export const chatLink = (chat: string, position?: number | null, thread?: string | null) =>
   `https://applink.feishu.cn/client/chat/open?openChatId=${encodeURIComponent(chat)}${position !== null && position !== undefined ? `&position=${position}`
     : thread ? `&openThreadId=${encodeURIComponent(thread)}` : ""}`;
 

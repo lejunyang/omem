@@ -122,7 +122,8 @@ export async function larkPost(ctx: ToolContext, t: LarkTargetArgs, content: imp
     if (!chat || !chats.includes(chat)) throw new HttpError(403, "本次任务不能往这个飞书会话发消息：这一次的群或回复档已改");
     ctx = { ...ctx, larkDraft: draft };
   }
-  if (situation && getContext(ctx.app, situation.contextId)?.knobs.reply === "shadow") {
+  const follow = situation ? getContext(ctx.app, situation.contextId) : null;
+  if (situation && follow?.knobs.reply === "shadow") {
     recordSituationMark(ctx.app, situation, "shadow", { content, target, evidence: ("text" in originalContent ? originalContent.text : "markdown" in originalContent ? originalContent.markdown : "post" in originalContent ? originalContent.post.markdown : JSON.stringify(originalContent)) }, ctx.runId);
     noteReply(null);
     return "已记录为影子回复，没有发到群里。";
@@ -142,11 +143,8 @@ export async function larkPost(ctx: ToolContext, t: LarkTargetArgs, content: imp
     const ownerTarget = member ? larkOpenIdOf(ctx.app, member) : larkConfig(ctx.app).ownerOpenId;
     if (!ownerTarget) throw new HttpError(400, member ? `草稿要发给${userName(ctx.app, member)}确认，但他没有关联飞书账号` : "草稿需要知道本人的飞书 open_id（lark.ownerOpenId）");
     const preview = "markdown" in content ? content.markdown : "text" in content ? content.text : "post" in content ? content.post.markdown : "card" in content ? "（一张交互卡片，发送后可见）" : "（图片或文件）";
-    const card = send.buildCard({
-      title: "待确认的回复",
-      color: "orange",
-      blocks: [{ markdown: `将发到 ${chat ?? t.user_id}${t.reply_to && !delivery.onlyTo ? `，回复 ${t.reply_to}${t.in_thread ? "（话题内）" : ""}` : ""}${deliveryNote(delivery)}：` }, { markdown: preview.slice(0, 6000) }, { buttons: [{ text: "发送", value: "send", style: "primary" }, { text: "不发", value: "drop" }] }],
-    });
+    const { draftReplyCard } = await import("../cards/draft-reply.ts");
+    const card = draftReplyCard(ctx.app, { chat, target, preview, member, situationName: follow?.name, deliveryNote: send.cardText(deliveryNote(delivery)) });
     startDelivery();
     const sent = await send.sendLark({ userId: ownerTarget }, { card });
     send.recordInteraction(ctx.app, { messageId: sent.messageId, chatId: null, conversationId: runThread(ctx), runId: ctx.runId, purpose: "draft", allowed: [ownerTarget], payload: { target, content, delivery, ...(situation && { situationChat: chat }) } });
