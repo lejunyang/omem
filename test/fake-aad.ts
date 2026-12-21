@@ -104,7 +104,7 @@ function mcp() {
       writeFileSync(join(recording, "walkthrough.md"), "# 浏览器操作记录\n\n## 1. 填写「商户号」：B-1001\n\n## 2. 点击「开通」\n");
       return { out: recording, files: ["steps.jsonl", "evidence/network.jsonl"] };
     },
-    control_targets: () => ({ resources: [{ resource_id: "browser.cdp:PAGE1", metadata: { page_id: "PAGE1", main_frame: true } }] }),
+    control_targets: () => ({ resources: [{ resource_id: "browser.cdp:PAGE1", metadata: { page_id: "PAGE1", main_frame: true, url: process.env.FAKE_AAD_FRAME_URL } }] }),
     // A real page has more nodes than omem asks for: aad says the capture is truncated and refuses to act on it.
     control_observe: () => ({ nodes: [{ role: "document", target: { node_id: "doc" } }], truncated: !!process.env.FAKE_AAD_TRUNCATED }),
     control_act: () => ({ applied: true }),
