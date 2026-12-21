@@ -86,7 +86,7 @@ function setLimit(key: keyof SituationLimits, e: Event, label: string) {
     </div>
     <div v-if="model.fast.firstLook" class="field">
       <UiCheckbox v-model="model.teamFirstLook" switch size="sm" aria-label="团队私卡" :disabled="!!teamUnavailable">团队私卡</UiCheckbox>
-      <span class="hint">{{ teamUnavailable }}有人在群里 @ 其他项目成员时，回复建议只给被点名的人看。</span>
+      <span class="hint">{{ teamUnavailable }}开启后，回复建议只给群里被 @ 的项目成员看。没人被点名、你也没接手的问题会跳过。</span>
       <span v-if="model.teamFirstLook" class="hint">只查成员能读的本项目资料，不跑你的预查。身份或权限不明、私卡发不出时就跳过，不会转给你或公开回复。</span>
     </div>
   </div>

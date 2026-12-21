@@ -41,18 +41,20 @@ function keep(app: App, context: string, key: string, at: string) {
     run(app.db, "update situation_seen set at=? where context_id=? and key=? and at<?", at, context, key, at);
 }
 
-/** A root can be addressed before the channel has assigned a topic id. When it does,
- * remember the original handoff time. A takeover overrides even a quote of the old root. */
-function handedOffAt(app: App, c: ListenContext, chat: string, m: Address, at: number) {
+/** Distinguish an unassigned thread from one the owner took over. A topic may be
+ * assigned after the opener. Keep the original date when joining up the two. */
+function previousAddress(app: App, c: ListenContext, chat: string, m: Address, at: number) {
+  if (!Number.isFinite(at)) return undefined;
   const since = at - (c.knobs.windowMinutes ?? DEFAULT_WINDOW_MINUTES) * 60_000;
   const seen = (key: string) => {
-    const t = one<{ at: string }>(app.db, "select at from situation_seen where context_id=? and key=?", c.id, key);
-    return t && Date.parse(t.at) >= since && Date.parse(t.at) <= at ? t.at : undefined;
+    const t = one<{ key: string; at: string }>(app.db,
+      "select key,at from situation_seen where context_id=? and key in (?,?) and at>=? and at<=? order by at desc,key limit 1",
+      c.id, key, "taken:" + key, new Date(since).toISOString(), new Date(at).toISOString());
+    return t && { at: t.at, owner: t.key !== key };
   };
   if (m.topicId) {
-    const topic = threadKey(chat, m.topicId);
-    const held = seen(topic);
-    if (held || seen("taken:" + topic)) return held;
+    const topic = seen(threadKey(chat, m.topicId));
+    if (topic) return topic;
   }
   if (m.parentId) {
     const parent = seen(messageKey(chat, m.parentId));
@@ -69,17 +71,29 @@ export function leaveToOthers(app: App, c: ListenContext, e: Signal, remember = 
   if (!personalReply(c) || e.kind !== "message" || !m || e.chat?.kind !== "group" || e.sender?.kind === "bot") return false;
   const chat = e.chat.id, at = Date.parse(e.at);
   const topic = m.topicId && threadKey(chat, m.topicId);
-  if (m.mentionsOwner || m.mentionsBot || m.botWillAnswer || e.sender?.kind === "owner") {
-    if (remember && topic) {
-      run(app.db, "delete from situation_seen where context_id=? and key=? and at<=?", c.id, topic, e.at);
-      keep(app, c.id, "taken:" + topic, e.at);
+  const direct = m.mentionsOwner || m.mentionsBot || m.botWillAnswer || e.sender?.kind === "owner";
+  const explicit = recipients(m).length > 0;
+  const team = !!c.knobs.teamFirstLook;
+  const broadcastOnly = team && !explicit && !!m.mentions?.length;
+  const inherited = direct || explicit || broadcastOnly ? undefined : previousAddress(app, c, chat, m, at);
+  if (direct || inherited?.owner) {
+    if (remember && (direct || team)) {
+      const since = inherited?.at ?? e.at;
+      if (topic) {
+        if (direct) run(app.db, "delete from situation_seen where context_id=? and key=? and at<=?", c.id, topic, e.at);
+        keep(app, c.id, "taken:" + topic, since);
+      }
+      if (team && (!topic || direct)) keep(app, c.id, "taken:" + messageKey(chat, m.id), since);
     }
     return false;
   }
-  const explicit = recipients(m).length > 0;
-  if (!explicit && c.knobs.teamFirstLook && m.mentions?.length) return true;
-  const since = explicit ? e.at : handedOffAt(app, c, chat, m, at);
-  if (!since) return false;
+  const since = explicit ? e.at : inherited?.at;
+  // With team suggestions enabled an unaddressed question has no recipient.
+  // Don't turn it into an owner task or displace an existing topic's addressee.
+  if (!since) {
+    if (team && remember) keep(app, c.id, messageKey(chat, m.id), e.at);
+    return team;
+  }
   if (remember) {
     if (topic) keep(app, c.id, topic, since);
     if (!topic || explicit) keep(app, c.id, messageKey(chat, m.id), since);
@@ -95,5 +109,5 @@ export function otherTarget(app: App, contextId: string, chatId: string, message
   if (one(app.db, "select 1 from situation_seen where context_id=? and key=?", c.id, messageKey(chatId, messageId))) return true;
   const m = situationChats("lark")?.audience?.(app, chatId, messageId);
   if (!m || m.mentionsOwner || m.mentionsBot || m.fromOwner) return false;
-  return recipients(m).length > 0 || !!handedOffAt(app, c, chatId, { ...m, id: messageId }, m.at);
+  return recipients(m).length > 0 || previousAddress(app, c, chatId, { ...m, id: messageId }, m.at)?.owner === false;
 }
