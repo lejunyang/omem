@@ -3,11 +3,12 @@ import type { App } from "../../core/app.ts";
 import { all, one, run } from "../../core/db.ts";
 import { OWNER } from "../../core/users.ts";
 import { HttpError } from "../../core/util.ts";
+import { moduleEnabled } from "../../kernel/modules/switch.ts";
 import { requireSituation } from "./settings.ts";
 import type { SituationInstance } from "./instances.ts";
 
 export const markSituationArgs = z.object({ kind: z.enum(["business", "outcome", "shadow-verdict"]), belongs: z.boolean().optional(), guide: z.string().max(1000).optional(), outcome: z.enum(["answered", "guided", "escalated-resolved", "inconclusive"]).optional(), shadow: z.number().int().positive().optional(), verdict: z.enum(["correct", "wrong", "should-not-answer"]).optional(), evidence: z.string().min(1).max(3000) });
-export type MarkKind = "first-response" | "escalation" | "shadow" | "mode" | "business" | "outcome" | "shadow-verdict";
+export type MarkKind = "first-response" | "escalation" | "shadow" | "mode" | "business" | "outcome" | "shadow-verdict" | "owner-relay" | "owner-relay-reset";
 export function recordSituationMark(app: App, i: SituationInstance, kind: MarkKind, data: Record<string, unknown>, runId: string | null, at = Date.now()) {
   const result = run(app.db, "insert or ignore into situation_marks(instance_id,context_id,kind,at,data,run_id) values(?,?,?,?,?,?)", i.id, i.contextId, kind, new Date(at).toISOString(), JSON.stringify(data), runId);
   return Number(result.lastInsertRowid);
@@ -18,6 +19,48 @@ export function markSituation(app: App, i: SituationInstance, data: z.infer<type
   recordSituationMark(app, i, data.kind, data, runId);
   return "已记录这一次的判断。";
 }
+const RELAY_PAUSE = 24 * 60 * 60_000;
+
+/** Only count a completed turn entirely caused by unlinked owner messages. A correction in
+ * the same run replaces its earlier mark. Old runs lack the local flag but already record
+ * situationOwnerMoves. Only the speculative route can ever be suspended. */
+export function ownerRelayLimit(app: App, i: SituationInstance, at = Date.now()) {
+  if (!moduleEnabled("situations") || i.status !== "active" || i.closingRun) return null;
+  const after = one<{ seq: number }>(app.db,
+    "select seq from situation_marks where instance_id=? and kind='owner-relay-reset' order by seq desc limit 1", i.id)?.seq ?? 0;
+  const rows = all<{ seq: number; at: string; run: string; data: string }>(app.db,
+    `select s.seq,s.at,s.run_id run,s.data from situation_marks s join runs r on r.id=s.run_id
+     where s.instance_id=? and s.kind='business' and s.seq>? and s.at>? and r.lane=? and r.status='done'
+     order by s.seq desc`, i.id, after, new Date(at - 2 * RELAY_PAUSE).toISOString(), i.conversationId);
+  if (rows.length < 2) return null;
+  const eligible = new Map<string, boolean>();
+  for (const m of all<{ run: string; meta: string }>(app.db,
+    "select run_id run,meta from messages where conversation_id=? and role='user' and run_id is not null", i.conversationId)) {
+    const meta = JSON.parse(m.meta);
+    eligible.set(m.run, eligible.get(m.run) !== false && meta.situationOwnerMoves === true && !meta.situationOwnerLocal);
+  }
+  const marks = [];
+  for (const m of rows) {
+    if (!eligible.get(m.run)) continue;
+    eligible.delete(m.run);
+    if (JSON.parse(m.data).belongs !== false) break;
+    marks.push(m);
+    if (marks.length === 2) {
+      if (Date.parse(marks[0].at) - Date.parse(marks[1].at) >= RELAY_PAUSE) return null;
+      const until = Math.min(Date.parse(marks[0].at) + RELAY_PAUSE, Date.parse(i.windowUntil), i.quietUntil ? Date.parse(i.quietUntil) : Infinity);
+      return until > at ? { until: new Date(until).toISOString(), marks: marks.map(x => x.seq),
+        reason: "你在别处的发言连续两次被判为无关，暂时只看你在关联群和会话里的发言。" } : null;
+    }
+  }
+  return null;
+}
+
+export function noteOwnerRelayLimit(app: App, i: SituationInstance, limit: NonNullable<ReturnType<typeof ownerRelayLimit>>) {
+  const previous = one<{ data: string }>(app.db,
+    "select data from situation_marks where instance_id=? and kind='owner-relay' order by seq desc limit 1", i.id);
+  if (!previous || JSON.parse(previous.data).marks[0] !== limit.marks[0]) recordSituationMark(app, i, "owner-relay", limit, null);
+}
+
 export function situationMarks(app: App, userId: string, contextId: string, from?: string, to?: string) {
   if (userId !== OWNER) throw new HttpError(403, "只有本人可以读持续跟进记录");
   requireSituation(app, userId, contextId);

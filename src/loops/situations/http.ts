@@ -4,7 +4,7 @@ import type { App } from "../../core/app.ts";
 import { OWNER } from "../../core/users.ts";
 import { HttpError } from "../../core/util.ts";
 import { findItem, itemEvents } from "../../context/items/store.ts";
-import { situationMarks } from "./marks.ts";
+import { ownerRelayLimit, recordSituationMark, situationMarks } from "./marks.ts";
 import { finishSituation, listSituations, requireInstance, startSituation } from "./instances.ts";
 
 function situationRequest(who: (req: FastifyRequest) => string) {
@@ -31,11 +31,12 @@ export function registerSituationRoutes(server: FastifyInstance, app: App, who: 
   });
   server.get("/api/situation-instances", async req => {
     const userId = owner(req);
-    return listSituations(app, userId, parse(z.object({ contextId: z.string().optional(), status: z.enum(["active", "ended"]).optional(), limit: z.coerce.number().int().min(1).max(100).optional() }), req.query));
+    return listSituations(app, userId, parse(z.object({ contextId: z.string().optional(), status: z.enum(["active", "ended"]).optional(), limit: z.coerce.number().int().min(1).max(100).optional() }), req.query))
+      .map(i => ({ ...i, ownerRelay: ownerRelayLimit(app, i) }));
   });
   server.get("/api/situation-instances/:id", async req => {
     const instance = requireInstance(app, owner(req), id(req));
-    return { instance, item: findItem(app, instance.itemId) ?? null, events: itemEvents(app, instance.itemId) };
+    return { instance, ownerRelay: ownerRelayLimit(app, instance), item: findItem(app, instance.itemId) ?? null, events: itemEvents(app, instance.itemId) };
   });
   server.post("/api/situation-instances/:id/end", async req => {
     const userId = owner(req);
@@ -46,6 +47,14 @@ export function registerSituationRoutes(server: FastifyInstance, app: App, who: 
 
 export function registerSituationStartRoute(server: FastifyInstance, app: App, who: (req: FastifyRequest) => string) {
   const { owner, parse, id } = situationRequest(who);
+  server.post("/api/situations/instances/:id/restore-owner-relay", async req => {
+    const i = requireInstance(app, owner(req), id(req));
+    const limit = ownerRelayLimit(app, i);
+    const { latest } = parse(z.object({ latest: z.number().int().positive() }), req.body);
+    if (limit && latest !== limit.marks[0]) throw new HttpError(409, "跟进判断已更新，请刷新后再看");
+    if (limit) recordSituationMark(app, i, "owner-relay-reset", { marks: limit.marks }, null);
+    return { restored: !!limit };
+  });
   server.post("/api/listen/:id/start", async req => {
     const userId = owner(req);
     const b = parse(z.object({ about: z.string().trim().min(1).max(2000) }), req.body);

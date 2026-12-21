@@ -6,6 +6,11 @@ import { decide, decisionReady } from "../../kernel/asks/decision.ts";
 import { OWNER } from "../../core/users.ts";
 import { now, truncate } from "../../core/util.ts";
 import { getContext } from "../intake/listen.ts";
+import { extensions } from "../../kernel/modules/extension-points.ts";
+import { ladderToday, noteLadderHeld, sharedLadder } from "../../kernel/runs/ladder.ts";
+import { noteOwnerRelayLimit, ownerRelayLimit } from "./marks.ts";
+import { startingSignal } from "./belonging.ts";
+import { mentions, watchOf } from "./watch.ts";
 import { chatName } from "../../kernel/agent/run/run-scope.ts";
 import { closeDueSituations, deliverSituation, listSituations, touchSituation, type SituationInstance } from "./instances.ts";
 
@@ -22,38 +27,116 @@ export function activeSituationsNote(app: App, userId: string, conversationId?: 
   return lines.length ? `${ACTIVE_FOLLOWS}${lines.join("\n")}` : "";
 }
 
-type Move = { key: string; at: string; text: string; where: string; local: boolean };
-export function situationOwnerMoves(app: App, i: SituationInstance, limit = 30): Move[] {
-  const cutoff = Math.max(Date.parse(i.startedAt), situationCutoff(app));
-  const conv = all<{ id: string; ext: string | null; text: string; created_at: string; title: string; conversation_id: string; linked: number }>(app.db,
-    `select m.id,json_extract(m.meta,'$.externalId') ext,m.text,m.created_at,c.title,m.conversation_id,
-      exists(select 1 from item_materials where item_id=? and kind='conversation' and ref=c.id) linked
-      from messages m join conversations c on c.id=m.conversation_id
-      where c.user_id=? and m.created_at>=? and c.id!=? and ${OWNER_WORDS}
-      and not exists(select 1 from situation_seen where context_id=? and key=case when json_extract(m.meta,'$.externalId') is null then 'msg:'||m.id else 'lark:'||json_extract(m.meta,'$.externalId') end)
-      order by m.created_at,m.id limit ?`, i.itemId, i.userId, new Date(cutoff).toISOString(), i.conversationId, i.id, limit);
-  const lark = all<{ message_id: string; chat_id: string; content: string; create_ms: number; linked: number }>(app.db,
-    `select message_id,m.chat_id,content,create_ms,exists(select 1 from item_materials im
-       left join sources s on im.kind='source' and s.id=im.ref and s.kind='chat' and s.deleted_at is null
-       left join conversations c on im.kind='conversation' and c.id=im.ref and (c.channel='lark' or c.channel glob 'lark:*') and c.user_id=?
-       where im.item_id=? and (s.uri='lark:'||m.chat_id or c.external_id=m.chat_id or c.external_id=m.chat_id||'#'||m.thread_id))
-       or exists(select 1 from messages x where x.conversation_id=? and json_extract(x.meta,'$.situationEvent') is not null
-         and json_extract(x.meta,'$.chatId')=m.chat_id
-         and (m.thread_id is null or json_extract(x.meta,'$.topicId') is null or json_extract(x.meta,'$.topicId')=m.thread_id)) linked
-     from lark_messages m where sender_kind='owner' and create_ms>=? and not exists(select 1 from situation_seen where context_id=? and key='lark:'||m.message_id)
+export type OwnerMove = {
+  key: string; at: string; text: string; title?: string; conversation?: string; chat?: string; topic?: string | null;
+};
+type Move = { key: string; at: string; where: string; text: string; local: boolean };
+
+type Page = { time: number; id: string };
+type Position = { conv: Page; lark: Page; backfill: number };
+const positions = new WeakMap<App, Position>();
+const BACKFILL_MS = 15 * 60_000;
+
+// All rounds of the same person share the two indexed reads. Page by time AND id, including
+// after a restart. Periodically revisit late arrivals (in particular delayed chat capture).
+function ownerMovePage(app: App, userId: string, since: number, limit: number, position?: Position) {
+  const from = Math.max(since, situationCutoff(app));
+  const reset = !position || position.backfill <= Date.now();
+  const start = { time: from, id: "" };
+  const conv = reset || position.conv.time < from ? start : position.conv;
+  const lark = reset || position.lark.time < from ? start : position.lark;
+  const messages = all<{ id: string; ext: string | null; text: string; at: string; title: string; conversation: string }>(app.db,
+    `select m.id,json_extract(m.meta,'$.externalId') ext,m.text,m.created_at as at,c.title,m.conversation_id conversation
+     from messages m join conversations c on c.id=m.conversation_id
+     where (m.created_at,m.id)>(?,?) and c.user_id=? and ${OWNER_WORDS}
+       and not exists(select 1 from lark_sent where message_id=json_extract(m.meta,'$.externalId'))
+     order by m.created_at,m.id limit ?`, new Date(conv.time).toISOString(), conv.id, userId, limit);
+  const chats = all<{ id: string; chat: string; topic: string | null; text: string; time: number }>(app.db,
+    `select message_id id,chat_id chat,thread_id topic,content text,create_ms time from lark_messages m
+     where sender_kind='owner' and (create_ms,message_id)>(?,?)
        and not exists(select 1 from lark_sent where message_id=m.message_id)
-       and not exists(select 1 from messages where conversation_id=? and json_extract(meta,'$.situationEvent')='lark:'||m.message_id)
-     order by create_ms,m.message_id limit ?`, i.userId, i.itemId, i.conversationId, cutoff, i.id, i.conversationId, limit);
-  const byKey = new Map<string, Move>();
-  for (const m of conv) {
+     order by create_ms,message_id limit ?`, lark.time, lark.id, limit);
+  const moves = new Map<string, OwnerMove>();
+  for (const m of messages) {
     const key = m.ext ? `lark:${m.ext}` : `msg:${m.id}`;
-    byKey.set(key, { key, at: m.created_at, where: `会话「${m.title || m.conversation_id}」`, text: m.text, local: !!m.linked });
+    moves.set(key, { key, at: m.at, text: m.text, title: m.title, conversation: m.conversation });
   }
-  for (const m of lark) {
-    const key = `lark:${m.message_id}`;
-    byKey.set(key, { key, at: new Date(m.create_ms).toISOString(), where: `飞书「${chatName(app, m.chat_id)}」`, text: m.content, local: !!m.linked || !!byKey.get(key)?.local });
+  for (const m of chats) {
+    const key = `lark:${m.id}`;
+    moves.set(key, { ...moves.get(key), key, at: new Date(m.time).toISOString(), text: m.text, chat: m.chat, topic: m.topic });
   }
-  return [...byKey.values()].sort((a,b) => a.at.localeCompare(b.at)).slice(0, limit).map(m => ({ ...m, text: truncate(m.text.replace(/\s+/g," "), 350) }));
+  const last = messages.at(-1), end = chats.at(-1);
+  const more = messages.length === limit || chats.length === limit;
+  return {
+    moves: [...moves.values()].sort((a, b) => a.at.localeCompare(b.at)),
+    next: {
+      conv: last ? { time: Date.parse(last.at), id: last.id } : conv,
+      lark: end ? { time: end.time, id: end.id } : lark,
+      backfill: reset || more ? Date.now() + BACKFILL_MS : position.backfill,
+    },
+  };
+}
+
+export function sharedOwnerMoves(app: App, rounds: SituationInstance[]) {
+  if (!rounds.length) {
+    positions.delete(app);
+    return [];
+  }
+  const { moves, next } = ownerMovePage(app, rounds[0].userId, Math.min(...rounds.map(i => Date.parse(i.startedAt))), 30, positions.get(app));
+  positions.set(app, next);
+  return moves;
+}
+
+// Only an exact object link counts here. Two different query strings can be two different
+// tickets on the same page. A bare host, a date in the timestamp or a chat name isn't a link.
+function objects(text: string) {
+  const ids = new Set<string>();
+  const plain = text.replace(/https?:\/\/[^\s)\]"'<>（）]+/g, url => {
+    try {
+      const u = new URL(url);
+      if (u.pathname !== "/" || u.search || u.hash) ids.add(u.href);
+    } catch {}
+    return " ";
+  });
+  for (const [n] of plain.matchAll(/(?<![0-9A-Za-z])\d{8,}(?![0-9A-Za-z])/g)) ids.add(n);
+  return ids;
+}
+
+export function moveMatcher(app: App, i: SituationInstance) {
+  const watch = watchOf(i.watch);
+  const ids = objects([i.title, i.current, startingSignal(app, i.conversationId)].join("\n"));
+  return (text: string) => watch.some(id => mentions(text, id)) || [...objects(text)].some(id => ids.has(id));
+}
+
+export function movesForRound(app: App, i: SituationInstance, batch: OwnerMove[]) {
+  const since = Math.max(Date.parse(i.startedAt), situationCutoff(app));
+  const fresh = batch.filter(m => m.conversation !== i.conversationId && Date.parse(m.at) >= since && m.text.trim());
+  if (!fresh.length) return [];
+  const refs = all<{ conversation: string | null; chat: string | null }>(app.db,
+    `select c.id conversation,case when c.channel='lark' or c.channel like 'lark:%' then c.external_id else s.uri end chat
+     from item_materials im left join conversations c on im.kind='conversation' and c.id=im.ref and c.user_id=?
+     left join sources s on im.kind='source' and s.id=im.ref and s.kind='chat' and s.deleted_at is null
+     where im.item_id=?`, i.userId, i.itemId);
+  const events = all<{ key: string; chat: string | null; topic: string | null }>(app.db,
+    `select json_extract(meta,'$.situationEvent') as key,json_extract(meta,'$.chatId') chat,json_extract(meta,'$.topicId') topic
+     from messages where conversation_id=? and role='user' and json_extract(meta,'$.situationEvent') is not null`, i.conversationId);
+  const matches = moveMatcher(app, i);
+  const result: Move[] = [];
+  for (const m of fresh) {
+    if (events.some(x => x.key === m.key)) continue;
+    const local = !!(m.conversation && refs.some(r => r.conversation === m.conversation)) ||
+      !!(m.chat && (m.chat === i.chatId || refs.some(r => r.chat === `lark:${m.chat}` || r.chat === m.chat || (m.topic && r.chat === `${m.chat}#${m.topic}`))
+        || events.some(x => x.chat === m.chat && (!x.topic || x.topic === m.topic))));
+    if (!local && !matches(m.text)) continue;
+    if (one(app.db, "select 1 from situation_seen where context_id=? and key=?", i.id, m.key)) continue;
+    const where = m.chat ? `飞书「${chatName(app, m.chat)}」` : `会话「${m.title || m.conversation}」`;
+    result.push({ key: m.key, at: m.at, where, text: truncate(m.text.replace(/\s+/g, " "), 350), local });
+  }
+  return result;
+}
+
+export function situationOwnerMoves(app: App, i: SituationInstance, limit = 30): Move[] {
+  return movesForRound(app, i, ownerMovePage(app, i.userId, Date.parse(i.startedAt), limit).moves).slice(0, limit);
 }
 
 export async function deliverFeedback(app: App, i: SituationInstance) {
@@ -69,13 +152,21 @@ export async function deliverFeedback(app: App, i: SituationInstance) {
   if (rows.length) run(app.db, "delete from situation_feedback where instance_id=? and seq<=?", i.id, rows.at(-1)!.seq);
 }
 
-export async function relayOwnerMoves(app: App, i: SituationInstance) {
+export async function relayOwnerMoves(app: App, i: SituationInstance, batch?: OwnerMove[]) {
   if (!moduleEnabled("situations")) return 0;
   const c = getContext(app, i.contextId);
-  if (!c || i.closingRun || i.userId !== OWNER || c.userId !== i.userId) return 0;
-  const moves = situationOwnerMoves(app, i);
+  if (!c || i.closingRun || i.userId !== OWNER || c.userId !== i.userId || c.knobs.forMember) return 0;
+  const candidates = batch ? movesForRound(app, i, batch) : situationOwnerMoves(app, i);
+  if (!candidates.length) return 0;
+  const limit = ownerRelayLimit(app, i);
+  if (limit) noteOwnerRelayLimit(app, i, limit);
+  const allowed = limit ? candidates.filter(m => m.local) : candidates;
+  const deep = sharedLadder(app, i.userId) && ladderToday(app, i.userId).deep;
+  const exhausted = deep && deep.limit !== null && deep.used >= deep.limit;
+  if (allowed.length && exhausted) noteLadderHeld(app, i.userId, "batch");
+  const moves = !allowed.length || exhausted || extensions("watchContexts")[0]?.watchBatchLimit(app, c, i.conversationId) ? [] : allowed;
   const relevant: Move[] = [];
-  const model = decisionReady(app, "situation-awareness");
+  const model = moves.length > 0 && decisionReady(app, "situation-awareness");
   // Use the decision API's bounded choice; a single message cannot cause an extra instance to open.
   // Split the burst into small concurrent groups so slow calls don't block the rest of this app's work.
   for (let k = 0; k < moves.length; k += 5) {
@@ -89,8 +180,15 @@ export async function relayOwnerMoves(app: App, i: SituationInstance) {
     }));
     relevant.push(...results.filter((x): x is Move => x !== null));
   }
-  if (relevant.length && await deliverSituation(app, i, c, `本人在别处说（按现状判断是否需要行动）：\n${relevant.map(m => `- ${m.at} ${m.where}（${m.key}）：${m.text}`).join("\n")}`, { situationOwnerMoves: true })) touchSituation(app, i);
-  for (const m of moves) run(app.db, "insert or ignore into situation_seen(context_id,key,instance_id,at) values(?,?,?,?)", i.id, m.key, i.id, now());
+  // Neither a guess nor a positive decision is a direct instruction. Use the normal batch
+  // budget and don't extend the round just because somebody talked in a different group.
+  const current = getContext(app, i.contextId);
+  if (!current || current.knobs.forMember || current.userId !== i.userId) return 0;
+  if (relevant.length) await deliverSituation(app, i, current, `本人在别处说（按现状判断是否需要行动）：\n${relevant.map(m => `- ${m.at} ${m.where}（${m.key}）：${m.text}`).join("\n")}`, {
+    situationOwnerMoves: true, situationOwnerLocal: relevant.some(m => m.local),
+    ...(model ? { triaged: "situation-awareness" } : {}),
+  });
+  for (const m of candidates) run(app.db, "insert or ignore into situation_seen(context_id,key,instance_id,at) values(?,?,?,?)", i.id, m.key, i.id, now());
   return relevant.length;
 }
 
@@ -103,11 +201,12 @@ export async function tickSituations(app: App) {
     await (await import("./escalations.ts")).tickEscalations(app);
     await closeDueSituations(app);
     const active = listSituations(app, OWNER, { status: "active", limit: 1000 }).filter(i => situationResumable(app, i));
+    const batch = sharedOwnerMoves(app, active.filter(i => !i.closingRun && !getContext(app, i.contextId)?.knobs.forMember));
     // Cap simultaneous model work across instances; no active situations means no message scans.
     for (let k = 0; k < active.length; k += 3) await Promise.all(active.slice(k, k + 3).map(async i => {
       try {
         await deliverFeedback(app, i);
-        await relayOwnerMoves(app, i);
+        if (batch.length) await relayOwnerMoves(app, i, batch);
       } catch (e) {
         console.warn(`[omem] 持续跟进 ${i.id} 的进展没有送达：${(e as Error).message}`);
       }

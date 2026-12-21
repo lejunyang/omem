@@ -65,6 +65,21 @@ async function start() {
     busy.value = false;
   }
 }
+const restoring = ref("");
+async function restore(i: SituationInstance) {
+  if (restoring.value || !i.ownerRelay) return;
+  const context = props.contextId;
+  restoring.value = i.id;
+  try {
+    const r = await post<{ restored: boolean }>(`/api/situations/instances/${encodeURIComponent(i.id)}/restore-owner-relay`, { latest: i.ownerRelay.marks[0] });
+    if (context === props.contextId) toast(r.restored ? "已恢复判断其他会话里提到这件事的发言" : "临时限制已解除", "ok");
+  } catch (e) {
+    if (context === props.contextId) toast((e as Error).message, "error");
+  } finally {
+    restoring.value = "";
+    if (context === props.contextId) await load();
+  }
+}
 async function end(i: SituationInstance) {
   const v = await promptDialog(`结束这一次？`, {
     message: `「${about(i)}」。写一句小结会进经验；不写就用它最后的现状：${plainLine(i.current, 200) || "（还没有）"}`,
@@ -105,6 +120,13 @@ async function end(i: SituationInstance) {
             <span :class="{ warn: !!i.closingRun || new Date(i.windowUntil).getTime() < Date.now() }">{{ windowText(i) }}</span>
           </div>
           <div v-if="i.current" class="r-now"><span class="muted small">现状</span><RichText :text="i.current" :lines="3" :space="i.spaceId" /></div>
+          <div v-if="i.ownerRelay" class="r-relay small">
+            <div>{{ i.ownerRelay.reason }}</div>
+            <div class="row wrap">
+              <span class="muted">限制到 {{ fmtTime(i.ownerRelay.until) }}</span>
+              <button type="button" class="btn sm" :disabled="!!restoring" @click="restore(i)">{{ restoring === i.id ? "恢复中…" : "恢复跨会话判断" }}</button>
+            </div>
+          </div>
           <div class="r-acts row wrap">
             <router-link :to="`/items/${i.itemId}`" class="btn ghost sm">打开事项</router-link>
             <button type="button" class="btn ghost sm" @click="end(i)">结束</button>
@@ -198,6 +220,15 @@ async function end(i: SituationInstance) {
   gap: 2px;
   font-size: 13.5px;
   line-height: 1.55;
+  overflow-wrap: anywhere;
+}
+.r-relay {
+  display: grid;
+  gap: 6px;
+  margin: 4px 0;
+  padding: 8px 10px;
+  background: var(--sunken);
+  border-radius: 6px;
   overflow-wrap: anywhere;
 }
 .r-acts {

@@ -3,6 +3,7 @@ import { all, one } from "../../core/db.ts";
 import { json, now } from "../../core/util.ts";
 import { extend } from "../../kernel/modules/extension-points.ts";
 import { moduleEnabled } from "../../kernel/modules/switch.ts";
+import { watchBatchLimit } from "./listen-triage.ts";
 import { listenMeetingHead } from "./listen-meetings.ts";
 import { listenRunInput } from "./listen-member.ts";
 import { followProblemMessages } from "./listen-problems.ts";
@@ -25,7 +26,7 @@ function watchesAnyChat(app: App, userId: string, chats: string[]) {
 
 const watchContexts = {
   contextsOfChat, listContexts, getContext, contextByIdOrName, itemContext, saveContext, adoptChat,
-  followProblemMessages, expireContexts, watchesAnyChat, chatListened, prepareWatchBatch, watchDeepLimit, watchRunClaims,
+  followProblemMessages, expireContexts, watchesAnyChat, chatListened, prepareWatchBatch, watchDeepLimit, watchRunClaims, watchBatchLimit,
   contextName: (app: App, id: string) => one<{ name: string }>(app.db, "select name from listen_contexts where id = ?", id)?.name ?? id,
   // 从会话入口加载时，这两个常量要等模块初始化完才能读。
   get channel() { return LISTEN_CHANNEL; },

@@ -111,6 +111,7 @@ export const KIND_LABEL: Record<ListenKind, string> = { place: "群", item: "事
  * signal pushes on, what it stands at now, and a summary once it ended.
  */
 export type SituationInstance = {
+  ownerRelay?: { reason: string; until: string; marks: number[] } | null;
   id: string; contextId: string; itemId: string; conversationId: string; spaceId: string; title: string;
   status: "active" | "ended"; startedAt: string; windowUntil: string; current: string; summary: string | null;
   endedAt: string | null; closingRun: string | null; closingDeadline: string | null;
