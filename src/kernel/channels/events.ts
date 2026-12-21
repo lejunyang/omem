@@ -34,6 +34,10 @@ export type ChannelEvent = {
   member?: { kind: "owner" | "user" | "guest"; name: string };
   message?: {
     id: string; text: string; type: string; mentionsOwner: boolean; mentionsBot: boolean; topicId?: string | null; cardTitle?: string | null;
+    /** Explicit recipients as seen by the source. The channel must verify them before delivery. */
+    mentions?: string[];
+    parentId?: string;
+    rootId?: string;
     /** Capture checked whether an @ is eligible for the addressed bot's direct reply path. */
     botWillAnswer?: boolean;
   };

@@ -1,6 +1,7 @@
 import type { App } from "../../../../core/app.ts";
 import { all, run, withinTx } from "../../../../core/db.ts";
 import { HttpError, json, newId, now, stableJson } from "../../../../core/util.ts";
+import { extensions } from "../../../../kernel/modules/extension-points.ts";
 import { currentBot } from "../bot-context.ts";
 import { getInteraction, recordInteraction, sendLark, updateLarkCard, type Content, type Delivery, type Interaction, type Target } from "../messages/lark-send.ts";
 
@@ -21,14 +22,20 @@ function keyOf(d: Draft) {
 export function expireDuplicateDrafts(app: App, conversation?: string) {
   return withinTx(app.db, () => {
     const latest = new Map<string, string>();
-    const rows = all<{ id: string; conversation: string; bot: string | null; allowed: string; payload: string }>(app.db,
-      `select id,conversation_id conversation,bot,allowed,payload from card_interactions
+    const route = extensions("situationReply")[0];
+    const rows = all<{ id: string; runId: string | null; conversation: string; bot: string | null; allowed: string; payload: string }>(app.db,
+      `select id,run_id runId,conversation_id conversation,bot,allowed,payload from card_interactions
        where status='open' and purpose in ('draft','mention-reply','watch-draft','meeting-answer') and purpose='draft'
          and conversation_id is not null and (?='' or conversation_id=?)
        order by created_at desc,id desc`, conversation ?? "", conversation ?? "");
     for (const r of rows) {
-      const key = keyOf({ conversationId: r.conversation, bot: r.bot ?? "main", runId: null, allowed: json(r.allowed, []), payload: json(r.payload, {} as DraftPayload) });
+      const payload = json(r.payload, {} as DraftPayload);
+      const key = keyOf({ conversationId: r.conversation, bot: r.bot ?? "main", runId: null, allowed: json(r.allowed, []), payload });
       if (!key) continue;
+      if (route && payload.situationChat && payload.target.replyTo && route.obsolete(app, r.conversation, payload.situationChat, payload.target.replyTo, r.runId)) {
+        expire(app, r.id);
+        continue;
+      }
       if (!latest.has(key)) latest.set(key, r.id);
       else expire(app, r.id);
     }

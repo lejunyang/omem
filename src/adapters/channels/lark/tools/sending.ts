@@ -120,6 +120,8 @@ export async function larkPost(ctx: ToolContext, t: LarkTargetArgs, content: imp
   if (situation) {
     const { chats, draft } = situationChatScope(ctx.app, situation);
     if (!chat || !chats.includes(chat)) throw new HttpError(403, "本次任务不能往这个飞书会话发消息：这一次的群或回复档已改");
+    if (!situationQuestion && target.replyTo && extensions("situationReply")[0]?.otherTarget(ctx.app, situation.contextId, chat, target.replyTo))
+      throw new HttpError(409, "这条消息在找别人，不替本人起草或发送回复");
     ctx = { ...ctx, larkDraft: draft };
   }
   const follow = situation ? getContext(ctx.app, situation.contextId) : null;

@@ -1,3 +1,4 @@
+import { otherTarget } from "./addressing.ts";
 import { situationCutoff, situationResumable } from "./state.ts";
 import { moduleEnabled } from "../../kernel/modules/switch.ts";
 import type { App } from "../../core/app.ts";
@@ -179,6 +180,7 @@ async function deliverHits(app: App, instanceId: string, ids: string[]) {
     const hits: Hit[] = [];
     for (const r of rows) {
       if (!watch.some(id => mentions(r.content, id))) continue;
+      if (otherTarget(app, c.id, r.chat, r.id)) continue;
       const copies = await visibleCopies(app, i.userId, r.id);
       if (copies.length) hits.push({ ...r, sources: copies.map(s => s.id) });
     }

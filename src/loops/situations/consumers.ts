@@ -19,7 +19,7 @@ export const consumers: readonly ConsumerDeclaration[] = [
       { kind: "items", required: false }, { kind: "lines", required: false }, { kind: "cases", required: false },
       { kind: "asks", required: false },
     ],
-    files: ["awareness.ts", "chat.ts", "escalations.ts", "http.ts", "instances.ts", "marks.ts", "settings.ts", "watch.ts"],
+    files: ["addressing.ts", "awareness.ts", "chat.ts", "escalations.ts", "http.ts", "instances.ts", "marks.ts", "settings.ts", "watch.ts"],
   },
   // teaching.ts + itemRoleTools：propose_situation 替代事项收尾；提议存运行/跟进对象。
   {

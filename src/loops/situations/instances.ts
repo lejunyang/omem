@@ -1,3 +1,4 @@
+import { leaveToOthers, markSeen, otherTarget } from "./addressing.ts";
 import { situationAccepts, situationResumable } from "./state.ts";
 import { moduleEnabled } from "../../kernel/modules/switch.ts";
 import { extend } from "../../kernel/modules/extension-points.ts";
@@ -67,21 +68,29 @@ function situationClaim(app: App, userId: string, chatId: string, key: string) {
 function situationReply(app: App, userId: string, e: RuleEvent) {
   if (!e.message || !situationAccepts(app, Date.parse(e.at))) return null;
   const id = e.message.id;
-  const rounds = e.chat ? activeInChat(app, e.chat.id, userId).filter(r => !situationMember(app, r.contextId)) : [];
+  const rounds = e.chat ? activeInChat(app, e.chat.id, userId).filter(r => !situationMember(app, r.contextId) &&
+    !leaveToOthers(app, requireSituation(app, userId, r.contextId), e)) : [];
   const pending = pendingWatchSignals(app, id).some(contextId => !situationMember(app, contextId));
   const received = () => pending || rounds.some(r => one(app.db,
     "select 1 from situation_seen where context_id=? and key=? and instance_id=?", r.contextId, `lark:${id}`, r.id));
   return { active: rounds.length > 0 || pending, received };
 }
 
+function obsolete(app: App, conversation: string, chat: string, message: string, runId: string | null) {
+  const i = instanceOfThread(app, conversation);
+  if (!i || !otherTarget(app, i.contextId, chat, message)) return false;
+  return !runId || !all<{ meta: string }>(app.db, "select meta from messages where run_id=? and conversation_id=?", runId, conversation)
+    .some(m => JSON.parse(m.meta).situationQuestion?.messageId === message);
+}
+
 declare module "../../kernel/modules/extension-points.ts" {
   interface ExtensionPoints {
     situationClaim: typeof situationClaim;
-    situationReply: { match: typeof situationReply; member: typeof situationMember };
+    situationReply: { match: typeof situationReply; member: typeof situationMember; leaveToOthers: typeof leaveToOthers; otherTarget: typeof otherTarget; obsolete: typeof obsolete };
   }
 }
 extend("situations", "situationClaim", situationClaim);
-extend("situations", "situationReply", { match: situationReply, member: situationMember });
+extend("situations", "situationReply", { match: situationReply, member: situationMember, leaveToOthers, otherTarget, obsolete });
 
 function activeInChat(app: App, chatId: string, userId: string) {
   return all<Pick<SituationInstance, "id" | "contextId" | "startedAt" | "windowUntil" | "quietUntil">>(app.db,
@@ -226,7 +235,7 @@ export function routeSituation(app: App, c: ListenContext, e: RuleEvent, ruleId:
     const reply = e.message && single ? messageClaims(app, {
       channel: "lark", messageId: e.message.id, userId: live.userId, entry: ruleReply ? "rule" : "situation",
     }) : null;
-    const mark = (i: SituationInstance | null) => run(app.db, "insert or ignore into situation_seen(context_id,key,instance_id,at) values(?,?,?,?)", c.id, key, i?.id ?? null, now());
+    const mark = (i: SituationInstance | null) => markSeen(app, c.id, key, i?.id ?? null, now());
     if (e.message && await yieldsToGroupQuestion(app, e, live.userId)) {
       const reason = "有人 @ 了机器人，让给当场回答，不另开一轮信号";
       mark(null);
@@ -234,6 +243,12 @@ export function routeSituation(app: App, c: ListenContext, e: RuleEvent, ruleId:
       return { detail: reason, yielded: true };
     }
     if (one(app.db, "select 1 from situation_seen where context_id=? and key=?", c.id, key)) return { detail: "这条信号已看过" };
+    if (e.message && leaveToOthers(app, live, e, true)) {
+      mark(null);
+      reply?.release(ruleId);
+      noteVerdict(app, { event: e.message.id, actor: "situation", stage: "route", by: c.id, verdict: "quiet" });
+      return { detail: "这条消息在找别人，本人不接手", yielded: true };
+    }
     // Auto-created items and their handling turns are not starting signals for another instance.
     if (e.omem && one(app.db, `select 1 from situation_instances where item_id=? or conversation_id=(select lane from runs where id=?)`, e.omem.item?.id ?? "", e.omem.runId ?? "")) return { detail: "持续跟进自己的事项或运行，不作为开始信号" };
     const { eventSummary } = await import("../rules/compile.ts");

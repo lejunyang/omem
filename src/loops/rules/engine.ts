@@ -57,6 +57,7 @@ export async function replyCandidates(app: App, e: RuleEvent, fastRules?: Rule[]
     if (!r.actions.some(a => {
       if (a.type !== "context") return answersTrigger(a.type);
       const c = watch?.getContext(app, a.context);
+      if (c && situations?.leaveToOthers(app, c, e)) return false;
       // 持续跟进为同意的成员工作时，只有开头的帮你回复仍给本人。
       return c?.userId === userId && (c.knobs.firstLook || !c.knobs.forMember || !situations?.member(app, c.id));
     })) continue;
@@ -415,13 +416,14 @@ function omemReason(e: RuleEvent) {
 
 // ---- trying a rule on what was captured -------------------------------------------------------
 
-type MessageRow = { message_id: string; chat_id: string; thread_id: string | null; sender_id: string | null; sender_name: string; sender_kind: string; msg_type: string; content: string; create_ms: number; mentions: string };
+type MessageRow = { message_id: string; parent_id?: string | null; root_id?: string | null; chat_id: string; thread_id: string | null; sender_id: string | null; sender_name: string; sender_kind: string; msg_type: string; content: string; create_ms: number; mentions: string };
 
 /** An event from a stored message (the capture keeps lark-cli's ids; `owner` is the owner's there). */
 export function eventFromRow(app: App, r: MessageRow, owner?: string | null): RuleEvent {
   const chat = one<{ name: string; chat_mode: string }>(app.db, "select name, chat_mode from lark_cursors where chat_id = ?", r.chat_id);
   const email = r.sender_id ? one<{ email: string | null }>(app.db, "select email from lark_people where cli_open_id = ?", r.sender_id)?.email ?? null : null;
-  const mentions = json<{ id: string }[]>(r.mentions, []).map((m) => m.id);
+  const mentions = json<{ id: string | { open_id?: string } }[]>(r.mentions, [])
+    .map(m => typeof m.id === "string" ? m.id : m.id?.open_id).filter((id): id is string => !!id);
   const kind = r.sender_kind === "owner" ? "owner" : r.sender_kind === "app" ? "bot" : "user";
   const guest = kind === "user" ? ruleContext("lark")?.capturedGuest?.(app, r.sender_id) : false;
   return {
@@ -435,6 +437,7 @@ export function eventFromRow(app: App, r: MessageRow, owner?: string | null): Ru
       id: r.message_id,
       text: r.content,
       type: r.msg_type,
+      ...(mentions.length && { mentions }), ...(r.parent_id && { parentId: r.parent_id }), ...(r.root_id && { rootId: r.root_id }),
       mentionsOwner: !!owner && mentions.includes(owner),
       mentionsBot: false,
       topicId: r.thread_id,

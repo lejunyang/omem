@@ -88,6 +88,7 @@ export async function capturedRuleMessage(app: App, chat: NonNullable<ChannelEve
   const kind = isApp(m) ? "bot" : byOwner ? "owner" : "user";
   const email = senderId ? one<{ email: string | null }>(app.db, "select email from lark_people where cli_open_id = ?", senderId)?.email ?? null : null;
   const text = messageText(m);
+  const recipients = mentionIds(m);
   const botMention = chat.kind === "group" && m.mentions?.length
     ? await (await import("./bot/lark-bots.ts")).capturedBotMention(app, chat.id, m, byOwner) : { mentionsBot: false };
   return {
@@ -96,7 +97,8 @@ export async function capturedRuleMessage(app: App, chat: NonNullable<ChannelEve
     at: new Date(timeMs(m.create_time)).toISOString(),
     chat: chat.kind === "group" && !("users" in chat) ? { ...chat, users: groupUserCount(app, chat.id) } : chat,
     sender: { id: senderId, name: m.sender?.name ?? senderId ?? "?", email, kind, guest: kind === "user" && !capturedUser(app, senderId ?? null) },
-    message: { id: m.message_id, text, type: m.msg_type, mentionsOwner: !!owner && mentionIds(m).includes(owner), ...botMention, topicId: m.thread_id ?? null, cardTitle: /<card title="([^"]*)"/.exec(text)?.[1] ?? null },
+    message: { id: m.message_id, text, type: m.msg_type, mentionsOwner: !!owner && recipients.includes(owner),
+      ...(recipients.length && { mentions: recipients }), ...(m.parent_id && { parentId: m.parent_id }), ...(m.root_id && { rootId: m.root_id }), ...botMention, topicId: m.thread_id ?? null, cardTitle: /<card title="([^"]*)"/.exec(text)?.[1] ?? null },
     via: "capture",
   };
 }

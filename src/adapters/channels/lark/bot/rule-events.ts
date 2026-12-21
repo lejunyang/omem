@@ -32,6 +32,7 @@ export function botRuleMessage(app: App, bot: BotRef, m: Inbound, name: string, 
     chat: { id: m.chatId, name, kind: m.chatType, users: m.chatType === "group" ? groupUserCount(app, m.chatId) : undefined },
     sender: { id: m.senderId, name: m.senderName, email, kind, guest },
     message: { id: m.messageId, text: m.text, type: m.type ?? "text", mentionsOwner: !!owner && m.mentions.includes(owner),
+      ...(m.mentions.length && { mentions: m.mentions }), ...(m.parentId && { parentId: m.parentId }), ...(m.rootId && { rootId: m.rootId }),
       mentionsBot: m.mentionsBot, ...(asksPeer && { botWillAnswer: true }), topicId: m.topicId ?? null, cardTitle: /<card title="([^"]*)"/.exec(m.text)?.[1] ?? null },
   };
 }
