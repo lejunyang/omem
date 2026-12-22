@@ -120,11 +120,28 @@ export function writeVisible(app: App, user: string, w: RunWrite) {
  * read is then left out for them as a whole, since any of it may repeat the content.
  */
 export function runKeptFrom(app: App, user: string, runId: string): boolean {
+  const names = namesKept(app, user);
+  return !!names && all<{ data: string }>(app.db, "select data from run_events where run_id = ?", runId).some(({ data }) => names(data));
+}
+
+/** Whether a piece of a run's record names something kept from this reader; null when nothing is. */
+function namesKept(app: App, user: string): ((data: string) => boolean) | null {
   const ids = new Set((["source", "memory", "item"] as const).flatMap(kind => [...hiddenPrivate(app, user, kind)]));
   const pages = [...hiddenPrivate(app, user, "page")];
-  if (!ids.size && !pages.length) return false;
-  return all<{ data: string }>(app.db, "select data from run_events where run_id = ?", runId)
-    .some(({ data }) => pages.some(p => data.includes(p)) || [...data.matchAll(/[smi][0-9a-z]{12,}/g)].some(m => ids.has(m[0])));
+  if (!ids.size && !pages.length) return null;
+  return data => pages.some(p => data.includes(p)) || [...data.matchAll(/[smi][0-9a-z]{12,}/g)].some(m => ids.has(m[0]));
+}
+
+/** The same for a reader who follows runs live: a run's record is read once, then only what is new in it. */
+export function liveKept(app: App, user: string) {
+  const runs = new Map<string, boolean>();
+  return (runId: string, event: { data: unknown }): boolean => {
+    const names = namesKept(app, user);
+    if (!names) return false;
+    const known = runs.get(runId), kept = known ?? runKeptFrom(app, user, runId);
+    runs.set(runId, kept || names(JSON.stringify(event.data ?? null)));
+    return runs.get(runId)!;
+  };
 }
 
 /** Tool arguments and free-form results may describe several objects. Project from the identified target. `kept`: runKeptFrom. */

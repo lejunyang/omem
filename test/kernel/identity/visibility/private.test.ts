@@ -23,6 +23,7 @@ import { one, run } from "../../../../src/core/db.ts";
 import { createSpace } from "../../../../src/core/spaces.ts";
 import { addMember, createApiToken, createUser, personalSpaceId } from "../../../../src/core/users.ts";
 import { standingLessons } from "../../../../src/kernel/agent/run/lessons.ts";
+import { liveKept } from "../../../../src/kernel/agent/run/run-writes.ts";
 import { resolveCitationsNow } from "../../../../src/kernel/channels/citations.ts";
 import { forgetReaders, readerAccess } from "../../../../src/kernel/identity/chat-readers.ts";
 import { sourceVisible } from "../../../../src/kernel/identity/visibility.ts";
@@ -379,5 +380,9 @@ it("运行记录：读过仅私下内容的运行，主人只看到它跑过，�
     expect(now.json()).toMatchObject({ kept: true, run: { output: {} } });
     expect(await f.tool("r_group", "read_run", { run_id: "r_dm" })).toContain("仅私下");
     expect(leaks(await f.tool("r_web", "read_run", { run_id: "r_dm" }))).toBe(true);
+    // 正在看的运行页：从读到它的那一刻起，后面的都不推给主人。
+    const live = liveKept(f.app, "owner");
+    expect([live("r_dm", { data: {} }), live("r_web", { data: { text: "先查一下" } }), live("r_web", { data: { output: `材料 ${f.chat}` } }), live("r_web", { data: { text: "三万" } })]).toEqual([true, false, true, true]);
+    expect(liveKept(f.app, "writer")("r_dm", { data: {} })).toBe(false);
   } finally { await server.close(); }
 });
