@@ -7,6 +7,8 @@ import { personCard, workStateBrief } from "../work/work-state.ts";
 import { findItem, isClosed } from "../items/store.ts";
 import { chatOpenItems, chatProfile, personKey, profileFacts, subjectName, type ProfileFact } from "./profiles.ts";
 import { renderPeopleContext, type PeopleContextPayload } from "./injection.ts";
+import { contextActive } from "../../kernel/modules/context-state.ts";
+import type { ExtensionPoints } from "../../kernel/modules/extension-points.ts";
 
 /**
  * 人物和群的上下文: what a run is told about the chats and the people its work involves, made in one
@@ -250,6 +252,13 @@ export function speakersOfChat(app: App, chatId: string, opts: { sinceMs?: numbe
       group by sender_id order by count(*) desc limit ?`, chatId, opts.sinceMs ?? Date.now() - 14 * 86400_000, opts.limit ?? 6)
     .map((r) => ({ id: r.sender_id, name: r.sender_name }));
 }
+
+/** 回答方式选“给谁看”时要的两样（src/kernel/agent/answer/choose.ts）：群里最近谁在说话，画像里记着的角色。 */
+export const chatPeople: ExtensionPoints["chatPeople"] = {
+  speakers: (app, chatId) => speakersOfChat(app, chatId, { limit: 20 }).flatMap((w) => w.id ?? []),
+  roles: (app, openId, reader) => contextActive("people")
+    ? profileFacts(app, reader.userId, `person:${personKey(app, openId)}`, { scope: readerScope(app, reader) }).filter((f) => f.aspect === "role").map((f) => f.text) : [],
+};
 
 /** Who wrote these lines of a source (not the owner, not bots), most active first. */
 export function speakersOfLines(app: App, sourceId: string, from: number, to: number, limit = 6): Who[] {

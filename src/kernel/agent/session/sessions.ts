@@ -51,7 +51,8 @@ import { awarenessNote } from "../../../loops/chat/awareness.ts";
 import type { Execution } from "../execution.ts";
 import { type Live, live, liveFor, release, releaseAll, keepAlive, sessionForTurn, sessionKeys } from "./live.ts";
 import { skillsForTurn, passiveForTurn, turnHits } from "./recall.ts";
-import { coldBlocks, injectionBase, turnRecalled, workTurn } from "../run/context-inputs.ts";
+import { answerTurn, coldBlocks, injectionBase, turnRecalled, workTurn } from "../run/context-inputs.ts";
+import { conversationAnswer, NOTHING_SEEN, seenOf } from "../answer/runs.ts";
 import { guestPolicyOf, threadContextHandlers } from "../../channels/points.ts";
 import { channelOf } from "../../channels/registry.ts";
 import { threadActor, renderMessages, coldContext, sinceLastTurn, NEW_TURN_NOTE, coordinationNote } from "./history.ts";
@@ -280,7 +281,8 @@ export async function threadTurn(ctx: RunContext, threadId: string, messages: Th
       failoverProfiles(app, actor, raw, own, userId, scope ?? null).filter(p => accepts(p) && (p.id !== raw.id || p.model !== raw.model)),
   }) : undefined;
   if (profile) requireMemberSpend(spend,profile);
-  const prep = prepareRun(app, { ...profileArgs, profile, scene, browser, spaceId: space, runId: ctx.run.id, userId, lark, denyTools, addTools, fullAccess, guestTurn, guestSenderId: guestSenderId ?? undefined });
+  const answerStyle = conversationAnswer(ctx, t, messages, { guest: guestTurn, spec: "spec" in actor ? actor.spec : undefined, watch: contextOfConversation(app, t.id), posts: lark.chats, again: !!promptOverride });
+  const prep = prepareRun(app, { ...profileArgs, answer: answerStyle, profile, scene, browser, spaceId: space, runId: ctx.run.id, userId, lark, denyTools, addTools, fullAccess, guestTurn, guestSenderId: guestSenderId ?? undefined });
   if (!promptOverride) {
     const pair = pairSettings(app, t, ctx.run.kind, ctx.run.input, messages, userId);
     const double = doubleSettings(app, t, ctx.run.kind, ctx.run.input, messages, userId);
@@ -387,7 +389,7 @@ ${WAKE_NOTE}`
       ? `请求切换到 ${aiLabel(switched)}，本轮由 ${aiLabel({ profile: selected.profile.id, model: selected.profile.model, effort: selected.profile.effort })} 接手。如有回退，说明实际使用的 AI。只要求切换时直接告知结果。如果还交代了任务，接着完成。\n\n`
       : "";
     const between = !fresh && since ? `${since}\n\n---\n\n` : "";
-    const prompt = `${turnHeader(selected)}\n\n${context}${between}${switchNote}${browserNote}${review ? `${review}\n\n---\n\n` : ""}${newPart}${groupReply && !promptOverride ? `\n\n${groupReply}` : ""}${sceneUpdate}${reverted}${carry ? `\n\n---\n\n${carry}` : ""}`;
+    const prompt = `${turnHeader(selected)}\n\n${context}${between}${switchNote}${browserNote}${review ? `${review}\n\n---\n\n` : ""}${promptOverride && !fresh ? "" : answerTurn(base, answerStyle, fresh ? undefined : mine?.state.answerSeen ?? NOTHING_SEEN)}${newPart}${groupReply && !promptOverride ? `\n\n${groupReply}` : ""}${sceneUpdate}${reverted}${carry ? `\n\n---\n\n${carry}` : ""}`;
     if (!promptOverride) pairWorkerPrompt(app, ctx.run.id, prompt);
     return { prompt, contextChars: context.length };
   };
@@ -398,7 +400,7 @@ ${WAKE_NOTE}`
     const focusSeen = sentFocus && focus ? { hash: focus.hash, turn: turns } : turns > 1 ? mine?.state.focusSeen : undefined;
     const lastMessageAt = messages.at(-1)?.createdAt ?? mine?.state.lastMessageAt;
     return { person: person!, key: keyOf(selected) + cloudKey(selected), cwd: selected.cwd, turns,
-      state: { model, scene: selected.scene.join(" "), space, historyScope, ...(focusSeen ? { focusSeen } : {}), ...(lastMessageAt ? { lastMessageAt } : {}) } };
+      state: { model, scene: selected.scene.join(" "), ...(answerStyle ? { answerSeen: seenOf(answerStyle) } : {}), space, historyScope, ...(focusSeen ? { focusSeen } : {}), ...(lastMessageAt ? { lastMessageAt } : {}) } };
   };
   const rememberTurn = (fresh: boolean, selected = prep) => {
     if (person) setRunOutput(app, ctx.run.id, { conversationSession: sessionEntry(fresh ? 1 : (mine?.turns ?? 0) + 1, selected) });
@@ -570,7 +572,7 @@ ${WAKE_NOTE}`
       const candidate = chain[step];requireMemberSpend(lockedSpend,candidate);
       release(threadId);
       revokeToolToken(curPrep.token);
-      curPrep = prepareRun(app, { actor, scene, browser, spaceId: space, runId: ctx.run.id, profile: member ? candidate : undefined, profileId: candidate.id, userId, lark, model: candidate.model, effort: candidate.effort, denyTools, addTools, fullAccess, guestTurn, guestSenderId: guestSenderId ?? undefined });
+      curPrep = prepareRun(app, { actor, answer: answerStyle, scene, browser, spaceId: space, runId: ctx.run.id, profile: member ? candidate : undefined, profileId: candidate.id, userId, lark, model: candidate.model, effort: candidate.effort, denyTools, addTools, fullAccess, guestTurn, guestSenderId: guestSenderId ?? undefined });
       // The fallback runs with this member's own account of it when they have one (prepareRun chose it).
       const used = curPrep.profile;
       limitFor.profile = used;
@@ -692,7 +694,7 @@ ${WAKE_NOTE}`
           release(threadId);
           emit({ type: "status", text: `之前的 Agent 会话不可用（${(e as Error).message.slice(0, 80)}），改为新会话` });
           const renewed = member ? await memberRetry(used) : undefined;
-          curPrep = prepareRun(app, { actor, scene, browser, spaceId: space, runId: ctx.run.id, profile: renewed, profileId: used.id, userId, lark, model: t.settings.model ?? used.model ?? undefined, effort: t.settings.effort ?? used.effort ?? undefined, denyTools, addTools, fullAccess, guestTurn, guestSenderId: guestSenderId ?? undefined });
+          curPrep = prepareRun(app, { actor, answer: answerStyle, scene, browser, spaceId: space, runId: ctx.run.id, profile: renewed, profileId: used.id, userId, lark, model: t.settings.model ?? used.model ?? undefined, effort: t.settings.effort ?? used.effort ?? undefined, denyTools, addTools, fullAccess, guestTurn, guestSenderId: guestSenderId ?? undefined });
           curPrep.profile = networkProfile(app, curPrep.profile);
           limitFor.profile = curPrep.profile;
           checkAccount(curPrep);
