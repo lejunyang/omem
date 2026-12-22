@@ -1,3 +1,4 @@
+import type { CredentialContext } from "./credential.ts";
 import type { PluginHookAccept, PluginHookOptions, PluginHookRequest } from "./hook.ts";
 export type * from "./hook.ts";
 
@@ -17,6 +18,11 @@ export type PluginObjectContext = {
    * Null in any other call. Tool calls only.
    */
   runAs?(): Promise<PluginRunAs | null>;
+  /**
+   * This person's login of one of your own credentials (`id` as registered with api.credential), read-only,
+   * or null when it cannot be used. Tool calls, `read` / `readMany` / `workflow` and callbacks in omem's process.
+   */
+  credential?(id: string): CredentialContext | null;
   /**
    * Keep an image or other bytes (a rendered frame, an export): on this call's run as one of its
    * artifacts, otherwise as a stored file of this person. Tool calls only; at most 20 MB.
@@ -48,7 +54,30 @@ export type PluginSignal = { kind: string; keys: Record<string, unknown>; payloa
  * `revision`: your own mark of a change that is not a status (head commit + comment count); when it
  * moves while the status stays, omem records `object.<kind>.updated`. `note`: what changed, in a line.
  */
-export type PluginObjectState = { title: string; status: string; link: string; fields?: { label: string; value: string }[]; revision?: string; note?: string };
+export type PluginObjectState = { title: string; status: string; link: string; fields?: { label: string; value: string }[]; revision?: string; note?: string; facts?: PluginObjectFacts };
+/** Someone as the platform knows them: their account there. omem matches them to its members by `email`, or by hand. */
+export type PluginPerson = { id: string; name?: string; email?: string };
+/**
+ * What the platform says about the object now, kept and shown as you give it: omem reads no meaning into any
+ * of it (whether it is over is `final`'s to say). Times are ISO dates or date-times with an offset.
+ */
+export type PluginObjectFacts = {
+  /** The stages it is in now, by their `id` in `workflow`. It may be in several at once. */
+  stages?: { id: string; since?: string; owners?: PluginPerson[]; due?: string }[];
+  people?: (PluginPerson & { role: string })[];
+  dueAt?: string;
+  releaseAt?: string;
+  /** What the platform itself records as holding it up. */
+  blockers?: { reason: string; waitingOn?: string; since?: string }[];
+  /** The chats bound to it: their id in the chat app and name. */
+  chats?: { id: string; name?: string }[];
+  /** Related objects (story → development → release); a `kind` without a prefix is your own. */
+  links?: { kind: string; key: string; title?: string; url?: string }[];
+};
+/** The process one object goes through, in the platform's own names and order; each object may have another. */
+export type PluginWorkflow = { id: string; label: string; stages: { id: string; label: string; group?: string }[] };
+/** One object of a batch: its state, or why it could not be read. */
+export type PluginObjectRead = { key: string; state?: PluginObjectState; error?: string };
 /**
  * A button on the object's card (merge, rerun failed checks): one of the plugin's own tools
  * (`<plugin id>_…`), called with the object's key in `arg` (default `key`). An agent calling the same
@@ -60,10 +89,17 @@ export type PluginObject = {
   kind: string; label: string;
   match(url: string): string | null;
   read(ctx: PluginObjectContext, key: string): Promise<PluginObjectState>;
+  /** The process this object goes through. Asked after every read: keep it per process, not per object. */
+  workflow?(ctx: PluginObjectContext, key: string): Promise<PluginWorkflow>;
+  /** Read up to 50 objects in one go (within 60 seconds); without it, polling calls `read` for each. */
+  readMany?(ctx: PluginObjectContext, keys: string[]): Promise<PluginObjectRead[]>;
   statuses: Record<string, string>; final: string[]; poll?: { minutes: number };
   actions?: PluginObjectAction[];
 };
-/** `refresh`: objects omem reads again now (kind without the plugin prefix); `emit`: signals to record. */
+/**
+ * `refresh`: objects omem reads again now (kind without the plugin prefix). One nobody follows yet makes omem
+ * pull the subscriptions that bring in that kind: it is taken in when their target covers it. `emit`: signals to record.
+ */
 export type PluginHookResult = { refresh?: { kind: string; key: string }[]; emit?: PluginSignal[] };
 /** Called at `POST /api/hooks/<plugin id>/<name>/<secret>`; the owner makes the secret on the plugin's page. */
 export type PluginHook = PluginHookOptions & { accept?: PluginHookAccept; handle(ctx: PluginObjectContext, req: PluginHookRequest): PluginHookResult | void | Promise<PluginHookResult | void> };

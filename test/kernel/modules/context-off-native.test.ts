@@ -55,7 +55,6 @@ import { moduleList } from "../../../src/app/module-list.ts";
 import * as commits from "../../../src/loops/flows/commits.ts";
 import * as follow from "../../../src/loops/flows/follow/index.ts";
 import * as signals from "../../../src/loops/flows/signals.ts";
-import * as flowObjects from "../../../src/loops/flows/plugins/objects.ts";
 import * as replyOutcomes from "../../../src/loops/chat/reply-outcomes.ts";
 import * as outcomeReview from "../../../src/loops/improve/outcome-review.ts";
 import * as listenAssist from "../../../src/loops/intake/listen-assist.ts";
@@ -174,8 +173,8 @@ it("2b 的八个模块全开、单独关、两两关和全关：登记只撤自�
     const label = named.join("+");
     syncModules({ modules: { disabled: named } });
     const gone = moduleSwitch().off.map(o => o.id);
-    // Closing items also closes flows, so studies follows transitively.
-    expect(new Set(gone), label).toEqual(new Set([...named, ...(named.includes("wiki") ? ["work"] : []), ...(named.includes("items") ? ["lines", "flows", "studies"] : [])]));
+    // Closing items also closes flows, so studies follows transitively; team tracking needs items too.
+    expect(new Set(gone), label).toEqual(new Set([...named, ...(named.includes("wiki") ? ["work"] : []), ...(named.includes("items") ? ["lines", "tracking", "flows", "studies"] : [])]));
     expect(registrations(), label).toEqual(without(on, gone));
     expectSnapshot(label);
     syncModules({});
@@ -221,7 +220,6 @@ it("巡检按快照拆分：模块关、种类关都不调关着的杂事，其�
     morningDue: vi.spyOn(today, "morningDue"),
     lineLifecycleDue: vi.spyOn(lifecycle, "lineLifecycleDue"),
     checkStageGitSignals: vi.spyOn(signals, "checkStageGitSignals"),
-    pollObjects: vi.spyOn(flowObjects, "pollObjects"),
     flowReminders: vi.spyOn(engine, "flowReminders"),
     checkUnclaimedCommits: vi.spyOn(commits, "checkUnclaimedCommits"),
     followContexts: vi.spyOn(follow, "followContexts"),
@@ -230,7 +228,7 @@ it("巡检按快照拆分：模块关、种类关都不调关着的杂事，其�
     scheduleDistill: vi.spyOn(distill, "scheduleDistill"),
   };
   type Chore = keyof typeof chores;
-  const stages: Chore[] = ["checkStageGitSignals", "pollObjects", "flowReminders"];
+  const stages: Chore[] = ["checkStageGitSignals", "flowReminders"];
   const items: Chore[] = ["offerDeadlineChecks", "queueDeadlineCheck", "deliverDueReminders", "morningDue", "followContexts", "checkUnclaimedCommits", ...stages];
   const lines: Chore[] = ["assistDue", "sharedLinesDue", "lineLifecycleDue"];
   // What each setting leaves out; everything else is called. With the switch and the snapshot both saying so.

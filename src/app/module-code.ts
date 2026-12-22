@@ -14,6 +14,7 @@ import { notifyKnownPlan } from "../kernel/asks/owner-notification-knowledge.ts"
 import { triagePlan } from "../loops/mentions/triage.ts";
 import { groupUserCount } from "../context/sources/intake/chat-copies.ts";
 import "../loops/flows/ports/item-heartbeat.ts";
+import "../loops/flows/ports/imported-objects.ts";
 import { itemsFollowing } from "../loops/flows/follow/sources.ts";
 import { watchContext } from "../loops/chat/owner-now.ts";
 import { listenReason } from "../loops/intake/listen.ts";
