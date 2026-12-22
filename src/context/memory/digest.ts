@@ -2,12 +2,12 @@ import { z } from "zod";
 import type { App } from "../../core/app.ts";
 import { all, one, run } from "../../core/db.ts";
 import { notify } from "../../kernel/asks/notify.ts";
-import { getSpace } from "../../core/spaces.ts";
+import { findSpace, getSpace } from "../../core/spaces.ts";
 import { HttpError, json, newId, now, truncate } from "../../core/util.ts";
 import { effectiveLevel, filterSql, LEVEL_LABELS, LEVELS, levelSql, nodeLevels, sourceFilter, sourceNotes, noteText, type SourceFilter } from "../sources/intake/attention.ts";
 import { catalog, nodePath, sourcesUnder } from "../sources/catalog.ts";
 import { chatFacts, factLine, type Reader } from "../sources/intake/chat-brief.ts";
-import { executionSchema, type Execution } from "../../kernel/agent/execution.ts";
+import { executionSchema, validateExecution, type Execution } from "../../kernel/agent/execution.ts";
 import { quietReason } from "../../loops/chat/quiet.ts";
 import { runRole } from "../../kernel/agent/run/runner.ts";
 import { recordSourceBatch, type SourcePassage } from "../../kernel/agent/runs/events.ts";
@@ -68,10 +68,11 @@ const MAX_FAILURES = 3;
 
 // Legacy jobs always ran on the installation account. New jobs take the user from the authenticated
 // caller, never the submitted body. Pausing, restarting or changing pace cannot replace this user.
-const digestUser = (app: App, job: DigestJob) => job.body.userId ?? hostAccount(app).userId;
+const digestUser = (app: App, job: Pick<DigestJob, "body">) => job.body.userId ?? hostAccount(app).userId;
 
-function mayDigest(app: App, userId: string, space: string, mode: DigestInput["mode"]) {
-  return can(app, userId, "agents.manage") && can(app, userId, "space.read", space) &&
+export function mayDigest(app: App, userId: string, space: string, mode: DigestInput["mode"]) {
+  const target = findSpace(app, space);
+  return !!target && target.kind !== "worktree" && can(app, userId, "sources.digest", space) && can(app, userId, "space.read", space) &&
     can(app, userId, "sources.view", space) && can(app, userId, "memory.write", space) &&
     (mode !== "triage" || can(app, userId, "sources.edit", space));
 }
@@ -104,7 +105,7 @@ export function digestsFor(app: App, userId: string, opts: { all?: boolean; spac
 const BY_INGEST = "(s.attention_by = 'agent' and exists (select 1 from runs ar where ar.id = s.attention_run and ar.kind = 'ingest'))";
 
 /** Which sources a job covers: its filter in its space; a digest skips reference and ignore. */
-function pendingSql(app: App, job: DigestJob, keepDone = false) {
+function pendingSql(app: App, job: Pick<DigestJob, "spaceId" | "mode" | "body"> & { id: string | null }, keepDone = false) {
   const f: SourceFilter = { ...job.body.filter, space: job.spaceId };
   const w = filterSql(f, null, app);
   const userId = digestUser(app, job);
@@ -132,12 +133,21 @@ export function countDigest(app: App, job: DigestJob) {
   return { total: r.total, left: r.pending ?? 0 };
 }
 
+/** Count the caller's pending material before creating a job. No row, worker or model call. */
+export function previewDigestJob(app: App, userId: string, input: unknown) {
+  const body = { ...digestInput.parse(input), userId };
+  if (!mayDigest(app, userId, body.space, body.mode)) throw new HttpError(403, "无权整理这个空间的存量材料");
+  const q = pendingSql(app, { id: null, spaceId: body.space, mode: body.mode, body });
+  return { matched: one<{ n: number }>(app.db, `select count(*) n ${q.from}`, ...q.params)!.n };
+}
+
 export function createDigestJob(app: App, userId: string, input: unknown) {
   const body = { ...digestInput.parse(input), userId };
   if (!mayDigest(app, userId, body.space, body.mode)) throw new HttpError(403, "无权整理这个空间的存量材料");
   if (body.after) digestFor(app, userId, body.after);
   getSpace(app, body.space);
   if (body.agent) readAgentSpec(app, body.agent);
+  if (body.execution) body.execution = validateExecution(app, body.execution, userId);
   const id = newId("dj");
   const at = now();
   run(app.db, "insert into digest_jobs(id, space_id, mode, body, created_at, updated_at) values(?,?,?,?,?,?)", id, body.space, body.mode, JSON.stringify(body), at, at);

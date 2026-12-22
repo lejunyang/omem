@@ -19,7 +19,7 @@ import type { ToolContext } from "../../../kernel/tools/context.ts";
 import { type TreeFilter, treeChildren, nodePath, catalog } from "../catalog.ts";
 import { inScope, space, writeSpace } from "../../../kernel/tools/scope.ts";
 import { addRunEvent } from "../../../kernel/agent/run/runs.ts";
-import { executionSchema, validateExecution } from "../../../kernel/agent/execution.ts";
+import { executionSchema } from "../../../kernel/agent/execution.ts";
 import { checkProfile } from "../../../kernel/tools/turn.ts";
 import { closedClassOf, closedClassRules } from "../../../kernel/modules/context-classes.ts";
 
@@ -271,7 +271,7 @@ export function registerAttentionTools() {
       const sp = writeSpace(caller, a.space);
       if (a.agent) checkProfile(caller, a.agent);
       const job = d.createDigestJob(ctx.app, userId, {
-        mode: a.mode, space: sp, title: a.title, goal: a.goal ?? "", agent: a.agent, execution: validateExecution(ctx.app, a.execution, userId), parallel: a.parallel, batch: a.batch, chars: a.chars, after: a.after,
+        mode: a.mode, space: sp, title: a.title, goal: a.goal ?? "", agent: a.agent, execution: a.execution, parallel: a.parallel, batch: a.batch, chars: a.chars, after: a.after,
         filter: { chat_id: a.chat_id, title_contains: a.title_contains, wiki_path_contains: a.wiki_path_contains, kind: a.kind, level: a.level },
       });
       return `已开整理任务 ${job.id}：${job.total} 份材料，已做过 ${job.done} 份。${job.status === "done" ? "没有要做的。" : `已排队 ${job.body.parallel ?? 1} 批，进度用 action=status 看。`}`;

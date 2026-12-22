@@ -243,7 +243,8 @@ omem 现在按对象 id 存：结构化消息 `lark_messages` 的主键是 `mess
 | POST roles/:name/customize | 助手 | 沿用 agents.manage | 成员收到 `{ ok: true }`，本人收到自定义原文 `raw` |
 | POST roles/:name/merge、profiles/:name/review | 助手 | 本人 | 合并冲突需要自定义正文，复盘会读专属记忆和运行记录。成员请求返回 403，后台处理前再查一次归属 |
 | GET、PUT library-files/agent/:name | 助手 | agents.manage → 本人 | 档案原文含 MCP 和工作目录，成员请求返回 403。技能原文沿用 agents.manage |
-| GET schedules、replays；PUT schedules/:id | 助手 | agents.manage → view / edit | 定时任务按空间过滤，省略运行参数，成员可改周期和启停。复盘返回状态和汇总 |
+| GET schedules、replays；PUT schedules/:id | 助手 | agents.manage → view / edit | 定时任务按实际空间及规则可见性过滤。可改助手设置的成员可改普通定时任务的周期和启停，不能改运行参数；规则定时要去规则页改。复盘返回状态和汇总 |
+| POST schedules/:id/run | 助手 | `schedules.run`（原 Agent 管理授权保留） | 明确授权后可人工触发实例定时任务，不代表能改时间和参数。触发规则定时还要有全局编辑规则权，且规则已启用、对自己可见；执行仍使用原有身份。 |
 | PUT agent-role-model；GET review-settings、review-options，PUT review-settings | AI / 助手 | 已按对应区域 view / edit 授权 | 角色模型配置与评审表单沿用原字段 |
 | GET auth/providers | 成员 | users.manage → view | 登录方式和回调地址，省略应用配置和诊断信息 |
 | GET diag | 系统、设备 | settings.manage → 本人 | 整机诊断含私有失败运行、路径和对等设备地址，成员请求返回 403 |
