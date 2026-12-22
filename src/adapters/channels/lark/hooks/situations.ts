@@ -1,15 +1,27 @@
 import { extend } from "../../../../kernel/modules/extension-points.ts";
 import type {} from "../../../../kernel/channels/points.ts";
-import type {} from "../../../../loops/situations/channel-points.ts";
+import { broadcast } from "../../../../loops/situations/channel-points.ts";
 import { requireHostAccount } from "../../../../kernel/identity/space-jobs.ts";
 import { larkUser } from "../bot/lark-bots.ts";
-import { one } from "../../../../core/db.ts";
+import type { App } from "../../../../core/app.ts";
+import { all, one } from "../../../../core/db.ts";
 import { identitiesOf } from "../../../../core/users.ts";
 import { HttpError, json } from "../../../../core/util.ts";
 import { withBot } from "../bot-context.ts";
 import { larkMainIds } from "../identity/open-id.ts";
 import { botAddFailure, larkBotInfo, larkClientFor } from "../messages/lark-send.ts";
 import { resolveMention } from "../identity/lark-people.ts";
+
+/** The people a stored message @-s, and whether the owner (in either id space) or the bot is among them. */
+function mentioned(app: App, stored: string) {
+  const mentions = json<{ id: string | { open_id?: string } }[]>(stored, [])
+    .map(x => typeof x.id === "string" ? x.id : x.id?.open_id).filter((id): id is string => !!id);
+  const { ownerOpenId, appId } = larkMainIds(app);
+  const own = ownerOpenId && one<{ cli: string | null }>(app.db, "select cli_open_id cli from lark_people where bot_open_id=?", ownerOpenId);
+  const bot = larkBotInfo("main")?.openId;
+  return { mentions, mentionsOwner: mentions.some(id => id === ownerOpenId || (!!own && id === own.cli)),
+    mentionsBot: mentions.some(id => id === bot || id === appId) };
+}
 
 extend("lark", "guestIdentity", {
   channel: "lark",
@@ -20,17 +32,10 @@ extend("lark", "guestIdentity", {
 extend("lark", "situationChats", {
   channel: "lark",
   audience(app, chatId, messageId) {
-    const m = one<{ mentions: string; sender_kind: string; topicId: string | null; parentId: string | null; at: number }>(app.db,
-      "select mentions,sender_kind,thread_id topicId,parent_id parentId,create_ms at from lark_messages where chat_id=? and message_id=?", chatId, messageId);
+    const m = one<{ mentions: string; sender_kind: string; senderId: string | null; topicId: string | null; parentId: string | null; at: number }>(app.db,
+      "select mentions,sender_kind,sender_id senderId,thread_id topicId,parent_id parentId,create_ms at from lark_messages where chat_id=? and message_id=?", chatId, messageId);
     if (!m || m.sender_kind === "app" || m.sender_kind === "system") return null;
-    const mentions = json<{ id: string | { open_id?: string } }[]>(m.mentions, [])
-      .map(x => typeof x.id === "string" ? x.id : x.id?.open_id).filter((id): id is string => !!id);
-    const { ownerOpenId, appId } = larkMainIds(app);
-    const own = ownerOpenId && one<{ cli: string | null }>(app.db, "select cli_open_id cli from lark_people where bot_open_id=?", ownerOpenId);
-    const bot = larkBotInfo("main")?.openId;
-    return { mentions, fromOwner: m.sender_kind === "owner", topicId: m.topicId, parentId: m.parentId, at: m.at,
-      mentionsOwner: mentions.some(id => id === ownerOpenId || (!!own && id === own.cli)),
-      mentionsBot: mentions.some(id => id === bot || id === appId) };
+    return { ...mentioned(app, m.mentions), fromOwner: m.sender_kind === "owner", senderId: m.senderId, topicId: m.topicId, parentId: m.parentId, at: m.at };
   },
   recipient(app, id, source) {
     const { appId, ownerOpenId } = larkMainIds(app);
@@ -54,6 +59,24 @@ extend("lark", "situationChats", {
     return one<{ id: string }>(app.db, `select message_id id from lark_messages
       where chat_id=? and create_ms>=? and create_ms<=? and thread_id=? order by create_ms,message_id limit 1`,
       chatId, since, until, topicId)?.id;
+  },
+  lastExchange(app, chatId, senderId, since, at) {
+    const p = one<{ cli: string | null; bot: string | null }>(app.db, "select cli_open_id cli,bot_open_id bot from lark_people where bot_open_id=? or cli_open_id=?", senderId, senderId);
+    const self = new Set([senderId, p?.cli, p?.bot]);
+    const rows = all<{ sender_id: string | null; sender_kind: string; mentions: string; at: number }>(app.db, `select sender_id,sender_kind,mentions,create_ms at from lark_messages
+      where chat_id=? and create_ms>=? and create_ms<? and thread_id is null and sender_kind<>'system' and (mentions<>'[]' or sender_kind='owner')
+      order by create_ms desc,message_id desc limit 50`, chatId, since, at);
+    for (const m of rows) {
+      if (m.sender_kind === "owner") return { at: m.at, owner: true };
+      const { mentions, mentionsOwner, mentionsBot } = mentioned(app, m.mentions);
+      const wrote = self.has(m.sender_id);
+      if (!wrote && !mentions.some(id => self.has(id))) continue;
+      if (mentionsOwner || mentionsBot) return { at: m.at, owner: true };
+      // A bot that names only this person put them together with nobody.
+      const others = mentions.some(id => !self.has(id) && !broadcast(id)) || (!wrote && m.sender_kind !== "app");
+      if (others) return { at: m.at, owner: false };
+    }
+    return undefined;
   },
   replied(app, chatId, topicId, after, aliases, activeSince) {
     // In a thread the member may already be handling the exchange. In a flat group

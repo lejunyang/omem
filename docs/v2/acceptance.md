@@ -5268,7 +5268,9 @@ Linux 本机另以新实现检查两个目标站点：默认出口符合预期�
 
 用演示项目在 1440 和 390 宽度打开规则设置，开启团队私卡、保存、刷新。关掉按群分次时开关随之关闭。选择非项目空间时显示原因，不能开启。
 
-运行 `pnpm exec vitest run test/loops/situations/addressing.test.ts`。只 @ 别人的问题和话题跟帖不占本人回复名额，不建事项、不跑预查。核对机器人、采集与历史重放，检查换话题、本人接手、引用链和旧草稿。
+运行 `pnpm exec vitest run test/loops/situations/addressing.test.ts`。只 @ 别人的问题和话题跟帖不占本人回复名额，不建事项、不跑预查。核对机器人、采集与历史重放，检查换话题、本人接手、引用链和旧草稿。主消息流里：提单人 @ 同事后补充、同事不带 @ 作答、值班卡把提单人和当班的人一起点名，都不找本人；新来的人提问、本人被 @ 或说过话之后照常处理；助手事后想回同事之间的那条，也不替本人起草。
+
+运行 `pnpm exec vitest run test/kernel/identity/capture/written-by.test.ts test/kernel/db/owner-messages-migration.test.ts test/kernel/identity/connections/connections.test.ts`。成员采集的群里，成员的话不算本人说过，本人的话仍算；成员自己空间的正文照旧标成员为“（本人）”；旧库升级后标错的行改回，本人两个 id 的行和认不出的行不动。
 模拟首条消息没有话题号，后来才拿到根消息或采集记录。确认成员建议不重复排队，普通跟帖不延长窗口，本人接手后引用原消息也能继续。
 
 运行 `pnpm exec vitest run test/loops/situations/owner-moves.test.ts`。无共同对象的跨群发言不调模型，跨页同时间消息不漏。命中的发言合批、扣深查次数、不续期。连续两轮只因外部发言唤起且判为无关，临时只收关联会话和群里的本人发言。验证混合批次、重复记录、失败、到期、手动恢复和权限。规则页“各次”在桌面和手机上都能看原因与时限，点恢复后刷新不再显示限制。

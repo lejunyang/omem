@@ -8,6 +8,7 @@ import { truncate } from "../../core/util.ts";
 import { watchOf } from "./watch.ts";
 import { situationCases, type SituationInstance } from "./instances.ts";
 import { situationMember } from "./settings.ts";
+import { personalReply } from "./addressing.ts";
 import { userName } from "../../core/users.ts";
 
 function replyNote(chatId: string | null, reply: "none" | "draft" | "auto" | "shadow") {
@@ -33,13 +34,16 @@ export function situationPrompt(app: App, i: SituationInstance, material: string
   const lessons = c ? playbookOf(app, c, 3500) : "";
   const cases = c ? situationCases(app, c).map(x => `- ${x.title}（事项 ${x.itemId}）：${truncate(x.summary, 400)}`) : [];
   const escalation = c?.knobs.escalations?.length ? `升级场景（只选 id，用 escalate_situation 交卡点和查到的依据）：\n${c.knobs.escalations.map(e => `- ${e.id}：${e.scene}；找${e.role}（${e.reason}）`).join("\n")}` : "";
-  return [start, note, assistNote(app, i), escalation, lessons && `## 经验\n${lessons}`, cases.length ? `## 以前几次（供对照）\n${cases.join("\n")}` : "",
+  return [start, note, c && withTools && personalReply(c) ? HANDLER_NOTE : "", assistNote(app, i), escalation, lessons && `## 经验\n${lessons}`, cases.length ? `## 以前几次（供对照）\n${cases.join("\n")}` : "",
     `## 新信号与进展\n${material}`,
     starting ? "窗口内别的运行记到本事项的发现会送进来，和这一次的材料一起判断。发现和这一次有关的异常，指出依据最支持的原因；还不能确定就说清楚。" : "",
     reply,
     withTools ? `开始时先查清这一次的范围，把范围和依据记到事项；${watching.length ? "" : "查清后用 update_situation(title=看得懂是哪一次的标题, watch=[服务名、发布单名或单号、项目名…]) 改标题、登记要盯的标识，别的会话里（含机器人发的卡片）出现这些标识的新消息会送进来；"}窗口内按说明盯着，自己用 wake 排窗口内下一次复查。用 update_situation 留现状，到结束时写小结。${closingSend}已经发过或没有新情况要说就 stay_quiet。` : "按说明判断这一次的范围、进展和下一步。",
   ].filter(Boolean).join("\n\n");
 }
+
+/** 一单一群里常有同事在跟：先认清是谁在处理，别把每一步都交给本人确认。 */
+const HANDLER_NOTE = "先认清这一次是谁在处理：群里被点名、认领或正在回答的同事，或值班卡片上写的当班人。有同事在处理时本人只是旁听：不拟要本人确认的回复，不问本人下一步怎么办；查到的依据记到事项，用 update_situation(mode=assist) 转为协助。只有点名找本人、要本人拍板或授权，或者一直没人接，才找本人，并写明现在谁在处理、卡在哪。";
 
 /** Whom this 持续跟进 works for (knobs.forMember), and what that changes for the round. */
 function forMemberNote(app: App, contextId: string, member: string | undefined) {
