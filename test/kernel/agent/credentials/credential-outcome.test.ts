@@ -309,3 +309,18 @@ it("未声明资源的成员查询返回新式拒绝时展示原因，不用另�
     expect(all(app.db,"select allowed from credential_access")).toEqual([]);
   } finally { drop(); app.db.close(); rmSync(app.home,{recursive:true,force:true}); }
 });
+
+
+it("未识别的错误 envelope 不算成功，仍保留上报和学习入口", async () => {
+  const app = testApp();
+  const drop = registerCredential("fixture", { id: "login", name: "示例", provides: { commands: [{ name }] },
+    async login() { return { user: "sample" }; } });
+  try {
+    for (const [code, payload] of [[1, {status:"error", error:{message:"unclassified upstream failure"}}], [0, {isError:true,content:[] }]] as const) {
+      const runId = createRun(app, { userId:"owner", kind:"ask", spaceId:"personal", title:"unknown", input:{} }).id;
+      const result = await credentialOutcome(app, "owner", runId, { command:name, args:["show"], code, output:JSON.stringify(payload) });
+      expect(result).toMatchObject({ reason:"failed", unrecognized:true, notice:expect.stringContaining("report_command_trouble") });
+      expect(executedCommands(runId,name)[0]?.reason).toBe("failed");
+    }
+  } finally { drop(); app.db.close(); rmSync(app.home,{recursive:true,force:true}); }
+});
