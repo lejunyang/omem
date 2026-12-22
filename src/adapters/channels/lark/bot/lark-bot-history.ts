@@ -1,3 +1,4 @@
+import { recallLarkMaterial } from "../messages/recall-material.ts";
 import { larkConfig } from "../module/config.ts";
 import type { App } from "../../../../core/app.ts";
 import { all, one } from "../../../../core/db.ts";
@@ -27,7 +28,8 @@ export function chatRecordSpace(app: App, chatId: string) {
 }
 
 function toMessage(app: App, chatId: string, m: ApiMessage): LarkMessage | null {
-  if (!m.message_id || m.deleted) return null;
+  if (!m.message_id) return null;
+  if (m.deleted) { if (!m.chat_id || m.chat_id === chatId) recallLarkMaterial(app, chatId, m.message_id); return null; }
   const senderId = m.sender?.id ?? "";
   const app_ = m.sender?.sender_type === "app" || m.sender?.id_type === "app_id";
   const name = app_ ? undefined : one<{ name: string }>(app.db, "select name from lark_people where bot_open_id = ? and name != ''", senderId)?.name;

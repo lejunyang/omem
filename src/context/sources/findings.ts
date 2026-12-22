@@ -262,7 +262,7 @@ export type FindingQuery = {
 /** Findings as a reader may see them, newest first: current ones only (not corrected, not retracted). */
 export function listFindings(app: App, userId: string, q: FindingQuery): Finding[] {
   const limit = Math.min(Math.max(1, q.limit ?? 50), 200);
-  const where = ["superseded_at is null", "retracted = 0"];
+  const where = ["superseded_at is null", "retracted = 0", "not exists(select 1 from cite_anchors a where a.holder = 'sf:' || source_findings.id and a.origin='recalled' and a.state='changed')"];
   const params: (string | number)[] = [];
   if (q.item) { where.push("item_id = ?"); params.push(q.item); }
   if (q.source) { where.push("source_id = ?"); params.push(q.source); }

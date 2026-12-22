@@ -1,0 +1,74 @@
+import { createSpace } from "../../../../../src/core/spaces.ts";
+import { describe, expect, it } from "vitest";
+import { testApp } from "../../../../helpers.ts";
+import { all, one, run } from "../../../../../src/core/db.ts";
+import { sourceText, upsertSource } from "../../../../../src/context/sources/store.ts";
+import { terms } from "../../../../../src/context/search/tokenize.ts";
+import { textIndex } from "../../../../../src/context/search/text-index.ts";
+import { listFindings } from "../../../../../src/context/sources/findings.ts";
+import { RECALLED, recallLarkMaterial } from "../../../../../src/adapters/channels/lark/messages/recall-material.ts";
+import { messageResourceFile, persistChatMessages, sourceMessages, storeMessages, type LarkMessage } from "../../../../../src/adapters/channels/lark/messages/lark-messages.ts";
+import { readChatHistory } from "../../../../../src/adapters/channels/lark/bot/lark-bot-history.ts";
+
+const chatId="oc_demo", input={chatId,spaceId:"personal",name:"讨论群"};
+const msg = (id:string, content:string, extra:Partial<LarkMessage>={}):LarkMessage => ({message_id:id,chat_id:chatId,create_time:"1760000000000",msg_type:"text",content,sender:{id:"ou_demo",name:"小林"},...extra});
+const word="removethisword";
+const old=msg("om_demo",word+"」: sensitive https://tenant.larkoffice.com/docx/documentexample", {
+  raw_content:JSON.stringify({text:word}), mentions:[{id:"ou_m",name:"小王"}], reactions:["x"],
+});
+const reply=msg("om_reply","保留回复",{reply_to:old.message_id});
+const history=(app:ReturnType<typeof testApp>, items:unknown[])=>readChatHistory(app,{im:{message:{list:async()=>({data:{items}})}}},{chatId});
+describe("飞书撤回同步到已采集的材料",()=>{
+  it("clears body, index, structured rows, previews and resources; preserves other lines, scope and citations",async()=>{
+    const app=testApp();
+    const other = upsertSource(app,{kind:"chat",uri:"lark:oc_other",spaceId:"personal",title:"另一群",text:"未撤回 (om_demo)"}).id;
+    const id=persistChatMessages(app,{...input,messages:[old,reply],resources:new Map([[old.message_id,{img_demo:{type:"image",file:"unused"}}]])}).id!;
+    const privateSpace = createSpace(app,{name:"另一空间",id:"member-copy"}).id;
+    const copy = persistChatMessages(app,{...input,spaceId:privateSpace,userId:"another-member",messages:[old,reply]}).id!;
+    expect(copy).not.toBe(id);
+    const privateCopyText = sourceText(app,copy).replace("保留回复", "成员看到的内容");
+    upsertSource(app,{spaceId:privateSpace,kind:"chat",uri:"lark:"+chatId,title:"讨论群",text:privateCopyText});
+
+    const archive=upsertSource(app,{kind:"chat",uri:"lark:oc_demo@2026-10",spaceId:"personal",title:"历史",text:"独立记录\n原文 (om_demo)"}).id;
+    const ref=`src:${id}#L1-L1`;
+    run(app.db,"insert into page_cites(page_id,source_id,line_start,line_end) values(?,?,1,1)","personal/demo",id);
+    run(app.db,`insert into source_findings(id,source_id,kind,summary,refs,"by",created_at,updated_at) values(?,?,?,?,?,?,?,?)`,
+      "sf_demo",id,"info",word,JSON.stringify([ref]),"tester","2026-01-01","2026-01-01");
+    expect(sourceText(app,id).split(word)).toHaveLength(3);
+    const chunks=(w:string)=>textIndex(app).query("chunk",{terms:terms(w),limit:10});
+    expect(chunks(word).length).toBeGreaterThan(0);
+    // Check the material through Feishu history, not just by calling its storage primitive.
+    await history(app,[{chat_id:chatId,message_id:"om_demo",deleted:true}]);
+    const text=sourceText(app,id);
+    expect(text).not.toContain(word); expect(text).not.toContain("sensitive"); expect(text.split("\n")).toHaveLength(2);
+    expect(text).toContain("保留回复 (om_reply)");
+    expect(sourceText(app,copy)).not.toContain(word);
+    expect(sourceText(app,copy)).toContain("成员看到的内容");
+    expect(sourceText(app,other)).toBe("未撤回 (om_demo)");
+    expect(sourceText(app,archive)).toBe(`独立记录\n${RECALLED} (om_demo)`);
+    expect(sourceMessages(app,id).messages.find(m=>m.id===old.message_id)).toMatchObject({content:RECALLED,line:1,resources:{},mentions:[],reactions:[]});
+    expect(one(app.db,"select raw_content from lark_messages where message_id=?",old.message_id)).toEqual({raw_content:null});
+    expect(one(app.db,"select 1 from lark_doc_links where message_id=?",old.message_id)).toBeUndefined();
+    expect(one(app.db,"select 1 from chunks where instr(text,?)>0",word)).toBeUndefined();
+    expect(all(app.db,"select state from cite_anchors where source_id=? order by holder",id)).toEqual([{state:"changed"},{state:"changed"}]);
+    expect(listFindings(app,"owner",{source:id})).toEqual([]);
+    expect(one(app.db,"select retracted from source_findings where revises='sf_demo'")).toEqual({retracted:1});
+    expect(await messageResourceFile(app,old.message_id,"img_demo")).toBeNull();
+    expect(persistChatMessages(app,{...input,messages:[old]}).status).toBe("unchanged");
+    storeMessages(app,chatId,[old],{}); recallLarkMaterial(app,chatId,old.message_id);
+    expect(sourceText(app,id)).toBe(text);
+    expect(sourceMessages(app,id).messages.find(m=>m.id===old.message_id)?.content).toBe(RECALLED);
+    expect(chunks(word)).toEqual([]);
+  });
+  it("recall before capture survives reopen, does not fabricate a source, and does not drop other chat messages",()=>{
+    const app=testApp();
+    recallLarkMaterial(app,chatId,old.message_id);
+    const again=testApp(app.home);
+    const got=persistChatMessages(again,{...input,messages:[old,reply]});
+    expect(sourceText(again,got.id!)).not.toContain(word);
+    expect(sourceMessages(again,got.id!).messages.map(m=>m.id)).toEqual([reply.message_id]);
+    const other="oc_else";
+    expect(persistChatMessages(again,{...input,chatId:other,messages:[{...old,chat_id:other}]}).status).toBe("created");
+    expect(one<{content:string}>(again.db,"select content from lark_messages where chat_id=? and message_id=?",other,old.message_id)?.content).toContain(word);
+  });
+});

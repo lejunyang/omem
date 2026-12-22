@@ -135,7 +135,7 @@ async function captureChat(app: App, chat: LarkChat, c: CaptureCtx) {
   const startMs = prev?.lastTime ?? endMs - cfg.lookbackHours * 3600_000;
   const dir = cfg.attachments ? mkdtempSync(join(tmpdir(), "omem-lark-")) : undefined;
   try {
-    const fetched = await fetchMessages(["+chat-messages-list", "--chat-id", chat.chatId, "--order", "asc"], startMs, endMs, { cwd: dir, download: !!dir, complete: true });
+    const fetched = await fetchMessages(["+chat-messages-list", "--chat-id", chat.chatId, "--order", "asc"], startMs, endMs, { cwd: dir, download: !!dir, complete: true, capture: { app, chatId: chat.chatId } });
     const fresh = newer(fetched, prev);
     // Replies in topics whose root is older than this window: follow threads seen recently.
     const threads = new Set<string>();
@@ -154,7 +154,7 @@ async function captureChat(app: App, chat: LarkChat, c: CaptureCtx) {
         // A host in this batch whose replies all came nested needs no second read.
         const got = known.some((m) => m.expanded)
           ? []
-          : newer(await fetchMessages(["+threads-messages-list", "--thread", t, "--order", "desc"], tc ? tc.lastTime : startMs, endMs, { pages: 5, timed: false, cwd: dir, download: !!dir }), tc).filter((m) => !have.has(m.message_id));
+          : newer(await fetchMessages(["+threads-messages-list", "--thread", t, "--order", "desc"], tc ? tc.lastTime : startMs, endMs, { pages: 5, timed: false, cwd: dir, download: !!dir, capture: { app, chatId: chat.chatId } }), tc).filter((m) => !have.has(m.message_id));
         for (const m of got) m.thread_id = t;
         replies.push(...got);
         const inThread = [...got, ...known];

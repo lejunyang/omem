@@ -78,7 +78,7 @@ async function captureChats(app: App, userId: string, touched: Map<string, Set<s
       // A copy in a shared space they read: reading it again would only duplicate it.
       if (sharedCopyFor(app, userId, `lark:chat:${chat.chat_id}`, "member-capture")) continue;
       const prev = cursor(app, userId, chat.chat_id);
-      const fresh = newer(await fetchMessages(["+chat-messages-list", "--chat-id", chat.chat_id, "--order", "asc"], prev?.lastTime ?? endMs - LOOKBACK_MS, endMs, { pages: 5 }), prev);
+      const fresh = newer(await fetchMessages(["+chat-messages-list", "--chat-id", chat.chat_id, "--order", "asc"], prev?.lastTime ?? endMs - LOOKBACK_MS, endMs, { pages: 5, capture: { app, chatId: chat.chat_id } }), prev);
       if (fresh.length) {
         const spaceId = captureSpace(app, "lark", chat.chat_id, userId);
         // “（本人）” marks whom the space is read for: them in their own space, the owner in a team space.
