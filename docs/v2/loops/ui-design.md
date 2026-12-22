@@ -438,7 +438,7 @@ uidesign:
 
 规则：只能记下一档（不跳档）；不能往回写（已经在后面的档时，再确认版本也不动完成度）；Agent 一档都不能记；人要能读这个原型，并且是本人、发起人、设计同学、发起转正的人，或在这个仓库有交办权的人。原型交了新版本、还没确认时，后面几档照样能记（基准仍是确认过的那一版）。
 
-**发起转正**：工具 `uidesign_proto_promote(proto, branch?, note?)`（分组 `uidesign-proto`，也算进编码交办的发起工具 `CODE_STARTERS`，各处禁止发起交办的地方一并禁止）和接口 `POST /api/uidesign/protos/:id/promote {branch?, note?}`（路由要 `code.delegate`）。条件：原型最新一版已确认、载体是 `repo`、发起的人有 `code.delegate`（本人除外）并能写仓库空间；同一个原型已有在做的转正交办时拒绝。交办是普通的 `queueCodeWork`：
+**发起转正**：工具 `uidesign_proto_promote(proto, branch?, note?)`（分组 `uidesign-proto`，也算进编码交办的发起工具 `CODE_STARTERS`，各处禁止发起交办的地方一并禁止）和接口 `POST /api/uidesign/protos/:id/promote {branch?, note?}`（路由要在某个空间有 `code.delegate`）。条件：原型最新一版已确认、载体是 `repo`、发起的人在仓库空间有 `code.delegate`（本人除外）并能写它；同一个原型已有在做的转正交办时拒绝。交办是普通的 `queueCodeWork`：
 
 - 从仓库的主干（`defaultBaseRef`，本地看到的最新提交）新开分支（`startCommits`），`branch` 给了就用它的名字。
 - 检查命令：仓库空间的 `checkCommand` 和 `repoProto.promote.check` 用 `&&` 连成一条，作为这次交办这个仓库的检查。

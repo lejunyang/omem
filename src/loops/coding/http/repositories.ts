@@ -98,6 +98,7 @@ export function registerRepositoryActions(server: FastifyInstance, app: App) {
     const wanted = [...b.repos, ...(b.space ? [b.space] : []), ...(b.readSpaces ?? [])];
     const allowed = scopeFor(app, userId, wanted) ?? wanted;
     for (const id of wanted) if (!allowed.includes(id)) throw new HttpError(403, `不能访问空间 ${id}`);
+    for (const id of b.repos) requirePerm(app, userId, "code.delegate", id);
     if (b.itemId && getItem(app, b.itemId).userId !== userId) throw new HttpError(403, "不能使用他人的事项");
     const { validateExecution } = await import("../../../kernel/agent/execution.ts");
     const reviewExecutions = b.reviewAis ? Object.fromEntries(Object.entries(b.reviewAis).map(([k, v]) => [k, validateExecution(app, { ...v, source: "user", reason: "本人发起分支评审时指定" }, userId)!])) : undefined;

@@ -1,0 +1,33 @@
+import { expect, it } from "vitest";
+import { createUser } from "../../../../src/core/users.ts";
+import { createRun, getRun, queueReason, registerHandler, startWorker, waitForRun } from "../../../../src/kernel/agent/run/runs.ts";
+import { testApp } from "../../../helpers.ts";
+
+it("成员同时最多两件编码交办，第三件排队；别人和本人的不受影响，做完一件接着开始", async () => {
+  const app = testApp();
+  app.config.concurrency = 16;
+  expect(app.config.agents.capacity.codePerMember).toBe(2);
+  createUser(app, { id: "wang", name: "小王" });
+  createUser(app, { id: "lin", name: "小林" });
+  const release = new Map<string, () => void>();
+  registerHandler("code", ctx => new Promise<void>(resolve => { release.set(ctx.run.id, resolve); }));
+  const code = (userId: string, n: number) => Array.from({ length: n }, (_, i) => createRun(app, { kind: "code", userId, title: `${userId} 的交办 ${i}`, input: {} }));
+  const wang = code("wang", 3), lin = code("lin", 1), owner = code("owner", 3);
+  const status = (runs: { id: string }[]) => runs.map(r => getRun(app, r.id).status);
+  startWorker(app);
+  try {
+    expect(status(wang)).toEqual(["running", "running", "queued"]);
+    expect(status([...lin, ...owner])).toEqual(["running", "running", "running", "running"]);
+    expect(queueReason(app, getRun(app, wang[2].id))).toBe("等小王自己的编码空位：成员每人同时最多 2 件，正在进行 2 件");
+    release.get(wang[0].id)!();
+    await waitForRun(app, wang[0].id);
+    await new Promise<void>(resolve => setImmediate(resolve));
+    expect(status(wang)).toEqual(["done", "running", "running"]);
+  } finally {
+    for (const r of [...wang, ...lin, ...owner]) {
+      while (!release.has(r.id)) await new Promise<void>(resolve => setImmediate(resolve));
+      release.get(r.id)!();
+      await waitForRun(app, r.id);
+    }
+  }
+});

@@ -16,8 +16,10 @@ import type { GlobalPerm, SpacePerm } from "../permissions.ts";
  *   param, query, body) or through what the id names: `src:p.id` (a source), `mem:p.id` (a memory),
  *   `note:p.id` (a note on a source).
  * - `{ run }`: the run in `:id` must be one the user may read (permissions.ts canReadRun).
+ * - `{ code }`: 交办编码 (`code.delegate`), which a space role may give. `run`: in every repository of the
+ *   delegation in `:id`; `any`: in some space, the handler checks the repositories named or lists only theirs.
  */
-export type RouteRule = "handler" | "public" | "self" | "owner" | { cap: Capability; at: string; assignee?: true } | { member: MemberAction; target?: boolean } | { g: GlobalPerm } | { s: SpacePerm; at: string; visible?: Capability } | { run: "read" };
+export type RouteRule = "handler" | "public" | "self" | "owner" | { cap: Capability; at: string; assignee?: true } | { member: MemberAction; target?: boolean } | { g: GlobalPerm } | { s: SpacePerm; at: string; visible?: Capability } | { run: "read" } | { code: "run" | "any" };
 
 export const g = (perm: GlobalPerm): RouteRule => ({ g: perm });
 export const s = (perm: SpacePerm, at: string): RouteRule => ({ s: perm, at });
@@ -27,5 +29,8 @@ export const STAGE_HOLDER: RouteRule = { cap: "flows.operate", at: "item:p.id", 
 export const RUN: RouteRule = { run: "read" };
 export const AGENTS = g("agents.manage");
 export const SETTINGS = g("settings.manage");
-export const CODE = g("code.delegate");
+export const CODE_RUN: RouteRule = { code: "run" };
+export const CODE_ANY: RouteRule = { code: "any" };
+/** 交办编码 held globally: choosing directories and commands of this machine. No space role gives it. */
+export const CODE_HOST = g("code.delegate");
 export const USERS = g("users.manage");

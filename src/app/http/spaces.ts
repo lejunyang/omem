@@ -44,8 +44,9 @@ export function registerSpaceRoutes(server: FastifyInstance, app: App) {
     const b = q(z.object({ id: z.string().optional(), name: z.string().trim().min(1), kind: z.enum(["personal", "project", "repo", "learning", "topic"]).optional(), description: z.string().optional(), rootPath: z.string().trim().optional(), parent: z.string().optional(), init: z.boolean().optional() }), req.body);
     // A repository added under a business space (its settings' 添加仓库): managing that space is what it takes.
     if (b.parent && !can(app, who(req), "space.manage", b.parent)) throw new HttpError(403, `不能管理空间 ${b.parent}`);
-    // Both local directories and remote clones grant filesystem access on this machine.
-    if ((b.rootPath || b.init) && !can(app, who(req), "code.delegate")) throw new HttpError(403, "关联仓库或本机目录要有交办编码的权限");
+    // Both local directories and remote clones grant filesystem access on this machine: only the global
+    // permission, a space role's 交办编码 does not choose directories here.
+    if ((b.rootPath || b.init) && !can(app, who(req), "code.delegate")) throw new HttpError(403, "关联仓库或本机目录要有全局的“交办编码”权限，空间角色带的不算");
     if (b.kind === "personal" && who(req) !== OWNER) throw new HttpError(403, "个人空间由 omem 建");
     // Before init or clone, so a refused parent leaves no directory behind.
     if (b.parent) repositoryParent(app, b.parent);

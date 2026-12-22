@@ -1,11 +1,12 @@
 // Which spaces a tool call may read and write (docs/v2/restructure.md §4): shared by every module's tools.
-import { can, isOwner } from "../identity/permissions.ts";
+import { can, isOwner, requirePerm } from "../identity/permissions.ts";
 import type { Capability } from "../identity/capabilities.ts";
 import { one } from "../../core/db.ts";
 import { findSpace } from "../../core/spaces.ts";
 import { canWrite, personalSpaceId } from "../../core/users.ts";
 import { HttpError } from "../../core/util.ts";
 import { overlayRepo } from "../../loops/coding/branch/worktree-index.ts";
+import { runUser } from "../identity/run-subjects.ts";
 import type { ToolContext } from "./context.ts";
 
 export function space(ctx: ToolContext, requested?: string | null) {
@@ -59,6 +60,20 @@ export function codeSpace(ctx: ToolContext, requested: string) {
     return id;
   }
   return writeSpace(ctx, requested);
+}
+
+/** A repository to start or steer coding in: `code.delegate` there, asked first so a refusal names what is missing where. */
+export function delegateSpace(ctx: ToolContext, requested: string) {
+  requirePerm(ctx.app, ctx.userId, "code.delegate", space(ctx, requested));
+  return codeSpace(ctx, requested);
+}
+
+/** The spaces of a delegation being steered: the one it belongs to, and every repository it changes. Someone else's takes the global permission. */
+export function delegatedRun(ctx: ToolContext, run: { id: string; spaceId: string | null; input: Record<string, unknown> }) {
+  if (!can(ctx.app, ctx.userId, "code.delegate") && runUser(ctx.app, run.id) !== ctx.userId) throw new HttpError(403, "只能调整自己发起的编码交办");
+  const repos = (run.input.repos as string[] | undefined) ?? [run.spaceId!];
+  for (const id of repos) delegateSpace(ctx, id);
+  if (!repos.includes(run.spaceId!)) codeSpace(ctx, run.spaceId!);
 }
 
 /** The thread a run belongs to (card callbacks come back there). */

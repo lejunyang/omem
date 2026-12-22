@@ -4,6 +4,7 @@ import { type BranchSync, checkSyncBranch, syncBranchTool } from "../branch/code
 import { HttpError, truncate } from "../../../core/util.ts";
 import { codeSpace, space } from "../../../kernel/tools/scope.ts";
 import { findSpace } from "../../../core/spaces.ts";
+import { requirePerm } from "../../../kernel/identity/permissions.ts";
 import { def, moduleDef } from "../../../kernel/tools/registry.ts";
 import { runUser, getRun } from "../../../kernel/agent/run/runs.ts";
 import { executionSchema, type Execution, validateExecution } from "../../../kernel/agent/execution.ts";
@@ -115,6 +116,7 @@ export function registerBranchHistoryTools() {
     schema: z.object({ space: z.string(), query: z.string().optional().describe("按名字筛选"), fetch: z.boolean().optional().describe("先从 origin 拉取全部分支（git fetch origin）") }),
     handler: async (ctx, a) => {
       const id = space(ctx, a.space);
+      requirePerm(ctx.app, ctx.userId, "code.delegate", id);
       const root = findSpace(ctx.app, id)!.rootPath;
       if (!root) throw new HttpError(400, `空间 ${id} 没有关联 Git 仓库`);
       const list = (await readRepositoryBranches(root, a.fetch)).filter((b) => !a.query || b.name.toLowerCase().includes(a.query.toLowerCase())).slice(0, 60);
@@ -137,6 +139,7 @@ export function registerBranchHistoryTools() {
     }),
     handler: async (ctx, a) => {
       const id = space(ctx, a.space);
+      requirePerm(ctx.app, ctx.userId, "code.delegate", id);
       const { codeHistory } = await import("../code-history.ts");
       return codeHistory(ctx.app, { space: id, paths: a.paths, spaces: ctx.spaces, limit: a.limit });
     },

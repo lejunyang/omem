@@ -53,7 +53,7 @@ export function onProtoStage(fn: StageListener): () => void {
 /** May this person confirm a stage: the owner, whoever started the prototype, its designer, whoever started the promotion, or someone who may delegate coding in its repository. */
 function mayStage(app: App, p: UiProto, userId: string) {
   if (userId === OWNER || userId === p.createdBy || userId === p.designer || userId === p.promote?.by) return true;
-  return can(app, userId, "code.delegate") && canWrite(app, userId, p.repoSpaceId);
+  return can(app, userId, "code.delegate", p.repoSpaceId) && canWrite(app, userId, p.repoSpaceId);
 }
 
 /** Why this stage may not be recorded now by this actor; null when it may. */
@@ -202,13 +202,13 @@ export type PromoteInput = {
 /**
  * Turn a confirmed prototype into production code: one delegation, from the repository's main line,
  * with a task the host writes from the delivery package and the repository's promote conventions.
- * Who may: whoever may delegate coding (code.delegate) and write the repository.
+ * Who may: whoever may delegate coding (code.delegate) in the repository and write it.
  */
 export async function promoteProto(app: App, a: PromoteInput): Promise<{ proto: UiProto; runId: string; task: string }> {
   const p = getProto(app, a.id);
   const spaces = accessibleSpaces(app, a.userId);
   if (spaces && !spaces.includes(p.spaceId) && !spaces.includes(p.repoSpaceId)) throw new HttpError(404, `没有这个原型：${a.id}`);
-  if (a.userId !== OWNER && !can(app, a.userId, "code.delegate")) throw new HttpError(403, `${userName(app, a.userId)}没有交办编码的权限（code.delegate），转成正式代码是一次交办`);
+  if (a.userId !== OWNER && !can(app, a.userId, "code.delegate", p.repoSpaceId)) throw new HttpError(403, `${userName(app, a.userId)}在仓库空间 ${p.repoSpaceId} 没有交办编码的权限（code.delegate），转成正式代码是一次交办`);
   if (!canWrite(app, a.userId, p.repoSpaceId)) throw new HttpError(403, `不能在仓库空间 ${p.repoSpaceId} 里交办`);
   if (p.status === "dropped") throw new HttpError(409, "这个原型已经放弃了");
   if (p.carrier === "page") throw new HttpError(400, "独立页面的原型不在业务仓库里：转成正式代码时用 delegate_code 交办，任务里附上它的交付包（uidesign_proto_status 能看到）");
