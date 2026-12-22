@@ -4,7 +4,8 @@ import { startServer } from "../../../../src/app/http/server.ts";
 import { run } from "../../../../src/core/db.ts";
 import { createSpace } from "../../../../src/core/spaces.ts";
 import { createApiToken, createUser, personalSpaceId } from "../../../../src/core/users.ts";
-import { deleteSource, upsertSource } from "../../../../src/context/sources/store.ts";
+import { moveSource } from "../../../../src/context/sources/intake/archive.ts";
+import { deleteSource, getSource, upsertSource } from "../../../../src/context/sources/store.ts";
 import { replayRule, testRule } from "../../../../src/loops/rules/engine.ts";
 import { testApp } from "../../../helpers.ts";
 
@@ -70,6 +71,22 @@ describe("读取越界", async () => {
     expect((await call("GET", `/api/sources/${teams}/archive`, admin)).statusCode).toBe(200);
     // The switch on (the default): the owner still sees a member's personal space.
     expect((await call("POST", "/api/archive/preview", "owner", { space: own })).body).toContain("成员的私聊");
+  });
+
+  it("归位总览只列请求人读得到的材料，移回要两头的编辑权限", async () => {
+    const filed = chat("personal", "归过去的群"), waiting = chat("personal", "还没定归属的群");
+    moveSource(app, filed, team, "讲的是项目 A", "ai");
+    run(app.db, "insert into source_routes(source_id,origin_space,mode,reason,verdict,suggested,pending) values(?,'personal','fallback','判断不了','unsure','[]',0) on conflict(source_id) do update set mode='fallback',verdict='unsure',suggested='[]',pending=0", waiting);
+    const listed = async (user: string) => (await call("GET", "/api/archive/homing", user)).json();
+    expect((await listed("owner")).undecided.map((u: { id: string }) => u.id)).toContain(waiting);
+    const theirs = await listed(admin);
+    expect(theirs.undecided).toEqual([]);
+    // Filed in the team's space, it is theirs to read; taking it back into someone's personal space is not theirs to do.
+    expect(theirs.moved.map((m: { sourceId: string }) => m.sourceId)).toEqual([filed]);
+    expect((await call("POST", "/api/archive/homing/return", admin, { id: filed })).statusCode).toBe(403);
+    expect(getSource(app, filed).spaceId).toBe(team);
+    expect((await call("POST", "/api/archive/homing/return", "owner", { id: filed })).statusCode).toBe(200);
+    expect(getSource(app, filed).spaceId).toBe("personal");
   });
 
   it("关掉看成员个人空间后，规则试跑和回放不列成员的私聊", async () => {
