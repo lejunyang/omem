@@ -129,7 +129,7 @@ it("研究按事项可读空间隔离，权限撤销后不复用缓存，没有�
   expect(metric(a, "study:trials", {}, user.id).value).toBe(4);
   expect(JSON.stringify(report(a, {}, user.id))).not.toContain(hidden.id);
   expect(insightRecords(a, user.id, filters, "study:findings").records.every(r => r.link === `#/items/${item.id}`)).toBe(true);
-  expect(report(a, { space: "personal" }, user.id).sections.some(s => s.id === "study")).toBe(false);
+  expect(() => report(a, { space: "personal" }, user.id)).toThrow("没有这个空间的阅读权限");
   removeMember(a, space.id, user.id);
   expect(report(a, {}, user.id).sections.some(s => s.id === "study")).toBe(false);
   expect(report(a, { from: "2026-11-10" }).sections.some(s => s.id === "study")).toBe(false);

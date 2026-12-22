@@ -34,7 +34,7 @@ export function deliverySection(c: Ctx): Section {
   if (!roots.length) return { ...s, empty: "这段时间还没有编码交办。" };
   const ids = new Set(roots.map(r => r.id));
   // Later rounds may be outside the selected period. They still belong to this start cohort.
-  const rounds = all<RunRow>(c.app.db, `select ${RUN_COLUMNS} from runs indexed by runs_insights where created_at >= ? and kind = 'code'`, c.f.start).filter(r => ids.has(r.root ?? r.id) && c.visible(r));
+  const rounds = all<RunRow>(c.app.db, `select ${RUN_COLUMNS} from runs indexed by runs_insights where created_at >= ? and kind = 'code' and ${c.runFilter.sql}`, c.f.start, ...c.runFilter.params).filter(r => ids.has(r.root ?? r.id));
   const rootRounds = new Map<string, RunRow[]>();
   for (const r of rounds) { const root = r.root ?? r.id; const rows = rootRounds.get(root) ?? []; rows.push(r); rootRounds.set(root, rows); }
   const byRoot = (r: RunRow) => rootRounds.get(r.id) ?? [];
@@ -140,10 +140,10 @@ export function studySection(c: Ctx): Section {
   for (const i of items) {
     const ts = all<Trial>(c.app.db, "select * from study_trials where item_id=? and result is not null and updated_at>=? and updated_at<?", i.id, c.f.start, c.f.end);
     for (const t of ts) {
-      const r = t.run_id ? one<RunRow>(c.app.db, `select ${RUN_COLUMNS} from runs where id=?`, t.run_id) : undefined;
-      if (specific && (!r || !c.visible(r) || !matchesFilters(c.f, r))) continue;
+      const r = t.run_id ? one<RunRow>(c.app.db, `select ${RUN_COLUMNS} from runs where id=? and ${c.runFilter.sql}`, t.run_id, ...c.runFilter.params) : undefined;
+      if (specific && (!r || !matchesFilters(c.f, r))) continue;
       trialRows.push(t);
-      trialRefs.set(t.id, r && c.visible(r) ? { ...refRun(r), label: `${i.title} · ${t.object} × ${t.check} · ${t.result}`, at: t.updated_at }
+      trialRefs.set(t.id, r ? { ...refRun(r), label: `${i.title} · ${t.object} × ${t.check} · ${t.result}`, at: t.updated_at }
         : itemRef(t, `${i.title} · ${t.object} × ${t.check} · ${t.result}`, t.updated_at));
     }
     if (!specific) {
@@ -416,7 +416,7 @@ export function distillSection(c: Ctx): Section {
       if (rs.length) s.metrics.push(metric(c, `distill:ingest:${key}`, label, rs.length, refs(rs), "批", "按精读批次排队的时间统计。"));
     }
   }
-  if (!c.owner || runFiltered(c.f)) {
+  if (!c.owner || !c.canReadAllRuns || runFiltered(c.f)) {
     if (!s.metrics.length) s.empty = "提名不按人、场景、模型记，这些筛选下不显示。";
     return s;
   }
