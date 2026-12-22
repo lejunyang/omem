@@ -60,7 +60,7 @@ const toolCapabilities: Record<string, ToolCapability> = {
   read_design: "designs.view", assess_design: "memory.write", settle_design: "memory.write",
   list_conversations: "conversations.view", read_conversation: "conversations.view",
   list_runs: "runs.view", read_run: "runs.view", long_task_status: "items.view",
-  metric_read: "metrics.view", metric_define: "memory.write", metric_record: "memory.write",
+  metric_read: "metrics.view", metric_define: "metrics.edit", metric_record: "metrics.edit",
   read_flow_reviews: "flows.view", read_flow_object: "flows.operate", submit_flow_reconcile: "flows.operate", flow_start: "flows.operate", stage_report: "flows.operate", stage_reopen: "flows.operate",
   switch_run_ai: "runs.operate", take_over_run: "runs.operate",
   ask_user: "ask.send", wait_answer: "ask.send", list_rules: "rules.view", save_rule: "rules.edit", list_items: "items.view", read_item: "items.view", read_line_overview: "items.view",
