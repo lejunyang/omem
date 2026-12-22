@@ -50,6 +50,7 @@
     "src/kernel/identity/chat-readers.ts",
     "src/kernel/identity/stored-files.ts",
     "src/kernel/identity/visibility.ts",
+    "src/kernel/identity/visibility/private.ts",
     "src/kernel/peers/peer-exec.ts",
     "src/kernel/peers/pull-transfer.ts",
     "src/kernel/peers/pull.ts",
