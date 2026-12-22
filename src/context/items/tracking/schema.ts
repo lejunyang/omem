@@ -11,14 +11,16 @@ const columnsSchema = z.array(z.object({
 }).strict()).max(20);
 /** 插件 → 外部账号 → 成员。 */
 const peopleSchema = z.record(z.string().min(1).max(64), z.record(z.string().min(1).max(500), z.string().min(1).max(200)));
-export const trackingPatch = z.object({ columns: columnsSchema, people: peopleSchema }).partial().strict();
-export type Tracking = { columns: z.infer<typeof columnsSchema>; people: z.infer<typeof peopleSchema> };
+/** 推送到哪个群；能选哪些、谁能选在 report-chats.ts。 */
+const reportSchema = z.object({ chatId: z.string().min(1).max(200).nullable() }).strict();
+export const trackingPatch = z.object({ columns: columnsSchema, people: peopleSchema, report: reportSchema }).partial().strict();
+export type Tracking = Required<z.infer<typeof trackingPatch>>;
 
 /** 空间设置里 `tracking` 一块的核对（模块清单的 spaceSettings）：写进去的一定是整份、合规的。 */
 export function normalizeTracking(next: unknown): Tracking {
   const r = trackingPatch.safeParse(next ?? {});
   if (!r.success) throw new HttpError(400, `团队跟踪设置有误：${r.error.issues[0].path.join(".")} ${r.error.issues[0].message}`);
-  const t = { columns: r.data.columns ?? [], people: r.data.people ?? {} };
+  const t = { columns: r.data.columns ?? [], people: r.data.people ?? {}, report: r.data.report ?? { chatId: null } };
   const names = t.columns.map(c => c.name), stages = t.columns.flatMap(c => c.stages);
   const twice = names.find((n, i) => names.indexOf(n) !== i);
   if (twice) throw new HttpError(400, `有两列都叫「${twice}」`);

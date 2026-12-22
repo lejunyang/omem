@@ -539,6 +539,7 @@ onMounted(() => Promise.all([load(), loadManaged(), loadConnections(), loadToken
         <div v-for="sp in managed" :key="sp.id" class="card pad stack">
           <div class="row wrap">
             <strong>{{ sp.name }}</strong>
+            <router-link v-if="moduleOn('tracking')" :to="`/tracking/${encodeURIComponent(sp.id)}`" class="small">团队跟踪</router-link>
             <span class="spacer" />
             <UiCheckbox v-if="moduleOn('lark')" :model-value="!!sp.settings?.larkAccess" size="sm" @change="(v) => setLarkAccess(sp.id, v)">飞书文档按各人的飞书权限显示</UiCheckbox>
           </div>
