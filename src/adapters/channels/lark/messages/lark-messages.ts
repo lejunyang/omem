@@ -404,7 +404,10 @@ const toView = (r: Row, local: ReturnType<typeof localResources>): ChatMessageVi
 /** Structured messages of a chat source (empty for sources captured before rows were kept) and the messages they quote. */
 /** The messages kept for a chat source; `from` / `to` limit them to the lines on screen. */
 export function sourceMessages(app: App, sourceId: string, from = 1, to = Number.MAX_SAFE_INTEGER) {
-  const space = one<{ space_id: string }>(app.db, "select space_id from sources where id=?", sourceId)?.space_id;
+  const source = one<{ space_id: string; deleted_at: string | null }>(app.db, "select space_id, deleted_at from sources where id=?", sourceId);
+  // A removed chat keeps only its tombstone: the rows behind it are not read through it either.
+  if (source?.deleted_at) return { messages: [], quoted: {} };
+  const space = source?.space_id;
   const local = localResources(app, space ?? "");
   const rows = all<Row>(
     app.db,
