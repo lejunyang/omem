@@ -4,6 +4,7 @@ import { useRoute } from "vue-router";
 import { del, get, logout, patch, post, put } from "../../../api";
 import UiSelect from "../../../ui/UiSelect.vue";
 import ReceptionLink from "../components/ReceptionLink.vue";
+import TeamDocuments from "../components/TeamDocuments.vue";
 import AssistantsSettings from "../../settings/components/AssistantsSettings.vue";
 import AgentAccounts from "../../agent/components/AgentAccounts.vue";
 import SharedQueries from "../../remote/components/SharedQueries.vue";
@@ -401,6 +402,8 @@ onMounted(() => Promise.all([load(), loadManaged(), loadConnections(), loadToken
 
       <ReceptionLink v-if="moduleOn('lark') && hasCap('lark.reception')" />
       <AssistantsSettings v-if="moduleOn('lark')" own />
+
+      <TeamDocuments v-if="moduleOn('lark') && state.me && state.me.role !== 'owner'" />
 
       <h2 class="section-title">已连接的应用</h2>
       <div v-if="askScopes" class="card pad stack warn-box">
