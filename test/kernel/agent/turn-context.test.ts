@@ -130,17 +130,17 @@ describe("当轮事项", async () => {
     saveContext(app, { kind: "item", itemId: line.id, name: "验收进展" });
     const at = new Date().toISOString();
     run(app.db, "insert into item_changes(id,item_id,at,type,summary,due,refs,run_id,updated_at) values('deadline-demo',?,?,'deadline','验收延期到周五','2026-12-04','[]','demo',?)", line.id, at, at);
-    const latest = () => JSON.parse(readFileSync(prompts, "utf8").trim().split("\n").at(-1)!) as string;
-    const q = await (await ask({ itemId: line.id })).json();
+    // A background run can append another prompt before either wait returns.
+    const askedPrompt = (text: string) => readFileSync(prompts, "utf8").trim().split("\n").map(l => JSON.parse(l) as string).findLast(p => p.includes(text));
+    const question = "验收是否改期了？";
+    const q = await (await ask({ itemId: line.id, text: question })).json();
     await waitForRun(app, q.runId);
-    expect(latest()).toMatch(/近期变化（改期待定） · .*? \[截止\] 验收延期到周五/);
+    expect(askedPrompt(question)).toMatch(/近期变化（改期待定） · .*? \[截止\] 验收延期到周五/);
     run(app.db, "update item_changes set status='asked' where id='deadline-demo'");
     await settleChange(app, line.id, "deadline-demo", "dismiss", "owner");
     const follow = await (await ask({ conversationId: q.conversationId, text: "最新安排是什么？" })).json();
     await waitForRun(app, follow.runId);
-    // The follow-up's own prompt, found by what was asked: a background run may write its prompt after it.
-    const followed = readFileSync(prompts, "utf8").trim().split("\n").map(l => JSON.parse(l) as string).filter(p => p.includes("最新安排是什么？")).at(-1);
-    expect(followed).toMatch(/近期变化（已否决） · .*? \[截止\] 验收延期到周五/);
+    expect(askedPrompt("最新安排是什么？")).toMatch(/近期变化（已否决） · .*? \[截止\] 验收延期到周五/);
   });
 
   it("提问入口拒绝别人的事项，新会话持续记住入口事项", async () => {
