@@ -11,6 +11,7 @@ import { exactTokens, tokenText } from "../lib/report-layout";
 import { full, type ChartSpec, type MetricItem } from "@omem-ai/plugin-sdk/charts";
 import { get, put } from "../../../api";
 import { promptDialog } from "../../../lib/dialog";
+import { capIn, featureOn } from "../../../lib/caps";
 import { editableMetric } from "../lib/metric-access";
 import { additive, dimName, dimValue, KINDS, kindLabel, notYetLong, origin, SCHEDULE, SCHEDULES, when, type Metric, type MetricDetail, type MetricView, type ViewKind } from "../lib/metrics";
 import Chart from "../../../ui/charts/Chart.vue";
@@ -39,6 +40,7 @@ async function load() {
   const n = ++seq;
   detail.value = null;
   failed.value = "";
+  if (disposed || !featureOn("metrics") || !capIn("metrics.view", m.value.spaceId)) return;
   try {
     const r = await get<MetricDetail>(`/api/metrics/${encodeURIComponent(m.value.id)}?days=${days.value}`);
     if (n === seq) detail.value = r;
@@ -129,10 +131,12 @@ const saving = ref(false);
 const error = ref("");
 async function save(body: Record<string, unknown>, dropped = false) {
   if (disposed || !editable.value || saving.value) return false;
+  const before = m.value;
   saving.value = true;
   error.value = "";
   try {
     await put(`/api/metrics/${encodeURIComponent(m.value.id)}`, body);
+    if (disposed || before !== m.value || !editable.value) return false;
     setEditing(null);
     emit("changed", dropped);
     return true;

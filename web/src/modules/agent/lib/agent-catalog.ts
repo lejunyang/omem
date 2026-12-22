@@ -93,6 +93,7 @@ export function useAgentCatalog(go: (query: Record<string, string>) => Promise<v
   watch([accessKey, teamVisible, personal], () => {
     ++listSeq; ++mineSeq;
     skills.value = []; skillGroups.value = []; mine.value = null;
+    specs.value = []; roles.value = []; mcpServers.value = []; mcpError.value = "";
   }, { flush: "sync" });
   async function loadLists() {
     if (!manager.value) return;

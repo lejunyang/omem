@@ -31,7 +31,7 @@ const label = computed(() => {
   return `${sameYear ? "" : d.getFullYear() + "年"}${d.getMonth() + 1}月${d.getDate()}日 周${"日一二三四五六"[d.getDay()]} ${pad(d.getHours())}:${pad(d.getMinutes())}`;
 });
 
-const weekdays = t("一二三四五六日", "Mo Tu We Th Fr Sa Su");
+const weekdays = t("一 二 三 四 五 六 日", "Mo Tu We Th Fr Sa Su").split(" ");
 const days = computed(() => {
   const y = view.value.getFullYear();
   const m = view.value.getMonth();
@@ -132,7 +132,7 @@ onBeforeUnmount(() => document.removeEventListener("mousedown", onDoc, true));
         <button type="button" class="btn ghost sm icon" :aria-label="t('下个月', 'Next month')" @click="shiftMonth(1)"><Icon name="right" :size="15" /></button>
       </div>
       <div class="grid">
-        <span v-for="w in weekdays.includes(' ') ? weekdays.split(' ') : weekdays" :key="w" class="wd">{{ w }}</span>
+        <span v-for="w in weekdays" :key="w" class="wd">{{ w }}</span>
         <button
           v-for="(d, i) in days"
           :key="d.toDateString()"

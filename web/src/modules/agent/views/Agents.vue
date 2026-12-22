@@ -374,7 +374,7 @@ async function loadAccess() {
   }
   // What the categories allow, beside each role's default AI and in a profile's “能用的 AI”.
   if (owner.value) { void loadAiPolicy(); void loadAiOld(); }
-  await Promise.all([loadLists(), get<Options>("/api/profile-options").then((o) => (options.value = o)).catch(() => {})]);
+  await Promise.all([loadLists(), get<Options>("/api/profile-options").then(o => { if (n === visit) options.value = o; }).catch(() => {})]);
   if (n === visit) await loadCurrent();
 }
 onMounted(loadAccess);

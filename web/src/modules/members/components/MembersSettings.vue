@@ -95,8 +95,8 @@ async function load() {
   if (!active()) return;
   const n = ++seq;
   // The login settings are asked for only by someone who may change them (lib/caps.ts: `auth` is the owner's).
-  const settings = settingsKey("auth").edit ? get<{ config: { auth: Auth; webUrl?: string } }>("/api/settings").catch(() => null) : Promise.resolve(null);
-  const [s, p, u, i, r] = await Promise.all([settings, settingsArea("members", "view") ? get<Provider[]>("/api/auth/providers") : [], get<User[]>("/api/users"), get<Invite[]>("/api/invites"), get<Roles>("/api/access/roles")]);
+  const settings = isOwner.value && settingsKey("auth").edit ? get<{ config: { auth: Auth; webUrl?: string } }>("/api/settings").catch(() => null) : Promise.resolve(null);
+  const [s, p, u, i, r] = await Promise.all([settings, isOwner.value && settingsArea("members", "view") ? get<Provider[]>("/api/auth/providers") : [], get<User[]>("/api/users"), get<Invite[]>("/api/invites"), get<Roles>("/api/access/roles")]);
   if (n !== seq || !active()) return;
   auth.value = s?.config.auth ?? null;
   webUrl.value = s?.config.webUrl ?? "";
