@@ -4,8 +4,16 @@ import { one, run, tx } from "../../../../core/db.ts";
 import { OWNER } from "../../../../core/users.ts";
 import { HttpError, json, now, webBase } from "../../../../core/util.ts";
 import { runHookAccept, type HookResponder } from "./hook-accept.ts";
+import { extensions } from "../../extension-points.ts";
 import { HOOK_PER_MINUTE, hookKeyHeader, hookPath, validateHookOptions } from "./hook-request.ts";
 import type { PluginHook, PluginHookOptions, PluginHookRequest, PluginHookResult } from "../types.ts";
+
+declare module "../../extension-points.ts" {
+  interface ExtensionPoints {
+    /** A callback named an object of this kind nobody follows: bring it in when a subscription's target covers it (context/items/providers.ts). */
+    unfollowedObject: (app: App, kind: string) => Promise<void>;
+  }
+}
 
 /**
  * Callbacks from outside (docs/v2/plugins.md, “回调”): a platform tells omem something changed (a merge
@@ -143,8 +151,8 @@ const parseResult = (v: unknown): PluginHookResult => {
 
 /**
  * One call from outside, already past its secret and the limit: the plugin's handle runs as the owner
- * in the plugin's space, then the host reads again the objects it names (only this plugin's kinds, only
- * ones omem already follows) and records its signals. Written to audit_events either way.
+ * in the plugin's space, then the host reads again the objects it names (only this plugin's kinds; ones
+ * omem does not follow yet when a subscription brings them in) and records its signals. Written to audit_events either way.
  */
 export async function runHook(app: App, hook: RegisteredHook, req: PluginHookRequest, track: (work: Promise<unknown>) => void) {
   const { plugin, name } = hook;
@@ -154,7 +162,7 @@ export async function runHook(app: App, hook: RegisteredHook, req: PluginHookReq
   const assertActive = () => { if (pluginHook(plugin, name) !== hook) throw new Error("回调已停用或重新加载"); };
   const started = Date.now();
   try {
-    const { timed, refreshObjectByKey } = await import("../../../../loops/flows/plugins/objects.ts");
+    const { timed, refreshObjectByKey, objectKnown } = await import("../../../../loops/flows/plugins/objects.ts");
     assertActive();
     const p = getPlugin(plugin);
     const ctx = pluginContext(app, p.env, { userId: OWNER, spaceId: p.manifest.space?.id ?? "personal", runId: null, actor: "user" });
@@ -162,11 +170,16 @@ export async function runHook(app: App, hook: RegisteredHook, req: PluginHookReq
     track(work);
     const result = parseResult(await timed(() => work));
     assertActive();
-    const refreshed: string[] = [], skipped: string[] = [];
+    const refreshed: string[] = [], skipped: string[] = [], asked = new Set<string>();
     for (const r of result.refresh ?? []) {
       assertActive();
       const kind = r.kind.includes(":") ? r.kind : `${plugin}:${r.kind}`;
       if (!kind.startsWith(`${plugin}:`)) { skipped.push(`${kind} ${r.key}`); continue; }
+      // One not followed yet: the subscriptions of its kind are pulled once per callback, and it is read if that brought it in.
+      if (!objectKnown(app, kind, r.key) && !asked.has(kind)) {
+        asked.add(kind);
+        for (const h of extensions("unfollowedObject")) await h(app, kind);
+      }
       (await refreshObjectByKey(app, kind, r.key) ? refreshed : skipped).push(`${kind} ${r.key}`);
     }
     for (const s of result.emit ?? []) { assertActive(); await ctx.emit(s); }

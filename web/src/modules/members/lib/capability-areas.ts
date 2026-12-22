@@ -8,7 +8,7 @@ export type Capability = {
 };
 
 export const CAPABILITY_AREAS = [
-  { label: t("工作与事项", "Work and items"), areas: ["work", "items"] },
+  { label: t("工作与事项", "Work and items"), areas: ["work", "items", "tracking"] },
   { label: t("用量与工作指标", "Usage and work metrics"), areas: ["insights", "metrics"] },
   { label: t("资料与知识", "Sources and knowledge"), areas: ["sources", "search", "wiki", "memories", "requirements", "designs"] },
   { label: t("助手与技能", "Agents and skills"), areas: ["agents", "profiles", "skills"] },
@@ -33,6 +33,7 @@ const labels: Record<string, [string, string]> = {
   "insights.team.view": [t("查看团队总用量", "View team usage totals"), t("只看全员合计的运行次数、Token 和模型汇总，不含每位成员的明细。", "Team-wide run counts, tokens and model totals, without a per-member breakdown.")],
   "metrics.view": [t("查看工作指标", "View work metrics"), t("查看空间里的工作指标和变化。每个人都能查看自己的用量。", "View metrics and changes in this space. Everyone can see their own usage.")],
   "metrics.edit": [t("管理工作指标", "Manage work metrics"), t("在授权空间创建、修改、删除指标和管理采集。", "Create, edit, delete and collect metrics in the granted spaces.")],
+  "tracking.manage": [t("管理团队跟踪", "Manage team tracking"), t("设置这个空间订阅哪些外部单子、用谁的登录读、看板分几列、外部账号是哪位成员。", "Choose the external sources this space follows, whose login reads them, the board columns and who each external account is.")],
   "wiki.review.view": [t("查看 Wiki 审阅内容", "View Wiki reviews"), t("只读查看未决问题、指正和重点文档覆盖情况。", "Read open questions, corrections and document coverage.")],
   "agents.view": [t("查看技能与助手档案", "View skills and agent profiles"), t("阅读共享的已发布技能，查看助手档案和 AI 后端选项。", "Read published shared skills, agent profiles and AI backend options.")],
   "settings.members": [t("管理成员名单", "Manage the member list"), t("管理成员、邀请和成员权限。只有主人能建角色。", "Manage members, invitations and grants. Only the owner can create roles.")],

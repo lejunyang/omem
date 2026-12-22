@@ -366,7 +366,7 @@ api.requestTiers({
 
 ## 9. 数据和迁移
 
-下一条迁移是 0302，编号落地时再排。
+编号落地时排：代理负责人是第 302 版，外部对象和来源订阅是第 303 版。
 
 | 改动 | 说明 |
 | --- | --- |
@@ -418,3 +418,24 @@ A1 之前要先在本机用假的外部系统写一个示例插件，带两套�
 | **机器人进了不该进的群** | 只进有需求对应的群，外部群先问，被移出就不再进 |
 | **流程越改越乱** | 只允许改没开始的阶段，固定的阶段受保护，页面显示差异 |
 | **私有插件必须在 omem 进程里运行** | 内部系统的登录目前只能这样接，等于给它全部权限。这一轮不改这条，信任页写明；隔离运行也能用登录要另立一件 |
+
+## 13. 接口（A1）
+
+模块 `tracking`（`src/context/items/tracking/`），可以在设置里单独关掉。设置类的接口要 `tracking.manage`（空间管理者默认有，自定义角色里可以勾）。进得去空间的人都能打开总览，每件事项再按“看事项”过滤：没有这项权限的只看到自己的，空间管理者也一样。
+
+| 接口 | 做什么 |
+| --- | --- |
+| `GET /api/tracking/:space` | `columns`、`people`（插件 → 外部账号 → 成员）、`sources`（已订阅的来源，带用谁的登录、谁设的、现在的问题、件数）、`providers`（能订阅的来源，各带能选谁的登录）、`unmatched`（没对应上的人）、`stages`（单子会走到的全部阶段，分列时从这里选） |
+| `PUT /api/tracking/:space` | 改 `columns`、`people`，只动给出的；改了 `people` 马上重算事项归谁。返回同上 |
+| `PUT /api/tracking/:space/sources` | `{ provider, target, readBy, enabled? }`，加一个来源或改已有的；同一个空间里 `provider` + `target` 唯一 |
+| `POST /api/tracking/:space/sources/:id/pull` | 现在同步一次 |
+| `GET /api/tracking/:space/overview` | 见下 |
+
+总览每件挂着外部对象的事项一行，刚结束的留 7 天：
+
+- `rows[]`：`item`、`owner`、`unmatchedOwner`、`objects[]`、`columns`（归在哪几列）、`readAt`（几个对象里最早的那个，即数据截至几点）、`unreadable`。
+- `objects[]`：`own`（事项就是由它导入的）、`workflow`、`stages[]`（原始的名字、分组、开始时间、负责人、截止，和 `column`）、`people`、`dueAt`、`releaseAt`、`blockers`、`chats`、`links`、`link`、`readAt`、`unreadable: { since, error }`。
+- `columns[]`：从左到右的列。没配列时按插件给的分组，没有分组就按阶段；配了列以后，没归上的 `column` 是 `other`，`label` 仍是原来的名字。
+- `unassigned[]`：还没归列的阶段，外部系统新加、还没有单子走到的也在里面，`count` 是现在有几张。
+
+一件事项归哪几列只看它自己的那张单子；不是导入来的事项，看挂着的还没结束的对象。改设置和来源写审计 `tracking.settings`、`tracking.source`，留前后的样子。

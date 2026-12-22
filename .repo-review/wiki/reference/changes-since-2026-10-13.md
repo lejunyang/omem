@@ -5,6 +5,16 @@ kind: reference
 updated: 2026-12-23
 ---
 
+## 2026-12-23　团队跟踪第二步：外部系统接得进来（A1）
+
+设计在 `docs/v2/loops/team-tracking.md`，插件写法在 `docs/v2/plugins.md`“外部系统的单子”。
+
+- 插件的对象能交出每张单子自己的流程和事实，宿主原样存、原样显示，只认“结束了没有”。
+- 对象的读取从巡检里拿出来，单独每 5 分钟一次（`object-poll`），默认间隔从 5 分钟改成 15 分钟，去掉全库每轮 20 个的上限，改成每个空间最多 200 个。
+- 团队空间能订阅外部单子，写明用谁的登录读；登录断了就标“读不到”，不换成别人的。外部负责人对应到成员，对应不上的写明。
+- 对象的状态、阶段、负责人、截止变化进事项和上级线的时间线，算进展。事项结束时对象还没到终态的，再读到一次为止。
+- 第 303 版迁移：`external_item_links` 的唯一键从人改到空间，`item_provider_targets` 加 `scope`、`read_by`，`flow_objects` 加 `workflow`、`facts`、`read_at`、`unreadable_at`。
+
 ## 2026-12-23　团队跟踪第一步：接上断的线（A0）
 
 设计在 `docs/v2/loops/team-tracking.md`。

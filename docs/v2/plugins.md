@@ -243,7 +243,7 @@ export default function register(api: PluginApi) {
 - `api.block`：注册一种内容块，宿主自动生成同名工具 `<id>_<kind>` 让 Agent 交出这种块（见下）。`display: true` 的块只展示、不用提交；否则要有 `grade`。
 - `api.tool` 的 `approval: true`：Agent 每次调用都先等本人批准（问本人的卡片 / 今天页，和 `approvals.tools` 同一套），用于点击、输入这类在机器上动手的工具。
 - `api.service(name).ensure()`：启动（如果没在运行）清单里声明的服务，返回 `{ url, token }`；请求带 `authorization: Bearer <token>`。
-- `api.object`：平台上带状态的东西（合并请求），可以挂到事项上、被流程阶段等待；`actions` 把本插件的工具声明成对象卡上的按钮，本人点了直接执行，Agent 调同一个工具走审批档位，默认每次先问。写法和约束见 docs/v2/loops/flows.md 第 8 节和文末，SDK 类型见 `packages/plugin-sdk/README.md`。
+- `api.object`：平台上带状态的东西（合并请求），可以挂到事项上、被流程阶段等待；`actions` 把本插件的工具声明成对象卡上的按钮，本人点了直接执行，Agent 调同一个工具走审批档位，默认每次先问。单子走哪套流程、现在在哪几个阶段见下文“外部系统的单子”。写法和约束见 docs/v2/loops/flows.md 第 8 节和文末，SDK 类型见 `packages/plugin-sdk/README.md`。
 - `api.hook({ name, label?, handle(ctx, req) })`：外部平台有变化时主动叫醒 omem，不用一直轮询，见下文“回调”。
 - 内置插件的 `server.ts` 随 `tsc` 编译到 `dist/plugins/<id>/server.js`，类型只从 `src/kernel/modules/plugins/types.ts` 引入。
 
@@ -362,6 +362,22 @@ api.platform({
 - 用户通过 `connect_read`、`connect_watch` 使用这些读取器，宿主负责定时同步和写材料（docs/v2/adapters/connectors.md）。
 - `api.text.html(html)` 把 HTML 转成 Markdown。
 
+### 外部系统的单子：流程、事实、成批读
+
+需求系统、发布系统这类单子，`api.object` 除了状态还能交三样（类型在 `packages/plugin-sdk/objects.ts`，团队怎么用见 docs/v2/loops/team-tracking.md）：
+
+| 声明 | 给什么 | 宿主怎么用 |
+| --- | --- | --- |
+| `workflow(ctx, key)` | 这张单子走的流程：`{ id, label, stages: [{ id, label, group? }] }`，每张可以不同 | 原样存、原样显示；`group` 是看板默认的分列 |
+| `read` 返回值里的 `facts` | `stages`（现在在哪几个阶段，**可以同时几个**，各带 `since`、`owners`、`due`）、`people`、`dueAt`、`releaseAt`、`blockers`、`chats`、`links` | 原样存；阶段、负责人、截止变了写进事项和它上级线的时间线，算作进展 |
+| `readMany(ctx, keys)` | 一批 `{ key, state }` 或 `{ key, error }`，一次最多 50 个、60 秒 | 轮询时用它，没声明就逐个 `read` |
+
+- **宿主不解释这些内容**，只认 `final`：结束了没有。没给 `workflow` 就按状态文字显示。时间写 ISO 日期，或带时区的日期时间。
+- **`workflow` 每次读完都会问一遍**，插件按流程种类自己缓存，不要按单子查。
+- **多久读一次**：定时 `object-poll` 每 5 分钟一次，挑各种对象到了自己间隔的（`poll.minutes`，不写是 15 分钟）。一个空间一轮最多 200 个，互不等待；到 `final` 的不读。
+- **读不到**：失败按 5、15、60 分钟退避，状态不动。连着两次失败，或者用来读的登录断了，对象标“读不到”，并留着最后读到的时间。
+- **用谁的登录**：默认是事项主人的。团队订阅导入来的那张单子，和它自己在 `facts.links` 里关联的单子，用订阅上写明的那个人的（见“把平台条目同步成事项”）；成员手动挂上的别的单子仍用事项主人的。`ctx.connection(provider)` 取平台连接，`ctx.credential(id)` 取本插件用 `api.credential` 登记的登录（只读，只在 omem 进程里运行时有），取不到就抛错说明。
+
 ### 回调：外部平台叫醒 omem
 
 平台上的合并请求推了新提交、有人回了评论，插件声明一个回调，平台的 webhook 调它，宿主马上去读插件说的对象，不用等下一次轮询（实现在 `src/kernel/modules/plugins/hooks/hooks.ts`）。
@@ -382,9 +398,9 @@ api.hook({
 
 - **地址**：`POST /api/hooks/<插件 id>/<名字>/<密钥>`，不用登录。密钥由本人在 设置 → 插件 的插件卡上“生成地址”，只显示这一次（宿主只存哈希，kv 里的 `plugin-hook:<插件>/<名字>`）；可以重新生成（旧的马上失效）或撤销。插件卡上列出每个回调、地址有没有、什么时候生成、上次被调用的时间。卸载插件时删掉它的密钥。管理接口 `POST` / `DELETE /api/plugins/:id/hooks/:name/secret` 只给本人。
 - **校验**：插件、名字、密钥不对一律 401；每个回调默认每分钟最多 60 次（声明里可改，可带突发额度），多了 429 并带 `Retry-After`；正文最大 1 MiB（超了 413）。没成为投递就被拒的请求，插件页的回调块会显示最近一次的时间和原因。正文按原始文本交给插件，平台的签名由插件自己校验；`handle` 十五秒内要回来。
-- **执行**：`handle` 以本人身份、在插件的空间里跑（`ctx` 和对象的 `read` 一样，隔离运行的插件经子进程代理）。返回的 `refresh` 里，`kind` 不带前缀就是本插件的类型，别的插件的类型跳过；只重读 omem 已经在跟的对象（有未结束的事项挂着它），读法和轮询一样（`refreshObject`），状态变了或修订变了照常记信号、推进流程、发规则事件。`emit` 记成 `plugin.<id>.<kind>` 信号（也是 omem 内部事件 `plugin.signal`）。每次调用写一条 `audit_events`（`plugin.hook`，成功时记重读了几个、跳过几个、发了几个信号，失败时记原因），失败回 400。
+- **执行**：`handle` 以本人身份、在插件的空间里跑（`ctx` 和对象的 `read` 一样，隔离运行的插件经子进程代理）。返回的 `refresh` 里，`kind` 不带前缀就是本插件的类型，别的插件的类型跳过；在跟的对象（有未结束的事项挂着它）马上重读，还没人跟的，先把带来这种对象的订阅各同步一次，**在订阅目标范围里的就进来、再读一次**，不在的跳过。读法和轮询一样（`refreshObject`），状态变了或修订变了照常记信号、推进流程、发规则事件。`emit` 记成 `plugin.<id>.<kind>` 信号（也是 omem 内部事件 `plugin.signal`）。每次调用写一条 `audit_events`（`plugin.hook`，成功时记重读了几个、跳过几个、发了几个信号，失败时记原因），失败回 400。
 - **修订**：对象的 `read` 可以多交 `revision`（插件自己定的“有变化”标记，如头提交加评论数）和 `note`（这次变了什么）。状态没变而修订变了，宿主记 `object.<全名>.updated`；流程阶段可以写 `done: { object, status: "updated" }` 等它，规则的对象触发选“有更新”。`updated` 是保留字，插件的状态不能叫这个名字。
-- **轮询还在**：有回调的对象类型可以把 `poll.minutes` 设长（如 60）当兜底；对象进了终态、或没有未结束的事项挂着它，照旧不再读。
+- **轮询还在**：有回调的对象类型可以把 `poll.minutes` 设长（如 60）当兜底；对象进了终态、或没有未结束的事项挂着它，照旧不再读；事项刚结束而对象还没到终态时再读到一次为止，最多补七天。
 
 ### 外部事件收件箱
 
@@ -683,9 +699,11 @@ const payloads = toOtlp(events, {
 
 ## 把平台条目同步成事项
 
-插件声明 `permissions.itemProvider: true`，通过 `api.itemProvider({ id, label, statuses, targetHint?, pull, setStatus? })` 注册。`targetHint` 是一句话，说明订阅时“目标”填什么（如“仓库，写成 owner/repo”），显示在网页的输入框旁。宿主给接口加插件前缀，例如 `sample:issues`。`statuses` 把外部状态映射为 `active`、`done` 或 `cancelled`。`pull(ctx, { target, cursor })` 返回一页 `{ items, cursor, done }`。每条至少有稳定的 `key`、`url`、`title`、外部 `status` 和 `updatedAt`。可附修订号、父条目键、负责人、类型及摘要。
+插件声明 `permissions.itemProvider: true`，通过 `api.itemProvider({ id, label, statuses, targetHint?, object?, pull, setStatus? })` 注册。`targetHint` 是一句话，说明订阅时“目标”填什么（如“仓库，写成 owner/repo”），显示在网页的输入框旁。宿主给接口加插件前缀，例如 `sample:issues`。`statuses` 把外部状态映射为 `active`、`done` 或 `cancelled`。`pull(ctx, { target, cursor })` 返回一页 `{ items, cursor, done }`。每条至少有稳定的 `key`、`url`、`title`、外部 `status` 和 `updatedAt`。可附修订号、父条目键、负责人、类型及摘要。
 
-本人在 设置 → 推进工作 → 事项同步（`web/src/modules/items/components/ItemSyncSettings.vue`）订阅、调整和暂停，接口是：`GET /api/item-sync` 查看数据源和已启用的目标（每个目标带 `items` 已导入几件、`synced_at` 上次读到的时间、`error`），`PUT /api/item-sync` 指定空间、目标、建事项及回写方式，`POST /api/item-sync/:id/pull` 现在读一次。默认先建候选，状态回写前询问本人。开启同步时可选择直接建事项或直接写回。宿主保管游标。对同一提供者、同一用户和连接账号，相同外部键归首次导入它的空间。该空间的重叠订阅更新同一件事项，其他空间跳过该键。父键可指向同页或已导入的条目，父子须同空间、同提供者、同连接主体，并遵守事项树的三层限制。
+`object` 写本插件的一种对象（不带前缀）：条目的 `key` 就是对象的键，导入的事项自动挂上它，状态由下一轮 `object-poll` 去读。负责人 `assignee` 写账号，或 `{ id, name?, email? }`，团队订阅靠邮箱把他对应到成员。
+
+本人在 设置 → 推进工作 → 事项同步（`web/src/modules/items/components/ItemSyncSettings.vue`）订阅、调整和暂停，接口是：`GET /api/item-sync` 查看数据源和已启用的目标（每个目标带 `items` 已导入几件、`synced_at` 上次读到的时间、`error`），`PUT /api/item-sync` 指定空间、目标、建事项及回写方式，`POST /api/item-sync/:id/pull` 现在读一次。默认先建候选，状态回写前询问本人。开启同步时可选择直接建事项或直接写回。宿主保管游标。对同一提供者、同一用户和连接账号，相同外部键归首次导入它的空间（`external_item_links.home_space` 记这张单子归谁：个人订阅是他的个人空间，团队订阅是那个空间）。该空间的重叠订阅更新同一件事项，其他空间跳过该键。父键可指向同页或已导入的条目，父子须同空间、同提供者、同连接主体，并遵守事项树的三层限制。
 
 事项详情 `GET /api/items/:id` 和工作页的 `GET /api/work/:id` 的 `external` 包含提供者 id 和名称（`providerLabel`，插件停用时为空）、外部链接、状态和修订，只给订阅人自己；网页用 `web/src/modules/items/components/ItemExternal.vue` 显示它，没写回的状态在那里“写回”或“只改这边”（`POST /api/items/:id/writeback`）。`syncedAt` 是最近成功同步的时间，`direction` 区分拉取（`pull`）和回写（`push`），`error` 保留最近的错误。发生冲突时，`external.write.state` 为 `conflict`，`external.write.status` 是请求写入的状态，`external.status` 是最近同步到的外部状态。获授权的插件收到事项创建或状态事件时，`data.links` 含提供者 URL，正文保存在事项详情。
 
@@ -700,6 +718,14 @@ Content-Type: application/json
 
 `importMode` 可选 `candidate` 或 `direct`，`mode` 可选 `confirm` 或 `direct`。成员使用自己的连接，在自己有读写权限的空间开启同步。后台拉取和回写也检查当前授权。
 
+**团队订阅**（`item_provider_targets.scope` 是 `space`，个人订阅是 `user:<id>`）归一个团队空间，由有“管理团队跟踪”的人设置，接口在 docs/v2/loops/team-tracking.md 第 13 节。和个人订阅不同的几点：
+
+- **用谁的登录读**写在来源上（`read_by`）：设置的人自己，或同意把登录借给他的人，沿用凭据的出借设置（`credentials.lending` 要是 `auto`）和平台连接的共享设置。插件收到的 `ctx.userId` 是设置来源的人，只有登录是借来的。
+- 这个人停用、离开空间、登录失效或收回出借时停读，对象标“读不到”，通知设置来源的人，不换成别人的登录。
+- 单子直接成为事项，归外部单子的负责人；没对应上的归线的主人，没有线归设置来源的人，说明里写“负责人：小林（未对应）”。
+- 同一张单在一个空间只有一件事项：成员自己先订阅进这个空间的，由团队订阅接着跟。
+- 只读，不回写。
+
 支持条件写入的平台可实现 `setStatus(ctx, { key, status, expectedRevision })`，返回平台实际保存的状态和新修订。插件用 `ctx.idempotencyKey` 识别重复请求，用平台的条件写检查外部修订。发生冲突时保留外部状态，交给本人处理。
 
 ## 指标按数据源取数
@@ -708,7 +734,7 @@ Content-Type: application/json
 
 `GET /api/metrics/providers` 返回数据源 id、显示名和查询的 JSON Schema。定义指标时通过 `metric_define` 或 `PUT /api/metrics/:id` 填写 `providerId` 和 `providerQuery`。宿主校验查询，到期后按数据源、空间和连接用户合批采集，沿用指标点、维度和越线提醒。采集失败记下错误及时间，连续失败只提醒一次。普通指标继续走 Agent 采集。
 
-服务端类型从 `@omem-ai/plugin-sdk/server` 导入。两类提供者在宿主进程运行。三种接口的 `CallContext` 只含 `userId`、`spaceId`、`signal` 和 `connection(provider)`。连接须列在插件清单的 `connectors` 中，并属于当前用户。回写专用的 `WriteContext` 还含 `idempotencyKey`。
+服务端类型从 `@omem-ai/plugin-sdk/server` 导入。两类提供者在宿主进程运行。三种接口的 `CallContext` 只含 `userId`、`spaceId`、`signal`、`connection(provider)`，声明了 `permissions.credential` 的插件还有 `credential(id)`。连接须列在插件清单的 `connectors` 中，并属于当前用户。回写专用的 `WriteContext` 还含 `idempotencyKey`。
 
 ## 推送后的 CI
 
