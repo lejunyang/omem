@@ -1,6 +1,6 @@
 import { spawnSync } from "node:child_process";
 import { execFileAsync, type ExecError } from "../kernel/runs/spawner.ts";
-import { existsSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { realpath } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { noteSync } from "../kernel/base/diagnostics/loop-monitor.ts";
@@ -28,10 +28,32 @@ export function disableGitFsmonitor(env: NodeJS.ProcessEnv = process.env) {
   env.GIT_CONFIG_COUNT = String(n + 1);
 }
 
+/** The mark in a worktree's own Git directory (host-owned, never writable in a sandbox): a sandboxed delegation writes it (workspaces.ts handOver). */
+export const SANDBOXED_TREE = "omem-sandboxed";
+/** Nothing of a tree's own runs: hooks a repository keeps in it (`core.hooksPath` .githooks, husky's .husky/_), nested repositories. */
+export const TREE_GUARD = ["core.hooksPath=/dev/null", "diff.ignoreSubmodules=dirty", "submodule.recurse=false", "fetch.recurseSubmodules=false"].flatMap((c) => ["-c", c]);
+
+/**
+ * The arguments of a Git command the host runs in a worktree. Where a sandboxed delegation writes, Git must not run
+ * what was written there, outside the sandbox. `add` and `stash push` look into each nested repository the index
+ * records whatever the settings say, and its configuration can name a filter command: they leave those paths out.
+ */
+export function treeArgs(cwd: string, args: string[]): string[] {
+  let link: string;
+  try { link = readFileSync(join(cwd, ".git"), "utf8"); } catch { return args; } // the repository itself, or not one
+  if (!link.startsWith("gitdir: ") || !existsSync(join(resolve(cwd, link.slice(8).trim()), SANDBOXED_TREE))) return args;
+  let at = 0;
+  while (args[at]?.startsWith("-")) at += args[at] === "-c" ? 2 : 1;
+  if (args[at] !== "add" && !(args[at] === "stash" && args[at + 1] === "push")) return [...TREE_GUARD, ...args];
+  const index = spawnSync("git", ["ls-files", "-s", "-z"], { cwd, encoding: "utf8", maxBuffer: 256 * 1024 * 1024, windowsHide: true }).stdout ?? "";
+  const nested = index.split("\0").filter((e) => e.startsWith("160000 ")).map((e) => `:(exclude,top,literal)${e.slice(e.indexOf("\t") + 1)}`);
+  return [...TREE_GUARD, ...args, ...(nested.length ? [...(args.includes("--") ? [] : ["--", "."]), ...nested] : [])];
+}
+
 /** Synchronous: the main thread waits for git (timed, core/loop-monitor.ts). Prefer `gitAsync` on request paths. */
 export function git(cwd: string, args: string[], input?: string, env?: Record<string, string>): GitResult {
   const start = performance.now();
-  const r = spawnSync("git", args, {
+  const r = spawnSync("git", treeArgs(cwd, args), {
     cwd,
     input,
     encoding: "utf8",
@@ -52,7 +74,7 @@ export async function gitAsync(cwd: string, args: string[], opts: { timeoutMs?: 
   // Started by the resident helper (core/spawner.ts): a fork from the service itself blocks its main
   // thread for 50–120 ms at the sizes it runs at.
   try {
-    const r = await execFileAsync("git", args, { cwd, maxBuffer: opts.maxBuffer ?? 256 * 1024 * 1024, timeout: opts.timeoutMs ?? 0, env: { ...process.env, ...GIT_ENV, ...opts.env }, windowsHide: true, ...(opts.input !== undefined ? { input: opts.input } : {}) });
+    const r = await execFileAsync("git", treeArgs(cwd, args), { cwd, maxBuffer: opts.maxBuffer ?? 256 * 1024 * 1024, timeout: opts.timeoutMs ?? 0, env: { ...process.env, ...GIT_ENV, ...opts.env }, windowsHide: true, ...(opts.input !== undefined ? { input: opts.input } : {}) });
     return { ok: true, stdout: r.stdout, stderr: r.stderr };
   } catch (e) {
     const err = e as ExecError;

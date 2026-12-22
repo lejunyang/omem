@@ -12,6 +12,7 @@ import { createRun, setRunOutput } from "../../../../src/kernel/agent/run/runs.t
 import { capabilityAccess } from "../../../../src/kernel/identity/capabilities.ts";
 import { decisionMakers } from "../../../../src/kernel/identity/decisions.ts";
 import { requireMemberSpaceGrant } from "../../../../src/kernel/identity/member-management.ts";
+import { setSandboxSupportForTests } from "../../../../src/kernel/agent/sandbox/sandbox.ts";
 import { can, canDelegateRun, delegateSpaces, findRole, mayDelegateSomewhere, saveRole } from "../../../../src/kernel/identity/permissions.ts";
 import { toolAllowed } from "../../../../src/kernel/identity/tools.ts";
 import { reviewAddress } from "../../../../src/loops/coding/review-decisions.ts";
@@ -37,8 +38,11 @@ beforeEach(() => {
   addMember(app, "jia", "wang", "editor");
   addMember(app, "yi", "wang", "reader");
   for (const space of ["jia", "yi"]) addMember(app, space, "lin", "reader");
+  // What a space role delegates runs in the sandbox only: a machine without one offers none of it.
+  setSandboxSupportForTests({ ok: true });
 }, 60_000);
 afterEach(async () => {
+  setSandboxSupportForTests(undefined);
   await server?.close();
   server = undefined;
   app.events.emit("close");

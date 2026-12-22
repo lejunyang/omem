@@ -12,7 +12,7 @@ import { cardAccess, keyAccess, type KeyAccess, type SettingsSection, type Setti
 
 type Range = string[] | "*";
 export type Me = {
-  id?: string; role: string; perms: string[]; spaces: string[] | null; delegates?: string[] | null;
+  id?: string; role: string; perms: string[]; spaces: string[] | null; delegates?: string[] | null; delegateBlocked?: string | null;
   caps?: string[]; spaceCaps?: Record<string, Range>; ownSpaceCaps?: Record<string, Range>;
   /** Built-in modules turned off on the server (src/kernel/modules). Absent from an older server: nothing is off. */
   modulesOff?: string[];
@@ -104,6 +104,9 @@ export function mayDelegate(space?: string, me: Who = current()) {
   if (space === undefined) return hasPerm("code.delegate", me) || !!me!.delegates?.length;
   return !!me!.delegates?.includes(space);
 }
+
+/** Why someone who may delegate cannot start one on this machine now (it may only run in the sandbox, which cannot start); "" when they can. */
+export const delegateBlocked = (me: Who = current()) => (isOwner(me) ? "" : me!.delegateBlocked ?? "");
 
 /** Invalidate data loaded on behalf of a previous viewer or with different grants. */
 export function accessKey() {

@@ -516,7 +516,7 @@ uidesign:
 | 交办的开关 | 用现有参数：`taskMode: false`（不拆修改项，按轮推进）、`preCheck: false`、`design: "never"`。宿主不问评审负责人，评审计划只有功能评审（和本人点名的），`maxRounds` 设成 1：评审要改时停下等人，不自动续轮 |
 | 任务书 | 只改样式和组件外观属性的五条硬要求、允许的路径和越界的后果、新分支、`request` 原文、问题清单（`[id] 级别 规则 文件:行：现在的值，期望，建议`）、最后的说明要写什么 |
 | 范围核对 | 编码 Agent 每次交回（`code.ts` 的 `code()` 里，评审和检查之前），宿主比较这一轮开始时的提交和未跟踪文件，算出这一轮改过的文件（提交的、暂存的、工作区的、新加的）。有不在 `fixPaths` 里的：`git reset --hard` 回到这一轮开始的提交、删掉这一轮新加的文件，计一次（记在交办的 `fixStrikes`），把越界的文件和“再越界就停下”告诉编码 Agent，在同一个会话里重做。一次没越界就清零。连续两次越界：回退后这一轮抛错失败，停下的卡片（带“重试”）发给发起的人，交办记 `fixStopped` |
-| 成员 | 运行算发起人的（先用他自己的 AI 账号，照成员运行的现有规则）；编码那一步要求进沙箱（`runRole` 的 `requireSandbox`），没进就在写文件前失败。他没有 `code.delegate` 时，这次交办的编码和评审运行仍能用交结果的工具（`sync_branch`、`attach_artifact`、`report_tests`、`submit_design`、`submit_review`、`submit_change_points`、`rule_review`、`plan_review`），只在这次交办里、且他仍有 `uidesign.fix` 时 |
+| 成员 | 运行算发起人的（先用他自己的 AI 账号，照成员运行的现有规则）；没有全局 `code.delegate` 的全程在沙箱里（[交办在哪跑](../kernel/multi-user.md#交办在哪跑)）；有的，编码那一步仍要求进沙箱（`runRole` 的 `requireSandbox`），没进就在写文件前失败。他没有 `code.delegate` 时，这次交办的编码和评审运行仍能用交结果的工具（`sync_branch`、`attach_artifact`、`report_tests`、`submit_design`、`submit_review`、`submit_change_points`、`rule_review`、`plan_review`），只在这次交办里、且他仍有 `uidesign.fix` 时 |
 | 做完 | 宿主听交办的编码轮和评审结束：最后一轮评审通过（或被推送）时，带来的问题在交办工作区里按文件整份重查（`lintWorkspaces`，行号会变，按规则、文件和现值认），没再出现的标 `fixed`（`status_by` 是 `host`，备注写交办 id）；没有文件位置的（页面检查的问题）不动。然后通知发起的人：分支名、改了哪些文件（diffstat）、重查结果、编码 Agent 的说明。只做一次 |
 
 和方案不同的地方：扩展里的调值没做（先只做预览页浮层）；检查页的入口是“交给修复…”（U2，见第 15 节）；补丁的源码位置只认页面上的属性，不像扩展那样另读；“只过一次”的评审在评审要改时等人，不会自动开第二轮；越界后的重做在同一轮里接着做，不另开一轮。
