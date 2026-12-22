@@ -42,7 +42,7 @@ async function originBranch(root: string, ref: string) {
 }
 
 /** Whether a sync of the space is queued or running already. */
-const syncPending = (app: App, id: string) => !!one(app.db, "select 1 from runs where kind = 'sync' and space_id = ? and status in ('queued','running') limit 1", id);
+export const syncPending = (app: App, id: string) => !!one(app.db, "select 1 from runs where kind = 'sync' and space_id = ? and status in ('queued','running') limit 1", id);
 
 /** `fetched`: the remote was asked (and fetched from when something moved); `fetches`: how many `git fetch` actually ran. */
 export type RefreshReport = { spaces: { id: string; fetched?: boolean; synced: boolean; reason: string; error?: string }[]; fetches: number };
@@ -269,16 +269,6 @@ export function codeVersion(app: App, spaceId: string): string | null {
   if (!st) return s.settings.lastSync ? `按目录索引（同步于 ${day(app, String(s.settings.lastSync))}，当时检出的分支没有记录）` : null;
   if (st.mode === "baseline") return `基线 ${st.ref} 的提交 ${short(st.commit)}（提交于 ${day(app, st.committedAt)}，索引于 ${day(app, st.indexedAt)}）`;
   return `按目录索引：当时检出 ${st.ref ?? "（游离 HEAD）"} 的提交 ${short(st.commit)}（${day(app, st.committedAt)}）${st.dirty ? "，带未提交的改动" : ""}，同步于 ${day(app, st.indexedAt)}；不一定是主干上的代码`;
-}
-
-/** The provenance lines for the code spaces among `spaceIds` (search results), one per space. */
-export function codeVersions(app: App, spaceIds: Iterable<string>) {
-  const out: string[] = [];
-  for (const id of new Set(spaceIds)) {
-    const v = codeVersion(app, id);
-    if (v) out.push(`- ${id}：${v}`);
-  }
-  return out;
 }
 
 // ------------------------------------------------------------------ change notifications
