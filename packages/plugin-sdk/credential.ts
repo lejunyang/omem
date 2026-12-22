@@ -111,6 +111,8 @@ export type CredentialCommand = {
   loginEnv?: string[];
   /** At execution only: supply this command's declared loginEnv keys for the selected member. Never called for the machine login or passed to the Agent. */
   memberCommandEnv?(ctx: CredentialContext, argv: readonly string[]): Promise<Record<string, string>>;
+  /** Machine login only, including approved loans. Verify the complete argv before supplying declared loginEnv keys. */
+  ownerCommandEnv?(ctx: CredentialContext, argv: readonly string[]): Promise<Record<string, string>>;
   /** Called after enabled operation rules, with the caller's read-only credential context. */
   judge?(call: CommandJudgeCall, ctx: CredentialContext): Promise<CommandVerdict | null> | CommandVerdict | null;
   /** Classify the full invocation in the owner's read-only context, within 3 seconds. */
@@ -275,6 +277,7 @@ export type CredentialApi = {
   /** Older hosts omit this flag and cannot register memberCommandEnv. */
   supportsMemberModelSources?: true;
   supportsMemberCommandEnv?: true;
+  supportsOwnerCommandEnv?: true;
   /** Older hosts omit this flag: they reject a command's `describe` and a verdict's `askEffect`. */
   supportsCommandDescribe?: true;
   supportsDownloads?: true;

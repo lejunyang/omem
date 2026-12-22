@@ -328,6 +328,7 @@ export type PluginApi = import("../../../../packages/plugin-sdk/server.ts").Proc
    */
   supportsMemberModelSources?: true;
   supportsMemberCommandEnv?: true;
+  supportsOwnerCommandEnv?: true;
   supportsCommandDescribe?: true;
   supportsDownloads?: true;
   supportsOutcomeCredential?: true;

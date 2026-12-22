@@ -201,7 +201,7 @@ function missingTool(ctx: ToolContext, runId: string, a: TroubleReport, last?: E
       return seen + blockedPath(ctx, runId, view, { ...a, kind: "sandbox", target: found, access: "read" }, got, program);
   }
   addRunEvent(app, runId, "status", { text: `Agent 报告找不到 ${program}：${a.why}`.slice(0, 600), commandTrouble: { program, reason: "missing_tool", found: found ?? null } });
-  if (found) return seen + `PATH 上有 ${program}（${shortPath(found)}），这一轮能找到它。报“找不到”多半是命令名写错、用相对路径在别的目录里调用，或者是它自己要的另一个程序没装；照输出再看一遍。omem 没有按找不到程序处理。`;
+  if (found) return seen + `omem 检查的 PATH 上有 ${program}（${shortPath(found)}）。实际执行的 shell 可能用了不同的 PATH。若换目录后才报错，保留原来的启动目录，在同一条命令里先 cd 到可写目录，再按原命令名重试。不要直接执行上面的路径。`;
   const install = INSTALL[program];
   troubleFor(app, runId, "missing-tool", program, `找不到 ${program}${install ? `；安装：${install}` : ""}（${a.why}）`, last ? shown(last.command, last.args) : program);
   return seen + `这台机器上这一轮的 PATH 里没有 ${program}（查了 ${dirs.length} 个目录）。` +

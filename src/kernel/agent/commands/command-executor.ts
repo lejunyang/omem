@@ -17,7 +17,7 @@ import type { App } from "../../../core/app.ts";
 import type { AgentProfile } from "../../../core/config.ts";
 import { accountEntries, accountHome, accountStatePaths } from "../accounts/accounts.ts";
 import { borrowedAiLogin, credentialCommand, guestCredential } from "../credentials/credential-outcome.ts";
-import { credentialMemberEnv, memberCommandLogin, usableCredential } from "../credentials/credentials.ts";
+import { credentialMemberEnv, commandLogin, commandLoginProvider, usableCredential } from "../credentials/credentials.ts";
 import { commandStateRels, credentialMethods, declaredPaths, type CredentialCommand, type CredentialMethod } from "../credentials/credential-registry.ts";
 import { launchRun } from "../egress/egress-run.ts";
 import { canonical, gitLoginPaths, standardCommandLogins, under, type OwnSandbox } from "../sandbox/own-sandbox.ts";
@@ -278,13 +278,13 @@ export async function collectedExecution(ctx: ToolContext, call: Call, command: 
   const scope = ctx.commandSandbox;
   if (!scope) throw new Error("本轮没有命令执行器");
   const user = ctx.userId;
-  const isolatedLogin = user !== OWNER && !!command.memberCommandEnv;
+  const isolatedLogin = !!commandLoginProvider(user, command);
   const executionScope = isolatedLogin ? { ...scope, workspace: { ro: [], rw: [] } } : scope;
   const place = executorCwd(executionScope, call.cwd);
   const run = { ...call, cwd: place.cwd };
   const git = call.command === "git" && remoteGit(call.args), npm = call.command === "npm" || call.command === "pnpm";
   const mounts = executorMounts(ctx.app, user, executionScope, run, command, git, npm, user === OWNER ? undefined : method);
-  if (isolatedLogin) Object.assign(mounts.env, await memberCommandLogin(ctx.app, user, method, command, call.args, signal));
+  if (isolatedLogin) Object.assign(mounts.env, await commandLogin(ctx.app, user, method, command, call.args, signal));
   const child = await launchExecutor(ctx, executionScope, mounts, run, user, git, signal, () => check(place.cwd));
   return { child, shared: place.shared };
 }
@@ -346,7 +346,8 @@ export function executionPermit(ctx: ToolContext, token: string, call: Call, own
         app.config.security.operationRules !== rules || app.config.security.commandRules !== legacy ||
         registered !== app.config.security.protectedCommands || entry?.method.signal.aborted || (runId && actingAs(runId)) ||
         (asRequester && !(borrowedAiLogin(live) && usableCredential(app, user, entry!.method.kind)))) throw new Error("运行、身份或规则已变化，请重新执行");
-    const executionScope = entry?.command.memberCommandEnv && user !== OWNER ? { ...scope, workspace: { ro: [], rw: [] } } : scope;
+    const isolatedLogin = entry && commandLoginProvider(user, entry.command);
+    const executionScope = isolatedLogin ? { ...scope, workspace: { ro: [], rw: [] } } : scope;
     const place = desktop ? { cwd: call.cwd, shared: true } : executorCwd(executionScope, call.cwd);
     const mounts = executorMounts(app, user, executionScope, { ...call, cwd: place.cwd }, command, git, npm, asRequester ? entry!.method : undefined);
     const { home, ro, rw, file, env, masked, links } = mounts;
@@ -358,8 +359,8 @@ export function executionPermit(ctx: ToolContext, token: string, call: Call, own
     const revoke = onToolTokenRevoked(token, cancel);
     const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(COMMAND_TIMEOUT_SEC * 1000), ...(entry ? [entry.method.signal] : [])]);
     try {
-      if (entry?.command.memberCommandEnv && user !== OWNER) {
-        Object.assign(env, await memberCommandLogin(app, user, entry.method, entry.command, call.args, signal));
+      if (entry && isolatedLogin) {
+        Object.assign(env, await commandLogin(app, user, entry.method, entry.command, call.args, signal));
         signal.throwIfAborted();
         const current = toolContextForToken(app, token);
         if (!current || current.runId !== runId || current.commandTurn !== turn || current.commandSandbox !== scope || (runId && actingAs(runId)) ||

@@ -117,6 +117,7 @@ it("找不到程序：omem 自己查这一轮的 PATH，有就说有，没有就
   const there = await report({ kind: "missing_tool", target: tool, why: "command not found" });
   expect(there.text).toContain("omem 没看到这条命令的执行");
   expect(there.text).toContain(`PATH 上有 ${tool}`);
+  expect(there.text).toContain("保留原来的启动目录");
   const gone = await report({ command: "make", kind: "missing_tool", target: "no-such-program-xyz", why: "no-such-program-xyz: not found" });
   expect(gone.isError, gone.text).toBe(false);
   expect(gone.text).toContain("PATH 里没有 no-such-program-xyz");
