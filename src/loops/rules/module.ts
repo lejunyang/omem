@@ -31,11 +31,13 @@ const rules: Record<string, RouteRule> = {
   "POST /api/rules/draft": cap("rules.edit"),
   "POST /api/rules/test": cap("rules.edit"),
   "POST /api/rules/replay": cap("rules.edit"),
-  "GET /api/rules/:id/permissions": AGENTS,
+  // The editor checks what a rule it may edit needs from Feishu; the handler checks that rule (rules/access.ts).
+  "GET /api/rules/:id/permissions": cap("rules.edit"),
   "GET /api/rules/:id/run-as": AGENTS,
   "POST /api/rules/:id/run-as/:userId/ask": AGENTS,
   "GET /api/rule-run-as-candidates": AGENTS,
-  "POST /api/rule-conversations": AGENTS,
+  // Picking a captured group as the rule's destination, offered to whoever edits instance rules.
+  "POST /api/rule-conversations": cap("rules.edit"),
   "POST /api/rules/:id/to-listen": AGENTS,
 };
 

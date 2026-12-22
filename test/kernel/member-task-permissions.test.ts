@@ -55,6 +55,13 @@ describe("成员从材料页整理，以及从设置运行已授权的定时任�
     expect((await server.inject({ method: "POST", url: `/api/digest-jobs/${job.id}/pause`, headers: other })).statusCode).toBe(404);
     expect((await server.inject({ method: "POST", url: `/api/digest-jobs/${job.id}/pause`, headers: hdr })).json()).toMatchObject({ status: "paused" });
     expect((await server.inject({ method: "PUT", url: `/api/digest-jobs/${job.id}`, headers: hdr, payload: { batch: 9 } })).json().body.batch).toBe(9);
+    // The owner sees a member's job and may stop it, but never resumes or re-paces it on the member's account.
+    const owner = headers("owner");
+    const listed = (await server.inject({ method: "GET", url: "/api/digest-jobs?all=1", headers: owner })).json() as { id: string; mine: boolean }[];
+    expect(listed.find(j => j.id === job.id)).toMatchObject({ mine: false });
+    expect((await server.inject({ method: "POST", url: `/api/digest-jobs/${job.id}/resume`, headers: owner })).statusCode).toBe(404);
+    expect((await server.inject({ method: "PUT", url: `/api/digest-jobs/${job.id}`, headers: owner, payload: { batch: 3 } })).statusCode).toBe(404);
+    expect((await server.inject({ method: "POST", url: `/api/digest-jobs/${job.id}/stop`, headers: owner })).json()).toMatchObject({ status: "stopped" });
     for (const url of ["/api/digest-jobs/preview", "/api/digest-jobs"]) {
       for (const bad of [{ ...payload, mode: "triage" }, { ...payload, space: hidden }])
         expect((await server.inject({ method: "POST", url, payload: bad, headers: hdr })).statusCode).toBe(403);

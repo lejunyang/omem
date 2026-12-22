@@ -51,6 +51,14 @@ describe("空间规则和成员个人提醒", () => {
     expect(() => saveRuleWithConfirmation(app,{...notice,spaceId:"a",conversationId:"other"} as never,"tom")).toThrow();
     expect(getRule(app,old.id).spaceId).toBe("a");
   });
+  it("只读观察者即使单独获准也不能维护空间规则", () => {
+    const app=fixture();
+    createUser(app,{id:"olive",name:"olive",role:"observer"}); addMember(app,"a","olive","reader");
+    grant(app,"olive","rules.space.edit","a");
+    expect(() => saveRuleWithConfirmation(app,{...notice,spaceId:"a"} as never,"olive")).toThrow();
+    const existing=saveRule(app,{...notice,spaceId:"a"} as never,"user","owner");
+    expect(ruleAccess(app,"olive",existing,ruleScope(app,"olive")).edit).toBe(false);
+  });
   it("个人规则只处理自己有权读的运行，发到自己的通知；同一运行不会重复，撤权立即停", () => {
     const app=fixture();
     for (const u of ["tom","jane"]) grant(app,u,"rules.own");

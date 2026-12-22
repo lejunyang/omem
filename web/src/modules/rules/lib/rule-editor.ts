@@ -39,9 +39,11 @@ export function useRuleEditor(follow: SituationFormValue) {
   const runAsState = ref<RunAsPerson[]>([]);
   const RUN_AS_LABEL: Record<RunAsPerson["status"], string> = { pending: "等他同意", granted: "已同意", declined: "没同意", revoked: "撤回了", unavailable: "用不了" };
   const runAsOptions = computed(() => runAsCandidates.value.map((u) => ({ value: u.id, label: u.name, hint: u.blocker ?? undefined })));
+  // Identities a rule may borrow stay with Agent managers (the run-as routes); only the owner adds people (store.ts).
+  const canRunAs = computed(() => hasPerm("agents.manage"));
   async function loadRunAs(id: string) {
     runAsState.value = [];
-    if (form.value?.actions.some((a) => a.type === "agent" && (a.runAs?.length || a.runAsAnyone))) runAsState.value = await get<RunAsPerson[]>(`/api/rules/${id}/run-as`).catch(() => []);
+    if (canRunAs.value && form.value?.actions.some((a) => a.type === "agent" && (a.runAs?.length || a.runAsAnyone))) runAsState.value = await get<RunAsPerson[]>(`/api/rules/${id}/run-as`).catch(() => []);
   }
   const runAsOf = (userId: string) => runAsState.value.find((p) => p.userId === userId);
   /** Those listed, then (with 任何同意过的成员) everyone the rule has asked so far. */
@@ -276,7 +278,7 @@ export function useRuleEditor(follow: SituationFormValue) {
   onMounted(async () => {
     if (!active()) return;
     await Promise.all([loadList(), get<Options>("/api/rule-options").then((o) => (options.value = o)).catch(() => {}),
-      get<typeof runAsCandidates.value>("/api/rule-run-as-candidates").then((c) => (runAsCandidates.value = c)).catch(() => {}),
+      canRunAs.value ? get<typeof runAsCandidates.value>("/api/rule-run-as-candidates").then((c) => (runAsCandidates.value = c)).catch(() => {}) : undefined,
       firstLookOptions().then((o) => (flOptions.value = o)).catch(() => {})]);
     await loadCurrent();
   });
@@ -368,7 +370,8 @@ export function useRuleEditor(follow: SituationFormValue) {
     (options.value.contexts ?? []).map((c) => ({ value: c.id, label: `${c.name}${c.kind === "item" ? "（事项）" : c.kind === "situation" ? "（持续跟进）" : `（${c.chats} 个群）`}${c.status === "active" ? "" : " · 已暂停"}` })),
   );
   /** A rule that hands a group's messages to an Agent: what a 关注 does with more context (rules/to-listen.ts). */
-  const convertible = computed(() => moduleOn("intake") && !!form.value && form.value.trigger.event === "message" && form.value.actions.some((a) => a.type === "agent" || a.type === "watch"));
+  // Turning a rule into a 关注 is the owner's (intake/listen-http.ts).
+  const convertible = computed(() => (!state.me || state.me.role === "owner") && moduleOn("intake") && !!form.value && form.value.trigger.event === "message" && form.value.actions.some((a) => a.type === "agent" || a.type === "watch"));
   async function toListen() {
     const f = form.value;
     if (!f?.id || !(await confirmDialog(`把规则「${f.name}」转成关注？`, { message: "建一个看同样几个群的关注（带上这条规则的要求），之后由它带着上下文、案例和经验处理。关注能做完规则做的全部事时规则停用，否则规则改成交给这个关注。", okText: "转成关注" }))) return;
@@ -451,7 +454,7 @@ export function useRuleEditor(follow: SituationFormValue) {
 
   return {
     router, rules, loading, options, selectedId, form, firings, openFirings, longSummary, toggleFiring,
-    runAsCandidates, RUN_AS_LABEL, runAsOptions, runAsOf, runAsPeople, reaskRunAs, dirty, saving, drafting,
+    canRunAs, runAsCandidates, RUN_AS_LABEL, runAsOptions, runAsOf, runAsPeople, reaskRunAs, dirty, saving, drafting,
     followDetail, isFollow, FOLLOW_TRIGGERS, loadFollow, makeFollow, unmakeFollow, ruleTabs, ruleTab, setTab,
     onTabKey, manualStart, summary, listError, loadList, mentions, wakes, watches,
     stopWatch, cancelWake, go, touch, flOptions, probeOptions, probeOf, setFirstLook, draft,

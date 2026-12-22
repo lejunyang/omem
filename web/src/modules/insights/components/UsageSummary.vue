@@ -14,7 +14,7 @@ import UiSelect from "../../../ui/UiSelect.vue";
 import VirtualList from "../../../ui/VirtualList.vue";
 
 const route = useRoute(), router = useRouter();
-const { scope, canViewAll, from, to, space, role, report, error, retry } = useUsage(route, get);
+const { scope, canViewAll, canViewMembers, from, to, space, role, report, error, retry } = useUsage(route, get);
 const scopes = [{ value: "self", label: t("我的用量", "My usage") }, { value: "all", label: t("所有成员", "All members") }];
 const spaces = computed(() => [
   { value: "", label: t("不限空间", "All spaces") },
@@ -68,7 +68,7 @@ const groups = computed<Group[]>(() => {
   const members = scope.value === "all" ? r.members ?? [] : [];
   const extras = memberColumns.filter(([key]) => members.some(row => row[key] !== undefined));
   return [
-    ...(scope.value === "all" ? [{ title: t("成员", "Member"), columns: [...columns, ...extras], rows: members.map(row => ({ ...row, label: row.name })) }] : []),
+    ...(scope.value === "all" && r.members ? [{ title: t("成员", "Member"), columns: [...columns, ...extras], rows: members.map(row => ({ ...row, label: row.name })) }] : []),
     ...(r.scenes ? [{ title: t("场景", "Scene"), columns, rows: r.scenes.map(row => ({ ...row, label: row.scene })) }] : []),
     // model-id-ok: use only the aggregate's display name. Never look up model details from this page.
     { title: t("模型", "Model"), columns, rows: r.models.map(({ model, ...row }) => ({ ...row, label: !model || /^(?:ep-|\d+$)/.test(model) ? t("未命名模型", "Unnamed model") : model })) },
@@ -113,12 +113,12 @@ watch([() => route.query.scope, () => route.query.role, scope], ([asked, filter,
     <div class="row wrap">
       <UiSelect :model-value="space" :options="spaces" :aria-label="t('空间', 'Space')" width="min(100%, 13rem)"
         :placeholder="t('空间不可用', 'Space unavailable')" @change="select(scope, { space: $event })" />
-      <form v-if="scope === 'all'" class="row role-filter" @submit.prevent="select(scope, { role: roleDraft.trim() })">
+      <form v-if="scope === 'all' && canViewMembers" class="row role-filter" @submit.prevent="select(scope, { role: roleDraft.trim() })">
         <input v-model="roleDraft" class="input" :aria-label="t('当前角色', 'Current role')" :placeholder="t('当前角色名称或 ID', 'Current role name or ID')" />
         <button class="btn" type="submit" :disabled="roleDraft.trim() === role">{{ t("应用", "Apply") }}</button>
       </form>
       <button v-if="space || role || roleDraft" class="btn ghost sm" type="button" @click="clearFilters">{{ t("清除筛选", "Clear filters") }}</button>
-      <span v-if="scope === 'all'" class="muted small">{{ t("按受益账号的当前角色筛选。角色可跨空间。", "Filters use the account’s current role, which can span spaces.") }}</span>
+      <span v-if="scope === 'all' && canViewMembers" class="muted small">{{ t("按受益账号的当前角色筛选。角色可跨空间。", "Filters use the account’s current role, which can span spaces.") }}</span>
     </div>
     <p v-if="error" role="alert">{{ error }} <button class="btn sm" @click="retry++">{{ t("重试", "Retry") }}</button></p>
     <Skeleton v-else-if="!report" :rows="6" />

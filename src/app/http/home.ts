@@ -25,7 +25,8 @@ function scheduleAccess(app: App, userId: string) {
   const scope = spaces && new Set(spaces);
   const maintainRules = owner || can(app, userId, "rules.edit");
   const edit = can(app, userId, "settings.assistant.edit");
-  const run = can(app, userId, "schedules.run");
+  // Running a job by id still needs the list it belongs to.
+  const run = can(app, userId, "schedules.run") && can(app, userId, "settings.assistant.view");
   function row(s: Schedule) {
     if (scope && s.spaceId && !scope.has(s.spaceId)) return null;
     if (s.kind === "rule" && !(owner && !scope)) {

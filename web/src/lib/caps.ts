@@ -62,7 +62,7 @@ export const featureOn = (id: string, kind = id) => moduleOn(id) && kindOn(kind)
 /** Before capabilities: what a member could open (the nav's `member: true` pages) and the old permissions. */
 function legacy(me: Me, cap: string, space?: string) {
   if (cap === "settings.assistant.view" || cap === "settings.assistant.edit") return me.perms.includes("agents.manage") && me.perms.includes("code.delegate");
-  if (["work.view", "insights.all.view", "metrics.edit", "wiki.review.view"].includes(cap)) return false;
+  if (["work.view", "insights.all.view", "insights.team.view", "metrics.edit", "wiki.review.view"].includes(cap)) return false;
   if (cap === "rules.view" || cap === "rules.edit") return me.perms.includes("agents.manage");
   if (cap === "settings.members") return me.perms.includes("users.manage");
   if (cap === "code.work.view" || cap === "code.review.view") return me.perms.includes("code.delegate");
