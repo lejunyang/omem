@@ -66,6 +66,8 @@ export function setRange(app: App, userId: string, kind: PrivateKind, wanted: st
 
 function mark(app: App, table: "sources" | "memories" | "items", id: string, range: Range, by: string | null) {
   run(app.db, `update ${table} set visibility = ?, visibility_by = ?, visibility_at = ? where id = ?`, stored(range), by, now(), id);
+  // What syncs this space with another server (kernel/peers/federation.ts) takes it down there, or brings it back.
+  if (table !== "items") run(app.db, `insert into change_log(entity, entity_id, space_id, op, at) select ?, id, space_id, 'upsert', ? from ${table} where id = ?`, table === "sources" ? "source" : "memory", now(), id);
 }
 
 /** A page's range travels in its file, like its former paths. */

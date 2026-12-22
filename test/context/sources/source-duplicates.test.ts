@@ -5,7 +5,7 @@ import { setLarkCliForTests } from "../../../src/adapters/channels/lark/lark-cli
 import { importLarkDocument } from "../../../src/adapters/channels/lark/docs/lark-docs.ts";
 import { clearWikiLocationCache } from "../../../src/adapters/channels/lark/docs/lark-wiki.ts";
 import { all, one, run } from "../../../src/core/db.ts";
-import { prepareShare, readShare } from "../../../src/kernel/identity/shares.ts";
+import { prepareShare } from "../../../src/kernel/identity/shares.ts";
 import { createRun } from "../../../src/kernel/agent/run/runs.ts";
 import { search } from "../../../src/context/search/search.ts";
 import { addSourceNote, setAttention, sourceNotes } from "../../../src/context/sources/intake/attention.ts";
@@ -56,8 +56,9 @@ describe("the same document captured by its docx link and as a knowledge-base pa
     app.config.webUrl = "https://omem.example.com";
     const runId = createRun(app, { kind: "ask", userId: "owner", title: "退款方案" }).id;
     const share = prepareShare(app, { runId, refs: [{ ref: `src:${docx}#L2-L3`, label: "退款方案" }] });
-    share!.save();
-    expect(readShare(app, share!.url.split("/").pop()!)?.items[0]).toMatchObject({ kind: "source", lines: expect.arrayContaining(["退款按已发货行计算。"]) });
+    // Personal material is linked at its own page, not copied (kernel/identity/shares.ts personalPage): the old id leads to the wiki copy.
+    expect(share!.link(`src:${docx}#L2-L3`)).toBe(`https://omem.example.com/#/sources/${wiki}?from=2&to=3`);
+    expect(share!.save()).toBeNull();
     // Search finds only the wiki copy; merging again finds nothing; the docx row is a tombstone with its text.
     expect([...new Set((await search(app, "退款 已发货", { userId: "owner", spaces: ["personal"], types: ["chunk"] })).map((h) => h.sourceId))]).toEqual([wiki]);
     expect(mergeDuplicateDocs(app, { dryRun: false })).toMatchObject({ pairs: 0, merged: 0 });

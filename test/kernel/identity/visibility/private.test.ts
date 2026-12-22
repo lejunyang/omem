@@ -14,6 +14,9 @@ import { liveEntry } from "../../../../src/context/sources/shared/entries.ts";
 import { upsertSource } from "../../../../src/context/sources/store.ts";
 import { upsertItem } from "../../../../src/context/items/store.ts";
 import { workFacts } from "../../../../src/context/work/work-state-job.ts";
+import { weeklyTask } from "../../../../src/loops/supervise/weekly-report.ts";
+import { pluginContext } from "../../../../src/kernel/modules/plugins/catalog/blocks.ts";
+import { fedChanges, fedSearch, fedSource } from "../../../../src/kernel/peers/federation.ts";
 import { writePage } from "../../../../src/context/wiki/store.ts";
 import { one, run } from "../../../../src/core/db.ts";
 import { createSpace } from "../../../../src/core/spaces.ts";
@@ -124,6 +127,10 @@ it("主动带上的记忆：私聊里带，群里不带", async () => {
   await f.set("private");
   const near = (runId: string) => readingForRun(f.app, runId, () => nearMemories(f.app, { text: `${WORD}的预算是三万`, spaces: [f.own], userId: "writer", threshold: 0, limit: 10 }));
   expect((await near("r_dm")).map(h => h.memory.id)).toContain(f.memory);
+  // 按意思找（向量）同样不给。
+  const byMeaning = (runId: string) => readingForRun(f.app, runId, () => search(f.app, `${WORD}的预算是三万`, { userId: "writer", spaces: [f.own], routes: { fts: false, symbol: false, plugins: false } }));
+  expect((await byMeaning("r_dm")).map(h => h.sourceId ?? h.id)).toEqual(expect.arrayContaining([f.chat, f.memory]));
+  expect((await byMeaning("r_group")).map(h => h.sourceId ?? h.id).filter(id => [f.chat, f.memory, f.page].includes(id))).toEqual([]);
   const inGroup = (await near("r_group")).map(h => h.memory.id);
   expect(inGroup).not.toContain(f.memory);
   expect(inGroup).toContain(f.preference);
@@ -300,6 +307,44 @@ it("近况不用仅私下的：聊天、文档、事项都不进", async () => {
   expect([facts().chats.length, facts().items.map(i => i.id)]).toEqual([1, [item]]);
   await changeRange(app, "owner", "source", chat, "private");
   expect([facts().chats.length, facts().items]).toEqual([0, []]);
+});
+
+it("别的服务和设备来搜、来同步：都不带走；已经同步过去的那份收回，改回来再给", async () => {
+  const f = setup();
+  const { app, own } = f;
+  const found = async () => (await fedSearch(app, "owner", { query: WORD })).map(h => h.id).sort();
+  const last = () => Object.fromEntries(fedChanges(app, "owner", own, 0, 500).changes.map(c => [c.id, c.op]));
+  expect(await found()).toEqual([f.chat, f.memory, f.preference, f.page].sort());
+  await f.set("private");
+  expect(await found()).toEqual([f.preference]);
+  expect(() => fedSource(app, "owner", f.chat)).toThrow("没有共享");
+  expect(last()).toMatchObject({ [f.chat]: "delete", [f.memory]: "delete", [f.page]: "delete", [f.preference]: "upsert" });
+  // 他自己的另一台设备来搜也一样：那边是谁在听，这里不知道。
+  const mine = upsertSource(app, { spaceId: "personal", kind: "doc", uri: "work-note:mine", title: "自己的", text: "依据" }).id;
+  const note = remember(app, { spaceId: "personal", kind: "fact", content: "星河码头的钥匙在抽屉里", sourceRefs: [`src:${mine}`] }).id;
+  expect((await fedSearch(app, "owner", { query: "星河码头" })).map(h => h.id)).toEqual([note]);
+  await changeRange(app, "owner", "memory", note, "private");
+  expect(await fedSearch(app, "owner", { query: "星河码头" })).toEqual([]);
+  await f.set("mine");
+  expect(last()).toMatchObject({ [f.chat]: "upsert", [f.memory]: "upsert", [f.page]: "upsert" });
+});
+
+it("插件取材料：主人用的插件拿不到别人仅私下的，本人的照常", async () => {
+  const f = setup();
+  const env = { id: "probe", sourceSetting: "spaces", settings: () => ({ spaces: [f.own] }) } as unknown as Parameters<typeof pluginContext>[1];
+  const titles = (userId: string) => [...pluginContext(f.app, env, { userId, spaceId: "project-a", runId: null, actor: "user" }).materialSources!([f.chat]).keys()];
+  expect([titles("owner"), titles("writer")]).toEqual([[f.chat], [f.chat]]);
+  await f.set("private");
+  expect([titles("owner"), titles("writer")]).toEqual([[], [f.chat]]);
+});
+
+it("周报不写仅私下的事项", async () => {
+  const f = setup();
+  const item = upsertItem(f.app, undefined, { spaceId: "personal", title: "约体检" }).id;
+  const task = () => weeklyTask(f.app, new Date(Date.now() - 86400_000).toISOString(), new Date().toISOString(), "2026-W52");
+  expect(task()).toContain("约体检");
+  await changeRange(f.app, "owner", "item", item, "private");
+  expect(task()).not.toContain("约体检");
 });
 
 it("运行记录：读过仅私下内容的运行，主人只看到它跑过，看不到读了什么、答了什么；本人在群里也不能把那次运行翻出来", async () => {

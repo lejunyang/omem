@@ -105,7 +105,7 @@
       "files": {}
     },
     "dynamic": {
-      "count": 711,
+      "count": 712,
       "files": {
         "src/adapters/channels/lark/board-lark-read.ts": 1,
         "src/adapters/channels/lark/bot/lark-actions.ts": 1,
@@ -194,7 +194,7 @@
         "src/context/search/vectors/embedding-index.ts": 7,
         "src/context/search/vectors/embeddings.ts": 3,
         "src/context/search/vectors/vectors.ts": 1,
-        "src/context/shared/range.ts": 3,
+        "src/context/shared/range.ts": 4,
         "src/context/sources/catalog.ts": 2,
         "src/context/sources/code/code-index.ts": 1,
         "src/context/sources/findings.ts": 1,

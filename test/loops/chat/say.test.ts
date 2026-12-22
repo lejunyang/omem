@@ -162,7 +162,8 @@ it("sends an interim message over ACP/MCP and the Feishu sender, then retries on
     expect(getRun(app, runId).status).toBe("running");
     expect(interim).toMatchObject({ role: "assistant", text, runId: null, meta: { runId, interim: true, replyTo: [turn.messageId], larkMessageId: "om_sent_1" } });
     expect(replies[0]).toMatchObject({ path: { message_id: "om_question" }, data: { reply_in_thread: true } });
-    expect(replies[0].data.content).toContain("https://omem.example.test/#/share/");
+    // From his own space: the link asks for a login, the group is given no copy (kernel/identity/shares.ts personalPage).
+    expect(replies[0].data.content).toContain(`https://omem.example.test/#/sources/${doc.id}?from=1&to=1`);
     expect(replies[0].data.content).not.toContain(`src:${doc.id}`);
     expect(one(app.db, "select purpose, run_id from lark_sent where message_id = 'om_sent_1'")).toEqual({ purpose: "progress", run_id: null });
     expect(one(app.db, "select 1 from reply_outcomes where run_id = ?", runId)).toBeUndefined();
