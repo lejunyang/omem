@@ -1,4 +1,4 @@
-import { ruleVisible, ruleSummary } from "../../loops/rules/visibility.ts";
+import { ruleSummary } from "../../loops/rules/visibility.ts";
 import type { RuleInput } from "../../loops/rules/types.ts";
 import type { FastifyInstance, FastifyRequest } from "fastify";
 import { z } from "zod";
@@ -6,6 +6,8 @@ import type { App } from "../../core/app.ts";
 import { HttpError } from "../../core/util.ts";
 import { can, isOwner } from "../../kernel/identity/permissions.ts";
 import { accessibleSpaces, OWNER } from "../../core/users.ts";
+import { ruleAccess, requireRuleEdit, sharedRuleGrant } from "../../loops/rules/access.ts";
+import { ownRules, changeOwnRule } from "../../loops/rules/personal.ts";
 import { registerLarkWatchRoutes, registerRuleOptionsRoutes } from "./server.ts";
 import { q, who } from "../../kernel/http/request.ts";
 
@@ -16,8 +18,7 @@ export function registerRuleRoutes(server: FastifyInstance, app: App) {
     const spaces = accessibleSpaces(app, who(req));
     const allowed = spaces && new Set(spaces);
     return {
-      spaces, edit: can(app, who(req), "rules.edit"),
-      visible: (rule: Rule) => ruleVisible(rule, allowed),
+      spaces, allowed, actor: who(req), access: (r: Rule) => ruleAccess(app, who(req), r, allowed),
       summary: ruleSummary,
     };
   };
@@ -27,7 +28,9 @@ export function registerRuleRoutes(server: FastifyInstance, app: App) {
     const { describe } = await import("../../loops/rules/conditions.ts");
     // Temporary wake-up rules are listed with the timed wakes (/api/wakes).
     const view = ruleView(req);
-    const rules = listRules(app,{spaces:view.spaces}).filter((r) => !r.temporary && (!o.space || !r.spaceId || r.spaceId === o.space)).filter(view.visible);
+    if (!can(app, view.actor, "rules.view") &&
+        !(view.spaces ?? []).some(id => sharedRuleGrant(app, view.actor, id, false))) throw new HttpError(403, "没有看规则的权限");
+    const rules = listRules(app,{spaces:view.spaces}).filter((r) => !r.temporary && (!o.space || !r.spaceId || r.spaceId === o.space)).filter(r => view.access(r).view);
     const stats = await (await import("../../loops/rules/quiet-stats.ts")).ruleQuietStats(app, rules.map((r) => r.id));
     // A 持续跟进 rule lists the follow-up's space and the first line of what it is for (its settings are a 关注 row).
     const { getContext } = await import("../../loops/intake/listen.ts");
@@ -37,9 +40,14 @@ export function registerRuleRoutes(server: FastifyInstance, app: App) {
     };
     return rules.map((r) => {
       const { days7, days30 } = stats.get(r.id)!;
-      return { ...(view.edit ? { ...r, conditionText: describe(r.conditions), ...follow(r) } : view.summary(r)), quietStats: { days7, days30 } };
+      const { edit } = view.access(r);
+      return { canEdit: edit, ...(edit ? { ...r, conditionText: describe(r.conditions), ...follow(r) } : view.summary(r)), quietStats: { days7, days30 } };
     });
   });
+  server.get("/api/rules/personal", async req => ownRules(app, who(req)));
+  server.post("/api/rules/personal", async req => changeOwnRule(app, who(req), undefined, req.body));
+  server.put("/api/rules/personal/:id", async req => changeOwnRule(app, who(req), (req.params as { id: string }).id, req.body));
+  server.delete("/api/rules/personal/:id", async req => changeOwnRule(app, who(req), (req.params as { id: string }).id, undefined, true));
   // Wake-ups agents set for themselves: timed (queued runs) and on a message (temporary rules).
   server.get("/api/wakes", async req => (await import("../../loops/supervise/wakes.ts")).pendingWakes(app, isOwner(app, who(req)) ? {} : { userId: who(req) }));
   registerLarkWatchRoutes(server, app);
@@ -53,9 +61,10 @@ export function registerRuleRoutes(server: FastifyInstance, app: App) {
     const { describe } = await import("../../loops/rules/conditions.ts");
     const r = getRule(app, id);
     const view = ruleView(req);
-    if (!view.visible(r)) throw new HttpError(404, "规则不存在");
-    if (!view.edit) return view.summary(r);
-    return { ...r, conditionText: describe(r.conditions), firings: listFirings(app, id) };
+    const { view: visible, edit, detail } = view.access(r);
+    if (!visible) throw new HttpError(404, "规则不存在");
+    if (!edit) return { ...view.summary(r), canEdit: false };
+    return { ...r, canEdit: true, conditionText: describe(r.conditions), firings: detail ? listFirings(app, id) : [] };
   });
   // What a rule needs from Feishu (meetings: lark-cli and bot permissions), with links to fix the gaps.
   server.get("/api/rules/:id/permissions", async (req) => {
@@ -86,6 +95,7 @@ export function registerRuleRoutes(server: FastifyInstance, app: App) {
   });
   const saveWebRule = async (req: FastifyRequest<{ Body: import("../../loops/rules/store.ts").RuleSaveInput; Params: { id?: string } }>) => {
     // A 持续跟进 rule (situations/settings.ts): its name, on / off, sentence and start rule; owner only.
+    if (req.params.id?.startsWith("situation:") && !can(app, who(req), "rules.edit")) throw new HttpError(403, "需要实例规则编辑权");
     if (req.params.id?.startsWith("situation:")) return (await import("../../loops/situations/settings.ts")).saveSituationAsRule(app, who(req), req.params.id.slice(10), (req.body ?? {}) as Record<string, unknown>);
     const { saveRuleWithConfirmation } = await import("../../loops/rules/confirmation.ts");
     const input = req.params.id ? { ...req.body, id: req.params.id } : req.body;
@@ -97,11 +107,12 @@ export function registerRuleRoutes(server: FastifyInstance, app: App) {
   server.delete("/api/rules/:id", async (req) => {
     const id = (req.params as { id: string }).id;
     if (id.startsWith("situation:")) {
+      if (!can(app, who(req), "rules.edit")) throw new HttpError(403, "需要实例规则编辑权");
       await (await import("../../loops/situations/settings.ts")).deleteSituation(app, who(req), id.slice(10));
       return { ok: true };
     }
     const { getRule, deleteRule } = await import("../../loops/rules/store.ts");
-    if (!ruleView(req).visible(getRule(app, id))) throw new HttpError(404, "没有这条规则");
+    requireRuleEdit(app, who(req), getRule(app, id), ruleView(req).allowed);
     deleteRule(app, id);
     return { ok: true };
   });

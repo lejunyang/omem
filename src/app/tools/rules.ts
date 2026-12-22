@@ -3,17 +3,17 @@ import { z } from "zod";
 import { moduleDef } from "../../kernel/tools/registry.ts";
 import { changeWords, beforeBehavior, noteBehavior } from "../../loops/improve/behavior-changes.ts";
 import { HttpError } from "../../core/util.ts";
-import { requirePerm } from "../../kernel/identity/permissions.ts";
+import { can } from "../../kernel/identity/permissions.ts";
 import { OWNER } from "../../core/users.ts";
 import { getRun } from "../../kernel/agent/run/runs.ts";
 import { findThread } from "../../kernel/agent/session/threads.ts";
-import { writeSpace } from "../../kernel/tools/scope.ts";
+import { requireRuleEdit } from "../../loops/rules/access.ts";
 import { currentChatIn } from "../../loops/rules/conditions.ts";
 import { one } from "../../core/db.ts";
 import { saveRuleWithConfirmation } from "../../loops/rules/confirmation.ts";
 import { findSpace } from "../../core/spaces.ts";
 import { ruleSpace } from "../../loops/rules/tools/manage.ts";
-import { ruleScope, ruleVisible } from "../../loops/rules/visibility.ts";
+import { ruleScope } from "../../loops/rules/visibility.ts";
 import { runLarkChat, ownerAskedThisTurn } from "../../kernel/tools/turn.ts";
 
 const def = moduleDef(RULES_MODULE);
@@ -37,10 +37,11 @@ export function registerSaveRuleTool() {
       if (ctx.spec || (ctx.role && ctx.role !== "assistant")) throw new HttpError(403, "规则只能由主助手替本人设");
       const { getRule } = await import("../../loops/rules/store.ts");
       const { describe } = await import("../../loops/rules/conditions.ts");
-      requirePerm(ctx.app, ctx.userId, "rules.edit");
+      const global = can(ctx.app, ctx.userId, "rules.edit");
       const current = a.id ? getRule(ctx.app, a.id) : undefined;
       if (current?.spaceId) ruleSpace(ctx, current.spaceId);
-      if (current && !ruleVisible(current, ruleScope(ctx.app, ctx.userId, ctx.spaces))) throw new HttpError(404, "没有这条规则");
+      if (current) requireRuleEdit(ctx.app, ctx.userId, current, ruleScope(ctx.app, ctx.userId, ctx.spaces));
+      if (!global && !a.rule) throw new HttpError(403, "空间规则请提供完整条件和动作；自动草拟需要实例级规则编辑权");
       let input: Record<string, unknown>;
       if (a.rule) input = { ...(current ?? {}), ...a.rule, description: a.description };
       else {
@@ -64,7 +65,7 @@ export function registerSaveRuleTool() {
       }
       const ownerConversation = owner && origin && findThread(ctx.app, origin)?.userId === OWNER ? origin : null;
       input.conversationId = target ?? current?.conversationId ?? ownerConversation ?? undefined;
-      for (const action of (input.actions ?? []) as { space?: string }[]) if (action.space) writeSpace(ctx, action.space, "rules.edit");
+      for (const action of (input.actions ?? []) as { space?: string }[]) if (action.space) ruleSpace(ctx, action.space);
       // Forward targets: "current" is this conversation's chat; new targets only when the owner asked in this turn.
       const here = runLarkChat(ctx);
       // “This group” in the conditions: chat.id = current is the Feishu chat this conversation is in.
@@ -95,6 +96,7 @@ export function registerSaveRuleTool() {
       if (confirmation) result += `\n${confirmationNote}`;
       else if (!saved.enabled && !owner) result += "\n规则保持停用，系统主人能查看涉及的空间时才可确认启用。";
       // Rules that need Feishu permissions (meetings): what is missing, with the links to apply, for the owner.
+      if (!global) return result;
       const { rulePermissions, permissionText } = await import("../../loops/rules/permissions.ts");
       const p = await rulePermissions(ctx.app, saved);
       return p.issues.length || p.notes.length ? `${result}\n\n${permissionText(p)}\n把缺的权限和申请链接原样告诉本人。` : result;

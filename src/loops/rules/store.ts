@@ -179,7 +179,7 @@ export function getRule(app: App, id: string): Rule {
 }
 
 export type RuleSaveInput = RuleInput & { id?: string; temporary?: Temporary };
-type SaveOptions = { ownerAsked?: boolean; origin?: Rule["origin"]; allowed?: Set<string> | null };
+type SaveOptions = { reconfirm?: boolean; ownerAsked?: boolean; origin?: Rule["origin"]; allowed?: Set<string> | null };
 
 export function saveRule(app: App, input: RuleSaveInput, by: "user" | "agent" = "user", actor?: string, opts: SaveOptions = {}): Rule {
   return persistRule(app, input, by, actor, opts).rule;
@@ -271,7 +271,7 @@ export function persistRule(app: App, input: RuleSaveInput, by: "user" | "agent"
   // A member's new or stopped rule waits for the owner; so does an enabled one a member moves to another space
   // (its runs then work in that space): the owner looks at it again before it runs there.
   const moved = !!prev && (prev.space_id ?? null) !== (r.spaceId ?? null);
-  const needsOwnerConfirmation = (!prev?.enabled || moved) && actor !== undefined && !isOwner(app, actor);
+  const needsOwnerConfirmation = (!prev?.enabled || moved || (!!opts.reconfirm && r.enabled)) && actor !== undefined && !isOwner(app, actor);
   if (needsOwnerConfirmation) r.enabled = false;
   run(
     app.db,

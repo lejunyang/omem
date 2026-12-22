@@ -4,10 +4,13 @@ import { OWNER, canWrite } from "../../core/users.ts";
 import { HttpError, sha256, stableJson } from "../../core/util.ts";
 import { cancelAsk, createAsk, registerAskAction } from "../../kernel/asks/asks.ts";
 import { getContext } from "../intake/listen.ts";
-import { getRule, persistRule, saveRule, type RuleSaveInput } from "./store.ts";
+import { findRule, getRule, persistRule, saveRule, type RuleSaveInput } from "./store.ts";
 import { OMEM_TYPE_LABEL, type Rule } from "./types.ts";
 import { describe } from "./conditions.ts";
 import { ruleScope, ruleVisible } from "./visibility.ts";
+import { ruleInputSchema } from "./types.ts";
+import { delegatedDefinition, requireRuleEdit, sharedRuleGrant } from "./access.ts";
+import { can } from "../../kernel/identity/permissions.ts";
 import { hostAccount } from "../../kernel/identity/space-jobs.ts";
 
 // Key order independent: the rule read back from the database may list its keys in another order.
@@ -20,7 +23,17 @@ export function saveRuleWithConfirmation(app: App, input: RuleSaveInput, actor: 
   ownerAsked: boolean; runId: string | null; ownerConversation: string | null; spaces: string[] | null;
 }) {
   const allowed = ruleScope(app, actor, agent?.spaces);
-  const { rule, needsOwnerConfirmation } = persistRule(app, input, agent ? "agent" : "user", actor, { ...agent, allowed });
+  if (input.temporary != null) throw new HttpError(403, "临时唤醒由唤醒功能管理");
+  const old = input.id ? findRule(app, input.id) : null;
+  if (old) requireRuleEdit(app, actor, old, allowed);
+  const scoped = !can(app, actor, "rules.edit");
+  if (scoped) {
+    if (input.id && !old) throw new HttpError(404, "没有这条规则");
+    if (!sharedRuleGrant(app, actor, input.spaceId, true) || (old && old.spaceId !== input.spaceId)) throw new HttpError(403, "只能在获准的共享空间里维护规则，不能移动规则");
+    const parsed = ruleInputSchema.parse(input);
+    if (!delegatedDefinition(parsed)) throw new HttpError(403, "空间规则不能监听主人的会议、指定投递会话、跨空间、执行脚本、预查、转发或借用身份");
+  }
+  const { rule, needsOwnerConfirmation } = persistRule(app, input, agent ? "agent" : "user", actor, { ...agent, allowed, reconfirm: scoped });
   const confirmation = needsOwnerConfirmation || agent?.runId
     ? confirmRule(app, rule, agent?.runId ?? null, actor === OWNER ? agent?.ownerConversation ?? null : null)
     : null;

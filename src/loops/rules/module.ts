@@ -14,12 +14,20 @@ declare module "../../kernel/modules/extension-points.ts" {
   }
 }
 
+declare module "../../kernel/identity/capabilities.ts" {
+  interface ModuleCapabilities { "rules.space.view": true; "rules.space.edit": true; "rules.own": true }
+}
+
 const rules: Record<string, RouteRule> = {
-  "GET /api/rules": cap("rules.view"),
-  "GET /api/rules/:id": cap("rules.view"),
-  "POST /api/rules": cap("rules.edit"),
-  "PUT /api/rules/:id": cap("rules.edit"),
-  "DELETE /api/rules/:id": cap("rules.edit"),
+  "GET /api/rules/personal": cap("rules.own"),
+  "POST /api/rules/personal": cap("rules.own"),
+  "PUT /api/rules/personal/:id": cap("rules.own"),
+  "DELETE /api/rules/personal/:id": cap("rules.own"),
+  "GET /api/rules": "handler",
+  "GET /api/rules/:id": "handler",
+  "POST /api/rules": "handler",
+  "PUT /api/rules/:id": "handler",
+  "DELETE /api/rules/:id": "handler",
   "POST /api/rules/draft": cap("rules.edit"),
   "POST /api/rules/test": cap("rules.edit"),
   "POST /api/rules/replay": cap("rules.edit"),
@@ -46,6 +54,11 @@ type RuleFire = {
 export const rulesModule: ModuleManifest = {
   id: RULES_MODULE,
   label: "规则",
+  capabilities: {
+    "rules.space.view": ["space", "看本空间规则", "仅查看所选共享空间的规则摘要", { explicitOnly: true }],
+    "rules.space.edit": ["space", "维护本空间规则", "共同编辑这个共享空间的普通规则，不含全局规则、脚本和执行身份；启用由实例主人确认", { explicitOnly: true, denyOnMirror: true }],
+    "rules.own": ["global", "管理我的提醒规则", "自己设置运行完成或失败提醒；只看本人的运行，只通知本人，不调用模型", { explicitOnly: true }],
+  },
   config: { schema: ruleSettings, section: "assistant" },
   description: "业务规则与自动触发，不影响操作审批、成员身份撤回和 Agent 的临时唤醒",
   modelTasks: () => [
@@ -57,6 +70,7 @@ export const rulesModule: ModuleManifest = {
     { id: "rule-compile", label: "编写规则", lane: "P0" },
     { id: "rule-approver", label: "规则审批人判断", lane: "P1" },
   ],
+  toolGroups: [{ id: "personal-rules", label: "我的运行提醒规则", capability: "rules.own", doc: "owner", tools: ["personal_rules"] }],
   consumers: consumers.filter(c => !coreConsumerIds.includes(c.id)),
   extends: {
     taskRuleSeeds: [{ skill: "assigned-sweep", parse: input => ruleInputSchema.parse(input) }],

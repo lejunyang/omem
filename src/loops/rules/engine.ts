@@ -136,7 +136,7 @@ export function meetingFromOk(r: Pick<Rule, "trigger">, e: RuleEvent) {
  */
 function inScope(app: App, r: Rule, e: RuleEvent) {
   if (r.spaceId && e.chat && r.spaceId !== hostCaptureSpace(app, "lark", e.chat.id)) return false;
-  if (r.spaceId && e.doc && e.doc.space && r.spaceId !== e.doc.space) return false;
+  if (r.spaceId && e.doc && r.spaceId !== e.doc.space) return false;
   if (e.object) {
     // Which changes: the status (the default, and what rules before “有更新” meant), a new revision, or both.
     if (!(r.trigger.objectChanges ?? ["status"]).includes(e.object.change ?? "status")) return false;
@@ -148,7 +148,7 @@ function inScope(app: App, r: Rule, e: RuleEvent) {
     if (!r.trigger.omemTypes?.includes(e.omem.type)) return false;
     // What a rule's own run did never wakes that rule again (rules/omem-events.ts).
     if (e.omem.ruleId === r.id) return false;
-    if (r.spaceId && e.omem.space && r.spaceId !== e.omem.space) return false;
+    if (r.spaceId && r.spaceId !== e.omem.space) return false;
   }
   if (e.doc && r.trigger.docs?.length) return r.trigger.docs.some((link) => ruleContext("lark")?.matchesDoc?.(app, link, e.doc!.token) ?? false);
   return true;
