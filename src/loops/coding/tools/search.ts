@@ -6,7 +6,7 @@ import { def } from "../../../kernel/tools/registry.ts";
 import { withOverlays, shadowedFiles } from "../../../context/search/search.ts";
 import { all } from "../../../core/db.ts";
 import { truncate } from "../../../core/util.ts";
-import { codeVersions } from "../../../context/sources/code/code-index.ts";
+import { codeOrigins } from "../../../context/sources/code/code-basis.ts";
 import { spacesFor } from "../../../kernel/tools/turn.ts";
 
 /** A repository space and its index of `branch` (created or refreshed), to search the code as it is on that branch. */
@@ -70,7 +70,7 @@ export function registerFindSymbolTool() {
         ...filterParams,
       );
       if (loose.length) out.push(`\n仅按名称匹配的调用（未能解析，可能是同名或动态调用，${loose.length}）：`, ...loose.map((r) => `- ${at(r)}${r.qualifier ? `（${r.qualifier}.${r.to_name}）` : ""}`));
-      const versions = codeVersions(ctx.app, defs.map((d) => d.space_id));
+      const versions = await codeOrigins(ctx, defs.map((d) => d.space_id));
       if (versions.length) out.push(`\n代码来自：\n${versions.join("\n")}`);
       return out.join("\n");
     },
