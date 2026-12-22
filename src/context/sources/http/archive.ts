@@ -34,14 +34,17 @@ export function registerArchiveRuleRoutes(server: FastifyInstance, app: App) {
 export function registerArchiveRoutes(server: FastifyInstance, app: App) {
   server.post("/api/archive/preview", async req => {
     const b = q(z.object({ space: z.string(), limit: z.number().int().min(1).max(200).default(100), offset: z.number().int().min(0).default(0) }), req.body);
+    requirePerm(app, who(req), "sources.view", b.space);
     return (await import("../intake/archive.ts")).previewArchive(app, b.space, b.limit, b.offset);
   });
   server.post("/api/archive/apply", async req => {
     const b = q(z.object({ space: z.string(), entries: z.array(z.object({ id: z.string(), hash: z.string(), ruleId: z.string(), ruleVersion: z.string(), target: z.string() })).max(200) }), req.body);
+    for (const space of [b.space, ...b.entries.map(e => e.target)]) requirePerm(app, who(req), "sources.edit", space);
     return (await import("../intake/archive.ts")).applyArchivePreview(app, b.space, b.entries);
   });
   server.post("/api/archive/classify", async req => {
     const b = q(z.object({ space: z.string(), ids: z.array(z.string()).min(1).max(100) }), req.body);
+    requirePerm(app, who(req), "sources.edit", b.space);
     const { sourceRoute, queueArchive, RECHECK } = await import("../intake/archive.ts");
     // Explicit historical review: scope and validate the whole batch before queueing it.
     for (const id of b.ids) {
