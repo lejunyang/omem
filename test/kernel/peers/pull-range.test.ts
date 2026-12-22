@@ -1,0 +1,62 @@
+import { mkdtempSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterAll, describe, expect, it } from "vitest";
+import { upsertItem } from "../../../src/context/items/store.ts";
+import { remember } from "../../../src/context/memory/store.ts";
+import { changeRange } from "../../../src/context/shared/range.ts";
+import { upsertSource } from "../../../src/context/sources/store.ts";
+import { one } from "../../../src/core/db.ts";
+import { addPeer, invite } from "../../../src/kernel/peers/peers.ts";
+import { readManifest } from "../../../src/kernel/peers/pull-repos.ts";
+import { cleanupFetched, fetchPeer, mergeLibrary } from "../../../src/kernel/peers/pull.ts";
+import { boot } from "../../../src/main.ts";
+import { readyHome, sqliteOnly } from "../../helpers.ts";
+
+const pullIt = it.skipIf(sqliteOnly("设备间拉取按 SQLite 文件打包、合并"));
+
+describe("“仅私下”跟着自己的设备走", async () => {
+  const home = (id: string) => {
+    const dir = mkdtempSync(join(tmpdir(), `omem-range-${id}-`));
+    writeFileSync(join(dir, "config.json"), JSON.stringify({ node: { id } }));
+    return boot(readyHome(dir), { port: 0, quiet: true, background: false });
+  };
+  const a = await home("server"), b = await home("laptop");
+  afterAll(async () => { await b.server.close(); await a.server.close(); });
+  const A = a.app, B = b.app;
+  A.config.token = "owner-server";
+  const chat = upsertSource(A, { spaceId: "personal", kind: "chat", uri: "lark:oc_dm1", title: "单聊", text: "第一行" }).id;
+  const memory = remember(A, { spaceId: "personal", kind: "fact", content: "预算是三万", sourceRefs: [`src:${chat}#L1`] }).id;
+  const item = upsertItem(A, undefined, { spaceId: "personal", title: "报预算", sourceRefs: [`src:${chat}#L1`] }).id;
+  await addPeer(B, invite(A, { userId: "owner", url: A.baseUrl! }).code);
+
+  let since: string | undefined;
+  const pull = async () => {
+    const fetched = await fetchPeer(B, "server", { selection: { parts: [], strip: true, ...(since ? { since } : {}) } });
+    try {
+      mergeLibrary(B, fetched);
+      since = readManifest(fetched.dbDir)!.takenAt!;
+    } finally { cleanupFetched(fetched); }
+    await new Promise(r => setTimeout(r, 20));
+  };
+  const here = () => ([["sources", chat], ["memories", memory], ["items", item]] as const).map(([table, id]) => one<{ v: string }>(B.db, `select visibility v from ${table} where id = ?`, id)!.v);
+
+  pullIt("这份材料别的都没变，只改了档位，增量拉取也带过来", async () => {
+    await pull();
+    expect(here()).toEqual(["space", "space", "space"]);
+    await changeRange(A, "owner", "source", chat, "private");
+    await pull();
+    expect(here()).toEqual(["private", "private", "private"]);
+  }, 120_000);
+
+  pullIt("两边都改过时，后改的算数", async () => {
+    await changeRange(A, "owner", "source", chat, "private");
+    await new Promise(r => setTimeout(r, 20));
+    await changeRange(B, "owner", "source", chat, "mine");
+    // 对方这一行后来又有别的更新，也不把档位带回去。
+    upsertSource(A, { spaceId: "personal", kind: "chat", uri: "lark:oc_dm1", title: "单聊", text: "第一行\n第二行" });
+    await pull();
+    expect(one(B.db, "select text t from sources where id = ?", chat)).toEqual({ t: "第一行\n第二行" });
+    expect(here()).toEqual(["space", "space", "space"]);
+  }, 120_000);
+});
