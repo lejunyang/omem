@@ -3,7 +3,7 @@ import type { App } from "../../../core/app.ts";
 import { all, one, run, tx } from "../../../core/db.ts";
 import { nameForOthers } from "../../../core/users.ts";
 import { HttpError, newId } from "../../../core/util.ts";
-import { audit } from "../../../kernel/identity/permissions.ts";
+import { audit, can } from "../../../kernel/identity/permissions.ts";
 import { itemProviders } from "../../../kernel/modules/plugins/hooks/process-hooks.ts";
 import { isSharedSpace } from "../members/people.ts";
 import { loginChoices, loginProblem, type TeamTarget } from "./login.ts";
@@ -55,6 +55,12 @@ export function saveSource(app: App, spaceId: string, by: string, input: z.infer
     audit(app, by, "tracking.source", spaceId, { id, before: old ? shown({ readBy: old.read_by, enabled: !!old.enabled }) : null, after: shown({ readBy: input.readBy, enabled: input.enabled }) });
     return { id };
   });
+}
+
+/** 设了来源、这个人进得去的团队空间：别的页面从这里知道该不该给入口。 */
+export function trackedSpaces(app: App, userId: string) {
+  return all<{ id: string; name: string }>(app.db, `select s.id, s.name from spaces s
+    where exists(select 1 from item_provider_targets t where t.scope='space' and t.space_id=s.id) order by s.name, s.id`).filter(s => can(app, userId, "space.read", s.id));
 }
 
 export function requireSource(app: App, spaceId: string, id: string) {

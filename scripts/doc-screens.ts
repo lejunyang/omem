@@ -77,6 +77,7 @@ import { addSourceNote, setAttention, setNodeLevel } from "../src/context/source
 import { recordWikiNodes } from "../src/adapters/channels/lark/docs/lark-wiki.ts";
 import { writePage } from "../src/context/wiki/store.ts";
 import { seedUiDesign, seedUiDesignShots } from "./doc-screens-uidesign.ts";
+import { seedTracking } from "./doc-screens-tracking.ts";
 import { defineMetric, recordPoints } from "../src/context/metrics/metrics.ts";
 import { snapshotOmemUsage } from "../src/context/metrics/omem-usage.ts";
 import { writeWorkFile } from "../src/context/sources/work.ts";
@@ -1457,6 +1458,9 @@ const dutyListen = saveContext(app, {
 const FAST_RULE = "rule_demo_fast", DRILL = "ctx_demo_drill";
 let fastLaneSeeded = false;
 const seedFastLane = async () => void (await fastLane());
+// 团队跟踪 (scripts/doc-screens-tracking.ts), likewise only before its own shots.
+let trackingDemo: ReturnType<typeof seedTracking> | undefined;
+const seedTeamTracking = async () => void (await (trackingDemo ??= seedTracking(app)));
 async function fastLane() {
 if (fastLaneSeeded) return;
 fastLaneSeeded = true;
@@ -2886,6 +2890,9 @@ if (serveOnly) {
   console.log(`在豆包云端跑的一轮（交换仓库、产物）：${url}/#/runs/${cloudRun.id}；云端级别（本人带令牌）${url}/?token=${ownerToken}#/settings?card=cloud-tools、小林的账号页 ${url}/?token=${xiaolinToken}#/account`);
   console.log(`向量和重排的假云端接口：${fakeApiUrl}（模型名写 missing-model 会失败）`);
   console.log(`以别人的身份看（演示令牌）：小周（只读观察者）${url}/?token=${xiaozhouToken}；小林（成员，另设几项）${url}/?token=${xiaolinToken}；小吴（成员）${url}/?token=${xiaowuToken}；本人带令牌（云端工具要它）${url}/?token=${ownerToken}`);
+  await seedTeamTracking();
+  const tracked = await trackingDemo!;
+  console.log(`团队跟踪：${url}/#/tracking/${tracked.space}；空间管理者小周 ${url}/?token=${tracked.manager}#/tracking/${tracked.space}?tab=settings、成员小林 ${url}/?token=${tracked.member}#/tracking/${tracked.space}`);
   if (scenarioB) console.log(`[scenario-b] ${JSON.stringify(await seedScenarioB())}`);
   const cleanup = async () => { await server.close(); for (const id of ["stagekit", "helperkit", "acmeauth"]) forgetPlugin(id); app.events.emit("close"); app.db.close(); closeVault(home); rmSync(home, { recursive: true, force: true, maxRetries: 10, retryDelay: 300 }); process.exit(); };
   process.once("SIGINT", cleanup); process.once("SIGTERM", cleanup);
@@ -3567,6 +3574,9 @@ const shots: { name: string; path: string; width?: number; dark?: boolean; space
     await p.locator(".sit-form").evaluate(el => el.scrollIntoView({ block: "center" }));
   } },
   { name: "situation-rounds", path: `/rules?id=situation:${DRILL}&tab=rounds`, before: seedFastLane },
+  // 团队跟踪: the board by the team's columns, and the settings with a stage no column holds yet.
+  { name: "team-tracking", path: "/tracking/project-a", space: "project-a", before: seedTeamTracking },
+  { name: "team-tracking-settings", path: "/tracking/project-a?tab=settings", space: "project-a", before: seedTeamTracking, prepare: async (p) => { await p.locator(".loose").waitFor(); await p.waitForTimeout(300); } },
 ];
 let failed = 0;
 let overflowCount = 0;

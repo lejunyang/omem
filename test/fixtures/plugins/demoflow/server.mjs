@@ -16,7 +16,7 @@ const RELEASE = { id: "gray-release", label: "灰度发布", stages: [
 export default function register(api) {
   const file = (name) => join(api.dataDir, name);
   const load = (name, empty) => (existsSync(file(name)) ? JSON.parse(readFileSync(file(name), "utf8")) : empty);
-  const system = () => load("system.json", { stories: {}, releases: {}, broken: [] });
+  const system = () => ({ stories: {}, builds: {}, releases: {}, broken: [], ...load("system.json", {}) });
   async function signedIn(ctx, what) {
     const login = ctx.credential?.("account"), token = login && await login.secret.get();
     if (!token) throw new Error("没有登录示例系统");
@@ -40,6 +40,10 @@ export default function register(api) {
       return keys.map((key) => { try { return { key, state: state("stories", key) }; } catch (e) { return { key, error: e.message }; } });
     },
     async workflow(_ctx, key) { return system().stories[key].process === "client" ? CLIENT : WEB; },
+  });
+  api.object({
+    kind: "build", label: "开发单", match: match("builds"), statuses: { open: "开发中", merged: "已合并" }, final: ["merged"],
+    async read(ctx, key) { await signedIn(ctx, [key]); return state("builds", key); },
   });
   api.object({
     kind: "release", label: "发布单", match: match("releases"), poll: { minutes: 5 },

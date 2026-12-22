@@ -64,6 +64,6 @@ export function reportLogin(app: App, t: TeamTarget, problem: string) {
   notify(app, {
     userId: t.user_id, title: `「${space}」的${label}读不到了`,
     body: `${problem}。在换一个人的登录之前，「${t.target}」下的单子停在最后一次读到的样子，标着“读不到”，不会改用别人的登录。`,
-    link: `#/spaces/${encodeURIComponent(t.space_id)}`,
+    link: `#/tracking/${encodeURIComponent(t.space_id)}?tab=settings`,
   });
 }

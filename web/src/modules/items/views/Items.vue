@@ -2,6 +2,7 @@
 import { capIn, featureOn } from "../../../lib/caps";
 import { nextTick, ref, watch } from "vue";
 import { patch, post, type Item } from "../../../api";
+import ModuleSlot from "../../ModuleSlot.vue";
 import Icon from "../../../ui/Icon.vue";
 import Skeleton from "../../../ui/Skeleton.vue";
 import Markdown from "../../../ui/Markdown.vue";
@@ -91,6 +92,7 @@ async function addNote() {
       <button v-if="mayAdd" class="btn primary sm" @click="adding = true"><Icon name="plus" :size="15" />新建事项</button>
     </div>
 
+    <ModuleSlot place="items" />
     <div class="toolbar row wrap">
       <label class="search row" :class="{ busy: searching }">
         <Icon name="search" :size="15" />

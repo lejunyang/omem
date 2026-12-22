@@ -12,11 +12,14 @@ declare module "../../../kernel/identity/capabilities.ts" {
 
 const MANAGE = cap("tracking.manage", "p.space");
 const rules: Record<string, RouteRule> = {
+  // 设了来源的空间，只列他进得去的；“-”不会是空间的编号。
+  "GET /api/tracking/-/spaces": "self",
   "GET /api/tracking/:space": MANAGE,
   "PUT /api/tracking/:space": MANAGE,
+  "GET /api/tracking/:space/chats": MANAGE,
   "PUT /api/tracking/:space/sources": MANAGE,
   "POST /api/tracking/:space/sources/:id/pull": MANAGE,
-  // 进得去这个空间就能打开，每件事项再按“看事项”逐件过滤：没有这项权限的只看到自己的。
+  // 进得去这个空间就能打开；没有“看事项”的只看到团队订阅来的单子本身（overview.ts）。
   "GET /api/tracking/:space/overview": s("space.read", "p.space"),
 };
 
