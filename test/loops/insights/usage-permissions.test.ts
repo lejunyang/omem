@@ -83,3 +83,25 @@ it("本人用量、全员用量及其访客去重通过网页和运行工具使�
     expect((await get(query())).statusCode).toBe(200);
   } finally { await server.close();app.db.close();rmSync(app.home,{force:true,recursive:true,maxRetries:4}); }
 });
+
+it("团队总用量授权只给全员合计，不给成员名单和按角色筛选", async () => {
+  const app = testApp(), server = await startServer(app, {port:0, host:"127.0.0.1", quiet:true});
+  try {
+    saveRole(app, { id:"team-totals", name:"团队合计", scope:"global", permissions:["insights.team.view"] });
+    const m = createUser(app, {id:"member-gamma",name:"小周",role:"team-totals"}).id;
+    const other = createUser(app, {id:"member-delta",name:"小吴"}).id;
+    const team = createSpace(app, {id:"sample-team-b",name:"示例项目乙"}).id;
+    addMember(app, team, m, "reader");
+    const seed = (id:string, user:string) => run(app.db, "insert into runs(id,kind,created_at,started_at,finished_at,status,space_id,user_id,beneficiary_id,trigger_by,trigger,title,input,ai,scope) values(?,'ask','2026-11-02T01:00:00.000Z','2026-11-02T01:00:00.000Z','2026-11-02T01:02:00.000Z','done',?,?,?,?,?,'t','{}',?,?)",
+      id, team, user, user, "user:"+user, JSON.stringify({via:"chat"}), JSON.stringify({model:"sample-model"}), JSON.stringify([team]));
+    seed("gamma-1", m); seed("delta-1", other); seed("delta-2", other);
+    const headers = {authorization:"Bearer "+createApiToken(app,m)};
+    const url = (extras:Record<string,string>={}) => "/api/insights/usage?"+new URLSearchParams({from:"2026-11-01",to:"2026-11-07",scope:"all",...extras});
+    const whole = await server.inject({url:url(),headers});
+    expect(whole.statusCode, whole.body).toBe(200);
+    expect(whole.json()).toMatchObject({scope:"all",canViewAll:true,canViewMembers:false,totals:{runs:3}});
+    expect(whole.json()).not.toHaveProperty("members");
+    expect(whole.body).not.toMatch(/小吴|member-delta/);
+    expect((await server.inject({url:url({role:"团队合计"}),headers})).statusCode).toBe(403);
+  } finally { await server.close();app.db.close();rmSync(app.home,{force:true,recursive:true,maxRetries:4}); }
+});

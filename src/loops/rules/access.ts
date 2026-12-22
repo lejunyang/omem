@@ -2,12 +2,15 @@ import type { App } from "../../core/app.ts";
 import { findSpace } from "../../core/spaces.ts";
 import { HttpError } from "../../core/util.ts";
 import { can } from "../../kernel/identity/permissions.ts";
+import { memberAccessProfile } from "../../kernel/identity/capabilities.ts";
 import type { Rule } from "./types.ts";
 import { ruleVisible } from "./visibility.ts";
 
 type Definition = Pick<Rule, "spaceId" | "actions" | "conditions" | "trigger" | "conversationId" | "origin">;
 export function sharedRuleGrant(app: App, userId: string, spaceId: string | undefined, edit: boolean) {
   if (!spaceId) return false;
+  // A read-only observer never maintains rules, even with an explicit grant (routes here are "handler").
+  if (edit && memberAccessProfile(app, userId).preset === "observer") return false;
   const s = findSpace(app, spaceId);
   return !!s && s.kind !== "personal" && s.kind !== "worktree" && can(app, userId, "space.read", spaceId)
     && (can(app, userId, "rules.space.edit", spaceId) || (!edit && can(app, userId, "rules.space.view", spaceId)));

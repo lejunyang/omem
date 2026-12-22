@@ -30,6 +30,7 @@ export function groupCapabilities<T extends { area: string }>(catalog: T[]) {
 
 const labels: Record<string, [string, string]> = {
   "insights.all.view": [t("查看所有成员的用量", "View all members’ usage"), t("只看运行次数、Token 和模型汇总，不能查看他人的运行明细。", "Run counts, tokens and model totals only. Individual runs stay private.")],
+  "insights.team.view": [t("查看团队总用量", "View team usage totals"), t("只看全员合计的运行次数、Token 和模型汇总，不含每位成员的明细。", "Team-wide run counts, tokens and model totals, without a per-member breakdown.")],
   "metrics.view": [t("查看工作指标", "View work metrics"), t("查看空间里的工作指标和变化。每个人都能查看自己的用量。", "View metrics and changes in this space. Everyone can see their own usage.")],
   "metrics.edit": [t("管理工作指标", "Manage work metrics"), t("在授权空间创建、修改、删除指标和管理采集。", "Create, edit, delete and collect metrics in the granted spaces.")],
   "wiki.review.view": [t("查看 Wiki 审阅内容", "View Wiki reviews"), t("只读查看未决问题、指正和重点文档覆盖情况。", "Read open questions, corrections and document coverage.")],

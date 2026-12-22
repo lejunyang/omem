@@ -8,7 +8,7 @@ export function registerDigestJobRoutes(server: FastifyInstance, app: App) {
   server.get("/api/digest-jobs", async (req) => {
     const o = q(z.object({ all: z.coerce.boolean().optional() }), req.query);
     const d = await import("../digest.ts");
-    return d.digestsFor(app, who(req), { all: o.all }).map((j) => ({ ...j, ...d.countDigest(app, j), inflight: d.inflightCount(app, j.id), label: j.body.title ?? d.describeJob(j) }));
+    return d.digestsFor(app, who(req), { all: o.all, oversee: true }).map((j) => ({ ...j, mine: d.digestUser(app, j) === who(req), ...d.countDigest(app, j), inflight: d.inflightCount(app, j.id), label: j.body.title ?? d.describeJob(j) }));
   });
   server.get("/api/digest-jobs/options", async req => {
     const { space } = q(z.object({ space: z.string().min(1) }), req.query);
@@ -27,7 +27,7 @@ export function registerDigestJobRoutes(server: FastifyInstance, app: App) {
     const p = req.params as { id: string; action: string };
     const status = p.action === "pause" ? "paused" : p.action === "resume" ? "active" : p.action === "stop" ? "stopped" : null;
     if (!status) throw new HttpError(404, "未知操作");
-    return (await import("../digest.ts")).setDigestStatus(app, who(req), p.id, status);
+    return (await import("../digest.ts")).setDigestStatus(app, who(req), p.id, status, { oversee: true });
   });
   // Pace of a job: batches at a time, sources and characters per batch.
   server.put("/api/digest-jobs/:id", async (req) => {

@@ -69,7 +69,9 @@ export function registerRuleRoutes(server: FastifyInstance, app: App) {
   // What a rule needs from Feishu (meetings: lark-cli and bot permissions), with links to fix the gaps.
   server.get("/api/rules/:id/permissions", async (req) => {
     const { getRule } = await import("../../loops/rules/store.ts");
-    return (await import("../../loops/rules/permissions.ts")).rulePermissions(app, getRule(app, (req.params as { id: string }).id));
+    const rule = getRule(app, (req.params as { id: string }).id);
+    requireRuleEdit(app, who(req), rule, ruleView(req).allowed);
+    return (await import("../../loops/rules/permissions.ts")).rulePermissions(app, rule);
   });
   // Whose identity a rule may use (rules/run-as.ts): each listed person's answer, asking again, who can be listed.
   server.get("/api/rules/:id/run-as", async (req) => {

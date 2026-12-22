@@ -37,7 +37,8 @@ export function useWikiPage() {
   const enabled = computed(() => featureOn("wiki", "pages") && !!space.value);
   const canRead = computed(() => enabled.value && capIn("wiki.view", space.value));
   const canWrite = computed(() => canRead.value && (state.me?.wiki === null || !!state.me?.wiki?.includes(space.value)));
-  const canReview = computed(() => enabled.value && (canWrite.value || capIn("wiki.review.view", space.value)));
+  // The questions and coverage routes check wiki.review.view alone (wiki.write grants it unless it is denied).
+  const canReview = computed(() => enabled.value && capIn("wiki.review.view", space.value));
   const viewer = computed(() => JSON.stringify([space.value, accessKey(), canRead.value, canWrite.value, canReview.value]));
   let disposed = false;
   const slug = computed(() => {
