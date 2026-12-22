@@ -251,12 +251,12 @@ const USE_MS = 30 * 60_000;
  * where the example learned one. Recorded as a hit and as a run event; two answers the same way on other
  * logins put a "no permission" away.
  */
-export function learnedTrouble(app: App, s: Seen & { code: number; output: string }) {
+export function learnedTrouble(app: App, s: Seen & { code: number; output: string }, allowedKinds?: readonly LearnKind[]) {
   if (s.code === 0 || !s.output || sandboxFailure(s.output) || commandRateLimited(s.output)) return null;
   const examples = all<Example>(app.db, "select * from learned_command_troubles where plugin=? and program=? and disabled=0 order by hits desc, confirmed_at desc", s.plugin, s.program);
   if (!examples.length) return null;
   const text = normalizeOutput(s.output.slice(-20_000));
-  const hit = examples.find(e => text.includes(e.pattern));
+  const hit = examples.find(e => (!allowedKinds || allowedKinds.includes(e.kind)) && text.includes(e.pattern));
   if (!hit) return null;
   run(app.db, "update learned_command_troubles set hits=hits+1, last_hit_at=? where id=?", now(), hit.id);
   if (hit.kind === "denied") {

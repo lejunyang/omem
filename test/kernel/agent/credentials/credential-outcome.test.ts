@@ -6,13 +6,13 @@ import { expect, it, vi } from "vitest";
 import { commandGateDir, gatePaths, withGatePath } from "../../../../src/kernel/agent/commands/command-gate.ts";
 import { checkCredential, credentialHold, inviteCredential, registerCredential } from "../../../../src/kernel/agent/credentials/credentials.ts";
 import { requireCredential } from "../../../../src/kernel/agent/credentials/credential-registry.ts";
-import { classifyFailure, commandResource, commandWords, credentialOutcome, troubleLogin } from "../../../../src/kernel/agent/credentials/credential-outcome.ts";
+import { classifyFailure, commandResource, commandWords, credentialOutcome, executedCommands, troubleLogin } from "../../../../src/kernel/agent/credentials/credential-outcome.ts";
 import { credentialWaits } from "../../../../src/kernel/agent/credentials/credential-wait.ts";
 import { whoCan } from "../../../../src/kernel/agent/credentials/credential-access.ts";
 import { issueToolToken, revokeToolToken } from "../../../../src/agents/tools.ts";
 import { createRun } from "../../../../src/kernel/agent/run/runs.ts";
 import { COMMAND_OUTPUT_LIMIT } from "../../../../src/core/util.ts";
-import { all } from "../../../../src/core/db.ts";
+import { all, run } from "../../../../src/core/db.ts";
 import { createUser } from "../../../../src/core/users.ts";
 import { startServer } from "../../../../src/app/http/server.ts";
 import { testApp } from "../../../helpers.ts";
@@ -65,7 +65,8 @@ it("通过运行令牌上报本机命令，保留输出和退出码，离线只�
   const token = issueToolToken({ userId: "owner", actor: "agent", runId, spaceId: "personal", spaces: [], tools: new Set() });
   const check = vi.fn<NonNullable<CredentialDef["check"]>>()
     .mockResolvedValue({ state: "ok", user: "sample" });
-  const drop = registerCredential("fixture", { id: "login", name: "示例凭据", provides: { commands: [command] }, check, async login() { return { user: "sample" }; } }, () => ({}), app);
+  const drop = registerCredential("fixture", { id: "login", name: "示例凭据", provides: { commands: [{ ...command, outcome: ({argv}) =>
+    argv.at(-1) === "rds" ? {reason:"denied"} : argv.at(-1) === "override" ? {reason:"failed",why:"独立工具登录失败"} : null }] }, check, async login() { return { user: "sample" }; } }, () => ({}), app);
   const dir = join(app.home, "commands");
   mkdirSync(dir);
   const win = process.platform === "win32";
@@ -77,6 +78,15 @@ if (mode === 'denied') {
     console.error(JSON.stringify({ status: 403, code: 'OLD', links: ['https://example.test/apply'] }));
     process.exitCode = 3;
   });
+} else if (mode === 'mcp' || mode === 'mcp-unknown' || mode === 'override') {
+  console.log('Calling tool...');
+  const message = mode === 'mcp-unknown' ? 'unclassified RPC error' : 'query: code=101403, type: AccessForbidden, msg: no fixture.read permission';
+  console.log(JSON.stringify({content:[{type:"text",text:JSON.stringify({code:-32603,message})}], isError:true},null,2));
+} else if (mode === 'rds') {
+  const inner = {ResponseMetadata:{Error:{Code:"NoPermission",Message:"ListTables no permission, please go to apply for permission：https://access.example.test/apply?table=a&op=read"}}};
+  console.error(JSON.stringify({status:"error",data:null,error:{message:"API returned error status 400: "+JSON.stringify(inner)}})); process.exitCode = 1;
+} else if (mode === 'rows') {
+  console.log(JSON.stringify({status:"success",data:[{httpStatus:403,message:"permission denied"}]}));
 } else if (mode === 'stream') {
   console.log('ready-out');
   console.error('ready-err');
@@ -119,6 +129,21 @@ if (mode === 'denied') {
     expect(result.out.trim()).toHaveLength(COMMAND_OUTPUT_LIMIT + 700);
     expect(result.err).toContain("[omem] 没有这个资源的权限");
     expect(await whoCan(app, "owner", runId, "project:denied", kind)).toMatchObject({ denied: [{ name: "本人" }], applyUrl: "https://example.test/apply" });
+    const piped = await invoke(["show", "--project", "mcp"]);
+    expect(piped.code).toBe(0); // The wrapper preserves the shell's exit code but records an actual denial.
+    expect(piped.err).toContain("没有这个资源的权限");
+    expect(executedCommands(runId, name, ["show","--project","mcp"])[0]?.reason).toBe("denied");
+    expect(all(app.db,"select allowed from credential_access where resource=?", "project:mcp")).toEqual([]);
+    const rds = await invoke(["show", "--project", "rds"]);
+    expect(rds.code).toBe(1);
+    expect(rds.err).toContain("https://access.example.test/apply?table=a&op=read");
+    expect((await whoCan(app, "owner", runId, "project:rds", kind)).applyUrl).toBe("https://access.example.test/apply?table=a&op=read");
+    for(const mode of ["mcp-unknown", "override"]) {
+      await invoke(["show", "--project", mode]);
+      expect(all(app.db,"select allowed from credential_access where resource=?", "project:"+mode)).toEqual([]);
+    }
+    await invoke(["show", "--project", "rows"]);
+    expect((await whoCan(app, "owner", runId, "project:rows", kind)).allowed).toHaveLength(1);
     expect((await invoke(["show", "--project", "ok"])).code).toBe(0);
     expect((await whoCan(app, "owner", runId, "project:ok", kind)).allowed).toHaveLength(1);
     await checkCredential(app, "owner", kind, { remind: false });
@@ -238,4 +263,49 @@ it("失败指向插件的另一个凭据时，过期和登录提醒落在那个�
     expect(troubleLogin(requireCredential(kind), { reason: "unauthenticated", credential: "other" }).kind).toBe(kind);
     expect(troubleLogin(requireCredential(kind), { reason: "denied", credential: "session" }).kind).toBe(kind);
   } finally { dropSession(); dropLogin(); app.db.close(); rmSync(app.home, { recursive: true, force: true }); }
+});
+
+
+it("通用认证失败只复用之前证实的登录规则，不采用相同文本的权限规则，也不凭 401 判过期", async () => {
+  const app = testApp();
+  const runId = createRun(app, { userId: "owner", kind: "ask", spaceId: "personal", title: "auth regression", input: {} }).id;
+  const check = vi.fn<NonNullable<CredentialDef["check"]>>().mockResolvedValue({ state: "ok", user: "sample" });
+  const drop = registerCredential("fixture", { id: "login", name: "示例", provides: { commands: [{ name }] }, check,
+    async login() { return { user: "sample" }; } }, () => ({}), app);
+  try {
+    const call = (output: string, code = 1) => credentialOutcome(app, "owner", runId, { command: name, args: ["show"], code, output });
+    const insert = (id: string, kindName: string, hits: number) => run(app.db,
+      "insert into learned_command_troubles(id,plugin,program,words,kind,pattern,excerpt,run_id,evidence,created_at,confirmed_at,hits) values(?,?,?,?,?,?,?,?,?,?,?,?)",
+      id, kind, name, "show", kindName, "not authenticated", "not authenticated", runId, "proved fixture", new Date().toISOString(), new Date().toISOString(), hits);
+    insert("wrong", "denied", 7);
+    const auth = JSON.stringify({ status: "error", error: { code: "AUTH_REQUIRED", message: "Not authenticated" } });
+    expect(await call(auth)).toMatchObject({ reason: "failed", notice: expect.stringContaining("未通过认证") });
+    expect(check).not.toHaveBeenCalled();
+    insert("confirmed", "unauthenticated", 0);
+    expect(await call(auth)).toMatchObject({ reason: "failed", notice: expect.stringContaining("是有效的") });
+    expect(check).toHaveBeenCalledTimes(1);
+    expect(credentialHold(app, "owner", kind).state).not.toBe("expired");
+    for (const n of [404,429,503]) expect((await call(JSON.stringify({ok:false,error:{statusCode:n,message:"Not authenticated"}}))).reason).toBe("failed");
+    expect((await call("[omem] 命令隔离环境准备失败：not authenticated",126)).reason).toBe("failed");
+    expect(check).toHaveBeenCalledTimes(1);
+    expect(all(app.db, "select id,hits from learned_command_troubles order by id")).toEqual([{id:"confirmed",hits:1},{id:"wrong",hits:7}]);
+  } finally { drop(); app.db.close(); rmSync(app.home, { recursive: true, force: true }); }
+});
+
+
+it("未声明资源的成员查询返回新式拒绝时展示原因，不用另一账号重跑", async () => {
+  const app = testApp();
+  createUser(app, { id: "reader", name: "读者" });
+  const runId = createRun(app, { userId: "reader", kind: "ask", spaceId: "personal", title: "query", input: {} }).id;
+  const drop = registerCredential("fixture", { id:"login", name:"示例", provides:{commands:[{ name,readOnly:[{subcommand:["show"]}] }]},
+    async login() { return {user:"sample"}; } });
+  try {
+    const args = ["show"];
+    const output = JSON.stringify({isError:true, content:[{type:"text",text:JSON.stringify({code:"NoPermission",apply_url:"https://example.test/apply"})}]});
+    const r = await credentialOutcome(app,"reader",runId,{command:name,args,code:0,output});
+    expect(r).toMatchObject({reason:"failed",applyUrl:"https://example.test/apply",notice:expect.stringContaining("没有这个资源的权限")});
+    expect(r.unrecognized).toBeUndefined();
+    expect(executedCommands(runId,name,args)[0]?.reason).toBe("denied");
+    expect(all(app.db,"select allowed from credential_access")).toEqual([]);
+  } finally { drop(); app.db.close(); rmSync(app.home,{recursive:true,force:true}); }
 });

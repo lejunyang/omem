@@ -3,6 +3,7 @@ import { z } from "zod";
 import type { App } from "../../../core/app.ts";
 import { run } from "../../../core/db.ts";
 import { COMMAND_FULL_OUTPUT_LIMIT, COMMAND_OUTPUT_LIMIT, now } from "../../../core/util.ts";
+import { commandError, outputFrame, priorMessageDenial } from "./command-error.ts";
 import { applicationUrl, recordAccess } from "./credential-access.ts";
 import { credentialMethods, type CredentialCommand, type CredentialOutcome } from "./credential-registry.ts";
 import { canStartLogin, credentialHold, credentialOutcomeCall, expireCommandCredential, startCredentialLogin } from "./credentials.ts";
@@ -148,28 +149,10 @@ const matches = (json: object, p: CredentialOutcome) => {
   if ("contains" in p) return typeof value === "string" && value.includes(p.contains);
   return "present" in p ? value !== undefined && value !== null && value !== "" : value === p.equals;
 };
-/**
- * A refusal any tool may print in its error JSON, read when the plugin declared nothing that matched: the
- * error's own message field says "permission denied" or the like (`{"error":{"message":"X API error:
- * Permission Denied"}}`). Only the fields that name the failure, never data the command printed (log lines
- * holding those words), and never a missing login (401 / unauthorized goes to the plugin's declarations).
- */
-const GENERIC_DENIAL = /permission[ _-]?denied|access[ _-]?denied|\bforbidden\b|no[ _-]permission|not[ _-]authori[sz]ed|insufficient[ _-]permission|没有权限|无权限|权限不足|无访问权限|没有访问权限/i;
-const ERROR_TEXT = ["message", "msg", "errmsg", "err_msg", "error_msg", "errorMessage", "error_message"];
-function genericDenial(json: Record<string, unknown>) {
-  const texts: unknown[] = [];
-  const error = json.error ?? json.err;
-  if (typeof error === "string") texts.push(error);
-  else if (error && typeof error === "object") for (const key of ERROR_TEXT) texts.push((error as Record<string, unknown>)[key]);
-  // A top-level message only with a failure beside it: success JSON may carry a message too.
-  const failed = error != null || json.success === false || json.ok === false || /^(error|fail(ed|ure)?)$/i.test(String(json.status ?? ""));
-  if (failed) for (const key of ERROR_TEXT) texts.push(json[key]);
-  return texts.some(t => typeof t === "string" && t.length <= 2000 && GENERIC_DENIAL.test(t));
-}
-
-/** `failed`: the command exited non-zero, so a refusal shaped like any tool's also counts (genericDenial). */
-export function classifyFailure(command: CredentialCommand, output: string, failed = false) {
-  let json = parseObject(output);
+// Existing plugin declarations also support a JSON object embedded in one line (e.g. errno diagnostics).
+function declaredFailure(command: CredentialCommand, output: string, frame = outputFrame(output)) {
+  if (!command.outcomes) return;
+  let json: object | undefined = frame;
   if (!json) {
     const lines = output.split("\n").reverse();
     for (const line of lines) if ((json = parseObject(line))) break;
@@ -186,8 +169,14 @@ export function classifyFailure(command: CredentialCommand, output: string, fail
       return { reason, applyUrl, ...(credential && { credential }) };
     }
   }
-  if (failed && json && genericDenial(json as Record<string, unknown>)) return { reason: "denied" as const, applyUrl: null };
-  return { reason: "failed" as const, applyUrl: null };
+}
+export function classifyFailure(command: CredentialCommand, output: string, failed = false) {
+  const frame = outputFrame(output);
+  const declared = declaredFailure(command, output, frame);
+  const common = (!declared || (declared.reason === "denied" && !declared.applyUrl)) && failed ? commandError(output, 1, frame) : undefined;
+  if (declared) return declared.reason === "denied" && !declared.applyUrl && common?.reason === "denied"
+    ? { ...declared, applyUrl: common.applyUrl } : declared;
+  return { reason: common?.reason ?? "failed", applyUrl: common?.applyUrl ?? null };
 }
 
 /**
@@ -274,15 +263,24 @@ export async function credentialOutcome(app: App, user: string, runId: string, r
   const hook = verdict ? null : await pluginOutcome(app, entry, { holder: user, runId, command: req.command, args: req.args, cwd: req.cwd, code: req.code, output: req.output }, undefined, described);
   const seen = { plugin: method.kind, program: baseName(req.command), argsHash: digest(req.args), holder: user, runId };
   if (hook && hook.reason !== "ok" && hook.reason !== "failed") pluginRecognized(app, seen.plugin, seen.program, req.output);
-  // The plugin's code said nothing: an output the agent's reports taught omem before (command-learning.ts), never on exit 0.
-  if (!verdict && !hook && req.code !== 0 && commandRateLimited(req.output)) {
+  const frame = !verdict && (!hook || hook.reason === "denied" && !hook.applyUrl) ? outputFrame(req.output) : undefined;
+  const declared = !hook && !verdict ? declaredFailure(command, req.output, frame) : undefined;
+  const common = !verdict && (!hook || hook.reason === "denied" && !hook.applyUrl) ? commandError(req.output, req.code, frame) : undefined;
+  // The exit status may come from the last program in a pipe. A genuine error envelope is
+  // not success; conversely, a value in a successful row may not invalidate a login.
+  const declaredResult = declared && (req.code !== 0 || declared.reason === "denied" || common) ? declared : undefined;
+  if (!verdict && !hook && !declaredResult && (common?.limited || (req.code !== 0 && !common?.definitive && commandRateLimited(req.output)))) {
     record("failed");
     return { reason: "failed", notice: "服务限流，稍后再试。保留当前登录和权限记录。" };
   }
-  const learned = verdict || hook ? null : learnedTrouble(app, { ...seen, code: req.code, output: req.output });
-  // A tool that exits 0 but whose JSON matches a declared denial (an access check refused the call) did not succeed.
-  const refused = !verdict && !hook && req.code === 0 && !!req.output && classifyFailure(command, req.output).reason === "denied";
-  const succeeded = !verdict && (hook ? hook.reason === "ok" : req.code === 0 && !refused);
+  // Some callers use the control outcome to select another account. Preserve its existing
+  // nonzero/message contract; the diagnostic can still describe every confirmed service error.
+  const diagnosticDenial = common?.reason === "denied" && !priorMessageDenial(frame, req.code) && !verdict && !hook && !declaredResult;
+  // An authentication error is evidence about this request, not the account. Only
+  // a matching, previously confirmed login example can ask the credential to check itself.
+  const learned = verdict || hook || declaredResult || (common?.definitive && !common.authentication) ? null :
+    learnedTrouble(app, { ...seen, code: req.code, output: req.output }, common?.authentication ? ["expired", "unauthenticated"] : undefined);
+  const succeeded = !verdict && (hook ? hook.reason === "ok" : req.code === 0 && !declaredResult && !common);
   const resource = (verdict ?? hook)?.resource ?? commandResource(command, req.args);
   if (succeeded) {
     record();
@@ -292,19 +290,30 @@ export async function credentialOutcome(app: App, user: string, runId: string, r
     return {};
   }
   const result: { reason: OutcomeReason; applyUrl: string | null; why?: string; credential?: string } = verdict ?? (hook && hook.reason !== "ok" ? { reason: hook.reason, applyUrl: hook.applyUrl, why: hook.why, credential: hook.credential }
-    : learned ? { reason: learned.kind, applyUrl: learned.applyUrl, why: learned.why } : classifyFailure(command, req.output, true));
-  const recorded = verdict ? undefined : record(result.reason);
+    : declaredResult ?? (learned ? { reason: learned.kind, applyUrl: learned.applyUrl, why: learned.why }
+    : { reason: diagnosticDenial ? "failed" : common?.reason ?? "failed", applyUrl: common?.applyUrl ?? null }));
+  // Fill a missing application link only from a matching denial, never from arbitrary output.
+  if (!verdict && result.reason === "denied" && !result.applyUrl && common?.reason === "denied") result.applyUrl = common.applyUrl;
+  const recorded = verdict ? undefined : record(diagnosticDenial ? "denied" : result.reason);
   if (!verdict) commandFailedElsewhere(app, seen, req.output);
   if (result.reason === "failed") {
-    const trouble = !hook && undeclaredDenial(command.name, commandWords(req.args, 4), req.output);
+    if (diagnosticDenial) {
+      const url = user === runBeneficiary(app, runId) ? result.applyUrl : null;
+      return { reason: "failed", applyUrl: url, notice: "当前账号没有这个资源的权限。" + (url ? "可以前往申请：" + url : "") };
+    }
+    const trouble = !hook && !common && undeclaredDenial(command.name, commandWords(req.args, 4), req.output);
     if (trouble) reportTrouble(app, runId, trouble);
     // A plugin can explain a local failure without expiring the shared credential. Keep a lender's
     // diagnostics out of the requester's command output, even on the fallback path.
     if (hook?.reason === "failed" && hook.why)
       return user === runBeneficiary(app, runId) ? { ...result, notice: hook.why } : { reason: "failed" };
+    if (!hook && !declaredResult && common?.authentication)
+      return { reason: "failed", notice: "这条命令未通过认证，不能据此判断账号已过期。" };
+    if (!hook && !declaredResult && common)
+      return { reason: "failed", notice: "命令返回了错误，未确认是账号或权限问题。" };
     const hint = failureHint(runId, req.command);
     // An explicit plugin verdict is authoritative, even when its exit code says otherwise.
-    return { ...result, ...(!hook && { unrecognized: true }), ...(hint && { notice: hint }) };
+    return { ...result, ...(!hook && !common?.definitive && { unrecognized: true }), ...(hint && { notice: hint }) };
   }
   let notice: string | undefined;
   const login = troubleLogin(method, result);
