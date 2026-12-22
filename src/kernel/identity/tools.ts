@@ -126,9 +126,9 @@ export function memberToolAccess(app: App, userId: string, scope: ToolScope = un
       // A global grant retains its existing scope; a space grant is only for shared
       // rules within that space, with the rule handler enforcing the actual target.
       const read = name === "list_rules";
-      if (access.source(read ? "rules.view" : "rules.edit")) return allowedScope;
-      const target = read ? "rules.space.view" : "rules.space.edit";
-      const permitted = access.spaces.filter(s => (!spaces || spaces.includes(s.id)) && access.source(target, s.id)).map(s => s.id);
+      if (access.source("rules.edit") || (read && access.source("rules.view"))) return allowedScope;
+      const permitted = access.spaces.filter(s => (!spaces || spaces.includes(s.id)) &&
+        (access.source("rules.space.edit", s.id) || (read && access.source("rules.space.view", s.id)))).map(s => s.id);
       if (read) return permitted.length ? { ...allowedScope, spaces: permitted } : denied;
       const writable = writableInRun(permitted);
       return writable.length ? { ...allowedScope, spaces: writable, writable } : denied;
