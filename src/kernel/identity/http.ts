@@ -648,19 +648,23 @@ export function registerAuthRoutes(server: FastifyInstance, app: App, who: (req:
   });
 
   server.get("/api/access/roles", async () => ({ roles: listRoles(app), global: GLOBAL_PERMS, space: SPACE_PERMS }));
-  server.post("/api/access/roles", async (req) => {
+  // Bound transport bytes, not the number of grants: saveRole accepts only the finite set of
+  // declared keys for this scope. A growing module catalog must not make an ordinary role unsavable.
+  const roleRequest = { bodyLimit: 128 * 1024 };
+  const permissions = z.array(z.string());
+  server.post("/api/access/roles", roleRequest, async (req) => {
     ownerOnly(req, "建角色");
-    const b = parse(z.object({ id: z.string().regex(/^[a-z][a-z0-9-]{1,31}$/).optional(), name: z.string().min(1).max(40), scope: z.enum(["global", "space"]), description: z.string().max(200).optional(), permissions: z.array(z.string()).max(60) }), req.body);
+    const b = parse(z.object({ id: z.string().regex(/^[a-z][a-z0-9-]{1,31}$/).optional(), name: z.string().min(1).max(40), scope: z.enum(["global", "space"]), description: z.string().max(200).optional(), permissions }), req.body);
     const r = saveRole(app, b);
     audit(app, who(req), "role.save", r.id, { permissions: r.permissions });
     return r;
   });
-  server.put("/api/access/roles/:id", async (req) => {
+  server.put("/api/access/roles/:id", roleRequest, async (req) => {
     ownerOnly(req, "改角色");
     const { id } = req.params as { id: string };
     const old = findRole(app, id);
     if (!old) throw new HttpError(404, "没有这个角色");
-    const b = parse(z.object({ name: z.string().min(1).max(40).optional(), description: z.string().max(200).optional(), permissions: z.array(z.string()).max(60).optional() }), req.body);
+    const b = parse(z.object({ name: z.string().min(1).max(40).optional(), description: z.string().max(200).optional(), permissions: permissions.optional() }), req.body);
     const r = saveRole(app, { id, name: b.name ?? old.name, scope: old.scope, description: b.description ?? old.description, permissions: b.permissions ?? old.permissions });
     audit(app, who(req), "role.save", id, { permissions: r.permissions });
     return r;

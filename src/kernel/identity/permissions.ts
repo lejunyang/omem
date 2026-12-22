@@ -2,7 +2,7 @@ import { emitTelemetry } from "../modules/plugins/telemetry/telemetry.ts";
 import { runPredicate, type RunAudience } from "./run-scope.ts";
 import { sourceVisible } from "./visibility.ts";
 import { consultationSpaces } from "./consultation.ts";
-import { capabilityAccess, ownerSeesAllSpaces, declaredCapability, isCapability, disabledModuleCapability, type Capability } from "./capabilities.ts";
+import { capabilityAccess, ownerSeesAllSpaces, assistKey, declaredCapability, isCapability, disabledModuleCapability, type Capability } from "./capabilities.ts";
 import type { App } from "../../core/app.ts";
 import { all, one, run } from "../../core/db.ts";
 import { HttpError, json, now, slugify } from "../../core/util.ts";
@@ -84,21 +84,26 @@ export function findRole(app: App, id: string): Role | null {
  * auth/capabilities.ts too (what a member's 能做什么 sheet sets one by one): a global role any of them,
  * a space role those that apply within a space.
  */
-function validPermissions(scope: RoleScope, perms: string[]) {
+function validPermissions(scope: RoleScope, perms: string[], saved: string[]) {
   const ok = new Set<string>(scope === "space" ? SPACE_LIST : [...Object.keys(GLOBAL_PERMS), ...everySpace(SPACE_LIST)]);
-  const bad = perms.filter((p) => {
+  const unique = new Set<string>();
+  for (const p of perms) {
+    if (unique.has(p)) continue;
     const definition = declaredCapability(p);
-    return !ok.has(p) && !(definition && (scope === "global" || definition[0] === "space"));
-  });
-  if (bad.length) throw new HttpError(400, `不认识的权限：${bad.join("、")}`);
-  return [...new Set(perms)];
+    if (!ok.has(p) && !(definition && (scope === "global" || definition[0] === "space")))
+      throw new HttpError(400, `不认识的权限或作用域不符：${p.slice(0, 100)}`);
+    // Older clients could save these names. Retain them on edits; they never grant access through a role.
+    if (assistKey(p) && !saved.includes(p)) throw new HttpError(400, `请在成员助手设置里分配：${p}`);
+    unique.add(p);
+  }
+  return [...unique];
 }
 
 export function saveRole(app: App, input: { id?: string; name: string; scope: RoleScope; description?: string; permissions: string[] }) {
   const id = input.id ?? (slugify(input.name).replace(/[^a-z0-9-]/g, "") || `role-${Date.now().toString(36)}`);
   if (BUILTIN.has(id)) throw new HttpError(400, "内置角色不能改，复制一份再改");
-  const perms = validPermissions(input.scope, input.permissions);
   const old = one<RoleRow>(app.db, "select * from roles where id = ?", id);
+  const perms = validPermissions(input.scope, input.permissions, old ? toRole(old).permissions : []);
   if (old && old.scope !== input.scope) throw new HttpError(400, "角色的类型不能改");
   run(
     app.db,

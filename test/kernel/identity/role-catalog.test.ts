@@ -1,0 +1,98 @@
+import { afterAll, beforeAll, expect, it } from "vitest";
+import type { HTTPMethods } from "fastify";
+import { modules, setModulesForTests, syncModules } from "../../../src/kernel/modules/host.ts";
+import { capabilityAccess, capabilityCatalog, declaredCapability, type Capability } from "../../../src/kernel/identity/capabilities.ts";
+import { GLOBAL_PERMS, SPACE_PERMS, saveRole } from "../../../src/kernel/identity/permissions.ts";
+import { createApiToken, addMember, createUser } from "../../../src/core/users.ts";
+import { createSpace } from "../../../src/core/spaces.ts";
+import { run } from "../../../src/core/db.ts";
+import { startServer } from "../../../src/app/http/server.ts";
+import { ROUTE_RULES } from "../../../src/kernel/identity/routes.ts";
+import { testApp } from "../../helpers.ts";
+
+declare module "../../../src/kernel/identity/capabilities.ts" {
+  interface ModuleCapabilities { "sample.all.view": true; "sample.detail.view": true }
+}
+
+const app = testApp();
+let server: Awaited<ReturnType<typeof startServer>>, token: string;
+beforeAll(async () => {
+  setModulesForTests([...modules(), { id: "sample", label: "示例", description: "测试",
+    capabilities: {
+      "sample.all.view": ["global", "查看全体统计", "只看数字", { explicitOnly: true }],
+      "sample.detail.view": ["space", "核对", "需单独授权", { observerDefault: false, legacySpacePermission: "wiki.write", denyOnMirror: true }],
+    },
+  }]);
+  syncModules({});
+  token = createApiToken(app, "owner", "test");
+  server = await startServer(app, { port: 0, quiet: true });
+});
+afterAll(async () => { await server?.close(); setModulesForTests(); syncModules({}); app.db.close(); });
+const request = (method: HTTPMethods, url: string, payload?: object) => server.inject({ method, url, payload, headers: { authorization: `Bearer ${token}` } });
+
+it("角色页所有可选项可以创建、修改和去重，未知项、错误作用域、助手专属开关不让新增", async () => {
+  const url = "/api/access/roles";
+  const catalog = (await request("GET", "/api/capabilities")).json<ReturnType<typeof capabilityCatalog>>();
+  expect(catalog.filter(c => c.assignment === "member-assist").map(c => c.key).sort()).toEqual(["listen.own", "skills.own"]);
+  const all = [...new Set([...Object.keys(GLOBAL_PERMS), ...Object.keys(SPACE_PERMS).map(p => p + "@*"), ...catalog.filter(c => c.assignment === "role").map(c => c.key)])];
+  expect(all.length).toBeGreaterThan(60);
+  const role = { id: "all-keys", name: "全部可选项", scope: "global", permissions: [...all, all[0]] };
+  expect((await request("POST", url, role)).json().permissions).toEqual(all);
+  expect((await request("PUT", url + "/all-keys", { permissions: role.permissions })).json().permissions).toEqual(all);
+  const space = [...new Set([...Object.keys(SPACE_PERMS), ...catalog.filter(c => c.scope === "space" && c.assignment === "role").map(c => c.key)])];
+  expect((await request("POST", url, { ...role, id: "space-keys", scope: "space", permissions: space })).json().permissions).toEqual(space);
+  for (const key of ["sample.all.view", "users.manage", "space.read@*", "unknown.value"])
+    expect((await request("PUT", url + "/space-keys", { permissions: [...space, key] })).statusCode).toBe(400);
+  for (const key of ["listen.own", "skills.own", "*", "constructor", "unknown.value"])
+    expect((await request("PUT", url + "/all-keys", { permissions: [...all, key] })).statusCode).toBe(400);
+  // A pre-existing role with an old no-op assist checkbox still round trips.
+  run(app.db, "update roles set permissions=? where id=?", JSON.stringify(["listen.own", "sample.all.view"]), "all-keys");
+  expect((await request("PUT", url + "/all-keys", { name: "保留旧配置" })).json().permissions).toEqual(["listen.own", "sample.all.view"]);
+});
+
+it("权限清单与预设、空间旧权限、显式授予、只读空间和模块开关一致", async () => {
+  for (const [id, role] of [["reader-test", "observer"], ["editor-test", "member"], ["admin-test", "admin"]]) createUser(app, { id, name: id, role });
+  createSpace(app, { id: "catalog-space", name: "示例" });
+  for (const id of ["editor-test", "reader-test"]) addMember(app, "catalog-space", id, "editor");
+  const grants = (user: string, cap: Capability, space?: string) => capabilityAccess(app, user, space ?? null).source(cap, space);
+  expect(capabilityCatalog(app).find(c => c.key === "sample.all.view")).toMatchObject({ assignment: "role", explicitOnly: true });
+  expect(grants("reader-test", "sample.all.view")).toBeNull();
+  expect(grants("reader-test", "sample.detail.view", "catalog-space")).toBeNull();
+  expect(grants("editor-test", "sample.detail.view", "catalog-space")).toBe("spaceRole");
+  expect(grants("admin-test", "sample.detail.view", "catalog-space")).toBe("preset");
+  expect(grants("admin-test", "schedules.run")).toBe("preset"); // agents.manage
+  expect(grants("reader-test", "schedules.run")).toBeNull();
+  const { id } = saveRole(app, { id: "explicit-stats", name: "统计", scope: "global", permissions: ["sample.all.view", "settings.members"] });
+  createUser(app, { id: "stats-test", name: "统计", role: id });
+  expect(grants("stats-test", "sample.all.view")).toBe("preset");
+  expect(grants("stats-test", "settings.members.view")).toBe("preset");
+  expect(capabilityCatalog(app).find(c => c.key === "settings.members.view")?.presets).toContain(id);
+  const denyManage = await request("PUT", "/api/members/stats-test/capabilities", { preset: id, overrides: [
+    { capability: "settings.members", effect: "deny", scope_kind: "global", scope_id: "" },
+  ] });
+  expect(denyManage.statusCode).toBe(200);
+  expect(grants("stats-test", "settings.members.view")).toBeNull();
+  run(app.db, "update spaces set settings=? where id=?", JSON.stringify({ mirror: { peer: "demo" } }), "catalog-space");
+  expect(grants("editor-test", "sample.detail.view", "catalog-space")).toBeNull();
+  app.config.members.ownerSeesPersonal = true;
+  expect(capabilityAccess(app, "owner").range("sources.digest")).not.toContain("catalog-space");
+  expect(grants("owner", "sample.detail.view", "catalog-space")).toBeNull();
+  syncModules({ modules: { disabled: ["sample"] } });
+  try {
+    expect(grants("stats-test", "sample.all.view")).toBeNull();
+    expect(capabilityCatalog(app).some(c => c.key === "sample.all.view")).toBe(false);
+    expect(saveRole(app, { id, scope: "global", name: "仍可保存", permissions: ["sample.all.view"] }).permissions).toEqual(["sample.all.view"]);
+  } finally { syncModules({}); }
+  expect(grants("stats-test", "sample.all.view")).toBe("preset");
+});
+
+it("每条启用的接口权限和工具分组都引用目录里声明的权限", () => {
+  const known = (key: string) => !!declaredCapability(key) || Object.hasOwn(GLOBAL_PERMS, key) || Object.hasOwn(SPACE_PERMS, key);
+  for (const [route, rule] of Object.entries(ROUTE_RULES)) {
+    if (typeof rule !== "object") continue;
+    for (const value of ["cap", "g", "s", "visible"] as const)
+      if (value in rule) expect(known((rule as Record<string, string>)[value]), route + " " + value).toBe(true);
+  }
+  for (const mod of modules()) for (const group of mod.toolGroups ?? [])
+    expect(group.capability === "owner" || known(group.capability), group.id + ": " + group.capability).toBe(true);
+});

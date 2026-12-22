@@ -7,6 +7,7 @@ import type { FastifyInstance, FastifyRequest } from "fastify";
 import type { z } from "zod";
 import type { RunHandler } from "../agent/run/runs.ts";
 import type { RouteRule } from "../identity/routes.ts";
+import type { SpacePerm } from "../identity/permissions.ts";
 import type { Section } from "../identity/settings-sections.ts";
 import type { App } from "../../core/app.ts";
 import type { Config } from "../../core/config.ts";
@@ -43,6 +44,17 @@ export type ModelTask = {
   replayOf?: string;
 };
 
+/** Assignment and compatibility rules shared by the role editor and permission evaluator. */
+export type CapabilityDefinition = readonly [scope: "global" | "space", name: string, description: string, policy?: {
+  /** Requires an explicit grant, not a preset heuristic such as the observer's ".view" suffix. */
+  explicitOnly?: true;
+  /** Do not infer this grant even for a read-only observer with a legacy space editor membership. */
+  observerDefault?: false;
+  /** Coarse space permission that already covered this operation (including its global @* form). */
+  legacySpacePermission?: SpacePerm;
+  denyOnMirror?: true;
+}];
+
 export type ModuleManifest = {
   /** Lower-case letters and digits, as a plugin id. Names the settings key, the capability prefix and `/api/<id>/`. */
   id: string;
@@ -75,7 +87,7 @@ export type ModuleManifest = {
   /** Hand-in tools are only granted directly. Starters can launch coding or review. Review checks may use the tools marked for review. */
   toolMarks?: { handIn?: string[]; startsCode?: string[]; review?: string[] };
   /** Capabilities, keys starting with `<id>.`; values as in auth/capabilities.ts. */
-  capabilities?: Record<string, readonly ["global" | "space", string, string]>;
+  capabilities?: Record<string, CapabilityDefinition>;
   /** HTTP routes under `/api/<id>/` and their permission rules. */
   routes?: {
     rules: Record<string, RouteRule>;
