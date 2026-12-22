@@ -25,6 +25,7 @@ flowchart TD
   E -- 是 --> N[网页通知里一条记录：写了什么、自动修了几处；不推送]
 ```
 
+- 空间有收录提纲时，计划的每页要写 `section` 和 `who`，没写成页面的主题写进 `skipped`；还没有页面也没有提纲的空间先交提纲、写样张。见 [Wiki 收录提纲](wiki-outline.md)。
 - 只有在 `src/context/wiki/module.ts` 里声明了 `createsPages` 的 `wiki-writer` 能用 `write_page` **新建 Wiki 知识页**。回答某个人的那一轮（`isAnswer` 的运行）和它交办出去的运行里，对方明说要建的页也直接建，形态检查照常；主助手自己没有 `write_page`，用 `generate_wiki` 或交给能写页面的 Agent。其他角色有权限就直接改旧页，缺少知识页时用 `nominate_distill` 提名。网页手工写入走原来的 HTTP 接口。
 - 规划角色直接写首页，目录整理角色直接写目录说明页。工作近况、人物卡、案例页和插件登记的页面照各自的规则写入。
 - **草稿**。开启核对时，`wiki-write` 把计划指定页存进运行的 `draft`，同一运行的 `read_page` 也读草稿。核对结束后 `writePage` 一次发布并提交 Git。写作者拆出的其他页和其他角色的改稿通过写入检查后直接保存。

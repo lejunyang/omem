@@ -117,7 +117,7 @@ function roleSkillTexts(app: App, names: readonly string[]): AgentsSkillsEnviron
 }
 
 /**
- * environment 槽的六段，按 prepareRun 原来的位置各自拼进环境说明。目录、个人技能和档案目录仍按原入口的条件才去读；
+ * environment 槽的七段，按 prepareRun 原来的位置各自拼进环境说明。目录、个人技能和档案目录仍按原入口的条件才去读；
  * mountedNames 另给技能目录排除和逐条建议的已告知集合用。角色自带的技能（agents.skills）只在技能种类关着时才读。
  */
 export function environmentBlocks(base: InjectionBase, input: EnvironmentInputs) {
@@ -133,9 +133,12 @@ export function environmentBlocks(base: InjectionBase, input: EnvironmentInputs)
   const agents = input.roleName === "assistant" && !input.spec && input.agentUse ? listAgentSpecs(app) : [];
   // With the skills kind off the role keeps what it names itself, in full; with it on they are in the directory above.
   const named = contextActive("skills") || !input.roleSkills.length ? [] : roleSkillTexts(app, input.roleSkills);
+  const outline = injected<"environment", InjectionInput<"environment"> & ConditionInput>("pages.outline", env);
+  const lessons = injected<"environment", LessonsEntryInput & ConditionInput>("memory.lessons", { ...env, userId: input.userId, own: input.own, told: input.told, canRecall: input.canRecall });
   return {
     mountedNames,
-    lessons: injected<"environment", LessonsEntryInput & ConditionInput>("memory.lessons", { ...env, userId: input.userId, own: input.own, told: input.told, canRecall: input.canRecall }),
+    // 空间 Wiki 的栏目目录排在偏好和经验前面，和它们用同一个位置；没有提纲时这里和原来逐字一样。
+    lessons: [outline, lessons].filter(Boolean).join("\n\n"),
     mounted: injected<"environment", SkillsMountedEntryInput & ConditionInput>("skills.mounted", { ...env, mounted }),
     skills: injected<"environment", SkillsIndexEntryInput & ConditionInput>("skills.index", { ...env, ...index, namedSkills, compact: input.compact }),
     ownSkills: injected<"environment", SkillsPersonalEntryInput & ConditionInput>("skills.personal", { ...env, personalSkills, guest, boardAccess, shadow, replay }),

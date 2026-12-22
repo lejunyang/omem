@@ -76,6 +76,7 @@
     "dist/src/**/*.js",
     "dist/src/kernel/db/baseline.sql",
     "dist/src/**/roles/*.md",
+    "dist/src/**/outline/templates/**/*.md",
     "dist/src/**/plugin/plugin.yaml",
     "dist/src/**/plugin/agents/*.md",
     "dist/src/**/plugin/skills/**/*.md",

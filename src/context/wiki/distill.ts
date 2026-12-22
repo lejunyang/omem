@@ -14,6 +14,7 @@ import { createRun, getRun, type Run, type RunContext } from "../../kernel/agent
 import { moduleEnabled } from "../../kernel/modules/switch.ts";
 import { pageExists, resolveSourceRef } from "./store.ts";
 import { refsIn } from "./questions.ts";
+import { plannerAI } from "./outline/planning.ts";
 import { DEMAND_DAYS, matchedQueryWords } from "./distill/demand.ts";
 import { readableRefs, taskCorrection, UNREADABLE_NOTE, type NominationKind, type NominationStatus, type NominationRow } from "./distill/nominations.ts";
 import { scoutTask, nominationText, rowsOf, pageTask, experienceTask, methodTask, fileTask, readSpacesFor, dataTask, briefFor } from "./distill/tasks.ts";
@@ -450,11 +451,11 @@ export async function runDistill(ctx: RunContext) {
   let summary = "";
   if (list.length && group === "page") {
     list.sort((a, b) => ids.indexOf(a.id) - ids.indexOf(b.id));
-    const r = await runRole(app, { role: "wiki-planner", stageKey: "distill/plan", spaceId: space, spaces: [space], alsoRead: readSpaces, readScope: readSpaces, task: pageTask(app, space, list), runId: ctx.run.id, userId, signal: ctx.signal, onEvent: on, addTools: ["settle_nominations", "read_run"], denyTools: NO_METHOD_TOOLS });
+    const r = await runRole(app, { role: "wiki-planner", stageKey: "distill/plan", spaceId: space, spaces: [space], alsoRead: readSpaces, readScope: readSpaces, task: pageTask(app, space, list), runId: ctx.run.id, userId, signal: ctx.signal, onEvent: on, addTools: ["settle_nominations", "read_run"], denyTools: NO_METHOD_TOOLS, ...plannerAI(app, ctx.run, userId) });
     readable(list);
     summary = r.text.trim();
     // Pages the plan names, each written and checked by the usual writing run, with the nominations settled into it.
-    const plan = (json<{ plan?: { slug: string; title: string; kind: string; question: string; outline: string; entry_points: string[]; section?: string }[] }>(one<{ output: string }>(app.db, "select output from runs where id = ?", ctx.run.id)?.output ?? "{}", {}).plan ?? []);
+    const plan = (json<{ plan?: { slug: string; title: string; kind: string; question: string; outline: string; entry_points: string[]; section?: string; who?: string }[] }>(one<{ output: string }>(app.db, "select output from runs where id = ?", ctx.run.id)?.output ?? "{}", {}).plan ?? []);
     const into = new Map<string, NominationRow[]>();
     for (const n of rowsOf(app, ids).filter((x) => x.status === "pending" && x.write_run === null && x.note.startsWith("page:"))) {
       const slug = n.note.slice(5).split("\n")[0].trim();

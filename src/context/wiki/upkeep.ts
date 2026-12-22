@@ -22,6 +22,7 @@ import { backupOnly } from "../../kernel/base/node-mode.ts";
 import { kindList } from "../../kernel/modules/plugins/catalog/formats.ts";
 import type { SearchResult } from "../search/search-log.ts";
 import { isWikiKnowledgePage } from "./checks.ts";
+import { sectionRechecks } from "./outline/pages.ts";
 import { APPEND_ONLY, changedPages, listPages, organizeNeeds, staleDetail, type Page } from "./store.ts";
 
 /** The periodic check waits for the changed original to settle. */
@@ -91,6 +92,7 @@ export function pagesToCheck(app: App, spaceId: string, at = Date.now(), opts: {
       candidates.set(page.slug, { slug: page.slug, since: last, note: `已到页面类型规定的 ${policy.everyDays} 天复查周期` });
     }
   }
+  for (const p of sectionRechecks(app, spaceId, checked, at)) if (!candidates.has(p.slug)) candidates.set(p.slug, p);
   for (const p of staleDetail(app, spaceId)) {
     if (skipChanged.has(p.slug) || candidates.has(p.slug)) continue;
     const relevant = p.sources.filter((s) => s.deleted || !APPEND_ONLY.has(s.kind));

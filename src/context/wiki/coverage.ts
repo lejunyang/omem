@@ -9,6 +9,7 @@ import { effectiveLevel, levelSql } from "../sources/intake/attention.ts";
 import { citeCounts } from "../sources/links/cites.ts";
 import { docTokens } from "../sources/links/doc-links.ts";
 import { generateWiki } from "./generate.ts";
+import { outlineHeld } from "./outline/state.ts";
 
 const DAY = 86400_000;
 const MIN_COVERAGE_SCORE = 1;
@@ -93,7 +94,7 @@ function uncovered(app: App, where: CoverageFilter, limit: number): Uncovered[] 
 export function runCoverage(app: App, opts: { nightly: true } | { spaceId: string; userId: string }) {
   const { nightly, perSpace } = app.config.wiki.coverage;
   const auto = "nightly" in opts;
-  const spaces = auto ? listSpaces(app).filter(s => s.settings.autoOrganize !== false) : [getSpace(app, opts.spaceId)];
+  const spaces = auto ? listSpaces(app).filter(s => s.settings.autoOrganize !== false && !outlineHeld(app, s.id)) : [getSpace(app, opts.spaceId)];
   if (!auto && ["repo", "worktree"].includes(spaces[0].kind)) throw new HttpError(400, "代码空间不运行重点文档补写");
   const budget = auto ? nightly : perSpace;
   if (!budget || !perSpace) return [];

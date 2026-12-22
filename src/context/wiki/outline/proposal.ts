@@ -1,0 +1,80 @@
+/**
+ * 收录提纲提议（docs/v2/context/wiki-outline.md 第 3 节）：规划角色或人交来一份提纲，由能管这个空间的人决定；
+ * 采纳后写进栏目文件，每个栏目先写一页样张（samples.ts）。
+ */
+import type { App } from "../../../core/app.ts";
+import { getSpace } from "../../../core/spaces.ts";
+import { HttpError, newId, now } from "../../../core/util.ts";
+import { can } from "../../../kernel/identity/permissions.ts";
+import { spaceJobUser } from "../../../kernel/identity/space-jobs.ts";
+import { listVisibleProposals, readProposalDetail } from "../../../kernel/proposals/service.ts";
+import type { Level, Proposal, ProposalKind } from "../../../kernel/proposals/types.ts";
+import { refsVisible } from "../../sources/findings.ts";
+import { checkSlug, pageExists } from "../store.ts";
+import { OUTLINE_KIND, outlineSchema, type OutlineChange, type OutlineInput } from "./schema.ts";
+import { checkedSection, listSections, serializeSection, writeSections } from "./sections.ts";
+import { isNewWiki, requireNoOpenOutline } from "./state.ts";
+
+/** 栏目和打算写的页对不对得上这个空间；一次列全，免得一处一处退。 */
+function checkOutline(app: App, change: OutlineChange, userId: string, isNew: boolean) {
+  const wrong: string[] = [], ids = change.sections.map(s => s.id);
+  if (new Set(ids).size !== ids.length) wrong.push("栏目 id 有重复");
+  for (const s of change.sections) {
+    if (isNew !== s.pages.length > 0) wrong.push(isNew ? `${s.id}：写两三页打算写的（pages），第一页会先写成样张` : `${s.id}：空间已经有页面，不填 pages`);
+    if (s.sample && !pageExists(app, change.spaceId, s.sample)) wrong.push(`${s.id}：样张页面不存在 ${s.sample}`);
+    for (const p of s.pages) {
+      if (!checkSlug(p.slug).startsWith(`${s.folder}/`)) wrong.push(`${s.id}：${p.slug} 不在栏目的目录 ${s.folder}/ 下`);
+      if (p.sources.length && !refsVisible(app, userId, p.sources)) wrong.push(`${s.id}：「${p.title}」的依据里有找不到或读不到的材料，用 search 拿到材料 id 再写`);
+    }
+  }
+  if (wrong.length) throw new HttpError(400, `提纲没有收下，改好再提交：\n${wrong.map(w => `- ${w}`).join("\n")}`);
+}
+
+function summaryText({ sections, questions }: OutlineChange) {
+  return [sections.map(s => `- ${s.name}：${s.answers}${s.pages.length ? `\n  先写样张「${s.pages[0].title}」${s.pages.length > 1 ? `，还打算写${s.pages.slice(1).map(p => `「${p.title}」`).join("")}` : ""}` : ""}`).join("\n"),
+    questions.length ? `要你定的：\n${questions.map(q => `- ${q}`).join("\n")}` : ""].filter(Boolean).join("\n\n");
+}
+
+const changeOf = (p: Proposal) => p.change as OutlineChange;
+
+export const wikiOutlineProposalKind: ProposalKind = {
+  id: OUTLINE_KIND, label: "Wiki 收录提纲", store: "proposals", schema: outlineSchema,
+  async create(app, input, caller) {
+    const { space, ...content } = input as OutlineInput;
+    const { id: spaceId, name, kind } = getSpace(app, space);
+    if (!can(app, caller.userId, "wiki.write", spaceId)) throw new HttpError(403, `不能为空间 ${spaceId} 提收录提纲`);
+    requireNoOpenOutline(app, spaceId);
+    const change: OutlineChange = { spaceId, ...content, sections: content.sections.map(s => ({ ...s, ...checkedSection(spaceId, s) })) };
+    checkOutline(app, change, caller.userId, isNewWiki(app, spaceId));
+    const level: Level = kind === "personal" ? { level: "personal", spaceId, userId: spaceJobUser(app, spaceId)! } : { level: "space", spaceId };
+    return {
+      ref: { kind: OUTLINE_KIND, id: newId("p") }, from: level, to: level, title: `「${name}」的收录提纲：${change.sections.map(s => s.name).join("、")}`, change,
+      origin: { type: caller.runId ? "agent" : "human", ...caller }, evidence: { refs: [...new Set(change.sections.flatMap(s => s.pages.flatMap(p => p.sources)))] },
+      state: "pending", nativeState: "pending", version: "", decision: null, decided: null, expiresAt: null, undoUntil: null, resultRefs: [], createdAt: now(),
+    };
+  },
+  list: (app, query, caller) => listVisibleProposals(app, caller, { ...query, kind: OUTLINE_KIND }),
+  read: (app, id, caller) => readProposalDetail(app, caller, { kind: OUTLINE_KIND, id }),
+  visibleTo: (app, userId, proposals) => proposals.map(p => can(app, userId, "wiki.view", changeOf(p).spaceId)),
+  decision: (_app, p) => ({ action: "space.manage", spaceId: changeOf(p).spaceId }),
+  async validate(app, p) {
+    if (listSections(app, changeOf(p).spaceId).length) throw new HttpError(409, "这个空间已经有收录提纲了，直接改栏目");
+  },
+  async preview(_app, p) {
+    const { sections, questions } = changeOf(p);
+    return [
+      ...(questions.length ? [{ label: "要你定的", before: null, after: questions.map(q => `- ${q}`).join("\n") }] : []),
+      ...sections.map(({ pages, ...s }) => ({ label: `栏目：${s.name}`, before: null, after: [serializeSection(s).trim(),
+        pages.length ? `打算写的页（第一页先写成样张）\n${pages.map(x => `- ${x.title}（${x.slug}）：${x.who}${x.sources.length ? `\n  依据：${x.sources.join("、")}` : ""}`).join("\n")}` : ""].filter(Boolean).join("\n\n") })),
+    ];
+  },
+  async adopt(app, p, caller) {
+    const { spaceId, sections } = changeOf(p);
+    writeSections(app, spaceId, sections.map(({ pages, ...s }, i) => ({ ...s, order: i + 1 })), caller.userId, "采纳提纲提议");
+    // 用到时再引入：写作那一串会绕回模块的登记，登记时这个种类得已经就绪。
+    const { startSamples } = await import("./samples.ts");
+    startSamples(app, p, caller.userId);
+    return { ...p, resultRefs: [], undoUntil: null };
+  },
+  summary: p => ({ text: summaryText(changeOf(p)), link: "#/evolution" }),
+};

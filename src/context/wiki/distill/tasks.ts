@@ -4,6 +4,7 @@ import { all, one } from "../../../core/db.ts";
 import { HttpError, json, localStamp, truncate } from "../../../core/util.ts";
 import { CATALOG_PATH, catalogOf, DEF_DIR, datedSections, listDefinitions } from "../../metrics/definitions.ts";
 import { listPages } from "../store.ts";
+import { planSections } from "../outline/planning.ts";
 import { moduleEnabled } from "../../../kernel/modules/switch.ts";
 import { type NominationKind, KIND_LABELS, type Existing, type NominationRow, existingWrites, evidenceRunId, runLocation } from "./nominations.ts";
 
@@ -82,6 +83,7 @@ export const rowsOf = (app: App, ids: string[]) => all<NominationRow>(app.db, "s
 export function pageTask(app: App, space: string, list: NominationRow[]) {
   const pages = listPages(app, space);
   const cases = pages.filter((p) => p.kind === "case" || p.slug.startsWith("cases/"));
+  const sections = planSections(app, space);
   return [
     `有 ${list.length} 件值得留下的事（排查案例或知识点）被提名，都在空间 ${space}。${DRAFT}`,
     "按角色说明的“沉淀提名”一节：先读每件的依据（read_run 看那次回答做了什么、引用了什么；read_source 读材料），决定并进哪一页、新开哪一页，或不写；用 settle_nominations 给每一件一个结论，要写的页面用 submit_plan 交计划（最多 4 页，同主题的并进一页）。正文由写作角色按计划写，你不写正文。",
@@ -91,6 +93,7 @@ export function pageTask(app: App, space: string, list: NominationRow[]) {
     "",
     cases.length ? `## 这个空间已有的案例页\n${cases.slice(0, 80).map((p) => `- [[${p.slug}]] ${p.title}`).join("\n")}` : "这个空间还没有案例页。",
     pages.length ? `\n这个空间共有 ${pages.length} 页，用 list_pages 看目录，用 search 找同主题的页。` : "",
+    ...(sections ? ["", sections] : []),
   ].filter((s) => s !== undefined).join("\n");
 }
 

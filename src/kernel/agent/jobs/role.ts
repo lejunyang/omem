@@ -23,7 +23,7 @@ const CONNECTION_LOST = /EPIPE|ECONNRESET|connection closed/i;
 const RETRY_WITHIN_MS = 120_000;
 
 export async function agent(ctx: RunContext, role: RoleName, spaceId: string, task: string, spaces?: string[] | null, readSpaces?: string[], denyTools?: string[],
-  options?: Pick<RoleRunInput, "addTools" | "profileRole" | "ingestItems">) {
+  options?: Pick<RoleRunInput, "addTools" | "profileRole" | "ingestItems" | "profileId" | "model" | "effort">) {
   let acted = false;
   // The item role's tools depend on the kind of run (items/item-role.ts).
   const item = role === ITEM_ROLE ? itemRoleTools(ctx.run.kind, ctx.run.input) : null;

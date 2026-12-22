@@ -34,8 +34,8 @@ const closed = { modules: { disabled: ["wiki"] } };
 const roles = ["wiki-planner", "wiki-writer", "wiki-linter", "wiki-organizer", "distill-scout", "file-scout", "miss-scout"];
 const sharedRoles = ["wiki-checker", "distiller", "asks-writer"];
 const kinds = ["wiki-plan", "wiki-write", "wiki-lint", "wiki-organize", "wiki-resolve", "wiki-sweep", "distill", "distill-scout", "file-scout", "miss-scout"];
-const tools = ["list_pages", "read_page", "nominate_distill", "settle_leads", "settle_nominations", "correct_page", "write_page", "settle_wiki_question", "answer_wiki_question", "move_page", "confirm_page", "generate_wiki", "submit_plan", "submit_page_check"];
-const handIn = ["submit_plan", "submit_page_check", "settle_wiki_question", "settle_leads", "settle_nominations"];
+const tools = ["list_pages", "read_page", "nominate_distill", "settle_leads", "settle_nominations", "correct_page", "write_page", "settle_wiki_question", "answer_wiki_question", "move_page", "confirm_page", "generate_wiki", "submit_plan", "submit_page_check", "submit_outline", "list_wiki_sections", "save_wiki_section"];
+const handIn = ["submit_plan", "submit_outline", "submit_page_check", "settle_wiki_question", "settle_leads", "settle_nominations"];
 const tables = ["wiki_questions", "wiki_coverage_tries", "page_corrections", "distill_nominations", "distill_leads"];
 const schedules = {
   "wiki-coverage": { cron: "10 4 * * *", enabled: true },
@@ -63,7 +63,7 @@ it("全开沿用原规则、定时、角色、工具组、命令、拉取表和�
   try {
     expect(wikiModule.adopts).toEqual({ roles, runKinds: kinds, schedules: ["wiki-coverage", "wiki-resolve", "miss-scout"] });
     expect(wikiModule.routes!.legacy).toEqual(legacy);
-    expect(Object.keys(wikiModule.routes!.rules)).toHaveLength(21 + legacy.length);
+    expect(Object.keys(wikiModule.routes!.rules)).toHaveLength(28 + legacy.length);
     expect(ROUTE_RULES["GET /api/graph"]).toEqual({ cap: "search.use", at: "q.space" });
     expect(ROUTE_RULES["PUT /api/wiki/:space/asks/*"]).toEqual({ s: "wiki.write", at: "p.space", visible: "wiki.view" });
     for (const key of Object.keys(wikiModule.routes!.rules)) {
@@ -89,7 +89,7 @@ it("全开沿用原规则、定时、角色、工具组、命令、拉取表和�
     expect(order.slice(order.indexOf("data_queries"), order.indexOf("data_queries") + 3)).toEqual(["data_queries", ...tables.slice(3)]);
     const listed = (await http.inject("/api/peer/commands")).json();
     for (const [name, description] of Object.entries(commands)) expect(listed[name]).toBe(description);
-    expect(listProposalKinds().map(k => k.id)).toEqual(expect.arrayContaining(["wiki.promote", "distill.nomination"]));
+    expect(listProposalKinds().map(k => k.id)).toEqual(expect.arrayContaining(["wiki.promote", "distill.nomination", "wiki-outline"]));
   } finally { await http.close(); app.db.close(); }
 }, 120000);
 

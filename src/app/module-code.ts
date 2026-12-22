@@ -56,6 +56,8 @@ import "./http/items.ts";
 import "../context/items/tools/lines.ts";
 import { registerPageReadTools, registerWikiLeadTools, registerPageWriteTools, registerGenerateWikiTool } from "../context/wiki/tools/pages.ts";
 import { registerWikiPlanTools } from "../context/wiki/tools/plan.ts";
+import { registerWikiOutlineTools } from "../context/wiki/tools/outline.ts";
+import { wikiOutlineProposalKind } from "../context/wiki/outline/proposal.ts";
 import { registerNominateDistillTool } from "../loops/rules/tools/wiki.ts";
 import { registerProposalKind } from "../kernel/proposals/registry.ts";
 import { wikiPromotionProposalKind } from "../context/wiki/proposals/provider.ts";
@@ -89,12 +91,14 @@ extend("sources", "decisionPlan", { ...heartbeatPlan, resolveChat: resolvePlanCh
 extend("asks", "decisionPlan", notifyKnownPlan);
 extend("mentions", "decisionPlan", { ...triagePlan, resolveChat: resolvePlanChat });
 
-// The wiki module (src/context/wiki/module.ts): its tools in the order the core had them, and its two proposal kinds.
+// The wiki module (src/context/wiki/module.ts): its tools in the order the core had them, and its three proposal kinds.
 registerPageReadTools();
 registerNominateDistillTool();
 registerWikiLeadTools();
 registerPageWriteTools();
 registerGenerateWikiTool();
 registerWikiPlanTools();
+registerWikiOutlineTools();
 registerProposalKind("wiki", wikiPromotionProposalKind);
 registerProposalKind("wiki", distillNominationProposalKind);
+registerProposalKind("wiki", wikiOutlineProposalKind);
