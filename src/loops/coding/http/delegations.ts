@@ -17,7 +17,7 @@ import { saveConfig } from "../../../core/config.ts";
 import { businessOf, findSpace, getSpace } from "../../../core/spaces.ts";
 import { HttpError } from "../../../core/util.ts";
 import { requestReviewAudience } from "../../../kernel/identity/routes.ts";
-import { audit, canAccessRun } from "../../../kernel/identity/permissions.ts";
+import { audit, can, canAccessRun, canDelegateRun, requirePerm } from "../../../kernel/identity/permissions.ts";
 import { accessibleSpaces, canWrite, OWNER, scopeFor } from "../../../core/users.ts";
 import { requireItem } from "../../../context/items/access.ts";
 import { getItem } from "../../../context/items/store.ts";
@@ -31,6 +31,11 @@ import { requireHostAccount } from "../../../kernel/identity/space-jobs.ts";
 const ownRun = (app: App, req: FastifyRequest, id: string) => {
   const owner = one<{ user_id: string | null }>(app.db, "select user_id from runs where id = ?", id)?.user_id;
   if (who(req) !== OWNER && owner !== who(req)) throw new HttpError(404, "运行不存在");
+};
+
+// 推送、应用、丢弃和它们用到的本机目录：由发起人自己来，空间角色带的交办编码动不了别人的；全局那一份照旧可以。
+const ownOrGlobal = (app: App, req: FastifyRequest, id: string) => {
+  if (!can(app, who(req), "code.delegate")) ownRun(app, req, id);
 };
 
 // 关掉编码仍能读已有记录，也能经通用运行接口停止旧队列。
@@ -238,13 +243,15 @@ export function registerDelegationActions(server: FastifyInstance, app: App) {
   // local link works; otherwise the viewer reaches them over SSH (`host` keys their alias for it).
   server.get("/api/runs/:id/folders", async (req) => {
     const id = (req.params as { id: string }).id;
+    ownOrGlobal(app, req, id);
     const local = !bearer(req) && /^(127\.|::1$|::ffff:127\.)/.test(req.ip ?? "");
     return { local, host: hostname(), platform: process.platform, folders: codeFolders(app, id) };
   });
   // The delegations an editor opened on `folder` belongs to (the VS Code extension, docs/v2/adapters/ide.md).
   server.get("/api/code-runs/at", async (req) => {
     const { folder } = q(z.object({ folder: z.string().min(1) }), req.query);
-    return { runs: codeRunsAt(app, folder, who(req) === OWNER ? null : who(req)) };
+    const runs = codeRunsAt(app, folder, who(req) === OWNER ? null : who(req));
+    return { runs: runs.filter((r) => canDelegateRun(app, who(req), r.id)) };
   });
   // A read-only link to a review's conclusion for someone outside omem (core/shares.ts shareReview).
   server.post("/api/runs/:id/share-review", async (req) => {
@@ -260,11 +267,17 @@ export function registerDelegationActions(server: FastifyInstance, app: App) {
     ownRun(app, req, id);
     return (await import("../review/review-fix.ts")).codeHere(app, id, who(req));
   });
-  server.get("/api/runs/:id/apply-targets",async (req) => codeApplyTargets(app, (req.params as { id: string }).id));
+  server.get("/api/runs/:id/apply-targets", async (req) => {
+    const id = (req.params as { id: string }).id;
+    ownOrGlobal(app, req, id);
+    return codeApplyTargets(app, id);
+  });
   server.post("/api/runs/:id/apply", async (req) => {
+    const id = (req.params as { id: string }).id;
+    ownOrGlobal(app, req, id);
     // `spaces`: push only these repositories of a delegation on work branches; the others are left as they are.
     const b = q(z.object({ squash: z.string().trim().max(10000).optional(), force: z.boolean().optional(), spaces: z.array(z.string().min(1)).max(50).optional() }), req.body ?? {});
-    return applyCodeRun(app, (req.params as { id: string }).id, { squash: b.squash || undefined, force: b.force, spaces: b.spaces });
+    return applyCodeRun(app, id, { squash: b.squash || undefined, force: b.force, spaces: b.spaces });
   });
   // A delegation's work branch (src/loops/coding/branch/code-branch.ts): its state, and what the owner does with it before confirming.
   server.get("/api/runs/:id/branch", async (req) => {
@@ -290,11 +303,13 @@ export function registerDelegationActions(server: FastifyInstance, app: App) {
     return (await import("../code.ts")).queueSyncRound(app, id, { onto: b.onto, mode: b.mode ?? "merge" }, who(req));
   });
   server.get("/api/runs/:id/git", async (req) => {
+    ownOrGlobal(app, req, (req.params as { id: string }).id);
     const { space } = q(z.object({ space: z.string().min(1) }), req.query);
     if (!(scopeFor(app, who(req), [space]) ?? [space]).includes(space)) throw new HttpError(403, "不能访问该仓库");
     return readCodeGit(app, (req.params as { id: string }).id, space);
   });
   server.post("/api/runs/:id/git", async (req) => {
+    ownOrGlobal(app, req, (req.params as { id: string }).id);
     const body = q(codeGitActionSchema, req.body);
     if (!(scopeFor(app, who(req), [body.space]) ?? [body.space]).includes(body.space)) throw new HttpError(403, "不能访问该仓库");
     return actCodeGit(app, (req.params as { id: string }).id, body, who(req));
@@ -314,7 +329,9 @@ export function registerDelegationActions(server: FastifyInstance, app: App) {
     return m.ciAction(app, user, { runId: (req.params as { id: string }).id }, b.action, scopeFor(app, user, null), b.watch);
   });
   server.post("/api/runs/:id/discard", async (req) => {
-    discardCodeRun(app, (req.params as { id: string }).id);
+    const id = (req.params as { id: string }).id;
+    ownOrGlobal(app, req, id);
+    discardCodeRun(app, id);
     return { ok: true };
   });
   // The owner adds a task: it is coded in the next round (now, when nothing is running).
@@ -422,6 +439,9 @@ export function registerDelegationActions(server: FastifyInstance, app: App) {
     if (b.sync && !b.sync.pull && !b.sync.onto) throw new HttpError(400, "同步要选拉取或合并 / 变基到哪个分支");
     const userId = who(req);
     const s = getSpace(app, b.space);
+    // Each repository asked for, before a business space is turned into the one under it.
+    for (const id of b.repos?.length ? b.repos : [s.id]) requirePerm(app, userId, "code.delegate", id);
+    requirePerm(app, userId, "space.read", s.id);
     const repos = codeRepos(app, s.id, b.repos).map((r) => r.id);
     const fromBranches = b.fromBranch ? Object.fromEntries(repos.map((id) => [id, b.fromBranch!])) : undefined;
     const branchNames = b.branch ? Object.fromEntries(repos.map((id) => [id, b.branch!])) : undefined;

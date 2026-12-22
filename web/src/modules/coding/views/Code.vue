@@ -7,7 +7,7 @@ import CodeWorkList from "../components/CodeWorkList.vue";
 import DelegateDialog from "../components/DelegateDialog.vue";
 import Icon from "../../../ui/Icon.vue";
 import UiSegmented from "../../../ui/UiSegmented.vue";
-import { hasPerm } from "../../../lib/caps";
+import { mayDelegate } from "../../../lib/caps";
 import { pageParam } from "../../../lib/route";
 import { state } from "../../../store";
 
@@ -21,8 +21,8 @@ const router = useRouter();
 const id = pageParam("/code/:id?");
 const keyword = ref("");
 const scope = ref<"space" | "all">("space");
-/** 交办 hands work to the coding Agent on this machine: the owner, or someone given 交办编码. */
-const mayDelegate = computed(() => hasPerm("code.delegate"));
+/** 交办 hands work to the coding Agent on this machine: the owner, or someone who holds 交办编码 in some space. */
+const canStart = computed(() => mayDelegate());
 const delegateOpen = ref(false);
 
 // One CodeWork per work: another round of the same work (picked in its activity, or just started from
@@ -56,7 +56,7 @@ const notWork = () => void router.replace(`/runs/${id.value}`);
   <div class="code">
     <aside class="list-col">
       <div class="head">
-        <div class="row top"><CodeTabs current="work" /><span class="spacer" /><button v-if="mayDelegate" class="btn sm" title="交办编码任务或评审一个分支" @click="delegateOpen = true"><Icon name="code" :size="14" />交办</button></div>
+        <div class="row top"><CodeTabs current="work" /><span class="spacer" /><button v-if="canStart" class="btn sm" title="交办编码任务或评审一个分支" @click="delegateOpen = true"><Icon name="code" :size="14" />交办</button></div>
         <label class="search"><Icon name="search" :size="14" /><input v-model="keyword" placeholder="标题、分支、任务里的字或 id" aria-label="搜索交办" /></label>
         <UiSegmented v-model="scope" size="sm" aria-label="范围" :options="[{ value: 'space', label: '当前空间' }, { value: 'all', label: '所有空间' }]" />
       </div>
@@ -70,10 +70,10 @@ const notWork = () => void router.replace(`/runs/${id.value}`);
         <Icon name="code" :size="34" />
         <h3>交办</h3>
         <p>每次交办编码和分支评审是一行，按等谁分组，等你决定或确认的在最上面。点开看它现在在做什么、下一步、分支推到哪，以及修改项、评审和每一轮的过程。交办前写的方案在“方案”，挂在事项上的需求点在“需求”。</p>
-        <button v-if="mayDelegate" class="btn primary sm" @click="delegateOpen = true"><Icon name="code" :size="14" />交办编码任务</button>
+        <button v-if="canStart" class="btn primary sm" @click="delegateOpen = true"><Icon name="code" :size="14" />交办编码任务</button>
       </div>
     </main>
-    <DelegateDialog v-if="delegateOpen && mayDelegate" @close="delegateOpen = false" />
+    <DelegateDialog v-if="delegateOpen && canStart" @close="delegateOpen = false" />
   </div>
 </template>
 

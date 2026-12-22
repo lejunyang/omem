@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { featureOn, moduleOn } from "../../../lib/caps";
+import { featureOn, mayDelegate, moduleOn } from "../../../lib/caps";
 import { computed, nextTick, onMounted, ref } from "vue";
 import { useRoute } from "vue-router";
 import { del, get, patch, post, type Space, type SpaceRelation } from "../../../api";
@@ -15,7 +15,7 @@ import RepoLessons from "../components/RepoLessons.vue";
 import UiCheckbox from "../../../ui/UiCheckbox.vue";
 import UiSelect from "../../../ui/UiSelect.vue";
 import ModuleSlot from "../../ModuleSlot.vue";
-import { useSpaceList } from "../lib/space-list";
+import { LINK_HINT, mayLink, useSpaceList } from "../lib/space-list";
 import { useRepoBranches } from "../lib/repo-branches";
 
 // ?space=<id> opens a space from a page that needs its settings.
@@ -297,14 +297,15 @@ onMounted(() => {
               <label class="field"><span>名称</span><input id="new-space-name" v-model="newSpace.name" class="input" required :disabled="creatingSpace" placeholder="例如：项目A、英语学习、omem 仓库" /></label>
               <div class="field"><span>类型</span><UiSelect v-model="newSpace.kind" aria-label="空间类型" :disabled="creatingSpace" :options="[{ value: 'project', label: '项目' }, { value: 'repo', label: '代码仓库' }, { value: 'learning', label: '学习' }, { value: 'topic', label: '通用' }]" /></div>
             </div>
-            <label class="field">
+            <p v-if="!mayLink()" class="hint">{{ LINK_HINT }}</p>
+            <label v-else class="field">
               <span>{{ newSpace.kind === 'repo' && newSpace.init ? '新仓库放在哪（可选）' : newSpace.kind === 'repo' ? '仓库目录或 Git 地址（可选）' : '关联目录（代码仓库或文档目录，可选）' }}</span>
               <input v-model="newSpace.rootPath" class="input mono" :disabled="creatingSpace" :placeholder="newSpace.kind === 'repo' && newSpace.init ? '不填：omem 数据目录的 repos/<空间 id>' : newSpace.kind === 'repo' ? 'https://example.com/team/app.git 或 /home/me/code/app' : '/home/me/code/app'" />
               <span v-if="newSpace.kind === 'repo' && newSpace.init" class="hint">填运行 omem 的机器上不存在或空的绝对路径；omem 在那里 git init 并做一次空提交。</span>
               <span v-else-if="newSpace.kind === 'repo'" class="hint">本地目录或 HTTP(S) / SSH Git 地址；Git 地址克隆到数据目录的 repos/，私有仓库用服务器已有的凭据，链接里不要填密码或令牌。</span>
               <span v-else class="hint">运行 omem 的机器上已有的绝对路径；创建后导入文本文件（遵守 .gitignore），之后可同步更新。</span>
             </label>
-            <UiCheckbox v-if="newSpace.kind === 'repo'" v-model="newSpace.init" :disabled="creatingSpace">新建一个空仓库（从零开始的项目）</UiCheckbox>
+            <UiCheckbox v-if="mayLink() && newSpace.kind === 'repo'" v-model="newSpace.init" :disabled="creatingSpace">新建一个空仓库（从零开始的项目）</UiCheckbox>
             <label class="field"><span>说明</span><input v-model="newSpace.description" class="input" :disabled="creatingSpace" placeholder="这个空间收什么、给谁读" /></label>
           </div>
           <footer class="sp-foot"><span v-if="creatingSpace" class="small muted" role="status">正在创建空间，Git 仓库克隆可能需要几分钟…</span><span class="spacer" /><button type="button" class="btn ghost" @click="creating = false">取消</button><button class="btn primary" :disabled="creatingSpace || !newSpace.name.trim()">{{ creatingSpace ? '正在创建…' : '创建' }}</button></footer>
@@ -355,11 +356,11 @@ onMounted(() => {
               <button class="btn ghost sm" @click="openSpace(c)">设置</button>
               <button class="btn ghost sm danger" @click="moveRepo(c.id, null)">移出</button>
             </div>
-            <div class="row">
+            <div v-if="mayLink()" class="row">
               <input v-model="newRepo" class="input sm mono grow" placeholder="添加仓库：本地路径或 Git 链接" aria-label="添加仓库" :disabled="addingRepo" @keydown.enter.prevent="addRepo" />
               <button class="btn sm" :disabled="!newRepo.trim() || addingRepo" @click="addRepo">添加</button>
             </div>
-            <span class="hint">添加后导入代码（遵守 .gitignore）；仓库自己的检查命令、目录等在它的“设置”里。</span>
+            <span class="hint">{{ mayLink() ? "添加后导入代码（遵守 .gitignore）；仓库自己的检查命令、目录等在它的“设置”里。" : LINK_HINT }}</span>
           </div>
 
           <div class="sp-sec">
@@ -390,9 +391,9 @@ onMounted(() => {
             <h4>代码</h4>
             <div v-if="editing.kind === 'repo'" class="field">
               <span>仓库目录（交办从这里当前的提交切出工作分支）</span>
-              <div class="row"><MonoLine class="grow" :text="editing.rootPath" copy /><button class="btn sm" @click="changeRoot">换目录</button></div>
+              <div class="row"><MonoLine class="grow" :text="editing.rootPath" copy /><button v-if="mayLink()" class="btn sm" @click="changeRoot">换目录</button></div>
             </div>
-            <div v-if="editing.kind === 'repo' && repoBranch" class="field">
+            <div v-if="editing.kind === 'repo' && repoBranch && mayDelegate(editing.id)" class="field">
               <span>检出的分支（新的交办从它切出；没有 origin 时，确认交办会合回这条分支）</span>
               <div class="row">
                 <UiSelect v-model="repoBranch.pick" class="grow" aria-label="仓库目录检出的分支" :options="repoBranch.options" :disabled="switchingBranch" />

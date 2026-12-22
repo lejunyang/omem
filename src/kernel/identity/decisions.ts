@@ -11,7 +11,8 @@ export type Decision =
   | { action: "identity.use" | "assistant.bind"; ownerId: string }
   | { action: "settings.ai.edit"; ownerId: string }
   | { action: "tool.approve"; ownerId: string; runId: string | null; grantId?: string }
-  | { action: "code.delegate"; ownerId: string; spaces: string[]; limited?: { capability: Capability; repo: string } }
+  /** `spaces`: all it reads; `repos`: those it changes or reviews. A card saved before `repos` was kept has none: every space counts. */
+  | { action: "code.delegate"; ownerId: string; spaces: string[]; repos?: string[]; limited?: { capability: Capability; repo: string } }
   | { action: "flow.gate-override"; itemId: string }
   | { action: "space.manage"; spaceId: string }
   | { action: "agents.manage" | "settings.manage" | "users.manage" | "peers.manage" }
@@ -39,7 +40,7 @@ export function decisionMakers(app: App, decision: Decision): string[] {
       const limit = decision.limited;
       if (limit) {
         if (!decision.spaces.includes(limit.repo) || !can(app, id, limit.capability, limit.repo)) return [];
-      } else if (!can(app, id, decision.action)) return [];
+      } else if ((decision.repos ?? decision.spaces).some(repo => !can(app, id, decision.action, repo))) return [];
     }
     return [id];
   }

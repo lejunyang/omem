@@ -105,8 +105,8 @@ describe("原型转正", () => {
 
     // A member without the right to delegate coding is refused.
     createUser(app, { id: "lin", name: "小林" });
-    addMember(app, "shop", "lin", "editor");
-    addMember(app, "shop-web", "lin", "editor");
+    addMember(app, "shop", "lin", "contributor");
+    addMember(app, "shop-web", "lin", "contributor");
     const lin: ToolContext = { ...owner, userId: "lin" };
     const refused = await callTool(lin, "uidesign_proto_promote", { proto: "udptest1" });
     expect(refused.isError).toBe(true);

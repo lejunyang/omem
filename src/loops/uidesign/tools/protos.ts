@@ -2,13 +2,11 @@ import { moduleDef } from "../../../kernel/tools/registry.ts";
 import { briefArgs, submitBrief } from "../briefs.ts";
 import { HttpError } from "../../../core/util.ts";
 import { requireItem } from "../../../context/items/access.ts";
-import { OWNER } from "../../../core/users.ts";
 import { space, runThread, codeSpace } from "../../../kernel/tools/scope.ts";
 import { actingFor } from "../../rules/acting.ts";
 import { z } from "zod";
 import { snapshotArgs, handoffArgs } from "../protos/proto-args.ts";
 import { addRunEvent } from "../../../kernel/agent/run/runs.ts";
-import { can } from "../../../kernel/identity/permissions.ts";
 
 const def = moduleDef("uidesign");
 
@@ -149,7 +147,6 @@ def({
   handler: async (ctx, a) => {
     if (ctx.peer) throw new HttpError(400, "设备的外部 Agent 不能发起原型转正");
     const user = ctx.userId;
-    if (user !== OWNER && !can(ctx.app, user, "code.delegate")) throw new HttpError(403, "没有交办编码的权限（code.delegate），转成正式代码是一次交办");
     const { readProto } = await import("../protos/index.ts");
     codeSpace(ctx, readProto(ctx.app, user, a.proto).repoSpaceId);
     const { promoteProto } = await import("../protos/promote.ts");

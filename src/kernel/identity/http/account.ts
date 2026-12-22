@@ -2,7 +2,7 @@ import { z } from "zod";
 import { memberCapabilities } from "../capabilities.ts";
 import type { FastifyInstance } from "fastify";
 import type { App } from "../../../core/app.ts";
-import { globalPerms, requirePerm, spacesWith } from "../permissions.ts";
+import { delegateSpaces, globalPerms, requirePerm, spacesWith } from "../permissions.ts";
 import { listShares, readShare, revokeShare } from "../shares.ts";
 import { accessibleSpaces, getUser, nameForOthers, OWNER } from "../../../core/users.ts";
 import { authOf, q, who } from "../../http/request.ts";
@@ -35,6 +35,6 @@ export function registerAccountRoutes(server: FastifyInstance, app: App) {
     const { memberTelemetry } = await import("../../modules/plugins/telemetry/telemetry-members.ts");
     // Built-in modules that are off here (kernel/modules): the page hides their entries.
     const modulesOff = (await import("../../modules/host.ts")).disabledModuleIds();
-    return { ...u, modulesOff, telemetry: memberTelemetry(app, u.id), ownerName: nameForOthers(app, OWNER), caps, spaceCaps, ownSpaceCaps, spaces: accessibleSpaces(app, u.id), perms: globalPerms(app, u.id), writes: spacesWith(app, u.id, "memory.write"), wiki: spacesWith(app, u.id, "wiki.write"), manages: spacesWith(app, u.id, "space.manage"), via: authOf(req)?.via ?? "local", restricted: !!authOf(req)?.restricted, timezone: app.config.timezone };
+    return { ...u, modulesOff, telemetry: memberTelemetry(app, u.id), ownerName: nameForOthers(app, OWNER), caps, spaceCaps, ownSpaceCaps, spaces: accessibleSpaces(app, u.id), perms: globalPerms(app, u.id), writes: spacesWith(app, u.id, "memory.write"), wiki: spacesWith(app, u.id, "wiki.write"), manages: spacesWith(app, u.id, "space.manage"), delegates: delegateSpaces(app, u.id), via: authOf(req)?.via ?? "local", restricted: !!authOf(req)?.restricted, timezone: app.config.timezone };
   });
 }

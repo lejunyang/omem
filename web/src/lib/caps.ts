@@ -12,7 +12,7 @@ import { cardAccess, keyAccess, type KeyAccess, type SettingsSection, type Setti
 
 type Range = string[] | "*";
 export type Me = {
-  id?: string; role: string; perms: string[]; spaces: string[] | null;
+  id?: string; role: string; perms: string[]; spaces: string[] | null; delegates?: string[] | null;
   caps?: string[]; spaceCaps?: Record<string, Range>; ownSpaceCaps?: Record<string, Range>;
   /** Built-in modules turned off on the server (src/kernel/modules). Absent from an older server: nothing is off. */
   modulesOff?: string[];
@@ -98,10 +98,17 @@ export function hasPerm(perm: string, me: Who = current()) {
   return isOwner(me) || !!me!.perms?.includes(perm);
 }
 
+/** 交办编码 in this space, or in any at all: a space role gives it for the space and the repositories under it, the global permission wherever they can read. */
+export function mayDelegate(space?: string, me: Who = current()) {
+  if (isOwner(me)) return true;
+  if (space === undefined) return hasPerm("code.delegate", me) || !!me!.delegates?.length;
+  return !!me!.delegates?.includes(space);
+}
+
 /** Invalidate data loaded on behalf of a previous viewer or with different grants. */
 export function accessKey() {
   const me = current();
-  return me ? JSON.stringify([me.id, me.role, me.caps, me.spaceCaps, me.ownSpaceCaps, me.spaces, me.perms]) : "";
+  return me ? JSON.stringify([me.id, me.role, me.caps, me.spaceCaps, me.ownSpaceCaps, me.spaces, me.perms, me.delegates]) : "";
 }
 
 /**

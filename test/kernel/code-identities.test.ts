@@ -80,7 +80,8 @@ it("决定前撤掉仓库范围或编码授权都会阻止原卡生效，不能�
   const card = askPlan(app, code);
   removeMember(app, "shop", "dev");
   await expect(answerAsk(app, card.id, { by: "dev", choice: 0 })).rejects.toMatchObject({ status: 403 });
-  addMember(app, "shop", "dev", "editor");
+  // 空间的“编辑”自带交办编码：撤掉授权要全局角色和空间角色都不带。
+  addMember(app, "shop", "dev", "contributor");
   setUserRole(app, "dev", "member");
   await expect(answerAsk(app, card.id, { by: "dev", choice: 0 })).rejects.toMatchObject({ status: 403 });
   expect(getAsk(app, card.id).status).toBe("pending");
@@ -89,6 +90,7 @@ it("决定前撤掉仓库范围或编码授权都会阻止原卡生效，不能�
 
 it("只改样式的授权限于原仓库、原发起人和受约束的轮次，答卡前再查一次", async () => {
   const { app, code, plan } = setup();
+  addMember(app, "shop", "dev", "contributor");
   setUserRole(app, "dev", "member");
   createSpace(app, { id: "web", name: "页面", kind: "repo", rootPath: app.runsDir, parentId: "shop" });
   const at = new Date().toISOString();
