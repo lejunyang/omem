@@ -1,0 +1,16 @@
+import type { FastifyInstance } from "fastify";
+import { z } from "zod";
+import type { App } from "../../../core/app.ts";
+import { q, who } from "../../../kernel/http/request.ts";
+
+/** A member's documents filed into team spaces (sources/intake/member-moves.ts): always the person asking. */
+export function registerMemberMoveRoutes(server: FastifyInstance, app: App) {
+  server.get("/api/me/team-documents", async (req) => {
+    const b = q(z.object({ space: z.string().optional(), limit: z.coerce.number().int().min(1).max(100).default(50), offset: z.coerce.number().int().min(0).default(0) }), req.query);
+    return (await import("../intake/member-moves.ts")).memberDocs(app, who(req), b);
+  });
+  server.post("/api/me/team-documents/return", async (req) => {
+    const b = q(z.object({ ids: z.array(z.string()).min(1).max(100) }), req.body);
+    return (await import("../intake/member-moves.ts")).returnMemberDocs(app, who(req), b.ids);
+  });
+}
