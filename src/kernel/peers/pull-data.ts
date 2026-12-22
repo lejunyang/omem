@@ -8,6 +8,11 @@ import { modules, onModuleSync } from "../modules/sync.ts";
 
 export type Row = Record<string, SQLInputValue>;
 export type Table = { name: string; key: string[]; newer?: string; integer?: boolean; natural?: string[]; local?: string[] };
+/**
+ * “跟着我 / 仅私下” of sources, memories and items (kernel/identity/visibility/private.ts) goes by when it last changed,
+ * not with the row's own time: pull.ts merges these on their own. A page's is in its file.
+ */
+export const RANGE_COLUMNS = ["visibility", "visibility_by", "visibility_at"];
 /** Every business table belongs here. Search projections, credentials and capture/process state do not. */
 const corePullTables: Table[] = [
   { name: "users", key: ["id"] },
@@ -17,7 +22,7 @@ const corePullTables: Table[] = [
   { name: "roles", key: ["id"], newer: "updated_at" },
   { name: "space_relations", key: ["space_a", "space_b"], newer: "updated_at" },
   { name: "space_relation_declines", key: ["space_a", "space_b"], newer: "at" },
-  { name: "items", key: ["id"], newer: "updated_at" },
+  { name: "items", key: ["id"], newer: "updated_at", local: RANGE_COLUMNS },
   { name: "item_chat_follow", key: ["item_id", "chat_id"], newer: "updated_at",
     local: ["empty_batches", "last_batch", "checked_at", "clues", "evidence"] },
   { name: "flow_objects", key: ["id"], newer: "updated_at" },
@@ -363,7 +368,9 @@ export function prepareData(local: DatabaseSync, databasePath: string, paths: Ma
         const remoteId = s.id;
         const merged = joinChat(have.text, s.text);
         prepared.lines.set(s.id, merged.lines);
-        if (have.updated_at >= s.updated_at) Object.assign(s, have, { id: remoteId });
+        // Its range stays theirs here: which of the two is later is settled in the merge (pull.ts).
+        const range = Object.fromEntries(RANGE_COLUMNS.map((c) => [c, s[c]]));
+        if (have.updated_at >= s.updated_at) Object.assign(s, have, range, { id: remoteId });
         s.text = merged.text;
         s.hash = sha256(s.text);
         if (s.text !== have.text) s.updated_at = [s.updated_at, have.updated_at, now()].sort().at(-1)!;
