@@ -5,15 +5,39 @@ import type { App } from "../../core/app.ts";
 import { all } from "../../core/db.ts";
 import { listNotifications } from "../../kernel/asks/notify.ts";
 import { deleteIgnoreRule, listIgnoreRules } from "../../kernel/asks/notify-lessons.ts";
-import { defaultSchedule, listSchedules, nextRuns, scheduleLabels, triggerSchedule, upsertSchedule } from "../../kernel/runs/scheduler.ts";
+import { defaultSchedule, listSchedules, nextRuns, scheduleLabels, triggerSchedule, upsertSchedule, type Schedule } from "../../kernel/runs/scheduler.ts";
 import { asksBackfillConfig, pendingAsks } from "../../context/search/asks/asks-backfill.ts";
 import { HttpError } from "../../core/util.ts";
-import { can, runAudience, spacePredicate } from "../../kernel/identity/permissions.ts";
-import { accessibleSpaces, OWNER } from "../../core/users.ts";
+import { can, isOwner, runAudience, spacePredicate } from "../../kernel/identity/permissions.ts";
+import { accessibleSpaces } from "../../core/users.ts";
 import { extensions } from "../../kernel/modules/extension-points.ts";
 import type {} from "../../kernel/agent/jobs/periodic.ts";
 import { listItems } from "../../context/items/store.ts";
+import { findRule } from "../../loops/rules/store.ts";
+import { ruleAccess } from "../../loops/rules/access.ts";
 import { q, who } from "../../kernel/http/request.ts";
+
+/** Scheduled rules do not always store a space ID on the schedule. Use the rule's actual read
+ * boundary and don't offer a second way to edit the rule's trigger or its action parameters. */
+function scheduleAccess(app: App, userId: string) {
+  const owner = isOwner(app, userId);
+  const spaces = accessibleSpaces(app, userId);
+  const scope = spaces && new Set(spaces);
+  const maintainRules = owner || can(app, userId, "rules.edit");
+  const edit = can(app, userId, "settings.assistant.edit");
+  const run = can(app, userId, "schedules.run");
+  function row(s: Schedule) {
+    if (scope && s.spaceId && !scope.has(s.spaceId)) return null;
+    if (s.kind === "rule" && !(owner && !scope)) {
+      const id = s.config.ruleId;
+      const rule = typeof id === "string" && findRule(app, id);
+      if (!rule || !ruleAccess(app, userId, rule, scope).view || (rule.temporary && !owner)) return null;
+      if (!owner) return { canEdit: false, canRun: run && maintainRules && rule.enabled, canConfigure: false };
+    }
+    return { canEdit: edit, canRun: run, canConfigure: owner };
+  }
+  return { spaces, row };
+}
 
 export function registerHomeRoutes(server: FastifyInstance, app: App) {
   server.get("/api/notify-ignore-rules", async () => ({ rules: listIgnoreRules(app) }));
@@ -38,28 +62,36 @@ export function registerHomeRoutes(server: FastifyInstance, app: App) {
     };
   });
   server.get("/api/schedules", async req => {
-    const visible = accessibleSpaces(app, who(req));
+    const access = scheduleAccess(app, who(req));
     const stored = listSchedules(app);
     if (!stored.some(s => s.id === "asks-backfill")) stored.push({ ...defaultSchedule("asks-backfill")!, config: asksBackfillConfig.parse({}) });
-    const schedules = stored.filter(s => !s.spaceId || !visible || visible.includes(s.spaceId));
+    const schedules = stored.flatMap(s => {
+      const grants = access.row(s);
+      return grants ? [{ ...s, ...grants, config: grants.canConfigure ? s.config : undefined }] : [];
+    });
     const next = nextRuns(app);
-    return { schedules: schedules.map(s => who(req) === OWNER ? s : { ...s, config: undefined }),
-      next: Object.fromEntries(schedules.map(s => [s.id, next[s.id] ?? null])), labels: scheduleLabels, pending: pendingAsks(app, visible) };
+    return { schedules,
+      next: Object.fromEntries(schedules.map(s => [s.id, next[s.id] ?? null])), labels: scheduleLabels, pending: pendingAsks(app, access.spaces) };
   });
   server.put("/api/schedules/:id", async (req) => {
     const id = (req.params as { id: string }).id;
     const existing = listSchedules(app).find((s) => s.id === id) ?? (id === "asks-backfill" ? { ...defaultSchedule(id)!, config: asksBackfillConfig.parse({}) } : undefined);
     if (!existing) throw new HttpError(404, "定时任务不存在");
     const b = q(z.object({ cron: z.string().optional(), enabled: z.boolean().optional(), config: z.record(z.string(), z.unknown()).optional() }), req.body);
-    if (existing.spaceId && !can(app, who(req), "space.read", existing.spaceId)) throw new HttpError(404, "定时任务不存在");
-    if (who(req) !== OWNER && b.config) throw new HttpError(403, "只有本人能修改定时任务的运行参数");
+    const grants = scheduleAccess(app, who(req)).row(existing);
+    if (!grants) throw new HttpError(404, "定时任务不存在");
+    if (!grants.canEdit) throw new HttpError(403, existing.kind === "rule" ? "在规则页修改这条规则的时间和启停" : "没有修改定时任务的权限");
+    if (!grants.canConfigure && b.config) throw new HttpError(403, "只有本人能修改定时任务的运行参数");
     const saved = upsertSchedule(app, { ...existing, ...b });
-    return who(req) === OWNER ? saved : { ...saved, config: undefined };
+    return { ...saved, ...grants, config: grants.canConfigure ? saved.config : undefined };
   });
   server.post("/api/schedules/:id/run", async (req) => {
     const id = (req.params as { id: string }).id;
     const job = listSchedules(app).find(s => s.id === id);
-    if (job?.spaceId && !can(app, who(req), "space.read", job.spaceId)) throw new HttpError(404, "定时任务不存在");
+    if (!job) return { ok: false };
+    const grants = scheduleAccess(app, who(req)).row(job);
+    if (!grants) throw new HttpError(404, "定时任务不存在");
+    if (!grants.canRun) throw new HttpError(403, "没有执行这个定时任务的权限");
     return { ok: triggerSchedule(app, id) };
   });
 }
