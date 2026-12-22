@@ -147,7 +147,10 @@ export type CredentialCommand = {
    * The old declarative shortcut: JSON fields that mean no login, login expired or no permission (and where
    * the apply link is). Still read when `outcome` is absent or has no opinion; `outcome` wins when both answer.
    */
-  outcomes?: { unauthenticated?: CredentialOutcome[]; expired?: CredentialOutcome[]; denied?: CredentialOutcome[]; applyUrl?: string | string[] };
+  outcomes?: { unauthenticated?: CredentialOutcome[]; expired?: CredentialOutcome[]; denied?: CredentialOutcome[]; applyUrl?: string | string[];
+    /** Hosts a permission-application link read from the command's output may point to (`example.com`, `*.example.com`).
+     *  With it, any other link is dropped before people see it; the plugin's own `outcome` hook is trusted as is. */
+    applyHosts?: string[] };
 };
 /** A finished call of a credential command. `holder`: whose login ran it (the requester, or a login lent to them). */
 export type CommandOutcomeCall = CommandJudgeCall & {

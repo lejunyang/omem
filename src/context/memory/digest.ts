@@ -68,7 +68,7 @@ const MAX_FAILURES = 3;
 
 // Legacy jobs always ran on the installation account. New jobs take the user from the authenticated
 // caller, never the submitted body. Pausing, restarting or changing pace cannot replace this user.
-const digestUser = (app: App, job: Pick<DigestJob, "body">) => job.body.userId ?? hostAccount(app).userId;
+export const digestUser = (app: App, job: Pick<DigestJob, "body">) => job.body.userId ?? hostAccount(app).userId;
 
 export function mayDigest(app: App, userId: string, space: string, mode: DigestInput["mode"]) {
   const target = findSpace(app, space);
@@ -81,18 +81,23 @@ function ownsJob(app: App, job: DigestJob, userId: string, spaces?: string[] | n
   return (!spaces || spaces.includes(job.spaceId)) && digestUser(app, job) === userId && mayDigest(app, userId, job.spaceId, job.mode);
 }
 
+/** Another member's job the owner may see and pause or stop (never resume or re-pace: it runs on that member's account). */
+function overseesJob(app: App, job: DigestJob, userId: string) {
+  return digestUser(app, job) !== userId && isOwner(app, userId) && can(app, userId, "space.read", job.spaceId);
+}
+
 export function digestFor(app: App, userId: string, id: string, spaces?: string[] | null) {
   const job = getDigestJob(app, id);
   if (!ownsJob(app, job, userId, spaces)) throw new HttpError(404, `没有整理任务 ${id}`);
   return job;
 }
 
-export function digestsFor(app: App, userId: string, opts: { all?: boolean; spaces?: string[] | null } = {}) {
+export function digestsFor(app: App, userId: string, opts: { all?: boolean; spaces?: string[] | null; oversee?: boolean } = {}) {
   // Apply the history limit to this person's jobs. Another person's recent activity cannot hide them.
   const mine: DigestJob[] = [];
   for (let offset = 0; mine.length < 100; offset += 100) {
     const page = listDigestJobs(app, { all: opts.all, offset });
-    mine.push(...page.filter(job => ownsJob(app, job, userId, opts.spaces)));
+    mine.push(...page.filter(job => ownsJob(app, job, userId, opts.spaces) || (opts.oversee && overseesJob(app, job, userId))));
     if (page.length < 100) break;
   }
   return mine.slice(0, 100);
@@ -173,8 +178,9 @@ export function listDigestJobs(app: App, opts: { space?: string; all?: boolean; 
   return all<JobRow>(app.db, `select * from digest_jobs where 1=1 ${opts.space ? "and space_id = ?" : ""} ${opts.all ? "" : "and status in ('active','paused')"} order by created_at desc, id desc limit 100 offset ?`, ...(opts.space ? [opts.space] : []), opts.offset ?? 0).map(toJob);
 }
 
-export function setDigestStatus(app: App, userId: string, id: string, status: "active" | "paused" | "stopped") {
-  const job = digestFor(app, userId, id);
+export function setDigestStatus(app: App, userId: string, id: string, status: "active" | "paused" | "stopped", opts: { oversee?: boolean } = {}) {
+  const other = opts.oversee && status !== "active" ? getDigestJob(app, id) : null;
+  const job = other && overseesJob(app, other, userId) ? other : digestFor(app, userId, id);
   const body = status === "active" ? { ...job.body, failures: 0 } : job.body;
   run(app.db, "update digest_jobs set status = ?, body = ?, updated_at = ? where id = ?", status, JSON.stringify(body), now(), id);
   if (status === "active") queueNextBatch(app, id);

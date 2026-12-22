@@ -68,8 +68,9 @@ export function larkTriggerRecall(app: App, bot: string, appId: string) {
   return {
     pending,
     // A merged supplement or a front handoff into someone else's turn never owns that turn.
+    // In a private chat every message is addressed to the bot: the one that started the turn owns it too.
     bind(m: Inbound, id: string) {
-      if (!m.mentionsBot || m.fromApp) return false;
+      if ((!m.mentionsBot && m.chatType !== "p2p") || m.fromApp) return false;
       const r = getRun(app, id);
       const first = (r.input.messageIds as string[] | undefined)?.[0] ?? r.input.messageId;
       if (r.kind === "guest" ? r.input.messageId !== m.messageId : typeof first !== "string" ||

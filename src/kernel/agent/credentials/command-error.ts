@@ -114,7 +114,6 @@ function errorFields(e: Obj, depth: number): CommandError {
     const n = /^HTTP(?:\/\d(?:\.\d)?)?\s+([45]\d\d)\b/i.exec(m.trim());
     if (n) return Number(n[1]) === 403 ? {reason:"denied", applyUrl:link(e,texts), definitive:true} : statusOf(Number(n[1]));
   }
-  if (status === 400) return failed(true);
   if (texts.some(m => /\b(?:HTTP(?:\/\d(?:\.\d)?)?\s+401|AUTH_REQUIRED|token (?:has )?expired)\b|\bnot authenticated\b/i.test(m))) return authentication();
   if (texts.some(m => typed.test(m) || deniedText.test(m))) return {reason:"denied",applyUrl:link(e,texts),definitive:true};
   return status === undefined ? failed() : statusOf(status);
@@ -148,8 +147,9 @@ export function commandError(output: string, exit: number, frame = outputFrame(o
   if (exit === 126 && /^\[omem\] /m.test(output)) return failed(true);
   if (frame) {
     // Without a failing process, require an explicit protocol failure; a row can have an error, code or status column.
+    // A bare `status: "failed"` is how a job or task row says it failed, not how the call did: only with an error beside it.
     if (exit === 0 && !(frame.isError === true || frame.ok === false || frame.success === false ||
-      failureStatus(frame.status) || obj(frame.ResponseMetadata) && obj(frame.ResponseMetadata.Error) ||
+      failureStatus(frame.status) && (frame.error != null || frame.err != null) || obj(frame.ResponseMetadata) && obj(frame.ResponseMetadata.Error) ||
       frame.jsonrpc === "2.0" && obj(frame.error) && Number.isInteger(frame.error.code))) return;
     const signal = envelope(frame,0);
     if (signal || exit === 0 || frame.ok === true || frame.success === true || frame.isError === false) return signal;

@@ -1880,7 +1880,7 @@
         "message_id": "om_card_1",
         "chat_id": "oc_example",
         "run_id": null,
-        "purpose": "card",
+        "purpose": "ephemeral",
         "bot": "main"
       }
     ],
@@ -2127,7 +2127,7 @@
         "message_id": "om_card_1",
         "chat_id": "oc_example",
         "run_id": null,
-        "purpose": "card",
+        "purpose": "ephemeral",
         "bot": "main"
       }
     ],
@@ -2404,7 +2404,7 @@
         "message_id": "om_card_1",
         "chat_id": "oc_example",
         "run_id": null,
-        "purpose": "card",
+        "purpose": "ephemeral",
         "bot": "main"
       }
     ],
@@ -2630,7 +2630,7 @@
         "message_id": "om_card_1",
         "chat_id": "oc_example",
         "run_id": null,
-        "purpose": "card",
+        "purpose": "ephemeral",
         "bot": "main"
       }
     ],
@@ -3478,7 +3478,7 @@
         "message_id": "om_card_1",
         "chat_id": "oc_example",
         "run_id": null,
-        "purpose": "card",
+        "purpose": "ephemeral",
         "bot": "helper"
       }
     ],
@@ -3917,7 +3917,7 @@
         "message_id": "om_card_1",
         "chat_id": "oc_example",
         "run_id": null,
-        "purpose": "card",
+        "purpose": "ephemeral",
         "bot": "helper"
       }
     ],
@@ -4929,7 +4929,7 @@
         "message_id": "om_card_1",
         "chat_id": "oc_example",
         "run_id": null,
-        "purpose": "card",
+        "purpose": "ephemeral",
         "bot": "main"
       }
     ],
@@ -6184,14 +6184,14 @@
         "message_id": "om_card_1",
         "chat_id": "oc_example",
         "run_id": null,
-        "purpose": "card",
+        "purpose": "ephemeral",
         "bot": "main"
       },
       {
         "message_id": "om_card_2",
         "chat_id": "oc_example",
         "run_id": null,
-        "purpose": "card",
+        "purpose": "ephemeral",
         "bot": "main"
       }
     ],
@@ -6496,7 +6496,7 @@
         "message_id": "om_card_1",
         "chat_id": "oc_example",
         "run_id": null,
-        "purpose": "card",
+        "purpose": "ephemeral",
         "bot": "main"
       }
     ],
@@ -7845,7 +7845,7 @@
         "message_id": "om_card_1",
         "chat_id": "oc_example",
         "run_id": null,
-        "purpose": "card",
+        "purpose": "ephemeral",
         "bot": "main"
       },
       {
@@ -8255,7 +8255,7 @@
         "message_id": "om_card_1",
         "chat_id": "oc_example",
         "run_id": null,
-        "purpose": "card",
+        "purpose": "ephemeral",
         "bot": "main"
       }
     ],
@@ -8728,7 +8728,7 @@
         "message_id": "om_card_1",
         "chat_id": "oc_example",
         "run_id": null,
-        "purpose": "card",
+        "purpose": "ephemeral",
         "bot": "main"
       }
     ],
@@ -9228,7 +9228,7 @@
         "message_id": "om_card_1",
         "chat_id": "oc_example",
         "run_id": null,
-        "purpose": "card",
+        "purpose": "ephemeral",
         "bot": "main"
       }
     ],
@@ -9472,7 +9472,7 @@
         "message_id": "om_card_1",
         "chat_id": "oc_example",
         "run_id": null,
-        "purpose": "card",
+        "purpose": "ephemeral",
         "bot": "main"
       }
     ],

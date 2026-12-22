@@ -623,6 +623,8 @@ async function onComment(app: App, bot: string, data: any) {
     /* Title and link stay unknown: the comment still counts. */
   }
   const source = sourceFor(app, token);
+  // A comment on a document only a rule watches has no source: the subscription's space files it, as edits do.
+  const subSpace = source ? null : one<{ space_id: string | null }>(app.db, "select space_id from lark_doc_subscriptions where file_token = ?", token)?.space_id ?? null;
   const author = from ? await personOf(app, bot, from) : null;
   const owner = await whoIsOwner(app);
   const names = await Promise.all(mentioned.map(async (id) => (await personOf(app, bot, id)).name));
@@ -630,7 +632,7 @@ async function onComment(app: App, bot: string, data: any) {
     key: `doc-comment:${commentId}:${data.reply_id ?? ""}`,
     kind: "doc",
     at: now(),
-    doc: { token, type, title: title || source?.title || "", url: url || (source ? json<{ url?: string }>(source.meta, {}).url ?? source.uri : ""), ...(source ? { location: locationOf(source.meta), space: source.space_id, sourceId: source.id } : {}) },
+    doc: { token, type, title: title || source?.title || "", url: url || (source ? json<{ url?: string }>(source.meta, {}).url ?? source.uri : ""), ...(source ? { location: locationOf(source.meta), space: source.space_id, sourceId: source.id } : subSpace ? { space: subSpace } : {}) },
     change: {
       kind: "comment",
       text: truncate(text.trim(), TEXT_MAX),

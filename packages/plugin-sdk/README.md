@@ -182,7 +182,7 @@ const checks: PluginSlotBlock<Checks> = {
 - `outcome(call, ctx)`：每次执行结束后判断它为什么失败，返回 `{ reason: "denied" | "expired" | "unauthenticated" | "failed" | "ok", applyUrl?, resource?, why? }`，或 `null` 表示没意见。输出是纯文字、跨行 JSON 还是链接放在自定义字段里，都由你的代码读。助手报告这条命令为什么失败时会再调一次，`call.reported` 里是助手的说法：可以确认、改判、换链接，或返回 `failed` 说明其他原因。首次判断就返回 `failed` 和 `why` 时，omem 会把说明附在用自己账号执行的命令输出后。只写安全的处理建议，不带凭据或原始输出。
 - `memberCommandEnv(ctx, argv)` 在命令获准后为选中的成员提供登录变量。只返回 `loginEnv` 声明的键；值只给执行进程。先检查 `api.supportsMemberCommandEnv`；如果变量名是新版才支持的，用 `api.acceptsCommandLoginEnv?.(key)` 确认宿主能登记它（如 `ACME_USER_JWT`）。给短期令牌时按完整参数限制用途，避免工具读取任意配置或把令牌发往别的地址。
 - 宿主声明 `api.supportsOwnerCommandEnv` 时，可以给需要本机登录的查询另写 `ownerCommandEnv(ctx, argv)`。本人自己查询或宿主按出借规则选中本人时才取值。和成员回调一样，先核对完整参数，只返回 `loginEnv` 声明的键。不要在成员回调里自行切换到本机账号。
-- `outcomes`：旧的快捷写法，几条 JSON 字段匹配；没有 `outcome` 或它返回 `null` 时才看。
+- `outcomes`：旧的快捷写法，几条 JSON 字段匹配；没有 `outcome` 或它返回 `null` 时才看。`outcomes.applyHosts` 可以写申请链接允许的域名（`example.com`、`*.example.com`）：从命令输出、助手报告里读到的其他域名的链接不会给人看；`outcome` 自己返回的链接不受限。
 - `replay`：可选，告诉评测怎么比对命令录像、什么时候可以重查。
 
 **给成员提供下载源**。在 `api.supportsDownloads` 为真时，凭据可在 `provides.downloads` 里登记多个 `CredentialDownload`。下面的例子只允许读取一个包的索引和安装包，登录过程已经把这名成员的令牌存入 `ctx.secret`。

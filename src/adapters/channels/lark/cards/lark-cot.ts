@@ -4,7 +4,7 @@ import { larkClientFor } from "../messages/lark-send.ts";
 import type { App } from "../../../../core/app.ts";
 import { setRunOutput } from "../../../../kernel/agent/run/runs.ts";
 import type { EventEmitter } from "node:events";
-import { recordLarkSent } from "./lark-feedback.ts";
+import { insertLarkSent } from "./sent-rows.ts";
 import { one, run } from "../../../../core/db.ts";
 
 /**
@@ -376,7 +376,7 @@ async function pump(app: App, runId: string, st: State) {
       await createBubble(st);
       rememberOpen(app, runId, st);
       if (st.messageId && app.db) {
-        try { recordLarkSent(app, { messageId: st.messageId, chatId: st.chatId, runId, bot: st.bot, purpose: "progress" }); }
+        try { insertLarkSent(app, { messageId: st.messageId, chatId: st.chatId, runId, bot: st.bot, purpose: "progress" }); }
         catch (e) { console.warn(`[omem] 记录飞书思考气泡失败：${(e as Error).message}`); }
       }
       if (st.recalling) return;

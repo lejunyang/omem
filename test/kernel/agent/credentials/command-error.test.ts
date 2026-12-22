@@ -38,3 +38,12 @@ it("does not search success results, nested data/arrays, untrusted URL fields or
   expect(outputFrame(mcp({code:"NoPermission"})+"\n{\n")).toBeUndefined();
   expect(commandError("a".repeat(21000)+mcp({code:"NoPermission"}),1)).toBeUndefined();
 });
+it("a successful command's own rows saying a job failed are data, not the call failing", () => {
+  expect(commandError(JSON.stringify({id:"job-1",status:"failed",name:"nightly"}),0)).toBeUndefined();
+  expect(commandError('{"ts":1,"status":"ok"}\n{"ts":2,"status":"error","message":"permission denied for table x"}',0)).toBeUndefined();
+  expect(commandError('{"status":"error","error":{"message":"permission denied"}}',0)).toMatchObject({reason:"denied"});
+});
+it("an HTTP 400 error object whose own message says access was denied is a denial", () => {
+  expect(commandError('{"ok":false,"error":{"status":400,"message":"permission denied: apply for permission: '+link+'"}}',1)).toMatchObject({reason:"denied",applyUrl:link});
+  expect(commandError('{"ok":false,"error":{"status":400,"message":"invalid page size"}}',1)).toMatchObject({reason:"failed",definitive:true});
+});

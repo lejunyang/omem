@@ -136,7 +136,9 @@ export function meetingFromOk(r: Pick<Rule, "trigger">, e: RuleEvent) {
  */
 function inScope(app: App, r: Rule, e: RuleEvent) {
   if (r.spaceId && e.chat && r.spaceId !== hostCaptureSpace(app, "lark", e.chat.id)) return false;
-  if (r.spaceId && e.doc && r.spaceId !== e.doc.space) return false;
+  // A document with no known space reaches a space rule only when the rule names that document itself
+  // (its links are checked below); otherwise space rules see only documents filed in their space.
+  if (r.spaceId && e.doc && r.spaceId !== e.doc.space && (e.doc.space || !r.trigger.docs?.length)) return false;
   if (e.object) {
     // Which changes: the status (the default, and what rules before “有更新” meant), a new revision, or both.
     if (!(r.trigger.objectChanges ?? ["status"]).includes(e.object.change ?? "status")) return false;

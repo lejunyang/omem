@@ -42,7 +42,8 @@ it("留下了什么按提议日期和空间列出可见的重复页合并提议�
       ]);
     }
     app.config.members.ownerSeesPersonal = false;
-    expect(metrics(personalSpaceId(member.id))).toEqual([]);
+    // A space the owner may not read is refused, not shown as empty (insights/counting.ts).
+    expect(() => metrics(personalSpaceId(member.id))).toThrow(/阅读权限/);
     expect(metrics().map(m => m.value)).toEqual([2, 1, 1]);
   } finally {
     app.db.close();

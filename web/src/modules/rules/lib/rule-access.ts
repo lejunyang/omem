@@ -11,10 +11,13 @@ export function ruleAccess() {
   const globalEdit = globalView && hasCap("rules.edit");
   // Unknown capabilities on a pre-capabilities server fall back to membership in lib/caps.
   const inSpace = (cap: string) => signedIn && !!me?.spaceCaps && !!state.space && capIn(cap, state.space);
-  const spaceEdit = inSpace("rules.space.edit");
+  // Shared rules live in shared spaces only (loops/rules/access.ts sharedRuleGrant), not personal or worktree ones.
+  const kind = state.spaces.find((s) => s.id === state.space)?.kind;
+  const shared = kind !== "personal" && kind !== "worktree";
+  const spaceEdit = shared && inSpace("rules.space.edit");
   return {
     globalView, globalEdit, spaceEdit,
-    shared: globalView || inSpace("rules.space.view") || spaceEdit,
+    shared: globalView || (shared && inSpace("rules.space.view")) || spaceEdit,
     personal: signedIn && !!me?.caps?.includes("rules.own"),
     wakes: signedIn,
   };

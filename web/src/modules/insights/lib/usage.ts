@@ -8,7 +8,7 @@ type Totals = {
 };
 export type UsageMember = Totals & { name: string; manualRootAsks?: number; activeDays?: number };
 export type Usage = {
-  scope: "self" | "all"; from: string; to: string; timezone: string; canViewAll: boolean;
+  scope: "self" | "all"; from: string; to: string; timezone: string; canViewAll: boolean; canViewMembers?: boolean;
   totals: Totals;
   activity?: {
     membersWithRuns: number; activeMembers: number; manualRootAsks: number;
@@ -40,12 +40,14 @@ export function useUsage(route: { query: Record<string, unknown> }, request: (ur
   const error = ref("");
   const retry = ref(0);
   const denied = ref(false);
-  const canViewAll = computed(() => !!accessKey() && hasCap("insights.all.view") && !denied.value);
+  const canViewAll = computed(() => !!accessKey() && (hasCap("insights.all.view") || hasCap("insights.team.view")) && !denied.value);
+  // The team grant sees totals only: no member rows and no role filter (loops/insights/usage.ts).
+  const canViewMembers = computed(() => canViewAll.value && hasCap("insights.all.view"));
   const scope = computed(() => route.query.scope === "all" && canViewAll.value ? "all" : "self");
   const from = computed(() => dateParam(route.query.from));
   const to = computed(() => dateParam(route.query.to));
   const space = computed(() => textParam(route.query.space));
-  const role = computed(() => scope.value === "all" ? textParam(route.query.role) : "");
+  const role = computed(() => scope.value === "all" && canViewMembers.value ? textParam(route.query.role) : "");
   watch([scope, from, to, space, role, retry, accessKey, () => moduleOn("insights")], async ([requested, start, end, spaceId, currentRole], _, onCleanup) => {
     let current = true;
     onCleanup(() => { current = false; });
@@ -74,5 +76,5 @@ export function useUsage(route: { query: Record<string, unknown> }, request: (ur
       else error.value = (e as Error).message;
     }
   }, { immediate: true });
-  return { scope, canViewAll, from, to, space, role, report, error, retry };
+  return { scope, canViewAll, canViewMembers, from, to, space, role, report, error, retry };
 }

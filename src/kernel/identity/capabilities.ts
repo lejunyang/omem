@@ -17,7 +17,7 @@ const coreDefinitions = {
   ...settingsDefinitions,
   "settings.members.view": ["global", "查看成员设置", "查看成员配置和登录方式；不开放成员名单、邀请和权限管理"],
   "settings.members.edit": ["global", "修改成员设置", "修改可委派的成员配置；不能借此管理成员、修改登录方式或主人专属设置"],
-  "sources.digest": ["space", "整理已有材料", "在获准的空间内整理已经采集的材料，不含导入和修改其他空间", { denyOnMirror: true }],
+  "sources.digest": ["space", "整理已有材料", "在获准的空间内整理已经采集的材料，不含导入和修改其他空间；还要这个空间的看材料和空间角色里的写记忆和事项，分级另要改材料", { denyOnMirror: true }],
   "schedules.run": ["global", "立即执行实例定时任务", "手动触发实例的定时任务；不同于运行自己的任务", { explicitOnly: true }],
   "work.view": ["space", "看工作线", "看本人的工作线、变化和下一步"],
   "items.view": ["space", "看事项", "看共享空间里其他人的事项和进展"],
