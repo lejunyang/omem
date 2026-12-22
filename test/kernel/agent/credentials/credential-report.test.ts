@@ -202,6 +202,38 @@ it("只有 Agent 说登录过期、插件的登录检查说有效：不标过期
   expect(credentialHold(app, "reader", kind).state).toBe("expired");
 });
 
+it("成员报告登录过期但复查异常：不把旧缓存当新结论，不发通知，不用别人的登录重查", async () => {
+  app.config.credentials.ownerFallback = true;
+  const check = vi.fn<NonNullable<CredentialDef["check"]>>(async () => { throw new Error("probe offline"); });
+  drop();
+  drop = registerCredential("fixture", { id: "account", name: "示例账号", login: waitingLogin, check,
+    provides: { commands: [{ name, readOnly: [{ subcommand: ["show"] }] }] } }, () => ({}), app);
+  await outcome(read, 1, "token invalid for this endpoint");
+  const out = await report(read, { kind: "expired" });
+  expect(check).toHaveBeenCalledTimes(1);
+  expect(check.mock.calls[0]![0].home).toBe(accountHome(app, "reader"));
+  expect(out.isError).toBe(false);
+  expect(out.text).not.toMatch(/已按登录过期处理|是有效的|重查的结果/);
+  expect(credentialHold(app, "reader", kind).state).toBe("logged-in");
+  expect(credentialWaits(app, "reader", kind)).toHaveLength(0);
+  expect(notes()).toEqual([]);
+  expect(all(app.db, "select 1 from audit_events where action = 'credentials.command'")).toHaveLength(0);
+});
+
+it("成员的短期令牌被命令拒绝，优先续签而不是以登录检查或通知替代续签", async () => {
+  const check = vi.fn<NonNullable<CredentialDef["check"]>>(async () => ({ state: "ok" }));
+  const refresh = vi.fn<NonNullable<CredentialDef["refresh"]>>(async () => ({ expiresAt: Date.now() + 86_400_000 }));
+  drop();
+  drop = registerCredential("fixture", { id: "account", name: "示例账号", login: waitingLogin, check, refresh,
+    provides: { commands: [{ name, outcomes: { expired: [{ json: "$.status", equals: 401 }] } }] } }, () => ({}), app);
+  const refused = await outcome(read, 1, '{"status":401}');
+  expect(refused.reason).toBe("expired");
+  expect(refused.notice).toContain("自动续签");
+  expect(credentialHold(app, "reader", kind)).toMatchObject({ state: "logged-in", error: expect.stringContaining("正在重试续签") });
+  expect(check).not.toHaveBeenCalled();
+  expect(notes()).toEqual([]);
+});
+
 it("凭据写入失败只检查本次命令用过的本人凭据，不靠报告发起登录或授权", async () => {
   const check = vi.fn(async () => ({ state: "ok" as const }));
   drop();

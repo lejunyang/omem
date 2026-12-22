@@ -52,7 +52,8 @@ export type CredentialContext = {
  *
  * `credential` (under `unauthenticated` or `expired`, hosts with `supportsOutcomeCredential`): the login that is
  * missing is another credential of the same plugin (its `id`), not the one providing the command — a tool that
- * needs a second sign-in for some features. omem expires and starts that login, and the person is sent its link.
+ * needs a second sign-in for some features. Its own check, when available, verifies the failure for the holder
+ * before requesting sign-in. Renewable member access tokens go through renewal first.
  */
 type OutcomeLogin = { credential?: string };
 export type CredentialOutcome = OutcomeLogin & ({ json: string; equals: unknown } | { json: string; present: true } | { json: string; contains: string });

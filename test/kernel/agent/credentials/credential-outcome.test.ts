@@ -1,11 +1,13 @@
 import { spawn } from "node:child_process";
 import { existsSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { delimiter, join } from "node:path";
-import { expect, it } from "vitest";
+import type { CredentialDef } from "../../../../packages/plugin-sdk/credential.ts";
+import { expect, it, vi } from "vitest";
 import { commandGateDir, gatePaths, withGatePath } from "../../../../src/kernel/agent/commands/command-gate.ts";
-import { credentialHold, inviteCredential, registerCredential } from "../../../../src/kernel/agent/credentials/credentials.ts";
+import { checkCredential, credentialHold, inviteCredential, registerCredential } from "../../../../src/kernel/agent/credentials/credentials.ts";
 import { requireCredential } from "../../../../src/kernel/agent/credentials/credential-registry.ts";
 import { classifyFailure, commandResource, commandWords, credentialOutcome, troubleLogin } from "../../../../src/kernel/agent/credentials/credential-outcome.ts";
+import { credentialWaits } from "../../../../src/kernel/agent/credentials/credential-wait.ts";
 import { whoCan } from "../../../../src/kernel/agent/credentials/credential-access.ts";
 import { issueToolToken, revokeToolToken } from "../../../../src/agents/tools.ts";
 import { createRun } from "../../../../src/kernel/agent/run/runs.ts";
@@ -18,7 +20,7 @@ import { testApp } from "../../../helpers.ts";
 const name = "sample-cli", kind = "fixture:login";
 const command = { name, readOnly: [{ subcommand: ["show"] }],
   resource: [{ match: { subcommand: ["show"], options: { project: true } }, key: "project:{option.project}" }],
-  outcomes: { denied: [{ json: "$.status", equals: 403 }], expired: [{ json: "$.code", equals: "OLD" }],
+  outcomes: { denied: [{ json: "$.status", equals: 403 }], expired: [{ json: "$.code", equals: "OLD" }, { json: "$.status", equals: 401 }],
     unauthenticated: [{ json: "$.code", equals: "LOGIN" }], applyUrl: "$.links[0]" } };
 it("按声明顺序识别整段或最后一行 JSON 对象，缺参数时不产生资源", () => {
   for (const output of ['{\n"status":403,\n"code":"OLD"}', 'log\n{"code":"OLD"}\n{"status":403,"code":"OLD"}\ntrailer']) {
@@ -61,7 +63,9 @@ it("通过运行令牌上报本机命令，保留输出和退出码，离线只�
   const server = await startServer(app, { port: 0, host: "127.0.0.1", quiet: true });
   const runId = createRun(app, { userId: "owner", kind: "ask", spaceId: "personal", title: "示例", input: {} }).id;
   const token = issueToolToken({ userId: "owner", actor: "agent", runId, spaceId: "personal", spaces: [], tools: new Set() });
-  const drop = registerCredential("fixture", { id: "login", name: "示例凭据", provides: { commands: [command] }, async login() { return { user: "sample" }; } }, () => ({}), app);
+  const check = vi.fn<NonNullable<CredentialDef["check"]>>()
+    .mockResolvedValue({ state: "ok", user: "sample" });
+  const drop = registerCredential("fixture", { id: "login", name: "示例凭据", provides: { commands: [command] }, check, async login() { return { user: "sample" }; } }, () => ({}), app);
   const dir = join(app.home, "commands");
   mkdirSync(dir);
   const win = process.platform === "win32";
@@ -78,6 +82,9 @@ if (mode === 'denied') {
   console.error('ready-err');
   process.stdin.once('data', () => { console.log('complete'); process.stdin.destroy(); });
   setTimeout(() => process.exit(9), 3000).unref();
+} else if (mode === 'gateway') {
+  console.error(JSON.stringify({ status: 401, message: "endpoint refused this request" }));
+  process.exitCode = 4;
 } else if (mode === 'expired' || mode === 'missing') {
   console.log(JSON.stringify({ code: mode === 'expired' ? 'OLD' : 'LOGIN' }));
   process.exitCode = 4;
@@ -114,7 +121,28 @@ if (mode === 'denied') {
     expect(await whoCan(app, "owner", runId, "project:denied", kind)).toMatchObject({ denied: [{ name: "本人" }], applyUrl: "https://example.test/apply" });
     expect((await invoke(["show", "--project", "ok"])).code).toBe(0);
     expect((await whoCan(app, "owner", runId, "project:ok", kind)).allowed).toHaveLength(1);
-    for (const reason of ["missing", "expired"]) {
+    await checkCredential(app, "owner", kind, { remind: false });
+    check.mockClear();
+    // The same endpoint rejecting two calls doesn't invalidate the shared login.
+    for (let i = 0; i < 2; i++) {
+      const refused = await invoke(["show", "--project", "gateway"]);
+      expect(refused.code).toBe(4);
+      expect(refused.err).toContain("endpoint refused this request");
+      expect(refused.err).not.toContain("[omem] 登录过期");
+    }
+    expect(check).toHaveBeenCalledTimes(2);
+    expect(credentialHold(app, "owner", kind).state).toBe("logged-in");
+    // A broken probe isn't confirmation of health or expiry, even with a prior healthy cache.
+    check.mockRejectedValueOnce(new Error("status probe offline"));
+    const unknown = await invoke(["show", "--project", "gateway"]);
+    expect(unknown.code).toBe(4);
+    expect(unknown.err).toContain("endpoint refused this request");
+    expect(unknown.err).not.toContain("登录有效");
+    expect(credentialHold(app, "owner", kind).state).toBe("logged-in");
+    expect(all(app.db, "select id from notifications where user_id='owner'")).toHaveLength(0);
+    expect(credentialWaits(app, "owner", kind)).toHaveLength(0);
+    for (const reason of ["expired", "missing"] as const) {
+      check.mockResolvedValueOnce({ state: reason });
       expect((await invoke(["show", "--project", reason])).code).toBe(4);
       expect(credentialHold(app, "owner", kind)).toMatchObject({ state: "expired", notified: { expired: expect.any(String) } });
     }
@@ -182,16 +210,31 @@ it("失败指向插件的另一个凭据时，过期和登录提醒落在那个�
   expect(classifyFailure(second, '{"code":"LOGIN"}')).toEqual({ reason: "unauthenticated", applyUrl: null });
   expect(() => registerCredential("fixture", { id: "bad", name: "示例", login: async () => ({ user: "x" }),
     provides: { commands: [{ name, outcomes: { denied: [{ json: "$.code", equals: "X", credential: "session" }] } }] } })).toThrow();
-  const dropLogin = registerCredential("fixture", { id: "login", name: "示例凭据", provides: { commands: [second] }, async login() { return { user: "sample" }; } }, () => ({}), app);
-  const dropSession = registerCredential("fixture", { id: "session", name: "示例会话", provides: {}, async login() { return { user: "sample" }; } }, () => ({}), app);
+  const checkLogin = vi.fn(async () => ({ state: "expired" as const }));
+  const checkSession = vi.fn<NonNullable<CredentialDef["check"]>>()
+    .mockResolvedValueOnce({ state: "ok", user: "sample" })
+    .mockResolvedValueOnce({ state: "missing" });
+  const dropLogin = registerCredential("fixture", { id: "login", name: "示例凭据", provides: { commands: [second] }, check: checkLogin, async login() { return { user: "sample" }; } }, () => ({}), app);
+  const dropSession = registerCredential("fixture", { id: "session", name: "示例会话", provides: {}, check: checkSession, async login() { return { user: "sample" }; } }, () => ({}), app);
   const runId = createRun(app, { userId: "owner", kind: "ask", spaceId: "personal", title: "示例", input: {} }).id;
   try {
-    const result = await credentialOutcome(app, "owner", runId, { command: name, args: ["show"], code: 4, output: '{"code":"SESSION"}' });
+    const call = { command: name, args: ["show"], code: 4, output: '{"code":"SESSION"}' };
+    const healthy = await credentialOutcome(app, "owner", runId, call);
+    expect(healthy.reason).toBe("failed");
+    expect(checkSession).toHaveBeenCalledTimes(1);
+    expect(checkLogin).not.toHaveBeenCalled();
+    expect(all(app.db, "select id from notifications")).toHaveLength(0);
+    const result = await credentialOutcome(app, "owner", runId, call);
     expect(result).toMatchObject({ reason: "unauthenticated", login: { kind: "fixture:session" } });
     expect(result).not.toHaveProperty("credential");
     expect(credentialHold(app, "owner", "fixture:session").state).toBe("expired");
     expect(credentialHold(app, "owner", kind).state).not.toBe("expired");
-    // An id the plugin did not register: the command's own login, as before.
+    // A reference to an unregistered second login must never expire the primary one.
+    dropSession();
+    expect(await credentialOutcome(app, "owner", runId, call)).toMatchObject({ reason: "failed" });
+    expect(checkLogin).not.toHaveBeenCalled();
+    expect(credentialHold(app, "owner", kind).state).not.toBe("expired");
+    // The lookup used to choose a candidate alone is not confirmation of the failed identity.
     expect(troubleLogin(requireCredential(kind), { reason: "unauthenticated", credential: "other" }).kind).toBe(kind);
     expect(troubleLogin(requireCredential(kind), { reason: "denied", credential: "session" }).kind).toBe(kind);
   } finally { dropSession(); dropLogin(); app.db.close(); rmSync(app.home, { recursive: true, force: true }); }

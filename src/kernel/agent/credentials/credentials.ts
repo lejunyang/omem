@@ -1,3 +1,4 @@
+import { checkResult, loginResult, outcomeVerdictSchema, refreshResult, stepSchema, verdictSchema } from "./credential-schemas.ts";
 import { randomUUID } from "node:crypto";
 import { existsSync, statSync } from "node:fs";
 import { homedir } from "node:os";
@@ -29,11 +30,6 @@ const REFRESH_REJECTED = "续签凭据已失效，需要重新授权";
  * what is on disk (the owner's) cannot see that, so it does not undo it unless the login changed.
  */
 const COMMAND_EXPIRED = "命令报告登录已失效，需要重新登录";
-const loginResult = z.object({ user: z.string().trim().min(1).max(200), expiresAt: z.number().finite().positive().optional() }).strict();
-const refreshResult = loginResult.omit({ user: true });
-// `expiresAt: null`: no expiry worth showing (the tool renews a short-lived token itself); left out keeps the one known.
-const checkResult = refreshResult.extend({ state: z.enum(["ok", "expired", "missing"]), user: z.string().trim().min(1).max(200).optional(),
-  expiresAt: z.number().finite().positive().nullable().optional() });
 const sharingSchema = z.object({ scope: z.enum(["self", "members", "all"]), members: z.array(z.string()).max(200).default([]) }).strict();
 export type CredentialSharing = z.infer<typeof sharingSchema>;
 type Provision = { backends: string[]; commands: string[]; paths: string[] };
@@ -228,13 +224,6 @@ function precheckSubject(app: App, user: string, kind: string) {
   const email = findUser(app, user)?.email ?? undefined;
   return { ...(account ? { account } : {}), ...(email ? { email } : {}) };
 }
-const verdictSchema = z.object({
-  action: z.enum(["allow", "approve", "deny", "log"]), title: z.string().max(300).optional(),
-  reason: z.string().max(1000).optional(), approver: z.enum(["caller", "owner"]).optional(), key: z.string().min(1).max(1024).optional(),
-  askEffect: z.boolean().optional(),
-  remember: z.object({ setting: z.string().min(1).max(64), value: z.string().min(1).max(300).regex(/^\S+$/), label: z.string().min(1).max(40).optional() }).strict().optional(),
-}).strict().nullable();
-
 export async function judgeCredential(app: App, method: CredentialMethod, judge: NonNullable<CredentialCommand["judge"]>, call: CommandJudgeCall): Promise<CommandVerdict | null> {
   try {
     return await timed(method, 3000, async signal =>
@@ -282,12 +271,6 @@ export async function readOnlyCredentialCall(app: App, method: CredentialMethod,
   }
 }
 
-const outcomeVerdictSchema = z.object({
-  reason: z.enum(["denied", "expired", "unauthenticated", "failed", "ok"]),
-  applyUrl: z.string().max(2000).optional(), resource: z.string().min(1).max(1024).optional(), why: z.string().max(400).optional(),
-  credential: z.string().regex(/^[a-z][a-z0-9-]{0,31}$/).optional(),
-}).strip().nullable();
-
 /**
  * A plugin's own judgement of a finished call (`outcome`), in the context of the login that ran it, run
  * like `judge` and `readOnlyCall`. Anything that goes wrong (an exception, a timeout, an invalid answer) is
@@ -333,20 +316,41 @@ function reminder(app: App, id: string, m: CredentialMethod, state: "expired" | 
     link: startable ? loginLink(m.kind) : "#/account" });
   save(app, id, m.kind, { ...hold, notified: { ...hold.notified, [state]: today } });
 }
-/** `remind` false: the caller asks them itself (inviteCredential), with the login link. */
-export function expireCommandCredential(app: App, id: string, m: CredentialMethod, remind = true) {
-  const key = keyOf(app, id, m.kind), reported = Date.now();
+/** A command can lose access without the holder losing their login. Only call onConfirmed under
+ * the holder's lifecycle lock, after a fresh check (when declared), and never for a replaced login.
+ * A boolean instead of the callback is for callers that have already established expiry. */
+export function expireCommandCredential(app: App, id: string, m: CredentialMethod,
+  onConfirmed: boolean | ((renews: boolean) => boolean) = true, reported = Date.now()) {
+  const key = keyOf(app, id, m.kind), verify = typeof onConfirmed === "function";
+  const changed = () => m.signal.aborted || (loginChangedAt.get(key) ?? 0) >= reported || (verify && logins.has(key));
+  if (changed()) return Promise.resolve("changed" as const);
   return serial(key, async () => {
-    const hold = credentialHold(app, id, m.kind);
-    // A login that finished after the command failed replaced the login it failed with.
-    if (!canCheck(id, hold.state) || hold.error === REFRESH_REJECTED || m.signal.aborted || (loggedInAt.get(key) ?? 0) >= reported) return;
-    if (renewableLogin(id, m, hold)) {
+    if (changed()) return "changed" as const;
+    let hold = credentialHold(app, id, m.kind);
+    const renews = renewableLogin(id, m, hold);
+    // A rejected renewal is conclusive. A renewable access token, on the other hand, needs the
+    // existing renewal path, not a local-file check or a request to sign in again.
+    if (verify && !renews && hold.error !== REFRESH_REJECTED && m.check && canCheck(id, hold.state)) {
+      try {
+        const fresh = checkResult.parse(await timed(m, 3000, signal => m.check!(context(app, id, m, signal, "check"))));
+        if (changed()) return "changed" as const;
+        if (fresh.state === "ok" && (fresh.expiresAt ?? Infinity) > Date.now()) {
+          if (fresh.expiresAt === undefined && (hold.expiresAt ?? Infinity) <= Date.now()) return "unknown" as const;
+          return "valid" as const;
+        }
+      } catch { return "unknown" as const; }
+      hold = credentialHold(app, id, m.kind);
+    }
+    const remind = verify ? onConfirmed(renews) : onConfirmed;
+    if (!canCheck(id, hold.state) || hold.error === REFRESH_REJECTED) return "confirmed" as const;
+    if (renews) {
       if (!credentialRefreshPending(id, m, hold) || (hold.expiresAt ?? Infinity) > Date.now())
         retryRefresh(app, id, m, hold, "命令报告访问令牌不可用", true);
-      return;
+    } else {
+      save(app, id, m.kind, { ...hold, state: "expired", refreshAt: undefined, error: COMMAND_EXPIRED });
+      if (remind) reminder(app, id, m, "expired");
     }
-    save(app, id, m.kind, { ...hold, state: "expired", refreshAt: undefined, error: COMMAND_EXPIRED });
-    if (remind) reminder(app, id, m, "expired");
+    return "confirmed" as const;
   });
 }
 /**
@@ -405,19 +409,11 @@ type LoginReply = { url?: string; code?: string; done?: boolean; page?: true };
 type Question = { id: string; prompt: CredentialPrompt; answer(value: string): void; fail(e: Error): void };
 type Pending = { method: CredentialMethod; abort: AbortController; signal?: AbortSignal; reply: Promise<LoginReply>; url?: string; code?: string; text?: string;
   question?: Question; notice?: string; noticeLink?: string };
-const promptSchema = z.object({
-  label: z.string().trim().min(1).max(80), hint: z.string().max(500).optional(), placeholder: z.string().max(120).optional(),
-  secret: z.boolean().optional(),
-  choices: z.array(z.object({ value: z.string().min(1).max(64), label: z.string().trim().min(1).max(60), hint: z.string().max(200).optional() }).strict())
-    .min(1).max(8).refine(c => new Set(c.map(o => o.value)).size === c.length, "选项的值不能重复").optional(),
-});
-const stepSchema = z.object({ url: z.httpUrl().max(2000).optional(), code: z.string().max(64).optional(), text: z.string().max(4000).optional(),
-  input: promptSchema.optional() }).refine(s => s.url || s.text || s.input, "登录的一步至少要有链接、文字或输入");
 /** What a person may type into a login's question: one line, at most 8 KB. */
 const ANSWER_MAX = 8192;
 const logins = new Map<string, Pending>();
-/** When each hold last received a login through omem (expireCommandCredential). */
-const loggedInAt = new Map<string, number>();
+/** Last replacement or removal: a failure from an earlier login cannot invalidate its successor. */
+const loginChangedAt = new Map<string, number>();
 /** `why`: said before the link when omem starts the login on its own (inviteCredential). */
 export function startCredentialLogin(app: App, id: string, kind: string, why?: string, notifyPrivate = true): Promise<LoginReply> {
   const m = requireCredential(kind);
@@ -483,7 +479,7 @@ export function startCredentialLogin(app: App, id: string, kind: string, why?: s
         refreshAt: owner ? undefined : refreshAt(m, result.expiresAt), checkedAt: now(), checkedDay: day(app), error: undefined,
         // The day of this login: its reminders follow for two weeks even before a command uses it (idleHold).
         notified: { login: day(app) } });
-      loggedInAt.set(key, Date.now());
+      loginChangedAt.set(key, Date.now());
       settleLoginCard(app, id, m, p, "done");
       remindHold(app, id, m);
       credentialReady(app, id, kind, m.name);
@@ -568,7 +564,7 @@ export function refreshCredential(app: App, id: string, kind: string) {
           save(app, id, kind, { ...hold, notified, state: "expired", refreshAt: undefined, error: REFRESH_REJECTED, checkedAt: now() });
         } else {
           save(app, id, kind, { ...hold, ...result, suppliedBackends: m.provides.backends, expiresAt: result.expiresAt, refreshAt: refreshAt(m, result.expiresAt), checkedAt: now(), error: undefined });
-          loggedInAt.set(keyOf(app, id, kind), Date.now());
+          loginChangedAt.set(keyOf(app, id, kind), Date.now());
           recovered = credentialRefreshPending(id, m, hold);
         }
       } else if (s.expiresAt !== undefined && s.expiresAt <= Date.now()) save(app, id, kind, { ...credentialHold(app, id, kind), state: "expired", refreshAt: undefined });
@@ -685,6 +681,7 @@ export function logoutCredential(app: App, id: string, kind: string, actor = id)
     clearAccountPaths(app, id, hold.provision?.paths ?? [], { kind });
     const c = findConnection(app, id, secretProvider(kind)); if (c) deleteConnection(app, c.id);
     save(app, id, kind, { ...credentialHold(app, id, kind), state: "none", provision: undefined, suppliedBackends: [], user: undefined, expiresAt: undefined, refreshAt: undefined, checkedAt: now(), error: undefined });
+    loginChangedAt.set(key, Date.now());
     audit(app, actor, "credentials.logout", kind, { holder: id });
   });
 }
