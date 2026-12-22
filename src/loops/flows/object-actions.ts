@@ -127,7 +127,7 @@ export async function runObjectAction(app: App, itemId: string, id: string, acti
   try {
     const ctx: ToolContext = { app, runId: null, spaceId: item.spaceId, spaces: accessibleSpaces(app, userId), writable: [item.spaceId], tools: null, actor: "user", userId, objectAction: { item: itemId, object: id } };
     const out = await callTool(ctx, action.tool, { [action.arg ?? "key"]: r.key });
-    return { ok: !out.isError, message: out.text, object: objectView(app, id, true) };
+    return { ok: !out.isError, message: out.text, object: objectView(app, id, userId) };
   } finally {
     set.delete(lock);
   }
