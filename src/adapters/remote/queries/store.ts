@@ -50,7 +50,8 @@ export function addGrant(app: App, query: Query, input: NewGrant) {
   query.grants.push({ ...grant, id: randomUUID(), since, expires: since + days * 86400000, paused: false });
 }
 export type Change = { action: "add"; grant: NewGrant } | { action: "pause" | "resume" | "revoke"; grantId: string }
-  | { action: "mode"; grantId: string; since: number; mode: Grant["mode"] };
+  | { action: "mode"; grantId: string; since: number; mode: Grant["mode"] }
+  | { action: "audience"; grantId: string; since: number; audience: Grant["audience"] };
 export function changeGrant(app: App, userId: string, id: string, change: Change) {
   requireHostAccount(app, userId);
   tx(app.db, () => {
@@ -61,16 +62,16 @@ export function changeGrant(app: App, userId: string, id: string, change: Change
       const grant = query.grants.find(g => g.id === change.grantId);
       if (!grant) throw new HttpError(409, "授权已经改变，请刷新");
       if (change.action === "revoke") query.grants = query.grants.filter(g => g !== grant);
-      else if (change.action === "mode") {
+      else if (change.action === "mode" || change.action === "audience") {
         if (!active(grant) || grant.since !== change.since) throw new HttpError(409, "授权已经改变，请刷新");
-        if (change.mode === "auto" && app.config.credentials.lending !== "auto")
-          throw new HttpError(403, "当前的凭据出借设置不允许直接查询");
-        grant.mode = change.mode;
-        grant.since = Math.max(Date.now(), grant.since + 1);
-      } else {
-        grant.paused = change.action === "pause";
-        grant.since = Date.now();
-      }
+        if (change.action === "audience") grant.audience = change.audience;
+        else {
+          if (change.mode === "auto" && app.config.credentials.lending !== "auto")
+            throw new HttpError(403, "当前的凭据出借设置不允许直接查询");
+          grant.mode = change.mode;
+        }
+      } else grant.paused = change.action === "pause";
+      if (change.action !== "revoke") grant.since = Math.max(Date.now(), grant.since + 1);
     }
     setKv(app.db, prefix + id, JSON.stringify(query));
     audit(app, userId, "queries." + change.action, id, change);

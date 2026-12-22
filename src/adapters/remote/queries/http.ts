@@ -77,6 +77,7 @@ export function registerQueries(server: FastifyInstance, app: App, who: (req: Fa
     const change = q(z.union([
       z.strictObject({ action: z.literal("add"), grant: grantSchema }),
       z.strictObject({ action: z.literal("mode"), grantId: z.string().uuid(), since: z.number().int().positive(), mode: grantSchema.shape.mode }),
+      z.strictObject({ action: z.literal("audience"), grantId: z.string().uuid(), since: z.number().int().positive(), audience: grantSchema.shape.audience }),
       z.strictObject({ action: z.enum(["pause", "resume", "revoke"]), grantId: z.string().uuid() }),
     ]), req.body);
     changeGrant(app, who(req), idOf(req), change);

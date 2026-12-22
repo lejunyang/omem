@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import UiSelect from "../../../ui/UiSelect.vue";
 import UiSegmented from "../../../ui/UiSegmented.vue";
-import { choices, delivery, type Catalog, type Share } from "../lib/queries";
+import { choices, delivery, deliveryHint, type Catalog, type Share } from "../lib/queries";
 defineProps<{ data: Catalog }>();
 const share = defineModel<Share>({ required: true });
 </script>
@@ -19,9 +19,9 @@ const share = defineModel<Share>({ required: true });
       <UiSegmented v-if="data.lending === 'auto'" v-model="share.mode" aria-label="审批" :options="[{value:'confirm',label:'先问我'},{value:'auto',label:'直接查询'}]" />
       <span v-else class="muted">凭据出借设置要求每次先问你。</span>
     </div>
-    <div class="field">谁能看到结果
-      <UiSegmented v-model="share.audience" aria-label="查询结果" :options="['private','group'].map(value => ({value, label:delivery(value)}))" />
-      <small :class="share.audience === 'group' ? 'warn-text' : 'muted'">{{ share.audience === 'private' ? '结果进入提问人的个人通知，群里的助手看不到字段值。' : '助手会看到选中的字段，可以在群里分析并回答。群内所有人都可能看到结果。' }}</small>
+    <div class="field">查询结果怎么用
+      <UiSegmented v-model="share.audience" aria-label="查询结果" :options="['group','private'].map(value => ({value, label:delivery(value)}))" />
+      <small class="muted">{{ deliveryHint(share.audience) }}</small>
     </div>
     <div class="row wrap">
       <label class="field">有效天数<input v-model.number="share.days" class="input" type="number" min="1" max="365" /></label>

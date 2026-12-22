@@ -10,7 +10,7 @@ import UiSegmented from "../../../ui/UiSegmented.vue";
 import VirtualList from "../../../ui/VirtualList.vue";
 import QueryEditor from "./QueryEditor.vue";
 import QueryShare from "./QueryShare.vue";
-import { lookup, newShare, validShare, delivery, type Catalog, type Grant, type Query } from "../lib/queries";
+import { lookup, newShare, validShare, delivery, deliveryHint, type Catalog, type Grant, type Query } from "../lib/queries";
 
 const route = useRoute(), router = useRouter();
 const data = ref<Catalog>();
@@ -50,16 +50,19 @@ onMounted(async () => {
     void router.replace({ query:{...route.query,recording:undefined} });
   }
 });
-async function change(action: "add" | "pause" | "resume" | "revoke" | "delete" | "mode", grantId?:string) {
+async function change(action: "add" | "pause" | "resume" | "revoke" | "delete" | "mode" | "audience", grantId?:string) {
   const q = active.value;
   if (!q || busy.value) return;
   const grant = q.grants.find(g => g.id === grantId);
   const mode = grant?.mode === "confirm" ? "auto" : "confirm";
-  if (action === "mode") {
+  const audience = grant?.audience === "private" ? "group" : "private";
+  if (action === "mode" || action === "audience") {
     if (!grant) return;
-    const label = mode === "auto" ? "直接查询" : "先问我";
+    const label = action === "audience" ? delivery(audience) : mode === "auto" ? "直接查询" : "先问我";
     const scope = grant.members.map(person).join("、") + "在「" + group(grant.chat) + "」使用「" + q.name + "」";
-    const message = scope + (mode === "auto" ? "时，无需你逐次批准。" : "时，每次都需你批准。") + delivery(grant.audience) + "，原限额和到期时间不变。";
+    const message = action === "audience"
+      ? scope + "。从下次提问起，" + deliveryHint(audience)
+      : scope + (mode === "auto" ? "时，无需你逐次批准。" : "时，每次都需你批准。") + delivery(grant.audience) + "，原限额和到期时间不变。";
     if (!await confirmDialog("改为「" + label + "」？", { message, okText: "改为" + label })) return;
   }
   if (action==="delete" || action==="revoke" || action==="resume") {
@@ -70,6 +73,7 @@ async function change(action: "add" | "pause" | "resume" | "revoke" | "delete" |
   try {
     const url = "/api/queries/"+q.id;
     if (action==="delete") await del(url);
+    else if (action === "audience") await post(url+"/grants", { action, grantId, since: grant?.since, audience });
     else if (action === "mode") await post(url+"/grants", { action, grantId, since: grant?.since, mode });
     else await post(url+"/grants",action==="add" ? {action,grant:share.value} : {action,grantId});
     adding.value = false;
@@ -149,7 +153,13 @@ async function change(action: "add" | "pause" | "resume" | "revoke" | "delete" |
             </button>
             <span v-else-if="!g.paused && g.expires > Date.now() && data.lending === 'confirm'" class="muted small">凭据出借设置要求每次先问你</span>
           </div>
-          <div class="small muted">{{ delivery(g.audience) }} · 每人每 24 小时 {{ g.limit }} 次 · 至 {{ date(g.expires) }}</div>
+          <div class="row wrap">
+            <strong>{{ delivery(g.audience) }}</strong>
+            <button v-if="!g.paused && g.expires > Date.now() && data.lending !== 'off'" class="btn sm" :disabled="busy" @click="change('audience',g.id)">
+              {{ g.audience === 'private' ? '改为在原群分析回答' : '改为仅通知提问人' }}
+            </button>
+          </div>
+          <div class="small muted">每人每 24 小时 {{ g.limit }} 次 · 至 {{ date(g.expires) }}</div>
           <div class="row wrap">
             <button v-if="g.expires>Date.now()" class="btn sm" :disabled="busy" @click="change(g.paused?'resume':'pause',g.id)">{{ g.paused?'恢复':'暂停' }}</button>
             <button class="btn sm danger" :disabled="busy" @click="change('revoke',g.id)">收回</button>
