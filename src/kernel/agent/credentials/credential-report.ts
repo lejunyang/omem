@@ -40,7 +40,7 @@ export async function reportCredentialTrouble(ctx: ToolContext & { runId: string
   entry: NonNullable<ReturnType<typeof credentialCommand>>) {
   const { app, runId } = ctx;
   if (last.reason && last.reason !== "failed")
-    throw new HttpError(409, `omem 已经按插件的判断处理了这次失败（${KIND_TEXT[last.reason]}），不用再报告`);
+    throw new HttpError(409, `omem 已经识别过这次失败（${KIND_TEXT[last.reason]}），不用再报告`);
   const said = LOGIN_KINDS[a.kind];
   const requester = beneficiaryFor(ctx);
   // Someone else's login answered (a fallback or a loan): a borrower's run may say it was refused, not that the login is gone.
