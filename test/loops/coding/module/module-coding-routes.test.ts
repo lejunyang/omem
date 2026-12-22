@@ -27,7 +27,8 @@ const start = () => startServer(app, { port: 0, host: "127.0.0.1", quiet: true }
 
 it("逐条保留旧权限，操作随模块开关，历史和普通运行的权限不随之变化", () => {
   app = testApp();
-  // 原规则：除经验、分支索引、拆分需求、评审设置和创建分享外，操作使用交办全局权限。
+  // 除经验、分支索引、拆分需求、评审设置和创建分享外，操作都要交办编码，按涉及的仓库判断：
+  // 一次运行的看它的仓库，仓库空间的看这个空间，要看请求内容的由处理函数核对，在宿主机上选目录的只认全局权限。
   const exceptions: Record<string, unknown> = {
     "POST /api/items/:id/split-requirements": { cap: "items.edit", at: "item:p.id" },
     "POST /api/runs/:id/share-review": { run: "read" },
@@ -35,12 +36,15 @@ it("逐条保留旧权限，操作随模块开关，历史和普通运行的权�
     "POST /api/spaces/:id/branches/index": { cap: "sources.edit", at: "p.id" }, "DELETE /api/spaces/:id/branches/index": { cap: "sources.edit", at: "p.id" },
     "GET /api/review-settings": { cap: "settings.assistant.view", at: "global" }, "PUT /api/review-settings": { cap: "settings.assistant.edit", at: "global" },
     "GET /api/review-options": { cap: "settings.assistant.view", at: "global" },
+    "GET /api/spaces/:id/workspaces": { s: "code.delegate", at: "p.id" }, "PUT /api/spaces/:id/branches": { s: "code.delegate", at: "p.id" },
+    "POST /api/spaces/:id/relink": { g: "code.delegate" },
+    "GET /api/code-runs/at": { code: "any" }, "POST /api/delegate": { code: "any" }, "POST /api/review-branch": { code: "any" },
   };
   const keys = Object.keys(codingRouteRules);
   expect(keys).toHaveLength(45);
   expect(keys).toEqual(expect.arrayContaining(Object.keys(exceptions)));
   const check = () => {
-    for (const key of keys) expect(ROUTE_RULES[key], key).toEqual(exceptions[key] ?? { g: "code.delegate" });
+    for (const key of keys) expect(ROUTE_RULES[key], key).toEqual(exceptions[key] ?? { code: "run" });
   };
   const history = ["GET /api/runs/:id/reviews", "GET /api/runs/:id/tasks", "GET /api/runs/:id/task-diff", "GET /api/runs/:id/ci",
     "GET /api/code-works", "GET /api/code-works/:id", "GET /api/runs/:id/file", "GET /api/spaces/:id/branches", "GET /api/runs/:id",

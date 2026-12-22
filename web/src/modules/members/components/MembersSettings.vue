@@ -63,11 +63,12 @@ const spaceOptions = computed(() => state.spaces.filter((s) => s.kind !== "perso
 const globalRoles = computed(() => (roles.value?.roles ?? []).filter((r) => r.scope === "global" && r.id !== "owner"));
 const spaceRoles = computed(() => (roles.value?.roles ?? []).filter((r) => r.scope === "space"));
 const roleName = (id: string) => (id === "owner" && "主人") || roles.value?.roles.find((r) => r.id === (id === "owner" ? "manager" : id))?.name || id;
-const permLabel = (p: string) => {
+const permLabel = (p: string, scope: "global" | "space") => {
   const cap = catalog.value?.find((c) => c.key === p);
   if (cap) return isAssist(cap) ? `${cap.name}（由成员的助手设置）` : cap.name;
   const [name, all] = p.split("@");
-  const text = roles.value?.global[name] ?? roles.value?.space[name] ?? name;
+  // 交办编码 is in both lists: what a space role gives is worded for the space.
+  const text = (scope === "space" ? roles.value?.space[name] : roles.value?.global[name]) ?? roles.value?.space[name] ?? name;
   return all ? `${text}（所有空间）` : text;
 };
 const defaults = ref<Assist | null>(null);
@@ -75,7 +76,7 @@ const baseChoices = computed(() => draft.value ? permChoices(draft.value.scope).
   !assistSwitch(p) && !catalog.value?.some(c => c.key === p)) : []);
 // A global role can hold its own permissions and space permissions in every space.
 const permChoices = (scope: "global" | "space") =>
-  scope === "space" ? Object.keys(roles.value?.space ?? {}) : [...Object.keys(roles.value?.global ?? {}), ...Object.keys(roles.value?.space ?? {}).map((p) => `${p}@*`)];
+  scope === "space" ? Object.keys(roles.value?.space ?? {}) : [...Object.keys(roles.value?.global ?? {}), ...Object.keys(roles.value?.space ?? {}).filter((p) => !roles.value?.global[p]).map((p) => `${p}@*`)];
 const SIGNUP = [
   { value: "approve", label: "等批准" },
   { value: "open", label: "直接进入" },
@@ -458,7 +459,7 @@ onMounted(() => load().catch(fail));
       <CredentialHolds v-if="isOwner" :names="names" />
 
       <SetCard title="角色">
-        <template #help>全局角色决定能不能改 Agent、规则、建空间等全库共用的事，也可以给“所有空间”的权限（别人的个人空间除外）；空间角色决定在一个空间里能读、写什么。内置角色不能改，复制一份再改。</template>
+        <template #help>全局角色决定能不能改 Agent、规则、建空间等全库共用的事，也可以给“所有空间”的权限（别人的个人空间除外）；空间角色决定在一个空间里能读、写什么，能不能交办编码。把仓库或本机目录关联到空间是在运行 omem 的机器上选目录，只认全局角色里的“交办编码”，空间角色带的不算。内置角色不能改，复制一份再改。</template>
         <SetRow label="角色对照" :hint="`${(roles?.roles ?? []).filter((r) => r.scope === 'global').length} 个全局角色、${(roles?.roles ?? []).filter((r) => r.scope === 'space').length} 个空间角色，各自有哪些权限`">
           <button class="btn ghost sm" :aria-expanded="showRoles" @click="showRoles = !showRoles">{{ showRoles ? "收起" : "展开" }}</button>
         </SetRow>
@@ -469,7 +470,7 @@ onMounted(() => load().catch(fail));
             <input v-model="draft.description" class="input sm" placeholder="一句话说明" maxlength="200" aria-label="角色说明" />
             <span class="small muted">基本权限</span>
             <div class="perm-grid">
-              <UiCheckbox v-for="p in baseChoices" :key="p" v-model="draft.permissions" :value="p" size="sm">{{ permLabel(p) }}</UiCheckbox>
+              <UiCheckbox v-for="p in baseChoices" :key="p" v-model="draft.permissions" :value="p" size="sm">{{ permLabel(p, draft.scope) }}</UiCheckbox>
             </div>
             <RoleCapabilities v-if="catalog" v-model="draft.permissions" :scope="draft.scope" :catalog="catalog" :defaults="defaults" :users="others" @open="openAssist" />
             <p v-else class="hint">尚未取得能力目录。<button class="btn ghost sm" @click="loadCaps(users ?? [])">重试</button></p>
@@ -487,7 +488,7 @@ onMounted(() => load().catch(fail));
                 </template>
               </div>
               <p v-if="r.description" class="muted small">{{ r.description }}</p>
-              <p class="small perms">{{ r.id === "owner" ? "全部" : r.permissions.map(permLabel).join("、") || "（没有额外权限）" }}</p>
+              <p class="small perms">{{ r.id === "owner" ? "全部" : r.permissions.map((p) => permLabel(p, r.scope)).join("、") || "（没有额外权限）" }}</p>
             </div>
           </div>
         </template>

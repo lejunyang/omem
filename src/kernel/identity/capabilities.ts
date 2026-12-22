@@ -210,7 +210,11 @@ export function capabilityAccess(app: App, userId: string, targetSpace?: string 
     if (!globalCapability(cap)) {
       const s = byId.get(space ?? "");
       if (!s || (s.kind === "personal" && s.owner_id !== userId)) return null;
-      local.push(...memberships.get(s.id) ?? [], ...memberships.get(s.parent_id) ?? []);
+      // Everyone manages their own personal space: the 交办编码 of that role shows their coding there (work on
+      // an item kept in it) only to someone who may delegate in another space.
+      const role = memberships.get(s.id) ?? [];
+      const codes = s.kind !== "personal" || [...memberships].some(([id, perms]) => id !== s.id && perms.includes("code.delegate"));
+      local.push(...(codes ? role : role.filter(p => p !== "code.delegate")), ...memberships.get(s.parent_id) ?? []);
       if (!grants.includes("space.read@*") && !local.includes("space.read")) return null;
     }
     const global = effects.get(JSON.stringify([cap, "global", ""]));

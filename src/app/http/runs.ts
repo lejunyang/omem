@@ -8,7 +8,7 @@ import type { App } from "../../core/app.ts";
 import { all, one } from "../../core/db.ts";
 import { spaceFamily } from "../../core/spaces.ts";
 import { HttpError } from "../../core/util.ts";
-import { can, canAccessRun, runAudience, canReadRun, runReadableSpaces } from "../../kernel/identity/permissions.ts";
+import { can, canAccessRun, canDelegateRun, runAudience, canReadRun, runReadableSpaces } from "../../kernel/identity/permissions.ts";
 import { runCards } from "../../kernel/asks/run-cards.ts";
 import { interimMessages } from "../../loops/chat/live-progress.ts";
 import { canReadConversation, OWNER } from "../../core/users.ts";
@@ -111,7 +111,7 @@ export function registerRunRoutes(server: FastifyInstance, app: App) {
       && canReadRun(app, who(req), boardId) ? { workId: boardId, taskId: r.input.boardTaskId } : undefined;
     return {
       cloudArtifacts: showReview ? (await import("../../adapters/backends/doubao/doubao.ts")).doubaoArtifacts(app, id) : [],
-      can: { operate: canAccessRun(app, who(req), id, "runs.operate"), edit: can(app, who(req), "code.delegate") && (who(req) === OWNER || mine), prompts: who(req) === OWNER || mine },
+      can: { operate: canAccessRun(app, who(req), id, "runs.operate"), edit: (who(req) === OWNER || mine) && canDelegateRun(app, who(req), id), prompts: who(req) === OWNER || mine },
       board, run: { ...shownRun(r), ...(!showReview ? {input:{},output:{},error:null} : diff ? { output: diff.output } : {}), waiting: queueReason(app, r) },
       events: events.map(e => visibleRunEvent(app, who(req), e, showReview)), children, patches: diff?.patches.filter(p => !reviewerSpaces || reviewerSpaces.includes(p.space)),
       context: runContext(app, r, who(req), showReview && o.after === undefined),

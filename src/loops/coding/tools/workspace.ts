@@ -3,7 +3,8 @@ import { moduleDef } from "../../../kernel/tools/registry.ts";
 import { OWNER, scopeFor } from "../../../core/users.ts";
 import { HttpError } from "../../../core/util.ts";
 import { getRun, runUser } from "../../../kernel/agent/run/runs.ts";
-import { inScope, space, writeSpace } from "../../../kernel/tools/scope.ts";
+import { delegateSpace, inScope, space, writeSpace } from "../../../kernel/tools/scope.ts";
+import { requireDelegateRun, requirePerm } from "../../../kernel/identity/permissions.ts";
 import { assertBranchSyncIdle } from "../branch/code-round-sync.ts";
 import { findSpace, updateSpace } from "../../../core/spaces.ts";
 import { readCodeGit, codeGitActionSchema, actCodeGit } from "../branch/code-git.ts";
@@ -105,7 +106,10 @@ export function registerCodeWorkspaceTools() {
       const { cleanupCandidates, cleanItems } = await import("../code-cleanup.ts");
       const userId = ctx.userId !== OWNER ? ctx.userId : null;
       const found = cleanupCandidates(ctx.app, { userId, spaces: spaces ? new Set(spaces) : null, runIds: a.run_ids, receivers: a.receivers });
-      for (const s of new Set(found.items.map((i) => i.space))) inScope(ctx, s, "代码");
+      for (const s of new Set(found.items.map((i) => i.space))) {
+        requirePerm(ctx.app, ctx.userId, "code.delegate", s);
+        inScope(ctx, s, "代码");
+      }
       const label = { discard: "没应用的交办", receiver: "已应用交办的接收工作区", stray: "遗留工作区" } as const;
       const list = found.items.map((i) => `- [${label[i.kind]}] ${i.run} · ${i.title} · ${i.space}${i.branch ? `（${i.branch}）` : ""}\n  ${i.path} · ${i.changed ? `改了 ${i.changed} 个文件` : "没有改动"}`).join("\n");
       const busy = found.running.length ? `\n进行中、没有列入：${found.running.map((r) => `${r.run}（${r.title}）`).join("、")}` : "";
@@ -125,6 +129,8 @@ export function registerCodeWorkspaceTools() {
       setup_command: z.string().optional().describe("准备依赖的命令；传空字符串恢复自动，传 none 不准备"),
     }),
     handler: async (ctx, a) => {
+      // The command runs on this machine for everyone's delegations: the global permission, like choosing a directory.
+      requirePerm(ctx.app, ctx.userId, "code.delegate");
       const id = writeSpace(ctx, a.space);
       const s = findSpace(ctx.app, id)!;
       if (s.kind !== "repo" || !s.rootPath) throw new HttpError(400, `空间 ${id} 不是关联了目录的仓库空间`);
@@ -179,6 +185,8 @@ export function registerCodeWorkspaceTools() {
       const target = a.run_id ? { runId: a.run_id.replace(/^run:/, "") } : a.space && a.branch ? { space: space(ctx, a.space), branch: a.branch } : null;
       if (!target) throw new HttpError(400, "给 run_id，或者 space 和 branch");
       const spaces = scopeFor(ctx.app, user, ctx.spaces);
+      if (target.runId) requireDelegateRun(ctx.app, user, target.runId);
+      else requirePerm(ctx.app, user, "code.delegate", target.space);
       if (a.action === "status") {
         const list = m.ciWatchesFor(ctx.app, user, target, spaces);
         return list.length ? list.map(m.describeWatch).join("\n") : "没有盯过这里推送后的 CI（仓库的远端没有可用的 CI 提供者、没推送过，或者 CI 设置关着）。推送过的可以用 action=recheck 开始盯。";
@@ -244,7 +252,7 @@ export function registerCodeReviewTaskTools() {
     write: true,
     schema: lessonInput.extend({ space: z.string().min(1), findings: z.array(z.number().int().positive()).max(30).optional(), note: z.string().max(500).optional() }),
     handler: (ctx, a) => {
-      const target = writeSpace(ctx, a.space);
+      const target = delegateSpace(ctx, a.space);
       const allowed = scopeFor(ctx.app, ctx.userId, ctx.writable ?? ctx.spaces);
       if (allowed && !allowed.includes(target)) throw new HttpError(403, "本次不能修改该仓库空间");
       return JSON.stringify(proposeLesson(ctx.app, ctx.spec ?? ctx.role ?? ctx.agentProfile ?? "assistant", { ...a, space: target, runId: ctx.runId }));
