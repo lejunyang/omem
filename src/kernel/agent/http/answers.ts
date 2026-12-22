@@ -3,7 +3,7 @@ import { z } from "zod";
 import type { App } from "../../../core/app.ts";
 import { q, who } from "../../http/request.ts";
 import { answerPreference, saveAnswerPreference } from "../answer/choose.ts";
-import { answerHistory, answerKinds, deleteAnswer, listAnswers, readAnswer, saveAnswer } from "../answer/files.ts";
+import { answerHistory, answerKinds, DEFAULT_TEMPLATE, deleteAnswer, listAnswers, readAnswer, saveAnswer } from "../answer/files.ts";
 
 /**
  * 回答方式（docs/v2/kernel/answer-style.md 第 5 节）：两张清单登录就能看（各处下拉要用），改内容要能管 Agent；
@@ -12,7 +12,7 @@ import { answerHistory, answerKinds, deleteAnswer, listAnswers, readAnswer, save
 export function registerAnswerRoutes(server: FastifyInstance, app: App) {
   const at = z.object({ kind: z.enum(answerKinds), id: z.string() });
   server.get("/api/answers", async () => ({
-    audiences: listAnswers(app, "audiences"), templates: listAnswers(app, "templates"), defaultAudience: app.config.answers.defaultAudience,
+    audiences: listAnswers(app, "audiences"), templates: listAnswers(app, "templates"), defaultAudience: app.config.answers.defaultAudience, defaultTemplate: DEFAULT_TEMPLATE,
   }));
   server.get("/api/answers/:kind/:id", async req => { const { kind, id } = q(at, req.params); return readAnswer(app, kind, id); });
   server.put("/api/answers/:kind/:id", async req => {
