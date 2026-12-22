@@ -1,4 +1,4 @@
-import { computed, inject, provide, ref, watch, type InjectionKey, type Ref } from "vue";
+import { computed, inject, onBeforeUnmount, provide, ref, watch, type InjectionKey, type Ref } from "vue";
 import { ownerCalled } from "../../../lib/owner-name";
 import { get, put } from "../../../api";
 import { state, toast } from "../../../store";
@@ -54,6 +54,7 @@ export function provideSettings(): SettingsCtx {
   const embeddingSource = ref<ModelSource | null>(null);
   const ownerName = computed(() => ownerCalled(state.me));
   let generation = 0;
+  onBeforeUnmount(() => { ++generation; });
   watch(accessKey, () => {
     ++generation;
     config.value = rerank.value = embeddingSource.value = null;

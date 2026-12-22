@@ -132,7 +132,9 @@ export function settingsKey(path: string, me: Who = current()): KeyAccess {
   const s = sectionsRef.value;
   if (isOwner(me)) return { view: true, edit: true, ownerOnly: false };
   if (!s) {
-    const area: SettingsSection | null = path === "auth" || path.startsWith("agents.account") ? "members" : null;
+    const area: SettingsSection | null = path === "auth" || path.startsWith("agents.account") ||
+      path === "agents.members" || path.startsWith("members.") ? "members" : null;
+    if (area && me!.caps) return { view: settingsArea(area, "view", me), edit: false, ownerOnly: false };
     const view = !!me!.perms?.includes("settings.manage") || (!!area && settingsArea(area, "view", me));
     return { view, edit: view && !!me!.perms?.includes("settings.manage"), ownerOnly: false };
   }

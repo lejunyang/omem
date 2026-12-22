@@ -53,9 +53,9 @@ watch([() => route.query.scope, canViewAll], ([asked, allowed]) => {
       <span class="spacer" />
       <button class="btn ghost sm" type="button" @click="select(scope, '', '')">{{ t("最近 30 天", "Last 30 days") }}</button>
       <div class="row wrap dates">
-        <UiDateTime date-only :model-value="dateValue(from || report?.from)" :clearable="false" :aria-label="t('开始日期', 'Start date')" @update:model-value="changeDate('from', $event)" />
+        <UiDateTime date-only :model-value="dateValue(from || report?.from)" :clearable="false" :placeholder="t('开始日期', 'Start date')" :aria-label="t('开始日期', 'Start date')" @update:model-value="changeDate('from', $event)" />
         <span class="muted">–</span>
-        <UiDateTime date-only :model-value="dateValue(to || report?.to)" :clearable="false" :aria-label="t('结束日期', 'End date')" @update:model-value="changeDate('to', $event)" />
+        <UiDateTime date-only :model-value="dateValue(to || report?.to)" :clearable="false" :placeholder="t('结束日期', 'End date')" :aria-label="t('结束日期', 'End date')" @update:model-value="changeDate('to', $event)" />
       </div>
     </div>
     <p v-if="error" role="alert">{{ error }} <button class="btn sm" @click="retry++">{{ t("重试", "Retry") }}</button></p>

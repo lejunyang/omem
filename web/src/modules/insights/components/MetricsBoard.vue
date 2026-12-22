@@ -30,6 +30,7 @@ const props = defineProps<{ scope: "work" | "omem"; focus?: string; item?: strin
 const emit = defineEmits<{ count: [n: number] }>();
 const root = ref<HTMLElement>();
 const metrics = ref<Metric[]>([]);
+const cleared = ref<Metric[]>([]);
 const fileCount = ref(0);
 const loading = ref(true);
 const loadError = ref("");
@@ -40,17 +41,20 @@ const setDetail = (el: unknown) => (detailRef.value = (el as InstanceType<typeof
 let seq = 0, disposed = false;
 const readable = computed(() => featureOn("metrics") && capAnywhere("metrics.view"));
 const canDecide = (ms: Metric[]) => !disposed && props.scope === "work" && ms.length > 0 && ms.every(editableMetric);
+// A confirmation opened for a previous list must not act on the new viewer’s behalf.
+const listed = computed(() => new Set([...metrics.value, ...cleared.value]));
 onBeforeUnmount(() => { disposed = true; ++seq; });
-const cleared = ref<Metric[]>([]);
 const clearedOpen = ref(false);
 async function takeBack(m: Metric) {
-  if (busy.value || !canDecide([m])) return;
+  if (busy.value || !canDecide([m]) || !listed.value.has(m)) return;
+  const n = seq;
   busy.value = true;
   try {
     await post("/api/metrics/decide", { ids: [m.id], status: "active" });
+    if (n !== seq) return;
     toast(`「${m.name}」拿回来了，照常取数`);
     await load();
-  } catch (e) { toast((e as Error).message, "error"); }
+  } catch (e) { if (n === seq) toast((e as Error).message, "error"); }
   finally { busy.value = false; }
 }
 
@@ -71,6 +75,7 @@ async function load() {
   } finally {
     if (n === seq) loading.value = false;
   }
+  if (n !== seq) return;
   emit("count", metrics.value.length + fileCount.value);
   if (open.value && !metrics.value.some((m) => m.id === open.value)) open.value = null;
 }
@@ -172,15 +177,17 @@ async function changed(dropped: boolean) {
 // ---- 保留 / 不要, one, a group, or all
 const busy = ref(false);
 async function decide(ms: Metric[], status: "active" | "dropped", note?: string) {
-  if (busy.value || !canDecide(ms)) return;
+  if (busy.value || !canDecide(ms) || ms.some(m => !listed.value.has(m))) return;
+  const n = seq;
   busy.value = true;
   try {
     await post("/api/metrics/decide", { ids: ms.map((m) => m.id), status, ...(note ? { note } : {}) });
+    if (n !== seq) return;
     toast(status === "active" ? `留下了 ${ms.length} 个指标，变化超过门槛会告诉你` : `不要了 ${ms.length} 个指标`, "ok");
     if (ms.some((m) => m.id === open.value)) open.value = null;
     await load();
   } catch (e) {
-    toast((e as Error).message, "error");
+    if (n === seq) toast((e as Error).message, "error");
   } finally {
     busy.value = false;
   }
