@@ -1,3 +1,5 @@
+import { larkTriggerRecall } from "./trigger-recall.ts";
+import { bindLarkOutputRecall, recallSentOutput } from "../cards/recall-outputs.ts";
 import { moduleEnabled } from "../../../../kernel/modules/switch.ts";
 import { larkConfig } from "../module/config.ts";
 import { recordIncident } from "../../../../kernel/base/diagnostics/incidents.ts";
@@ -51,7 +53,7 @@ import { buildCard, larkPrivateChat, setMentionResolver, setReplyFallback, updat
 import { extensions } from "../../../../kernel/modules/extension-points.ts";
 import {
   QUIET_EVENTS, sdkLogger, postBotAnswer, transferTurnCard, answerNote, type Inbound, CONTENT_ONLY_TYPES, describeLarkContent, attachmentNote, attachmentRequests, type AttachmentRequest, rememberBotAnswer, LATE_DELIVERY_MS,
-  firstDelivery, goneReplyPlace, kv,
+  firstDelivery, goneReplyPlace, kv, releaseTopicRoot,
 } from "./messages.ts";
 import { larkNotificationOutlet } from "./notifications.ts";
 import { registerBotReplies } from "./replies.ts";
@@ -59,7 +61,7 @@ import { botResources } from "./resources.ts";
 import { botRuleMessage, emitMemberAdded } from "./rule-events.ts";
 import { groupUserCount } from "../../../../kernel/channels/events.ts";
 
-export { answerNote, messageText, CONTENT_ONLY_TYPES, describeLarkContent, attachmentNote, firstDelivery, goneReplyPlace } from "./messages.ts";
+export { answerNote, messageText, CONTENT_ONLY_TYPES, describeLarkContent, attachmentNote, firstDelivery, goneReplyPlace, releaseTopicRoot } from "./messages.ts";
 export { larkNotificationOutlet } from "./notifications.ts";
 
 /**
@@ -90,6 +92,7 @@ export async function startLarkBot(app: App, ref: BotRef = "main") {
     "im.chat.updated_v1": (d: unknown) => handlers.chatEvent(d, "updated"),
     "im.chat.disbanded_v1": (d: unknown) => handlers.chatEvent(d, "disbanded"),
     "im.message.receive_v1": handlers.message,
+    "im.message.recalled_v1": handlers.recalled,
     "card.action.trigger": handlers.cardAction,
     // Reactions on what the bots sent (lark-feedback.ts); the app must subscribe to both (lark-setup.ts does).
     "im.message.reaction.created_v1": (d: unknown) => handlers.reaction(d, "created"),
@@ -122,6 +125,8 @@ export async function setupLarkBot(app: App, ref: BotRef, client: any) {
   const extra = ref === "main" ? null : (cfg.bots.find((b) => b.id === ref) ?? null);
   // Per bot: its conversations, its kv entries, its record of Feishu's redeliveries, the owner's id in its app.
   const channel = botChannel(ref);
+  const recall = larkTriggerRecall(app, ref, extra?.appId ?? cfg.appId ?? "");
+  bindLarkOutputRecall(app);
   const key = (k: string) => (extra ? `${k}:${ref}` : k);
   const delivered = extra ? `lark-bot:${ref}` : "lark-bot";
   const ownerOpenId = () => larkOwnerOpenId(app, ref);
@@ -159,6 +164,7 @@ export async function setupLarkBot(app: App, ref: BotRef, client: any) {
     });
   // What every bot posts is recorded, so reactions on it find their run.
   onLarkSent((sent) => {
+    if (recallSentOutput(app, sent)) return;
     recordLarkSent(app, sent);
     if (sent.topicRoot) noteTopicRoot(app, sent.topicRoot.root, sent);
     if (sent.topicRoot && sent.chatId) {
@@ -339,9 +345,11 @@ export async function setupLarkBot(app: App, ref: BotRef, client: any) {
       if (guestSpec) await reply(m.chatId, await toAsker(m, "访客提问次数已达上限，请稍后再试。"), m.messageId, !!m.topicId);
       return false;
     }
+    if (recall.bind(m, r.id)) return false;
     const working = await reactLark(m.messageId, "OnIt").catch(() => undefined);
     const v = await waitGuest(app, r.id).catch(() => null);
     if (working) await unreactLark(m.messageId, working);
+    if (getRun(app, r.id).output.larkRecall) return false;
     if (withOwner && v?.verdict === "answer") return true;
     const say = v?.verdict === "refuse" ? v.reply : v?.verdict === "answer" ? v.answer : "";
     if (say) await reply(m.chatId, await toAsker(m, await resolveCitations(app, say, { runId: r.id, chatId: m.chatId })), m.messageId, !!m.topicId, answerNote(app, r.id), { runId: r.id }).catch((e) => console.warn("[omem] 飞书访客回复失败", e));
@@ -399,6 +407,7 @@ export async function setupLarkBot(app: App, ref: BotRef, client: any) {
 
   /** `approved`: the owner let a refused guest through (its records were kept the first time). */
   const handle = async (m: Inbound, approved?: { by: string }, request?: AttachmentRequest) => {
+    if (recall.pending(m)) return;
     const group: GroupDispatch = { addressed: false, ruled: null };
     // A quoted /复盘 is addressed to the bot even without an @. It must skip rule-driven answers.
     const reviewCommand = !m.fromApp && who(m) === OWNER && parseCommand(spoken(m))?.name === "复盘";
@@ -485,13 +494,14 @@ export async function setupLarkBot(app: App, ref: BotRef, client: any) {
       approved ? `本人看过门卫拦下的这条请求，同意让 ${m.senderName} 这次使用你：照常处理，结果回在群里。` : "",
       ...(m.chatType === "group" ? [rosterNote(app, ref), watchPurpose(app, m.chatId), await groupContext(m, topicId)] : []),
     ].filter(Boolean).join("\n\n");
-    if (!text.trim()) return;
+    if (!text.trim() || recall.pending(m)) return;
     const spaceId = m.chatType === "group" ? groupSpace(m.chatId) : isOwner ? cfg.defaultSpace : undefined;
     bindAnswerer(app, ref, { channel, chatId: m.chatId, topicId, isGroup: m.chatType === "group", spaceId, userId });
     let presentation: ReturnType<typeof startReplyProgress> | undefined;
     let runId: string | null = null;
     let answered = false;
     let delivered = false;
+    let openedReply: string | undefined;
     let replyMessageId = topicId ? anchor : m.messageId;
     // /mode 话题: an answer to a message in the chat itself opens a topic from it (a command's receipt stays in the chat).
     let replyInThread = !!m.topicId || (!text.trimStart().startsWith("/") && chatSettings(app, channel, m.chatId).reply === "topic");
@@ -517,7 +527,7 @@ export async function setupLarkBot(app: App, ref: BotRef, client: any) {
           addressedToBot: m.mentionsBot && !m.fromApp,
           openTopic: async () => {
             const topic = await openLarkTopic(m.messageId);
-            replyMessageId = topic.messageId;
+            openedReply = replyMessageId = topic.messageId;
             replyInThread = true;
             return topic;
           },
@@ -529,6 +539,8 @@ export async function setupLarkBot(app: App, ref: BotRef, client: any) {
         },
         {
           onStart: async (id) => {
+            if (openedReply) { recordLarkSent(app, { messageId: openedReply, chatId: m.chatId, bot: ref, purpose: "progress", runId: id }); openedReply = undefined; }
+            if (recall.bind(m, id)) { runId = id; return; }
             // The turn was handed to a run on another AI: the old bubble goes away, the new run gets its own.
             if (runId && runId !== id) {
               finishCot(app, runId, true, true);
@@ -562,7 +574,7 @@ export async function setupLarkBot(app: App, ref: BotRef, client: any) {
           },
         },
       );
-      if (answer === null) {
+      if (answer === null || (runId && getRun(app, runId).output.larkRecall)) {
         await presentation?.close();
         return;
       }
@@ -574,6 +586,7 @@ export async function setupLarkBot(app: App, ref: BotRef, client: any) {
       const note = answerNote(app, runId);
       const sentId = p ? await p.finish(shown, note)
         : await postBotAnswer(app, runId, { chatId: m.chatId, replyTo: replyMessageId, inThread: replyInThread }, shown, note);
+      if (runId && getRun(app, runId).output.larkRecall) return;
       delivered = true;
       // The progress card became the answer: reactions on it are about this run.
       if (sentId) rememberBotAnswer(app, runId, m.chatId, sentId);
@@ -583,6 +596,7 @@ export async function setupLarkBot(app: App, ref: BotRef, client: any) {
       // Next steps the agent offered go right under its reply.
       if (runId) await showSuggestions(app, runId).catch((e) => console.warn("[omem] 下一步按钮发送失败：", (e as Error).message));
     } catch (e) {
+      if (runId && getRun(app, runId).output.larkRecall) return;
       if (runId && !answered) finishCot(app, runId, false);
       const p = await presentation?.close();
       if (delivered) console.warn(`[omem] 飞书回复已送达，后续处理失败（${runId}）：${(e as Error).message}`);
@@ -629,7 +643,7 @@ export async function setupLarkBot(app: App, ref: BotRef, client: any) {
     void learnPeopleFromEvent(data).catch(() => {});
     learnPeerIds(app, ref, msg.mentions ?? []);
     const m: Inbound = {
-      chatId: msg.chat_id,
+      chatId: msg.chat_id, tenantKey: data.tenant_key,
       chatType: msg.chat_type === "p2p" ? "p2p" : "group",
       messageId: msg.message_id,
       senderId,
@@ -715,13 +729,14 @@ export async function setupLarkBot(app: App, ref: BotRef, client: any) {
     // Acknowledge at once: Feishu redelivers an event it has not heard back about within a few
     // seconds, and a slow handler also holds back the messages sent right after it.
     message: async (data: any) => {
-      if (!data?.message?.message_id || !firstDelivery(app, data.message.message_id, delivered)) return {};
+      if (!data?.message?.message_id || recall.pending({ chatId: data.message.chat_id, messageId: data.message.message_id, tenantKey: data.tenant_key }) || !firstDelivery(app, data.message.message_id, delivered)) return {};
       // Feishu delivering late (a dropped connection, a backlog on its side) shows up only here.
       const lateMs = Date.now() - Number(data.message.create_time);
       if (lateMs > LATE_DELIVERY_MS) console.warn(`[omem] 飞书机器人 ${ref} 收到的消息晚了 ${Math.round(lateMs / 1000)} 秒（${data.message.message_id}）`);
       processing = withBot(ref, () => processEvent(data)).catch((e) => console.warn(`[omem] 飞书机器人 ${ref} 处理消息失败`, e));
       return {};
     },
+    recalled: recall.recalled,
     cardAction: async (data: any) => {
       try {
         return await withBot(ref, () => handleCardAction(app, data, nameOf));
@@ -769,24 +784,4 @@ export async function setupLarkBot(app: App, ref: BotRef, client: any) {
     settled: () => processing,
     stop: () => { setLarkBotClient(ref, null); },
   };
-}
-
-/**
- * A message in a chat's main stream became the root of a topic (/topic, a work topic, a rule's agent
- * answering under it). A conversation of that main stream still pointing at it would reply to it later,
- * and in Feishu a reply to a topic's root lands in that topic: a wake-up, a delegation's result or a
- * meeting's conclusion went into a topic meant for something else. Those conversations stop pointing at
- * it, so their next post goes to the chat itself. The conversation (or run) that opened the topic keeps
- * it: its answer belongs there (a coding progress card opens a topic under the request).
- */
-export function releaseTopicRoot(app: App, chatId: string, root: string, by: { conversationId: string | null; runId: string | null }) {
-  const opener = by.conversationId ?? (by.runId ? (one<{ c: string | null }>(app.db, "select json_extract(input, '$.conversationId') c from runs where id = ?", by.runId)?.c ?? null) : null);
-  run(
-    app.db,
-    "update conversations set settings = json_remove(settings, '$.lastMessageId') where external_id = ? and status = 'active' and json_extract(settings, '$.lastMessageId') = ? and (? is null or id != ?)",
-    chatId,
-    root,
-    opener,
-    opener,
-  );
 }

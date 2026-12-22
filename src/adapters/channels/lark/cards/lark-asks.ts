@@ -1,6 +1,7 @@
 import { plainLabel, viewReferences } from "./card-links.ts";
 import { prefetchLarkPositions } from "../../../../kernel/channels/citations.ts";
 import { attachShareMessage } from "../../../../kernel/identity/shares.ts";
+import { larkOutputRecalled, recallSentOutput } from "./recall-outputs.ts";
 import { askUrgency } from "../../../../kernel/asks/ask-urgency.ts";
 import { briefParts } from "../../../../loops/supervise/brief.ts";
 import { addAskSink, addViewSink, answerAsk, getAsk, isImmediateAsk, LARK_SUGGESTION_FALLBACK_MS, markAskSent, type Ask } from "../../../../kernel/asks/asks.ts";
@@ -426,8 +427,13 @@ async function postAsk(app: App, ask: Ask, to: NonNullable<ReturnType<typeof tar
   try {
     const card = await pendingCard(app, ask, id, { mention: ephemeralTo || title ? null : groupMention(app, to.chatId, who), title, images });
     if (ask.handler === "mention-decide") (await import("../hooks/rules-cards.ts")).appendMentionContinue(app, ask.runId, card);
-    const sent = ephemeralTo ? await sendEphemeral(to.chatId!, ephemeralTo, card, to.bot) : await sendLark(to.target, { card });
+    if (ask.runId && larkOutputRecalled(app, ask.runId))
+      throw new HttpError(409, "原任务已随飞书消息撤回");
+    const sent = ephemeralTo ? await sendEphemeral(to.chatId!, ephemeralTo, card, to.bot, ask.runId)
+      : await sendLark({ ...to.target, runId: ask.runId }, { card });
     bindInteraction(app, id, sent.messageId);
+    if (recallSentOutput(app, { runId: ask.runId, chatId: to.chatId, bot: to.bot, messageId: sent.messageId, ephemeral: !!ephemeralTo }))
+      throw new HttpError(409, "原任务已随飞书消息撤回");
     markAskSent(app, ask.id);
     // A click may have completed while the send request was still returning.
     const current = getAsk(app, ask.id);

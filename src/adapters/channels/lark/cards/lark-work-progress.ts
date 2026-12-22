@@ -1,3 +1,4 @@
+import { larkOutputRecalled } from "./recall-outputs.ts";
 import { resolveCitationsSync } from "../../../../kernel/channels/citations.ts";
 import { plainLabel } from "./card-links.ts";
 import { createHash } from "node:crypto";
@@ -136,7 +137,10 @@ async function flush(app: App, workId: string) {
   const fp = hash(JSON.stringify(card));
   const s = savedOf(app, workId);
   if (s.fp === fp) return;
-  await withBot(botOfChannel(t.channel), async () => {
+  const bot = botOfChannel(t.channel);
+  const chatId = t.key.split("#")[0];
+  if (larkOutputRecalled(app, work.askRunId)) return;
+  await withBot(bot, async () => {
     if (s.messageId) {
       await updateLarkCard(s.messageId, card);
       save(app, workId, { messageId: s.messageId, fp });
@@ -144,7 +148,7 @@ async function flush(app: App, workId: string) {
     }
     const anchor = t.settings.lastMessageId;
     if (!anchor) return;
-    const sent = await sendLark({ replyTo: anchor, inThread: true, purpose: "progress", conversationId: t.id }, { card });
+    const sent = await sendLark({ chatId, replyTo: anchor, inThread: true, purpose: "progress", conversationId: t.id, runId: work.askRunId }, { card });
     save(app, workId, { messageId: sent.messageId, fp });
   });
 }

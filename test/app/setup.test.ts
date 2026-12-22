@@ -30,7 +30,7 @@ describe("feishu bot setup", () => {
     expect(qrs).toEqual(["https://accounts.feishu.cn/x"]);
     expect(seen.createOnly).toBe(true);
     expect(seen.appPreset.name).toBe("测试助理");
-    expect(seen.addons.events.items.tenant).toContain("im.message.receive_v1");
+    expect(seen.addons.events.items.tenant).toEqual(expect.arrayContaining(["im.message.receive_v1", "im.message.recalled_v1"]));
     expect(seen.addons.callbacks.items).toContain("card.action.trigger");
     expect(seen.addons.scopes.tenant).toEqual(expect.arrayContaining(["im:message", "im:message:send_as_bot", "im:resource", "cardkit:card:write"]));
     // Membership, renaming, pins and recall, without deletion or blanket chat administration.

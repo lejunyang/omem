@@ -337,7 +337,7 @@ it("a live bubble whose turn ends quiet is recalled", async () => {
 it("a bubble a restart left open is ended on the next start", async () => {
   const { DatabaseSync } = await import("node:sqlite");
   const db = new DatabaseSync(":memory:");
-  db.exec("create table kv (key text primary key, value text not null)");
+  db.exec("create table kv (key text primary key, value text not null); create table runs (id text primary key, status text, quiet integer, output text)");
   const withDb = { db } as unknown as App;
   expect(cot.startCot(withDb, "run_left", { chatId: "oc_test", title: "开始" })).toBe(true);
   cot.cotEvent(withDb, "run_left", { type: "text-delta", data: { text: "查看中" } });
@@ -357,7 +357,7 @@ it("a bubble a restart left open is ended on the next start", async () => {
 it("a bubble that ended normally leaves nothing for the next start", async () => {
   const { DatabaseSync } = await import("node:sqlite");
   const db = new DatabaseSync(":memory:");
-  db.exec("create table kv (key text primary key, value text not null)");
+  db.exec("create table kv (key text primary key, value text not null); create table runs (id text primary key, status text, quiet integer, output text)");
   const withDb = { db } as unknown as App;
   expect(cot.startCot(withDb, "run_ok", { chatId: "oc_test", title: "开始" })).toBe(true);
   cot.cotEvent(withDb, "run_ok", { type: "text-delta", data: { text: "查看中" } });
@@ -456,4 +456,24 @@ it("a run that ended while omem was away gets its bubble finished the way it end
   expect(requests.some((r) => r.url.includes("/complete/"))).toBe(false);
   expect(withDb.db.prepare("select value from kv where key = 'lark_cot_open'").get()).toBeUndefined();
   next.setCotSdk(null);
+});
+
+it("recalls the correct bubble even if its creation is still in flight", async () => {
+  let release!: () => void;
+  const held = new Promise<void>((resolve) => { release = resolve; });
+  respond = async (request) => {
+    if (request.method === "POST" && !request.url.includes("/complete/")) await held;
+    return accepted(request);
+  };
+  start();
+  await vi.advanceTimersByTimeAsync(300);
+  expect(requests.map(r => r.method)).toEqual(["POST"]);
+  await cot.recallCot(app, "run_test", "other", "oc_test");
+  await cot.recallCot(app, "run_test", "main", "oc_other");
+  const recalled = cot.recallCot(app, "run_test", "main", "oc_test");
+  release();
+  expect(await recalled).toBe("om_test");
+  expect(requests.map(r => r.method)).toEqual(["POST", "POST", "DELETE"]);
+  expect(requests.at(-2)?.url).toContain("/complete/cot_test");
+  expect(requests.at(-1)?.url).toBe("/open-apis/im/v1/messages/om_test");
 });

@@ -21,7 +21,7 @@ import { aiLine } from "../../../../kernel/agent/ai/model-names.ts";
  * a bot's chats are kept too (`on_bot = 0`), so the notification gate knows the owner already
  * answered a message with an emoji without asking lark-cli.
  */
-export type SentPurpose = "answer" | "notification" | "card" | "progress";
+export type SentPurpose = "answer" | "notification" | "card" | "ephemeral" | "progress";
 export type Polarity = "positive" | "negative" | "ack" | "neutral";
 export type ActorKind = "owner" | "member" | "guest" | "bot";
 

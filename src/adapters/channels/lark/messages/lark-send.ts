@@ -398,7 +398,7 @@ export type Target = {
   /** One of lark.bots; the main bot when absent. */
   bot?: string | null;
   /** What the message is, for the record of what bots posted (lark-feedback.ts); cards default to "card", the rest to "answer". */
-  purpose?: SentPurpose;
+  purpose?: Exclude<SentPurpose, "ephemeral">;
   /** The run that wrote it, when known. */
   runId?: string | null;
   conversationId?: string | null;
@@ -414,13 +414,13 @@ export type Target = {
  * Every message a bot posts is reported here (lark-feedback.ts keeps them, so reactions find their
  * run). Set once the bots start; tests and tools without it simply do not record.
  */
-/** `topicRoot`: this reply opened a topic under that message (it is now the topic's root). */
 type SentListener = (s: { messageId: string; chatId: string | null; runId: string | null; conversationId: string | null; purpose: SentPurpose; bot: string; topicRoot?: { root: string; topicId: string } }) => void;
-let sentListener: SentListener | null = null;
+let sentListener: SentListener | null = null, recalledTarget: ((to: Target) => boolean) | undefined;
+export function setLarkRecallGuard(guard: ((to: Target) => boolean) | undefined) { recalledTarget = guard; }
 export function onLarkSent(fn: SentListener | null) {
   sentListener = fn;
 }
-function reportSent(to: Target, content: Content | null, d: { message_id?: string; chat_id?: string; thread_id?: string } | undefined) {
+function reportSent(to: Omit<Target,"purpose"> & { purpose?: SentPurpose }, content: Content | null, d: { message_id?: string; chat_id?: string; thread_id?: string } | undefined) {
   if (!sentListener || !d?.message_id) return;
   try {
     sentListener({
@@ -499,6 +499,7 @@ export async function sendLark(to: Target, content: Content): Promise<{ messageI
     content = { ...content, markdown: await mentionResolver(original, where).catch(() => original) };
   }
   if ("card" in content && (to.chatId || to.replyTo)) content = { ...content, card: (await cardWithMentions(content.card, where)) as Record<string, unknown> };
+  if (recalledTarget?.(to)) throw new HttpError(409, "原任务已随飞书消息撤回");
   const p = payload(content);
   let d;
   if (to.replyTo) {
@@ -610,11 +611,11 @@ const idField = (id: string) => (id.startsWith("ou_") ? "open_id" : "user_id");
  * A card in a group that only one member sees (Feishu's ephemeral card: cards only, one person per
  * call, both the bot and that person in the group; it cannot be a reply or open a topic).
  */
-export async function sendEphemeral(chatId: string, person: string, card: Record<string, unknown>, bot?: string | null): Promise<{ messageId: string }> {
-  // A card only one person sees sits in the group's stream like any other message: it @s them, so it is not scrolled past.
+export async function sendEphemeral(chatId: string, person: string, card: Record<string, unknown>, bot?: string | null, runId?: string | null): Promise<{ messageId: string }> {
+  if (recalledTarget?.({ chatId, bot, runId })) throw new HttpError(409, "原任务已随飞书消息撤回");
   const r = await larkClientFor(bot).request({ method: "POST", url: "/open-apis/ephemeral/v1/send", data: { chat_id: chatId, [idField(person)]: person, msg_type: "interactive", card: larkCardMarkdown(withPersonAt(card, person)) } });
   const d = check(r, "发送仅部分人可见的卡片");
-  reportSent({ chatId, bot, purpose: "card" }, null, d);
+  reportSent({ chatId, bot, runId, purpose: "ephemeral" }, null, d);
   return { messageId: d?.message_id };
 }
 
@@ -656,7 +657,7 @@ export async function deliverLark(to: Target, content: Content, d: Delivery = {}
     if (!chatId) throw new HttpError(400, "只给部分人看的消息要发在群里（chat_id）");
     const card = asCard(content);
     const ids: string[] = [];
-    for (const p of d.onlyTo) ids.push((await sendEphemeral(chatId, p.id, card, to.bot)).messageId);
+    for (const p of d.onlyTo) ids.push((await sendEphemeral(chatId, p.id, card, to.bot, to.runId)).messageId);
     return { messageId: ids[0], ephemeral: ids };
   }
   const sent = await sendLark(to, content);

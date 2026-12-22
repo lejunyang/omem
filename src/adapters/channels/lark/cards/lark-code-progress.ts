@@ -12,6 +12,7 @@ import { findSpace } from "../../../../core/spaces.ts";
 import { localStamp, truncate, webBase, webLink } from "../../../../core/util.ts";
 import { mark, syncSpan } from "../../../../kernel/base/diagnostics/loop-monitor.ts";
 import { reviewChecks, reviewsOf, STOP_LABEL, SEVERITY_LABEL, type LeadResult, type ReviewPlan, type StopReason } from "../../../../loops/coding/review/review.ts";
+import { larkOutputRecalled } from "./recall-outputs.ts";
 import { buildCard, sendLark, updateLarkCard, larkClient, type CardBlock } from "../messages/lark-send.ts";
 
 /** Durable outbox on the initiating ask. Never repurpose the conversation's reply anchor. */
@@ -273,6 +274,8 @@ async function deliverAs(app: App, askId: string): Promise<Outcome> {
   let chain = chainAt(app, askId);
   if (!chain?.larkKey) return "none";
   const larkKey = chain.larkKey;
+  const chatId = larkKey.split("#")[0];
+  if (larkOutputRecalled(app, askId)) return "held";
   let d = deliveryAt(app, askId);
   const latest = latestHead(app, chain.lastCodeRunId!);
   const checkpoint = checkpointOf(chain.lastCodeRunId!, latest.status, latest.verdict, latest.stage, landedKey(app, chain.rounds[0]));
@@ -328,7 +331,7 @@ async function deliverAs(app: App, askId: string): Promise<Outcome> {
         d.ordinaryReply = info?.data?.chat_mode === "p2p";
         saveDelivery(app, askId, d);
       }
-      const sent = await sendLark(d.anchor ? { replyTo: d.anchor, inThread: !d.ordinaryReply, uuid, purpose: "progress", onReplyGone: "fail" } : { chatId: larkKey.split("#")[0], uuid, purpose: "progress" }, { card });
+      const sent = await sendLark({ chatId, runId: askId, uuid, purpose: "progress", ...(d.anchor ? { replyTo: d.anchor, inThread: !d.ordinaryReply, onReplyGone: "fail" } : {}) }, { card });
       if (!sent.messageId) throw new Error("飞书返回缺少消息 ID");
       chain = { ...chainAt(app, askId)!, larkMessageId: sent.messageId, larkKey: !larkKey.includes("#") && sent.threadId ? `${larkKey}#${sent.threadId}` : larkKey };
       saveCodeChain(app, chain, askId, ...chain.rounds);
