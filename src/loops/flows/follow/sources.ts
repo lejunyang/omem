@@ -12,6 +12,7 @@ import { getItem, isClosed, type Item } from "../../../context/items/store.ts";
 import { itemContext } from "../../intake/listen.ts";
 import { itemFlow, itemStages, type ItemFlow } from "../store.ts";
 import { sourceReadable, sourceVisible } from "../../../kernel/identity/visibility.ts";
+import { writtenBy } from "../../../kernel/identity/chat-readers.ts";
 import { chatFollowChoices, chatFollowStates, larkChatOfUri, mainMaterialCopy } from "../../../context/items/work/chat-follow-state.ts";
 import { commitFindings, FINDINGS_CURSOR, ingestPending, ingestRead, ingestWaitMs, initFindingsCursor, readCovers, type FindingsMark } from "./findings.ts";
 import { validateItemRefs } from "../../../context/items/work/evidence.ts";
@@ -273,12 +274,16 @@ export function followView(app: App, id: string) {
   });
 }
 
-/** 单独跟进一次取 200 行，精读按本批已经截好的末行取。 */
-export function chatRows(app: App, s: Source, c: Cursor, through?: number) {
-  return all<{ line: number; text: string; owner: number; sender_id: string | null; at: number }>(app.db,
-    chatLines("line,substr(sender_name,1,80) || '（' || sender_kind || '）：' || substr(content,1,1200) text,sender_kind='owner' owner,sender_id,create_ms at",
+/** 单独跟进一次取 200 行，精读按本批已经截好的末行取。`userId` 是事项的人：标成 owner 的只有 ta 自己说的。 */
+export function chatRows(app: App, userId: string, s: Source, c: Cursor, through?: number) {
+  const theirs = writtenBy(app, userId);
+  return all<{ line: number; name: string; said: string; sender_kind: string; sender_id: string | null; at: number }>(app.db,
+    chatLines("line,substr(sender_name,1,80) name,substr(content,1,1200) said,sender_kind,sender_id,create_ms at",
       through === undefined ? " order by line limit 200" : " where line<=? order by line"), ...chatArgs(s, c), ...(through === undefined ? [] : [through]))
-    .map(({ owner, sender_id, ...l }) => ({ ...l, ...(owner ? { owner: true } : sender_id ? { senderId: sender_id } : {}) }));
+    .map(({ name, said, sender_kind, sender_id, line, at }) => {
+      const owner = theirs.is({ sender_kind, sender_id });
+      return { line, text: `${name}（${owner ? "owner" : "user"}）：${said}`, at, ...(owner ? { owner: true } : sender_id ? { senderId: sender_id } : {}) };
+    });
 }
 
 /** 精读已经有原文。运行只记每件事项能引用的范围，文档行指纹留到提交游标时用。 */
@@ -301,7 +306,7 @@ export function ingestFollowItems(app: App, userId: string, spaceId: string, rea
       const part: IngestPart = { source: sourceId, from, to, updatedAt: version };
       let seen: number[] | undefined, saved = true;
       if (source.kind === "chat") {
-        const rows = chatRows(app, source, c, to);
+        const rows = chatRows(app, userId, source, c, to);
         const covered = new Set(json<number[]>(c.seen ?? "[]", []).filter(n => n > c.line));
         const selected = copyLines?.[sourceId];
         const fresh = rows.filter(r => r.line >= from && !covered.has(r.line) && (!selected || selected.includes(r.line)));
@@ -358,7 +363,7 @@ export function matesFor(app: App, item: Item, parts: Part[], covered: Part[], g
     const c = one<Cursor>(app.db, "select * from item_follow_cursors where item_id=? and source_id=?", item.id, s.id);
     if (!c) continue;
     const to = Math.max(raw?.to ?? 0, done?.to ?? 0), have = new Set(raw?.lines.map((l) => l.line));
-    const rest = chatRows(app, s, c).filter((l) => l.line <= to && !have.has(l.line));
+    const rest = chatRows(app, item.userId, s, c).filter((l) => l.line <= to && !have.has(l.line));
     if (done) held.add(s.id);
     if (!rest.length) continue;
     extra.push({ source: s.id, from: rest[0].line, to: rest.at(-1)!.line, updatedAt: s.updated_at, lines: rest, mates: true });
@@ -398,7 +403,7 @@ export function collect(app: App, item: Item, at: Date, groups?: GroupCache): Co
     const p = pending(app, s, c);
     if (!p.count) continue;
     if (s.kind === "chat") {
-      const all200 = chatRows(app, s, c);
+      const all200 = chatRows(app, item.userId, s, c);
       // Another item leads this group (groupPlan): what is said after its reading begins is read in its run, for this item too.
       const chat = groups ? larkChatOfUri(s.uri) : undefined, plan = chat ? groupPlan(app, chat, groups) : null;
       const until = plan && plan.lead !== id && mayCite(app, item.userId, `src:${plan.leadSource}`) ? leadFrom(app, plan) : null;

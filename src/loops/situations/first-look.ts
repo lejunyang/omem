@@ -11,8 +11,8 @@ import { runUser, runSpaceLimit } from "../../kernel/identity/run-subjects.ts";
 import { can } from "../../kernel/identity/permissions.ts";
 import { firstLookChannel } from "../../kernel/agent/first-look/first-look-channel.ts";
 import { lookClaims, noteLookVerdict } from "../../kernel/agent/first-look/first-look-claims.ts";
-import { broadcast, markSeen, recipients } from "./addressing.ts";
-import { situationChats } from "./channel-points.ts";
+import { markSeen, recipients } from "./addressing.ts";
+import { broadcast, situationChats } from "./channel-points.ts";
 import { DEFAULT_WINDOW_MINUTES } from "./limits.ts";
 import { createRun, type RunContext } from "../../kernel/agent/run/runs.ts";
 import { chatAnsweredSince, looksToday } from "../intake/listen-first-look.ts";
@@ -67,7 +67,7 @@ export function ownerTookItUp(app: App, input: FirstLookInput, messages: LookMes
   const chat = input.chat?.id;
   if (!chat || !messages.length) return null;
   const since = messages.map(m => m.at).sort()[0];
-  const why = chatAnsweredSince(app, chat, messages, since);
+  const why = chatAnsweredSince(app, input.userId, chat, messages, since);
   if (!why) return null;
   for (const m of messages) noteYield(app, { event: m.id, actor: "watch", to: "本人", reason: `${why}，帮你回复让开`, runId });
   return { why, situationLook: `帮你回复没有发：${why}。本人已经在管这一次，先读群里本人说了什么，接着跟进，不重复本人的话。` };
@@ -122,7 +122,7 @@ function teamRecipient(app: App, c: ListenContext, id: string, via: "bot" | "cap
   const at = Date.parse(message.at);
   const since = at - (c.knobs.windowMinutes ?? DEFAULT_WINDOW_MINUTES) * 60_000;
   if (chats.replied(app, chatId, message.topicId ?? original?.topicId ?? null, at, p.aliases, since) ||
-      chatAnsweredSince(app, chatId, [message], message.at)) return null;
+      chatAnsweredSince(app, c.userId, chatId, [message], message.at)) return null;
   return p;
 }
 

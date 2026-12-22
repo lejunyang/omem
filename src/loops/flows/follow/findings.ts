@@ -2,6 +2,7 @@ import type { App } from "../../../core/app.ts";
 import { all, one, run } from "../../../core/db.ts";
 import { json, localStamp, now, truncate } from "../../../core/util.ts";
 import { accessibleSpaces } from "../../../core/users.ts";
+import { writtenBy } from "../../../kernel/identity/chat-readers.ts";
 import { parseLineRef, refsVisible, FINDING_KIND_LABELS, type FindingKind, type FindingPerson, type LineRef } from "../../../context/sources/findings.ts";
 import { findItem } from "../../../context/items/store.ts";
 import { ingestRead, noteIngestRead, type IngestReads } from "../../../context/sources/store.ts";
@@ -126,9 +127,10 @@ function citedTime(app: App, refs: LineRef[]): number | null {
 }
 
 /** Whether any of these lines of a captured chat is the item's person's own message. */
-export function ownerSaid(app: App, ref: LineRef) {
-  return !!one(app.db, `select 1 from lark_message_lines l join lark_messages m on m.message_id=l.message_id where l.source_id=? and l.line between ? and ? and m.sender_kind='owner'
-    union all select 1 from lark_messages where source_id=? and line between ? and ? and sender_kind='owner' limit 1`, ref.sourceId, ref.from, ref.to, ref.sourceId, ref.from, ref.to);
+export function ownerSaid(app: App, userId: string, ref: LineRef) {
+  const theirs = writtenBy(app, userId);
+  return !!one(app.db, `select 1 from lark_message_lines l join lark_messages m on m.message_id=l.message_id where l.source_id=? and l.line between ? and ? and ${theirs.sql}
+    union all select 1 from lark_messages where source_id=? and line between ? and ? and ${theirs.sql} limit 1`, ref.sourceId, ref.from, ref.to, ...theirs.args, ref.sourceId, ref.from, ref.to, ...theirs.args);
 }
 
 const ROLE_WORDS: Record<string, string> = { driver: "推进", asker: "提出", decider: "拍板", helper: "处理" };
