@@ -300,6 +300,8 @@ async function undoJoin(j: LineJoin, title: string) {
 }
 /** The reader's own place on a shared line: the line's word on what is theirs. */
 const mePart = computed(() => d.value?.people?.list.find((p) => p.userId === (state.me?.id ?? "owner")) ?? null);
+/** 代理负责人 of someone else's line: the line's own actions are theirs too; asking about it stays with its 主人. */
+const leading = computed(() => !shared.value || !!mePart.value?.steward);
 const kidLine = (c: Child) => [
   whoseKid(c) ? `${whoseKid(c)}的` : "",
   itemKindLabel[c.kind] ?? c.kind,
@@ -393,12 +395,12 @@ const editing = ref(false);
             <span>{{ d.timeline.length }} 条变化</span>
             <span v-if="d.now">{{ dayLabel(d.now.at) }}整理</span>
           </p>
-          <div v-if="!shared" class="acts row wrap">
+          <div v-if="leading" class="acts row wrap">
             <button v-if="editable" type="button" class="btn ghost sm" @click="editing = true"><Icon name="edit" :size="14" />编辑</button>
             <button v-if="top && operable && !d.ended" type="button" class="btn ghost sm" title="现在整理现状和下一步" @click="refresh"><Icon name="refresh" :size="14" />更新</button>
             <button v-if="editable && !d.ended" type="button" class="btn ghost sm" title="自己写一条下一步" @click="addNext"><Icon name="plus" :size="14" />下一步</button>
             <button v-if="top && operable && !d.ended" type="button" class="btn ghost sm" title="先观察、现在结束或放弃" @click="phasing = true"><Icon name="flag" :size="14" />收尾</button>
-            <button type="button" class="btn sm" :class="{ primary: !askOpen }" :aria-pressed="askOpen" @click="setAsk(!askOpen)"><Icon name="chat" :size="14" />问这条{{ isLine ? "线" : "工作项" }}</button>
+            <button v-if="!shared" type="button" class="btn sm" :class="{ primary: !askOpen }" :aria-pressed="askOpen" @click="setAsk(!askOpen)"><Icon name="chat" :size="14" />问这条{{ isLine ? "线" : "工作项" }}</button>
           </div>
         </header>
 

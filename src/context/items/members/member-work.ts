@@ -1,11 +1,11 @@
 import { capabilityAccess } from "../../../kernel/identity/capabilities.ts";
-import { canReadRun } from "../../../kernel/identity/permissions.ts";
+import { can, canReadRun } from "../../../kernel/identity/permissions.ts";
 import type { App } from "../../../core/app.ts";
 import { all, one } from "../../../core/db.ts";
 import { nameForOthers, OWNER } from "../../../core/users.ts";
 import { HttpError, zonedParts, zoneMidnight } from "../../../core/util.ts";
 import { itemContext } from "../../../loops/intake/listen.ts";
-import { itemAccess } from "../access.ts";
+import { lineAccess } from "../access.ts";
 import { CHANGE_COLS, changeLite, refTargets, textTargets, type ChangeLite, type RefTarget } from "../changes/changes.ts";
 import { endedLines, endReason, guardsOf, type EndedLine } from "../changes/lifecycle.ts";
 import { lineRoutine } from "./member-routine.ts";
@@ -176,7 +176,7 @@ export function memberLineView(app: App, v: Viewer, item: Item): MemberLine {
     phase: item.phase, phaseSince: item.phaseSince, watchUntil: item.watchUntil,
     ...(g ? { watch: { flaggedMetrics: g.flaggedMetrics, openProblems: g.openProblems, openItems: g.openItems } } : {}),
     partial: tree.partial, mine, person: person(app, item.userId),
-    can: { edit: itemAccess(app, v.userId, item, "write"), operate: itemAccess(app, v.userId, item, "operate") },
+    can: { edit: lineAccess(app, v.userId, item, "write"), operate: lineAccess(app, v.userId, item, "operate") },
     ...sharedView(app, item, v.userId),
   };
 }
@@ -237,7 +237,7 @@ export async function memberDetail(app: App, id: string, userId: string) {
   if (!seesLine(v, root, sharedId(app, root.id))) throw new HttpError(404, "工作线不存在");
   const tree = visibleTree(app, v, root.id);
   if (!tree.visible.has(id)) throw new HttpError(404, "工作线不存在");
-  const can = { edit: itemAccess(app, userId, item, "write"), operate: itemAccess(app, userId, item, "operate") };
+  const can = { edit: lineAccess(app, userId, item, "write"), operate: lineAccess(app, userId, item, "operate") };
   const who = person(app, item.userId);
   // Their own line with nothing of anyone else under it: the owner's page as it is, for them.
   if (root.userId === userId && !tree.partial) {
@@ -287,7 +287,7 @@ export async function memberDetail(app: App, id: string, userId: string) {
  */
 export function linePeopleView(app: App, line: Item, userId: string, visible: Set<string> | null) {
   if (!joinableLine(app, line)) return {};
-  const manage = managesLine(line, userId);
+  const manage = managesLine(app, line, userId);
   const people = linePeople(app, line.id);
   const on = people.some((p) => p.userId === userId);
   const joins = joinsOf(app, { lineId: line.id }).flatMap((j) => {
@@ -300,7 +300,7 @@ export function linePeopleView(app: App, line: Item, userId: string, visible: Se
     ...(people.length && app.config.work.teamLines.ask !== "off" ? { settings: { ask: lineAskOn(app, line.id) } } : {}),
     people: {
       list: people.map((p) => ({ ...p, ...(p.userId === userId || userId === OWNER ? {} : { part: null, partAt: null }) })),
-      can: { manage, join: !on && userId !== line.userId && mayFollow(app, userId, line), owner: userId === OWNER },
+      can: { manage, steward: manage || can(app, userId, "space.manage", line.spaceId), join: !on && userId !== line.userId && mayFollow(app, userId, line), owner: userId === OWNER },
       eligible: manage ? eligiblePeople(app, line) : [],
       joins,
     },
