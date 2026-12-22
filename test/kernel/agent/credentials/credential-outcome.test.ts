@@ -6,7 +6,7 @@ import { expect, it, vi } from "vitest";
 import { commandGateDir, gatePaths, withGatePath } from "../../../../src/kernel/agent/commands/command-gate.ts";
 import { checkCredential, credentialHold, inviteCredential, registerCredential } from "../../../../src/kernel/agent/credentials/credentials.ts";
 import { requireCredential } from "../../../../src/kernel/agent/credentials/credential-registry.ts";
-import { classifyFailure, commandResource, commandWords, credentialOutcome, executedCommands, troubleLogin } from "../../../../src/kernel/agent/credentials/credential-outcome.ts";
+import { applyHostAllowed, classifyFailure, commandResource, commandWords, credentialOutcome, executedCommands, troubleLogin } from "../../../../src/kernel/agent/credentials/credential-outcome.ts";
 import { credentialWaits } from "../../../../src/kernel/agent/credentials/credential-wait.ts";
 import { whoCan } from "../../../../src/kernel/agent/credentials/credential-access.ts";
 import { issueToolToken, revokeToolToken } from "../../../../src/agents/tools.ts";
@@ -327,4 +327,14 @@ it("未识别的错误 envelope 不算成功，仍保留上报和学习入口", 
       expect(executedCommands(runId,name)[0]?.reason).toBe("failed");
     }
   } finally { drop(); app.db.close(); rmSync(app.home,{recursive:true,force:true}); }
+});
+
+it("an application link read from output only points where the plugin says applications are made", () => {
+  expect(applyHostAllowed({}, "https://anywhere.example.test/x")).toBe(true);
+  const command = { outcomes: { applyHosts: ["apply.example.test", "*.example.org"] } };
+  expect(applyHostAllowed(command, "https://apply.example.test/req?id=1")).toBe(true);
+  expect(applyHostAllowed(command, "https://team.example.org/a")).toBe(true);
+  expect(applyHostAllowed(command, "https://example.org/a")).toBe(false);
+  expect(applyHostAllowed(command, "https://apply.example.test.attacker.invalid/x")).toBe(false);
+  expect(applyHostAllowed(command, "https://notexample.org/a")).toBe(false);
 });
