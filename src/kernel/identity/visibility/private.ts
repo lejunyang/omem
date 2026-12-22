@@ -110,16 +110,12 @@ export function withoutPrivate<H extends { id?: string; type?: string; sourceId?
   return hits.filter(h => !(h.id && own[h.type ?? ""]?.has(h.id)) && !(h.sourceId && sources.has(h.sourceId)));
 }
 
-/** The Feishu chats named here (`oc_…`, or by a message `om_…` omem has) that this person keeps 仅私下 and may not be given now. */
-export function hiddenChats(app: App, userId: string, text: string): string[] {
-  const named = (prefix: string) => [...new Set(text.match(new RegExp(`\\b${prefix}_[A-Za-z0-9]+`, "g")) ?? [])];
-  const messages = named("om");
-  const of = all<{ chat_id: string }>(app.db, `select distinct chat_id from lark_messages where ${oneOf("message_id", messages)}`, ...messages);
-  const uris = [...new Set([...named("oc"), ...of.map(r => r.chat_id)])].map(c => `lark:${c}`);
+/** Of these addresses (a chat's `<channel>:<chat id>`), the ones `whose` keeps 仅私下 and this person may not be given now. */
+export function hiddenAddresses(app: App, userId: string, uris: string[], whose = userId): Set<string> {
   const own = all<{ id: string; uri: string }>(app.db, `select s.id, s.uri from sources s join spaces p on p.id = s.space_id and p.kind = 'personal' and p.owner_id = ?
-    where s.visibility = 'private' and ${oneOf("s.uri", uris)}`, userId, ...uris);
+    where s.visibility = 'private' and ${oneOf("s.uri", uris)}`, whose, ...uris);
   const hidden = hiddenPrivate(app, userId, "source", own.map(s => s.id));
-  return own.filter(s => hidden.has(s.id)).map(s => s.uri.slice("lark:".length));
+  return new Set(own.filter(s => hidden.has(s.id)).map(s => s.uri));
 }
 
 /** Of these ids, the ones set 仅私下, whoever asks: not to be copied into a link or sent to another server. */

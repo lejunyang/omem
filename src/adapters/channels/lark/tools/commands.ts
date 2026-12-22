@@ -2,6 +2,7 @@ import { basename } from "node:path";
 import { z } from "zod";
 import type { ToolContext } from "../../../../kernel/tools/context.ts";
 import { getRun } from "../../../../kernel/agent/run/runs.ts";
+import { one } from "../../../../core/db.ts";
 import { HttpError } from "../../../../core/util.ts";
 import { moduleDef } from "../../../../kernel/tools/registry.ts";
 import { canRead } from "../../../../kernel/tools/scope.ts";
@@ -14,13 +15,15 @@ import { getSource } from "../../../../context/sources/store.ts";
 import { requireReadable } from "../../../../kernel/identity/visibility.ts";
 import { storedPath } from "../../../../kernel/db/stored-files.ts";
 import { noteRuleWrite, recordIdsIn } from "../../../../loops/rules/own-writes.ts";
-import { hiddenChats } from "../../../../kernel/identity/visibility/private.ts";
+import { hiddenAddresses } from "../../../../kernel/identity/visibility/private.ts";
 
 const def = moduleDef("lark");
 
 /** A chat its person keeps 仅私下 is not read again straight from Feishu for an answer others hear (kernel/identity/visibility/private.ts). */
 function requireOwnChats(ctx: ToolContext, named: string) {
-  if (hiddenChats(ctx.app, ctx.userId, named).length) throw new HttpError(403, "这个会话设成了仅私下：只在和本人私聊、在网页里问时能读，这里不能用");
+  const ids = (prefix: string) => [...new Set(named.match(new RegExp(`\\b${prefix}_[A-Za-z0-9]+`, "g")) ?? [])];
+  const of = ids("om").flatMap((id) => one<{ chat_id: string }>(ctx.app.db, "select chat_id from lark_messages where message_id = ?", id)?.chat_id ?? []);
+  if (hiddenAddresses(ctx.app, ctx.userId, [...new Set([...ids("oc"), ...of])].map((c) => `lark:${c}`), ctx.larkUserId).size) throw new HttpError(403, "这个会话设成了仅私下：只在和本人私聊、在网页里问时能读，这里不能用");
 }
 
 /** A message's attachment as omem keeps it (channels/lark-message-files.ts), in words the agent acts on. */

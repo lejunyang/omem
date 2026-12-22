@@ -5,7 +5,7 @@ import { json, localStamp, truncate } from "../../core/util.ts";
 import { OWNER_WORDS } from "../../kernel/identity/context-ownership.ts";
 import { isOwner } from "../../kernel/identity/permissions.ts";
 import { hostAccount } from "../../kernel/identity/space-jobs.ts";
-import { hiddenChats } from "../../kernel/identity/visibility/private.ts";
+import { hiddenAddresses } from "../../kernel/identity/visibility/private.ts";
 import { workStateBrief } from "../../context/work/work-state.ts";
 import { personBrief } from "../../context/sources/run-context.ts";
 
@@ -188,8 +188,8 @@ export function ownerNow(app: App, at = Date.now()): string {
     "select chat_id, max(create_ms) last from lark_messages where sender_kind = 'owner' and create_ms > ? group by chat_id order by last desc limit 6",
     at - SPOKE_MS,
   );
-  const hidden = new Set(hiddenChats(app, hostAccount(app).userId, spoke.map((s) => s.chat_id).join(" ")));
-  const named = spoke.filter((s) => !hidden.has(s.chat_id));
+  const hidden = hiddenAddresses(app, hostAccount(app).userId, spoke.map((s) => `lark:${s.chat_id}`));
+  const named = spoke.filter((s) => !hidden.has(`lark:${s.chat_id}`));
   return [
     ...live.map((m) => `- 正在开会：「${truncate(m.topic || "无标题", 40)}」（${hm(app, m.started_at)} 开始）。会上说的、会上共享的文档里的内容，本人此刻正在听。`),
     over.length ? `- 今天开过的会：${over.map((m) => `「${truncate(m.topic || "无标题", 30)}」${hm(app, m.started_at)}–${hm(app, m.ended_at!)}`).join("、")}。` : "",
