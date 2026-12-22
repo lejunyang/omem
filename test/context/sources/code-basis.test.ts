@@ -79,6 +79,10 @@ describe("the basis line of code results", () => {
     await read("shop", { runId: chat.id });
     await read("shop", { runId: chat.id });
     expect(one<{ n: number }>(app.db, "select count(*) n from runs where kind = 'sync' and space_id = 'shop' and status = 'queued'")!.n).toBe(1);
+    // That sync failed: reading on does not queue another each time.
+    sql(app.db, "update runs set status = 'failed' where space_id = 'shop' and kind = 'sync'");
+    await read("shop", { runId: chat.id });
+    expect(queued("shop")).toBeUndefined();
     sql(app.db, "update runs set status = 'done' where space_id = 'shop'");
   });
 

@@ -268,7 +268,7 @@ export function codeVersion(app: App, spaceId: string): string | null {
   const st = codeIndexState(s);
   if (!st) return s.settings.lastSync ? `按目录索引（同步于 ${day(app, String(s.settings.lastSync))}，当时检出的分支没有记录）` : null;
   if (st.mode === "baseline") return `基线 ${st.ref} 的提交 ${short(st.commit)}（提交于 ${day(app, st.committedAt)}，索引于 ${day(app, st.indexedAt)}）`;
-  return `按目录索引：当时检出 ${st.ref ?? "（游离 HEAD）"} 的提交 ${short(st.commit)}（${day(app, st.committedAt)}）${st.dirty ? "，带未提交的改动" : ""}，同步于 ${day(app, st.indexedAt)}；不一定是主干上的代码`;
+  return `按目录索引：当时检出 ${st.ref ?? "（游离 HEAD）"} 的提交 ${short(st.commit)}（${day(app, st.committedAt)}）${st.dirty ? "，带未提交的改动" : ""}，同步于 ${day(app, st.indexedAt)}；不一定是主分支上的代码`;
 }
 
 // ------------------------------------------------------------------ change notifications
