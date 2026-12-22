@@ -105,7 +105,7 @@
       "files": {}
     },
     "dynamic": {
-      "count": 712,
+      "count": 711,
       "files": {
         "src/adapters/channels/lark/board-lark-read.ts": 1,
         "src/adapters/channels/lark/bot/lark-actions.ts": 1,
@@ -268,7 +268,7 @@
         "src/kernel/identity/space-candidates.ts": 1,
         "src/kernel/identity/stored-files.ts": 2,
         "src/kernel/identity/visibility.ts": 2,
-        "src/kernel/identity/visibility/private.ts": 6,
+        "src/kernel/identity/visibility/private.ts": 5,
         "src/kernel/modules/migrations.ts": 1,
         "src/kernel/modules/plugins/hooks/hook-inbox.ts": 2,
         "src/kernel/modules/plugins/settings.ts": 1,

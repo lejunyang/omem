@@ -14,6 +14,7 @@ import { liveEntry } from "../../../../src/context/sources/shared/entries.ts";
 import { upsertSource } from "../../../../src/context/sources/store.ts";
 import { upsertItem } from "../../../../src/context/items/store.ts";
 import { workFacts } from "../../../../src/context/work/work-state-job.ts";
+import { ownerNow } from "../../../../src/loops/chat/owner-now.ts";
 import { weeklyTask } from "../../../../src/loops/supervise/weekly-report.ts";
 import { pluginContext } from "../../../../src/kernel/modules/plugins/catalog/blocks.ts";
 import { fedChanges, fedSearch, fedSource } from "../../../../src/kernel/peers/federation.ts";
@@ -71,7 +72,7 @@ function setup() {
   runs("r_group", "ask", { conversationId: "c_group" });
   const set = (range: Range, kind: PrivateKind = "source", id = chat) => changeRange(app, "writer", kind, id, range);
   const tool = async (runId: string, name: string, args: object, userId = "writer") => (await callTool({ app, runId, userId, actor: "agent", role: "assistant", spaceId: userId === "owner" ? "personal" : own,
-    spaces: userId === "owner" ? null : [own, "project-a"], tools: null }, name, args)).text;
+    spaces: userId === "owner" ? null : [own, "project-a"], tools: null, larkChats: null }, name, args)).text;
   return { app, own, chat, ref, memory, preference, other, page, item, runs, set, tool, conversation };
 }
 type Fixture = ReturnType<typeof setup>;
@@ -327,6 +328,21 @@ it("别的服务和设备来搜、来同步：都不带走；已经同步过去�
   expect(await fedSearch(app, "owner", { query: "星河码头" })).toEqual([]);
   await f.set("mine");
   expect(last()).toMatchObject({ [f.chat]: "upsert", [f.memory]: "upsert", [f.page]: "upsert" });
+});
+
+it("直接去飞书重读：仅私下的会话，群里的运行读不了，按消息点名也一样；“本人此刻”也不提它的名字", async () => {
+  const f = setup();
+  const { app } = f;
+  const chat = upsertSource(app, { spaceId: "personal", kind: "chat", uri: "lark:oc_mine", title: "和小林的单聊", text: "一行", meta: { chatId: "oc_mine" } }).id;
+  run(app.db, "insert into lark_messages(message_id, chat_id, content, create_ms, sender_kind) values('om_m1','oc_mine','一行',?,'owner')", Date.now());
+  f.runs("r_mine_group", "ask", { conversationId: "c_group" }, { space: "personal", user: "owner" });
+  const read = (command: string[]) => f.tool("r_mine_group", "lark_read", { command }, "owner");
+  const told = () => readingForRun(app, "r_mine_group", () => ownerNow(app));
+  expect(told()).toContain("最近一小时本人在这些会话里说过话");
+  await changeRange(app, "owner", "source", chat, "private");
+  expect(await read(["im", "+chat-messages-list", "--chat-id", "oc_mine"])).toContain("设成了仅私下");
+  expect(await read(["im", "+messages-mget", "--message-ids", "om_m1"])).toContain("设成了仅私下");
+  expect(told()).not.toContain("最近一小时本人在这些会话里说过话");
 });
 
 it("插件取材料：主人用的插件拿不到别人仅私下的，本人的照常", async () => {
