@@ -127,7 +127,7 @@ function matchedRule(app: App, input: UpsertInput) {
 export const isPrivateChat = (s: { kind: string; meta?: Record<string, unknown> | null }) => s.kind === "chat" && (s.meta?.chatKind === "p2p" || s.meta?.chatMode === "p2p");
 export const PRIVATE_CHAT_REASON = "私聊留在原处，只由本人手动归档";
 
-export function prepareArchive(app: App, input: UpsertInput): { input: UpsertInput; mode: Route["mode"]; reason: string; ruleId?: string; origin: string; sourceId?: string; decided?: boolean } | null {
+export function prepareArchive(app: App, input: UpsertInput): { input: UpsertInput; mode: Route["mode"]; reason: string; ruleId?: string; origin: string; sourceId?: string; decided?: boolean; keepDecision?: boolean } | null {
   if (!input.archive || ["code", "conversation", "activity", "work"].includes(input.kind)) return null;
   // A member's chat and its saved attachments have passed captureSpace. Re-applying
   // the installation's chat binding or a previous move could select a different copy.
@@ -176,6 +176,8 @@ export function prepareArchive(app: App, input: UpsertInput): { input: UpsertInp
     if (sibling?.mode === "fallback") return { sourceId: found?.id, input: { ...input, spaceId: sibling.space_id }, mode: "fallback", reason: sibling.reason, origin, decided: true };
     if (sibling) return { sourceId: found?.id, input: { ...input, spaceId: sibling.space_id }, mode: "ai", reason: `同一会话的归属：${sibling.reason}`, origin };
   }
+  // A draft waits for the nightly pass to judge it again, not for its next edit (doc-homing.ts).
+  if (member && prev?.verdict === "draft") return { sourceId: found!.id, input: { ...input, spaceId: found!.space_id }, mode: "fallback", reason: prev.reason, origin, decided: true, keepDecision: true };
   if (member) return { sourceId: found?.id, input: { ...input, spaceId: found?.space_id ?? input.spaceId }, mode: "fallback", reason: MEMBER_PENDING, origin, decided: !theirs };
   return { sourceId: found?.id, input: { ...input, spaceId: found?.space_id ?? "personal" }, mode: "fallback", reason: "未命中归档规则，暂存个人空间", origin };
 }
@@ -194,7 +196,7 @@ export function finishArchive(app: App, id: string, prepared: NonNullable<Return
   const old = sourceRoute(app, id);
   const pending = prepared.mode === "fallback" && !prepared.decided && old?.decision_hash !== s.hash ? 1 : 0;
   // A followed judgement counts as decided for this content.
-  const decision = prepared.decided ? s.hash : old?.decision_hash ?? null;
+  const decision = prepared.decided && !prepared.keepDecision ? s.hash : old?.decision_hash ?? null;
   run(app.db, `insert into source_routes(source_id,origin_space,mode,reason,rule_id,decision_hash,pending) values(?,?,?,?,?,?,?)
     on conflict(source_id) do update set mode=excluded.mode,reason=excluded.reason,rule_id=excluded.rule_id,decision_hash=excluded.decision_hash,pending=excluded.pending`, id, prepared.origin, prepared.mode, prepared.reason, prepared.ruleId ?? null, decision, pending);
   run(app.db, "insert or ignore into source_locations(origin_space,uri,source_id) values(?,?,?)", prepared.origin, s.uri, id);

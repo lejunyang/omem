@@ -16,7 +16,7 @@ const open = ref(route.query.card === "decision-plan");
 
 <template>
   <h2 class="section-title">判断方案</h2>
-  <p class="muted small sec-note">精读群消息、起一次巡检、分诊有人找你的消息之前，先答几道题再决定怎么做。你可以加自己的题、停用没锁的题；全局的题和门槛由{{ ownerCalled(state.me) }}定。</p>
+  <p class="muted small sec-note">精读群消息、起一次巡检、分诊有人找你的消息、把文档归到团队空间之前，先答几道题再决定怎么做。你可以加自己的题、停用没锁的题；全局的题和门槛由{{ ownerCalled(state.me) }}定。</p>
   <DecisionPlan v-if="open" member />
   <div v-else class="card pad row wrap entry">
     <span class="small">看现在按哪些题判断、你改过什么。</span>

@@ -585,7 +585,7 @@ export function homingOverview(app: App, opts: { limit?: number } = {}) {
 }
 
 /** Pin a source where it is: neither rules, the archivist nor the nightly check move it again. */
-function pinHere(app: App, id: string, reason: string) {
+export function pinHere(app: App, id: string, reason: string) {
   const s = getSource(app, id);
   run(app.db, `insert into source_routes(source_id, origin_space, mode, reason, decision_hash, pending) values(?,?,'manual',?,?,0)
     on conflict(source_id) do update set mode = 'manual', reason = excluded.reason, rule_id = null, decision_hash = excluded.decision_hash, pending = 0, verdict = null, suggested = '[]'`, id, s.spaceId, reason, s.hash);
