@@ -8,6 +8,7 @@ import { deleteSchedule, upsertSchedule } from "../../kernel/runs/scheduler.ts";
 import { HttpError, json, newId, now } from "../../core/util.ts";
 import { readAgentSpec, requireGuestSpec } from "../../kernel/agent/prompt/specs.ts";
 import { validateExecution } from "../../kernel/agent/execution.ts";
+import { requireTemplate } from "../../kernel/agent/answer/files.ts";
 import { fieldsOf } from "./conditions.ts";
 import { checkWaitRule } from "./fast.ts";
 import { ruleInputSchema, type Rule, type RuleAction, type RuleInput, type Temporary } from "./types.ts";
@@ -233,6 +234,7 @@ export function persistRule(app: App, input: RuleSaveInput, by: "user" | "agent"
     if (!probeExists(app, n)) throw new HttpError(400, `预查库里没有「${n}」：先在预查页保存它`);
   for (const a of r.actions) {
     if (a.type === "guest") requireGuestSpec(app, a.spec);
+    if (a.type === "agent") requireTemplate(app, a.template, existing?.actions.flatMap(x => x.type === "agent" ? x.template ?? [] : []).find(id => id === a.template));
     if (a.type === "agent" || a.type === "watch") {
       if (a.type === "agent" && a.space) getSpace(app, a.space);
       // The backend must exist and offer the model and effort (checked against its last detection).

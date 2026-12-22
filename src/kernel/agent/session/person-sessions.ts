@@ -24,6 +24,8 @@ export type PersonState = {
   scene?: string;
   /** The focus block the session last saw, and at which of its turns. */
   focusSeen?: { hash: string; turn: number };
+  /** 这个会话已经读过的消息模板和“给谁看”（../answer/runs.ts）：没变就不重复正文。 */
+  answerSeen?: { template: string; audience: string };
   /** The space the person's turns ran in: a session made in another space is not continued. */
   space?: string;
   /** Prior and linked conversations readable when this session was built. */

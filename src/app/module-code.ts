@@ -13,6 +13,7 @@ import { heartbeatPlan } from "../loops/supervise/heartbeat-plan.ts";
 import { notifyKnownPlan } from "../kernel/asks/owner-notification-knowledge.ts";
 import { triagePlan } from "../loops/mentions/triage.ts";
 import { groupUserCount } from "../context/sources/intake/chat-copies.ts";
+import { chatPeople } from "../context/sources/run-context.ts";
 import "../loops/flows/ports/item-heartbeat.ts";
 import { itemsFollowing } from "../loops/flows/follow/sources.ts";
 import { watchContext } from "../loops/chat/owner-now.ts";
@@ -81,6 +82,7 @@ extend("situations", "ingestChatWatch", situationReason);
 extend("sources", "ingestLinked", restoreReading);
 extend("sources", "documentCopy", findDocumentCopy);
 extend("sources", "groupUserCount", groupUserCount);
+extend("sources", "chatPeople", chatPeople);
 extend("sources", "decisionPlan", {
   task: ingestPlan.task, plan: () => ingestPlan, proposer: "ingest", label: "精读轻判", chatIds: ingestChatIds, resolveChat: resolvePlanChat,
 });
