@@ -8,6 +8,7 @@ import { mayStayQuiet, quietReason } from "./quiet.ts";
 import { addScope, chatName, conclusionOf, relatedNote, scopeOf } from "../../kernel/agent/run/run-scope.ts";
 import { candidatesNote, itemPlacesNote, linkRunPlaces, placeView } from "../../context/items/members/places.ts";
 import { chatOfUri } from "../../kernel/channels/chat-uri.ts";
+import { writtenBy } from "../../kernel/identity/chat-readers.ts";
 
 /**
  * Runs that know about each other and about the owner (docs/v2/loops/awareness.md). Four pieces, all
@@ -115,6 +116,7 @@ export function ownerMoves(app: App, runId: string): OwnerMove[] {
   const chats = keys.filter((k) => k.kind === "chat");
   const convs = new Map<string, OwnerMove["why"]>(keys.filter((k) => k.kind === "conversation").map((k) => [k.key, "conversation"]));
   const itemChats = new Set<string>();
+  const theirs = writtenBy(app, userId);
   for (const item of keys.filter((k) => k.kind === "item")) {
     for (const m of all<{ kind: string; ref: string }>(app.db, "select kind, ref from item_materials where item_id = ? and kind in ('conversation','source')", item.key)) {
       if (m.kind === "conversation") { if (!convs.has(m.ref)) convs.set(m.ref, "item"); continue; }
@@ -135,10 +137,10 @@ export function ownerMoves(app: App, runId: string): OwnerMove[] {
   if (chatIds.length || triggers.length) {
     const rows = all<{ message_id: string; chat_id: string; thread_id: string | null; parent_id: string | null; content: string; create_ms: number }>(app.db,
       `select message_id, chat_id, thread_id, parent_id, content, create_ms from lark_messages
-        where sender_kind = 'owner' and create_ms > ?
+        where ${theirs.sql} and create_ms > ?
           and (chat_id in (${chatIds.map(() => "?").join(",") || "''"}) or parent_id in (${triggers.map(() => "?").join(",") || "''"}))
         order by create_ms limit 50`,
-      sinceMs, ...chatIds, ...triggers);
+      ...theirs.args, sinceMs, ...chatIds, ...triggers);
     for (const m of rows) {
       if (own.has(m.message_id)) continue;
       let why: OwnerMove["why"] | null = m.parent_id && triggers.includes(m.parent_id) ? "reply" : null;
