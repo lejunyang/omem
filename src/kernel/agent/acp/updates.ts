@@ -9,7 +9,9 @@ export const QUEUE_END_TEXT = /(?:已排到|轮到你|队列已结束|(?:no long
 
 // Housekeeping lines some CLIs print as message text before the model answers.
 // Also the agent's own warnings about its setup (a model its catalog has no metadata for, features under development).
-const AGENT_NOTICE = /^(?:Skill descriptions were shortened|Disable unused skills or plugins|Warning: (?:Model metadata for\b|Under-development features enabled))/i;
+// Claude Code quotes its own as a block ("> **Warning:** A hook gave no usable answer…": one of the CLI's hooks did
+// not answer before a tool call; omem's permission and command checks are separate and still ran).
+const AGENT_NOTICE = /^(?:Skill descriptions were shortened|Disable unused skills or plugins|Warning: (?:Model metadata for\b|Under-development features enabled|A hook gave no usable answer))/i;
 /**
  * Before the model's first output in a turn (or while the session starts), any "Warning:" / "Config warning:"
  * line is the CLI starting up: settings it ignores, a plugin source it could not update, a repository it cannot reach.
@@ -26,7 +28,7 @@ export function splitNotices(chunk: string, starting: boolean): { notices: strin
   for (;;) {
     let j = i;
     while (j < lines.length && !lines[j]!.trim()) j++;
-    const head = lines[j]?.trim();
+    const head = lines[j]?.trim().replace(/^> \*\*Warning:\*\* (?=A hook gave no usable answer)/, "Warning: ");
     if (!head || !(AGENT_NOTICE.test(head) || (starting && STARTUP_NOTICE.test(head)))) break;
     const notice = [head];
     for (j++; j < lines.length && /^\s+\S/.test(lines[j]!); j++) notice.push(lines[j]!.trim());
