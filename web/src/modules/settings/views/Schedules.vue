@@ -1,12 +1,13 @@
 <script setup lang="ts">
-import { computed, onMounted, ref } from "vue";
+import { computed, ref, watch } from "vue";
 import { get, post, put } from "../../../api";
-import { fmtTime, relTime, toast } from "../../../store";
+import { state, fmtTime, relTime, toast } from "../../../store";
 import { setTimeZone } from "../../../lib/time";
 import { scheduleNames } from "../lib/schedule-names";
 import { cronText } from "../../runs/lib/cron-text";
 import { useSettings } from "../lib/ctx";
-import { moduleOn, kindOn, hasPerm } from "../../../lib/caps";
+import { moduleOn, kindOn, hasCap, settingsKey } from "../../../lib/caps";
+import { allows, useSchedules, type Schedule } from "../lib/schedule-access";
 import CronEditor from "../../runs/components/CronEditor.vue";
 import Icon from "../../../ui/Icon.vue";
 import SetCard from "../components/SetCard.vue";
@@ -23,30 +24,22 @@ import UiSelect from "../../../ui/UiSelect.vue";
  * schedule editor and the task's own settings.
  */
 const { config, load, saveConfig } = useSettings();
-type Schedule = { id: string; kind: string; cron: string; enabled: boolean; lastRunAt: string | null; config: Record<string, any> };
-const schedules = ref<Schedule[] | null>(null);
-const next = ref<Record<string, string | null>>({});
-const labels = ref<Record<string, string>>({});
+const { jobs, data, error, loadSchedules } = useSchedules();
+const schedules = computed(() => data.value?.schedules);
+const next = computed(() => data.value?.next ?? {});
+const labels = computed(() => data.value?.labels ?? {});
 const rules = ref<Record<string, string>>({});
-const error = ref("");
-async function loadSchedules() {
-  error.value = "";
-  try {
-    const sc = await get<{ schedules: Schedule[]; next: Record<string, string | null>; labels: Record<string, string> }>("/api/schedules");
-    schedules.value = sc.schedules;
-    next.value = sc.next;
-    labels.value = sc.labels;
-  } catch (e) {
-    error.value = (e as Error).message;
-  }
-}
-/** The task list answers whoever manages agents (`agents.manage`) only; others see the time zone. */
-const jobs = computed(() => hasPerm("agents.manage"));
-onMounted(() => {
-  if (!jobs.value) return;
-  void loadSchedules();
-  if (moduleOn("rules")) void get<{ id: string; name: string }[]>("/api/rules").then((list) => (rules.value = Object.fromEntries(list.map((r) => [r.id, r.name])))).catch(() => {});
-});
+const open = ref<string | null>(null);
+const showRules = computed(() => jobs.value && moduleOn("rules") && hasCap("rules.view"));
+watch([showRules, () => state.me?.id, () => state.space], async ([show], _, cleanup) => {
+  open.value = null;
+  rules.value = {};
+  if (!show) return;
+  let current = true;
+  cleanup(() => { current = false; });
+  const list = await get<{ id: string; name: string }[]>("/api/rules").catch(() => []);
+  if (current) rules.value = Object.fromEntries(list.map(r => [r.id, r.name]));
+}, { immediate: true });
 
 const GROUPS: { id: string; label: string; kinds: string[] }[] = [
   { id: "capture", label: "采集", kinds: ["lark-poll", "lark-docs-watch", "lark-kb-discover", "lark-kb-read", "lark-curate", "platform-sync", "repo-sync", "activity"] },
@@ -61,7 +54,7 @@ const grouped = computed(() => {
   out.push({ id: "other", label: "其他", kinds: [], rows: list.filter((s) => !known.has(s.kind)) });
   return out.filter((g) => g.rows.length);
 });
-const ruleId = (s: Schedule) => (s.kind === "rule" ? String(s.config.ruleId ?? "") : "");
+const ruleId = (s: Schedule) => (s.kind === "rule" ? String(s.config?.ruleId ?? "") : "");
 function nameOf(s: Schedule) {
   if (s.kind === "rule") return rules.value[ruleId(s)] ?? "规则";
   const full = labels.value[s.kind] ?? s.kind;
@@ -69,28 +62,36 @@ function nameOf(s: Schedule) {
 }
 const fullOf = (s: Schedule) => (s.kind === "rule" ? `按规则「${nameOf(s)}」定时运行` : labels.value[s.kind] ?? s.kind);
 
-const open = ref<string | null>(null);
-async function toggleSchedule(s: Schedule) {
-  await put(`/api/schedules/${s.id}`, { enabled: !s.enabled });
-  void loadSchedules();
-}
-async function saveCron(s: Schedule, cron: string) {
+const pending = ref(new Set<string>());
+async function act(s: Schedule, flag: "canEdit" | "canRun" | "canConfigure", body?: Record<string, unknown>) {
+  if (!schedules.value?.includes(s) || !allows(s, flag) || pending.value.has(s.id)) return;
+  pending.value.add(s.id);
+  const url = `/api/schedules/${encodeURIComponent(s.id)}`;
+  const user = state.me?.id;
   try {
-    await put(`/api/schedules/${s.id}`, { cron });
-    toast("已更新", "ok");
-    void loadSchedules();
+    if (flag === "canRun") {
+      const result = await post<{ ok?: boolean }>(url + "/run");
+      if (user !== state.me?.id) return;
+      if (result?.ok === false) toast("未能触发这项任务", "error");
+      else toast("已触发", "ok", "#/runs");
+    } else {
+      await put(url, body);
+      if (user !== state.me?.id) return;
+      toast("已更新", "ok");
+      await loadSchedules();
+    }
   } catch (e) {
-    toast((e as Error).message, "error");
+    if (user === state.me?.id) toast((e as Error).message, "error");
+  } finally {
+    pending.value.delete(s.id);
   }
 }
-async function runNow(s: Schedule) {
-  await post(`/api/schedules/${s.id}/run`);
-  toast("已触发", "ok", "#/runs");
+function saveScheduleConfig(s: Schedule, cfg: Record<string, unknown>) {
+  return act(s, "canConfigure", { config: { ...s.config, ...cfg } });
 }
-async function saveScheduleConfig(s: Schedule, cfg: Record<string, unknown>) {
-  await put(`/api/schedules/${s.id}`, { config: { ...s.config, ...cfg } });
-  toast("已保存", "ok");
-  void loadSchedules();
+function saveBatches(s: Schedule, e: Event) {
+  const n = numIn(e, 1, 50, Number(s.config?.batchesPerDay ?? 5));
+  if (n !== null) void saveScheduleConfig(s, { batchesPerDay: n });
 }
 
 const browserZone = Intl.DateTimeFormat().resolvedOptions().timeZone;
@@ -107,7 +108,7 @@ const zoneOptions = computed(() => {
   return [...new Set([...(cur ? [cur] : []), browserZone, "UTC", ...all])].map((z) => ({ value: z, label: z, hint: zoneOffset(z) }));
 });
 async function saveTimezone(z: string) {
-  if (!z || z === config.value?.timezone) return;
+  if (!settingsKey("timezone").edit || !z || z === config.value?.timezone) return;
   await saveConfig({ timezone: z }, `时区改为 ${z}`);
   setTimeZone(config.value?.timezone);
   void load();
@@ -195,84 +196,92 @@ async function saveIngest(key: "chatLines" | "chatChars" | "chatWaitMinutes", e:
       <template #aside><span class="muted small">{{ g.rows.filter((s) => s.enabled).length }}/{{ g.rows.length }} 开着</span></template>
       <div v-for="s in g.rows" :key="s.id" class="job" :class="{ open: open === s.id, off: !s.enabled }">
         <div class="job-row">
-          <UiCheckbox :model-value="s.enabled" switch size="sm" :aria-label="`${nameOf(s)}：${s.enabled ? '开着' : '关着'}`" @change="toggleSchedule(s)" />
+          <UiCheckbox :model-value="s.enabled" switch size="sm" :aria-label="`${nameOf(s)}：${s.enabled ? '开着' : '关着'}`" :disabled="!allows(s, 'canEdit') || pending.has(s.id)" @change="act(s, 'canEdit', { enabled: !s.enabled })" />
           <button type="button" class="job-name" :title="fullOf(s)" :aria-expanded="open === s.id" @click="open = open === s.id ? null : s.id">
             <span class="ellipsis">{{ nameOf(s) }}</span>
           </button>
           <span class="job-when">{{ cronText(s.cron) }}</span>
           <span class="job-last" :title="s.lastRunAt ? fmtTime(s.lastRunAt) : ''">{{ s.lastRunAt ? relTime(s.lastRunAt) : "从未运行" }}</span>
-          <button class="btn ghost sm icon" :aria-label="`立即运行 ${nameOf(s)}`" title="立即运行" @click="runNow(s)"><Icon name="play" :size="14" /></button>
+          <button class="btn ghost sm icon" :aria-label="`立即运行 ${nameOf(s)}`" title="立即运行" :disabled="!allows(s, 'canRun') || pending.has(s.id)" @click="act(s, 'canRun')"><Icon name="play" :size="14" /></button>
           <button class="btn ghost sm icon chev" :aria-label="open === s.id ? '收起' : '展开'" :aria-expanded="open === s.id" @click="open = open === s.id ? null : s.id"><Icon name="down" :size="14" /></button>
         </div>
         <div v-if="open === s.id" class="job-body">
           <p class="small job-full">
             {{ fullOf(s) }}
-            <RouterLink v-if="s.kind === 'rule'" :to="{ path: '/rules', query: { id: ruleId(s) } }">打开这条规则</RouterLink>
+            <RouterLink v-if="showRules && ruleId(s)" :to="{ path: '/rules', query: { id: ruleId(s) } }">打开这条规则</RouterLink>
           </p>
-          <CronEditor :model-value="s.cron" :timezone="config?.timezone" @change="(c) => saveCron(s, c)" />
+          <CronEditor v-if="allows(s, 'canEdit')" :model-value="s.cron" :timezone="config?.timezone" @change="(cron) => act(s, 'canEdit', { cron })" />
+          <p v-else class="muted small">定时表达式（只读） <code>{{ s.cron }}</code></p>
           <p v-if="next[s.id]" class="small muted">下一次：{{ fmtTime(next[s.id]!) }}</p>
 
-          <div v-if="s.kind === 'heartbeat' && config?.heartbeat" class="job-opts">
-            <SetRow label="先预筛新材料">
-              <template #hint><span>先让决策模型看新材料和关注、等待中的事项有没有关系，没关系就不启动助手；没配决策模型时不起作用（<RouterLink :to="{ path: '/settings', query: { tab: 'agents', section: 'decision' } }">AI → 决策</RouterLink>）</span></template>
-              <UiCheckbox :model-value="config.heartbeat.gate === 'decision'" switch aria-label="先预筛新材料" @change="(v) => saveHeartbeat({ gate: v ? 'decision' : 'off' })" />
-            </SetRow>
-            <SetRow label="新消息里和在盯的事有关的" :hint="materialHint[config.supervise?.heartbeat?.material === 'agent' ? 'agent' : 'ingest']">
-              <UiSegmented :model-value="config.supervise?.heartbeat?.material ?? 'ingest'" size="sm" aria-label="新消息里和在盯的事有关的" :options="MATERIAL" @change="(v) => saveMaterial(v)" />
-            </SetRow>
-            <SetRow label="跳过的材料隔几小时完整补看" hint="1–72">
-              <input class="input set-num" type="number" inputmode="decimal" min="1" max="72" step="any" aria-label="完整补看的间隔（小时）" :value="config.heartbeat.sweepHours" @change="saveSweepHours(($event.target as HTMLInputElement).value)" />
-            </SetRow>
-          </div>
-          <div v-else-if="s.kind === 'wiki-coverage' && config?.wiki?.coverage" class="job-opts">
-            <SetRow label="每晚总额（份）" hint="0 停止自动补写">
-              <input class="input set-num" type="number" min="0" step="1" inputmode="numeric" aria-label="每晚总额（份）" :value="config.wiki.coverage.nightly" @change="saveCoverage('nightly', $event)" />
-            </SetRow>
-            <SetRow label="每空间最多（份）" hint="0 时手动补写也暂停">
-              <input class="input set-num" type="number" min="0" step="1" inputmode="numeric" aria-label="每空间最多（份）" :value="config.wiki.coverage.perSpace" @change="saveCoverage('perSpace', $event)" />
-            </SetRow>
-          </div>
-          <div v-else-if="s.kind === 'work-state' && config?.workState" class="job-opts">
-            <p class="small muted">结果在 Wiki 的个人空间：<a href="#/wiki/personal/state/work">工作近况</a>和 people/ 下的人物卡，可以直接改；页面里“本人补充”一节整理时原样保留。</p>
-            <SetRow label="看最近几天" hint="3–60">
-              <input class="input set-num" type="number" inputmode="numeric" min="3" max="60" aria-label="看最近几天" :value="config.workState.days" @change="saveWorkState('days', ($event.target as HTMLInputElement).value, 3, 60)" />
-            </SetRow>
-            <SetRow label="每晚最多更新几张人物卡" hint="0–50">
-              <input class="input set-num" type="number" inputmode="numeric" min="0" max="50" aria-label="每晚最多更新几张人物卡" :value="config.workState.people" @change="saveWorkState('people', ($event.target as HTMLInputElement).value, 0, 50)" />
-            </SetRow>
-            <SetRow label="把近况摘要带进对话" hint="也带进巡检、有人找你的分诊和会后说明">
-              <UiCheckbox :model-value="config.workState.inject" switch aria-label="把近况摘要带进对话" @change="(v) => saveConfig({ workState: { ...config.workState, inject: v } }, '已保存')" />
-            </SetRow>
-          </div>
-          <div v-else-if="(s.kind === 'memory-review' && config?.memory?.review) || (s.kind === 'note-review' && config?.notes?.review)" class="job-opts">
-            <p class="small muted">每到点看一次各空间，攒够一批才复核，免得为一两条也启动一次复核模型；零星几条最多等到下面的小时数。手动“立即运行”不等。</p>
-            <SetRow label="攒够几条再复核" hint="1–100">
-              <input class="input set-num" type="number" inputmode="numeric" min="1" max="100" aria-label="攒够几条再复核" :value="(s.kind === 'memory-review' ? config.memory : config.notes).review.minBatch" @change="saveReviewWait(s.kind as 'memory-review', 'minBatch', $event)" />
-            </SetRow>
-            <SetRow label="不够一批时最多等几小时" hint="1–168；从这个空间上次复核完算起">
-              <input class="input set-num" type="number" inputmode="numeric" min="1" max="168" aria-label="不够一批时最多等几小时" :value="(s.kind === 'memory-review' ? config.memory : config.notes).review.maxWaitHours" @change="saveReviewWait(s.kind as 'memory-review', 'maxWaitHours', $event)" />
-            </SetRow>
-          </div>
-          <div v-else-if="s.kind === 'dream' && config?.dream?.gate" class="job-opts">
-            <p class="small muted">没有新的记忆、事项和你说的话时不整理，也不为存量记忆单独启动。变化不多时（下面两项都没到，也没有不足信号、要合并的经验和要提炼的目录）留到之后的晚上一起做，最多隔下面的天数。手动“立即运行”不等。</p>
-            <SetRow label="攒够几条有变化的记忆" hint="1–200">
-              <input class="input set-num" type="number" inputmode="numeric" min="1" max="200" aria-label="攒够几条有变化的记忆" :value="config.dream.gate.minMemories" @change="saveDreamGate('minMemories', $event)" />
-            </SetRow>
-            <SetRow label="或你说了几句话" hint="1–200">
-              <input class="input set-num" type="number" inputmode="numeric" min="1" max="200" aria-label="或你说了几句话" :value="config.dream.gate.minSaid" @change="saveDreamGate('minSaid', $event)" />
-            </SetRow>
-            <SetRow label="最多隔几天整理一次" hint="1–30">
-              <input class="input set-num" type="number" inputmode="numeric" min="1" max="30" aria-label="最多隔几天整理一次" :value="config.dream.gate.maxWaitDays" @change="saveDreamGate('maxWaitDays', $event)" />
-            </SetRow>
-          </div>
-          <div v-else-if="s.kind === 'lark-curate'" class="job-opts">
-            <SetRow label="筛选方向" block>
-              <textarea class="textarea" rows="2" aria-label="筛选方向" :value="s.config.direction ?? ''" placeholder="例如：和项目A、后端架构、我负责的模块相关的群；需要我回复或决定的讨论" @change="saveScheduleConfig(s, { direction: ($event.target as HTMLTextAreaElement).value })" />
-            </SetRow>
-          </div>
-          <p v-else-if="s.kind === 'item-sweep'" class="small muted">多少天没进展算过期，在 <RouterLink :to="{ path: '/settings', query: { card: 'item-expiry' } }">推进工作 → 事项自动收尾</RouterLink> 里设。</p>
-          <p v-else-if="s.kind === 'quality-audit' || s.kind === 'replay'" class="small muted">每晚抽几页、几题，在 <RouterLink :to="{ path: '/settings', query: { tab: 'review' } }">自检与复盘</RouterLink> 里设。</p>
-          <p v-else-if="s.kind === 'outcome-review'" class="small muted">每晚复查几条，在 <RouterLink :to="{ path: '/settings', query: { card: 'reply-outcome' } }">代你回复 → 回复发出后看有没有用</RouterLink> 里设。</p>
+          <template v-if="allows(s, 'canConfigure')">
+            <div v-if="s.kind === 'heartbeat' && settingsKey('heartbeat').edit && config?.heartbeat" class="job-opts">
+              <SetRow label="先预筛新材料">
+                <template #hint><span>先让决策模型看新材料和关注、等待中的事项有没有关系，没关系就不启动助手；没配决策模型时不起作用（<RouterLink :to="{ path: '/settings', query: { tab: 'agents', section: 'decision' } }">AI → 决策</RouterLink>）</span></template>
+                <UiCheckbox :model-value="config.heartbeat.gate === 'decision'" switch aria-label="先预筛新材料" @change="(v) => saveHeartbeat({ gate: v ? 'decision' : 'off' })" />
+              </SetRow>
+              <SetRow v-if="settingsKey('supervise').edit" label="新消息里和在盯的事有关的" :hint="materialHint[config.supervise?.heartbeat?.material === 'agent' ? 'agent' : 'ingest']">
+                <UiSegmented :model-value="config.supervise?.heartbeat?.material ?? 'ingest'" size="sm" aria-label="新消息里和在盯的事有关的" :options="MATERIAL" @change="(v) => saveMaterial(v)" />
+              </SetRow>
+              <SetRow label="跳过的材料隔几小时完整补看" hint="1–72">
+                <input class="input set-num" type="number" inputmode="decimal" min="1" max="72" step="any" aria-label="完整补看的间隔（小时）" :value="config.heartbeat.sweepHours" @change="saveSweepHours(($event.target as HTMLInputElement).value)" />
+              </SetRow>
+            </div>
+            <div v-else-if="s.kind === 'wiki-coverage' && settingsKey('wiki').edit && config?.wiki?.coverage" class="job-opts">
+              <SetRow label="每晚总额（份）" hint="0 停止自动补写">
+                <input class="input set-num" type="number" min="0" step="1" inputmode="numeric" aria-label="每晚总额（份）" :value="config.wiki.coverage.nightly" @change="saveCoverage('nightly', $event)" />
+              </SetRow>
+              <SetRow label="每空间最多（份）" hint="0 时手动补写也暂停">
+                <input class="input set-num" type="number" min="0" step="1" inputmode="numeric" aria-label="每空间最多（份）" :value="config.wiki.coverage.perSpace" @change="saveCoverage('perSpace', $event)" />
+              </SetRow>
+            </div>
+            <div v-else-if="s.kind === 'work-state' && settingsKey('workState').edit && config?.workState" class="job-opts">
+              <p class="small muted">结果在 Wiki 的个人空间：<a href="#/wiki/personal/state/work">工作近况</a>和 people/ 下的人物卡，可以直接改；页面里“本人补充”一节整理时原样保留。</p>
+              <SetRow label="看最近几天" hint="3–60">
+                <input class="input set-num" type="number" inputmode="numeric" min="3" max="60" aria-label="看最近几天" :value="config.workState.days" @change="saveWorkState('days', ($event.target as HTMLInputElement).value, 3, 60)" />
+              </SetRow>
+              <SetRow label="每晚最多更新几张人物卡" hint="0–50">
+                <input class="input set-num" type="number" inputmode="numeric" min="0" max="50" aria-label="每晚最多更新几张人物卡" :value="config.workState.people" @change="saveWorkState('people', ($event.target as HTMLInputElement).value, 0, 50)" />
+              </SetRow>
+              <SetRow label="把近况摘要带进对话" hint="也带进巡检、有人找你的分诊和会后说明">
+                <UiCheckbox :model-value="config.workState.inject" switch aria-label="把近况摘要带进对话" @change="(v) => saveConfig({ workState: { ...config.workState, inject: v } }, '已保存')" />
+              </SetRow>
+            </div>
+            <div v-else-if="(s.kind === 'memory-review' && settingsKey('memory').edit && config?.memory?.review) || (s.kind === 'note-review' && settingsKey('notes').edit && config?.notes?.review)" class="job-opts">
+              <p class="small muted">每到点看一次各空间，攒够一批才复核，免得为一两条也启动一次复核模型；零星几条最多等到下面的小时数。手动“立即运行”不等。</p>
+              <SetRow label="攒够几条再复核" hint="1–100">
+                <input class="input set-num" type="number" inputmode="numeric" min="1" max="100" aria-label="攒够几条再复核" :value="(s.kind === 'memory-review' ? config.memory : config.notes).review.minBatch" @change="saveReviewWait(s.kind as 'memory-review', 'minBatch', $event)" />
+              </SetRow>
+              <SetRow label="不够一批时最多等几小时" hint="1–168；从这个空间上次复核完算起">
+                <input class="input set-num" type="number" inputmode="numeric" min="1" max="168" aria-label="不够一批时最多等几小时" :value="(s.kind === 'memory-review' ? config.memory : config.notes).review.maxWaitHours" @change="saveReviewWait(s.kind as 'memory-review', 'maxWaitHours', $event)" />
+              </SetRow>
+            </div>
+            <div v-else-if="s.kind === 'dream' && settingsKey('dream').edit && config?.dream?.gate" class="job-opts">
+              <p class="small muted">没有新的记忆、事项和你说的话时不整理，也不为存量记忆单独启动。变化不多时（下面两项都没到，也没有不足信号、要合并的经验和要提炼的目录）留到之后的晚上一起做，最多隔下面的天数。手动“立即运行”不等。</p>
+              <SetRow label="攒够几条有变化的记忆" hint="1–200">
+                <input class="input set-num" type="number" inputmode="numeric" min="1" max="200" aria-label="攒够几条有变化的记忆" :value="config.dream.gate.minMemories" @change="saveDreamGate('minMemories', $event)" />
+              </SetRow>
+              <SetRow label="或你说了几句话" hint="1–200">
+                <input class="input set-num" type="number" inputmode="numeric" min="1" max="200" aria-label="或你说了几句话" :value="config.dream.gate.minSaid" @change="saveDreamGate('minSaid', $event)" />
+              </SetRow>
+              <SetRow label="最多隔几天整理一次" hint="1–30">
+                <input class="input set-num" type="number" inputmode="numeric" min="1" max="30" aria-label="最多隔几天整理一次" :value="config.dream.gate.maxWaitDays" @change="saveDreamGate('maxWaitDays', $event)" />
+              </SetRow>
+            </div>
+            <div v-else-if="s.kind === 'asks-backfill'" class="job-opts">
+              <SetRow label="每天最多几批" hint="1–50，手动运行也计入">
+                <input class="input set-num" type="number" min="1" max="50" aria-label="每天最多几批" :value="s.config?.batchesPerDay ?? 5" @change="saveBatches(s, $event)" />
+              </SetRow>
+            </div>
+            <div v-else-if="s.kind === 'lark-curate'" class="job-opts">
+              <SetRow label="筛选方向" block>
+                <textarea class="textarea" rows="2" aria-label="筛选方向" :value="String(s.config?.direction ?? '')" placeholder="例如：和项目A、后端架构、我负责的模块相关的群；需要我回复或决定的讨论" @change="saveScheduleConfig(s, { direction: ($event.target as HTMLTextAreaElement).value })" />
+              </SetRow>
+            </div>
+            <p v-else-if="s.kind === 'item-sweep'" class="small muted">多少天没进展算过期，在 <RouterLink :to="{ path: '/settings', query: { card: 'item-expiry' } }">推进工作 → 事项自动收尾</RouterLink> 里设。</p>
+            <p v-else-if="s.kind === 'quality-audit' || s.kind === 'replay'" class="small muted">每晚抽几页、几题，在 <RouterLink :to="{ path: '/settings', query: { tab: 'review' } }">自检与复盘</RouterLink> 里设。</p>
+            <p v-else-if="s.kind === 'outcome-review'" class="small muted">每晚复查几条，在 <RouterLink :to="{ path: '/settings', query: { card: 'reply-outcome' } }">代你回复 → 回复发出后看有没有用</RouterLink> 里设。</p>
+          </template>
         </div>
       </div>
     </SetCard>

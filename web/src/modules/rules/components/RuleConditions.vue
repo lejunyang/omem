@@ -14,7 +14,7 @@ type Leaf = { field: string; op: string; value: string | boolean | string[] };
 export type Condition = Leaf | { all: Condition[] } | { any: Condition[] } | { not: Condition };
 type Row = { kind: "leaf"; negate: boolean; field: string; op: string; value: string } | { kind: "group"; mode: "all" | "any"; rows: Row[] };
 
-const props = defineProps<{ modelValue: Condition | null; disabled?: boolean; fields: Record<string, string>; ops: readonly string[]; descriptions?: Record<string, string>; valueOptions?: Record<string, { value: string; label: string }[]>; boolFields?: string[]; fieldOps?: Record<string, string[]> }>();
+const props = defineProps<{ modelValue: Condition | null; disabled?: boolean; structuredOnly?: boolean; fields: Record<string, string>; ops: readonly string[]; descriptions?: Record<string, string>; valueOptions?: Record<string, { value: string; label: string }[]>; boolFields?: string[]; fieldOps?: Record<string, string[]> }>();
 const emit = defineEmits<{ "update:modelValue": [value: Condition | null] }>();
 
 const OP_LABEL: Record<string, string> = { gte: "≥", lte: "≤", equals: "是", contains: "包含", startsWith: "开头是", endsWith: "结尾是", matches: "匹配正则", in: "是其中之一（逗号分隔）", is: "为" };
@@ -137,8 +137,9 @@ function onField(r: Extract<Row, { kind: "leaf" }>, f: string) {
         <UiSegmented v-model="mode" size="sm" :options="[{ value: 'all', label: '全部满足' }, { value: 'any', label: '满足任一' }]" aria-label="组合方式" @change="push" />
         <span class="spacer" />
       </template>
+      <span v-else-if="structuredOnly" class="muted small grow">这组条件较复杂，保存时会保留原条件。</span>
       <span v-else class="muted small grow">条件嵌套较深，用 JSON 编辑</span>
-      <button class="btn ghost sm" type="button" @click="rawMode = !rawMode">{{ rawMode ? "逐条编辑" : "JSON" }}</button>
+      <button v-if="!structuredOnly" class="btn ghost sm" type="button" @click="rawMode = !rawMode">{{ rawMode ? "逐条编辑" : "JSON" }}</button>
     </div>
 
     <template v-if="!rawMode">
@@ -180,7 +181,7 @@ function onField(r: Extract<Row, { kind: "leaf" }>, f: string) {
         <button class="btn ghost sm" type="button" @click="addGroup"><Icon name="plus" :size="12" />一组“或”</button>
       </div>
     </template>
-    <template v-else>
+    <template v-else-if="!structuredOnly">
       <textarea v-model="raw" class="input mono json" rows="10" spellcheck="false" aria-label="条件 JSON" @change="applyRaw" />
       <small v-if="rawError" class="error">{{ rawError }}</small>
     </template>

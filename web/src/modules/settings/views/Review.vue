@@ -4,6 +4,7 @@ import { toast } from "../../../store";
 import { useBackends, useSettings } from "../lib/ctx";
 import ReplaySettings from "../../improve/components/ReplaySettings.vue";
 import PairSettings from "../../chat/components/PairSettings.vue";
+import ScheduleExtras from "../components/ScheduleExtras.vue";
 import SetGate from "../components/SetGate.vue";
 import { moduleOn, hasPerm } from "../../../lib/caps";
 import { state } from "../../../store";
@@ -60,6 +61,8 @@ function auditNumber(event: Event, key: string, max: number, percentage = false)
       </SetRow>
     </SetCard>
     <PairSettings />
-    <SetGate v-if="moduleOn('improve') && config.replay && hasPerm('agents.manage')" :keys="['replay']"><ReplaySettings id="set-replay" :value="config.replay" :backends="profileOptions" :model-options="modelOptionsFor" @save="(replay, note) => saveConfig({ replay }, note)" /></SetGate>
+    <SetGate v-if="moduleOn('improve') && config.replay && hasPerm('agents.manage')" :keys="['replay']">
+      <ScheduleExtras task="replay"><ReplaySettings id="set-replay" :value="config.replay" :backends="profileOptions" :model-options="modelOptionsFor" @save="(replay, note) => saveConfig({ replay }, note)" /></ScheduleExtras>
+    </SetGate>
   </div>
 </template>
