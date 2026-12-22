@@ -10,7 +10,7 @@ export type OwnMountConfig = {
   homeStore?: import("./sandbox-home.ts").HomeStore; onSandboxStatus?: (message: string) => void;
   /** The read-only workspace that gets a throwaway layer when HOME has none (sandbox.ts SandboxPlan.workLayer). */
   workLayer?: string;
-  data: string; home: string; state: string[]; stateFiles?: string[]; writable: string[]; hidden: string[];
+  data: string; home: string; state: string[]; stateFiles?: string[]; credentialFiles?: string[]; writable: string[]; hidden: string[];
   isolatedNetwork?: boolean; network?: SandboxNetwork; masked?: string[]; runtime: string[]; secretEnv: string[]; readOnly: boolean; snapshot?: string; runDir?: string; artifactDir?: string;
   /** Folders the owner granted on a card (sandbox-grants.ts), re-validated when the run was planned. */
   grantRo?: string[]; grantRw?: string[];

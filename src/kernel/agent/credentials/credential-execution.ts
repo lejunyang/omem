@@ -34,7 +34,8 @@ import type { ToolContext } from "../../tools/context.ts";
 import { beneficiaryFor } from "../../identity/run-subjects.ts";
 import { type Execution, type Entry, collect, withNotice, commandEnv, type Ran, THROWAWAY_NOTICE, type Caller as RunCaller } from "./process.ts";
 
-type Caller = RunCaller & { userId: string };
+const OWNER_COMMAND_SETUP_FAILED = "这条命令没有启动：omem 未能准备所选账号的命令隔离环境。请检查凭据声明中的目录和文件类型。";
+type Caller = RunCaller & { userId: string; onOwnerSetupFailure?: () => void };
 
 export { collect, evaluationExecution } from "./process.ts";
 
@@ -92,7 +93,19 @@ async function runWith(ctx: Caller, entry: Entry, args: string[], holder: string
     const account = owner ? undefined : { ...localAccount(app, holder, method.kind), masked: [], env: { ...credentialMemberEnv(app, holder, method), ...login },
       borrowed: { state: commandStateRels(command), dirs: [] } };
     const profile = { ...catalogProfile({ id: method.kind, name: method.name, command: command.name }), ownAccount: account };
-    const ownBox = owner && app.config.agents.ownSandbox.mode !== "off" ? ownRun(app, profile, cwd, false, undefined, { kind: null, credentialState: commandStateRels(command) }).box : undefined;
+    let ownBox;
+    if (owner && app.config.agents.ownSandbox.mode !== "off") {
+      try { ownBox = ownRun(app, profile, cwd, false, undefined, { kind: null, credentialState: command }).box; }
+      catch {
+        // An Omem-managed command launch, not an error from the CLI, the model or its own sandbox.
+        // Never include a plugin exception, path, args or environment in run history.
+        if (!signal.aborted) {
+          ctx.onOwnerSetupFailure?.();
+          addRunEvent(app, runId, "status", { stage: "credential-command-setup", text: OWNER_COMMAND_SETUP_FAILED });
+        }
+        return;
+      }
+    }
     if (owner && app.config.agents.ownSandbox.mode !== "off" && !ownBox) return "unavailable";
     const child = await launchRun(profile, { app, runId, source: "executor", context: ctx, signal, ownSandbox: ownBox }, (sandbox, ownSandbox) => {
       start(cwd);
@@ -572,8 +585,9 @@ export async function credentialExecution(ctx: ToolContext, entry: Entry, args: 
   // instead, using the same isolated directory and output handoff as a loan.
   if (facts.caller === "owner" && command.ownerCommandEnv && checked.read && facts.lendable && !executor && !ctx.commandSandbox &&
       !retryDenied && !retryUnknown && reportable(ctx) && ctx.commandHomeUser === requester && !actingAs(runId)) {
-    const ran = await runWith(caller, entry, args, requester, live, runSignal);
-    if (!ran || ran === "unavailable") return { decision: "deny" as const, message: "无法用当前账号在隔离目录执行这条查询" };
+    let message = "无法用当前账号在隔离目录执行这条查询";
+    const ran = await runWith({ ...caller, onOwnerSetupFailure: () => { message = OWNER_COMMAND_SETUP_FAILED; } }, entry, args, requester, live, runSignal);
+    if (!ran || ran === "unavailable") return { decision: "deny" as const, message };
     if (ran.aborted) return { execution: ran.execution };
     const result = await credentialOutcome(app, requester, runId, { command: command.name, args, code: ran.execution.code, output: ran.output });
     return { execution: ran.execution, notice: result.notice };
