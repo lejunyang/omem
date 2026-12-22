@@ -6,7 +6,8 @@ import type { App } from "../../core/app.ts";
 import { all } from "../../core/db.ts";
 import { allProfiles } from "../../core/config.ts";
 import { accessibleSpaces, OWNER, userName } from "../../core/users.ts";
-import { runReadableSpaces } from "../../kernel/identity/permissions.ts";
+import { runAudience } from "../../kernel/identity/permissions.ts";
+import { visibleRuns } from "../../kernel/identity/run-scope.ts";
 import { modelDisplayName } from "../../kernel/agent/ai/ai-keys.ts";
 import { HttpError, localStamp } from "../../core/util.ts";
 import { askerOf, CLEAR_LABELS, replyOutcomes, USEFUL_LABELS } from "../chat/reply-outcomes.ts";
@@ -29,7 +30,7 @@ export const DAILY_SQL = `select ${RUN_COLUMNS} from runs indexed by runs_insigh
  */
 export type Ctx = {
   app: App; viewer: string; owner: boolean; canReadAllRuns: boolean; f: Normal; runs: RunRow[]; base: RunRow[]; ids: Set<string>; records: Map<string, RecordRef[]>;
-  visible: (r: RunRow) => boolean; link: (key: string) => string; names: Names;
+  runFilter: ReturnType<typeof visibleRuns>; link: (key: string) => string; names: Names;
 };
 export const round = (n: number) => Math.round(n * 10) / 10;
 export const ratio = (n: number, d: number) => d ? round(100 * n / d) : null;
@@ -168,24 +169,25 @@ export function runsById(c: Ctx, missing: string[]) {
   const extra = new Map<string, RunRow>();
   for (let i = 0; i < missing.length; i += 500) {
     const ids = missing.slice(i, i + 500);
-    for (const r of all<RunRow>(c.app.db, `select ${RUN_COLUMNS} from runs where id in (${ids.map(() => "?").join(",")})`, ...ids)) if (c.visible(r)) extra.set(r.id, r);
+    for (const r of all<RunRow>(c.app.db, `select ${RUN_COLUMNS} from runs where id in (${ids.map(() => "?").join(",")}) and ${c.runFilter.sql}`, ...ids, ...c.runFilter.params)) extra.set(r.id, r);
   }
   return extra;
 }
 export function context(app: App, viewer: string, f: Normal): Ctx {
   const owner = viewer === OWNER;
   const allowed = accessibleSpaces(app, viewer);
-  const readable = runReadableSpaces(app, viewer);
-  const visible = (r: RunRow) => {
-    // Insights deliberately narrower than shared run history: members see their own part only.
-    if (!owner && r.user_id !== viewer && r.trigger_by !== `user:${viewer}`) return false;
-    if (!owner && r.space_id && allowed !== null && !allowed.includes(r.space_id)) return false;
-    if (!owner && r.user_id !== viewer && readable !== null && (!r.space_id || !readable.includes(r.space_id))) return false;
-    return true;
-  };
-  const base = all<RunRow>(app.db, DAILY_SQL, f.start, f.end).filter(visible);
+  if (f.space && allowed !== null && !allowed.includes(f.space)) throw new HttpError(403, "没有这个空间的阅读权限");
+  const audience = runAudience(app, viewer);
+  const runFilter = visibleRuns(audience);
+  // Even an owner who cannot open members' private spaces may not get records from mixed-scope runs.
+  // Members' detailed reports are narrower still: only the runs for them or visibly started by them.
+  if (!owner) {
+    runFilter.sql += " and (runs.user_id=? or (runs.trigger_by=? and runs.space_id is not null))";
+    runFilter.params.push(viewer, `user:${viewer}`);
+  }
+  const base = all<RunRow>(app.db, `${DAILY_SQL} and ${runFilter.sql}`, f.start, f.end, ...runFilter.params);
   const runs = base.filter(r => matchesFilters(f, r));
-  return { app, viewer, owner, canReadAllRuns: readable === null, f, runs, base, ids: new Set(runs.map(r => r.id)), records: new Map(), visible, names: names(app, base),
+  return { app, viewer, owner, canReadAllRuns: !audience, f, runs, base, ids: new Set(runs.map(r => r.id)), records: new Map(), runFilter, names: names(app, base),
     link: key => `#/insights?${queryString(f)}&detail=${encodeURIComponent(key)}` };
 }
 

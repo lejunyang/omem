@@ -13,6 +13,11 @@ export function registerInsightRoutes(server: FastifyInstance, app: App) {
     const query = req.query as Record<string, unknown>;
     return insights(app, who(req), q(insightFilters, req.query), { sections: sectionList(query.sections), params: sectionParams(query) });
   });
+  server.get("/api/insights/usage", async (req, reply) => {
+    const { usageQuery, usageStats } = await import("./usage.ts");
+    reply.header("cache-control", "private, no-store");
+    return usageStats(app, who(req), q(usageQuery, req.query));
+  });
   // The page's first read: the sections in order, their groups and own filters, the key numbers, the filters' choices.
   server.get("/api/insights/overview", async (req) => {
     const { insightsOverview, insightFilters } = await import("./insights.ts");

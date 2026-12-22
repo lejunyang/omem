@@ -12,9 +12,10 @@ import { aiOf, dayAdd, localDay, metric, ORIGIN_LABELS, originOf, ratio, refRun,
  * The period's runs come off the insights index; each looks up its last count through the partial index
  * `progress_tokens`, which holds only such events. Context-window snapshots (`used` / `size`) are not counted.
  */
+export const LAST_SPLIT_USAGE = `select max(seq) from run_events indexed by progress_tokens
+    where run_id = r.id and type = 'usage' and json_type(data, '$.input') = 'integer' and json_type(data, '$.output') = 'integer'`;
 export const TOKEN_SQL = `select r.id, json_extract(e.data, '$.input') input, json_extract(e.data, '$.output') output, json_extract(e.data, '$.cached') cached
-  from runs r indexed by runs_insights cross join run_events e on e.run_id = r.id and e.seq = (select max(seq) from run_events indexed by progress_tokens
-    where run_id = r.id and type = 'usage' and json_type(data, '$.input') = 'integer' and json_type(data, '$.output') = 'integer')
+  from runs r indexed by runs_insights cross join run_events e on e.run_id = r.id and e.seq = (${LAST_SPLIT_USAGE})
   where r.created_at >= ? and r.created_at < ?`;
 export type Usage = { input: number; output: number; cached: number | null };
 const read = new WeakMap<Ctx, Map<string, Usage>>();

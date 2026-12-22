@@ -8,6 +8,11 @@
 - 两人各自在同一后端保存默认值，刷新后只看到自己的选择。切换模型清空旧强度，不支持的档位在保存和启动时都被拒绝。只指定后端时沿用已保存的方案和强度，临时指定别的模型不继承旧强度。清除默认值后不能自动改用另一方案。
 - 自动验收：`test/kernel/agent/runs/member-model-spend.test.ts`、`test/web/browser/member-source-ui.browser.test.ts`、`test/kernel/http/member-model-isolation.test.ts`、`test/kernel/agent/credentials/member-model-launch.test.ts`。后者的真实 ACP 用例只在无外网的临时环境，设 `OMEM_TEST_MEMBER_ACP=1` 后手动运行，不打真实供应方。
 
+## 运行用量的读取范围
+
+- 用普通成员问自己的用量；授予“查看全员运行统计”再查全员、可读项目和指定角色。收回后，同一个会话的下一次全员查询被拒，个人查询不变。网页和 Agent 走同一统计口径；工具令牌不能当成网页登录。
+- 一个项目里设置多日访客、已验证成员的飞书身份、只有姓名的发起人、机器人与被动提醒。公开返回中没有提示词、访客名单、运行 ID 或链接。详见 `test/loops/insights/usage-permissions.test.ts`。
+
 ## 后台任务留下了什么（2026-12-19）
 
 - 请求 `GET /api/insights?sections=yield`，核对 `sections` 中 `id` 为 `yield` 的 `verdicts7d`。按 `rule`、`watch`、`situation`、`mention` 分别数最近 7 天的处理记录。旧记录和结论留空的记录都计入 `unclassified`。成员只统计自己能看的运行。 开 `single` 后，本人看全部运行，核对 `claims7d` 和 `handoffs7d`。同一条消息两路到达、升级或多次交回，两个数各最多计一次。

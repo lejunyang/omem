@@ -5,6 +5,7 @@ export const http: Partial<ModuleManifest> = {
     legacy: ["GET /api/insights"],
     rules: {
       "GET /api/insights": "self",
+      "GET /api/insights/usage": "self",
       "GET /api/insights/overview": "self",
       "GET /api/insights/pairing": "owner",
       "GET /api/insights/search-funnel": "self",

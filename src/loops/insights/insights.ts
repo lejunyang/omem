@@ -6,7 +6,7 @@ export { insightFilters, type Filters } from "./filters.ts";
 export { DAILY_SQL, modelKey, normalizeFilters, RUN_COLUMNS } from "./counting.ts";
 import type { App } from "../../core/app.ts";
 import { accessibleSpaces } from "../../core/users.ts";
-import { runReadableSpaces } from "../../kernel/identity/permissions.ts";
+import { runAudience } from "../../kernel/identity/permissions.ts";
 import { HttpError } from "../../core/util.ts";
 import { sceneOf, scenes, sceneTable } from "./scenes.ts";
 import { GROUPS, META, paramsOf, section } from "./meta.ts";
@@ -61,7 +61,7 @@ const LIFE = 180_000;
 function entryFor(app: App, viewer: string, input: Filters): Entry {
   const f = normalizeFilters(app, input);
   // Permission state is part of the key: revoked access cannot reuse an older answer.
-  const key = JSON.stringify([viewer, f, accessibleSpaces(app, viewer), runReadableSpaces(app, viewer), insightCacheKey()]);
+  const key = JSON.stringify([viewer, f, accessibleSpaces(app, viewer), runAudience(app, viewer), insightCacheKey()]);
   let entries = cache.get(app); if (!entries) { entries = new Map(); cache.set(app, entries); }
   const hit = entries.get(key); if (hit && Date.now() - hit.at < LIFE) return hit;
   const e: Entry = { at: Date.now(), input, f, c: context(app, viewer, f), built: new Map() };

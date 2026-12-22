@@ -22,6 +22,7 @@ import { situationReason } from "../loops/situations/instances.ts";
 import "../loops/supervise/bind.ts";
 import "./proposal-code.ts";
 import "../loops/intake/tools/metrics.ts";
+import "../loops/insights/tools/usage.ts";
 import "../loops/intake/watch-contexts.ts";
 import "../loops/learn/tools/index.ts";
 import "../loops/mocks/tools/index.ts";
