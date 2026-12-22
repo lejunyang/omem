@@ -94,9 +94,11 @@ it("续轮、评审、编码助手、复看、提问和重试沿用发起时的�
   expect([round("wang").input.executor, round("zhao").input.executor]).toEqual(["host", "sandbox"]);
   // From before the mark: as it was.
   const old = createRun(app, { kind: "code", spaceId: "jia", title: "旧交办", userId: "zhao", input: { repos: ["web"] } });
-  const later = round("zhao", { continueFrom: old.id, round: 2 });
-  expect(later.input.executor).toBeUndefined();
-  expect(delegationInSandbox(app, later.id)).toBe(false);
+  run(app.db, "update runs set status = 'failed' where id = ?", old.id);
+  for (const later of [round("zhao", { continueFrom: old.id, round: 2 }), await retryRun(app, old.id)]) {
+    expect(later.input.executor).toBeUndefined();
+    expect(delegationInSandbox(app, later.id)).toBe(false);
+  }
 });
 
 it("起不了沙箱时凭空间角色的不能交办：接口、工具、页面都写明原因和两种办法，全局权限的照旧", async () => {
