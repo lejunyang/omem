@@ -174,6 +174,17 @@ function declaredFailure(command: CredentialCommand, output: string, frame = out
     }
   }
 }
+/** Without `applyHosts` every http(s) link stays allowed, as before; with it, only those hosts and their `*.` subdomains. */
+export function applyHostAllowed(command: Pick<CredentialCommand, "outcomes">, url: string) {
+  const hosts = command.outcomes?.applyHosts;
+  if (!hosts?.length) return true;
+  let host: string;
+  try { host = new URL(url).hostname.toLowerCase(); } catch { return false; }
+  return hosts.some(h => {
+    const want = h.toLowerCase();
+    return want.startsWith("*.") ? host.endsWith(want.slice(1)) && host.length > want.length - 1 : host === want;
+  });
+}
 export function classifyFailure(command: CredentialCommand, output: string, failed = false) {
   const frame = outputFrame(output);
   const declared = declaredFailure(command, output, frame);
@@ -298,12 +309,16 @@ export async function credentialOutcome(app: App, user: string, runId: string, r
     : { reason: diagnosticDenial ? "failed" : common?.reason ?? "failed", applyUrl: common?.applyUrl ?? null }));
   // Fill a missing application link only from a matching denial, never from arbitrary output.
   if (!verdict && result.reason === "denied" && !result.applyUrl && common?.reason === "denied") result.applyUrl = common.applyUrl;
+  // A link read from the output (declared fields, the common reading, a learned example or the agent's report)
+  // may only point where the plugin says applications are made; its own hook's link is its own word.
+  const hookLink = !verdict && hook && hook.reason !== "ok" ? hook.applyUrl : null;
+  if (result.applyUrl && result.applyUrl !== hookLink && !applyHostAllowed(command, result.applyUrl)) result.applyUrl = null;
   const recorded = verdict ? undefined : record(diagnosticDenial ? "denied" : result.reason);
   if (!verdict) commandFailedElsewhere(app, seen, req.output);
   if (result.reason === "failed") {
     if (diagnosticDenial) {
       const url = user === runBeneficiary(app, runId) ? result.applyUrl : null;
-      return { reason: "failed", applyUrl: url, notice: "当前账号没有这个资源的权限。" + (url ? "可以前往申请：" + url : "") };
+      return { reason: "failed", applyUrl: url, notice: "当前账号没有这个资源的权限。" + (url ? `可以前往 ${new URL(url).host} 申请：${url}` : "") };
     }
     const trouble = !hook && !common?.definitive && undeclaredDenial(command.name, commandWords(req.args, 4), req.output);
     if (trouble) reportTrouble(app, runId, trouble);
