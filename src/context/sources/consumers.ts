@@ -87,14 +87,14 @@ export const consumers: readonly ConsumerDeclaration[] = [
     writes: [{ kind: "sources", required: true }],
     files: ["code/code-baseline.ts", "code/code-index.ts"],
   },
-  // intake/homing.ts / member-homing.ts：夜间归位维护。
+  // intake/homing.ts / member-homing.ts：夜间归位维护；member-moves.ts：成员移回。
   {
     id: "sources.archive-sweep",
     roles: [],
     runs: [],
     reads: [{ kind: "sources", required: true }, { kind: "chats", required: false }],
     writes: [{ kind: "sources", required: true }, { kind: "chats", required: false }],
-    files: ["intake/member-homing.ts"],
+    files: ["intake/member-homing.ts", "intake/member-moves.ts"],
   },
   // links/cite-backfill.ts / cite-anchors.ts：补引用支撑记录，过期画像另写 stale_at。
   {

@@ -102,6 +102,8 @@ export const ROUTE_RULES: Record<string, RouteRule> = {
   "GET /api/me/sessions/settings": "self",
   "PUT /api/me/sessions/settings": "self",
   // Each person's own AI accounts (docs/v2/kernel/agent-accounts.md): the handlers act on the caller's own only.
+  "GET /api/me/team-documents": "self",
+  "POST /api/me/team-documents/return": "self",
   "GET /api/me/agent-accounts": "self",
   "PUT /api/me/agent-accounts/settings": "self",
   "POST /api/me/agent-accounts/:backend/login": "self",
