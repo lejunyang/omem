@@ -82,7 +82,16 @@ it("keeps the real trial behind owner routes and binds a single-use proof to the
     expect(current).toEqual({...original, mode:"auto", since:expect.any(Number)});
     expect(current.since).toBeGreaterThan(original.since);
     expect((await request(endpoint,direct)).status).toBe(409);
-    expect((await request(endpoint,{...direct, since:current.since, mode:"confirm"})).status).toBe(200);
+    const analyze = {action:"audience", grantId:original.id, since:current.since, audience:"group"};
+    expect((await request(endpoint,analyze,member)).status).toBe(403);
+    expect((await request(endpoint,{...analyze, audience:"other"})).status).toBe(400);
+    expect((await request(endpoint,analyze)).status).toBe(200);
+    expect((await request(endpoint,analyze)).status).toBe(409);
+    const changed = (await (await request("list")).json()).queries.find((q:{id:string})=>q.id===ids[0]).grants[0];
+    expect(changed).toEqual({...current, audience:"group", since:expect.any(Number)});
+    expect(changed.since).toBeGreaterThan(current.since);
+    expect((await request(endpoint,{...direct, since:current.since, mode:"confirm"})).status).toBe(409);
+    expect((await request(endpoint,{...direct, since:changed.since, mode:"confirm"})).status).toBe(200);
     const change = {action:"revoke",grantId:original.id};
     expect((await request(ids[0]+"/grants",change,member)).status).toBe(403);
     expect((await request(ids[0]+"/grants",change)).status).toBe(200);

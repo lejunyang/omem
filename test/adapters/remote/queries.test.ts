@@ -2,6 +2,7 @@ import { afterEach, expect, it, vi } from "vitest";
 import { createHash } from "node:crypto";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { newShare } from "../../../web/src/modules/remote/lib/queries.ts";
 import { testApp, testLarkConfig } from "../../helpers.ts";
 import { createUser, linkIdentity, personalSpaceId } from "../../../src/core/users.ts";
 import { one, run } from "../../../src/core/db.ts";
@@ -75,7 +76,9 @@ async function setup(audience: "group"|"private" = "group", limit = 10, custom?:
 }
 
 it("exposes a narrow tool to a real group turn, with no endpoint, profile or unselected data in the member response", async () => {
-  const {app,ctx,id,send} = await setup("group",1);
+  const defaults = newShare();
+  expect(defaults.mode).toBe("confirm");
+  const {app,ctx,id,send} = await setup(defaults.audience,1);
   expect(ctx.tools?.has("shared_query")).toBe(true);
   expect(ctx.tools?.has("browser_fetch")).toBe(false);
   expect(JSON.stringify(list(app,userId))).not.toContain(origin);
@@ -84,6 +87,7 @@ it("exposes a narrow tool to a real group turn, with no endpoint, profile or uns
   expect(listing.text).not.toContain("north");
   const answer = await callTool(ctx,"shared_query",{id,input});
   expect(answer.text).toContain("ready");
+  expect(one(app.db,"select id from notifications where user_id=?",userId)).toBeUndefined();
   expect(answer.text).not.toMatch(/private|secret/);
   expect(send.mock.calls.map(c=>c[2])).toEqual(["tabs","login-state","fetch","login-state"]);
   expect(send.mock.calls[2][3]).toEqual({origin,path:"/orders",query:{order:"42",region:"north"},method:"GET"});
@@ -97,6 +101,16 @@ it("never puts private fields into a group tool result, and ignores attempts to 
   expect(send).not.toHaveBeenCalled();
   expect(await sharedQuery(ctx,id,input)).not.toContain("ready");
   expect(one<{body:string}>(app.db,"select body from notifications where user_id=?",userId)?.body).toContain("ready");
+});
+
+it("discards a pending private result when the owner switches to analysis in the group", async () => {
+  const {app,id,ctx,state,grantId} = await setup("private");
+  const {since} = definition(app,id).grants[0];
+  state.afterFetch = () => changeGrant(app,"owner",id,{action:"audience",grantId,since,audience:"group"});
+  await expect(sharedQuery(ctx,id,input)).rejects.toThrow(/授权/);
+  expect(definition(app,id).grants[0].audience).toBe("group");
+  expect(one(app.db,"select id from notifications where user_id=?",userId)).toBeUndefined();
+  await expect(sharedQuery(ctx,id,input)).rejects.toThrow(/授权/);
 });
 
 it("rechecks the login and grants before returning, including revocation during a request", async () => {
