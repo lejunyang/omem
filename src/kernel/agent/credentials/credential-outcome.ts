@@ -163,8 +163,10 @@ function declaredFailure(command: CredentialCommand, output: string, frame = out
     if (!json) for (const line of lines) if ((json = embeddedObject(line))) break;
   }
   if (json && command.outcomes) {
-    for (const reason of Object.keys(command.outcomes) as (keyof typeof command.outcomes)[]) {
-      if (reason === "applyUrl" || !command.outcomes[reason]?.some(p => matches(json!, p))) continue;
+    // In the order the plugin declared them; `applyUrl` and `applyHosts` are settings, not reasons.
+    const reasons = ["unauthenticated", "expired", "denied"] as const;
+    for (const reason of Object.keys(command.outcomes).filter((k): k is typeof reasons[number] => (reasons as readonly string[]).includes(k))) {
+      if (!command.outcomes[reason]?.some(p => matches(json!, p))) continue;
       // Several places where the tool may put the link (one per kind of failure): the first that holds one.
       const paths = [command.outcomes.applyUrl ?? []].flat();
       let applyUrl: string | null = null;
