@@ -2,7 +2,7 @@ import { afterEach, expect, it, vi } from "vitest";
 import { createHash } from "node:crypto";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { testApp } from "../../helpers.ts";
+import { testApp, testLarkConfig } from "../../helpers.ts";
 import { createUser, linkIdentity, personalSpaceId } from "../../../src/core/users.ts";
 import { one, run } from "../../../src/core/db.ts";
 import { getRun } from "../../../src/kernel/agent/run/runs.ts";
@@ -10,7 +10,10 @@ import { receive } from "../../../src/kernel/agent/session/inbox.ts";
 import { createThread } from "../../../src/kernel/agent/session/threads.ts";
 import { prepareRun } from "../../../src/kernel/agent/run/runner.ts";
 import { callTool, revokeToolToken, toolContextForToken } from "../../../src/agents/tools.ts";
-import { answerAsk } from "../../../src/kernel/asks/asks.ts";
+import { handleCardAction } from "../../../src/adapters/channels/lark/bot/lark-actions.ts";
+import { recordInteraction } from "../../../src/adapters/channels/lark/messages/lark-send.ts";
+import { askCard } from "../../../src/adapters/channels/lark/cards/lark-asks.ts";
+import { answerAsk, getAsk } from "../../../src/kernel/asks/asks.ts";
 import { browserBridge } from "../../../src/adapters/remote/bridge/browser-bridge.ts";
 import { createRecording, updateRecording } from "../../../src/adapters/remote/recording/recordings.ts";
 import { parameters, project, requestSchema, samples, type QueryRequest } from "../../../src/adapters/remote/queries/contract.ts";
@@ -121,6 +124,50 @@ it("drops results on a profile change and never queries using a masked identity 
   linkIdentity(app,"other","lark","ou_member");
   await expect(sharedQuery(ctx,id,input)).rejects.toThrow(/授权/);
   expect(send.mock.calls.filter(c=>c[2]==="fetch")).toHaveLength(1);
+});
+
+it.each([true, false])("handles a shared read from its card using the callback value alone, approved=%s", async approved => {
+  const {app,id,ctx,send} = await setup();
+  app.config.credentials.lending = "confirm";
+  testLarkConfig(app).ownerOpenId = "ou_owner";
+  expect(JSON.parse(await sharedQuery(ctx))[0].mode).toBe("confirm");
+  const result = sharedQuery(ctx,id,input).catch(e => e.message);
+  const ask = one<{id:string}>(app.db,"select id from asks where user_id='owner' and status='pending'")!;
+  const face = () => JSON.stringify(askCard(app, getAsk(app, ask.id)));
+  for (const s of ["要放行这次共享查询吗", "订单状态", "小林", "GET", "shop.example.test/orders", "order = 42", "前有效", "全局凭据出借", "允许在原群回答"])
+    expect(face()).toContain(s);
+  expect(face()).not.toContain("north");
+  const message = "om_approval";
+  recordInteraction(app, {purpose:"ask", payload:{askId:ask.id}, messageId:message, chatId:null, conversationId:null,runId:null,allowed:["ou_owner"]});
+  const click = (action:string, name?:string) => handleCardAction(app, { operator:{open_id:"ou_owner"}, context:{open_message_id:message},
+    action:{name, value:{action}} });
+  await expect(answerAsk(app,ask.id,{approved:true,by:userId})).rejects.toThrow();
+  await click("approve","reject");
+  await click("unknown");
+  expect(getAsk(app,ask.id).status).toBe("pending");
+  expect(send).not.toHaveBeenCalled();
+  await click(approved ? "approve" : "reject", approved ? undefined : "btn_1");
+  expect(await result).toContain(approved ? "sent" : "拒绝");
+  expect(face()).toContain(approved ? "已批准" : "已拒绝");
+  expect(face()).not.toContain("callback");
+  await click("approve");
+  expect(getAsk(app,ask.id).approved).toBe(approved);
+  expect(send.mock.calls.filter(c => c[2] === "fetch")).toHaveLength(approved ? 1 : 0);
+});
+
+it("expires a pending single-use grant without making a request", async () => {
+  const {app,id,ctx,send} = await setup();
+  app.config.credentials.lending = "confirm";
+  vi.useFakeTimers({toFake:["setTimeout","clearTimeout","Date"]});
+  try {
+    const result = sharedQuery(ctx,id,input).catch(e => e.message);
+    const ask = one<{id:string}>(app.db,"select id from asks where user_id='owner' and status='pending'")!;
+    await vi.advanceTimersByTimeAsync(75001);
+    expect(await result).toContain("超时");
+    await expect(answerAsk(app,ask.id,{approved:true,by:"owner"})).rejects.toThrow();
+    expect(JSON.stringify(askCard(app,getAsk(app,ask.id)))).toContain("已过期");
+    expect(send).not.toHaveBeenCalled();
+  } finally { vi.useRealTimers(); }
 });
 
 it("requires the holder's explicit approval when global lending is set to confirm", async () => {

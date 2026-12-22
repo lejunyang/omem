@@ -10,7 +10,7 @@ import { channelDirectId } from "../../../../kernel/identity/channel-ids/channel
 import { runSubjects } from "../../../../kernel/identity/run-subjects.ts";
 import { hostAccount } from "../../../../kernel/identity/space-jobs.ts";
 import { audit } from "../../../../kernel/identity/permissions.ts";
-import { createAsk, registerAskHandler, cancelAsk } from "../../../../kernel/asks/asks.ts";
+import { createAsk, getAsk, registerAskHandler, cancelAsk } from "../../../../kernel/asks/asks.ts";
 import { notify, notifyRecurring } from "../../../../kernel/asks/notify.ts";
 import { signalDecision, waitDecision } from "../../../../kernel/agent/command-gate/requests.ts";
 import { moduleEnabled } from "../../../../kernel/modules/switch.ts";
@@ -55,22 +55,32 @@ function available(app: App, userId: string, turn?: Pick<ToolContext, "role" | "
   } catch { return false; }
 }
 
-registerAskHandler("queries-once", async (_app, ask) => { signalDecision(ask); });
+registerAskHandler("queries-once", async (_app, ask) => { signalDecision(ask); }, (_app, ask, context, by) => {
+  if (by !== ask.userId) throw new HttpError(403, "只有共享人能批准本次查询");
+  if (!(Date.parse(String(context.expiresAt)) > Date.now())) throw new HttpError(409, "本次查询已过期");
+});
 async function confirmOnce(app: App, query: Query, grant: Grant, user: string, input: Record<string, string>) {
   const ttl = 75_000;
   const until = Date.now() + ttl;
   const group = groups(app).find(g => g.id === grant.chat)?.name ?? grant.chat;
+  const requester = nameForOthers(app, user);
+  const audience = grant.audience === "private" ? "仅发给提问人" : "允许在原群回答";
+  const endpoint = query.request.origin + query.request.path;
+  const fields = query.fields.map(f => f.path);
+  const rule = grant.mode === "confirm" ? "这条共享授权设为「先问我」" : "全局凭据出借要求每次确认";
+  const expiresAt = new Date(until).toISOString();
   const ask = createAsk(app, {
     runId: null, userId: query.owner, kind: "approval", allowText: false,
-    question: [nameForOthers(app, user) + "申请使用「" + query.name + "」一次", "群 " + group, query.request.origin + query.request.path,
-      "参数 " + JSON.stringify(input), grant.audience === "private" ? "仅发给提问人" : "允许在原群回答",
-      "返回字段 " + query.fields.map(f => f.path).join("、")].join("\n"),
+    question: [requester + "申请使用「" + query.name + "」一次", "群 " + group, "GET " + endpoint,
+      "参数 " + JSON.stringify(input), audience, "返回字段 " + fields.join("、"), rule,
+      new Date(until).toLocaleString("zh-CN", { timeZone: app.config.timezone, hour12: false }) + " 前有效"].join("\n"),
     options: [{ label: "允许这一次" }, { label: "拒绝" }],
-    context: { handler: "queries-once", expiresAt: new Date(until).toISOString() },
+    context: { handler: "queries-once", expiresAt, query: { name: query.name, requester, group, endpoint, input, fields, audience, rule } },
   });
-  const result = await waitDecision(ask.id, ttl);
-  if (!result) cancelAsk(app, ask.id, "本次查询已过期");
-  if (!result?.approved || result.answeredBy !== query.owner || Date.now() >= until) throw new HttpError(403, "本次查询没有获得批准");
+  const result = await waitDecision(ask.id, Math.max(0, until - Date.now())) ?? getAsk(app, ask.id);
+  if (result.status === "pending") cancelAsk(app, ask.id, "本次查询已过期");
+  if (result.status !== "answered") throw new HttpError(403, "共享查询等待确认超时，未发出请求");
+  if (!result.approved || result.answeredBy !== query.owner) throw new HttpError(403, "共享人拒绝了本次查询");
 }
 
 export async function sharedQuery(ctx: ToolContext, id?: string, input: Record<string,string> = {}) {
@@ -85,7 +95,8 @@ export async function sharedQuery(ctx: ToolContext, id?: string, input: Record<s
   const t = current();
   if (!id) return JSON.stringify(definitions(app).flatMap(q => {
     const g = grantFor(q, t);
-    return g ? [{ id: q.id, name: q.name, inputs: q.request.params.filter(p => p.mode !== "fixed"), fields: q.fields.map(f => f.path), audience: g.audience }] : [];
+    return g ? [{ id: q.id, name: q.name, inputs: q.request.params.filter(p => p.mode !== "fixed"), fields: q.fields.map(f => f.path), audience: g.audience,
+      mode: g.mode === "confirm" || app.config.credentials.lending === "confirm" ? "confirm" : "auto" }] : [];
   }));
   const query = definition(app, id);
   const grant = grantFor(query, t);

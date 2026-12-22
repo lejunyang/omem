@@ -1,7 +1,7 @@
 export type Param = { name: string; mode: "fixed" | "integer" | "identifier"; value: string };
 export type Endpoint = { origin: string; path: string; params: Param[]; step?: number };
 export type Share = { members: string[]; chat: string; audience: "private" | "group"; mode: "auto" | "confirm"; days: number; limit: number };
-export type Grant = Share & { id: string; paused: boolean; expires: number };
+export type Grant = Share & { id: string; since: number; paused: boolean; expires: number };
 export type Query = {
   id: string; name: string; request: Endpoint & {
     browserId: string; managed?: { profile: string; probe: string; field: string };

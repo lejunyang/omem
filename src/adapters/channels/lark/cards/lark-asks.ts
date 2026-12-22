@@ -643,8 +643,11 @@ export async function handleAskAction(app: App, interactionId: string, askId: st
     }
     input = { value, text, by };
   } else if (ask.kind === "approval") {
-    if (action.name !== "approve" && action.name !== "reject") return { toast: "请点批准或拒绝" };
-    input = { approved: action.name === "approve", text, by };
+    // Non-form callbacks may carry only the value, or a generated button name.
+    const named = action.name === "approve" || action.name === "reject" ? action.name : undefined;
+    const value = fromValue === "approve" || fromValue === "reject" ? fromValue : undefined;
+    if ((named && value && named !== value) || (!named && !value)) return { toast: "请点批准或拒绝" };
+    input = { approved: (named ?? value) === "approve", text, by };
   } else if (opt !== undefined) input = { choice: Number(opt), text, by };
   else if (text) input = { text, by };
   else return { toast: "请选一个选项或写下回答" };
@@ -658,6 +661,7 @@ export async function handleAskAction(app: App, interactionId: string, askId: st
     answering.catch((e) => console.warn(`[omem] 卡片回答 ${askId} 处理失败：${(e as Error).message}`));
     return { toast: "收到，正在处理，完成后卡片会更新", card: askCard(app, getAsk(app, askId)) };
   }
+  if (done.handler === "queries-once") return { toast: done.approved ? "已批准本次查询" : "已拒绝本次查询", card: askCard(app, done) };
   if (isImmediateAsk(done)) return { toast: done.result ?? "已处理", card: askCard(app, done) };
   if (ask.handler || ask.kind === "approval") return { toast: "收到，正在处理，完成后卡片会更新", card: askCard(app, done) };
   return { toast: ask.kind === "suggestion" ? "收到，接着做" : "已回答", card: askCard(app, done) };
