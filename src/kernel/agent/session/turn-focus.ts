@@ -8,6 +8,7 @@ import { descendantIds } from "../../../context/items/tree.ts";
 import { casesFocusText, declaredBudget, itemsFocusText, metricsFocusText, type InjectionBase } from "../run/context-inputs.ts";
 import type { itemFocus } from "./turn-context.ts";
 import { contextActive } from "../../modules/context-state.ts";
+import { privateFilter } from "../../identity/visibility/private.ts";
 
 type Focus = ReturnType<typeof itemFocus>;
 type Change = { at: string; type: string; summary: string; status: string; due: string | null };
@@ -50,7 +51,7 @@ export function focusBlock(app: App, focus: Focus, userId: string) {
   const block = (name: string, lines: string[], budget: number) => {
     if (lines.length) sections.push({ name, text: lines.join("\n"), budget });
   };
-  const spaces = accessibleSpaces(app, userId);
+  const spaces = accessibleSpaces(app, userId), own = privateFilter(app, userId, "items");
   // The focus goes only into a person's own chat turn (sessions.ts personalTurn); its parts look at no tools.
   const base: InjectionBase = { app, runId: null, beneficiary: userId, spaceId: item.spaceId, readable: spaces, tools: new Set(), scene: ["chat"], localTools: false };
   if (line) {
@@ -60,7 +61,7 @@ export function focusBlock(app: App, focus: Focus, userId: string) {
     block("下一步", next.map(n => `下一步 · ${compact(n.text, 68)}`), 225);
   }
   if (item.id !== line?.id) {
-    const parent = item.parentId && one<{ title: string }>(app.db, `select title from items where id=? and user_id=? and (? is null or space_id in (select value from json_each(?)))`, item.parentId, userId, spaces && JSON.stringify(spaces), JSON.stringify(spaces));
+    const parent = item.parentId && one<{ title: string }>(app.db, `select title from items where id=? and user_id=? and (? is null or space_id in (select value from json_each(?))) and ${own.sql}`, item.parentId, userId, spaces && JSON.stringify(spaces), JSON.stringify(spaces), ...own.params);
     block("事项", [`事项《${item.title}》 · ${status[item.status]}${parent ? ` · 属于《${parent.title}》` : ""}${item.dueAt ? ` · 截止 ${item.dueAt.slice(0, 10)}` : ""}`], 175);
   }
   if (stage && context.stage) {
@@ -69,7 +70,7 @@ export function focusBlock(app: App, focus: Focus, userId: string) {
   }
   const root = line?.id ?? item.id;
   const family = line ? [root, ...descendantIds(app, root)] : [item.id];
-  const ids = all<{ id: string }>(app.db, `select id from items where id in (select value from json_each(?)) and user_id=? and (? is null or space_id in (select value from json_each(?)))`, JSON.stringify(family), userId, spaces && JSON.stringify(spaces), JSON.stringify(spaces)).map(r => r.id);
+  const ids = all<{ id: string }>(app.db, `select id from items where id in (select value from json_each(?)) and user_id=? and (? is null or space_id in (select value from json_each(?))) and ${own.sql}`, JSON.stringify(family), userId, spaces && JSON.stringify(spaces), JSON.stringify(spaces), ...own.params).map(r => r.id);
   const changes = (asked: boolean) => all<Change>(app.db, `select at,type,summary,status,due from item_changes where item_id in (select value from json_each(?)) and noise=0
     and ${asked ? "status='asked'" : "status!='asked' and at>=?"} order by at desc,id desc limit ?`, JSON.stringify(ids), ...(asked ? [] : [new Date(Date.now() - 7 * 86400_000).toISOString()]), asked ? 3 : 5);
   for (const asked of [true, false]) {

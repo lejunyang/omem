@@ -5,6 +5,7 @@ import { HttpError, json, now } from "../../core/util.ts";
 import { findSpace } from "../../core/spaces.ts";
 import { can, hasAllSpaces, isOwner, spacePredicate, spacesWith } from "./permissions.ts";
 import { docAccessOf } from "./visibility/doc-access.ts";
+import { hiddenPrivate, isHiddenPrivate, privateFilter, withoutPrivate } from "./visibility/private.ts";
 
 /**
  * Who may see a source beyond its space (docs/v2/kernel/multi-user.md, “材料级可见性”):
@@ -15,11 +16,14 @@ import { docAccessOf } from "./visibility/doc-access.ts";
  *   by those Feishu says may view it, asked with their own connection and kept for a day
  *   (`source_access`); without a connection, not at all. Search shows such a hit's title only until
  *   the person's access is known.
+ * - `private` (“仅私下”): only the person whose personal space it is in, the owner not among the others who
+ *   may see it, and only while the answer stays with them (visibility/private.ts, also for memories, pages
+ *   and items).
  * - `lark-access`: the same check as the document's own property, whatever its space's setting — a
  *   member's document filed into a team space when they asked for that (sources/member-homing.ts),
  *   or one a manager set so.
  *
- * Neither ever leaves this server (core/federation.ts) or goes into a share link (core/shares.ts).
+ * None of them ever leaves this server (core/federation.ts) or goes into a share link (core/shares.ts).
  */
 const DAY_MS = 86400_000;
 
@@ -43,20 +47,28 @@ const larkAccessSpace = (app: App, spaceId: string) => !!findSpace(app, spaceId)
 const docToken = (r: Row) => (r.kind === "doc" ? (json<{ documentId?: string }>(r.meta, {}).documentId ?? null) : null);
 /** Read in full only by those Feishu lets view it: the space's setting, or the document's own. */
 const feishuDecides = (app: App, r: Row) => !!docToken(r) && (r.visibility === "lark-access" || larkAccessSpace(app, r.space_id));
-export type Visibility = "space" | "restricted" | "lark-access";
+export type Visibility = "space" | "restricted" | "lark-access" | "private";
 
-export function setVisibility(app: App, sourceId: string, visibility: Visibility, viewers: string[] = []) {
+/** “仅私下” is the person's own setting, with what follows from it (context/shared/range.ts). */
+export function setVisibility(app: App, sourceId: string, visibility: Exclude<Visibility, "private">, viewers: string[] = []) {
   const r = rowOf(app, sourceId);
   if (!r) throw new HttpError(404, "材料不存在");
+  if (r.visibility === "private") throw new HttpError(409, "这份材料设成了仅私下，先改成“跟着我”");
   if (visibility === "lark-access" && !docToken(r)) throw new HttpError(400, "只有飞书文档能按飞书权限显示");
   run(app.db, "update sources set visibility = ? where id = ?", visibility, sourceId);
   for (const v of viewers) run(app.db, "insert into source_viewers(source_id,user_id,evidence,at) values(?,?,'granted',?) on conflict(source_id,user_id) do nothing", sourceId, v, now());
 }
 export const viewersOf = (app: App, sourceId: string) => all<{ user_id: string }>(app.db, "select user_id from source_viewers where source_id = ?", sourceId).map((r) => r.user_id);
 
-/** SQL for the restricted flag on a list of sources already scoped by space.
+/** SQL for the restricted flag and “仅私下” on a list of sources already scoped by space.
  * Work files and chats have no additional external document permission to check. */
 export function restrictedSourceFilter(app: App, userId: string) {
+  const restricted = restrictedFlag(app, userId), own = privateFilter(app, userId, "sources");
+  return { sql: `${own.sql} and ${restricted.sql}`, params: [...own.params, ...restricted.params] };
+}
+
+/** Its restricted part alone: “仅私下” is not asked of an original read through a live share entry (sourceVisibleViaEntry). */
+export function restrictedFlag(app: App, userId: string): { sql: string; params: string[] } {
   const manages = spacesWith(app, userId, "space.manage");
   if (!manages) return { sql: "1", params: [] };
   // The owner's unqualified catalog also uses this filter for totals and pagination.
@@ -101,17 +113,19 @@ export function readableSourceIds(app: App, userId: string, ids: string[], space
 
 /** Hidden IDs for a space's catalog and annotation queue, without checking individual rows. */
 export function hiddenSourceIds(app: App, userId: string, spaceId: string) {
-  if (can(app, userId, "space.manage", spaceId)) return undefined;
-  return new Set(all<{ id: string }>(app.db, `select id from sources where space_id=? and visibility='restricted'
-    and not exists(select 1 from source_viewers v where v.user_id=? and v.source_id=sources.id)`, spaceId, userId).map(s => s.id));
+  const own = privateFilter(app, userId, "sources");
+  const manages = can(app, userId, "space.manage", spaceId);
+  const hidden = all<{ id: string }>(app.db, `select id from sources where space_id=? and (not ${own.sql}${manages ? "" : ` or visibility='restricted'
+    and not exists(select 1 from source_viewers v where v.user_id=? and v.source_id=sources.id)`})`, spaceId, ...own.params, ...(manages ? [] : [userId]));
+  return manages && !hidden.length ? undefined : new Set(hidden.map(s => s.id));
 }
 
-/** Not to be sent elsewhere (another server, a share link): restricted, or under the Feishu access check. */
+/** Not to be sent elsewhere (another server, a share link): restricted, 仅私下, or under the Feishu access check. */
 export function keptHereIds(app: App, ids: string[]) {
   const rows = all<Row & { larkAccess: unknown }>(app.db, `select s.id, s.space_id, s.visibility, s.kind, s.meta,
     json_extract(p.settings, '$.larkAccess') larkAccess from sources s join spaces p on p.id = s.space_id
     where s.id in (select value from json_each(?))`, JSON.stringify(ids));
-  return new Set(rows.filter(r => r.visibility === "restricted" || ((r.larkAccess || r.visibility === "lark-access") && docToken(r))).map(r => r.id));
+  return new Set(rows.filter(r => r.visibility === "restricted" || r.visibility === "private" || ((r.larkAccess || r.visibility === "lark-access") && docToken(r))).map(r => r.id));
 }
 export function keptHere(app: App, sourceId: string) {
   return keptHereIds(app, [sourceId]).has(sourceId);
@@ -137,6 +151,7 @@ function originalLimits(app: App, userId: string, r: Row): boolean | "check" {
 
 /** What is known now: true / false, or "check" when Feishu has to be asked (sourceReadable does). */
 export function sourceVisible(app: App, userId: string, sourceId: string): boolean | "check" {
+  if (isHiddenPrivate(app, userId, "source", sourceId)) return false;
   if (hasAllSpaces(app, userId)) return true;
   const r = rowOf(app, sourceId);
   if (!r || !can(app, userId, "sources.view", r.space_id)) return false;
@@ -147,8 +162,9 @@ export function sourceVisible(app: App, userId: string, sourceId: string): boole
  * Read through a share entry (sources/shared/): `sources.view` is checked on the entry's target space,
  * everything else on the original as for `sourceVisible`. Managing the target space does not make
  * anyone a viewer of a restricted original. A copy read with one person's Feishu (`meta.perReader`)
- * is never read through an entry, not even by someone who sees every space. The caller has already
- * checked that the entry is live.
+ * is never read through an entry, not even by someone who sees every space. An original its person has
+ * set 仅私下 is: doing so takes back the entries it had (context/shared/range.ts), so a live one was made
+ * after they were shown it and agreed. The caller has already checked that the entry is live.
  */
 export function sourceVisibleViaEntry(app: App, userId: string, originalId: string, entrySpaceId: string): boolean | "check" {
   const r = rowOf(app, originalId);
@@ -172,7 +188,7 @@ export function viaEntryVisibleSql(app: App, userId: string, entrySpace: string)
     : { sql: readers.length ? `${entrySpace} in (${readers.map(() => "?").join(",")})` : "1=0", params: readers };
   const own = `${notPerReader} and ${space.sql}`;
   if (isOwner(app, userId)) return { sql: own, params: space.params };
-  const restricted = restrictedSourceFilter(app, userId), feishu = feishuAllowsSql(app, userId);
+  const restricted = restrictedFlag(app, userId), feishu = feishuAllowsSql(app, userId);
   return { sql: `${own} and ${restricted.sql} and ${feishu.sql}`, params: [...space.params, ...restricted.params, ...feishu.params] };
 }
 
@@ -238,11 +254,13 @@ function hitVisible(app: App, userId: string, sourceId: string, entryOf?: EntryO
   return entry ? { v: sourceVisibleViaEntry(app, userId, entry.originalId, entry.entrySpaceId), entry } : { v: sourceVisible(app, userId, sourceId), entry: null };
 }
 
+
 /**
- * Search hits as this person may see them: restricted ones they may not see dropped; Feishu documents
+ * Search hits as this person may see them: restricted and 仅私下 ones they may not see dropped; Feishu documents
  * whose access is not known yet keep their title, without the text (and are checked in the background).
  */
-export function visibleHits<H extends { sourceId?: string; snippet: string; type?: string; spaceId?: string }>(app: App, userId: string, hits: H[], entryOf?: EntryOf): H[] {
+export function visibleHits<H extends { id?: string; sourceId?: string; snippet: string; type?: string; spaceId?: string }>(app: App, userId: string, found: H[], entryOf?: EntryOf): H[] {
+  const hits = withoutPrivate(app, userId, found, id => !!entryOf?.(id));
   if (hasAllSpaces(app, userId)) return hits;
   const access = capabilityAccess(app, userId);
   const types: Record<string, Capability> = { page: "wiki.view", memory: "memories.view", requirement: "requirements.view" };
@@ -267,9 +285,12 @@ export function visibleHits<H extends { sourceId?: string; snippet: string; type
 
 /** For search (SearchOptions.visible): whether a source may be shown at all; one to check is shown by title. None for unrestricted access. */
 export function hitFilter(app: App, userId: string, entryOf?: EntryOf) {
-  if (hasAllSpaces(app, userId)) return undefined;
+  if (hasAllSpaces(app, userId)) {
+    const hidden = hiddenPrivate(app, userId, "source");
+    return hidden.size ? (sourceId: string) => !hidden.has(sourceId) || !!entryOf?.(sourceId) : undefined;
+  }
   return (sourceId: string) => hitVisible(app, userId, sourceId, entryOf).v !== false;
 }
 
-/** Restricted by hand (not the Feishu access check, which only decides who reads the text). */
-export const isRestricted = (app: App, sourceId: string) => rowOf(app, sourceId)?.visibility === "restricted";
+/** Restricted by hand, or kept 仅私下 (not the Feishu access check, which only decides who reads the text). */
+export const isRestricted = (app: App, sourceId: string) => ["restricted", "private"].includes(rowOf(app, sourceId)?.visibility ?? "");

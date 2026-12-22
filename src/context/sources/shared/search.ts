@@ -3,7 +3,7 @@ import { all } from "../../../core/db.ts";
 import { json } from "../../../core/util.ts";
 import { spacesWithCapability } from "../../../kernel/identity/capabilities.ts";
 import { hasAllSpaces, isOwner } from "../../../kernel/identity/permissions.ts";
-import { restrictedSourceFilter } from "../../../kernel/identity/visibility.ts";
+import { restrictedFlag } from "../../../kernel/identity/visibility.ts";
 
 /** One original a search may read through a live entry, and the entry it is shown as (`spaceId`: the entry's target). */
 export type EntrySource = { originalId: string; entryId: string; spaceId: string; originalSpaceId: string };
@@ -27,7 +27,7 @@ export function entrySourcesFor(app: App, userId: string, spaces?: readonly stri
   const params: (string | number)[] = [];
   if (targets) { where.push(`e.space_id in (${targets.map(() => "?").join(",")})`); params.push(...targets); }
   if (!hasAllSpaces(app, userId) && !isOwner(app, userId)) {
-    const restricted = restrictedSourceFilter(app, userId);
+    const restricted = restrictedFlag(app, userId);
     where.push(restricted.sql);
     params.push(...restricted.params);
   }

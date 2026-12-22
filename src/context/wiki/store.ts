@@ -9,8 +9,9 @@ import { commitLibrary, git } from "../../core/git.ts";
 import { getSpace, spaceDir } from "../../core/spaces.ts";
 import { HttpError, now } from "../../core/util.ts";
 import { type PageMeta, citeStale, checkSlug, wikiDir, pageFile, parsePage, serializePage, indexPage, removeIndex, resolveSlug, aliasesOf, type PageSummary, listPages, savePageEdit } from "./pages/storage.ts";
+import { hiddenPrivate } from "../../kernel/identity/visibility/private.ts";
 
-export { type PageMeta, type Page, APPEND_ONLY, type PageCite, checkSlug, parsePage, serializePage, extractLinks, extractCites, resolveSourceRef, writePage, addPageAsks, replacePageAsks, deletePage, resolveSlug, readPage, pageExists, pageContext, pageAsOf, pageVersion, type PageSummary, listPages, syncWiki } from "./pages/storage.ts";
+export { type PageMeta, type Page, APPEND_ONLY, type PageCite, checkSlug, parsePage, serializePage, extractLinks, extractCites, resolveSourceRef, writePage, addPageAsks, replacePageAsks, deletePage, resolveSlug, readPage, openPage, pageExists, pageContext, pageAsOf, pageVersion, type PageSummary, listPages, syncWiki } from "./pages/storage.ts";
 
 export type NavNode = {
   /** The page this entry opens: a page, or a folder's `index` page. */
@@ -73,8 +74,8 @@ export function buildNav(pages: Pick<PageSummary, "slug" | "title" | "staleSourc
   return root.children;
 }
 
-export function wikiNav(app: App, spaceId: string): NavNode[] {
-  return buildNav(listPages(app, spaceId));
+export function wikiNav(app: App, spaceId: string, viewer?: string): NavNode[] {
+  return buildNav(listPages(app, spaceId, viewer));
 }
 
 /** How the folders are laid out (pages per folder), for agents that place or move pages. */
@@ -412,7 +413,9 @@ export function staleDetailFor(app: App, spaceId: string, viewer: string) {
     }
     return v;
   };
+  const hidden = hiddenPrivate(app, viewer, "page");
   return staleDetail(app, spaceId)
+    .filter((p) => !hidden.has(`${spaceId}/${p.slug}`))
     .map((p) => ({ ...p, sources: p.sources.flatMap((s) => {
       if (!s.entry) return [s];
       const v = view(s.id);

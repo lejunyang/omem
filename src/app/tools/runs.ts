@@ -51,6 +51,8 @@ export function registerRunHistoryTools() {
       if (r.spaceId && allowed && !allowed.includes(r.spaceId)) throw new HttpError(403, "不能访问该运行的空间");
       const user = ctx.userId;
       if ((ctx.role === "front-desk" && user !== OWNER && runUser(ctx.app, r.id) !== user) || !canReadRun(ctx.app, user, r.id)) throw new HttpError(404, "找不到运行");
+      const { runKeptFrom, visibleRunEvent } = await import("../../kernel/agent/run/run-writes.ts");
+      if (runKeptFrom(ctx.app, user, r.id)) throw new HttpError(403, "这次运行用到了设成仅私下的内容，只有它的主人私下能看");
       if (["code", "review"].includes(r.kind) && !canAccessRun(ctx.app, user, r.id, "code.review.view")) return `运行 ${r.id} [${r.kind}/${r.status}] ${r.title}`;
       const ownerCalls = user === OWNER && ctx.commandHomeUser !== null && !actingMember(ctx);
       const onlyCalls = a.call !== undefined || a.calls_from !== undefined;
@@ -76,7 +78,7 @@ export function registerRunHistoryTools() {
       }
       const children = listRuns(ctx.app, { ...toolRunAudience(ctx), parentId: r.id, limit: 200 }).filter(child => !child.spaceId || !allowed || allowed.includes(child.spaceId));
       const childText = children.length ? `\n子运行：\n${children.map(child => `- ${child.id} [${child.kind}/${child.status}] ${child.title}${child.error ? ` · ${truncate(child.error, 200)}` : ""}`).join("\n")}\n` : "";
-      const { visibleRunEvent } = await import("../../kernel/agent/run/run-writes.ts");
+
       const events = runEvents(ctx.app, r.id).filter(e => e.type !== "thought").map(e => visibleRunEvent(ctx.app, user, e, true));
       const text = events
         .filter((e) => e.type === "text")

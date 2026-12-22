@@ -5,7 +5,7 @@ import type { App, AppEvent } from "../../core/app.ts";
 import { one } from "../../core/db.ts";
 import { can, canAccessRun, canReadRun, resourceSpace } from "../identity/permissions.ts";
 import { canReadConversation, OWNER } from "../../core/users.ts";
-import { visibleRunEvent } from "../agent/run/run-writes.ts";
+import { runKeptFrom, visibleRunEvent } from "../agent/run/run-writes.ts";
 import { who } from "./request.ts";
 
 export function registerEventRoutes(server: FastifyInstance, app: App) {
@@ -56,10 +56,11 @@ export function registerEventRoutes(server: FastifyInstance, app: App) {
       if (e.type === "omem") return;
       if (runFilter && !("runId" in e && e.runId === runFilter)) return;
       if (!shown(e)) return;
-      if (e.type === "run-event" && !unrestricted(who(req))) {
+      const kept = e.type === "run-event" && runKeptFrom(app, who(req), e.runId);
+      if (e.type === "run-event" && (kept || !unrestricted(who(req)))) {
         const kind = one<{kind:string}>(app.db,"select kind from runs where id=?",e.runId)?.kind;
         const showReview = kind !== "code" && kind !== "review" || canAccessRun(app, who(req), e.runId, "code.review.view");
-        const event = visibleRunEvent(app, who(req), e.event, showReview);
+        const event = visibleRunEvent(app, who(req), e.event, showReview, kept);
         write(`data: ${JSON.stringify({ ...e, event })}\n\n`);
         return;
       }

@@ -1,5 +1,6 @@
 import { can } from "../../../kernel/identity/permissions.ts";
 import { sourceVisible } from "../../../kernel/identity/visibility.ts";
+import { isHiddenPrivate } from "../../../kernel/identity/visibility/private.ts";
 import type { App } from "../../../core/app.ts";
 import { one } from "../../../core/db.ts";
 import { readerAccess, readerSeesLines } from "../../../kernel/identity/chat-readers.ts";
@@ -118,7 +119,7 @@ export function refExcerpt(app: App, ref: string, max = 60, userId: string): { t
   };
   if (m?.[1] === "mem") {
     const r = one<{ text: string; space_id: string }>(app.db, "select content as text, space_id from memories where id = ?", m[2]);
-    return r && can(app, userId, "memories.view", r.space_id) ? { title: "记忆", text: clip(r.text), spaceId: r.space_id } : null;
+    return r && can(app, userId, "memories.view", r.space_id) && !isHiddenPrivate(app, userId, "memory", m[2]) ? { title: "记忆", text: clip(r.text), spaceId: r.space_id } : null;
   }
   if (m?.[1] === "msg") {
     const r = one<{ text: string; role: string; space_id: string; user_id: string }>(app.db, "select m.text, m.role, c.space_id, c.user_id from messages m join conversations c on c.id = m.conversation_id where m.id = ?", m[2]);

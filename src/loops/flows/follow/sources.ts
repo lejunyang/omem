@@ -16,6 +16,7 @@ import { writtenBy } from "../../../kernel/identity/chat-readers.ts";
 import { chatFollowChoices, chatFollowStates, larkChatOfUri, mainMaterialCopy } from "../../../context/items/work/chat-follow-state.ts";
 import { commitFindings, FINDINGS_CURSOR, ingestPending, ingestRead, ingestWaitMs, initFindingsCursor, readCovers, type FindingsMark } from "./findings.ts";
 import { validateItemRefs } from "../../../context/items/work/evidence.ts";
+import { privatelyHeld } from "../../../kernel/identity/visibility/private.ts";
 
 export type Source = { id: string; kind: string; title: string; space_id: string; updated_at: string; uri: string; captured_at: string };
 export type Cursor = { source_id: string; line: number; source_updated_at: string; started_at: string; seen: string | null };
@@ -130,7 +131,7 @@ function groupFollowers(app: App, chat: string): Follower[] {
   const out: Follower[] = [];
   for (const id of [...followingIds(app, `lark:${chat}`, chat, 100)].sort()) {
     if (out.length >= 30) break;
-    const row = one<{ status: string }>(app.db, "select status from items where id=?", id);
+    const row = one<{ status: string }>(app.db, "select status from items where id=? and visibility <> 'private'", id);
     const f = row && !isClosed(row.status) ? followAnchor(app, id) : null;
     if (!f) continue;
     const item = getItem(app, id);
@@ -148,7 +149,9 @@ function groupFollowers(app: App, chat: string): Follower[] {
  * start a follow-up run (the owner, or a member with their routine on); its run spends that person's quota.
  * Null: one item follows it, or nobody who may lead.
  */
-function groupPlan(app: App, chat: string, cache?: GroupCache): GroupPlan | null {
+function groupPlan(app: App, chat: string, itemId: string, cache?: GroupCache): GroupPlan | null {
+  // What its person keeps 仅私下 is not put before another person's run: it reads the group itself.
+  if (privatelyHeld(app, "item", [itemId]).size) return null;
   if (cache?.has(chat)) return cache.get(chat)!;
   let plan: GroupPlan | null = null;
   const followers = groupFollowers(app, chat);
@@ -314,7 +317,7 @@ export function ingestFollowItems(app: App, userId: string, spaceId: string, rea
         part.from = fresh[0].line;
         if (selected) part.selected = selected;
         const chat = larkChatOfUri(source.uri);
-        const plan = chat ? groupPlan(app, chat, groups) : null;
+        const plan = chat ? groupPlan(app, chat, item.id, groups) : null;
         // 同群另有精读不能代写的事项，仍由原来的主事项把这些行带给它们。
         const shared = plan?.lead === item.id && plan.followers.some(f =>
           (f.userId !== userId || f.source !== sourceId || f.spaceId !== spaceId) && mayCite(app, f.userId, `src:${sourceId}`));
@@ -353,7 +356,7 @@ export function matesFor(app: App, item: Item, parts: Part[], covered: Part[], g
   let lines = 0, latest = 0;
   for (const s of sourcesOf(app, item)) {
     const chat = s.kind === "chat" ? larkChatOfUri(s.uri) : undefined;
-    const plan = chat ? groupPlan(app, chat, groups) : null;
+    const plan = chat ? groupPlan(app, chat, item.id, groups) : null;
     if (!chat || !plan || plan.lead !== item.id) continue;
     // Only items whose person may read these lines themselves (in the group): they are cited on their items.
     const others = plan.followers.filter((f) => f.id !== item.id && mayCite(app, f.userId, `src:${s.id}`));
@@ -405,7 +408,7 @@ export function collect(app: App, item: Item, at: Date, groups?: GroupCache): Co
     if (s.kind === "chat") {
       const all200 = chatRows(app, item.userId, s, c);
       // Another item leads this group (groupPlan): what is said after its reading begins is read in its run, for this item too.
-      const chat = groups ? larkChatOfUri(s.uri) : undefined, plan = chat ? groupPlan(app, chat, groups) : null;
+      const chat = groups ? larkChatOfUri(s.uri) : undefined, plan = chat ? groupPlan(app, chat, item.id, groups) : null;
       const until = plan && plan.lead !== id && mayCite(app, item.userId, `src:${plan.leadSource}`) ? leadFrom(app, plan) : null;
       const cut = until === null ? -1 : all200.findIndex((l) => l.at > until);
       const rows = cut < 0 ? all200 : all200.slice(0, cut);

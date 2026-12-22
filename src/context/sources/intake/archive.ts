@@ -17,6 +17,7 @@ import { getSource, purgeSource, sourceText, type UpsertInput } from "../store.t
 import { vectorIndex } from "../../search/vectors/vectors.ts";
 import { kbHomeFor, pinned } from "./kb-home.ts";
 import { memberHomingOn, memberOfSpace, promotable } from "./member-homing.ts";
+import { privatelyHeld } from "../../../kernel/identity/visibility/private.ts";
 
 export const ARCHIVE_FIELDS = { kind: "材料类型", title: "标题 / 群名", uri: "网址 / 路径", text: "正文", channel: "采集渠道", "meta.wikiSpaceName": "知识库名称", "meta.wikiParentTitle": "所在目录", "meta.wikiPath": "上级目录路径" } as const;
 export const ARCHIVE_FIELD_HELP: Record<keyof typeof ARCHIVE_FIELDS, string> = {
@@ -126,6 +127,7 @@ function matchedRule(app: App, input: UpsertInput) {
  */
 export const isPrivateChat = (s: { kind: string; meta?: Record<string, unknown> | null }) => s.kind === "chat" && (s.meta?.chatKind === "p2p" || s.meta?.chatMode === "p2p");
 export const PRIVATE_CHAT_REASON = "私聊留在原处，只由本人手动归档";
+const PRIVATE_REASON = "仅私下，不参与归档判断";
 
 export function prepareArchive(app: App, input: UpsertInput): { input: UpsertInput; mode: Route["mode"]; reason: string; ruleId?: string; origin: string; sourceId?: string; decided?: boolean } | null {
   if (!input.archive || ["code", "conversation", "activity", "work"].includes(input.kind)) return null;
@@ -137,6 +139,9 @@ export function prepareArchive(app: App, input: UpsertInput): { input: UpsertInp
   const found = routedSource(app, input.spaceId, input.uri) ?? one<{ id: string; space_id: string }>(app.db, "select id,space_id from sources where space_id=? and uri=?", input.spaceId, input.uri);
   const prev = found ? sourceRoute(app, found.id) : undefined;
   const origin = prev?.origin_space ?? input.spaceId;
+  // 仅私下 is not judged and goes nowhere, by a rule or a binding either; set back to 跟着我, its next version is.
+  if (found && privatelyHeld(app, "source", [found.id]).size)
+    return { sourceId: found.id, input: { ...input, spaceId: found.space_id }, mode: prev?.mode ?? "fallback", reason: prev?.reason ?? PRIVATE_REASON, ...(prev?.rule_id ? { ruleId: prev.rule_id } : {}), origin, decided: true };
   // In a member's own personal space (member-homing.ts): their Feishu documents are judged like the
   // owner's unfiled material while that is on; everything else of theirs stays where they captured it,
   // and the owner's archive rules do not reach in.
@@ -254,7 +259,7 @@ export function adoptPending(app: App, olderThanMs = PENDING_GRACE_MS) {
   const before = new Date(Date.now() - olderThanMs).toISOString();
   const ids = all<{ id: string }>(app.db,
     `select r.source_id id from source_routes r join sources s on s.id = r.source_id join spaces p on p.id=s.space_id
-      where r.pending = 1 and s.deleted_at is null and s.updated_at <= ?
+      where r.pending = 1 and s.deleted_at is null and s.visibility <> 'private' and s.updated_at <= ?
         and not exists (select 1 from runs x, json_each(x.input, '$.sourceIds') j
           where x.kind in ('ingest', 'archive') and x.status in ('queued', 'running') and j.value = r.source_id
             and (x.kind='ingest' or (x.space_id=s.space_id and x.user_id=p.owner_id)))
@@ -346,6 +351,7 @@ export function moveSource(app: App, id: string, target: string, reason: string,
   if (s.deletedAt) throw new HttpError(409, "材料已删除");
   if (expectedHash && s.hash !== expectedHash) throw new HttpError(409, "材料已更新，请重新预览");
   if (["code", "conversation", "activity", "work"].includes(s.kind)) throw new HttpError(400, "代码、对话、活动和工作文件由所属工作区管理");
+  if (s.visibility === "private" && target !== s.spaceId) throw new HttpError(409, "这份材料设成了仅私下，不能移到别的空间；要移先改成“跟着我”");
   if (getSpace(app, target).kind === "worktree") throw new HttpError(400, "不能归档到临时工作区");
   // A deleted original still holds its address (the tombstone): it makes way for the one moving in.
   const there = one<{ id: string; deleted_at: string | null }>(app.db, "select id, deleted_at from sources where space_id=? and uri=? and id!=?", target, s.uri, id);

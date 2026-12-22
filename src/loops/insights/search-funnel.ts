@@ -7,13 +7,13 @@ export type FunnelCounts = { total: number; found: number; opened: number; cited
 export type NeverFound = { kind: FunnelKind; ref: string; title: string; writtenAt: string };
 export type SearchFunnel = { from: string; to: string; byKind: Record<FunnelKind, FunnelCounts>; neverFound: NeverFound[]; observation: { firstAt: string | null; retentionDays: number } };
 
-// Inventory metadata only: no source bodies, run events, or filesystem reads. Definitions are work-file originals.
+// Inventory metadata only: no source bodies, run events, or filesystem reads; what is kept 仅私下 is not counted, its title least of all. Definitions are work-file originals.
 const INVENTORY = `inventory as materialized (
-  select 'page' kind, 'page:' || id ref, title, created_at writtenAt, space_id from pages where created_at < :to
+  select 'page' kind, 'page:' || id ref, title, created_at writtenAt, space_id from pages where created_at < :to and visibility <> 'private'
   union all select 'memory', 'mem:' || id, case when subject = '' then substr(content,1,100) else subject end, created_at, space_id
-    from memories where status = 'active' and created_at < :to
+    from memories where status = 'active' and created_at < :to and visibility <> 'private'
   union all select 'definition', 'src:' || id, title, captured_at, space_id from sources indexed by sources_definitions
-    where kind = 'work' and deleted_at is null and uri like 'work/数据/口径/%' and captured_at < :to
+    where kind = 'work' and deleted_at is null and uri like 'work/数据/口径/%' and captured_at < :to and visibility <> 'private'
 ), visible as materialized (select * from inventory where (:spaces is null or space_id in (select value from json_each(:spaces))))`;
 
 /** Counts distinct extant objects, with activity during [from,to), and lifetime first-hit observations. */

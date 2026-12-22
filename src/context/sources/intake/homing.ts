@@ -89,16 +89,16 @@ function citationsFor(app: App, ids: string[]) {
   const all_ = [...owner.keys()];
   for (const part of chunks(all_, 500)) {
     for (const r of all<{ source_id: string; space_id: string; slug: string }>(app.db,
-      `select distinct pc.source_id, p.space_id, p.slug from page_cites pc join pages p on p.id = pc.page_id where pc.source_id in (${placeholders(part.length)})`, ...part)) {
+      `select distinct pc.source_id, p.space_id, p.slug from page_cites pc join pages p on p.id = pc.page_id where p.visibility <> 'private' and pc.source_id in (${placeholders(part.length)})`, ...part)) {
       const e = at(owner.get(r.source_id)!, r.space_id);
       if (!e.pages.includes(r.slug)) e.pages.push(r.slug);
     }
     for (const r of all<{ ref: string; space_id: string; title: string }>(app.db,
-      `select m.ref, i.space_id, i.title from item_materials m join items i on i.id = m.item_id where m.kind = 'source' and i.status != 'cancelled' and m.ref in (${placeholders(part.length)})`, ...part))
+      `select m.ref, i.space_id, i.title from item_materials m join items i on i.id = m.item_id where m.kind = 'source' and i.status != 'cancelled' and i.visibility <> 'private' and m.ref in (${placeholders(part.length)})`, ...part))
       at(owner.get(r.ref)!, r.space_id).items.push(r.title);
   }
   // Items and memories keep their citations in a JSON list: one pass over the rows that have any.
-  for (const r of all<{ space_id: string; title: string; source_refs: string }>(app.db, "select space_id, title, source_refs from items where source_refs != '[]' and status != 'cancelled'"))
+  for (const r of all<{ space_id: string; title: string; source_refs: string }>(app.db, "select space_id, title, source_refs from items where source_refs != '[]' and status != 'cancelled' and visibility <> 'private'"))
     for (const id of new Set(json<unknown[]>(r.source_refs, []).map(refId))) if (id && owner.has(id)) at(owner.get(id)!, r.space_id).items.push(r.title);
   for (const r of all<{ space_id: string; source_refs: string }>(app.db, "select space_id, source_refs from memories where status = 'active' and source_refs != '[]'"))
     for (const id of new Set(json<unknown[]>(r.source_refs, []).map(refId))) if (id && owner.has(id)) at(owner.get(id)!, r.space_id).memories++;
@@ -223,7 +223,7 @@ export const PRIORITY = { unreachable: 0, citedByPage: 0, cited: 1, knowledgeBas
 
 /** Sources in the owner's personal spaces that the archivist may judge again (not pinned by hand, a binding or a rule). */
 function eligibleSql(homes: string[], alias = "s") {
-  return `${alias}.deleted_at is null and ${alias}.space_id in (${placeholders(homes.length)}) and ${alias}.kind not in (${NOT_ARCHIVED.map((k) => `'${k}'`).join(",")})
+  return `${alias}.deleted_at is null and ${alias}.visibility <> 'private' and ${alias}.space_id in (${placeholders(homes.length)}) and ${alias}.kind not in (${NOT_ARCHIVED.map((k) => `'${k}'`).join(",")})
     and not (${alias}.kind = 'chat' and coalesce(json_extract(${alias}.meta, '$.chatKind'), json_extract(${alias}.meta, '$.chatMode'), '') = 'p2p')
     and not exists (select 1 from source_routes r where r.source_id = ${alias}.id and (r.mode in ('manual', 'binding', 'rule') or r.pending = 1))`;
 }

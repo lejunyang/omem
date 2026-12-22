@@ -24,7 +24,8 @@ export function workCommands(program: Command, { open, runJob }: CliRuntime) {
     .description("查看事项")
     .option("-a, --all", "包括已完成")
     .action(() => {
-      for (const i of listItems(openItems(), { status: program.commands.find((c) => c.name() === "items")!.opts().all ? "all" : "active" }))
+      const app = openItems();
+      for (const i of listItems(app, { viewer: hostAccount(app).userId, status: program.commands.find((c) => c.name() === "items")!.opts().all ? "all" : "active" }))
         console.log(`${i.id}  [${i.kind}/${i.status}] ${i.title}${i.dueAt ? `  截止 ${i.dueAt}` : ""}${i.remindAt ? `  提醒 ${i.remindAt}` : ""}${i.waitingOn ? `  等待 ${i.waitingOn}` : ""}`);
     });
   program
@@ -43,7 +44,8 @@ export function workCommands(program: Command, { open, runJob }: CliRuntime) {
     .description("列出当前有效的记忆")
     .option("-s, --space <id>")
     .action((o) => {
-      for (const m of listMemories(open(), { spaceId: o.space, status: "active" })) console.log(`${m.id}  [${m.kind}] ${m.subject ? m.subject + "：" : ""}${m.content}`);
+      const app = open();
+      for (const m of listMemories(app, { viewer: hostAccount(app).userId, spaceId: o.space, status: "active" })) console.log(`${m.id}  [${m.kind}] ${m.subject ? m.subject + "：" : ""}${m.content}`);
     });
 
   program

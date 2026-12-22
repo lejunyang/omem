@@ -6,6 +6,7 @@ import { activeUser, canWrite, findUser } from "../../../core/users.ts";
 import { can, isOwner } from "../../../kernel/identity/permissions.ts";
 import { runReadScope, runUser } from "../../../kernel/identity/run-subjects.ts";
 import { readableSourceQuery, sourceVisible } from "../../../kernel/identity/visibility.ts";
+import { privateFilter } from "../../../kernel/identity/visibility/private.ts";
 import { getSource } from "../../../context/sources/store.ts";
 import { learningProgress, studyStats } from "../cards.ts";
 import { getGoal, localClock, scheduledGoals, upsertGoal } from "../goals.ts";
@@ -47,12 +48,13 @@ export async function feedGoal(ctx: RunContext) {
   const g = getGoal(ctx.app, goalId);
   if (g.userId !== userId || g.spaceId !== spaceId || g.status !== "active") throw new HttpError(409, "学习目标已停用或不属于这次运行");
   const visible = isOwner(ctx.app, userId) ? null : readableSourceQuery(ctx.app, userId, spaceId);
+  const own = privateFilter(ctx.app, userId, "sources");
   const since = g.lastFedAt ?? new Date(Date.now() - 7 * 86400_000).toISOString();
   const fresh = all<{ id: string; uri: string; title: string; kind: string }>(
     ctx.app.db,
     `select id, uri, title, kind from sources where space_id = ? and updated_at > ? and deleted_at is null and kind != 'conversation'
-      ${visible ? `and id in (${visible.sql})` : ""} order by updated_at desc limit 20`,
-    spaceId, since, ...(visible?.params ?? []),
+      and ${own.sql} ${visible ? `and id in (${visible.sql})` : ""} order by updated_at desc limit 20`,
+    spaceId, since, ...own.params, ...(visible?.params ?? []),
   );
   const p = learningProgress(ctx.app, { goalId: g.id, userId: g.userId });
   upsertGoal(ctx.app, g.id, { userId: g.userId, lastFedAt: now() });

@@ -15,6 +15,7 @@ import { terms } from "../../search/tokenize.ts";
 import { textIndex } from "../../search/text-index.ts";
 import { pageOrigin } from "../origin.ts";
 import { isWikiKnowledgePage } from "./kind.ts";
+import { isHiddenPrivate, privateFilter, writtenPrivate } from "../../../kernel/identity/visibility/private.ts";
 
 export type PageMeta = {
   title: string;
@@ -28,6 +29,9 @@ export type PageMeta = {
   updated?: string;
   /** Paths the page used to have (set when it is moved), so old links still open it. */
   aliases?: string[];
+  /** 仅私下 (src/kernel/identity/visibility/private.ts), and whose hand set the range when it does not just follow what the page cites. */
+  visibility?: "private";
+  visibility_by?: string;
   [key: string]: unknown;
 };
 export type Page = { id: string; spaceId: string; slug: string; meta: PageMeta; body: string; updatedAt: string };
@@ -107,6 +111,9 @@ export function extractCites(body: string): { ref: string; lineStart: number | n
   return out;
 }
 
+/** What a page's text rests on, as references: the sources and memories it cites. */
+export const pageRefs = (body: string) => [...extractCites(body).map((c) => `src:${c.ref}`), ...[...body.matchAll(/\bmem:[A-Za-z0-9_-]+/g)].map((m) => m[0])];
+
 /**
  * A citation's original: an id (a merged copy's gives the one kept), a share entry (`entryId` kept: the
  * original's hash and lines, the entry's id for who may read it), or a path in this space, then anywhere.
@@ -158,8 +165,9 @@ export function indexPage(app: App, spaceId: string, slug: string, meta: PageMet
     const was = new Map(keep ? all<{ source_id: string; entry_id: string | null; hash: string }>(app.db, "select source_id, entry_id, hash from page_cites where page_id = ?", keep.fromId).map((r) => [citeKey(r.source_id, r.entry_id), r.hash]) : []);
     run(
       app.db,
-      `insert into pages(id,space_id,slug,title,summary,kind,body,hash,updated_at,asks,created_at) values(?,?,?,?,?,?,?,?,?,?,?)
-       on conflict(id) do update set title=excluded.title, summary=excluded.summary, kind=excluded.kind, body=excluded.body, hash=excluded.hash, updated_at=excluded.updated_at, asks=excluded.asks`,
+      `insert into pages(id,space_id,slug,title,summary,kind,body,hash,updated_at,asks,created_at,visibility,visibility_by) values(?,?,?,?,?,?,?,?,?,?,?,?,?)
+       on conflict(id) do update set title=excluded.title, summary=excluded.summary, kind=excluded.kind, body=excluded.body, hash=excluded.hash, updated_at=excluded.updated_at, asks=excluded.asks,
+         visibility=excluded.visibility, visibility_by=excluded.visibility_by`,
       id,
       spaceId,
       slug,
@@ -171,6 +179,8 @@ export function indexPage(app: App, spaceId: string, slug: string, meta: PageMet
       mtime,
       JSON.stringify(meta.asks ?? []),
       createdAt ?? null,
+      meta.visibility === "private" ? "private" : "space",
+      meta.visibility_by ?? null,
     );
     indexPageText(app, id, slug, meta, body);
     indexPageLinks(app, id, spaceId, body);
@@ -234,10 +244,13 @@ export function writePage(
   mkdirSync(dirname(file), { recursive: true });
   // A rewrite keeps the paths the page used to have (move_page records them): links and memories
   // that point at an old path keep opening it. Writers only send title, summary and kind.
-  const before = existsSync(file) ? parsePage(readFileSync(file, "utf8")).meta : { title: input.meta.title };
+  const before: PageMeta = existsSync(file) ? parsePage(readFileSync(file, "utf8")).meta : { title: input.meta.title };
+  // Its range too: the person's own choice, else 仅私下 while any of what it cites is.
+  const range = before.visibility_by ? { visibility: before.visibility, visibility_by: before.visibility_by }
+    : { visibility: writtenPrivate(app, spaceId, pageRefs(input.body), opts.runId) ? "private" as const : undefined };
   const asks = cleanAsks([...(opts.replaceAsks ? [] : before.asks ?? []), ...(input.meta.asks ?? [])], input.meta.title, 8);
   const aliases = [...new Set([...aliasesOf(before), ...aliasesOf(input.meta)])].filter((a) => a !== slug);
-  const meta = { ...input.meta, ...(asks.length || input.meta.asks !== undefined || before.asks !== undefined ? { asks } : {}), ...(aliases.length ? { aliases } : {}), updated: now().slice(0, 10) };
+  const meta = { ...input.meta, ...(asks.length || input.meta.asks !== undefined || before.asks !== undefined ? { asks } : {}), ...(aliases.length ? { aliases } : {}), ...range, updated: now().slice(0, 10) };
   writeFileSync(file, serializePage(meta, input.body));
   indexPage(app, spaceId, slug, meta, input.body.trim() + "\n", now(), undefined, createdAt);
   if (opts.commit !== false) commitLibrary(app.libraryDir, opts.message ?? `${opts.actor ?? "agent"}: update ${spaceId}/${slug}`);
@@ -298,6 +311,13 @@ export function readPage(app: App, spaceId: string, slugInput: string): Page {
   return { id: `${spaceId}/${slug}`, spaceId, slug, meta, body, updatedAt: statSync(file).mtime.toISOString() };
 }
 
+/** The page as `viewer` opens it by name; one kept from them (仅私下) is as missing as one that never was. */
+export function openPage(app: App, viewer: string, spaceId: string, slug: string): Page {
+  const page = readPage(app, spaceId, slug);
+  if (isHiddenPrivate(app, viewer, "page", page.id)) throw new HttpError(404, `页面不存在：${spaceId}/${checkSlug(slug)}`);
+  return page;
+}
+
 export function pageExists(app: App, spaceId: string, slug: string) {
   return existsSync(pageFile(app, spaceId, slug));
 }
@@ -311,10 +331,11 @@ export function pageExists(app: App, spaceId: string, slug: string) {
 export function pageContext(app: App, spaceId: string, slugInput: string, opts: { history?: boolean; viewer?: string; scope?: string[] | null } = {}) {
   const slug = resolveSlug(app, spaceId, slugInput) ?? slugInput;
   const id = `${spaceId}/${slug}`;
+  const own = opts.viewer ? privateFilter(app, opts.viewer, "p") : { sql: "1=1", params: [] };
   const backlinks = all<{ id: string; title: string; space_id: string; slug: string }>(
     app.db,
-    "select p.id, p.title, p.space_id, p.slug from page_links l join pages p on p.id = l.from_id where l.to_id = ? order by p.title",
-    id,
+    `select p.id, p.title, p.space_id, p.slug from page_links l join pages p on p.id = l.from_id where l.to_id = ? and ${own.sql} order by p.title`,
+    id, ...own.params,
   );
   const cites = all<{ source_id: string; entry_id: string | null; uri: string; title: string; kind: string; line_start: number | null; line_end: number | null; hash: string; cur: string; deleted_at: string | null; stale: number }>(
     app.db,
@@ -381,16 +402,18 @@ export function pageVersion(app: App, spaceId: string, slug: string, hash: strin
 
 export const aliasesOf = (meta: PageMeta) => (Array.isArray(meta.aliases) ? meta.aliases.filter((a): a is string => typeof a === "string" && /^[\p{L}\p{N}][\p{L}\p{N}._\-/]*$/u.test(a)) : []);
 
-export type PageSummary = { slug: string; title: string; summary: string; kind: string; order: number | null; updatedAt: string; staleSources: number };
-export function listPages(app: App, spaceId: string): PageSummary[] {
-  const rows = all<{ slug: string; title: string; summary: string; kind: string; updated_at: string; stale: number }>(
+export type PageSummary = { slug: string; title: string; summary: string; kind: string; order: number | null; updatedAt: string; staleSources: number; visibility?: "private" };
+/** `viewer`: who the list is given to (仅私下 pages only to their own person); left out by upkeep that shows it to nobody. */
+export function listPages(app: App, spaceId: string, viewer?: string): PageSummary[] {
+  const own = viewer ? privateFilter(app, viewer, "p") : { sql: "1=1", params: [] };
+  const rows = all<{ slug: string; title: string; summary: string; kind: string; updated_at: string; stale: number; visibility: string }>(
     app.db,
-    `select p.slug, p.title, p.summary, p.kind, p.updated_at,
+    `select p.slug, p.title, p.summary, p.kind, p.updated_at, p.visibility,
       (select count(distinct coalesce(c.entry_id, c.source_id)) from page_cites c join sources s on s.id = c.source_id where c.page_id = p.id and ${citeStale(false)}) stale
-     from pages p where p.space_id = ? order by p.slug`,
-    spaceId,
+     from pages p where p.space_id = ? and ${own.sql} order by p.slug`,
+    spaceId, ...own.params,
   );
-  return rows.map((r) => ({ slug: r.slug, title: r.title, summary: r.summary, kind: r.kind, order: null, updatedAt: r.updated_at, staleSources: r.stale }));
+  return rows.map((r) => ({ slug: r.slug, title: r.title, summary: r.summary, kind: r.kind, order: null, updatedAt: r.updated_at, staleSources: r.stale, ...(r.visibility === "private" ? { visibility: "private" as const } : {}) }));
 }
 
 /** Re-read wiki files from disk (hand edits, git pulls) into the index. */

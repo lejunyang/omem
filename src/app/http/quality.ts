@@ -13,7 +13,7 @@ export function registerQualityRoutes(server: FastifyInstance, app: App) {
     const { qualityOverview } = await import("../../context/sources/quality/audit.ts");
     const overview = qualityOverview(app);
     const { catalog } = await import("../../context/sources/catalog.ts");
-    return { ...overview, recent: overview.recent.map((a) => ({ ...a, title: a.category === "level" ? (a.target.startsWith("level-source:") ? one<{ title: string }>(app.db, "select title from sources where id = ?", a.target.slice(13))?.title : catalog(app, a.spaceId).nodes.get(a.target.slice(11))?.title) : one<{ title: string }>(app.db, "select title from pages where space_id = ? and slug = ?", a.spaceId, a.target)?.title })) };
+    return { ...overview, recent: overview.recent.map((a) => ({ ...a, title: a.category === "level" ? (a.target.startsWith("level-source:") ? one<{ title: string }>(app.db, "select title from sources where id = ? and visibility <> 'private'", a.target.slice(13))?.title : catalog(app, a.spaceId).nodes.get(a.target.slice(11))?.title) : one<{ title: string }>(app.db, "select title from pages where space_id = ? and slug = ? and visibility <> 'private'", a.spaceId, a.target)?.title })) };
   });
   server.post("/api/quality/audit", async (req) => {
     const { scheduleAudit, auditUnderway } = await import("../../context/sources/quality/audit.ts");

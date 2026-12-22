@@ -6,6 +6,7 @@ import { accessibleSpaces } from "../../../core/users.ts";
 import { findRule } from "../../../loops/rules/store.ts";
 import { ruleSummary, ruleVisible } from "../../../loops/rules/visibility.ts";
 import type { Run } from "./runs.ts";
+import { hiddenPrivate } from "../../identity/visibility/private.ts";
 
 /** Where a write can be opened: an original, a memory, a Wiki page, an item, a rule. */
 export type WriteTarget =
@@ -113,8 +114,25 @@ export function writeVisible(app: App, user: string, w: RunWrite) {
   return can(app, user, target.kind === "page" ? "wiki.view" : "memories.view", w.space);
 }
 
-/** Tool arguments and free-form results may describe several objects. Project from the identified target. */
-export function visibleRunEvent<T extends { type: string; data: unknown }>(app: App, user: string, event: T, showReview: boolean) {
+/**
+ * Whether a run read or wrote something its reader may not be given now (仅私下, kernel/identity/visibility/private.ts):
+ * its record names it by id, in a tool's arguments and results or in the agent's own words. What such a run said and
+ * read is then left out for them as a whole, since any of it may repeat the content.
+ */
+export function runKeptFrom(app: App, user: string, runId: string): boolean {
+  const ids = new Set((["source", "memory", "item"] as const).flatMap(kind => [...hiddenPrivate(app, user, kind)]));
+  const pages = [...hiddenPrivate(app, user, "page")];
+  if (!ids.size && !pages.length) return false;
+  return all<{ data: string }>(app.db, "select data from run_events where run_id = ?", runId)
+    .some(({ data }) => pages.some(p => data.includes(p)) || [...data.matchAll(/[smi][0-9a-z]{12,}/g)].some(m => ids.has(m[0])));
+}
+
+/** Tool arguments and free-form results may describe several objects. Project from the identified target. `kept`: runKeptFrom. */
+export function visibleRunEvent<T extends { type: string; data: unknown }>(app: App, user: string, event: T, showReview: boolean, kept = false) {
+  if (kept) {
+    const tool = event.type === "tool" ? event.data as { name?: string; id?: string; status?: string } | null : null;
+    return { ...event, data: tool ? { id: tool.id, status: tool.status, name: tool.name } : {} };
+  }
   if (hasAllSpaces(app, user)) return event;
   if (!showReview || event.type === "source-batch") return { ...event, data: {} };
   if (event.type === "source-read") {
