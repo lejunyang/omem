@@ -12,6 +12,7 @@
     "declaration | chat.assistant | write | pages | src/loops/chat/roles/assistant.md | confirm_page | 工具 confirm_page 映射 pages": 1,
     "declaration | chat.assistant | write | pages | src/loops/chat/roles/assistant.md | correct_page | 工具 correct_page 映射 pages": 1,
     "declaration | chat.assistant | write | pages | src/loops/chat/roles/assistant.md | move_page | 工具 move_page 映射 pages": 1,
+    "declaration | chat.assistant | write | pages | src/loops/chat/roles/assistant.md | save_wiki_section | 工具 save_wiki_section 映射 pages": 1,
     "declaration | curate | read | flows | src/adapters/channels/lark/roles/curator.md | notify | 工具 notify 映射 flows": 1,
     "declaration | curate | write | flows | src/adapters/channels/lark/roles/curator.md | notify | 工具 notify 映射 flows": 1,
     "declaration | dream | read | flows | src/context/memory/roles/dreamer.md | notify | 工具 notify 映射 flows": 1,
@@ -199,5 +200,5 @@
     "implementation | wiki.coverage | read | items | src/context/wiki/coverage.ts | - | SQL read item_materials": 1,
     "implementation | wiki.coverage | read | items | src/context/wiki/coverage.ts | - | SQL read items": 1
   },
-  "ambiguities": 1237
+  "ambiguities": 1254
 }
