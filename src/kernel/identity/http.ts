@@ -437,9 +437,9 @@ export function registerAuthRoutes(server: FastifyInstance, app: App, who: (req:
     await setConnectionSharing(app, who(req), provider, req.body);
     return { connections: connectionsOf(app, who(req)) };
   });
-  // Which of their Feishu chats omem saves (granting the messages features alone saves nothing).
+  // What of their Feishu omem saves (granting the messages features alone saves nothing).
   server.put("/api/auth/connections/lark/capture", async (req) => {
-    const patch = parse(z.object({ group: z.boolean().optional(), p2p: z.boolean().optional(), docs: z.boolean().optional() }), req.body);
+    const patch = parse(z.object({ group: z.boolean().optional(), p2p: z.boolean().optional(), docs: z.boolean().optional(), calendar: z.boolean().optional(), minutes: z.boolean().optional() }), req.body);
     setChatCapture(app, who(req), patch);
     audit(app, who(req), "connection.capture", who(req), patch);
     return { connections: connectionsOf(app, who(req)) };

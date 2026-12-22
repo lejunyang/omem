@@ -48,7 +48,7 @@ export function registerArchiveTools() {
         }
       }
       if (s.hash !== a.hash) throw new HttpError(409, `材料已更新（现在的 hash 是 ${s.hash}），读新增的部分后用新的 hash 再判断`);
-      if (isPrivateChat(s) && target !== s.spaceId) throw new HttpError(400, "这是一对一私聊：不自动归到别的空间，只由本人手动移动。space 填它现在的空间，verdict 填 personal");
+      if (isPrivateChat(ctx.app, s) && target !== s.spaceId) throw new HttpError(400, "这是一对一私聊：不自动归到别的空间，只由本人手动移动。space 填它现在的空间，verdict 填 personal");
       if (!sourceRoute(ctx.app, s.id)?.pending) throw new HttpError(409, "归属已由设置或其他任务确定");
       const p = prepareArchive(ctx.app, { ...s, text: sourceText(ctx.app, s.id), archive: true });
       if (p && p.mode !== "fallback") throw new HttpError(409, "已有设置或规则确定归属，不能覆盖");

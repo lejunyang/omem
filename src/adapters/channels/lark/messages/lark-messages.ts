@@ -593,8 +593,16 @@ export function fillResourcesStatus() {
   return filling ? { running: true, ...filling } : lastFill ? { running: false, ...lastFill } : null;
 }
 
-/** `owner`: the installation owner's id, kept on the shared message row. `self`: whom this copy is read for, marked “（本人）” in its text (the owner by default; "" marks nobody). */
-type PersistInput = { chatId: string; spaceId: string; name: string; messages: LarkMessage[]; owner?: string; self?: string; resources?: Map<string, Record<string, ResourceRef>>; archive?: string; userId?: string };
+/**
+ * `owner`: the installation owner's id, kept on the shared message row. `self`: whom this copy is read for, marked “（本人）” in its text (the owner by default; "" marks nobody).
+ * `chat`: its mode and kind as the listing said; left out, as capture recorded them before.
+ */
+type PersistInput = { chatId: string; spaceId: string; name: string; chat?: ChatForm; messages: LarkMessage[]; owner?: string; self?: string; resources?: Map<string, Record<string, ResourceRef>>; archive?: string; userId?: string };
+/** Feishu's chat mode (p2p, group, topic) and what omem takes the chat for (a bot's one-to-one is `bot`). */
+export type ChatForm = { mode: string; kind: string };
+const recordedForm = (app: App, chatId: string) => one<ChatForm>(app.db, "select chat_mode mode, kind from lark_cursors where chat_id = ? and chat_mode != ''", chatId);
+/** A chat known to be a group by how it was reached (the bot's group events, the search of @s): a topic group where capture listed it as one. */
+export const groupForm = (app: App, chatId: string): ChatForm => recordedForm(app, chatId) ?? { mode: "group", kind: "group" };
 /** What is read of a chat source to place messages in it: never its text, which a busy chat has megabytes of. */
 type ChatSourceRow = { id: string; space_id: string; uri: string; title: string; meta: string };
 const monthOfTime = (t: string) => { const ms = timeMs(t); return Number.isFinite(ms) ? monthOf(ms) : ""; };
@@ -658,6 +666,7 @@ function liveChatSource(app: App, input: Pick<PersistInput, "chatId" | "spaceId"
 function persistInto(app: App, input: PersistInput, inBatch: Map<string, LarkMessage>) {
   const existing = liveChatSource(app, input);
   const spaceId = existing?.space_id ?? input.spaceId;
+  const form = input.chat ?? recordedForm(app, input.chatId);
   const local = localResources(app, spaceId);
   type Target = {
     source?: ChatSourceRow;
@@ -727,6 +736,8 @@ function persistInto(app: App, input: PersistInput, inBatch: Map<string, LarkMes
   for (const target of targets.values()) {
     const source = target.source;
     const meta: Record<string, unknown> = source ? json(source.meta, {}) : { chatId: input.chatId, ...(input.archive ? { history: true, month: input.archive, via: "lark-cli" } : {}) };
+    // A one-to-one never leaves its space by inference (intake/archive.ts isPrivateChat).
+    if (form) Object.assign(meta, { chatMode: form.mode, chatKind: form.kind || form.mode });
     // Where the lines no ingest run has read begin (agents/jobs.ts scheduleIngest): without it every
     // new message had the whole chat read again from its first line. A replayed message changes no count.
     const added = target.writes.filter(w => w.line > target.had).map(w => w.line);
