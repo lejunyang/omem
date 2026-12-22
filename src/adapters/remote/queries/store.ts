@@ -49,7 +49,8 @@ export function addGrant(app: App, query: Query, input: NewGrant) {
   const since = Date.now();
   query.grants.push({ ...grant, id: randomUUID(), since, expires: since + days * 86400000, paused: false });
 }
-export type Change = { action: "add"; grant: NewGrant } | { action: "pause" | "resume" | "revoke"; grantId: string };
+export type Change = { action: "add"; grant: NewGrant } | { action: "pause" | "resume" | "revoke"; grantId: string }
+  | { action: "mode"; grantId: string; since: number; mode: Grant["mode"] };
 export function changeGrant(app: App, userId: string, id: string, change: Change) {
   requireHostAccount(app, userId);
   tx(app.db, () => {
@@ -60,7 +61,13 @@ export function changeGrant(app: App, userId: string, id: string, change: Change
       const grant = query.grants.find(g => g.id === change.grantId);
       if (!grant) throw new HttpError(409, "授权已经改变，请刷新");
       if (change.action === "revoke") query.grants = query.grants.filter(g => g !== grant);
-      else {
+      else if (change.action === "mode") {
+        if (!active(grant) || grant.since !== change.since) throw new HttpError(409, "授权已经改变，请刷新");
+        if (change.mode === "auto" && app.config.credentials.lending !== "auto")
+          throw new HttpError(403, "当前的凭据出借设置不允许直接查询");
+        grant.mode = change.mode;
+        grant.since = Math.max(Date.now(), grant.since + 1);
+      } else {
         grant.paused = change.action === "pause";
         grant.since = Date.now();
       }
