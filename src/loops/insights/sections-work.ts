@@ -416,7 +416,8 @@ export function distillSection(c: Ctx): Section {
       if (rs.length) s.metrics.push(metric(c, `distill:ingest:${key}`, label, rs.length, refs(rs), "批", "按精读批次排队的时间统计。"));
     }
   }
-  if (!c.owner || !c.canReadAllRuns || runFiltered(c.f)) {
+  // The stats below are bounded by the spaces the owner may read, so a narrower run audience does not hide them.
+  if (!c.owner || runFiltered(c.f)) {
     if (!s.metrics.length) s.empty = "提名不按人、场景、模型记，这些筛选下不显示。";
     return s;
   }

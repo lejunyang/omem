@@ -286,12 +286,15 @@ function clearIndex(app: App, id: string) {
 /** Removing an original keeps a small tombstone so old citations explain themselves. */
 export function deleteSource(app: App, id: string) {
   const s = getSource(app, id);
-  tx(app.db, () => {
-    clearIndex(app, id);
-    run(app.db, "update sources set text = '', deleted_at = ?, updated_at = ? where id = ?", now(), now(), id);
-    goneAnchors(app, id);
-  });
+  tx(app.db, () => deleteSourceInTransaction(app, id));
   app.emit({ type: "changed", entity: "source", id, spaceId: s.spaceId });
+}
+
+/** The same tombstone inside the caller's transaction; the caller emits the change once it commits. */
+export function deleteSourceInTransaction(app: App, id: string) {
+  clearIndex(app, id);
+  run(app.db, "update sources set text = '', deleted_at = ?, updated_at = ? where id = ?", now(), now(), id);
+  goneAnchors(app, id);
 }
 
 /** Remove an original and its index without a tombstone (temporary copies nothing cites for long). */

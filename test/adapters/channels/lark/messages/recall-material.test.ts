@@ -7,7 +7,7 @@ import { terms } from "../../../../../src/context/search/tokenize.ts";
 import { textIndex } from "../../../../../src/context/search/text-index.ts";
 import { listFindings } from "../../../../../src/context/sources/findings.ts";
 import { RECALLED, recallLarkMaterial } from "../../../../../src/adapters/channels/lark/messages/recall-material.ts";
-import { messageResourceFile, persistChatMessages, sourceMessages, storeMessages, type LarkMessage } from "../../../../../src/adapters/channels/lark/messages/lark-messages.ts";
+import { messageResourceFile, persistChatMessages, sourceMessages, storeMessages, type LarkMessage, type ResourceRef } from "../../../../../src/adapters/channels/lark/messages/lark-messages.ts";
 import { readChatHistory } from "../../../../../src/adapters/channels/lark/bot/lark-bot-history.ts";
 
 const chatId="oc_demo", input={chatId,spaceId:"personal",name:"讨论群"};
@@ -59,6 +59,33 @@ describe("飞书撤回同步到已采集的材料",()=>{
     expect(sourceText(app,id)).toBe(text);
     expect(sourceMessages(app,id).messages.find(m=>m.id===old.message_id)?.content).toBe(RECALLED);
     expect(chunks(word)).toEqual([]);
+  });
+  it("retires the withdrawn attachment, the bot conversation's copy and memories resting only on it",()=>{
+    const app=testApp();
+    const att=upsertSource(app,{kind:"doc",uri:`lark:${chatId}/${old.message_id}/file_k/plan.pdf`,spaceId:"personal",title:"plan.pdf",text:word+" 附件正文"}).id;
+    const shared=upsertSource(app,{kind:"doc",uri:`lark:${chatId}/same.pdf`,spaceId:"personal",title:"same.pdf",text:"两条消息都发过"}).id;
+    const later=msg("om_later","又发了一次");
+    const id=persistChatMessages(app,{...input,messages:[old,reply,later],resources:new Map<string,Record<string,ResourceRef>>([
+      [old.message_id,{file_k:{type:"file",file:"unused",sourceId:att},file_s:{type:"file",file:"unused",sourceId:shared}}],
+      [later.message_id,{file_s:{type:"file",file:"unused",sourceId:shared}}]])}).id!;
+    run(app.db,"insert into conversations(id,space_id,channel,title,external_id,created_at,updated_at) values('c_demo','personal','lark','讨论群',?,'2026-01-01','2026-01-01')",chatId+"#omt_topic");
+    run(app.db,"insert into messages(id,conversation_id,role,text,meta,created_at) values('m_q','c_demo','user',?,?,'2026-01-01')",word+" 问题",JSON.stringify({externalId:old.message_id}));
+    run(app.db,"insert into messages(id,conversation_id,role,text,meta,created_at) values('m_k','c_demo','user','别的问题',?,'2026-01-01')",JSON.stringify({externalId:later.message_id}));
+    const mem=(mid:string,refs:string[])=>run(app.db,"insert into memories(id,space_id,kind,content,source_refs,created_at,updated_at) values(?,'personal','fact',?,?,'2026-01-01','2026-01-01')",mid,word,JSON.stringify(refs));
+    mem("mem_only",[`src:${id}#L1`]); mem("mem_mixed",[`src:${id}#L1`,`src:${id}#L3`]);
+    run(app.db,"insert into distill_nominations(id,kind,conclusion,space_id,refs,created_at,updated_at) values('dn_demo','fact',?,'personal',?,'2026-01-01','2026-01-01')",word,JSON.stringify([`src:${id}#L1`]));
+    run(app.db,"insert into items(id,space_id,kind,title,source_refs,created_at,updated_at) values('it_demo','personal','task','跟进',?,'2026-01-01','2026-01-01')",JSON.stringify([`src:${id}#L1`]));
+    recallLarkMaterial(app,chatId,old.message_id);
+    recallLarkMaterial(app,chatId,old.message_id);
+    expect(all(app.db,"select text from item_events where item_id='it_demo' and actor='host:source-recall'")).toHaveLength(1);
+    expect(one(app.db,"select deleted_at is not null gone, text from sources where id=?",att)).toEqual({gone:1,text:""});
+    expect(one(app.db,"select deleted_at from sources where id=?",shared)).toEqual({deleted_at:null});
+    expect(one(app.db,"select text from messages where id='m_q'")).toEqual({text:RECALLED});
+    expect(one(app.db,"select text from messages where id='m_k'")).toEqual({text:"别的问题"});
+    expect(one(app.db,"select status from memories where id='mem_only'")).toEqual({status:"retracted"});
+    expect(one(app.db,"select status from memories where id='mem_mixed'")).toEqual({status:"active"});
+    expect(all(app.db,"select origin from cite_anchors where holder='mem:mem_mixed' and source_id=?",id)).toEqual([{origin:"recalled"}]);
+    expect(one(app.db,"select status from distill_nominations where id='dn_demo'")).toEqual({status:"insufficient"});
   });
   it("recall before capture survives reopen, does not fabricate a source, and does not drop other chat messages",()=>{
     const app=testApp();

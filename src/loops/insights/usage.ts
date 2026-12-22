@@ -36,7 +36,9 @@ export function usageStats(app: App, viewer: string, input: z.input<typeof usage
   const opts = usageQuery.parse(input);
   const access = capabilityAccess(app, viewer, null);
   if (!access.active || access.kind !== "person") throw new HttpError(403, "只有已启用的成员可以查看运行用量");
-  const canViewAll = !!access.source("insights.all.view");
+  // Per-member rows need the full grant; the team grant sees the same totals without them.
+  const canViewMembers = !!access.source("insights.all.view");
+  const canViewAll = canViewMembers || !!access.source("insights.team.view");
   if (opts.scope === "all" && !canViewAll) throw new HttpError(403, "没有查看全员运行统计的权限，可请管理员在角色或成员权限中开启");
   const { from, to, days, start, end } = normalizeFilters(app, opts);
   const allMembers = opts.scope === "all";
@@ -44,6 +46,7 @@ export function usageStats(app: App, viewer: string, input: z.input<typeof usage
   let role: ReturnType<typeof listRoles>[number] | undefined;
   if (opts.role) {
     if (!allMembers) throw new HttpError(400, "仅全员统计可以按成员当前角色筛选");
+    if (!canViewMembers) throw new HttpError(403, "按角色筛选需要查看全员运行统计的权限");
     const matches = listRoles(app, "global").filter(r => r.id === opts.role || r.name === opts.role);
     if (matches.length !== 1) throw new HttpError(400, "请指定唯一的现有全局角色名称或 ID");
     role = matches[0];
@@ -106,10 +109,10 @@ export function usageStats(app: App, viewer: string, input: z.input<typeof usage
     manualRootAsks, completedRuns, failedRuns, timedCompletedRuns: elapsed.length, medianAgentMinutes: median(elapsed),
     timedManualAsks: manualElapsed.length, medianManualAskMinutes: median(manualElapsed) };
   const participation = summarizeParticipation(app, rows);
-  return { activity, participation, ...(opts.space ? { space: opts.space } : {}), ...(role ? { role: role.name } : {}), scope: opts.scope, from, to, timezone: app.config.timezone, canViewAll, totals,
+  return { activity, participation, ...(opts.space ? { space: opts.space } : {}), ...(role ? { role: role.name } : {}), scope: opts.scope, from, to, timezone: app.config.timezone, canViewAll, canViewMembers, totals,
     daily: [...daily].map(([day, t]) => ({ day, ...t })),
     scenes: [...scenes].map(([scene, t]) => ({ scene, ...t })).sort((a, b) => b.runs - a.runs),
     models: [...models].map(([model, t]) => ({ model, ...t })).sort((a, b) => b.runs - a.runs || a.model.localeCompare(b.model)),
-    ...(allMembers ? { members: [...members.values()].map(({ days, ...m }) => ({ ...m, activeDays: days.size })).sort((a,b) => b.runs-a.runs || a.name.localeCompare(b.name)) } : {}),
+    ...(allMembers && canViewMembers ? { members: [...members.values()].map(({ days, ...m }) => ({ ...m, activeDays: days.size })).sort((a,b) => b.runs-a.runs || a.name.localeCompare(b.name)) } : {}),
   };
 }

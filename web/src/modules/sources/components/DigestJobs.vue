@@ -13,7 +13,7 @@ import { state, toast } from "../../../store";
  * Backlog digestion of one space: jobs that go through stored material in batches — triage
  * (levels from titles and heads) and digest (read in full, into pages, notes and memories).
  */
-type Job = { id: string; spaceId: string; mode: "triage" | "digest"; status: string; total: number; left: number; inflight: number; runId: string | null; label: string; body: { agent?: string; goal?: string; parallel?: number; batch?: number } };
+type Job = { id: string; spaceId: string; mode: "triage" | "digest"; status: string; mine?: boolean; total: number; left: number; inflight: number; runId: string | null; label: string; body: { agent?: string; goal?: string; parallel?: number; batch?: number } };
 
 const props = defineProps<{ space: string }>();
 const emit = defineEmits<{ close: [] }>();
@@ -140,17 +140,17 @@ const spaceName = computed(() => state.spaces.find((s) => s.id === props.space)?
       <ul v-else-if="jobs.length" class="jobs" :inert="busy || undefined">
         <li v-for="j in jobs" :key="j.id">
           <div class="grow">
-            <div class="ellipsis">{{ j.mode === "triage" ? "分级" : "精读整理" }} · {{ j.label }}</div>
+            <div class="ellipsis">{{ j.mode === "triage" ? "分级" : "精读整理" }} · {{ j.label }}<template v-if="j.mine === false"> · 成员发起</template></div>
             <div class="muted small">{{ STATUS[j.status] ?? j.status }} · {{ j.total - j.left }} / {{ j.total }}<template v-if="j.inflight"> · {{ j.inflight }} 批进行中</template><template v-if="j.body.agent"> · 经验写给 {{ j.body.agent }}</template><template v-if="j.runId"> · <router-link :to="`/runs/${j.runId}`">当前批次</router-link></template></div>
           </div>
-          <label v-if="j.status === 'active' || j.status === 'paused'" class="pace small muted">同时<input class="input sm num" type="number" inputmode="numeric" min="1" max="16" :value="j.body.parallel ?? 1" aria-label="同时跑几批" @change="setParallel(j, ($event.target as HTMLInputElement).value)" />批</label>
+          <label v-if="j.mine !== false && (j.status === 'active' || j.status === 'paused')" class="pace small muted">同时<input class="input sm num" type="number" inputmode="numeric" min="1" max="16" :value="j.body.parallel ?? 1" aria-label="同时跑几批" @change="setParallel(j, ($event.target as HTMLInputElement).value)" />批</label>
           <button v-if="j.status === 'active'" class="btn ghost sm" @click="control(j, 'pause')">暂停</button>
-          <button v-if="j.status === 'paused' || j.status === 'stopped'" class="btn ghost sm" @click="control(j, 'resume')">继续</button>
+          <button v-if="j.mine !== false && (j.status === 'paused' || j.status === 'stopped')" class="btn ghost sm" @click="control(j, 'resume')">继续</button>
           <button v-if="j.status === 'active' || j.status === 'paused'" class="btn ghost sm danger" @click="control(j, 'stop')">停止</button>
         </li>
       </ul>
 
-      <p v-if="options && !modeOptions.length" class="muted small">当前空间没有可用的整理方式。请联系主人检查分级和精读整理的权限与设置。</p>
+      <p v-if="options && !modeOptions.length" class="muted small">当前空间没有可用的整理方式：整理要在这个空间同时有「整理已有材料」「看材料」和角色里的「写记忆和事项」，分级还要「改材料」。请联系主人调整。</p>
       <template v-if="modeOptions.length">
         <div class="section-title">新的整理</div>
         <UiSegmented v-model="form.mode" size="sm" aria-label="整理方式" :options="modeOptions" />

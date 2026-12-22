@@ -1,12 +1,12 @@
 // Private run-result subscriptions, not installation rules. No model, external channel or delegated login.
 import { z } from "zod";
-import type { App } from "../../core/app.ts";
-import { one, run, withinTx } from "../../core/db.ts";
-import { HttpError, json, newId } from "../../core/util.ts";
-import { activeUser, findUser } from "../../core/users.ts";
-import { can, canReadRun } from "../../kernel/identity/permissions.ts";
-import { notify } from "../../kernel/asks/notify.ts";
-import { rulesEnabled } from "./module/activation.ts";
+import type { App } from "../../../core/app.ts";
+import { one, run, withinTx } from "../../../core/db.ts";
+import { HttpError, json, newId } from "../../../core/util.ts";
+import { activeUser, findUser } from "../../../core/users.ts";
+import { can, canReadRun } from "../../../kernel/identity/permissions.ts";
+import { notify } from "../../../kernel/asks/notify.ts";
+import { rulesEnabled } from "../module/activation.ts";
 
 const kind = z.enum(["ask", "agent", "code"]);
 export const personalRuleSchema = z.object({

@@ -29,7 +29,7 @@ const follow = reactive<SituationFormValue>(situationForm(null));
 const editor = useRuleEditor(follow);
 const {
   router, rules, loading, options, selectedId, form, firings, openFirings, longSummary, toggleFiring,
-  runAsCandidates, RUN_AS_LABEL, runAsOptions, runAsOf, runAsPeople, reaskRunAs, dirty, saving, drafting,
+  canRunAs, runAsCandidates, RUN_AS_LABEL, runAsOptions, runAsOf, runAsPeople, reaskRunAs, dirty, saving, drafting,
   followDetail, isFollow, loadFollow, unmakeFollow, ruleTabs, ruleTab, setTab,
   onTabKey, manualStart, summary, listError, loadList, mentions, wakes, watches,
   stopWatch, cancelWake, go, touch, flOptions, probeOptions, probeOf, setFirstLook, draft,
@@ -297,7 +297,7 @@ const SPACE_HINT = "消息和第一次看到的群只看这个空间的会话，
                 <UiCheckbox :model-value="!!a.fullAccess" size="sm" @change="(v) => ((a.fullAccess = v || undefined), touch())">完全访问：命令不进沙箱、不经审批</UiCheckbox>
                 <small class="muted">{{ a.fullAccess ? accessHint(a) : "不勾时跟这个 Agent 自己的设置（Agent 页里打开了完全访问就同样不进沙箱）；那里没开、这条规则又要联网排查（报警、值班）时在这里打开。交给别的 Agent 时它也照此运行。" }}</small>
               </div>
-              <div class="stack tight">
+              <div v-if="canRunAs" class="stack tight">
                 <div class="row wrap">
                   <span class="small">以谁的身份运行</span>
                   <UiSelect :model-value="a.runAs ?? []" multiple size="sm" width="260px" :options="runAsOptions" :search-at="6" placeholder="本人（默认）" aria-label="以谁的身份运行" @update:model-value="(v) => ((a.runAs = v.length ? v : undefined), touch())" />

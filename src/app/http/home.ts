@@ -14,7 +14,7 @@ import { extensions } from "../../kernel/modules/extension-points.ts";
 import type {} from "../../kernel/agent/jobs/periodic.ts";
 import { listItems } from "../../context/items/store.ts";
 import { findRule } from "../../loops/rules/store.ts";
-import { ruleAccess } from "../../loops/rules/access.ts";
+import { ruleAccess } from "../../loops/rules/members/access.ts";
 import { q, who } from "../../kernel/http/request.ts";
 
 /** Scheduled rules do not always store a space ID on the schedule. Use the rule's actual read
@@ -25,7 +25,8 @@ function scheduleAccess(app: App, userId: string) {
   const scope = spaces && new Set(spaces);
   const maintainRules = owner || can(app, userId, "rules.edit");
   const edit = can(app, userId, "settings.assistant.edit");
-  const run = can(app, userId, "schedules.run");
+  // Running a job by id still needs the list it belongs to.
+  const run = can(app, userId, "schedules.run") && can(app, userId, "settings.assistant.view");
   function row(s: Schedule) {
     if (scope && s.spaceId && !scope.has(s.spaceId)) return null;
     if (s.kind === "rule" && !(owner && !scope)) {

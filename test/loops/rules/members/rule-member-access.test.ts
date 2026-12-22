@@ -1,20 +1,20 @@
 import { afterAll, afterEach, describe, expect, it } from "vitest";
-import { addAskSink } from "../../../src/kernel/asks/asks.ts";
-import { testApp } from "../../helpers.ts";
-import { run, all } from "../../../src/core/db.ts";
-import { createSpace } from "../../../src/core/spaces.ts";
-import { addMember, createApiToken, createUser, personalSpaceId } from "../../../src/core/users.ts";
-import { createRun } from "../../../src/kernel/agent/run/runs.ts";
-import { getRule, saveRule } from "../../../src/loops/rules/store.ts";
-import { attachOmemEvents } from "../../../src/loops/rules/omem-events.ts";
-import { ownRules, changeOwnRule } from "../../../src/loops/rules/personal.ts";
-import { saveRuleWithConfirmation } from "../../../src/loops/rules/confirmation.ts";
-import { ruleAccess } from "../../../src/loops/rules/access.ts";
-import { ruleScope } from "../../../src/loops/rules/visibility.ts";
-import { startServer } from "../../../src/app/http/server.ts";
-import { callTool } from "../../../src/agents/tools.ts";
-import { can } from "../../../src/kernel/identity/permissions.ts";
-import { scheduleWake, pendingWakes, cancelWake } from "../../../src/loops/supervise/wakes.ts";
+import { addAskSink } from "../../../../src/kernel/asks/asks.ts";
+import { testApp } from "../../../helpers.ts";
+import { run, all } from "../../../../src/core/db.ts";
+import { createSpace } from "../../../../src/core/spaces.ts";
+import { addMember, createApiToken, createUser, personalSpaceId } from "../../../../src/core/users.ts";
+import { createRun } from "../../../../src/kernel/agent/run/runs.ts";
+import { getRule, saveRule } from "../../../../src/loops/rules/store.ts";
+import { attachOmemEvents } from "../../../../src/loops/rules/omem-events.ts";
+import { ownRules, changeOwnRule } from "../../../../src/loops/rules/members/personal.ts";
+import { saveRuleWithConfirmation } from "../../../../src/loops/rules/confirmation.ts";
+import { ruleAccess } from "../../../../src/loops/rules/members/access.ts";
+import { ruleScope } from "../../../../src/loops/rules/visibility.ts";
+import { startServer } from "../../../../src/app/http/server.ts";
+import { callTool } from "../../../../src/agents/tools.ts";
+import { can } from "../../../../src/kernel/identity/permissions.ts";
+import { scheduleWake, pendingWakes, cancelWake } from "../../../../src/loops/supervise/wakes.ts";
 
 const stopSink = addAskSink({show: async () => true});
 afterAll(stopSink);
@@ -50,6 +50,14 @@ describe("空间规则和成员个人提醒", () => {
     }
     expect(() => saveRuleWithConfirmation(app,{...notice,spaceId:"a",conversationId:"other"} as never,"tom")).toThrow();
     expect(getRule(app,old.id).spaceId).toBe("a");
+  });
+  it("只读观察者即使单独获准也不能维护空间规则", () => {
+    const app=fixture();
+    createUser(app,{id:"olive",name:"olive",role:"observer"}); addMember(app,"a","olive","reader");
+    grant(app,"olive","rules.space.edit","a");
+    expect(() => saveRuleWithConfirmation(app,{...notice,spaceId:"a"} as never,"olive")).toThrow();
+    const existing=saveRule(app,{...notice,spaceId:"a"} as never,"user","owner");
+    expect(ruleAccess(app,"olive",existing,ruleScope(app,"olive")).edit).toBe(false);
   });
   it("个人规则只处理自己有权读的运行，发到自己的通知；同一运行不会重复，撤权立即停", () => {
     const app=fixture();

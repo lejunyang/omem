@@ -1,15 +1,15 @@
 import { expect, it } from "vitest";
-import "../../../src/main.ts";
-import { callTool, type ToolContext } from "../../../src/agents/tools.ts";
-import { startServer } from "../../../src/app/http/server.ts";
-import { defineMetric, getMetric } from "../../../src/context/metrics/metrics.ts";
-import { addQuestions } from "../../../src/context/wiki/questions.ts";
-import { all } from "../../../src/core/db.ts";
-import { createSpace, updateSpace } from "../../../src/core/spaces.ts";
-import { addMember, createApiToken, createUser } from "../../../src/core/users.ts";
-import { saveSkill, saveSkillFile } from "../../../src/kernel/agent/prompt/specs.ts";
-import { can, saveRole } from "../../../src/kernel/identity/permissions.ts";
-import { testApp } from "../../helpers.ts";
+import "../../../../src/main.ts";
+import { callTool, type ToolContext } from "../../../../src/agents/tools.ts";
+import { startServer } from "../../../../src/app/http/server.ts";
+import { defineMetric, getMetric } from "../../../../src/context/metrics/metrics.ts";
+import { addQuestions } from "../../../../src/context/wiki/questions.ts";
+import { all } from "../../../../src/core/db.ts";
+import { createSpace, updateSpace } from "../../../../src/core/spaces.ts";
+import { addMember, createApiToken, createUser } from "../../../../src/core/users.ts";
+import { saveSkill, saveSkillFile } from "../../../../src/kernel/agent/prompt/specs.ts";
+import { can, saveRole } from "../../../../src/kernel/identity/permissions.ts";
+import { testApp } from "../../../helpers.ts";
 
 it("单项工作指标授权可用网页和工具，不能改未授权空间；整批决定记在操作人名下", async () => {
   const app = testApp();

@@ -67,7 +67,8 @@ const providesSchema = z.object({
     resource: z.array(z.object({ match, key: z.string().min(1).max(1024) }).strict()).max(64).optional(),
     outcome: z.custom<NonNullable<CredentialCommand["outcome"]>>(v => typeof v === "function").optional(),
     outcomes: z.object({ unauthenticated: z.array(outcome).optional(), expired: z.array(outcome).optional(),
-      denied: z.array(outcome.refine(o => !o.credential, "只有 unauthenticated 和 expired 可以指向另一个凭据")).optional(), applyUrl: z.union([z.string().startsWith("$."), z.array(z.string().startsWith("$.")).min(1).max(8)]).optional() }).strict().optional(),
+      denied: z.array(outcome.refine(o => !o.credential, "只有 unauthenticated 和 expired 可以指向另一个凭据")).optional(), applyUrl: z.union([z.string().startsWith("$."), z.array(z.string().startsWith("$.")).min(1).max(8)]).optional(),
+      applyHosts: z.array(z.string().max(253).regex(/^(?:\*\.)?[a-z0-9](?:[a-z0-9-]*[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]*[a-z0-9])?)+$/i, "申请链接的域名写成 example.com 或 *.example.com")).min(1).max(16).optional() }).strict().optional(),
   }).strict()).max(128).default([]),
 }).strict();
 /** A command's login state, folders and files: what is masked, mounted and cleared as its login. */
