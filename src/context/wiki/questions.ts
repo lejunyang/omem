@@ -95,7 +95,7 @@ export function listQuestions(app: App, opts: { spaceId: string; page?: string; 
     if (!opts.ids.length) return [];
     where.push(`id in (${opts.ids.map(() => "?").join(",")})`), params.push(...opts.ids);
   }
-  return all<Row>(app.db, `select q.*, ${reads30Sql} reads30 from wiki_questions q where ${where.join(" and ")} order by importance desc, created_at, q.id limit ? offset ?`, ...params, opts.limit ?? 500, opts.offset ?? 0).map(toQuestion);
+  return all<Row>(app.db, `select q.*, ${reads30Sql} reads30 from wiki_questions q where ${where.join(" and ")} order by importance desc, created_at limit ? offset ?`, ...params, opts.limit ?? 500, opts.offset ?? 0).map(toQuestion);
 }
 
 /** A question can quote a restricted original. Its body, title and counts have the same visibility. */

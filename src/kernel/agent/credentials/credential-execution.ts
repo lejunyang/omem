@@ -38,6 +38,8 @@ const OWNER_COMMAND_SETUP_FAILED = "这条命令没有启动：omem 未能准备
 type Caller = RunCaller & { userId: string; onOwnerSetupFailure?: () => void };
 
 export { collect, evaluationExecution } from "./process.ts";
+export { UNKNOWN_FALLBACK_LIMIT } from "./unknown-retries.ts";
+import { UNKNOWN_FALLBACK_LIMIT, retries, retryKey, withoutNotices, type UnknownFailure } from "./unknown-retries.ts";
 
 /**
  * The requester's own login in a sandboxed run: the command runs in the run's executor, as it would
@@ -156,26 +158,6 @@ export function ownerFallback(app: App, ctx: ToolContext, said = false) {
 export const ownerSaid = (app: App, runId: string, requester: string) => requester !== OWNER && !!getRun(app, runId).output.ownerLogin;
 
 const REASON_TEXT = { none: "没有可用的", unauthenticated: "没登录", expired: "登录过期了", denied: "没有这个资源的权限" } as const;
-
-/** Bad arguments in a loop must not flood the owner's login with retries. */
-export const UNKNOWN_FALLBACK_LIMIT = 5;
-type UnknownFailure = { execution: Execution; output: string; unrecognized?: boolean };
-type UnknownRetries = { tried: Set<string>; pending: Map<string, UnknownFailure> };
-const unknownRetries = new WeakMap<App, Map<string, UnknownRetries>>();
-const retryKey = (entry: Entry, args: string[]) => `${entry.method.kind}\n${entry.command.name}\n${digest(args)}`;
-// Executor notices describe the environment, not the command's failure.
-const withoutNotices = (text: string) => text.replace(/\[omem\][^\n]*/g, "");
-function retries(app: App, runId: string) {
-  let runs = unknownRetries.get(app);
-  if (!runs) unknownRetries.set(app, runs = new Map());
-  for (const id of runs.keys()) if (id !== runId) {
-    try { if (["done", "failed", "cancelled"].includes(getRun(app, id).status)) runs.delete(id); }
-    catch { runs.delete(id); } // Run history may have been deleted since the last retry.
-  }
-  let state = runs.get(runId);
-  if (!state) runs.set(runId, state = { tried: new Set(), pending: new Map() });
-  return state;
-}
 
 function fallbackHolder(ctx: Caller, entry: Entry, live: () => boolean, said = false) {
   const { app, userId: requester, runId } = ctx, { method } = entry, holder = OWNER;

@@ -1,15 +1,15 @@
 import { afterAll, describe, expect, it } from "vitest";
-import { boot } from "../../src/main.ts";
-import { one } from "../../src/core/db.ts";
-import { createSpace } from "../../src/core/spaces.ts";
-import { addMember, createApiToken, createUser } from "../../src/core/users.ts";
-import { stopWorker } from "../../src/kernel/agent/run/runs.ts";
-import { saveRole } from "../../src/kernel/identity/permissions.ts";
-import { setVisibility } from "../../src/kernel/identity/visibility.ts";
-import { registerScheduleKind, stopScheduler, upsertSchedule } from "../../src/kernel/runs/scheduler.ts";
-import { upsertSource } from "../../src/context/sources/store.ts";
-import { saveRule } from "../../src/loops/rules/store.ts";
-import { testApp } from "../helpers.ts";
+import { boot } from "../../../../src/main.ts";
+import { one } from "../../../../src/core/db.ts";
+import { createSpace } from "../../../../src/core/spaces.ts";
+import { addMember, createApiToken, createUser } from "../../../../src/core/users.ts";
+import { stopWorker } from "../../../../src/kernel/agent/run/runs.ts";
+import { saveRole } from "../../../../src/kernel/identity/permissions.ts";
+import { setVisibility } from "../../../../src/kernel/identity/visibility.ts";
+import { registerScheduleKind, stopScheduler, upsertSchedule } from "../../../../src/kernel/runs/scheduler.ts";
+import { upsertSource } from "../../../../src/context/sources/store.ts";
+import { saveRule } from "../../../../src/loops/rules/store.ts";
+import { testApp } from "../../../helpers.ts";
 
 describe("成员从材料页整理，以及从设置运行已授权的定时任务", async () => {
   const fixture = testApp(), home = fixture.home;

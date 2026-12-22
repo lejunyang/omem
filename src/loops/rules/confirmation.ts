@@ -9,7 +9,7 @@ import { OMEM_TYPE_LABEL, type Rule } from "./types.ts";
 import { describe } from "./conditions.ts";
 import { ruleScope, ruleVisible } from "./visibility.ts";
 import { ruleInputSchema } from "./types.ts";
-import { delegatedDefinition, requireRuleEdit, sharedRuleGrant } from "./access.ts";
+import { delegatedDefinition, requireRuleEdit, sharedRuleGrant } from "./members/access.ts";
 import { can } from "../../kernel/identity/permissions.ts";
 import { hostAccount } from "../../kernel/identity/space-jobs.ts";
 

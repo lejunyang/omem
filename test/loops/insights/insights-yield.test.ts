@@ -43,6 +43,8 @@ it("最近七天按入口统计五种结论和未归类，成员只看可见运�
   task("batch", "ask", user.id, personalSpaceId(user.id));
   task("private", "mention", "owner", "personal");
   run(app.db, "update runs set created_at=? where id in ('batch','private')", new Date(Date.now() - 10 * 86400_000).toISOString());
+  // Runs record the spaces they could read; an unscoped legacy row stays hidden from an owner who cannot see personal spaces.
+  run(app.db, "update runs set scope=json_array(space_id) where id in ('batch','private')");
   noteVerdict(app, { event: "m", actor: "rule", stage: "notify", verdict: "notify" });
   noteVerdict(app, { event: "m", actor: "rule", stage: "agent", verdict: "escalate" });
   noteVerdict(app, { event: "m", actor: "watch", stage: "stay_quiet", verdict: "quiet", runId: "batch" });

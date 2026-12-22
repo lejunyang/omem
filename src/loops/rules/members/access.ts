@@ -1,10 +1,10 @@
-import type { App } from "../../core/app.ts";
-import { findSpace } from "../../core/spaces.ts";
-import { HttpError } from "../../core/util.ts";
-import { can } from "../../kernel/identity/permissions.ts";
-import { memberAccessProfile } from "../../kernel/identity/capabilities.ts";
-import type { Rule } from "./types.ts";
-import { ruleVisible } from "./visibility.ts";
+import type { App } from "../../../core/app.ts";
+import { findSpace } from "../../../core/spaces.ts";
+import { HttpError } from "../../../core/util.ts";
+import { can } from "../../../kernel/identity/permissions.ts";
+import { memberAccessProfile } from "../../../kernel/identity/capabilities.ts";
+import type { Rule } from "../types.ts";
+import { ruleVisible } from "../visibility.ts";
 
 type Definition = Pick<Rule, "spaceId" | "actions" | "conditions" | "trigger" | "conversationId" | "origin">;
 export function sharedRuleGrant(app: App, userId: string, spaceId: string | undefined, edit: boolean) {

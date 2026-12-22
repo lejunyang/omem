@@ -7,7 +7,7 @@ import { can } from "../../kernel/identity/permissions.ts";
 import { OWNER } from "../../core/users.ts";
 import { getRun } from "../../kernel/agent/run/runs.ts";
 import { findThread } from "../../kernel/agent/session/threads.ts";
-import { requireRuleEdit } from "../../loops/rules/access.ts";
+import { requireRuleEdit } from "../../loops/rules/members/access.ts";
 import { currentChatIn } from "../../loops/rules/conditions.ts";
 import { one } from "../../core/db.ts";
 import { saveRuleWithConfirmation } from "../../loops/rules/confirmation.ts";

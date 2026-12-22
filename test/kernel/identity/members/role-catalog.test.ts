@@ -1,16 +1,16 @@
 import { afterAll, beforeAll, expect, it } from "vitest";
 import type { HTTPMethods } from "fastify";
-import { modules, setModulesForTests, syncModules } from "../../../src/kernel/modules/host.ts";
-import { capabilityAccess, capabilityCatalog, declaredCapability, type Capability } from "../../../src/kernel/identity/capabilities.ts";
-import { GLOBAL_PERMS, SPACE_PERMS, saveRole } from "../../../src/kernel/identity/permissions.ts";
-import { createApiToken, addMember, createUser } from "../../../src/core/users.ts";
-import { createSpace } from "../../../src/core/spaces.ts";
-import { run } from "../../../src/core/db.ts";
-import { startServer } from "../../../src/app/http/server.ts";
-import { ROUTE_RULES } from "../../../src/kernel/identity/routes.ts";
-import { testApp } from "../../helpers.ts";
+import { modules, setModulesForTests, syncModules } from "../../../../src/kernel/modules/host.ts";
+import { capabilityAccess, capabilityCatalog, declaredCapability, type Capability } from "../../../../src/kernel/identity/capabilities.ts";
+import { GLOBAL_PERMS, SPACE_PERMS, saveRole } from "../../../../src/kernel/identity/permissions.ts";
+import { createApiToken, addMember, createUser } from "../../../../src/core/users.ts";
+import { createSpace } from "../../../../src/core/spaces.ts";
+import { run } from "../../../../src/core/db.ts";
+import { startServer } from "../../../../src/app/http/server.ts";
+import { ROUTE_RULES } from "../../../../src/kernel/identity/routes.ts";
+import { testApp } from "../../../helpers.ts";
 
-declare module "../../../src/kernel/identity/capabilities.ts" {
+declare module "../../../../src/kernel/identity/capabilities.ts" {
   interface ModuleCapabilities { "sample.all.view": true; "sample.detail.view": true }
 }
 

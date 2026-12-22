@@ -6,8 +6,8 @@ import type { App } from "../../core/app.ts";
 import { HttpError } from "../../core/util.ts";
 import { can, isOwner } from "../../kernel/identity/permissions.ts";
 import { accessibleSpaces, OWNER } from "../../core/users.ts";
-import { ruleAccess, requireRuleEdit, sharedRuleGrant } from "../../loops/rules/access.ts";
-import { ownRules, changeOwnRule } from "../../loops/rules/personal.ts";
+import { ruleAccess, requireRuleEdit, sharedRuleGrant } from "../../loops/rules/members/access.ts";
+import { ownRules, changeOwnRule } from "../../loops/rules/members/personal.ts";
 import { registerLarkWatchRoutes, registerRuleOptionsRoutes } from "./server.ts";
 import { q, who } from "../../kernel/http/request.ts";
 
