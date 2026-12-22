@@ -5,13 +5,15 @@ export type { TelemetryEventV1, TelemetryLevel, TelemetryType, TelemetryPattern,
 import type { TelemetrySubscription } from "./telemetry.ts";
 import type { ZodType } from "zod";
 export type { CommandDescription, CommandJudgeCall, CommandOutcomeCall, CommandOutcomeVerdict, CommandVerdict, CredentialApi, CredentialCommand, CredentialContext, CredentialDef, CredentialDownload, CredentialOutcome, CredentialPrompt, CredentialShow, CredentialStep } from "./credential.ts";
-import type { PluginConnection } from "./objects.ts";
+import type { PluginConnection, PluginPerson } from "./objects.ts";
 
 export type CallContext = {
   userId: string;
   spaceId: string;
   signal: AbortSignal;
   connection(provider: string): Promise<PluginConnection | null>;
+  /** This person's login of one of the plugin's own credentials, read-only; null when it cannot be used. In omem's process only. */
+  credential?(id: string): import("./credential.ts").CredentialContext | null;
 };
 export type WriteContext = CallContext & { idempotencyKey: string };
 export type EventType = "item.status" | "item.created" | "review.finished" | "finding.decision" | "finding.resolution" | "finding.thread";
@@ -27,12 +29,15 @@ export type Subscription = {
 };
 export type ExternalItem = {
   key: string; url: string; title: string; status: string; kind?: "todo" | "watch";
-  assignee?: string; parentKey?: string; revision?: string; updatedAt: string; summary?: string;
+  /** Who has it on the platform: an account, or with a name and email so omem can match them to a member. */
+  assignee?: string | PluginPerson; parentKey?: string; revision?: string; updatedAt: string; summary?: string;
 };
 export type ItemProvider = {
   id: string; label: string; statuses: Record<string, "active" | "done" | "cancelled">;
   /** What a subscription's target is, shown beside the box the person types it in: "仓库，写成 owner/repo". */
   targetHint?: string;
+  /** The object kind (yours, no prefix) these entries are too: each entry's `key` is the object's key, and the item it becomes follows that object. */
+  object?: string;
   pull(ctx: CallContext, req: { target: string; cursor?: string }): Promise<{ items: ExternalItem[]; cursor?: string; done: boolean }>;
   setStatus?(ctx: WriteContext, req: { key: string; status: string; expectedRevision?: string }): Promise<{ revision?: string; status: string }>;
 };

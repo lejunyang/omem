@@ -101,7 +101,8 @@ export function registerSpaceRoutes(server: FastifyInstance, app: App) {
     }
     if (b.guide !== undefined) writeSpaceGuide(app, id, b.guide);
     // What the last sync found is omem's to write: a page saving the settings it loaded earlier must not roll it back.
-    if (b.settings) delete b.settings.codeIndexState;
+    // The same page must not undo the team's tracking settings, which have their own route and audit (/api/tracking).
+    if (b.settings) for (const own of ["codeIndexState", "tracking"]) delete b.settings[own];
     return spaceView(updateSpace(app, id, { name: b.name, description: b.description, settings: b.settings ? { ...getSpace(app, id).settings, ...b.settings } : undefined }), req);
   });
   server.post("/api/spaces/:id/sync", async (req) => scheduleSpaceSync(app, (req.params as { id: string }).id, who(req)));

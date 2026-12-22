@@ -23,7 +23,8 @@ import { CHANGE_TYPES, stepBrief, stepViews } from "./change-step-store.ts";
  *   linked to (agents/meeting-outcomes.ts);
  * - `review`: a review of the item's coding came to its verdict (agents/review-chain.ts);
  * - `commit`: the owner said commits on a branch belong to the item (loops/flows/commits.ts).
- * - `member`: a member answered what the assistant asked them for the owner (items/member-progress.ts).
+ * - `member`: a member answered what the assistant asked them for the owner (items/member-progress.ts);
+ * - `object`: a platform object of the item moved: its status, stages, who has it, its deadline (loops/flows/plugins/object-changes.ts).
  *
  * All but `follow` are written as `noted`: they never ask and never make cards. A line's timeline is its
  * own changes together with those of everything under it.
@@ -43,13 +44,14 @@ import { CHANGE_TYPES, stepBrief, stepViews } from "./change-step-store.ts";
  * | commit claim (`commit`)        | repo, branch and the run that found them        | `commits:<repo>/<branch>@<run id>`  |
  * | meeting summary (`meeting`)    | meeting id and the cited lines of its record   | `meeting:<id>#L<first line>`        |
  * | line's life (`line`)           | nothing outside the host                       | none (every row is its own)         |
+ * | a platform object (`object`)   | the object and when it was read                | `object:<id>@<read time>`           |
  * | a member's answer (`member`)   | the question asked for the owner (member-progress.ts) | `ask:<ask id>`               |
  *
  * A chat line is keyed by its Feishu message (the same message kept in two copies is one key); a document's
  * lines by a hash of their text (an edit that only moves them keeps the key). The row keeps who noted it
  * first (`origin`, `run_id`, `at`) and who added to it later (`added`).
  */
-export type ChangeOrigin = "follow" | "flow" | "metric" | "problem" | "owner" | "line" | "meeting" | "review" | "commit" | "member" | "context";
+export type ChangeOrigin = "follow" | "flow" | "metric" | "problem" | "owner" | "line" | "meeting" | "review" | "commit" | "member" | "object" | "context";
 export { CHANGE_TYPES } from "./change-step-store.ts";
 export type ChangeType = (typeof CHANGE_TYPES)[number];
 

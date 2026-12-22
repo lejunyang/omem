@@ -103,8 +103,8 @@ export type PluginContext = {
   /**
    * A credential plugin's tool (`permissions.credential`): the caller's login of one of this plugin's own
    * credentials (`id` as registered with api.credential), as its callbacks see it with a read-only secret,
-   * for a tool that acts with that login (an access request, say). Null when they have no usable login of
-   * it; the tool then says so instead of acting. Tool calls in omem's process only.
+   * for a tool that acts with that login (an access request, say) or an object being read. Null when they have
+   * no usable login of it; the caller then says so instead of acting. In omem's process only.
    */
   credential?(id: string): import("../../../../packages/plugin-sdk/credential.ts").CredentialContext | null;
 };
@@ -169,7 +169,8 @@ export type PluginSignal = { kind: string; keys: Record<string, unknown>; payloa
  * comment count, say); when it moves while the status stays, omem records `object.<kind>.updated`.
  * `note`: what changed this time, in a line (shown on the item's timeline).
  */
-export type PluginObjectState = { title: string; status: string; link: string; fields?: { label: string; value: string }[]; revision?: string; note?: string };
+export type PluginObjectState = import("../../../../packages/plugin-sdk/objects.ts").PluginObjectState;
+export type { PluginObjectFacts, PluginObjectRead, PluginPerson, PluginWorkflow } from "../../../../packages/plugin-sdk/objects.ts";
 export type * from "../../../../packages/plugin-sdk/hook.ts";
 /** What the host does next: read these objects again (kind without the plugin prefix is its own), record these signals. */
 export type PluginHookResult = { refresh?: { kind: string; key: string }[]; emit?: PluginSignal[] };
@@ -193,6 +194,8 @@ export type PluginObject = {
   label: string;
   match(url: string): string | null;
   read(ctx: PluginContext, key: string): Promise<PluginObjectState>;
+  workflow?(ctx: PluginContext, key: string): Promise<import("../../../../packages/plugin-sdk/objects.ts").PluginWorkflow>;
+  readMany?(ctx: PluginContext, keys: string[]): Promise<import("../../../../packages/plugin-sdk/objects.ts").PluginObjectRead[]>;
   statuses: Record<string, string>;
   final: string[];
   poll?: { minutes: number };

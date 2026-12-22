@@ -62,6 +62,14 @@ export const flowsModule: ModuleManifest = {
     "flow-blocker-check": async ctx => (await import("./blocker-review.ts")).runFlowBlockerCheck(ctx),
     "flow-review": async ctx => (await import("./review.ts")).runFlowReview(ctx),
   },
+  // 对象状态单独一个定时，不跟着巡检：每种对象按自己的间隔读，间隔最短也就到这里。
+  schedules: [{
+    id: "object-poll", kind: "object-poll", cron: "3-59/5 * * * *", enabled: true, label: "读外部系统里的对象（需求单、合并请求等）现在到哪了",
+    async run(app) {
+      if (!(await import("../../kernel/modules/context-state.ts")).consumerActive("flows.engine")) return;
+      await (await import("./plugins/objects.ts")).pollObjects(app).catch(e => console.warn("[omem] 读取外部对象失败", e));
+    },
+  }],
   askHandlers: ["flow-stage", "flow-plugin-gate", "flow-save", "flow-reconcile-step"],
   // 本地试验仍用 study-trial；与某一轮阶段绑定的旧队列也不能在流程关闭后跑。
   runInputKeys: ["flowStartedAt"],
@@ -70,9 +78,6 @@ export const flowsModule: ModuleManifest = {
     { phase: "stage-git", consumer: "flows.engine", async run(app) {
       (await import("./engine.ts")).attachFlows(app);
       await (await import("./signals.ts")).checkStageGitSignals(app);
-    } },
-    { phase: "stage-objects", consumer: "flows.engine", async run(app, at) {
-      await (await import("./plugins/objects.ts")).pollObjects(app, at);
     } },
     { phase: "stage-reconcile", consumer: "flows.engine", async run(app, at) {
       await (await import("./engine.ts")).flowReminders(app, at);

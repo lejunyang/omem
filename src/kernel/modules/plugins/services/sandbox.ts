@@ -17,7 +17,7 @@ import { HOOK_ACCEPT_IPC_MS } from "../hooks/hook-accept.ts";
 import { emitPluginSignal } from "../catalog/signals.ts";
 import { ensureService } from "./services.ts";
 import { pluginStore } from "../store.ts";
-import type { PluginConnection, PluginPlatform, PluginObject } from "../types.ts";
+import type { PluginConnection, PluginContext, PluginPlatform, PluginObject } from "../types.ts";
 
 /**
  * Running a plugin's code in its own process (docs/v2/plugins.md, “隔离运行”): Node's permission model
@@ -37,19 +37,19 @@ type Declared = {
   notifiers: { id: string; name: string; resolves: boolean; updates: boolean; asks: boolean; retracts: boolean }[];
   parsers: Omit<import("../types.ts").SourceParser, "parse">[];
   kinds: (Omit<import("../types.ts").WikiPageKind, "check"> & { checked: boolean })[];
-  items: (Pick<import("../types.ts").ItemProvider, "id" | "label" | "statuses" | "targetHint"> & { writable: boolean })[];
+  items: (Pick<import("../types.ts").ItemProvider, "id" | "label" | "statuses" | "targetHint" | "object"> & { writable: boolean })[];
   devices: (Pick<import("../types.ts").DeviceProvider, "id" | "label" | "access"> & { renews: boolean })[];
   retrievers: { id: string; label: string }[];
   rerankers: { id: string; label: string }[];
   embedders: Omit<import("../types.ts").EmbedderProvider, "embed">[];
   reviews: { id: string; label: string; objectKind: string; resolves: boolean }[];
   subscriptions: Pick<import("../types.ts").Subscription, "id" | "events">[];
-  objects: Omit<PluginObject, "match" | "read">[];
+  objects: (Omit<PluginObject, "match" | "read" | "workflow" | "readMany"> & { workflows: boolean; batches: boolean })[];
   hooks?: (import("../types.ts").PluginHookOptions & { accepts: boolean })[];
   tools: { name: string; description: string; jsonSchema: Record<string, unknown>; write: boolean; page: boolean; approval: boolean; whenConnected: boolean; members?: boolean; group?: string; rung?: "ask" | "report" }[];
   platforms: (Omit<PluginPlatform, "readers"> & { readers: { kind: string; label: string; id: string; read: boolean; changes: boolean }[] })[];
 };
-type Pending = { connections: Map<string, PluginConnection>; ok: (v: any) => void; fail: (e: Error) => void; ctx?: ToolContext; eventCtx?: import("../types.ts").CallContext; telemetryCtx?: TelemetryContext; timer: NodeJS.Timeout };
+type Pending = { connections: Map<string, PluginConnection>; ok: (v: any) => void; fail: (e: Error) => void; ctx?: ToolContext; eventCtx?: import("../types.ts").CallContext; telemetryCtx?: TelemetryContext; connect?: PluginContext["connection"]; timer: NodeJS.Timeout };
 
 export type Sandbox = { tools: Declared["tools"]; platforms: string[]; stop(): void };
 
@@ -79,13 +79,13 @@ export async function startSandbox(
     call.connections.set(handle, connection);
     return { handle, account: connection.account, scopes: connection.scopes, base: connection.base, ...(connection.shared ? { shared: connection.shared } : {}) };
   }
-  const ask = (msg: Record<string, unknown>, ctx?: ToolContext, scope?: import("../types.ts").CallContext | AbortSignal, readerConnection?: PluginConnection, telemetryCtx?: TelemetryContext) =>
+  const ask = (msg: Record<string, unknown>, ctx?: ToolContext, scope?: import("../types.ts").CallContext | AbortSignal, readerConnection?: PluginConnection, telemetryCtx?: TelemetryContext, connect?: PluginContext["connection"]) =>
     new Promise<any>((ok, fail) => {
       if (dead) return fail(new Error(`插件 ${plugin.id} 的进程已经退出：${dead}`));
       const id = ++seq;
       const acquiring = msg.t === "device" && msg.method === "acquire";
       // acquireDevice times out its caller after 30s. Allow one more interval for the provider's final reply.
-      const callMs = msg.t === "hook.accept" ? HOOK_ACCEPT_IPC_MS : acquiring ? 60_000 : msg.t === "device" ? 30_000 :
+      const callMs = msg.t === "hook.accept" ? HOOK_ACCEPT_IPC_MS : acquiring || msg.t === "object.readMany" ? 60_000 : msg.t === "device" ? 30_000 :
         String(msg.t).startsWith("object.") || (msg.t === "hook" || msg.t === "event" || msg.t === "telemetry" || msg.t === "review" || msg.t === "item" || msg.t === "parse" || msg.t === "check") ? 15000 : CALL_MS;
       const timer = setTimeout(() => {
         pending.delete(id);
@@ -107,7 +107,7 @@ export async function startSandbox(
       const call: Pending = {
         ok: value => { signal?.removeEventListener("abort", cancel); ok(value); },
         fail: error => { signal?.removeEventListener("abort", cancel); fail(error); },
-        ctx, eventCtx, telemetryCtx, timer, connections: new Map(),
+        ctx, eventCtx, telemetryCtx, connect, timer, connections: new Map(),
       };
       pending.set(id, call);
       child.send({ ...msg, id, ...(readerConnection ? { conn: connectionHandle(call, readerConnection) } : {}) });
@@ -147,7 +147,7 @@ export async function startSandbox(
         return { status: r.status, headers, body: Buffer.from(await r.arrayBuffer()).toString("base64") };
       }
       case "connection": {
-        const c = eventCtx ? await eventCtx.connection(String(a.provider)) : await pluginConnectionFor(app, need().userId, String(a.provider));
+        const c = eventCtx ? await eventCtx.connection(String(a.provider)) : call?.connect ? await call.connect(String(a.provider)) : await pluginConnectionFor(app, need().userId, String(a.provider));
         return c ? connectionHandle(call!, c) : null;
       }
       case "store.get":
@@ -306,14 +306,20 @@ export async function startSandbox(
     throw error;
   }
   const undo: (() => void)[] = [];
-  for (const def of declared.objects ?? []) undo.push(registerObject(plugin.id, {
-    ...def,
-    match: (url) => ask({ t: "object.match", kind: def.kind, url }),
-    read: (ctx, key) => {
+  for (const { workflows, batches, ...def } of declared.objects ?? []) {
+    // The object may be read as someone a team subscription names (flows/plugins/object-read.ts): the caller's ctx decides which connection.
+    const invoke = (t: string) => (ctx: PluginContext, arg: string | string[]) => {
       const toolCtx: ToolContext = { app, userId: ctx.userId, spaceId: ctx.spaceId, runId: ctx.runId, actor: ctx.actor, spaces: [ctx.spaceId], tools: new Set() };
-      return ask({ t: "object.read", kind: def.kind, key, ctx: { userId: ctx.userId, spaceId: ctx.spaceId, runId: ctx.runId, actor: ctx.actor, conversationId: null, settings: opts.settings(ctx.userId) } }, toolCtx);
-    },
-  }));
+      return ask({ t, kind: def.kind, arg, ctx: { userId: ctx.userId, spaceId: ctx.spaceId, runId: ctx.runId, actor: ctx.actor, conversationId: null, settings: opts.settings(ctx.userId) } }, toolCtx, undefined, undefined, undefined, ctx.connection);
+    };
+    undo.push(registerObject(plugin.id, {
+      ...def,
+      match: (url) => ask({ t: "object.match", kind: def.kind, url }),
+      read: invoke("object.read"),
+      ...(workflows ? { workflow: invoke("object.workflow") } : {}),
+      ...(batches ? { readMany: invoke("object.readMany") } : {}),
+    }));
+  }
   for (const def of declared.hooks ?? []) undo.push(registerHook(plugin.id, {
     ...def,
     handle: (ctx, req) => {

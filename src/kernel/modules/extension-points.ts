@@ -12,7 +12,7 @@ import { modules } from "./sync.ts";
 import { moduleEnabled } from "./switch.ts";
 
 /** 次序是旧巡检契约：先收阶段证据与归属，再用新材料跟进，最后排对账。 */
-export const workHeartbeatPhases = ["stage-git", "commit-claim", "stage-objects", "item-follow", "stage-reconcile"] as const;
+export const workHeartbeatPhases = ["stage-git", "commit-claim", "item-follow", "stage-reconcile"] as const;
 
 export interface ExtensionPoints {
   workHeartbeat: { phase: (typeof workHeartbeatPhases)[number]; consumer: string; run(app: App, at: Date): Promise<void> };

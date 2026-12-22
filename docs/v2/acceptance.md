@@ -5684,6 +5684,10 @@ PATH 上 aad 先找到的是 osdk 的 shim（在宿主上能用）时，执行�
 | ig-20 | 线上小林有一件标了“等待”的事项，主人小王和小周分别看近况 | 两人看到的按人件数一样，和小林自己事项页的数对得上；读不到内容的只写还有几件 | `test/context/items/lines/line-overview.test.ts` |
 | ig-21 | 周五晚上到周一早上之间到了该问进度的时候；另一位成员关了“问进度时在群里 @ 我” | 周末和 10 点前不问；关了的那位在群里收不到 @，工作页和下一张事项卡上有这个问题 | `test/context/items/lines/team-line-ask.test.ts` |
 | ig-22 | 给一条线指定代理负责人，再停用主人 | 代理能改线、定下一步、收尾；主人停用后下一次巡检他成为主人，他和空间管理者各收到一条；没有代理的线请空间管理者指定，每位主人只通知一次 | `test/context/items/lines/line-steward.test.ts` |
+| ig-23 | 团队空间订阅示例需求系统的一个项目，里面有两套流程的单子，一张同时在“前端开发”和“后端开发”上 | 每张单成为一件事项，阶段名字、分组和外部系统一样；同时在的两个阶段都列出来；外部改了状态，20 分钟内总览和事项时间线看得到 | `test/context/items/tracking/tracking.test.ts`、`test/loops/flows/flow-objects.test.ts`；真实项目待验 |
+| ig-24 | 借出登录的人退出登录；再重新登录 | 单子标“读不到”，停在最后一次读到的样子，写着最后读到的时间，不改用别人的登录；设置来源的人收到一条；登录恢复后接着读 | `test/context/items/tracking/tracking.test.ts` |
+| ig-25 | 外部负责人邮箱和成员一致、对不上、由管理者手动指定，各一张单 | 第一张归那位成员；第二张归线的主人或设置来源的人，写“负责人：小林（未对应）”；指定以后马上改归他 | 同上 |
+| ig-26 | 没有“管理团队跟踪”的成员改来源和分列；进不去这个空间的人打开总览 | 都是 403 | `test/context/items/tracking/tracking-http.test.ts` |
 
 ## 整理时一起判断归属（2026-12-03，docs/v2/loops/archive-routing.md）
 
