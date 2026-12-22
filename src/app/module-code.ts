@@ -9,6 +9,7 @@ import { contextActive } from "../kernel/modules/context-state.ts";
 import { findDocumentCopy } from "../context/sources/store.ts";
 import { restoreReading } from "../context/sources/jobs/ingest.ts";
 import { ingestPlan, ingestChatIds, resolvePlanChat } from "../context/sources/ingest-plan.ts";
+import { docHomingPlanSource } from "../context/sources/intake/doc-homing.ts";
 import { heartbeatPlan } from "../loops/supervise/heartbeat-plan.ts";
 import { notifyKnownPlan } from "../kernel/asks/owner-notification-knowledge.ts";
 import { triagePlan } from "../loops/mentions/triage.ts";
@@ -87,6 +88,7 @@ extend("sources", "decisionPlan", {
 // 普通巡检和材料一起常驻，关闭简报与长任务后仍会运行。
 extend("sources", "decisionPlan", { ...heartbeatPlan, resolveChat: resolvePlanChat });
 extend("asks", "decisionPlan", notifyKnownPlan);
+extend("sources", "decisionPlan", docHomingPlanSource);
 extend("mentions", "decisionPlan", { ...triagePlan, resolveChat: resolvePlanChat });
 
 // The wiki module (src/context/wiki/module.ts): its tools in the order the core had them, and its two proposal kinds.

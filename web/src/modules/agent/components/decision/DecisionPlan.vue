@@ -31,7 +31,6 @@ const route = useRoute();
 const owner = computed(() => !props.member && (!state.me || state.me.role === "owner"));
 const ownerName = computed(() => ownerCalled(state.me));
 const scope = ref<Scope>(owner.value ? "global" : "mine");
-const SCOPES = [{ value: "global" as Scope, label: "全局" }, { value: "chat" as Scope, label: "某个群" }];
 
 // ---------------------------------------------------------------- which task
 /** 成员（和账号页）只有能按人改的任务；“你已经知道”只有本人的全局一层。 */
@@ -46,7 +45,8 @@ async function pickTask(next: string) {
   if (dirty.value && !(await confirmDialog("丢掉没保存的改动？", {
     message: `「${info.value.label}」的草稿还没保存，换到「${planTask(next).label}」会丢掉。`, okText: "丢掉并切换", danger: true,
   }))) return;
-  if (planTask(next).globalOnly && scope.value === "chat") scope.value = "global";
+  if ((planTask(next).globalOnly || planTask(next).spaces) && scope.value === "chat") scope.value = "global";
+  if (!planTask(next).spaces && scope.value === "space") scope.value = owner.value ? "global" : "mine";
   task.value = next;
 }
 // A link to another task while the card is open (the settings page stays mounted).
@@ -77,12 +77,29 @@ function useTypedChat() {
   if (v) chat.value = v;
 }
 
+// ---------------------------------------------------------------- spaces whose own questions one may set
+const spaces = computed(() => state.spaces.filter((s) => s.kind !== "personal" && s.kind !== "worktree" && (owner.value || state.me?.manages?.includes(s.id))).map((s) => ({ value: s.id, label: s.name })));
+const space = ref("");
+const spaceName = (id: string) => state.spaces.find((s) => s.id === id)?.name ?? id;
+/** 能选哪几层；只有一层时不出切换。 */
+const scopes = computed((): { value: Scope; label: string }[] => {
+  if (info.value.globalOnly) return [];
+  const base: { value: Scope; label: string } = owner.value ? { value: "global", label: "全局" } : { value: "mine", label: "你自己" };
+  if (info.value.spaces) return spaces.value.length ? [base, { value: "space", label: "某个空间" }] : [];
+  return owner.value ? [base, { value: "chat", label: "某个群" }] : [];
+});
+/** 现在看的是哪个群或空间，拼进地址和请求。 */
+const target = computed((): Record<string, string> => (scope.value === "chat" ? { chat: chat.value } : scope.value === "space" ? { space: space.value } : {}));
+
 // ---------------------------------------------------------------- load
 const view = ref<PlanView | null>(null);
 const loading = ref(false);
 const loadError = ref("");
 let seq = 0;
-const query = computed(() => (scope.value === "chat" ? (chat.value ? `&chat=${encodeURIComponent(chat.value)}` : null) : ""));
+const query = computed(() => {
+  const entries = Object.entries(target.value);
+  return entries.every(([, v]) => v) ? entries.map(([k, v]) => `&${k}=${encodeURIComponent(v)}`).join("") : null;
+});
 async function load() {
   const request = ++seq;
   view.value = null;
@@ -105,7 +122,7 @@ async function refresh(request: number) {
   const r = await get<PlanView>(`/api/ai/decision/plans?task=${task.value}${query.value ?? ""}`).catch(() => null);
   if (r && request === seq) show(r);
 }
-watch([task, scope, chat], () => void load());
+watch([task, scope, chat, space], () => void load());
 onMounted(load);
 
 const draft = ref<Draft | null>(null);
@@ -147,10 +164,11 @@ const raises = computed(() => order.value.slice(1).map((id) => ({ value: id, lab
 const mainQ = computed(() => draft.value?.questions.find((q) => q.id === mainId.value) ?? null);
 const listed = computed(() => draft.value?.questions.filter((q) => q.id !== mainId.value) ?? []);
 // 成员能改没锁的主问题（服务端 preparePlanChange），别的题只能改自己加的。
-const canEdit = (q: DraftQuestion) => q.added || owner.value || addedHere(q.id) || (q.id === mainId.value && !isLocked(q.id));
-const canDisable = (q: DraftQuestion) => q.id !== mainId.value && (owner.value || q.added || !view.value?.locked.includes(q.id));
+// 空间这一层只改自己加的；锁对空间管理者也开放。
+const canEdit = (q: DraftQuestion) => q.added || addedHere(q.id) || (scope.value !== "space" && (owner.value || (q.id === mainId.value && !isLocked(q.id))));
+const canDisable = (q: DraftQuestion) => q.id !== mainId.value && (q.added || (scope.value === "space" ? addedHere(q.id) : owner.value || !view.value?.locked.includes(q.id)));
 /** 只有本人一层的任务不用锁：锁是挡成员的。 */
-const canLock = computed(() => owner.value && scope.value !== "mine" && !info.value.globalOnly);
+const canLock = computed(() => (scope.value === "space" || (owner.value && scope.value !== "mine")) && !info.value.globalOnly);
 function toggleLock(id: string) {
   const d = draft.value!;
   d.locked = d.locked.includes(id) ? d.locked.filter((x) => x !== id) : [...d.locked, id];
@@ -198,7 +216,7 @@ function addQuestion() {
 const replay = ref<(Replay & { preview: boolean }) | null>(null);
 const busy = ref<"" | "replay" | "save" | "revert">("");
 const saveError = ref("");
-const body = () => ({ task: task.value, scope: scope.value, ...(scope.value === "chat" ? { chat: chat.value } : {}), ...diff.value!.patch });
+const body = () => ({ task: task.value, scope: scope.value, ...target.value, ...diff.value!.patch });
 function ready() {
   if (diff.value?.error) return void (saveError.value = diff.value.error);
   saveError.value = "";
@@ -246,7 +264,7 @@ async function revert() {
   const request = seq;
   busy.value = "revert";
   try {
-    const r = await post<PlanView>("/api/ai/decision/plans/revert", { task: task.value, scope: scope.value, ...(scope.value === "chat" ? { chat: chat.value } : {}), reason: why.trim() || "在设置页撤回" });
+    const r = await post<PlanView>("/api/ai/decision/plans/revert", { task: task.value, scope: scope.value, ...target.value, reason: why.trim() || "在设置页撤回" });
     if (request === seq) show(r);
     toast("已撤回", "ok");
     void refresh(request);
@@ -260,7 +278,7 @@ async function revert() {
 // ---------------------------------------------------------------- reading
 const users = ref<Record<string, string>>({});
 const whoName = (id: string) => (id === state.me?.id || (!state.me && id === "owner") ? "你" : users.value[id] ?? (id === "owner" ? ownerName.value : "别人"));
-const versionWhere = (v: PlanVersion) => (v.scope === "chat" ? `群「${chatName(v.scope_id)}」` : SCOPE_WORD[v.scope]);
+const versionWhere = (v: PlanVersion) => (v.scope === "chat" ? `群「${chatName(v.scope_id)}」` : v.scope === "space" ? `空间「${spaceName(v.scope_id)}」` : SCOPE_WORD[v.scope]);
 const history = computed(() => view.value?.history ?? []);
 const missedLink = (group: string) => ({ path: "/decisions", query: { task: task.value, label: "needed", range: "7d", group } });
 const thresholdHint = computed(() => (draft.value?.mode === "score" ? `各题“是”的把握乘权重加起来，到这个数就${info.value.act}` : `0–1：每题的把握低于它算拿不准；“任一”时拿不准也${info.value.act}`));
@@ -291,8 +309,9 @@ const transitions = computed(() => (replay.value ? transitionRows(replay.value, 
 
     <div class="row wrap scope-row">
       <span v-if="info.globalOnly" class="small muted">这是你自己的通知，只有全局一层，不按群分，成员看不到。</span>
-      <UiSegmented v-else-if="owner" v-model="scope" size="sm" aria-label="改哪一层" :options="SCOPES" />
-      <span v-else class="small muted">你的改动只影响为你做的判断；锁住的题只能由{{ ownerName }}改。</span>
+      <UiSegmented v-else-if="scopes.length" v-model="scope" size="sm" aria-label="改哪一层" :options="scopes" />
+      <span v-if="!owner && scope === 'mine'" class="small muted">你的改动只影响为你做的判断；锁住的题你停用不了。</span>
+      <UiSelect v-if="scope === 'space'" :model-value="space" size="sm" width="240px" placeholder="选一个空间…" :options="spaces" :search-at="8" aria-label="选一个空间" @change="(v) => (space = v as string)" />
       <template v-if="scope === 'chat'">
         <UiSelect :model-value="chat" size="sm" width="240px" placeholder="选一个群…" :options="chats" :search-at="8" aria-label="选一个群" @change="(v) => (chat = v as string)" />
         <input v-model="typedChat" class="input sm mono chat-input" placeholder="或填会话 id / 材料 id" aria-label="会话 id 或材料 id" @keydown.enter.prevent="useTypedChat" />
@@ -300,7 +319,9 @@ const transitions = computed(() => (replay.value ? transitionRows(replay.value, 
       </template>
     </div>
 
+    <p v-if="info.spaces" class="small muted">加的题答“是”的文档不归过去，留在个人空间。空间里加的题只管归到这个空间的文档。</p>
     <p v-if="scope === 'chat' && !chat" class="small muted">选一个群，看它现在按哪些题判断。{{ info.chatNote }}</p>
+    <p v-else-if="scope === 'space' && !space" class="small muted">选一个空间，看归到它的文档按哪些题判断。</p>
     <Skeleton v-else-if="loading" variant="lines" :rows="5" />
     <p v-else-if="loadError" class="small bad" role="alert">{{ loadError }} <button class="btn ghost sm" type="button" @click="load">重试</button></p>
     <template v-else-if="view && draft">
@@ -377,6 +398,10 @@ const transitions = computed(() => (replay.value ? transitionRows(replay.value, 
         <div class="sub small"><strong>门槛 {{ view.plan.combine.threshold }}</strong></div>
         <p class="small muted">主问题答“{{ choiceLabel(task, order[0]) }}”的把握不到它，就按“{{ choiceLabel(task, order[1]) }}”；加的题答“是”的把握到它才算数。{{ owner ? "门槛在下面“决策门槛与结果”里按场景改。" : `门槛由${ownerName}定。` }}</p>
       </div>
+      <div v-else-if="info.spaces" class="combine">
+        <label v-if="scope === 'global'" class="row thr"><span class="small">门槛</span><input v-model="draft.threshold" class="input sm set-num" inputmode="decimal" aria-label="门槛" /><span class="small muted grow">0–1：答“是”或“否”的把握到它才算数</span></label>
+        <p v-else class="small muted">门槛 {{ draft.threshold }}，由{{ ownerName }}定。</p>
+      </div>
       <div v-else class="combine">
         <div class="sub small"><strong>怎么合起来算</strong></div>
         <template v-if="scope !== 'mine'">
@@ -409,11 +434,11 @@ const transitions = computed(() => (replay.value ? transitionRows(replay.value, 
           <input v-model="draft.reason" class="input sm grow reason" maxlength="200" placeholder="为什么改（必填）" aria-label="为什么改" />
           <div class="row wrap acts">
             <button class="btn ghost sm" type="button" :disabled="!!busy" @click="reset">放弃</button>
-            <button class="btn ghost sm" type="button" :disabled="!!busy" @click="preview">{{ busy === "replay" ? "在算…" : "先看影响" }}</button>
+            <button v-if="!info.spaces" class="btn ghost sm" type="button" :disabled="!!busy" @click="preview">{{ busy === "replay" ? "在算…" : "先看影响" }}</button>
             <button class="btn primary sm" type="button" :disabled="!!busy" @click="save">{{ busy === "save" ? "保存中…" : "保存" }}</button>
           </div>
         </template>
-        <div v-if="replay" class="impact">
+        <div v-if="replay && !info.spaces" class="impact">
           <p class="small"><strong>{{ replay.preview ? "如果这样改" : "已保存" }}：</strong>{{ replayText(replay, task) }}</p>
           <ul v-if="transitions.length" class="moves" aria-label="处理会怎么变">
             <li v-for="t in transitions" :key="t.key" class="small">{{ t.text }}</li>
@@ -426,7 +451,7 @@ const transitions = computed(() => (replay.value ? transitionRows(replay.value, 
       </div>
 
       <div class="history">
-        <div class="sub small"><strong>修改记录</strong><span class="muted"> · {{ scope === "mine" ? "你自己这一层的" : scope === "chat" ? "全局和这个群的" : "全局的" }}最近 20 版</span></div>
+        <div class="sub small"><strong>修改记录</strong><span class="muted"> · {{ scope === "mine" ? "你自己这一层的" : scope === "chat" ? "全局和这个群的" : scope === "space" ? "这个空间的" : "全局的" }}最近 20 版</span></div>
         <p v-if="!history.length" class="small muted">{{ scope === "mine" ? "你还没改过自己的。" : layers.length ? "这一层还没改过。" : `还没改过，用的是内置的 ${view.plan.questions.length} 道题。` }}</p>
         <DecisionPlanHistory v-else :task="task" :history="history" :current="mineLayer?.id" :busy="!!busy" :where="versionWhere" :who="whoName" @revert="revert" />
       </div>

@@ -13,4 +13,13 @@ export function registerMemberMoveRoutes(server: FastifyInstance, app: App) {
     const b = q(z.object({ ids: z.array(z.string()).min(1).max(100) }), req.body);
     return (await import("../intake/member-moves.ts")).returnMemberDocs(app, who(req), b.ids);
   });
+  server.get("/api/me/team-documents/settings", async (req) => (await import("../intake/member-moves.ts")).memberHomingSettings(app, who(req)));
+  server.put("/api/me/team-documents/settings", async (req) => {
+    const b = q(z.object({ ask: z.boolean().optional(), skipDirs: z.array(z.object({ token: z.string().min(1).max(100), label: z.string().max(500) })).max(100).optional() }), req.body);
+    return (await import("../intake/member-moves.ts")).setMemberHomingSettings(app, who(req), b);
+  });
+  server.post("/api/me/team-documents/decide", async (req) => {
+    const b = q(z.object({ ids: z.array(z.string()).min(1).max(100), file: z.boolean() }), req.body);
+    return (await import("../intake/member-moves.ts")).decideWaitingDocs(app, who(req), b.ids, b.file);
+  });
 }
