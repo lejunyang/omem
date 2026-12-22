@@ -1,4 +1,4 @@
-import { can } from "../../../kernel/identity/permissions.ts";
+import { audit, can } from "../../../kernel/identity/permissions.ts";
 import type { App } from "../../../core/app.ts";
 import { all, one, run } from "../../../core/db.ts";
 import { findSpace } from "../../../core/spaces.ts";
@@ -17,6 +17,9 @@ import { addItemEvent, findItem, isClosed, type Item } from "../store.ts";
  * Only someone with 看工作线 in the line's space may be on it. The line's 主人 and the owner add and change
  * people; each person changes their own role and focus, mutes it or leaves.
  *
+ * One of them may be its 代理负责人 (`steward`, docs/v2/loops/team-tracking.md 4.4): they do what the 主人 may
+ * (`leadsLine`, the one place that says so), and take the line over when the 主人 is gone (line-handover.ts).
+ *
  * `part` is the line's word on what is theirs (“和你有关的”), written by the look at the line
  * (channels/listen-assist.ts) only when it changed, from what they may see.
  */
@@ -28,8 +31,10 @@ export type LinePerson = {
   part: string | null; partAt: string | null;
   /** The line's 主人. */
   owner: boolean;
+  /** 代理负责人：能做主人能做的事。 */
+  steward: boolean;
 };
-type Row = { item_id: string; user_id: string; role: string; focus: string; added_by: string; added_at: string; muted: number; part: string | null; part_at: string | null; part_run: string | null; updated_at: string };
+type Row = { item_id: string; user_id: string; role: string; focus: string; added_by: string; added_at: string; muted: number; part: string | null; part_at: string | null; part_run: string | null; steward: number; updated_at: string };
 
 export const FOCUS_TYPE_LABEL: Record<string, string> = {
   scope: "范围", decision: "决定", deadline: "时间", blocker: "阻塞", info: "其他信息", stage: "阶段", result: "结果", owner: "负责人", resolved: "风险解除", todo: "待办", question: "问题",
@@ -62,7 +67,7 @@ export function focusText(f: Focus) {
 
 const toPerson = (app: App, r: Row, lineOwner: string): LinePerson => ({
   userId: r.user_id, name: nameForOthers(app, r.user_id), role: r.role, focus: parseFocus(json(r.focus, EMPTY)), addedBy: r.added_by, addedAt: r.added_at,
-  muted: !!r.muted, part: r.part, partAt: r.part_at, owner: r.user_id === lineOwner,
+  muted: !!r.muted, part: r.part, partAt: r.part_at, owner: r.user_id === lineOwner, steward: !!r.steward,
 });
 
 /** Not a personal space (nor a worktree of a repository): where a line may be shared. */
@@ -119,8 +124,11 @@ export function followedLines(app: App, userId: string, limit = 100): string[] {
     where p.user_id = ? and i.parent_id is null and i.status not in ('done','cancelled','expired','candidate') order by i.updated_at desc limit ?`, userId, limit).map((r) => r.id);
 }
 
-/** Who may add people to the line and change theirs: its 主人 and the owner. */
-export const managesLine = (line: Pick<Item, "userId">, actor: string) => actor === OWNER || actor === line.userId;
+/** Who decides for the line: its 主人, or its 代理负责人. For an item that is no line of several people, only its person. */
+export const leadsLine = (app: App, item: Pick<Item, "id" | "userId">, actor: string) => actor === item.userId ||
+  !!one(app.db, "select 1 from item_people where item_id = ? and user_id = ? and steward = 1", item.id, actor);
+/** Who may add people to the line and change theirs: whoever leads it and the owner. */
+export const managesLine = (app: App, line: Pick<Item, "id" | "userId">, actor: string) => actor === OWNER || leadsLine(app, line, actor);
 
 function joinable(app: App, lineId: string) {
   const line = findItem(app, lineId);
@@ -167,6 +175,24 @@ export function updatePerson(app: App, lineId: string, userId: string, patch: { 
   return personOn(app, lineId, userId)!;
 }
 
+/**
+ * Make someone on the line its 代理负责人, or take that back. One per line: a new one takes the place of the last.
+ * The callers check who asks.
+ */
+export function setSteward(app: App, lineId: string, userId: string, on: boolean, by: string) {
+  const line = joinable(app, lineId);
+  const p = personOn(app, lineId, userId);
+  if (!p) throw new HttpError(404, `${nameForOthers(app, userId)}不在这条线上`);
+  if (p.steward === on) return p;
+  if (on && p.owner) throw new HttpError(400, "主人自己不用当代理负责人");
+  if (on && !mayFollow(app, userId, line)) throw new HttpError(403, `${p.name}在这个空间里没有“看工作线”，不能当代理负责人`);
+  run(app.db, "update item_people set steward = case when user_id = ? then ? else 0 end, updated_at = ? where item_id = ? and (user_id = ? or steward = 1)", userId, on ? 1 : 0, now(), lineId, userId);
+  addItemEvent(app, lineId, "note", on ? `${p.name}成了这条线的代理负责人` : `${p.name}不再是这条线的代理负责人`, "user");
+  audit(app, by, "line.steward", lineId, { user: userId, on });
+  app.emit({ type: "changed", entity: "item", id: lineId, spaceId: line.spaceId });
+  return personOn(app, lineId, userId)!;
+}
+
 /** Take someone off the line (they leave, or its 主人 or the owner takes them off). The 主人 stays: hand it over first. */
 export function removePerson(app: App, lineId: string, userId: string, by: string) {
   const line = findItem(app, lineId);
@@ -197,19 +223,21 @@ export function proposeFocus(app: App, lineId: string, userId: string, focus: un
 }
 
 /**
- * The owner hands the line to someone else on it (or who may be): they become its 主人, its 关注 and its
- * look run as them from now on (items/member-routine.ts: on their account sources). Their items stay theirs.
+ * The line goes to someone else on it (or who may be): they become its 主人, its 关注 and its look run as them
+ * from now on (items/member-routine.ts: on their account sources). Their items stay theirs. The owner does it on
+ * the page; `why`: the host did, since the 主人 is gone (line-handover.ts).
  */
-export function setLineOwner(app: App, lineId: string, userId: string) {
+export function setLineOwner(app: App, lineId: string, userId: string, why?: string) {
   const line = joinable(app, lineId);
   if (line.userId === userId) return line;
   if (!mayFollow(app, userId, line)) throw new HttpError(403, `${nameForOthers(app, userId)}在这个空间里没有“看工作线”，不能当这条线的主人`);
   const before = line.userId;
   upsertRow(app, lineId, before, {}, OWNER);
   upsertRow(app, lineId, userId, {}, OWNER);
+  run(app.db, "update item_people set steward = 0 where item_id = ? and user_id = ?", lineId, userId);
   run(app.db, "update items set user_id = ?, updated_at = ? where id = ?", userId, now(), lineId);
   run(app.db, "update listen_contexts set user_id = ? where kind = 'item' and item_id = ?", userId, lineId);
-  addItemEvent(app, lineId, "note", `本人把这条线的主人从${nameForOthers(app, before)}换成了${nameForOthers(app, userId)}`, "user");
+  addItemEvent(app, lineId, "note", why ?? `本人把这条线的主人从${nameForOthers(app, before)}换成了${nameForOthers(app, userId)}`, why ? "host" : "user");
   app.emit({ type: "changed", entity: "item", id: lineId, spaceId: line.spaceId });
   return findItem(app, lineId)!;
 }

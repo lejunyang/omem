@@ -8,10 +8,11 @@ import { v298 } from "../kernel/db/migrations/0298.ts";
 import { v299 } from "../kernel/db/migrations/0299.ts";
 import { v300 } from "../kernel/db/migrations/0300.ts";
 import { v301 } from "../kernel/db/migrations/0301.ts";
+import { v302 } from "../kernel/db/migrations/0302.ts";
 
 export const BASELINE_VERSION = 296;
 /** Append core migrations in order. The first entry upgrades the baseline to version 297. */
-export const migrations: readonly string[] = [...v297, ...v298, ...v299, ...v300, ...v301];
+export const migrations: readonly string[] = [...v297, ...v298, ...v299, ...v300, ...v301, ...v302];
 export const SCHEMA_VERSION = BASELINE_VERSION + migrations.length;
 
 export function sqliteUpgradeMessage(version: number): string {

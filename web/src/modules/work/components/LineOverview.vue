@@ -56,6 +56,13 @@ const filtered = computed(() => (data.value?.items ?? []).filter((i) => !who.val
 // ---- 未结的事 -------------------------------------------------------------------------------------
 const CAP = 12, VIRTUAL_AT = 40;
 const shown = computed(() => (all.value ? filtered.value : filtered.value.slice(0, CAP)));
+/** Counted above and not listed: the reader may not open them. Of one person only while the list is whole. */
+const hidden = computed(() => {
+  const d = data.value;
+  if (!d) return 0;
+  if (!who.value) return d.hidden;
+  return d.more ? 0 : (d.people.find((p) => p.userId === who.value)?.open ?? 0) - filtered.value.length;
+});
 const byId = computed(() => new Map((data.value?.items ?? []).map((i) => [i.id, i])));
 
 // ---- 没有关联群的 ---------------------------------------------------------------------------------
@@ -105,10 +112,10 @@ async function setAsk(on: boolean) {
       <div v-if="data.waits.length" class="waits">
         <h4 class="sh2">谁在等谁</h4>
         <p v-for="w in data.waits" :key="w.from + w.to" class="wait">
-          <span><strong>{{ nameOf(w.from) }}</strong> 在等 <strong>{{ nameOf(w.to) }}</strong> · {{ w.itemIds.length }} 件</span>
-          <span class="wlinks">
+          <span><strong>{{ nameOf(w.from) }}</strong> 在等 <strong>{{ nameOf(w.to) }}</strong> · {{ w.itemIds.length + (w.hidden ?? 0) }} 件</span>
+          <span v-if="w.itemIds.length" class="wlinks">
             <template v-for="(id, k) in w.itemIds.slice(0, 3)" :key="id"><template v-if="k">、</template><router-link :to="`/work/${id}`">{{ byId.get(id)?.title ?? "那件事" }}</router-link></template>
-            <template v-if="w.itemIds.length > 3"> 等</template>
+            <template v-if="w.itemIds.length > 3 || w.hidden"> 等</template>
           </span>
         </p>
       </div>
@@ -118,15 +125,16 @@ async function setAsk(on: boolean) {
           {{ who ? `${nameOf(who)}没结的` : "没结的" }}<span class="muted"> {{ filtered.length }}{{ data.more && !who ? "+" : "" }} 件</span>
           <button v-if="who" type="button" class="lnk small" @click="who = null">看所有人的</button>
         </h4>
-        <p v-if="!filtered.length" class="small muted">{{ who ? "这个人在这条线上没有没结的事。" : "这条线上的事都结了。" }}</p>
+        <p v-if="!filtered.length && !hidden" class="small muted">{{ who ? "这个人在这条线上没有没结的事。" : "这条线上的事都结了。" }}</p>
         <!-- A long list opened in full renders only the rows near the viewport. -->
         <VirtualList v-else-if="shown.length > VIRTUAL_AT" class="items" :items="shown" :item-key="(i: OverviewItem) => i.id" :estimate="52">
           <template #default="{ item: i }"><LineOverviewItem :item="i" :names="names" :show-owner="!who" /></template>
         </VirtualList>
-        <div v-else class="items">
+        <div v-else-if="shown.length" class="items">
           <LineOverviewItem v-for="i in shown" :key="i.id" :item="i" :names="names" :show-owner="!who" />
         </div>
         <button v-if="filtered.length > CAP" type="button" class="lnk small" @click="all = !all">{{ all ? "收起" : `再看 ${filtered.length - CAP} 件` }}</button>
+        <p v-if="hidden" class="small muted">{{ filtered.length ? "另有 " : "" }}{{ hidden }} 件你看不到内容，只算进上面的数：别人标了等待、稍后的，或你没有权限看的。</p>
         <p v-if="data.more" class="small muted">只列了前 200 件，过了截止和卡得久的在前面。</p>
       </div>
 
@@ -142,7 +150,7 @@ async function setAsk(on: boolean) {
       <div v-if="settings" class="ask-row">
         <div class="ask-text">
           <span>这条线每天问进度</span>
-          <span class="small muted">{{ refused || "机器人在事项相关的群里问卡住、快到期的事；关掉只停这条线。" }}</span>
+          <span class="small muted">{{ refused || "工作日 10 点到 19 点，机器人在事项相关的群里问卡住、快到期的事；关掉只停这条线。" }}</span>
           <span v-if="data.asks" class="small muted">最近 7 天问了 {{ data.asks.asked }} 次，答了 {{ data.asks.answered }} 次，没回答 {{ data.asks.unanswered }} 次，没处问 {{ data.asks.noChat }} 件</span>
         </div>
         <UiCheckbox :model-value="settings.ask" switch size="sm" :disabled="saving || !!refused" aria-label="这条线每天问进度" @change="setAsk" />

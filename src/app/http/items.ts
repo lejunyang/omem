@@ -1,6 +1,6 @@
 import { itemRunSummary } from "../../context/items/members/places.ts";
 import { spacesWithCapability } from "../../kernel/identity/capabilities.ts";
-import { itemAccess, itemScope, requireItem, writableParents } from "../../context/items/access.ts";
+import { itemAccess, itemScope, requireItem, requireLine, writableParents } from "../../context/items/access.ts";
 import type { FastifyInstance } from "fastify";
 import { z } from "zod";
 import { checkProviderEdit, configureTarget, decideProviderWrite, externalView, providerState, syncTarget, targetInput, targetsOf } from "../../context/items/providers.ts";
@@ -245,9 +245,9 @@ function registerItemPageRoutes(server: FastifyInstance, app: App) {
     const { checkParent } = await import("../../context/items/tree.ts");
     const { setParent } = await import("../../context/items/parent.ts");
     const content = Object.keys(b).some(key => !["status", "note"].includes(key)) || parent !== undefined;
-    const before = requireItem(app, id, who(req), content ? "write" : "operate");
+    const before = requireLine(app, id, who(req), content ? "write" : "operate");
     for (const kind of new Set([before.kind, b.kind ?? before.kind])) requireOpenClass("items", { kind }, `改工作线 ${id}`);
-    if (content && (b.status || b.note)) requireItem(app, id, who(req), "operate");
+    if (content && (b.status || b.note)) requireLine(app, id, who(req), "operate");
     writableParents(app, who(req), before.parentId, parent);
     if (parent) checkParent(app, id, parent);
     const updated = upsertItem(app, id, b, "user");
