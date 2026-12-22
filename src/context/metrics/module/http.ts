@@ -7,7 +7,7 @@ const rules: Record<string, RouteRule> = {
   "GET /api/metrics/providers": cap("metrics.view", "list"),
   "GET /api/metrics/files": cap("metrics.view", "list"),
   "GET /api/metrics/:id": cap("metrics.view", "metric:p.id"),
-  "PUT /api/metrics/:id": "self",
+  "PUT /api/metrics/:id": cap("metrics.edit", "metric:p.id"),
   "POST /api/metrics/decide": "self",
 };
 

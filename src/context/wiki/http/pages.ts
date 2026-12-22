@@ -41,10 +41,12 @@ export function registerWikiRoutes(server: FastifyInstance, app: App) {
     if (v) return pageVersion(app, space, slug, v);
     const page = readPage(app, space, slug);
     // What the checker found when the page was last written (wiki/verify.ts), and — for those who may
-    // write the Wiki — what the page leaves open (wiki/questions.ts); readers see only the page.
+    // review the space — what the page leaves open (wiki/questions.ts).
     const { pageChecks } = await import("../verify.ts");
-    const writer = can(app, who(req), "wiki.write", space);
-    const questions = writer ? (await import("../questions.ts")).listQuestions(app, { spaceId: space, page: page.slug }) : undefined;
+    const reviewer = can(app, who(req), "wiki.review.view", space);
+    const qs = await import("../questions.ts");
+    const questions = !reviewer ? undefined : can(app, who(req), "wiki.write", space)
+      ? qs.listQuestions(app, { spaceId: space, page: page.slug }) : qs.reviewQuestions(app, space, who(req), { page: page.slug }).questions;
     const audit = isOwner(app, who(req)) ? one(app.db, "select at, verdict from quality_audits where space_id = ? and target = ? order by at desc limit 1", space, page.slug) : undefined;
     const context = pageContext(app, space, page.slug, { history: true, viewer: who(req) });
     const notice = context.sources.some(s => s.stale) ? checkOnUse(app, page) : undefined;
@@ -54,13 +56,20 @@ export function registerWikiRoutes(server: FastifyInstance, app: App) {
   // having an agent look into the ones nobody has, and putting existing pages through the checks again.
   server.get("/api/wiki/:space/questions", async (req) => {
     const space = (req.params as { space: string }).space;
-    const { listQuestions, questionCounts } = await import("../questions.ts");
+    const { listQuestions, reviewQuestions, questionCounts } = await import("../questions.ts");
     const titles = new Map(listPages(app, space).map((p) => [p.slug, p.title]));
     const status = q(z.object({ status: z.enum(["unsettled", "lapsed"]).default("unsettled") }), req.query ?? {}).status;
-    const questions = listQuestions(app, { spaceId: space, ...(status === "lapsed" ? { status: ["lapsed" as const] } : {}) }).map((q) => ({ ...q, pageTitle: titles.get(q.page) ?? q.page }));
-    const resolving = one<{ id: string }>(app.db, "select id from runs where kind = 'wiki-resolve' and space_id = ? and status in ('queued','running')", space)?.id ?? null;
-    const lapsed = one<{ n: number }>(app.db, "select count(*) n from wiki_questions where space_id = ? and status = 'lapsed'", space)?.n ?? 0;
-    return { questions, counts: questionCounts(app, space), lapsed, resolving };
+    const title = (q: ReturnType<typeof listQuestions>[number]) => ({ ...q, pageTitle: titles.get(q.page) ?? q.page });
+    if (can(app, who(req), "wiki.write", space)) {
+      const questions = listQuestions(app, { spaceId: space, ...(status === "lapsed" ? { status: ["lapsed" as const] } : {}) }).map(title);
+      const resolving = one<{ id: string }>(app.db, "select id from runs where kind = 'wiki-resolve' and space_id = ? and status in ('queued','running')", space)?.id ?? null;
+      const lapsed = one<{ n: number }>(app.db, "select count(*) n from wiki_questions where space_id = ? and status = 'lapsed'", space)?.n ?? 0;
+      return { questions, counts: questionCounts(app, space), lapsed, resolving };
+    }
+    const open = reviewQuestions(app, space, who(req), { count: true });
+    const lapsed = reviewQuestions(app, space, who(req), { lapsed: true, count: true });
+    const questions = (status === "lapsed" ? lapsed : open).questions.map(title);
+    return { questions, counts: open.counts, lapsed: lapsed.count, resolving: null };
   });
   server.post("/api/wiki/:space/questions/:id/answer", async (req) => {
     const { space, id } = req.params as { space: string; id: string };

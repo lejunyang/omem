@@ -45,8 +45,8 @@ const AGENTS = { g: "agents.manage" };
 // The rules as kernel/identity/routes.ts had them with every module on (GET /api/skills: the later cap("agents.view") won).
 const rules = {
   "GET /api/skills": { cap: "agents.view", at: "global" },
-  "GET /api/skills/:name": AGENTS, "PUT /api/skills/:name": AGENTS, "PUT /api/skills/:name/status": AGENTS, "DELETE /api/skills/:name": AGENTS,
-  "GET /api/skills/:name/files": AGENTS, "GET /api/skills/:name/file": AGENTS, "PUT /api/skills/:name/file": AGENTS, "DELETE /api/skills/:name/file": AGENTS,
+  "GET /api/skills/:name": { cap: "agents.view", at: "global" }, "PUT /api/skills/:name": AGENTS, "PUT /api/skills/:name/status": AGENTS, "DELETE /api/skills/:name": AGENTS,
+  "GET /api/skills/:name/files": { cap: "agents.view", at: "global" }, "GET /api/skills/:name/file": { cap: "agents.view", at: "global" }, "PUT /api/skills/:name/file": AGENTS, "DELETE /api/skills/:name/file": AGENTS,
   "POST /api/skills/:name/builtin-reset": AGENTS,
   "GET /api/skill-groups": AGENTS, "GET /api/skill-groups/:id": AGENTS, "PUT /api/skill-groups": "owner", "PUT /api/skill-groups/:id": "owner",
   "POST /api/agent-skills/sweep": "owner", "POST /api/agent-skills/organize": "owner",

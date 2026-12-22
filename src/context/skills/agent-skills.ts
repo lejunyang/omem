@@ -289,13 +289,13 @@ export function groupDescription(app: App, state: SkillGroups, id: string, list 
  * group, one file per purpose with each skill's description, so the hub itself stays short.
  * `null` when the group is off or has no skill on.
  */
-export function groupHub(app: App, id: string, state = loadSkillGroups(app)): { files: Record<string, string>; count: number } | null {
+export function groupHub(app: App, id: string, state = loadSkillGroups(app), includeLocalPath = true): { files: Record<string, string>; count: number } | null {
   if (state.groups[id]?.enabled === false) return null;
   const list = members(app, state, id);
   if (!list.length) return null;
   const title = groupTitle(state, id);
   const groups = byPurpose(list);
-  const where = join(libSkills(app), "<技能名>", "SKILL.md");
+  const where = includeLocalPath ? join(libSkills(app), "<技能名>", "SKILL.md") : "<技能名>/SKILL.md";
   const head = `---\nname: ${id}\ndescription: ${JSON.stringify(groupDescription(app, state, id, list))}\n---\n\n# ${title}\n\n这一组技能由 omem 管理：启用、停用和分组在 omem 的 Agent 页 → 技能里改（这个文件会被重新生成，不要手改）。先按用途找到要用的技能，再读它的全文照做。\n\n- 全文：\`${where}\`（也可以 \`omem tool read_skill name=<技能名>\`）；技能里的相对路径（references/…、scripts/…）相对于它自己的目录\n`;
   const files: Record<string, string> = {};
   const split = list.length > 40 && groups.length > 1;

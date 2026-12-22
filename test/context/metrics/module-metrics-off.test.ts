@@ -62,7 +62,7 @@ it("指标工具、六条接口和焦点随开关恢复，工作文件和既有�
     { method: "GET", url: "/api/metrics/providers", rule: cap, body: [] },
     { method: "GET", url: "/api/metrics/files", rule: cap, body: [] },
     { method: "GET", url: detail, rule: { cap: "metrics.view", at: "metric:p.id" }, body: { metric: { id: metric.id, name: metric.name }, points: before.points } },
-    { method: "PUT", url: `/api/metrics/${proposed.id}`, rule: "self", payload: { description: "示例日报" }, body: { id: proposed.id, description: "示例日报" } },
+    { method: "PUT", url: `/api/metrics/${proposed.id}`, rule: { cap: "metrics.edit", at: "metric:p.id" }, payload: { description: "示例日报" }, body: { id: proposed.id, description: "示例日报" } },
     { method: "POST", url: "/api/metrics/decide", rule: "self", payload: { ids: [proposed.id], status: "active" }, body: { changed: [{ id: proposed.id, status: "active" }] } },
   ] as const;
 
@@ -82,7 +82,7 @@ it("指标工具、六条接口和焦点随开关恢复，工作文件和既有�
         if (off) expect((await callTool(tool(app), name, {})).isError).toBe(true);
       }
       expect(TOOL_GROUPS.find(group => group.id === "data")).toEqual(off ? undefined : {
-        id: "data", capability: "memory.write", label: "数据：指标、采集和报表", doc: "data", tools: metricNames,
+        id: "data", capability: "metrics.edit", label: "数据：指标、采集和报表", doc: "data", tools: metricNames,
       });
       const focus = focusBlock(app, itemFocus(app, getItem(app, item.id), "explicit"), "owner");
       expect(focus.text).toContain(item.title);

@@ -3,7 +3,8 @@ import type { App } from "../../core/app.ts";
 import { all, one, run, setKv, tx } from "../../core/db.ts";
 import { moduleEnabled } from "../../kernel/modules/switch.ts";
 import { metricProviders } from "../../kernel/modules/plugins/hooks/process-hooks.ts";
-import { canWrite, personalSpaceId } from "../../core/users.ts";
+import { can } from "../../kernel/identity/permissions.ts";
+import { personalSpaceId } from "../../core/users.ts";
 import { hostAccount, spaceJobUser } from "../../kernel/identity/space-jobs.ts";
 import { runBeneficiary } from "../../kernel/identity/run-subjects.ts";
 import type { Run } from "../../kernel/agent/run/runs.ts";
@@ -171,7 +172,7 @@ export function defineMetric(app: App, input: MetricInput, by: MetricBy = { by: 
   const providerQuery = input.providerQuery !== undefined ? input.providerQuery : providerId === prev?.providerId ? prev?.providerQuery : undefined;
   if (providerId && providerChanged) {
     const entry = metricProviders.get(providerId);
-    if (!entry) throw new HttpError(400, `指标数据源不可用：${providerId}`);
+    if (!entry || (entry.spaces.length && !entry.spaces.includes(input.spaceId ?? prev?.spaceId ?? personalSpaceId(userId)))) throw new HttpError(400, `指标数据源不可用：${providerId}`);
     const checked = entry.def.querySchema.safeParse(providerQuery);
     if (!checked.success) throw new HttpError(400, `数据源查询不符合要求：${checked.error.message}`);
   }
@@ -355,7 +356,7 @@ export async function recordPoints(app: App, idOrName: string, points: { value: 
 
 async function tellChange(app: App, m: Metric, lines: string[], itemId?: string, source?: string) {
   const userId = metricAccount(app, m);
-  if (!userId || !canWrite(app, userId, m.spaceId)) return;
+  if (!userId || !can(app, userId, "metrics.edit", m.spaceId)) return;
   const body = `${lines.join("\n")}${m.why ? `\n\n${truncate(m.why, 200)}` : m.description ? `\n\n${truncate(m.description, 200)}` : ""}`;
   const { notify } = await import("../../kernel/asks/notify.ts");
   // A change in the numbers is not a first nudge about a new item (no grace period), and a notification
@@ -373,7 +374,7 @@ async function tellChange(app: App, m: Metric, lines: string[], itemId?: string,
       addMessage(app, c.conversationId, "user", `（指标变化）${body}`, null, { command: true, metric: m.id });
     }
   }
-  if (itemId) {
+  if (itemId && can(app, userId, "items.operate", { kind: "item", id: itemId })) {
     try {
       // A key result on the line's timeline (items/changes.ts), noted only; the same crossing told again is not a second one.
       const { recordChange } = await import("../items/changes/changes.ts");
@@ -700,8 +701,8 @@ async function collectProvider(app: App, batch: Metric[], at: number) {
   const entry = metricProviders.get(first.providerId!);
   const userId = first.providerUserId!;
   try {
-    if (!entry) throw new Error(`指标数据源不可用：${first.providerId}`);
-    if (!canWrite(app, userId, first.spaceId)) throw new Error("连接用户已失去指标空间的写权限");
+    if (!entry || (entry.spaces.length && !entry.spaces.includes(first.spaceId))) throw new Error(`指标数据源不可用：${first.providerId}`);
+    if (!can(app, userId, "metrics.edit", first.spaceId)) throw new Error("连接用户已失去指标空间的写权限");
     const signal = AbortSignal.timeout(15_000);
     const ctx = entry.context(app, userId, first.spaceId, signal);
     const metrics = batch.map(m => ({ id: m.id, query: entry.def.querySchema.parse(m.providerQuery) }));
@@ -718,7 +719,7 @@ async function collectProvider(app: App, batch: Metric[], at: number) {
       rows.push(p);
     }
     for (const m of batch) {
-      if (!sameBinding(app, m) || entry !== metricProviders.get(m.providerId!) || !canWrite(app, userId, m.spaceId)) continue;
+      if (!sameBinding(app, m) || entry !== metricProviders.get(m.providerId!) || !can(app, userId, "metrics.edit", m.spaceId)) continue;
       const rows = grouped.get(m.id)!;
       if (rows.length) await recordPoints(app, m.id, rows.map(p => ({ at: p.at.length === 10 ? p.at : new Date(p.at).toISOString(), value: p.value, dims: p.dims, note: p.source })));
       if (sameBinding(app, m)) collectionResult(app, m, to);
@@ -728,7 +729,7 @@ async function collectProvider(app: App, batch: Metric[], at: number) {
     const failed = batch.filter(m => sameBinding(app, m));
     for (const m of failed) collectionResult(app, m, to, error);
     const newlyFailed = failed.filter(m => !m.lastError && m.status === "active");
-    if (newlyFailed.length && canWrite(app, userId, first.spaceId)) {
+    if (newlyFailed.length && can(app, userId, "metrics.edit", first.spaceId)) {
       const { notify } = await import("../../kernel/asks/notify.ts");
       notify(app, { userId, title: `指标采集失败：${entry?.def.label ?? first.providerId}`,
         body: `${newlyFailed.map(m => m.name).join("、")}：${error}`, urgency: "later", plain: true });
