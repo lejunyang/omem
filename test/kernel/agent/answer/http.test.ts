@@ -22,7 +22,7 @@ it("成员能看清单和正文，改内容要能管 Agent；改完标成改过�
   const list = await call("xiaolin", "GET", "/api/answers");
   expect(list.status).toBe(200);
   expect(list.body.templates.find((t: { id: string }) => t.id === "answer")).toMatchObject({ name: "问答", origin: "builtin" });
-  expect(list.body.defaultAudience).toBe("product-ops");
+  expect(list.body).toMatchObject({ defaultAudience: "product-ops", defaultTemplate: "answer" });
   const input = { name: "报警通报", first: "哪里坏了", body: "只写影响。" };
   expect((await call("xiaolin", "PUT", "/api/answers/templates/alert", input)).status).toBe(403);
   expect((await call("xiaolin", "DELETE", "/api/answers/templates/alert")).status).toBe(403);

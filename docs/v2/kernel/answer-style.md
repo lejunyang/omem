@@ -101,7 +101,7 @@ checks:
 
 | 接口 | 做什么 | 权限 |
 | --- | --- | --- |
-| `GET /api/answers` | 两张清单（带正文）和 `defaultAudience` | 登录 |
+| `GET /api/answers` | 两张清单（带正文），和都没选时用的 `defaultAudience`、`defaultTemplate` | 登录 |
 | `GET /api/answers/:kind/:id` | 读一份；`kind` 是 `audiences` 或 `templates` | 登录 |
 | `PUT /api/answers/:kind/:id` | 存一份：frontmatter 的字段加 `body` | `agents.manage` |
 | `DELETE /api/answers/:kind/:id` | 删掉知识库里的那份，返回恢复成的内置 `restored`，自己新增的是 `null` | `agents.manage` |
