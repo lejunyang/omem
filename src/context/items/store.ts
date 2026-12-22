@@ -170,7 +170,7 @@ function itemFact(app: App, item: Pick<Item, "spaceId" | "id" | "kind" | "status
   enqueuePluginEvent(app, from === null ? "item.created" : "item.status", item.spaceId, () => {
     const providerUrl = createdUrl ?? one<{ url: string }>(app.db, `select json_extract(l.snapshot,'$.url') as url
       from external_item_links l join item_provider_targets t on t.id=l.target_id
-      where l.item_id=? and l.user_id=? and t.space_id=?`, item.id, item.userId, item.spaceId)?.url;
+      where l.item_id=? and (t.scope='space' or t.user_id=?) and t.space_id=?`, item.id, item.userId, item.spaceId)?.url;
     const materials = all<{ link: string }>(app.db, `select o.link from item_materials m join flow_objects o on o.id=m.ref
       where m.item_id=? and m.kind='object' order by m.id limit 100`, item.id);
     const links = [...new Set([...(providerUrl ? [providerUrl] : []), ...materials.map(o => o.link)])];

@@ -5,7 +5,7 @@ import { OWNER, userName } from "../../../core/users.ts";
 import { audit } from "../../identity/permissions.ts";
 import { addRunEvent } from "../run/runs.ts";
 import { credentialMethods, type CredentialMethod } from "./credential-registry.ts";
-import { availableLogin, checkCredential, credentialHold, precheckCredential, usableCredential } from "./credentials.ts";
+import { availableLogin, checkCredential, credentialHold, precheckCredential, toolCredentialContext, usableCredential } from "./credentials.ts";
 
 const cutoff = () => new Date(Date.now() - 30 * 86400_000).toISOString();
 const shares = `(json_extract(h.sharing,'$.scope')='all' or
@@ -55,6 +55,20 @@ export function selectReadLogin(app: App, requester: string, kind: string, holde
   if (usableCredential(app, requester, kind)) return requester;
   if (app.config.credentials.lending === "auto")
     return (holders ?? sharedHolders(app, requester, kind)).find(u => availableLogin(app, u.id, kind))?.id;
+}
+
+/** Whether the borrower may read with this holder's login, and it works now: their own, or one lent to them. */
+export function lentLogin(app: App, borrower: string, holder: string, kind: string) {
+  if (!usableCredential(app, holder, kind)) return false;
+  return holder === borrower || app.config.credentials.lending === "auto" && sharedHolders(app, borrower, kind).some(u => u.id === holder);
+}
+
+/** That login for a plugin's read (a team subscription reads with one named person's), null when it is not lent or not usable. */
+export function borrowLogin(app: App, borrower: string, holder: string, kind: string) {
+  if (!lentLogin(app, borrower, holder, kind)) return null;
+  // In use: its holder keeps hearing before it expires (credentials.ts idleHold).
+  run(app.db, "update credential_holds set last_used_at=? where user_id=? and kind=?", now(), holder, kind);
+  return toolCredentialContext(app, holder, kind);
 }
 
 /** Includes private holders and known readers without a login; execution filters them by lending mode. */

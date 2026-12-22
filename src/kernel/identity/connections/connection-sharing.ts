@@ -4,7 +4,7 @@ import { HttpError } from "../../../core/util.ts";
 import { all } from "../../../core/db.ts";
 import { isExternalHolder } from "./holders.ts";
 import { pluginConnection } from "./connections.ts";
-import { listConnections } from "../vault.ts";
+import { findConnection, listConnections } from "../vault.ts";
 import { audit } from "../permissions.ts";
 import { loginProvider } from "./providers.ts";
 import { isShareable } from "./shareable-providers.ts";
@@ -56,6 +56,14 @@ export function shareCandidates(app: App, userId: string): { id: string; name: s
     .filter((u) => !isExternalHolder(u.id));
 }
 
+const sharedWith = (s: ConnectionSharing, userId: string) => s.scope === "all" || (s.scope === "members" && s.members.includes(userId));
+
+/** Whether the borrower may use this holder's connection, and it works now: their own, or one shared with them. */
+export function lentConnection(app: App, borrower: string, holder: string, provider: string) {
+  if (findConnection(app, holder, provider)?.status !== "active") return false;
+  return holder === borrower || isShareable(provider) && sharedWith(connectionSharing(app, holder, provider), borrower);
+}
+
 /**
  * Whose connection someone shared with this person, for a platform they have not connected
  * themselves: the owner's first, then the oldest. Null for guests, for platforms that cannot be shared,
@@ -68,8 +76,7 @@ export function sharedConnectionOwner(app: App, userId: string, provider: string
   candidates.sort((a, b) => (a.userId === OWNER ? -1 : b.userId === OWNER ? 1 : a.createdAt.localeCompare(b.createdAt)));
   for (const c of candidates) {
     if (!activeUser(findUser(app, c.userId))) continue;
-    const s = connectionSharing(app, c.userId, provider);
-    if (s.scope === "all" || (s.scope === "members" && s.members.includes(userId))) return c.userId;
+    if (sharedWith(connectionSharing(app, c.userId, provider), userId)) return c.userId;
   }
   return null;
 }

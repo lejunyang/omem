@@ -155,8 +155,8 @@ export function overwriteLocal(home: string, fetched: Fetched | string) {
         for (const table of providerDeviceTables) run(db, `delete from ${table}`);
         for (const table of [...providerDeviceTables].reverse()) {
           for (const row of deviceData.get(table) ?? []) {
-            if (table === "item_provider_targets" && !one(db, "select 1 from users, spaces where users.id=? and spaces.id=?", row.user_id, row.space_id)) continue;
-            if (table === "external_item_links" && !one(db, `select 1 from items i join item_provider_targets t on i.user_id=t.user_id and i.space_id=t.space_id
+            if (table === "item_provider_targets" && !one(db, "select 1 from users, spaces where users.id=? and spaces.id=? and (? is null or exists(select 1 from users r where r.id=?))", row.user_id, row.space_id, row.read_by, row.read_by)) continue;
+            if (table === "external_item_links" && !one(db, `select 1 from items i join item_provider_targets t on (t.scope='space' or i.user_id=t.user_id) and i.space_id=t.space_id
                 where i.id=? and t.id=?`, row.item_id, row.target_id)) {
               run(db, "update item_provider_targets set cursor=null where id=?", row.target_id);
               continue;
