@@ -11,6 +11,7 @@ import Icon from "../../../ui/Icon.vue";
 import RerankSettings from "../../search/components/RerankSettings.vue";
 import SearchProviders from "../../search/components/SearchProviders.vue";
 import SetCard from "../components/SetCard.vue";
+import ScheduleExtras from "../components/ScheduleExtras.vue";
 import SetGate from "../components/SetGate.vue";
 import SetRow from "../components/SetRow.vue";
 import Skeleton from "../../../ui/Skeleton.vue";
@@ -163,7 +164,9 @@ function removeCompare(i: number) {
       </SetRow>
     </SetCard>
 
-    <SetGate v-if="featureOn('memory')" :keys="['memory']" owner><AsksBackfillSettings /></SetGate>
+    <SetGate v-if="featureOn('memory')" :keys="['memory']" owner>
+      <ScheduleExtras task="asks-backfill"><AsksBackfillSettings /></ScheduleExtras>
+    </SetGate>
 
     <DistillLimitsSettings v-if="featureOn('wiki', 'pages')" />
 

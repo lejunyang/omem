@@ -24,6 +24,7 @@ export type Action =
 export type QuietStats = { days7: { fired: number; quiet: number }; days30: { fired: number; quiet: number } };
 export const quietLine = (s: QuietStats) => `触发 / 安静结束：7 天 ${s.days7.fired} / ${s.days7.quiet} · 30 天 ${s.days30.fired} / ${s.days30.quiet}`;
 export type Rule = {
+  canEdit?: boolean;
   id?: string;
   spaceId?: string;
   conversationId?: string;

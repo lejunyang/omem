@@ -3,6 +3,7 @@ import { computed, defineAsyncComponent, nextTick, onBeforeUnmount, onMounted, r
 import { useRoute, useRouter } from "vue-router";
 import { state } from "../../../store";
 import { accessKey, hasCap, hasPerm, settingsAnywhere, settingsArea, settingsKey } from "../../../lib/caps";
+import { mayViewSchedules } from "../lib/schedule-access";
 import { provideSettings } from "../lib/ctx";
 import { moduleSettings } from "../..";
 import type { SettingsTab as Tab } from "../../types";
@@ -64,6 +65,7 @@ const owner = computed(() => !state.me || state.me.role === "owner");
 // Installing backends and managing keys still require the original settings access.
 const rulesOnly = computed(() => !owner.value && !hasPerm("settings.manage"));
 function offered(t: Tab) {
+  if (t === "schedules") return mayViewSchedules();
   if (t === "context") return settingsArea("system", "view");
   // Everyone who talks to the assistant uses commands: the list is theirs to read, the cards say what they may change.
   if (owner.value || t === "about" || t === "commands") return true;

@@ -1,14 +1,15 @@
 import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
-import { onBeforeRouteLeave, useRoute, useRouter } from "vue-router";
+import { onBeforeRouteLeave, onBeforeRouteUpdate, useRoute, useRouter } from "vue-router";
 import { del, get, onServerEvent, post, put } from "../../../api";
 import { situationBody, situationForm, type ListenDetail, type ListenView, type SituationFormValue } from "../../intake/lib/listen";
 import { confirmDialog } from "../../../lib/dialog";
 import { hasCap, hasPerm, moduleOn } from "../../../lib/caps";
 import { firstLookOptions, type FirstLookFields as FirstLook, type FirstLookOptions } from "./first-look";
+import { fullRule, ruleAccess, type SharedRule, type Wake } from "./rule-access";
 import { state, toast } from "../../../store";
 import {
-  type Reply, type Action, type QuietStats, type Rule, followOf, type Firing, type Options, type TestResult,
-  ACTION_LABEL, type AgentAction, TRIGGERS,
+  type Reply, type Rule, followOf, type Firing, type Options, type TestResult,
+  type AgentAction,
 } from "./rule-model";
 
 export function useRuleEditor(follow: SituationFormValue) {
@@ -176,28 +177,16 @@ export function useRuleEditor(follow: SituationFormValue) {
     }
   }
 
-  /**
-   * 看规则 without 改规则 (lib/caps.ts): the server gives each rule's name, description, trigger and
-   * action kinds only (src/loops/rules/visibility.ts `ruleSummary`); the page is a read-only list of them.
-   */
-  const readOnly = computed(() => !hasCap("rules.edit"));
-  type RuleSummary = { quietStats?: QuietStats; id: string; name: string; description: string; enabled: boolean; spaceId?: string | null; event?: string; actions?: { type: string }[]; origin?: Rule["origin"] };
-  const summaries = ref<RuleSummary[]>([]);
-  const shownSummary = computed(() => summaries.value.find((r) => r.id === selectedId.value) ?? null);
-  const triggerLabel = (e?: string) => TRIGGERS.find((t) => t.value === e)?.label ?? e ?? "";
-  const actionLabel = (t: string) => ACTION_LABEL[t as Action["type"]] ?? t;
+  const summary = ref<SharedRule>();
+  const listError = ref("");
+  const account = state.me?.id, home = state.space;
+  let mounted = true;
+  const active = () => mounted && account === state.me?.id && home === state.space && ruleAccess().globalEdit;
   let listSeq = 0;
   async function loadList() {
+    if (!active()) return;
     const seq = ++listSeq, space = state.space;
-    if (readOnly.value) {
-      try {
-        const list = await get<RuleSummary[]>(`/api/rules?space=${encodeURIComponent(space)}`);
-        if (seq === listSeq && space === state.space) summaries.value = list;
-      } finally {
-        if (seq === listSeq) loading.value = false;
-      }
-      return;
-    }
+    listError.value = "";
     try {
       const result = await Promise.all([
         get<Rule[]>(`/api/rules?space=${encodeURIComponent(space)}`), get<Wake[]>("/api/wakes").catch(() => []),
@@ -205,6 +194,8 @@ export function useRuleEditor(follow: SituationFormValue) {
         moduleOn("mentions") && hasCap("settings.assistant.view") ? get<Mentions>("/api/mentions").catch(() => null) : null,
       ]);
       if (seq === listSeq && space === state.space) [rules.value, wakes.value, watches.value, mentions.value] = result;
+    } catch (e) {
+      if (seq === listSeq && active()) listError.value = (e as Error).message;
     } finally {
       if (seq === listSeq) loading.value = false;
     }
@@ -213,7 +204,6 @@ export function useRuleEditor(follow: SituationFormValue) {
   type Mentions = { enabled: boolean; p2p: boolean; delayMinutes: number; perDay: { triage: number; handle: number }; today: { triage: number; handle: number } };
   const mentions = ref<Mentions | null>(null);
   // Wake-ups agents set for their own follow-up work: after a while, or on a message in a chat.
-  type Wake = { id: string; kind: "timed" | "event"; note: string; at: string | null; expiresAt: string | null; setBy: { agent: string; runId: string | null }; target: { conversationId?: string; spec?: string }; detail: string };
   const wakes = ref<Wake[]>([]);
   // Groups the assistant (or an agent) keeps an eye on, in batches, until a time.
   /** An active 关注 on groups (src/adapters/channels/lark/messages/lark-watch.ts `listWatches`); its page is /listen/:contextId. */
@@ -224,22 +214,18 @@ export function useRuleEditor(follow: SituationFormValue) {
     await del(`/api/watches/${encodeURIComponent(w.contextId)}`);
     watches.value = watches.value.filter((x) => x.contextId !== w.contextId);
   }
-  const selectedWake = computed(() => (typeof route.query.wake === "string" ? wakes.value.find((w) => w.id === route.query.wake) ?? null : null));
-  // A wake on a message is a temporary rule: its conditions and firings come from the rule.
-  const wakeRule = ref<(Rule & { firings: Firing[] }) | null>(null);
-  watch(selectedWake, async (w) => {
-    wakeRule.value = null;
-    if (w?.kind === "event") wakeRule.value = await get<Rule & { firings: Firing[] }>(`/api/rules/${w.id}`).catch(() => null);
-  });
   async function cancelWake(w: Wake) {
     if (!(await confirmDialog("取消这个唤醒？", { message: w.note, okText: "取消唤醒", danger: true }))) return;
-    await del(`/api/wakes/${w.id}`);
+    if (!active()) return;
+    try { await del(`/api/wakes/${encodeURIComponent(w.id)}`); }
+    catch (e) { if (active()) toast((e as Error).message, "error"); return; }
     wakes.value = wakes.value.filter((x) => x.id !== w.id);
-    if (route.query.wake === w.id) void router.replace({ query: {} });
   }
   let detailSeq = 0;
   async function loadCurrent(protectEdits = false) {
-    if (protectEdits && dirty.value) return;
+    if (!active() || (protectEdits && dirty.value)) return;
+    summary.value = undefined;
+    if (!protectEdits) form.value = null;
     const seq = ++detailSeq, selected = selectedId.value;
     const current = () => seq === detailSeq && selected === selectedId.value;
     test.value = null;
@@ -259,9 +245,14 @@ export function useRuleEditor(follow: SituationFormValue) {
     }
     if (!selectedId.value) return void (form.value = null);
     try {
-      const r = await get<Rule & { firings: Firing[] }>(`/api/rules/${selectedId.value}`);
+      const r = await get<SharedRule & { firings?: Firing[] }>(`/api/rules/${encodeURIComponent(selectedId.value)}`);
       if (!current() || (protectEdits && dirty.value)) return;
-      firings.value = r.firings;
+      if (!fullRule(r) || rules.value.find(row => row.id === selected)?.canEdit === false) {
+        form.value = null;
+        summary.value = r;
+        return;
+      }
+      firings.value = r.firings ?? [];
       form.value = { ...r };
       startSnap.value = startOf(r);
       startSnapDescription.value = r.description;
@@ -282,19 +273,22 @@ export function useRuleEditor(follow: SituationFormValue) {
     }
   }
   onMounted(async () => {
-    if (readOnly.value) return void (await loadList());
+    if (!active()) return;
     await Promise.all([loadList(), get<Options>("/api/rule-options").then((o) => (options.value = o)).catch(() => {}),
       get<typeof runAsCandidates.value>("/api/rule-run-as-candidates").then((c) => (runAsCandidates.value = c)).catch(() => {}),
       firstLookOptions().then((o) => (flOptions.value = o)).catch(() => {})]);
     await loadCurrent();
   });
-  watch(() => [route.query.id, route.query.new], () => void (readOnly.value || loadCurrent()));
+  watch(() => [route.query.id, route.query.new], () => void loadCurrent());
   const off = onServerEvent((e) => {
     if (e.type !== "changed" || e.entity !== "rule") return;
     void loadList().catch(() => {});
-    if (!readOnly.value && e.id === selectedId.value && !saving.value && !drafting.value) void loadCurrent(true);
+    if (e.id === selectedId.value && !saving.value && !drafting.value) void loadCurrent(true);
   });
-  onBeforeUnmount(() => { off(); ++listSeq; ++detailSeq; });
+  onBeforeRouteUpdate(async to => {
+    if (dirty.value && (to.query.scope || to.query.wake)) return await confirmDialog("有未保存的修改，放弃吗？", { okText: "放弃修改", danger: true });
+  });
+  onBeforeUnmount(() => { mounted = false; off(); ++listSeq; ++detailSeq; });
   onBeforeRouteLeave(async () => !dirty.value || (await confirmDialog("有未保存的修改，放弃吗？", { okText: "放弃修改", danger: true })));
   async function go(query: Record<string, string>) {
     if (dirty.value && !(await confirmDialog("有未保存的修改，放弃吗？", { okText: "放弃修改", danger: true }))) return;
@@ -332,7 +326,7 @@ export function useRuleEditor(follow: SituationFormValue) {
     }
   }
   async function save() {
-    if (!form.value) return;
+    if (!active() || !form.value || form.value.canEdit === false) return;
     if (isFollow.value) return saveFollow();
     const f = form.value;
     if (!f.name.trim()) f.name = f.description.slice(0, 12);
@@ -358,6 +352,7 @@ export function useRuleEditor(follow: SituationFormValue) {
     }
   }
   async function toggle(r: Rule) {
+    if (!active() || r.canEdit === false || !r.trigger) return;
     try {
       await put(`/api/rules/${r.id}`, { spaceId: r.spaceId, conversationId: r.conversationId, name: r.name, description: r.description, enabled: !r.enabled, trigger: r.trigger, conditions: r.conditions, judge: r.judge, judgeWith: r.judgeWith, actions: r.actions });
       await loadList();
@@ -384,7 +379,8 @@ export function useRuleEditor(follow: SituationFormValue) {
   }
   async function remove() {
     const message = followOf(form.value) ? "正在进行的各次会立即结束（按最后的现状写小结）；已有的事项和经验文件留着。只想停一阵，关掉开关就行。" : undefined;
-    if (!form.value?.id || !(await confirmDialog(`删除规则「${form.value.name}」？`, { message, okText: "删除", danger: true }))) return;
+    if (!form.value?.id || form.value.canEdit === false || !(await confirmDialog(`删除规则「${form.value.name}」？`, { message, okText: "删除", danger: true }))) return;
+    if (!active()) return;
     await del(`/api/rules/${form.value.id}`);
     dirty.value = false;
     await router.replace({ query: {} });
@@ -452,8 +448,8 @@ export function useRuleEditor(follow: SituationFormValue) {
     router, rules, loading, options, selectedId, form, firings, openFirings, longSummary, toggleFiring,
     runAsCandidates, RUN_AS_LABEL, runAsOptions, runAsOf, runAsPeople, reaskRunAs, dirty, saving, drafting,
     followDetail, isFollow, FOLLOW_TRIGGERS, loadFollow, makeFollow, unmakeFollow, ruleTabs, ruleTab, setTab,
-    onTabKey, manualStart, readOnly, summaries, shownSummary, triggerLabel, actionLabel, mentions, wakes, watches,
-    stopWatch, selectedWake, wakeRule, cancelWake, go, touch, flOptions, probeOptions, probeOf, setFirstLook, draft,
+    onTabKey, manualStart, summary, listError, loadList, mentions, wakes, watches,
+    stopWatch, cancelWake, go, touch, flOptions, probeOptions, probeOf, setFirstLook, draft,
     save, toggle, contextOptions, convertible, toListen, remove, perms, checking, checkPermissions, test, testing,
     testChat, testAi, chatOptions, runTest, usesModel, judgeWithHint, judgeHint, EXAMPLES, startFrom,
   };

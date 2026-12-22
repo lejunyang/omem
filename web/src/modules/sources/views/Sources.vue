@@ -19,6 +19,7 @@ import { confirmDialog } from "../../../lib/dialog";
 import Markdown from "../../../ui/Markdown.vue";
 import SourceAttention from "../components/SourceAttention.vue";
 import SourceReadingTier from "../components/SourceReadingTier.vue";
+import { canDigestSpace } from "../lib/digest-access";
 import DigestJobs from "../components/DigestJobs.vue";
 import SourceStructured from "../components/SourceStructured.vue";
 import ChatDigest from "../components/ChatDigest.vue";
@@ -93,6 +94,8 @@ const repos = computed(() => state.spaces.filter((s) => s.parentId === state.spa
 const parentSpace = computed(() => state.spaces.find((s) => s.id === space.value?.parentId) ?? null);
 /** Spaces other than repositories are browsed as the catalog tree (SourceTree loads it lazily). */
 const catalogView = computed(() => !!space.value && space.value.kind !== "repo");
+const digestAllowed = computed(() => catalogView.value && canDigestSpace(state.space));
+watch([() => state.me?.id, () => state.space, digestAllowed], () => { digestOpen.value = false; }, { flush: "sync" });
 /** Only the flat list (no space chosen) pages through /api/sources; the tree and a repository do not. */
 const paged = computed(() => !catalogView.value && space.value?.kind !== "repo");
 const qApplied = ref("");
@@ -368,7 +371,7 @@ const kindIcon: Record<string, string> = { code: "code", doc: "file", chat: "cha
           <span class="muted small count" :title="catalogView && repos.length ? '含下面各仓库的材料' : undefined">{{ listLoading && !list.length ? "" : total }}</span>
           <span class="spacer" />
           <!-- Secondary actions are icons in the narrow column; their words come back when the column is the whole width (≤760px). -->
-          <button v-if="space?.kind !== 'repo'" class="btn ghost sm tool" title="分级、整理已入库的材料" aria-label="整理" @click="digestOpen = true"><Icon name="layers" :size="15" /><span class="lbl">整理</span></button>
+          <button v-if="digestAllowed" class="btn ghost sm tool" title="分级、整理已入库的材料" aria-label="整理" @click="digestOpen = true"><Icon name="layers" :size="15" /><span class="lbl">整理</span></button>
           <router-link v-if="moduleOn('lark')" to="/sources/kb" class="btn ghost sm tool" title="你能看到的飞书知识库：归入空间，每晚读一些" aria-label="知识库"><Icon name="book" :size="15" /><span class="lbl">知识库</span></router-link>
           <button v-if="space?.rootPath" class="btn ghost sm icon" title="同步关联目录" aria-label="同步关联目录" @click="sync"><Icon name="refresh" :size="15" /></button>
           <button class="btn ghost sm icon" title="保存材料" aria-label="保存材料" @click="state.capture = true"><Icon name="plus" :size="15" /></button>
@@ -507,7 +510,7 @@ const kindIcon: Record<string, string> = { code: "code", doc: "file", chat: "cha
         </div>
       </template>
     </main>
-    <DigestJobs v-if="digestOpen" :space="state.space" @close="digestOpen = false; loadLevels()" />
+    <DigestJobs v-if="digestOpen && digestAllowed" :space="state.space" @close="digestOpen = false; loadLevels()" />
   </div>
 </template>
 

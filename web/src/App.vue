@@ -67,7 +67,7 @@ const nav = ref<NavEntry[]>([
   { to: "/sources", label: "材料", icon: "file", space: "sources.view" },
   { to: "/learn", label: "学习", icon: "cap" },
   { to: "/agents", label: "Agent", icon: "layers", perm: "agents.manage" },
-  { to: "/rules", label: "规则", icon: "zap", cap: "rules.view" },
+  { to: "/rules", label: "规则", icon: "zap", member: true },
   // 进化 (views/Evolution.vue): everyone's 提议 (the unified proposals they may decide, made or saw settled;
   // a notice's `?proposal=` lands here); the owner also has the change history and the evaluation sets.
   { to: "/evolution", label: "进化", icon: "trend", member: true },
@@ -145,7 +145,8 @@ const open = computed(() => [...shownNav.value.map((n) => n.to), ...(shownNav.va
   // 远程 joins the nav only after asking whether this machine has it: a link opened straight at it is judged before that.
   ...(maySeeRemote.value ? ["/remote"] : []),
   ...visibleCodeTabs().map(entry => entry.to),
-  ...(hasCap("rules.view") ? ["/rules/archive"] : []),
+  ...(hasCap("rules.view") && hasPerm("agents.manage") ? ["/rules/archive"] : []),
+  ...(hasCap("rules.view") ? ["/rules/probes"] : []),
 ]);
 // Landing on a page they cannot use (the start page, an old link) goes to 问答, without drawing it first
 // (its requests would only come back refused).
@@ -157,7 +158,7 @@ const bare = computed(() => route.path.startsWith("/share/") || route.path === "
 const routed = ref(!!route.matched.length);
 void router.isReady().then(() => (routed.value = true));
 const pathOpen = computed(() => !moduleOff.value && (owner.value || !state.me || !routed.value || bare.value || (reviewTab.value
-  ? allowed(reviewEntry) : skillsTab.value && !hasPerm("agents.manage") ? allowed(skillsEntry) : open.value.some((p) => route.path === p || route.path.startsWith(p + "/")))));
+  ? allowed(reviewEntry) : skillsTab.value && !hasPerm("agents.manage") ? allowed(skillsEntry) : open.value.some((p) => route.path === p || (p !== "/rules" && route.path.startsWith(p + "/"))))));
 const workFlow = computed(() => owner.value && /^\/items\/[^/]+\/flow$/.test(route.path) && pageOn("/"));
 watch([pathOpen, workFlow], ([ok, redirect]) => {
   if (!ok) void router.replace(route.path === "/code" && visibleCodeTabs().length ? visibleCodeTabs()[0].to : "/ask");
