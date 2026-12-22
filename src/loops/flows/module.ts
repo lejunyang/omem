@@ -64,7 +64,7 @@ export const flowsModule: ModuleManifest = {
   },
   // 对象状态单独一个定时，不跟着巡检：每种对象按自己的间隔读，间隔最短也就到这里。
   schedules: [{
-    id: "object-poll", kind: "object-poll", cron: "*/5 * * * *", enabled: true, label: "读外部系统里的对象（需求单、合并请求等）现在到哪了",
+    id: "object-poll", kind: "object-poll", cron: "3-59/5 * * * *", enabled: true, label: "读外部系统里的对象（需求单、合并请求等）现在到哪了",
     async run(app) {
       if (!(await import("../../kernel/modules/context-state.ts")).consumerActive("flows.engine")) return;
       await (await import("./plugins/objects.ts")).pollObjects(app).catch(e => console.warn("[omem] 读取外部对象失败", e));
