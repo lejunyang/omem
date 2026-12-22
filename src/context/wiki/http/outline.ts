@@ -1,0 +1,43 @@
+import type { FastifyInstance } from "fastify";
+import { z } from "zod";
+import type { App } from "../../../core/app.ts";
+import { q, who } from "../../../kernel/http/request.ts";
+import { generateWiki } from "../generate.ts";
+import { sectionCounts } from "../outline/pages.ts";
+import { sectionPatch } from "../outline/schema.ts";
+import { deleteSection, orderSections, readOutline, saveSection } from "../outline/sections.ts";
+import { applyOutlineSet, outlineSets } from "../outline/templates.ts";
+
+/** 收录提纲（docs/v2/context/wiki-outline.md）：栏目的读、存、删、排序，从内置模板开始，按现有页面整理。 */
+export function registerWikiOutlineRoutes(server: FastifyInstance, app: App) {
+  server.get("/api/wiki/outlines", async () => outlineSets());
+  server.get("/api/wiki/:space/sections", async (req) => {
+    const { space } = req.params as { space: string };
+    const { sections, problems } = readOutline(app, space), counts = sectionCounts(app, space);
+    // problems：直接改文件改坏了的栏目，规划和写作时不算在内。
+    return { sections: sections.map(s => ({ ...s, pages: counts.get(s.id) ?? 0 })), problems };
+  });
+  server.put("/api/wiki/:space/sections/:id", async (req) => {
+    const { space, id } = req.params as { space: string; id: string };
+    return saveSection(app, space, id, q(sectionPatch, req.body), who(req));
+  });
+  server.delete("/api/wiki/:space/sections/:id", async (req) => {
+    const { space, id } = req.params as { space: string; id: string };
+    deleteSection(app, space, id, who(req));
+    return { ok: true };
+  });
+  server.post("/api/wiki/:space/sections/order", async (req) => {
+    const { space } = req.params as { space: string };
+    return orderSections(app, space, q(z.object({ ids: z.array(z.string()) }), req.body).ids, who(req));
+  });
+  server.post("/api/wiki/:space/sections/template", async (req) => {
+    const { space } = req.params as { space: string };
+    return applyOutlineSet(app, space, q(z.object({ name: z.string() }), req.body).name, who(req));
+  });
+  // 按现有页面整理出一份提纲提议：起一次只交提纲的规划。
+  server.post("/api/wiki/:space/sections/derive", async (req) => {
+    const { space } = req.params as { space: string };
+    const { focus } = q(z.object({ focus: z.string().optional() }), req.body ?? {});
+    return generateWiki(app, { spaceId: space, focus, outline: true, userId: who(req) });
+  });
+}
