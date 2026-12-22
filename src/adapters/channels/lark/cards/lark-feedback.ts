@@ -7,6 +7,7 @@ import { hostAccount } from "../../../../kernel/identity/space-jobs.ts";
 import { notificationForReaction, queueNegativeNotification } from "../../../../kernel/asks/notify-reactions.ts";
 import { noteReply } from "../../../../loops/chat/reply-outcomes.ts";
 import { aiLine } from "../../../../kernel/agent/ai/model-names.ts";
+import { insertLarkSent } from "./sent-rows.ts";
 
 /**
  * Reactions as feedback. Every message omem's bots post is recorded in `lark_sent` (which run and
@@ -28,27 +29,9 @@ export type ActorKind = "owner" | "member" | "guest" | "bot";
 /** What a bot just posted. Run and conversation may be filled in later (`markLarkSent`). */
 export type SentRecord = { messageId: string; chatId?: string | null; runId?: string | null; conversationId?: string | null; purpose: SentPurpose; bot: string };
 
-function conversationOfRun(app: App, runId: string | null | undefined) {
-  if (!runId) return null;
-  return one<{ c: string | null }>(app.db, "select coalesce(json_extract(input, '$.conversationId'), json_extract(input, '$.threadId')) c from runs where id = ?", runId)?.c ?? null;
-}
-
 export function recordLarkSent(app: App, s: SentRecord) {
   if (!s.messageId) return;
-  const conversationId = s.conversationId ?? conversationOfRun(app, s.runId);
-  run(
-    app.db,
-    `insert into lark_sent(message_id, chat_id, run_id, conversation_id, purpose, bot, at) values(?,?,?,?,?,?,?)
-     on conflict(message_id) do update set chat_id = coalesce(excluded.chat_id, lark_sent.chat_id), run_id = coalesce(excluded.run_id, lark_sent.run_id),
-       conversation_id = coalesce(excluded.conversation_id, lark_sent.conversation_id), purpose = excluded.purpose`,
-    s.messageId,
-    s.chatId ?? null,
-    s.runId ?? null,
-    conversationId,
-    s.purpose,
-    s.bot,
-    now(),
-  );
+  const conversationId = insertLarkSent(app, s);
   if (s.purpose === "answer" && s.runId) {
     noteReply(app, { runId: s.runId, channel: "lark", chatId: s.chatId, conversationId, messageId: s.messageId });
     pairAnswerSent(app, s.runId, conversationId);

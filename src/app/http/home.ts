@@ -14,7 +14,7 @@ import { extensions } from "../../kernel/modules/extension-points.ts";
 import type {} from "../../kernel/agent/jobs/periodic.ts";
 import { listItems } from "../../context/items/store.ts";
 import { findRule } from "../../loops/rules/store.ts";
-import { ruleAccess } from "../../loops/rules/access.ts";
+import { ruleAccess } from "../../loops/rules/members/access.ts";
 import { q, who } from "../../kernel/http/request.ts";
 
 /** Scheduled rules do not always store a space ID on the schedule. Use the rule's actual read

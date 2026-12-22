@@ -100,6 +100,7 @@ MCP 同理，`omem mcp --peer <设备>`（`args` 写 `["mcp", "--peer", "<设备
 | `emulator` | 在已授权的对话里看和操作一台 Android 模拟器 | [references/emulator.md](references/emulator.md) |
 | `ask` | 问本人（可带表单或交互页）、等回答、下一步按钮、在回答下展示表格和图表、写交互页、通知本人、精读判断方案 | [references/owner.md](references/owner.md) |
 | `wake` | 定时或按消息唤醒、规则、在跟的问题、提议预查、帮你回复交结果 | 同上 |
+| `personal-rules` | 成员自己的运行结果提醒：运行完成或失败时只发应用内通知给自己，不调用模型 | [references/owner.md](references/owner.md) |
 | `mentions` | 有人找你：回复找你的人（`reply_to_asker`）、交处理结果（`mention_result`），只给处理这条消息的运行 | 同上 |
 | `coding` | 编码交办、评审、修改项、应用改动 | [references/code.md](references/code.md) |
 | `improve` | 改进循环：度量、留下或回退 | [编码](references/code.md) |

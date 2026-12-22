@@ -1,4 +1,4 @@
-import { personalRunEnded } from "./personal.ts";
+import { personalRunEnded } from "./members/personal.ts";
 import { rulesEnabled } from "./module/activation.ts";
 import type { App, AppEvent } from "../../core/app.ts";
 import { one } from "../../core/db.ts";
