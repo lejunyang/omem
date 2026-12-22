@@ -85,7 +85,7 @@ it.each(["watch-draft", "ask"] as const)("%s 的关注草稿计入待办，先�
   apps.push(app);
   const ask = purpose === "ask" ? createAsk(app, { userId: "owner", runId: null, conversationId: "conv_watch", question: "发这条草稿吗？", options: [{ label: "发送" }], context: { handler: "watch-draft", notificationOnly: true } }) : null;
   const card = recordInteraction(app, { messageId: "om_watch", chatId: "oc_group", conversationId: "conv_watch", runId: null, purpose, allowed: ["ou_owner"], payload: { chatId: "oc_group", askId: ask?.id } });
-  const input = { chat: { id: "oc_group", name: "项目 A", kind: "group" }, listen: { contextId: "ctx", conversationId: "conv_watch", name: "项目 A" } } as unknown as FirstLookInput;
+  const input = { userId: "owner", chat: { id: "oc_group", name: "项目 A", kind: "group" }, listen: { contextId: "ctx", conversationId: "conv_watch", name: "项目 A" } } as unknown as FirstLookInput;
   const since = new Date(Date.now() - 60_000).toISOString();
   expect(getInteraction(app, card)?.purpose).toBe(purpose);
   expect({ drafts: (await workOverview(app, "owner")).waiting.drafts, meanwhile: answeredMeanwhile(app, input, [], since) }).toEqual({ drafts: 1, meanwhile: "这个群还有一条等本人确认的草稿" });

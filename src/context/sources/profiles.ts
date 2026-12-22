@@ -1,7 +1,8 @@
 import type { App } from "../../core/app.ts";
 import { all, one, run, tx } from "../../core/db.ts";
 import { HttpError, json, newId, now, truncate } from "../../core/util.ts";
-import { canWrite, normalEmail, OWNER } from "../../core/users.ts";
+import { canWrite, findUser, normalEmail, OWNER } from "../../core/users.ts";
+import { openIdsOf } from "../../kernel/identity/chat-readers.ts";
 import { storedChannelSemantics } from "../../kernel/channels/stored-semantics.ts";
 import { isOwner } from "../../kernel/identity/permissions.ts";
 import { classify } from "../../kernel/modules/context-classes.ts";
@@ -518,7 +519,9 @@ export function batchPeople(app: App, sourceId: string, from: number, reader: {
   const mentioned = speakers ? [] : all<{ id: string; n: number }>(app.db,
     `select json_extract(j.value, '$.id') id, count(*) n from lark_messages m, json_each(m.mentions) j
       where m.source_id = ? and m.line >= ? and m.mentions != '[]' and json_extract(j.value, '$.id') is not null group by 1 order by n desc limit 40`, sourceId, from);
-  const ownerIds = [configuredOwnerId(app), ...all<{ id: string }>(app.db,
+  // Someone's own space is read for them: like the owner, they are not one of the people of their own batch.
+  const reads = one<{ user: string | null }>(app.db, "select p.owner_id user from sources s join spaces p on p.id = s.space_id where s.id = ? and p.kind = 'personal'", sourceId)?.user;
+  const ownerIds = [configuredOwnerId(app), ...(reads ? openIdsOf(app, reads, findUser(app, reads)?.email) : []), ...all<{ id: string }>(app.db,
     `select distinct sender_id id from lark_messages where source_id = ? and line between ? and coalesce(?,line)
       and (?='' or ? like '%,' || line || ',%') and sender_kind = 'owner' and sender_id is not null`,
     ...params).map((r) => r.id)].filter((x): x is string => !!x);

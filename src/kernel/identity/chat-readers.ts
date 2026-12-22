@@ -1,6 +1,8 @@
 import type { App } from "../../core/app.ts";
 import { all, one, stmt } from "../../core/db.ts";
 import { findUser, OWNER } from "../../core/users.ts";
+import { isOwner } from "./permissions.ts";
+import { storedChannelSemantics } from "../channels/stored-semantics.ts";
 import { spacesWithCapability } from "./capabilities.ts";
 import { askFeishuAbout } from "./visibility.ts";
 
@@ -39,6 +41,17 @@ export function openIdsOf(app: App, userId: string, email?: string | null) {
     email ?? null, JSON.stringify(ids), JSON.stringify(ids)))
     for (const id of [p.cli, p.bot]) if (id) ids.push(id);
   return [...new Set(ids)];
+}
+
+/**
+ * “This person wrote it” over `lark_messages`. One row serves every copy of a chat, so `sender_kind = 'owner'` there
+ * is the installation's owner alone, whoever captured it; anyone else is known by their own ids.
+ */
+export function writtenBy(app: App, userId: string): { sql: string; args: string[]; is(m: { sender_kind: string; sender_id: string | null }): boolean } {
+  if (isOwner(app, userId)) return { sql: "sender_kind = 'owner'", args: [], is: (m) => m.sender_kind === "owner" };
+  const named = storedChannelSemantics("lark")?.ownerIds(app, userId).extra ?? [];
+  const ids = new Set([...openIdsOf(app, userId, findUser(app, userId)?.email), ...named]);
+  return { sql: "sender_id in (select value from json_each(?))", args: [JSON.stringify([...ids])], is: (m) => !!m.sender_id && ids.has(m.sender_id) };
 }
 
 function entry(app: App, userId: string, fresh = false): Entry | null {

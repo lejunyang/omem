@@ -230,13 +230,13 @@ function handedIn(app: App, runId: string, row: ChangeRow, fold: boolean) {
  * Some line a change cites is the person's own (Part `owner`, or their own message among the lines a
  * finding cites): what they said themselves, not someone's proposal.
  */
-function saidByOwner(app: App, batch: Batch | IngestItem, refs: string[]) {
+function saidByOwner(app: App, userId: string, batch: Batch | IngestItem, refs: string[]) {
   return refs.some((ref) => {
     const m = /^src:([^#\s]+)#L(\d+)(?:-L?(\d+))?$/.exec(ref);
     const p = m && batch.parts.find((p) => p.source === m[1]);
     if (m && p && "lines" in p && p.lines.some((l) => l.owner && l.line >= Number(m[2]) && l.line <= Number(m[3] ?? m[2]))) return true;
     const cited = parseLineRef(ref);
-    return !!cited && ("itemId" in batch || findingSources(batch).has(cited.sourceId)) && ownerSaid(app, cited);
+    return !!cited && ("itemId" in batch || findingSources(batch).has(cited.sourceId)) && ownerSaid(app, userId, cited);
   });
 }
 const findingSources = (batch: Batch | IngestItem) => new Set((("findings" in batch && batch.findings?.refs) || []).map((r) => parseLineRef(r)?.sourceId).filter(Boolean));
@@ -304,7 +304,7 @@ export function noteItemChange(app: App, runId: string, input: z.input<typeof ch
   const next = a.steps?.map(s => `${s.who === "other" ? `等${s.waiting_for}：` : ""}${s.step}`).join("；").slice(0, 1000);
   const detail = a.detail ?? null, due = a.type === "deadline" ? a.due! : null;
   // The person's own word on what is to be done (they said it, or told the assistant to do it): settled, not asked about again.
-  const ownWord = !!a.decided && (a.type === "scope" || a.type === "decision") && (!mate || mate.userId === user) && saidByOwner(app, batch, a.refs);
+  const ownWord = !!a.decided && (a.type === "scope" || a.type === "decision") && (!mate || mate.userId === user) && saidByOwner(app, user, batch, a.refs);
   const fold = ownWord || a.fold === "in-scope" && ["scope", "decision", "blocker"].includes(a.type);
   // A retried run may hand in the same finding after the first run already updated a deadline.
   const old = all<ChangeRow>(app.db, "select * from item_changes where item_id=? and origin='follow' and type=? and summary=? and refs=? and detail is ? and stages=? and req is ? and due is ? order by at desc limit 10", a.item, a.type, a.summary, JSON.stringify(a.refs), detail, JSON.stringify(a.stages ?? []), a.req ?? null, due).find((c) => {
@@ -401,7 +401,7 @@ function advanceMate(app: App, m: Mate, batch: Batch) {
   if (!lines.length) return;
   const first = Math.min(...lines.map((l) => l.at ?? Infinity)), last = Math.max(...lines.map((l) => l.at ?? 0));
   const c = one<Cursor>(app.db, "select * from item_follow_cursors where item_id=? and source_id=? and started_at=?", m.itemId, m.source, m.startedAt);
-  if (!c || chatRows(app, { id: m.source } as Source, c).some((l) => l.at < first)) return;
+  if (!c || chatRows(app, m.userId, { id: m.source } as Source, c).some((l) => l.at < first)) return;
   const to = one<{ line: number | null }>(app.db, `select max(line) line from (select l.line from lark_message_lines l join lark_messages x on x.message_id=l.message_id where l.source_id=? and l.line>? and x.create_ms<=?
     union all select line from lark_messages where source_id=? and line>? and create_ms<=?)`, m.source, c.line, last, m.source, c.line, last)?.line;
   if (to) run(app.db, "update item_follow_cursors set line=max(line,?),updated_at=? where item_id=? and source_id=? and started_at=?", to, now(), m.itemId, m.source, m.startedAt);
