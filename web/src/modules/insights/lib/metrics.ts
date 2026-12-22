@@ -3,6 +3,7 @@
  * share, and how their words read — the schedule, a metric with no numbers yet, the dimensions omem's
  * own daily numbers are split by.
  */
+import { editableMetric } from "./metric-access";
 import { fmt } from "../../../lib/time";
 
 export type ViewKind = "line" | "area" | "bar" | "stack" | "compare" | "pie" | "table" | "number";
@@ -59,7 +60,7 @@ export function notYetLong(m: Metric, work: boolean) {
   if (m.source === "omem") return "这段时间还没有记录，omem 每天统计一次。";
   if (m.status === "paused") return "暂停中，不取数。";
   const from = m.source && work ? `从${m.source}` : "";
-  if (m.schedule === "none") return `按需取：助手用到它时才${from}取一次。要按时看，点“改”把取数改成每天。`;
+  if (m.schedule === "none") return `按需取：助手用到它时才${from}取一次。${editableMetric(m) ? "要按时看，点“改”把取数改成每天。" : ""}`;
   return `${SCHEDULE[m.schedule] ?? m.schedule}${from}取一次，第一次在${nextText(m)}。`;
 }
 /** How often and when last, for the line under a number. */

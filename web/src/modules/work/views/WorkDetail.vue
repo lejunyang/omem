@@ -35,7 +35,7 @@ import {
   byWeek, dayLabel, daysAgo, flatChildren, itemStatusLabel, nextKindLabel, readableIds, waitsForOwner, weekColumns,
   type ChangeLite, type RefTarget, type ChatActivity, type Child, type FlowLite, type LineJoin, type LineNow, type LinePeople as People, type NextLite,
 } from "../lib/work";
-import { kindOn, featureOn, moduleOn, capIn } from "../../../lib/caps";
+import { accessKey, kindOn, featureOn, moduleOn, capIn } from "../../../lib/caps";
 import { itemKindLabel, relTime, state, toast } from "../../../store";
 
 /**
@@ -78,6 +78,7 @@ const expanded = ref(false);
  * see: the actions, the people and groups, asking about it; a turn in its flow reads “等 <whose>”.
  */
 const shared = computed(() => d.value?.mine === false);
+const showMetrics = computed(() => !!d.value && featureOn("metrics") && (!shared.value || !d.value.partial) && capIn("metrics.view", d.value.item.spaceId));
 const whose = computed(() => (shared.value ? d.value?.person?.name ?? null : null));
 let seq = 0;
 async function load() {
@@ -91,15 +92,18 @@ async function load() {
   } finally {
     if (n === seq) loading.value = false;
   }
+  if (n !== seq || want !== id.value || error.value) return;
+  const grants = accessKey();
   const [m, f] = await Promise.all([
-    featureOn("metrics") ? get<unknown[]>(`/api/metrics?item=${encodeURIComponent(want)}`).catch(() => []) : [],
+    showMetrics.value ? get<unknown[]>(`/api/metrics?item=${encodeURIComponent(want)}`).catch(() => []) : [],
     loadFindings({ item: want }, { limit: 1 }).catch(() => []),
   ]);
   if (n === seq) {
-    metricCount.value = m.length;
+    if (grants === accessKey() && showMetrics.value) metricCount.value = m.length;
     hasFindings.value = f.length > 0;
   }
 }
+watch([accessKey, showMetrics], () => { metricCount.value = 0; });
 watch(id, () => { d.value = null; loading.value = true; error.value = ""; expanded.value = false; hasFindings.value = false; void load(); }, { immediate: true });
 let timer: ReturnType<typeof setTimeout> | undefined;
 const off = onServerEvent((e) => {
@@ -174,7 +178,7 @@ const tabs = computed(() => {
     // The people and groups are the owner's notes: not shared. A shared line's followers are for all on it to see.
     ...(!kindOn("people") || shared.value && !x.people ? [] : [{ key: "people" as Tab, label: x.people?.list.length ? `人和群 ${x.people.list.length}` : "人和群" }]),
     ...(moduleOn("intake") && x.listen ? [{ key: "listen" as Tab, label: "关注设置" }] : []),
-    ...(featureOn("metrics") && (!shared.value || (!x.partial && capIn("metrics.view", x.item.spaceId))) ? [{ key: "data" as Tab, label: `数据${metricCount.value ? ` ${metricCount.value}` : ""}` }] : []),
+    ...(showMetrics.value ? [{ key: "data" as Tab, label: `数据${metricCount.value ? ` ${metricCount.value}` : ""}` }] : []),
   ];
 });
 const tab = computed<Tab>({

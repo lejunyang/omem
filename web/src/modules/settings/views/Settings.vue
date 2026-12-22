@@ -2,7 +2,7 @@
 import { computed, defineAsyncComponent, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { useRoute, useRouter } from "vue-router";
 import { state } from "../../../store";
-import { hasPerm, settingsAnywhere, settingsArea, settingsKey } from "../../../lib/caps";
+import { accessKey, hasCap, hasPerm, settingsAnywhere, settingsArea, settingsKey } from "../../../lib/caps";
 import { provideSettings } from "../lib/ctx";
 import { moduleSettings } from "../..";
 import type { SettingsTab as Tab } from "../../types";
@@ -71,7 +71,7 @@ function offered(t: Tab) {
   const { keys, legacy } = TAB_KEYS[t];
   if (legacy && !hasPerm("settings.manage")) return false;
   const extra = moduleSettings().filter(s => s.tab === t).flatMap(s => s.keys);
-  return [...keys, ...extra].some((k) => settingsKey(k).view) || (t === "security" && hasPerm("users.manage")) || (t === "members" && settingsArea("members", "view"));
+  return [...keys, ...extra].some((k) => settingsKey(k).view) || (t === "security" && hasPerm("users.manage")) || (t === "members" && (hasCap("settings.members") || settingsArea("members", "view")));
 }
 const shownNav = computed(() => NAV.map((g) => ({ ...g, tabs: g.tabs.filter(([t]) => offered(t)) })).filter((g) => g.tabs.length));
 /** Only the members, the trail and one's own look (whoever manages members): the page says so. */
@@ -216,9 +216,13 @@ onMounted(() => {
 });
 // Once it is known who this is: what they may see by area, then the part of the configuration they may
 // see (someone who may see none of it gets only the tabs that load what they need themselves).
-watch(known, async (ok) => {
-  if (!ok) return;
+watch(accessKey, async (viewer, _, onCleanup) => {
+  let current = true;
+  onCleanup(() => { current = false; });
+  ready.value = false;
+  if (!viewer) return;
   await loadSections();
+  if (!current) return;
   ready.value = true;
   const t = target(route.query);
   tab.value = TABS.value.includes(t.tab) ? t.tab : TABS.value[0] ?? "about";

@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { aiLine } from "../lib/model-names";
-import { featureOn, kindOn, moduleOn, hasCap, hasPerm } from "../../../lib/caps";
-import { computed, onMounted, ref, watch } from "vue";
+import { accessKey, featureOn, kindOn, moduleOn, hasCap, hasPerm } from "../../../lib/caps";
+import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { onBeforeRouteLeave } from "vue-router";
 import { del, get, post, put } from "../../../api";
 import McpServices from "../components/McpServices.vue";
@@ -29,6 +29,8 @@ import { markShort, markText } from "../../skills/lib/skill-mark";
 import { compactDiff, diffLines } from "../../../lib/diff";
 import { confirmDialog, promptDialog } from "../../../lib/dialog";
 import { mineLead, mineQuery, usageLine } from "../../skills/lib/personal-skills";
+import PublishedSkill from "../../skills/components/PublishedSkill.vue";
+import { bilingual } from "../../../lib/bilingual";
 import MySkillPage from "../../skills/components/MySkillPage.vue";
 import MoreMenu from "../../../ui/MoreMenu.vue";
 import UiSegmented from "../../../ui/UiSegmented.vue";
@@ -42,7 +44,7 @@ import { guestBlocked, guestDenied } from "../lib/guest-mode";
 
 const catalog = useAgentCatalog(go);
 const {
-  route, router, owner, manager, teamVisible, tab, view, mineView, mine, loadMine, mineHits, ownerName, teamNames,
+  route, router, owner, manager, teamVisible, personal, tab, view, mineView, mine, loadMine, mineHits, ownerName, teamNames,
   segment, segments, setSegment, mineDirty, specName, roleName, skillName, groupId, purposeQ, creating, specs,
   skills, skillGroups, looseSkills, mcpServers, mcpError, options, accessHint, loading, loadLists, query,
   needle, specGroups, roleGroups, groupNames, SKILL_HITS, skillHits, unfolded, fold,
@@ -351,19 +353,33 @@ async function loadCurrent() {
   }
   await Promise.all([loadSpec(), loadRole(), loadSkill()]);
 }
-onMounted(async () => {
-  void loadMine();
+let visit = 0;
+async function loadAccess() {
+  const n = ++visit;
+  ++skillSeq; ++fileRequest;
+  skillRaw.value = "";
+  skillFiles.value = [];
+  detailLoading.value = false;
+  dirty.value = mineDirty.value = false;
+  loading.value = true;
+  if (personal.value) void loadMine();
   if (!manager.value) {
-    // The team's skills, names and descriptions only (GET /api/skills answers 查看技能与助手档案).
-    if (teamVisible.value && featureOn("skills")) skills.value = await get<Skill[]>("/api/skills").catch(() => []);
+    if (teamVisible.value) {
+      const list = await get<Skill[]>("/api/skills").catch(() => []);
+      if (n !== visit) return;
+      skills.value = list.filter(s => s.status === "active" && s.enabled !== false);
+    }
     loading.value = false;
     return;
   }
   // What the categories allow, beside each role's default AI and in a profile's “能用的 AI”.
   if (owner.value) { void loadAiPolicy(); void loadAiOld(); }
   await Promise.all([loadLists(), get<Options>("/api/profile-options").then((o) => (options.value = o)).catch(() => {})]);
-  await loadCurrent();
-});
+  if (n === visit) await loadCurrent();
+}
+onMounted(loadAccess);
+onBeforeUnmount(() => { ++visit; ++skillSeq; ++fileRequest; });
+watch([accessKey, teamVisible, personal], loadAccess);
 watch(() => [route.query.tab, route.query.name, route.query.role, route.query.new], () => { if (manager.value) void loadCurrent(); });
 const empty = computed(() => !mineView.value && !creating.value && !specName.value && !roleName.value && !skillName.value && !groupId.value);
 
@@ -412,7 +428,7 @@ async function takeBack() {
         <button v-if="owner" class="tab" @click="go({ tab: 'mcp' })">MCP 服务</button>
         <button v-if="moduleOn('coding') && hasCap('settings.assistant.view')" class="tab" @click="go({ tab: 'review' })">评审</button>
       </div>
-      <div v-if="tab === 'skills' && teamVisible" class="seg">
+      <div v-if="tab === 'skills' && teamVisible && personal" class="seg">
         <UiSegmented :model-value="segment" :options="segments" size="sm" aria-label="团队的技能还是我的" @update:model-value="setSegment" />
       </div>
       <div class="find">
@@ -701,12 +717,15 @@ async function takeBack() {
           <label class="field"><span>正文</span><textarea v-model="newSkill.body" class="editor mono" spellcheck="false" @input="dirty = true" /></label>
         </div>
       </div>
-      <!-- someone who reads the team's skills without managing them: what it is for, no text -->
+      <!-- Only fetch published skills that are in this reader’s catalog. -->
       <div v-else-if="tab === 'skills' && skillName && !manager" class="page">
-        <header class="dh row"><h2 class="mono">{{ skillName }}</h2><span class="badge">团队</span><span v-if="currentSkill?.status === 'draft' || currentSkill?.enabled === false" class="badge">已停用</span></header>
-        <p v-if="currentSkill">{{ currentSkill.description }}</p>
-        <p v-else class="muted">没有这个技能，或你读不到它。</p>
-        <p class="muted small">团队技能的全文只有能管理技能的人在这里看；助手为你做这类事时会自己去读。</p>
+        <Skeleton v-if="loading" :rows="4" />
+        <template v-else-if="teamVisible && currentSkill">
+          <header class="dh row"><h2 class="mono">{{ currentSkill.name }}</h2><span class="badge">{{ bilingual("团队 · 只读", "Team · Read-only") }}</span></header>
+          <p>{{ currentSkill.description }}</p>
+          <PublishedSkill :key="accessKey()" :name="currentSkill.name" />
+        </template>
+        <p v-else class="muted">{{ bilingual("没有这个技能，或你读不到它。", "This skill is unavailable.") }}</p>
       </div>
       <div v-else-if="tab === 'skills' && skillName" class="page">
         <nav v-if="currentSkill?.group" class="crumbs small" aria-label="所在分组">
@@ -757,7 +776,7 @@ async function takeBack() {
             <div class="row wrap small"><code class="file-name">{{ skillPath }}</code><span class="spacer" /><button v-if="skillPath !== 'SKILL.md' && !fileError && !fileLoading && currentSkill?.canEdit !== false" class="btn ghost sm danger" @click="removeSkillFile">删除文件</button></div>
             <Skeleton v-if="fileLoading" variant="lines" :rows="10" />
             <p v-else-if="fileError" class="muted">{{ fileError }}</p>
-            <textarea v-else v-model="skillRaw" class="editor mono raw" spellcheck="false" :aria-label="`技能文件 ${skillPath}`" @input="dirty = true" />
+            <textarea v-else v-model="skillRaw" :readonly="currentSkill?.canEdit === false" class="editor mono raw" spellcheck="false" :aria-label="`技能文件 ${skillPath}`" @input="dirty = true" />
           </div>
         </div>
         <section v-if="owner" class="skill-evo">

@@ -12,7 +12,7 @@ import { cardAccess, keyAccess, type KeyAccess, type SettingsSection, type Setti
 
 type Range = string[] | "*";
 export type Me = {
-  role: string; perms: string[]; spaces: string[] | null;
+  id?: string; role: string; perms: string[]; spaces: string[] | null;
   caps?: string[]; spaceCaps?: Record<string, Range>; ownSpaceCaps?: Record<string, Range>;
   /** Built-in modules turned off on the server (src/kernel/modules). Absent from an older server: nothing is off. */
   modulesOff?: string[];
@@ -62,7 +62,7 @@ export const featureOn = (id: string, kind = id) => moduleOn(id) && kindOn(kind)
 /** Before capabilities: what a member could open (the nav's `member: true` pages) and the old permissions. */
 function legacy(me: Me, cap: string, space?: string) {
   if (cap === "settings.assistant.view" || cap === "settings.assistant.edit") return me.perms.includes("agents.manage") && me.perms.includes("code.delegate");
-  if (cap === "work.view") return false;
+  if (["work.view", "insights.all.view", "metrics.edit", "wiki.review.view"].includes(cap)) return false;
   if (cap === "rules.view" || cap === "rules.edit") return me.perms.includes("agents.manage");
   if (cap === "settings.members") return me.perms.includes("users.manage");
   if (cap === "code.work.view" || cap === "code.review.view") return me.perms.includes("code.delegate");
@@ -98,6 +98,12 @@ export function hasPerm(perm: string, me: Who = current()) {
   return isOwner(me) || !!me!.perms?.includes(perm);
 }
 
+/** Invalidate data loaded on behalf of a previous viewer or with different grants. */
+export function accessKey() {
+  const me = current();
+  return me ? JSON.stringify([me.id, me.role, me.caps, me.spaceCaps, me.ownSpaceCaps, me.spaces, me.perms]) : "";
+}
+
 /**
  * Settings by area (`GET /api/settings/sections`, lib/settings-access.ts): the settings page loads the
  * answer once and hands it here; every check of what someone may see or change in the settings goes
@@ -114,9 +120,9 @@ export function settingsArea(area: SettingsSection, action: "view" | "edit", me:
   if (isOwner(me)) return true;
   const s = sectionsRef.value;
   if (s) return !!s.sections[area]?.[action] && (action === "view" || !!s.sections[area]?.view);
-  if (me!.caps?.some((c) => c.startsWith("settings.") && c !== "settings.members")) return me!.caps.includes(`settings.${area}.${action}`);
+  if (me!.caps && (area === "members" || me!.caps.some((c) => c.startsWith("settings.") && c !== "settings.members"))) return me!.caps.includes(`settings.${area}.${action}`);
   if (me!.perms?.includes("settings.manage")) return true;
-  return area === "members" && (me!.perms?.includes("users.manage") || !!me!.caps?.includes("settings.members"));
+  return area === "members" && action === "view" && !!me!.perms?.includes("users.manage");
 }
 /** Any area at all: whether the settings page is offered. */
 export const settingsAnywhere = (me: Who = current()) => SETTINGS_AREAS.some((a) => settingsArea(a, "view", me));

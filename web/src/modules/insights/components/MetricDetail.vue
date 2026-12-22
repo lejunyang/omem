@@ -6,11 +6,12 @@
  * often, who defined it; under both, the metric split by each of its dimensions. 保留 / 改 / 不要 (or
  * 暂停) sit at the top right. The board owns Esc and the focus; this asks it to close.
  */
-import { computed, nextTick, ref, watch } from "vue";
+import { computed, nextTick, onBeforeUnmount, ref, watch } from "vue";
 import { exactTokens, tokenText } from "../lib/report-layout";
 import { full, type ChartSpec, type MetricItem } from "@omem-ai/plugin-sdk/charts";
 import { get, put } from "../../../api";
 import { promptDialog } from "../../../lib/dialog";
+import { editableMetric } from "../lib/metric-access";
 import { additive, dimName, dimValue, KINDS, kindLabel, notYetLong, origin, SCHEDULE, SCHEDULES, when, type Metric, type MetricDetail, type MetricView, type ViewKind } from "../lib/metrics";
 import Chart from "../../../ui/charts/Chart.vue";
 import MetricRow from "../../../ui/charts/MetricRow.vue";
@@ -26,6 +27,9 @@ const props = defineProps<{ metric: Metric; work: boolean; item?: string }>();
 const emit = defineEmits<{ close: []; changed: [dropped: boolean]; editing: [on: boolean] }>();
 const root = ref<HTMLElement>();
 const m = computed(() => props.metric);
+const editable = computed(() => props.work && editableMetric(m.value));
+let disposed = false;
+onBeforeUnmount(() => { disposed = true; ++seq; });
 const days = ref(30);
 const detail = ref<MetricDetail | null>(null);
 const failed = ref("");
@@ -124,6 +128,7 @@ const queryOpen = ref(false);
 const saving = ref(false);
 const error = ref("");
 async function save(body: Record<string, unknown>, dropped = false) {
+  if (disposed || !editable.value || saving.value) return false;
   saving.value = true;
   error.value = "";
   try {
@@ -139,13 +144,15 @@ async function save(body: Record<string, unknown>, dropped = false) {
   }
 }
 async function drop() {
+  const before = m.value;
   const note = await promptDialog(`不要「${m.value.name}」？`, { message: "不再取数，也不在这里显示。为什么不要？（可以不填，助手以后提指标时会参考）", placeholder: "例如：曝光说明不了问题，看完成率就够了", okText: "不要了", danger: true });
-  if (note === null) return;
+  if (note === null || m.value !== before) return;
   await save({ status: "dropped", ...(note.trim() ? { note: note.trim() } : {}) }, true);
 }
 
 type Form = { name: string; unit: string; why: string; schedule: string; threshold: number; direction: string; kind: ViewKind; compareBy: string; focus: string; ratio: boolean };
 const editing = ref<Form | null>(null);
+watch([editable, () => m.value.id], () => setEditing(null));
 function setEditing(f: Form | null) {
   editing.value = f;
   emit("editing", !!f);
@@ -186,7 +193,7 @@ defineExpose({ escape });
         <span class="muted small">{{ origin(metric) }}</span>
       </div>
       <UiSegmented v-model="days" size="sm" aria-label="看多少天" :options="[{ value: 7, label: '7 天' }, { value: 30, label: '30 天' }, { value: 90, label: '90 天' }]" />
-      <div v-if="work && !editing" class="md-acts">
+      <div v-if="editable && !editing" class="md-acts">
         <template v-if="metric.status === 'proposed'">
           <button type="button" class="btn primary sm" :disabled="saving" @click="save({ status: 'active' })">保留</button>
           <button type="button" class="btn ghost sm" :disabled="saving" @click="startEdit">改</button>
@@ -203,7 +210,7 @@ defineExpose({ escape });
     </header>
     <p v-if="error && !editing" class="err small" role="alert">{{ error }}</p>
 
-    <form v-if="editing" class="edit" @submit.prevent="submitEdit(metric.status === 'proposed')">
+    <form v-if="editable && editing" class="edit" @submit.prevent="submitEdit(metric.status === 'proposed')">
       <div class="edit-grid">
         <label class="field"><span>名字</span><input v-model="editing.name" class="input" maxlength="120" required /></label>
         <label class="field narrow"><span>单位</span><input v-model="editing.unit" class="input" maxlength="20" placeholder="次、%、单" /></label>

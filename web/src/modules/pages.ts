@@ -1,4 +1,4 @@
-import { capAnywhere, featureOn, hasPerm, kindOn, moduleOn } from "../lib/caps";
+import { capAnywhere, featureOn, hasPerm, kindOn, moduleOn } from "../lib/caps.js";
 
 export const codeTabs = [
   { id: "work", to: "/code", label: "交办", cap: "code.work.view", active: () => moduleOn("coding") },
@@ -20,7 +20,7 @@ export function pageOn(path: string, tab?: unknown) {
     case "lark": return moduleOn("intake") && moduleOn("lark") && kindOn("chats");
     case "sources": return child !== "kb" || moduleOn("lark");
     case "rules": return child === "archive" || moduleOn("rules");
-    case "insights": return featureOn("metrics") || moduleOn("insights");
+    case "insights": return moduleOn("insights") || (featureOn("metrics") && capAnywhere("metrics.view"));
     case "agents":
       if (tab === "review") return moduleOn("coding");
       if (tab === "skills" || !hasPerm("agents.manage")) return featureOn("skills");

@@ -1,7 +1,9 @@
 <script setup lang="ts">
-import { groupCapabilities } from "../lib/capability-areas";
+import RoleCapabilities from "./RoleCapabilities.vue";
+import type { Assist } from "../lib/member-assist";
+import { assistSwitch, isAssist, rolePermissions } from "../lib/capability-areas";
 import HelpText from "../../../ui/HelpText.vue";
-import { computed, nextTick, onMounted, ref } from "vue";
+import { computed, nextTick, onBeforeUnmount, onMounted, ref } from "vue";
 import { routineText } from "../../work/lib/routine";
 import { del, get, patch, post, put } from "../../../api";
 import type { Provider } from "./ProviderApps.vue";
@@ -15,8 +17,8 @@ import UiSegmented from "../../../ui/UiSegmented.vue";
 import UiSelect from "../../../ui/UiSelect.vue";
 import { fmtTime, relTime, state, toast } from "../../../store";
 import { confirmDialog, promptDialog } from "../../../lib/dialog";
-import { settingsKey } from "../../../lib/caps";
-import MemberCaps, { type Capability } from "./MemberCaps.vue";
+import { accessKey, featureOn, hasPerm, settingsArea, settingsKey } from "../../../lib/caps";
+import MemberCaps from "./MemberCaps.vue";
 import NotifyOutlets from "../../asks/components/NotifyOutlets.vue";
 import CredentialHolds from "../../agent/components/security/CredentialHolds.vue";
 import MemberAssistSettings from "./MemberAssistSettings.vue";
@@ -63,13 +65,14 @@ const spaceRoles = computed(() => (roles.value?.roles ?? []).filter((r) => r.sco
 const roleName = (id: string) => (id === "owner" && "主人") || roles.value?.roles.find((r) => r.id === (id === "owner" ? "manager" : id))?.name || id;
 const permLabel = (p: string) => {
   const cap = catalog.value?.find((c) => c.key === p);
-  if (cap) return cap.name;
+  if (cap) return isAssist(cap) ? `${cap.name}（由成员的助手设置）` : cap.name;
   const [name, all] = p.split("@");
   const text = roles.value?.global[name] ?? roles.value?.space[name] ?? name;
   return all ? `${text}（所有空间）` : text;
 };
-/** The capabilities a role being edited may hold: all of them for a global role, those within a space for a space role. */
-const roleCaps = computed(() => (draft.value && catalog.value ? groupCapabilities(catalog.value.filter((c) => draft.value!.scope === "global" || c.scope === "space")) : []));
+const defaults = ref<Assist | null>(null);
+const baseChoices = computed(() => draft.value ? permChoices(draft.value.scope).filter(p =>
+  !assistSwitch(p) && !catalog.value?.some(c => c.key === p)) : []);
 // A global role can hold its own permissions and space permissions in every space.
 const permChoices = (scope: "global" | "space") =>
   scope === "space" ? Object.keys(roles.value?.space ?? {}) : [...Object.keys(roles.value?.global ?? {}), ...Object.keys(roles.value?.space ?? {}).map((p) => `${p}@*`)];
@@ -84,10 +87,17 @@ const ACTIONS: Record<string, string> = {
   "identity.unlink": "解绑身份", "space.member": "设置空间角色", "space.remove": "移出空间", "role.save": "保存角色", "role.delete": "删除角色", "invite.create": "生成邀请", "invite.revoke": "撤销邀请",
 };
 
+const viewer = accessKey();
+let seq = 0, disposed = false;
+const active = () => !disposed && mayManage.value && viewer === accessKey();
+onBeforeUnmount(() => { disposed = true; ++seq; });
 async function load() {
+  if (!active()) return;
+  const n = ++seq;
   // The login settings are asked for only by someone who may change them (lib/caps.ts: `auth` is the owner's).
   const settings = settingsKey("auth").edit ? get<{ config: { auth: Auth; webUrl?: string } }>("/api/settings").catch(() => null) : Promise.resolve(null);
-  const [s, p, u, i, r] = await Promise.all([settings, get<Provider[]>("/api/auth/providers"), get<User[]>("/api/users"), get<Invite[]>("/api/invites"), get<Roles>("/api/access/roles")]);
+  const [s, p, u, i, r] = await Promise.all([settings, settingsArea("members", "view") ? get<Provider[]>("/api/auth/providers") : [], get<User[]>("/api/users"), get<Invite[]>("/api/invites"), get<Roles>("/api/access/roles")]);
+  if (n !== seq || !active()) return;
   auth.value = s?.config.auth ?? null;
   webUrl.value = s?.config.webUrl ?? "";
   loaded.value = true;
@@ -202,16 +212,19 @@ async function revoke(i: Invite) {
   }
 }
 function editRole(r?: Role, scope: "global" | "space" = "space") {
-  draft.value = r ? { id: r.builtin ? undefined : r.id, name: r.builtin ? `${r.name}（副本）` : r.name, scope: r.scope, description: r.description, permissions: r.permissions.filter((p) => p !== "*") } : { name: "", scope, description: "", permissions: scope === "space" ? ["space.read"] : [] };
-  if (!catalog.value) void get<Capability[]>("/api/capabilities").then((c) => (catalog.value = c)).catch(() => {});
+  if (!active() || !isOwner.value) return;
+  draft.value = r ? { id: r.builtin ? undefined : r.id, name: r.builtin ? `${r.name}（副本）` : r.name, scope: r.scope, description: r.description, permissions: rolePermissions(r.permissions, catalog.value ?? [], !r.builtin) } : { name: "", scope, description: "", permissions: scope === "space" ? ["space.read"] : [] };
+  if (!catalog.value) void loadCaps(users.value ?? []);
   void nextTick(() => document.querySelector(".editor")?.scrollIntoView({ block: "nearest", behavior: "smooth" }));
 }
 async function saveRole() {
-  const d = draft.value!;
+  if (!active() || !isOwner.value || !catalog.value || !draft.value) return;
+  const d = draft.value;
   if (!d.name.trim()) return toast("给角色起个名字", "error");
   try {
     if (d.id) await put(`/api/access/roles/${d.id}`, { name: d.name, description: d.description, permissions: d.permissions });
-    else await post("/api/access/roles", { name: d.name, scope: d.scope, description: d.description, permissions: d.permissions });
+    else await post("/api/access/roles", { name: d.name, scope: d.scope, description: d.description, permissions: rolePermissions(d.permissions, catalog.value, false) });
+    if (!active() || draft.value !== d) return;
     draft.value = null;
     roles.value = await get<Roles>("/api/access/roles");
     toast("已保存角色", "ok");
@@ -222,6 +235,7 @@ async function saveRole() {
 async function deleteRole(r: Role) {
   if (!(await confirmDialog(`删除角色“${r.name}”？`, { okText: "删除", danger: true }))) return;
   try {
+    if (!active() || !isOwner.value) return;
     await del(`/api/access/roles/${r.id}`);
     roles.value = await get<Roles>("/api/access/roles");
   } catch (e) {
@@ -240,11 +254,11 @@ onMounted(() => load().catch(fail));
 </script>
 
 <template>
-  <div class="stack">
+  <div v-if="mayManage" class="stack">
     <HelpText lead>让别人用自己的账号登录 omem。运行 omem 的这台机器和你配对过的设备一直算作你本人，不用登录。每个人有一个全局角色，在加入的每个空间里有一个空间角色。</HelpText>
     <Skeleton v-if="!loaded" variant="text" :rows="6" />
     <template v-else>
-      <MemberAssistSettings v-if="isOwner" @open="openAssist" />
+      <MemberAssistSettings v-if="isOwner" @open="openAssist" @defaults="defaults = $event" />
 
       <SetCard :title="auth ? '登录与邀请' : '邀请'">
         <template v-if="!auth" #help>用邀请链接或按邮箱把人加进来。能用哪些方式登录由主人在这里设置。</template>
@@ -379,7 +393,7 @@ onMounted(() => load().catch(fail));
               <span class="chips">
                 <span v-for="a in accounts(u)" :key="a.key" class="badge" :title="idsHint(a)">
                   {{ a.provider }} · {{ a.display }}
-                  <button v-if="u.role !== 'owner'" class="x" :aria-label="`解绑 ${a.provider}账号`" title="解绑这个账号" @click="unbind(u, a)">×</button>
+                  <button v-if="isOwner && u.role !== 'owner'" class="x" :aria-label="`解绑 ${a.provider}账号`" title="解绑这个账号" @click="unbind(u, a)">×</button>
                 </span>
                 <span v-if="!u.identities.length" class="muted">没有绑定任何身份</span>
               </span>
@@ -420,7 +434,7 @@ onMounted(() => load().catch(fail));
               </span>
             </div>
             <!-- 他的技能 (components/MemberSkills): his own skills, read only, the owner's to see; nothing when he has none. -->
-            <MemberSkills v-if="u.role !== 'owner' && isOwner" :user="u.id" :user-name="u.name" />
+            <MemberSkills v-if="u.role !== 'owner' && isOwner && featureOn('skills')" :user="u.id" :user-name="u.name" />
             <div v-if="u.role !== 'owner' && mayManage && !u.disabledAt" class="p-line small">
               <span class="p-k">通知出口</span>
               <span><button type="button" class="link-btn" :aria-expanded="outletsFor === u.id" @click="outletsFor = outletsFor === u.id ? null : u.id">{{ outletsFor === u.id ? "收起" : "查看和设置" }}</button></span>
@@ -429,7 +443,7 @@ onMounted(() => load().catch(fail));
             <UiCheckbox v-if="u.role !== 'owner' && auth?.primary" :model-value="u.loginAny" size="sm" @change="(v) => act(u, { loginAny: v }, '已保存')">允许用{{ label(auth.primary) }}以外的方式登录（企业外的人）</UiCheckbox>
             <div v-if="u.role !== 'owner'" class="row wrap">
               <span class="spacer" />
-              <button v-if="!u.disabledAt" class="btn ghost sm" @click="signOutAll(u)">让所有设备退出</button>
+              <button v-if="isOwner && !u.disabledAt" class="btn ghost sm" @click="signOutAll(u)">让所有设备退出</button>
               <button v-if="u.disabledAt" class="btn sm" @click="act(u, { disabled: false }, '已启用')">启用</button>
               <button v-else class="btn ghost sm danger" @click="disable(u)">停用</button>
             </div>
@@ -441,7 +455,7 @@ onMounted(() => load().catch(fail));
 
       <slot name="after-members" :refresh="load" />
 
-      <CredentialHolds :names="names" />
+      <CredentialHolds v-if="isOwner" :names="names" />
 
       <SetCard title="角色">
         <template #help>全局角色决定能不能改 Agent、规则、建空间等全库共用的事，也可以给“所有空间”的权限（别人的个人空间除外）；空间角色决定在一个空间里能读、写什么。内置角色不能改，复制一份再改。</template>
@@ -449,24 +463,17 @@ onMounted(() => load().catch(fail));
           <button class="btn ghost sm" :aria-expanded="showRoles" @click="showRoles = !showRoles">{{ showRoles ? "收起" : "展开" }}</button>
         </SetRow>
         <template v-if="showRoles">
-          <div v-if="draft" class="set-pad editor">
+          <div v-if="isOwner && draft" class="set-pad editor">
             <strong>{{ draft.id ? "编辑角色" : `新建${draft.scope === "global" ? "全局" : "空间"}角色` }}</strong>
             <input v-model="draft.name" class="input sm" placeholder="名字，如：审稿人" maxlength="40" aria-label="角色名字" />
             <input v-model="draft.description" class="input sm" placeholder="一句话说明" maxlength="200" aria-label="角色说明" />
             <span class="small muted">基本权限</span>
             <div class="perm-grid">
-              <UiCheckbox v-for="p in permChoices(draft.scope)" :key="p" v-model="draft.permissions" :value="p" size="sm">{{ permLabel(p) }}</UiCheckbox>
+              <UiCheckbox v-for="p in baseChoices" :key="p" v-model="draft.permissions" :value="p" size="sm">{{ permLabel(p) }}</UiCheckbox>
             </div>
-            <template v-if="roleCaps.length">
-              <span class="small muted">细分能力（和成员“能做什么”里的同一套；{{ draft.scope === "global" ? "空间里的能力在他能读的空间里生效" : "在这个角色所在的空间里生效" }}）</span>
-              <div v-for="g in roleCaps" :key="g.label" class="stack tight">
-                <span class="small">{{ g.label }}</span>
-                <div class="perm-grid">
-                  <UiCheckbox v-for="c in g.caps" :key="c.key" v-model="draft.permissions" :value="c.key" size="sm" :title="c.description">{{ c.name }}</UiCheckbox>
-                </div>
-              </div>
-            </template>
-            <div class="row"><button class="btn sm primary" @click="saveRole">保存</button><button class="btn ghost sm" @click="draft = null">取消</button></div>
+            <RoleCapabilities v-if="catalog" v-model="draft.permissions" :scope="draft.scope" :catalog="catalog" :defaults="defaults" :users="others" @open="openAssist" />
+            <p v-else class="hint">尚未取得能力目录。<button class="btn ghost sm" @click="loadCaps(users ?? [])">重试</button></p>
+            <div class="row"><button class="btn sm primary" :disabled="!catalog" @click="saveRole">保存</button><button class="btn ghost sm" @click="draft = null">取消</button></div>
           </div>
           <div v-for="scope in ['global', 'space'] as const" :key="scope" class="set-pad roles">
             <div class="row"><span class="small muted">{{ scope === "global" ? "全局角色" : "空间角色" }}</span><span class="spacer" /><button v-if="isOwner" class="btn ghost sm" @click="editRole(undefined, scope)">新建</button></div>
@@ -484,7 +491,7 @@ onMounted(() => load().catch(fail));
             </div>
           </div>
         </template>
-        <SetRow label="改动记录" hint="谁改了角色、成员、身份、邀请和分享">
+        <SetRow v-if="hasPerm('users.manage')" label="改动记录" hint="谁改了角色、成员、身份、邀请和分享">
           <button class="btn ghost sm" :aria-expanded="showLog" @click="toggleLog">{{ showLog ? "收起" : "查看" }}</button>
         </SetRow>
         <div v-if="showLog" class="set-pad small">
@@ -499,6 +506,7 @@ onMounted(() => load().catch(fail));
       </SetCard>
     </template>
   </div>
+  <slot v-else name="after-members" :refresh="load" />
 </template>
 
 <style scoped>
@@ -761,7 +769,7 @@ onMounted(() => load().catch(fail));
 }
 .perm-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 220px), 1fr));
   gap: 6px 12px;
 }
 @media (max-width: 640px) {

@@ -1,7 +1,7 @@
 import { reactive, watch } from "vue";
 import { get, onServerEvent, onServerResync, type Space } from "./api";
 import { dayKey, fmt } from "./lib/time";
-import { followMe } from "./lib/caps";
+import { accessKey, followMe, setSettingsSections } from "./lib/caps";
 
 export type CitationTarget =
   /** `holder`: the material the citation is in (page:…, mem:…, design:<id>@<版本>, finding:…, sf:…, pf:…), so the drawer can say where its passage is now (docs/v2/context/cite-anchors.md §5). */
@@ -46,6 +46,7 @@ export const state = reactive({
   },
 });
 followMe(() => state.me);
+watch(accessKey, () => setSettingsSections(null), { flush: "sync" });
 
 watch(
   () => state.space,

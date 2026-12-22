@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, ref, watch } from "vue";
 import Icon from "./Icon.vue";
+import { bilingual as t } from "../lib/bilingual";
 import { fromWallDate, toWallDate } from "../lib/time";
 
 /**
@@ -8,7 +9,7 @@ import { fromWallDate, toWallDate } from "../lib/time";
  * the calendar shows the set time zone's wall clock (lib/time.ts: dates here are wall-clock Dates,
  * turned back into real instants when emitted). Quick picks cover the usual reminder times.
  */
-const props = withDefaults(defineProps<{ modelValue: string | null; placeholder?: string; ariaLabel?: string; clearable?: boolean }>(), { placeholder: "未设置", clearable: true });
+const props = withDefaults(defineProps<{ modelValue: string | null; placeholder?: string; ariaLabel?: string; clearable?: boolean; dateOnly?: boolean }>(), { placeholder: "未设置", clearable: true });
 const emit = defineEmits<{ "update:modelValue": [value: string | null]; change: [value: string | null] }>();
 
 const open = ref(false);
@@ -24,11 +25,13 @@ const pad = (n: number) => String(n).padStart(2, "0");
 const label = computed(() => {
   const d = value.value;
   if (!d || Number.isNaN(d.getTime())) return "";
+  if (props.dateOnly) return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
   const today = wallNow();
   const sameYear = d.getFullYear() === today.getFullYear();
   return `${sameYear ? "" : d.getFullYear() + "年"}${d.getMonth() + 1}月${d.getDate()}日 周${"日一二三四五六"[d.getDay()]} ${pad(d.getHours())}:${pad(d.getMinutes())}`;
 });
 
+const weekdays = t("一二三四五六日", "Mo Tu We Th Fr Sa Su");
 const days = computed(() => {
   const y = view.value.getFullYear();
   const m = view.value.getMonth();
@@ -114,22 +117,22 @@ onBeforeUnmount(() => document.removeEventListener("mousedown", onDoc, true));
 
 <template>
   <button ref="trigger" type="button" class="ui-dt" :class="{ open, empty: !label }" :aria-label="ariaLabel" aria-haspopup="dialog" :aria-expanded="open" @click="open ? close() : show()">
-    <Icon name="clock" :size="15" class="ic" />
+    <Icon :name="dateOnly ? 'calendar' : 'clock'" :size="15" class="ic" />
     <span class="value ellipsis">{{ label || placeholder }}</span>
     <span v-if="clearable && label" class="clear" role="button" tabindex="-1" aria-label="清除" @click.stop="emitDate(null)"><Icon name="x" :size="13" /></span>
   </button>
   <Teleport to="body">
     <div v-if="open" ref="pop" class="ui-dt-pop" :class="{ up: pos.up }" :style="{ top: `${pos.top}px`, left: `${pos.left}px` }" role="dialog" :aria-label="ariaLabel ?? '选择时间'" @keydown="onPopKey">
-      <div class="quick">
+      <div v-if="!dateOnly" class="quick">
         <button v-for="q in quick" :key="q.label" type="button" class="chip" @click="emitDate(q.d), close()">{{ q.label }}</button>
       </div>
       <div class="head row">
-        <button type="button" class="btn ghost sm icon" aria-label="上个月" @click="shiftMonth(-1)"><Icon name="left" :size="15" /></button>
-        <strong>{{ view.getFullYear() }} 年 {{ view.getMonth() + 1 }} 月</strong>
-        <button type="button" class="btn ghost sm icon" aria-label="下个月" @click="shiftMonth(1)"><Icon name="right" :size="15" /></button>
+        <button type="button" class="btn ghost sm icon" :aria-label="t('上个月', 'Previous month')" @click="shiftMonth(-1)"><Icon name="left" :size="15" /></button>
+        <strong>{{ t(`${view.getFullYear()} 年 ${view.getMonth() + 1} 月`, view.toLocaleString("en", { year: "numeric", month: "long" })) }}</strong>
+        <button type="button" class="btn ghost sm icon" :aria-label="t('下个月', 'Next month')" @click="shiftMonth(1)"><Icon name="right" :size="15" /></button>
       </div>
       <div class="grid">
-        <span v-for="w in '一二三四五六日'" :key="w" class="wd">{{ w }}</span>
+        <span v-for="w in weekdays.includes(' ') ? weekdays.split(' ') : weekdays" :key="w" class="wd">{{ w }}</span>
         <button
           v-for="(d, i) in days"
           :key="d.toDateString()"
@@ -138,13 +141,13 @@ onBeforeUnmount(() => document.removeEventListener("mousedown", onDoc, true));
           :data-i="i"
           :class="{ out: d.getMonth() !== view.getMonth(), today: same(wallNow(), d), sel: same(value, d) }"
           :aria-pressed="same(value, d)"
-          :aria-label="`${d.getMonth() + 1}月${d.getDate()}日`"
+          :aria-label="t(`${d.getMonth() + 1}月${d.getDate()}日`, d.toDateString())"
           @click="pickDay(d)"
         >
           {{ d.getDate() }}
         </button>
       </div>
-      <div class="foot row">
+      <div v-if="!dateOnly" class="foot row">
         <span class="muted small">时间</span>
         <input v-model="time" class="input time" inputmode="numeric" placeholder="09:00" aria-label="时间（时:分）" @change="applyTime" @keydown.enter.prevent="applyTime(), close()" />
         <span class="spacer" />

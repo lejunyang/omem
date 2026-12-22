@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, ref } from "vue";
+import { computed, onBeforeUnmount, ref, watch } from "vue";
 import { del, get, post, put } from "../../../api";
 import Icon from "../../../ui/Icon.vue";
 import Skeleton from "../../../ui/Skeleton.vue";
@@ -15,10 +15,12 @@ import PersonProfile from "../../profiles/components/PersonProfile.vue";
 import AsksEditor from "../../search/components/AsksEditor.vue";
 import { ASK_LIMIT, savePageAsks } from "../../search/lib/asks";
 import { fmtTime, openCitation, relTime, state, toast } from "../../../store";
+import { capIn } from "../../../lib/caps";
+import { bilingual } from "../../../lib/bilingual";
 import { useWikiPage } from "../lib/wiki-page";
 
 const {
-  router, space, slug, nav, pages, stalePageList, upkeep, page, notFound, personCard, toc, filter, runs, editing,
+  router, space, slug, canRead, canWrite, canReview, viewer, nav, pages, stalePageList, upkeep, page, notFound, personCard, toc, filter, runs, editing,
   draft, rewriteOpen, rewriteNote, planOpen, newOpen, newPage, planFocus, navOpen, version, questionCount,
   lapsedCount, questionsOpen, openQuestionPage, closeQuestions, correctPage, spaceLoading, pageLoading, loadSpace,
   loadPage, onRendered, jump, slugs, currentSlug, hasHome, staleSources, titles, pageStale, folders, crumbs,
@@ -40,7 +42,9 @@ async function saveEdit() {
   await loadPage();
 }
 async function remove() {
+  const before = page.value;
   if (!page.value || !(await confirmDialog(`删除页面「${page.value.meta.title}」？`, { message: "历史仍保留在 Git 中。", okText: "删除", danger: true }))) return;
+  if (!canWrite.value || page.value !== before) return;
   await del(`/api/wiki/${space.value}/page/${page.value.slug}`);
   router.push(`/wiki/${space.value}`);
 }
@@ -77,6 +81,7 @@ async function plan() {
   void loadSpace();
 }
 async function lint(slugs: string[] = []) {
+  if (!canWrite.value) return;
   await post(`/api/wiki/${space.value}/lint`, slugs.length ? { pages: slugs } : {});
   toast(slugs.length === 1 ? "已安排检查这一页" : "已安排检查受影响的页面", "ok");
   void loadSpace();
@@ -92,9 +97,10 @@ async function organize() {
 }
 async function movePage() {
   if (!page.value) return;
+  const before = page.value;
   const to = await promptDialog("移动页面", { message: "新路径：目录用 /，如 guides/overview。旧路径的链接会自动指到新位置。", value: page.value.slug, okText: "移动" });
   const target = to?.split("/").map((x) => x.trim()).filter(Boolean).join("/");
-  if (!target || target === page.value.slug) return;
+  if (!canWrite.value || page.value !== before || !target || target === page.value.slug) return;
   try {
     await post(`/api/wiki/${space.value}/move`, { moves: [{ from: page.value.slug, to: target }] });
     toast("已移动", "ok");
@@ -121,7 +127,7 @@ function fromMore(fn: () => unknown) {
   moreOpen.value = false;
   void fn();
 }
-const canCorrect = computed(() => state.me?.wiki === null || !!state.me?.wiki?.includes(space.value));
+watch(viewer, () => { moreOpen.value = staleOpen.value = false; });
 /** 问法 are saved with the page as it is (its title, summary, kind and body), replacing the list. */
 async function saveAsks(asks: string[]) {
   const p = page.value!;
@@ -129,24 +135,23 @@ async function saveAsks(asks: string[]) {
   if (page.value === p) p.meta = { ...p.meta, asks: saved };
   return saved;
 }
-/** Writing, planning, tidying and editing pages need 写 Wiki in this space (`state.me.wiki`, null = every space). */
-const canWrite = computed(() => !state.me || state.me.wiki === null || !!state.me.wiki?.includes(space.value));
 async function showVersion(hash: string) {
   if (!page.value) return;
+  const before = page.value;
   const v = await get<{ diff: string }>(`/api/wiki/${space.value}/page/${page.value.slug}?version=${hash}`);
-  version.value = { hash, diff: v.diff };
+  if (page.value === before) version.value = { hash, diff: v.diff };
 }
 const spaceName = computed(() => state.spaces.find((s) => s.id === space.value)?.name ?? space.value);
 </script>
 
 <template>
   <div class="wiki" :class="{ 'nav-open': navOpen }">
-    <aside class="nav">
+    <aside v-if="canRead" class="nav">
       <div class="nav-head">
         <div class="row">
           <strong class="ellipsis">{{ spaceName }}</strong>
           <span class="spacer" />
-          <router-link :to="`/graph/${space}`" class="btn ghost sm icon" title="页面关系图"><Icon name="graph" :size="16" /></router-link>
+          <router-link v-if="capIn('search.use', space)" :to="`/graph/${space}`" class="btn ghost sm icon" title="页面关系图"><Icon name="graph" :size="16" /></router-link>
           <template v-if="canWrite">
           <button class="btn ghost sm icon" title="写一页新文章" @click="newOpen = true"><Icon name="plus" :size="16" /></button>
           <button class="btn ghost sm icon" title="规划/更新目录" @click="planOpen = true"><Icon name="sparkles" :size="16" /></button>
@@ -155,7 +160,7 @@ const spaceName = computed(() => state.spaces.find((s) => s.id === space.value)?
         </div>
         <input v-model="filter" class="input filter" placeholder="筛选页面" aria-label="筛选页面" />
         <button v-if="stalePageList.length" class="nav-warn" type="button" @click="toNotice"><Icon name="alert" :size="13" />{{ stalePageList.length }} 页的材料已变化</button>
-        <button v-if="state.me?.wiki === null || state.me?.wiki?.includes(space)" class="nav-warn" type="button" title="未决问题和本人指正" @click="questionsOpen = true"><Icon name="chat" :size="13" />未决问题 {{ questionCount }} · 本人指正<span v-if="lapsedCount"> · {{ lapsedCount }} 个已过期</span></button>
+        <button v-if="canReview" class="nav-warn" type="button" title="未决问题和本人指正" @click="questionsOpen = true"><Icon name="chat" :size="13" />未决问题 {{ questionCount }} · 本人指正<span v-if="lapsedCount"> · {{ lapsedCount }} 个已过期</span></button>
       </div>
       <div class="tree">
         <router-link v-if="hasHome" :to="`/wiki/${space}`" class="home" :class="{ on: currentSlug === 'index' }" @click="navOpen = false"><Icon name="home" :size="14" />首页</router-link>
@@ -170,14 +175,18 @@ const spaceName = computed(() => state.spaces.find((s) => s.id === space.value)?
     </aside>
 
     <main class="content">
-      <div class="mobile-bar row">
+      <div v-if="canRead" class="mobile-bar row">
         <button class="btn sm" @click="navOpen = !navOpen"><Icon name="menu" :size="15" />目录</button>
         <button v-if="stalePageList.length" class="btn sm warn-btn" @click="toNotice"><Icon name="alert" :size="14" />{{ stalePageList.length }} 页材料已变化</button>
       </div>
 
-      <WikiCoverage :key="space" :space="space" />
+      <WikiCoverage v-if="canReview" :key="viewer" :space="space" :editable="canWrite" />
 
-      <div v-if="(spaceLoading && !pages.length) || pageLoading" class="page-loading"><Skeleton variant="text" :rows="12" /></div>
+      <div v-if="!canRead" class="empty">
+        <button v-if="canReview" class="btn" @click="questionsOpen = true">{{ bilingual("查看未决问题和指正", "Review questions and corrections") }}</button>
+        <p v-else>{{ bilingual("你没有这个空间的 Wiki 阅读权限。", "You cannot read the Wiki in this space.") }}</p>
+      </div>
+      <div v-else-if="(spaceLoading && !pages.length) || pageLoading" class="page-loading"><Skeleton variant="text" :rows="12" /></div>
       <div v-else-if="!pages.length && !page" class="empty">
         <Icon name="book" :size="36" />
         <h3>「{{ spaceName }}」还没有 Wiki</h3>
@@ -262,7 +271,7 @@ const spaceName = computed(() => state.spaces.find((s) => s.id === space.value)?
             <div ref="moreBox" class="more-wrap">
               <button class="btn ghost sm icon" title="更多" aria-label="更多操作" aria-haspopup="menu" :aria-expanded="moreOpen" @click="moreOpen = !moreOpen"><Icon name="more" :size="15" /></button>
               <div v-if="moreOpen" class="more-menu" role="menu" @keydown.esc="moreOpen = false">
-                <button v-if="canCorrect" role="menuitem" type="button" @click="fromMore(correctPage)">这页有错<span class="muted small">指出错误，助理修改并排查同类</span></button>
+                <button v-if="canWrite" role="menuitem" type="button" @click="fromMore(correctPage)">这页有错<span class="muted small">指出错误，助理修改并排查同类</span></button>
                 <button v-if="page.slug !== 'index'" role="menuitem" type="button" @click="fromMore(movePage)">移动<span class="muted small">换个目录或路径</span></button>
                 <button role="menuitem" type="button" class="danger" @click="fromMore(remove)">删除页面</button>
               </div>
@@ -298,10 +307,10 @@ const spaceName = computed(() => state.spaces.find((s) => s.id === space.value)?
         <p>{{ fmtTime(page.audit.at) }} · {{ ({ ok: '没问题', style: '只有写法问题', wrong: '有事实问题', unchecked: '没核完' } as Record<string, string>)[page.audit.verdict] }}</p>
         <a href="#/quality">查看抽检记录</a>
       </div>
-      <div v-if="page.questions?.length" class="block">
+      <div v-if="canReview && page.questions?.length" class="block">
         <div class="section-title">未决问题 {{ page.questions.length }}</div>
         <div v-for="q in page.questions.slice(0, 6)" :key="q.id" class="small pq">{{ q.question }}</div>
-        <a href="#" class="small" @click.prevent="questionsOpen = true">查看和回答</a>
+        <a href="#" class="small" @click.prevent="questionsOpen = true">{{ canWrite ? "查看和回答" : bilingual("查看问题", "View questions") }}</a>
       </div>
       <div v-if="page.context.history.length" class="block">
         <div class="section-title">历史</div>
@@ -312,8 +321,8 @@ const spaceName = computed(() => state.spaces.find((s) => s.id === space.value)?
       </div>
     </aside>
 
-    <WikiAttention v-if="staleOpen" :space="space" :pages="stalePageList" :titles="titles" :upkeep="upkeep" @check="lint" @close="staleOpen = false" />
-    <WikiQuestions v-if="questionsOpen" :space="space" @close="closeQuestions" @open="openQuestionPage" />
+    <WikiAttention v-if="staleOpen" :editable="canWrite" :space="space" :pages="stalePageList" :titles="titles" :upkeep="upkeep" @check="lint" @close="staleOpen = false" />
+    <WikiQuestions v-if="canReview && questionsOpen" :key="viewer" :space="space" :editable="canWrite" :can-read="canRead" @close="closeQuestions" @open="openQuestionPage" />
 
     <div v-if="version" class="modal-overlay" @mousedown.self="version = null">
       <div class="modal">
