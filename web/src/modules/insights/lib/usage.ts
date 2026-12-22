@@ -6,20 +6,35 @@ type Totals = {
   runs: number; reportedRuns: number;
   inputTokens: number | null; outputTokens: number | null; totalTokens: number | null;
 };
+export type UsageMember = Totals & { name: string; manualRootAsks?: number; activeDays?: number };
 export type Usage = {
   scope: "self" | "all"; from: string; to: string; timezone: string; canViewAll: boolean;
   totals: Totals;
+  activity?: {
+    membersWithRuns: number; activeMembers: number; manualRootAsks: number;
+    completedRuns: number; failedRuns: number;
+    timedCompletedRuns: number; medianAgentMinutes: number | null;
+    timedManualAsks: number; medianManualAskMinutes: number | null;
+  };
+  participation?: {
+    distinctParticipants: number; members: number; guests: number;
+    regularActiveIdentities: number; regularMinDays: number;
+    manualTriggerRuns: number; requestRuns: number; unidentifiedRuns: number;
+    unresolvedNameLabels: number; botRuns: number; mentionRuns: number;
+  };
   daily: (Totals & { day: string })[];
   models: (Totals & { model: string })[];
-  members?: (Totals & { name: string })[];
+  scenes?: (Totals & { scene: string })[];
+  members?: UsageMember[];
 };
+const textParam = (value: unknown) => typeof value === "string" ? value.trim() : "";
 function dateParam(value: unknown) {
   if (typeof value !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(value)) return "";
   const date = new Date(value);
   return Number.isFinite(date.getTime()) && date.toISOString().startsWith(value) ? value : "";
 }
 
-/** Only scope and dates cross the API boundary, including on old report links. */
+/** Forward only usage filters, including on old report links. */
 export function useUsage(route: { query: Record<string, unknown> }, request: (url: string) => Promise<Usage>) {
   const report = ref<Usage>();
   const error = ref("");
@@ -29,7 +44,9 @@ export function useUsage(route: { query: Record<string, unknown> }, request: (ur
   const scope = computed(() => route.query.scope === "all" && canViewAll.value ? "all" : "self");
   const from = computed(() => dateParam(route.query.from));
   const to = computed(() => dateParam(route.query.to));
-  watch([scope, from, to, retry, accessKey, () => moduleOn("insights")], async ([requested, start, end], _, onCleanup) => {
+  const space = computed(() => textParam(route.query.space));
+  const role = computed(() => scope.value === "all" ? textParam(route.query.role) : "");
+  watch([scope, from, to, space, role, retry, accessKey, () => moduleOn("insights")], async ([requested, start, end, spaceId, currentRole], _, onCleanup) => {
     let current = true;
     onCleanup(() => { current = false; });
     report.value = undefined;
@@ -42,6 +59,8 @@ export function useUsage(route: { query: Record<string, unknown> }, request: (ur
     const params = new URLSearchParams({ scope: requested });
     if (start) params.set("from", start);
     if (end) params.set("to", end);
+    if (spaceId) params.set("space", spaceId);
+    if (currentRole) params.set("role", currentRole);
     try {
       const r = await request(`/api/insights/usage?${params}`);
       if (!current) return;
@@ -55,5 +74,5 @@ export function useUsage(route: { query: Record<string, unknown> }, request: (ur
       else error.value = (e as Error).message;
     }
   }, { immediate: true });
-  return { scope, canViewAll, from, to, report, error, retry };
+  return { scope, canViewAll, from, to, space, role, report, error, retry };
 }
