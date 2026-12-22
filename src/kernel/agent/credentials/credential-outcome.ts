@@ -300,6 +300,10 @@ export async function credentialOutcome(app: App, user: string, runId: string, r
   if (result.reason === "failed") {
     const trouble = !hook && undeclaredDenial(command.name, commandWords(req.args, 4), req.output);
     if (trouble) reportTrouble(app, runId, trouble);
+    // A plugin can explain a local failure without expiring the shared credential. Keep a lender's
+    // diagnostics out of the requester's command output, even on the fallback path.
+    if (hook?.reason === "failed" && hook.why)
+      return user === runBeneficiary(app, runId) ? { ...result, notice: hook.why } : { reason: "failed" };
     const hint = failureHint(runId, req.command);
     // An explicit plugin verdict is authoritative, even when its exit code says otherwise.
     return { ...result, ...(!hook && { unrecognized: true }), ...(hint && { notice: hint }) };

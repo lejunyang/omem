@@ -61,7 +61,7 @@ export function commandExists(command: string) {
 
 /** `sandbox`: run for one user's own account, inside bubblewrap (agents/sandbox.ts); the profile carries it (`accountOf`). */
 /** `host`: start it under an agent host that keeps it running through a restart of omem (agents/hosted.ts). */
-type LaunchOptions = { cwd: string; baseEnv?: NodeJS.ProcessEnv; directOnly?: boolean; env?: NodeJS.ProcessEnv; ownSandbox?: OwnSandbox; sandbox?: SandboxAccount; workspace?: WorkspaceMounts; host?: HostLaunch; sandboxProbe?: boolean };
+type LaunchOptions = { commandLogin?: Record<string, string>; cwd: string; baseEnv?: NodeJS.ProcessEnv; directOnly?: boolean; env?: NodeJS.ProcessEnv; ownSandbox?: OwnSandbox; sandbox?: SandboxAccount; workspace?: WorkspaceMounts; host?: HostLaunch; sandboxProbe?: boolean };
 export function launch(command: string, args: string[], opts: LaunchOptions & { stdin: "ignore" | number }): Omit<ChildProcessWithoutNullStreams, "stdin"> & { stdin: null };
 export function launch(command: string, args: string[], opts: LaunchOptions & { stdin?: "pipe" }): ChildProcessWithoutNullStreams;
 export function launch(command: string, args: string[], opts: LaunchOptions & { stdin?: "pipe" | "ignore" | number }) {
@@ -119,6 +119,11 @@ export function launch(command: string, args: string[], opts: LaunchOptions & { 
       boxed = { file: sandboxSupport().bwrap!, env: ownSandboxEnv(base, { ...runEnv, PATH: env.PATH, OMEM_RUN_DIR: box.runDir }, box.secretEnv),
         ...bwrapArgs({ ...plan, masked: [...(plan.masked ?? []), ...desktopPrivate], dataView: view && { source: view.dir, path: box.data }, overlay: layer?.overlay, workLayer: box.workLayer, commandMounts: commands, network: box.network, cwd, command: box.network ? canonical(resolved.file) : resolved.file, args: [...resolved.prefix, ...args] }, ...configFiles) };
     } else boxed = opts.sandbox ? sandboxCommand(resolved, args, { ...runEnv, PATH: env.PATH }, opts.cwd, { ...opts.sandbox, masked: [...(opts.sandbox.masked ?? []), ...desktopPrivate] }, opts.workspace, base, ...configFiles) : null;
+    // Restore only the selected command's declared values after the sandbox has stripped ambient credentials.
+    if (opts.commandLogin) {
+      if (!opts.directOnly || host || opts.sandbox || opts.sandboxProbe || guarded) throw new Error("命令凭据只能用于直接执行的独立命令");
+      Object.assign(boxed?.env ?? env, opts.commandLogin);
+    }
     // Read-only config pipes start at fd 3. Pinned mount descriptors follow them.
     if (opts.sandboxProbe) {
       if (!boxed || host || args.length) throw new Error("预检只能在本机沙箱内运行");

@@ -10,6 +10,7 @@ import { commandGateDir, gatePaths } from "../../../../src/kernel/agent/commands
 import { knownAccess } from "../../../../src/kernel/agent/credentials/credential-access.ts";
 import { credentialHold, registerCredential, stopCredentialLogins } from "../../../../src/kernel/agent/credentials/credentials.ts";
 import { credentialWaits } from "../../../../src/kernel/agent/credentials/credential-wait.ts";
+import { credentialOutcome } from "../../../../src/kernel/agent/credentials/credential-outcome.ts";
 import { createThread } from "../../../../src/kernel/agent/session/threads.ts";
 import { createRun } from "../../../../src/kernel/agent/run/runs.ts";
 import { beginCommandTurn, callTool, issueToolToken, revokeToolToken, toolContextForToken, trackCommandTurns } from "../../../../src/agents/tools.ts";
@@ -280,6 +281,16 @@ it("插件的 outcome 和声明的 outcomes 都有答案时听插件的；插件
   // A hook that throws is no opinion.
   withHook(() => { throw new Error("坏了"); });
   expect(await outcome(write, 3, JSON.stringify({ code: "DENIED", url }))).toMatchObject({ reason: "denied", applyUrl: url });
+});
+
+it("插件能直接说明命令失败的原因，保留有效登录，借用时不转发出借人的诊断", async () => {
+  const why = "这条命令缺少独立配置，请改用查询子命令";
+  withHook(() => ({ reason: "failed", why }));
+  expect(await outcome(read, 1, loginText)).toMatchObject({ reason: "failed", notice: why });
+  expect(credentialHold(app, "reader", kind).state).toBe("logged-in");
+  expect(notes()).toHaveLength(0);
+  const borrowed = await credentialOutcome(app, "lender", runId, { command: name, args: read, code: 1, output: loginText });
+  expect(borrowed).toEqual({ reason: "failed" });
 });
 
 it("Agent 报告后插件不同意：不按报告处理，把插件的判断告诉 Agent", async () => {

@@ -98,6 +98,7 @@ if (process.env.REQUESTER_ONLY) {
   if (argv.includes("--big")) { process.stdout.write("a".repeat(Number(argv[argv.indexOf("--big") + 1])) + "end"); return; }
   if (argv.includes("--write")) fs.writeFileSync(argv[argv.indexOf("--write") + 1], "written");
   console.log(JSON.stringify({ args:process.argv.slice(2), cwd:process.cwd(), files:fs.readdirSync("."), token:!!process.env.OMEM_TOKEN,
+    machineLogin:process.env.FIXTURE_TOKEN === "fixture-machine-access",
     ownCommandLogin:process.env.FIXTURE_TOKEN === "fixture-reader-access", otherEnv:!!process.env.FIXTURE_OTHER_TOKEN,
     login:fs.existsSync(login) ? fs.readFileSync(login,"utf8") : null, privateVisible:fs.existsSync(path.join(process.env.HOME, "unshared-fixture", "private")) }));
   process.stderr.write(Buffer.from([0xff,0x0a]));

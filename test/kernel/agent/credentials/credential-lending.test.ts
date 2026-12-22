@@ -39,6 +39,39 @@ it("兜底打开后：成员没登录时不预检，提醒他授权并用本人�
   expect(kept.notice).not.toContain("这次用");
 });
 
+it("只读查询按出借范围用本机的短期登录，成员回调和写操作不拿这份凭据", async () => {
+  drop();
+  const member = vi.fn(async () => ({ FIXTURE_TOKEN: "fixture-reader-access" }));
+  const machine = vi.fn<NonNullable<import("../../../../packages/plugin-sdk/credential.ts").CredentialCommand["ownerCommandEnv"]>>()
+    .mockResolvedValue({ FIXTURE_TOKEN: "fixture-machine-access" });
+  setDrop(registerCredential("fixture", { id: "account", name: "示例账号", login,
+    provides: { commands: [{ name, readOnly: [{ subcommand: ["show"] }], loginEnv: ["FIXTURE_TOKEN"],
+      memberCommandEnv: member, ownerCommandEnv: machine }] },
+  }, () => ({}), app));
+  app.config.credentials.ownerFallback = true;
+  const result = await gate();
+  expect(result.execution?.code, JSON.stringify(result)).toBe(0);
+  expect(JSON.parse(Buffer.from(result.execution.stdout, "base64").toString())).toMatchObject({ machineLogin: true, ownCommandLogin: false, token: false });
+  expect(machine).toHaveBeenCalledWith(expect.objectContaining({ userId: "owner" }), args);
+  expect(member).not.toHaveBeenCalled();
+  expect(JSON.stringify([result, all(app.db, "select detail from audit_events"), all(app.db, "select data from run_events")])).not.toContain("fixture-machine-access");
+  machine.mockResolvedValueOnce({ FIXTURE_OTHER_TOKEN: "private" });
+  expect((await gate()).execution).toBeUndefined();
+  await gate(["edit"]);
+  setCredentialSharing(app, "owner", kind, { scope: "self" });
+  expect((await gate()).execution).toBeUndefined();
+  expect(machine).toHaveBeenCalledTimes(2);
+  const ownId = createRun(app, { userId:"owner", kind:"ask", spaceId:"personal", title:"查询", input:{} }).id;
+  const own = issueToolToken({actor:"agent", userId:"owner", commandHomeUser:"owner", runId:ownId, spaceId:"personal", spaces:[], tools:new Set()});
+  try {
+    const direct = await gate(args, {}, own);
+    expect(direct.execution?.code, JSON.stringify(direct)).toBe(0);
+    expect(JSON.parse(Buffer.from(direct.execution.stdout, "base64").toString()).machineLogin).toBe(true);
+    await gate(["edit"], {}, own);
+    expect(machine).toHaveBeenCalledTimes(3);
+  } finally { revokeToolToken(own); }
+});
+
 it("本人在会话里说这一轮用他的登录：成员的只读命令不先试自己的登录，兜底关着也直接用本人的；写命令不受影响", async () => {
   hold("reader", "self");
   app.config.credentials.ownerFallback = false;

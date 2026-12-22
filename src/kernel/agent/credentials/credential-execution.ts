@@ -19,7 +19,7 @@ import { routeCredentialCall, type CredentialCallFacts } from "./credential-rout
 import { collectLentOutput } from "./lent-output.ts";
 import { commandStateRels, credentialMethods } from "./credential-registry.ts";
 export { commandLoginNote } from "./login-note.ts";
-import { availableLogin, canStartLogin, checkCredential, expireCommandCredential, credentialHold, credentialMemberEnv, memberCommandLogin, credentialRefreshPending, inviteCredential, startCredentialLogin, usableCredential } from "./credentials.ts";
+import { availableLogin, canStartLogin, checkCredential, expireCommandCredential, credentialHold, credentialMemberEnv, commandLogin, credentialRefreshPending, inviteCredential, startCredentialLogin, usableCredential } from "./credentials.ts";
 import { credentialReadOnly, describeCall, noteOperationFactHit, type DescribedOperation } from "../commands/operation-facts.ts";
 import { shownArgv } from "../commands/command-args.ts";
 import { waitForCredential } from "./credential-wait.ts";
@@ -87,7 +87,8 @@ async function runWith(ctx: Caller, entry: Entry, args: string[], holder: string
   }
   const cwd = mkdtempSync(join(tmpdir(), "omem-credential-"));
   try {
-    const login = command.memberCommandEnv ? await memberCommandLogin(app, holder, method, command, args, signal) : {};
+    if (!eligible()) return;
+    const login = await commandLogin(app, holder, method, command, args, signal);
     const account = owner ? undefined : { ...localAccount(app, holder, method.kind), masked: [], env: { ...credentialMemberEnv(app, holder, method), ...login },
       borrowed: { state: commandStateRels(command), dirs: [] } };
     const profile = { ...catalogProfile({ id: method.kind, name: method.name, command: command.name }), ownAccount: account };
@@ -95,12 +96,12 @@ async function runWith(ctx: Caller, entry: Entry, args: string[], holder: string
     if (owner && app.config.agents.ownSandbox.mode !== "off" && !ownBox) return "unavailable";
     const child = await launchRun(profile, { app, runId, source: "executor", context: ctx, signal, ownSandbox: ownBox }, (sandbox, ownSandbox) => {
       start(cwd);
-      return launch(command.name, args, { cwd, sandbox, ownSandbox, baseEnv: commandEnv(owner, gatePaths(app.home).guarded), directOnly: true, stdin: "ignore" });
+      return launch(command.name, args, { cwd, sandbox, ownSandbox, commandLogin: owner && command.ownerCommandEnv ? login : undefined, baseEnv: commandEnv(owner, gatePaths(app.home).guarded), directOnly: true, stdin: "ignore" });
     });
     const { execution, output } = await collect(child, signal);
     const aborted = signal.aborted;
     let notice = THROWAWAY_NOTICE;
-    if (holder !== ctx.userId && !aborted) {
+    if ((holder !== ctx.userId || owner && command.ownerCommandEnv) && !aborted) {
       const box = ctx.commandSandbox;
       const returned = await collectLentOutput(cwd, {
         runsDir: app.runsDir, runId, sandboxed: !!box, privateTmp: box?.workspace.privateTmp ?? box?.own?.plan.privateTmp,
@@ -313,7 +314,7 @@ async function ownerRun(ctx: Caller, entry: Entry, args: string[], display: stri
   isolated: boolean, last: Execution | undefined, reason: keyof typeof REASON_TEXT, why: string, text: string,
   next?: { resource: string; live: () => boolean; eligible: () => boolean }) {
   const { app, runId, userId: requester } = ctx, { method, command } = entry, { kind } = method, name = userName(app, requester);
-  if (!isolated) {
+  if (!isolated && !command.ownerCommandEnv) {
     // The command runs right after this answer, in the owner's environment this run already has.
     if (eligible() && !runSignal.aborted) noteOperationFactHit(app, runId, ctx.operation ?? null);
     const detail = { runId, holder: OWNER, command: command.name, argsHash: digest(args), resource: commandResource(command, args) ?? null, reason: why };
@@ -565,6 +566,16 @@ export async function credentialExecution(ctx: ToolContext, entry: Entry, args: 
   const facts = collectCredentialFacts(caller, entry, args, checked, executor, retryDenied, retryUnknown);
   const fullDisplay = [command.name, ...commandWords(args)].join(" ");
   const display = checked.read && checked.declared ? [command.name, ...checked.declared.subcommand ?? []].join(" ") : fullDisplay;
+  // A wrapper without an executor cannot receive credentials. Collect this read in the host
+  // instead, using the same isolated directory and output handoff as a loan.
+  if (facts.caller === "owner" && command.ownerCommandEnv && checked.read && facts.lendable && !executor && !ctx.commandSandbox &&
+      !retryDenied && !retryUnknown && reportable(ctx) && ctx.commandHomeUser === requester && !actingAs(runId)) {
+    const ran = await runWith(caller, entry, args, requester, live, runSignal);
+    if (!ran || ran === "unavailable") return { decision: "deny" as const, message: "无法用当前账号在隔离目录执行这条查询" };
+    if (ran.aborted) return { execution: ran.execution };
+    const result = await credentialOutcome(app, requester, runId, { command: command.name, args, code: ran.execution.code, output: ran.output });
+    return { execution: ran.execution, notice: result.notice };
+  }
   let applyUrl: string | null | undefined;
   for (;;) {
     const route = routeCredentialCall(facts);

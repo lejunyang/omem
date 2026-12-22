@@ -244,13 +244,14 @@ export async function judgeCredential(app: App, method: CredentialMethod, judge:
   }
 }
 
+export const commandLoginProvider = (holder: string, command: CredentialCommand) => holder === OWNER ? command.ownerCommandEnv : command.memberCommandEnv;
 /** Resolve a trusted command's login only for its selected holder, immediately before spawn. */
-export async function memberCommandLogin(app: App, holder: string, method: CredentialMethod | undefined, command: CredentialCommand | undefined, argv: readonly string[], signal: AbortSignal) {
-  const supply = command?.memberCommandEnv;
-  if (!supply || holder === OWNER) return {};
-  const live = () => method && !signal.aborted && !method.signal.aborted && activeUser(findUser(app, holder)) && usableCredential(app, holder, method.kind);
+export async function commandLogin(app: App, holder: string, method: CredentialMethod, command: CredentialCommand, argv: readonly string[], signal: AbortSignal) {
+  const supply = commandLoginProvider(holder, command);
+  if (!supply) return {};
+  const live = () => !signal.aborted && !method.signal.aborted && activeUser(findUser(app, holder)) && availableLogin(app, holder, method.kind);
   try {
-    if (!method || !live()) throw new Error();
+    if (!live()) throw new Error();
     const values = await timed(method, 3000, timeout => {
       const both = AbortSignal.any([timeout, signal]);
       return untilAbort(both, () => supply(context(app, holder, method, both, "check"), argv));
