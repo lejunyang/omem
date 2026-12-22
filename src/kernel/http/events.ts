@@ -5,7 +5,7 @@ import type { App, AppEvent } from "../../core/app.ts";
 import { one } from "../../core/db.ts";
 import { can, canAccessRun, canReadRun, resourceSpace } from "../identity/permissions.ts";
 import { canReadConversation, OWNER } from "../../core/users.ts";
-import { runKeptFrom, visibleRunEvent } from "../agent/run/run-writes.ts";
+import { liveKept, visibleRunEvent } from "../agent/run/run-writes.ts";
 import { who } from "./request.ts";
 
 export function registerEventRoutes(server: FastifyInstance, app: App) {
@@ -50,13 +50,13 @@ export function registerEventRoutes(server: FastifyInstance, app: App) {
       app.events.off("event", listener);
     });
     const runFilter = (req.query as { run?: string }).run;
-    const shown = eventFilter(who(req));
+    const shown = eventFilter(who(req)), keptFrom = liveKept(app, who(req));
     const listener = (e: AppEvent) => {
       // omem's own events for rules (rules/omem-events.ts) stay in the process.
       if (e.type === "omem") return;
       if (runFilter && !("runId" in e && e.runId === runFilter)) return;
       if (!shown(e)) return;
-      const kept = e.type === "run-event" && runKeptFrom(app, who(req), e.runId);
+      const kept = e.type === "run-event" && keptFrom(e.runId, e.event);
       if (e.type === "run-event" && (kept || !unrestricted(who(req)))) {
         const kind = one<{kind:string}>(app.db,"select kind from runs where id=?",e.runId)?.kind;
         const showReview = kind !== "code" && kind !== "review" || canAccessRun(app, who(req), e.runId, "code.review.view");
