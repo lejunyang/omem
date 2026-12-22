@@ -1,7 +1,7 @@
 import type { App } from "../../../../core/app.ts";
 import { all, one, run, setKv, withinTx } from "../../../../core/db.ts";
 import { json } from "../../../../core/util.ts";
-import { upsertSource } from "../../../../context/sources/store.ts";
+import { deleteSourceInTransaction, upsertSource } from "../../../../context/sources/store.ts";
 import { invalidateRecalledLines } from "../../../../context/sources/links/recall-lines.ts";
 import { withoutOpenIds } from "../identity/open-id.ts";
 
@@ -42,8 +42,11 @@ export function larkResourceRecalled(app: App, id: string): boolean {
 export function recallLarkMaterial(app: App, chatId: string, messageId: string): void {
   if (!chatId || !messageId || !/^[\w-]+$/.test(chatId) || !/^[\w-]+$/.test(messageId)) return;
   const uri = `lark:${chatId}`;
+  const retired: { id: string; spaceId: string }[] = [];
   withinTx(app.db, () => {
     setKv(app.db, key(chatId, messageId), "1", false);
+    retired.push(...retireAttachments(app, chatId, messageId));
+    scrubConversation(app, chatId, messageId);
     run(app.db, `update lark_messages set content=?, msg_type='text', raw_content=null, resources='{}', mentions='[]', reactions='[]', parent_id=null
       where chat_id=? and message_id=? and (content!=? or msg_type!='text' or raw_content is not null or resources!='{}' or mentions!='[]' or reactions!='[]' or parent_id is not null)`,
       RECALLED, chatId, messageId, RECALLED);
@@ -85,4 +88,40 @@ export function recallLarkMaterial(app: App, chatId: string, messageId: string):
       invalidateRecalledLines(app, id, s.space_id, changed, withdrawn);
     }
   });
+  for (const s of retired) app.emit({ type: "changed", entity: "source", id: s.id, spaceId: s.spaceId });
+}
+
+/**
+ * Attachments imported as materials of their own: the ids the message row names (read before its
+ * resources are cleared) and copies whose address carries this message. A material another live
+ * message still names (the same file name posted twice) stays. Tombstones keep old citations
+ * explaining themselves; their saved quotes of the withdrawn file are dropped.
+ */
+function retireAttachments(app: App, chatId: string, messageId: string) {
+  const row = one<{ resources: string }>(app.db, "select resources from lark_messages where chat_id=? and message_id=?", chatId, messageId);
+  const ids = new Set(Object.values(json<Record<string, { sourceId?: string }>>(row?.resources, {})).map(r => r?.sourceId).filter((v): v is string => typeof v === "string" && !!v));
+  const prefix = `lark:${chatId}/${messageId}/`;
+  for (const r of all<{ id: string }>(app.db, "select id from sources where uri>=? and uri<? and deleted_at is null", prefix, prefix + "\uffff")) ids.add(r.id);
+  const out: { id: string; spaceId: string }[] = [];
+  for (const id of ids) {
+    const s = one<{ space_id: string }>(app.db, "select space_id from sources where id=? and deleted_at is null", id);
+    if (!s) continue;
+    const shared = one(app.db, `select 1 from lark_messages m, json_each(m.resources) r
+      where not (m.chat_id=? and m.message_id=?) and json_extract(r.value,'$.sourceId')=? limit 1`, chatId, messageId, id);
+    if (shared) continue;
+    deleteSourceInTransaction(app, id);
+    run(app.db, "update cite_anchors set quote='', quote_hash='', snapshot=null where source_id=?", id);
+    out.push({ id, spaceId: s.space_id });
+  }
+  return out;
+}
+
+/**
+ * The bot's own conversation stored the question as the person sent it (inbox.ts `externalId`).
+ * Later turns of that conversation read it back, so it gets the same placeholder as the material.
+ */
+function scrubConversation(app: App, chatId: string, messageId: string) {
+  run(app.db, `update messages set text=? where role='user' and text!=? and json_extract(meta,'$.externalId')=?
+    and conversation_id in (select id from conversations where external_id=? or substr(external_id,1,?)=?)`,
+    RECALLED, RECALLED, messageId, chatId, chatId.length + 1, chatId + "#");
 }
