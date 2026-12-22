@@ -107,6 +107,7 @@ export function answerNote(app: App, runId: string | null) {
  *   and only the people a card names may act on it.
  */
 export type Inbound = {
+  tenantKey?: string;
   chatId: string;
   chatType: "p2p" | "group";
   messageId: string;
@@ -290,4 +291,24 @@ export function kv(app: App, key: string, value?: string) {
   if (value === undefined) return one<{ value: string }>(app.db, "select value from kv where key = ?", key)?.value;
   setKv(app.db, key, value);
   return value;
+}
+
+/**
+ * A message in a chat's main stream became the root of a topic (/topic, a work topic, a rule's agent
+ * answering under it). A conversation of that main stream still pointing at it would reply to it later,
+ * and in Feishu a reply to a topic's root lands in that topic: a wake-up, a delegation's result or a
+ * meeting's conclusion went into a topic meant for something else. Those conversations stop pointing at
+ * it, so their next post goes to the chat itself. The conversation (or run) that opened the topic keeps
+ * it: its answer belongs there (a coding progress card opens a topic under the request).
+ */
+export function releaseTopicRoot(app: App, chatId: string, root: string, by: { conversationId: string | null; runId: string | null }) {
+  const opener = by.conversationId ?? (by.runId ? (one<{ c: string | null }>(app.db, "select json_extract(input, '$.conversationId') c from runs where id = ?", by.runId)?.c ?? null) : null);
+  run(
+    app.db,
+    "update conversations set settings = json_remove(settings, '$.lastMessageId') where external_id = ? and status = 'active' and json_extract(settings, '$.lastMessageId') = ? and (? is null or id != ?)",
+    chatId,
+    root,
+    opener,
+    opener,
+  );
 }

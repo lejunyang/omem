@@ -49,7 +49,7 @@ export async function startProgress(app: App, at: { chatId?: string; messageId: 
   } catch {}
   // The turn already spoke on a card of its own: that one is the status card too.
   const spoken = turnCard(app, runId);
-  const sent = spoken ? { messageId: spoken } : await sendLark({ replyTo: at.messageId, inThread: at.inThread, purpose: "progress", runId }, { card: buildCard({
+  const sent = spoken ? { messageId: spoken } : await sendLark({ chatId: at.chatId, replyTo: at.messageId, inThread: at.inThread, purpose: "progress", runId }, { card: buildCard({
     title: "处理中", color: "wathet", blocks: [{ markdown: "思考气泡暂不可用，任务仍在处理。完成后这里显示结果。" }, { note: `id ${runId}` }],
   }) });
   if (!spoken) setTurnCard(app, runId, sent.messageId);

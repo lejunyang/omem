@@ -1,8 +1,10 @@
+import { recalledRun } from "./recall-mark.ts";
 import { currentBot } from "../bot-context.ts";
 import { larkClientFor } from "../messages/lark-send.ts";
 import type { App } from "../../../../core/app.ts";
 import { setRunOutput } from "../../../../kernel/agent/run/runs.ts";
 import type { EventEmitter } from "node:events";
+import { recordLarkSent } from "./lark-feedback.ts";
 import { one, run } from "../../../../core/db.ts";
 
 /**
@@ -42,6 +44,8 @@ type State = {
   reasoningClosed: Set<string>;
   disabled: boolean;
   pumping: boolean;
+  afterPump?: () => void;
+  recalling?: Promise<string | undefined>;
   queued: boolean;
   /** The bot whose app posts this bubble. */
   bot: string;
@@ -354,7 +358,7 @@ async function tolerant(st: State, request: Promise<unknown>) {
 }
 
 async function pump(app: App, runId: string, st: State) {
-  if (st.pumping || st.disabled || st.settled) return;
+  if (st.pumping || st.disabled || st.settled || st.recalling) return;
   st.pumping = true;
   try {
     if (st.discard) {
@@ -371,6 +375,11 @@ async function pump(app: App, runId: string, st: State) {
     if (!st.cotId) {
       await createBubble(st);
       rememberOpen(app, runId, st);
+      if (st.messageId && app.db) {
+        try { recordLarkSent(app, { messageId: st.messageId, chatId: st.chatId, runId, bot: st.bot, purpose: "progress" }); }
+        catch (e) { console.warn(`[omem] 记录飞书思考气泡失败：${(e as Error).message}`); }
+      }
+      if (st.recalling) return;
     }
     // Input can change during any awaited batch. Drain it before deciding whether to finish.
     do {
@@ -382,6 +391,7 @@ async function pump(app: App, runId: string, st: State) {
       const evs = eventsFor(st);
       if (evs.length) {
         await tolerant(st, append(st, evs));
+        if (st.recalling) return;
         st.proven = true;
         rememberOpen(app, runId, st);
       }
@@ -398,6 +408,7 @@ async function pump(app: App, runId: string, st: State) {
       cotLog(st, "settled", { outcome: st.finish });
     }
   } catch (e) {
+    if (st.recalling) return; // The recall already owns finishing/deleting this bubble.
     st.disabled = true;
     const error = errorInfo(e);
     // Delivery failure is not task failure. Recall the broken presentation instead of marking
@@ -415,6 +426,8 @@ async function pump(app: App, runId: string, st: State) {
     cotLog(st, "disabled", { ...error, cooldownMs }, true);
   } finally {
     st.pumping = false;
+    st.afterPump?.();
+    st.afterPump = undefined;
     if ((st.settled || st.disabled) && st.cotId) forgetOpen(app, runId);
     if (st.settled || st.disabled) release(runId, st);
     else if (st.dirty) schedule(app, runId, st);
@@ -516,6 +529,10 @@ function follow(app: App) {
 export async function closeStaleBubbles(app: App) {
   for (const [runId, b] of Object.entries(openBubbles(app))) {
     if (states.has(runId)) continue;
+    if (markedForRecall(app, runId, b.bot, b.chatId)) {
+      await recallCot(app, runId, b.bot, b.chatId);
+      continue;
+    }
     const r = runState(app, runId);
     if (r && (r.status === "queued" || r.status === "running")) {
       schedule(app, runId, adopt(app, runId, b, true), 0);
@@ -547,7 +564,7 @@ function release(runId: string, st: State) {
 }
 
 function schedule(app: App, runId: string, st: State, delay = 700) {
-  if (st.disabled || st.settled || st.closing) return;
+  if (st.disabled || st.settled || st.closing || st.recalling) return;
   st.dirty = true;
   if (st.pumping || st.queued || (st.deferred && !st.finish && !st.discard)) return;
   st.queued = true;
@@ -564,6 +581,7 @@ export function startCot(app: App, runId: string, at: { chatId: string; originMe
   // The bubble belongs to the bot of the conversation it shows (lark.bots), the current one by default.
   const bot = at.bot ?? currentBot();
   // A bubble taken over after a restart: the turn's own progress claims it and routes its events from now on.
+  if (recalledRun(app, runId)) return false;
   const held = states.get(runId);
   if (held?.adopted && !held.settled && !held.disabled) {
     held.adopted = false;
@@ -697,4 +715,44 @@ export async function endCot(app: App, runId: string, opts: { ok: boolean; quiet
   });
   finishCot(app, runId, opts.ok, opts.quiet);
   await done;
+}
+
+function markedForRecall(app: App, runId: string, bot: string, chatId: string) {
+  const mark = recalledRun(app, runId);
+  return mark?.bot === bot && mark.chatId === chatId;
+}
+
+export function activeCotMessage(app: App, runId: string, bot: string, chatId: string) {
+  const st = states.get(runId) ?? openBubbles(app)[runId];
+  if (st?.bot === bot && st.chatId === chatId) return st.messageId;
+}
+
+/** Finish a spinning bubble before deleting it; an in-flight create may still return its ID. */
+export async function recallCot(app: App, runId: string, bot: string, chatId: string): Promise<string | undefined> {
+  let st = states.get(runId);
+  if (!st) {
+    const b = openBubbles(app)[runId];
+    if (!b || b.bot !== bot || b.chatId !== chatId) return;
+    st = adopt(app, runId, b, false);
+  }
+  if (st.bot !== bot || st.chatId !== chatId) return;
+  const bubble = st;
+  bubble.recalling ??= (async () => {
+    if (bubble.pumping) await new Promise<void>((resolve) => { bubble.afterPump = resolve; });
+    const id = bubble.messageId;
+    try {
+      if (!id || bubble.disabled) return;
+      if (bubble.cotId && !bubble.settled) {
+        try { await api(bubble, "complete", "POST", `/open-apis/im/v1/message_cot/complete/${encodeURIComponent(bubble.cotId)}`, {}, { message_id: id, reason: "error" }); } catch {}
+      }
+      await api(bubble, "recall", "DELETE", `/open-apis/im/v1/messages/${encodeURIComponent(id)}`, undefined);
+      return id;
+    } catch { /* api logged the failure; the ordinary recall path can retry. */ }
+    finally {
+      bubble.settled = true;
+      forgetOpen(app, runId);
+      release(runId, bubble);
+    }
+  })();
+  return bubble.recalling;
 }

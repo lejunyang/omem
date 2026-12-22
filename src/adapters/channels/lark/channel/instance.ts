@@ -11,7 +11,7 @@ import { LARK_SUGGESTION_FALLBACK_MS } from "../../../../kernel/asks/asks.ts";
 import type { ChannelInstance, ChatAddress, SendMeta, SentRef } from "../../../../kernel/channels/contract.ts";
 import { currentBot, withBot } from "../bot-context.ts";
 import type { BotRef } from "../bot/lark-bots.ts";
-import { markLarkSent, ownerReactionsSeen, type SentPurpose } from "../cards/lark-feedback.ts";
+import { markLarkSent, ownerReactionsSeen } from "../cards/lark-feedback.ts";
 import { releaseDeferredAsks, type larkAskParts } from "../cards/lark-asks.ts";
 import { setTurnCard, startProgress, turnCard } from "../cards/lark-progress.ts";
 import { larkActor } from "../lark-cli.ts";
@@ -38,7 +38,7 @@ export function larkChannelInstance(app: App, bot: BotRef, parts?: ReturnType<ty
   // `asCaller` on the main instance names no bot: sendLark posts as the bot in the async context.
   const botFor = (meta: SendMeta) => meta.asCaller && bot === "main" ? undefined : bot;
   const target = (to: ChatAddress, meta: SendMeta = {}): Target => {
-    const own = { bot: botFor(meta), runId: meta.runId, conversationId: meta.conversationId, purpose: meta.purpose as SentPurpose | undefined,
+    const own = { bot: botFor(meta), runId: meta.runId, conversationId: meta.conversationId, purpose: meta.purpose as Target["purpose"],
       ...(meta.dedupeKey ? { uuid: meta.dedupeKey } : {}) };
     // A reply to the message itself: no chat id, so the message places it, its @names and a recalled one's fallback.
     if (to.underMessage && to.replyTo) return { replyTo: to.replyTo, inThread: to.underMessage.inThread !== false, ...own };

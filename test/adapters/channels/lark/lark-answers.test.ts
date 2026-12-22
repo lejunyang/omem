@@ -2,7 +2,8 @@ import { existsSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { afterAll, describe, expect, it, vi } from "vitest";
-import { createRun, getRun } from "../../../../src/kernel/agent/run/runs.ts";
+import { createAsk, getAsk } from "../../../../src/kernel/asks/asks.ts";
+import { __testHandlers, createRun, getRun } from "../../../../src/kernel/agent/run/runs.ts";
 import { saveAgentSpec } from "../../../../src/kernel/agent/prompt/specs.ts";
 import { createThread, setChatSettings, updateThread } from "../../../../src/kernel/agent/session/threads.ts";
 import { setOwnerInChatForTests } from "../../../../src/adapters/channels/lark/bot/lark-guest.ts";
@@ -13,7 +14,7 @@ import { newId } from "../../../../src/core/util.ts";
 import { one, run } from "../../../../src/core/db.ts";
 import { setupLarkBot } from "../../../../src/adapters/channels/lark/bot/lark-bot.ts";
 import { setCotSdk } from "../../../../src/adapters/channels/lark/cards/lark-cot.ts";
-import { setLarkBotClient } from "../../../../src/adapters/channels/lark/messages/lark-send.ts";
+import { sendLark, setLarkBotClient } from "../../../../src/adapters/channels/lark/messages/lark-send.ts";
 import { boot } from "../../../../src/main.ts";
 import { readyHome, testLarkConfig } from "../../../helpers.ts";
 
@@ -21,13 +22,14 @@ const fake = (id: string, env: Record<string, string>) => ({ id, transport: "acp
 
 type Reply = { to: string; inThread: boolean; content: string };
 /** The bot's SDK client: records replies; any other call answers with an empty success. */
-function fakeClient(replies: Reply[]) {
+function fakeClient(replies: Reply[], deleted: string[] = []) {
   const overrides: Record<string, (...a: any[]) => Promise<unknown>> = {
     request: async (o: { url: string }) => (o.url.includes("/bot/v3/info") ? { bot: { open_id: "ou_bot", app_name: "助手" } } : { code: 0, data: {} }),
     "im.message.reply": async ({ path, data }: any) => {
       replies.push({ to: path.message_id, inThread: !!data.reply_in_thread, content: data.content });
       return { code: 0, data: { message_id: `om_reply_${replies.length}` } };
     },
+    "im.message.delete": async ({path}: any) => { deleted.push(path.message_id); return { code: 0 }; },
     "im.messageReaction.create": async () => ({ code: 0, data: { reaction_id: "r1" } }),
     // A PNG header: enough for the importer to take it as an image.
     "im.messageResource.get": async () => ({ writeFile: async (file: string) => writeFileSync(file, Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a])) }),
@@ -85,7 +87,8 @@ describe("answers in groups and where thinking bubbles go", async () => {
       return { code: 0, data: {} };
     },
   });
-  const bot = await setupLarkBot(app, "main", fakeClient(replies));
+  const deleted: string[] = [];
+  const bot = await setupLarkBot(app, "main", fakeClient(replies, deleted));
   afterAll(() => {
     vi.restoreAllMocks();
     setCotSdk(null);
@@ -98,6 +101,67 @@ describe("answers in groups and where thinking bubbles go", async () => {
     await bot.settled();
   };
   const answerTo = (id: string) => replies.find((r) => r.to === id);
+
+  it("withdrawal stops only the request started by this message, including its children and posts", async () => {
+    const chat = "oc_withdraw", id = "om_request", sender = "ou_owner";
+    const recall = (message_id: string, chat_id = chat) => bot.recalled({ chat_id, message_id });
+    const ask = __testHandlers.get("ask")!;
+    let started: (() => void) | undefined;
+    const ready = new Promise<void>(ok => { started = ok; });
+    let runId = "";
+    __testHandlers.set("ask", async ctx => {
+      if (!ctx.run.title.includes("撤回这项任务")) return ask(ctx);
+      runId = ctx.run.id;
+      started!();
+      if (!ctx.signal.aborted) await new Promise<void>(ok => ctx.signal.addEventListener("abort", () => ok(), { once: true }));
+      return { answer: "不应补发到群里" };
+    });
+    try {
+      await bot.message(event({ id, chat, sender, topic: "omt_shared", text: "撤回这项任务" }));
+      const settled = bot.settled();
+      await ready;
+      const later = new Date(Date.now()+600_000).toISOString();
+      const child = createRun(app, { kind: "agent", userId: "owner", title: "有关的任务", parentId: runId, notBefore: later });
+      const other = createRun(app, { kind: "ask", userId: "owner", title: "同话题的另一轮", lane: getRun(app, runId).lane, notBefore: later });
+      const askCard = createAsk(app, { runId, userId: "owner", question: "等确认", context: { noCard:true } });
+      const post = await sendLark({chatId: chat, runId}, {text:"正在处理"});
+      const sibling = await sendLark({chatId: chat, runId:other.id}, {text:"另一轮还在处理"});
+      await bot.recalled({ chat_id: chat, message_id: id, app_id:"cli_other" });
+      await bot.recalled({ chat_id: chat, message_id: id, tenant_key:"tenant_other" });
+      await recall(id, "oc_another_chat");
+      await recall("om_another_message");
+      expect(getRun(app, runId).status).toBe("running");
+      await recall(id);
+      await settled;
+      expect(getRun(app, runId).status).toBe("cancelled");
+      expect(getRun(app, child.id).status).toBe("cancelled");
+      expect(getAsk(app, askCard.id).status).toBe("cancelled");
+      await recall(id);
+      expect(deleted.filter(x => x === post.messageId)).toHaveLength(1);
+      expect(getRun(app, other.id).status).toBe("queued");
+      expect(createRun(app, { kind:"agent", userId:"owner", title:"迟到的子任务", parentId:child.id, notBefore:later }).status).toBe("cancelled");
+      expect(deleted).toContain(post.messageId);
+      expect(deleted).not.toContain(sibling.messageId);
+      expect(deleted).not.toContain(id);
+      expect(replies.filter(r => r.to === id && /不应补发|已停止/.test(r.content))).toEqual([]);
+      await recall("om_recall_first");
+      await send(event({ id:"om_recall_first", chat, sender, text:"先收到撤回，不应启动" }));
+      expect(one(app.db,"select 1 from runs where title like '%先收到撤回，不应启动%'")).toBeUndefined();
+    } finally {
+      __testHandlers.set("ask", ask);
+    }
+  }, 30_000);
+
+  it("does not retract a completed answer when the triggering mention is later withdrawn", async () => {
+    const chat = "oc_recall_late", id = "om_done_recall";
+    await send(event({ id, chat, text:"已经完成的提问", sender:"ou_owner" }));
+    const row = one<{ id:string; status:string }>(app.db, "select r.id,r.status from messages m join runs r on r.id=m.run_id where json_extract(m.meta,'$.externalId')=?", id)!;
+    expect(row.status).toBe("done");
+    const before = deleted.length;
+    await bot.recalled({message_id:id, chat_id:chat});
+    expect(deleted.length).toBe(before);
+    expect(getRun(app, row.id).output.larkRecall).toBeUndefined();
+  }, 30_000);
 
   it("@s whoever asked in a group, a colleague in guest mode too, but not the owner in the private chat", async () => {
     await send(event({ id: "om_owner_group", chat: "oc_team", text: "查一下上次的发布记录", sender: "ou_owner" }));
