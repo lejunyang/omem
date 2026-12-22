@@ -1,3 +1,4 @@
+import type { CapabilityDefinition } from "../modules/manifest.ts";
 import { modules, onModuleSync } from "../modules/sync.ts";
 import type { App } from "../../core/app.ts";
 import { all, one } from "../../core/db.ts";
@@ -14,12 +15,16 @@ const settingsDefinitions = Object.fromEntries(sections.flatMap(section =>
 
 const coreDefinitions = {
   ...settingsDefinitions,
+  "settings.members.view": ["global", "查看成员设置", "查看成员配置和登录方式；不开放成员名单、邀请和权限管理"],
+  "settings.members.edit": ["global", "修改成员设置", "修改可委派的成员配置；不能借此管理成员、修改登录方式或主人专属设置"],
+  "sources.digest": ["space", "整理已有材料", "在获准的空间内整理已经采集的材料，不含导入和修改其他空间", { denyOnMirror: true }],
+  "schedules.run": ["global", "立即执行实例定时任务", "手动触发实例的定时任务；不同于运行自己的任务", { explicitOnly: true }],
   "work.view": ["space", "看工作线", "看本人的工作线、变化和下一步"],
   "items.view": ["space", "看事项", "看共享空间里其他人的事项和进展"],
-  "items.operate": ["space", "更新进展", "更新自己事项的状态和进展"],
-  "items.edit": ["space", "改事项", "新建事项，编辑自己的事项内容、材料、业务对象和上级事项"],
+  "items.operate": ["space", "更新进展", "更新自己事项的状态和进展", { denyOnMirror: true }],
+  "items.edit": ["space", "改事项", "新建事项，编辑自己的事项内容、材料、业务对象和上级事项", { denyOnMirror: true }],
   "sources.view": ["space", "看材料", "阅读有权访问的文档和其他材料"],
-  "sources.edit": ["space", "改材料", "导入、标注、调整单份材料的关注程度及编辑可读材料"],
+  "sources.edit": ["space", "改材料", "导入、标注、调整单份材料的关注程度及编辑可读材料", { denyOnMirror: true }],
   "search.use": ["space", "检索", "在可读空间里搜索"],
   "wiki.view": ["space", "看知识页", "阅读空间的知识页"],
   "memories.view": ["space", "看记忆", "查看空间的记忆"],
@@ -28,7 +33,7 @@ const coreDefinitions = {
   "rules.view": ["global", "看规则", "查看全局规则和可读空间的规则"],
   "rules.edit": ["global", "改规则", "新建、编辑和删除规则"],
   "flows.view": ["space", "看流程", "查看流程定义、实例和看板"],
-  "flows.operate": ["space", "推进流程", "推进自己的流程实例"],
+  "flows.operate": ["space", "推进流程", "推进自己的流程实例", { denyOnMirror: true }],
   "runs.view": ["space", "看运行", "阅读可见范围内的运行记录"],
   "runs.operate": ["space", "操作运行", "停止或重试获准操作的运行，删除相应运行的产物"],
   "code.work.view": ["space", "看编码", "查看编码交办、各轮和修改项"],
@@ -38,38 +43,22 @@ const coreDefinitions = {
   "profiles.proposals.decide": ["global", "决定档案改动提议", "收到复盘提的提示词和设置改动及到期提醒，在提议详情里看这一条的前后差异、提议人和理由，采纳或不采纳；档案的其他正文和学习历史仍只给本人"],
   "ask.send": ["global", "提问", "在自己的对话里向助手提问"],
   "notifications.view": ["global", "看通知", "阅读发给自己的通知"],
-  "metrics.view": ["space", "看指标", "查看空间里的指标和变化"],
+  "metrics.view": ["space", "看指标", "查看项目或业务指标和变化；不是助手运行次数和 Token 统计"],
   "remote.view": ["global", "看远程会话", "看授权给他的远程会话"],
   "remote.operate": ["global", "操作远程会话", "操作授权给他的远程会话"],
   "remote.devices": ["global", "使用插件设备", "在远程页从向成员开放的设备池里选设备、操作和归还。不能连接服务机上的手机或手填 ADB 地址"],
   "remote.browser": ["global", "用自己的远程浏览器", "在远程页开自己的浏览器、保存自己的登录配置；不能连桌面，也访问不了运行 omem 的机器上的地址"],
-  "settings.members": ["global", "管理成员权限", "修改成员的预设和能力覆盖"],
+  "settings.members": ["global", "管理成员权限", "查看成员名单和邀请，管理普通成员及自己有权分配的能力；创建角色和修改登录身份仍限主人"],
   "listen.own":["global", "观察自己的群", "建自己的关注：看自己采集的群和机器人也在的群，按他自己的身份和本人给的 AI 账号来源分诊和处理，回复只出草稿给他确认"],
   "skills.own": ["global", "建自己的技能", "建只进他自己运行的个人技能（说明文字和参考资料，不带脚本），可以提给团队；别的成员看不到，本人看得到"],
 } as const;
 /** Modules augment this interface with their declared capability keys. */
 export interface ModuleCapabilities {}
 export type Capability = keyof typeof coreDefinitions | keyof ModuleCapabilities;
-type Definition = readonly ["global" | "space", string, string];
-const definitions: Record<string, Definition> = { ...coreDefinitions };
-const declaredDefinitions = new Map<string, Definition>(Object.entries(coreDefinitions));
+const definitions: Record<string, CapabilityDefinition> = { ...coreDefinitions };
+const declaredDefinitions = new Map<string, CapabilityDefinition>(Object.entries(coreDefinitions));
 export const capabilityKeys = Object.keys(definitions) as Capability[];
 const moduleKeys = new Set<string>();
-onModuleSync((enabled) => {
-  declaredDefinitions.clear();
-  for (const [key, value] of Object.entries(coreDefinitions)) declaredDefinitions.set(key, value);
-  for (const m of modules()) for (const [key, value] of Object.entries(m.capabilities ?? {})) {
-    if (!key.startsWith(`${m.id}.`)) throw new Error(`模块 ${m.id} 的权限项必须以 ${m.id}. 开头：${key}`);
-    declaredDefinitions.set(key, value);
-  }
-  for (const key of moduleKeys) delete definitions[key];
-  moduleKeys.clear();
-  for (const m of enabled) for (const [key, value] of Object.entries(m.capabilities ?? {})) {
-    definitions[key] = value;
-    moduleKeys.add(key);
-  }
-  capabilityKeys.splice(0, capabilityKeys.length, ...Object.keys(definitions) as Capability[]);
-});
 export const isCapability = (key: string): key is Capability => Object.hasOwn(definitions, key);
 /**
  * Who decides the prompt and settings changes reviews propose for the owner's profiles (src/context/profiles/proposals/deciders.ts):
@@ -82,11 +71,11 @@ export const declaredCapability = (key: string) => declaredDefinitions.get(key);
 /** A declared module capability that the current enabled set has removed. */
 export const disabledModuleCapability = (key: string) => !isCapability(key) && !!declaredCapability(key);
 export const globalCapability = (key: Capability) => definitions[key]?.[0] === "global";
-export const legacyCapabilities: Record<string, Capability[]> = {
+const coreLegacy: Record<string, Capability[]> = {
   "space.read": ["sources.view", "search.use", "wiki.view", "memories.view", "requirements.view", "designs.view", "flows.view", "metrics.view"],
   "source.write": ["sources.edit"],
   "memory.write": ["items.edit", "items.operate", "flows.operate"],
-  "agents.manage": ["rules.view", "rules.edit", "settings.assistant.view", "settings.assistant.edit", "settings.ai.view", "settings.ai.edit", "profiles.proposals.decide"],
+  "agents.manage": ["sources.digest", "schedules.run", "rules.view", "rules.edit", "settings.assistant.view", "settings.assistant.edit", "settings.ai.view", "settings.ai.edit", "profiles.proposals.decide"],
   "settings.manage": ["settings.ai.view", "settings.ai.edit", "settings.channels.view", "settings.channels.edit",
     "settings.knowledge.view", "settings.knowledge.edit", "settings.system.view", "settings.system.edit"],
   "code.delegate": ["code.work.view", "code.review.view"],
@@ -95,6 +84,30 @@ export const legacyCapabilities: Record<string, Capability[]> = {
   "desktop.control": ["settings.channels.view"],
   "users.manage": ["settings.members"],
 };
+export const legacyCapabilities: Record<string, Capability[]> = { ...coreLegacy };
+onModuleSync((enabled) => {
+  declaredDefinitions.clear();
+  for (const [key, value] of Object.entries(coreDefinitions)) declaredDefinitions.set(key, value);
+  for (const m of modules()) for (const [key, value] of Object.entries(m.capabilities ?? {})) {
+    if (!key.startsWith(`${m.id}.`)) throw new Error(`模块 ${m.id} 的权限项必须以 ${m.id}. 开头：${key}`);
+    if (declaredDefinitions.has(key)) throw new Error(`权限项重复：${key}`);
+    const [scope, , , policy] = value;
+    if ((policy?.legacySpacePermission || policy?.denyOnMirror) && scope !== "space")
+      throw new Error(`权限 ${key} 的空间策略只能用于空间能力`);
+    declaredDefinitions.set(key, value);
+  }
+  for (const key of moduleKeys) delete definitions[key];
+  moduleKeys.clear();
+  for (const p of Object.keys(legacyCapabilities)) delete legacyCapabilities[p];
+  Object.assign(legacyCapabilities, coreLegacy);
+  for (const m of enabled) for (const [key, value] of Object.entries(m.capabilities ?? {})) {
+    definitions[key] = value;
+    moduleKeys.add(key);
+    const legacy = value[3]?.legacySpacePermission;
+    if (legacy) legacyCapabilities[legacy] = [...(legacyCapabilities[legacy] ?? []), key as Capability];
+  }
+  capabilityKeys.splice(0, capabilityKeys.length, ...Object.keys(definitions) as Capability[]);
+});
 const personal: Capability[] = ["ask.send", "conversations.view", "notifications.view", "runs.operate"];
 function presetGrants(role: string, permissions: string[], cap: Capability) {
   if (role === "owner") return true;
@@ -102,6 +115,10 @@ function presetGrants(role: string, permissions: string[], cap: Capability) {
   if (assistKey(cap)) return false;
   // A role that lists the capability itself (a custom role, permissions.ts validPermissions).
   if (permissions.includes(cap)) return true;
+  const policy = definitions[cap]?.[3];
+  if (role === "observer" && (policy?.explicitOnly || policy?.observerDefault === false)) return false;
+  // Only capabilities named by an actually held legacy permission, never inferred from the preset.
+  if (policy?.explicitOnly) return permissions.some(p => legacyCapabilities[p.replace(/@\*$/, "")]?.includes(cap));
   if (cap === "agents.view") return role !== "observer";
   if (cap === "settings.members" && role === "admin") return true;
   if (cap === "remote.view" || cap === "remote.operate" || cap === "remote.browser") return permissions.includes(cap);
@@ -138,11 +155,13 @@ export function capabilityCatalog(app: App) {
   const presets = listRoles(app, "global");
   const assist = app.config.members.assist.defaults;
   return capabilityKeys.map(key => {
-    const [scope, name, description] = definitions[key];
+    const [scope, name, description, policy] = definitions[key];
     const split = key.lastIndexOf(".");
     const sw = assistKey(key);
-    const granted = sw ? presets.filter(r => r.id === "owner" || (assist[sw] && assistDefaultFor(r.id, "person"))) : presets.filter(r => presetGrants(r.id, r.permissions, key));
-    return { key, scope, name, description, area: key.slice(0, split), action: key === "settings.members" ? "manage" : key.slice(split + 1), presets: granted.map(r => r.id) };
+    const granted = sw ? presets.filter(r => r.id === "owner" || (assist[sw] && assistDefaultFor(r.id, "person"))) : presets.filter(r =>
+      presetGrants(r.id, r.permissions, key) || (key === "settings.members.view" && presetGrants(r.id, r.permissions, "settings.members")));
+    return { key, scope, name, description, assignment: sw ? "member-assist" as const : "role" as const,
+      explicitOnly: policy?.explicitOnly === true, area: key.slice(0, split), action: key === "settings.members" ? "manage" : key.slice(split + 1), presets: granted.map(r => r.id) };
   });
 }
 export type Override = { capability: Capability; scope_kind: "global" | "space"; scope_id: string; effect: "allow" | "deny" };
@@ -180,7 +199,8 @@ export function capabilityAccess(app: App, userId: string, targetSpace?: string 
       return shared && shared.kind !== "personal" && consultation.includes(shared.id) && legacyCapabilities["space.read"].includes(cap)
         ? "spaceRole" : null;
     }
-    if (byId.get(space ?? "")?.mirror && ["items.edit", "items.operate", "flows.operate", "sources.edit"].includes(cap)) return null;
+    const policy = definitions[cap][3];
+    if (policy?.denyOnMirror && byId.get(space ?? "")?.mirror) return null;
     if (preset === "owner") {
       const s = space && byId.get(space);
       if (!allSpaces && space && (!s || (s.kind === "personal" && s.owner_id !== userId))) return null;
@@ -205,10 +225,14 @@ export function capabilityAccess(app: App, userId: string, targetSpace?: string 
     if (sw) return app.config.members.assist.defaults[sw] && assistDefaultFor(preset, profile.kind) ? "preset" : null;
     if (presetCaps.has(cap) || (own && ["items.view", "runs.view"].includes(cap))) return "preset";
     // Personal spaces have an automatic manager membership, including for read-only observers.
-    if (!(preset === "observer" && byId.get(space ?? "")?.kind === "personal") && local.some(p => p === cap || legacyCapabilities[p]?.includes(cap))) return "spaceRole";
+    if (preset === "observer" && byId.get(space ?? "")?.kind === "personal") return null;
+    const legacyAllowed = preset !== "observer" || !(policy?.explicitOnly || policy?.observerDefault === false);
+    if (local.some(p => p === cap || (legacyAllowed && legacyCapabilities[p]?.includes(cap)))) return "spaceRole";
     return null;
   }
-  const range = (cap: Capability, own = false) => active && isCapability(cap) && allSpaces ? null : spaces.filter(s => source(cap, s.id, own)).map(s => s.id);
+  const hasMirror = spaces.some(s => s.mirror);
+  const range = (cap: Capability, own = false) => active && isCapability(cap) && allSpaces && !(hasMirror && definitions[cap][3]?.denyOnMirror)
+    ? null : spaces.filter(s => source(cap, s.id, own)).map(s => s.id);
   return { ...profile, overrides, source, range, spaces };
 }
 export const spacesWithCapability = (app: App, userId: string, cap: Capability) => capabilityAccess(app, userId).range(cap);
