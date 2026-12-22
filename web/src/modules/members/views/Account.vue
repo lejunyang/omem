@@ -17,12 +17,12 @@ import UiSegmented from "../../../ui/UiSegmented.vue";
 import ChipPicker from "../../../ui/ChipPicker.vue";
 import Skeleton from "../../../ui/Skeleton.vue";
 import HelpText from "../../../ui/HelpText.vue";
-import LarkDocExclusions from "../../intake/components/LarkDocExclusions.vue";
+import LarkMemberCapture from "../../intake/components/LarkMemberCapture.vue";
 import RunAsConsents from "../../rules/components/RunAsConsents.vue";
 import MonoLine from "../../../ui/MonoLine.vue";
 import { fmtTime, state, toast } from "../../../store";
 import { confirmDialog } from "../../../lib/dialog";
-import { featureOn as active, kindOn, moduleOn, hasCap, capAnywhere } from "../../../lib/caps";
+import { featureOn as active, moduleOn, hasCap, capAnywhere } from "../../../lib/caps";
 import { OTHERS, othersLabel, spaceOthersOptions, type Others } from "../../../lib/session-others";
 import { ownerCalled } from "../../../lib/owner-name";
 import { selfHint, SWITCH_LABEL, usesText, type AssistView } from "../lib/member-assist";
@@ -95,7 +95,7 @@ const notice = computed(() =>
 // Connected platforms (src/kernel/identity/connections/connections.ts): features turned on one at a time (an incremental authorization each).
 type Feature = { id: string; label: string; description: string; on?: boolean; paused?: boolean; lacking?: string[] };
 type ShareScope = "self" | "members" | "all";
-type Conn = { id: string; provider: string; label: string; accountName: string; status: "active" | "expired" | "error"; scopes: string[]; features: Feature[]; background: boolean; lastError: string | null; updatedAt: string; capture?: { group: boolean; p2p: boolean; docs: boolean }; sharing?: { scope: ShareScope; members: string[] } };
+type Conn = { id: string; provider: string; label: string; accountName: string; status: "active" | "expired" | "error"; scopes: string[]; features: Feature[]; background: boolean; lastError: string | null; updatedAt: string; capture?: Record<"group" | "p2p" | "docs" | "calendar" | "minutes", boolean>; sharing?: { scope: ShareScope; members: string[] } };
 type KeyField = { key: string; label: string; secret: boolean; optional: boolean; hint: string };
 type Available = { id: string; label: string; unavailable: string | null; group: string; docs: string; identity: boolean; credentials: KeyField[] | null; features: Feature[] };
 type Connections = { connections: Conn[]; available: Available[]; may: boolean; shareWith?: { id: string; name: string }[]; sharedWithMe?: { provider: string; owner: string; ownerName: string }[] };
@@ -158,8 +158,8 @@ async function useFeature(provider: string, f: Feature, on: boolean) {
     toast((e as Error).message, "error");
   }
 }
-/** Which Feishu chats omem saves in the background; granting the messages features alone saves nothing. */
-async function setCapture(patch: { group?: boolean; p2p?: boolean; docs?: boolean }) {
+/** What of their Feishu omem saves in the background; granting the messages features alone saves nothing. */
+async function setCapture(patch: Partial<NonNullable<Conn["capture"]>>) {
   try {
     conns.value = { ...conns.value!, ...(await put<{ connections: Conn[] }>("/api/auth/connections/lark/capture", patch)) };
     toast("已保存采集范围", "ok");
@@ -464,26 +464,7 @@ onMounted(() => Promise.all([load(), loadManaged(), loadConnections(), loadToken
             <button v-if="pendingOf(p).length > 1" class="btn ghost sm" :disabled="!conns?.may || !!p.unavailable" @click="pickAll(p)">{{ chosenOf(p).length === pendingOf(p).length ? "全不选" : "全选" }}</button>
           </div>
         </div>
-        <div v-if="p.id === 'lark' && connOf('lark')?.capture" class="stack tight capture">
-          <strong class="small">采集到 omem</strong>
-          <p v-if="kindOn('chats')" class="muted small">授权消息只让助手在你让它看时读。要把聊天保存到你的个人空间（之后能检索、整理），在这里打开；默认不采集。每次读最近活跃的 30 个会话，已经在共享空间里的群不再存一份。文档是你最近打开过的，连同它们链接的文档。</p>
-          <div v-if="kindOn('chats')" class="row wrap feature">
-            <div class="stack tight"><span>群聊</span><span class="muted small">{{ featureOn(connOf('lark')!, "messages") ? "你所在的群" : "先授权“群聊消息”" }}</span></div>
-            <span class="spacer" />
-            <UiCheckbox :model-value="connOf('lark')!.capture!.group" switch size="sm" :disabled="!featureOn(connOf('lark')!, 'messages')" aria-label="采集群聊" @change="(v) => setCapture({ group: v })" />
-          </div>
-          <div v-if="kindOn('chats')" class="row wrap feature">
-            <div class="stack tight"><span>单聊</span><span class="muted small">{{ featureOn(connOf('lark')!, "messages-p2p") ? "你和别人的私聊" : "先授权“单聊消息”" }}</span></div>
-            <span class="spacer" />
-            <UiCheckbox :model-value="connOf('lark')!.capture!.p2p" switch size="sm" :disabled="!featureOn(connOf('lark')!, 'messages-p2p')" aria-label="采集单聊" @change="(v) => setCapture({ p2p: v })" />
-          </div>
-          <div class="row wrap feature">
-            <div class="stack tight"><span>读过的文档</span><span class="muted small">{{ featureOn(connOf('lark')!, "docs") ? "你最近一周打开过的飞书文档" : "先授权“飞书文档”" }}</span></div>
-            <span class="spacer" />
-            <UiCheckbox :model-value="connOf('lark')!.capture!.docs" switch size="sm" :disabled="!featureOn(connOf('lark')!, 'docs')" aria-label="采集读过的文档" @change="(v) => setCapture({ docs: v })" />
-          </div>
-          <LarkDocExclusions v-if="featureOn(connOf('lark')!, 'docs')" :disabled="!connOf('lark')!.capture!.docs" />
-        </div>
+        <LarkMemberCapture v-if="p.id === 'lark' && connOf('lark')?.capture" :capture="connOf('lark')!.capture!" :granted="connOf('lark')!.features.filter((f) => f.on && !f.paused).map((f) => f.id)" @change="setCapture" />
         <div v-if="connOf(p.id)?.sharing" class="stack tight capture">
           <strong class="small">共享给成员</strong>
           <p class="muted small">没连{{ p.label }}的成员可以用你的连接读稿子、发评论；{{ p.label }}里显示的是你的名字，评论末尾会注明是谁让发的，每次写都记审计。</p>

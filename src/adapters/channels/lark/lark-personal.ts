@@ -7,18 +7,17 @@ import type { App } from "../../../core/app.ts";
 import { all, one, run } from "../../../core/db.ts";
 import { findSpace } from "../../../core/spaces.ts";
 import { json, now } from "../../../core/util.ts";
-import type { CapturePolicy } from "../../../core/config.ts";
 import { chatSettings } from "../../../kernel/agent/session/threads.ts";
 import { importFile, importUrl } from "../../../context/sources/import.ts";
 import { findSourceByUri, upsertSource } from "../../../context/sources/store.ts";
 import { larkCli } from "./lark-cli.ts";
 import { docSkipper } from "./docs/lark-doc-filter.ts";
 import { hostAccount } from "../../../kernel/identity/space-jobs.ts";
-import { persistChatMessages, isApp, keepResources, learnPeople, mentionIds, messageText, quotedMessages, timeMs, type LarkMessage, type ResourceRef } from "./messages/lark-messages.ts";
+import { groupForm, persistChatMessages, isApp, keepResources, learnPeople, mentionIds, messageText, quotedMessages, timeMs, type LarkMessage, type ResourceRef } from "./messages/lark-messages.ts";
 import { dispatchLarkMessages } from "./messages/dispatch.ts";
 import { groupUserCount, type ChannelEvent } from "../../../kernel/channels/events.ts";
 import { capturedUser } from "./auth/lark-readers-sync.ts";
-import { getSubscriptions, type ChatKind, type LarkChat, ownBotChat, listLarkChats, capturePolicyFor, setCapturePolicy, planBackfill, startBackfill, ownerOpenId } from "./personal/chats.ts";
+import { getSubscriptions, type ChatKind, type LarkChat, ownBotChat, listLarkChats, capturePolicyFor, setCapturePolicy, involves, kindSeen, wantsIngest, planBackfill, startBackfill, ownerOpenId } from "./personal/chats.ts";
 import { fetchMessages, cursor, saveCursor, newer, DOC_LINK } from "./personal/messages.ts";
 import { larkConfig } from "./module/config.ts";
 
@@ -79,9 +78,6 @@ export { hostCaptureSpace as chatSpace } from "../../../kernel/identity/capture-
 
 type CaptureCtx = { endMs: number; touched: Map<string, Set<string>>; owner?: string };
 
-/** Whether the ingest role should see this batch, given the chat's policy and whether the owner is in it. */
-const wantsIngest = (policy: CapturePolicy, involved: boolean) => policy === "ingest" || (policy === "involved" && involved);
-
 export async function capturedRuleMessage(app: App, chat: NonNullable<ChannelEvent["chat"]>, m: LarkMessage, owner?: string): Promise<ChannelEvent> {
   const senderId = m.sender?.id;
   const byOwner = !!owner && senderId === owner;
@@ -129,7 +125,8 @@ export async function captureChatNow(app: App, chatId: string, name: string) {
 async function captureChat(app: App, chat: LarkChat, c: CaptureCtx) {
   const { endMs, touched, owner } = c;
   const cfg = larkConfig(app).capture;
-  const policy = capturePolicyFor(app, chat);
+  const { userId } = hostAccount(app);
+  const policy = capturePolicyFor(app, chat, userId);
   if (policy === "skip") return 0;
   const prev = cursor(app, chat.chatId);
   const startMs = prev?.lastTime ?? endMs - cfg.lookbackHours * 3600_000;
@@ -158,7 +155,7 @@ async function captureChat(app: App, chat: LarkChat, c: CaptureCtx) {
         for (const m of got) m.thread_id = t;
         replies.push(...got);
         const inThread = [...got, ...known];
-        const ownerHere = !!owner && inThread.some((m) => m.sender?.id === owner || mentionIds(m).includes(owner));
+        const ownerHere = involves(inThread, owner);
         if (ownerHere || one(app.db, "select 1 from lark_cursors where chat_id = ? and involved = 1", key)) involvedThreads.add(t);
         threadCursors.push(() => saveCursor(app, key, chat.name, "thread", inThread, tc, { kind: "thread", involved: ownerHere }));
       } catch (e) {
@@ -168,11 +165,8 @@ async function captureChat(app: App, chat: LarkChat, c: CaptureCtx) {
     // omem's own bot speaks in chats too: its replies and cards are omem's output, not material.
     const ownApp = larkConfig(app).appId;
     const messages = [...fresh, ...replies].filter((m) => !(ownApp && m.sender?.id === ownApp)).sort((a, b) => timeMs(a.create_time) - timeMs(b.create_time));
-    // A p2p chat whose other side only ever speaks as an app is a bot chat (notifications), whatever the listing said.
-    let kind = chat.kind;
-    const others = messages.filter((m) => m.sender?.id !== owner && m.msg_type !== "system");
-    if (kind === "p2p" && others.length && others.every(isApp)) kind = "bot";
-    const involved = !!owner && messages.some((m) => m.sender?.id === owner || mentionIds(m).includes(owner) || (m.thread_id && involvedThreads.has(m.thread_id)));
+    const kind = kindSeen(chat.kind, messages, owner);
+    const involved = involves(messages, owner, involvedThreads);
     // The chat cursor follows the listing itself; nested replies can be newer than hosts not fetched yet.
     const commitCursors = () => {
       saveCursor(app, chat.chatId, chat.name, chat.mode, fresh.filter((m) => !m.nested), prev, { kind, muted: chat.muted, involved, oldestMs: startMs });
@@ -180,9 +174,8 @@ async function captureChat(app: App, chat: LarkChat, c: CaptureCtx) {
     };
     if (!messages.length) { commitCursors(); return 0; }
 
-    const finalPolicy = kind === chat.kind ? policy : capturePolicyFor(app, { ...chat, kind });
+    const finalPolicy = kind === chat.kind ? policy : capturePolicyFor(app, { ...chat, kind }, userId);
     const ingest = wantsIngest(finalPolicy, involved);
-    const { userId } = hostAccount(app);
     const spaceId = captureSpace(app, "lark", chat.chatId, userId);
     const ids = touched.get(spaceId) ?? new Set<string>();
     const resources = dir ? await keepResources(app, spaceId, chat.chatId, messages, dir, ingest) : new Map<string, Record<string, ResourceRef>>();
@@ -191,7 +184,7 @@ async function captureChat(app: App, chat: LarkChat, c: CaptureCtx) {
     for (const m of messages) {
       if (cfg.docs && ingest) linked.push(...(await importLinkedDocs(app, spaceId, messageText(m))));
     }
-    const r = persistChatMessages(app, { chatId: chat.chatId, spaceId, name: chat.name, messages, owner, resources });
+    const r = persistChatMessages(app, { chatId: chat.chatId, spaceId, name: chat.name, chat: { mode: chat.mode, kind }, messages, owner, resources });
     commitCursors();
     await learnPeople(app, messages);
     // Only what the policy says is worth understanding goes to the ingest role; the rest stays searchable.
@@ -235,6 +228,7 @@ async function pollLarkOnce(app: App) {
   const subs = getSubscriptions(app);
   const exclude = new Set(cfg.exclude);
   const owner = await ownerOpenId();
+  const { userId } = hostAccount(app);
   // Mentions of the owner anywhere first, even in muted chats that are not read automatically.
   await captureMentions(app, endMs, touched, owner).catch((e) => console.warn("[omem] 飞书 @我 消息读取失败：", (e as Error).message));
   // Docs the owner opened lately: what they read matters, linked in a chat or not.
@@ -248,7 +242,7 @@ async function pollLarkOnce(app: App) {
     const seen = one<{ kind: string; chat_mode: string; muted: number }>(app.db, "select kind, chat_mode, muted from lark_cursors where chat_id = ?", chatId);
     return byId.get(chatId) ?? { chatId, name, mode: seen?.chat_mode || "group", kind: (seen?.kind as ChatKind) || "group", muted: !!seen?.muted };
   };
-  if (cfg.mode === "all") chats = listed.filter((c) => !exclude.has(c.chatId) && capturePolicyFor(app, c) !== "skip").slice(0, cfg.maxChats);
+  if (cfg.mode === "all") chats = listed.filter((c) => !exclude.has(c.chatId) && capturePolicyFor(app, c, userId) !== "skip").slice(0, cfg.maxChats);
   else if (cfg.mode === "subscribed") chats = subs.map((s) => known(s.chatId, s.name));
   // Watched and subscribed chats are explicit opt-ins: always read, even when muted.
   for (const r of all<{ chat_id: string }>(app.db, "select chat_id from chat_settings where channel = 'lark-watch' and json_extract(settings, '$.contexts') is not null"))
@@ -302,7 +296,7 @@ async function captureMentions(app: App, endMs: number, touched: Map<string, Set
     if (chatSettings(app, "lark-capture", m.chat_id!).policy === "skip") continue;
     const { userId } = hostAccount(app);
     const chatId = m.chat_id!, name = m.chat_name ?? chatId;
-    const r = persistChatMessages(app, { chatId, spaceId: captureSpace(app, "lark", chatId, userId), name, messages: [m], owner });
+    const r = persistChatMessages(app, { chatId, spaceId: captureSpace(app, "lark", chatId, userId), name, chat: groupForm(app, chatId), messages: [m], owner });
     if (r.id) touched.set(r.spaceId, (touched.get(r.spaceId) ?? new Set()).add(r.id));
     // Found ahead of the read of the chat itself, which is what hands messages to the rules.
     dispatchLarkMessages(app, { route: "search", userId, chatId, name, messages: [m], owner });

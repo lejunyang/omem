@@ -786,7 +786,7 @@
       "references": [
         {
           "file": "src/context/sources/intake/archive.ts",
-          "line": 50,
+          "line": 51,
           "static": true
         }
       ]
@@ -1336,7 +1336,7 @@
       "references": [
         {
           "file": "src/adapters/channels/lark/personal/chats.ts",
-          "line": 235,
+          "line": 267,
           "static": true
         }
       ]
@@ -2002,7 +2002,7 @@
       "references": [
         {
           "file": "src/context/sources/intake/archive.ts",
-          "line": 271,
+          "line": 278,
           "static": true
         },
         {
