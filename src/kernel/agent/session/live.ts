@@ -2,7 +2,7 @@ import { selectedCredential } from "../credentials/credentials.ts";
 import { one } from "../../../core/db.ts";
 import type { App } from "../../../core/app.ts";
 import { truncate } from "../../../core/util.ts";
-import { userName } from "../../../core/users.ts";
+import { turnSpaceFor, userName } from "../../../core/users.ts";
 import type { AcpHandle } from "../acp/acp.ts";
 import type { PreparedRun } from "../run/runner.ts";
 import { createRun, runsInLane } from "../run/runs.ts";
@@ -100,7 +100,8 @@ export function maybeSummarize(app: App, threadId: string, minNew = 10) {
   if (fresh.length < minNew) return null;
   const lane = `summary:${threadId}`;
   if (runsInLane(app, lane).length) return null;
-  return createRun(app, { kind: "thread-summary", title: `整理会话摘要：${truncate(t.title, 30)}`, spaceId: t.spaceId, userId: t.userId, lane, input: { threadId } });
+  const spaceId = turnSpaceFor(app, t.userId, t.spaceId);
+  return createRun(app, { kind: "thread-summary", title: `整理会话摘要：${truncate(t.title, 30)}`, spaceId, userId: t.userId, lane, input: { threadId } });
 }
 
 export function sessionForTurn(app: App, t: Thread, guestSenderId: ReturnType<typeof guestSender>, userId: string, space: string) {
