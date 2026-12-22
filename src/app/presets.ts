@@ -14,7 +14,7 @@ const moduleIds = [
 ] as const;
 const contextIds = [
   "sources", "chats", "people", "pages", "memory", "definitions", "metrics", "search", "items", "lines",
-  "requirements", "work", "skills", "agents", "asks", "cases", "repo-lessons", "flows",
+  "requirements", "work", "skills", "agents", "asks", "cases", "repo-lessons", "flows", "answers",
 ] as const;
 const businessIds = [
   "heartbeat", "activity", "asks-backfill", "note-review", "item-sweep", "quality-audit", "profile-review",
@@ -46,7 +46,7 @@ type Preset = {
 };
 const schedules = (...enabled: BusinessId[]): Preset["schedules"] =>
   businessIds.map(id => ({ id, kind: id, enabled: enabled.includes(id) }));
-const coreContext = ["sources", "search", "asks"] as const;
+const coreContext = ["sources", "search", "asks", "answers"] as const;
 const workModules = ["memory", "wiki", "skills", "items", "lines", "work", "profiles", "rules", "situations", "intake", "supervise", "queries"] as const;
 const workContext = [...coreContext, "chats", "people", "pages", "memory", "definitions", "items", "lines", "work", "skills", "agents", "cases"] as const;
 

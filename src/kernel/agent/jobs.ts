@@ -31,6 +31,7 @@ import { stageResult } from "../../loops/coding/tasks/stage-results.ts";
 import { retireRecordedSession } from "./session/session-cleanup.ts";
 import { takeGuestSession } from "./session/guest.ts";
 import { maybeSummarize, threadTurn } from "./session/sessions.ts";
+import { ruleAnswer } from "./answer/runs.ts";
 import { readAgentSpec } from "./prompt/specs.ts";
 import { addMessage, getThread, handedReportAgent, threadMessages, updateThread, messagesById } from "./session/threads.ts";
 import { addRunEvent, getRun, registerRequeueHook, ResumeAfterAiLogin, runUser, registerHandler, setRunOutput, type RunContext } from "./run/runs.ts";
@@ -407,6 +408,8 @@ async function runAgentTask(ctx: RunContext) {
     : assistantScope?.spaces;
   const device = ctx.run.input.boardDevice as import("../../context/work/work-device.ts").BoardDevice | undefined;
   const scheduledScope = await checkScheduledTask(ctx);
+  // 规则触发的（和它自己的唤醒）结论会给人看；run_agent 交办的报告是材料，写给交办它的助手。
+  const answerStyle = rule ? ruleAnswer(ctx, spec) : undefined;
   const go = (resume?: string, turnTask = fullTask, stageKey = "agent/task") => {
     let readScope = scheduledScope ? scheduledScope() : assistantScope?.readScope;
     if (ctx.run.input.resumeFromCard) {
@@ -424,6 +427,7 @@ async function runAgentTask(ctx: RunContext) {
       ...(device?.mode === "borrow" ? { borrow: { device: device.device, backend: device.backend! }, boardAccess: "read", requiredTools: ["read_source"] } : {}),
       // With no AI named (by the rule, or the assistant handing it on), it is chosen per settings → AI → 任务选型.
       choose: rule ? "rules" : "tasks",
+      answer: answerStyle,
       // Runs nobody waits on may end saying nothing (stay_quiet, quiet.ts); a rule's may report it could not do its job.
       addTools: [...(rule ? ["report_rule_failure"] : []), ...(assignedSweep ? ["sync_assigned_item"] : []), ...(rule?.runAs?.length || rule?.runAsAnyone ? ["act_as"] : []), ...(rule || silent || meeting || (ctx.run.input as { wake?: boolean }).wake ? ["stay_quiet"] : []),
         // A look at a line hands in what it found (items/lines.ts); it may also find nothing new.

@@ -8,6 +8,9 @@ import { runBeneficiary } from "../../identity/run-subjects.ts";
 import type { InjectionInput, Slot } from "../../modules/context-types.ts";
 import { listAgentSpecs, mountedSkills, readSkill, skillIndexEntries, skillsOutsideScope } from "../prompt/specs.ts";
 import type { AgentsIndexEnvironmentInput, AgentsSkillsEnvironmentInput } from "../prompt/injection.ts";
+import type { AnswerStyle } from "../answer/choose.ts";
+import type { AnswerAudienceTaskInput, AnswerAudienceTurnInput, AnswerTemplateEnvironmentInput } from "../answer/injection.ts";
+import type { AnswerSeen } from "../answer/runs.ts";
 import { extensions } from "../../modules/extension-points.ts";
 import type { passiveForTurn, skillsForTurn } from "../session/recall.ts";
 import type { LessonSet, ReplayArm } from "./lessons.ts";
@@ -104,6 +107,8 @@ export type EnvironmentInputs = {
   roleName: string; spec: AgentsIndexEnvironmentInput["spec"]; agentUse: string;
   /** The run's role's or profile's own `skills` (its declaration; none for a guest, a replay arm's hidden ones left out). */
   roleSkills: readonly string[];
+  /** 回答方式；只有回答或消息会给人看的运行有（../answer/runs.ts）。 */
+  answer?: AnswerStyle;
 };
 
 /**
@@ -117,7 +122,7 @@ function roleSkillTexts(app: App, names: readonly string[]): AgentsSkillsEnviron
 }
 
 /**
- * environment 槽的六段，按 prepareRun 原来的位置各自拼进环境说明。目录、个人技能和档案目录仍按原入口的条件才去读；
+ * environment 槽的七段，按 prepareRun 原来的位置各自拼进环境说明。目录、个人技能和档案目录仍按原入口的条件才去读；
  * mountedNames 另给技能目录排除和逐条建议的已告知集合用。角色自带的技能（agents.skills）只在技能种类关着时才读。
  */
 export function environmentBlocks(base: InjectionBase, input: EnvironmentInputs) {
@@ -141,16 +146,18 @@ export function environmentBlocks(base: InjectionBase, input: EnvironmentInputs)
     ownSkills: injected<"environment", SkillsPersonalEntryInput & ConditionInput>("skills.personal", { ...env, personalSkills, guest, boardAccess, shadow, replay }),
     agents: injected<"environment", AgentsIndexEnvironmentInput & ConditionInput>("agents.index", { ...env, roleName: input.roleName, spec: input.spec, agentUse: input.agentUse, agents }),
     roleSkills: injected<"environment", AgentsSkillsEnvironmentInput & ConditionInput>("agents.skills", { ...env, named }),
+    answerTemplate: injected<"environment", AnswerTemplateEnvironmentInput & ConditionInput>("answers.template", { ...env, answer: input.answer }),
   };
 }
 
-/** task 槽：相关记忆和相近技能，接在任务正文后面。hits 的引用已由调用方按现在的材料改写（passive.ts citedHits）。 */
-export function taskBlocks(base: InjectionBase, input: { task: string; hits: MemoryHits; canRecall: boolean; suggest: boolean; replay: boolean; skillHits: SkillsSuggestTaskEntryInput["taskHits"]; ingestItems?: { follow: string[]; watch: string[]; recent: string } }): string[] {
+/** task 槽：相关记忆、相近技能和写给谁看，接在任务正文后面。hits 的引用已由调用方按现在的材料改写（passive.ts citedHits）。 */
+export function taskBlocks(base: InjectionBase, input: { task: string; hits: MemoryHits; canRecall: boolean; suggest: boolean; replay: boolean; skillHits: SkillsSuggestTaskEntryInput["taskHits"]; ingestItems?: { follow: string[]; watch: string[]; recent: string }; answer?: AnswerStyle }): string[] {
   const task = { ...base, slot: "task" as const, task: input.task };
   return [
     injected<"task", PassiveTaskEntryInput & ConditionInput>("memory.passive", { ...task, hits: input.hits, canRecall: input.canRecall }),
     injected<"task", SkillsSuggestTaskEntryInput & ConditionInput>("skills.suggest", { ...task, suggest: input.suggest, replay: input.replay, taskHits: input.skillHits }),
     ...(input.ingestItems ? [injected("items.ingest", { ...task, items: input.ingestItems })] : []),
+    injected<"task", AnswerAudienceTaskInput & ConditionInput>("answers.audience", { ...task, answer: input.answer }),
   ];
 }
 
@@ -173,6 +180,12 @@ export function turnRecalled(base: InjectionBase, input: { hits: MemoryHits; wit
     injected<"turn", SkillsSuggestTurnEntryInput & ConditionInput>("skills.suggest", { ...turn, skillSuggest: input.skillSuggest, replay: input.replay,
       text: input.text, withTools: input.withTools, hits: input.skillHits }),
   ].filter(Boolean).join("\n\n");
+}
+
+/** turn 槽：这一轮写给谁看，放在新消息前面。`seen` 是接着用的会话已经读过的，一样就只写名字。 */
+export function answerTurn(base: InjectionBase, answer: AnswerStyle | undefined, seen: AnswerSeen | undefined): string {
+  const text = injected<"turn", AnswerAudienceTurnInput & ConditionInput>("answers.audience", { ...base, slot: "turn", answer, seen });
+  return text && `${text}\n\n---\n\n`;
 }
 
 /** turn 槽：会话开始后近况重新整理过时重发。 */

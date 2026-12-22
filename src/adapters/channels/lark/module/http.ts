@@ -57,6 +57,8 @@ export const http = {
       "POST /api/lark/fill-files": { g: "settings.manage" },
       "GET /api/lark/fill-files": { g: "settings.manage" },
       "PUT /api/lark/chats/:id/policy": { g: "settings.manage" },
+      "GET /api/lark/chats/:id/answers": { g: "settings.manage" },
+      "PUT /api/lark/chats/:id/answers": { g: "settings.manage" },
       "PUT /api/lark/chats/:id/subscription": { g: "settings.manage" },
       "PUT /api/lark/chats/:id/space": { g: "settings.manage" },
       "POST /api/lark/poll": { g: "settings.manage" },

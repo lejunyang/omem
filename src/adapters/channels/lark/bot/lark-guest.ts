@@ -10,6 +10,7 @@ import { hostAccount, requireHostAccount } from "../../../../kernel/identity/spa
 import { jsonIn } from "../../../../kernel/agent/backends/oneshot.ts";
 import { requireGuestSpec, type AgentSpec } from "../../../../kernel/agent/prompt/specs.ts";
 import { guestSession } from "../../../../kernel/agent/session/guest.ts";
+import { guestAnswer } from "../../../../kernel/agent/answer/runs.ts";
 import { resolveThread } from "../../../../kernel/agent/session/threads.ts";
 import { runRole } from "../../../../kernel/agent/run/runner.ts";
 import { createRun, getRun, waitForRun, type RunContext } from "../../../../kernel/agent/run/runs.ts";
@@ -241,6 +242,7 @@ export async function guestRun(ctx: RunContext): Promise<GuestVerdict> {
   const fullAccess = q.fullAccess !== false && larkConfig(app).guests.fullAccess;
   const r = await runRole(ctx.app, {
     role: "guest", userId, fullAccess, spaceId, spaces, readScope: spaces, task, runId: ctx.run.id, signal: ctx.signal,
+    answer: guestAnswer(ctx, q, userId, spec),
     ...(session && { spec, guestTurn: true, guestSenderId: q.senderId, ...session.resume }),
     lark: { chats: [] }, onEvent: (e) => {
       // Backends can echo argv in the title as well as the input and output of a command step.
