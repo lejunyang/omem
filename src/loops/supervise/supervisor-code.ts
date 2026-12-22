@@ -7,7 +7,8 @@ import { answerAsk, createAsk, getAsk } from "../../kernel/asks/asks.ts";
 import { routeCodeQuestion } from "../coding/code-questions.ts";
 import { getLongTask, longTaskInThread, type LongTask } from "./long-tasks.ts";
 import { OPTION_LABEL_MAX, fieldsText } from "../../kernel/asks/ui-blocks.ts";
-import { createRun, runUser } from "../../kernel/agent/run/runs.ts";
+import { createRun, getRun, runUser } from "../../kernel/agent/run/runs.ts";
+import { delegatesInSandbox, delegationBlocked } from "../../kernel/identity/permissions.ts";
 import { followCodePlan } from "../coding/code-auto-follow.ts";
 import { recordedAutoFollow } from "./auto-follow.ts";
 import { supervisorHours, supervisorRounds, wakeSupervisor } from "./supervisor.ts";
@@ -68,11 +69,15 @@ export function createCodeRound(app: App, request: CodeRoundRequest) {
         if (stop) throw new HttpError(409, stop);
       }
     }
+    // Where it runs is settled as the work starts, by what its person delegates with; later rounds and retries keep it.
+    const executor = root ? getRun(app, root).input.executor : input.executor ?? (delegatesInSandbox(app, userId) ? "sandbox" : "host");
+    const blocked = !root && executor === "sandbox" && delegationBlocked(app, userId);
+    if (blocked) throw new HttpError(403, blocked);
     // Adopted rounds keep their original chain. Detaching the source restores its normal routing.
     const adopted = root && task?.sourceKind === "code" && task.sourceId === root;
     const round = createRun(app, {
       ...request, kind: "code", userId,
-      input: task && !adopted ? { ...input, longTaskId: task.id } : input,
+      input: { ...input, ...(task && !adopted && { longTaskId: task.id }), executor },
     });
     if (!task && !root && !input.branches) followCodePlan(app, round.id);
     return round;

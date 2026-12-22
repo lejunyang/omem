@@ -6,7 +6,7 @@ import { commandLoginNote } from "../credentials/credential-execution.ts";
 import { commandDeclarations, credentialMethods, protectedCommandLabels } from "../credentials/credential-registry.ts";
 import { sceneWords, toolSections, type InstructionScene } from "../prompt/instruction-sections.ts";
 import { spacesWithCapability } from "../../identity/capabilities.ts";
-import { can, isOwner } from "../../identity/permissions.ts";
+import { can, delegationInSandbox, isOwner } from "../../identity/permissions.ts";
 import { meshNote } from "../../peers/mesh.ts";
 import { REVIEW_TOOLS } from "../../../loops/coding/review/review.ts";
 import { acquireSandboxTmp } from "../sandbox/sandbox-tmp.ts";
@@ -48,7 +48,7 @@ import { runBrowserProfilesRoot } from "../accounts/accounts.ts";
 import { addRunEvent, runUser } from "./runs.ts";
 import { environmentBlocks, injectionBase, runContextBase, type ContextBase } from "./context-inputs.ts";
 import { canonical, runAccess, under } from "../sandbox/own-sandbox.ts";
-import { ownCommandWorkspace, ownRun } from "./own-run.ts";
+import { hideLinkedFolders, ownCommandWorkspace, ownRun } from "./own-run.ts";
 import { workspaceMountPlan } from "../sandbox/mount-plan.ts";
 import { applyGrants } from "../sandbox/sandbox-grants.ts";
 import { registerSandboxPlan } from "../sandbox/sandbox-recovery.ts";
@@ -227,7 +227,7 @@ export function prepareRun(
   // A member's run uses their own account of the backend when they logged in to it (agents/accounts.ts);
   // not logged in to one that must be their own, it may move on in the run's fallback order (`own-or-other`).
   // A keyed Codex / Claude Code keeps a member's sessions in a config directory of their own (core/ai-keys.ts).
-  const profile = ownModelProfile(app,withKeyedUser(input.profile ?? accountProfile(app, { ...input, userId }), userId, OWNER),userId);
+  const profile = hideLinkedFolders(app, input.runId, ownModelProfile(app,withKeyedUser(input.profile ?? accountProfile(app, { ...input, userId }), userId, OWNER),userId));
   if (!input.shadow) recordRunAI(app, input.runId, profile, false);
   if (role && input.runId && !input.shadow) run(app.db, "update runs set roles = coalesce(roles, '|') || ? || '|' where id = ? and instr(coalesce(roles, ''), ?) = 0", roleName, input.runId, `|${roleName}|`);
   if (!app.baseUrl) throw new Error("omem 服务尚未启动，无法为 Agent 提供工具");
@@ -348,7 +348,7 @@ export function prepareRun(
     const trees = input.worktrees ?? (readOnly ? input.reviewTrees : undefined);
     return trees && (trees.length || input.worktreeAccess === "read") ? workspaceMounts(app, trees,
       input.worktreeAccess === "commit" ? input.runId ?? undefined : undefined,
-      input.worktreeAccess === "read" || readOnly ? "read" : "write") : undefined;
+      input.worktreeAccess === "read" || readOnly ? "read" : "write", delegationInSandbox(app, input.runId)) : undefined;
   };
   const isolation = ownRun(app, profile, cwd, guestTurn || !allowWrites || !!input.shadow, input.runId,
     { workspace: mounts, userId, spaceId: space.id, restricted: guestTurn || !!input.shadow || !!input.boardAccess || !!input.investigationTools || !!input.itemTakeoverRead, kind: userId === OWNER && !guestTurn && !input.shadow ? sandboxKind(input) : null, inbox: input.inbox, env: agentToolEnv(app.home, toolBase, "", commandGateDir(app)) });

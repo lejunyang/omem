@@ -3,6 +3,7 @@ import { runPredicate, type RunAudience } from "./run-scope.ts";
 import { sourceVisible } from "./visibility.ts";
 import { consultationSpaces } from "./consultation.ts";
 import { capabilityAccess, ownerSeesAllSpaces, assistKey, declaredCapability, isCapability, disabledModuleCapability, type Capability } from "./capabilities.ts";
+import { sandboxSupport } from "../agent/sandbox/sandbox.ts";
 import type { App } from "../../core/app.ts";
 import { all, one, run } from "../../core/db.ts";
 import { HttpError, json, now, slugify } from "../../core/util.ts";
@@ -38,7 +39,7 @@ export const SPACE_PERMS = {
   "wiki.write": "写页面、整理 Wiki",
   "capture.route": "把聊天和文档的采集指到这个空间",
   "runs.read": "看这个空间里别人的运行",
-  "code.delegate": "交办编码：在这个空间和它下面的仓库里让 AI 写代码、评审",
+  "code.delegate": "交办编码：在这个空间和它下面的仓库里让 AI 写代码、评审（全程在沙箱里）",
   "space.manage": "成员、空间设置、空间关联",
 } as const;
 export type GlobalPerm = keyof typeof GLOBAL_PERMS;
@@ -287,6 +288,33 @@ export function requireDelegateRun(app: App, userId: string, runId: string) {
   if (canDelegateRun(app, userId, runId)) return;
   const repos = delegatedRepos(app, runId);
   for (const repo of repos.length ? repos : [null]) requirePerm(app, userId, "code.delegate", repo);
+}
+
+/**
+ * Where this person's delegations run (docs/v2/kernel/multi-user.md “交办在哪跑”). The owner and whoever
+ * holds the global permission: on this host, as that permission says. A space role gives coding in the space,
+ * not this machine: the agents, preparing dependencies and the checks all stay in the sandbox.
+ */
+export const delegatesInSandbox = (app: App, userId: string) => !can(app, userId, "code.delegate");
+
+/** Why this person cannot start a delegation here: it may only run in the sandbox, and this machine cannot start one. Null: they can. */
+export function delegationBlocked(app: App, userId: string): string | null {
+  if (!delegatesInSandbox(app, userId)) return null;
+  const { ok, reason } = sandboxSupport();
+  return ok ? null : `你的“交办编码”来自空间角色，只能在沙箱里跑，这台机器现在起不了沙箱（${reason ?? "没有可用的沙箱"}）。两种办法：请 omem 的主人在这台机器上装好沙箱，或者请他给你全局的“交办编码”`;
+}
+
+/**
+ * Whether a run belongs to a delegation that stays in the sandbox: settled when the work was started
+ * (`input.executor`, supervisor-code.ts createCodeRound), and the same for its later rounds, its reviews, the
+ * coding helpers and second looks beside them and the questions they ask. One from before the mark runs as it did.
+ */
+export function delegationInSandbox(app: App, runId: string | null | undefined): boolean {
+  const row = runId ? one<{ input: string }>(app.db, "select input from runs where id = ?", runId) : undefined;
+  if (!row) return false;
+  const input = json<{ executor?: string; continueFrom?: string; codeRunId?: string; helperOf?: string; secondLookOf?: string; consultOf?: string | null }>(row.input, {});
+  if (input.executor) return input.executor === "sandbox";
+  return delegationInSandbox(app, input.continueFrom ?? input.codeRunId ?? input.helperOf ?? input.secondLookOf ?? input.consultOf);
 }
 
 /**

@@ -1,11 +1,13 @@
 import { existsSync, lstatSync, mkdirSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
-import { basename, dirname, join, resolve } from "node:path";
+import { basename, dirname, isAbsolute, join, relative, resolve } from "node:path";
 import type { App } from "../../../core/app.ts";
-import { git, gitAsync } from "../../../core/git.ts";
+import { git, gitAsync, SANDBOXED_TREE, TREE_GUARD } from "../../../core/git.ts";
 import { getSpace, type Space } from "../../../core/spaces.ts";
 import { now, sha256 } from "../../../core/util.ts";
 import type { WorkspaceMounts } from "../../../kernel/agent/sandbox/sandbox.ts";
 import { memberGitMount } from "../../../kernel/agent/git/member-git.ts";
+import { runUser } from "../../../kernel/agent/run/runs.ts";
+import { delegationInSandbox } from "../../../kernel/identity/permissions.ts";
 import type { WorktreeRef } from "./worktree-index.ts";
 
 /**
@@ -59,6 +61,12 @@ const commonDir = (dir: string) => {
 const isLink = (p: string) => !!lstatSync(p, { throwIfNoEntry: false })?.isSymbolicLink();
 const dirty = (path: string) => git(path, ["status", "--porcelain"]).stdout.trim() !== "";
 
+/** Whether a path in a worktree leads out of it: what a link there points to is this host's, not the work's. */
+export function leavesTree(dir: string, file: string) {
+  const inside = relative(real(dir), real(file));
+  return inside.startsWith("..") || isAbsolute(inside);
+}
+
 /** Where processes for a worktree run: the slot itself for a leased one (tools resolve links differently). */
 export function workDirOf(wt: { path: string }) {
   return isLink(wt.path) ? real(wt.path) : wt.path;
@@ -70,8 +78,12 @@ export function reviewWorkspace(app: App, root: string, worktrees: WorktreeRef[]
     worktrees, worktreeAccess: "read" as const };
 }
 
-/** Mount only host-assigned trees. The checkout being edited cannot choose its Git mount via .git. */
-export function workspaceMounts(app: App, trees: (Pick<WorktreeRef, "space" | "path" | "slot"> & Partial<Pick<WorktreeRef, "branch" | "commits">>)[], runId?: string, access: "read" | "write" = "write"): WorkspaceMounts {
+/**
+ * Mount only host-assigned trees. The checkout being edited cannot choose its Git mount via .git. `within`: for a
+ * delegation that stays in the sandbox, nothing its own files choose is mounted either (a link out of the tree), and
+ * where it has no Git directory of its own the pointer the host's Git follows is read-only.
+ */
+export function workspaceMounts(app: App, trees: (Pick<WorktreeRef, "space" | "path" | "slot"> & Partial<Pick<WorktreeRef, "branch" | "commits">>)[], runId?: string, access: "read" | "write" = "write", within = false): WorkspaceMounts {
   const ro = new Set<string>();
   const links: NonNullable<WorkspaceMounts["links"]> = [];
   const pointers: NonNullable<WorkspaceMounts["pointers"]> = [];
@@ -88,12 +100,12 @@ export function workspaceMounts(app: App, trees: (Pick<WorktreeRef, "space" | "p
       const mount = memberGitMount(app, runId, tree.space, target, common, tree.branch);
       metadata.push(mount.dir);
       pointers.push({ source: mount.pointer, path: join(target, ".git") });
-    }
+    } else if (within) ro.add(join(target, ".git"));
     // Recreate this run's links in the hidden data directory without exposing the host parent.
     if (trees.length > 1 && tree.slot) links.push({ path: join(realpathSync(dirname(tree.path)), basename(tree.path)), target });
     return target;
   });
-  if (access === "read") return { ro: [...ro, ...workdirs], rw: [], links, ignored: workdirs.flatMap(ignoredDirs) };
+  if (access === "read") return { ro: [...ro, ...workdirs], rw: [], links, ignored: workdirs.flatMap(dir => ignoredDirs(dir, !within)) };
   return { ro: [...ro], rw: [...workdirs, ...metadata], links, ...(pointers.length ? { pointers } : {}) };
 }
 
@@ -101,8 +113,9 @@ export function workspaceMounts(app: App, trees: (Pick<WorktreeRef, "space" | "p
  * The folders Git ignores in a worktree (dependencies, caches, build output), a linked one by the folder it
  * leads to (a worktree's node_modules linked to the main checkout's): what a read-only review may still
  * write, as running its tests does (vitest's `node_modules/.vite-temp`). Tracked files stay read-only.
+ * `links`: false leaves the linked ones out.
  */
-export function ignoredDirs(dir: string): string[] {
+export function ignoredDirs(dir: string, links = true): string[] {
   const r = git(dir, ["ls-files", "--others", "--ignored", "--exclude-standard", "--directory"]);
   if (!r.ok) return [];
   const out: string[] = [];
@@ -111,6 +124,7 @@ export function ignoredDirs(dir: string): string[] {
     try {
       const st = lstatSync(path);
       if (st.isSymbolicLink()) {
+        if (!links) continue;
         const target = realpathSync(path);
         if (statSync(target).isDirectory()) out.push(target);
       } else if (st.isDirectory()) out.push(path);
@@ -121,6 +135,33 @@ export function ignoredDirs(dir: string): string[] {
 
 export function managedSlot(app: App, repoId: string, n: number) {
   return join(app.home, "workspaces", repoId, String(n));
+}
+
+/** Back to the repository's own commit with nothing ignored left either: a tree another person's sandboxed delegation wrote. */
+const cleared = (head: string) => [["reset", "-q", "--hard"], ["checkout", "-q", "--detach", head], ["clean", "-ffdqx"]];
+
+/**
+ * A slot's next run takes over what Git ignores there (dependencies, build output), and runs it. What a sandboxed
+ * delegation left is only for that person's next sandboxed one: anyone else gets the tree without it. The mark also
+ * keeps the host's own Git from running anything out of the tree (core/git.ts treeArgs).
+ */
+function handOver(app: App, root: string, runId: string, dir: string) {
+  const admin = gitDir(dir)!, mark = join(admin, SANDBOXED_TREE);
+  const by = delegationInSandbox(app, runId) ? runUser(app, runId) : "";
+  const before = existsSync(mark) ? readFileSync(mark, "utf8") : "";
+  if (before && before !== by) {
+    for (const args of cleared(git(root, ["rev-parse", "HEAD"]).stdout.trim())) git(dir, args);
+    rmSync(join(admin, SETUP), { force: true });
+  }
+  if (by) writeFileSync(mark, by);
+  else rmSync(mark, { force: true });
+}
+
+/** A worktree of the run's own at `path`, detached at `commit`, where no slot could be lent. */
+export function addTree(app: App, root: string, runId: string, path: string, commit: string) {
+  const made = git(root, [...(delegationInSandbox(app, runId) ? TREE_GUARD : []), "worktree", "add", "-q", "--detach", path, commit]);
+  if (made.ok) handOver(app, root, runId, path);
+  return made;
 }
 
 /** The same leases as coding runs, with timed Git for study request/worker paths. */
@@ -146,6 +187,14 @@ export async function leaseWorkspaceAsync(app: App, repo: Space, runId: string, 
     try { writeFileSync(file, JSON.stringify({ run: runId, space: repo.id, prev: null, at: now() } satisfies Lease), { flag: "wx" }); }
     catch { continue; }
     try {
+      const mark = join(dir.stdout.trim(), SANDBOXED_TREE);
+      if (existsSync(mark)) {
+        for (const args of cleared((await call(root, ["rev-parse", "HEAD"])).stdout.trim())) {
+          const r = await call(path, args);
+          if (!r.ok) throw new Error(r.stderr);
+        }
+        for (const left of [mark, join(dir.stdout.trim(), SETUP)]) rmSync(left, { force: true });
+      }
       mkdirSync(dirname(link), { recursive: true });
       symlinkSync(path, link, process.platform === "win32" ? "junction" : "dir");
       return { path };
@@ -254,6 +303,7 @@ export function leaseWorkspace(app: App, repo: Space, runId: string, link: strin
     } catch {
       return null;
     }
+    handOver(app, root, runId, path);
     // Leftovers of a run that stopped half way; ignored files (dependencies) stay.
     if (dirty(path)) {
       git(path, ["reset", "-q", "--hard"]);

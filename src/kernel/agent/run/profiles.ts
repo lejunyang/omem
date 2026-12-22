@@ -2,7 +2,7 @@ import { withModelDefault } from "../credentials/member-models.ts";
 import { memberSpend } from "../backends/member-spend.ts";
 import { policyScope, roleGroupProfiles, scopedProfiles, type PolicyScope } from "../prompt/ai-policy.ts";
 import { modelDisplayName } from "../ai/ai-keys.ts";
-import { audit } from "../../identity/permissions.ts";
+import { audit, delegationInSandbox } from "../../identity/permissions.ts";
 import { mayUseCredential, selectedCredential } from "../credentials/credentials.ts";
 import type { App } from "../../../core/app.ts";
 import { allProfiles, type AgentProfile, type RoleName } from "../../../core/config.ts";
@@ -18,7 +18,7 @@ import { candidateProfiles } from "../backends/choose-ai.ts";
 import { quotaPressure } from "../accounts/quota.ts";
 import { PluginBackendUnavailable, referencedPluginProfiles } from "../backends/catalog.ts";
 import { isAgentRunError, type AgentEvent } from "../types.ts";
-import { OWNER, scopeFor } from "../../../core/users.ts";
+import { OWNER, scopeFor, userName } from "../../../core/users.ts";
 import type { AgentSpec } from "../prompt/specs.ts";
 import { ROLE_TOOLS } from "../../../agents/tool-help.ts";
 import { accountPolicy, isAiMember, memberAccountPlan, MemberOwnerQuotaChanged, remindOwnAiLogin, selectedMemberAccount, unisolatedReason, withAccount } from "../accounts/accounts.ts";
@@ -156,7 +156,17 @@ export function recordIsolation(app: App, runId: string | null, userId: string, 
   if (!reason) return;
   if (app.config.agents.accountIsolation === "require") throw new Error(`这台机器不能隔离成员的运行：${reason}`);
   if (runId) void remindOwnAiLogin(app, userId, profile, runId).catch(e => console.warn(`[omem] 提醒成员登录自己的 AI 账号失败：${(e as Error).message}`));
-  if (runId) addRunEvent(app, runId, "status", { text: app.config.agents.ownSandbox.mode === "off" ? `这次运行没有隔离：${reason}` : `这次运行没有成员账号隔离：${reason}`, profile: profile.id });
+  if (runId) addRunEvent(app, runId, "status", { text: app.config.agents.ownSandbox.mode === "off" && !delegationInSandbox(app, runId) ? `这次运行没有隔离：${reason}` : `这次运行没有成员账号隔离：${reason}`, profile: profile.id });
+}
+
+/**
+ * A member's run that may only go on inside a sandbox (omem's own, or their account's) stops here, before its backend
+ * starts, when this backend would run outside one; the run then moves on to one that can, if it has any. Asked for by
+ * the caller (`requireSandbox`), or because the delegation it belongs to stays in the sandbox (delegationInSandbox).
+ */
+export function requireIsolation(app: App, input: Pick<RoleRunInput, "requireSandbox" | "runId"> & { userId: string }, profile: AgentProfile, boxed: boolean) {
+  if (boxed || accountOf(profile) || !(input.requireSandbox && input.userId !== OWNER || delegationInSandbox(app, input.runId))) return;
+  throw new HttpError(403, `${userName(app, input.userId)}的这次运行没进沙箱（${unisolatedReason(app, input.userId, profile) ?? "这台机器或这个后端不能隔离成员的运行"}），不能在工作区里改文件`);
 }
 
 /**

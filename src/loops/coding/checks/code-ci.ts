@@ -346,6 +346,8 @@ export async function fixWatch(app: App, id: string, opts: { by: string }): Prom
           ...(typeof i.checkCommand === "string" ? { checkCommand: i.checkCommand } : {}),
           ...(checks[w.spaceId] ? { checks: { [w.spaceId]: checks[w.spaceId] } } : {}),
           ...(typeof i.itemId === "string" ? { itemId: i.itemId } : {}),
+          // The same work going on: where it runs stays as it was settled when that began.
+          executor: root.input.executor,
           ciOf: first,
           ciLineage: w.lineage,
         },

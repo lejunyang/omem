@@ -4,6 +4,7 @@ import { Worker } from "node:worker_threads";
 import { z } from "zod";
 import type { App } from "../../core/app.ts";
 import { all, one, run, tx } from "../../core/db.ts";
+import { treeArgs } from "../../core/git.ts";
 import { notify } from "../../kernel/asks/notify.ts";
 import { can } from "../../kernel/identity/permissions.ts";
 import { spaceJobUser } from "../../kernel/identity/space-jobs.ts";
@@ -171,7 +172,7 @@ export function previousLessonMaterial(app: App, space: string, root: string, fi
 export type LessonHit = { lesson: Lesson; file: string; line: number; text: string };
 /** Bounded subprocess output, no textconv / external diff; names come from git, never a shell. */
 function boundedGit(cwd: string, args: string[]) {
-  return new Promise<string>((resolve, reject) => execFile("git", ["--literal-pathspecs", ...args], { cwd, encoding: "utf8", maxBuffer: 2 * 1024 * 1024, timeout: 15_000, windowsHide: true }, (err, out) => err ? reject(err) : resolve(out)));
+  return new Promise<string>((resolve, reject) => execFile("git", treeArgs(cwd, ["--literal-pathspecs", ...args]), { cwd, encoding: "utf8", maxBuffer: 2 * 1024 * 1024, timeout: 15_000, windowsHide: true }, (err, out) => err ? reject(err) : resolve(out)));
 }
 function glob(pattern: string, file: string) {
   // Segment DP keeps repeated wildcards bounded too; model-provided globs never become host regexps.

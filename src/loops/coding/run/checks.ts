@@ -1,46 +1,106 @@
 import { spawn } from "node:child_process";
+import { randomUUID } from "node:crypto";
+import { rm } from "node:fs/promises";
+import { join } from "node:path";
 import { killPid } from "../../../kernel/base/procs.ts";
 import type { App } from "../../../core/app.ts";
-import { audit } from "../../../kernel/identity/permissions.ts";
+import { audit, delegationInSandbox } from "../../../kernel/identity/permissions.ts";
 import { all } from "../../../core/db.ts";
 import { git } from "../../../core/git.ts";
-import { stripAnsi } from "../../../core/util.ts";
+import { HttpError, stripAnsi } from "../../../core/util.ts";
+import { receiveMemberGit } from "../../../kernel/agent/git/member-git.ts";
 import { addRunEvent, getRun, runUser, type Run } from "../../../kernel/agent/run/runs.ts";
+import { sandboxSupport } from "../../../kernel/agent/sandbox/sandbox.ts";
+import type { StartedCommand } from "../../../kernel/agent/sandbox/sandbox-command.ts";
+import { logCleanupError } from "../../../kernel/agent/sandbox/sandbox-tmp.ts";
 import type { WorktreeRef } from "../branch/worktree-index.ts";
-import { workDirOf } from "../branch/workspaces.ts";
+import { workDirOf, workspaceMounts } from "../branch/workspaces.ts";
 import { changeBase } from "../branch/code-branch.ts";
 
-export function shell(command: string, cwd: string, signal: AbortSignal, timeoutMs = 20 * 60_000, env: Record<string, string> = {}): Promise<{ code: number; output: string; ms: number }> {
+/** A round of a delegation that stays in the sandbox stops before anything runs where there is none, as after an update that lost it. */
+export function requireSandboxHere(app: App, runId: string) {
+  const { ok, reason } = sandboxSupport();
+  if (!ok && delegationInSandbox(app, runId)) throw new HttpError(409, `这次交办只能在沙箱里跑，这台机器现在起不了沙箱（${reason ?? "没有可用的沙箱"}）。请 omem 的主人装好沙箱，再重试这一轮`);
+}
+
+type Watch = (child: StartedCommand) => void;
+/** The sandbox a delegation's commands run in, for one command: `end` after it, saying what of it did not arrive. */
+export type CommandPlace = { start(command: string, cwd: string, env: Record<string, string>, signal: AbortSignal, watch: Watch): Promise<void>; end(): Promise<string> };
+
+/**
+ * Where a command over a worktree of a delegation runs. Undefined: on this host, as it always did. A delegation
+ * that stays in the sandbox (delegationInSandbox): there, writing its worktree and nothing else of the repository.
+ * It commits into a Git directory of its own, whose commits the host takes over afterwards; that directory only
+ * borrows the repository's objects, so its configuration and remotes stay outside.
+ */
+export function commandPlace(app: App, runId: string, wt: WorktreeRef): CommandPlace | undefined {
+  if (!delegationInSandbox(app, runId)) return;
+  const actor = join(runId, "commands", randomUUID());
+  return {
+    async start(command, cwd, env, signal, watch) {
+      const workspace = workspaceMounts(app, [wt], actor, "write", true);
+      if (workspace.pointers) workspace.ro = workspace.ro.map(common => join(common, "objects"));
+      const { startSandboxed } = await import("../../../kernel/agent/sandbox/sandbox-command.ts");
+      await startSandboxed({ app, runId, userId: runUser(app, runId), spaceId: wt.space, workspace }, command, cwd, env, signal, watch);
+    },
+    async end() {
+      try {
+        await receiveMemberGit(app, actor, wt.space, wt.path, "", true);
+        return "";
+      } catch (e) {
+        return `\n[omem] 命令里做的提交没有接到工作分支上：${(e as Error).message}`;
+      } finally {
+        await rm(join(app.runsDir, actor), { recursive: true, force: true }).catch(logCleanupError);
+      }
+    },
+  };
+}
+
+/** Start a command on this host, or in the sandbox `place` is. */
+export async function startCommand(command: string, cwd: string, env: Record<string, string>, signal: AbortSignal, place: CommandPlace | undefined, watch: Watch) {
+  if (place) return place.start(command, cwd, { CI: "1", ...env }, signal, watch);
+  const isWin = process.platform === "win32";
+  // Verbatim on Windows, as Node's own `shell: true`: quotes inside the command reach cmd unescaped.
+  watch(spawn(isWin ? (process.env.ComSpec ?? "cmd.exe") : "sh", isWin ? ["/d", "/s", "/c", `"${command}"`] : ["-c", command], { cwd, windowsHide: true, windowsVerbatimArguments: isWin, detached: !isWin, env: { ...process.env, CI: "1", ...env } }));
+}
+
+/** Kill a started command with everything under it (in the sandbox, everything in its process namespace). */
+export function killCommand(child: StartedCommand) {
+  if (!child.pid) return;
+  if (process.platform === "win32") killPid(child.pid);
+  else try { process.kill(-child.pid, "SIGKILL"); } catch { child.kill("SIGKILL"); }
+}
+
+export function shell(command: string, cwd: string, signal: AbortSignal, timeoutMs = 20 * 60_000, env: Record<string, string> = {}, place?: CommandPlace): Promise<{ code: number; output: string; ms: number }> {
   const started = Date.now();
   return new Promise((resolve) => {
-    const isWin = process.platform === "win32";
-    // Verbatim on Windows, as Node's own `shell: true`: quotes inside the command reach cmd unescaped.
-    const child = spawn(isWin ? (process.env.ComSpec ?? "cmd.exe") : "sh", isWin ? ["/d", "/s", "/c", `"${command}"`] : ["-c", command], { cwd, windowsHide: true, windowsVerbatimArguments: isWin, detached: !isWin, env: { ...process.env, CI: "1", ...env } });
-    let output = "";
-    const add = (d: Buffer) => {
-      output = (output + d.toString()).slice(-20000);
+    const end = async (code: number, output: string) => {
+      const ms = Date.now() - started;
+      resolve({ code, output: output + (await place?.end() ?? ""), ms });
     };
-    child.stdout.on("data", add);
-    child.stderr.on("data", add);
-    let timedOut = false;
-    const abort = () => {
-      if (!child.pid) return;
-      if (isWin) killPid(child.pid);
-      else try { process.kill(-child.pid, "SIGKILL"); } catch { child.kill("SIGKILL"); }
-    };
-    const timer = setTimeout(() => { timedOut = true; abort(); }, timeoutMs);
-    signal.addEventListener("abort", abort, { once: true });
-    if (signal.aborted) abort();
-    child.on("close", (code) => {
-      clearTimeout(timer);
-      signal.removeEventListener("abort", abort);
-      resolve({ code: timedOut ? -1 : code ?? -1, output: stripAnsi(output) + (timedOut ? "\n命令超时" : ""), ms: Date.now() - started });
-    });
-    child.on("error", (e) => {
-      clearTimeout(timer);
-      signal.removeEventListener("abort", abort);
-      resolve({ code: -1, output: String(e), ms: Date.now() - started });
-    });
+    startCommand(command, cwd, env, signal, place, (child) => {
+      let output = "";
+      const add = (d: Buffer) => {
+        output = (output + d.toString()).slice(-20000);
+      };
+      child.stdout.on("data", add);
+      child.stderr.on("data", add);
+      let timedOut = false;
+      const abort = () => killCommand(child);
+      const timer = setTimeout(() => { timedOut = true; abort(); }, timeoutMs);
+      signal.addEventListener("abort", abort, { once: true });
+      if (signal.aborted) abort();
+      child.on("close", (code) => {
+        clearTimeout(timer);
+        signal.removeEventListener("abort", abort);
+        void end(timedOut ? -1 : code ?? -1, stripAnsi(output) + (timedOut ? "\n命令超时" : ""));
+      });
+      child.on("error", (e) => {
+        clearTimeout(timer);
+        signal.removeEventListener("abort", abort);
+        void end(-1, String(e));
+      });
+    }).catch((e) => end(-1, String(e)));
   });
 }
 /**
@@ -50,15 +110,22 @@ export function shell(command: string, cwd: string, signal: AbortSignal, timeout
  */
 export type Check = { command: string; code: number; output: string; ms: number; commit?: string; base?: string; at?: string };
 
-/** Attribute service-side commands before launch, including a failed or interrupted invocation. */
+/** Attribute the commands the host starts before launch, including a failed or interrupted invocation, and say where they run. */
 export function recordHostCommand(app: App, run: Run, space: string, operation: "setup" | "check", helperRunId?: string) {
   const userId = runUser(app, run.id);
   const workId = String(run.input.continueFrom ?? run.id);
   const runId = helperRunId ?? run.id;
-  const detail = { executor: "host", userId, workId, runId, ...(helperRunId && { roundId: run.id }), space, operation };
+  const boxed = delegationInSandbox(app, runId);
+  const detail = { executor: boxed ? "sandbox" : "host", userId, workId, runId, ...(helperRunId && { roundId: run.id }), space, operation };
   audit(app, "host", `code.${operation}`, runId, detail);
-  addRunEvent(app, runId, "status", { ...detail, text: `宿主为 ${userId} 的交办 ${workId} 在 ${space} ${operation === "setup" ? "准备依赖" : "执行仓库检查"}` });
+  addRunEvent(app, runId, "status", { ...detail, text: `宿主${boxed ? "在沙箱里" : ""}为 ${userId} 的交办 ${workId} 在 ${space} ${operation === "setup" ? "准备依赖" : "执行仓库检查"}` });
   return userId;
+}
+
+/** Prepare a worktree's dependencies; `helperRunId`: the coding helper whose worktree it is. */
+export function prepareTree(app: App, run: Run, wt: WorktreeRef, command: string, signal: AbortSignal, helperRunId?: string) {
+  recordHostCommand(app, run, wt.space, "setup", helperRunId);
+  return shell(command, workDirOf(wt), signal, undefined, undefined, commandPlace(app, helperRunId ?? run.id, wt));
 }
 
 /** One execution path for repository checks and improvement measurements, including command rules. */
@@ -68,11 +135,14 @@ export async function repositoryCommand(app: App, run: Run, wt: WorktreeRef, com
   const { commandGateDir, withGatePath } = await import("../../../kernel/agent/commands/command-gate.ts");
   const { issueToolToken, revokeToolToken } = await import("../../../agents/tools.ts");
   const userId = recordHostCommand(app, run, wt.space, "check");
-  const gate = commandGateDir(app);
+  const place = commandPlace(app, run.id, wt);
+  const given = { ...(base ? { OMEM_BASE: base } : {}), OMEM_ARTIFACTS: artifactInbox(app, run.id) };
+  // The sandbox brings its own gate, token and environment (sandbox-command.ts).
+  const gate = place ? null : commandGateDir(app);
   const token = gate ? issueToolToken({ runId: run.id, spaceId: wt.space, spaces: [wt.space], tools: new Set(), actor: "agent", userId }) : null;
-  const env = withGatePath({ ...process.env, ...(base ? { OMEM_BASE: base } : {}), OMEM_ARTIFACTS: artifactInbox(app, run.id), ...(token ? { OMEM_URL: app.baseUrl, OMEM_TOKEN: token } : {}) }, gate);
+  const env = place ? given : withGatePath({ ...process.env, ...given, ...(token ? { OMEM_URL: app.baseUrl, OMEM_TOKEN: token } : {}) }, gate);
   try {
-    const result = await shell(command, workDirOf(wt), signal, timeoutMs, Object.fromEntries(Object.entries(env).filter((e): e is [string, string] => e[1] !== undefined)));
+    const result = await shell(command, workDirOf(wt), signal, timeoutMs, Object.fromEntries(Object.entries(env).filter((e): e is [string, string] => e[1] !== undefined)), place);
     const taken = await collectInbox(app, run.id, { source: "check", by: "host", caption: `检查：${command}` });
     if (taken.made.length || taken.skipped.length) addRunEvent(app, run.id, "status", { text: takenText(taken) });
     return { command, ...result, output: result.output.slice(-8000), ...(base ? { base } : {}), commit: git(wt.path, ["rev-parse", "HEAD"]).stdout.trim(), at: new Date().toISOString() };
