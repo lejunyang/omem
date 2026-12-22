@@ -1,3 +1,4 @@
+import { larkMaterialRecalled } from "../messages/recall-material.ts";
 import { isApp, persistChatMessages } from "../messages/lark-messages.ts";
 import { resourceKeys } from "../docs/lark-resource-keys.ts";
 import { mkdtemp, readFile, rm } from "node:fs/promises";
@@ -24,7 +25,7 @@ export function botResources(app: App, client: any, { cfg, groupName, groupSpace
   const saveResource = async (msg: { message_id: string; message_type: string; content: string }, m: Inbound, inline?: string) => {
     const c = inline ? {} : (JSON.parse(msg.content || "{}") as { image_key?: string; file_key?: string; file_name?: string });
     const key = inline ?? c.file_key ?? c.image_key;
-    if (!key) return;
+    if (!key || larkMaterialRecalled(app, m.chatId, m.messageId)) return;
     if (m.chatType === "group" && one(app.db, "select 1 from lark_messages m,json_each(m.resources) r where m.chat_id=? and m.message_id=? and r.key=?", m.chatId, m.messageId, key)) return;
     const dir = await mkdtemp(join(tmpdir(), "omem-lark-"));
     try {
@@ -33,10 +34,12 @@ export function botResources(app: App, client: any, { cfg, groupName, groupSpace
       const file = join(dir, name.replace(/[\\/]/g, "_") + (inline ? ".png" : ""));
       const res = await client.im.messageResource.get({ path: { message_id: msg.message_id, file_key: key }, params: { type: type === "image" ? "image" : "file" } });
       await res.writeFile(file);
+      if (larkMaterialRecalled(app, m.chatId, m.messageId)) return;
       const spaceId = m.chatType === "group" ? groupSpace(m.chatId) : cfg.defaultSpace;
       const stored = keepOriginal(app, file);
       const deferred = m.chatType === "group" && needsDocumentConversion(file);
       const r = deferred ? null : await importCapturedFile(app, spaceId, file, inline ? `lark:${m.chatId}/${msg.message_id}/${key}/${key}` : `lark:${m.chatId}/${name}`);
+      if (larkMaterialRecalled(app, m.chatId, m.messageId)) return;
       if (m.chatType === "group") {
         persistChatMessages(app, { chatId: m.chatId, spaceId, name: groupName(m.chatId), messages: [{ message_id: m.messageId, chat_id: m.chatId, msg_type: m.type ?? "file", content: m.text, raw_content: m.raw, create_time: m.createTime, thread_id: m.topicId, parent_id: m.parentId, root_id: m.rootId, sender: { id: m.senderId, name: m.senderName, sender_type: m.fromApp ? "app" : "user" } }], resources: new Map([[m.messageId, { [key]: { type, sourceId: r?.id, file: stored, name, ...(deferred ? { parse: { status: "pending" as const } } : {}) } }]]) });
       }

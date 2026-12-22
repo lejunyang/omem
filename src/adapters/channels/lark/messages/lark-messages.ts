@@ -1,3 +1,4 @@
+import { currentLarkMaterials, larkResourceRecalled, larkMaterialRecalled } from "./recall-material.ts";
 import { existsSync, readFileSync, renameSync } from "node:fs";
 import { noteCapturedMessages } from "../../../../loops/situations/watch.ts";
 import { basename, extname, join } from "node:path";
@@ -165,12 +166,13 @@ export function withExtension(path: string) {
  */
 export async function keepResources(app: App, spaceId: string, chatId: string, messages: LarkMessage[], cwd: string, asSources: boolean, strict = false) {
   const byMessage = new Map<string, Record<string, ResourceRef>>();
-  for (const m of messages) {
+  for (const m of currentLarkMaterials(app, chatId, messages)) {
     const keys = resourceKeys(messageText(m), m.raw_content, m.msg_type);
     const saved = one<{ resources: string }>(app.db, "select resources from lark_messages where message_id=?", m.message_id);
     const refs = json<Record<string, ResourceRef>>(saved?.resources, {});
     byMessage.set(m.message_id, refs);
     for (const r of m.resources ?? []) {
+      if (larkMaterialRecalled(app, chatId, m.message_id)) break;
       const optional = keys.optional.has(r.key);
       if (optional) refs[r.key] = { ...refs[r.key], type: r.type ?? "image", optional: true };
       if (r.error && refs[r.key]?.file && hasStoredFile(app, refs[r.key].file!)) continue;
@@ -195,6 +197,7 @@ export async function keepResources(app: App, spaceId: string, chatId: string, m
         console.warn(`[omem] 保存飞书附件失败（${m.message_id}/${r.key}）：${(e as Error).message}`);
       }
     }
+    if (larkMaterialRecalled(app, chatId, m.message_id)) { byMessage.delete(m.message_id); continue; }
     if (asSources) for (const [key, ref] of Object.entries(refs)) {
       if (!ref.optional && !keys.optional.has(key) && ref.file && !ref.sourceId && needsDocumentConversion(ref.file) && hasStoredFile(app, ref.file))
         ref.parse ??= { status: "pending" };
@@ -250,6 +253,8 @@ export function storeMessages(
   messages: LarkMessage[],
   opts: { owner?: string; sourceId?: string | null; firstLine?: number; lines?: Map<string, number>; archive?: string | null; resources?: Map<string, Record<string, ResourceRef>> },
 ) {
+  messages = currentLarkMaterials(app, chatId, messages);
+  if (!messages.length) return;
   tx(app.db, () => {
     messages.forEach((m, i) =>
       run(
@@ -312,7 +317,7 @@ export async function learnPeople(app: App, messages: LarkMessage[]) {
 /** Quoted (replied-to) messages: from what is stored, else fetched once and stored as context. */
 export async function quotedMessages(app: App, chatId: string, messages: LarkMessage[], owner?: string): Promise<Map<string, Quoted>> {
   const out = new Map<string, Quoted>();
-  const inBatch = new Map(messages.map((m) => [m.message_id, m]));
+  const inBatch = new Map(currentLarkMaterials(app, chatId, messages).map((m) => [m.message_id, m]));
   const missing: string[] = [];
   for (const m of messages) {
     const p = parentOf(m);
@@ -322,14 +327,14 @@ export async function quotedMessages(app: App, chatId: string, messages: LarkMes
       out.set(p, { sender: local.sender?.name ?? "?", text: messageText(local) });
       continue;
     }
-    const row = one<{ sender_name: string; content: string }>(app.db, "select sender_name, content from lark_messages where message_id = ?", p);
+    const row = one<{ sender_name: string; content: string }>(app.db, "select sender_name, content from lark_messages where chat_id=? and message_id=?", chatId, p);
     if (row) out.set(p, { sender: row.sender_name || "?", text: row.content });
     else missing.push(p);
   }
   for (let i = 0; i < missing.length; i += 50) {
     try {
       const v = await larkCli(["im", "+messages-mget", "--message-ids", missing.slice(i, i + 50).join(","), "--no-reactions", "--as", "user", "--format", "json"]);
-      const got = flattenReplies((v.data?.messages ?? []) as LarkMessage[]).filter((m) => missing.includes(m.message_id));
+      const got = currentLarkMaterials(app, chatId, flattenReplies((v.data?.messages ?? []) as LarkMessage[]).filter((m) => missing.includes(m.message_id)));
       storeMessages(app, chatId, got, { owner });
       for (const m of got) out.set(m.message_id, { sender: m.sender?.name ?? "?", text: messageText(m) });
     } catch (e) {
@@ -444,6 +449,7 @@ const pendingResources = new Map<string, Promise<string | null>>();
 /** Keys that could not be read recently: a broken image is not fetched again on every render. */
 const failedResources = new Map<string, number>();
 export function messageResourceFile(app: App, messageId: string, key: string): Promise<string | null> {
+  if (larkResourceRecalled(app, messageId)) return Promise.resolve(null);
   const cacheKey = `${app.home}:${larkActing()?.userId ?? "owner"}/${messageId}/${key}`;
   const known = knownResourceFile(app, messageId, key);
   if (known) return Promise.resolve(known);
@@ -482,6 +488,7 @@ async function downloadResource(app: App, messageId: string, key: string): Promi
     } catch (error) {
       if (larkActing()?.ruleId) throw error;
     }
+    if (larkResourceRecalled(app, messageId)) return null;
     if (!file && !larkActing()?.ruleId) {
       // The bot reads resources of messages in chats it is a member of.
       const { larkClient } = await import("./lark-send.ts");
@@ -492,6 +499,7 @@ async function downloadResource(app: App, messageId: string, key: string): Promi
         file = keepOriginal(app, withExtension(target));
       } catch {}
     }
+    if (larkResourceRecalled(app, messageId)) return null;
     if (!file) {
       console.warn(`[omem] 读取飞书消息资源失败：${messageId}/${key}`);
       return null;
@@ -618,6 +626,7 @@ function lineOfMessage(text: string, starts: number[], id: string, from = 0): nu
 /** Both identities use the same chat/message location. Replayed messages update that line. */
 /** `userId`: whose capture it is (the owner's by default). */
 export function persistChatMessages(app: App, input: PersistInput) {
+  input = { ...input, messages: currentLarkMaterials(app, input.chatId, input.messages) };
   const inBatch = new Map(input.messages.map(m => [m.message_id, m]));
   if (input.archive) return persistInto(app, input, inBatch);
   // A busy chat's live source is put aside when a new month starts (lark-chat-roll.ts): the messages

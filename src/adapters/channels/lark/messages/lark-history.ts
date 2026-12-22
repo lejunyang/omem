@@ -1,3 +1,4 @@
+import { currentLarkMaterials } from "./recall-material.ts";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -52,7 +53,7 @@ export async function historyPage(app: App, input: { chatId: string; name: strin
     if (!Array.isArray(v.data?.messages)) throw new Error("历史分页缺少 messages，保留当前页进度");
     const raw = flattenReplies(v.data.messages) as LarkMessage[];
     const { appId } = larkConfig(app);
-    const messages = raw.filter(m => !m.deleted && timeMs(m.create_time) >= target && timeMs(m.create_time) <= scan.end && !(appId && m.sender?.id === appId));
+    const messages = currentLarkMaterials(app, chatId, raw).filter(m => timeMs(m.create_time) >= target && timeMs(m.create_time) <= scan.end && !(appId && m.sender?.id === appId));
     if (thread) for (const m of messages) m.thread_id = thread;
     const groups = new Map<string, LarkMessage[]>();
     for (const m of messages) { const month = monthOf(timeMs(m.create_time)); groups.set(month, [...(groups.get(month) ?? []), m]); }

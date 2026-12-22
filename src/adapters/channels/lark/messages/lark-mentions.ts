@@ -1,3 +1,4 @@
+import { currentLarkMaterials } from "./recall-material.ts";
 import type { App } from "../../../../core/app.ts";
 import { all, one } from "../../../../core/db.ts";
 import { hostCaptureSpace } from "../../../../kernel/identity/capture-space.ts";
@@ -54,6 +55,7 @@ export function mentionCandidate(app: App, kind: string, m: LarkMessage, owner: 
  */
 export function queueMention(app: App, chat: MentionChat, messages: LarkMessage[], owner: string | undefined, opts: { ahead?: boolean } = {}) {
   if (!moduleEnabled("mentions") || !app.config.mentions.enabled || !owner) return null;
+  messages = currentLarkMaterials(app, chat.id, messages);
   // The owner wrote here: a draft card waiting on a message here may be one they answered themselves (mention-reply.ts).
   if (messages.some((m) => m.sender?.id === owner && m.msg_type !== "system")) void settleAnsweredDrafts(app, chat.id).catch((e) => console.warn(`[omem] 看你有没有自己回时出错：${(e as Error).message}`));
   // single 先排原来的运行，关注让出消息时还能唤醒它。
