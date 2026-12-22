@@ -303,7 +303,7 @@ async function loadAssist() {
   assist.value = await get<AssistView>("/api/me/assist").catch(() => null);
 }
 const routine = computed(() => assist.value?.routine ?? null);
-async function setSelf(key: "push" | "today", on: boolean) {
+async function setSelf(key: "push" | "today" | "groupAsk", on: boolean) {
   try {
     assist.value = await put<AssistView>("/api/me/assist", { [key]: on });
     toast(on ? "已打开" : "已关掉", "ok");
@@ -556,6 +556,14 @@ onMounted(() => Promise.all([load(), loadManaged(), loadConnections(), loadToken
             </div>
             <span class="spacer" />
             <UiCheckbox :model-value="assist.push.on" switch size="sm" :disabled="assist.push.locked" aria-label="助手自己发起的事项提醒推到我的飞书" @change="(v) => setSelf('push', v)" />
+          </div>
+          <div v-if="active('lines')" class="row wrap feature">
+            <div class="stack tight">
+              <span>问进度时在群里 @ 我</span>
+              <span class="muted small">{{ assist.self.groupAsk === false ? "不在群里 @ 你：问题只出现在工作页的“需要你处理”和每天的事项卡上。" : "机器人问你手上的事到哪了时，在相关的群里 @ 你。关掉后只在工作页和每天的事项卡上问。" }}</span>
+            </div>
+            <span class="spacer" />
+            <UiCheckbox :model-value="assist.self.groupAsk !== false" switch size="sm" aria-label="问进度时在群里 @ 我" @change="(v) => setSelf('groupAsk', v)" />
           </div>
           <MemberQuietHours v-if="active('lines')" :assist="assist" @update="(v) => (assist = v)" />
         </div>

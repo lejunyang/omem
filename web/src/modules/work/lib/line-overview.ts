@@ -8,11 +8,14 @@ export type OverviewItem = {
   id: string; title: string; ownerId: string; status: string; kind: string; dueAt: string | null; waitingOn: string | null;
   lastProgressAt: string; stalledDays: number; blockedBy: string | null;
 };
-export type OverviewWait = { from: string; to: string; itemIds: string[] };
+/** `itemIds`: the ones the reader may open; `hidden`: how many more. */
+export type OverviewWait = { from: string; to: string; itemIds: string[]; hidden?: number };
 export type OverviewAsks = { asked: number; answered: number; unanswered: number; noChat: number };
 export type LineOverview = {
   line: { id: string; title: string; ownerId: string; spaceId: string };
   people: OverviewPerson[]; items: OverviewItem[]; waits: OverviewWait[]; noChat: string[]; more: boolean; generatedAt: string;
+  /** Open items counted in `people` whose content the reader may not see. */
+  hidden: number;
   asks?: OverviewAsks;
 };
 

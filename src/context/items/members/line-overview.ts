@@ -17,7 +17,8 @@ const LIMIT = 200;
 type Detail = Pick<Item, "id" | "title" | "status" | "kind" | "dueAt" | "waitingOn"> & {
   ownerId: string; lastProgressAt: string; stalledDays: number; blockedBy: string | null;
 };
-type Wait = { from: string; to: string; itemIds: string[] };
+/** `itemIds`: the ones the reader may open; `hidden`: how many more there are. */
+type Wait = { from: string; to: string; itemIds: string[]; hidden?: number };
 
 type Row = ItemRow & {
   user_name: string; progress: string | null; link_kind: string | null; ref: string | null;
@@ -114,6 +115,10 @@ function recentGroups(app: App, linked: Map<string, Map<string, number>>) {
   return result;
 }
 
+/**
+ * 线所在空间里的事项全部算进汇总，不管看的人读不读得到：线的主人是成员时，别人“等待 / 稍后”的事也要数上、问到。
+ * 别的空间里的（包括成员个人空间的）只算看的人自己读得到的。`visible` 是他读得到的那些，明细只列这些。
+ */
 function overviewData(app: App, line: Item, viewerId: string, now: number, stallDays: number, spaces: readonly string[] | null | undefined, forAsk: boolean) {
   const lineId = line.id;
   const access = capabilityAccess(app, viewerId);
@@ -150,14 +155,15 @@ function overviewData(app: App, line: Item, viewerId: string, now: number, stall
     if (row.link_kind === "stage" && row.ref !== line.userId) together.add(row.id);
     unique.set(row.id, item);
   }
-  const visible = new Set([lineId]);
+  const visible = new Set([lineId]), counted = new Set([lineId]);
   const open: (Item & { lastProgressAt: string })[] = [];
   for (const row of unique.values()) {
     if (row.id === lineId) continue;
     const item = toItem(row);
-    if (!itemAccess(app, viewerId, item, "read", access) || !visible.has(row.parent_id!) ||
-        (spaces && !spaces.includes(item.spaceId)) || (viewer && !seesItem(viewer, item, true))) continue;
-    visible.add(item.id);
+    if (spaces && !spaces.includes(item.spaceId)) continue;
+    if (itemAccess(app, viewerId, item, "read", access) && visible.has(row.parent_id!) && (!viewer || seesItem(viewer, item, true))) visible.add(item.id);
+    else if (item.spaceId !== line.spaceId) continue;
+    counted.add(item.id);
     if (!people.has(item.userId)) people.set(item.userId, person(item.userId, row.user_name));
     if (isClosed(item.status)) {
       const closed = item.closedAt && Date.parse(item.closedAt);
@@ -191,24 +197,28 @@ function overviewData(app: App, line: Item, viewerId: string, now: number, stall
   const due = (i: Detail) => i.dueAt ? Date.parse(i.dueAt) : Infinity;
   items.sort((a, b) => Number(due(b) < now) - Number(due(a) < now) || b.stalledDays - a.stalledDays ||
     Number(due(b) <= soon) - Number(due(a) <= soon) || due(a) - due(b));
-  return { people, waits, items, visible, open, together, linked: linkedChats(app, line, open, rows, forAsk) };
+  return { people, waits, items, visible, counted, open, together, linked: linkedChats(app, line, open, rows, forAsk) };
 }
 
-/** 共同的线的近况。先按线详情的可见范围取事项，汇总和等待关系都在裁剪明细前计算。 */
+/** 共同的线的近况。汇总（按人的数、谁在等谁、问进度的次数）按整条线算，明细只列看的人读得到的，`hidden` 是另外还有几件没结。 */
 /** `stallDays` left out: the same threshold the daily asking uses (`work.teamLines.stallDays`), so the page and the asking agree. */
 export function teamLineOverview(app: App, lineId: string, viewerId: string, now = Date.now(), stallDays = app.config.work.teamLines.stallDays, spaces?: readonly string[] | null) {
   const line = getItem(app, lineId);
-  const { people, waits, items, visible, open, linked } = overviewData(app, line, viewerId, now, stallDays, spaces, false)!;
-  const noChat = linked.get(lineId)!.size ? [] : open.filter(i => !linked.has(i.id)).map(i => i.id);
+  const { people, waits, items, visible, counted, open, linked } = overviewData(app, line, viewerId, now, stallDays, spaces, false)!;
+  const seen = items.filter(i => visible.has(i.id));
+  const noChat = linked.get(lineId)!.size ? [] : open.filter(i => visible.has(i.id) && !linked.has(i.id)).map(i => i.id);
   return {
     line: { id: line.id, title: line.title, ownerId: line.userId, spaceId: line.spaceId },
-    people: [...people.values()], items: items.slice(0, LIMIT), more: items.length > LIMIT,
-    waits: [...waits.values()], noChat, generatedAt: new Date(now).toISOString(),
-    ...(app.config.work.teamLines.ask === "off" ? {} : { asks: teamLineAskCounts(app, lineId, visible, now) }),
+    people: [...people.values()], items: seen.slice(0, LIMIT), more: seen.length > LIMIT, hidden: items.length - seen.length,
+    waits: [...waits.values()].map(w => {
+      const itemIds = w.itemIds.filter(id => visible.has(id)), hidden = w.itemIds.length - itemIds.length;
+      return { ...w, itemIds, ...(hidden ? { hidden } : {}) };
+    }), noChat, generatedAt: new Date(now).toISOString(),
+    ...(app.config.work.teamLines.ask === "off" ? {} : { asks: teamLineAskCounts(app, lineId, counted, now) }),
   };
 }
 
-/** 巡看按线主人的可见范围看完整清单。只有其他人也参与的事才问线主人。 */
+/** 巡看线所在空间里挂着的全部事项。只有其他人也参与的事才问线主人。 */
 export function teamLineProgressItems(app: App, line: Item, now: number, stallDays: number) {
   const data = overviewData(app, line, line.userId, now, stallDays, [line.spaceId], true);
   if (!data) return [];

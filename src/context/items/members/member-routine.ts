@@ -2,12 +2,12 @@ import type { App } from "../../../core/app.ts";
 import { allProfiles } from "../../../core/config.ts";
 import { one, run } from "../../../core/db.ts";
 import { ACCOUNT_USE_LABEL, assistOn, ownerAssist, ownerSaysOff, selfAssist, setAssist, todayAtFor } from "../../../kernel/identity/member-assist.ts";
-import { findUser, listUsers, OWNER } from "../../../core/users.ts";
+import { activeUser, findUser, listUsers, OWNER } from "../../../core/users.ts";
 import { channelDirectId } from "../../../kernel/identity/channel-ids/channel-points.ts";
 import { now, zoneMidnight, zonedParts } from "../../../core/util.ts";
 import { MY_AI_ACCOUNTS, accountEntries, loggedIn, type MemberAccountUse } from "../../../kernel/agent/accounts/accounts.ts";
 import { doubaoTokenSource } from "../../../adapters/backends/doubao/doubao-auth.ts";
-import { routineUseProblem } from "../../../kernel/agent/accounts/member-run-ai.ts";
+import { backgroundShared, routineUseProblem } from "../../../kernel/agent/accounts/member-run-ai.ts";
 import { sandboxSupport } from "../../../kernel/agent/sandbox/sandbox.ts";
 
 /**
@@ -120,6 +120,24 @@ export function mayRunRoutine(app: App, userId: string): boolean {
 /** What a routine run the host queues on this person's line carries (nothing for the owner's). */
 export function routineRunInput(app: App, userId: string): { routine?: true; accountUses?: MemberAccountUse[] } {
   return userId === OWNER ? {} : { routine: true, accountUses: ownerAssist(app, userId).uses };
+}
+
+/** 看线的角色（主助手）配置的共享后端现在能不能替这位成员跑（accounts/member-run-ai.ts，和成员名下的后台任务同一套）。 */
+export const sharedBackend = (app: App, userId: string) => !!backgroundShared(app, userId, "assistant", undefined, () => true)?.profile;
+
+/**
+ * 能不能替线的主人看一眼共同的线（docs/v2/restructure/team-pmo.md 3.1）。例行推进开着时和他自己的线一样；没开也能看，
+ * 只要有共享后端可用：这一眼是为大家看的，不花他自己的额度。每天的次数上限照旧。
+ */
+export function mayLookAtShared(app: App, userId: string): boolean {
+  return mayRunRoutine(app, userId) ||
+    activeUser(findUser(app, userId)) && routineToday(app, userId) < ownerAssist(app, userId).perDay && sharedBackend(app, userId);
+}
+
+/** 这样的一眼带什么：同例行推进。他的例行推进没开时只许用共享后端，不退回他自己的账号。 */
+export function sharedLookInput(app: App, userId: string): ReturnType<typeof routineRunInput> {
+  const input = routineRunInput(app, userId);
+  return input.routine && !ownerAssist(app, userId).routine ? { ...input, accountUses: ["shared"] } : input;
 }
 
 /** What a run the member starts by hand on their line (更新, 就这么做) carries: the same sources, not counted. */
