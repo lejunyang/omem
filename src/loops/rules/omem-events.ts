@@ -1,3 +1,4 @@
+import { personalRunEnded } from "./personal.ts";
 import { rulesEnabled } from "./module/activation.ts";
 import type { App, AppEvent } from "../../core/app.ts";
 import { one } from "../../core/db.ts";
@@ -141,7 +142,7 @@ export function attachOmemEvents(app: App) {
   const listener = (e: AppEvent) => {
     let facts: OmemFacts | null = null;
     try {
-      if (e.type === "run") facts = runFacts(app, e.runId, e.status);
+      if (e.type === "run") { facts = runFacts(app, e.runId, e.status); personalRunEnded(app, e.runId, e.status); }
       else if (e.type === "ask") facts = askFacts(app, e.id, e.status);
       else if (e.type === "omem") facts = e.event;
     } catch (err) {

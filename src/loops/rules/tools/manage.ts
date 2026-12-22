@@ -4,7 +4,10 @@ import { def as coreDef, moduleDef } from "../../../kernel/tools/registry.ts";
 import { space, canRead, writeSpace } from "../../../kernel/tools/scope.ts";
 import { OWNER, userName } from "../../../core/users.ts";
 import { can } from "../../../kernel/identity/permissions.ts";
-import { ruleScope, ruleVisible, ruleSummary } from "../visibility.ts";
+import { ruleAccess, sharedRuleGrant } from "../access.ts";
+import { personalRuleSchema, ownRules, changeOwnRule } from "../personal.ts";
+import { beneficiaryFor } from "../../../kernel/identity/run-subjects.ts";
+import { ruleScope, ruleSummary } from "../visibility.ts";
 import { findSpace, listSpaces } from "../../../core/spaces.ts";
 import type { ToolContext } from "../../../kernel/tools/context.ts";
 import { HttpError } from "../../../core/util.ts";
@@ -13,6 +16,20 @@ import { runUser, getRun, addRunEvent } from "../../../kernel/agent/run/runs.ts"
 const def = moduleDef(RULES_MODULE);
 
 export function registerListRulesTool() {
+  def({
+    name: "personal_rules",
+    description: "管理当前成员自己的运行结果提醒。只在我的运行成功或失败时发到我的应用内通知，不需模型，不修改共享规则。修改时提供完整设置。",
+    write: true,
+    schema: z.object({ action: z.enum(["list", "create", "update", "delete"]), id: z.string().optional(), rule: personalRuleSchema.optional() }).strict(),
+    handler: async (ctx, a) => {
+      const actor = ctx.userId;
+      if (beneficiaryFor(ctx) !== actor) throw new HttpError(403, "不能代其他成员设置个人规则");
+      if (a.action === "list") return JSON.stringify(ownRules(ctx.app, actor));
+      if ((a.action !== "create") !== !!a.id) throw new HttpError(400, "新建时不填 id，修改或删除时必须填 id");
+      return JSON.stringify(changeOwnRule(ctx.app, actor, a.id, a.rule, a.action === "delete"));
+    },
+  });
+
   def({
     name: "list_rules",
     description: "列出任务规则：原话、条件、动作、是否启用、命中次数、所在空间。不给 space 时列当前空间和全局的；要改或挪别的空间里的规则，先用 space 找到它的 id。",
@@ -25,9 +42,9 @@ export function registerListRulesTool() {
       const inScope = (r: { spaceId?: string }) => (a.space === "all" ? !r.spaceId || canRead(ctx, r.spaceId) : one ? r.spaceId === one : !r.spaceId || r.spaceId === ctx.spaceId);
       // A global rule may still name a private space inside a condition.
       const mine = ruleScope(ctx.app, ctx.userId, ctx.spaces);
+      const rules = listRules(ctx.app).filter(r => inScope(r) && ruleAccess(ctx.app, ctx.userId, r, mine).view);
       if (!can(ctx.app, ctx.userId, "rules.edit"))
-        return JSON.stringify(listRules(ctx.app).filter(r => !r.temporary && inScope(r) && ruleVisible(r, mine)).map(ruleSummary));
-      const rules = listRules(ctx.app).filter(r => inScope(r) && ruleVisible(r, mine));
+        return JSON.stringify(rules.map(r => ruleAccess(ctx.app, ctx.userId, r, mine).edit ? { ...r, canEdit: true } : { ...ruleSummary(r), canEdit: false }));
       const where = (id?: string) => (id ? `空间 ${findSpace(ctx.app, id)?.name ?? id}（${id}）` : "全局");
       return rules.length
         ? rules.map((r) => `- ${r.id} ${r.enabled ? "" : "（未启用）"}「${r.name}」${r.origin && "kind" in r.origin ? "（持续跟进的规则，用 save_situation 改）" : ""}：${r.description}\n  ${where(r.spaceId)} · 触发 ${r.trigger.event}${r.trigger.once === "chat" ? "（每群一次）" : ""} · 条件 ${describe(r.conditions)} · 判断 ${r.judge} · 动作 ${r.actions.map((a) => a.type + ("spec" in a ? `:${a.spec}` : "")).join("、")} · 命中 ${r.hits} 次`).join("\n")
@@ -42,19 +59,21 @@ export function registerListRulesTool() {
  */
 export function ruleSpace(ctx: ToolContext, requested: string) {
   try {
-    return writeSpace(ctx, requested, "rules.edit");
+    const scoped = !can(ctx.app, ctx.userId, "rules.edit");
+    if (scoped && !sharedRuleGrant(ctx.app, ctx.userId, requested, true)) throw new HttpError(403, "没有这个共享空间的规则编辑权");
+    return writeSpace(ctx, requested, scoped ? "rules.space.edit" : "rules.edit");
   } catch (e) {
     if (!(e instanceof HttpError)) throw e;
     const who = ctx.userId;
     const ok = (ctx.writable ?? ctx.spaces ?? listSpaces(ctx.app).map((s) => s.id)).filter((id) => {
       const s = findSpace(ctx.app, id);
-      return !!s && s.kind !== "worktree" && canRead(ctx, id) && can(ctx.app, who, "rules.edit", id);
+      return !!s && s.kind !== "worktree" && canRead(ctx, id) && (can(ctx.app, who, "rules.edit", id) || sharedRuleGrant(ctx.app, who, id, true));
     });
     const names = ok.slice(0, 12).map((id) => `${findSpace(ctx.app, id)!.name}（${id}）`).join("、");
     const hint = ok.length
       ? `这次能放规则的空间：${names}${ok.length > 12 ? " 等" : ""}`
       : who === OWNER ? "这次运行没有能写的空间：到能写那个空间的对话里再建"
-      : "你这次没有能放规则的空间：要系统主人在 设置 → 成员 给你打开“改规则”，并把你加进那个空间";
+      : "你这次没有能放规则的空间：要系统主人在 设置 → 成员 给你授予“维护本空间规则”，并把你加进那个空间";
     throw new HttpError(e.status, `规则不能放在空间 ${requested}：${e.message}。${hint}`);
   }
 }
