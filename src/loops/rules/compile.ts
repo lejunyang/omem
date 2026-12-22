@@ -3,6 +3,7 @@ import { ruleAccount } from "./account.ts";
 import { ruleScope } from "./visibility.ts";
 import { askModel, jsonIn } from "../../kernel/agent/backends/oneshot.ts";
 import { listAgentSpecs } from "../../kernel/agent/prompt/specs.ts";
+import { listAnswers } from "../../kernel/agent/answer/files.ts";
 import { probeFor } from "../improve/probe.ts";
 import { listAgentProfiles } from "../../kernel/agent/run/runner.ts";
 import { one } from "../../core/db.ts";
@@ -23,7 +24,7 @@ const LANGUAGE = `条件是 JSON：叶子 {"field": 字段, "op": 运算, "value
 运算：${OPS.join(" / ")}（in 的 value 是字符串数组；is 的 value 是 true/false；gte/lte 比数字（如 chat.users、meeting.participantCount，value 用字符串）；matches 是正则，大小写不敏感；其余是字符串，大小写不敏感）。`;
 
 const ACTIONS = `动作（按顺序执行，至少一个）：
-- {"type":"agent","spec":"档案名","task":"交给它的任务说明（触发的消息和正在进行的讨论会自动附上）","ownTopic":是否从触发消息开话题处理,"reply":"none|draft|auto|silent","hideThinking":false,"failureTo":"owner|chat","allowUrgent":false,"allowPrivate":false,"merge":true,"mergeReply":"combined|separate","ai":{"profile":"后端 id","model":"模型","effort":"思考强度"}}：ai 只在本人点名用哪个后端、模型或强度时写（profile 必须是下面列出的后端 id，model、effort 不确定就省略），不写就用档案自己的设置，模型偏好不要写进 task；merge 是处理中再次触发时并入同一会话（默认 true）；mergeReply 默认 combined（合并回复），本人要求每个触发分别回复、逐条完成任务时用 separate，仍 merge=true，依次在同一会话处理；只有本人要求不共用会话、独立并行处理时写 merge=false；allowUrgent 允许它在群里发消息时加急指定的人，allowPrivate 允许它发只给群里某些人看的消息（reply 不是 none 时才有用）；reply 的 none 只把结论发给本人；draft 它要在群里说的话先给本人确认；auto 可以直接在这个群/话题里回复和 @ 人，过程（思考气泡）可见；silent 静默排查：群里看不到过程，它自己判断要不要发、要不要追问缺的信息，有结论才在话题里发，之后跟进这个话题
+- {"type":"agent","spec":"档案名","task":"交给它的任务说明（触发的消息和正在进行的讨论会自动附上）","ownTopic":是否从触发消息开话题处理,"reply":"none|draft|auto|silent","hideThinking":false,"failureTo":"owner|chat","allowUrgent":false,"allowPrivate":false,"merge":true,"mergeReply":"combined|separate","template":"消息模板 id","ai":{"profile":"后端 id","model":"模型","effort":"思考强度"}}：template 是结论按哪份消息模板写，本人说了要按哪种写才写（用下面列出的 id），没说就省略；ai 只在本人点名用哪个后端、模型或强度时写（profile 必须是下面列出的后端 id，model、effort 不确定就省略），不写就用档案自己的设置，模型偏好不要写进 task；merge 是处理中再次触发时并入同一会话（默认 true）；mergeReply 默认 combined（合并回复），本人要求每个触发分别回复、逐条完成任务时用 separate，仍 merge=true，依次在同一会话处理；只有本人要求不共用会话、独立并行处理时写 merge=false；allowUrgent 允许它在群里发消息时加急指定的人，allowPrivate 允许它发只给群里某些人看的消息（reply 不是 none 时才有用）；reply 的 none 只把结论发给本人；draft 它要在群里说的话先给本人确认；auto 可以直接在这个群/话题里回复和 @ 人，过程（思考气泡）可见；silent 静默排查：群里看不到过程，它自己判断要不要发、要不要追问缺的信息，有结论才在话题里发，之后跟进这个话题
 - {"type":"guest","spec":"访客档案名"} 用于 message 触发。访客 @ 机器人或私聊时只选访客档案，条件用 sender.guest is true 和群名等字段。
 - 有人进群用 member-added 触发，member.kind 区分本人、成员和访客。要接手访客对话时，agent 动作加 handover:true，新开会话，reply 默认 draft。本人明确要求续用访客会话才写 handover:{"thread":"continue"}。
 - {"type":"watch","spec":"档案名","on":"all|mention|keyword","pattern":"关键词正则（keyword 时）","reply":"none|draft|auto"}：开始监听这个群，之后的消息交给它
@@ -49,6 +50,7 @@ export async function draftRule(app: App, userId: string, description: string, c
     const models = probeFor(app, p, userId)?.models ?? [];
     return `- ${p.id}${p.model ? `（默认模型 ${p.model}）` : ""}${models.length ? `：可选模型 ${models.slice(0, 12).join("、")}` : ""}`;
   }).join("\n") || "（没有可用的后端）";
+  const templates = listAnswers(app, "templates").map(t => `- ${t.id}：${t.name}${t.description ? `，${t.description}` : ""}`).join("\n");
   const prompt = [
     "把本人的一句话规则写成 omem 能执行的规则。只输出一个 JSON 对象，不要解释、不要代码块围栏。",
     "",
@@ -64,6 +66,8 @@ export async function draftRule(app: App, userId: string, description: string, c
     `已有的 Agent 档案：\n${specs}`,
     "",
     `已有的关注（context 动作写这里的 id）：\n${contexts}`,
+    "",
+    `消息模板（agent 动作的 template 写这里的 id）：\n${templates}`,
     "",
     `可用的 AI 后端（ai.profile 写这里的 id）：\n${backends}`,
     "",

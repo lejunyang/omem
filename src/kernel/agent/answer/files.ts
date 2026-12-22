@@ -1,0 +1,129 @@
+// 回答方式的两种文件：给谁看（audiences）、消息模板（templates）。docs/v2/kernel/answer-style.md 第 1 节。
+import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { fileURLToPath } from "node:url";
+import YAML from "yaml";
+import { z } from "zod";
+import type { App } from "../../../core/app.ts";
+import { commitLibrary, fileHistory } from "../../../core/git.ts";
+import { HttpError } from "../../../core/util.ts";
+
+export const answerKinds = ["audiences", "templates"] as const;
+export type AnswerKind = (typeof answerKinds)[number];
+const LABEL: Record<AnswerKind, string> = { audiences: "给谁看", templates: "消息模板" };
+
+/** 什么都没选时用的：对话的“问答”，和主人之外的人默认按的“产品运营”。 */
+export const DEFAULT_TEMPLATE = "answer";
+export const DEFAULT_AUDIENCE = "product-ops";
+/** 实例的主人没有另选时按这一种。 */
+export const OWNER_AUDIENCE = "dev";
+
+const line = (max: number) => z.string().trim().min(1).max(max);
+const lines = (count: number, max: number) => z.array(line(max)).max(count).default([]);
+const words = z.number().int().min(10).max(5000).optional();
+const metaSchemas = {
+  audiences: z.strictObject({
+    name: line(20), description: line(200).optional(),
+    /** 共享画像里的角色带这些词就算这一种。 */
+    roles: lines(30, 20),
+    /** 越小越不懂技术：群里有几种人时，开头按最小的写。 */
+    plain: z.number().int().min(0).max(9),
+  }),
+  templates: z.strictObject({
+    name: line(20), description: line(200).optional(),
+    /** 第一句写什么。 */
+    first: line(200),
+    /** 哪些内容折叠。 */
+    fold: lines(12, 60),
+    /** 第一句和整条的字数。 */
+    limits: z.strictObject({ first: words, body: words }).default({}),
+    /** 发出前自己对一遍的问题。 */
+    checks: lines(8, 120),
+  }),
+};
+/** builtin：随版本的原文；edited：知识库里的同名文件盖过了内置的；own：只在知识库里。 */
+type Stored = { id: string; body: string; origin: "builtin" | "edited" | "own" };
+export type Audience = z.infer<typeof metaSchemas.audiences> & Stored;
+export type Template = z.infer<typeof metaSchemas.templates> & Stored;
+type Files = { audiences: Audience; templates: Template };
+
+const builtinDir = (kind: AnswerKind) => fileURLToPath(new URL(`./builtin/${kind}`, import.meta.url));
+const libraryDir = (app: App, kind: AnswerKind) => join(app.libraryDir, "_answers", kind);
+const idsIn = (dir: string) => existsSync(dir) ? readdirSync(dir).filter(f => f.endsWith(".md")).map(f => f.slice(0, -3)).sort() : [];
+
+function checkId(id: string) {
+  if (!/^[a-z0-9][a-z0-9-]{0,47}$/.test(id)) throw new HttpError(400, `名称不合法：${id}（小写字母、数字、连字符）`);
+  return id;
+}
+
+function check<K extends AnswerKind>(kind: K, meta: unknown, body: string) {
+  const parsed = metaSchemas[kind].safeParse(meta);
+  if (!parsed.success) throw new HttpError(400, `${LABEL[kind]}格式不对：${parsed.error.issues.map(i => `${i.path.join(".") || i.code} ${i.message}`).join("；")}`);
+  if (!body.trim()) throw new HttpError(400, `${LABEL[kind]}要写正文`);
+  if (body.length > 6000) throw new HttpError(400, `${LABEL[kind]}的正文最多 6000 字：每一轮都会带上它`);
+  return parsed.data as z.infer<(typeof metaSchemas)[K]>;
+}
+
+function parse<K extends AnswerKind>(kind: K, id: string, raw: string, origin: Stored["origin"]): Files[K] {
+  const m = /^---\r?\n([\s\S]*?)\r?\n---\r?\n?/.exec(raw);
+  const body = raw.slice(m?.[0].length ?? 0).trim();
+  return { ...check(kind, m ? YAML.parse(m[1]) : {}, body), id, body, origin } as unknown as Files[K];
+}
+
+/** 一份文件：知识库里的盖过内置的；都没有就是 null。 */
+export function findAnswer<K extends AnswerKind>(app: App, kind: K, id: string): Files[K] | null {
+  if (!/^[a-z0-9-]+$/.test(id)) return null;
+  const builtin = join(builtinDir(kind), `${id}.md`), own = join(libraryDir(app, kind), `${id}.md`);
+  const shipped = existsSync(builtin);
+  if (existsSync(own)) {
+    try { return parse(kind, id, readFileSync(own, "utf8"), shipped ? "edited" : "own"); }
+    // 手改坏的文件和档案一样跳过：有内置的先用内置的。
+    catch (e) { console.warn(`[omem] 跳过无法解析的${LABEL[kind]} ${id}：${(e as Error).message}`); }
+  }
+  return shipped ? parse(kind, id, readFileSync(builtin, "utf8"), "builtin") : null;
+}
+
+/** 全部文件，内置的在前。 */
+export function listAnswers<K extends AnswerKind>(app: App, kind: K): Files[K][] {
+  return [...new Set([...idsIn(builtinDir(kind)), ...idsIn(libraryDir(app, kind))])].flatMap(id => findAnswer(app, kind, id) ?? []);
+}
+
+export function readAnswer<K extends AnswerKind>(app: App, kind: K, id: string): Files[K] {
+  const file = findAnswer(app, kind, checkId(id));
+  if (!file) throw new HttpError(404, `没有这一种${LABEL[kind]}：${id}`);
+  return file;
+}
+
+/** 规则、档案、关注保存时用：新选的那一份要存在。没选、或者和保存前一样时不检查：后来被删掉的不该拦住别的改动。 */
+export function requireTemplate(app: App, id: string | null | undefined, before?: string) {
+  if (id && id !== before && !findAnswer(app, "templates", id)) throw new HttpError(400, `没有这份消息模板：${id}；可选 ${listAnswers(app, "templates").map(t => `${t.id}（${t.name}）`).join("、")}`);
+}
+export function requireAudience(app: App, id: string | null | undefined) {
+  if (id && !findAnswer(app, "audiences", id)) throw new HttpError(400, `没有这一种“给谁看”：${id}；可选 ${listAnswers(app, "audiences").map(a => `${a.id}（${a.name}）`).join("、")}`);
+}
+
+/** 存进知识库：同名的盖过内置，进 Git。 */
+export function saveAnswer(app: App, kind: AnswerKind, id: string, input: Record<string, unknown>) {
+  checkId(id);
+  const { body: text, ...rest } = input;
+  const body = typeof text === "string" ? text.trim() : "";
+  const meta = check(kind, rest, body);
+  const existed = existsSync(join(libraryDir(app, kind), `${id}.md`));
+  mkdirSync(libraryDir(app, kind), { recursive: true });
+  writeFileSync(join(libraryDir(app, kind), `${id}.md`), `---\n${YAML.stringify(meta).trim()}\n---\n\n${body}\n`);
+  commitLibrary(app.libraryDir, `user: ${existed ? "update" : "create"} answer ${kind}/${id}`);
+  return readAnswer(app, kind, id);
+}
+
+/** 删掉知识库里的那份：内置的回到原文，自己新增的就没有了。 */
+export function deleteAnswer(app: App, kind: AnswerKind, id: string) {
+  const file = join(libraryDir(app, kind), `${checkId(id)}.md`);
+  if (!existsSync(file)) throw new HttpError(404, existsSync(join(builtinDir(kind), `${id}.md`)) ? `${LABEL[kind]} ${id} 没有改过，用的就是内置的` : `没有这一种${LABEL[kind]}：${id}`);
+  rmSync(file);
+  commitLibrary(app.libraryDir, `user: delete answer ${kind}/${id}`);
+  return { restored: findAnswer(app, kind, id) };
+}
+
+export function answerHistory(app: App, kind: AnswerKind, id: string) {
+  return fileHistory(app.libraryDir, `_answers/${kind}/${checkId(id)}.md`, 30);
+}

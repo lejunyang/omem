@@ -51,6 +51,7 @@ import { registerRepositoryHistory } from "../../loops/coding/http/repositories.
 import { registerSourceAttentionRoutes } from "../../context/sources/http/attention.ts";
 import { registerDigestJobRoutes } from "../../context/memory/http/digest.ts";
 import { registerAgentLoadRoutes } from "../../kernel/agent/http/load.ts";
+import { registerAnswerRoutes } from "../../kernel/agent/http/answers.ts";
 import { registerSourceReadRoutes } from "../../context/sources/http/read.ts";
 import { registerSharedEntryRoutes } from "../../context/sources/http/shared-entries.ts";
 import { registerSourceImportRoutes } from "../../context/sources/http/import.ts";
@@ -255,6 +256,7 @@ export async function startServer(app: App, opts: { port?: number; host?: string
   registerSourceAttentionRoutes(server, app);
   registerDigestJobRoutes(server, app);
   registerAgentLoadRoutes(server, app);
+  registerAnswerRoutes(server, app);
   registerSourceReadRoutes(server, app);
   registerSharedEntryRoutes(server, app);
   registerSourceImportRoutes(server, app);

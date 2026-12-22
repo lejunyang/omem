@@ -181,6 +181,8 @@ export type ChatSettings = {
   contexts?: string[];
   /** Feishu capture (channel "lark-capture"): what happens to this chat's messages. */
   policy?: "ingest" | "involved" | "store" | "skip";
+  /** 回答方式（channel "lark"）：群里有哪几种人，“给谁看”的 id（src/kernel/agent/answer/choose.ts）。 */
+  audiences?: string[];
 };
 export type WatchRule = {
   /** The agent spec handling it, or "assistant" (the main assistant). */
