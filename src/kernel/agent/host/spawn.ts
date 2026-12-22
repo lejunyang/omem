@@ -135,6 +135,10 @@ export function launch(command: string, args: string[], opts: LaunchOptions & { 
       boxed.env = { PATH: "/usr/bin:/bin" };
     }
     for (const grant of opts.ownSandbox?.grants ?? opts.workspace?.grants ?? []) boxed?.pinned.add(grant.path);
+    // Recheck a credential file on the descriptor actually mounted: even if replaced between
+    // planning and launch, a file grant must never open a directory.
+    const credentialFiles = opts.ownSandbox?.credentialFiles && new Set(opts.ownSandbox.credentialFiles);
+    for (const file of credentialFiles ?? []) boxed?.pinned.add(file);
     const configs = (boxed?.configs ?? []).map(path => opts.sandboxProbe ? "" : path.endsWith("/.npmrc") ? sandboxNpmrc(path) : sandboxGitConfig(path));
     const start = (argv: string[], fds: number[]) => {
       const feed = (child: { stdio: unknown[] }) => configs.forEach((config, i) => {
@@ -165,7 +169,7 @@ export function launch(command: string, args: string[], opts: LaunchOptions & { 
       feed(child);
       return child;
     };
-    const child = boxed?.pinned.size ? withPinnedBinds(boxed.args, boxed.pinned, start, 3 + configs.length) : start(boxed?.args ?? [...resolved.prefix, ...args], []);
+    const child = boxed?.pinned.size ? withPinnedBinds(boxed.args, boxed.pinned, start, 3 + configs.length, credentialFiles) : start(boxed?.args ?? [...resolved.prefix, ...args], []);
     child.stdin?.on("error", () => {});
     return child;
   } catch (error) {

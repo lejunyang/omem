@@ -10,7 +10,6 @@ import { catalogProfile } from "../backends/catalog.ts";
 import { gatePaths } from "../commands/command-gate.ts";
 import { collectedExecution } from "../commands/command-executor.ts";
 import { credentialCommand } from "./credential-outcome.ts";
-import { commandStateRels } from "./credential-registry.ts";
 import { availableLogin } from "./credentials.ts";
 import type { DescribedOperation } from "../commands/operation-facts.ts";
 import { launchRun } from "../egress/egress-run.ts";
@@ -106,7 +105,7 @@ export async function evaluationExecution(ctx: Caller, entry: Entry, args: strin
     };
     let child: ChildProcess & Pick<ChildProcessWithoutNullStreams, "stdout" | "stderr">;
     if (app.config.agents.ownSandbox.mode !== "off") {
-      const own = ownRun(app, profile, cwd, false, undefined, { kind: null, credentialState: commandStateRels(command) }).box;
+      const own = ownRun(app, profile, cwd, false, undefined, { kind: null, credentialState: command }).box;
       if (!own) return null;
       const commandSandbox = { profile, own, workspace: { rw: [cwd], ro: [] } };
       child = (await collectedExecution({ ...ctx, commandSandbox }, { command: command.name, args, cwd }, command, method, signal, check)).child;

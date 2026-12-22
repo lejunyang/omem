@@ -12,7 +12,7 @@ import { moduleSecretEnv } from "../../modules/config.ts";
 import { OWNER } from "../../../core/users.ts";
 import { listRoleStates } from "../prompt/builtin-roles.ts";
 import { allProfiles, type AgentProfile } from "../../../core/config.ts";
-import { checkBackendCommandState } from "../credentials/credential-registry.ts";
+import { checkBackendCommandState, type CredentialCommand } from "../credentials/credential-registry.ts";
 import { credentialStatePaths } from "../credentials/credentials.ts";
 import { expandPath } from "../accounts/accounts.ts";
 import { acpCatalog, accountCatalog, accountOnlyCatalog } from "../backends/catalog.ts";
@@ -70,7 +70,7 @@ export function sandboxSecretEnv(app: Pick<App, "config">): string[] {
   return [...new Set([...moduleSecretEnv(app), ...core])];
 }
 
-type MountContext = { userId?: string; spaceId?: string | null; restricted?: boolean; workspace?: (readOnly: boolean) => WorkspaceMounts | undefined; inbox?: string; env?: NodeJS.ProcessEnv; kind?: string | null; credentialState?: string[] };
+type MountContext = { userId?: string; spaceId?: string | null; restricted?: boolean; workspace?: (readOnly: boolean) => WorkspaceMounts | undefined; inbox?: string; env?: NodeJS.ProcessEnv; kind?: string | null; credentialState?: Pick<CredentialCommand, "state" | "stateFiles"> };
 
 /** The command executor shares the run's final workspace, including its approved folders. */
 export function ownCommandWorkspace(box: OwnSandbox): WorkspaceMounts {
@@ -132,8 +132,18 @@ function planRun(app: App, profile: AgentProfile | undefined, cwd: string, readO
   const config = normalizeSandbox(settings, home, data);
   const declared = credentialStatePaths(app);
   // The existing lending executor works in a host-created empty directory and receives only this declaration.
-  const grant = (context.credentialState ?? []).map(rel => canonical(join(home, rel))).filter(path => declared.includes(path));
-  const state = [...dirs, ...grant];
+  const grantDirs = (context.credentialState?.state ?? []).map(rel => canonical(join(home, rel))).filter(path => declared.includes(path));
+  const grantFiles = (context.credentialState?.stateFiles ?? []).flatMap(rel => {
+    const path = join(home, rel);
+    if (canonical(path) !== path) throw new Error("凭据状态文件不能通过符号链接挂载");
+    if (!declared.includes(path)) return [];
+    const info = lstatSync(path, { throwIfNoEntry: false });
+    if (!info) return []; // Optional login: keep the missing name masked, never mkdir it or grant its parent.
+    if (!info.isFile()) throw new Error("凭据状态文件需要普通文件");
+    return [path];
+  });
+  const grant = [...grantDirs, ...grantFiles];
+  const state = [...dirs, ...grantDirs];
   const env = { ...process.env, ...profile?.env, ...context.env };
   const login = normalizeSandbox({ ...settings, writable: [], hidden: [...(settings.loginPaths ?? defaultLoginPaths),
     ...environmentLoginPaths(env)] }, home, data).hidden;
@@ -161,7 +171,10 @@ function planRun(app: App, profile: AgentProfile | undefined, cwd: string, readO
   const isolatedNetwork = !!profile && egressRequested(app.config, profile, true);
   const dependencies = join(omemInstallDir(), "node_modules");
   if (isolatedNetwork && existsSync(dependencies)) runtime.push(canonical(dependencies));
-  const box = { home, data, masked, isolatedNetwork, state: checked.writable, stateFiles: normalizeSandbox({ ...settings, writable: existing }, home, data).writable, writable: config.writable, hidden: config.hidden, runtime,
+  // Do not resolve a granted file's pathname a second time: launch pins this exact source.
+  const stateFiles = [...new Set([...normalizeSandbox({ ...settings, writable: existing }, home, data).writable, ...grantFiles])];
+  const box = { home, data, masked, isolatedNetwork, state: checked.writable, stateFiles,
+    ...(grantFiles.length ? { credentialFiles: grantFiles } : {}), writable: config.writable, hidden: config.hidden, runtime,
     artifactDir: runId ? join(data, "artifacts", "inbox", runId) : undefined,
     runDir: runId ? join(canonical(app.runsDir), runId, "scratch") : undefined,
     readOnly, snapshot: runId ? join(canonical(app.runsDir), runId, "snap") : undefined,

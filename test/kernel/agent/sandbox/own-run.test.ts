@@ -14,6 +14,7 @@ import { run } from "../../../../src/core/db.ts";
 import { createUser, createApiToken } from "../../../../src/core/users.ts";
 import { setRoleFullAccess } from "../../../../src/kernel/agent/prompt/builtin-roles.ts";
 import { agentSpecSchema, saveAgentSpec } from "../../../../src/kernel/agent/prompt/specs.ts";
+import { withPinnedBinds } from "../../../../src/kernel/agent/sandbox/bwrap-spawn.ts";
 import { launch } from "../../../../src/kernel/agent/host/spawn.ts";
 import { startServer } from "../../../../src/app/http/server.ts";
 import { pgMode, testApp } from "../../../helpers.ts";
@@ -373,4 +374,14 @@ it("豆包 CLI 在本人沙箱里能写 app 目录里的运行锁，可执行文
     // The lock (doubao_cli/app/runtime.lock) is opened for writing at every start.
     expect(plan.ro).not.toContain(join(state, "app"));
   } finally { app.db.close(); rmSync(app.home, { recursive: true, force: true }); rmSync(home, { recursive: true, force: true }); rmSync(cwd, { recursive: true, force: true }); }
+});
+
+it.runIf(process.platform === "linux")("a credential file grant cannot bind a directory substituted after planning", () => {
+  const dir = realpathSync(mkdtempSync(join(tmpdir(), "state-file-type-")));
+  try {
+    const start = vi.fn();
+    expect(() => withPinnedBinds(["--bind", dir, dir, "--", "/bin/true"], new Set([dir]), start, 3, new Set([dir])))
+      .toThrow("凭据状态文件在启动前改变");
+    expect(start).not.toHaveBeenCalled();
+  } finally { rmSync(dir, { recursive: true, force: true }); }
 });

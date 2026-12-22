@@ -1,6 +1,6 @@
 import { name, kind, args, resource, url, app, server, token, runId, ownerHome, drop, linuxSandbox, check, judge, verify, readOnlyCall, login, waitingLogin, hold, registerFixture, gate, setLogin, setDrop } from "./execution-fixture.ts";
 import { spawn } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, it, vi } from "vitest";
@@ -571,4 +571,59 @@ it.skipIf(!linuxSandbox)("沙箱运行里用发起人自己的登录代跑：和
     expect(existsSync(join(privateTmp, "w1", "owner.json"))).toBe(false);
     expect(Buffer.from(fallback.execution.stderr, "base64").toString()).toContain("一次性的隔离目录");
   } finally { revokeToolToken(boxed); rmSync(privateTmp, { recursive: true, force: true }); }
+});
+
+it.skipIf(!linuxSandbox)("本人受管查询分别挂载目录与文件，缺失文件不新建、上级目录不开放", async () => {
+  drop();
+  const rel = ".tea-fixture", dir = join(ownerHome, rel);
+  mkdirSync(dir);
+  writeFileSync(join(dir, "credential.json"), "test-fixture");
+  writeFileSync(join(dir, "unrelated"), "keep");
+  setDrop(registerCredential("fixture", { id: "account", name: "测试", login,
+    provides: { commands: [{ name, state: [rel + "/state"], stateFiles: [rel + "/credential.json", rel + "/passport.json"],
+      loginEnv: ["FIXTURE_TOKEN"], readOnly: [{ subcommand: ["show"] }], ownerCommandEnv: async () => ({ FIXTURE_TOKEN: "sample-login" }) },
+      { name: "fixture-other", stateFiles: [rel + "/unrelated"] }] } }, () => ({}), app));
+  Object.assign(app.config.agents.ownSandbox, { mode: "prefer", writable: [], hidden: [], includeKinds: ["archive"] });
+  writeFileSync(join(app.home, "bin-fixtures", name), `#!${process.execPath}
+const fs = require("node:fs"), path = require("node:path"), dir = path.join(process.env.HOME, ".tea-fixture");
+const existing = path.join(dir, "credential.json"), missing = path.join(dir, "passport.json");
+const ok = fs.readFileSync(existing, "utf8") === "test-fixture" && process.env.FIXTURE_TOKEN === "sample-login";
+fs.writeFileSync(existing, "updated"); fs.writeFileSync(path.join(dir, "state", "cursor"), "kept");
+// A scratch parent can be writable INSIDE the sandbox; it must never write to the host.
+let other = null;
+try { other = fs.readFileSync(path.join(dir, "unrelated"), "utf8"); } catch {}
+try { fs.writeFileSync(path.join(dir, "extra"), "sandbox-only"); } catch {}
+console.log(JSON.stringify({ok, passportPresent:fs.existsSync(missing), otherHidden:other !== "keep"}));`, { mode: 0o755 });
+  const id = createRun(app, { userId: "owner", kind: "ask", spaceId: "personal", title: "查询", input: {} }).id;
+  const owner = issueToolToken({ actor: "agent", userId: "owner", commandHomeUser: "owner", runId:id, spaceId: "personal", spaces: [], tools: new Set() });
+  try {
+    const result = await gate(args, {}, owner);
+    expect(result.execution?.code, JSON.stringify(result)).toBe(0);
+    expect(JSON.parse(Buffer.from(result.execution.stdout, "base64").toString())).toEqual({ok:true, passportPresent:false, otherHidden:true});
+    expect(existsSync(join(dir, "extra"))).toBe(false);
+    expect(readFileSync(join(dir, "credential.json"), "utf8")).toBe("updated");
+    expect(readFileSync(join(dir, "state", "cursor"), "utf8")).toBe("kept");
+    expect(existsSync(join(dir, "passport.json"))).toBe(false);
+    expect(readFileSync(join(dir, "unrelated"), "utf8")).toBe("keep");
+    writeFileSync(join(dir, "credential.json"), "test-fixture");
+    writeFileSync(join(dir, "passport.json"), "fixture-passport");
+    const both = await gate(args, {}, owner);
+    expect(both.execution?.code, JSON.stringify(both)).toBe(0);
+    expect(JSON.parse(Buffer.from(both.execution.stdout, "base64").toString())).toEqual({ok:true, passportPresent:true, otherHidden:true});
+    rmSync(join(dir, "passport.json"));
+    mkdirSync(join(dir, "passport.json")); // A wrong-type file is not promoted to a directory grant.
+    const rejected = await gate(args, {}, owner);
+    expect(rejected.execution).toBeUndefined();
+    expect(rejected.decision).toBe("deny");
+    expect(rejected.message).toMatch(/omem 未能准备所选账号的命令隔离环境/);
+    const events = all<{data:string}>(app.db, "select data from run_events where run_id=? and data like '%credential-command-setup%'", id);
+    expect(events).toHaveLength(1);
+    expect(events[0]!.data).not.toMatch(/passport|sample-login|test-fixture|\.tea-fixture/);
+    rmSync(join(dir, "passport.json"), {recursive:true});
+    symlinkSync(join(dir, "unrelated"), join(dir, "passport.json"));
+    const link = await gate(args, {}, owner);
+    expect(link.execution).toBeUndefined();
+    expect(link.message).toBe(rejected.message);
+    expect(readFileSync(join(dir, "unrelated"), "utf8")).toBe("keep");
+  } finally { revokeToolToken(owner); }
 });
