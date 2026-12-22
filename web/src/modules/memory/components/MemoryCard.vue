@@ -6,6 +6,7 @@ import AsksEditor from "../../search/components/AsksEditor.vue";
 import Icon from "../../../ui/Icon.vue";
 import { ASK_LIMIT, saveMemoryAsks } from "../../search/lib/asks";
 import MemoryText from "./MemoryText.vue";
+import RangeChoice from "../../../ui/RangeChoice.vue";
 import CiteMark from "../../../ui/citations/CiteMark.vue";
 import type { CiteCounts } from "../../../lib/cite-marks";
 import { fmtTime, memoryKindLabel, statusLabel } from "../../../store";
@@ -33,6 +34,7 @@ const emit = defineEmits<{
 const asksEditor = ref<InstanceType<typeof AsksEditor>>();
 const saveAsks = (m: Memory) => async (asks: string[]) => (await saveMemoryAsks(m.id, asks)).asks ?? asks;
 
+const ranging = ref(false);
 const reviewLabel: Record<string, string> = { keep: "复核保留", rewrite: "复核改写", retract: "复核撤回", unclear: "复核未定" };
 function verdictClass(v?: string | null) {
   return v === "keep" ? "ok" : v === "retract" ? "danger" : "";
@@ -46,6 +48,7 @@ function verdictClass(v?: string | null) {
       <span v-if="m.status !== 'active'" class="badge warn">{{ statusLabel[m.status] ?? m.status }}</span>
       <span v-if="m.createdBy === 'agent' && !m.reviewedAt && m.status === 'active'" class="badge">待复核</span>
       <span v-else-if="m.reviewVerdict && m.createdBy === 'agent'" class="badge" :class="verdictClass(m.reviewVerdict)" :title="m.reviewNote ?? ''">{{ reviewLabel[m.reviewVerdict] ?? m.reviewVerdict }}</span>
+      <span v-if="m.visibility === 'private'" class="badge" title="只有你能看，只在你和助手私聊、在网页里问时用">仅私下</span>
       <span v-if="m.agent" class="badge accent" title="只给这个 Agent 档案使用的做法或偏好">{{ m.agent }} 专用</span>
       <span v-if="m.supersedes" class="badge">有更早版本</span>
       <CiteMark :counts="cites" :holder="`mem:${m.id}`" open-label="看这条记忆" @open="emit('sources', m)" />
@@ -59,11 +62,13 @@ function verdictClass(v?: string | null) {
         <button v-if="m.sourceRefs.length" class="btn ghost sm" @click="emit('sources', m)"><Icon name="quote" :size="14" />依据</button>
         <button v-if="movable" class="btn ghost sm" :title="m.folder ? `目录：${m.folder}` : '还没放进目录'" @click="emit('move', m)"><Icon name="folder" :size="14" />移动</button>
         <button class="btn ghost sm" @click="emit('tags', m)">标签</button>
+        <button v-if="movable && m.spaceId.split('-')[0] === 'personal'" class="btn ghost sm" :aria-expanded="ranging" @click="ranging = !ranging">在哪能用</button>
         <button class="btn ghost sm" title="别人会怎么问到这条：只改检索用的说法，不算更正" @click="asksEditor?.edit()">问法</button>
         <button class="btn ghost sm" @click="emit('edit', m)"><Icon name="edit" :size="14" />更正</button>
         <button class="btn ghost sm icon" title="撤回" aria-label="撤回" @click="emit('retract', m)"><Icon name="trash" :size="14" /></button>
       </div>
     </div>
+    <RangeChoice v-if="ranging" class="mem-range" kind="memory" :id="m.id" :space-id="m.spaceId" :visibility="m.visibility" :memory-kind="m.kind" @changed="m.visibility = $event ? 'private' : undefined" />
     <div v-if="$slots.editor" class="edit-slot"><slot name="editor" :m="m" /></div>
     <p v-else class="content">
       <strong v-if="m.subject" class="subject-line">{{ m.subject }}：</strong><MemoryText :text="m.content" :space="m.spaceId" :holder="`mem:${m.id}`" />
@@ -91,6 +96,7 @@ function verdictClass(v?: string | null) {
 .actions {
   opacity: 0.6;
   gap: 0;
+  flex-wrap: wrap;
 }
 .mem:hover .actions,
 .mem:focus-within .actions {
@@ -107,7 +113,8 @@ function verdictClass(v?: string | null) {
 .note {
   margin: 4px 0 0;
 }
-.mem-asks {
+.mem-asks,
+.mem-range {
   margin-top: 6px;
 }
 .mem.superseded .content,
