@@ -6,6 +6,7 @@ import { run } from "../../../core/db.ts";
 import { getSpace } from "../../../core/spaces.ts";
 import { HttpError } from "../../../core/util.ts";
 import { requirePerm } from "../../../kernel/identity/permissions.ts";
+import { sourceVisible } from "../../../kernel/identity/visibility.ts";
 import { requireOpenClass } from "../../../kernel/modules/context-classes.ts";
 import { getSource } from "../store.ts";
 import { q, who } from "../../../kernel/http/request.ts";
@@ -59,10 +60,17 @@ export function registerArchiveRoutes(server: FastifyInstance, app: App) {
     return { queued: b.ids.length };
   });
   // Material leaving the owner's personal space (sources/homing.ts) and citations readers cannot open (sources/reach.ts).
-  server.get("/api/archive/homing", async () => (await import("../intake/homing.ts")).homingOverview(app));
+  // The settings page behind it is for whoever may change Agents, too: they see only the sources they may read.
+  server.get("/api/archive/homing", async req => {
+    const seen = (id: string) => sourceVisible(app, who(req), id) === true;
+    const o = (await import("../intake/homing.ts")).homingOverview(app);
+    return { ...o, moved: o.moved.filter(m => seen(m.sourceId)), undecided: o.undecided.filter(u => seen(u.id)) };
+  });
   server.post("/api/archive/homing/return", async req => {
     const b = q(z.object({ id: z.string() }), req.body);
-    return (await import("../intake/homing.ts")).returnSource(app, b.id);
+    const { lastMove, returnSource } = await import("../intake/homing.ts");
+    for (const space of [getSource(app, b.id).spaceId, lastMove(app, b.id)?.from_space]) requirePerm(app, who(req), "sources.edit", space);
+    return returnSource(app, b.id);
   });
   server.post("/api/archive/homing/assign", async req => {
     const b = q(z.object({ ids: z.array(z.string()).min(1).max(300), space: z.string() }), req.body);
