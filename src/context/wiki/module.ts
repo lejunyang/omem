@@ -36,7 +36,14 @@ export const wikiRoles = [
   role("distill-scout"), role("file-scout"), role("miss-scout"),
 ];
 
+declare module "../../kernel/identity/capabilities.ts" {
+  interface ModuleCapabilities { "wiki.review.view": true }
+}
+
 export const wikiModule: ModuleManifest = {
+  capabilities: {
+    "wiki.review.view": ["space", "查看 Wiki 核对情况", "只读本空间的待核对问题和材料覆盖情况；不能发起补写或变更问题", { observerDefault: false, legacySpacePermission: "wiki.write" }],
+  },
   id: "wiki",
   label: "Wiki",
   description: "空间的知识页：写作、核对、巡检、整理、沉淀",

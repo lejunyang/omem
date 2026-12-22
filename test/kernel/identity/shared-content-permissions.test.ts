@@ -1,0 +1,100 @@
+import { expect, it } from "vitest";
+import "../../../src/main.ts";
+import { callTool, type ToolContext } from "../../../src/agents/tools.ts";
+import { startServer } from "../../../src/app/http/server.ts";
+import { defineMetric, getMetric } from "../../../src/context/metrics/metrics.ts";
+import { addQuestions } from "../../../src/context/wiki/questions.ts";
+import { all } from "../../../src/core/db.ts";
+import { createSpace, updateSpace } from "../../../src/core/spaces.ts";
+import { addMember, createApiToken, createUser } from "../../../src/core/users.ts";
+import { saveSkill, saveSkillFile } from "../../../src/kernel/agent/prompt/specs.ts";
+import { can, saveRole } from "../../../src/kernel/identity/permissions.ts";
+import { testApp } from "../../helpers.ts";
+
+it("单项工作指标授权可用网页和工具，不能改未授权空间；整批决定记在操作人名下", async () => {
+  const app = testApp();
+  const who = "reader", a = "space-a", b = "space-b";
+  createUser(app, { id: who, name: "成员" });
+  createSpace(app, { id: a, name: "项目甲" });
+  createSpace(app, { id: b, name: "项目乙" });
+  saveRole(app, { id: "metric-keeper", scope: "space", name: "维护指标", permissions: ["space.read", "metrics.edit"] });
+  addMember(app, a, who, "metric-keeper");
+  addMember(app, b, who, "reader");
+  const proposal = (spaceId: string) => defineMetric(app, { name: "每日报名数" + spaceId, spaceId, query: "读取日报", why: "每天看变化", schedule: "daily" }, { by: "agent", userId: who });
+  const one = proposal(a), two = proposal(b);
+  const server = await startServer(app, { port: 0, quiet: true });
+  const headers = { authorization: "Bearer " + createApiToken(app, who, "测试") };
+  const ctx: ToolContext = { app, userId: who, runId: null, actor: "user", spaceId: a, spaces: [a, b], tools: null };
+  const decide = (ids: string[]) => server.inject({ method: "POST", url: "/api/metrics/decide", headers, payload: { ids, status: "active" } });
+  try {
+    expect(can(app, who, "memory.write", a)).toBe(false);
+    expect((await decide([one.id, two.id])).statusCode).toBe(403);
+    expect(getMetric(app, one.id)?.status).toBe("proposed");
+    expect((await decide([one.id])).statusCode).toBe(200);
+    expect(all(app.db, "select user_id,choice from owner_choices where kind='metric'")).toEqual([{ user_id: who, choice: "keep" }]);
+    expect((await server.inject({ method: "PUT", url: "/api/metrics/" + two.id, headers, payload: { status: "paused" } })).statusCode).toBe(403);
+    const args = { name: "每月收货数", why: "查看月报", query: "读取月报", space: a };
+    const defined = await callTool(ctx, "metric_define", args);
+    expect(defined.isError, defined.text).toBe(false);
+    expect((await callTool(ctx, "metric_record", { metric: one.id, points: [{ value: 3 }] })).isError).toBe(false);
+    expect((await callTool(ctx, "metric_record", { metric: two.id, points: [{ value: 4 }] })).isError).toBe(true);
+    expect((await callTool(ctx, "metric_define", { ...args, id: two.id })).isError).toBe(true);
+    expect((await callTool(ctx, "metric_define", { ...args, id: one.id, space: b })).isError).toBe(true);
+    addMember(app, a, who, "reader");
+    expect((await callTool(ctx, "metric_read", { metric: one.id })).isError).toBe(false);
+    expect((await callTool(ctx, "metric_record", { metric: one.id, points: [{ value: 5 }] })).isError).toBe(true);
+  } finally { await server.close(); app.db.close(); }
+});
+
+it("只读核对可按空间看 Wiki 问题和覆盖，不授予写、全库提炼或受限材料", async () => {
+  const app = testApp(), user = "reviewer", a = "space-a", b = "space-b";
+  createUser(app, { id: user, name: "成员" });
+  createSpace(app, { id: a, name: "项目甲" }); createSpace(app, { id: b, name: "项目乙" });
+  saveRole(app, { id: "wiki-reviewer", name: "只读核对", scope: "space", permissions: ["space.read", "wiki.review.view"] });
+  addMember(app, a, user, "wiki-reviewer"); addMember(app, b, user, "reader");
+  const [id] = addQuestions(app, a, "guide", [{ question: "这条流程确认了吗？" }, { question: "不可见原文的内容", refs: ["src:unreadable"] }], { source: "writer" });
+  addQuestions(app, b, "guide", [{ question: "另一个空间的问题" }], { source: "writer" });
+  const server = await startServer(app, { port: 0, quiet: true });
+  const headers = { authorization: "Bearer " + createApiToken(app, user, "测试") };
+  try {
+    const results = await server.inject({ url: "/api/wiki/" + a + "/questions", headers });
+    expect(results.statusCode).toBe(200);
+    expect(results.json().counts).toEqual({ guide: 1 });
+    expect(results.json().questions.map((q: { id: string }) => q.id)).toEqual([id]);
+    expect((await server.inject({ url: "/api/wiki/" + a + "/coverage", headers })).statusCode).toBe(200);
+    expect((await server.inject({ url: "/api/wiki/" + b + "/questions", headers })).statusCode).toBe(403);
+    expect((await server.inject({ method: "POST", url: "/api/wiki/" + a + "/questions/" + id + "/drop", headers, payload: {} })).statusCode).toBe(403);
+    expect((await server.inject({ url: "/api/distill/backlog", headers })).statusCode).toBe(403);
+  } finally { await server.close(); app.db.close(); }
+});
+
+it("共享技能的网页和工具同样只展示已发布正文和文档：不带管理文件、草稿、其他空间或编辑权限", async () => {
+  const app = testApp(), user = "reader";
+  createUser(app, { id: user, name: "成员" });
+  createSpace(app, { id: "other", name: "其他空间" });
+  for (const name of ["help", "unpublished", "elsewhere"]) saveSkill(app, { name, description: "示例", body: name + " 正文", status: name === "unpublished" ? "draft" : "active" }, "user");
+  updateSpace(app, "other", { settings: { skills: ["elsewhere"] } });
+  for (const path of ["references/guide.md", "scripts/report.js", "references/credentials.md", ".env"]) saveSkillFile(app, "help", path, "文件：" + path, true);
+  const server = await startServer(app, { port: 0, quiet: true });
+  const headers = { authorization: "Bearer " + createApiToken(app, user, "测试") };
+  const ctx: ToolContext = { app, userId: user, runId: null, actor: "user", spaceId: "personal", spaces: null, tools: null };
+  const get = (path: string) => server.inject({ url: "/api/skills" + path, headers });
+  try {
+    const list = (await get("")).json();
+    expect(list.some((s: { name: string }) => ["unpublished", "elsewhere"].includes(s.name))).toBe(false);
+    expect(list.find((s: { name: string }) => s.name === "help")).toMatchObject({ canEdit: false, canDelete: false });
+    expect((await get("/help")).json()).toMatchObject({ body: "help 正文", files: ["references/guide.md"] });
+    expect((await get("/help/files")).json().map((f: { path: string }) => f.path).sort()).toEqual(["SKILL.md", "references", "references/guide.md"]);
+    expect((await get("/help/file?path=references/guide.md")).json().raw).toBe("文件：references/guide.md");
+    for (const name of ["unpublished", "elsewhere"]) {
+      expect((await get("/" + name + "/files")).statusCode).toBe(404);
+      expect((await callTool(ctx, "read_skill", { name })).isError).toBe(true);
+    }
+    for (const path of ["scripts/report.js", "references/credentials.md", ".env"]) {
+      expect((await get("/help/file?path=" + encodeURIComponent(path))).statusCode).toBe(404);
+      expect((await callTool(ctx, "read_skill", { name: "help", file: path })).isError).toBe(true);
+    }
+    expect((await callTool(ctx, "read_skill", { name: "help", file: "references/guide.md" })).text).toContain("文件：references/guide.md");
+    expect((await server.inject({ method: "PUT", url: "/api/skills/help/file", headers, payload: { path: "SKILL.md", raw: "修改" } })).statusCode).toBe(403);
+  } finally { await server.close(); app.db.close(); }
+});

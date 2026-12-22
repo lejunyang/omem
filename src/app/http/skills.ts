@@ -1,18 +1,28 @@
 import { skillDisplayTally } from "../../loops/improve/replay-skills.ts";
-import { deleteSkillFile, listSkillFiles, readSkillFile, saveSkillFile, deleteSkill, listSkills, readSkill, setSkillStatus, saveSkill } from "../../kernel/agent/prompt/specs.ts";
+import { deleteSkillFile, saveSkillFile, deleteSkill, listSkills, setSkillStatus, saveSkill } from "../../kernel/agent/prompt/specs.ts";
 import type { FastifyInstance, FastifyRequest } from "fastify";
 import { z } from "zod";
 import type { App } from "../../core/app.ts";
 import { bound } from "../../context/skills/module/bound.ts";
 import { HttpError } from "../../core/util.ts";
 import { can } from "../../kernel/identity/permissions.ts";
-import { accessibleSpaces } from "../../core/users.ts";
+import { sharedSkillReader } from "../../context/skills/shared-reader.ts";
 import { hostAccount, requireHostAccount } from "../../kernel/identity/space-jobs.ts";
 import { q, who } from "../../kernel/http/request.ts";
 
 export function registerSkillRoutes(server: FastifyInstance, app: App) {
-  server.get("/api/skills/:name/files", async (req) => listSkillFiles(app, (req.params as { name: string }).name));
-  server.get("/api/skills/:name/file", async (req) => ({ raw: readSkillFile(app, (req.params as { name: string }).name, q(z.object({ path: z.string() }), req.query).path) }));
+  const readerOf = (req: FastifyRequest) => {
+    const reader = sharedSkillReader(app, who(req));
+    return { reader, skill: reader.detail((req.params as { name: string }).name) };
+  };
+  server.get("/api/skills/:name/files", async req => {
+    const { reader, skill } = readerOf(req);
+    return reader.files(skill);
+  });
+  server.get("/api/skills/:name/file", async req => {
+    const { reader, skill } = readerOf(req);
+    return { raw: reader.file(skill, q(z.object({ path: z.string() }), req.query).path) };
+  });
   server.put("/api/skills/:name/file", async (req) => {
     const b = q(z.object({ path: z.string(), raw: z.string(), create: z.boolean().optional() }), req.body);
     saveSkillFile(app, (req.params as { name: string }).name, b.path, b.raw, b.create);
@@ -26,16 +36,16 @@ export function registerSkillRoutes(server: FastifyInstance, app: App) {
     // Bodies stay out of the list: with the agents' skills taken over there are hundreds.
     const { loadSkillGroups, skillEnabled } = await import("../../context/skills/skill-groups.ts");
     const groups = loadSkillGroups(app);
-    const manage = can(app, who(req), "agents.manage");
+    const reader = sharedSkillReader(app, who(req));
+    const { manage, outside } = reader;
     // `mark`: the assistant made or changed it and its text is still that (agents/behavior-changes.ts skillMarks). The owner's to see, as 进化 is.
     const marks = who(req) === hostAccount(app).userId ? (await import("../../loops/improve/behavior-changes.ts")).skillMarks(app) : null;
     // `builtin`: a skill omem ships; `files` are the ones that differ from this omem's version and stay as they are.
-    const { builtinSkillState, skillsOutsideScope } = await import("../../kernel/agent/prompt/specs.ts"), root = (await import("../../setup.ts")).packageRoot();
+    const { builtinSkillState } = await import("../../kernel/agent/prompt/specs.ts"), root = (await import("../../setup.ts")).packageRoot();
     // A skill mounted on spaces is listed for those who read one of them (and for whoever manages skills).
-    const outside = manage ? undefined : skillsOutsideScope(app, undefined, accessibleSpaces(app, who(req)));
-    return listSkills(app, { includeDrafts: true, exclude: outside }).map(({ body: _b, files: _f, ...s }) => {
-      const builtin = builtinSkillState(app, root, s.name);
-      return { ...s, canEdit: manage, canDelete: manage, group: groups.skills[s.name]?.group ?? null, purpose: groups.skills[s.name]?.purpose ?? "", enabled: skillEnabled(groups, s.name), replay: skillDisplayTally(app, s.name), ...(marks?.has(s.name) ? { mark: marks.get(s.name) } : {}), ...(builtin ? { builtin } : {}) };
+    return listSkills(app, { includeDrafts: manage, exclude: outside }).filter(reader.visible).map(({ body: _b, files: _f, dir, ...s }) => {
+      const builtin = manage && builtinSkillState(app, root, s.name);
+      return { ...s, ...(manage ? { dir } : {}), canEdit: manage, canDelete: manage, group: groups.skills[s.name]?.group ?? null, purpose: groups.skills[s.name]?.purpose ?? "", enabled: skillEnabled(groups, s.name), replay: skillDisplayTally(app, s.name), ...(marks?.has(s.name) ? { mark: marks.get(s.name) } : {}), ...(builtin ? { builtin } : {}) };
     });
   });
   // The skill page's “换成内置新版”: omem's version over the library copy of a built-in skill.
@@ -76,7 +86,7 @@ export function registerSkillRoutes(server: FastifyInstance, app: App) {
   });
   // Turning a skill off here is the owner's decision: the nightly replay does not try it out again (specs.ts setSkillStatus).
   server.put("/api/skills/:name/status", async (req) => setSkillStatus(app, (req.params as { name: string }).name, q(z.object({ status: z.enum(["active", "draft"]) }), req.body).status, "user"));
-  server.get("/api/skills/:name", async (req) => readSkill(app, (req.params as { name: string }).name));
+  server.get("/api/skills/:name", async (req) => readerOf(req).skill);
   server.put("/api/skills/:name", async (req) => {
     const b = q(z.object({ description: z.string(), body: z.string(), status: z.enum(["active", "draft"]).optional() }), req.body);
     return saveSkill(app, { name: (req.params as { name: string }).name, ...b }, "user");

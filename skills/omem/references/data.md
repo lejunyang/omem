@@ -2,6 +2,7 @@
 
 本人工作上的数据由 omem 记下来、按时取、看变化：需求的埋点事件量、上线后的报错和使用量、迁移时旧平台和新平台的对比、本人关心的业务指标。后台可以调用插件数据源取数，也可以让 Agent 按技能读取。
 
+- 权限按指标所在空间检查：「看指标」只读业务指标；「维护工作指标」才能定义、记录、保留或弃用业务指标。它们不授予查看其他成员运行用量的权限。
 - `metric_define(name, why, query?, providerId?, providerQuery?, plan_ref?, source?, description?, unit?, item?, context?, schedule?, baseline?, threshold?, direction?, view?, status?)`：定义或修改一个指标（同名即更新）。
   - `why` 一句话写这个数回答本人的什么问题，新建必填；从观测计划来的写 `plan_ref`（`src:<计划的材料 id>#L起-L止`）。本人在数据页凭这两样决定留不留。
   - 配置插件采集时，`providerId` 填数据源全名（如 `example:requests`），`providerQuery` 按该数据源的查询结构填写。可用数据源和查询结构见 `GET /api/metrics/providers`。到期时相同空间、用户和数据源的查询会合批执行。

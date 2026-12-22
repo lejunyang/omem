@@ -2,6 +2,7 @@ import { z } from "zod";
 import { moduleDef } from "../../../kernel/tools/registry.ts";
 import { metricViewSchema } from "../../../context/metrics/metrics.ts";
 import { requireItem } from "../../../context/items/access.ts";
+import { can } from "../../../kernel/identity/permissions.ts";
 import { OWNER } from "../../../core/users.ts";
 import { inScope, writeSpace, space } from "../../../kernel/tools/scope.ts";
 import { HttpError, truncate } from "../../../core/util.ts";
@@ -41,7 +42,7 @@ function registerMetricTools() {
       const { defineMetric, getMetric, metricLessons } = await import("../../../context/metrics/metrics.ts");
       if (a.item) {
         const item = requireItem(ctx.app, a.item, ctx.userId, "write");
-        inScope(ctx, item.spaceId, "指标关联的事项");
+        inScope(ctx, item.spaceId, "指标关联的事项", "items.edit");
       }
       if (a.context) {
         if (ctx.userId !== OWNER) throw new HttpError(403, "只有本人的指标能关联关注");
@@ -50,22 +51,26 @@ function registerMetricTools() {
       // The owner's own turn (or their tools, the web) defines it; anything else proposes it.
       const by = ownTurn(ctx) ? ("owner" as const) : ("agent" as const);
       const prev = getMetric(ctx.app, a.id ?? a.name);
-      if (prev) inScope(ctx, prev.spaceId, "指标");
+      if (prev) inScope(ctx, prev.spaceId, "指标", "metrics.edit");
+      const spaceId = writeSpace(ctx, a.space ?? prev?.spaceId, "metrics.edit");
       // A new proposal is held against the bar before it is made (data/metrics.ts METRIC_BAR).
       if (!prev && by === "agent" && ((a.schedule && a.schedule !== "none") || a.plan_ref)) {
         const { judgeMetricProposal, METRIC_BAR } = await import("../../../context/metrics/metrics.ts");
         const v = await judgeMetricProposal(ctx.app, { name: a.name, why: a.why ?? "", unit: a.unit ?? "", query: a.query ?? "", schedule: a.schedule ?? "none（观测计划里的，等上线后再定）", itemId: a.item ?? null });
+        if (getMetric(ctx.app, a.id ?? a.name)) throw new HttpError(409, "这个指标刚刚有了变化，请重新读取后再决定");
+        writeSpace(ctx, spaceId, "metrics.edit");
+        if (a.item) requireItem(ctx.app, a.item, ctx.userId, "write");
         if (v && !v.ok) throw new HttpError(409, `没有建这个指标（${v.why}）。${METRIC_BAR}这个数值得留的话记到事项的进展或工作文件里；本人让你做数据、报表时再按他要的定义。`);
       }
       const m = defineMetric(ctx.app, {
         id: a.id, name: a.name, why: a.why, planRef: a.plan_ref, description: a.description, unit: a.unit, source: a.source, query: a.query,
         providerId: a.providerId, providerQuery: a.providerQuery,
-        itemId: a.item, contextId: a.context, spaceId: writeSpace(ctx, a.space ?? prev?.spaceId),
+        itemId: a.item, contextId: a.context, spaceId,
         schedule: a.schedule, baseline: a.baseline, threshold: a.threshold, direction: a.direction, view: a.view, status: a.status,
       }, { by, runId: ctx.runId, userId: ctx.userId });
       const taking = `采集：${m.schedule}${m.schedule === "none" ? "" : "，后台到时间按查法取数"}。现在就有数的用 metric_record 记下。`;
       if (m.status !== "proposed") return `已${a.id ? "更新" : "保存"}指标「${m.name}」（${m.id}）：${m.status === "active" ? "在看" : m.status === "paused" ? "暂停" : "本人不要了，不再取数"}。${m.status === "dropped" ? "" : taking}`;
-      const lessons = metricLessons(ctx.app, { spaces: ctx.spaces });
+      const lessons = can(ctx.app, ctx.userId, "metrics.view", m.spaceId) ? metricLessons(ctx.app, { spaces: [m.spaceId] }) : "";
       return `已${a.id ? "更新" : "提议"}指标「${m.name}」（${m.id}）：放在数据页，本人想看时留下、改或不要，不会去问他；照样取数，变化不通知本人。${taking}${lessons ? `\n\n${lessons}` : ""}`;
     },
   });
@@ -81,7 +86,7 @@ function registerMetricTools() {
     handler: async (ctx, a) => {
       const { recordPoints, requireMetric, describeChange } = await import("../../../context/metrics/metrics.ts");
       const m = requireMetric(ctx.app, a.metric);
-      inScope(ctx, m.spaceId, "指标");
+      writeSpace(ctx, m.spaceId, "metrics.edit");
       const changes = await recordPoints(ctx.app, m.id, a.points, ctx.runId, !m.itemId && ownTurn(ctx) ? turnLine(ctx, "items.operate")?.id : undefined);
       const told = m.status === "active" ? "（超过门槛，已告诉本人）" : m.status === "proposed" ? "（超过门槛；指标还待本人确认，没有通知）" : "（超过门槛；指标暂停中，没有通知）";
       const lines = changes.filter((c) => c.change).map((c) => `${Object.keys(c.dims).length ? `[${Object.entries(c.dims).map(([k, v]) => `${k}=${v}`).join(",")}] ` : ""}${describeChange(m, c.change!)}${c.change!.flagged ? told : ""}`);

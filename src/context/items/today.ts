@@ -5,6 +5,7 @@ import type { App } from "../../core/app.ts";
 import { all, one, run } from "../../core/db.ts";
 import { HttpError, truncate, webLink, zonedParts } from "../../core/util.ts";
 import { listUsers, OWNER } from "../../core/users.ts";
+import { can } from "../../kernel/identity/permissions.ts";
 import { channelDirectId } from "../../kernel/identity/channel-ids/channel-points.ts";
 import { assistOn, todayAtFor } from "../../kernel/identity/member-assist.ts";
 import { answerAsk, cancelAsk, createAsk, getAsk, registerAskHandler, reviseAsk, type Ask } from "../../kernel/asks/asks.ts";
@@ -449,8 +450,8 @@ async function settle(app: App, ask: Ask, ctx: Record<string, unknown>) {
   for (const id of (ctx.metrics as string[] | undefined) ?? []) {
     const p = pick(`m_${id}`);
     const m = p ? getMetric(app, id) : null;
-    if (!m || m.status !== "proposed") continue;
-    await tryOne("指标", () => { defineMetric(app, { id: m.id, name: m.name, status: p === "留下" ? "active" : "dropped" }, { by: "owner" }); count(p === "留下" ? "留下指标" : "不要指标"); });
+    if (!m || m.status !== "proposed" || !can(app, by, "metrics.edit", m.spaceId)) continue;
+    await tryOne("指标", () => { defineMetric(app, { id: m.id, name: m.name, status: p === "留下" ? "active" : "dropped" }, { by: "owner", userId: by }); count(p === "留下" ? "留下指标" : "不要指标"); });
   }
   const said = Object.entries(done).map(([k, n]) => `${k} ${n}`).join("，");
   run(app.db, "update asks set result = ? where id = ?", said ? `已处理：${said}` : "没有要改的", ask.id);

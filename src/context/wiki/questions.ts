@@ -14,6 +14,7 @@
  */
 import type { App } from "../../core/app.ts";
 import { all, one, run } from "../../core/db.ts";
+import { refsVisible } from "../sources/findings.ts";
 import { json, newId, now } from "../../core/util.ts";
 
 export type QuestionStatus = "open" | "needs-owner" | "answered" | "resolved" | "dropped" | "lapsed";
@@ -84,7 +85,7 @@ export function getQuestion(app: App, id: string): WikiQuestion | null {
   return r ? toQuestion(r) : null;
 }
 
-export function listQuestions(app: App, opts: { spaceId: string; page?: string; status?: QuestionStatus[]; ids?: string[]; limit?: number }): WikiQuestion[] {
+export function listQuestions(app: App, opts: { spaceId: string; page?: string; status?: QuestionStatus[]; ids?: string[]; limit?: number; offset?: number }): WikiQuestion[] {
   const where = ["q.space_id = ?"];
   const params: (string | number)[] = [opts.spaceId];
   if (opts.page) where.push("page = ?"), params.push(opts.page);
@@ -94,7 +95,25 @@ export function listQuestions(app: App, opts: { spaceId: string; page?: string; 
     if (!opts.ids.length) return [];
     where.push(`id in (${opts.ids.map(() => "?").join(",")})`), params.push(...opts.ids);
   }
-  return all<Row>(app.db, `select q.*, ${reads30Sql} reads30 from wiki_questions q where ${where.join(" and ")} order by importance desc, created_at limit ?`, ...params, opts.limit ?? 500).map(toQuestion);
+  return all<Row>(app.db, `select q.*, ${reads30Sql} reads30 from wiki_questions q where ${where.join(" and ")} order by importance desc, created_at, q.id limit ? offset ?`, ...params, opts.limit ?? 500, opts.offset ?? 0).map(toQuestion);
+}
+
+/** A question can quote a restricted original. Its body, title and counts have the same visibility. */
+export function reviewQuestions(app: App, spaceId: string, userId: string, opts: { page?: string; lapsed?: boolean; count?: boolean; scope?: string[] | null } = {}) {
+  const cache = new Map<string, boolean>(), counts = new Map<string, number>(), questions: WikiQuestion[] = [];
+  let count = 0;
+  for (let offset = 0; ; offset += 500) {
+    const batch = listQuestions(app, { spaceId, page: opts.page, status: opts.lapsed ? ["lapsed"] : UNSETTLED, limit: 500, offset });
+    for (const q of batch) {
+      const refs = [...q.refs, ...refsIn([q.question, q.why, q.answer, q.note].join(" "))];
+      if (refs.length && !refsVisible(app, userId, refs, opts.scope ?? null, cache)) continue;
+      count++;
+      counts.set(q.page, (counts.get(q.page) ?? 0) + 1);
+      if (questions.length < 500) questions.push({ ...q, askId: null, runId: null });
+    }
+    if (batch.length < 500 || (!opts.count && questions.length === 500)) break;
+  }
+  return { questions, counts: Object.fromEntries(counts), count };
 }
 
 // Only answer/action runs record page_reads; opening a page in the web does not inflate it.
@@ -160,8 +179,9 @@ export function questionsText(qs: WikiQuestion[]) {
  * answer in (answer_wiki_question), so ids and how to do it are given; a read-only run (a guest's)
  * gets the questions alone.
  */
-export function readerNote(app: App, spaceId: string, page: string, opts: { canAnswer: boolean; canSettle?: boolean }) {
-  const list = listQuestions(app, { spaceId, page, status: ["needs-owner", "open"] });
+export function readerNote(app: App, spaceId: string, page: string, opts: { canAnswer: boolean; canSettle?: boolean; reviewer?: string; scope?: string[] | null }) {
+  const list = opts.reviewer ? reviewQuestions(app, spaceId, opts.reviewer, { page, scope: opts.scope }).questions.filter(q => q.status === "needs-owner" || q.status === "open")
+    : listQuestions(app, { spaceId, page, status: ["needs-owner", "open"] });
   if (!list.length) return "";
   const shown = list.slice(0, READER_LIMIT);
   const withId = opts.canAnswer || opts.canSettle;

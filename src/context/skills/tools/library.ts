@@ -2,9 +2,11 @@ import { z } from "zod";
 import type { ToolContext } from "../../../kernel/tools/context.ts";
 import { OWNER, scopeFor, userName } from "../../../core/users.ts";
 import { mayOwnSkills, listPersonalSkills, findPersonalSkill, readPersonalSkillFile } from "../personal-skills.ts";
-import { skillIndexEntries, skillsOutsideScope, findAgentSpec, listSkills, skillUsable, findSkill, readSkill, readSkillFile } from "../../../kernel/agent/prompt/specs.ts";
+import { skillIndexEntries, skillsOutsideScope, listSkills, skillUsable, findSkill } from "../../../kernel/agent/prompt/specs.ts";
 import { moduleDef } from "../../../kernel/tools/registry.ts";
 import { HttpError } from "../../../core/util.ts";
+import { loadSkillGroups } from "../skill-groups.ts";
+import { sharedSkillReader } from "../shared-reader.ts";
 import { notePersonalSkillRead } from "../skill-promote.ts";
 import { ownTurn } from "../../../kernel/tools/turn.ts";
 
@@ -21,11 +23,11 @@ function personalSkillUser(ctx: Pick<ToolContext, "app" | "boardAccess" | "shado
 
 export function hiddenSkills(ctx: ToolContext) {
   // A skill mounted on a space is read where that space is: a run on a borrowed device or handed out keeps to
-  // its own scope, a member's run to the spaces they can read (and what the run's profile names). The owner's
+  // its own scope, a member's run to the spaces they can read without a profile widening their account. The owner's
   // own runs read them all.
   const member = ctx.userId !== OWNER;
   const outside = ctx.boardAccess ? skillsOutsideScope(ctx.app, ctx.profileSkills, ctx.spaces)
-    : member ? skillsOutsideScope(ctx.app, ctx.profileSkills ?? (ctx.spec ? findAgentSpec(ctx.app, ctx.spec)?.skills : undefined), scopeFor(ctx.app, ctx.userId, ctx.spaces)) : undefined;
+    : member ? skillsOutsideScope(ctx.app, undefined, scopeFor(ctx.app, ctx.userId, ctx.spaces)) : undefined;
   // An evaluation arm whose configuration runs without some skills.
   const off = ctx.view?.hideSkills;
   return off?.length ? new Set([...(outside ?? []), ...off]) : outside;
@@ -34,6 +36,25 @@ export function hiddenSkills(ctx: ToolContext) {
 // The skills module's tools (src/context/skills/module.ts): in the registry only while it is on.
 const def = moduleDef("skills");
 
+function sharedReader(ctx: ToolContext) {
+  const publishedOnly = ctx.role === "guest" || !!ctx.boardAccess || !!ctx.shadow || !!ctx.view;
+  const outside = hiddenSkills(ctx);
+  return sharedSkillReader(ctx.app, ctx.userId, { outside, publishedOnly });
+}
+
+function groupsForReader(ctx: ToolContext, reader: ReturnType<typeof sharedReader>) {
+  const hidden = new Set(reader.outside);
+  if (!reader.manage) {
+    // Group descriptions and counts must not summarize hidden or unpublished skills.
+    const grouped = loadSkillGroups(ctx.app, hidden);
+    for (const name of Object.keys(grouped.skills)) {
+      const skill = findSkill(ctx.app, name);
+      if (!skill || !reader.visible(skill)) hidden.add(name);
+    }
+  }
+  return { hidden, state: loadSkillGroups(ctx.app, hidden) };
+}
+
 function registerSkillReadTools() {
   def({
     name: "list_skills",
@@ -41,18 +62,18 @@ function registerSkillReadTools() {
     schema: z.object({ include_drafts: z.boolean().optional(), group: z.string().optional().describe("列出这一组的全部技能（含停用的）") }),
     handler: async (ctx, a) => {
       if (ctx.role === "guest") {
-        const { entries } = skillIndexEntries(ctx.app, [], new Set(), ctx.profileSkills);
+        const { entries } = skillIndexEntries(ctx.app, [], hiddenSkills(ctx) ?? new Set(), ctx.profileSkills ?? []);
         return entries.filter(s => !a.group || s.group === a.group).map(s => `- ${s.name}：${s.description}`).join("\n") || "还没有技能。";
       }
-      const { loadSkillGroups, skillEnabled } = await import("../skill-groups.ts");
+      const { skillEnabled } = await import("../skill-groups.ts");
       const { listSkillGroups, readSkillGroup } = await import("../agent-skills.ts");
-      const hidden = hiddenSkills(ctx);
-      const state = loadSkillGroups(ctx.app, hidden);
+      const reader = sharedReader(ctx);
+      const { hidden, state } = groupsForReader(ctx, reader);
       if (a.group) {
         const g = readSkillGroup(ctx.app, a.group, state);
         return `# ${g.id}（${g.title}${g.enabled ? "" : "，整组停用"}）\n${g.description || g.autoDescription}\n\n${g.skills.map((x) => `- ${x.name}${x.enabled ? "" : "（停用）"}${x.purpose ? ` [${x.purpose}]` : ""}：${x.description.slice(0, 160)}`).join("\n")}`;
       }
-      const list = listSkills(ctx.app, { includeDrafts: a.include_drafts, exclude: hidden }).filter((s) => skillUsable(ctx.app, s) && !state.skills[s.name]?.group && skillEnabled(state, s.name));
+      const list = listSkills(ctx.app, { includeDrafts: reader.manage && a.include_drafts, exclude: hidden }).filter((s) => skillUsable(ctx.app, s) && !state.skills[s.name]?.group && skillEnabled(state, s.name));
       const groups = listSkillGroups(ctx.app, state).map((g) => `- ${g.id}（分组「${g.title}」，启用 ${g.enabledCount}/${g.count}${g.enabled ? "" : "，整组停用"}）：${g.description || g.autoDescription}`);
       const me = personalSkillUser(ctx);
       const mine = me ? listPersonalSkills(ctx.app, me, { includeDrafts: a.include_drafts }).filter((x) => !x.shadowed) : [];
@@ -69,9 +90,10 @@ function registerSkillReadTools() {
       const hidden = hiddenSkills(ctx);
       if (hidden?.has(a.name) || (ctx.role === "guest" && !ctx.profileSkills?.includes(a.name))) throw new HttpError(404, `没有名为 ${a.name} 的技能`);
       if (ctx.role !== "guest" && !findSkill(ctx.app, a.name)) {
-        const { loadSkillGroups } = await import("../skill-groups.ts");
         const { groupHub } = await import("../agent-skills.ts");
-        const hub = groupHub(ctx.app, a.name, loadSkillGroups(ctx.app, hidden));
+        const reader = sharedReader(ctx);
+        const { state } = groupsForReader(ctx, reader);
+        const hub = groupHub(ctx.app, a.name, state, reader.manage);
         if (hub) {
           const text = hub.files[a.file ?? "SKILL.md"];
           if (text === undefined) throw new HttpError(404, `分组 ${a.name} 没有文件 ${a.file}`);
@@ -87,11 +109,12 @@ function registerSkillReadTools() {
           return `# ${mine.name}（个人技能${mine.status === "draft" ? "，已停用" : ""}）\n${mine.description}\n\n${mine.body}${mine.files.length ? `\n\n附带文件：${mine.files.join(", ")}（要看内容用 read_skill 的 file 参数）` : ""}`;
         }
       }
-      const sk = readSkill(ctx.app, a.name);
+      const reader = sharedReader(ctx);
+      const sk = reader.detail(a.name);
       if (a.file) {
-        return readSkillFile(ctx.app, a.name, a.file);
+        return reader.file(sk, a.file);
       }
-      return `# ${sk.name}${sk.status === "draft" ? "（已停用）" : ""}\n${sk.description}\n\n${sk.body}${sk.files.length ? `\n\n附带文件：${sk.files.join(", ")}（在 ${sk.dir} 下；要看内容用 read_skill 的 file 参数）` : ""}`;
+      return `# ${sk.name}${sk.status === "draft" ? "（已停用）" : ""}\n${sk.description}\n\n${sk.body}${sk.files.length ? `\n\n附带文件：${sk.files.join(", ")}（${sk.dir ? `在 ${sk.dir} 下；` : ""}要看内容用 read_skill 的 file 参数）` : ""}`;
     },
   });
 }

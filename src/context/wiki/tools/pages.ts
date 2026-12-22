@@ -113,7 +113,7 @@ export function registerPageReadTools() {
       const may = (t: string) => !ctx.tools || ctx.tools.has(t);
       const canWrite = (() => { try { return !!wikiSpace(ctx, id); } catch { return false; } })();
       const canAnswer = canWrite && may("answer_wiki_question");
-      const unsettled = ctx.view ? "" : (await import("../questions.ts")).readerNote(ctx.app, id, p.slug, { canAnswer, canSettle: canWrite && !canAnswer && may("settle_wiki_question") && may("write_page") });
+      const unsettled = ctx.view ? "" : (await import("../questions.ts")).readerNote(ctx.app, id, p.slug, { canAnswer, reviewer: canWrite ? undefined : ctx.userId, scope: ctx.spaces, canSettle: canWrite && !canAnswer && may("settle_wiki_question") && may("write_page") });
       return [
         `页面 ${id}/${p.slug}${p.slug !== slug ? `（原路径 ${slug} 已移到这里）` : ""} ·${p.meta.kind ?? "page"} · 更新于 ${p.meta.updated ?? p.updatedAt.slice(0, 10)}`,
         asOf && p.updatedAt > asOf ? "注意：这页在提问之后改过，这里只有最新版，内容可能包含提问之后的信息。" : "",

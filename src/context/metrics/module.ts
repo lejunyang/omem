@@ -4,7 +4,14 @@ import { data } from "./module/data.ts";
 import { http } from "./module/http.ts";
 import { owned } from "./module/owned.ts";
 
+declare module "../../kernel/identity/capabilities.ts" {
+  interface ModuleCapabilities { "metrics.edit": true }
+}
+
 export const metricsModule: ModuleManifest = {
+  capabilities: {
+    "metrics.edit": ["space", "维护工作指标", "在获准的空间定义和修改业务指标、记录数值，确认或弃用提议", { observerDefault: false, legacySpacePermission: "memory.write", denyOnMirror: true }],
+  },
   id: "metrics",
   label: "指标",
   description: "业务指标的定义、取数、记录和提醒。口径由材料提供。",
@@ -12,7 +19,7 @@ export const metricsModule: ModuleManifest = {
     { id: "metric-proposal", label: "工作指标提议", lane: "P2", onNoJudge: "run" },
   ],
   toolGroups: [
-    { id: "data", capability: "memory.write", label: "数据：指标、采集和报表", doc: "data", tools: ["metric_define", "metric_record", "metric_read"] },
+    { id: "data", capability: "metrics.edit", label: "数据：指标、采集和报表", doc: "data", tools: ["metric_define", "metric_record", "metric_read"] },
   ],
   consumers,
   ...data, ...http, ...owned,

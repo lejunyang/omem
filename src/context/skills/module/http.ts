@@ -7,8 +7,8 @@ import { bound } from "./bound.ts";
 const rules: Record<string, RouteRule> = {
   // The skill catalog: read by whoever sees the Agent page, changed by whoever manages agents.
   "GET /api/skills": cap("agents.view"),
-  "GET /api/skills/:name": AGENTS, "PUT /api/skills/:name": AGENTS, "PUT /api/skills/:name/status": AGENTS, "DELETE /api/skills/:name": AGENTS,
-  "GET /api/skills/:name/files": AGENTS, "GET /api/skills/:name/file": AGENTS, "PUT /api/skills/:name/file": AGENTS, "DELETE /api/skills/:name/file": AGENTS,
+  "GET /api/skills/:name": cap("agents.view"), "PUT /api/skills/:name": AGENTS, "PUT /api/skills/:name/status": AGENTS, "DELETE /api/skills/:name": AGENTS,
+  "GET /api/skills/:name/files": cap("agents.view"), "GET /api/skills/:name/file": cap("agents.view"), "PUT /api/skills/:name/file": AGENTS, "DELETE /api/skills/:name/file": AGENTS,
   "POST /api/skills/:name/builtin-reset": AGENTS,
   // Skill groups and the agents' own skill folders (agent-skills.ts): the owner's machine.
   "GET /api/skill-groups": AGENTS, "GET /api/skill-groups/:id": AGENTS,

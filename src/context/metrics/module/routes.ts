@@ -5,7 +5,7 @@ import { itemAccess, requireItem } from "../../items/access.ts";
 import type { FastifyInstance, FastifyRequest } from "fastify";
 import { z } from "zod";
 import type { App } from "../../../core/app.ts";
-import { canWrite } from "../../../core/users.ts";
+import { can } from "../../../kernel/identity/permissions.ts";
 import { all, tx } from "../../../core/db.ts";
 import { HttpError, json } from "../../../core/util.ts";
 import { metricProviders } from "../../../kernel/modules/plugins/hooks/process-hooks.ts";
@@ -116,19 +116,18 @@ export function registerMetricRoutes(server: FastifyInstance, app: App, who: (re
     const b = z.object({ ids: z.array(z.string().min(1)).min(1).max(200), status: z.enum(["active", "dropped"]), note: z.string().trim().max(300).optional() }).safeParse(req.body ?? {});
     if (!b.success) throw new HttpError(400, `参数错误：${b.error.issues.map((i) => `${i.path.join(".")} ${i.message}`).join("；")}`);
     const ms = [...new Set(b.data.ids)].map((id) => requireMetric(app, id));
-    const spaces = readable(req);
+    const userId = who(req);
     for (const m of ms) {
-      if (spaces && !spaces.includes(m.spaceId)) throw new HttpError(404, "没有这个指标");
-      if (!canWrite(app, who(req), m.spaceId)) throw new HttpError(403, `不能改指标「${m.name}」`);
+      if (!can(app, userId, "metrics.edit", m.spaceId)) throw new HttpError(403, "不能修改所选指标");
     }
-    const done = tx(app.db, () => ms.map((m) => defineMetric(app, { id: m.id, name: m.name, status: b.data.status, ...(b.data.note ? { ownerNote: b.data.note } : {}) }, { by: "owner" })));
+    const done = tx(app.db, () => ms.map((m) => defineMetric(app, { id: m.id, name: m.name, status: b.data.status, ...(b.data.note ? { ownerNote: b.data.note } : {}) }, { by: "owner", userId })));
     return { changed: done.map((m) => ({ id: m.id, status: m.status })) };
   });
 
   // Keep (status active), drop (dropped, with an optional word why), pause, or change what it is and how it is drawn.
   server.put("/api/metrics/:id", async (req) => {
     const m = requireMetric(app, (req.params as { id: string }).id);
-    if (!canWrite(app, who(req), m.spaceId)) throw new HttpError(403, "不能改这个指标");
+    if (!can(app, who(req), "metrics.edit", m.spaceId)) throw new HttpError(403, "不能改这个指标");
     const b = z.object({
       name: z.string().trim().min(2).max(120).optional(),
       providerId: z.string().min(1).nullable().optional(),

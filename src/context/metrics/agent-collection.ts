@@ -1,6 +1,7 @@
 import type { App } from "../../core/app.ts";
 import { one, run } from "../../core/db.ts";
-import { canWrite, personalSpaceId } from "../../core/users.ts";
+import { can } from "../../kernel/identity/permissions.ts";
+import { personalSpaceId } from "../../core/users.ts";
 import { HttpError, sha256 } from "../../core/util.ts";
 import { runReadScope, runSubjects, runUser } from "../../kernel/identity/run-subjects.ts";
 import { spaceJobUser } from "../../kernel/identity/space-jobs.ts";
@@ -28,7 +29,7 @@ export function collectionScope(app: App, job: Run, lookup: Lookup) {
   const space = one<{ space_id: string | null }>(app.db, "select space_id from runs where id=?", job.id)?.space_id;
   const ids = job.input.metricCollect;
   const scope = job.input.assistantScope as { userId?: string; spaces?: string[]; readScope?: string[] } | undefined;
-  if (!space || space !== job.spaceId || !Array.isArray(ids) || !ids.length || scope?.userId !== userId || !canWrite(app, userId, space))
+  if (!space || space !== job.spaceId || !Array.isArray(ids) || !ids.length || scope?.userId !== userId || !can(app, userId, "metrics.edit", space))
     throw new HttpError(403, "指标采集账号或空间权限已变化");
   const allowed = runReadScope(app, job.id, spacesFor(space, userId));
   if (!scope.spaces?.includes(space) || scope.spaces.some(id => !allowed.includes(id)) ||
@@ -60,7 +61,7 @@ export async function queueAgentMetrics(app: App, metrics: Metric[], at: number,
     if (!m || m.updatedAt !== old.updatedAt || m.providerId) continue;
     const userId = metricAccount(app, m);
     const space = m.spaceId;
-    if (!userId || !canWrite(app, userId, space)) continue;
+    if (!userId || !can(app, userId, "metrics.edit", space)) continue;
     const key = JSON.stringify([space, userId]);
     const batch = batches.get(key);
     if (batch) batch.ms.push(m);
