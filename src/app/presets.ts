@@ -10,7 +10,7 @@ import { moduleList } from "./module-list.ts";
 
 const moduleIds = [
   "skills", "memory", "wiki", "work", "learn", "insights", "improve", "profiles", "studies", "designs",
-  "mocks", "uidesign", "metrics", "items", "lines", "flows", "rules", "mentions", "situations", "coding", "intake", "supervise", "emulator", "queries",
+  "mocks", "uidesign", "metrics", "items", "lines", "tracking", "flows", "rules", "mentions", "situations", "coding", "intake", "supervise", "emulator", "queries",
 ] as const;
 const contextIds = [
   "sources", "chats", "people", "pages", "memory", "definitions", "metrics", "search", "items", "lines",
