@@ -3,6 +3,7 @@ import { computed, onBeforeUnmount, ref, watch } from "vue";
 import { useRoute, useRouter } from "vue-router";
 import { get, onServerEvent, onServerResync, post, type Run } from "../../../api";
 import BarChart from "../../../ui/charts/BarChart.vue";
+import ModuleSlot from "../../ModuleSlot.vue";
 import FlowBoard from "../../flows/components/FlowBoard.vue";
 import Icon from "../../../ui/Icon.vue";
 import Markdown from "../../../ui/Markdown.vue";
@@ -297,6 +298,7 @@ async function ask(text = question.value) {
       </div>
     </header>
 
+    <ModuleSlot place="work" />
     <p v-if="error && !data" class="err" role="alert">{{ error }} <button class="btn ghost sm" @click="load">重试</button></p>
 
     <div class="grid" :class="{ solo: !rail }">
