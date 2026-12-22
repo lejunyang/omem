@@ -154,6 +154,10 @@ function declaredFailure(command: CredentialCommand, output: string, frame = out
   if (!command.outcomes) return;
   let json: object | undefined = frame;
   if (!json) {
+    // A complete JSON array contains query rows, not a diagnostic wrapped in prose.
+    if (output.trimStart().startsWith("[")) {
+      try { if (Array.isArray(JSON.parse(output))) return; } catch { /* CLI progress may start with [info]. */ }
+    }
     const lines = output.split("\n").reverse();
     for (const line of lines) if ((json = parseObject(line))) break;
     if (!json) for (const line of lines) if ((json = embeddedObject(line))) break;
