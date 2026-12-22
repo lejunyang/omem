@@ -30,7 +30,21 @@ function recordReceipt(app: App, scope: Scope, messageId: string, state: Receipt
 }
 
 const deletes = new WeakMap<App, Map<string, Promise<void>>>();
-function deletePosted(app: App, scope: Scope, messageId: string, ephemeral?: boolean) {
+// A failed delete (network, rate limit) is tried again a few times on its own; the receipt keeps it
+// pending, so a later recall of the same turn or the next attempt here finishes it.
+const RETRY_MS = [60_000, 10 * 60_000, 60 * 60_000];
+function retryLater(app: App, scope: Scope, messageId: string, ephemeral: boolean | undefined, attempt: number) {
+  const wait = RETRY_MS[attempt];
+  if (wait === undefined) return;
+  setTimeout(() => {
+    try {
+      if (!app.db || receipts(app, scope)[messageId] === "done") return;
+      void deletePosted(app, scope, messageId, ephemeral, attempt + 1);
+    } catch { /* The app closed meanwhile; the receipt stays pending. */ }
+  }, wait).unref?.();
+}
+
+function deletePosted(app: App, scope: Scope, messageId: string, ephemeral?: boolean, attempt = 0) {
   if (receipts(app, scope)[messageId] === "done") return;
   let pending = deletes.get(app);
   if (!pending) deletes.set(app, pending = new Map());
@@ -52,7 +66,10 @@ function deletePosted(app: App, scope: Scope, messageId: string, ephemeral?: boo
     } catch (e) {
       const code = (e as { response?: { data?: { code?: unknown } }; code?: unknown })?.response?.data?.code ?? (e as { code?: unknown })?.code;
       if (Number(code) === gone) recordReceipt(app, scope, messageId, "done");
-      else console.warn(`[omem] 飞书机器人 ${scope.bot} 回收任务输出失败（${messageId}）：${(e as Error).message}`);
+      else {
+        console.warn(`[omem] 飞书机器人 ${scope.bot} 回收任务输出失败（${messageId}）：${(e as Error).message}`);
+        retryLater(app, scope, messageId, ephemeral, attempt);
+      }
     }
   })().finally(() => pending.delete(key));
   pending.set(key, request);
