@@ -36,7 +36,7 @@ const toolCapabilities: Record<string, ToolCapability> = {
   // space; the handler keeps it to those roles and the run's sources, and checks where it files to (agents/tools.ts).
   track_problem: "owner", revise_reply_outcome: "owner", classify_source: "sources.edit",
   create_space: "owner", connect_repository: "owner", propose_archive_rule: "agents.manage",
-  digest_sources: "agents.manage", set_reading_pace: "sources.view", lark_wiki_crawl: "settings.manage",
+  digest_sources: "sources.digest", set_reading_pace: "sources.view", lark_wiki_crawl: "settings.manage",
   // The team's skills with agents.manage, one's own with 建自己的技能 (skills.own): memberToolAccess lets either through, the handler tells them apart.
   save_skill: "skills.own", share_skill: "skills.own",
   list_skills: "agents.view", read_skill: "agents.view", list_agents: "agents.view", list_ai_backends: "agents.view",
@@ -63,7 +63,7 @@ const toolCapabilities: Record<string, ToolCapability> = {
   metric_read: "metrics.view", metric_define: "metrics.edit", metric_record: "metrics.edit",
   read_flow_reviews: "flows.view", read_flow_object: "flows.operate", submit_flow_reconcile: "flows.operate", flow_start: "flows.operate", stage_report: "flows.operate", stage_reopen: "flows.operate",
   switch_run_ai: "runs.operate", take_over_run: "runs.operate",
-  ask_user: "ask.send", wait_answer: "ask.send", list_rules: "rules.view", save_rule: "rules.edit", list_items: "items.view", read_item: "items.view", read_line_overview: "items.view",
+  ask_user: "ask.send", wait_answer: "ask.send", cancel_wake: "ask.send", personal_rules: "rules.own", list_rules: "rules.view", save_rule: "rules.edit", list_items: "items.view", read_item: "items.view", read_line_overview: "items.view",
   list_flows: "flows.view", upsert_item: "items.edit", search: "search.use", read_source: "sources.view",
   list_pages: "wiki.view", read_page: "wiki.view", recall: "memories.view", req_read: "requirements.view", req_tree: "requirements.view",
 };
@@ -122,6 +122,17 @@ export function memberToolAccess(app: App, userId: string, scope: ToolScope = un
     if (name === "lark_chat_manage" && !access.source("lark.pin") && !access.source("lark.rename"))
       return { deniedCapability: cap, reason: "请在设置 → 成员中授权飞书 Pin 和取消 Pin，或修改群名" };
     if (name === "save_skill") return access.source("skills.own") || can(app, userId, "agents.manage") ? allowedScope : denied;
+    if (name === "list_rules" || name === "save_rule") {
+      // A global grant retains its existing scope; a space grant is only for shared
+      // rules within that space, with the rule handler enforcing the actual target.
+      const read = name === "list_rules";
+      if (access.source(read ? "rules.view" : "rules.edit")) return allowedScope;
+      const target = read ? "rules.space.view" : "rules.space.edit";
+      const permitted = access.spaces.filter(s => (!spaces || spaces.includes(s.id)) && access.source(target, s.id)).map(s => s.id);
+      if (read) return permitted.length ? { ...allowedScope, spaces: permitted } : denied;
+      const writable = writableInRun(permitted);
+      return writable.length ? { ...allowedScope, spaces: writable, writable } : denied;
+    }
     // Retrieval metadata can belong to either kind; the handler checks the target permission.
     if (name === "add_asks") {
       const writable = writableInRun([...new Set([...(spacesWith(app, userId, "wiki.write") ?? []), ...(spacesWith(app, userId, "memory.write") ?? [])])]);
@@ -137,7 +148,7 @@ export function memberToolAccess(app: App, userId: string, scope: ToolScope = un
       return global.get(cap) ? allowedScope : denied;
     }
     if (globalCapability(cap)) return access.source(cap) ? allowedScope : denied;
-    const write = cap.endsWith(".edit") || cap.endsWith(".operate");
+    const write = cap.endsWith(".edit") || cap.endsWith(".operate") || cap === "sources.digest";
     const own = cap === "items.view" || cap === "runs.view";
     const capable = access.spaces.filter(s => (!scope.spaces || scope.spaces.includes(s.id)) &&
       (name !== "find_symbol" || access.source("sources.view", s.id)) &&
