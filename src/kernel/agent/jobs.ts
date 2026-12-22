@@ -14,6 +14,7 @@ import { executionArgs, type Execution } from "./execution.ts";
 import type { App } from "../../core/app.ts";
 import type { RuleTrigger } from "../../loops/rules/actions.ts";
 import { one, run } from "../../core/db.ts";
+import { canReadConversation, turnSpaceFor } from "../../core/users.ts";
 import { notify } from "../asks/notify.ts";
 import { ruleRunClaims } from "../runs/handling.ts";
 import { sameJson, sha256, newId, truncate, localStamp } from "../../core/util.ts";
@@ -538,6 +539,12 @@ async function runAgentTask(ctx: RunContext) {
 registerHandler("thread-summary", async (ctx) => {
   const { threadId } = ctx.run.input as { threadId: string };
   const t = getThread(ctx.app, threadId);
+  const user = runUser(ctx.app, ctx.run.id);
+  const spaceId = turnSpaceFor(ctx.app, user, t.spaceId);
+  // Conversation placement is independent from the member's execution workspace.
+  // Recheck here so older queued jobs and permission changes do not reuse a private workspace.
+  if (t.userId !== user || !canReadConversation(ctx.app, user, { user_id: t.userId, space_id: t.spaceId })
+    || !can(ctx.app, user, "space.read", spaceId)) return { quiet: true };
   const fresh = threadMessages(ctx.app, threadId, { after: t.summaryAt, limit: 80 }).filter((m) => !m.meta.command);
   if (!fresh.length) return { quiet: true };
   // Group members in a 关注's conversation speak for themselves: only the owner's own words are “本人”.
@@ -551,12 +558,12 @@ registerHandler("thread-summary", async (ctx) => {
   const { peopleChatsContext, readerFor, speakersOfChat } = await import("../../context/sources/run-context.ts");
   const chats = [...new Set([...(t.channel.startsWith("lark") && t.key?.startsWith("oc_") ? [t.key.split("#")[0]] : []), ...fresh.map((m) => m.meta.chatId).filter((c): c is string => typeof c === "string")])];
   const known = peopleChatsContext(ctx.app, { chats, people: chats.flatMap((c) => speakersOfChat(ctx.app, c, { limit: 4 })) },
-    readerFor(ctx.app, t.userId, [t.spaceId], t.channel === "listen" || !!t.settings.group), { heading: "## 涉及的群和人（整理记下的画像，供写对名字和角色；不是对话内容）", lines: false, maxChars: 1500 });
+    readerFor(ctx.app, user, [spaceId], t.channel === "listen" || !!t.settings.group), { heading: "## 涉及的群和人（整理记下的画像，供写对名字和角色；不是对话内容）", lines: false, maxChars: 1500 });
   const task = `${t.summary ? `## 之前的摘要\n\n${t.summary}\n\n` : ""}## 之后的新对话\n\n${transcript}${listening}${known ? `\n\n${known}` : ""}`;
   const origins = t.channel === "listen"
     ? mergeOrigins(summaryOrigins(t), watchSourceSpaces(ctx.app, t.spaceId, fresh.filter(m => m.role === "user")))
     : undefined;
-  const r = await agent(ctx, "summarizer", t.spaceId, task, [t.spaceId]);
+  const r = await agent(ctx, "summarizer", spaceId, task, [spaceId]);
   const summary = r.text.trim();
   if (summary) {
     updateThread(ctx.app, threadId, {

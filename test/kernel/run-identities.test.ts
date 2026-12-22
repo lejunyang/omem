@@ -7,13 +7,14 @@ import { saveContext, listContexts } from "../../src/loops/intake/listen.ts";
 import { upsertItem } from "../../src/context/items/store.ts";
 import { submitLineState } from "../../src/context/items/work/lines.ts";
 import { takeOverRun } from "../../src/loops/chat/awareness.ts";
+import { maybeSummarize } from "../../src/kernel/agent/session/live.ts";
 import { receive } from "../../src/kernel/agent/session/inbox.ts";
 import "../../src/kernel/agent/jobs.ts";
 import { retryRun } from "../../src/kernel/agent/run/retry.ts";
 import * as runner from "../../src/kernel/agent/run/runner.ts";
 import { __testHandlers, cancelRun, createRun, getRun, listRuns, runUser, stopRun } from "../../src/kernel/agent/run/runs.ts";
 import { saveAgentSpec } from "../../src/kernel/agent/prompt/specs.ts";
-import { createThread } from "../../src/kernel/agent/session/threads.ts";
+import { addMessage, createThread, getThread } from "../../src/kernel/agent/session/threads.ts";
 import { revokeToolToken, toolContextForToken } from "../../src/agents/tools.ts";
 import { fireWake } from "../../src/loops/supervise/wakes.ts";
 import { canReadRun } from "../../src/kernel/identity/permissions.ts";
@@ -243,4 +244,39 @@ describe("整理目录的续轮", () => {
     expect(accessibleSpaces(app, userId)).not.toContain("other");
     expectUser(app, next[0].id, userId);
   });
+});
+
+it("summarizes with the conversation owner's actual workspace without moving the conversation", async () => {
+  const app = setup();
+  createUser(app, { id: userId, name: userId });
+  createSpace(app, { id: spaceId, name: "项目 A" });
+  addMember(app, spaceId, userId, "reader");
+  const memberSpace = `personal-${userId}`;
+  const summarize = __testHandlers.get("thread-summary")!;
+  const model = vi.spyOn(runner, "runRole").mockResolvedValue({
+    text: "摘要", agent: "fake", stopReason: "end_turn", profileId: "fake", ai: { profile: "fake" },
+  });
+  for (const [owner, original, queued, execution] of [
+    ["owner", "personal", "personal", "personal"],
+    [userId, "personal", memberSpace, memberSpace],
+    [userId, spaceId, spaceId, memberSpace],
+  ]) {
+    const thread = createThread(app, { userId: owner, channel: "lark", spaceId: original });
+    addMessage(app, thread.id, "user", "测试摘要");
+    const job = maybeSummarize(app, thread.id, 1)!;
+    expect(job.spaceId).toBe(queued);
+    expect(runUser(app, job.id)).toBe(owner);
+    if (original === spaceId) removeMember(app, spaceId, owner);
+    const mismatched = createRun(app, {
+      kind: "thread-summary", title: "测试", userId: owner === "owner" ? userId : "owner",
+      spaceId: original, input: { threadId: thread.id },
+    });
+    const context = { app, signal: new AbortController().signal, event() {}, output() {} };
+    const previous = model.mock.calls.length;
+    await summarize({ ...context, run: mismatched });
+    expect(model.mock.calls).toHaveLength(previous);
+    await summarize({ ...context, run: job });
+    expect(model.mock.calls.at(-1)?.[1]).toMatchObject({ runId: job.id, spaceId: execution, spaces: [execution] });
+    expect(getThread(app, thread.id)).toMatchObject({ summary: "摘要", spaceId: original });
+  }
 });
