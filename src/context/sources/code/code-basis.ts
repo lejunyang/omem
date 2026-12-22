@@ -32,9 +32,11 @@ async function fetchedLately(root: string, st: CodeIndexState) {
   return Date.now() - Math.max(byGit, byOmem) <= 86400_000;
 }
 
-/** A conversation that reads an index behind the local repository queues the space's sync, unless one is pending. */
+/** A conversation that reads an index behind the local repository queues the space's sync, unless one is pending or was asked for within the hour (it failed, then). */
 async function syncBehind(caller: Caller, spaceId: string) {
   const { app, userId } = caller;
+  const asked = findSpace(app, spaceId)!.settings.syncRequestedAt;
+  if (typeof asked === "string" && Date.now() - Date.parse(asked) < 3600_000) return;
   if (!conversationOfRun(app, caller.runId) || syncPending(app, spaceId) || !capabilityAccess(app, userId).source("sources.edit", spaceId)) return;
   const { scheduleSpaceSync } = await import("../../../kernel/agent/jobs.ts");
   scheduleSpaceSync(app, spaceId, userId);
