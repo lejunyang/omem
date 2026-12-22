@@ -1,7 +1,7 @@
 import { join } from "node:path";
 import { z } from "zod";
 import type { ToolContext } from "../../kernel/tools/context.ts";
-import { codeVersions, codeVersion } from "../../context/sources/code/code-index.ts";
+import { codeOrigin, codeOrigins } from "../../context/sources/code/code-basis.ts";
 import { type HitType, type SearchOptions, search } from "../../context/search/search.ts";
 import { embeddingSpaces } from "../../context/search/vectors/embeddings.ts";
 import { readWatchOrigins, readProcess } from "../../context/search/read-process.ts";
@@ -39,8 +39,8 @@ import { normalizeFolder } from "../../context/memory/folders.ts";
 import { getMemory, listMemories, memoryHistory } from "../../context/memory/store.ts";
 
 /** Which ref and commit the code hits come from, one line per code space (the baseline included). */
-function codeVersionHead(ctx: ToolContext, hits: { type: string; sourceKind?: string; spaceId: string }[]) {
-  const lines = codeVersions(ctx.app, hits.filter((h) => h.type === "symbol" || h.sourceKind === "code").map((h) => h.spaceId));
+async function codeVersionHead(ctx: ToolContext, hits: { type: string; sourceKind?: string; spaceId: string }[]) {
+  const lines = await codeOrigins(ctx, hits.filter((h) => h.type === "symbol" || h.sourceKind === "code").map((h) => h.spaceId));
   return lines.length ? `代码来自：\n${lines.join("\n")}\n\n` : "";
 }
 
@@ -154,7 +154,7 @@ export function registerSourceSearchTools() {
       // Feishu access is not known yet, its title and the hint only.
       const entryOf = ctx.view ? null : entryResolver(ctx.app);
       const entryHit = (h: (typeof hits)[number]) => !!entryOf && h.type === "chunk" && !!h.sourceId && !!entryOf(h.sourceId);
-      return head + codeVersionHead(ctx, hits) + hits
+      return head + await codeVersionHead(ctx, hits) + hits
         .map((h, i) => {
           const where =
             h.type === "page"
@@ -280,7 +280,7 @@ export function registerSourceSearchTools() {
       const level = lv.level !== "normal" ? ` · ${LEVEL_LABELS[lv.level as Level] ?? lv.level}${lv.by === "owner" ? "（本人设的）" : ""}${lv.inherited ? "（随所在目录）" : ""}` : "";
       const notes = notesOn(sourceNotes(ctx.app, s.id).filter((n) => n.status !== "rejected"), r.lineStart, r.lineEnd);
       const noteText_ = notes.length ? `\n标注（以标注为准，不要引用已过时、有误或不检索的段落作为现状）：\n${notes.map((n) => `- #${n.id} ${noteText(n)}${n.by === "owner" ? "（本人）" : n.status === "confirmed" ? "（本人确认）" : ""}`).join("\n")}` : "";
-      const version = s.kind === "code" || s.kind === "doc" ? codeVersion(ctx.app, s.spaceId) : null;
+      const version = s.kind === "code" || s.kind === "doc" ? await codeOrigin(ctx, s.spaceId) : null;
       // A chat: which of these messages some path already handled, and what each became (core/handling.ts). Not for a guest.
       const handled = s.kind === "chat" && ctx.role !== "guest" && !view ? (await import("../../kernel/runs/handling.ts")).handlingOfLines(ctx.app, s.id, r.lineStart, r.lineEnd) : "";
       const handledText = handled ? `\n已经有人处理过的消息（谁接手了、记成了什么、谁让开了；回复的只有一个）：\n${handled}` : "";
