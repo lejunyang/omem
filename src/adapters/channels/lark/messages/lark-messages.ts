@@ -593,7 +593,8 @@ export function fillResourcesStatus() {
   return filling ? { running: true, ...filling } : lastFill ? { running: false, ...lastFill } : null;
 }
 
-type PersistInput = { chatId: string; spaceId: string; name: string; messages: LarkMessage[]; owner?: string; resources?: Map<string, Record<string, ResourceRef>>; archive?: string; userId?: string };
+/** `owner`: the installation owner's id, kept on the shared message row. `self`: whom this copy is read for, marked “（本人）” in its text (the owner by default; "" marks nobody). */
+type PersistInput = { chatId: string; spaceId: string; name: string; messages: LarkMessage[]; owner?: string; self?: string; resources?: Map<string, Record<string, ResourceRef>>; archive?: string; userId?: string };
 /** What is read of a chat source to place messages in it: never its text, which a busy chat has megabytes of. */
 type ChatSourceRow = { id: string; space_id: string; uri: string; title: string; meta: string };
 const monthOfTime = (t: string) => { const ms = timeMs(t); return Number.isFinite(ms) ? monthOf(ms) : ""; };
@@ -713,7 +714,7 @@ function persistInto(app: App, input: PersistInput, inBatch: Map<string, LarkMes
     const parent = parentOf(m);
     const batchParent = inBatch.get(parent);
     const quote = batchParent ? { sender_name: batchParent.sender?.name ?? "?", content: messageText(batchParent) } : parent ? one<{ sender_name: string; content: string }>(app.db, "select sender_name,content from lark_messages where message_id=? and chat_id=?", parent, input.chatId) : undefined;
-    const line = formatLine(m, { owner: input.owner, resources: local(resources), quoted: quote ? { sender: quote.sender_name, text: quote.content } : null });
+    const line = formatLine(m, { owner: input.self ?? input.owner, resources: local(resources), quoted: quote ? { sender: quote.sender_name, text: quote.content } : null });
     if (index >= target.had) target.appended[index - target.had] = line;
     else {
       target.lines ??= target.text.split("\n");

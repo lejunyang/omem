@@ -4,6 +4,7 @@ import { all, one, run as sql } from "../../core/db.ts";
 import { noteYield } from "../../kernel/runs/handling.ts";
 import { noteLadderHeld, sharedLadder } from "../../kernel/runs/ladder.ts";
 import { personalSpaceId } from "../../core/users.ts";
+import { writtenBy } from "../../kernel/identity/chat-readers.ts";
 import { now, truncate } from "../../core/util.ts";
 import { addRunEvent, cancelRun, createRun, queuedInLane, updateQueuedRun, type Run, type RunContext } from "../../kernel/agent/run/runs.ts";
 import { addMessage } from "../../kernel/agent/session/threads.ts";
@@ -169,7 +170,7 @@ const DRAFT_WAITS_MS = 24 * 3600_000;
 export function answeredMeanwhile(app: App, input: FirstLookInput, messages: LookMessage[], since: string): string | null {
   const chat = input.chat?.id, l = input.listen;
   if (!chat || !l) return null;
-  const said = chatAnsweredSince(app, chat, messages, since);
+  const said = chatAnsweredSince(app, input.userId, chat, messages, since);
   if (said) return said;
   const draftSince = new Date(Date.now() - DRAFT_WAITS_MS).toISOString();
   // A watch draft may be posted directly or as a question.
@@ -183,13 +184,14 @@ export function answeredMeanwhile(app: App, input: FirstLookInput, messages: Loo
 
 /**
  * A reply that went into the chat after these messages: omem's answer since `since` (this machine's
- * clock, as lark_sent.at is), or the owner's own words (Feishu's clock, against the messages' own times).
+ * clock, as lark_sent.at is), or the own words of whom it is for (Feishu's clock, against the messages' own times).
  */
-export function chatAnsweredSince(app: App, chat: string, messages: LookMessage[], since: string): string | null {
+export function chatAnsweredSince(app: App, userId: string, chat: string, messages: LookMessage[], since: string): string | null {
   if (one(app.db, "select 1 from lark_sent where chat_id = ? and purpose = 'answer' and at >= ? limit 1", chat, since)) return "这几条之后已经有回复发进了这个群";
   const ids = messages.map((m) => m.id);
   const last = ids.length ? one<{ ms: number | null }>(app.db, `select max(create_ms) ms from lark_messages where message_id in (${ids.map(() => "?").join(",")})`, ...ids)?.ms : null;
-  if (last && one(app.db, "select 1 from lark_messages where chat_id = ? and sender_kind = 'owner' and create_ms > ? limit 1", chat, last)) return "这几条之后本人已经在群里回了";
+  const theirs = writtenBy(app, userId);
+  if (last && one(app.db, `select 1 from lark_messages where chat_id = ? and ${theirs.sql} and create_ms > ? limit 1`, chat, ...theirs.args, last)) return "这几条之后本人已经在群里回了";
   return null;
 }
 

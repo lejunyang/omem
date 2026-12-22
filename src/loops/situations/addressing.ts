@@ -2,24 +2,23 @@ import type { App } from "../../core/app.ts";
 import { one, run } from "../../core/db.ts";
 import { extensions, type ExtensionPoints } from "../../kernel/modules/extension-points.ts";
 import type { ChannelEvent } from "../../kernel/channels/events.ts";
-import { situationChats } from "./channel-points.ts";
+import { broadcast, situationChats } from "./channel-points.ts";
 import { DEFAULT_WINDOW_MINUTES } from "./limits.ts";
 
 type ListenContext = NonNullable<ReturnType<ExtensionPoints["watchContexts"]["getContext"]>>;
 type Signal = Pick<ChannelEvent, "at" | "message" | "chat" | "sender"> & { kind: string };
 type Address = {
-  id: string; topicId?: string | null; parentId?: string | null; rootId?: string | null;
+  id: string; senderId?: string | null; topicId?: string | null; parentId?: string | null; rootId?: string | null;
   mentions?: string[]; mentionsOwner: boolean; mentionsBot: boolean; botWillAnswer?: boolean;
 };
 
-export const broadcast = (id: string) => ["all", "@all", "@_all"].includes(id);
 export function recipients(m: Pick<Address, "mentions">) {
   return [...new Set((m.mentions ?? []).filter(id => typeof id === "string" && id && !broadcast(id)))];
 }
 
 // Don't change monitoring-only rules, explicit delegation, or the operator's instruction to
 // handle other people's questions too. Only automatic starts in chat-keyed groups are affected.
-function personalReply(c: ListenContext) {
+export function personalReply(c: ListenContext) {
   const k = c.knobs;
   return c.kind === "situation" && k.instanceKey === "chat" && !k.forMember && k.othersAsks !== "handle" &&
     (k.firstLook || k.reply === "draft" || k.reply === "auto");
@@ -42,7 +41,9 @@ function keep(app: App, context: string, key: string, at: string) {
 }
 
 /** Distinguish an unassigned thread from one the owner took over. A topic may be
- * assigned after the opener. Keep the original date when joining up the two. */
+ * assigned after the opener. Keep the original date when joining up the two.
+ * In the main stream nothing links two messages: what someone adds without an @ goes on with the
+ * people they were last talking with there. A newcomer's question still has no addressee. */
 function previousAddress(app: App, c: ListenContext, chat: string, m: Address, at: number) {
   if (!Number.isFinite(at)) return undefined;
   const since = at - (c.knobs.windowMinutes ?? DEFAULT_WINDOW_MINUTES) * 60_000;
@@ -60,7 +61,12 @@ function previousAddress(app: App, c: ListenContext, chat: string, m: Address, a
     const parent = seen(messageKey(chat, m.parentId));
     if (parent) return parent;
   }
-  const root = m.rootId || (m.topicId && situationChats("lark")?.firstInTopic?.(app, chat, m.topicId, since, at));
+  const chats = situationChats("lark");
+  if (!m.topicId && !m.parentId && !m.rootId) {
+    const last = m.senderId ? chats?.lastExchange?.(app, chat, m.senderId, since, at) : undefined;
+    return last && { at: new Date(last.at).toISOString(), owner: last.owner };
+  }
+  const root = m.rootId || (m.topicId && chats?.firstInTopic?.(app, chat, m.topicId, since, at));
   return root && root !== m.id ? seen(messageKey(chat, root)) : undefined;
 }
 
@@ -75,7 +81,7 @@ export function leaveToOthers(app: App, c: ListenContext, e: Signal, remember = 
   const explicit = recipients(m).length > 0;
   const team = !!c.knobs.teamFirstLook;
   const broadcastOnly = team && !explicit && !!m.mentions?.length;
-  const inherited = direct || explicit || broadcastOnly ? undefined : previousAddress(app, c, chat, m, at);
+  const inherited = direct || explicit || broadcastOnly ? undefined : previousAddress(app, c, chat, { ...m, senderId: e.sender?.id }, at);
   if (direct || inherited?.owner) {
     if (remember && (direct || team)) {
       const since = inherited?.at ?? e.at;

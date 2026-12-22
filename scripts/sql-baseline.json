@@ -105,7 +105,7 @@
       "files": {}
     },
     "dynamic": {
-      "count": 687,
+      "count": 689,
       "files": {
         "src/adapters/channels/lark/board-lark-read.ts": 1,
         "src/adapters/channels/lark/bot/lark-actions.ts": 1,
@@ -311,6 +311,7 @@
         "src/loops/flows/engine/questions.ts": 1,
         "src/loops/flows/engine/view.ts": 1,
         "src/loops/flows/follow/evidence.ts": 1,
+        "src/loops/flows/follow/findings.ts": 1,
         "src/loops/flows/follow/index.ts": 1,
         "src/loops/flows/follow/places.ts": 1,
         "src/loops/flows/follow/sources.ts": 8,
@@ -337,7 +338,7 @@
         "src/loops/intake/listen-assist.ts": 5,
         "src/loops/intake/listen-cases.ts": 1,
         "src/loops/intake/listen-coach.ts": 2,
-        "src/loops/intake/listen-first-look.ts": 2,
+        "src/loops/intake/listen-first-look.ts": 3,
         "src/loops/intake/listen-http.ts": 5,
         "src/loops/intake/listen-items.ts": 1,
         "src/loops/intake/listen-problems.ts": 2,
@@ -408,10 +409,10 @@
         "src/adapters/channels/lark/auth/lark-readers-sync.ts": 3,
         "src/adapters/channels/lark/bot/actions/context.ts": 1,
         "src/adapters/channels/lark/bot/lark-actions.ts": 1,
-        "src/adapters/channels/lark/bot/lark-bot.ts": 3,
+        "src/adapters/channels/lark/bot/lark-bot.ts": 1,
         "src/adapters/channels/lark/bot/lark-bots.ts": 1,
         "src/adapters/channels/lark/bot/lark-guest.ts": 2,
-        "src/adapters/channels/lark/bot/messages.ts": 2,
+        "src/adapters/channels/lark/bot/messages.ts": 4,
         "src/adapters/channels/lark/bot/notifications.ts": 3,
         "src/adapters/channels/lark/bot/replies.ts": 1,
         "src/adapters/channels/lark/cards/lark-asks.ts": 11,
@@ -712,7 +713,7 @@
       }
     },
     "json_each": {
-      "count": 288,
+      "count": 289,
       "files": {
         "src/adapters/channels/lark/auth/lark-readers-sync.ts": 1,
         "src/adapters/channels/lark/board-lark-read.ts": 2,
@@ -799,7 +800,7 @@
         "src/kernel/base/media/media.ts": 1,
         "src/kernel/base/message-origins.ts": 2,
         "src/kernel/db/storage-scan.ts": 2,
-        "src/kernel/identity/chat-readers.ts": 6,
+        "src/kernel/identity/chat-readers.ts": 7,
         "src/kernel/identity/run-scope.ts": 2,
         "src/kernel/identity/shares.ts": 1,
         "src/kernel/identity/space-candidates.ts": 1,
@@ -986,7 +987,7 @@
     "json_remove": {
       "count": 14,
       "files": {
-        "src/adapters/channels/lark/bot/lark-bot.ts": 1,
+        "src/adapters/channels/lark/bot/messages.ts": 1,
         "src/context/items/today.ts": 1,
         "src/context/items/work/materials.ts": 1,
         "src/kernel/asks/asks.ts": 3,
@@ -1259,9 +1260,10 @@
         "src/loops/mentions/state.ts": 1,
         "src/loops/rules/actions.ts": 1,
         "src/loops/rules/store.ts": 1,
+        "src/loops/situations/addressing.ts": 1,
         "src/loops/situations/awareness.ts": 1,
         "src/loops/situations/chat.ts": 1,
-        "src/loops/situations/instances.ts": 4,
+        "src/loops/situations/instances.ts": 3,
         "src/loops/situations/marks.ts": 1,
         "src/loops/situations/watch.ts": 1
       }
@@ -1535,7 +1537,7 @@
       }
     },
     "glob": {
-      "count": 24,
+      "count": 23,
       "files": {
         "src/adapters/channels/lark/board-lark-read.ts": 2,
         "src/adapters/channels/lark/docs/import.ts": 1,
@@ -1554,7 +1556,6 @@
         "src/loops/chat/progress.ts": 1,
         "src/loops/flows/follow/places.ts": 1,
         "src/loops/flows/follow/sources.ts": 1,
-        "src/loops/situations/awareness.ts": 1,
         "src/loops/situations/chat.ts": 1,
         "src/loops/situations/teaching.ts": 1,
         "src/loops/situations/watch.ts": 1
