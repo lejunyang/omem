@@ -4,7 +4,7 @@ import { startServer } from "../../../../src/app/http/server.ts";
 import { adoptPending, sourceRoute } from "../../../../src/context/sources/intake/archive.ts";
 import { sweepMemberHoming } from "../../../../src/context/sources/intake/member-homing.ts";
 import { memberDocs, returnMemberDocs, sendHomingDigests } from "../../../../src/context/sources/intake/member-moves.ts";
-import { deleteSource, getSource, upsertSource } from "../../../../src/context/sources/store.ts";
+import { deleteSource, getSource, sourceText, upsertSource } from "../../../../src/context/sources/store.ts";
 import { all, run } from "../../../../src/core/db.ts";
 import { createSpace } from "../../../../src/core/spaces.ts";
 import { addMember, createApiToken, createUser } from "../../../../src/core/users.ts";
@@ -108,6 +108,18 @@ describe("what a member sees of their documents filed into team spaces", () => {
     adoptPending(app, 0);
     expect(getSource(app, a).spaceId).toBe("personal-ann");
     expect(sourceRoute(app, a)).toMatchObject({ mode: "manual", pending: 0 });
+  });
+
+  it("leaves the team space free to have a copy of its own: what is captured there later does not land in the member's", async () => {
+    const app = setup();
+    const a = await filed(app, "甲");
+    await returnMemberDocs(app, "ann", [a]);
+    const team = upsertSource(app, { ...doc("甲", "bob"), spaceId: "project-a", text: "# 项目 A 甲\n\n小波读到的一版。\n" });
+    expect(team.id).not.toBe(a);
+    expect(getSource(app, team.id).spaceId).toBe("project-a");
+    expect(sourceText(app, a)).toContain("按已发货的行对账");
+    // Their own next read still finds the one they took back.
+    expect(upsertSource(app, { ...doc("甲"), text: "# 项目 A 甲\n\n改成按订单对账。\n" }).id).toBe(a);
   });
 
   it("refuses someone else's, and says so when the personal space already has that address", async () => {
