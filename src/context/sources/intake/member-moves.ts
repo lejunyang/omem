@@ -92,6 +92,9 @@ export async function returnMemberDocs(app: App, userId: string, ids: string[]) 
       if (!from) throw new HttpError(409, "已经删除，或已经不在团队空间里");
       const cited = citingPages(app, id);
       moveSource(app, id, own, "本人移回：就留在这里", "manual");
+      // Moves leave a pointer where the source was. Kept, whatever is captured into that team space from
+      // this address later would be written into the member's personal copy, and the team would get none.
+      run(app.db, "delete from source_locations where source_id = ? and origin_space != ?", id, own);
       // Only its owner reads their personal space; checking Feishu there would lock them out once disconnected.
       run(app.db, "update sources set visibility = 'space' where id = ? and visibility = 'lark-access'", id);
       audit(app, userId, "source.team_return", `src:${id}`, { from, to: own });

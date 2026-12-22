@@ -92,7 +92,7 @@ export const consumers: readonly ConsumerDeclaration[] = [
     id: "sources.archive-sweep",
     roles: [],
     runs: [],
-    reads: [{ kind: "sources", required: true }, { kind: "chats", required: false }],
+    reads: [{ kind: "sources", required: true }, { kind: "chats", required: false }, { kind: "pages", required: false }],
     writes: [{ kind: "sources", required: true }, { kind: "chats", required: false }],
     files: ["intake/member-homing.ts", "intake/member-moves.ts"],
   },
