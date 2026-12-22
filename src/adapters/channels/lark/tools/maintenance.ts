@@ -6,7 +6,7 @@ import { one, run } from "../../../../core/db.ts";
 import { OWNER, personalSpaceId, nameForOthers } from "../../../../core/users.ts";
 import { def } from "../../../../kernel/tools/registry.ts";
 import { requireItem } from "../../../../context/items/access.ts";
-import { inScope, codeSpace } from "../../../../kernel/tools/scope.ts";
+import { inScope, delegatedRun } from "../../../../kernel/tools/scope.ts";
 import { validateItemRefs } from "../../../../context/items/work/evidence.ts";
 import { manageSpaces } from "../../../../kernel/tools/turn.ts";
 import { readerChats } from "../../../../kernel/identity/chat-readers.ts";
@@ -91,7 +91,7 @@ export function registerRetryCodeProgressTool() {
       const chain = r.output.codeChain as import("../../../../loops/coding/tasks/code-chain.ts").CodeChain | undefined;
       if (!chain?.larkKey) throw new HttpError(400, "该运行没有飞书编码进度链");
       const latest = getRun(ctx.app, chain.lastCodeRunId!);
-      for (const id of [latest.spaceId!, ...((latest.input.repos as string[] | undefined) ?? [])]) codeSpace(ctx, id);
+      delegatedRun(ctx, latest);
       const thread = findThread(ctx.app, chain.conversationId);
       if (thread?.userId !== ctx.userId) throw new HttpError(403, "只能恢复本人发起的编码交办");
       const { retryCodeProgress } = await import("../cards/lark-code-progress.ts");

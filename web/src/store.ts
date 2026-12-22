@@ -35,6 +35,8 @@ export const state = reactive({
   /** Who is using the page (src/auth): the owner, or a member with a smaller set of pages. */
   me: null as null | {
     id: string; name: string; role: string; status: string; avatar: string | null; via: string; perms: string[]; spaces: string[] | null; writes: string[] | null; wiki: string[] | null; manages: string[] | null; timezone?: string;
+    /** Where they may delegate coding (交办编码): spaces with a repository or holding one, null for every space (lib/caps.ts mayDelegate). */
+    delegates: string[] | null;
     /** How others name the owner (src/core/users.ts `nameForOthers`): the owner's own name, or “主人”. Absent from an older server. */
     ownerName?: string;
     /** Plugins that receive this person's run data (src/kernel/modules/plugins/telemetry/telemetry-members.ts); empty for most. Absent from an older server. */

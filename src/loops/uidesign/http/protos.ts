@@ -44,8 +44,8 @@ export function registerUiDesignProtoRoutes(server: FastifyInstance, app: App, w
       can: {
         confirm: owner || userId === p.createdBy || (!!p.designer && userId === p.designer),
         drop: owner || userId === p.createdBy,
-        promote: (owner || can(app, userId, "code.delegate")) && canWrite(app, userId, p.repoSpaceId),
-        stage: owner || userId === p.createdBy || userId === p.designer || userId === p.promote?.by || (can(app, userId, "code.delegate") && canWrite(app, userId, p.repoSpaceId)),
+        promote: (owner || can(app, userId, "code.delegate", p.repoSpaceId)) && canWrite(app, userId, p.repoSpaceId),
+        stage: owner || userId === p.createdBy || userId === p.designer || userId === p.promote?.by || (can(app, userId, "code.delegate", p.repoSpaceId) && canWrite(app, userId, p.repoSpaceId)),
         continue: userId === p.createdBy || userId === p.designer || mayProto,
       },
     };

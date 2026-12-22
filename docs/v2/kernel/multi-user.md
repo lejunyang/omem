@@ -130,6 +130,7 @@ omem 现在按对象 id 存：结构化消息 `lark_messages` 的主键是 `mess
 - 权限是一个动作，分两层：全局权限（和空间无关）和空间权限（对某个空间生效）。
 - 角色是一组权限，也分两层：全局角色（每个用户一个）和空间角色（每个空间成员一个）。
 - 某人在空间 S 上有权限 P，当且仅当他的全局角色带 `P@*`（所有空间），或者他在 S 的空间角色带 P。
+- `code.delegate`（交办编码）两层都有：空间角色带的只对这个空间和挂在它下面的仓库有效，全局角色带的等于所有他读得到的空间，见[交办编码按空间给](#交办编码按空间给)。
 - 本人（owner）有全部实例管理权限，不能改角色、不能删、不能停用，系统里至少有一个 owner。
 - 个人空间只属于空间主人。给其他人分配这个空间的角色会被拒绝，邀请也不能指定个人空间。要让成员共同读写，请把内容放在共享空间后授予用户、贡献者或编辑者角色。
 - `@*` 不包括别人的个人空间。实例主人默认能看成员的个人空间，可以在「设置 → 成员 → 个人空间」关掉。成员在「我的账号」能看到当前状态。
@@ -148,12 +149,12 @@ omem 现在按对象 id 存：结构化消息 `lark_messages` 的主键是 `mess
 | `agents.manage` | Agent 档案、技能、规则、定时任务（这些全库共用） | owner、admin |
 | `spaces.create` | 新建空间（建的人是这个空间的 manager） | admin、member |
 | `runs.read.all` | 看所有人的运行 | owner、admin |
-| `code.delegate` | 交办编码和评审（在宿主机上跑命令） | owner |
+| `code.delegate` | 在所有能进的空间交办编码和评审（在宿主机上跑命令），把本机目录或仓库关联到空间 | owner |
 | `desktop.control` | 操作桌面（aad） | owner |
 | `connector.use:<provider>` | 能连接哪个平台 | member 及以上：lark |
 | `share.external` | 生成对外分享链接 | member 及以上 |
 
-成员的运行沿用本人的候选、适用说明和总体偏好，也可按个人设置指定默认后端、模型或写选型偏好。允许借用时，本人额度充足用本人登录，额度紧张用成员自己的登录。缺登录时，飞书机器人发官方授权卡片，授权完成后原运行继续。Linux 上用 bubblewrap 隔离成员自己的账号。逐后端账号策略与完整流程见 [agent-accounts.md](agent-accounts.md)。`code.delegate` 和 `desktop.control` 只给本人，原因是它们在宿主机上动手，与额度无关。以后要按后端限制时，再加 `agent.backend:<id>`。
+成员的运行沿用本人的候选、适用说明和总体偏好，也可按个人设置指定默认后端、模型或写选型偏好。允许借用时，本人额度充足用本人登录，额度紧张用成员自己的登录。缺登录时，飞书机器人发官方授权卡片，授权完成后原运行继续。Linux 上用 bubblewrap 隔离成员自己的账号。逐后端账号策略与完整流程见 [agent-accounts.md](agent-accounts.md)。全局的 `code.delegate` 和 `desktop.control` 默认只给本人，原因是它们在宿主机上动手，与额度无关。以后要按后端限制时，再加 `agent.backend:<id>`。
 
 空间：
 
@@ -165,6 +166,7 @@ omem 现在按对象 id 存：结构化消息 `lark_messages` 的主键是 `mess
 | `memory.write` | 写记忆（个人偏好类记忆只写在自己的个人空间） |
 | `capture.route` | 把聊天和文档的采集指到这个空间 |
 | `runs.read` | 看这个空间里别人的运行 |
+| `code.delegate` | 在这个空间和它下面的仓库里交办编码、评审分支 |
 | `space.manage` | 成员、空间设置、空间关联、SPACE.md |
 
 ### 内置角色
@@ -181,10 +183,34 @@ omem 现在按对象 id 存：结构化消息 `lark_messages` 的主键是 `mess
 
 - reader：`space.read`
 - contributor：reader + `source.write`、`memory.write`
-- editor：contributor + `wiki.write`、`capture.route`、`runs.read`
+- editor：contributor + `wiki.write`、`capture.route`、`runs.read`、`code.delegate`
 - manager：editor + `space.manage`
 
 现有的 reader / editor / owner 迁成 reader / editor / manager。本人可以复制内置角色，改成自定义角色（`roles` 表存权限列表）。
+
+### 交办编码按空间给
+
+| 角色 | 交办编码 |
+| --- | --- |
+| 空间的“编辑”“管理” | 带，对这个空间和挂在它下面的仓库有效 |
+| 空间的“只读”“贡献者” | 不带 |
+| 自定义空间角色 | 可以勾 |
+| 自定义全局角色 | 等于所有他读得到的空间，别人的个人空间除外；已经存着的角色照旧有效 |
+| 内置的“成员”“管理员” | 不带 |
+
+判断都在 `src/kernel/identity/permissions.ts`，按涉及的仓库算：
+
+- **发起**：网页的交办和评审、助手的工具、研究转交办、原型转正，逐个核对要改的仓库，一次带几个仓库时缺一个就整个拒绝，错误写明是哪个空间。决定确认卡时按同一套再查一次（`decisions.ts` 的 `repos`），其余读到的空间只要求能读。
+- **接着操作一次交办**：路由写 `{ code: "run" }`，先看这次运行他看不看得到，再按这次交办第一轮登记的仓库查。没有具体仓库的写 `{ code: "any" }`，在任一有仓库的空间能交办就放行，处理函数再按目标查或过滤列表。
+- **改动、推送、应用、丢弃和打开工作区目录**：空间角色带的只能动自己发起的交办，全局带的照旧。
+- **工具**：这次运行能写的空间里有一个他能交办的仓库，就给交办工具。
+- **看得到的**：带上交办编码，也就能看这个空间里的编码交办和评审（`code.work.view`、`code.review.view`）。每个人在自己个人空间的管理身份只在别处也能交办时才算。
+
+只认全局那一份的有三处，因为它们选的是宿主机上的目录或命令：建空间时关联仓库或本机目录、给仓库换目录、用 `set_code_workspaces` 改准备命令。
+
+能管理空间的人（包括内置管理员）可以把内置的“编辑”“管理”给出去，不要求自己有交办编码。自定义角色里勾了它的，要自己在这个空间也有才能给。
+
+成员交办的编码和分支评审每人同时最多 `agents.capacity.codePerMember` 件，默认 2，多出来的排队，运行页写明在等自己的编码空位。本人不受限。
 
 ### 成员能力
 
@@ -384,7 +410,7 @@ omem 现在按对象 id 存：结构化消息 `lark_messages` 的主键是 `mess
 
 ### 在哪里检查
 
-1. **HTTP 路由声明权限。** 每个路由带 `config: { perm, space? }`（space 是从参数或 body 里取空间的函数），由一个 preHandler 统一判断，`MEMBER_ROUTES` 删掉。`test/kernel/identity/permissions.test.ts` 遍历全部 `/api/` 路由，要求每个都声明了权限；分享链接、登录回调这类公开路由显式标 `public`。网页版 VS Code（`/ide`）只给有 `code.delegate` 的人。
+1. **HTTP 路由声明权限。** 每个路由带 `config: { perm, space? }`（space 是从参数或 body 里取空间的函数），由一个 preHandler 统一判断，`MEMBER_ROUTES` 删掉。`test/kernel/identity/permissions.test.ts` 遍历全部 `/api/` 路由，要求每个都声明了权限；分享链接、登录回调这类公开路由显式标 `public`。网页版 VS Code（`/ide`）只给本人。
 2. **工具声明权限。** 按 `TOOL_GROUPS` 给每组一个默认权限（`read` → `space.read`，`curate` → `memory.write` / `wiki.write`，编码交办 → `code.delegate`……），个别工具再覆盖。`scopeFor(app, userId, requested, perm)` 加一个参数，返回用户有这项权限的空间。建立运行的工具清单时就去掉用户没有权限的工具，不要等调用时才报错，免得 Agent 反复尝试。内置插件带来的工具（connect、各平台包；`src/kernel/identity/tools.ts` 的 `setPluginToolCapabilities`，加载时登记、卸载时去掉）按调用者自己算：只读的要“提问”（`ask.send`），会写入的要在本次运行的空间里有“改材料”（`sources.edit`），保存时宿主照旧按空间再核对。数据目录里装的插件是本人为自己信任的代码，在 omem 进程里运行时能做 omem 能做的一切，它的工具只给本人；平台对象的动作（`object-actions` 组）也只给本人。既不在覆盖表、也不是插件工具、也不在任何分组里的工具只给本人。
 3. **以谁的身份调用外部平台。** 成员有 `connector.use` 权限时可用 `lark_read` 和文档的读取、新建、编辑、移动、复制工具。调用由 `asLarkUser` 绑定到发起成员自己的飞书连接。缺连接或缺授权时给他授权链接，关掉功能时提示他重新打开。共享文档按该成员的批准执行。本人的运行沿用本机 lark-cli 登录。`lark_write`、`lark_invite`、目录长期授权和文档工具的机器人身份仅供本人的运行。
 4. **后台任务。** 规则、定时任务、做梦、复盘都带 `user_id`，按建立者的权限运行；本人建的照旧能用全部空间。

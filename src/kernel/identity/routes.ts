@@ -8,11 +8,11 @@ import { one } from "../../core/db.ts";
 import { HttpError } from "../../core/util.ts";
 import { personalSpaceId } from "../../core/users.ts";
 import { aliasTarget } from "../../context/sources/links/duplicates.ts";
-import { can, canAccessRun, runAudience, canReadRun, isOwner, requirePerm, resourceSpace } from "./permissions.ts";
+import { can, canAccessRun, runAudience, canReadRun, isOwner, mayDelegateSomewhere, requireDelegateRun, requirePerm, resourceSpace } from "./permissions.ts";
 import { requireReadable, sourceReadable } from "./visibility.ts";
 import { readerAccessNow } from "./chat-readers.ts";
 import { holdsStage } from "../../loops/flows/people.ts";
-import { type RouteRule, g, s, cap, RUN, AGENTS, SETTINGS, CODE, USERS } from "./routes/rule.ts";
+import { type RouteRule, g, s, cap, RUN, AGENTS, SETTINGS, CODE_HOST, CODE_RUN, USERS } from "./routes/rule.ts";
 import { knowledgeRoutes } from "./routes/knowledge.ts";
 import { remoteRoutes } from "./routes/remote.ts";
 import { workRoutes } from "./routes/work.ts";
@@ -218,8 +218,8 @@ export const ROUTE_RULES: Record<string, RouteRule> = {
   "GET /api/code-works": cap("code.work.view", "list"),
   "GET /api/code-works/:id": cap("code.work.view", "run:p.id"),
 
-  "GET /api/ide/cli": CODE,
-  "GET /api/ide/open": CODE,
+  "GET /api/ide/cli": CODE_HOST,
+  "GET /api/ide/open": CODE_HOST,
   // Previews of a delegation's workspace (docs/v2/loops/coding/preview.md): the owner's commands and servers.
   "GET /api/runs/:id/previews": "owner",
   "GET /api/runs/:id/artifacts": RUN,
@@ -239,18 +239,18 @@ export const ROUTE_RULES: Record<string, RouteRule> = {
   // Nothing to forward here: `omem peer open` answers this path itself on the owner's machine.
   "GET /api/local/forwards": "self",
   // 编码模块关闭也能查看旧交办、修改项和评审，沿用原有的成员能力与空间。
-  "GET /api/runs/:id/review-sync": CODE,
+  "GET /api/runs/:id/review-sync": CODE_RUN,
   "GET /api/runs/:id/tasks": cap("code.work.view", "run:p.id"),
-  "GET /api/runs/:id/file-at": CODE,
+  "GET /api/runs/:id/file-at": CODE_RUN,
   "GET /api/runs/:id/task-diff": cap("code.review.view", "run:p.id"),
   "GET /api/runs/:id/reviews": cap("code.review.view", "run:p.id"),
-  "GET /api/runs/:id/latest-state": CODE,
-  "GET /api/runs/:id/prior": CODE,
-  "GET /api/runs/:id/inherited-split": CODE,
-  "GET /api/runs/:id/same-branch": CODE,
-  "GET /api/runs/:id/file": CODE,
-  "GET /api/runs/:id/file/raw": CODE,
-  "GET /api/runs/:id/blob": CODE,
+  "GET /api/runs/:id/latest-state": CODE_RUN,
+  "GET /api/runs/:id/prior": CODE_RUN,
+  "GET /api/runs/:id/inherited-split": CODE_RUN,
+  "GET /api/runs/:id/same-branch": CODE_RUN,
+  "GET /api/runs/:id/file": CODE_RUN,
+  "GET /api/runs/:id/file/raw": CODE_RUN,
+  "GET /api/runs/:id/blob": CODE_RUN,
   "GET /api/runs/:id/ci": cap("code.work.view", "run:p.id"),
 
   // the owner's own learning, and the start page that gathers everything
@@ -514,7 +514,7 @@ export async function checkRoute(app: App, req: FastifyRequest, userId: string) 
     const { id } = (req.params ?? {}) as { id?: string };
     if (id && /^\/api\/runs\/:id(?:\/|$)/.test(url) && !canReadRun(app, userId, id)) throw new HttpError(404, "运行不存在");
     if (id && /^\/api\/spaces\/:id(?:\/|$)/.test(url) && !can(app, userId, "space.read", id)) throw new HttpError(404, "空间不存在");
-    if (!rule || typeof rule === "string" || "member" in rule || "g" in rule) {
+    if (!rule || typeof rule === "string" || "member" in rule || "g" in rule || "code" in rule) {
       // Global routes such as archive preview and bulk edits can still target a space.
       for (const bag of [req.params, req.query, req.body] as ({ space?: unknown; spaceId?: unknown } | null)[]) {
         for (const value of [bag?.space, bag?.spaceId])
@@ -536,6 +536,11 @@ export async function checkRoute(app: App, req: FastifyRequest, userId: string) 
   if (rule === "owner") throw new HttpError(403, "这个接口只对 omem 的主人开放");
   if ("member" in rule) return requireMemberAction(app, userId, rule.member, rule.target ? (req.params as { id: string }).id : undefined);
   if ("g" in rule) return requirePerm(app, userId, rule.g);
+  if ("code" in rule) {
+    if (!mayDelegateSomewhere(app, userId)) throw new HttpError(403, "没有能交办编码的空间：要在有仓库的空间里是“编辑”或“管理”，或有带“交办编码”的角色");
+    if (rule.code === "run") requireDelegateRun(app, userId, (req.params as { id: string }).id);
+    return;
+  }
   if ("run" in rule) {
     if (!canReadRun(app, userId, String((req.params as { id?: string }).id ?? ""))) throw new HttpError(404, "运行不存在");
     return;

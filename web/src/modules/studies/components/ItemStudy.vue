@@ -3,6 +3,7 @@ import { computed, onBeforeUnmount, ref, watch } from "vue";
 import { useRouter } from "vue-router";
 import { del, get, onServerEvent, onServerResync, post, put } from "../../../api";
 import { promptDialog } from "../../../lib/dialog";
+import { mayDelegate } from "../../../lib/caps";
 import { refAction } from "../../../lib/refs";
 import { landOn } from "../../coding/lib/landing";
 import { objectStatusWords } from "../../flows/lib/flow";
@@ -30,7 +31,8 @@ const router = useRouter();
 const selecting = ref(false), chosen = ref<Set<string>>(new Set());
 /** The AI backends the coding and review AI can be picked from, loaded with the scope. */
 const backends = ref<{ id: string; name: string }[]>([]);
-const canFix = computed(() => !!data.value?.scope?.allowCode && !!data.value.scope.repos.length);
+/** 交给改 is a delegation in every repository of the scope (lib/caps.ts mayDelegate). */
+const canFix = computed(() => !!data.value?.scope?.allowCode && !!data.value.scope.repos.length && data.value.scope.repos.every((r) => mayDelegate(r.id)));
 const fixable = (f: StudyFinding) => !f.fixedAt && !["rejected", "duplicate"].includes(f.state) && !f.queued && !f.fix?.active;
 let seq = 0, epoch = 0, picked = false;
 /** The repositories that could be added to the scope, loaded when the owner opens it. */

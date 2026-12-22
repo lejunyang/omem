@@ -1,11 +1,12 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { useRouter } from "vue-router";
-import { get, post, type Run } from "../../../api";
+import { get, post, type Run, type Space } from "../../../api";
 import Icon from "../../../ui/Icon.vue";
 import UiCheckbox from "../../../ui/UiCheckbox.vue";
 import UiSegmented from "../../../ui/UiSegmented.vue";
 import UiSelect from "../../../ui/UiSelect.vue";
+import { mayDelegate } from "../../../lib/caps";
 import { fmtTime, state, toast } from "../../../store";
 
 /**
@@ -49,13 +50,15 @@ const fromOptions = computed(() => [{ value: "", label: `当前检出（${branch
 const ontoOptions = computed(() => [{ value: "", label: "不合并别的分支" }, ...branchOptions.value]);
 watch(() => task.value.repos[0], () => void loadBranches());
 
-const repos = computed(() => state.spaces.filter((s) => s.rootPath));
+// A member's list of spaces leaves directories out: where he may delegate, a space of kind repo has one.
+const hasRepo = (s: Space) => !!s.rootPath || (state.me?.role !== "owner" && s.kind === "repo");
+const repos = computed(() => state.spaces.filter((s) => hasRepo(s) && mayDelegate(s.id)));
 const current = computed(() => state.spaces.find((s) => s.id === state.space));
 // Start from the current repository, or the repositories related to the current project.
 {
   const here = current.value;
   const ids = repos.value.map((r) => r.id);
-  task.value.repos = here?.rootPath ? [here.id] : (here?.related ?? []).map((r) => r.space).filter((id) => ids.includes(id));
+  task.value.repos = here && ids.includes(here.id) ? [here.id] : (here?.related ?? []).map((r) => r.space).filter((id) => ids.includes(id));
 }
 
 const busy = ref(false);
@@ -106,7 +109,7 @@ onBeforeUnmount(() => {
         <div class="row"><strong>交办编码任务</strong><span class="spacer" /><UiSegmented v-model="mode" size="sm" aria-label="交办方式" :options="modeOptions" /><button class="btn ghost sm icon" aria-label="关闭" @click="emit('close')"><Icon name="x" /></button></div>
         <p v-if="mode === 'code'" class="muted small">每个仓库各开一个独立的 Git worktree，由编码 Agent 一起实现，分别运行检查命令，再由评审 Agent 审查。确认后所有仓库一起应用。</p>
         <p v-else class="muted small">把已有的分支检出到独立工作区，取它从基线分叉以来的全部改动，由评审负责人按改动定评审项，各项独立审查。只出评审意见，不改代码。</p>
-        <div v-if="!repos.length" class="muted">还没有关联代码目录的空间，请先在设置里新建代码仓库空间。</div>
+        <div v-if="!repos.length" class="muted">没有你能交办编码的仓库。要在仓库所在的空间里是“编辑”或“管理”；还没有仓库的，由能关联本机目录的人在 设置 → 空间 里添加。</div>
         <template v-else>
           <div class="field">
             <span>{{ mode === "review" ? "分支所在的仓库（可多选，分支名相同）" : "仓库（可多选，一起改）" }}</span>

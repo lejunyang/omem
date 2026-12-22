@@ -1,7 +1,12 @@
 import { computed, ref } from "vue";
 import type { Space } from "../../../api";
+import { hasPerm } from "../../../lib/caps";
 import { state } from "../../../store";
 import { nestedSpaces } from "./spaces";
+
+/** Choosing a directory of omem's machine takes the global 交办编码: a space role's does not. */
+export const mayLink = () => hasPerm("code.delegate");
+export const LINK_HINT = "关联仓库或本机目录是在运行 omem 的机器上选目录，要全局角色带“交办编码”；空间里的“编辑”“管理”带的不算。";
 
 export function useSpaceList() {
   // ---- the list ----
