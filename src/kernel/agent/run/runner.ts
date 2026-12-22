@@ -213,7 +213,7 @@ async function runRoleOnce(app: App, request: RoleRunInput & { spec?: AgentSpec;
     }
   }
   const scope = actorScope(app, actor, input.reviewCheck || input.reviewLead ? "review" : runKind);
-  const runInput = json<{ ai?: Execution; turnContext?: unknown; conversationId?: string; threadId?: string; routine?: boolean; accountUses?: unknown; ownAccountOnly?: boolean; protectedCommandWrite?: boolean }>(row?.input ?? "{}", {});
+  const runInput = json<{ ai?: Execution; turnContext?: unknown; conversationId?: string; threadId?: string; routine?: boolean; sharedLine?: boolean; accountUses?: unknown; ownAccountOnly?: boolean; protectedCommandWrite?: boolean }>(row?.input ?? "{}", {});
   const ownAI = input.ownAI || runKind === "code" || runKind === "review";
   const member = input.role !== "guest" && input.role !== "gatekeeper" && !input.borrow && !input.shadow && !input.replay && isAiMember(app, input.userId) ? input.userId : undefined;
   // Routine work on a member's line (items/member-routine.ts): only the account sources the owner allows for them, in order.
@@ -311,9 +311,11 @@ async function runRoleOnce(app: App, request: RoleRunInput & { spec?: AgentSpec;
   const namedAI = !!(execution || specified || input.profileId || input.model || input.effort);
   const unnamed = !namedAI && !input.resumeSessionId && !input.spec?.agent && !input.spec?.model && !input.spec?.effort;
   const memberOrder = unnamed ? order : undefined;
-  const quiet = runKind && QUIET_MEMBER_KINDS.get(runKind);
-  const shared = member && quiet && unnamed && !input.spec && !input.selectedProfile && (!uses || runInput.routine && uses.includes("shared"))
+  // The look at a shared line (items/member-routine.ts) is the team's: the role's shared backend first, whatever sources its 主人 may use.
+  const quiet = runKind && (runInput.sharedLine ? "order" : QUIET_MEMBER_KINDS.get(runKind));
+  const shared = member && quiet && unnamed && !input.spec && !input.selectedProfile && (!uses || runInput.sharedLine || runInput.routine && uses.includes("shared"))
     ? backgroundShared(app, member, input.profileRole ?? input.role, scope, supports) : undefined;
+  const sources = uses && runInput.sharedLine && shared?.profile ? [...new Set(["shared" as const, ...uses])] : uses;
   const supervising = input.role === "supervisor";
   const fixed = supervising || !!input.boardAccess || !!input.shadow || !!input.fixedAI || execution?.source === "flow" ||
     !!(execution || specified || login) && app.config.agents.routing.pinnedFallback === "never";
@@ -429,7 +431,7 @@ async function runRoleOnce(app: App, request: RoleRunInput & { spec?: AgentSpec;
     if (p.id === shared?.id) return [];
     const low = !meetsFloor(p);
     if (low && !coding?.quotaSwitch) return [];
-    const plan = member ? uses ? routinePlan(app, member, p, uses) : memberAccountPlan(app, member, p) : null;
+    const plan = member ? sources ? routinePlan(app, member, p, sources) : memberAccountPlan(app, member, p) : null;
     const ready = plan ? (plan.kind === "ready" ? plan.profile : null) : accountBlocked(app, input.userId, p) ? null : accountFor(app, input.userId, p);
     if (!ready) return [];
     if (excluded(app, ready)) {
@@ -441,7 +443,7 @@ async function runRoleOnce(app: App, request: RoleRunInput & { spec?: AgentSpec;
     spare.push(ready);
     return [];
   });
-  if (member && uses) spare = orderRoutineAccounts(app, member, uses, primary, candidates, spare);
+  if (member && sources) spare = orderRoutineAccounts(app, member, sources, primary, candidates, spare);
   // Member runs have already chosen the payer. Only the owner's work in a member's space uses space-payer.ts.
   const spaceWork = !member && runKind && !borrowed && !input.shadow && !input.replay && !input.selectedProfile
     ? planSpaceWork(app, input, runKind, namedBeforeChoice) : null;

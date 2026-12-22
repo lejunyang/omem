@@ -80,6 +80,28 @@ export function calendarDays(app: App, calendarId: string, year: number): Holida
   for (const date of c.holidays.remove) if (+date.slice(0, 4) === year) days.set(date, { date, off: false, name: null, sources: ["manual:remove"] });
   return [...days.values()].sort((a, b) => a.date.localeCompare(b.date));
 }
+/** 这一天是不是工作日：手工加减的日子优先，再看节假日表，都没有时看口径里的星期。`dateMs` 是当天的 UTC 零点。 */
+function dayOf(app: App, c: WorkCalendar, dateMs: number) {
+  const date = new Date(dateMs).toISOString().slice(0, 10);
+  const table = holidayYear(app, c.id, +date.slice(0, 4));
+  let h = table.days.get(date);
+  if (c.holidays.add.includes(date)) h = { date, off: true, name: null, sources: ["manual:add"] };
+  if (c.holidays.remove.includes(date)) h = { date, off: false, name: null, sources: ["manual:remove"] };
+  return { date, h, missing: table.missing, workingDay: h ? !h.off : c.days.includes(new Date(dateMs).getUTCDay() || 7) };
+}
+/** 默认口径下，从 `from` 的第二天到 `to` 当天有几个工作日。同一天是 0。 */
+export function workdaysSince(app: App, from: string | number | Date, to: string | number | Date): number {
+  const c = workCalendar(app, app.config.workHours.default), zone = c.timeZone ?? app.config.timezone;
+  const last = Math.floor(wall(new Date(to).getTime(), zone) / DAY) * DAY;
+  let days = 0;
+  for (let at = (Math.floor(wall(new Date(from).getTime(), zone) / DAY) + 1) * DAY; at <= last; at += DAY) days += Number(dayOf(app, c, at).workingDay);
+  return days;
+}
+/** 默认口径下，`at` 是工作日时返回当地的钟点，不是工作日返回 null。 */
+export function workdayHour(app: App, at: Date): number | null {
+  const c = workCalendar(app, app.config.workHours.default), local = wall(at.getTime(), c.timeZone ?? app.config.timezone);
+  return dayOf(app, c, Math.floor(local / DAY) * DAY).workingDay ? new Date(local).getUTCHours() : null;
+}
 export function breakdown(app: App, calendarId: string, from: string | number | Date, to: string | number | Date): WorkDayBreakdown[] {
   const c = workCalendar(app, calendarId), zone = c.timeZone ?? app.config.timezone;
   const begin = new Date(from).getTime(), end = new Date(to).getTime();
@@ -91,14 +113,8 @@ export function breakdown(app: App, calendarId: string, from: string | number | 
   const last = Math.floor(wall(end - 1, zone) / DAY) * DAY;
   const result: WorkDayBreakdown[] = [];
   for (; dateMs <= last; dateMs += DAY) {
-    const date = new Date(dateMs).toISOString().slice(0, 10), year = +date.slice(0, 4);
-    const table = holidayYear(app, c.id, year);
-    let h = table.days.get(date);
-    if (c.holidays.add.includes(date)) h = { date, off: true, name: null, sources: ["manual:add"] };
-    if (c.holidays.remove.includes(date)) h = { date, off: false, name: null, sources: ["manual:remove"] };
-    const weekday = new Date(dateMs).getUTCDay() || 7;
-    const workingDay = h ? !h.off : c.days.includes(weekday);
-    const d: WorkDayBreakdown = { date, work: [], deducted: [], holiday: !!h?.off, workingDay, sources: h?.sources ?? [], name: h?.name ?? null, missingSources: table.missing, workedMs: 0 };
+    const { date, h, missing, workingDay } = dayOf(app, c, dateMs);
+    const d: WorkDayBreakdown = { date, work: [], deducted: [], holiday: !!h?.off, workingDay, sources: h?.sources ?? [], name: h?.name ?? null, missingSources: missing, workedMs: 0 };
     if (workingDay) {
       const times = intervals(app, c, date, zone);
       for (const hour of times.hours) {
