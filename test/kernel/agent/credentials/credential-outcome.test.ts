@@ -27,6 +27,10 @@ it("按声明顺序识别整段或最后一行 JSON 对象，缺参数时不产�
     expect(classifyFailure(command, output).reason).toBe("denied");
   }
   expect(classifyFailure(command, "plain text").reason).toBe("failed");
+  for (const rows of ['[{"status":403}]', '[\n  {"status":403}\n]']) {
+    expect(classifyFailure(command, rows).reason).toBe("failed");
+    expect(classifyFailure(command, rows, true).reason).toBe("failed");
+  }
   expect(commandResource(command, ["show", "--project=a"])).toBe("project:a");
   expect(commandResource(command, ["show", "--project"])).toBeUndefined();
   expect(commandResource(command, ["edit", "--project", "a"])).toBeUndefined();
