@@ -88,7 +88,7 @@ describe.skipIf(!existsSync(executable))("team access in the web app with interc
         canViewAll: me.role === "owner" || me.caps.includes("insights.all.view"), totals, daily: [{ day: "2026-12-22", ...missing }],
         models: [{ model: "sample-model", ...totals }], members: [{ name: "小王", ...totals }, { name: "小王", ...missing }] });
       if (p === "/api/insights/overview") return json({ groups: [], index: [], keys: [], owner: false, scenes: [], generatedAt: "2026-12-22" });
-      if (p === "/api/metrics") return json(["a", "b"].map(id => ({ id, spaceId: id, name: "指标" + id, source: "demo", status: "proposed", schedule: "daily", spark: [], createdAt: "2026-12-22" })));
+      if (p === "/api/metrics") return json(["a", "b"].map(id => ({ id, spaceId: id, name: "指标" + id, unit: "次", why: "测试指标", source: "demo", status: "proposed", schedule: "daily", spark: [], createdAt: "2026-12-22" })));
       if (p.startsWith("/api/metrics/")) return json({ charts: [], points: [], table: { labels: [], series: [] } });
       if (p === "/api/wiki/a") return json({ pages: [], aliases: [], stalePages: [], nav: [] });
       if (p === "/api/wiki/a/questions") return json({ counts: { open: 1 }, questions: [{ id: "q", page: "demo", question: "何时验收？", status: "open", refs: [] }] });
