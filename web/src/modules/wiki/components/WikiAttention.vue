@@ -10,7 +10,7 @@ import Icon from "../../../ui/Icon.vue";
 export type StalePage = { slug: string; sources: { id: string; uri: string; title: string; kind: string; deleted: boolean }[] };
 export type Upkeep = { auto: boolean; lastCheck: { id: string; status: string; at: string; auto: boolean } | null; waiting: number; appendOnly: number; running: boolean; nextAt: string | null };
 
-const props = defineProps<{ space: string; pages: StalePage[]; titles: Record<string, string>; upkeep: Upkeep | null }>();
+const props = defineProps<{ space: string; editable: boolean; pages: StalePage[]; titles: Record<string, string>; upkeep: Upkeep | null }>();
 const emit = defineEmits<{ check: [slugs: string[]]; close: [] }>();
 
 const all = ref(false);
@@ -43,8 +43,8 @@ const failed = computed(() => props.upkeep?.lastCheck?.status === "failed");
       <div class="row wrap bar">
         <span class="muted small st">{{ status }}<template v-if="failed">；上次检查失败了</template></span>
         <span class="spacer" />
-        <router-link v-if="upkeep?.lastCheck" :to="`/runs/${upkeep.lastCheck.id}`" class="btn ghost sm" @click="emit('close')">上次检查</router-link>
-        <button class="btn sm" :disabled="upkeep?.running || !pages.length" @click="emit('check', [])"><Icon name="refresh" :size="14" />现在检查全部</button>
+        <router-link v-if="editable && upkeep?.lastCheck" :to="`/runs/${upkeep.lastCheck.id}`" class="btn ghost sm" @click="emit('close')">上次检查</router-link>
+        <button v-if="editable" class="btn sm" :disabled="upkeep?.running || !pages.length" @click="emit('check', [])"><Icon name="refresh" :size="14" />现在检查全部</button>
       </div>
       <p v-if="!pages.length" class="muted">没有页面的材料变化。</p>
       <ul v-else class="list">
@@ -55,7 +55,7 @@ const failed = computed(() => props.upkeep?.lastCheck?.status === "failed");
               >{{ p.sources.some((s) => s.deleted) ? "材料已删除或有变化：" : "变化的材料：" }}{{ p.sources.slice(0, 2).map(name).join("、") }}<template v-if="p.sources.length > 2"> 等 {{ p.sources.length }} 份</template></span
             >
           </div>
-          <button class="btn ghost sm" :disabled="upkeep?.running" @click="emit('check', [p.slug])">检查</button>
+          <button v-if="editable" class="btn ghost sm" :disabled="upkeep?.running" @click="emit('check', [p.slug])">检查</button>
         </li>
         <li v-if="pages.length > shown.length" class="more"><button class="btn ghost sm" @click="all = true">显示全部 {{ pages.length }} 页</button></li>
       </ul>

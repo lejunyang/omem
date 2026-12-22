@@ -7,6 +7,7 @@
  * Esc (or the backdrop) closes the report first, then the drawer; the focus goes back to the link.
  */
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue";
+import { capAnywhere, capIn, featureOn } from "../../../lib/caps";
 import { get } from "../../../api";
 import { fmt } from "../../../lib/time";
 import type { DataFile } from "../lib/metrics";
@@ -20,10 +21,13 @@ const files = ref<DataFile[]>([]);
 let seq = 0;
 async function load() {
   const n = ++seq;
+  files.value = [];
+  close();
+  if (!featureOn("metrics") || !capAnywhere("metrics.view") || !capAnywhere("sources.view")) return;
   const r = await get<DataFile[]>(`/api/metrics/files${props.item ? `?item=${encodeURIComponent(props.item)}` : ""}`).catch(() => [] as DataFile[]);
   if (n !== seq) return;
-  files.value = r;
-  emit("count", r.length);
+  files.value = r.filter(f => capIn("metrics.view", f.spaceId) && capIn("sources.view", f.spaceId));
+  emit("count", files.value.length);
 }
 onMounted(load);
 watch(() => props.item, load);
@@ -79,7 +83,7 @@ function onKey(e: KeyboardEvent) {
   else close();
 }
 onMounted(() => window.addEventListener("keydown", onKey));
-onBeforeUnmount(() => window.removeEventListener("keydown", onKey));
+onBeforeUnmount(() => { ++seq; ++reportSeq; window.removeEventListener("keydown", onKey); });
 </script>
 
 <template>

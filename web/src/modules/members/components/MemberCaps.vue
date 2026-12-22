@@ -1,6 +1,7 @@
 <script setup lang="ts">
-import { groupCapabilities } from "../lib/capability-areas";
-import { computed, ref, watch } from "vue";
+import { groupCapabilities, isAssist, type Capability } from "../lib/capability-areas";
+import { bilingual as t } from "../../../lib/bilingual";
+import { computed, onBeforeUnmount, ref, watch } from "vue";
 import { get, put } from "../../../api";
 import Icon from "../../../ui/Icon.vue";
 import SideSheet from "../../../ui/SideSheet.vue";
@@ -16,7 +17,7 @@ import { state, toast } from "../../../store";
  * preset, allow, or not. A space-scoped one opens to the spaces the member can read, each with its own
  * choice. Changes stay here until 保存 sends the whole set (`PUT /api/members/:id/capabilities`).
  */
-export type Capability = { key: string; scope: "global" | "space"; name: string; description: string; area: string; action: string; presets: string[] };
+
 export type MemberCapsData = {
   preset: string;
   overrides: { capability: string; scope_kind: "global" | "space"; scope_id: string; effect: "allow" | "deny" }[];
@@ -42,15 +43,19 @@ const draft = ref<Record<string, "allow" | "deny">>({});
 const keyOf = (cap: string, space = "") => `${cap}\u0000${space}`;
 const savedMap = computed(() => Object.fromEntries((data.value?.overrides ?? []).map((o) => [keyOf(o.capability, o.scope_kind === "space" ? o.scope_id : ""), o.effect])));
 
+let seq = 0;
+onBeforeUnmount(() => { ++seq; });
 async function load() {
+  const n = ++seq;
   error.value = "";
   try {
     const d = await get<MemberCapsData>(`/api/members/${encodeURIComponent(props.user.id)}/capabilities`);
+    if (n !== seq) return;
     data.value = d;
     preset.value = d.preset;
     draft.value = { ...savedMap.value };
   } catch (e) {
-    error.value = (e as Error).message;
+    if (n === seq) error.value = (e as Error).message;
   }
 }
 void load();
@@ -85,10 +90,12 @@ function setChoice(cap: string, space: string, v: Choice) {
   draft.value = next;
 }
 const OPTIONS: { value: Choice; label: string }[] = [{ value: "inherit", label: "跟预设" }, { value: "allow", label: "允许" }, { value: "deny", label: "不给" }];
+const ASSIST_OPTIONS: { value: Choice; label: string }[] = [{ value: "inherit", label: t("跟默认", "Default") }, ...OPTIONS.slice(1)];
 const SPACE_OPTIONS: { value: Choice; label: string }[] = [{ value: "inherit", label: "跟上面" }, { value: "allow", label: "允许" }, { value: "deny", label: "不给" }];
 
 /** Where a capability comes from when nothing is set on it: the (new) preset, a space role, or nothing. */
 function inherited(c: Capability, space?: string): { on: boolean; from: string } {
+  if (isAssist(c)) return { on: c.presets.includes(preset.value), from: t("助手默认", "Assistant default") };
   if (c.presets.includes(preset.value)) return { on: true, from: "预设带的" };
   const eff = data.value?.effective[c.key];
   const viaRole = eff && typeof eff === "object" ? (space ? eff[space] === "spaceRole" : Object.values(eff).includes("spaceRole")) : eff === "spaceRole";
@@ -140,6 +147,7 @@ const saving = ref(false);
 const saveError = ref("");
 async function save() {
   if (!dirty.value || saving.value) return;
+  const n = seq;
   saving.value = true;
   saveError.value = "";
   const overrides = Object.entries(draft.value).map(([k, effect]) => {
@@ -148,15 +156,16 @@ async function save() {
   });
   try {
     const r = await put<MemberCapsData>(`/api/members/${encodeURIComponent(props.user.id)}/capabilities`, { preset: preset.value, overrides });
+    if (n !== seq) return;
     data.value = r;
     preset.value = r.preset;
     draft.value = { ...savedMap.value };
     toast(`已保存${props.user.name}能做什么`, "ok");
     emit("saved", r);
   } catch (e) {
-    saveError.value = (e as Error).message;
+    if (n === seq) saveError.value = (e as Error).message;
   } finally {
-    saving.value = false;
+    if (n === seq) saving.value = false;
   }
 }
 let asking = false;
@@ -170,7 +179,7 @@ async function close() {
   emit("close");
 }
 // Another member opened in the same sheet starts over.
-watch(() => props.user.id, () => { data.value = null; openCaps.value = new Set(); void load(); });
+watch(() => props.user.id, () => { data.value = null; saving.value = false; saveError.value = ""; draft.value = {}; openCaps.value = new Set(); void load(); });
 </script>
 
 <template>
@@ -197,6 +206,7 @@ watch(() => props.user.id, () => { data.value = null; openCaps.value = new Set()
             <div class="mc-what">
               <div class="mc-line">
                 <span class="mc-name">{{ c.name }}</span>
+                <span v-if="c.explicitOnly" class="badge">{{ t("需明确授予", "Explicit grant") }}</span>
                 <span class="mc-state" :class="{ on: stateOf(c).on, set: choice(c.key) !== 'inherit' }"><i aria-hidden="true" />{{ stateOf(c).label ?? (stateOf(c).on ? "有" : "没有") }}<template v-if="stateOf(c).text"> · {{ stateOf(c).text }}</template></span>
                 <button
                   v-if="c.scope === 'space' && spaces.length"
@@ -212,7 +222,7 @@ watch(() => props.user.id, () => { data.value = null; openCaps.value = new Set()
               </div>
               <div class="mc-desc">{{ c.description }}</div>
             </div>
-            <UiSegmented class="mc-pick" :model-value="choice(c.key)" size="sm" :aria-label="`${c.name}：所有空间`" :options="OPTIONS" @change="(v) => setChoice(c.key, '', v)" />
+            <UiSegmented v-if="owner || !isAssist(c)" class="mc-pick" :model-value="choice(c.key)" size="sm" :aria-label="c.scope === 'space' ? `${c.name}：所有空间` : c.name" :options="isAssist(c) ? ASSIST_OPTIONS : OPTIONS" @change="(v) => setChoice(c.key, '', v)" />
           </div>
           <div v-if="c.scope === 'space' && openCaps.has(c.key)" :id="`mc-sp-${c.key}`" class="mc-space-list">
             <div v-for="s in spaces" :key="s.id" class="mc-space">

@@ -2,8 +2,9 @@ import { computed, nextTick, ref, watch } from "vue";
 import type { Routine } from "../../work/lib/routine";
 import { get } from "../../../api";
 import { fmtTime, state } from "../../../store";
-import { hasCap } from "../../../lib/caps";
-import type { Capability, MemberCapsData } from "../components/MemberCaps.vue";
+import { accessKey, hasCap, moduleOn } from "../../../lib/caps";
+import { describeCapability, type Capability } from "./capability-areas";
+import type { MemberCapsData } from "../components/MemberCaps.vue";
 import type { Ref, ComputedRef } from "vue";
 
 type Identity = { channel: string; externalId: string; kind: "login" | "alias"; display: string; provider: string };
@@ -29,17 +30,24 @@ export const idsHint = (a: Account) => a.ids.map((i) => `${i.kind === "alias" ? 
 export function useMemberCapabilities(users: Ref<User[] | null>) {
   // ---- 能做什么 (components/MemberCaps.vue, src/kernel/identity/capabilities.ts) ----------------------------------
   // An older server has no capabilities: then neither the entry nor the line on each row shows.
-  const mayManage = computed(() => hasCap("settings.members"));
+  const mayManage = computed(() => !!state.me && hasCap("settings.members"));
   const catalog = ref<Capability[] | null>(null);
   /** How many capabilities each member has set apart from the preset, for the line on the row. */
   const overrideCount = ref<Record<string, number>>({});
   const capsFor = ref<User | null>(null);
+  let seq = 0;
   async function loadCaps(list: User[]) {
+    const n = ++seq, viewer = accessKey();
     if (!mayManage.value) return;
-    if (!catalog.value) catalog.value = await get<Capability[]>("/api/capabilities").catch(() => null);
+    if (!catalog.value) {
+      const caps = await get<Capability[]>("/api/capabilities").catch(() => null);
+      if (n !== seq || viewer !== accessKey()) return;
+      catalog.value = caps?.map(describeCapability) ?? null;
+    }
     if (!catalog.value) return;
     const people = list.filter((x) => x.role !== "owner" && x.status !== "pending");
     const counts = await Promise.all(people.map((x) => get<MemberCapsData>(`/api/members/${encodeURIComponent(x.id)}/capabilities`).then((d) => d.overrides.length).catch(() => null)));
+    if (n !== seq || viewer !== accessKey()) return;
     overrideCount.value = Object.fromEntries(people.flatMap((x, n) => (counts[n] === null ? [] : [[x.id, counts[n]!]])));
   }
   async function capsSaved(u: User, d: MemberCapsData) {
@@ -75,7 +83,7 @@ export function useMemberDetails(users: Ref<User[] | null>, invites: Ref<Invite[
   }
   watch(openUser, async (id) => {
     const u = id ? users.value?.find((x) => x.id === id) : null;
-    if (!u || u.role === "owner" || !mayManage.value || id! in routines.value) return;
+    if (!u || u.role === "owner" || !mayManage.value || !moduleOn("lines") || id! in routines.value) return;
     try {
       routines.value = { ...routines.value, [u.id]: await get<Routine>(`/api/work/routine?user=${encodeURIComponent(u.id)}`) };
     } catch (e) {
@@ -87,7 +95,7 @@ export function useMemberDetails(users: Ref<User[] | null>, invites: Ref<Invite[
   const listens = ref<Record<string, MemberListens | null>>({});
   watch(openUser, async (id) => {
     const u = id ? users.value?.find((x) => x.id === id) : null;
-    if (!u || u.role === "owner" || !isOwner.value || id! in listens.value) return;
+    if (!u || u.role === "owner" || !isOwner.value || !moduleOn("intake") || id! in listens.value) return;
     listens.value = { ...listens.value, [u.id]: await get<MemberListens>(`/api/members/${encodeURIComponent(u.id)}/listen`).catch(() => null) };
   });
   const listenTitle = (l: MemberListens["contexts"][number]) => `${l.status === "active" ? "关注中" : "已暂停"}：${l.groups.map((g) => g.name).join("、") || "还没有群"}`;

@@ -2,7 +2,7 @@ import { computed, inject, provide, ref, watch, type InjectionKey, type Ref } fr
 import { ownerCalled } from "../../../lib/owner-name";
 import { get, put } from "../../../api";
 import { state, toast } from "../../../store";
-import { setSettingsSections, settingsSections } from "../../../lib/caps";
+import { accessKey, setSettingsSections, settingsSections } from "../../../lib/caps";
 import { saveRefusal, type SettingsSections } from "./settings-access";
 import { network } from "../../agent/lib/network-status";
 import { detectProbe, probes as shared, reportsModels, seedProbe, type Probe } from "../../agent/lib/probes";
@@ -53,13 +53,25 @@ export function provideSettings(): SettingsCtx {
   const rerank = ref<RerankStatus | null>(null);
   const embeddingSource = ref<ModelSource | null>(null);
   const ownerName = computed(() => ownerCalled(state.me));
+  let generation = 0;
+  watch(accessKey, () => {
+    ++generation;
+    config.value = rerank.value = embeddingSource.value = null;
+    profiles.value = [];
+    unavailableBackends.value = [];
+    home.value = "";
+  }, { flush: "sync" });
   async function loadSections() {
+    const n = generation, viewer = accessKey();
     // The areas could not be read: the page falls back to the old permissions (lib/caps.ts).
-    setSettingsSections(await get<SettingsSections>("/api/settings/sections").catch(() => null));
+    const sections = await get<SettingsSections>("/api/settings/sections").catch(() => null);
+    if (n === generation && viewer === accessKey()) setSettingsSections(sections);
   }
   async function load() {
+    const n = generation;
     // Someone else gets only the areas they may see: the parts left out stay missing.
     const s = await get<{ config: any; agents?: Profile[]; unavailableBackends?: UnavailableBackend[]; home?: string; rerank?: RerankStatus; embeddingSource?: ModelSource | null }>("/api/settings");
+    if (n !== generation) return;
     embeddingSource.value = s.embeddingSource ?? null;
     config.value = s.config;
     rerank.value = s.rerank ?? null;
@@ -69,13 +81,16 @@ export function provideSettings(): SettingsCtx {
     network.policies = s.config.agents?.networkPolicies ?? [];
   }
   async function saveConfig(partial: Record<string, unknown>, note = "已保存") {
+    const n = generation;
     try {
       const r = await put<SaveResult>("/api/settings", partial);
+      if (n !== generation) return null;
       config.value = r.config;
       if (r.restart?.length) toast(`${note}。${r.restart.join("、")}要重启服务后才生效（omem service restart）`, "info");
       else toast(note, "ok");
       return r;
     } catch (e) {
+      if (n !== generation) return null;
       toast(saveRefusal((e as Error).message, settingsSections(), ownerName.value), "error");
       return null;
     }

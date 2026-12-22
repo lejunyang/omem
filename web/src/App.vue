@@ -54,7 +54,7 @@ const nav = ref<NavEntry[]>([
   // The work lines (views/Work.vue): the start page. Others with 看工作线 read the owner's lines there.
   { to: "/", label: "工作", icon: "home", exact: true, space: "work.view" },
   { to: "/ask", label: "问答", icon: "chat", member: true },
-  { to: "/wiki", label: "Wiki", icon: "book", space: "wiki.view" },
+  { to: "/wiki", label: "Wiki", icon: "book", spaces: ["wiki.view", "wiki.review.view"] },
   { to: "/items", label: "事项", icon: "checkbox", space: "items.view", own: true },
   // A member's own 关注 (观察自己的群, views/Listens.vue); the owner's are under 设置 → 采集 and on his lines.
   { to: "/listen", label: "关注", icon: "eye", cap: "listen.own" },
@@ -72,7 +72,7 @@ const nav = ref<NavEntry[]>([
   // a notice's `?proposal=` lands here); the owner also has the change history and the evaluation sets.
   { to: "/evolution", label: "进化", icon: "trend", member: true },
   { to: "/quality", label: "抽检", icon: "sample" },
-  { to: "/insights", label: "数据", icon: "chart", space: "metrics.view" },
+  { to: "/insights", label: "数据", icon: "chart", member: true },
   // 运行 stays last: pages added later (远程) go before it.
   { to: "/runs", label: "运行", icon: "activity", space: "runs.view", own: true },
 ]);
@@ -119,7 +119,7 @@ function onKey(e: KeyboardEvent) {
 }
 const owner = computed(() => state.me?.role === "owner");
 /** The settings page: any area of the settings (lib/caps.ts), or the members and the trail for whoever manages members. */
-const settingsEntry = computed(() => !!state.me && (owner.value || settingsAnywhere() || hasPerm("users.manage")));
+const settingsEntry = computed(() => !!state.me && (owner.value || settingsAnywhere() || hasCap("settings.members") || hasPerm("users.manage")));
 const settingsLabel = computed(() => (owner.value || ["knowledge", "assistant", "ai", "channels", "system"].some((a) => settingsArea(a as "ai", "view")) ? "设置" : "成员与记录"));
 const allowed = (n: NavEntry) =>
   owner.value || !!n.member || (!!n.cap && hasCap(n.cap)) || (!!n.caps && n.caps.some((c) => hasCap(c))) || (!!n.space && capAnywhere(n.space, { own: n.own })) || (!!n.spaces && n.spaces.some((c) => capAnywhere(c, { own: n.own }))) || (!!n.perm && hasPerm(n.perm));

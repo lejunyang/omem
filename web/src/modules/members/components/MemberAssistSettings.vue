@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, ref } from "vue";
+import { computed, onMounted, ref, watch } from "vue";
 import { get, put } from "../../../api";
 import { toast } from "../../../store";
 import { routineText, type Routine } from "../../work/lib/routine";
@@ -22,7 +22,7 @@ import UiSelect from "../../../ui/UiSelect.vue";
  */
 const props = defineProps<{ user?: string; userName?: string }>();
 /** `open`: the card asks for a member's row; `changed`: a member's routine after a save there. */
-const emit = defineEmits<{ open: [id: string]; changed: [routine: Routine] }>();
+const emit = defineEmits<{ open: [id: string]; defaults: [value: Assist]; changed: [routine: Routine] }>();
 const all = ref<MembersAssist | null>(null);
 const one = ref<AssistView | null>(null);
 const error = ref("");
@@ -39,6 +39,7 @@ async function load() {
 onMounted(load);
 
 const defaults = computed<Assist | null>(() => all.value?.defaults ?? one.value?.defaults ?? null);
+watch(defaults, value => { if (!props.user && value) emit("defaults", value); });
 const ownerAt = computed(() => all.value?.ownerTodayAt ?? one.value?.ownerTodayAt ?? "09:30");
 /** What the rows show: the defaults, or what applies to this member. */
 const values = computed<Assist | null>(() => (props.user ? one.value?.effective ?? null : defaults.value));

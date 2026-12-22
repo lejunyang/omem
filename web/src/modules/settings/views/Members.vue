@@ -2,7 +2,7 @@
 import { computed, ref } from "vue";
 import { get, put } from "../../../api";
 import { loadSpaces, state, toast } from "../../../store";
-import { hasPerm } from "../../../lib/caps";
+import { accessKey, settingsKey } from "../../../lib/caps";
 import { useSettings } from "../lib/ctx";
 import AgentAccountsAdmin from "../../agent/components/AgentAccountsAdmin.vue";
 import MembersSettings from "../../members/components/MembersSettings.vue";
@@ -16,7 +16,7 @@ const { config, profiles, saveConfig } = useSettings();
 const names = computed(() => Object.fromEntries(profiles.value.map((p) => [p.id, p.name ?? p.id])));
 const savingVisibility = ref(false);
 async function saveVisibility(enabled: boolean, refresh: () => Promise<void>) {
-  if (savingVisibility.value) return;
+  if (savingVisibility.value || !settingsKey("members.ownerSeesPersonal").edit) return;
   savingVisibility.value = true;
   try {
     const saved = await saveConfig({ members: { ownerSeesPersonal: enabled } },
@@ -39,6 +39,7 @@ async function saveIsolation(mode: "prefer" | "require") {
 const spaceWork = computed(() => config.value?.agents?.members?.spaceWork ?? { own: true, ownerBelow: 70 });
 async function saveSpaceWork(patch: { own?: boolean; ownerBelow?: number }, note: string) {
   if (!config.value) return;
+  if (!settingsKey("agents.members").edit) return;
   const members = config.value.agents.members ?? { order: [], login: "meanwhile" };
   await saveConfig({ agents: { ...config.value.agents, members: { ...members, spaceWork: { ...spaceWork.value, ...patch } } } }, note);
 }
@@ -47,12 +48,12 @@ async function saveSpaceWork(patch: { own?: boolean; ownerBelow?: number }, note
  * a shared space every active member reads. Only whoever manages the settings picks it; the space it was
  * before keeps its readers, and the answer says how many (`formerLibrary`).
  */
-const canPickLibrary = computed(() => hasPerm("settings.manage"));
+const canPickLibrary = computed(() => settingsKey("members.librarySpace").edit);
 const librarySpaces = computed(() => [{ value: "", label: "不指定", hint: "记忆、Wiki、口径和材料不能提到全库" },
   ...state.spaces.filter((s) => s.kind !== "personal" && s.kind !== "worktree").map((s) => ({ value: s.id, label: s.name, hint: s.id }))]);
 const savingLibrary = ref(false);
 async function saveLibrary(id: string) {
-  if (savingLibrary.value || (config.value?.members?.librarySpace ?? "") === id) return;
+  if (!canPickLibrary.value || savingLibrary.value || (config.value?.members?.librarySpace ?? "") === id) return;
   savingLibrary.value = true;
   try {
     const name = state.spaces.find((s) => s.id === id)?.name ?? id;
@@ -71,7 +72,7 @@ async function saveLibrary(id: string) {
 const backgroundShared = computed(() => config.value?.agents?.members?.backgroundShared !== false);
 const savingShared = ref(false);
 async function saveBackgroundShared(on: boolean) {
-  if (savingShared.value || !config.value) return;
+  if (!settingsKey("agents.members").edit || savingShared.value || !config.value) return;
   savingShared.value = true;
   try {
     const current = await get<Record<string, unknown>>("/api/agent-accounts/members");
@@ -91,8 +92,11 @@ function saveOwnerBelow(raw: string) {
 </script>
 
 <template>
-  <MembersSettings>
+  <MembersSettings :key="accessKey()">
     <template #after-members="{ refresh }">
+      <SetCard v-if="config?.auth && !settingsKey('auth').edit" title="登录设置" :keys="['auth']">
+        <SetRow label="多人登录">{{ config.auth.enabled ? "已开启" : "已关闭" }}</SetRow>
+      </SetCard>
       <SetCard v-if="config?.members?.ownerSeesPersonal !== undefined" id="set-member-privacy" title="个人空间" :keys="['members.ownerSeesPersonal']">
         <template #help>只影响你能看哪些空间。成员仍能使用自己的个人空间，共享空间的权限保持原样。</template>
         <SetRow label="我可以查看成员的个人空间" hint="关掉后，你和你的助手只能看自己的个人空间和共享空间。全库回扫会暂停，没记录读取范围的旧运行也会隐藏。">
@@ -107,8 +111,8 @@ function saveOwnerBelow(raw: string) {
             aria-label="全库对应的共享空间" @update:model-value="(v: string) => saveLibrary(v)" />
         </SetRow>
       </SetCard>
-      <AgentAccountsAdmin :names="names" @policies="(v) => config && (config.agents.accounts = v)" @mode="saveIsolation" />
-      <SetCard v-if="config" id="set-member-space-work" title="成员的后台任务" :keys="['agents.members']">
+      <AgentAccountsAdmin v-if="state.me?.role === 'owner'" :names="names" @policies="(v) => config && (config.agents.accounts = v)" @mode="saveIsolation" />
+      <SetCard v-if="config?.agents?.members" id="set-member-space-work" title="成员的后台任务" :keys="['agents.members']">
         <template #help>精读、整理、沉淀、复核这类没人等着的任务，替成员做时先用谁的 AI。成员名下的任务默认先用你给后台角色配的共享后端，缺密钥、暂停或排不上时才找成员自己的登录。你在某个成员的个人空间里跑的任务算是替他做的：打开第二项后先用他自己登录的 AI 账号或豆包授权，他没有能用的才用你的，只在这次任务读的空间他都能看时这样做。谁出额度不改变这次任务能读写的范围。</template>
         <SetRow label="成员名下的后台任务先用后台角色指定的共享后端" hint="关掉后先用成员自己的登录。">
           <UiCheckbox :model-value="backgroundShared" :disabled="savingShared" switch aria-label="成员名下的后台任务先用后台角色指定的共享后端" @change="(v: boolean) => saveBackgroundShared(v)" />

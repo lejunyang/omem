@@ -1,4 +1,4 @@
-import { featureOn, kindOn, hasCap, hasPerm } from "../../../lib/caps";
+import { accessKey, featureOn, kindOn, hasCap, hasPerm } from "../../../lib/caps";
 import { fullAccessHint } from "./probes";
 import type { Guest } from "./guest-mode";
 import { computed, ref, watch } from "vue";
@@ -39,7 +39,8 @@ export function useAgentCatalog(go: (query: Record<string, string>) => Promise<v
   /** Whoever manages agents sees every tab; anyone else comes for the skills (the team's, read only, and their own) or 评审. */
   const manager = computed(() => hasPerm("agents.manage"));
   /** The team's skills, read only, need 查看技能与助手档案; one's own need only that they are one's own. */
-  const teamVisible = computed(() => manager.value || hasCap("agents.view"));
+  const teamVisible = computed(() => featureOn("skills") && (manager.value || hasCap("agents.view")));
+  const personal = computed(() => featureOn("skills") && hasCap("skills.own"));
   const tab = computed(() => {
     const t = route.query.tab;
     if (!manager.value) return t === "review" && hasCap("settings.assistant.view") ? "review" : "skills";
@@ -47,12 +48,12 @@ export function useAgentCatalog(go: (query: Record<string, string>) => Promise<v
   });
   /** 技能 → 我的 (`?tab=skills&mine=<名>`, lib/personal-skills.ts); without the team's to read there is only 我的. */
   const view = computed(() => skillsView(route.query));
-  const mineView = computed(() => tab.value === "skills" && (view.value.mine || !teamVisible.value));
+  const mineView = computed(() => tab.value === "skills" && personal.value && (view.value.mine || !teamVisible.value));
   const mine = ref<MySkillsAnswer | null>(null);
   let mineSeq = 0;
   async function loadMine() {
-    if (!featureOn("skills")) return;
     const seq = ++mineSeq;
+    if (!personal.value) return;
     try {
       const r = await get<MySkillsAnswer>("/api/my/skills");
       if (seq === mineSeq) mine.value = r;
@@ -72,7 +73,7 @@ export function useAgentCatalog(go: (query: Record<string, string>) => Promise<v
   const specName = computed(() => (tab.value === "agents" && typeof route.query.name === "string" ? route.query.name : null));
   const roleName = computed(() => (tab.value === "agents" && typeof route.query.role === "string" ? route.query.role : null));
   const skillName = computed(() => (tab.value === "skills" && !mineView.value && typeof route.query.name === "string" ? route.query.name : null));
-  const groupId = computed(() => (tab.value === "skills" && typeof route.query.group === "string" ? route.query.group : null));
+  const groupId = computed(() => (manager.value && tab.value === "skills" && typeof route.query.group === "string" ? route.query.group : null));
   const purposeQ = computed(() => (groupId.value && typeof route.query.purpose === "string" ? route.query.purpose : null));
   const creating = computed(() => route.query.new === "1" && !mineView.value && (tab.value === "skills" ? manager.value : tab.value !== "agents" || owner.value));
 
@@ -81,7 +82,7 @@ export function useAgentCatalog(go: (query: Record<string, string>) => Promise<v
   const skills = ref<Skill[]>([]);
   const skillGroups = ref<SkillGroup[]>([]);
   /** Skills in a group are listed on the group's page, not one by one here. */
-  const looseSkills = computed(() => skills.value.filter((s) => !s.group));
+  const looseSkills = computed(() => manager.value ? skills.value.filter((s) => !s.group) : skills.value);
   const mcpServers = ref<McpServer[]>([]);
   const mcpError = ref("");
   const options = ref<Options>({ unavailableBackends: [], backends: [], defaultBackend: "", globalDefaultBackend: "", tools: [], toolGroups: [], defaultTools: [] });
@@ -89,7 +90,12 @@ export function useAgentCatalog(go: (query: Record<string, string>) => Promise<v
   const accessHint = (agent?: string) => fullAccessHint(options.value.backends.find((b) => b.id === (agent || options.value.defaultBackend)));
   const loading = ref(true);
   let listSeq = 0;
+  watch([accessKey, teamVisible, personal], () => {
+    ++listSeq; ++mineSeq;
+    skills.value = []; skillGroups.value = []; mine.value = null;
+  }, { flush: "sync" });
   async function loadLists() {
+    if (!manager.value) return;
     const seq = ++listSeq;
     try {
       const mcp = owner.value
@@ -162,7 +168,7 @@ export function useAgentCatalog(go: (query: Record<string, string>) => Promise<v
   });
 
   return {
-    route, router, owner, manager, teamVisible, tab, view, mineView, mine, loadMine, mineHits, ownerName, teamNames,
+    route, router, owner, manager, teamVisible, personal, tab, view, mineView, mine, loadMine, mineHits, ownerName, teamNames,
     segment, segments, setSegment, mineDirty, specName, roleName, skillName, groupId, purposeQ, creating, specs,
     roles, skills, skillGroups, looseSkills, mcpServers, mcpError, options, accessHint, loading, loadLists, query,
     needle, specGroups, roleGroups, groupNames, SKILL_HITS, skillHits, unfolded, fold,

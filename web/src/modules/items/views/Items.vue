@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { featureOn } from "../../../lib/caps";
+import { capIn, featureOn } from "../../../lib/caps";
 import { nextTick, ref, watch } from "vue";
 import { patch, post, type Item } from "../../../api";
 import Icon from "../../../ui/Icon.vue";
@@ -242,7 +242,7 @@ async function addNote() {
         </div>
         <ItemExternal v-if="detail.external" :item-id="detail.item.id" :external="detail.external" :editable="canEdit" @changed="loadDetail" />
         <ItemFlow v-if="featureOn('flows')" :item-id="detail.item.id" :editable="canEdit" />
-        <ItemMetrics v-if="featureOn('metrics')" :item-id="detail.item.id" />
+        <ItemMetrics v-if="featureOn('metrics') && capIn('metrics.view', detail.item.spaceId)" :item-id="detail.item.id" />
         <ItemListen :item-id="detail.item.id" :editable="canEdit" />
         <DemoControl v-if="canEdit" class="item-demo" :item-id="detail.item.id" :name="detail.item.title" />
         <ItemObjects :item-id="detail.item.id" :editable="canEdit" />

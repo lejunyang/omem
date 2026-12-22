@@ -7,6 +7,7 @@ import type { CheckRecord } from "../components/WikiChecks.vue";
 import type { WikiQuestion } from "../components/WikiQuestions.vue";
 import { promptDialog } from "../../../lib/dialog";
 import type { NavNode } from "./wikiTree";
+import { accessKey, capIn, featureOn } from "../../../lib/caps";
 import { state, toast } from "../../../store";
 
 export function useWikiPage() {
@@ -26,13 +27,19 @@ export function useWikiPage() {
     };
     checks?: CheckRecord[];
     audit?: { at: string; verdict: string };
-    /** Only for those who may write the Wiki. */
+    /** Only for those who may review this space. */
     questions?: WikiQuestion[];
   };
 
   const route = useRoute();
   const router = useRouter();
   const space = computed(() => (route.params.space as string) || state.space);
+  const enabled = computed(() => featureOn("wiki", "pages") && !!space.value);
+  const canRead = computed(() => enabled.value && capIn("wiki.view", space.value));
+  const canWrite = computed(() => canRead.value && (state.me?.wiki === null || !!state.me?.wiki?.includes(space.value)));
+  const canReview = computed(() => enabled.value && (canWrite.value || capIn("wiki.review.view", space.value)));
+  const viewer = computed(() => JSON.stringify([space.value, accessKey(), canRead.value, canWrite.value, canReview.value]));
+  let disposed = false;
   const slug = computed(() => {
     const s = route.params.slug;
     return Array.isArray(s) ? s.join("/") : s || "";
@@ -59,7 +66,7 @@ export function useWikiPage() {
   const planFocus = ref("");
   const navOpen = ref(false);
   const version = ref<{ hash: string; diff: string } | null>(null);
-  // Open questions of the space's pages (writers only: readers get a 403 and see nothing).
+  // Review access allows reading questions and corrections, without answering them.
   const questionCount = ref(0);
   const lapsedCount = ref(0);
   const questionsOpen = ref(route.query.questions === "1");
@@ -67,6 +74,7 @@ export function useWikiPage() {
   let questionLoad = 0;
   async function loadQuestionCount() {
     const seq = ++questionLoad;
+    if (disposed || !canReview.value) return;
     const selected = space.value;
     try {
       const r = await get<{ counts: Record<string, number>; lapsed: number }>(`/api/wiki/${selected}/questions`);
@@ -79,7 +87,11 @@ export function useWikiPage() {
       lapsedCount.value = 0;
     }
   }
-  watch(space, loadQuestionCount, { immediate: true });
+  watch(viewer, () => {
+    questionCount.value = lapsedCount.value = 0;
+    questionsOpen.value = canReview.value && route.query.questions === "1";
+    void loadQuestionCount();
+  }, { immediate: true });
   function openQuestionPage(slug: string) {
     questionsOpen.value = false;
     void router.push(`/wiki/${space.value}/${slug}`);
@@ -97,7 +109,7 @@ export function useWikiPage() {
       fields: [{ id: "wrong", label: "哪里不对", value: "", required: true, maxLength: 4000 }, { id: "right", label: "应该是什么", value: "", required: true, maxLength: 4000 }],
       okText: "指正并排查",
     });
-    if (!answer) return;
+    if (!answer || disposed || !canWrite.value || page.value !== target) return;
     await post(`/api/wiki/${selected}/corrections`, { slug: target.slug, ...answer });
     toast("已安排修改和同类排查");
   }
@@ -116,6 +128,7 @@ export function useWikiPage() {
   let spaceSeq = 0, pageSeq = 0, spaceWatchSeq = 0;
   async function loadSpace() {
     const seq = ++spaceSeq, selected = space.value;
+    if (disposed || !canRead.value) return;
     const r = await get<{ nav: NavNode[]; pages: PageSummary[]; aliases: string[]; stalePages: StalePage[]; upkeep: Upkeep }>(`/api/wiki/${space.value}`);
     if (seq !== spaceSeq || selected !== space.value) return;
     nav.value = r.nav;
@@ -123,11 +136,13 @@ export function useWikiPage() {
     aliases.value = r.aliases;
     stalePageList.value = r.stalePages;
     upkeep.value = r.upkeep;
+    if (!capIn("runs.view", selected, { own: true })) return;
     const active = (await get<{ runs: Run[] }>(`/api/runs?space=${selected}&limit=30`)).runs.filter((x) => x.kind.startsWith("wiki-") && ["queued", "running"].includes(x.status));
     if (seq === spaceSeq && selected === space.value) runs.value = active;
   }
   async function loadPage() {
     const seq = ++pageSeq, selected = space.value;
+    if (disposed || !canRead.value) return;
     const current = () => seq === pageSeq && selected === space.value;
     editing.value = false;
     version.value = null;
@@ -150,11 +165,21 @@ export function useWikiPage() {
     }
   }
   watch(
-    space,
+    viewer,
     async () => {
       const selected = space.value, seq = ++spaceWatchSeq;
       ++pageSeq;
       page.value = null;
+      runs.value = [];
+      nav.value = [];
+      pages.value = [];
+      aliases.value = [];
+      stalePageList.value = [];
+      upkeep.value = version.value = null;
+      pageLoading.value = editing.value = rewriteOpen.value = planOpen.value = newOpen.value = false;
+      draft.value = { title: "", summary: "", body: "", kind: "" };
+      rewriteNote.value = planFocus.value = "";
+      newPage.value = { title: "", question: "", outline: "", slug: "", folder: "", kind: "guide" };
       spaceLoading.value = true;
       try {
         await loadSpace();
@@ -177,7 +202,12 @@ export function useWikiPage() {
     }
     if (e.type === "run") reloadSpace();
   });
-  onBeforeUnmount(() => (off(), reload && clearTimeout(reload)));
+  onBeforeUnmount(() => {
+    disposed = true;
+    ++pageSeq; ++spaceSeq; ++questionLoad; ++spaceWatchSeq; ++kindsSeq;
+    off();
+    if (reload) clearTimeout(reload);
+  });
 
   function onRendered(el: HTMLElement) {
     toc.value = [...el.querySelectorAll<HTMLElement>("h2, h3")].map((h) => ({ id: h.id, text: h.textContent ?? "", level: h.tagName === "H2" ? 2 : 3 }));
@@ -230,8 +260,10 @@ export function useWikiPage() {
   type PageKind = { kind: string; label: string; describe: string; plugin: string | null; hasTemplate: boolean; /** With `templates=1` (an older server leaves it out). */ template?: string | null };
   const kinds = ref<PageKind[]>([]);
   let kindsSeq = 0;
-  watch(space, async (s) => {
-    const seq = ++kindsSeq;
+  watch(viewer, async () => {
+    const seq = ++kindsSeq, s = space.value;
+    kinds.value = [];
+    if (!canRead.value) return;
     try {
       const list = await get<PageKind[]>(`/api/wiki/kinds?space=${encodeURIComponent(s)}&templates=1`);
       if (seq === kindsSeq) kinds.value = list;
@@ -254,7 +286,7 @@ export function useWikiPage() {
   }
 
   return {
-    router, space, slug, nav, pages, stalePageList, upkeep, page, notFound, personCard, toc, filter, runs, editing,
+    router, space, slug, canRead, canWrite, canReview, viewer, nav, pages, stalePageList, upkeep, page, notFound, personCard, toc, filter, runs, editing,
     draft, rewriteOpen, rewriteNote, planOpen, newOpen, newPage, planFocus, navOpen, version, questionCount,
     lapsedCount, questionsOpen, openQuestionPage, closeQuestions, correctPage, spaceLoading, pageLoading, loadSpace,
     loadPage, onRendered, jump, slugs, currentSlug, hasHome, staleSources, titles, pageStale, folders, crumbs,

@@ -17,6 +17,8 @@ import { exactTokens, tokenFigure } from "../lib/report-layout";
 import { compact, full, type MetricItem } from "@omem-ai/plugin-sdk/charts";
 import { get, post } from "../../../api";
 import { confirmDialog, promptDialog } from "../../../lib/dialog";
+import { accessKey, capAnywhere, capIn, featureOn } from "../../../lib/caps";
+import { editableMetric } from "../lib/metric-access";
 import { HOST_DROPPED, notYet, pct, SCHEDULE, shortDay, takenText, type Metric } from "../lib/metrics";
 import { toast } from "../../../store";
 import MetricRow from "../../../ui/charts/MetricRow.vue";
@@ -35,11 +37,14 @@ const open = ref<string | null>(null);
 const detailRef = ref<InstanceType<typeof MetricDetail> | null>(null);
 /** The open details sit inside a v-for: a function ref keeps the one instance, not an array. */
 const setDetail = (el: unknown) => (detailRef.value = (el as InstanceType<typeof MetricDetail> | null) ?? null);
-let seq = 0;
+let seq = 0, disposed = false;
+const readable = computed(() => featureOn("metrics") && capAnywhere("metrics.view"));
+const canDecide = (ms: Metric[]) => !disposed && props.scope === "work" && ms.length > 0 && ms.every(editableMetric);
+onBeforeUnmount(() => { disposed = true; ++seq; });
 const cleared = ref<Metric[]>([]);
 const clearedOpen = ref(false);
 async function takeBack(m: Metric) {
-  if (busy.value) return;
+  if (busy.value || !canDecide([m])) return;
   busy.value = true;
   try {
     await post("/api/metrics/decide", { ids: [m.id], status: "active" });
@@ -50,13 +55,14 @@ async function takeBack(m: Metric) {
 }
 
 async function load() {
+  if (disposed || !readable.value) return;
   const n = ++seq;
   loadError.value = "";
   try {
     const all = await get<Metric[]>(`/api/metrics?dropped=1${props.item ? `&item=${encodeURIComponent(props.item)}` : ""}`);
     if (n !== seq) return;
     // omem.health.* are drawn by the 服务状态 section (components/ServiceHealth), hourly, not as tiles here.
-    const mine = all.filter((m) => (props.scope === "omem") === (m.source === "omem") && !m.id.startsWith("omem.health."));
+    const mine = all.filter((m) => capIn("metrics.view", m.spaceId) && (props.scope === "omem") === (m.source === "omem") && !m.id.startsWith("omem.health."));
     metrics.value = mine.filter((m) => m.status !== "dropped");
     // Proposals the assistant cleared by itself (src/context/metrics/metrics.ts sweepMetricProposals): listed so they can be taken back.
     cleared.value = mine.filter((m) => m.status === "dropped" && m.ownerNote?.startsWith(HOST_DROPPED)).slice(0, 50);
@@ -68,15 +74,18 @@ async function load() {
   emit("count", metrics.value.length + fileCount.value);
   if (open.value && !metrics.value.some((m) => m.id === open.value)) open.value = null;
 }
-onMounted(async () => {
-  await load();
-  if (props.focus && metrics.value.some((m) => m.id === props.focus)) show(props.focus);
-});
-watch(() => [props.scope, props.item], () => {
+watch([accessKey, readable, () => props.scope, () => props.item], async () => {
+  ++seq;
+  metrics.value = [];
+  cleared.value = [];
+  clearedOpen.value = false;
   open.value = null;
+  fileCount.value = 0;
+  emit("count", 0);
   loading.value = true;
-  void load();
-});
+  await load();
+  if (!disposed && props.focus && metrics.value.some((m) => m.id === props.focus)) show(props.focus);
+}, { immediate: true });
 function filesCounted(n: number) {
   fileCount.value = n;
   emit("count", metrics.value.length + n);
@@ -163,6 +172,7 @@ async function changed(dropped: boolean) {
 // ---- 保留 / 不要, one, a group, or all
 const busy = ref(false);
 async function decide(ms: Metric[], status: "active" | "dropped", note?: string) {
+  if (busy.value || !canDecide(ms)) return;
   busy.value = true;
   try {
     await post("/api/metrics/decide", { ids: ms.map((m) => m.id), status, ...(note ? { note } : {}) });
@@ -184,18 +194,19 @@ async function dropGroup(g: Group) {
   if (note !== null) await decide(g.metrics, "dropped", note.trim());
 }
 async function keepAll() {
-  if (await confirmDialog(`保留全部 ${proposed.value.length} 个指标？`, { message: "保留以后照常取数，变化超过门槛会告诉你。以后不想要了，点开它选“不要”。", okText: "全部保留" })) await decide(proposed.value, "active");
+  const targets = proposed.value;
+  if (await confirmDialog(`保留全部 ${targets.length} 个指标？`, { message: "保留以后照常取数，变化超过门槛会告诉你。以后不想要了，点开它选“不要”。", okText: "全部保留" })) await decide(targets, "active");
 }
 </script>
 
 <template>
-  <div ref="root" class="metrics-board">
-    <div v-if="item" class="item-files"><MetricFiles :item="item" @count="filesCounted" /></div>
+  <div v-if="readable" ref="root" class="metrics-board">
+    <div v-if="item" class="item-files"><MetricFiles :key="accessKey()" :item="item" @count="filesCounted" /></div>
 
     <Skeleton v-if="loading" :rows="4" />
     <p v-else-if="loadError" class="err" role="alert">读不出指标：{{ loadError }} <button type="button" class="btn sm" @click="load">重试</button></p>
     <p v-else-if="!metrics.length && !item" class="empty">
-      <template v-if="work">还没有工作指标。让助手按技能 observation-plan 给一个需求写观测计划，计划里的指标会作为提议出现在这里，你确认后按时取数、有变化告诉你。</template>
+      <template v-if="work">还没有工作指标。助手按观测计划提出的指标会出现在这里。</template>
       <template v-else>还没有存下 omem 自己的用量。每天存一次，第一次在下一次定时巡检时补上。</template>
     </p>
     <template v-else>
@@ -203,16 +214,16 @@ async function keepAll() {
       <section v-if="proposed.length" class="confirm" aria-labelledby="metrics-confirm">
         <div class="confirm-head">
           <h2 id="metrics-confirm">AI 提议的 <span class="count">{{ proposed.length }}</span></h2>
-          <p class="hint">照样在取数，变化不会告诉你，也不会来问你。想长期看的点保留；不是业务数字、一直取不到数的，助手会自己收掉。</p>
-          <button type="button" class="btn sm" :disabled="busy" @click="keepAll">全部保留</button>
+          <p class="hint">照样在取数，变化不会告诉你，也不会来问你。一直取不到数的指标，助手会自己收掉。</p>
+          <button v-if="canDecide(proposed)" type="button" class="btn sm" :disabled="busy" @click="keepAll">全部保留</button>
         </div>
         <div v-for="g in proposedGroups" :key="g.key" class="c-group">
           <div v-if="g.title" class="c-group-head">
             <a v-if="g.link" :href="g.link" class="c-line">{{ g.title }}</a><span v-else class="c-line">{{ g.title }}</span>
             <span class="muted small">{{ g.metrics.length }} 个</span>
             <span class="grow" />
-            <button type="button" class="btn ghost sm" :disabled="busy" @click="decide(g.metrics, 'active')">这一组都保留</button>
-            <button type="button" class="btn ghost sm" :disabled="busy" @click="dropGroup(g)">都不要</button>
+            <button v-if="canDecide(g.metrics)" type="button" class="btn ghost sm" :disabled="busy" @click="decide(g.metrics, 'active')">这一组都保留</button>
+            <button v-if="canDecide(g.metrics)" type="button" class="btn ghost sm" :disabled="busy" @click="dropGroup(g)">都不要</button>
           </div>
           <ul class="c-rows">
             <li v-for="m in g.metrics" :key="m.id" class="c-row" :class="{ on: open === m.id }">
@@ -224,7 +235,7 @@ async function keepAll() {
                 <p v-if="m.why || m.description" class="c-why" :title="m.why || m.description">{{ m.why || m.description }}</p>
               </div>
               <span class="c-value" :title="exactTokens(m.change?.value, m.unit)" :class="{ none: !latestText(m) }">{{ latestText(m) || "还没取到" }}</span>
-              <span class="c-acts">
+              <span v-if="editableMetric(m)" class="c-acts">
                 <button type="button" class="btn ghost sm" :disabled="busy" @click="decide([m], 'active')">保留</button>
                 <button type="button" class="btn ghost sm" :disabled="busy" @click="dropOne(m)">不要</button>
               </span>
@@ -240,7 +251,7 @@ async function keepAll() {
         <ul v-if="clearedOpen" class="c-rows">
           <li v-for="m in cleared" :key="m.id" class="cleared-row">
             <span class="cleared-main"><strong>{{ m.name }}</strong><span class="muted small">{{ (m.ownerNote ?? "").slice(HOST_DROPPED.length) }}</span></span>
-            <button type="button" class="btn ghost sm" :disabled="busy" @click="takeBack(m)">拿回来</button>
+            <button v-if="editableMetric(m)" type="button" class="btn ghost sm" :disabled="busy" @click="takeBack(m)">拿回来</button>
           </li>
         </ul>
       </section>

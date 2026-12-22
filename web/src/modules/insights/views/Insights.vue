@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { featureOn, moduleOn } from "../../../lib/caps";
+import { accessKey, capAnywhere, featureOn, moduleOn } from "../../../lib/caps";
 import { computed, nextTick, onBeforeUnmount, reactive, ref, watch } from "vue";
 import { useRoute, useRouter } from "vue-router";
 import { authUrl, get } from "../../../api";
@@ -10,6 +10,8 @@ import UiSegmented from "../../../ui/UiSegmented.vue";
 import UiCheckbox from "../../../ui/UiCheckbox.vue";
 import UiDateTime from "../../../ui/UiDateTime.vue";
 import MetricRow from "../../../ui/charts/MetricRow.vue";
+import UsageSummary from "../components/UsageSummary.vue";
+import { bilingual } from "../../../lib/bilingual";
 import MetricsBoard from "../components/MetricsBoard.vue";
 import NotifyEffect from "../components/NotifyEffect.vue";
 import ServiceHealth from "../components/ServiceHealth.vue";
@@ -32,7 +34,7 @@ import type { Component } from "vue";
 import type { Overview, SectionInfo } from "../../../../../src/loops/insights/types";
 
 /**
- * The data page (#/insights), two kinds of data never mixed: 工作数据, the numbers the owner's work is
+ * The data page (#/insights) opens on usage. The other tabs are 工作指标, the numbers the owner's work is
  * watched by (components/MetricsBoard, the files behind them in the header), and omem 自己, what omem
  * and its bot did. omem 自己 reads its outline first (GET /api/insights/overview: the sections in
  * groups, each one's own filters, the key numbers, the filters' choices), then each section when it
@@ -59,11 +61,27 @@ const OWN = /^([a-z][\w-]{0,40})\.([a-z][\w-]{0,40})$/;
 function ownParams(id: string): Record<string, string> {
   return Object.fromEntries(Object.entries(route.query).flatMap(([k, v]) => { const m = OWN.exec(k); return m && m[1] === id && typeof v === "string" ? [[m[2], v]] : []; }));
 }
-// A link that carries the report's filters, a section or a number means omem's; otherwise work comes first.
-const tab = computed<"work" | "omem">(() => !moduleOn("insights") ? "work" : !featureOn("metrics") ? "omem" : q("tab") === "omem" || q("tab") === "work" ? q("tab") as "work" | "omem"
-  : GLOBAL.some(k => q(k)) || q("detail") || q("section") || q("health") || Object.keys(route.query).some(k => OWN.test(k)) ? "omem" : "work");
-const tabs = [{ value: "work", label: "工作数据" }, { value: "omem", label: "omem 自己" }].filter(entry => entry.value === "work" ? featureOn("metrics") : moduleOn("insights"));
-function setTab(value: string) { void router.replace({ path: "/insights", query: value === "omem" ? { ...route.query, tab: value } : { tab: value } }); }
+const workVisible = computed(() => featureOn("metrics") && capAnywhere("metrics.view"));
+const tabs = computed(() => [
+  ...(moduleOn("insights") ? [
+    { value: "usage", label: bilingual("用量", "Usage") },
+    { value: "omem", label: bilingual("omem 自己", "Activity") },
+  ] : []),
+  ...(workVisible.value ? [{ value: "work", label: bilingual("工作指标", "Work metrics") }] : []),
+]);
+const tab = computed(() => {
+  if (!state.me) return "";
+  if (!moduleOn("insights")) return workVisible.value ? "work" : "";
+  // A usage link never opens the report drawer, even with filters left over from an old URL.
+  if (route.query.scope !== undefined || q("tab") === "usage") return "usage";
+  if (q("tab") === "work" || (!q("tab") && q("metric"))) return workVisible.value ? "work" : "usage";
+  if (q("tab") === "omem" || q("detail") || q("section") || q("health") ||
+      GLOBAL.some(k => !["from", "to"].includes(k) && q(k)) || Object.keys(route.query).some(k => OWN.test(k))) return "omem";
+  return "usage";
+});
+function setTab(value: string) {
+  if (tab.value !== value) void router.replace({ path: "/insights", query: { tab: value } });
+}
 const periods = [{ value: "7", label: "7 天" }, { value: "30", label: "30 天" }, { value: "90", label: "90 天" }, { value: "custom", label: "自定义" }];
 const period = computed(() => {
   if (q("period") === "custom") return "custom";
@@ -84,7 +102,7 @@ function choosePeriod(value: string) {
   const next: Record<string, typeof route.query[string]> = { ...route.query, from, to }; delete next.detail; delete next.pick; delete next.period;
   void router.replace({ query: next });
 }
-const dateValue = (day: string) => day ? fromWallDate(new Date(`${day}T12:00:00`)).toISOString() : null;
+const dateValue = (day: string) => /^\d{4}-\d{2}-\d{2}$/.test(day) && Number.isFinite(Date.parse(day)) ? fromWallDate(new Date(`${day}T12:00:00`)).toISOString() : null;
 function selectDate(key: string, value: string | null) { if (value) setFilter(key, dayKey(value)); }
 const FILTERS = ["space", "backend", "model", "origin", "scene", "profile", "by", "bot", "chat"];
 const filterValues = computed(() => Object.fromEntries([...FILTERS, "housekeeping"].map(k => [k, q(k)])));
@@ -122,18 +140,6 @@ async function loadOverview() {
   finally { if (n === seq) loading.value = false; }
 }
 let landed = false;
-watch(() => tab.value === "omem" ? query.value : null, async (v) => {
-  if (v === null) return;
-  loader.reset();
-  await loadOverview();
-  await nextTick();
-  observe();
-  if (!landed && overview.value) {
-    landed = true;
-    const to = q("section") || (q("health") ? "health" : "");
-    if (to) jump(to, false); else active.value ||= order.value[0] ?? "";
-  }
-}, { immediate: true });
 // A link to another section while the page is open (not the page's own note of where it is): go there.
 let kept = "";
 watch(() => q("section"), (id) => { if (id && id !== kept && landed && overview.value) jump(id, false); });
@@ -149,14 +155,14 @@ watch(() => (overview.value?.index ?? []).map(s => `${s.id}=${ownKey(s.id)}`).jo
 });
 
 // ---- what the page lists: the report's sections and the parts with their own data, by group
-const owner = computed(() => overview.value?.owner !== false);
+const owner = computed(() => state.me?.role === "owner" && overview.value?.owner !== false);
 const clients = computed<Client[]>(() => [
-  { id: "notify-effect", group: "notify", title: "提醒的效果", client: "notify" },
+  ...(owner.value ? [{ id: "notify-effect", group: "notify", title: "提醒的效果", client: "notify" as const }] : []),
   ...(owner.value ? [{ id: "pairing", group: "answers", title: "Pair", client: "pairing" as const }] : []),
   ...activeModules().flatMap(m => { const slot = m.slots?.insights; return slot ? [{ id: `slot-${m.id}`, group: "code", title: slot.title ?? m.nav?.[0]?.label ?? m.id, client: "slot" as const, component: slot.component }] : []; }),
   ...(owner.value && featureOn("skills") ? [{ id: "personal-skills", group: "code", title: "个人技能", client: "skills" as const }] : []),
-  { id: "health", group: "system", title: "服务状态", client: "health" },
-  { id: "long", group: "system", title: "每天存下的用量", client: "long" },
+  ...(owner.value ? [{ id: "health", group: "system", title: "服务状态", client: "health" as const }] : []),
+  ...(workVisible.value ? [{ id: "long", group: "system", title: "每天存下的用量", client: "long" as const }] : []),
 ]);
 /** Parts that turned out to draw nothing for this viewer, and the headings the parts drew. */
 const blank = reactive(new Set<string>());
@@ -173,6 +179,7 @@ const reportIds = computed(() => new Set((overview.value?.index ?? []).map(s => 
 /** Parts with their own data that are mounted (they came near the view, or were jumped to). */
 const mounted = reactive(new Set<string>());
 function want(ids: Iterable<string>) {
+  if (tab.value !== "omem" || !pageRoot.value) return;
   const list = [...ids];
   loader.want(list.filter(id => reportIds.value.has(id)));
   for (const id of list) if (!reportIds.value.has(id)) mounted.add(id);
@@ -234,11 +241,33 @@ const sizes = new ResizeObserver(() => align());
 watch(contentEl, (el, old) => { if (old) sizes.unobserve(old); if (el) sizes.observe(el); });
 for (const e of ["wheel", "touchstart", "keydown", "pointerdown"]) window.addEventListener(e, unpin, { passive: true });
 onBeforeUnmount(() => {
-  seq++; loadObserver?.disconnect(); spyObserver?.disconnect(); sizes.disconnect(); clearTimeout(urlTimer);
+  seq++; loader.reset(); loadObserver?.disconnect(); spyObserver?.disconnect(); sizes.disconnect(); clearTimeout(urlTimer);
   document.removeEventListener("pointerdown", closeExport); document.removeEventListener("keydown", escExport);
   for (const e of ["wheel", "touchstart", "keydown", "pointerdown"]) window.removeEventListener(e, unpin);
 });
 
+watch(() => tab.value === "omem" ? [accessKey(), query.value] : null, async (v, previous, onCleanup) => {
+  let current = true;
+  onCleanup(() => { current = false; ++seq; loader.reset(); });
+  if (!v || previous?.[0] !== v[0]) {
+    overview.value = undefined;
+    landed = false;
+    exportOpen.value = false;
+    mounted.clear();
+    blank.clear();
+    drawnTitle.clear();
+  }
+  if (!v) return;
+  await loadOverview();
+  await nextTick();
+  if (!current) return;
+  observe();
+  if (!landed && overview.value) {
+    landed = true;
+    const to = q("section") || (q("health") ? "health" : "");
+    if (to) jump(to, false); else active.value ||= order.value[0] ?? "";
+  }
+}, { immediate: true });
 // ---- the drawer: opened by any number's link (`detail`), closed back to the number that opened it
 let opener: HTMLElement | null = null;
 watch(() => q("detail"), (now, before) => {
@@ -290,20 +319,21 @@ const answered = computed(() => loader.block("shield").section?.metrics.find(m =
 </script>
 
 <template>
-  <div ref="pageRoot" class="page data">
+  <div v-if="tab" ref="pageRoot" class="page data">
     <div class="page-head">
       <div class="grow">
-        <h1>数据</h1>
-        <p v-if="tab === 'work'">你工作上的数：助手按观测计划定义，按时去各系统取。</p>
+        <h1>{{ bilingual("数据", "Data") }}</h1>
+        <p v-if="tab === 'usage'">{{ bilingual("查看运行次数和已上报的 Token 用量。", "Run counts and reported token usage.") }}</p>
+        <p v-else-if="tab === 'work'">你工作上的数：助手按观测计划定义，按时去各系统取。</p>
         <p v-else>omem 和机器人这段时间做了什么、用了多少 token。点任何一个数，看它是怎么来的。</p>
       </div>
     </div>
 
     <div class="bar">
-      <UiSegmented :model-value="tab" :options="tabs" aria-label="看哪类数据" @update:model-value="setTab" />
+      <UiSegmented :model-value="tab" :options="tabs" :aria-label="bilingual('看哪类数据', 'Data view')" @update:model-value="setTab" />
       <span class="grow" />
-      <MetricFiles v-if="tab === 'work'" />
-      <template v-else>
+      <MetricFiles v-if="tab === 'work'" :key="accessKey()" />
+      <template v-else-if="tab === 'omem'">
         <UiSegmented :model-value="period" :options="periods" size="sm" aria-label="看哪一段时间" @update:model-value="choosePeriod" />
         <UiCheckbox :model-value="q('compare') === 'true'" switch @update:model-value="setFilter('compare', $event)">和上一段比</UiCheckbox>
         <button type="button" class="btn ghost sm" :aria-expanded="showFilters" @click="showFilters = !showFilters">筛选{{ activeFilters ? `（${activeFilters}）` : "" }}</button>
@@ -317,8 +347,9 @@ const answered = computed(() => loader.block("shield").section?.metrics.find(m =
       </template>
     </div>
 
-    <MetricsBoard v-if="tab === 'work'" scope="work" :focus="q('metric') || undefined" />
-    <template v-else>
+    <UsageSummary v-if="tab === 'usage'" :key="accessKey()" />
+    <MetricsBoard v-else-if="tab === 'work'" scope="work" :focus="q('metric') || undefined" />
+    <template v-else-if="tab === 'omem'">
       <div v-if="period === 'custom'" class="toolbar">
         <label class="field"><span>从</span><UiDateTime :model-value="dateValue(q('from') || overview?.from || '')" :clearable="false" aria-label="开始日期" @update:model-value="selectDate('from', $event)" /></label>
         <label class="field"><span>到</span><UiDateTime :model-value="dateValue(q('to') || overview?.to || '')" :clearable="false" aria-label="结束日期" @update:model-value="selectDate('to', $event)" /></label>
@@ -390,7 +421,7 @@ const answered = computed(() => loader.block("shield").section?.metrics.find(m =
         </div>
       </template>
 
-      <InsightDrawer v-if="q('detail')" :metric="q('detail')" :filters="drawerFilters" @close="closeDetail" />
+      <InsightDrawer v-if="q('detail')" :key="accessKey()" :metric="q('detail')" :filters="drawerFilters" @close="closeDetail" />
     </template>
   </div>
 </template>

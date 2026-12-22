@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import { capIn } from "../../../lib/caps";
+import { bilingual } from "../../../lib/bilingual";
 import { computed, ref, watch } from "vue";
 import { get, post, onServerEvent } from "../../../api";
 import { onBeforeUnmount } from "vue";
@@ -27,7 +29,7 @@ export type WikiQuestion = {
   answer: string | null;
 };
 
-const props = defineProps<{ space: string }>();
+const props = defineProps<{ space: string; editable: boolean; canRead: boolean }>();
 const emit = defineEmits<{ close: []; open: [slug: string] }>();
 const items = ref<WikiQuestion[]>([]);
 type Correction = { id: string; slug: string; title: string; wrong: string; right: string; at: string; checked: number; fixed: number; status: string; sweep_run_id: string | null };
@@ -35,7 +37,7 @@ const corrections = ref<Correction[]>([]);
 const resolving = ref<string | null>(null);
 const loading = ref(true);
 const filter = ref<"unsettled" | "lapsed">("unsettled");
-let loadSeq = 0;
+let loadSeq = 0, disposed = false;
 const drafts = ref<Record<string, string>>({});
 /** The question whose answer box is open: the list is long, so each shows one only when asked for. */
 const answering = ref<string | null>(null);
@@ -43,6 +45,7 @@ const STATUS: Record<WikiQuestion["status"], string> = { open: "还没查", "nee
 const answerable = (q: WikiQuestion) => q.status === "open" || q.status === "needs-owner" || q.status === "asked";
 
 async function load() {
+  if (disposed) return;
   const seq = ++loadSeq;
   const space = props.space, status = filter.value;
   loading.value = true;
@@ -68,7 +71,7 @@ let reload: ReturnType<typeof setTimeout> | undefined;
 const off = onServerEvent((e) => {
   if (e.type === "run" && !reload) reload = setTimeout(() => { reload = undefined; void load(); }, 2000);
 });
-onBeforeUnmount(() => { off(); clearTimeout(reload); ++loadSeq; });
+onBeforeUnmount(() => { disposed = true; off(); clearTimeout(reload); ++loadSeq; });
 
 const groups = computed(() => {
   const by = new Map<string, WikiQuestion[]>();
@@ -116,9 +119,10 @@ async function recheck() {
         <span class="spacer" />
         <button class="btn ghost sm icon" aria-label="关闭" @click="emit('close')"><Icon name="x" /></button>
       </header>
-      <p class="muted small lead">写作时拿不准、没写进页面的点。不会来问你：助手用到时再确认，你知道答案也可以直接写。</p>
+      <p v-if="editable" class="muted small lead">写作时拿不准、没写进页面的点。不会来问你：助手用到时再确认，你知道答案也可以直接写。</p>
+      <p v-else class="muted small lead">{{ bilingual("只读，可以查看未决问题和最近的指正。", "Read-only access to questions and recent corrections.") }}</p>
       <UiSegmented v-model="filter" aria-label="问题状态" :options="[{ value: 'unsettled', label: '未决问题' }, { value: 'lapsed', label: '已过期' }]" />
-      <div v-if="filter === 'unsettled'" class="row wrap actions">
+      <div v-if="editable && filter === 'unsettled'" class="row wrap actions">
         <span class="small">查过、材料里没有 {{ counts.owner }} 个 · 还没查 {{ counts.open }} 个</span>
         <span class="spacer" />
         <button class="btn ghost sm" :disabled="!counts.open || !!resolving" @click="resolve"><Icon name="search" :size="14" />{{ resolving ? "助手正在查" : "让助手先查一遍（最多 20 个）" }}</button>
@@ -128,26 +132,26 @@ async function recheck() {
       <section v-if="!loading && corrections.length" class="group corrections">
         <strong>本人指正（最近 20 条）</strong>
         <div v-for="c in corrections" :key="c.id" class="q">
-          <div class="row wrap"><span class="muted small">{{ relTime(c.at) }}</span><a href="#" @click.prevent="emit('open', c.slug)">{{ c.title }}</a></div>
+          <div class="row wrap"><span class="muted small">{{ relTime(c.at) }}</span><a v-if="canRead" href="#" @click.prevent="emit('open', c.slug)">{{ c.title }}</a><span v-else>{{ c.title }}</span></div>
           <div class="text">{{ c.wrong }} → {{ c.right }}</div>
-          <div class="small muted">{{ c.status === 'swept' ? '排查结束' : '正在修改和排查' }} · 检查 {{ c.checked }} 页 / 已改 {{ c.fixed }} 页 <router-link v-if="c.sweep_run_id" :to="`/runs/${c.sweep_run_id}`">查看排查运行</router-link></div>
+          <div class="small muted">{{ c.status === 'swept' ? '排查结束' : '正在修改和排查' }} · 检查 {{ c.checked }} 页 / 已改 {{ c.fixed }} 页 <router-link v-if="c.sweep_run_id && capIn('runs.view', space)" :to="`/runs/${c.sweep_run_id}`">查看排查运行</router-link></div>
         </div>
       </section>
       <div v-if="!loading && !items.length" class="muted pad">没有未决问题。</div>
       <div v-if="!loading && items.length" class="groups">
         <section v-for="g in groups" :key="g.page" class="group">
-          <a href="#" class="ptitle" @click.prevent="emit('open', g.page)">{{ g.title }}</a>
+          <a v-if="canRead" href="#" class="ptitle" @click.prevent="emit('open', g.page)">{{ g.title }}</a><strong v-else>{{ g.title }}</strong>
           <VirtualList :items="g.list" :item-key="(q: WikiQuestion) => q.id" :estimate="120"><template #default="{ item: q }"><div class="q">
             <div class="row top">
               <span class="badge" :class="q.status">{{ STATUS[q.status] }}</span>
               <span class="text">{{ q.question }}</span>
             </div>
             <div class="muted small">这页近 30 天被读到 {{ q.reads30 }} 次</div>
-            <button v-if="q.status === 'lapsed'" class="btn ghost sm" @click="reopen(q)">重新打开</button>
+            <button v-if="editable && q.status === 'lapsed'" class="btn ghost sm" @click="reopen(q)">重新打开</button>
             <div v-if="q.why" class="muted small">为什么拿不准：{{ q.why }}</div>
             <div v-if="q.note" class="muted small">{{ q.note }}</div>
             <div v-if="q.refs.length" class="muted small refs">{{ q.refs.join(" ") }}</div>
-            <div v-if="answerable(q)" class="answer">
+            <div v-if="editable && answerable(q)" class="answer">
               <textarea v-if="answering === q.id" v-model="drafts[q.id]" class="textarea" rows="2" placeholder="写下答案，会补进这一页" />
               <div class="row">
                 <button v-if="answering !== q.id" class="btn ghost sm" @click="answering = q.id">我知道答案</button>
