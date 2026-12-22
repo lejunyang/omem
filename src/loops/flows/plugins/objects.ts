@@ -5,32 +5,34 @@ import { accessibleSpaces, OWNER } from "../../../core/users.ts";
 import { HttpError, json, localStamp, now } from "../../../core/util.ts";
 import { addItemEvent, getItem, isClosed, type Item } from "../../../context/items/store.ts";
 import { pluginObjectKind, pluginObjectKinds, type RegisteredObject } from "../../../kernel/modules/plugins/catalog/objects.ts";
+import { toolAllowed } from "../../../kernel/identity/tools.ts";
 import type { PluginObjectAction } from "../../../kernel/modules/plugins/types.ts";
 import type { FlowObject } from "../objects.ts";
 import { linkedItems, objectId, objectRow, readBatch, readerOf, readObject, retry, timed, type Change, type ObjectRow, type Reader, type ReadResult } from "./object-read.ts";
 
 export { linkedItems, objectId, objectRow, timed, type ObjectRow };
 type Row = ObjectRow;
-/** `readAt`: the last read that worked; `unreadable`: it cannot be read now, what is shown is from then. `actions`: the buttons for its current status (only for someone who may act on the item; empty otherwise). */
+/** `readAt`: the last read that worked; `unreadable`: it cannot be read now, what is shown is from then. `actions`: the buttons for its current status that this person can press (acting on the item, and allowed the tool; empty otherwise). */
 export type ObjectView = { id: string; kind: string; label: string; title: string; status: string; statusLabel: string; final: boolean; link: string; fields: { label: string; value: string }[]; checkedAt: string | null; readAt: string | null; unreadable: boolean; changedAt: string; error: string | null; disabled: boolean; actions: { id: string; label: string; confirm?: string }[] };
 const row = objectRow;
 /** The actions a kind offers for this status. */
 export const actionsFor = (def: RegisteredObject | undefined, status: string): PluginObjectAction[] => (def?.actions ?? []).filter((a) => !a.statuses || a.statuses.includes(status));
-const view = (r: Row, canAct = false): ObjectView => {
+/** `presser`: whom the buttons are for, someone who may act on the item. */
+const view = (app: App, r: Row, presser?: string): ObjectView => {
   const def = pluginObjectKind(r.kind);
   return {
     id: r.id, kind: r.kind, label: def?.label ?? r.kind, title: r.title, status: r.status, statusLabel: r.status ? def?.statuses[r.status] ?? r.status : "还没读到", final: def?.final.includes(r.status) ?? false, link: r.link, fields: json(r.fields, []), checkedAt: r.checked_at, readAt: r.read_at, unreadable: !!r.unreadable_at, changedAt: r.changed_at, error: r.error, disabled: !def,
-    actions: canAct ? actionsFor(def, r.status).map((a) => ({ id: a.id, label: a.label, ...(a.confirm ? { confirm: a.confirm } : {}) })) : [],
+    actions: presser ? actionsFor(def, r.status).filter((a) => toolAllowed(app, presser, a.tool)).map((a) => ({ id: a.id, label: a.label, ...(a.confirm ? { confirm: a.confirm } : {}) })) : [],
   };
 };
-export const objectView = (app: App, id: string, canAct = false) => { const r = row(app, id); return r ? view(r, canAct) : null; };
+export const objectView = (app: App, id: string, presser?: string) => { const r = row(app, id); return r ? view(app, r, presser) : null; };
 export function assertObjectItem(app: App, itemId: string, userId: string, write = false) {
   return requireItem(app, itemId, userId, write ? "write" : "read");
 }
 export function itemObjects(app: App, itemId: string, userId: string) {
   const item = assertObjectItem(app, itemId, userId);
-  const canAct = itemAccess(app, userId, item, "write");
-  return all<Row>(app.db, "select o.* from item_materials m join flow_objects o on o.id=m.ref where m.item_id=? and m.kind='object' order by m.id desc", itemId).map((r) => view(r, canAct));
+  const presser = itemAccess(app, userId, item, "write") ? userId : undefined;
+  return all<Row>(app.db, "select o.* from item_materials m join flow_objects o on o.id=m.ref where m.item_id=? and m.kind='object' order by m.id desc", itemId).map((r) => view(app, r, presser));
 }
 /**
  * The item's object of this kind: with `statuses`, one in them changed after `after`; `updated` among
@@ -41,13 +43,13 @@ export function findPluginObject(app: App, item: Item, kind: string, opts?: { st
   const r = all<Row>(app.db, "select o.* from item_materials m join flow_objects o on o.id=m.ref where m.item_id=? and m.kind='object' and o.kind=? order by m.id desc", item.id, kind)
     .find((r) => (!opts?.statuses || opts.statuses.includes(r.status)) && (!opts?.after || r.changed_at > opts.after) || revised(r));
   if (!r) return null;
-  const v = view(r);
+  const v = view(app, r);
   return { ref: `object:${r.id}`, title: v.title, status: v.status, statusLabel: v.statusLabel, fields: v.fields, link: v.link, done: !v.disabled && v.final, disabled: v.disabled, changedAt: v.changedAt, ...(revised(r) ? { updated: true } : {}) };
 }
 export function objectMaterialBrief(app: App, id: string) {
   const r = row(app, id);
   if (!r) return "对象不存在";
-  const v = view(r);
+  const v = view(app, r);
   // What can be done to it now, as the tool an agent would call (the same one as the button).
   const can = v.disabled ? [] : actionsFor(pluginObjectKind(r.kind), r.status).map((a) => `${a.label}（工具 ${a.tool}，${a.arg ?? "key"}=${r.key}）`);
   const fields = v.fields.map((f) => `${f.label} ${f.value}`).join("、");
@@ -118,7 +120,7 @@ export async function attachObject(app: App, itemId: string, url: string, userId
       return r;
     });
     await settle(app, result, [itemId]);
-    return view(row(app, result.id)!, true);
+    return view(app, row(app, result.id)!, userId);
   }
   throw new HttpError(400, "没有哪种对象认识这个链接；请先启用对应的插件");
 }

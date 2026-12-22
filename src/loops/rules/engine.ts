@@ -7,7 +7,9 @@ import { all, one } from "../../core/db.ts";
 import { HttpError, json, now, sameJson } from "../../core/util.ts";
 import { readerChats } from "../../kernel/identity/chat-readers.ts";
 import { hostAccount } from "../../kernel/identity/space-jobs.ts";
-import { audit } from "../../kernel/identity/permissions.ts";
+import { audit, can } from "../../kernel/identity/permissions.ts";
+import { archivedMessageSpaces } from "../../kernel/base/message-origins.ts";
+import { captureRoutingOf } from "../../kernel/channels/points.ts";
 import { groupUserCount, type ChannelEvent } from "../../kernel/channels/events.ts";
 import { runUser } from "../../kernel/identity/run-subjects.ts";
 import { ruleScope, ruleVisible } from "./visibility.ts";
@@ -452,6 +454,29 @@ export function eventFromRow(app: App, r: MessageRow, owner?: string | null): Ru
 type TrialOptions = { chatId?: string; days?: number; limit?: number; ai?: boolean };
 const AI_SAMPLES = 5;
 
+/**
+ * The stored messages this person may read: by the spaces their copies are filed in; one kept without a copy
+ * (a quoted parent) by its chat's copies. A chat filed nowhere has no space to go by.
+ */
+function readableRows<T extends { message_id: string; chat_id: string }>(app: App, userId: string, rows: T[]) {
+  const copies = archivedMessageSpaces(app, rows.map(r => r.message_id));
+  const chats = new Map<string, string[]>();
+  const chatCopies = (chatId: string) => {
+    let spaces = chats.get(chatId);
+    if (!spaces) {
+      const uri = captureRoutingOf("lark")?.sourceUri?.(chatId) ?? "";
+      // The live copy and its months (`<uri>@2026-01`; "A" sorts right after "@").
+      chats.set(chatId, spaces = all<{ space_id: string }>(app.db,
+        "select space_id from sources where uri = ? or (uri >= ? and uri < ?)", uri, `${uri}@`, `${uri}A`).map(s => s.space_id));
+    }
+    return spaces;
+  };
+  return rows.filter(r => {
+    const spaces = copies.get(r.message_id) ?? chatCopies(r.chat_id);
+    return !spaces.length || spaces.some(space => can(app, userId, "sources.view", space));
+  });
+}
+
 async function recentRuleMessages(app: App, userId: string, allowed: Set<string> | null, rules: Pick<Rule, "spaceId">[], opts: TrialOptions) {
   const host = userId === hostAccount(app).userId;
   const since = Date.now() - (opts.days ?? 3) * 86400_000;
@@ -470,7 +495,9 @@ async function recentRuleMessages(app: App, userId: string, allowed: Set<string>
     since, ...(ids ?? []), ...(chats ? [userId] : []),
     Math.min(opts.limit ?? 500, 2000),
   );
-  const samples = !allowed && rules.every(rule => !rule.spaceId) ? rows : rows.filter(r => {
+  // The host's account is not limited to its own chats; another's personal space still may be closed to it.
+  const readable = host ? readableRows(app, userId, rows) : rows;
+  const samples = !allowed && rules.every(rule => !rule.spaceId) ? readable : readable.filter(r => {
     const home = homes.get(r.chat_id) ?? captureSpace(app, "lark", r.chat_id, userId);
     homes.set(r.chat_id, home);
     return (!allowed || allowed.has(home)) && rules.some(rule => !rule.spaceId || home === rule.spaceId);
