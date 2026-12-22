@@ -41,6 +41,8 @@ import { extractCites, folderOverview, listPages, pageExists, writePage, appendL
 import { addQuestions, getQuestion, lapseQuestions, listQuestions, nightlyQuestionCandidates, questionsText, RESOLVE_LIMIT, refsIn, updateQuestion, type QuestionInput } from "./questions.ts";
 import { codeSpaces, mermaidCheckable, sameTopicElsewhere, SOFT_LENGTH, textLength } from "./checks.ts";
 import { correctionLessons } from "./corrections.ts";
+import { writeSection } from "./outline/planning.ts";
+import { askToContinue } from "./outline/samples.ts";
 
 /** Checks of one page in one run: the first look and up to two after revisions. */
 export const CHECK_ROUNDS = 3;
@@ -51,9 +53,9 @@ export const CHECK_ATTEMPTS = 2;
 /** Findings about what the page says (it disagrees with its sources or the code); the others are about how it is written. */
 export const FACT_KINDS = new Set(["cite", "code", "negative", "conflict"]);
 
-export type PageBrief = { slug: string; title: string; kind: string; question: string; asks?: string[]; outline: string; entry_points: string[]; section?: string; overlap?: { pages: string[]; decision: string; reason: string } };
+export type PageBrief = { slug: string; title: string; kind: string; question: string; asks?: string[]; outline: string; entry_points: string[]; section?: string; who?: string; overlap?: { pages: string[]; decision: string; reason: string } };
 export type Finding = { quote: string; kind: string; problem: string; basis: string; fix?: string; question?: string };
-export type Draft = { slug: string; title: string; summary: string; kind: string; body: string; reason?: string; questions?: QuestionInput[]; asks?: string[]; replaceAsks?: boolean };
+export type Draft = { slug: string; title: string; summary: string; kind: string; section?: string; body: string; reason?: string; questions?: QuestionInput[]; asks?: string[]; replaceAsks?: boolean };
 export type CheckRecord = {
   runId: string;
   at: string;
@@ -74,7 +76,7 @@ export type CheckRecord = {
 
 // ---------------------------------------------------------------- drafts
 
-type WriteRunInput = { brief: PageBrief; distillEvidence?: boolean; instructions?: string; readSpaces?: string[]; verify?: boolean; generation?: string; attempt?: number; ai?: unknown; questionIds?: string[] };
+type WriteRunInput = { brief: PageBrief; /** 收录提纲的样张（outline/samples.ts）。 */ sample?: boolean; distillEvidence?: boolean; instructions?: string; readSpaces?: string[]; verify?: boolean; generation?: string; attempt?: number; ai?: unknown; questionIds?: string[] };
 
 const verifyOn = (app: App, spaceId: string, input: { verify?: boolean }) => input.verify !== false && (findSpace(app, spaceId)?.settings as { wikiVerify?: boolean } | undefined)?.wikiVerify !== false;
 
@@ -320,6 +322,7 @@ export async function writeAndVerify(ctx: RunContext) {
     ...(brief.asks?.length ? [`供核对的用户问法：${brief.asks.join("；")}`] : []),
     `讲解路线：${brief.outline}`,
     `调查入口：${(brief.entry_points ?? []).join("、") || "自行调查"}`,
+    writeSection(app, spaceId, brief, input.sample),
     exists ? "这个页面已经存在：先 read_page，保留仍然正确且有用的内容，在此基础上改进。" : "",
     brief.overlap ? `相关空间已有同主题的页面 ${brief.overlap.pages.join("、")}，规划决定本空间仍写这一页：${brief.overlap.reason}。先读那几页，它们讲过的部分链接过去，这页只写本空间特有的。` : "",
     same.length && !brief.overlap ? `相关空间已有标题相近的页面：${same.map((p) => `[[${p.space}:${p.slug}|${p.title}]]`).join("、")}：先读，同一件事就链接过去，只写本空间特有的。` : "",
@@ -401,7 +404,7 @@ export async function writeAndVerify(ctx: RunContext) {
   requirePerm(app, userId, "wiki.write", spaceId);
   const draft = draftOf(app, ctx.run.id)!;
   const existed = pageExists(app, spaceId, draft.slug);
-  const p = writePage(app, spaceId, draft.slug, { meta: { title: draft.title, summary: draft.summary, kind: draft.kind, asks: draft.asks }, body: draft.body }, { replaceAsks: draft.replaceAsks, actor: "agent", runId: ctx.run.id, message: `agent: ${existed ? "update" : "create"} ${spaceId}/${draft.slug}${draft.reason ? " — " + draft.reason : ""} (run ${ctx.run.id}; 核对 ${history.length} 轮${open.length ? `，${open.length} 条未解决` : ""})` });
+  const p = writePage(app, spaceId, draft.slug, { meta: { title: draft.title, summary: draft.summary, kind: draft.kind, section: draft.section, asks: draft.asks }, body: draft.body }, { replaceAsks: draft.replaceAsks, actor: "agent", runId: ctx.run.id, message: `agent: ${existed ? "update" : "create"} ${spaceId}/${draft.slug}${draft.reason ? " — " + draft.reason : ""} (run ${ctx.run.id}; 核对 ${history.length} 轮${open.length ? `，${open.length} 条未解决` : ""})` });
   appendLog(app, spaceId, `${existed ? "更新" : "新建"} [[${p.slug}]]${draft.reason ? "：" + draft.reason : ""}（核对 ${history.length} 轮${open.length ? `，${open.length} 条未解决` : ""}）`);
   app.emit({ type: "run-event", runId: ctx.run.id, seq: -1, event: { type: "change", data: { entity: "page", id: p.id }, at: now() } });
   // What was left out of the page goes to its open questions; answers this run was given to write in are done.
@@ -425,7 +428,7 @@ function writeCounts(app: App, runId: string) {
 // ---------------------------------------------------------------- a generation
 
 type GenPage = { slug: string; title: string; runs: string[] };
-export type Generation = { id: string; spaceId: string; userId: string; planRunId?: string; startedAt: string; pages: GenPage[]; notes: string[]; resolveRunId?: string; reportedAt?: string; report?: GenerationReport; notify?: boolean };
+export type Generation = { id: string; spaceId: string; userId: string; planRunId?: string; startedAt: string; pages: GenPage[]; notes: string[]; resolveRunId?: string; reportedAt?: string; report?: GenerationReport; notify?: boolean; /** 这一批是哪份收录提纲提议的样张。 */ outline?: string };
 export type GenerationReport = {
   written: { slug: string; title: string }[];
   fixed: number;
@@ -458,9 +461,10 @@ const patchInput = (app: App, runId: string, patch: Record<string, unknown>) => 
 };
 
 /** A generation's writing runs, queued together: settled (and reported) when the last one ends. */
-export function startGeneration(app: App, input: { id?: string; spaceId: string; userId?: string | null; planRunId?: string; notes?: string[]; notify?: boolean; writes: { slug: string; title: string; runId: string }[] }) {
+export function startGeneration(app: App, input: { id?: string; spaceId: string; userId?: string | null; planRunId?: string; notes?: string[]; notify?: boolean; outline?: string; writes: { slug: string; title: string; runId: string }[] }) {
   const g: Generation = { id: input.id ?? newId("wg"), spaceId: input.spaceId, userId: input.userId ?? runUser(app, input.planRunId ?? input.writes[0]?.runId ?? null), planRunId: input.planRunId, startedAt: now(), pages: input.writes.map((w) => ({ slug: w.slug, title: w.title, runs: [w.runId] })), notes: input.notes ?? [] };
   g.notify = input.notify;
+  g.outline = input.outline;
   saveGeneration(app, g);
   for (const w of input.writes) patchInput(app, w.runId, { generation: g.id });
   return g;
@@ -528,7 +532,9 @@ function finish(app: App, g: Generation) {
   g.report = report;
   g.reportedAt = now();
   saveGeneration(app, g);
-  if (g.notify !== false && can(app, g.userId, "space.read", g.spaceId)) deliverReport(app, g, report);
+  // 样张写完了：不发普通的汇报，问人要不要照着写其余的页。
+  if (g.outline) askToContinue(app, g.spaceId, g.outline, reportText(g, report));
+  else if (g.notify !== false && can(app, g.userId, "space.read", g.spaceId)) deliverReport(app, g, report);
   if (g.planRunId && one(app.db, "select 1 from runs where id = ?", g.planRunId)) setRunOutput(app, g.planRunId, { report: g.report });
   saveGeneration(app, g);
   return g.report;

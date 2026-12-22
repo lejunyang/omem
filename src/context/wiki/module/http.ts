@@ -13,6 +13,13 @@ const legacy: Record<string, RouteRule> = {
 
 const rules: Record<string, RouteRule> = {
   "GET /api/wiki/kinds": cap("wiki.view", "list"),
+  "GET /api/wiki/outlines": cap("wiki.view", "list"),
+  "GET /api/wiki/:space/sections": cap("wiki.view", "p.space"),
+  "PUT /api/wiki/:space/sections/:id": s("wiki.write", "p.space"),
+  "DELETE /api/wiki/:space/sections/:id": s("wiki.write", "p.space"),
+  "POST /api/wiki/:space/sections/order": s("wiki.write", "p.space"),
+  "POST /api/wiki/:space/sections/template": s("wiki.write", "p.space"),
+  "POST /api/wiki/:space/sections/derive": s("wiki.write", "p.space"),
   "GET /api/wiki/:space": cap("wiki.view", "p.space"),
   "GET /api/wiki/:space/page/*": cap("wiki.view", "p.space"),
   "PUT /api/wiki/:space/page/*": s("wiki.write", "p.space"),
@@ -41,8 +48,9 @@ export const http: Partial<ModuleManifest> = {
     legacy: Object.keys(legacy),
     rules,
     async register(server, app) {
-      const [pages, distill] = await Promise.all([import("../http/pages.ts"), import("../http/distill.ts")]);
+      const [pages, outline, distill] = await Promise.all([import("../http/pages.ts"), import("../http/outline.ts"), import("../http/distill.ts")]);
       pages.registerWikiRoutes(server, app);
+      outline.registerWikiOutlineRoutes(server, app);
       distill.registerDistillRoutes(server, app);
     },
   },

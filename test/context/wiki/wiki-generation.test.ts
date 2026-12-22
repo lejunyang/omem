@@ -13,7 +13,7 @@ import { importText } from "../../../src/context/sources/import.ts";
 import { generateWiki } from "../../../src/context/wiki/generate.ts";
 import { nominate } from "../../../src/context/wiki/distill.ts";
 import { pageChecks } from "../../../src/context/wiki/verify.ts";
-import { pageExists } from "../../../src/context/wiki/store.ts";
+import { pageExists, writePage } from "../../../src/context/wiki/store.ts";
 import { testApp } from "../../helpers.ts";
 
 const app = testApp();
@@ -26,6 +26,8 @@ addMember(app, "materials", "reader", "reader");
 // The caller can read excluded, but did not include it in this generation.
 addMember(app, "excluded", "reader", "reader");
 importText(app, "materials", { uri: "README.md", text: "项目 A 的示例材料" });
+// 已经有页面的空间直接规划和写作；还没有页面的先交收录提纲（outline/outline-flow.test.ts）。
+writePage(app, "project", "about", { meta: { title: "关于", summary: "" }, body: "项目 A 是示例。" }, { actor: "user" });
 app.config.agents.default = "fake";
 app.config.agents.profiles = [agentProfileSchema.parse({ id: "fake", transport: "acp", command: process.execPath, args: [resolve("test/fake-acp-agent.ts")], env: { FAKE_MODE: "wiki" } })];
 const server = await startServer(app, { port: 0, quiet: true });
