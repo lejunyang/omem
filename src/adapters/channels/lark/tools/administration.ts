@@ -23,7 +23,7 @@ export function registerLarkAdministrationTools() {
         chats
           .map(
             (c) =>
-              `- ${c.chatId} ${c.name}（${CHAT_KIND_LABELS[c.kind]}${c.muted ? "，免打扰" : ""}；采集：${POLICY_LABELS[capturePolicyFor(ctx.app, c)]}）${subs.has(c.chatId) ? ` 已订阅 → 空间 ${subs.get(c.chatId)!.spaceId}` : ""}`,
+              `- ${c.chatId} ${c.name}（${CHAT_KIND_LABELS[c.kind]}${c.muted ? "，免打扰" : ""}；采集：${POLICY_LABELS[capturePolicyFor(ctx.app, c, ctx.larkUserId ?? ctx.userId)]}）${subs.has(c.chatId) ? ` 已订阅 → 空间 ${subs.get(c.chatId)!.spaceId}` : ""}`,
           )
           .join("\n") || "（没有会话）"
       );

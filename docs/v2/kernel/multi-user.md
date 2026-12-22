@@ -516,6 +516,24 @@ connectors:
 - 插件工具里 `ctx.connection("github")` 返回 `{ account, scopes, fetch(path, init) }`。`fetch` 由宿主带上**当前运行用户**的令牌发出，插件拿不到刷新令牌；没有连接时抛出一条看得懂的错误。走 Nango 的提供方，`fetch` 经 Nango Proxy 发出。
 - 采集类插件写材料仍然走宿主的 `upsertSource`，必须给 `origin_key`，目标空间按用户权限校验。
 
+### 成员的采集口径（2026-12-23）
+
+设计见 [capture-privacy.md](../context/capture-privacy.md) 第 2 节和 3.5。判断只有一处：`src/adapters/channels/lark/personal/chats.ts` 的 `capturePolicyFor(app, chat, userId)`，本人、成员、机器人在场的群三条路都用它。
+
+| 谁的采集 | 依据，先命中的算 |
+| --- | --- |
+| 本人 | omem 机器人的私聊恒为 `skip` → 单个会话的设置 → 订阅 → 免打扰 → 按类型 |
+| 成员 | omem 机器人的私聊恒为 `skip` → 免打扰 → 按类型。类型的值是 `users.settings.larkCapture.policies` 盖在实例的 `lark.capture.policies` 上 |
+| 机器人收到的群消息（`bot/group-capture.ts`） | 绑定到团队空间的照旧整群收下并整理；其余按本人的口径，一条消息算一批。`skip` 时 @ 本人的仍收，除非这个会话单独设成 `skip` |
+
+- `skip` 的会话在列表阶段就去掉，不请求消息，也不占“最近 30 个”的名额。例外是他自己的关注在看的群，按 `store` 读。
+- `involved` 看这一批里有没有他说的话、@ 他，或他参与过的话题。成员参与过的话题记在他的游标 `lark_member_cursor:<用户>:<会话>` 的 `topics` 里，最多 200 个。omem 机器人回答时 @ 他不算。
+- 和 omem 机器人的对话：主机器人按列表里的 `p2p_target_id` 认，其他机器人按那里已有的会话认。
+- `larkCapture.group`、`p2p` 默认关；`docs`、`calendar`、`minutes` 默认开。`GET / PUT /api/lark/chat-policies` 读写自己的 `policies`，`PUT /api/auth/connections/lark/capture` 写其余几项。
+- 停用（`disabled_at`）和待批准的账号不采集，按 `activeUser` 判断。
+- 换口径的说明由 `personal/policy-notice.ts` 发：升级后第一轮采集时，对当时开着群聊或单聊采集的成员各发一个提问，`kv` 的 `lark_capture_policies_told` 记下发过，之后不再发。
+- 聊天材料的 `meta.chatMode`、`chatKind` 写明会话类型，历史分页也写。`isPrivateChat` 遇到没写的，按 `lark_cursors` 里采集时记下的类型认。没采过就要回溯的会话，先用 `im chats get` 问一次。
+
 ### 文档采集的范围（2026-11-24）
 
 - 每人一份：`users.settings.larkCapture.docs`（成员读不读最近打开的文档；没设过按打开算，和这项出现之前一样）和 `larkDocs`（`skipLibrary`、`exclude`）。本人的总开关仍是 `lark.capture.recentDocs`，不再管成员的。

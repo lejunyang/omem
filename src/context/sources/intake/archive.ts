@@ -17,6 +17,7 @@ import { getSource, purgeSource, sourceText, type UpsertInput } from "../store.t
 import { vectorIndex } from "../../search/vectors/vectors.ts";
 import { kbHomeFor, pinned } from "./kb-home.ts";
 import { memberHomingOn, memberOfSpace, promotable } from "./member-homing.ts";
+import { storedChannelSemantics } from "../../../kernel/channels/stored-semantics.ts";
 
 export const ARCHIVE_FIELDS = { kind: "材料类型", title: "标题 / 群名", uri: "网址 / 路径", text: "正文", channel: "采集渠道", "meta.wikiSpaceName": "知识库名称", "meta.wikiParentTitle": "所在目录", "meta.wikiPath": "上级目录路径" } as const;
 export const ARCHIVE_FIELD_HELP: Record<keyof typeof ARCHIVE_FIELDS, string> = {
@@ -123,8 +124,14 @@ function matchedRule(app: App, input: UpsertInput) {
  * A one-to-one chat (with a colleague, a bot, the assistant). It never leaves the space it is in by
  * inference: what two people said in private does not become readable to a business space's members
  * because a model found it on topic. Only the owner moves one (by hand, a chat binding or a rule).
+ * Material stored without its kind of chat goes by what capture recorded about the chat.
  */
-export const isPrivateChat = (s: { kind: string; meta?: Record<string, unknown> | null }) => s.kind === "chat" && (s.meta?.chatKind === "p2p" || s.meta?.chatMode === "p2p");
+export function isPrivateChat(app: App, s: { kind: string; meta?: Record<string, unknown> | null }) {
+  if (s.kind !== "chat") return false;
+  const { chatKind, chatMode, chatId } = s.meta ?? {};
+  if (chatKind || chatMode) return chatKind === "p2p" || chatMode === "p2p";
+  return typeof chatId === "string" && storedChannelSemantics("lark")?.capturedGroup(app, chatId) === false;
+}
 export const PRIVATE_CHAT_REASON = "私聊留在原处，只由本人手动归档";
 
 export function prepareArchive(app: App, input: UpsertInput): { input: UpsertInput; mode: Route["mode"]; reason: string; ruleId?: string; origin: string; sourceId?: string; decided?: boolean } | null {
@@ -164,7 +171,7 @@ export function prepareArchive(app: App, input: UpsertInput): { input: UpsertInp
     getSpace(app, rule.target);
     return { sourceId: found?.id, input: { ...input, spaceId: rule.target }, mode: "rule", reason: `归档规则：${rule.name}`, ruleId: rule.id, origin };
   }
-  if (isPrivateChat(input)) return { sourceId: found?.id, input: { ...input, spaceId: found?.space_id ?? input.spaceId }, mode: prev?.mode === "ai" ? "ai" : "fallback", reason: prev?.mode === "ai" ? prev.reason : PRIVATE_CHAT_REASON, origin, decided: true };
+  if (isPrivateChat(app, input)) return { sourceId: found?.id, input: { ...input, spaceId: found?.space_id ?? input.spaceId }, mode: prev?.mode === "ai" ? "ai" : "fallback", reason: prev?.mode === "ai" ? prev.reason : PRIVATE_CHAT_REASON, origin, decided: true };
   if (prev?.mode === "ai") return { sourceId: found?.id, input: { ...input, spaceId: found!.space_id }, mode: "ai", reason: prev.reason, origin };
   // A conversation is judged as a whole: new messages appended to a chat the archivist already
   // kept in personal, and history pages of a chat already judged, follow that judgement instead of

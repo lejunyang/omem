@@ -3,7 +3,8 @@ import { larkConfig } from "../module/config.ts";
 import type { App } from "../../../../core/app.ts";
 import { all, one } from "../../../../core/db.ts";
 import { HttpError } from "../../../../core/util.ts";
-import { persistChatMessages, type LarkMessage } from "../messages/lark-messages.ts";
+import { groupForm, persistChatMessages, type LarkMessage } from "../messages/lark-messages.ts";
+import { larkPrivateChat } from "../messages/lark-send.ts";
 import { chatSpace } from "../lark-personal.ts";
 
 /**
@@ -80,7 +81,7 @@ export async function readChatHistory(app: App, client: any, opts: { chatId: str
   if (!messages.length) return { sourceId: null, lines: [], cursor, note: items.length ? undefined : "没有读到更早的消息：可能是群设置不让新成员看进群前的历史" };
   const spaceId = chatRecordSpace(app, opts.chatId);
   const name = one<{ title: string }>(app.db, "select title from sources where uri = ? and deleted_at is null order by captured_at limit 1", `lark:${opts.chatId}`)?.title ?? opts.chatName ?? opts.chatId;
-  const saved = persistChatMessages(app, { chatId: opts.chatId, spaceId, name, messages, owner: larkConfig(app).ownerOpenId || undefined });
+  const saved = persistChatMessages(app, { chatId: opts.chatId, spaceId, name, chat: larkPrivateChat(app, opts.chatId) ? { mode: "p2p", kind: "bot" } : groupForm(app, opts.chatId), messages, owner: larkConfig(app).ownerOpenId || undefined });
   const ids = messages.map((m) => m.message_id);
   // A busy chat's older messages may sit in a source put aside as history (lark-chat-roll.ts): each line
   // is read where it is, and says which source it is in when that is not the live one.

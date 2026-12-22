@@ -7,7 +7,7 @@ import { parseAiCommand } from "../../../../kernel/agent/backends/ai-command.ts"
 import { commandNames, expandShortcut, parseCommand, runCommand } from "../../../../loops/chat/commands.ts";
 import { requireGuestSpec } from "../../../../kernel/agent/prompt/specs.ts";
 import { noteTopicRoot } from "../../../../kernel/agent/host/home.ts";
-import { isApp, persistChatMessages, type LarkMessage } from "../messages/lark-messages.ts";
+import { groupForm, isApp, persistChatMessages, type LarkMessage } from "../messages/lark-messages.ts";
 import { resourceKeys } from "../docs/lark-resource-keys.ts";
 import { queueMention } from "../messages/lark-mentions.ts";
 import { chatSpace } from "../lark-personal.ts";
@@ -58,6 +58,7 @@ import {
 import { larkNotificationOutlet } from "./notifications.ts";
 import { registerBotReplies } from "./replies.ts";
 import { botResources } from "./resources.ts";
+import { keptOf } from "./group-capture.ts";
 import { botRuleMessage, emitMemberAdded } from "./rule-events.ts";
 import { groupUserCount } from "../../../../kernel/channels/events.ts";
 
@@ -192,6 +193,7 @@ export async function setupLarkBot(app: App, ref: BotRef, client: any) {
   const lastCapture = new Map<string, string>();
   const groupSpace = (chatId: string) => chatSpace(app, "lark", chatId);
   const captureGroup = (m: Inbound) => {
+    const kept = keptOf(app, m, ownerOpenId());
     const spaceId = groupSpace(m.chatId);
     const uri = `lark:${m.chatId}`;
     const before = findSourceByUri(app, spaceId, uri);
@@ -201,12 +203,15 @@ export async function setupLarkBot(app: App, ref: BotRef, client: any) {
     const message: LarkMessage = { message_id: m.messageId, chat_id: m.chatId, msg_type: m.type ?? "text",
       content, raw_content: m.raw, create_time: m.createTime, thread_id: m.topicId, parent_id: m.parentId, root_id: m.rootId,
       sender: { id: m.senderId, name: m.senderName, sender_type: m.fromApp ? "app" : "user" }, mentions: m.mentions.map(id => ({ id })) };
-    const r = persistChatMessages(app, { chatId: m.chatId, spaceId, name: before?.title ?? groupName(m.chatId), messages: [message], owner: ownerOpenId() });
-    if (!r.id) return;
-    lastCapture.set(m.messageId, r.id);
+    const r = kept.store ? persistChatMessages(app, { chatId: m.chatId, spaceId, name: before?.title ?? groupName(m.chatId), chat: groupForm(app, m.chatId), messages: [message], owner: ownerOpenId() }) : null;
+    if (r) {
+      if (!r.id) return;
+      lastCapture.set(m.messageId, r.id);
+    }
     // Someone @-ing the owner here: triaged, maybe handled, before the owner is told (lark-mentions.ts); an @ of the bot is the bot's to answer.
-    if (!m.mentions.includes(botOpenId ?? "")) queueMention(app, { id: m.chatId, name: before?.title ?? groupName(m.chatId), kind: "group" }, [message], ownerOpenId());
-    if (r.status === "unchanged") return;
+    // It cites the stored line, so a message not kept is not one it takes; the owner's own words still settle the drafts waiting there.
+    if ((r || m.senderId === ownerOpenId()) && !m.mentions.includes(botOpenId ?? "")) queueMention(app, { id: m.chatId, name: before?.title ?? groupName(m.chatId), kind: "group" }, [message], ownerOpenId());
+    if (!r?.id || r.status === "unchanged" || !kept.ingest) return;
     scheduleIngest(app, spaceId, [r.id], "", { origin: "飞书群新消息" });
   };
 
@@ -627,7 +632,7 @@ export async function setupLarkBot(app: App, ref: BotRef, client: any) {
     } catch {}
   };
 
-  const { saveResource, learnPeopleFromEvent, replyImages } = botResources(app, client, { cfg, groupName, groupSpace, botOpenId, extra });
+  const { saveResource, learnPeopleFromEvent, replyImages } = botResources(app, client, { cfg, groupName, groupSpace, botOpenId, extra, kept: (m) => keptOf(app, m, ownerOpenId()) });
 
   /** Everything after the acknowledgement: names, quotes and the turn may take seconds. */
   const processEvent = async (data: any) => {

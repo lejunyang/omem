@@ -1,5 +1,5 @@
 import { larkMaterialRecalled } from "../messages/recall-material.ts";
-import { isApp, persistChatMessages } from "../messages/lark-messages.ts";
+import { groupForm, isApp, persistChatMessages } from "../messages/lark-messages.ts";
 import { resourceKeys } from "../docs/lark-resource-keys.ts";
 import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -10,15 +10,19 @@ import { one } from "../../../../core/db.ts";
 import { importCapturedFile, keepOriginal, needsDocumentConversion } from "../../../../context/sources/import.ts";
 import type { Inbound } from "./messages.ts";
 
-export function botResources(app: App, client: any, { cfg, groupName, groupSpace, botOpenId, extra }: {
+export function botResources(app: App, client: any, { cfg, groupName, groupSpace, botOpenId, extra, kept }: {
   cfg: { defaultSpace: string };
   groupName: (chatId: string) => string;
   groupSpace: (chatId: string) => string;
   botOpenId: string | null;
   extra: { id: string } | null;
+  /** What is kept of a group's message (group-capture.ts). */
+  kept: (m: Inbound) => { store: boolean; ingest: boolean };
 }) {
   /**
-   * Images and files sent to the bot (or in its groups) become sources; the ingest role reads them.
+   * Images and files sent to the bot (or in its groups) become sources; the ingest role reads them. In a
+   * group whose message is only stored they are kept for whoever asks about them; one that needs converting stays
+   * the original file, since converting it ends in 整理.
    * `inline`: an image inside a rich-text message, saved under the address `lark_message_file` gives it
    * (lark-message-files.ts), so reading it later finds this one.
    */
@@ -26,6 +30,8 @@ export function botResources(app: App, client: any, { cfg, groupName, groupSpace
     const c = inline ? {} : (JSON.parse(msg.content || "{}") as { image_key?: string; file_key?: string; file_name?: string });
     const key = inline ?? c.file_key ?? c.image_key;
     if (!key || larkMaterialRecalled(app, m.chatId, m.messageId)) return;
+    const { store, ingest } = m.chatType === "group" ? kept(m) : { store: true, ingest: true };
+    if (!store) return;
     if (m.chatType === "group" && one(app.db, "select 1 from lark_messages m,json_each(m.resources) r where m.chat_id=? and m.message_id=? and r.key=?", m.chatId, m.messageId, key)) return;
     const dir = await mkdtemp(join(tmpdir(), "omem-lark-"));
     try {
@@ -37,13 +43,13 @@ export function botResources(app: App, client: any, { cfg, groupName, groupSpace
       if (larkMaterialRecalled(app, m.chatId, m.messageId)) return;
       const spaceId = m.chatType === "group" ? groupSpace(m.chatId) : cfg.defaultSpace;
       const stored = keepOriginal(app, file);
-      const deferred = m.chatType === "group" && needsDocumentConversion(file);
-      const r = deferred ? null : await importCapturedFile(app, spaceId, file, inline ? `lark:${m.chatId}/${msg.message_id}/${key}/${key}` : `lark:${m.chatId}/${name}`);
+      const converts = m.chatType === "group" && needsDocumentConversion(file), deferred = converts && ingest;
+      const r = converts ? null : await importCapturedFile(app, spaceId, file, inline ? `lark:${m.chatId}/${msg.message_id}/${key}/${key}` : `lark:${m.chatId}/${name}`);
       if (larkMaterialRecalled(app, m.chatId, m.messageId)) return;
       if (m.chatType === "group") {
-        persistChatMessages(app, { chatId: m.chatId, spaceId, name: groupName(m.chatId), messages: [{ message_id: m.messageId, chat_id: m.chatId, msg_type: m.type ?? "file", content: m.text, raw_content: m.raw, create_time: m.createTime, thread_id: m.topicId, parent_id: m.parentId, root_id: m.rootId, sender: { id: m.senderId, name: m.senderName, sender_type: m.fromApp ? "app" : "user" } }], resources: new Map([[m.messageId, { [key]: { type, sourceId: r?.id, file: stored, name, ...(deferred ? { parse: { status: "pending" as const } } : {}) } }]]) });
+        persistChatMessages(app, { chatId: m.chatId, spaceId, name: groupName(m.chatId), chat: groupForm(app, m.chatId), messages: [{ message_id: m.messageId, chat_id: m.chatId, msg_type: m.type ?? "file", content: m.text, raw_content: m.raw, create_time: m.createTime, thread_id: m.topicId, parent_id: m.parentId, root_id: m.rootId, sender: { id: m.senderId, name: m.senderName, sender_type: m.fromApp ? "app" : "user" } }], resources: new Map([[m.messageId, { [key]: { type, sourceId: r?.id, file: stored, name, ...(deferred ? { parse: { status: "pending" as const } } : {}) } }]]) });
       }
-      if (r && r.status !== "unchanged") scheduleIngest(app, spaceId, [r.id], `飞书${m.chatType === "group" ? "群" : "私聊"}附件`);
+      if (ingest && r && r.status !== "unchanged") scheduleIngest(app, spaceId, [r.id], `飞书${m.chatType === "group" ? "群" : "私聊"}附件`);
     } finally {
       await rm(dir, { recursive: true, force: true });
     }

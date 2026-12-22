@@ -13,7 +13,8 @@ const peers = {
       schema: z.object({ pages: z.number().int().min(1).max(10).default(1) }),
       run: async (app, a) => {
         const m = await import("../lark-personal.ts");
-        return (await m.listLarkChats(app, a.pages)).map((c) => ({ ...c, policy: m.capturePolicyFor(app, c) }));
+        const { userId } = (await import("../../../../kernel/identity/space-jobs.ts")).hostAccount(app);
+        return (await m.listLarkChats(app, a.pages)).map((c) => ({ ...c, policy: m.capturePolicyFor(app, c, userId) }));
       },
     },
     "lark-captured": { description: "采集过的会话及状态", schema: z.object({}), run: async (app) => (await import("../lark-personal.ts")).capturedChats(app) },
