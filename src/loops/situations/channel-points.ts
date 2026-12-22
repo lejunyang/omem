@@ -11,10 +11,13 @@ export type SituationChats = {
   channel: string;
   /** Addressing on an already captured message, with no remote fetch. */
   audience?(app: App, chatId: string, messageId: string): { mentions: string[]; mentionsOwner: boolean; mentionsBot: boolean;
-    fromOwner: boolean; topicId?: string | null; parentId?: string | null; rootId?: string | null; at: number } | null;
+    fromOwner: boolean; senderId?: string | null; topicId?: string | null; parentId?: string | null; rootId?: string | null; at: number } | null;
   /** Resolve an explicit @ in its original id space. Ambiguity must leave the message alone. */
   recipient?(app: App, id: string, source: "bot" | "capture"): { userId: string; address: string; aliases: string[] } | null;
   firstInTopic?(app: App, chatId: string, topicId: string, since: number, until: number): string | undefined;
+  /** Who this sender was last talking with in the group's main stream before `at`: they @-ed someone or were @-ed
+   * together with someone. `owner`: with the owner or the bot, or the owner has spoken there since. */
+  lastExchange?(app: App, chatId: string, senderId: string, since: number, at: number): { at: number; owner: boolean } | undefined;
   replied?(app: App, chatId: string, topicId: string | null, after: number, aliases: string[], activeSince: number): boolean;
   readChat(app: App, userId: string, chatId: string): Promise<string>;
   resolvePeople?(app: App, people: string[], chatId?: string): Promise<{ id: string; name: string; ids: string[] }[]>;
@@ -27,5 +30,8 @@ export type SituationChats = {
 declare module "../../kernel/modules/extension-points.ts" {
   interface ExtensionPoints { situationChats: SituationChats }
 }
+
+/** An @ of everyone names nobody in particular. */
+export const broadcast = (id: string) => ["all", "@all", "@_all"].includes(id);
 
 export const situationChats = (channel: string): SituationChats | null => extensions("situationChats").find(h => h.channel === channel) ?? null;

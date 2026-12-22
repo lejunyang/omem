@@ -37,7 +37,7 @@ omem 里每个会话（飞书群、群里的话题、私聊、网页对话）是
 
 从运行排队（`created_at`）之后算，去掉已经交给它看过的（`output.awareness.seen`）：
 
-- 范围里的飞书群（和话题）里本人发的消息（`lark_messages.sender_kind = 'owner'`）；
+- 范围里的飞书群（和话题）里本人发的消息（`writtenBy`：实例本人看 `lark_messages.sender_kind = 'owner'`，为成员做的运行按成员自己的 id）；
 - 本人回复了触发它的消息（`parent_id` 是范围里的消息 id），不论在哪个话题；
 - 范围里的会话里本人的话（`messages` 里本人的 user 消息，不含群里别人的发言、访客、唤醒说明、斜杠命令、Agent 报告，也不含这个运行自己答的和被并进来的）；
 - 运行碰过的事项关联的其他会话和群里本人的话（第 4 节）。

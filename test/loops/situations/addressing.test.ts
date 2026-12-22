@@ -9,6 +9,7 @@ import { dispatchRuleEvent, eventFromRow, replyCandidates } from "../../../src/l
 import type { RuleEvent } from "../../../src/loops/rules/types.ts";
 import { leaveToOthers, otherTarget } from "../../../src/loops/situations/addressing.ts";
 import { listSituations, routeSituation } from "../../../src/loops/situations/instances.ts";
+import { situationPrompt } from "../../../src/loops/situations/prompt.ts";
 import { saveSituation, situationRuleId } from "../../../src/loops/situations/settings.ts";
 
 const chat = { id: "oc_demo", name: "项目 A", kind: "group" } as const;
@@ -96,6 +97,66 @@ describe("按群跟进先看问题在找谁", () => {
     run(app.db, "insert into lark_messages(message_id,chat_id,thread_id,create_ms) values(?,?,?,?)", "om_late", chat.id, "topic", at);
     expect(leaveToOthers(app, c, signal("om_again"))).toBe(true);
     expect(leaveToOthers(app, c, signal("om_else", [], { topicId: "new" }))).toBe(false);
+  });
+
+  it("主消息流里不带 @ 的话，接着说话人上一次的往来：同事之间的不找本人，新来的人提问照旧", async () => {
+    const { app, at, c, signal } = await setup();
+    let n = 0;
+    const said = (sender: string, mentions: string[], minutes: number, kind = "user", thread: string | null = null) =>
+      run(app.db, "insert into lark_messages(message_id,chat_id,thread_id,sender_id,sender_kind,mentions,create_ms) values(?,?,?,?,?,?,?)",
+        `om_said_${++n}`, chat.id, thread, sender, kind, JSON.stringify(mentions.map(id => ({ id }))), at + minutes * 60_000);
+    const from = (id: string, minutes: number, extra: Partial<RuleEvent["message"]> = {}) =>
+      ({ ...signal("om_flat_" + ++n, [], { topicId: null, ...extra }), sender: { kind: "user" as const, id, name: "小王" }, at: new Date(at + minutes * 60_000).toISOString() });
+    const left = (id: string, minutes: number, extra?: Partial<RuleEvent["message"]>) => leaveToOthers(app, c, from(id, minutes, extra));
+
+    expect(left("ou_asker", 0)).toBe(false);
+    said("ou_asker", ["ou_zhou"], 1);
+    // The asker adds a detail, the colleague answers (seen under the other id space too); someone new asks.
+    run(app.db, "insert into lark_people(name,bot_open_id,cli_open_id,updated_at) values('小周','ou_zhou','ou_zhou_cli',?)", new Date(at).toISOString());
+    expect(left("ou_asker", 2)).toBe(true);
+    expect(left("ou_zhou", 2)).toBe(true);
+    expect(left("ou_zhou_cli", 2)).toBe(true);
+    expect(left("ou_new", 2)).toBe(false);
+    // Another topic says nothing about the main stream, nor the main stream about a topic.
+    said("ou_new", ["ou_zhou"], 2, "user", "elsewhere");
+    expect(left("ou_new", 3)).toBe(false);
+    expect(left("ou_asker", 3, { topicId: "fresh" })).toBe(false);
+    // Past the window, or before it happened.
+    expect(left("ou_asker", 32)).toBe(false);
+    expect(left("ou_asker", 0.5)).toBe(false);
+    // The owner is asked, or speaks up: theirs again until the next exchange between others.
+    said("ou_asker", ["ou_self"], 4);
+    expect(left("ou_asker", 5)).toBe(false);
+    said("ou_zhou", ["ou_asker"], 6);
+    expect(left("ou_asker", 7)).toBe(true);
+    said("ou_self", [], 8, "owner");
+    expect(left("ou_asker", 9)).toBe(false);
+  });
+
+  it("值班卡点名了提单人和当班的人，提单人接着说不找本人；只点了一个人、点了本人的不算别人在处理", async () => {
+    const { app, at, c, signal } = await setup();
+    const card = (id: string, mentions: string[], minutes: number) => run(app.db,
+      "insert into lark_messages(message_id,chat_id,sender_id,sender_kind,mentions,create_ms) values(?,?,'cli_duty','app',?,?)", id, chat.id, JSON.stringify(mentions.map(id => ({ id }))), at + minutes * 60_000);
+    const left = (minutes: number) => leaveToOthers(app, c, { ...signal("om_detail", [], { topicId: null }), at: new Date(at + minutes * 60_000).toISOString() });
+    card("om_card_1", ["ou_asker"], 0);
+    expect(left(1)).toBe(false);
+    card("om_card_2", ["ou_asker", "ou_zhou"], 2);
+    expect(left(3)).toBe(true);
+    card("om_card_3", ["ou_asker", "ou_zhou", "ou_self"], 4);
+    expect(left(5)).toBe(false);
+  });
+
+  it("同事之间的往来，助手后来想回其中不带 @ 的一条也不替本人起草；提示先认清谁在处理", async () => {
+    const { app, at, c, signal, rounds, route } = await setup();
+    await route(signal("om_own", ["ou_self"]));
+    for (const [id, sender, mentions, minutes] of [["om_ask", "ou_asker", ["ou_zhou"], 1], ["om_answer", "ou_zhou", [], 2], ["om_stranger", "ou_new", [], 3]] as const)
+      run(app.db, "insert into lark_messages(message_id,chat_id,sender_id,mentions,create_ms) values(?,?,?,?,?)", id, chat.id, sender, JSON.stringify(mentions.map(id => ({ id }))), at + minutes * 60_000);
+    expect(otherTarget(app, c.id, chat.id, "om_answer")).toBe(true);
+    expect(otherTarget(app, c.id, chat.id, "om_stranger")).toBe(false);
+    const [i] = rounds();
+    expect(situationPrompt(app, i, "新线索", false, true)).toContain("先认清这一次是谁在处理");
+    run(app.db, "update listen_contexts set settings=json_set(settings,'$.knobs.othersAsks','handle') where id=?", c.id);
+    expect(situationPrompt(app, i, "新线索", false, true)).not.toContain("先认清这一次是谁在处理");
   });
 
   it("已绑定群后来找别人的消息不并入，旧版本留下的无关草稿在启动时失效", async () => {

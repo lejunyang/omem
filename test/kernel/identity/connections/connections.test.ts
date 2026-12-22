@@ -13,7 +13,7 @@ import { setAuthFetchForTests } from "../../../../src/kernel/identity/connection
 import { findConnection, storeConnection } from "../../../../src/kernel/identity/vault.ts";
 import { larkCli, LarkScopeError, setLarkCliForTests } from "../../../../src/adapters/channels/lark/lark-cli.ts";
 import { captureSpace } from "../../../../src/kernel/identity/capture-space.ts";
-import { one, run } from "../../../../src/core/db.ts";
+import { all, one, run } from "../../../../src/core/db.ts";
 import { createSpace } from "../../../../src/core/spaces.ts";
 import { addMember, createUser, linkIdentity } from "../../../../src/core/users.ts";
 import { boot } from "../../../../src/main.ts";
@@ -747,6 +747,10 @@ describe("connections", async () => {
     expect(text("proj-b", "lark:oc_proj")).toContain("老板（本人）:");
     expect(text("personal-ann", "lark:oc_own")).toContain("小安（本人）:");
     expect(text("personal-ann", "lark:oc_own")).not.toContain("老板（本人）");
+    // One row serves every copy: there only the owner's own words are the owner's, in either space.
+    expect(all(app.db, "select message_id id, sender_kind kind from lark_messages where chat_id in ('oc_proj','oc_own') order by message_id")).toEqual([
+      { id: "oc_own_1", kind: "user" }, { id: "oc_own_2", kind: "owner" }, { id: "oc_proj_1", kind: "user" }, { id: "oc_proj_2", kind: "owner" },
+    ]);
   });
 
   it("captures someone's chat into a space they may capture into, else their own", () => {

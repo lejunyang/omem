@@ -82,8 +82,10 @@ async function captureChats(app: App, userId: string, touched: Map<string, Set<s
       if (fresh.length) {
         const spaceId = captureSpace(app, "lark", chat.chat_id, userId);
         // “（本人）” marks whom the space is read for: them in their own space, the owner in a team space.
-        const self = spaceId === personalSpaceId(userId) ? me : larkConfig(app).ownerOpenId || undefined;
-        const r = persistChatMessages(app, { chatId: chat.chat_id, spaceId, name: chat.name || chat.chat_id, messages: fresh, owner: self, userId });
+        // The message row is shared by every copy: there only the owner's own messages are the owner's.
+        const owner = larkConfig(app).ownerOpenId || undefined;
+        const self = spaceId === personalSpaceId(userId) ? me ?? "" : owner;
+        const r = persistChatMessages(app, { chatId: chat.chat_id, spaceId, name: chat.name || chat.chat_id, messages: fresh, owner, self, userId });
         if (r.id && r.status !== "unchanged") touched.set(spaceId, (touched.get(spaceId) ?? new Set()).add(r.id));
         // A chat put aside at a new month (lark-chat-roll.ts) got its last lines in this batch too.
         for (const id of r.written) touched.set(spaceId, (touched.get(spaceId) ?? new Set()).add(id));
