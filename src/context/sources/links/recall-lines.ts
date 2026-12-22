@@ -59,6 +59,15 @@ export function invalidateRecalledLines(app: App, id: string, space: string, lin
     if (allWithdrawn(refs)) run(app.db, "update memories set status='retracted', valid_to=?, updated_at=?, content = content || ? where id=? and status='active'",
       at, at, "\n（撤回原因：引用的原消息已撤回）", m.id);
   }
+  // An item (task or line) citing these lines keeps its own words; its timeline says what to look at again.
+  for (const it of all<{ id: string; source_refs: string }>(app.db,
+    "select id, source_refs from items where cast(source_refs as text) like ? escape '!'", needle)) {
+    const hits = json<string[]>(it.source_refs, []).map(parseLineRef).filter(ref => ref?.sourceId === id && hit(ref.from, ref.to));
+    if (!hits.length) continue;
+    const text = `引用的聊天材料第 ${hits.map(r => r!.from === r!.to ? r!.from : `${r!.from}-${r!.to}`).join("、")} 行有消息已撤回，相关内容需要复核`;
+    if (!all(app.db, "select 1 from item_events where item_id=? and actor='host:source-recall' and text=?", it.id, text).length)
+      run(app.db, "insert into item_events(item_id,at,kind,text,source_refs,actor) values(?,?,'note',?,'[]','host:source-recall')", it.id, at, text);
+  }
   // A nomination still waiting to be written from withdrawn messages alone is not written.
   for (const n of all<{ id: string; refs: string }>(app.db,
     "select id, refs from distill_nominations where status in ('pending','owner') and cast(refs as text) like ? escape '!'", needle)) {

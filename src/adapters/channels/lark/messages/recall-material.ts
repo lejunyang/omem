@@ -106,8 +106,10 @@ function retireAttachments(app: App, chatId: string, messageId: string) {
   for (const id of ids) {
     const s = one<{ space_id: string }>(app.db, "select space_id from sources where id=? and deleted_at is null", id);
     if (!s) continue;
-    const shared = one(app.db, `select 1 from lark_messages m, json_each(m.resources) r
-      where not (m.chat_id=? and m.message_id=?) and json_extract(r.value,'$.sourceId')=? limit 1`, chatId, messageId, id);
+    const shared = all<{ chat_id: string; message_id: string; resources: string }>(app.db,
+      "select chat_id, message_id, resources from lark_messages where cast(resources as text) like ? escape '!'", `%${id.replace(/[!_%]/g, "!$&")}%`)
+      .some(m => !(m.chat_id === chatId && m.message_id === messageId) &&
+        Object.values(json<Record<string, { sourceId?: string }>>(m.resources, {})).some(r => r?.sourceId === id));
     if (shared) continue;
     deleteSourceInTransaction(app, id);
     run(app.db, "update cite_anchors set quote='', quote_hash='', snapshot=null where source_id=?", id);
@@ -121,7 +123,10 @@ function retireAttachments(app: App, chatId: string, messageId: string) {
  * Later turns of that conversation read it back, so it gets the same placeholder as the material.
  */
 function scrubConversation(app: App, chatId: string, messageId: string) {
-  run(app.db, `update messages set text=? where role='user' and text!=? and json_extract(meta,'$.externalId')=?
+  const rows = all<{ id: string; meta: string }>(app.db, `select id, meta from messages where role='user' and text!=?
+    and cast(meta as text) like ? escape '!'
     and conversation_id in (select id from conversations where external_id=? or substr(external_id,1,?)=?)`,
-    RECALLED, RECALLED, messageId, chatId, chatId.length + 1, chatId + "#");
+    RECALLED, `%${messageId.replace(/[!_%]/g, "!$&")}%`, chatId, chatId.length + 1, chatId + "#");
+  for (const r of rows) if (json<{ externalId?: unknown }>(r.meta, {}).externalId === messageId)
+    run(app.db, "update messages set text=? where id=?", RECALLED, r.id);
 }
