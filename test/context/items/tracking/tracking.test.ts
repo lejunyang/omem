@@ -18,7 +18,7 @@ import { assistDue } from "../../../../src/loops/intake/listen-assist.ts";
 import { setItemListening } from "../../../../src/loops/intake/listen-items.ts";
 import { closeVault } from "../../../../src/kernel/identity/vault.ts";
 import { attachObject, itemObjects, pollObjects } from "../../../../src/loops/flows/plugins/objects.ts";
-import { breakTickets, installDemo, RELEASE, reads, releaseUrl, removeDemo, setRelease, setStory, signIn, signOut, STORIES, STORY, storyUrl } from "../../../fixtures/demo-delivery.ts";
+import { breakTickets, buildUrl, installDemo, RELEASE, reads, releaseUrl, removeDemo, setBuild, setRelease, setStory, signIn, signOut, STORIES, STORY, storyUrl } from "../../../fixtures/demo-delivery.ts";
 import { testApp } from "../../../helpers.ts";
 
 vi.setConfig({ testTimeout: 60_000, hookTimeout: 60_000 });
@@ -105,9 +105,32 @@ describe("外部单子照原样显示", () => {
     await syncTeamTarget(app, source()); await pollObjects(app);
     expect(trackingOverview(app, "team", "outsider").rows).toEqual([]);
     expect(trackingOverview(app, "team", "wang").rows).toHaveLength(2);
-    // 没有“看事项”的只看到自己的。
+  });
+  it("没有“看事项”的人也看得到团队的单子，只有外部系统里的内容：事项说明、改过的标题、手动挂上的对象、绑的群都不给，也不能打开", async () => {
+    setRelease(app, "R-1", { title: "一月第一版" }); setBuild(app, "D-1", { title: "不相干的开发单" });
+    await syncTeamTarget(app, source()); await pollObjects(app);
+    for (const user of ["lead", "lin"]) signIn(app, user);
+    await attachObject(app, itemOf("S-1"), releaseUrl("R-1"), "lin");
+    await attachObject(app, itemOf("S-1"), buildUrl("D-1"), "lin");
+    upsertItem(app, itemOf("S-1"), { title: "小林自己改的标题", detail: "只写给组里看的说明", dueAt: "2026-12-29T10:00:00.000Z" }, "user");
+    // 不是团队订阅来的事项，手动挂了一张单子。
+    const other = upsertItem(app, undefined, { title: "小林自己的事", spaceId: "team", userId: "lin" }, "user");
+    await attachObject(app, other.id, buildUrl("D-1"), "lin");
+    createUser(app, { id: "manager", name: "小赵" }); addMember(app, "team", "manager", "manager");
+    addMember(app, "team", "wang", "editor");
+    for (const user of ["manager", "wang"]) {
+      const { rows } = trackingOverview(app, "team", user);
+      expect(rows.map(r => [r.item.title, r.item.canOpen, r.owner?.name ?? null])).toEqual([["客户端改版", false, null], ["列表页导出", false, "小林"]]);
+      expect(rows[1]).toMatchObject({
+        item: { status: null, dueAt: null, parentId: null },
+        objects: [{ key: "S-1", link: storyUrl("S-1"), dueAt: "2026-12-30", chats: [], stages: [{ label: "前端开发" }, { label: "后端开发" }], links: [{ key: "R-1", kindLabel: "发布单", status: { label: "发布中", final: false } }] }],
+      });
+      expect(JSON.stringify(rows)).not.toMatch(/小林自己|只写给组里|不相干|导出需求群/);
+    }
+    // 事项是自己的，照旧看全；别人的照旧只看单子。
     addMember(app, "team", "lin", "editor");
-    expect(trackingOverview(app, "team", "lin").rows.map(r => r.owner.id)).toEqual(["lin"]);
+    const mine = trackingOverview(app, "team", "lin").rows;
+    expect(mine.map(r => [r.item.title, r.item.canOpen, r.objects.length])).toEqual([["小林自己的事", true, 1], ["客户端改版", false, 1], ["小林自己改的标题", true, 3]]);
   });
 });
 

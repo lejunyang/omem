@@ -15,10 +15,13 @@ export const personOf = (assignee: ExternalItem["assignee"]): PluginPerson | nul
   !assignee ? null : typeof assignee === "string" ? { id: assignee } : assignee;
 export const personName = (p: PluginPerson) => p.name ?? p.id;
 
+/** 进得去这个空间的人：外部账号只对应到他们。 */
+const membersOf = (app: App, spaceId: string) => listUsers(app).filter(u => u.kind === "person" && activeUser(u) && can(app, u.id, "space.read", spaceId));
+export const matchChoices = (app: App, spaceId: string) => membersOf(app, spaceId).map(u => ({ id: u.id, name: nameForOthers(app, u.id) }));
+
 /** 这个空间里外部账号是哪位成员：管理者指定的在前，其次按邮箱。只对应进得去这个空间的人。 */
 export function peopleMatcher(app: App, spaceId: string, plugin: string) {
-  const set = trackingOf(app, spaceId).people[plugin] ?? {};
-  const members = listUsers(app).filter(u => u.kind === "person" && activeUser(u) && can(app, u.id, "space.read", spaceId));
+  const set = trackingOf(app, spaceId).people[plugin] ?? {}, members = membersOf(app, spaceId);
   const ids = new Set(members.map(u => u.id));
   const byEmail = new Map(members.flatMap(u => (u.email ? [[u.email, u.id] as const] : [])));
   return (p: PluginPerson): string | null => {
@@ -77,19 +80,30 @@ export function assignOwners(app: App, spaceId: string) {
   }
 }
 
-export type Unmatched = { plugin: string; id: string; name: string; email: string | null; items: number };
-/** 出现在这个空间的外部单子上、还没对应到成员的人，单子多的在前。 */
-export function unmatchedPeople(app: App, spaceId: string): Unmatched[] {
-  const out = new Map<string, Unmatched>(), matchers = new Map<string, Matcher>();
+type TicketPerson = { plugin: string; id: string; name: string; email: string | null; userId: string | null; items: number };
+/** 这个空间的外部单子上出现的负责人，各是哪位成员、有几张单子，单子多的在前。 */
+function ticketPeople(app: App, spaceId: string): TicketPerson[] {
+  const out = new Map<string, TicketPerson>(), matchers = new Map<string, Matcher>();
   const rows = all<{ snapshot: string; provider: string }>(app.db, `select l.snapshot,l.provider from external_item_links l join items i on i.id=l.item_id
     where l.home_space=? and i.space_id=l.home_space and i.status not in ('done','cancelled','expired')`, spaceId);
   for (const r of rows) {
     const plugin = pluginOf(r.provider), p = personOf((JSON.parse(r.snapshot) as ExternalItem).assignee);
+    if (!p) continue;
     if (!matchers.has(plugin)) matchers.set(plugin, peopleMatcher(app, spaceId, plugin));
-    if (!p || matchers.get(plugin)!(p)) continue;
     const key = `${plugin}:${p.id}`, seen = out.get(key);
     if (seen) seen.items++;
-    else out.set(key, { plugin, id: p.id, name: personName(p), email: p.email ?? null, items: 1 });
+    else out.set(key, { plugin, id: p.id, name: personName(p), email: p.email ?? null, userId: matchers.get(plugin)!(p), items: 1 });
   }
   return [...out.values()].sort((a, b) => b.items - a.items || a.id.localeCompare(b.id));
+}
+
+export type Unmatched = Omit<TicketPerson, "userId">;
+/** 出现在这个空间的外部单子上、还没对应到成员的人。 */
+export const unmatchedPeople = (app: App, spaceId: string) => ticketPeople(app, spaceId).filter(p => !p.userId).map(({ userId: _, ...p }): Unmatched => p);
+/** 管理者指定过的对应；账号现在没有单子的也在，名字就用账号。 */
+export function assignedPeople(app: App, spaceId: string) {
+  const seen = ticketPeople(app, spaceId);
+  return Object.entries(trackingOf(app, spaceId).people).flatMap(([plugin, accounts]) => Object.entries(accounts).map(([id, userId]) => ({
+    plugin, id, name: seen.find(p => p.plugin === plugin && p.id === id)?.name ?? id, user: { id: userId, name: nameForOthers(app, userId) },
+  })));
 }

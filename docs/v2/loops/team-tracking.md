@@ -380,7 +380,7 @@ api.requestTiers({
 
 ## 10. 界面在哪里
 
-- **空间页新增“团队跟踪”**：总览（所有需求，按列、级别、提醒、人筛）、设置、待确认的推送。
+- **团队跟踪页 `/tracking/:space`**：总览（所有需求，按列、级别、提醒、人筛）、设置、待确认的推送。从空间设置、空间管理者账号页的“我管理的空间”进；设了来源以后，工作页和事项页上也有入口。
 - **线页**：里程碑进度、每件事项的外部单子，插件可以在这里加一块。
 - **事项页**：外部状态卡（已有），流程上加“改这件事的步骤”，级别可以直接改。
 - **规则 → 流程**：团队流程分组显示，有权限的人能改。
@@ -421,21 +421,36 @@ A1 之前要先在本机用假的外部系统写一个示例插件，带两套�
 
 ## 13. 接口（A1）
 
-模块 `tracking`（`src/context/items/tracking/`），可以在设置里单独关掉。设置类的接口要 `tracking.manage`（空间管理者默认有，自定义角色里可以勾）。进得去空间的人都能打开总览，每件事项再按“看事项”过滤：没有这项权限的只看到自己的，空间管理者也一样。
+模块 `tracking`（`src/context/items/tracking/`，网页在 `web/src/modules/tracking/`），可以在设置里单独关掉。设置类的接口要 `tracking.manage`（空间管理者默认有，自定义角色里可以勾）。
+
+总览给进得去空间的人看，看到多少只在 `overview.ts` 里定：
+
+| 事项 | 有“看事项” | 没有 |
+| --- | --- | --- |
+| 团队订阅带来的单子 | 看全 | 一行：标题、阶段、负责人、日期、外部链接、关联的单子、数据截至几点，都取自外部单子；`item.canOpen` 为假，页面链到外部单子。事项的说明、改过的标题、挂上的别的对象、单子绑的群都不给 |
+| 成员自己挂上对象的、个人订阅带来的 | 看全 | 看不到 |
+
+自己名下的事项照常看全。团队订阅的登录是为团队借的，所以设置里选登录的地方写明“这些单子的标题、阶段、负责人，进得去这个空间的人都能看到”。
 
 | 接口 | 做什么 |
 | --- | --- |
-| `GET /api/tracking/:space` | `columns`、`people`（插件 → 外部账号 → 成员）、`sources`（已订阅的来源，带用谁的登录、谁设的、现在的问题、件数）、`providers`（能订阅的来源，各带能选谁的登录）、`unmatched`（没对应上的人）、`stages`（单子会走到的全部阶段，分列时从这里选） |
-| `PUT /api/tracking/:space` | 改 `columns`、`people`，只动给出的；改了 `people` 马上重算事项归谁。返回同上 |
+| `GET /api/tracking/-/spaces` | 设了来源、自己进得去的空间，工作页和事项页的入口用 |
+| `GET /api/tracking/:space` | `columns`、`people`（插件 → 外部账号 → 成员）、`report`（`{ chatId }`）、`sources`（已订阅的来源，带用谁的登录、谁设的、现在的问题、件数）、`providers`（能订阅的来源，各带能选谁的登录）、`unmatched`（没对应上的人）、`assigned`（手动指定过的）、`members`（能对应到的成员）、`stages`（单子会走到的全部阶段，分列时从这里选）、`changes`（最近 5 次修改） |
+| `PUT /api/tracking/:space` | 改 `columns`、`people`、`report`，只动给出的；改了 `people` 马上重算事项归谁。返回同上 |
+| `GET /api/tracking/:space/chats` | 推送到哪个群：`choices` 是能选的，`current` 是现在选的（`ok`；`hidden` 是别人选的、他看不到的群；`gone` 是机器人已经不在里面）。没接飞书时返回 `null` |
 | `PUT /api/tracking/:space/sources` | `{ provider, target, readBy, enabled? }`，加一个来源或改已有的；同一个空间里 `provider` + `target` 唯一 |
 | `POST /api/tracking/:space/sources/:id/pull` | 现在同步一次 |
 | `GET /api/tracking/:space/overview` | 见下 |
 
-总览每件挂着外部对象的事项一行，刚结束的留 7 天：
+**能选哪些群**（`report-chats.ts`）：先问渠道实例的 `groups()`，得到机器人在里面的群。实例主人能选全部；别人只能选自己也在里面的（`readerChats`），和已经归到这个空间的（`chatBinding`）。别的群连名字都不返回，存的时候按同一条规则核对。这一期只存和显示，推送是 A2。
 
-- `rows[]`：`item`、`owner`、`unmatchedOwner`、`objects[]`、`columns`（归在哪几列）、`readAt`（几个对象里最早的那个，即数据截至几点）、`unreadable`。
-- `objects[]`：`own`（事项就是由它导入的）、`workflow`、`stages[]`（原始的名字、分组、开始时间、负责人、截止，和 `column`）、`people`、`dueAt`、`releaseAt`、`blockers`、`chats`、`links`、`link`、`readAt`、`unreadable: { since, error }`。
+总览每件挂着外部对象的事项一行，刚结束的留 7 天；`hasSources` 说这个空间设没设来源：
+
+- `rows[]`：`item`（带 `canOpen`）、`owner`、`unmatchedOwner`、`stages`、`columns`（归在哪几列）、`objects[]`、`readAt`（几个对象里最早的那个，即数据截至几点）、`unreadable`。团队单子的 `owner` 是单子上的负责人对应到的成员，没写或没对应上为空。
+- `objects[]`：`own`（事项就是由它导入的）、`workflow`、`stages[]`（原始的名字、分组、开始时间、负责人、截止，和 `column`）、`people`、`dueAt`、`releaseAt`、`blockers`、`chats`、`links`、`link`、`readAt`、`unreadable: { since, error }`。`links[]` 的 `status` 是关联的单子也挂在这件事项上时读到的，没挂过为空。
 - `columns[]`：从左到右的列。没配列时按插件给的分组，没有分组就按阶段；配了列以后，没归上的 `column` 是 `other`，`label` 仍是原来的名字。
 - `unassigned[]`：还没归列的阶段，外部系统新加、还没有单子走到的也在里面，`count` 是现在有几张。
 
-一件事项归哪几列只看它自己的那张单子；不是导入来的事项，看挂着的还没结束的对象。改设置和来源写审计 `tracking.settings`、`tracking.source`，留前后的样子。
+一件事项归哪几列只看它自己的那张单子；不是导入来的事项，看挂着的还没结束的对象。
+
+改设置和来源写审计 `tracking.settings`、`tracking.source`，留前后的样子。`changes` 从审计里读，撤回就是把 `before` 照平常的接口写回去；同一处后来又改过的 `undoable` 为假，页面不给撤回。撤回加来源是把它停用，读到的单子留着。

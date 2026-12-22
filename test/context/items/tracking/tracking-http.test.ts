@@ -1,10 +1,13 @@
 import type { FastifyInstance } from "fastify";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import type { App } from "../../../../src/core/app.ts";
-import { all, one } from "../../../../src/core/db.ts";
+import { all, one, run } from "../../../../src/core/db.ts";
 import { createSpace, getSpace } from "../../../../src/core/spaces.ts";
-import { addMember, createApiToken, createUser } from "../../../../src/core/users.ts";
+import { addMember, createApiToken, createUser, linkIdentity } from "../../../../src/core/users.ts";
+import { now } from "../../../../src/core/util.ts";
 import { startServer } from "../../../../src/app/http/server.ts";
+import { setChatSettings } from "../../../../src/kernel/agent/session/threads.ts";
+import { registerChannel } from "../../../../src/kernel/channels/registry.ts";
 import { can, saveRole } from "../../../../src/kernel/identity/permissions.ts";
 import { closeVault } from "../../../../src/kernel/identity/vault.ts";
 import { createHookSecret } from "../../../../src/kernel/modules/plugins/hooks/hooks.ts";
@@ -60,14 +63,23 @@ it("空间管理者设来源、分列和人的对应；编辑和空间外的人�
   expect(getSpace(app, "team").settings).toMatchObject({ autoLint: false, tracking: { columns: [{ name: "在做" }] } });
 });
 
-it("总览：进得去空间就能看，只给他读得到的事项；空间外的人 403", async () => {
+it("总览：空间管理者和普通成员都看得到全部团队单子，打不开的标明；空间外的人 403", async () => {
   signIn(app, "lead");
+  expect((await call("lin", "GET", "/overview")).json()).toMatchObject({ rows: [], hasSources: false });
   setStory(app, "S-1", { title: "甲", assignee: { id: "xiaolin", email: "lin@example.com" } }); setStory(app, "S-2", { title: "乙" });
   const { id } = (await call("lead", "PUT", "/sources", { provider: STORIES, target: "shop", readBy: "lead" })).json();
   await call("lead", "POST", `/sources/${id}/pull`);
   expect((await call("outsider", "GET", "/overview")).statusCode).toBe(403);
-  expect((await call("lin", "GET", "/overview")).json().rows.map((r: { item: { title: string } }) => r.item.title)).toEqual(["甲"]);
-  expect((await server.inject("/api/tracking/team/overview")).json().rows).toHaveLength(2);
+  const seen = async (user: string) => (await call(user, "GET", "/overview")).json().rows.map((r: { item: { title: string; canOpen: boolean } }) => [r.item.title, r.item.canOpen]).sort();
+  expect(await seen("lin")).toEqual([["乙", false], ["甲", true]]);
+  expect(await seen("lead")).toEqual([["乙", true], ["甲", false]]);
+  const whole = (await server.inject("/api/tracking/team/overview")).json();
+  expect(whole.hasSources).toBe(true);
+  expect(whole.rows).toHaveLength(2);
+  // 别的页面的入口：设了来源、他又进得去的空间。
+  const tracked = async (user: string) => (await server.inject({ url: "/api/tracking/-/spaces", headers: as(user) })).json();
+  expect(await tracked("lin")).toEqual([{ id: "team", name: "项目 A" }]);
+  expect(await tracked("outsider")).toEqual([]);
 });
 
 it("tracking.manage 默认给空间管理者，自定义角色里也能勾", () => {
@@ -87,4 +99,51 @@ it("回调带来还没跟的单子：在订阅范围里的进来并马上读到�
   expect((await told("X-1")).statusCode).toBe(200);
   expect(all(app.db, "select i.title, o.status from items i join item_materials m on m.item_id=i.id join flow_objects o on o.id=m.ref")).toEqual([{ title: "新单子", status: "active" }]);
   expect(reads(app).filter(r => Array.isArray(r.what)).map(r => r.what)).toEqual([["S-9"]]);
+});
+
+/** 飞书渠道的替身：机器人在 `groups` 这几个群里。 */
+function fakeLark(groups: { id: string; name: string }[]) {
+  const undo = registerChannel(app, { id: "lark", provider: "lark", label: "飞书", maxLength: 4000, caps: {}, send: async () => null, direct: () => null, groups: async () => groups });
+  undos.push(undo);
+}
+const undos: (() => void)[] = [];
+afterEach(() => { for (const undo of undos.splice(0)) undo(); });
+
+it("推送到哪个群：主人能选机器人在的全部群；管理者只能选自己也在的和归到这个空间的，别的群看不到名字也存不进去", async () => {
+  expect((await call("lead", "GET", "/chats")).json()).toBeNull();
+  const groups = [{ id: "oc_mine", name: "项目 A 开发群" }, { id: "oc_space", name: "项目 A 需求群" }, { id: "oc_other", name: "别组的群" }];
+  fakeLark(groups);
+  linkIdentity(app, "lead", "lark", "ou_lead");
+  run(app.db, "insert into lark_chat_members(chat_id,user_id,listed_at) values('oc_mine','lead',?)", now());
+  setChatSettings(app, "lark", "oc_space", { spaceId: "team" });
+  expect((await call("lin", "GET", "/chats")).statusCode).toBe(403);
+  const options = async (user: string) => (await call(user, "GET", "/chats")).json();
+  expect((await options("lead")).choices.map((c: { id: string }) => c.id).sort()).toEqual(["oc_mine", "oc_space"]);
+  expect((await call("lead", "PUT", "", { report: { chatId: "oc_other" } })).statusCode).toBe(403);
+  expect((await call("lead", "PUT", "", { report: { chatId: "oc_mine" } })).json().report).toEqual({ chatId: "oc_mine" });
+  expect((await options("lead")).current).toEqual({ id: "oc_mine", state: "ok" });
+
+  const owner = (method: "GET" | "PUT", url: string, payload?: object) => server.inject({ method, url: `/api/tracking/team${url}`, ...(payload ? { payload } : {}) });
+  expect((await owner("GET", "/chats")).json().choices).toHaveLength(3);
+  expect((await owner("PUT", "", { report: { chatId: "oc_other" } })).statusCode).toBe(200);
+  expect((await options("lead")).current).toEqual({ id: "oc_other", state: "hidden" });
+  expect((await call("lead", "GET", "/chats")).body).not.toContain("别组的群");
+  // 机器人后来被移出。
+  groups.splice(2, 1);
+  expect((await options("lead")).current).toEqual({ id: "oc_other", state: "gone" });
+});
+
+it("最近的修改带前后的样子；没再改过的能撤回，写回去设置就回到之前", async () => {
+  signIn(app, "lead");
+  const source = { provider: STORIES, target: "shop", readBy: "lead" };
+  await call("lead", "PUT", "/sources", source);
+  await call("lead", "PUT", "", { columns: [{ name: "在做", stages: ["fe"] }] });
+  await call("lead", "PUT", "", { columns: [{ name: "开发", stages: ["fe", "be"] }], people: { demoflow: { xiaolin: "lin" } } });
+  const changes = async () => (await call("lead", "GET", "")).json().changes;
+  const [last, first, added] = await changes();
+  expect([last.undoable, first.undoable, added.undoable]).toEqual([true, false, true]);
+  expect(last).toMatchObject({ kind: "settings", by: { id: "lead", name: "小周" }, before: { columns: [{ name: "在做", stages: ["fe"] }], people: {} } });
+  expect(added).toMatchObject({ kind: "source", before: null, after: { ...source, enabled: true } });
+  expect((await call("lead", "PUT", "", last.before)).json()).toMatchObject({ columns: [{ name: "在做", stages: ["fe"] }], people: {}, assigned: [] });
+  expect((await changes()).map((c: { undoable: boolean }) => c.undoable)).toEqual([true, false, true, true]);
 });
