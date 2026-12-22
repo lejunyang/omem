@@ -259,7 +259,7 @@ function mentions(app: App, userId: string, name: string) {
   // Profile names are local to each person; a rename must not expose another person's skill paths.
   scan(join(lib, "_users"), 6, userId);
   const memories = all<{ id: string; subject: string }>(app.db,
-    "select id, subject from memories where status = 'active' and content like ? escape '\\' order by created_at desc limit 20",
+    "select id, subject from memories where status = 'active' and visibility <> 'private' and content like ? escape '\\' order by created_at desc limit 20",
     `%${name.replace(/[\\%_]/g, (c) => "\\" + c)}%`);
   return { files, memories };
 }

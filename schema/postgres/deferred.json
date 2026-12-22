@@ -1,5 +1,5 @@
 {
-  "sqliteVersion": 301,
+  "sqliteVersion": 315,
   "objects": [
     {
       "name": "chunks_fts",
@@ -786,7 +786,7 @@
       "references": [
         {
           "file": "src/context/sources/intake/archive.ts",
-          "line": 50,
+          "line": 51,
           "static": true
         }
       ]
@@ -2002,7 +2002,7 @@
       "references": [
         {
           "file": "src/context/sources/intake/archive.ts",
-          "line": 271,
+          "line": 276,
           "static": true
         },
         {
@@ -2012,7 +2012,7 @@
         },
         {
           "file": "src/kernel/agent/run/runs.ts",
-          "line": 416,
+          "line": 417,
           "static": false
         },
         {
@@ -2088,7 +2088,7 @@
       "references": [
         {
           "file": "src/kernel/agent/run/runs.ts",
-          "line": 303,
+          "line": 304,
           "static": true
         }
       ]
@@ -2453,7 +2453,7 @@
     },
     {
       "file": "src/kernel/agent/run/runs.ts",
-      "line": 416,
+      "line": 417,
       "sql": "select * from runs q where q.status = 'queued' and json_extract(q.input,'$.boardDevice.mode') is not 'remote' and (q.not_before is null or q.not_before <= ?)\n       and (q.kind != 'wake' or json_extract(q.input, '$.onRunEnd.runId') is null\n         or json_extract(q.input, '$.onRunEnd.expiresAt') <= ?\n         or exists (select 1 from runs target where target.id = json_extract(q.input, '$.onRunEnd.runId') and target.status in ('done','failed','cancelled')))\n       and ${…}\n       and (${…})\n       and (not ${…} or q.user_id is null or q.user_id not in (select value from json_each(?)))\n       and (q.lane is null or not exists (select 1 from runs r where r.lane = q.lane and r.status = 'running'))\n       and (q.lane is null or not exists (select 1 from runs r where r.lane = q.lane and r.status = 'queued'\n         and (r.created_at < q.created_at or (r.created_at = q.created_at and r.rowid < q.rowid))))\n     order by ${…}, q.created_at limit 100"
     },
     {
@@ -2468,32 +2468,32 @@
     },
     {
       "file": "src/kernel/peers/pull-data.ts",
-      "line": 215,
+      "line": 220,
       "sql": "select rowid as _rowid, ${…} from ${…} where rowid > ? order by rowid limit ${…}"
     },
     {
       "file": "src/kernel/peers/pull-data.ts",
-      "line": 388,
+      "line": 395,
       "sql": "select rowid as _rowid, * from ${…} where source_id is not null"
     },
     {
       "file": "src/kernel/peers/pull-data.ts",
-      "line": 392,
+      "line": 399,
       "sql": "update ${…} set line = ?, sync_updated_at = sync_updated_at where rowid = ?"
     },
     {
       "file": "src/kernel/peers/pull-data.ts",
-      "line": 395,
+      "line": 402,
       "sql": "update ${…} set line_start = ?, line_end = ? where rowid = ?"
     },
     {
       "file": "src/kernel/peers/pull-data.ts",
-      "line": 420,
+      "line": 427,
       "sql": "update ${…} set ${…} where rowid = ?"
     },
     {
       "file": "src/kernel/peers/pull-data.ts",
-      "line": 490,
+      "line": 497,
       "sql": "update ${…} set ${…} = ? where rowid = ?"
     },
     {

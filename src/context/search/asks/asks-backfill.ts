@@ -14,9 +14,9 @@ export type AskCandidate = { target: string; spaceId: string; title: string; upd
 export function pendingAsks(app: App, spaceIds: string[] | null) {
   const scope = spaceIds === null ? "" : " and space_id in (select value from json_each(?))";
   const params = spaceIds === null ? [] : [JSON.stringify(spaceIds)];
-  const pages = one<{ n: number }>(app.db, `select count(*) n from pages where asks='[]'${scope}`, ...params)!.n;
+  const pages = one<{ n: number }>(app.db, `select count(*) n from pages where asks='[]' and visibility <> 'private'${scope}`, ...params)!.n;
   const at = now();
-  const memories = one<{ n: number }>(app.db, `select count(*) n from memories where asks='[]' and status='active'
+  const memories = one<{ n: number }>(app.db, `select count(*) n from memories where asks='[]' and status='active' and visibility <> 'private'
     and (valid_from is null or valid_from<=?) and (valid_to is null or valid_to>?)${scope}`, at, at, ...params)!.n;
   return { pages, memories };
 }
@@ -27,12 +27,12 @@ export function askCandidates(app: App, spaceId?: string, exclude: string[] = []
     select 'page:'||p.id target, p.space_id spaceId, p.title, p.updated_at updatedAt,
       coalesce((select sum(n) from page_reads where space_id=p.space_id and slug=p.slug and day >= date('now','-30 day')),0) opened,
       0 cited
-    from pages p where ?=1 and p.asks='[]'
+    from pages p where ?=1 and p.asks='[]' and p.visibility <> 'private'
     union all
     select 'mem:'||m.id, m.space_id, m.subject, m.updated_at,
       (select count(*) from memory_recalls where memory_id=m.id and purpose='answer' and at >= date('now','-30 day')),
       (select count(*) from memory_recalls where memory_id=m.id and purpose='answer' and at >= date('now','-30 day') and used=1)
-    from memories m where ?=1 and m.asks='[]' and m.status='active' and m.kind in ('fact','experience')
+    from memories m where ?=1 and m.asks='[]' and m.status='active' and m.visibility <> 'private' and m.kind in ('fact','experience')
       and (m.valid_to is null or m.valid_to > ?) and (m.valid_from is null or m.valid_from <= ?)
   ) select c.* from candidates c join spaces s on s.id=c.spaceId
     join users u on u.id=s.owner_id and u.status='active' and u.disabled_at is null

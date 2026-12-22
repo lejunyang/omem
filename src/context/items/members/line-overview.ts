@@ -24,12 +24,12 @@ type Row = ItemRow & {
   channel: string | null; settings: string | null; last_message: string | null; answered_at: string | null;
 };
 
-// 只登记了跟进人的 linked 事项不在树上。先按事项汇总时间线，再关联会话，避免事件和会话相乘。
+// 近况和问进度都是给别人看的，谁的“仅私下”事项都不算。只登记了跟进人的 linked 事项不在树上。先按事项汇总时间线，再关联会话，避免事件和会话相乘。
 // 进展沿用事项收尾的人工操作和带来源的记录，排除系统自动跟群等带来源的事件。
 function overviewRows(app: App, lineId: string, forAsk: boolean) {
   return all<Row>(app.db, `with recursive branch(id, depth) as (
       select id, 0 from items where id = ?
-      union all select i.id, b.depth + 1 from items i join branch b on i.parent_id = b.id where i.status <> 'candidate'
+      union all select i.id, b.depth + 1 from items i join branch b on i.parent_id = b.id where i.status <> 'candidate' and i.visibility <> 'private'
     ), progress as (
       select e.item_id, max(e.at) as last_at from item_events e join branch b on b.id = e.item_id
       where e.kind not in ('auto','reminded','reminder-failed','expiry-review') and e.actor not in ('host','system')

@@ -1,6 +1,7 @@
 import type { FastifyInstance, FastifyRequest } from "fastify";
 import { z } from "zod";
 import { audit, can } from "../../../kernel/identity/permissions.ts";
+import { privateFilter } from "../../../kernel/identity/visibility/private.ts";
 import { requireOpenClass } from "../../../kernel/modules/context-classes.ts";
 import type { App } from "../../../core/app.ts";
 import { all, one, run, setKv } from "../../../core/db.ts";
@@ -77,13 +78,14 @@ export function flowLite(app: App, itemId: string): FlowLite | null {
 }
 
 /** The items under one, level by level (candidates left out), open ones first. */
-export function childrenOf(app: App, id: string, depth = 0): Child[] {
+export function childrenOf(app: App, id: string, viewer: string, depth = 0): Child[] {
   if (depth > 3) return [];
+  const own = privateFilter(app, viewer, "items");
   const rows = all<{ id: string; title: string; kind: string; status: string; due_at: string | null; parent_id: string | null; waiting_on: string | null; u: string }>(app.db,
-    `select id, title, kind, status, due_at, parent_id, waiting_on, coalesce(user_id,'owner') u from items where parent_id = ? and status != 'candidate'
-      order by case when status in ('done','cancelled','expired') then 1 else 0 end, created_at, id`, id);
+    `select id, title, kind, status, due_at, parent_id, waiting_on, coalesce(user_id,'owner') u from items where parent_id = ? and status != 'candidate' and ${own.sql}
+      order by case when status in ('done','cancelled','expired') then 1 else 0 end, created_at, id`, id, ...own.params);
   return rows.map((r) => {
-    const kids = childrenOf(app, r.id, depth + 1);
+    const kids = childrenOf(app, r.id, viewer, depth + 1);
     return { id: r.id, title: r.title, kind: r.kind, status: r.status, dueAt: r.due_at, parentId: r.parent_id, waitingOn: r.waiting_on, flow: flowLite(app, r.id), userId: r.u, ...(kids.length ? { children: kids } : {}) };
   });
 }
@@ -99,8 +101,8 @@ function nextView(app: App, itemId: string, userId: string): NextLite[] {
 /** Midnight of today where the owner is, as an ISO time. */
 const todayStart = (app: App) => zoneMidnight(zonedParts(new Date(), app.config.timezone).date, app.config.timezone).toISOString();
 
-function lineView(app: App, item: Item): Line {
-  const ids = [item.id, ...descendantIds(app, item.id)];
+function lineView(app: App, item: Item, viewer: string): Line {
+  const ids = [item.id, ...descendantIds(app, item.id, undefined, viewer)];
   const marks = ids.map(() => "?").join(",");
   const counts = one<{ n: number; today: number; last: string | null }>(app.db, `select count(*) n, coalesce(sum(at >= ?), 0) today, max(at) last from item_changes where item_id in (${marks}) and noise = 0`, todayStart(app), ...ids)!;
   const c = itemContext(app, item.id);
@@ -110,7 +112,7 @@ function lineView(app: App, item: Item): Line {
     counts: { changes: counts.n, today: counts.today, lastAt: counts.last },
     timeline: lineTimeline(app, item.id, { limit: 6 }).reverse(),
     next: nextView(app, item.id, item.userId),
-    children: childrenOf(app, item.id),
+    children: childrenOf(app, item.id, viewer),
     listen: c && c.status === "active" ? { id: c.id, assist: c.knobs.assist ?? "off" } : null,
     phase: item.phase, phaseSince: item.phaseSince, watchUntil: item.watchUntil,
     ...(g ? { watch: { flaggedMetrics: g.flaggedMetrics, openProblems: g.openProblems, openItems: g.openItems } } : {}),
@@ -122,7 +124,7 @@ function lineView(app: App, item: Item): Line {
 /** The caller's open items in spaces they may read. */
 function myItems(app: App, userId: string, opts: { status?: string } = {}) {
   const allowed = accessibleSpaces(app, userId);
-  return listItems(app, { status: opts.status ?? "active", userId, limit: 2000, ...(allowed ? { spaceIds: allowed } : {}) });
+  return listItems(app, { viewer: userId, status: opts.status ?? "active", userId, limit: 2000, ...(allowed ? { spaceIds: allowed } : {}) });
 }
 
 export async function workOverview(app: App, userId: string) {
@@ -133,11 +135,11 @@ export async function workOverview(app: App, userId: string) {
   const listened = new Set(listContexts(app, { kind: "item", activeOnly: true }).map((c) => c.itemId).filter((x): x is string => !!x));
   const isLine = (i: Item) => i.kind === "line" || i.phase === "watching" || withChildren.has(i.id) || flowing.has(i.id) || listened.has(i.id);
   const lines: (Line & { mine?: boolean; person?: { id: string; name: string }; can?: { edit: boolean; operate: boolean } })[] =
-    top.filter(isLine).sort((a, b) => Number(b.kind === "line") - Number(a.kind === "line") || b.updatedAt.localeCompare(a.updatedAt)).map((i) => lineView(app, i));
+    top.filter(isLine).sort((a, b) => Number(b.kind === "line") - Number(a.kind === "line") || b.updatedAt.localeCompare(a.updatedAt)).map((i) => lineView(app, i, userId));
   // Shared lines a member keeps that the owner is on (items/people.ts): read whole, theirs to push.
   if (userId === OWNER) for (const id of followedLines(app, OWNER)) {
     const l = getItem(app, id);
-    if (l.userId !== OWNER) lines.push({ ...lineView(app, l), mine: false, person: { id: l.userId, name: displayName(app, l.userId) }, can: { edit: true, operate: true } });
+    if (l.userId !== OWNER) lines.push({ ...lineView(app, l, userId), mine: false, person: { id: l.userId, name: displayName(app, l.userId) }, can: { edit: true, operate: true } });
   }
   const loose = top.filter((i) => !isLine(i)).map(lite);
 
@@ -168,7 +170,7 @@ export function workActivities(app: App, userId: string, q: { from?: string; to?
   const viewer = member ? viewerOf(app, userId) : null;
   const sees = viewer ? changeFilter(app, viewer) : null;
   const allowed = viewer ? [...new Set([...viewer.work, ...viewer.own])] : null;
-  const ids = q.line ? [q.line, ...descendantIds(app, q.line, allowed ?? undefined)] : null;
+  const ids = q.line ? [q.line, ...descendantIds(app, q.line, allowed ?? undefined, userId)] : null;
   if (q.line && (sees ? !sees(q.line) : getItem(app, q.line).userId !== OWNER)) throw new HttpError(403, "不能查看他人的工作线");
   const rows = all<Parameters<typeof changeLite>[1] & { space_id: string }>(app.db,
     `select ${CHANGE_COLS}, i.space_id from item_changes c join items i on i.id = c.item_id
@@ -247,7 +249,7 @@ export async function workDetail(app: App, id: string, userId: string, checked =
     summary: item.now?.summary ?? null,
     ended: closed ? { at: item.closedAt, status: item.status, reason } : null,
     openUnder: openUnder(app, id),
-    children: childrenOf(app, id),
+    children: childrenOf(app, id, userId),
     timeline,
     yielded: { count: yields.length, recent: yields.slice(0, 10).map(({ event: _e, actor: _a, ...y }) => y) },
     chats: chatActivity(app, chats),

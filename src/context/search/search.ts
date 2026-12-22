@@ -12,6 +12,7 @@ import { catalog, sourcesUnder } from "../sources/catalog.ts";
 import { queryText } from "./text-index.ts";
 import { searchRows } from "./read-process.ts";
 import { traceSearch } from "./trace.ts";
+import { withoutPrivate } from "../../kernel/identity/visibility/private.ts";
 import { unopenedWikiPages } from "./search-log.ts";
 import { entryScope, projectEntryHits } from "./entry-hits.ts";
 import { andNot, searchOff, sourceColumns, type SearchOff } from "./context-off.ts";
@@ -497,7 +498,8 @@ async function searchInner(app: App, query: string, input: SearchOptions): Promi
       } else fused.set(item.key, { ...item.hit, score: add, via: [item.via] });
     }
   const shadow = shadowedFiles(app, opts.spaces, ov.overlays);
-  const poolHits = [...fused.values()];
+  // “仅私下” leaves here, for every caller: what `userId` may not be given now (kernel/identity/visibility/private.ts).
+  const poolHits = withoutPrivate(app, opts.userId, [...fused.values()], id => !!entry?.has(id));
   const visibleHits = opts.shared ? poolHits.filter(opts.shared.filter(poolHits)) : poolHits;
   const weighed = weigh(app, visibleHits.filter((h) => !(h.uri && shadow.get(h.spaceId)?.has(h.uri))), opts.spaces);
   const unopened = unopenedWikiPages(app, Date.now(), { hits: weighed, query });

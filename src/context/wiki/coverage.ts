@@ -4,6 +4,7 @@ import { getSpace, listSpaces } from "../../core/spaces.ts";
 import { can, isOwner } from "../../kernel/identity/permissions.ts";
 import { spaceJobUser } from "../../kernel/identity/space-jobs.ts";
 import { readableSourceQuery } from "../../kernel/identity/visibility.ts";
+import { privateFilter } from "../../kernel/identity/visibility/private.ts";
 import { HttpError, now } from "../../core/util.ts";
 import { effectiveLevel, levelSql } from "../sources/intake/attention.ts";
 import { citeCounts } from "../sources/links/cites.ts";
@@ -26,9 +27,10 @@ const uncited = "not exists (select 1 from page_cites pc where pc.source_id = s.
 export function coverageFor(app: App, spaceId: string, userId: string) {
   if (!can(app, userId, "sources.view", spaceId)) return null;
   const allowed = isOwner(app, userId) ? null : readableSourceQuery(app, userId, spaceId);
+  const own = privateFilter(app, userId, "s");
   const where = {
-    sql: allowed ? `${important} and s.id in (${allowed.sql})` : important,
-    params: [spaceId, ...(allowed?.params ?? [])],
+    sql: `${important} and ${own.sql}${allowed ? ` and s.id in (${allowed.sql})` : ""}`,
+    params: [spaceId, ...own.params, ...(allowed?.params ?? [])],
   };
   return {
     totals: () => coverage(app, where),

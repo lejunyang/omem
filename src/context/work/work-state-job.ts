@@ -55,10 +55,12 @@ function ownerSenderId(app: App): string | null {
 const chatKind = (app: App, chatId: string) => one<{ kind: string }>(app.db, "select kind from lark_cursors where chat_id = ?", chatId)?.kind || "";
 function personalSource(app: App, userId: string, uri: string) {
   return one<{ id: string; title: string; space_id: string }>(app.db,
-    `select id, title, space_id from sources where uri = ? and deleted_at is null
+    `select id, title, space_id from sources where uri = ? and deleted_at is null and visibility <> 'private'
        and space_id in (select id from spaces where kind <> 'personal' or owner_id = ?) limit 1`, uri, userId);
 }
 const chatSource = (app: App, chatId: string) => personalSource(app, hostAccount(app).userId, `lark:${chatId}`)?.id ?? null;
+/** 近况 is told in every turn, groups' included: nothing the owner keeps 仅私下 goes into it (docs/v2/context/capture-privacy.md 2.1). */
+const privateChat = (app: App, chatId: string) => !!one(app.db, "select 1 from sources where uri = ? and deleted_at is null and visibility = 'private' and space_id = ?", `lark:${chatId}`, hostAccount(app).spaceId);
 const ref = (r: { source_id: string | null; line: number | null }) => (r.source_id && r.line ? `src:${r.source_id}#L${r.line}` : "");
 
 export type WorkFacts = {
@@ -80,7 +82,7 @@ export function workFacts(app: App, opts: { since: string }): WorkFacts {
     app.db,
     "select chat_id, count(*) n, max(create_ms) last from lark_messages where sender_kind = 'owner' and create_ms > ? group by chat_id order by n desc limit 15",
     sinceMs,
-  ).map((c) => ({ chatId: c.chat_id, name: chatName(app, c.chat_id), kind: chatKind(app, c.chat_id), owner: c.n, last: c.last, source: chatSource(app, c.chat_id) }));
+  ).filter((c) => !privateChat(app, c.chat_id)).map((c) => ({ chatId: c.chat_id, name: chatName(app, c.chat_id), kind: chatKind(app, c.chat_id), owner: c.n, last: c.last, source: chatSource(app, c.chat_id) }));
 
   // Documents: opened (the recent-docs capture), or linked in what the owner wrote.
   const docs = new Map<string, WorkFacts["docs"][number]>();
@@ -102,7 +104,7 @@ export function workFacts(app: App, opts: { since: string }): WorkFacts {
     .filter((w) => w.updatedAt > since)
     .slice(0, 10)
     .map((w) => ({ id: w.rootId, title: w.title, stage: w.stage.text, now: w.now, repos: w.repos.map((r) => `${r.space}${r.branch ? `@${r.branch}` : ""}`).join("、"), updatedAt: w.updatedAt }));
-  const items = listItems(app, { status: "active", userId, limit: 30 }).map((i) => ({ id: i.id, kind: i.kind, status: i.status, title: i.title, due: i.dueAt ?? null, waitingOn: i.waitingOn ?? null, updatedAt: i.updatedAt }));
+  const items = listItems(app, { status: "active", userId, limit: 30 }).filter((i) => i.visibility !== "private").map((i) => ({ id: i.id, kind: i.kind, status: i.status, title: i.title, due: i.dueAt ?? null, waitingOn: i.waitingOn ?? null, updatedAt: i.updatedAt }));
   const meetings = all<{ topic: string; started_at: string; source_id: string | null }>(app.db, "select topic, started_at, source_id from lark_meetings where started_at > ? order by started_at desc limit 15", since).map((m) => ({ topic: m.topic, startedAt: m.started_at, source: m.source_id }));
   const asks = all<{ id: string; title: string; created_at: string }>(app.db, "select id, title, created_at from runs where kind = 'ask' and coalesce(beneficiary_id,user_id,?) = ? and created_at > ? order by created_at desc limit 25", userId, userId, since).map((r) => ({ id: r.id, title: r.title, at: r.created_at }));
   return { since, chats, docs: [...docs.values()].sort((a, b) => (a.at < b.at ? 1 : -1)).slice(0, 15), code, items, meetings, asks };
@@ -208,11 +210,11 @@ export function peopleDue(app: App, opts: { since: string; limit: number }): Per
     const rows = all<{ chat_id: string; sender_kind: string; sender_name: string; content: string; msg_type: string; create_ms: number; source_id: string | null; line: number | null }>(
       app.db,
       `select m.chat_id, m.sender_kind, m.sender_name, m.content, m.msg_type, m.create_ms, m.source_id, m.line from lark_messages m left join lark_cursors c on c.chat_id = m.chat_id
-        where m.create_ms > ? and (
+        where m.create_ms > ? and not exists (select 1 from sources s where s.uri = 'lark:' || m.chat_id and s.space_id = ? and s.visibility = 'private' and s.deleted_at is null) and (
           (m.sender_id = ? and (c.kind = 'p2p' or (m.mentions like ? and ? <> '') or exists (select 1 from lark_messages o where o.chat_id = m.chat_id and o.sender_kind = 'owner' and o.create_ms between m.create_ms - 1800000 and m.create_ms + 1800000)))
           or (m.sender_kind = 'owner' and c.kind = 'p2p' and exists (select 1 from lark_messages x where x.chat_id = m.chat_id and x.sender_id = ?)))
         order by m.create_ms desc limit ?`,
-      from, s.id, mention, mention, s.id, PERSON_LINES,
+      from, hostAccount(app).spaceId, s.id, mention, mention, s.id, PERSON_LINES,
     ).reverse();
     out.push({
       id: s.id, name, email: who?.email ?? null, slug, score: s.score, p2p: s.p2p, mentions: s.mentions, near: s.near, last: s.last,
@@ -234,10 +236,10 @@ const lastKey = "work_state_at";
 /** The owner's open work lines and what hangs under them, so propose_lines can say which one a line already is. */
 export function linesText(app: App): string {
   const { userId } = hostAccount(app);
-  const lines = all<{ id: string; title: string; detail: string }>(app.db, "select id, title, detail from items where kind = 'line' and user_id = ? and status not in ('done','cancelled','expired','candidate') order by created_at limit 20", userId);
+  const lines = all<{ id: string; title: string; detail: string }>(app.db, "select id, title, detail from items where kind = 'line' and user_id = ? and status not in ('done','cancelled','expired','candidate') and visibility <> 'private' order by created_at limit 20", userId);
   if (!lines.length) return "## 已有的工作线\n（还没有）";
   return `## 已有的工作线（${lines.length}）\n${lines.map((l) => {
-    const kids = all<{ id: string; title: string }>(app.db, "select id, title from items where parent_id = ? and user_id = ? and status not in ('done','cancelled','expired') order by created_at limit 12", l.id, userId);
+    const kids = all<{ id: string; title: string }>(app.db, "select id, title from items where parent_id = ? and user_id = ? and status not in ('done','cancelled','expired') and visibility <> 'private' order by created_at limit 12", l.id, userId);
     return `- ${l.id}「${truncate(l.title, 50)}」${l.detail ? `：${truncate(l.detail.replace(/\s+/g, " "), 80)}` : ""}${kids.length ? `\n  下面：${kids.map((k) => `${k.id}「${truncate(k.title, 30)}」`).join("、")}` : ""}`;
   }).join("\n")}`;
 }
