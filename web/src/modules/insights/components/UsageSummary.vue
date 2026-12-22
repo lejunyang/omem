@@ -139,13 +139,13 @@ watch([() => route.query.scope, () => route.query.role, scope], ([asked, filter,
       </section>
       <section v-if="participation" class="stack">
         <h2>{{ t("参与者", "Participants") }}</h2>
-        <p class="muted small">{{ t("按实际提问或主动发起的成员和访客去重，可能与受益账号不同。@机器人只计次数，不算活跃身份。", "Members and guests who asked or initiated a run may differ from the beneficiary accounts. @mentions count as events, not active identities.") }}</p>
+        <p class="muted small">{{ t("按实际提问或主动发起的成员和访客去重，可能与受益账号不同。“有人找你”这类群消息协助只计触发次数，不算成员主动使用。", "Members and guests who asked or initiated a run may differ from the beneficiary accounts. Passive mention triggers count as events, not as active participants.") }}</p>
         <MetricRow :items="participantMetrics" even />
         <p class="small">
           {{ t("手动触发", "Manual triggers") }} {{ number(participation.manualTriggerRuns) }} ·
           {{ t("请求", "Requests") }} {{ number(participation.requestRuns) }} ·
           {{ t("机器人运行", "Bot runs") }} {{ number(participation.botRuns) }} ·
-          {{ t("@机器人", "Bot mentions") }} {{ number(participation.mentionRuns) }}
+          {{ t("群消息协助触发", "Passive mention triggers") }} {{ number(participation.mentionRuns) }}
         </p>
         <p class="muted small">
           {{ t("未识别发起人的运行", "Runs without an identified initiator") }} {{ number(participation.unidentifiedRuns) }} ·
