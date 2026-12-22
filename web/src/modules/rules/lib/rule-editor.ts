@@ -185,6 +185,7 @@ export function useRuleEditor(follow: SituationFormValue) {
   let listSeq = 0;
   async function loadList() {
     if (!active()) return;
+    if (listError.value) loading.value = true;
     const seq = ++listSeq, space = state.space;
     listError.value = "";
     try {
@@ -227,7 +228,7 @@ export function useRuleEditor(follow: SituationFormValue) {
     summary.value = undefined;
     if (!protectEdits) form.value = null;
     const seq = ++detailSeq, selected = selectedId.value;
-    const current = () => seq === detailSeq && selected === selectedId.value;
+    const current = () => active() && seq === detailSeq && selected === selectedId.value;
     test.value = null;
     firings.value = [];
     followDetail.value = null;
@@ -279,7 +280,7 @@ export function useRuleEditor(follow: SituationFormValue) {
       firstLookOptions().then((o) => (flOptions.value = o)).catch(() => {})]);
     await loadCurrent();
   });
-  watch(() => [route.query.id, route.query.new], () => void loadCurrent());
+  watch([selectedId, creating, () => route.query.follow], () => void loadCurrent());
   const off = onServerEvent((e) => {
     if (e.type !== "changed" || e.entity !== "rule") return;
     void loadList().catch(() => {});
@@ -339,9 +340,11 @@ export function useRuleEditor(follow: SituationFormValue) {
       }
       const body = { spaceId: f.spaceId, conversationId: f.conversationId, name: f.name, description: f.description, enabled: f.enabled, trigger: f.trigger, conditions: f.conditions, judge: f.judge, judgeWith: f.judgeWith, actions: f.actions };
       const saved = f.id ? await put<Rule>(`/api/rules/${f.id}`, body) : await post<Rule>("/api/rules", body);
+      if (!active()) return;
       dirty.value = false;
       toast("已保存", "ok");
       await loadList();
+      if (!active()) return;
       if (!f.id) await router.replace({ query: { id: saved.id! } });
       else await loadCurrent();
       if (f.trigger.event === "meeting" || f.trigger.event === "doc") void checkPermissions(saved.id!);
@@ -352,7 +355,7 @@ export function useRuleEditor(follow: SituationFormValue) {
     }
   }
   async function toggle(r: Rule) {
-    if (!active() || r.canEdit === false || !r.trigger) return;
+    if (!active() || r.canEdit === false || !r.trigger || summary.value?.id === r.id) return;
     try {
       await put(`/api/rules/${r.id}`, { spaceId: r.spaceId, conversationId: r.conversationId, name: r.name, description: r.description, enabled: !r.enabled, trigger: r.trigger, conditions: r.conditions, judge: r.judge, judgeWith: r.judgeWith, actions: r.actions });
       await loadList();
@@ -379,9 +382,11 @@ export function useRuleEditor(follow: SituationFormValue) {
   }
   async function remove() {
     const message = followOf(form.value) ? "正在进行的各次会立即结束（按最后的现状写小结）；已有的事项和经验文件留着。只想停一阵，关掉开关就行。" : undefined;
-    if (!form.value?.id || form.value.canEdit === false || !(await confirmDialog(`删除规则「${form.value.name}」？`, { message, okText: "删除", danger: true }))) return;
+    const id = form.value?.id;
+    if (!id || !form.value || form.value.canEdit === false || !(await confirmDialog(`删除规则「${form.value.name}」？`, { message, okText: "删除", danger: true }))) return;
+    if (!active() || id !== form.value?.id) return;
+    await del(`/api/rules/${encodeURIComponent(id)}`);
     if (!active()) return;
-    await del(`/api/rules/${form.value.id}`);
     dirty.value = false;
     await router.replace({ query: {} });
     await loadList();
