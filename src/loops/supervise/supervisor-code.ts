@@ -69,8 +69,9 @@ export function createCodeRound(app: App, request: CodeRoundRequest) {
         if (stop) throw new HttpError(409, stop);
       }
     }
-    // Where it runs is settled as the work starts, by what its person delegates with; later rounds and retries keep it.
-    const executor = root ? getRun(app, root).input.executor : input.executor ?? (delegatesInSandbox(app, userId) ? "sandbox" : "host");
+    // Where it runs is settled as the work starts, by what its person delegates with. Later rounds keep it, and so does
+    // what carries `executor` over from the work it goes on with (a retry, a CI fix), also from before there was one.
+    const executor = root ? getRun(app, root).input.executor : "executor" in input ? input.executor : delegatesInSandbox(app, userId) ? "sandbox" : "host";
     const blocked = !root && executor === "sandbox" && delegationBlocked(app, userId);
     if (blocked) throw new HttpError(403, blocked);
     // Adopted rounds keep their original chain. Detaching the source restores its normal routing.
