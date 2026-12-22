@@ -56,9 +56,15 @@ function supported(c: Condition, event: string): boolean {
   if ("not" in c) return supported(c.not, event);
   return Object.hasOwn(fields[event], c.field) && ops.includes(c.op);
 }
+function complete(c: Condition): boolean {
+  if ("all" in c) return c.all.length > 0 && c.all.every(complete);
+  if ("any" in c) return c.any.length > 0 && c.any.every(complete);
+  if ("not" in c) return complete(c.not);
+  return typeof c.value === "boolean" || (Array.isArray(c.value) ? c.value.length > 0 : !!c.value.trim());
+}
 function safeStep(a: Action, space: string) {
   if (a.type === "agent") {
-    if (a.space && a.space !== space || a.spec !== "assistant" || a.reply !== "none" || a.ownTopic) return false;
+    if ((a.space && a.space !== space) || a.spec !== "assistant" || a.reply !== "none" || a.ownTopic) return false;
     return Object.keys(a).every(k => ["type", "space", "spec", "task", "reply", "ownTopic"].includes(k));
   }
   return a.type === "notify" || a.type === "check" || a.type === "delay";
@@ -78,6 +84,7 @@ export function spaceBody(r: Rule, space: string) {
   if (!supportedRule(r, space)) throw new Error("这条规则超出了当前空间的编辑范围。");
   if (!r.name.trim()) throw new Error("请写一个规则名");
   const t = r.trigger;
+  if (r.conditions && !complete(r.conditions)) throw new Error("请填完整每条条件，或移除空白条件");
   if (!r.conditions && r.judge !== "ai" && ["message", "chat-new", "doc"].includes(t.event)) throw new Error("请添加触发条件");
   if (t.event === "omem" && !t.omemTypes?.length) throw new Error("请至少选一种事件");
   const last = r.actions.at(-1);

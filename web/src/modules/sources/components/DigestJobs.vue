@@ -133,7 +133,7 @@ const spaceName = computed(() => state.spaces.find((s) => s.id === props.space)?
   <div class="modal-overlay" @mousedown.self="emit('close')">
     <div class="modal stack digest" role="dialog" aria-modal="true" aria-label="整理存量材料" @keydown.esc="emit('close')">
       <div class="row"><strong>整理存量材料 · {{ spaceName }}</strong><span class="spacer" /><button ref="closeButton" class="btn ghost sm icon" aria-label="关闭" @click="emit('close')"><Icon name="x" /></button></div>
-      <p class="muted small">已经入库、还没人整理过的材料（回溯的群、整批导入的知识库）在后台一批一批地处理。先“分级”过一遍，再对重点和一般的“精读整理”。同时跑的几批会分到角色配置过的不同模型上，各模型的并行上限在设置 → 后端与模型 → 并行。</p>
+      <p class="muted small">已入库的材料会在后台分批处理。分级按标题和开头判断关注程度，精读整理会读全文，跳过仅检索和忽略的材料。</p>
 
       <Skeleton v-if="loading" :rows="4" />
       <p v-else-if="error" role="alert">{{ error }} <button class="btn sm" @click="load">重试</button></p>
@@ -152,24 +152,24 @@ const spaceName = computed(() => state.spaces.find((s) => s.id === props.space)?
 
       <p v-if="options && !modeOptions.length" class="muted small">当前空间没有可用的整理方式。请联系主人检查分级和精读整理的权限与设置。</p>
       <template v-if="modeOptions.length">
-      <div class="section-title">新的整理</div>
-      <UiSegmented v-model="form.mode" size="sm" aria-label="整理方式" :options="modeOptions" />
-      <div class="grid">
-        <label class="field"><span>标题包含</span><input v-model="form.titleContains" class="input sm" placeholder="如“值班”“Oncall”" /></label>
-        <label class="field"><span>知识库或目录包含</span><input v-model="form.wikiPath" class="input sm" placeholder="如“技术方案”" /></label>
-        <div class="field"><span>类型</span><UiSelect v-model="form.kind" size="sm" :options="kindOptions" aria-label="类型" /></div>
-        <label class="field"><span>同时跑几批</span><input v-model.number="form.parallel" class="input sm" type="number" inputmode="numeric" min="1" max="16" /></label>
-        <label class="field"><span>每批最多几份</span><input v-model="form.batch" class="input sm" type="number" inputmode="numeric" min="1" max="300" :placeholder="form.mode === 'triage' ? '默认 150' : '默认 40，约 15 万字'" /></label>
-        <div v-if="form.mode === 'digest' && showAgents" class="field"><span>经验写给哪个 Agent</span><UiSelect v-model="form.agent" size="sm" :options="agents" aria-label="经验写给哪个 Agent" /></div>
-      </div>
-      <label class="field"><span>这批是什么（可选）</span><input v-model="form.title" class="input sm" placeholder="如“值班群回溯”" /></label>
-      <label class="field"><span>想得到什么</span><textarea v-model="form.goal" class="textarea" rows="3" placeholder="如：整理成值班排查手册，每类问题怎么判断、找谁、怎么处理；闲聊和机器人通知不用管" /></label>
-      <div class="row wrap gap">
-        <button class="btn ghost sm" :disabled="previewing || busy" @click="preview">{{ previewing ? "正在统计…" : "看看圈中多少份" }}</button>
-        <span v-if="matched !== null" class="muted small">{{ matched }} 份</span>
-        <span class="spacer" />
-        <button class="btn primary sm" :disabled="busy || previewing" @click="start">开始</button>
-      </div>
+        <div class="section-title">新的整理</div>
+        <UiSegmented v-model="form.mode" size="sm" aria-label="整理方式" :options="modeOptions" />
+        <div class="grid">
+          <label class="field"><span>标题包含</span><input v-model="form.titleContains" class="input sm" placeholder="如“值班”“Oncall”" /></label>
+          <label class="field"><span>知识库或目录包含</span><input v-model="form.wikiPath" class="input sm" placeholder="如“技术方案”" /></label>
+          <div class="field"><span>类型</span><UiSelect v-model="form.kind" size="sm" :options="kindOptions" aria-label="类型" /></div>
+          <label class="field"><span>同时跑几批</span><input v-model.number="form.parallel" class="input sm" type="number" inputmode="numeric" min="1" max="16" /></label>
+          <label class="field"><span>每批最多几份</span><input v-model="form.batch" class="input sm" type="number" inputmode="numeric" min="1" max="300" :placeholder="form.mode === 'triage' ? '默认 150' : '默认 40，约 15 万字'" /></label>
+          <div v-if="form.mode === 'digest' && showAgents" class="field"><span>经验写给哪个 Agent</span><UiSelect v-model="form.agent" size="sm" :options="agents" aria-label="经验写给哪个 Agent" /></div>
+        </div>
+        <label class="field"><span>这批是什么（可选）</span><input v-model="form.title" class="input sm" placeholder="如“值班群回溯”" /></label>
+        <label class="field"><span>想得到什么</span><textarea v-model="form.goal" class="textarea" rows="3" placeholder="如：整理成值班排查手册，每类问题怎么判断、找谁、怎么处理；闲聊和机器人通知不用管" /></label>
+        <div class="row wrap gap">
+          <button class="btn ghost sm" :disabled="previewing || busy" @click="preview">{{ previewing ? "正在统计…" : "看看圈中多少份" }}</button>
+          <span v-if="matched !== null" class="muted small">{{ matched }} 份</span>
+          <span class="spacer" />
+          <button class="btn primary sm" :disabled="busy || previewing" @click="start">开始</button>
+        </div>
       </template>
     </div>
   </div>

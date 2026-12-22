@@ -76,10 +76,10 @@ const SPACE_HINT = "消息和第一次看到的群只看这个空间的会话，
             <div class="muted small">
               <span v-if="r.follow" title="每一次的事项和资料放在这个空间">{{ spaceName(r.follow.spaceId) }}</span>
               <span v-else :title="r.spaceId ? '只在这个空间的规则列表里出现' : '全局规则：在每个空间的规则列表里都会列出'">{{ spaceName(r.spaceId) }}</span>
-              · 命中 {{ r.hits ?? 0 }} 次<template v-if="r.lastFiredAt"> · {{ relTime(r.lastFiredAt) }}</template>
+              <template v-if="r.hits != null"> · 命中 {{ r.hits }} 次</template><template v-if="r.lastFiredAt"> · {{ relTime(r.lastFiredAt) }}</template>
             </div>
           </button>
-          <span v-if="r.canEdit === false || !r.trigger" class="badge">只读</span>
+          <span v-if="r.canEdit === false || !r.trigger || summary?.id === r.id" class="badge">只读</span>
           <UiCheckbox v-else :model-value="r.enabled" switch size="sm" :aria-label="`启用 ${r.name}`" @change="toggle(r)" />
         </div>
         <p v-if="!loading && !listError && !rules.length" class="muted small hint">还没有任务规则。点 ＋ 新建，或对助理说“以后值班群里我被 @ 就把机器人拉进去”。</p>
@@ -247,7 +247,7 @@ const SPACE_HINT = "消息和第一次看到的群只看这个空间的会话，
           <div class="block-head"><h3>做什么</h3></div>
           <div class="action">
             <strong class="small">持续跟进</strong>
-            <SituationForm v-model="follow" />
+            <SituationForm :model-value="follow" @update:model-value="v => Object.assign(follow, v)" />
           </div>
         </section>
         <section v-else class="block">

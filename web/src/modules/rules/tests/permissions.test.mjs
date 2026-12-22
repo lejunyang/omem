@@ -361,3 +361,56 @@ it("opens the digest dialog from materials only in the granted space and closes 
   await flush();
   expect(button("分级")).toBeUndefined();
 });
+
+it("keeps summary rows read-only while the owner can still open a complete legacy rule", async () => {
+  state.me.role = "owner";
+  state.me.caps = ["rules.own"];
+  state.me.modulesOff = ["mentions", "lark"];
+  const summary = { id: "s", canEdit: false, name: "只看", event: "message", actions: [{ type: "notify" }], enabled: true };
+  const rule = { ...sharedRule(), canEdit: undefined, firings: [] };
+  api.get.mockImplementation(async path => {
+    if (path.startsWith("/api/rules?")) return [summary, rule];
+    if (path === "/api/rules/s") return summary;
+    if (path === "/api/rules/r") return rule;
+    if (path === "/api/rule-options") return { fields: {}, ops: [], specs: [], chats: [], groups: [], conversations: [] };
+    if (path === "/api/first-look/options") return { probes: [] };
+    return [];
+  });
+  await mount(Rules, "/rules?id=s");
+  await vi.waitFor(() => expect(root.content).toContain("只读"), { timeout: 5000 });
+  expect(named("规则名")).toBeUndefined();
+  expect(named("启用 只看")).toBeUndefined();
+  await router.replace("/rules?id=r");
+  await flush();
+  expect(named("规则名").value).toEqual("通知");
+  expect(root.content).toContain("试一试");
+  api.get.mockClear();
+  await click(button("个人规则"));
+  expect(api.get.mock.calls).toEqual([["/api/rules/personal"]]);
+  expect(root.content).not.toContain("试一试");
+});
+
+it("never grants creation or editing to space readers, even with a crafted new-rule link", async () => {
+  state.me.spaceCaps = { "rules.space.view": [state.space] };
+  api.get.mockResolvedValue([sharedRule()]);
+  await mount(Rules, "/rules?new=1&follow=1");
+  expect(button("新建")).toBeUndefined();
+  expect(named("规则名")).toBeUndefined();
+  await router.replace("/rules?id=r");
+  await flush();
+  expect(root.content).toContain("只读");
+  expect(button("删除")).toBeUndefined();
+  expect(api.get.mock.calls).toEqual([["/api/rules?space=project%20A"]]);
+});
+
+it("sends cron without configuration from a canEdit-only row", async () => {
+  state.me.caps = ["settings.assistant.view"];
+  await schedules({ ...schedule, cron: "0 9 1 * *", canEdit: true, canRun: false, canConfigure: false });
+  await click(named("展开"));
+  const expression = named("cron 表达式");
+  expression.props.onInput({ target: { value: "0 10 1 * *" } });
+  expression.props.onChange();
+  await flush();
+  expect(api.put).toHaveBeenCalledWith("/api/schedules/t", { cron: "0 10 1 * *" });
+  expect(named("先预筛新材料")).toBeUndefined();
+});

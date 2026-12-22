@@ -47,7 +47,7 @@ const labelOf = (row: SharedRule) => TRIGGERS.find(t => t.value === eventOf(row)
 const mine = ref<Personal[]>([]);
 const rules = ref<SharedRule[]>([]);
 const wakes = ref<Wake[]>([]);
-const wake = computed(() => wakes.value.find(w => w.id === selected.value));
+const wake = computed(() => !loading.value && !error.value ? wakes.value.find(w => w.id === selected.value) : undefined);
 const row = computed(() => rules.value.find(r => r.id === selected.value));
 const loading = ref(true);
 const error = ref("");
@@ -60,11 +60,16 @@ async function load() {
   error.value = "";
   loading.value = true;
   try {
-    if (personal) mine.value = await get<Personal[]>(endpoint);
-    else if (shared) {
+    if (personal) {
+      const list = await get<Personal[]>(endpoint);
+      if (current()) mine.value = list;
+    } else if (shared) {
       const list = await get<SharedRule[]>(`${endpoint}?space=${encodeURIComponent(space)}`);
-      rules.value = list.filter(r => r.spaceId === space || (!r.spaceId && ruleAccess().globalView));
-    } else wakes.value = await get<Wake[]>(endpoint);
+      if (current()) rules.value = list.filter(r => r.spaceId === space || (!r.spaceId && ruleAccess().globalView));
+    } else {
+      const list = await get<Wake[]>(endpoint);
+      if (current()) wakes.value = list;
+    }
   } catch (e) {
     if (current()) error.value = (e as Error).message;
   } finally {
@@ -117,7 +122,7 @@ watch([selected, creating, loading, retry], async ([id, create], _, cleanup) => 
       }
     }
   }
-  if (live) saved.value = JSON.stringify(form.value);
+  if (live) saved.value = JSON.stringify(form.value ?? null);
 }, { immediate: true });
 
 function mayWrite(id?: string) {
@@ -133,13 +138,13 @@ async function save(toggle?: Personal) {
   if (!f.name.trim()) return toast("请写一个规则名", "error");
   busy.value = true;
   try {
-    const body = "event" in f
-      ? { name: f.name.trim(), event: f.event, kinds: f.kinds?.length ? f.kinds : undefined, enabled: toggle ? !f.enabled : f.enabled }
-      : spaceBody(f, space);
+    const body = "trigger" in f
+      ? spaceBody(f, space)
+      : { name: f.name.trim(), event: f.event, kinds: f.kinds?.length ? f.kinds : undefined, enabled: toggle ? !f.enabled : f.enabled };
     type Result = { id?: string; enabled?: boolean };
     const result = f.id ? await put<Result>(`${endpoint}/${encodeURIComponent(f.id)}`, body) : await post<Result>(endpoint, body);
     if (!current()) return;
-    saved.value = JSON.stringify(form.value);
+    saved.value = JSON.stringify(form.value ?? null);
     toast(shared && body.enabled && !result?.enabled ? "已保存，等待主人确认启用" : "已保存", "ok");
     if (!toggle && !f.id) await pick(result?.id);
     await load();
@@ -161,7 +166,7 @@ async function remove(item: Personal | Rule | Wake) {
   try {
     await del(`${endpoint}/${encodeURIComponent(id)}`);
     if (!current()) return;
-    saved.value = JSON.stringify(form.value);
+    saved.value = JSON.stringify(form.value ?? null);
     if (id === selected.value) await pick();
     await load();
   } catch (e) {
@@ -174,7 +179,7 @@ async function remove(item: Personal | Rule | Wake) {
 
 <template>
   <div class="rules">
-    <aside class="list-col">
+    <aside class="list-col" :inert="busy || undefined">
       <RuleScopes />
       <div class="head row">
         <strong class="grow ro-title ellipsis">{{ title }}{{ shared ? " · " + spaceName(space) : "" }}</strong>
