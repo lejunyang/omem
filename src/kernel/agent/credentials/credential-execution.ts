@@ -508,7 +508,7 @@ export async function readOnlyCall(ctx: ToolContext & { operation?: DescribedOpe
  * recorded for that holder and the apply link sent to the requester: a borrower's run never expires a lender's login.
  */
 export async function reportedFailure(ctx: ToolContext & { runId: string }, entry: Entry, args: string[], trouble: CommandTrouble,
-  executed: { holder: string; command: string; cwd?: string; code: number; output: string; remind: boolean; onBehalf: boolean }, live: () => boolean, runSignal: AbortSignal) {
+  executed: { holder: string; command: string; cwd?: string; code: number; output: string; remind: boolean; onBehalf: boolean; at: number }, live: () => boolean, runSignal: AbortSignal, accepted: () => void) {
   const { app, runId } = ctx, requester = beneficiaryFor(ctx), { method, command } = entry;
   const own = executed.holder === requester && !executed.onBehalf, member = requester !== OWNER && !actingAs(runId);
   const checked = await readOnlyCall(ctx, entry, args, executed.cwd);
@@ -520,7 +520,9 @@ export async function reportedFailure(ctx: ToolContext & { runId: string }, entr
     : member && lendable && (reportable(ctx) || borrowedAiLogin(ctx)) ? "lend" : requester === OWNER && lendable ? "again" : "none";
   // The fallback reminds him itself (with the owner's answer in the same message), as when it runs his login.
   const outcome = await credentialOutcome(app, executed.holder, runId, { command: executed.command, args, code: executed.code, output: executed.output },
-    path === "fallback" ? false : executed.remind, executed.onBehalf, trouble);
+    path === "fallback" ? false : executed.remind, executed.onBehalf, trouble, executed.at);
+  if (outcome.reason === "failed") return { outcome, holder: executed.holder };
+  accepted();
   const caller: Caller = { ...ctx, userId: requester, runId, commandCwd: executed.cwd, operation: checked.operation };
   let follow: { execution?: Execution; notice?: string; message?: string } | undefined;
   if (path === "fallback") follow = await fallbackExecution(caller, entry, args, display, live, runSignal, true, trouble);

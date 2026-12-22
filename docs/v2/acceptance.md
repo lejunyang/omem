@@ -945,7 +945,7 @@ HOME 下有挂载点（2026-12-14，`test/kernel/agent/sandbox/sandbox-home.test
 - 分别测试预检返回未知、仅有历史成功、预检只返回 `allowed: true`、预检异常、撤回出借、非只读、无法定位资源和 off，均应保留本地执行。
 - 打开 `credentials.ownerFallback`：成员没登录时，只读命令不经预检直接用本人的登录执行，结果交回，运行事件写“兜底”，成员的持有记下当天已提醒，同一天再跑不再提醒；本人的出借设置改成只给自己后只提醒、不执行。成员借用本人 HOME 的运行只返回说明（`report: false`），带全局选项的 `--site cn show …` 同样命中只读声明，非只读命令不处理。Linux 沙箱里，成员自己的登录跑出 `denied` 时记下他无权，再用本人的登录跑成功。成员运行的常驻说明在开关前后分别写“按出借设置”和“改用本人的登录接着查”。见 `test/kernel/agent/credentials/credential-execution.test.ts`。离线示例 `acmeauth` 的预检只用于 `who_can` 查询。
 
-- 用假命令依次输出成功、带申请链接的拒绝、登录缺失和登录过期。核对进程退出码、两个输出流及权限记录；同一账号重复报登录过期只提醒一次。看 `test/kernel/agent/credentials/credential-outcome.test.ts`。
+- 用假命令依次输出成功、带申请链接的拒绝、登录缺失和登录过期。核对进程退出码、两个输出流及权限记录；登录有效时让同一接口连续两次拒绝，再让登录检查抛错：命令仍失败，原始错误可见，登录状态不变，无授权通知或待续跑。检查确认失效后，同一账号只提醒一次。看 `test/kernel/agent/credentials/credential-outcome.test.ts`。
 - 插件登记两个凭据：A 提供命令，B 不提供命令；A 的 `unauthenticated` 里一条规则写 `credential: "B"`。命令输出命中这条：B 标成过期、发起的是 B 的登录，A 的持有不变；`denied` 下写 `credential` 时注册被拒；`credential` 写一个没登记的 id 时按 A 处理。成员兜底时收到的是“授权 B”的链接，说明里不再说没有这个资源的权限。看 `test/kernel/agent/credentials/credential-outcome.test.ts`。
 - 同一个凭据命令只给写入子命令配操作规则。断开宿主连接后读取仍在本地运行，受保护的写入退出 126。移除插件并删除最后一条规则后，再生成检查垫片目录已清理。
 

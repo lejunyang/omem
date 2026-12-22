@@ -5,7 +5,7 @@ import { run } from "../../../core/db.ts";
 import { COMMAND_FULL_OUTPUT_LIMIT, COMMAND_OUTPUT_LIMIT, now } from "../../../core/util.ts";
 import { applicationUrl, recordAccess } from "./credential-access.ts";
 import { credentialMethods, type CredentialCommand, type CredentialOutcome } from "./credential-registry.ts";
-import { canStartLogin, credentialHold, credentialOutcomeCall, expireCommandCredential, renewableLogin, startCredentialLogin } from "./credentials.ts";
+import { canStartLogin, credentialHold, credentialOutcomeCall, expireCommandCredential, startCredentialLogin } from "./credentials.ts";
 import { baseName, failureHint, rememberExecuted, type OutcomeReason } from "../commands/command-record.ts";
 import { commandRateLimited, commandFailedElsewhere, commandSucceeded, learnedTrouble, pluginRecognized } from "../../../loops/improve/command-learning.ts";
 import type { CommandOutcomeCall } from "../../../../packages/plugin-sdk/credential.ts";
@@ -258,7 +258,7 @@ export async function pluginOutcome(app: App, entry: NonNullable<ReturnType<type
  * plugin had said so (the plugin's hook was asked about the report first); the execution itself was recorded when it ended.
  */
 export async function credentialOutcome(app: App, user: string, runId: string, req: z.infer<typeof outcomeSchema>, remind = true, onBehalf = false,
-  verdict?: CommandTrouble): Promise<{ reason?: OutcomeReason; applyUrl?: string | null; notice?: string; why?: string; unrecognized?: boolean;
+  verdict?: CommandTrouble, reported = Date.now()): Promise<{ reason?: OutcomeReason; applyUrl?: string | null; notice?: string; why?: string; unrecognized?: boolean;
     /** The login the failure is about when it is not the command's own credential (troubleLogin). */
     login?: Method }> {
   const entry = credentialCommand(req.command, req.args);
@@ -293,10 +293,8 @@ export async function credentialOutcome(app: App, user: string, runId: string, r
   }
   const result: { reason: OutcomeReason; applyUrl: string | null; why?: string; credential?: string } = verdict ?? (hook && hook.reason !== "ok" ? { reason: hook.reason, applyUrl: hook.applyUrl, why: hook.why, credential: hook.credential }
     : learned ? { reason: learned.kind, applyUrl: learned.applyUrl, why: learned.why } : classifyFailure(command, req.output, true));
-  if (!verdict) {
-    record(result.reason);
-    commandFailedElsewhere(app, seen, req.output);
-  }
+  const recorded = verdict ? undefined : record(result.reason);
+  if (!verdict) commandFailedElsewhere(app, seen, req.output);
   if (result.reason === "failed") {
     const trouble = !hook && undeclaredDenial(command.name, commandWords(req.args, 4), req.output);
     if (trouble) reportTrouble(app, runId, trouble);
@@ -316,12 +314,26 @@ export async function credentialOutcome(app: App, user: string, runId: string, r
     // A conversation is stuck on it: omem starts the login now (the card carries the official link)
     // and the conversation goes on once it works (credential-wait.ts). Otherwise only a reminder.
     const requester = runBeneficiary(app, runId);
-    if (alreadyResumed(app, user, method.kind, runId, requester)) return { ...shown, ...(login !== entry.method && { login }),
-      notice: `${method.name}恢复后，命令仍报未认证。这项请求已停止自动续跑；请核对命令实际使用的登录环境。` };
-    const renews = renewableLogin(user, method, credentialHold(app, user, method.kind));
-    // Only one's own login (or the owner's): a lender is not asked to log in because a borrower's command failed.
-    const waits = remind && (user === requester || user === OWNER || onBehalf) && canStartLogin(app, user, method) && waitForCredential(app, user, method.kind, runId, requester);
-    await expireCommandCredential(app, user, method, remind && (!waits || renews));
+    const stop = (notice: string) => {
+      if (recorded) { recorded.reason = "failed"; recorded.reported = true; }
+      return { reason: "failed" as const, notice };
+    };
+    if (result.credential && result.credential !== method.id)
+      return stop("插件指定的独立登录没有登记。本次命令失败，没有改动其他账号，也不自动重跑。");
+    if (alreadyResumed(app, user, method.kind, runId, requester))
+      return stop(`${method.name}恢复后，命令仍报未认证。这项请求已停止自动续跑；请核对命令实际使用的登录环境。`);
+    let waits = false, renews = false;
+    const status = await expireCommandCredential(app, user, method, (renewable) => {
+      renews = renewable;
+      // Do not create a continuation, even temporarily, for a command-only rejection.
+      waits = remind && (user === requester || user === OWNER || onBehalf) && canStartLogin(app, user, method) && waitForCredential(app, user, method.kind, runId, requester);
+      return remind && (!waits || renews);
+    }, reported);
+    if (status !== "confirmed") {
+      const detail = status === "valid" ? `${method.name}刚检查过登录，是有效的。本次命令被拒绝，不是登录过期的充分依据。`
+        : status === "unknown" ? `${method.name}的登录检查没有确认账号失效。` : `${method.name}正在更新登录或已发生变化。`;
+      return stop((user === requester ? detail : "") + "本次命令仍然失败，保留原始错误；不重新登录，也不自动重跑。");
+    }
     if (renews) {
       if (remind) notice = `${method.name}的访问令牌不可用，omem 会先自动续签。不要让对方重新登录；只有续签凭据确认失效才会发授权通知。`;
     } else if (waits) {

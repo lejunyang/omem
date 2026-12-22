@@ -60,11 +60,48 @@ it("本人的凭据可以在 omem 里登录：卡片直接打开官方页面，�
 it("登录进行中有命令报过期：登录完成后不再把新登录标成过期、也不发“登录过期了”", async () => {
   await startCredentialLogin(app, "owner", kind);
   const r = createRun(app, { userId: "owner", kind: "agent", spaceId: "personal", title: "定时查询", input: {} });
-  const reported = credentialOutcome(app, "owner", r.id, { command: "acme", args: ["query"], code: 1, output: JSON.stringify({ error: { code: "AUTH_REQUIRED" } }) });
+  const rejected = await credentialOutcome(app, "owner", r.id, { command: "acme", args: ["query"], code: 1, output: JSON.stringify({ error: { code: "AUTH_REQUIRED" } }) });
+  expect(rejected.reason).toBe("failed");
+  expect(cards().map((c) => c.title)).toEqual(["omem 正在为你登录 示例授权"]);
+  expect(credentialWaits(app, "owner", kind)).toHaveLength(0);
+  expect(check).not.toHaveBeenCalled();
   finish!();
-  await reported;
-  expect(credentialHold(app, "owner", kind).state).toBe("logged-in");
+  await until(() => credentialHold(app, "owner", kind).state === "logged-in");
   expect(cards().map((c) => c.title)).toEqual(["omem 正在为你登录 示例授权", "示例授权 已登录"]);
+});
+
+it("插件结果钩子报过期，但登录探测超时：命令仍失败，不动旧登录、不催授权", async () => {
+  await checkCredential(app, "owner", kind, { remind: false });
+  undo.pop()!();
+  check.mockClear().mockImplementation(() => new Promise(() => {}));
+  const hook = vi.fn(() => ({ reason: "expired" as const }));
+  undo.push(registerCredential("sample", { id: "sso", name: "示例授权", check,
+    login: async () => ({ user: "sample" }), provides: { commands: [{ name: "acme", outcome: hook }] } }, () => ({}), app));
+  const r = createRun(app, { userId: "owner", kind: "agent", spaceId: "personal", title: "定时查询", input: {} });
+  const before = credentialHold(app, "owner", kind);
+  vi.useFakeTimers();
+  try {
+    const rejected = credentialOutcome(app, "owner", r.id, { command: "acme", args: ["query"], code: 1, output: "endpoint refused" });
+    await vi.advanceTimersByTimeAsync(5_000);
+    expect(await rejected).toMatchObject({ reason: "failed", notice: expect.stringContaining("没有确认账号失效") });
+    expect(hook).toHaveBeenCalledTimes(1);
+    expect(check).toHaveBeenCalledTimes(1);
+    expect(credentialHold(app, "owner", kind)).toEqual(before);
+    expect(cards()).toEqual([]);
+    expect(credentialWaits(app, "owner", kind)).toHaveLength(0);
+  } finally { vi.useRealTimers(); }
+});
+
+it("复查说有效但未更新已过的旧截止期：既不认定登录健康，也不催授权", async () => {
+  await checkCredential(app, "owner", kind, { remind: false });
+  run(app.db, "update credential_holds set expires_at = ? where user_id='owner' and kind=?", Date.now() - 1_000, kind);
+  const before = credentialHold(app, "owner", kind);
+  check.mockResolvedValueOnce({ state: "ok" });
+  const r = createRun(app, { userId: "owner", kind: "agent", spaceId: "personal", title: "定时查询", input: {} });
+  const rejected = await credentialOutcome(app, "owner", r.id, { command: "acme", args: ["query"], code: 1, output: '{"error":{"code":"AUTH_REQUIRED"}}' });
+  expect(rejected).toMatchObject({ reason: "failed", notice: expect.stringContaining("没有确认账号失效") });
+  expect(credentialHold(app, "owner", kind)).toEqual(before);
+  expect(cards()).toEqual([]);
 });
 
 it("登录没完成：同一张卡片改成失败，旧链接去掉、打开它会重新登录；登录进行中不另发“过期”提醒", async () => {
@@ -82,7 +119,8 @@ it("登录没完成：同一张卡片改成失败，旧链接去掉、打开它�
   ]);
 });
 
-it("对话里的命令报没登录：宿主发起登录、告诉助手别自己轮询，授权完成后这段对话接着做", async () => {
+it("对话里的命令经检查确认没登录：宿主发起登录、告诉助手别自己轮询，授权完成后这段对话接着做", async () => {
+  check.mockResolvedValueOnce({ state: "missing" });
   const thread = createThread(app, { spaceId: "personal", channel: "web", userId: "owner" });
   const r = createRun(app, { userId: "owner", kind: "ask", spaceId: "personal", title: "查审核记录", input: { conversationId: thread.id } });
   const out = await credentialOutcome(app, "owner", r.id, { command: "acme", args: ["query"], code: 1, output: JSON.stringify({ status: "error", error: { code: "AUTH_REQUIRED" } }) });
@@ -132,6 +170,7 @@ it("命令报过期后，只读本机文件的检查看到的还是同一份登�
   await checkCredential(app, "owner", kind);
   expect(credentialHold(app, "owner", kind).state).toBe("logged-in");
   // A rule's run: no conversation to go on with, so only the reminder (whose link starts the login on the account page).
+  check.mockResolvedValueOnce({ state: "expired", user: "owner@example.test", expiresAt });
   const r = createRun(app, { userId: "owner", kind: "agent", spaceId: "personal", title: "定时查询", input: {} });
   await credentialOutcome(app, "owner", r.id, { command: "acme", args: ["query"], code: 1, output: JSON.stringify({ error: { code: "AUTH_REQUIRED" } }) });
   expect(cards().at(-1)).toMatchObject({ title: "示例授权 登录过期了", link: "#/account?login=sample%3Asso" });
