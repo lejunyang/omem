@@ -21,6 +21,7 @@ import { wikiCommands } from "./app/cli/wiki.ts";
 import { workCommands, runCommand } from "./app/cli/work.ts";
 import { roleCommands, agentCommands, hookCommand } from "./app/cli/agents.ts";
 import { skillCommands } from "./context/skills/cli/skills.ts";
+import { eraseHistoryCommand } from "./context/erasure/history/cli.ts";
 import { evaluationCommands } from "./app/cli/evaluation.ts";
 import { toolCommands } from "./app/cli/tools.ts";
 import { setupCommand } from "./app/cli/setup.ts";
@@ -52,6 +53,7 @@ webCommand(program, open);
 asksBackfillCommand(program.command("asks").description("页面和记忆的检索问法").command("backfill"), open, runJob);
 serviceCommands(program, runtime);
 peerCommands(program, open, runtime.runningServer);
+eraseHistoryCommand(program, runtime.openAt, runtime.runningServer);
 cloudToolsCommand(program, runtime);
 doubaoCommands(program, open);
 // Register space share with the user commands, on the same space subtree.

@@ -26,7 +26,7 @@ export type Erasure = {
   what: { sources: number; lines: number; withdrawn: number; titles: string[] };
   hiddenAt: string; eraseAt: string; erasedAt: string | null; restoredAt: string | null; sweeping: boolean; canUndo: boolean;
   toRewrite: number; rewritten: number; stuck: number;
-  receipt: { cleared?: Record<string, number>; found?: Record<string, number>; files?: number; beyond?: Leftover[] };
+  receipt: { cleared?: Record<string, number>; found?: Record<string, number>; files?: number; beyond?: Leftover[]; /** 知识库的历史清理过了：哪天，改写了几个提交。 */ history?: { at: string; commits: number } };
   items?: ErasedItem[];
 };
 /** `GET /api/capture-blocks`：`n`，一次从一个会话里删掉的几条消息算一行；`hidden`，那次删除还能反悔。 */
@@ -68,7 +68,7 @@ export function leftover(b: Leftover, owner: boolean): { title: string; where: s
     others: [`写在别人那里的 ${b.n} 处`, ""],
     devices: [`另外 ${b.n} 台设备和备份目录`, "不用你做什么。"],
     backups: [`${b.n} 个旧的整库副本`, owner ? "在 omem 那台机器上删掉这些目录。" : "由 omem 的主人删。"],
-    history: ["知识库的历史文件", "不用你做什么。"],
+    history: ["知识库的历史文件", owner ? "在 omem 那台机器上运行 omem erase-history，看得到还有哪些，个人空间的可以清掉。" : "不用你做什么。"],
     database: ["数据库文件里腾出来的空页", owner ? "想马上清掉，在 omem 那台机器上运行 omem db vacuum。" : "不用你做什么。"],
     sessions: ["AI 后端自己保存的会话", "不用你做什么。"],
     rewrite: [`${b.n} 处等着重写`, "不想等可以点“现在就重写”。"],
@@ -133,6 +133,8 @@ export function stepsOf(e: Pick<Erasure, "status" | "eraseAt" | "erasedAt" | "hi
     { label: "重写", state: !wiped ? "wait" : e.stuck ? "stuck" : left ? "now" : "done", note: !wiped ? "擦掉以后" : !all ? "没有要重写的" : left ? `${e.rewritten} / ${all} 处写好` : `${all} 处都写好了` },
   ];
 }
+/** 知识库的历史清理过没有。 */
+export const historyText = (h: { at: string; commits: number }) => `知识库的历史文件 ${fmtTime(h.at)} 也清理过了${h.commits ? `，改写了 ${h.commits} 个提交` : "，里面没有这次删的内容"}。`;
 /** 停下的那一页是哪几段：0 是标题或摘要。 */
 export const paragraphsText = (n: readonly number[]) => [...(n.includes(0) ? ["标题或摘要"] : []), ...(n.some((x) => x) ? [`第 ${n.filter((x) => x).join("、")} 段`] : [])].join("和");
 
