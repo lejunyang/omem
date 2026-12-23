@@ -13,6 +13,8 @@ import { pluginOf } from "./login.ts";
 import { peopleMatcher, personName, personOf, type Matcher } from "./people.ts";
 import { OTHER, type Tracking } from "./schema.ts";
 import { trackingOf } from "./settings.ts";
+import { tierView, type Graded, type TierView } from "./classify.ts";
+import { tiersOf } from "./tiers.ts";
 
 /**
  * 一个空间的总览（docs/v2/loops/team-tracking.md 2.2、第 10 节）：每件挂着外部对象的事项一行，阶段照外部系统原样，
@@ -26,7 +28,7 @@ const ENDED_MS = 7 * 86_400_000;
 type Row = ItemRow & {
   o_id: string; o_kind: string; o_key: string; o_title: string; o_status: string; o_link: string; o_workflow: string; o_facts: string;
   o_read_at: string | null; o_unreadable_at: string | null; o_error: string | null; team: number; provider: string | null; external_key: string | null; snapshot: string | null;
-};
+} & Graded;
 export type Person = { id: string; name: string; userId: string | null };
 export type StageView = {
   id: string; label: string; group: string | null; since: string | null; due: string | null; owners: Person[];
@@ -54,6 +56,7 @@ export type OverviewRow = {
   unmatchedOwner: { id: string; name: string } | null;
   /** 现在在哪几个阶段、归哪几列：看它自己的那张单子；不是导入来的事项，看挂着的还没结束的对象。 */
   stages: StageView[]; columns: string[]; objects: ObjectLine[]; readAt: string | null; unreadable: boolean;
+  tier: TierView | null;
 };
 type Stage = { id: string; label: string; group: string | null };
 /** 这个空间的单子会走到的阶段：归在哪一列，现在有几张在上面。 */
@@ -105,6 +108,7 @@ function objectLine(r: Row, columns: Tracking["columns"], person: (p: PluginPers
 
 /** 列和阶段也只从读者看得到的行里来。`reader` 为 null 是整个空间，只给设置页取阶段清单用。 */
 export function trackingOverview(app: App, spaceId: string, reader: string | null, at = Date.now()) {
+  const levels = tiersOf(app, spaceId);
   const { columns } = trackingOf(app, spaceId), access = reader === null ? null : capabilityAccess(app, reader);
   const inside = reader === null || can(app, reader, "space.read", spaceId);
   const items = new Map<string, Row[]>();
@@ -151,6 +155,7 @@ export function trackingOverview(app: App, spaceId: string, reader: string | nul
       stages: now, columns: [...new Set(now.map(s => s.column))],
       readAt: read.includes(null) ? null : (read as string[]).reduce((a, b) => (a < b ? a : b)),
       unreadable: found.some(o => !!o.unreadable),
+      tier: tierView(app, r, levels),
     });
   }
   const known = [...stages.values()], unassigned = known.filter(s => s.column === OTHER);
@@ -159,5 +164,7 @@ export function trackingOverview(app: App, spaceId: string, reader: string | nul
     /** 看板从左到右；没配列时按插件给的分组和先后。 */
     columns: [...names.map(key => ({ key, name: key })), ...(unassigned.some(s => s.count) ? [{ key: OTHER, name: "其他" }] : [])],
     rows: result, stages: known, unassigned,
+    /** 现在用的几级，按级别筛用。 */
+    tiers: levels.tiers.map(t => ({ id: t.id, label: t.label })),
   };
 }

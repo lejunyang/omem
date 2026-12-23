@@ -5,12 +5,13 @@ import { run } from "../../../../core/db.ts";
 import type { App } from "../../../../core/app.ts";
 import { pluginConnection } from "../../../identity/connections/connections.ts";
 import { toolCredentialContext } from "../../../agent/credentials/credentials.ts";
-import type { StageGate, StageRunner, FlowSignal, Notifier, CallContext, ItemProvider, MetricProvider, EmbedderProvider, Retriever, Reranker, ReviewProvider, ProcessApi, Subscription, CiProvider, DeviceProvider } from "../../../../../packages/plugin-sdk/server.ts";
+import type { StageGate, StageRunner, FlowSignal, Notifier, CallContext, ItemProvider, MetricProvider, EmbedderProvider, Retriever, Reranker, ReviewProvider, ProcessApi, Subscription, CiProvider, DeviceProvider, RequestTiers } from "../../../../../packages/plugin-sdk/server.ts";
 import type { PluginManifest } from "../registry.ts";
 
 import { registerFormats } from "../catalog/formats.ts";
 import { pluginSettings } from "../settings.ts";
 import { pluginSpaces } from "../catalog/spaces.ts";
+import { pluginTierList } from "../catalog/tiers.ts";
 
 type Entry<T> = {
   spaces: readonly string[];
@@ -34,6 +35,8 @@ export const notifiers = new Map<string, Entry<Notifier> & { lifetime: AbortSign
 export const subscriptions = new Map<string, Entry<Subscription>>();
 export const itemProviders = new Map<string, Entry<ItemProvider>>();
 export const reviewProviders = new Map<string, Entry<ReviewProvider>>();
+/** 插件给的需求级别清单（context/items/tracking/tiers.ts），键 `plugin:id`。 */
+export const tierLists = new Map<string, Entry<RequestTiers>>();
 const comment = z.object({ id: z.string().min(1).max(500), url: z.httpUrl().max(4096), revision: z.string().max(500).optional() });
 const thread = z.object({ state: z.enum(["open", "replied", "resolved", "outdated"]), reply: z.object({
   author: z.string().min(1).max(500), at: z.iso.datetime({ offset: true }), summary: z.string().max(1000),
@@ -126,6 +129,14 @@ export function registerProcessHooks(manifest: PluginManifest, undo: (() => void
     itemProvider(def) {
       if (!manifest.permissions.itemProvider) throw new Error("缺少 permissions.itemProvider");
       add(itemProviders, def);
+    },
+    requestTiers(def) {
+      const { classify, ...data } = def;
+      const parsed = pluginTierList.safeParse(data);
+      if (!parsed.success) throw new Error(`级别清单 ${def?.id} 有误：${parsed.error.issues[0].path.join(".")} ${parsed.error.issues[0].message}`);
+      if (classify !== undefined && typeof classify !== "function") throw new Error(`级别清单 ${def.id} 有误：classify 要是函数`);
+      const tiers = parsed.data.tiers.map((t) => ({ ...t, create: t.create.map((k) => (k.includes(":") ? k : `${manifest.id}:${k}`)) }));
+      add(tierLists, { ...parsed.data, tiers, classify });
     },
     reviewProvider(def) {
       if (!manifest.permissions.reviewProvider) throw new Error("缺少 permissions.reviewProvider");

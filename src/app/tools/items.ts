@@ -18,6 +18,7 @@ import type { App } from "../../core/app.ts";
 import { citeText } from "../../context/sources/links/cite-anchors.ts";
 import { can } from "../../kernel/identity/permissions.ts";
 import { privateFilter } from "../../kernel/identity/visibility/private.ts";
+import { itemTier, requireTier, setTierByPerson } from "../../context/items/tracking/classify.ts";
 import { closedClassOf, requireOpenClass } from "../../kernel/modules/context-classes.ts";
 
 /**
@@ -62,6 +63,7 @@ export function registerItemUpdateTool() {
       detail: z.string().optional(),
       status: z.enum(["open", "waiting", "snoozed", "done", "cancelled", "expired"]).optional(),
       priority: z.number().int().min(1).max(3).optional().describe("1 高 2 中 3 低"),
+      tier: z.string().optional().describe("需求级别的编号（read_item 的 tier.options）。只在本人这一轮亲口说了按哪一级时填，不要自己判断了填"),
       due_at: z.string().nullable().optional(),
       remind_at: z.string().nullable().optional(),
       waiting_on: z.string().nullable().optional(),
@@ -114,6 +116,7 @@ export function registerItemUpdateTool() {
       if (turn && noteOnly) requireOpenClass("items", { kind: "line" }, "把进展记到当轮的工作线上");
       const line = turn && !closedClassOf("items", { kind: "line" }) ? turn : undefined;
       const id = a.id ?? (noteOnly ? line?.id : undefined);
+      if (a.tier !== undefined && onItsOwn) throw new HttpError(403, "级别只在本人这一轮亲口说了时改");
       if (a.change_type && (onItsOwn || !id || !a.note?.trim())) throw new HttpError(400, "记关键变化需要本人对话、事项和 note");
       const operation = id && Object.keys(a).every(key => ["id", "status", "note", "change_type", "space"].includes(key));
       const existing = id ? requireItem(ctx.app, id, ctx.userId, operation ? "operate" : "write") : null;
@@ -127,6 +130,7 @@ export function registerItemUpdateTool() {
       const spaceId = existing?.spaceId ?? space(ctx, a.space);
       if (!existing) inScope(ctx, spaceId, "事项", "items.edit");
       if (!existing && !itemAccess(ctx.app, userId, { spaceId, userId }, "write")) throw new HttpError(403, "不能在这个空间创建事项");
+      if (a.tier !== undefined) requireTier(ctx.app, spaceId, a.tier);
       // Removal may revoke stale/deleted refs, but must match this item's exact old set.
       if (a.source_refs_mode !== "remove") validateItemRefs(ctx.app, a.source_refs ?? [], ctx.userId, ctx.spaces, runThread(ctx));
       // A 整理 may start a shared line (共同的线, items/shared-lines.ts sharedLinesTask) in a shared space where
@@ -175,7 +179,7 @@ export function registerItemUpdateTool() {
       }
 
       // Only adding or removing materials leaves the item's fields (and its timeline) as they are.
-      const { materials_add: materialsAdd, materials_remove: materialsRemove, why: _why, follow: _follow, my_step: myStep, parent: _parent, ...fields } = a;
+      const { materials_add: materialsAdd, materials_remove: materialsRemove, why: _why, follow: _follow, my_step: myStep, parent: _parent, tier, ...fields } = a;
       const onlyMaterials = existing && Object.entries(fields).every(([k, v]) => k === "id" || k === "space" || v === undefined);
       let item = onlyMaterials ? existing : upsertItem(
         ctx.app,
@@ -200,6 +204,7 @@ export function registerItemUpdateTool() {
         actor,
         ctx.runId ?? undefined,
       );
+      if (tier !== undefined) setTierByPerson(ctx.app, item.id, tier, ctx.userId, "agent", ctx.runId ?? undefined);
       if (a.change_type) addChange(ctx.app, { itemId: item.id, type: a.change_type, summary: a.note!, origin: "owner", refs: a.source_refs, runId: ctx.runId });
       if (gate && a.why) {
         const auto = await import("../../context/items/work/auto.ts");
@@ -294,7 +299,8 @@ export function registerReadItemTool() {
       const next = all<{ id: string; text: string; why: string; kind: string; status: string; created_at: string }>(ctx.app.db, "select id, text, why, kind, status, created_at from item_next where item_id = ? and status in ('open','doing') order by created_at desc limit 10", item.id);
       // What the owner was already told about it lately, and how they took it (owner-now.ts): for a run about to tell them more.
       const told = item.userId === ctx.userId && item.userId === OWNER ? (await import("../../loops/chat/owner-now.ts")).toldOwner(ctx.app, [item.id]).map((t) => ({ at: t.at, title: t.title, gist: t.gist, reaction: t.reaction })) : [];
-      return JSON.stringify({ item, ...(parent ? { parent } : {}), ...(children.length ? { children } : {}), ...(next.length ? { next } : {}), ...(told.length ? { told } : {}), flow: can(ctx.app,ctx.userId,"flows.view",item.spaceId) ? flowForAgent((await import("../../loops/flows/engine.ts")).flowView(ctx.app, item.id)) : null, ...itemTimeline(ctx.app, item.id, a.events_before), ...(places.length ? { places } : {}), ...(runs.length ? { runs } : {}), ...(materials.length ? { materials } : {}), ...(files.length ? { files } : {}) });
+      const tier = itemTier(ctx.app, item);
+      return JSON.stringify({ item, ...(tier ? { tier: { ...tier.current, options: tier.options.map((o) => `${o.id}=${o.label}`) } } : {}), ...(parent ? { parent } : {}), ...(children.length ? { children } : {}), ...(next.length ? { next } : {}), ...(told.length ? { told } : {}), flow: can(ctx.app,ctx.userId,"flows.view",item.spaceId) ? flowForAgent((await import("../../loops/flows/engine.ts")).flowView(ctx.app, item.id)) : null, ...itemTimeline(ctx.app, item.id, a.events_before), ...(places.length ? { places } : {}), ...(runs.length ? { runs } : {}), ...(materials.length ? { materials } : {}), ...(files.length ? { files } : {}) });
     },
   });
 }

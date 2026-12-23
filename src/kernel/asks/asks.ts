@@ -530,7 +530,7 @@ async function recordAnswer(app: App, before: Ask, context: Record<string, unkno
       : [option?.label, text].filter(Boolean).join("：") || null;
   const handler = before.handler ? askHandlers.get(before.handler) : undefined;
   handler?.guard?.(app, before, context, input.by, { ...before, answer, choice: option ? input.choice! : null, answeredBy: input.by }, input.viaCommandCard);
-  if (handler?.prepare) await handler.prepare(app, before, context, input.by, { ...before, answer, choice: option ? input.choice! : null, answeredBy: input.by });
+  if (handler?.prepare) await handler.prepare(app, before, context, input.by, { ...before, answer, value, choice: option ? input.choice! : null, answeredBy: input.by });
   const action = before.handler ? askActions.get(before.handler) : undefined;
   const changed = tx(app.db, () => {
     if (getAsk(app, id).status !== "pending") throw new HttpError(409, "这个提问已经处理过了");

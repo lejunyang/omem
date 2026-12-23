@@ -551,15 +551,21 @@ export function describeNewChat(o: NewChatOutcome) {
   return lines.join("\n");
 }
 
+/** Add omem's own bot to a chat as whoever the call runs as (`asLarkUser`), and say what Feishu made of it. */
+export async function addOwnBot(app: App, chatId: string): Promise<AddResult> {
+  const appId = larkConfig(app).appId;
+  if (!appId) throw new HttpError(400, "没有配置飞书机器人（lark.appId）");
+  const result = await addChatMembers(chatId, "app_id", [appId]);
+  (await import("./forward-group.ts")).forgetChatBots(chatId);
+  return result;
+}
+
 /**
  * Add omem's own bot to a chat the owner is in, as the owner. Only for what the owner set up
  * themself: a rule's action (rules/actions.ts, rules/forward.ts).
  */
 export async function inviteOwnBot(app: App, chatId: string, options?: { requireJoined: boolean }) {
-  const appId = larkConfig(app).appId;
-  if (!appId) throw new HttpError(400, "没有配置飞书机器人（lark.appId）");
-  const result = await addChatMembers(chatId, "app_id", [appId]);
-  (await import("./forward-group.ts")).forgetChatBots(chatId);
+  const result = await addOwnBot(app, chatId);
   if (options?.requireJoined) {
     if (result.pending.length) throw new Error("邀请正在等群管理员批准，批准后请重新提交");
     if (result.invalid.length || result.notExisted.length) throw new Error("飞书没有把机器人加入群聊，请检查群的加人限制");

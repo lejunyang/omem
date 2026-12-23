@@ -2,6 +2,7 @@ import type { ChannelEvent } from "../../kernel/channels/events.ts";
 export type { ChannelEvent } from "../../kernel/channels/events.ts";
 import { COMMAND_TIMEOUT_SEC } from "../../core/util.ts";
 import { z } from "zod";
+import { OPS, type ConditionOf, type LeafOf, type Op } from "../../kernel/base/conditions.ts";
 
 /**
  * Rules: "when this happens, have this done". See docs/v2/loops/rules.md.
@@ -122,11 +123,9 @@ export type OmemFacts = {
   watchId?: string; label?: string; url?: string; condition?: string; oldText?: string; newText?: string;
   newFindings?: number; fixed?: number; still?: number; runId?: string; ruleId?: string; link?: string;
 };
-export const OPS = ["equals", "contains", "startsWith", "endsWith", "matches", "in", "is", "gte", "lte"] as const;
-export type Op = (typeof OPS)[number];
-
-export type Leaf = { field: Field; op: Op; value: string | boolean | string[] };
-export type Condition = Leaf | { all: Condition[] } | { any: Condition[] } | { not: Condition };
+export { OPS, type Op };
+export type Leaf = LeafOf<Field>;
+export type Condition = ConditionOf<Field>;
 
 const leafSchema = z.object({
   field: z.enum(Object.keys(FIELDS) as [Field, ...Field[]]),

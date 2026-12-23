@@ -133,6 +133,7 @@ export const providersFields = {
           item: z.number().min(0.5).max(0.99).default(DECISION_SCENES.item.default),
           firstlook: z.number().min(0.5).max(0.99).default(DECISION_SCENES.firstlook.default),
           "notify-known": z.number().min(0.5).max(0.99).default(DECISION_SCENES["notify-known"].default),
+          "request-tier": z.number().min(0.5).max(0.99).default(DECISION_SCENES["request-tier"].default),
           "flow-blocker": z.number().min(0.5).max(0.99).default(DECISION_SCENES["flow-blocker"].default),
           situation: z.number().min(0.5).max(0.99).default(DECISION_SCENES.situation.default),
           // An older config may still carry "item-place" (the host's own search for an item's chats, now 整理's

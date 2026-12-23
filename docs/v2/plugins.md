@@ -383,6 +383,37 @@ api.platform({
 - **读不到**：失败按 5、15、60 分钟退避，状态不动。连着两次失败，或者用来读的登录断了，对象标“读不到”，并留着最后读到的时间。
 - **用谁的登录**：默认是事项主人的。团队订阅导入来的那张单子，和它自己在 `facts.links` 里关联的单子，用订阅上写明的那个人的（见“把平台条目同步成事项”）；成员手动挂上的别的单子仍用事项主人的。`ctx.connection(provider)` 取平台连接，`ctx.credential(id)` 取本插件用 `api.credential` 登记的登录（只读，只在 omem 进程里运行时有），取不到就抛错说明。
 
+### 需求分几级：级别清单
+
+`api.requestTiers({ id, label, tiers, classify? })` 给团队跟踪一份需求级别清单（做什么用见 docs/v2/loops/team-tracking.md 3.1，类型 `RequestTiers` 在 `packages/plugin-sdk/server.ts`）。不需要清单权限，隔离运行的插件也能用。
+
+```ts
+api.requestTiers({
+  id: "web-team", label: "网页团队",
+  tiers: [
+    { id: "tweak", label: "小改动", hint: "一个人一两天能做完，不需要设计",
+      flow: "delivery", split: "none", create: ["story"], confirm: "requester", follow: "light" },
+    { id: "project", label: "大需求", hint: "多端或多个团队，分几次上线",
+      flow: "delivery", split: "line", create: ["story"], confirm: "both", follow: "full" },
+  ],
+  classify: async (ctx, request) => request.ticket?.fields.some((f) => f.label === "级别" && f.value === "S") ? "tweak" : null,
+});
+```
+
+| 字段 | 填什么 |
+| --- | --- |
+| `id` | 两级到六级，清单里唯一；小写字母、数字、连字符 |
+| `label`、`hint` | 名字，和什么样的需求算这一级（决策模型按它选） |
+| `flow` | 流程 id |
+| `split` | `none` 不拆，`stages` 按阶段分人，`line` 拆成多件挂在一条线下 |
+| `create` | 替提出人建哪些单（对象类型），不带前缀的是本插件的 |
+| `confirm` | `requester`、`owner`、`both` |
+| `follow` | `light`、`normal`、`full` |
+
+写错时插件加载失败，报出是哪一级哪个字段。`classify` 返回级别 id；返回 `null`、不认识的编号或抛错时，交给团队的固定条件和决策模型。`request` 有 `title`、`detail`、`source`、`repos`（挂了几个仓库）和 `ticket`（状态、字段、`facts`）。
+
+清单用在插件没声明空间、或声明了这个空间的地方；一个空间能用几份时先取第一份，可以在团队跟踪设置里改选。团队复制后改过的以团队的为准，`classify` 仍然用。
+
 ### 回调：外部平台叫醒 omem
 
 平台上的合并请求推了新提交、有人回了评论，插件声明一个回调，平台的 webhook 调它，宿主马上去读插件说的对象，不用等下一次轮询（实现在 `src/kernel/modules/plugins/hooks/hooks.ts`）。
