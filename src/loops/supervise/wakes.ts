@@ -5,7 +5,7 @@ import { activeUser, canWrite, findUser, OWNER, personalSpaceId, turnSpaceFor } 
 import { HttpError, now, truncate, localStamp } from "../../core/util.ts";
 import { addMessage, findThread, guestSender, messagesById } from "../../kernel/agent/session/threads.ts";
 import { homeFor } from "../../kernel/agent/host/home.ts";
-import { inheritedTemplate } from "../../kernel/agent/answer/runs.ts";
+import { inheritedDocTemplate, inheritedTemplate } from "../../kernel/agent/answer/runs.ts";
 import { cancelRun, createRun, getRun, queuedInLane, registerHandler, runUser, updateQueuedRun } from "../../kernel/agent/run/runs.ts";
 
 /**
@@ -157,13 +157,14 @@ function deliverWake(app: App, w: WakeInput, userId: string, trigger?: string): 
       if (guestSender(messagesById(app, conversationId, ids)) === undefined
         && updateQueuedRun(app, waiting.id, { input: { ...waiting.input, messageIds: [...ids, messageId], wake: true } })) return bind(waiting.id);
     }
-    // 规则的 Agent 在会话里设的唤醒，醒来还按那条规则选的消息模板写。
-    const template = w.setBy.runId ? inheritedTemplate(getRun(app, w.setBy.runId).input) : undefined;
+    // 规则的 Agent 在会话里设的唤醒，醒来还按那条规则选的消息模板和文档模板写。
+    const setter = w.setBy.runId ? getRun(app, w.setBy.runId).input : undefined;
+    const template = setter && inheritedTemplate(setter), docTemplate = setter && inheritedDocTemplate(setter);
     const r = createRun(app, {
       kind: "ask",
       spaceId, userId,
       title: truncate(`唤醒：${w.note.replace(/\s+/g, " ")}`, 60),
-      input: { conversationId, userId, messageIds: [messageId], wake: true, ...(template ? { template } : {}) },
+      input: { conversationId, userId, messageIds: [messageId], wake: true, ...(template ? { template } : {}), ...(docTemplate ? { docTemplate } : {}) },
       lane: conversationId,
       parentId: w.setBy.runId,
     });
