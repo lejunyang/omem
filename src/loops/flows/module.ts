@@ -82,6 +82,8 @@ export const flowsModule: ModuleManifest = {
       await (await import("./plugins/objects.ts")).pollObjects(app).catch(e => console.warn("[omem] 读取外部对象失败", e));
       // 单子变了、绑了新群的，机器人当轮去看要不要进。
       await (await import("../../context/items/tracking/groups/join.ts")).joinRound(app).catch(e => console.warn("[omem] 需求群没有看完", e));
+      // 刚读到的加上过去的时间，各件需求现在有哪些提醒；一句话的标准要问模型，不等它。
+      void import("../../context/items/tracking/signals/round.ts").then(m => m.signalRound(app)).catch(e => console.warn("[omem] 需求的提醒没有算完", e));
     },
   }],
   askHandlers: ["flow-stage", "flow-plugin-gate", "flow-save", "flow-reconcile-step"],

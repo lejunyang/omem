@@ -38,7 +38,7 @@ it("流程归哪个空间写在名字下面，去掉以后回到通用，注释�
 });
 
 it("改角色和自动开始的记录说成一句话，能撤回", () => {
-  const n: Names = { stage: (x) => x, member: (id) => ({ lin: "小林", wang: "小王" })[id] ?? id, chat: (x) => x, source: (x) => x, tierList: (x) => x };
+  const n: Names = { stage: (x) => x, member: (id) => ({ lin: "小林", wang: "小王" })[id] ?? id, chat: (x) => x, source: (x) => x, tierList: (x) => x, signal: (x) => x };
   const change = (before: object, after: object) => ({ id: 1, at: "", by: { id: "lead", name: "小周" }, undoable: true, kind: "settings", before, after }) as Change;
   const qa = { id: "qa", label: "测试", who: "wang" };
   expect(changeText(change({ roles: null }, { roles: [qa] }), n)).toBe("流程里的角色：测试是小王");

@@ -2,6 +2,7 @@
  * 团队跟踪的设置（`GET /api/tracking/:space`，src/context/items/tracking/http.ts）：看板分列怎么改，
  * 每次修改怎么说成一句话、怎么撤回。分列里记的是阶段的 id；按接口写进来的分组名照样认。级别在 ./tiers.ts。
  */
+import { standardsText, type SignalOptions, type Standards } from "./signals.js";
 import { tiersText, type Levels, type Tier } from "./tiers.js";
 
 export type BoardColumn = { name: string; stages: string[] };
@@ -13,7 +14,7 @@ export const WEEK = [["mon", "周一"], ["tue", "周二"], ["wed", "周三"], ["
 type FlowBlock = { roles?: Role[] | null; autoFlow?: boolean | null };
 /** `asOwner`：能不能用主人的身份拉，只有他自己能改。 */
 type Join = { enabled: boolean; perDay: number; asOwner: boolean };
-type Block = FlowBlock & { columns?: BoardColumn[]; people?: People; report?: { chatId: string | null }; join?: Join; tiers?: Tier[] | null; tierList?: string | null };
+type Block = FlowBlock & { columns?: BoardColumn[]; people?: People; report?: { chatId: string | null }; join?: Join; tiers?: Tier[] | null; tierList?: string | null; standards?: Standards };
 type SourceState = { provider: string; target: string; readBy: string; enabled: boolean };
 export type Change = { id: number; at: string; by: { id: string; name: string }; undoable: boolean } & (
   { kind: "settings"; before: Block; after: Block } | { kind: "source"; before: SourceState | null; after: SourceState });
@@ -29,7 +30,7 @@ export type Settings = FlowBlock & {
   columns: BoardColumn[]; people: People; report: { chatId: string | null }; join: Join; joins: Joined[]; sources: Source[]; providers: Provider[]; members: Named[];
   unmatched: { plugin: string; id: string; name: string; email: string | null; items: number }[];
   assigned: { plugin: string; id: string; name: string; user: Named }[];
-  stages: KnownStage[]; changes: Change[]; levels: Levels;
+  stages: KnownStage[]; changes: Change[]; levels: Levels; standards: Standards; signals: SignalOptions;
 };
 export type ReportChats = { choices: Named[]; current: { id: string; state: "ok" | "hidden" | "gone" } | null } | null;
 
@@ -65,7 +66,7 @@ export function stageGroups(stages: KnownStage[]) {
   return [...groups].map(([title, list]) => ({ title, stages: list }));
 }
 
-export type Names = { stage(id: string): string; member(id: string): string; chat(id: string): string; source(provider: string): string; tierList(key: string): string };
+export type Names = { stage(id: string): string; member(id: string): string; chat(id: string): string; source(provider: string): string; tierList(key: string): string; signal(key: string): string };
 const quoted = (names: string[]) => names.map(n => `“${n}”`).join("、");
 function columnsText(before: BoardColumn[], after: BoardColumn[], n: Names) {
   if (!before.length) return `看板分成 ${after.length} 列：${after.map(c => c.name).join("、")}`;
@@ -119,6 +120,7 @@ export function changeText(c: Change, n: Names) {
     after.roles !== undefined && rolesText(before.roles ?? [], after.roles ?? [], n),
     after.autoFlow !== undefined && (after.autoFlow ? "定级以后自己开始流程" : "定级以后不再自己开始流程"),
     after.report && (after.report.chatId ? `推送到${n.chat(after.report.chatId)}` : "不再指定推送到哪个群"),
+    after.standards && standardsText(before.standards ?? { own: [], off: [] }, after.standards, n.signal),
     after.join && joinChange(before.join, after.join),
     after.tiers !== undefined && tiersText(before.tiers ?? null, after.tiers),
     after.tierList !== undefined && (after.tierList ? `级别清单选用${n.tierList(after.tierList)}` : "级别清单不再指定用哪一份"),

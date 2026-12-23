@@ -23,17 +23,19 @@ export type ObjectRow = {
   error: string | null; updated_at: string; revision: string | null; revised_at: string | null;
   /** 插件原样给的流程和事实；最后读到的时间；从什么时候起读不到（连续两次失败，或者登录断了）。 */
   workflow: string; facts: string; read_at: string | null; unreadable_at: string | null;
+  /** 插件给的提醒（object-assess.ts）。 */
+  signals: string;
 };
 export const objectId = (kind: string, key: string) => `fo_${sha256(JSON.stringify([kind, key]))}`;
 export const objectRow = (app: App, id: string) => one<ObjectRow>(app.db, "select * from flow_objects where id=?", id);
 export function linkedItems(app: App, id: string) { return all<{ item_id: string }>(app.db, "select item_id from item_materials where kind='object' and ref=?", id).map((x) => x.item_id); }
-const workflowOf = (r: ObjectRow) => { const w = json<Partial<PluginWorkflow>>(r.workflow, {}); return w.id ? w as PluginWorkflow : null; };
+export const workflowOf = (r: ObjectRow) => { const w = json<Partial<PluginWorkflow>>(r.workflow, {}); return w.id ? w as PluginWorkflow : null; };
 const seen = (r: ObjectRow): Seen => ({ status: r.status, facts: json(r.facts, {}), workflow: workflowOf(r) });
 
 const READ_MS = 15_000, BATCH_MS = 60_000;
-export async function timed<T>(fn: () => T | Promise<T>, ms = READ_MS): Promise<T> {
+export async function timed<T>(fn: () => T | Promise<T>, ms = READ_MS, what = "读取对象"): Promise<T> {
   let timer: NodeJS.Timeout | undefined;
-  try { return await Promise.race([Promise.resolve().then(fn), new Promise<never>((_, reject) => { timer = setTimeout(() => reject(new Error(`读取对象超过 ${ms / 1000} 秒`)), ms); })]); }
+  try { return await Promise.race([Promise.resolve().then(fn), new Promise<never>((_, reject) => { timer = setTimeout(() => reject(new Error(`${what}超过 ${ms / 1000} 秒`)), ms); })]); }
   finally { clearTimeout(timer); }
 }
 
@@ -76,7 +78,7 @@ function requireLogin(app: App, reader: Reader) {
   reportLogin(app, reader.team!, problem);
   throw new LoginLost(problem);
 }
-async function contextFor(app: App, def: RegisteredObject, reader: Reader): Promise<PluginContext> {
+export async function contextFor(app: App, def: RegisteredObject, reader: Reader): Promise<PluginContext> {
   requireLogin(app, reader);
   const { getPlugin } = await import("../../../kernel/modules/plugins/registry.ts");
   const ctx = pluginContext(app, getPlugin(def.plugin).env, { userId: reader.userId, spaceId: reader.spaceId, runId: null, actor: "user" });

@@ -4,10 +4,11 @@ import ReadState from "./ReadState.vue";
 import RelatedTickets from "./RelatedTickets.vue";
 import RowTier from "./RowTier.vue";
 import RowTitle from "./RowTitle.vue";
+import SignalList from "./signals/SignalList.vue";
 import { blockers, day, dueOf, mainTicket, ownerText, stayed, type Row } from "../lib/overview";
 
 /** 一件一行，同时在几个阶段的都写出来。窄屏一件一段，每格自己带着说明。 */
-defineProps<{ rows: Row[]; now: number }>();
+defineProps<{ rows: Row[]; space: string; now: number }>();
 </script>
 
 <template>
@@ -18,7 +19,7 @@ defineProps<{ rows: Row[]; now: number }>();
     <VirtualList :items="rows" :item-key="r => r.item.id" :estimate="72" role="rowgroup">
       <template #default="{ item: r }">
         <div class="tr" role="row">
-          <span role="cell" class="what"><RowTitle :row="r" /><span v-for="b in blockers(r, now)" :key="b" class="blocker">卡点：{{ b }}</span></span>
+          <span role="cell" class="what"><RowTitle :row="r" /><SignalList :signals="r.signals" :space="space" :item-id="r.item.id" /><span v-for="b in blockers(r, now)" :key="b" class="blocker">卡点：{{ b }}</span></span>
           <span role="cell"><RowTier :row="r" /></span>
           <span role="cell">{{ ownerText(r) }}</span>
           <span role="cell" class="lines"><span v-for="s in r.stages" :key="s.id"><strong>{{ s.label }}</strong> <span class="muted">{{ stayed(s, now) }}</span></span></span>
@@ -41,6 +42,7 @@ defineProps<{ rows: Row[]; now: number }>();
 .th { padding: 9px 16px; border-top: 0; font-size: 12px; font-weight: 600; color: var(--muted); }
 .what, .lines { display: grid; align-content: start; gap: 2px; }
 .lines strong { font-weight: 550; }
+.lines .muted { white-space: nowrap; }
 .blocker { color: var(--warn); }
 @media (max-width: 760px) {
   .th, .tr > span:empty { display: none; }

@@ -71,7 +71,7 @@ describe("改级别", () => {
 });
 
 describe("最近的修改里的级别", () => {
-  const names: Names = { stage: id => id, member: id => id, chat: id => id, source: id => id, tierList: key => (key === "webpack:web" ? "“网页团队”" : "一份现在没有的清单") };
+  const names: Names = { stage: id => id, member: id => id, chat: id => id, source: id => id, tierList: key => (key === "webpack:web" ? "“网页团队”" : "一份现在没有的清单"), signal: key => key };
   const change = (before: object, after: object) => ({ id: 1, at: "", by: { id: "lead", name: "小周" }, undoable: true, kind: "settings", before, after }) as Change;
   const text = (before: Tier[] | null, after: Tier[] | null) => changeText(change({ tiers: before }, { tiers: after }), names);
   it("说清改成自己的、回去、加减、改名、改了哪几项、调先后、换清单", () => {
@@ -91,7 +91,7 @@ describe("最近的修改里的级别", () => {
 
 describe("总览上的级别", () => {
   const row = (title: string, t: Partial<NonNullable<Row["tier"]>> | null): Row => ({
-    item: { id: title, title, canOpen: true, status: "open", dueAt: null, parentId: null }, owner: null, unmatchedOwner: null, stages: [], columns: [], objects: [], readAt: null, unreadable: false,
+    item: { id: title, title, canOpen: true, status: "open", dueAt: null, parentId: null }, owner: null, unmatchedOwner: null, stages: [], columns: [], objects: [], readAt: null, unreadable: false, signals: [],
     tier: t && { id: null, label: null, by: "model", byLabel: "决策模型", at: "2026-12-23T00:00:00Z", missing: false, ...t },
   });
   const rows = [row("小", { id: "tweak", label: "小改动" }), row("拿不准", {}), row("没看过", null), row("没人能定", { by: null, byLabel: "" }), row("旧的", { id: "gone", missing: true })];
@@ -102,7 +102,7 @@ describe("总览上的级别", () => {
     const tiers = [{ id: "tweak", label: "小改动" }, { id: "normal", label: "常规需求" }];
     expect(tierOptions(rows, tiers).map(o => o.label)).toEqual(["全部级别", "小改动", "常规需求", "没定的", "已不在清单里的"]);
     expect(tierOptions(rows.slice(0, 1), tiers).map(o => o.label)).toEqual(["全部级别", "小改动", "常规需求", "没定的"]);
-    const pick = (label: string) => filterRows(rows, { column: "", owner: "any", tier: tierOptions(rows, tiers).find(o => o.label === label)!.value, unreadable: false, q: "" }).map(r => r.item.title);
+    const pick = (label: string) => filterRows(rows, { column: "", owner: "any", tier: tierOptions(rows, tiers).find(o => o.label === label)!.value, signal: "", unreadable: false, q: "" }).map(r => r.item.title);
     expect(["全部级别", "小改动", "常规需求", "没定的", "已不在清单里的"].map(pick)).toEqual([["小", "拿不准", "没看过", "没人能定", "旧的"], ["小"], [], ["拿不准", "没看过", "没人能定"], ["旧的"]]);
   });
 });

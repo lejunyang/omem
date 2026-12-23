@@ -1,4 +1,4 @@
-// 团队跟踪模块（docs/v2/loops/team-tracking.md）：团队空间订阅外部系统的单子、看板分列、外部负责人对应到成员、总览、
+// 团队跟踪模块（docs/v2/loops/team-tracking.md）：团队空间订阅外部系统的单子、看板分列、外部负责人对应到成员、总览、需求上的提醒（signals/）、
 // 机器人自动进需求群（groups/，默认关）。对外部系统只读：不建单、不回写；只在读不到时告诉设置来源的人。对象本身由流程模块读（loops/flows/plugins/），这里给出它用谁的登录（./login.ts）。
 // 关掉时团队订阅不再同步，它带来的对象也不再读；事项、对应关系和设置都留着，个人的事项同步照常。
 import type { ModuleManifest } from "../../../kernel/modules/manifest.ts";
@@ -25,6 +25,10 @@ const rules: Record<string, RouteRule> = {
   "POST /api/tracking/:space/sources/:id/pull": MANAGE,
   // 进得去这个空间就能打开；没有“看事项”的只看到团队订阅来的单子本身（overview.ts）。
   "GET /api/tracking/:space/overview": s("space.read", "p.space"),
+  // 需求上的提醒：看得到就能说它不对，看不看得到在 overview.ts 里定。
+  "GET /api/tracking/-/items/:id/signals": cap("items.view", "item:p.id"),
+  "POST /api/tracking/:space/signals/dispute": s("space.read", "p.space"),
+  "POST /api/tracking/:space/standards/try": MANAGE,
   "GET /api/tracking/items/:id/tier": cap("items.view", "item:p.id"),
   "PUT /api/tracking/items/:id/tier": cap("items.edit", "item:p.id"),
   "POST /api/tracking/items/:id/tier/grade": cap("items.edit", "item:p.id"),
@@ -36,7 +40,7 @@ export const trackingModule: ModuleManifest = {
   description: "团队空间订阅需求系统、发布系统里的单子，按团队分的列看现在到哪；关掉后不再同步和读取，已有的事项留着",
   requires: ["items"],
   capabilities: {
-    "tracking.manage": ["space", "管理团队跟踪", "设置这个空间订阅哪些外部单子、用谁的登录读、看板分几列、外部账号是哪位成员、机器人自动进不进需求群", { observerDefault: false, legacySpacePermission: "space.manage", denyOnMirror: true }],
+    "tracking.manage": ["space", "管理团队跟踪", "设置这个空间订阅哪些外部单子、用谁的登录读、看板分几列、外部账号是哪位成员、什么情况给提醒、机器人自动进不进需求群", { observerDefault: false, legacySpacePermission: "space.manage", denyOnMirror: true }],
   },
   spaceSettings: { normalize: normalizeTracking },
   // 等群管理员批准的、请了人还没答的群，机器人一进去就接着办（groups/join.ts）。
@@ -47,7 +51,12 @@ export const trackingModule: ModuleManifest = {
   // 请人拉机器人、有外部人员先问本人、进群后那句话发不发、能不能用本人的身份（groups/asks.ts）。
   askHandlers: ["tracking-pull", "tracking-external", "tracking-hello", "tracking-as-owner"],
   consumers,
-  modelTasks: () => [{ id: "request-tier", label: "需求定级", lane: "P1", onNoJudge: "hold" }],
+  modelTasks: () => [
+    { id: "request-tier", label: "需求定级", lane: "P1", onNoJudge: "hold" },
+    // 一句话写的提醒标准（signals/judge.ts）；没有决策模型时不判，照旧显示别的。
+    { id: "tracking-signals", label: "需求的提醒标准", lane: "P2", onNoJudge: "skip" },
+    { id: "tracking-signals-replay", label: "试一条提醒标准", lane: "P0", replayOf: "tracking-signals" },
+  ],
   routes: {
     rules,
     async register(server, app, who) {

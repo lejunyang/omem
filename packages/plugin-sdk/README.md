@@ -65,7 +65,7 @@ const { traces, logs, metrics } = toOtlp(events, {
 
 ## 带状态的对象与信号
 
-服务端由宿主传入的 `api` 支持 `api.object`，本包从主入口导出 `PluginObject / PluginObjectState / PluginObjectFacts / PluginWorkflow / PluginObjectRead / PluginPerson / PluginObjectContext / PluginObjectApi / PluginSignal / PluginConnection / PluginHook / PluginHookRequest / PluginHookResult` 类型；沿用页面 SDK 的类型导出和声明构建方式，不把宿主的 App 和完整 PluginApi 带进页面包。
+服务端由宿主传入的 `api` 支持 `api.object`，本包从主入口导出 `PluginObject / PluginObjectState / PluginObjectFacts / PluginWorkflow / PluginObjectRead / PluginObjectSignal / PluginAssessFacts / PluginPerson / PluginObjectContext / PluginObjectApi / PluginSignal / PluginConnection / PluginHook / PluginHookRequest / PluginHookResult` 类型；沿用页面 SDK 的类型导出和声明构建方式，不把宿主的 App 和完整 PluginApi 带进页面包。
 
 ```ts
 import type { PluginObject } from "@omem-ai/plugin-sdk";
@@ -115,6 +115,26 @@ const story: PluginObject = {
   readMany: async (ctx, keys) => keys.map((key) => ({ key, error: "没有权限" })),
 };
 ```
+
+单子要不要提醒由你判断。`signals` 声明会给哪几种，`assess` 返回现在有的，类型是 `PluginObjectSignal`、`PluginAssessFacts`：
+
+```ts
+const watched: PluginObject = {
+  ...story,
+  signals: { late: "延期", unmerged: "开发单没合并" },   // id → 名字，团队能逐种关掉
+  assess: async (ctx, facts) => {
+    const late = facts.facts.stages?.find((s) => s.due && s.due < facts.today);
+    const open = facts.item.objects.filter((o) => o.kind === "demo:build" && !o.final);
+    return [
+      // people 不写就找当前阶段的负责人；tone 只决定颜色
+      ...(late ? [{ id: "late", detail: `计划 ${late.due} 完成`, people: late.owners, tone: "danger" as const }] : []),
+      ...(open.length ? [{ id: "unmerged", label: `还有 ${open.length} 张没合并`, evidence: open.map((o) => ({ text: o.title, url: o.link })) }] : []),
+    ];
+  },
+};
+```
+
+读完单子、事实变了或者过了一天时问一次，5 秒内要回；隔离运行的插件也能用。
 
 宿主不解释这些内容，只按 `final` 判断结束没有。`ctx.credential("<id>")` 取本插件自己登记的登录，和 `ctx.connection` 一样取不到就抛错；它只在 omem 进程里运行时有。`api.itemProvider` 声明 `object: "story"` 后，导入的事项自动挂上键相同的这种对象。
 

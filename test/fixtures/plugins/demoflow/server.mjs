@@ -40,6 +40,21 @@ export default function register(api) {
       return keys.map((key) => { try { return { key, state: state("stories", key) }; } catch (e) { return { key, error: e.message }; } });
     },
     async workflow(_ctx, key) { return system().stories[key].process === "client" ? CLIENT : WEB; },
+    // 这个系统的规矩：阶段过了计划日期算延期；提测了还没有合并的开发单算缺东西。system.json 的 assess 让它变慢、报错或乱给。
+    signals: { late: "延期", unmerged: "开发单没合并" },
+    async assess(_ctx, facts) {
+      writeFileSync(file("asked.json"), JSON.stringify([...load("asked.json", []), facts]));
+      const mode = system().assess;
+      if (mode === "hang") await new Promise(() => {});
+      if (mode === "throw") throw new Error("规则服务没有响应");
+      if (mode === "unknown") return [{ id: "whatever" }];
+      const late = (facts.facts.stages ?? []).filter((s) => s.due && s.due < facts.today);
+      const open = facts.item.objects.filter((o) => o.kind === "demoflow:build" && !o.final);
+      return [
+        ...(late.length ? [{ id: "late", detail: `计划 ${late[0].due} 完成`, people: late.flatMap((s) => s.owners ?? []), tone: "danger", evidence: [{ text: `${facts.stayedDays[late[0].id] ?? 0} 个工作日前到这一段`, url: facts.link }] }] : []),
+        ...(open.length && facts.facts.stages?.some((s) => s.id === "qa") ? [{ id: "unmerged", label: `还有 ${open.length} 张开发单没合并` }] : []),
+      ];
+    },
   });
   api.object({
     kind: "build", label: "开发单", match: match("builds"), statuses: { open: "开发中", merged: "已合并" }, final: ["merged"],
