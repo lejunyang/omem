@@ -243,6 +243,10 @@ export function registerPageWriteTools() {
       const draft = wv.draftTarget(ctx.app, ctx.runId, id, slug);
       const previous = existed ? openPage(ctx.app, ctx.userId, id, slug) : null;
       const before = previous?.body ?? null;
+      // A page whose evidence was deleted in part: only its covered paragraphs are taken.
+      const only = await (await import("../../erasure/rewrite.ts")).coveredOnly(ctx.app, ctx.runId, previous, a);
+      if (only && "refused" in only) throw new HttpError(400, only.refused);
+      if (only) Object.assign(a, { title: only.title, summary: only.summary, body: only.body, kind: previous!.meta.kind, asks: undefined, replace_asks: undefined });
       const kind = a.kind ?? previous?.meta.kind ?? "page";
       // Neither the page as it is nor as it would be may be of a closed subclass: a person card does not become a plain page.
       for (const k of new Set([kind, previous?.meta.kind ?? kind])) requireOpenClass("pages", { slug, kind: k }, `写页面 ${id}/${slug}`);
@@ -258,10 +262,15 @@ export function registerPageWriteTools() {
       if (!existed && !forSomeone && wc.isWikiKnowledgePage(id, slug, kind) && !wikiRoles.some(role => role.name === ctx.role && role.createsPages))
         refuse(["nomination-required"], "后台运行里只有 Wiki 写作角色可以新建知识页。请用 nominate_distill 提名，kind 填 knowledge，detail 写草稿，refs 写依据，新页省略 target。", 403);
       const section = sectionOf(ctx.app, { spaceId: id, slug, kind, asked: a.section, before: previous?.meta.section, existed, run: ctx.runId ? getRun(ctx.app, ctx.runId) : null });
-      const checked = wc.checkPageWrite(ctx.app, { spaceId: id, slug, kind, title: a.title, body: a.body.replace(/^#\s+.+\n+/, ""), before, readable: ctx.spaces, restoreLost: wv.refusals(ctx.app, ctx.runId, "lost-entries") > 0 || !ctx.runId, writer: { userId: ctx.userId, spaces: ctx.spaces } });
-      checked.errors.push(...sectionLengthIssue(section, checked.body));
+      const check = (body: string) => wc.checkPageWrite(ctx.app, { spaceId: id, slug, kind, title: a.title, body, before, readable: ctx.spaces, restoreLost: wv.refusals(ctx.app, ctx.runId, "lost-entries") > 0 || !ctx.runId, writer: { userId: ctx.userId, spaces: ctx.spaces } });
+      const checked = check(only ? a.body : a.body.replace(/^#\s+.+\n+/, ""));
+      if (only) {
+        // What the rest of the page already had is not this run's to mend, nor its length.
+        const had = new Set(check(before!).errors.map((e) => e.text));
+        checked.errors = checked.errors.filter((e) => !had.has(e.text) && !["too-long", "empty"].includes(e.kind));
+      } else checked.errors.push(...sectionLengthIssue(section, checked.body));
       // Diagrams that will not draw (mermaid's own parser, the one the web page uses).
-      checked.errors.push(...(await wc.mermaidIssues(checked.body)));
+      checked.errors.push(...(await wc.mermaidIssues(only ? only.written : checked.body)));
       // Check the text that will be saved, including the owner's own section.
       const body = before !== null && ctx.actor === "agent" ? keepOwnerSection(before, checked.body) : checked.body;
       const ownerKept = body !== checked.body;

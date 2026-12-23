@@ -4,6 +4,7 @@ import { all, one } from "../../core/db.ts";
 import { personalSpaceId } from "../../core/users.ts";
 import { HttpError, json } from "../../core/util.ts";
 import { channelErasures, erasureOf, type ChannelErasure } from "../../kernel/channels/erasure-points.ts";
+import { chatAddress } from "../../kernel/identity/capture/blocks.ts";
 import { sourceFamily } from "../shared/range.ts";
 import { canonicalSourceId } from "../sources/links/duplicates.ts";
 import { eraseRight } from "./access.ts";
@@ -93,6 +94,10 @@ export function resolveScope(app: App, userId: string, scope: Scope): Resolved {
     const s = find(scope.source);
     if (s.kind !== "chat") throw new HttpError(400, "这份材料不是会话");
     whole(family(s).map((f) => f.id));
+    // A file sent in it and filed in another space since, when it is theirs there too.
+    const base = chatAddress(uriOf(app, s.id));
+    for (const { id } of all<{ id: string }>(app.db, "select id from spaces where id <> ?", s.space_id))
+      whole(all<{ id: string }>(app.db, "select id from sources where space_id = ? and uri > ? and uri < ? and deleted_at is null", id, `${base}/`, `${base}0`).flatMap((f) => (eraseRight(app, userId, f.id) === "own" ? [f.id] : [])));
   } else if (scope.kind === "messages") {
     lines(linesOf(app, chatsOf(find(scope.source)), { ids: scope.messages }));
   } else if (scope.kind === "period") {

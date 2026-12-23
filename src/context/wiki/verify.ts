@@ -379,7 +379,9 @@ export async function writeAndVerify(ctx: RunContext) {
   for (let round = 1; round <= CHECK_ROUNDS; round++) {
     const draft = draftOf(app, ctx.run.id)!;
     const checkScope = runReadScope(app, ctx.run.id, [...new Set([...readSpaces, ...relatedIds(app, spaceId)])]);
-    const checked = await stageResult(ctx, `wiki/check/${round}`, `Wiki 第 ${round} 轮核对`, async () => check(ctx, spaceId, checkerTask(ctx, userId, spaceId, brief, draft, checkScope, round, history, round > 1 ? reply.text : "", [...((getRun(app, ctx.run.id).output.writeNotes as string[] | undefined) ?? []), ...(/```\s*mermaid/i.test(draft.body) && !(await mermaidCheckable()) ? ["宿主这次没能检查 mermaid 图的语法（mermaid 没有加载成功），请按第 8 条看一下图"] : [])]), checkScope, `wiki/check/${round}`));
+    /** A page of which only the paragraphs whose evidence was deleted were written (context/erasure/rewrite.ts): what to look at. */
+    const checkOnly = getRun(app, ctx.run.id).output.checkOnly as string | undefined;
+    const checked = await stageResult(ctx, `wiki/check/${round}`, `Wiki 第 ${round} 轮核对`, async () => check(ctx, spaceId, checkerTask(ctx, userId, spaceId, brief, draft, checkScope, round, history, round > 1 ? reply.text : "", [...((getRun(app, ctx.run.id).output.writeNotes as string[] | undefined) ?? []), ...(/```\s*mermaid/i.test(draft.body) && !(await mermaidCheckable()) ? ["宿主这次没能检查 mermaid 图的语法（mermaid 没有加载成功），请按第 8 条看一下图"] : [])]) + (checkOnly ? `\n\n${checkOnly}` : ""), checkScope, `wiki/check/${round}`));
     const got = checked.got;
     if (!got) {
       // Published as it is and marked unchecked: the nightly audit takes such pages first (quality/audit.ts).
@@ -389,7 +391,7 @@ export async function writeAndVerify(ctx: RunContext) {
     }
     // Length is not the checker's call: over the limit, the host says so itself every round.
     const len = textLength(draft.body);
-    const longPage = !/(^|\/)index$/.test(draft.slug) && draft.kind !== "index" && len > SOFT_LENGTH;
+    const longPage = !checkOnly && !/(^|\/)index$/.test(draft.slug) && draft.kind !== "index" && len > SOFT_LENGTH;
     if (longPage && !got.findings.some((f) => f.kind === "length")) got.findings.push({ quote: "（整页）", kind: "length", problem: `正文约 ${len} 字，超过 ${SOFT_LENGTH}，一页只回答一个问题`, basis: "宿主按正文字数统计（不计链接地址）", fix: "按用户的问题拆成几页，流水记录提炼成结论或移出，这页留结论和链接" });
     for (const f of got.findings) if (f.kind === "unsure") fromChecker.set((f.question ?? f.problem).trim(), { question: (f.question ?? f.problem).trim(), why: f.problem, refs: refsIn(`${f.basis} ${f.quote}`) });
     history.push({ round, findings: got.findings, summary: got.summary });

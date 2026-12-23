@@ -87,6 +87,8 @@ export type ProposalKind = {
    * Local reads only.
    */
   visibleWhere?(app: App, userId: string): { sql: string; params: SqlValue[] };
+  /** Whoever says no writes why: the person who proposed it is told. */
+  rejectReason?: true;
   /** References to what the record takes from that its evidence does not name (`src:`, `mem:`, `page:`). */
   madeFrom?(proposal: Proposal): string[];
   schema?: ZodType;

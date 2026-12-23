@@ -326,10 +326,15 @@ export function copyForMerge(dir: string): string {
   } finally { original.close(); }
 }
 
+/** A row changed in the private copy is no newer than it was. */
+export function dropSyncTriggers(remote: DatabaseSync) {
+  for (const t of all<{ name: string }>(remote, "select name from sqlite_master where type = 'trigger' and name glob '*_sync_*'")) exec(remote, `drop trigger ${t.name}`);
+}
+
 export function prepareData(local: DatabaseSync, databasePath: string, paths: Map<string, string>): Prepared {
   const remote = openDb(databasePath);
   sqliteExec(remote, "pragma foreign_keys = off");
-  for (const t of all<{ name: string }>(remote, "select name from sqlite_master where type = 'trigger' and name glob '*_sync_*'")) exec(remote, `drop trigger ${t.name}`);
+  dropSyncTriggers(remote);
   const prepared: Prepared = { databasePath, sources: [], ids: new Map(), entryIds: new Map(), lines: new Map(), aliases: [], moves: [] };
   try {
     pauseImportedLongTasks(remote);

@@ -109,8 +109,8 @@ describe.skipIf(sqliteOnly("设备间拉取按 SQLite 文件打包、合并"))("
       "decisions", "decision_sweeps", "decision_plan_layers",
       // Why this device's capture did not keep something (kernel/identity/capture/rules.ts), 90 days.
       "material_decisions",
-      // Deleting on purpose (context/erasure): each device carries out its own for now; what an undo needs never leaves it.
-      "erasures", "erasure_items", "erasure_held", "erasure_prints", "capture_blocks",
+      // Deleting on purpose (context/erasure): what an undo needs, and the fingerprint, never leave the device.
+      "erasure_held", "erasure_prints",
       // Which messages link which document (sources/doc-links.ts): rebuilt from lark_messages.
       "lark_doc_links",
       // Who can see what in Feishu (auth/lark-readers-sync.ts): kept up by this device's own background listing.
@@ -125,7 +125,8 @@ describe.skipIf(sqliteOnly("设备间拉取按 SQLite 文件打包、合并"))("
       // Each database owns its structure versions; they never travel as business data.
       "omem_module_versions",
       ...modules().flatMap(m => m.pull?.device ?? [])]);
-    const covered = new Set(["spaces", "sources", "lark_people", ...pullTables.map((t) => t.name)]);
+    // The record of a deletion is carried out here rather than copied (context/erasure/devices.ts).
+    const covered = new Set(["spaces", "sources", "lark_people", "erasures", "erasure_items", "capture_blocks", ...pullTables.map((t) => t.name)]);
     const tables = all<{ name: string }>(app.db, "select name from sqlite_master where type = 'table' and name not like 'sqlite_%' and name not like '%_fts%' and name not like 'memory_fts%'");
     expect(tables.map((t) => t.name).filter((n) => !derived.has(n) && !device.has(n) && !covered.has(n))).toEqual([]);
   });

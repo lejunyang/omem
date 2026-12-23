@@ -47,6 +47,7 @@ export const knowledgeRoutes: Record<string, RouteRule> = {
   "GET /api/erasures/:id": "self",
   "POST /api/erasures/:id/undo": "self",
   "POST /api/erasures/:id/now": "self",
+  "POST /api/erasures/:id/rewrite": "self",
   "GET /api/capture-blocks": "self",
   "DELETE /api/capture-blocks/:id": "self",
   "PUT /api/sources/:id/visibility": s("space.manage", "src:p.id"),

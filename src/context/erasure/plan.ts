@@ -9,12 +9,17 @@ import { channelErasures } from "../../kernel/channels/erasure-points.ts";
 import { listPeers } from "../../kernel/peers/peers.ts";
 import { itemAccess } from "../items/access.ts";
 import { findItem } from "../items/store.ts";
-import { citedFrom, parts, runsOnlyAbout, type Cited, type CitedKind } from "./cited.ts";
+import { json } from "../../core/util.ts";
+import { ERASED } from "../../kernel/base/message-origins.ts";
+import { materialBlock } from "../../kernel/identity/capture/blocks.ts";
+import { citedFrom, ITEM_GONE, parts, runsOnlyAbout, type Cited, type CitedKind } from "./cited.ts";
+import { ANSWER_GONE } from "./hide.ts";
+import { detailOf, itemsOf, type Row } from "./rows.ts";
 import { resolveScope, type Resolved, type Scope, type Targets } from "./scope.ts";
 
 /** One thing on the list the person looks through before deleting: they can open it, and leave it out by its `key`. */
 export type Listed = { key: string; kind: CitedKind | "source"; id: string; title: string; spaceId: string | null; space: string; link: string | null; /** For a chat taken in part: how many of its lines. */ lines?: number };
-export type Leftover = { what: "copies" | "sent" | "others" | "devices" | "backups" | "history" | "database" | "rewrite" | "sessions"; n: number; where: string };
+export type Leftover = { what: "copies" | "sent" | "others" | "devices" | "backups" | "history" | "database" | "rewrite" | "stuck" | "sessions"; n: number; where: string };
 export type Impact = {
   /** What is deleted itself. */
   targets: Listed[];
@@ -43,6 +48,33 @@ export function makePlan(app: App, userId: string, scope: Scope, except: Readonl
   const runs = runsOnlyAbout(app, resolved.targets);
   const cited = citedFrom(app, resolved.targets, runs).filter((c) => !except.has(`${c.kind}:${c.id}`));
   return { resolved, targets: resolved.targets, cited, runs };
+}
+
+/**
+ * A deletion carried out already, over what is here now: its materials that are back, and what cites them without being
+ * on its list. Null when there is nothing. What was let in again (“别再收” lifted) and collected anew is no longer its.
+ */
+export function planAgain(app: App, e: Row): Plan | null {
+  const items = itemsOf(app, e.id), kept = new Set(json<string[]>(e.kept, [])), targets: Targets = new Map(), messages: Resolved["messages"] = new Map();
+  let back = false;
+  for (const t of items) if (t.kind === "source" && t.class === "target") {
+    const s = one<{ space_id: string; uri: string; origin_key: string | null; text: string }>(app.db, "select space_id, uri, origin_key, text from sources where id = ? and deleted_at is null", t.ref), { lines } = detailOf(t);
+    if (!lines) {
+      if (s && !materialBlock(app, { spaceId: s.space_id, userId: e.user_id }, { uri: s.uri, originKey: s.origin_key })) continue;
+      if (s) back = true;
+      targets.set(t.ref, null);
+      continue;
+    }
+    const at = new Set(lines.flatMap(([a, b]) => Array.from({ length: b - a + 1 }, (_, i) => a + i))), text = s?.text.split("\n") ?? [];
+    const said = new Map([...at].flatMap((n) => { const id = /\(([\w-]+)\)$/.exec(text[n - 1] ?? "")?.[1]; return id ? [[n, id] as const] : []; }));
+    if ([...at].some((n) => text[n - 1] && !text[n - 1].startsWith(ERASED))) back = true;
+    targets.set(t.ref, at);
+    messages.set(t.ref, said);
+  }
+  const known = new Set(items.flatMap((i) => (["masked", "rewrite", "left"].includes(i.state) ? [`${i.kind}:${i.ref}`] : []))), runs = runsOnlyAbout(app, targets);
+  const cited = touchable(app, e.user_id, citedFrom(app, targets, runs))
+    .filter((c) => !kept.has(`${c.kind}:${c.id}`) && !known.has(`${c.kind}:${c.id}`) && ![ERASED, ITEM_GONE, ANSWER_GONE].includes(c.title));
+  return back || cited.length ? { resolved: { targets, messages, apply: [], shared: [], managed: false }, targets, cited, runs } : null;
 }
 
 /** Of what was written, this person's to see, and so to delete along: never what is in someone else's personal space. */
@@ -138,6 +170,6 @@ export function elsewhere(app: App, pages: boolean): Leftover[] {
   const backups = existsSync(home) ? readdirSync(home).filter((f) => f.startsWith(name)).length : 0;
   if (backups) out.push({ what: "backups", n: backups, where: `数据目录旁边的旧副本（${name}…），要手动删` });
   const devices = listPeers(app).length + app.config.backups.length;
-  if (devices) out.push({ what: "devices", n: devices, where: "同步过的其他设备和备份目录，还不会跟着删" });
+  if (devices) out.push({ what: "devices", n: devices, where: "同步过的其他设备和备份目录：它们下一次和这台同步时各自删掉" });
   return out;
 }
