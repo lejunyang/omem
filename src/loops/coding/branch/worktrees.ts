@@ -2,11 +2,12 @@ import { existsSync } from "node:fs";
 import { resolve } from "node:path";
 import type { App } from "../../../core/app.ts";
 import { all, one } from "../../../core/db.ts";
-import { refreshDefaultBaseRef, fetchBranchAsync, git, gitAsync, resolveRef } from "../../../core/git.ts";
+import { git, gitAsync, resolveRef } from "../../../core/git.ts";
 import { findSpace, type Space } from "../../../core/spaces.ts";
 import { HttpError } from "../../../core/util.ts";
 import { getRun } from "../../../kernel/agent/run/runs.ts";
 import { hasSyncStash, syncInProgress } from "./code-sync.ts";
+import type { Remote } from "./delegation-remote.ts";
 import type { WorktreeRef } from "./worktree-index.ts";
 import { addTree, leaseWorkspace, workDirOf } from "./workspaces.ts";
 import { extensions } from "../../../kernel/modules/extension-points.ts";
@@ -118,7 +119,7 @@ export type BranchPlan = { branch: string; base: string; newBranch: boolean; cut
  * origin has it), a new one named `name` (an existing local one is used as it is), or a temporary
  * `omem/<run>` the coding Agent renames. New branches start at the refreshed default branch (local HEAD only without a default).
  */
-export async function planBranch(repo: Space, runId: string, opts: { from?: string; name?: string; base?: string }): Promise<BranchPlan> {
+export async function planBranch(repo: Space, runId: string, opts: { from?: string; name?: string; base?: string }, remote: Remote): Promise<BranchPlan> {
   const root = repo.rootPath!;
   if (opts.base) {
     if (!/^[0-9a-f]{40,64}$/.test(opts.base)) throw new HttpError(400, "起点必须是完整提交");
@@ -139,15 +140,15 @@ export async function planBranch(repo: Space, runId: string, opts: { from?: stri
     }
     // The local copy may be far behind origin: the comparison starts where the two meet, not at
     // the local tip (the first round's sync pulls origin in and moves it on, code-sync.ts).
-    await fetchBranchAsync(root, name);
+    await remote.fetch(root, name);
     const base = tipOf(root, name)!;
     return { branch: name, base, newBranch: false, diffBase: sharedWithOrigin(root, name, base) };
   }
   const name = (opts.name ?? `omem/${runId}`).replace(/^refs\/heads\//, "");
   if (!git(root, ["check-ref-format", `refs/heads/${name}`]).ok) throw new HttpError(400, `分支名不合法：${name}`);
-  const baseRef = await refreshDefaultBaseRef(root);
+  const baseRef = await remote.defaultBase(root);
   if (baseRef && git(root, ["remote", "get-url", "origin"]).ok) {
-    const fetched = await fetchBranchAsync(root, baseRef);
+    const fetched = await remote.fetch(root, baseRef);
     if (!fetched.ok) throw new HttpError(409, `更新默认分支失败：${fetched.stderr.trim().slice(0, 300)}`);
   }
   const base = (baseRef ? resolveRef(root, baseRef.startsWith("origin/") ? baseRef : `origin/${baseRef}`)?.commit ?? resolveRef(root, baseRef)?.commit : null) ?? head(root);

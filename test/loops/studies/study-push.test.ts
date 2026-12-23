@@ -60,6 +60,17 @@ describe("研究登记范围内推送", () => {
     expect(await git(f.root, "status", "--porcelain")).toBe("");
     await f.finishTrial(); await f.beginFix(); expect(f.stage("summary").note).toContain(branch); expect(f.stage().note).toContain(branch);
   });
+  it("推的是只凭空间角色交办的提交时，走发起人自己的 Git 登录，不用这台机器的", async () => {
+    const f = await setup(); f.authorize();
+    await git(f.root, "config", `url.${f.app.home.replace(/\\/g, "/")}/.insteadOf`, "https://git.example.com/");
+    await git(f.root, "remote", "set-url", "origin", "https://git.example.com/remote.git");
+    run(f.app.db, "update runs set input=json_set(input,'$.executor','sandbox') where id=?", f.r.id);
+    await expect(f.push()).rejects.toThrow("还没有能让成员自己登录 git.example.com 的插件");
+    expect(await git(f.remote, "for-each-ref")).toBe("");
+    run(f.app.db, "update runs set input=json_remove(input,'$.executor') where id=?", f.r.id);
+    expect(await f.push()).toContain("已推送到 origin");
+  });
+
   it("未提交、非快进和远端错误均拒绝并审计，工作区 HEAD 不被改变", async () => {
     const f = await setup(); f.authorize();
     writeFileSync(join(f.cwd, "dirty.txt"), "untracked"); await expect(f.push()).rejects.toThrow("未提交"); rmSync(join(f.cwd, "dirty.txt"));

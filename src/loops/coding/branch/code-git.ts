@@ -9,6 +9,7 @@ import { git, GIT_ENV, treeArgs } from "../../../core/git.ts";
 import { findSpace } from "../../../core/spaces.ts";
 import { HttpError } from "../../../core/util.ts";
 import { addRunEvent, getRun, runUser, setRunOutput } from "../../../kernel/agent/run/runs.ts";
+import { commitAs, remoteOf } from "./delegation-remote.ts";
 
 export const codeGitActionSchema = z.object({
   space: z.string().min(1),
@@ -135,7 +136,7 @@ export async function actCodeGit(app: App, runId: string, input: Action, actor =
     };
     // Persist each completed step. A failed push never hides or rolls back a successful commit.
     if (a.action !== "push") {
-      const result = await mutate(t.path, ["commit", "-m", a.message!]);
+      const result = await mutate(t.path, [...(actor === runUser(app, runId) ? commitAs(app, runId) : []), "commit", "-m", a.message!]);
       operation.head = checked(t.path, ["rev-parse", "HEAD"]).trim();
       if (operation.head !== before.head) operation.committed = operation.head;
       if (!result.ok) { operation.error = `提交失败：${result.error}`; record(); return operation; }
@@ -153,7 +154,8 @@ export async function actCodeGit(app: App, runId: string, input: Action, actor =
       // Force only with a lease: the remote branch must still be what this repository last fetched.
       const known = git(t.path, ["rev-parse", "--verify", "--quiet", `refs/remotes/origin/${dest}`]).stdout.trim();
       const lease = a.force ? [known ? `--force-with-lease=refs/heads/${dest}:${known}` : `--force-with-lease=refs/heads/${dest}`] : [];
-      const result = await mutate(t.path, ["-c", "remote.origin.mirror=false", "push", "--porcelain", "--no-follow-tags", "--recurse-submodules=no", ...lease, "origin", `${operation.head}:refs/heads/${dest}`]);
+      const sent = await remoteOf(app, runId).push(t.path, { space: a.space, branch: dest, commit: operation.head, lease, timeoutMs: 120_000 });
+      const result = { ok: sent.ok, error: sent.ok ? "" : (sent.stderr || sent.stdout).slice(0, 4000) };
       operation.pushed = result.ok;
       operation.ok = result.ok;
       if (!result.ok) operation.error = `${operation.committed ? "本地提交已完成；" : ""}推送失败，可刷新后仅重试推送${/rejected|non-fast-forward|fetch first/i.test(result.error) && !a.force ? "（远端分支有本地没有的提交：变基过的分支要选“强制推送”，否则先同步）" : ""}：${result.error}`;

@@ -2,7 +2,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import type { App } from "../../../core/app.ts";
 import { all, one } from "../../../core/db.ts";
-import { defaultBaseRef, fetchBranchAsync, git, isGitRepo, resolveRef } from "../../../core/git.ts";
+import { defaultBaseRef, git, isGitRepo, resolveRef } from "../../../core/git.ts";
 import { businessOf, childSpaces, findSpace, getSpace, type Space } from "../../../core/spaces.ts";
 import { HttpError } from "../../../core/util.ts";
 import type { ReviewMetrics } from "../review/review.ts";
@@ -10,6 +10,7 @@ import { getRun, type Run } from "../../../kernel/agent/run/runs.ts";
 import type { WorktreeRef } from "../branch/worktree-index.ts";
 import { addTree, leaseWorkspace, releaseWorkspace } from "../branch/workspaces.ts";
 import { changeBase, withDiffBase } from "../branch/code-branch.ts";
+import { gentle, remoteOf } from "../branch/delegation-remote.ts";
 import { isSourceFile } from "../../../context/sources/chunk.ts";
 import { getItem } from "../../../context/items/store.ts";
 import { extensions } from "../../../kernel/modules/extension-points.ts";
@@ -71,7 +72,10 @@ export async function checkoutBranch(app: App, repo: Space, runId: string, targe
   const root = repo.rootPath!;
   const baseRef = target.base || defaultBaseRef(root);
   if (!baseRef) throw new HttpError(400, `${repo.id} 找不到默认分支（main / master），请指定基线分支`);
-  if (fetch) for (const name of new Set([target.branch, baseRef])) await fetchBranchAsync(root, name);
+  if (fetch) {
+    const remote = gentle(remoteOf(app, runId), log);
+    for (const name of new Set([target.branch, baseRef])) await remote.fetch(root, name);
+  }
   const tip = resolveRef(root, target.branch);
   if (!tip) throw new HttpError(404, `${repo.id} 里没有分支 ${target.branch}`);
   const baseTip = resolveRef(root, baseRef);

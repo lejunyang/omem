@@ -83,7 +83,7 @@ api.credential({
   provides: {
     backends: ["somebackend"],      // 这些 AI 后端的登录由它负责（等价于现在的 agentLogin）
     commands: [{
-      name: "acme",                 // 可执行文件名
+      name: "acme",                 // 可执行文件名（git 还可以写 hosts，见下文）
       install: ["~/.local/share/acme"],        // 只读挂进成员沙箱的安装目录
       state: [".local/share/acme/data"],       // 它要写的状态目录（相对 HOME）
       loginEnv: ["ACME_TOKEN"],                // 同身份执行器可用的命令登录变量名，按命中的子命令声明取值
@@ -129,7 +129,19 @@ api.credential({
 - **本地 git 不经宿主**：垫片脚本里的本地 git 照旧当场运行（`command-gate.ts` 的 `remoteOnlyGit`）。
 - **远端调用**：照旧经执行器跑，带 git 的登录文件，本人的照样有 git-ssh-proxy，操作规则照常判定，不新增审批；结局交给插件的 `outcome`。
 - **整个 git 都走宿主的情况**：登记了整个 git、带 `judge` 的 git 声明，或者本人写的 git 受保护命令，本地 git 也要问宿主。
-- **只管某个主机的插件**：`outcome` 对别的主机返回 `null`，或者返回 `failed` 说明不归它管，免得别的主机的失败让这份登录过期。
+- **只管某个主机的插件**：在每条 git 声明上写 `hosts: ["git.example.com"]`（也可以写 `*.example.com`，`api.supportsGitHosts` 为真时才认）。命令里写明了别的主机的地址时，这条声明不接，也不会叫成员去登录它。命令里只有 `origin` 这类远端名时看不出主机，所以 `outcome` 仍要对别的主机返回 `null`，或者返回 `failed` 说明不归它管，免得别的主机的失败让这份登录过期。
+
+### 宿主替成员推送和拉取
+
+只凭空间角色交办的编码，推送和拉取用发起人自己的 Git 登录（[multi-user.md](multi-user.md#推送用谁的-git)）。宿主不读密钥，命令走执行器，和他的 Agent 自己敲 `git push` 是同一条路（`src/kernel/agent/git/person-git.ts`）：
+
+1. **选登录**：按远端地址找登记了 `git push` 的凭据，看他那一份能不能用（`git-login.ts`）。不能用就不执行。
+2. **给地址**：用仓库 `origin` 登记的原样地址，不用这台机器的 `url.*.insteadOf` 改写过的；地址里带的用户名、口令去掉。他登录时写进自己 `.gitconfig` 的 `insteadOf` 照样生效，所以登录只认 SSH、仓库登记的是 HTTPS（或者反过来）时，由插件在登录时写好改写。仓库自己的配置不动。
+3. **给仓库**：执行器看不到仓库目录。宿主在一次性目录里建一个空的裸仓库，只读借用原仓库的对象；推送时整个只读，拉取时只能写 `objects/pack` 和 `refs`。
+4. **收回来**：拉到的分支由宿主从这个裸仓库取进原仓库的 `refs/remotes/origin/<分支>`；推送成功后宿主把同名的远端记录更新到推上去的提交。
+5. **看结局**：交给插件的 `outcome`。说过期的先用 `check` 核实。这里不替他发起登录，也不发提醒，只在他点推送的地方写明原因。
+
+操作规则照常判定，拒绝的不执行。推送用的是空的裸仓库，原仓库的 `pre-push` 钩子不跑，Git LFS 的文件也不会跟着上传。
 
 ## 运行时用谁的
 

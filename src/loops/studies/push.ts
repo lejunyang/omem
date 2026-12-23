@@ -8,6 +8,7 @@ import { HttpError, newId, now } from "../../core/util.ts";
 import { getRun } from "../../kernel/agent/run/runs.ts";
 import { worktreesOf } from "../coding/code.ts";
 import { workDirOf } from "../coding/branch/workspaces.ts";
+import { remoteOf } from "../coding/branch/delegation-remote.ts";
 import { getStage, itemFlow, type ItemFlow } from "../flows/store.ts";
 import { getItem } from "../../context/items/store.ts";
 import { trial, direction } from "./store.ts";
@@ -63,8 +64,15 @@ export async function studyPush(app: App, input: z.infer<typeof studyPushSchema>
     if (!(await checked(cwd, ["remote"])).split(/\r?\n/).includes(scope.pushRemote)) throw new HttpError(403, "登记的远端已不在仓库里");
     if (!scope.pushPrefix.endsWith("/") || /\.\.|\s|:/.test(scope.pushPrefix) || scope.pushRemote.startsWith("-")) throw new HttpError(403, "登记的推送范围不合法");
     await checked(cwd, ["check-ref-format", `refs/heads/${branch}`]);
-    // One explicit refspec, no force, mirror, follow-tags or configured refspecs.
-    await checked(cwd, ["-c", "remote." + scope.pushRemote + ".mirror=false", "-c", "push.followTags=false", "push", "--no-force", "--no-follow-tags", "--recurse-submodules=no", scope.pushRemote, `${commit}:refs/heads/${branch}`]);
+    const remote = remoteOf(app, t.work_id ?? runId);
+    if (remote.own) {
+      // Work delegated with a space role only goes out on its person's own Git login.
+      const sent = await remote.push(cwd, { space: repo, branch, commit, lease: [], remote: scope.pushRemote });
+      if (!sent.ok) throw new HttpError(409, (sent.stderr || sent.stdout).trim().slice(0, 1000));
+    } else {
+      // One explicit refspec, no force, mirror, follow-tags or configured refspecs.
+      await checked(cwd, ["-c", "remote." + scope.pushRemote + ".mirror=false", "-c", "push.followTags=false", "push", "--no-force", "--no-follow-tags", "--recurse-submodules=no", scope.pushRemote, `${commit}:refs/heads/${branch}`]);
+    }
     run(app.db, `insert into study_pushes(id,item_id,trial_id,repo,remote,branch,"commit",note,run_id,round,flow_started_at,at) values(?,?,?,?,?,?,?,?,?,?,?,?)`, newId("sp"), item.id, t.id, repo, scope.pushRemote, branch, commit, input.note, r.id, f.round, f.startedAt, now());
     run(app.db, "insert into audit_events(at,actor,action,target,detail) values(?,?,?,?,?)", now(), user, "study.push", item.id, JSON.stringify({ item: item.id, trial: t.id, repo, remote: scope.pushRemote, branch, commit, run: runId, note: input.note, success: true }));
     (await import("../coding/checks/code-ci.ts")).watchPushLater(app, { userId: user, runId, pushed: [{ space: repo, branch, head: commit, remote: scope.pushRemote }], manual: true });
