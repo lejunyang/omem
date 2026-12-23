@@ -7,6 +7,7 @@ import { requireOpenClass } from "../../../kernel/modules/context-classes.ts";
 import { chatSourceLinks, lastGroupMessage } from "../../sources/profiles.ts";
 import { itemAccess } from "../access.ts";
 import { getItem, isClosed, toItem, type Item, type ItemRow } from "../store.ts";
+import { openWaits, type Waiting } from "../tracking/plan/store.ts";
 import { signalViewer } from "../tracking/signals/store.ts";
 import { chatFollowChoices, larkChatOfUri } from "../work/chat-follow-state.ts";
 import { seesItem, seesLine, viewerOf } from "./member-work.ts";
@@ -17,6 +18,8 @@ const DAY = 86_400_000;
 const LIMIT = 200;
 type Detail = Pick<Item, "id" | "title" | "status" | "kind" | "dueAt" | "waitingOn"> & {
   ownerId: string; lastProgressAt: string; stalledDays: number; blockedBy: string | null;
+  /** 先后关系上还在等的几件（tracking/plan/），各等了几个工作日；没有就不写。 */
+  waitsFor?: Pick<Waiting, "id" | "title" | "days">[];
 };
 /** `itemIds`: the ones the reader may open; `hidden`: how many more there are. */
 type Wait = { from: string; to: string; itemIds: string[]; hidden?: number };
@@ -175,7 +178,11 @@ function overviewData(app: App, line: Item, viewerId: string, now: number, stall
   const names = new Map<string, string | null>();
   for (const { name, userId } of people.values()) names.set(name, names.has(name) ? null : userId);
   const waits = new Map<string, Wait>();
-  const items: Detail[] = [];
+  const items: Detail[] = [], links = openWaits(app, open.map(i => i.id), new Date(now));
+  const wait = (from: string, to: string, id: string) => {
+    const key = JSON.stringify([from, to]), w = waits.get(key) ?? { from, to, itemIds: [] };
+    if (!w.itemIds.includes(id)) waits.set(key, { ...w, itemIds: [...w.itemIds, id] });
+  };
   for (const { id, title, userId, kind, status, dueAt, waitingOn, lastProgressAt } of open) {
     const p = people.get(userId)!;
     const elapsed = now - Date.parse(lastProgressAt);
@@ -184,16 +191,16 @@ function overviewData(app: App, line: Item, viewerId: string, now: number, stall
     if (stalledDays) p.stalled++;
     if (dueAt && Date.parse(dueAt) <= soon) p.dueSoon++;
     let blockedBy: string | null = null;
+    const before = links.get(id);
+    if (waitingOn || before) p.waiting++;
     if (waitingOn) {
-      p.waiting++;
       blockedBy = waitingOn.startsWith("user:") ? people.get(waitingOn.slice(5))?.userId ?? null : names.get(waitingOn) ?? null;
-      if (blockedBy) {
-        const key = JSON.stringify([userId, blockedBy]);
-        if (!waits.has(key)) waits.set(key, { from: userId, to: blockedBy, itemIds: [] });
-        waits.get(key)!.itemIds.push(id);
-      }
+      if (blockedBy) wait(userId, blockedBy, id);
     }
-    items.push({ id, title, ownerId: userId, kind, status, dueAt, waitingOn, lastProgressAt, stalledDays, blockedBy });
+    // 等的那件在线上的谁手里，也算谁在等谁。
+    for (const w of before ?? []) if (w.ownerId !== userId && people.has(w.ownerId)) wait(userId, w.ownerId, id);
+    items.push({ id, title, ownerId: userId, kind, status, dueAt, waitingOn, lastProgressAt, stalledDays, blockedBy,
+      ...(before ? { waitsFor: before.map(w => ({ id: w.id, title: w.title, days: w.days })) } : {}) });
   }
   const due = (i: Detail) => i.dueAt ? Date.parse(i.dueAt) : Infinity;
   items.sort((a, b) => Number(due(b) < now) - Number(due(a) < now) || b.stalledDays - a.stalledDays ||
@@ -214,7 +221,8 @@ export function teamLineOverview(app: App, lineId: string, viewerId: string, now
   const noChat = linked.get(lineId)!.size ? [] : open.filter(i => visible.has(i.id) && !linked.has(i.id)).map(i => i.id);
   return {
     line: { id: line.id, title: line.title, ownerId: line.userId, spaceId: line.spaceId },
-    people: [...people.values()], items: seen.slice(0, LIMIT), more: seen.length > LIMIT, hidden: items.length - seen.length,
+    // 等的那件他读不到内容的，不写标题。
+    people: [...people.values()], items: seen.slice(0, LIMIT).map(i => (i.waitsFor ? { ...i, waitsFor: i.waitsFor.map(w => (visible.has(w.id) || !counted.has(w.id) ? w : { ...w, title: "一件你看不到的事" })) } : i)), more: seen.length > LIMIT, hidden: items.length - seen.length,
     waits: [...waits.values()].map(w => {
       const itemIds = w.itemIds.filter(id => visible.has(id)), hidden = w.itemIds.length - itemIds.length;
       return { ...w, itemIds, ...(hidden ? { hidden } : {}) };

@@ -8,7 +8,7 @@ import { OTHER } from "../schema.ts";
 import { trackingOf } from "../settings.ts";
 import { CODING } from "./facts.ts";
 import { TASK } from "./judge.ts";
-import { FIELDS, partsOf, type Field, type Part, type Standard } from "./schema.ts";
+import { FIELDS, partsOf, type Condition, type Field, type Part, type Standard } from "./schema.ts";
 import type { Assessed } from "./round.ts";
 
 /** 设置“标准”那一块要用的（docs/v2/loops/team-tracking.md 第 7 节）：插件给哪几种提醒，写固定条件时能选什么，条件怎么说成一句话。 */
@@ -28,7 +28,7 @@ export function choicesOf(stages: KnownStage[]) {
     coding: Object.entries(CODINGS).map(([id, label]) => ({ id, label })),
   };
 }
-type Choices = ReturnType<typeof choicesOf>;
+export type Choices = ReturnType<typeof choicesOf>;
 
 export async function standardOptions(app: App, spaceId: string, { stages, rows }: { stages: KnownStage[]; rows: OverviewRow[] }) {
   const { findPlugin } = await import("../../../../kernel/modules/plugins/registry.ts");
@@ -56,8 +56,9 @@ export async function standardOptions(app: App, spaceId: string, { stages, rows 
 /** 天数说成话：离日期还有几天写成负数就是过了几天。 */
 const upTo = (what: string, op: string, days: number) => (days < 0 ? `${what}过了${op === "gte" ? "最多" : "至少"} ${-days} 天` : `离${what}${op === "gte" ? "至少" : "最多"} ${days} 天`);
 /** 一条标准说成一句话，选的那几样用页面上的名字。 */
-export function standardText(s: Standard, choices: Choices) {
-  if (s.ask) return s.ask;
+export const standardText = (s: Standard, choices: Choices) => s.ask ?? conditionText(s.when!, choices);
+/** 固定条件说成一句话；里程碑的条件也用它（../plan/）。 */
+export function conditionText(when: Condition, choices: Choices) {
   const names = (p: Part) => { const { field, value } = "not" in p ? p.not : p; return (value as string[]).map(v => choices[field as keyof Choices].find(c => c.id === v)?.label ?? v).join("、"); };
   const say = (p: Part): string => {
     const not = "not" in p, { field, op, value } = not ? p.not : p, more = `${op === "gte" ? "至少" : "最多"} ${value} 个工作日`;
@@ -75,5 +76,5 @@ export function standardText(s: Standard, choices: Choices) {
       case "waiting": return value ? "在等人" : "没有在等谁";
     }
   };
-  return partsOf(s.when!).map(say).join("all" in s.when! ? "，并且" : "，或者");
+  return partsOf(when).map(say).join("all" in when ? "，并且" : "，或者");
 }

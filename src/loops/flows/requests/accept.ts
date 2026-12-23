@@ -4,9 +4,12 @@ import { getSpace } from "../../../core/spaces.ts";
 import { nameForOthers } from "../../../core/users.ts";
 import { HttpError, stableJson, webLink } from "../../../core/util.ts";
 import { itemAccess } from "../../../context/items/access.ts";
+import { isSharedSpace } from "../../../context/items/members/people.ts";
 import { addItemEvent, getItem, upsertItem, type Item } from "../../../context/items/store.ts";
 import { acceptTier, judgeTier } from "../../../context/items/tracking/classify.ts";
 import type { Tier } from "../../../context/items/tracking/schema.ts";
+import { startBreakdown } from "../../../context/items/tracking/breakdown/start.ts";
+import { upgrade } from "../../../context/items/tracking/plan/upgrade.ts";
 import { tiersOf } from "../../../context/items/tracking/tiers.ts";
 import { createAsk, registerAskHandler, setAskResult, type Ask } from "../../../kernel/asks/asks.ts";
 import { notify } from "../../../kernel/asks/notify.ts";
@@ -95,7 +98,7 @@ async function sendCard(app: App, p: Pending): Promise<Ask> {
   const { tiers } = tiersOf(app, p.facts.spaceId), list = drafts(app, tier, p), first = !p.agreed.length;
   // 流程算做的人开始的：他点了头就不再另问，所以会用他的身份做什么也写在卡上。
   const flow = readFlow(app, tier.flow), stages = stagesFor(flow.stages, tier.id), steps = stages.map((s) => s.name).join(" → ");
-  const mine = creator === who ? "你自己" : nameForOthers(app, creator);
+  const split = splits(app, tier, p.facts.spaceId), mine = creator === who ? "你自己" : nameForOthers(app, creator);
   const f = p.facts, name = (id: string) => id === who ? "你" : nameForOthers(app, id);
   // 要用他的登录而他还没连接：先给连接的入口，连好了再点。
   const gaps = creator === who ? (await Promise.all(list.map(({ def }) => loginGap(app, def, who)))).filter((g) => !!g) : [];
@@ -104,7 +107,8 @@ async function sendCard(app: App, p: Pending): Promise<Ask> {
   const question = [
     `${first && who === f.requesterId ? "这件需求照下面这样办吗？" : `${nameForOthers(app, f.requesterId)}提了一件需求，归${name(f.ownerId)}做，行吗？`}`,
     first ? "" : [`**${f.title}**`, f.detail, `怎么算做完：${f.done}`, f.due ? `截止：${f.due}` : ""].filter(Boolean).join("\n\n"),
-    `**级别**：${tier.label}。走流程「${flow.name}」：${steps}\n\n${flowWords(app, flow, name(f.ownerId), stages)}`,
+    split ? `**级别**：${tier.label}，要拆成几件一起跟。点头以后建一条共同的线，助手去读需求文档和群里的讨论，给${name(f.ownerId)}一张拆分表；${name(f.ownerId)}改好、确认了才建下面的几件，每件按自己的级别走流程。`
+      : `**级别**：${tier.label}。走流程「${flow.name}」：${steps}\n\n${flowWords(app, flow, name(f.ownerId), stages)}`,
     list.length ? `**会替${mine === "你自己" ? "你" : mine}建 ${list.length} 张单，用${mine}的登录**：\n\n${list.map(({ def, draft }) => `**${def.label}**\n${ticketLines(app, def, draft, f).join("\n")}`).join("\n\n")}` : "**不替你建外部的单子**",
     [...new Set(gaps.map((g) => g.text))].join("\n\n"),
     unbuilt.length ? `建不了的：${unbuilt.join("、")}（插件没有启用，或者不支持建单）` : "",
@@ -127,6 +131,9 @@ async function sendCard(app: App, p: Pending): Promise<Ask> {
     context: { handler: ASK, pending: { ...p, print: aiPrint(flow), shown: shownOf(tier, list) }, expiresAt: new Date(Date.now() + DAYS * 86_400_000).toISOString() },
   });
 }
+
+/** 这一级要拆成多件、挂在一条共同的线下。个人空间里没有共同的线，照一件跟。 */
+const splits = (app: App, tier: Tier, spaceId: string) => tier.split === "line" && isSharedSpace(app, spaceId);
 
 /** 他答完以后走到哪一步。卡上填的不对就抛出原因，卡片留着。 */
 type Outcome = { to: "no" } | { to: "again" | "next" | "go"; p: Pending };
@@ -167,9 +174,17 @@ function accept(app: App, p: Pending, ask: Ask) {
   acceptTier(app, item.id, tier.id, p.tier.by);
   const creator = creatorOf(tier, f);
   agreeTickets(app, item.id, p.tickets, creator, ask.id);
-  queueTickets(app, item, p.tickets.map((t) => t.kind), creator, { flow: tier.flow, nods: { users: p.agreed, print: p.print! } });
+  const kinds = p.tickets.map((t) => t.kind), line = splits(app, tier, f.spaceId) ? upgrade(app, item.id, f.ownerId) : null;
+  if (!line) queueTickets(app, item, kinds, creator, { flow: tier.flow, nods: { users: p.agreed, print: p.print! } });
+  else if (kinds.length) queueTickets(app, item, kinds, creator);
   audit(app, ask.userId, "request.accept", item.id, { ask: ask.id, requester: f.requesterId, agreed: p.agreed, tier: tier.id, tickets: p.tickets, creator });
-  return `受理了：[${item.title}](${webLink(app, `#/items/${encodeURIComponent(item.id)}`)})`;
+  if (!line) return `受理了：[${item.title}](${webLink(app, `#/items/${encodeURIComponent(item.id)}`)})`;
+  return `受理了：[${item.title}](${webLink(app, `#/work/${encodeURIComponent(line.id)}`)})。${splitNow(app, line)}`;
+}
+/** 让助手去拆，返回写在卡上的话。 */
+function splitNow(app: App, line: Item) {
+  try { startBreakdown(app, line); return `助手去读材料拆成几件了，拆好请${nameForOthers(app, line.userId)}确认`; }
+  catch (e) { return `助手没能去拆：${(e as Error).message}。在线页上可以再点“拆成多件”`; }
 }
 
 registerAskHandler(ASK, async (app, ask, ctx) => {

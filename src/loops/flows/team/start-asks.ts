@@ -5,6 +5,7 @@ import { nameForOthers } from "../../../core/users.ts";
 import { HttpError, json, sameJson, webLink } from "../../../core/util.ts";
 import { addItemEvent, findItem, isClosed, type Item } from "../../../context/items/store.ts";
 import { tierOf } from "../../../context/items/tracking/classify.ts";
+import { openWaits } from "../../../context/items/tracking/plan/store.ts";
 import { trackingOf } from "../../../context/items/tracking/settings.ts";
 import { createAsk, lapseAsk, listAsks, registerAskHandler, reviseAsk, setAskResult } from "../../../kernel/asks/asks.ts";
 import { listFlows } from "../definitions.ts";
@@ -42,7 +43,8 @@ function inTurn<T>(app: App, fn: () => Promise<T>): Promise<T> {
 /** 这件事该不该自己开始：还没有过流程、没结束、定了级、团队开着自动开始。 */
 function due(app: App, itemId: string) {
   const item = findItem(app, itemId), tier = item && !itemFlow(app, itemId) && !isClosed(item.status) ? tierOf(app, item) : null;
-  if (!item || !tier || !trackingOf(app, item.spaceId).autoFlow) return null;
+  // 还在等别的事做完的先不开始；等的都结束了会再来问（tracking/plan/links.ts 的 waitsOver）。
+  if (!item || !tier || !trackingOf(app, item.spaceId).autoFlow || openWaits(app, [itemId], new Date()).size) return null;
   return { item, tier, f: listFlows(app).find((x) => x.id === tier.flow)?.definition ?? null };
 }
 async function begin(app: App, item: Item, level: string, flowId: string): Promise<string> {

@@ -71,8 +71,11 @@ export type PluginObjectFacts = {
   blockers?: { reason: string; waitingOn?: string; since?: string }[];
   /** The chats bound to it: their id in the chat app and name. */
   chats?: { id: string; name?: string }[];
-  /** Related objects (story → development → release); a `kind` without a prefix is your own. */
-  links?: { kind: string; key: string; title?: string; url?: string }[];
+  /**
+   * Related objects (story → development → release); a `kind` without a prefix is your own. `waits`: this one is
+   * planned after that one and has to wait until it is over.
+   */
+  links?: { kind: string; key: string; title?: string; url?: string; waits?: boolean }[];
 };
 /** The process one object goes through, in the platform's own names and order; each object may have another. */
 export type PluginWorkflow = { id: string; label: string; stages: { id: string; label: string; group?: string }[] };
@@ -99,6 +102,8 @@ export type PluginAssessFacts = PluginObjectState & {
     dueAt: string | null;
     /** Whom the item waits on, in words. */
     waitingOn: string | null;
+    /** The other requests it has to wait for that are not over yet, with how many workdays it has waited. */
+    waitsFor?: { title: string; since: string; days: number }[];
     /** Workdays since anything last moved on it. */
     quietDays: number;
     /** The other objects on the item, of any plugin: `kind` is the full name (`github:pull-request`). */
