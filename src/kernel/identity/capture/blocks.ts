@@ -74,18 +74,23 @@ export function addBlocks(app: Pick<App, "db">, userId: string, erasureId: strin
 /** One in force on each address: two deletions of the same thing, one on each device, have one each. */
 const listed = `b.user_id = ? and b.lifted_at is null and not exists (select 1 from capture_blocks o where o.ref = b.ref and o.space_id = b.space_id and o.user_id = b.user_id and o.lifted_at is null and o.id < b.id)`;
 
+/** One line each: a chat, a material, or all the messages one deletion took out of one conversation (`n`). `hidden`: that deletion can still be taken back, so it is not lifted yet. */
 export function listBlocks(app: App, userId: string, opts: { limit: number; offset: number }) {
-  const rows = all<CaptureBlock & { title: string | null }>(app.db, `select b.id, b.kind, b.ref, b.space_id spaceId, b.source_id sourceId, b.erasure_id erasureId, b.created_at createdAt, s.title
-    from capture_blocks b left join sources s on s.id = b.source_id where ${listed} order by b.created_at desc, b.id limit ? offset ?`, userId, opts.limit, opts.offset);
-  return { items: rows, total: one<{ n: number }>(app.db, `select count(*) n from capture_blocks b where ${listed}`, userId)!.n };
+  const lines = `select min(b.id) id, b.kind, min(b.ref) ref, b.space_id, b.source_id, b.erasure_id, min(b.created_at) created_at, count(*) n from capture_blocks b where ${listed}
+    group by b.kind, b.space_id, b.source_id, b.erasure_id, case when b.kind = 'message' then '' else b.id end`;
+  const rows = all<CaptureBlock & { n: number; title: string | null; sourceKind: string | null; status: string | null }>(app.db, `select l.id, l.kind, l.ref, l.space_id spaceId, l.source_id sourceId, l.erasure_id erasureId, l.created_at createdAt, l.n, s.title, s.kind sourceKind, e.status
+    from (${lines}) l left join sources s on s.id = l.source_id left join erasures e on e.id = l.erasure_id order by l.created_at desc, l.id limit ? offset ?`, userId, opts.limit, opts.offset);
+  return { items: rows.map(({ status, ...r }) => ({ ...r, hidden: status === "hidden" })), total: one<{ n: number }>(app.db, `select count(*) n from (${lines}) l`, userId)!.n };
 }
 
-/** Collected again from now on; what was deleted does not come back by itself. */
+/** Collected again from now on, the whole line of the list; what was deleted does not come back by itself. */
 export function liftBlock(app: App, userId: string, id: string) {
-  const b = one<{ kind: string; ref: string; space_id: string }>(app.db, "select kind, ref, space_id from capture_blocks where id = ? and user_id = ? and lifted_at is null", id, userId);
+  const b = one<{ kind: string; ref: string; space_id: string; source_id: string | null; erasure_id: string | null }>(app.db, "select kind, ref, space_id, source_id, erasure_id from capture_blocks where id = ? and user_id = ? and lifted_at is null", id, userId);
   if (!b) throw new HttpError(404, "没有这条“别再收”");
-  const same = "ref = ? and space_id = ? and user_id = ? and lifted_at is null";
-  if (one(app.db, `select 1 from capture_blocks where ${same} and erasure_id in (select id from erasures where status = 'hidden')`, b.ref, b.space_id, userId)) throw new HttpError(409, "这次删除还没擦掉：要留着就先反悔，要重新收就等擦完");
-  run(app.db, `update capture_blocks set lifted_at = ? where ${same}`, now(), b.ref, b.space_id, userId);
+  const mine = "space_id = ? and user_id = ? and lifted_at is null", at = [b.space_id, userId];
+  const [same, refs] = b.kind === "message"
+    ? [`ref in (select ref from capture_blocks where kind = 'message' and source_id = ? and erasure_id = ? and ${mine}) and ${mine}`, [b.source_id, b.erasure_id, ...at]] : [`ref = ? and ${mine}`, [b.ref]];
+  if (one(app.db, `select 1 from capture_blocks where ${same} and erasure_id in (select id from erasures where status = 'hidden')`, ...refs, ...at)) throw new HttpError(409, "这次删除还没擦掉：要留着就先反悔，要重新收就等擦完");
+  run(app.db, `update capture_blocks set lifted_at = ? where ${same}`, now(), ...refs, ...at);
   audit(app, userId, "capture.unblock", `block:${id}`, { kind: b.kind, space: b.space_id });
 }

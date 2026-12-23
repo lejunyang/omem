@@ -594,6 +594,16 @@ input[type="number"].input::-webkit-outer-spin-button {
   color: var(--ink);
   overflow-wrap: anywhere;
 }
+/* A paragraph whose evidence was deleted, until it is written again (lib/markdown.ts). */
+.covered {
+  display: block;
+  padding: 8px 12px;
+  border-radius: var(--radius-sm);
+  background: var(--sunken);
+  color: var(--muted);
+  font-size: 0.92em;
+  font-weight: 400;
+}
 .prose > :first-child {
   margin-top: 0;
 }

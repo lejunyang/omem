@@ -41,6 +41,8 @@ const routes: RouteRecordRaw[] = [
   view("/memory", () => import("./modules/memory/views/Memory.vue")),
   view("/sources/kb", () => import("./modules/intake/views/KnowledgeBases.vue"), "/sources/kb"),
   view("/sources/:id?", () => import("./modules/sources/views/Sources.vue"), "/sources"),
+  // 删之前先看会影响什么（范围写在地址里，src/kernel/base/erase-scope.ts）；从材料、聊天、搜索、“我的资料”和助手给的链接来。
+  view("/erase", () => import("./modules/erasure/views/Erase.vue")),
   view("/learn", () => import("./modules/learn/views/Learn.vue")),
   view("/plugin/:id", () => import("./modules/plugins/views/Plugin.vue"), "/plugin"),
   view("/runs/:id?", () => import("./modules/runs/views/Runs.vue"), "/runs"),

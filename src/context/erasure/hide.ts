@@ -16,7 +16,7 @@ import { chatBody, Passages, takeStored } from "./passages.ts";
 import { relatedRuns, sharesOf, touchable, type Plan } from "./plan.ts";
 
 /** What the web shows in a deleted material's place; a chat keeps its name, which “别再收” is lifted by. */
-const GONE_TITLE = "已删除的材料";
+export const GONE_TITLE = "已删除的材料";
 /** What tells a material apart on its platform, and nothing of what it says. */
 const IDENTITY = ["via", "chatId", "chatMode", "chatKind", "month", "history", "rolledAt", "documentId", "token", "originKey", "provider", "capturedBy", "perReader", "minuteToken", "wikiNodeToken", "wikiSpaceId", "wikiParentNodeToken"];
 const MESSAGE_LINE = /\((?:om|msg)_[\w-]+\)$/;

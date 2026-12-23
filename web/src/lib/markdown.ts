@@ -94,6 +94,8 @@ marked.use({
  */
 function preprocess(md: string) {
   return docBlocks(md)
+    // A paragraph covered because what it cited was deleted, with its mark (src/context/erasure/pages.ts): set off, the mark not shown.
+    .replace(/(这一段的依据已删除，正在重写)<!--erased:[\w-]+:\d+-->/g, '<span class="covered">$1</span>')
     .replace(/\b(src|href)="omem-file:([\w.-]+)"/g, (_, a: string, name: string) => `${a}="${escapeHtml(authUrl(`/api/files/${encodeURIComponent(name)}`))}"`)
     .replace(/<a\b([^>]*?)\bhref="src:([\w-]+)"/g, (_, pre: string, id: string) => `<a${pre}href="#" class="cite doc" data-cite="source" data-ref="${id}"`)
     .replace(/\[\[([^\]|]+?)(?:\|([^\]]+))?\]\]/g, (_, target: string, label?: string) => `[${(label ?? target.split("/").pop() ?? target).replace(/[[\]]/g, "")}](wiki:${encodeURIComponent(target.trim())})`)
