@@ -1,11 +1,12 @@
 import { recordIncident } from "../base/diagnostics/incidents.ts";
 import { spawn } from "node:child_process";
-import { existsSync, mkdirSync, readdirSync, rmSync, statSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, renameSync, rmSync, statSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import type { App } from "../../core/app.ts";
 import { saveConfig } from "../../core/config.ts";
-import { one, run } from "../../core/db.ts";
+import { BASELINE_VERSION, one, run } from "../../core/db.ts";
+import { sqliteFileVersion } from "../db/sqlite-file.ts";
 import { notifyHost, pushesToOwner } from "../asks/notify.ts";
 import { findPeer, listPeers, nodeId, peerJson } from "./peers.ts";
 import { HttpError, json, now } from "../../core/util.ts";
@@ -17,6 +18,10 @@ import { HttpError, json, now } from "../../core/util.ts";
  * `omem peer pull <device> --to <dir>` (merged in: the database, the library, attachments it lacks,
  * repositories). A device that is away is simply looked for again next time, so a laptop that loses
  * its way to the device during the day catches up the evening it is back.
+ *
+ * New migrations need nothing here: the pull opens the copy, which brings it up to this version. Only a
+ * copy older than the migrations this version still has (BASELINE_VERSION) cannot be brought up; it is
+ * put aside under another name and the device is copied whole again (setAsideOld).
  *
  * The pull runs in a process of its own: merging a large database would hold this service's event
  * loop; its temporary files go under the backup directory (`.pull-tmp`). The directory is a data directory like any other: `omem --home <dir> serve --no-background`
@@ -116,6 +121,23 @@ const summarize = (output: string) => output.split("\n").map((l) => l.trim()).fi
 
 const STALE_MS = 3 * 86400_000;
 
+/**
+ * A copy too old for this version to bring up: renamed (`omem.db.v291`, with its -wal and -shm), so the
+ * pull that follows starts a new one. Attachments, the library and repositories stay and are only added
+ * to. Returns what to tell, or null when the copy is usable or there is none.
+ */
+export function setAsideOld(dir: string): string | null {
+  const file = join(dir, "omem.db");
+  if (!existsSync(file)) return null;
+  const version = sqliteFileVersion(file);
+  if (!version || version >= BASELINE_VERSION) return null;
+  let name = `omem.db.v${version}`;
+  for (let n = 2; existsSync(join(dir, name)); n++) name = `omem.db.v${version}-${n}`;
+  // 先挪 -wal / -shm：主文件最后改名，中途失败时原来的库还在原处。
+  for (const tail of ["-wal", "-shm", ""]) if (existsSync(file + tail)) renameSync(file + tail, join(dir, name + tail));
+  return `原来那份备份是第 ${version} 版，这一版已经接不上，改名成 ${name} 留着，另拉了一份完整的`;
+}
+
 /** Pull one backup now (when the device answers). */
 export async function runBackup(app: App, peer: string, opts: { probeMs?: number } = {}): Promise<BackupState & { ran: boolean }> {
   const b = app.config.backups.find((x) => x.peer === peer);
@@ -134,9 +156,14 @@ export async function runBackup(app: App, peer: string, opts: { probeMs?: number
       save(app, peer, tellIfFailing(app, b, s));
       return { ...s, ran: false };
     }
-    const r = await puller(app, b);
+    let fresh: string | null = null, r: { ok: boolean; output: string };
+    try {
+      fresh = setAsideOld(b.to);
+      if (fresh) console.log(`[omem] 备份 ${peer}：${fresh}`);
+      r = await puller(app, b);
+    } catch (e) { r = { ok: false, output: `备份库打不开或挪不开：${(e as Error).message}` }; }
     const s: BackupState = r.ok
-      ? { okAt: now(), summary: summarize(r.output) || "没有新内容", ms: Date.now() - started, triedAt: now() }
+      ? { okAt: now(), summary: [fresh, summarize(r.output) || "没有新内容"].filter(Boolean).join("；"), ms: Date.now() - started, triedAt: now() }
       : { ...prev, triedAt: now(), away: false, problem: r.output.split("\n").filter(Boolean).slice(-3).join(" / ").slice(0, 400) || "拉取没有成功", failingSince: prev.failingSince ?? now(), fails: (prev.fails ?? 0) + 1 };
     if (r.ok) console.log(`[omem] 备份 ${peer} → ${b.to}：${s.summary}（${Math.round((s.ms ?? 0) / 1000)} 秒）`);
     else {
@@ -144,6 +171,7 @@ export async function runBackup(app: App, peer: string, opts: { probeMs?: number
       console.warn(`[omem] 备份 ${peer} 没有成功：${s.problem}`);
     }
     save(app, peer, r.ok ? s : tellIfFailing(app, b, s));
+    if (r.ok && fresh) notifyHost(app, { title: `${peer} 的备份重新拉了一份`, body: `${fresh}。备份目录：${b.to}。确认新的没问题后，旧的那份可以删掉腾空间。`, link: "#/settings?tab=peers" });
     return { ...s, ran: true };
   } catch (e) {
     recordIncident(app, { area: "sync", code: "backup-failed", severity: "error", message: String(e), detail: { peer } });

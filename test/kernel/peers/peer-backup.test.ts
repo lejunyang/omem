@@ -65,6 +65,25 @@ describe("backing up another device by itself", async () => {
     expect(pulls).toBe(0);
   }, 120_000);
 
+  it.skipIf(sqliteOnly("设备间拉取按 SQLite 文件打包、合并"))("puts aside a copy too old to bring up, and pulls a whole new one", async () => {
+    const { existsSync } = await import("node:fs");
+    const { openSqliteFile, sqliteExec } = await import("../../../src/core/db.ts");
+    const old = openSqliteFile(join(dir, "omem.db"));
+    sqliteExec(old, "pragma user_version = 291");
+    old.close();
+    const r = await runBackup(B, "server");
+    expect(r, r.problem).toMatchObject({ ran: true, summary: expect.stringContaining("第 291 版") });
+    expect(r.problem).toBeUndefined();
+    expect(existsSync(join(dir, "omem.db.v291"))).toBe(true);
+    const copy = App.open(dir);
+    expect(all<{ title: string }>(copy.db, "select title from sources where kind = 'doc'").map((s) => s.title)).toContain("报销制度");
+    copy.db.close();
+    expect(all<{ title: string }>(B.db, "select title from notifications where title like '%重新拉了一份'")).toHaveLength(1);
+    // The next one is an ordinary pull again.
+    expect((await runBackup(B, "server")).summary).not.toContain("291");
+    expect(existsSync(join(dir, "omem.db.v291-2"))).toBe(false);
+  }, 180_000);
+
   it("a device that is away is only noted, and tried again at the next look", async () => {
     setBackup(B, { peer: "server", to: dir, everyHours: 1 });
     B.db.prepare("delete from kv where key = 'peer_backup:server'").run();
