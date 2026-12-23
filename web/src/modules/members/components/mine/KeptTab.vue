@@ -15,7 +15,9 @@ import TeamDocuments from "../TeamDocuments.vue";
  */
 const props = defineProps<{ ownerSees: boolean }>();
 const { team, goto, decide, info } = useMyMaterial();
-const kind = ref<"" | Kept["kind"]>(""), time = ref(""), find = ref("");
+const kind = ref<"" | Kept["kind"]>(""), time = ref(""), find = ref(""), label = ref("");
+/** 认账号密码的三个固定标签，和这一页上见过的（处理插件贴的）。 */
+const labels = computed(() => [{ value: "", label: "不限标签" }, ...[...new Set(["含账号或密钥", "含证件号", "含银行卡号", ...(items.value ?? []).flatMap((k) => k.labels ?? []), ...(label.value ? [label.value] : [])])].map((l) => ({ value: l, label: l }))]);
 const items = ref<Kept[] | null>(null), next = ref<string | null>(null), more = ref(false), failed = ref("");
 const KINDS = [{ value: "" as const, label: "全部" }, { value: "chat" as const, label: "会话" }, { value: "doc" as const, label: "文档" }, { value: "event" as const, label: "日程" }, { value: "meeting" as const, label: "妙记" }];
 let seq = 0;
@@ -23,7 +25,7 @@ async function load(after?: string) {
   const mine = ++seq;
   if (after) more.value = true;
   else items.value = null;
-  const q = new URLSearchParams({ ...(kind.value ? { kind: kind.value } : {}), ...timeRange(time.value), ...(find.value.trim() ? { q: find.value.trim() } : {}), ...(after ? { after } : {}) });
+  const q = new URLSearchParams({ ...(kind.value ? { kind: kind.value } : {}), ...timeRange(time.value), ...(find.value.trim() ? { q: find.value.trim() } : {}), ...(label.value ? { label: label.value } : {}), ...(after ? { after } : {}) });
   try {
     const page = await get<{ items: Kept[]; next: string | null }>(`/api/lark/my-capture/kept?${q}`);
     if (mine !== seq) return;
@@ -35,7 +37,7 @@ async function load(after?: string) {
   }
   if (mine === seq) more.value = false;
 }
-watch([kind, time], () => void load());
+watch([kind, time, label], () => void load());
 let typing: ReturnType<typeof setTimeout> | undefined;
 watch(find, () => { clearTimeout(typing); typing = setTimeout(() => void load(), 300); });
 onBeforeUnmount(() => clearTimeout(typing));
@@ -70,15 +72,17 @@ async function setScope(k: Kept, scope: Scope) {
       <div class="bar">
         <UiSegmented v-model="kind" size="sm" aria-label="看哪一类" :options="KINDS" />
         <UiSelect v-model="time" size="sm" width="130px" aria-label="什么时候的" :options="TIMES" />
+        <UiSelect v-model="label" size="sm" width="150px" aria-label="贴了哪个标签的" :options="labels" />
         <input v-model="find" class="input sm find" type="search" placeholder="搜名字" aria-label="搜会话名、文档标题" />
       </div>
       <section class="card">
         <Skeleton v-if="!items && !failed" class="pad" :rows="6" />
         <div v-else-if="failed" class="pad row wrap small"><span class="warn-text">没读到：{{ failed }}</span><button type="button" class="btn sm" @click="load()">再试一次</button></div>
-        <p v-else-if="!items!.length" class="pad small muted none">{{ kind || time || find.trim() ? "没有对得上的。换个条件看看。" : "还没有从你的飞书收来的东西。在“收什么”里打开以后，新的内容会列在这里。" }}</p>
+        <p v-else-if="!items!.length" class="pad small muted none">{{ kind || time || label || find.trim() ? "没有对得上的。换个条件看看。" : "还没有从你的飞书收来的东西。在“收什么”里打开以后，新的内容会列在这里。" }}</p>
         <div v-for="k in items ?? []" :key="k.id" class="kept" :aria-busy="busy === k.id">
           <div class="what">
             <router-link class="clamp2" :to="`/sources/${k.id}`" :title="k.title">{{ k.title }}</router-link>
+            <span v-if="k.labels?.length" class="tags"><span v-for="l in k.labels" :key="l" class="badge">{{ l }}</span></span>
             <span class="small muted meta"><span>{{ kindLabel(k.what) }}</span><span>在你的个人空间</span><span>{{ whoReads(k, owner) }}</span><span :title="fmtTime(k.updatedAt)">{{ relTime(k.updatedAt) }}更新</span><span v-if="k.url"><a :href="k.url" target="_blank" rel="noopener noreferrer">打开原文</a></span></span>
           </div>
           <div class="acts">
@@ -96,6 +100,7 @@ async function setScope(k: Kept, scope: Scope) {
 .where { justify-self: start; }
 .bar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; min-width: 0; }
 .find { flex: 1 1 160px; min-width: 0; max-width: 260px; }
+.tags { display: flex; flex-wrap: wrap; gap: 4px; }
 .pad { padding: 14px 18px; }
 .none { margin: 0; }
 .kept { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 6px 14px; padding: 11px 18px; }

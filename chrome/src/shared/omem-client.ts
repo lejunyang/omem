@@ -128,6 +128,8 @@ export interface ClipRequest {
   conversationId?: string;
   /** false：只记进 conversationId 那个对话、不起一轮（演示中在页面上选中的内容，shared/demo.ts） */
   turn?: boolean;
+  /** 处理插件没有响应时他选的：先存成只有自己能看，不等它。 */
+  unseen?: boolean;
   images: Array<{ key: string; title: string; data: string }>;
   diagnostic?: ClipDiagnostic;
 }

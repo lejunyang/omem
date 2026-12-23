@@ -14,6 +14,7 @@ import MonoLine from "../../../ui/MonoLine.vue";
 import Skeleton from "../../../ui/Skeleton.vue";
 import UiCheckbox from "../../../ui/UiCheckbox.vue";
 import PluginTelemetry from "./PluginTelemetry.vue";
+import PluginMaterial from "./PluginMaterial.vue";
 import {
   type Service, type Plugin, permissionNotes, permissionLines, ANSWER_KIND, answerStatus, telemetryReadonly, setTelemetry, summary,
   hasDetail, sourceTag, SLOT_WORDS, RUN_MODE,
@@ -201,6 +202,7 @@ onMounted(() => void load().then(locate).catch((e) => toast((e as Error).message
         </li>
       </ul>
       <PluginTelemetry v-if="p.telemetry" :plugin="p" :telemetry="p.telemetry" :readonly="telemetryReadonly()" @changed="(t) => setTelemetry(p, t)" />
+      <PluginMaterial v-if="p.permissions.material" :plugin="p" :readonly="telemetryReadonly()" />
       <div v-if="summary(p) || hasDetail(p)" class="p-sum">
         <span class="p-brings">{{ summary(p) }}</span>
         <button v-if="hasDetail(p)" class="lnk small p-more" :aria-expanded="!!open[p.id]" :aria-controls="`plugin-detail-${p.id}`" @click="setOpen(p, !open[p.id])">

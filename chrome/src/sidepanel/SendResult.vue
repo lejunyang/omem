@@ -16,7 +16,10 @@ watch(() => props.state, state => {
 <template>
   <div class="send-result" :class="`is-${props.state.phase}`" role="status" data-testid="send-result">
     <template v-if="props.state.phase === 'sending'">{{ props.state.mode === "demo" ? "正在记进演示…" : props.state.mode === "ask" ? "正在发给 omem…" : "正在保存为材料…" }}</template>
-    <template v-else-if="props.state.phase === 'error'">发送失败：{{ props.state.message }}</template>
+    <template v-else-if="props.state.phase === 'error'">
+      <span>发送失败：{{ props.state.message }}</span>
+      <button v-if="props.state.keepUnseen" class="ui-link" type="button" title="放在你的个人空间，只有你能看；插件恢复后看过再放到你选的空间" @click="props.state.keepUnseen()">不等了，先存成仅私下</button>
+    </template>
     <template v-else-if="props.state.mode === 'demo'">
       <span>已记进演示「{{ props.state.goal }}」，结束时一起整理。</span>
       <a v-if="props.state.link" :href="props.state.link" target="_blank" rel="noreferrer">看演示的对话</a>
