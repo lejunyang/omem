@@ -28,7 +28,7 @@ describe("程序筛", () => {
 
   it("第一句开头 @ 的人、小标题和列表符号不算字数", () => {
     const first = "37 笔退款晚到账，已经恢复，不用处理了吧。";
-    for (const opening of ["@小王 @小林 ", "@小王，", "# 退款接口错误率报警的排查结论\n\n", "- ", "> **", "1. "])
+    for (const opening of ["@小王 @小林 ", "@小王，", "@小王 \n\n", "@小王\n\n@小林 ", "# 退款接口错误率报警的排查结论\n\n", "- ", "> **", "1. "])
       expect(inspect(`${opening}${first}${REST}`, template, ops)!.first).toBe(first);
     expect(inspect(`@小王 ${first}${REST}`, template, ops)!.problems).toEqual([]);
   });
