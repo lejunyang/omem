@@ -43,7 +43,8 @@ export const blockingText = (b: LinePlan["blocking"][number]) => `「${nameOf(b)
 export function breakdownText(b: LinePlan["breakdown"]): string {
   if (b?.proposal) return `助手给了一张拆分表，新拆 ${b.proposal.rows} 件。改好再确认，确认了一次建好。`;
   if (b?.run && ["queued", "running"].includes(b.run.status)) return "助手在读需求文档和群里的讨论，拆好会放在这里等你确认。";
-  return b?.run?.status === "failed" ? "上次没有拆成。" : "";
+  // 交过表的那次不会到这里（breakdown/state.ts）。
+  return b?.run?.status === "done" ? "助手看完材料，没有交拆分表，还缺什么它写在运行里。" : b?.run ? "上次没有拆成。" : "";
 }
 
 // ---- 到哪算达成 ---------------------------------------------------------------------------------

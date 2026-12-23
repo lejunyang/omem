@@ -19,7 +19,7 @@ function openLine(app: App, id: string): Item {
   if (isClosed(line.status)) throw new HttpError(409, `「${line.title}」已经结束`);
   return line;
 }
-const titleOf = (line: Item, rows: Row[]) => `把「${line.title}」拆成 ${rows.length} 件`;
+const titleOf = (line: Item, rows: Row[]) => `拆「${line.title}」：新建 ${rows.filter(r => !r.item).length} 件`;
 
 /** 一行说成一句，给看不了表格的地方。 */
 function rowLine(app: App, change: BreakdownChange, r: Row) {

@@ -48,6 +48,7 @@ const save = (input: object) => emit("save", input, editing.value || null, () =>
 
 <style scoped>
 .stones { display: grid; gap: 12px; min-width: 0; }
+.stones:empty { display: none; }
 .strip { display: flex; list-style: none; margin: 0; padding: 0; min-width: 0; }
 .strip li { position: relative; flex: 1 1 0; min-width: 0; display: grid; gap: 8px; align-content: start; }
 /* 一条细线把几个点连起来，达成的那一段是实的。 */

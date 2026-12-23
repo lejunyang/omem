@@ -22,13 +22,13 @@ const input = () => ({ name: name.value.trim(), due: due.value, needs: lines.val
 <template>
   <form class="edit" @submit.prevent="!problem && emit('save', input())">
     <div class="top">
-      <label class="field"><span>名字</span><input v-model="name" class="input sm" maxlength="60" placeholder="例如：提测" /></label>
+      <label class="field"><span>名字</span><input v-model="name" class="input" maxlength="60" placeholder="例如：提测" /></label>
       <div class="field"><span>日期</span><DayPick v-model="due" label="里程碑的日期" /></div>
     </div>
     <div v-for="(l, i) in lines" :key="i" class="need">
-      <UiSelect :model-value="l.tier ? TIER + l.tier : ''" size="sm" :options="kinds" aria-label="按什么挑" @change="v => { l.tier = v ? v.slice(TIER.length) : null; }" />
-      <UiSelect v-if="!l.tier" v-model="l.items" multiple size="sm" :options="items" placeholder="选哪几件" aria-label="哪几件" />
-      <UiSelect v-if="l.goal !== null" v-model="l.goal" size="sm" :options="goals" aria-label="到哪算到了" />
+      <UiSelect :model-value="l.tier ? TIER + l.tier : ''" :options="kinds" aria-label="按什么挑" @change="v => { l.tier = v ? v.slice(TIER.length) : null; }" />
+      <UiSelect v-if="!l.tier" v-model="l.items" multiple :options="items" placeholder="选哪几件" aria-label="哪几件" />
+      <UiSelect v-if="l.goal !== null" v-model="l.goal" :options="goals" aria-label="到哪算到了" />
       <span v-else class="small muted">{{ l.text }}</span>
       <button v-if="lines.length > 1" type="button" class="btn ghost sm icon" aria-label="去掉这一条" title="去掉这一条" @click="lines.splice(i, 1)"><Icon name="x" :size="13" /></button>
     </div>

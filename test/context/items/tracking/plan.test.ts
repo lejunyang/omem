@@ -10,6 +10,8 @@ import { addLink, removeLink } from "../../../../src/context/items/tracking/plan
 import { planRound } from "../../../../src/context/items/tracking/plan/milestones.ts";
 import { findLink, waitsOf } from "../../../../src/context/items/tracking/plan/store.ts";
 import { linePlan, milestoneLines, type LinePlan } from "../../../../src/context/items/tracking/plan/view.ts";
+import { addPost } from "../../../../src/context/items/tracking/push/posts.ts";
+import { sendPost } from "../../../../src/context/items/tracking/push/send.ts";
 import { pushRound } from "../../../../src/context/items/tracking/push/round.ts";
 import { wantedIn } from "../../../../src/context/items/tracking/push/nudge.ts";
 import { saveTracking } from "../../../../src/context/items/tracking/settings.ts";
@@ -17,7 +19,7 @@ import { spaceFacts } from "../../../../src/context/items/tracking/signals/facts
 import { saveSource } from "../../../../src/context/items/tracking/sources.ts";
 import { hang } from "../../../../src/context/items/parent.ts";
 import type { App } from "../../../../src/core/app.ts";
-import { all, one } from "../../../../src/core/db.ts";
+import { all, one, run } from "../../../../src/core/db.ts";
 import { createSpace } from "../../../../src/core/spaces.ts";
 import { addMember, createApiToken, createUser } from "../../../../src/core/users.ts";
 import { listAsks } from "../../../../src/kernel/asks/asks.ts";
@@ -186,7 +188,7 @@ describe("里程碑", () => {
     // 上游从周三改到周一：晚三个工作日，前端原来排在它两个工作日之后。
     upsertItem(app, api.id, { dueAt: due(21) }, "user"); planRound(app);
     expect(plan().milestones[0].plan).toEqual({ day: "2026-12-23", late: 3, on: { id: api.id, title: "接口", canOpen: true }, undated: [] });
-    expect(milestoneLines(app, line, new Date())).toEqual(["「提测」2026-12-18：「前端」都要做完，到了 0 / 1 件，按现在的计划 2026-12-23 能到，晚 3 个工作日，晚在「接口」"]);
+    expect(milestoneLines(app, line, new Date())).toEqual(["「提测」2026-12-18：「前端」要做完，到了 0 / 1 件，按现在的计划 2026-12-23 能到，晚 3 个工作日，晚在「接口」"]);
     // 前端自己重新排了日期：按新的算。
     upsertItem(app, web.id, { dueAt: due(22) }, "user"); planRound(app);
     expect(plan().milestones[0].plan).toMatchObject({ day: "2026-12-22", late: 2, on: { id: web.id } });
@@ -194,6 +196,9 @@ describe("里程碑", () => {
     at(24); expect(plan().milestones[0].plan).toMatchObject({ day: "2026-12-25", on: { id: api.id } });
     const more = await stone({ name: "上线", due: "2026-12-31", needs: all_(web, test) });
     expect(more.body.milestones[1].plan).toMatchObject({ day: "2026-12-25", undated: [{ title: "联调" }] });
+    // 自己没有日期的，等的那件哪天好也说明不了它哪天好。
+    const only = await stone({ name: "回归", due: null, needs: all_(test) });
+    expect(only.body.milestones.find(m => m.name === "回归")!.plan).toEqual({ day: null, late: null, on: null, undated: [{ id: test.id, title: "联调", canOpen: true }] });
   });
 
   it("只要到某一列的，看现在这一段计划哪天过，不拿截止那天当", async () => {
@@ -241,6 +246,11 @@ describe("推送和推进", () => {
     expect(wantedIn(app, "team", new Date()).due).toEqual([]);
     at(16); setStory(app, "S-2", { status: "online", stages: [] }); await round();
     expect(wantedIn(app, "team", new Date()).due).toMatchObject([{ itemId: web, userId: "wang", chats: ["oc_need"], question: "《接口》《文案》做完了，《前端》可以开始了，今天能接上吗？" }]);
+    // 拟好以后上游才设成“仅私下”：那句话里有它的名字，不发。
+    const said = wantedIn(app, "team", new Date()).due[0];
+    addPost(app, { id: "p1", spaceId: "team", kind: "nudge", chatId: "oc_need", day: "2026-12-16", why: "他要等的刚做完", text: said.question, items: [{ itemId: web, userId: "wang", text: said.question, key: said.key }] });
+    run(app.db, "update items set visibility='private' where id=?", api);
+    expect(await sendPost(app, "p1", "owner", new Date())).toBe("没发：里面有一件改成了仅私下"); expect(sent).toEqual([]);
     recordChange(app, { itemId: web, type: "info", summary: "开始写了", origin: "member" });
     at(17); expect(wantedIn(app, "team", new Date()).due).toEqual([]);
   });

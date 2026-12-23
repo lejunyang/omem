@@ -3602,6 +3602,20 @@ const shots: { name: string; path: string; width?: number; dark?: boolean; space
     await card.evaluate(el => el.scrollIntoView({ block: "start" }));
     await p.waitForTimeout(300);
   } },
+  // A 大需求 on its line's page: the milestones, what comes late and why, an item a row; then the 拆分表 being changed.
+  { name: "line-plan", path: "/", space: "project-a", before: seedTeamTracking, prepare: async (p) => {
+    await p.goto(`${url}/#/work/${(await trackingDemo!).line}`);
+    await p.locator(".strip .stone").nth(1).waitFor();
+    await p.locator(".plan").evaluate((e) => e.scrollIntoView({ block: "start" }));
+    await p.waitForTimeout(400);
+  } },
+  { name: "line-breakdown", path: "/", space: "project-a", before: seedTeamTracking, prepare: async (p) => {
+    await p.goto(`${url}/#/work/${(await trackingDemo!).line}`);
+    await p.getByRole("button", { name: "看拆分表" }).click();
+    await p.locator(".split .piece .picks").first().waitFor();
+    await p.locator(".split").evaluate((e) => e.scrollIntoView({ block: "start" }));
+    await p.waitForTimeout(400);
+  } },
   // 账号 → 我的资料 as 小林: his rules and his recent chats, each with what is done with it and why.
   { name: "my-material", path: "/account?section=mine", init: { "omem-token": xiaolinToken }, before: seedMyMaterial, prepare: async (p) => {
     await p.locator(".chat").first().waitFor();

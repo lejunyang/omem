@@ -60,6 +60,8 @@ async function fold() {
   let id = "";
   if (await act(async () => { ({ id } = await post<{ id: string }>(at("fold"))); }, "并回去了")) await router.push(`/work/${id}`);
 }
+/** 同一张表始终是同一个对象：换了新的会重新取，正在改的就丢了。 */
+const target = computed(() => reading.value && { kind: BREAKDOWN_KIND, id: reading.value });
 const running = computed(() => ["queued", "running"].includes(plan.value?.breakdown?.run?.status ?? "")), said = computed(() => breakdownText(plan.value?.breakdown));
 </script>
 
@@ -91,7 +93,7 @@ const running = computed(() => ["queued", "running"].includes(plan.value?.breakd
       <PlanRows v-if="plan.rows.length || plan.hidden" :plan="plan" :space="space" :busy="busy" @wait="wait" @free="free" />
       <p v-else class="muted small">下面还没有事项。{{ plan.can.edit ? "点“拆成多件”让助手照需求文档拆，或者在下面的“工作项”里一件件加。" : "" }}</p>
     </template>
-    <ProposalDetail v-if="reading" :target="{ kind: BREAKDOWN_KIND, id: reading }" @close="reading = null" @changed="load(); emit('changed')" @list="router.push('/evolution')" />
+    <ProposalDetail v-if="target" :target="target" @close="reading = null" @changed="load(); emit('changed')" @list="router.push('/evolution')" />
   </section>
 </template>
 
