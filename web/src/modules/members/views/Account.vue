@@ -51,7 +51,7 @@ type Account = {
 const route = useRoute(), router = useRouter();
 /** 我的资料 is a view of this page of its own (components/mine/); `team-documents` is where the weekly note points. */
 const VIEWS = [{ value: "me" as const, label: "账号" }, { value: "mine" as const, label: "我的资料" }];
-const view = computed(() => (moduleOn("lark") && ["mine", "team-documents"].includes(String(route.query.section)) ? "mine" : "me"));
+const view = computed(() => (["mine", "team-documents"].includes(String(route.query.section)) ? "mine" : "me"));
 const show = (to: "me" | "mine") => router.push({ query: to === "mine" ? { section: "mine" } : {} });
 const acc = ref<Account | null>(null);
 const loginProviders = computed(() => acc.value?.providers.filter(provider => provider.id !== "lark" || moduleOn("lark")) ?? []);
@@ -336,8 +336,8 @@ onMounted(() => Promise.all([load(), loadManaged(), loadConnections(), loadToken
 <template>
   <div class="page stack account" :class="{ wide: view === 'mine' }">
     <div class="page-head">
-      <div class="head-text"><h1>{{ view === "mine" ? "我的资料" : "账号" }}</h1><p>{{ view === "mine" ? "你的飞书内容收什么、给谁看，由你定。只管你自己那一份：同一个群里别人也在收的，别人那份照旧。" : "登录方式和登录过的设备。" }}</p></div>
-      <UiSegmented v-if="moduleOn('lark')" :model-value="view" aria-label="看账号还是我的资料" :options="VIEWS" @change="show" />
+      <div class="head-text"><h1>{{ view === "mine" ? "我的资料" : "账号" }}</h1><p>{{ view === "mine" ? !moduleOn("lark") ? "你删过什么、现在到哪一步，哪些以后都不再收。" : "你的飞书内容收什么、给谁看，由你定。只管你自己那一份：同一个群里别人也在收的，别人那份照旧。" : "登录方式和登录过的设备。" }}</p></div>
+      <UiSegmented :model-value="view" aria-label="看账号还是我的资料" :options="VIEWS" @change="show" />
     </div>
     <div v-if="notice" class="card pad small" :class="notice.kind === 'err' ? 'err' : 'ok'">{{ notice.text }}</div>
     <Skeleton v-if="!acc" variant="text" :rows="6" />

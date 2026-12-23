@@ -138,10 +138,10 @@ const shownNav = computed(() => (state.me ? withModuleNav(nav.value) : [])
   .filter(entry => !(owner.value && pageOn("/") && (entry.to === "/board" || entry.to === "/listen"))));
 // A page of a module that is off (an old link, a bookmark) goes to the start page, for the owner too.
 const moduleOff = computed(() => !!state.me && routed.value && (!pageOn(route.path, route.query.tab) || (typeof route.meta.module === "string" && !moduleOn(route.meta.module))));
-// Pages someone other than the owner may open: the nav they see, a line's page under 工作, the graph (Wiki), their account,
+// Pages someone other than the owner may open: the nav they see, a line's page under 工作, the graph (Wiki), their account, what deleting something would touch,
 // and a question or view sent to them (`#/ui/<id>`, a notice's link: /api/ui/:id answers only its recipients; a
 // proposal's card goes on to the unified detail on 进化).
-const open = computed(() => [...shownNav.value.map((n) => n.to), ...(shownNav.value.some((n) => n.to === "/") ? ["/work"] : []), ...(capAnywhere("wiki.view") ? ["/graph"] : []), "/account", "/ui", ...activeModules().flatMap(m => m.open ?? []), ...(settingsEntry.value ? ["/settings"] : []),
+const open = computed(() => [...shownNav.value.map((n) => n.to), ...(shownNav.value.some((n) => n.to === "/") ? ["/work"] : []), ...(capAnywhere("wiki.view") ? ["/graph"] : []), "/account", "/erase", "/ui", ...activeModules().flatMap(m => m.open ?? []), ...(settingsEntry.value ? ["/settings"] : []),
   // 远程 joins the nav only after asking whether this machine has it: a link opened straight at it is judged before that.
   ...(maySeeRemote.value ? ["/remote"] : []),
   ...visibleCodeTabs().map(entry => entry.to),

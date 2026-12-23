@@ -4,16 +4,16 @@ import type { App } from "../../core/app.ts";
 import { all, one, run, tx } from "../../core/db.ts";
 import { commitLibrary } from "../../core/git.ts";
 import { HttpError, json, newId, now } from "../../core/util.ts";
-import { audit } from "../../kernel/identity/permissions.ts";
+import { audit, can } from "../../kernel/identity/permissions.ts";
 import { cancelRun } from "../../kernel/agent/run/runs.ts";
 import { scheduleIngest } from "../sources/jobs/ingest.ts";
 import { leftUnread } from "../sources/intake/chat-copies.ts";
 import { CARRIERS, onlyAbout } from "./cited.ts";
 import { dropHeld, heldTitles, Hold } from "./held.ts";
-import { block, fileHeld, hide, unhide, type HideItem } from "./hide.ts";
+import { block, fileHeld, GONE_TITLE, hide, unhide, type HideItem } from "./hide.ts";
 import { describe, elsewhere, makePlan, planAgain, type Impact, type Leftover, type Plan } from "./plan.ts";
 import { callOff, conclude, rewriteErased } from "./rewrite.ts";
-import { addPrints, contextOf, detailOf, itemsOf, UNDO_HOURS, waits, type Receipt, type Row } from "./rows.ts";
+import { addPrints, contextOf, detailOf, itemsOf, UNDO_HOURS, waits, type Detail, type Item, type Receipt, type Row } from "./rows.ts";
 import type { Scope } from "./scope.ts";
 import { settle } from "./settle.ts";
 import { newSweep, sweepOf, sweepPage } from "./traces.ts";
@@ -26,8 +26,8 @@ import { newSweep, sweepOf, sweepPage } from "./traces.ts";
  */
 
 /** Read only: what a deletion would take, what stands on more than it, and what cannot be reached. */
-export function preview(app: App, userId: string, scope: Scope): Impact {
-  return describe(app, userId, makePlan(app, userId, scope));
+export function preview(app: App, userId: string, scope: Scope, except?: string[]): Impact {
+  return describe(app, userId, makePlan(app, userId, scope, new Set(except)));
 }
 
 /** `except`: the keys unticked on the list. `now`: no day to change their mind. */
@@ -269,15 +269,26 @@ function wipe(app: App, e: Row) {
 
 function view(app: App, e: Row) {
   const items = itemsOf(app, e.id).map((i) => ({ ...i, ...detailOf(i) }));
-  const fresh = one<Row>(app.db, "select * from erasures where id = ?", e.id)!;
+  const fresh = one<Row>(app.db, "select * from erasures where id = ?", e.id)!, canUndo = fresh.status === "hidden" && fresh.erase_at > now();
   return {
-    id: fresh.id, scope: json<Scope>(fresh.scope, {} as Scope), reason: fresh.reason, status: fresh.status,
+    id: fresh.id, scope: json<Scope>(fresh.scope, {} as Scope), reason: fresh.reason, status: fresh.status, what: whatOf(app, e.id, items, canUndo),
     hiddenAt: fresh.hidden_at, eraseAt: fresh.erase_at, erasedAt: fresh.erased_at, restoredAt: fresh.restored_at,
     /** The records are still being gone through. */
-    sweeping: fresh.sweep !== null, canUndo: fresh.status === "hidden" && fresh.erase_at > now(),
+    sweeping: fresh.sweep !== null, canUndo,
     toRewrite: items.filter((i) => waits(i) && !i.stuck).length, rewritten: items.filter((i) => i.rewritten).length, stuck: items.filter((i) => waits(i) && i.stuck).length,
     receipt: json<Receipt>(fresh.receipt, {} as Receipt),
   };
+}
+
+/** What it was of, for the person to tell one deletion from another: how many materials and lines, and the names of the first few. A material's own name is gone once it is wiped, a chat's stays. */
+function whatOf(app: App, id: string, items: (Item & Detail)[], canUndo: boolean) {
+  const targets = items.filter((i) => i.kind === "source" && i.class === "target"), held = canUndo && targets.length ? heldTitles(app, id) : new Map<string, string>(), titles: string[] = [];
+  for (const t of targets) {
+    if (titles.length === 3) break;
+    const title = held.get(t.ref) ?? one<{ title: string }>(app.db, "select title from sources where id = ?", t.ref)?.title;
+    if (title && title !== GONE_TITLE) titles.push(title);
+  }
+  return { sources: targets.length, lines: targets.reduce((n, t) => n + (t.lines ?? []).reduce((m, [a, b]) => m + b - a + 1, 0), 0), withdrawn: items.filter((i) => i.kind === "source" && i.class === "beyond").length, titles };
 }
 
 export function listErasures(app: App, userId: string, opts: { limit: number; offset: number }) {
@@ -285,7 +296,14 @@ export function listErasures(app: App, userId: string, opts: { limit: number; of
   return { items: rows.map((r) => view(app, r)), total: one<{ n: number }>(app.db, "select count(*) n from erasures where user_id = ?", userId)!.n };
 }
 
-/** One deletion with each thing it took; titles only while it can be taken back. */
+/** A page or a memory that stands, by its name as it is now. */
+function standingTitle(app: App, userId: string, i: Item): string | null {
+  if (i.class !== "shared" || !i.space_id || !can(app, userId, "space.read", i.space_id)) return null;
+  if (i.kind === "page") return one<{ title: string }>(app.db, "select title from pages where id = ?", i.ref)?.title ?? null;
+  return i.kind === "memory" ? one<{ subject: string }>(app.db, "select subject from memories where id = ?", i.ref)?.subject || null : null;
+}
+
+/** One deletion with each thing it took: what is gone has its title only while it can be taken back, what stands and is written again always. */
 export function erasure(app: App, userId: string, id: string) {
   const e = get(app, userId, id), titles = heldTitles(app, id);
   return {
@@ -294,7 +312,7 @@ export function erasure(app: App, userId: string, id: string) {
       const d = detailOf(i);
       /** `rewriting`: a run is at it; `stuck`: `paragraphs` are for the person to look at (0: the title or the summary). */
       const state = d.rewritten ? "rewritten" : waits(i) && d.stuck ? "stuck" : waits(i) && d.run ? "rewriting" : i.state;
-      return { kind: i.kind, id: i.ref, class: i.class, state, spaceId: i.space_id, title: titles.get(i.ref) ?? null, runId: d.run ?? null, paragraphs: d.stuck ?? null, detail: { ...(d.lines ? { lines: d.lines } : {}), ...(d.item ? { item: d.item } : {}) } };
+      return { kind: i.kind, id: i.ref, class: i.class, state, spaceId: i.space_id, title: titles.get(i.ref) ?? standingTitle(app, userId, i), runId: d.run ?? null, paragraphs: d.stuck ?? null, detail: { ...(d.lines ? { lines: d.lines } : {}), ...(d.item ? { item: d.item } : {}) } };
     }),
   };
 }

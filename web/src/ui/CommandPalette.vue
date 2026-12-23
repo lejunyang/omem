@@ -2,6 +2,7 @@
 import UiCheckbox from "./UiCheckbox.vue";
 import { computed, nextTick, onBeforeUnmount, ref, watch } from "vue";
 import { idQuery } from "../../../src/kernel/base/id-query";
+import { scopeQuery } from "../../../src/kernel/base/erase-scope";
 import { useRouter } from "vue-router";
 import { pageOn } from "../modules/pages";
 import { get, post, type Hit, type IdHit } from "../api";
@@ -28,6 +29,7 @@ watch(
       hits.value = [];
       idHits.value = [];
       active.value = 0;
+      stopPicking();
       await nextTick();
       input.value?.focus();
     } else {
@@ -64,6 +66,25 @@ watch([q, scopeAll, () => state.space], () => {
 });
 onBeforeUnmount(() => { ++seq; clearTimeout(timer); });
 
+// Ticking hits to delete: materials only (a chat's lines, any other whole), kept while the words change; what happens is seen on `/erase` first.
+// What omem made itself (talks with the assistant, code, run outputs) is deleted on its own pages.
+const OWN_KINDS = ["conversation", "activity", "work", "code"];
+type Picked = { key: string; id: string; from?: number; to?: number };
+const picking = ref(false), picked = ref<Picked[]>([]);
+function stopPicking() { picking.value = false; picked.value = []; }
+const material = (h: Hit): Picked | null => (h.sourceId && h.type === "chunk" && !OWN_KINDS.includes(h.sourceKind ?? "")
+  ? h.sourceKind === "chat" && h.lineStart ? { key: `${h.sourceId}:${h.lineStart}`, id: h.sourceId, from: h.lineStart, to: h.lineEnd ?? h.lineStart } : { key: h.sourceId, id: h.sourceId } : null);
+const isPicked = (h: Hit) => { const m = material(h); return !!m && picked.value.some((x) => x.key === m.key); };
+function pickHit(h: Hit) {
+  const m = material(h);
+  if (m) picked.value = isPicked(h) ? picked.value.filter((x) => x.key !== m.key) : [...picked.value, m];
+}
+function erasePicked() {
+  const sources = picked.value.map(({ key: _key, ...s }) => s);
+  state.palette = false;
+  void router.push({ path: "/erase", query: scopeQuery({ kind: "sources", sources }) });
+}
+
 const navs = [
   { label: "首页", to: "/", icon: "home" },
   { label: "问答", to: "/ask", icon: "chat" },
@@ -97,7 +118,7 @@ const hitRows = computed(() =>
     return out;
   }),
 );
-const rows = computed(() => [...idHits.value.map((h) => ({ idHit: h })), ...actions.value.slice(0, 1), ...hitRows.value, ...actions.value.slice(1)] as ({ idHit: IdHit } | { hit: Hit; twin?: boolean } | { twins: Hit } | (typeof actions.value)[number])[]);
+const rows = computed(() => picking.value ? hitRows.value.filter((r) => "twins" in r || material(r.hit)) : [...idHits.value.map((h) => ({ idHit: h })), ...actions.value.slice(0, 1), ...hitRows.value, ...actions.value.slice(1)] as ({ idHit: IdHit } | { hit: Hit; twin?: boolean } | { twins: Hit } | (typeof actions.value)[number])[]);
 const idLabel: Record<IdHit["type"], string> = { run: "运行", memory: "记忆", source: "材料", item: "事项", message: "消息", conversation: "对话", rule: "规则", page: "页面", notification: "通知" };
 function openId(h: IdHit) {
   if (h.type === "run") router.push(`/runs/${h.id}`);
@@ -124,6 +145,7 @@ function choose(i: number) {
     unfolded.value = next;
     return;
   }
+  if (picking.value) return void ("hit" in row && pickHit(row.hit));
   state.palette = false;
   if ("idHit" in row) openId(row.idHit);
   else if ("hit" in row) {
@@ -137,7 +159,7 @@ function onKey(e: KeyboardEvent) {
   if (e.key === "ArrowDown") (active.value = Math.min(rows.value.length - 1, active.value + 1)), e.preventDefault();
   else if (e.key === "ArrowUp") (active.value = Math.max(0, active.value - 1)), e.preventDefault();
   else if (e.key === "Enter") choose(active.value), e.preventDefault();
-  else if (e.key === "Escape") state.palette = false;
+  else if (e.key === "Escape") { if (picking.value) stopPicking(); else state.palette = false; }
 }
 const typeLabel: Record<string, string> = { page: "页面", memory: "记忆", chunk: "材料", symbol: "代码" };
 const hitLabel = (h: Hit) => (h.type === "chunk" ? (h.sourceKind && sourceKindLabel[h.sourceKind]) || typeLabel.chunk : typeLabel[h.type]);
@@ -166,7 +188,8 @@ const spaceName = (id: string) => state.spaces.find((s) => s.id === id)?.name ??
           <button v-else-if="'twins' in row" class="row-item twins muted small" :class="{ on: i === active }" :aria-expanded="unfolded.has(row.twins.id)" @mouseenter="active = i" @click="choose(i)">
             <Icon :name="unfolded.has(row.twins.id) ? 'down' : 'right'" :size="12" />另有 {{ row.twins.sameAs!.length }} 份相同内容
           </button>
-          <button v-else-if="'hit' in row" class="row-item" :class="{ on: i === active, stale: searching, twin: row.twin }" @mouseenter="active = i" @click="choose(i)">
+          <button v-else-if="'hit' in row" class="row-item" :class="{ on: i === active, stale: searching, twin: row.twin }" @mouseenter="active = i" :role="picking ? 'checkbox' : undefined" :aria-checked="picking ? isPicked(row.hit) : undefined" @click="choose(i)">
+            <span v-if="picking" class="tick" :class="{ on: isPicked(row.hit) }"><Icon v-if="isPicked(row.hit)" name="check" :size="12" /></span>
             <span class="badge">{{ hitLabel(row.hit) }}</span>
             <span class="main">
               <span class="ttl"><HitText :text="row.hit.display?.title ?? row.hit.title" :marks="row.hit.display?.titleMarks" /><span v-if="row.hit.lineStart" class="muted">:{{ row.hit.lineStart }}</span></span>
@@ -185,7 +208,16 @@ const spaceName = (id: string) => state.spaces.find((s) => s.id === id)?.name ??
         <div v-if="searching" class="muted small pad row searching"><span class="spinner" />搜索中…</div>
         <div v-else-if="q && !hits.length && !idHits.length" class="muted small pad">没有直接命中。按回车让助理调查。</div>
       </div>
-      <div class="foot muted small"><kbd>↑</kbd><kbd>↓</kbd> 选择 · <kbd>Enter</kbd> 打开 · <kbd>Esc</kbd> 关闭</div>
+      <div class="foot muted small">
+        <span class="keys"><kbd>↑</kbd><kbd>↓</kbd> 选择 · <kbd>Enter</kbd> {{ picking ? "勾选" : "打开" }} · <kbd>Esc</kbd> {{ picking ? "不勾了" : "关闭" }}</span>
+        <span class="spacer" />
+        <template v-if="picking">
+          <span aria-live="polite">{{ picked.length ? `选了 ${picked.length} 处` : "勾要删的材料" }}</span>
+          <button type="button" class="btn ghost sm" @click="stopPicking">不勾了</button>
+          <button type="button" class="btn sm danger" :disabled="!picked.length" @click="erasePicked">看会影响什么</button>
+        </template>
+        <button v-else-if="hits.some((h) => material(h))" type="button" class="btn ghost sm" @click="picking = true">勾选要删的</button>
+      </div>
     </div>
   </div>
 </template>
@@ -294,6 +326,25 @@ const spaceName = (id: string) => state.spaces.find((s) => s.id === id)?.name ??
 .badge {
   flex: none;
 }
+.tick {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 16px;
+  height: 16px;
+  border: 1.5px solid var(--line-strong);
+  border-radius: 4px;
+  color: var(--accent-ink);
+}
+.tick.on {
+  border-color: var(--accent);
+  background: var(--accent);
+}
+@media (max-width: 560px) {
+  .keys {
+    display: none;
+  }
+}
 .row-item.stale {
   opacity: 0.55;
 }
@@ -309,5 +360,6 @@ const spaceName = (id: string) => state.spaces.find((s) => s.id === id)?.name ??
   display: flex;
   gap: 6px;
   align-items: center;
+  min-height: 42px;
 }
 </style>
