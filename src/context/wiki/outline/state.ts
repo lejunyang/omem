@@ -10,23 +10,21 @@ import { listSections } from "./sections.ts";
 /** 既没有提纲也没有页面。 */
 export const isNewWiki = (app: App, spaceId: string) => !one(app.db, "select 1 from pages where space_id = ? limit 1", spaceId) && !listSections(app, spaceId).length;
 
-const OPEN = new Set<ProposalState>(["draft", "pending", "processing"]);
+export const OPEN = new Set<ProposalState>(["draft", "pending", "processing"]);
 const TURNED_DOWN = new Set<ProposalState>(["rejected", "withdrawn"]);
 
 /** 这个空间最近的一份提纲提议。 */
-function lastOutline(app: App, spaceId: string) {
-  for (const r of all<{ state: ProposalState; change: string }>(app.db, "select state, change from proposals where kind = ? order by created_at desc", OUTLINE_KIND))
-    if ((JSON.parse(r.change) as OutlineChange).spaceId === spaceId) return r.state;
-}
+export const lastOutline = (app: App, spaceId: string) => all<{ id: string; state: ProposalState; change: string; created_at: string }>(app.db,
+  "select id, state, change, created_at from proposals where kind = ? order by created_at desc", OUTLINE_KIND).find(r => (JSON.parse(r.change) as OutlineChange).spaceId === spaceId);
 
 /** 一个空间同时只有一份待决定的提纲提议。 */
 export function requireNoOpenOutline(app: App, spaceId: string) {
   const last = lastOutline(app, spaceId);
-  if (last && OPEN.has(last)) throw new HttpError(409, "这个空间已经有一份收录提纲提议等着决定，先采纳或不采纳那一份");
+  if (last && OPEN.has(last.state)) throw new HttpError(409, "这个空间已经有一份收录提纲提议等着决定，先采纳或不采纳那一份");
 }
 
 /** 写样张的运行，新的在前。 */
-const sampleWrites = (app: App, spaceId: string) => all<{ created_at: string; status: string; input: string }>(app.db,
+export const sampleWrites = (app: App, spaceId: string) => all<{ created_at: string; status: string; input: string }>(app.db,
   "select created_at, status, input from runs where kind = 'wiki-write' and space_id = ? and input like ? order by created_at desc", spaceId, '%"sample"%').filter(r => JSON.parse(r.input).sample);
 
 /**
@@ -41,7 +39,7 @@ export function needsSamples(app: App, spaceId: string) {
 }
 
 /** 样张排上了，人还没让照着写其余的。人主动点规划（包括在样张的提问里选继续）之后就不算了。 */
-function samplesPending(app: App, spaceId: string) {
+export function samplesPending(app: App, spaceId: string) {
   const sections = listSections(app, spaceId);
   if (!sections.length || sections.some(s => s.sample)) return false;
   const last = sampleWrites(app, spaceId)[0];
@@ -53,7 +51,7 @@ export function outlineHeld(app: App, spaceId: string) {
   if (needsSamples(app, spaceId) || samplesPending(app, spaceId)) return true;
   if (!isNewWiki(app, spaceId)) return false;
   const last = lastOutline(app, spaceId);
-  return !!last && (OPEN.has(last) || TURNED_DOWN.has(last));
+  return !!last && (OPEN.has(last.state) || TURNED_DOWN.has(last.state));
 }
 
 /** 沉淀的页面提名在等什么。 */
@@ -65,5 +63,5 @@ export function pagesWait(app: App, spaceId: string): keyof typeof PAGE_WAITS | 
   if (needsSamples(app, spaceId) || samplesPending(app, spaceId)) return "samples";
   if (!isNewWiki(app, spaceId)) return null;
   const last = lastOutline(app, spaceId);
-  return last && TURNED_DOWN.has(last) ? null : last && OPEN.has(last) ? "decide" : "draft";
+  return last && TURNED_DOWN.has(last.state) ? null : last && OPEN.has(last.state) ? "decide" : "draft";
 }

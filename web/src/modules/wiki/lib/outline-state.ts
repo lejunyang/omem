@@ -1,0 +1,65 @@
+import { computed, onBeforeUnmount, reactive, ref, watch } from "vue";
+import { useRoute, useRouter } from "vue-router";
+import { get, onServerEvent } from "../../../api";
+import { state } from "../../../store";
+import { entryNote, type Outline } from "./outline";
+
+/** 能管这个空间：提纲提议和样张由他定。 */
+export const managesSpace = (space: string) => state.me?.manages === null || !!state.me?.manages?.includes(space);
+
+/** 一个空间的提纲和它走到哪一步；提议、样张、栏目有变化时自己重取。`on` 为假时不取。 */
+export function useOutline(space: () => string, on: () => boolean) {
+  const outline = ref<Outline | null>(null);
+  const error = ref("");
+  let seq = 0;
+  async function load() {
+    const mine = ++seq;
+    if (!on()) return;
+    try {
+      const got = await get<Outline>(`/api/wiki/${encodeURIComponent(space())}/sections`);
+      if (mine === seq) (outline.value = got), (error.value = "");
+    } catch (e) {
+      if (mine === seq) error.value = (e as Error).message;
+    }
+  }
+  watch([space, on], () => { outline.value = null; error.value = ""; void load(); }, { immediate: true });
+
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const off = onServerEvent((e) => {
+    const mine = e.type === "ask" || (e.type === "run" && !!outline.value?.progress)
+      || (e.type === "changed" && (e.entity === "space" ? e.id === space() : e.entity === "page" && e.spaceId === space()));
+    if (mine) timer ??= setTimeout(() => { timer = undefined; void load(); }, 1000);
+  });
+  onBeforeUnmount(() => { ++seq; off(); clearTimeout(timer); });
+  return { outline, error, load };
+}
+
+/** Wiki 页用的：上面的提纲，加上开着没开着（地址里的 `?outline=1`，直接新加一个栏目是 `new`）。`empty`：还没有页面；`plan`：打开“规划”的弹窗。 */
+export function useWikiOutline(page: { space: () => string; canRead: () => boolean; empty: () => boolean; plan: () => void }) {
+  const route = useRoute(), router = useRouter();
+  const { outline: data, error, load } = useOutline(page.space, page.canRead);
+  const manage = computed(() => managesSpace(page.space()));
+  const open = (adding = false) => void router.push({ query: { ...route.query, outline: adding ? "new" : "1" } });
+  return reactive({
+    data, error, load, manage, open,
+    note: computed(() => data.value && entryNote(data.value, manage.value)),
+    sheet: computed(() => (page.canRead() && typeof route.query.outline === "string" ? route.query.outline : "")),
+    close() {
+      const { outline: _, ...rest } = route.query;
+      void router.replace({ query: rest });
+    },
+    /** 目录顶上的“规划”：还没有提纲的新空间，先来定提纲。 */
+    start: () => (page.empty() && data.value && !data.value.sections.length ? open() : page.plan()),
+  });
+}
+
+export type PageKind = { kind: string; label: string; describe: string };
+/** 空间能用的页面类型；列不出来时照存着的名字显示。 */
+export function usePageKinds(space: () => string) {
+  const kinds = ref<PageKind[]>([]);
+  watch(space, async (s) => {
+    const list = await get<PageKind[]>(`/api/wiki/kinds?space=${encodeURIComponent(s)}`).catch(() => []);
+    if (s === space()) kinds.value = list;
+  }, { immediate: true });
+  return kinds;
+}

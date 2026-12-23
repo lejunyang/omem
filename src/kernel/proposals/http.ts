@@ -56,7 +56,7 @@ export function registerProposalRoutes(server: FastifyInstance, app: App) {
     }
   });
   server.post("/api/proposals/:kind/:id/decide", async req => decideProposal(app, { userId: who(req), runId: null },
-    q(ref, req.params), q(versioned.extend({ action: z.enum(["adopt", "reject"]) }), req.body)));
+    q(ref, req.params), q(versioned.extend({ action: z.enum(["adopt", "reject"]), change: z.unknown().optional() }), req.body)));
   server.post("/api/proposals/:kind/:id/submit", async req => {
     const body = q(z.object({ version: text, to: level.optional() }), req.body);
     const to = body.to?.level === "personal" ? { ...body.to, userId: who(req) } : body.to;
