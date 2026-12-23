@@ -75,6 +75,8 @@ export function useRuleActions(editor: ReturnType<typeof useRuleEditor>) {
       : type === "meeting-bot" ? meetingAction()
       : type === "delay" ? { type, minutes: 30 }
       : type === "check" ? { type, question: "" }
+      : type === "create-item" ? { type, title: "" }
+      : type === "start-flow" ? { type, flow: "" }
       : type === "script" ? { type, runtime: "node", code: SCRIPT_SAMPLE, timeoutSec: 60, approval: { by: "owner" } }
       : type === "probe" ? { type, name: flOptions.value?.probes[0]?.name ?? "" }
       : ({ type } as Action);
@@ -152,7 +154,7 @@ export function useRuleActions(editor: ReturnType<typeof useRuleEditor>) {
     (Object.keys(ACTION_LABEL) as Action["type"][])
       .filter((t) => (meetingRule.value ? ["meeting-bot", "notify"].includes(t) : t !== "meeting-bot"))
       // Without a chat (a schedule, a document or object change) only what needs none.
-      .filter((t) => !destRule.value || ["agent", "context", "notify", "delay", "check", "script", "probe"].includes(t))
+      .filter((t) => !destRule.value || ["agent", "context", "notify", "delay", "check", "script", "probe", "create-item", "start-flow"].includes(t))
       // 交给关注 needs a 关注 to hand to.
       .filter((t) => t !== "context" || !!options.value.contexts?.length)
       // Forwarding needs a message to forward.
@@ -192,15 +194,15 @@ export function useRuleActions(editor: ReturnType<typeof useRuleEditor>) {
     delete f.trigger.objectStatuses;
     touch();
   }
-  /** Status changes (the default), new revisions with the status unchanged, or both; never neither. */
-  function toggleObjectChange(id: "status" | "updated", on: boolean) {
+  /** Status changes (the default), new revisions with the status unchanged, objects just come in; at least one of them. */
+  function toggleObjectChange(id: "status" | "updated" | "new", on: boolean) {
     const f = form.value;
     if (!f) return;
     const list = new Set(f.trigger.objectChanges ?? ["status"]);
     if (on) list.add(id);
     else list.delete(id);
     if (!list.size) list.add(id === "status" ? "updated" : "status");
-    f.trigger.objectChanges = list.size === 1 && list.has("status") ? undefined : (["status", "updated"] as const).filter((x) => list.has(x));
+    f.trigger.objectChanges = list.size === 1 && list.has("status") ? undefined : (["status", "updated", "new"] as const).filter((x) => list.has(x));
     touch();
   }
   function toggleOmemType(id: string, on: boolean) {
@@ -236,7 +238,7 @@ export function useRuleActions(editor: ReturnType<typeof useRuleEditor>) {
     } else f.actions = f.actions.filter((a) => a.type !== "meeting-bot");
     if (f.trigger.event === "object" || f.trigger.event === "omem") {
       // Like a document change: no chat, no discussion to wait on; the agent reports, or posts into 发到.
-      f.actions = f.actions.filter((a) => ["agent", "notify", "delay", "check", "script", "probe"].includes(a.type));
+      f.actions = f.actions.filter((a) => ["agent", "notify", "delay", "check", "script", "probe", "create-item", "start-flow"].includes(a.type));
       for (const a of f.actions) if (a.type === "agent") Object.assign(a, { reply: a.reply === "silent" ? "none" : a.reply, ownTopic: false });
       f.trigger.waitMinutes = 0;
       f.trigger.unless = [];
@@ -250,7 +252,7 @@ export function useRuleActions(editor: ReturnType<typeof useRuleEditor>) {
     else delete f.trigger.omemTypes;
     if (f.trigger.event === "doc") {
       // A document change has no chat: the agent only reports to the owner, and nothing waits on a discussion.
-      f.actions = f.actions.filter((a) => ["agent", "notify", "delay", "check", "script", "probe"].includes(a.type));
+      f.actions = f.actions.filter((a) => ["agent", "notify", "delay", "check", "script", "probe", "create-item", "start-flow"].includes(a.type));
       // It may still post into one chosen chat (发到, like a schedule); no topic, no silent investigation.
       for (const a of f.actions) if (a.type === "agent") Object.assign(a, { reply: a.reply === "silent" ? "none" : a.reply, ownTopic: false });
       f.trigger.waitMinutes = 0;

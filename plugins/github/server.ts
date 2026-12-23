@@ -156,7 +156,7 @@ export default function register(api: PluginApi) {
   api.object({
     kind: "pull-request", label: "合并请求", match: pullRequestMatch,
     statuses: { open: "进行中", merged: "已合并", closed: "已关闭" }, final: ["merged", "closed"], poll: { minutes: 5 },
-    actions: [{ id: "merge", label: "合并", tool: "github_merge_pull_request", arg: "pr", statuses: ["open"], confirm: "GitHub 按仓库的分支要求判断能不能合；检查没过或缺评审时会拒绝。" }],
+    actions: [{ id: "merge", label: "合并", tool: "github_merge_pull_request", arg: "pr", statuses: ["open"], ships: true, confirm: "GitHub 按仓库的分支要求判断能不能合；检查没过或缺评审时会拒绝。" }],
     async read(ctx, key) {
       const c = await ctx.connection("connect-github");
       if (!c) throw new Error("请先连接 GitHub");

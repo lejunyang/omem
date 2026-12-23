@@ -12,6 +12,8 @@ export type Action =
   | { type: "watch"; spec: string; on: "all" | "mention" | "keyword"; pattern?: string; reply: Reply }
   | { type: "context"; context: string; adopt?: boolean }
   | { type: "invite-bot" }
+  | { type: "create-item"; title: string; owner?: string }
+  | { type: "start-flow"; flow: string }
   | { type: "forward"; to: { chatId: string; name: string; kind: "group" | "p2p" | "origin" }; note: string }
   | { type: "wait-message"; chatId: string; name: string; minutes: number; contains: string; matches: string; onTimeout: "notify" | "none" }
   | { type: "capture" }
@@ -31,7 +33,7 @@ export type Rule = {
   name: string;
   description: string;
   enabled: boolean;
-  trigger: { event: "message" | "chat-new" | "schedule" | "meeting" | "doc" | "object" | "omem"; meetingFrom?: "joined" | "group" | "both"; docs?: string[]; pollMinutes?: number; objectKind?: string; objectStatuses?: string[]; objectChanges?: ("status" | "updated")[]; omemTypes?: string[]; once: "event" | "chat"; cron?: string; waitMinutes: number; unless: Unless[]; fast?: boolean };
+  trigger: { event: "message" | "chat-new" | "schedule" | "meeting" | "doc" | "object" | "omem"; meetingFrom?: "joined" | "group" | "both"; docs?: string[]; pollMinutes?: number; objectKind?: string; objectStatuses?: string[]; objectChanges?: ("status" | "updated" | "new")[]; omemTypes?: string[]; once: "event" | "chat"; cron?: string; waitMinutes: number; unless: Unless[]; fast?: boolean };
   conditions: Condition | null;
   judge: "code" | "ai" | "code+ai";
   judgeWith?: "decision" | "general";
@@ -58,7 +60,7 @@ export type Options = { decision?: { ready: boolean; detail: string }; fields: R
 export type TestResult = { checked: number; matches: { messageId: string; chat: string; sender: string; text: string; at: string; reason: string; by: string; action?: string }[]; note: string };
 
 // ---- actions ------------------------------------------------------------------------
-export const ACTION_LABEL: Record<Action["type"], string> = { agent: "交给 Agent", watch: "持续监听这个群", context: "交给关注", "invite-bot": "拉机器人进群", forward: "转发到", "wait-message": "等某个会话的新消息", capture: "优先采集这个群", notify: "通知我", "meeting-bot": "拉机器人入会", delay: "延时", check: "模型判断", script: "执行脚本", probe: "预查" };
+export const ACTION_LABEL: Record<Action["type"], string> = { agent: "交给 Agent", watch: "持续监听这个群", context: "交给关注", "invite-bot": "拉机器人进群", forward: "转发到", "wait-message": "等某个会话的新消息", capture: "优先采集这个群", notify: "通知我", "create-item": "建一件事项", "start-flow": "开始流程", "meeting-bot": "拉机器人入会", delay: "延时", check: "模型判断", script: "执行脚本", probe: "预查" };
 export type AgentAction = Extract<Action, { type: "agent" }>;
 export const TRIGGERS: { value: Rule["trigger"]["event"]; label: string }[] = [
   { value: "message", label: "新消息" }, { value: "chat-new", label: "第一次看到的群" }, { value: "schedule", label: "定时" }, { value: "meeting", label: "会议" },

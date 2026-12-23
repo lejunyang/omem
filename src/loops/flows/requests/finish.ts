@@ -66,7 +66,7 @@ registerAskHandler(TELL_ASK, async (app, ask, ctx) => {
 function offerFinish(app: App, item: Item, result: string) {
   for (const t of ticketRows(app, item.id)) {
     const o = t.object_id ? objectRow(app, t.object_id) : undefined, def = o && pluginObjectKind(o.kind);
-    const action = def?.actions?.find((a) => a.to && def.shipped?.includes(a.to) && (!a.statuses || a.statuses.includes(o!.status)));
+    const action = def?.actions?.find((a) => !a.ships && a.to && def.shipped?.includes(a.to) && (!a.statuses || a.statuses.includes(o!.status)));
     if (!o || !def || !action || def.final.includes(o.status)) continue;
     createAsk(app, {
       runId: null, conversationId: null, userId: t.user_id, allowText: false, options: [{ label: action.label }, { label: "先不动" }],

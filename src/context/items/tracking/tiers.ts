@@ -48,13 +48,13 @@ export function tiersOf(app: App, spaceId: string) {
   };
 }
 export type Levels = ReturnType<typeof tiersOf>;
-/** 设置页看的：不带插件的代码，加上能替人建的几种单子（`kinds`）、固定条件能看单子上的哪些字段（`fields`）。 */
+/** 设置页看的：不带插件的代码，加上有哪几种单子、插件能不能替人建（`kinds`）、固定条件能看单子上的哪些字段（`fields`）。 */
 export function levelsView(app: App, spaceId: string) {
   const { plugin: _, ...view } = tiersOf(app, spaceId);
   const tickets = all<{ fields: string }>(app.db, `select distinct o.fields from items i join external_item_links l on l.item_id=i.id
     join item_materials m on m.item_id=i.id and m.kind='object' join flow_objects o on o.id=m.ref and o.key=l.external_key where i.space_id=?`, spaceId);
   return {
-    ...view, kinds: pluginObjectKinds().map((k) => ({ kind: k.kind, label: k.label })),
+    ...view, kinds: pluginObjectKinds().map((k) => ({ kind: k.kind, label: k.label, create: !!k.create })),
     fields: [...new Set(tickets.flatMap((t) => json<{ label: string }[]>(t.fields, []).map((f) => f.label)))],
   };
 }
