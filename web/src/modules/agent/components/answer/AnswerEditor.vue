@@ -69,7 +69,7 @@ const order = computed(() => {
 
 const checksBox = ref<HTMLElement>();
 function addCheck() {
-  form.value.checks.push("");
+  form.value.checks.push({ ask: "", yes: "", no: "" });
   void nextTick(() => checksBox.value?.querySelectorAll("input")[form.value.checks.length - 1]?.focus());
 }
 
@@ -145,7 +145,7 @@ const did = (message: string) => {
           <span>发出前自己对一遍</span>
           <div ref="checksBox" class="checks">
             <div v-for="(_, i) in form.checks" :key="i" class="row">
-              <input v-model="form.checks[i]" class="input sm" maxlength="120" :aria-label="`第 ${i + 1} 个问题`" placeholder="如 只看第一句，知道要不要管吗" @keydown.enter.prevent="form.checks.length < 8 && addCheck()" />
+              <input v-model="form.checks[i].ask" class="input sm" maxlength="120" :aria-label="`第 ${i + 1} 个问题`" placeholder="如 只看第一句，知道要不要管吗" @keydown.enter.prevent="form.checks.length < 8 && addCheck()" />
               <button type="button" class="btn ghost sm icon" :aria-label="`去掉第 ${i + 1} 个问题`" @click="form.checks.splice(i, 1)"><Icon name="x" :size="14" /></button>
             </div>
             <button v-if="form.checks.length < 8" type="button" class="btn ghost sm add-check" @click="addCheck"><Icon name="plus" :size="14" />加一个问题</button>

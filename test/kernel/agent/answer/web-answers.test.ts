@@ -27,8 +27,8 @@ it("每份内置的正文里都有例子，原样存回去内容不变", () => {
 });
 
 it("字数留空就是不限，空着的自查问题不存；存不了时说清楚差什么", () => {
-  const form = { ...toForm("templates", null), id: "weekly", name: "周报", first: "这周定了什么", bodyMax: 300, checks: ["有日期吗", " "], body: "先写结论，再写下周要谁做什么。" };
-  expect(toInput("templates", form)).toMatchObject({ limits: { body: 300 }, checks: ["有日期吗"] });
+  const form = { ...toForm("templates", null), id: "weekly", name: "周报", first: "这周定了什么", bodyMax: 300, checks: [{ ask: "有日期吗", yes: "", no: "" }, { ask: "写了谁做吗", yes: "每条都有人名", no: "只写了事" }, { ask: " ", yes: "", no: "" }], body: "先写结论，再写下周要谁做什么。" };
+  expect(toInput("templates", form)).toMatchObject({ limits: { body: 300 }, checks: ["有日期吗", { ask: "写了谁做吗", yes: "每条都有人名", no: "只写了事" }] });
   expect(formProblem("templates", form, ["answer"])).toBe("");
   expect(formProblem("templates", { ...form, id: "周报" }, [])).toContain("英文名");
   expect(formProblem("templates", { ...form, id: "answer" }, ["answer"])).toContain("已经有");

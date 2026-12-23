@@ -5,8 +5,14 @@
 export type AnswerKind = "audiences" | "templates";
 /** builtin：内置的原文；edited：改过的内置；own：自己加的。 */
 type Stored = { id: string; name: string; description?: string; body: string; origin: "builtin" | "edited" | "own" };
-export type Audience = Stored & { roles: string[]; plain: number };
-export type Template = Stored & { first: string; fold: string[]; limits: { first?: number; body?: number }; checks: string[] };
+/** 写了 yes / no 的问题，发出前还交给决策模型判。 */
+export type Question = { ask: string; yes?: string; no?: string };
+export type CheckMode = "off" | "note" | "revise";
+export type Audience = Stored & { roles: string[]; plain: number; plainFirst: boolean; checks: Question[] };
+export type Template = Stored & {
+  for: "message" | "document"; first: string; fold: string[]; limits: { first?: number; body?: number };
+  avoid: string[]; checks: Question[]; check: CheckMode;
+};
 export type AnswerFile = Audience | Template;
 export type AnswerLists = { audiences: Audience[]; templates: Template[]; defaultAudience: string; defaultTemplate: string };
 
@@ -40,8 +46,9 @@ export function rewrites(body: string): Rewrite[] {
 /** 编辑页上的一份；数字框空着就是不限。 */
 export type AnswerForm = {
   id: string; name: string; description: string; body: string;
-  roles: string[]; plain: number | "";
-  first: string; fold: string[]; firstMax: number | ""; bodyMax: number | ""; checks: string[];
+  roles: string[]; plain: number | ""; plainFirst: boolean;
+  for: Template["for"]; first: string; fold: string[]; firstMax: number | ""; bodyMax: number | ""; avoid: string[]; check: CheckMode;
+  checks: Required<Question>[];
 };
 const EXAMPLE = "### 改写前后\n\n改前：……\n改后：……";
 const NEW_BODY: Record<AnswerKind, string> = {
@@ -52,16 +59,20 @@ export function toForm(kind: AnswerKind, file: AnswerFile | null): AnswerForm {
   const a = file as Partial<Audience> | null, t = file as Partial<Template> | null;
   return {
     id: file?.id ?? "", name: file?.name ?? "", description: file?.description ?? "", body: file?.body ?? NEW_BODY[kind],
-    roles: [...(a?.roles ?? [])], plain: a?.plain ?? 1,
-    first: t?.first ?? "", fold: [...(t?.fold ?? [])], firstMax: t?.limits?.first ?? "", bodyMax: t?.limits?.body ?? "", checks: [...(t?.checks ?? [])],
+    roles: [...(a?.roles ?? [])], plain: a?.plain ?? 1, plainFirst: a?.plainFirst ?? false,
+    for: t?.for ?? "message", avoid: [...(t?.avoid ?? [])], check: t?.check ?? "off",
+    first: t?.first ?? "", fold: [...(t?.fold ?? [])], firstMax: t?.limits?.first ?? "", bodyMax: t?.limits?.body ?? "", 
+    checks: (file?.checks ?? []).map((c) => ({ ask: c.ask, yes: c.yes ?? "", no: c.no ?? "" })),
   };
 }
 /** 存的时候发给服务端的：这一种的字段加正文，`id` 在地址里。 */
 export function toInput(kind: AnswerKind, f: AnswerForm) {
-  const common = { name: f.name.trim(), ...(f.description.trim() ? { description: f.description.trim() } : {}), body: f.body };
-  if (kind === "audiences") return { ...common, roles: f.roles, plain: Number(f.plain) };
+  const checks = f.checks.map((c) => ({ ask: c.ask.trim(), yes: c.yes.trim(), no: c.no.trim() })).filter((c) => c.ask)
+    .map((c) => (c.yes || c.no ? c : c.ask));
+  const common = { name: f.name.trim(), ...(f.description.trim() ? { description: f.description.trim() } : {}), checks, body: f.body };
+  if (kind === "audiences") return { ...common, roles: f.roles, plain: Number(f.plain), plainFirst: f.plainFirst };
   return {
-    ...common, first: f.first.trim(), fold: f.fold, checks: f.checks.map((c) => c.trim()).filter(Boolean),
+    ...common, for: f.for, first: f.first.trim(), fold: f.fold, avoid: f.avoid, check: f.check,
     limits: { ...(f.firstMax === "" ? {} : { first: f.firstMax }), ...(f.bodyMax === "" ? {} : { body: f.bodyMax }) },
   };
 }
@@ -73,6 +84,7 @@ export function formProblem(kind: AnswerKind, f: AnswerForm, taken: string[] | n
   const whole = (v: number | "", min: number, max: number) => v !== "" && Number.isInteger(v) && v >= min && v <= max;
   if (kind === "audiences" && !whole(f.plain, 0, 9)) return "“懂多少技术”填 0–9 的整数";
   if (kind === "templates" && !f.first.trim()) return "写一下第一句写什么";
+  if (f.checks.some((c) => c.ask.trim() && !c.yes.trim() !== !c.no.trim())) return "做到和没做到要么都写，要么都空着";
   if (kind === "templates" && [f.firstMax, f.bodyMax].some((v) => v !== "" && !whole(v, 10, 5000))) return "字数填 10–5000 的整数，不限就空着";
   if (!f.body.trim()) return "正文不能空";
   if (taken && f.body.trim() === NEW_BODY[kind]) return "正文还是空样子，先写上该怎么写";
