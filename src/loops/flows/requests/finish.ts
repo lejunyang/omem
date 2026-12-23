@@ -11,6 +11,7 @@ import { sendTo } from "../../../kernel/channels/registry.ts";
 import { hostAccount } from "../../../kernel/identity/space-jobs.ts";
 import { pluginObjectKind } from "../../../kernel/modules/plugins/catalog/objects.ts";
 import { linkedItems, objectRow } from "../plugins/object-read.ts";
+import { objectsOfKind } from "../plugins/objects.ts";
 import { requesterOf } from "./draft.ts";
 import { ticketRows } from "./tickets.ts";
 
@@ -30,16 +31,21 @@ function groupPlace(app: App, item: Item): ChatAddress | null {
   return { channel: m.channel, chatId, kind: "group", ...(topicId ? { topicId } : {}), replyTo: messageId, underMessage: {} };
 }
 
-/** 一个对象到了终态：它是发布单这类（插件写了 `shipped`）、又挂在受理来的事项上，就收尾。 */
+/**
+ * 一个对象到了终态：它是发布单这类（插件写了 `shipped`）、又挂在受理来的事项上，就收尾。自动跟上来好几张的，等全部走完；另有人挂了
+ * 一张的，看那一张。
+ */
 export function noteShipped(app: App, objectId: string, status: string) {
-  const r = objectRow(app, objectId), def = r && pluginObjectKind(r.kind);
-  if (!r || !def?.shipped || !def.final.includes(status)) return;
-  const out = def.shipped.includes(status);
+  const read = objectRow(app, objectId), def = read && pluginObjectKind(read.kind);
+  if (!read || !def?.shipped || !def.final.includes(status)) return;
   for (const itemId of linkedItems(app, objectId)) {
+    const { rows, together } = objectsOfKind(app, itemId, read.kind);
+    if (together ? rows.some((x) => !def.final.includes(x.status)) : !rows.some((x) => x.id === objectId)) continue;
+    const r = together ? rows.find((x) => def.shipped!.includes(x.status)) ?? read : read, out = def.shipped.includes(r.status);
     const requester = requesterOf(app, itemId);
     if (!requester || one(app.db, "select 1 from item_events where item_id=? and kind=? and text like '已上线%'", itemId, TOLD)) continue;
-    const item = getItem(app, itemId), result = `${def.label}《${r.title}》${def.statuses[status]}`;
-    addItemEvent(app, itemId, TOLD, `${out ? "已上线" : "没有上线"}：${result}，告诉${nameForOthers(app, requester)}`, "host", [`object:${objectId}`]);
+    const item = getItem(app, itemId), result = `${def.label}《${r.title}》${def.statuses[r.status]}`;
+    addItemEvent(app, itemId, TOLD, `${out ? "已上线" : "没有上线"}：${result}，告诉${nameForOthers(app, requester)}`, "host", [`object:${r.id}`]);
     tellRequester(app, item, requester, `你提的「${item.title}」${out ? "上线了" : "这次没有上线"}：${result}。${r.link}`);
     if (out) offerFinish(app, item, result);
   }

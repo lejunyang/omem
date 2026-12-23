@@ -24,8 +24,13 @@ const demo = (app: App) => read<Demo>(app, "system.json", { stories: {}, builds:
 const write = (app: App, d: Demo) => writeFileSync(join(dir(app), "system.json"), JSON.stringify(d));
 let tick = Date.parse("2026-12-01T00:00:00Z");
 
-export async function installDemo(app: App) {
+/**
+ * `follows`：声明往下跟哪几种单子（需求单 → 开发单、发布单，开发单 → 发布单），需求单和开发单都会报“流水线失败”（字段“流水线”
+ * 写着“失败”）。不给就和没写这个声明的插件一样。
+ */
+export async function installDemo(app: App, opts: { follows?: boolean } = {}) {
   mkdirSync(dir(app), { recursive: true });
+  writeFileSync(join(dir(app), "options.json"), JSON.stringify(opts));
   await loadPlugins(app, [{ dir: fileURLToPath(new URL("./plugins", import.meta.url)), source: "data" }]);
   await trustPlugin(app, "demoflow", "inprocess");
 }

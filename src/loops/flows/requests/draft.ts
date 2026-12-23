@@ -10,6 +10,7 @@ import type { UiField } from "../../../kernel/asks/ui-blocks.ts";
 import type { PluginCreateField } from "../../../kernel/modules/plugins/types.ts";
 import { latestCodeWork } from "../objects.ts";
 import type { Creatable } from "../plugins/object-create.ts";
+import { objectsOfKind } from "../plugins/objects.ts";
 
 /** 一件需求说清楚了的几样，和照它起草的单子（docs/v2/loops/team-tracking.md 3.2）。 */
 export type Facts = { title: string; detail: string; done: string; due: string | null; ownerId: string; requesterId: string | null; spaceId: string };
@@ -33,7 +34,11 @@ export function factsOf(app: App, item: Item): Facts {
 /** 事项走到那一步才有的：编码交办的分支和仓库、挂着的另一种单子。 */
 const late = (f: PluginCreateField) => f.from === "branch" || f.from === "repo" || !!f.from?.startsWith("object:");
 function lateValue(app: App, def: Creatable, f: PluginCreateField, item: Item): string | undefined {
-  if (f.from!.startsWith("object:")) return one<{ key: string }>(app.db, "select o.key from item_materials m join flow_objects o on o.id=m.ref where m.item_id=? and m.kind='object' and o.kind=? order by m.id limit 1", item.id, `${def.plugin}:${f.from!.slice("object:".length)}`)?.key;
+  if (f.from!.startsWith("object:")) {
+    const { rows, together } = objectsOfKind(app, item.id, `${def.plugin}:${f.from!.slice("object:".length)}`);
+    // 自动跟上来好几张的，不替人挑填哪一张。
+    return together && rows.length > 1 ? undefined : rows.at(-1)?.key;
+  }
   const repo = latestCodeWork(app, item)?.repos.find((r) => r.branch);
   if (!repo) return undefined;
   const root = f.from === "repo" ? findSpace(app, repo.space)?.rootPath : null;

@@ -9,7 +9,7 @@ import type { Standard, Standards, Tone } from "./schema.ts";
 export type Signal = {
   /** 哪一种：`<插件>:<提醒的 id>`，团队标准是 `team:<标准的 id>`。关掉、说不对都按它。 */
   key: string;
-  /** 插件给的：说的是哪张单子（flow_objects 的 id）。同一种在两张单子上算两条。 */
+  /** 插件给的：说的是哪张单子（flow_objects 的 id），同一种在两张单子上算两条。上下级的两张说同一种算一条，记最先说的那张（round.ts 的 `once`）。 */
   object: string | null;
   /** 这一种叫什么；`label` 是这一次写的字，插件可以写得更细。 */
   name: string; label: string; detail: string | null; tone: Tone;
@@ -54,9 +54,12 @@ export function saveSignals(app: App, itemId: string, { signals, judged, past }:
     run(app.db, "insert into item_signals(signals,judged,updated_at,item_id) values(?,?,?,?)", ...row);
 }
 
-/** 单子现在读不到的事项，提醒是凭哪时候的数据。 */
-const staleSince = (app: App, spaceId: string) => new Map(all<{ item_id: string; at: string | null }>(app.db, `select m.item_id,min(o.read_at) at from flow_objects o join item_materials m on m.ref=o.id and m.kind='object' join items i on i.id=m.item_id
-  where i.space_id=? and o.unreadable_at is not null group by m.item_id`, spaceId).map(r => [r.item_id, r.at]));
+/** 单子现在读不到时，一条提醒是凭哪时候的数据。人挂上的读不到，这件事项的全算；自动跟上的（../linked.ts）只算它自己说的那几条。 */
+function staleSince(app: App, spaceId: string) {
+  const rows = all<{ item_id: string; ref: string; via: string | null; read_at: string | null }>(app.db, `select m.item_id,m.ref,m.via,o.read_at from flow_objects o join item_materials m on m.ref=o.id and m.kind='object' join items i on i.id=m.item_id
+    where i.space_id=? and o.unreadable_at is not null and o.read_at is not null order by o.read_at`, spaceId);
+  return (itemId: string, s: Pick<Signal, "object">) => rows.find(r => r.item_id === itemId && (!r.via || r.ref === s.object))?.read_at ?? null;
+}
 
 export type SignalView = Signal & {
   /** 单子现在读不到时，是凭哪时候读到的数据；读得到是 null。 */
@@ -73,12 +76,12 @@ export function signalViewer(app: App, spaceId: string, reader: string | null) {
   const said = new Set(reader && canDispute ? all<{ item_id: string; signal: string; at: string }>(app.db, "select item_id,signal,max(at) at from signal_feedback where space_id=? and user_id=? group by item_id,signal", spaceId, reader)
     .flatMap(f => (stored.get(f.item_id)?.signals ?? []).filter(s => s.key === f.signal && s.since <= f.at).map(s => `${f.item_id} ${s.key}`)) : []);
   return (itemId: string, open: boolean): SignalView[] => (stored.get(itemId)?.signals ?? []).map(({ seen: _seen, rule: _rule, ...s }) => ({
-    ...s, ...(open ? {} : { detail: null, people: [], evidence: [], object: null }), asOf: stale.get(itemId) ?? null, canDispute, disputed: said.has(`${itemId} ${s.key}`),
+    ...s, ...(open ? {} : { detail: null, people: [], evidence: [], object: null }), asOf: stale(itemId, s), canDispute, disputed: said.has(`${itemId} ${s.key}`),
   }));
 }
 
 /** 一个空间里现在有效的提醒，各找谁（`people`）。`asOf` 同上：读不到时推不推由推送定。推送从这里取（docs/v2/loops/team-tracking.md 5.2）。 */
 export function activeSignals(app: App, spaceId: string): { itemId: string; signal: Signal; asOf: string | null }[] {
   const stale = staleSince(app, spaceId);
-  return [...storedSignals(app, spaceId)].flatMap(([itemId, { signals }]) => signals.map(signal => ({ itemId, signal, asOf: stale.get(itemId) ?? null })));
+  return [...storedSignals(app, spaceId)].flatMap(([itemId, { signals }]) => signals.map(signal => ({ itemId, signal, asOf: stale(itemId, signal) })));
 }

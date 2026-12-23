@@ -73,7 +73,7 @@ async function placeOf(app: App, userId: string, q: { at: string; item?: string;
 }
 
 const attached = (app: App, itemId: string, kind: string) =>
-  all<ObjectRow>(app.db, "select o.id, o.kind, o.key, o.title, o.status, o.link from item_materials m join flow_objects o on o.id = m.ref where m.item_id = ? and m.kind = 'object' and o.kind = ? order by m.id desc limit 5", itemId, kind);
+  all<ObjectRow>(app.db, "select o.id, o.kind, o.key, o.title, o.status, o.link from item_materials m join flow_objects o on o.id = m.ref where m.item_id = ? and m.kind = 'object' and o.kind = ? order by case when m.via is null then 0 else 1 end, m.id desc limit 5", itemId, kind);
 
 /** Where one slot shows on this page: none, one, or (item panel, by object) one per linked object. */
 function entries(app: App, plugin: string, s: SlotEntry, place: Place): { object: ObjectRow | null }[] {
