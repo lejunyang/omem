@@ -78,7 +78,7 @@ test("新文档等待握手，默认 inactive 不解除；无任务状态确认�
 test("握手超时与调用者取消都明确失败", async () => {
   vi.useFakeTimers(); const doc = new EventTarget(); vi.stubGlobal("document", doc);
   const gate = createHookGate();
-  const waiting = expect(gate.ready("POST")).rejects.toThrow("omem 扩展没响应，刷新页面后再试");
+  const waiting = expect(gate.ready("POST")).rejects.toThrow("omem 扩展没响应，请到扩展管理页重新加载 omem 扩展，再刷新页面");
   await vi.advanceTimersByTimeAsync(6999); expect(gate.initialized()).toBe(false);
   await vi.advanceTimersByTimeAsync(1); await waiting;
   const abort = new AbortController(); const cancelled = expect(gate.ready("POST", abort.signal)).rejects.toThrow("停止");
