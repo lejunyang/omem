@@ -94,6 +94,12 @@ extend("lark", "channelErasure", {
         // Without its link the next edit is only announced, not read and kept again.
         hold.patch("lark_doc_subscriptions", [{ file_token: d.file_token }], { snapshot: null, title: "", link: "", source_id: null });
       }
+      // Its place in the knowledge base stays, without its title, unless somebody else has a copy.
+      for (const n of all<{ token: string; title: string }>(app.db, `select token, title from wiki_nodes n where source_id in (${places(ids.length)}) and title <> ''
+        and not exists (select 1 from sources o join sources s on s.origin_key = o.origin_key where s.id = n.source_id and o.deleted_at is null)`, ...ids)) {
+        texts.push(n.title);
+        hold.patch("wiki_nodes", [{ token: n.token }], { title: "" });
+      }
       for (const m of all<{ meeting_id: string; topic: string }>(app.db, `select meeting_id, topic from lark_meetings where source_id in (${places(ids.length)})`, ...ids)) {
         texts.push(m.topic);
         for (const l of all<{ text: string }>(app.db, "select text from lark_meeting_lines where meeting_id = ?", m.meeting_id)) texts.push(l.text);

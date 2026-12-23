@@ -6,10 +6,14 @@
  * Spaces, quotes and Markdown marks do not count. Addresses, ids and times never match: they start alike everywhere.
  */
 const WINDOW = 12;
+/** A name or a code word is shorter. Looked for only while the deleted text is at hand: so few characters could be guessed back from a hash, so these are never kept. */
+const SHORT = 6;
 /** Away from anything known to have read the material, only a stretch this long, or a whole message, is taken for it. */
 const SURE = 20;
 /** Past this many stretches they are sampled; what is found then has to be a little longer. */
 const MAX_WINDOWS = 600_000;
+/** A short one is a single stretch and would be missed: far more are looked at, as they are not kept. */
+const MAX_SHORT = 5 * MAX_WINDOWS;
 const SKIP = /[\s"'“”‘’\\*_`>|#⏎「」]/;
 const ALIKE = /https?:\/\/[^\s)\]>"'，。；）]+|\b(?:src|mem|msg|wiki|item):[\w-]+(?:#L\d+(?:-L?\d+)?)?|\b(?:om|omt|oc|ou|on|img|file)_[\w-]+|\d{4}-\d\d-\d\d[T ]\d\d:\d\d(?::\d\d(?:\.\d+)?)?Z?/g;
 export const REMOVED = "［已删除］";
@@ -39,18 +43,33 @@ function hashOf(codes: number[], from = 0, to = codes.length) {
   for (let i = from; i < to; i++) { h = Math.imul(h, A) + codes[i] | 0; g = Math.imul(g, B) + codes[i] | 0; }
   return both(h, g);
 }
-let topA = 1, topB = 1;
-for (let i = 1; i < WINDOW; i++) { topA = Math.imul(topA, A); topB = Math.imul(topB, B); }
-/** The hash of each stretch of WINDOW characters, by where it starts. */
-function windows(codes: number[], each: (start: number, hash: number) => void) {
+const power = (base: number, n: number) => { let p = 1; for (let i = 1; i < n; i++) p = Math.imul(p, base); return p; };
+const TOP = new Map([WINDOW, SHORT].map((n) => [n, [power(A, n), power(B, n)] as const]));
+/** The hash of each stretch of `size` characters, by where it starts. */
+function windows(codes: number[], size: number, each: (start: number, hash: number) => void) {
+  const [topA, topB] = TOP.get(size)!;
   let h = 0, g = 0, clear = 0;
   for (let i = 0; i < codes.length; i++) {
-    if (i >= WINDOW) { h = h - Math.imul(codes[i - WINDOW], topA) | 0; g = g - Math.imul(codes[i - WINDOW], topB) | 0; }
+    if (i >= size) { h = h - Math.imul(codes[i - size], topA) | 0; g = g - Math.imul(codes[i - size], topB) | 0; }
     h = Math.imul(h, A) + codes[i] | 0;
     g = Math.imul(g, B) + codes[i] | 0;
     clear = codes[i] ? clear + 1 : 0;
-    if (clear >= WINDOW) each(i - WINDOW + 1, both(h, g));
+    if (clear >= size) each(i - size + 1, both(h, g));
   }
+}
+
+/** Only the characters that count, for asking whether one text has another in it. */
+export const bare = (text: string) => plain(text).codes.map((c) => String.fromCharCode(c)).join("");
+/** `text` with these places taken out, or null when there are none. */
+export function without(text: string, spans: readonly [number, number][]): string | null {
+  if (!spans.length) return null;
+  let out = "", at = 0;
+  for (const [a, b] of spans) {
+    if (b <= at) continue;
+    out += text.slice(at, Math.max(at, a)) + (a >= at ? REMOVED : "");
+    at = b;
+  }
+  return out + text.slice(at);
 }
 
 /** What someone said on one line of a chat: without its time and name, a quote in it, and the message id at the end. */
@@ -67,15 +86,17 @@ export class Passages {
   /** Whole messages and titles of 4 to SURE characters. */
   private readonly whole = new Set<number>();
   private step = 1;
+  private size = WINDOW;
 
-  /** Each a passage on its own: a message, a document's text, a memory. */
-  static of(texts: Iterable<string>): Passages {
+  /** Each a passage on its own: a message, a document's text, a memory. `short`: names and code words, for `stretches` alone. */
+  static of(texts: Iterable<string>, short = false): Passages {
     const p = new Passages();
+    if (short) p.size = SHORT;
     const all = [...texts].map((t) => plain(t).codes);
-    p.step = Math.max(1, Math.ceil(all.reduce((n, c) => n + c.length, 0) / MAX_WINDOWS));
+    p.step = Math.max(1, Math.ceil(all.reduce((n, c) => n + c.length, 0) / (short ? MAX_SHORT : MAX_WINDOWS)));
     for (const codes of all) {
       if (codes.length >= 4 && codes.length < SURE) p.whole.add(hashOf(codes));
-      windows(codes, (start, hash) => { if (start % p.step === 0) p.found.add(hash); });
+      windows(codes, p.size, (start, hash) => { if (start % p.step === 0) p.found.add(hash); });
     }
     return p;
   }
@@ -87,20 +108,7 @@ export class Passages {
   find(text: string, close: boolean): [number, number][] {
     const t = plain(text);
     const out: [number, number][] = [];
-    let from = -1, last = -1;
-    const end = () => {
-      if (from < 0) return;
-      const to = last + WINDOW;
-      if (close || to - from >= SURE || this.whole.has(hashOf(t.codes, from, to))) out.push([t.at[from], t.at[to - 1] + 1]);
-      from = -1;
-    };
-    windows(t.codes, (start, hash) => {
-      if (!this.found.has(hash)) return;
-      if (from >= 0 && start - last > this.step) end();
-      if (from < 0) from = start;
-      last = start;
-    });
-    end();
+    for (const [from, to] of this.stretches(t)) if (close || to - from >= SURE || this.whole.has(hashOf(t.codes, from, to))) out.push([t.at[from], t.at[to - 1] + 1]);
     if (!close || !this.whole.size) return out;
     let at = 0;
     for (const line of text.split("\n")) {
@@ -114,39 +122,46 @@ export class Passages {
     return out.sort((a, b) => a[0] - b[0]);
   }
 
+  /** Every stretch it shares with the deleted text, by the characters that count. */
+  private stretches(t: Text): [number, number][] {
+    const out: [number, number][] = [];
+    let from = -1, last = -1;
+    const end = () => { if (from >= 0) out.push([from, last + this.size]); from = -1; };
+    windows(t.codes, this.size, (start, hash) => {
+      if (!this.found.has(hash)) return;
+      if (from >= 0 && start - last > this.step) end();
+      if (from < 0) from = start;
+      last = start;
+    });
+    end();
+    return out;
+  }
+  /** The same, as places in `text`. */
+  shared(text: string): [number, number][] {
+    const t = plain(text);
+    return this.stretches(t).map(([from, to]) => [t.at[from], t.at[to - 1] + 1]);
+  }
+
+  /** What several deletions share one look for. */
+  static join(list: readonly Passages[]): Passages {
+    const p = new Passages();
+    for (const one of list) {
+      p.step = Math.max(p.step, one.step);
+      for (const h of one.found) p.found.add(h);
+      for (const h of one.whole) p.whole.add(h);
+    }
+    return p;
+  }
+  get empty() { return !this.found.size && !this.whole.size; }
+
   /** The text without them, or null when it has none. */
   scrub(text: string, close: boolean): string | null {
-    const spans = this.find(text, close);
-    if (!spans.length) return null;
-    let out = "", at = 0;
-    for (const [a, b] of spans) {
-      if (b <= at) continue;
-      out += text.slice(at, Math.max(at, a)) + (a >= at ? REMOVED : "");
-      at = b;
-    }
-    return out + text.slice(at);
+    return without(text, this.find(text, close));
   }
 
   /** The same through every string of a stored JSON value (or a plain text), as it is to be stored; null when unchanged. */
   scrubStored(stored: string, close: boolean): string | null {
-    let value: unknown;
-    try { value = JSON.parse(stored); } catch { return this.scrub(stored, close); }
-    if (value === null || typeof value !== "object") return typeof value === "string" ? mapped(this.scrub(value, close)) : null;
-    let changed = false;
-    const walk = (v: unknown): unknown => {
-      if (typeof v === "string") {
-        // A tool's output is often JSON kept as a string.
-        const next = /^\s*[{[]/.test(v) ? this.scrubStored(v, close) : this.scrub(v, close);
-        if (next === null) return v;
-        changed = true;
-        return next;
-      }
-      if (Array.isArray(v)) return v.map(walk);
-      if (v && typeof v === "object") return Object.fromEntries(Object.entries(v).map(([k, x]) => [k, walk(x)]));
-      return v;
-    };
-    const next = walk(value);
-    return changed ? JSON.stringify(next) : null;
+    return takeStored(stored, (text) => this.scrub(text, close));
   }
 
   encode(): string {
@@ -168,6 +183,28 @@ export class Passages {
   }
 }
 const mapped = (s: string | null) => (s === null ? null : JSON.stringify(s));
+
+/** `take` through every string of a stored JSON value (or a plain text), as it is to be stored; null when unchanged. */
+export function takeStored(stored: string, take: (text: string) => string | null): string | null {
+  let value: unknown;
+  try { value = JSON.parse(stored); } catch { return take(stored); }
+  if (value === null || typeof value !== "object") return typeof value === "string" ? mapped(take(value)) : null;
+  let changed = false;
+  const walk = (v: unknown): unknown => {
+    if (typeof v === "string") {
+      // A tool's output is often JSON kept as a string.
+      const next = /^\s*[{[]/.test(v) ? takeStored(v, take) : take(v);
+      if (next === null) return v;
+      changed = true;
+      return next;
+    }
+    if (Array.isArray(v)) return v.map(walk);
+    if (v && typeof v === "object") return Object.fromEntries(Object.entries(v).map(([k, x]) => [k, walk(x)]));
+    return v;
+  };
+  const next = walk(value);
+  return changed ? JSON.stringify(next) : null;
+}
 
 const NAMES = new Set(["type", "status", "kind", "id", "ids", "seq", "at", "name", "tool", "toolCallId", "source", "sourceId", "sourceIds", "version", "model", "profile", "ai", "run", "runId", "spaceId", "userId", "conversationId", "messageId", "messageIds", "code"]);
 /** Every text in a stored JSON value taken out, names and ids left: the records of a run that read nothing but deleted material. */

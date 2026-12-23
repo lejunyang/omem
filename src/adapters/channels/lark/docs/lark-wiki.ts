@@ -3,6 +3,7 @@ import { LARK_WIKI_NODE_READ, LARK_WIKI_SPACE_READ } from "../../../../kernel/id
 import { asRuleLarkUser, type RuleLarkUser } from "../auth/lark-user.ts";
 import { all, one, run, stmt } from "../../../../core/db.ts";
 import { notify } from "../../../../kernel/asks/notify.ts";
+import { gonePlatformItem } from "../../../../kernel/identity/capture/blocks.ts";
 import { can } from "../../../../kernel/identity/permissions.ts";
 import { runBeneficiary } from "../../../../kernel/identity/run-subjects.ts";
 import { hostAccount } from "../../../../kernel/identity/space-jobs.ts";
@@ -71,7 +72,9 @@ export type WikiLocation = { node: WikiNode | null; spaceName?: string; parentTi
  * nobody captured keeps a null source and shows greyed out. `error` marks the top of a chain whose
  * parent could not be read (no permission), so its subtree hangs under “（无权限的上级）”.
  */
-export function recordWikiNodes(app: App, nodes: WikiNode[], opts: { sourceId?: string; spaceName?: string; error?: string | null } = {}) {
+export function recordWikiNodes(app: App, listed: WikiNode[], opts: { sourceId?: string; spaceName?: string; error?: string | null } = {}) {
+  // The title of a document someone deleted here stays out (identity/capture/blocks.ts).
+  const nodes = listed.map((n) => (n.objToken && gonePlatformItem(app, `lark:doc:${n.objToken}`) ? { ...n, title: "" } : n));
   const at = new Date().toISOString();
   const up = stmt(app.db, `insert into wiki_nodes(token, wiki_space_id, parent_token, title, obj_token, obj_type, node_type, has_child, source_id, checked_at, error)
     values(?,?,?,?,?,?,?,?,?,?,null) on conflict(token) do update set wiki_space_id = excluded.wiki_space_id, parent_token = excluded.parent_token,

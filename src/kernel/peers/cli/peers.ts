@@ -23,7 +23,7 @@ export function peerCommands(program: Command, open: () => App, runningServer: (
     .action(async (host: string, o) => {
       if (o.overwrite && o.dryRun) throw new Error("--overwrite 不能与 --dry-run 同时使用；预览合并时只加 --dry-run。");
       if (o.overwrite && o.only !== undefined) throw new Error("--overwrite 总是完整拉取，不能和 --only 一起用。");
-      const { fetchPeer, fetchRemote, mergeLibrary, overwriteLocal, cleanupFetched, parseParts, PULL_PARTS, PULL_PART_LABELS, PULL_SQLITE_ONLY } = await import("../pull.ts");
+      const { fetchPeer, fetchRemote, finishErasures, mergeLibrary, overwriteLocal, cleanupFetched, parseParts, PULL_PARTS, PULL_PART_LABELS, PULL_SQLITE_ONLY } = await import("../pull.ts");
       const { readManifest: readPullManifest } = await import("../pull-repos.ts");
       const log = (s: string) => console.error(s);
       const local = open();
@@ -82,6 +82,7 @@ export function peerCommands(program: Command, open: () => App, runningServer: (
           return;
         }
         const r = mergeLibrary(target, fetched, { dryRun: o.dryRun, log, preferRemote: !!o.preferRemote });
+        if (!o.dryRun) await finishErasures(target);
         if (!o.dryRun && targetService) {
           const response = await fetch(`${targetService}/api/plugins/telemetry/reload`, {
             method: "POST", headers: target.config.token ? { authorization: `Bearer ${target.config.token}` } : {},
