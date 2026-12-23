@@ -15,7 +15,7 @@ export const contextDeclarations: readonly ContextDeclaration[] = [{
     "trial_report", "work_status",
   ], search: false, injections: [] },
   write: { tools: [
-    "save_flow", "flow_start", "stage_report", "stage_reopen", "submit_flow_reconcile", "attach_object", "read_flow_object",
+    "save_flow", "flow_start", "stage_report", "stage_reopen", "change_flow_steps", "submit_flow_reconcile", "attach_object", "read_flow_object",
     "message_supervisor", "notify", "propose_directions",
   ], check: "parseFlowForSave" },
   origin: { refs: ["evidence", "refs", "item_id"], reader: "itemFlow" },

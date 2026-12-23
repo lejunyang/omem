@@ -4,6 +4,7 @@ import { activeUser, findUser, listUsers, nameForOthers, OWNER, type User } from
 import { HttpError, webLink } from "../../core/util.ts";
 import { itemAccess } from "../../context/items/access.ts";
 import { getItem, type Item } from "../../context/items/store.ts";
+import { roleHolder } from "../../context/items/tracking/roles.ts";
 
 /**
  * Stages a named person does or lets start (docs/v2/loops/flows.md “谁来承担”, docs/v2/context/team-work.md 5.2):
@@ -16,7 +17,11 @@ import { getItem, type Item } from "../../context/items/store.ts";
 export const ITEM_OWNER = "item-owner";
 
 type StageLike = { id?: string; name?: string; by?: unknown; gate?: unknown };
-const personIn = (v: unknown) => typeof v === "object" && v !== null && "person" in v && typeof (v as { person: unknown }).person === "string" ? (v as { person: string }).person : null;
+const ROLE = "role:";
+/** A stage may name a role of the team instead (`{ role: qa }`): the same ref, prefixed; who that is now is read when the stage gets there. */
+export const roleRefOf = (ref: string) => ref.startsWith(ROLE) ? ref.slice(ROLE.length) : null;
+const personIn = (v: unknown) => typeof v !== "object" || v === null ? null
+  : "person" in v && typeof v.person === "string" ? v.person : "role" in v && typeof v.role === "string" ? ROLE + v.role : null;
 /** Who does this stage, when it names a person. */
 export const byPerson = (s: StageLike) => personIn(s.by);
 /** Who lets this stage start, when its gate names a person. */
@@ -50,7 +55,7 @@ const refsOf = (s: StageLike) => [byPerson(s), gatePerson(s)].filter((r): r is s
 /** At save: every named person (not `item-owner`, which depends on the item) is someone who can use omem now. */
 export function checkFlowPeople(app: App, stages: readonly StageLike[]) {
   for (const s of stages) for (const ref of refsOf(s)) {
-    if (ref === ITEM_OWNER) continue;
+    if (ref === ITEM_OWNER || roleRefOf(ref)) continue;
     try { usablePerson(app, ref); } catch (e) { throw new HttpError(400, `阶段 ${s.id ?? ""}：${(e as Error).message}`); }
   }
 }
@@ -59,10 +64,11 @@ export type Assignee = { id: string; name: string; waitingOn: string };
 /**
  * Who a ref is on this item, if they can take it: an active person who can read the item. `waitingOn`
  * is what the stage row says it waits on: `owner` when that is the item's own owner (their own turn,
- * as `by: owner` reads), else their name.
+ * as `by: owner` reads), else their name. A role nobody holds in the team's settings is the item's owner.
  */
 export function assigneeFor(app: App, ref: string, item: Pick<Item, "id" | "userId" | "spaceId" | "status" | "title">): Assignee {
-  const u = ref === ITEM_OWNER ? usablePerson(app, item.userId) : usablePerson(app, ref);
+  const role = roleRefOf(ref);
+  const u = usablePerson(app, role ? roleHolder(app, item.spaceId, role).userId ?? item.userId : ref === ITEM_OWNER ? item.userId : ref);
   const name = displayName(app, u.id);
   if (!itemAccess(app, u.id, item, "read")) throw new HttpError(400, `${name} 读不到「${item.title}」所在的空间，不能承担或确认它的阶段`);
   return { id: u.id, name, waitingOn: u.id === item.userId ? "owner" : name };
@@ -81,13 +87,31 @@ export const displayName = (app: App, id: string) => nameForOthers(app, id);
 /**
  * A ref as it reads in a stage's description. `you`: the reader is the owner, who reads their own
  * ref as “你” (the definitions page and its confirm card); elsewhere the owner goes by name.
+ * `spaceId`: whose team a role is looked up in (the item's space, or the one the flow belongs to).
  */
-export function personLabel(app: App, you = false) {
+export function personLabel(app: App, you = false, spaceId?: string) {
   return (ref: string) => {
+    const role = roleRefOf(ref);
+    if (role) {
+      if (!spaceId) return `角色 ${role}`;
+      const { label, userId } = roleHolder(app, spaceId, role);
+      return `${label}（${userId ? displayName(app, userId) : "还没设人，算事项主人"}）`;
+    }
     if (ref === ITEM_OWNER) return "事项主人";
     if (ref === OWNER) return you ? "你" : displayName(app, OWNER);
     try { return personOf(app, ref).name; } catch { return ref; }
   };
+}
+
+/**
+ * The role this stage was handed out by has someone else in the settings now: who. The stage stays with
+ * whoever has it; a weekly table is read as it was that day, so tomorrow's turn is not a change.
+ */
+export function roleMoved(app: App, d: StageLike, s: { assignee: string | null; state: string; since: string }, item: Pick<Item, "userId" | "spaceId">) {
+  const role = roleRefOf((s.state === "gated" ? gatePerson(d) : byPerson(d)) ?? "");
+  if (!role || !s.assignee) return null;
+  const now = roleHolder(app, item.spaceId, role, new Date(s.since)).userId ?? item.userId;
+  return now === s.assignee ? null : displayName(app, now);
 }
 
 /** Who holds this stage of this item now (the person it waits on), if anyone. */

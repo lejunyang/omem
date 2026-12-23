@@ -12,18 +12,19 @@ import { requireFlows, tierListsFor } from "./tiers.ts";
  */
 export function trackingOf(app: App, spaceId: string): Tracking {
   const t = findSpace(app, spaceId)?.settings.tracking as Partial<Tracking> | undefined;
-  return { columns: t?.columns ?? [], people: t?.people ?? {}, report: t?.report ?? { chatId: null }, ...(t?.tiers ? { tiers: t.tiers } : {}), ...(t?.tierList ? { tierList: t.tierList } : {}) };
+  return { columns: t?.columns ?? [], people: t?.people ?? {}, report: t?.report ?? { chatId: null }, ...(t?.tiers ? { tiers: t.tiers } : {}), ...(t?.tierList ? { tierList: t.tierList } : {}), ...(t?.roles?.length ? { roles: t.roles } : {}), ...(t?.autoFlow ? { autoFlow: true } : {}) };
 }
 
 /** 改设置，只动给出的几块；审计里留改动前后的样子。 */
 export function saveTracking(app: App, spaceId: string, by: string, patch: Partial<Tracking>) {
   const before = trackingOf(app, spaceId);
-  for (const id of new Set(Object.values(patch.people ?? {}).flatMap(accounts => Object.values(accounts))))
+  const holders = (patch.roles ?? []).flatMap(r => typeof r.who === "string" ? [r.who] : Object.values(r.who));
+  for (const id of new Set([...Object.values(patch.people ?? {}).flatMap(accounts => Object.values(accounts)), ...holders]))
     if (!findUser(app, id)) throw new HttpError(400, `没有这位成员：${id}`);
   const after = normalizeTracking({ ...before, ...patch });
-  if (patch.tiers) requireFlows(app, after.tiers!);
+  if (patch.tiers) requireFlows(app, spaceId, after.tiers!);
   if (patch.tierList && !tierListsFor(spaceId).some(([key]) => key === patch.tierList)) throw new HttpError(400, `这个空间没有级别清单 ${patch.tierList}`);
-  const keys = (["columns", "people", "report", "tiers", "tierList"] as const).filter(k => !sameJson(before[k], after[k]));
+  const keys = (["columns", "people", "report", "tiers", "tierList", "roles", "autoFlow"] as const).filter(k => !sameJson(before[k], after[k]));
   if (!keys.length) return before;
   updateSpace(app, spaceId, { settings: { ...getSpace(app, spaceId).settings, tracking: after } });
   const only = (t: Tracking) => Object.fromEntries(keys.map(k => [k, t[k] ?? null]));

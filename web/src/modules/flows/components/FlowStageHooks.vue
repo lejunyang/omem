@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, ref, watch } from "vue";
 import {
-  carrierOf, carrierOptions, carrierValue, doneOf, doneOptions, doneValue, parseParams, pluginOf, setParam, signalAllowed, simpleFields, writeCarrier, writeDone,
+  carrierOf, carrierOptions, carrierValue, doneOf, doneOptions, doneValue, parseParams, pluginOf, setParam, setStageKeys, signalAllowed, simpleFields, writeCarrier, writeDone,
   type CarrierChoice, type DoneChoice, type FlowHooks, type HookOption, type ParamField, type PluginNames, type RawStage, type UnavailableReference,
 } from "../lib/flow-hooks";
 import UiCheckbox from "../../../ui/UiCheckbox.vue";
@@ -14,7 +14,11 @@ import UiSelect from "../../../ui/UiSelect.vue";
  * YAML says in ways these pickers do not cover stays as it is (`保持定义里写的`).
  */
 /** `unavailable`: this stage's job or signal the server found no plugin offering now (`POST /api/flows/validate`). */
-const props = defineProps<{ raw: string; stage: RawStage; hooks: FlowHooks; names: PluginNames; unavailable?: UnavailableReference[]; disabled?: boolean; problem?: string; ownerOnly?: boolean }>();
+const props = defineProps<{ raw: string; stage: RawStage; hooks: FlowHooks; names: PluginNames; unavailable?: UnavailableReference[]; disabled?: boolean; problem?: string; /** 不是主人在改：插件执行的要主人批准。 */ ownerOnly?: boolean; /** 团队的级别清单。 */ levels?: { id: string; label: string }[] }>();
+/** 哪几级才有这一段；清单里已经没有的编号照样列出来，去掉就回不来了。 */
+const tiers = computed(() => (Array.isArray(props.stage.tiers) ? props.stage.tiers.map(String) : []));
+const tierOptions = computed(() => [...(props.levels ?? []).map((l) => ({ value: l.id, label: l.label })), ...tiers.value.filter((t) => !props.levels?.some((l) => l.id === t)).map((t) => ({ value: t, label: t, hint: "级别清单里没有" }))]);
+const pickTiers = (v: string[]) => emit("update:raw", setStageKeys(props.raw, props.stage.id, { tiers: v.length ? v : undefined }));
 const gone = (kind: "runner" | "signal", id: string) => !!props.unavailable?.some((u) => u.kind === kind && u.id === id);
 const emit = defineEmits<{ "update:raw": [raw: string] }>();
 
@@ -25,7 +29,7 @@ const signal = computed<HookOption | null>(() => (done.value.kind === "signal" ?
 const gitSignal = computed(() => done.value.kind === "signal" && !pluginOf(done.value.id));
 const minutes = computed(() => props.stage.budget?.minutes ?? null);
 
-const carriers = computed(() => carrierOptions(props.hooks.runners, carrier.value, props.names).map((o) => (o.value.startsWith("runner:") && props.ownerOnly && o.value !== carrierValue(carrier.value) ? { ...o, disabled: true, hint: "只有本人能交给插件执行" } : o)));
+const carriers = computed(() => carrierOptions(props.hooks.runners, carrier.value, props.names));
 const dones = computed(() => doneOptions(props.hooks.signals, done.value, signalAllowed(carrier.value), props.names));
 
 function pickCarrier(v: string) {
@@ -73,6 +77,7 @@ const mine = (id: string) => (props.problem && props.problem.includes(id) ? prop
     <div class="hook-line">
       <label class="hook-field"><span>谁来做</span><UiSelect :model-value="carrierValue(carrier)" size="sm" :disabled="disabled" aria-label="谁来做" :options="carriers" @change="(v) => pickCarrier(String(v))" /></label>
       <label class="hook-field"><span>做到什么算完</span><UiSelect :model-value="doneValue(done)" size="sm" :disabled="disabled" aria-label="做到什么算完" :options="dones" @change="(v) => pickDone(String(v))" /></label>
+      <label v-if="tierOptions.length" class="hook-field"><span>哪几级的事才有</span><UiSelect :model-value="tiers" multiple size="sm" :disabled="disabled" aria-label="哪几级的事才有这一段" placeholder="每件事都有" :options="tierOptions" @change="(v) => pickTiers(v as string[])" /></label>
     </div>
 
     <div v-if="carrier.kind === 'runner'" class="provider">
@@ -93,7 +98,7 @@ const mine = (id: string) => (props.problem && props.problem.includes(id) ? prop
         <label v-else class="hook-field"><span>参数（JSON）</span><textarea class="textarea mono" rows="3" spellcheck="false" :value="boxes.runner" :disabled="disabled" aria-label="运行器参数（JSON）" @input="typed('runner', ($event.target as HTMLTextAreaElement).value)" /></label>
       </template>
       <p v-if="boxProblem.runner || mine(carrier.id)" class="err small" role="alert">{{ boxProblem.runner || mine(carrier.id) }}</p>
-      <p v-if="ownerOnly" class="hint">交给插件执行的流程只有本人能提交。</p>
+      <p v-if="ownerOnly" class="hint">保存后要主人批准才生效，每次改它都要再批一次。</p>
       <p v-else class="hint">保存后要你在确认卡上点“启用”才生效。</p>
     </div>
 

@@ -17,10 +17,12 @@ import { pruneGateGrants } from "./gates.ts";
 import { pluginObjectKind } from "../../kernel/modules/plugins/catalog/objects.ts";
 
 import { createHash } from "node:crypto";
-import { one, run } from "../../core/db.ts";
+import { all, one, run } from "../../core/db.ts";
+import { getSpace } from "../../core/spaces.ts";
+import { tierShape } from "../../kernel/modules/plugins/catalog/tiers.ts";
 import { flowSignals, stageRunners } from "../../kernel/modules/plugins/hooks/process-hooks.ts";
 import { AjvJsonSchemaValidator } from "@modelcontextprotocol/sdk/validation/ajv";
-import { byPerson, checkFlowPeople, gatePerson, ITEM_OWNER } from "./people.ts";
+import { byPerson, checkFlowPeople, gatePerson, ITEM_OWNER, roleRefOf } from "./people.ts";
 
 const providerId = z.string().regex(/^[a-z][a-z0-9-]*:[a-z][a-z0-9-]{0,47}$/);
 const providerParams = z.record(z.string(), z.unknown()).optional();
@@ -34,15 +36,18 @@ const weekdays = z.enum(["mon", "tue", "wed", "thu", "fri", "sat", "sun"]);
 const objectName = z.union([z.enum(["code-work", "design"]), z.templateLiteral([z.string(), ":", z.string()], { error: "这种内置对象在后续阶段实现" })]);
 /** A person a stage names (loops/flows/people.ts): omem user id, name, `owner`, or `item-owner`. */
 const personRef = z.object({ person: z.string({ error: "person 写 omem 用户的 id、名字、owner 或 item-owner" }).trim().min(1, "person 不能为空").max(100, "person 最长 100 字符") }).strict();
+/** 团队跟踪设置里的角色，轮到时才看现在是谁（context/items/tracking/roles.ts）。 */
+const roleRef = z.object({ role: slug }).strict();
 const carrier = z.union([
   z.object({ runner: providerId, with: providerParams }).strict(),
   z.object({ run: z.object({ agent: slug.optional(), skill: slug.optional(), local: z.boolean().optional().describe("这一段需要本机工作区或本机命令") }).strict() }).strict(),
   z.object({ object: z.enum(["trials", "fixes"]), agent: slug.optional(), skill: slug.optional() }).strict(),
   z.object({ object: objectName }).strict(),
   personRef,
+  roleRef,
   z.enum(["owner", "wait"]),
-], { error: "承担者只能是 run、object、person、owner 或 wait；插件对象在后续阶段实现" });
-export const gateSchema = z.union([z.enum(["auto", "confirm"]), personRef], { error: "关卡只能是 auto、confirm 或 { person: <人> }" });
+], { error: "承担者只能是 run、object、person、role、owner 或 wait；插件对象在后续阶段实现" });
+export const gateSchema = z.union([z.enum(["auto", "confirm"]), personRef, roleRef], { error: "关卡只能是 auto、confirm、{ person: <人> } 或 { role: <角色> }" });
 export const stageFields = z.object({
   id: slug, name: text(200), note: text(1000).optional(), needs: z.array(slug).optional(), when: text(300).optional(), by: carrier,
   tools: z.array(z.string().refine((n) => declaredGroupTools("study").includes(n), "阶段 tools 只允许 study 分组里的工具")).max(6).optional(),
@@ -52,11 +57,17 @@ export const stageFields = z.object({
   ai: z.union([tierSchema, aiChoice]).optional(), at: clock.optional(),
   window: z.string().regex(/^(?:[01]\d|2[0-3]):[0-5]\d-(?:[01]\d|2[0-3]):[0-5]\d$/, "时间段必须写成 HH:mm-HH:mm").refine((s) => s.slice(0, 5) !== s.slice(6), "时间段的开始和结束不能相同").optional(),
   budget: budgetSchema.optional(), escalate: z.object({ to: tierSchema, max: z.number().int().min(0).max(100) }).strict().optional(),
+  /** 哪几级的事项才有这一段（团队跟踪的级别编号，和 `ai` 的模型档位无关）；不写就都有。 */
+  tiers: z.array(tierShape.id).min(1, "tiers 至少写一个级别").max(6).optional(),
   together: z.literal("push", { error: "together 只能写 push：同一次推送的几件事项一起做这一段" }).optional(),
 }).strict();
 const stageSchema = stageFields.refine((s) => !s.together || typeof s.by === "object" && "run" in s.by, { path: ["together"], message: "together 只用于由运行承担（by: { run: … }）的阶段" }).refine((s) => !(typeof s.done === "object" && "signal" in s.done) || s.by === "owner" || s.by === "wait" || !!byPerson(s), { path: ["done"], message: "Git 信号只允许用于 person、owner 或 wait 承担的阶段" });
 export const flowSchema = z.object({
   id: slug, name: text(200), description: text(2000).optional(),
+  /** 归哪个空间：有这个空间“改流程”权限的人能改，只能用在它和它下面的仓库空间。不写是通用流程，实例主人管。 */
+  space: text(100).optional(),
+  /** 从哪份流程复制来的，和复制时知识库的提交（team/copy.ts）。 */
+  from: z.object({ flow: slug, version: z.string().regex(/^[0-9a-f]{7,64}$/).optional() }).strict().optional(),
   for: z.object({ kinds: z.array(z.enum(["todo", "waiting", "watch", "decision"], { error: "事项类型只能是 todo / waiting / watch / decision" })).optional(), spaces: z.array(text(100)).optional() }).strict().optional(),
   repeat: z.object({ from: slug, every: z.union([z.enum(["manual", "done", "day"]), z.array(weekdays).min(1, "至少选一个星期").refine((v) => new Set(v).size === v.length, "星期不能重复")]).default("manual") }).strict().optional(),
   stages: z.array(stageSchema).min(1, "流程至少需要一个阶段").max(20, "流程最多 20 个阶段"),
@@ -83,6 +94,8 @@ export const flowSchema = z.object({
     if (s.escalate && (!isRun || !s.ai)) ctx.addIssue({ code: "custom", path: ["stages", i, "escalate"], message: "升档只适用于写了 ai 的运行阶段" });
   });
   if (f.repeat && !seen.has(f.repeat.from)) ctx.addIssue({ code: "custom", path: ["repeat", "from"], message: "下一轮的起点必须是清单里的阶段 id" });
+  if (f.stages.every((s) => s.tiers)) ctx.addIssue({ code: "custom", path: ["stages"], message: "至少有一段不写 tiers：没定级的事项也要有事可做" });
+  if (f.repeat && f.stages.find((s) => s.id === f.repeat!.from)?.tiers) ctx.addIssue({ code: "custom", path: ["repeat", "from"], message: "下一轮的起点每一级都要有，不能写 tiers" });
 }).transform((f) => ({ ...f, stages: f.stages.map((s, i) => ({ ...s, needs: s.needs ?? (i ? [f.stages[i - 1].id] : []) })) }));
 export type FlowDefinition = z.infer<typeof flowSchema>;
 export type FlowStage = FlowDefinition["stages"][number];
@@ -102,7 +115,7 @@ export function describeFlow(f: FlowDefinition) {
   return `${r.every === "manual" ? "做完以后停着，你点了才开始下一轮" : r.every === "done" ? "做完以后开始下一轮，连续自动开始到上限先问你" : r.every === "day" ? "每天开始新的一轮，上一轮没做完就不开新的" : `每周${r.every.map((d) => names[d]).join("、周")}开始新的一轮，上一轮没做完就不开新的`}，从「${start}」起`;
 }
 /** A person ref as the definitions read it with no app at hand: the owner is “你”, the item's owner “事项主人”. */
-const plainPerson = (ref: string) => ref === ITEM_OWNER ? "事项主人" : ref === "owner" ? "你" : ref;
+const plainPerson = (ref: string) => ref === ITEM_OWNER ? "事项主人" : ref === "owner" ? "你" : roleRefOf(ref) ? `角色 ${roleRefOf(ref)}` : ref;
 /**
  * A stage in the owner's words: who does it, how it starts, what ends it and when it is needed. The definitions page and the confirm card say the same thing.
  * `person`: how a named person reads (loops/flows/people.ts personLabel turns ids into names).
@@ -148,6 +161,7 @@ export function summarizeStage(s: FlowStage, stages: readonly FlowStage[] = [], 
     : "runner" in by ? { kind: "runner", ...runnerIdentity(by.runner), params: by.with ?? {} }
     : "run" in by ? summarizeAgent(by.run)
     : "person" in by ? { kind: "person", id: by.person, name: person(by.person) }
+    : "role" in by ? { kind: "role", id: by.role, name: person(byPerson(s)!) }
     : { kind: "object", id: by.object, name: objectWords(by.object), ...(by.object === "trials" || by.object === "fixes" ? { run: summarizeAgent(studyStageCarrier(by, stages)) } : {}) };
   const done = typeof s.done === "object" ? "signal" in s.done
     ? { kind: "signal", ...signalIdentity(s.done.signal), params: s.done.with ?? {} }
@@ -199,6 +213,8 @@ export function parseFlowForSave(app: App, raw: string) {
   const parsed = parseFlow(raw, true, previous);
   // The people it names exist and can use omem now; whether each reads an item is checked when it starts there.
   checkFlowPeople(app, parsed.stages);
+  const home = parsed.space ? getSpace(app, parsed.space) : null;
+  if (home && !flowSpaces(app, parsed)!.size) throw new HttpError(400, `for.spaces 里没有「${home.name}」和它下面的仓库，这份流程哪里都用不上`);
   for (const stage of parsed.stages) {
     const name = typeof stage.by === "object" && "run" in stage.by ? stage.by.run.agent : typeof stage.by === "object" && "agent" in stage.by ? stage.by.agent : undefined;
     const scope = policyScope(app, "flow-stage", name, name ? findAgentSpec(app, name) ?? undefined : undefined);
@@ -240,12 +256,19 @@ function file(app: App, id: string) {
   return path;
 }
 export type FlowFile = { id: string; raw: string; definition: FlowDefinition | null; problem: string | null };
+/** 这份流程用得上的空间，null 是不限。归空间的只有那个空间和它下面的仓库空间，`for.spaces` 在里面再缩小。 */
+export function flowSpaces(app: App, f: Pick<FlowDefinition, "space" | "for">): ReadonlySet<string> | null {
+  const named = f.for?.spaces?.length ? f.for.spaces : null;
+  if (!f.space) return named && new Set(named);
+  const own = all<{ id: string }>(app.db, "select id from spaces where id=? or parent_id=?", f.space, f.space).map(s => s.id);
+  return new Set(named ? own.filter(id => named.includes(id)) : own);
+}
 /** A definition without a space restriction is shared across all authorized spaces. */
-export function flowVisibleIn(definition: FlowDefinition | null, spaces: ReadonlySet<string> | null) {
+export function flowVisibleIn(app: App, definition: FlowDefinition | null, spaces: ReadonlySet<string> | null) {
   if (!spaces) return true;
   if (!definition || !spaces.size) return false;
-  const applicable = definition.for?.spaces;
-  return !applicable?.length || applicable.some(space => spaces.has(space));
+  const applicable = flowSpaces(app, definition);
+  return !applicable || [...applicable].some(space => spaces.has(space));
 }
 export function listFlows(app: App): FlowFile[] {
   const dir = join(app.libraryDir, "_flows");
@@ -274,7 +297,7 @@ export function readFlow(app: App, id: string, visibleSpaces: ReadonlySet<string
     if (visibleSpaces) throw missing();
     throw error;
   }
-  if (!flowVisibleIn(f, visibleSpaces)) throw missing();
+  if (!flowVisibleIn(app, f, visibleSpaces)) throw missing();
   return f;
 }
 export const hasRunner = (f: FlowDefinition) => f.stages.some(s => typeof s.by === "object" && "runner" in s.by);
@@ -316,12 +339,12 @@ export function removeFlow(app: App, id: string, by = "user") {
   pruneGateGrants(app, id, []);
   commitLibrary(app.libraryDir, `${by}: 删除流程 ${id}`);
 }
-export function flowAppliesTo(definition: FlowDefinition, item: Pick<Item, "kind" | "spaceId">) {
+export function flowAppliesTo(app: App, definition: FlowDefinition, item: Pick<Item, "kind" | "spaceId">) {
   const kinds = definition.for?.kinds;
-  return (!kinds || kinds.some(kind => kind === item.kind)) && flowVisibleIn(definition, new Set([item.spaceId]));
+  return (!kinds || kinds.some(kind => kind === item.kind)) && flowVisibleIn(app, definition, new Set([item.spaceId]));
 }
 export function flowsFor(app: App, item: Pick<Item, "kind" | "spaceId">, flows = listFlows(app)) {
-  return flows.flatMap((f) => f.definition && flowAppliesTo(f.definition, item) ? [f.definition] : []);
+  return flows.flatMap((f) => f.definition && flowAppliesTo(app, f.definition, item) ? [f.definition] : []);
 }
 /**
  * A flow a plugin (a scene pack) brings, copied into the library only when there is none of that id:
@@ -339,6 +362,11 @@ export function addFlowIfMissing(app: App, raw: string, name: string, by: string
   return true;
 }
 export const flowExists = (app: App, id: string) => existsSync(file(app, id));
+/** 这个空间的级别选得到这份流程：通用的，和归它或它上面那个空间的。 */
+export function flowExistsFor(app: App, id: string, spaceId: string) {
+  const f = listFlows(app).find((x) => x.id === id);
+  return !!f && (!f.definition?.space || flowSpaces(app, f.definition)!.has(spaceId));
+}
 export function seedBuiltinFlows(app: App, packageRoot: string) {
   const dir = join(packageRoot, "flows", "library");
   if (!existsSync(dir)) return [];

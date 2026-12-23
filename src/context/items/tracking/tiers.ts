@@ -9,8 +9,10 @@ import { trackingOf } from "./settings.ts";
 
 declare module "../../../kernel/modules/extension-points.ts" {
   interface ExtensionPoints {
-    /** 有没有这份流程（loops/flows）：团队的级别只能选现有的。 */
-    tierFlowExists: (app: App, id: string) => boolean;
+    /** 这个空间有没有这份流程能用（loops/flows）：团队的级别只能选现有的，别的空间自己的流程不算。 */
+    tierFlowExists: (app: App, id: string, spaceId: string) => boolean;
+    /** 一件事项的级别变了（loops/flows）：在走的流程按新级别增减，没有流程的看团队开没开自动开始。 */
+    tierChanged: (app: App, itemId: string) => void;
   }
 }
 
@@ -24,8 +26,8 @@ export const BUILTIN_TIERS: readonly Tier[] = [
 /** 用得上这个空间的插件清单：没声明空间的插件哪里都算，声明了的只在它自己的空间。 */
 export const tierListsFor = (spaceId: string) => [...tierLists].filter(([, e]) => !e.spaces.length || e.spaces.includes(spaceId));
 
-export function requireFlows(app: App, tiers: readonly Tier[]) {
-  const missing = tiers.find((t) => !extensions("tierFlowExists").some((has) => has(app, t.flow)));
+export function requireFlows(app: App, spaceId: string, tiers: readonly Tier[]) {
+  const missing = tiers.find((t) => !extensions("tierFlowExists").some((has) => has(app, t.flow, spaceId)));
   if (missing) throw new HttpError(400, `级别「${missing.label}」选的流程 ${missing.flow} 不存在`);
 }
 

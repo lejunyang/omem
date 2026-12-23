@@ -26,16 +26,31 @@ const tierSchema = z.strictObject({ ...tierShape, when: conditionSchema.optional
 export type Tier = z.infer<typeof tierSchema>;
 /** 推送到哪个群；能选哪些、谁能选在 report-chats.ts。 */
 const reportSchema = z.object({ chatId: z.string().min(1).max(200).nullable() }).strict();
+/** 流程里写的角色现在是谁：一个人，或按星期轮（那天没写的算没排人）。没设的角色落回事项主人。 */
+const roleSchema = z.strictObject({
+  id: z.string().regex(/^[a-z][a-z0-9-]{0,39}$/, "角色编号只能用小写字母、数字和连字符，以字母开头"),
+  label: z.string().trim().min(1).max(40),
+  who: z.union([z.string().min(1).max(200), z.partialRecord(z.enum(["mon", "tue", "wed", "thu", "fri", "sat", "sun"]), z.string().min(1).max(200))]),
+});
+export type Role = z.infer<typeof roleSchema>;
+const rolesSchema = z.array(roleSchema).max(20).superRefine((roles, ctx) => roles.forEach((r, i) => {
+  if (roles.findIndex(x => x.id === r.id) !== i) ctx.addIssue({ code: "custom", path: [i, "id"], message: `有两个角色的编号都是「${r.id}」` });
+}));
 /** `tiers`：团队改过的级别清单，null 回到插件或内置的；`tierList`：几份插件清单里用哪一份（`plugin:id`）。 */
-export const trackingPatch = z.object({ columns: columnsSchema, people: peopleSchema, report: reportSchema, tiers: tierListOf(tierSchema).nullable(), tierList: z.string().max(200).nullable() }).partial().strict();
-export type Tracking = { columns: z.infer<typeof columnsSchema>; people: z.infer<typeof peopleSchema>; report: z.infer<typeof reportSchema>; tiers?: Tier[] | null; tierList?: string | null };
+export const trackingPatch = z.object({ columns: columnsSchema, people: peopleSchema, report: reportSchema, tiers: tierListOf(tierSchema).nullable(), tierList: z.string().max(200).nullable(),
+  // 没设过的记成空，撤回要写得回去。
+  roles: rolesSchema.nullable(),
+  /** 定级以后，还没有流程的事项自己按这一级的流程开始。 */
+  autoFlow: z.boolean().nullable(),
+}).partial().strict();
+export type Tracking = { columns: z.infer<typeof columnsSchema>; people: z.infer<typeof peopleSchema>; report: z.infer<typeof reportSchema>; tiers?: Tier[] | null; tierList?: string | null; roles?: Role[] | null; autoFlow?: boolean | null };
 
 /** 空间设置里 `tracking` 一块的核对（模块清单的 spaceSettings）：写进去的一定是整份、合规的。 */
 export function normalizeTracking(next: unknown): Tracking {
   const r = trackingPatch.safeParse(next ?? {});
   if (!r.success) throw new HttpError(400, `团队跟踪设置有误：${r.error.issues[0].path.join(".")} ${r.error.issues[0].message}`);
-  const { tiers, tierList } = r.data;
-  const t: Tracking = { columns: r.data.columns ?? [], people: r.data.people ?? {}, report: r.data.report ?? { chatId: null }, ...(tiers ? { tiers } : {}), ...(tierList ? { tierList } : {}) };
+  const { tiers, tierList, roles, autoFlow } = r.data;
+  const t: Tracking = { columns: r.data.columns ?? [], people: r.data.people ?? {}, report: r.data.report ?? { chatId: null }, ...(tiers ? { tiers } : {}), ...(tierList ? { tierList } : {}), ...(roles?.length ? { roles } : {}), ...(autoFlow ? { autoFlow } : {}) };
   const names = t.columns.map(c => c.name), stages = t.columns.flatMap(c => c.stages);
   const twice = names.find((n, i) => names.indexOf(n) !== i);
   if (twice) throw new HttpError(400, `有两列都叫「${twice}」`);
