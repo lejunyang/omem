@@ -2,6 +2,7 @@
 import { computed } from "vue";
 import ReadState from "./ReadState.vue";
 import RelatedTickets from "./RelatedTickets.vue";
+import RowTier from "./RowTier.vue";
 import RowTitle from "./RowTitle.vue";
 import { alsoIn, blockers, day, dueOf, mainTicket, ownerText, stayed, type Column, type Row } from "../lib/overview";
 
@@ -18,7 +19,7 @@ const dates = computed(() => {
 <template>
   <article class="tk">
     <RowTitle :row="row" />
-    <span class="who">{{ ownerText(row) }}</span>
+    <span class="who">{{ ownerText(row) }}<RowTier :row="row" /></span>
     <ul v-if="here.length" class="stages">
       <li v-for="s in here" :key="s.id"><strong>{{ s.label }}</strong><span>{{ stayed(s, now) }}</span><span v-if="s.due">计划 {{ day(s.due, now) }}</span></li>
     </ul>
@@ -32,6 +33,7 @@ const dates = computed(() => {
 
 <style scoped>
 .tk { display: grid; gap: 5px; padding: 10px 12px; border: 1px solid var(--line); border-radius: var(--radius); background: var(--panel); min-width: 0; }
+.who { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 8px; }
 .who, .dates { font-size: 12.5px; color: var(--ink-2); overflow-wrap: anywhere; }
 .stages { display: grid; gap: 2px; margin: 0; padding: 0; list-style: none; font-size: 12.5px; }
 .stages li { display: flex; flex-wrap: wrap; gap: 0 8px; min-width: 0; color: var(--ink-2); }
