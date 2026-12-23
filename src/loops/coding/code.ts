@@ -39,6 +39,7 @@ export { type CodeInput, type PeerReviewer, isBranchReview, isOthersReview, othe
 export { type IgnoredFiles, worktreesOf, homeSpace, codeRepos, addWorktree, ignoredAdded, ignoredText, reviewMetrics, codePatches, codeDiffView } from "./run/worktrees.ts";
 export { leavesTree } from "./branch/workspaces.ts";
 export { type AppliedTarget, codeFolders, codeRunsAt, codeApplyTargets, applyCodeRun, discardCodeRun, discardCodeRunAsync } from "./run/apply.ts";
+export { remoteOf } from "./branch/delegation-remote.ts";
 export { conflictTask, settleCodeSync, queueMoveToTarget, queueSyncRound, requestCodeSync } from "./run/sync.ts";
 
 /** The check command a round of a delegation runs in a repository: named for it, for all, or the repository's own. */

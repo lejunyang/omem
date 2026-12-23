@@ -25,7 +25,8 @@ export type GitPerson = { app: App; userId: string; runId: string };
 const FETCHED = "refs/omem/fetched";
 const TIMEOUT_MS = 300_000;
 
-export type PersonGitResult = GitResult & { reason?: string; applyUrl?: string | null; notice?: string };
+/** On a failure, how the plugin read it (`why`: its own words). What the outcome tells an agent to do next is left out: a person reads this. */
+export type PersonGitResult = GitResult & { reason?: string; applyUrl?: string | null; why?: string };
 
 /** Push `commit` to `branch` of the remote at `address`; `lease` as `--force-with-lease` takes it. */
 export function pushAs(person: GitPerson, dir: string, address: string, commit: string, branch: string, lease: string[]) {
@@ -62,8 +63,8 @@ async function run({ app, userId, runId }: GitPerson, dir: string, args: string[
     const text = (b64: string) => Buffer.from(b64, "base64").toString();
     const result = { ok: execution.code === 0, stdout: text(execution.stdout), stderr: text(execution.stderr) };
     // Never reminds or starts a login: whoever pressed the button is told where to log in.
-    const { reason, applyUrl, notice } = await credentialOutcome(app, userId, runId, { command: "git", args, code: execution.code, output, cwd: temp }, false);
-    if (!result.ok) return { ...result, reason, applyUrl, notice };
+    const { reason, applyUrl, why } = await credentialOutcome(app, userId, runId, { command: "git", args, code: execution.code, output, cwd: temp }, false);
+    if (!result.ok) return { ...result, reason, applyUrl, why };
     return receive ? await receive(temp) : result;
   } catch (e) {
     return { ok: false, stdout: "", stderr: (e as Error).message };

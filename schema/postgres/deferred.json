@@ -2278,12 +2278,12 @@
       "references": [
         {
           "file": "src/loops/studies/push.ts",
-          "line": 26,
+          "line": 25,
           "static": true
         },
         {
           "file": "src/loops/studies/push.ts",
-          "line": 29,
+          "line": 28,
           "static": true
         }
       ]

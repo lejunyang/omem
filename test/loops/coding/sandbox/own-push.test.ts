@@ -48,6 +48,13 @@ const g = (dir: string, ...args: string[]) => execFileSync("git", ["-c", "user.n
 const tip = (dir: string, ref: string) => git(dir, ["rev-parse", "--verify", "--quiet", ref]).stdout.trim();
 const commit = (dir: string, file: string) => { writeFileSync(join(dir, file), `${file}\n`); g(dir, "add", file); g(dir, "commit", "-qm", file); return g(dir, "rev-parse", "HEAD"); };
 
+/** Somebody else's commit on `branch` over there, on top of `parent`. */
+function theirs(remote: string, branch: string, message: string, parent = "refs/heads/main") {
+  const made = g(remote, "commit-tree", "refs/heads/main^{tree}", "-p", parent, "-m", message);
+  g(remote, "update-ref", `refs/heads/${branch}`, made);
+  return made;
+}
+
 /** The addresses his login rewrites, as a plugin's login leaves them in his account folder. */
 function gitconfig(from: string[], to: string) {
   const home = accountHome(app, "wang");
@@ -96,10 +103,7 @@ beforeEach(() => {
   wang = join(accountHome(app, "wang"), "remote", "team", "shop.git");
   host = join(base, "host", "team", "shop.git");
   for (const remote of [wang, host]) { mkdirSync(dirname(remote), { recursive: true }); g(base, "clone", "-q", "--bare", "--template=", root, remote); mkdirSync(join(remote, "hooks")); }
-  const other = join(base, "other");
-  g(base, "clone", "-q", host, other);
-  hostMain = commit(other, "only-on-this-machines-login.txt");
-  g(other, "push", "-q", "origin", "main");
+  hostMain = theirs(host, "main", "only on this machine's login");
   g(root, "remote", "add", "origin", REMOTE);
   g(root, "update-ref", "refs/remotes/origin/main", main);
   writeFileSync(join(base, "host.gitconfig"), `[user]\n\tname = 主人\n\temail = owner@example.com\n[url "${slash(join(base, "host"))}/"]\n\tinsteadOf = https://git.example.com/\n\tinsteadOf = git@git.example.com:\n`);
@@ -202,6 +206,11 @@ describe("只凭空间角色交办的，用发起人自己的 Git", () => {
     plugin();
     refuse("no write access");
     expect(await push()).toMatch(/推送 shop 的 feat\/\S+ 失败：git\.example\.com 拒绝了：你的账号没有这个仓库的写权限，可以到 https:\/\/git\.example\.com\/apply 申请\n[\s\S]*no write access/);
+    refuse("branch names need a ticket");
+    const other = await push();
+    expect(other).toMatch(/推送 shop 的 feat\/\S+ 失败：[\s\S]*branch names need a ticket/);
+    // What an agent would be told to do about it is not for the person reading this.
+    expect(other).not.toContain("report_command_trouble");
     refuse("login expired");
     check.mockResolvedValue({ state: "expired" });
     expect(await push()).toMatch(/你的 Git 登录「公司 Git」（git\.example\.com）过期了，到账号页重新登录，再点一次就能推/);
@@ -209,7 +218,7 @@ describe("只凭空间角色交办的，用发起人自己的 Git", () => {
     logIn();
     setSandboxSupportForTests({ ok: false, reason: "测试机" });
     expect(await push()).toMatch(/现在起不了沙箱，用不了你的 Git 登录/);
-    expect(audits("code.push").map(a => a.result)).toEqual(["denied", "expired"]);
+    expect(audits("code.push").map(a => a.result)).toEqual(["denied", "failed", "expired"]);
     expect(tip(wang, `refs/heads/${d.branch}`)).toBe("");
     expect(tip(root, `refs/remotes/origin/${d.branch}`)).toBe("");
     hostUntouched(d.branch);
@@ -219,10 +228,7 @@ describe("只凭空间角色交办的，用发起人自己的 Git", () => {
     plugin();
     const d = delegation();
     // A colleague's commits on his side of git.example.com.
-    const other = join(base, "colleague");
-    g(base, "clone", "-q", wang, other);
-    const newMain = commit(other, "c.txt");
-    g(other, "push", "-q", "origin", "main");
+    const newMain = theirs(wang, "main", "colleague");
     const repo = getSpace(app, "shop"), said: string[] = [];
     const starting = () => gentle(remoteOf(app, d.id), text => said.push(text));
     const old = await planBranch(repo, "r_a", { name: "feat/a" }, starting());
@@ -239,10 +245,8 @@ describe("只凭空间角色交办的，用发起人自己的 Git", () => {
     await workPatches(app, d.id, wts, { base: "origin/main", userId: "wang" });
     expect(calls.length).toBe(seen + 1);
     // Somebody pushed to the work branch meanwhile: the fetch before the push sees it, and the push stops.
-    g(other, "checkout", "-q", "-b", d.branch);
-    commit(other, "colleague.txt");
-    g(other, "push", "-q", "origin", d.branch);
-    await expect(applyCodeRun(app, d.id)).rejects.toThrow(/有本地没有的改动.*colleague\.txt/);
+    theirs(wang, d.branch, "colleague's own change");
+    await expect(applyCodeRun(app, d.id)).rejects.toThrow(/有本地没有的改动.*colleague's own change/);
     // Pushed by his own agent, say: the hourly look finds the branch there.
     g(root, "push", "-q", "-f", wang, `${d.head}:refs/heads/${d.branch}`);
     const past = new Date(Date.now() - 5 * 3600_000).toISOString();
@@ -254,10 +258,7 @@ describe("只凭空间角色交办的，用发起人自己的 Git", () => {
 
   it("要求同步别的分支：没登录就停下说明，登录后用他的登录拉来合进工作分支", async () => {
     plugin();
-    const d = delegation(), slot = d.wt.slot!, other = join(base, "colleague");
-    g(base, "clone", "-q", wang, other);
-    const newMain = commit(other, "c.txt");
-    g(other, "push", "-q", "origin", "main");
+    const d = delegation(), slot = d.wt.slot!, newMain = theirs(wang, "main", "colleague");
     const run = getRun(app, d.id), trees = run.output.worktrees as WorktreeRef[];
     const sync = () => {
       queueBranchSync(app, run, ["shop"], { onto: "origin/main" });
@@ -380,10 +381,7 @@ describe.skipIf(!real.ok)("真沙箱 " + (real.reason ?? ""), () => {
 
   it("拉取和推送都在执行器里用他的登录做，远端地址是 SSH 形式也一样", async () => {
     g(root, "remote", "set-url", "origin", "git@git.example.com:team/shop.git");
-    const d = delegation(), other = join(base, "colleague");
-    g(base, "clone", "-q", wang, other);
-    const newMain = commit(other, "c.txt");
-    g(other, "push", "-q", "origin", "main");
+    const d = delegation(), newMain = theirs(wang, "main", "colleague");
     const fetched = await remoteOf(app, d.id).fetch(root, "main");
     expect(fetched.ok, fetched.stderr).toBe(true);
     expect(tip(root, "refs/remotes/origin/main")).toBe(newMain);
