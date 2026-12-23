@@ -55,9 +55,9 @@ it("does not throw when recording fails or install handlers in tests", () => {
   run(app.db, "drop table incidents");
   expect(() => recordIncident(app, failure)).not.toThrow();
   expect(errors).toHaveBeenCalledTimes(1);
-  const count = process.listenerCount("uncaughtExceptionMonitor");
+  const count = process.listenerCount("uncaughtException");
   installIncidentHandlers(app);
-  expect(process.listenerCount("uncaughtExceptionMonitor")).toBe(count);
+  expect(process.listenerCount("uncaughtException")).toBe(count);
 });
 it("cleans paths, tokens and identifiers in the shared error signature", () => {
   const text = troubleSignature("failed /home/example/file sk-FAKE_TOKEN_MARKER_abcdefgh 123456789 abcdef1234567890");
@@ -79,4 +79,26 @@ it.each(["setImmediate(() => { throw new Error('fixture uncaught'); })", "Promis
   expect(all(app.db, "select area,code,severity from incidents")).toEqual([{
     area: "host", code: failure.startsWith("setImmediate") ? "uncaught" : "unhandled-rejection", severity: failure.startsWith("setImmediate") ? "fatal" : "error",
   }]);
+});
+it("a write the database is too busy to take loses that step, not the service", () => {
+  const root = fileURLToPath(new URL("../../../", import.meta.url));
+  const env: NodeJS.ProcessEnv = { ...process.env, NODE_ENV: "production" }; delete env.VITEST;
+  // A second connection holds the write lock while a timer writes; the process has to outlive the error it throws.
+  const result = spawnSync(process.execPath, ["--input-type=module", "-e", `
+    import { DatabaseSync } from 'node:sqlite';
+    import { join } from 'node:path';
+    import { App } from './src/core/app.ts';
+    import { run } from './src/core/db.ts';
+    import { installIncidentHandlers } from './src/kernel/base/diagnostics/incidents.ts';
+    const app = App.open(process.env.INCIDENT_TEST_HOME);
+    installIncidentHandlers(app);
+    app.db.exec('pragma busy_timeout = 20');
+    const other = new DatabaseSync(join(app.home, 'omem.db'));
+    other.exec('begin immediate');
+    setTimeout(() => run(app.db, "insert into kv(key,value) values('a','1')"), 0);
+    setTimeout(() => { other.exec('rollback'); console.log('still here'); process.exit(0); }, 300);
+  `], { cwd: root, env: { ...env, INCIDENT_TEST_HOME: app.home }, encoding: "utf8" });
+  expect(result.status, result.stderr).toBe(0);
+  expect(result.stdout).toContain("still here");
+  expect(result.stderr).toContain("服务继续");
 });
