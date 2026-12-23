@@ -41,7 +41,7 @@ import { payerCandidates } from "../accounts/space-payer.ts";
 import { aiLoginWait } from "../credentials/credential-wait.ts";
 import { addRunEvent, answeringNow, getRun, ResumeRunAt, runUser, someoneWaits, stoppedMeanwhile } from "./runs.ts";
 import type { CodingRecovery } from "../../../loops/coding/code-recovery.ts";
-import { SandboxStartError } from "../host/spawn.ts";
+import { SandboxStartError, sandboxRetry } from "../sandbox/sandbox.ts";
 import type { WorktreeRef } from "../../../loops/coding/branch/worktree-index.ts";
 import { type LessonSet, ABOUT_CHARS, lessonsOfTask, type ReplayArm } from "./lessons.ts";
 import { planSpaceWork, remoteCompletionUnknown, skipFailedBackend, type Actor, resolveRunProfile, readableSpaces, recordRunAI, accountProfile, recordIsolation, requireIsolation, distinctProfiles, isBackendDown, noteBreakdown, quietSet, quietAfterAll, actorScope, failoverProfiles, isRetryableAgentError, noteQuota, handInTools, takeRestart, restartNote } from "./profiles.ts";
@@ -529,6 +529,7 @@ async function runRoleOnce(app: App, request: RoleRunInput & { spec?: AgentSpec;
   let acted = false;
   let writesBefore = 0;
   let retrySame: { index: number; sessionId?: string } | undefined;
+  const sandboxAgain = sandboxRetry();
   /** A backend of this run was left because its quota is spent. */
   let quotaLeft = false;
   /** From this index on the chain holds what the coder's floor left out (`quotaSwitch`). */
@@ -739,16 +740,16 @@ async function runRoleOnce(app: App, request: RoleRunInput & { spec?: AgentSpec;
         // A backend that failed before doing anything (it could not start, prepare its environment, log
         // in) is left for the next one too: nothing was done, so nothing is done twice.
         const busy = e instanceof ModelRestrictedError || isRetryableAgentError(e);
-        // The backend broke down (crash, dropped connection, silent past the watchdog, the upstream
-        // stream cut off): another one takes over even midway, told what this attempt already wrote.
+        // The backend broke down (crash, dropped connection, silence, a cut stream): another one takes over even midway, told what this attempt already wrote.
         const down = !busy && isBackendDown(e);
         const resumeLost = !!requestedSession && !attemptSession && e instanceof Error && /(?:session|thread|会话).*(?:not found|does not exist|no rollout|missing|不存在|找不到)|no (?:session|thread|rollout)/i.test(e.message);
         const uncertain = remoteCompletionUnknown(e);
         skipFailedBackend(chain, i, prep.profile, e);
         skipFailedBackend(spare, -1, prep.profile, e);
-        if (!uncertain && !(e instanceof SandboxStartError) && coding && !retry && !input.signal?.aborted && (down || resumeLost)) {
+        const unboxed = !uncertain && !retry && !acted && writes() === writesBefore && !input.signal?.aborted && sandboxAgain(e);
+        if (!uncertain && !retry && !input.signal?.aborted && (unboxed || !(e instanceof SandboxStartError) && coding && (down || resumeLost))) {
           retrySame = { index: i, sessionId: resumeLost ? undefined : attemptSession ?? requestedSession };
-          emit({ type: "status", text: resumeLost ? "原编码会话已不在，先在同一后端带上已有进展开新会话" : "编码后端中途出错，先在同一后端重试一次，能恢复就沿用原会话" });
+          emit({ type: "status", text: unboxed || (resumeLost ? "原编码会话已不在，先在同一后端带上已有进展开新会话" : "编码后端中途出错，先在同一后端重试一次，能恢复就沿用原会话") });
           i--;
           continue;
         }

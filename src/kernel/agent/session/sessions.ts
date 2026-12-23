@@ -43,7 +43,7 @@ import { memberThreadAi } from "../accounts/member-ai.ts";
 import { memberOrderCandidates, memberRunOrder, routineUses, selectMemberRunAccount } from "../accounts/member-run-ai.ts";
 import { aiLoginWait } from "../credentials/credential-wait.ts";
 import { SandboxStartError } from "../host/spawn.ts";
-import { accountOf } from "../sandbox/sandbox.ts";
+import { accountOf, sandboxRetry } from "../sandbox/sandbox.ts";
 import { afterTurn, loadAvoid, noteRateLimit, quotaPressure, refreshLoads } from "../accounts/quota.ts";
 import { workStateBrief, workStateStamp } from "../../../context/work/work-state.ts";
 import { peopleChatsPayload, speakersOfChat } from "../../../context/sources/run-context.ts";
@@ -530,8 +530,7 @@ ${WAKE_NOTE}`
     }
   }
 
-  // ACP: reuse the live process when it is the same agent in the same place.
-  // Provider queue/rate-limit failures fall through the configured fallback chain once.
+  // ACP: reuse the live process of the same agent in the same place. Queue and rate-limit failures fall through the fallback chain once.
   if (firstReplacement) chain.splice(1, 0, firstReplacement);
   let orderBy: OrderSource = chosen ? chosen.by : chainOrder ? "member" : "static", orderReason = chosen?.reason ?? "", ordered = !!chosen || !!chainOrder;
   /** Not ranked by the chooser this turn: the first time it moves on, the decision model ranks what is left (fallbackOrder). */
@@ -554,8 +553,10 @@ ${WAKE_NOTE}`
   };
   const hasNext = (i: number) => chain.slice(i + 1).some((_, k) => usable(i + 1 + k));
   /** Why the previous backend was left, and what it already wrote (for the one taking over). */
-  if (firstFailure) skipFailedBackend(chain, 0, prep.profile, firstFailure);
-  if (firstFailure && !hasNext(0)) {
+  const unboxed = sandboxRetry();
+  let again = unboxed(firstFailure);
+  if (firstFailure && !again) skipFailedBackend(chain, 0, prep.profile, firstFailure);
+  if (firstFailure && !again && !hasNext(0)) {
     if (scope?.strict && !ctx.signal.aborted && !writeCount()) await waitForPolicy(app, scope, ctx.run.id);
     throw firstFailure;
   }
@@ -564,11 +565,11 @@ ${WAKE_NOTE}`
   let writesBefore = 0, quietBefore = false;
   const restriction = modelRestrictionNotices(app, userId, ctx.run.id, !guestTurn);
   let fallbackAnswer: Pick<AgentProfile, "id" | "model"> | undefined;
-  try { for (let step = firstFailure || avoidPrimary ? 1 : 0; step < chain.length; step++) {
+  try { for (let step = firstFailure && !again || avoidPrimary ? 1 : 0; step < chain.length; step++) {
     if (!usable(step)) continue;
     writesBefore = writeCount();
     quietBefore = quietSet(app, ctx.run.id);
-    if (step > 0) {
+    if (step > 0 || again) {
       const candidate = chain[step];requireMemberSpend(lockedSpend,candidate);
       release(threadId);
       revokeToolToken(curPrep.token);
@@ -577,7 +578,7 @@ ${WAKE_NOTE}`
       const used = curPrep.profile;
       limitFor.profile = used;
       recordRunAI(app, ctx.run.id, curPrep.profile, true);
-      emit({ type: "status", text: `${left || "默认后端不可用"}，改用 ${used.name ?? used.id}${used.model ? ` · ${modelLabel(used.model, used.id)}` : ""} 重试（${ORDER_LABEL[orderBy]}）`, failover: { inScope: !policyReason(scope, used), from: aiLabel({ profile: chain[0].id, model: chain[0].model, effort: chain[0].effort }), to: aiLabel({ profile: used.id, model: used.model, effort: used.effort }), why: left || "默认后端不可用", orderBy: ORDER_LABEL[orderBy], ...(orderReason ? { orderReason } : {}), ...(pinned ? { pinned: true } : {}), ...(own ? { chosen: true } : {}) } });
+      emit(again ? { type: "status", text: again } : { type: "status", text: `${left || "默认后端不可用"}，改用 ${used.name ?? used.id}${used.model ? ` · ${modelLabel(used.model, used.id)}` : ""} 重试（${ORDER_LABEL[orderBy]}）`, failover: { inScope: !policyReason(scope, used), from: aiLabel({ profile: chain[0].id, model: chain[0].model, effort: chain[0].effort }), to: aiLabel({ profile: used.id, model: used.model, effort: used.effort }), why: left || "默认后端不可用", orderBy: ORDER_LABEL[orderBy], ...(orderReason ? { orderReason } : {}), ...(pinned ? { pinned: true } : {}), ...(own ? { chosen: true } : {}) } });
     }
     let networkAttempt: Awaited<ReturnType<typeof beginNetworkAttempt>> | undefined;
     let networkStopped: Promise<void> | undefined;
@@ -590,9 +591,7 @@ ${WAKE_NOTE}`
       if (used.transport !== "acp") {
         beginPrompt();
         rememberTurn(true, curPrep);
-        const r = await runBackend(
-          app,
-          used,
+        const r = await runBackend(app, used,
           {
             cwd: curPrep.cwd,
             runId: ctx.run.id,
@@ -719,8 +718,7 @@ ${WAKE_NOTE}`
         }
         break;
       } catch (e) {
-        if ((e as Error).message !== "CANCELLED" && !isRetryableAgentError(e)) release(threadId);
-        if (isRetryableAgentError(e)) release(threadId);
+        if ((e as Error).message !== "CANCELLED" || isRetryableAgentError(e)) release(threadId);
         throw e;
       } finally {
         const cur = live.get(threadId);
@@ -756,6 +754,7 @@ ${WAKE_NOTE}`
       if (await stoppedMeanwhile(e, ctx.signal)) throw e;
       const used = curPrep.profile;
       if (memberSpend(used)) throw e;
+      if ((again = unboxed(e))) { step--; continue; }
       noteRefused(e);
       const spent = noteQuota(app, used, e, emit);
       if ((spent || e instanceof MemberOwnerQuotaChanged) && canSwitchAccount(used)) {

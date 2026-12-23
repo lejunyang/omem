@@ -144,7 +144,7 @@ async function indexFiles(app: App, id: string, files: [string, () => string | n
     i += retireCopies(app, mergedInto, stale.slice(i, i + 500), SLICE_MS);
     if (i < stale.length) await pause();
   }
-  resolveCodeRefs(app, id);
+  await resolveCodeRefs(app, id);
   app.emit({ type: "changed", entity: "space", id });
   return keep.size;
 }

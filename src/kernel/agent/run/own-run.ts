@@ -22,7 +22,7 @@ import { accountOf, egressRequested, omemInstallDir, sandboxSupport, type Worksp
 import { resolveCommand } from "../host/spawn.ts";
 import { doubaoExecutable } from "../../../adapters/backends/doubao/doubao-cli.ts";
 import { sandboxData } from "../sandbox/sandbox-data.ts";
-import { homeStore, homeLayers, homeSubmounts, layersWork, overlaySupport, splitHomeNote } from "../sandbox/sandbox-home.ts";
+import { homeStore, homeLayers, homeSubmounts, layersWork, overlaySupport, splitHomeNote, throwawayStore } from "../sandbox/sandbox-home.ts";
 import { addRunEvent, runUser } from "./runs.ts";
 import { defaultLoginPaths, canonical, normalizeSandbox, ownMounts, shortPath, under, type OwnSandbox } from "../sandbox/own-sandbox.ts";
 import { applyGrants, grantCount } from "../sandbox/sandbox-grants.ts";
@@ -124,12 +124,13 @@ export function ownRun(app: App, profile: AgentProfile, cwd: string, readOnly: b
   }
   const box = planRun(app, profile, cwd, readOnly, runId, context, settings, state);
   const store = homeStore(box.data, box.home, context.userId ?? runUser(app, runId ?? null));
-  const overlay = context.credentialState || context.restricted ? { ok: false, reason: "本轮使用受限身份" } : overlaySupport(store);
+  const overlay = overlaySupport(store);
+  // A lent login, a guest's turn, a shadow: programs write caches and logs into HOME all the same, and fail
+  // on a read-only one. They get a layer like everyone, dropped at the end instead of kept with the identity.
+  const passing = !!(context.credentialState || context.restricted);
   box.onSandboxStatus = text => { if (runId) addRunEvent(app, runId, "status", { text }); else console.warn(text); };
-  if (!context.credentialState && !context.restricted) box.dataView = sandboxData(app, store.identity);
-  if (overlay.ok) {
-    box.homeStore = store;
-  }
+  if (!passing) box.dataView = sandboxData(app, store.identity);
+  if (overlay.ok) box.homeStore = passing ? throwawayStore(store) : store;
   // A read-only workspace is bound read-only over HOME's layer too (openHomeLayer leaves out what the plan
   // mounts), and a backend with a sandbox of its own (Codex-based ones) then fails every command creating
   // its mount points there (.git, .codex): a throwaway layer on the workspace alone, with or without HOME's.
@@ -138,7 +139,7 @@ export function ownRun(app: App, profile: AgentProfile, cwd: string, readOnly: b
     && !!statSync(dir, { throwIfNoEntry: false })?.isDirectory() && !homeSubmounts(dir).length && layersWork(store);
   if (layered) box.workLayer = dir;
   const split = overlay.ok && splitHomeNote(box.home, [...box.plan.hide, ...(box.masked ?? [])]);
-  return { box, note: (overlay.ok ? "HOME 的修改保存在本身份层。" + (split || "") : "HOME 只读：" + overlay.reason + "。") + "在 omem 沙箱里。可写：" + [...box.plan.rw.map(p => shortPath(p, box.home)), "/tmp（本轮临时目录）"].join("、") + "。"
+  return { box, note: (overlay.ok ? (passing ? "HOME 里写的东西本轮结束即丢。" : "HOME 的修改保存在本身份层。") + (split || "") : "HOME 只读：" + overlay.reason + "。") + "在 omem 沙箱里。可写：" + [...box.plan.rw.map(p => shortPath(p, box.home)), "/tmp（本轮临时目录）"].join("、") + "。"
     + (layered ? "工作目录只读：本轮在里面写的东西不落盘、结束即丢。" : "")
     + (box.grantMissing?.length ? `本轮跳过这台机器上不存在的授权路径。${box.grantMissing.map(p => shortPath(p, box.home)).join("、")}。` : "") };
 }
@@ -157,12 +158,14 @@ function planRun(app: App, profile: AgentProfile | undefined, cwd: string, readO
   const declared = credentialStatePaths(app);
   // The existing lending executor works in a host-created empty directory and receives only this declaration.
   const grantDirs = (context.credentialState?.state ?? []).map(rel => canonical(join(home, rel))).filter(path => declared.includes(path));
+  // Not covered either: on HOME's layer a cover is an empty file, which the command takes for a login.
+  const absent: string[] = [];
   const grantFiles = (context.credentialState?.stateFiles ?? []).flatMap(rel => {
     const path = join(home, rel);
     if (canonical(path) !== path) throw new Error("凭据状态文件不能通过符号链接挂载");
     if (!declared.includes(path)) return [];
     const info = lstatSync(path, { throwIfNoEntry: false });
-    if (!info) return []; // Optional login: keep the missing name masked, never mkdir it or grant its parent.
+    if (!info) { absent.push(path); return []; } // Optional login: never mkdir it or grant its parent.
     if (!info.isFile()) throw new Error("凭据状态文件需要普通文件");
     return [path];
   });
@@ -171,7 +174,7 @@ function planRun(app: App, profile: AgentProfile | undefined, cwd: string, readO
   const env = { ...process.env, ...profile?.env, ...context.env };
   const login = normalizeSandbox({ ...settings, writable: [], hidden: [...(settings.loginPaths ?? defaultLoginPaths),
     ...environmentLoginPaths(env)] }, home, data).hidden;
-  const masked = credentialMaskPlan({ login: [...login, ...(context.logins ?? [])], declared, granted: grant, unique: true });
+  const masked = credentialMaskPlan({ login: [...login, ...(context.logins ?? [])], declared, granted: [...grant, ...absent], unique: true });
   const checked = normalizeSandbox({ ...config, writable: state }, home, data);
   for (const dir of checked.writable) checkStateDirectory(dir);
   // A keyed Codex / Claude Code points its config directory into the data directory, which the
