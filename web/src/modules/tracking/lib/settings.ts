@@ -5,15 +5,21 @@
 export type BoardColumn = { name: string; stages: string[] };
 export type KnownStage = { id: string; label: string; group: string | null; kind: string; kindLabel: string; workflow: string | null; column: string; count: number };
 type People = Record<string, Record<string, string>>;
-type Block = { columns?: BoardColumn[]; people?: People; report?: { chatId: string | null } };
+type Join = { enabled: boolean; perDay: number };
+type Block = { columns?: BoardColumn[]; people?: People; report?: { chatId: string | null }; join?: Join };
 type SourceState = { provider: string; target: string; readBy: string; enabled: boolean };
 export type Change = { id: number; at: string; by: { id: string; name: string }; undoable: boolean } & (
   { kind: "settings"; before: Block; after: Block } | { kind: "source"; before: SourceState | null; after: SourceState });
 export type Named = { id: string; name: string };
 export type Source = { id: string; provider: string; label: string; target: string; enabled: boolean; readBy: Named; setBy: Named; problem: string | null; items: number; syncedAt: string | null };
 export type Provider = { id: string; label: string; targetHint: string | null; readers: Named[] };
+/** 机器人进过的一个群，最后一次怎么样；看不到的群没有名字，打不开的事项只有外部单子的标题。 */
+export type Joined = {
+  at: string; group: string | null; who: Named; result: "joined" | "pending" | "failed"; error: string | null;
+  item: { id: string; title: string | null; canOpen: boolean; line: boolean } | null;
+};
 export type Settings = {
-  columns: BoardColumn[]; people: People; report: { chatId: string | null }; sources: Source[]; providers: Provider[]; members: Named[];
+  columns: BoardColumn[]; people: People; report: { chatId: string | null }; join: Join; joins: Joined[]; sources: Source[]; providers: Provider[]; members: Named[];
   unmatched: { plugin: string; id: string; name: string; email: string | null; items: number }[];
   assigned: { plugin: string; id: string; name: string; user: Named }[];
   stages: KnownStage[]; changes: Change[];
@@ -79,6 +85,11 @@ function peopleText(before: People, after: People, n: Names) {
   const set = [...now].filter(([key, user]) => old.get(key) !== user).map(([key, user]) => `${account(key)} 是${n.member(user)}`);
   return `人的对应：${[...set, ...[...old.keys()].filter(key => !now.has(key)).map(key => `${account(key)} 不再指定`)].join("；")}`;
 }
+function joinChange(before: Join | undefined, after: Join) {
+  const parts = [before?.enabled !== after.enabled && (after.enabled ? "打开自动进需求群" : "关掉自动进需求群"), before && before.perDay !== after.perDay && `每天最多进 ${after.perDay} 个群`];
+  return parts.filter(Boolean).join("，");
+}
+export const joinText = (j: Joined) => ({ joined: "进去了", pending: "等群管理员批准", failed: `没进去：${j.error}` })[j.result];
 /** 一次修改改了什么，一句话。 */
 export function changeText(c: Change, n: Names) {
   if (c.kind === "source") {
@@ -92,6 +103,7 @@ export function changeText(c: Change, n: Names) {
     after.columns && columnsText(before.columns ?? [], after.columns, n),
     after.people && peopleText(before.people ?? {}, after.people, n),
     after.report && (after.report.chatId ? `推送到${n.chat(after.report.chatId)}` : "不再指定推送到哪个群"),
+    after.join && joinChange(before.join, after.join),
   ].filter(Boolean).join("；");
 }
 /** 撤回：把改之前的样子照平常的接口写回去。加来源的撤回是停用它，读到的单子留着。 */
