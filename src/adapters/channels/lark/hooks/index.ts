@@ -18,4 +18,5 @@ import "./login.ts";
 import "./tools.ts";
 import "./identity.ts";
 import "./stored-semantics.ts";
+import "./erasure.ts";
 import "../personal/policy-notice.ts";

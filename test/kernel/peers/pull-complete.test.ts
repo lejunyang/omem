@@ -109,6 +109,8 @@ describe.skipIf(sqliteOnly("设备间拉取按 SQLite 文件打包、合并"))("
       "decisions", "decision_sweeps", "decision_plan_layers",
       // Why this device's capture did not keep something (kernel/identity/capture/rules.ts), 90 days.
       "material_decisions",
+      // Deleting on purpose (context/erasure): each device carries out its own for now; what an undo needs never leaves it.
+      "erasures", "erasure_items", "erasure_held", "erasure_prints", "capture_blocks",
       // Which messages link which document (sources/doc-links.ts): rebuilt from lark_messages.
       "lark_doc_links",
       // Who can see what in Feishu (auth/lark-readers-sync.ts): kept up by this device's own background listing.

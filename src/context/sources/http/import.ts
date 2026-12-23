@@ -8,7 +8,10 @@ import { scheduleIngest } from "../../../kernel/agent/jobs.ts";
 import type { App } from "../../../core/app.ts";
 import { getSpace } from "../../../core/spaces.ts";
 import { importFile, importText, importUrl } from "../import.ts";
-import { deleteSource } from "../store.ts";
+import { deleteSource, getSource } from "../store.ts";
+import { canonicalSourceId } from "../links/duplicates.ts";
+import { noteBrought, requireErasable } from "../../erasure/access.ts";
+import { audit } from "../../../kernel/identity/permissions.ts";
 import { q, who } from "../../../kernel/http/request.ts";
 
 export function registerSourceImportRoutes(server: FastifyInstance, app: App) {
@@ -17,18 +20,23 @@ export function registerSourceImportRoutes(server: FastifyInstance, app: App) {
     return symbolRelations(app, (req.params as { id: string }).id, o.qname);
   });
   server.delete("/api/sources/:id", async (req) => {
-    deleteSource(app, (req.params as { id: string }).id);
+    const id = canonicalSourceId(app, (req.params as { id: string }).id), user = who(req);
+    const right = requireErasable(app, user, id), { spaceId } = getSource(app, id);
+    deleteSource(app, id);
+    audit(app, user, "source.delete", `src:${id}`, { space: spaceId, as: right });
     return { ok: true };
   });
   server.post("/api/sources/text", async (req) => {
     const b = q(z.object({ space: z.string().default("personal"), title: z.string().optional(), text: z.string().min(1), kind: z.enum(["note", "chat", "doc"]).optional(), ingest: z.boolean().default(true) }), req.body);
     const r = importText(app, b.space, { title: b.title, text: b.text, kind: b.kind });
+    if (r.status === "created") noteBrought(app, r.id, who(req));
     const ingest = b.ingest ? scheduleIngest(app, b.space, [r.id]) : null;
     return { ...r, ingestRun: ingest?.id ?? null };
   });
   server.post("/api/sources/url", async (req) => {
     const b = q(z.object({ space: z.string().default("personal"), url: z.string().url(), ingest: z.boolean().default(true) }), req.body);
     const r = await importUrl(app, b.space, b.url, { user: who(req) });
+    if (r.status === "created") noteBrought(app, r.id, who(req));
     const ids = [...(r.status !== "unchanged" ? [r.id] : []), ...(r.related ?? [])];
     const ingest = b.ingest && ids.length ? scheduleIngest(app, b.space, ids) : null;
     return { ...r, ingestRun: ingest?.id ?? null };
@@ -49,6 +57,7 @@ export function registerSourceImportRoutes(server: FastifyInstance, app: App) {
         await writeFile(file, await part.toBuffer());
         try {
           const r = await importFile(app, space, file, { uri: part.filename, mime: part.mimetype, user: who(req) });
+          if (r?.status === "created") noteBrought(app, r.id, who(req));
           results.push(r ? { name: part.filename, id: r.id, status: r.status } : { name: part.filename, error: "没有能读这种格式的解析器" });
         } catch (e) {
           results.push({ name: part.filename, error: (e as Error).message });

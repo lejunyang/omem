@@ -1,3 +1,4 @@
+import { heldMessage } from "../../kernel/base/message-origins.ts";
 import { z } from "zod";
 import type { App } from "../../core/app.ts";
 import { all, one, run } from "../../core/db.ts";
@@ -90,7 +91,7 @@ export function readSituationReview(app: App, i: SituationInstance, input: z.inf
   if (!i.chatId || !first) return { rows: [], more: false };
   const after = input.after ?? Date.parse(first.at), message = input.message ?? "";
   const rows = all<{ messageId: string; sender: string; content: string; at: number }>(app.db, `select message_id messageId,sender_name sender,content,create_ms at from lark_messages
-    where chat_id=? and sender_kind in ('owner','user') and create_ms>=? and (create_ms,message_id)>(?,?) order by create_ms,message_id limit ?`, i.chatId, after, after, message, limit + 1);
+    where chat_id=? and sender_kind in ('owner','user') and create_ms>=? and (create_ms,message_id)>(?,?) and ${heldMessage("lark_messages")} order by create_ms,message_id limit ?`, i.chatId, after, after, message, limit + 1);
   const last = rows[limit - 1];
   return { rows: rows.slice(0, limit), more: rows.length > limit, next: last?.at, message: last?.messageId };
 }
