@@ -56,8 +56,10 @@ it("用材料、聊天上传者或运行的当前权限读取文件，包括压�
     for (const name of [pdf, media, copy, chatFile]) {
       expect(await get(name)).toBe(404);
       expect(await get(name, "b")).toBe(404);
-      expect(await get(name, "owner")).toBe(200);
     }
+    // The deleted material's files are gone for the owner too; one a message still has attached is not.
+    for (const name of [media, chatFile]) expect(await get(name, "owner")).toBe(404);
+    for (const name of [pdf, copy]) expect(await get(name, "owner")).toBe(200);
     // Simulate records written before the ownership index existed.
     addRunEvent(app, sharedRun.id, "status", { note: "旧记录" });
     run(app.db, "delete from stored_file_refs where origin in ('messages','run_events','sources')");

@@ -1,3 +1,4 @@
+import { materialBlock } from "../../../../kernel/identity/capture/blocks.ts";
 import { hostCaptureSpace as chatSpace, ownerCaptureSpaces } from "../../../../kernel/identity/capture-space.ts";
 import { historyDue, historyScan, resetHistoryScan, historyPage, RATE_LIMITED, retryHistoryNow } from "../messages/lark-history.ts";
 import { scheduleIngest } from "../../../../kernel/agent/jobs.ts";
@@ -8,7 +9,7 @@ import type { CapturePolicy } from "../../../../core/config.ts";
 import { chatContextOf, chatSettings, setChatSettings, type ChatSettings } from "../../../../kernel/agent/session/threads.ts";
 import { larkActing, larkCli } from "../lark-cli.ts";
 import { larkConfig, type LarkConfig } from "../module/config.ts";
-import { findUser } from "../../../../core/users.ts";
+import { findUser, personalSpaceId } from "../../../../core/users.ts";
 import { hostAccount } from "../../../../kernel/identity/space-jobs.ts";
 import { isApp, mentionIds, type LarkMessage } from "../messages/lark-messages.ts";
 
@@ -115,6 +116,8 @@ export function kindPoliciesOf(app: App, userId: string): KindPolicies {
  * say nothing about a member's capture.
  */
 export function capturePolicyFor(app: App, chat: { chatId: string; kind: ChatKind; muted: boolean }, userId: string): CapturePolicy {
+  // Deleted on purpose with “别再收”: Feishu is not even asked (kernel/identity/capture/blocks.ts).
+  if (materialBlock(app, { spaceId: personalSpaceId(userId), userId }, { uri: `lark:${chat.chatId}` })) return "skip";
   const policies = kindPoliciesOf(app, userId);
   if (userId !== hostAccount(app).userId) return policyOf(policies, chat, undefined, false);
   return policyOf(policies, chat, chatSettings(app, "lark-capture", chat.chatId).policy, getSubscriptions(app).some((s) => s.chatId === chat.chatId));

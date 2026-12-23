@@ -2,7 +2,7 @@ import { intakeEnabled, requireIntake } from "./enabled.ts";
 import { z } from "zod";
 import type { App } from "../../core/app.ts";
 import { all, one, run } from "../../core/db.ts";
-import { mergeOrigins, recordWatchMaterial, type Origins } from "../../kernel/base/message-origins.ts";
+import { mergeOrigins, recordWatchMaterial, type Origins, heldMessage } from "../../kernel/base/message-origins.ts";
 import { readWatchOrigins } from "../../context/search/read-process.ts";
 import { HttpError, json, localStamp, newId, now, truncate } from "../../core/util.ts";
 import { createRun, getRun, type RunContext, runsInLane } from "../../kernel/agent/run/runs.ts";
@@ -239,7 +239,7 @@ export function newLines(app: App, p: Problem): NewLine[] {
   return all<NewLine>(app.db,
     `select m.message_id, m.sender_name, m.sender_kind, m.content, m.create_ms from lark_messages m
       where m.chat_id = ? and m.create_ms > ? and m.sender_kind in ('user','owner') ${p.topicId ? "and m.thread_id = ?" : ""}
-        and not exists (select 1 from handled_messages h where h.message_id = m.message_id and h.channel = 'lark-mention')
+        and not exists (select 1 from handled_messages h where h.message_id = m.message_id and h.channel = 'lark-mention') and ${heldMessage("m")}
       order by m.create_ms limit 30`,
     p.chatId, sinceMs(p), ...(p.topicId ? [p.topicId] : []));
 }

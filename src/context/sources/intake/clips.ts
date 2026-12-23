@@ -1,3 +1,4 @@
+import { noteBrought } from "../../erasure/access.ts";
 import { browserOrigin } from "../../../adapters/remote/browser/browser-tools.ts";
 import { OWNER } from "../../../core/users.ts";
 import { mkdirSync, writeFileSync } from "node:fs";
@@ -117,6 +118,7 @@ export async function saveClip(app: App, userId: string, input: ClipInput) {
       mime: img.ext === ".jpg" ? "image/jpeg" : `image/${img.ext.slice(1)}`,
       meta: { original: img.name, clip: meta ? { ...meta.clip, id: clip } : clip, ...(pageUrl ? { pageUrl } : {}) },
     }).id;
+    noteBrought(app, img.sourceId, userId);
   }
   const text = imageText(input.text, images) + appendix;
   const imageSources = images.map((i) => ({ key: i.key, sourceId: i.sourceId }));
@@ -127,6 +129,7 @@ export async function saveClip(app: App, userId: string, input: ClipInput) {
       spaceId: input.space, title, text, kind: "note", uri: `clip/${clip}`,
       meta: pageUrl ? { ...meta, pageUrl } : meta,
     });
+    noteBrought(app, note.id, userId);
     const run = scheduleIngest(app, input.space, [note.id, ...images.map((i) => i.sourceId)]);
     return { mode: "source" as const, sourceId: note.id, imageSources, ingestRun: run?.id ?? null };
   }

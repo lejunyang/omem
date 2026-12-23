@@ -38,7 +38,17 @@ export const knowledgeRoutes: Record<string, RouteRule> = {
   "GET /api/profiles": "self",
   "GET /api/profiles/person-of-page": "self",
   "POST /api/profile-facts/:id/retract": "self",
+  // Their own, or as a manager of the space: the handler checks (context/erasure/access.ts).
   "DELETE /api/sources/:id": cap("sources.edit", "src:p.id"),
+  // Deleting on purpose and “别再收”: whoever asks, for what is theirs to delete (context/erasure/).
+  "POST /api/erasures/preview": "self",
+  "POST /api/erasures": "self",
+  "GET /api/erasures": "self",
+  "GET /api/erasures/:id": "self",
+  "POST /api/erasures/:id/undo": "self",
+  "POST /api/erasures/:id/now": "self",
+  "GET /api/capture-blocks": "self",
+  "DELETE /api/capture-blocks/:id": "self",
   "PUT /api/sources/:id/visibility": s("space.manage", "src:p.id"),
   // “跟着我 / 仅私下” of one's own source, memory, page or item: the handler checks whose space it is (context/shared/range.ts).
   "PUT /api/range": "self",

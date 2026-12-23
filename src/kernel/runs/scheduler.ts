@@ -37,6 +37,7 @@ const DEFAULTS: { id: string; kind: string; cron: string; enabled: boolean; labe
   { id: "platform-sync", kind: "platform-sync", cron: "10-59/20 * * * *", enabled: true, label: "同步盯着的平台内容：Figma、Notion、GitHub 等平台上你让助手盯着的文件、页面、仓库，改过的重新存成材料（以盯的人的连接读；没有盯着的东西时什么都不做）" },
   { id: "archive-sweep", kind: "archive-sweep", cron: "40 1 * * *", enabled: true, label: "每晚把该归到业务空间的材料从个人空间移走：挂在业务事项或规则上的工作文件跟过去；被业务页面、事项或记忆引用、同目录文档已归档、空间或归档规则有变化的个人空间材料，按预算交给归档判断（预算在归档规则页改；没有待判的什么都不做）" },
   { id: "homing-digest", kind: "homing-digest", cron: "30 9 * * 1", enabled: true, label: "每周一告诉成员上周有哪些文档归到了团队空间（没有就不发）" },
+  { id: "erasure", kind: "erasure", cron: "6-59/10 * * * *", enabled: true, label: "擦除：删掉的内容过了反悔的时间就真正擦掉，中途断电的接着做完（没有要擦的什么都不做）" },
   { id: "reading-store", kind: "reading-store", cron: "15 9 * * 1", enabled: true, label: "每周汇总长期没有读出结果的群聊，提议改为只入库（ingest.tiers.storeAfterEmpty 为 0 时不提）" },
   { id: "peer-backup", kind: "peer-backup", cron: "15-59/20 * * * *", enabled: true, label: "备份别的设备的数据：到期的备份看一眼那台设备连不连得上（直连或经别的设备），连得上就把它的数据拉进设定的目录；没有设置备份时什么都不做（omem peer backup）" },
 ];

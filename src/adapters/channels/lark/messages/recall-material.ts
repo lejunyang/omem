@@ -3,6 +3,7 @@ import { all, one, run, setKv, withinTx } from "../../../../core/db.ts";
 import { json } from "../../../../core/util.ts";
 import { deleteSourceInTransaction, upsertSource } from "../../../../context/sources/store.ts";
 import { invalidateRecalledLines } from "../../../../context/sources/links/recall-lines.ts";
+import { maskMessageLines } from "../../../../kernel/channels/masked-lines.ts";
 import { withoutOpenIds } from "../identity/open-id.ts";
 
 export const RECALLED = "这条消息已撤回";
@@ -55,33 +56,15 @@ export function recallLarkMaterial(app: App, chatId: string, messageId: string):
     const cache = `lark_res:${messageId}/`;
     if (!row || row.chat_id === chatId) run(app.db, "delete from kv where key>=? and key<?", cache, cache + "\uffff");
     const replies = new Map(all<{ message_id: string; content: string }>(app.db,
-      "select message_id, content from lark_messages where chat_id=? and parent_id=?", chatId, messageId).map(r => [r.message_id, r.content]));
+      "select message_id, content from lark_messages where chat_id=? and parent_id=?", chatId, messageId).map(r => [r.message_id, withoutOpenIds(r.content)]));
     const candidates = all<{ id: string }>(app.db, `select id from sources where kind='chat' and deleted_at is null and
       (uri=? or (uri>=? and uri<?)) and (text like ? escape '!' or (?=1 and text like '% ↩ 回复 %'))`,
       uri, uri + "@", uri + "@\uffff", `%(${messageId.replace(/[!_%]/g, "!$&")})%`, Number(replies.size > 0));
     for (const { id } of candidates) {
       const s = one<{ space_id: string; title: string; uri: string; mime: string | null; text: string; meta: string }>(app.db,
         "select space_id,title,uri,mime,text,meta from sources where id=?", id)!;
-      const lines = s.text.split("\n"), changed: number[] = [], withdrawn = new Set<number>();
-      for (let i = 0; i < lines.length; i++) {
-        const line = lines[i], mid = /\(([\w-]+)\)$/.exec(line)?.[1];
-        if (!mid) continue;
-        let next: string;
-        if (mid === messageId) { next = `${RECALLED} (${mid})`; withdrawn.add(i + 1); }
-        else if (replies.has(mid) && line.includes(" ↩ 回复 ")) {
-          // The last captured rendering of a reply can belong to another member. Its body is
-          // only a delimiter witness; copy the suffix from THIS source, never from another
-          // person's structured row. A quoted string can itself contain '」: '.
-          const links = /((?: → src:[\w-]+)*) \([\w-]+\)$/.exec(line)?.[1] ?? "";
-          const body = withoutOpenIds(replies.get(mid)!).replace(/\r?\n/g, " ⏎ ");
-          const suffix = `」: ${body}${links} (${mid})`;
-          const cut = line.endsWith(suffix) ? line.length - suffix.length : line.lastIndexOf("」: ");
-          const start = line.indexOf(" ↩ 回复 ");
-          if (cut < start) continue; // Not a preview made by the formatter.
-          next = line.slice(0, start) + ` ↩ 回复「${RECALLED}` + line.slice(cut);
-        } else continue;
-        if (next !== line) { lines[i] = next; changed.push(i + 1); }
-      }
+      const lines = s.text.split("\n");
+      const { changed, withdrawn } = maskMessageLines(lines, new Set([messageId]), replies, RECALLED);
       if (!changed.length) continue;
       // No archive route selection: change this existing copy in place, not the host's default space.
       upsertSource(app, { spaceId: s.space_id, kind: "chat", uri: s.uri, title: s.title, mime: s.mime, meta: json(s.meta, {}), previousText: s.text, text: lines.join("\n") });

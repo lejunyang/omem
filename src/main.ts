@@ -76,6 +76,7 @@ registerScheduleKind("archive-sweep", (app) => {
 // Members are told once a week which of their documents were filed into team spaces (sources/intake/member-moves.ts).
 registerScheduleKind("homing-digest", (app) => void import("./context/sources/intake/member-moves.ts").then((m) => m.sendHomingDigests(app)).catch((e) => console.warn(`[omem] 归到团队空间的文档汇总没有发出：${(e as Error).message}`)));
 // Group chats that kept reading empty, put to their reader as one proposal to stop reading them (sources/intake/reading-store.ts).
+registerScheduleKind("erasure", (app) => void import("./context/erasure/service.ts").then((m) => m.goOn(app)).catch((e) => console.warn(`[omem] 删除的内容没有擦完：${(e as Error).message}`)));
 registerScheduleKind("reading-store", (app) => void import("./context/sources/intake/reading-store.ts").then((m) => m.proposeReadingStore(app)).catch((e) => console.warn(`[omem] 只入库提议没有提成：${(e as Error).message}`)));
 registerScheduleKind("platform-sync", (app) => void import("./kernel/modules/plugins/catalog/platforms.ts").then((m) => m.syncWatches(app)).catch((e) => console.warn(`[omem] 平台同步失败：${(e as Error).message}`)));
 
