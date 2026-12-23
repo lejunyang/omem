@@ -25,8 +25,7 @@ export function saveTracking(app: App, spaceId: string, by: string, patch: Track
   const after = normalizeTracking({ ...before, ...patch, join: { ...before.join, ...patch.join }, push: mergePush(before.push, patch.push ?? {}) });
   if (after.join.asOwner !== before.join.asOwner && !isOwner(app, by)) throw new HttpError(403, "能不能用主人的身份拉机器人，只有主人自己能改");
   if (after.push.confirm !== before.push.confirm && !isOwner(app, by)) throw new HttpError(403, "推送由谁来确认，只有主人自己能改");
-  const report = SWITCHES.filter(k => k !== "nudge" && after.push[k].on);
-  if (patch.push && report.length && !after.report.chatId) throw new HttpError(400, "先选好推送到哪个群");
+  if (!after.report.chatId && SWITCHES.some(k => k !== "nudge" && after.push[k].on && !before.push[k].on)) throw new HttpError(400, "先选好推送到哪个群");
   if (patch.tiers) requireFlows(app, spaceId, after.tiers!);
   if (patch.tierList && !tierListsFor(spaceId).some(([key]) => key === patch.tierList)) throw new HttpError(400, `这个空间没有级别清单 ${patch.tierList}`);
   const keys = (["columns", "people", "report", "join", "tiers", "tierList", "roles", "autoFlow", "standards", "push"] as const).filter(k => !sameJson(before[k], after[k]));

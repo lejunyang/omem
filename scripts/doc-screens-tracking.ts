@@ -4,6 +4,7 @@
  * Twelve tickets on two processes: one in two stages at once, one that can no longer be read, two whose
  * owner is no member yet, one with a development and a release ticket, one with a blocker the system records. Reminders
  * come from the plugin (two past their planned day) and from two standards the team wrote.
+ * What the bot would say in groups: two posts waiting for the owner's word, some sent, one person it could not reach.
  * A second small plugin gives this space its 级别 list and reads the level off a ticket field; two tickets
  * have none and stay 没定下来.
  * scripts/doc-screens.ts calls it before the server starts.
@@ -11,10 +12,12 @@
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { App } from "../src/core/app.ts";
-import { one, run } from "../src/core/db.ts";
+import { one, run, setKv } from "../src/core/db.ts";
 import { createSpace } from "../src/core/spaces.ts";
 import { addMember, createApiToken, createUser, linkIdentity } from "../src/core/users.ts";
 import { syncTeamTarget } from "../src/context/items/providers.ts";
+import { present } from "../src/context/items/tracking/push/confirm.ts";
+import { addPost, setPost, type Post } from "../src/context/items/tracking/push/posts.ts";
 import { saveTracking } from "../src/context/items/tracking/settings.ts";
 import { signalRound } from "../src/context/items/tracking/signals/round.ts";
 import { saveSource } from "../src/context/items/tracking/sources.ts";
@@ -44,6 +47,32 @@ export default (api) => api.requestTiers({ id: "shop", label: "商城团队", ti
 `);
   await loadPlugins(app, [{ dir: root, source: "data" }]);
   await trustPlugin(app, "shoptiers", "inprocess");
+}
+
+/** 要发到群里的和发过的：推送和推进都打开，两条等着主人看。 */
+async function seedPosts(app: App, itemOf: (key: string) => string) {
+  saveTracking(app, SPACE, "owner", { push: { status: { on: true }, change: { on: true, signals: ["team:soon"] }, nudge: { on: true, signals: ["team:stuck", "team:soon"] } } });
+  const plan = { spaceId: SPACE, chatId: "oc_demo_plan", chatName: "项目 A 排期群", day: date(0) }, needs = { ...plan, chatId: "oc_demo_need", chatName: "项目 A 需求群" };
+  const done = (days: number, p: Parameters<typeof addPost>[1], more: Partial<Post>) => {
+    const { id } = addPost(app, { ...p, day: date(-days) }), when = new Date(Date.now() - days * 86_400_000).toISOString();
+    setPost(app, id, { state: "sent", askId: "ask_demo", decidedBy: "owner", decidedAt: when, sentAt: when, messageId: `om_demo_${days}`, ...more });
+    run(app.db, "update team_posts set created_at=? where id=?", when, id);
+  };
+  const about = (key: string, userId: string, text: string) => [{ itemId: itemOf(key), userId: `team-${userId}`, text, key: `demo:${key}`, title: "" }];
+  done(1, { ...plan, kind: "change", why: "有需要大家知道的变化", text: "[《商品评价加图片》](https://demo.example.test/stories/S-1008)：已上线" }, {});
+  done(2, { ...needs, kind: "nudge", why: "需求上有提醒", items: about("S-1002", "wang", ""), text: "《退款详情页改版》有提醒「快到期还没提测」。现在怎么样了，还差什么？直接回复这条消息就行。" }, { outcome: { reply: { by: "team-wang", at: date(-1) } } });
+  done(3, { ...plan, kind: "status", why: "到了设定的时间", text: "**「项目 A」的需求现在到哪了**\n共 11 件：设计中 3 件 · 开发中 6 件 · 测试 3 件" }, { edited: true });
+  done(4, { ...needs, kind: "nudge", why: "有人在等他", items: about("S-1001", "lin", ""), text: "《订单列表支持批量导出》在等你：导出字段要确认。今天能给吗？直接回复这条消息就行。" }, { state: "lapsed", reason: "当天没处理", decidedBy: null, sentAt: null });
+  setKv(app.db, `tracking_nudge_stuck:${SPACE}`, JSON.stringify([{ itemId: itemOf("S-1004"), who: "运营", why: "还没对应到成员" }, { itemId: itemOf("S-1009"), who: "小王", why: "没有需求群" }]));
+  addPost(app, { ...plan, kind: "status", why: "到了设定的时间", text: [
+    "**「项目 A」的需求现在到哪了**\n共 11 件：设计中 3 件 · 开发中 6 件 · 测试 3 件\n有提醒的 5 件，读不到的 1 件\n和 12 月 21 日那次比，动了 3 件，结束 1 件：[《商品评价加图片》](https://demo.example.test/stories/S-1008)",
+    "- 优惠券叠加规则停得最久，明天就到期（[《优惠券叠加规则调整》](https://demo.example.test/stories/S-1004)）",
+    "**[《订单列表支持批量导出》](https://demo.example.test/stories/S-1001)**\n现在在前端开发（停了 2 个工作日）、后端开发（停了 3 个工作日），负责人小林\n截止 12 月 29 日，计划 12 月 31 日上线",
+    "- [《优惠券叠加规则调整》](https://demo.example.test/stories/S-1004) · 后端开发（停了 7 个工作日） · 小王 · 截止 12 月 24 日 · ⚠ 停太久、快到期还没提测\n- [《发票抬头可以保存多个》](https://demo.example.test/stories/S-1003) · 前端开发、测试 · 小陈 · 截止 12 月 27 日",
+    "小改动 3 件，1 件有提醒", "数据截至 10:02",
+  ].join("\n\n") });
+  addPost(app, { ...needs, kind: "nudge", why: "需求上有提醒", items: about("S-1009", "wang", ""), text: "《客户端首页改版》停在开发 8 个工作日了，卡在首页接口还没定。今天能定下来吗？直接回复这条消息就行。" });
+  await present(app, new Date());
 }
 
 export async function seedTracking(app: App) {
@@ -110,5 +139,6 @@ export async function seedTracking(app: App) {
   setChatSettings(app, "lark", "oc_demo_need", { spaceId: SPACE });
   registerChannel(app, { id: "lark", provider: "lark", label: "飞书", maxLength: 4000, caps: {}, notice: false, send: async () => null, direct: () => null,
     groups: async () => [{ id: "oc_demo_plan", name: "项目 A 排期群" }, { id: "oc_demo_need", name: "项目 A 需求群" }, { id: "oc_demo_other", name: "退款改造讨论群" }] });
+  await seedPosts(app, itemOf);
   return { space: SPACE, manager: createApiToken(app, "team-lead", "演示"), member: createApiToken(app, "team-lin", "演示") };
 }

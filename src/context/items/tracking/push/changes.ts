@@ -60,7 +60,7 @@ export function changesDue(app: App, at: Date) {
     const name = plainWords(findSpace(app, p.spaceId)?.name ?? p.spaceId);
     setPost(app, p.id, {
       state: "held", day, items, why: "有需要大家知道的变化",
-      text: lines.length > 1 ? `**${name}的需求有 ${lines.length} 件有变化**\n${lines.map(l => `- ${l}`).join("\n")}` : lines[0],
+      text: lines.length > 1 ? `**「${name}」的需求有 ${lines.length} 件有变化**\n${lines.map(l => `- ${l}`).join("\n")}` : lines[0],
     });
   }
 }

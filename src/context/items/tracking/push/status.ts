@@ -61,13 +61,13 @@ function compose(app: App, spaceId: string, at: Date, last: Post | undefined, sa
   };
   const block = (t: Ticket) => {
     const f = factsOf(app, t.row, t.ticket), dates = [f.due, f.release].filter(Boolean).join("，");
-    return [`**${linked(t.ticket)}**`, f.stages && `- 现在在${f.stages}${f.owner ? `，负责人${f.owner}` : ""}`, dates && `- ${dates}`, f.signals.length && `- ⚠ ${f.signals.join("、")}`, f.unread && `- ${f.unread}`].filter(Boolean).join("\n");
+    return [`**${linked(t.ticket)}**`, f.stages && `现在在${f.stages}${f.owner ? `，负责人${f.owner}` : ""}`, dates, f.signals.length && `⚠ ${f.signals.join("、")}`, f.unread].filter(Boolean).join("\n");
   };
   const rows = pressing(open.filter(t => how(t) === "normal")), light = open.filter(t => how(t) === "light");
   const lightLabels = [...new Set(light.map(t => plainWords(tierOf(t)!.label)))].join("、"), lightFlagged = light.filter(t => t.row.signals.length).length;
   const web = webLink(app, `#/tracking/${encodeURIComponent(spaceId)}`);
   const core = [
-    [`**${plainWords(findSpace(app, spaceId)?.name ?? spaceId)}的需求现在到哪了**`, `共 ${open.length} 件${board ? `：${board}` : ""}`,
+    [`**「${plainWords(findSpace(app, spaceId)?.name ?? spaceId)}」的需求现在到哪了**`, `共 ${open.length} 件${board ? `：${board}` : ""}`,
       [flagged && `有提醒的 ${flagged} 件`, unread && `读不到的 ${unread} 件`].filter(Boolean).join("，"), since].filter(Boolean).join("\n"),
     says.map(s => `- ${s.text}（${s.refs.map(r => r.link).join("、")}）`).join("\n"),
     ...open.filter(t => how(t) === "full").map(block),

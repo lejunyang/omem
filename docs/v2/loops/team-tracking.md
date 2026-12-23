@@ -455,9 +455,12 @@ A1 之前要先在本机用假的外部系统写一个示例插件，带两套�
 | `GET /api/tracking/-/spaces` | 设了来源、自己进得去的空间，工作页和事项页的入口用 |
 | `GET /api/tracking/-/items/:id/groups` | 一件需求的群：`groups[]` 是 `name`（他看不到的群为空）、`state`（`in` 进去了，`waiting` 在等人，`out` 没进）和说明的一句 `text`。不是团队的需求、没接飞书时返回 `null`。要“看事项” |
 | `POST /api/tracking/-/items/:id/groups` | 没有需求群时由机器人建一个，点的人当群主，不拉别人；建好挂到事项上。要“改事项” |
-| `GET /api/tracking/:space` | `columns`、`people`（插件 → 外部账号 → 成员）、`report`（`{ chatId }`）、`join`（`{ enabled, perDay, asOwner }`，自动进需求群；`asOwner` 是能不能用实例主人的身份拉）、`joins`（最近进的 10 个群，看不到的群没有名字）、`standards`（`own` 团队自己的，`off` 关掉的插件提醒）、`signals`（设置“标准”用的：插件给哪几种、没问成的、能选的字段和值）、`sources`（已订阅的来源，带用谁的登录、谁设的、现在的问题、件数）、`providers`（能订阅的来源，各带能选谁的登录）、`unmatched`（没对应上的人）、`assigned`（手动指定过的）、`members`（能对应到的成员）、`stages`（单子会走到的全部阶段，分列时从这里选）、`changes`（最近 5 次修改） |
-| `PUT /api/tracking/:space` | 改 `columns`、`people`、`report`、`join`、`standards`，只动给出的；`join.asOwner` 只有实例主人能改，别人改返回 403；改了 `people` 马上重算事项归谁，改了 `standards` 马上重算固定条件的提醒。返回同上 |
+| `GET /api/tracking/:space` | `columns`、`people`（插件 → 外部账号 → 成员）、`report`（`{ chatId }`）、`join`（`{ enabled, perDay, asOwner }`，自动进需求群；`asOwner` 是能不能用实例主人的身份拉）、`joins`（最近进的 10 个群，看不到的群没有名字）、`standards`（`own` 团队自己的，`off` 关掉的插件提醒）、`push`（推送和推进，见下面）、`pushing`（设置那一块用的：别的设备在发的几种、有哪些空间管理者、哪几种直接发）、`signals`（设置“标准”用的：插件给哪几种、没问成的、能选的字段和值）、`sources`（已订阅的来源，带用谁的登录、谁设的、现在的问题、件数）、`providers`（能订阅的来源，各带能选谁的登录）、`unmatched`（没对应上的人）、`assigned`（手动指定过的）、`members`（能对应到的成员）、`stages`（单子会走到的全部阶段，分列时从这里选）、`changes`（最近 5 次修改） |
+| `PUT /api/tracking/:space` | 改 `columns`、`people`、`report`、`join`、`standards`、`push`，只动给出的；`join.asOwner` 和 `push.confirm` 只有实例主人能改，别人改返回 403；没选推送群时打不开整体状态和重要变化；改了 `people` 马上重算事项归谁，改了 `standards` 马上重算固定条件的提醒。返回同上 |
 | `GET /api/tracking/:space/chats` | 推送到哪个群：`choices` 是能选的，`current` 是现在选的（`ok`；`hidden` 是别人选的、他看不到的群；`gone` 是机器人已经不在里面）。没接飞书时返回 `null` |
+| `GET /api/tracking/:space/posts` | “待确认的推送”页：`asks[]` 是还没答的卡（提问的编号，和飞书上的是同一条；不归他确认时是空的，`waiting` 仍是几条，`waitsFor` 是在等谁）、`recent[]` 最近 30 天的 30 条（发了、说了不发、当天没处理、没发成，带谁定的、原文、有没有人回应）、`stuck[]` 没处找的人。看不到的群没有名字和原文 |
+| `POST /api/tracking/:space/posts/here` | 开着的几种改由这台设备发 |
+| `POST /api/tracking/:space/posts/confirm` | `{ kind, chatId }`，这一种从直接发改回先确认 |
 | `PUT /api/tracking/:space/sources` | `{ provider, target, readBy, enabled? }`，加一个来源或改已有的；同一个空间里 `provider` + `target` 唯一 |
 | `POST /api/tracking/:space/sources/:id/pull` | 现在同步一次 |
 | `GET /api/tracking/:space/overview` | 见下 |
@@ -465,7 +468,7 @@ A1 之前要先在本机用假的外部系统写一个示例插件，带两套�
 | `POST /api/tracking/:space/signals/dispute` | `{ itemId, signal }`，说一条提醒不对。总览里看得到这条的人都能说 |
 | `GET /api/tracking/-/items/:id/signals` | 一件事项现在的提醒，要“看事项” |
 
-**能选哪些群**（`report-chats.ts`）：先问渠道实例的 `groups()`，得到机器人在里面的群。实例主人能选全部；别人只能选自己也在里面的（`readerChats`），和已经归到这个空间的（`chatBinding`）。别的群连名字都不返回，存的时候按同一条规则核对。这一期只存和显示，推送是 A2。
+**能选哪些群**（`report-chats.ts`）：先问渠道实例的 `groups()`，得到机器人在里面的群。实例主人能选全部；别人只能选自己也在里面的（`readerChats`），和已经归到这个空间的（`chatBinding`）。别的群连名字都不返回，存的时候按同一条规则核对。
 
 总览每件挂着外部对象的事项一行，刚结束的留 7 天；`hasSources` 说这个空间设没设来源：
 
@@ -517,4 +520,30 @@ A1 之前要先在本机用假的外部系统写一个示例插件，带两套�
 - **读不到的单子**不给新的提醒，原来的留着，标“数据截至几点”。单子或事项结束了就没有提醒。
 - **一句话的标准存在空间设置里**，每次按它拼出这个空间的方案。判断方案的修改层只留在一台设备上，空间设置随设备同步，放那边别的设备就判不了。
 - **说“不对”**：记进 `signal_feedback`，带当时的样子。同一种攒够 3 次，提一条 `tracking-standard` 提议给空间管理者：天数的门槛挪到说不对的那几次之外，一句话的把那几次写成例外，改不出来的和插件给的提议停用。采纳就是改一次设置，7 天内能撤销。
-- **给推送用**：`activeSignals(app, 空间)` 是现在有效的提醒和各找谁；扩展点 `signalsAppeared` 在每轮末尾说哪件需求新出现了哪几条。
+- **给推送用**：`activeSignals(app, 空间)` 是现在有效的提醒和各找谁，推进从这里拿；扩展点 `signalsAppeared` 在每轮末尾说哪件需求新出现了哪几条，重要变化从这里拿。
+
+### 推送和推进怎么跑（A2）
+
+代码在 `src/context/items/tracking/push/`，定时 `tracking-push` 每 5 分钟一轮，比 `object-poll` 晚一分钟。没接飞书、没有空间打开时什么都不做。
+
+| 文件 | 做什么 |
+| --- | --- |
+| `schema.ts`、`here.ts` | 设置 `push: { status: { on, days, at }, change: { on, signals }, nudge: { on, signals }, confirm }`，默认全关；本机打开的是哪几种 |
+| `round.ts` | 一轮的先后：作废没处理的 → 记下走完的单子 → 整体状态 → 推进 → 重要变化 → 合成卡 |
+| `status.ts`、`says.ts`、`words.ts` | 整体状态怎么拼，模型写的几句怎么核对，群里能写哪些字 |
+| `changes.ts` | 重要变化：攒半小时合成一条 |
+| `nudge.ts` | 推进：今天该找谁说哪件事，没处找的记下来 |
+| `confirm.ts`、`direct.ts` | 给人看的卡，谁来确认，“以后直接发”和退回 |
+| `send.ts` | 唯一往群里发的地方，发之前各项上限和条件再核一遍 |
+| `outcome.ts` | 发出去以后：谁回应了、有人回负面表情、被撤回 |
+
+- **每条走到哪一步**存在 `team_posts`（迁移 0313）：`gathering` 攒着 → `held` 等这一轮合成卡 → `waiting` 等人答 → `sent` / `dropped`（说了不发）/ `lapsed`（当天没处理）/ `failed`（没发成，写原因）。
+- **给人看的卡**是一条提问 `tracking-posts`，一个空间一轮一张，每条一个勾和一格原文。卡片上放不下的（一格超过 1000 字、整张超过 24 KB）给一个去网页填的链接。能答的人在 `direct.ts` 的 `mayConfirm` 里定：实例主人一直能，`push.confirm` 是 `managers` 时有 `tracking.manage` 的人也能，收回来以后旧卡也答不了。
+- **以后直接发**：数法和“有人找你”的草稿共用 `kernel/asks/send-ladder.ts`。同一个空间、同一个群、同一种连着 10 条原样发了问一次，一个月内不重复问。渠道收到负面表情或撤回时经扩展点 `messageFeedback` 说一声，这一种马上退回并重新数。记在本机的 `kv`，换一台设备发时从头先确认。
+- **一台设备发**：空间设置会同步，发消息不能两台都发。在哪台上打开的就由那台发，记在本机的 `kv`；另一台上的设置页写明不由它发，点一下才接过去。`team_posts` 随设备同步，`node` 是提它的那台，别的设备不替它发、不替它作废。整体状态的编号由空间和日期定，同步过来以后当天不再拟。
+- **整体状态的更新**：发出去的那条当天数据变了就改原消息，只重算数字和列表；依据变了的说明去掉，不加新的说明。人改过字的不动。
+- **群里只写谁都能看的**：外部单子自己的标题、阶段、负责人、日期，和提醒的名字。提醒的说明和依据、事项改过的标题、挂上的别的单子都不写。设成“仅私下”的事项不算进去，拟好以后才设的也发不出去。
+- **推进的来龙去脉**：需求上有还没解除的卡点，而且依据在这个空间里、没有设成“仅私下”，才交给模型拟一句（任务 `tracking-nudge`）；别的用模板。从谁的私聊里记下的不进群，也不给模型。
+- **问人的规矩只有一份**：`members/ask-people.ts`，每天问进度和推进都从这里问，合着算每人每天几件、两个工作日内不重复、说过“现在说不了”的、不想在群里被 @ 的。打开了推进的空间经扩展点 `groupNudges` 先收下给人看，没打开的照直问。没人回答的在 `members/unanswered.ts` 里收尾。
+- **留了口的两处**：里程碑达成从 `changes.ts` 的 `gather` 进，上游刚完成从 `nudge.ts` 的 `wantedIn` 进，等第 4 节做了再接。
+- **审计**：每发一条写 `tracking.post`（谁确认的、哪个群、哪种、哪几件、是不是直接发的、改没改过字），改成直接发和退回写 `tracking.direct`，换设备写 `tracking.push-here`。

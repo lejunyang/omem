@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { askCard } from "../../../../src/adapters/channels/lark/cards/lark-asks.ts";
 import { onLarkReaction } from "../../../../src/adapters/channels/lark/cards/lark-feedback.ts";
 import { sharedLinesDue } from "../../../../src/context/items/lines/heartbeat.ts";
 import { addPerson } from "../../../../src/context/items/members/people.ts";
@@ -150,7 +151,7 @@ describe("整体状态", () => {
     const text = sent[0].text;
     expect(text).not.toContain("《小改》"); expect(text).toContain("小改动 1 件");
     expect(text).toMatch(/^- \[《常规》\]/m); expect(text).toMatch(/^- \[《没定级》\]/m);
-    expect(text).toMatch(/^\*\*\[《大件》\]\([^)]+\)\*\*\n- 现在在前端开发/m);
+    expect(text).toMatch(/^\*\*\[《大件》\]\([^)]+\)\*\*\n现在在前端开发/m);
   });
 
   it("读不到的标出来，带上次读到的日子；标题里的 @ 和链接写法不起作用", async () => {
@@ -190,6 +191,18 @@ describe("整体状态", () => {
     expect(one<{ actor: string; target: string; detail: string }>(app.db, "select actor,target,detail from audit_events where action='tracking.post'")).toMatchObject({ actor: "owner", target: "oc_team", detail: expect.stringMatching(/"kind":"status".*"direct":false,"edited":true/) });
   });
 
+  it("飞书卡片上就能勾、能改；写得太长、输入框放不下的，给去网页改的链接", async () => {
+    need("S-1", { title: "导出" }); push({ status: { on: true } }); await source(); at(21, 10, 4); await read(); await pushRound(app);
+    app.config.webUrl = "https://omem.example.test";
+    const drawn = JSON.stringify(askCard(app, cards()[0]));
+    expect(drawn).toContain('"tag":"checker"'); expect(drawn).toContain('"input_type":"multiline_text"'); expect(drawn).toContain("就这样");
+    await answer(cards()[0]);
+    for (let n = 2; n < 20; n++) need(`S-${n}`, { title: `第 ${n} 件名字比较长的需求单子` });
+    await sync(); at(24, 10, 4); await read(); await pushRound(app);
+    const long = JSON.stringify(askCard(app, cards()[0]));
+    expect(long).not.toContain('"tag":"checker"'); expect(long).toContain("打开填写"); expect(long).toContain("第 19 件");
+  });
+
   it("勾了要发的，原文不能是空的；答不了的卡留着", async () => {
     need("S-1"); push({ status: { on: true } }); await source(); at(21, 10, 4); await read(); await pushRound(app);
     await expect(answer(cards()[0], { t0: " " })).rejects.toThrow("原文不能是空的");
@@ -225,7 +238,7 @@ describe("重要变化", () => {
     expect(cards()).toEqual([]);
     at(21, 10, 40); await read(); await pushRound(app);
     await answer(cards()[0]);
-    expect(texts()).toEqual(["**项目 A的需求有 2 件有变化**\n- [《导出》](https://demo.example.test/stories/S-1)：有了提醒「停太久」\n- [《开票》](https://demo.example.test/stories/S-2)：已上线"]);
+    expect(texts()).toEqual(["**「项目 A」的需求有 2 件有变化**\n- [《导出》](https://demo.example.test/stories/S-1)：有了提醒「停太久」\n- [《开票》](https://demo.example.test/stories/S-2)：已上线"]);
     for (const h of [12, 15]) { at(21, h); await read(); await pushRound(app); }
     expect(sent).toHaveLength(1);
   });
