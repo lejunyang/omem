@@ -13,6 +13,8 @@ import SideSheet from "../../../ui/SideSheet.vue";
 import Skeleton from "../../../ui/Skeleton.vue";
 import UiSegmented from "../../../ui/UiSegmented.vue";
 import UiSelect from "../../../ui/UiSelect.vue";
+import RequestBody from "../../erasure/components/RequestBody.vue";
+import { ERASE_KIND } from "../../erasure/lib/erasure";
 import OutlineProposal from "../../wiki/components/outline/OutlineProposal.vue";
 import { OUTLINE_KIND } from "../../wiki/lib/outline";
 
@@ -74,8 +76,8 @@ const me = computed(() => state.me?.id);
 const spaceName = (id: string) => state.spaces.find((s) => s.id === id)?.name ?? id;
 const label = computed(() => kindLabel(kinds.value, props.target.kind));
 const files = computed(() => diffFiles(detail.value?.diff ?? []));
-const sideable = computed(() => splitFits.value && files.value.some((f) => f.status === "changed"));
-const width = computed(() => (diffLayout.value === "split" && sideable.value ? 1180 : 860));
+const sideable = computed(() => !erases.value && splitFits.value && files.value.some((f) => f.status === "changed"));
+const width = computed(() => (erases.value ? 640 : diffLayout.value === "split" && sideable.value ? 1180 : 860));
 const due = computed(() => (p.value ? deadline(p.value, Date.now(), !!detail.value?.actions.includes("undo")) : null));
 const draft = computed(() => p.value?.state === "draft");
 const own = computed(() => !!p.value && p.value.origin.userId === me.value);
@@ -87,9 +89,11 @@ const readonly = computed(() => {
   return "你只能查看这条提议：决定权不在你这里，或者你已经不在当时的决定名单里。";
 });
 /** On a draft, withdrawing is dropping it. */
-const actionText = (a: ProposalAction) => (a === "withdraw" && draft.value ? "放弃草稿" : a === "adopt" && outline.value?.said ? "按改过的采纳" : ACTION[a]);
+const actionText = (a: ProposalAction) => (erases.value && a === "adopt" ? "同意删除" : erases.value && a === "reject" ? "不同意" : a === "withdraw" && draft.value ? "放弃草稿" : a === "adopt" && outline.value?.said ? "按改过的采纳" : ACTION[a]);
 /** A Wiki outline is read and edited as cards instead of a diff; adopting sends what the decider changed. */
 const outline = ref<InstanceType<typeof OutlineProposal>>();
+/** “申请删除”: adopting deletes something, so its buttons and notes say so, and saying no takes a reason. */
+const erases = computed(() => props.target.kind === ERASE_KIND);
 async function close() {
   if (outline.value?.said && !(await confirmDialog("改过的提纲还没采纳，关掉就丢了", { okText: "不要了，关掉", danger: true }))) return;
   emit("close");
@@ -98,6 +102,7 @@ const decidedLine = computed(() => {
   const x = p.value;
   if (!x?.decided) return "";
   const who = x.decided.by === me.value ? "你" : "有权决定的人";
+  if (erases.value) return `${who}在 ${fmtTime(x.decided.at)} ${x.state === "applied" ? "同意删除" : "没有同意删除"}`;
   return `${who}在 ${fmtTime(x.decided.at)} ${x.state === "applied" ? "采纳" : x.state === "rejected" ? "没有采纳" : "处理"}了它`;
 });
 const settledLine = computed(() => {
@@ -128,6 +133,8 @@ const results = computed(() => (p.value?.resultRefs ?? []).map((r) => {
   if (kind === "item") return { text: "事项", to: `/items/${id}` };
   if (kind === "src" || kind === "mem") return { text: "", cite: `[${kind === "src" ? "材料" : "记忆"}](${r})` };
   if (kind === "skill") return { text: `技能 ${id}`, to: "" };
+  // Whoever agreed carried it out: the receipt and taking it back are theirs.
+  if (kind === "erasure") return p.value?.decided?.by === me.value ? { text: "这次删除的回执，还能反悔时在那里反悔", to: `/account?section=mine&tab=log&erasure=${encodeURIComponent(id)}` } : { text: "已经删掉了", to: "" };
   return { text: r, to: "" };
 }));
 
@@ -168,7 +175,14 @@ async function act(a: ProposalAction) {
   const edits = a === "adopt" ? outline.value?.take() : {};
   if (edits === false) return;
   let note = "";
-  if (a === "reject") {
+  if (erases.value && (a === "adopt" || a === "reject")) {
+    const r = await promptDialog(a === "adopt" ? "同意删除？" : "不同意删除？", a === "adopt"
+      ? { message: "按你的权限删掉：马上读不到，24 小时后擦掉，在这之前你可以在“我的资料 → 记录”里反悔。可以写一句，会告诉申请的人。", placeholder: "可以不写", okText: "同意，删掉", danger: true }
+      : { message: "写一句为什么，会告诉申请的人。", placeholder: "比如：这份是项目分工，要留着", okText: "不同意" });
+    if (r === null) return;
+    note = r.trim();
+    if (a === "reject" && !note) return toast("不同意要写原因，会告诉申请的人", "error");
+  } else if (a === "reject") {
     const r = await promptDialog("不采纳这条提议？", { message: "可以写一句原因，会转告提议人；不写也行。", placeholder: "比如：团队里已经有同样的约定", okText: "不采纳" });
     if (r === null) return;
     note = r.trim();
@@ -185,7 +199,7 @@ async function act(a: ProposalAction) {
   await run(a, async () => {
     if (a === "adopt" || a === "reject") await post(`${base()}/decide`, { ...body, action: a });
     else await post(`${base()}/${a}`, body);
-    toast(a === "adopt" ? "已采纳" : a === "reject" ? "已不采纳，告诉了提议人" : a === "withdraw" ? (draft.value ? "已放弃草稿" : "已撤回") : "已撤销", "ok");
+    toast(erases.value && a === "adopt" ? "已经读不到了，24 小时内能反悔" : erases.value && a === "reject" ? "没有同意，告诉了申请的人" : a === "adopt" ? "已采纳" : a === "reject" ? "已不采纳，告诉了提议人" : a === "withdraw" ? (draft.value ? "已放弃草稿" : "已撤回") : "已撤销", "ok");
   });
 }
 async function run(what: ProposalAction | "submit", step: () => Promise<void>) {
@@ -278,6 +292,7 @@ async function run(what: ProposalAction | "submit", step: () => Promise<void>) {
       </div>
 
       <OutlineProposal v-if="p.ref.kind === OUTLINE_KIND" :key="p.version" ref="outline" :proposal="p" :editable="detail.actions.includes('adopt')" />
+      <RequestBody v-else-if="erases" :rows="detail.diff" />
       <ChangeBlocks v-else-if="files.length" :files="files" :sides="['现在的', '提议的']" />
       <p v-else class="muted small">这条提议没有可以对照的正文{{ p.ref.kind === "profile.change" ? "：档案的正文只给本人看" : "" }}。</p>
 
@@ -303,7 +318,7 @@ async function run(what: ProposalAction | "submit", step: () => Promise<void>) {
       </section>
 
       <section v-if="results.length" class="part">
-        <h2 class="section-title">采纳的成果</h2>
+        <h2 class="section-title">{{ erases ? "删除" : "采纳的成果" }}</h2>
         <p class="links small">
           <template v-for="(r, i) in results" :key="i">
             <RichText v-if="r.cite" :text="r.cite" />

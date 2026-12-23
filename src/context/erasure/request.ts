@@ -5,6 +5,7 @@ import { findUser, personalSpaceId, userName } from "../../core/users.ts";
 import { HttpError, json, newId, now } from "../../core/util.ts";
 import { channelErasures, erasureOf } from "../../kernel/channels/erasure-points.ts";
 import { decisionMakers, type Decision } from "../../kernel/identity/decisions.ts";
+import { decidedNote } from "../../kernel/proposals/asks.ts";
 import { listVisibleProposals, readProposalDetail } from "../../kernel/proposals/service.ts";
 import type { Level, Proposal, ProposalKind } from "../../kernel/proposals/types.ts";
 import { canonicalSourceId } from "../sources/links/duplicates.ts";
@@ -86,11 +87,11 @@ export const eraseRequestProposalKind: ProposalKind = {
   /** What it would take, by count: the person asking opens this too, and what was written from it is not theirs to see. */
   async preview(app, p) {
     const c = changeOf(p), s = one<{ title: string; name: string; deleted_at: string | null }>(app.db, "select s.title, p.name, s.deleted_at from sources s join spaces p on p.id = s.space_id where s.id = ?", c.sourceId)!;
-    const reason = { label: "理由", before: null, after: c.reason };
-    if (s.deleted_at) return [{ label: "材料", before: null, after: "已经删掉了" }, reason];
+    const note = decidedNote(app, p), reason = [{ label: "理由", before: null, after: c.reason }, ...(note ? [{ label: "答复", before: null, after: note }] : [])];
+    if (s.deleted_at) return [{ label: "材料", before: null, after: "已经删掉了" }, ...reason];
     const [by] = decisionMakers(app, decisionOf(p)), impact = by && describe(app, by, makePlan(app, by, c.scope));
-    return [{ label: "材料", before: `「${s.title}」（${s.name}）${c.chat ? `的 ${said(c.lines)}` : ""}`, after: null }, reason,
-      ...(impact ? [{ label: "会影响", before: null, after: `只靠它写的 ${impact.only.length} 处一起删；还有别的依据的 ${impact.shared.length} 处去掉它以后重写` }] : [])];
+    return [{ label: "材料", before: `「${s.title}」（${s.name}）${c.chat ? `的 ${said(c.lines)}` : ""}`, after: null }, ...reason,
+      ...(impact && p.state === "pending" ? [{ label: "会影响", before: null, after: `只靠它写的 ${impact.only.length} 处一起删；还有别的依据的 ${impact.shared.length} 处去掉它以后重写` }] : [])];
   },
   async adopt(app, p, caller) {
     const e = confirm(app, caller.userId, { scope: changeOf(p).scope, reason: `${userName(app, p.origin.userId!)}申请：${changeOf(p).reason}` });

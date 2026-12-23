@@ -5,6 +5,7 @@ import type { App } from "../../core/app.ts";
 import { all, one, run, stmt } from "../../core/db.ts";
 import { json, now } from "../../core/util.ts";
 import type { ErasureHold } from "../../kernel/channels/erasure-points.ts";
+import { parsePage } from "../wiki/pages/storage.ts";
 
 /**
  * Hiding what is deleted changes it where it is, so that no reader needs to know: the text is gone from its row and what
@@ -96,6 +97,7 @@ export const dropHeld = (app: App, erasureId: string) => run(app.db, "delete fro
 /** The title or subject of something hidden, for the person who deleted it, while it can still be taken back. */
 export function heldTitles(app: App, erasureId: string): Map<string, string> {
   const out = new Map<string, string>();
+  for (const r of all<{ tbl: string; data: string }>(app.db, "select tbl, data from erasure_held where erasure_id = ? and op = 'page'", erasureId)) out.set(r.tbl, parsePage((JSON.parse(r.data) as HeldPage).raw).meta.title);
   for (const r of all<{ tbl: string; data: string }>(app.db, "select tbl, data from erasure_held where erasure_id = ? and op = 'patch' and tbl in ('sources', 'memories', 'items') order by seq", erasureId)) {
     const p = json<Patched>(r.data, { keys: [], columns: [], rows: [] });
     const column = p.keys.length + p.columns.findIndex((c) => c === "title" || c === "subject");
