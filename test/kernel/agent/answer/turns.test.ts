@@ -147,7 +147,10 @@ describe("对话里的回答方式", () => {
     const t = thread();
     await turn(t.id, "第一句", { userId: "owner" });
     saveAnswer(app, "templates", "answer", { name: "问答", description: "短一点", first: "直接回答", fold: [], limits: {}, checks: [], body: "只写三句话。" });
+    // 折叠里怎么排是各份模板共用的；没有要折叠的就不讲。
+    expect(seen.at(-1)!.system).toContain("一类一个加粗小标题");
     const next = await turn(t.id, "第二句", { userId: "owner" });
+    expect(next.message).not.toContain("一类一个加粗小标题");
     expect(next.message).toContain("消息模板换了");
     expect(next.message).toContain("只写三句话。");
     expect((await turn(t.id, "第三句", { userId: "owner" })).message).not.toContain("只写三句话。");
