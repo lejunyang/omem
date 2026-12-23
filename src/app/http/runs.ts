@@ -13,7 +13,7 @@ import { runCards } from "../../kernel/asks/run-cards.ts";
 import { interimMessages } from "../../loops/chat/live-progress.ts";
 import { canReadConversation, OWNER } from "../../core/users.ts";
 import { runKeptFrom, runWrites, visibleRunEvent, writeVisible } from "../../kernel/agent/run/run-writes.ts";
-import { runChecks } from "../../kernel/agent/answer/check/store.ts";
+import { checksOfRun } from "../../kernel/agent/answer/check/outputs.ts";
 import { itemsOfRun } from "../../context/items/work/materials.ts";
 import { q, who } from "../../kernel/http/request.ts";
 
@@ -137,7 +137,7 @@ export function registerRunRoutes(server: FastifyInstance, app: App) {
     const { id } = req.params as { id: string }, me = who(req);
     if (runKeptFrom(app, me, id)) throw new HttpError(403, "这次运行用到了别人设成仅私下的内容，写了什么只有他自己能看");
     const all = hasAllSpaces(app, me);
-    return { checks: runChecks(app, id).filter(c => all || c.output === "answer") };
+    return { checks: checksOfRun(app, id).filter(c => all || c.output === "answer") };
   });
   // The owner read the follow-up and says the label is wrong (agents/reply-outcomes.ts).
   server.post("/api/runs/:id/reply-outcome", async (req) => {
