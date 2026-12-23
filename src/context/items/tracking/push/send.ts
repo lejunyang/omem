@@ -5,6 +5,7 @@ import { selfAssist } from "../../../../kernel/identity/member-assist.ts";
 import { audit } from "../../../../kernel/identity/permissions.ts";
 import { privatelyHeld } from "../../../../kernel/identity/visibility/private.ts";
 import { askable, askedSoFar, groupText, lookBack, sayInGroup, talkingHours } from "../../members/ask-people.ts";
+import { waitsOf } from "../plan/store.ts";
 import { CHANNEL } from "../report-chats.ts";
 import { trackingOf } from "../settings.ts";
 import { keptFacts } from "../signals/facts.ts";
@@ -30,8 +31,9 @@ function stopped(app: App, p: Post, at: Date) {
   if (!talkingHours(app, at)) return "现在不是工作日的 10 点到 19 点";
   if (p.kind !== "hello" && !push[p.kind].on) return "这种推送已经关掉了";
   if ((p.kind === "status" || p.kind === "change") && report.chatId !== p.chatId) return "推送的群换过了";
-  // 整体状态说到的是拟的时候列进去的每一件。
-  if (privatelyHeld(app, "item", [...p.items.map(i => i.itemId), ...Object.keys(p.snapshot.columns ?? {})]).size) return "里面有一件改成了仅私下";
+  // 整体状态说到的是拟的时候列进去的每一件；“上游刚完成”里写着上游的名字。
+  const upstream = waitsOf(app, p.items.flatMap(i => (i.key.startsWith("upstream:") ? i.itemId : []))).map(l => l.waitsFor);
+  if (privatelyHeld(app, "item", [...p.items.map(i => i.itemId), ...upstream, ...Object.keys(p.snapshot.columns ?? {})]).size) return "里面有一件改成了仅私下";
   if (!roomIn(app, p, todayIn(app, at), false, p.id)) return p.kind === "change" ? `这个群今天已经发过 ${PER_REPORT_CHAT} 条变化` : `这个群今天已经说过 ${PER_NEED_GROUP} 条了`;
   return null;
 }

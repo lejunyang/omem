@@ -105,7 +105,7 @@
       "files": {}
     },
     "dynamic": {
-      "count": 767,
+      "count": 771,
       "files": {
         "src/adapters/channels/lark/board-lark-read.ts": 1,
         "src/adapters/channels/lark/bot/lark-actions.ts": 1,
@@ -165,6 +165,9 @@
         "src/context/items/store.ts": 2,
         "src/context/items/today.ts": 1,
         "src/context/items/tools/list.ts": 1,
+        "src/context/items/tracking/plan/board.ts": 1,
+        "src/context/items/tracking/plan/store.ts": 2,
+        "src/context/items/tracking/plan/view.ts": 1,
         "src/context/items/tree.ts": 2,
         "src/context/items/work/auto-cases.ts": 1,
         "src/context/items/work/auto.ts": 4,

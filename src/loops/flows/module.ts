@@ -89,6 +89,8 @@ export const flowsModule: ModuleManifest = {
       (await import("./requests/tickets.ts")).sweepTickets(app);
       // 单子变了、绑了新群的，机器人当轮去看要不要进。
       await (await import("../../context/items/tracking/groups/join.ts")).joinRound(app).catch(e => console.warn("[omem] 需求群没有看完", e));
+      // 外部单子上写着的先后、计划的日期、里程碑到了没有：提醒的事实里带着在等哪一件，所以在它前面。
+      await import("../../context/items/tracking/plan/milestones.ts").then(m => m.planRound(app)).catch(e => console.warn("[omem] 先后和里程碑没有看完", e));
       // 刚读到的加上过去的时间，各件需求现在有哪些提醒；一句话的标准要问模型，不等它。
       void import("../../context/items/tracking/signals/round.ts").then(m => m.signalRound(app)).catch(e => console.warn("[omem] 需求的提醒没有算完", e));
     },

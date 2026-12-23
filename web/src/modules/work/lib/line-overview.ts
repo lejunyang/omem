@@ -7,6 +7,8 @@ export type OverviewPerson = { userId: string; name: string; open: number; stall
 export type OverviewItem = {
   id: string; title: string; ownerId: string; status: string; kind: string; dueAt: string | null; waitingOn: string | null;
   lastProgressAt: string; stalledDays: number; blockedBy: string | null;
+  /** 先后关系上还在等的几件，各等了几个工作日。 */
+  waitsFor?: { id: string; title: string; days: number }[];
 };
 /** `itemIds`: the ones the reader may open; `hidden`: how many more. */
 export type OverviewWait = { from: string; to: string; itemIds: string[]; hidden?: number };

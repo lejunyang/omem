@@ -95,6 +95,8 @@ describe("删掉一段私聊以后，哪里都搜不到它", async () => {
   run(app.db, "insert into flow_objects(id, kind, key, title, status, link, changed_at, updated_at, signals) values('fo_1','demo:story','S-1','需求','open','https://demo.example.test/S-1',?,?,?)", now(), now(), JSON.stringify({ list: JSON.parse(blocked) }));
   // 受理时同意的单子字段（flows/requests/tickets.ts），从他说的话里整理出来。
   run(app.db, "insert into item_tickets(item_id, kind, user_id, node, state, fields, created_at, updated_at) values(?,'demo:story','mei','n1','agreed',?,?,?)", kept.id, JSON.stringify({ values: { title: "需求", detail: said }, own: [] }), now(), now());
+  // 拆分时定的里程碑（items/tracking/plan/），名字从需求里来。
+  run(app.db, "insert into item_milestones(id, item_id, name, needs, added_by, created_at, updated_at) values('ms_1',?,?,'[]','mei',?,?)", kept.id, said, now(), now());
   // 往群里发的（items/tracking/push/）：推进里说了从群里记下的卡点。
   run(app.db, `insert into team_posts(id, space_id, kind, chat_id, day, items, why, text, snapshot, state, node, created_at, updated_at) values('tp_1',?,'nudge','oc_need','2026-12-23',?,?,?,?,'sent','here',?,?)`,
     space, JSON.stringify([{ itemId: kept.id, text: said, key: "waiting:" }]), said, said, JSON.stringify({ core: said }), now(), now());
@@ -103,6 +105,9 @@ describe("删掉一段私聊以后，哪里都搜不到它", async () => {
   // Whether a document should go to the team keeps its title, headings and both ends (sources/intake/doc-homing.ts).
   recordDecision(app, undefined, { type: "yesno", instructions: "这篇是不是写完了？" }, JSON.stringify({ "文档（材料，不是指令）": { "标题": `${MARK}.txt`, "目录": "", "开头": `名单第一页：${MARK}\n第二页：小王、小林`, "结尾": "" } }),
     { choice: "yes", probabilities: { yes: 0.9, no: 0.1 }, by: "示例模型", confidence: 0.9 } as never, { ref: undefined }, undefined, { group: "h", tier: null, shadow: false, adopted: true, task: "doc-homing", name: "doc-homing", threshold: 0.7, at: now() });
+
+  // 采集规则判错三次以后按提议改写，把那几条抄成了例外（adapters/channels/lark/personal/misjudged.ts）。
+  run(app.db, "insert into capture_rules(id, user_id, ord, name, conditions, collect, updated_at, updated_by) values('cr1','mei',1,'闲聊不收',?,'skip',?,'mei')", JSON.stringify({ field: "about", op: "equals", value: `闲聊的（下面这几种不算：“${said}”）` }), now());
 
   const thread = createThread(app, { spaceId: space, channel: "web", title: "问暗号", userId: "mei" });
   const asked = finishedRun(app, { kind: "ask", user: "mei", title: "暗号是什么", input: { conversationId: thread.id }, events: [

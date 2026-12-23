@@ -13,7 +13,8 @@ import { getItem } from "../../store.ts";
 import { groupsOf } from "../groups/find.ts";
 import { matchChoices, peopleMatcher, type Matcher } from "../people.ts";
 import { trackingOf } from "../settings.ts";
-import { keptFacts } from "../signals/facts.ts";
+import { justFreed } from "../plan/links.ts";
+import { keptFacts, ownerOf } from "../signals/facts.ts";
 import { activeSignals, type Signal } from "../signals/store.ts";
 import { hereSince } from "./here.ts";
 import { addPost, mine, nudgesSince, setPost, todayIn } from "./posts.ts";
@@ -24,9 +25,9 @@ import { dayText, factsOf } from "./words.ts";
 import type { ObjectLine, OverviewRow } from "../overview.ts";
 
 /**
- * 推进（docs/v2/loops/team-tracking.md 5.2）：在需求自己的群里找一个人说一件事。每个工作日看一次，看两种：团队勾过的提醒，
- * 找提醒里写的人；在等别人的，找被等的那个。每天问进度（members/team-line-ask.ts）是第三种，由巡检拿出要问谁，从同一处
- * （members/ask-people.ts）问，这里只接它要给人看的。“上游刚完成”要等第 4 节的先后关系，做了以后也从 `wantedIn` 拿出来。
+ * 推进（docs/v2/loops/team-tracking.md 5.2）：在需求自己的群里找一个人说一件事。每个工作日看一次，看三种：团队勾过的提醒，
+ * 找提醒里写的人；在等别人的，找被等的那个；要等的那几件刚做完（../plan/links.ts），找它自己的负责人。每天问进度
+ * （members/team-line-ask.ts）是第四种，由巡检拿出要问谁，从同一处（members/ask-people.ts）问，这里只接它要给人看的。
  */
 const TONE = { danger: 0, warn: 1, info: 2 };
 /** 没处找的一件：没有群、他不在群里、单子上的人还没对应到成员。 */
@@ -55,7 +56,9 @@ export function wantedIn(app: App, spaceId: string, at: Date): { due: Due[]; stu
   const signals = new Map<string, Signal[]>();
   // 单子现在读不到的，提醒凭的是旧数据，不拿它去找人。
   for (const s of activeSignals(app, spaceId)) if (!s.asOf && nudge.signals.includes(s.signal.key)) signals.set(s.itemId, [...(signals.get(s.itemId) ?? []), s.signal]);
-  for (const { row, ticket } of ticketsIn(app, spaceId, at).tickets) {
+  const { tickets } = ticketsIn(app, spaceId, at), freed = justFreed(app, [...kept.keys()], at);
+  const ready = (titles: string[]) => (titles.length ? `${titles.map(t => `《${t}》`).join("")}做完了` : "要等的都做完了");
+  for (const { row, ticket } of tickets) {
     const id = row.item.id, k = kept.get(id);
     // 今天已经有人说过进展的不再问。
     if (!k || ticket.final || ticket.unreadable || zonedParts(k.lastProgressAt, app.config.timezone).date === today) continue;
@@ -76,6 +79,10 @@ export function wantedIn(app: App, spaceId: string, at: Date): { due: Due[]; stu
       const story = notes.length && !w.reason ? [`需求《${title}》在等他`, f.stages && `现在在${f.stages}`, dates, ...notes].filter(Boolean) : [];
       add(userId, 0, `waiting:${w.on}:${w.reason}`, `《${title}》在等你${w.reason ? `：${w.reason}` : ""}${dates ? `，${dates}` : ""}。今天能给吗？`, story);
     }
+    // 上游刚完成，他还没动过。
+    const free = freed.get(id), [owner] = free && free.since > k.lastProgressAt ? ownerOf(row) : [];
+    if (owner?.userId) add(owner.userId, 1, `upstream:${free!.since}`, `${ready(free!.titles)}，《${title}》可以开始了，今天能接上吗？`, []);
+    else if (owner) stuck.push({ itemId: id, who: owner.name, why: "还没对应到成员" });
     // 有提醒：同一个人的几条提醒合着说。
     const bySignal = new Map<string, Signal[]>();
     for (const s of signals.get(id) ?? []) for (const p of s.people) {
@@ -84,17 +91,23 @@ export function wantedIn(app: App, spaceId: string, at: Date): { due: Due[]; stu
     }
     for (const [userId, list] of bySignal) {
       const names = list.map(s => `「${s.label}」`).join(""), now = [f.stages && `现在在${f.stages}`, dates].filter(Boolean).join("，");
-      add(userId, 1 + Math.min(...list.map(s => TONE[s.tone])), `signal:${list.map(s => `${s.key}@${s.since}`).sort().join(",")}`, `《${title}》${now ? `${now}，` : ""}有提醒${names}。现在怎么样了，还差什么？`,
+      add(userId, 2 + Math.min(...list.map(s => TONE[s.tone])), `signal:${list.map(s => `${s.key}@${s.since}`).sort().join(",")}`, `《${title}》${now ? `${now}，` : ""}有提醒${names}。现在怎么样了，还差什么？`,
         notes.length ? [`需求《${title}》有提醒${names}`, now, ...notes].filter(Boolean) : []);
     }
   }
-  // 共同的线下面的事，记下了在等线上的谁。
+  // 共同的线下面的事，记下了在等线上的谁，或者要等的刚做完。
   for (const line of openSharedLines(app, Number.MAX_SAFE_INTEGER).filter(l => l.spaceId === spaceId))
     for (const i of teamLineProgressItems(app, line, at.getTime(), app.config.work.teamLines.stallDays)) {
-      if (!i.blockedBy || i.blockedBy === i.ownerId || due.some(d => d.itemId === i.id) || zonedParts(i.lastProgressAt, app.config.timezone).date === today) continue;
-      const notes = openNotes(app, spaceId, i.id);
-      due.push({ itemId: i.id, title: i.title, userId: i.blockedBy, spaceId, lineId: line.id, chats: i.chatId ? [i.chatId] : [], key: `waiting:${i.waitingOn}:`, lastProgressAt: i.lastProgressAt, privately: false, order: 0,
-        question: `「${i.title}」${nameForOthers(app, i.ownerId)}在等你，今天能给吗？`, story: notes.length ? [`${nameForOthers(app, i.ownerId)}的「${i.title}」在等他`, ...notes] : [] });
+      if (due.some(d => d.itemId === i.id) || zonedParts(i.lastProgressAt, app.config.timezone).date === today) continue;
+      const base = { itemId: i.id, title: i.title, spaceId, lineId: line.id, chats: i.chatId ? [i.chatId] : [], lastProgressAt: i.lastProgressAt, privately: false };
+      if (i.blockedBy && i.blockedBy !== i.ownerId) {
+        const notes = openNotes(app, spaceId, i.id);
+        due.push({ ...base, userId: i.blockedBy, key: `waiting:${i.waitingOn}:`, order: 0,
+          question: `「${i.title}」${nameForOthers(app, i.ownerId)}在等你，今天能给吗？`, story: notes.length ? [`${nameForOthers(app, i.ownerId)}的「${i.title}」在等他`, ...notes] : [] });
+        continue;
+      }
+      const free = freed.get(i.id);
+      if (free && free.since > i.lastProgressAt && i.ownerId !== line.userId) due.push({ ...base, userId: i.ownerId, key: `upstream:${free.since}`, order: 1, question: `${ready(free.titles)}，「${i.title}」可以开始了，今天能接上吗？`, story: [] });
     }
   return { due: due.sort((a, b) => a.order - b.order).map(({ order: _, ...d }) => d), stuck };
 }
@@ -140,4 +153,4 @@ extend("tracking", "groupNudges", {
     addPost(app, { spaceId, kind: "nudge", chatId, day, why: whyOf(items), text: groupText(items), items: items.map(i => ({ itemId: i.itemId, userId, text: i.question, key: i.key, title: i.title, lineId: i.lineId, runId })) });
   },
 });
-const whyOf = (items: Wanted[]) => [...new Set(items.map(i => (i.key.startsWith("waiting:") ? "有人在等他" : i.key.startsWith("signal:") ? "需求上有提醒" : "很久没有进展，或者快到期了")))].join("；");
+const whyOf = (items: Wanted[]) => [...new Set(items.map(i => (i.key.startsWith("waiting:") ? "有人在等他" : i.key.startsWith("upstream:") ? "他要等的刚做完" : i.key.startsWith("signal:") ? "需求上有提醒" : "很久没有进展，或者快到期了")))].join("；");

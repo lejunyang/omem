@@ -49,6 +49,7 @@ type ImportOpts = {
   /** Automatic capture: what the person said about their documents (lark-doc-filter.ts docRules). One left out is not read or followed, one left out for what it says is not stored (LeftOut). */
   skip?: CaptureFilter["skip"];
   scope?: CaptureFilter["scope"];
+  judge?: CaptureFilter["judge"];
   /** Docs this whole import may still read (`docMaxPerImport`), shared down the chain. */
   budget?: { left: number };
 };
@@ -193,7 +194,7 @@ export async function importLarkDocument(app: App, spaceId: string, input: strin
     if (opts.skip && (await opts.skip(link.url).catch(() => null))) continue;
     budget.left--;
     try {
-      const r = await importLarkDocument(app, spaceId, link.url, { depth: depth - 1, chain, unreadable, budget, archive: opts.archive, skip: opts.skip, scope: opts.scope });
+      const r = await importLarkDocument(app, spaceId, link.url, { depth: depth - 1, chain, unreadable, budget, archive: opts.archive, skip: opts.skip, scope: opts.scope, judge: opts.judge });
       const row = one<{ title: string }>(app.db, "select title from sources where id = ?", r.id);
       local.set(link.url, { id: r.id, title: row?.title ?? link.title });
       if (r.status !== "unchanged") related.push(r.id);
@@ -244,13 +245,14 @@ export async function importLarkDocument(app: App, spaceId: string, input: strin
       return { id: copy.id, status: "unchanged" as const, related: [...new Set(related)], missing: [] };
     }
   }
-  const r = await materialIntake().bringIn(app, { archive: opts.archive, spaceId, kind: "doc", uri, title: doc.title, text, meta }, { userId: reader });
+  const r = await materialIntake().bringIn(app, { archive: opts.archive, spaceId, kind: "doc", uri, title: doc.title, text, meta }, { userId: reader, ...(opts.judge ? { judge: (seen, to) => opts.judge!(uri, seen, to) } : {}) });
   if (r.status === "unchanged") {
     run(app.db, "update sources set meta = ? where id = ?", JSON.stringify({ ...meta, ...materialIntake().keptMarks(one<{ meta: string }>(app.db, "select meta from sources where id = ?", r.id)?.meta ?? "") }), r.id);
     catalogSourceChanged(app, r.id);
   }
   if (wiki) linkWikiSource(app, wiki.nodeToken, r.id);
-  if (redirected) noteKbRoute(app, r.id, asked, uri, redirected);
+  // A sentence of theirs may have kept it with them instead.
+  if (redirected && one(app.db, "select 1 from sources where id = ? and space_id = ?", r.id, redirected.space)) noteKbRoute(app, r.id, asked, uri, redirected);
   if (missing.length && !acting?.ruleId) {
     const fresh = recordMissing(app, acting?.userId ?? OWNER, spaceId, r.id, doc.title, missing);
     if (!acting) unreadable.push(...fresh);

@@ -34,6 +34,8 @@ const TRACES: Trace[] = [
   { table: "notifications", key: ["id"], text: ["title", "body", "context"], user: "t.user_id", at: "at" },
   { table: "asks", key: ["id"], text: ["question", "options", "args", "context", "answer", "result", "value", "draft"], user: "t.user_id", run: "run_id", at: "created_at" },
   { table: "proposals", key: ["kind", "id"], text: ["title", "change", "evidence", "decision"], at: "created_at" },
+  // A rule written another way after it was judged wrong says of which messages (adapters/channels/lark/personal/misjudged.ts).
+  { table: "capture_rules", key: ["id"], text: ["conditions"], user: "t.user_id", at: "updated_at" },
   { table: "shares", key: ["id"], text: ["title", "items"], user: "t.user_id", run: "run_id", at: "created_at" },
   { table: "source_moves", key: ["id"], text: ["reason", "detail"], at: "at" },
   { table: "item_events", key: ["id"], text: ["text"], user: "(select i.user_id from items i where i.id = t.item_id)", run: "run_id", at: "at" },
@@ -81,6 +83,8 @@ const TRACES: Trace[] = [
   { table: "flow_objects", key: ["id"], text: ["signals"], at: "updated_at" },
   // What a ticket was agreed to say (loops/flows/requests/tickets.ts), out of what its requester told the assistant.
   { table: "item_tickets", key: ["item_id", "kind"], text: ["fields"], user: "t.user_id", run: "run_id", at: "updated_at" },
+  // A milestone's name (items/tracking/plan/) may come from the requirement a breakdown was read out of.
+  { table: "item_milestones", key: ["id"], text: ["name"], user: "(select i.user_id from items i where i.id = t.item_id)", at: "created_at" },
   // What went (or waits to go) into a group (items/tracking/push/): a nudge may tell a blocker noted from a chat.
   { table: "team_posts", key: ["id"], text: ["items", "why", "text", "snapshot"], at: "created_at" },
 ];

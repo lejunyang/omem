@@ -4,6 +4,7 @@ import { all, one, run } from "../../../core/db.ts";
 import { findSpace } from "../../../core/spaces.ts";
 import { findUser, listUsers, nameForOthers, OWNER } from "../../../core/users.ts";
 import { HttpError, json, now, truncate } from "../../../core/util.ts";
+import { extend } from "../../../kernel/modules/extension-points.ts";
 import { CHANGE_TYPES } from "../changes/change-step-store.ts";
 import { addItemEvent, findItem, isClosed, type Item } from "../store.ts";
 
@@ -127,6 +128,8 @@ export function followedLines(app: App, userId: string, limit = 100): string[] {
 /** Who decides for the line: its 主人, or its 代理负责人. For an item that is no line of several people, only its person. */
 export const leadsLine = (app: App, item: Pick<Item, "id" | "userId">, actor: string) => actor === item.userId ||
   !!one(app.db, "select 1 from item_people where item_id = ? and user_id = ? and steward = 1", item.id, actor);
+// The same, as a list: who a decision about the line goes to (kernel/identity/decisions.ts).
+extend("lines", "lineLeaders", (app, lineId) => linePeople(app, lineId).filter(p => p.owner || p.steward).map(p => p.userId));
 /** Who may add people to the line and change theirs: whoever leads it and the owner. */
 export const managesLine = (app: App, line: Pick<Item, "id" | "userId">, actor: string) => actor === OWNER || leadsLine(app, line, actor);
 

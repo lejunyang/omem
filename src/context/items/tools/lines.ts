@@ -45,6 +45,7 @@ export function registerWorkLineTools() {
         text += "\n" + [
           `- ${item.id} [${item.kind}/${item.status}] ${item.title}`,
           `${names.get(item.ownerId)}${waiting ? `在等${waiting}` : ""}`,
+          item.waitsFor && `先等${item.waitsFor.map(w => `「${w.title}」${w.days} 个工作日`).join("、")}`,
           `最近进展 ${stamp(item.lastProgressAt)}`,
           item.stalledDays && `卡住 ${item.stalledDays} 天`,
           item.dueAt && `截止 ${stamp(item.dueAt)}`,

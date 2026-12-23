@@ -286,6 +286,13 @@ export function reopenLine(app: App, id: string, by: string) {
   return upsertItem(app, id, { status: "open", note: "本人重新打开了这条线" }, "user");
 }
 
+/** 并回一件事项的线（tracking/plan/upgrade.ts）：事情没有完，不写收尾小结，也不算进“什么时候算结束”的例子。 */
+const folded = new Set<string>();
+export function closeFolded(app: App, id: string, reason: string) {
+  ending.set(id, reason); folded.add(id);
+  try { return upsertItem(app, id, { status: "cancelled", note: reason }, "user"); } finally { ending.delete(id); folded.delete(id); }
+}
+
 type Paused = { context: string | null; note: string; metrics: string[]; change: string | null };
 const ENDED_NOTE = "这条线结束了";
 
@@ -306,9 +313,10 @@ function lineClosed(app: App, before: Item, after: Item, actor: "agent" | "user"
   for (const a of all<{ id: string }>(app.db, "select id from asks where status = 'pending' and json_extract(context, '$.handler') = 'line-end' and json_extract(context, '$.lineId') = ?", after.id)) cancelAsk(app, a.id, "这条线已经结束了");
   const reason = ending.get(after.id) ?? "";
   const cancelled = after.status === "cancelled";
-  if (actor === "user") recordOutcome(app, before, cancelled ? "owner-cancelled" : "owner-ended", "user", reason);
+  if (actor === "user" && !folded.has(after.id)) recordOutcome(app, before, cancelled ? "owner-cancelled" : "owner-ended", "user", reason);
   paused.change = addChange(app, { itemId: after.id, type: "resolved", origin: "line", summary: `结束：${reason || (actor === "user" ? (cancelled ? "本人放弃了这条线" : "本人结束了这条线") : cancelled ? "取消了" : "标了完成")}` });
   setKv(app, PAUSED(after.id), JSON.stringify(paused));
+  if (folded.has(after.id)) return;
   if (after.kind === "line" || descendantIds(app, after.id).length || one(app.db, "select 1 from item_flows where item_id = ?", after.id)) queueWrapUp(app, after);
 }
 

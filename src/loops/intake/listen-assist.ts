@@ -10,7 +10,9 @@ import { stepBrief } from "../../context/items/changes/change-step-store.ts";
 import { lineEndCases, md } from "../../context/items/changes/lifecycle.ts";
 import { declinedNext, nextOf } from "../../context/items/work/lines.ts";
 import { materialsBrief } from "../../context/items/work/materials.ts";
-import { getItem, type Item } from "../../context/items/store.ts";
+import { getItem, isClosed, type Item } from "../../context/items/store.ts";
+import { openWaits, type Waiting } from "../../context/items/tracking/plan/store.ts";
+import { milestoneLines } from "../../context/items/tracking/plan/view.ts";
 import { descendantIds } from "../../context/items/tree.ts";
 import { metricLessons } from "../../context/metrics/metrics.ts";
 import { accountProblem, byHandRunInput, mayLookAtShared, mayRunRoutine, routineRunInput, sharedBackend, sharedLookInput } from "../../context/items/members/member-routine.ts";
@@ -167,8 +169,8 @@ function flowText(app: App, id: string, flow = itemFlow(app, id), stages = flow 
 }
 
 /** One work item as the look reads it: kind, state, due, flow stages. */
-function itemLine(app: App, it: { id: string; title: string; kind: string; status: string; due_at: string | null; waiting_on: string | null }, depth: number) {
-  const flow = flowText(app, it.id);
+function itemLine(app: App, it: { id: string; title: string; kind: string; status: string; due_at: string | null; waiting_on: string | null }, depth: number, waits: Waiting[] = []) {
+  const flow = [waits.length ? `先等 ${waits.map(w => `${w.id}「${truncate(w.title, 40)}」（${w.days} 个工作日了）`).join("、")}` : "", flowText(app, it.id)].filter(Boolean).join("；");
   return `${"  ".repeat(depth)}- ${it.id}「${truncate(it.title, 60)}」[${it.kind}/${it.status}]${it.due_at ? ` 截止 ${it.due_at.slice(0, 10)}` : ""}${it.waiting_on ? ` 等 ${it.waiting_on}` : ""}${flow ? `；${flow}` : ""}`;
 }
 
@@ -198,13 +200,15 @@ export async function lineStateTask(app: App, c: ListenContext | null, item: Ite
   type Row = { id: string; title: string; kind: string; status: string; due_at: string | null; waiting_on: string | null; parent_id: string | null };
   const rows = all<Row>(app.db, `select id, title, kind, status, due_at, waiting_on, parent_id from items where id in (${ids.map(() => "?").join(",")}) order by created_at`, ...ids);
   const tree: string[] = [];
-  const walk = (parent: string, depth: number) => { for (const r of rows.filter((x) => x.parent_id === parent)) { tree.push(itemLine(app, r, depth)); walk(r.id, depth + 1); } };
+  const waits = openWaits(app, rows.filter((r) => !isClosed(r.status)).map((r) => r.id), new Date());
+  const walk = (parent: string, depth: number) => { for (const r of rows.filter((x) => x.parent_id === parent)) { tree.push(itemLine(app, r, depth, waits.get(r.id))); walk(r.id, depth + 1); } };
   walk(item.id, 0);
   const ownFlow = flowText(app, item.id, focus.flow, focus.stages);
   const changes = lineTimeline(app, item.id, { limit: 20, spaces: inSpace });
   const metrics = all<{ name: string; item_id: string; status: string }>(app.db, `select name, item_id, status from metrics where status in ('active','proposed') and item_id in (${ids.map(() => "?").join(",")})`, ...ids);
   const plan = one<{ id: string }>(app.db, `select id from sources where kind = 'work' and deleted_at is null and uri like 'work/观测/%' and json_extract(meta, '$.links.item') in (${ids.map(() => "?").join(",")}) limit 1`, ...ids);
   const summary = c?.conversationId ? one<{ summary: string | null }>(app.db, "select summary from conversations where id = ?", c.conversationId)?.summary : null;
+  const milestones = shared ? milestoneLines(app, item, new Date()) : [];
   const declined = declinedNext(app, item.id);
   const open = nextOf(app, item.id, ["open", "doing"]);
   const local = localStamp(new Date(), tz).slice(0, 10);
@@ -221,6 +225,7 @@ export async function lineStateTask(app: App, c: ListenContext | null, item: Ite
     shared ? `\n这是一条共同的线：在共享空间 ${item.spaceId} 里，主人是 ${nameForOthers(app, item.userId)}，几个人一起跟。现状、每周和下一步线上的人都看得到：只用这个空间里的事项和材料写（下面只列了这些），不写任何人个人空间里的事，也不要去别处找材料补进来。` : "",
     watching ? `\n## 这条线在观察中（${item.phaseSince ? md(app, item.phaseSince) : ""}起，到 ${item.watchUntil ? md(app, item.watchUntil) : ""}）\n\n它看起来已经做完、上线了。观察期里宿主照读它的群、照取指标，期满没有新问题会自动结束。这次的下一步只写上线后的事：看上线后的数据、查上线后冒出的问题、回答还没结的疑问；没有这类事就不写下一步。` : "",
     item.detail ? `\n目标：${truncate(item.detail, 600)}` : "",
+    milestones.length ? `\n## 里程碑（按现在的计划推的，不是结论）\n\n${milestones.map((x) => `- ${x}`).join("\n")}` : "",
     tree.length ? `\n## 下面的工作项\n\n${tree.join("\n")}` : "\n## 下面的工作项\n\n（没有，这件事自己就是一项工作）",
     `\n${await materialsBrief(app, item.id, item.userId, { compact: true, spaces: inSpace })}`,
     summary ? `\n## 它的群里最近在聊\n\n${truncate(summary, 1500)}` : "",

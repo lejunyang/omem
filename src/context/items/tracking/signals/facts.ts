@@ -6,6 +6,7 @@ import { getItem } from "../../store.ts";
 import { rootOf } from "../../tree.ts";
 import { itemWork } from "../../work/work.ts";
 import { dayOf, daysUntil, workdaysFrom } from "../days.ts";
+import { openWaits } from "../plan/store.ts";
 import { basisOf, trackingOverview, type ObjectLine, type OverviewRow, type Person, type StageView } from "../overview.ts";
 import type { Values } from "./schema.ts";
 
@@ -33,13 +34,15 @@ export function keptFacts(app: App, spaceId: string, now: Date, only = ""): Map<
   }
   const coded = new Set(all<{ item_id: string }>(app.db, `select distinct m.item_id from item_materials m join items i on i.id=m.item_id join runs r on r.id=m.ref
     where i.space_id=? and (?='' or i.id=?) and i.status not in ('candidate','done','cancelled','expired') and m.kind='run' and r.kind='code'`, ...of).map(r => r.item_id));
-  return new Map(all<{ id: string; title: string; waiting_on: string | null; due_at: string | null; updated_at: string }>(app.db, `select i.id,i.title,i.waiting_on,i.due_at,i.updated_at from items i
-    where i.space_id=? and (?='' or i.id=?) and i.status not in ('candidate','done','cancelled','expired')`, ...of).map(i => {
-    const lastProgressAt = moved.get(i.id) ?? i.updated_at;
+  const open = all<{ id: string; title: string; waiting_on: string | null; due_at: string | null; updated_at: string }>(app.db, `select i.id,i.title,i.waiting_on,i.due_at,i.updated_at from items i
+    where i.space_id=? and (?='' or i.id=?) and i.status not in ('candidate','done','cancelled','expired')`, ...of), waits = openWaits(app, open.map(i => i.id), now);
+  return new Map(open.map(i => {
+    const lastProgressAt = moved.get(i.id) ?? i.updated_at, before = waits.get(i.id);
     return [i.id, {
       dueAt: i.due_at, waitingOn: i.waiting_on?.startsWith("user:") ? nameForOthers(app, i.waiting_on.slice(5)) : i.waiting_on,
       lastProgressAt, quietDays: workdaysFrom(app, lastProgressAt, now), notes: notes.get(i.id) ?? [],
       coding: coded.has(i.id) ? itemWork(app, i).map(w => ({ title: w.title, stage: w.stage, at: w.updatedAt })) : [],
+      ...(before ? { waitsFor: before.map(({ title, since, days }) => ({ title, since, days })) } : {}),
     }] as const;
   }));
 }
@@ -50,10 +53,10 @@ const person = (app: App, userId: string): Person => ({ id: userId, name: nameFo
 /** 事项归谁，写成和单子上的人一样的样子。 */
 export const ownerOf = (row: OverviewRow): Person[] => (row.owner ? [{ ...row.owner, userId: row.owner.id }] : row.unmatchedOwner ? [{ ...row.unmatchedOwner, userId: null }] : []);
 
-/** 一个空间里没结束的需求，各自的事实。 */
-export function spaceFacts(app: App, spaceId: string, now: Date): Facts[] {
+/** 一个空间里没结束的需求，各自的事实。`rows` 是读好了的总览。 */
+export function spaceFacts(app: App, spaceId: string, now: Date, rows = trackingOverview(app, spaceId, null, now.getTime()).rows): Facts[] {
   const kept = keptFacts(app, spaceId, now);
-  return trackingOverview(app, spaceId, null, now.getTime()).rows.flatMap(row => {
+  return rows.flatMap(row => {
     const k = kept.get(row.item.id);
     if (!k) return [];
     const basis = basisOf(row.objects);
@@ -66,7 +69,7 @@ export function spaceFacts(app: App, spaceId: string, now: Date): Facts[] {
     const linked = [...row.objects.filter(o => !o.own).map(o => ({ kind: o.kind, key: o.key, status: o.status as string | null })), ...basis.flatMap(o => o.links.map(l => ({ kind: l.kind, key: l.key, status: null })))];
     const values: Values = {
       ...(row.stages.length ? { stage: row.stages.map(s => s.id), column: row.columns } : {}),
-      ...(due ? { dueIn: daysUntil(app, due, now) } : {}), quietDays: k.quietDays, blocked: blockers.length > 0, waiting: !!k.waitingOn || outside.some(b => !!b.waitingOn),
+      ...(due ? { dueIn: daysUntil(app, due, now) } : {}), quietDays: k.quietDays, blocked: blockers.length > 0, waiting: !!k.waitingOn || !!k.waitsFor || outside.some(b => !!b.waitingOn),
       linked: [...new Set(linked.map(l => l.kind))], linkedStatus: [...new Set(linked.flatMap(l => (l.status ? [`${l.kind}/${l.status}`] : [])))],
       coding: k.coding.length ? [...new Set(k.coding.map(c => c.stage))] : ["none"],
     };
@@ -94,7 +97,7 @@ export function factLines(app: App, f: Facts): Record<string, string[]> {
     "日期": [values.dueIn !== undefined && `截止${days(values.dueIn as number, "已经过了 ", "还有 ")}`, release && `计划 ${day(release)} 上线`].filter(x => typeof x === "string"),
     "关联的单子": [...new Map([...f.basis.flatMap(o => o.links.map(l => [`${l.kind} ${l.key}`, `${l.kindLabel}《${l.title}》${l.status ? `：${l.status.label}` : ""}`] as const)),
       ...row.objects.filter(o => !f.basis.includes(o)).map(o => [`${o.kind} ${o.key}`, `${o.kindLabel}《${o.title}》：${o.statusLabel}`] as const)]).values()],
-    "卡点": f.blockers, "在等": kept.waitingOn ? [kept.waitingOn] : [],
+    "卡点": f.blockers, "在等": [...(kept.waitingOn ? [kept.waitingOn] : []), ...(kept.waitsFor ?? []).map(w => `「${w.title}」${w.days ? `，等了 ${w.days} 个工作日` : ""}`)],
     "已经解除的": kept.notes.filter(n => n.kind === "resolved").map(n => n.text).slice(-3),
     "交给 AI 的编码": kept.coding.map(c => `《${c.title}》${CODING[c.stage]}`),
     "新进展": [kept.quietDays ? `${kept.quietDays} 个工作日没有新进展` : "最近一个工作日里有新进展"],

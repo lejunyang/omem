@@ -13,6 +13,8 @@ import { itemAccess, requireItem } from "../access.ts";
 import { gradeItem, itemTier, setTierByPerson } from "./classify.ts";
 import { levelsView } from "./tiers.ts";
 import { assignedPeople, assignOwners, matchChoices, unmatchedPeople } from "./people.ts";
+import { registerPlanRoutes } from "./plan/http.ts";
+import { foldedFrom, upgradeProblem } from "./plan/upgrade.ts";
 import { registerPushRoutes } from "./push/http.ts";
 import { pushSettings } from "./push/view.ts";
 import { reportChats, requireReportChat } from "./report-chats.ts";
@@ -61,6 +63,7 @@ export function registerTrackingRoutes(server: FastifyInstance, app: App, who: (
     return settings(id, who(req));
   });
   registerPushRoutes(server, app, who);
+  registerPlanRoutes(server, app, who);
   server.get("/api/tracking/:space/chats", async req => reportChats(app, space(req), who(req)));
   server.put("/api/tracking/:space/sources", async req => saveSource(app, space(req), who(req), q(sourceInput, req.body)));
   server.post("/api/tracking/:space/sources/:id/pull", async req => {
@@ -85,8 +88,8 @@ export function registerTrackingRoutes(server: FastifyInstance, app: App, who: (
   // 一件事项的级别。`can.edit` 和改它的接口用同一个权限。
   const tierPage = (id: string, viewer: string) => {
     const item = requireItem(app, id, viewer, "read");
-    const tier = itemTier(app, item);
-    return { tier, can: { edit: itemAccess(app, viewer, item, "write") } };
+    const tier = itemTier(app, item), edit = itemAccess(app, viewer, item, "write"), from = edit ? foldedFrom(app, item) : null;
+    return { tier, can: { edit, upgrade: edit && !upgradeProblem(app, item) }, folded: from && { id: from.id, title: from.title } };
   };
   const editable = (req: FastifyRequest) => requireItem(app, (req.params as { id: string }).id, who(req), "write").id;
   server.get("/api/tracking/items/:id/tier", async req => tierPage((req.params as { id: string }).id, who(req)));
