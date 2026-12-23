@@ -22,6 +22,8 @@ import { forgetPlugin, getPlugin, loadPlugins, setPluginEnabled, trustPlugin, un
 import { pluginStore } from "../../../src/kernel/modules/plugins/store.ts";
 import type { PluginApi, PluginObject } from "../../../src/kernel/modules/plugins/types.ts";
 import type { PluginObject as SdkObject } from "../../../packages/plugin-sdk/objects.ts";
+import { flowsModule } from "../../../src/loops/flows/module.ts";
+import { syncModules } from "../../../src/kernel/modules/host.ts";
 import { startServer } from "../../../src/app/http/server.ts";
 import github, { pullRequestMatch } from "../../../plugins/github/server.ts";
 import { testApp } from "../../helpers.ts";
@@ -86,7 +88,7 @@ describe("插件对象注册与挂接", () => {
     expect(() => registerObject("probe", { ...def, final: ["missing"] })).toThrow("final");
     expect(() => registerObject("probe", { ...def, poll: { minutes: 0 } })).toThrow("最短");
     const undo = registerObject("probe", def);
-    try { expect(() => registerObject("probe", def)).toThrow("重复"); expect(pluginObjectKind("probe:demo")?.poll?.minutes).toBe(5); } finally { undo(); }
+    try { expect(() => registerObject("probe", def)).toThrow("重复"); expect(pluginObjectKind("probe:demo")?.poll?.minutes).toBe(15); } finally { undo(); }
   });
   it("工具识别链接，重复挂接只保留一行对象及材料，摘要注明外部材料", async () => {
     const i = item();
@@ -175,18 +177,29 @@ describe("对象巡检与信号", () => {
     for (const key of ["a", "b", "c", "d"]) expect(reads(key)).toBe(1);
     oldChecks(); await pollObjects(app); expect(reads("d")).toBe(2);
   });
-  it("一次最多 20 个、串行读取，重入共用一轮", async () => {
+  it("一个空间一轮最多 200 个、逐个读取，别的空间不受影响；重入共用一轮", async () => {
     const i = item();
-    for (let n = 0; n < 23; n++) await attachObject(app, i.id, url(String(n)), "owner");
+    await attachObject(app, i.id, url("0"), "owner");
+    // 其余的照第一个复制，不必一个个去挂。
+    run(app.db, `with recursive n(x) as (select 1 union all select x+1 from n where x<202)
+      insert into flow_objects(id,kind,key,title,status,link,changed_at,updated_at,read_at) select 'fo_copy'||x, kind, x, title, status, link, changed_at, updated_at, read_at from flow_objects, n where key='0'`);
+    run(app.db, "insert into item_materials(item_id,kind,ref,label,meta,added_by,created_at) select ?,'object',id,title,'{}','agent',updated_at from flow_objects where id like 'fo_copy%'", i.id);
+    createSpace(app, { id: "shared", name: "项目 A" });
+    const elsewhere = item("owner", "shared");
+    await attachObject(app, elsewhere.id, url("else"), "owner");
     oldChecks();
     const def = pluginObjectKind(kind)!, original = def.read;
     let active = 0, max = 0, calls = 0;
-    def.read = async (...args) => { active++; max = Math.max(active, max); calls++; try { await Promise.resolve(); return await original(...args); } finally { active--; } };
+    def.read = async (ctx, key) => {
+      if (ctx.spaceId === "shared") { calls++; return original(ctx, key); }
+      active++; max = Math.max(active, max); calls++; try { await Promise.resolve(); return await original(ctx, key); } finally { active--; }
+    };
     const a = pollObjects(app), b = pollObjects(app); expect(a).toBe(b); await a;
-    expect(calls).toBe(20); expect(max).toBe(1);
-    await pollObjects(app); expect(calls).toBe(23);
+    expect(calls).toBe(201); expect(max).toBe(1); expect(reads("else", "owner", "shared")).toBe(2);
+    await pollObjects(app); expect(calls).toBe(204);
   });
   it("失败按 5、15、60 分钟退避，另一对象照常读，成功清除错误", async () => {
+    pluginObjectKind(kind)!.poll = { minutes: 5 };
     const i = item(); await attachObject(app, i.id, url("bad"), "owner"); await attachObject(app, i.id, url("good"), "owner");
     set("bad", { fail: true }); oldChecks();
     const start = new Date(); await pollObjects(app, start);
@@ -247,6 +260,48 @@ describe("对象巡检与信号", () => {
     expect(one<{ type: string }>(app.db, "select type from flow_signals")?.type).toBe("plugin.objectprobe.observed");
     untrustPlugin(app, "objectprobe"); oldChecks(); await pollObjects(app); expect(reads()).toBe(1);
     expect(itemObjects(app, i.id, "owner")[0].disabled).toBe(true);
+  });
+});
+
+describe("流程、事实和成批读", () => {
+  const flow = { id: "web", label: "网页需求", stages: [{ id: "fe", label: "前端开发", group: "研发" }, { id: "qa", label: "提测" }] };
+  const facts = { stages: [{ id: "fe", since: "2026-12-01", owners: [{ id: "xiaolin", name: "小林" }] }], dueAt: "2026-12-30" };
+  it("成批读：同一个人的放一批，缺的和报错的各自记失败，其余照常；facts、workflow 原样存", async () => {
+    const i = item(); for (const key of ["a", "b", "c", "d"]) await attachObject(app, i.id, url(key), "owner");
+    const def = pluginObjectKind(kind)!, batches: string[][] = [];
+    def.readMany = async (_ctx, keys) => {
+      batches.push(keys);
+      return [{ key: "a", state: { title: "甲", status: "open", link: url("a"), facts } }, { key: "b", error: "没有权限" }, { key: "c", state: { title: "丙", status: "open", link: url("c"), facts: { stages: [{ id: 7 }] } as never } }];
+    };
+    def.workflow = async () => flow;
+    oldChecks(); await pollObjects(app);
+    expect(batches.map((b) => [...b].sort())).toEqual([["a", "b", "c", "d"]]);
+    expect(one<{ workflow: string; facts: string }>(app.db, "select workflow,facts from flow_objects where key='a'")).toEqual({ workflow: JSON.stringify(flow), facts: JSON.stringify(facts) });
+    const errors = Object.fromEntries(all<{ key: string; error: string | null }>(app.db, "select key,error from flow_objects").map((r) => [r.key, r.error]));
+    expect(errors).toEqual({ a: null, b: "没有权限", c: expect.stringContaining("facts"), d: "插件没有给出这一个的状态" });
+  });
+  it("隔离运行的插件也能给流程、事实和成批读", async () => {
+    writeFileSync(join(app.home, "plugins", "objectprobe", "server.mjs"), `export default function register(api) {
+      const state = (key) => ({ title: "单子 " + key, status: "open", link: "https://example.test/changes/" + key, facts: ${JSON.stringify(facts)} });
+      api.object({ kind: "change", label: "需求单", statuses: { open: "进行中" }, final: [], match: (url) => url.split("/").at(-1),
+        read: async (_ctx, key) => state(key), workflow: async () => (${JSON.stringify(flow)}),
+        readMany: async (ctx, keys) => { await ctx.store.put("reads", "batch", { n: keys.length }); return keys.map((key) => ({ key, state: { ...state(key), title: "成批 " + key } })); } });
+    }`);
+    untrustPlugin(app, "objectprobe"); await trustPlugin(app, "objectprobe", "isolated");
+    const i = item(); await attachObject(app, i.id, url("1"), "owner"); await attachObject(app, i.id, url("2"), "owner");
+    oldChecks(); await pollObjects(app);
+    expect(itemObjects(app, i.id, "owner").map((o) => o.title).sort()).toEqual(["成批 1", "成批 2"]);
+    expect(reads("batch")).toBe(2);
+    expect(one<{ workflow: string }>(app.db, "select workflow from flow_objects where key='1'")?.workflow).toBe(JSON.stringify(flow));
+  });
+  it("流程种类关着时，定时不读对象", async () => {
+    const i = item(); await attachObject(app, i.id, url(), "owner"); oldChecks();
+    const poll = flowsModule.schedules!.find((s) => s.id === "object-poll")!;
+    try {
+      syncModules({ context: { disabled: ["flows"] } });
+      await poll.run(app, {} as never); expect(reads()).toBe(1);
+    } finally { syncModules({}); }
+    await poll.run(app, {} as never); expect(reads()).toBe(2);
   });
 });
 

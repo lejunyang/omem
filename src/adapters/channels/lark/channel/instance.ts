@@ -134,6 +134,16 @@ export function larkChannelInstance(app: App, bot: BotRef, parts?: ReturnType<ty
       if (owner) users.set(owner, ownerUserId);
       return { ...basic, members: people.map(m => ({ externalId: m.member_id, name: m.name ?? "", userId: users.get(m.member_id) ?? null, bot: false })) };
     },
+    async groups() {
+      const out: { id: string; name: string }[] = [];
+      for (let page: string | undefined; ;) {
+        const r = await larkClientFor(bot).im.chat.list({ params: { page_size: 100, ...(page ? { page_token: page } : {}) } });
+        if (r.code) throw new Error(`飞书没有给出机器人所在的群：${r.msg ?? r.code}`);
+        for (const c of r.data?.items ?? []) if (c.chat_id) out.push({ id: c.chat_id, name: c.name || "没有名字的群" });
+        page = r.data?.has_more ? r.data.page_token : undefined;
+        if (!page) return out;
+      }
+    },
     inChat,
     async groupMention(chatId, userId) {
       const person = externalId(userId);

@@ -2,6 +2,7 @@ import type { App } from "../../core/app.ts";
 import { all } from "../../core/db.ts";
 import { capabilityAccess } from "../../kernel/identity/capabilities.ts";
 import { readableSourceIds } from "../../kernel/identity/visibility.ts";
+import { hiddenPrivate } from "../../kernel/identity/visibility/private.ts";
 import { visibleRuns, type Reader } from "./progress-runs.ts";
 
 export type EvidenceTarget = { kind: "source" | "design" | "run" | "object"; id: string; title: string };
@@ -28,10 +29,11 @@ export function stageEvidence(app: App, reader: Reader, item: string, refs: stri
       where m.item_id=? and m.kind='object' and o.id in (select value from json_each(?))`,
     ids("run"), ...visible.params, ids("design"), ids("source"), item, ids("object"));
   const sources = reader.user === "owner" ? null : readableSourceIds(app, reader.user, keys.filter(k => k.kind === "source").map(k => k.id));
+  const hidden = hiddenPrivate(app, reader.user, "source", keys.filter(k => k.kind === "source").map(k => k.id));
   const found = new Map<string, EvidenceTarget>();
   for (const { kind, id, title, space } of rows) {
     if (space && (reader.spaces && !reader.spaces.includes(space) || !access.source(kind === "design" ? "designs.view" : "sources.view", space))) continue;
-    if (kind === "source" && sources && !sources.has(id)) continue;
+    if (kind === "source" && (hidden.has(id) || sources && !sources.has(id))) continue;
     found.set(kind + ":" + id, { kind, id, title });
   }
   for (const { ref, kind, id } of keys) {

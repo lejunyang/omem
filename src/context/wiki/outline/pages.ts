@@ -14,7 +14,7 @@ import { listSections } from "./sections.ts";
 const DAY = 86_400_000;
 const read = new WeakMap<App, Map<string, { hash: string; section: string | null }>>();
 
-function sectionPages(app: App, spaceId: string) {
+export function sectionPages(app: App, spaceId: string) {
   const known = read.get(app) ?? new Map<string, { hash: string; section: string | null }>();
   read.set(app, known);
   return all<{ id: string; slug: string; hash: string; updated_at: string }>(app.db, "select id, slug, hash, updated_at from pages where space_id = ?", spaceId).map(p => {

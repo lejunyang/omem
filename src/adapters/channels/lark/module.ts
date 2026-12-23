@@ -47,6 +47,7 @@ export const larkModule: ModuleManifest = {
     schedules: ["lark-curate", "lark-docs-watch", "lark-readers", "lark-poll", "lark-kb-discover", "lark-kb-read"],
   },
   roles: ["curator", "kb-scout"].map(name => ({ name, file: new URL(`./roles/${name}.md`, import.meta.url), group: "intake", upkeep: true })),
+  askHandlers: ["lark-capture-policies"],
   consumers,
   config: larkModuleConfig,
   channelSetup: async (app, out) => (await import("./module/setup.ts")).prepareLarkSetup(app, out),

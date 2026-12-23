@@ -11,7 +11,7 @@ import { generateWiki } from "../../../../src/context/wiki/generate.ts";
 import { samplesOfAsk } from "../../../../src/context/wiki/outline/samples.ts";
 import { applyOutlineSet } from "../../../../src/context/wiki/outline/templates.ts";
 import { deleteSection, listSections } from "../../../../src/context/wiki/outline/sections.ts";
-import { outlineProgress } from "../../../../src/context/wiki/outline/state.ts";
+import { outlineProgress } from "../../../../src/context/wiki/outline/progress.ts";
 import { settleWikiRun } from "../../../../src/context/wiki/verify.ts";
 import * as runner from "../../../../src/kernel/agent/run/runner.ts";
 import { __testHandlers as handlers, getRun, listRuns, runUser } from "../../../../src/kernel/agent/run/runs.ts";
@@ -111,6 +111,22 @@ describe("一个空间的提纲走到哪一步", () => {
     await answerAsk(app, ask.id, { choice: 1, by: "manager" });
     expect(at()).toEqual({ step: "held", proposalId: p.ref.id, samples: written });
     plan();
+    expect(at()).toBeNull();
+  });
+
+  it("从模板开始的空间没有提议，样张照样看得出写到哪、等谁看", async () => {
+    applyOutlineSet(app, "shop", "问题排查", "manager");
+    const brief = (slug: string, title: string, id?: string) => ({ slug, title, kind: id ? "guide" : "index", question: `${title}怎么查`, outline: "照模板", entry_points: [`src:${source}#L1-L2`], section: id, who: "值班的人" });
+    act = async (_app, _role, _run, tool) => { expect(await tool("submit_plan", { pages: [brief("index", "首页"), brief("cases/first", "没到账", "cases"), brief("cases/second", "重复退款", "cases"), brief("rules/first", "几天内能退", "rules")] })).not.toMatchObject({ isError: true }); };
+    await work(plan());
+    const names = new Map(listSections(app, "shop").map(s => [s.id, s.name]));
+    const samples = [{ section: names.get("cases"), slug: "cases/first", title: "没到账", written: false }, { section: names.get("rules"), slug: "rules/first", title: "几天内能退", written: false }];
+    expect(at()).toEqual({ step: "sampling", samples });
+    await writeOne(); await writeOne();
+    const ask = samplesAsk(), written = samples.map(s => ({ ...s, written: true }));
+    expect(at()).toEqual({ step: "review", askId: ask.id, samples: written });
+    expect(samplesOfAsk(app, ask.id, "manager")).toEqual({ spaceId: "shop", samples: written });
+    await answerAsk(app, ask.id, { choice: 0, by: "manager" });
     expect(at()).toBeNull();
   });
 

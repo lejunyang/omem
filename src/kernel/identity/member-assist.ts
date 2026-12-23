@@ -23,7 +23,8 @@ import { HttpError } from "../../core/util.ts";
 export const ACCOUNT_USE_LABEL = { own: "成员自己的账号", shared: "共享的 AI", owner: "本人的账号" } as const;
 
 export const SELF_KEYS = selfAssistSchema.pick({ push: true, today: true }).keyof().options;
-const quietKeys = ["quietStart", "quietEnd"] as const;
+/** 只由成员自己定的，不经实例主人：不来问进度的时段，问进度能不能在群里 @ 他。 */
+const ownKeys = ["quietStart", "quietEnd", "groupAsk"] as const;
 export type SelfKey = (typeof SELF_KEYS)[number];
 export type SelfAssist = NonNullable<UserSettings["assist"]>;
 
@@ -40,7 +41,7 @@ export function selfAssist(app: App, userId: string): SelfAssist {
   const s = findUser(app, userId)?.settings.assist ?? {};
   return Object.fromEntries([
     ...SELF_KEYS.filter(k => typeof s[k] === "boolean").map(k => [k, s[k]]),
-    ...quietKeys.filter(k => s[k] !== undefined).map(k => [k, s[k]]),
+    ...ownKeys.filter(k => s[k] !== undefined).map(k => [k, s[k]]),
   ]);
 }
 
@@ -106,12 +107,12 @@ export function setAssist(app: App, patch: AssistPatch) {
   });
 }
 
-/** 成员设置自己的推送、每日事项卡和团队线提问时段。null 恢复默认。 */
+/** 成员设置自己的推送、每日事项卡，和团队线问进度的时段、能不能在群里 @ 他。null 恢复默认。 */
 export function setSelfAssist(app: App, userId: string, patch: { [K in keyof SelfAssist]?: SelfAssist[K] | null }) {
   if (userId === OWNER) throw new HttpError(400, "本人的推送和“今天”在 设置 → 通知与打扰 里改");
   const u = findUser(app, userId);
   if (!u) throw new HttpError(404, "没有这个人");
-  if (!selfAssistSchema.safeParse(patch).success) throw new HttpError(400, "只可设置自己的推送、每日事项卡和团队线提问时段");
+  if (!selfAssistSchema.safeParse(patch).success) throw new HttpError(400, "只可设置自己的推送、每日事项卡，和团队线问进度的时段、能不能在群里 @");
   const next: SelfAssist = { ...selfAssist(app, userId) };
   for (const k of SELF_KEYS) {
     const v = patch[k];
@@ -120,10 +121,9 @@ export function setSelfAssist(app: App, userId: string, patch: { [K in keyof Sel
     if (v === null) delete next[k];
     else next[k] = v;
   }
-  for (const k of quietKeys) {
-    const v = patch[k];
-    if (v === null) delete next[k];
-    else if (v !== undefined) next[k] = v;
+  for (const k of ownKeys) {
+    if (patch[k] === null) delete next[k];
+    else if (patch[k] !== undefined) Object.assign(next, { [k]: patch[k] });
   }
   updateUser(app, userId, { settings: { assist: Object.keys(next).length ? next : undefined } });
   return selfAssist(app, userId);

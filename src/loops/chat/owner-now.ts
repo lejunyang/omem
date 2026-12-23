@@ -5,6 +5,7 @@ import { json, localStamp, truncate } from "../../core/util.ts";
 import { OWNER_WORDS } from "../../kernel/identity/context-ownership.ts";
 import { isOwner } from "../../kernel/identity/permissions.ts";
 import { hostAccount } from "../../kernel/identity/space-jobs.ts";
+import { hiddenAddresses } from "../../kernel/identity/visibility/private.ts";
 import { workStateBrief } from "../../context/work/work-state.ts";
 import { personBrief } from "../../context/sources/run-context.ts";
 
@@ -187,10 +188,12 @@ export function ownerNow(app: App, at = Date.now()): string {
     "select chat_id, max(create_ms) last from lark_messages where sender_kind = 'owner' and create_ms > ? group by chat_id order by last desc limit 6",
     at - SPOKE_MS,
   );
+  const hidden = hiddenAddresses(app, hostAccount(app).userId, spoke.map((s) => `lark:${s.chat_id}`));
+  const named = spoke.filter((s) => !hidden.has(`lark:${s.chat_id}`));
   return [
     ...live.map((m) => `- 正在开会：「${truncate(m.topic || "无标题", 40)}」（${hm(app, m.started_at)} 开始）。会上说的、会上共享的文档里的内容，本人此刻正在听。`),
     over.length ? `- 今天开过的会：${over.map((m) => `「${truncate(m.topic || "无标题", 30)}」${hm(app, m.started_at)}–${hm(app, m.ended_at!)}`).join("、")}。` : "",
-    spoke.length ? `- 最近一小时本人在这些会话里说过话：${spoke.map((s) => `「${truncate(chatName(app, s.chat_id), 30)}」（${Math.max(1, Math.round((at - s.last) / 60_000))} 分钟前）`).join("、")}。` : "",
+    named.length ? `- 最近一小时本人在这些会话里说过话：${named.map((s) => `「${truncate(chatName(app, s.chat_id), 30)}」（${Math.max(1, Math.round((at - s.last) / 60_000))} 分钟前）`).join("、")}。` : "",
     ...ownerSessions(app, at).map((s) => {
       const about = s.items.length ? `，在办的是 ${s.items.map((i) => `${i.id}「${truncate(i.title, 30)}」`).join("、")}` : "";
       return `- 本人正在和助手的会话「${truncate(s.title.replace(/\s+/g, " "), 30)}」里亲自推进${about}（${s.running ? "助手这一轮还在做" : `${Math.max(1, Math.round((at - s.lastAt) / 60_000))} 分钟前还在说话`}）。那里的助手做了什么、做出来的结果和回执（部署、流水线、报错），本人在那个会话里自己会看到。`;

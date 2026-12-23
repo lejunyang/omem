@@ -53,7 +53,7 @@ const useSet = () => start("set", "template", { name: name.value }, "收录提�
     </section>
     <section>
       <h4>从现成的一套开始</h4>
-      <p class="small">选一套，里面的栏目直接放进这个空间，之后随便改。助理照它写，不先写样张。</p>
+      <p class="small">选一套，里面的栏目直接放进这个空间，之后随便改。{{ pages ? "旧页不动，以后写的新页都要归到一个栏目。" : "开始写的时候也是每个栏目先写一页样张。" }}</p>
       <Skeleton v-if="!sets && !error" variant="lines" :rows="2" />
       <p v-else-if="error" class="small">{{ error }} <button type="button" class="btn ghost sm" @click="load">重试</button></p>
       <template v-else>

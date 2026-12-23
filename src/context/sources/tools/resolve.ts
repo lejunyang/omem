@@ -6,6 +6,7 @@ import { citeText, anchorsOf, citedPassage } from "../links/cite-anchors.ts";
 import { scopeFor, OWNER } from "../../../core/users.ts";
 import { canRead, space, runThread } from "../../../kernel/tools/scope.ts";
 import { requireReadable, sourceReadable } from "../../../kernel/identity/visibility.ts";
+import { isHiddenPrivate } from "../../../kernel/identity/visibility/private.ts";
 import { readerAccess, readerSeesLines } from "../../../kernel/identity/chat-readers.ts";
 import { readerOf } from "../../../kernel/tools/turn.ts";
 import { inAnsweredChat } from "../../items/work/evidence.ts";
@@ -158,7 +159,7 @@ async function findSource(ctx: ToolContext, ref: string, spaceId?: string | null
   if (/^mem:?/.test(clean)) {
     const id = clean.replace(/^mem:/, "");
     const row = one<{ id: string; space_id: string; status: string }>(ctx.app.db, "select id, space_id, status from memories where id = ?", id);
-    if (!row) throw new HttpError(404, `记忆不存在：${id}`);
+    if (!row || isHiddenPrivate(ctx.app, ctx.userId, "memory", id)) throw new HttpError(404, `记忆不存在：${id}`);
     if ((scope && !scope.includes(row.space_id)) || !can(ctx.app, ctx.userId, "memories.view", row.space_id)) throw new HttpError(403, `本次运行不能访问空间 ${row.space_id} 的记忆`);
     return `__mem__:${id}`;
   }

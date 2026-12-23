@@ -2,6 +2,7 @@ import { basename } from "node:path";
 import { z } from "zod";
 import type { ToolContext } from "../../../../kernel/tools/context.ts";
 import { getRun } from "../../../../kernel/agent/run/runs.ts";
+import { one } from "../../../../core/db.ts";
 import { HttpError } from "../../../../core/util.ts";
 import { moduleDef } from "../../../../kernel/tools/registry.ts";
 import { canRead } from "../../../../kernel/tools/scope.ts";
@@ -14,12 +15,21 @@ import { getSource } from "../../../../context/sources/store.ts";
 import { requireReadable } from "../../../../kernel/identity/visibility.ts";
 import { storedPath } from "../../../../kernel/db/stored-files.ts";
 import { noteRuleWrite, recordIdsIn } from "../../../../loops/rules/own-writes.ts";
+import { hiddenAddresses } from "../../../../kernel/identity/visibility/private.ts";
 
 const def = moduleDef("lark");
+
+/** A chat its person keeps 仅私下 is not read again straight from Feishu for an answer others hear (kernel/identity/visibility/private.ts). */
+function requireOwnChats(ctx: ToolContext, named: string) {
+  const ids = (prefix: string) => [...new Set(named.match(new RegExp(`\\b${prefix}_[A-Za-z0-9]+`, "g")) ?? [])];
+  const of = ids("om").flatMap((id) => one<{ chat_id: string }>(ctx.app.db, "select chat_id from lark_messages where message_id = ?", id)?.chat_id ?? []);
+  if (hiddenAddresses(ctx.app, ctx.userId, [...new Set([...ids("oc"), ...of])].map((c) => `lark:${c}`), ctx.larkUserId).size) throw new HttpError(403, "这个会话设成了仅私下：只在和本人私聊、在网页里问时能读，这里不能用");
+}
 
 /** A message's attachment as omem keeps it (channels/lark-message-files.ts), in words the agent acts on. */
 async function messageFileText(ctx: ToolContext, messageId: string, key?: string) {
   featureGate(ctx, "messages");
+  requireOwnChats(ctx, messageId);
   const { messageFile } = await import("../messages/lark-message-files.ts");
   // A chat Feishu says they are in (auth/chat-readers.ts), from where their history there starts.
   const reader = ctx.incomingWork ? null : readerOf(ctx);
@@ -36,7 +46,7 @@ async function messageFileText(ctx: ToolContext, messageId: string, key?: string
     if (!ofChat) {
       await requireReadable(ctx.app, ctx.userId, f.sourceId);
       if (!canRead(ctx, s.spaceId)) throw new HttpError(403, "附件材料不在本次任务能读的空间内");
-    } else if (s.visibility === "restricted") throw new HttpError(403, "附件材料被设为受限，不能读");
+    } else if (s.visibility === "restricted" || s.visibility === "private") throw new HttpError(403, "附件材料被设为受限，不能读");
     const original = (s.meta as { original?: string }).original;
     const path = s.kind === "image" && original ? storedPath(ctx.app, original) : null;
     return s.kind === "image"
@@ -63,6 +73,7 @@ export function registerLarkCommandTools() {
     schema: z.object({ command: larkCommand }),
     handler: async (ctx, a) => {
       ownerOnly(ctx, commandFeature(a.command));
+      requireOwnChats(ctx, JSON.stringify(a.command));
       const { command, onNextPage } = ctx.incomingWork ? boardLarkCommand(ctx, a.command, ctx.incomingWork.chatPages) : { command: a.command };
       // Saving a message's attachment is a write to lark-cli (it writes a file): omem's own copy instead.
       const download = (await import("../messages/lark-message-files.ts")).resourceDownload(command);

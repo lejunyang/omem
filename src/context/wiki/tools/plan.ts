@@ -78,8 +78,8 @@ export function registerWikiPlanTools() {
           z.object({
             quote: z.string().describe("草稿里有问题的那一句（原文摘录，够定位即可）"),
             kind: z
-              .enum(["cite", "code", "negative", "duplicate", "conflict", "wording", "hedge", "unsure", "log", "length", "other"])
-              .describe("cite 论断和它贴的引用对不上；code 流程、步骤、字段和代码不符；negative “没有/未取得/找不到”这类说法不属实；duplicate 相关空间已有同主题页面，应链接过去；conflict 和本空间或相关空间已有页面说法冲突；wording 写了整理过程或写给审稿人的话；hedge 结论上堆“可能”“以实际为准”“建议进一步确认”这类退路；unsure 没查清、拿不准的内容写进了页面（含“待确认”小节），应从页面拿掉、变成问本人的问题；log 某天谁说了什么、沟通流水、临时安排、个人待办这类记录，应提炼成结论或移出 Wiki；length 太长或一页不止回答一个问题，要拆；other"),
+              .enum(["cite", "code", "negative", "duplicate", "conflict", "wording", "hedge", "unsure", "log", "length", "offtopic", "other"])
+              .describe("cite 论断和它贴的引用对不上；code 流程、步骤、字段和代码不符；negative “没有/未取得/找不到”这类说法不属实；duplicate 相关空间已有同主题页面，应链接过去；conflict 和本空间或相关空间已有页面说法冲突；wording 写了整理过程或写给审稿人的话；hedge 结论上堆“可能”“以实际为准”“建议进一步确认”这类退路；unsure 没查清、拿不准的内容写进了页面（含“待确认”小节），应从页面拿掉、变成问本人的问题；log 某天谁说了什么、沟通流水、临时安排、个人待办这类记录，应提炼成结论或移出 Wiki；length 太长或一页不止回答一个问题，要拆；offtopic 这段对回答这页的问题没有用，应删掉或挪到别的页；other"),
             problem: z.string().describe("一句话：哪里不对"),
             basis: z.string().describe("依据：材料行（src:<id>#L起-L止）、代码位置、页面路径（空间:路径），或你查过的地方"),
             fix: z.string().optional().describe("怎么改（wording / hedge 给出改后的句子）"),

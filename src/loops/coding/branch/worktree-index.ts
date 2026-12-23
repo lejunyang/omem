@@ -13,6 +13,7 @@ import { baselineRefAsync, codeIndexConfig } from "../../../context/sources/code
 import { purgeSources, upsertSource } from "../../../context/sources/store.ts";
 import { ensureGrammars } from "../../../context/sources/code/treesitter.ts";
 import { changeBase } from "./code-branch.ts";
+import { leavesTree } from "./workspaces.ts";
 
 /**
  * The files a delegated coding run changed, searchable while its worktree exists; and the files
@@ -167,7 +168,7 @@ export async function indexWorktree(app: App, runId: string, wt: WorktreeRef): P
   );
   const files = names("ACM").map((rel): [string, () => string | null] => [rel, () => {
     const full = join(wt.path, rel);
-    if (statSync(full).size > MAX_BYTES) return null;
+    if (leavesTree(wt.path, full) || statSync(full).size > MAX_BYTES) return null;
     const buf = readFileSync(full);
     return buf.subarray(0, 8000).includes(0) ? null : buf.toString("utf8");
   }]);

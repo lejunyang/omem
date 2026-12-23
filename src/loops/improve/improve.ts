@@ -4,6 +4,7 @@ import { all, one, run, tx } from "../../core/db.ts";
 import { git } from "../../core/git.ts";
 import { notify } from "../../kernel/asks/notify.ts";
 import { canWrite, scopeFor } from "../../core/users.ts";
+import { requireDelegateRun } from "../../kernel/identity/permissions.ts";
 import { HttpError, newId, now } from "../../core/util.ts";
 import { codeChainFor, codeChainRounds } from "../coding/tasks/code-chain.ts";
 import { checkedOutAt, identity } from "../coding/branch/code-branch.ts";
@@ -54,6 +55,7 @@ export function improveDelegation(ctx: ToolContext, id: string, write = true) {
   if (!chain || findThread(app, chain.conversationId)?.userId !== user) throw new HttpError(403, "只能操作本人发起的编码交办");
   const root = String(last.input.continueFrom ?? rounds[0].id);
   const wts = worktreesOf(app, root);
+  requireDelegateRun(app, user, last.id);
   for (const space of new Set([last.spaceId!, ...((last.input.repos as string[] | undefined) ?? []), ...wts.map((w) => w.space)])) {
     const allowed = scopeFor(app, user, ctx.spaces);
     if (allowed && !allowed.includes(space) || write && (!canWrite(app, user, space) || ctx.writable && !ctx.writable.includes(space)))

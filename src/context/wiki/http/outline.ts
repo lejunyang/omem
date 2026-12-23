@@ -3,11 +3,13 @@ import { z } from "zod";
 import type { App } from "../../../core/app.ts";
 import { q, who } from "../../../kernel/http/request.ts";
 import { generateWiki } from "../generate.ts";
+import { publishHeld } from "../outline/gate.ts";
 import { sectionCounts } from "../outline/pages.ts";
 import { sectionPatch } from "../outline/schema.ts";
 import { samplesOfAsk } from "../outline/samples.ts";
 import { deleteSection, orderSections, readOutline, saveSection } from "../outline/sections.ts";
-import { outlineProgress } from "../outline/state.ts";
+import { outlineProgress } from "../outline/progress.ts";
+import { startSweep } from "../outline/sweep.ts";
 import { applyOutlineSet, outlineSets } from "../outline/templates.ts";
 
 /** 收录提纲（docs/v2/context/wiki-outline.md）：栏目的读、存、删、排序，从内置模板开始，按现有页面整理。 */
@@ -44,5 +46,12 @@ export function registerWikiOutlineRoutes(server: FastifyInstance, app: App) {
     const { space } = req.params as { space: string };
     const { focus } = q(z.object({ focus: z.string().optional() }), req.body ?? {});
     return generateWiki(app, { spaceId: space, focus, outline: true, userId: who(req) });
+  });
+  // 找出不必单独成页的：已发布的页分批判一遍，结果是这次运行里的清单。
+  server.post("/api/wiki/:space/gate", async (req) => startSweep(app, (req.params as { space: string }).space, who(req)));
+  // “还是发布”：判了不单独成页的草稿接着核对、发布。
+  server.post("/api/wiki/:space/drafts/:run/publish", async (req) => {
+    const { space, run } = req.params as { space: string; run: string };
+    return publishHeld(app, space, run, who(req));
   });
 }

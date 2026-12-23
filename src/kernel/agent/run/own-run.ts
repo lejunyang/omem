@@ -15,7 +15,7 @@ import { allProfiles, type AgentProfile } from "../../../core/config.ts";
 import { checkBackendCommandState, type CredentialCommand } from "../credentials/credential-registry.ts";
 import { credentialStatePaths } from "../credentials/credentials.ts";
 import { expandPath } from "../accounts/accounts.ts";
-import { acpCatalog, accountCatalog, accountOnlyCatalog } from "../backends/catalog.ts";
+import { acpCatalog, accountCatalog, accountOnlyCatalog, catalogProfile } from "../backends/catalog.ts";
 import { sourceOf } from "../backends/capacity.ts";
 import { backendCapabilities } from "../backends/capabilities.ts";
 import { accountOf, egressRequested, omemInstallDir, sandboxSupport, type WorkspaceMounts } from "../sandbox/sandbox.ts";
@@ -27,6 +27,7 @@ import { addRunEvent, runUser } from "./runs.ts";
 import { defaultLoginPaths, canonical, normalizeSandbox, ownMounts, shortPath, under, type OwnSandbox } from "../sandbox/own-sandbox.ts";
 import { applyGrants, grantCount } from "../sandbox/sandbox-grants.ts";
 import { credentialMaskPlan, environmentLoginPaths } from "../sandbox/mount-plan.ts";
+import { delegationInSandbox } from "../../identity/permissions.ts";
 
 function backendState(profile: AgentProfile | undefined, profiles: AgentProfile[]) {
   const layout = profile && (profile.stateLayout ?? sourceOf(profile));
@@ -70,7 +71,26 @@ export function sandboxSecretEnv(app: Pick<App, "config">): string[] {
   return [...new Set([...moduleSecretEnv(app), ...core])];
 }
 
-type MountContext = { userId?: string; spaceId?: string | null; restricted?: boolean; workspace?: (readOnly: boolean) => WorkspaceMounts | undefined; inbox?: string; env?: NodeJS.ProcessEnv; kind?: string | null; credentialState?: Pick<CredentialCommand, "state" | "stateFiles"> };
+type MountContext = { userId?: string; spaceId?: string | null; restricted?: boolean; workspace?: (readOnly: boolean) => WorkspaceMounts | undefined; inbox?: string; env?: NodeJS.ProcessEnv; kind?: string | null; credentialState?: Pick<CredentialCommand, "state" | "stateFiles">;
+  /** More logins to mask: a repository's command sees none of the AI backends' (backendLogins). */
+  logins?: string[] };
+
+/** Where the AI backends keep their logins on this machine. An agent sees its own; a repository's command needs none. */
+export const backendLogins = (app: Pick<App, "config">) =>
+  [...[...acpCatalog, ...accountOnlyCatalog].map(catalogProfile), ...app.config.agents.profiles].flatMap(p => backendState(p, app.config.agents.profiles).loginState);
+
+/** The folders spaces are linked to on this machine. Those omem keeps are in its data directory, which is hidden as a whole. */
+function linkedFolders(app: App) {
+  const data = canonical(app.home);
+  const rows = all<{ root_path: string }>(app.db, "select distinct root_path from spaces where root_path is not null");
+  return rows.filter(r => existsSync(r.root_path)).map(r => canonical(r.root_path)).filter(path => !under(path, data));
+}
+
+/** In a member's own account sandbox too, a delegation that stays in the sandbox sees a repository only through its worktrees. */
+export function hideLinkedFolders(app: App, runId: string | null, profile: AgentProfile): AgentProfile {
+  const account = accountOf(profile);
+  return account && delegationInSandbox(app, runId) ? { ...profile, ownAccount: { ...account, hide: [...account.hide, ...linkedFolders(app)] } } as AgentProfile : profile;
+}
 
 /** The command executor shares the run's final workspace, including its approved folders. */
 export function ownCommandWorkspace(box: OwnSandbox): WorkspaceMounts {
@@ -81,7 +101,9 @@ export function ownCommandWorkspace(box: OwnSandbox): WorkspaceMounts {
 export function ownRun(app: App, profile: AgentProfile, cwd: string, readOnly: boolean, runId?: string | null, context: MountContext = {}): { box?: OwnSandbox; note?: string } {
   const settings = app.config.agents.ownSandbox;
   const local = !profile.peer && backendCapabilities(profile).where === "local";
-  if (settings.mode === "off" || accountOf(profile)) return {};
+  // A delegation that stays in the sandbox gets a box whatever the owner chose for his own runs.
+  const stays = delegationInSandbox(app, runId);
+  if (settings.mode === "off" && !stays || accountOf(profile)) return {};
   if (!local) return { note: "云端或其他设备上的运行不在这台的沙箱里" };
   // null keeps guest and lending isolation independent of the owner’s rollout filter.
   const kind = context.kind;
@@ -95,8 +117,8 @@ export function ownRun(app: App, profile: AgentProfile, cwd: string, readOnly: b
   if (process.platform === "linux")
     checkBackendCommandState(profile.id, homedir(), state.loginState);
   const support = sandboxSupport();
-  if (!support.ok) {
-    const note = "这台机器不能隔离本次运行：" + support.reason;
+  if (!support.ok || stays && !support.bwrap) {
+    const note = "这台机器不能隔离本次运行：" + (support.reason ?? "没有 bubblewrap");
     if (settings.mode === "require") throw new Error(note);
     return { note };
   }
@@ -129,7 +151,9 @@ function planRun(app: App, profile: AgentProfile | undefined, cwd: string, readO
   const home = canonical(homedir());
   const data = canonical(app.home);
   const { dirs, existing, mounts } = stateLayout;
-  const config = normalizeSandbox(settings, home, data);
+  const stays = delegationInSandbox(app, runId);
+  // The folders the owner opened for his own runs (`writable`) are his.
+  const config = normalizeSandbox(stays ? { ...settings, writable: [] } : settings, home, data);
   const declared = credentialStatePaths(app);
   // The existing lending executor works in a host-created empty directory and receives only this declaration.
   const grantDirs = (context.credentialState?.state ?? []).map(rel => canonical(join(home, rel))).filter(path => declared.includes(path));
@@ -147,7 +171,7 @@ function planRun(app: App, profile: AgentProfile | undefined, cwd: string, readO
   const env = { ...process.env, ...profile?.env, ...context.env };
   const login = normalizeSandbox({ ...settings, writable: [], hidden: [...(settings.loginPaths ?? defaultLoginPaths),
     ...environmentLoginPaths(env)] }, home, data).hidden;
-  const masked = credentialMaskPlan({ login, declared, granted: grant, unique: true });
+  const masked = credentialMaskPlan({ login: [...login, ...(context.logins ?? [])], declared, granted: grant, unique: true });
   const checked = normalizeSandbox({ ...config, writable: state }, home, data);
   for (const dir of checked.writable) checkStateDirectory(dir);
   // A keyed Codex / Claude Code points its config directory into the data directory, which the
@@ -173,7 +197,7 @@ function planRun(app: App, profile: AgentProfile | undefined, cwd: string, readO
   if (isolatedNetwork && existsSync(dependencies)) runtime.push(canonical(dependencies));
   // Do not resolve a granted file's pathname a second time: launch pins this exact source.
   const stateFiles = [...new Set([...normalizeSandbox({ ...settings, writable: existing }, home, data).writable, ...grantFiles])];
-  const box = { home, data, masked, isolatedNetwork, state: checked.writable, stateFiles,
+  const box = { home, data, masked, isolatedNetwork, state: checked.writable, stateFiles, ...(stays && { linkedFolders: linkedFolders(app) }),
     ...(grantFiles.length ? { credentialFiles: grantFiles } : {}), writable: config.writable, hidden: config.hidden, runtime,
     artifactDir: runId ? join(data, "artifacts", "inbox", runId) : undefined,
     runDir: runId ? join(canonical(app.runsDir), runId, "scratch") : undefined,

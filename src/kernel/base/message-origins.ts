@@ -4,23 +4,25 @@ import type { App } from "../../core/app.ts";
 import { all, one, run, withinTx, iterate } from "../../core/db.ts";
 
 /** A message can have archived copies in several spaces. Look up only the incoming message ids. */
-export function archivedMessageSpaces(app: Pick<App, "db">, messageIds: string[]) {
-  const spaces = new Map<string, string[]>();
-  if (!messageIds.length) return spaces;
-  const rows = all<{ message_id: string; space_id: string }>(app.db, `
+export function archivedMessageCopies(app: Pick<App, "db">, messageIds: string[]) {
+  const copies = new Map<string, { id: string; spaceId: string }[]>();
+  if (!messageIds.length) return copies;
+  const rows = all<{ message_id: string; id: string; space_id: string }>(app.db, `
     with ids as (select value from json_each(?))
-    select m.message_id, s.space_id from lark_messages m join sources s on s.id = m.source_id
+    select m.message_id, s.id, s.space_id from lark_messages m join sources s on s.id = m.source_id
       where m.message_id in (select value from ids)
     union
-    select l.message_id, s.space_id from lark_message_lines l join sources s on s.id = l.source_id
+    select l.message_id, s.id, s.space_id from lark_message_lines l join sources s on s.id = l.source_id
       where l.message_id in (select value from ids)`, JSON.stringify(messageIds));
   for (const row of rows) {
-    const known = spaces.get(row.message_id);
-    if (known) known.push(row.space_id);
-    else spaces.set(row.message_id, [row.space_id]);
+    const copy = { id: row.id, spaceId: row.space_id }, known = copies.get(row.message_id);
+    if (known) known.push(copy);
+    else copies.set(row.message_id, [copy]);
   }
-  return spaces;
+  return copies;
 }
+export const archivedMessageSpaces = (app: Pick<App, "db">, messageIds: string[]) =>
+  new Map([...archivedMessageCopies(app, messageIds)].map(([id, copies]) => [id, [...new Set(copies.map(c => c.spaceId))]]));
 
 export type Origins = string[] | null;
 

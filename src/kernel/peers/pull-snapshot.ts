@@ -38,6 +38,8 @@ if (opt.strip) {
   const virtual = master.filter((r) => r.type === 'table' && /^\s*create\s+virtual\s+table/i.test(r.sql)).map((r) => r.name);
   const shadowOf = (name) => virtual.find((v) => name.startsWith(v + '_'));
   const q = (name) => '"' + name.replace(/"/g, '""') + '"';
+  // A source set 仅私下 (or back) since is taken too: that alone does not move its own time.
+  if (/\bvisibility_at\b/.test(master.find((r) => r.type === 'table' && r.name === 'sources').sql)) CHANGED.sources = "max(updated_at, coalesce(visibility_at, ''))";
   snap.exec('begin');
   for (const r of master) {
     if (r.type !== 'table' || shadowOf(r.name)) continue;
@@ -53,7 +55,7 @@ if (opt.strip) {
   // space and address, and what it takes (pages, items, messages) refers to sources by those ids.
   if (since) {
     snap.exec('create table pull_source_keys(id text primary key, space_id text not null, uri text not null)');
-    snap.prepare('insert into pull_source_keys select id, space_id, uri from src.sources where not (updated_at > ?)').run(since);
+    snap.prepare('insert into pull_source_keys select id, space_id, uri from src.sources where not (' + CHANGED.sources + ' > ?)').run(since);
   }
   for (const r of master) if (r.type === 'index') snap.exec(r.sql);
   for (const r of master) if (r.type === 'view' || (r.type === 'trigger' && !VECTOR_TRIGGERS.includes(r.name))) snap.exec(r.sql);

@@ -243,6 +243,20 @@ async function run(what: ProposalAction | "submit", step: () => Promise<void>) {
         <div class="grow"><strong>没有做成：提议在这期间变了</strong><p>{{ conflict }}</p><p class="muted small">下面是它现在的样子，确认后再决定。</p></div>
       </div>
 
+      <div v-if="detail.origins" class="notice" :class="{ warn: detail.origins.items?.some((o) => o.private) }">
+        <Icon v-if="detail.origins.items?.some((o) => o.private)" name="alert" :size="16" />
+        <div class="grow">
+          <template v-if="detail.origins.items">
+            <strong>{{ detail.origins.items.some((o) => o.private) ? "用到了你设成仅私下的内容" : "来源里有私聊" }}</strong>
+            <p class="small">这条提议取自你个人空间里的这些内容。对方看到的是下面的公开内容，不是它们的原文；分享整份材料时，对方能读到原件。</p>
+            <ul class="origins small">
+              <li v-for="o in detail.origins.items" :key="o.ref">{{ o.title }}<span v-if="o.private" class="badge warn">仅私下</span><span v-if="o.chat" class="badge">私聊</span></li>
+            </ul>
+          </template>
+          <p v-else class="small">来源里有提议人的私聊。</p>
+        </div>
+      </div>
+
       <div v-if="draft" class="notice draft">
         <div class="grow">
           <strong>这是你的草稿，只有你看得到</strong>
@@ -320,6 +334,8 @@ async function run(what: ProposalAction | "submit", step: () => Promise<void>) {
 .notice .btn { flex: none; }
 .grow { flex: 1; min-width: 0; }
 .pick { margin-top: 8px; }
+.origins { margin: 6px 0 0; padding-left: 18px; overflow-wrap: anywhere; }
+.origins .badge { margin-left: 6px; }
 .acts { gap: 8px; flex-wrap: wrap; align-items: center; min-width: 0; }
 .part { display: grid; gap: 6px; min-width: 0; }
 .part p { margin: 0; }

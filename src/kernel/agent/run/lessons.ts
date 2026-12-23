@@ -13,6 +13,7 @@ import { askVectorMatches, memoryScore } from "../../../context/search/asks/ask-
 import { embeddingSpaces, embedQuery } from "../../../context/search/vectors/embeddings.ts";
 import { asOfContent, memoryWhere, type RunView } from "../../../loops/improve/replay-view.ts";
 import { citeText } from "../../../context/sources/links/cite-anchors.ts";
+import { privateFilter } from "../../identity/visibility/private.ts";
 
 /**
  * Self-improvement loop: preferences the owner stated and lessons distilled by
@@ -28,13 +29,14 @@ function lessonRows(app: App, spaceId: string, userId: string, spec: string | nu
   // A replay arm: the lessons as they stood at the question's time, minus what its variant leaves out.
   const w = memoryWhere(view, "memories");
   const allowed = spacesWithCapability(app, userId, "memories.view");
+  const own = privateFilter(app, userId, "memories");
   return all<Lesson>(
     app.db,
     // A profile's own experience goes with it whatever space it runs in (an investigator learns from
     // the on-call groups of one project space and is called from the personal space).
     `select id, kind, subject, content, agent, ${vectors ? "embedding" : "null as embedding"} from memories where ${view ? w.sql : "status = 'active'"} ${vetted} ${allowed ? "and space_id in (select value from json_each(?))" : ""} and (agent is null or agent = ?) and (
        (kind = 'preference' and space_id in (?, ?) and coalesce(user_id, 'owner') = ?) or (kind = 'experience' and (space_id = ? or agent = ?))
-     ) order by kind = 'preference' desc, agent is not null desc, updated_at desc limit 2000`,
+     ) and ${own.sql} order by kind = 'preference' desc, agent is not null desc, updated_at desc limit 2000`,
     ...(view ? w.params : []),
     ...(allowed ? [JSON.stringify(allowed)] : []),
     spec ?? "",
@@ -43,6 +45,7 @@ function lessonRows(app: App, spaceId: string, userId: string, spec: string | nu
     userId,
     spaceId,
     spec ?? "",
+    ...own.params,
   ).map((r) => ({ ...r, content: asOfContent(view, r.content) }));
 }
 

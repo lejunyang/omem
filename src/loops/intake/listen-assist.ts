@@ -13,9 +13,10 @@ import { materialsBrief } from "../../context/items/work/materials.ts";
 import { getItem, type Item } from "../../context/items/store.ts";
 import { descendantIds } from "../../context/items/tree.ts";
 import { metricLessons } from "../../context/metrics/metrics.ts";
-import { accountProblem, byHandRunInput, mayRunRoutine, routineRunInput } from "../../context/items/members/member-routine.ts";
+import { accountProblem, byHandRunInput, mayLookAtShared, mayRunRoutine, routineRunInput, sharedBackend, sharedLookInput } from "../../context/items/members/member-routine.ts";
 import { nameForOthers, OWNER } from "../../core/users.ts";
-import { focusSet, focusText, isShared, linePeople } from "../../context/items/members/people.ts";
+import { focusSet, focusText, isShared, leadsLine, linePeople } from "../../context/items/members/people.ts";
+import { openSharedLines } from "../../context/items/members/shared-lines.ts";
 import { itemContext, listContexts, type ListenContext } from "./listen.ts";
 
 /**
@@ -28,10 +29,14 @@ import { itemContext, listContexts, type ListenContext } from "./listen.ts";
  * notification from this run. `act`: the read-only part (materials, an observation plan, metrics) is
  * done before handing in. It never codes, posts in groups or changes an item's status, and may stay
  * quiet when nothing changed since the last state.
+ *
+ * A shared line (items/people.ts) gets this look without a 「关注」 too, `suggest` only: several people count on it,
+ * whether or not one of them set up reading its groups. A 「关注」 of it with `assist` off still says no.
  */
 const GAP_MS = 20 * 3600_000;
 const PER_DAY = 8;
-const lane = (id: string) => `listen-assist:${id}`;
+const lane = (itemId: string) => `listen-assist:${itemId}`;
+/** When a line was last looked at, kept by the line. Looks before 2026-12-23 were kept by its 「关注」. */
 const key = (id: string) => `listen_assist:${id}`;
 
 /**
@@ -49,36 +54,54 @@ function lastMoved(app: App, item: Item) {
   return r?.at ?? item.updatedAt;
 }
 
-function queue(app: App, c: ListenContext, item: Item, mode: "suggest" | "act", why: string, byHand = false) {
+function queue(app: App, c: ListenContext | null, item: Item, mode: "suggest" | "act", why: string, byHand = false) {
   return import("../../kernel/agent/run/runs.ts").then(async ({ createRun }) => {
     const focus = itemFocus(app, item, "explicit");
+    const shared = isShared(app, item);
     const r = createRun(app, {
       kind: "agent",
       spaceId: item.spaceId,
-      lane: lane(c.id),
+      lane: lane(item.id),
       title: `看「${truncate(item.title, 40)}」的现状`,
       userId: item.userId,
       input: {
         spec: "assistant",
         task: await lineStateTask(app, c, item, mode, focus),
         turnContext: focus.context,
-        listenAssist: c.id,
+        listenAssist: c?.id ?? item.id,
         lineState: item.id,
         why,
-        // A member's line: on the account sources the owner allows for them, in order (items/member-routine.ts).
-        ...(byHand ? byHandRunInput(app, item.userId) : routineRunInput(app, item.userId)),
+        // A member's line: on the account sources the owner allows for them, in order; a shared one on the role's shared backend first (items/member-routine.ts).
+        ...(byHand ? byHandRunInput(app, item.userId) : shared ? sharedLookInput(app, item.userId) : routineRunInput(app, item.userId)),
+        ...(shared ? { sharedLine: true } : {}),
         // A shared line (items/people.ts) is read in its own space only: what everyone on it reads is written from there.
-        assistantScope: { spaces: isShared(app, item) ? [item.spaceId] : [...new Set([item.spaceId, "personal"])], userId: item.userId, denyTools: lineStateDenied(mode), lark: { chats: [], draft: true } },
+        assistantScope: { spaces: shared ? [item.spaceId] : [...new Set([item.spaceId, "personal"])], userId: item.userId, denyTools: lineStateDenied(mode), lark: { chats: [], draft: true } },
       },
     });
-    run(app.db, "insert into kv(key,value) values(?,?) on conflict(key) do update set value = excluded.value", key(c.id), now());
+    run(app.db, "insert into kv(key,value) values(?,?) on conflict(key) do update set value = excluded.value", key(item.id), now());
     return r;
   });
 }
 
+/** The lines the heartbeat looks at: those with a 「关注」 with `assist` on, and every shared line unless its 「关注」 says off. */
+function lookable(app: App) {
+  const looks: { item: Item; c: ListenContext | null; mode: "suggest" | "act" }[] = [];
+  const active = new Set<string>();
+  for (const c of listContexts(app, { kind: "item", activeOnly: true })) {
+    if (!c.itemId) continue;
+    active.add(c.itemId);
+    const mode = c.knobs.assist ?? "act";
+    if (mode === "off") continue;
+    try { looks.push({ item: getItem(app, c.itemId), c, mode }); } catch { continue; }
+  }
+  for (const item of openSharedLines(app, Number.MAX_SAFE_INTEGER))
+    if (!active.has(item.id) && itemContext(app, item.id)?.knobs.assist !== "off") looks.push({ item, c: null, mode: "suggest" });
+  return looks;
+}
+
 /**
- * Heartbeat: top-level item 关注 with `assist` on whose matter is alive get their look, at most once in 20
- * hours, and at most PER_DAY looks a day for each person's lines.
+ * Heartbeat: the lines above whose matter is alive get their look, at most once in 20 hours, and at most
+ * PER_DAY looks a day for each person's lines.
  */
 export async function assistDue(app: App, at = Date.now()) {
   if (!intakeEnabled()) return [];
@@ -87,24 +110,20 @@ export async function assistDue(app: App, at = Date.now()) {
   start.setHours(0, 0, 0, 0);
   const today = new Map(all<{ u: string; n: number }>(app.db, "select coalesce(user_id, 'owner') u, count(*) n from runs where kind = 'agent' and json_extract(input, '$.listenAssist') is not null and created_at >= ? group by coalesce(user_id, 'owner')", start.toISOString()).map((r) => [r.u, r.n]));
   const created: string[] = [];
-  for (const c of listContexts(app, { kind: "item", activeOnly: true })) {
-    const mode = c.knobs.assist ?? "act";
-    if (mode === "off" || !c.itemId) continue;
-    let item: Item;
-    try { item = getItem(app, c.itemId); } catch { continue; }
+  for (const { item, c, mode } of lookable(app)) {
     // A work item under a line is looked at with its line (its own 关注 folds into the line's).
     if (item.parentId || !["open", "waiting", "snoozed"].includes(item.status)) continue;
     if ((today.get(item.userId) ?? 0) >= PER_DAY) continue;
-    // A member's line: only with the routine on, an account source that can take it, under their daily cap (items/member-routine.ts).
-    if (item.userId !== OWNER && !mayRunRoutine(app, item.userId)) continue;
-    const last = one<{ value: string }>(app.db, "select value from kv where key = ?", key(c.id))?.value;
+    // A member's line: only with the routine on, an account source that can take it, under their daily cap; a shared one also on the role's shared backend (items/member-routine.ts).
+    if (!(isShared(app, item) ? mayLookAtShared : mayRunRoutine)(app, item.userId)) continue;
+    const last = one<{ value: string | null }>(app.db, "select max(value) value from kv where key in (?, ?)", key(item.id), key(c?.id ?? item.id))?.value;
     const changed = !last || lastMoved(app, item) > last || !!one(app.db, `select 1 from item_changes where item_id in (${[item.id, ...descendantIds(app, item.id)].map(() => "?").join(",")}) and at > ? limit 1`, item.id, ...descendantIds(app, item.id), last);
     const soon = !!item.dueAt && Date.parse(item.dueAt) - at < 3 * 86400_000;
     const stale = !last || at - Date.parse(last) >= GAP_MS;
     // A quiet line is looked at only when something moved or its deadline is near.
     if (!stale || (!changed && !soon && last)) continue;
-    if (runsInLane(app, lane(c.id)).length) continue;
-    const r = await queue(app, c, item, mode as "suggest" | "act", changed ? "有新变化" : "截止时间近了");
+    if (runsInLane(app, lane(item.id)).length) continue;
+    const r = await queue(app, c, item, mode, changed ? "有新变化" : "截止时间近了");
     created.push(r.id);
     today.set(item.userId, (today.get(item.userId) ?? 0) + 1);
   }
@@ -118,10 +137,10 @@ export async function assistDue(app: App, at = Date.now()) {
 export async function refreshLine(app: App, itemId: string, by: string) {
   requireIntake();
   const item = getItem(app, itemId);
-  if (item.userId !== by) throw new HttpError(403, "只能更新自己的工作线");
+  if (!leadsLine(app, item, by)) throw new HttpError(403, "只能更新自己的工作线");
   if (item.parentId) throw new HttpError(400, "这件事挂在上层下面：在它的工作线上更新");
   // A member's “更新” runs on the account sources the owner allows for them, in order (items/member-routine.ts).
-  const problem = accountProblem(app, item.userId);
+  const problem = isShared(app, item) && sharedBackend(app, item.userId) ? null : accountProblem(app, item.userId);
   if (problem) throw new HttpError(409, problem);
   let c = itemContext(app, item.id);
   if (!c || c.status !== "active") {
@@ -129,7 +148,7 @@ export async function refreshLine(app: App, itemId: string, by: string) {
     c = setItemListening(app, item.id, true, c ? {} : { reply: "none" })!;
   }
   const { runsInLane, getRun } = await import("../../kernel/agent/run/runs.ts");
-  const busy = runsInLane(app, lane(c.id));
+  const busy = runsInLane(app, lane(item.id));
   if (busy.length) return getRun(app, busy[0].id);
   const mode = c.knobs.assist && c.knobs.assist !== "off" ? c.knobs.assist : "suggest";
   return queue(app, c, item, mode, "本人点了更新", true);
@@ -170,12 +189,12 @@ async function peopleTask(app: App, line: Item, ids: string[]) {
   return `\n## 跟进人（共同的线上和主人一起推进的人）\n\n${rows.join("\n")}`;
 }
 
-export async function lineStateTask(app: App, c: ListenContext, item: Item, mode: "suggest" | "act", focus = itemFocus(app, item, "explicit")) {
+export async function lineStateTask(app: App, c: ListenContext | null, item: Item, mode: "suggest" | "act", focus = itemFocus(app, item, "explicit")) {
   const tz = app.config.timezone;
   // A shared line: only what is kept in its own space goes into what everyone on it reads (docs/v2/context/team-work.md 5.3).
   const shared = isShared(app, item);
   const inSpace = shared ? [item.spaceId] : undefined;
-  const ids = [item.id, ...descendantIds(app, item.id, inSpace)];
+  const ids = [item.id, ...descendantIds(app, item.id, inSpace, item.userId)];
   type Row = { id: string; title: string; kind: string; status: string; due_at: string | null; waiting_on: string | null; parent_id: string | null };
   const rows = all<Row>(app.db, `select id, title, kind, status, due_at, waiting_on, parent_id from items where id in (${ids.map(() => "?").join(",")}) order by created_at`, ...ids);
   const tree: string[] = [];
@@ -185,7 +204,7 @@ export async function lineStateTask(app: App, c: ListenContext, item: Item, mode
   const changes = lineTimeline(app, item.id, { limit: 20, spaces: inSpace });
   const metrics = all<{ name: string; item_id: string; status: string }>(app.db, `select name, item_id, status from metrics where status in ('active','proposed') and item_id in (${ids.map(() => "?").join(",")})`, ...ids);
   const plan = one<{ id: string }>(app.db, `select id from sources where kind = 'work' and deleted_at is null and uri like 'work/观测/%' and json_extract(meta, '$.links.item') in (${ids.map(() => "?").join(",")}) limit 1`, ...ids);
-  const summary = c.conversationId ? one<{ summary: string | null }>(app.db, "select summary from conversations where id = ?", c.conversationId)?.summary : null;
+  const summary = c?.conversationId ? one<{ summary: string | null }>(app.db, "select summary from conversations where id = ?", c.conversationId)?.summary : null;
   const declined = declinedNext(app, item.id);
   const open = nextOf(app, item.id, ["open", "doing"]);
   const local = localStamp(new Date(), tz).slice(0, 10);

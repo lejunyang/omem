@@ -70,6 +70,7 @@ import { registerDelegationHistory } from "../../loops/coding/http/delegations.t
 import { registerAskRoutes } from "./asks.ts";
 import { registerNotificationRoutes } from "../../kernel/asks/http/notifications.ts";
 import { registerArchiveRuleRoutes, registerArchiveRoutes } from "../../context/sources/http/archive.ts";
+import { registerMemberMoveRoutes } from "../../context/sources/http/member-moves.ts";
 import { registerRuleRoutes } from "./rules.ts";
 import { registerHomeRoutes } from "./home.ts";
 import { registerSystemRoutes } from "../../kernel/http/system.ts";
@@ -306,6 +307,7 @@ export async function startServer(app: App, opts: { port?: number; host?: string
   registerNotificationRoutes(server, app);
   registerArchiveRuleRoutes(server, app);
   registerArchiveRoutes(server, app);
+  registerMemberMoveRoutes(server, app);
   registerRuleRoutes(server, app);
   registerHomeRoutes(server, app);
   registerAgentCatalogRoutes(server, app);

@@ -35,6 +35,10 @@ export const state = reactive({
   /** Who is using the page (src/auth): the owner, or a member with a smaller set of pages. */
   me: null as null | {
     id: string; name: string; role: string; status: string; avatar: string | null; via: string; perms: string[]; spaces: string[] | null; writes: string[] | null; wiki: string[] | null; manages: string[] | null; timezone?: string;
+    /** Where they may delegate coding (交办编码): spaces with a repository or holding one, null for every space (lib/caps.ts mayDelegate). */
+    delegates: string[] | null;
+    /** Why they cannot start one now all the same: only the sandbox may run it and this machine cannot start one. Absent from an older server. */
+    delegateBlocked?: string | null;
     /** How others name the owner (src/core/users.ts `nameForOthers`): the owner's own name, or “主人”. Absent from an older server. */
     ownerName?: string;
     /** Plugins that receive this person's run data (src/kernel/modules/plugins/telemetry/telemetry-members.ts); empty for most. Absent from an older server. */
@@ -143,6 +147,7 @@ export const runKindLabel: Record<string, string> = {
   "wiki-plan": "规划目录",
   "wiki-write": "写作页面",
   "wiki-sweep": "按指正排查",
+  "wiki-gate": "找出不必单独成页的页面",
   "wiki-lint": "检查页面",
   "wiki-organize": "整理 Wiki 目录",
   heartbeat: "巡检",

@@ -371,7 +371,7 @@ const TOLD = (id: string) => `line_people_told:${id}`;
 type ChangeRow = { id: string; item_id: string; type: string; summary: string; detail: string | null; at: string; title: string; u: string };
 
 /** The items under a line this person sees (items/member-work.ts); null: everything (the owner). */
-async function seenBy(app: App, userId: string, lineId: string): Promise<Set<string> | null> {
+export async function seenBy(app: App, userId: string, lineId: string): Promise<Set<string> | null> {
   if (userId === OWNER) return null;
   const { viewerOf, visibleTree } = await import("./member-work.ts");
   return visibleTree(app, viewerOf(app, userId), lineId).visible;

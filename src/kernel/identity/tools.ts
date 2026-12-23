@@ -2,7 +2,7 @@ import { capabilityAccess, capabilityLabel, globalCapability, isCapability } fro
 import { nameForOthers, OWNER, scopeFor } from "../../core/users.ts";
 import type { App } from "../../core/app.ts";
 import { TOOL_GROUPS, type ToolCapability } from "../../agents/tool-help.ts";
-import { can, spacesWith, type GlobalPerm, type SpacePerm } from "./permissions.ts";
+import { can, delegateSpaces, spacesWith, type GlobalPerm, type SpacePerm } from "./permissions.ts";
 
 /** Exceptions to the capability declared on each tool group. */
 const toolCapabilities: Record<string, ToolCapability> = {
@@ -109,6 +109,7 @@ export function memberToolAccess(app: App, userId: string, scope: ToolScope = un
     const cap = toolCapability(name);
     // A capability granted per person (not per space): say where it is switched on (read only when refused).
     const denied = { deniedCapability: cap, get reason() {
+      if (cap === "code.delegate") return "本次能写的空间里，没有你能交办编码的仓库：要在仓库或它所属的空间里是“编辑”或“管理”，或有带“交办编码”的角色";
       return `在本次范围内没有这项权限${isCapability(cap) && globalCapability(cap) ? `：要${ownerName()}在 设置 → 成员 打开“${capabilityLabel(cap)}”` : ""}`;
     } };
     if (!access.active) return { ...denied, reason: "成员账号未启用" };
@@ -144,7 +145,8 @@ export function memberToolAccess(app: App, userId: string, scope: ToolScope = un
       return writable.length ? { ...allowedScope, writable } : denied;
     }
     if (!isCapability(cap)) {
-      if (!global.has(cap)) global.set(cap, can(app, userId, cap));
+      // 交办编码 goes by space too: offered when this run may write one they may delegate in; the call names its repositories.
+      if (!global.has(cap)) global.set(cap, can(app, userId, cap) || (cap === "code.delegate" && writableInRun(delegateSpaces(app, userId) ?? []).length > 0));
       return global.get(cap) ? allowedScope : denied;
     }
     if (globalCapability(cap)) return access.source(cap) ? allowedScope : denied;

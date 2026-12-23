@@ -8,7 +8,7 @@ import { HttpError } from "../../../core/util.ts";
 import type { ReviewMetrics } from "../review/review.ts";
 import { getRun, type Run } from "../../../kernel/agent/run/runs.ts";
 import type { WorktreeRef } from "../branch/worktree-index.ts";
-import { leaseWorkspace, releaseWorkspace } from "../branch/workspaces.ts";
+import { addTree, leaseWorkspace, releaseWorkspace } from "../branch/workspaces.ts";
 import { changeBase, withDiffBase } from "../branch/code-branch.ts";
 import { isSourceFile } from "../../../context/sources/chunk.ts";
 import { getItem } from "../../../context/items/store.ts";
@@ -94,7 +94,7 @@ export function addWorktree(app: App, repo: Space, runId: string, path: string, 
     releaseWorkspace(runId, { path, slot: slot.path });
     log(`工作区 ${slot.path} 没能切到 ${commit.slice(0, 8)}，改为新建工作区：${moved.stderr.trim().slice(0, 300)}`);
   }
-  const r = git(repo.rootPath!, ["worktree", "add", "-q", "--detach", path, commit]);
+  const r = addTree(app, repo.rootPath!, runId, path, commit);
   if (!r.ok) throw new Error(`在 ${repo.id} 创建工作区失败：${r.stderr}`);
   return undefined;
 }

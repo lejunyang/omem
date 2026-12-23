@@ -7,6 +7,7 @@ import { HttpError } from "../../core/util.ts";
 import { answerAsk, lapseAsk, setAskResult, type Ask } from "../asks/asks.ts";
 import { notify } from "../asks/notify.ts";
 import { decisionMakers } from "../identity/decisions.ts";
+import { proposalOrigins, requireOwnOrigins } from "./origins.ts";
 import { findProposalKind, listProposalKinds } from "./registry.ts";
 import { compareProposals, decodeProposalCursor, encodeProposalCursor, insertProposal, listProposals,
   dropDraft, ProposalConflictError, proposalFromRow, readProposal, updateProposalState, type ProposalRow } from "./repository.ts";
@@ -244,7 +245,9 @@ export async function readProposalDetail(app: App, caller: ProposalCaller, ref: 
   if (!native(kind)) return originalDetail(app, kind, ref, caller);
   const p = load(app, ref, caller);
   const ask = openProposalAsk(app, ref);
+  const origins = proposalOrigins(app, p);
   return { proposal: p, diff: await kind.preview(app, p), actions: actionsFor(app, kind, p, caller.userId, ask),
+    ...(origins.some(o => o.private || o.chat) && { origins: { ...(p.origin.userId === caller.userId && { items: origins }), privateChat: origins.some(o => o.chat) } }),
     originView: { type: p.origin.type, userId: p.origin.userId }, ...(ask && { review: { askId: ask.id, version: ask.version } }) };
 }
 
@@ -272,6 +275,8 @@ function route(app: App, kind: ProposalKind, p: Proposal, write: (decision: NonN
 }
 
 const NO_MANAGER = "目标暂时没有管理者，提议先留在草稿里";
+/** Something 仅私下 goes to others only after its person has seen which: the proposal waits as their draft (submitDraft). */
+const SEE_FIRST = "这条提议用到了你设成仅私下的内容，看过是哪几条再提交";
 
 type ProposedChange = Pick<Proposal, "ref" | "from" | "to" | "title" | "change" | "evidence">;
 
@@ -282,8 +287,10 @@ async function persist(app: App, kind: ProposalKind, created: ProposedChange, ca
     state: "draft", nativeState: "draft", version: randomUUID(), decision: null, decided: null,
     expiresAt: iso(at + PENDING_DAYS * DAY), undoUntil: null, resultRefs: [], createdAt: iso(at) };
   if (p.from.level === "personal" && p.from.userId !== origin.userId) throw new HttpError(403, "只能提议自己的个人内容");
+  requireOwnOrigins(app, caller.userId, p);
   await kind.validate(app, p, caller);
-  if (!draft && p.to) {
+  const kept = draft ? [] : proposalOrigins(app, p).filter(o => o.private);
+  if (!draft && !kept.length && p.to) {
     const routed = route(app, kind, p, decision => {
       insertProposal(app.db, { ...p, state: "pending", nativeState: "pending", decision, origin: { ...origin, userId: origin.userId! } });
       return p.version;
@@ -291,7 +298,8 @@ async function persist(app: App, kind: ProposalKind, created: ProposedChange, ca
     if (routed) return routed;
   }
   insertProposal(app.db, { ...p, origin: { ...origin, userId: origin.userId! } });
-  if (!draft) tellProposer(app, p, NO_MANAGER, p.title);
+  if (kept.length) tellProposer(app, p, SEE_FIRST, `${p.title}\n${kept.map(o => `- ${o.title}`).join("\n")}`);
+  else if (!draft) tellProposer(app, p, NO_MANAGER, p.title);
   return p;
 }
 

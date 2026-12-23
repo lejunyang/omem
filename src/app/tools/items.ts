@@ -17,6 +17,7 @@ import { ownTurn, turnLine, notOwnersBusiness } from "../../kernel/tools/turn.ts
 import type { App } from "../../core/app.ts";
 import { citeText } from "../../context/sources/links/cite-anchors.ts";
 import { can } from "../../kernel/identity/permissions.ts";
+import { privateFilter } from "../../kernel/identity/visibility/private.ts";
 import { closedClassOf, requireOpenClass } from "../../kernel/modules/context-classes.ts";
 
 /**
@@ -287,8 +288,9 @@ export function registerReadItemTool() {
       const places = (item.userId === ctx.userId ? itemPlaces(ctx.app, item.id, ctx.userId) : []).map(({ link: _, spaceId: __, ...p }) => ({ ...p, ref: p.kind === "source" ? `src:${p.ref}` : p.ref }));
       const runs = itemRuns(ctx.app, item.id, ctx.userId, item.userId !== ctx.userId).filter((r) => r.id !== ctx.runId);
       // Where it hangs and what hangs under it (items/tree.ts); a line's suggested next steps (items/lines.ts).
-      const parent = item.parentId ? one<{ id: string; title: string; kind: string; status: string }>(ctx.app.db, "select id, title, kind, status from items where id = ? and (? is null or space_id in (select value from json_each(?)))", item.parentId, readable && JSON.stringify(readable), readable && JSON.stringify(readable)) ?? null : null;
-      const children = all<{ id: string; title: string; kind: string; status: string; due_at: string | null }>(ctx.app.db, "select id, title, kind, status, due_at from items where parent_id = ? and (? is null or space_id in (select value from json_each(?))) order by created_at", item.id, readable && JSON.stringify(readable), readable && JSON.stringify(readable)).map((c) => ({ id: c.id, title: c.title, kind: c.kind, status: c.status, dueAt: c.due_at }));
+      const own = privateFilter(ctx.app, ctx.userId, "items");
+      const parent = item.parentId ? one<{ id: string; title: string; kind: string; status: string }>(ctx.app.db, `select id, title, kind, status from items where id = ? and (? is null or space_id in (select value from json_each(?))) and ${own.sql}`, item.parentId, readable && JSON.stringify(readable), readable && JSON.stringify(readable), ...own.params) ?? null : null;
+      const children = all<{ id: string; title: string; kind: string; status: string; due_at: string | null }>(ctx.app.db, `select id, title, kind, status, due_at from items where parent_id = ? and (? is null or space_id in (select value from json_each(?))) and ${own.sql} order by created_at`, item.id, readable && JSON.stringify(readable), readable && JSON.stringify(readable), ...own.params).map((c) => ({ id: c.id, title: c.title, kind: c.kind, status: c.status, dueAt: c.due_at }));
       const next = all<{ id: string; text: string; why: string; kind: string; status: string; created_at: string }>(ctx.app.db, "select id, text, why, kind, status, created_at from item_next where item_id = ? and status in ('open','doing') order by created_at desc limit 10", item.id);
       // What the owner was already told about it lately, and how they took it (owner-now.ts): for a run about to tell them more.
       const told = item.userId === ctx.userId && item.userId === OWNER ? (await import("../../loops/chat/owner-now.ts")).toldOwner(ctx.app, [item.id]).map((t) => ({ at: t.at, title: t.title, gist: t.gist, reaction: t.reaction })) : [];

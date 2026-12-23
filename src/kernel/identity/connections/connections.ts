@@ -1,7 +1,7 @@
 import { isExternalHolder } from "./holders.ts";
 import type { App } from "../../../core/app.ts";
 import { notify } from "../../asks/notify.ts";
-import { findUser, updateUser } from "../../../core/users.ts";
+import { findUser, updateUser, type UserSettings } from "../../../core/users.ts";
 import { HttpError } from "../../../core/util.ts";
 import { featuresOf, grantedFeatures } from "../features.ts";
 import { isShareable } from "./shareable-providers.ts";
@@ -90,18 +90,19 @@ export function setFeatureOff(app: App, userId: string, provider: string, featur
   updateUser(app, userId, { settings: { featuresOff: all } });
 }
 
-/** Which of their Feishu chats omem saves in the background (channels/lark-member-capture.ts); off by default. */
-export function setChatCapture(app: App, userId: string, patch: { group?: boolean; p2p?: boolean; docs?: boolean }) {
+/** What of their Feishu omem saves in the background (channels/lark-member-capture.ts); chats are off by default. */
+export function setChatCapture(app: App, userId: string, patch: NonNullable<UserSettings["larkCapture"]>) {
   const u = findUser(app, userId);
   if (!u) throw new HttpError(404, "没有这个用户");
   updateUser(app, userId, { settings: { larkCapture: { ...(u.settings.larkCapture ?? {}), ...patch } } });
 }
 
 /** `sharing`: on a platform whose connections may be shared (auth/connection-sharing.ts), with whom this one is. */
-export type ConnectionView = Connection & { label: string; features: { id: string; label: string; description: string; on: boolean; paused: boolean }[]; background: boolean; credentials: boolean; capture?: { group: boolean; p2p: boolean; docs: boolean }; sharing?: { scope: "self" | "members" | "all"; members: string[] } };
+export type ConnectionView = Connection & { label: string; features: { id: string; label: string; description: string; on: boolean; paused: boolean }[]; background: boolean; credentials: boolean; capture?: Record<"group" | "p2p" | "docs" | "calendar" | "minutes", boolean>; sharing?: { scope: "self" | "members" | "all"; members: string[] } };
 export function connectionView(app: App, c: Connection): ConnectionView {
   const on = new Set(grantedFeatures(c.provider, c.scopes));
   const off = new Set(featuresOff(app, c.userId, c.provider));
+  const saved = findUser(app, c.userId)?.settings.larkCapture;
   return {
     ...c,
     label: loginProvider(c.provider)?.label ?? c.provider,
@@ -110,7 +111,7 @@ export function connectionView(app: App, c: Connection): ConnectionView {
     background: !!loginProvider(c.provider)?.credentials || !!connectionSecrets(app, c.id)?.refreshToken,
     credentials: !!loginProvider(c.provider)?.credentials,
     ...(isShareable(c.provider) ? { sharing: findUser(app, c.userId)?.settings.connectionSharing?.[c.provider] ?? { scope: "self" as const, members: [] } } : {}),
-    ...(c.provider === "lark" ? { capture: { group: !!findUser(app, c.userId)?.settings.larkCapture?.group, p2p: !!findUser(app, c.userId)?.settings.larkCapture?.p2p, docs: findUser(app, c.userId)?.settings.larkCapture?.docs ?? true } } : {}),
+    ...(c.provider === "lark" ? { capture: { group: !!saved?.group, p2p: !!saved?.p2p, docs: saved?.docs ?? true, calendar: saved?.calendar ?? true, minutes: saved?.minutes ?? true } } : {}),
   };
 }
 // `agent:<backend>` rows are tokens for a person's own AI accounts (agents/accounts.ts), shown there instead.

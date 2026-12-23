@@ -41,8 +41,9 @@ import { extractCites, folderOverview, listPages, pageExists, writePage, appendL
 import { addQuestions, getQuestion, lapseQuestions, listQuestions, nightlyQuestionCandidates, questionsText, RESOLVE_LIMIT, refsIn, updateQuestion, type QuestionInput } from "./questions.ts";
 import { codeSpaces, mermaidCheckable, sameTopicElsewhere, SOFT_LENGTH, textLength } from "./checks.ts";
 import { correctionLessons } from "./corrections.ts";
-import { writeSection } from "./outline/planning.ts";
-import { askToContinue } from "./outline/samples.ts";
+import { writeSection, type gateAI } from "./outline/planning.ts";
+import { gateDraft, heldPage } from "./outline/gate.ts";
+import { askToContinue, type SampleSource } from "./outline/samples.ts";
 
 /** Checks of one page in one run: the first look and up to two after revisions. */
 export const CHECK_ROUNDS = 3;
@@ -76,9 +77,9 @@ export type CheckRecord = {
 
 // ---------------------------------------------------------------- drafts
 
-type WriteRunInput = { brief: PageBrief; /** 收录提纲的样张（outline/samples.ts）。 */ sample?: boolean; distillEvidence?: boolean; instructions?: string; readSpaces?: string[]; verify?: boolean; generation?: string; attempt?: number; ai?: unknown; questionIds?: string[] };
+type WriteRunInput = { brief: PageBrief; /** 收录提纲的样张（outline/samples.ts）。 */ sample?: boolean; /** 核对之前先判该不该单独成页（outline/gate.ts）。 */ gate?: boolean; /** 不另写初稿，接着核对这次运行留下的草稿。 */ draftFrom?: string; distillEvidence?: boolean; instructions?: string; readSpaces?: string[]; verify?: boolean; generation?: string; attempt?: number; ai?: unknown; questionIds?: string[] };
 
-const verifyOn = (app: App, spaceId: string, input: { verify?: boolean }) => input.verify !== false && (findSpace(app, spaceId)?.settings as { wikiVerify?: boolean } | undefined)?.wikiVerify !== false;
+const verifyOn = (app: App, spaceId: string, input: { verify?: boolean; draftFrom?: string }) => !!input.draftFrom || input.verify !== false && (findSpace(app, spaceId)?.settings as { wikiVerify?: boolean } | undefined)?.wikiVerify !== false;
 
 /** The page a running writing run keeps as a draft instead of saving (its brief's page, when it is checked before saving). */
 export function draftTarget(app: App, runId: string | null | undefined, spaceId: string, slug: string) {
@@ -131,10 +132,12 @@ export function pageChecks(app: App, spaceId: string, slug: string): CheckRecord
 
 // ---------------------------------------------------------------- one page
 
-async function role(ctx: RunContext, name: RoleName, spaceId: string, task: string, opts: { spaces?: string[]; readSpaces?: string[]; reuse?: boolean; ownAI?: boolean; addTools?: string[]; denyTools?: string[]; hostSlot?: string }) {
+const READ_ONLY = new Set<RoleName>(["wiki-checker", "wiki-gate"]);
+
+export async function role(ctx: RunContext, name: RoleName, spaceId: string, task: string, opts: { spaces?: string[]; readSpaces?: string[]; reuse?: boolean; ownAI?: boolean; addTools?: string[]; denyTools?: string[]; hostSlot?: string; ai?: ReturnType<typeof gateAI> }) {
   const { runRole } = await import("../../kernel/agent/run/runner.ts");
   const userId = runUser(ctx.app, ctx.run.id);
-  requirePerm(ctx.app, userId, name === "wiki-checker" ? "space.read" : "wiki.write", spaceId);
+  requirePerm(ctx.app, userId, READ_ONLY.has(name) ? "space.read" : "wiki.write", spaceId);
   const readScope = opts.readSpaces && runReadScope(ctx.app, ctx.run.id, opts.readSpaces);
   const r = await runRole(ctx.app, {
     role: name,
@@ -150,6 +153,7 @@ async function role(ctx: RunContext, name: RoleName, spaceId: string, task: stri
     userId,
     reuseSession: opts.reuse,
     ownAI: opts.ownAI,
+    ...opts.ai,
     addTools: opts.addTools,
     denyTools: opts.denyTools,
   });
@@ -287,6 +291,7 @@ function reviseTask(draft: Draft, findings: Finding[], round: number) {
     "- unsure（拿不准的内容）：先自己再查一遍（代码、材料），查清了就照实写；查不清的从页面里拿掉，不留“待确认”之类的小节。核对提的这条已经记成这页的未决问题，不用重复交；你自己另外拿不准的写进 write_page 的 questions（问题、为什么拿不准、相关引用）。",
     "- log（流水记录）：提炼成一句站得住的结论（流程、口径、做法），提炼不出的删掉；那是事项、案例页或工作文件的内容。",
     "- length：按用户的问题拆成几页（同目录下的新页面，用 write_page 直接写），这页留开头的结论和到各页的链接。",
+    "- offtopic（对回答这页的问题没有用）：删掉；别的页用得上就挪过去，那一页已经有的不重复写。",
     "- 认为核对错了：不改，在回复里逐条写明你的依据（材料行或代码位置）。",
     "改完用 write_page 重新提交整页（路径不变）；回复里按编号说明每条怎么处理的。",
     `你上次提交的全文：\n\n${draft.body}`,
@@ -352,7 +357,8 @@ export async function writeAndVerify(ctx: RunContext) {
     const missing = quietReason(app, ctx.run.id);
     return { text: saved.result.text, skipped: missing ? { quiet: true, published: false, summary: missing } : null };
   };
-  let reply = await writer(task, "wiki/initial");
+  if (input.draftFrom && !draftOf(app, ctx.run.id)) setRunOutput(app, ctx.run.id, { draft: draftOf(app, input.draftFrom) });
+  let reply = input.draftFrom ? { text: "", skipped: null } : await writer(task, "wiki/initial");
   if (verify && !reply.skipped && !draftOf(app, ctx.run.id)) reply = await writer(`你还没有用 write_page 提交页面 ${brief.slug}。按上面的计划写完并提交；被拒绝的话按返回的原因改了再提交。`, "wiki/submit");
   if (reply.skipped) return reply.skipped;
   if (!verify) {
@@ -362,6 +368,8 @@ export async function writeAndVerify(ctx: RunContext) {
   }
   const first = draftOf(app, ctx.run.id);
   if (!first) throw new Error(`写作结束但没有提交页面 ${brief.slug}`);
+  const held = !exists && await gateDraft(ctx, brief, first, userId, readSpaces);
+  if (held) return held;
   const history: CheckRecord["history"] = [];
   const notes = [...indexes.notes];
   let status: CheckRecord["status"] = "passed";
@@ -428,7 +436,7 @@ function writeCounts(app: App, runId: string) {
 // ---------------------------------------------------------------- a generation
 
 type GenPage = { slug: string; title: string; runs: string[] };
-export type Generation = { id: string; spaceId: string; userId: string; planRunId?: string; startedAt: string; pages: GenPage[]; notes: string[]; resolveRunId?: string; reportedAt?: string; report?: GenerationReport; notify?: boolean; /** 这一批是哪份收录提纲提议的样张。 */ outline?: string };
+export type Generation = { id: string; spaceId: string; userId: string; planRunId?: string; startedAt: string; pages: GenPage[]; notes: string[]; resolveRunId?: string; reportedAt?: string; report?: GenerationReport; notify?: boolean; /** 这一批是样张，写完问人要不要接着写（outline/samples.ts）。 */ samples?: SampleSource };
 export type GenerationReport = {
   written: { slug: string; title: string }[];
   fixed: number;
@@ -444,6 +452,8 @@ export type GenerationReport = {
   /** Pages published without a finished check: left to the nightly audit. */
   unchecked: { slug: string; title: string }[];
   missing: { slug: string; title: string; reason: string }[];
+  /** 判了不单独成页的，草稿留在 `runId` 里。 */
+  held: { slug: string; title: string; runId: string; into?: { slug: string; title: string }; reason: string }[];
   notes: string[];
   /** Open questions the pages left: settled by an agent, or still on their pages. */
   resolvedByAgent: number;
@@ -461,10 +471,10 @@ const patchInput = (app: App, runId: string, patch: Record<string, unknown>) => 
 };
 
 /** A generation's writing runs, queued together: settled (and reported) when the last one ends. */
-export function startGeneration(app: App, input: { id?: string; spaceId: string; userId?: string | null; planRunId?: string; notes?: string[]; notify?: boolean; outline?: string; writes: { slug: string; title: string; runId: string }[] }) {
+export function startGeneration(app: App, input: { id?: string; spaceId: string; userId?: string | null; planRunId?: string; notes?: string[]; notify?: boolean; samples?: SampleSource; writes: { slug: string; title: string; runId: string }[] }) {
   const g: Generation = { id: input.id ?? newId("wg"), spaceId: input.spaceId, userId: input.userId ?? runUser(app, input.planRunId ?? input.writes[0]?.runId ?? null), planRunId: input.planRunId, startedAt: now(), pages: input.writes.map((w) => ({ slug: w.slug, title: w.title, runs: [w.runId] })), notes: input.notes ?? [] };
   g.notify = input.notify;
-  g.outline = input.outline;
+  g.samples = input.samples;
   saveGeneration(app, g);
   for (const w of input.writes) patchInput(app, w.runId, { generation: g.id });
   return g;
@@ -502,7 +512,7 @@ export function settleWikiRun(app: App, r: Run) {
   let retried = false;
   for (const p of g.pages) {
     const last = getRun(app, p.runs.at(-1)!);
-    const finished = last.status === "done" && (last.output.stayQuiet || pageExists(app, g.spaceId, p.slug));
+    const finished = last.status === "done" && (last.output.stayQuiet || heldPage(last) || pageExists(app, g.spaceId, p.slug));
     if (finished || last.status === "cancelled" || last.output.setupFault || p.runs.length >= WRITE_ATTEMPTS) continue;
     const again = createRun(app, { kind: "wiki-write", spaceId: g.spaceId, title: `重写：${p.title}（上次没有写成）`, input: { ...last.input, attempt: p.runs.length + 1, generation: g.id.startsWith("solo-") ? undefined : g.id }, parentId: last.parentId, userId: g.userId });
     p.runs.push(again.id);
@@ -533,7 +543,7 @@ function finish(app: App, g: Generation) {
   g.reportedAt = now();
   saveGeneration(app, g);
   // 样张写完了：不发普通的汇报，问人要不要照着写其余的页。
-  if (g.outline) askToContinue(app, g.spaceId, g.outline, reportText(g, report));
+  if (g.samples) askToContinue(app, g.spaceId, g.samples, reportText(g, report));
   else if (g.notify !== false && can(app, g.userId, "space.read", g.spaceId)) deliverReport(app, g, report);
   if (g.planRunId && one(app.db, "select 1 from runs where id = ?", g.planRunId)) setRunOutput(app, g.planRunId, { report: g.report });
   saveGeneration(app, g);
@@ -541,7 +551,7 @@ function finish(app: App, g: Generation) {
 }
 
 export function generationReport(app: App, g: Generation): GenerationReport {
-  const report: GenerationReport = { written: [], fixed: 0, rejected: 0, restored: 0, conflicts: [], otherOpen: 0, unchecked: [], missing: [], notes: [...g.notes], resolvedByAgent: 0, questionsLeft: 0 };
+  const report: GenerationReport = { written: [], fixed: 0, rejected: 0, restored: 0, conflicts: [], otherOpen: 0, unchecked: [], missing: [], held: [], notes: [...g.notes], resolvedByAgent: 0, questionsLeft: 0 };
   for (const p of g.pages) {
     const last = getRun(app, p.runs.at(-1)!);
     // Refusals and fixes over every attempt.
@@ -552,6 +562,12 @@ export function generationReport(app: App, g: Generation): GenerationReport {
     }
     if (last.status === "done" && last.output.stayQuiet) {
       report.notes.push(`「${p.title}」材料不足，暂缓写作。${last.output.stayQuiet}`);
+      continue;
+    }
+    const held = last.status === "done" && heldPage(last);
+    if (held) {
+      const into = held.page && listPages(app, g.spaceId).find((x) => x.slug === held.page);
+      report.held.push({ slug: p.slug, title: p.title, runId: last.id, ...(into && { into: { slug: into.slug, title: into.title } }), reason: held.reason });
       continue;
     }
     if (!(last.status === "done" && pageExists(app, g.spaceId, p.slug))) {
@@ -603,6 +619,7 @@ export function reportText(g: Generation, r: GenerationReport) {
     );
   }
   if (r.written.length) lines.push(`写了 ${r.written.length} 页：${r.written.slice(0, 12).map(ref).join("、")}${r.written.length > 12 ? " 等" : ""}。`);
+  if (r.held.length) lines.push(`没有单独成页的 ${r.held.length} 页：\n${r.held.map((h) => `- [${h.title}](#/runs/${h.runId})${h.into ? `，并进 ${ref(h.into)}` : ""}：${h.reason}`).join("\n")}`, "草稿都留着，点开那一页的运行记录可以选“还是发布”。");
   const auto = r.fixed + r.rejected + r.restored;
   if (auto) lines.push(`自动修了 ${auto} 处：写入时拦下 ${r.rejected} 处、核对后改正 ${r.fixed} 处${r.restored ? `、补回入口 ${r.restored} 处` : ""}。`);
   if (r.resolvedByAgent) lines.push(`写作时拿不准的 ${r.resolvedByAgent} 个问题已经查清，写进了页面。`);
@@ -626,7 +643,7 @@ function deliverReport(app: App, g: Generation, r: GenerationReport) {
   const pages = new Set(r.conflicts.map((c) => c.slug)).size;
   try {
     notify(app, {
-      title: pages ? `Wiki「${name}」有 ${pages} 页的说法和材料对不上，写作没改掉` : r.written.length ? `Wiki「${name}」写完了 ${r.written.length} 页` : `Wiki「${name}」这次没有写成页面`,
+      title: pages ? `Wiki「${name}」有 ${pages} 页的说法和材料对不上，写作没改掉` : r.written.length ? `Wiki「${name}」写完了 ${r.written.length} 页` : r.held.length ? `Wiki「${name}」有 ${r.held.length} 页没有单独成页` : `Wiki「${name}」这次没有写成页面`,
       body: reportText(g, r),
       link: r.conflicts[0] ? pageLink(g.spaceId, r.conflicts[0].slug) : `#/wiki/${encodeURIComponent(g.spaceId)}`,
       userId: g.userId,

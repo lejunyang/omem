@@ -1,26 +1,29 @@
 import { scheduleIngest } from "../../../kernel/agent/jobs.ts";
 import { usableFeatures } from "../../../kernel/identity/connections/connections.ts";
 import { asLarkUser } from "./auth/lark-user.ts";
-import { findUser, personalSpaceId, userName } from "../../../core/users.ts";
+import { activeUser, findUser, personalSpaceId, userName } from "../../../core/users.ts";
 import { larkOpenIdOf } from "./identity/open-id.ts";
 import { findConnection, listConnections } from "../../../kernel/identity/vault.ts";
 import type { App } from "../../../core/app.ts";
 import { captureSpace, sharedCopyFor } from "../../../kernel/identity/capture-space.ts";
 import { one, run } from "../../../core/db.ts";
 import { json } from "../../../core/util.ts";
-import { larkCli } from "./lark-cli.ts";
 import { persistChatMessages, timeMs, type LarkMessage } from "./messages/lark-messages.ts";
 import { dispatchLarkMessages } from "./messages/dispatch.ts";
-import { chatListened } from "../../../loops/intake/listen.ts";
+import { larkPrivateChat } from "./messages/lark-send.ts";
+import { chatListened, contextsOfChat } from "../../../loops/intake/listen.ts";
 import { docCaptureOf } from "./docs/lark-doc-filter.ts";
 import { captureCalendar, captureMinutes, captureRecentDocs, fetchMessages } from "./lark-personal.ts";
 import { larkConfig } from "./module/config.ts";
+import { capturePolicyFor, involves, kindSeen, listLarkChats, wantsIngest, type LarkChat } from "./personal/chats.ts";
+import { tellPolicyChange } from "./personal/policy-notice.ts";
 
 /**
  * Capture for the people who connected Feishu (docs/v2/kernel/multi-user.md, “多用户采集与去重”), with their
  * own token. Chats only when they turned capture on in the account page (`larkCapture`: group chats,
  * private chats or both; granting the messages features alone saves nothing), and only the kinds they
- * granted: their recently active chats go to their personal space, or to a space
+ * granted: what is done with each chat follows the same policies as the owner's capture (personal/chats.ts),
+ * with their own choices over them. Their recently active chats go to their personal space, or to a space
  * the chat is bound to when they may capture there. A chat that already has a copy in a space they
  * can read (a group the owner or the bot captures into a project space) is not read again: they are
  * only recorded as able to see it (source_viewers). Their cursors are their own (kv), so the owner's
@@ -30,14 +33,16 @@ import { larkConfig } from "./module/config.ts";
 const CHATS = 30;
 const LOOKBACK_MS = 3 * 86400_000;
 
-type Cursor = { lastTime: number; lastIds: string[] };
+/** `topics`: the topics they took part in; new replies there count as theirs. */
+type Cursor = { lastTime: number; lastIds: string[]; topics?: string[] };
+const TOPICS = 200;
 const cursorKey = (userId: string, chatId: string) => `lark_member_cursor:${userId}:${chatId}`;
 function cursor(app: App, userId: string, chatId: string): Cursor | null {
   return json<Cursor | null>(one<{ value: string }>(app.db, "select value from kv where key = ?", cursorKey(userId, chatId))?.value, null);
 }
-function saveCursor(app: App, userId: string, chatId: string, messages: LarkMessage[], prev: Cursor | null) {
+function saveCursor(app: App, userId: string, chatId: string, messages: LarkMessage[], prev: Cursor | null, topics: Set<string>) {
   const last = messages.length ? Math.max(...messages.map((m) => timeMs(m.create_time))) : (prev?.lastTime ?? Date.now());
-  const value: Cursor = { lastTime: last, lastIds: messages.filter((m) => timeMs(m.create_time) === last).map((m) => m.message_id) };
+  const value: Cursor = { lastTime: last, lastIds: messages.filter((m) => timeMs(m.create_time) === last).map((m) => m.message_id), topics: [...topics].slice(-TOPICS) };
   run(app.db, "insert into kv(key,value) values(?,?) on conflict(key) do update set value = excluded.value", cursorKey(userId, chatId), JSON.stringify(value));
 }
 const newer = (messages: LarkMessage[], c: Cursor | null) => (c ? messages.filter((m) => timeMs(m.create_time) > c.lastTime || (timeMs(m.create_time) === c.lastTime && !c.lastIds.includes(m.message_id))) : messages);
@@ -52,9 +57,10 @@ export async function captureForMember(app: App, userId: string) {
     const kept = types.length ? await captureChats(app, userId, touched, types) : 0;
     // Their calendar, minutes and the documents they opened lately, as for the owner, into their space.
     const who = { userId, spaceId: personalSpaceId(userId) };
-    if (features.includes("calendar")) await captureCalendar(app, touched, who).catch((e) => console.warn(`[omem] ${userName(app, userId)} 的飞书日程读取失败：${(e as Error).message}`));
-    if (features.includes("minutes")) await captureMinutes(app, touched, who).catch((e) => console.warn(`[omem] ${userName(app, userId)} 的妙记读取失败：${(e as Error).message}`));
-    if (features.includes("docs") && docCaptureOf(app, userId).on) await captureRecentDocs(app, touched, who).catch((e) => console.warn(`[omem] ${userName(app, userId)} 最近打开的飞书文档读取失败：${(e as Error).message}`));
+    const others = otherKinds(app, userId, features);
+    if (others.includes("calendar")) await captureCalendar(app, touched, who).catch((e) => console.warn(`[omem] ${userName(app, userId)} 的飞书日程读取失败：${(e as Error).message}`));
+    if (others.includes("minutes")) await captureMinutes(app, touched, who).catch((e) => console.warn(`[omem] ${userName(app, userId)} 的妙记读取失败：${(e as Error).message}`));
+    if (others.includes("docs")) await captureRecentDocs(app, touched, who).catch((e) => console.warn(`[omem] ${userName(app, userId)} 最近打开的飞书文档读取失败：${(e as Error).message}`));
     for (const [spaceId, ids] of touched) scheduleIngest(app, spaceId, [...ids], "", { origin: `${userName(app, userId)}的飞书新消息、日程或妙记` });
     return kept;
   });
@@ -66,58 +72,83 @@ export function chatTypes(app: App, userId: string, features: string[]) {
   return [...(on.group && features.includes("messages") ? ["group"] : []), ...(on.p2p && features.includes("messages-p2p") ? ["p2p"] : [])];
 }
 
+/** What is saved beside chats: granted, and not turned off here (all three are on until they turn them off). */
+function otherKinds(app: App, userId: string, features: string[]) {
+  const on = findUser(app, userId)?.settings.larkCapture ?? {};
+  return features.filter((f) => (f === "calendar" && on.calendar !== false) || (f === "minutes" && on.minutes !== false) || (f === "docs" && docCaptureOf(app, userId).on));
+}
+
+/**
+ * Their policy for the chat. A one-to-one with another of omem's bots is known by the conversation kept there, and is
+ * no material either; a group their own 关注 reads is read for it all the same, and kept without being digested.
+ */
+function memberPolicy(app: App, userId: string, chat: LarkChat) {
+  if (chat.kind === "bot" && larkPrivateChat(app, chat.chatId)) return "skip";
+  const policy = capturePolicyFor(app, chat, userId);
+  return policy === "skip" && chat.mode !== "p2p" && chatListened(app, chat.chatId) && contextsOfChat(app, chat.chatId, userId).length ? "store" : policy;
+}
+
 /** Their recently active chats; returns how many messages were kept. */
 async function captureChats(app: App, userId: string, touched: Map<string, Set<string>>, types: string[]) {
-  const v = await larkCli(["im", "+chat-list", "--as", "user", "--types", types.join(","), "--sort", "active_time", "--page-size", String(CHATS), "--format", "json"]);
-  const chats = ((v.data?.chats ?? []) as { chat_id: string; name?: string; chat_mode?: string }[]).slice(0, CHATS);
+  // Feishu is asked for no message of a chat that is not kept, and such a chat takes no place among the ones read.
+  const chats = (await listLarkChats(app, 1, types.join(","))).filter((c) => memberPolicy(app, userId, c) !== "skip").slice(0, CHATS);
   const me = larkOpenIdOf(app, userId);
+  const { appId } = larkConfig(app);
   const endMs = Date.now();
   let kept = 0;
   for (const chat of chats) {
     try {
       // A copy in a shared space they read: reading it again would only duplicate it.
-      if (sharedCopyFor(app, userId, `lark:chat:${chat.chat_id}`, "member-capture")) continue;
-      const prev = cursor(app, userId, chat.chat_id);
-      const fresh = newer(await fetchMessages(["+chat-messages-list", "--chat-id", chat.chat_id, "--order", "asc"], prev?.lastTime ?? endMs - LOOKBACK_MS, endMs, { pages: 5, capture: { app, chatId: chat.chat_id } }), prev);
-      if (fresh.length) {
-        const spaceId = captureSpace(app, "lark", chat.chat_id, userId);
+      if (sharedCopyFor(app, userId, `lark:chat:${chat.chatId}`, "member-capture")) continue;
+      const prev = cursor(app, userId, chat.chatId);
+      const fresh = newer(await fetchMessages(["+chat-messages-list", "--chat-id", chat.chatId, "--order", "asc"], prev?.lastTime ?? endMs - LOOKBACK_MS, endMs, { pages: 5, capture: { app, chatId: chat.chatId } }), prev);
+      // omem's own bot answering them (it @s whoever asked) is not someone talking to them.
+      const said = fresh.filter((m) => !(appId && m.sender?.id === appId));
+      const topics = new Set(prev?.topics);
+      for (const m of said) if (m.thread_id && involves([m], me)) topics.add(m.thread_id);
+      const kind = kindSeen(chat.kind, fresh, me);
+      const policy = memberPolicy(app, userId, { ...chat, kind });
+      if (fresh.length && policy !== "skip") {
+        const spaceId = captureSpace(app, "lark", chat.chatId, userId);
         // “（本人）” marks whom the space is read for: them in their own space, the owner in a team space.
         // The message row is shared by every copy: there only the owner's own messages are the owner's.
         const owner = larkConfig(app).ownerOpenId || undefined;
-        const self = spaceId === personalSpaceId(userId) ? me ?? "" : owner;
-        const r = persistChatMessages(app, { chatId: chat.chat_id, spaceId, name: chat.name || chat.chat_id, messages: fresh, owner, self, userId });
-        if (r.id && r.status !== "unchanged") touched.set(spaceId, (touched.get(spaceId) ?? new Set()).add(r.id));
-        // A chat put aside at a new month (lark-chat-roll.ts) got its last lines in this batch too.
-        for (const id of r.written) touched.set(spaceId, (touched.get(spaceId) ?? new Set()).add(id));
+        const own = spaceId === personalSpaceId(userId);
+        const self = own ? me ?? "" : owner;
+        const r = persistChatMessages(app, { chatId: chat.chatId, spaceId, name: chat.name, chat: { mode: chat.mode, kind }, messages: fresh, owner, self, userId });
+        // A team space's chat is the team's material, whoever of them it has to do with.
+        if (!own || wantsIngest(policy, involves(said, me, topics))) {
+          if (r.id && r.status !== "unchanged") touched.set(spaceId, (touched.get(spaceId) ?? new Set()).add(r.id));
+          // A chat put aside at a new month (lark-chat-roll.ts) got its last lines in this batch too.
+          for (const id of r.written) touched.set(spaceId, (touched.get(spaceId) ?? new Set()).add(id));
+        }
         kept += fresh.length;
       }
-      saveCursor(app, userId, chat.chat_id, fresh, prev);
+      saveCursor(app, userId, chat.chatId, fresh, prev, topics);
       // A group in someone's 关注 (his own, the owner's) gets what his capture saw first: each message once,
       // whichever path sees it first (lark-watch.ts). Private chats are never in a 关注.
-      if (fresh.length && chat.chat_mode !== "p2p" && chatListened(app, chat.chat_id)) {
-        await dispatchLarkMessages(app, { route: "member", userId, chatId: chat.chat_id, name: chat.name || chat.chat_id, messages: fresh });
+      if (fresh.length && chat.mode !== "p2p" && chatListened(app, chat.chatId)) {
+        await dispatchLarkMessages(app, { route: "member", userId, chatId: chat.chatId, name: chat.name, messages: fresh });
       }
     } catch (e) {
-      console.warn(`[omem] 读取 ${userName(app, userId)} 的飞书会话失败 ${chat.name ?? chat.chat_id}：${(e as Error).message}`);
+      console.warn(`[omem] 读取 ${userName(app, userId)} 的飞书会话失败 ${chat.name}：${(e as Error).message}`);
     }
   }
   return kept;
 }
 
-/** What a member capture reads, when granted and not turned off in omem. */
-const CAPTURED = ["messages", "messages-p2p", "calendar", "minutes", "docs"];
-
 /**
  * Everyone (but the owner, whose capture is lark-personal.ts) with a working connection that has
- * something to capture; not an account still waiting for approval, though its login brought a token.
+ * something to capture; not an account that is disabled or still waiting for approval, though its token is here.
  */
 export async function pollMembers(app: App) {
+  const members = listConnections(app).filter((c) => c.provider === "lark" && c.userId !== "owner" && activeUser(findUser(app, c.userId)));
+  tellPolicyChange(app, members.map((c) => ({ userId: c.userId, types: chatTypes(app, c.userId, usableFeatures(app, c)) })).filter((p) => p.types.length));
   let people = 0;
-  for (const c of listConnections(app)) {
-    if (c.provider !== "lark" || c.userId === "owner" || c.status !== "active" || findUser(app, c.userId)?.status !== "active") continue;
+  for (const c of members) {
+    if (c.status !== "active") continue;
     const usable = usableFeatures(app, c);
-    const others = usable.filter((f) => CAPTURED.includes(f) && !f.startsWith("messages") && (f !== "docs" || docCaptureOf(app, c.userId).on));
-    if (!others.length && !chatTypes(app, c.userId, usable).length) continue;
+    if (!otherKinds(app, c.userId, usable).length && !chatTypes(app, c.userId, usable).length) continue;
     try {
       await captureForMember(app, c.userId);
       people++;

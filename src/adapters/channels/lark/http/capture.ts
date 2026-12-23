@@ -1,6 +1,9 @@
 import { spacesWithCapability } from "../../../../kernel/identity/capabilities.ts";
-import { isOwner } from "../../../../kernel/identity/permissions.ts";
+import { audit, isOwner } from "../../../../kernel/identity/permissions.ts";
+import { hostAccount } from "../../../../kernel/identity/space-jobs.ts";
+import { setChatCapture } from "../../../../kernel/identity/connections/connections.ts";
 import { chatAnswers, saveChatAnswers } from "../../../../kernel/agent/answer/choose.ts";
+import { capturePolicy } from "../../../../kernel/config/channels.ts";
 import { setChatSettings } from "../../../../kernel/agent/session/threads.ts";
 import type { FastifyInstance } from "fastify";
 import { z } from "zod";
@@ -10,7 +13,7 @@ import { all } from "../../../../core/db.ts";
 import { findSpace } from "../../../../core/spaces.ts";
 import { HttpError } from "../../../../core/util.ts";
 import { restrictedSourceFilter } from "../../../../kernel/identity/visibility.ts";
-import { OWNER } from "../../../../core/users.ts";
+import { findUser, OWNER } from "../../../../core/users.ts";
 import { q, who } from "../../../../kernel/http/request.ts";
 
 export function registerLarkCaptureRoutes(server: FastifyInstance, app: App) {
@@ -59,7 +62,7 @@ export function registerLarkCaptureRoutes(server: FastifyInstance, app: App) {
   // ------------------------------------------------------------ lark personal
   server.get("/api/lark/chats", async () => {
     const { listLarkChats, capturePolicyFor } = await import("../lark-personal.ts");
-    return { chats: (await listLarkChats(app)).map((c) => ({ ...c, policy: capturePolicyFor(app, c) })) };
+    return { chats: (await listLarkChats(app)).map((c) => ({ ...c, policy: capturePolicyFor(app, c, hostAccount(app).userId) })) };
   });
   // Chats capture has read, with kind, mute state and what is done with them.
   server.get("/api/lark/captured", async req => {
@@ -76,6 +79,20 @@ export function registerLarkCaptureRoutes(server: FastifyInstance, app: App) {
         and sources.deleted_at is null and sources.uri like 'lark:%' and ${filter.sql}
       order by c.last_time desc,c.chat_id limit 500`, JSON.stringify(scope), ...filter.params);
     return { chats, policies };
+  });
+  // What a member's chats of each kind do in their own capture (kindPoliciesOf): their choices over the installation's.
+  const chatPolicies = (userId: string) => ({ defaults: larkConfig(app).capture.policies, own: findUser(app, userId)?.settings.larkCapture?.policies ?? {} });
+  server.get("/api/lark/chat-policies", async (req) => chatPolicies(who(req)));
+  server.put("/api/lark/chat-policies", async (req) => {
+    const b = q(z.object({ kind: z.enum(["p2p", "bot", "group", "topic", "muted"]), policy: capturePolicy.nullable() }), req.body);
+    const user = who(req);
+    if (user === hostAccount(app).userId) throw new HttpError(400, "你自己的在 设置 → 采集 → 消息采集 里改");
+    const policies = { ...chatPolicies(user).own };
+    if (b.policy) policies[b.kind] = b.policy;
+    else delete policies[b.kind];
+    setChatCapture(app, user, { policies });
+    audit(app, user, "connection.capture", user, { [b.kind]: b.policy });
+    return chatPolicies(user);
   });
   // History before the first read, a few pages per poll into monthly archive sources.
   server.post("/api/lark/chats/:id/backfill", async (req) => {

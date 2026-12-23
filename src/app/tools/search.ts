@@ -6,6 +6,7 @@ import { type HitType, type SearchOptions, search } from "../../context/search/s
 import { embeddingSpaces } from "../../context/search/vectors/embeddings.ts";
 import { readWatchOrigins, readProcess } from "../../context/search/read-process.ts";
 import { hitFilter, visibleHits, requireReadable, readableSourceIds, hiddenSourceIds } from "../../kernel/identity/visibility.ts";
+import { hiddenPrivate, privateFilter } from "../../kernel/identity/visibility/private.ts";
 import { OWNER } from "../../core/users.ts";
 import {
   cached, filterHits, visibleMemories, sourceRows, sourceHidden, TIME_CUT_KINDS, visibleLines, memoryWhere,
@@ -313,6 +314,9 @@ export function registerSourceScanTools() {
       const sourceSpaces = within("sources.view");
       const memorySpaces = within("memories.view");
       const terms = a.terms.map((t) => t.toLowerCase());
+      // Nothing is kept from them (nearly always): the query stays as it was.
+      const own = (kind: "source" | "memory", alias: string) => hiddenPrivate(ctx.app, member, kind).size ? privateFilter(ctx.app, member, alias) : { sql: "1=1", params: [] };
+      const ownSources = own("source", "sources"), ownMemories = own("memory", "m");
       // Subclasses that are off (search/context-off.ts) are not scanned, nor memories while they are off.
       const closed = andNot(closedClassRules("sources"), sourceColumns("sources"));
       const where = [
@@ -323,8 +327,9 @@ export function registerSourceScanTools() {
         a.since ? "coalesce(json_extract(meta,'$.date'), captured_at) >= ?" : "1=1",
         a.until ? "coalesce(json_extract(meta,'$.date'), captured_at) <= ?" : "1=1",
         `(${terms.map(() => "instr(lower(text), ?) > 0").join(" or ")})`,
+        ownSources.sql,
       ].join(" and ") + closed.sql;
-      const params = [...(sourceSpaces ?? []), ...(a.source_kind ? [a.source_kind] : []), ...(a.since ? [a.since] : []), ...(a.until ? [a.until] : []), ...terms, ...closed.params];
+      const params = [...(sourceSpaces ?? []), ...(a.source_kind ? [a.source_kind] : []), ...(a.since ? [a.since] : []), ...(a.until ? [a.until] : []), ...terms, ...ownSources.params, ...closed.params];
       const view = ctx.view;
       type ScanRow = { id: string; uri: string; title: string; date: string; kind: string; captured_at: string; level: string | null; updated_at: string; text?: string; matched?: number[]; lineCount?: number; snippets?: Record<number, string> };
       const limit = a.limit ?? 150;
@@ -373,10 +378,11 @@ export function registerSourceScanTools() {
       const mw = memoryWhere(view, "m");
       const mems = !contextActive("memory") ? [] : all<{ id: string; kind: string; subject: string; content: string; valid_from: string | null }>(
         ctx.app.db,
-        `select m.id, m.kind, m.subject, m.content, m.valid_from from memories m where ${view ? mw.sql : "m.status = 'active'"} ${memorySpaces ? `and m.space_id in (${memorySpaces.map(() => "?").join(",")})` : ""} and (${terms.map(() => "instr(lower(m.subject || ' ' || m.content), ?) > 0").join(" or ")}) limit 60`,
+        `select m.id, m.kind, m.subject, m.content, m.valid_from from memories m where ${view ? mw.sql : "m.status = 'active'"} ${memorySpaces ? `and m.space_id in (${memorySpaces.map(() => "?").join(",")})` : ""} and (${terms.map(() => "instr(lower(m.subject || ' ' || m.content), ?) > 0").join(" or ")}) and ${ownMemories.sql} limit 60`,
         ...(view ? mw.params : []),
         ...(memorySpaces ?? []),
         ...terms,
+        ...ownMemories.params,
       ).map((m) => ({ ...m, content: asOfContent(view, m.content) }));
       const head = `${matches.length} 个材料共 ${hits} 行命中${shown < hits ? `，显示前 ${shown} 行（可缩小时间范围或关键词后再扫）` : ""}；有效记忆 ${mems.length} 条。`;
       const memText = mems.length ? `\n\n## 记忆\n${mems.map((m) => `- ${m.id} [${m.kind}] ${m.subject ? m.subject + "：" : ""}${truncate(m.content, 200)}`).join("\n")}` : "";
@@ -438,7 +444,7 @@ export function registerRecallTool() {
         : [];
       let mems = query
         ? hits.map((h) => getMemory(ctx.app, h.id))
-        : listMemories(ctx.app, { spaceIds: sp ?? undefined, status: a.include_history || view?.asOf ? "all" : "active", subject: a.subject, tag: a.tag, folder, agent: a.agent ?? ownProfile(ctx) ?? undefined, limit: (a.limit ?? (folder !== undefined ? 200 : 50)) + 1, offset: a.offset });
+        : listMemories(ctx.app, { viewer: ctx.userId, spaceIds: sp ?? undefined, status: a.include_history || view?.asOf ? "all" : "active", subject: a.subject, tag: a.tag, folder, agent: a.agent ?? ownProfile(ctx) ?? undefined, limit: (a.limit ?? (folder !== undefined ? 200 : 50)) + 1, offset: a.offset });
       if (view) {
         const ok = visibleMemories(ctx.app, view, mems.map((m) => m.id));
         mems = mems.filter((m) => ok.has(m.id)).map((m) => ({ ...m, status: "active" as const, content: asOfContent(view, m.content), validTo: null, supersededBy: null, supersedes: view.asOf ? null : m.supersedes }));
@@ -471,7 +477,7 @@ export function registerRecallTool() {
         } catch {}
       return mems
         .map((m) => {
-          const chain = a.include_history && (m.supersedes || m.supersededBy) ? memoryHistory(ctx.app, m.id) : [];
+          const chain = a.include_history && (m.supersedes || m.supersededBy) ? memoryHistory(ctx.app, m.id, ctx.userId) : [];
           return citeText(ctx.app, `mem:${m.id}`, `- ${m.id} [${m.kind}${m.status !== "active" ? "，" + m.status : ""}${m.folder ? `，目录 ${m.folder}` : ""}${m.agent ? `，${m.agent} 专用` : ""}${m.tags?.length ? `，#${m.tags.join(" #")}` : ""}] ${m.subject ? m.subject + "：" : ""}${m.content}\n  有效：${m.validFrom?.slice(0, 10) ?? "?"} → ${m.validTo?.slice(0, 10) ?? "至今"}；来源：${m.sourceRefs.join(", ") || "无"}${
           chain.length > 1 ? "\n  版本链：" + chain.map((c) => `${c.id}(${c.status}) ${truncate(c.content, 60)}`).join(" → ") : ""
         }`);

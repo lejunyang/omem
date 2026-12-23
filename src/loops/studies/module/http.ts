@@ -3,7 +3,8 @@
 import type { RouteRule } from "../../../kernel/identity/routes.ts";
 import type { ModuleManifest } from "../../../kernel/modules/manifest.ts";
 
-const CODE: RouteRule = { g: "code.delegate" };
+// 事项登记的仓库、原型所在的仓库由处理函数逐个核对。
+const CODE: RouteRule = { code: "any" };
 
 const rules: Record<string, RouteRule> = {
   "GET /api/items/:id/study": "self",

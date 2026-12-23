@@ -13,6 +13,7 @@ import { memoryQualityStats, recentRejections } from "../quality.ts";
 import { ensureFolder, listFolders, moveMemories, normalizeFolder, relocateFolder, removeFolder, unfiledCount } from "../folders.ts";
 import { search } from "../../search/search.ts";
 import { q, who } from "../../../kernel/http/request.ts";
+import { privateFilter } from "../../../kernel/identity/visibility/private.ts";
 
 export function registerMemoryRoutes(server: FastifyInstance, app: App) {
   // ----------------------------------------------------------------- memories
@@ -30,7 +31,7 @@ export function registerMemoryRoutes(server: FastifyInstance, app: App) {
       const hits = await search(app, o.q, { userId: who(req), spaces: o.space ? [o.space] : readable, types: ["memory"], limit: 100, includeHistory: o.status === "all" });
       return hits.map((h) => getMemory(app, h.id)).filter((m) => (!o.tag || m.tags?.includes(o.tag)) && (!o.kind || m.kind === o.kind) && inFolder(m));
     }
-    return listMemories(app, { spaceId: o.space, spaceIds: readable, status: o.status ?? "active", kind: o.kind, tag: o.tag, folder, review: o.review, limit: 5000 });
+    return listMemories(app, { viewer: who(req), spaceId: o.space, spaceIds: readable, status: o.status ?? "active", kind: o.kind, tag: o.tag, folder, review: o.review, limit: 5000 });
   });
   // Folders: the tree on the memory page, its upkeep by hand, and an on-demand organizing pass.
   server.get("/api/memory-folders", async (req) => {
@@ -74,13 +75,13 @@ export function registerMemoryRoutes(server: FastifyInstance, app: App) {
   server.get("/api/memory-tags", async (req) => {
     const space = (req.query as { space?: string }).space;
     if (space) requirePerm(app, who(req), "memories.view", space);
-    return memoryTags(app, space, spacesWithCapability(app, who(req), "memories.view") ?? undefined);
+    return memoryTags(app, space, spacesWithCapability(app, who(req), "memories.view") ?? undefined, who(req));
   });
   // Recall/effectiveness accounting for memory governance.
   server.get("/api/memory-recall-stats", async (req) => {
     const o = q(z.object({ space: z.string().optional(), includeInactive: z.coerce.boolean().optional(), sort: z.enum(["recalls", "never", "unused", "recent"]).optional() }), req.query);
     const { recallStats, memoriesWithRecall } = await import("../recall-stats.ts");
-    return { stats: recallStats(app, { spaceId: o.space, includeInactive: o.includeInactive }), memories: memoriesWithRecall(app, { spaceId: o.space, sort: o.sort }) };
+    return { stats: recallStats(app, { spaceId: o.space, includeInactive: o.includeInactive }), memories: memoriesWithRecall(app, { viewer: who(req), spaceId: o.space, sort: o.sort }) };
   });
   // Shortcomings seen in daily use (answers that found nothing, corrections, failures…); owner only.
   server.get("/api/shortcomings", async (req) => {
@@ -109,12 +110,13 @@ export function registerMemoryRoutes(server: FastifyInstance, app: App) {
       app.db,
       "select id, title, space_id, created_at, profile_id from runs where kind = 'ingest' and id in (select parent_id from runs where kind = 'ingest-shadow') order by created_at desc limit 20",
     );
+    const own = privateFilter(app, who(req), "memories");
     const compare = ingests.map((r) => ({
       run: r,
       live: all<{ id: string; kind: string; content: string; status: string; review_verdict: string | null; model: string | null; agent_profile: string | null }>(
         app.db,
-        "select id, kind, content, status, review_verdict, model, agent_profile from memories where run_id = ? order by created_at",
-        r.id,
+        `select id, kind, content, status, review_verdict, model, agent_profile from memories where run_id = ? and ${own.sql} order by created_at`,
+        r.id, ...own.params,
       ),
       shadows: all<{ id: string; title: string; status: string; profile_id: string | null }>(app.db, "select id, title, status, profile_id from runs where parent_id = ? and kind = 'ingest-shadow' order by created_at", r.id).map((s) => ({
         ...s,
@@ -137,7 +139,7 @@ export function registerMemoryRoutes(server: FastifyInstance, app: App) {
   });
   server.get("/api/memories/:id", async (req) => {
     const id = (req.params as { id: string }).id;
-    return { memory: getMemory(app, id), history: memoryHistory(app, id) };
+    return { memory: getMemory(app, id), history: memoryHistory(app, id, who(req)) };
   });
   server.post("/api/memories", async (req) => {
     const b = q(z.object({ space: z.string().default("personal"), kind: z.enum(["fact", "agreement", "preference", "experience", "person", "decision"]), subject: z.string().optional(), content: z.string().min(1), tags: z.array(z.string()).optional(), folder: z.string().optional(), asks: z.array(z.string()).optional() }), req.body);
