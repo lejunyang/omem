@@ -50,6 +50,8 @@ const notices = (user: string) => all<{ title: string; body: string }>(app.db, "
 const objects = (key: string) => itemObjects(app, itemOf(key), "owner");
 
 describe("外部单子照原样显示", () => {
+  // 总览按创建时间倒着排，同一毫秒里导入的两件先后不定：错开，S-2 比 S-1 新。
+  const spread = () => ["S-2", "S-1"].forEach((key, i) => run(app.db, "update items set created_at=? where id=?", later(-i - 1).toISOString(), itemOf(key)));
   beforeEach(() => {
     setStory(app, "S-1", { title: "列表页导出", process: "web", assignee: lin, dueAt: "2026-12-30", stages: [{ id: "fe", since: "2026-12-10", owners: [lin] }, { id: "be", since: "2026-12-12", owners: [wang], due: "2026-12-28" }], chats: [{ id: "oc_demo", name: "导出需求群" }], links: [{ kind: "release", key: "R-1", title: "一月第一版" }] });
     setStory(app, "S-2", { title: "客户端改版", process: "client", stages: [{ id: "plan" }] });
@@ -57,7 +59,7 @@ describe("外部单子照原样显示", () => {
   it("两套流程各自原样；一张单同时在两个阶段；导入的事项自动挂上对象", async () => {
     await syncTeamTarget(app, source());
     expect(objects("S-1")).toMatchObject([{ kind: STORY, statusLabel: "还没读到", readAt: null }]);
-    await pollObjects(app);
+    await pollObjects(app); spread();
     const view = trackingOverview(app, "team", "lead");
     const [client, web] = view.rows;
     expect(client.objects[0]).toMatchObject({ key: "S-2", own: true, workflow: { id: "client-requirement", label: "客户端需求" }, stages: [{ id: "plan", label: "排期", group: null, column: "排期" }] });
@@ -77,7 +79,7 @@ describe("外部单子照原样显示", () => {
     expect(reads(app).filter(r => Array.isArray(r.what))).toEqual([{ by: "lead", for: "lead", space: "team", what: expect.arrayContaining(["S-1", "S-2"]) }]);
   });
   it("团队分列：按阶段 id 或分组归，id 优先；没归上的给 other 和原名，新出现的阶段单独列出", async () => {
-    await syncTeamTarget(app, source()); await pollObjects(app);
+    await syncTeamTarget(app, source()); await pollObjects(app); spread();
     saveTracking(app, "team", "lead", { columns: [{ name: "在做", stages: ["研发"] }, { name: "后端单独看", stages: ["be"] }, { name: "测试", stages: ["测试"] }] });
     const view = trackingOverview(app, "team", "lead");
     expect(view.rows.find(r => r.item.id === itemOf("S-1"))).toMatchObject({ columns: ["在做", "后端单独看"] });
@@ -108,7 +110,7 @@ describe("外部单子照原样显示", () => {
   });
   it("没有“看事项”的人也看得到团队的单子，只有外部系统里的内容：事项说明、改过的标题、手动挂上的对象、绑的群都不给，也不能打开", async () => {
     setRelease(app, "R-1", { title: "一月第一版" }); setBuild(app, "D-1", { title: "不相干的开发单" });
-    await syncTeamTarget(app, source()); await pollObjects(app);
+    await syncTeamTarget(app, source()); await pollObjects(app); spread();
     for (const user of ["lead", "lin"]) signIn(app, user);
     await attachObject(app, itemOf("S-1"), releaseUrl("R-1"), "lin");
     await attachObject(app, itemOf("S-1"), buildUrl("D-1"), "lin");
