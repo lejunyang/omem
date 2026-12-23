@@ -74,7 +74,7 @@ async function wake(app: App, ids: string[]) {
 async function settle(app: App, r: ReadResult, extra: string[] = []) {
   await wake(app, [...r.changedItems, ...extra]);
   if (r.change) {
-    if (!r.change.updated && !r.change.first) (await import("../requests/finish.ts")).noteShipped(app, r.id, r.change.to);
+    if (!r.change.updated) (await import("../requests/finish.ts")).noteShipped(app, r.id, r.change.to);
     await objectRuleEvent(app, r.id, r.change);
     await (await import("../../coding/review/review-sync.ts")).refreshThreads(app, { object: r.id });
   }

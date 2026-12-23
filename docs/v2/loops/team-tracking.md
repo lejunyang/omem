@@ -422,6 +422,7 @@ api.requestTiers({
 | `items` 加 `tier` 和是谁定的；新表 `item_milestones`、`item_links`；`item_people` 加 `steward` | 随设备同步 |
 | 新表 `team_posts` | 推过什么、到哪个群、谁确认的、消息编号、内容摘要，用来更新原消息和去重 |
 | `item_flows` 加 `changes` | 和模板不同的地方：整份步骤和逐条改动 |
+| 新表 `item_tickets` | 替人建的单子，一件事项一种单子一行：谁同意的、在哪台设备上、字段、建到哪了。随设备同步，只有同意的那台去建 |
 
 看板、级别、标准存在空间设置里，不建表。进群的记录放审计，被移出的群记在现有的会话设置里。
 

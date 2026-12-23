@@ -67,7 +67,7 @@ export const FIELDS = {
   "object.from": "原来的状态（状态标识）",
   "object.link": "对象链接",
   "object.items": "关联的事项（标题）",
-  "object.change": "变化（status 状态变了 / updated 状态没变、有更新）",
+  "object.change": "变化（status 状态变了 / updated 状态没变、有更新 / new 新单子进来）",
   "object.note": "这次变了什么（插件给的一句话，有更新时常有）",
   "omem.type": "事件（run.done 运行结束 / run.failed 运行失败 / review.done 评审结束 / code.applied 交办已应用 / code.discarded 交办已丢弃 / ask.answered 提问已回答 / ask.expired 提问已失效 / item.created 新事项 / item.status 事项状态变了 / flow.stage 流程阶段变了 / plugin.signal 插件信号 / browser.watch.changed 网页观察内容变了）",
   "omem.watchId": "观察任务 id",

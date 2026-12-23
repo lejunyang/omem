@@ -2,7 +2,7 @@ import type { App } from "../../../core/app.ts";
 import { all, one } from "../../../core/db.ts";
 import { getSpace } from "../../../core/spaces.ts";
 import { nameForOthers } from "../../../core/users.ts";
-import { HttpError, truncate, webLink } from "../../../core/util.ts";
+import { HttpError, stableJson, webLink } from "../../../core/util.ts";
 import { itemAccess } from "../../../context/items/access.ts";
 import { addItemEvent, getItem, upsertItem, type Item } from "../../../context/items/store.ts";
 import { acceptTier, judgeTier } from "../../../context/items/tracking/classify.ts";
@@ -28,8 +28,11 @@ const ASK = "request-accept";
 const YES = "照这样办", NO = "不用了";
 const DAYS = 3;
 type Picked = { id: string; by: string };
-/** `agreed`：已经点过头的人。`print`：卡上写的那份流程，发卡时是什么样（team/consent.ts）。`ref`：他当初那句话，`msg:<id>`。 */
-type Pending = { facts: Facts; tier: Picked; tickets: Ticket[]; agreed: string[]; ref: string | null; print?: string };
+/**
+ * `agreed`：已经点过头的人。`ref`：他当初那句话，`msg:<id>`。发卡时记下的：`print` 是那份流程里 AI 的步骤（team/consent.ts），
+ * `shown` 是走哪份流程、谁点头、建哪几张单和每个字段。点头时对不上，就是他没看过的内容，要重新发。
+ */
+type Pending = { facts: Facts; tier: Picked; tickets: Ticket[]; agreed: string[]; ref: string | null; print?: string; shown?: string };
 
 const tierIn = (app: App, p: Pending): Tier => {
   const tier = tiersOf(app, p.facts.spaceId).tiers.find((t) => t.id === p.tier.id);
@@ -43,6 +46,8 @@ const drafts = (app: App, tier: Tier, p: Pending) => tier.create.flatMap((kind) 
   const def = creatable(kind);
   return def ? [{ def, draft: draftTicket(app, def, p.facts, null, p.tickets.find((t) => t.kind === kind)) }] : [];
 });
+
+const shownOf = (tier: Tier, list: ReturnType<typeof drafts>) => stableJson({ flow: tier.flow, confirm: tier.confirm, tickets: list.map(({ draft }) => draft) });
 
 export type RequestInput = { title: string; detail: string; done: string; owner?: string; due?: string; tier?: string; spaceId: string; userId: string; ref: string | null; another?: boolean };
 
@@ -119,17 +124,18 @@ async function sendCard(app: App, p: Pending): Promise<Ask> {
     runId: null, conversationId: null, userId: who, question, allowText: !first,
     ...(first ? {} : { options: [{ label: YES }, { label: NO }] }),
     ui: { head: { title: first ? "受理一件需求" : "一件需求等你点头", subtitle: f.title }, ...(links.length ? { links } : {}), ...(first ? { fields, submitLabel: "确定" } : {}) },
-    context: { handler: ASK, pending: { ...p, print: aiPrint(flow) }, expiresAt: new Date(Date.now() + DAYS * 86_400_000).toISOString() },
+    context: { handler: ASK, pending: { ...p, print: aiPrint(flow), shown: shownOf(tier, list) }, expiresAt: new Date(Date.now() + DAYS * 86_400_000).toISOString() },
   });
 }
 
 /** 他答完以后走到哪一步。卡上填的不对就抛出原因，卡片留着。 */
 type Outcome = { to: "no" } | { to: "again" | "next" | "go"; p: Pending };
 function outcome(app: App, ask: Ask, ctx: Record<string, unknown>): Outcome {
-  const p = ctx.pending as Pending, agreed = [...p.agreed, ask.userId];
+  const p = ctx.pending as Pending, agreed = [...p.agreed, ask.userId], tier = tierIn(app, p), list = drafts(app, tier, p), same = shownOf(tier, list) === p.shown;
   let next: Pending;
   if (p.agreed.length) {
     if (ask.choice !== 0) return { to: "no" };
+    if (!same) return { to: "again", p: { ...p, agreed: [] } };
     next = { ...p, agreed };
   } else {
     const v = ask.value as Record<string, string | undefined> | null;
@@ -140,8 +146,9 @@ function outcome(app: App, ask: Ask, ctx: Record<string, unknown>): Outcome {
     const ownerId = v.owner!.trim() === nameForOthers(app, p.facts.ownerId) ? p.facts.ownerId : usablePerson(app, v.owner!).id;
     if (!can(app, ownerId, "space.read", p.facts.spaceId)) throw new HttpError(400, `${v.owner}进不去「${getSpace(app, p.facts.spaceId).name}」，不能交给他做`);
     const facts: Facts = { ...p.facts, title: v.title!, detail: v.detail!, done: v.done!, due, ownerId };
-    const tier = tierIn(app, p), filled = drafts(app, tier, p).map(({ def, draft }, i) => readTicket(def, draft, `t${i}_`, v, false));
-    const picked = tiersOf(app, facts.spaceId).tiers.find((t) => t.label === v.tier)!;
+    if (!same) return { to: "again", p: { ...p, facts } };
+    const filled = list.map(({ def, draft }, i) => readTicket(def, draft, `t${i}_`, v, false));
+    const picked = v.tier === tier.label ? tier : tiersOf(app, facts.spaceId).tiers.find((t) => t.label === v.tier)!;
     if (picked.id !== tier.id) return { to: "again", p: { ...p, facts, tier: { id: picked.id, by: `person:${ask.userId}` }, tickets: filled } };
     const tickets = drafts(app, tier, { ...p, facts, tickets: filled }).map(({ def, draft: { kind, values, own, missing } }): Ticket => {
       if (missing.length) throw new HttpError(400, `${def.label}的${missing.map((m) => `「${m.label}」`).join("、")}还没有：${missing.some((m) => m.from === "owner") ? `${v.owner}在那边的账号还没对上，请管理者在团队跟踪的设置里指定，或者换个人` : "在卡片上填好"}`);
@@ -169,7 +176,7 @@ registerAskHandler(ASK, async (app, ask, ctx) => {
   const r = outcome(app, ask, ctx), { facts } = ctx.pending as Pending;
   if (r.to === "again" || r.to === "next") {
     const sent = await sendCard(app, r.p);
-    setAskResult(app, ask.id, r.to === "again" ? `级别改成了「${tierIn(app, r.p).label}」，要建的单子也跟着变了，重新发了一张` : `在等${nameForOthers(app, sent.userId)}点头`);
+    setAskResult(app, ask.id, r.to === "again" ? r.p.tier.id !== (ctx.pending as Pending).tier.id ? `级别改成了「${tierIn(app, r.p).label}」，要建的单子也跟着变了，重新发了一张` : "发卡以后，这一级的流程或要建的单子改过，按现在的重新发了一张" : `在等${nameForOthers(app, sent.userId)}点头`);
   } else if (r.to === "no") {
     setAskResult(app, ask.id, "没有受理，什么都没有建");
     if (ask.userId !== facts.requesterId) notify(app, { userId: facts.requesterId!, title: `${nameForOthers(app, ask.userId)}没有接「${facts.title}」`, body: ask.answer ?? "没有说原因。", urgency: "normal" });

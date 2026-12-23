@@ -2,6 +2,7 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import type { App } from "../../../../src/core/app.ts";
 import { all, one, run } from "../../../../src/core/db.ts";
 import { getItem, itemEvents, upsertItem } from "../../../../src/context/items/store.ts";
+import { removeMember } from "../../../../src/core/users.ts";
 import { syncTeamTarget } from "../../../../src/context/items/providers.ts";
 import { saveSource } from "../../../../src/context/items/tracking/sources.ts";
 import { answerAsk, getAsk } from "../../../../src/kernel/asks/asks.ts";
@@ -71,11 +72,11 @@ it("进程断在建单中间：重启以后先查再说，两次运行也只有�
   await execute(app, first);
   expect(created(app)).toHaveLength(1);
   expect(itemObjects(app, id, "wang")).toHaveLength(1);
-  // 别的运行、同时来的两次都抢不到。
-  run(app.db, "update item_tickets set state='agreed',object_id=null where kind=?", STORY);
-  run(app.db, "delete from item_materials where kind='object'");
-  await Promise.all([execute(app, first), execute(app, first)]);
-  expect(created(app)).toHaveLength(1);
+  // 同时来的两次只有一次调得到工具，别的运行也抢不走。
+  await accepted({ title: "第二件" });
+  const second = oneRun();
+  await Promise.all([execute(app, second), execute(app, second), execute(app, first)]);
+  expect(created(app)).toHaveLength(2);
 });
 
 it("另一台设备上同意的不在这台建；要在这台上建先问，而且先查有没有建过", async () => {
@@ -149,6 +150,20 @@ it("建之前需求改过，和同意的不一样，再问一次；要建的那�
   expect(getAsk(app, ask.id)).toMatchObject({ status: "cancelled", result: "已经挂上了需求单" });
   expect(tickets(app)[1]).toMatchObject({ kind: STORY, state: "made" });
   expect(created(app)).toEqual([]);
+});
+
+it("点头的人离开了空间：不再用他的登录，换事项主人点头", async () => {
+  const id = await accepted({ owner: "小林" });
+  removeMember(app, "team", "wang");
+  await work(app);
+  expect(created(app)).toEqual([]);
+  const ask = card(app, "request-ticket", "lin");
+  expect(ask.question).toContain("小王同意过建，但已经不在这个空间里了");
+  signIn(app, "lin");
+  await submit(app, ask);
+  await work(app);
+  expect(created(app).map((c) => c.by)).toEqual(["lin"]);
+  expect(itemObjects(app, id, "lin")).toHaveLength(1);
 });
 
 it("流程走到要建单、受理卡上没列的，先问事项主人；没写 create 的照旧等人挂", async () => {

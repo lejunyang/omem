@@ -6,7 +6,7 @@ import { addItemEvent, getItem, isClosed, type Item } from "../../../context/ite
 import { addRunEvent, createRun, getRun } from "../../../kernel/agent/run/runs.ts";
 import { cancelAsk, createAsk, registerAskHandler, setAskResult, type Ask } from "../../../kernel/asks/asks.ts";
 import type { RunContext } from "../../../kernel/runs/handlers.ts";
-import { audit } from "../../../kernel/identity/permissions.ts";
+import { audit, can } from "../../../kernel/identity/permissions.ts";
 import { extensions } from "../../../kernel/modules/extension-points.ts";
 import { nodeId } from "../../../kernel/peers/peers.ts";
 import { callCreate, creatable, findMade, loginGap, ticketKey, type Creatable, type Made } from "../plugins/object-create.ts";
@@ -84,7 +84,7 @@ export function sweepTickets(app: App) {
 
 export async function runRequestWork(ctx: RunContext) {
   const { app } = ctx, { itemId, kinds, start } = ctx.run.input as { itemId: string; kinds: string[]; start?: { flow: string; nods: Nods } };
-  if (start) await beginFlow(app, itemId, start.flow, start.nods);
+  if (start && !itemFlow(app, itemId)) await beginFlow(app, itemId, start.flow, start.nods);
   for (const kind of kinds) await makeTicket(app, ctx.run.id, itemId, kind);
   const lines = kinds.flatMap((kind) => { const r = ticketRow(app, itemId, kind); return r ? [ticketState(app, r)] : []; });
   return { text: lines.join("\n"), summary: lines.join("；") };
@@ -113,6 +113,8 @@ async function makeTicket(app: App, runId: string, itemId: string, kind: string)
   const who = { userId: r.user_id, spaceId: item.spaceId, runId }, key = ticketKey(itemId, kind), broken = r.state === "calling";
   const say = (text: string, ok = true) => addRunEvent(app, runId, "status", { text, write: { plugin: def.plugin, tool: def.create.tool, ok } });
   const ask = (why: string) => { askTicket(app, item, def, r.user_id, draft, why); tell(app, itemId, r.ask_id); };
+  // 他离开了这个空间，当初点的头就不算了：换事项主人定，用他自己的登录。
+  if (!can(app, r.user_id, "space.read", item.spaceId)) return void askTicket(app, item, def, item.userId, draft, `${nameForOthers(app, r.user_id)}同意过建，但已经不在这个空间里了`);
   const gap = await loginGap(app, def, r.user_id);
   if (gap) return ask(gap.text);
   const changed = changedFields(def, draft, agreed);
@@ -124,7 +126,7 @@ async function makeTicket(app: App, runId: string, itemId: string, kind: string)
   if (!found && broken && found === undefined) return ask(lost);
   if (!found) {
     // 只有把它从“同意了”改成“正在建”的那一次能调工具。
-    if (run(app.db, "update item_tickets set state='calling',updated_at=? where item_id=? and kind=? and run_id=? and state in ('agreed','calling')", now(), itemId, kind, runId).changes !== 1) return;
+    if (run(app.db, "update item_tickets set state='calling',updated_at=? where item_id=? and kind=? and run_id=? and state=?", now(), itemId, kind, runId, r.state).changes !== 1) return;
     say(`用${userName(app, r.user_id)}自己的登录建${def.label}《${String(draft.values.title ?? item.title)}》`);
     const record = (ok: boolean, detail: Record<string, unknown>) => audit(app, r.user_id, "object.create", `${kind}`, { item: itemId, run: runId, ask: r.ask_id, tool: def.create.tool, key, ok, ...detail });
     try {

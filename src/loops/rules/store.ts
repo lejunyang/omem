@@ -1,4 +1,4 @@
-import { checkItemActions } from "./steps/items.ts";
+import { checkItemActions } from "./steps/check-items.ts";
 import { rulesEnabled } from "./module/activation.ts";
 import { policyScope } from "../../kernel/agent/prompt/ai-policy.ts";
 import type { App } from "../../core/app.ts";
