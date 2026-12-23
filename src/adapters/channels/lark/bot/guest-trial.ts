@@ -4,7 +4,7 @@ import { HttpError, localStamp, truncate } from "../../../../core/util.ts";
 import { guestAnswer } from "../../../../kernel/agent/answer/runs.ts";
 import { shownArgv } from "../../../../kernel/agent/commands/command-args.ts";
 import { requireGuestSpec } from "../../../../kernel/agent/prompt/specs.ts";
-import { runRole } from "../../../../kernel/agent/run/runner.ts";
+import { runGuestAnswer } from "../../../../kernel/agent/session/guest.ts";
 import { createRun, setRunOutput, type RunContext } from "../../../../kernel/agent/run/runs.ts";
 import { replyOf } from "../../../../kernel/agent/types.ts";
 import { hostAccount, requireHostAccount } from "../../../../kernel/identity/space-jobs.ts";
@@ -84,7 +84,7 @@ export async function guestTrialRun(ctx: RunContext) {
     const commands = new Map<string, Step["commands"][number]>(), started = Date.now();
     ctx.event("status", { text: `试答第 ${steps.length + 1} 步：到 ${localStamp(until, app.config.timezone)}` });
     const limit = AbortSignal.timeout(STEP_MINUTES * 60_000);
-    const r = await runRole(app, {
+    const r = await runGuestAnswer(app, {
       role: "guest", userId, fullAccess: false, spaceId, spaces, readScope: spaces, task, runId: run.id,
       signal: AbortSignal.any([ctx.signal, limit]),
       answer: guestAnswer(ctx, { senderId: last.sender_id ?? "", fromApp: false, chatId: q.trial.chatId, chatType: "group" }, userId, spec),

@@ -11,11 +11,13 @@ import { run } from "../../../../../src/core/db.ts";
 import { createSpace } from "../../../../../src/core/spaces.ts";
 import { createApiToken, createUser } from "../../../../../src/core/users.ts";
 import { saveAgentSpec } from "../../../../../src/kernel/agent/prompt/specs.ts";
-import { getRun, waitForRun } from "../../../../../src/kernel/agent/run/runs.ts";
+import { getRun, runEvents, waitForRun } from "../../../../../src/kernel/agent/run/runs.ts";
+import { unfinishedReply } from "../../../../../src/kernel/agent/types.ts";
 import { releaseAll } from "../../../../../src/kernel/agent/session/sessions.ts";
 import { readyHome } from "../../../../helpers.ts";
 
 const chatId = "oc_ticket", minute = (n: number) => Date.parse("2026-12-01T02:00:00Z") + n * 60_000, iso = (n: number) => new Date(minute(n)).toISOString();
+const agent = (id: string, env: Record<string, string> = {}) => ({ id, transport: "acp", command: process.execPath, args: [resolve("test/fake-acp-agent.ts")], env: { FAKE_MODE: "echo", ...env } });
 let app: Awaited<ReturnType<typeof boot>>["app"], server: Awaited<ReturnType<typeof boot>>["server"];
 const create = vi.fn(async () => ({ code: 0, data: { message_id: "om_sent" } }));
 
@@ -23,7 +25,7 @@ beforeAll(async () => {
   const home = mkdtempSync(join(tmpdir(), "omem-trial-"));
   writeFileSync(join(home, "config.json"), JSON.stringify({
     lark: { ownerOpenId: "ou_owner", appId: "cli_bot" }, sessions: { mergeMs: 0 },
-    agents: { default: "fake", profiles: [{ id: "fake", transport: "acp", command: process.execPath, args: [resolve("test/fake-acp-agent.ts")], env: { FAKE_MODE: "echo" } }] },
+    agents: { default: "fake", profiles: [agent("fake"), agent("leaks", { FAKE_UNFINISHED: '<mcp__omem__run_protected_command">' }), agent("silent", { FAKE_UNFINISHED: "" }), agent("never", { FAKE_UNFINISHED: "", FAKE_UNFINISHED_ALWAYS: "1" })] },
   }));
   ({ app, server } = await boot(readyHome(home), { port: 0, quiet: true, background: false }));
   setLarkClient({ im: { message: { create, reply: create } } } as never);
@@ -54,6 +56,37 @@ it("按时间一步步答：每步只看到当时已有的消息，同一个会�
   // Not a question of the group or of its people: neither their limits nor the usage page count it.
   expect(getRun(app, id)).toMatchObject({ kind: "lark-guest-trial", input: { senderId: "trial" } });
 }, 60_000);
+
+it("查到一半就停、把工具调用当文字写出来：接着同一会话写完；一直不写就算没答成，不留半截话", async () => {
+  const trial = async (name: string) => {
+    saveAgentSpec(app, { name: `duty-${name}`, description: "答疑助手", prompt: "回答值班问题。", tools: ["search"], space: "team", agent: name, guest: {} }, "user");
+    return waitForRun(app, startGuestTrial(app, { spec: `duty-${name}`, chatId, steps: [{ until: iso(2) }] }).id);
+  };
+  for (const name of ["leaks", "silent"]) {
+    const done = await trial(name);
+    expect(done.error).toBeNull();
+    const [step] = (done.output as unknown as { steps: { answer: string }[] }).steps;
+    expect(step.answer).toContain("上一轮查到一半就停了");
+    expect(step.answer).toMatch(/resumed.{0,6}true/);
+    expect(step.answer).not.toContain("run_protected_command");
+    expect(runEvents(app, done.id).some(e => JSON.stringify(e.data).includes("在同一会话里让它接着写完"))).toBe(true);
+  }
+  const never = await trial("never");
+  expect(never.status).toBe("failed");
+  expect(never.error).toContain("没有写出答复");
+}, 90_000);
+
+it("哪些算没写完", () => {
+  const long = "结论：编号 1001 的配额用完了。".repeat(20);
+  expect(unfinishedReply(["我先查一下。", ""])).toBe(true);
+  expect(unfinishedReply([""])).toBe(true);
+  expect(unfinishedReply(["我先查一下。", '<mcp__omem__run_protected_command">'])).toBe(true);
+  expect(unfinishedReply(["<invoke name=\"search\">"])).toBe(true);
+  // 短答复、写完以后又调了一次工具、写完以后带出一个标签，都算写完了。
+  expect(unfinishedReply(["我先查一下。", "无需更新"])).toBe(false);
+  expect(unfinishedReply([long, ""])).toBe(false);
+  expect(unfinishedReply([`${long}\n<mcp__omem__search>`])).toBe(false);
+});
 
 it("步骤要按时间往后、有新的真人发言，只有本人能发起", async () => {
   expect(() => startGuestTrial(app, { spec: "duty", chatId, steps: [{ until: iso(0) }] })).toThrow("没有新的真人发言");

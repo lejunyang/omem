@@ -9,7 +9,7 @@ import { runReadScope, runUser } from "../../../../kernel/identity/run-subjects.
 import { hostAccount, requireHostAccount } from "../../../../kernel/identity/space-jobs.ts";
 import { jsonIn } from "../../../../kernel/agent/backends/oneshot.ts";
 import { requireGuestSpec, type AgentSpec } from "../../../../kernel/agent/prompt/specs.ts";
-import { guestSession } from "../../../../kernel/agent/session/guest.ts";
+import { guestSession, runGuestAnswer } from "../../../../kernel/agent/session/guest.ts";
 import { guestAnswer } from "../../../../kernel/agent/answer/runs.ts";
 import { resolveThread } from "../../../../kernel/agent/session/threads.ts";
 import { runRole } from "../../../../kernel/agent/run/runner.ts";
@@ -242,7 +242,7 @@ export async function guestRun(ctx: RunContext): Promise<GuestVerdict> {
   const spec = q.guestSpec ? requireGuestSpec(app, q.guestSpec) : undefined;
   const session = spec && guestSession(app, q.threadId!, q.senderId, userId, spec, spaces);
   const fullAccess = q.fullAccess !== false && larkConfig(app).guests.fullAccess;
-  const r = await runRole(ctx.app, {
+  const r = await (spec ? runGuestAnswer : runRole)(ctx.app, {
     role: "guest", userId, fullAccess, spaceId, spaces, readScope: spaces, task, runId: ctx.run.id, signal: ctx.signal,
     answer: guestAnswer(ctx, q, userId, spec),
     ...(session && { spec, guestTurn: true, guestSenderId: q.senderId, ...session.resume }),

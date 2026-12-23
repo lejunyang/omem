@@ -257,6 +257,15 @@ new AgentSideConnection(
         await say("TEXT_MARKER");
         return { stopReason: "end_turn" };
       }
+      // FAKE_UNFINISHED=<text>: a turn that queries and stops there, that text (a leaked tool call, or nothing) instead of its
+      // answer. Told to go on, it answers; with FAKE_UNFINISHED_ALWAYS it stops short again.
+      if (process.env.FAKE_UNFINISHED !== undefined && (process.env.FAKE_UNFINISHED_ALWAYS || !prompt.includes("查到一半就停了"))) {
+        await say("我先核对一下编号。");
+        await conn.sessionUpdate({ sessionId: p.sessionId, update: { sessionUpdate: "tool_call", toolCallId: "half", title: "search", status: "in_progress" } });
+        await conn.sessionUpdate({ sessionId: p.sessionId, update: { sessionUpdate: "tool_call_update", toolCallId: "half", status: "completed" } });
+        if (process.env.FAKE_UNFINISHED) await say(process.env.FAKE_UNFINISHED);
+        return { stopReason: "end_turn" };
+      }
       // FAKE_MODE=cancelled: ends the turn as cancelled by itself, as an agent does when a restart signals it.
       if (process.env.FAKE_MODE === "cancelled") {
         await say("改了一半");

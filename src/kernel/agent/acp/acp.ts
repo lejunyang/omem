@@ -18,7 +18,7 @@ import { sandboxStartError, idleTimeoutFor, idleWatchdog, launch, stop } from ".
 import { accountOf, privateTmpAlias } from "../sandbox/sandbox.ts";
 import { queueUnavailableReason } from "../backends/capacity.ts";
 import { claudeRateLimitEvent } from "../accounts/quota.ts";
-import { agentRunError, cutSegment, replyFromSegments, sessionPrompt, type AgentEvent, type AgentRequest, type AgentResult } from "../types.ts";
+import { agentRunError, cutSegment, replyFromSegments, sessionPrompt, unfinishedReply, type AgentEvent, type AgentRequest, type AgentResult } from "../types.ts";
 import { keyEnv } from "../ai/ai-keys.ts";
 import { registerRelayClient, relayUsage } from "../ai/ai-relay-addr.ts";
 import { NetworkUnavailableError } from "../egress/network-policy.ts";
@@ -753,7 +753,7 @@ async function openAcpOnce(profile: AgentProfile, opts: AcpOpenOptions & { toler
           if (refusal) throw refusal;
           const codexError = codexErrorReply(last);
           if (codexError) throw codexError;
-          return { text, reply: replyFromSegments(segments), stopReason: result.stopReason, sessionId, agent: agentName, contextUsage, model: profile.keyModels ? profile.model : selectedModel };
+          return { text, reply: replyFromSegments(segments), unfinished: unfinishedReply(segments), stopReason: result.stopReason, sessionId, agent: agentName, contextUsage, model: profile.keyModels ? profile.model : selectedModel };
         } finally {
           if (usage.current()) await spent();
           endCommandTurn?.();
