@@ -14,6 +14,7 @@ const legacy: Record<string, RouteRule> = {
 const rules: Record<string, RouteRule> = {
   "GET /api/wiki/kinds": cap("wiki.view", "list"),
   "GET /api/wiki/outlines": cap("wiki.view", "list"),
+  "GET /api/wiki/outline-samples": "self",
   "GET /api/wiki/:space/sections": cap("wiki.view", "p.space"),
   "PUT /api/wiki/:space/sections/:id": s("wiki.write", "p.space"),
   "DELETE /api/wiki/:space/sections/:id": s("wiki.write", "p.space"),

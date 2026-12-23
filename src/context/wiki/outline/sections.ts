@@ -17,8 +17,9 @@ import { MAX_SECTIONS, sectionIdSchema, sectionSchema, type Section, type Sectio
 
 const sectionsDir = (app: App, spaceId: string) => join(spaceDir(app, spaceId), "sections");
 
-function issuesText(error: z.ZodError) {
-  return error.issues.map(i => `${i.path.join(".") || "内容"}：${i.message}`).join("；");
+export function issuesText(error: z.ZodError) {
+  // 手写的文件多半是漏了一项：说缺什么，不把校验器的英文原话给人看。
+  return error.issues.map(i => `${i.path.join(".") || "内容"}：${i.code === "invalid_type" && i.message.endsWith("undefined") ? "没有写" : i.message}`).join("；");
 }
 
 /** 一份栏目文件的内容。模板和空间里的栏目是同一种文件。 */

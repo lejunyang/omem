@@ -374,6 +374,7 @@ header {
   font-size: 13px;
 }
 .body {
+  grid-template-columns: minmax(0, 1fr);
   padding: 16px;
   overflow: auto;
   display: grid;
