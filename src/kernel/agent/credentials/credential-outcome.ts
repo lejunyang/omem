@@ -15,6 +15,7 @@ import { reportTrouble, undeclaredDenial } from "../run/run-trouble.ts";
 import { digest, executableName, field, operationWho } from "../commands/operation-policy.ts";
 
 import type { ToolContext } from "../../tools/context.ts";
+import { reachesHost } from "../git/git-host.ts";
 import { nameForOthers, OWNER, userName } from "../../../core/users.ts";
 import { beneficiaryFor, runBeneficiary } from "../../identity/run-subjects.ts";
 
@@ -55,7 +56,8 @@ export const outcomeSchema = z.object({
 
 /**
  * The declaration this invocation belongs to: same executable, and of those that name a subcommand
- * prefix the longest one the arguments start with; one without a prefix takes the rest.
+ * prefix the longest one the arguments start with; one without a prefix takes the rest. A Git login
+ * for certain `hosts` is passed over by a call whose address is on another one.
  */
 export function credentialCommand(name: string, args: string[] = []) {
   let best: { method: ReturnType<typeof credentialMethods>[number]; command: CredentialCommand } | undefined;
@@ -64,6 +66,7 @@ export function credentialCommand(name: string, args: string[] = []) {
   for (const method of credentialMethods()) {
     for (const command of method.provides.commands) {
       if (executableName(command.name) !== executableName(name)) continue;
+      if (command.hosts && !reachesHost(command.hosts, args)) continue;
       const d = command.subcommand?.length ?? 0;
       if (d <= depth || (command.subcommand && !parsed.matches({ subcommand: command.subcommand }))) continue;
       best = { method, command };

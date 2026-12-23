@@ -1,8 +1,8 @@
 import type { ChannelEvent } from "../../kernel/channels/events.ts";
 export type { ChannelEvent } from "../../kernel/channels/events.ts";
 import { COMMAND_TIMEOUT_SEC } from "../../core/util.ts";
-import { OPS, type Op } from "../../kernel/base/conditions.ts";
 import { z } from "zod";
+import { OPS, type ConditionOf, type LeafOf, type Op } from "../../kernel/base/conditions.ts";
 
 /**
  * Rules: "when this happens, have this done". See docs/v2/loops/rules.md.
@@ -123,9 +123,9 @@ export type OmemFacts = {
   watchId?: string; label?: string; url?: string; condition?: string; oldText?: string; newText?: string;
   newFindings?: number; fixed?: number; still?: number; runId?: string; ruleId?: string; link?: string;
 };
-
-export type Leaf = { field: Field; op: Op; value: string | boolean | string[] };
-export type Condition = Leaf | { all: Condition[] } | { any: Condition[] } | { not: Condition };
+export { OPS, type Op };
+export type Leaf = LeafOf<Field>;
+export type Condition = ConditionOf<Field>;
 
 const leafSchema = z.object({
   field: z.enum(Object.keys(FIELDS) as [Field, ...Field[]]),
@@ -162,6 +162,8 @@ export const actionSchema = z.discriminatedUnion("type", [
     spec: z.string().default("assistant"),
     space: z.string().transform(v => v || undefined).optional(),
     task: z.string().default(""),
+    /** 消息模板的 id（src/kernel/agent/answer/）；不填按档案的，再没有就是“问答”。 */
+    template: z.string().trim().max(48).transform(v => v || undefined).optional(),
     ownTopic: z.boolean().default(false),
     reply: agentReply.optional(),
     handover: z.union([z.literal(true), z.object({ thread: z.enum(["new", "continue"]).default("new") })]).optional(),

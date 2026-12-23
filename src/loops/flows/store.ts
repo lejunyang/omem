@@ -7,6 +7,7 @@ import { addItemEvent, getItem } from "../../context/items/store.ts";
 import { addChange } from "../../context/items/changes/changes.ts";
 import { emitOmem } from "../rules/omem-events.ts";
 import type { FlowDefinition } from "./definitions.ts";
+import type { FlowChanges } from "./team/stages.ts";
 import type { Execution } from "../../kernel/agent/execution.ts";
 import { withdrawReconcileAsks } from "./reconcile.ts";
 import type { StageEvent } from "./review.ts";
@@ -51,12 +52,12 @@ export type StageRow = {
   /** The person the stage waits on now when it is a named person's to do or to let start (loops/flows/people.ts). */
   assignee: string | null;
 };
-export type ItemFlow = { itemId: string; id: string; definition: FlowDefinition; startedAt: string; endedAt: string | null; autoStreak: number; card: string | null; startedBy: string; round: number; roundStartedAt: string; roundClosedAt: string | null; nextRoundAt: string | null };
-type FlowDb = { item_id: string; flow_id: string; definition: string; started_at: string; ended_at: string | null; auto_streak: number; card: string | null; started_by: string; round: number; round_started_at: string; round_closed_at: string | null; next_round_at: string | null };
+export type ItemFlow = { itemId: string; id: string; definition: FlowDefinition; startedAt: string; endedAt: string | null; autoStreak: number; card: string | null; startedBy: string; round: number; roundStartedAt: string; roundClosedAt: string | null; nextRoundAt: string | null; /** 和模板不同的地方；没改过、也不分级别时是 null（team/stages.ts）。 */ changes: FlowChanges | null };
+type FlowDb = { item_id: string; flow_id: string; definition: string; started_at: string; ended_at: string | null; auto_streak: number; card: string | null; started_by: string; round: number; round_started_at: string; round_closed_at: string | null; next_round_at: string | null; changes: string | null };
 type StageDb = { item_id: string; stage_id: string; state: StageState; attempt: number; entered_at: string | null; done_at: string | null; by: string | null; waiting_on: string | null; evidence: string; note: string; ask_id: string | null; since: string; control: string; round: number; assignee: string | null };
 export function itemFlow(app: App, itemId: string): ItemFlow | null {
   const f = one<FlowDb>(app.db, "select * from item_flows where item_id = ?", itemId);
-  return f ? { itemId, id: f.flow_id, definition: json(f.definition, {} as FlowDefinition), startedAt: f.started_at, endedAt: f.ended_at, autoStreak: f.auto_streak, card: f.card, startedBy: f.started_by, round: f.round, roundStartedAt: f.round_started_at ?? f.started_at, roundClosedAt: f.round_closed_at, nextRoundAt: f.next_round_at } : null;
+  return f ? { itemId, id: f.flow_id, definition: json(f.definition, {} as FlowDefinition), startedAt: f.started_at, endedAt: f.ended_at, autoStreak: f.auto_streak, card: f.card, startedBy: f.started_by, round: f.round, roundStartedAt: f.round_started_at ?? f.started_at, roundClosedAt: f.round_closed_at, nextRoundAt: f.next_round_at, changes: json<FlowChanges | null>(f.changes, null) } : null;
 }
 function readControl(raw: string): StageControl {
   const control = json<StageControl>(raw, {});

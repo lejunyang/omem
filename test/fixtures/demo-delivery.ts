@@ -14,7 +14,7 @@ import type { PluginAssessFacts, PluginObjectFacts, PluginPerson } from "../../s
  */
 export const STORY = "demoflow:story", RELEASE = "demoflow:release", BUILD = "demoflow:build", STORIES = "demoflow:stories";
 export type Ticket = Pick<PluginObjectFacts, "stages" | "people" | "dueAt" | "releaseAt" | "blockers" | "chats" | "links"> & {
-  title: string; status: string; project?: string; process?: "web" | "client"; assignee?: string | PluginPerson; parent?: string; summary?: string; updatedAt?: string;
+  title: string; status: string; fields?: { label: string; value: string }[]; project?: string; process?: "web" | "client"; assignee?: string | PluginPerson; parent?: string; summary?: string; updatedAt?: string;
 };
 type Demo = { stories: Record<string, Ticket>; builds: Record<string, Ticket>; releases: Record<string, Ticket>; broken: string[]; assess?: "hang" | "throw" | "unknown" };
 

@@ -16,6 +16,7 @@ import { byPerson, definedPerson, displayName, gatePerson, humanStage } from "..
 import { OWNER } from "../../../core/users.ts";
 import { atomic, changeStage, getStage, itemFlow, type FlowActor, type ItemFlow, type StageRow, type StageControl } from "../store.ts";
 import { assertReconcileStage } from "../reconcile.ts";
+import { wholeFlow } from "../team/stages.ts";
 import { choiceDecision, choiceLabel, stageCardLabels } from "../stages/card.ts";
 import { canResumeStage } from "../stages/retry.ts";
 import { addChange } from "../../../context/items/changes/changes.ts";
@@ -207,9 +208,12 @@ export function updateStageBudget(app: App, itemId: string, stageId: string, pat
       target.ai = patch.ai;
     }
     const validated = parseFlow(JSON.stringify(copy));
+    // The whole list of this item's stages (team/stages.ts) carries it too, so a change of steps or tier keeps it.
+    const changes = f.changes && { ...f.changes, stages: f.changes.stages.map((s) => s.id === stageId ? { ...s, budget: target.budget, escalate: target.escalate, ai: target.ai } : s) };
     atomic(app, () => {
-      if (hasRunner(f.definition) && runnerApproved(app, f.definition, itemId)) retainItemRunnerGrant(app, itemId, validated);
-      run(app.db, "update item_flows set definition=?,updated_at=? where item_id=?", JSON.stringify(validated), now(), itemId);
+      const whole = wholeFlow(f);
+      if (hasRunner(whole) && runnerApproved(app, whole, itemId)) retainItemRunnerGrant(app, itemId, wholeFlow({ definition: validated, changes }));
+      run(app.db, "update item_flows set definition=?,changes=?,updated_at=? where item_id=?", JSON.stringify(validated), changes && JSON.stringify(changes), now(), itemId);
       const s = getStage(app, itemId, stageId);
       const control = { ...s.control };
       if (s.enteredAt && typeof d.by === "object" && "runner" in d.by) control.runnerDeadline = deadlineAt(s.enteredAt,target);

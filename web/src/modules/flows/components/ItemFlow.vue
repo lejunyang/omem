@@ -3,8 +3,9 @@ import { aiLine } from "../../agent/lib/model-names";
 import { computed, onBeforeUnmount, ref, watch } from "vue";
 import { del, get, onServerEvent, onServerResync, patch, post } from "../../../api";
 import { confirmDialog, promptDialog } from "../../../lib/dialog";
-import { actorWords, changeChoices, changeHeads, changeStatus, changeWords, clockTime, evidenceLink, evidenceWord, heldBy, heldByMe, minutesWords, nextWords, objectStatusWords, ownerTurn, personRef, reviewHow, reviewNotes, stageActions, stageColour, stageLine, stageWords, stateWord, testSummary, testWords, verdictWords, type FlowAction, type FlowChange, type FlowDefinition, type FlowFile, type FlowStage, type FlowView, type StageTest } from "../lib/flow";
+import { actorWords, changeChoices, changeHeads, changeStatus, changeWords, clockTime, evidenceLink, evidenceWord, heldBy, heldByMe, minutesWords, nextWords, objectStatusWords, ownerTurn, handedTo, reviewHow, reviewNotes, stageActions, stageColour, stageLine, stageNameIn, stageWords, stateWord, testSummary, testWords, verdictWords, type FlowAction, type FlowChange, type FlowDefinition, type FlowFile, type FlowStage, type FlowView, type StageTest } from "../lib/flow";
 import FlowStagePlugin from "./FlowStagePlugin.vue";
+import FlowSteps from "./FlowSteps.vue";
 import ItemStudy from "../../studies/components/ItemStudy.vue";
 import PluginSlots from "../../plugins/components/PluginSlots.vue";
 import RankBars from "../../../ui/charts/RankBars.vue";
@@ -92,8 +93,13 @@ async function mutate(id: string, path: string, payload?: unknown, remove = fals
 }
 async function start(def: FlowDefinition) {
   const id = props.itemId, generation = epoch;
-  if (!await confirmDialog(`开始「${def.name}」`, { message: def.stages.map((s) => `${s.name}：${(s.note || (s.by === "owner" ? "由你完成" : typeof s.by === "object" && s.by.person ? `交给${personRef(s.by.person)}` : s.by === "wait" ? "等待进展" : "由助理跟进")).replace(/[。！？\s]+$/, "")}。`).join("\n"), okText: "开始" })) return;
+  if (!await confirmDialog(`开始「${def.name}」`, { message: def.stages.map((s) => `${s.name}：${(s.note || (s.by === "owner" ? "由你完成" : handedTo(s) ? `交给${handedTo(s)}` : s.by === "wait" ? "等待进展" : "由助理跟进")).replace(/[。！？\s]+$/, "")}。`).join("\n"), okText: "开始" })) return;
   if (generation === epoch) await mutate(id, `/api/items/${id}/flow`, { flow: def.id });
+}
+/** 按级别选的那一份开始。 */
+async function startLevel() {
+  const id = props.itemId, generation = epoch, level = data.value!.level!;
+  if (await confirmDialog(`开始「${level.flow!.name}」`, { message: `这件事是「${level.label}」，按这一级走这份流程，只有别的级别才有的阶段不会出现。`, okText: "开始" }) && generation === epoch) await mutate(id, `/api/items/${id}/flow`, { flow: level.flow!.id });
 }
 async function pick() {
   picking.value = !picking.value;
@@ -101,7 +107,7 @@ async function pick() {
   const request = ++pickerSeq;
   pickerLoading.value = true;
   try {
-    const result = await get<{ flows: FlowFile[] }>("/api/flows");
+    const result = await get<{ flows: FlowFile[] }>(`/api/flows?item=${encodeURIComponent(props.itemId)}`);
     if (request === pickerSeq) { definitions.value = result.flows.flatMap((f) => f.definition ? [f.definition] : []); choice.value = definitions.value[0]?.id ?? ""; }
   } catch (e) { if (request === pickerSeq) error.value = (e as Error).message; }
   finally { if (request === pickerSeq) pickerLoading.value = false; }
@@ -195,6 +201,7 @@ async function stop() {
     <Skeleton v-if="loading" variant="text" :rows="2" />
     <p v-if="error" class="error small" role="alert">{{ error }} <button class="btn ghost sm" :disabled="busy" @click="load">重试</button></p>
     <template v-if="data && !data.flow && editable">
+      <div v-if="data.level?.flow" class="row wrap small">这件事是「{{ data.level.label }}」，这一级走「{{ data.level.flow.name }}」 <button class="btn sm" :disabled="busy" @click="startLevel">按这一级开始流程</button></div>
       <div v-if="data.suits[0]" class="row wrap small muted">可以按流程推进：{{ data.suits[0].name }} <button class="btn ghost sm" :disabled="busy" @click="start(data.suits[0])">开始</button><button v-if="data.suits.length > 1" class="btn ghost sm" :aria-expanded="picking" @click="pick">其他流程…</button></div>
       <button v-if="!data.suits.length" class="btn ghost sm" :aria-expanded="picking" :disabled="busy" @click="pick">用流程推进…</button>
       <div v-if="picking" class="stack">
@@ -225,6 +232,8 @@ async function stop() {
           <span class="segment-line">{{ stageLine(s, now, carrier, me) || "　" }}</span>
         </button>
       </div>
+      <p v-if="data.level?.flow && !data.flow.endedAt" class="muted small level">这件事现在是「{{ data.level.label }}」，这一级选的流程是「{{ data.level.flow.name }}」。已经在走的不会自己换；要换，先停止现在的流程再开始那一份。</p>
+      <FlowSteps v-if="!data.flow.endedAt" :item-id="itemId" :flow="data" @changed="(v) => (data = v)" />
       <div v-if="data.flow.canStartRound" class="round-done">
         <p>第 {{ data.flow.round ?? 1 }} 轮做完了。{{ data.flow.nextRoundAt ? `下一轮 ${clockTime(data.flow.nextRoundAt)} 开始，也可以现在就开始。` : "下一轮等你开始。" }}</p>
         <div v-if="editable" class="row wrap"><button type="button" class="btn sm primary" :disabled="busy" @click="nextRound">再来一轮</button></div>
@@ -372,7 +381,7 @@ async function stop() {
         <summary>经过</summary>
         <ol>
           <li v-for="l in data.log.slice(0, historyCount)" :key="l.id">
-            <span class="history-what">{{ data.stages.find((s) => s.id === l.stageId)?.name ?? l.stageId }}：{{ stageWords[l.toState] }}</span>
+            <span class="history-what">{{ stageNameIn(data, l.stageId) }}：{{ stageWords[l.toState] }}</span>
             <span class="muted">{{ fmtTime(l.at) }} · {{ actorWords(l.actor) }}</span>
             <Markdown v-if="l.note" :source="l.note" class="stage-text muted" />
           </li>
@@ -389,6 +398,7 @@ async function stop() {
 .flow-name { font-size: 12.5px; font-weight: 600; color: var(--ink-2); }
 .follow-line { margin: 0; }
 .follow-line .link { margin-left: 6px; }
+.level { margin: 0; line-height: 1.6; }
 .once { font-size: 11.5px; }
 .link { padding: 0; border: 0; background: none; color: var(--muted); cursor: pointer; font: inherit; font-size: 12.5px; }
 .link:hover { color: var(--ink); text-decoration: underline; }

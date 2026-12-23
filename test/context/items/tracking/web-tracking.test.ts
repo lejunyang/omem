@@ -11,7 +11,7 @@ const signal = (key: string, label: string, name = label): Signal => ({ key, nam
 const ticket = (key: string, more: Partial<Ticket> = {}): Ticket => ({ id: `fo_${key}`, kind: "demo:story", kindLabel: "需求单", key, title: key, link: `https://demo.example.test/${key}`, own: true, statusLabel: "进行中", final: false, stages: [], dueAt: null, releaseAt: null, blockers: [], links: [], readAt: "2026-12-23T02:00:00Z", unreadable: null, ...more });
 const row = (title: string, more: Partial<Row> = {}): Row => ({
   item: { id: title, title, canOpen: true, status: "open", dueAt: null, parentId: null }, owner: { id: "lin", name: "小林" }, unmatchedOwner: null,
-  stages: [], columns: [], objects: [ticket(title)], readAt: null, unreadable: false, signals: [], ...more,
+  stages: [], columns: [], objects: [ticket(title)], readAt: null, unreadable: false, tier: null, signals: [], ...more,
 });
 
 describe("总览怎么读", () => {
@@ -36,7 +36,7 @@ describe("总览怎么读", () => {
     ];
     expect(rows.map(ownerText)).toEqual(["小林（未对应）", "小林", "没写负责人"]);
     expect(ownerOptions(rows).map(o => o.label)).toEqual(["小林", "小林（未对应）", "没写负责人"]);
-    const pick = (f: Partial<Parameters<typeof filterRows>[1]>) => filterRows(rows, { column: "", owner: "any", signal: "", unreadable: false, q: "", ...f }).map(r => r.item.title);
+    const pick = (f: Partial<Parameters<typeof filterRows>[1]>) => filterRows(rows, { column: "", owner: "any", tier: "", signal: "", unreadable: false, q: "", ...f }).map(r => r.item.title);
     expect([pick({}), pick({ owner: "x:xiaolin" }), pick({ owner: "" }), pick({ column: "研发" }), pick({ unreadable: true }), pick({ q: " s-2" })])
       .toEqual([["导出列表", "改版", "别的"], ["导出列表"], ["别的"], ["导出列表"], ["改版"], ["改版"]]);
   });
@@ -53,8 +53,8 @@ describe("总览怎么读", () => {
 describe("提醒", () => {
   it("能按有没有、哪一种筛；同一种写的字不同时用它的名字；都没有时没有“正常”这样的字", () => {
     const rows = [row("甲", { signals: [signal("demo:open", "还有 2 张没合并", "开发单没合并"), signal("team:a", "停太久")] }), row("乙", { signals: [signal("demo:open", "还有 1 张没合并", "开发单没合并")] }), row("丙")];
-    expect(signalOptions(rows).map(o => o.label)).toEqual(["有没有提醒都看", "有提醒的", "开发单没合并", "停太久"]);
-    const pick = (want: string) => filterRows(rows, { column: "", owner: "any", signal: want, unreadable: false, q: "" }).map(r => r.item.title);
+    expect(signalOptions(rows).map(o => o.label)).toEqual(["提醒不限", "有提醒的", "开发单没合并", "停太久"]);
+    const pick = (want: string) => filterRows(rows, { column: "", owner: "any", tier: "", signal: want, unreadable: false, q: "" }).map(r => r.item.title);
     expect([pick(""), pick("any"), pick("demo:open"), pick("team:a")]).toEqual([["甲", "乙", "丙"], ["甲", "乙"], ["甲", "乙"], ["甲"]]);
     expect(signalOptions([row("丙")]).map(o => o.label).join()).not.toContain("正常");
   });
@@ -82,7 +82,7 @@ describe("看板分列", () => {
 });
 
 describe("最近的修改", () => {
-  const names: Names = { stage: id => ({ fe: "前端开发", be: "后端开发", qa: "提测" })[id] ?? id, member: id => ({ lin: "小林", lead: "小周" })[id] ?? id, chat: () => "“项目 A 需求群”", source: () => "需求单", signal: () => "延期" };
+  const names: Names = { stage: id => ({ fe: "前端开发", be: "后端开发", qa: "提测" })[id] ?? id, member: id => ({ lin: "小林", lead: "小周" })[id] ?? id, chat: () => "“项目 A 需求群”", source: () => "需求单", tierList: key => key, signal: () => "延期" };
   const settings = (before: object, after: object) => changeText({ id: 1, at: "", by: { id: "lead", name: "小周" }, undoable: true, kind: "settings", before, after } as Change, names);
   it("说清分列、人、群改了什么", () => {
     expect(settings({ columns: [] }, { columns: [{ name: "研发", stages: ["fe"] }, { name: "测试", stages: ["qa"] }] })).toBe("看板分成 2 列：研发、测试");
@@ -95,6 +95,10 @@ describe("最近的修改", () => {
     expect(settings({ standards: { own: [stuck], off: ["demo:late"] } }, { standards: { own: [{ ...stuck, tone: "danger" }], off: [] } })).toBe("提醒标准：改了“停太久”；重新打开插件的“延期”");
     expect(settings({ standards: { own: [stuck], off: [] } }, { standards: none })).toBe("提醒标准：去掉“停太久”");
     expect(settings({ report: { chatId: null } }, { report: { chatId: "oc_1" } })).toBe("推送到“项目 A 需求群”");
+    const join = { enabled: false, perDay: 10, asOwner: false };
+    expect(settings({ join }, { join: { ...join, enabled: true } })).toBe("打开自动进需求群");
+    expect(settings({ join }, { join: { ...join, perDay: 5 } })).toBe("每天最多进 5 个群");
+    expect(settings({ join }, { join: { enabled: true, perDay: 10, asOwner: true } })).toBe("打开自动进需求群，允许用主人的身份拉机器人");
   });
   it("来源的撤回：改回之前的样子，新加的停用", () => {
     const after = { provider: "demo:stories", target: "shop", readBy: "lead", enabled: true };

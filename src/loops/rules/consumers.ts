@@ -28,6 +28,7 @@ export const consumers: readonly ConsumerDeclaration[] = [
       { kind: "memory", required: false }, { kind: "people", required: false }, { kind: "cases", required: false },
       { kind: "items", required: false }, { kind: "lines", required: false }, { kind: "skills", required: false },
       { kind: "agents", required: false }, { kind: "asks", required: false }, { kind: "work", required: false },
+      { kind: "answers", required: false },
     ],
     writes: [
       { kind: "sources", required: false }, { kind: "definitions", required: false }, { kind: "memory", required: false },

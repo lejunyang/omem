@@ -2,6 +2,7 @@ import { validatePolicy } from "./ai-policy.ts";
 import { guestSchema, validateGuestCommands, validateGuestSpec } from "./guest-policy.ts";
 import { classPolicySchema, classSchema, specAiSchema } from "../ai/ai-policy-schema.ts";
 import { toolSections } from "./instruction-sections.ts";
+import { requireTemplate } from "../answer/files.ts";
 import { mountedSkillsText, skillIndexText, type SkillIndexEntry, type SkillIndexGroups } from "./skill-text.ts";
 import { cpSync, copyFileSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { createHash } from "node:crypto";
@@ -53,6 +54,7 @@ export const agentSpecSchema = z.object({
   status: z.enum(["active", "draft"]).default("active"),
   /** Where the Agent page lists it: the owner's own grouping of profiles, a few words. Nothing else goes by it. */
   group: z.string().trim().max(24).optional(),
+  template: z.string().trim().max(48).optional(), // 消息模板的 id（../answer/files.ts）；不填就是“问答”
   /** Backend agent profile id (codex, claude, …); empty = the assistant's. */
   class: classSchema.optional(),
   ai: specAiSchema.optional(),
@@ -65,10 +67,8 @@ export const agentSpecSchema = z.object({
   /** May edit files in its working directory. */
   writes: z.boolean().default(false),
   cloud: z.boolean().optional(),
-  /**
-   * The owner's 完全访问: its commands run outside the backend's sandbox without approvals (codex
-   * agent-full-access, Claude bypassPermissions). Only the owner sets it, on the Agent page.
-   */
+  /** The owner's 完全访问: its commands run outside the backend's sandbox without approvals (codex
+   * agent-full-access, Claude bypassPermissions). Only the owner sets it, on the Agent page. */
   fullAccess: z.boolean().default(false),
   space: z.string().optional(),
   /** Other spaces it may read; ["*"] = all. */
@@ -82,10 +82,8 @@ export const agentSpecSchema = z.object({
   instructions: z.string().optional(),
   /** Comes from this plugin (docs/v2/plugins.md); its runs read and write the plugin's records. */
   plugin: z.string().optional(),
-  /**
-   * What kind of profile it is, for the host's own uses; the host never goes by a profile's name.
-   * `research`: looks beyond this library (the web, other systems) — nightly replay's R3 axis.
-   */
+  /** What kind of profile it is, for the host's own uses; the host never goes by a profile's name.
+   * `research`: looks beyond this library (the web, other systems) — nightly replay's R3 axis. */
   traits: z.array(z.string().regex(/^[a-z][a-z0-9-]{0,31}$/)).default([]),
   /**
    * The review check this profile offers (agents/review.ts): with it, the profile is a review check
@@ -182,6 +180,7 @@ export function saveAgentSpec(app: App, input: Omit<Partial<z.input<typeof agent
   const { prompt, ...rest } = input;
   const merged = agentSpecSchema.parse({ ...(prev ?? {}), ...Object.fromEntries(Object.entries(rest).filter(([, v]) => v !== undefined)), ...(rest.guest === null ? { guest: undefined } : {}) }); // `guest: null` takes the guest block off
   validateGuestCommands(merged.guest);
+  requireTemplate(app, merged.template, prev?.template);
   // `group:<id>` is expanded when the profile runs (tool-help.ts expandTools): a group that does not exist would silently give nothing.
   if (merged.ai) {
     const classId = merged.class ?? "agents";
@@ -606,6 +605,7 @@ export function saveRaw(app: App, kind: "agent" | "skill", name: string, raw: st
   if (kind === "agent") {
     checkProfileWrite(app, name, meta.plugin);
     validateGuestCommands(agentSpecSchema.parse({ ...meta, name }).guest);
+    requireTemplate(app, meta.template as string | undefined, findAgentSpec(app, name)?.template);
     if (!body) throw new HttpError(400, "需要写 system prompt（正文）");
     mkdirSync(agentsDir(app), { recursive: true });
     writeFileSync(join(agentsDir(app), `${name}.md`), raw.endsWith("\n") ? raw : raw + "\n");

@@ -20,7 +20,8 @@ const required = new Set([
 ]);
 for (const file of tracked) {
   if (/^src\/.+\.ts$/.test(file) && !/\.(?:test|d)\.ts$/.test(file)) required.add("dist/" + file.slice(0, -3) + ".js");
-  if (/^src\/.+\/roles\/[^/]+\.md$/.test(file)) required.add("dist/" + file);
+  if (/^src\/.+\/(?:roles|answer\/builtin\/(?:audiences|templates))\/[^/]+\.md$/.test(file)) required.add("dist/" + file);
+  if (/^src\/.+\/outline\/templates\/.+\.md$/.test(file)) required.add("dist/" + file);
   if (/^plugins\/[^/]+\/server\.ts$/.test(file)) required.add("dist/" + posix.dirname(file) + "/server.js");
   if (!/^(?:plugins\/[^/]+|src\/.+\/plugin)\/plugin\.yaml$/.test(file)) continue;
   const manifest = YAML.parse(readFileSync(file, "utf8"));

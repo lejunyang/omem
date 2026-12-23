@@ -2,21 +2,21 @@
 
 由 `node scripts/sql-inventory.ts` 生成。扫描 `src/`、`plugins/`、`packages/` 的非测试 TypeScript，不连接数据库。逐条 JSON 用 `--json <路径>` 导出，不提交。
 
-共 **6139** 个 SQL 执行点或迁移项，涉及 **789** 个文件；静态 **5450**（88.8%），动态 **689**（11.2%）。扫描 1764 个文件。SQL 参数入口：`stmt`、`iterate`、`exec`、`sqliteAll`、`sqliteOne`、`sqliteRun`、`sqliteExec`、`all`、`one`、`run`。
+共 **6159** 个 SQL 执行点或迁移项，涉及 **792** 个文件；静态 **5470**（88.8%），动态 **689**（11.2%）。扫描 1774 个文件。SQL 参数入口：`stmt`、`iterate`、`exec`、`sqliteAll`、`sqliteOne`、`sqliteRun`、`sqliteExec`、`all`、`one`、`run`。
 
 执行点按调用位置和迁移数组元素计，不按运行次数，也不把一个 exec/迁移里的多条 SQL 拆开。变量传入即算动态，即使能追到字符串初始化；插值统一记为 `${…}`，额外保留可见静态片段。
 
-方言基线按来源计数：共 **6166** 个像 SQL 的字符串或模板字面量，涉及 **818** 个文件。每种写法在同一个字面量内只计一次，同一来源被多个执行点使用也只计一次；不同位置的相同文本分别计数。数组元素、push、join、对象字段和函数返回值中的 SQL 片段均在自身位置识别，不依赖执行点追踪。
+方言基线按来源计数：共 **6186** 个像 SQL 的字符串或模板字面量，涉及 **821** 个文件。每种写法在同一个字面量内只计一次，同一来源被多个执行点使用也只计一次；不同位置的相同文本分别计数。数组元素、push、join、对象字段和函数返回值中的 SQL 片段均在自身位置识别，不依赖执行点追踪。
 
 直接 prepare/exec 包含 db.ts 内的参数转发和迁移派发。SQL 参数还沿自定义转发函数追到调用方，带 sql 的类型化任务对象也纳入清点，因此同一执行链可以有多个位置。嵌入的 node:sqlite 子进程脚本另经 AST 扫描，标记 embedded；迁移的 map/join 保留生成模板而不执行代码。
 
-静态、无已识别方言且为 DML 的“只换占位符”候选 **4213**（68.6%）。这是语法筛选估计，类型、排序和数据库语义仍需目标库预编译与回归；动态语句不会被判为完全标准。
+静态、无已识别方言且为 DML 的“只换占位符”候选 **4233**（68.7%）。这是语法筛选估计，类型、排序和数据库语义仍需目标库预编译与回归；动态语句不会被判为完全标准。
 
 ## 按顶层目录
 
 | 目录 | 语句 | 静态 | 动态 | 文件 |
 | --- | ---: | ---: | ---: | ---: |
-| src | 6139 | 5450 | 689 | 789 |
+| src | 6159 | 5470 | 689 | 792 |
 | plugins | 0 | 0 | 0 | 0 |
 | packages | 0 | 0 | 0 | 0 |
 
@@ -27,7 +27,7 @@
 | 写法 | 来源字面量数 | 文件数 | 前 5 个文件（字面量数） |
 | --- | ---: | ---: | --- |
 | json | 31 | 27 | `src/context/sources/work.ts` (2)、`src/kernel/agent/credentials/credential-wait.ts` (2)、`src/kernel/agent/run/runs.ts` (2)、`src/loops/flows/engine/execution.ts` (2)、`src/adapters/channels/lark/cards/lark-code-progress.ts` (1) |
-| json_extract | 671 | 304 | `src/loops/improve/behavior-changes.ts` (14)、`src/adapters/channels/lark/cards/lark-asks.ts` (11)、`src/kernel/asks/ask-expiry.ts` (11)、`src/kernel/asks/notify.ts` (11)、`src/loops/flows/reconcile.ts` (11) |
+| json_extract | 671 | 305 | `src/loops/improve/behavior-changes.ts` (14)、`src/adapters/channels/lark/cards/lark-asks.ts` (11)、`src/kernel/asks/ask-expiry.ts` (11)、`src/kernel/asks/notify.ts` (11)、`src/loops/flows/reconcile.ts` (11) |
 | json_each | 289 | 149 | `src/context/sources/profiles.ts` (8)、`src/context/wiki/distill.ts` (7)、`src/kernel/identity/chat-readers.ts` (7)、`src/context/search/search.ts` (6)、`src/context/sources/run-context.ts` (6) |
 | json_tree | 0 | 0 | — |
 | json_group_array | 4 | 4 | `src/adapters/remote/grants.ts` (1)、`src/context/wiki/miss-leads.ts` (1)、`src/kernel/agent/session/turn-focus.ts` (1)、`src/kernel/identity/shares.ts` (1) |
@@ -72,7 +72,7 @@
 | total | 0 | 0 | — |
 | insert or ignore | 52 | 42 | `src/context/wiki/distill.ts` (4)、`src/context/memory/folders.ts` (3)、`src/loops/situations/instances.ts` (3)、`src/adapters/channels/lark/messages/lark-watch.ts` (2)、`src/context/sources/intake/archive.ts` (2) |
 | insert or replace | 28 | 22 | `src/kernel/base/media/media.ts` (3)、`src/context/search/vectors/embedding-index.ts` (2)、`src/loops/flows/definitions.ts` (2)、`src/loops/flows/signals.ts` (2)、`src/loops/improve/outcome-review.ts` (2) |
-| on conflict | 239 | 160 | `src/adapters/channels/lark/lark-personal.ts` (8)、`src/context/sources/intake/homing.ts` (7)、`src/adapters/channels/lark/auth/lark-readers-sync.ts` (5)、`src/adapters/channels/lark/docs/lark-wiki.ts` (5)、`src/kernel/agent/jobs/periodic.ts` (5) |
+| on conflict | 239 | 161 | `src/adapters/channels/lark/lark-personal.ts` (8)、`src/context/sources/intake/homing.ts` (7)、`src/adapters/channels/lark/auth/lark-readers-sync.ts` (5)、`src/adapters/channels/lark/docs/lark-wiki.ts` (5)、`src/kernel/agent/jobs/periodic.ts` (5) |
 | returning | 9 | 9 | `src/adapters/remote/watch/watch-results.ts` (1)、`src/context/items/providers.ts` (1)、`src/kernel/asks/asks.ts` (1)、`src/kernel/db/sql-dialect/lexer.ts` (1)、`src/kernel/db/sql-dialect/shape.ts` (1) |
 | rowid | 99 | 57 | `src/context/search/sqlite-text-index.ts` (8)、`src/kernel/peers/pull-data.ts` (6)、`src/loops/coding/checks/code-ci.ts` (4)、`src/loops/improve/replay/questions.ts` (4)、`src/adapters/channels/lark/identity/lark-people.ts` (3) |
 | glob | 23 | 20 | `src/adapters/channels/lark/board-lark-read.ts` (2)、`src/context/items/members/assigned-sweep.ts` (2)、`src/context/items/work/chat-follow-state.ts` (2)、`src/adapters/channels/lark/docs/import.ts` (1)、`src/adapters/channels/lark/identity/grants.ts` (1) |
@@ -165,17 +165,17 @@
 
 | 函数 | 调用位置 |
 | --- | ---: |
-| all | 1665 |
+| all | 1676 |
 | dbBackend | 11 |
 | exec | 21 |
 | inTx | 4 |
 | iterate | 42 |
 | noteWalUse | 1 |
-| one | 2372 |
+| one | 2376 |
 | openDb | 8 |
 | openSqliteFile | 8 |
 | requireSqlite | 3 |
-| run | 1834 |
+| run | 1839 |
 | setKv | 32 |
 | sqlDriverDb | 5 |
 | sqliteAll | 10 |

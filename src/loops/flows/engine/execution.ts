@@ -24,6 +24,7 @@ import { changesBrief } from "../follow/index.ts";
 import { assigneeFor, byPerson, displayName } from "../people.ts";
 import { atomic, changeStage, markProgress, getStage, itemFlow, itemStages, type ItemFlow, type StageRow, type StageControl } from "../store.ts";
 import { itemFlowSpaces } from "../spaces.ts";
+import { wholeFlow } from "../team/stages.ts";
 import { ownerTaskLine, ownerTimingAt, ownerTurnNote, pendingPushConfirmation } from "../owner-turn.ts";
 import { host, serial, definition, withdraw, codeHandoffNote, stageObject } from "./state.ts";
 import { askNote, question, ownerSaidBrief, ownerAlreadySaid, ownerTurn, askOwnerNow } from "./questions.ts";
@@ -222,7 +223,7 @@ export async function start(app: App, item: Item, f: ItemFlow, d: FlowStage, s: 
   }
   if (typeof d.by === "object" && "runner" in d.by) {
     const runner = d.by.runner;
-    if (!runnerApproved(app, f.definition, item.id)) throw new HttpError(403, "这个流程的插件运行器需本人确认");
+    if (!runnerApproved(app, wholeFlow(f), item.id)) throw new HttpError(403, "这个流程的插件运行器需本人确认");
     withdraw(app, s);
     atomic(app, () => {
       const r = createRun(app, { kind: "flow-runner", title: `${item.title} · ${d.name}`, spaceId: item.spaceId, userId: item.userId,

@@ -78,6 +78,7 @@ registerScheduleKind("archive-sweep", (app) => {
 // Members are told once a week which of their documents were filed into team spaces (sources/intake/member-moves.ts).
 registerScheduleKind("homing-digest", (app) => void import("./context/sources/intake/member-moves.ts").then((m) => m.sendHomingDigests(app)).catch((e) => console.warn(`[omem] 归到团队空间的文档汇总没有发出：${(e as Error).message}`)));
 // Group chats that kept reading empty, put to their reader as one proposal to stop reading them (sources/intake/reading-store.ts).
+registerScheduleKind("erasure", (app) => void import("./context/erasure/service.ts").then((m) => m.goOn(app)).catch((e) => console.warn(`[omem] 删除的内容没有擦完：${(e as Error).message}`)));
 registerScheduleKind("reading-store", (app) => void import("./context/sources/intake/reading-store.ts").then((m) => m.proposeReadingStore(app)).catch((e) => console.warn(`[omem] 只入库提议没有提成：${(e as Error).message}`)));
 registerScheduleKind("platform-sync", (app) => void import("./kernel/modules/plugins/catalog/platforms.ts").then((m) => m.syncWatches(app)).catch((e) => console.warn(`[omem] 平台同步失败：${(e as Error).message}`)));
 
@@ -272,6 +273,7 @@ export async function boot(home?: string, opts: BootOptions = {}) {
       void import("./kernel/agent/prompt/prompt-log.ts").then((m) => m.prunePromptLog(app)).catch((e) => console.warn("[omem] 清理提示词原文失败：", (e as Error).message));
       void import("./context/search/search-log.ts").then((m) => m.pruneSearchLog(app)).catch((e) => console.warn("[omem] 清理检索记录失败：", (e as Error).message));
       void import("./loops/chat/pair/pair-notes.ts").then(m => m.prunePairNotes(app)).catch(e => console.warn("[omem] 清理 Pair 记录失败：", (e as Error).message));
+      void import("./kernel/identity/capture/rules.ts").then(m => m.pruneNotKept(app)).catch(e => console.warn("[omem] 清理没收下的记录失败：", (e as Error).message));
     }, 3600_000).unref();
     // The vector change log keeps its recent part (search/vectors.ts).
     setInterval(() => {

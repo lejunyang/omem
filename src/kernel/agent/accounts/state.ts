@@ -8,6 +8,7 @@ import { OWNER } from "../../../core/users.ts";
 import { HttpError } from "../../../core/util.ts";
 import { connectionSecrets, findConnection } from "../../identity/vault.ts";
 import { writeAccountEntries } from "../../../context/skills/agent-skills.ts";
+import { accountHome, SAFE_ID } from "./home.ts";
 import { backendAvailable } from "../backends/availability.ts";
 import { sourceOf } from "../backends/capacity.ts";
 import { accountCatalog, type AccountSpec, type CatalogEntry } from "../backends/catalog.ts";
@@ -38,7 +39,6 @@ export const KV = (userId: string, backend: string) => `agent_account:${userId}:
 export const TOKEN_PROVIDER = (backend: string) => `agent:${backend}`;
 /** A plugin login method's secret for one person: `agent:<backend>:<plugin>:<id>` (hidden from 已连接的应用 like the tokens). */
 export const SECRET_PROVIDER = (backend: string, method: string) => `agent:${backend}:${method}`;
-export const SAFE_ID = /^[A-Za-z0-9][A-Za-z0-9_.-]{0,80}$/;
 
 /** Every backend that can run with a user's own account here: the catalog's and the owner's profiles with `account`. */
 export function accountEntries(app: App): AccountEntry[] {
@@ -70,13 +70,7 @@ export function loginReminderOn(app: App, backend: string) {
 
 // ---------------------------------------------------------------- folders
 
-export function accountRoot(app: Pick<App, "home">, userId: string) {
-  if (!SAFE_ID.test(userId) || userId === OWNER) throw new HttpError(400, "这个用户没有账号目录");
-  return join(app.home, "accounts", userId);
-}
-export function accountHome(app: Pick<App, "home">, userId: string) {
-  return join(accountRoot(app, userId), "home");
-}
+export { accountHome, accountRoot, SAFE_ID } from "./home.ts";
 
 /** Keep the existing sandbox and host layouts, always rooted in the browser user's identity. */
 export function runBrowserProfilesRoot(app: App, userId: string, memberSandbox: boolean) {

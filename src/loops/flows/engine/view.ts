@@ -4,13 +4,16 @@ import { latestEach, testsOfRuns } from "../../../context/items/work/req-tests.t
 import { artifactsByIds, runImages } from "../../../kernel/agent/run/artifacts.ts";
 import { all } from "../../../core/db.ts";
 import { getAsk } from "../../../kernel/asks/asks.ts";
-import { getItem } from "../../../context/items/store.ts";
-import { flowsFor, runnerIdentity, type FlowStage, describeStage, describeFlow } from "../definitions.ts";
+import { getItem, type Item } from "../../../context/items/store.ts";
+import { flowsFor, listFlows, runnerIdentity, type FlowStage, describeStage, describeFlow } from "../definitions.ts";
 import { findObject, objectKind } from "../objects.ts";
 import { waitingSignal } from "../signals.ts";
 import { followLimit, followView, shownChanges } from "../follow/index.ts";
-import { byPerson, displayName, gatePerson, personLabel } from "../people.ts";
-import { itemFlow, itemStages, stageLog, roundHistory, type StageRow } from "../store.ts";
+import { byPerson, displayName, gatePerson, personLabel, roleMoved } from "../people.ts";
+import { tierOf } from "../../../context/items/tracking/classify.ts";
+import { tierNames } from "../team/hints.ts";
+import { differences, wholeFlow } from "../team/stages.ts";
+import { itemFlow, itemStages, stageLog, roundHistory, type ItemFlow, type StageRow } from "../store.ts";
 import { storedReview } from "../review.ts";
 import { pendingReconcileAsk } from "../reconcile.ts";
 import { observableOwnerTurn, ownerTaskLine } from "../owner-turn.ts";
@@ -73,13 +76,36 @@ function stageShots(app: App, itemId: string, stageId: string, since: string, ro
  * The people a stage names, for the page: who does it, who lets it start, and who holds it now (the one
  * it waits on, who may click 做完了 / 确认 on it). Names only; ids so the page can tell whether it is you.
  */
-function people(app: App, d: FlowStage, s: StageRow) {
-  const name = personLabel(app), by = byPerson(d), gateBy = gatePerson(d);
+function people(app: App, item: Item, d: FlowStage, s: StageRow) {
+  const name = personLabel(app, false, item.spaceId), by = byPerson(d), gateBy = gatePerson(d);
   return {
     personBy: by ? { ref: by, name: name(by) } : null,
     personGate: gateBy ? { ref: gateBy, name: name(gateBy) } : null,
     assignee: s.assignee ? { id: s.assignee, name: displayName(app, s.assignee) } : null,
+    // The role it was handed out by is someone else now; this stage stays where it is.
+    roleNow: roleMoved(app, d, s, item),
   };
+}
+/** 这件事的步骤和模板差在哪，按级别没有哪几段（team/stages.ts）；没改过也不分级别时是 null。 */
+function stepsView(app: App, item: Item, f: ItemFlow) {
+  if (!f.changes) return null;
+  const label = personLabel(app, false, item.spaceId), { stages, removed } = differences(f.changes.edits), names = tierNames(app, wholeFlow(f));
+  const now = (id: string) => f.definition.stages.find((d) => d.id === id);
+  return {
+    changed: [...stages].flatMap(([id, x]) => {
+      const d = now(id);
+      return d ? [{ id, added: !!x.added, by: x.by ? describeStage({ ...d, by: x.by.from }, label).carrier : null, gate: x.gate ? describeStage({ ...d, gate: x.gate.from }, label).gate : null }] : [];
+    }),
+    removed: removed.map((e) => ({ id: e.stage, name: e.name, by: displayName(app, e.by), at: e.at })),
+    left: f.changes.stages.filter((s) => !now(s.id)).map((s) => ({ id: s.id, name: s.name, tiers: (s.tiers ?? []).map((t) => names.get(t) ?? t) })),
+  };
+}
+/** 这件事是哪一级、这一级选的是哪份流程；在走的就是那份时 `flow` 是 null。 */
+function levelView(app: App, item: Item, f: ItemFlow | null) {
+  const tier = tierOf(app, item);
+  if (!tier) return null;
+  const name = tier.flow === f?.id ? null : listFlows(app).find((x) => x.id === tier.flow)?.definition?.name;
+  return { id: tier.id, label: tier.label, flow: name ? { id: tier.flow, name } : null };
 }
 /** "等到 01:00 再开始" with no reason in front: the stage's time line already says it. */
 const WAITING_NOTE = /^等到 .+ 再开始$/;
@@ -96,7 +122,7 @@ export function flowView(app: App, id: string) {
     flow: f ? { id: f.id, name: f.definition.name, startedAt: f.startedAt, endedAt: f.endedAt, autoStreak: f.autoStreak, followCapped: followLimit(app, id).capped, study: !!kept, idleRounds: kept?.idleRounds(app, id) ?? 0, round: f.round, repeat: f.definition.repeat ?? null, roundStartedAt: f.roundStartedAt, roundClosedAt: f.roundClosedAt, nextRoundAt: f.nextRoundAt, canStartRound: !f.endedAt && !!f.definition.repeat && roundComplete(app, f), repeatDescription: describeFlow(f.definition) } : null,
     stages: f?.definition.stages.map((d) => {
       const s = rows.find((r) => r.id === d.id)!;
-      const kind = typeof d.by === "object" ? "object" in d.by ? d.by.object : "person" in d.by ? "person" : "run" : d.by;
+      const kind = typeof d.by === "object" ? "object" in d.by ? d.by.object : byPerson(d) ? "person" : "run" : d.by;
       const object = kind !== "run" && kind !== "owner" && kind !== "wait" && kind !== "person" ? findObject(app, item, kind) : typeof d.done === "object" && "object" in d.done ? findObject(app, item, d.done.object) : null;
       const signal = waitingSignal(app, id, d);
       const review = s.control.gateReview ?? s.control.gateReviewResult?.review;
@@ -105,12 +131,13 @@ export function flowView(app: App, id: string) {
         ? [...(s.control.pluginEvidence ?? s.evidence.map(text => ({ text }))), ...review.failed.flatMap(v => v.evidence ?? [])]
         : s.control.pluginEvidence ?? [];
       return { id: d.id, name: d.name, instruction: d.note ?? "", state: s.state, recorded: !!s.control.recorded, autoStarted: !!s.control.grantedGate, attempt: s.attempt, since: s.since, enteredAt: s.enteredAt, doneAt: s.doneAt, by: s.by, waitingOn: s.waitingOn, evidence: s.evidence, links: s.control.links ?? [], pluginEvidence, gateReview: review ? { ...review, ask: reviewAskId ? gateAsks.get(reviewAskId) ?? null : null } : undefined, note: ROUTINE.has(s.note) || WAITING_NOTE.test(s.note) ? "" : s.note, result: stageResult(app, id, s), gate: typeof d.gate === "object" ? "person" as const : d.gate, fixed: d.fixed,
-        ...people(app, d, s),
-        round: s.round, ai: d.ai ?? null, execution: s.control.execution ?? null, actualAI: actualStageAI(app, s), waitUntil: s.control.waitUntil ?? null, at: d.at ?? null, window: d.window ?? null, budget: d.budget ?? null, usedMinutes: stageDriver(d)?.usedMinutes?.(app, s, new Date()) ?? usedMinutes(app, s, new Date()), escalate: d.escalate ?? null, escalations: s.control.escalations ?? 0, descriptions: describeStage(d, personLabel(app)),
-        carrier: { kind, ...(typeof d.by === "object" && "runner" in d.by ? { runner: runnerIdentity(d.by.runner) } : {}), label: typeof d.by === "object" && "runner" in d.by ? describeStage(d).carrier : kind === "trials" ? "助手，一个一个去试" : kind === "fixes" ? "助手，一条一条去改" : kind === "person" ? personLabel(app)(byPerson(d)!) : objectKind(kind)?.label ?? (kind === "owner" ? "你" : kind === "wait" ? "只等进展" : typeof d.by === "object" && "run" in d.by && d.by.run.agent && d.by.run.agent !== "assistant" ? d.by.run.agent : "助手"), ...(object ? { link: object.link } : (s.by === s.control.runId && !!s.by) ? { link: `#/runs/${s.by}` } : {}) },
+        ...people(app, item, d, s),
+        round: s.round, ai: d.ai ?? null, execution: s.control.execution ?? null, actualAI: actualStageAI(app, s), waitUntil: s.control.waitUntil ?? null, at: d.at ?? null, window: d.window ?? null, budget: d.budget ?? null, usedMinutes: stageDriver(d)?.usedMinutes?.(app, s, new Date()) ?? usedMinutes(app, s, new Date()), escalate: d.escalate ?? null, escalations: s.control.escalations ?? 0, descriptions: describeStage(d, personLabel(app, false, item.spaceId)),
+        carrier: { kind, ...(typeof d.by === "object" && "runner" in d.by ? { runner: runnerIdentity(d.by.runner) } : {}), label: typeof d.by === "object" && "runner" in d.by ? describeStage(d).carrier : kind === "trials" ? "助手，一个一个去试" : kind === "fixes" ? "助手，一条一条去改" : kind === "person" ? personLabel(app, false, item.spaceId)(byPerson(d)!) : objectKind(kind)?.label ?? (kind === "owner" ? "你" : kind === "wait" ? "只等进展" : typeof d.by === "object" && "run" in d.by && d.by.run.agent && d.by.run.agent !== "assistant" ? d.by.run.agent : "助手"), ...(object ? { link: object.link } : (s.by === s.control.runId && !!s.by) ? { link: `#/runs/${s.by}` } : {}) },
         ...(object ? { object: { title: object.title, status: object.status, link: object.link, ...(object.statusLabel !== undefined ? { statusLabel: object.statusLabel, fields: object.fields ?? [], disabled: !!object.disabled } : {}) } } : {}), ...(s.askId ? { askId: s.askId } : {}), ...(s.askId && s.state === "doing" && d.tools?.includes("propose_directions") ? { asking: "direction" } : {}), ...(signal ? { waitingSignal: signal } : {}), upstream: s.control.upstream ? { askId: s.control.upstream.askId, stage: s.control.upstream.stage, name: stageName(f!, s.control.upstream.stage), reason: s.control.upstream.reason } : null, tests: stageTests(app, id, d.id, f!.startedAt, s.round, s.control.runId), shots: stageShots(app, id, d.id, f!.startedAt, s.round, s.control.runId) };
     }) ?? [], log: stageLog(app, id), suits: f ? [] : flowsFor(app, item), rounds: f ? roundHistory(app, f) : [],
     changes: shownChanges(app, id), follow: followView(app, id),
+    steps: f ? stepsView(app, item, f) : null, level: levelView(app, item, f),
     // A study's long-task follow-up (the AI that decides its gates), not the context follow-up above.
     supervisor: f && !f.endedAt && kept ? kept.followView(app, id) : null,
     // How it went, once it ended: figures from its records (review.ts).

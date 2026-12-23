@@ -23,6 +23,8 @@ export type PageMeta = {
   /** guide | concept | howto | reference | topic | person | project | index */
   kind?: string;
   order?: number;
+  /** 收录提纲里的栏目 id（wiki/outline/）。 */
+  section?: string;
   tags?: string[];
   /** Questions a reader might ask; independent of former paths in aliases. */
   asks?: string[];
@@ -250,7 +252,7 @@ export function writePage(
     : { visibility: writtenPrivate(app, spaceId, pageRefs(input.body), opts.runId) ? "private" as const : undefined };
   const asks = cleanAsks([...(opts.replaceAsks ? [] : before.asks ?? []), ...(input.meta.asks ?? [])], input.meta.title, 8);
   const aliases = [...new Set([...aliasesOf(before), ...aliasesOf(input.meta)])].filter((a) => a !== slug);
-  const meta = { ...input.meta, ...(asks.length || input.meta.asks !== undefined || before.asks !== undefined ? { asks } : {}), ...(aliases.length ? { aliases } : {}), ...range, updated: now().slice(0, 10) };
+  const meta = { ...input.meta, ...(asks.length || input.meta.asks !== undefined || before.asks !== undefined ? { asks } : {}), ...(aliases.length ? { aliases } : {}), section: input.meta.section ?? before.section, ...range, updated: now().slice(0, 10) };
   writeFileSync(file, serializePage(meta, input.body));
   indexPage(app, spaceId, slug, meta, input.body.trim() + "\n", now(), undefined, createdAt);
   if (opts.commit !== false) commitLibrary(app.libraryDir, opts.message ?? `${opts.actor ?? "agent"}: update ${spaceId}/${slug}`);
@@ -357,12 +359,13 @@ export function pageContext(app: App, spaceId: string, slugInput: string, opts: 
     if (c.entry_id) sources.set(key, entryCited(app, c.entry_id, opts, { lineStart: c.line_start, lineEnd: c.line_end, stale, grew }));
     else sources.set(key, { sourceId: c.source_id, uri: c.uri, title: c.title, lineStart: c.line_start, lineEnd: c.line_end, stale, ...(grew ? { grew } : {}), deleted: !!c.deleted_at });
   }
+  const hidden = opts.history ? versionsHiddenUntil(app, id) : 0;
   const missing = all<{ to_id: string }>(app.db, "select l.to_id from page_links l left join pages p on p.id=l.to_id where l.from_id=? and p.id is null", id).map((r) => r.to_id);
   return {
     backlinks: backlinks.map((b) => ({ spaceId: b.space_id, slug: b.slug, title: b.title })),
     sources: [...sources.values()],
     missingLinks: missing,
-    history: opts.history ? fileHistory(app.libraryDir, relative(app.libraryDir, pageFile(app, spaceId, slug)).split(sep).join("/"), 30) : [],
+    history: opts.history ? fileHistory(app.libraryDir, relative(app.libraryDir, pageFile(app, spaceId, slug)).split(sep).join("/"), 30).filter((c) => Date.parse(c.at) > hidden) : [],
   };
 }
 
@@ -380,6 +383,15 @@ function entryCited(app: App, entryId: string, who: { viewer?: string; scope?: s
 }
 
 /**
+ * The moment up to which a page's saved versions are not given out: some of what they say was deleted on purpose since
+ * (src/context/erasure/). They stay in the library's Git history, which is cleaned apart.
+ */
+function versionsHiddenUntil(app: App, pageId: string): number {
+  return Date.parse(one<{ at: string | null }>(app.db, `select max(i.updated_at) at from erasure_items i join erasures e on e.id = i.erasure_id
+    where i.kind = 'page' and i.ref = ? and i.state <> 'left' and e.status in ('hidden', 'erased')`, pageId)?.at ?? "") || 0;
+}
+
+/**
  * The page as it stood at `asOf`, from the library's Git history: the last commit on its file at or
  * before that time. Null when the page had no committed version then (written later, or no history).
  * Replays and evaluation cases use it so a page rewritten after a question does not hand back the answer.
@@ -387,7 +399,8 @@ function entryCited(app: App, entryId: string, who: { viewer?: string; scope?: s
 export function pageAsOf(app: App, spaceId: string, slug: string, asOf: string): { meta: PageMeta; body: string; at: string; hash: string } | null {
   const rel = relative(app.libraryDir, pageFile(app, spaceId, checkSlug(slug))).split(sep).join("/");
   const at = Date.parse(asOf);
-  const commit = fileHistory(app.libraryDir, rel, 200).find((c) => Date.parse(c.at) <= at);
+  const from = versionsHiddenUntil(app, `${spaceId}/${checkSlug(slug)}`);
+  const commit = fileHistory(app.libraryDir, rel, 200).find((c) => Date.parse(c.at) <= at && Date.parse(c.at) > from);
   const raw = commit && fileAt(app.libraryDir, commit.hash, rel);
   if (!commit || raw == null) return null;
   return { ...parsePage(raw), at: new Date(commit.at).toISOString(), hash: commit.hash };
@@ -395,7 +408,9 @@ export function pageAsOf(app: App, spaceId: string, slug: string, asOf: string):
 
 export function pageVersion(app: App, spaceId: string, slug: string, hash: string) {
   const rel = relative(app.libraryDir, pageFile(app, spaceId, checkSlug(slug))).split(sep).join("/");
-  const raw = fileAt(app.libraryDir, hash, rel);
+  const from = versionsHiddenUntil(app, `${spaceId}/${checkSlug(slug)}`);
+  const shown = !from || fileHistory(app.libraryDir, rel, 1000).some((c) => c.hash.startsWith(hash) && Date.parse(c.at) > from);
+  const raw = shown ? fileAt(app.libraryDir, hash, rel) : null;
   if (raw === null) throw new HttpError(404, "没有这个版本");
   return { ...parsePage(raw), diff: fileDiff(app.libraryDir, hash, rel) };
 }

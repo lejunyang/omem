@@ -1,5 +1,7 @@
 import { requireItem } from "../../../context/items/access.ts";
 import { addItemEvent, type Item } from "../../../context/items/store.ts";
+import { gradeRead } from "../../../context/items/tracking/classify.ts";
+import { noteRequirements } from "../../../context/items/tracking/groups/find.ts";
 import { loginProblem, reportLogin, teamTicketOf, withTeamLogin, type TeamTarget } from "../../../context/items/tracking/login.ts";
 import type { App } from "../../../core/app.ts";
 import { all, one, run, tx } from "../../../core/db.ts";
@@ -110,7 +112,8 @@ function store(app: App, def: RegisteredObject, key: string, reader: Reader, old
   const updated = !first && !changed && revision !== null && old!.revision !== null && old!.revision !== revision;
   const revisedAt = first || old!.revision !== revision ? stamp : old!.revised_at;
   const diff = first ? null : diffObject(app, def, seen(old!), { status: value.status, facts, workflow });
-  const linked = first || diff || updated ? linkedItems(app, id) : [];
+  const chats = json<PluginObjectFacts>(old?.facts, {}).chats ?? [], newChat = !!facts.chats?.some((c) => !chats.some((x) => x.id === c.id));
+  const linked = first || diff || updated || newChat ? linkedItems(app, id) : [];
   const ids = first || changed || updated ? linked : [];
   const noted = `${def.label}《${value.title}》：${diff?.text}${note ? `（${note}）` : ""}`;
   tx(app.db, () => {
@@ -126,6 +129,8 @@ function store(app: App, def: RegisteredObject, key: string, reader: Reader, old
     else if (updated) for (const itemId of linked) addItemEvent(app, itemId, "updated", `${def.label}《${value.title}》有更新${note ? `：${note}` : ""} ${value.link}`, "host");
   });
   if (diff) recordObjectChange(app, id, linked, stamp, noted, diff.type);
+  gradeRead(app, def.kind, key);
+  if (diff || newChat) noteRequirements(app, linked);
   return { id, changedItems: ids, change: changed ? { from: old!.status, to: value.status, at: stamp, ...(note ? { note } : {}) } : updated ? { from: value.status, to: value.status, at: stamp, updated: true, ...(note ? { note } : {}) } : null };
 }
 

@@ -9,7 +9,7 @@ import { effectiveDecisionPlan } from "../../../kernel/asks/plans/layers.ts";
 import { ingestChatIds, ingestPlan } from "../ingest-plan.ts";
 import { nameForOthers, OWNER, scopeFor, userName } from "../../../core/users.ts";
 import { canFile, ingestJudges, queueArchive, sourceRoute, moveSource, prepareArchive } from "../intake/archive.ts";
-import { memberOfSpace, teamSpacesFor } from "../intake/member-homing.ts";
+import { memberOfSpace, shareableNote, teamSpacesFor } from "../intake/member-homing.ts";
 import { groupReadFor, peopleInGroup, planCopyRead, type CopyPlan } from "../intake/chat-copies.ts";
 import { docReadFor, planDocRead } from "../intake/doc-copies.ts";
 import { archiveEvidenceFor, noteJudged, previousJudgement, visibleEvidence, type Evidence } from "../intake/homing.ts";
@@ -475,7 +475,7 @@ export async function runArchive(ctx: RunContext) {
   const ids = ((ctx.run.input.sourceIds ?? []) as string[]).filter(id =>
     one(ctx.app.db, "select 1 from sources where id=? and space_id=? and deleted_at is null", id, spaceId)
     && sourceVisible(ctx.app, userId, id) === true);
-  const candidates: { id: string; hash: string; title: string; evidence?: Evidence; again?: string; member?: string; stay?: string; allowed?: string[] }[] = [];
+  const candidates: { id: string; hash: string; title: string; evidence?: Evidence; again?: string; shareable?: true; member?: string; stay?: string; allowed?: string[] }[] = [];
   let completed = false;
   try {
     for (const id of ids) {
@@ -508,7 +508,7 @@ export async function runArchive(ctx: RunContext) {
         const again = previousJudgement(ctx.app, id);
         // A member's document (sources/member-homing.ts): only into a team space that member may capture into, else it stays.
         const member = memberOfSpace(ctx.app, s.spaceId);
-        candidates.push({ id, hash: s.hash, title: s.title, ...(again ? { again } : {}), ...(member ? { member: userName(ctx.app, member), stay: s.spaceId, allowed: teamSpacesFor(ctx.app, member) } : {}) });
+        candidates.push({ id, hash: s.hash, title: s.title, ...(again ? { again } : {}), ...(s.meta.captureScope === "shared" ? { shareable: true as const } : {}), ...(member ? { member: userName(ctx.app, member), stay: s.spaceId, allowed: teamSpacesFor(ctx.app, member) } : {}) });
       } catch (error) {
         run(ctx.app.db, "update source_routes set pending=0 where source_id=?", id);
         ctx.event("status", { text: `材料 ${id} 暂未归档：${(error as Error).message}` });
@@ -524,7 +524,7 @@ export async function runArchive(ctx: RunContext) {
       if (Object.keys(shown).length) c.evidence = shown;
       noteJudged(ctx.app, c.id, e);
     }
-    const r = await agent(ctx, "archivist", spaceId, `判断这些材料的空间归属（evidence 是宿主查到的旁证，again 是这次重新判断的原因；带 member 的是这位成员个人空间里的文档，只能归到 allowed 里的空间，留下时 space 填 stay）：${JSON.stringify(candidates)}`, spaces, spaces ?? undefined);
+    const r = await agent(ctx, "archivist", spaceId, `判断这些材料的空间归属（evidence 是宿主查到的旁证，again 是这次重新判断的原因；带 member 的是这位成员个人空间里的文档，只能归到 allowed 里的空间，留下时 space 填 stay${shareableNote(candidates)}）：${JSON.stringify(candidates)}`, spaces, spaces ?? undefined);
     completed = true;
     return { summary: r.text.trim() };
   } finally {

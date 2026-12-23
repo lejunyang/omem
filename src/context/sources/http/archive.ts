@@ -46,17 +46,14 @@ export function registerArchiveRoutes(server: FastifyInstance, app: App) {
   server.post("/api/archive/classify", async req => {
     const b = q(z.object({ space: z.string(), ids: z.array(z.string()).min(1).max(100) }), req.body);
     requirePerm(app, who(req), "sources.edit", b.space);
-    const { sourceRoute, queueArchive, RECHECK } = await import("../intake/archive.ts");
+    const { sourceRoute, judgeAgain } = await import("../intake/archive.ts");
     // Explicit historical review: scope and validate the whole batch before queueing it.
     for (const id of b.ids) {
       const s = getSource(app, id);
       if (s.spaceId !== b.space || s.deletedAt || ["code", "conversation", "activity", "work"].includes(s.kind)) throw new HttpError(400, "请选择当前空间的可归档材料");
       if (["manual", "binding"].includes(sourceRoute(app, id)?.mode ?? "")) throw new HttpError(409, "已指定归属的材料不能由 AI 改动");
     }
-    for (const id of b.ids) {
-      run(app.db, "insert into source_routes(source_id,origin_space,mode,reason,pending) values(?,?,'fallback',?,1) on conflict(source_id) do update set pending=1,decision_hash=null,mode='fallback',reason=excluded.reason", id, b.space, RECHECK);
-      queueArchive(app, id, { soon: true });
-    }
+    for (const id of b.ids) judgeAgain(app, id, b.space);
     return { queued: b.ids.length };
   });
   // Material leaving the owner's personal space (sources/homing.ts) and citations readers cannot open (sources/reach.ts).

@@ -7,6 +7,8 @@ import { larkConfig } from "../module/config.ts";
 import { one, run } from "../../../../core/db.ts";
 import { json } from "../../../../core/util.ts";
 import { larkCli } from "../lark-cli.ts";
+import { hostAccount } from "../../../../kernel/identity/space-jobs.ts";
+import { chatCapture, knownChat } from "../personal/chats.ts";
 import { flattenReplies, keepResources, monthOf, persistChatMessages, timeMs, type LarkMessage } from "./lark-messages.ts";
 
 export type HistoryScan = {
@@ -38,6 +40,8 @@ const iso = (ms: number) => new Date(ms).toISOString();
 /** Remote cursors, never dedup counts, prove traversal. One page per chat keeps live work fair. */
 export async function historyPage(app: App, input: { chatId: string; name: string; target: number; spaceId: string; owner?: string; ingest: boolean }) {
   const { chatId, target, spaceId, owner } = input;
+  const capture = chatCapture(app, hostAccount(app).userId)(knownChat(app, chatId, input.name));
+  const place = { ...capture.place(), spaceId };
   const prior = historyScan(app, chatId);
   const scan = (prior?.target === target && (prior.phase !== "done" || prior.evidence === "remote-exhausted") ? prior : undefined) ?? { target, end: Date.now(), phase: "main", threads: [], index: 0, touched: [], attemptedAt: 0 };
   const save = () => run(app.db, "insert into kv(key,value) values(?,?) on conflict(key) do update set value=excluded.value", key(chatId), JSON.stringify(scan));
@@ -53,13 +57,15 @@ export async function historyPage(app: App, input: { chatId: string; name: strin
     if (!Array.isArray(v.data?.messages)) throw new Error("历史分页缺少 messages，保留当前页进度");
     const raw = flattenReplies(v.data.messages) as LarkMessage[];
     const { appId } = larkConfig(app);
-    const messages = currentLarkMaterials(app, chatId, raw).filter(m => timeMs(m.create_time) >= target && timeMs(m.create_time) <= scan.end && !(appId && m.sender?.id === appId));
+    const messages = currentLarkMaterials(app, chatId, raw).filter(m => timeMs(m.create_time) >= target && timeMs(m.create_time) <= scan.end && !(appId && m.sender?.id === appId))
+      .filter(m => capture.keeps(m) || void capture.note(m));
     if (thread) for (const m of messages) m.thread_id = thread;
     const groups = new Map<string, LarkMessage[]>();
     for (const m of messages) { const month = monthOf(timeMs(m.create_time)); groups.set(month, [...(groups.get(month) ?? []), m]); }
     const persist = (resources?: Awaited<ReturnType<typeof keepResources>>) => {
       for (const [month, group] of groups) {
-        const result = persistChatMessages(app, { chatId, spaceId, name: input.name, messages: group, owner, resources, archive: month });
+        const result = persistChatMessages(app, { chatId, ...place, name: input.name, messages: group, owner, resources, archive: month, scope: capture.said, keeps: capture.keeps });
+        void capture.stored(result.id);
         if (result.id && !scan.touched.includes(result.id)) scan.touched.push(result.id);
       }
     };
@@ -67,7 +73,7 @@ export async function historyPage(app: App, input: { chatId: string; name: strin
     save();
     const strict = (scan.failures ?? 0) < STRICT_TRIES;
     if (!strict) console.warn(`[omem] 回溯飞书历史 ${input.name}：这一页已失败 ${scan.failures} 次，跳过下载不了的附件继续（之后可用 lark fill-files 补拉）`);
-    if (dir) persist(await keepResources(app, spaceId, chatId, messages, dir, input.ingest, strict));
+    if (dir) persist(await keepResources(app, spaceId, chatId, messages, dir, input.ingest, strict, capture.said !== "private" && capture.said !== "mine"));
     if (typeof v.data.has_more !== "boolean") throw new Error("历史分页缺少 has_more，不能证明耗尽");
     if (v.data.has_more && (typeof v.data.page_token !== "string" || !v.data.page_token || v.data.page_token === scan.token)) throw new Error("历史分页令牌缺失或重复，保留当前页进度");
     if (!thread) for (const m of raw) if (m.thread_id && !scan.threads.includes(m.thread_id)) scan.threads.push(m.thread_id);

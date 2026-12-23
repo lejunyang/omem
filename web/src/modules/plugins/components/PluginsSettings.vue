@@ -15,7 +15,7 @@ import Skeleton from "../../../ui/Skeleton.vue";
 import UiCheckbox from "../../../ui/UiCheckbox.vue";
 import PluginTelemetry from "./PluginTelemetry.vue";
 import {
-  type Service, type Plugin, permissionNotes, permissionLines, telemetryReadonly, setTelemetry, summary,
+  type Service, type Plugin, permissionNotes, permissionLines, ANSWER_KIND, answerStatus, telemetryReadonly, setTelemetry, summary,
   hasDetail, sourceTag, SLOT_WORDS, RUN_MODE,
 } from "../lib/plugin-details";
 import { usePluginHooks } from "../lib/plugin-hooks";
@@ -34,7 +34,7 @@ const picking = ref<string | null>(null);
 const source = ref("");
 const busy = ref(false);
 
-const { install, update, unlink, remove, setEnabled } = usePluginInstall(source, busy, load);
+const { warned, install, update, unlink, remove, setEnabled } = usePluginInstall(source, busy, load);
 
 async function load() {
   plugins.value = await get<Plugin[]>("/api/plugins");
@@ -135,6 +135,7 @@ onMounted(() => void load().then(locate).catch((e) => toast((e as Error).message
         <button class="btn sm primary" :disabled="busy || !source.trim()" @click="install">{{ busy ? "安装中…" : "安装" }}</button>
       </div>
       <p class="muted small">不运行包里的安装脚本；GitHub 来源要写 tag 或提交，分支会在信任之后变。</p>
+      <div v-if="warned" class="stack" role="status"><strong>{{ warned.id }} 装好了，有几处要留意</strong><p v-for="w in warned.warnings" :key="w" class="hint">{{ w }}</p></div>
     </div>
     <PluginPack />
     <PluginSettings v-if="editing" :key="editing.id" :plugin="editing.id" :title="editing.name" @close="editing = null" @saved="load" />
@@ -283,6 +284,23 @@ onMounted(() => void load().then(locate).catch((e) => toast((e as Error).message
               <span v-for="m in p.mcp" :key="m.name">
                 <RouterLink class="lnk" to="/agents?tab=mcp">{{ m.name }}</RouterLink>
                 <span class="muted"> · {{ m.added ? "已加入" : "等待启用或信任" }}<template v-if="m.missing.length"> · 还要填：{{ m.missing.join("、") }}</template></span>
+              </span>
+            </dd>
+          </template>
+          <template v-if="p.answers.length">
+            <dt>回答方式</dt>
+            <dd class="lines">
+              <span v-for="a in p.answers" :key="`${a.kind}/${a.id}`">
+                <code>{{ a.id }}</code><span class="muted"> · {{ ANSWER_KIND[a.kind] }} · {{ answerStatus(a) }}</span>
+              </span>
+            </dd>
+          </template>
+          <template v-if="p.outlines.length">
+            <dt>收录提纲</dt>
+            <dd class="lines">
+              <span v-for="o in p.outlines" :key="o.name">
+                {{ o.name }}
+                <span v-for="e in o.errors" :key="e" class="warn-text">{{ e }}</span>
               </span>
             </dd>
           </template>

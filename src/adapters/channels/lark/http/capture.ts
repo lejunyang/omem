@@ -2,6 +2,7 @@ import { spacesWithCapability } from "../../../../kernel/identity/capabilities.t
 import { audit, isOwner } from "../../../../kernel/identity/permissions.ts";
 import { hostAccount } from "../../../../kernel/identity/space-jobs.ts";
 import { setChatCapture } from "../../../../kernel/identity/connections/connections.ts";
+import { chatAnswers, saveChatAnswers } from "../../../../kernel/agent/answer/choose.ts";
 import { capturePolicy } from "../../../../kernel/config/channels.ts";
 import { setChatSettings } from "../../../../kernel/agent/session/threads.ts";
 import type { FastifyInstance } from "fastify";
@@ -117,9 +118,13 @@ export function registerLarkCaptureRoutes(server: FastifyInstance, app: App) {
       if (!isOwner(app, who(req))) throw new HttpError(403, "只有本人可以设置访客档案。");
       setChatSettings(app, "lark", id, { guestSpec: b.guestSpec ?? undefined });
     }
-    if (b.policy !== undefined) setCapturePolicy(app, id, b.policy);
+    if (b.policy !== undefined) setCapturePolicy(app, id, b.policy, who(req));
     return { chat: capturedChats(app).find((c) => c.chatId === id) ?? null };
   });
+  // 回答方式：这个群里有哪几种人；没选时给出按最近说话的人推出来的。
+  server.get("/api/lark/chats/:id/answers", async (req) => chatAnswers(app, (req.params as { id: string }).id, who(req)));
+  server.put("/api/lark/chats/:id/answers", async (req) => saveChatAnswers(app, (req.params as { id: string }).id, who(req),
+    q(z.object({ audiences: z.array(z.string().min(1).max(48)).max(10) }), req.body).audiences));
   // Always read this chat and organize it (into `spaceId`, or where it goes now), or stop.
   server.put("/api/lark/chats/:id/subscription", async (req) => {
     const { setSubscribed, capturedChats } = await import("../lark-personal.ts");

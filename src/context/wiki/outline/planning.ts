@@ -1,0 +1,147 @@
+/** 提纲在规划和写作里的用处（docs/v2/context/wiki-outline.md 第 3、4 节）：给规划和写作者的任务文字、交回的计划怎么检查、规划用哪组 AI。 */
+import type { App } from "../../../core/app.ts";
+import { HttpError } from "../../../core/util.ts";
+import { isAiMember } from "../../../kernel/agent/accounts/member.ts";
+import { memberAi } from "../../../kernel/agent/accounts/member-ai.ts";
+import { groupPick, policyScope } from "../../../kernel/agent/prompt/ai-policy.ts";
+import type { Run } from "../../../kernel/agent/run/runs.ts";
+import { HARD_LENGTH, isWikiKnowledgePage, textLength, type Issue } from "../checks.ts";
+import { isIndex } from "../pages/kind.ts";
+import { pageExists, readPage } from "../store.ts";
+import { sectionCounts } from "./pages.ts";
+import type { PlannedPage, Section, Skipped } from "./schema.ts";
+import { listSections } from "./sections.ts";
+import { outlineSets } from "./templates.ts";
+
+// ---- 规划 -------------------------------------------------------------------------------------
+
+const WHERE: Record<Skipped["to"], string> = { merge: "并进已有的页", memory: "记成记忆", metric: "写进口径条目", source: "留在原材料里", "new-section": "要先加栏目" };
+
+/** 规划的汇报里列出来的那一段。 */
+export const skippedText = (skipped: Skipped[] | undefined) => skipped?.length
+  ? `没有单独写成页面的 ${skipped.length} 个主题：\n${skipped.map(s => `- ${s.topic}：${s.to === "merge" && s.page ? `并进 [[${s.page}]]` : WHERE[s.to]}。${s.reason}`).join("\n")}` : "";
+
+const field = (label: string, value: string) => value ? `- ${label}：${value}` : "";
+const limitText = (s: Section) => s.limits?.chars ? `不超过 ${Math.min(s.limits.chars, HARD_LENGTH)} 字` : "";
+
+function sectionText(s: Section, head: string, extra: string[] = []) {
+  return [`### ${s.id}「${s.name}」${head}`, field("回答", s.answers), field("收", s.collect), field("不收", s.skip), field("写给", s.readers.join("、")),
+    field("什么时候看", s.when), field("页面", [`类型 ${s.kind}`, `放在 ${s.folder}/ 下`, limitText(s)].filter(Boolean).join("，")), ...extra].filter(Boolean).join("\n");
+}
+
+const RULES = [
+  "每一页先过四问：",
+  "1. 归哪个栏目：`section` 写栏目 id，类型和目录按栏目说明。",
+  "2. 谁会带着什么问题来找它：写进 `who`，一句话。说不出来的不写。",
+  "3. 已有的页能不能装下：能就规划成改那一页，`slug` 写那一页的路径。",
+  "4. 是不是一份材料的缩写：原文直接查就行的不写。",
+  "没过的主题放进 `skipped`，写去向和理由；归不进任何栏目又值得写的，去向是 new-section。不写是正常结果，`pages` 可以是空的。",
+].join("\n");
+
+/** 有提纲时规划多看到的一段；没有提纲时是空的。 */
+export function planSections(app: App, spaceId: string, planned: PlannedPage[] = []) {
+  const sections = listSections(app, spaceId);
+  if (!sections.length) return "";
+  const counts = sectionCounts(app, spaceId);
+  return [
+    "## 收录提纲\n\n这个空间按下面的栏目收页面，页面分哪几类、放哪个目录都以它为准。角色说明里的“典型结构”是给没有提纲的空间用的，这次不照它。",
+    ...sections.map(s => sectionText(s, `（现有 ${counts.get(s.id) ?? 0} 页）`, [field("样张", s.sample ? `[[${s.sample}]]` : "")])),
+    RULES,
+    planned.length ? `提纲提议里打算写、样张之外的页，照材料重新判断要不要写：\n${planned.map(p => `- ${p.slug}「${p.title}」：${p.who}${p.sources.length ? `（依据 ${p.sources.join("、")}）` : ""}`).join("\n")}` : "",
+  ].filter(Boolean).join("\n\n");
+}
+
+const available = (sections: Section[]) => `这个空间的栏目：${sections.map(s => `${s.id}（${s.name}）`).join("、")}。`;
+
+/** 有提纲的空间交来的计划：每页归到一个栏目，并写明谁会来找它。目录说明页不算。 */
+export function checkPlan(app: App, spaceId: string, pages: { slug: string; title: string; kind: string; section?: string; who?: string }[]) {
+  const sections = listSections(app, spaceId);
+  if (!sections.length) return;
+  const wrong = pages.filter(p => p.kind !== "index").flatMap(p => {
+    const missing = [
+      !p.section ? "没有写 section（归哪个栏目，写栏目 id）" : !sections.some(s => s.id === p.section) ? `没有栏目 ${p.section}` : "",
+      !p.who?.trim() ? "没有写 who（谁会带着什么问题来找这一页，一句话）" : "",
+    ].filter(Boolean);
+    return missing.length ? [`- ${p.slug}「${p.title}」：${missing.join("；")}`] : [];
+  });
+  if (wrong.length) throw new HttpError(400, [`计划没有收下，改好这几页再提交整份计划：`, ...wrong, available(sections),
+    "归不进任何栏目的主题从 pages 里去掉，写进 skipped，to 填 new-section；说不出谁会来找的也去掉，写进 skipped 并选一个去向。"].join("\n"));
+}
+
+/**
+ * 规划定的是整套页面，用强的那一组 AI。人指定过的仍然以人为准：这次运行点名的、给这个角色设的、
+ * “写作”这一类只许用的，以及成员自己的默认 AI 和给成员排的顺序。
+ */
+export function plannerAI(app: App, run: Pick<Run, "kind" | "input">, userId: string) {
+  const role = "wiki-planner", { roles, roleModels, roleGroups, policy, members } = app.config.agents, own = memberAi(app, userId);
+  const scope = policyScope(app, run.kind);
+  if (run.input.ai || roles[role] || roleModels[role] || roleGroups[role] || (scope && policy.classes[scope.classId]?.use.length)
+    || own.profile || own.model || own.effort || (isAiMember(app, userId) && members.order.length)) return {};
+  const strong = groupPick(app, "strong", userId, scope);
+  return strong ? { profileId: strong.profile, model: strong.model, effort: strong.effort } : {};
+}
+
+/** 只交提纲的那次规划用的工具：不能交页面计划，也不能写页面、移动页面。 */
+export const OUTLINE_TOOLS = { addTools: ["submit_outline"], denyTools: ["submit_plan", "write_page", "move_page"] };
+
+/** 只交提纲的那次规划：新空间，或者按现有页面反推。后面照常接材料和页面清单。 */
+export function draftOutlineTask(isNew: boolean, focus: string | undefined) {
+  return [
+    isNew
+      ? "这个空间还没有收录提纲，也没有页面。这次只交一份收录提纲的提议（submit_outline），由人决定；同意后每个栏目先写一页样张，人看过再写其余的。不交页面计划，不写页面。"
+      : "这个空间已经有页面，还没有收录提纲。这次按现有的页面和目录整理出一份提纲提议（submit_outline），由人决定。不交页面计划，不改也不移动页面。",
+    focus ? `本人的要求：${focus}` : "",
+    [
+      "- 三到六个栏目，一个栏目回答一类问题。先看材料里反复出现的是哪几类问题，再定栏目；材料撑不起来的栏目不要。",
+      "- `collect` 和 `skip` 写到拿着一份材料就能判断收不收；`when` 写读者提问里会出现的说法；正文是写作者照着填的模板，写清分哪几节、每节写什么。",
+      isNew
+        ? "- 每个栏目的 `pages` 写两三页打算写的：路径（在栏目的目录下）、标题、谁会带着什么问题来找、依据哪些材料。第一页会先写成样张，挑材料最齐、最有代表性的。"
+        : "- 栏目的 `folder` 用现有的目录名。`sample` 填这个栏目里现有的、写得最像样的一页。`pages` 不填。现有的页归不进的，不为它硬凑栏目，写进 `questions`。",
+      "- 看不出给谁看、收到什么程度的，写进 `questions`，一条一个问题，由决定的人回答。",
+    ].join("\n"),
+    `## 内置的栏目模板\n\n挑合适的用，按材料改名、改说明、改模板；都不合适就新写。\n\n${outlineSets().map(set => `# ${set.name}\n\n${set.sections.map(s => sectionText(s, "", [`- 模板：\n${s.body}`])).join("\n\n")}`).join("\n\n")}`,
+  ].filter(Boolean).join("\n\n");
+}
+
+// ---- 写作 -------------------------------------------------------------------------------------
+
+type Brief = { slug: string; section?: string; who?: string };
+
+/** 写作者多看到的一段：这一页归哪个栏目、照什么模板写。空间没有提纲，或这页不在任何栏目里时是空的。 */
+export function writeSection(app: App, spaceId: string, brief: Brief, sample = false) {
+  const sections = listSections(app, spaceId);
+  if (!sections.length) return "";
+  const kept = pageExists(app, spaceId, brief.slug) ? readPage(app, spaceId, brief.slug).meta.section : undefined;
+  const s = sections.find(s => s.id === brief.section) ?? sections.find(s => s.id === kept);
+  if (!s) return "";
+  return [
+    `## 栏目「${s.name}」（section: ${s.id}）`,
+    [field("这个栏目回答", s.answers), field("谁会来找这一页", brief.who ?? ""), field("写给", s.readers.length ? `${s.readers.join("、")}，用词以他们看得懂为准` : ""),
+      field("不收", s.skip), field("篇幅", s.limits?.chars ? `${limitText(s)}（不计链接地址），超过会被退回` : ""),
+      s.sample && s.sample !== brief.slug ? `- 样张：先用 read_page 读 [[${s.sample}]]，结构、详略和语气照它写` : "",
+      sample ? "- 这一页是样张：这个栏目以后的页都照它写，人看过才写其余的" : ""].filter(Boolean).join("\n"),
+    `正文照下面的模板写，和角色说明里的“通常顺序”不一样时以模板为准。括号里是说明，写成正文时去掉；材料里没有的小节整节不写。\n\n${s.body}`,
+  ].join("\n\n");
+}
+
+/**
+ * 一页存进哪个栏目：写页时给的，其次是写作计划里的，再次是它原来的。有提纲的空间，Agent 新建的知识页一定要归到一个栏目。
+ */
+export function sectionOf(app: App, page: { spaceId: string; slug: string; kind: string; asked?: string; before?: unknown; existed: boolean; run: Run | null }) {
+  const sections = listSections(app, page.spaceId), known = (id: unknown) => sections.find(s => s.id === id);
+  if (page.asked !== undefined && !known(page.asked))
+    throw new HttpError(400, sections.length ? `没有栏目 ${page.asked}。${available(sections)}` : "这个空间没有收录提纲，去掉 section 再提交");
+  if (isIndex(page.slug, page.kind)) return; // 目录说明页不归栏目
+  // 写作运行拆出来的页，和它要写的那一页同一个栏目。
+  const planned = page.run?.kind === "wiki-write" ? (page.run.input.brief as Brief).section : undefined;
+  const found = known(page.asked) ?? known(planned) ?? known(page.before);
+  if (!found && sections.length && !page.existed && isWikiKnowledgePage(page.spaceId, page.slug, page.kind))
+    throw new HttpError(400, `这个空间按收录提纲收页面，新页要用 section 写明归哪个栏目。${available(sections)}都不合适时先问要这一页的人：换个写法归进去，还是加一个栏目。`);
+  return found;
+}
+
+/** 栏目定的篇幅，比全局上限更严时才由它退回。 */
+export function sectionLengthIssue(s: Section | undefined, body: string): Issue[] {
+  const max = s?.limits?.chars, chars = textLength(body);
+  return max && max < HARD_LENGTH && chars > max ? [{ kind: "too-long", text: `正文 ${chars} 字，栏目「${s.name}」规定不超过 ${max} 字：只留回答这页问题的内容，其余拆成同栏目的另一页或去掉` }] : [];
+}

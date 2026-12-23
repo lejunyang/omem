@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { featureOn, kindOn, moduleOn } from "../../../lib/caps";
+import { featureOn, hasPerm, kindOn, moduleOn } from "../../../lib/caps";
 import { computed, ref, watch } from "vue";
 import { useRoute, useRouter } from "vue-router";
 import { del, get, put } from "../../../api";
@@ -8,6 +8,8 @@ import { confirmDialog, promptDialog } from "../../../lib/dialog";
 import { ASSIST_OPTIONS, BACKLOG_OPTIONS, batchOptions, DEPTH_OPTIONS, groupOptions, KIND_LABEL, KNOB, LISTEN_OPTIONS, MEETING_OPTIONS, MEMBER_REPLY_OPTIONS, observableOptions, oneLine, OTHERS_ASKS_OPTIONS, OUTCOME_LABEL, OWNER_ASKS_OPTIONS, perDayOptions, PREFILTER_OPTIONS, REPLY_OPTIONS, replyLabel, STRICTNESS_OPTIONS, type ChatDetail, type ListenChats, type ListenDetail, type ListenMemory, type ListenView } from "../lib/listen";
 import FirstLookFields from "../../rules/components/FirstLookFields.vue";
 import { dayLabel } from "../../work/lib/work";
+import TemplateSelect from "../../agent/components/answer/TemplateSelect.vue";
+import ChatAudiences from "../components/ChatAudiences.vue";
 import DemoControl from "../../remote/components/DemoControl.vue";
 import Icon from "../../../ui/Icon.vue";
 import ListenCases from "../components/ListenCases.vue";
@@ -290,6 +292,7 @@ const outcomeTone = { handled: "ok", quiet: "", screened: "" } as const;
             </span>
           </div>
         </section>
+        <ChatAudiences v-if="kindOn('answers') && hasPerm('settings.manage')" :key="chat.chat.id" :chat-id="chat.chat.id" />
       </template>
 
       <!-- inside a line's page: on/off and where the full page is, then the two parts as a switch -->
@@ -391,6 +394,7 @@ const outcomeTone = { handled: "ok", quiet: "", screened: "" } as const;
                   <span v-if="c.knobs.wantsAuto && c.knobs.reply === 'draft' && form.knobs.reply === 'draft'" class="hint"><span class="badge warn">试运行中</span> 草稿连续照发 {{ c.knobs.promoteAfter }} 条后问你要不要直接回</span>
                   <span v-else class="hint">{{ readsOnly ? "不回时，这些群的新消息由每天的跟进读，记成这件事的变化；打开回复后，再设看哪些消息、要不要去查。" : KNOB.reply.hint }}</span>
                 </div>
+                <div v-if="kindOn('answers') && !readsOnly" class="field"><span>消息模板</span><TemplateSelect v-model="form.knobs.template" :spec="c.spec" size="sm" /></div>
               </div>
 
               <template v-if="!readsOnly">

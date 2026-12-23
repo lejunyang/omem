@@ -101,6 +101,7 @@ const activeSearch = new Map<number, AbortController>();
 const parsers = new Map<string, import("../types.ts").SourceParser>();
 const kinds = new Map<string, import("../types.ts").WikiPageKind>();
 const reviews = new Map<string, import("../types.ts").ReviewProvider>();
+const tierLists = new Map<string, import("../types.ts").RequestTiers>();
 const telemetryActive = new Set<string>();
 const telemetry = new Map<string, TelemetrySubscription>();
 const subscriptions = new Map<string, import("../types.ts").Subscription>();
@@ -110,7 +111,7 @@ async function main() {
   const dir = process.env.OMEM_PLUGIN_DIR!;
   const file = process.env.OMEM_PLUGIN_SERVER!;
   const plugin = process.env.OMEM_PLUGIN_ID!;
-  const declared: { telemetry: unknown[]; gates: unknown[]; runners: unknown[]; signals: unknown[]; notifiers: unknown[]; parsers: unknown[]; kinds: unknown[]; items: unknown[]; devices: unknown[]; retrievers: unknown[]; rerankers: unknown[]; embedders: unknown[]; reviews: unknown[]; subscriptions: unknown[]; tools: unknown[]; platforms: unknown[]; objects: unknown[]; hooks: unknown[] } = { telemetry: [], gates: [], runners: [], signals: [], notifiers: [], parsers: [], kinds: [], items: [], devices: [], retrievers: [], rerankers: [], embedders: [], reviews: [], subscriptions: [], tools: [], platforms: [], objects: [], hooks: [] };
+  const declared: { telemetry: unknown[]; gates: unknown[]; runners: unknown[]; signals: unknown[]; notifiers: unknown[]; parsers: unknown[]; kinds: unknown[]; items: unknown[]; devices: unknown[]; retrievers: unknown[]; rerankers: unknown[]; embedders: unknown[]; reviews: unknown[]; tiers: unknown[]; subscriptions: unknown[]; tools: unknown[]; platforms: unknown[]; objects: unknown[]; hooks: unknown[] } = { telemetry: [], gates: [], runners: [], signals: [], notifiers: [], parsers: [], kinds: [], items: [], devices: [], retrievers: [], rerankers: [], embedders: [], reviews: [], tiers: [], subscriptions: [], tools: [], platforms: [], objects: [], hooks: [] };
   const platforms = JSON.parse(process.env.OMEM_PLATFORMS ?? "[]") as PluginPlatform[];
   const api: PluginApi = {
     id: plugin,
@@ -170,6 +171,11 @@ async function main() {
       if (typeof def.score !== "function") throw new Error("reranker 缺少 score");
       rerankers.set(def.id, def);
       declared.rerankers.push({ id: def.id, label: def.label });
+    },
+    requestTiers(def) {
+      const { classify, ...data } = def;
+      tierLists.set(def.id, def);
+      declared.tiers.push({ ...data, classifies: !!classify });
     },
     reviewProvider(def) {
       if (typeof def.publish !== "function" || typeof def.readThread !== "function") throw new Error("评审提供者缺少方法");
@@ -271,7 +277,7 @@ process.on("message", async (m: Msg) => {
         case "update": await def.update!(arg, n, search!.signal); break;
         case "retract": await def.retract!(arg, search!.signal); break;
       }
-    } else if (search || m.t === "event" || m.t === "review" || m.t === "item" || m.t === "device" || m.t === "parse" || m.t === "check") {
+    } else if (search || m.t === "event" || m.t === "review" || m.t === "item" || m.t === "device" || m.t === "parse" || m.t === "check" || m.t === "tiers") {
       const ctx: import("../types.ts").CallContext = {
         userId: m.userId, spaceId: m.spaceId, signal: search?.signal ?? AbortSignal.timeout(15000),
         async connection(provider) {
@@ -284,6 +290,7 @@ process.on("message", async (m: Msg) => {
         if (!Array.isArray(refs)) throw new Error("召回结果需要是数组");
         value = refs.slice(0, m.arg.limit);
       }
+      else if (m.t === "tiers") value = await tierLists.get(m.name)!.classify!(ctx, m.arg);
       else if (m.t === "reranker") value = await rerankers.get(m.name)!.score(ctx, m.arg);
       else if (m.t === "parse") value = await parsers.get(m.name)!.parse(ctx, { ...m.arg, bytes: Buffer.from(m.arg.bytes, "base64") });
       else if (m.t === "check") value = await kinds.get(m.name)!.check!(ctx, m.arg);

@@ -15,6 +15,7 @@ import { activeUser, findUser, OWNER, personalSpaceId } from "../../core/users.t
 import { hostAccount } from "../../kernel/identity/space-jobs.ts";
 import { addMessage, chatSettings, createThread, findThread, setChatSettings, updateThread, type WatchBrief } from "../../kernel/agent/session/threads.ts";
 import { findAgentSpec } from "../../kernel/agent/prompt/specs.ts";
+import { requireTemplate } from "../../kernel/agent/answer/files.ts";
 
 /**
  * 「关注」: what the assistant keeps an eye on, with a context of its own. Three anchors, one model:
@@ -95,6 +96,8 @@ export type ListenKnobs = {
    * design assistant's cards go to them. Their spaces bound what the round reads and writes.
    */
   forMember?: string;
+  /** 消息模板的 id（src/kernel/agent/answer/）；不填按处理它的档案，再没有就是“问答”。 */
+  template?: string;
 };
 export type ListenContext = {
   id: string;
@@ -319,6 +322,7 @@ export function saveContext(app: App, input: SaveContextInput, chatName: (chatId
   const spec = input.spec ?? prev?.spec ?? "assistant";
   if (spec !== "assistant" && !findAgentSpec(app, spec)) throw new HttpError(400, `没有 Agent 档案 ${spec}：先建好处理它的 Agent（说明怎么处理、用哪些技能和工具），或交给 assistant`);
   const knobs = { ...(prev?.knobs ?? { ...DEFAULT_KNOBS, ...KIND_KNOBS[kind] }), ...input.knobs };
+  requireTemplate(app, input.knobs?.template, prev?.knobs.template);
   const spaceId = input.spaceId === undefined ? (prev?.spaceId ?? null) : input.spaceId;
   if (prev?.knobs.teamFirstLook && input.knobs?.teamFirstLook !== true &&
       (prev.spaceId !== spaceId || !knobs.firstLook || !knobs.instanceKey || knobs.forMember || knobs.reply === "shadow" || knobs.othersAsks === "handle"))

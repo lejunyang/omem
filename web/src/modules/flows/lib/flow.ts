@@ -50,7 +50,19 @@ export type FlowStage = {
   personBy?: { ref: string; name: string } | null;
   personGate?: { ref: string; name: string } | null;
   assignee?: { id: string; name: string } | null;
+  /** The role it was handed out by is this person in the settings now; the stage stays with whoever has it. */
+  roleNow?: string | null;
+  /** Which of this item's steps the reader may change on this stage now (src/loops/flows/team/steps.ts). */
+  may?: { remove: boolean; by: boolean; gate: boolean };
 };
+/** 这件事和模板不同的地方，和按级别没有的阶段；没改过也不分级别时没有。 */
+export type FlowSteps = {
+  changed: { id: string; added: boolean; by: string | null; gate: string | null }[];
+  removed: { id: string; name: string; by: string; at: string }[];
+  left: { id: string; name: string; tiers: string[] }[];
+};
+/** A stage's name in this item's history: also one taken out of it since, or that its tier has not. */
+export const stageNameIn = (v: FlowView, id: string) => (v.stages.find((s) => s.id === id) ?? v.steps?.removed.find((s) => s.id === id) ?? v.steps?.left.find((s) => s.id === id))?.name ?? id;
 /** One stage in a flow's review: figures the host worked out from the records when the flow ended (src/loops/flows/review.ts). */
 export type StageReview = {
   id: string; name: string; state: StageState; doingMinutes: number; gatedMinutes: number; blockedMinutes: number; ownerMinutes: number;
@@ -96,10 +108,12 @@ export function testSummary(tests: StageTest[]) {
   const n = (s: StageTest["status"]) => tests.filter((t) => t.status === s).length;
   return `${tests.length} 条：${(["passed", "failed", "skipped"] as const).filter((s) => n(s)).map((s) => `${testWords[s]} ${n(s)}`).join("，")}`;
 }
-export type FlowDefinition = { id: string; name: string; description?: string; stages: { id: string; name: string; note?: string; gate: string | { person: string }; by: string | { run?: { agent?: string }; object?: string; person?: string } }[] };
+export type FlowDefinition = { id: string; name: string; description?: string; for?: { kinds?: string[]; spaces?: string[] }; /** 归哪个空间；没有是通用流程。 */ space?: string; /** 从哪份通用流程复制来的。 */ from?: { flow: string }; stages: { id: string; name: string; note?: string; gate: string | { person?: string; role?: string }; by: string | { run?: { agent?: string }; object?: string; person?: string; role?: string } }[] };
 /** A person a definition names, as the owner reads it before starting: `item-owner` is whoever the item belongs to. */
 export const personRef = (ref: string) => ref === "item-owner" ? "事项主人" : ref === "owner" ? "你" : ref;
-export type FlowFile = { id: string; raw: string; definition: FlowDefinition | null; problem: string | null; /** Gates of this flow the owner agreed to stop being asked at. */ grants?: { stage: string; grantedAt: string }[] };
+/** 开始前的确认里，一段交给谁：点名的人，或团队的角色。 */
+export const handedTo = (s: FlowDefinition["stages"][number]) => typeof s.by !== "object" ? "" : s.by.person ? personRef(s.by.person) : s.by.role ? `角色「${s.by.role}」` : "";
+export type FlowFile = { id: string; raw: string; definition: FlowDefinition | null; problem: string | null; /** 读的人能不能改它。 */ canEdit?: boolean; /** 写了清单里没有的级别、还没设人的角色。 */ hints?: string[]; /** Gates of this flow the owner agreed to stop being asked at. */ grants?: { stage: string; grantedAt: string }[] };
 /** Something this item's chats and documents said after the flow began, as the follow-up run put it (docs/v2/loops/flows.md). */
 export type FlowChange = {
   id: string; at: string; type: "scope" | "decision" | "deadline" | "blocker" | "info"; summary: string; detail: string | null;
@@ -134,6 +148,9 @@ export type FlowView = {
   /** Earlier rounds of a repeating flow, newest first: how each stage ended. */
   rounds?: { round: number; endedAt: string; stages: { id: string; state: StageState; note: string }[] }[];
   stages: FlowStage[]; suits: FlowDefinition[];
+  steps?: FlowSteps | null; addStep?: boolean;
+  /** 这件事是哪一级；`flow` 是这一级选的流程，正在走的就是它时没有。 */
+  level?: { id: string; label: string; flow: { id: string; name: string } | null } | null;
   log: { id: number; stageId: string; at: string; fromState: StageState | null; toState: StageState; actor: string; note: string; runId: string | null }[];
   /** How it went, once the flow ended. */
   review?: FlowReview | null;

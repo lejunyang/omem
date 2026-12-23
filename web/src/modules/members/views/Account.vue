@@ -13,6 +13,7 @@ import MyCloudLevels from "../../agent/components/security/MyCloudLevels.vue";
 import MyDecisionPlan from "../../agent/components/decision/MyDecisionPlan.vue";
 import ModuleSlot from "../../ModuleSlot.vue";
 import NotifyOutlets from "../../asks/components/NotifyOutlets.vue";
+import AnswerPreference from "../components/AnswerPreference.vue";
 import UiCheckbox from "../../../ui/UiCheckbox.vue";
 import UiSegmented from "../../../ui/UiSegmented.vue";
 import ChipPicker from "../../../ui/ChipPicker.vue";
@@ -475,6 +476,8 @@ onMounted(() => Promise.all([load(), loadManaged(), loadConnections(), loadToken
       <MyAssistant />
 
       <MyDecisionPlan v-if="planEditor" />
+
+      <AnswerPreference />
 
       <template v-if="sessionOthers">
         <h2 class="section-title">别人补充我的会话</h2>

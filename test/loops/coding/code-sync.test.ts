@@ -13,6 +13,7 @@ import { __testHandlers, addRunEvent, createRun, runUser, getRun, listRuns, setR
 import type { WorktreeRef } from "../../../src/loops/coding/branch/worktree-index.ts";
 import { git, refreshDefaultBaseRef } from "../../../src/core/git.ts";
 import { branchStatus, placeOnBranch, planBranch, changeBase, squashWorkBranch } from "../../../src/loops/coding/branch/code-branch.ts";
+import { hostRemote } from "../../../src/loops/coding/branch/delegation-remote.ts";
 import { run as sql } from "../../../src/core/db.ts";
 import { createSpace } from "../../../src/core/spaces.ts";
 import { startServer } from "../../../src/app/http/server.ts";
@@ -111,11 +112,11 @@ describe("Git sync before coding", { timeout: 60000 }, () => {
     sh(root, "push", "origin", branch);
     sh(root, "reset", "--hard", old);
     const repo = createSpace(app, { id: "shop", name: "示例商城", kind: "repo", rootPath: root });
-    const plan = await planBranch(repo, "r_new", { name: "feature/new" });
+    const plan = await planBranch(repo, "r_new", { name: "feature/new" }, hostRemote);
     expect(plan.base).toBe(latest);
     expect(plan.cutFrom).toBe(branch);
     expect(sh(root, "rev-parse", "HEAD")).toBe(old);
-    const result = await syncWorktree(root, wt, { pull: true, onto: (await refreshDefaultBaseRef(root))! }, giveUp, noop);
+    const result = await syncWorktree(root, wt, { pull: true, onto: (await refreshDefaultBaseRef(root))!, fetch: hostRemote.fetch }, giveUp, noop);
     expect(result.stopped).toBeNull();
     expect(sh(wtPath, "show", "HEAD:upstream.txt")).toBe("new upstream code");
     expect(changeBase(wtPath, { ...wt, cutFrom: branch })).toBe(latest);
@@ -246,7 +247,7 @@ describe("Git sync before coding", { timeout: 60000 }, () => {
     commit(root, "stale.txt", "half-done\n", "unpushed experiment");
     sh(root, "fetch", "-q", "origin");
     expect(implicitBase(root, "main")).toBe("origin/main");
-    const r = await syncWorktree(root, wt, { onto: implicitBase(root, "main") }, giveUp, noop);
+    const r = await syncWorktree(root, wt, { onto: implicitBase(root, "main"), fetch: hostRemote.fetch }, giveUp, noop);
     expect(r.stopped).toBeNull();
     expect(git(wtPath, ["merge-base", "--is-ancestor", pushed, "HEAD"]).ok).toBe(true);
     expect(existsSync(join(wtPath, "stale.txt"))).toBe(false);
@@ -264,7 +265,7 @@ describe("Git sync before coding", { timeout: 60000 }, () => {
     sh(other, "push", "-q", "origin", "feature/refund");
     // Uncommitted work of an earlier round.
     writeFileSync(join(wtPath, "draft.txt"), "work in progress\n");
-    const r = await syncWorktree(root, wt, { pull: true }, giveUp, noop);
+    const r = await syncWorktree(root, wt, { pull: true, fetch: hostRemote.fetch }, giveUp, noop);
     expect(r.stopped).toBeNull();
     expect(r.steps[0].label).toMatch(/快进/);
     expect(sh(wtPath, "rev-parse", "HEAD")).toBe(pushed);

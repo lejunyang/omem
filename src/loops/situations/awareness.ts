@@ -1,3 +1,4 @@
+import { heldMessage } from "../../kernel/base/message-origins.ts";
 import { situationCutoff, situationResumable } from "./state.ts";
 import { moduleEnabled } from "../../kernel/modules/switch.ts";
 import type { App } from "../../core/app.ts";
@@ -53,7 +54,7 @@ function ownerMovePage(app: App, userId: string, since: number, limit: number, p
      order by m.created_at,m.id limit ?`, new Date(conv.time).toISOString(), conv.id, userId, limit);
   const chats = all<{ id: string; chat: string; topic: string | null; text: string; time: number }>(app.db,
     `select message_id id,chat_id chat,thread_id topic,content text,create_ms time from lark_messages m
-     where sender_kind='owner' and (create_ms,message_id)>(?,?)
+     where sender_kind='owner' and (create_ms,message_id)>(?,?) and ${heldMessage("m")}
        and not exists(select 1 from lark_sent where message_id=m.message_id)
      order by create_ms,message_id limit ?`, lark.time, lark.id, limit);
   const moves = new Map<string, OwnerMove>();

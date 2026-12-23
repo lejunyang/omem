@@ -1,11 +1,11 @@
 <script setup lang="ts">
 import { computed, ref } from "vue";
-import Icon from "../../../ui/Icon.vue";
-import UiCheckbox from "../../../ui/UiCheckbox.vue";
-import SetCard from "../../settings/components/SetCard.vue";
+import Icon from "../../../../ui/Icon.vue";
+import UiCheckbox from "../../../../ui/UiCheckbox.vue";
+import SetCard from "../../../settings/components/SetCard.vue";
 import StandardEditor from "./StandardEditor.vue";
-import type { Settings } from "../lib/settings";
-import { toneClass, whoText, type Standard, type Standards, type Trial } from "../lib/signals";
+import type { Settings } from "../../lib/settings";
+import { toneClass, whoText, type Standard, type Standards, type Trial } from "../../lib/signals";
 
 /** 什么情况给提醒：插件给的有哪几种，不要的关掉；团队自己的一条条写。每改一处就存。 */
 const props = defineProps<{ settings: Settings; busy: boolean; save: (standards: Standards) => Promise<boolean>; trial: (s: Standard) => Promise<Trial> }>();

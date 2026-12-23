@@ -4,7 +4,7 @@
  * parameters a plugin declares as a JSON Schema, and the words the item's flow shows. Presentation only:
  * the server checks every definition again when it is saved.
  */
-import YAML, { isMap, isSeq, type Document } from "yaml";
+import YAML, { isMap, isSeq, type Document, type YAMLMap } from "yaml";
 
 export type HookOption = { id: string; name: string; describe: string; params?: Record<string, unknown> };
 export type GateOption = { id: string; name: string; describe: string; applies?: { flows?: string[]; stages?: string[] } };
@@ -44,7 +44,7 @@ export const pluginOf = (id: string) => (id.includes(":") ? id.slice(0, id.index
 // ---- a stage's carrier and completion, in the YAML ---------------------------------------------------
 
 /** A stage as written: only the parts these choices change. */
-export type RawStage = { id: string; name?: string; by?: unknown; done?: unknown; budget?: { minutes?: number } & Record<string, unknown> };
+export type RawStage = { id: string; name?: string; by?: unknown; done?: unknown; tiers?: unknown; budget?: { minutes?: number } & Record<string, unknown> };
 export type CarrierChoice = { kind: "owner" } | { kind: "wait" } | { kind: "runner"; id: string; with: Record<string, unknown> } | { kind: "other" };
 export type DoneChoice = { kind: "default" } | { kind: "confirm" } | { kind: "signal"; id: string; with: Record<string, unknown> } | { kind: "other" };
 
@@ -98,6 +98,18 @@ export function setStageKeys(raw: string, id: string, keys: Record<string, unkno
   for (const [key, value] of Object.entries(keys)) {
     if (value === undefined) doc.deleteIn(["stages", i, key]);
     else doc.setIn(["stages", i, key], typeof value === "object" && value !== null ? flowNode(doc, value) : value);
+  }
+  return String(doc);
+}
+/** 流程自己的一项（归哪个空间），写在名字下面；undefined 去掉。 */
+export function setFlowKey(raw: string, key: string, value: string | undefined) {
+  const doc = YAML.parseDocument(raw);
+  if (doc.errors.length || !isMap(doc.contents)) return raw;
+  if (value === undefined) doc.delete(key);
+  else if (doc.has(key)) doc.set(key, value);
+  else {
+    const pairs = (doc.contents as YAMLMap).items;
+    pairs.splice(pairs.findIndex((p) => String(p.key) === "name") + 1, 0, doc.createPair(key, value));
   }
   return String(doc);
 }

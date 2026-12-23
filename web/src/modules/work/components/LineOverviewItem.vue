@@ -3,7 +3,7 @@ import { computed } from "vue";
 import { dayLabel } from "../lib/work";
 import { waitText, type OverviewItem } from "../lib/line-overview";
 import { relTime } from "../../../store";
-import SignalList from "../../tracking/components/SignalList.vue";
+import SignalList from "../../tracking/components/signals/SignalList.vue";
 import type { Signal } from "../../tracking/lib/signals";
 
 /** One open item in a shared line's 近况 (components/LineOverview.vue): title, whose, how long without progress, due, whom it waits on. */

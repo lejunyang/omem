@@ -63,6 +63,8 @@ export const pairingSchema = z.object({
 });
 
 export const conversationFields = {
+  /** 回答方式（src/kernel/agent/answer/）：主人之外的人，认不出角色时按哪一种写。 */
+  answers: z.object({ defaultAudience: z.string().trim().min(1).max(48).default("product-ops") }).default({ defaultAudience: "product-ops" }),
   pairing: pairingSchema.default(() => pairingSchema.parse({})),
   sessions: z
     .object({

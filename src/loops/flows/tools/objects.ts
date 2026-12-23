@@ -11,6 +11,7 @@ import { one } from "../../../core/db.ts";
 import { ownerAskedThisTurn } from "../../../kernel/tools/turn.ts";
 import { held } from "../../../kernel/tools/approval.ts";
 import { claimCommits } from "../commits.ts";
+import { stepSchema } from "../team/step-schema.ts";
 
 export function registerAttachObjectTool() {
   moduleDef("flows")({
@@ -29,16 +30,18 @@ export function registerFlowTools() {
     schema: z.object({ item: z.string().optional() }), handler: async (ctx, a) => {
       const item = a.item ? flowItem(ctx, a.item, "read") : null;
       const { listFlows, flowsFor, flowVisibleIn } = await import("../definitions.ts");
+      const { flowEditor } = await import("../team/access.ts"), mayEdit = flowEditor(ctx.app, ctx.userId);
       const allowed = ctx.spaces && new Set(ctx.spaces);
-      const flows = listFlows(ctx.app).filter(f => flowVisibleIn(f.definition, allowed));
-      return JSON.stringify({ flows: flows.map((f) => ({ id: f.id, name: f.definition?.name, description: f.definition?.description, stages: f.definition?.stages.map((s) => s.name), problem: f.problem })), ...(item ? { suits: flowsFor(ctx.app, item, flows).map((f) => f.id) } : {}) });
+      const flows = listFlows(ctx.app).filter(f => flowVisibleIn(ctx.app, f.definition, allowed));
+      return JSON.stringify({ flows: flows.map((f) => ({ id: f.id, name: f.definition?.name, description: f.definition?.description, stages: f.definition?.stages.map((s) => s.name), ...(f.definition?.space ? { space: f.definition.space } : {}), ...(mayEdit(f.definition) ? {} : { editable: false }), problem: f.problem })), ...(item ? { suits: flowsFor(ctx.app, item, flows).map((f) => f.id) } : {}) });
     },
   });
 
   moduleDef("flows")({
-    name: "save_flow", description: "起草整份 YAML 流程；给本人看每段由谁做、关卡和完成要求，只有本人选择启用才保存到 library/_flows。一段可以交给某个人做：by: { person: <omem 用户 id、名字、owner 或 item-owner> }；开始前要某个人点头：gate: { person: <人> }。写的人要是能用 omem 的成员，开始流程时还要读得到那件事项。",
+    name: "save_flow", description: "起草整份 YAML 流程；给本人看每段由谁做、关卡和完成要求，只有本人选择启用才保存到 library/_flows。一段可以交给某个人做：by: { person: <omem 用户 id、名字、owner 或 item-owner> }；开始前要某个人点头：gate: { person: <人> }。写的人要是能用 omem 的成员，开始流程时还要读得到那件事项。写 space: <空间 id> 就归那个空间，由那里的管理者改，不写是通用流程、只有主人能改；by / gate 里写 { role: <角色编号> } 是团队跟踪设置里的角色；阶段写 tiers: [<级别编号>] 就只有那几级的事项才有这一段。",
     write: true, schema: z.object({ yaml: z.string().max(60000) }), handler: async (ctx, a) => {
-      if (ctx.userId !== OWNER) throw new HttpError(403, "只有主人能启用共享流程定义");
+      const { parseFlowForSave } = await import("../definitions.ts"), f = parseFlowForSave(ctx.app, a.yaml);
+      (await import("../team/access.ts")).requireFlowEdit(ctx.app, ctx.userId, f.id, f);
       const ask = (await import("../engine.ts")).proposeFlow(ctx.app, a.yaml, flowActor(ctx));
       return `流程草稿等本人确认：${ask.id}`;
     },
@@ -75,6 +78,23 @@ export function registerFlowStartTool() {
       if (a.flow && a.stages || a.name && !a.stages) throw new HttpError(400, "模板与一次性清单二选一；name 只和 stages 一起用");
       const start = a.stages ? { stages: a.stages, name: a.name } : a.flow;
       return JSON.stringify(start ? await engine.startFlow(ctx.app, a.item, start, flowActor(ctx), ctx.spaces) : await engine.startRound(ctx.app, a.item, flowActor(ctx)));
+    },
+  });
+}
+
+export function registerChangeFlowStepTool() {
+  moduleDef("flows")({
+    name: "change_flow_steps", description: "提出改一件在走流程的事项自己的步骤，一次一处：add 在某一段后面加一段，remove 去掉没开始的一段，by 换承担人，gate 改开始前问谁。只改这一件，不改流程模板；先发确认卡给事项主人，点头才改。做完的阶段不能去掉，用 stage_reopen 重开；标了 fixed 的阶段只有空间管理者能去掉。",
+    write: true, schema: z.object({ item: z.string(), change: stepSchema }),
+    handler: async (ctx, a) => {
+      const item = flowItem(ctx, a.item, "flow");
+      const { changeStep, checkStep, stepWords } = await import("../team/steps.ts"), { running } = await import("../engine/state.ts");
+      const f = running(ctx.app, item.id);
+      checkStep(ctx.app, item, f, a.change, ctx.userId);
+      if (ctx.approved || ctx.actor === "user") return JSON.stringify(await changeStep(ctx.app, item.id, a.change, ctx.userId, ctx.runId ?? undefined));
+      const r = await held(ctx, "change_flow_steps", a, `要改「${item.title}」的步骤吗？只改这一件，不改流程「${f.definition.name}」。\n\n${stepWords(ctx.app, item, f, a.change)}`);
+      if (r.isError) throw new HttpError(403, r.text);
+      return r.text;
     },
   });
 }

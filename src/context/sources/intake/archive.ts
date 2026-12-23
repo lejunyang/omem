@@ -9,13 +9,13 @@ import { memberToolAccess } from "../../../kernel/identity/tools.ts";
 import { HttpError, json, newId, now, sha256 } from "../../../core/util.ts";
 import { createRun, updateQueuedRun } from "../../../kernel/agent/run/runs.ts";
 import { runUser } from "../../../kernel/identity/run-subjects.ts";
-import { spaceJobUser } from "../../../kernel/identity/space-jobs.ts";
+import { personalSpaceOwner, spaceJobUser } from "../../../kernel/identity/space-jobs.ts";
 import { can } from "../../../kernel/identity/permissions.ts";
-import { leafMatches, OPS } from "../../../kernel/base/conditions.ts";
+import { conditionHolds, OPS } from "../../../kernel/base/conditions.ts";
 import { getSource, purgeSource, sourceText, type UpsertInput } from "../store.ts";
 import { vectorIndex } from "../../search/vectors/vectors.ts";
 import { kbHomeFor, pinned } from "./kb-home.ts";
-import { memberHomingOn, memberOfSpace, promotable } from "./member-homing.ts";
+import { judgedForTeam, memberOfSpace } from "./member-homing.ts";
 import { storedChannelSemantics } from "../../../kernel/channels/stored-semantics.ts";
 import { privatelyHeld } from "../../../kernel/identity/visibility/private.ts";
 
@@ -92,23 +92,18 @@ export function archiveChannel(input: Pick<UpsertInput, "uri" | "kind" | "meta">
   return undefined;
 }
 export function matchesArchive(c: ArchiveCondition | null, input: UpsertInput): boolean {
-  const evaluate = (c: ArchiveCondition): boolean | undefined => {
-    if ("all" in c || "any" in c) {
-      const values = ("all" in c ? c.all : c.any).map(evaluate);
-      if ("all" in c) return values.includes(false) ? false : values.includes(undefined) ? undefined : true;
-      return values.includes(true) ? true : values.includes(undefined) ? undefined : false;
-    }
-    if ("not" in c) { const value = evaluate(c.not); return value === undefined ? undefined : !value; }
-    if (!Object.hasOwn(ARCHIVE_FIELDS, c.field)) return undefined;
-    const value = c.field === "channel" ? archiveChannel(input) : c.field.startsWith("meta.") ? input.meta?.[c.field.slice(5)] : input[c.field as "kind" | "title" | "uri" | "text"];
-    return value === undefined || value === null ? undefined : leafMatches(c, value);
-  };
-  return c !== null && evaluate(c) === true;
+  return c !== null && conditionHolds(c, (field: Field) => !Object.hasOwn(ARCHIVE_FIELDS, field) ? undefined
+    : field === "channel" ? archiveChannel(input) : field.startsWith("meta.") ? input.meta?.[field.slice(5)] : input[field as "kind" | "title" | "uri" | "text"]) === true;
 }
 /** Route reason when the owner asks for material to be judged again (the archivist decides, not a sibling). */
 export const RECHECK = "本人请求重新判断";
 /** Route reason prefix when new evidence sent a source back to the archivist (src/context/sources/intake/homing.ts). */
 export const REJUDGE = "有新旁证，重新判断";
+/** Ask for a judgement now, whatever was decided before. */
+export function judgeAgain(app: App, id: string, spaceId: string) {
+  run(app.db, "insert into source_routes(source_id,origin_space,mode,reason,pending) values(?,?,'fallback',?,1) on conflict(source_id) do update set pending=1,decision_hash=null,mode='fallback',reason=excluded.reason", id, spaceId, RECHECK);
+  queueArchive(app, id, { soon: true });
+}
 const askedAgain = (reason: string) => reason === RECHECK || reason.startsWith(REJUDGE);
 export type Route = { source_id: string; origin_space: string; mode: "manual" | "binding" | "rule" | "ai" | "fallback"; reason: string; rule_id: string | null; decision_hash: string | null; pending: number; ingest: number; verdict?: string | null; suggested?: string | null };
 export function sourceRoute(app: App, id: string) { return one<Route>(app.db, "select * from source_routes where source_id=?", id); }
@@ -134,25 +129,46 @@ export function isPrivateChat(app: App, s: { kind: string; meta?: Record<string,
 }
 export const PRIVATE_CHAT_REASON = "私聊留在原处，只由本人手动归档";
 const PRIVATE_REASON = "仅私下，不参与归档判断";
+/** Who the person this material was captured for said it is for (kernel/identity/capture/rules.ts), when they said so. A file sent in a chat goes as the chat does. */
+function saidScope(app: App, s: { uri: string; spaceId: string; meta?: Record<string, unknown> | null }) {
+  const chat = s.meta?.captureScope ? undefined : /^([a-z]+:[^/@]+)\//.exec(s.uri)?.[1];
+  const meta = chat ? json<Record<string, unknown>>(one<{ meta: string }>(app.db, "select meta from sources where space_id = ? and uri = ? and kind = 'chat'", s.spaceId, chat)?.meta, {}) : s.meta;
+  return meta?.captureScope as "private" | "mine" | "shared" | undefined;
+}
+const MINE_REASON = "按你的采集设置留在个人空间";
+/** Whether inference has to leave it where it is: a one-to-one, unless its owner said it may be shared. */
+export const staysPut = (app: App, s: { kind: string; meta?: Record<string, unknown> | null }) => isPrivateChat(app, s) && s.meta?.captureScope !== "shared";
 
 export function prepareArchive(app: App, input: UpsertInput): { input: UpsertInput; mode: Route["mode"]; reason: string; ruleId?: string; origin: string; sourceId?: string; decided?: boolean; keepDecision?: boolean } | null {
   if (!input.archive || ["code", "conversation", "activity", "work"].includes(input.kind)) return null;
   // A member's chat and its saved attachments have passed captureSpace. Re-applying
   // the installation's chat binding or a previous move could select a different copy.
-  if (input.captureUserId && input.captureUserId !== OWNER) {
+  const said = saidScope(app, input);
+  if (input.captureUserId && input.captureUserId !== OWNER && !(said === "shared" && memberOfSpace(app, input.spaceId) === input.captureUserId)) {
     return { input, mode: "binding", reason: "按采集账号确定的空间", origin: input.spaceId };
   }
   const found = routedSource(app, input.spaceId, input.uri) ?? one<{ id: string; space_id: string }>(app.db, "select id,space_id from sources where space_id=? and uri=?", input.spaceId, input.uri);
-  const prev = found ? sourceRoute(app, found.id) : undefined;
+  const recorded = found ? sourceRoute(app, found.id) : undefined;
+  // Kept back by a capture setting that has been taken away since, or a one-to-one before it was said to be shareable: not judged yet.
+  const prev = recorded && (recorded.reason === MINE_REASON || recorded.reason === PRIVATE_CHAT_REASON && said === "shared") ? { ...recorded, decision_hash: null } : recorded;
   const origin = prev?.origin_space ?? input.spaceId;
   // 仅私下 is not judged and goes nowhere, by a rule or a binding either; set back to 跟着我, its next version is.
   if (found && privatelyHeld(app, "source", [found.id]).size)
     return { sourceId: found.id, input: { ...input, spaceId: found.space_id }, mode: prev?.mode ?? "fallback", reason: prev?.reason ?? PRIVATE_REASON, ...(prev?.rule_id ? { ruleId: prev.rule_id } : {}), origin, decided: true };
+  // Its owner said it stays with them: no rule, binding or judgement takes it out of their personal space.
+  const here = found?.space_id ?? input.spaceId;
+  if ((said === "mine" || said === "private") && personalSpaceOwner(app, here))
+    return { sourceId: found?.id, input: { ...input, spaceId: here }, mode: prev?.mode === "manual" ? "manual" : "fallback", reason: prev?.mode === "manual" ? prev.reason : MINE_REASON, origin, decided: true };
   // In a member's own personal space (member-homing.ts): their Feishu documents are judged like the
   // owner's unfiled material while that is on; everything else of theirs stays where they captured it,
   // and the owner's archive rules do not reach in.
-  const member = memberOfSpace(app, found?.space_id ?? input.spaceId);
-  const theirs = !!member && promotable(input) && memberHomingOn(app, member);
+  const member = memberOfSpace(app, here);
+  const theirs = !!member && judgedForTeam(app, member, input);
+  // A chat of theirs they said may be shared: judged once, as a whole, by where they may capture into. The
+  // installation's bindings and what was decided about someone else's copy of the chat are not about this one.
+  if (theirs && input.kind === "chat")
+    return { sourceId: found?.id, input: { ...input, spaceId: here }, mode: prev?.mode === "manual" ? "manual" : "fallback",
+      reason: prev?.mode === "manual" || (prev?.mode === "fallback" && prev.decision_hash) ? prev.reason : MEMBER_PENDING, origin, decided: prev?.mode === "fallback" && !!prev.decision_hash };
   // A knowledge-base document lives where its knowledge base (or its directory) is filed, whichever
   // way it came in; only a move by the owner's hand keeps it elsewhere (kb-home.ts).
   const home = input.kind === "doc" && !pinned(prev) ? kbHomeFor(app, input.meta, input.spaceId) : null;
@@ -175,7 +191,7 @@ export function prepareArchive(app: App, input: UpsertInput): { input: UpsertInp
     getSpace(app, rule.target);
     return { sourceId: found?.id, input: { ...input, spaceId: rule.target }, mode: "rule", reason: `归档规则：${rule.name}`, ruleId: rule.id, origin };
   }
-  if (isPrivateChat(app, input)) return { sourceId: found?.id, input: { ...input, spaceId: found?.space_id ?? input.spaceId }, mode: prev?.mode === "ai" ? "ai" : "fallback", reason: prev?.mode === "ai" ? prev.reason : PRIVATE_CHAT_REASON, origin, decided: true };
+  if (staysPut(app, input)) return { sourceId: found?.id, input: { ...input, spaceId: found?.space_id ?? input.spaceId }, mode: prev?.mode === "ai" ? "ai" : "fallback", reason: prev?.mode === "ai" ? prev.reason : PRIVATE_CHAT_REASON, origin, decided: true };
   if (prev?.mode === "ai") return { sourceId: found?.id, input: { ...input, spaceId: found!.space_id }, mode: "ai", reason: prev.reason, origin };
   // A conversation is judged as a whole: new messages appended to a chat the archivist already
   // kept in personal, and history pages of a chat already judged, follow that judgement instead of
@@ -199,8 +215,8 @@ function chatJudgement(app: App, chatId: string, except?: string) {
   return one<{ mode: Route["mode"]; reason: string; space_id: string }>(app.db,
     `select r.mode, r.reason, s.space_id from sources s join source_routes r on r.source_id = s.id
       where json_extract(s.meta, '$.chatId') = ? and s.id != ? and s.deleted_at is null and r.pending = 0
-        and (r.mode in ('ai','manual') or (r.mode = 'fallback' and r.decision_hash is not null))
-      order by r.mode = 'fallback', s.updated_at desc limit 1`, chatId, except ?? "");
+        and (r.mode in ('ai','manual') or (r.mode = 'fallback' and r.decision_hash is not null and r.reason not in (?, ?)))
+      order by r.mode = 'fallback', s.updated_at desc limit 1`, chatId, except ?? "", MINE_REASON, PRIVATE_CHAT_REASON);
 }
 export function finishArchive(app: App, id: string, prepared: NonNullable<ReturnType<typeof prepareArchive>>) {
   const s = getSource(app, id);
