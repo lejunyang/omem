@@ -445,7 +445,7 @@ export function distillSection(c: Ctx): Section {
   const ref = (n: (typeof st.rows)[number]) => {
     const out = json<string[]>(n.result, [])[0] ?? "";
     const link = out.startsWith("page:") ? `#/wiki/${out.slice(5).split("/").map(encodeURIComponent).join("/")}` : out.startsWith("mem:") ? (n.batch_run ? `#/runs/${n.batch_run}` : "#/memory") : out.startsWith("src:") ? `#/sources/${encodeURIComponent(out.slice(4))}` : out.startsWith("skill:") ? `#/agents?tab=skills&name=${encodeURIComponent(out.slice(6))}` : n.write_run ? `#/runs/${n.write_run}` : n.batch_run ? `#/runs/${n.batch_run}` : "#/insights";
-    return { id: n.id, at: n.created_at, label: `${KIND_LABELS[n.kind] ?? n.kind} · ${STATUS[n.status] ?? n.status} · ${truncate(n.conclusion, 60)}`, link };
+    return { id: n.id, at: n.created_at, label: `${KIND_LABELS[n.kind] ?? n.kind} · ${STATUS[n.status] ?? n.status}${st.waits.has(n.id) ? `（${st.waits.get(n.id)}）` : ""} · ${truncate(n.conclusion, 60)}`, link };
   };
   if (st.expired.length) s.metrics.push(metric(c, "distill:expired", "因为没人问而过期的提名", st.expired.length,
     st.expired.map(n => ({ ...ref(n), at: n.updated_at }))));
@@ -457,7 +457,8 @@ export function distillSection(c: Ctx): Section {
     }
     for (const [status, label] of [["merged", "并进已有"], ["rejected", "否了"], ["owner", "要主人看"], ["pending", "待写"], ["insufficient", "材料不足"]] as const) {
       const xs = st.rows.filter((n) => n.status === status);
-      s.metrics.push(metric(c, `distill:${status}`, label, xs.length, xs.map(ref)));
+      const held = xs.filter((n) => st.waits.has(n.id)).length;
+      s.metrics.push(metric(c, `distill:${status}`, label, xs.length, xs.map(ref), undefined, held ? `其中 ${held} 条要写成页面的，在等这个空间的收录提纲或样张定下来，明细里写了在等什么。` : undefined));
     }
     const records = st.used.map(u => {
       const item = ref(u.n);

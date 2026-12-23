@@ -10,6 +10,7 @@ import { planAsksBackfill, scheduleAsksBackfill } from "../../../src/context/sea
 import { nominate, queueLeads, scheduleDistill, scheduleScout, startBacklog } from "../../../src/context/wiki/distill.ts";
 import { createRun, getRun, __testHandlers, runUser, type Run } from "../../../src/kernel/agent/run/runs.ts";
 import { upsertSource } from "../../../src/context/sources/store.ts";
+import { writePage } from "../../../src/context/wiki/store.ts";
 import { adoptPending, sourceRoute } from "../../../src/context/sources/intake/archive.ts";
 import * as runner from "../../../src/kernel/agent/run/runner.ts";
 
@@ -116,6 +117,8 @@ async function planFixture() {
   const state = setup();
   const { app } = state;
   const ask = createRun(app, { kind: "ask", title: "退款到账", userId, spaceId: personal });
+  // 已经有页面的空间照常写；还没有页面的先等收录提纲。
+  writePage(app, personal, "about", { meta: { title: "关于", summary: "" }, body: "示例空间的说明。" }, { actor: "user" });
   const nomination = nominate(app, { kind: "case", origin: "run", runId: ask.id, space: personal, userId, conclusion: "退款失败先核对申请记录" });
   expect(nomination.status).toBe("pending");
   const job = (await scheduleDistill(app, Date.now() + 3 * 86400_000)).find(j => j.kind === "distill")!;

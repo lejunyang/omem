@@ -13,14 +13,14 @@ import { hooks } from "./module/hooks.ts";
 
 declare module "../../kernel/agent/role-catalog.ts" {
   interface ModuleRoles {
-    "wiki-planner": true; "wiki-writer": true; "wiki-linter": true; "wiki-organizer": true;
+    "wiki-planner": true; "wiki-writer": true; "wiki-linter": true; "wiki-organizer": true; "wiki-gate": true;
     "distill-scout": true; "file-scout": true; "miss-scout": true;
   }
 }
 
 declare module "../../kernel/agent/run/run-kinds.ts" {
   interface ModuleRunKinds {
-    "wiki-plan": true; "wiki-write": true; "wiki-lint": true; "wiki-organize": true; "wiki-resolve": true; "wiki-sweep": true;
+    "wiki-plan": true; "wiki-write": true; "wiki-lint": true; "wiki-organize": true; "wiki-resolve": true; "wiki-sweep": true; "wiki-gate": true;
     distill: true; "distill-scout": true; "file-scout": true; "miss-scout": true;
   }
 }
@@ -32,7 +32,7 @@ const role = (name: string, options: { upkeep?: boolean; createsPages?: boolean 
   ({ name, file: new URL(`./roles/${name}.md`, import.meta.url), group: "wiki", ...options });
 export const wikiRoles = [
   role("wiki-planner", { upkeep: true }), role("wiki-writer", { upkeep: true, createsPages: true }),
-  role("wiki-linter", { upkeep: true }), role("wiki-organizer", { upkeep: true }),
+  role("wiki-linter", { upkeep: true }), role("wiki-organizer", { upkeep: true }), role("wiki-gate", { upkeep: true }),
   role("distill-scout"), role("file-scout"), role("miss-scout"),
 ];
 
@@ -56,6 +56,8 @@ export const wikiModule: ModuleManifest = {
     { id: "wiki-plan:wiki-planner", label: "补写页面规划", lane: "P3" },
     { id: "wiki-write:wiki-writer", label: "补写页面", lane: "P3" },
     { id: "wiki-write:wiki-checker", label: "补写页面核对", lane: "P3" },
+    { id: "wiki-write:wiki-gate", label: "新页该不该单独成页", lane: "P3" },
+    { id: "wiki-gate:wiki-gate", label: "找出不必单独成页的页面", lane: "P3" },
     { id: "wiki-lint:wiki-linter", label: "页面巡检", lane: "P3" },
     { id: "wiki-organize:wiki-organizer", label: "页面目录整理", lane: "P3" },
     { id: "wiki-resolve:wiki-writer", label: "处理未决问题", lane: "P3" },
@@ -70,9 +72,9 @@ export const wikiModule: ModuleManifest = {
   // Shared roles (wiki-checker, distiller and asks-writer) are registered in the core.
   roles: wikiRoles,
   toolGroups: [
-    { id: "wiki", capability: "wiki.write", label: "Wiki", doc: "wiki", tools: ["list_pages", "read_page", "write_page", "correct_page", "move_page", "confirm_page", "generate_wiki", "submit_plan", "submit_page_check", "settle_wiki_question", "answer_wiki_question", "submit_outline", "list_wiki_sections", "save_wiki_section"] },
+    { id: "wiki", capability: "wiki.write", label: "Wiki", doc: "wiki", tools: ["list_pages", "read_page", "write_page", "correct_page", "move_page", "confirm_page", "generate_wiki", "submit_plan", "submit_page_check", "settle_wiki_question", "answer_wiki_question", "submit_outline", "list_wiki_sections", "save_wiki_section", "submit_page_gate"] },
   ],
-  toolMarks: { handIn: ["submit_plan", "submit_outline", "submit_page_check", "settle_wiki_question", "settle_leads", "settle_nominations"] },
+  toolMarks: { handIn: ["submit_plan", "submit_outline", "submit_page_check", "submit_page_gate", "settle_wiki_question", "settle_leads", "settle_nominations"] },
   askHandlers: ["wiki-outline-samples"],
   consumers: consumers.filter(c => !core.has(c.id)),
   ...data, ...http, ...hooks,
