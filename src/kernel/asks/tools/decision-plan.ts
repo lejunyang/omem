@@ -10,7 +10,7 @@ const choiceHelp = "triage 主问题可用 edit 改 instructions 和 options 中
 export function registerDecisionPlanTools() {
   def({
     name: "read_decision_plan", schema: planQuery,
-    description: "查看生效的题目、锁定项和各层修改。task 选精读轻判 ingest-precheck、巡检预查 heartbeat-precheck、本人已经知道 notify-known（仅本人全局）或有人找你 triage。chat 填会话 id 或材料 id。triage 的 scene.questionId 指主问题，combine.order 按谨慎程度从低到高排列。",
+    description: "查看生效的题目、锁定项和各层修改。task 选精读轻判 ingest-precheck、巡检预查 heartbeat-precheck、本人已经知道 notify-known（仅本人全局）或有人找你 triage。文档归队 doc-homing 决定成员的飞书文档现在该不该归到团队空间，space 填空间 id 看那个空间加的题（空间管理者）。chat 填会话 id 或材料 id。triage 的 scene.questionId 指主问题，combine.order 按谨慎程度从低到高排列。",
     handler(ctx, args) {
       const source = planSource(args.task);
       // 接手消息的后台主助手只读自己的方案。工具清单还会按后端能力裁剪。
@@ -20,14 +20,14 @@ export function registerDecisionPlanTools() {
         throw new HttpError(403, "只有主助手和执行这份方案的角色可以查看判断方案");
       const { disabled, ...view } = readDecisionPlan(ctx, args).view;
       if (!disabled.length) return JSON.stringify(view);
-      const scope = { global: "全局", chat: "会话", member: "个人" };
+      const scope = { global: "全局", space: "空间", chat: "会话", member: "个人" };
       const lines = disabled.map(q => `${q.id}（${scope[q.disabledIn]}层停用，${q.canEnable ? "可恢复" : "由本人恢复"}）${q.instructions}`);
       return JSON.stringify({ ...view, disabled: lines }, null, 2);
     },
   });
   def({
     name: "save_decision_plan", schema: savePlan, write: true, available: planEditor,
-    description: "用户明确要求改判断方案时用。task 选 ingest-precheck、heartbeat-precheck、notify-known（仅本人全局）或 triage。先查 read_decision_plan，只传要改的项和 reason。成员限 mine，本人可设 global 或 chat。返回近 7 天回放和生效方案。7 天内用 revert=true 撤回。" + choiceHelp,
+    description: "用户明确要求改判断方案时用。task 选 ingest-precheck、heartbeat-precheck、notify-known（仅本人全局）、triage 或 doc-homing。doc-homing 加的题答是的文档不归过去，空间管理者用 scope=space 并传 space。先查 read_decision_plan，只传要改的项和 reason。成员限 mine，本人可设 global 或 chat。返回近 7 天回放和生效方案。7 天内用 revert=true 撤回。" + choiceHelp,
     async handler(ctx, args) {
       if (ctx.role !== "assistant" || ctx.spec) throw new HttpError(403, "只有主助手可以保存判断方案");
       return JSON.stringify(await saveDecisionPlan(ctx, args, ctx.actor));

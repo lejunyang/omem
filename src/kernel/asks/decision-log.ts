@@ -30,8 +30,8 @@ export function noJudgeAction(app: App, scene: DecisionScene, reason: "failed" |
 
 export function takeDecision(scene: DecisionScene, r: Pick<DecisionResult, "choice" | "probabilities">, threshold: number) {
   const s = DECISION_SCENES[scene];
-  // Missing or invalid confidence cannot authorise the risky option.
-  return r.choice === s.risky && !(r.probabilities?.[r.choice] >= threshold) ? s.cautious : r.choice;
+  // Missing or invalid confidence cannot authorise the risky option. `*`: every option needs the confidence.
+  return (s.risky === "*" || r.choice === s.risky) && !(r.probabilities?.[r.choice] >= threshold) ? s.cautious : r.choice;
 }
 
 /** Keep valid JSON and every named part; escaped characters also count toward the cap. */

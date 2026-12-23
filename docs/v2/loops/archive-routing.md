@@ -154,12 +154,12 @@
 
 1. `prepareArchive` 认出材料在成员的个人空间：是飞书文档（`promotable`）且生效时，不再记成 binding，记 `fallback` + 待判，留在原处，排进那个空间的 `archive` 运行。成员空间里的其他材料照旧；本人的归档规则不对成员的空间生效。
 2. `archive` 运行给这类候选带上 `member`（名字）、`stay`（现在的空间）、`allowed`（`teamSpacesFor`：这位成员能采集进去的团队空间）。
-3. `classify_source`：目标是个人空间一律当成留在原处；目标不在成员的 `capture.route` 范围内拒绝；其余直接 `moveSource`（`source_moves.detail.member` 记是谁的，成员记进 `source_viewers`）。
+3. `classify_source`：目标是个人空间一律当成留在原处；目标不在成员的 `capture.route` 范围内拒绝；其余先过下面“现在该不该归”，该归的 `moveSource`（`source_moves.detail.member` 记是谁的，成员记进 `source_viewers`）。
 4. 每晚的归位任务之后 `sweepMemberHoming` 把以前读进来、没判断过的成员文档按 `archive.nightly` 的份数交一批，每份只交一次。
 
 **移过去以后谁能看**：能读那个空间的人都能看，移进去就是为了这个，不核对各人在飞书里的权限（2026-11-29 第一版会逐个核对，有人核对不了就不移；团队空间里只读成员多，文档几乎移不过去，当天改掉）。
 
-成员想收紧时在账号页打开“移过去后只给飞书里有权限的人看”（`settings.larkDocs.teamHomingByAccess`，默认关）。之后移过去的文档带上自己的属性 `sources.visibility = 'lark-access'`（`detail.byAccess`），和空间的“飞书文档按各人的飞书权限显示”（`settings.larkAccess`）是同一套核对，但跟着文档走，不看空间开没开：
+成员想收紧时在账号页的“归到团队空间的文档”打开“移过去后只给飞书里有权限的人看”（`settings.larkDocs.teamHomingByAccess`，默认关）。之后移过去的文档带上自己的属性 `sources.visibility = 'lark-access'`（`detail.byAccess`），和空间的“飞书文档按各人的飞书权限显示”（`settings.larkAccess`）是同一套核对，但跟着文档走，不看空间开没开：
 
 - 读的人用自己的飞书连接问飞书能不能看，结果留一天；没连飞书的看不到，检索里只给标题；本人不受限。
 - 不进分享链接，不发给别的服务。
@@ -175,9 +175,42 @@
 
 没做的：`archive.autoMove` 关着时不出“等确认”的建议，整个不生效；按飞书权限显示的文档写出的 Wiki 页仍是空间里的人都能看（和空间那个设置一样，派生内容跟空间走）。
 
+### 现在该不该归
+
+`classify_source` 决定把成员的文档移到团队空间之前，先过 `holdMemberDoc`（`src/context/sources/intake/doc-homing.ts`），整理和归档角色两条路径都经过它。按顺序判断：
+
+| 条件 | 结果 |
+| --- | --- |
+| 在成员设了“别归”的知识库或目录下 | 留下 |
+| 所在知识库或目录归到了团队空间 | 归过去 |
+| 标题写着草稿、临时、WIP、draft | 草稿 |
+| 最近 2 天改过 | 草稿 |
+| 其余交给判断方案 `doc-homing` | 归过去、草稿、个人内容 |
+
+- “改过”看飞书的最后编辑时间 `meta.modifiedAt`（更新检查时才写），和首次读进来之后读到新内容的时间 `updated_at`，取晚的一个。刚读进来、还没看到过改动的不算在改。
+- 模型读标题、篇幅、小标题目录、开头和结尾各 600 字（`docHomingInput`）。三道是非题：个人内容、没写完、成稿的团队资料。门槛默认 0.7。
+- 有把握是个人内容：留下。有把握没写完，或有把握不是成稿：草稿。其余归过去。
+- 加的题答“是”：留下。
+- 决策模型没配或调用失败：照旧归过去，归属理由后面写“没做成稿判断”。
+
+**草稿**记 `source_routes.verdict = 'draft'`，`suggested` 是判断要归的空间，之后的编辑不会立刻重新排判断。停止改动 3 天后，每晚的 `sweepMemberHoming` 重新交给归档角色。模型或标题已经判过、内容没变的不再排；因为“在改”而没问过模型的，内容没变也排。
+
+**个人内容**记 `verdict = 'personal'`，新旁证不会让它重判。
+
+**判断方案的层**：全局（本人）、空间（有 `space.manage` 的人，只影响归到这个空间的判断）、成员自己，按这个顺序叠加。空间这一层只能加题和锁题，改和停用限自己加的。页面在设置 → 决策 → 判断方案，成员和空间管理者在账号页。
+
+**成员能提前设**（账号页“归到团队空间的文档”，存在 `settings.larkDocs`）：
+
+- `teamHomingSkipDirs`：这些知识库或目录里的不归，含下级。云空间文件夹不能选，现有的读取里文档不带所在文件夹。
+- `teamHomingAsk`：归过去之前先问我。判到要归时记 `verdict = 'proposed'`，列在“等你点头的”；点“归过去”才移，点“留下”固定在个人空间。
+
+**已经归过去的**：每晚归位任务带着 `reviewFiledDocs` 按 `archive.nightly` 的份数用同一份判断重看一遍，只看功能上线前归过去的，跑完记在 `kv` 的 `doc_homing_review`，不再跑。明显是草稿或个人内容的记在那次移动的 `detail.review`，在成员的清单里标“可能不该在团队里”并排在最前。什么都不移。需要模型而模型不可用时当晚停下，下次接着。
+
+没做的：“只有他自己能打开、没给别人看过的”先留着。现有的读取拿不到文档的协作者名单。
+
 ### 成员看得见、移得回
 
-实现在 `src/context/sources/intake/member-moves.ts`，接口只返回和处理请求人自己的（`GET /api/me/team-documents`、`POST /api/me/team-documents/return`）。
+实现在 `src/context/sources/intake/member-moves.ts`，接口只返回和处理请求人自己的（`GET /api/me/team-documents`、`POST …/return`、`GET` / `PUT …/settings`、`POST …/decide`）。
 
 **清单**列现在在团队空间、没删除的两种文档：
 
@@ -194,7 +227,7 @@
 - 清掉它在团队空间留下的旧位置（`source_locations`）：以后别人往那个空间采同一篇，存成团队自己的一份，不会写进成员的个人材料。
 - 团队页面里对它的引用别人打不开了，确认框里写明有几篇被引用。每次写 `audit_events`（`source.team_return`）。
 
-**每周汇总**：内置定时 `homing-digest`（周一 09:30）给上一周有文档被归过去、现在还在团队空间的成员发一条通知，点开是账号页的清单。每人每周一次，没有就不发，照成员自己的通知设置送达。
+**每周汇总**：内置定时 `homing-digest`（周一 09:30）给上一周有文档被归过去、现在还在团队空间的成员发一条通知；有等他点头的、上周新标出“可能不该在团队里”的也发，并写明数量，点开是账号页的清单。每人每周一次，没有就不发，照成员自己的通知设置送达。
 
 ## 整理时一起判断归属（2026-12-03）
 

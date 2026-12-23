@@ -1,6 +1,5 @@
 import { HttpError } from "../../core/util.ts";
-import { leafMatches } from "../../kernel/base/conditions.ts";
-export { leafMatches };
+import { leafMatches, truthOf } from "../../kernel/base/conditions.ts";
 import { FIELDS, type Condition, type Field, type Leaf, type RuleEvent } from "./types.ts";
 
 /**
@@ -184,30 +183,16 @@ export function eventReader(e: RuleEvent, lookups: { chatBots?: (chatId: string)
   };
 }
 
-export async function evaluate(c: Condition, read: FieldReader): Promise<boolean> {
-  return (await truth(c, read)) === true;
-}
+export { leafMatches };
 
-async function truth(c: Condition, read: FieldReader): Promise<boolean | undefined> {
-  if ("all" in c || "any" in c) {
-    const all = "all" in c;
-    let unknown = false;
-    for (const x of all ? c.all : c.any) {
-      const value = await truth(x, read);
-      if (value === undefined) unknown = true;
-      else if (value !== all) return value;
-    }
-    return unknown ? undefined : all;
-  }
-  if ("not" in c) {
-    const value = await truth(c.not, read);
-    return value === undefined ? undefined : !value;
-  }
-  const value = await read(c.field);
-  if (c.field === "chat.users" && value == null) return undefined;
-  // Extension-generated ids are case sensitive, as are their database keys.
-  if (c.field === "omem.watchId" && c.op === "equals") return value === c.value;
-  return leafMatches(c, value);
+export async function evaluate(c: Condition, read: FieldReader): Promise<boolean> {
+  return (await truthOf(c, async (leaf) => {
+    const value = await read(leaf.field);
+    if (leaf.field === "chat.users" && value == null) return undefined;
+    // Extension-generated ids are case sensitive, as are their database keys.
+    if (leaf.field === "omem.watchId" && leaf.op === "equals") return value === leaf.value;
+    return leafMatches(leaf, value);
+  })) === true;
 }
 
 /** Fields a condition reads (to know whether the event can be judged without lookups). */
