@@ -69,7 +69,7 @@ const order = computed(() => {
 
 const checksBox = ref<HTMLElement>();
 function addCheck() {
-  form.value.checks.push({ ask: "", yes: "", no: "" });
+  form.value.checks.push({ ask: "", yes: "", no: "", na: "" });
   void nextTick(() => checksBox.value?.querySelectorAll("input")[form.value.checks.length - 1]?.focus());
 }
 

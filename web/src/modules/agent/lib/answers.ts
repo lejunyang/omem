@@ -6,7 +6,7 @@ export type AnswerKind = "audiences" | "templates";
 /** builtin：内置的原文；edited：改过的内置；own：自己加的。 */
 type Stored = { id: string; name: string; description?: string; body: string; origin: "builtin" | "edited" | "own" };
 /** 写了 yes / no 的问题，发出前还交给决策模型判。 */
-export type Question = { ask: string; yes?: string; no?: string };
+export type Question = { ask: string; yes?: string; no?: string; na?: string };
 export type CheckMode = "off" | "note" | "revise";
 export type Audience = Stored & { roles: string[]; plain: number; plainFirst: boolean; checks: Question[] };
 export type Template = Stored & {
@@ -62,13 +62,13 @@ export function toForm(kind: AnswerKind, file: AnswerFile | null): AnswerForm {
     roles: [...(a?.roles ?? [])], plain: a?.plain ?? 1, plainFirst: a?.plainFirst ?? false,
     for: t?.for ?? "message", avoid: [...(t?.avoid ?? [])], check: t?.check ?? "off",
     first: t?.first ?? "", fold: [...(t?.fold ?? [])], firstMax: t?.limits?.first ?? "", bodyMax: t?.limits?.body ?? "", 
-    checks: (file?.checks ?? []).map((c) => ({ ask: c.ask, yes: c.yes ?? "", no: c.no ?? "" })),
+    checks: (file?.checks ?? []).map((c) => ({ ask: c.ask, yes: c.yes ?? "", no: c.no ?? "", na: c.na ?? "" })),
   };
 }
 /** 存的时候发给服务端的：这一种的字段加正文，`id` 在地址里。 */
 export function toInput(kind: AnswerKind, f: AnswerForm) {
-  const checks = f.checks.map((c) => ({ ask: c.ask.trim(), yes: c.yes.trim(), no: c.no.trim() })).filter((c) => c.ask)
-    .map((c) => (c.yes || c.no ? c : c.ask));
+  const checks = f.checks.map((c) => ({ ask: c.ask.trim(), yes: c.yes.trim(), no: c.no.trim(), na: c.na.trim() })).filter((c) => c.ask)
+    .map(({ na, ...c }) => (c.yes || c.no ? { ...c, ...(na ? { na } : {}) } : c.ask));
   const common = { name: f.name.trim(), ...(f.description.trim() ? { description: f.description.trim() } : {}), checks, body: f.body };
   if (kind === "audiences") return { ...common, roles: f.roles, plain: Number(f.plain), plainFirst: f.plainFirst };
   return {

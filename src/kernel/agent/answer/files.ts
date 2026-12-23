@@ -25,10 +25,10 @@ const words = z.number().int().min(10).max(5000).optional();
  * 发出前要答的一个问题。只写一句话的，写的人自己对一遍；写清做到和没做到各是什么样的，输出检查还会交给决策模型判：
  * 只给一句是非题时它答得不准（docs/v2/kernel/output-check.md 第 4 节）。
  */
-export type Question = { ask: string; yes?: string; no?: string };
+export type Question = { ask: string; yes?: string; no?: string; /** 这一段用不上这个问题时是什么样；文档一段一段写，图注和指标不该拿“问题写清楚了吗”去问。 */ na?: string };
 const question: z.ZodType<Question> = z.union([
   line(120).transform(ask => ({ ask })),
-  z.strictObject({ ask: line(120), yes: line(120), no: line(120) }),
+  z.strictObject({ ask: line(120), yes: line(120), no: line(120), na: line(120).optional() }),
   z.strictObject({ ask: line(120) }),
 ]);
 const questions = z.array(question).max(8).default([]);
