@@ -10,6 +10,7 @@ import { setLarkClient } from "../../../src/adapters/channels/lark/messages/lark
 import { callTool } from "../../../src/agents/tools.ts";
 import { answerAsk, listAsks, showSuggestions } from "../../../src/kernel/asks/asks.ts";
 import * as decision from "../../../src/kernel/asks/decision.ts";
+import { inQuietHours } from "../../../src/kernel/asks/notify.ts";
 import { saveAgentSpec } from "../../../src/kernel/agent/prompt/specs.ts";
 import { resolveThread, updateThread } from "../../../src/kernel/agent/session/threads.ts";
 import { saveContext } from "../../../src/loops/intake/listen.ts";
@@ -217,6 +218,9 @@ it("影子只记下来，草稿先给本人确认，确认的卡片能发出去"
 });
 
 it("下一步按钮贴在群里：成员都能点，按点的人的身份做，每个只做一次", async () => {
+  // 夜里也跟着总结当场贴：免打扰只管找本人的卡。
+  app.config.timezone = "UTC";
+  expect(inQuietHours(app, new Date())).toBe(true);
   await say(0, "小李", "导出失败，编号 1001");
   await tick(2);
   await answer(3, "编号 1001 的配额用完了。");
