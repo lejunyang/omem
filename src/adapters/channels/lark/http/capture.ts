@@ -121,6 +121,11 @@ export function registerLarkCaptureRoutes(server: FastifyInstance, app: App) {
     if (b.policy !== undefined) setCapturePolicy(app, id, b.policy, who(req));
     return { chat: capturedChats(app).find((c) => c.chatId === id) ?? null };
   });
+  // 访客试答：群里发生过的对话按当时的资料让档案答一遍，不发出去（bot/guest-trial.ts）。结果看运行的 output.steps。
+  server.post("/api/lark/guest-trials", async req => {
+    const { guestTrialSchema, startGuestTrial } = await import("../bot/guest-trial.ts");
+    return { runId: startGuestTrial(app, q(guestTrialSchema, req.body)).id };
+  });
   // 回答方式：这个群里有哪几种人；没选时给出按最近说话的人推出来的。
   server.get("/api/lark/chats/:id/answers", async (req) => chatAnswers(app, (req.params as { id: string }).id, who(req)));
   server.put("/api/lark/chats/:id/answers", async (req) => saveChatAnswers(app, (req.params as { id: string }).id, who(req),

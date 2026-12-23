@@ -41,7 +41,7 @@ function conversationAlone(app: App, id: string): boolean {
  * Work on what someone else asked or said, answered (or drafted) to them; work handed over by another device; and
  * 近况, which every later turn is told, groups' included.
  */
-const TO_OTHERS = new Set<string>(["guest", "mention", "first-look", "listen-triage", "problem-follow", "lark-command", "peer-work", "work-state"] satisfies RunKind[]);
+const TO_OTHERS = new Set<string>(["guest", "lark-guest-trial", "mention", "first-look", "listen-triage", "problem-follow", "lark-command", "peer-work", "work-state"] satisfies RunKind[]);
 
 /**
  * Who hears a run's answer: true when only the person it works for does. A conversation decides by itself; a run

@@ -167,6 +167,7 @@ export const runKindLabel: Record<string, string> = {
   "learn-feed": "学习出卡",
   agent: "Agent 档案",
   guest: "访客提问",
+  "lark-guest-trial": "访客试答",
   "lark-command": "私聊指令",
   "lark-resource-parse": "解析附件",
   "rule-fire": "规则（等待后）",

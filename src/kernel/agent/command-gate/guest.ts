@@ -28,12 +28,12 @@ const waiting = "这次没有执行，请告诉访客要等有权限的同事处
 
 function guestRun(app: App, who: OperationWho) {
   const runId = who.runId!, guestSpec = who.guestSpec!;
-  const { chatId, senderId, senderName, bot } = getRun(app, runId).input as {
-    chatId: string; senderId: string; senderName: string; bot?: string;
+  const { chatId, senderId, senderName, bot, trial } = getRun(app, runId).input as {
+    chatId: string; senderId: string; senderName: string; bot?: string; trial?: unknown;
   };
   const { guest } = requireGuestSpec(app, guestSpec);
   // A guest thread can be shared by several askers. Only this run can consume its cards.
-  return { app, who, runId, guestSpec, chatId, senderId, senderName, bot: bot ?? null, guest, chain: "guest-spec:" + runId };
+  return { app, who, runId, guestSpec, chatId, senderId, senderName, bot: bot ?? null, guest, trial: !!trial, chain: "guest-spec:" + runId };
 }
 
 function result(g: Guest, op: Command, decision: "allow" | "deny", reason: string, holder?: string, askId?: string): Decision {
@@ -60,6 +60,7 @@ async function review(g: Guest, op: Command) {
   if (policy.action === "deny") return { denied: policy.plugin ? "凭据插件拒绝了这条命令" : "操作规则拒绝了这条命令" };
   const { read } = await credentialReadOnly(app, entry, call, description);
   if (!read && allowed.every(a => a.readOnly)) return { denied: queriesOnly };
+  if (!read && g.trial) return { denied: "试答里只跑查询，不发审批卡" };
   return { op: { kind: "command" as const, executable: command, argv, cwd: op.cwd }, description, read,
     kind: entry.method.kind, waitSeconds: policy.rule?.approval?.waitSeconds ?? 90, reason: policy.reason };
 }
