@@ -6,7 +6,7 @@ import { fmtTime, toast } from "../../../../store";
 import Icon from "../../../../ui/Icon.vue";
 import { formProblem, KIND_NAME, ORIGIN_NAME, toForm, toInput, type AnswerFile, type AnswerKind, type AnswerLists } from "../../lib/answers";
 import AnswerExamples from "./AnswerExamples.vue";
-import WordTags from "./WordTags.vue";
+import WordTags from "../../../../ui/WordTags.vue";
 
 /**
  * 一份“给谁看”或“消息模板”：字段用控件，正文上方把里面的改写前后摆出来。内置的改了就存进知识库，

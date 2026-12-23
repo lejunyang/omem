@@ -4,11 +4,12 @@ import { wikiSpace } from "../../../kernel/tools/turn.ts";
 import { HttpError } from "../../../core/util.ts";
 import { getRun, setRunOutput } from "../../../kernel/agent/run/runs.ts";
 import { submitProposal } from "../../../kernel/proposals/service.ts";
+import { takeGate } from "../outline/gate.ts";
 import { sectionCounts } from "../outline/pages.ts";
 import { OUTLINE_KIND, outlineSchema, sectionIdSchema, sectionPatch } from "../outline/schema.ts";
 import { listSections, saveSection, serializeSection } from "../outline/sections.ts";
 
-// 收录提纲的工具（docs/v2/context/wiki-outline.md）：规划角色交提纲提议，对话里看栏目、改栏目。
+// 收录提纲的工具（docs/v2/context/wiki-outline.md）：规划角色交提纲提议，对话里看栏目、改栏目，判断一页该不该单独成页。
 const def = moduleDef("wiki");
 
 export function registerWikiOutlineTools() {
@@ -51,6 +52,25 @@ export function registerWikiOutlineTools() {
     handler: (ctx, { space, id, ...patch }) => {
       const spaceId = wikiSpace(ctx, space), s = saveSection(ctx.app, spaceId, id, patch, ctx.userId);
       return `已保存空间 ${spaceId} 的栏目 ${s.id}「${s.name}」，之后规划和写作照新的来。`;
+    },
+  });
+
+  def({
+    name: "submit_page_gate",
+    description: "交“这一页该不该单独成页”的结论（只在判断整页时用）。merge 和 drop 要写理由并照抄依据的原话，抄不出就交 keep。",
+    write: true,
+    schema: z.object({
+      slug: z.string().optional().describe("判的是哪一页；任务里只有一页时不用写"),
+      verdict: z.enum(["keep", "merge", "drop"]).describe("keep 该有这一页；merge 并进已有的页；drop 不该有"),
+      page: z.string().optional().describe("merge 时写：并进哪一页的路径"),
+      reason: z.string().trim().max(500).describe("一两句话：违反栏目说明的哪一条，或者和哪一页重复；keep 写谁会来找它"),
+      quote: z.string().trim().max(500).default("").describe("依据的原话，照抄栏目说明、要并进的那一页或这一页里的句子；keep 不用写"),
+    }),
+    handler: (ctx, a) => {
+      const me = ctx.runId ? getRun(ctx.app, ctx.runId) : null;
+      if (me?.status !== "running" || ctx.role !== "wiki-gate") throw new HttpError(400, "submit_page_gate 只在判断一页该不该单独成页时用");
+      const gate = takeGate(ctx.app, me, a);
+      return gate.verdict === "keep" ? "已记下：单独成页。" : gate.verdict === "merge" ? `已记下：并进 ${gate.page}。` : "已记下：不单独成页。";
     },
   });
 }

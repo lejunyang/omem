@@ -26,6 +26,8 @@ import { isPairMeta, pairLineShown } from "../../chat/lib/pairing";
 import { msText } from "../../rules/lib/first-look";
 import { fmtTime, relTime, runKindLabel, runStatusText, state, statusLabel, toast } from "../../../store";
 import { useRunList } from "../lib/run-list";
+import HeldPage from "../../wiki/components/gate/HeldPage.vue";
+import HeldPages from "../../wiki/components/gate/HeldPages.vue";
 
 const {
   router, CODE_KINDS, PAIR_KINDS, isMerge, childKind, runs, total, loadingMore, kindFilter, specs, roles, keyword,
@@ -263,6 +265,10 @@ const kindOptions = computed(() => [
           <pre v-if="out.stderr" class="pre err">{{ out.stderr }}</pre>
         </section>
 
+        <!-- A page written but not published on its own (docs/v2/context/wiki-outline.md 第 4 节), and those of a whole plan. -->
+        <section v-if="detail.run.kind === 'wiki-write' && out.gate" class="card pad block"><HeldPage :run="detail.run" @changed="loadDetail" /></section>
+        <HeldPages v-else-if="out.report?.held?.length && detail.run.spaceId" class="block" :held="out.report.held" :space="detail.run.spaceId" />
+
         <section v-if="taskText" class="card pad block" data-ask-label="任务原文">
           <div class="section-title row">{{ detail.run.input?.task ?? detail.run.input?.text ? "任务" : "提问" }}<span class="spacer" /><button v-if="taskLong" class="btn ghost sm" @click="taskOpen = !taskOpen">{{ taskOpen ? "收起" : "展开全部" }}</button></div>
           <div class="pre task" :class="{ clipped: taskLong && !taskOpen }">{{ taskText }}</div>
@@ -278,7 +284,7 @@ const kindOptions = computed(() => [
           </RunActivity>
         </section>
 
-        <RunResult :key="detail.run.id" :text="String(finalText)" :reply="ctxInfo?.reply" :space="detail.run.spaceId ?? undefined" />
+        <RunResult :key="detail.run.id" :text="detail.run.kind === 'wiki-write' && out.gate ? '' : String(finalText)" :reply="ctxInfo?.reply" :space="detail.run.spaceId ?? undefined" />
 
         <!-- The whole work this run belongs to, block by block (the board's own track opens from its block);
              when the view cannot be read the board stays alone. -->

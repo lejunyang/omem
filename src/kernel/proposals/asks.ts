@@ -1,5 +1,5 @@
 import type { App } from "../../core/app.ts";
-import { one } from "../../core/db.ts";
+import { one, run } from "../../core/db.ts";
 import { userName } from "../../core/users.ts";
 import { HttpError } from "../../core/util.ts";
 import { createAsk, type Ask } from "../asks/asks.ts";
@@ -31,6 +31,11 @@ function latestAsk(app: App, ref: ProposalRef, status: "pending" | "answered", s
 }
 
 export const openProposalAsk = (app: App, ref: ProposalRef) => latestAsk(app, ref, "pending");
+/** The open question follows its record to the version a decider edited it to. Inside the edit's transaction. */
+export function moveProposalAsk(app: App, id: string, version: string) {
+  const context = JSON.parse(one<Row>(app.db, "select id,context from asks where id=?", id)!.context) as Context;
+  run(app.db, "update asks set context=? where id=?", JSON.stringify({ ...context, proposalVersion: version }), id);
+}
 /** The question a record was decided on (asked after it was created): its saved recipients still bound who may undo the result. */
 export const decidedProposalAsk = (app: App, p: Proposal) => latestAsk(app, p.ref, "answered", p.createdAt);
 
