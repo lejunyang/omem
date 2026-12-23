@@ -1,6 +1,6 @@
 import type { App } from "../../../core/app.ts";
 import { all, run } from "../../../core/db.ts";
-import { activeUser, listUsers, nameForOthers, normalEmail } from "../../../core/users.ts";
+import { activeUser, findUser, listUsers, nameForOthers, normalEmail } from "../../../core/users.ts";
 import { now } from "../../../core/util.ts";
 import { can } from "../../../kernel/identity/permissions.ts";
 import type { ExternalItem, PluginPerson } from "../../../kernel/modules/plugins/types.ts";
@@ -31,6 +31,12 @@ export function peopleMatcher(app: App, spaceId: string, plugin: string) {
   };
 }
 export type Matcher = ReturnType<typeof peopleMatcher>;
+
+/** 反过来，这位成员在外部系统里的账号：管理者指定过的在前，其次用他的邮箱；都没有是 null。 */
+export function accountOf(app: App, spaceId: string, plugin: string, userId: string): string | null {
+  const set = Object.entries(trackingOf(app, spaceId).people[plugin] ?? {}).find(([, id]) => id === userId);
+  return set?.[0] ?? findUser(app, userId)?.email ?? null;
+}
 
 /** 外部条目写进事项的说明；负责人没对应上时写明是谁。 */
 export const externalDetail = (ext: ExternalItem, unmatched: boolean) => {

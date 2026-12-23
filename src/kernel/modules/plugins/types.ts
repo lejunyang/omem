@@ -188,7 +188,10 @@ export type PluginHook = import("../../../../packages/plugin-sdk/hook.ts").Plugi
  * agent calling the tool are the same call, under the same approval rung. `statuses`: only in these
  * (the button is not shown otherwise); left out, in any.
  */
-export type PluginObjectAction = { id: string; label: string; tool: string; arg?: string; statuses?: string[]; confirm?: string };
+export type PluginObjectAction = import("../../../../packages/plugin-sdk/objects.ts").PluginObjectAction;
+export type { PluginCreateField } from "../../../../packages/plugin-sdk/objects.ts";
+/** How omem makes one for a person who agreed to it (src/loops/flows/plugins/object-create.ts). */
+export type PluginObjectCreate = Omit<import("../../../../packages/plugin-sdk/objects.ts").PluginObjectCreate, "find"> & { find?(ctx: PluginContext, key: string): Promise<string | null> };
 export type PluginObject = {
   kind: string;
   label: string;
@@ -202,6 +205,9 @@ export type PluginObject = {
   final: string[];
   poll?: { minutes: number };
   actions?: PluginObjectAction[];
+  create?: PluginObjectCreate;
+  /** Those of `final` that mean it is out for users (src/loops/flows/requests/finish.ts). */
+  shipped?: string[];
 };
 
 /** A platform people connect (logging in with it, or only binding): see src/kernel/identity/connections/providers.ts LoginProvider. */

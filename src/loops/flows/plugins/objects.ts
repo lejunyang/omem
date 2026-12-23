@@ -74,6 +74,7 @@ async function wake(app: App, ids: string[]) {
 async function settle(app: App, r: ReadResult, extra: string[] = []) {
   await wake(app, [...r.changedItems, ...extra]);
   if (r.change) {
+    if (!r.change.updated) (await import("../requests/finish.ts")).noteShipped(app, r.id, r.change.to);
     await objectRuleEvent(app, r.id, r.change);
     await (await import("../../coding/review/review-sync.ts")).refreshThreads(app, { object: r.id });
   }
@@ -92,10 +93,10 @@ async function objectRuleEvent(app: App, id: string, change: Change) {
     if (!items.length) return;
     const { dispatchRuleEvent } = await import("../../rules/engine.ts");
     await dispatchRuleEvent(app, {
-      key: `object:${id}:${change.updated ? "updated" : change.to}:${change.at}`,
+      key: `object:${id}:${change.updated ? "updated" : change.first ? "new" : change.to}:${change.at}`,
       kind: "object",
       at: change.at,
-      object: { id, kind: r.kind, label: def.label, title: r.title, change: change.updated ? "updated" : "status", ...(change.note ? { note: change.note } : {}), from: change.from, fromLabel: def.statuses[change.from] ?? change.from, to: change.to, toLabel: def.statuses[change.to] ?? change.to, link: r.link, items: items.map((i) => ({ id: i.id, title: i.title, space: i.spaceId })), space: items[0].spaceId },
+      object: { id, kind: r.kind, label: def.label, title: r.title, change: change.updated ? "updated" : change.first ? "new" : "status", ...(change.note ? { note: change.note } : {}), from: change.from, fromLabel: change.first ? "" : def.statuses[change.from] ?? change.from, to: change.to, toLabel: def.statuses[change.to] ?? change.to, link: r.link, items: items.map((i) => ({ id: i.id, title: i.title, space: i.spaceId })), space: items[0].spaceId },
       via: "object",
     });
   } catch (e) {
@@ -131,6 +132,23 @@ export async function attachObject(app: App, itemId: string, url: string, userId
     return view(app, row(app, result.id)!, userId);
   }
   throw new HttpError(400, "没有哪种对象认识这个链接；请先启用对应的插件");
+}
+/** 刚替他建好、已经挂上的单子，用他自己的登录回读一次。读不到记在对象上，以后照常轮询。 */
+export async function readMade(app: App, itemId: string, id: string) {
+  const r = row(app, id)!, def = pluginObjectKind(r.kind);
+  try {
+    if (!def) throw new Error("来源已停用");
+    const result = await serial(app, lockOf(r), async () => {
+      const read = await readObject(app, def, r.key, readerOf(app, def, r.key, [getItem(app, itemId)])!, new Date());
+      await assessNow(app, def, r.key);
+      return read;
+    });
+    await settle(app, result, [itemId]);
+    return true;
+  } catch {
+    await wake(app, [itemId]);
+    return false;
+  }
 }
 export function detachObject(app: App, itemId: string, id: string, userId: string) {
   assertObjectItem(app, itemId, userId, true);

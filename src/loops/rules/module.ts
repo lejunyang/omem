@@ -48,6 +48,7 @@ type RuleFire = {
   actions?: RuleAction[];
   reason?: string;
   discussion?: string;
+  items?: string[];
   outputs?: StepOutput[];
   wait?: Extract<RuleAction, { type: "wait-message" }>;
   since?: number;
@@ -80,9 +81,9 @@ export const rulesModule: ModuleManifest = {
   adopts: { runKinds: ["rule-fire", "rule-script"] },
   runKinds: {
     async "rule-fire"(ctx) {
-      const { ruleId, key, event, actions, reason, discussion, outputs, wait, since } = ctx.run.input as RuleFire;
+      const { ruleId, key, event, actions, reason, discussion, outputs, items, wait, since } = ctx.run.input as RuleFire;
       if (wait) return (await import("./fast.ts")).waitThenAct(ctx.app, { ruleId, key, event, wait, actions: actions ?? [], reason, since: since ?? Date.now() }, ctx.signal, ctx.run);
-      return (await import("./engine.ts")).fireAfterWait(ctx.app, ruleId, key, event, actions ? { actions, reason, discussion, outputs } : undefined, ctx.run);
+      return (await import("./engine.ts")).fireAfterWait(ctx.app, ruleId, key, event, actions ? { actions, reason, discussion, outputs, items } : undefined, ctx.run);
     },
     async "rule-script"(ctx) {
       return (await import("./script.ts")).runScript(ctx.app, ctx.run, ctx.signal);

@@ -8,6 +8,8 @@ import { HttpError } from "../core/util.ts";
 import { writeSpace } from "../kernel/tools/scope.ts";
 import { upsertSource } from "../context/sources/store.ts";
 import { OWNER, userName, wordingForOthers, scopeFor, canWrite, activeUser, findUser } from "../core/users.ts";
+import { pluginChange } from "../kernel/modules/plugins/catalog/objects.ts";
+import { isOwner } from "../kernel/identity/permissions.ts";
 import { addWatch, syncWatches, removeWatch, listWatches } from "../kernel/modules/plugins/catalog/platforms.ts";
 import { type OperationWho, type Operation, digest, fingerprint, decide, auditOperation, operationWho } from "../kernel/agent/commands/operation-policy.ts";
 import type { OperationRule } from "../core/config.ts";
@@ -300,7 +302,9 @@ async function callToolNow(ctx: ToolContext, name: string, args: unknown): Promi
     if (stopped) return stopped;
   }
   const legacy = ctx.actor === "agent" && !ctx.approved && (!decision?.rule || decision.action === "log");
-  if ((legacy && ctx.app.config.approvals.tools.includes(name)) || (ctx.actor === "agent" && !ctx.approved && alwaysApprove.has(name)))
+  // The owner letting an outside change run by itself covers the owner's own calls: a member's goes out in the member's name, who says so each time.
+  const membersOwn = legacy && !isOwner(ctx.app, caller) && !!pluginChange(name);
+  if ((legacy && ctx.app.config.approvals.tools.includes(name)) || membersOwn || (ctx.actor === "agent" && !ctx.approved && alwaysApprove.has(name)))
     return held(ctx, name, parsed.data);
   // A memory, note or page written into a mirror of another node's space is written on its home (core/mesh-write.ts).
   if (tool.write && MIRROR_FORWARDED.has(name)) {
@@ -431,6 +435,8 @@ setApprovalExecutor(async (app, ask, snapshot) => {
     (await import("../loops/flows/takeover.ts")).noteStepOperationResult(app, ctx.runId, ctx.itemStepOperation.id, out);
   if (operationApproval || identityOwner || out.isError) return out;
   // The owner keeps approving this tool: ask once whether it may run and be reported instead (approval-ladder.ts).
-  void import("../kernel/asks/approval-ladder.ts").then((m) => m.suggestPromotion(app, ask, (t) => !alwaysApprove.has(t))).catch((e) => console.warn(`[omem] 审批阶梯：${(e as Error).message}`));
+  // Changing an outside ticket asks sooner; releasing and merging are never offered.
+  const change = pluginChange(ask.tool);
+  void import("../kernel/asks/approval-ladder.ts").then((m) => m.suggestPromotion(app, ask, (t) => !alwaysApprove.has(t) && !change?.ships, change ? 5 : undefined)).catch((e) => console.warn(`[omem] 审批阶梯：${(e as Error).message}`));
   return out;
 });

@@ -79,6 +79,8 @@ const TRACES: Trace[] = [
   { table: "item_signals", key: ["item_id"], text: ["signals", "judged"], at: "updated_at" },
   { table: "signal_feedback", key: ["id"], text: ["facts"], at: "at" },
   { table: "flow_objects", key: ["id"], text: ["signals"], at: "updated_at" },
+  // What a ticket was agreed to say (loops/flows/requests/tickets.ts), out of what its requester told the assistant.
+  { table: "item_tickets", key: ["item_id", "kind"], text: ["fields"], user: "t.user_id", run: "run_id", at: "updated_at" },
 ];
 
 /** Where a sweep has got to. `step`: 0 the runs, then TRACES in order, then the transcripts, then the files. */

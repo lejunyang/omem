@@ -100,7 +100,7 @@ function asPlugin(env: PluginEnv, call: ToolContext) {
   return {
     ...pluginContext(ctx.app, env, { userId, spaceId: ctx.spaceId, runId: ctx.runId, actor: ctx.actor, sourceSpaces: ctx.sourceSpaces ?? ctx.spaces }),
     // A connection shared with them is noted on the call, so the audit of a write names its owner too (objects.ts).
-    connection: async (provider: string) => (await import("../../identity/connections/connection-sharing.ts")).pluginConnectionFor(ctx.app, userId, provider, (use) => noteSharedUse(call, use)),
+    connection: async (provider: string) => (await import("../../identity/connections/connection-sharing.ts")).callConnection(ctx.app, ctx, provider, (use) => noteSharedUse(call, use)),
     saveSource: (input: PluginSourceInput) => saveSourceFor(ctx, input), watches: watchesFor(ctx), needAccess: (need: AccessNeed) => needAccessFor(ctx.app, userId, ctx.actor === "agent" ? ctx.runId : null, need) };
 }
 

@@ -31,7 +31,8 @@ const seededKey = (tool: string) => `object_action_rung:${tool}`;
  */
 export function seedActionRungs(app: App, plugin: string, declared: { name: string; rung: "ask" | "report" }[] = []) {
   const rungs = new Map<string, "ask" | "report">();
-  for (const d of pluginObjectKinds()) if (d.plugin === plugin) for (const a of d.actions ?? []) rungs.set(a.tool, "ask");
+  // Making an object is the same: an agent that calls the tool itself asks each time (requests/ goes by the card instead).
+  for (const d of pluginObjectKinds()) if (d.plugin === plugin) for (const tool of [...(d.actions ?? []).map((a) => a.tool), ...(d.create ? [d.create.tool] : [])]) rungs.set(tool, "ask");
   for (const t of declared) rungs.set(t.name, t.rung);
   for (const [tool, rung] of rungs) {
     if (one(app.db, "select 1 from kv where key=?", seededKey(tool))) continue;
@@ -106,8 +107,17 @@ const pressing = new WeakMap<App, Set<string>>();
  * person, a space they may write). Returns whether it worked, what the platform said and the object
  * as read again.
  */
-export async function runObjectAction(app: App, itemId: string, id: string, actionId: string, userId: string) {
-  const item = assertObjectItem(app, itemId, userId, true);
+export function runObjectAction(app: App, itemId: string, id: string, actionId: string, userId: string) {
+  assertObjectItem(app, itemId, userId, true);
+  return pressAction(app, itemId, id, actionId, userId);
+}
+
+/**
+ * The same press without the item check, for the one other person an action is offered to: whoever had omem make this
+ * object for them, on an item that is someone else's now (requests/finish.ts). Always with their own login.
+ */
+export async function pressAction(app: App, itemId: string, id: string, actionId: string, userId: string) {
+  const item = getItem(app, itemId);
   if (!one(app.db, "select 1 from item_materials where item_id=? and kind='object' and ref=?", itemId, id)) throw new HttpError(404, "这件事没有挂这个对象");
   const r = objectRow(app, id);
   if (!r) throw new HttpError(404, "对象不存在");
@@ -125,7 +135,7 @@ export async function runObjectAction(app: App, itemId: string, id: string, acti
   if (set.has(lock)) throw new HttpError(409, `正在${action.label}，等它做完`);
   set.add(lock);
   try {
-    const ctx: ToolContext = { app, runId: null, spaceId: item.spaceId, spaces: accessibleSpaces(app, userId), writable: [item.spaceId], tools: null, actor: "user", userId, objectAction: { item: itemId, object: id } };
+    const ctx: ToolContext = { app, runId: null, spaceId: item.spaceId, spaces: accessibleSpaces(app, userId), writable: [item.spaceId], tools: null, actor: "user", userId, objectAction: { item: itemId, object: id }, ownLogin: true };
     const out = await callTool(ctx, action.tool, { [action.arg ?? "key"]: r.key });
     return { ok: !out.isError, message: out.text, object: objectView(app, id, userId) };
   } finally {

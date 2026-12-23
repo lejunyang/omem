@@ -1,3 +1,4 @@
+import { checkItemActions } from "./steps/check-items.ts";
 import { rulesEnabled } from "./module/activation.ts";
 import { policyScope } from "../../kernel/agent/prompt/ai-policy.ts";
 import type { App } from "../../core/app.ts";
@@ -78,10 +79,10 @@ function checkDocRule(r: ReturnType<typeof ruleInputSchema.parse>) {
   const bad = fields.filter((f) => !/^(doc|change)\./.test(f));
   if (bad.length) throw new HttpError(400, `文档变化规则只能用文档和变化的字段，不能用 ${[...new Set(bad)].join("、")}`);
   if (r.trigger.waitMinutes || r.trigger.unless.length) throw new HttpError(400, "文档变化规则没有群里的讨论：不能等待回应或按讨论跳过；要晚点再做用“延时”");
-  const allowed = new Set(["notify", "delay", "check", "script", "probe", "context"]);
+  const allowed = new Set(["notify", "delay", "check", "script", "probe", "context", "create-item", "start-flow"]);
   // Like a schedule: the agent may post only into the conversation the rule names (发到).
   if (r.actions.some((a) => !allowed.has(a.type) && !(a.type === "agent" && !a.ownTopic && a.reply !== "silent")))
-    throw new HttpError(400, "文档变化规则没有群：只能交给 Agent（不开话题、不静默排查）、交给关注、通知本人、延时、模型判断或执行脚本");
+    throw new HttpError(400, "文档变化规则没有群：只能交给 Agent（不开话题、不静默排查）、交给关注、通知本人、建事项、开始流程、延时、模型判断或执行脚本");
   if (!r.conversationId && r.actions.some((a) => a.type === "agent" && (a.reply !== "none" || a.failureTo === "chat")))
     throw new HttpError(400, "文档变化规则要回复时，先选发到哪个会话；不回复就选“只告诉我”");
 }
@@ -109,9 +110,9 @@ function checkObjectRule(r: ReturnType<typeof ruleInputSchema.parse>) {
     if (unknown.length) throw new HttpError(400, `${def.label}没有这些状态：${unknown.join("、")}`);
   }
   if (r.trigger.waitMinutes || r.trigger.unless.length) throw new HttpError(400, "对象状态变化规则没有群里的讨论：不能等待回应或按讨论跳过；要晚点再做用“延时”");
-  const allowed = new Set(["notify", "delay", "check", "script", "probe", "context"]);
+  const allowed = new Set(["notify", "delay", "check", "script", "probe", "context", "create-item", "start-flow"]);
   if (r.actions.some((a) => !allowed.has(a.type) && !(a.type === "agent" && !a.ownTopic && a.reply !== "silent")))
-    throw new HttpError(400, "对象状态变化规则没有群：只能交给 Agent（不开话题、不静默排查）、交给关注、通知本人、延时、模型判断或执行脚本");
+    throw new HttpError(400, "对象状态变化规则没有群：只能交给 Agent（不开话题、不静默排查）、交给关注、通知本人、建事项、开始流程、延时、模型判断或执行脚本");
   if (!r.conversationId && r.actions.some((a) => a.type === "agent" && (a.reply !== "none" || a.failureTo === "chat")))
     throw new HttpError(400, "对象状态变化规则要回复时，先选发到哪个会话；不回复就选“只告诉我”");
 }
@@ -133,9 +134,9 @@ function checkOmemRule(r: ReturnType<typeof ruleInputSchema.parse>) {
   const bad = fields.filter((f) => !f.startsWith("omem."));
   if (bad.length) throw new HttpError(400, `“omem 里发生的事”规则只能用 omem 的字段，不能用 ${[...new Set(bad)].join("、")}`);
   if (r.trigger.waitMinutes || r.trigger.unless.length) throw new HttpError(400, "“omem 里发生的事”规则没有群里的讨论：不能等待回应或按讨论跳过；要晚点再做用“延时”");
-  const allowed = new Set(["notify", "delay", "check", "script", "probe", "context"]);
+  const allowed = new Set(["notify", "delay", "check", "script", "probe", "context", "create-item", "start-flow"]);
   if (r.actions.some((a) => !allowed.has(a.type) && !(a.type === "agent" && !a.ownTopic && a.reply !== "silent")))
-    throw new HttpError(400, "“omem 里发生的事”规则没有群：只能交给 Agent（不开话题、不静默排查）、交给关注、通知本人、延时、模型判断或执行脚本");
+    throw new HttpError(400, "“omem 里发生的事”规则没有群：只能交给 Agent（不开话题、不静默排查）、交给关注、通知本人、建事项、开始流程、延时、模型判断或执行脚本");
   if (!r.conversationId && r.actions.some((a) => a.type === "agent" && (a.reply !== "none" || a.failureTo === "chat")))
     throw new HttpError(400, "“omem 里发生的事”规则要回复时，先选发到哪个会话；不回复就选“只告诉我”");
 }
@@ -267,6 +268,7 @@ export function persistRule(app: App, input: RuleSaveInput, by: "user" | "agent"
   checkDocRule(r);
   checkObjectRule(r);
   checkOmemRule(r);
+  checkItemActions(app, r);
   const at = now();
   const id = input.id ?? newId("rule");
   const prev = input.id ? one<Row>(app.db, "select * from rules where id = ?", input.id) : undefined;
