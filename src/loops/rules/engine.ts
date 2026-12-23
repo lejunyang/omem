@@ -8,7 +8,7 @@ import { HttpError, json, now, sameJson } from "../../core/util.ts";
 import { readerChats } from "../../kernel/identity/chat-readers.ts";
 import { hostAccount } from "../../kernel/identity/space-jobs.ts";
 import { audit, can } from "../../kernel/identity/permissions.ts";
-import { archivedMessageCopies } from "../../kernel/base/message-origins.ts";
+import { archivedMessageCopies, heldMessage } from "../../kernel/base/message-origins.ts";
 import { hiddenPrivate } from "../../kernel/identity/visibility/private.ts";
 import { captureRoutingOf } from "../../kernel/channels/points.ts";
 import { groupUserCount, type ChannelEvent } from "../../kernel/channels/events.ts";
@@ -488,7 +488,7 @@ async function recentRuleMessages(app: App, userId: string, allowed: Set<string>
   const rows = all<MessageRow & { parent_id: string | null }>(
     app.db,
     `select message_id, chat_id, thread_id, parent_id, sender_id, sender_name, sender_kind, msg_type, content, create_ms, mentions from lark_messages
-     where create_ms > ? and sender_kind != 'system'
+     where create_ms > ? and sender_kind != 'system' and ${heldMessage("lark_messages")}
        ${ids ? "and chat_id in (" + ids.map(() => "?").join(",") + ")" : ""}
        ${chats ? "and not exists (select 1 from lark_chat_members c where c.chat_id=lark_messages.chat_id and c.user_id=? and c.since_ms>lark_messages.create_ms)" : ""}
      order by create_ms desc limit ?`,

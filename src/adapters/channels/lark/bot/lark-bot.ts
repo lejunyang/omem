@@ -58,7 +58,8 @@ import {
 import { larkNotificationOutlet } from "./notifications.ts";
 import { registerBotReplies } from "./replies.ts";
 import { botResources } from "./resources.ts";
-import { keptOf } from "./group-capture.ts";
+import { heardMessage, keptOf } from "./group-capture.ts";
+import { ownBotMoved } from "./own-bot-moved.ts";
 import { botRuleMessage, emitMemberAdded } from "./rule-events.ts";
 import { groupUserCount } from "../../../../kernel/channels/events.ts";
 
@@ -90,6 +91,8 @@ export async function startLarkBot(app: App, ref: BotRef = "main") {
   catch (e) { unregister(); throw e; }
   const dispatcher = new lark.EventDispatcher({ loggerLevel: lark.LoggerLevel.warn }).register({
     "im.chat.member.user.added_v1": (d: unknown) => handlers.memberAdded(d),
+    "im.chat.member.bot.added_v1": (d: unknown) => void handlers.botMoved(d, true),
+    "im.chat.member.bot.deleted_v1": (d: unknown) => void handlers.botMoved(d, false),
     "im.chat.updated_v1": (d: unknown) => handlers.chatEvent(d, "updated"),
     "im.chat.disbanded_v1": (d: unknown) => handlers.chatEvent(d, "disbanded"),
     "im.message.receive_v1": handlers.message,
@@ -193,17 +196,13 @@ export async function setupLarkBot(app: App, ref: BotRef, client: any) {
   const lastCapture = new Map<string, string>();
   const groupSpace = (chatId: string) => chatSpace(app, "lark", chatId);
   const captureGroup = (m: Inbound) => {
-    const kept = keptOf(app, m, ownerOpenId());
-    const spaceId = groupSpace(m.chatId);
+    const kept = keptOf(app, m, ownerOpenId(), groupName(m.chatId));
+    const place = kept.capture?.place() ?? { spaceId: groupSpace(m.chatId) }, { spaceId } = place;
     const uri = `lark:${m.chatId}`;
     const before = findSourceByUri(app, spaceId, uri);
-    // The record reads `@名字`, not the event's `@_user_1` placeholders: who someone turned to is what
-    // the next turn's context has to show (“@小李 你要的是哪种？” handed the question to 小李).
-    const content = m.text.replace(/@_user_\d+/g, (key) => (m.mentionNames?.[key] ? `@${m.mentionNames[key].name}` : key));
-    const message: LarkMessage = { message_id: m.messageId, chat_id: m.chatId, msg_type: m.type ?? "text",
-      content, raw_content: m.raw, create_time: m.createTime, thread_id: m.topicId, parent_id: m.parentId, root_id: m.rootId,
-      sender: { id: m.senderId, name: m.senderName, sender_type: m.fromApp ? "app" : "user" }, mentions: m.mentions.map(id => ({ id })) };
-    const r = kept.store ? persistChatMessages(app, { chatId: m.chatId, spaceId, name: before?.title ?? groupName(m.chatId), chat: groupForm(app, m.chatId), messages: [message], owner: ownerOpenId() }) : null;
+    const message = heardMessage(m);
+    const r = kept.store ? persistChatMessages(app, { chatId: m.chatId, ...place, name: before?.title ?? groupName(m.chatId), chat: groupForm(app, m.chatId), messages: [message], owner: ownerOpenId(), scope: kept.capture?.said, keeps: kept.capture?.keeps }) : null;
+    void kept.capture?.stored(r?.id);
     if (r) {
       if (!r.id) return;
       lastCapture.set(m.messageId, r.id);
@@ -632,7 +631,7 @@ export async function setupLarkBot(app: App, ref: BotRef, client: any) {
     } catch {}
   };
 
-  const { saveResource, learnPeopleFromEvent, replyImages } = botResources(app, client, { cfg, groupName, groupSpace, botOpenId, extra, kept: (m) => keptOf(app, m, ownerOpenId()) });
+  const { saveResource, learnPeopleFromEvent, replyImages } = botResources(app, client, { cfg, groupName, groupSpace, botOpenId, extra, kept: (m) => keptOf(app, m, ownerOpenId(), groupName(m.chatId)) });
 
   /** Everything after the acknowledgement: names, quotes and the turn may take seconds. */
   const processEvent = async (data: any) => {
@@ -778,6 +777,7 @@ export async function setupLarkBot(app: App, ref: BotRef, client: any) {
       });
       return {};
     },
+    botMoved: (data: any, inside: boolean) => ownBotMoved(app, ref, data, inside),
     chatEvent: async (data: any, event: "updated" | "disbanded") => {
       const { dispatchRuleEvent } = await import("../../../../loops/rules/engine.ts");
       if (!data.chat_id) return {};

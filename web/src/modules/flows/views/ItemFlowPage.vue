@@ -10,8 +10,9 @@ import ShotGrid from "../../../ui/ShotGrid.vue";
 import Skeleton from "../../../ui/Skeleton.vue";
 import FlowWaiting from "../components/FlowWaiting.vue";
 import FlowStagePlugin from "../components/FlowStagePlugin.vue";
+import FlowSteps from "../components/FlowSteps.vue";
 import type { Material } from "../../items/components/ItemMaterials.vue";
-import { evidenceLink, evidenceWord, heldBy, ownerTurn, stageColour, stageWords, stateWord, testWords, type FlowStage, type FlowView, type StageTest } from "../lib/flow";
+import { evidenceLink, evidenceWord, heldBy, ownerTurn, stageColour, stageNameIn, stageWords, stateWord, testWords, type FlowStage, type FlowView, type StageTest } from "../lib/flow";
 import { refAction } from "../../../lib/refs";
 import { landing } from "../lib/flow-hooks";
 import { landOn } from "../../coding/lib/landing";
@@ -146,6 +147,8 @@ function openRef(r: string) {
       <!-- Embedded in someone else's work page, which shows nothing to answer: only the stages handed to the reader. -->
       <FlowWaiting v-if="!embedded || who" :item="{ id: item.id, title: item.title, spaceId: item.spaceId }" :flow="flow" :editable="editable" :mine-only="!!embedded" @changed="(v) => (v ? (flow = v) : load())" />
 
+      <FlowSteps v-if="flow?.flow && !ended" :item-id="item.id" :flow="flow" @changed="(v) => (flow = v)" />
+
       <!-- A study's directions, trials and findings: where its directions are chosen ("在下面的……里选一个"). -->
       <ItemStudy v-if="flow?.flow?.study" class="study" :item-id="item.id" :editable="editable" :focus="studyFocus" :choosing="!ended && stages.some((s) => s.asking === 'direction')" />
 
@@ -207,7 +210,7 @@ function openRef(r: string) {
         <details v-if="flow?.log.length" class="chapter log">
           <summary>流程记录（{{ flow.log.length }} 条）</summary>
           <ol>
-            <li v-for="l in flow.log.slice(0, 60)" :key="l.id" class="small"><span class="muted">{{ fmtTime(l.at) }}</span> {{ stages.find((s) => s.id === l.stageId)?.name ?? l.stageId }}：{{ stageWords[l.toState] }}<span v-if="l.note" class="muted"> — {{ l.note.slice(0, 160) }}</span></li>
+            <li v-for="l in flow.log.slice(0, 60)" :key="l.id" class="small"><span class="muted">{{ fmtTime(l.at) }}</span> {{ stageNameIn(flow, l.stageId) }}：{{ stageWords[l.toState] }}<span v-if="l.note" class="muted"> — {{ l.note.slice(0, 160) }}</span></li>
           </ol>
         </details>
       </article>

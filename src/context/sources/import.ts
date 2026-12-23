@@ -18,6 +18,7 @@ import { registeredExtensions } from "../../kernel/modules/extension-points.ts";
 import { MAX_INPUT, fileParsers, pickParser, type FileParsers } from "../../kernel/modules/plugins/catalog/formats.ts";
 import { classify } from "./chunk.ts";
 import { sourceImporters, type SourceImportResult } from "./importers.ts";
+import type { CaptureFilter } from "../../kernel/identity/capture/rules.ts";
 import { deleteSource, upsertSource, type SourceKind, type UpsertInput, type UpsertResult } from "./store.ts";
 
 const SKIP_DIRS = new Set(["node_modules", ".git", "dist", "build", "out", "target", ".next", ".nuxt", ".venv", "venv", "__pycache__", ".idea", ".vscode", "coverage", ".cache", ".turbo", ".gradle", "vendor", ".omem"]);
@@ -344,14 +345,14 @@ export function htmlToText(html: string) {
 export const isLarkImportUrl = (url: string) => sourceImporters().some((importer) => importer.match(url));
 
 /** Import a web page or channel document, including any linked documents the importer reads. */
-export async function importUrl(app: App, spaceId: string, url: string, opts: { depth?: number; archive?: boolean; user: string; skip?: (url: string) => Promise<string | null> }): Promise<SourceImportResult> {
+export async function importUrl(app: App, spaceId: string, url: string, opts: { depth?: number; archive?: boolean; user: string } & Partial<CaptureFilter>): Promise<SourceImportResult> {
   const importer = sourceImporters().find((entry) => entry.match(url));
   const parsers = fileParsers(app, spaceId, opts.user);
   const order = app.config.documents.parserOrder ?? [];
   const name = basename(new URL(url).pathname);
   const parser = pickParser(parsers.list, order, name, !!importer || builtinFile(name), undefined, url);
   if (!parser) {
-    if (importer) return importer.import(app, spaceId, url, { userId: opts.user, depth: opts.depth, archive: opts.archive, skip: opts.skip });
+    if (importer) return importer.import(app, spaceId, url, { userId: opts.user, depth: opts.depth, archive: opts.archive, skip: opts.skip, scope: opts.scope });
     // A document link needs the module's authenticated reader. A plain fetch can return a sign-in page.
     const disabled = registeredExtensions("sourceImporters").find(({ handler }) => handler.match(url));
     if (disabled) throw new HttpError(400, `这个地址需要启用 ${disabled.module} 模块`);

@@ -16,6 +16,8 @@ import { ruleInputSchema } from "../../../loops/rules/types.ts";
 import { listFlows, readFlow } from "../../../loops/flows/definitions.ts";
 import { builtinPluginsDir, dataPluginsDir, manifestSchema, modulePluginDirs } from "./registry.ts";
 import { portableRule } from "./catalog/contributions.ts";
+import { answerKinds, libraryAnswer, listAnswers, type AnswerKind } from "../../agent/answer/files.ts";
+import { exportPackOutline } from "./catalog/pack-files.ts";
 import { PRESET_FILE, sceneIdSchema, sceneIdsSchema } from "./manifest.ts";
 import { sceneFiles, type PresetLookup } from "./scenario-metadata.ts";
 
@@ -23,6 +25,10 @@ export const packSchema = z.object({
   id: z.string(), name: z.string().trim().min(1), description: z.string().default(""),
   agents: z.array(z.string()).default([]), skills: z.array(z.string()).default([]), rules: z.array(z.string()).default([]), mcp: z.array(z.string()).default([]),
   spaces: z.array(z.string()).default([]), flows: z.array(z.string()).default([]),
+  /** `audiences/<id>`、`templates/<id>`：知识库里的回答方式。 */
+  answers: z.array(z.string().regex(/^(audiences|templates)\/[a-z0-9-]+$/)).default([]),
+  /** 空间 id：把它的收录提纲打成一套。 */
+  outlines: z.array(z.string()).default([]),
   out: z.string().optional(), allow: z.array(z.string()).default([]),
   presetId: sceneIdSchema.optional(), requireModules: sceneIdsSchema.default([]), requireContext: sceneIdsSchema.default([]),
 });
@@ -64,9 +70,21 @@ function secretValues(app: App) {
   return [...values];
 }
 
+/** 个人和代码仓库空间的东西不随场景包走。 */
+function packableSpace(app: App, id: string) {
+  const s = getSpace(app, id);
+  if (s.kind === "personal" || s.id === "personal") throw new HttpError(400, `个人空间不能打包：${s.name}`);
+  if (s.kind === "repo" || s.rootPath) throw new HttpError(400, `代码仓库空间不能打包：${s.name}`);
+  if (s.kind !== "project" && s.kind !== "topic" && s.kind !== "learning") throw new HttpError(400, `这种空间不能打包：${s.name}`);
+  return s;
+}
+
 export function packChoices(app: App) {
-  return { agents: listAgentSpecs(app).map((a) => ({ id: a.name, name: a.name })),
-    spaces: listSpaces(app).filter((s) => ["project", "topic", "learning"].includes(s.kind) && !s.rootPath).map((s) => ({ id: s.id, name: s.name })),
+  const spaces = listSpaces(app).filter((s) => ["project", "topic", "learning"].includes(s.kind) && !s.rootPath).map((s) => ({ id: s.id, name: s.name }));
+  const answerLabel: Record<AnswerKind, string> = { audiences: "给谁看", templates: "消息模板" };
+  return { answers: answerKinds.flatMap((kind) => listAnswers(app, kind).filter((a) => a.origin !== "builtin").map((a) => ({ id: `${kind}/${a.id}`, name: `${answerLabel[kind]}：${a.name}` }))),
+    outlines: spaces.filter((s) => exportPackOutline(app, s.id).length), agents: listAgentSpecs(app).map((a) => ({ id: a.name, name: a.name })),
+    spaces,
     skills: listSkills(app).map((s) => ({ id: s.name, name: s.name })),
     rules: listRules(app).filter((r) => !r.temporary).map((r) => ({ id: r.id, name: r.name })),
     flows: listFlows(app).filter((f) => f.definition).map((f) => ({ id: f.id, name: f.definition!.name })),
@@ -91,10 +109,7 @@ export function packPlugin(app: App, input: PackInput, presetExists?: PresetLook
   const spaceIds = new Set(o.spaces);
   const spaceName = (id: string) => { const s = findSpace(app, id); return s ? `${s.name}（${s.id}）` : id; };
   const spaces = [...spaceIds].map((id) => {
-    const s = getSpace(app, id);
-    if (s.kind === "personal" || s.id === "personal") throw new HttpError(400, `个人空间不能打包：${s.name}`);
-    if (s.kind === "repo" || s.rootPath) throw new HttpError(400, `代码仓库空间不能打包：${s.name}`);
-    if (s.kind !== "project" && s.kind !== "topic" && s.kind !== "learning") throw new HttpError(400, `这种空间不能打包：${s.name}`);
+    const s = packableSpace(app, id);
     const mounted = Array.isArray(s.settings.skills) ? s.settings.skills.filter((n): n is string => typeof n === "string") : [];
     for (const skill of mounted) if (!skills.includes(skill)) warnings.push(`空间 ${spaceName(id)} 的技能 ${skill} 未打包`);
     // Only shape: never copy settings, directories, membership or any space content.
@@ -145,8 +160,10 @@ export function packPlugin(app: App, input: PackInput, presetExists?: PresetLook
   // A flow travels as its file; the skills, agents and object kinds it names are the receiver's to have.
   const flows = [...new Set(o.flows)];
   for (const id of flows) {
-    const f = readFlow(app, id);
-    files.set(`flows/${id}.yaml`, Buffer.from(listFlows(app).find((x) => x.id === id)!.raw));
+    const f = readFlow(app, id), raw = listFlows(app).find((x) => x.id === id)!.raw, doc = YAML.parseDocument(raw);
+    // Which space keeps it, and the flow it was copied from, are this instance's: the receiver gets a shared one.
+    const local = [doc.delete("space"), doc.delete("from")].includes(true);
+    files.set(`flows/${id}.yaml`, Buffer.from(local ? String(doc) : raw));
     for (const s of f.stages) {
       const by = (typeof s.by === "object" ? s.by : {}) as { run?: { agent?: string; skill?: string }; object?: string; agent?: string; skill?: string };
       const done = (typeof s.done === "object" ? s.done : {}) as { object?: string };
@@ -155,6 +172,22 @@ export function packPlugin(app: App, input: PackInput, presetExists?: PresetLook
       if (agent && agent !== "assistant" && !agents.includes(agent)) warnings.push(`流程 ${id} 的阶段「${s.name}」交给的档案 ${agent} 未打包`);
       for (const kind of new Set([by.object, done.object].filter((k): k is string => !!k?.includes(":")))) warnings.push(`流程 ${id} 的阶段「${s.name}」用到对象类型 ${kind}：接收方要先启用提供它的插件`);
     }
+  }
+  for (const key of new Set(o.answers)) {
+    const [kind, id] = key.split("/") as [AnswerKind, string];
+    const raw = libraryAnswer(app, kind, id);
+    if (raw === null) throw new HttpError(400, `回答方式 ${key} 没有改过、也不是新增的，不用打包`);
+    files.set(`answers/${key}.md`, Buffer.from(raw));
+  }
+  const sets = new Set<string>();
+  for (const spaceId of new Set(o.outlines)) {
+    const s = packableSpace(app, spaceId), sections = exportPackOutline(app, spaceId);
+    if (!sections.length) throw new HttpError(400, `空间 ${s.name} 还没有收录提纲`);
+    // 套名就是空间名，去掉不能做目录名的字符；重名时带上空间 id。
+    let set = s.name.replace(/[\\/:*?"<>|]/g, "-").replace(/^\.+/, "") || s.id;
+    if (sets.has(set)) set = `${set}-${s.id}`;
+    sets.add(set);
+    for (const section of sections) files.set(`outlines/${set}/${section.id}.md`, Buffer.from(section.raw));
   }
   const servers = listMcpServers(app);
   for (const name of mcp) {

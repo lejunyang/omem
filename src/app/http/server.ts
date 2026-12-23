@@ -51,6 +51,7 @@ import { registerRepositoryHistory } from "../../loops/coding/http/repositories.
 import { registerSourceAttentionRoutes } from "../../context/sources/http/attention.ts";
 import { registerDigestJobRoutes } from "../../context/memory/http/digest.ts";
 import { registerAgentLoadRoutes } from "../../kernel/agent/http/load.ts";
+import { registerAnswerRoutes } from "../../kernel/agent/http/answers.ts";
 import { registerSourceReadRoutes } from "../../context/sources/http/read.ts";
 import { registerSharedEntryRoutes } from "../../context/sources/http/shared-entries.ts";
 import { registerSourceImportRoutes } from "../../context/sources/http/import.ts";
@@ -69,6 +70,7 @@ import { registerDelegationHistory } from "../../loops/coding/http/delegations.t
 import { registerAskRoutes } from "./asks.ts";
 import { registerNotificationRoutes } from "../../kernel/asks/http/notifications.ts";
 import { registerArchiveRuleRoutes, registerArchiveRoutes } from "../../context/sources/http/archive.ts";
+import { registerErasureRoutes } from "../../context/erasure/http.ts";
 import { registerMemberMoveRoutes } from "../../context/sources/http/member-moves.ts";
 import { registerRuleRoutes } from "./rules.ts";
 import { registerHomeRoutes } from "./home.ts";
@@ -256,6 +258,7 @@ export async function startServer(app: App, opts: { port?: number; host?: string
   registerSourceAttentionRoutes(server, app);
   registerDigestJobRoutes(server, app);
   registerAgentLoadRoutes(server, app);
+  registerAnswerRoutes(server, app);
   registerSourceReadRoutes(server, app);
   registerSharedEntryRoutes(server, app);
   registerSourceImportRoutes(server, app);
@@ -306,6 +309,7 @@ export async function startServer(app: App, opts: { port?: number; host?: string
   registerArchiveRuleRoutes(server, app);
   registerArchiveRoutes(server, app);
   registerMemberMoveRoutes(server, app);
+  registerErasureRoutes(server, app);
   registerRuleRoutes(server, app);
   registerHomeRoutes(server, app);
   registerAgentCatalogRoutes(server, app);

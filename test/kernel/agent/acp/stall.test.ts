@@ -48,6 +48,8 @@ describe("agent stalls and provider queue", () => {
     expect(status).toContain("Config warning: Demo CLI is ignoring 2 unrecognized configuration settings. Check for typos or deprecated settings.\nuser: `PostToolUse` is ignored.\nuser: `SessionStart` is ignored.");
     expect(status.some((t) => t.startsWith("Warning: Failed to update built-in plugin marketplace `demo-plugins`"))).toBe(true);
     expect(status.some((t) => t.startsWith("Warning: 无法访问 Git 仓库"))).toBe(true);
+    // A hook of the CLI's own that gave no answer: said once for each, in the run's log and not in the answer.
+    expect(status.filter((t) => t === "Warning: A hook gave no usable answer, so it didn't check this action.")).toHaveLength(2);
   }, 20_000);
 
   it("splits notices off the start of a chunk only", async () => {

@@ -1,8 +1,8 @@
 <script setup lang="ts">
 import { onBeforeUnmount, ref, watch } from "vue";
-import { get, onServerEvent, onServerResync } from "../../../api";
+import { get, onServerEvent, onServerResync } from "../../../../api";
 import SignalList from "./SignalList.vue";
-import type { Signal } from "../lib/signals";
+import type { Signal } from "../../lib/signals";
 
 /** 事项页上的提醒（GET /api/tracking/-/items/:id/signals）；没有就不出现。 */
 const props = defineProps<{ itemId: string; space: string }>();

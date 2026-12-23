@@ -15,6 +15,7 @@ import { chatBrief, organizedChats, sourceIdsIn } from "../../../../src/context/
 import { archiveEvidenceFor } from "../../../../src/context/sources/intake/homing.ts";
 import { markIngestRead, upsertSource } from "../../../../src/context/sources/store.ts";
 import { generateWiki } from "../../../../src/context/wiki/generate.ts";
+import { writePage } from "../../../../src/context/wiki/store.ts";
 
 /**
  * 第二期 (docs/v2/context/source-findings.md): writing the Wiki, filing and grading read what 整理 already wrote
@@ -96,6 +97,8 @@ describe("downstream runs read the chat's findings and profile", async () => {
   });
 
   it("puts it in the Wiki plan, for chosen sources and for a whole space, instead of sending the planner to read the chat", async () => {
+    // A space without pages hands in an outline first; this is about the plan of one that has some.
+    writePage(app, "proj", "guide/existing", { meta: { title: "已有的页", summary: "" }, body: "已有的页。" }, { actor: "user" });
     const chosen = generateWiki(app, { userId: "owner", spaceId: "proj", sourceIds: [team.id, doc.id] });
     await waitForRun(app, chosen.id);
     const whole = generateWiki(app, { userId: "owner", spaceId: "proj" });

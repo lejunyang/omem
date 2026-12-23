@@ -43,6 +43,7 @@ type Declared = {
   rerankers: { id: string; label: string }[];
   embedders: Omit<import("../types.ts").EmbedderProvider, "embed">[];
   reviews: { id: string; label: string; objectKind: string; resolves: boolean }[];
+  tiers?: (Omit<import("../types.ts").RequestTiers, "classify"> & { classifies: boolean })[];
   subscriptions: Pick<import("../types.ts").Subscription, "id" | "events">[];
   objects: (Omit<PluginObject, "match" | "read" | "workflow" | "readMany" | "assess"> & { workflows: boolean; batches: boolean; assesses: boolean })[];
   hooks?: (import("../types.ts").PluginHookOptions & { accepts: boolean })[];
@@ -259,7 +260,7 @@ export async function startSandbox(
         retract: def.retracts ? (ref, signal) => invoke("retract", [ref], signal) : undefined,
       });
     }
-    const proxy = (t: "review" | "item" | "device" | "parse" | "check", name: string) =>
+    const proxy = (t: "review" | "item" | "device" | "parse" | "check" | "tiers", name: string) =>
       (ctx: import("../types.ts").CallContext, method: string, arg: unknown, note?: string) =>
         ask({ t, name, method, arg, note, userId: ctx.userId, spaceId: ctx.spaceId,
           key: "idempotencyKey" in ctx ? ctx.idempotencyKey : undefined }, undefined, ctx);
@@ -287,6 +288,10 @@ export async function startSandbox(
       opts.deviceProvider({ id: def.id, label: def.label, access: def.access, list: ctx => invoke(ctx, "list", null),
         acquire: (ctx, req) => invoke(ctx, "acquire", req), release: (ctx, req) => invoke(ctx, "release", req),
         renew: def.renews ? (ctx, req) => invoke(ctx, "renew", req) : undefined });
+    }
+    for (const { classifies, ...def } of declared.tiers ?? []) {
+      const invoke = proxy("tiers", def.id);
+      opts.requestTiers({ ...def, classify: classifies ? (ctx, request) => invoke(ctx, "classify", request) : undefined });
     }
     for (const def of declared.reviews ?? []) {
       const invoke = proxy("review", def.id);

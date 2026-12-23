@@ -15,7 +15,7 @@ type Flagged = { signals: Signal[] };
 /** 按提醒筛：`any` 是有提醒的，别的是某一种。同一种在几件上写的字可以不同，这里用它的名字。 */
 export function signalOptions(rows: Flagged[]) {
   const names = new Map(rows.flatMap(r => r.signals.map(s => [s.key, s.name] as const)));
-  return [{ value: "", label: "有没有提醒都看" }, { value: "any", label: "有提醒的" }, ...[...names].map(([value, label]) => ({ value, label }))];
+  return [{ value: "", label: "提醒不限" }, { value: "any", label: "有提醒的" }, ...[...names].map(([value, label]) => ({ value, label }))];
 }
 export const hasSignal = (r: Flagged, want: string) => !want || (want === "any" ? r.signals.length > 0 : r.signals.some(s => s.key === want));
 

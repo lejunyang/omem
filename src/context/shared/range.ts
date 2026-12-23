@@ -78,7 +78,7 @@ function markPage(app: App, spaceId: string, id: string, range: Range, by: strin
 }
 
 /** The source itself; for a chat, its other months here and the files sent in it (`<address>@<month>`, `<address>/…`). */
-function sourceFamily(app: App, id: string, spaceId: string) {
+export function sourceFamily(app: App, id: string, spaceId: string) {
   const self = one<{ uri: string; kind: string }>(app.db, "select uri, kind from sources where id = ?", id)!;
   if (self.kind !== "chat") return [{ id, chat: false, byHand: true }];
   const base = self.uri.replace(/[@/].*$/, "");

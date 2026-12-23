@@ -1,9 +1,9 @@
 <script setup lang="ts">
 import { computed, ref } from "vue";
-import Icon from "../../../ui/Icon.vue";
-import UiSegmented from "../../../ui/UiSegmented.vue";
-import UiSelect from "../../../ui/UiSelect.vue";
-import { newRow, OPS, rowDone, TONES, toPart, toRow, WHO, type RuleRow, type SignalOptions, type Standard, type Trial } from "../lib/signals";
+import Icon from "../../../../ui/Icon.vue";
+import UiSegmented from "../../../../ui/UiSegmented.vue";
+import UiSelect from "../../../../ui/UiSelect.vue";
+import { newRow, OPS, rowDone, TONES, toPart, toRow, WHO, type RuleRow, type SignalOptions, type Standard, type Trial } from "../../lib/signals";
 
 /** 写一条团队标准：叫什么、什么颜色、找谁，凭固定条件还是一句话。存之前能试一下现在会命中哪几件。 */
 const props = defineProps<{ standard: Standard; options: SignalOptions; busy: boolean; trial: (s: Standard) => Promise<Trial> }>();

@@ -7,6 +7,8 @@ import { usableFeatures } from "../../../../kernel/identity/connections/connecti
 import { asLarkUser } from "../auth/lark-user.ts";
 import { findConnection } from "../../../../kernel/identity/vault.ts";
 import { sourceText, upsertSource, type UpsertResult } from "../../../../context/sources/store.ts";
+import { LeftOut, type CaptureFilter } from "../../../../kernel/identity/capture/rules.ts";
+import { hostAccount, personalSpaceOwner } from "../../../../kernel/identity/space-jobs.ts";
 import { catalogSourceChanged } from "../../../../context/sources/catalog.ts";
 import { moveSource, sourceRoute } from "../../../../context/sources/intake/archive.ts";
 import { kbHomeFor, noteKbRoute, pinned, type KbHome } from "../../../../context/sources/intake/kb-home.ts";
@@ -42,8 +44,9 @@ type ImportOpts = {
   force?: boolean;
   /** A wiki page's child nodes count as its links (default); a crawl queues them itself. */
   wikiChildren?: boolean;
-  /** Automatic capture: linked documents the person left out (lark-doc-filter.ts) are not followed. */
-  skip?: (url: string) => Promise<string | null>;
+  /** Automatic capture: what the person said about their documents (lark-doc-filter.ts docRules). One left out is not read or followed, one left out for what it says is not stored (LeftOut). */
+  skip?: CaptureFilter["skip"];
+  scope?: CaptureFilter["scope"];
   /** Docs this whole import may still read (`docMaxPerImport`), shared down the chain. */
   budget?: { left: number };
 };
@@ -99,6 +102,10 @@ export async function importLarkDocument(app: App, spaceId: string, input: strin
   let existing = await findLarkDoc(app, spaceId, url, !!opts.archive);
   let prev = json<Partial<LarkDocMeta>>(existing?.meta, {});
   const doc = await fetchDoc(url);
+  const read = { title: doc.title, text: doc.content };
+  const left = await opts.skip?.(url, read);
+  if (left) throw new LeftOut(left);
+  const said = await opts.scope?.(url, read);
   const { node: wiki, meta: wikiMeta } = await readWikiMetadata(app, url, prev);
   // One copy per document (sources/duplicates.ts): a knowledge-base page is kept under its /wiki/ link,
   // whichever link came first — a docx link finds the wiki copy, a wiki link finds an older docx copy.
@@ -109,7 +116,8 @@ export async function importLarkDocument(app: App, spaceId: string, input: strin
   const asked = spaceId;
   const home = kbHomeFor(app, wikiMeta, spaceId, larkActing()?.userId);
   let redirected: KbHome | null = null;
-  if (home && home.space !== spaceId) {
+  // Unless whoever it is captured for said it stays with them.
+  if (home && home.space !== spaceId && said !== "mine" && said !== "private") {
     const here = existing ?? (wikiUrl ? await findLarkDoc(app, spaceId, wikiUrl, !!opts.archive) : undefined);
     const hereSpace = here ? one<{ space_id: string }>(app.db, "select space_id from sources where id = ?", here.id)?.space_id : null;
     if (!(here && hereSpace !== home.space && pinned(sourceRoute(app, here.id)))) {
@@ -183,13 +191,14 @@ export async function importLarkDocument(app: App, spaceId: string, input: strin
     if (opts.skip && (await opts.skip(link.url).catch(() => null))) continue;
     budget.left--;
     try {
-      const r = await importLarkDocument(app, spaceId, link.url, { depth: depth - 1, chain, unreadable, budget, archive: opts.archive, skip: opts.skip });
+      const r = await importLarkDocument(app, spaceId, link.url, { depth: depth - 1, chain, unreadable, budget, archive: opts.archive, skip: opts.skip, scope: opts.scope });
       const row = one<{ title: string }>(app.db, "select title from sources where id = ?", r.id);
       local.set(link.url, { id: r.id, title: row?.title ?? link.title });
       if (r.status !== "unchanged") related.push(r.id);
       related.push(...r.related);
       nestedMissing.push(...r.missing);
     } catch (e) {
+      if (e instanceof LeftOut) continue;
       if (have) local.set(link.url, { id: have.id, title: have.title });
       else missing.push({ url: link.url, title: link.title, error: (e as Error).message.slice(0, 200) });
     }
@@ -198,6 +207,8 @@ export async function importLarkDocument(app: App, spaceId: string, input: strin
 
   const keptMedia = Object.fromEntries(Object.entries(ctx.media).filter(([t]) => ctx.used.has(t)));
   const acting = larkActing();
+  // Said by rules when it first comes in; afterwards it changes on the document itself.
+  const captureScope = existing ? prev.captureScope : said && personalSpaceOwner(app, spaceId) === (acting?.userId ?? hostAccount(app).userId) ? said : undefined;
   const meta: LarkDocMeta = {
     ...wikiMeta,
     url: uri === wikiUrl ? wikiUrl : url,
@@ -217,6 +228,7 @@ export async function importLarkDocument(app: App, spaceId: string, input: strin
     capturedBy: acting?.userId ?? "owner",
     ...(acting?.ruleId ? { ruleCapture: true } : {}),
     ...(ctx.embeds ? { perReader: true } : {}),
+    ...(captureScope ? { captureScope } : {}),
     ...(missing.length ? { missing: Object.fromEntries(missing.map((m) => [m.url, { title: m.title, error: m.error }])) } : {}),
   };
   // Someone else's capture of a document already kept in a shared space they read: one copy, and a note

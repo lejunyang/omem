@@ -48,6 +48,7 @@ export function registerAgentProfileTools() {
       spaces: z.array(z.string()).optional(),
       cwd: z.string().optional(),
       skills: z.array(z.string()).optional(),
+      template: z.string().optional().describe("它的结论按哪份消息模板写：answer 问答、alert 报警通报、release-watch 上线监控、investigation 调查结论，或本人自己加的；不填按“问答”，传空字符串取消"),
       guest: guestSchema.optional().describe("允许这份档案回答群里访客的提问。notice 是首次回复的声明，commands 限定访客指令，perDay 和 perChatDay 是每人和每群的每日上限。"),
       mcp: z.record(z.string(), z.any()).optional().describe('额外 MCP，如 {"github": {"command": "gh-mcp", "args": []}} 或 {"x": {"url": "https://…"}}；只读的服务器加 "readOnly": true（夜间复盘只放行这些）'),
       traits: z.array(z.string()).optional().describe("档案的类型标记：research 表示研究档案（查本库之外的材料，夜间复盘的 R3 轴交给它）"),

@@ -202,7 +202,7 @@ omem 现在按对象 id 存：结构化消息 `lark_messages` 的主键是 `mess
 
 - **发起**：网页的交办和评审、助手的工具、研究转交办、原型转正，逐个核对要改的仓库，一次带几个仓库时缺一个就整个拒绝，错误写明是哪个空间。决定确认卡时按同一套再查一次（`decisions.ts` 的 `repos`），其余读到的空间只要求能读。
 - **接着操作一次交办**：路由写 `{ code: "run" }`，先看这次运行他看不看得到，再按这次交办第一轮登记的仓库查。没有具体仓库的写 `{ code: "any" }`，在任一有仓库的空间能交办就放行，处理函数再按目标查或过滤列表。
-- **改动、推送、应用、丢弃和打开工作区目录**：空间角色带的只能动自己发起的交办，全局带的照旧。
+- **改动、推送、应用、丢弃和打开工作区目录**：空间角色带的只能动自己发起的交办，全局带的照旧；但在沙箱里跑的交办只有发起人自己能推送（见“推送用谁的 Git”）。
 - **工具**：这次运行能写的空间里有一个他能交办的仓库，就给交办工具。
 - **看得到的**：带上交办编码，也就能看这个空间里的编码交办和评审（`code.work.view`、`code.review.view`）。每个人在自己个人空间的管理身份只在别处也能交办时才算。
 
@@ -225,7 +225,27 @@ omem 现在按对象 id 存：结构化消息 `lark_messages` 的主键是 `mess
 - **后端进不了沙箱**（云端、借别的设备的）：换下一个能进的；指定了这个后端的直接失败。不会退到宿主机上跑。
 - **审计**：`code.setup`、`code.check` 的 `executor` 写 `sandbox` 或 `host`。
 
-沙箱里能看到什么见 [sandbox-everyday.md](sandbox-everyday.md#12-成员的交办)。推送不在沙箱里，仍由宿主执行、发起人自己确认。
+沙箱里能看到什么见 [sandbox-everyday.md](sandbox-everyday.md#12-成员的交办)。
+
+#### 推送用谁的 Git
+
+在沙箱里跑的交办（`input.executor = sandbox`），凡是连远端的 Git 操作都用发起人自己的 Git 登录：推送、推送前的拉取、开工和每轮前的更新、同步别的分支、分支评审的拉取、CI 修完再推、研究推送它的提交、事后核对分支推没推上去。这台机器的 Git 凭据一次也不用，失败了也不退回去用。实例主人和有全局交办编码的，照旧用这台机器的。
+
+| 发起人的情况 | 推送 | 只是想要新一点的提交（开工、每轮前） |
+| --- | --- | --- |
+| 登录可用 | 用他的登录推 | 用他的登录拉 |
+| 没登录、过期 | 不推，说明到账号页登录哪一份，登录好了再点一次；确认卡不算答过 | 写一行状态，用本机已有的版本继续 |
+| 没有插件能登这个主机、这台起不了沙箱 | 不推，请主人处理 | 同上 |
+| 远端拒绝 | 不推，说明账号没有写权限，插件给了申请链接就带上 | 同上 |
+
+- **谁确认**：只有发起人自己。空间管理者、有全局交办编码的成员和实例主人都不能替他推（403），他们照旧能丢弃。
+- **提前提示**：发起时不拦。登录没好时，编码页的“分支”和确认卡上先写明推送前要登录什么。
+- **提交是谁的**：作者和提交者用发起人自己的。先取他账号目录 `.gitconfig` 里的 `user.name`、`user.email`（Git 登录写的），没有就用他在 omem 里的名字和邮箱；邮箱也没有时和以前一样。评审分支时，“是不是别人的改动”也按他的邮箱认。
+- **留痕**：每次推送写 `code.push`（谁的哪份登录、哪个仓库和分支、哪个提交、结果），成功的另写运行事件；执行器跑的每条命令照旧写 `command.execute`。页面和卡片写“用小王自己的 Git 推送”。
+
+远端是这台机器上的路径时用不着登录，仍由宿主直接推拉。后台自己的巡检（代码索引、流程里“推到远端”“合进目标分支”的核对）不算这次交办的操作，照旧用这台机器的凭据。
+
+实现：选用谁的登录在 `src/loops/coding/branch/delegation-remote.ts`，命令怎么跑在 [credentials.md](credentials.md#宿主替成员推送和拉取)。
 
 成员交办的编码和分支评审每人同时最多 `agents.capacity.codePerMember` 件，默认 2，多出来的排队，运行页写明在等自己的编码空位。本人不受限。
 
@@ -243,7 +263,7 @@ omem 现在按对象 id 存：结构化消息 `lark_messages` 的主键是 `mess
 
 前两项还需会话主人或本人发给该成员的同模式授权。期限和接口见[把会话交给成员](../adapters/remote.md#把会话交给成员)。插件设备和模拟器的使用权限分别授予。收回运行权限时，对应的手机断开，已保存的存档保留。
 
-“决定档案改动提议”（`profiles.proposals.decide`）默认关闭，由本人写进自定义角色或逐人授予，管理员不能转授。`agents.manage` 隐含它，所以内置管理员和带 `agents.manage` 的自定义角色自动带上。持有者的范围：
+“决定档案改动提议”（`profiles.proposals.decide`）默认关闭，由本人写进自定义角色或逐人授予，管理员不能转授。`agents.manage` 不再隐含它；内置管理员和带 `agents.manage` 的自定义角色均须明确授权。持有者的范围：
 
 - **通知**：复盘提出新的提示词或设置改动、这类提议两天内到期时，每人一条，链接到统一详情（`#/evolution?proposal=profile.change:<id>`）。本人照旧收原来的通知，今天卡开着时等早上的卡。停用的人、访客和观察者不收。
 - **能看的**：统一列表里只列标题、状态和改动摘要；详情里有这一条的前后差异、提议人、理由和期限，能采纳或不采纳。只列待决定的和自己决定过的，来源按本人能看到的范围算。
@@ -321,7 +341,8 @@ omem 现在按对象 id 存：结构化消息 `lark_messages` 的主键是 `mess
 | 助手 · 编辑评审设置 | `PUT review-settings` | 交办编码权限 | `settings.assistant.edit` |
 | AI · 修改角色模型 | `PUT agent-role-model` | 全局设置权限 | `settings.ai.edit`，读取模型配置另需 view |
 | 远程 · 查看、导航 | `POST remote/sessions/:id/view`、`POST remote/sessions/:id/navigate` | 观察者先被通用写请求检查拦下 | 按会话所有权或有效授权决定；受托者需匹配的能力，导航需操作授权 |
-| 流程 · 推进实例 | `POST/DELETE items/:id/flow…` | `flows.operate` 和事项归属 | 同前。修改共用流程定义仍限本人 |
+| 流程 · 推进实例 | `POST/DELETE items/:id/flow…` | `flows.operate` 和事项归属 | 同前。改这件事的步骤同样看归属；标了 `fixed` 的阶段要空间的 `flows.edit` |
+| 流程 · 改定义 | `PUT/DELETE flows/:id`、`POST flows/:id/copy`、`POST flows/validate` | 限本人 | 归空间的要那个团队空间的 `flows.edit`（默认给“管理”，个人空间不算），通用的仍限本人；接口自己判断（`src/loops/flows/team/access.ts`）。带插件执行动作的，提交后由本人批准 |
 | 运行 · 取消、重试、删除产物 | `POST runs/:id/cancel`、`POST runs/:id/retry`、`DELETE runs/:id/artifacts/:artifact` | `runs.operate` 和运行范围 | 同前。代码交办、Git 与发布操作另需原权限 |
 | 规则 · 编辑 | `POST/PUT/DELETE rules…` | `rules.edit` | 同前。以本人身份发消息及启用规则的确认仍单独检查 |
 
@@ -554,15 +575,48 @@ connectors:
 
 ### 成员的采集口径（2026-12-23）
 
-设计见 [capture-privacy.md](../context/capture-privacy.md) 第 2 节和 3.5。判断只有一处：`src/adapters/channels/lark/personal/chats.ts` 的 `capturePolicyFor(app, chat, userId)`，本人、成员、机器人在场的群三条路都用它。
+设计见 [capture-privacy.md](../context/capture-privacy.md) 第 2、3 节。每个人（本人和成员同一套）对自己的采集定两件事：**收集**（`skip` 不收 / `store` 只存 / `involved` 与我有关时整理 / `ingest` 都整理）和**范围**（`private` 仅私下 / `mine` 跟着我 / `shared` 可以共享）。
 
-| 谁的采集 | 依据，先命中的算 |
-| --- | --- |
-| 本人 | omem 机器人的私聊恒为 `skip` → 单个会话的设置 → 订阅 → 免打扰 → 按类型 |
-| 成员 | omem 机器人的私聊恒为 `skip` → 免打扰 → 按类型。类型的值是 `users.settings.larkCapture.policies` 盖在实例的 `lark.capture.policies` 上 |
-| 机器人收到的群消息（`bot/group-capture.ts`） | 绑定到团队空间的照旧整群收下并整理；其余按本人的口径，一条消息算一批。`skip` 时 @ 本人的仍收，除非这个会话单独设成 `skip` |
+判断写在两处，三条路（本人、成员、机器人在场的群）和历史回溯都用它们：
 
-- `skip` 的会话在列表阶段就去掉，不请求消息，也不占“最近 30 个”的名额。例外是他自己的关注在看的群，按 `store` 读。
+- `src/kernel/identity/capture/rules.ts`：设置和规则的读写、`captureBook` 求值、没收下的记录。条件用 `src/kernel/base/conditions.ts` 求值，和归档规则同一个函数。
+- `src/adapters/channels/lark/personal/chats.ts` 的 `chatCapture(app, userId)`：飞书会话的事实（类型、名字、免打扰、有没有外部成员、单聊对方）和按类型的默认值。`capturePolicyFor` 是它的简写，只看会话本身。
+
+**先命中的算**，收集和范围各自看：
+
+| 顺序 | 依据 | 存在哪 |
+| --- | --- | --- |
+| 1 | omem 机器人的私聊恒为 `skip` | |
+| 2 | 具体这个会话、文档、知识库页面（连同子页面）、文件夹、知识库的设置，近的先于远的 | `capture_settings` |
+| 3 | 本人的订阅，按 `ingest` | `kv` 的 `lark_subscriptions` |
+| 4 | 他的规则，按 `ord`，取第一条命中又填了这一项的 | `capture_rules` |
+| 5 | 按类型的默认值：先看免打扰，再看类型。成员的 `users.settings.larkCapture.policies` 盖在实例的 `lark.capture.policies` 上 | 设置 |
+
+范围的默认：文档 `shared`，本人的群 `shared`（照旧参与归属判断），其余 `mine`。
+
+机器人收到的群消息（`bot/group-capture.ts`）按本人的口径，一条消息算一批。绑定到团队空间的群是团队的材料，照旧整群收下并整理。
+
+**在哪一步判**：
+
+- **请求之前**：`window()` 用类型、会话、名字、免打扰、外部成员、时间判。怎么算都是“不收”的不请求，也不占“最近 30 个”的名额；排在前面的规则要看内容才知道、又可能收的，先取回来。“工作时间以外”按默认的工作时间口径（中间休息算在上班里），整段都在休息时间就不请求，跨着的把两头裁掉。
+- **取回以后、写任何东西之前**：`of()` 按“内容里的词”“谁说的”和发送时间逐条判。判“不收”的不进材料、不进 `lark_messages`、不交给规则、关注和“有人找你”，别的消息引用它时也不带出原文。游标照常往前走。
+- **机器人在场的群**：事件照常交给规则、关注和回答，只影响存不存、整不整理。群里有人问起时机器人仍能读到那几条（`lark_chat_history`），不记进材料。
+
+按默认值不收的会话有两个例外，**设置和规则说了不收就没有例外**：本人的免打扰群里 @ 他的消息仍收；成员自己的关注在看的群按 `store` 读。
+
+**范围写在材料上**（`src/context/sources/intake/capture-scope.ts`）：`meta.captureScope` 只在他说过时才有，归档（`archive.ts` 的 `prepareArchive`）按它走。
+
+- `private`：新材料插入时就是仅私下；已有的聊天整份（含以前的月份和附件）跟着改。规则只会收紧，去掉规则不会自动放开，由本人在材料页或对这个会话单独设回。
+- `mine`：不参与归属判断，归档规则也不带走。
+- `shared`：一对一私聊和成员的会话因此参与归属判断，走归档角色的 `classify_source`。归过去的那份由他的采集接着往里写；他改回 `mine` 或 `private` 后不再写过去，新消息进他的个人空间。
+- 在材料页改一个聊天的范围，同时记成这个会话的单独设置。日程、妙记和文档的范围在第一次收下时定。
+
+**接口和工具**：`/api/lark/my-capture` 一组（`http/my-capture.ts`）列出和修改自己的设置、规则、排序，列出最近的会话和各自的口径来自哪里，试一条规则会命中哪些会话，列出没收下的。工具 `my_capture` 同样只能看和改这次运行为之工作的人自己的，写操作要是他本人这一轮说的。每次改写都写审计（`capture.setting`、`capture.rule.*`）。
+
+**没收下的记录**在 `material_decisions`：哪个会话或哪条消息编号、按哪条规则、什么时候，不记内容，留 90 天，只在本机。`capture_settings` 和 `capture_rules` 随设备同步，取消和删除都留着行。
+
+其余：
+
 - `involved` 看这一批里有没有他说的话、@ 他，或他参与过的话题。成员参与过的话题记在他的游标 `lark_member_cursor:<用户>:<会话>` 的 `topics` 里，最多 200 个。omem 机器人回答时 @ 他不算。
 - 和 omem 机器人的对话：主机器人按列表里的 `p2p_target_id` 认，其他机器人按那里已有的会话认。
 - `larkCapture.group`、`p2p` 默认关；`docs`、`calendar`、`minutes` 默认开。`GET / PUT /api/lark/chat-policies` 读写自己的 `policies`，`PUT /api/auth/connections/lark/capture` 写其余几项。
@@ -572,9 +626,9 @@ connectors:
 
 ### 文档采集的范围（2026-11-24）
 
-- 每人一份：`users.settings.larkCapture.docs`（成员读不读最近打开的文档；没设过按打开算，和这项出现之前一样）和 `larkDocs`（`skipLibrary`、`exclude`）。本人的总开关仍是 `lark.capture.recentDocs`，不再管成员的。
+- 每人一份：`users.settings.larkCapture.docs`（成员读不读最近打开的文档；没设过按打开算，和这项出现之前一样）、`larkDocs.skipLibrary`，和 `capture_settings` 里收集为 `skip` 的文档、页面、知识库、文件夹（账号页的排除清单，原来存在 `larkDocs.exclude`）。规则也管文档：`docs/lark-doc-filter.ts` 的 `docRules` 先按链接问一次，读回来再按标题和正文问一次，挡下的抛 `LeftOut`，不入库；规则没变就不再读它。本人的总开关仍是 `lark.capture.recentDocs`，不再管成员的。
 - 排除项按链接认：`/docx|docs|doc/<token>` 单篇，`/wiki/<token>` 页面连同子页面（沿父节点往上找），`/wiki/space/<id>` 整个知识库，`/drive/folder/<token>` 文件夹（往下列五层、两千篇，半小时内复用）。个人文档库用 `my_library` 查到的空间 id 认，成员默认跳过，本人默认不跳。
-- 生效范围：最近打开的文档、它们按层数跟随的链接和子页面（`ImportOpts.skip`），以及本人聊天里出现的文档链接。读不到节点信息时不跳过，按原来的方式读或失败。本人让助手读的、规则和监听指定的不受影响；已入库的不删。
+- 生效范围：最近打开的文档、它们按层数跟随的链接和子页面（`ImportOpts.skip`），本人聊天里出现的文档链接，和没读到的文档的重试。读不到节点信息时不跳过，按原来的方式读或失败。本人让助手读的、规则和监听指定的不受影响；已入库的不删。
 - 登录页和账号页的连接链接可带 `capture=docs,group,p2p`：只对这次勾了的功能写入，存在 `kv` 的 `auth_capture:<state>`，授权回来时取一次（`src/kernel/identity/login/login.ts`）。
 
 ### 多用户采集与去重

@@ -1,8 +1,8 @@
 <script setup lang="ts">
 import { computed, ref } from "vue";
-import { post } from "../../../api";
-import { fmtTime, relTime, toast } from "../../../store";
-import { toneClass, type Signal } from "../lib/signals";
+import { post } from "../../../../api";
+import { fmtTime, relTime, toast } from "../../../../store";
+import { toneClass, type Signal } from "../../lib/signals";
 
 /**
  * 一件需求上的提醒：先只有颜色和字，点开是谁给的、为什么、找谁、从什么时候起，和“不对”。

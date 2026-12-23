@@ -1,7 +1,8 @@
 import { existsSync, lstatSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
-import { fetchBranch, fetchBranchAsync, git, resolveRef } from "../../../core/git.ts";
+import { fetchBranch, git, resolveRef } from "../../../core/git.ts";
 import { HttpError } from "../../../core/util.ts";
+import type { Fetch } from "./delegation-remote.ts";
 import type { WorktreeRef } from "./worktree-index.ts";
 
 /**
@@ -25,6 +26,8 @@ export type SyncRequest = {
   /** Fetch from origin first (default true). */
   fetch?: boolean;
 };
+/** A sync as it runs: how to bring origin's branches up to date (delegation-remote.ts), or false to take what is here. */
+export type SyncRun = Omit<SyncRequest, "fetch"> & { fetch: false | Fetch };
 export type SyncStep = { label: string; from: string; to: string; conflicts: string[] };
 export type SyncState = { op: SyncOperation; label: string; conflicts: string[] };
 /** Resolves the listed conflicts in the worktree (the coding Agent): leaves them resolved or not. */
@@ -208,7 +211,7 @@ async function step(path: string, op: SyncMode, target: { ref: string; commit: s
  * origin copy is what `pull` brings in). Returns the steps taken and, when conflicts were left,
  * where it stopped.
  */
-export async function syncWorktree(root: string, wt: WorktreeRef, req: SyncRequest, resolver: Resolver, status: (text: string) => void, holdStash = false) {
+export async function syncWorktree(root: string, wt: WorktreeRef, req: SyncRun, resolver: Resolver, status: (text: string) => void, holdStash = false) {
   const path = wt.path;
   const recovered: SyncStep[] = [];
   const op = syncInProgress(path);
@@ -218,7 +221,7 @@ export async function syncWorktree(root: string, wt: WorktreeRef, req: SyncReque
     const from = head(path), conflicts: string[] = [];
     const stopped = await finishSync(path, label, resolver, conflicts);
     recovered.push({ label, from, to: head(path), conflicts });
-    if (stopped) return { steps: recovered, stopped, stashed: hasSyncStash(path), remaining: req };
+    if (stopped) return { steps: recovered, stopped, stashed: hasSyncStash(path), remaining: { ...req, fetch: !!req.fetch } };
   }
   // Work already in the worktree (a later round) waits in the stash while Git merges or rebases.
   const retained = hasSyncStash(path);
@@ -304,13 +307,13 @@ export function behindOrigin(root: string, wt: WorktreeRef): boolean {
   return !!remote && !git(wt.path, ["merge-base", "--is-ancestor", remote.commit, head(wt.path)]).ok;
 }
 
-async function syncSteps(root: string, wt: WorktreeRef, req: SyncRequest, resolver: Resolver, status: (text: string) => void) {
+async function syncSteps(root: string, wt: WorktreeRef, req: SyncRun, resolver: Resolver, status: (text: string) => void) {
   const steps: SyncStep[] = [];
   const mode: SyncMode = req.mode ?? "merge";
   const path = wt.path;
-  if (req.fetch !== false) {
+  if (req.fetch) {
     for (const name of new Set([req.pull ? wt.targetBranch : null, req.onto].filter((x): x is string => !!x))) {
-      const f = await fetchBranchAsync(root, name);
+      const f = await req.fetch(root, name);
       if (!f.ok && name === req.onto && git(root, ["remote", "get-url", "origin"]).ok) throw new HttpError(409, `更新基准分支 ${name} 失败：${f.stderr.trim().slice(0, 300)}`);
       if (!f.ok) status(`没能从 origin 拉取 ${name}：${f.stderr.trim().slice(0, 200)}（按本地已有的版本继续）`);
     }

@@ -14,12 +14,20 @@ import { createRun, runUser, type RunContext } from "../../../kernel/agent/run/r
 import { agent, quietOf } from "../../../kernel/agent/jobs/role.ts";
 import { moduleEnabled } from "../../../kernel/modules/switch.ts";
 import { syncLintPages } from "../upkeep.ts";
+import { draftOutlineTask, OUTLINE_TOOLS, plannerAI, planSections, skippedText } from "../outline/planning.ts";
+import type { PlannedPage, Skipped } from "../outline/schema.ts";
+import { isNewWiki } from "../outline/state.ts";
 
 // --------------------------------------------------------------------- wiki
 
 export async function planWiki(ctx: RunContext) {
   const spaceId = ctx.run.spaceId!;
-  const { focus, autoWrite = true, readSpaces, sourceIds } = ctx.run.input as { focus?: string; autoWrite?: boolean; readSpaces?: string[]; sourceIds?: string[] };
+  const input = ctx.run.input as { focus?: string; autoWrite?: boolean; readSpaces?: string[]; sourceIds?: string[]; outline?: boolean; planned?: PlannedPage[] };
+  const { autoWrite = true, readSpaces, planned } = input;
+  // 新空间，或者人要求整理出提纲：这次只交一份收录提纲的提议（outline/proposal.ts），不规划页面。
+  const isNew = isNewWiki(ctx.app, spaceId), drafting = isNew || input.outline === true;
+  // 提纲说的是整个空间：补写几份重点文档时遇到新空间，也看全部材料，不照只说那几份的要求。
+  const { focus, sourceIds } = drafting && input.sourceIds?.length ? {} : input;
   const { userId, readSpaces: sources, indexes } = await prepareWikiReading(ctx, readSpaces ?? [spaceId], sourceIds);
   const existing = listPages(ctx.app, spaceId);
   const relatedPages = runReadScope(ctx.app, ctx.run.id, relatedIds(ctx.app, spaceId))
@@ -42,8 +50,11 @@ export async function planWiki(ctx: RunContext) {
     "wiki-planner",
     spaceId,
     [
-      kindBrief(spaceId),
-      focus ? `本人的要求：${focus}` : "为这个空间规划完整的 Wiki。",
+      ...(drafting ? [draftOutlineTask(isNew, focus)] : [
+        kindBrief(spaceId),
+        focus ? `本人的要求：${focus}` : "为这个空间规划完整的 Wiki。",
+        planSections(ctx.app, spaceId, planned),
+      ]),
       indexes.synced.length ? `规划前已同步这些代码空间的索引：${indexes.synced.join("、")}。` : "",
       indexes.notes.join("\n"),
       relatedPages.length ? `相关空间已有的页面（同一主题已经写过的，计划里写明链接过去还是在本空间写）：\n${relatedPages.join("\n\n")}` : "",
@@ -55,9 +66,15 @@ export async function planWiki(ctx: RunContext) {
     ].filter(Boolean).join("\n\n"),
     [spaceId],
     sources,
+    drafting ? OUTLINE_TOOLS.denyTools : undefined,
+    { ...(drafting && { addTools: OUTLINE_TOOLS.addTools }), ...plannerAI(ctx.app, ctx.run, userId) },
   );
   const plan = (one<{ output: string }>(ctx.app.db, "select output from runs where id = ?", ctx.run.id)?.output ?? "{}");
-  const submitted = json<{ plan?: PageBrief[] }>(plan, {}).plan;
+  const { plan: submitted, skipped, outline } = json<{ plan?: PageBrief[]; skipped?: Skipped[]; outline?: string }>(plan, {});
+  if (drafting) {
+    if (!outline) throw new Error("规划没有提交收录提纲（submit_outline）");
+    return { summary: r.text.trim(), pages: 0, ...(indexes.synced.length ? { synced: indexes.synced } : {}) };
+  }
   // An empty plan is an answer too (the pages there are enough, or it only moved some); no plan at all is not.
   // Asked to touch up a page or two, the planner does it itself and has nothing to plan: its writes are the result.
   const wrote = !submitted && !!one(ctx.app.db, "select 1 from run_events where run_id = ? and type = 'tool-write' and json_extract(data, '$.name') in ('write_page', 'move_page') limit 1", ctx.run.id);
@@ -73,10 +90,10 @@ export async function planWiki(ctx: RunContext) {
     const { startGeneration } = await import("../verify.ts");
     startGeneration(ctx.app, { id: ctx.run.id, spaceId, userId, planRunId: ctx.run.id, notes: indexes.notes, writes });
   }
-  return { summary: r.text.trim(), pages: pages.length, ...(indexes.synced.length ? { synced: indexes.synced } : {}) };
+  return { summary: [r.text.trim(), skippedText(skipped)].filter(Boolean).join("\n\n"), pages: pages.length, ...(indexes.synced.length ? { synced: indexes.synced } : {}) };
 }
 
-export type PageBrief = { slug: string; title: string; kind: string; question: string; outline: string; entry_points: string[]; section?: string; overlap?: { pages: string[]; decision: string; reason: string } };
+export type PageBrief = { slug: string; title: string; kind: string; question: string; outline: string; entry_points: string[]; section?: string; who?: string; overlap?: { pages: string[]; decision: string; reason: string } };
 
 // The writer writes, the wiki-checker role checks before the page is saved, the writer revises (wiki/verify.ts).
 export async function writeWiki(ctx: RunContext) {

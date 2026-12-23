@@ -13,6 +13,7 @@ import { roundText, workTitle } from "../tasks/code-tasks.ts";
 import { createRun, getRun, runUser, setRunOutput, type Run } from "../../../kernel/agent/run/runs.ts";
 import { reviewCardLinks } from "./review-card.ts";
 import { confirmDestination } from "../branch/code-branch.ts";
+import { ownGit, pushHint, requirePushLogins } from "../branch/delegation-remote.ts";
 import { type Out, roundOf, currentPoints, designDigestOf } from "./context.ts";
 
 export const guardReviewAnswer = reviewAnswerGuard(longTaskForRun);
@@ -204,7 +205,7 @@ export function askDone(app: App, run: Run, chain: CodeChain | null, d: { title:
   const hint = labels[0] === FIX
     ? `点“${FIX}”就改默认要改的这 ${toFix.length || "几"} 个问题；可以在输入框补充要求（也会一起改）。要逐个挑选，在网页上的“概览”里选。`
     : branch
-    ? `改动已经按提交在工作分支上；${confirmDestination(app, run.id)}，归还工作区。要压缩提交、改分支名或先在仓库目录检出验证，在网页的运行页操作。`
+    ? `改动已经按提交在工作分支上；${confirmDestination(app, run.id)}，归还工作区。要压缩提交、改分支名或先在仓库目录检出验证，在网页的运行页操作。${labels[0] === CONFIRM ? pushHint(app, run.id) : ""}`
     : "改动在独立的工作区里，应用后成为仓库里未提交的修改。";
   // The most serious problems as a table: a line each, no file paths (where each is, and the rest, is on the web page).
   const view: ViewComponent[] | null = toFix.length
@@ -231,10 +232,16 @@ export function askConfirm(app: App, run: Run, chain: CodeChain | null, title: s
   return createAsk(app, {
     ...reviewAddress(app, run),
     ...(chain ? { conversationId: reportConversation(app, chain) } : {}),
-    question: `**${title}**\n\n${reviewCardLinks(app, run)}\n\n${digest}\n\n${branch ? `改动已经按修改项提交在工作分支上；${confirmDestination(app, run.id)}，归还工作区。还要改就直接说，或在网页上加修改项。` : "改动在独立的工作区里，应用后成为仓库里未提交的修改。"}`,
+    question: `**${title}**\n\n${reviewCardLinks(app, run)}\n\n${digest}\n\n${branch ? `改动已经按修改项提交在工作分支上；${confirmDestination(app, run.id)}，归还工作区。还要改就直接说，或在网页上加修改项。${pushHint(app, run.id)}` : "改动在独立的工作区里，应用后成为仓库里未提交的修改。"}`,
     options: labels.map((label) => ({ label })),
     context: { handler: "review-done", codeRunId: run.id, labels, ...(held ? { held } : {}) },
   });
+}
+
+/** A confirmation that cannot push yet (the initiator's Git login is missing) is refused with what to do, and the card stays to be clicked again. */
+export function guardDoneAnswer(app: App, ctx: Record<string, unknown>, answer: Ask) {
+  const { codeRunId, labels } = ctx as { codeRunId: string; labels: string[] };
+  if (answer.choice !== null && labels[answer.choice] === CONFIRM) requirePushLogins(app, codeRunId);
 }
 
 export async function onDoneAnswer(app: App, ask: Ask, ctx: { codeRunId: string; labels: string[] }) {
@@ -267,7 +274,7 @@ export async function onDoneAnswer(app: App, ask: Ask, ctx: { codeRunId: string;
         return;
       }
       const res = await applyCodeRun(app, run.id) as { pushed?: { branch: string }[]; notes?: string[] };
-      if (picked === CONFIRM) done([res.pushed?.length ? `已推送到 ${[...new Set(res.pushed.map((p) => p.branch))].join("、")}，工作区已归还。` : "已确认，工作区已归还，分支保留。", ...(res.notes ?? [])].join("\n"), `已确认并推送：${name}`);
+      if (picked === CONFIRM) done([res.pushed?.length ? `已${ownGit(app, run.id)}推送到 ${[...new Set(res.pushed.map((p) => p.branch))].join("、")}，工作区已归还。` : "已确认，工作区已归还，分支保留。", ...(res.notes ?? [])].join("\n"), `已确认并推送：${name}`);
       else done("已应用：改动成为仓库工作区里未提交的修改，请在仓库里检查后提交。", `已应用到仓库：${name}`);
       if (picked === CONFIRM && res.pushed?.length) {
         const { checkGitSignalsAfterPush } = await import("../../flows/signals.ts");

@@ -40,8 +40,11 @@ export interface UserSettings {
    * the switches existed). `policies`: what their chats of a kind do, over the installation's `lark.capture.policies`.
    */
   larkCapture?: { group?: boolean; p2p?: boolean; docs?: boolean; calendar?: boolean; minutes?: boolean; policies?: Partial<Record<"p2p" | "bot" | "group" | "topic" | "muted", import("./config.ts").CapturePolicy>> };
-  /** 成员自己的推送和每日事项卡开关，以及团队线问进度的免打扰时段、能不能在群里 @ 他（不设就是能）。 */
-  assist?: { push?: boolean; today?: boolean; quietStart?: number; quietEnd?: number; groupAsk?: boolean };
+  /**
+   * 成员自己的推送和每日事项卡开关，团队线问进度的免打扰时段、能不能在群里 @ 他（不设就是能），
+   * 能不能用他的身份把机器人拉进需求群（不设就是不能）。
+   */
+  assist?: { push?: boolean; today?: boolean; quietStart?: number; quietEnd?: number; groupAsk?: boolean; joinGroups?: boolean };
   memberAi?: import("../kernel/agent/accounts/member-ai.ts").MemberAi;
 }
 export type User = {

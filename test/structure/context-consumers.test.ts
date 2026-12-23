@@ -15,7 +15,7 @@ import type { ConsumerDeclaration, ContextDeclaration } from "../../src/kernel/m
 const loops = ["chat", "intake", "coding", "flows", "rules", "situations", "mentions", "supervise", "studies", "designs", "uidesign", "mocks", "learn", "insights", "improve"];
 const context = ["sources", "wiki", "memory", "skills", "work", "search", "profiles", "items", "metrics"];
 const directories = [...loops.map(name => `loops/${name}`), ...context.map(name => `context/${name}`), "adapters/channels/lark"];
-const kinds = ["sources", "chats", "pages", "definitions", "people", "memory", "metrics", "search", "items", "lines", "work", "asks", "flows", "requirements", "skills", "agents", "cases", "repo-lessons"];
+const kinds = ["sources", "chats", "pages", "definitions", "people", "memory", "metrics", "search", "items", "lines", "work", "asks", "flows", "requirements", "skills", "agents", "cases", "repo-lessons", "answers"];
 // 流程和界面设计按目录大小拆开；飞书消费者和定时、运行清单放一起。
 const subdirectory: Record<string, string> = { "loops/flows": "context/", "loops/uidesign": "module/", "adapters/channels/lark": "module/" };
 const root = new URL("../../", import.meta.url);
@@ -42,7 +42,7 @@ describe("context 消费者声明", () => {
     expect([...covered].filter(role => !(roleNames as readonly string[]).includes(role))).toEqual([]);
   });
 
-  it("每个读写引用只使用共同约定的十八个种类，运行种类真实存在", () => {
+  it("每个读写引用只使用共同约定的十九个种类，运行种类真实存在", () => {
     const knownRuns = new Set<string>([...runKinds, ...moduleList.flatMap(m => Object.keys(m.runKinds ?? {}))]);
     const unknown: string[] = [];
     for (const c of all) {

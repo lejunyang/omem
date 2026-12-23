@@ -1,4 +1,4 @@
-import { type RouteRule, g, s, cap } from "./rule.ts";
+import { type RouteRule, g, s, cap, AGENTS } from "./rule.ts";
 
 export const workRoutes: Record<string, RouteRule> = {
   // items and requirements (the handlers check whose item it is)
@@ -20,6 +20,14 @@ export const workRoutes: Record<string, RouteRule> = {
   "PUT /api/work/routine": "owner",
   "GET /api/me/assist": "self",
   "PUT /api/me/assist": "self",
+  // 回答方式 (src/kernel/agent/http/answers.ts): the two lists are read by every picker; changing them is managing agents.
+  "GET /api/answers": "self",
+  "GET /api/answers/:kind/:id": "self",
+  "PUT /api/answers/:kind/:id": AGENTS,
+  "DELETE /api/answers/:kind/:id": AGENTS,
+  "GET /api/answers/:kind/:id/history": AGENTS,
+  "GET /api/me/answers": "self",
+  "PUT /api/me/answers": "self",
   // The item page, its expiry and the sync of external items are the items module's (src/context/items/module/http.ts).
   "POST /api/items/:id/writeback": g("connector.use"),
   "GET /api/items/:id/objects": "self",

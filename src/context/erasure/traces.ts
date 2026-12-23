@@ -1,0 +1,230 @@
+import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
+import { join } from "node:path";
+import { gunzipSync } from "node:zlib";
+import type { SQLInputValue } from "node:sqlite";
+import type { App } from "../../core/app.ts";
+import { all, one, run, withinTx } from "../../core/db.ts";
+import { json, now } from "../../core/util.ts";
+import { upsertSource } from "../sources/store.ts";
+import { onlyAbout } from "./cited.ts";
+import type { Hold } from "./held.ts";
+import { blankStored, REMOVED, type Passages } from "./passages.ts";
+
+/**
+ * Going through what was recorded along the way (what a run read and said, what a judgement was shown, a card, a
+ * notification) for pieces of what was deleted. A page of rows at a time, each in a transaction with where it got to
+ * (`erasures.sweep`), so that it goes on after a restart and never holds the main thread for long.
+ *
+ * Whose a row is decides how it is read. Of the people the material belonged to: any passage of it. Of a run known to
+ * have read it: short ones too. Of nobody said: only what nobody else has a copy of. Someone else's is left alone.
+ */
+type Trace = {
+  table: string; key: string[]; text: string[];
+  /** SQL for whose it is, and the column with its run. */
+  user?: string; run?: string;
+  /** When it was written: earlier than the material, it cannot have any of it. */
+  at?: string;
+  /** What stands for the whole column when any of it was found: an excerpt made for this one record. */
+  whole?: boolean;
+};
+const TRACES: Trace[] = [
+  { table: "decisions", key: ["id"], text: ["material"], run: "ref", at: "at", whole: true },
+  { table: "messages", key: ["id"], text: ["text", "meta"], user: "(select c.user_id from conversations c where c.id = t.conversation_id)", run: "run_id", at: "created_at" },
+  { table: "conversations", key: ["id"], text: ["title", "summary"], user: "t.user_id", at: "updated_at" },
+  { table: "notifications", key: ["id"], text: ["title", "body", "context"], user: "t.user_id", at: "at" },
+  { table: "asks", key: ["id"], text: ["question", "options", "args", "context", "answer", "result", "value", "draft"], user: "t.user_id", run: "run_id", at: "created_at" },
+  { table: "proposals", key: ["kind", "id"], text: ["title", "change", "evidence", "decision"], at: "created_at" },
+  { table: "shares", key: ["id"], text: ["title", "items"], user: "t.user_id", run: "run_id", at: "created_at" },
+  { table: "source_moves", key: ["id"], text: ["reason", "detail"], at: "at" },
+  { table: "item_events", key: ["id"], text: ["text"], user: "(select i.user_id from items i where i.id = t.item_id)", run: "run_id", at: "at" },
+  { table: "item_checks", key: ["item_id"], text: ["findings"], at: "checked_at" },
+  { table: "item_chat_follow", key: ["item_id", "chat_id"], text: ["clues", "evidence"], at: "updated_at" },
+  { table: "item_change_steps", key: ["id"], text: ["step", "done_when", "waiting_for", "result"], run: "run_id", at: "updated_at" },
+  { table: "item_stage_log", key: ["id"], text: ["note", "event"], run: "run_id", at: "at" },
+  { table: "memory_rejections", key: ["id"], text: ["content"], run: "run_id", at: "at" },
+  { table: "shadow_writes", key: ["id"], text: ["args"], run: "run_id", at: "at" },
+  { table: "search_log", key: ["id"], text: ["query"], user: "t.user_id", run: "run_id", at: "at" },
+  { table: "distill_leads", key: ["id"], text: ["object", "note", "outcome"], run: "run_id", at: "created_at" },
+  { table: "data_queries", key: ["id"], text: ["question", "definition", "result"], run: "run_id", at: "at" },
+  { table: "profile_proposals", key: ["id"], text: ["title", "body", "reason"], run: "run_id", at: "created_at" },
+  { table: "page_corrections", key: ["id"], text: ["wrong", "right"], at: "at" },
+  { table: "quality_audits", key: ["id"], text: ["findings", "why"], run: "audit_run", at: "at" },
+  { table: "reply_samples", key: ["id"], text: ["ask", "what", "draft", "final", "reason", "owner_reply", "note", "checked"], run: "id", at: "created_at" },
+  { table: "reply_tasks", key: ["id"], text: ["title", "topics", "note"], run: "run_id", at: "updated_at" },
+  { table: "reply_outcomes", key: ["run_id"], text: ["evidence", "revised_why", "checked_why", "missing"], run: "run_id", at: "at" },
+  { table: "rule_firings", key: ["id"], text: ["summary", "reason", "results"], at: "at" },
+  { table: "handled_messages", key: ["channel", "message_id"], text: ["reason"], run: "run_id", at: "at" },
+  { table: "situation_instances", key: ["id"], text: ["title", "current", "summary"], user: "t.user_id" },
+  { table: "situation_marks", key: ["seq"], text: ["data"], run: "run_id", at: "at" },
+  { table: "situation_feedback", key: ["seq"], text: ["text"], run: "run_id" },
+  { table: "listen_problems", key: ["id"], text: ["title", "known", "awaiting", "done_when", "conclusion"], run: "run_id", at: "updated_at" },
+  { table: "long_tasks", key: ["id"], text: ["goal", "brief", "supplements", "notes"], user: "t.user_id", at: "updated_at" },
+  { table: "agent_work_tasks", key: ["id"], text: ["title", "goal", "accept", "report", "verdict", "attempts"], run: "run_id", at: "updated_at" },
+  { table: "pair_looks", key: ["id"], text: ["signals", "text", "suggestion", "basis"], run: "run_id", at: "at" },
+  { table: "pair_checks", key: ["id"], text: ["gap", "basis"], run: "run_id", at: "at" },
+  { table: "pair_notes", key: ["id"], text: ["why"], run: "run_id", at: "at" },
+  { table: "card_interactions", key: ["id"], text: ["payload"], run: "run_id", at: "created_at" },
+  { table: "ui_pages", key: ["id", "version"], text: ["title", "html"], user: "t.user_id", run: "run_id", at: "created_at" },
+  { table: "ui_views", key: ["id"], text: ["title", "components"], user: "t.user_id", run: "run_id", at: "created_at" },
+  { table: "plugin_events", key: ["seq"], text: ["body"], user: "t.user_id", at: "at" },
+  { table: "plugin_blocks", key: ["id"], text: ["data", "answers", "result"], user: "t.user_id", run: "run_id", at: "updated_at" },
+  { table: "eval_cases", key: ["id"], text: ["title", "question", "context", "original", "reference", "rubric", "materials", "turns"], user: "t.user_id", run: "base_run_id", at: "updated_at" },
+  { table: "eval_results", key: ["id"], text: ["answer", "points", "misses"], run: "run_id", at: "at" },
+  { table: "replays", key: ["id"], text: ["checks", "verdict"], run: "base_run_id", at: "at" },
+  { table: "web_research_tasks", key: ["id"], text: ["question"], user: "t.user_id", run: "run_id", at: "created_at" },
+  { table: "fed_outbox", key: ["id"], text: ["args"], run: "run_id", at: "created_at" },
+  { table: "incidents", key: ["id"], text: ["message", "detail"], user: "t.user_id", run: "run_id", at: "last_at" },
+  { table: "kv", key: ["key"], text: ["value"] },
+  // The reminders on a requirement (items/tracking/signals/): what they go by may repeat a blocker noted from anyone's chat, so nobody's is said. The next round works them out again from what is left.
+  { table: "item_signals", key: ["item_id"], text: ["signals", "judged"], at: "updated_at" },
+  { table: "signal_feedback", key: ["id"], text: ["facts"], at: "at" },
+  { table: "flow_objects", key: ["id"], text: ["signals"], at: "updated_at" },
+];
+
+/** Where a sweep has got to. `step`: 0 the runs, then TRACES in order, then the transcripts, then the files. */
+export type Sweep = { step: number; after: SQLInputValue[] | null; since: string; found: Record<string, number> };
+export const newSweep = (since: string, found: Record<string, number> = {}): Sweep => ({ step: 0, after: null, since, found });
+
+export type SweepContext = {
+  erasureId: string; hold: Hold; all: Passages; sole: Passages;
+  /** Whose the materials were; null: a team's, so anyone's records may have them. */
+  people: ReadonlySet<string> | null;
+  /** The materials, by id; true: deleted whole. */
+  sources: ReadonlyMap<string, boolean>;
+  related: Set<string>;
+};
+
+/** Few at a time: a run's events can be megabytes. */
+const RUNS = 5, ROWS = 100;
+/** One page. Returns null when there is nothing left to go through. */
+export function sweepPage(app: App, c: SweepContext, s: Sweep): Sweep | null {
+  const next = withinTx(app.db, () => {
+    const to = s.step === 0 ? runsPage(app, c, s) : s.step <= TRACES.length ? tablePage(app, c, s, TRACES[s.step - 1])
+      : s.step === TRACES.length + 1 ? transcriptsPage(app, c, s) : null;
+    if (to) run(app.db, "update erasures set sweep = ?, updated_at = ? where id = ?", JSON.stringify(to), now(), c.erasureId);
+    return to;
+  });
+  if (!next) sweepFiles(app, c, s);
+  return next;
+}
+const onward = (s: Sweep, after: SQLInputValue[] | null): Sweep => ({ ...s, step: after ? s.step : s.step + 1, after });
+const count = (s: Sweep, table: string) => { s.found[table] = (s.found[table] ?? 0) + 1; };
+
+/** Whether a text names one of the materials by id. */
+function names(c: SweepContext, text: string) {
+  for (const m of text.matchAll(/\bs[0-9a-z]{19}\b|\bsrc:([A-Za-z0-9_-]+)/g)) if (c.sources.has(m[1] ?? m[0])) return true;
+  return false;
+}
+type RunRow = { id: string; user_id: string | null; title: string | null; input: string | null; output: string | null; error: string | null; parent_id: string | null; created_at: string };
+
+function runsPage(app: App, c: SweepContext, s: Sweep): Sweep {
+  const rows = all<RunRow>(app.db, `select id, user_id, title, input, output, error, parent_id, created_at from runs
+    where created_at >= ? ${s.after ? "and (created_at, id) > (?, ?)" : ""} order by created_at, id limit ${RUNS}`, s.since, ...(s.after ?? []));
+  for (const r of rows) {
+    const mine = !c.people || c.people.has(r.user_id ?? "");
+    const events = all<{ seq: number; type: string; data: string }>(app.db, `select seq, type, data from run_events where run_id = ? ${mine ? "" : "and type in ('source-read', 'source-batch')"} order by seq`, r.id);
+    const related = c.related.has(r.id) || !!r.parent_id && c.related.has(r.parent_id) || names(c, r.input ?? "") || events.some((e) => names(c, e.data));
+    if (!related && !mine) continue;
+    if (related && !c.related.has(r.id)) {
+      c.related.add(r.id);
+      run(app.db, `insert into erasure_items(erasure_id, kind, ref, class, state, updated_at) values(?, 'run', ?, 'trace', 'hidden', ?)`, c.erasureId, r.id, now());
+    }
+    const only = onlyAbout(r.input ?? "", (id) => c.sources.get(id) === true);
+    const passages = related || c.people ? c.all : c.sole;
+    const clean = (v: string | null) => (v === null || v === "" ? null : only ? blankStored(v) : passages.scrubStored(v, related));
+    let hit = false;
+    for (const e of mine ? events : all<{ seq: number; type: string; data: string }>(app.db, "select seq, type, data from run_events where run_id = ? order by seq", r.id)) {
+      if (e.type === "prompt") { if (keptPrompts(app, c, e.data, related || only)) hit = true; }
+      const data = clean(e.data);
+      if (data !== null && data !== e.data && c.hold.patch("run_events", [{ run_id: r.id, seq: e.seq }], { data })) hit = true;
+    }
+    const patch = Object.fromEntries((["title", "input", "output", "error"] as const).flatMap((k) => { const v = k === "title" && only ? REMOVED : clean(r[k]); return v === null || v === r[k] ? [] : [[k, v]]; }));
+    if (Object.keys(patch).length && c.hold.patch("runs", [{ id: r.id }], patch)) hit = true;
+    if (related) scratch(app, c, join("runs", r.id));
+    if (hit) count(s, "runs");
+  }
+  const last = rows.at(-1);
+  return onward(s, rows.length < RUNS || !last ? null : [last.created_at, last.id]);
+}
+
+function tablePage(app: App, c: SweepContext, s: Sweep, t: Trace): Sweep {
+  const keys = t.key.map((k) => `t.${k}`).join(", ");
+  const where = [...(t.at ? [`t.${t.at} >= ?`] : []), ...(s.after ? [`(${keys}) > (${t.key.map(() => "?").join(", ")})`] : [])];
+  const rows = all<Record<string, SQLInputValue>>(app.db, `select ${keys}, ${t.text.map((x) => `t."${x}"`).join(", ")}, ${t.user ?? "null"} user_, ${t.run ? `t.${t.run}` : "null"} run_ from ${t.table} t
+    ${where.length ? `where ${where.join(" and ")}` : ""} order by ${keys} limit ${ROWS}`, ...(t.at ? [s.since] : []), ...(s.after ?? []));
+  for (const r of rows) {
+    const related = typeof r.run_ === "string" && c.related.has(r.run_);
+    const owned = t.user && typeof r.user_ === "string";
+    if (!related && owned && c.people && !c.people.has(r.user_ as string)) continue;
+    const passages = related || owned && c.people ? c.all : c.sole;
+    const patch: Record<string, string> = {};
+    for (const x of t.text) {
+      const v = r[x];
+      if (typeof v !== "string" || !v) continue;
+      const next = passages.scrubStored(v, related);
+      if (next !== null) patch[x] = t.whole ? JSON.stringify(REMOVED) : next;
+    }
+    if (Object.keys(patch).length && c.hold.patch(t.table, [Object.fromEntries(t.key.map((k) => [k, r[k]]))], patch)) count(s, t.table);
+  }
+  const last = rows.at(-1);
+  return onward(s, rows.length < ROWS || !last ? null : t.key.map((k) => last[k]));
+}
+
+/** What was said to the assistant and by it, kept as materials line by line: a line keeps its place. */
+function transcriptsPage(app: App, c: SweepContext, s: Sweep): Sweep {
+  const rows = all<{ id: string; space_id: string; uri: string; title: string; mime: string | null; meta: string; text: string; owner_id: string | null }>(app.db,
+    `select s.id, s.space_id, s.uri, s.title, s.mime, s.meta, s.text, p.owner_id from sources s left join spaces p on p.id = s.space_id
+      where s.kind = 'conversation' and s.deleted_at is null and s.updated_at >= ? ${s.after ? "and s.id > ?" : ""} order by s.id limit 20`, s.since, ...(s.after ?? []));
+  for (const r of rows) {
+    const mine = !c.people || !!r.owner_id && c.people.has(r.owner_id), read = names(c, r.text);
+    if (!mine && !read) continue;
+    const was = r.text.split("\n"), lines = was.map((l) => c.all.scrub(l, read) ?? l), title = c.all.scrub(r.title, read) ?? r.title;
+    const changed = lines.flatMap((l, i): [number, string, string][] => (l === was[i] ? [] : [[i + 1, was[i], l]]));
+    if (!changed.length && title === r.title) continue;
+    c.hold.lines(r.id, changed);
+    c.hold.patch("sources", [{ id: r.id }], { title });
+    upsertSource(app, { spaceId: r.space_id, kind: "conversation", uri: r.uri, title, mime: r.mime, meta: json(r.meta, {}), text: lines.join("\n") });
+    count(s, "transcripts");
+  }
+  return onward(s, rows.length < 20 ? null : [rows.at(-1)!.id]);
+}
+
+// ---- files ---------------------------------------------------------------------------
+
+/** What a turn was sent, kept by its hash (kernel/agent/prompt/prompt-log.ts): the whole file goes, the page says it was not kept. */
+function keptPrompts(app: App, c: SweepContext, data: string, close: boolean) {
+  let hit = false;
+  for (const hash of Object.values(json<{ kept?: Record<string, string> }>(data, {}).kept ?? {})) {
+    if (typeof hash !== "string" || !/^[0-9a-f]{32}$/.test(hash)) continue;
+    const path = join("prompt-log", hash.slice(0, 2), `${hash}.gz`), full = join(app.home, path);
+    if (!existsSync(full) || !c.all.find(gunzipSync(readFileSync(full)).toString("utf8"), close).length) continue;
+    c.hold.file(path);
+    hit = true;
+  }
+  return hit;
+}
+
+const MAX_FILE = 8 * 1024 * 1024;
+/** The files under a directory of the data directory with any of it in them. */
+function scratch(app: App, c: SweepContext, dir: string, passages = c.all, close = true): number {
+  const root = join(app.home, dir);
+  if (!existsSync(root)) return 0;
+  let n = 0;
+  for (const e of readdirSync(root, { withFileTypes: true })) {
+    const path = join(dir, e.name);
+    if (e.isDirectory()) { if (e.name !== ".git" && e.name !== "node_modules") n += scratch(app, c, path, passages, close); continue; }
+    if (!e.isFile() || statSync(join(app.home, path)).size > MAX_FILE) continue;
+    const text = readFileSync(join(app.home, path), "utf8");
+    if (text.includes("\u0000") || !passages.find(text, close).length) continue;
+    c.hold.file(path);
+    n++;
+  }
+  return n;
+}
+/** Evidence frozen for the evaluation set (loops/improve/evals/frozen.ts) is a copy of the material on disk. */
+function sweepFiles(app: App, c: SweepContext, s: Sweep) {
+  const n = scratch(app, c, "evals", c.sole, false);
+  if (n) s.found.files = (s.found.files ?? 0) + n;
+}
+
+export const sweepOf = (app: App, erasureId: string): Sweep | null => json<Sweep | null>(one<{ sweep: string | null }>(app.db, "select sweep from erasures where id = ?", erasureId)?.sweep ?? null, null);

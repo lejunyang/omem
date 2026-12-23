@@ -32,7 +32,7 @@ export function pluginCommands(program: Command, open: () => App, presetExists?:
     });
   plugin
     .command("pack")
-    .description("把空间、档案、技能、规则、流程和 MCP 打成场景包；空间只带结构，不带内容。不导出 MCP 密钥值。扫描文本中的已存密钥和用户目录绝对路径，命中时拒绝写入；用户目录路径可用 --allow <file> 逐文件放行，已存密钥不能放行。带脚本或转发的规则不打包")
+    .description("把空间、档案、技能、规则、流程、MCP、回答方式和收录提纲打成场景包；空间只带结构，不带内容。不导出 MCP 密钥值。扫描文本中的已存密钥和用户目录绝对路径，命中时拒绝写入；用户目录路径可用 --allow <file> 逐文件放行，已存密钥不能放行。带脚本或转发的规则不打包")
     .requiredOption("--id <id>", "插件 id")
     .requiredOption("--name <名字>", "场景包名称")
     .option("--description <说明>", "说明")
@@ -41,6 +41,8 @@ export function pluginCommands(program: Command, open: () => App, presetExists?:
     .option("--rules <r1,r2>", "规则 id")
     .option("--flows <f1,f2>", "流程 id（流程页上的定义）")
     .option("--mcp <m1,m2>", "MCP 服务")
+    .option("--answers <a,b>", "回答方式，写 audiences/<id> 或 templates/<id>（只限改过或新增的）")
+    .option("--outlines <s1,s2>", "空间 id：把这些空间的收录提纲各打成一套")
     .option("--space <id>", "空间 id，可重复；不含个人或代码仓库空间", (v: string, all: string[]) => [...all, v], [])
     .option("--preset <id>", "引用内置预设（安装不应用）")
     .option("--requires-modules <a,b>", "所需模块 ID；在接收端只提示未启用的依赖")
@@ -53,7 +55,7 @@ export function pluginCommands(program: Command, open: () => App, presetExists?:
       const { loadPlugins } = await import("../plugins/registry.ts");
       const app = open();
       await loadPlugins(app);
-      const r = packPlugin(app, { ...o, spaces: o.space, agents: list(o.agents), skills: list(o.skills), rules: list(o.rules), flows: list(o.flows), mcp: list(o.mcp),
+      const r = packPlugin(app, { ...o, spaces: o.space, agents: list(o.agents), skills: list(o.skills), rules: list(o.rules), flows: list(o.flows), mcp: list(o.mcp), answers: list(o.answers), outlines: list(o.outlines),
         presetId: o.preset, requireModules: list(o.requiresModules), requireContext: list(o.requiresContext) }, presetExists);
       console.log(`已写入 ${r.dir}`);
       for (const warning of r.warnings) console.log(`提醒：${warning}`);

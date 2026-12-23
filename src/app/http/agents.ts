@@ -22,8 +22,8 @@ import { moduleEnabled } from "../../kernel/modules/switch.ts";
 
 export function registerAgentSpecRoutes(server: FastifyInstance, app: App) {
   // ----------------------------------------------------------- agents & skills
-  const memberSpec = ({ name, description, status, group, agent, model, effort }: ReturnType<typeof readAgentSpec>) =>
-    ({ name, description, status, group, agent, model, effort });
+  const memberSpec = ({ name, description, status, group, agent, model, effort, template }: ReturnType<typeof readAgentSpec>) =>
+    ({ name, description, status, group, agent, model, effort, template });
   server.get("/api/agents", async req => {
     const specs = listAgentSpecs(app, { includeDrafts: true });
     const manage = can(app, who(req), "agents.manage");

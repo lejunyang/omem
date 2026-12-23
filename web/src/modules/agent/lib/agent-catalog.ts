@@ -17,7 +17,7 @@ import { state, toast } from "../../../store";
  * reset / merge when the source changes) and skills. A profile shows who it is (a form, or the
  * raw file), what it has learned and how it is evolving.
  */
-export type Spec = { name: string; description: string; status: "active" | "draft"; group?: string; agent?: string; model?: string; effort?: string; class?: string; ai?: { use?: string[]; deny?: string[]; strict?: boolean }; tools: string[]; writes: boolean; fullAccess?: boolean; skills: string[]; mcpServers: string[]; mcp: Record<string, unknown>; cwd?: string; space?: string; spaces: string[]; instructions?: string; prompt: string; plugin?: string; guest?: Guest };
+export type Spec = { name: string; description: string; status: "active" | "draft"; group?: string; template?: string; agent?: string; model?: string; effort?: string; class?: string; ai?: { use?: string[]; deny?: string[]; strict?: boolean }; tools: string[]; writes: boolean; fullAccess?: boolean; skills: string[]; mcpServers: string[]; mcp: Record<string, unknown>; cwd?: string; space?: string; spaces: string[]; instructions?: string; prompt: string; plugin?: string; guest?: Guest };
 export type RoleState = { name: string; description: string; customized: boolean; sourceChanged: boolean; overlay?: { fullAccess?: boolean; mcp?: string[] } };
 /** `group`: what the role is for (the server's grouping of built-in roles); older servers send none. */
 export type RoleRow = Pick<RoleState, "name" | "description"> & Partial<Pick<RoleState, "customized" | "sourceChanged">> & { group?: string };
@@ -44,7 +44,7 @@ export function useAgentCatalog(go: (query: Record<string, string>) => Promise<v
   const tab = computed(() => {
     const t = route.query.tab;
     if (!manager.value) return t === "review" && hasCap("settings.assistant.view") ? "review" : "skills";
-    return t === "mcp" && owner.value ? "mcp" : t === "skills" ? "skills" : t === "review" ? "review" : "agents";
+    return t === "mcp" && owner.value ? "mcp" : t === "skills" || t === "review" || t === "answers" ? t : "agents";
   });
   /** 技能 → 我的 (`?tab=skills&mine=<名>`, lib/personal-skills.ts); without the team's to read there is only 我的. */
   const view = computed(() => skillsView(route.query));

@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { leafMatches } from "../../../../kernel/base/conditions.ts";
+import { conditionHolds } from "../../../../kernel/base/conditions.ts";
 
 // 团队标准的形状（docs/v2/loops/team-tracking.md 2.3、第 7 节“标准”）；跟踪设置（../schema.ts）只引入这一份。
 export const TONES = ["info", "warn", "danger"] as const;
@@ -27,7 +27,7 @@ export type Condition = z.infer<typeof condition>;
 /** 读不到的字段算不上，写“不是”也一样。 */
 export type Values = Partial<Record<Field, string[] | number | boolean>>;
 export const partsOf = (c: Condition) => ("all" in c ? c.all : c.any);
-export const partHolds = (p: Part, v: Values) => ("not" in p ? v[p.not.field] !== undefined && !leafMatches(p.not, v[p.not.field]) : leafMatches(p, v[p.field]));
+export const partHolds = (p: Part, v: Values) => conditionHolds<Field>(p, field => v[field]) === true;
 
 export const MAX_ASKS = 8;
 const standard = z.object({

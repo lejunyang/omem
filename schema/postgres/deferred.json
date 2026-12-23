@@ -1,5 +1,5 @@
 {
-  "sqliteVersion": 305,
+  "sqliteVersion": 309,
   "objects": [
     {
       "name": "chunks_fts",
@@ -864,6 +864,21 @@
       "references": []
     },
     {
+      "table": "capture_blocks",
+      "column": "rowid",
+      "references": []
+    },
+    {
+      "table": "capture_rules",
+      "column": "rowid",
+      "references": []
+    },
+    {
+      "table": "capture_settings",
+      "column": "rowid",
+      "references": []
+    },
+    {
       "table": "card_interactions",
       "column": "rowid",
       "references": []
@@ -1098,6 +1113,26 @@
       "references": []
     },
     {
+      "table": "erasure_held",
+      "column": "rowid",
+      "references": []
+    },
+    {
+      "table": "erasure_items",
+      "column": "rowid",
+      "references": []
+    },
+    {
+      "table": "erasure_prints",
+      "column": "rowid",
+      "references": []
+    },
+    {
+      "table": "erasures",
+      "column": "rowid",
+      "references": []
+    },
+    {
       "table": "eval_cases",
       "column": "rowid",
       "references": []
@@ -1274,7 +1309,7 @@
       "references": [
         {
           "file": "src/context/items/providers.ts",
-          "line": 103,
+          "line": 104,
           "static": true
         }
       ]
@@ -1341,7 +1376,7 @@
       "references": [
         {
           "file": "src/adapters/channels/lark/personal/chats.ts",
-          "line": 267,
+          "line": 347,
           "static": true
         }
       ]
@@ -1485,6 +1520,11 @@
       "references": []
     },
     {
+      "table": "material_decisions",
+      "column": "rowid",
+      "references": []
+    },
+    {
       "table": "member_capability_overrides",
       "column": "rowid",
       "references": []
@@ -1526,7 +1566,7 @@
       "references": [
         {
           "file": "src/adapters/channels/lark/bot/messages.ts",
-          "line": 54,
+          "line": 52,
           "static": true
         },
         {
@@ -1546,7 +1586,7 @@
         },
         {
           "file": "src/kernel/agent/session/threads.ts",
-          "line": 384,
+          "line": 386,
           "static": true
         },
         {
@@ -2007,7 +2047,7 @@
       "references": [
         {
           "file": "src/context/sources/intake/archive.ts",
-          "line": 284,
+          "line": 300,
           "static": true
         },
         {
@@ -2478,32 +2518,32 @@
     },
     {
       "file": "src/kernel/peers/pull-data.ts",
-      "line": 223,
+      "line": 227,
       "sql": "select rowid as _rowid, ${…} from ${…} where rowid > ? order by rowid limit ${…}"
     },
     {
       "file": "src/kernel/peers/pull-data.ts",
-      "line": 398,
+      "line": 404,
       "sql": "select rowid as _rowid, * from ${…} where source_id is not null"
     },
     {
       "file": "src/kernel/peers/pull-data.ts",
-      "line": 402,
+      "line": 408,
       "sql": "update ${…} set line = ?, sync_updated_at = sync_updated_at where rowid = ?"
     },
     {
       "file": "src/kernel/peers/pull-data.ts",
-      "line": 405,
+      "line": 411,
       "sql": "update ${…} set line_start = ?, line_end = ? where rowid = ?"
     },
     {
       "file": "src/kernel/peers/pull-data.ts",
-      "line": 430,
+      "line": 436,
       "sql": "update ${…} set ${…} where rowid = ?"
     },
     {
       "file": "src/kernel/peers/pull-data.ts",
-      "line": 500,
+      "line": 506,
       "sql": "update ${…} set ${…} = ? where rowid = ?"
     },
     {
@@ -2513,12 +2553,12 @@
     },
     {
       "file": "src/kernel/peers/pull.ts",
-      "line": 183,
+      "line": 187,
       "sql": "select rowid as _rowid, * from ${…}"
     },
     {
       "file": "src/kernel/peers/pull.ts",
-      "line": 185,
+      "line": 189,
       "sql": "update ${…} set ${…} where rowid = ?"
     },
     {

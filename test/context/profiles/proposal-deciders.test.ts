@@ -30,7 +30,7 @@ const DECIDERS = "profile-deciders";
 const PRIVATE = { memory: "档案专属记忆：只给本人", skill: "复盘已经直接改好的技能正文", rejected: "本人否掉过的提示词" };
 
 /**
- * 小王 decides through a custom role that lists the capability, 管理员 through `agents.manage`; 小林 is an ordinary
+ * 小王 decides through a custom role that lists the capability, 管理员 and 小赵 only have `agents.manage`; 小林 is an ordinary
  * member; 小周 has the custom role but is disabled; 访客 is the read-only preset with the capability granted by hand.
  */
 function setup(today = false) {
@@ -41,6 +41,8 @@ function setup(today = false) {
   createUser(app, { id: "xiaowang", name: "小王", role: DECIDERS });
   createUser(app, { id: "xiaolin", name: "小林", role: "member" });
   createUser(app, { id: "manager", name: "管理员", role: "admin" });
+  saveRole(app, { id: "profile-keepers", name: "档案管理", scope: "global", permissions: ["agents.manage"] });
+  createUser(app, { id: "keeper", name: "小赵", role: "profile-keepers" });
   createUser(app, { id: "xiaozhou", name: "小周", role: DECIDERS });
   updateUser(app, "xiaozhou", { disabled: true });
   createUser(app, { id: "visitor", name: "访客", role: "viewer" });
@@ -60,18 +62,17 @@ function setup(today = false) {
 const tokens = (app: Fixture) => Object.fromEntries(["xiaowang", "xiaolin", "manager", "visitor"].map(id => [id, { authorization: "Bearer " + createApiToken(app, id) }]));
 const titles = (app: Fixture, userId: string) => listNotifications(app, userId).map(n => n.title);
 
-it("新能力出现在角色能力列表里，能写进自定义角色，agents.manage 隐含它，只有本人能单独授予", async () => {
+it("新能力出现在角色能力列表里，能写进自定义角色，agents.manage 不隐含它，只有本人能单独授予", async () => {
   const { app } = setup();
   const entry = capabilityCatalog(app).find(c => c.key === PROFILE_PROPOSALS_DECIDE)!;
-  expect(entry).toMatchObject({ scope: "global", name: "决定档案改动提议", area: "profiles.proposals", action: "decide" });
-  expect(entry.presets).toEqual(expect.arrayContaining(["owner", "admin", DECIDERS]));
-  for (const preset of ["member", "viewer", "observer"]) expect(entry.presets).not.toContain(preset);
-  saveRole(app, { id: "profile-keepers", name: "档案管理", scope: "global", permissions: ["agents.manage"] });
-  createUser(app, { id: "keeper", name: "小赵", role: "profile-keepers" });
-  expect(capabilityCatalog(app).find(c => c.key === PROFILE_PROPOSALS_DECIDE)!.presets).toContain("profile-keepers");
-  expect(["owner", "xiaowang", "manager", "keeper", "xiaolin", "xiaozhou"].map(id => can(app, id, PROFILE_PROPOSALS_DECIDE))).toEqual([true, true, true, true, false, false]);
+  expect(entry).toMatchObject({ scope: "global", name: "决定档案改动提议", area: "profiles.proposals", action: "decide", explicitOnly: true });
+  expect(entry.presets).toEqual(expect.arrayContaining(["owner", DECIDERS]));
+  for (const preset of ["admin", "profile-keepers", "member", "viewer", "observer"]) expect(entry.presets).not.toContain(preset);
+  expect(can(app, "keeper", "agents.manage")).toBe(true);
+  expect(can(app, "manager", "agents.manage")).toBe(true);
+  expect(["owner", "xiaowang", "manager", "keeper", "xiaolin", "xiaozhou"].map(id => can(app, id, PROFILE_PROPOSALS_DECIDE))).toEqual([true, true, false, false, false, false]);
   // Who decides: active people holding it, never a read-only 访客 or a disabled account, whatever their grants say.
-  expect(profileDeciders(app).sort()).toEqual(["keeper", "manager", "owner", "xiaowang"]);
+  expect(profileDeciders(app).sort()).toEqual(["owner", "xiaowang"]);
   expect(decidesProfileChanges(app, "visitor")).toBe(false);
   const server = await startServer(app, { port: 0, quiet: true });
   try {
@@ -80,7 +81,7 @@ it("新能力出现在角色能力列表里，能写进自定义角色，agents.
     const saved = await server.inject({ method: "POST", url: "/api/access/roles", payload: { id: "reviewers", name: "复盘决定", scope: "global", permissions: [PROFILE_PROPOSALS_DECIDE, "agents.view"] } });
     expect(saved.statusCode).toBe(200);
     expect(saved.json().permissions).toEqual([PROFILE_PROPOSALS_DECIDE, "agents.view"]);
-    // An administrator holds it but cannot hand it to a member one at a time.
+    // An administrator cannot hand it to a member one at a time.
     const grant = { preset: "member", overrides: [{ capability: PROFILE_PROPOSALS_DECIDE, scope_kind: "global", effect: "allow" }] };
     const refused = await server.inject({ method: "PUT", url: "/api/members/xiaolin/capabilities", headers: tokens(app).manager, payload: grant });
     expect(refused.statusCode).toBe(403);
@@ -97,7 +98,7 @@ it("到期提醒发给每个持有者一条，链接到统一详情；没有它�
   expect(await expireProposals(app)).toEqual({ expired: 0, noticed: 2 });
   // The owner's notice is as before: every kind, the Agent page.
   expect(listNotifications(app, "owner")).toEqual([expect.objectContaining({ title: "2 条档案改进建议两天内过期", link: "#/agents?tab=agents&name=checks" })]);
-  for (const id of ["xiaowang", "manager"]) {
+  for (const id of ["xiaowang"]) {
     const [notice, ...more] = listNotifications(app, id);
     expect(more).toEqual([]);
     expect(notice).toMatchObject({ title: "1 条档案改动提议两天内过期", link: `#/evolution?proposal=${encodeURIComponent(`profile.change:${prompt}`)}` });
@@ -105,7 +106,7 @@ it("到期提醒发给每个持有者一条，链接到统一详情；没有它�
     // A whole skill text is still the owner's to decide.
     expect(notice.body).not.toContain("改本人写过的技能");
   }
-  for (const id of ["xiaolin", "xiaozhou", "visitor"]) expect(titles(app, id)).toEqual([]);
+  for (const id of ["manager", "keeper", "xiaolin", "xiaozhou", "visitor"]) expect(titles(app, id)).toEqual([]);
 });
 
 it("今天卡开着时本人等早上的卡，别的持有者照样收到；全是技能改动时只告诉本人", async () => {
@@ -145,7 +146,7 @@ it("持有者在统一详情里看这一条的前后差异、提议人、理由�
     // The list carries the title, the state and what kind of change, not the new text.
     expect(mine.find(e => e.ref.id === prompt)!.change).toEqual({ target: "checks", kind: "prompt", summary: "改提示词" });
     expect(mine.find(e => e.ref.id === settings)!.change).toEqual({ target: "checks", kind: "settings", summary: "挂技能 search-notes" });
-    expect((await listed("manager")).map(e => e.ref.id).sort()).toEqual([prompt, settings].sort());
+    expect(await listed("manager")).toEqual([]);
     expect(await listed("xiaolin")).toEqual([]);
     expect(await listed("visitor")).toEqual([]);
     // The owner's view is unchanged: every proposal of the profile, with its full content.
@@ -170,7 +171,7 @@ it("持有者在统一详情里看这一条的前后差异、提议人、理由�
     expect(profile.json()).not.toHaveProperty("prompt");
     expect(profile.body).not.toContain(PRIVATE.memory);
 
-    for (const who of ["xiaolin", "visitor"]) {
+    for (const who of ["manager", "xiaolin", "visitor"]) {
       expect((await get(`/api/proposals/profile.change/${prompt}`, who)).statusCode).toBe(404);
       const decide = await server.inject({ method: "POST", url: `/api/proposals/profile.change/${prompt}/decide`, headers: headers[who], payload: { version: detail.proposal.version, action: "adopt" } });
       expect(decide.statusCode).toBe(404);
@@ -182,8 +183,13 @@ it("持有者在统一详情里看这一条的前后差异、提议人、理由�
     expect(adopted.statusCode, adopted.body).toBe(200);
     expect(adopted.json()).toMatchObject({ state: "applied", decided: { by: "xiaowang" } });
     expect(readAgentSpec(app, "checks").prompt).toBe("先报阻塞问题，再看材料。");
-    // Theirs to look back on; the next one is the administrator's, through the old route too.
+    // The administrator cannot use the old route to bypass the split. Explicit grant restores access.
     expect((await listed("xiaowang")).map(e => e.ref.id).sort()).toEqual([prompt, settings].sort());
+    const denied = await server.inject({ method: "POST", url: `/api/profile-proposals/${settings}/reject`, headers: headers.manager, payload: {} });
+    expect(denied.statusCode).toBe(404);
+    expect(one(app.db, "select status from profile_proposals where id=?", settings)).toEqual({ status: "pending" });
+    const grant = { preset: "admin", overrides: [{ capability: PROFILE_PROPOSALS_DECIDE, scope_kind: "global", effect: "allow" }] };
+    expect((await server.inject({ method: "PUT", url: "/api/members/manager/capabilities", payload: grant })).statusCode).toBe(200);
     const legacy = await server.inject({ method: "POST", url: `/api/profile-proposals/${settings}/reject`, headers: headers.manager, payload: {} });
     expect(legacy.statusCode, legacy.body).toBe(200);
     expect(one(app.db, "select status,resolved_by from profile_proposals where id=?", settings)).toEqual({ status: "rejected", resolved_by: "manager" });
@@ -207,7 +213,7 @@ it("复盘提出新的提示词改动时，每个持有者收到一条，只有�
   await __testHandlers.get(job.kind)!({ app, run: job, signal: new AbortController().signal, event() {}, output() {} });
   expect(made).toBeTruthy();
   expect(listNotifications(app, "owner")).toEqual([expect.objectContaining({ title: "checks 有 1 条改进建议待确认", body: "复盘总结：只给本人的学习记录" })]);
-  for (const id of ["xiaowang", "manager"]) {
+  for (const id of ["xiaowang"]) {
     const [notice, ...more] = listNotifications(app, id);
     expect(more).toEqual([]);
     expect(notice).toMatchObject({ title: "checks 有 1 条档案改动提议等决定", link: `#/evolution?proposal=${encodeURIComponent(`profile.change:${made}`)}` });
@@ -215,5 +221,5 @@ it("复盘提出新的提示词改动时，每个持有者收到一条，只有�
     expect(notice.body).not.toContain("复盘总结");
     expect(notice).not.toHaveProperty("runId", job.id);
   }
-  for (const id of ["xiaolin", "xiaozhou", "visitor"]) expect(titles(app, id)).toEqual([]);
+  for (const id of ["manager", "keeper", "xiaolin", "xiaozhou", "visitor"]) expect(titles(app, id)).toEqual([]);
 });

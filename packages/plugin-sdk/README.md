@@ -183,6 +183,10 @@ api.object({ ...object, actions: [{ id: "merge", label: "合并", tool: "shop_me
 
 `path` 是文件在 omem 机器上的位置，给能读图片的 Agent。Figma 的 `figma_render` 是完整例子。
 
+## 需求级别清单
+
+`api.requestTiers({ id, label, tiers, classify? })` 声明这个团队的需求分几级（两到六级）。类型 `RequestTiers / RequestTier / TierRequest` 从主入口导出，字段见 docs/v2/plugins.md 的“需求分几级”。
+
 ## 界面插槽
 
 服务端的 `api.slot(at, { block, when })` 把一个只展示的内容块放到 omem 自己的页面上：`item.panel`（事项页侧栏）、`flow.stage`（流程阶段下面）、`today`（今日页）。本包从主入口导出 `PluginSlot / PluginSlotWhen / PluginSlotPlace / PluginSlotContext / PluginSlotView / PluginSlotBlock / PluginSlotApi` 类型（`slots.ts`）。
@@ -253,6 +257,8 @@ const source: CredentialDownload = {
 - **要复制的内容**：`text`，比如一段公钥；不能放秘密。
 - **问这个人**：`input: { label, hint?, placeholder?, secret?, choices? }`，在账号页填一行或选一项，`show` 返回 `Promise<string>`。只有他自己的网页会话能答，每个问题只收一次。答案只交给这次登录，omem 不存、不记、不发飞书。登录结束或下一次 `show` 时，这个 `Promise` 被拒绝。
 - **飞书私聊**：带 `text` 或 `input` 的步骤，私聊里只发账号页的链接。
+
+给 git 登录某个代码平台时，在每条 git 声明上写 `hosts: ["git.example.com"]`（先看 `api.supportsGitHosts`）。成员推送别的主机上的仓库时，omem 就不会叫他来登录这一份。登录只认 SSH 或只认 HTTPS 时，在他账号目录的 `.gitconfig` 里写好 `url.<登录认的地址>.insteadOf`，omem 给的是仓库登记的原样地址。
 
 凭据插件也可以用 `api.tool` 登记自己的工具（比如提交权限申请），规则和其他插件工具一样；工具里 `ctx.credential(<凭据 id>)` 返回调用者自己那份登录的上下文（秘密只读），没登录时是 `null`。离线示例在仓库的 `examples/plugins/acmeauth`，完整说明见 [credentials.md](https://github.com/lejunyang/omem/blob/main/docs/v2/kernel/credentials.md)。
 

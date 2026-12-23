@@ -44,10 +44,12 @@ export function registerLarkChatHistoryTool() {
       const { larkClientFor } = await import("../messages/lark-send.ts");
       const page = await readChatHistory(ctx.app, larkClientFor(bot), { chatId: chat, topicId: a.topic_id, cursor: a.cursor, limit: a.limit });
       if (!page.lines.length) return page.note ?? "没有更早的消息";
+      const kept = page.lines.filter((l) => l.line !== null).length;
       return [
-        citable ? `读到 ${page.lines.length} 条${a.topic_id ? `（话题 ${a.topic_id}）` : ""}，已记进材料 ${page.sourceId}；引用：[文字](src:${page.sourceId}#L行-L行)`
+        !kept ? `读到 ${page.lines.length} 条${a.topic_id ? `（话题 ${a.topic_id}）` : ""}。按这个群的采集设置没有记进材料，不能写 src 引用：引用时写谁在什么时候说的`
+          : citable ? `读到 ${page.lines.length} 条${a.topic_id ? `（话题 ${a.topic_id}）` : ""}，已记进材料 ${page.sourceId}；引用：[文字](src:${page.sourceId}#L行-L行)`
           : `读到 ${page.lines.length} 条${a.topic_id ? `（话题 ${a.topic_id}）` : ""}。这个群的记录在本次运行读不到的空间里，不能写 src 引用：引用时写谁在什么时候说的`,
-        ...page.lines.map((l) => citable ? `${l.in ? `src:${l.in}#` : ""}L${l.line} ${l.text}` : l.text),
+        ...page.lines.map((l) => l.line === null ? `（没有记进材料）${l.text}` : citable ? `${l.in ? `src:${l.in}#` : ""}L${l.line} ${l.text}` : l.text),
         page.cursor ? `更早的还有：cursor=${page.cursor}` : "没有更早的了",
       ].join("\n");
     },

@@ -21,7 +21,7 @@
 | P14a-1 | 检索内部接条目：内部选项 `entries`（默认关，没有入口打开），打开时条目映射在检索里按调用人现算，全文、向量、读进程放行原件的片段，命中投射成条目；联邦检索不走 | `src/context/search/{entry-hits,text-scope}.ts`、`src/context/sources/shared/search.ts` |
 | P14a-2 | 网页、Agent、聊天三个检索入口打开条目（入口写死，请求不能指定），`read_source` 认条目 id、只经条目读；聊天 `/search` 补上材料自己的可见性过滤；CLI、联邦、召回、回放等其余调用方不接条目 | `src/app/{http,tools}/search.ts`、`src/loops/chat/commands/knowledge.ts`、`src/context/sources/tools/resolve.ts` |
 | P14b-2 | 页面、记忆、事项和共享线的引用认条目 id：写的人要能经条目读到，条目被收回和原件被删分开提示 | `src/context/sources/shared/cites.ts`、`src/context/wiki/checks.ts` |
-| P5b | 档案改动提议（提示词、设置）和到期提醒发给新能力“决定档案改动提议”的持有者：能写进自定义角色，`agents.manage` 隐含它；持有人只看这一条的差异，档案其他正文不放宽；技能整篇的改动仍归 `agents.manage` | `src/context/profiles/proposals/deciders.ts`、`list.ts`、`provider.ts`、`apply.ts`、`src/loops/improve/proposals/expiry.ts` |
+| P5b | 档案改动提议（提示词、设置）和到期提醒发给新能力“决定档案改动提议”的持有者：能写进自定义角色，`agents.manage` 不隐含它（2026-12-23 拆分）；持有人只看这一条的差异，档案其他正文不放宽；技能整篇的改动仍归 `agents.manage` | `src/context/profiles/proposals/deciders.ts`、`list.ts`、`provider.ts`、`apply.ts`、`src/loops/improve/proposals/expiry.ts` |
 | P14b-3 | 事项材料也认条目 id，保留原件关联；挂共享线与引用同权，撤销和原件删除分开提示 | `src/context/items/work/materials.ts`、`src/context/items/members/shared-lines.ts` |
 | P13c | 记忆、Wiki、口径、材料从团队空间提到全库：只开“团队空间 → 全库”，落在 `members.librarySpace` 指的共享空间，采纳人是能管理设置的人；材料要原主人给过 `reshare: "library"`；主助手的工具加 `group:proposals`；设置页换全库空间时提示旧空间还剩几个读者 | `src/kernel/proposals/library-target.ts`、四种的 `promotion.ts` / `provider.ts`、`src/kernel/proposals/tools.ts` |
 
