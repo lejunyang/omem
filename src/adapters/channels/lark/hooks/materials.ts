@@ -14,6 +14,7 @@ import { getRow } from "../meetings/join.ts";
 import { writeSource } from "../meetings/transcript.ts";
 import { coveredAs, saidInFull } from "../messages/covered.ts";
 import { dispatchLarkMessages } from "../messages/dispatch.ts";
+import { pastBeside } from "../messages/lark-chat-roll.ts";
 import { flattenReplies, groupForm, persistChatMessages, type LarkMessage, type ResourceRef } from "../messages/lark-messages.ts";
 import { larkClient, larkOwnerOpenId } from "../messages/lark-send.ts";
 import { chatCapture, knownChat, type ChatKind } from "../personal/chats.ts";
@@ -78,6 +79,7 @@ const lark: ChannelMaterials = {
     const came = await judgeMessages(app, { userId, chatId: chat, name, does, space: () => spaceId }, here);
     return { out: here.map((m) => m.message_id).filter((id) => came.get(id) === "out") };
   },
+  past: pastBeside,
 };
 const unlessLeftOut = (e: unknown) => { if (!(e instanceof LeftOut)) throw e; };
 extend("lark", "channelMaterials", lark);

@@ -1,5 +1,5 @@
 import { restrictedSourceFilter, type Visibility } from "../../kernel/identity/visibility.ts";
-import { prepareArchive, finishArchive, moveSource } from "./intake/archive.ts";
+import { prepareArchive, finishArchive, movable, moveSource } from "./intake/archive.ts";
 import { applyAttentionRules, effectiveLevel, levelSql, relocateNotes } from "./intake/attention.ts";
 import { goneAnchors, relocateAnchors } from "./links/cite-anchors.ts";
 import { catalogSourceChanged, watchCatalog } from "./catalog.ts";
@@ -135,8 +135,11 @@ export function upsertSource(app: App, input: UpsertInput): UpsertResult {
   watchCatalog(app);
   const prepared = prepareArchive(app, input);
   if (prepared) {
-    if (prepared.sourceId && getSource(app, prepared.sourceId).spaceId !== prepared.input.spaceId)
+    if (prepared.sourceId && getSource(app, prepared.sourceId).spaceId !== prepared.input.spaceId) {
+      // What was captured is written at this address there, below: it has to be this source's own.
+      movable(app, prepared.sourceId, prepared.input.spaceId, undefined, true);
       moveSource(app, prepared.sourceId, prepared.input.spaceId, prepared.reason, prepared.mode, prepared.ruleId);
+    }
     input = prepared.input;
   }
   const text = input.text.replace(/\r\n?/g, "\n");
