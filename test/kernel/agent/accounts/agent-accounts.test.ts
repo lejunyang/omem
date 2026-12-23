@@ -11,6 +11,7 @@ import { listConnections, storeConnection } from "../../../../src/kernel/identit
 import { accountCatalog } from "../../../../src/kernel/agent/backends/catalog.ts";
 import { noteRateLimit, quotaAvoid, quotaKey, quotaKind, quotaOf } from "../../../../src/kernel/agent/accounts/quota.ts";
 import * as sandbox from "../../../../src/kernel/agent/sandbox/sandbox.ts";
+import { clearSandboxFaults } from "../../../../src/kernel/agent/sandbox/sandbox-recovery.ts";
 import { prepareRun, runRole } from "../../../../src/kernel/agent/run/runner.ts";
 import { createRun, runEvents, stopWorker } from "../../../../src/kernel/agent/run/runs.ts";
 import { accountOf, accountTag, bwrapArgs, detectSandbox, installRoot, PROBE_ARGS, sandboxEnv, setSandboxSupportForTests } from "../../../../src/kernel/agent/sandbox/sandbox.ts";
@@ -265,12 +266,12 @@ describe("accounts of members", async () => {
       app.config.agents.fallback = [{ profile: fake.id, model: "a" }, { profile: fake.id, model: "b" }];
       launch.mockClear();
       await expect(start("bob", fake.id).result).rejects.toThrow(/不能隔离成员的运行.*mount failed/);
-      expect(launch.mock.calls.map(call => call[1].length > 0)).toEqual([false, true]); // One check, then one actual start.
+      expect(launch.mock.calls.map(call => call[1].length > 0)).toEqual([false, true, false, true]); // One check, then one actual start; prepared again once.
       launch.mockClear();
       launch.mockImplementation(() => ({ ...probe(), args: ["-e", "console.error('bwrap: mount failed'); process.exit(1)", "--", "backend"] }));
       await expect(start("bob", fake.id).result).rejects.toThrow(/沙箱预检失败.*mount failed/);
-      expect(launch).toHaveBeenCalledTimes(1); // No backend or model retry after a failed preflight.
-      expect(launch.mock.calls[0]?.[1]).toEqual([]);
+      expect(launch.mock.calls.map(call => call[1])).toEqual([[], []]); // Checked again once, never started: no other model of a backend whose preflight fails.
+      clearSandboxFaults(app);
       // Cloud token ownership is checked by eligibility, independently of the local process sandbox.
       expect(accountBlocked(app, "bob", { ...fake, transport: "doubao" })).toBeNull();
       expect(accountBlocked(app, "bob", { ...fake, peer: { id: "device", agent: "other" } })).toContain("设备代跑");
