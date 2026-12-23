@@ -761,6 +761,10 @@ const kindIcon: Record<string, string> = { code: "code", doc: "file", chat: "cha
     display: none;
   }
 }
+/* Under the app's own bar at the top (App.vue .topbar): the bottom of a chat being picked from stays on the screen. */
+@media (max-width: 860px) {
+  .sources { height: calc(100% - 47px); }
+}
 @media (max-width: 760px) {
   .sources {
     flex-direction: column;
