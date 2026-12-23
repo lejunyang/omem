@@ -15,14 +15,18 @@ import { linked, plainWords } from "./words.ts";
  * 合成一条，用模板写，不过模型。里程碑达成也从 `gather` 进来，等第 4 节的里程碑做了再加。
  */
 const GATHER_MS = 30 * 60_000, LOOK_BACK_MS = 30 * 86_400_000;
+/** 总览上结束了的留一周（../overview.ts），更早的不补说。 */
+const ENDED_MS = 7 * 86_400_000;
+const doneKey = (itemId: string) => `done:${itemId}`;
 const signalKey = (itemId: string, s: Pick<Signal, "key" | "object" | "since">) => `signal:${itemId}:${s.key}:${s.object ?? ""}:${s.since}`;
 
-/** 记下一处变化。30 天里说过的、攒着的不重复记。 */
+/** 30 天里说过的、攒着的。 */
+const saidIn = (app: App, spaceId: string, at: Date) => new Set(postsSince(app, spaceId, new Date(at.getTime() - LOOK_BACK_MS).toISOString()).filter(p => p.kind === "change").flatMap(p => p.items.map(i => i.key)));
+/** 记下几处变化，说过的不重复记。 */
 function gather(app: App, spaceId: string, fresh: PostItem[], at: Date) {
   const { chatId } = trackingOf(app, spaceId).report;
   if (!chatId || !fresh.length) return;
-  const seen = new Set(postsSince(app, spaceId, new Date(at.getTime() - LOOK_BACK_MS).toISOString()).filter(p => p.kind === "change").flatMap(p => p.items.map(i => i.key)));
-  const items = fresh.filter(i => !seen.has(i.key));
+  const said = saidIn(app, spaceId, at), items = fresh.filter(i => !said.has(i.key));
   if (!items.length) return;
   const open = mine(app, "gathering").find(p => p.spaceId === spaceId && p.chatId === chatId);
   if (open) setPost(app, open.id, { items: [...open.items, ...items] });
@@ -40,10 +44,11 @@ extend("tracking", "signalsAppeared", (app, { spaceId, itemId, signals }) => {
 export function noteFinished(app: App, spaceId: string, at: Date) {
   const since = hereSince(app, spaceId).change;
   if (!since) return;
-  const closed = new Set(all<{ id: string }>(app.db, "select id from items where space_id=? and status='done' and closed_at>?", spaceId, since).map(r => r.id));
+  const said = saidIn(app, spaceId, at), week = new Date(at.getTime() - ENDED_MS).toISOString();
+  const closed = new Set(all<{ id: string }>(app.db, "select id from items where space_id=? and status='done' and closed_at>?", spaceId, since > week ? since : week).map(r => r.id).filter(id => !said.has(doneKey(id))));
   if (!closed.size) return;
   gather(app, spaceId, ticketsIn(app, spaceId, at).tickets.filter(t => t.ticket.final && closed.has(t.row.item.id))
-    .map(t => ({ itemId: t.row.item.id, key: `done:${t.row.item.id}`, text: plainWords(t.ticket.statusLabel) })), at);
+    .map(t => ({ itemId: t.row.item.id, key: doneKey(t.row.item.id), text: plainWords(t.ticket.statusLabel) })), at);
 }
 
 /** 攒够半小时的合成一条。今天说够了的接着攒，明天和新的一起说。攒着的时候提醒已经没有了的去掉。 */

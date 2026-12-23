@@ -369,8 +369,8 @@ describe("推进", () => {
     const [card] = cards();
     expect(card.question).not.toContain("保密的");
     run(app.db, "update items set visibility='private' where id=?", itemOf("S-1"));
-    expect((await answer(card)).result).toContain("里面有一件改成了仅私下");
-    expect(texts().join()).not.toMatch(/保密的/);
+    expect((await answer(card)).result!.match(/没发：里面有一件改成了仅私下/g)).toHaveLength(2);
+    expect(sent).toEqual([]);
   });
 });
 

@@ -127,7 +127,12 @@ export async function nudgesDue(app: App, spaceId: string, at: Date) {
 
 /** 打开了“推进”的空间，要在群里说的先给人看：问进度的也一样。 */
 extend("tracking", "groupNudges", {
-  drafted: (app, since) => nudgesSince(app, since).flatMap(p => (p.state === "sent" || p.state === "failed" ? [] : p.items.map(i => ({ itemId: i.itemId, userId: i.userId!, key: i.key, at: p.createdAt, waiting: p.state === "held" || p.state === "waiting" || p.state === "sending", dropped: p.state === "dropped" })))),
+  drafted(app, since) {
+    const today = todayIn(app, new Date());
+    return nudgesSince(app, since).filter(p => p.state !== "sent" && p.state !== "failed").flatMap(p => p.items.map(i => ({
+      itemId: i.itemId, userId: i.userId!, key: i.key, at: p.createdAt, waiting: p.day === today && p.state !== "dropped" && p.state !== "lapsed", dropped: p.state === "dropped",
+    })));
+  },
   holds: (app, spaceId) => trackingOf(app, spaceId).push.nudge.on,
   take(app, { spaceId, chatId, userId, items }, runId, at) {
     const day = todayIn(app, at);

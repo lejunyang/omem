@@ -529,7 +529,7 @@ export function registerLarkAsks(app: App, ownerOpenId: () => string | undefined
 
 /** A card form much bigger than this goes to the web page instead (Feishu caps a card at about 30 KB). */
 const CARD_FORM_MAX = 24_000;
-/** The longest text a card's input box holds. */
+/** The longest text a card's input box takes (Feishu's `max_length`). */
 const CARD_INPUT_MAX = 1000;
 /** A checklist this long is easier on the web page. */
 const CARD_CHECKLIST_MAX = 12;
@@ -552,7 +552,7 @@ export function cardFields(fields: UiField[]): CardField[] | null {
     switch (f.type) {
       case "text":
       case "textarea":
-        // Feishu refuses an input holding more than this: the words are changed on the web page.
+        // Longer words than the box takes are changed on the web page.
         if ((f.default?.length ?? 0) > CARD_INPUT_MAX) return null;
         out.push({ type: "input", name, label, required, multiline: f.type === "textarea", ...(f.placeholder ? { placeholder: f.placeholder } : {}), ...(f.default ? { default: f.default } : {}) });
         break;
