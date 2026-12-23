@@ -12,10 +12,11 @@ import { runUser } from "../../../kernel/identity/run-subjects.ts";
 import { personalSpaceOwner, spaceJobUser } from "../../../kernel/identity/space-jobs.ts";
 import { can } from "../../../kernel/identity/permissions.ts";
 import { conditionHolds, OPS } from "../../../kernel/base/conditions.ts";
-import { getSource, purgeSource, sourceText, type UpsertInput } from "../store.ts";
+import { getSource, originKeyOf, purgeSource, sourceText, type UpsertInput } from "../store.ts";
 import { vectorIndex } from "../../search/vectors/vectors.ts";
 import { kbHomeFor, pinned } from "./kb-home.ts";
 import { judgedForTeam, memberOfSpace } from "./member-homing.ts";
+import { channelMaterialsOf } from "../../../kernel/channels/material-points.ts";
 import { storedChannelSemantics } from "../../../kernel/channels/stored-semantics.ts";
 import { privatelyHeld } from "../../../kernel/identity/visibility/private.ts";
 
@@ -199,7 +200,7 @@ export function prepareArchive(app: App, input: UpsertInput): { input: UpsertInp
   if (chatId) {
     if (prev?.mode === "fallback" && prev.decision_hash) return { sourceId: found?.id, input: { ...input, spaceId: found!.space_id }, mode: "fallback", reason: prev.reason, origin, decided: true };
     // Not when the owner asked for this one to be judged again.
-    const sibling = !prev || (prev.mode === "fallback" && !prev.decision_hash && !askedAgain(prev.reason)) ? chatJudgement(app, chatId, found?.id) : undefined;
+    const sibling = !prev || (prev.mode === "fallback" && !prev.decision_hash && !askedAgain(prev.reason)) ? chatJudgement(app, chatId, here, found?.id) : undefined;
     if (sibling?.mode === "fallback") return { sourceId: found?.id, input: { ...input, spaceId: sibling.space_id }, mode: "fallback", reason: sibling.reason, origin, decided: true };
     if (sibling) return { sourceId: found?.id, input: { ...input, spaceId: sibling.space_id }, mode: "ai", reason: `同一会话的归属：${sibling.reason}`, origin };
   }
@@ -210,13 +211,13 @@ export function prepareArchive(app: App, input: UpsertInput): { input: UpsertInp
 }
 /** Route reason while a member's document waits for the archivist (or stays, once the member or the owner turned filing off). */
 export const MEMBER_PENDING = "成员的文档：判断是不是团队的资料";
-/** The AI's (or the owner's) decision on another source of the same conversation, if any. */
-function chatJudgement(app: App, chatId: string, except?: string) {
+/** The AI's (or the owner's) decision on another source of the same conversation, if any. What someone else has in their personal space says nothing about this one (`here`). */
+function chatJudgement(app: App, chatId: string, here: string, except?: string) {
   return one<{ mode: Route["mode"]; reason: string; space_id: string }>(app.db,
-    `select r.mode, r.reason, s.space_id from sources s join source_routes r on r.source_id = s.id
-      where json_extract(s.meta, '$.chatId') = ? and s.id != ? and s.deleted_at is null and r.pending = 0 and r.copy_of is null
+    `select r.mode, r.reason, s.space_id from sources s join source_routes r on r.source_id = s.id join spaces p on p.id = s.space_id
+      where json_extract(s.meta, '$.chatId') = ? and s.id != ? and (p.kind <> 'personal' or p.owner_id = (select owner_id from spaces where id = ?)) and s.deleted_at is null and r.pending = 0 and r.copy_of is null
         and (r.mode in ('ai','manual') or (r.mode = 'fallback' and r.decision_hash is not null and r.reason not in (?, ?)))
-      order by r.mode = 'fallback', s.updated_at desc limit 1`, chatId, except ?? "", MINE_REASON, PRIVATE_CHAT_REASON);
+      order by r.mode = 'fallback', s.updated_at desc limit 1`, chatId, except ?? "", here, MINE_REASON, PRIVATE_CHAT_REASON);
 }
 export function finishArchive(app: App, id: string, prepared: NonNullable<ReturnType<typeof prepareArchive>>) {
   const s = getSource(app, id);
@@ -369,8 +370,12 @@ export function compactArchiveQueue(app: App) {
   return cancelled;
 }
 
-/** Whether it may go there: what `moveSource` asks, and making a processed copy of it there instead (sources/filter/share.ts). */
-export function movable(app: App, id: string, target: string, expectedHash?: string) {
+/**
+ * Whether it may go there: what `moveSource` asks, and making a processed copy of it there instead (sources/filter/share.ts).
+ * A chat whose later part is collected there already goes beside it, as the channel says (`past`); not when something is
+ * about to be written there at its address (`written`: a copy, what is being captured).
+ */
+export function movable(app: App, id: string, target: string, expectedHash?: string, written = false) {
   const s = getSource(app, id);
   if (s.deletedAt) throw new HttpError(409, "材料已删除");
   if (expectedHash && s.hash !== expectedHash) throw new HttpError(409, "材料已更新，请重新预览");
@@ -379,16 +384,29 @@ export function movable(app: App, id: string, target: string, expectedHash?: str
   if (getSpace(app, target).kind === "worktree") throw new HttpError(400, "不能归档到临时工作区");
   // A deleted original still holds its address (the tombstone): it makes way for the one moving in.
   const there = one<{ id: string; deleted_at: string | null }>(app.db, "select id, deleted_at from sources where space_id=? and uri=? and id!=?", target, s.uri, id);
-  if (there && !there.deleted_at) throw new HttpError(409, "目标空间已有同地址材料，请先处理重复材料");
+  if (there && !there.deleted_at) {
+    const past = s.kind === "chat" && !written ? channelMaterialsOf(s.uri)?.past(app, id, there.id) : null;
+    if (past === "overlap") throw new HttpError(409, "目标空间已有这个会话的材料，和这份的时间有重叠（这份不是整段都在它前面），不能自动接起来");
+    if (!past) throw new HttpError(409, "目标空间已有同地址材料，请先处理重复材料");
+    return { ...s, past: { ...past, live: there.id } };
+  }
   if (there) purgeSource(app, there.id);
-  return s;
+  return { ...s, past: null };
 }
 /** Keep IDs, chunk IDs, embeddings, message positions and citations stable. */
 export function moveSource(app: App, id: string, target: string, reason: string, mode: Route["mode"] = "manual", ruleId?: string, expectedHash?: string, detail?: Record<string, unknown>) {
   const s = movable(app, id, target, expectedHash);
   tx(app.db, () => {
-    run(app.db, "insert or ignore into source_locations(origin_space,uri,source_id) values(?,?,?)", s.spaceId, s.uri, id);
-    run(app.db, "update sources set space_id=? where id=?", target, id);
+    if (s.past) {
+      // Beside the part that is collected there, as a past month: nothing captured anywhere is written into it any more.
+      run(app.db, "delete from source_locations where source_id=? and uri=?", id, s.uri);
+      run(app.db, "update sources set space_id=?, uri=?, meta=?, origin_key=? where id=?", target, s.past.uri, JSON.stringify(s.past.meta), originKeyOf({ kind: s.kind, uri: s.past.uri }), id);
+      // A chat kept 仅私下 is so in every month (sources/store.ts upsertSource).
+      run(app.db, "update sources set visibility='private', visibility_at=? where id=? and exists (select 1 from sources c where c.id=? and c.visibility='private')", now(), id, s.past.live);
+    } else {
+      run(app.db, "insert or ignore into source_locations(origin_space,uri,source_id) values(?,?,?)", s.spaceId, s.uri, id);
+      run(app.db, "update sources set space_id=? where id=?", target, id);
+    }
     for (const table of ["chunks", "symbols", "code_refs"]) run(app.db, `update ${table} set space_id=? where source_id=?`, target, id);
     run(app.db, `insert into source_routes(source_id,origin_space,mode,reason,rule_id,decision_hash,pending) values(?,?,?,?,?,?,0)
       on conflict(source_id) do update set mode=excluded.mode,reason=excluded.reason,rule_id=excluded.rule_id,decision_hash=excluded.decision_hash,pending=0,verdict=null,suggested='[]'`, id, s.spaceId, mode, reason, ruleId ?? null, s.hash);
