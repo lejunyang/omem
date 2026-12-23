@@ -20,7 +20,7 @@ let request = 0;
 const totals = computed(() => data.value?.pipelines.filter(p => p.pipeline !== "level").reduce((n, p) => ({ audited: n.audited + p.audited, wrong: n.wrong + p.wrong }), { audited: 0, wrong: 0 }));
 const levelLabels: Record<string, string> = { focus: "重点关注", normal: "一般关注", reference: "仅检索", ignore: "忽略" };
 const verdicts: Record<string, string> = { ok: "没问题", style: "只有写法问题", wrong: "有事实问题", unchecked: "没核完" };
-const findingKinds: Record<string, string> = { cite: "引用", code: "代码", negative: "否定结论", conflict: "冲突", unsure: "尚未查清", wording: "表达", hedge: "含糊表达", length: "篇幅" };
+const findingKinds: Record<string, string> = { cite: "引用", code: "代码", negative: "否定结论", conflict: "冲突", unsure: "尚未查清", wording: "表达", hedge: "含糊表达", length: "篇幅", offtopic: "和问题无关" };
 async function load() {
   const current = ++request;
   error.value = "";

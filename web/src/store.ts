@@ -143,6 +143,7 @@ export const runKindLabel: Record<string, string> = {
   "wiki-plan": "规划目录",
   "wiki-write": "写作页面",
   "wiki-sweep": "按指正排查",
+  "wiki-gate": "找出不必单独成页的页面",
   "wiki-lint": "检查页面",
   "wiki-organize": "整理 Wiki 目录",
   heartbeat: "巡检",

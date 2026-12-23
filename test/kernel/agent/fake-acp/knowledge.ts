@@ -122,6 +122,12 @@ export async function writeWiki({ p, prompt, say, sessions }: Scenario): Promise
       await say(JSON.stringify({ prompt, checked }));
       return { stopReason: "end_turn" as const };
     }
+    // Whether a new page should be a page of its own (src/context/wiki/outline/gate.ts): always yes.
+    if (names.includes("submit_page_gate")) {
+      const gated = await call("submit_page_gate", { verdict: "keep", reason: "值班的人会来查" });
+      await say(JSON.stringify({ prompt, names, gated }));
+      return { stopReason: "end_turn" as const };
+    }
     if (names.includes("submit_page_check")) {
       const mode = control("FAKE_WIKI_CHECK_FILE", "pass");
       if (mode === "nothing" || (mode === "nothing-once" && !prompt.includes("上一次核对结束时没有交结论"))) { await say("没有提交核对结论"); return { stopReason: "end_turn" as const }; }

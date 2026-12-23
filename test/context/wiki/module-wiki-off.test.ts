@@ -31,11 +31,13 @@ import { getGeneration, settleWikiRun, startGeneration } from "../../../src/cont
 import { testApp, testHome, writeHomeConfig } from "../../helpers.ts";
 
 const closed = { modules: { disabled: ["wiki"] } };
-const roles = ["wiki-planner", "wiki-writer", "wiki-linter", "wiki-organizer", "distill-scout", "file-scout", "miss-scout"];
+const roles = ["wiki-planner", "wiki-writer", "wiki-linter", "wiki-organizer", "wiki-gate", "distill-scout", "file-scout", "miss-scout"];
+/** wiki-gate 是做成模块之后才加的，没有要接管的旧名字。 */
+const adopted = (name: string) => name !== "wiki-gate";
 const sharedRoles = ["wiki-checker", "distiller", "asks-writer"];
-const kinds = ["wiki-plan", "wiki-write", "wiki-lint", "wiki-organize", "wiki-resolve", "wiki-sweep", "distill", "distill-scout", "file-scout", "miss-scout"];
-const tools = ["list_pages", "read_page", "nominate_distill", "settle_leads", "settle_nominations", "correct_page", "write_page", "settle_wiki_question", "answer_wiki_question", "move_page", "confirm_page", "generate_wiki", "submit_plan", "submit_page_check", "submit_outline", "list_wiki_sections", "save_wiki_section"];
-const handIn = ["submit_plan", "submit_outline", "submit_page_check", "settle_wiki_question", "settle_leads", "settle_nominations"];
+const kinds = ["wiki-plan", "wiki-write", "wiki-lint", "wiki-organize", "wiki-resolve", "wiki-sweep", "wiki-gate", "distill", "distill-scout", "file-scout", "miss-scout"];
+const tools = ["list_pages", "read_page", "nominate_distill", "settle_leads", "settle_nominations", "correct_page", "write_page", "settle_wiki_question", "answer_wiki_question", "move_page", "confirm_page", "generate_wiki", "submit_plan", "submit_page_check", "submit_outline", "list_wiki_sections", "save_wiki_section", "submit_page_gate"];
+const handIn = ["submit_plan", "submit_outline", "submit_page_check", "submit_page_gate", "settle_wiki_question", "settle_leads", "settle_nominations"];
 const tables = ["wiki_questions", "wiki_coverage_tries", "page_corrections", "distill_nominations", "distill_leads"];
 const schedules = {
   "wiki-coverage": { cron: "10 4 * * *", enabled: true },
@@ -61,9 +63,9 @@ it("全开沿用原规则、定时、角色、工具组、命令、拉取表和�
   const app = testApp();
   const http = await server(app);
   try {
-    expect(wikiModule.adopts).toEqual({ roles, runKinds: kinds, schedules: ["wiki-coverage", "wiki-resolve", "miss-scout"] });
+    expect(wikiModule.adopts).toEqual({ roles: roles.filter(adopted), runKinds: kinds.filter(adopted), schedules: ["wiki-coverage", "wiki-resolve", "miss-scout"] });
     expect(wikiModule.routes!.legacy).toEqual(legacy);
-    expect(Object.keys(wikiModule.routes!.rules)).toHaveLength(28 + legacy.length);
+    expect(Object.keys(wikiModule.routes!.rules)).toHaveLength(30 + legacy.length);
     expect(ROUTE_RULES["GET /api/graph"]).toEqual({ cap: "search.use", at: "q.space" });
     expect(ROUTE_RULES["PUT /api/wiki/:space/asks/*"]).toEqual({ s: "wiki.write", at: "p.space", visible: "wiki.view" });
     for (const key of Object.keys(wikiModule.routes!.rules)) {

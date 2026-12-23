@@ -14,6 +14,7 @@ import { createRun, getRun, type Run, type RunContext } from "../../kernel/agent
 import { moduleEnabled } from "../../kernel/modules/switch.ts";
 import { pageExists, resolveSourceRef } from "./store.ts";
 import { refsIn } from "./questions.ts";
+import { heldPage } from "./outline/gate.ts";
 import { plannerAI } from "./outline/planning.ts";
 import { DEMAND_DAYS, matchedQueryWords } from "./distill/demand.ts";
 import { readableRefs, taskCorrection, UNREADABLE_NOTE, type NominationKind, type NominationStatus, type NominationRow } from "./distill/nominations.ts";
@@ -469,7 +470,7 @@ export async function runDistill(ctx: RunContext) {
       const material = ns.length ? ns : list;
       const allowed = readable(material);
       const w = createRun(app, { kind: "wiki-write", spaceId: space, title: `沉淀：${b.title}`, parentId: ctx.run.id, userId,
-        input: { brief: b, readSpaces: allowed, spaces: allowed, distillEvidence: true, distill: ns.map((n) => n.id), existed: pageExists(app, space, b.slug), instructions: `这页来自提名。用 read_run 核对排查时实际执行的查询和结果，再回到材料核实、引用。\n${material.map((n) => nominationText(app, n)).join("\n")}` } });
+        input: { brief: b, readSpaces: allowed, spaces: allowed, distillEvidence: true, gate: true, distill: ns.map((n) => n.id), existed: pageExists(app, space, b.slug), instructions: `这页来自提名。用 read_run 核对排查时实际执行的查询和结果，再回到材料核实、引用。\n${material.map((n) => nominationText(app, n)).join("\n")}` } });
       run(app.db, "update distill_nominations set write_run = ?, updated_at = ? where id in (select value from json_each(?))", w.id, now(), JSON.stringify(ns.map((n) => n.id)));
     }
   } else if (list.length) {
@@ -505,7 +506,7 @@ export function settleWriteRun(app: App, r: Run) {
   if (!moduleEnabled("wiki")) return;
   const ids = (r.input as { distill?: string[] }).distill;
   if (!ids?.length || (r.status !== "done" && r.status !== "failed" && r.status !== "cancelled")) return;
-  const { page, published, check, stayQuiet } = r.output;
+  const { page, published, check, stayQuiet } = r.output, held = heldPage(r);
   const slug = (r.input as { brief?: { slug?: string } }).brief?.slug ?? "";
   const space = r.spaceId ?? "";
   const saved = r.status === "done" && published === true && page;
@@ -515,6 +516,9 @@ export function settleWriteRun(app: App, r: Run) {
       if (n.status !== "pending" || n.write_run !== r.id) continue;
       if (r.status === "done" && stayQuiet) {
         run(app.db, "update distill_nominations set status = 'insufficient', note = ?, updated_at = ? where id = ?", String(stayQuiet), now(), n.id);
+      } else if (r.status === "done" && held) {
+        // 判了不单独成页，不算没写成。要并进已有页的已经改由那次修改结算（outline/gate.ts）。
+        run(app.db, "update distill_nominations set status = 'rejected', note = ?, updated_at = ? where id = ?", truncate(`没有单独成页：${held.reason}`, 300), now(), n.id);
       } else if (saved && check !== "open") {
         run(app.db, "update distill_nominations set status = ?, result = ?, written_at = ?, updated_at = ? where id = ?", before ? "merged" : "written", JSON.stringify([`page:${space}/${slug}`]), now(), now(), n.id);
       } else if (saved) {
