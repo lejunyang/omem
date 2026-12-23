@@ -186,7 +186,40 @@ export type StageGate = {
   review(ctx: Pick<FlowContext, "item" | "stage"> & { result: { summary: string; evidence: FlowEvidence[] }; by: string },
     signal: AbortSignal): Promise<{ ok: true } | { ok: false; reason: string; evidence?: FlowEvidence[] }>;
 };
+/** How one level of requirement is followed (docs/v2/loops/team-tracking.md 3.1). */
+export type RequestTier = {
+  id: string; label: string;
+  /** What a requirement of this level looks like; the decision model picks by it. */
+  hint: string;
+  /** A flow id. */
+  flow: string;
+  split: "none" | "stages" | "line";
+  /** Object kinds created for the requester; a kind without a prefix is your own. */
+  create: string[];
+  confirm: "requester" | "owner" | "both";
+  follow: "light" | "normal" | "full";
+};
+/** What omem knows of a requirement when it is graded. `ticket`: its object on your platform, or a linked one. */
+export type TierRequest = {
+  title: string; detail: string;
+  /** Where it came from: the subscription's provider and the names of its chats. */
+  source: string[];
+  /** Repositories attached to it. */
+  repos: number;
+  ticket: null | {
+    kind: string; key: string; title: string; status: string; statusLabel: string; link: string;
+    fields: { label: string; value: string }[]; facts: import("./objects.ts").PluginObjectFacts;
+  };
+};
+export type RequestTiers = {
+  id: string; label: string;
+  /** Two to six levels, ids unique. */
+  tiers: RequestTier[];
+  /** The level id when the platform already says it (a field on the ticket), or null to leave it to the team's conditions and the model. */
+  classify?(ctx: CallContext, request: TierRequest): Promise<string | null>;
+};
 export type ProcessApi = {
+  requestTiers(def: RequestTiers): void;
   telemetry(def: TelemetrySubscription): void;
   stageGate(def: StageGate): void;
   stageRunner(def: StageRunner): void;

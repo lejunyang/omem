@@ -1,5 +1,5 @@
 {
-  "sqliteVersion": 304,
+  "sqliteVersion": 305,
   "objects": [
     {
       "name": "chunks_fts",
@@ -1274,7 +1274,7 @@
       "references": [
         {
           "file": "src/context/items/providers.ts",
-          "line": 103,
+          "line": 104,
           "static": true
         }
       ]
@@ -1521,7 +1521,7 @@
       "references": [
         {
           "file": "src/adapters/channels/lark/bot/messages.ts",
-          "line": 54,
+          "line": 52,
           "static": true
         },
         {
@@ -1541,7 +1541,7 @@
         },
         {
           "file": "src/kernel/agent/session/threads.ts",
-          "line": 386,
+          "line": 388,
           "static": true
         },
         {

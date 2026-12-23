@@ -18,8 +18,6 @@ export const QUIET_EVENTS = [
   "vc.bot.meeting_activity_v1",
   "vc.bot.meeting_ended_v1",
   "im.chat.member.user.deleted_v1",
-  "im.chat.member.bot.added_v1",
-  "im.chat.member.bot.deleted_v1",
 ];
 
 /**
