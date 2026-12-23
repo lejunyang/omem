@@ -170,7 +170,7 @@ export async function verifySandboxLaunch(profile: AgentProfile, req: AgentLaunc
   };
   if (paused && !before.minimal) {
     note("相同沙箱连续启动失败，暂停重复启动，稍后自动复查。", "paused");
-    throw new SandboxStartError(before.reason + "。已暂停重复启动，稍后自动复查。");
+    throw Object.assign(new SandboxStartError(before.reason + "。已暂停重复启动，稍后自动复查。"), { paused: true });
   }
   const minimal = minimalProbe(input, scope);
   const check = async (plan: Probe, included: AppliedGrant[]) => {

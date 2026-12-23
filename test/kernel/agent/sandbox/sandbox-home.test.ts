@@ -49,7 +49,7 @@ it("分开挂的 HOME 层：各项按深度挂在 HOME 之后，隐藏的和计�
   expect(line).toContain(`--bind ${home}/work ${home}/work`);
 });
 
-it.skipIf(!support.ok)("HOME 没有身份层时，只读的工作目录有一层用完即丢的：后端自己的沙箱能在里面建挂载点，宿主目录不变 " + (support.reason ?? ""), async ctx => {
+it.skipIf(!support.ok)("受限运行的 HOME 和只读工作目录各有一层用完即丢的：写得进，下一次和宿主上都看不到 " + (support.reason ?? ""), async ctx => {
   const app = testApp();
   const home = mkdtempSync(join(tmpdir(), "work-layer-home-"));
   const cwd = join(home, "project");
@@ -60,19 +60,32 @@ it.skipIf(!support.ok)("HOME 没有身份层时，只读的工作目录有一层
     writeFileSync(join(cwd, "note"), "host");
     app.config.agents.ownSandbox.mode = "require";
     const profile = agentProfileSchema.parse({ id: "fixture", command: "/bin/sh", transport: "acp" });
-    // A restricted run never gets the HOME layer.
+    writeFileSync(join(home, ".netrc"), "fixture");
     const { box, note } = ownRun(app, profile, cwd, true, undefined, { userId: "owner", restricted: true });
     expect(box!.workLayer).toBe(realpathSync(cwd));
+    expect(box!.homeStore?.discard).toBe(true);
+    expect(note).toContain("HOME 里写的东西本轮结束即丢");
     expect(note).toContain("工作目录只读：本轮在里面写的东西不落盘");
     // Codex-based backends create both before each command: .git, and .codex for their own state.
-    const child = launch("/bin/sh", ["-ec", "mkdir .git .codex; echo changed > note; cat note"], { cwd, ownSandbox: box });
-    let out = "", err = "";
-    child.stdout.on("data", d => out += d);
-    child.stderr.on("data", d => err += d);
-    expect((await once(child, "close"))[0], err).toBe(0);
-    expect(out.trim()).toBe("changed");
+    const inside = async (script: string, own = box) => {
+      const child = launch("/bin/sh", ["-ec", script], { cwd, ownSandbox: own });
+      let out = "", err = "";
+      child.stdout.on("data", d => out += d);
+      child.stderr.on("data", d => err += d);
+      expect((await once(child, "close"))[0], err).toBe(0);
+      return out.trim();
+    };
+    expect(await inside("mkdir .git .codex; echo changed > note; cat note")).toBe("changed");
     expect(existsSync(join(cwd, ".git"))).toBe(false);
     expect(existsSync(join(cwd, ".codex"))).toBe(false);
+    // Programs keep caches and logs in HOME; what they write is gone with the run, and logins stay hidden.
+    expect(await inside('mkdir -p "$HOME/.npm/_logs"; echo x > "$HOME/.npm/_logs/a"; cat "$HOME/.npm/_logs/a"; cat "$HOME/.netrc" 2>/dev/null || true')).toBe("x");
+    expect(existsSync(join(home, ".npm"))).toBe(false);
+    const again = ownRun(app, profile, cwd, true, undefined, { userId: "owner", restricted: true }).box;
+    expect(await inside('test -e "$HOME/.npm" && echo kept || echo gone', again)).toBe("gone");
+    // Nor does the owner's own layer get it.
+    const own = ownRun(app, profile, cwd, true, undefined, { userId: "owner" }).box;
+    expect(await inside('test -e "$HOME/.npm" && echo kept || echo gone', own)).toBe("gone");
     expect(readFileSync(join(cwd, "note"), "utf8")).toBe("host");
     // A writable workspace is written for real: no layer.
     expect(ownRun(app, profile, cwd, false, undefined, { userId: "owner", restricted: true }).box!.workLayer).toBeUndefined();

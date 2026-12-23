@@ -49,6 +49,8 @@ const corePullTables: Table[] = [
   // 谁等谁和线上的里程碑（items/tracking/plan/）：去掉的也留着行，最后改的为准。
   { name: "item_links", key: ["item_id", "waits_for"], newer: "updated_at" },
   { name: "item_milestones", key: ["id"], newer: "updated_at" },
+  // 有人从事项上摘掉过的单子（items/tracking/linked.ts）：别的设备也不自动挂回来。只加。
+  { name: "item_object_skips", key: ["item_id", "object_id"] },
   // What the owner (or a member) kept, dropped or put off among proposals (items/choices.ts): the latest answer wins.
   { name: "owner_choices", key: ["user_id", "kind", "target"], newer: "updated_at" },
   { name: "conversations", key: ["id"], newer: "updated_at", local: ["agent_session", "agent_cwd"] },

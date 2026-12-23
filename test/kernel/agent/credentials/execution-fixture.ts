@@ -93,6 +93,11 @@ if (process.env.REQUESTER_ONLY) {
   if (fs.existsSync(path.join(process.env.HOME, ".sample", "fixture-denied-url"))) {
     console.error(JSON.stringify({code:"DENIED",url:"https://example.test/request"})); process.exit(7);
   }
+  // A cache no plugin declared, as many tools keep in HOME.
+  if (fs.existsSync(path.join(process.env.HOME, ".sample", "fixture-cache"))) {
+    fs.mkdirSync(path.join(process.env.HOME, ".sample-cache"), { recursive: true });
+    fs.writeFileSync(path.join(process.env.HOME, ".sample-cache", "log"), "written");
+  }
   const argv = process.argv.slice(2);
   if (argv.includes("--hang")) { setTimeout(() => {}, 5000); return; }
   if (argv.includes("--big")) { process.stdout.write("a".repeat(Number(argv[argv.indexOf("--big") + 1])) + "end"); return; }

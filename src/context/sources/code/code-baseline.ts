@@ -8,7 +8,7 @@ import { findSpace, getSpace, updateSpace, type Space } from "../../../core/spac
 import { fileParser, parseFileBytes } from "../import.ts";
 import { MAX_INPUT, type FileParsers } from "../../../kernel/modules/plugins/catalog/formats.ts";
 import { HttpError, now, sha256 } from "../../../core/util.ts";
-import { resolveCodeRefs } from "./callgraph.ts";
+import { closeCodeImport, openCodeImport, resolveCodeRefs } from "./callgraph.ts";
 import { deleteSource, upsertSource, type SourceKind } from "../store.ts";
 import { ensureGrammars } from "./treesitter.ts";
 
@@ -231,6 +231,7 @@ export async function syncBaselineLocally(app: App, spaceId: string, opts: { par
     else toRead.push({ ...e, parser });
   }
   await ensureGrammars(toRead.map((e) => e.rel));
+  const interrupted = openCodeImport(app, spaceId);
   const byRepo = new Map<string, Selected[]>();
   for (const e of toRead) {
     if (!byRepo.has(e.repo)) byRepo.set(e.repo, []);
@@ -277,7 +278,8 @@ export async function syncBaselineLocally(app: App, spaceId: string, opts: { par
       report.removed++;
     }
   }
-  if (report.created || report.updated || report.removed || prev?.mode !== "baseline") resolveCodeRefs(app, spaceId);
+  if (report.created || report.updated || report.removed || interrupted || prev?.mode !== "baseline") await resolveCodeRefs(app, spaceId);
+  else closeCodeImport(app, spaceId);
   const at = now();
   patchState(app, spaceId, { mode: "baseline", ref, commit: tip.commit, ...info, subKey, parserKey: parseFailed ? "incomplete" : parserKey, indexedAt: at, dirty: false, error: null, errorAt: null },{ lastSync: new Date().toISOString(), commit: tip.commit });
   return report;

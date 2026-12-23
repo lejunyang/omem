@@ -94,12 +94,12 @@ export function setTierByPerson(app: App, itemId: string, tier: string, userId: 
 
 // ------------------------------------------------------------------ 判断的输入
 
-/** 事项挂着的单子：先取导入它的那一张，没有就取手动挂上的第一张。插件没给对象时用订阅读到的那一条。 */
+/** 事项挂着的单子：先取导入它的那一张，没有就取手动挂上的第一张；自动跟上来的不算。插件没给对象时用订阅读到的那一条。 */
 function ticketOf(app: App, itemId: string): TierRequest["ticket"] {
   const link = one<{ provider: string; external_key: string; snapshot: string }>(app.db, "select provider,external_key,snapshot from external_item_links where item_id=?", itemId);
   const own = link && `${pluginOf(link.provider)}:${itemProviders.get(link.provider)?.def.object}`;
   const rows = all<{ kind: string; key: string; title: string; status: string; link: string; fields: string; facts: string }>(app.db,
-    "select o.kind,o.key,o.title,o.status,o.link,o.fields,o.facts from item_materials m join flow_objects o on o.id=m.ref where m.item_id=? and m.kind='object' order by m.id", itemId);
+    "select o.kind,o.key,o.title,o.status,o.link,o.fields,o.facts from item_materials m join flow_objects o on o.id=m.ref where m.item_id=? and m.kind='object' and m.via is null order by m.id", itemId);
   const o = rows.find((r) => r.kind === own && r.key === link!.external_key) ?? rows[0];
   if (o) return { kind: o.kind, key: o.key, title: o.title, status: o.status, statusLabel: pluginObjectKind(o.kind)?.statuses[o.status] ?? o.status, link: o.link, fields: json(o.fields, []), facts: json<PluginObjectFacts>(o.facts, {}) };
   if (!link) return null;

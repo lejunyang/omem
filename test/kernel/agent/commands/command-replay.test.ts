@@ -302,6 +302,25 @@ describe("command gate bypass watch", () => {
     } finally { app.db.close(); rmSync(app.home, { recursive: true, force: true }); }
   });
 
+  it("does not expect a command that a lookup in the same line did not find", () => {
+    const app = testApp();
+    try {
+      const dir = join(app.home, "guarded");
+      mkdirSync(dir);
+      writeFileSync(join(dir, "acmectl"), "");
+      const id = createRun(app, { userId: "owner", kind: "ask", spaceId: "personal", title: "示例" }).id;
+      watchCommandGate(app, id, dir);
+      const call = (key: string, command: string, output: string) => addRunEvent(app, id, "tool", { id: key, kind: "execute", input: { command }, status: "completed", output });
+      const warnings = () => runEvents(app, id).filter(e => (e.data as { kind?: string }).kind === "command-gate-bypass");
+      call("absent", "which acmectl && acmectl list; echo done", "done");
+      call("quiet", "command -v acmectl >/dev/null && acmectl list || true", "");
+      expect(warnings()).toHaveLength(0);
+      // Found, and run without a receipt: the bypass this watch is for.
+      call("found", "which acmectl && acmectl list", "/usr/local/bin/acmectl\nproject-a");
+      expect(warnings()).toHaveLength(1);
+    } finally { app.db.close(); rmSync(app.home, { recursive: true, force: true }); }
+  });
+
   it("matches pre-restart approval only for the same run and arguments", () => {
     const app = testApp();
     try {

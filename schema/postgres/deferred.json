@@ -1,5 +1,5 @@
 {
-  "sqliteVersion": 315,
+  "sqliteVersion": 316,
   "objects": [
     {
       "name": "chunks_fts",
@@ -833,7 +833,7 @@
       "references": [
         {
           "file": "src/context/sources/intake/attention.ts",
-          "line": 369,
+          "line": 370,
           "static": true
         }
       ]
@@ -965,12 +965,12 @@
       "references": [
         {
           "file": "src/context/sources/code/callgraph.ts",
-          "line": 52,
+          "line": 75,
           "static": true
         },
         {
           "file": "src/context/sources/code/callgraph.ts",
-          "line": 210,
+          "line": 237,
           "static": true
         }
       ]
@@ -1305,6 +1305,11 @@
     },
     {
       "table": "item_next",
+      "column": "rowid",
+      "references": []
+    },
+    {
+      "table": "item_object_skips",
       "column": "rowid",
       "references": []
     },
@@ -2543,32 +2548,32 @@
     },
     {
       "file": "src/kernel/peers/pull-data.ts",
-      "line": 234,
+      "line": 236,
       "sql": "select rowid as _rowid, ${…} from ${…} where rowid > ? order by rowid limit ${…}"
     },
     {
       "file": "src/kernel/peers/pull-data.ts",
-      "line": 416,
+      "line": 418,
       "sql": "select rowid as _rowid, * from ${…} where source_id is not null"
     },
     {
       "file": "src/kernel/peers/pull-data.ts",
-      "line": 420,
+      "line": 422,
       "sql": "update ${…} set line = ?, sync_updated_at = sync_updated_at where rowid = ?"
     },
     {
       "file": "src/kernel/peers/pull-data.ts",
-      "line": 423,
+      "line": 425,
       "sql": "update ${…} set line_start = ?, line_end = ? where rowid = ?"
     },
     {
       "file": "src/kernel/peers/pull-data.ts",
-      "line": 448,
+      "line": 450,
       "sql": "update ${…} set ${…} where rowid = ?"
     },
     {
       "file": "src/kernel/peers/pull-data.ts",
-      "line": 518,
+      "line": 520,
       "sql": "update ${…} set ${…} = ? where rowid = ?"
     },
     {

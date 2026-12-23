@@ -91,7 +91,7 @@ describe("最近的修改里的级别", () => {
 
 describe("总览上的级别", () => {
   const row = (title: string, t: Partial<NonNullable<Row["tier"]>> | null): Row => ({
-    item: { id: title, title, canOpen: true, status: "open", dueAt: null, parentId: null }, owner: null, unmatchedOwner: null, stages: [], columns: [], objects: [], readAt: null, unreadable: false, signals: [],
+    item: { id: title, title, canOpen: true, canEdit: true, status: "open", dueAt: null, parentId: null }, owner: null, unmatchedOwner: null, stages: [], columns: [], objects: [], readAt: null, unreadable: false, signals: [],
     tier: t && { id: null, label: null, by: "model", byLabel: "决策模型", at: "2026-12-23T00:00:00Z", missing: false, ...t },
   });
   const rows = [row("小", { id: "tweak", label: "小改动" }), row("拿不准", {}), row("没看过", null), row("没人能定", { by: null, byLabel: "" }), row("旧的", { id: "gone", missing: true })];

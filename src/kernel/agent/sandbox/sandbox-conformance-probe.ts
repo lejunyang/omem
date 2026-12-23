@@ -32,7 +32,9 @@ type Context = {
   /** State folders the backend writes (a backend's own plan). */
   stateDirs?: string[];
   /** How a backend runs one command in the sandbox of its own, without a model. */
-  backendSandbox?: { command: string; args: string[] };
+  backendSandbox?: { command: string; args: string[]; caches?: string[] };
+  /** Commands the credential plugins declare, installed on this machine. */
+  commands?: string[];
 };
 
 const ok = (reason?: string): Verdict => ({ status: "ok", ...(reason ? { reason } : {}) });
@@ -198,15 +200,31 @@ function check(id: string, ctx: Context, home: string): Verdict {
     }
     case "backend-sandbox": {
       if (!ctx.backendSandbox) return skipped("这个后端没有声明不经过模型进入它自己命令沙箱的命令，要等真实会话验证");
-      // The folders omem tells this backend are writable: its scratch, its artifacts and the workspace.
-      const script = 'for d in "$OMEM_RUN_DIR" "$OMEM_ARTIFACTS" .; do touch "$d/omem-conformance" 2>/dev/null || echo "failed:$d"; done';
-      const r = spawnSync(ctx.backendSandbox.command, [...ctx.backendSandbox.args, "--", "/bin/sh", "-c", script],
+      // The folders omem tells this backend are writable: its scratch, its artifacts, the workspace and package caches.
+      const script = 'for d in "$OMEM_RUN_DIR" "$OMEM_ARTIFACTS" . "$@"; do touch "$d/omem-conformance" 2>/dev/null || echo "failed:$d"; done';
+      const r = spawnSync(ctx.backendSandbox.command, [...ctx.backendSandbox.args, "--", "/bin/sh", "-c", script, "sh", ...(ctx.backendSandbox.caches ?? [])],
         { cwd, encoding: "utf8", timeout: 12_000 });
       if (r.error) return fail(`${ctx.backendSandbox.command} 没能运行：${r.error.message}`);
       if (r.status !== 0) return fail(`后端的沙箱子命令退出码 ${r.status}：${lastLine(r.stderr || r.stdout)}`);
       const failed = [...r.stdout.matchAll(/failed:(\S+)/g)].map(m => m[1]);
       if (failed.length) return fail(`在后端自己的沙箱里写不了：${failed.join("、")}`);
       return ok();
+    }
+    case "declared-commands": {
+      if (!ctx.commands?.length) return skipped("没有凭据插件登记的命令，或这台机器上没有装");
+      const dir = join(cwd, "omem-conformance-commands");
+      mkdirSync(dir);
+      try {
+        // Side by side: each may take seconds to start. What they answer does not matter, only whether the place they run in stopped them.
+        const script = 'dir=$1; shift; for c in "$@"; do timeout 8 "$c" --version </dev/null >"$dir/$c" 2>&1 & done; wait';
+        spawnSync("/bin/sh", ["-c", script, "sh", dir, ...ctx.commands], { cwd, timeout: 12_000 });
+        const stopped = ctx.commands.flatMap(name => {
+          const said = existsSync(join(dir, name)) ? readFileSync(join(dir, name), "utf8") : "";
+          const line = said.split("\n").find(l => /EROFS|Read-only file system|error while loading shared libraries|(?:uv_cwd|getcwd).*ENOENT|ENOENT.*(?:uv_cwd|getcwd)/i.test(l));
+          return line ? [`${name}：${line.trim().slice(0, 160)}`] : [];
+        });
+        return stopped.length ? fail(stopped.join("；")) : ok(`${ctx.commands.length} 个命令`);
+      } finally { rmSync(dir, { recursive: true, force: true }); }
     }
     case "login-hidden": {
       if (!ctx.logins?.length) return skipped("宿主上没有 ~/.ssh、~/.netrc、~/.config/gh，这一项没有可测的");

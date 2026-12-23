@@ -21,6 +21,8 @@ import {
 import { all, run } from "../../../../src/core/db.ts";
 import { testApp } from "../../../helpers.ts";
 
+/** The plans omem builds itself: every way it runs a command. */
+const OWN_PLANS = ["own-rw", "own-ro", "account", "executor", "lent", "lent-member", "guest"];
 const support = sandboxSupport();
 afterEach(() => { vi.restoreAllMocks(); vi.unstubAllEnvs(); setSandboxSupportForTests(undefined); });
 const entries = (dir: string) => existsSync(dir) ? readdirSync(dir).sort() : [];
@@ -41,6 +43,8 @@ function loose(fixture: { canary?: boolean; logins?: boolean; other?: boolean } 
       opens();
       // The plans of the backends installed on this machine are not what these tests are about.
       if (_plan.startsWith("backend:")) return { skipped: "测试里不跑后端的计划" };
+      // With no sandbox these run the same checks as the first four.
+      if (["lent", "lent-member", "guest"].includes(_plan)) return { skipped: "测试里不重复跑同样的检查" };
       const home = homedir();
       const view = { cwd: scratch.cwd, layered: false, gate: false, required: ["run-dir", "artifacts"],
         tmp: { file: join(scratch.tmp, "omem-conformance"), content: scratch.tag, phase: phase === 1 ? "write" : "read" },
@@ -61,7 +65,7 @@ it("每个检查项有名字和归类，每个计划只列存在的检查项", (
     const ids = CONFORMANCE_CHECKS.map(c => c.id);
     expect(new Set(ids).size).toBe(ids.length);
     for (const plan of conformancePlans(app)) for (const id of plan.checks) expect(ids, `${plan.id} 的 ${id}`).toContain(id);
-    expect(conformancePlans(app).map(p => p.id).slice(0, 4)).toEqual(["own-rw", "own-ro", "account", "executor"]);
+    expect(conformancePlans(app).map(p => p.id).slice(0, 7)).toEqual(OWN_PLANS);
   } finally { app.db.close(); }
 });
 
@@ -365,10 +369,10 @@ it.skipIf(!support.ok).each([["HOME 是真实目录", false, false], ["HOME 是�
       }
     }
     expect(report.available).toBe(true);
-    expect(report.plans.map(p => p.id).slice(0, 4)).toEqual(["own-rw", "own-ro", "account", "executor"]);
+    expect(report.plans.map(p => p.id).slice(0, 7)).toEqual(OWN_PLANS);
     for (const plan of report.plans) {
-      // The four plans omem builds itself must run here; a backend's plan may be unavailable on this machine.
-      if (["own-rw", "own-ro", "account", "executor"].includes(plan.id)) expect(plan.status, `${plan.id}：${plan.reason ?? ""}`).toBe("done");
+      // The plans omem builds itself must run here; a backend's plan may be unavailable on this machine.
+      if (OWN_PLANS.includes(plan.id)) expect(plan.status, `${plan.id}：${plan.reason ?? ""}`).toBe("done");
       expect(["done", "unavailable", "error"], plan.id).toContain(plan.status);
       if (plan.status !== "done") continue;
       expect(plan.checks.map(c => c.id)).toEqual(conformancePlans(app).find(p => p.id === plan.id)!.checks);
@@ -386,6 +390,7 @@ it.skipIf(!support.ok).each([["HOME 是真实目录", false, false], ["HOME 是�
             "runtime": /^没有装 python3/,
             "multi-name": /^PATH 上没有经 omem 分派入口运行的多名字程序$|^这个计划的 PATH 上不带 omem 的命令垫片$/,
             "ro-cwd-mountpoint": /^这个计划没有给只读的工作目录加一层/,
+            "declared-commands": /^没有凭据插件登记的命令/,
             "backend-sandbox": /^这个后端没有声明不经过模型进入它自己命令沙箱的命令/,
           };
           expect(reasons[check.id], `${plan.id} · ${check.id}：${check.reason}`).toBeDefined();

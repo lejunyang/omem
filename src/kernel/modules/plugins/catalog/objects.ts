@@ -1,9 +1,14 @@
+import { sha256 } from "../../../../core/util.ts";
 import type { PluginCreateField, PluginObject, PluginObjectAction } from "../types.ts";
 import type { ToolContext } from "../../../tools/context.ts";
 
 /** Both in-process definitions and IPC proxies use this registry. */
 export type RegisteredObject = Omit<PluginObject, "match"> & { plugin: string; match(url: string): string | null | Promise<string | null> };
 const objects = new Map<string, RegisteredObject>();
+/** 一张单子的编号，由全名和键算出来，各台设备上一样。 */
+export const objectId = (kind: string, key: string) => `fo_${sha256(JSON.stringify([kind, key]))}`;
+/** 插件写的类型补成全名：不带前缀的是它自己的，`of` 是写它的那种单子。 */
+export const fullKind = (of: string, kind: string) => (kind.includes(":") ? kind : `${of.split(":")[0]}:${kind}`);
 const FIELD_TYPES = ["text", "textarea", "number", "date", "choice"], FIELD_FROM = ["title", "detail", "done", "due", "owner", "requester", "branch", "repo"];
 function validateField(f: PluginCreateField, seen: Set<string>) {
   if (typeof f?.id !== "string" || !/^[a-z][a-z0-9_]{0,31}$/.test(f.id) || f.id === "idempotency_key") throw new Error(`建单字段 id 不合法：${f?.id}`);
@@ -18,7 +23,7 @@ function validateField(f: PluginCreateField, seen: Set<string>) {
     || new Set(options.map((o) => o.label)).size < options.length) throw new Error(`建单字段 ${f.id} 是 choice，要有 2 到 12 个名称不同的选项`);
   if (f.default !== undefined && !options.some((o) => o.value === f.default)) throw new Error(`建单字段 ${f.id} 的默认值不在选项里`);
 }
-export function validateObject(def: Pick<PluginObject, "kind" | "label" | "statuses" | "final" | "poll" | "actions" | "create" | "shipped" | "signals"> & { assess?: unknown }) {
+export function validateObject(def: Pick<PluginObject, "kind" | "label" | "statuses" | "final" | "poll" | "actions" | "create" | "shipped" | "signals" | "follows"> & { assess?: unknown }) {
   if (!/^[a-z][a-z0-9-]*$/.test(def.kind)) throw new Error(`对象 kind 不合法：${def.kind}`);
   if (def.statuses && Object.hasOwn(def.statuses, "updated")) throw new Error("对象状态不能叫 updated：它留给“有更新”（修订变了）");
   if (!def.label?.trim() || !def.statuses || !Object.keys(def.statuses).length || Object.values(def.statuses).some((s) => typeof s !== "string" || !s.trim())) throw new Error("对象 statuses 不能为空，状态要有名称");
@@ -26,6 +31,7 @@ export function validateObject(def: Pick<PluginObject, "kind" | "label" | "statu
   if (def.poll && (!Number.isFinite(def.poll.minutes) || def.poll.minutes < 1)) throw new Error("对象 poll.minutes 最短 1 分钟");
   if (!!def.assess !== !!Object.keys(def.signals ?? {}).length) throw new Error("对象的 assess 要和 signals 一起声明：会给哪几种提醒");
   for (const [id, name] of Object.entries(def.signals ?? {})) if (!/^[a-z][a-z0-9-]{0,31}$/.test(id) || typeof name !== "string" || !name.trim() || name.length > 20) throw new Error(`对象的提醒 ${id} 不合法：id 用小写字母、数字和短横线，名称 20 字以内`);
+  if (def.follows !== undefined && (!Array.isArray(def.follows) || def.follows.some((k) => typeof k !== "string" || !/^(?:[a-z][a-z0-9-]*:)?[a-z][a-z0-9-]*$/.test(k) || k === def.kind))) throw new Error("对象 follows 要列出往下跟的几种单子：本插件的写 kind，别的插件的写全名，不能是它自己");
   if (def.actions !== undefined && !Array.isArray(def.actions)) throw new Error("对象 actions 要是数组");
   const ids = new Set<string>();
   for (const a of def.actions ?? []) {
@@ -56,7 +62,7 @@ export function registerObject(plugin: string, def: Omit<RegisteredObject, "plug
   for (const a of def.actions ?? []) if (!a.tool.startsWith(`${plugin}_`)) throw new Error(`对象动作 ${a.id} 的工具要是本插件的（以 ${plugin}_ 开头）：${a.tool}`);
   if (def.create && !def.create.tool.startsWith(`${plugin}_`)) throw new Error(`建单的工具要是本插件的（以 ${plugin}_ 开头）：${def.create.tool}`);
   const actions = (def.actions ?? []).map((a): PluginObjectAction => ({ id: a.id, label: a.label.trim(), tool: a.tool, ...(a.arg ? { arg: a.arg } : {}), ...(a.statuses ? { statuses: [...a.statuses] } : {}), ...(a.confirm ? { confirm: a.confirm } : {}), ...(a.to ? { to: a.to } : {}), ...(a.ships ? { ships: true as const } : {}) }));
-  const entry = { ...def, statuses: { ...def.statuses }, final: [...def.final], actions, plugin, kind, poll: { minutes: def.poll?.minutes ?? 15 } };
+  const entry = { ...def, statuses: { ...def.statuses }, final: [...def.final], follows: (def.follows ?? []).map((k) => fullKind(kind, k)), actions, plugin, kind, poll: { minutes: def.poll?.minutes ?? 15 } };
   objects.set(kind, entry);
   return () => { if (objects.get(kind) === entry) objects.delete(kind); };
 }

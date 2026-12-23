@@ -4,14 +4,16 @@ import { all, run } from "../../../core/db.ts";
 import { accessibleSpaces, OWNER } from "../../../core/users.ts";
 import { HttpError, json, localStamp, now } from "../../../core/util.ts";
 import { addItemEvent, getItem, isClosed, type Item } from "../../../context/items/store.ts";
+import { leftOut, LINK_LEVELS, objectsOn } from "../../../context/items/tracking/linked.ts";
 import { pluginObjectKind, pluginObjectKinds, type RegisteredObject } from "../../../kernel/modules/plugins/catalog/objects.ts";
 import { toolAllowed } from "../../../kernel/identity/tools.ts";
 import type { PluginObjectAction } from "../../../kernel/modules/plugins/types.ts";
 import type { FlowObject } from "../objects.ts";
 import { assessObject } from "./object-assess.ts";
+import { followLinks, objectRemoved } from "./object-links.ts";
 import { linkedItems, objectId, objectRow, readBatch, readerOf, readObject, retry, timed, type Change, type ObjectRow, type Reader, type ReadResult } from "./object-read.ts";
 
-export { linkedItems, objectId, objectRow, timed, type ObjectRow };
+export { linkedItems, objectId, objectRemoved, objectRow, timed, type ObjectRow };
 type Row = ObjectRow;
 /** `readAt`: the last read that worked; `unreadable`: it cannot be read now, what is shown is from then. `actions`: the buttons for its current status that this person can press (acting on the item, and allowed the tool; empty otherwise). */
 export type ObjectView = { id: string; kind: string; label: string; title: string; status: string; statusLabel: string; final: boolean; link: string; fields: { label: string; value: string }[]; checkedAt: string | null; readAt: string | null; unreadable: boolean; changedAt: string; error: string | null; disabled: boolean; actions: { id: string; label: string; confirm?: string }[] };
@@ -30,19 +32,41 @@ export const objectView = (app: App, id: string, presser?: string) => { const r 
 export function assertObjectItem(app: App, itemId: string, userId: string, write = false) {
   return requireItem(app, itemId, userId, write ? "write" : "read");
 }
-export function itemObjects(app: App, itemId: string, userId: string) {
+/** `follows`: the ticket it came along with, by itself; none when someone put it here. `leftOut`: how many of its related tickets are not followed, when the item has as many as it may. */
+export type ItemObjectView = ObjectView & { follows?: { id: string; label: string; title: string }; leftOut?: number };
+export function itemObjects(app: App, itemId: string, userId: string): ItemObjectView[] {
   const item = assertObjectItem(app, itemId, userId);
-  const presser = itemAccess(app, userId, item, "write") ? userId : undefined;
-  return all<Row>(app.db, "select o.* from item_materials m join flow_objects o on o.id=m.ref where m.item_id=? and m.kind='object' order by m.id desc", itemId).map((r) => view(app, r, presser));
+  const presser = itemAccess(app, userId, item, "write") ? userId : undefined, on = objectsOn(app, itemId), out = leftOut(app, itemId, on);
+  // 有人挂的在前，后挂的在前；自动跟上的接在后面。
+  return [...on.filter((o) => !o.via).reverse(), ...on.filter((o) => o.via)].map((o) => {
+    const from = on.find((x) => x.id === o.via), more = out.get(o.id);
+    return { ...view(app, row(app, o.id)!, presser), ...(from ? { follows: { id: from.id, label: pluginObjectKind(from.kind)?.label ?? "单子", title: from.title } } : {}), ...(more ? { leftOut: more } : {}) };
+  });
+}
+/**
+ * 事项上这一种单子，后挂的在前。有人挂上的（含订阅带来的、替人建的）就只看它们；都是自动跟上来的，几张要一起看（`together`）。
+ */
+export function objectsOfKind(app: App, itemId: string, kind: string) {
+  const rows = all<Row & { via: string | null }>(app.db, "select o.*,m.via from item_materials m join flow_objects o on o.id=m.ref where m.item_id=? and m.kind='object' and o.kind=? order by m.id desc", itemId, kind);
+  const picked = rows.filter((r) => !r.via);
+  return { rows: picked.length ? picked : rows, together: !picked.length };
 }
 /**
  * The item's object of this kind: with `statuses`, one in them changed after `after`; `updated` among
- * them also takes one whose revision moved after `updatedAfter` (marked `updated`).
+ * them also takes one whose revision moved after `updatedAfter` (marked `updated`). Without `statuses` the
+ * latest linked. Several that omem followed by itself count together: all of them have to get there (`statuses`,
+ * else `goal`, else ended), except those that ended elsewhere; until then it is the one still behind.
  */
-export function findPluginObject(app: App, item: Item, kind: string, opts?: { statuses?: string[]; after?: string; updatedAfter?: string }): FlowObject | null {
+export function findPluginObject(app: App, item: Item, kind: string, opts?: { statuses?: string[]; after?: string; updatedAfter?: string; goal?: string[] }): FlowObject | null {
   const revised = (r: Row) => !!opts?.statuses?.includes("updated") && !!opts.updatedAfter && !!r.revised_at && r.revised_at > opts.updatedAfter;
-  const r = all<Row>(app.db, "select o.* from item_materials m join flow_objects o on o.id=m.ref where m.item_id=? and m.kind='object' and o.kind=? order by m.id desc", item.id, kind)
-    .find((r) => (!opts?.statuses || opts.statuses.includes(r.status)) && (!opts?.after || r.changed_at > opts.after) || revised(r));
+  const { rows, together } = objectsOfKind(app, item.id, kind);
+  let r: Row | undefined;
+  if (!together) r = rows.find((r) => (!opts?.statuses || opts.statuses.includes(r.status)) && (!opts?.after || r.changed_at > opts.after) || revised(r));
+  else {
+    const goal = opts?.statuses ?? opts?.goal, ended = (r: Row) => !!pluginObjectKind(kind)?.final.includes(r.status), there = (r: Row) => (goal ? goal.includes(r.status) : ended(r));
+    const behind = rows.findLast((r) => !there(r) && !ended(r)), last = rows.filter(there).sort((a, b) => b.changed_at.localeCompare(a.changed_at))[0];
+    r = opts?.statuses ? rows.find(revised) ?? (!behind && (!opts.after || last?.changed_at > opts.after) ? last : undefined) : behind ?? last ?? rows[0];
+  }
   if (!r) return null;
   const v = view(app, r);
   return { ref: `object:${r.id}`, title: v.title, status: v.status, statusLabel: v.statusLabel, fields: v.fields, link: v.link, done: !v.disabled && v.final, disabled: v.disabled, changedAt: v.changedAt, ...(revised(r) ? { updated: true } : {}) };
@@ -89,7 +113,9 @@ async function objectRuleEvent(app: App, id: string, change: Change) {
     const r = row(app, id), def = r ? pluginObjectKind(r.kind) : undefined;
     if (!r || !def) return;
     const readable = accessibleSpaces(app, OWNER);
-    const items = linkedItems(app, id).map((x) => getItem(app, x)).filter((i) => !readable || readable.includes(i.spaceId));
+    // 自动跟上的第一次读到，不是有新单子进来。
+    const news = change.first ? all<{ item_id: string }>(app.db, "select item_id from item_materials where kind='object' and ref=? and via is null", id).map((x) => x.item_id) : linkedItems(app, id);
+    const items = news.map((x) => getItem(app, x)).filter((i) => !readable || readable.includes(i.spaceId));
     if (!items.length) return;
     const { dispatchRuleEvent } = await import("../../rules/engine.ts");
     await dispatchRuleEvent(app, {
@@ -123,7 +149,10 @@ export async function attachObject(app: App, itemId: string, url: string, userId
       const r = await readObject(app, def, key, reader, new Date());
       assertObjectItem(app, itemId, userId, true);
       const o = row(app, r.id)!;
-      const added = run(app.db, "insert or ignore into item_materials(item_id,kind,ref,label,meta,added_by,created_at) values(?,'object',?,?,'{}',?,?)", itemId, r.id, o.title, by, now()).changes;
+      // 本来是自动跟上的，有人自己挂了就算他挂的。
+      const added = run(app.db, "insert or ignore into item_materials(item_id,kind,ref,label,meta,added_by,created_at) values(?,'object',?,?,'{}',?,?)", itemId, r.id, o.title, by, now()).changes
+        || run(app.db, "update item_materials set via=null,added_by=? where item_id=? and kind='object' and ref=? and via is not null", by, itemId, r.id).changes;
+      if (added) followLinks(app, itemId);
       if (added) addItemEvent(app, itemId, "updated", `关联${def.label}《${o.title}》 ${o.link}`, by);
       await assessNow(app, def, key);
       return r;
@@ -153,7 +182,10 @@ export async function readMade(app: App, itemId: string, id: string) {
 export function detachObject(app: App, itemId: string, id: string, userId: string) {
   assertObjectItem(app, itemId, userId, true);
   const removed = run(app.db, "delete from item_materials where item_id=? and kind='object' and ref=?", itemId, id).changes > 0;
-  if (removed) addItemEvent(app, itemId, "updated", `解除对象关联：${row(app, id)?.title ?? id}`, "user");
+  if (removed) {
+    addItemEvent(app, itemId, "updated", `解除对象关联：${row(app, id)?.title ?? id}`, "user");
+    objectRemoved(app, itemId, id);
+  }
   return { removed };
 }
 
@@ -195,8 +227,11 @@ export async function refreshObjectByKey(app: App, kind: string, key: string) {
   return !!row(app, id) && refreshObject(app, id);
 }
 
-/** 一个空间一轮最多读这么多个，别的空间不用等它；读不完的下一轮接着，最久没读的在前。 */
-const PER_SPACE = 200, BATCH = 50;
+/**
+ * 一个空间一轮最多读这么多个，别的空间不用等它；读不完的下一轮接着，最久没读的在前。有人挂的先读，自动跟上的至少留 `LINKED_SHARE`
+ * 个名额，不会一直轮不到。
+ */
+const PER_SPACE = 200, LINKED_SHARE = 50, BATCH = 50;
 /** 事项刚结束时对象可能还差最后一步（上线、合并）：结束后再读到一次为止，最多补这几天。 */
 const AFTER_CLOSED_MS = 7 * 86_400_000;
 
@@ -238,24 +273,40 @@ async function readJobs(app: App, jobs: Job[], at: Date) {
 }
 
 const polling = new WeakMap<App, Promise<void>>();
-/** 定时 object-poll（module.ts）：读到期的对象，各种对象按自己的间隔；到终态、没有事项在跟的不读。 */
+/** 读一遍到期的；`used` 是这一轮各空间已经读了几个。返回读没读。 */
+async function pollDue(app: App, at: Date, used: Map<string, number>) {
+  const since = new Date(at.getTime() - AFTER_CLOSED_MS).toISOString();
+  const candidates = all<Row & { placed: number }>(app.db, `select o.*,exists(select 1 from item_materials p where p.kind='object' and p.ref=o.id and p.via is null) placed from flow_objects o where exists(select 1 from item_materials m join items i on i.id=m.item_id
+    where m.kind='object' and m.ref=o.id and (i.status not in ('done','cancelled','expired') or i.closed_at>coalesce(o.read_at,'') and i.closed_at>?)) order by coalesce(o.checked_at,''),o.id`, since);
+  const spaces = new Map<string, { placed: Job[]; linked: Job[] }>();
+  for (const { placed, ...r } of candidates) {
+    const def = pluginObjectKind(r.kind);
+    if (!due(def, r, at) || retry(app, r.id).next > at.getTime()) continue;
+    const items = linkedItems(app, r.id).map((id) => getItem(app, id)).filter((i) => !isClosed(i.status) || !!i.closedAt && i.closedAt > since);
+    const reader = readerOf(app, def, r.key, items);
+    if (!reader) continue;
+    const jobs = spaces.get(reader.spaceId) ?? { placed: [], linked: [] };
+    spaces.set(reader.spaceId, jobs);
+    (placed ? jobs.placed : jobs.linked).push({ row: r, def, reader });
+  }
+  const rounds = [...spaces].map(([space, { placed, linked }]) => {
+    const left = PER_SPACE - (used.get(space) ?? 0), first = placed.slice(0, Math.max(0, left - Math.min(linked.length, LINKED_SHARE)));
+    const jobs = [...first, ...linked.slice(0, left - first.length)];
+    used.set(space, PER_SPACE - left + jobs.length);
+    return jobs;
+  });
+  await Promise.all(rounds.map((jobs) => readJobs(app, jobs, at)));
+  return rounds.some((jobs) => jobs.length);
+}
+/**
+ * 定时 object-poll（module.ts）：读到期的对象，各种对象按自己的间隔；到终态、没有事项在跟的不读。读完需求单才知道它关联了哪几张，
+ * 刚挂上的同一轮接着读。
+ */
 export function pollObjects(app: App, at = new Date()): Promise<void> {
   const active = polling.get(app); if (active) return active;
   const p = (async () => {
-    const since = new Date(at.getTime() - AFTER_CLOSED_MS).toISOString();
-    const candidates = all<Row>(app.db, `select o.* from flow_objects o where exists(select 1 from item_materials m join items i on i.id=m.item_id
-      where m.kind='object' and m.ref=o.id and (i.status not in ('done','cancelled','expired') or i.closed_at>coalesce(o.read_at,'') and i.closed_at>?)) order by coalesce(o.checked_at,''),o.id`, since);
-    const spaces = new Map<string, Job[]>();
-    for (const r of candidates) {
-      const def = pluginObjectKind(r.kind);
-      if (!due(def, r, at) || retry(app, r.id).next > at.getTime()) continue;
-      const items = linkedItems(app, r.id).map((id) => getItem(app, id)).filter((i) => !isClosed(i.status) || !!i.closedAt && i.closedAt > since);
-      const reader = readerOf(app, def, r.key, items);
-      if (!reader) continue;
-      const jobs = spaces.get(reader.spaceId) ?? [];
-      if (jobs.length < PER_SPACE) spaces.set(reader.spaceId, [...jobs, { row: r, def, reader }]);
-    }
-    await Promise.all([...spaces.values()].map((jobs) => readJobs(app, jobs, at)));
+    const used = new Map<string, number>();
+    for (let n = 0; n <= LINK_LEVELS; n++) if (!await pollDue(app, at, used)) break;
   })().finally(() => { if (polling.get(app) === p) polling.delete(app); });
   polling.set(app, p);
   return p;
