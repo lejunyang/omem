@@ -2,6 +2,7 @@ import { afterEach, beforeEach, expect, it } from "vitest";
 import type { App } from "../../../../src/core/app.ts";
 import { listAnswers, saveAnswer } from "../../../../src/kernel/agent/answer/files.ts";
 import { formProblem, rewrites, templatesFor, toForm, toInput, type AnswerFile } from "../../../../web/src/modules/agent/lib/answers.ts";
+import { judged, outputNow, tryHeadline, withOutput } from "../../../../web/src/modules/agent/lib/answer-check.ts";
 import { testApp } from "../../../helpers.ts";
 
 let app: App;
@@ -35,6 +36,57 @@ it("字数留空就是不限，空着的自查问题不存；存不了时说清�
   expect(formProblem("templates", { ...form, bodyMax: 3 }, null)).toContain("字数");
   expect(formProblem("templates", { ...form, body: toForm("templates", null).body }, [])).toContain("空样子");
   expect(formProblem("audiences", { ...form, plain: "" }, null)).toContain("懂多少技术");
+});
+
+it("查写法的几项来回转换不丢：不能出现的话、没过怎么办、第一句不带代码名、两种问题", () => {
+  const checks = [{ ask: "每个问题都写清楚了吗", yes: "写了是什么", no: "只有名字", na: "这段在写指标" }, { ask: "数字是这周的吗" }];
+  const weekly = saveAnswer(app, "templates", "weekly", { name: "周报", for: "document", first: "这周定了什么", avoid: ["持续推进", "有序开展"], check: "note", checks, body: "先写结论。" });
+  expect(toForm("templates", weekly)).toMatchObject({ for: "document", avoid: ["持续推进", "有序开展"], check: "note", checks: [checks[0], { ask: "数字是这周的吗", yes: "", no: "", na: "" }] });
+  expect(saveAnswer(app, "templates", "weekly", toInput("templates", toForm("templates", weekly)))).toEqual(weekly);
+  const finance = saveAnswer(app, "audiences", "finance", { name: "财务", plain: 2, plainFirst: true, checks, body: "先写金额。" });
+  expect(toForm("audiences", finance)).toMatchObject({ plainFirst: true, checks: [checks[0], { ask: "数字是这周的吗" }] });
+  expect(saveAnswer(app, "audiences", "finance", toInput("audiences", toForm("audiences", finance)))).toEqual(finance);
+});
+
+it("问题只填了一边、只写了用不上的情况、没写问题本身，都不能存，说得出差哪一处", () => {
+  const form = { ...toForm("templates", null), id: "weekly", name: "周报", first: "这周定了什么", body: "先写结论。" };
+  const q = { ask: "每个问题都写清楚了吗", yes: "", no: "", na: "" };
+  const said = (change: Partial<typeof q>) => formProblem("templates", { ...form, checks: [{ ...q, ...change }] }, []);
+  expect(said({})).toBe("");
+  expect(said({ yes: "写了是什么" })).toContain("没做到是什么样");
+  expect(said({ no: "只有名字" })).toContain("做到了是什么样");
+  expect(said({ na: "这段在写指标" })).toContain("两种样子都要写");
+  expect(said({ ask: " ", yes: "写了是什么", no: "只有名字" })).toContain("写上要问什么");
+  expect(said({ yes: "写了是什么", no: "只有名字" })).toBe("");
+});
+
+it("试一试：送去判的是写全了两边的那几题，顺序和回来的答案一样", () => {
+  const full = { ask: "写清楚了吗", yes: "写了是什么", no: "只有名字", na: "" };
+  expect(judged([{ ask: "数字对吗", yes: "", no: "", na: "" }, full, { ...full, ask: " " }, { ...full, no: "" }])).toEqual([full]);
+  const base = { checked: true, problems: [], answers: [], ms: 620 };
+  expect(tryHeadline(base)).toBe("都过了");
+  expect(tryHeadline({ ...base, missing: "没有可用的决策模型" })).toBe("程序筛的都过了");
+  expect(tryHeadline({ ...base, problems: [{ rule: "first", text: "第一句太长" }, { rule: "question", text: "没做到" }] })).toBe("2 条没过");
+  expect(tryHeadline({ ...base, checked: false })).toContain("不到 40 字");
+});
+
+it("设置里每种途径现在会怎样，用一句话说清；改一项时别的途径和另一项都留着，两项都空的不留", () => {
+  const doc = { id: "lark-doc", kind: "document" as const, label: "飞书文档", tools: [], set: {}, template: null, mode: null };
+  const weekly = { id: "weekly", name: "周报" };
+  expect(outputNow(doc)).toBe("规则、关注或档案选了文档模板才查");
+  expect(outputNow({ ...doc, set: { template: "weekly" }, template: weekly, mode: "revise" })).toBe("没另选时按“周报”，没过退回改一次");
+  expect(outputNow({ ...doc, set: { template: "weekly" }, template: weekly, mode: "off" })).toBe("没另选时按“周报”，它写的是不查");
+  expect(outputNow({ ...doc, set: { template: "weekly", mode: "note" }, template: weekly, mode: "note" })).toBe("没另选时按“周报”，没过只记下来");
+  const message = { ...doc, id: "notify", kind: "message" as const, label: "通知" };
+  expect(outputNow(message)).toBe("按这一次用的消息模板，它写了查才查");
+  expect(outputNow({ ...message, set: { mode: "revise" }, mode: "revise" })).toBe("按这一次用的消息模板，没过退回改一次");
+  expect(outputNow({ ...message, set: { mode: "off" }, mode: "off" })).toBe("不查");
+
+  const all = { "lark-doc": { template: "weekly", mode: "note" as const }, notify: { mode: "off" as const } };
+  expect(withOutput(all, "lark-doc", { template: "" })).toEqual({ "lark-doc": { mode: "note" }, notify: { mode: "off" } });
+  expect(withOutput(all, "notify", { mode: "" })).toEqual({ "lark-doc": { template: "weekly", mode: "note" } });
+  expect(withOutput(undefined, "answer", { mode: "revise" })).toEqual({ answer: { mode: "revise" } });
+  expect(all.notify).toEqual({ mode: "off" });
 });
 
 it("两种下拉各列各的；已经选着的那份改了用途也还在", () => {

@@ -16,7 +16,6 @@ export type Template = Stored & {
 export type AnswerFile = Audience | Template;
 export type AnswerLists = { audiences: Audience[]; templates: Template[]; defaultAudience: string; defaultTemplate: string };
 
-export const KIND_NAME: Record<AnswerKind, string> = { audiences: "给谁看", templates: "消息模板" };
 export const ORIGIN_NAME: Record<Stored["origin"], string> = { builtin: "内置", edited: "改过", own: "自己加的" };
 
 /** 正文里的一组例子。 */
@@ -64,7 +63,7 @@ export function toForm(kind: AnswerKind, file: AnswerFile | null): AnswerForm {
     id: file?.id ?? "", name: file?.name ?? "", description: file?.description ?? "", body: file?.body ?? NEW_BODY[kind],
     roles: [...(a?.roles ?? [])], plain: a?.plain ?? 1, plainFirst: a?.plainFirst ?? false,
     for: t?.for ?? "message", avoid: [...(t?.avoid ?? [])], check: t?.check ?? "off",
-    first: t?.first ?? "", fold: [...(t?.fold ?? [])], firstMax: t?.limits?.first ?? "", bodyMax: t?.limits?.body ?? "", 
+    first: t?.first ?? "", fold: [...(t?.fold ?? [])], firstMax: t?.limits?.first ?? "", bodyMax: t?.limits?.body ?? "",
     checks: (file?.checks ?? []).map((c) => ({ ask: c.ask, yes: c.yes ?? "", no: c.no ?? "", na: c.na ?? "" })),
   };
 }
@@ -79,6 +78,14 @@ export function toInput(kind: AnswerKind, f: AnswerForm) {
     limits: { ...(f.firstMax === "" ? {} : { first: f.firstMax }), ...(f.bodyMax === "" ? {} : { body: f.bodyMax }) },
   };
 }
+/** 一个问题还差哪一处，一句话；不差是空的。两种样子只写一边时服务端不收，只写了“用不上”的情况存的时候会丢。 */
+export function questionProblem(c: Required<Question>): string {
+  const yes = !!c.yes.trim(), no = !!c.no.trim(), na = !!c.na.trim();
+  if (!yes && !no && !na) return "";
+  if (!c.ask.trim()) return "还没有写上要问什么";
+  if (yes !== no) return `还差“${yes ? "没做到是什么样" : "做到了是什么样"}”，两边都写上才能存`;
+  return yes ? "" : "只写了什么时候用不上：做到和没做到两种样子都要写，才能存";
+}
 /** 还不能存的原因，一句话；能存就是空的。`taken`：已经有的英文名，只在新增时查。 */
 export function formProblem(kind: AnswerKind, f: AnswerForm, taken: string[] | null): string {
   if (taken && !/^[a-z0-9][a-z0-9-]{0,47}$/.test(f.id)) return "英文名只能用小写字母、数字和连字符";
@@ -87,7 +94,8 @@ export function formProblem(kind: AnswerKind, f: AnswerForm, taken: string[] | n
   const whole = (v: number | "", min: number, max: number) => v !== "" && Number.isInteger(v) && v >= min && v <= max;
   if (kind === "audiences" && !whole(f.plain, 0, 9)) return "“懂多少技术”填 0–9 的整数";
   if (kind === "templates" && !f.first.trim()) return "写一下第一句写什么";
-  if (f.checks.some((c) => c.ask.trim() && !c.yes.trim() !== !c.no.trim())) return "做到和没做到要么都写，要么都空着";
+  const at = f.checks.findIndex(questionProblem);
+  if (at >= 0) return `第 ${at + 1} 个问题${questionProblem(f.checks[at])}`;
   if (kind === "templates" && [f.firstMax, f.bodyMax].some((v) => v !== "" && !whole(v, 10, 5000))) return "字数填 10–5000 的整数，不限就空着";
   if (!f.body.trim()) return "正文不能空";
   if (taken && f.body.trim() === NEW_BODY[kind]) return "正文还是空样子，先写上该怎么写";

@@ -8,7 +8,7 @@ import { answerPreference } from "../choose.ts";
 import { findAnswer, type Audience, type CheckMode, type Template } from "../files.ts";
 import { inspect, type Problem } from "./inspect.ts";
 import { judge, type Verdict } from "./judge.ts";
-import { checkStats } from "./store.ts";
+import { checkStats, runChecks } from "./store.ts";
 
 type Output = Pick<Writes, "output" | "kind" | "label">;
 /** 最后的回答，唯一不是工具的途径。 */
@@ -54,10 +54,12 @@ export async function tryCheck(app: App, text: string, template: Template | unde
 
 export const outputLabel = (output: string) => output === ANSWER.output ? ANSWER.label : tools.find(t => t.writes?.output === output)?.writes?.label ?? output;
 
+/** 给人看的名字：途径的，和模板的（已经删掉的只剩 id）。 */
+const named = (app: App, r: { output: string; template: string }) => ({ label: outputLabel(r.output), templateName: findAnswer(app, "templates", r.template)?.name ?? r.template });
 /** 数据页：按途径和模板看查了多少、没过多少、改好多少。 */
-export function checkInsights(app: App, days: number) {
-  return checkStats(app, days).map(r => ({ ...r, label: outputLabel(r.output), templateName: findAnswer(app, "templates", r.template)?.name ?? r.template }));
-}
+export const checkInsights = (app: App, days: number) => checkStats(app, days).map(r => ({ ...r, ...named(app, r) }));
+/** 运行页：这次查过的每一处，两版都在。 */
+export const checksOfRun = (app: App, runId: string) => runChecks(app, runId).map(c => ({ ...c, ...named(app, c) }));
 
 /** 所有途径（含插件登记的）和现在的设置。`template` 是给这条途径指定的那份；消息类没指定时跟着运行选的。 */
 export function listOutputs(app: App) {

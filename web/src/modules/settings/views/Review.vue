@@ -4,6 +4,7 @@ import { toast } from "../../../store";
 import { useBackends, useSettings } from "../lib/ctx";
 import ReplaySettings from "../../improve/components/ReplaySettings.vue";
 import PairSettings from "../../chat/components/PairSettings.vue";
+import OutputCheckSettings from "../components/OutputCheckSettings.vue";
 import ScheduleExtras from "../components/ScheduleExtras.vue";
 import SetGate from "../components/SetGate.vue";
 import { moduleOn, hasPerm } from "../../../lib/caps";
@@ -14,7 +15,7 @@ import Skeleton from "../../../ui/Skeleton.vue";
 import UiCheckbox from "../../../ui/UiCheckbox.vue";
 import UiSegmented from "../../../ui/UiSegmented.vue";
 
-/** 设置 → 助手 → 自检与复盘: the nightly check of pages the assistant wrote, the nightly replay of recent questions, and the 帮查 partner beside each answer. */
+/** 设置 → 助手 → 自检与复盘: the nightly check of pages the assistant wrote, the nightly replay of recent questions, the 帮查 partner beside each answer, and what is looked over before it is sent. */
 const { config, profiles, saveConfig } = useSettings();
 const owner = computed(() => !state.me || state.me.role === "owner");
 const { profileOptions, modelOptionsFor, loadProbes } = useBackends(profiles);
@@ -61,6 +62,7 @@ function auditNumber(event: Event, key: string, max: number, percentage = false)
       </SetRow>
     </SetCard>
     <PairSettings />
+    <OutputCheckSettings />
     <SetGate v-if="moduleOn('improve') && config.replay && hasPerm('agents.manage')" :keys="['replay']">
       <ScheduleExtras task="replay"><ReplaySettings id="set-replay" :value="config.replay" :backends="profileOptions" :model-options="modelOptionsFor" @save="(replay, note) => saveConfig({ replay }, note)" /></ScheduleExtras>
     </SetGate>
