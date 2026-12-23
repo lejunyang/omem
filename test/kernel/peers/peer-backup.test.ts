@@ -84,6 +84,21 @@ describe("backing up another device by itself", async () => {
     expect(existsSync(join(dir, "omem.db.v291-2"))).toBe(false);
   }, 180_000);
 
+  it("says once that the device is ahead of this omem and what the copy lacks", async () => {
+    const { newerThanHere } = await import("../../../src/kernel/peers/pull.ts");
+    const { SCHEMA_VERSION } = await import("../../../src/core/db.ts");
+    expect(newerThanHere(SCHEMA_VERSION)).toBe("");
+    const said = newerThanHere(SCHEMA_VERSION + 2);
+    expect(said).toContain(`只到第 ${SCHEMA_VERSION} 版`);
+    const told = () => all(B.db, "select id from notifications where title like '%备份不全%'").length;
+    setBackupPullerForTests(async () => ({ ok: true, output: `${said}\n合并完成（…）` }));
+    expect(await runBackup(B, "server")).toMatchObject({ ran: true, behind: said, summary: expect.stringContaining("这次没带上") });
+    await runBackup(B, "server");
+    expect(told()).toBe(1);
+    setBackupPullerForTests(async () => ({ ok: true, output: "合并完成（…）" }));
+    expect((await runBackup(B, "server")).behind).toBeUndefined();
+  });
+
   it("a device that is away is only noted, and tried again at the next look", async () => {
     setBackup(B, { peer: "server", to: dir, everyHours: 1 });
     B.db.prepare("delete from kv where key = 'peer_backup:server'").run();
