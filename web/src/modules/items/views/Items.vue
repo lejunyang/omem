@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { capIn, featureOn } from "../../../lib/caps";
+import { capIn, featureOn, moduleOn } from "../../../lib/caps";
 import { nextTick, ref, watch } from "vue";
 import { patch, post, type Item } from "../../../api";
 import ModuleSlot from "../../ModuleSlot.vue";
@@ -18,6 +18,7 @@ import ItemObjects from "../components/ItemObjects.vue";
 import ItemChain from "../components/ItemChain.vue";
 import ProgressBoard from "../../runs/components/ProgressBoard.vue";
 import ItemExternal from "../components/ItemExternal.vue";
+import RequirementGroups from "../../tracking/components/RequirementGroups.vue";
 import ItemListen from "../components/ItemListen.vue";
 import DemoControl from "../../remote/components/DemoControl.vue";
 import ItemMetrics from "../../insights/components/ItemMetrics.vue";
@@ -251,6 +252,7 @@ async function addNote() {
         <ItemChain :item-id="detail.item.id" />
         <ProgressBoard :item="detail.item.id" label="在做的" />
         <PluginSlots at="item.panel" :item-id="detail.item.id" :space="detail.item.spaceId" />
+        <RequirementGroups v-if="moduleOn('tracking')" :item-id="detail.item.id" :title="detail.item.title" :editable="canEdit" @changed="loadDetail" />
         <ItemPlaces :places="detail.places ?? []" :runs="detail.runs ?? []" />
         <ItemMaterials :item-id="detail.item.id" :materials="detail.materials ?? []" :readonly="!canEdit" @changed="loadDetail" />
         <!-- What 整理 read in the chats about this item (docs/v2/context/source-findings.md), newest first; only once there is some. -->

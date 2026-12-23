@@ -1,10 +1,12 @@
 <script setup lang="ts">
 import { computed, onMounted, ref } from "vue";
 import { get, post, put } from "../../../api";
+import { ownerWord } from "../../../lib/owner-name";
 import { state, toast } from "../../../store";
 import Skeleton from "../../../ui/Skeleton.vue";
 import ChangeHistory from "./ChangeHistory.vue";
 import ColumnSettings from "./ColumnSettings.vue";
+import JoinSettings from "./JoinSettings.vue";
 import PeopleSettings from "./PeopleSettings.vue";
 import ReportChat from "./ReportChat.vue";
 import SourceSettings from "./SourceSettings.vue";
@@ -71,7 +73,10 @@ async function pull(s: Source) {
       <ColumnSettings :settings="settings" :busy="busy" :save="columns => send('', { columns })" />
       <PeopleSettings :settings="settings" :busy="busy" :save="people => send('', { people })" />
       <p v-if="chatError" class="err" role="alert">没取到机器人在哪些群：{{ chatError }} <button class="btn ghost sm" @click="loadChats">重试</button></p>
-      <ReportChat v-else-if="chats" :chats="chats" :owner="state.me?.role === 'owner'" :busy="busy" :save="chatId => send('', { report: { chatId } })" />
+      <template v-else-if="chats">
+        <ReportChat :chats="chats" :owner="state.me?.role === 'owner'" :busy="busy" :save="chatId => send('', { report: { chatId } })" />
+        <JoinSettings :settings="settings" :owner="ownerWord(state.me)" :busy="busy" :save="join => send('', { join })" />
+      </template>
       <ChangeHistory :changes="settings.changes" :names="names" :busy="busy" @undo="undo" />
     </template>
   </div>

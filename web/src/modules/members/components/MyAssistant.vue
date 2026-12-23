@@ -12,7 +12,7 @@ import { selfHint, SWITCH_LABEL, usesText, type AssistView } from "../lib/member
  * 助手替我做的事 (GET/PUT /api/me/assist, src/kernel/identity/member-assist.ts): what the owner turned on for me — the
  * routine work on my lines and whose AI it uses, the review when a flow of mine ends, my daily item
  * card, whether item notices reach my Feishu, and whether progress is asked with an @ in a group. The last
- * three are mine to turn off.
+ * three are mine to turn off. Whether the bot may be brought into my requirements' groups as me is mine alone.
  */
 const ownerName = computed(() => ownerCalled(state.me));
 const assist = ref<AssistView | null>(null);
@@ -21,7 +21,7 @@ async function loadAssist() {
   assist.value = await get<AssistView>("/api/me/assist").catch(() => null);
 }
 const routine = computed(() => assist.value?.routine ?? null);
-async function setSelf(key: "push" | "today" | "groupAsk", on: boolean) {
+async function setSelf(key: "push" | "today" | "groupAsk" | "joinGroups", on: boolean) {
   try {
     assist.value = await put<AssistView>("/api/me/assist", { [key]: on });
     toast(on ? "已打开" : "已关掉", "ok");
@@ -88,6 +88,14 @@ onMounted(loadAssist);
         </div>
         <span class="spacer" />
         <UiCheckbox :model-value="assist.self.groupAsk !== false" switch size="sm" aria-label="问进度时在群里 @ 我" @change="(v) => setSelf('groupAsk', v)" />
+      </div>
+      <div v-if="moduleOn('lark') && moduleOn('tracking')" class="row wrap feature">
+        <div class="stack tight">
+          <span>用我的身份把机器人拉进我的需求群</span>
+          <span class="muted small">{{ assist.self.joinGroups ? "你在里面的需求群，机器人还没进去时用你的飞书身份拉它，只拉它一个，每次都有记录。" : "打开后，你在里面的需求群，机器人可以用你的飞书身份自己进去，不用每次点卡片。" }}要先<router-link to="/login?provider=lark&amp;features=chat-invite">授权“拉人进群”</router-link>。</span>
+        </div>
+        <span class="spacer" />
+        <UiCheckbox :model-value="assist.self.joinGroups === true" switch size="sm" aria-label="用我的身份把机器人拉进我的需求群" @change="(v) => setSelf('joinGroups', v)" />
       </div>
       <MemberQuietHours v-if="active('lines')" :assist="assist" @update="(v) => (assist = v)" />
     </div>
