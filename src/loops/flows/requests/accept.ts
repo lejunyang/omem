@@ -14,7 +14,7 @@ import type { UiField } from "../../../kernel/asks/ui-blocks.ts";
 import { audit, can } from "../../../kernel/identity/permissions.ts";
 import { readFlow } from "../definitions.ts";
 import { usablePerson } from "../people.ts";
-import { creatable, loginGap } from "../plugins/object-create.ts";
+import { creatable, loginGap, needLogin } from "../plugins/object-create.ts";
 import { aiPrint, flowWords } from "../team/consent.ts";
 import { stagesFor } from "../team/stages.ts";
 import { composeDetail, DAY, draftTicket, dueAtOf, readTicket, ticketFields, ticketLines, type Facts, type Ticket } from "./draft.ts";
@@ -106,7 +106,7 @@ async function sendCard(app: App, p: Pending): Promise<Ask> {
     first ? "" : [`**${f.title}**`, f.detail, `怎么算做完：${f.done}`, f.due ? `截止：${f.due}` : ""].filter(Boolean).join("\n\n"),
     `**级别**：${tier.label}。走流程「${flow.name}」：${steps}\n\n${flowWords(app, flow, name(f.ownerId), stages)}`,
     list.length ? `**会替${mine === "你自己" ? "你" : mine}建 ${list.length} 张单，用${mine}的登录**：\n\n${list.map(({ def, draft }) => `**${def.label}**\n${ticketLines(app, def, draft, f).join("\n")}`).join("\n\n")}` : "**不替你建外部的单子**",
-    gaps.map((g) => g.text).join("\n"),
+    [...new Set(gaps.map((g) => g.text))].join("\n\n"),
     unbuilt.length ? `建不了的：${unbuilt.join("、")}（插件没有启用，或者不支持建单）` : "",
     first ? `下面的内容可以直接改，单子跟着改。只建这里列出的单子，别的都会另外问你。${DAYS} 天没点就作废，什么都不建。` : `${DAYS} 天没点就作废，什么都不建。`,
   ].filter(Boolean).join("\n\n");
@@ -192,6 +192,6 @@ registerAskHandler(ASK, async (app, ask, ctx) => {
   if (creatorOf(tier, r.p.facts) !== by) return;
   for (const { def } of drafts(app, tier, r.p)) {
     const gap = await loginGap(app, def, by);
-    if (gap) throw new HttpError(409, gap.text);
+    if (gap) throw needLogin(gap);
   }
 });

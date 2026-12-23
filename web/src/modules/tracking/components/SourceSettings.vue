@@ -37,7 +37,7 @@ const change = (s: Source, patch: Partial<SourceBody>) => props.save({ provider:
 <template>
   <SetCard title="来源">
     <template #aside><button v-if="settings.providers.length && !adding" type="button" class="btn ghost sm" @click="start"><Icon name="plus" :size="13" />加来源</button></template>
-    <template #help>订阅外部系统里的哪些单子，由启用的插件提供。只读，omem 不改外部的单子。这些单子的标题、阶段、负责人，进得去这个空间的人都能看到。</template>
+    <template #help>订阅外部系统里的哪些单子，由启用的插件提供。订阅只读，不改外部的单子。这些单子的标题、阶段、负责人，进得去这个空间的人都能看到。</template>
 
     <p v-if="!settings.providers.length" class="set-link muted">现在没有能订阅的来源：要先由实例的主人启用一个提供外部单子的插件。</p>
     <p v-else-if="!settings.sources.length && !adding" class="set-link muted">还没有来源。</p>
