@@ -90,6 +90,7 @@ export function useSpecEditor(catalog: ReturnType<typeof useAgentCatalog>) {
         await put(`/api/agents/${encodeURIComponent(name)}`, {
           description: f.description.trim(),
           group: f.group?.trim() ?? "",
+          template: f.template ?? "",
           agent: f.agent ?? "",
           model: f.model?.trim() ?? "",
           effort: f.effort ?? "",

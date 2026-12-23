@@ -70,6 +70,7 @@ const coreConfigSchema = z.object({
   ingest: knowledgeFields.ingest,
   pairing: conversationFields.pairing,
   sessions: conversationFields.sessions,
+  answers: conversationFields.answers,
   agents: agentFields.agents,
   credentials: securityFields.credentials,
   review: workFields.review,

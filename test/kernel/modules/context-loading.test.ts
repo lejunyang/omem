@@ -19,6 +19,8 @@ const firstBindings: readonly (readonly [string, Slot, string])[] = [
   ["metrics.focus", "turn", "MetricsFocusTurnInput"],
   ["work.summary", "cold", "WorkSummaryColdInput"],
   ["work.summary", "turn", "WorkSummaryTurnInput"],
+  // 空间 Wiki 的收录提纲目录，不在首批里。
+  ["pages.outline", "environment", "WikiOutlineEnvironmentInput"],
   ["items.focus", "turn", "ItemsFocusTurnInput"],
   ["items.ingest", "task", "IngestItemsTaskInput"],
   ["skills.mounted", "environment", "SkillsMountedEnvironmentInput"],
@@ -29,6 +31,9 @@ const firstBindings: readonly (readonly [string, Slot, string])[] = [
   ["agents.index", "environment", "AgentsIndexEnvironmentInput"],
   // 技能种类关着时角色或档案自己点名的技能（N8b），不在首批里。
   ["agents.skills", "environment", "AgentsSkillsEnvironmentInput"],
+  // 回答方式：消息模板在环境里，给谁看在任务后面或这一轮前面。
+  ["answers.template", "environment", "AnswerTemplateEnvironmentInput"],
+  ["answers.audience", "task", "AnswerAudienceTaskInput"], ["answers.audience", "turn", "AnswerAudienceTurnInput"],
   ["cases.focus", "turn", "CasesFocusTurnInput"],
   ["cases.near", "task", "CasesNearTaskInput"], ["cases.near", "turn", "CasesNearTurnInput"],
   ["cases.playbook", "task", "CasesPlaybookTaskInput"], ["cases.playbook", "turn", "CasesPlaybookTurnInput"],
@@ -37,7 +42,7 @@ const firstBindings: readonly (readonly [string, Slot, string])[] = [
 ];
 const kinds = [
   "sources", "chats", "pages", "definitions", "people", "memory", "metrics", "search",
-  "items", "lines", "work", "asks", "flows", "requirements", "skills", "agents", "cases", "repo-lessons",
+  "items", "lines", "work", "asks", "flows", "requirements", "skills", "agents", "cases", "repo-lessons", "answers",
 ];
 
 function native(code: string): string {
@@ -61,12 +66,12 @@ describe("context 正式装载", () => {
       await import('./src/app/module-code.ts');
       registry.validateContextRegistry();
       registry.sealContextBindings();
-      if (registry.contextDeclarations().length !== 18) throw new Error('缺少常驻声明');
+      if (registry.contextDeclarations().length !== 19) throw new Error('缺少常驻声明');
       console.log('loaded');
     `)).toBe("loaded");
   });
 
-  it("测试 App 经正式入口装载十八种声明及首批全部 renderer 和 predicate", () => {
+  it("测试 App 经正式入口装载十九种声明及首批全部 renderer 和 predicate", () => {
     const app = testApp();
     try {
       expect(contextDeclarations().map(entry => entry.declaration.id).sort()).toEqual([...kinds].sort());

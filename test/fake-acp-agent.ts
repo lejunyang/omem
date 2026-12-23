@@ -408,6 +408,8 @@ new AgentSideConnection(
       // FAKE_STALL=notices: startup warnings in the same chunk as the first real sentence; a later "Warning:" is the model's.
       if (stall === "notices") {
         await say("Warning: Failed to update built-in plugin marketplace `demo-plugins`: git ls-remote failed with exit status 126\n\nWarning: 无法访问 Git 仓库 `git@git.example.com:demo/plugins.git`，请确认该仓库权限或地址。\n\n我先看一下材料。");
+        // Claude Code says this once per hook that did not answer, between a tool call and its permission request.
+        await say("\n\n> **Warning:** A hook gave no usable answer, so it didn't check this action.\n\n\n\n> **Warning:** A hook gave no usable answer, so it didn't check this action.\n\n");
         await say("\n\nWarning: 这个改动会影响线上配置。");
         return { stopReason: "end_turn" };
       }

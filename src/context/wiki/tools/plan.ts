@@ -5,6 +5,8 @@ import { getRun, setRunOutput } from "../../../kernel/agent/run/runs.ts";
 import { knownKind } from "../../../kernel/modules/plugins/catalog/formats.ts";
 import { LEVELS } from "../../sources/intake/attention.ts";
 import { inScope } from "../../../kernel/tools/scope.ts";
+import { checkPlan } from "../outline/planning.ts";
+import { skippedSchema } from "../outline/schema.ts";
 
 // The wiki module's hand-in tools (src/context/wiki/module.ts).
 const def = moduleDef("wiki");
@@ -25,7 +27,8 @@ export function registerWikiPlanTools() {
             question: z.string().describe("这页要回答的用户问题"),
             outline: z.string().describe("计划的讲解路线：用哪个真实例子、按什么顺序讲"),
             entry_points: z.array(z.string()).describe("调查入口：文件路径、符号或文档"),
-            section: z.string().optional().describe("目录中的分组名"),
+            section: z.string().optional().describe("目录中的分组名；空间有收录提纲时写栏目 id，必填"),
+            who: z.string().max(300).optional().describe("谁会带着什么问题来找这一页，一句话；空间有收录提纲时必填"),
             overlap: z
               .object({
                 pages: z.array(z.string()).min(1).describe("相关空间里同主题的页面，写成 空间:路径"),
@@ -41,6 +44,7 @@ export function registerWikiPlanTools() {
         .array(z.object({ topic: z.string(), page: z.string().describe("相关空间的页面，空间:路径"), reason: z.string() }))
         .optional()
         .describe("相关空间已经写过、本空间不再写而是链接过去的主题；index 里用 [[空间:路径|标题]] 链接"),
+      skipped: skippedSchema.optional().describe("看过、决定不单独写成页面的主题，每个写去向和理由"),
     }),
     handler: async (ctx, a) => {
       if (!ctx.runId) throw new HttpError(400, "只能在规划运行中提交");
@@ -48,6 +52,7 @@ export function registerWikiPlanTools() {
       const { sameTopicElsewhere } = await import("../checks.ts");
       const target = getRun(ctx.app, ctx.runId).spaceId ?? ctx.spaceId;
       for (const page of a.pages) if (!knownKind(target, page.kind)) throw new HttpError(400, "未注册的页面类型：" + page.kind);
+      checkPlan(ctx.app, target, a.pages);
       const unexplained = a.pages
         .filter((p) => !p.overlap && p.kind !== "index")
         .map((p) => ({ p, same: sameTopicElsewhere(ctx.app, target, p.title, ctx.spaces) }))
@@ -57,8 +62,8 @@ export function registerWikiPlanTools() {
           400,
           `计划没有收下：这些页面在相关空间已有同主题的页面，先读那边的页面再决定——同一件事就从 pages 里去掉、写进 reuse 链接过去；本空间确实要另写（讲本空间特有的部分）就在这一页的 overlap 里写明理由：\n${unexplained.map((x) => `- ${x.p.slug}「${x.p.title}」：${x.same.map((s) => `${s.space}:${s.slug}「${s.title}」`).join("、")}`).join("\n")}`,
         );
-      setRunOutput(ctx.app, ctx.runId, { plan: a.pages, ...(a.reuse?.length ? { reuse: a.reuse } : {}) });
-      return `${a.pages.length ? `已收到 ${a.pages.length} 页的计划` : "已收到：这次没有要写的页面"}${a.reuse?.length ? `；${a.reuse.length} 个主题链接到相关空间` : ""}`;
+      setRunOutput(ctx.app, ctx.runId, { plan: a.pages, ...(a.reuse?.length ? { reuse: a.reuse } : {}), ...(a.skipped?.length ? { skipped: a.skipped } : {}) });
+      return `${a.pages.length ? `已收到 ${a.pages.length} 页的计划` : "已收到：这次没有要写的页面"}${a.reuse?.length ? `；${a.reuse.length} 个主题链接到相关空间` : ""}${a.skipped?.length ? `；${a.skipped.length} 个主题不单独写` : ""}`;
     },
   });
 

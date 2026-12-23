@@ -112,6 +112,8 @@ export type RoleRunInput = {
   persistSession?: boolean;
   /** Reuse a measured, live ACP session for recurring background work. */
   reuseSession?: boolean;
+  /** 回答方式：这次的回答或消息会给人看时由调用方选好（../answer/runs.ts）；别的运行不带，提示词不变。 */
+  answer?: import("../answer/choose.ts").AnswerStyle;
   /** A second role inside someone else's run (a Wiki page's checker): its own role's AI, not the run's `ai` nor a chooser's pick. */
   ownAI?: boolean;
   /** Keep the same judge across sweeps. The caller retries later if that AI is unavailable. */
@@ -631,7 +633,7 @@ async function runRoleOnce(app: App, request: RoleRunInput & { spec?: AgentSpec;
         requireIsolation(app, input, prep.profile, !!prep.isolation.box);
         if (prep.isolation.note) emit({ type: "status", text: prep.isolation.note });
         const task = [input.task, ...taskBlocks(injectionBase(app, prep), { task: input.task, hits: citedHits(app, hits), canRecall: prep.tools.has("recall"),
-          suggest: !!base.skillSuggest, replay: !!input.replay, skillHits, ingestItems: input.ingestItems })].filter(Boolean).join("\n\n");
+          suggest: !!base.skillSuggest, replay: !!input.replay, skillHits, ingestItems: input.ingestItems, answer: input.answer })].filter(Boolean).join("\n\n");
         const workspace = prep.workspace;
         let resumeSessionId = retry ? retry.sessionId : primaryKept && i === 0 ? input.resumeSessionId ?? (!coding && restarted?.sessionId && restarted.profileId === prep.profile.id && restarted.cwd === prep.cwd ? restarted.sessionId : undefined) : undefined;
         if (member && resumeSessionId && prep.profile.transport === "acp") {

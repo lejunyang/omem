@@ -11,6 +11,7 @@ import { contextDeclarations as work } from "../context/work/context.ts";
 import { contextDeclarations as skills } from "../context/skills/context.ts";
 import { contextDeclarations as profiles } from "../context/profiles/context.ts";
 import { contextDeclarations as agents } from "../kernel/agent/prompt/context.ts";
+import { contextDeclarations as answers } from "../kernel/agent/answer/context.ts";
 import { contextDeclarations as asks } from "../kernel/asks/context.ts";
 import { contextDeclarations as intake } from "../loops/intake/context.ts";
 import { contextDeclarations as coding } from "../loops/coding/context.ts";
@@ -55,6 +56,7 @@ const coreContexts: readonly { owner: string; declarations: readonly ContextDecl
   { owner: "skills", declarations: skills },
   { owner: "profiles", declarations: profiles },
   { owner: "agents", declarations: agents },
+  { owner: "answers", declarations: answers },
   { owner: "asks", declarations: asks },
   { owner: "intake", declarations: intake },
   { owner: "coding", declarations: coding },

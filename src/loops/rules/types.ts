@@ -162,6 +162,8 @@ export const actionSchema = z.discriminatedUnion("type", [
     spec: z.string().default("assistant"),
     space: z.string().transform(v => v || undefined).optional(),
     task: z.string().default(""),
+    /** 消息模板的 id（src/kernel/agent/answer/）；不填按档案的，再没有就是“问答”。 */
+    template: z.string().trim().max(48).transform(v => v || undefined).optional(),
     ownTopic: z.boolean().default(false),
     reply: agentReply.optional(),
     handover: z.union([z.literal(true), z.object({ thread: z.enum(["new", "continue"]).default("new") })]).optional(),

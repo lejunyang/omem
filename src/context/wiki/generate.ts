@@ -9,6 +9,9 @@ import { createRun } from "../../kernel/agent/run/runs.ts";
 import type { Execution } from "../../kernel/agent/execution.ts";
 import { listPages } from "./store.ts";
 import { startGeneration } from "./verify.ts";
+import type { PlannedPage } from "./outline/schema.ts";
+import { listSections } from "./outline/sections.ts";
+import { isNewWiki, requireNoOpenOutline } from "./outline/state.ts";
 
 /** Chat, HTTP and CLI enter the same planning/writing pipeline. */
 export function generateWiki(app: App, input: {
@@ -29,6 +32,10 @@ export function generateWiki(app: App, input: {
   correctionId?: string;
   /** Plan only from these originals, merging into existing pages where the topic fits. */
   sourceIds?: string[];
+  /** 只按现有的页面整理一份收录提纲提议，不规划页面（outline/）。 */
+  outline?: boolean;
+  /** 收录提纲提议里打算写、样张之外的页：样张看过了才规划到它们。 */
+  planned?: PlannedPage[];
   /** A correction sweep sends one report after its checked writes finish. */
   notify?: boolean;
 }) {
@@ -70,9 +77,13 @@ export function generateWiki(app: App, input: {
     const generation = startGeneration(app, { spaceId, userId, notify: input.notify, writes: runs.map((r) => ({ slug: (r.input as { brief: { slug: string } }).brief.slug, title: r.title.replace(/^写作：/, ""), runId: r.id })) });
     return Object.assign(runs[0], { writeRuns: runs.map((r) => r.id), generation: generation.id });
   }
+  if (input.outline && listSections(app, spaceId).length) throw new HttpError(409, "这个空间已经有收录提纲了，直接改栏目");
+  // 新空间先交提纲提议（outline/proposal.ts），一次只有一份等着决定。
+  const drafting = input.outline || isNewWiki(app, spaceId);
+  if (drafting) requireNoOpenOutline(app, spaceId);
   return createRun(app, {
-    kind: "wiki-plan", spaceId, title: "规划 Wiki 目录", userId, parentId: input.parentId,
-    input: { focus, sourceIds: input.sourceIds, ...(input.auto && { auto: true }), autoWrite: input.autoWrite ?? true, readSpaces, ai: input.ai },
+    kind: "wiki-plan", spaceId, title: drafting ? "起草收录提纲" : "规划 Wiki 目录", userId, parentId: input.parentId,
+    input: { focus, sourceIds: input.sourceIds, ...(input.auto && { auto: true }), ...(input.outline && { outline: true }), planned: input.planned, autoWrite: input.autoWrite ?? true, readSpaces, ai: input.ai },
   });
 }
 

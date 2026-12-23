@@ -14,6 +14,7 @@ import { heartbeatPlan } from "../loops/supervise/heartbeat-plan.ts";
 import { notifyKnownPlan } from "../kernel/asks/owner-notification-knowledge.ts";
 import { triagePlan } from "../loops/mentions/triage.ts";
 import { groupUserCount } from "../context/sources/intake/chat-copies.ts";
+import { chatPeople } from "../context/sources/run-context.ts";
 import "../loops/flows/ports/item-heartbeat.ts";
 import "../loops/flows/ports/imported-objects.ts";
 import { flowExists } from "../loops/flows/definitions.ts";
@@ -59,6 +60,8 @@ import "./http/items.ts";
 import "../context/items/tools/lines.ts";
 import { registerPageReadTools, registerWikiLeadTools, registerPageWriteTools, registerGenerateWikiTool } from "../context/wiki/tools/pages.ts";
 import { registerWikiPlanTools } from "../context/wiki/tools/plan.ts";
+import { registerWikiOutlineTools } from "../context/wiki/tools/outline.ts";
+import { wikiOutlineProposalKind } from "../context/wiki/outline/proposal.ts";
 import { registerNominateDistillTool } from "../loops/rules/tools/wiki.ts";
 import { registerProposalKind } from "../kernel/proposals/registry.ts";
 import { wikiPromotionProposalKind } from "../context/wiki/proposals/provider.ts";
@@ -85,6 +88,7 @@ extend("situations", "ingestChatWatch", situationReason);
 extend("sources", "ingestLinked", restoreReading);
 extend("sources", "documentCopy", findDocumentCopy);
 extend("sources", "groupUserCount", groupUserCount);
+extend("sources", "chatPeople", chatPeople);
 extend("sources", "decisionPlan", {
   task: ingestPlan.task, plan: () => ingestPlan, proposer: "ingest", label: "精读轻判", chatIds: ingestChatIds, resolveChat: resolvePlanChat,
 });
@@ -94,12 +98,14 @@ extend("asks", "decisionPlan", notifyKnownPlan);
 extend("sources", "decisionPlan", docHomingPlanSource);
 extend("mentions", "decisionPlan", { ...triagePlan, resolveChat: resolvePlanChat });
 
-// The wiki module (src/context/wiki/module.ts): its tools in the order the core had them, and its two proposal kinds.
+// The wiki module (src/context/wiki/module.ts): its tools in the order the core had them, and its three proposal kinds.
 registerPageReadTools();
 registerNominateDistillTool();
 registerWikiLeadTools();
 registerPageWriteTools();
 registerGenerateWikiTool();
 registerWikiPlanTools();
+registerWikiOutlineTools();
 registerProposalKind("wiki", wikiPromotionProposalKind);
 registerProposalKind("wiki", distillNominationProposalKind);
+registerProposalKind("wiki", wikiOutlineProposalKind);
