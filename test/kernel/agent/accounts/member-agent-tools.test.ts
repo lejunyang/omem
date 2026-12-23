@@ -12,6 +12,7 @@ import { addMember, createApiToken, createUser } from "../../../../src/core/user
 import { createSpace } from "../../../../src/core/spaces.ts";
 import { startServer } from "../../../../src/app/http/server.ts";
 import { testApp } from "../../../helpers.ts";
+import { setLarkCliForTests } from "../../../../src/adapters/channels/lark/lark-cli.ts";
 
 const app = testApp();
 const log = join(app.home, "calls.jsonl");
@@ -124,10 +125,12 @@ it("成员在飞书里的一轮和它交办出去的助手任务交付手段一�
     for (const name of ["lark_send_file", "lark_write"]) expect(prepared.tools).toContain(name);
     const ctx = toolContextForToken(app, prepared.token)!;
     // His own login only: without a Feishu connection the tool tells him to connect, it does not fall back to the owner's.
+    setLarkCliForTests(async (args) => { if (args.at(-1) === "--help") return "Risk: write"; throw new Error(`没有登录却调了飞书：${args.join(" ")}`); });
     const write = await callTool(ctx, "lark_write", { command: ["sheets", "+create", "--title", "示例"], summary: "新建表格" });
     expect(write.isError).toBe(true);
     expect(write.text).toContain("飞书");
     expect(write.text).not.toContain("没有这个工具");
+    setLarkCliForTests(null);
     const handed = await callTool(ctx, "run_agent", { name: "assistant", task: "导出表格并发回这个会话" });
     expect(handed.isError, handed.text).toBe(false);
     const child = getRun(app, (app.db.prepare("select id from runs where parent_id = ?").get(parent) as { id: string }).id);

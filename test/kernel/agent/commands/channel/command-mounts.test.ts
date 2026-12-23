@@ -61,7 +61,7 @@ it.skipIf(process.platform === "win32")("执行器经命令名选择扩展点，
     { command: "lark-cli", args: [], cwd: home }, undefined, false, false);
   expect(plan).toEqual({ home, ro: [dirname(dirname(process.execPath)), installed.binary], rw: [config, state], file: installed.binary,
     env: { HOME: home, PATH: [dirname(process.execPath), "/usr/local/bin", "/usr/bin", "/bin"].join(":"),
-      LANG: process.env.LANG ?? "C", TMPDIR: "/tmp/.omem-executor-tmp", LARKSUITE_CLI_USER_ACCESS_TOKEN: "fixture-token" }, masked: [], links: [] });
+      LANG: process.env.LANG ?? "C", TMPDIR: "/tmp/.omem-executor-tmp", LARKSUITE_CLI_USER_ACCESS_TOKEN: "fixture-token" }, masked: [], links: [], installView: [] });
   expect(installation).toHaveBeenCalledExactlyOnceWith();
   expect(unrelated).not.toHaveBeenCalled();
 });
