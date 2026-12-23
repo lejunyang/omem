@@ -27,6 +27,7 @@ export function registerErasureRoutes(server: FastifyInstance, app: App) {
   server.get("/api/erasures/:id", async (req) => (await service()).erasure(app, who(req), id(req)));
   server.post("/api/erasures/:id/undo", async (req) => (await service()).undo(app, who(req), id(req)));
   server.post("/api/erasures/:id/now", async (req) => settled((await service()).eraseNow(app, who(req), id(req)), who(req)));
+  server.post("/api/erasures/:id/rewrite", async (req) => (await service()).rewriteNow(app, who(req), id(req)));
   server.get("/api/capture-blocks", async (req) => listBlocks(app, who(req), q(page, req.query)));
   server.delete("/api/capture-blocks/:id", async (req) => { liftBlock(app, who(req), id(req)); return { ok: true }; });
 }

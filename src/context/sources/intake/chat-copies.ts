@@ -20,7 +20,8 @@ import { privatelyHeld } from "../../../kernel/identity/visibility/private.ts";
  *   the owner's, then members' in the order their accounts were made. When a lower copy got the
  *   message first and read it, the higher one skips it later; a copy no longer digested gives its
  *   unread messages back;
- * - messages from before the table: a copy whose cursor `ingest_to` passed one had it read already.
+ * - messages from before the table: a copy whose cursor `ingest_to` passed one had it read already;
+ * - a copy that is deleted leaves what it read as read, also for the last copy standing, and what it had not to the next.
  *
  * Private chats, bot chats and chats not known to be groups are never merged; a group only one person
  * captures is read as before.
@@ -77,13 +78,24 @@ export function copiesOf(app: App, originKey: string, kind?: string): (Copy & { 
   return copies.sort((a, b) => a.rank - b.rank || a.spaceId.localeCompare(b.spaceId) || a.id.localeCompare(b.id));
 }
 
-/** The copies to share a chat's reading with: null for a source that is not a copy of a group, or the only one. */
+/** The copies to share a chat's reading with: null for a source that is not a copy of a group, or the only one there ever was. */
 export function sharedCopies(app: App, sourceId: string): { chatId: string; copies: Copy[] } | null {
   const chatId = chatOfSource(app, sourceId);
   if (!chatId) return null;
   const copies = chatCopies(app, chatId).filter((c) => !c.private);
-  if (copies.length < 2 || !copies.some((c) => c.id === sourceId) || !knownGroup(app, chatId)) return null;
+  if (!copies.some((c) => c.id === sourceId) || !knownGroup(app, chatId)) return null;
+  if (copies.length < 2 && !one(app.db, "select 1 from chat_reads where chat_id = ? and source_id <> ? limit 1", chatId, sourceId)) return null;
   return { chatId, copies };
+}
+
+/** What a deleted copy was to read and had not: the copy that reads it now, and from which of its lines. */
+export function leftUnread(app: App, deletedId: string): { copy: Copy; from: number } | null {
+  const chatId = chatOfSource(app, deletedId);
+  const left = chatId ? all<{ message_id: string }>(app.db, "select message_id from chat_reads where chat_id = ? and source_id = ? and run_id is null", chatId, deletedId) : [];
+  const copy = left.length ? chatCopies(app, chatId!).find((c) => !c.private && digested(app, c.id)) : undefined;
+  if (!copy) return null;
+  const lineOf = locator(app, copy.id), from = left.reduce((n, m) => Math.min(n, lineOf(m.message_id) ?? n), Infinity);
+  return from === Infinity ? null : { copy, from };
 }
 
 /** Whether 整理 reads this copy at all (as scheduleIngest decides): else it cannot read for the others. */

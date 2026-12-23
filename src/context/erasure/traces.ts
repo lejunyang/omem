@@ -122,31 +122,43 @@ type RunRow = { id: string; user_id: string | null; title: string | null; input:
 function runsPage(app: App, c: SweepContext, s: Sweep): Sweep {
   const rows = all<RunRow>(app.db, `select id, user_id, title, input, output, error, parent_id, created_at from runs
     where created_at >= ? ${s.after ? "and (created_at, id) > (?, ?)" : ""} order by created_at, id limit ${RUNS}`, s.since, ...(s.after ?? []));
-  for (const r of rows) {
-    const mine = !c.people || c.people.has(r.user_id ?? "");
-    const events = all<{ seq: number; type: string; data: string }>(app.db, `select seq, type, data from run_events where run_id = ? ${mine ? "" : "and type in ('source-read', 'source-batch')"} order by seq`, r.id);
-    const related = c.related.has(r.id) || !!r.parent_id && c.related.has(r.parent_id) || names(c, r.input ?? "") || events.some((e) => names(c, e.data));
-    if (!related && !mine) continue;
-    if (related && !c.related.has(r.id)) {
-      c.related.add(r.id);
-      run(app.db, `insert into erasure_items(erasure_id, kind, ref, class, state, updated_at) values(?, 'run', ?, 'trace', 'hidden', ?)`, c.erasureId, r.id, now());
-    }
-    const only = onlyAbout(r.input ?? "", (id) => c.sources.get(id) === true);
-    const passages = related || c.people ? c.all : c.sole;
-    const clean = (v: string | null) => (v === null || v === "" ? null : only ? blankStored(v) : passages.scrubStored(v, related));
-    let hit = false;
-    for (const e of mine ? events : all<{ seq: number; type: string; data: string }>(app.db, "select seq, type, data from run_events where run_id = ? order by seq", r.id)) {
-      if (e.type === "prompt") { if (keptPrompts(app, c, e.data, related || only)) hit = true; }
-      const data = clean(e.data);
-      if (data !== null && data !== e.data && c.hold.patch("run_events", [{ run_id: r.id, seq: e.seq }], { data })) hit = true;
-    }
-    const patch = Object.fromEntries((["title", "input", "output", "error"] as const).flatMap((k) => { const v = k === "title" && only ? REMOVED : clean(r[k]); return v === null || v === r[k] ? [] : [[k, v]]; }));
-    if (Object.keys(patch).length && c.hold.patch("runs", [{ id: r.id }], patch)) hit = true;
-    if (related) scratch(app, c, join("runs", r.id));
-    if (hit) count(s, "runs");
-  }
+  for (const r of rows) if (cleanRun(app, c, r)) count(s, "runs");
   const last = rows.at(-1);
   return onward(s, rows.length < RUNS || !last ? null : [last.created_at, last.id]);
+}
+
+/** One run's own records: whether any of it was in them. */
+function cleanRun(app: App, c: SweepContext, r: RunRow): boolean {
+  const mine = !c.people || c.people.has(r.user_id ?? "");
+  const events = all<{ seq: number; type: string; data: string }>(app.db, `select seq, type, data from run_events where run_id = ? ${mine ? "" : "and type in ('source-read', 'source-batch')"} order by seq`, r.id);
+  const related = c.related.has(r.id) || !!r.parent_id && c.related.has(r.parent_id) || names(c, r.input ?? "") || events.some((e) => names(c, e.data));
+  if (!related && !mine) return false;
+  if (related && !c.related.has(r.id)) {
+    c.related.add(r.id);
+    run(app.db, `insert into erasure_items(erasure_id, kind, ref, class, state, updated_at) values(?, 'run', ?, 'trace', 'hidden', ?) on conflict do nothing`, c.erasureId, r.id, now());
+  }
+  const only = onlyAbout(r.input ?? "", (id) => c.sources.get(id) === true);
+  const passages = related || c.people ? c.all : c.sole;
+  const clean = (v: string | null) => (v === null || v === "" ? null : only ? blankStored(v) : passages.scrubStored(v, related));
+  let hit = false;
+  for (const e of mine ? events : all<{ seq: number; type: string; data: string }>(app.db, "select seq, type, data from run_events where run_id = ? order by seq", r.id)) {
+    if (e.type === "prompt") { if (keptPrompts(app, c, e.data, related || only)) hit = true; }
+    const data = clean(e.data);
+    if (data !== null && data !== e.data && c.hold.patch("run_events", [{ run_id: r.id, seq: e.seq }], { data })) hit = true;
+  }
+  const patch = Object.fromEntries((["title", "input", "output", "error"] as const).flatMap((k) => { const v = k === "title" && only ? REMOVED : clean(r[k]); return v === null || v === r[k] ? [] : [[k, v]]; }));
+  if (Object.keys(patch).length && c.hold.patch("runs", [{ id: r.id }], patch)) hit = true;
+  if (related) scratch(app, c, join("runs", r.id));
+  return hit;
+}
+
+/** Runs that wrote again what rested on it: what they were given has none of it, what they answered may. */
+export function cleanRuns(app: App, c: SweepContext, ids: readonly string[]) {
+  for (const id of ids) {
+    c.related.add(id);
+    const r = one<RunRow>(app.db, "select id, user_id, title, input, output, error, parent_id, created_at from runs where id = ?", id);
+    if (r) withinTx(app.db, () => cleanRun(app, c, r));
+  }
 }
 
 function tablePage(app: App, c: SweepContext, s: Sweep, t: Trace): Sweep {

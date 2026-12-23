@@ -4,6 +4,7 @@ import type { App } from "../../../core/app.ts";
 import { all, one, run } from "../../../core/db.ts";
 import { git } from "../../../core/git.ts";
 import { json, now } from "../../../core/util.ts";
+import { awaitsRewrite } from "../../shared/erased.ts";
 import { APPEND_ONLY, hashOf, locate, passageOf, quoteOf } from "./anchor.ts";
 
 /**
@@ -630,14 +631,18 @@ export function citeChanges(app: App, holder: string, visible?: (sourceId: strin
   });
 }
 
-/** citeChanges as text for an agent's task: one block per citation, the passage as cited against the lines now. */
+/**
+ * citeChanges as text for an agent's task: one block per citation, the passage as cited against the lines now. Of a
+ * deleted material the passage is not given: whoever looks again goes by what is left (docs/v2/context/capture-privacy.md 4.2).
+ */
 export function citeChangesText(changes: CiteChange[], indent = ""): string {
   return changes.map((c) => {
     const at = `src:${c.sourceId}${lineSpec(c.lines[0], c.lines[1])}`;
     const head = `${indent}- ${at}${c.uri ? `（${c.uri}）` : ""}：${c.state === "gone" ? "材料已删" : "被引的段落改了"}`;
+    if (c.state === "gone") return `${head}\n${indent}  引用时的原文不再给出，按剩下的依据判断`;
     const cited = `${indent}  引用时${c.partial ? "（开头一段）" : ""}：${clip(c.cited).replace(/\n/g, `\n${indent}    `)}`;
-    const cur = c.state === "gone" ? "" : c.now === null ? `${indent}  现在：材料已不到这几行` : `${indent}  现在这几行：${clip(c.now).replace(/\n/g, `\n${indent}    `)}`;
-    return [head, cited, cur].filter(Boolean).join("\n");
+    const cur = c.now === null ? `${indent}  现在：材料已不到这几行` : `${indent}  现在这几行：${clip(c.now).replace(/\n/g, `\n${indent}    `)}`;
+    return [head, cited, cur].join("\n");
   }).join("\n");
 }
 
@@ -656,7 +661,7 @@ export function citedForReview(app: App, limit: number, spaceId?: string): { id:
     `select m.id, m.space_id, min(a.checked_at) at from memories m
        join cite_anchors a on a.holder = 'mem:' || m.id
        left join sources s on s.id = a.source_id
-     where m.status = 'active' and (? is null or m.space_id = ?) and a.state in ('changed','gone')
+     where m.status = 'active' and not ${awaitsRewrite("memory", "m.id")} and (? is null or m.space_id = ?) and a.state in ('changed','gone')
        and (m.reviewed_at is null or a.checked_at > m.reviewed_at) and (s.id is null or s.kind in ('code','doc','note','web'))
      group by m.id, m.space_id order by at, m.id limit ?`,
     spaceId ?? null, spaceId ?? null, limit).map((r) => ({ id: r.id, spaceId: r.space_id, at: r.at }));

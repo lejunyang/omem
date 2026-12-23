@@ -1,6 +1,10 @@
-import { rmSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join, resolve } from "node:path";
 import { afterAll, describe, expect, it } from "vitest";
 import { startServer } from "../../../src/app/http/server.ts";
+import "../../../src/kernel/agent/jobs.ts";
+import { agentProfileSchema } from "../../../src/core/config.ts";
 import { all, one, run } from "../../../src/core/db.ts";
 import { createSpace } from "../../../src/core/spaces.ts";
 import { addMember, createApiToken } from "../../../src/core/users.ts";
@@ -12,6 +16,7 @@ import { writeProfileFact } from "../../../src/context/sources/profiles.ts";
 import { addSourceNote } from "../../../src/context/sources/intake/attention.ts";
 import { upsertSource } from "../../../src/context/sources/store.ts";
 import { goOn } from "../../../src/context/erasure/service.ts";
+import { startWorker, stopWorker } from "../../../src/kernel/agent/run/runs.ts";
 import { readPage, writePage } from "../../../src/context/wiki/store.ts";
 import { capMaterial, recordDecision } from "../../../src/kernel/asks/decision-log.ts";
 import { addMessage, createThread } from "../../../src/kernel/agent/session/threads.ts";
@@ -30,6 +35,7 @@ describe("删掉一段私聊以后，哪里都搜不到它", async () => {
   const app = testApp();
   const server = await startServer(app, { port: 0, quiet: true });
   afterAll(async () => {
+    stopWorker();
     await server.close();
     app.db.close();
     rmSync(app.home, { recursive: true, force: true, maxRetries: 20, retryDelay: 100 });
@@ -70,10 +76,12 @@ describe("删掉一段私聊以后，哪里都搜不到它", async () => {
   const memory = remember(app, { spaceId: space, kind: "fact", subject: `暗号${MARK}`, content: `和小王约好的暗号是${MARK}`, sourceRefs: [ref], userId: "mei", runId: ingest, asks: [`${MARK}是什么`] });
   const second = remember(app, { spaceId: space, kind: "fact", subject: "取名单", content: `取名单时要报${MARK}`, sourceRefs: [`mem:${memory.id}`], userId: "mei" });
   const both = remember(app, { spaceId: space, kind: "fact", subject: "周五的碰头", content: "周五下午三点碰头，小王带名单", sourceRefs: [ref, `src:${other}#L1`], userId: "mei" });
+  // Resting on something else too, and naming it.
+  const named = remember(app, { spaceId: space, kind: "agreement", subject: `见面报${MARK}`, content: `周五下午三点碰头，见面报${MARK}`, sourceRefs: [ref, `src:${other}#L1`], userId: "mei", asks: [`${MARK}什么时候用`, "周五几点碰头"] });
   writePage(app, space, "people/wang", { meta: { title: "小王", summary: `和他的暗号是${MARK}`, asks: [`${MARK}是谁定的`] }, body: `暗号是${MARK}。[原话](${ref})` }, { runId: ingest });
   writePage(app, space, "plans/friday", { meta: { title: "周五" }, body: [
     "# 周五", "", `小王会带名单来，见面先对暗号${MARK}。[聊天](${ref})`, "", `下午三点碰头。[安排](src:${other}#L1)`, "", "- 带上电脑", `- 报出${MARK}（[聊天](${ref})）`,
-    // Resting on something else and saying the word in passing: written again by the next step (去掉依据后重写), so it may stay until then.
+    // Citing something else and saying the word in passing, which that does not say: covered and written again too.
     "", `门口的牌子上写着${MARK}。[安排](src:${other}#L2)`,
   ].join("\n") }, { runId: ingest });
   const item = upsertItem(app, undefined, { title: `周五报${MARK}取名单`, detail: `小王说：${said}`, spaceId: space, sourceRefs: [ref], userId: "mei" }, "agent", ingest);
@@ -134,31 +142,28 @@ describe("删掉一段私聊以后，哪里都搜不到它", async () => {
     expect(tablesWith(app, MARK)).toHaveLength(before);
   });
 
-  // Only what the next step (去掉依据后重写) is to clear, and where the receipt says it still is.
-  const toRewrite = ["pages.body"];
   let erasure = "";
   it("确认后立刻读不到，原文只在能反悔的那份里", async () => {
     const r = await call("POST", "/api/erasures", { scope: { kind: "chat", source: chat } });
     expect(r.statusCode, r.body).toBe(200);
     erasure = r.json().id;
     await goOn(app);
-    expect(tablesWith(app, MARK, ["erasure_held"])).toEqual(toRewrite);
+    expect(tablesWith(app, MARK, ["erasure_held"])).toEqual([]);
     expect(await reads()).toEqual([]);
-    expect(await found()).toEqual([`${space}/plans/friday`]);
+    expect(await found()).toEqual([]);
     const page = readPage(app, space, "plans/friday").body;
     expect(page).toContain("下午三点碰头");
     expect(page).toContain("- 带上电脑");
-    expect(page.match(/这一段的依据已删除，正在重写/g)).toHaveLength(2);
-    expect(page.split("\n").filter((l) => l.includes(MARK))).toEqual([expect.stringContaining("门口的牌子")]);
+    expect(page.match(/这一段的依据已删除，正在重写/g)).toHaveLength(3);
   });
 
   it("擦掉以后，所有表、数据目录的文件和接口里都是零", async () => {
     expect((await call("POST", `/api/erasures/${erasure}/now`)).statusCode).toBe(200);
     await goOn(app);
-    expect(tablesWith(app, MARK)).toEqual(toRewrite);
-    expect(filesWith(app, MARK)).toEqual([expect.stringMatching(/plans\/friday\.md$/)]);
+    expect(tablesWith(app, MARK)).toEqual([]);
+    expect(filesWith(app, MARK)).toEqual([]);
     expect(await reads()).toEqual([]);
-    expect(await found()).toEqual([`${space}/plans/friday`]);
+    expect(await found()).toEqual([]);
     const done = (await call("GET", `/api/erasures/${erasure}`)).json();
     expect(done).toMatchObject({ status: "erased", canUndo: false, sweeping: false });
     // What it could not clean is said, with where it is.
@@ -170,5 +175,44 @@ describe("删掉一段私聊以后，哪里都搜不到它", async () => {
     expect(versions).toEqual([]);
     expect(one(app.db, "select 1 from decisions where id = ?", decision.id)).toBeTruthy();
     expect(all(app.db, "select 1 from erasure_held")).toEqual([]);
+    expect(all(app.db, "select 1 from erasure_prints")).toHaveLength(1);
   });
+
+  it("重写只拿到剩下的依据；写回来一次被拦下重写，别的段落逐字不变", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "omem-erase-")), plan = join(dir, "plan.json"), log = join(dir, "log.jsonl");
+    writeFileSync(plan, JSON.stringify({ log, leak: said, page: "名单由小王带来。", memory: "周五下午三点在会议室碰头" }));
+    app.config.agents.default = "fake";
+    app.config.agents.profiles = [agentProfileSchema.parse({ id: "fake", transport: "acp", command: process.execPath, args: [resolve("test/fake-acp-agent.ts")], env: { FAKE_MODE: "erase", FAKE_ERASE_FILE: plan } })];
+    startWorker(app);
+    const r = await call("POST", `/api/erasures/${erasure}/rewrite`);
+    expect(r.statusCode, r.body).toBe(200);
+    const state = async () => (await call("GET", `/api/erasures/${erasure}`)).json();
+    expect((await state()).items.filter((i: { state: string }) => i.state === "rewriting").map((i: { id: string }) => i.id).sort()).toEqual([both.id, named.id, `${space}/plans/friday`].sort());
+    await expect.poll(async () => { await goOn(app); return (await state()).toRewrite; }, { timeout: 60_000, interval: 500 }).toBe(0);
+
+    // What the agent was given: every prompt and every tool result. What it wrote back itself is told apart.
+    const given = readFileSync(log, "utf8").trim().split("\n").map((l) => JSON.parse(l) as { prompt?: string; tool?: string; result?: string; error?: boolean });
+    expect(given.length).toBeGreaterThan(8);
+    expect(given.filter((g) => JSON.stringify(g).includes(MARK))).toEqual([]);
+    for (const passage of ["先别告诉别人", "把那份名单发给你"]) expect(given.filter((g) => JSON.stringify(g).includes(passage))).toEqual([]);
+    expect(given.filter((g) => g.tool === "write_page").map((g) => g.error)).toEqual([true, false]);
+    expect(given.filter((g) => g.tool === "review_memories").map((g) => g.result!.includes("已经删掉的原文"))).toEqual([true, false, false]);
+
+    const page = readPage(app, space, "plans/friday");
+    expect(page.body.trim()).toBe(["# 周五", "", `下午三点碰头。[安排](src:${other}#L1)`, "", "- 带上电脑", "", `名单由小王带来。[安排](src:${other}#L2)`].join("\n"));
+    // One was corrected and keeps its earlier version in the chain, without its words; the other would have said the same.
+    const was = all<{ status: string; content: string; next: string | null; refs: string | null }>(app.db, "select o.status, o.content, n.content next, n.source_refs refs from memories o left join memories n on n.id = o.superseded_by where o.id in (?, ?) order by o.status", both.id, named.id);
+    expect(was).toEqual([{ status: "retracted", content: "这条内容已删除", next: null, refs: null }, { status: "superseded", content: "这条内容已删除", next: "周五下午三点在会议室碰头", refs: JSON.stringify([`src:${other}#L1`]) }]);
+    const done = await state();
+    expect(done).toMatchObject({ rewritten: 3, stuck: 0 });
+    expect(done.receipt.beyond.map((b: { what: string }) => b.what)).not.toContain("rewrite");
+    expect(all(app.db, "select 1 from erasure_prints")).toEqual([]);
+    expect((await call("GET", `/api/wiki/${space}/page/plans/friday`)).json().context.history.length).toBeGreaterThan(0);
+    expect(tablesWith(app, MARK)).toEqual([]);
+    expect(filesWith(app, MARK)).toEqual([]);
+    expect(tablesWith(app, "把那份名单发给你")).toEqual([]);
+    expect(await reads()).toEqual([]);
+    expect(await found()).toEqual([]);
+    rmSync(dir, { recursive: true, force: true });
+  }, 120_000);
 });

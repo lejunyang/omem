@@ -9,7 +9,8 @@ import type { ErasureHold } from "../../kernel/channels/erasure-points.ts";
 /**
  * Hiding what is deleted changes it where it is, so that no reader needs to know: the text is gone from its row and what
  * stood there is held here until it is wiped (`drop`) or the person changes their mind (`giveBack`). Every change of a
- * deletion goes through this, in its order; `wiped`: nothing is held, there is no way back any more.
+ * deletion goes through this, in its order; `wiped`: nothing is held, there is no way back any more. `quiet`: carried out
+ * after another device, whose version of a row, made earlier, is to win over the one made here.
  */
 type Value = SQLInputValue;
 export type Key = Record<string, Value>;
@@ -24,7 +25,9 @@ export class Hold implements ErasureHold {
   private readonly app: App;
   private readonly id: string;
   private readonly wiped: boolean;
-  constructor(app: App, erasureId: string, wiped = false) {
+  private readonly quiet: boolean;
+  constructor(app: App, erasureId: string, wiped = false, quiet = false) {
+    this.quiet = quiet;
     this.app = app;
     this.id = erasureId;
     this.wiped = wiped;
@@ -37,6 +40,7 @@ export class Hold implements ErasureHold {
 
   /** The same columns of many rows, held as they are, then set. Rows that are so already are left out. Returns how many changed. */
   patch(table: string, keys: Key[], set: Record<string, Value> | ((old: Record<string, Value>) => Record<string, Value> | null), columns = typeof set === "function" ? [] : Object.keys(set)): number {
+    if (this.quiet) columns = columns.filter((c) => c !== "updated_at");
     if (!keys.length) return 0;
     const names = Object.keys(keys[0]), where = names.map((k) => `${quoted(k)} = ?`).join(" and ");
     const read = stmt(this.app.db, `select ${columns.map(quoted).join(",")} from ${table} where ${where}`);
