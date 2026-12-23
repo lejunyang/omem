@@ -16,6 +16,7 @@ import { baseName, executedCommands, rememberExecuted } from "../commands/comman
 import { commandRateLimited, learnOwnerFallback, normalizeOutput, outputApplyUrl } from "../../../loops/improve/command-learning.ts";
 import { borrowedAiLogin, clearDeniedWrite, commandResource, commandWords, credentialCommand, credentialOutcome, deniedWrite, reportable, takeOwnerLent, troubleLogin, type CommandTrouble } from "./credential-outcome.ts";
 import { routeCredentialCall, type CredentialCallFacts } from "./credential-route.ts";
+import { MemberInstallViewError, memberInstallView } from "./member-install-view.ts";
 import { collectLentOutput } from "./lent-output.ts";
 import { commandStateRels, credentialMethods } from "./credential-registry.ts";
 export { commandLoginNote } from "./login-note.ts";
@@ -84,7 +85,8 @@ async function runWith(ctx: Caller, entry: Entry, args: string[], holder: string
       const { child, shared } = await collectedExecution(ctx, call, command, method, signal, start);
       const { execution, output } = await collect(child, signal);
       return { execution: shared ? execution : withNotice(execution, ISOLATED_CWD_NOTICE), output, aborted: signal.aborted };
-    } catch {
+    } catch (error) {
+      if (error instanceof MemberInstallViewError) throw error;
       return;
     }
   }
@@ -93,7 +95,7 @@ async function runWith(ctx: Caller, entry: Entry, args: string[], holder: string
     if (!eligible()) return;
     const login = await commandLogin(app, holder, method, command, args, signal);
     const account = owner ? undefined : { ...localAccount(app, holder, method.kind), masked: [], env: { ...credentialMemberEnv(app, holder, method), ...login },
-      borrowed: { state: commandStateRels(command), dirs: [] } };
+      borrowed: { state: commandStateRels(command), dirs: [], installView: memberInstallView(app, holder, command, args) } };
     const profile = { ...catalogProfile({ id: method.kind, name: method.name, command: command.name }), ownAccount: account };
     let ownBox;
     if (owner && app.config.agents.ownSandbox.mode !== "off") {
@@ -133,7 +135,8 @@ async function runWith(ctx: Caller, entry: Entry, args: string[], holder: string
       });
     }
     return { execution: withNotice(execution, notice), output, aborted };
-  } catch {
+  } catch (error) {
+    if (error instanceof MemberInstallViewError) throw error;
     return;
   } finally { rmSync(cwd, { recursive: true, force: true }); }
 }

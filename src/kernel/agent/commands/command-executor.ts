@@ -19,6 +19,7 @@ import { accountEntries, accountHome, accountStatePaths } from "../accounts/acco
 import { borrowedAiLogin, credentialCommand, guestCredential } from "../credentials/credential-outcome.ts";
 import { credentialMemberEnv, commandLogin, commandLoginProvider, usableCredential } from "../credentials/credentials.ts";
 import { commandStateRels, credentialMethods, declaredPaths, type CredentialCommand, type CredentialMethod } from "../credentials/credential-registry.ts";
+import { memberInstallView } from "../credentials/member-install-view.ts";
 import { launchRun } from "../egress/egress-run.ts";
 import { canonical, gitLoginPaths, standardCommandLogins, under, type OwnSandbox } from "../sandbox/own-sandbox.ts";
 import { currentRules, digest, executableName } from "./operation-policy.ts";
@@ -204,7 +205,8 @@ export function executorMounts(app: App, user: string, scope: CommandSandbox, ca
     for (const link of programLinks(executable.path))
       if (!links.some(l => under(link.path, l.path)) && ![...ro, ...rw, home, ...system].some(root => under(link.path, root) || under(root, link.path)))
         links.push(link);
-  return { home, ro, rw, file: executable.path, env, masked, links };
+  const installView = memberInstallView(app, user, command, call.args, rw);
+  return { home, ro, rw, file: executable.path, env, masked, links, installView };
 }
 
 /**
@@ -263,7 +265,7 @@ export function launchExecutor(ctx: ToolContext, scope: CommandSandbox, mounts: 
       env.GIT_SSH_COMMAND = "ssh -o 'ProxyCommand=node /tmp/.omem-ssh-proxy.mjs %h %p'";
     }
     const { args: argv } = bwrapArgs({ ...scope.workspace, pointers, links, minimalRoot: true, network, privateDirs: [home], hide: [canonical(app.home), EXECUTOR_SCRATCH],
-      masked, ro, rw, cwd: call.cwd, command: file, args: call.args });
+      masked, ro, rw, installView: mounts.installView, cwd: call.cwd, command: file, args: call.args });
     return withPinnedBinds(argv, undefined, (args, fds) => spawn(support.bwrap!, args,
       { env, cwd: "/", stdio: ["pipe", "pipe", "pipe", ...fds], detached: true }) as ChildProcessWithoutNullStreams);
   });

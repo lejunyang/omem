@@ -227,7 +227,7 @@ export function accountMountPlan(resolved: Program, args: string[], runEnv: Node
   // tools.ts runVisibleFile): omem's data folder is hidden here, so it is bound on its own.
   // Keep the member's legacy artifacts-before-run ordering (and creation of scratch only).
   rw.push(...runDirectoryMountPlan({ runDir: runEnv.OMEM_RUN_DIR, artifactDir: runEnv.OMEM_ARTIFACTS }, { artifactsFirst: true, real, createRun: true }).rw);
-  const plan: SandboxPlan = { privateTmp: workspace?.privateTmp, masked: acct.masked, network: acct.network, hide, privateDirs, ro: [...roList, ...workspaceRo], rw, links: workspace?.links, pointers: workspace?.pointers, cwd: real(cwd), command: resolved.file, args: [...resolved.prefix, ...args] };
+  const plan: SandboxPlan = { privateTmp: workspace?.privateTmp, masked: acct.masked, network: acct.network, hide, privateDirs, installView: acct.borrowed?.installView, ro: [...roList, ...workspaceRo], rw, links: workspace?.links, pointers: workspace?.pointers, cwd: real(cwd), command: resolved.file, args: [...resolved.prefix, ...args] };
   plan.commandMounts = commandMounts(runEnv.OMEM_COMMAND_GATE, runEnv.PATH, shownIn(plan));
   return { plan, hide, nodeBin };
 }
@@ -378,6 +378,13 @@ export function bwrapArgs(plan: SandboxPlan, ...configFiles: string[]) {
     if (!stat) return [];
     return stat.isDirectory() ? ["--tmpfs", path] : ["--ro-bind", "/dev/null", path];
   });
+  const installView = (plan.installView ?? []).flatMap(({ source, path }) => {
+    if (plan.rw.some(root => under(source, root) || under(root, source)) ||
+        (plan.binds ?? []).some(bind => under(source, bind.source) || under(bind.source, source)))
+      throw new Error("共享安装文件不能位于命令可写的目录");
+    pinned.add(source);
+    return ["--ro-bind", source, path];
+  });
   const n = plan.network;
   const ca = n?.bundle ? ["SSL_CERT_FILE", "NODE_EXTRA_CA_CERTS", "REQUESTS_CA_BUNDLE", "CURL_CA_BUNDLE", "GIT_SSL_CAINFO"]
     .flatMap(key => ["--setenv", key, "/tmp/omem-ca.pem"]) : [];
@@ -385,7 +392,7 @@ export function bwrapArgs(plan: SandboxPlan, ...configFiles: string[]) {
   // A read-only host root still exposes live filesystem sockets. Networked runs start with
   // the runtime directories and explicit run mounts, leaving host service sockets outside.
   const root = n || plan.minimalRoot ? ["/usr", "/bin", "/sbin", "/lib", "/lib64", "/etc"].flatMap(p => ["--ro-bind-try", p, p]) : ["--ro-bind", "/", "/"];
-  const args = ["--die-with-parent", "--unshare-pid", "--unshare-user", ...root, "--proc", "/proc", "--dev", "/dev", ...mounts, ...pointers, ...binds, ...links, ...snapshotLinks, ...masks, ...(plan.commandMounts ?? []),
+  const args = ["--die-with-parent", "--unshare-pid", "--unshare-user", ...root, "--proc", "/proc", "--dev", "/dev", ...mounts, ...pointers, ...binds, ...installView, ...links, ...snapshotLinks, ...masks, ...(plan.commandMounts ?? []),
     ...configs.flatMap((path, i) => ["--ro-bind-data", String(3 + i), path]),
     ...[...snapshots].flatMap(([p, access]) => access === "ro" ? ["--remount-ro", p] : []),
     ...(n ? ["--unshare-net", "--tmpfs", "/run", ...(n.secrets && existsSync(n.secrets) ? ["--tmpfs", n.secrets] : []), "--ro-bind", n.socket, "/tmp/omem-egress.sock", ...(n.bundle ? ["--ro-bind", n.bundle, "/tmp/omem-ca.pem"] : [])] : []),
