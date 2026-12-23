@@ -22,7 +22,7 @@ const GATHER_MS = 30 * 60_000, LOOK_BACK_MS = 30 * 86_400_000;
 const ENDED_MS = 7 * 86_400_000;
 const doneKey = (itemId: string) => `done:${itemId}`;
 const milestoneKey = (id: string) => `milestone:${id}`;
-const signalKey = (itemId: string, s: Pick<Signal, "key" | "object" | "since">) => `signal:${itemId}:${s.key}:${s.object ?? ""}:${s.since}`;
+export const signalKey = (itemId: string, s: Pick<Signal, "key" | "object" | "since">) => `signal:${itemId}:${s.key}:${s.object ?? ""}:${s.since}`;
 
 /** 30 天里说过的、攒着的。 */
 const saidIn = (app: App, spaceId: string, at: Date) => new Set(postsSince(app, spaceId, new Date(at.getTime() - LOOK_BACK_MS).toISOString()).filter(p => p.kind === "change").flatMap(p => p.items.map(i => i.key)));

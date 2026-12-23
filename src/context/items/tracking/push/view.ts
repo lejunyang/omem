@@ -25,10 +25,18 @@ import { SWITCHES } from "./schema.ts";
  */
 const RECENT_MS = 30 * 86_400_000, MOST = 30;
 
+/** 从那时起发出去的推进，哪几条被问到的人答了：那一条的编号到答的人。 */
+export const answersSince = (app: App, since: number) => new Map(progressQuestions(app, since, Date.now() + 1).flatMap(q => (q.context.post && q.status === "answered" ? [[q.context.post, q.user_id] as const] : [])));
+/** 发过的原文给不给这个人看：看得到那个群，或者归他确认。 */
+export function readsPosts(app: App, spaceId: string, viewer: string) {
+  const sees = seesGroup(app, spaceId, viewer), mine = mayConfirm(app, spaceId, viewer);
+  return (p: Pick<Post, "chatId">) => mine || sees(p.chatId);
+}
+
 export function pushView(app: App, spaceId: string, viewer: string) {
   const { push } = trackingOf(app, spaceId), sees = seesGroup(app, spaceId, viewer), mine = mayConfirm(app, spaceId, viewer);
   const posts = postsSince(app, spaceId, new Date(Date.now() - RECENT_MS).toISOString()), waiting = posts.filter(p => p.state === "waiting" && p.node === nodeId(app));
-  const answered = new Map(posts.some(p => p.kind === "nudge" && p.state === "sent") ? progressQuestions(app, Date.now() - RECENT_MS, Date.now() + 1).flatMap(q => (q.context.post && q.status === "answered" ? [[q.context.post, q.user_id] as const] : [])) : []);
+  const answered = posts.some(p => p.kind === "nudge" && p.state === "sent") ? answersSince(app, Date.now() - RECENT_MS) : new Map<string, string>(), reads = readsPosts(app, spaceId, viewer);
   const reply = (p: Post) => { const by = p.outcome.reply?.by ?? answered.get(p.id); return by ? nameForOthers(app, by) : null; };
   return {
     /** 还没答的卡，网页和飞书上是同一条提问；不归他确认的不给编号。 */
@@ -37,7 +45,7 @@ export function pushView(app: App, spaceId: string, viewer: string) {
     recent: posts.filter(p => ["sent", "dropped", "lapsed", "failed"].includes(p.state)).slice(0, MOST).map(p => {
       const visible = sees(p.chatId);
       return {
-        id: p.id, kind: p.kind, chat: visible ? p.chatName : null, who: whoOf(app, p), text: visible || mine ? p.text : null, state: p.state, reason: p.reason,
+        id: p.id, kind: p.kind, chat: visible ? p.chatName : null, who: whoOf(app, p), text: reads(p) ? p.text : null, state: p.state, reason: p.reason,
         at: p.sentAt ?? p.decidedAt ?? p.createdAt, by: p.decidedBy ? nameForOthers(app, p.decidedBy) : null, direct: !p.askId, edited: p.edited,
         reply: reply(p), disliked: !!p.outcome.disliked, recalled: !!p.outcome.recalled, stuck: p.outcome.stuck ?? null,
       };
