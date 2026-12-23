@@ -5,6 +5,7 @@ import { q } from "../../../kernel/http/request.ts";
 import { syncTeamTarget } from "../providers.ts";
 import { getItem } from "../store.ts";
 import { trackingChanges } from "./changes.ts";
+import { effectsView } from "./effects/view.ts";
 import { ownerConsent } from "./groups/asks.ts";
 import { noteRequirements, requirementsIn } from "./groups/find.ts";
 import { createGroup, itemGroups, recentJoins } from "./groups/view.ts";
@@ -63,6 +64,8 @@ export function registerTrackingRoutes(server: FastifyInstance, app: App, who: (
     return settings(id, who(req));
   });
   registerPushRoutes(server, app, who);
+  // 推送、提醒、定级、流程各有没有用；能选四周、十二周、半年。
+  server.get("/api/tracking/:space/effects", async req => effectsView(app, space(req), who(req), Number(q(z.object({ days: z.enum(["28", "84", "182"]) }), req.query).days)));
   registerPlanRoutes(server, app, who);
   server.get("/api/tracking/:space/chats", async req => reportChats(app, space(req), who(req)));
   server.put("/api/tracking/:space/sources", async req => saveSource(app, space(req), who(req), q(sourceInput, req.body)));

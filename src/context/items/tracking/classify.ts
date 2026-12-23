@@ -69,6 +69,12 @@ function write(app: App, item: Item, levels: Levels, tier: string | null, by: st
   if (tier !== before.tier) for (const changed of extensions("tierChanged")) changed(app, item.id);
 }
 
+/** 时间线上的一次改级，从上面写的那句读回来：原来的、改成的和谁定的，都是当时的名字。 */
+export function readTierEvent(text: string) {
+  const [, from, to, by] = /^级别：(.*) → (.*)（(.*)）$/.exec(text) ?? [];
+  return to ? { from, to, by } : null;
+}
+
 export function requireTier(app: App, spaceId: string, tier: string) {
   const { tiers } = tiersOf(app, spaceId);
   if (!tiers.some((t) => t.id === tier)) throw new HttpError(400, `没有级别 ${tier}，可选：${tiers.map((t) => `${t.id}（${t.label}）`).join("、")}`);

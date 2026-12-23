@@ -27,6 +27,8 @@ const rules: Record<string, RouteRule> = {
   "POST /api/flows/:id/copy": "self",
   "GET /api/flows/:id/source": cap("flows.view", "list"),
   "GET /api/flows/:id/reading": cap("flows.view", "list"),
+  // 每段实际花了几个工作日、停住过几件：只有数，不写是哪几件。
+  "GET /api/flows/:id/times": cap("flows.view", "list"),
   // 自己答应过哪些流程以后都自动开始，和收回。
   "GET /api/flows/agreed": "self",
   "DELETE /api/flows/agreed/:flow": "self",
@@ -91,6 +93,8 @@ export const flowsModule: ModuleManifest = {
       await (await import("../../context/items/tracking/groups/join.ts")).joinRound(app).catch(e => console.warn("[omem] 需求群没有看完", e));
       // 外部单子上写着的先后、计划的日期、里程碑到了没有：提醒的事实里带着在等哪一件，所以在它前面。
       await import("../../context/items/tracking/plan/milestones.ts").then(m => m.planRound(app)).catch(e => console.warn("[omem] 先后和里程碑没有看完", e));
+      // 每天一遍：最近几件连着把同一处步骤改成一样的，提议模板也这样改。
+      await import("./team/template-proposal.ts").then(m => m.reviewTemplates(app)).catch(e => console.warn("[omem] 流程没有复盘完", e));
       // 刚读到的加上过去的时间，各件需求现在有哪些提醒；一句话的标准要问模型，不等它。
       void import("../../context/items/tracking/signals/round.ts").then(m => m.signalRound(app)).catch(e => console.warn("[omem] 需求的提醒没有算完", e));
     },

@@ -6,6 +6,7 @@ import { HttpError, json, localStamp, newId, now, sameJson, truncate } from "../
 import { listVisibleProposals, readProposalDetail, submitHostProposal } from "../../../../kernel/proposals/service.ts";
 import type { Proposal, ProposalKind } from "../../../../kernel/proposals/types.ts";
 import { isSharedSpace } from "../../members/people.ts";
+import { ACT_DAYS, effectId, ENOUGH, proposerOf } from "../effects/limits.ts";
 import { pluginOf, teamTicketOf } from "../login.ts";
 import { trackingOverview } from "../overview.ts";
 import { saveTracking, trackingOf } from "../settings.ts";
@@ -19,7 +20,6 @@ import { TEAM, type Signal } from "./store.ts";
  * 宿主不懂对错，只照着说不对的那几次改：天数的门槛挪到那几次之外；一句话的把那几次写成例外；别的只能停用。管理者看过再定。
  */
 export const disputeInput = z.object({ itemId: z.string().min(1).max(200), signal: z.string().min(1).max(200) }).strict();
-const ENOUGH = 3;
 const KIND = "tracking-standard";
 
 type Case = { title: string; by: string; at: string; text: string; days: Partial<Record<Field, number>> };
@@ -42,8 +42,8 @@ export async function disputeSignal(app: App, spaceId: string, by: string, { ite
   await proposeChange(app, spaceId, by, shown);
 }
 
-/** `before` 为空是插件给的；`after` 为空是停用。`said` 是两头说成的话。 */
-type Change = { spaceId: string; signal: string; label: string; before: Standard | null; after: Standard | null; said: { before: string; after: string }; cases: Case[] };
+/** `before` 为空是插件给的；`after` 为空是停用。`said` 是两头说成的话。`unused`：不是说不对，是出现了这么多次都没人管。 */
+type Change = { spaceId: string; signal: string; label: string; before: Standard | null; after: Standard | null; said: { before: string; after: string }; cases: Case[]; unused?: number };
 /** 把说不对的那几次排除在外，改哪一处最少。改不出来时是 null：停用这一条。 */
 function adjusted(s: Standard, cases: Case[]): Standard | null {
   if (s.ask) return cases.every(c => !c.text) ? null : { ...s, ask: truncate(`${s.ask}（下面这几种不算：${cases.flatMap(c => (c.text ? [truncate(c.text, 80)] : [])).join("｜")}）`, 600) };
@@ -60,18 +60,38 @@ function adjusted(s: Standard, cases: Case[]): Standard | null {
   return { ...s, when: ("all" in c ? { all: next } : { any: next }) as Condition };
 }
 
-async function proposeChange(app: App, spaceId: string, by: string, { key: signal, name, source }: Pick<Signal, "key" | "name" | "source">) {
-  const earlier = all<{ state: string; created_at: string; change: string }>(app.db, "select state,created_at,change from proposals where kind=? order by created_at desc", KIND)
-    .find(p => { const c = JSON.parse(p.change) as Change; return c.spaceId === spaceId && c.signal === signal; });
+type Named = Pick<Signal, "key" | "name" | "source">;
+/** 这一种以前提过的，新的在前。 */
+const proposed = (app: App, spaceId: string, signal: string) => all<{ state: string; created_at: string; change: string }>(app.db, "select state,created_at,change from proposals where kind=? order by created_at desc", KIND)
+  .map(p => ({ ...p, change: JSON.parse(p.change) as Change })).filter(p => p.change.spaceId === spaceId && p.change.signal === signal);
+/** 团队自己的那条标准；插件给的是 null，已经去掉了的是 undefined。 */
+const standardOf = (app: App, spaceId: string, signal: string) => (signal.startsWith(TEAM) ? trackingOf(app, spaceId).standards.own.find(s => TEAM + s.id === signal) : null);
+const saying = (app: App, spaceId: string, { source }: Named, before: Standard | null, after: Standard | null) => {
+  const choices = choicesOf(trackingOverview(app, spaceId, null).stages);
+  return { before: before ? standardText(before, choices) : `「${source}」插件给`, after: after ? standardText(after, choices) : "停用，不再提醒" };
+};
+const SPACE = (spaceId: string) => ({ action: "space.manage", spaceId }) as const;
+
+/** 出现了 `times` 次，没有一次有人因为它做过什么：提议停用（../effects/propose.ts 每天看一遍）。同一条标准、同一种插件提醒只提一次。 */
+export async function proposeUnused(app: App, at: Date, spaceId: string, signal: Named, times: number) {
+  const before = standardOf(app, spaceId, signal.key);
+  if (before === undefined || proposed(app, spaceId, signal.key).some(p => p.state === "pending" || p.change.unused && sameJson(p.change.before, before))) return;
+  await submitHostProposal(app, proposerOf(app, SPACE(spaceId)), {
+    ref: { kind: KIND, id: effectId(at, spaceId, signal.key) }, from: { level: "space", spaceId }, to: { level: "space", spaceId }, title: `不再给「${signal.name}」这种提醒`,
+    change: { spaceId, signal: signal.key, label: signal.name, before, after: null, said: saying(app, spaceId, signal, before, null), cases: [], unused: times } satisfies Change, evidence: { refs: [] },
+  });
+}
+
+async function proposeChange(app: App, spaceId: string, by: string, shown: Named) {
+  const { key: signal, name } = shown, [earlier] = proposed(app, spaceId, signal);
   if (earlier?.state === "pending") return;
   const rows = all<{ user_id: string; at: string; facts: string }>(app.db, "select user_id,at,facts from signal_feedback where space_id=? and signal=? and at>? order by at desc limit 10", spaceId, signal, earlier?.created_at ?? "");
   if (rows.length < ENOUGH) return;
   const cases = rows.map((r): Case => ({ ...json<Pick<Case, "title" | "text" | "days">>(r.facts, { title: "", text: "", days: {} }), by: r.user_id, at: r.at }));
-  const before = signal.startsWith(TEAM) ? trackingOf(app, spaceId).standards.own.find(s => TEAM + s.id === signal) : null;
+  const before = standardOf(app, spaceId, signal);
   if (before === undefined) return;
-  const after = before && adjusted(before, cases), choices = choicesOf(trackingOverview(app, spaceId, null).stages);
-  const said = { before: before ? standardText(before, choices) : `「${source}」插件给`, after: after ? standardText(after, choices) : "停用，不再提醒" };
-  const change: Change = { spaceId, signal, label: name, before, after, said, cases };
+  const after = before && adjusted(before, cases);
+  const change: Change = { spaceId, signal, label: name, before, after, said: saying(app, spaceId, shown, before, after), cases };
   await submitHostProposal(app, by, {
     ref: { kind: KIND, id: newId("p") }, from: { level: "space", spaceId }, to: { level: "space", spaceId },
     title: change.after ? `改一下提醒标准「${name}」` : `不再给「${name}」这种提醒`, change, evidence: { refs: [] },
@@ -79,6 +99,7 @@ async function proposeChange(app: App, spaceId: string, by: string, { key: signa
 }
 
 const caseLines = (app: App, cases: Case[]) => cases.map(c => `${localStamp(c.at, app.config.timezone, { short: true })} ${findUser(app, c.by) ? nameForOthers(app, c.by) : "已离开的人"}说${c.title ? `《${c.title}》不对：${c.text}` : "他自己的一件事项不对"}`).join("\n");
+const whyUnused = (times: number) => `出现过 ${times} 次，每次出现以后 ${ACT_DAYS} 个工作日里那件需求都没有动静，也没有人说它不对。`;
 const UNDO_MS = 7 * 86_400_000;
 
 /** 采纳就是照平常的设置改一次，撤销改回去；中间被人改过的不盖。 */
@@ -96,13 +117,13 @@ export const trackingStandardProposalKind: ProposalKind = {
   read: (app, id, caller) => readProposalDetail(app, caller, { kind: KIND, id }),
   // 里面有需求当时的样子，只给提出者和决定的人。
   visibleTo: (_app, _userId, entries) => entries.map(() => false),
-  decision: (_app, p) => ({ action: "space.manage", spaceId: (p.change as Change).spaceId }),
+  decision: (_app, p) => SPACE((p.change as Change).spaceId),
   async validate() {},
   async preview(app, p: Proposal) {
-    const { said, cases } = p.change as Change;
+    const { said, cases, unused } = p.change as Change;
     return [
       { label: "标准", ...said },
-      { label: "说不对的几次", before: null, after: caseLines(app, cases) },
+      unused ? { label: "为什么", before: null, after: whyUnused(unused) } : { label: "说不对的几次", before: null, after: caseLines(app, cases) },
     ];
   },
   commit(app, p, caller, action) {
@@ -112,7 +133,7 @@ export const trackingStandardProposalKind: ProposalKind = {
     return { resultRefs: [change.signal], undoUntil: undo ? null : new Date(Date.now() + UNDO_MS).toISOString() };
   },
   summary(p) {
-    const { cases, before, after, said, label, spaceId } = p.change as Change;
-    return { text: `「${label}」被说了 ${cases.length} 次不对。${after ? `采纳后标准改成：${said.after}。` : `采纳后不再给这种提醒${before ? "，标准从设置里去掉" : ""}。`}`, link: `#/tracking/${encodeURIComponent(spaceId)}?tab=settings` };
+    const { cases, before, after, said, label, spaceId, unused } = p.change as Change;
+    return { text: `${unused ? whyUnused(unused) : `「${label}」被说了 ${cases.length} 次不对。`}${after ? `采纳后标准改成：${said.after}。` : `采纳后不再给这种提醒${before ? "，标准从设置里去掉" : ""}。`}`, link: `#/tracking/${encodeURIComponent(spaceId)}?tab=settings` };
   },
 };

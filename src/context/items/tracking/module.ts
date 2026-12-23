@@ -1,5 +1,5 @@
 // 团队跟踪模块（docs/v2/loops/team-tracking.md）：团队空间订阅外部系统的单子、看板分列、外部负责人对应到成员、总览、需求上的提醒（signals/）、
-// 机器人自动进需求群（groups/，默认关）、往群里推送和推进（push/，默认全关，每条先给人看）、大需求的先后和里程碑（plan/）、拆分（breakdown/）。对外部系统只读：不建单、不回写；只在读不到时告诉设置来源的人。对象本身由流程模块读（loops/flows/plugins/），这里给出它用谁的登录（./login.ts）。
+// 机器人自动进需求群（groups/，默认关）、往群里推送和推进（push/，默认全关，每条先给人看）、推送提醒定级有没有用的复盘（effects/）、大需求的先后和里程碑（plan/）、拆分（breakdown/）。对外部系统只读：不建单、不回写；只在读不到时告诉设置来源的人。对象本身由流程模块读（loops/flows/plugins/），这里给出它用谁的登录（./login.ts）。
 // 关掉时团队订阅不再同步，它带来的对象也不再读；事项、对应关系和设置都留着，个人的事项同步照常。
 import type { ModuleManifest } from "../../../kernel/modules/manifest.ts";
 import { cap, s, type RouteRule } from "../../../kernel/identity/routes/rule.ts";
@@ -25,6 +25,8 @@ const rules: Record<string, RouteRule> = {
   "GET /api/tracking/:space/posts": MANAGE,
   "POST /api/tracking/:space/posts/here": MANAGE,
   "POST /api/tracking/:space/posts/confirm": MANAGE,
+  // 效果（effects/）：数给管的人看，打不开的事项只有数没有标题。
+  "GET /api/tracking/:space/effects": MANAGE,
   "PUT /api/tracking/:space/sources": MANAGE,
   "POST /api/tracking/:space/sources/:id/pull": MANAGE,
   // 进得去这个空间就能打开；没有“看事项”的只看到团队订阅来的单子本身（overview.ts）。
@@ -70,8 +72,11 @@ export const trackingModule: ModuleManifest = {
   runInputKeys: ["lineBreakdown"],
   // 比读外部单子和算提醒的那一轮（object-poll）晚一分钟，拿到的是刚算好的。
   schedules: [{
-    id: "tracking-push", kind: "tracking-push", cron: "4-59/5 * * * *", enabled: true, label: "团队跟踪往群里发的整体状态、重要变化和推进：到了时间或有变化就拟好，先给人看再发（没有空间打开时什么都不做）",
-    run: async app => (await import("./push/round.ts")).pushRound(app),
+    id: "tracking-push", kind: "tracking-push", cron: "4-59/5 * * * *", enabled: true, label: "团队跟踪往群里发的整体状态、重要变化和推进：到了时间或有变化就拟好，先给人看再发（没有空间打开时什么都不做）；每个工作日另外看一遍推送、提醒和定级有没有用，同样的情况连着出现才提议改设置",
+    async run(app) {
+      await (await import("./push/round.ts")).pushRound(app);
+      await (await import("./effects/propose.ts")).reviewEffects(app);
+    },
   }],
   consumers,
   modelTasks: () => [

@@ -11,7 +11,7 @@ import { trackingOf } from "../settings.ts";
 import { spaceFacts, type Facts } from "./facts.ts";
 import { askDue, askStandards, judge, whom } from "./judge.ts";
 import type { Standards } from "./schema.ts";
-import { NOTHING, sameSignal, saveSignals, storedSignals, TEAM, type Signal, type Stored } from "./store.ts";
+import { endSignals, NOTHING, ruleOf, sameSignal, saveSignals, stillGiven, storedSignals, TEAM, type KeptSignal, type Signal, type Stored } from "./store.ts";
 
 declare module "../../../../kernel/modules/extension-points.ts" {
   interface ExtensionPoints {
@@ -23,8 +23,11 @@ declare module "../../../../kernel/modules/extension-points.ts" {
 /** 插件最近一次对一张单子给的，存在 `flow_objects.signals`；`item` 是当时凭哪件事项的事实给的，只算在那件上。写在 loops/flows/plugins/object-assess.ts。 */
 export type Assessed = { item?: string; facts?: string; day?: string; list?: PluginObjectSignal[]; error?: string };
 
+/** 这一轮算出来的，还没说从什么时候起。 */
+type Found = Omit<KeptSignal, "since" | "seen"> & { since?: string };
+
 /** 插件给这件需求的提醒，去掉团队关掉的和插件已经不再给的。 */
-function fromPlugins(app: App, f: Facts, off: string[], assessed: Map<string, Assessed>, names: Map<string, string>, matcher: (plugin: string) => Matcher): Omit<Signal, "since">[] {
+function fromPlugins(app: App, f: Facts, off: string[], assessed: Map<string, Assessed>, names: Map<string, string>, matcher: (plugin: string) => Matcher): Found[] {
   return f.row.objects.flatMap(o => {
     const def = pluginObjectKind(o.kind), got = assessed.get(o.id);
     if (!def?.assess || got?.item !== f.row.item.id) return [];
@@ -36,24 +39,24 @@ function fromPlugins(app: App, f: Facts, off: string[], assessed: Map<string, As
   });
 }
 /** 团队标准给的。单子现在读不到时不给新的，原来的留着；都结束了就没有。 */
-function fromTeam(app: App, f: Facts, { own }: Standards, old: Stored): Omit<Signal, "since">[] {
+function fromTeam(app: App, f: Facts, { own }: Standards, old: Stored): Found[] {
   if (f.basis.every(o => o.final)) return [];
   const held = f.basis.some(o => !!o.unreadable || !o.readAt);
   return own.flatMap(s => {
-    const key = TEAM + s.id, before = old.signals.filter(x => x.key === key).map(({ since: _, ...x }) => ({ ...x, name: s.name, label: s.name, tone: s.tone }));
+    const key = TEAM + s.id, before = old.signals.filter(x => x.key === key).map(({ since: _, seen: _seen, ...x }) => ({ ...x, name: s.name, label: s.name, tone: s.tone }));
     const hit = held ? undefined : judge(app, f, s, old.judged);
-    return hit === undefined ? before : hit ? [{ key, object: null, name: s.name, label: s.name, tone: s.tone, source: "团队标准", ...hit }] : [];
+    return hit === undefined ? before : hit ? [{ key, object: null, name: s.name, label: s.name, tone: s.tone, source: "团队标准", rule: ruleOf(s), ...hit }] : [];
   });
 }
 
-const quoted = (list: Signal[]) => list.map(s => `「${s.label}」`).join("");
+const quoted = (list: Pick<Signal, "label">[]) => list.map(s => `「${s.label}」`).join("");
 /** 把一件需求现在的提醒存下来。新出现和没有了的合成时间线上的一条；只是说明变了不写。 */
-function settle(app: App, spaceId: string, itemId: string, next: Omit<Signal, "since">[], old: Stored, at: string) {
-  const signals = next.map((s): Signal => ({ ...s, since: old.signals.find(o => sameSignal(o, s))?.since ?? (s as Partial<Signal>).since ?? at }));
+function settle(app: App, spaceId: string, itemId: string, next: Found[], old: Stored, at: string, given: (s: KeptSignal) => boolean) {
+  const signals = next.map((s): KeptSignal => { const was = old.signals.find(o => sameSignal(o, s)); return { ...s, since: was?.since ?? s.since ?? at, seen: was?.seen ?? at }; });
   if (sameJson(signals, old.signals)) return;
   const fresh = signals.filter(s => !old.signals.some(o => sameSignal(o, s))), gone = old.signals.filter(o => !signals.some(s => sameSignal(o, s)));
   tx(app.db, () => {
-    saveSignals(app, itemId, { ...old, signals }, at);
+    saveSignals(app, itemId, { ...old, signals, past: endSignals(old.past, gone, at, given) }, at);
     if (fresh.length || gone.length) addItemEvent(app, itemId, "updated", [fresh.length && `有提醒${quoted(fresh)}`, gone.length && `提醒${quoted(gone)}没有了`].filter(Boolean).join("；"), "host");
   });
   if (fresh.length || gone.length) app.emit({ type: "changed", entity: "item", id: itemId, spaceId });
@@ -84,12 +87,13 @@ export async function refreshSignals(app: App, spaceId: string, { ask = true, no
   const matcher = (plugin: string) => matchers.get(plugin) ?? matchers.set(plugin, peopleMatcher(app, spaceId, plugin)).get(plugin)!;
   const assessed = new Map(all<{ id: string; signals: string }>(app.db, `select distinct o.id,o.signals from flow_objects o join item_materials m on m.ref=o.id and m.kind='object' join items i on i.id=m.item_id
     where i.space_id=? and o.signals<>'{}'`, spaceId).map(o => [o.id, json<Assessed>(o.signals, {})]));
+  const given = stillGiven(standards);
   for (const f of facts) {
     const id = f.row.item.id, old = stored.get(id) ?? NOTHING;
-    settle(app, spaceId, id, [...fromPlugins(app, f, standards.off, assessed, names, matcher), ...fromTeam(app, f, standards, old)], old, at);
+    settle(app, spaceId, id, [...fromPlugins(app, f, standards.off, assessed, names, matcher), ...fromTeam(app, f, standards, old)], old, at, given);
   }
   // 结束了的、不再挂着单子的需求没有提醒，也不用再说一声。
-  for (const [id, old] of stored) if (old.signals.length && !facts.some(f => f.row.item.id === id)) saveSignals(app, id, { ...old, signals: [] }, at);
+  for (const [id, old] of stored) if (old.signals.length && !facts.some(f => f.row.item.id === id)) saveSignals(app, id, { ...old, signals: [], past: endSignals(old.past, old.signals, at, given) }, at);
 }
 
 const active = new WeakMap<App, Promise<void>>();

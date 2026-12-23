@@ -212,3 +212,16 @@ it("提醒的标准：管理者能看能改、试一下、关掉插件的一种�
   const { changes } = (await call("lead", "GET", "")).json();
   expect(changes[0]).toMatchObject({ undoable: true, before: { standards: { own: [], off: [] } } });
 });
+
+it("效果：只有管团队跟踪的人看得到，时间段只有三档；看不到的群只有数", async () => {
+  const post = addPost(app, { spaceId: "team", kind: "change", chatId: "oc_team", chatName: "产研群", day: "2026-12-21", text: "上线了", why: "有变化" });
+  setPost(app, post.id, { state: "sent", decidedBy: "owner", decidedAt: now(), sentAt: now(), messageId: "om_1" });
+  for (const user of ["lin", "outsider"]) expect((await call(user, "GET", "/effects?days=28")).statusCode).toBe(403);
+  expect((await call("lead", "GET", "/effects?days=7")).statusCode).toBe(400);
+  const seen = (await call("lead", "GET", "/effects?days=28")).json();
+  expect(seen).toMatchObject({ few: 5, answerDays: 2, actDays: 5, flows: [], signals: [], tiers: { rows: [], changes: [] } });
+  expect(seen.pushes[1]).toEqual({ kind: "change", rows: [{ tags: ["sent", "due"], line: null }] });
+  // 群归到这个空间以后，管的人就看得到了。
+  setChatSettings(app, "lark", "oc_team", { spaceId: "team" });
+  expect((await call("lead", "GET", "/effects?days=182")).json().pushes[1].rows[0].line).toMatchObject({ title: "产研群", note: "上线了" });
+});
