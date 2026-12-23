@@ -61,7 +61,7 @@ const source = (app: App) => upsertSource(app, { spaceId: "personal", kind: "not
 describe("决策门槛和记录", () => {
   it("旧配置加载默认值；提供的门槛逐项校验", () => {
     const app = setup();
-    expect(app.config.ai.decision.thresholds).toEqual({ route: 0.55, heartbeat: 0.6, watch: 0.6, follow: 0.6, meeting: 0.6, triage: 0.6, progress: 0.7, item: 0.6, firstlook: 0.7, "notify-known": 0.8, "flow-blocker": 0.7, "request-tier": 0.6, situation: 0.5 });
+    expect(app.config.ai.decision.thresholds).toEqual({ route: 0.55, heartbeat: 0.6, watch: 0.6, follow: 0.6, meeting: 0.6, triage: 0.6, progress: 0.7, item: 0.6, firstlook: 0.7, "notify-known": 0.8, "flow-blocker": 0.7, "request-tier": 0.6, situation: 0.5, "wiki-exam": 0.8 });
     // A scene that is gone (item-place) in an older config is dropped, not an error.
     expect(configSchema.parse({ ai: { decision: { thresholds: { triage: 0.7, "item-place": 0.8 } } } }).ai.decision.thresholds).not.toHaveProperty("item-place");
     for (const n of [0.49, 1, NaN]) expect(configSchema.safeParse({ ai: { decision: { thresholds: { triage: n } } } }).success).toBe(false);

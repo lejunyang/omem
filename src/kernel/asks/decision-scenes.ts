@@ -12,6 +12,7 @@ export const DECISION_SCENES = {
   "notify-known": { label: "本人已经知道", risky: "yes", cautious: "no", default: 0.8, help: "有这么大把握你已知道结论且无需你采取新行动，才略过后台通知的飞书推送。" },
   situation: { label: "持续跟进归属", risky: "new", cautious: "merge", default: 0.5, help: "持续跟进的规则又来一条信号、已有几回在进行时，有这么大把握它是新的一次，才另开一回；不到就并进最像的那一回。" },
   "request-tier": { label: "需求定级", risky: "*", cautious: "拿不准", default: 0.6, help: "有这么大把握，才按决策模型选的级别定；不到就记“拿不准”。" },
+  "wiki-exam": { label: "考 Wiki 页面", risky: "no", cautious: "yes", default: 0.8, help: "有这么大把握页面答不出一个问题，才让写作者改一次。" },
   "flow-blocker": { label: "流程卡点复核", risky: "yes", cautious: "no", default: 0.7, help: "有这么大把握新情况可能改变卡点，才排一次专门的对账。" },
 } as const;
 export type DecisionScene = keyof typeof DECISION_SCENES;
