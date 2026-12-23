@@ -41,8 +41,8 @@ export const trackingModule: ModuleManifest = {
     const [{ botArrived }, { CHANNEL }] = await Promise.all([import("./groups/join.ts"), import("./report-chats.ts")]);
     if (channel === CHANNEL) await botArrived(app, chatId, by);
   }] },
-  // 请人拉机器人、有外部人员先问本人、进群后那句话发不发（groups/asks.ts）。
-  askHandlers: ["tracking-pull", "tracking-external", "tracking-hello"],
+  // 请人拉机器人、有外部人员先问本人、进群后那句话发不发、能不能用本人的身份（groups/asks.ts）。
+  askHandlers: ["tracking-pull", "tracking-external", "tracking-hello", "tracking-as-owner"],
   consumers,
   routes: {
     rules,

@@ -33,9 +33,10 @@ async function stateOf(app: App, item: Item, g: Group): Promise<Pick<GroupView, 
   switch (t?.state) {
     case "external": return { state: "waiting", text: `群里有外部人员，等${host}确认` };
     case "asked": return { state: "waiting", text: `已经私聊请${nameForOthers(app, t.who)}拉它进去，还没回` };
+    case "later": return { state: "waiting", text: `今天已经请${nameForOthers(app, t.who)}拉过别的群，下个工作日再问这一个` };
     case "limit": return { state: "out", text: "今天自动进群的次数用完了，明天再试" };
     case "failed": return { state: "out", text: `没拉进去：${truncate(t.error ?? "", 80)}` };
-    case "nobody": return { state: "out", text: `没有人能拉：${host}不在群里，群里也没有同意用自己身份拉它的人` };
+    case "nobody": return { state: "out", text: `没有人能拉：${trackingOf(app, item.spaceId).join.asOwner ? `${host}不在群里` : `${host}还没有允许用他的身份`}，群里也没有同意用自己身份拉它的人` };
     case "joined": return { state: "out", text: "机器人不在群里了" };
     default: return { state: "out", text: "机器人还没进去，几分钟到一个工作日内会自己试" };
   }

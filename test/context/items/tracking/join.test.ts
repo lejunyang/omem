@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ownBotMoved } from "../../../../src/adapters/channels/lark/bot/own-bot-moved.ts";
+import { askCard } from "../../../../src/adapters/channels/lark/cards/lark-asks.ts";
 import { setLarkCliForTests } from "../../../../src/adapters/channels/lark/lark-cli.ts";
 import { addPerson } from "../../../../src/context/items/members/people.ts";
 import { syncTeamTarget } from "../../../../src/context/items/providers.ts";
@@ -83,7 +84,7 @@ beforeEach(async () => {
   chats = { oc_need: { name: "导出需求群", people: [] } }; calls = []; sent = [];
   fakeFeishu();
   setStory(app, "S-1", { title: "列表页导出", assignee: lin, stages: [{ id: "fe" }], chats: [{ id: "oc_need", name: "导出需求群" }] });
-  saveTracking(app, "team", "lead", { join: { enabled: true, perDay: 10 } });
+  saveTracking(app, "team", "owner", { join: { enabled: true, perDay: 10, asOwner: true } });
   await syncTeamTarget(app, saveSource(app, "team", "lead", { provider: STORIES, target: "shop", readBy: "lead", enabled: true }).id);
 });
 afterEach(async () => {
@@ -168,6 +169,76 @@ describe("用谁的身份", () => {
     await poll();
     expect((await answer(asks("tracking-pull")[0], 0)).result).toBe("没拉成：你不在这个群里，或者登录后看不到它");
     expect(added()).toEqual([]);
+  });
+});
+
+describe("请负责人拉的卡片", () => {
+  const story = async (key: string, chat: string, title: string) => {
+    chats[chat] = { name: `${title}群`, people: ["lin"] };
+    setStory(app, key, { title, assignee: lin, chats: [{ id: chat, name: `${title}群` }] });
+    await syncTeamTarget(app, one<{ id: string }>(app.db, "select id from item_provider_targets")!.id);
+  };
+  const state = async (key: string) => (await view(key))[0].text;
+
+  it("一轮里有几个群就合成一张，逐个勾：勾上的拉，没勾的不再问；当天不发第二张，下个工作日再问", async () => {
+    chats.oc_need.people = ["lin"]; allow("lin");
+    await story("S-2", "oc_two", "发票抬头"); await story("S-3", "oc_three", "地址簿去重");
+    await poll();
+    expect(asks("tracking-pull")).toHaveLength(1);
+    const [card] = asks("tracking-pull");
+    expect(card).toMatchObject({ userId: "lin", options: [], ui: { submitLabel: "拉进勾上的" } });
+    // 飞书上就能逐个勾，不用去网页。
+    const drawn = JSON.stringify(askCard(app, card));
+    expect(drawn).toContain("拉进勾上的");
+    expect(drawn.match(/"tag":"checker"/g)).toHaveLength(3);
+    const labels = card.ui!.fields!.map(f => f.label), at = (name: string) => `g${labels.findIndex(l => l.includes(name))}`;
+    expect([...labels].sort()).toEqual(["「发票抬头群」：《发票抬头》", "「地址簿去重群」：《地址簿去重》", "「导出需求群」：《列表页导出》"].sort());
+
+    await story("S-4", "oc_four", "售后进度");
+    await poll(30);
+    expect(asks("tracking-pull")).toHaveLength(1);
+    expect(await state("S-4")).toBe("今天已经请小林拉过别的群，下个工作日再问这一个");
+
+    // 有一个群他自己先把机器人加进去了：卡片留着，别的照样能答。
+    chats.oc_three.bot = true;
+    await ownBotMoved(app, "main", { chat_id: "oc_three", operator_id: { open_id: "ou_lin" } }, true);
+    expect(asks("tracking-pull")).toHaveLength(1);
+    const done = await answerAsk(app, card.id, { value: { [at("导出需求群")]: true, [at("发票抬头群")]: false, [at("地址簿去重群")]: true }, by: "lin" });
+    expect(done.result!.split("\n").sort()).toEqual(["「发票抬头群」：记下了，这个群不再问你", "「地址簿去重群」：机器人已经在群里了", "「导出需求群」：机器人进群了"].sort());
+    expect(added()).toEqual([{ who: "lin", what: "add oc_need" }]);
+
+    await morning();
+    expect(asks("tracking-pull")).toHaveLength(1);
+    expect(asks("tracking-pull")[0]).toMatchObject({ options: [{ label: "拉进来" }, { label: "不用" }], question: expect.stringContaining("售后进度群") });
+    expect(await state("S-2")).toContain("没有人能拉");
+  });
+
+  it("勾了几个但今天的次数不够：先进得了的，剩下的写明，之后再请他", async () => {
+    chats.oc_need.people = ["lin"]; allow("lin");
+    await story("S-2", "oc_two", "发票抬头");
+    await poll();
+    saveTracking(app, "team", "lead", { join: { perDay: 1 } });
+    const done = await answerAsk(app, asks("tracking-pull")[0].id, { value: { g0: true, g1: true }, by: "lin" });
+    expect(done.result!.split("\n").map(l => l.split("：")[1])).toEqual(["机器人进群了", "今天自动进群的次数用完了，之后再试"]);
+    expect(added()).toHaveLength(1);
+    saveTracking(app, "team", "lead", { join: { perDay: 5 } });
+    await morning();
+    expect(asks("tracking-pull")).toHaveLength(1);
+  });
+});
+
+describe("本人的身份", () => {
+  it("本人没允许过就跳过他，不看也不拉，直接往后试；允许了才用", async () => {
+    chats.oc_need.people = ["owner", "lin"];
+    saveTracking(app, "team", "owner", { join: { asOwner: false } });
+    await poll();
+    expect(calls).toEqual([]);
+    expect(asks("tracking-pull")).toMatchObject([{ userId: "lin" }]);
+    await answer(asks("tracking-pull")[0], 1);
+    expect(await view("S-1")).toMatchObject([{ text: "没有人能拉：主人还没有允许用他的身份，群里也没有同意用自己身份拉它的人" }]);
+    saveTracking(app, "team", "owner", { join: { asOwner: true } });
+    await morning();
+    expect(added()).toEqual([{ who: "owner", what: "add oc_need" }]);
   });
 });
 
@@ -294,7 +365,7 @@ describe("边界", () => {
 
     chats.oc_two = { name: "外部联调群", people: ["lin"], external: true };
     setStory(app, "S-1", { chats: [{ id: "oc_two", name: "外部联调群" }] });
-    await poll(30);
+    await poll(30); await morning(23);
     expect((await answer(asks("tracking-pull")[0], 0)).result).toBe("群里有外部人员，先去问主人了，同意后就用你的身份拉");
     expect(added()).toHaveLength(1);
     expect((await answer(asks("tracking-external")[0], 0)).result).toBe("机器人进群了");
