@@ -8,7 +8,6 @@ import { byChat, type ListenView } from "../../intake/lib/listen";
 import { intIn, useSettings } from "../lib/ctx";
 import HelpText from "../../../ui/HelpText.vue";
 import { policyKinds, policyLabel, policyOptions, type Policy } from "../../intake/lib/capture-policy";
-import LarkDocExclusions from "../../intake/components/LarkDocExclusions.vue";
 import LarkCapturedChats, { type CapturedChat } from "../../intake/components/LarkCapturedChats.vue";
 import ProviderApps from "../../members/components/ProviderApps.vue";
 import SetCard from "../components/SetCard.vue";
@@ -209,14 +208,14 @@ onMounted(() => {
       </SetCard>
 
       <SetCard v-if="isOwner" id="set-lark-recent-docs" title="你最近打开的文档">
-        <template #help>定时采集时读你最近打开过的飞书文档（文档、旧版文档和知识库页面），每篇读一次，之后由文档检查跟进改动；读的时候按上面的层数跟随它的链接。下面排除的文档和从别处链过去的都不再自动读；你让助理读的照常读。成员各自在账号页设置自己的。</template>
+        <template #help>定时采集时读你最近打开过的飞书文档（文档、旧版文档和知识库页面），每篇读一次，之后由文档检查跟进改动；读的时候按上面的层数跟随它的链接。成员各自在账号页的“我的资料”里设自己的。</template>
         <SetRow label="读最近打开的文档">
           <UiCheckbox :model-value="config.lark.capture.recentDocs" switch size="sm" aria-label="读最近打开的文档" @change="(v) => saveCapture({ recentDocs: v }, v ? '会读最近打开的文档' : '不再读最近打开的文档')" />
         </SetRow>
         <SetRow label="多少天内打开的" :off="!config.lark.capture.recentDocs">
           <input class="input set-num" type="number" inputmode="numeric" min="1" max="90" aria-label="多少天内打开的" :value="config.lark.capture.recentDocsDays ?? 7" @change="saveCapture({ recentDocsDays: intIn($event, 1, 90, 7) })" />
         </SetRow>
-        <div class="set-pad"><LarkDocExclusions :disabled="!config.lark.capture.recentDocs" /></div>
+        <SetRow label="哪些不收、给谁看" hint="个人文档库、单独的文档、文件夹、知识库，和按条件的规则"><RouterLink class="btn ghost sm" to="/account?section=mine">去我的资料设</RouterLink></SetRow>
       </SetCard>
 
       <SetCard v-if="isOwner" id="set-lark-kb" title="飞书知识库" :keys="['lark.knowledge']">

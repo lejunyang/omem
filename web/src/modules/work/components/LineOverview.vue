@@ -128,10 +128,10 @@ async function setAsk(on: boolean) {
         <p v-if="!filtered.length && !hidden" class="small muted">{{ who ? "这个人在这条线上没有没结的事。" : "这条线上的事都结了。" }}</p>
         <!-- A long list opened in full renders only the rows near the viewport. -->
         <VirtualList v-else-if="shown.length > VIRTUAL_AT" class="items" :items="shown" :item-key="(i: OverviewItem) => i.id" :estimate="52">
-          <template #default="{ item: i }"><LineOverviewItem :item="i" :names="names" :show-owner="!who" /></template>
+          <template #default="{ item: i }"><LineOverviewItem :item="i" :names="names" :show-owner="!who" :space="data.line.spaceId" :signals="data.signals?.[i.id]" /></template>
         </VirtualList>
         <div v-else-if="shown.length" class="items">
-          <LineOverviewItem v-for="i in shown" :key="i.id" :item="i" :names="names" :show-owner="!who" />
+          <LineOverviewItem v-for="i in shown" :key="i.id" :item="i" :names="names" :show-owner="!who" :space="data.line.spaceId" :signals="data.signals?.[i.id]" />
         </div>
         <button v-if="filtered.length > CAP" type="button" class="lnk small" @click="all = !all">{{ all ? "收起" : `再看 ${filtered.length - CAP} 件` }}</button>
         <p v-if="hidden" class="small muted">{{ filtered.length ? "另有 " : "" }}{{ hidden }} 件你看不到内容，只算进上面的数：别人标了等待、稍后的，或你没有权限看的。</p>

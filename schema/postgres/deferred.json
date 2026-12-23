@@ -1,5 +1,5 @@
 {
-  "sqliteVersion": 308,
+  "sqliteVersion": 310,
   "objects": [
     {
       "name": "chunks_fts",
@@ -1325,12 +1325,22 @@
       "references": []
     },
     {
+      "table": "item_signals",
+      "column": "rowid",
+      "references": []
+    },
+    {
       "table": "item_stage_log",
       "column": "id",
       "references": []
     },
     {
       "table": "item_stages",
+      "column": "rowid",
+      "references": []
+    },
+    {
+      "table": "item_tickets",
       "column": "rowid",
       "references": []
     },
@@ -1371,7 +1381,7 @@
       "references": [
         {
           "file": "src/adapters/channels/lark/personal/chats.ts",
-          "line": 347,
+          "line": 346,
           "static": true
         }
       ]
@@ -2144,6 +2154,11 @@
       "references": []
     },
     {
+      "table": "signal_feedback",
+      "column": "rowid",
+      "references": []
+    },
+    {
       "table": "situation_escalations",
       "column": "rowid",
       "references": []
@@ -2508,32 +2523,32 @@
     },
     {
       "file": "src/kernel/peers/pull-data.ts",
-      "line": 224,
+      "line": 229,
       "sql": "select rowid as _rowid, ${…} from ${…} where rowid > ? order by rowid limit ${…}"
     },
     {
       "file": "src/kernel/peers/pull-data.ts",
-      "line": 401,
+      "line": 406,
       "sql": "select rowid as _rowid, * from ${…} where source_id is not null"
     },
     {
       "file": "src/kernel/peers/pull-data.ts",
-      "line": 405,
+      "line": 410,
       "sql": "update ${…} set line = ?, sync_updated_at = sync_updated_at where rowid = ?"
     },
     {
       "file": "src/kernel/peers/pull-data.ts",
-      "line": 408,
+      "line": 413,
       "sql": "update ${…} set line_start = ?, line_end = ? where rowid = ?"
     },
     {
       "file": "src/kernel/peers/pull-data.ts",
-      "line": 433,
+      "line": 438,
       "sql": "update ${…} set ${…} where rowid = ?"
     },
     {
       "file": "src/kernel/peers/pull-data.ts",
-      "line": 503,
+      "line": 508,
       "sql": "update ${…} set ${…} = ? where rowid = ?"
     },
     {

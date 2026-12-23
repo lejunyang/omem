@@ -61,7 +61,7 @@ export const consumers: readonly ConsumerDeclaration[] = [
     id: "items.provider-sync",
     roles: [],
     runs: [],
-    reads: [{ kind: "items", required: true }, { kind: "sources", required: false }],
+    reads: [{ kind: "items", required: true }, { kind: "sources", required: false }, { kind: "flows", required: false }],
     writes: [{ kind: "items", required: true }],
     files: ["providers.ts"],
   },

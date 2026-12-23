@@ -11,6 +11,9 @@ import { registerChannel } from "../../../../src/kernel/channels/registry.ts";
 import { can, saveRole } from "../../../../src/kernel/identity/permissions.ts";
 import { closeVault } from "../../../../src/kernel/identity/vault.ts";
 import { createHookSecret } from "../../../../src/kernel/modules/plugins/hooks/hooks.ts";
+import { syncItemProviders } from "../../../../src/context/items/providers.ts";
+import { signalRound } from "../../../../src/context/items/tracking/signals/round.ts";
+import { pollObjects } from "../../../../src/loops/flows/plugins/objects.ts";
 import { installDemo, reads, removeDemo, setStory, signIn, STORIES } from "../../../fixtures/demo-delivery.ts";
 import { testApp } from "../../../helpers.ts";
 
@@ -146,4 +149,40 @@ it("最近的修改带前后的样子；没再改过的能撤回，写回去设�
   expect(added).toMatchObject({ kind: "source", before: null, after: { ...source, enabled: true } });
   expect((await call("lead", "PUT", "", last.before)).json()).toMatchObject({ columns: [{ name: "在做", stages: ["fe"] }], people: {}, assigned: [] });
   expect((await changes()).map((c: { undoable: boolean }) => c.undoable)).toEqual([true, false, true, true]);
+});
+
+it("提醒的标准：管理者能看能改、试一下、关掉插件的一种，改完马上按新的算；组员改不了，看得到的能说不对", async () => {
+  signIn(app, "lead");
+  setStory(app, "S-1", { title: "列表页导出", assignee: { id: "xiaolin", email: "lin@example.com" }, stages: [{ id: "fe", since: "2020-01-01", due: "2020-02-01" }] });
+  setStory(app, "S-2", { title: "改版", stages: [{ id: "ui" }] });
+  await call("lead", "PUT", "/sources", { provider: STORIES, target: "shop", readBy: "lead" });
+  await syncItemProviders(app); await pollObjects(app); await signalRound(app);
+  const rows = async (user: string) => Object.fromEntries((await call(user, "GET", "/overview")).json().rows.map((r: { item: { id: string; title: string }; signals: { label: string }[] }) => [r.item.title, { id: r.item.id, signals: r.signals.map(s => s.label) }]));
+  expect(await rows("lin")).toMatchObject({ "列表页导出": { signals: ["延期"] }, "改版": { signals: [] } });
+
+  const settings = (await call("lead", "GET", "")).json();
+  expect(settings).toMatchObject({ standards: { own: [], off: [] }, signals: { given: [{ key: "demoflow:late", label: "延期", source: "示例交付", object: "需求单" }, { key: "demoflow:unmerged" }], problems: [], canAsk: false } });
+  expect(settings.signals.choices.stage).toContainEqual({ id: "fe", label: "前端开发" });
+  const stuck = { id: "stuck", name: "停太久", tone: "danger", who: "stage", when: { all: [{ field: "stage", op: "in", value: ["fe", "be"] }, { field: "stayedDays", op: "gte", value: "5" }] }, ask: null };
+  expect((await call("lin", "POST", "/standards/try", stuck)).statusCode).toBe(403);
+  expect((await call("lead", "POST", "/standards/try", stuck)).json()).toMatchObject({ hits: [{ title: "列表页导出" }], hidden: 0, checked: 2, failed: 0 });
+  expect((await call("lead", "PUT", "", { standards: { own: [{ ...stuck, ask: "两样都写" }], off: [] } })).statusCode).toBe(400);
+  expect((await call("lin", "PUT", "", { standards: { own: [stuck], off: [] } })).statusCode).toBe(403);
+  const saved = (await call("lead", "PUT", "", { standards: { own: [stuck], off: ["demoflow:late"] } })).json();
+  expect(saved.signals.texts).toEqual({ stuck: "在“前端开发、后端开发”阶段，并且在一个阶段停了至少 5 个工作日" });
+  const after = await rows("lin");
+  expect(after["列表页导出"].signals).toEqual(["停太久"]);
+
+  const itemId = after["列表页导出"].id;
+  expect((await call("outsider", "POST", "/signals/dispute", { itemId, signal: "team:stuck" })).statusCode).toBe(403);
+  expect((await call("lin", "POST", "/signals/dispute", { itemId, signal: "demoflow:late" })).statusCode).toBe(404);
+  expect((await call("lin", "POST", "/signals/dispute", { itemId, signal: "team:stuck" })).json()).toEqual({ ok: true });
+  expect(one(app.db, "select user_id,signal,label from signal_feedback")).toEqual({ user_id: "lin", signal: "team:stuck", label: "停太久" });
+  // 事项页：打得开这件事项的人才有。
+  const page = (user: string) => server.inject({ url: `/api/tracking/-/items/${itemId}/signals`, headers: as(user) });
+  expect((await page("lin")).json()).toMatchObject([{ label: "停太久", disputed: true, evidence: [{ text: expect.stringContaining("前端开发") }] }]);
+  expect((await page("lead")).statusCode).toBe(404);
+  // 撤回就是把改之前的写回去。
+  const { changes } = (await call("lead", "GET", "")).json();
+  expect(changes[0]).toMatchObject({ undoable: true, before: { standards: { own: [], off: [] } } });
 });

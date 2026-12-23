@@ -24,6 +24,8 @@ export const data: Partial<ModuleManifest> = {
     "wiki-resolve": async ctx => (await import("../verify.ts")).runResolve(ctx),
     // A page the owner corrected: the same mistake looked for in the space's other pages.
     "wiki-sweep": async ctx => (await import("../corrections.ts")).runSweep(ctx),
+    // Published pages looked at for ones that need not be pages of their own: a list, nothing is changed.
+    "wiki-gate": async ctx => (await import("../outline/sweep.ts")).runSweep(ctx),
     distill: async ctx => (await distill()).runDistill(ctx),
     "distill-scout": async ctx => (await distill()).scout(ctx),
     "file-scout": async ctx => (await distill()).scout(ctx),

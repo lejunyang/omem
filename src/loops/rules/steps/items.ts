@@ -1,20 +1,20 @@
-import type { App } from "../../core/app.ts";
-import { findUser, listUsers } from "../../core/users.ts";
-import { HttpError, truncate } from "../../core/util.ts";
-import { upsertItem } from "../../context/items/store.ts";
-import { captureSpace } from "../../kernel/identity/capture-space.ts";
-import { can } from "../../kernel/identity/permissions.ts";
-import { extensions } from "../../kernel/modules/extension-points.ts";
-import type {} from "../../context/items/tracking/tiers.ts";
-import { ruleAccount } from "./account.ts";
-import { eventSummary } from "./compile.ts";
-import type { Rule, RuleAction, RuleEvent } from "./types.ts";
+import type { App } from "../../../core/app.ts";
+import { findUser, listUsers } from "../../../core/users.ts";
+import { HttpError, truncate } from "../../../core/util.ts";
+import { upsertItem } from "../../../context/items/store.ts";
+import { captureSpace } from "../../../kernel/identity/capture-space.ts";
+import { can } from "../../../kernel/identity/permissions.ts";
+import { extensions } from "../../../kernel/modules/extension-points.ts";
+import type {} from "../../../context/items/tracking/tiers.ts";
+import { ruleAccount } from "../account.ts";
+import { eventSummary } from "../compile.ts";
+import type { Rule, RuleAction, RuleEvent } from "../types.ts";
 
 /**
  * 规则的两种确定性动作（docs/v2/loops/rules.md “建事项、开始流程”）：不起 Agent，也不经模型。事项归规则所在的空间，
  * 没选空间的归触发它的那个空间，和交给 Agent 时一样；流程开在刚建的那件，或者触发里带着的事项上。
  */
-declare module "../../kernel/modules/extension-points.ts" {
+declare module "../../../kernel/modules/extension-points.ts" {
   interface ExtensionPoints {
     /** 给一件事项开始流程（loops/flows/requests/begin.ts）；事项主人没同意过这份流程的，先问他。 */
     beginFlow: (app: App, itemId: string, flowId: string) => Promise<{ started: boolean; note: string }>;

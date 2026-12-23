@@ -1,6 +1,6 @@
 import { afterEach, expect, it } from "vitest";
 import { runWrites } from "../../../src/kernel/agent/run/run-writes.ts";
-import { addRunEvent, createRun, getRun } from "../../../src/kernel/agent/run/runs.ts";
+import { addRunEvent, createRun, getRun, setRunOutput } from "../../../src/kernel/agent/run/runs.ts";
 import { remember } from "../../../src/context/memory/store.ts";
 import { writeWorkFile } from "../../../src/context/sources/work.ts";
 import { testApp } from "../../helpers.ts";
@@ -43,6 +43,19 @@ it("reads ids and new-or-updated from the tool's answer", async () => {
   const w = runWrites(app, getRun(app, r.id));
   expect(w[0]).toMatchObject({ action: "更新", label: "退款接口文档", target: { kind: "item", id: item.id } });
   expect(w[1]).toMatchObject({ action: "新建", target: { kind: "page", space: "personal", slug: "cases/refund" } });
+});
+
+it("没有发布的草稿和交上来的结论不算写下的东西，同一次运行里直接写的页照常列", () => {
+  const app = testApp();
+  apps.push(app);
+  const r = createRun(app, { userId: "owner", kind: "wiki-write", spaceId: "personal", title: "写作：和仓库的沟通" });
+  addRunEvent(app, r.id, "tool-write", { name: "write_page", args: { page: "cases/call", title: "和仓库的沟通" }, result: "已保存页面 personal/cases/call 的草稿（80 字）：写作结束后由核对角色对照材料和代码核对" });
+  addRunEvent(app, r.id, "tool-write", { name: "write_page", args: { page: "cases/refund", title: "退款超时" }, result: "已创建页面 personal/cases/refund。引用材料 0 个" });
+  addRunEvent(app, r.id, "tool-write", { name: "submit_page_gate", args: { verdict: "drop", reason: "只是一次沟通" }, result: "已记下：不单独成页。" });
+  const slugs = () => runWrites(app, getRun(app, r.id)).map(w => w.target?.kind === "page" ? w.target.slug : w.tool);
+  expect(slugs()).toEqual(["cases/call", "cases/refund"]);
+  setRunOutput(app, r.id, { published: false });
+  expect(slugs()).toEqual(["cases/refund"]);
 });
 
 it("finds what an id names, within the spaces the caller may read", async () => {

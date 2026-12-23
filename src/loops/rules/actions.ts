@@ -294,7 +294,7 @@ async function runAction(app: App, rule: Rule, a: Exclude<RuleAction, { type: "g
     }
     case "create-item":
     case "start-flow":
-      return { action: a.type, ...(await (await import("./item-actions.ts")).runItemAction(app, rule, a, e, extra.items!)) };
+      return { action: a.type, ...(await (await import("./steps/items.ts")).runItemAction(app, rule, a, e, extra.items!)) };
     case "forward":
       return (await import("./forward.ts")).forwardAction(app, rule, a, e, outputsOf(extra, 1500));
     case "probe": {

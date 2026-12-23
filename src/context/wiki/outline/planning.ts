@@ -1,5 +1,6 @@
 /** 提纲在规划和写作里的用处（docs/v2/context/wiki-outline.md 第 3、4 节）：给规划和写作者的任务文字、交回的计划怎么检查、规划用哪组 AI。 */
 import type { App } from "../../../core/app.ts";
+import type { RoleName } from "../../../core/config.ts";
 import { HttpError } from "../../../core/util.ts";
 import { isAiMember } from "../../../kernel/agent/accounts/member.ts";
 import { memberAi } from "../../../kernel/agent/accounts/member-ai.ts";
@@ -24,7 +25,7 @@ export const skippedText = (skipped: Skipped[] | undefined) => skipped?.length
 const field = (label: string, value: string) => value ? `- ${label}：${value}` : "";
 const limitText = (s: Section) => s.limits?.chars ? `不超过 ${Math.min(s.limits.chars, HARD_LENGTH)} 字` : "";
 
-function sectionText(s: Section, head: string, extra: string[] = []) {
+export function sectionText(s: Section, head: string, extra: string[] = []) {
   return [`### ${s.id}「${s.name}」${head}`, field("回答", s.answers), field("收", s.collect), field("不收", s.skip), field("写给", s.readers.join("、")),
     field("什么时候看", s.when), field("页面", [`类型 ${s.kind}`, `放在 ${s.folder}/ 下`, limitText(s)].filter(Boolean).join("，")), ...extra].filter(Boolean).join("\n");
 }
@@ -38,8 +39,8 @@ const RULES = [
   "没过的主题放进 `skipped`，写去向和理由；归不进任何栏目又值得写的，去向是 new-section。不写是正常结果，`pages` 可以是空的。",
 ].join("\n");
 
-/** 有提纲时规划多看到的一段；没有提纲时是空的。 */
-export function planSections(app: App, spaceId: string, planned: PlannedPage[] = []) {
+/** 有提纲时规划多看到的一段；没有提纲时是空的。`samples`：这次每个栏目只先写一页样张。 */
+export function planSections(app: App, spaceId: string, planned: PlannedPage[] = [], samples = false) {
   const sections = listSections(app, spaceId);
   if (!sections.length) return "";
   const counts = sectionCounts(app, spaceId);
@@ -47,8 +48,15 @@ export function planSections(app: App, spaceId: string, planned: PlannedPage[] =
     "## 收录提纲\n\n这个空间按下面的栏目收页面，页面分哪几类、放哪个目录都以它为准。角色说明里的“典型结构”是给没有提纲的空间用的，这次不照它。",
     ...sections.map(s => sectionText(s, `（现有 ${counts.get(s.id) ?? 0} 页）`, [field("样张", s.sample ? `[[${s.sample}]]` : "")])),
     RULES,
-    planned.length ? `提纲提议里打算写、样张之外的页，照材料重新判断要不要写：\n${planned.map(p => `- ${p.slug}「${p.title}」：${p.who}${p.sources.length ? `（依据 ${p.sources.join("、")}）` : ""}`).join("\n")}` : "",
+    samples ? "这个空间还没有页面：每个栏目排在最前的一页先写成样张，人看过才写其余的。把材料最齐、最有代表性的一页排在这个栏目的最前面。" : "",
+    planned.length ? `样张之外打算写的页，照材料重新判断要不要写：\n${planned.map(p => `- ${p.slug}「${p.title}」：${p.who}${p.sources.length ? `（依据 ${p.sources.join("、")}）` : ""}`).join("\n")}` : "",
   ].filter(Boolean).join("\n\n");
+}
+
+/** 每个栏目的第一页写成样张；目录说明页不归栏目，留到后面写。 */
+export function samplePages<T extends { slug: string; kind?: string; section?: string }>(pages: T[]) {
+  const inSections = pages.filter(p => !isIndex(p.slug, p.kind));
+  return inSections.filter((p, i) => inSections.findIndex(q => q.section === p.section) === i);
 }
 
 const available = (sections: Section[]) => `这个空间的栏目：${sections.map(s => `${s.id}（${s.name}）`).join("、")}。`;
@@ -69,17 +77,21 @@ export function checkPlan(app: App, spaceId: string, pages: { slug: string; titl
 }
 
 /**
- * 规划定的是整套页面，用强的那一组 AI。人指定过的仍然以人为准：这次运行点名的、给这个角色设的、
- * “写作”这一类只许用的，以及成员自己的默认 AI 和给成员排的顺序。
+ * 这个角色默认用哪一组 AI。人指定过的以人为准：给这个角色设的、这一类运行只许用的，以及成员自己的默认 AI 和给成员排的顺序。
  */
-export function plannerAI(app: App, run: Pick<Run, "kind" | "input">, userId: string) {
-  const role = "wiki-planner", { roles, roleModels, roleGroups, policy, members } = app.config.agents, own = memberAi(app, userId);
-  const scope = policyScope(app, run.kind);
-  if (run.input.ai || roles[role] || roleModels[role] || roleGroups[role] || (scope && policy.classes[scope.classId]?.use.length)
+function tierAI(app: App, role: RoleName, tier: "strong" | "cheap", kind: string, userId: string) {
+  const { roles, roleModels, roleGroups, policy, members } = app.config.agents, own = memberAi(app, userId);
+  const scope = policyScope(app, kind);
+  if (roles[role] || roleModels[role] || roleGroups[role] || (scope && policy.classes[scope.classId]?.use.length)
     || own.profile || own.model || own.effort || (isAiMember(app, userId) && members.order.length)) return {};
-  const strong = groupPick(app, "strong", userId, scope);
-  return strong ? { profileId: strong.profile, model: strong.model, effort: strong.effort } : {};
+  const pick = groupPick(app, tier, userId, scope);
+  return pick ? { profileId: pick.profile, model: pick.model, effort: pick.effort } : {};
 }
+
+/** 规划定的是整套页面，用强的那一组；这次运行点名的 AI 优先。 */
+export const plannerAI = (app: App, run: Pick<Run, "kind" | "input">, userId: string) => run.input.ai ? {} : tierAI(app, "wiki-planner", "strong", run.kind, userId);
+/** 判整页只看一页和一段说明，用省的那一组。运行点名的 AI 是给写作的，不用在这里。 */
+export const gateAI = (app: App, kind: string, userId: string) => tierAI(app, "wiki-gate", "cheap", kind, userId);
 
 /** 只交提纲的那次规划用的工具：不能交页面计划，也不能写页面、移动页面。 */
 export const OUTLINE_TOOLS = { addTools: ["submit_outline"], denyTools: ["submit_plan", "write_page", "move_page"] };
@@ -99,7 +111,7 @@ export function draftOutlineTask(isNew: boolean, focus: string | undefined) {
         : "- 栏目的 `folder` 用现有的目录名。`sample` 填这个栏目里现有的、写得最像样的一页。`pages` 不填。现有的页归不进的，不为它硬凑栏目，写进 `questions`。",
       "- 看不出给谁看、收到什么程度的，写进 `questions`，一条一个问题，由决定的人回答。",
     ].join("\n"),
-    `## 内置的栏目模板\n\n挑合适的用，按材料改名、改说明、改模板；都不合适就新写。\n\n${outlineSets().map(set => `# ${set.name}\n\n${set.sections.map(s => sectionText(s, "", [`- 模板：\n${s.body}`])).join("\n\n")}`).join("\n\n")}`,
+    `## 现成的栏目模板\n\n挑合适的用，按材料改名、改说明、改模板；都不合适就新写。\n\n${outlineSets().map(set => `# ${set.name}\n\n${set.sections.map(s => sectionText(s, "", [`- 模板：\n${s.body}`])).join("\n\n")}`).join("\n\n")}`,
   ].filter(Boolean).join("\n\n");
 }
 

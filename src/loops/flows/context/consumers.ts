@@ -118,7 +118,7 @@ export const consumers: readonly ConsumerDeclaration[] = [
     id: "flow-requests",
     roles: [],
     runs: ["flows-request"],
-    reads: [{ kind: "items", required: true }, { kind: "flows", required: true }],
+    reads: [{ kind: "items", required: true }, { kind: "flows", required: true }, { kind: "asks", required: false }, { kind: "chats", required: false }],
     writes: [{ kind: "items", required: true }, { kind: "flows", required: true }, { kind: "asks", required: false }],
     files: ["requests/accept.ts", "requests/begin.ts", "requests/draft.ts", "requests/finish.ts", "requests/tickets.ts", "plugins/object-create.ts"],
   },

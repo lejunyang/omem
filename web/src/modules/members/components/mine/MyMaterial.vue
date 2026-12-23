@@ -1,0 +1,45 @@
+<script setup lang="ts">
+import { onMounted } from "vue";
+import Skeleton from "../../../../ui/Skeleton.vue";
+import { provideMyMaterial, type Tab } from "../../lib/use-my-material";
+import CollectTab from "./CollectTab.vue";
+import KeptTab from "./KeptTab.vue";
+import NotKept from "./NotKept.vue";
+import RuleSheet from "./RuleSheet.vue";
+
+/**
+ * 账号页的“我的资料”（docs/v2/context/capture-privacy.md 第 8 节）：每个人自己定飞书内容收什么、给谁看，看已经收了什么、
+ * 为什么没收。实例主人和成员同一套。`ownerSees`：omem 的主人能不能看这个人的个人空间。
+ */
+defineProps<{ ownerSees: boolean }>();
+const { info, failed, load, tab, goto } = provideMyMaterial();
+const TABS: { key: Tab; label: string }[] = [{ key: "collect", label: "收什么" }, { key: "kept", label: "已经收的" }, { key: "log", label: "记录" }];
+function onTabKey(e: KeyboardEvent) {
+  const step = e.key === "ArrowRight" ? 1 : e.key === "ArrowLeft" ? -1 : 0;
+  if (!step) return;
+  e.preventDefault();
+  const next = TABS[(TABS.findIndex((t) => t.key === tab.value) + step + TABS.length) % TABS.length];
+  void goto(next.key).then(() => document.getElementById(`mtab-${next.key}`)?.focus());
+}
+onMounted(load);
+</script>
+
+<template>
+  <div class="mine">
+    <div class="tabs" role="tablist" aria-label="我的资料的几部分" @keydown="onTabKey">
+      <button v-for="t in TABS" :id="`mtab-${t.key}`" :key="t.key" type="button" role="tab" :aria-selected="tab === t.key" :tabindex="tab === t.key ? 0 : -1" :class="{ on: tab === t.key }" @click="goto(t.key)">{{ t.label }}</button>
+    </div>
+    <div role="tabpanel" :aria-labelledby="`mtab-${tab}`">
+      <div v-if="failed && !info" class="card pad row wrap"><span class="warn-text small">没读到你的设置：{{ failed }}</span><button type="button" class="btn sm" @click="load">再试一次</button></div>
+      <Skeleton v-else-if="!info" variant="cards" :rows="4" />
+      <CollectTab v-else-if="tab === 'collect'" />
+      <KeptTab v-else-if="tab === 'kept'" :owner-sees="ownerSees" />
+      <NotKept v-else />
+    </div>
+    <RuleSheet />
+  </div>
+</template>
+
+<style scoped>
+.mine { min-width: 0; }
+</style>

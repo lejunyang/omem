@@ -56,6 +56,8 @@ export const outlineSchema = z.object({
 }).strict();
 export type OutlineInput = z.output<typeof outlineSchema>;
 export type OutlineChange = Omit<OutlineInput, "space"> & { spaceId: string };
+/** 决定的人改过的栏目。去掉几个都行，剩一个也收：三个起是对起草的要求。 */
+export const editedOutline = z.object({ sections: z.array(outlineSchema.shape.sections.element).min(1, "至少留一个栏目").max(MAX_SECTIONS) });
 
 /** 没写成页面的主题去哪了。 */
 export const skippedSchema = z.array(z.object({

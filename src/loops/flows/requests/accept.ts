@@ -48,12 +48,12 @@ export type RequestInput = { title: string; detail: string; done: string; owner?
 
 /** 同一个空间里同标题的、或者同一段话已经受理过的。 */
 function same(app: App, input: RequestInput): string | null {
-  const asked = all<{ id: string; user_id: string; title: string; ref: string | null }>(app.db, `select id,user_id,json_extract(context,'$.pending.facts.title') title,json_extract(context,'$.pending.ref') ref from asks
-    where status='pending' and json_extract(context,'$.handler')=? and json_extract(context,'$.pending.facts.spaceId')=?`, ASK, input.spaceId)
-    .find((a) => a.title.trim() === input.title || !input.another && !!input.ref && a.ref === input.ref);
-  if (asked) return `「${asked.title}」的受理卡已经发了，在等${asked.user_id === input.userId ? "他自己" : nameForOthers(app, asked.user_id)}点：${webLink(app, `#/ui/${asked.id}`)}`;
+  const asked = all<{ id: string; user_id: string; context: string }>(app.db, "select id,user_id,context from asks where status='pending' and context like ?", `%"handler":"${ASK}"%`)
+    .map((a) => ({ ...a, p: (JSON.parse(a.context) as { pending: Pending }).pending }))
+    .find(({ p }) => p.facts.spaceId === input.spaceId && (p.facts.title.trim() === input.title || !input.another && !!input.ref && p.ref === input.ref));
+  if (asked) return `「${asked.p.facts.title}」的受理卡已经发了，在等${asked.user_id === input.userId ? "他自己" : nameForOthers(app, asked.user_id)}点：${webLink(app, `#/ui/${asked.id}`)}`;
   const item = one<{ id: string }>(app.db, `select id from items where space_id=? and (trim(title)=? and status not in ('done','cancelled','expired','candidate')
-    or ?=0 and exists(select 1 from json_each(source_refs) where value=?)) order by created_at desc limit 1`, input.spaceId, input.title, Number(!!input.another), input.ref);
+    or source_refs like ?) order by created_at desc limit 1`, input.spaceId, input.title, input.ref && !input.another ? `%"${input.ref}"%` : "");
   if (!item) return null;
   const it = getItem(app, item.id), sees = itemAccess(app, input.userId, it, "read");
   return `「${it.title}」已经有了，归${nameForOthers(app, it.userId)}${sees ? `，现在是 ${it.status}：${webLink(app, `#/items/${encodeURIComponent(it.id)}`)}` : ""}`;

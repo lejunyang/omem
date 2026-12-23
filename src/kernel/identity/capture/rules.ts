@@ -20,6 +20,11 @@ export const COLLECT_LABELS: Record<CapturePolicy, string> = { skip: "不收", s
 
 export const CAPTURE_KINDS = { group: "群", topic: "话题群", p2p: "和同事的单聊", bot: "机器人发来的通知", doc: "文档", event: "日程", meeting: "妙记" } as const;
 export type CaptureKind = keyof typeof CAPTURE_KINDS;
+/**
+ * Who a thing of this kind is for while nothing is said, which is what happens anyway: the owner's groups and everyone's
+ * documents are judged for a team space, the rest stays with them.
+ */
+export const kindScope = (host: boolean, kind: CaptureKind): CaptureScope => (kind === "doc" || (host && (kind === "group" || kind === "topic")) ? "shared" : "mine");
 const CHAT_KINDS = ["group", "topic", "p2p", "bot"] as const satisfies CaptureKind[];
 export const TARGET_KINDS = ["chat", "doc", "wiki", "folder", "space"] as const;
 export type TargetKind = (typeof TARGET_KINDS)[number];
@@ -34,12 +39,14 @@ const OF_ONE_MESSAGE: CaptureField[] = ["text", "sender", "offHours"];
 const FLAGS: CaptureField[] = ["muted", "external", "offHours"];
 
 const word = z.string().trim().min(1).max(200);
-type Leaf = { field: CaptureField; op: "equals" | "in" | "contains" | "startsWith" | "endsWith" | "is"; value: string | boolean | string[] };
+/** `names`: what the ids in `value` are called, for showing the rule to its person; deciding does not look at it. */
+type Leaf = { field: CaptureField; op: "equals" | "in" | "contains" | "startsWith" | "endsWith" | "is"; value: string | boolean | string[]; names?: Record<string, string> };
 export type CaptureCondition = Leaf | { all: CaptureCondition[] } | { any: CaptureCondition[] } | { not: CaptureCondition };
 const leaf = z.object({
   field: z.enum(Object.keys(CAPTURE_FIELDS) as [CaptureField, ...CaptureField[]]),
   op: z.enum(["equals", "in", "contains", "startsWith", "endsWith", "is"]),
   value: z.union([word, z.boolean(), z.array(word).min(1).max(100)]),
+  names: z.record(z.string().max(200), z.string().max(500)).optional(),
 }).superRefine((c, ctx) => {
   const wrong = (message: string) => ctx.addIssue({ code: "custom", message });
   if (FLAGS.includes(c.field) !== (c.op === "is") || (c.op === "is") !== (typeof c.value === "boolean")) return wrong("免打扰、有外部成员、工作时间以外用 is，值是 true 或 false；别的条件不用 is");
@@ -49,7 +56,7 @@ const leaf = z.object({
 const conditions: z.ZodType<CaptureCondition> = z.lazy(() => z.union([
   leaf, z.object({ all: z.array(conditions).min(1).max(30) }), z.object({ any: z.array(conditions).min(1).max(30) }), z.object({ not: conditions }),
 ]));
-export const captureConditions = conditions.describe(`{field, op, value}，或 {all: […]}、{any: […]}、{not: …} 组合。field：${JSON.stringify(CAPTURE_FIELDS)}。kind 的取值：${JSON.stringify(CAPTURE_KINDS)}。target 填会话 id、文档或知识库的 token。文字类用 contains / equals / startsWith / endsWith / in，不分大小写`);
+export const captureConditions = conditions.describe(`{field, op, value}，或 {all: […]}、{any: […]}、{not: …} 组合。field：${JSON.stringify(CAPTURE_FIELDS)}。kind 的取值：${JSON.stringify(CAPTURE_KINDS)}。target 填会话 id、文档或知识库的 token，names 写它们各叫什么（编号到名字，给他看规则时用）。文字类用 contains / equals / startsWith / endsWith / in，不分大小写`);
 
 const collect = capturePolicy.nullable(), scope = z.enum(SCOPES).nullable();
 const captureRuleSchema = z.object({ name: z.string().trim().min(1).max(60), conditions: captureConditions, collect: collect.default(null), scope: scope.default(null), enabled: z.boolean().default(true) });
@@ -166,7 +173,9 @@ export function captureBook(app: App, userId: string, channel: string) {
   return {
     settings,
     rules: rules.length,
-    version: one<{ at: string | null }>(app.db, "select max(updated_at) at from capture_rules where user_id = ?", userId)?.at ?? "",
+    /** Changes with the rules and with what is said of a document: what was left out for its content is looked at again then. */
+    version: one<{ at: string | null }>(app.db, `select max(at) at from (select max(updated_at) at from capture_rules where user_id = ?
+      union all select max(updated_at) at from capture_settings where user_id = ? and channel = ? and target_kind <> 'chat') said`, userId, userId, channel)?.at ?? "",
     /** Whether any rule turns on this. */
     uses: (field: CaptureField) => rules.some((r) => captureFields(r.conditions).includes(field)),
     /** The ids rules name as `target`, for telling which of them a document is in. */

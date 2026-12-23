@@ -17,7 +17,7 @@ import { HOOK_ACCEPT_IPC_MS } from "../hooks/hook-accept.ts";
 import { emitPluginSignal } from "../catalog/signals.ts";
 import { ensureService } from "./services.ts";
 import { pluginStore } from "../store.ts";
-import type { PluginConnection, PluginContext, PluginPlatform, PluginObject } from "../types.ts";
+import type { PluginAssessFacts, PluginConnection, PluginContext, PluginPlatform, PluginObject } from "../types.ts";
 
 /**
  * Running a plugin's code in its own process (docs/v2/plugins.md, “隔离运行”): Node's permission model
@@ -45,7 +45,7 @@ type Declared = {
   reviews: { id: string; label: string; objectKind: string; resolves: boolean }[];
   tiers?: (Omit<import("../types.ts").RequestTiers, "classify"> & { classifies: boolean })[];
   subscriptions: Pick<import("../types.ts").Subscription, "id" | "events">[];
-  objects: (Omit<PluginObject, "match" | "read" | "workflow" | "readMany"> & { workflows: boolean; batches: boolean; finds: boolean })[];
+  objects: (Omit<PluginObject, "match" | "read" | "workflow" | "readMany" | "assess"> & { workflows: boolean; batches: boolean; assesses: boolean; finds: boolean })[];
   hooks?: (import("../types.ts").PluginHookOptions & { accepts: boolean })[];
   tools: { name: string; description: string; jsonSchema: Record<string, unknown>; write: boolean; page: boolean; approval: boolean; whenConnected: boolean; members?: boolean; group?: string; rung?: "ask" | "report" }[];
   platforms: (Omit<PluginPlatform, "readers"> & { readers: { kind: string; label: string; id: string; read: boolean; changes: boolean }[] })[];
@@ -311,9 +311,9 @@ export async function startSandbox(
     throw error;
   }
   const undo: (() => void)[] = [];
-  for (const { workflows, batches, finds, ...def } of declared.objects ?? []) {
+  for (const { workflows, batches, assesses, finds, ...def } of declared.objects ?? []) {
     // The object may be read as someone a team subscription names (flows/plugins/object-read.ts): the caller's ctx decides which connection.
-    const invoke = (t: string) => (ctx: PluginContext, arg: string | string[]) => {
+    const invoke = (t: string) => (ctx: PluginContext, arg: string | string[] | PluginAssessFacts) => {
       const toolCtx: ToolContext = { app, userId: ctx.userId, spaceId: ctx.spaceId, runId: ctx.runId, actor: ctx.actor, spaces: [ctx.spaceId], tools: new Set() };
       return ask({ t, kind: def.kind, arg, ctx: { userId: ctx.userId, spaceId: ctx.spaceId, runId: ctx.runId, actor: ctx.actor, conversationId: null, settings: opts.settings(ctx.userId) } }, toolCtx, undefined, undefined, undefined, ctx.connection);
     };
@@ -323,6 +323,7 @@ export async function startSandbox(
       read: invoke("object.read"),
       ...(workflows ? { workflow: invoke("object.workflow") } : {}),
       ...(batches ? { readMany: invoke("object.readMany") } : {}),
+      ...(assesses ? { assess: invoke("object.assess") } : {}),
       ...(def.create ? { create: { ...def.create, ...(finds ? { find: invoke("object.find") } : {}) } } : {}),
     }));
   }

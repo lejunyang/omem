@@ -50,6 +50,17 @@ export const consumers: readonly ConsumerDeclaration[] = [
     ],
     writes: [{ kind: "pages", required: false }, { kind: "sources", required: false }],
   },
+  // outline/gate.ts、outline/sweep.ts：判断一页该不该单独成页，submit_page_gate 后由宿主处理。
+  {
+    id: "wiki-gate",
+    roles: ["wiki-gate"],
+    runs: ["wiki-write", "wiki-gate"],
+    reads: [
+      { kind: "pages", required: true }, { kind: "people", required: false }, { kind: "work", required: false },
+      { kind: "cases", required: false },
+    ],
+    writes: [],
+  },
   // jobs/pages.ts：材料变化后的页面修正和未决状态。
   {
     id: "wiki-lint",

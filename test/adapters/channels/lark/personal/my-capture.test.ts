@@ -130,7 +130,7 @@ it("私聊设“可以共享”：参与归队判断，归过去以后接着往�
   await call("ann", "PUT", "/setting", { target: "oc_dm", scope: "shared" });
   const { id, hash } = dm("personal-ann")!;
   expect(sourceRoute(app, id)).toMatchObject({ mode: "fallback", pending: 1 });
-  run(app.db, "delete from runs");
+  run(app.db, "update runs set status = 'cancelled' where status in ('queued', 'running')");
   const reading = createRun(app, { kind: "ingest", userId: "ann", spaceId: "personal-ann", title: "整理", input: { sourceIds: [id] } });
   const judging = await startJudging(app, reading.id, "personal-ann", [id], {});
   expect(judging.candidates).toMatchObject([{ id, shareable: true, member: "小安", allowed: ["project-a"] }]);

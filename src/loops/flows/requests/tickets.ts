@@ -34,9 +34,11 @@ const labelOf = (kind: string) => creatable(kind)?.label ?? kind;
 /** 他点了头：记下谁、哪台设备、哪些字段。已经建好的不动。 */
 export function agreeTickets(app: App, itemId: string, tickets: Ticket[], userId: string, askId: string) {
   const at = now();
-  for (const { kind, ...fields } of tickets) run(app.db, `insert into item_tickets(item_id,kind,user_id,node,state,fields,ask_id,created_at,updated_at) values(?,?,?,?,'agreed',?,?,?,?)
-    on conflict(item_id,kind) do update set user_id=excluded.user_id,node=excluded.node,state='agreed',fields=excluded.fields,run_id=null,ask_id=excluded.ask_id,updated_at=excluded.updated_at where item_tickets.state<>'made'`,
-    itemId, kind, userId, nodeId(app), JSON.stringify(fields), askId, at, at);
+  for (const { kind, ...rest } of tickets) {
+    const fields = JSON.stringify(rest), node = nodeId(app);
+    if (ticketRow(app, itemId, kind)) run(app.db, "update item_tickets set user_id=?,node=?,state='agreed',fields=?,run_id=null,ask_id=?,updated_at=? where item_id=? and kind=? and state<>'made'", userId, node, fields, askId, at, itemId, kind);
+    else run(app.db, "insert into item_tickets(item_id,kind,user_id,node,state,fields,ask_id,created_at,updated_at) values(?,?,?,?,'agreed',?,?,?,?)", itemId, kind, userId, node, fields, askId, at, at);
+  }
 }
 const patch = (app: App, r: Pick<Row, "item_id" | "kind">, state: State, more: Partial<Pick<Row, "ask_id" | "object_id" | "run_id">> = {}) =>
   run(app.db, "update item_tickets set state=?,ask_id=coalesce(?,ask_id),object_id=coalesce(?,object_id),run_id=?,updated_at=? where item_id=? and kind=?", state, more.ask_id ?? null, more.object_id ?? null, more.run_id ?? null, now(), r.item_id, r.kind);

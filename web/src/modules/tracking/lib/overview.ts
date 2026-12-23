@@ -1,11 +1,12 @@
 import { dayKey } from "../../../lib/time.js";
+import { hasSignal, type Signal } from "./signals.js";
 
 /**
  * 团队跟踪的总览（`GET /api/tracking/:space/overview`，src/context/items/tracking/overview.ts）怎么读：
  * 停了几天、负责人怎么写、关联的单子、分列和筛选。阶段的名字照外部系统原样，不在这里下判断。
  */
 export type Person = { id: string; name: string; userId: string | null };
-export type Stage = { id: string; label: string; group: string | null; since: string | null; due: string | null; owners: Person[]; column: string };
+export type Stage = { id: string; label: string; group: string | null; since: string | null; due: string | null; owners: Person[]; column: string; stayedDays: number | null };
 type Status = { label: string; final: boolean };
 export type Ticket = {
   id: string; kind: string; kindLabel: string; key: string; title: string; link: string; own: boolean;
@@ -17,7 +18,7 @@ export type Ticket = {
 export type Row = {
   item: { id: string; title: string; canOpen: boolean; status: string | null; dueAt: string | null; parentId: string | null };
   owner: { id: string; name: string } | null; unmatchedOwner: { id: string; name: string } | null;
-  stages: Stage[]; columns: string[]; objects: Ticket[]; readAt: string | null; unreadable: boolean;
+  stages: Stage[]; columns: string[]; objects: Ticket[]; readAt: string | null; unreadable: boolean; signals: Signal[];
   /** 还没看过这件时是 null；`id` 空而 `by` 是 `model` 是拿不准；`missing` 是编号已经不在清单里。 */
   tier: { id: string | null; label: string | null; by: string | null; byLabel: string; at: string; missing: boolean } | null;
 };
@@ -28,10 +29,11 @@ export type Overview = { columns: Column[]; rows: Row[]; hasSources: boolean; ti
 const dayOf = (at: string) => (/^\d{4}-\d{2}-\d{2}$/.test(at) ? at : dayKey(at));
 /** 从那天到现在过了几天。 */
 export const daysSince = (at: string, now = Date.now()) => Math.round((Date.parse(dayKey(now)) - Date.parse(dayOf(at))) / 86_400_000);
-export function stayed(s: Pick<Stage, "since">, now = Date.now()) {
+/** 按工作日，周末和节假日不算；数是服务端按节假日表算的，和提醒标准里的是同一个。 */
+export function stayed(s: Pick<Stage, "since" | "stayedDays">, now = Date.now()) {
   if (!s.since) return "";
-  const n = daysSince(s.since, now);
-  return n > 0 ? `停了 ${n} 天` : "今天到的";
+  if (daysSince(s.since, now) <= 0) return "今天到的";
+  return s.stayedDays ? `停了 ${s.stayedDays} 个工作日` : "还没过一个工作日";
 }
 /** “12/30”，不是今年的带年份。 */
 export function day(at: string, now = Date.now()) {
@@ -72,11 +74,11 @@ export function tierOptions(rows: Row[], tiers: Overview["tiers"]) {
 }
 const inTier = (r: Row, tier: string) => !tier || (tier === UNSET ? !r.tier?.id : tier === GONE ? !!r.tier?.missing : r.tier?.id === tier);
 
-export type Filter = { column: string; owner: string; tier: string; unreadable: boolean; q: string };
-/** `owner` 为 `any` 不筛；空串是没写负责人的。 */
+export type Filter = { column: string; owner: string; tier: string; signal: string; unreadable: boolean; q: string };
+/** `owner` 为 `any` 不筛；空串是没写负责人的。`signal` 见 signals.ts。 */
 export function filterRows(rows: Row[], f: Filter) {
   const q = f.q.trim().toLowerCase();
-  return rows.filter(r => (!f.column || r.columns.includes(f.column)) && (f.owner === "any" || ownerKey(r) === f.owner) && inTier(r, f.tier) && (!f.unreadable || r.unreadable)
+  return rows.filter(r => (!f.column || r.columns.includes(f.column)) && (f.owner === "any" || ownerKey(r) === f.owner) && inTier(r, f.tier) && hasSignal(r, f.signal) && (!f.unreadable || r.unreadable)
     && (!q || r.item.title.toLowerCase().includes(q) || r.objects.some(o => o.key.toLowerCase().includes(q))));
 }
 /** 看板从左到右；一次都没读到的没有阶段，单独放在最后。 */
