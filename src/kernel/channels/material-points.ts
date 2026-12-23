@@ -20,9 +20,12 @@ export type ChannelMaterials = {
   covered(app: App, source: string): string[];
   /**
    * Reads something again, as whoever it was collected for, and has it come in as new things do: messages of a chat
-   * (`target`: the chat) by their ids, or one material by its address. `gone`: no longer there to read.
+   * (`target`: the chat) by their ids, or one material by its address. `gone`: no longer there to read. `asThem`: by
+   * their own login, which is how it came; else by the bot, which heard it.
    */
-  reread(app: App, what: { userId: string | null; spaceId: string; kind: string; target: string; messages: string[]; /** Rules and “有人找你” have not had these messages either. */ unheard: boolean }): Promise<{ gone: string[] }>;
+  reread(app: App, what: { userId: string | null; spaceId: string; kind: string; target: string; messages: string[]; /** Rules and “有人找你” have not had these messages either. */ unheard: boolean; asThem: boolean }): Promise<{ gone: string[] }>;
+  /** Messages here of their copy of a chat, judged by their own sentences (kernel/identity/capture/judge.ts): `out`, those they would not have kept. */
+  judgeAgain(app: App, what: { userId: string; chat: string; messages: string[] }): Promise<{ out: string[] }>;
 };
 declare module "../modules/extension-points.ts" {
   interface ExtensionPoints { channelMaterials: ChannelMaterials }

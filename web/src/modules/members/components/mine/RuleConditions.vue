@@ -3,6 +3,7 @@ import { computed, onMounted, ref } from "vue";
 import { post } from "../../../../api";
 import { toast } from "../../../../store";
 import Icon from "../../../../ui/Icon.vue";
+import UiCheckbox from "../../../../ui/UiCheckbox.vue";
 import UiSegmented from "../../../../ui/UiSegmented.vue";
 import UiSelect from "../../../../ui/UiSelect.vue";
 import { FIELDS, howLabel, howsOf, inputOf, kindLabel, KINDS, newRow, type Draft, type Field, type Row } from "../../lib/my-material";
@@ -57,6 +58,11 @@ onMounted(() => { if (!chats.value && !listing.value && info.value?.reads.connec
         <input v-if="inputOf(r.field) === 'words'" class="input sm val" maxlength="500" :value="r.text" :placeholder="hint(r.field)" aria-label="比什么" @input="(e) => change(i, { text: (e.target as HTMLInputElement).value })" />
         <div v-else-if="inputOf(r.field) === 'kinds'" class="val"><UiSelect :model-value="r.ids" multiple size="sm" width="100%" placeholder="选几类" aria-label="哪几类" :options="KINDS" @change="(ids) => change(i, { ids })" /></div>
         <button type="button" class="btn ghost sm icon drop" aria-label="去掉这一条" title="去掉这一条" @click="rows = rows.filter((_, at) => at !== i)"><Icon name="x" :size="13" /></button>
+        <div v-if="r.field === 'about'" class="sentence">
+          <textarea class="input" rows="2" maxlength="400" :value="r.text" placeholder="用一句话说是什么样的内容，比如：聊到招聘和薪资的" aria-label="一句话说明" @input="(e) => change(i, { text: (e.target as HTMLTextAreaElement).value })" />
+          <UiCheckbox size="sm" class="small" :model-value="r.hold ?? false" @change="(hold) => change(i, { hold })">判断不了就先不收，恢复后自动补上</UiCheckbox>
+          <span class="hint">每条消息、每篇文档由模型判断一次。别的条件先看，不满足的不发给它。</span>
+        </div>
         <div v-if="inputOf(r.field) === 'targets'" class="picks">
           <span v-for="id in r.ids" :key="id" class="chip"><span class="ellipsis" :title="props.names[id]">{{ props.names[id] ?? "一个会话或文档" }}</span><button type="button" :aria-label="`去掉 ${props.names[id] ?? '这一个'}`" @click="change(i, { ids: r.ids.filter((x) => x !== id) })"><Icon name="x" :size="11" /></button></span>
           <div class="whole"><UiSelect :model-value="null" size="sm" width="100%" :placeholder="listing && !chats ? '正在问飞书有哪些会话…' : '从最近的会话里选…'" aria-label="从最近的会话里选" :search-at="8" :disabled="!chatOptions.length" :options="pickable(r) as { value: string | null; label: string; hint?: string }[]" @change="(v) => v && change(i, { ids: [...r.ids, v] })" /></div>
@@ -77,6 +83,9 @@ onMounted(() => { if (!chats.value && !listing.value && info.value?.reads.connec
 .cond { display: grid; grid-template-columns: 150px 120px minmax(0, 1fr) 28px; align-items: center; gap: 6px; }
 .cond.flag > .how { grid-column: 2 / 4; }
 .cond.targets > .how { grid-column: 2 / 4; }
+.cond.sentence > .how { grid-column: 2 / 4; }
+.cond > .sentence { grid-column: 1 / -1; display: grid; grid-template-columns: minmax(0, 1fr); gap: 6px; padding: 8px; border-radius: 8px; background: var(--sunken); }
+.cond > .sentence textarea { width: 100%; min-width: 0; resize: vertical; }
 .picks { grid-column: 1 / -1; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px; padding: 8px; border-radius: 8px; background: var(--sunken); }
 .chip { display: inline-flex; align-items: center; gap: 4px; min-width: 0; padding: 3px 4px 3px 9px; border: 1px solid var(--line); border-radius: 999px; background: var(--panel); font-size: 12.5px; }
 .chip > span { flex: 1; min-width: 0; }
@@ -92,7 +101,7 @@ onMounted(() => { if (!chats.value && !listing.value && info.value?.reads.connec
   .cond { grid-template-columns: 116px minmax(0, 1fr) 28px; }
   .cond + .cond { padding-top: 10px; border-top: 1px dashed var(--line); }
   .cond > .look { grid-column: 1; }
-  .cond > .how, .cond.flag > .how, .cond.targets > .how { grid-column: 2; }
+  .cond > .how, .cond.flag > .how, .cond.targets > .how, .cond.sentence > .how { grid-column: 2; }
   .cond > .drop { grid-column: 3; grid-row: 1; }
   .cond > .val { grid-column: 1 / -1; }
   .picks { grid-template-columns: minmax(0, 1fr); }

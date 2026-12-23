@@ -5,7 +5,7 @@ import { one, run } from "../../../core/db.ts";
 import { json, sha256 } from "../../../core/util.ts";
 import { personalSpaceId } from "../../../core/users.ts";
 import { filtersFor, isTeam, nothingOn } from "../../../kernel/identity/capture/filters.ts";
-import { LeftOut, type CaptureScope } from "../../../kernel/identity/capture/rules.ts";
+import { LeftOut, type CaptureScope, type Judged } from "../../../kernel/identity/capture/rules.ts";
 import type { Arrived, By } from "../../../kernel/identity/capture/arriving.ts";
 import { screen, secretsIn, type Material, type Screened } from "../../../kernel/identity/capture/screen.ts";
 import { noteChecks } from "../../../kernel/identity/capture/checks.ts";
@@ -14,7 +14,8 @@ import { keepPrivate } from "../intake/capture-scope.ts";
 import { prepareArchive } from "../intake/archive.ts";
 import { appendToSource, upsertSource, type UpsertInput, type UpsertResult } from "../store.ts";
 import { aboutOf, labelled, passage, sharing } from "./passage.ts";
-import { labelsOf } from "../../../kernel/identity/capture/labels.ts";
+import { labelsOf, UNJUDGED } from "../../../kernel/identity/capture/labels.ts";
+import { eraseJudged } from "./judged.ts";
 import { catchUp, fileSource, originalAt } from "./share.ts";
 
 /**
@@ -23,8 +24,9 @@ import { catchUp, fileSource, originalAt } from "./share.ts";
  * before they part (adapters/channels/lark/personal/screen.ts). What omem makes itself does not come through here;
  * test/context/sources/filter/writers.test.ts has the list.
  *
- * It throws LeftOut for what is not to be kept, and MaterialHeld (kernel/identity/capture/screen.ts) when a plugin that
- * has to look does not answer: nothing was stored, and the caller does not move on past it.
+ * It throws LeftOut for what is not to be kept, and MaterialHeld (kernel/identity/capture/screen.ts) when a plugin, or
+ * a model asked about their own sentences, has to look and does not answer: nothing was stored, and the caller does not
+ * move on past it.
  */
 
 const ONE = "it";
@@ -40,7 +42,7 @@ export function bringInNow(app: App, input: UpsertInput, by: By): Arrived | null
 }
 
 export async function bringIn(app: App, input: UpsertInput, by: By): Promise<Arrived> {
-  const now = bringInNow(app, input, by);
+  const now = by.judge ? null : bringInNow(app, input, by);
   if (now) return now;
   // A processed copy is made from its original and nothing else: new text goes there.
   const original = originalAt(app, input.spaceId, input.uri);
@@ -55,7 +57,8 @@ export async function bringIn(app: App, input: UpsertInput, by: By): Promise<Arr
   // Filed on arrival, and changed on the way there: kept at home first, as it is.
   if (share && !(to?.sourceId && isTeam(app, spaceOf(app, to.sourceId)!)) && sharing(app, share)) {
     const kept = await store(app, { ...input, archive: undefined }, by, false);
-    if (one(app.db, "select 1 from sources where id = ? and visibility = 'private'", kept.id)) return kept;
+    const { visibility, meta } = one<{ visibility: string; meta: string }>(app.db, "select visibility, meta from sources where id = ?", kept.id)!;
+    if (visibility === "private" || (by.judge && json<{ captureScope?: string }>(meta, {}).captureScope === "mine")) return kept;
     // Filed by the same settings next time, should it not go now.
     run(app.db, "update source_routes set mode = 'fallback', reason = ?, decision_hash = null, pending = 0 where source_id = ? and mode = 'manual' and copy_of is null and not exists (select 1 from source_routes c where c.copy_of = source_routes.source_id)", to!.reason, kept.id);
     const there = await fileSource(app, kept.id, target, to!.reason, to!.mode, to!.ruleId);
@@ -69,8 +72,10 @@ async function store(app: App, input: UpsertInput, by: By, team: boolean): Promi
   const at = passage(app, input, { moment: "collect", userId: by.userId, spaceId: input.spaceId, team });
   if (!at) return upsertSource(app, input);
   const had = one<{ id: string; hash: string; meta: string; deleted_at: string | null }>(app.db, "select id, hash, meta, deleted_at from sources where space_id = ? and uri = ?", input.spaceId, input.uri);
+  // Kept though a sentence of theirs had not been judged: that is what is asked now.
+  const open = !!by.judge && !!had && !had.deleted_at && had.meta.includes('"scopeBy":"unjudged"'), again = by.again || open;
   // The same as last time, whatever was found in it then: nothing new to look at.
-  if (!by.again && had && !had.deleted_at && had.hash === sha256(input.text.replace(/\r\n?/g, "\n"))) return upsertSource(app, { ...input, meta: { ...input.meta, ...keptMarks(had.meta) } });
+  if (!again && had && !had.deleted_at && had.hash === sha256(input.text.replace(/\r\n?/g, "\n"))) return upsertSource(app, { ...input, meta: { ...input.meta, ...keptMarks(had.meta) } });
   const m: Material = { ...at, title: input.title, ...(typeof input.meta?.url === "string" ? { url: input.meta.url } : {}), about: aboutOf(input) };
   const said = input.meta?.scopeBy ? undefined : input.meta?.captureScope as CaptureScope | undefined;
   if (by.unseen) return keepUnseen(app, input, by, m);
@@ -78,7 +83,15 @@ async function store(app: App, input: UpsertInput, by: By, team: boolean): Promi
   if (found?.keep === "skip") throw new LeftOut(found.why ?? "插件决定不收");
   const scope = found?.scope, own = personalSpaceOwner(app, input.spaceId) === by.userId;
   if (team && scope && scope !== "shared") throw new LeftOut("插件认为这一份只能留在个人空间，没有放进团队空间");
+  const judged: Judged = (await by.judge?.({ title: input.title, text: found?.text ?? input.text }, { space: input.spaceId, team })) ?? {};
+  if (judged.out) {
+    if (open) await eraseJudged(app, by.userId, had!.id, judged.out);
+    throw new LeftOut(judged.out);
+  }
+  // Theirs alone by a sentence of theirs, though it was on its way to a team's space: kept with them. What the team has already is changed on its page.
+  if (team && !had && judged.scope && judged.scope !== "shared") return store(app, { ...input, spaceId: personalSpaceId(by.userId), meta: { ...input.meta, captureScope: judged.scope } }, { ...by, judge: undefined }, false);
   const changed = found?.text !== undefined && found.text !== input.text;
+  const theirs = own && scope !== "private" && said !== "private" ? (judged.open ? { captureScope: "mine", scopeBy: "unjudged" } : judged.scope && (!had || open) ? { captureScope: judged.scope } : null) : null;
   const { original, scopeBy: _, ...meta } = { ...labelled(input.meta, found ? [found] : []) } as Record<string, unknown>;
   const marked = {
     ...meta,
@@ -86,12 +99,14 @@ async function store(app: App, input: UpsertInput, by: By, team: boolean): Promi
     ...(original !== undefined && !changed ? { original } : {}),
     ...(changed ? { covered: found!.hits || true } : {}),
     ...(own && scope ? { captureScope: scope, scopeBy: "plugin" } : {}),
+    ...theirs,
+    ...(judged.open ? { labels: [...labelsOf(meta), UNJUDGED] } : {}),
     ...(found?.keep === "store" ? { storeOnly: true } : {}),
   };
   const r = upsertSource(app, { ...input, text: found?.text ?? input.text, meta: marked });
-  if (by.again && r.status === "unchanged") run(app.db, "update sources set meta = ? where id = ?", JSON.stringify(marked), r.id);
+  if (again && r.status === "unchanged") run(app.db, "update sources set meta = ? where id = ?", JSON.stringify(marked), r.id);
   if (changed && typeof original === "string") dropFile(app, original);
-  if (own && scope === "private" && r.id) await keepPrivate(app, by.userId, r.id);
+  if (own && r.id && (scope === "private" || theirs?.captureScope === "private")) await keepPrivate(app, by.userId, r.id);
   onlyStored(app, r.id, found?.keep === "store", !!had && had.meta.includes('"storeOnly":true'));
   return changed ? { ...r, covered: true } : r;
 }

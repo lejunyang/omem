@@ -10,6 +10,9 @@ import { larkActing, setLarkCliForTests } from "../src/adapters/channels/lark/la
 import { larkConfig } from "../src/adapters/channels/lark/module/config.ts";
 import { moveSource } from "../src/context/sources/intake/archive.ts";
 import { upsertSource } from "../src/context/sources/store.ts";
+import { setKey } from "../src/kernel/agent/ai/ai-keys.ts";
+import { noteChecks, type Check } from "../src/kernel/identity/capture/checks.ts";
+import { chooseJudge } from "../src/kernel/identity/capture/judge-model.ts";
 import { noteNotKept, saveCaptureRule, saveCaptureSetting } from "../src/kernel/identity/capture/rules.ts";
 import { setChatCapture } from "../src/kernel/identity/connections/connections.ts";
 import { scopesFor } from "../src/kernel/identity/features.ts";
@@ -43,6 +46,11 @@ export function seedMaterial(app: App, member: string) {
     return args.includes("+node-get") ? { data: { node: { title: "项目 A 接口文档", obj_token: "objDemoApi", node_token: "DemoApi", obj_type: "docx", space_id: "kbdemo" } } } : {};
   });
 
+  // Which model judges a rule written as a sentence: a made-up provider, by a tier of its own.
+  app.config.ai.providers.push({ id: "demo-judge", name: "示例决策", kind: "openai", baseUrl: "https://api.example.com/v1", backends: [] });
+  setKey(app.home, "demo-judge", "demo-key-not-a-secret");
+  app.config.ai.decision = { ...app.config.ai.decision, tiers: { 采集筛选: { models: [{ provider: "demo-judge", model: "judge-1" }], agree: "all" } }, routes: { "capture-screen": ["采集筛选"] } };
+
   const day = 86400_000, ago = (days: number) => new Date(Date.now() - days * day).toISOString();
   for (const userId of [member, "owner"]) {
     const spaceId = userId === "owner" ? "personal" : `personal-${userId}`;
@@ -50,6 +58,7 @@ export function seedMaterial(app: App, member: string) {
       saveCaptureRule(app, userId, { name: "值班群照收", conditions: { field: "name", op: "contains", value: ["值班", "告警"] }, collect: "ingest" }),
       saveCaptureRule(app, userId, { name: "免打扰的都不收", conditions: { field: "muted", op: "is", value: true }, collect: "skip" }),
       saveCaptureRule(app, userId, { name: "面试和薪资只留给我", conditions: { any: [{ field: "name", op: "contains", value: ["面试", "薪资", "绩效"] }, { all: [{ field: "kind", op: "equals", value: "p2p" }, { field: "peer", op: "equals", value: "小李" }] }] }, scope: "private" }),
+      saveCaptureRule(app, userId, { name: "招聘和薪资的不收", conditions: { all: [{ field: "kind", op: "in", value: ["group", "p2p"] }, { field: "about", op: "equals", value: "聊到招聘、面试和薪资的" }] }, collect: "skip" }),
       saveCaptureRule(app, userId, { name: "说到体检的不收", conditions: { field: "text", op: "contains", value: ["体检", "病假"] }, collect: "skip" }),
       saveCaptureRule(app, userId, { name: "复盘文档可以共享", conditions: { all: [{ field: "kind", op: "equals", value: "doc" }, { field: "name", op: "contains", value: "复盘" }] }, scope: "shared", enabled: false }),
     ];
@@ -80,8 +89,15 @@ export function seedMaterial(app: App, member: string) {
       noteNotKept(app, userId, { channel: "lark", kind, target, name, messageId }, rule === null ? { by: "default" } : { by: "rule", rule: rules[rule].id, name: rules[rule].name });
     skipped(1, "oc_mine_lunch", "周五聚餐接龙");
     skipped(1, "oc_mine_all", "技术部通知");
-    skipped(3, "oc_mine_refund", "退款改造讨论群", "om_demo_1");
-    skipped(3, `${ORIGIN}/docx/DemoHealth`, "", undefined, "doc");
+    skipped(4, "oc_mine_refund", "退款改造讨论群", "om_demo_1");
+    skipped(4, `${ORIGIN}/docx/DemoHealth`, "", undefined, "doc");
+    chooseJudge(app, userId, { chat: { id: "oc_mine_li", name: "小李", off: true } });
+    const judged = (target: string, name: string, messageId: string, result: Check["result"], sure?: number) =>
+      noteChecks(app, { userId, channel: "lark", kind: "chat", target, name, messageId }, [{ moment: "collect", by: `rule:${rules[3].id}`, label: rules[3].name, rule: rules[3].id, result, ...(sure === undefined ? {} : { sure }) }]);
+    judged("oc_mine_refund", "退款改造讨论群", "om_demo_2", "skip", 0.93);
+    judged("oc_mine_qing", "阿青", "om_demo_3", "out", 0.58);
+    judged("oc_mine_retro", "项目 A 复盘", "om_demo_4", "doubt", 0.62);
+    judged("oc_mine_long", CHATS.find((c) => c.chat_id === "oc_mine_long")!.name, "om_demo_5", "later");
     noteNotKept(app, userId, { channel: "lark", kind: "chat", target: "oc_mine_old", name: "去年的大促群" }, { by: "setting" });
   }
 }

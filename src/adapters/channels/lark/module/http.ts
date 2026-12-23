@@ -81,6 +81,9 @@ export const http = {
       "DELETE /api/lark/my-capture/rules/:id": "self",
       "PUT /api/lark/my-capture/order": "self",
       "POST /api/lark/my-capture/try": "self",
+      "POST /api/lark/my-capture/try-sentence": "self",
+      "PUT /api/lark/my-capture/judge": "self",
+      "POST /api/lark/my-capture/judged": "self",
     },
     legacy: [
       "GET /api/sources/:id/messages",
