@@ -16,7 +16,8 @@ import { json, now } from "../../../core/util.ts";
  *
  * What it is kept to:
  * - only Feishu documents (never chats, calendar, minutes, a hand-made import, or a copy that carries
- *   other files as its reader saw them);
+ *   other files as its reader saw them), and chats, events and minutes the member said may be shared
+ *   (`meta.captureScope`, kernel/identity/capture/rules.ts);
  * - only into a space the member may capture into.
  *
  * Once filed, everyone who reads that space reads the document: that is what filing it there is for.

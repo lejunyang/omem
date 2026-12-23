@@ -117,7 +117,7 @@ export function registerLarkCaptureRoutes(server: FastifyInstance, app: App) {
       if (!isOwner(app, who(req))) throw new HttpError(403, "只有本人可以设置访客档案。");
       setChatSettings(app, "lark", id, { guestSpec: b.guestSpec ?? undefined });
     }
-    if (b.policy !== undefined) setCapturePolicy(app, id, b.policy);
+    if (b.policy !== undefined) setCapturePolicy(app, id, b.policy, who(req));
     return { chat: capturedChats(app).find((c) => c.chatId === id) ?? null };
   });
   // Always read this chat and organize it (into `spaceId`, or where it goes now), or stop.

@@ -26,7 +26,7 @@ import { getSource, sourceText } from "../store.ts";
  * 归属判断 run is left to it.
  */
 
-export type Judged = { id: string; hash: string; title: string; evidence?: Partial<Evidence>; again?: string; member?: string; stay?: string; allowed?: string[] };
+export type Judged = { id: string; hash: string; title: string; evidence?: Partial<Evidence>; again?: string; shareable?: true; member?: string; stay?: string; allowed?: string[] };
 
 const inArchiveRun = (app: App, id: string) =>
   !!one(app.db, "select 1 from runs where kind='archive' and status in ('queued','running') and exists(select 1 from json_each(runs.input,'$.sourceIds') where value=?)", id);
@@ -132,7 +132,7 @@ export async function startJudging(app: App, runId: string, spaceId: string, sou
     const again = previousJudgement(app, id);
     // A member's document (sources/member-homing.ts): only into a team space that member may capture into, else it stays.
     const member = memberOfSpace(app, s.spaceId);
-    candidates.push({ id, hash: s.hash, title: s.title, ...(again ? { again } : {}), ...(member ? { member: userName(app, member), stay: s.spaceId, allowed: teamSpacesFor(app, member) } : {}) });
+    candidates.push({ id, hash: s.hash, title: s.title, ...(again ? { again } : {}), ...(s.meta.captureScope === "shared" ? { shareable: true as const } : {}), ...(member ? { member: userName(app, member), stay: s.spaceId, allowed: teamSpacesFor(app, member) } : {}) });
     keep.push(id);
   }
   if (candidates.length) {

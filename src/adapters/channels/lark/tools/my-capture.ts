@@ -49,7 +49,7 @@ export function registerMyCaptureTool() {
         if (!target) throw new HttpError(400, a.target ? "这个会话不是飞书会话，没有“这个群”可指：先用 chats 查到 chat_id" : "填要设的会话 chat_id 或文档链接");
         if (a.collect === undefined && a.scope === undefined) throw new HttpError(400, "收集（collect）和范围（scope）至少给一个");
         const { setting, filed } = await setMine(app, userId, target, { collect: a.collect, scope: a.scope });
-        return `已改：${describeSetting(setting)}${filed.length ? `。以前归到${filed.map((s) => `「${s}」`).join("、")}的那份还在那里，要拿回来到账号页的清单里移回` : ""}${a.collect === "skip" ? "。以前收下的还在" : ""}`;
+        return `已改：${describeSetting(setting)}${filed.length ? `。以前归到${filed.map((s) => `「${s}」`).join("、")}的那份还在那里，要拿回来到账号页的清单里移回` : ""}${a.collect === "skip" ? "。以前收下的还在" : ""}${a.scope === null ? "。已经是仅私下的内容不会自动放开，要放开就设成跟着我" : ""}`;
       }
       if (a.action === "save_rule") {
         if (!a.rule) throw new HttpError(400, "填 rule：名字、条件，和 collect / scope 里要定的");

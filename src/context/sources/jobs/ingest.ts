@@ -475,7 +475,7 @@ export async function runArchive(ctx: RunContext) {
   const ids = ((ctx.run.input.sourceIds ?? []) as string[]).filter(id =>
     one(ctx.app.db, "select 1 from sources where id=? and space_id=? and deleted_at is null", id, spaceId)
     && sourceVisible(ctx.app, userId, id) === true);
-  const candidates: { id: string; hash: string; title: string; evidence?: Evidence; again?: string; member?: string; stay?: string; allowed?: string[] }[] = [];
+  const candidates: { id: string; hash: string; title: string; evidence?: Evidence; again?: string; shareable?: true; member?: string; stay?: string; allowed?: string[] }[] = [];
   let completed = false;
   try {
     for (const id of ids) {
@@ -508,7 +508,7 @@ export async function runArchive(ctx: RunContext) {
         const again = previousJudgement(ctx.app, id);
         // A member's document (sources/member-homing.ts): only into a team space that member may capture into, else it stays.
         const member = memberOfSpace(ctx.app, s.spaceId);
-        candidates.push({ id, hash: s.hash, title: s.title, ...(again ? { again } : {}), ...(member ? { member: userName(ctx.app, member), stay: s.spaceId, allowed: teamSpacesFor(ctx.app, member) } : {}) });
+        candidates.push({ id, hash: s.hash, title: s.title, ...(again ? { again } : {}), ...(s.meta.captureScope === "shared" ? { shareable: true as const } : {}), ...(member ? { member: userName(ctx.app, member), stay: s.spaceId, allowed: teamSpacesFor(ctx.app, member) } : {}) });
       } catch (error) {
         run(ctx.app.db, "update source_routes set pending=0 where source_id=?", id);
         ctx.event("status", { text: `材料 ${id} 暂未归档：${(error as Error).message}` });

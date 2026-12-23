@@ -61,7 +61,7 @@ export type CaptureRule = z.infer<typeof captureRuleSchema> & { id: string };
 export type CaptureSetting = { kind: TargetKind; target: string; name: string; url: string; collect: CapturePolicy | null; scope: CaptureScope | null; updatedAt: string };
 
 /** The fields a condition turns on. */
-export function captureFields(c: CaptureCondition): CaptureField[] {
+function captureFields(c: CaptureCondition): CaptureField[] {
   if ("all" in c || "any" in c) return ("all" in c ? c.all : c.any).flatMap(captureFields);
   return "not" in c ? captureFields(c.not) : [c.field];
 }
@@ -74,17 +74,17 @@ export function captureSettings(app: App, userId: string, channel: string): Capt
     where user_id = ? and channel = ? and (collect is not null or scope is not null) order by target_kind desc, updated_at, target`, userId, channel);
 }
 
-/** `patch`: only what it names changes, null takes that one back. The row stays, so that another device learns of it. */
-export function saveCaptureSetting(app: App, userId: string, channel: string, patch: z.infer<typeof captureSettingSchema>): CaptureSetting {
+/** `patch`: only what it names changes, null takes that one back. The row stays, so that another device learns of it. `by`: whoever changes it. */
+export function saveCaptureSetting(app: App, userId: string, channel: string, patch: z.infer<typeof captureSettingSchema>, by = userId): CaptureSetting {
   const key = [userId, channel, patch.kind, patch.target];
   const read = () => one<CaptureSetting>(app.db, `select target_kind kind, target, name, url, collect, scope, updated_at "updatedAt" from capture_settings
     where user_id = ? and channel = ? and target_kind = ? and target = ?`, ...key);
   const old = read();
   const next = { name: "", url: "", collect: null, scope: null, ...old, ...given(patch) };
-  const values = [next.name, next.url, next.collect, next.scope, now(), userId, ...key];
+  const values = [next.name, next.url, next.collect, next.scope, now(), by, ...key];
   if (old) run(app.db, "update capture_settings set name = ?, url = ?, collect = ?, scope = ?, updated_at = ?, updated_by = ? where user_id = ? and channel = ? and target_kind = ? and target = ?", ...values);
   else run(app.db, "insert into capture_settings(name, url, collect, scope, updated_at, updated_by, user_id, channel, target_kind, target) values(?,?,?,?,?,?,?,?,?,?)", ...values);
-  audit(app, userId, "capture.setting", `${channel}:${patch.target}`, { name: next.name, from: { collect: old?.collect ?? null, scope: old?.scope ?? null }, to: { collect: next.collect, scope: next.scope } });
+  audit(app, by, "capture.setting", `${channel}:${patch.target}`, { ...(by === userId ? {} : { userId }), name: next.name, from: { collect: old?.collect ?? null, scope: old?.scope ?? null }, to: { collect: next.collect, scope: next.scope } });
   return read()!;
 }
 
@@ -186,7 +186,6 @@ export function captureBook(app: App, userId: string, channel: string) {
     },
   };
 }
-export type CaptureBook = ReturnType<typeof captureBook>;
 const targetsOf = (c: CaptureCondition): string[] =>
   "all" in c || "any" in c ? ("all" in c ? c.all : c.any).flatMap(targetsOf) : "not" in c ? targetsOf(c.not) : c.field === "target" ? [c.value].flat().map(String) : [];
 

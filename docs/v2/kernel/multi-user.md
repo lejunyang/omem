@@ -554,15 +554,48 @@ connectors:
 
 ### 成员的采集口径（2026-12-23）
 
-设计见 [capture-privacy.md](../context/capture-privacy.md) 第 2 节和 3.5。判断只有一处：`src/adapters/channels/lark/personal/chats.ts` 的 `capturePolicyFor(app, chat, userId)`，本人、成员、机器人在场的群三条路都用它。
+设计见 [capture-privacy.md](../context/capture-privacy.md) 第 2、3 节。每个人（本人和成员同一套）对自己的采集定两件事：**收集**（`skip` 不收 / `store` 只存 / `involved` 与我有关时整理 / `ingest` 都整理）和**范围**（`private` 仅私下 / `mine` 跟着我 / `shared` 可以共享）。
 
-| 谁的采集 | 依据，先命中的算 |
-| --- | --- |
-| 本人 | omem 机器人的私聊恒为 `skip` → 单个会话的设置 → 订阅 → 免打扰 → 按类型 |
-| 成员 | omem 机器人的私聊恒为 `skip` → 免打扰 → 按类型。类型的值是 `users.settings.larkCapture.policies` 盖在实例的 `lark.capture.policies` 上 |
-| 机器人收到的群消息（`bot/group-capture.ts`） | 绑定到团队空间的照旧整群收下并整理；其余按本人的口径，一条消息算一批。`skip` 时 @ 本人的仍收，除非这个会话单独设成 `skip` |
+判断写在两处，三条路（本人、成员、机器人在场的群）和历史回溯都用它们：
 
-- `skip` 的会话在列表阶段就去掉，不请求消息，也不占“最近 30 个”的名额。例外是他自己的关注在看的群，按 `store` 读。
+- `src/kernel/identity/capture/rules.ts`：设置和规则的读写、`captureBook` 求值、没收下的记录。条件用 `src/kernel/base/conditions.ts` 求值，和归档规则同一个函数。
+- `src/adapters/channels/lark/personal/chats.ts` 的 `chatCapture(app, userId)`：飞书会话的事实（类型、名字、免打扰、有没有外部成员、单聊对方）和按类型的默认值。`capturePolicyFor` 是它的简写，只看会话本身。
+
+**先命中的算**，收集和范围各自看：
+
+| 顺序 | 依据 | 存在哪 |
+| --- | --- | --- |
+| 1 | omem 机器人的私聊恒为 `skip` | |
+| 2 | 具体这个会话、文档、知识库页面（连同子页面）、文件夹、知识库的设置，近的先于远的 | `capture_settings` |
+| 3 | 本人的订阅，按 `ingest` | `kv` 的 `lark_subscriptions` |
+| 4 | 他的规则，按 `ord`，取第一条命中又填了这一项的 | `capture_rules` |
+| 5 | 按类型的默认值：先看免打扰，再看类型。成员的 `users.settings.larkCapture.policies` 盖在实例的 `lark.capture.policies` 上 | 设置 |
+
+范围的默认：文档 `shared`，本人的群 `shared`（照旧参与归属判断），其余 `mine`。
+
+机器人收到的群消息（`bot/group-capture.ts`）按本人的口径，一条消息算一批。绑定到团队空间的群是团队的材料，照旧整群收下并整理。
+
+**在哪一步判**：
+
+- **请求之前**：`window()` 用类型、会话、名字、免打扰、外部成员、时间判。怎么算都是“不收”的不请求，也不占“最近 30 个”的名额；排在前面的规则要看内容才知道、又可能收的，先取回来。“工作时间以外”按默认的工作时间口径（中间休息算在上班里），整段都在休息时间就不请求，跨着的把两头裁掉。
+- **取回以后、写任何东西之前**：`of()` 按“内容里的词”“谁说的”和发送时间逐条判。判“不收”的不进材料、不进 `lark_messages`、不交给规则、关注和“有人找你”，别的消息引用它时也不带出原文。游标照常往前走。
+- **机器人在场的群**：事件照常交给规则、关注和回答，只影响存不存、整不整理。群里有人问起时机器人仍能读到那几条（`lark_chat_history`），不记进材料。
+
+按默认值不收的会话有两个例外，**设置和规则说了不收就没有例外**：本人的免打扰群里 @ 他的消息仍收；成员自己的关注在看的群按 `store` 读。
+
+**范围写在材料上**（`src/context/sources/intake/capture-scope.ts`）：`meta.captureScope` 只在他说过时才有，归档（`archive.ts` 的 `prepareArchive`）按它走。
+
+- `private`：新材料插入时就是仅私下；已有的聊天整份（含以前的月份和附件）跟着改。规则只会收紧，去掉规则不会自动放开，由本人在材料页或对这个会话单独设回。
+- `mine`：不参与归属判断，归档规则也不带走。
+- `shared`：一对一私聊和成员的会话因此参与归属判断，走归档角色的 `classify_source`。归过去的那份由他的采集接着往里写；他改回 `mine` 或 `private` 后不再写过去，新消息进他的个人空间。
+- 在材料页改一个聊天的范围，同时记成这个会话的单独设置。日程、妙记和文档的范围在第一次收下时定。
+
+**接口和工具**：`/api/lark/my-capture` 一组（`http/my-capture.ts`）列出和修改自己的设置、规则、排序，列出最近的会话和各自的口径来自哪里，试一条规则会命中哪些会话，列出没收下的。工具 `my_capture` 同样只能看和改这次运行为之工作的人自己的，写操作要是他本人这一轮说的。每次改写都写审计（`capture.setting`、`capture.rule.*`）。
+
+**没收下的记录**在 `material_decisions`：哪个会话或哪条消息编号、按哪条规则、什么时候，不记内容，留 90 天，只在本机。`capture_settings` 和 `capture_rules` 随设备同步，取消和删除都留着行。
+
+其余：
+
 - `involved` 看这一批里有没有他说的话、@ 他，或他参与过的话题。成员参与过的话题记在他的游标 `lark_member_cursor:<用户>:<会话>` 的 `topics` 里，最多 200 个。omem 机器人回答时 @ 他不算。
 - 和 omem 机器人的对话：主机器人按列表里的 `p2p_target_id` 认，其他机器人按那里已有的会话认。
 - `larkCapture.group`、`p2p` 默认关；`docs`、`calendar`、`minutes` 默认开。`GET / PUT /api/lark/chat-policies` 读写自己的 `policies`，`PUT /api/auth/connections/lark/capture` 写其余几项。
@@ -572,9 +605,9 @@ connectors:
 
 ### 文档采集的范围（2026-11-24）
 
-- 每人一份：`users.settings.larkCapture.docs`（成员读不读最近打开的文档；没设过按打开算，和这项出现之前一样）和 `larkDocs`（`skipLibrary`、`exclude`）。本人的总开关仍是 `lark.capture.recentDocs`，不再管成员的。
+- 每人一份：`users.settings.larkCapture.docs`（成员读不读最近打开的文档；没设过按打开算，和这项出现之前一样）、`larkDocs.skipLibrary`，和 `capture_settings` 里收集为 `skip` 的文档、页面、知识库、文件夹（账号页的排除清单，第 306 版从 `larkDocs.exclude` 搬来）。规则也管文档：`docs/lark-doc-filter.ts` 的 `docRules` 先按链接问一次，读回来再按标题和正文问一次，挡下的抛 `LeftOut`，不入库；规则没变就不再读它。本人的总开关仍是 `lark.capture.recentDocs`，不再管成员的。
 - 排除项按链接认：`/docx|docs|doc/<token>` 单篇，`/wiki/<token>` 页面连同子页面（沿父节点往上找），`/wiki/space/<id>` 整个知识库，`/drive/folder/<token>` 文件夹（往下列五层、两千篇，半小时内复用）。个人文档库用 `my_library` 查到的空间 id 认，成员默认跳过，本人默认不跳。
-- 生效范围：最近打开的文档、它们按层数跟随的链接和子页面（`ImportOpts.skip`），以及本人聊天里出现的文档链接。读不到节点信息时不跳过，按原来的方式读或失败。本人让助手读的、规则和监听指定的不受影响；已入库的不删。
+- 生效范围：最近打开的文档、它们按层数跟随的链接和子页面（`ImportOpts.skip`），本人聊天里出现的文档链接，和没读到的文档的重试。读不到节点信息时不跳过，按原来的方式读或失败。本人让助手读的、规则和监听指定的不受影响；已入库的不删。
 - 登录页和账号页的连接链接可带 `capture=docs,group,p2p`：只对这次勾了的功能写入，存在 `kv` 的 `auth_capture:<state>`，授权回来时取一次（`src/kernel/identity/login/login.ts`）。
 
 ### 多用户采集与去重
