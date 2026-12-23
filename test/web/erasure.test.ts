@@ -3,7 +3,7 @@ import { eraseHref, scopeFrom, scopeQuery, type EraseScope } from "../../src/ker
 import { scopeSchema } from "../../src/context/erasure/scope.ts";
 import { setTimeZone } from "../../web/src/lib/time.ts";
 import {
-  blockText, countByKind, deletesAtOnce, erasureTitle, leftover, paragraphsText, pickedScope, scopeText, stageOf, staysAs, stepsOf, timeLeft, type Erasure, type Leftover,
+  blockText, countByKind, deletesAtOnce, erasureTitle, historyText, leftover, paragraphsText, pickedScope, scopeText, stageOf, staysAs, stepsOf, timeLeft, type Erasure, type Leftover,
 } from "../../web/src/modules/erasure/lib/erasure.ts";
 
 /** 主动删除在网页上怎么说（web/src/modules/erasure/lib/erasure.ts），和范围写进地址再读出来。 */
@@ -79,6 +79,9 @@ it("清不掉的每一种都说得出是什么、在哪；要动手的只对做�
   expect(leftover({ what: "backups", n: 1, where: "" }, true).how).toContain("删掉这些目录");
   expect(leftover({ what: "backups", n: 1, where: "" }, false).how).toBe("由 omem 的主人删。");
   expect(leftover({ what: "database", n: 1, where: "" }, false).how).not.toContain("vacuum");
+  expect([true, false].map((owner) => leftover({ what: "history", n: 1, where: "" }, owner).how.includes("omem erase-history"))).toEqual([true, false]);
+  expect(historyText({ at: "2026-12-23T02:05:00.000Z", commits: 41 })).toMatch(/10:05 也清理过了，改写了 41 个提交。$/);
+  expect(historyText({ at: "2026-12-23T02:05:00.000Z", commits: 0 })).toContain("里面没有这次删的内容");
 });
 
 it("按种类数、取消勾选的留下什么、停下的是哪几段、别再收的是什么", () => {

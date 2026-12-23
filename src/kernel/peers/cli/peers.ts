@@ -97,7 +97,16 @@ export function peerCommands(program: Command, open: () => App, runningServer: (
         // What the next pull from here starts from: when this snapshot was taken, by the other side's clock.
         const taken = readPullManifest(fetched.dbDir)?.takenAt;
         if (!o.dryRun && taken) run(target.db, "insert into kv(key, value) values(?, ?) on conflict(key) do update set value = excluded.value", sinceKey, taken);
-        console.log(o.dryRun ? "（预览，未写入）" : `合并完成（${target.home}）。新材料的向量会由服务在后台补齐。`);
+        const apart = r.wiki?.apart;
+        console.log(o.dryRun ? "（预览，未写入）" : `合并完成（${target.home}）${apart ? "，但知识库没有合并" : ""}。新材料的向量会由服务在后台补齐。`);
+        if (apart) {
+          // Said last, and as a failure: a backup that goes on without its pages has to reach the owner (peer-backup.ts).
+          const to = target === local ? "" : ` --to "${target.home}"`;
+          console.error(apart.whose === "mine"
+            ? `知识库没有合并：${host} 清理过知识库的历史（代号 ${apart.id}），这个数据目录还是清理之前的，合并会把清掉的内容带回来。换成新的：停掉这个数据目录的服务，运行 omem erase-history --from ${host}${to}，看过清单再加 --apply，然后重新拉取。自己还没同步的改动会带过去。`
+            : `知识库没有合并：这个数据目录清理过知识库的历史（代号 ${apart.id}），${host} 还是清理之前的，合并会把清掉的内容带回来。在 ${host} 上从这台拉取一次，停掉服务，运行 omem erase-history --from <这台> --apply，然后重新拉取。`);
+          process.exitCode = 1;
+        }
       } finally {
         cleanupFetched(fetched);
       }
