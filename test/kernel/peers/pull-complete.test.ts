@@ -106,7 +106,7 @@ describe.skipIf(sqliteOnly("设备间拉取按 SQLite 文件打包、合并"))("
       // Subscriptions and pending external writes are tied to this device's connections.
       "item_provider_targets", "external_item_links", "item_provider_writes",
       // Decision material and the source-to-sweep links remain private to this device.
-      "decisions", "decision_sweeps", "decision_plan_layers",
+      "decisions", "decision_sweeps", "decision_plan_layers", "output_checks",
       // Why this device's capture did not keep something (kernel/identity/capture/rules.ts), 90 days.
       "material_decisions",
       // Deleting on purpose (context/erasure): what an undo needs, and the fingerprint, never leave the device.

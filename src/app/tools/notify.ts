@@ -22,6 +22,8 @@ export function registerNotifyTool() {
     name: "notify",
     description: "通知本人（站内 + 已绑定的机器人；为成员做的规则里 act_as 换成成员后，发给这位成员）。只用于需要本人知道或决定的变化，不要发送“无变化”。标题和正文是写给人看的：提到事项、规则、关注、运行时写它的名字，不写 id；要能点开就写成 `[名字](#/items/<id>)` 这样带名字的链接。",
     write: true,
+    // 紧急的不拦：晚几秒也不行。
+    writes: { output: "notify", kind: "message", label: "通知", text: a => a.urgency === "urgent" ? "" : `# ${a.title}\n\n${a.body}`, target: a => a.entity_id ?? "" },
     schema: z.object({
       title: z.string(),
       body: z.string(),

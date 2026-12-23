@@ -86,6 +86,16 @@ function check<K extends AnswerKind>(kind: K, meta: unknown, body: string) {
   if (body.length > 6000) throw new HttpError(400, `${LABEL[kind]}的正文最多 6000 字：每一轮都会带上它`);
   return parsed.data as z.infer<(typeof metaSchemas)[K]>;
 }
+/** 编辑页交来的一份，格式不对就抛错；保存和“试一试”用同一份校验。 */
+function checkInput<K extends AnswerKind>(kind: K, { body: text, ...meta }: Record<string, unknown>) {
+  const body = typeof text === "string" ? text.trim() : "";
+  return { meta: check(kind, meta, body), body };
+}
+/** 还没存的一份。 */
+export function draftAnswer<K extends AnswerKind>(kind: K, input: Record<string, unknown>): Files[K] {
+  const { meta, body } = checkInput(kind, input);
+  return { ...meta, id: "draft", body, origin: "own" } as unknown as Files[K];
+}
 
 function parse<K extends AnswerKind>(kind: K, id: string, raw: string, origin: Stored["origin"]): Files[K] {
   const m = /^---\r?\n([\s\S]*?)\r?\n---\r?\n?/.exec(raw);
@@ -128,9 +138,7 @@ export function requireAudience(app: App, id: string | null | undefined) {
 /** 存进知识库：同名的盖过内置，进 Git。 */
 export function saveAnswer(app: App, kind: AnswerKind, id: string, input: Record<string, unknown>) {
   checkId(id);
-  const { body: text, ...rest } = input;
-  const body = typeof text === "string" ? text.trim() : "";
-  const meta = check(kind, rest, body);
+  const { meta, body } = checkInput(kind, input);
   const existed = existsSync(join(libraryDir(app, kind), `${id}.md`));
   mkdirSync(libraryDir(app, kind), { recursive: true });
   const file = { ...meta, checks: meta.checks.map(c => c.yes ? c : c.ask) };
