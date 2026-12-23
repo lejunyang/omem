@@ -1,6 +1,6 @@
 import { rmSync } from "node:fs";
-import { expect, it } from "vitest";
-import { all } from "../../../src/core/db.ts";
+import { expect, it, vi } from "vitest";
+import { all, run } from "../../../src/core/db.ts";
 import { registerCredential } from "../../../src/kernel/agent/credentials/credentials.ts";
 import { credentialOutcome } from "../../../src/kernel/agent/credentials/credential-outcome.ts";
 import { addRunEvent, createRun } from "../../../src/kernel/agent/run/runs.ts";
@@ -48,6 +48,64 @@ it("reads a refusal the plugin did not declare, and leaves other failures alone"
   expect(undeclaredDenial("sample-cli", ["get"], `[omem] 命令 inner-cli 嵌套 3 层，不执行。\n${notice}`)).toBeNull();
   expect(undeclaredDenial("sample-cli", ["get"], JSON.stringify({ error: { message: "inner-cli failed", stderr: `${notice}\n` } }))).toBeNull();
   expect(undeclaredDenial("sample-cli", ["get"], `${notice}\nError: permission denied`)?.line).toBe("Error: permission denied");
+});
+
+it("only an error line counts: source and prose that mention one, and the agent's own account of it, do not", () => {
+  const read = (output: string) => sandboxTrouble("r1", "tool", failed(output))?.line ?? null;
+  expect(read("mkdir: cannot create directory '/home/me/.cache': Read-only file system")).toContain("Read-only file system");
+  expect(read("Error: EROFS: read-only file system, mkdir '/home/me/.cache'")).toContain("EROFS");
+  expect(read("OSError: [Errno 30] Read-only file system: '/home/me/.cache'")).toContain("Errno 30");
+  expect(read("open /home/me/.cache/x: read-only file system")).toContain("read-only file system");
+  expect(read('src/x.ts:12: if (e.code === "EROFS") return;')).toBeNull();
+  expect(read("Mounts the Read-only file system before the tests")).toBeNull();
+  expect(sandboxTrouble("r1", "status", { text: "Agent 报告 npm 被沙箱挡住：npm error code EROFS", commandTrouble: { program: "npm" } })).toBeNull();
+});
+
+it("a login that ran out is not reported as a permission no plugin declared", () => {
+  expect(undeclaredDenial("sample-cli", ["get"], "401 Unauthorized: JWT expired at 12:00")).toBeNull();
+  expect(undeclaredDenial("sample-cli", ["get"], "code=401 登录已过期，请重新登录")).toBeNull();
+  expect(undeclaredDenial("sample-cli", ["get"], "401 Unauthorized: token expired\nError: permission denied for project-a")?.line).toBe("Error: permission denied for project-a");
+});
+
+it("a step the run got past by itself is kept as an incident and not sent; one it did not is", () => {
+  const app = testApp();
+  try {
+    const start = () => createRun(app, { userId: "owner", kind: "ask", spaceId: "personal", title: "示例", input: {} }).id;
+    const sent = () => all<{ body: string }>(app.db, "select body from notifications where title like '%沙箱%'");
+    const erofs = (path: string) => "npm error code EROFS\nnpm error path " + path;
+    const healed = start();
+    markSandboxedRun(healed);
+    addRunEvent(app, healed, "tool", { ...failed(erofs("/a"), "cd web && npm ci 2>&1 | tail -20"), id: "one" });
+    addRunEvent(app, healed, "tool", { type: "tool", id: "two", title: "npm --version", status: "completed", output: "11" });
+    addRunEvent(app, healed, "tool", { type: "tool", id: "three", title: "npm_config_cache=/tmp/npm npm --cache /tmp/npm ci", status: "completed", output: "ok" });
+    flushTroubles(app);
+    expect(sent()).toHaveLength(0);
+    expect(all(app.db, "select code from incidents where area = 'sandbox'")).toHaveLength(1);
+    const stuck = start();
+    markSandboxedRun(stuck);
+    addRunEvent(app, stuck, "tool", { ...failed(erofs("/b"), "npm ci"), id: "one" });
+    addRunEvent(app, stuck, "tool", { type: "tool", id: "two", title: "npm --version", status: "completed", output: "11" });
+    flushTroubles(app);
+    expect(sent()).toHaveLength(1);
+    expect(sent()[0]!.body).toContain(stuck);
+    expect(sent()[0]!.body).not.toContain(healed);
+    for (const r of [healed, stuck]) unmarkSandboxedRun(r);
+  } finally { app.db.close(); rmSync(app.home, { recursive: true, force: true }); }
+});
+
+it("while the run goes on, the owner is told only after it had time to get past the error", () => {
+  const app = testApp();
+  vi.useFakeTimers({ toFake: ["Date", "setTimeout", "clearTimeout"] });
+  try {
+    const runId = createRun(app, { userId: "owner", kind: "ask", spaceId: "personal", title: "示例", input: {} }).id;
+    run(app.db, "update runs set status = 'running' where id = ?", runId);
+    const sent = () => all(app.db, "select 1 from notifications where title like '%沙箱%'").length;
+    addRunEvent(app, runId, "tool", failed("npm error code EROFS", "npm ci"));
+    vi.advanceTimersByTime(5 * 60_000);
+    expect(sent()).toBe(0);
+    vi.advanceTimersByTime(6 * 60_000);
+    expect(sent()).toBe(1);
+  } finally { vi.useRealTimers(); app.db.close(); rmSync(app.home, { recursive: true, force: true }); }
 });
 
 it("folds the same problem across runs into one notification, once per run", () => {

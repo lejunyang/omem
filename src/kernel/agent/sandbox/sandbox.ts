@@ -28,7 +28,18 @@ import { accountMountPlan, bwrapArgs, commandPath, shownIn, under as inside } fr
 let backendStateCheck: ((backend: string, home: string, paths: string[]) => void) | undefined;
 export function setBackendStateCheck(check: typeof backendStateCheck) { backendStateCheck = check; }
 
-export class SandboxStartError extends Error {}
+/** `paused`: the same sandbox failed several times just now and is left alone for a minute; trying again at once is no use. */
+export class SandboxStartError extends Error { paused?: boolean; }
+
+/**
+ * For one run: the first sandbox that did not start is prepared again, once, on the same backend (a mount went away
+ * between planning and starting). Answers what to say about it, or nothing when the error is another one or the second.
+ */
+export function sandboxRetry() {
+  let used = false;
+  return (e: unknown) => !used && e instanceof SandboxStartError && !e.paused && (used = true)
+    ? `沙箱没有启动成功（${e.message.slice(0, 300)}），重新准备挂载再试一次` : "";
+}
 
 export type SandboxSupport = { ok: boolean; bwrap?: string; version?: string; reason?: string };
 
