@@ -2,20 +2,22 @@ import { requireItem } from "../../../context/items/access.ts";
 import { addItemEvent, type Item } from "../../../context/items/store.ts";
 import { gradeRead } from "../../../context/items/tracking/classify.ts";
 import { noteRequirements } from "../../../context/items/tracking/groups/find.ts";
-import { loginProblem, reportLogin, teamTicketOf, withTeamLogin, type TeamTarget } from "../../../context/items/tracking/login.ts";
+import { LINK_LEVELS } from "../../../context/items/tracking/linked.ts";
+import { loginProblem, pluginOf, reportLogin, teamTicketOf, withTeamLogin, type TeamTarget } from "../../../context/items/tracking/login.ts";
 import type { App } from "../../../core/app.ts";
 import { all, one, run, tx } from "../../../core/db.ts";
 import { canWrite } from "../../../core/users.ts";
-import { HttpError, json, sha256 } from "../../../core/util.ts";
+import { HttpError, json } from "../../../core/util.ts";
 import { toolCredentialContext } from "../../../kernel/agent/credentials/credentials.ts";
 import { pluginConnection } from "../../../kernel/identity/connections/connections.ts";
 import { pluginContext } from "../../../kernel/modules/plugins/catalog/blocks.ts";
 import { parseFacts, parseWorkflow } from "../../../kernel/modules/plugins/catalog/object-facts.ts";
-import { pluginObjectKind, type RegisteredObject } from "../../../kernel/modules/plugins/catalog/objects.ts";
+import { fullKind, objectId, pluginObjectKind, type RegisteredObject } from "../../../kernel/modules/plugins/catalog/objects.ts";
 import { itemProviders } from "../../../kernel/modules/plugins/hooks/process-hooks.ts";
 import { moduleEnabled } from "../../../kernel/modules/switch.ts";
 import type { PluginContext, PluginObjectFacts, PluginObjectRead, PluginObjectState, PluginWorkflow } from "../../../kernel/modules/plugins/types.ts";
 import { diffObject, recordObjectChange, type Seen } from "./object-changes.ts";
+import { followLinks } from "./object-links.ts";
 
 /** 读一个平台对象、存下来、比出变化。什么时候读、读完推进什么在 objects.ts。 */
 export type ObjectRow = {
@@ -26,7 +28,7 @@ export type ObjectRow = {
   /** 插件给的提醒（object-assess.ts）。 */
   signals: string;
 };
-export const objectId = (kind: string, key: string) => `fo_${sha256(JSON.stringify([kind, key]))}`;
+export { objectId };
 export const objectRow = (app: App, id: string) => one<ObjectRow>(app.db, "select * from flow_objects where id=?", id);
 export function linkedItems(app: App, id: string) { return all<{ item_id: string }>(app.db, "select item_id from item_materials where kind='object' and ref=?", id).map((x) => x.item_id); }
 export const workflowOf = (r: ObjectRow) => { const w = json<Partial<PluginWorkflow>>(r.workflow, {}); return w.id ? w as PluginWorkflow : null; };
@@ -49,30 +51,46 @@ export function retry(app: App, id: string) { return json<{ failures: number; ne
  * `made`：替 `userId` 建的那一张（requests/tickets.ts），用他自己的登录读，事项归别人也一样。
  */
 export type Reader = { item: Item; userId: string; spaceId: string; team: TeamTarget | null; made?: true };
+/** 一件事项上的一张单子跟着谁来的，往上找到有人挂上的那张；`linked` 是它自己不是那张。 */
+type Top = { item: Item; id: string; kind: string; key: string; linked: boolean };
+function topOf(app: App, item: Item, kind: string, key: string): Top {
+  let top: Top = { item, id: objectId(kind, key), kind, key, linked: false };
+  for (let n = 0; n < LINK_LEVELS; n++) {
+    const up = one<{ id: string; kind: string; key: string }>(app.db, "select o.id,o.kind,o.key from item_materials m join flow_objects o on o.id=m.via where m.item_id=? and m.kind='object' and m.ref=?", item.id, top.id);
+    if (!up) break;
+    top = { item, ...up, linked: true };
+  }
+  return top;
+}
 /**
  * 借来的登录只用来读订阅范围里的单子：事项导入来的那一张，和它自己在外部系统里关联的（`facts.links`）。
  * 成员手动挂上的别的单子照旧用事项主人的登录，免得借别人的登录看到自己看不到的。
  */
-function onTeamTicket(app: App, def: RegisteredObject, key: string, team: { provider: string; external_key: string }) {
-  const kind = `${def.plugin}:${itemProviders.get(team.provider)?.def.object}`;
-  if (def.kind === kind && key === team.external_key) return true;
+function onTeamTicket(app: App, top: Top, team: { provider: string; external_key: string }) {
+  const kind = `${pluginOf(team.provider)}:${itemProviders.get(team.provider)?.def.object}`;
+  if (top.kind === kind && top.key === team.external_key) return true;
   const own = objectRow(app, objectId(kind, team.external_key));
-  return !!own && !!json<PluginObjectFacts>(own.facts, {}).links?.some((l) => l.key === key && (l.kind.includes(":") ? l.kind : `${def.plugin}:${l.kind}`) === def.kind);
+  return !!own && !!json<PluginObjectFacts>(own.facts, {}).links?.some((l) => l.key === top.key && fullKind(kind, l.kind) === top.kind);
 }
-/** 几件事项里有这样的，就只用团队的登录（几个来源时用还通着的那个）；来源都暂停了就不读。 */
+/**
+ * 几件事项里有这样的，就只用团队的登录（几个来源时用还通着的那个）；来源都暂停了就不读。自动跟上的和它跟着的那张用同一个人的
+ * 登录，关了团队跟踪就不读。
+ */
 export function readerOf(app: App, def: RegisteredObject, key: string, items: Item[]): Reader | null {
-  const teams = items.flatMap((item) => {
-    const team = teamTicketOf(app, item.id, def.plugin);
-    return team && onTeamTicket(app, def, key, team) ? [{ item, userId: team.user_id, spaceId: team.space_id, team }] : [];
+  const tracking = moduleEnabled("tracking"), tops = items.map((item) => topOf(app, item, def.kind, key)).filter((t) => tracking || !t.linked);
+  const teams = tops.flatMap((top) => {
+    const team = teamTicketOf(app, top.item.id, pluginOf(top.kind));
+    return team && onTeamTicket(app, top, team) ? [{ item: top.item, userId: team.user_id, spaceId: team.space_id, team }] : [];
   });
   if (teams.length) {
-    const on = moduleEnabled("tracking") ? teams.filter((t) => t.team.enabled) : [];
+    const on = tracking ? teams.filter((t) => t.team.enabled) : [];
     return on.find((t) => !loginProblem(app, t.team)) ?? on[0] ?? null;
   }
-  const made = one<{ user_id: string; item_id: string }>(app.db, "select user_id,item_id from item_tickets where object_id=? and state='made'", objectId(def.kind, key));
-  const madeFor = made && items.find((i) => i.id === made.item_id);
-  if (madeFor && canWrite(app, made.user_id, madeFor.spaceId)) return { item: madeFor, userId: made.user_id, spaceId: madeFor.spaceId, team: null, made: true };
-  const item = items.find((i) => canWrite(app, i.userId, i.spaceId));
+  for (const { item, id } of tops) {
+    const made = one<{ user_id: string }>(app.db, "select user_id from item_tickets where object_id=? and item_id=? and state='made'", id, item.id);
+    if (made && canWrite(app, made.user_id, item.spaceId)) return { item, userId: made.user_id, spaceId: item.spaceId, team: null, made: true };
+  }
+  const item = tops.find((t) => canWrite(app, t.item.userId, t.item.spaceId))?.item;
   return item ? { item, userId: item.userId, spaceId: item.spaceId, team: null } : null;
 }
 
@@ -89,7 +107,7 @@ export async function contextFor(app: App, def: RegisteredObject, reader: Reader
   const { getPlugin } = await import("../../../kernel/modules/plugins/registry.ts");
   const ctx = pluginContext(app, getPlugin(def.plugin).env, { userId: reader.userId, spaceId: reader.spaceId, runId: null, actor: "user" });
   const team = reader.team;
-  if (team) return withTeamLogin(app, team, ctx, async (provider) => pluginConnection(app, team.read_by, provider));
+  if (team) return withTeamLogin(app, team, def.plugin, ctx, async (provider) => pluginConnection(app, team.read_by, provider));
   return { ...ctx, credential: (id) => toolCredentialContext(app, reader.userId, `${def.plugin}:${id}`) };
 }
 
@@ -138,6 +156,7 @@ function store(app: App, def: RegisteredObject, key: string, reader: Reader, old
     else if (updated) for (const itemId of linked) addItemEvent(app, itemId, "updated", `${def.label}《${value.title}》有更新${note ? `：${note}` : ""} ${value.link}`, "host");
   });
   if (diff) recordObjectChange(app, id, linked, stamp, noted, diff.type);
+  for (const itemId of linkedItems(app, id)) followLinks(app, itemId);
   gradeRead(app, def.kind, key);
   if (diff || newChat) noteRequirements(app, linked);
   return { id, changedItems: ids, change: first ? { from: "", to: value.status, at: stamp, first: true } : changed ? { from: old!.status, to: value.status, at: stamp, ...(note ? { note } : {}) } : updated ? { from: value.status, to: value.status, at: stamp, updated: true, ...(note ? { note } : {}) } : null };

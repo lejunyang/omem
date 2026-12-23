@@ -46,13 +46,13 @@ export function loginChoices(app: App, setBy: string, spaceId: string, provider:
 
 /**
  * 一次团队读取的上下文：`base` 是设置来源的人的（他的插件设置和存储），只有登录换成借来的那几份；
- * `connect` 给出 `read_by` 自己的平台连接。
+ * `connect` 给出 `read_by` 自己的平台连接。`plugin` 是在读的那个插件：单子关联的可以是别的插件的，借的是它自己登记的登录。
  */
-export function withTeamLogin<T extends Pick<CallContext, "connection">>(app: App, t: TeamTarget, base: T, connect: CallContext["connection"]): T & Pick<CallContext, "connection" | "credential"> {
+export function withTeamLogin<T extends Pick<CallContext, "connection">>(app: App, t: TeamTarget, plugin: string, base: T, connect: CallContext["connection"]): T & Pick<CallContext, "connection" | "credential"> {
   return {
     ...base,
     connection: async provider => (lentConnection(app, t.user_id, t.read_by, provider) ? connect(provider) : null),
-    credential: id => borrowLogin(app, t.user_id, t.read_by, `${pluginOf(t.provider)}:${id}`),
+    credential: id => borrowLogin(app, t.user_id, t.read_by, `${plugin}:${id}`),
   };
 }
 

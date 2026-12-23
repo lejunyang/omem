@@ -72,10 +72,11 @@ export type PluginObjectFacts = {
   /** The chats bound to it: their id in the chat app and name. */
   chats?: { id: string; name?: string }[];
   /**
-   * Related objects (story → development → release); a `kind` without a prefix is your own. `waits`: this one is
-   * planned after that one and has to wait until it is over.
+   * Related objects (story → development → release), all of them each time; a `kind` without a prefix is your own.
+   * Those of a kind this object `follows` are put on the item and read too. `label`: what to call the kind when no
+   * plugin declares it (merge request). `waits`: this one is planned after that one and has to wait until it is over.
    */
-  links?: { kind: string; key: string; title?: string; url?: string; waits?: boolean }[];
+  links?: { kind: string; key: string; label?: string; title?: string; url?: string; waits?: boolean }[];
 };
 /** The process one object goes through, in the platform's own names and order; each object may have another. */
 export type PluginWorkflow = { id: string; label: string; stages: { id: string; label: string; group?: string }[] };
@@ -160,6 +161,13 @@ export type PluginObject = {
   signals?: Record<string, string>;
   /** The reminders it has now; the last answer stands until the next. Asked after a read when something changed, and once a day; not once it is final. Within 5 seconds. */
   assess?(ctx: PluginObjectContext, facts: PluginAssessFacts): Promise<PluginObjectSignal[]>;
+  /**
+   * The kinds of its `links` that come under it: a story's developments and releases. With the story on an item of a
+   * team space, omem puts these on that item by itself, reads them with the same person's login, and takes them off when
+   * the link is gone. Name only the way down: a release does not follow the stories it carries. Left out, `links` are
+   * only shown. Another plugin's kind by its full name (`github:pull-request`).
+   */
+  follows?: string[];
   statuses: Record<string, string>; final: string[]; poll?: { minutes: number };
   actions?: PluginObjectAction[];
   create?: PluginObjectCreate;

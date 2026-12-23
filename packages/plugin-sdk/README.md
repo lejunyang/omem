@@ -109,8 +109,13 @@ const story: PluginObject = {
       { id: "fe", since: "2026-12-10", owners: [{ id: "xiaolin", name: "小林", email: "lin@example.com" }] },
       { id: "be", due: "2026-12-28" },
     ],
-    dueAt: "2026-12-30", links: [{ kind: "release", key: "R-1", title: "一月第一版" }],
+    dueAt: "2026-12-30", links: [                   // 有关系的单子，每次给全
+      { kind: "build", key: "D-7", title: "导出接口" }, { kind: "release", key: "R-1", title: "一月第一版" },
+      { kind: "merge-request", key: "!12", label: "合并请求", title: "导出接口" },   // 没有插件声明的类型，写 label
+    ],
   } }),
+  // 可选：links 里这几种是它下面的，自动挂到同一件事项上去读；只写往下的，发布单不要写需求单
+  follows: ["build", "release"],
   // 可选：轮询时一次读一批（最多 50 个），读不出来的写 error
   readMany: async (ctx, keys) => keys.map((key) => ({ key, error: "没有权限" })),
 };
