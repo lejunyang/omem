@@ -1,9 +1,9 @@
 import type { App } from "../../../core/app.ts";
 import { one } from "../../../core/db.ts";
+import { guestSettings } from "../../../kernel/agent/prompt/guest-follow.ts";
 import { guestTurnText } from "../../../kernel/agent/session/guest.ts";
-import { getContext } from "../../intake/listen.ts";
 import type { SituationInstance } from "../instances.ts";
-import { guestSettings } from "./schema.ts";
+import { situationContext } from "../settings.ts";
 import { guestStage, type GuestStage } from "./state.ts";
 
 export const FIRST_NOTE = "没有人 @ 你：这个群设了先由你答。你最后写的文字会由机器人发到群里，直接写给群里看的答复，一次写完整；不归你管的，说清楚该找谁。";
@@ -39,7 +39,7 @@ const DEPTH_TOOLS = ["run_protected_command", "run_agent", "ask_agent", "delegat
 
 /** 成员接手以后的一轮：该做到哪一步，哪些工具不给。点名问它的话照常答，不受限制。 */
 export function guestFollowTurn(app: App, i: SituationInstance, messages: { meta: Record<string, unknown> }[]) {
-  const g = getContext(app, i.contextId)?.knobs.guest;
+  const g = situationContext(app, i.contextId)?.knobs.guest;
   if (!g || guestStage(app, i.id)?.stage !== "taken" || messages.some(m => m.meta.situationOwner || m.meta.situationQuestion || m.meta.situationClose)) return { note: "", deny: [] };
   const { after, next } = guestSettings(g);
   const handover = messages.some(m => m.meta.situationHandover);

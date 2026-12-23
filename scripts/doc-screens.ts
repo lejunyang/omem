@@ -3604,6 +3604,21 @@ const shots: { name: string; path: string; width?: number; dark?: boolean; space
     await p.getByRole("switch", { name: "团队私卡" }).waitFor();
     await p.locator(".sit-form").evaluate(el => el.scrollIntoView({ block: "center" }));
   } },
+  // 先由访客档案答: its own rule, seeded only for this shot so the other lists keep theirs.
+  { name: "situation-guest", path: "/rules?id=situation:lc-demo-answers", before: async () => {
+    await seedFastLane();
+    const answers = saveContext(app, { id: "lc-demo-answers", userId: "owner", kind: "situation", name: "项目 A 答疑", spaceId: "refund", spec: "assistant", status: "active",
+      note: "跟到提问的人说解决了为止。拿不准的写清还差什么，别猜。", knobs: { instanceKey: "chat", reply: "shadow", guest: { spec: "help-desk" } } } as never);
+    saveRule(app, { id: `situation:${answers.id}`, name: answers.name, description: "项目 A 的答疑群里有人提问", enabled: true,
+      trigger: { event: "message", once: "event", waitMinutes: 0, unless: [] }, judge: "code",
+      conditions: { field: "chat.name", op: "startsWith", value: "项目 A 答疑" }, actions: [{ type: "context", context: answers.id }],
+    } as never, "user", "owner", { origin: { kind: "situation", contextId: answers.id, name: answers.name, manual: true } });
+  }, prepare: async (p) => {
+    const field = p.locator(".sit-form .field", { hasText: "先由访客档案答" }).first();
+    await field.getByRole("spinbutton").first().waitFor();
+    await field.evaluate(el => el.scrollIntoView({ block: "center" }));
+    await p.waitForTimeout(300);
+  } },
   { name: "situation-rounds", path: `/rules?id=situation:${DRILL}&tab=rounds`, before: seedFastLane },
   // 团队跟踪: the board by the team's columns, and the settings with a stage no column holds yet.
   { name: "team-tracking", path: "/tracking/project-a", space: "project-a", before: seedTeamTracking },

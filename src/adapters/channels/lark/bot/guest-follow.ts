@@ -4,7 +4,7 @@ import { HttpError } from "../../../../core/util.ts";
 import { requireGuestSpec } from "../../../../kernel/agent/prompt/specs.ts";
 import { resolveCitations } from "../../../../kernel/channels/common.ts";
 import { hostAccount } from "../../../../kernel/identity/space-jobs.ts";
-import type { SituationChats } from "../../../../loops/situations/channel-points.ts";
+import type { ExtensionPoints } from "../../../../kernel/modules/extension-points.ts";
 import { withBot } from "../bot-context.ts";
 import { draftReplyCard } from "../cards/draft-reply.ts";
 import { openSituationDraft } from "../cards/situation-drafts.ts";
@@ -22,7 +22,7 @@ const span = (app: App, chatId: string, after?: string, until?: string) =>
  * 持续跟进先由访客档案答（src/loops/situations/guest/stage.ts）在飞书这边要用的几件事。都用主机器人：
  * 它在群里，成员的 open_id 也按它记。
  */
-export const guestFollow: NonNullable<SituationChats["guest"]> = {
+export const guestFollow: NonNullable<ExtensionPoints["situationChats"]["guest"]> = {
   person(app, senderId) {
     // 采集和机器人看到的 open_id 不同，按 lark_people 对上，不按名字猜。
     const p = one<{ bot: string | null; cli: string | null; user: string | null }>(app.db,

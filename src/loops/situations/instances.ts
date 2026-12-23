@@ -21,10 +21,11 @@ import { noteLadderHeld, sharedLadder } from "../../kernel/runs/ladder.ts";
 import { DEFAULT_ACTIVE, DEFAULT_PER_DAY, DEFAULT_WINDOW_MINUTES, HARD_ACTIVE, HARD_PER_DAY } from "./limits.ts";
 import { activeSituation, findSituation, requireSituation, situationMember, situationRuleId } from "./settings.ts";
 import { backfillWatch, forgetWatch, pendingWatchSignals } from "./watch.ts";
-import { closeGroupSteps } from "../../kernel/asks/group-steps.ts";
+import { closeGroupSteps } from "../../kernel/asks/group/steps.ts";
 import { notify, recurringOf } from "../../kernel/asks/notify.ts";
 import { guestIdentityOf, guestPolicyHandlers } from "../../kernel/channels/points.ts";
 
+export type SituationEvent = RuleEvent;
 export const WINDOW_MS = DEFAULT_WINDOW_MINUTES * 60_000;
 export const MAX_ACTIVE = DEFAULT_ACTIVE;
 export const MAX_PER_DAY = DEFAULT_PER_DAY;
@@ -410,6 +411,7 @@ export function updateSituation(app: App, i: SituationInstance, patch: { current
 export async function endSituationSignal(app: App, e: RuleEvent) {
   if (!moduleEnabled("situations")) return new Set<string>();
   const ended = new Set<string>();
+  if (e.kind === "member-added") return await (await import("./guest/stage.ts")).guestMemberJoined(app, e), ended;
   if (!e.chat || !situationAccepts(app, Date.parse(e.at))) return ended;
   if (e.message && e.sender && e.sender.kind !== "bot") (await import("./escalations.ts")).noteEscalationPresence(app, e.chat.id, [{ id: e.sender.id ?? "", name: e.sender.name }], Date.parse(e.at));
   const rows = all<SituationInstance>(app.db, `select ${columns} from situation_instances where chat_id=? and status='active' and chat_id is not null and user_id=? order by started_at desc limit 100`, e.chat.id, OWNER);

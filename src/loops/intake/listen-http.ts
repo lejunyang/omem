@@ -14,7 +14,7 @@ import { contextActive } from "../../kernel/modules/context-state.ts";
 import { playbookOf, readablePlaybookRow, playbookPath } from "./listen-cases.ts";
 import { contextsOfChat, defaultContext, getContext, listContexts, removeContext, requireContext, saveContext, type ListenContext, type ListenKnobs } from "./listen.ts";
 import { escalationsSchema } from "../situations/escalation-schema.ts";
-import { guestFollowSchema } from "../situations/guest/schema.ts";
+import { guestFollowSchema } from "../../kernel/agent/prompt/guest-follow.ts";
 import { conditionSchema } from "../rules/types.ts";
 import { HARD_ACTIVE, HARD_PER_DAY, MAX_WINDOW_MINUTES } from "../situations/limits.ts";
 import { VERDICTS } from "./watch-trial.ts";

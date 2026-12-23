@@ -76,7 +76,7 @@ function optionRows(ask: Ask, left = ask.options.map((o, i) => ({ o, i }))) {
 /** Next-step suggestions always take the owner's own words too: a box under the buttons (or instead of them). */
 const withText = (ask: Ask) => !ask.steps && (ask.allowText || ask.kind === "suggestion");
 
-/** 贴在群里的下一步（kernel/asks/group-steps.ts）：点过的写谁点的，没点的留着按钮。 */
+/** 贴在群里的下一步（kernel/asks/group/steps.ts）：点过的写谁点的，没点的留着按钮。 */
 function stepsCard(app: App, ask: Ask, steps: NonNullable<Ask["steps"]>) {
   const taken = ask.options.flatMap((o, i) => steps[i] ? [`✓ ${cardText(o.label)}　${cardText(nameForOthers(app, steps[i].by))} · ${localStamp(steps[i].at, app.config.timezone)}`] : []);
   const left = ask.options.map((o, i) => ({ o, i })).filter(({ i }) => !steps[i]);

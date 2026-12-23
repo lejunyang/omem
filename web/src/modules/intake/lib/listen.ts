@@ -26,7 +26,7 @@ export type ListenKnobs = {
   teamFirstLook?: boolean;
   instanceKey?: "chat";
   forMember?: string;
-  /** 持续跟进：没有 omem 成员出面之前先由哪份访客档案答（src/loops/situations/guest/schema.ts）。 */
+  /** 持续跟进：没有 omem 成员出面之前先由哪份访客档案答（src/kernel/agent/prompt/guest-follow.ts）。 */
   guest?: Partial<SituationGuest> & { spec: string };
   probes?: string[];
   firstTo?: "chat" | "dm" | "ephemeral";
@@ -272,7 +272,7 @@ export function byChat(items: ListenView[]) {
 /** A 持续跟进 rule's own settings (components/SituationForm, under 持续跟进 on the rules page) from its view. */
 export type SituationLimits = { maxActive: number; maxPerDay: number; windowMinutes: number };
 export type SituationGuest = { spec: string; settleMinutes: number; maxWaitMinutes: number; after: "supplement" | "investigate"; next: "members" | "owner" };
-/** 和服务端的默认值一致（src/loops/situations/guest/schema.ts GUEST_DEFAULTS）。 */
+/** 和服务端的默认值一致（src/kernel/agent/prompt/guest-follow.ts GUEST_DEFAULTS）。 */
 export const SITUATION_GUEST: SituationGuest = { spec: "", settleMinutes: 2, maxWaitMinutes: 6, after: "supplement", next: "members" };
 export type SituationFormValue = {
   guest: SituationGuest;

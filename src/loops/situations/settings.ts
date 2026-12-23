@@ -178,6 +178,8 @@ export function situationMember(app: App, contextId: string): string | null {
 const revision = (c: ListenContext) => sha256(stableJson([c.name, c.note, c.recognize, c.spaceId, c.spec, c.status, c.knobs, c.expiresAt]));
 // Confirmations asked before the revision ignored key order.
 const legacyRevision = (c: ListenContext) => sha256(JSON.stringify([c.name, c.note, c.recognize, c.spaceId, c.spec, c.status, c.knobs, c.expiresAt]));
+export type SituationRule = ListenContext;
+export const situationContext = (app: App, id: string): SituationRule | null => getContext(app, id);
 export const activeSituation = (c: ListenContext) => c.status === "active" && (!c.expiresAt || c.expiresAt > now());
 
 registerAskAction("situation-enable", (app, ask, ctx) => {

@@ -88,7 +88,7 @@ function setLimit(key: keyof SituationLimits, e: Event, label: string) {
     <div class="field">
       <span>这一次的群里</span>
       <UiSegmented v-model="model.reply" size="sm" aria-label="这一次的群里" :options="SITUATION_REPLY_OPTIONS" />
-      <span class="hint">助手找到这一次对应的群后，把说明里要发到群里的内容发过去；不发时只私下告诉你。</span>
+      <span class="hint">助手找到这一次对应的群后，把说明里要发到群里的内容发过去；不发时只私下告诉你；只记不发时把想回的话记下来，这一次结束后和真人的答复对照。</span>
     </div>
     <div class="field">
       <span>先由访客档案答</span>

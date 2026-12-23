@@ -83,9 +83,10 @@ export async function guestTrialRun(ctx: RunContext) {
     ].join("\n");
     const commands = new Map<string, Step["commands"][number]>(), started = Date.now();
     ctx.event("status", { text: `试答第 ${steps.length + 1} 步：到 ${localStamp(until, app.config.timezone)}` });
+    const limit = AbortSignal.timeout(STEP_MINUTES * 60_000);
     const r = await runRole(app, {
       role: "guest", userId, fullAccess: false, spaceId, spaces, readScope: spaces, task, runId: run.id,
-      signal: AbortSignal.any([ctx.signal, AbortSignal.timeout(STEP_MINUTES * 60_000)]),
+      signal: AbortSignal.any([ctx.signal, limit]),
       answer: guestAnswer(ctx, { senderId: last.sender_id ?? "", fromApp: false, chatId: q.trial.chatId, chatType: "group" }, userId, spec),
       spec, guestTurn: true, persistSession: true, ...resume, lark: { chats: [] },
       replay: { view: { asOf: until, cache: new Map(), liveCommands: true }, tools: TRIAL_TOOLS },
@@ -99,6 +100,10 @@ export async function guestTrialRun(ctx: RunContext) {
         }
         ctx.event(e.type, e);
       },
+    }).catch(e => {
+      // Said as what it is: a bare abort would show the trial as cancelled by someone.
+      if (limit.aborted && !ctx.signal.aborted) throw new HttpError(504, `第 ${steps.length + 1} 步 ${STEP_MINUTES} 分钟没有答完，试答停在这里。同时试的群太多时会一直排队等 AI 的限额，少几个再试。`);
+      throw e;
     });
     resume = { resumeSessionId: r.sessionId, profileId: r.ai.profile, model: r.ai.model, effort: r.ai.effort };
     steps.push({ until, answer: replyOf(r).trim(), ms: Date.now() - started, ai: r.ai, commands: [...commands.values()] });
