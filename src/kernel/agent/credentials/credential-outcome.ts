@@ -3,7 +3,7 @@ import { z } from "zod";
 import type { App } from "../../../core/app.ts";
 import { run } from "../../../core/db.ts";
 import { COMMAND_FULL_OUTPUT_LIMIT, COMMAND_OUTPUT_LIMIT, now } from "../../../core/util.ts";
-import { commandError, outputFrame, priorMessageDenial } from "./command-error.ts";
+import { commandError, outputFrame, priorMessageDenial, resultFrame, settled } from "./command-error.ts";
 import { applicationUrl, recordAccess } from "./credential-access.ts";
 import { credentialMethods, type CredentialCommand, type CredentialOutcome } from "./credential-registry.ts";
 import { canStartLogin, credentialHold, credentialOutcomeCall, expireCommandCredential, startCredentialLogin } from "./credentials.ts";
@@ -283,8 +283,8 @@ export async function credentialOutcome(app: App, user: string, runId: string, r
   const hook = verdict ? null : await pluginOutcome(app, entry, { holder: user, runId, command: req.command, args: req.args, cwd: req.cwd, code: req.code, output: req.output }, undefined, described);
   const seen = { plugin: method.kind, program: baseName(req.command), argsHash: digest(req.args), holder: user, runId };
   if (hook && hook.reason !== "ok" && hook.reason !== "failed") pluginRecognized(app, seen.plugin, seen.program, req.output);
-  const frame = !verdict && (!hook || hook.reason === "denied" && !hook.applyUrl) ? outputFrame(req.output) : undefined;
-  const declared = !hook && !verdict ? declaredFailure(command, req.output, frame) : undefined;
+  const frame = !verdict && (!hook || hook.reason === "denied" && !hook.applyUrl) ? resultFrame(req.output, req.code) : undefined;
+  const declared = !hook && !verdict && (req.code !== 0 || settled(req.output)) ? declaredFailure(command, req.output, frame) : undefined;
   const common = !verdict && (!hook || hook.reason === "denied" && !hook.applyUrl) ? commandError(req.output, req.code, frame) : undefined;
   // The exit status may come from the last program in a pipe. A genuine error envelope is
   // not success; conversely, a value in a successful row may not invalidate a login.
@@ -325,7 +325,7 @@ export async function credentialOutcome(app: App, user: string, runId: string, r
       const url = user === runBeneficiary(app, runId) ? result.applyUrl : null;
       return { reason: "failed", applyUrl: url, notice: "当前账号没有这个资源的权限。" + (url ? `可以前往 ${new URL(url).host} 申请：${url}` : "") };
     }
-    const trouble = !hook && !common?.definitive && undeclaredDenial(command.name, commandWords(req.args, 4), req.output);
+    const trouble = req.code !== 0 && !hook && !common?.definitive && undeclaredDenial(command.name, commandWords(req.args, 4), req.output);
     if (trouble) reportTrouble(app, runId, trouble);
     // A plugin can explain a local failure without expiring the shared credential. Keep a lender's
     // diagnostics out of the requester's command output, even on the fallback path.
