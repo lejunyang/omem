@@ -30,10 +30,53 @@ export default function register(api) {
   };
   const match = (kind) => (url) => (url.startsWith(`https://demo.example.test/${kind}/`) ? url.split("/").at(-1) : null);
 
+  // 建单：谁的登录建的、带什么字段、幂等键都记在 made.json；`trouble` 让下一次建单出一种岔子（建到一半断开、建成但读不到）。
+  const made = () => load("made.json", []);
+  async function create(ctx, kind, { idempotency_key: key, ...fields }) {
+    const login = ctx.credential?.("account");
+    if (!login || !await login.secret.get()) throw new Error("没有登录示例系统");
+    if (fields.priority !== undefined && !["P0", "P1", "P2"].includes(fields.priority)) throw new Error(`优先级没有 ${fields.priority} 这一档`);
+    const d = load("system.json", { stories: {}, builds: {}, releases: {}, broken: [] }), { trouble } = d;
+    const id = `${kind === "stories" ? "S" : "B"}-${100 + made().length}`;
+    d[kind][id] = { title: fields.title, status: kind === "stories" ? "active" : "open", project: "shop", assignee: fields.owner, updatedAt: "2026-12-02T00:00:00.000Z",
+      fields: fields.priority ? [{ label: "优先级", value: fields.priority }] : undefined, links: fields.story ? [{ kind: "story", key: fields.story }] : undefined };
+    if (trouble === "unread") d.broken = [...(d.broken ?? []), id];
+    delete d.trouble;
+    writeFileSync(file("system.json"), JSON.stringify(d));
+    writeFileSync(file("made.json"), JSON.stringify([...made(), { by: login.userId, for: ctx.userId, kind, id, key, fields }]));
+    if (trouble === "lost") throw new Error("连接断开了");
+    return `建好了：https://demo.example.test/${kind}/${id}`;
+  }
+  const find = (kind) => async (ctx, key) => {
+    if (!ctx.credential?.("account")) throw new Error("没有登录示例系统");
+    const hit = made().find((m) => m.kind === kind && m.key === key);
+    return hit ? `https://demo.example.test/${kind}/${hit.id}` : null;
+  };
+  const text = () => api.z.string();
+  api.tool({ name: "demoflow_story_create", description: "建一张需求单", write: true, members: true,
+    schema: api.z.object({ title: text(), detail: text().optional(), owner: text().optional(), due: text().optional(), priority: text().optional(), idempotency_key: text() }),
+    handler: (ctx, a) => create(ctx, "stories", a) });
+  api.tool({ name: "demoflow_build_create", description: "建一张开发单", write: true, members: true,
+    schema: api.z.object({ title: text(), branch: text(), story: text(), idempotency_key: text() }), handler: (ctx, a) => create(ctx, "builds", a) });
+  api.tool({ name: "demoflow_story_online", description: "把需求单推到已上线", write: true, members: true, schema: api.z.object({ key: text() }),
+    async handler(ctx, { key }) {
+      if (!ctx.credential?.("account")) throw new Error("没有登录示例系统");
+      const d = system();
+      d.stories[key].status = "online";
+      writeFileSync(file("system.json"), JSON.stringify(d));
+      return "已上线";
+    } });
+
   api.credential({ id: "account", name: "示例账号", async login() { return { user: "demo" }; }, provides: {} });
   api.object({
     kind: "story", label: "需求单", match: match("stories"),
-    statuses: { active: "进行中", online: "已上线", dropped: "不做了" }, final: ["online", "dropped"],
+    statuses: { active: "进行中", online: "已上线", dropped: "不做了" }, final: ["online", "dropped"], shipped: ["online"],
+    actions: [{ id: "online", label: "推到已上线", tool: "demoflow_story_online", statuses: ["active"], to: "online" }],
+    create: { tool: "demoflow_story_create", find: find("stories"), fields: [
+      { id: "title", label: "标题", type: "text", required: true, from: "title" }, { id: "detail", label: "描述", type: "textarea", from: "detail" },
+      { id: "owner", label: "负责人", type: "text", required: true, from: "owner" }, { id: "due", label: "截止", type: "date", from: "due" },
+      { id: "priority", label: "优先级", type: "choice", options: [{ value: "P1", label: "高" }, { value: "P2", label: "普通" }], default: "P2" },
+    ] },
     async read(ctx, key) { await signedIn(ctx, [key]); return state("stories", key); },
     async readMany(ctx, keys) {
       await signedIn(ctx, keys);
@@ -43,11 +86,15 @@ export default function register(api) {
   });
   api.object({
     kind: "build", label: "开发单", match: match("builds"), statuses: { open: "开发中", merged: "已合并" }, final: ["merged"],
+    create: { tool: "demoflow_build_create", find: find("builds"), fields: [
+      { id: "title", label: "标题", type: "text", required: true, from: "title" }, { id: "branch", label: "分支", type: "text", required: true, from: "branch" },
+      { id: "story", label: "需求单", type: "text", required: true, from: "object:story" },
+    ] },
     async read(ctx, key) { await signedIn(ctx, [key]); return state("builds", key); },
   });
   api.object({
     kind: "release", label: "发布单", match: match("releases"), poll: { minutes: 5 },
-    statuses: { open: "发布中", released: "已发布", rolledback: "已回滚" }, final: ["released", "rolledback"],
+    statuses: { open: "发布中", released: "已发布", rolledback: "已回滚" }, final: ["released", "rolledback"], shipped: ["released"],
     async read(ctx, key) { await signedIn(ctx, [key]); return state("releases", key); },
     async workflow() { return RELEASE; },
   });

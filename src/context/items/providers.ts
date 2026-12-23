@@ -137,6 +137,10 @@ function sameInSpace(app: App, t: Target, key: string) {
     t.provider, key, t.space_id, t.scope === "space" ? 0 : 1)?.item_id;
 }
 
+/** 这张单子是替人建的、挂在这个空间的哪件事项上；个人订阅只认他自己的事项。已经跟着别的单子的事项不算。 */
+const madeFor = (app: App, t: Target, kind: string, key: string) => one<{ id: string }>(app.db, `select i.id from item_tickets m join flow_objects o on o.id=m.object_id join items i on i.id=m.item_id
+  where m.state='made' and o.kind=? and o.key=? and i.space_id=? and (?='space' or i.user_id=?) and not exists(select 1 from external_item_links l where l.item_id=i.id)`, kind, key, t.space_id, t.scope, t.user_id)?.id;
+
 /** `match`：团队订阅按它把外部负责人对应到成员；个人订阅没有，事项都归订阅的人。 */
 function applyExternal(app: App, t: Target, def: ItemProvider, ext: ExternalItem, match: Matcher | null) {
   let link = externalLink(app, t, ext.key);
@@ -147,6 +151,8 @@ function applyExternal(app: App, t: Target, def: ItemProvider, ext: ExternalItem
     if (def.object) for (const h of extensions("importedObject")) h(app, { itemId, kind: `${pluginOf(t.provider)}:${def.object}`, key: ext.key, title: ext.title, link: ext.url });
     return itemId;
   };
+  const insertLink = (itemId: string) => run(app.db, `insert into external_item_links(item_id,target_id,provider,home_space,subjects,external_key,snapshot,synced_at,revision)
+      values(?,?,?,?,?,?,?,?,?)`, itemId, t.id, t.provider, homeOf(t), t.subjects, ext.key, snapshot, now(), ext.revision ?? null);
   if (!link) {
     const same = sameInSpace(app, t, ext.key);
     if (same && t.scope !== "space") return;
@@ -157,6 +163,12 @@ function applyExternal(app: App, t: Target, def: ItemProvider, ext: ExternalItem
       link = externalLink(app, t, ext.key);
     }
   }
+  // omem 替人建的那张（loops/flows/requests/tickets.ts）已经挂在它的事项上，接着跟那一件，不另建。
+  const made = !link && def.object ? madeFor(app, t, `${pluginOf(t.provider)}:${def.object}`, ext.key) : undefined;
+  if (!link && made) {
+    insertLink(made);
+    return followed(made);
+  }
   if (!link) {
     const owner = match ? ownerOf(app, match, ext, t.user_id) : { userId: t.user_id, unmatched: false };
     const item = upsertItem(app, undefined, {
@@ -164,8 +176,7 @@ function applyExternal(app: App, t: Target, def: ItemProvider, ext: ExternalItem
       status: t.import_mode === "candidate" ? "candidate" : status, detail: externalDetail(ext, owner.unmatched), providerUrl: ext.url,
       note: `从「${def.label}」导入「${ext.title}」（${ext.key}） ${ext.url}`,
     });
-    run(app.db, `insert into external_item_links(item_id,target_id,provider,home_space,subjects,external_key,snapshot,synced_at,revision)
-      values(?,?,?,?,?,?,?,?,?)`, item.id, t.id, t.provider, homeOf(t), t.subjects, ext.key, snapshot, now(), ext.revision ?? null);
+    insertLink(item.id);
     return followed(item.id);
   }
   const prev: ExternalItem = JSON.parse(link.snapshot);

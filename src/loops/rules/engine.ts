@@ -288,7 +288,7 @@ async function consider(app: App, rule: Rule, e: RuleEvent, code?: Decision) {
  * A waiting rule's time is up (run kind rule-fire). With `later`, a delay in the rule's actions passed:
  * the actions after it run now, as they were when it fired.
  */
-export async function fireAfterWait(app: App, ruleId: string, key: string, e: RuleEvent, later?: { actions: Rule["actions"]; reason?: string; discussion?: string; outputs?: import("./probes/probes.ts").StepOutput[] }, waiting?: Run) {
+export async function fireAfterWait(app: App, ruleId: string, key: string, e: RuleEvent, later?: { actions: Rule["actions"]; reason?: string; discussion?: string; outputs?: import("./probes/probes.ts").StepOutput[]; items?: string[] }, waiting?: Run) {
   if (!rulesEnabled()) return { summary: "规则模块已关闭，没有执行" };
   const rule = listRules(app, { enabledOnly: true }).find((r) => r.id === ruleId);
   if (!rule) {
@@ -297,7 +297,7 @@ export async function fireAfterWait(app: App, ruleId: string, key: string, e: Ru
   }
   ruleAccount(app, rule, waiting);
   if (!later) return { summary: await act(app, rule, e, key) };
-  const results = await runActions(app, rule, e, later.reason ?? "", { discussion: later.discussion, outputs: later.outputs }, later.actions);
+  const results = await runActions(app, rule, e, later.reason ?? "", { discussion: later.discussion, outputs: later.outputs, items: later.items }, later.actions);
   recordBrowserWatchResult(app, e, { status: "processed", matched: true, reason: later.reason ?? "延时到了" }, rule.id, results);
   recordFiring(app, { ruleId: rule.id, eventKey: `${key}#later`, summary: eventSummary(e), judgedBy: "code", reason: "延时到了，接着做后面的动作", results }, { skipped: true });
   return { summary: results.map((r) => `${r.action}：${r.detail}`).join("；") };

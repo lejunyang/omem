@@ -42,7 +42,8 @@ const carrier = z.union([
   z.object({ runner: providerId, with: providerParams }).strict(),
   z.object({ run: z.object({ agent: slug.optional(), skill: slug.optional(), local: z.boolean().optional().describe("这一段需要本机工作区或本机命令") }).strict() }).strict(),
   z.object({ object: z.enum(["trials", "fixes"]), agent: slug.optional(), skill: slug.optional() }).strict(),
-  z.object({ object: objectName }).strict(),
+  /** `create`：轮到时还没有挂上，就替人建一张（requests/tickets.ts）；不写就等人挂。 */
+  z.object({ object: objectName, create: z.literal(true).optional() }).strict(),
   personRef,
   roleRef,
   z.enum(["owner", "wait"]),
@@ -82,6 +83,8 @@ export const flowSchema = z.object({
         if (status !== "updated" && !Object.hasOwn(def.statuses, status)) ctx.addIssue({ code: "custom", path: ["stages", i, "done", "status"], message: `${def.label}没有这种状态：${status}` });
       }
     }
+    if (typeof s.by === "object" && "create" in s.by && s.by.create && !(s.by.object.includes(":") && (!pluginObjectKind(s.by.object) || pluginObjectKind(s.by.object)!.create)))
+      ctx.addIssue({ code: "custom", path: ["stages", i, "by", "create"], message: `${objectWords(s.by.object)}不能替人建：只有插件写了 create 的对象可以` });
     if (seen.has(s.id)) ctx.addIssue({ code: "custom", path: ["stages", i, "id"], message: "阶段 id 不能重复" });
     for (const n of s.needs ?? []) if (!seen.has(n)) ctx.addIssue({ code: "custom", path: ["stages", i, "needs"], message: `前提 ${n} 必须是列表中更早的阶段` });
     seen.add(s.id);
@@ -105,6 +108,7 @@ const OBJECT_NAMES: Record<string, string> = { design: "方案", "code-work": "�
 const objectWords = (kind: string) => pluginObjectKind(kind)?.label ?? OBJECT_NAMES[kind] ?? kind;
 // `updated` is reserved: the object's revision moved (a new commit, a new comment) while its status stayed.
 const statusWords = (kind: string, status: string) => status === "updated" ? "有更新" : pluginObjectKind(kind)?.statuses[status] ?? status;
+export const creates = (s: Pick<FlowStage, "by">) => typeof s.by === "object" && "create" in s.by && !!s.by.create;
 const bare = (s: string) => s.replace(/[。！？\s]+$/, "");
 const aiWords = (ai: FlowStage["ai"]) => typeof ai === "object" ? `用 ${[ai.profile, ai.model, ai.effort].filter(Boolean).join(" · ")}` : ai === "strong" ? "用好的模型" : ai === "cheap" ? "用省的模型" : ai === "standard" ? "用中档的模型" : "用默认的模型";
 export function describeFlow(f: FlowDefinition) {
@@ -128,7 +132,7 @@ export function describeStage(s: FlowStage, person: (ref: string) => string = pl
   const doer = byPerson(s), starter = gatePerson(s);
   const who = doer ? person(doer) : "";
   return {
-    carrier: typeof s.by === "object" && "runner" in s.by ? `这个阶段会由插件 ${s.by.runner} 执行：${stageRunners.get(s.by.runner)?.def.describe ?? "运行器已停用"}` : fixes ? "逐条改缺陷，评审通过后重跑" : typeof s.by === "object" && "object" in s.by && s.by.object === "trials" ? "按确认的方向逐个去试" : s.by === "owner" ? "你来做" : doer ? `${who}来做` : s.by === "wait" ? "只等进展" : object ? `跟着${object}走` : `${!run?.agent || run.agent === "assistant" ? "助手来做" : `交给 ${run.agent}`}${run?.skill ? `，用技能 ${run.skill}` : ""}`,
+    carrier: typeof s.by === "object" && "runner" in s.by ? `这个阶段会由插件 ${s.by.runner} 执行：${stageRunners.get(s.by.runner)?.def.describe ?? "运行器已停用"}` : fixes ? "逐条改缺陷，评审通过后重跑" : typeof s.by === "object" && "object" in s.by && s.by.object === "trials" ? "按确认的方向逐个去试" : s.by === "owner" ? "你来做" : doer ? `${who}来做` : s.by === "wait" ? "只等进展" : object ? creates(s) ? `替人建一张${object}，建好跟着它走` : `跟着${object}走` : `${!run?.agent || run.agent === "assistant" ? "助手来做" : `交给 ${run.agent}`}${run?.skill ? `，用技能 ${run.skill}` : ""}`,
     gate: starter ? `开始前先问${person(starter)}，${person(starter)}点了才开始` : s.gate === "confirm" ? "开始前先问你" : ordinaryOwnerTurn(s) ? "轮到时记入事项进展" : s.by === "owner" ? "轮到就来找你" : doer ? `轮到就发卡片给${who}` : s.by === "wait" ? "轮到就开始等" : "轮到就自己开始",
     done: typeof s.done === "object" ? "signal" in s.done ? s.done.signal === "git.pushed" ? `改动推到远端就算做完（${doer ? `${who}或你` : "你"}也可以自己点做完）` : s.done.signal === "git.merged" ? "改动合进目标分支就算做完" : (flowSignals.get(s.done.signal)?.def.describe ?? "等的信号现在没人能判断") + `（${doer ? `${who}或你` : "你"}也可以自己点做完）` : `${objectWords(s.done.object)}到了 ${[s.done.status].flat().map((status) => statusWords(typeof s.done === "object" && "object" in s.done ? s.done.object : "", status)).join(" / ")} 算做完` : s.done === "confirm" ? doer ? `${who}说做完了还要你点头` : "做完要你点头" : s.done ? bare(s.done) : fixes ? "改完并重跑或预算用满就算做完" : trials ? "队列做完或本轮预算用满就算做完" : object ? `${object}完成就算做完` : s.by === "owner" ? "助手核实完成后记下，不用回来点" : doer ? `${who}说做完了就算做完` : "交了结果就算做完",
     when: s.when ? `只在需要时做：${bare(s.when)}` : "",

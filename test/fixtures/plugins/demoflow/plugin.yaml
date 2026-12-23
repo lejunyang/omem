@@ -1,4 +1,4 @@
 id: demoflow
 name: 示例交付
-description: 测试用的假系统：需求系统（两套流程）和发布系统，内容在插件数据目录的 system.json 里
-permissions: { credential: true, itemProvider: true }
+description: 测试用的假系统：需求系统（两套流程）和发布系统，内容在插件数据目录的 system.json 里，能建需求单和开发单
+permissions: { credential: true, itemProvider: true, write: true }

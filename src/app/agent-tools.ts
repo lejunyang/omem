@@ -25,6 +25,7 @@ import {
   registerAttachObjectTool, registerFlowTools, registerSubmitItemStepTool, registerFlowStartTool,
   registerChangeFlowStepTool, registerReadFlowObjectTool, registerReadFlowReviewsTool, registerAskMemberProgressTool,
 } from "../loops/flows/tools/objects.ts";
+import { registerProposeRequestTool } from "../loops/flows/tools/requests.ts";
 import { registerNoteItemChangeTool, registerFlowStageTools, registerSubmitFlowReconcileTool } from "./tools/flows.ts";
 import { registerMeetingOutcomesTool } from "../loops/improve/tools/meetings.ts";
 import { registerItemUpdateTool, registerReadItemTool } from "./tools/items.ts";
@@ -104,6 +105,7 @@ function registerBuiltInTools() {
   registerMeetingOutcomesTool();
   // 线的三个工具由工作线模块登记（src/app/module-code.ts）。
   registerFlowStartTool();
+  registerProposeRequestTool();
   registerFlowStageTools();
   registerChangeFlowStepTool();
   registerReadFlowObjectTool();

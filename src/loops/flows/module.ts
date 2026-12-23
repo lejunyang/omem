@@ -11,7 +11,7 @@ declare module "../../kernel/identity/capabilities.ts" {
 }
 declare module "../../kernel/agent/run/run-kinds.ts" {
   interface ModuleRunKinds {
-    "flow-stage": true; "flow-runner": true; "flow-reconcile": true; "flow-blocker-check": true; "flow-review": true;
+    "flow-stage": true; "flow-runner": true; "flows-request": true; "flow-reconcile": true; "flow-blocker-check": true; "flow-review": true;
   }
 }
 
@@ -69,6 +69,7 @@ export const flowsModule: ModuleManifest = {
   roles: [{ name: "flow-reconcile", file: new URL("./roles/flow-reconcile.md", import.meta.url), group: "work" }],
   runKinds: {
     "flow-stage": async ctx => (await import("./engine.ts")).runFlowStage(ctx),
+    "flows-request": async ctx => (await import("./requests/tickets.ts")).runRequestWork(ctx),
     "flow-runner": async ctx => (await import("./plugins/runner.ts")).runPluginStage(ctx),
     "flow-reconcile": async ctx => (await import("./reconcile.ts")).runFlowReconcile(ctx),
     "flow-blocker-check": async ctx => (await import("./blocker-review.ts")).runFlowBlockerCheck(ctx),
@@ -80,11 +81,13 @@ export const flowsModule: ModuleManifest = {
     async run(app) {
       if (!(await import("../../kernel/modules/context-state.ts")).consumerActive("flows.engine")) return;
       await (await import("./plugins/objects.ts")).pollObjects(app).catch(e => console.warn("[omem] 读取外部对象失败", e));
+      // 替人建的单子：有了分支的、上次断在半路的，接着建。
+      (await import("./requests/tickets.ts")).sweepTickets(app);
       // 单子变了、绑了新群的，机器人当轮去看要不要进。
       await (await import("../../context/items/tracking/groups/join.ts")).joinRound(app).catch(e => console.warn("[omem] 需求群没有看完", e));
     },
   }],
-  askHandlers: ["flow-stage", "flow-plugin-gate", "flow-save", "flow-reconcile-step"],
+  askHandlers: ["flow-stage", "flow-plugin-gate", "flow-save", "flow-reconcile-step", "request-accept", "request-ticket", "request-flow", "request-tell", "request-finish"],
   // 本地试验仍用 study-trial；与某一轮阶段绑定的旧队列也不能在流程关闭后跑。
   runInputKeys: ["flowStartedAt"],
   consumers: consumers.filter(c => c.id.startsWith("flow-") || c.id === "flows.engine"),

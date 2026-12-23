@@ -46,13 +46,14 @@ export function confirmRule(app: App, rule: Rule, runId: string | null, ownerCon
   if (rule.enabled || !ruleVisible(rule, ruleScope(app, userId))) return null;
   const actions = rule.actions.map(a => a.type === "agent"
     ? `${a.firstLook ? "先帮你回复，要深查再" : ""}交给 ${a.spec ?? "assistant"}${a.handover ? (a.handover !== true && a.handover.thread === "continue" ? "（成员在场时接着访客会话处理）" : "（新开会话接手访客提问）") : ""}${a.task ? `：${a.task}` : ""}（${a.reply === "auto" ? "直接回复" : a.reply === "draft" ? "回复先确认" : a.reply === "silent" ? "静默排查" : "只告诉本人"}）`
+    : a.type === "create-item" ? `建一件事项${a.title ? `「${a.title}」` : ""}${a.owner ? `，归${a.owner}` : ""}` : a.type === "start-flow" ? `按流程 ${a.flow} 开始`
     : a.type === "guest" ? `由访客档案「${a.spec}」回答`
     : ({ notify: "通知本人", capture: "优先采集", watch: "持续监听", context: `交给关注「${a.type === "context" ? getContext(app, a.context)?.name ?? a.context : ""}」`, "invite-bot": "拉机器人进群", forward: `转发到「${a.type === "forward" ? a.to.name || a.to.chatId : ""}」`, "meeting-bot": "拉机器人入会", wake: "唤醒", delay: "延时", check: "模型判断", script: "执行脚本", probe: `预查「${a.type === "probe" ? a.name : ""}」`, "wait-message": `等「${a.type === "wait-message" ? a.name || a.chatId : ""}」的新消息` })[a.type]);
   return createAsk(app, {
     runId, conversationId: ownerConversation, userId,
     question: [
       `规则「${rule.name}」已保存，是否启用？`, rule.description,
-      `触发：${({ message: "新消息", "chat-new": "第一次看到的群", "member-added": "有人进群", meeting: "本人加入会议", doc: "文档变化", object: `对象${(rule.trigger.objectChanges ?? ["status"]).map((c) => c === "updated" ? "有更新" : "状态变化").join(" / ")}${rule.trigger.objectKind ? `（${rule.trigger.objectKind}${rule.trigger.objectStatuses?.length ? ` → ${rule.trigger.objectStatuses.join(" / ")}` : ""}）` : ""}`, omem: `omem 里发生的事（${(rule.trigger.omemTypes ?? []).map((t) => OMEM_TYPE_LABEL[t]).join("、")}）`, schedule: `定时 ${rule.trigger.cron ?? ""}` })[rule.trigger.event]}`,
+      `触发：${({ message: "新消息", "chat-new": "第一次看到的群", "member-added": "有人进群", meeting: "本人加入会议", doc: "文档变化", object: `对象${(rule.trigger.objectChanges ?? ["status"]).map((c) => c === "updated" ? "有更新" : c === "new" ? "新单子进来" : "状态变化").join(" / ")}${rule.trigger.objectKind ? `（${rule.trigger.objectKind}${rule.trigger.objectStatuses?.length ? ` → ${rule.trigger.objectStatuses.join(" / ")}` : ""}）` : ""}`, omem: `omem 里发生的事（${(rule.trigger.omemTypes ?? []).map((t) => OMEM_TYPE_LABEL[t]).join("、")}）`, schedule: `定时 ${rule.trigger.cron ?? ""}` })[rule.trigger.event]}`,
       `条件：${describe(rule.conditions)}`,
       `判断：${({ code: "按条件", ai: "交给 AI", "code+ai": "条件命中后由 AI 确认" })[rule.judge]}`,
       `动作：${actions.join("；")}`,

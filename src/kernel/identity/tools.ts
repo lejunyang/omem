@@ -54,7 +54,7 @@ const toolCapabilities: Record<string, ToolCapability> = {
   write_file: "sources.edit", save_note: "sources.edit", import_url: "sources.edit", annotate_source: "sources.edit", set_source_attention: "sources.edit",
   describe_source: "sources.edit", review_notes: "sources.edit",
   supervise_report: "items.operate",
-  attach_object: "items.edit", note_item_change: "items.edit", submit_item_step: "items.edit",
+  attach_object: "items.edit", propose_request: "items.edit", note_item_change: "items.edit", submit_item_step: "items.edit",
   list_memory_folders: "memories.view", remember: "memory.write", supersede: "memory.write", forget: "memory.write",
   review_memories: "memory.write", organize_memories: "memory.write",
   write_page: "wiki.write", correct_page: "wiki.write", move_page: "wiki.write", confirm_page: "wiki.write", generate_wiki: "wiki.write", answer_wiki_question: "wiki.write",
