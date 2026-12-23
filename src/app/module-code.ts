@@ -23,6 +23,8 @@ import "../loops/flows/ports/item-heartbeat.ts";
 import "../loops/flows/ports/imported-objects.ts";
 import "../loops/flows/requests/asks.ts";
 import { flowExistsFor } from "../loops/flows/definitions.ts";
+import { flowsUsed } from "../loops/flows/team/habits.ts";
+import { flowTemplateProposalKind } from "../loops/flows/team/template-proposal.ts";
 import { itemsFollowing } from "../loops/flows/follow/sources.ts";
 import { watchContext } from "../loops/chat/owner-now.ts";
 import { listenReason } from "../loops/intake/listen.ts";
@@ -83,6 +85,7 @@ import { captureSentenceProposalKind } from "../adapters/channels/lark/personal/
 import { wikiPromotionProposalKind } from "../context/wiki/proposals/provider.ts";
 import { distillNominationProposalKind } from "../context/wiki/distill/proposal-provider.ts";
 import { trackingStandardProposalKind } from "../context/items/tracking/signals/dispute.ts";
+import { trackingTuneProposalKind } from "../context/items/tracking/effects/tune.ts";
 import { lineBreakdownProposalKind } from "../context/items/tracking/breakdown/proposal.ts";
 
 extend("agent", "sandboxAssets", async (app, scope) => {
@@ -98,6 +101,7 @@ extend("lines", "groupAnswers", {
 // 追加材料排队时，同步问各环节这个人正在跟什么。
 extend("items", "ingestItemsFollowing", itemsFollowing);
 extend("flows", "tierFlowExists", flowExistsFor);
+extend("flows", "flowsUsed", flowsUsed);
 extend("flows", "beginFlow", async (...args) => (await import("../loops/flows/requests/begin.ts")).beginFlow(...args));
 extend("flows", "tierChanged", (app, itemId) => void import("../loops/flows/team/grade.ts").then((m) => m.followTier(app, itemId)).catch((e) => console.warn(`[omem] 事项 ${itemId} 的流程没有跟着级别变：${(e as Error).message}`)));
 extend("flows", "waitsOver", (app, itemId) => void import("../loops/flows/team/start-asks.ts").then((m) => m.startByTier(app, itemId)).catch((e) => console.warn(`[omem] 事项 ${itemId} 等的都做完了，流程没有开始：${(e as Error).message}`)));
@@ -134,5 +138,7 @@ registerProposalKind("wiki", distillNominationProposalKind);
 registerProposalKind("wiki", wikiOutlineProposalKind);
 // 团队跟踪（src/context/items/tracking/module.ts）：说“不对”攒够了，提议改提醒的标准。
 registerProposalKind("tracking", trackingStandardProposalKind);
+registerProposalKind("tracking", trackingTuneProposalKind);
 registerProposalKind("tracking", lineBreakdownProposalKind);
 registerProposalKind("lark", captureSentenceProposalKind);
+registerProposalKind("flows", flowTemplateProposalKind);

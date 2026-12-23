@@ -47,6 +47,11 @@ export function keptFacts(app: App, spaceId: string, now: Date, only = ""): Map<
   }));
 }
 
+/** 一个空间的事项从 `since` 起每次有新进展是什么时候，先后排好，复盘用（../effects/）。算不算进展和上面 `moved` 是同一个口径，改时一起改。 */
+export const progressSince = (app: App, spaceId: string, since: string) => all<{ item_id: string; at: string }>(app.db, `select e.item_id, e.at from item_events e join items i on i.id=e.item_id
+  where i.space_id=? and e.at>=? and e.kind not in ('auto','reminded','reminder-failed','expiry-review') and e.actor not in ('host','system') and (e.actor in ('user','owner','person') or e.source_refs <> '[]')
+  union all select c.item_id, c.at from item_changes c join items i on i.id=c.item_id where i.space_id=? and c.at>=? and c.origin='member' order by 2`, spaceId, since, spaceId, since);
+
 /** 团队标准看的一件需求。`stages` 是现在的阶段，各带自己算得出的那几样；没有阶段的单子只看整件的。 */
 export type Facts = { row: OverviewRow; kept: Kept; basis: ObjectLine[]; line: Person | null; blockers: string[]; values: Values; stages: { stage: StageView; values: Values }[]; today: string };
 const person = (app: App, userId: string): Person => ({ id: userId, name: nameForOthers(app, userId), userId });

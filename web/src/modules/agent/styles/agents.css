@@ -266,3 +266,5 @@
   color: var(--warn);
   font-size: 12px;
 }
+/* 这个角色的运行算哪一类: the line and the link to its rule. */
+.role-scope { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 10px; }

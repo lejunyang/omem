@@ -32,7 +32,7 @@ function ownerTurn(app: ReturnType<typeof testApp>, scope: Partial<ToolContext> 
   return { app, runId: task.id, spaceId: "personal", spaces: null, tools: null, actor: "agent", userId: "owner", role: "assistant", ...scope };
 }
 
-/** A member with 改规则 (or without), editor of project-a only, talking to the assistant in his own personal space. */
+/** A member with 改所有规则 (or without), editor of project-a only, talking to the assistant in his own personal space. */
 function memberTurn(app: ReturnType<typeof testApp>, opts: { rulesEdit?: boolean; id?: string } = {}) {
   const id = opts.id ?? "xiaowang";
   createUser(app, { id, name: "小王" });
@@ -97,7 +97,7 @@ describe("save_rule 指定空间", () => {
 });
 
 describe("成员让助手建规则", () => {
-  it("有“改规则”的成员在他能访问的业务空间建成，未启用，确认卡片只发给系统主人", async () => {
+  it("有“改所有规则”的成员在他能访问的业务空间建成，未启用，确认卡片只发给系统主人", async () => {
     const app = fixture();
     const { id, ctx } = memberTurn(app);
     const out = await callTool(ctx, "save_rule", { description: "退款群里有人提到退款就通知", name: "成员的提醒", space: "project-a", enabled: true, rule: notice });
@@ -144,12 +144,12 @@ describe("成员让助手建规则", () => {
     expect(listRules(app)).toHaveLength(1);
   });
 
-  it("没有“改规则”的成员被拒，说清去 设置 → 成员 开", async () => {
+  it("没有“改所有规则”的成员被拒，说清去 设置 → 成员 开", async () => {
     const app = fixture();
     const { ctx } = memberTurn(app, { rulesEdit: false });
     const out = await callTool(ctx, "save_rule", { description: "x", name: "无权", space: "project-a", rule: notice });
     expect(out.isError).toBe(true);
-    expect(out.text).toMatch(/没有这项权限：要.+在 设置 → 成员 打开“改规则”/);
+    expect(out.text).toMatch(/没有这项权限：要.+在 设置 → 成员 打开“改所有规则”/);
     expect(listRules(app)).toHaveLength(0);
   });
 
@@ -234,13 +234,13 @@ describe("列规则和网页保存", () => {
     expect(all).toContain(global.id);
   });
 
-  it("list_rules：有“改规则”的成员也只看得到他能访问的空间里的规则", async () => {
+  it("list_rules：有“改所有规则”的成员也只看得到他能访问的空间里的规则", async () => {
     const app = fixture();
     const inA = saveRule(app, { name: "退款改造的提醒", description: "a", ...notice, spaceId: "project-a" } as never);
     const inB = saveRule(app, { name: "示例商城的提醒", description: "b", ...notice, spaceId: "project-b" } as never);
     const { id, ctx } = memberTurn(app);
-    // 看规则 is its own switch: 改规则 alone does not list them.
-    expect((await callTool(ctx, "list_rules", { space: "all" })).text).toContain("看规则");
+    // 看所有规则 is its own switch: 改所有规则 alone does not list them.
+    expect((await callTool(ctx, "list_rules", { space: "all" })).text).toContain("看所有规则");
     run(app.db, "insert into member_capability_overrides(user_id,capability,scope_kind,scope_id,effect,created_at,created_by,updated_at) values(?,'rules.view','global','','allow',current_timestamp,'owner',current_timestamp)", id);
     const all = (await callTool(ctx, "list_rules", { space: "all" })).text;
     expect(all).toContain(inA.id);

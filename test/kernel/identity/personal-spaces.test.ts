@@ -69,12 +69,14 @@ describe("personal space visibility", async () => {
 
   it("separates instance administration from grants on other personal spaces", async () => {
     expect(can(app, "owner", "users.manage")).toBe(true);
-    for (const perm of ["space.read", "source.write", "memory.write", "wiki.write", "runs.read", "space.manage"] as const) {
+    for (const perm of ["space.read", "source.write", "memory.write", "wiki.write", "capture.route", "space.manage"] as const) {
       expect(can(app, "owner", perm, personal)).toBe(false);
       expect(spacesWith(app, "owner", perm)).not.toContain(personal);
       expect(can(app, "owner", perm, "personal")).toBe(true);
       expect(can(app, "owner", perm, team)).toBe(true);
     }
+    expect(can(app, "owner", "runs.view", personal)).toBe(false);
+    expect(can(app, "owner", "runs.view", team)).toBe(true);
     expect(can(app, member, "space.manage", personal)).toBe(true);
     expect(accessibleSpaces(app, member)).not.toContain("personal");
     expect(scopeFor(app, "owner", [personal, team])).toEqual([team]);

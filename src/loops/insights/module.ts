@@ -14,8 +14,8 @@ export const insightsModule: ModuleManifest = {
   label: "洞察",
   description: "数据页“omem 自己”的统计，和每天早上的“学到了什么”",
   capabilities: {
-    "insights.all.view": ["global", "查看全员运行统计", "查看全员及分成员的运行次数和 token 汇总，不授予查看他人的运行、对话或材料的权限", { explicitOnly: true }],
-    "insights.team.view": ["global", "查看团队总用量", "只看全员合计的运行次数、token、模型和场景汇总，不含分成员名单，也不能按角色筛选", { explicitOnly: true }],
+    "insights.all.view": ["global", "看每个成员的用量", "看全员合计，加上每个人的运行次数、Token 和模型汇总。看不到别人具体的运行、对话和材料。", { explicitOnly: true }],
+    "insights.team.view": ["global", "看团队总用量", "只看全员合计的运行次数、Token 和模型汇总，看不到每个人各用了多少。", { explicitOnly: true }],
   },
   toolGroups: [{ id: "usage", capability: "ask.send", label: "omem 运行用量（不含明细）", doc: "data", tools: ["read_usage_stats"] }],
   adopts: { schedules: ["learning-digest"] },

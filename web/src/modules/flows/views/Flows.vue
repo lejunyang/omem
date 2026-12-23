@@ -11,6 +11,7 @@ import FlowCopy from "../components/FlowCopy.vue";
 import FlowSource from "../components/FlowSource.vue";
 import FlowStageHooks from "../components/FlowStageHooks.vue";
 import FlowTabs from "../components/FlowTabs.vue";
+import FlowTimes from "../components/FlowTimes.vue";
 import Icon from "../../../ui/Icon.vue";
 import Skeleton from "../../../ui/Skeleton.vue";
 import UiSelect from "../../../ui/UiSelect.vue";
@@ -387,6 +388,7 @@ onBeforeUnmount(() => { ++validationSeq; ++listSeq; clearTimeout(timer); window.
             </ol>
             <p v-if="shown?.repeatDescription && !reading?.problem" class="small note">一轮一轮转：{{ shown.repeatDescription }}。</p>
             <p v-if="shown?.stages && !reading?.problem" class="muted small note">没有人参与的情况下连着自己开始了几段，下一段会先问你一声；这个数在 设置 → 推进工作 → 自动推进 里改。</p>
+            <FlowTimes v-if="selected && current?.definition && !changed" :id="selected" />
             <button v-if="!showSource" type="button" class="btn ghost sm source-toggle" @click="showSource = true"><Icon name="code" :size="14" />查看定义（YAML）</button>
           </section>
 

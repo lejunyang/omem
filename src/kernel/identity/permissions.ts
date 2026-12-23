@@ -19,33 +19,57 @@ import { HttpError, json, now, slugify } from "../../core/util.ts";
  * `code.delegate` is both: a space role gives it for that space and the repositories under it, a global
  * role in every space its holder can read. Asked without a space it means the global one, which picking
  * directories on this machine still takes.
+ *
+ * A name says what the permission does by itself; where it stops is in `PERM_HINTS`, shown as a tooltip.
  */
 export const GLOBAL_PERMS = {
-  "users.manage": "管理用户、角色、邀请和批准",
-  "settings.manage": "改渠道、AI 后端和系统设置",
-  "peers.manage": "设备配对、对外共享和订阅",
-  "agents.manage": "改 Agent 档案、技能、规则和定时任务",
+  "users.manage": "管理成员和看改动记录",
+  "settings.manage": "管理设置",
+  "agents.manage": "管理助手",
   "spaces.create": "新建空间",
-  "runs.read.all": "看所有人的运行",
-  "code.delegate": "交办编码和评审（所有能进的空间，在宿主机上跑命令），把本机目录或仓库关联到空间",
-  "desktop.control": "操作桌面（不是本人时只能开自己的浏览器）",
+  "runs.read.all": "管所有人的运行",
+  "code.delegate": "交办编码（在本机跑）",
+  "desktop.control": "录制远程操作",
   "share.external": "生成对外分享链接",
-  "connector.use": "连接第三方平台（飞书等）",
-  "tools.external": "在自己的电脑上用 omem 工具（omem tool、omem mcp 连远程地址）",
+  "connector.use": "连接飞书等平台",
+  "tools.external": "在自己的电脑上用 omem 工具",
 } as const;
 export const SPACE_PERMS = {
-  "space.read": "检索，读材料、Wiki、记忆、事项",
-  "source.write": "导入、移动、定级、标注材料",
-  "memory.write": "写记忆和事项",
-  "wiki.write": "写页面、整理 Wiki",
-  "capture.route": "把聊天和文档的采集指到这个空间",
-  "runs.read": "看这个空间里别人的运行",
-  "code.delegate": "交办编码：在这个空间和它下面的仓库里让 AI 写代码、评审（全程在沙箱里）",
-  "space.manage": "成员、空间设置、空间关联",
+  "space.read": "阅读空间",
+  "source.write": "导入和整理材料",
+  "memory.write": "写记忆、事项和方案",
+  "wiki.write": "写知识页",
+  "capture.route": "把采集归到空间",
+  "code.delegate": "交办编码（在沙箱里跑）",
+  "space.manage": "管理空间",
 } as const;
 export type GlobalPerm = keyof typeof GLOBAL_PERMS;
 export type SpacePerm = keyof typeof SPACE_PERMS;
 export type Perm = GlobalPerm | SpacePerm;
+/** 交办编码 differs by where it is held, so each scope has its own words. */
+export const PERM_HINTS: { global: Record<GlobalPerm, string>; space: Record<SpacePerm, string> } = {
+  global: {
+    "users.manage": "除了管理成员，还能看谁改了角色、成员、身份、邀请和分享。",
+    "settings.manage": "看和改 AI、渠道、知识、系统四个区域的设置，管理飞书知识库的采集。登录、密钥、设备配对等只有主人能改。",
+    "agents.manage": "改 Agent 档案、技能、所有规则和定时任务，决定别人提的技能改动。",
+    "spaces.create": "新建空间，建好后自己是这个空间的“管理”。",
+    "runs.read.all": "在“看别人的运行”之上，还能停止、重试别人的运行，删除它的产物，并且看得到不属于任何空间的运行。",
+    "code.delegate": "在能进的所有空间里交办编码和评审，命令直接在运行 omem 的机器上跑；还能把本机目录或仓库关联到空间。",
+    "desktop.control": "录自己的远程浏览器会话，让助手整理成技能；开自己的远程浏览器也包括在内。桌面只有主人能开。",
+    "share.external": "把内容做成链接，发给没有账号的人看。",
+    "connector.use": "用自己的账号连接第三方平台，助手以他的身份读写那边的内容，事项可以和平台同步。",
+    "tools.external": "在自己的电脑上登录 omem 命令行，或让别的 AI 工具连过来（omem tool、omem mcp）。",
+  },
+  space: {
+    "space.read": "检索和阅读空间里的内容，其他空间权限都要先有它。别人的事项、工作线和运行不在内，要另外给。",
+    "source.write": "导入、移动、定级和标注材料。",
+    "memory.write": "记下和更正记忆，新建和更新自己的事项，写需求和方案，推进自己的流程，维护工作指标。",
+    "wiki.write": "新建、修改和整理 Wiki 页面，处理待核对的问题。",
+    "capture.route": "把自己采集的聊天和文档归到这个空间。",
+    "code.delegate": "让 AI 在这个空间和它下面的仓库里写代码、评审，全程在沙箱里跑。",
+    "space.manage": "改空间的成员、设置和关联的空间，决定谁能看受限材料。",
+  },
+};
 const SPACE_LIST = Object.keys(SPACE_PERMS) as SpacePerm[];
 const everySpace = (perms: SpacePerm[]) => perms.map((p) => `${p}@*`);
 
@@ -68,8 +92,8 @@ export const BUILTIN_ROLES: Role[] = [
   { id: "observer", name: "网页只读观察者", scope: "global", builtin: true, description: "阅读获准空间的工作并提问", permissions: ["tools.external"] },
   { id: "reader", name: "只读", scope: "space", builtin: true, description: "检索和阅读", permissions: ["space.read"] },
   { id: "contributor", name: "贡献者", scope: "space", builtin: true, description: "只读 + 导入材料、写记忆和事项", permissions: ["space.read", "source.write", "memory.write"] },
-  { id: "editor", name: "编辑", scope: "space", builtin: true, description: "贡献者 + 写 Wiki、采集进来、看别人的运行、交办编码", permissions: ["space.read", "source.write", "memory.write", "wiki.write", "capture.route", "runs.read", "code.delegate"] },
-  { id: "manager", name: "管理", scope: "space", builtin: true, description: "编辑 + 成员和空间设置", permissions: [...SPACE_LIST] },
+  { id: "editor", name: "编辑", scope: "space", builtin: true, description: "贡献者 + 写 Wiki、采集进来、看别人的运行、交办编码", permissions: ["space.read", "source.write", "memory.write", "wiki.write", "capture.route", "runs.view", "code.delegate"] },
+  { id: "manager", name: "管理", scope: "space", builtin: true, description: "编辑 + 成员和空间设置", permissions: [...SPACE_LIST, "runs.view"] },
 ];
 const BUILTIN = new Map(BUILTIN_ROLES.map((r) => [r.id, r]));
 
@@ -320,7 +344,7 @@ export function delegationInSandbox(app: App, runId: string | null | undefined):
 }
 
 /**
- * Who may read a run: its user; or someone with `runs.read` in every space the run could read
+ * Who may read a run: its user; or someone with `runs.view` in every space the run could read
  * (its events may quote any of them), or `runs.read.all` (still not into other people's personal spaces).
  */
 export function canReadRun(app: App, userId: string, runId: string): boolean {

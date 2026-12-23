@@ -360,6 +360,11 @@ export const peerCommands: Record<string, Command> = {
       return readFileSync(file, "utf8");
     },
   },
+  "library-history": {
+    description: "只读查看这台的知识库历史：现在在哪个提交、历史有没有清理过、每次删除做到哪一步。另一台清理历史之前（omem erase-history）用它确认这台都同步过",
+    schema: z.object({}),
+    run: async (app) => (await import("./library-history.ts")).historyState(app),
+  },
   "library-save": {
     description: "写知识库 Git 里的档案/技能文件（只允许 _agents/<name>.md 和 _skills/<name>/ 下），自动提交。用于本人在网页之外整理 Agent 学到的内容",
     schema: z.object({

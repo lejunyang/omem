@@ -4,10 +4,12 @@ import type { App } from "../../../core/app.ts";
 import { chatBinding } from "../../../kernel/identity/capture-space.ts";
 import { all, one, run, tx } from "../../../core/db.ts";
 import { findSpace } from "../../../core/spaces.ts";
-import { OWNER } from "../../../core/users.ts";
+import { nameForOthers, OWNER } from "../../../core/users.ts";
 import { HttpError, json, now, sha256 } from "../../../core/util.ts";
 import { lineRoot } from "../../../kernel/agent/host/home.ts";
 import { scopeOf } from "../../../kernel/agent/run/run-scope.ts";
+import { audit } from "../../../kernel/identity/permissions.ts";
+import { hostAccount, personalSpaceOwner } from "../../../kernel/identity/space-jobs.ts";
 import { adoptPending, listArchiveRules, moveSource, prepareArchive, queueArchive, REJUDGE, sourceRoute } from "./archive.ts";
 import { backfillDocLinks, chatsLinking, docLinksComplete, docTokens } from "../links/doc-links.ts";
 import { chatFacts, type Reader } from "./chat-brief.ts";
@@ -582,7 +584,7 @@ export function homingOverview(app: App, opts: { limit?: number } = {}) {
     : [];
   const queue = all<{ priority: number; n: number }>(app.db, "select priority, count(*) n from archive_recheck group by priority order by priority");
   const last = json<SweepReport | null>(one<{ value: string }>(app.db, "select value from kv where key = 'archive_sweep_last'")?.value, null);
-  return { moved, undecided, queue, last, progress: sweepProgress(app), settings: app.config.archive };
+  return { moved, brought: broughtIn(app, hostAccount(app).userId), undecided, queue, last, progress: sweepProgress(app), settings: app.config.archive };
 }
 
 /** Pin a source where it is: neither rules, the archivist nor the nightly check move it again. */
@@ -610,8 +612,50 @@ export const lastMove = (app: App, id: string) =>
 export async function returnSource(app: App, id: string) {
   const s = getSource(app, id);
   const m = lastMove(app, id);
-  if (!m || m.to_space !== s.spaceId || m.from_space === s.spaceId) throw new HttpError(409, "这份材料最近没有被移动过，或已经不在移去的空间");
+  if (!m) throw new HttpError(409, "这份材料没有移动记录，看不出它原来在哪个空间");
+  if (m.to_space !== s.spaceId || m.from_space === s.spaceId) throw new HttpError(409, "这份材料最近没有被移动过，或已经不在移去的空间");
   return getSource(app, await moveTo(app, id, m.from_space, "本人移回：就留在这里"));
+}
+
+export type Brought = { sourceId: string; title: string; kind: string; space: string; from: string; person: string; at: string; reason: string };
+/**
+ * What was filed by itself (a rule, a binding, a judgement: nobody's hand) out of someone else's personal space into
+ * this person's, and is still there, newest first; `id`: only this one. Being judged again and left in place is
+ * recorded like a move and is none. Whoever may edit it where it is gives it back alone (`giveBack`), though they may
+ * do nothing in the other's space; from a team's space its person takes it back themselves (member-moves.ts).
+ */
+export function broughtIn(app: App, userId: string, id = ""): Brought[] {
+  return all<Omit<Brought, "person"> & { owner: string }>(app.db,
+    `select m.source_id "sourceId", s.title, s.kind, m.to_space "space", m.from_space "from", p.owner_id owner, m.at, m.reason
+      from source_moves m join sources s on s.id = m.source_id and s.space_id = m.to_space join spaces p on p.id = m.from_space join spaces h on h.id = m.to_space
+        left join source_routes r on r.source_id = m.source_id
+      where h.kind = 'personal' and h.owner_id = ? and (? = '' or m.source_id = ?) and p.kind = 'personal' and p.owner_id <> h.owner_id and s.deleted_at is null
+        and coalesce(m.mode, r.mode, '') in ('ai', 'rule', 'binding', 'fallback', 'follow')
+        and not exists (select 1 from source_moves l where l.source_id = m.source_id and l.id > m.id and l.from_space <> l.to_space)
+      order by m.id desc limit 200`, userId, id, id).map(({ owner, ...b }) => ({ ...b, person: nameForOthers(app, owner) }));
+}
+
+/** The same for one source, wherever it is. */
+export function broughtHere(app: App, id: string): Brought | undefined {
+  const holder = personalSpaceOwner(app, getSource(app, id).spaceId);
+  return holder ? broughtIn(app, holder, id)[0] : undefined;
+}
+
+/** In someone's own personal space again: nothing captured elsewhere is written into it any more, and only they read it there. */
+export function settleAtHome(app: App, id: string, own: string) {
+  run(app.db, "delete from source_locations where source_id = ? and origin_space != ?", id, own);
+  // Where its captures come from (intake/archive.ts finishArchive leads that place here again).
+  run(app.db, "update source_routes set origin_space = ? where source_id = ?", own, id);
+  // Only its owner reads their personal space; checking Feishu there would lock them out once disconnected.
+  run(app.db, "update sources set visibility = 'space' where id = ? and visibility = 'lark-access'", id);
+}
+
+/** Back to the person it was taken from (`broughtIn`), and kept there. `by` no longer sees it: the record says who gave whom which one. */
+export async function giveBack(app: App, b: Brought, by: string) {
+  const id = await moveTo(app, b.sourceId, b.from, "还给原来的人，就留在这里");
+  settleAtHome(app, id, b.from);
+  audit(app, by, "source.give_back", `src:${id}`, { title: b.title, from: b.space, to: b.from });
+  return getSource(app, id);
 }
 
 /** The owner files sources by hand (into a space, or keeps them where they are); each one pinned. Yields between sources. */

@@ -145,10 +145,9 @@ omem 现在按对象 id 存：结构化消息 `lark_messages` 的主键是 `mess
 | --- | --- | --- |
 | `users.manage` | 用户、角色、邀请、批准、身份解绑 | owner |
 | `settings.manage` | 渠道、AI 后端、系统设置 | owner |
-| `peers.manage` | 设备配对、对外共享、订阅 | owner |
 | `agents.manage` | Agent 档案、技能、规则、定时任务（这些全库共用） | owner、admin |
 | `spaces.create` | 新建空间（建的人是这个空间的 manager） | admin、member |
-| `runs.read.all` | 看所有人的运行 | owner、admin |
+| `runs.read.all` | 管所有人的运行：看（含不属于任何空间的）、停止、重试、删产物 | owner、admin |
 | `code.delegate` | 在所有能进的空间交办编码和评审（在宿主机上跑命令），把本机目录或仓库关联到空间 | owner |
 | `desktop.control` | 操作桌面（aad） | owner |
 | `connector.use:<provider>` | 能连接哪个平台 | member 及以上：lark |
@@ -160,21 +159,24 @@ omem 现在按对象 id 存：结构化消息 `lark_messages` 的主键是 `mess
 
 | 权限 | 说明 |
 | --- | --- |
-| `space.read` | 检索，读材料、Wiki、记忆、事项 |
+| `space.read` | 检索，读材料、Wiki、记忆、需求、方案、流程和指标；不含别人的事项、工作线和运行 |
 | `source.write` | 导入、移动、定级、标注材料 |
 | `wiki.write` | 写页面、整理 Wiki |
 | `memory.write` | 写记忆（个人偏好类记忆只写在自己的个人空间） |
 | `capture.route` | 把聊天和文档的采集指到这个空间 |
-| `runs.read` | 看这个空间里别人的运行 |
 | `code.delegate` | 在这个空间和它下面的仓库里交办编码、评审分支 |
 | `space.manage` | 成员、空间设置、空间关联、SPACE.md |
+
+设备配对、对外共享和订阅只有本人能做，不设权限项。看别人的运行用能力 `runs.view`，角色里直接写它。
+
+权限项的名字和说明写在 `src/kernel/identity/permissions.ts` 的 `GLOBAL_PERMS`、`SPACE_PERMS`、`PERM_HINTS`，由 `GET /api/access/roles` 的 `global`、`space`、`hints` 返回；能力的写在 `capabilities.ts` 和各模块的 `module.ts`。网页不另写一份，只管怎么分组（`web/src/modules/members/lib/capability-areas.ts`）。
 
 ### 内置角色
 
 全局角色：
 
 - owner：全部。
-- admin：所有空间的 manager，加上 `agents.manage`、`spaces.create`、`runs.read.all`；没有 `settings.manage`、`peers.manage`、`code.delegate`、`desktop.control`，也不能改 owner。
+- admin：所有空间的 manager，加上 `agents.manage`、`spaces.create`、`runs.read.all`；没有 `settings.manage`、`code.delegate`、`desktop.control`，也不能改 owner。
 - member：`spaces.create`、`connector.use:lark`、`share.external`。
 - viewer：只能读被加入的空间，可以提问，不能写。
 - pending：待批准，什么权限都没有。
@@ -183,7 +185,7 @@ omem 现在按对象 id 存：结构化消息 `lark_messages` 的主键是 `mess
 
 - reader：`space.read`
 - contributor：reader + `source.write`、`memory.write`
-- editor：contributor + `wiki.write`、`capture.route`、`runs.read`、`code.delegate`
+- editor：contributor + `wiki.write`、`capture.route`、`runs.view`、`code.delegate`
 - manager：editor + `space.manage`
 
 现有的 reader / editor / owner 迁成 reader / editor / manager。本人可以复制内置角色，改成自定义角色（`roles` 表存权限列表）。
@@ -272,7 +274,7 @@ omem 现在按对象 id 存：结构化消息 `lark_messages` 的主键是 `mess
 
 事项和运行入口使用 `ownSpaceCaps`（含自己的对象），共享范围使用 `spaceCaps`。两份范围都随成员能力接口和 `/api/me` 返回。
 
-`GET /api/capabilities` 返回各能力的中文名称、说明、区域、动作、作用域和预设。 目录还返回 `assignment`（角色能力，或只能在成员助手设置里配置的能力）和 `explicitOnly`（须显式授权，不因为权限名以 `.view` 结尾就开放）。角色创建、修改根据已声明的目录验证、去重，不再限制为固定 60 项；观察自己的群和建自己的技能由成员助手默认与个人覆盖控制，旧角色记录不等于有效授予。角色的旧权限仍用于目录以外的操作。网页只读观察者（`observer`）默认可在可读空间阅读工作线、事项、材料、规则、运行、编码、评审和指标，也能提问并查看自己的对话和通知。观察者的个人空间默认只读，项目的显式空间角色只叠加目录内映射的能力（成员接口返回 `spaceRoleGrants: catalogOnly`）。记忆和 Wiki 写入仍受旧权限限制。观察者可回答或关闭自己对话里的普通追问，带批准或其他动作的卡片继续受限。
+`GET /api/capabilities` 返回各能力的中文名称、说明、区域、动作、作用域和预设。 目录还返回 `assignment`（角色能力，或只能在成员助手设置里配置的能力）和 `explicitOnly`（须显式授权，不因为权限名以 `.view` 结尾就开放）、`everyone`（每个成员都有，角色里不用勾）和 `includedIn`（哪些权限会带上它）。后两项直接问判权限的 `presetGrants`，角色页据此把已经有的勾上并锁住，写明是谁带来的。角色创建、修改根据已声明的目录验证、去重，不再限制为固定 60 项；观察自己的群和建自己的技能由成员助手默认与个人覆盖控制，旧角色记录不等于有效授予。角色的旧权限仍用于目录以外的操作。网页只读观察者（`observer`）默认可在可读空间阅读工作线、事项、材料、规则、运行、编码、评审和指标，也能提问并查看自己的对话和通知。观察者的个人空间默认只读，项目的显式空间角色只叠加目录内映射的能力（成员接口返回 `spaceRoleGrants: catalogOnly`）。记忆和 Wiki 写入仍受旧权限限制。观察者可回答或关闭自己对话里的普通追问，带批准或其他动作的卡片继续受限。
 
 #### 设置区域
 
@@ -372,7 +374,7 @@ omem 现在按对象 id 存：结构化消息 `lark_messages` 的主键是 `mess
 工作页对成员和观察者和本人是同一个页面，内容按人过滤（`src/context/items/members/member-work.ts`）：
 
 - **哪些线**：自己的线（在自己能读自己事项的空间里），加本人放在有“看工作线”的空间里的线。别人个人空间里的线、别的成员的线不给。不另设“给谁看”：按线所在的空间和成员的空间角色。
-- **线下面**：每件事项按它自己的空间和归属判断。自己的事项照给；本人的事项要在“看工作线”的空间里、对它有“看事项”，并且不是候选、等待、稍后。一件看不到，它下面的也看不到。看不到的不出现，也不算进变化条数、今天几条、观察中挡着的数。
+- **线下面**：每件事项按它自己的空间和归属判断。自己的事项照给；本人的事项要在“看工作线”的空间里、对它有“看别人的事项”，并且不是候选、等待、稍后。一件看不到，它下面的也看不到。看不到的不出现，也不算进变化条数、今天几条、观察中挡着的数。
 - **整条线的文字**：现状一句、人、每周一句、线自己的下一步、收尾小结和结束原因，是对整条线写的，可能提到看不到的事。线下只要有一件看不到，这些都不给（`partial`），页面在现状的位置写“这条线有一部分你看不到”，只列能看的事项各自走到哪；按已结束的线搜索时也不按小结匹配。“需求到交付”和“数据”按整条线汇总，这时页面上也不显示。
 - **能做什么**：有“改事项”的成员可以把自己的事项建成线、往线下挂自己的事项、写下一步（`POST /api/work/:id/next`），有“更新进展”的可以改阶段、“就这么做 / 不用”、“对我没用”。别人的线（包括同一空间里本人的线）都是只读，接口一律 403。
 - **例行推进**（2026-12-06 起，原来叫“例行整理”）：每天看线写现状和下一步、自己推进下一步、事项跟进、流程接手和核对、结束后的收尾都会起模型。成员的线默认不跑；本人在 设置 → 成员 → 成员的助手 打开（`PUT /api/members/assist`，或 `PUT /api/work/routine {"on":true,"user":"<id>"}`），成员自己打不开。打开后按本人给的账号来源顺序取第一个能用的（`members.assist` 的 `uses`，默认 `own → shared`），每人每天最多排 `perDay` 次（默认 12）。这些运行带 `accountUses` 和 `routine`，运行器只用这几种来源（`src/context/items/members/member-routine.ts`、`src/kernel/agent/accounts/member-run-ai.ts`、`src/kernel/agent/run/runner.ts`）；旧运行上的 `ownAccountOnly: true` 当作 `["own"]`。条件不够时不排，每种来源为什么用不了写在他的工作页和 设置 → 成员 上。成员自己点“更新”“就这么做”用同样的顺序，不占每天的上限。
@@ -403,7 +405,7 @@ omem 现在按对象 id 存：结构化消息 `lark_messages` 的主键是 `mess
 
 ### 助手替本人向成员要进展
 
-`ask_member_progress(item_id, member, question)`（`src/context/items/members/member-progress.ts`）：只有本人的运行能用；对方要读得到这件事（工作页上的线，或对这件事有“看事项”），观察者不能问。默认先给本人一张确认，本人点了才发；本人这一轮在自己的消息里明确要问的直接发（和 `lark_invite` 同一个判断）。每次发出写 `audit_events`（`member-progress.ask`）。
+`ask_member_progress(item_id, member, question)`（`src/context/items/members/member-progress.ts`）：只有本人的运行能用；对方要读得到这件事（工作页上的线，或对这件事有“看别人的事项”），观察者不能问。默认先给本人一张确认，本人点了才发；本人这一轮在自己的消息里明确要问的直接发（和 `lark_invite` 同一个判断）。每次发出写 `audit_events`（`member-progress.ask`）。
 
 提问归对方：在他的“等我的”里；他绑定了飞书时，omem 的机器人私聊他一张卡（用机器人身份，不用本人身份）。同一件事对同一个人还有没答的，再问是改那一条。他的回答原样经 `recordChange` 记成这件事的一条变化（来源“成员回答”，键是这条提问，重放不重复），在不急的通知里告诉本人；他选“现在说不了”的，三天内不再问他同一件事。
 
@@ -462,7 +464,7 @@ omem 现在按对象 id 存：结构化消息 `lark_messages` 的主键是 `mess
 ### 运行记录
 
 - 自己的运行总能看。
-- 别人的运行，要在这条运行能读的**每个**空间里都有 `runs.read`（或者有 `runs.read.all`）才能看全文，否则只能看到标题、状态、耗时和用量。运行的事件里可能有它读过的任何空间的内容，只核对运行所在的那一个空间不够。运行建立时把 `scopeFor` 的结果记进 `runs.scope`，判断用它。
+- 别人的运行，要在这条运行能读的**每个**空间里都有 `runs.view`（或者有 `runs.read.all`）才能看全文，否则只能看到标题、状态、耗时和用量。运行的事件里可能有它读过的任何空间的内容，只核对运行所在的那一个空间不够。运行建立时把 `scopeFor` 的结果记进 `runs.scope`，判断用它。
 - peer-agent、规则、定时任务产生的运行，归建立规则或任务的那个人。
 
 ### 在哪里检查

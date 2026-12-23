@@ -1,9 +1,11 @@
 import { afterEach, expect, it } from "vitest";
 import { activeContextIds, capIn, followMe, hasCap, settingsArea, type Me } from "../../web/src/lib/caps.ts";
-import { groupCapabilities, rolePermissions } from "../../web/src/modules/members/lib/capability-areas.ts";
+import { groupPoints, lockedBy, pointTip, rolePermissions, rolePoints, type Capability, type RoleBook } from "../../web/src/modules/members/lib/capability-areas.ts";
 import { pageOn } from "../../web/src/modules/pages.ts";
 import { editableMetric } from "../../web/src/modules/insights/lib/metric-access.ts";
 
+const cap = (key: string, extra: Partial<Capability> = {}): Capability => ({ key, name: key, description: `${key} 的说明`, scope: "space",
+  area: key.split(".").slice(0, -1).join("."), action: "view", presets: ["owner"], assignment: "role", explicitOnly: false, ...extra });
 const member = (extra: Partial<Me> = {}): Me => ({ role: "member", perms: [], spaces: ["a", "b"], caps: [], spaceCaps: {}, ...extra });
 afterEach(() => { activeContextIds.value = null; followMe(() => null); });
 
@@ -40,10 +42,40 @@ it("separates roster and settings, and checks a metric in its own space", () => 
 
 it("groups nested permissions without truncation and preserves legacy grants only on edit", () => {
   const keys = ["insights.all.view", "wiki.review.view", "metrics.edit", "agents.view", "profiles.proposals.decide", "settings.members.view", "settings.members.edit", "listen.own", "skills.own"];
-  const catalog = Array.from({ length: 75 }, (_, i) => ({ area: keys[i % keys.length].split(".").slice(0, -1).join(".") }));
-  const groups = groupCapabilities(catalog);
+  const catalog = Array.from({ length: 75 }, (_, i) => cap(keys[i % keys.length]));
+  const groups = groupPoints(catalog.map(c => ({ key: c.key, name: c.name, description: "", scope: c.scope, cap: c })));
   expect(groups.some(g => g.label === "其他")).toBe(false);
-  expect(groups.flatMap(g => g.caps)).toHaveLength(75);
+  expect(groups.flatMap(g => g.points)).toHaveLength(75);
   expect(rolePermissions(keys, [], true)).toEqual(keys);
   expect(rolePermissions(keys, [], false)).toEqual(keys.slice(0, -2));
+});
+
+it("shows what a wider permission already gives, one group for each point, and explains it in the tooltip", () => {
+  const book: RoleBook = {
+    roles: [{ id: "admin", name: "管理员", description: "", scope: "global", builtin: true, permissions: [] }],
+    global: { "agents.manage": "管理助手", "code.delegate": "交办编码（在本机跑）", "runs.read.all": "管所有人的运行" },
+    space: { "space.read": "阅读空间", "code.delegate": "交办编码（在沙箱里跑）" },
+    hints: { global: { "agents.manage": "改档案", "code.delegate": "在本机", "runs.read.all": "看和操作" }, space: { "space.read": "阅读", "code.delegate": "在沙箱" } },
+  };
+  const catalog = [cap("sources.view", { includedIn: ["space.read"] }), cap("runs.view", { includedIn: ["runs.read.all"] }), cap("runs.operate", { everyone: true }),
+    cap("schedules.run", { scope: "global", explicitOnly: true, presets: ["owner", "admin"] }), cap("insights.all.view", { scope: "global", explicitOnly: true }),
+    cap("sample.use"), cap("listen.own", { scope: "global", assignment: "member-assist" })];
+  const global = rolePoints(catalog, book, "global"), space = rolePoints(catalog, book, "space");
+  // A permission both scopes have is offered once each, in its own words; a space role has no instance-wide point.
+  expect(global.filter(p => p.perm === "code.delegate").map(p => p.name)).toEqual(["交办编码（在本机跑）"]);
+  expect(space.map(p => p.key)).toEqual(["space.read", "code.delegate", "sources.view", "runs.view", "runs.operate", "sample.use"]);
+  expect(groupPoints(global).map(g => [g.id, g.points.map(p => p.key)])).toEqual([
+    ["knowledge", ["space.read@*", "sources.view"]], ["flows", ["schedules.run"]], ["runs", ["runs.operate", "runs.view", "runs.read.all", "insights.all.view"]],
+    ["coding", ["code.delegate"]], ["assistant", ["agents.manage"]], ["other", ["sample.use"]]]);
+
+  const at = (key: string) => global.find(p => p.key === key)!;
+  expect(lockedBy(at("sources.view"), [], book, "global")).toBe("");
+  expect(lockedBy(at("sources.view"), ["space.read@*"], book, "global")).toBe("“阅读空间”已经带上了，不用单独勾。");
+  expect(lockedBy(at("runs.view"), ["runs.read.all"], book, "global")).toContain("管所有人的运行");
+  expect(lockedBy(at("runs.operate"), [], book, "global")).toBe("每个成员都有，不用勾。");
+  const builtin = new Set(["admin"]);
+  expect(pointTip(at("space.read@*"), global, builtin)).toEqual(["阅读", "自动带上：sources.view。", "对所有空间生效，不用先把他加进空间；别人的个人空间除外。"]);
+  expect(pointTip(at("insights.all.view"), global, builtin).at(-1)).toContain("得单独勾上");
+  // The built-in 管理员 has this one: saying no built-in role does would be wrong.
+  expect(pointTip(at("schedules.run"), global, builtin)).toEqual(["schedules.run 的说明"]);
 });

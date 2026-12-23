@@ -12,6 +12,7 @@ import { repeats, standing } from "./evidence.ts";
 import { marksIn, paragraphs, split } from "./pages.ts";
 import { Passages, REMOVED } from "./passages.ts";
 import { memoryStands, queueMemories } from "./memories.ts";
+import { IN_HISTORY } from "./plan.ts";
 import { contextOf, detailOf, itemsOf, printsOf, waits, type Detail, type Item, type Receipt, type Row } from "./rows.ts";
 import { splice } from "./splice.ts";
 import { cleanRuns } from "./traces.ts";
@@ -94,19 +95,22 @@ function ours(app: App, id: string) {
 
 /** What a receipt says of it follows; the fingerprint goes with the last of it. */
 export function conclude(app: App, id: string) {
-  const items = itemsOf(app, id).filter(waits), stuck = items.filter((i) => detailOf(i).stuck).length, e = one<Row>(app.db, "select * from erasures where id = ?", id)!;
+  const every = itemsOf(app, id), items = every.filter(waits), stuck = items.filter((i) => detailOf(i).stuck).length, e = one<Row>(app.db, "select * from erasures where id = ?", id)!;
   const receipt = json<Receipt>(e.receipt, {} as Receipt), beyond = receipt.beyond.filter((b) => b.what !== "rewrite" && b.what !== "stuck");
   if (items.length > stuck) beyond.push({ what: "rewrite", n: items.length - stuck, where: "还有别的依据的记忆和页面，去掉这份依据后夜里重写" });
   if (stuck) beyond.push({ what: "stuck", n: stuck, where: "重写了两次都没成，先停下了：你自己改，或者再试一次" });
-  run(app.db, "update erasures set receipt = ? where id = ?", JSON.stringify({ ...receipt, beyond }), id);
+  // Covered since the history was cleaned: a page another device brought, with its own versions.
+  const again = receipt.history && every.some((i) => i.kind === "page" && i.state !== "left" && i.updated_at > receipt.history!.at);
+  if (again && !beyond.some((b) => b.what === "history")) beyond.push(IN_HISTORY);
+  run(app.db, "update erasures set receipt = ? where id = ?", JSON.stringify({ ...receipt, beyond, ...(again && { history: undefined }) }), id);
   if (items.length) return;
   run(app.db, "delete from erasure_prints where erasure_id = ?", id);
-  if (itemsOf(app, id).some((i) => detailOf(i).rewritten)) audit(app, e.user_id, "erasure.rewritten", `erasure:${id}`);
+  if (every.some((i) => detailOf(i).rewritten)) audit(app, e.user_id, "erasure.rewritten", `erasure:${id}`);
 }
 
 // ---- pages ---------------------------------------------------------------------------
 
-const refsOf = (text: string) => [...extractCites(text).map((c) => `src:${c.ref}${c.lineStart ? `#L${c.lineStart}-L${c.lineEnd}` : ""}`), ...[...text.matchAll(/\bmem:[\w-]+/g)].map((m) => m[0])];
+export const refsOf = (text: string) => [...extractCites(text).map((c) => `src:${c.ref}${c.lineStart ? `#L${c.lineStart}-L${c.lineEnd}` : ""}`), ...[...text.matchAll(/\bmem:[\w-]+/g)].map((m) => m[0])];
 
 /** The page as it is now, wherever it was moved to. */
 function pageNow(app: App, ref: string): Page | null {

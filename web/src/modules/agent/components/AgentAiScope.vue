@@ -1,10 +1,11 @@
 <script setup lang="ts">
 import { computed, onMounted, ref } from "vue";
-import { aiOld, aiPolicy, aiText, effectiveGroups, loadAiOld, loadAiPolicy, parseAi, refText, scopeReason, selectorText, type ScopeRule } from "../lib/ai-policy";
+import { aiOld, aiPolicy, aiText, effectiveGroups, loadAiOld, loadAiPolicy, parseAi, ruleSummary, scopeReason, selectorText, type ScopeRule } from "../lib/ai-policy";
 import type { Probe } from "../lib/probes";
 import AiDefaults, { type PluginBackend, type UnavailableBackend } from "./AiDefaults.vue";
 import AiDenyPicker from "./AiDenyPicker.vue";
 import AiUseList from "./AiUseList.vue";
+import HelpTip from "../../../ui/HelpTip.vue";
 import Icon from "../../../ui/Icon.vue";
 import UiCheckbox from "../../../ui/UiCheckbox.vue";
 import UiSelect from "../../../ui/UiSelect.vue";
@@ -42,12 +43,7 @@ function setAi(patch: { use?: string[]; deny?: string[]; strict?: boolean }) {
   emit("change", { ai: { ...(next.use.length ? { use: next.use } : {}), ...(next.deny.length ? { deny: next.deny } : {}), ...(next.strict ? { strict: true } : {}) } });
 }
 /** What the category allows when the profile sets no range of its own. */
-const categoryLine = computed(() => {
-  const r = rule.value;
-  const scope = r?.use.length ? r.use.map((x) => refText(x, groups.value, policyBackends.value)).join(" → ") : "全部 AI";
-  const out = [...(view.value?.policy.deny ?? []), ...(r?.deny ?? [])].map((s) => selectorText(s, policyBackends.value));
-  return `${className.value}：${scope}${out.length ? `，不用 ${out.join("、")}` : ""}`;
-});
+const category = computed(() => ruleSummary(rule.value?.use ?? [], [...(view.value?.policy.deny ?? []), ...(rule.value?.deny ?? [])], groups.value, policyBackends.value));
 const outside = (own: boolean): ScopeRule => ({
   name: own ? "这个档案" : className.value,
   use: own ? use.value : use.value.length ? [] : rule.value?.use ?? [],
@@ -79,7 +75,7 @@ const legacyOnly = computed(() => !use.value.length && !!(props.value.agent || p
     <div class="field">
       <span>类别</span>
       <UiSelect :model-value="classId" :options="classOptions.length ? classOptions : [{ value: 'agents', label: '调查与交办（默认）' }]" aria-label="类别" @change="(v) => emit('change', { class: v })" />
-      <span class="hint">按这一类的规则限定能用的 AI：{{ categoryLine }}。<RouterLink :to="{ path: '/settings', query: { tab: 'agents', section: 'rules', card: 'ai-rules' } }">改类别规则</RouterLink></span>
+      <span v-if="view" class="hint category"><HelpTip :text="category.detail">这一类的规则：{{ category.line }}</HelpTip><RouterLink :to="{ path: '/settings', query: { tab: 'agents', section: 'rules', card: 'ai-rules' } }">改类别规则</RouterLink></span>
     </div>
     <div class="field">
       <span>先用</span>
@@ -122,6 +118,12 @@ const legacyOnly = computed(() => !use.value.length && !!(props.value.agent || p
 }
 .spec-ai > .field {
   min-width: 0;
+}
+.category {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 2px 10px;
 }
 .deny-list {
   display: flex;

@@ -162,10 +162,13 @@ function beyond(app: App, plan: Plan, others: number): Leftover[] {
   return [...out, ...elsewhere(app, plan.cited.some((c) => c.kind === "page"))];
 }
 
+/** Until `omem erase-history` (history/). */
+export const IN_HISTORY: Leftover = { what: "history", n: 1, where: "知识库的历史文件里还有页面原来的内容，网页和接口不再给出，等 omem 的主人统一清理" };
+
 /** Whole copies of the data that a deletion here does not reach. */
 export function elsewhere(app: App, pages: boolean): Leftover[] {
   const out: Leftover[] = [];
-  if (pages) out.push({ what: "history", n: 1, where: "知识库的历史文件里还有页面原来的内容，网页和接口不再给出，等统一清理" });
+  if (pages) out.push(IN_HISTORY);
   const home = dirname(app.home), name = `${basename(app.home)}.bak-`;
   const backups = existsSync(home) ? readdirSync(home).filter((f) => f.startsWith(name)).length : 0;
   if (backups) out.push({ what: "backups", n: backups, where: `数据目录旁边的旧副本（${name}…），要手动删` });

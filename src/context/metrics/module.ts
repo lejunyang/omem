@@ -10,7 +10,7 @@ declare module "../../kernel/identity/capabilities.ts" {
 
 export const metricsModule: ModuleManifest = {
   capabilities: {
-    "metrics.edit": ["space", "维护工作指标", "在获准的空间定义和修改业务指标、记录数值，确认或弃用提议", { observerDefault: false, legacySpacePermission: "memory.write", denyOnMirror: true }],
+    "metrics.edit": ["space", "改工作指标", "定义和修改空间里的业务指标，记录数值，确认或弃用助手提的指标。", { observerDefault: false, legacySpacePermission: "memory.write", denyOnMirror: true }],
   },
   id: "metrics",
   label: "指标",
