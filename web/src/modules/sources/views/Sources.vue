@@ -28,6 +28,7 @@ import { canDigestSpace } from "../lib/digest-access";
 import DigestJobs from "../components/DigestJobs.vue";
 import SourceStructured from "../components/SourceStructured.vue";
 import ChatDigest from "../components/ChatDigest.vue";
+import GiveBack from "../components/GiveBack.vue";
 import { sourceDisplay } from "../lib/source-display";
 import { currentSpace, fmtTime, relTime, state, toast } from "../../../store";
 import { type Detail, useSourceView } from "../lib/source-view";
@@ -67,7 +68,7 @@ async function loadLevels() {
 }
 const detail = ref<Detail | null>(null);
 const raw = ref(false);
-const archive = ref<{ route?: { reason: string } | null; history: { from_space: string; to_space: string; reason: string; at: string }[] } | null>(null);
+const archive = ref<{ route?: { reason: string } | null; /** 自动归过来之前是谁的，现在这个人能还回去。 */ from?: string | null; history: { from_space: string; to_space: string; reason: string; at: string }[] } | null>(null);
 const moveTarget = ref("");
 const moveReason = ref("");
 const moving = ref(false);
@@ -478,8 +479,8 @@ const kindIcon: Record<string, string> = { code: "code", doc: "file", chat: "cha
           </div>
           <div v-if="!detail.source.deletedAt && !['code','conversation','activity'].includes(detail.source.kind)" class="archive-info small">
             <div class="row wrap">
-              <span class="muted">空间：{{ spaceName(detail.source.spaceId) }}<template v-if="archive?.route?.reason"> · <RichText :text="archive.route.reason" /></template></span>
-              <button class="btn ghost sm" type="button" :aria-expanded="showMove" @click="showMove = !showMove">{{ showMove ? "收起" : "换空间" }}</button>
+              <span class="muted">空间：{{ spaceName(detail.source.spaceId) }}<template v-if="archive?.route?.reason"> · <RichText :text="archive.route.reason" /></template><template v-if="archive?.from"> · 从{{ archive.from }}的个人空间自动归过来的</template></span>
+              <button class="btn ghost sm" type="button" :aria-expanded="showMove" @click="showMove = !showMove">{{ showMove ? "收起" : "换空间" }}</button><GiveBack v-if="archive?.from" :id="detail.source.id" :title="detail.source.title" :person="archive.from" @done="removed" />
             </div>
             <div v-if="showMove" class="row wrap move">
               <UiSelect v-model="moveTarget" size="sm" width="160px" :options="state.spaces.map(s => ({ value: s.id, label: s.name }))" aria-label="移到哪个空间" />
