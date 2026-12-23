@@ -21,6 +21,7 @@ import { getRun, ResumeRunAt, setRunOutput, type Run, type RunContext } from "..
 import { indexWorktree, type WorktreeRef } from "./branch/worktree-index.ts";
 import { setupCommandFor, setupDone, setupKey, workDirOf } from "./branch/workspaces.ts";
 import { branchWorktree, changeBase, planBranch, settleRound, temporaryWorkBranch, siblingsText } from "./branch/code-branch.ts";
+import { gentle, remoteOf } from "./branch/delegation-remote.ts";
 import { replyOf } from "../../kernel/agent/types.ts";
 import { markNotesDelivered, notesText, pendingNotes, type RoundReview } from "./code-steer.ts";
 import { codingAttemptOf, priorCodingRun, recoveryBrief, type CodingAI } from "./code-recovery.ts";
@@ -29,7 +30,7 @@ import { retireRecordedSession } from "../../kernel/agent/session/session-cleanu
 import { materialSpaces, materialsBrief } from "../../context/items/work/materials.ts";
 import { extensions } from "../../kernel/modules/extension-points.ts";
 import { type Check, prepareTree, repositoryCommand, requireSandboxHere } from "./run/checks.ts";
-import { type CodeInput, authoredByOthers } from "./run/request.ts";
+import { type CodeInput, authoredByOthers, reviewerEmail } from "./run/request.ts";
 import { type RepoResult, worktreesOf, codeRepos, patchFile, checkoutBranch, branchSummary, changeRange, ignoredAdded, reviewMetrics } from "./run/worktrees.ts";
 import { conflictTask, askSyncConflict } from "./run/sync.ts";
 
@@ -84,7 +85,7 @@ export async function runCodeTask(ctx: RunContext) {
     const was = known.find((w) => w.space === repo.id);
     // A work branch: every round places a workspace (kept, or lent again) on the branch's latest commit.
     if (was?.commits || (!was && !input.branches)) {
-      const plan = was ?? await planBranch(repo, rootRunId, { from: input.fromBranches?.[repo.id], name: input.branchNames?.[repo.id], base: input.startCommits?.[repo.id] });
+      const plan = was ?? await planBranch(repo, rootRunId, { from: input.fromBranches?.[repo.id], name: input.branchNames?.[repo.id], base: input.startCommits?.[repo.id] }, gentle(remoteOf(app, run.id), log));
       const temporary = temporaryWorkBranch(plan, rootRunId, explicitNames?.[repo.id]);
       if (temporary && canNameBranch) nameable.add(repo.id);
       const naming = temporary && input.peerCoder ? "git" : nameable.has(repo.id) ? "tool" : undefined;
@@ -347,7 +348,7 @@ ${input.task}
   if (midRound.length && !coded) coderReply += `\n\n## Git 带进来的改动\n\n${midRound.flatMap(x => [x.summary, x.report]).filter(Boolean).join("\n\n")}`;
   if (input.branches || skipCoder || synced || midRound.length) ctx.output({ coderSummary: coderReply });
   // Whose branch this is decides what the review's end asks of the owner (review-chain.ts).
-  if (input.branches && input.othersWork === undefined) ctx.output({ othersWork: authoredByOthers(worktrees.map((wt) => ({ ...wt, repo: findSpace(app, wt.space)?.rootPath }))) });
+  if (input.branches && input.othersWork === undefined) ctx.output({ othersWork: authoredByOthers(worktrees.map((wt) => ({ ...wt, repo: findSpace(app, wt.space)?.rootPath })), reviewerEmail(app, run)) });
   async function pauseBranchSync() {
     const active = activeBranchSync(app, rootRunId)!;
     const { label, conflicts } = active.stopped!;
@@ -402,7 +403,8 @@ ${input.task}
         // A branch omem cut also takes in what landed on the branch it was cut from; a branch the
         // person picked (a release branch, say) only follows its own remote.
         const autoBase = implicit && wt.cutFrom ? cs.implicitBase(root, wt.cutFrom) : null;
-        const r = await cs.syncWorktree(root, wt, { ...req, ...(autoBase ? { onto: autoBase } : {}) }, resolver, status);
+        const remote = implicit ? gentle(remoteOf(app, run.id), status) : remoteOf(app, run.id);
+        const r = await cs.syncWorktree(root, wt, { ...req, ...(autoBase ? { onto: autoBase } : {}), fetch: req.fetch !== false && remote.fetch }, resolver, status);
         steps = r.steps;
         if (r.stopped) { stopped = r.stopped; pending.push({ space: wt.space, kind: "sync", label: r.stopped.label, conflicts: r.stopped.conflicts }); }
       }

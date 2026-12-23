@@ -6,6 +6,7 @@ import { projectMemberSync, receiveMemberGit } from "../../../kernel/agent/git/m
 import { addRunEvent, getRun, setRunOutput, type Run } from "../../../kernel/agent/run/runs.ts";
 import { conflictReport, dropSyncStash, finishSync, hasSyncStash, markedConflicts, pushSyncStash, rollbackSync, settleDiffBase, stageResolvedConflicts, syncInProgress, syncWorktree, unmerged, type Resolver, type SyncRequest, type SyncState, type SyncStep } from "./code-sync.ts";
 import type { WorktreeRef } from "./worktree-index.ts";
+import { remoteOf } from "./delegation-remote.ts";
 
 export type BranchSync = SyncRequest & { space?: string };
 type Request = { id: string; space: string; sync: SyncRequest };
@@ -170,7 +171,8 @@ async function perform(round: Omit<Running, "delivered">, request: Request, reso
       save();
     }
     if (!active.restoring) {
-      const result = await syncWorktree(round.roots.get(wt.space)!, candidate, old ? active.remaining ?? { fetch: false } : request.sync, pause, status, true);
+      const sync = old ? active.remaining ?? { fetch: false } : request.sync;
+      const result = await syncWorktree(round.roots.get(wt.space)!, candidate, { ...sync, fetch: sync.fetch !== false && remoteOf(app, run.id).fetch }, pause, status, true);
       active.diffBaseNext = candidate.diffBaseNext;
       active.steps.push(...result.steps);
       if (result.stopped) {

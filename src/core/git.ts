@@ -28,10 +28,17 @@ export function disableGitFsmonitor(env: NodeJS.ProcessEnv = process.env) {
   env.GIT_CONFIG_COUNT = String(n + 1);
 }
 
-/** The mark in a worktree's own Git directory (host-owned, never writable in a sandbox): a sandboxed delegation writes it (workspaces.ts handOver). */
+/**
+ * The mark in a worktree's own Git directory (host-owned, never writable in a sandbox): a sandboxed delegation writes it
+ * (workspaces.ts handOver). Its lines: the person's id, then the name and email their commits carry, when known.
+ */
 export const SANDBOXED_TREE = "omem-sandboxed";
 /** Nothing of a tree's own runs: hooks a repository keeps in it (`core.hooksPath` .githooks, husky's .husky/_), nested repositories. */
 export const TREE_GUARD = ["core.hooksPath=/dev/null", "diff.ignoreSubmodules=dirty", "submodule.recurse=false", "fetch.recurseSubmodules=false"].flatMap((c) => ["-c", c]);
+
+export type GitIdentity = { name: string; email: string };
+/** Commit as this person, whatever the repository or the machine is set to. */
+export const asIdentity = ({ name, email }: GitIdentity) => ["-c", `user.name=${name}`, "-c", `user.email=${email}`];
 
 /**
  * The arguments of a Git command the host runs in a worktree. Where a sandboxed delegation writes, Git must not run
@@ -41,13 +48,18 @@ export const TREE_GUARD = ["core.hooksPath=/dev/null", "diff.ignoreSubmodules=di
 export function treeArgs(cwd: string, args: string[]): string[] {
   let link: string;
   try { link = readFileSync(join(cwd, ".git"), "utf8"); } catch { return args; } // the repository itself, or not one
-  if (!link.startsWith("gitdir: ") || !existsSync(join(resolve(cwd, link.slice(8).trim()), SANDBOXED_TREE))) return args;
+  if (!link.startsWith("gitdir: ")) return args;
+  let mark: string;
+  try { mark = readFileSync(join(resolve(cwd, link.slice(8).trim()), SANDBOXED_TREE), "utf8"); } catch { return args; }
+  const [, name, email] = mark.split("\n");
+  // What the host commits there is that person's too.
+  const guard = [...TREE_GUARD, ...(email ? asIdentity({ name, email }) : [])];
   let at = 0;
   while (args[at]?.startsWith("-")) at += args[at] === "-c" ? 2 : 1;
-  if (args[at] !== "add" && !(args[at] === "stash" && args[at + 1] === "push")) return [...TREE_GUARD, ...args];
+  if (args[at] !== "add" && !(args[at] === "stash" && args[at + 1] === "push")) return [...guard, ...args];
   const index = spawnSync("git", ["ls-files", "-s", "-z"], { cwd, encoding: "utf8", maxBuffer: 256 * 1024 * 1024, windowsHide: true }).stdout ?? "";
   const nested = index.split("\0").filter((e) => e.startsWith("160000 ")).map((e) => `:(exclude,top,literal)${e.slice(e.indexOf("\t") + 1)}`);
-  return [...TREE_GUARD, ...args, ...(nested.length ? [...(args.includes("--") ? [] : ["--", "."]), ...nested] : [])];
+  return [...guard, ...args, ...(nested.length ? [...(args.includes("--") ? [] : ["--", "."]), ...nested] : [])];
 }
 
 /** Synchronous: the main thread waits for git (timed, core/loop-monitor.ts). Prefer `gitAsync` on request paths. */
@@ -262,8 +274,10 @@ export function fetchBranch(dir: string, name: string, timeoutMs = 120_000): Git
   }
 }
 
+/** A branch as origin names it, from any of the ways it is written here. */
+export const branchName = (name: string) => name.replace(/^(refs\/remotes\/origin\/|refs\/heads\/|origin\/)/, "");
 const fetchArgs = (name: string) => {
-  const short = name.replace(/^(refs\/remotes\/origin\/|refs\/heads\/|origin\/)/, "");
+  const short = branchName(name);
   return ["fetch", "-q", "--no-tags", "--no-recurse-submodules", "--refmap=", "origin", `+refs/heads/${short}:refs/remotes/origin/${short}`];
 };
 
@@ -277,12 +291,23 @@ async function fetchQueueKey(dir: string, timeoutMs: number): Promise<string> {
 }
 
 /** `fetchBranch` off the main thread, serialized by shared Git directory within this process. */
-export async function fetchBranchAsync(dir: string, name: string, timeoutMs = 120_000): Promise<GitResult> {
+export function fetchBranchAsync(dir: string, name: string, timeoutMs = 120_000): Promise<GitResult> {
+  return queuedFetch(dir, timeoutMs, async () => {
+    if (!(await gitAsync(dir, ["remote", "get-url", "origin"], { timeoutMs })).ok) return { ok: false, stdout: "", stderr: "没有名为 origin 的远端" };
+    return gitAsync(dir, fetchArgs(name), { timeoutMs });
+  });
+}
+
+/** The same for a branch of origin already fetched into another repository on this machine (`from`, its `ref`), on somebody's own login (agent/git/person-git.ts). */
+export function importBranchAsync(dir: string, from: string, ref: string, name: string, timeoutMs = 120_000): Promise<GitResult> {
+  return queuedFetch(dir, timeoutMs, () => gitAsync(dir, ["fetch", "-q", "--no-tags", "--no-recurse-submodules", "--no-write-fetch-head", "--refmap=", from, `+${ref}:refs/remotes/origin/${branchName(name)}`], { timeoutMs }));
+}
+
+async function queuedFetch(dir: string, timeoutMs: number, fetch: () => Promise<GitResult>): Promise<GitResult> {
   const key = await fetchQueueKey(dir, timeoutMs);
   const pending = (fetchQueues.get(key) ?? Promise.resolve()).then(async () => {
-    if (!(await gitAsync(dir, ["remote", "get-url", "origin"], { timeoutMs })).ok) return { ok: false, stdout: "", stderr: "没有名为 origin 的远端" };
     for (let attempt = 0; ; attempt++) {
-      const result = await gitAsync(dir, fetchArgs(name), { timeoutMs });
+      const result = await fetch();
       // Another process can still update the same ref while our fetch is running.
       if (result.ok || attempt === 1 || !result.stderr.includes("cannot lock ref")) return result;
     }
