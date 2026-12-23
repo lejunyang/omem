@@ -9,6 +9,7 @@ import { aiPolicy, aiText, effectiveGroups, loadAiPolicy, proposalText } from ".
 import { network } from "../../agent/lib/network-status";
 import { useBackends, useSettings, type Profile } from "../lib/ctx";
 import AiBackend, { type AgentLoad } from "../../agent/components/AiBackend.vue";
+import { backendCardGroups } from "../../agent/lib/backend-card-groups";
 import { useSources } from "../../agent/lib/member-sources";
 import { findSource } from "../../agent/lib/member-source-options";
 import MemberBackend from "../components/MemberBackend.vue";
@@ -133,17 +134,10 @@ async function saveAgents(patch: Record<string, unknown>, note: string) {
   // What a backend may take (allowClasses) and its quota view come with the rules' backends.
   if (patch.profiles) void loadAiPolicy(true);
 }
-/** The installed backends by account: an ACP agent and its CLI fallback are one (their `source`), ACP first. */
+/** Installed backends: one card per agent family for API keys; account sources still share usage. */
 const { sources: memberSources, status: sourceStatus, loadSources } = useSources(true);
 const isMemberSource = (p: Profile) => !!p.pluginBackend?.memberModelSource || !!findSource(memberSources.value, p.id);
-const backendGroups = computed(() => {
-  const groups = new Map<string, Profile[]>();
-  for (const p of installedProfiles.value.filter(p => !isMemberSource(p))) {
-    const key = p.source ?? p.id;
-    groups.set(key, [...(groups.get(key) ?? []), p]);
-  }
-  return [...groups].map(([source, list]) => ({ source, profiles: [...list].sort((a, b) => Number(b.transport === "acp") - Number(a.transport === "acp")) }));
-});
+const backendGroups = computed(() => backendCardGroups(installedProfiles.value.filter(p => !isMemberSource(p))));
 /** Backends a network condition names that are not installed here: their conditions are listed apart. */
 const orphanNetwork = computed(() => {
   const installed = new Set(installedProfiles.value.map((p) => p.id));
@@ -267,7 +261,7 @@ async function saveEdit() {
         <header class="set-card-head"><h3 class="set-title">后端</h3></header>
         <div class="set-card-body">
           <MemberBackend v-for="b in memberBackends" :key="b.id" :binding="b.binding" :profile="b.profile" :catalogue="b.catalogue" @refresh="loadSources(true)" />
-          <AiBackend v-for="g in backendGroups" :key="g.source" :source="g.source" :profiles="g.profiles" :all="profiles" :config="config" :load="agentLoad" @save="saveAgents" @reload="loadAgentLoad" @changed="() => { void load(); void loadAgentLoad(); }" @network="(v) => (config.agents.networkPolicies = v)" />
+          <AiBackend v-for="g in backendGroups" :key="g.key" :source="g.source" :profiles="g.profiles" :account-profiles="g.accountProfiles" :owns-usage="g.ownsUsage" :all="profiles" :config="config" :load="agentLoad" @save="saveAgents" @reload="loadAgentLoad" @changed="() => { void load(); void loadAgentLoad(); }" @network="(v) => (config.agents.networkPolicies = v)" />
           <div v-if="!backendGroups.length && !memberBackends.length && sourceStatus === 'ready'" class="set-pad muted">还没有可用的 Agent，从下面任选一个安装。</div>
           <div v-if="orphanNetwork.length" class="set-pad">
             <div class="small muted">没装的后端上还有网络条件：</div>

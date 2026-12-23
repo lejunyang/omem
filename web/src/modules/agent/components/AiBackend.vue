@@ -37,12 +37,16 @@ type Limit = { profile: string; model?: string; max: number; perDay?: number };
 type ModelRow = { profile: string; model?: string; max: number | ""; perDay?: number | ""; queuePos?: number | "" };
 type QueueRule = { profile: string; model?: string; maxPosition?: number; maxWaitSeconds?: number; dailyAfter?: number };
 
-const props = defineProps<{ source: string; profiles: Profile[]; all: Profile[]; config: any; load: AgentLoad | null }>();
+const props = defineProps<{ source: string; profiles: Profile[]; accountProfiles?: Profile[]; ownsUsage?: boolean; all: Profile[]; config: any; load: AgentLoad | null }>();
 const emit = defineEmits<{ save: [agents: Record<string, unknown>, note: string]; reload: []; changed: []; network: [policies: unknown[]] }>();
 const open = ref(false);
 /** This machine's login is the owner's to start (agents/machine-login.ts). */
 const isOwner = computed(() => state.me?.role === "owner" || !state.me);
 const ids = computed(() => props.profiles.map((p) => p.id));
+const accountProfiles = computed(() => props.accountProfiles ?? props.profiles);
+const accountIds = computed(() => accountProfiles.value.map(p => p.id));
+const sharedKey = computed(() => props.source.startsWith("key:") && accountIds.value.some(id => !ids.value.includes(id)));
+const usageOwner = computed(() => accountProfiles.value[0]?.name ?? accountProfiles.value[0]?.id);
 /** ACP first: it reports its models and is what a new run picks. */
 const primary = computed(() => props.profiles[0]);
 const probeable = (p: Profile) => reportsModels(p.transport);
@@ -121,8 +125,8 @@ const KIND: Record<string, string> = { acp: "ACP", "claude-cli": "CLI", "codex-c
 const kinds = computed(() => [...new Set(props.profiles.map((p) => KIND[p.transport] ?? p.transport))].join(" · "));
 const blocked = computed(() => props.profiles.map((p) => networkBlock(p.id)).find(Boolean) ?? null);
 /** Where limits are written: the account (source) when a profile of that id exists, else the profile. */
-const limitKey = computed(() => (ids.value.includes(props.source) ? props.source : primary.value.id));
-const mineLimit = (l: { profile: string }) => l.profile === props.source || ids.value.includes(l.profile);
+const limitKey = computed(() => (accountIds.value.includes(props.source) ? props.source : accountProfiles.value[0].id));
+const mineLimit = (l: { profile: string }) => l.profile === props.source || accountIds.value.includes(l.profile);
 
 // ---- the default model, for the ACP agent and its CLI fallback at once
 async function setDefault(key: "model" | "effort", value: string) {
@@ -253,7 +257,7 @@ function saveUsage() {
 const now = computed(() => props.load?.now.filter((n) => n.source === props.source) ?? []);
 const running = computed(() => now.value.reduce((s, n) => s + n.used, 0));
 const recent = (model: string) => props.load?.recent.find((r) => r.profile === props.source && r.model === model);
-const today = (l: { profile: string; model?: string }) => props.load?.daily?.find((d) => (d.profile === l.profile || ids.value.includes(d.profile)) && d.model === l.model);
+const today = (l: { profile: string; model?: string }) => props.load?.daily?.find((d) => (d.profile === l.profile || accountIds.value.includes(d.profile)) && d.model === l.model);
 const quota = computed(() => props.load?.quota?.find((q) => q.source === props.source));
 const spent = computed(() => props.load?.outOfQuota?.filter((q) => q.source === props.source || q.account === props.source) ?? []);
 const windowLabel = (n: string) => n.replace(/^5h/, "5 小时").replace(/^7d/, "一周");
@@ -305,7 +309,7 @@ const chosen = computed(() => routing.value.automatic && memberOf.value.some((m)
       <span class="be-meta small muted mono">{{ [primary.model && modelLabel(primary.model, primary.id), primary.effort].filter(Boolean).join(" · ") || "后端默认模型" }}</span>
       <span class="be-tags">
         <span v-if="off" class="badge danger" :title="off.until ? `${when2(off.until)} 恢复` : '到恢复为止'">已停用</span>
-        <span v-if="running" class="badge">在用 {{ running }}</span>
+        <span v-if="running" class="badge">{{ sharedKey ? "共享在用" : "在用" }} {{ running }}</span>
         <span v-if="chosen" class="badge">候选</span>
         <span v-if="softOut" class="badge warn" title="额度用完后还能请求，只是排队靠后">额度用完·仍可用</span>
         <span v-else-if="quotaShort" class="badge" :class="{ warn: quota?.avoid }">{{ quotaShort }}</span>
@@ -319,10 +323,11 @@ const chosen = computed(() => routing.value.automatic && memberOf.value.some((m)
       <p v-if="blocked" class="small warn-text">{{ blocked }}</p>
       <p v-if="primary.pluginBackend" class="small" :class="primary.pluginBackend.available ? 'muted' : 'warn-text'">{{ primary.pluginBackend.available ? `这个后端来自插件 ${primary.pluginBackend.name}，启动命令写在它的清单里。` : `现在用不了：${primary.pluginBackend.reason ?? "它的插件停用了"}（来自插件 ${primary.pluginBackend.name}）。` }}<RouterLink :to="{ path: '/settings', query: { tab: 'plugins', plugin: primary.pluginBackend.plugin } }">去插件页</RouterLink></p>
 
-      <MachineLogin v-if="isOwner && !primary.peer" :backend="source" @changed="emit('changed')" />
+      <MachineLogin v-if="isOwner && !primary.peer && !source.startsWith('key:')" :backend="source" @changed="emit('changed')" />
 
       <section class="part">
-        <h4>停用</h4>
+        <h4>{{ sharedKey ? "停用 API Key" : "停用" }}</h4>
+        <p v-if="sharedKey" class="small muted">停用或恢复会同时影响这把 Key 生成的所有后端。</p>
         <p v-if="off" class="small warn-text">已停用{{ off.until ? `，${when2(off.until)} 自动恢复` : "，到你点“恢复使用”为止" }}：所有运行都不用它，指定了它的角色和对话也换到别的后端。</p>
         <p v-else class="small muted">额度快用完、订阅要到期时先停掉它：所有运行都不用它，指定了它的角色和对话也换到别的后端。成员自己登录的 {{ name }} 不受影响。</p>
         <div v-if="isOwner" class="row wrap small">
@@ -417,8 +422,9 @@ const chosen = computed(() => routing.value.automatic && memberOf.value.some((m)
         <AiNetworkConditions :scope="ids" :backends="all" @saved="(v) => emit('network', v)" />
       </section>
 
-      <section class="part">
-        <h4>用量</h4>
+      <section v-if="ownsUsage !== false" class="part">
+        <h4>{{ sharedKey ? "共享用量" : "用量" }}</h4>
+        <p v-if="sharedKey" class="small muted">这把 Key 的运行用量共用；每分钟 RPM / TPM 在 API key 页按模型设置，不因后端不同而翻倍。</p>
         <div v-if="now.length" class="lines small">
           <template v-for="n in now" :key="n.model">
             <span class="mono">{{ n.model ? modelLabel(n.model, primary.id) : "默认模型" }}</span>
@@ -461,6 +467,10 @@ const chosen = computed(() => routing.value.automatic && memberOf.value.some((m)
           <span class="spacer" />
           <button class="btn primary sm" @click="saveUsage">保存</button>
         </div>
+      </section>
+      <section v-else class="part">
+        <h4>共享用量</h4>
+        <p class="small muted">与 {{ usageOwner }} 共用这把 API Key 的用量，在对应卡片或 API key 页查看和设置。</p>
       </section>
     </div>
   </div>
