@@ -368,7 +368,7 @@ async function runAgentTask(ctx: RunContext) {
   let fullTask = task;
   if (triggers && (triggers.length + (moreTriggers ?? 0) > 1 || ctx.run.input.frontRuleContinuation)) {
     const { markRuleFrontHandled, triggerNote } = await import("../../loops/chat/steer.ts");
-    const separate = (rule as { mergeReply?: string } | undefined)?.mergeReply === "separate";
+    const separate = !ctx.run.input.frontRuleContinuation && (rule as { mergeReply?: string } | undefined)?.mergeReply === "separate";
     markRuleFrontHandled(ctx.app, triggers, ctx.run.id);
     if (ctx.run.input.frontRuleContinuation) fullTask = `下方原规则任务只作背景；这次只处理文末的追加事件，不要重做原事件的操作。\n\n${fullTask}`;
     fullTask = `${fullTask}\n\n---\n\n${triggerNote(ctx.run.input.frontRuleContinuation ? triggers : triggers.slice(1), moreTriggers ?? 0, !!lark?.chats?.length, separate ? "排队期间" : "上一轮处理期间", separate)}`;

@@ -83,9 +83,9 @@ export function claimSteering(app: App, runId: string, hasSay = true) {
   const conversationId = input.conversationId;
   // A card authorizes one step, not messages moved in from another turn (in either direction).
   if (!conversationId || input.postAnswer || input.itemStepApproval || input.cardTurnOf || input.turnAi) return null;
-  const latest = queuedInLane(app, r.lane, "ask");
-  const next = latest && (runsInLane(app, r.lane).find(r => r.kind === "ask" && r.status === "queued"
-    && r.input.passedOn && passedWorkingRun(app, r.input) === runId) ?? latest);
+  // A turn kept for after this one (front-desk.ts handToAssistant) is about something else.
+  const waiting = queuedInLane(app, r.lane, "ask") ? runsInLane(app, r.lane).filter(r => r.kind === "ask" && r.status === "queued" && !r.input.afterTurn) : [];
+  const next = waiting.find(r => r.input.passedOn && passedWorkingRun(app, r.input) === runId) ?? waiting.at(-1);
   if (!next || next.input.postAnswer || next.input.itemStepApproval || next.input.cardTurnOf || next.input.turnAi) return null;
   if (next.input.passedOn && passedWorkingRun(app, next.input) !== runId) return null;
   const transfer = next.input.passedOn as { frontRunId: string } | undefined;
@@ -195,13 +195,16 @@ function ending(app: App, runId: string) {
 
 /**
  * The same rule fired again in this chat while this run works on it (rules/actions.ts joinLane): the
- * triggers waiting in the lane's next run come to this one, which drops that run.
+ * triggers waiting in the lane's next run come to this one, which drops that run. With separate replies
+ * only what a person added to this run's own topic does (queueRuleSupplement).
  */
 function takeTriggers(app: App, runId: string, lane: string, input: { firstLook?: unknown; rule?: { id?: string; merge?: boolean; mergeReply?: string }; lark?: { chats?: string[] | null } }): string | null {
-  if (input.firstLook || (input.rule?.merge === false || input.rule?.mergeReply === "separate") || ending(app, runId)) return null;
+  if (input.firstLook || input.rule?.merge === false || ending(app, runId)) return null;
+  const separate = input.rule?.mergeReply === "separate";
   const next = runsInLane(app, lane).findLast(r => r.kind === "agent" && r.status === "queued" && !r.input.firstLook && !r.input.handover
     && (r.input.rule as { id?: string; mergeReply?: string } | undefined)?.id === input.rule?.id
-    && (r.input.rule as { mergeReply?: string } | undefined)?.mergeReply !== "separate"
+    && ((r.input.rule as { mergeReply?: string } | undefined)?.mergeReply === "separate") === separate
+    && (!separate || r.input.frontRuleContinuation)
     && !(r.input.triggers as RuleTrigger[] | undefined)?.some(t => t.front && t.front.targetRunId !== runId));
   if (!next) return null;
   const triggers = (next.input.triggers as RuleTrigger[] | undefined) ?? [];
@@ -213,7 +216,7 @@ function takeTriggers(app: App, runId: string, lane: string, input: { firstLook?
   const more = (next.input.moreTriggers as number | undefined) ?? 0;
   const before = one<{ s: string | null }>(app.db, "select json_extract(output, '$.joinedTriggers') s from runs where id = ?", runId)?.s;
   setRunOutput(app, runId, { joinedTriggers: (before ? Number(before) : 0) + triggers.length + more });
-  addRunEvent(app, runId, "status", { text: `规则又触发了 ${triggers.length + more} 次，并入正在进行的这一轮` });
+  addRunEvent(app, runId, "status", { text: triggers.every(t => t.front) ? `收到 ${triggers.length + more} 条补充消息，交给正在进行的这一轮` : `规则又触发了 ${triggers.length + more} 次，并入正在进行的这一轮` });
   return ["", "---", triggerNote(triggers, more, !!input.lark?.chats?.length, "你处理期间")].join("\n");
 }
 
@@ -237,6 +240,14 @@ export function triggerNote(triggers: RuleTrigger[], more: number, canPost: bool
         ? "每一条处理完就用 lark_send 回复那条消息（reply_to 填它的消息 id，in_thread=true），不要等全部做完再一起回；本条的结论作为最后的回答。"
         : "最后的回答里逐条写结论。",
     ].filter((x) => x !== "").join("\n");
+  if (triggers.length && triggers.every(t => t.front))
+    return [
+      `# ${when}有人在这个话题里补充了 ${triggers.length + more} 条`,
+      "",
+      ...materials,
+      "",
+      "说的是这个话题里正在处理的这件事，不是新的触发：不用重新开始，结合它们接着做，最后的结论一并回应补充的人。",
+    ].join("\n");
   return [
     `# ${when}同一条规则又触发了 ${triggers.length + more} 次`,
     "",
