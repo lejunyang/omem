@@ -16,7 +16,8 @@ import { json, now } from "../../../core/util.ts";
  *
  * What it is kept to:
  * - only Feishu documents (never chats, calendar, minutes, a hand-made import, or a copy that carries
- *   other files as its reader saw them);
+ *   other files as its reader saw them), and chats, events and minutes the member said may be shared
+ *   (`meta.captureScope`, kernel/identity/capture/rules.ts);
  * - only into a space the member may capture into.
  *
  * Once filed, everyone who reads that space reads the document: that is what filing it there is for.
@@ -55,6 +56,9 @@ export const promotable = (s: { kind: string; meta?: Record<string, unknown> | n
 /** Whether this of a member's is judged for a team space now: what they said may be shared (kernel/identity/capture/rules.ts), and documents while that is on. */
 export const judgedForTeam = (app: App, userId: string, s: { kind: string; meta?: Record<string, unknown> | null }) =>
   s.meta?.captureScope === "shared" ? homingOpen(app, userId) && (s.kind !== "doc" || promotable(s)) : promotable(s) && memberHomingOn(app, userId);
+
+/** Told with the materials rather than in the role: a one-to-one stays where it is unless its owner said it may be shared. */
+export const shareableNote = (list: { shareable?: true }[]) => (list.some((c) => c.shareable) ? "；带 shareable 的，它的主人说了这份可以共享，一对一私聊也按内容判断归属，看不出属于哪个空间的照旧留下" : "");
 
 /** The member asked for their filed documents to be read in full only by those Feishu lets view them. */
 export const memberHomingByAccess = (app: App, userId: string) => findUser(app, userId)?.settings.larkDocs?.teamHomingByAccess === true;

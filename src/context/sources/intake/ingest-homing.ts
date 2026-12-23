@@ -7,7 +7,7 @@ import { canFile, ingestJudges, moveSource, prepareArchive, queueArchive, source
 import { archiveEvidenceFor, noteJudged, previousJudgement, visibleEvidence, type Evidence } from "./homing.ts";
 import { runSpaceLimit } from "../../../kernel/identity/run-subjects.ts";
 import { chatOfSource } from "./chat-copies.ts";
-import { memberOfSpace, teamSpacesFor } from "./member-homing.ts";
+import { memberOfSpace, shareableNote, teamSpacesFor } from "./member-homing.ts";
 import { getSource, sourceText } from "../store.ts";
 
 /**
@@ -26,7 +26,7 @@ import { getSource, sourceText } from "../store.ts";
  * 归属判断 run is left to it.
  */
 
-export type Judged = { id: string; hash: string; title: string; evidence?: Partial<Evidence>; again?: string; member?: string; stay?: string; allowed?: string[] };
+export type Judged = { id: string; hash: string; title: string; evidence?: Partial<Evidence>; again?: string; shareable?: true; member?: string; stay?: string; allowed?: string[] };
 
 const inArchiveRun = (app: App, id: string) =>
   !!one(app.db, "select 1 from runs where kind='archive' and status in ('queued','running') and exists(select 1 from json_each(runs.input,'$.sourceIds') where value=?)", id);
@@ -72,7 +72,7 @@ export function judgeSection(list: Judged[]) {
     used += line.length;
     return line;
   });
-  return `\n\n归属待判断（${list.length} 份）：这几份还没定放在哪个空间。为它写任何东西之前，先按“判断材料归哪个空间”调用 classify_source（留下也要调用）；判到别的空间的，这次不再为它写，宿主交给那个空间的整理，reason 会带过去。evidence 是宿主查到的旁证，聊天的用途和在谈的事见上面的群资料；带 member 的是这位成员个人空间里的文档，只能归到 allowed 里的空间，留下时 space 填 stay。\n${lines.join("\n")}`;
+  return `\n\n归属待判断（${list.length} 份）：这几份还没定放在哪个空间。为它写任何东西之前，先按“判断材料归哪个空间”调用 classify_source（留下也要调用）；判到别的空间的，这次不再为它写，宿主交给那个空间的整理，reason 会带过去。evidence 是宿主查到的旁证，聊天的用途和在谈的事见上面的群资料；带 member 的是这位成员个人空间里的文档，只能归到 allowed 里的空间，留下时 space 填 stay${shareableNote(list)}。\n${lines.join("\n")}`;
 }
 
 /**
@@ -132,7 +132,7 @@ export async function startJudging(app: App, runId: string, spaceId: string, sou
     const again = previousJudgement(app, id);
     // A member's document (sources/member-homing.ts): only into a team space that member may capture into, else it stays.
     const member = memberOfSpace(app, s.spaceId);
-    candidates.push({ id, hash: s.hash, title: s.title, ...(again ? { again } : {}), ...(member ? { member: userName(app, member), stay: s.spaceId, allowed: teamSpacesFor(app, member) } : {}) });
+    candidates.push({ id, hash: s.hash, title: s.title, ...(again ? { again } : {}), ...(s.meta.captureScope === "shared" ? { shareable: true as const } : {}), ...(member ? { member: userName(app, member), stay: s.spaceId, allowed: teamSpacesFor(app, member) } : {}) });
     keep.push(id);
   }
   if (candidates.length) {
