@@ -374,7 +374,7 @@ export async function writeAndVerify(ctx: RunContext) {
   if (!first) throw new Error(`写作结束但没有提交页面 ${brief.slug}`);
   const held = !exists && await gateDraft(ctx, brief, first, userId, readSpaces);
   if (held) return held;
-  const examined = await examPage(ctx, brief, writer);
+  const examined = await examPage(ctx, brief, writer, (id, label, work) => stageResult(ctx, id, label, work));
   reply = examined.reply ?? reply;
   if (reply.skipped) return reply.skipped;
   const history: CheckRecord["history"] = [];

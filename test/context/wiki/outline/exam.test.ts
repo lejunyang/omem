@@ -1,16 +1,16 @@
 /** 核对之前拿问题考页面（outline/exam.ts）：假角色交草稿和核对结论，假决策接口按页面里有没有“关键词”回答。 */
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import "../../../src/main.ts";
-import { writePage } from "../../../src/context/wiki/store.ts";
-import { getGeneration, pageChecks, reportText, saveDraft, settleWikiRun, startGeneration, writeAndVerify } from "../../../src/context/wiki/verify.ts";
-import { run } from "../../../src/core/db.ts";
-import { findSpace } from "../../../src/core/spaces.ts";
-import type { App } from "../../../src/core/app.ts";
-import { setKey } from "../../../src/kernel/agent/ai/ai-keys.ts";
-import * as runner from "../../../src/kernel/agent/run/runner.ts";
-import { createRun, getRun, setRunOutput } from "../../../src/kernel/agent/run/runs.ts";
-import { resetDecisionCooldownForTests, setDecisionFetchForTests } from "../../../src/kernel/asks/decision.ts";
-import { testApp } from "../../helpers.ts";
+import "../../../../src/main.ts";
+import { writePage } from "../../../../src/context/wiki/store.ts";
+import { getGeneration, pageChecks, reportText, saveDraft, settleWikiRun, startGeneration, writeAndVerify } from "../../../../src/context/wiki/verify.ts";
+import { run } from "../../../../src/core/db.ts";
+import { findSpace } from "../../../../src/core/spaces.ts";
+import type { App } from "../../../../src/core/app.ts";
+import { setKey } from "../../../../src/kernel/agent/ai/ai-keys.ts";
+import * as runner from "../../../../src/kernel/agent/run/runner.ts";
+import { createRun, getRun, setRunOutput } from "../../../../src/kernel/agent/run/runs.ts";
+import { resetDecisionCooldownForTests, setDecisionFetchForTests } from "../../../../src/kernel/asks/decision.ts";
+import { testApp } from "../../../helpers.ts";
 
 vi.setConfig({ testTimeout: 60_000, hookTimeout: 30_000 });
 

@@ -18,7 +18,8 @@ import { emitPluginSignal } from "../catalog/signals.ts";
 import { ensureService } from "./services.ts";
 import { PluginExited } from "./exited.ts";
 import { pluginStore } from "../store.ts";
-import type { PluginAssessFacts, PluginConnection, PluginContext, PluginPlatform, PluginObject } from "../types.ts";
+import { pluginWrites } from "../tool-writes.ts";
+import type { PluginAssessFacts, PluginConnection, PluginContext, PluginPlatform, PluginObject, PluginTool } from "../types.ts";
 
 /**
  * Running a plugin's code in its own process (docs/v2/plugins.md, “隔离运行”): Node's permission model
@@ -49,7 +50,7 @@ type Declared = {
   subscriptions: Pick<import("../types.ts").Subscription, "id" | "events">[];
   objects: (Omit<PluginObject, "match" | "read" | "workflow" | "readMany" | "assess"> & { workflows: boolean; batches: boolean; assesses: boolean; finds: boolean })[];
   hooks?: (import("../types.ts").PluginHookOptions & { accepts: boolean })[];
-  tools: { name: string; description: string; jsonSchema: Record<string, unknown>; write: boolean; page: boolean; approval: boolean; whenConnected: boolean; members?: boolean; group?: string; rung?: "ask" | "report" }[];
+  tools: { name: string; description: string; jsonSchema: Record<string, unknown>; write: boolean; page: boolean; approval: boolean; whenConnected: boolean; members?: boolean; group?: string; rung?: "ask" | "report"; writes?: PluginTool["writes"] }[];
   platforms: (Omit<PluginPlatform, "readers"> & { readers: { kind: string; label: string; id: string; read: boolean; changes: boolean }[] })[];
 };
 type Pending = { connections: Map<string, PluginConnection>; ok: (v: any) => void; fail: (e: Error) => void; ctx?: ToolContext; eventCtx?: import("../types.ts").CallContext; telemetryCtx?: TelemetryContext; connect?: PluginContext["connection"]; timer: NodeJS.Timeout };
@@ -348,6 +349,7 @@ export async function startSandbox(
         schema: z.object({}).passthrough(),
         jsonSchema: t.jsonSchema,
         write: t.write,
+        writes: pluginWrites(plugin.id, t, t.jsonSchema.properties ?? {}),
         available: t.whenConnected ? opts.connected : undefined,
         // After act_as in a rule run, the plugin sees the member it works for (acting.ts).
         handler: withObjectActions(plugin.id, t.name, (call, args) => { const ctx = asActing(call); return ask({ t: "call", tool: t.name, args, ctx: { userId: ctx.userId, spaceId: ctx.spaceId, runId: ctx.runId, actor: ctx.actor, conversationId: null, settings: opts.settings(ctx.userId) } }, ctx).then(String); }),

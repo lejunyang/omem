@@ -194,6 +194,7 @@ export function registerPageWriteTools() {
     description:
       "创建或整体替换一篇 Wiki 页面（Markdown，会进入 Git 历史）。只有 Wiki 写作角色能新建知识页，其他角色用 nominate_distill 提名缺少的知识页。正文中用 [[slug]] 链接其他页面，用 [文字](src:<材料id>#L起-L止) 引用材料。修改已有页面前先 read_page。",
     write: true,
+    writes: { output: "wiki-page", kind: "document", label: "Wiki 页面", text: a => a.body, target: a => a.page },
     schema: z.object({
       page: z.string().describe("页面路径，如 overview、retrieval/how-search-works；index 是空间目录页"),
       title: z.string(),

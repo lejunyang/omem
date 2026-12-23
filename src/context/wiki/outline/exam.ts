@@ -6,13 +6,15 @@ import { truncate } from "../../../core/util.ts";
 import { getRun, type RunContext } from "../../../kernel/agent/run/runs.ts";
 import { decisionReady } from "../../../kernel/asks/decision.ts";
 import { decideSceneMany } from "../../../kernel/asks/decision-log.ts";
-import { stageResult } from "../../../loops/coding/tasks/stage-results.ts";
 import { isIndex } from "../pages/kind.ts";
 import { pageExists, readPage } from "../store.ts";
 import { draftOf, type Draft, type PageBrief } from "../verify.ts";
 
 /** 一页的考试结果，记在核对记录里。`missed`：第一次答不上的；`left`：改过仍答不上的；`head`：开头第一次有没有答上第一个问题。 */
 export type PageExam = { asked: number; missed: string[]; left: string[]; head?: boolean };
+
+/** 把一个阶段的结果存下来，重启接着跑时直接用（../verify.ts 传进来）。 */
+type Stage = <T>(id: string, label: string, work: () => Promise<T>) => Promise<T>;
 
 /** 决策模型一次最多问 8 个。 */
 const MAX_ASKS = 8;
@@ -61,9 +63,9 @@ function reviseTask(draft: Draft, missed: string[], headQuestion: string | null)
  * 考当前草稿，答不上的让写作者改一次再考那几题。`reply`：改过时写作者的回复。
  * 第一次问、改写、再问各是一个阶段，重启接着跑不重复。
  */
-export async function examPage<R extends { skipped: unknown }>(ctx: RunContext, brief: PageBrief, writer: (task: string, stage: string) => Promise<R>): Promise<{ exam?: PageExam; reply?: R }> {
+export async function examPage<R extends { skipped: unknown }>(ctx: RunContext, brief: PageBrief, writer: (task: string, stage: string) => Promise<R>, stage: Stage): Promise<{ exam?: PageExam; reply?: R }> {
   const draft = draftOf(ctx.app, ctx.run.id)!, spaceId = ctx.run.spaceId!;
-  const first = await stageResult(ctx, "wiki/exam/ask", "Wiki 考页面", async () => {
+  const first = await stage("wiki/exam/ask", "Wiki 考页面", async () => {
     if (!examines(ctx, draft.slug, draft.kind)) return null;
     // 不用这次交稿带的问法：那是照着自己写的内容出的。
     const existed = pageExists(ctx.app, spaceId, brief.slug);
@@ -80,7 +82,7 @@ export async function examPage<R extends { skipped: unknown }>(ctx: RunContext, 
   if (!missed.length && (head || existed)) return { exam: { asked, missed, left: [], head } };
   const reply = await writer(reviseTask(draft, missed, head ? null : question), "wiki/exam");
   if (reply.skipped) return { reply };
-  const left = await stageResult(ctx, "wiki/exam/again", "Wiki 考页面（改后）", async () => {
+  const left = await stage("wiki/exam/again", "Wiki 考页面（改后）", async () => {
     if (!missed.length) return [];
     const now = draftOf(ctx.app, ctx.run.id)!;
     // 写作者从问法里去掉的不再考：规划时写的不能这样绕过。

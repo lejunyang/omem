@@ -136,6 +136,7 @@ export const providersFields = {
           "request-tier": z.number().min(0.5).max(0.99).default(DECISION_SCENES["request-tier"].default),
           "wiki-exam": z.number().min(0.5).max(0.99).default(DECISION_SCENES["wiki-exam"].default),
           "flow-blocker": z.number().min(0.5).max(0.99).default(DECISION_SCENES["flow-blocker"].default),
+          "output-check": z.number().min(0.5).max(0.99).default(DECISION_SCENES["output-check"].default),
           situation: z.number().min(0.5).max(0.99).default(DECISION_SCENES.situation.default),
           // An older config may still carry "item-place" (the host's own search for an item's chats, now 整理's
           // call): unknown keys are dropped here, so it loads; its old rows in `decisions` stay as they are.

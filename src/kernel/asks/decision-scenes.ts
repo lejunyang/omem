@@ -14,6 +14,7 @@ export const DECISION_SCENES = {
   "request-tier": { label: "需求定级", risky: "*", cautious: "拿不准", default: 0.6, help: "有这么大把握，才按决策模型选的级别定；不到就记“拿不准”。" },
   "wiki-exam": { label: "考 Wiki 页面", risky: "no", cautious: "yes", default: 0.8, help: "有这么大把握页面答不出一个问题，才让写作者改一次。" },
   "flow-blocker": { label: "流程卡点复核", risky: "yes", cautious: "no", default: 0.7, help: "有这么大把握新情况可能改变卡点，才排一次专门的对账。" },
+  "output-check": { label: "输出检查", risky: "no", cautious: "yes", default: 0.7, help: "有这么大把握没做到，才算没过：退回去改一次，或者记下来。" },
 } as const;
 export type DecisionScene = keyof typeof DECISION_SCENES;
 export const decisionThresholdDefaults = () => Object.fromEntries(Object.entries(DECISION_SCENES).map(([k, v]) => [k, v.default])) as Record<DecisionScene, number>;

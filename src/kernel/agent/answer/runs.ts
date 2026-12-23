@@ -5,9 +5,10 @@ import { sha256, stableJson } from "../../../core/util.ts";
 import { runBeneficiary } from "../../identity/run-subjects.ts";
 import { contextActive } from "../../modules/context-state.ts";
 import type { AgentSpec } from "../prompt/specs.ts";
-import type { RunContext } from "../run/runs.ts";
+import { setRunOutput, type RunContext } from "../run/runs.ts";
 import { personOfMessage } from "../session/person-sessions.ts";
 import { threadMessages, type Thread, type ThreadMessage } from "../session/threads.ts";
+import type { RunAnswerStyle } from "./check/outputs.ts";
 import { chooseAnswer, type AnswerFacts, type AnswerStyle, type Person } from "./choose.ts";
 
 /** 一个 Agent 会话已经读过哪两份：内容变了才再给一遍。 */
@@ -26,7 +27,12 @@ export const inheritedDocTemplate = (input: Record<string, unknown>) => (input a
 function choose(ctx: RunContext, facts: AnswerFacts, again = false): AnswerStyle | undefined {
   if (!contextActive("answers")) return;
   const style = chooseAnswer(ctx.app, facts);
-  if (!again) ctx.event("status", { text: style.why, answer: { template: style.template.id, audiences: style.audiences.map(a => a.id) } });
+  if (!again) {
+    const answerStyle: RunAnswerStyle = { template: style.template.id, audiences: style.audiences.map(a => a.id), ...(style.document ? { document: style.document.id } : {}) };
+    ctx.event("status", { text: style.why, answer: answerStyle });
+    // 写出去之前按它查（check/outputs.ts）。
+    setRunOutput(ctx.app, ctx.run.id, { answerStyle });
+  }
   return style;
 }
 const specPick = (spec: AgentSpec | undefined) => ({ by: `档案 ${spec?.name}`, id: spec?.template, doc: spec?.docTemplate });

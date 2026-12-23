@@ -113,6 +113,7 @@ check: revise              # 发出前查不查：off（默认）| note | revise
 | 定群里有哪几种人 | 飞书群的页面“群里有哪几种人” | 能改设置的人 | 群设置 `audiences`，几个机器人共用 |
 | 选消息模板、文档模板 | 规则编辑页、Agent 档案、关注和持续跟进的设置 | 能改它的人 | 各自的 `template`、`docTemplate` |
 | 认不出角色时按哪一种 | Agent 页“回答方式”，“给谁看”清单上方 | 能改设置的人，别人只看 | `config.json` 的 `answers.defaultAudience` |
+| 哪条途径查不查、没选模板时用哪份 | 还没有界面 | 能改设置的人 | `config.json` 的 `answers.outputs`（[output-check.md](output-check.md)） |
 
 界面在 `web/src/modules/agent/components/answer/`：`AnswersPage` 是整页（编辑页的“用在哪”定 `for`），`TemplateSelect` 是各处共用的下拉，`use` 属性区分“消息模板”和“文档模板”，各只列自己那一种。
 
@@ -123,6 +124,7 @@ check: revise              # 发出前查不查：off（默认）| note | revise
 | 接口 | 做什么 | 权限 |
 | --- | --- | --- |
 | `GET /api/answers` | 两张清单（带正文），和都没选时用的 `defaultAudience`、`defaultTemplate` | 登录 |
+| `GET /api/answers/outputs`、`POST /api/answers/check` | 输出检查的途径和“试一试”，见 [output-check.md](output-check.md) 第 7 节 | `agents.manage` |
 | `GET /api/answers/:kind/:id` | 读一份；`kind` 是 `audiences` 或 `templates` | 登录 |
 | `PUT /api/answers/:kind/:id` | 存一份：frontmatter 的字段加 `body` | `agents.manage` |
 | `DELETE /api/answers/:kind/:id` | 删掉知识库里的那份，返回恢复成的内置 `restored`，自己新增的是 `null` | `agents.manage` |
