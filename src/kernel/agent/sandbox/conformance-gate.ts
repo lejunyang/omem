@@ -12,19 +12,23 @@ import type { ConformanceFailure, ConformanceReport } from "./sandbox-conformanc
  */
 
 const file = (home: string) => join(home, "service", "sandbox-conformance.json");
+type Kept = { failures: Pick<ConformanceFailure, "plan" | "id">[]; commands: string[] };
 const key = (f: Pick<ConformanceFailure, "plan" | "id">) => `${f.plan}|${f.id}`;
 
-/** The running service's failures, beside its database: the gate must not open that database with newer code. */
-export function keepForGate(home: string, failures: ConformanceFailure[]) {
+/**
+ * The running service's failures and the names of the commands its plugins declare, beside its database: the gate
+ * must not open that database with newer code, and loads no plugin.
+ */
+export function keepForGate(home: string, failures: ConformanceFailure[], commands: string[] = []) {
   try {
     mkdirSync(dirname(file(home)), { recursive: true, mode: 0o700 });
-    writeFileSync(file(home) + ".new", JSON.stringify(failures.map(({ plan, id }) => ({ plan, id }))), { mode: 0o600 });
+    writeFileSync(file(home) + ".new", JSON.stringify({ failures: failures.map(({ plan, id }) => ({ plan, id })), commands } satisfies Kept), { mode: 0o600 });
     renameSync(file(home) + ".new", file(home));
   } catch (error) { console.warn(`[omem] 兼容检查的结果没有留给下次更新对照：${(error as Error).message}`); }
 }
 
-function known(home: string): Set<string> | null {
-  try { return new Set((JSON.parse(readFileSync(file(home), "utf8")) as ConformanceFailure[]).map(key)); }
+function kept(home: string): Kept | null {
+  try { return JSON.parse(readFileSync(file(home), "utf8")) as Kept; }
   catch { return null; }
 }
 
@@ -37,18 +41,19 @@ export type GateResult = { ok: boolean; lines: string[] };
  * Runs the matrix twice at most: what fails once under a machine's load passes the second time. The matrix gets a
  * data directory of its own next to the real one, with the settings the sandboxes depend on.
  */
-export async function gateUpgrade(home: string, matrix?: (home: string) => Promise<{ report: ConformanceReport; failures: ConformanceFailure[] }>): Promise<GateResult> {
-  const before = known(home);
-  if (!before) return { ok: true, lines: ["这个版本还没有留下兼容检查的结果，这次不比对"] };
+export async function gateUpgrade(home: string, matrix?: (home: string, commands: string[]) => Promise<{ report: ConformanceReport; failures: ConformanceFailure[] }>): Promise<GateResult> {
+  const last = kept(home);
+  if (!last) return { ok: true, lines: ["这个版本还没有留下兼容检查的结果，这次不比对"] };
+  const before = new Set(last.failures.map(key));
   const parent = dirname(canonical(home));
   const own = mkdtempSync(join(parent, basename(home).startsWith(".") ? ".omem-gate-" : "omem-gate-"));
   try {
     const settings = existsSync(join(home, "config.json")) ? JSON.parse(readFileSync(join(home, "config.json"), "utf8")) as Record<string, unknown> : {};
     writeFileSync(join(own, "config.json"), JSON.stringify({ agents: settings.agents, security: settings.security }), { mode: 0o600 });
     const run = matrix ?? runMatrix;
-    let { report, failures } = await run(own);
+    let { report, failures } = await run(own, last.commands);
     if (!report.available) return { ok: true, lines: [report.reason ?? "这台机器不支持沙箱"] };
-    if (newFailures(failures, before).length) ({ report, failures } = await run(own));
+    if (newFailures(failures, before).length) ({ report, failures } = await run(own, last.commands));
     const added = newFailures(failures, before);
     return added.length
       ? { ok: false, lines: [`新版本有 ${added.length} 项沙箱检查没有通过，现在的版本能通过：`, ...added.map(f => `· ${f.plan} · ${f.name}：${f.reason}`)] }
@@ -59,11 +64,11 @@ export async function gateUpgrade(home: string, matrix?: (home: string) => Promi
   }
 }
 
-async function runMatrix(home: string) {
+async function runMatrix(home: string, commands: string[]) {
   const [{ App }, m] = await Promise.all([import("../../../core/app.ts"), import("./sandbox-conformance.ts")]);
   const app = App.open(home);
   try {
-    const report = await m.runConformance(app, { force: true, deps: { ...m.realConformanceDeps, notify: () => {} } });
+    const report = await m.runConformance(app, { force: true, deps: { open: (a, plan, scratch, phase) => m.realConformanceDeps.open(a, plan, scratch, phase, commands), notify: () => {} } });
     return { report, failures: m.failuresOf(report) };
   } finally { app.db.close(); }
 }
