@@ -113,9 +113,9 @@ check: revise              # 发出前查不查：off（默认）| note | revise
 | 定群里有哪几种人 | 飞书群的页面“群里有哪几种人” | 能改设置的人 | 群设置 `audiences`，几个机器人共用 |
 | 选消息模板、文档模板 | 规则编辑页、Agent 档案、关注和持续跟进的设置 | 能改它的人 | 各自的 `template`、`docTemplate` |
 | 认不出角色时按哪一种 | Agent 页“回答方式”，“给谁看”清单上方 | 能改设置的人，别人只看 | `config.json` 的 `answers.defaultAudience` |
-| 哪条途径查不查、没选模板时用哪份 | 还没有界面 | 能改设置的人 | `config.json` 的 `answers.outputs`（[output-check.md](output-check.md)） |
+| 哪条途径查不查、没选模板时用哪份 | 设置 → 自检与复盘的“发出前检查” | 能改设置的人 | `config.json` 的 `answers.outputs`（[output-check.md](output-check.md)） |
 
-界面在 `web/src/modules/agent/components/answer/`：`AnswersPage` 是整页（编辑页的“用在哪”定 `for`），`TemplateSelect` 是各处共用的下拉，`use` 属性区分“消息模板”和“文档模板”，各只列自己那一种。
+界面在 `web/src/modules/agent/components/answer/`：`AnswersPage` 是整页，消息模板和文档模板分两组列，发出前会查的标着“会查”；`AnswerEditor` 是编辑页（“用在哪”定 `for`），里面的 `AnswerChecks` 是问题清单，`AnswerTry` 是“试一试”；`TemplateSelect` 是各处共用的下拉，`use` 属性区分“消息模板”和“文档模板”，各只列自己那一种。
 
 消息模板下拉的第一项“按默认”写明会是哪一份：处理它的档案选了就写档案选的，没选写“问答”。文档模板的第一项是“不指定”，档案选了时下面写明按档案的。档案选了哪份从 `GET /api/agents` 的 `template`、`docTemplate` 读，读不到（没有看 Agent 的权限）时不写名字。
 

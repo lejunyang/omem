@@ -81,6 +81,7 @@ import { type EraseDemo, seedErasures } from "./doc-screens-erase.ts";
 import { seedMaterial } from "./doc-screens-material.ts";
 import { seedEffects } from "./doc-screens-effects.ts";
 import { seedTracking } from "./doc-screens-tracking.ts";
+import { seedOutputChecks } from "./doc-screens-checks.ts";
 import { defineMetric, recordPoints } from "../src/context/metrics/metrics.ts";
 import { snapshotOmemUsage } from "../src/context/metrics/omem-usage.ts";
 import { writeWorkFile } from "../src/context/sources/work.ts";
@@ -1472,6 +1473,9 @@ const seedMyMaterial = async () => { if (!materialDemo) seedMaterial(app, "xiaol
 // 主动删除 (scripts/doc-screens-erase.ts), after 我的资料.
 let eraseDemo: Promise<EraseDemo> | undefined;
 const seedDeleting = async () => { await seedMyMaterial(); return (eraseDemo ??= seedErasures(app, "xiaolin")); };
+// 发出前检查 (scripts/doc-screens-checks.ts), last: it gives the demo a decision model.
+let checkedRun = "";
+const seedChecks = async () => void (checkedRun ||= seedOutputChecks(app));
 async function fastLane() {
 if (fastLaneSeeded) return;
 fastLaneSeeded = true;
@@ -2908,6 +2912,8 @@ if (serveOnly) {
   console.log(`我的资料：小林 ${url}/?token=${xiaolinToken}#/account?section=mine、本人 ${url}/#/account?section=mine`);
   const erase = await seedDeleting();
   console.log(`主动删除：小林看影响 ${url}/?token=${xiaolinToken}#/erase?chat=${erase.chat}、影响很多 #/erase?src=${erase.notes}、没写好的 #/account?section=mine&tab=log&erasure=${erase.stuck}、还能反悔的 …&erasure=${erase.hidden}；本人删团队的 ${url}/#/erase?src=${erase.team}`);
+  await seedChecks();
+  console.log(`发出前检查：运行 ${url}/#/runs/${checkedRun}、编辑页 ${url}/#/agents?tab=answers&kind=templates&id=weekly、设置 ${url}/#/settings?card=output-check、数据 ${url}/#/insights?tab=omem&section=output-check`);
   if (scenarioB) console.log(`[scenario-b] ${JSON.stringify(await seedScenarioB())}`);
   const cleanup = async () => { await server.close(); for (const id of ["stagekit", "helperkit", "acmeauth"]) forgetPlugin(id); app.events.emit("close"); app.db.close(); closeVault(home); rmSync(home, { recursive: true, force: true, maxRetries: 10, retryDelay: 300 }); process.exit(); };
   process.once("SIGINT", cleanup); process.once("SIGTERM", cleanup);
@@ -3664,6 +3670,29 @@ const shots: { name: string; path: string; width?: number; dark?: boolean; space
     await p.getByRole("button", { name: "改规则“招聘和薪资的不收”" }).click();
     await p.getByRole("button", { name: "拿最近几条问一次模型" }).click();
     await p.locator(".sentence .tried").waitFor();
+    await p.waitForTimeout(300);
+  } },
+  // 发出前检查: the editor after trying a text twice, the outputs in the settings, a run's two versions side by side.
+  { name: "answer-check", path: "/agents?tab=answers&kind=templates&id=alert", before: seedChecks, prepare: async (p) => {
+    await p.getByLabel("要试的文字").fill("【排查结论】14:05 触发退款接口错误率报警，错误码 PAY_TIMEOUT，共 37 次，本轮核验均已自动重试成功，14:20 后指标回落。支付通道超时，RefundService 重试任务已补上。");
+    const go = p.locator(".try .btn").first();
+    await go.click();
+    await p.locator(".try .q").waitFor();
+    await p.getByLabel("没做到是什么样").fill("第一句只有现象、数字或者错误码，看不出要不要管");
+    await go.click();
+    await p.getByText("上一次：").waitFor();
+    await p.locator(".try").evaluate((e) => e.scrollIntoView({ block: "end" }));
+    await p.waitForTimeout(300);
+  } },
+  { name: "settings-output-check", path: "/settings?card=output-check", before: seedChecks, prepare: async (p) => {
+    await p.locator("#set-output-check .o").nth(6).waitFor();
+    await p.locator("#set-output-check").evaluate((e) => e.scrollIntoView({ block: "center" }));
+    await p.waitForTimeout(300);
+  } },
+  { name: "runs-output-check", path: "/", before: seedChecks, prepare: async (p) => {
+    await p.goto(`${url}/#/runs/${checkedRun}`);
+    await p.locator("section.checks .line").first().click();
+    await p.locator("section.checks").evaluate((e) => e.scrollIntoView({ block: "center" }));
     await p.waitForTimeout(300);
   } },
 ];
