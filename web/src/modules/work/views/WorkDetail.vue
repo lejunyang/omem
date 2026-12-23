@@ -15,6 +15,7 @@ import LineAsk from "../components/LineAsk.vue";
 import Markdown from "../../../ui/Markdown.vue";
 import RichText from "../../../ui/RichText.vue";
 import ItemExternal from "../../items/components/ItemExternal.vue";
+import ItemSignals from "../../tracking/components/ItemSignals.vue";
 import LineOverview from "../components/LineOverview.vue";
 import LinePeople from "../components/LinePeople.vue";
 import type { ItemExternal as External } from "../../items/lib/item-sync";
@@ -405,6 +406,7 @@ const editing = ref(false);
         </header>
 
         <ItemExternal v-if="d.external" class="ext" :item-id="item.id" :external="d.external" :editable="editable" @changed="load" />
+        <ItemSignals v-if="moduleOn('tracking')" class="ext" :item-id="item.id" :space="item.spaceId" />
 
         <!-- 观察中 / 已结束: where the line is in its life, and the one thing to do about it. -->
         <section v-if="d.ended && top" class="phase ended" aria-label="这条线已结束">

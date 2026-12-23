@@ -3,10 +3,11 @@ import { computed } from "vue";
 import ReadState from "./ReadState.vue";
 import RelatedTickets from "./RelatedTickets.vue";
 import RowTitle from "./RowTitle.vue";
+import SignalList from "./SignalList.vue";
 import { alsoIn, blockers, day, dueOf, mainTicket, ownerText, stayed, type Column, type Row } from "../lib/overview";
 
 /** 看板上的一件需求：`column` 是它现在被画在哪一列，只列这一列里的阶段，别的列写在“也在”。 */
-const props = defineProps<{ row: Row; column: string; columns: Column[]; now: number }>();
+const props = defineProps<{ row: Row; space: string; column: string; columns: Column[]; now: number }>();
 const here = computed(() => props.row.stages.filter(s => s.column === props.column));
 const also = computed(() => alsoIn(props.row, props.column, props.columns));
 const dates = computed(() => {
@@ -18,6 +19,7 @@ const dates = computed(() => {
 <template>
   <article class="tk">
     <RowTitle :row="row" />
+    <SignalList :signals="row.signals" :space="space" :item-id="row.item.id" />
     <span class="who">{{ ownerText(row) }}</span>
     <ul v-if="here.length" class="stages">
       <li v-for="s in here" :key="s.id"><strong>{{ s.label }}</strong><span>{{ stayed(s, now) }}</span><span v-if="s.due">计划 {{ day(s.due, now) }}</span></li>

@@ -26,6 +26,9 @@ const corePullTables: Table[] = [
   { name: "item_chat_follow", key: ["item_id", "chat_id"], newer: "updated_at",
     local: ["empty_batches", "last_batch", "checked_at", "clues", "evidence"] },
   { name: "flow_objects", key: ["id"], newer: "updated_at" },
+  // 需求的提醒和“不对”（items/tracking/signals/）：现在有效的以后算的为准，反馈只加。
+  { name: "item_signals", key: ["item_id"], newer: "updated_at" },
+  { name: "signal_feedback", key: ["id"] },
   { name: "item_flows", key: ["item_id"], newer: "updated_at" },
   { name: "flow_gate_grants", key: ["flow_id", "stage_id", "user_id"], newer: "updated_at" },
   { name: "item_stages", key: ["item_id", "stage_id"], newer: "updated_at" },

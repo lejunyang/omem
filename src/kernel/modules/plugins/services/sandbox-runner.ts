@@ -193,8 +193,8 @@ async function main() {
       validateObject(def);
       if (objects.has(def.kind)) throw new Error(`对象类型重复注册：${def.kind}`);
       objects.set(def.kind, def);
-      const { match, read, workflow, readMany, ...metadata } = def;
-      declared.objects.push({ ...metadata, workflows: !!workflow, batches: !!readMany });
+      const { match, read, workflow, readMany, assess, ...metadata } = def;
+      declared.objects.push({ ...metadata, workflows: !!workflow, batches: !!readMany, assesses: !!assess });
     },
     hook(def) {
       validateHook(def);
@@ -318,7 +318,8 @@ process.on("message", async (m: Msg) => {
       if (m.t === "object.match") value = await def.match(m.url);
       else {
         const ctx = contextOf({ ...m.ctx, call: m.id }, process.env.OMEM_PLUGIN_ID!);
-        value = m.t === "object.read" ? await def.read(ctx, m.arg) : m.t === "object.workflow" ? await def.workflow!(ctx, m.arg) : await def.readMany!(ctx, m.arg);
+        value = m.t === "object.read" ? await def.read(ctx, m.arg) : m.t === "object.workflow" ? await def.workflow!(ctx, m.arg)
+          : m.t === "object.assess" ? await def.assess!(ctx, m.arg) : await def.readMany!(ctx, m.arg);
       }
     } else if (m.t === "hook.accept") {
       const accept = hooks.get(m.name)?.accept;

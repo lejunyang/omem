@@ -68,6 +68,8 @@ export const flowsModule: ModuleManifest = {
     async run(app) {
       if (!(await import("../../kernel/modules/context-state.ts")).consumerActive("flows.engine")) return;
       await (await import("./plugins/objects.ts")).pollObjects(app).catch(e => console.warn("[omem] 读取外部对象失败", e));
+      // 刚读到的加上过去的时间，各件需求现在有哪些提醒；一句话的标准要问模型，不等它。
+      void import("../../context/items/tracking/signals/round.ts").then(m => m.signalRound(app)).catch(e => console.warn("[omem] 需求的提醒没有算完", e));
     },
   }],
   askHandlers: ["flow-stage", "flow-plugin-gate", "flow-save", "flow-reconcile-step"],
