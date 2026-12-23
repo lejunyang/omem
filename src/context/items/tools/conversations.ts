@@ -42,7 +42,7 @@ export function registerConversationTools() {
       if (since != null) msgs = msgs.filter((m) => Date.parse(m.createdAt) >= since);
       recordReadMessages(ctx.app, ctx.runId, t.spaceId, msgs, t);
       const head = describeThread(t, ctx.app.config.timezone);
-      const who = (m: (typeof msgs)[number]) => m.role === "user" ? "本人" : handedReportAgent(m.meta) ? `${handedReportAgent(m.meta)} 交回的报告` : "助理";
+      const who = (m: (typeof msgs)[number]) => m.role === "user" ? "本人" : handedReportAgent(m.meta) ? `${handedReportAgent(m.meta)} 交回的报告` : m.meta.replacedBy ? `助理（换下的一版，以 msg:${m.meta.replacedBy} 为准）` : "助理";
       // Answers' citations as they read now (sources/cite-anchors.ts): moved lines followed, changed or gone ones marked.
       let flagged = false;
       const said = (m: (typeof msgs)[number]) => {

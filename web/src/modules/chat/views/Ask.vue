@@ -7,11 +7,13 @@ import UiView from "../../asks/components/UiView.vue";
 import Icon from "../../../ui/Icon.vue";
 import Skeleton from "../../../ui/Skeleton.vue";
 import { confirmDialog } from "../../../lib/dialog";
+import { plainLine } from "../../../lib/plain";
 import { pageParam } from "../../../lib/route";
 import Markdown from "../../../ui/Markdown.vue";
 import RunActivity from "../../runs/components/RunActivity.vue";
 import PairNoteLine from "../components/PairNoteLine.vue";
-import { isPairMeta, pairRuns } from "../lib/pairing";
+import PairRewriteChoice from "../components/PairRewriteChoice.vue";
+import { isPairMeta, pairRuns, type PairVersion } from "../lib/pairing";
 import VoiceChat from "../components/VoiceChat.vue";
 import { recordSpeech, voiceStatus } from "../lib/voice";
 import { currentSpace, relTime, state, toast } from "../../../store";
@@ -40,6 +42,8 @@ type Message = {
     pairing?: unknown;
     /** The supplement the partner's late notes led to (先发后补): a second message, marked 补充. */
     pairFollowup?: boolean;
+    /** Pair 改稿: the second version of the answer `of`. */
+    pairRewrite?: { checkId: string; of: string; preferred?: PairVersion };
     /** 接着改: the entry of 进化 this conversation was opened from (src/loops/improve/evolution-follow.ts). */
     evolution?: { id: string; label?: string };
     /** Host notes for the assistant: a wake-up it set, or a run_agent report handed back (src/loops/supervise/wakes.ts). */
@@ -130,7 +134,7 @@ async function loadList() {
   }
 }
 async function loadConversation() {
-  const seq = ++convSeq;
+  const seq = ++convSeq, had = messages.value.length;
   if (!id.value) { conversationSpace.value = null; messages.value = []; return; }
   const want = id.value;
   // Only the first load of a conversation shows a placeholder; refreshes keep what is on screen.
@@ -147,7 +151,7 @@ async function loadConversation() {
   } finally {
     if (seq === convSeq) convLoading.value = false;
   }
-  await scrollDown();
+  if (messages.value.length !== had) await scrollDown();
 }
 async function scrollDown() {
   await nextTick();
@@ -375,10 +379,12 @@ watch(text, () => void nextTick(autosize), { flush: "post" });
             </div>
             <div v-else class="msg bot">
               <span v-if="m.meta?.front" class="msg-tag muted small" title="上一件事还在处理，这条由前台先回"><Icon name="chat" :size="13" />前台回应</span>
+              <span v-else-if="m.meta?.pairRewrite" class="msg-tag muted small" title="上面那条回答的写法没做到消息模板要求的，助手接着又写了一版"><Icon name="edit" :size="13" /><span class="ellipsis">改过写法的一版 · 引用：{{ plainLine(messages.find((x) => x.id === m.meta!.pairRewrite!.of)?.text ?? "") }}</span></span>
               <span v-else-if="m.meta?.pairFollowup" class="msg-tag muted small" title="上一条回答发出后，Pair 又查到了材料或复核出缺口，助手看过后补的一句"><Icon name="plus" :size="13" />{{ m.text.trimStart().startsWith("更正：") ? "Pair 复核后的更正" : "Pair 之后补的" }}</span>
               <RunActivity v-if="m.runId && !m.meta?.front && !m.meta?.pairFollowup" :run-id="m.runId" :show-text="false" />
               <Markdown :source="m.text" :holder="`msg:${m.id}`" />
               <PairNoteLine v-if="!m.meta?.pairFollowup && isPairMeta(m.meta?.pairing)" :pairing="m.meta.pairing" :turn-run-id="m.runId" />
+              <PairRewriteChoice v-if="m.meta?.pairRewrite" :check-id="m.meta.pairRewrite.checkId" :preferred="m.meta.pairRewrite.preferred" :disabled="conversationOwner !== state.me?.id" />
               <button v-if="conversationOwner === state.me?.id && m.meta?.autoFollowId" class="btn ghost sm" :disabled="!!stoppingFollow" @click="detachFollow(m.meta.autoFollowId)">不用跟进</button>
               <UiView v-for="v in viewsFor(m.runId)" :key="v.id" :components="v.components" :title="v.title" :space="conversationSpace ?? undefined" />
               <AskCard v-for="a in formsFor(m.runId)" :key="a.id" :ask="a" @answered="loadAsks" />

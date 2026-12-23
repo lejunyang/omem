@@ -3,9 +3,9 @@ import { get } from "../../../api";
 
 /**
  * Pair (docs/v2/loops/pairing.md): what the server leaves on an answer (`meta.pairing` of the message,
- * `output.pairing` of the turn) and on each Pair run's own `output.pairing`, in words. Four kinds sit
+ * `output.pairing` of the turn) and on each Pair run's own `output.pairing`, in words. Five kinds sit
  * side by side in one object: 帮查 (`scoutRunId`, `notes`…), 交卷检查 (`checkRunId`, `checked`, `items`…),
- * 盯着 (`looks`, `nudges`, `watchRunIds`…) and 双答 (`double`). `line` is the server's own sentence
+ * 盯着 (`looks`, `nudges`, `watchRunIds`…), 双答 (`double`) and 改稿 (`rewrite`, only when the writing did not pass). `line` is the server's own sentence
  * (src/loops/chat/pair/pair-labels.ts `pairingLine`); older messages without it are put in words here the same way.
  */
 export type PairState = "delivered" | "late" | "seen" | "dropped";
@@ -18,12 +18,14 @@ export type PairDouble = { secondRunId: string | null; secondAI: { profile?: str
 export type PairLook = { look_no: number; at: string; elapsed_ms: number; tool_calls: number; signals: string[]; verdict: "ok" | "nudge" | "ask-owner" | null;
   text: string; suggestion: string; basis: string; options: { label: string; effect: string }[]; state: "recorded" | "queued" | "delivered";
   delivered_at: string | null; ask_id: string | null; owner_choice: "continue" | "suggestion" | "stop" | null; skip_reason: string | null };
+export type PairVersion = "revised" | "original";
 export type PairMetaAll = {
   line?: string;
   scoutRunId?: string; notes?: number; beforeAnswer?: number; deliver?: Deliver; holdMs?: number;
   checkRunId?: string; checked?: boolean; gaps?: number; must?: number; checkChanged?: boolean; checkRevised?: boolean; checkDeliver?: Deliver; checkHoldMs?: number; items?: CheckItem[];
   looks?: number; nudges?: number; askedOwner?: boolean; watchRunIds?: string[]; lookSkipped?: number;
   double?: PairDouble;
+  rewrite?: { checkId: string; show: "both" | "final"; result: "running" | PairVersion; why: string };
 };
 /** The 帮查 part alone, as the first period's pages and runs know it. */
 export type PairMeta = { scoutRunId: string; notes: number; beforeAnswer: number; deliver: Deliver; holdMs: number };
@@ -32,7 +34,8 @@ export type PairSummary = PairMeta & { states?: Partial<Record<PairState, number
 // ---- names: the server's (`GET /api/pairing/display`), these until it answers ---------------------------------
 /** Same words as src/loops/chat/pair/pair-labels.ts `PAIR_LABELS` (a test keeps the two equal). */
 export const PAIR_LABEL_DEFAULTS = {
-  name: "Pair", scout: "帮查", check: "检查", watch: "盯着", double: "双答",
+  name: "Pair", scout: "帮查", check: "检查", watch: "盯着", double: "双答", rewrite: "改稿",
+  rewriteChoices: { revised: "新版更好", original: "原来的更好" } as Record<PairVersion, string>,
   followup: "先发后补", hold: "查完再发", checkHold: "先拦",
   settingsTitle: "Pair：帮查", checkSettingsTitle: "Pair：交卷检查", watchSettingsTitle: "Pair：盯着", doubleSettingsTitle: "Pair：双答",
   presets: { off: "关", frugal: "省", steady: "稳", custom: "自定义" } as Record<string, string>,
@@ -111,6 +114,7 @@ export function pairParts(p: PairMetaAll) {
     check: !!p.checkRunId && !!p.checked,
     watch: !!(p.nudges || p.askedOwner),
     double: !!p.double && (p.double.result === "merged" || p.double.result === "first"),
+    rewrite: !!p.rewrite,
   };
 }
 export const pairLineShown = (p: PairMetaAll) => Object.values(pairParts(p)).some(Boolean);
@@ -143,7 +147,7 @@ export function pairIcon(p: PairMetaAll) {
   const parts = pairParts(p);
   const spoke = Object.entries(parts).filter(([, v]) => v).map(([k]) => k);
   if (spoke.length !== 1) return "sparkles";
-  return ({ scout: "search", check: "check", watch: "eye", double: "layers" } as Record<string, string>)[spoke[0]];
+  return ({ scout: "search", check: "check", watch: "eye", double: "layers", rewrite: "edit" } as Record<string, string>)[spoke[0]];
 }
 
 export const isPairMeta = (v: unknown): v is PairMetaAll => {
@@ -159,9 +163,9 @@ export function pairRuns(v: unknown): string[] {
 }
 
 // ---- the settings (`pairing`, src/core/config.ts) ----------------------------------------------------------------
-export type PairKind = "scout" | "check" | "watch" | "double";
+export type PairKind = "scout" | "check" | "watch" | "double" | "rewrite";
 export type PairPreset = "off" | "frugal" | "steady" | "custom";
-/** The four kinds' settings, as loose records: the page knows the fields it shows. */
+/** The kinds' settings, as loose records: the page knows the fields it shows. */
 export type PairingSettings = { preset: PairPreset } & Record<PairKind, { enabled: boolean } & Record<string, unknown>>;
 /**
  * What `PUT /api/settings` gets for one change: always the whole `pairing` with that change applied and

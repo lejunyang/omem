@@ -6,14 +6,15 @@ import HelpText from "../../../ui/HelpText.vue";
 import Skeleton from "../../../ui/Skeleton.vue";
 import MetricRow from "../../../ui/charts/MetricRow.vue";
 import ShareChart from "../../../ui/charts/ShareChart.vue";
-import { CHECK_ITEMS, DOUBLE_REASON, PAIR_STATES, loadPairDisplay, pairDisplay, type DoubleReason, type PairState } from "../lib/pairing";
+import { CHECK_ITEMS, DOUBLE_REASON, PAIR_STATES, loadPairDisplay, pairDisplay, type DoubleReason, type PairState, type PairVersion } from "../lib/pairing";
 
 /**
  * 数据 → omem 自己 → 回答 → Pair (`GET /api/insights/pairing`, src/loops/insights/pairing.ts; only the owner):
  * one part per kind. 帮查: rounds with and without it, what became of its notes, the wait of 查完再发.
  * 交卷检查: pass rate, which items had gaps, how often the answer changed. 盯着: looks, verdicts, the
  * owner's choices, skipped looks. 双答: merges, conflicts, what was left to the owner, fallbacks. Every part
- * lists its tokens with the runs that did not report them apart. Counts side by side, no claim of cause.
+ * lists its tokens with the runs that did not report them apart. 改稿: answers looked over, rewritten, and which
+ * version was preferred. Counts side by side, no claim of cause.
  */
 type Share = { count: number; share: number | null };
 type Usage = { input: number; output: number; cached: number | null; reported: number; missing: number };
@@ -30,6 +31,7 @@ type Report = {
     ownerChoices: Record<string, Share>; skipped: { noAI: number; capacity: number; quota: number }; usage: Usage };
   doubles?: { rounds: number; merged: number; mergeRate: number | null; summarized: number; missingSummary: number; conflicted: number; conflictRate: number | null;
     unresolved: number; fallbacks: number; reasons: Record<string, number>; wait: { medianMs: number | null; maxMs: number | null }; usage: { second: Usage; merge: Usage } };
+  rewrites?: { checked: number; triggered: number; revised: number; preferred: Record<PairVersion, number>; checkMs: number | null; rewriteMs: number | null };
   retentionDays: number; note: string;
 };
 const props = defineProps<{ from: string; to: string }>();
@@ -52,7 +54,7 @@ const L = computed(() => pairDisplay.labels);
 void loadPairDisplay();
 
 const scoutNever = computed(() => !!data.value && !data.value.rounds.withPair && !data.value.notes.total);
-const never = computed(() => !!data.value && scoutNever.value && !data.value.checks?.rounds && !data.value.looks?.rounds && !data.value.doubles?.rounds);
+const never = computed(() => !!data.value && scoutNever.value && !data.value.checks?.rounds && !data.value.looks?.rounds && !data.value.doubles?.rounds && !data.value.rewrites?.checked);
 const tokens = (n: number) => n >= 10_000 ? { value: String(Math.round(n / 1000) / 10), unit: "万 token" } : { value: n.toLocaleString("zh-CN"), unit: "token" };
 /** A wait in seconds while it is short, in minutes after that. */
 const dur = (ms: number | null) => ms == null ? { value: "—", unit: "" } : ms < 120_000 ? { value: String(Math.round(ms / 1000)), unit: "秒" } : { value: String(Math.round(ms / 6000) / 10), unit: "分钟" };
@@ -160,18 +162,32 @@ const doubleWait = computed<MetricItem[]>(() => {
 });
 const secondUsage = computed(() => doubles.value ? usageItems(doubles.value.usage.second, "第二答") : []);
 const mergeUsage = computed(() => doubles.value ? usageItems(doubles.value.usage.merge, "合成") : []);
+
+// ---- 改稿 ----
+const rewrites = computed(() => data.value?.rewrites);
+const rewriteFigures = computed<MetricItem[]>(() => {
+  const r = rewrites.value;
+  if (!r) return [];
+  const { revised, original } = r.preferred;
+  return [
+    { label: "查过写法的回答", value: r.checked, unit: "条", note: r.checkMs == null ? undefined : `没问题的平均多等 ${Math.round(r.checkMs / 100) / 10} 秒` },
+    { label: "触发改写", value: r.triggered, unit: "条", note: `占 ${pct(r.checked ? r.triggered / r.checked : null).value}%` },
+    { label: "改成了", value: r.revised, unit: "条", note: r.rewriteMs == null ? undefined : `新版平均 ${dur(r.rewriteMs).value} ${dur(r.rewriteMs).unit}后发出`, hint: "没改成的用了原回答：多出了没有来历的数字或链接、和原来几乎一样、到点没写完，或者中途停了" },
+    { label: "你选了新版", value: revised, unit: "条", note: `选原来的 ${original} 条，没选 ${r.revised - revised - original} 条` },
+  ];
+});
 </script>
 
 <template>
   <div class="pairing">
     <div class="head">
       <h3>Pair</h3>
-      <HelpText>回答时在旁边另起的 Agent：帮查、交卷检查、盯着和双答各一块。这里只并排列出数，开了 Pair 的和没开的问题本来就可能不一样，不能直接说明 Pair 让回答变好了。</HelpText>
+      <HelpText>帮查、交卷检查、盯着、双答和改稿各一块。这里只并排列出数，开了 Pair 的和没开的问题本来就可能不一样，不能直接说明 Pair 让回答变好了。</HelpText>
     </div>
     <p v-if="error" role="alert" class="err">这一块没算出来：{{ error }} <button type="button" class="btn sm" @click="load">重试</button></p>
     <Skeleton v-else-if="!data" :rows="3" />
     <div v-else-if="never" class="never">
-      <p class="muted small">这段时间还没开过 Pair。打开以后，这里会列出它提醒了多少、复核出多少缺口、看了几次进展、双答合成了几轮。</p>
+      <p class="muted small">这段时间还没开过 Pair。打开以后，这里会列出它提醒了多少、复核出多少缺口、看了几次进展、双答合成了几轮、改写了几条回答。</p>
       <RouterLink class="btn sm" to="/settings?card=pairing">去设置里打开</RouterLink>
     </div>
     <template v-else>
@@ -237,6 +253,12 @@ const mergeUsage = computed(() => doubles.value ? usageItems(doubles.value.usage
             </div>
           </div>
         </template>
+      </section>
+
+      <section v-if="rewrites" class="part">
+        <h4>{{ L.rewrite }}</h4>
+        <p v-if="!rewrites.checked" class="muted small">这段时间没开过改稿。</p>
+        <MetricRow v-else :items="rewriteFigures" />
       </section>
 
       <details class="how">
