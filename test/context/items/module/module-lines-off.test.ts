@@ -38,7 +38,7 @@ type Server = Awaited<ReturnType<typeof startServer>>;
 const DAY = 86_400_000;
 const linesOff = { modules: { disabled: ["lines"] } };
 const workOff = { modules: { disabled: ["work"] } };
-const lineTools = ["submit_line_state", "line_people", "propose_lines", "read_line_overview"];
+const lineTools = ["submit_line_state", "line_people", "propose_lines", "read_line_overview", "propose_breakdown"];
 // The items module's own tools and the three shared ones: there with the lines module off.
 const itemTools = ["sync_assigned_item", "settle_items", "propose_item_update", "list_item_proposals", "resolve_item_proposal", "list_items", "read_item", "upsert_item"];
 const lineCards = ["line-next", "line-propose", "line-end"];
@@ -220,8 +220,8 @@ it("全开登记同核心；/api/work/ 下逐条：只关 work 时线和核心�
     for (const name of lineTools) expect(tools.find(t => t.name === name)?.module, name).toBe("lines");
     for (const [key, rule] of Object.entries({ ...moved, ...kept })) expect(ROUTE_RULES[key], key).toEqual(rule);
     expect(linesModule.routes?.legacy).toEqual(Object.keys(moved));
-    expect(TOOL_GROUPS.find(g => g.id === "lines")).toMatchObject({ capability: "items.edit", tools: ["line_people", "read_line_overview"] });
-    expect(expandTools(["group:lines"])).toEqual(["line_people", "read_line_overview"]);
+    expect(TOOL_GROUPS.find(g => g.id === "lines")).toMatchObject({ capability: "items.edit", tools: ["line_people", "read_line_overview", "propose_breakdown"] });
+    expect(expandTools(["group:lines"])).toEqual(["line_people", "read_line_overview", "propose_breakdown"]);
     expect(linesModule.consumers).toEqual(consumers.filter(c => c.id === "items.lines"));
     expect(contextConsumers().filter(c => c.consumer.id === "items.lines").map(c => c.owner)).toEqual(["lines"]);
     expect(contextDeclaration("lines")?.owner).toBe("lines");

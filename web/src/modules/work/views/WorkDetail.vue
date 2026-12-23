@@ -8,6 +8,7 @@ import ItemFlow from "../../flows/components/ItemFlow.vue";
 import ItemChain from "../../items/components/ItemChain.vue";
 import ProgressBoard from "../../runs/components/ProgressBoard.vue";
 import ItemMaterials, { type Material } from "../../items/components/ItemMaterials.vue";
+import ItemTier from "../../items/components/ItemTier.vue";
 import FindingList from "../../profiles/components/FindingList.vue";
 import { loadFindings } from "../../profiles/lib/findings-api";
 import ItemMetrics from "../../insights/components/ItemMetrics.vue";
@@ -16,6 +17,7 @@ import Markdown from "../../../ui/Markdown.vue";
 import RichText from "../../../ui/RichText.vue";
 import ItemExternal from "../../items/components/ItemExternal.vue";
 import ItemSignals from "../../tracking/components/signals/ItemSignals.vue";
+import LinePlan from "../../tracking/components/plan/LinePlan.vue";
 import RequirementGroups from "../../tracking/components/RequirementGroups.vue";
 import LineOverview from "../components/LineOverview.vue";
 import LinePeople from "../components/LinePeople.vue";
@@ -406,6 +408,9 @@ const editing = ref(false);
           </div>
         </header>
 
+        <!-- 里程碑和下面每件一行 of a shared line: the plan answers 400 for any other. -->
+        <LinePlan v-if="moduleOn('tracking') && top && d.people?.list.length && !d.ended" :line-id="item.id" :space="item.spaceId" @changed="load" />
+        <ItemTier v-if="moduleOn('tracking') && !isLine && item.spaceId !== 'personal'" class="ext" :item-id="item.id" />
         <ItemExternal v-if="d.external" class="ext" :item-id="item.id" :external="d.external" :editable="editable" @changed="load" />
         <ItemSignals v-if="moduleOn('tracking')" class="ext" :item-id="item.id" :space="item.spaceId" />
         <RequirementGroups v-if="moduleOn('tracking')" class="ext" :item-id="item.id" :title="item.title" :editable="editable" @changed="load" />

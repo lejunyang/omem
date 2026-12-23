@@ -374,7 +374,7 @@ api.platform({
 | 声明 | 给什么 | 宿主怎么用 |
 | --- | --- | --- |
 | `workflow(ctx, key)` | 这张单子走的流程：`{ id, label, stages: [{ id, label, group? }] }`，每张可以不同 | 原样存、原样显示；`group` 是看板默认的分列 |
-| `read` 返回值里的 `facts` | `stages`（现在在哪几个阶段，**可以同时几个**，各带 `since`、`owners`、`due`）、`people`、`dueAt`、`releaseAt`、`blockers`、`chats`、`links` | 原样存；阶段、负责人、截止变了写进事项和它上级线的时间线，算作进展 |
+| `read` 返回值里的 `facts` | `stages`（现在在哪几个阶段，**可以同时几个**，各带 `since`、`owners`、`due`）、`people`、`dueAt`、`releaseAt`、`blockers`、`chats`、`links` | 原样存；阶段、负责人、截止变了写进事项和它上级线的时间线，算作进展。`links` 里写了 `waits: true` 的，是这张要等它先做完，两张都订阅进来时照着连成先后关系 |
 | `assess(ctx, facts)` 和 `signals` | 这张单子现在要提醒什么。`signals` 先声明会给哪几种（`{ late: "延期" }`），`assess` 返回现在有的：`[{ id, label?, detail?, people?, since?, evidence?, tone? }]`，空数组就是没有 | 显示在需求上，写明是哪个插件给的；团队能按 `id` 关掉某一种 |
 | `readMany(ctx, keys)` | 一批 `{ key, state }` 或 `{ key, error }`，一次最多 50 个、60 秒 | 轮询时用它，没声明就逐个 `read` |
 
@@ -386,7 +386,7 @@ api.platform({
 
 `assess` 由插件下判断，宿主只备事实（`PluginAssessFacts`）：
 
-- **给什么**：刚读到的单子和它的流程；`today` 和各阶段停了几个工作日（`stayedDays`，按 omem 的工作日历）；`item` 里是同一件事项上的：别的单子（开发单、合并请求和它们的字段）、交给 AI 的编码到哪一步、从群和文档里记下的卡点和解除、在等谁、几个工作日没有新进展。
+- **给什么**：刚读到的单子和它的流程；`today` 和各阶段停了几个工作日（`stayedDays`，按 omem 的工作日历）；`item` 里是同一件事项上的：别的单子（开发单、合并请求和它们的字段）、交给 AI 的编码到哪一步、从群和文档里记下的卡点和解除、在等谁、先后关系上还在等哪几件和各等了几个工作日（`waitsFor`）、几个工作日没有新进展。
 - **什么时候问**：每次读完，事实和上次不一样，或者过了一天。5 秒没回、报错、给了没声明的 `id`，只记原因（团队跟踪的设置里看得到），上次给的留着，下次读完再问。
 - **不用问**：到了 `final` 的单子没有提醒；团队跟踪模块关着时不问。
 - **找谁**：`people` 不写就是当前阶段的负责人。`tone` 是 `info`、`warn`、`danger`，只决定颜色，不写是 `warn`。

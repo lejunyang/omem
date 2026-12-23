@@ -46,7 +46,7 @@ export type ObjectLine = {
   people: (Person & { role: string })[]; dueAt: string | null; releaseAt: string | null;
   blockers: NonNullable<PluginObjectFacts["blockers"]>; chats: NonNullable<PluginObjectFacts["chats"]>;
   /** 外部系统里和它有关系的单子；`status` 是这件事项也挂着它时读到的，没挂过为 null。 */
-  links: { kind: string; kindLabel: string; key: string; title: string; url: string | null; status: { label: string; final: boolean } | null }[];
+  links: { kind: string; kindLabel: string; key: string; title: string; url: string | null; status: { label: string; final: boolean } | null; /** 要等它结束。 */ waits?: true }[];
   /** 数据截至几点；从没读到过是 null。 */
   readAt: string | null;
   unreadable: { since: string; error: string } | null;
@@ -112,7 +112,7 @@ function objectLine(r: Row, columns: Tracking["columns"], person: (p: PluginPers
     blockers: facts.blockers ?? [], chats: facts.chats ?? [],
     links: (facts.links ?? []).map(l => {
       const kind = fullKind(r.o_kind, l.kind), row = attached.find(o => o.o_kind === kind && o.o_key === l.key);
-      return { kind, kindLabel: kindLabel(kind), key: l.key, title: l.title ?? l.key, url: l.url ?? null, status: row ? statusOf(row) : null };
+      return { kind, kindLabel: kindLabel(kind), key: l.key, title: l.title ?? l.key, url: l.url ?? null, status: row ? statusOf(row) : null, ...(l.waits ? { waits: true as const } : {}) };
     }),
     readAt: r.o_read_at, unreadable: r.o_unreadable_at ? { since: r.o_unreadable_at, error: r.o_error ?? "" } : null, known,
   };
