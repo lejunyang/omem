@@ -1,3 +1,5 @@
+import { ERASED, heldMessage } from "../../../../kernel/base/message-origins.ts";
+import { blockedRefs, materialBlock } from "../../../../kernel/identity/capture/blocks.ts";
 import { currentLarkMaterials, larkResourceRecalled, larkMaterialRecalled } from "./recall-material.ts";
 import { existsSync, readFileSync, renameSync } from "node:fs";
 import { noteCapturedMessages } from "../../../../loops/situations/watch.ts";
@@ -419,9 +421,11 @@ export function sourceMessages(app: App, sourceId: string, from = 1, to = Number
   const parents = new Set(rows.map((r) => r.parent_id).filter((p): p is string => !!p));
   const have = new Set(rows.map((r) => r.message_id));
   const quoted: Record<string, ChatMessageView & { sourceId: string | null }> = {};
+  // Deleted from this space on purpose: another person's copy may still have the row (identity/capture/blocks.ts).
+  const gone = blockedRefs(app, { spaceId: space ?? "" }, [...parents]);
   for (const p of parents) {
     if (have.has(p)) continue;
-    const r = one<Row>(app.db, "select * from lark_messages where message_id = ?", p);
+    const r = gone.has(p) ? undefined : one<Row>(app.db, `select * from lark_messages where message_id = ? and ${heldMessage("lark_messages")}`, p);
     if (r) quoted[p] = { ...toView(r, local), sourceId: r.source_id };
   }
   const views = rows.map(r => toView(r, local));
@@ -600,7 +604,8 @@ export function fillResourcesStatus() {
  * `owner`: the installation owner's id, kept on the shared message row. `self`: whom this copy is read for, marked “（本人）” in its text (the owner by default; "" marks nobody).
  * `chat`: its mode and kind as the listing said; left out, as capture recorded them before.
  */
-type PersistInput = { chatId: string; spaceId: string; name: string; chat?: ChatForm; messages: LarkMessage[]; owner?: string; self?: string; resources?: Map<string, Record<string, ResourceRef>>; archive?: string; userId?: string };
+type PersistInput = { chatId: string; spaceId: string; name: string; chat?: ChatForm; messages: LarkMessage[]; owner?: string; self?: string; resources?: Map<string, Record<string, ResourceRef>>; archive?: string; userId?: string;
+  /** Messages deleted from this space on purpose, among the batch and what it replies to: not stored, nor quoted. */ gone?: ReadonlySet<string> };
 /** Feishu's chat mode (p2p, group, topic) and what omem takes the chat for (a bot's one-to-one is `bot`). */
 export type ChatForm = { mode: string; kind: string };
 const recordedForm = (app: App, chatId: string) => one<ChatForm>(app.db, "select chat_mode mode, kind from lark_cursors where chat_id = ? and chat_mode != ''", chatId);
@@ -638,7 +643,10 @@ function lineOfMessage(text: string, starts: number[], id: string, from = 0): nu
 /** Both identities use the same chat/message location. Replayed messages update that line. */
 /** `userId`: whose capture it is (the owner's by default). */
 export function persistChatMessages(app: App, input: PersistInput) {
-  input = { ...input, messages: currentLarkMaterials(app, input.chatId, input.messages) };
+  const at = { spaceId: liveChatSource(app, input)?.space_id ?? input.spaceId, userId: input.userId }, uri = `lark:${input.chatId}`;
+  if (materialBlock(app, at, { uri })) return { id: undefined, spaceId: input.spaceId, status: "unchanged" as const, written: [] };
+  const gone = blockedRefs(app, at, input.messages.flatMap(m => [m.message_id, parentOf(m)].filter(Boolean)));
+  input = { ...input, gone, messages: currentLarkMaterials(app, input.chatId, input.messages).filter(m => !gone.has(m.message_id)) };
   const inBatch = new Map(input.messages.map(m => [m.message_id, m]));
   if (input.archive) return persistInto(app, input, inBatch);
   // A busy chat's live source is put aside when a new month starts (lark-chat-roll.ts): the messages
@@ -725,7 +733,7 @@ function persistInto(app: App, input: PersistInput, inBatch: Map<string, LarkMes
     if (index === undefined) index = target.had + target.appended.length;
     const parent = parentOf(m);
     const batchParent = inBatch.get(parent);
-    const quote = batchParent ? { sender_name: batchParent.sender?.name ?? "?", content: messageText(batchParent) } : parent ? one<{ sender_name: string; content: string }>(app.db, "select sender_name,content from lark_messages where message_id=? and chat_id=?", parent, input.chatId) : undefined;
+    const quote = input.gone?.has(parent) ? { sender_name: "", content: ERASED } : batchParent ? { sender_name: batchParent.sender?.name ?? "?", content: messageText(batchParent) } : parent ? one<{ sender_name: string; content: string }>(app.db, "select sender_name,content from lark_messages where message_id=? and chat_id=?", parent, input.chatId) : undefined;
     const line = formatLine(m, { owner: input.self ?? input.owner, resources: local(resources), quoted: quote ? { sender: quote.sender_name, text: quote.content } : null });
     if (index >= target.had) target.appended[index - target.had] = line;
     else {
@@ -738,7 +746,7 @@ function persistInto(app: App, input: PersistInput, inBatch: Map<string, LarkMes
   }
   for (const target of targets.values()) {
     const source = target.source;
-    const meta: Record<string, unknown> = source ? json(source.meta, {}) : { chatId: input.chatId, ...(input.archive ? { history: true, month: input.archive, via: "lark-cli" } : {}) };
+    const meta: Record<string, unknown> = source ? json(source.meta, {}) : { chatId: input.chatId, ...(input.userId ? { capturedBy: input.userId } : {}), ...(input.archive ? { history: true, month: input.archive, via: "lark-cli" } : {}) };
     // A one-to-one never leaves its space by inference (intake/archive.ts isPrivateChat).
     if (form) Object.assign(meta, { chatMode: form.mode, chatKind: form.kind || form.mode });
     // Where the lines no ingest run has read begin (agents/jobs.ts scheduleIngest): without it every

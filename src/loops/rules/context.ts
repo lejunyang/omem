@@ -4,6 +4,7 @@ import { json, truncate, localStamp } from "../../core/util.ts";
 import type { RuleEvent } from "./types.ts";
 import { hostAccount } from "../../kernel/identity/space-jobs.ts";
 import { ruleContext } from "./channel-points.ts";
+import { heldMessage } from "../../kernel/base/message-origins.ts";
 
 /**
  * What is being said around an event: the topic it is in, or the chat around it. Rules use it to
@@ -28,7 +29,7 @@ export function storedSaid(r: StoredMessage): Said {
 function fromStore(app: App, chatId: string, topicId: string | null, sinceMs: number): Said[] {
   const rows = all<StoredMessage>(
     app.db,
-    `select message_id, create_ms, sender_name, sender_kind, content, parent_id, thread_id from lark_messages where chat_id = ? and ${topicId ? "thread_id = ?" : "create_ms >= ?"} and sender_kind != 'system' order by create_ms desc limit 80`,
+    `select message_id, create_ms, sender_name, sender_kind, content, parent_id, thread_id from lark_messages where chat_id = ? and ${topicId ? "thread_id = ?" : "create_ms >= ?"} and sender_kind != 'system' and ${heldMessage("lark_messages")} order by create_ms desc limit 80`,
     chatId,
     topicId ?? sinceMs,
   );

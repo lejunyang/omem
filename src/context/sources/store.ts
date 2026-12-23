@@ -13,6 +13,7 @@ import { readProcess } from "../search/read-process.ts";
 import { vectorIndex } from "../search/vectors/vectors.ts";
 import { sourceDisplaySchema } from "../../kernel/modules/plugins/catalog/formats.ts";
 import { chatWindows, chunkSource } from "./chunk.ts";
+import { materialBlock } from "../../kernel/identity/capture/blocks.ts";
 import { classExclusion, closedClassRules } from "../../kernel/modules/context-classes.ts";
 
 export type SourceKind = "doc" | "code" | "chat" | "note" | "web" | "image" | "conversation" | "event" | "meeting" | "activity" | "work";
@@ -122,6 +123,9 @@ export function originKeyOf(input: { kind: string; uri: string; meta?: Record<st
   return null;
 }
 
+/** Whose capture it is, when the material says (a document read with someone's own connection). */
+const capturer = (input: UpsertInput) => (typeof input.meta?.capturedBy === "string" ? input.meta.capturedBy : undefined);
+
 /**
  * Store the latest version of a source and rebuild its chunks/index. Code and
  * documents keep only the newest original; conversation sources append.
@@ -142,6 +146,11 @@ export function upsertSource(app: App, input: UpsertInput): UpsertResult {
     input.spaceId,
     input.uri,
   );
+  // Deleted on purpose (kernel/identity/capture/blocks.ts): what collects by itself does not bring it back; someone adding it by hand does.
+  const collected = input.archive || input.kind === "chat" || input.kind === "conversation" || !!input.meta?.originKey;
+  const blocked = collected && (!existing || !!existing.deleted_at)
+    && materialBlock(app, { spaceId: input.spaceId, userId: input.captureUserId ?? capturer(input) }, { uri: input.uri, originKey: originKeyOf(input) });
+  if (blocked) return { id: existing?.id ?? blocked.sourceId, status: "unchanged" };
   const parsed = input.meta?.parser || (existing && JSON.parse(existing.meta || "{}").parser);
   const sameFormat = !parsed || (!!existing && sameJson(json(existing.meta, {}), input.meta ?? {}) && existing.title === input.title && existing.mime === (input.mime ?? null));
   if (existing && existing.hash === hash && !existing.deleted_at && sameFormat) {
