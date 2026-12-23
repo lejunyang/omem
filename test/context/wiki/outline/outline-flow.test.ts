@@ -264,6 +264,60 @@ describe("已经有页面的空间", () => {
   });
 });
 
+describe("套用内置模板的空间", () => {
+  const brief = (slug: string, title: string, section?: string) => ({ slug, title, kind: section ? "guide" : "index", question: `${title}怎么查`, outline: "照模板", entry_points: [`src:${source}#L1-L2`], section, who: "值班的人" });
+  const all = () => [brief("index", "首页"), brief("cases/first", "没到账", "cases"), brief("cases/second", "重复退款", "cases"), brief("rules/first", "几天内能退", "rules")];
+  const planAll = (_app: App, call: Call, tool: Tool) => call.role === "wiki-planner"
+    ? tool("submit_plan", { pages: all() }).then(r => { expect(r).not.toMatchObject({ isError: true }); }) : write(call, tool);
+  beforeEach(() => { applyOutlineSet(app, "shop", "问题排查", "owner"); act = planAll; });
+
+  it("点规划后每个栏目只写一页，问一次；选继续记下样张，再规划其余的", async () => {
+    // 还没出样张之前，每晚的自动规划不动它。
+    expect(outlineHeld(app, "shop")).toBe(true);
+    const first = await work(plan({ focus: "给新来的客服看" }).id);
+    expect(calls[0].task).toContain("每个栏目排在最前的一页先写成样张");
+    expect(queued("wiki-write").map(r => [r.title, r.input.sample, r.input.gate])).toEqual([["样张：没到账", true, undefined], ["样张：几天内能退", true, undefined]]);
+    for (const r of queued("wiki-write")) { expect(pendingAsk("wiki-outline-samples")).toBeUndefined(); await work(r.id); }
+    expect(listAsks(app, { status: "pending" }).filter(a => handlerOf(a.id) === "wiki-outline-samples")).toHaveLength(1);
+    const ask = pendingAsk("wiki-outline-samples")!;
+    expect(ask.question).toContain("cases/first");
+    expect(outlineHeld(app, "shop")).toBe(true);
+
+    await answerAsk(app, ask.id, { choice: 0, by: "owner" });
+    expect(listSections(app, "shop").filter(s => s.sample).map(s => [s.id, s.sample])).toEqual([["cases", "cases/first"], ["rules", "rules/first"]]);
+    expect(outlineHeld(app, "shop")).toBe(false);
+    const [next] = queued("wiki-plan");
+    expect(next).toMatchObject({ parentId: first.id, input: { focus: "给新来的客服看" } });
+    calls.length = 0;
+    await work(next.id);
+    expect(calls[0].task).toContain("- cases/second「重复退款」：值班的人");
+    expect(calls[0].task).not.toContain("- rules/first「几天内能退」：");
+    expect(calls[0].task).not.toContain("先写成样张");
+    expect(queued("wiki-write").map(r => r.title)).toEqual(["写作：首页", "写作：没到账", "写作：重复退款", "写作：几天内能退"]);
+  });
+
+  it("选先不写就停，每晚的自动规划不接着写；人再点规划就全部写", async () => {
+    await work(plan().id);
+    for (const r of queued("wiki-write")) await work(r.id);
+    await answerAsk(app, pendingAsk("wiki-outline-samples")!.id, { choice: 1, by: "owner" });
+    expect(queued("wiki-plan")).toEqual([]);
+    expect(outlineHeld(app, "shop")).toBe(true);
+    await work(plan().id);
+    expect(queued("wiki-write")).toHaveLength(4);
+    expect(outlineHeld(app, "shop")).toBe(false);
+  });
+
+  it("点名改已有的页不经过样张；只要计划时不写样张", async () => {
+    await work(plan({ autoWrite: false }).id);
+    expect(queued("wiki-write")).toEqual([]);
+    writePage(app, "shop", "cases/old", { meta: { title: "旧页", summary: "多久到账" }, body: "签收七天内可以自己申请退款。" }, { actor: "user" });
+    plan({ pages: ["cases/old"], focus: "补上渠道" });
+    expect(queued("wiki-write").map(r => r.input.sample)).toEqual([undefined]);
+    // 有页面之后照常规划。
+    expect(outlineHeld(app, "shop")).toBe(false);
+  });
+});
+
 describe("写页时的栏目", () => {
   beforeEach(() => { applyOutlineSet(app, "shop", "问题排查", "owner"); });
   const tools = async (slug: string, brief = {}) => {

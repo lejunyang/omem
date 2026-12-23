@@ -12,9 +12,12 @@ import { sourceVisible } from "../../kernel/identity/visibility.ts";
 import { HttpError, json, newId, now, truncate } from "../../core/util.ts";
 import { createRun, getRun, type Run, type RunContext } from "../../kernel/agent/run/runs.ts";
 import { moduleEnabled } from "../../kernel/modules/switch.ts";
+import { generateWiki } from "./generate.ts";
 import { pageExists, resolveSourceRef } from "./store.ts";
 import { refsIn } from "./questions.ts";
+import { heldPage } from "./outline/gate.ts";
 import { plannerAI } from "./outline/planning.ts";
+import { PAGE_WAITS, pagesWait } from "./outline/state.ts";
 import { DEMAND_DAYS, matchedQueryWords } from "./distill/demand.ts";
 import { readableRefs, taskCorrection, UNREADABLE_NOTE, type NominationKind, type NominationStatus, type NominationRow } from "./distill/nominations.ts";
 import { scoutTask, nominationText, rowsOf, pageTask, experienceTask, methodTask, fileTask, readSpacesFor, dataTask, briefFor } from "./distill/tasks.ts";
@@ -332,25 +335,39 @@ function pageDemand(app: App, rows: NominationRow[], at: number, demand: Map<str
   });
 }
 
-export function nextBatch(app: App, at = Date.now()): { space: string; group: string; ids: string[] } | null {
+/** Nominations waiting for a batch, by space and group, oldest first. */
+function waitingGroups(app: App) {
   const rows = all<NominationRow>(app.db, "select * from distill_nominations indexed by distill_nominations_status where status = 'pending' and batch_run is null order by created_at");
   const groups = new Map<string, NominationRow[]>();
   for (const r of rows) {
     const key = `${r.space_id}\u0000${groupOf(r.kind)}`;
     groups.set(key, [...(groups.get(key) ?? []), r]);
   }
+  return groups;
+}
+const due = (rs: NominationRow[], at: number) => rs.length >= READY || (rs.length > 0 && at - Date.parse(rs[0].created_at) >= WAIT_MS);
+
+/** 待写的页面提名在等提纲或样张的，写明在等什么（数据页）。 */
+function waitReasons(app: App, rows: NominationRow[]) {
+  const pages = rows.filter((n) => n.status === "pending" && !n.batch_run && groupOf(n.kind) === "page");
+  const waits = new Map([...new Set(pages.map((n) => n.space_id))].map((id) => [id, pagesWait(app, id)]));
+  return new Map(pages.flatMap((n) => { const wait = waits.get(n.space_id); return wait ? [[n.id, PAGE_WAITS[wait]] as const] : []; }));
+}
+
+export function nextBatch(app: App, at = Date.now()): { space: string; group: string; ids: string[] } | null {
+  const groups = waitingGroups(app);
   // Take turns: the group written longest ago goes first, then the larger. By size alone the data
   // definitions, which come by the hundred, took every batch of the day and cases, experience and methods waited.
   const lastRun = (key: string) => {
     const [space, group] = key.split("\u0000");
     return one<{ at: string | null }>(app.db, "select max(created_at) at from runs where kind = 'distill' and space_id = ? and json_extract(input, '$.group') = ?", space, group)?.at ?? "";
   };
-  const due = (rs: NominationRow[]) => rs.length >= READY || (rs.length > 0 && at - Date.parse(rs[0].created_at) >= WAIT_MS);
   const demand = new Map<string, number>();
   for (const [key, rs] of groups) {
-    if (groupOf(rs[0].kind) === "page" && due(rs)) groups.set(key, pageDemand(app, rs, at, demand));
+    // 提纲或样张还没定的空间，页面提名先等着，也不算过期（outline/state.ts）。
+    if (groupOf(rs[0].kind) === "page" && due(rs, at)) groups.set(key, pagesWait(app, rs[0].space_id) ? [] : pageDemand(app, rs, at, demand));
   }
-  const ready = [...groups].filter(([, rs]) => due(rs))
+  const ready = [...groups].filter(([, rs]) => due(rs, at))
     .map(([key, rs]) => ({ key, rs, last: lastRun(key) }))
     .sort((a, b) => a.last.localeCompare(b.last) || b.rs.length - a.rs.length || a.rs[0].created_at.localeCompare(b.rs[0].created_at))
     .map(({ key, rs }) => [key, rs] as const);
@@ -381,6 +398,16 @@ export function nextBatch(app: App, at = Date.now()): { space: string; group: st
   return { space, group, ids: sorted.slice(0, group === "data" ? limits(app).writing.dataBatch : limits(app).writing.batch).map((r) => r.id) };
 }
 
+/** 新空间有到期的页面提名：先起一次自动规划，由它交收录提纲的提议。一个空间一天最多一次。 */
+function startOutlines(app: App, at: number): Run[] {
+  return [...waitingGroups(app).values()].flatMap((rs) => {
+    const spaceId = rs[0].space_id, userId = spaceJobUser(app, spaceId);
+    if (groupOf(rs[0].kind) !== "page" || !due(rs, at) || pagesWait(app, spaceId) !== "draft" || !userId || !can(app, userId, "wiki.write", spaceId)) return [];
+    if (one(app.db, "select 1 from runs where kind = 'wiki-plan' and space_id = ? and (created_at >= ? or status in ('queued','running'))", spaceId, new Date(at - DAY).toISOString())) return [];
+    return [generateWiki(app, { spaceId, userId, auto: true })];
+  });
+}
+
 /**
  * Called on the patrol's tick: settle what writing runs finished, queue new leads and the next lead check,
  * and queue the next writing batch when nothing of this is running, the day's share is left and the Wiki
@@ -391,19 +418,19 @@ export async function scheduleDistill(app: App, at = Date.now()): Promise<Run[]>
   if (!moduleEnabled("wiki")) return [];
   settleWrites(app);
   queueLeads(app);
-  const scouts = await scheduleScout(app, at);
-  if (one(app.db, "select 1 from runs where kind = 'distill' and status in ('queued','running') limit 1")) return scouts;
+  const started = [...await scheduleScout(app, at), ...startOutlines(app, at)];
+  if (one(app.db, "select 1 from runs where kind = 'distill' and status in ('queued','running') limit 1")) return started;
   const since = new Date(at - DAY).toISOString();
-  if ((one<{ n: number }>(app.db, "select count(*) n from runs where kind = 'distill' and created_at >= ?", since)?.n ?? 0) >= limits(app).writing.runsPerDay) return scouts;
+  if ((one<{ n: number }>(app.db, "select count(*) n from runs where kind = 'distill' and created_at >= ?", since)?.n ?? 0) >= limits(app).writing.runsPerDay) return started;
   const next = nextBatch(app, at);
-  if (!next) return scouts;
+  if (!next) return started;
   const userId = spaceJobUser(app, next.space);
   if (!userId || await writerBlocked(app, userId) || userId !== spaceJobUser(app, next.space) ||
-      !can(app, userId, "space.read", next.space)) return scouts;
+      !can(app, userId, "space.read", next.space)) return started;
   const label = next.group === "page" ? "案例和知识页" : next.group === "method" ? "查法" : next.group === "experience" ? "经验" : next.group === "file" ? "工作文件" : "数据口径";
   const r = createRun(app, { kind: "distill", spaceId: next.space, userId, title: `沉淀${label}（${next.ids.length} 条提名）`, input: { ids: next.ids, group: next.group } });
   run(app.db, "update distill_nominations set batch_run = ?, updated_at = ? where id in (select value from json_each(?))", r.id, now(), JSON.stringify(next.ids));
-  return [...scouts, r];
+  return [...started, r];
 }
 
 /** Run kind `distill`, registered by the wiki module (module/data.ts). */
@@ -469,7 +496,7 @@ export async function runDistill(ctx: RunContext) {
       const material = ns.length ? ns : list;
       const allowed = readable(material);
       const w = createRun(app, { kind: "wiki-write", spaceId: space, title: `沉淀：${b.title}`, parentId: ctx.run.id, userId,
-        input: { brief: b, readSpaces: allowed, spaces: allowed, distillEvidence: true, distill: ns.map((n) => n.id), existed: pageExists(app, space, b.slug), instructions: `这页来自提名。用 read_run 核对排查时实际执行的查询和结果，再回到材料核实、引用。\n${material.map((n) => nominationText(app, n)).join("\n")}` } });
+        input: { brief: b, readSpaces: allowed, spaces: allowed, distillEvidence: true, gate: true, distill: ns.map((n) => n.id), existed: pageExists(app, space, b.slug), instructions: `这页来自提名。用 read_run 核对排查时实际执行的查询和结果，再回到材料核实、引用。\n${material.map((n) => nominationText(app, n)).join("\n")}` } });
       run(app.db, "update distill_nominations set write_run = ?, updated_at = ? where id in (select value from json_each(?))", w.id, now(), JSON.stringify(ns.map((n) => n.id)));
     }
   } else if (list.length) {
@@ -505,7 +532,7 @@ export function settleWriteRun(app: App, r: Run) {
   if (!moduleEnabled("wiki")) return;
   const ids = (r.input as { distill?: string[] }).distill;
   if (!ids?.length || (r.status !== "done" && r.status !== "failed" && r.status !== "cancelled")) return;
-  const { page, published, check, stayQuiet } = r.output;
+  const { page, published, check, stayQuiet } = r.output, held = heldPage(r);
   const slug = (r.input as { brief?: { slug?: string } }).brief?.slug ?? "";
   const space = r.spaceId ?? "";
   const saved = r.status === "done" && published === true && page;
@@ -515,6 +542,9 @@ export function settleWriteRun(app: App, r: Run) {
       if (n.status !== "pending" || n.write_run !== r.id) continue;
       if (r.status === "done" && stayQuiet) {
         run(app.db, "update distill_nominations set status = 'insufficient', note = ?, updated_at = ? where id = ?", String(stayQuiet), now(), n.id);
+      } else if (r.status === "done" && held) {
+        // 判了不单独成页，不算没写成。要并进已有页的已经改由那次修改结算（outline/gate.ts）。
+        run(app.db, "update distill_nominations set status = 'rejected', note = ?, updated_at = ? where id = ?", truncate(`没有单独成页：${held.reason}`, 300), now(), n.id);
       } else if (saved && check !== "open") {
         run(app.db, "update distill_nominations set status = ?, result = ?, written_at = ?, updated_at = ? where id = ?", before ? "merged" : "written", JSON.stringify([`page:${space}/${slug}`]), now(), now(), n.id);
       } else if (saved) {
@@ -588,7 +618,7 @@ export function distillStats(app: App, o: { from: string; to: string; spaces: st
   const expired = all<NominationRow>(app.db, `select * from distill_nominations
     where status = 'rejected' and kind in ('knowledge','case') and note = ? and updated_at >= ? and updated_at < ?
     order by updated_at desc`, EXPIRED_NOTE, o.from, o.to).filter(n => !o.spaces || o.spaces.includes(n.space_id));
-  return { rows, expired, done, used, rechecks, backfill: backfillProgress(app) };
+  return { rows, expired, done, used, rechecks, waits: waitReasons(app, rows), backfill: backfillProgress(app) };
 }
 
 // ---------------------------------------------------------------- tasks swept before nominating existed
