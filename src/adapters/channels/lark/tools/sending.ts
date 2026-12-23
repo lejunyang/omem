@@ -184,12 +184,18 @@ export async function larkPost(ctx: ToolContext, t: LarkTargetArgs, content: imp
   return `已发送 ${sent.messageId}${sent.threadId ? `（话题 ${sent.threadId}）` : ""}${deliveryNote(delivery)}${skippedNote}`;
 }
 
+/** 同一个群、同一条消息下的：退回以后再发的那一次按它认。 */
+const landsAt = (a: LarkTargetArgs) => a.reply_to ?? a.chat_id ?? a.user_id ?? "";
+const underTitle = (title: string | undefined, body: string) => title ? `# ${title}\n\n${body}` : body;
+const written = { output: "lark-message", kind: "message", label: "飞书消息" } as const;
+
 export function registerLarkSendTool() {
   def({
     name: "lark_send",
     description:
       "用飞书机器人发消息或回复：文本、Markdown（标题、列表、加粗、链接、<font color='red'>颜色</font>）。@ 人或已知机器人用 mentions，不要自己拼 <at>。邮箱查不到时可用明确的群成员姓名，工具会核对目标群，不按姓名合并跨应用身份。reply_to + in_thread=true 可以开话题回复。发之前想清楚是否真的需要发、发给谁。",
     write: true,
+    writes: { ...written, text: a => underTitle(a.title, a.markdown ?? a.text ?? ""), target: landsAt },
     schema: larkTarget.extend({ text: z.string().optional(), markdown: z.string().optional(), title: z.string().optional() }),
     handler: async (ctx, a) => {
       if (!a.text && !a.markdown) throw new HttpError(400, "需要 text 或 markdown");
@@ -201,6 +207,23 @@ export function registerLarkSendTool() {
   });
 }
 
+/** 原始卡片 JSON 里给人看的字：正文、纯文本；按钮和输入框上的不算。 */
+function rawCardWords(node: unknown): string[] {
+  if (Array.isArray(node)) return node.flatMap(rawCardWords);
+  if (!node || typeof node !== "object") return [];
+  const { tag, content, ...rest } = node as { tag?: string; content?: unknown };
+  if (tag && /^(?:button|input|select|multi_select|date_picker|picker|checker|overflow)/.test(tag)) return [];
+  return [...(typeof content === "string" ? [content] : []), ...rawCardWords(Object.values(rest))];
+}
+/** 一张卡片里给人看的字；表单和按钮不算。 */
+function cardWords(a: { title?: string; blocks?: z.infer<typeof cardBlock>[]; raw_card?: Record<string, unknown> }) {
+  if (a.raw_card) {
+    const { header, ...body } = a.raw_card;
+    return underTitle(rawCardWords(header).join(" "), rawCardWords(body).join("\n\n"));
+  }
+  return underTitle(a.title, (a.blocks ?? []).flatMap(b => "markdown" in b ? b.markdown : "fields" in b ? b.fields.map(f => `${f.label}：${f.value}`).join("\n") : "note" in b ? b.note : []).join("\n\n"));
+}
+
 export function registerLarkCardTool() {
   def({
     name: "lark_card",
@@ -208,6 +231,7 @@ export function registerLarkCardTool() {
       "发一张飞书交互卡片：标题+颜色、Markdown、字段、按钮、表单（输入框、下拉、选人、日期、勾选；字段的 label 写成问题）。按钮和表单的操作回到原会话或发卡的任务，按原账号的权限接着处理。临时借用登录期间发的卡不能用来续办。allowed 限定谁可以操作（open_id 列表，lark_read 查到的也行；'owner' 表示本人），其他人点了会被拒绝；发在群里时卡片开头自动 @ 他们，给了 mentions 就只 @ mentions（几个人都能批、只 @ 其中一位时这样写）。复杂排版可传 raw_card（Card 2.0 JSON，结构见 lark-cli skills read lark-im/references/card/card-2.0-schema.md）。" +
       "传 message_id 时改为原地更新那张机器人发过的卡片（例如处理完后把按钮换成“已处理 by xx”）：传完整的新内容（blocks 或 raw_card），发送目标、allowed 这些不用传。",
     write: true,
+    writes: { ...written, text: cardWords, target: a => a.message_id ?? landsAt(a) },
     schema: larkTarget.extend({
       message_id: z.string().optional().describe("要原地更新的卡片（om_…）；不传就是发一张新的"),
       title: z.string().optional(),

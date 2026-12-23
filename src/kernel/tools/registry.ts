@@ -5,6 +5,15 @@ import type { ImageToolOutput } from "./mcp-server.ts";
 import type { ToolContext } from "./context.ts";
 import { moduleEnabled } from "../modules/switch.ts";
 
+/**
+ * What a tool writes for people to read, looked over before it is written (docs/v2/kernel/output-check.md §2).
+ * `text` empty: this call is not checked; `target`: where it goes, so the call that corrects one sent back is known.
+ */
+export type Writes<A = any> = {
+  output: string; kind: "message" | "document"; label: string;
+  text: (args: A) => string | undefined; target: (args: A) => string;
+};
+
 export type Tool = {
   name: string;
   description: string;
@@ -14,6 +23,7 @@ export type Tool = {
   /** Offered to a run only when this says so for its person (a platform tool, once they connected one). */
   available?: (app: App, userId: string, turn?: Pick<ToolContext, "role" | "runId">) => boolean;
   write?: boolean;
+  writes?: Writes;
   /** The built-in module the tool belongs to (kernel/modules/switch.ts); none for the ones still in agents/tools.ts and for plugins'. */
   module?: string;
   handler: (ctx: ToolContext, args: any) => Promise<string | ImageToolOutput> | string;
@@ -21,7 +31,7 @@ export type Tool = {
 
 export const tools: Tool[] = [];
 
-export const def = <S extends z.ZodObject>(t: { name: string; description: string; schema: S; write?: boolean; available?: Tool["available"]; handler: (ctx: ToolContext, args: z.infer<S>) => Promise<string | ImageToolOutput> | string }) => {
+export const def = <S extends z.ZodObject>(t: { name: string; description: string; schema: S; write?: boolean; writes?: Writes<z.infer<S>>; available?: Tool["available"]; handler: (ctx: ToolContext, args: z.infer<S>) => Promise<string | ImageToolOutput> | string }) => {
   tools.push(t as unknown as Tool);
 };
 

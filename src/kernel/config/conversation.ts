@@ -63,8 +63,15 @@ export const pairingSchema = z.object({
 });
 
 export const conversationFields = {
-  /** 回答方式（src/kernel/agent/answer/）：主人之外的人，认不出角色时按哪一种写。 */
-  answers: z.object({ defaultAudience: z.string().trim().min(1).max(48).default("product-ops") }).default({ defaultAudience: "product-ops" }),
+  /** 回答方式（src/kernel/agent/answer/）。 */
+  answers: z.object({
+    /** 主人之外的人，认不出角色时按哪一种写。 */
+    defaultAudience: z.string().trim().min(1).max(48).default("product-ops"),
+    /** 输出检查，按途径（answer、lark-doc、<插件 id>:<工具名>…）：`mode` 盖过模板的 `check`，`template` 是这次运行没选时用的。 */
+    outputs: z.record(z.string().min(1).max(120), z.object({
+      mode: z.enum(["off", "note", "revise"]).optional(), template: z.string().trim().min(1).max(48).optional(),
+    })).default({}),
+  }).default({ defaultAudience: "product-ops", outputs: {} }),
   pairing: pairingSchema.default(() => pairingSchema.parse({})),
   sessions: z
     .object({

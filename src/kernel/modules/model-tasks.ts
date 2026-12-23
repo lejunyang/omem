@@ -20,6 +20,8 @@ const coreTasks: readonly ModelTask[] = [
   { id: "choose-ai", label: "选择后端", lane: "P0", onNoJudge: "run" },
   { id: "fallback-order", label: "备用后端排序", lane: "P0", onNoJudge: "run" },
   { id: "route", label: "模型组选型", lane: "P0", onNoJudge: "run" },
+  { id: "output-check", label: "输出检查", lane: "P0" },
+  { id: "output-check-try", label: "试一下输出检查", lane: "P0", replayOf: "output-check" },
   { id: "model-test", label: "模型试调", lane: "P0" },
   { id: "decision-test", label: "决策模型试调", lane: "P0" },
   { id: "decision-replay", label: "重跑决策", lane: "P0" },

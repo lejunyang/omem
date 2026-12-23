@@ -247,6 +247,7 @@ export default function register(api: PluginApi) {
 - `api.tool`：注册工具，名字必须以 `<id>_` 开头；`page: true` 的工具页面也能调。`ctx` 里有本次运行的用户、空间、运行 id，限定在本插件、本用户的存储 `ctx.store`，本人的设置 `ctx.settings()` 和 `ctx.saveSettings(patch)`（保存这次调用的人的几项设置，校验同 设置 → 插件，`null` 恢复默认，返回保存后的值；适合本人在对话里说“把这个加进名单”这类工具，隔离运行的插件同样能用），以及 `ctx.present(kind, data, 会话)`：不经 Agent 直接往本人的某个插件会话里放一个块（题库出题就是这样）。
 - `api.block`：注册一种内容块，宿主自动生成同名工具 `<id>_<kind>` 让 Agent 交出这种块（见下）。`display: true` 的块只展示、不用提交；否则要有 `grade`。
 - `api.tool` 的 `approval: true`：Agent 每次调用都先等本人批准（问本人的卡片 / 今天页，和 `approvals.tools` 同一套），用于点击、输入这类在机器上动手的工具。
+- `api.tool` 的 `writes: { kind, label, field, target? }`：这个工具写出给人看的文字，写之前按回答方式的模板查一遍（[输出检查](kernel/output-check.md)）。`kind` 是 `message`（评论、消息，跟着这次运行选的模板）或 `document`，`field` 是正文的参数名，`target` 是写到哪里的参数名。要同时声明 `write: true`；隔离运行的插件同样能用。
 - `api.service(name).ensure()`：启动（如果没在运行）清单里声明的服务，返回 `{ url, token }`；请求带 `authorization: Bearer <token>`。
 - `api.object`：平台上带状态的东西（合并请求），可以挂到事项上、被流程阶段等待；`actions` 把本插件的工具声明成对象卡上的按钮，本人点了直接执行，Agent 调同一个工具走审批档位，默认每次先问。单子走哪套流程、现在在哪几个阶段见下文“外部系统的单子”。写法和约束见 docs/v2/loops/flows.md 第 8 节和文末，SDK 类型见 `packages/plugin-sdk/README.md`。
 - `api.hook({ name, label?, handle(ctx, req) })`：外部平台有变化时主动叫醒 omem，不用一直轮询，见下文“回调”。
