@@ -47,6 +47,7 @@ const coreTasks: readonly ModelTask[] = [
   { id: "triage:triager", label: "存量材料分级", lane: "P3" },
   { id: "digest:distiller", label: "存量材料精读", lane: "P3" },
   { id: "quality-audit:wiki-checker", label: "每晚抽检", lane: "P3" },
+  { id: "wiki-exam", label: "发布前考页面", lane: "P3" },
   { id: "asks-backfill:asks-writer", label: "问法补写", lane: "P3" },
   { id: "reply-outcome", label: "回答结果判断", lane: "P3", onNoJudge: "run" },
   { id: "outcome-review:outcome-reviewer", label: "回答结果回扫", lane: "P3" },

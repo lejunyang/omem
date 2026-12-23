@@ -2,7 +2,18 @@
 
 模型自动规划和写 Wiki，常见的错误本人没有时间逐页核对。这里把错误分成两类：能从数据确定的由宿主在写入时拦下，要读懂内容才能判断的交给一个不写页面的核对角色。一次生成结束只在网页通知里留一条记录，不推送；查不清的点留在页面的未决问题里，不拿去问本人（第 5 节）。
 
-代码：`src/context/wiki/checks.ts`（宿主检查）、`src/context/wiki/verify.ts`（草稿、核对循环、核对记录、生成对账与报告）、`src/context/wiki/roles/wiki-checker.md`、`submit_page_check` 工具；挂接在 `write_page` / `read_page` / `submit_plan`（`src/agents/tools.ts`）、`wiki-plan` / `wiki-write` 处理器（`src/kernel/agent/jobs.ts`）、`generateWiki` 的 `pages`（`src/context/wiki/generate.ts`）、运行结束时的 `settleWikiWrite`（`src/kernel/agent/run/runs.ts`）。
+代码：`src/context/wiki/checks.ts`（宿主检查）、`src/context/wiki/verify.ts`（草稿、核对循环、核对记录、生成对账与报告）、`src/context/wiki/outline/exam.ts`（考页面）、`src/context/wiki/roles/wiki-checker.md`、`submit_page_check` 工具；挂接在 `write_page` / `read_page` / `submit_plan`（`src/agents/tools.ts`）、`wiki-plan` / `wiki-write` 处理器（`src/kernel/agent/jobs.ts`）、`generateWiki` 的 `pages`（`src/context/wiki/generate.ts`）、运行结束时的 `settleWikiWrite`（`src/kernel/agent/run/runs.ts`）。
+
+## 考页面（核对之前）
+
+核对查的是写得对不对。想知道的人能不能在页里找到答案，在第一轮核对之前单独考一次。
+
+- **问题**：这页要回答的问题排第一，再加规划时写的问法，页面已经存在的加它现有的问法；去重后最多 8 个。写作者这次交稿带的问法是照着自己写的内容出的，不用。
+- **考法**：决策模型一次问完（任务 `wiki-exam`，后台档），材料是标题加正文（去掉链接地址，最多 1.1 万字），每题在“答得上：页面里直接写着答案”和“答不上：页面里没写，或者只提到相关的事，要自己去推”里选一个。第一个问题再单独考一次开头（标题加第一个 `##` 之前的内容）。“答不上”要达到场景 `wiki-exam` 的门槛（默认 0.8）才算。
+- **答不上**：连同全文交回写作者改一次：材料里有的补在该在的地方，不在页尾加问答；材料里没有的用 `write_page` 的 `questions` 记成未决问题；开头没答上第一个问题的，把答案挪到开头两三句。已经存在的页面只差开头（整页的问题都答得上）时不交回去改，只记下开头没答上：这类页面更新频繁，不为开头单独多跑一轮；要改别的时才把开头那句一起带上。新页只差开头也改。改完只再考原来答不上的几题，不管结果都进入核对；这一步不算在 3 轮里。
+- **预先告诉写作者**：会考的时候，写作任务里加一句“交稿后会先拿计划里的问题考这一页，第一个问题在开头两三句就要答上”。
+- **不考**：目录说明页、案例页、判了不单独成页的、只重写被删依据那几段的运行、关了核对的空间。没有配决策模型、超时或出错时跳过，照常核对。样张照常考。
+- **记录**：核对记录的 `exam`（考了几个、第一次答不上的、改后还答不上的、开头有没有答上），页面右栏“核对”里显示一行；生成结束的记录里加各页合计。
 
 ## 1. 流程
 
@@ -19,7 +30,9 @@ flowchart TD
   D -- 被退回 --> D
   D --> G{新写的页：wiki-gate 判该不该单独成页}
   G -- 不该有，或并进已有页 --> H[不核对、不发布，草稿和理由留在运行里] --> E
-  G -- 该有，或没有结论 --> C[wiki-checker 读草稿、引用行、代码、相关空间页面]
+  G -- 该有，或没有结论 --> X[考页面：决策模型逐题问答不答得上]
+  X -- 有答不上的 --> Y[写作者改一次] --> C
+  X -- 都答得上，或不考 --> C[wiki-checker 读草稿、引用行、代码、相关空间页面]
   H -- 点“还是发布” --> C
   C -- 有问题，未到第 3 轮 --> R[写作者逐条改或反驳] --> D
   C -- 没有问题或到第 3 轮 --> S[发布页面，写核对记录]
@@ -129,6 +142,7 @@ flowchart TD
 | --- | --- | --- |
 | 核对 | 开 | 空间设置 `wikiVerify: false` 关闭（`PATCH /api/spaces/:id`）；关了照常写，核对记录状态为“关了核对” |
 | 核对轮数 | 3 轮（最多改 2 次） | `CHECK_ROUNDS` |
+| 考页面 | 配了决策模型就考，最多 8 题、改 1 次；“答不上”门槛 0.8 | 设置 → 后端与模型 → 决策（场景 `wiki-exam`） |
 | 没写成的页面 | 再试 1 次 | `WRITE_ATTEMPTS` |
 | 首页丢入口 | 先退回，同一运行第二次自动补在页尾 | `write_page` |
 | 篇幅 | 超过 12000 字拒写；超过 6000 字每轮核对由宿主记一条 length，必须拆 | `HARD_LENGTH`、`SOFT_LENGTH` |
