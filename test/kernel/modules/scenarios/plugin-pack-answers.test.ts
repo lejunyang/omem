@@ -2,14 +2,14 @@ import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node
 import { dirname, join } from "node:path";
 import YAML from "yaml";
 import { afterEach, describe, expect, it } from "vitest";
-import { testApp as openTestApp } from "../../helpers.ts";
-import { createSpace } from "../../../src/core/spaces.ts";
-import { findAnswer, saveAnswer } from "../../../src/kernel/agent/answer/files.ts";
-import { packChoices, packPlugin } from "../../../src/kernel/modules/plugins/pack.ts";
-import { installPlugin, removeInstalled } from "../../../src/kernel/modules/plugins/install.ts";
-import { describePlugin, forgetPlugin, getPlugin, reloadPlugin, setPluginEnabled } from "../../../src/kernel/modules/plugins/registry.ts";
-import { applyOutlineSet, outlineSets } from "../../../src/context/wiki/outline/templates.ts";
-import { listSections, saveSection } from "../../../src/context/wiki/outline/sections.ts";
+import { testApp as openTestApp } from "../../../helpers.ts";
+import { createSpace } from "../../../../src/core/spaces.ts";
+import { findAnswer, saveAnswer } from "../../../../src/kernel/agent/answer/files.ts";
+import { packChoices, packPlugin } from "../../../../src/kernel/modules/plugins/pack.ts";
+import { installPlugin, removeInstalled } from "../../../../src/kernel/modules/plugins/install.ts";
+import { describePlugin, forgetPlugin, getPlugin, reloadPlugin, setPluginEnabled } from "../../../../src/kernel/modules/plugins/registry.ts";
+import { applyOutlineSet, outlineSets } from "../../../../src/context/wiki/outline/templates.ts";
+import { listSections, saveSection } from "../../../../src/context/wiki/outline/sections.ts";
 
 const ids = new Set<string>();
 const apps: ReturnType<typeof openTestApp>[] = [];
