@@ -50,11 +50,11 @@ describe("the basis line of code results", () => {
   it("says latest when the index is the main branch just fetched", async () => {
     await syncDirectorySpace(app, "shop", undefined, "owner");
     await refreshRepoSpaces(app, { userId: "owner", spaces: ["shop"] });
-    expect(await read("shop")).toMatch(/代码来自：基线 origin\/main 的提交 [0-9a-f]{8}（.+）；依据写法：最新代码（2020-03-04）\n/);
+    expect(await read("shop")).toMatch(/代码来自：基线 origin\/main 的提交 [0-9a-f]{8}（.+）；依据写法：回答末尾单独一行“依据：最新代码（2020-03-04）”，正文不写分支，提交号问到才给\n/);
     const found = await callTool(ctx("shop"), "search", { query: "refundPolicy", space: "shop" });
-    expect(found.text).toMatch(/- shop：基线 origin\/main .+；依据写法：最新代码（2020-03-04）/);
+    expect(found.text).toMatch(/- shop：基线 origin\/main .+；依据写法：回答末尾单独一行“依据：最新代码（2020-03-04）”/);
     const sym = await callTool(ctx("shop"), "find_symbol", { name: "refundPolicy", space: "shop" });
-    expect(sym.text).toContain("依据写法：最新代码（2020-03-04）");
+    expect(sym.text).toContain("依据：最新代码（2020-03-04）”");
   });
 
   it("gives the date alone when the last fetch is more than a day old", async () => {
@@ -64,7 +64,7 @@ describe("the basis line of code results", () => {
     writeFileSync(head, "", { flag: "a" });
     utimesSync(head, old, old);
     const text = await read("shop");
-    expect(text).toContain("依据写法：2020-03-04 的代码\n");
+    expect(text).toContain("依据：2020-03-04 的代码”");
   });
 
   it("says so when the index is behind the fetched main branch, and syncs once for a conversation", async () => {
@@ -73,7 +73,7 @@ describe("the basis line of code results", () => {
     sh(other, "push", "-q", "origin", "HEAD:main");
     sh(local, "fetch", "-q");
     // A run outside any conversation reads it without queueing a sync.
-    expect(await read("shop")).toContain("依据写法：2020-03-04 的代码，还没更新到最新\n");
+    expect(await read("shop")).toContain("依据：2020-03-04 的代码，还没更新到最新”");
     expect(queued("shop")).toBeUndefined();
     const chat = createRun(app, { userId: "owner", kind: "agent", spaceId: "shop", title: "问", input: { conversationId: "c-basis" } });
     await read("shop", { runId: chat.id });
@@ -91,12 +91,12 @@ describe("the basis line of code results", () => {
     writeFileSync(join(local, "refund.ts"), "export function refundPolicy() {\n  return 'branch';\n}\n");
     sh(local, "commit", "-q", "-am", "branch");
     const idx = await indexBranch(app, "shop", "feature/refund");
-    expect(await read(idx.space)).toContain("依据写法：分支 feature/refund（2020-03-04）\n");
+    expect(await read(idx.space)).toContain("依据：分支 feature/refund（2020-03-04）”，正文说明是这个分支的代码");
 
     createSpace(app, { id: "dir", name: "目录", kind: "repo", rootPath: local });
     updateSpace(app, "dir", { settings: { codeIndex: { mode: "directory" } } });
     await syncDirectorySpace(app, "dir", undefined, "owner");
-    expect(await read("dir")).toContain("依据写法：分支 feature/refund（2020-03-04）\n");
+    expect(await read("dir")).toContain("依据：分支 feature/refund（2020-03-04）”，正文说明是这个分支的代码");
   });
 
   it("gives none for a directory without Git", async () => {
