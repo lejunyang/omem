@@ -49,6 +49,7 @@ function reviseTask(draft: Draft, missed: string[], headQuestion: string | null)
       `只读页面答不出这些问题：\n${missed.map((q, i) => `${i + 1}. ${q}`).join("\n")}`,
       "- 材料里有的：补进去，补在该在的地方，不要在页尾加一节问答。",
       "- 材料里没有的：写进 write_page 的 questions，记成没查清的（问题、为什么拿不准、相关引用），不要编。",
+      "- 不该由这一页回答的（内容已经挪到别的页）：不要写回来，用 write_page 的 asks 和 replace_asks=true 交新的问法，把它去掉。",
     ].join("\n") : "",
     headQuestion ? `开头没答上第一个问题“${headQuestion}”：把答案挪到开头两三句里。` : "",
     "改完用 write_page 重新提交整页（路径不变）。",
@@ -82,8 +83,10 @@ export async function examPage<R extends { skipped: unknown }>(ctx: RunContext, 
   const left = await stageResult(ctx, "wiki/exam/again", "Wiki 考页面（改后）", async () => {
     if (!missed.length) return [];
     const now = draftOf(ctx.app, ctx.run.id)!;
-    const answered = await ask(ctx, now.title, now.body, missed);
-    return answered && missed.filter((_, i) => !answered[i]);
+    // 写作者从问法里去掉的不再考：规划时写的不能这样绕过。
+    const asked = missed.filter((q) => !now.replaceAsks || q === question || brief.asks?.includes(q) || now.asks?.includes(q));
+    const answered = asked.length ? await ask(ctx, now.title, now.body, asked) : [];
+    return answered && asked.filter((_, i) => !answered[i]);
   });
   // 改后没考成：不知道还剩哪些，这次的考试不记。
   return { reply, exam: left ? { asked, missed, left, head } : undefined };
