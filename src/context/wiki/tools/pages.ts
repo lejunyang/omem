@@ -1,7 +1,7 @@
 import { z } from "zod";
 import { def as coreDef, moduleDef } from "../../../kernel/tools/registry.ts";
 import {
-  listPages, folderOverview, folderOf, checkSlug, readPage, openPage, pageAsOf, pageContext, pageExists, writePage,
+  listPages, folderOverview, folderOf, checkSlug, readPage, openPage, pageAsOf, pagesWrittenAfter, pageContext, pageExists, writePage,
   appendLog, movePages, confirmPage,
 } from "../store.ts";
 import { space, writeSpace } from "../../../kernel/tools/scope.ts";
@@ -49,7 +49,9 @@ export function registerPageReadTools() {
     handler: (ctx, a) => {
       if (ctx.view?.noPages) return "（这次不看 Wiki 页面）";
       // Pages of a closed subclass (work state, person cards, case pages: src/kernel/modules/context-classes.ts) are not listed.
-      const pages = listPages(ctx.app, space(ctx, a.space), ctx.userId).filter((p) => !closedClassOf("pages", p));
+      const at = space(ctx, a.space), listed = listPages(ctx.app, at, ctx.userId).filter((p) => !closedClassOf("pages", p));
+      const later = pagesWrittenAfter(ctx.app, ctx.view?.asOf, listed.map((p) => `${at}/${p.slug}`));
+      const pages = later.size ? listed.filter((p) => !later.has(`${at}/${p.slug}`)) : listed;
       if (!pages.length) return "（这个空间还没有页面）";
       const asOf = ctx.view?.asOf;
       const line = (p: (typeof pages)[number]) => `- ${p.slug}「${p.title}」${p.summary ? "：" + truncate(p.summary, 100) : ""}${p.staleSources ? `（${p.staleSources} 个引用材料已变化）` : ""}${asOf && p.updatedAt > asOf ? "（提问之后改过，可能泄题）" : ""}`;
@@ -96,6 +98,7 @@ export function registerPageReadTools() {
         throw e;
       }
       requireOpenClass("pages", { slug: p.slug, kind: p.meta.kind ?? "page" }, `读页面 ${id}/${p.slug}`);
+      if (pagesWrittenAfter(ctx.app, ctx.view?.asOf, [`${id}/${p.slug}`]).size) throw new HttpError(404, `页面 ${id}/${p.slug} 是提问之后才写的`);
       const asOf = ctx.view?.asOf;
       // A replay reads the page as it was at the question when the library's history has that version.
       const then = asOf && p.updatedAt > asOf ? pageAsOf(ctx.app, id, p.slug, asOf) : null;

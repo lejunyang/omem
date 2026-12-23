@@ -30,7 +30,7 @@ export function reportable(ctx: ToolContext) {
  * runs on the owner's login only after the owner approves that call (command-gate.ts).
  */
 export function guestCredential(ctx: ToolContext, name: string, args: string[] = []) {
-  if (ctx.commandHomeUser !== null || ctx.actor !== "agent" || !ctx.runId || (ctx.role === "guest" && !operationWho(ctx).guestSpec) || ctx.shadow || ctx.view || ctx.boardAccess ||
+  if (ctx.commandHomeUser !== null || ctx.actor !== "agent" || !ctx.runId || (ctx.role === "guest" && !operationWho(ctx).guestSpec) || ctx.shadow || (ctx.view && !ctx.view.liveCommands) || ctx.boardAccess ||
       beneficiaryFor(ctx) !== OWNER) return undefined;
   return credentialCommand(name, args);
 }
