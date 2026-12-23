@@ -1,10 +1,11 @@
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { existsSync, readFileSync, realpathSync, statSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, realpathSync, statSync } from "node:fs";
 import { dirname, join, relative } from "node:path";
 import { omemInstallDir, sandboxSupport } from "./sandbox.ts";
 
-export type HomeStore = { root: string; identity: string; home: string };
+/** `discard`: what the run writes is dropped when it ends, whatever ends it. */
+export type HomeStore = { root: string; identity: string; home: string; discard?: boolean };
 /**
  * HOME's layer. With a mount point below HOME, `sources` starts with a stub of HOME's entries instead of
  * HOME, and `parts` layers or binds each entry on top (openHomeLayer).
@@ -86,6 +87,16 @@ export function overlaySupport(store: HomeStore) {
 /** The same probe: a read-only workspace gets a throwaway layer whenever layers work, with or without HOME's (own-run.ts). */
 export const layersWork = (store: HomeStore) => overlaySupport(store).ok;
 
+/** The store of runs that may write HOME and keep nothing of it (a lent command, a guest's turn): apart from every identity's own layer. */
+export const throwawayStore = (store: HomeStore): HomeStore => ({ ...store, root: join(store.root, "throwaway"), discard: true });
+
+/**
+ * Package managers' caches, for a backend that puts each command in a sandbox of its own and lets it write only
+ * what it is told of. With a layer on HOME, what is written there never reaches the real one.
+ */
+export const layeredCaches = (box?: { home: string; homeStore?: HomeStore }) =>
+  box?.homeStore ? [".npm", ".cache"].map(rel => join(box.home, rel)).filter(path => existsSync(path)) : [];
+
 export function homeLayers(store: HomeStore) {
   return existsSync(store.root) ? call<{ identity: string; bytes: number }[]>(store.root, "list") : [];
 }
@@ -106,10 +117,11 @@ export function openHomeLayer(store: HomeStore, hidden: string[], mounts: string
   // Real directories in this highest lower layer prevent an old symlink from redirecting a grant.
   const parents = [...new Set(mounts.filter(inside).map(p => relative(store.home, dirname(p))).filter(Boolean))];
   const real = realpathSync(store.home), lower = view ?? real;
+  if (store.discard) mkdirSync(dirname(store.root), { recursive: true, mode: 0o700 });
   const covered = [...masks.map(([rel]) => rel as string), ...mounts.filter(inside).map(p => relative(store.home, p))];
   type Part = { path: string; bind?: true; real?: boolean; sources?: string[]; upper?: string; work?: string };
   const { run, base, split, parts } = call<{ run: string; base?: string; split: boolean; parts: Part[] }>(store.root, "begin",
-    { identity: store.identity, masks, parents, ownerDir, home: real, submounts: homeSubmounts(store.home), covered, socketsHidden: !!view });
+    { identity: store.identity, masks, parents, ownerDir, discard: store.discard, home: real, submounts: homeSubmounts(store.home), covered, socketsHidden: !!view });
   const at = (rel: string) => join(store.home, rel);
   return { overlay: { home: store.home, sources: [split ? join(run, "skel") : lower, ...(base ? [base] : []), join(run, "mask")],
     upper: join(run, "upper"), work: join(run, "work"), parts: parts.map((p): HomePart => p.bind ? { path: at(p.path), bind: join(lower, p.path) }

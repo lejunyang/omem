@@ -746,9 +746,10 @@ async function runRoleOnce(app: App, request: RoleRunInput & { spec?: AgentSpec;
         const uncertain = remoteCompletionUnknown(e);
         skipFailedBackend(chain, i, prep.profile, e);
         skipFailedBackend(spare, -1, prep.profile, e);
-        if (!uncertain && !(e instanceof SandboxStartError) && coding && !retry && !input.signal?.aborted && (down || resumeLost)) {
+        const unboxed = e instanceof SandboxStartError && !e.paused && !acted && writes() === writesBefore; // A mount went away between planning and starting.
+        if (!uncertain && !retry && !input.signal?.aborted && (unboxed || !(e instanceof SandboxStartError) && coding && (down || resumeLost))) {
           retrySame = { index: i, sessionId: resumeLost ? undefined : attemptSession ?? requestedSession };
-          emit({ type: "status", text: resumeLost ? "原编码会话已不在，先在同一后端带上已有进展开新会话" : "编码后端中途出错，先在同一后端重试一次，能恢复就沿用原会话" });
+          emit({ type: "status", text: unboxed ? `沙箱没有启动成功（${(e as Error).message.slice(0, 300)}），重新准备挂载再试一次` : resumeLost ? "原编码会话已不在，先在同一后端带上已有进展开新会话" : "编码后端中途出错，先在同一后端重试一次，能恢复就沿用原会话" });
           i--;
           continue;
         }

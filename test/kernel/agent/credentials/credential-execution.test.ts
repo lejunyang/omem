@@ -202,6 +202,17 @@ it.skipIf(!linuxSandbox)("本人启用沙箱时从本人 HOME 读取，隐藏目
   expect(JSON.parse(result.stdout)).toMatchObject({ login: "sample-owner", privateVisible: false, token: false });
 });
 
+it.skipIf(!linuxSandbox)("用本人登录代跑的命令在 HOME 里写没声明的缓存：写得进，不留在真实的 HOME 里", async () => {
+  mkdirSync(join(ownerHome, ".sample"));
+  writeFileSync(join(ownerHome, ".sample", "fixture-account"), "sample-owner");
+  writeFileSync(join(ownerHome, ".sample", "fixture-cache"), "");
+  app.config.agents.ownSandbox = { mode: "require", hidden: [], writable: [] };
+  const result = await wrapper();
+  expect(result.code, result.stderr.toString()).toBe(0);
+  expect(JSON.parse(result.stdout)).toMatchObject({ login: "sample-owner" });
+  expect(existsSync(join(ownerHome, ".sample-cache"))).toBe(false);
+});
+
 it.skipIf(!linuxSandbox)("先用已知有权的持有人，随后用本人；两位都被拒绝时保留退出码并结束", async () => {
   for (const id of ["first", "third"]) {
     createUser(app, { id, name: id }); hold(id, "all");

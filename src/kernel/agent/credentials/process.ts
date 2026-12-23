@@ -18,6 +18,8 @@ import { ownRun } from "../run/own-run.ts";
 import { captureTapeFiles, watchTapeFiles } from "../../../loops/improve/evals/tape-files.ts";
 import { launch, stop } from "../host/spawn.ts";
 import type { ToolContext } from "../../tools/context.ts";
+import type { AgentProfile } from "../../../core/config.ts";
+import type { OwnSandbox } from "../sandbox/own-sandbox.ts";
 
 export type Execution = { code: number; stdout: string; stderr: string };
 export type Entry = NonNullable<ReturnType<typeof credentialCommand>>;
@@ -81,6 +83,20 @@ export function commandEnv(owner: boolean, guarded: string) {
     }
   }
   return env;
+}
+
+type LentCall = { profile: AgentProfile; own?: OwnSandbox; command: string; args: string[]; cwd: string; owner: boolean;
+  commandLogin?: Record<string, string>; signal?: AbortSignal; check?: () => void };
+/**
+ * A command on someone's login, started by omem in a throwaway directory apart from the run's own sandbox. The
+ * conformance matrix starts its probe through here too (sandbox-conformance.ts): what it finds holds for real calls.
+ */
+export function launchLent(ctx: ToolContext, { profile, own, command, args, cwd, owner, commandLogin, signal, check }: LentCall) {
+  const { app, runId } = ctx;
+  return launchRun(profile, { app, runId, source: "executor", context: ctx, signal, ownSandbox: own }, (sandbox, ownSandbox) => {
+    check?.();
+    return launch(command, args, { cwd, sandbox, ownSandbox, commandLogin, baseEnv: commandEnv(owner, gatePaths(app.home).guarded), directOnly: true, stdin: "ignore" });
+  });
 }
 
 export type Ran = { execution: Execution; output: string; aborted: boolean };

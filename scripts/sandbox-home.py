@@ -271,6 +271,9 @@ def main():
                 (run / name).mkdir()
             (run / "epoch").write_text(epoch.read_text())
             (run / "base").write_text(current)
+            # Said when it begins: whoever finishes it (a hosted run's own process) need not know.
+            if req.get("discard"):
+                (run / "discard").touch()
             if req.get("ownerDir"):
                 owner = Path(req["ownerDir"])
                 (run / "pid").symlink_to(owner / "pid")
@@ -300,7 +303,7 @@ def main():
             run = Path(req["run"])
             if run.parent != folder or not run.name.startswith("run-"):
                 raise ValueError("身份层运行目录不匹配")
-            applied = not req.get("discard") and (run / "epoch").read_text() == epoch.read_text() and changed(run)
+            applied = not (req.get("discard") or (run / "discard").exists()) and (run / "epoch").read_text() == epoch.read_text() and changed(run)
             concurrent = applied and (run / "base").read_text() != current
             if applied:
                 new = "gen-" + uuid.uuid4().hex
