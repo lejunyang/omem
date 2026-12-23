@@ -71,6 +71,7 @@ async function poll(min = 0) { await pollObjects(app, new Date(Date.now() + min 
 
 beforeEach(async () => {
   app = testApp();
+  app.config.timezone = "Asia/Shanghai";
   Object.assign(testLarkConfig(app), { enabled: true, appId: "cli_omem", ownerOpenId: "ou_owner" });
   await installDemo(app);
   createSpace(app, { id: "team", name: "项目 A", kind: "project" });
