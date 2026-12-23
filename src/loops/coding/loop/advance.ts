@@ -13,6 +13,7 @@ import { codeAssistantFor, codeChainFor, queueNextCodeRound, reportConversation,
 import { addCodeNote, endQuotaWait, latestRound, pendingNotes, roundStage } from "../code-steer.ts";
 import { assertStageCoverage, checkEvidenceText, runStageChecks } from "../checks/code-check-plan.ts";
 import { hasBranchSyncRequests } from "../branch/code-round-sync.ts";
+import { ownGit, pushHint, requirePushLogins } from "../branch/delegation-remote.ts";
 import { othersReviewOf, worktreesOf } from "../code.ts";
 import {
   addTask, getTask, listCheckpoints, listTasks, renewBudget, setWorkState, deferTask, POLISH_STAGES, ownerQuestionText, stranded, taskLabel, toAssistant, hasAssistant,
@@ -204,7 +205,7 @@ export function askDeliver(app: App, rootId: string, run: Run, todo: CodeTask[])
       reviewCardLinks(app, run),
       `需求拆出的 ${own.length} 项都已完成并通过检查：\n${own.slice(0, 8).map((t) => `- ${t.title}`).join("\n")}`,
       `评审还提了 ${todo.length} 个问题待改：\n${todo.slice(0, 5).map((t) => `- ${t.title}`).join("\n")}${todo.length > 5 ? `\n- ……共 ${todo.length} 个` : ""}`,
-      `这些问题照常在改，不用回复。${branch ? "想先实际试一下，可以把评审过的版本推上去（之后的修改接着提交在同一分支）；" : ""}觉得剩下的不值得这次改，可以记成以后再做，同一分支下次交办会接上。`,
+      `这些问题照常在改，不用回复。${branch ? "想先实际试一下，可以把评审过的版本推上去（之后的修改接着提交在同一分支）；" : ""}觉得剩下的不值得这次改，可以记成以后再做，同一分支下次交办会接上。${branch ? pushHint(app, rootId) : ""}`,
     ].join("\n\n"),
     options: (branch ? DELIVER : DELIVER.slice(1)).map((label) => ({ label })),
     context: { handler: "work-deliver", rootId },
@@ -259,7 +260,7 @@ registerAskHandler("work-deliver", async (app: App, ask: Ask, ctx) => {
     if (checkpoint !== undefined ? ask.answeredBy === OWNER && ask.choice === 0 : picked === DELIVER[0]) {
       const res = await deliverWork(app, rootId, { checkpoint });
       // What came of the click is said on the card that was clicked; the web's list keeps a line.
-      const went = [res.pushed.length ? `已推送到 ${res.pushed.map((p) => `${p.branch}（${p.head.slice(0, 8)}）`).join("、")}，剩下的修改项接着做。` : "没有要推送的分支。", ...res.notes].join("\n");
+      const went = [res.pushed.length ? `已${ownGit(app, rootId)}推送到 ${res.pushed.map((p) => `${p.branch}（${p.head.slice(0, 8)}）`).join("、")}，剩下的修改项接着做。` : "没有要推送的分支。", ...res.notes].join("\n");
       setAskResult(app, ask.id, went);
       notify(app, { userId: ask.userId, runId: run.id, title: `已推送：${getRun(app, rootId).title}`, body: went, link: `#/runs/${run.id}`, urgency: "silent" });
     } else if (checkpoint === undefined && picked === DELIVER[1]) {
@@ -273,7 +274,9 @@ registerAskHandler("work-deliver", async (app: App, ask: Ask, ctx) => {
     notify(app, { userId: ask.userId, runId: run.id, title: `没能${picked ?? "处理"}：${getRun(app, rootId).title}`, body: `${(e as Error).message}\n\n改动还在工作分支上；处理后在交办页上再推送。`, link: `#/runs/${run.id}`, tone: "warning" });
   }
 }, (app, _ask, ctx, by, answer) => {
-  deliveryChoice(app, answer, ctx.rootId as string, by, ctx.checkpoint as number | undefined);
+  const { picked } = deliveryChoice(app, answer, ctx.rootId as string, by, ctx.checkpoint as number | undefined);
+  // Not logged in to Git yet: refused with what to do, the card stays to be clicked again.
+  if (picked === DELIVER[0]) requirePushLogins(app, ctx.rootId as string);
 });
 
 /** `what` (“交办暂停”) with the work's own name is the title: the owner has to tell which of several delegations it is. */

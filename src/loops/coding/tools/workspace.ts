@@ -8,6 +8,7 @@ import { requireDelegateRun, requirePerm } from "../../../kernel/identity/permis
 import { assertBranchSyncIdle } from "../branch/code-round-sync.ts";
 import { findSpace, updateSpace } from "../../../core/spaces.ts";
 import { readCodeGit, codeGitActionSchema, actCodeGit } from "../branch/code-git.ts";
+import { requireOwnPush } from "../branch/delegation-remote.ts";
 import { lessonInput, proposeLesson } from "../code-lessons.ts";
 
 export function registerCodeWorkspaceTools() {
@@ -28,6 +29,7 @@ export function registerCodeWorkspaceTools() {
       const r = getRun(ctx.app, a.run_id);
       const repos = (r.input as { repos?: string[] }).repos ?? (r.spaceId ? [r.spaceId] : []);
       for (const id of repos) inScope(ctx, id, "代码");
+      requireOwnPush(ctx.app, ctx.userId, a.run_id);
       if (a.checkpoint !== undefined && !a.keep_going) throw new HttpError(400, "推送中途检查点时要传 keep_going=true");
       if (a.keep_going) {
         if (a.spaces) throw new HttpError(400, "只推一部分仓库要在确认时用，不能和 keep_going 一起传");
@@ -164,6 +166,7 @@ export function registerCodeWorkspaceTools() {
     handler: async (ctx, a) => {
       if (ctx.userId !== OWNER) throw new HttpError(403, "Git 操作只对本人开放");
       inScope(ctx, a.space, "代码提交");
+      if (a.action !== "commit") requireOwnPush(ctx.app, ctx.userId, a.run_id);
       return JSON.stringify(await actCodeGit(ctx.app, a.run_id, a, ctx.runId ? `agent:${ctx.runId}` : ctx.actor));
     },
   });

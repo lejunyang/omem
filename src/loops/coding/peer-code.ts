@@ -14,6 +14,7 @@ import { getRun, runUser, type Run } from "../../kernel/agent/run/runs.ts";
 import { workDirOf } from "./branch/workspaces.ts";
 import { commandPlace, type CommandPlace, killCommand, startCommand } from "./run/checks.ts";
 import { changeBase } from "./branch/code-branch.ts";
+import { remoteOf } from "./branch/delegation-remote.ts";
 
 /**
  * Coding by an outside Agent on a paired device (delegate_code over `--peer`): this machine makes
@@ -315,7 +316,9 @@ ${String(work.last.input.task ?? "")}` : "";
           }
           if (!a.ref?.trim()) throw new HttpError(400, "merge 要给 ref（要合并进来的分支，如 origin/feat/x）");
           if (git(dir, ["status", "--porcelain"]).stdout.trim()) throw new HttpError(409, "工作区有没提交的改动，先 commit 再合并");
-          git(dir, ["fetch", "-q", "origin"]);
+          const remote = remoteOf(app, root.id);
+          if (remote.own) await remote.fetch(dir, a.ref.trim());
+          else git(dir, ["fetch", "-q", "origin"]);
           const target = resolveRef(dir, a.ref.trim());
           if (!target) throw new HttpError(404, `没有分支 ${a.ref}`);
           const r = git(dir, ["merge", "--no-edit", "--no-verify", target.ref]);
