@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, expect, it } from "vitest";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { testApp } from "../../helpers.ts";
 import { createUser, personalSpaceId } from "../../../src/core/users.ts";
 import { listIncidents } from "../../../src/kernel/base/diagnostics/incidents.ts";
@@ -31,6 +31,25 @@ it("a run that lacks a tool it must hold is told to the owner the first time, wi
   expect(notes()).toHaveLength(1);
   expect(notes()[0]).toMatchObject({ title: "任务还没开始就失败（omem 的配置问题）", user_id: "owner" });
   expect(healthReport(app).alerts).toContainEqual(expect.objectContaining({ kind: "run-setup" }));
+});
+
+it("the day after, an old failure is not told again; a new one is", () => {
+  vi.useFakeTimers({ toFake: ["Date"] });
+  try {
+    vi.setSystemTime(new Date(2026, 11, 5, 23, 50));
+    const fault = () => runSetupFault(app, "missing-tools", "本次运行缺少必需工具：settle_wiki_question", { role: "wiki-writer", kind: "distill" });
+    fault();
+    applyVerdicts(app, [judgeRunSetup(app)], 30, { repeatDaily: true });
+    vi.setSystemTime(new Date(2026, 11, 6, 0, 1));
+    const verdict = judgeRunSetup(app);
+    expect(verdict.bad).toBe(true);
+    applyVerdicts(app, [verdict], 30, { repeatDaily: true });
+    expect(notes()).toHaveLength(1);
+    vi.setSystemTime(new Date(2026, 11, 6, 9, 0));
+    fault();
+    applyVerdicts(app, [judgeRunSetup(app)], 30, { repeatDaily: true });
+    expect(notes()).toHaveLength(2);
+  } finally { vi.useRealTimers(); }
 });
 
 it("收回个人空间查看权限后，旧的服务告警和故障汇总也不再带出任务标题", () => {

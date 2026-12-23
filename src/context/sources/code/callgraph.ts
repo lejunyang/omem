@@ -1,6 +1,6 @@
 import { posix } from "node:path";
 import type { App } from "../../../core/app.ts";
-import { all, tx, stmt } from "../../../core/db.ts";
+import { all, one, run, setKv, tx, stmt } from "../../../core/db.ts";
 import type { ImportBinding } from "./code.ts";
 import { sourceText } from "../store.ts";
 
@@ -11,7 +11,7 @@ import { sourceText } from "../store.ts";
  * exports, `this.`/`self.` methods and namespace qualifiers. Whatever cannot
  * be followed (packages, dynamic dispatch) keeps only its name.
  */
-type RefRow = { rowid: number; source_id: string; from_qname: string; to_name: string; kind: string; qualifier: string | null; bindings: string | null };
+type RefRow = { rowid: number; source_id: string; from_qname: string; to_name: string; kind: string; qualifier: string | null; bindings: string | null; to_source_id: string | null; to_qname: string | null };
 type Target = { sourceId: string; qname: string } | { sourceId: string; module: true };
 
 const TS_EXTS = [".ts", ".tsx", ".mts", ".cts", ".js", ".jsx", ".mjs", ".cjs", ".vue", ".svelte", ".d.ts"];
@@ -40,7 +40,30 @@ const NAME_FAMILY: Record<string, string> = Object.fromEntries(
 );
 const nameFamily = (uri: string) => NAME_FAMILY[posix.extname(uri).toLowerCase()];
 
-export function resolveCodeRefs(app: App, spaceId: string): { resolved: number; total: number } {
+/** Resolved targets are written this long at a time… */
+const WRITE_MS = 100;
+/** …and the write lock is left free this long in between: longer than SQLite's busy handler sleeps between two tries (100 ms), so whoever waits for it gets in. */
+const YIELD_MS = 120;
+
+const openKey = (spaceId: string) => `code-refs-open:${spaceId}`;
+/**
+ * Notes that an import of this space has begun, and says whether an earlier one stopped before its references
+ * were resolved (the service went away): its files are stored and count as unchanged now, so only this tells
+ * that they still need it. resolveCodeRefs, or closeCodeImport when nothing changed, ends it.
+ */
+export function openCodeImport(app: App, spaceId: string): boolean {
+  return !setKv(app.db, openKey(spaceId), "1", false);
+}
+export function closeCodeImport(app: App, spaceId: string) {
+  run(app.db, "delete from kv where key = ?", openKey(spaceId));
+}
+
+/**
+ * The import process writes to the service's own database: one transaction over a repository's million
+ * references held the write lock longer than the service waits for it (5 s), and its writes failed. So only
+ * the references whose target changed are written, in short transactions with the lock free in between.
+ */
+export async function resolveCodeRefs(app: App, spaceId: string): Promise<{ resolved: number; total: number }> {
   const files = all<{ id: string; uri: string }>(app.db, "select id, uri from sources where space_id = ? and kind = 'code' and deleted_at is null", spaceId);
   const byUri = new Map(files.map((f) => [f.uri, f.id]));
   const uriOf = new Map(files.map((f) => [f.id, f.uri]));
@@ -49,7 +72,7 @@ export function resolveCodeRefs(app: App, spaceId: string): { resolved: number; 
     if (!syms.has(s.source_id)) syms.set(s.source_id, new Map());
     syms.get(s.source_id)!.set(s.qname, s.kind);
   }
-  const refs = all<RefRow>(app.db, "select rowid, source_id, from_qname, to_name, kind, qualifier, bindings from code_refs where space_id = ?", spaceId);
+  const refs = all<RefRow>(app.db, "select rowid, source_id, from_qname, to_name, kind, qualifier, bindings, to_source_id, to_qname from code_refs where space_id = ?", spaceId);
   const bySource = new Map<string, RefRow[]>();
   for (const r of refs) {
     if (!bySource.has(r.source_id)) bySource.set(r.source_id, []);
@@ -166,7 +189,7 @@ export function resolveCodeRefs(app: App, spaceId: string): { resolved: number; 
   const pkg = packageResolver(files, syms, bySource, parse, (id) => sourceText(app, id));
   const byName = nameResolver(files, syms, bySource, parse);
 
-  const updates: [string | null, string | null, number][] = [];
+  const updates: [string | null, string | null, number, string][] = [];
   let resolved = 0;
   let total = 0;
   for (const r of refs) {
@@ -204,12 +227,19 @@ export function resolveCodeRefs(app: App, spaceId: string): { resolved: number; 
       }
       if (t) resolved++;
     }
-    updates.push([t?.sourceId ?? null, t && !("module" in t) ? t.qname : null, r.rowid]);
+    const to = t?.sourceId ?? null, qname = t && !("module" in t) ? t.qname : null;
+    if (to !== r.to_source_id || qname !== r.to_qname) updates.push([to, qname, r.rowid, r.source_id]);
   }
-  tx(app.db, () => {
-    const st = stmt(app.db, "update code_refs set to_source_id = ?, to_qname = ? where rowid = ?");
-    for (const u of updates) st.run(...u);
-  });
+  for (let i = 0; i < updates.length;) {
+    if (i) await new Promise(r => setTimeout(r, YIELD_MS));
+    tx(app.db, () => {
+      // Between two transactions a row may have gone and its number been given to another file's.
+      const st = stmt(app.db, "update code_refs set to_source_id = ?, to_qname = ? where rowid = ? and source_id = ?");
+      const start = performance.now();
+      do st.run(...updates[i++]); while (i < updates.length && (i % 100 || performance.now() - start < WRITE_MS));
+    });
+  }
+  closeCodeImport(app, spaceId);
   return { resolved, total };
 }
 

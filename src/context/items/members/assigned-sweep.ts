@@ -52,7 +52,7 @@ export function syncAssigned(app: App, a: AssignedInput, ctx: { runId: string | 
   // Reuse an item already linked through a provider or an attached platform object, if unambiguous.
   const linked = tracked ? [] : all<{ id: string }>(app.db, `select distinct i.id from items i where i.user_id=? and (
     exists(select 1 from external_item_links l where l.item_id=i.id and json_extract(l.snapshot,'$.url')=?)
-    or exists(select 1 from item_materials m join flow_objects o on o.id=m.ref where m.item_id=i.id and m.kind='object' and o.link=?)) limit 2`, OWNER, a.url, a.url);
+    or exists(select 1 from item_materials m join flow_objects o on o.id=m.ref where m.item_id=i.id and m.kind='object' and m.via is null and o.link=?)) limit 2`, OWNER, a.url, a.url);
   if (linked.length > 1) throw new HttpError(409, "同一原链接已挂在多个事项上，先由本人确认要沿用哪一件");
   const id = tracked?.id ?? linked[0]?.id;
   const item = id ? getItem(app, id) : null;

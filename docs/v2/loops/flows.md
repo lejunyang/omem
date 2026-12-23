@@ -685,7 +685,7 @@ HTTP 约定：
 
 轮询是独立的定时 `object-poll`，每五分钟一次，不跟着巡检；只选存在未结束事项关联、非 final、到达 poll 间隔的对象，默认十五分钟、最短一分钟。按空间各自排队，一个空间一轮最多两百个；声明了 `readMany` 的五十个一批，其余逐个读，每次读取十五秒超时（一批六十秒）。失败保留状态并记 error，按五、十五、六十分钟退避，退避计数在本机 kv，成功清除；连着两次失败记 `unreadable_at`，`read_at` 是最后读到的时间。单个对象失败不退出本轮。一次状态变化写一条 `flow_signals`，type 为 `object.<全名>.<新状态>`，keys 为 `{ object: 对象id, items: 关联事项id数组 }`；每件关联事项记“类型《标题》：旧状态词 → 新状态词 链接”，并进既有每事项串行队列重新推进；同时记一条事项变化（`item_changes`，来源 `object`），上级线的时间线、重看和变化通知都从那里取。初次读到的状态只作基线，相同状态不重复记变化。
 
-定义接受 `by: { object: "github:pull-request" }` 和 `done: { object: "github:pull-request", status: merged }`，status 可为数组。保存时未知类型提示“没有这种对象：…；装了对应的插件才有”，未知状态也报问题；人话采用插件 label 和状态词。对象阶段没有对象时保持 doing，写“还没有关联类型名：把链接发给助手，或在事项页挂上”，不替它创建运行；挂上后找最近挂上的同类型对象。未写 done 时以任一 final 为完成条件；写了以所写条件为准。owner 等其他承担者也能由同类任一关联对象的指定状态完成；判定在事项队列里读当前阶段并保存对象依据。重开或拒绝完成会记录状态时间边界，重开前的终态不会再次完成这一轮，需后续新状态或本人决定。
+定义接受 `by: { object: "github:pull-request" }` 和 `done: { object: "github:pull-request", status: merged }`，status 可为数组。保存时未知类型提示“没有这种对象：…；装了对应的插件才有”，未知状态也报问题；人话采用插件 label 和状态词。对象阶段没有对象时保持 doing，写“还没有关联类型名：把链接发给助手，或在事项页挂上”，不替它创建运行；挂上后找最近挂上的同类型对象。事项上只有跟着别的单子自动挂上的（[team-tracking.md](team-tracking.md) 2.7）时，几张合起来算：都到了指定状态、没写就都到 final 才算到，结束在别的状态的不挡着，没到之前跟着还差的那一张；有人挂上了一张就只看人挂的。未写 done 时以任一 final 为完成条件；写了以所写条件为准。owner 等其他承担者也能由同类任一关联对象的指定状态完成；判定在事项队列里读当前阶段并保存对象依据。重开或拒绝完成会记录状态时间边界，重开前的终态不会再次完成这一轮，需后续新状态或本人决定。
 
 对外字段（网页可照此接）：
 
@@ -693,7 +693,7 @@ HTTP 约定：
 | --- | --- | --- |
 | `attach_object` | `{ item, url }` | JSON 文本，内容为下面的一项对象视图 |
 | `POST /api/items/:id/objects` | `{ url }` | 一项对象视图 |
-| `GET /api/items/:id/objects` | 无 | 对象视图数组，按最近挂接在前 |
+| `GET /api/items/:id/objects` | 无 | 对象视图数组，按最近挂接在前，跟着别的单子自动挂上的排在后面；多 `follows: { id, label, title }`（跟着哪张来的，人挂的没有）和 `leftOut`（它关联的还有几张没跟，没有时不给） |
 | `DELETE /api/items/:id/objects/:object` | 无 | `{ removed: boolean }`，对象行保留 |
 | 对象视图 | — | `{ id, kind, label, title, status, statusLabel, final, link, fields, checkedAt, changedAt, error, disabled }`；fields 为 `[{ label, value }]`，无字段是 `[]`；checkedAt 与 error 可为 null；类型不可用时 label、statusLabel 回退为全名和状态标识 |
 | 原有 `flowView.stages[].object` | — | 保留 `{ title, status, link }`，插件对象增加 `{ statusLabel, fields, disabled }`；阶段 by 为 `object:<对象id>`，evidence 也用该引用 |

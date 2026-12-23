@@ -24,6 +24,7 @@ type Report = {
   status: "ok" | "degraded";
   alerts: { kind: string; since: string; title: string; body: string }[];
   since: string | null;
+  restarts: { days14: number; last: { at: string; reason: string } | null };
   hours: Bucket[];
   days: Bucket[];
   sources: { name: string; label: string; n: number; ms: number; avgMs: number }[];
@@ -123,6 +124,7 @@ const stamp = (iso: string) => new Date(iso).toLocaleString("zh-CN", { month: "n
         <span class="muted">{{ summary }}</span>
         <button v-if="recorded" type="button" class="linkish" :aria-expanded="open" @click="open = !open">{{ open ? "收起" : "看走势和来源" }}</button>
       </div>
+      <p v-if="data.restarts.days14" class="restarts">最近 14 天异常重启 {{ data.restarts.days14 }} 次<template v-if="data.restarts.last">，最近一次 {{ stamp(data.restarts.last.at) }}：{{ data.restarts.last.reason }}</template></p>
       <div v-if="open && recorded" class="detail">
         <div class="row-head">
           <HelpText>常驻服务只有一个主线程：它卡住时网页、机器人和工具调用都在等。卡顿是超过半秒的停顿，慢检索是超过 3 秒或有通道没查完的检索。变差时 omem 会提醒你一次，好了再说一声。</HelpText>
@@ -156,6 +158,7 @@ const stamp = (iso: string) => new Date(iso).toLocaleString("zh-CN", { month: "n
 .dot.ok { background: var(--ok); }
 .dot.warn { background: var(--warn); }
 .state { font-weight: 650; }
+.restarts { margin: 0; font-size: 13px; color: var(--warn); overflow-wrap: anywhere; }
 .linkish { font: inherit; font-size: 13px; color: var(--accent); background: none; border: 0; padding: 0; cursor: pointer; }
 .linkish:hover { text-decoration: underline; text-underline-offset: 3px; }
 .detail { display: flex; flex-direction: column; gap: 20px; min-width: 0; }

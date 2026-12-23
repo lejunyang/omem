@@ -19,7 +19,7 @@ import { storedReview } from "../review.ts";
 import { pendingReconcileAsk } from "../reconcile.ts";
 import { observableOwnerTurn, ownerTaskLine } from "../owner-turn.ts";
 import { distinctLabels, stageCardActions, type StageCard } from "../stages/card.ts";
-import { definition, stageName, roundComplete, usedMinutes, actualStageAI } from "./state.ts";
+import { definition, goalOf, stageName, roundComplete, usedMinutes, actualStageAI } from "./state.ts";
 import { questionCard, resultNote, blockerCard, ROUTINE } from "./questions.ts";
 
 /** What the stage's carrier last wrote in full, when the stage's line is now something else ("本人确认"). */
@@ -125,7 +125,7 @@ export function flowView(app: App, id: string) {
     stages: f?.definition.stages.map((d) => {
       const s = rows.find((r) => r.id === d.id)!;
       const kind = typeof d.by === "object" ? "object" in d.by ? d.by.object : byPerson(d) ? "person" : "run" : d.by;
-      const object = kind !== "run" && kind !== "owner" && kind !== "wait" && kind !== "person" ? findObject(app, item, kind) : typeof d.done === "object" && "object" in d.done ? findObject(app, item, d.done.object) : null;
+      const object = kind !== "run" && kind !== "owner" && kind !== "wait" && kind !== "person" ? findObject(app, item, kind, goalOf(d, kind)) : typeof d.done === "object" && "object" in d.done ? findObject(app, item, d.done.object, goalOf(d, d.done.object)) : null;
       const signal = waitingSignal(app, id, d);
       const review = s.control.gateReview ?? s.control.gateReviewResult?.review;
       const reviewAskId = s.control.gateReview ? s.askId : s.control.gateReviewResult?.askId;

@@ -150,6 +150,8 @@ omem 共有约 100 个工具；为了不挤占上下文，MCP 默认只直接列
 osdk run upgrade --restart    # 或 node scripts/upgrade.ts --restart
 ```
 
+Linux 上构建前会先跑一遍沙箱检查。新版本有原来没有的失败时停下，服务不受影响；确认要更新就加 `--no-sandbox-check`。
+
 ### 局域网访问、HTTPS 与通知节奏
 
 - **监听与鉴权**：服务默认监听 `0.0.0.0:4317` 以便其他设备配对。本机浏览器通过 `localhost` / `127.0.0.1` 访问免令牌（校验 `Host` 与 `Origin`，防止其他网页跨站借用）；从其他机器访问必须携带配对码或 `omem link` 生成的令牌。若只允许本机访问，在 `config.json` 中设 `"host": "localhost"`。

@@ -1,5 +1,6 @@
 import { postgresTextStatus, postgresTextStatusLine } from "../../../context/search/postgres/postgres-text-status.ts";
 import { recordIncident } from "./incidents.ts";
+import { restartSummary } from "./service-restarts.ts";
 import { emitTelemetry } from "../../modules/plugins/telemetry/telemetry.ts";
 import { cleanupIncidents } from "./incidents.ts";
 import { readFileSync } from "node:fs";
@@ -77,6 +78,7 @@ const METRICS: Metric[] = [
   { id: "omem.health.loop_source", name: "主线程卡顿的来源", unit: "", description: "每小时的卡顿按来源（最慢的同步步骤，或期间开始的请求、工具、定时任务）分：次数（m=n）和合计毫秒（m=ms）。" },
   { id: "omem.health.search", name: "检索耗时", unit: "", description: "每小时的检索次数、慢检索次数（超过 3 秒或有通道没完成）、合计和最长耗时，以及慢检索各阶段的合计耗时（stage）。" },
   { id: "omem.health.memory", name: "服务内存", unit: "MB", description: "每小时主进程和检索进程的最高内存（RSS），主进程 V8 堆的最高值。" },
+  { id: "omem.health.restarts", name: "服务重启", unit: "次", description: "常驻服务每次启动时，上一次是怎么停的（m 分：planned 正常停止或更新，crash 程序出错退出，killed 被强制结束，reboot 机器重启）。" },
   { id: "omem.health.runs", name: "运行排队与失败", unit: "", description: "每小时开始的运行数和它们排队等了多久（对话和后台分开），失败的运行数（按类型）。" },
 ];
 const MAX_KEYS = new Set(["max_ms", "p99_ms", "rss_mb", "heap_mb", "max_wait_s"]);
@@ -87,7 +89,7 @@ const hourKey = (t: number) => new Date(Math.floor(t / 3600_000) * 3600_000).toI
 function dayKey(app: App, t: number) {
   return new Date(t).toLocaleDateString("en-CA", { timeZone: app.config.timezone || "Asia/Shanghai" });
 }
-const dimsKey = (dims: Record<string, string>) => JSON.stringify(Object.fromEntries(Object.entries(dims).sort(([a], [b]) => a.localeCompare(b))));
+export const dimsKey = (dims: Record<string, string>) => JSON.stringify(Object.fromEntries(Object.entries(dims).sort(([a], [b]) => a.localeCompare(b))));
 
 export function ensureHealthMetrics(app: App) {
   for (const m of METRICS)
@@ -291,7 +293,8 @@ const median = (xs: number[]) => {
 const minutes = (ms: number) => (ms >= 60_000 ? `${Math.round(ms / 60_000)} 分钟` : `${Math.round(ms / 1000)} 秒`);
 const seconds = (ms: number) => (ms >= 10_000 ? `${Math.round(ms / 1000)} 秒` : `${(ms / 1000).toFixed(1)} 秒`);
 
-export type Verdict = { kind: AlertKind; bad: boolean; title: string; body: string; lanes?: Record<string, { day: string; perDay: number; held: number }> };
+/** `at`: when it last happened, for one judged over a stretch of time: said again another day only when it happened again. */
+export type Verdict = { kind: AlertKind; bad: boolean; title: string; body: string; at?: string; lanes?: Record<string, { day: string; perDay: number; held: number }> };
 
 /**
  * The hourly numbers judged: the last `BAD_HOURS` complete hours against the same hours of the week
@@ -377,9 +380,9 @@ export function judgeTools(now = Date.now()): Verdict {
 
 /** Runs that failed before their agent started, for a reason in omem's own setup (core/run-setup.ts). */
 export function judgeRunSetup(app: App, now = Date.now()): Verdict {
-  const groups = recentSetupFaults(app, now);
+  const groups = recentSetupFaults(app, now), bad = groups.filter(setupFaultIsBad);
   return {
-    kind: "run-setup", bad: groups.some(setupFaultIsBad), title: "任务还没开始就失败（omem 的配置问题）",
+    kind: "run-setup", bad: bad.length > 0, at: bad.map(g => g.last).sort().at(-1), title: "任务还没开始就失败（omem 的配置问题）",
     body: [...setupFaultLines(groups), "每一次都记在 数据 → omem 自己 → 服务状态 的“最近的错误”里，能点到那次运行。"].join(String.fromCharCode(10)),
   };
 }
@@ -407,7 +410,8 @@ export function applyVerdicts(app: App, verdicts: Verdict[], goodFor: number, op
     const base: Omit<NotifyInput, "userId"> = { title: v.title, body: v.body, link: LINK, plain: true };
     try {
       if (v.bad) {
-        if (!cur || opts.repeatDaily && dayKey(app, Date.parse(cur.since)) !== dayKey(app, Date.now())) {
+        const today = dayKey(app, Date.now());
+        if (!cur || opts.repeatDaily && dayKey(app, Date.parse(cur.since)) !== today && (!v.at || dayKey(app, Date.parse(v.at)) === today)) {
           const n = notifyHost(app, { ...base, tone: "warning", ...(cur && { replaces: cur.id }) });
           open[v.kind] = { id: n.id, since: n.at, good: 0, last: v.body };
           recordIncident(app, { area: "host", code: `health-${v.kind}`, severity: "warn", message: v.body, fingerprint: v.kind });
@@ -475,7 +479,7 @@ export function startHealth(app: App, opts: { now?: () => number } = {}) {
       }
       const crashes = one<{ n: number }>(app.db, "select coalesce(sum(value), 0) n from metric_points where metric_id = 'omem.health.search' and at = ? and dims = ?", hourKey(t), dimsKey({ m: "crashes" }))?.n ?? 0;
       applyVerdicts(app, [...judgeNow(app, mem, crashes + readCrashes.length), judgeTools(t)], 30, { update: false });
-      // Still failing the day after: said again, as a kind of task that never runs is easy to forget.
+      // Failing again the day after: said again, as a kind of task that never runs is easy to forget.
       applyVerdicts(app, [judgeRunSetup(app, t), judgeSqlDriver(app)], 30, { repeatDaily: true });
       failures = 0;
     } catch (e) {
@@ -517,6 +521,7 @@ export function healthReport(app: App, now = Date.now()) {
   return {
     status: alerts.length ? "degraded" as const : "ok" as const,
     alerts,
+    restarts: restartSummary(app, now),
     since: recorded,
     hours,
     days,
@@ -539,11 +544,13 @@ export function healthLines(app: App, now = Date.now()): string[] {
   const wal = walHealth(app, now)?.warn;
   const walLine = wal ? `  数据库 WAL：${wal}` : null;
   if (!titles.length && !prev.searches && !prev.stalls && !cur.searches && !cur.stalls && !prev.mainRssMb && !cur.mainRssMb) return ["服务状态：还没有记录（服务启动后每 5 分钟记一次）", ...[postgresTextStatusLine(app), walLine].filter((s): s is string => !!s)];
+  const restarts = restartSummary(app, now);
   const h = { stalls: prev.stalls + cur.stalls, stallMs: prev.stallMs + cur.stallMs, slow: prev.slow + cur.slow, searches: prev.searches + cur.searches };
   const top = stallSources(app, 2, now)[0];
   return [
     `服务状态：${titles.length ? `有问题：${titles.join("；")}` : "正常"}`,
     `  最近两小时：主线程卡了 ${h.stalls} 次（合计 ${seconds(h.stallMs)}），检索 ${h.searches} 次、其中慢的 ${h.slow} 次${top ? `；卡得最多的是「${top.label}」` : ""}`,
+    ...(restarts.days14 ? [`  最近 14 天异常重启 ${restarts.days14} 次${restarts.last ? `，最近一次 ${localStamp(restarts.last.at, app.config.timezone, { short: true })}：${restarts.last.reason.slice(0, 80)}` : ""}`] : []),
     ...[postgresTextStatusLine(app), walLine].filter((s): s is string => !!s),
     "  走势和明细：网页 数据 → omem 自己 → 服务状态，或 omem diag",
   ];

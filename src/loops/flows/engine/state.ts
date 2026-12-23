@@ -91,6 +91,8 @@ export function objectDone(d: FlowStage, obj: NonNullable<ReturnType<typeof find
   return d.done === "confirm" ? false : obj.done;
 }
 
+/** 这一段要这种单子到哪几个状态；没写是走完。 */
+export const goalOf = (d: FlowStage, kind: string) => (typeof d.done === "object" && "object" in d.done && d.done.object === kind ? { goal: [d.done.status].flat() } : undefined);
 export function stageObject(app: App, item: Item, s: StageRow, kind: string, opts?: Parameters<typeof findObject>[3]) {
   return kind === "code-work" && s.control.objectAfter ? codeWorkSince(app, item, s.control.objectAfter, true) : findObject(app, item, kind, opts);
 }

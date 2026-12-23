@@ -2,17 +2,19 @@
 /**
  * Bring this checkout up to date and install it as the global `omem`:
  *
- *   node scripts/upgrade.ts [--restart] [--no-pull] [--no-global] [--home <dir>]
+ *   node scripts/upgrade.ts [--restart] [--no-pull] [--no-global] [--no-sandbox-check] [--home <dir>]
  *   osdk run upgrade [--restart] …
  *
  * 1. git pull --ff-only          (skipped with --no-pull, or when this is not a git checkout)
  * 2. osdk install --no-deps, osdk deps   (the toolchain from osdk.toml, then [deps.pnpm]: only the app,
  *                                 from the registry osdk.toml names); without osdk, pnpm install
  *                                 --frozen-lockfile --filter @omem-ai/app with the machine's own registry
- * 3. osdk run build (pnpm run build without osdk)
- * 4. npm install -g .            (links the global `omem` to this checkout; --no-global skips;
+ * 3. the sandbox checks of the pulled code, before anything is built (scripts/sandbox-gate.ts): one the
+ *    version in use passes and this one fails stops the update there; --no-sandbox-check skips it
+ * 4. osdk run build (pnpm run build without osdk)
+ * 5. npm install -g .            (links the global `omem` to this checkout; --no-global skips;
  *                                 a failure here, e.g. no permission, is reported and skipped)
- * 5. omem service restart        (only with --restart; --home picks the data directory)
+ * 6. omem service restart        (only with --restart; --home picks the data directory)
  *
  * The remote `update` command (src/kernel/peers/peer-exec.ts) runs this with --no-global and
  * restarts the service itself.
@@ -42,6 +44,14 @@ function step(title: string, cmd: string, args: string[], opts: { optional?: boo
   }
   console.error(`\n✗ ${title} 失败（${why}）`);
   process.exit(r.status || 1);
+}
+
+/** Nothing is built yet: when this stops the update, the running service still has every file it was started from. */
+function sandboxCheck() {
+  if (win || has("--no-sandbox-check") || !existsSync(join(root, "scripts", "sandbox-gate.ts"))) return;
+  if (step("沙箱兼容检查", process.execPath, [join(root, "scripts", "sandbox-gate.ts"), ...(home ? ["--home", home] : [])], { optional: true })) return;
+  console.error("\n✗ 新版本的沙箱检查没有通过，没有构建也没有重启，服务继续用现在的版本。修好后再更新；确认要更新就加 --no-sandbox-check");
+  process.exit(1);
 }
 
 // SSH can fail under a process manager (no passwd entry for the uid, no agent): retry over https.
@@ -91,11 +101,13 @@ if (spawnSync("osdk", ["--version"], { cwd: root, stdio: "ignore", shell: win })
   // there after the dependencies are already in; that is the machine's to sort out, not a failed update.
   step("安装工具（osdk install --no-deps）", "osdk", ["--yes", "install", "--no-deps"], { optional: true });
   step("安装依赖（osdk deps）", "osdk", ["--yes", "deps"]);
+  sandboxCheck();
   step("构建（osdk run build）", "osdk", ["--yes", "run", "build"]);
 } else {
   // Without osdk: pnpm directly, with the machine's own registry. Without a TTY (peer update,
   // services) pnpm aborts instead of asking when it must rebuild node_modules.
   step("安装依赖", "pnpm", ["install", "--frozen-lockfile", "--filter", "@omem-ai/app", "--config.confirmModulesPurge=false"]);
+  sandboxCheck();
   step("构建", "pnpm", ["run", "build"]);
 }
 if (!has("--no-global")) {
