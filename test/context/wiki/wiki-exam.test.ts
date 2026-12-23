@@ -18,6 +18,8 @@ vi.setConfig({ testTimeout: 60_000, hookTimeout: 30_000 });
 type Asked = { material: string; questions: string[] };
 let app: App, asked: Asked[], roles: { role: string; slot?: string; task: string }[], events: string[];
 let bodies: string[];
+/** 有值时，交回改的那一次用它替换全部问法。 */
+let replacing: string[] | null;
 const useModel = (target: App) => {
   target.config.ai.providers = [{ id: "d", kind: "openai", name: "测试决策", backends: [] }];
   target.config.ai.decision = { ...target.config.ai.decision, provider: "d", model: "" };
@@ -31,7 +33,7 @@ function fakeRoles(gate?: "drop") {
     if (input.role === "wiki-writer") {
       writer();
       const { brief } = getRun(target, id).input as { brief: { slug: string; title: string; kind: string } };
-      saveDraft(target, id, { slug: brief.slug, title: brief.title, kind: brief.kind, summary: "示例", body: bodies.length > 1 ? bodies.shift()! : bodies[0], asks: ["交稿自带的问法是什么"] });
+      saveDraft(target, id, { slug: brief.slug, title: brief.title, kind: brief.kind, summary: "示例", body: bodies.length > 1 ? bodies.shift()! : bodies[0], ...(replacing && input.hostSlot === "wiki/exam" ? { asks: replacing, replaceAsks: true } : { asks: ["交稿自带的问法是什么"] }) });
     }
     if (input.role === "wiki-gate") setRunOutput(target, id, { gates: { [(getRun(target, id).input as { brief: { slug: string } }).brief.slug]: { verdict: gate, reason: "不该有", quote: "示例" } } });
     if (input.role === "wiki-checker") setRunOutput(target, id, { pageCheck: { findings: [], summary: "已核对" } });
@@ -41,7 +43,7 @@ function fakeRoles(gate?: "drop") {
 
 beforeEach(() => {
   app = testApp();
-  asked = []; roles = []; events = []; bodies = [];
+  asked = []; roles = []; events = []; bodies = []; replacing = null;
   useModel(app);
   setDecisionFetchForTests(async (_url, init) => {
     const { input, questions } = JSON.parse(String(init!.body)) as { input: string; questions: { name: string; instructions: string; choices: { value: string; description: string }[] }[] };
@@ -110,6 +112,16 @@ it("改完还答不上：只改这一次，照常核对发布并记下", async (
   expect(roles[1].task).not.toContain("开头没答上");
   expect(done.output).toMatchObject({ published: true, check: "passed", rounds: 1 });
   expect(record().exam).toEqual({ asked: 2, missed: ["去哪查「渠道单号」"], left: ["去哪查「渠道单号」"], head: true });
+});
+
+it("内容已经挪走的旧问法：写作者去掉以后不再考；计划里的问题去不掉", async () => {
+  writePage(app, "personal", "guide/refund", { meta: { title: "退款多久到账", summary: "示例", kind: "guide", asks: ["怎么开「发票」"] }, body: "旧的示例正文。" }, { actor: "user" });
+  bodies = ["到账三天。"];
+  replacing = ["到账要几天"];
+  await work(writeRun().id);
+  expect(roles[1].task).toContain("replace_asks=true");
+  expect(asked.at(-1)!.questions).toEqual(["只读上面的内容，能答出这个问题吗：“去哪查「渠道单号」”"]);
+  expect(record().exam).toEqual({ asked: 3, missed: ["去哪查「渠道单号」", "怎么开「发票」"], left: ["去哪查「渠道单号」"], head: true });
 });
 
 it("已有的页只差开头：不交回去改，只记下；新页只差开头要改", async () => {
