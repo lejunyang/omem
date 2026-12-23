@@ -1,9 +1,11 @@
 <script setup lang="ts">
 import { computed, nextTick, ref, watch } from "vue";
+import { useRoute } from "vue-router";
 import { del, get, put } from "../../../../api";
 import { confirmDialog } from "../../../../lib/dialog";
 import { fmtTime, toast } from "../../../../store";
 import Icon from "../../../../ui/Icon.vue";
+import UiSegmented from "../../../../ui/UiSegmented.vue";
 import { formProblem, KIND_NAME, ORIGIN_NAME, toForm, toInput, type AnswerFile, type AnswerKind, type AnswerLists } from "../../lib/answers";
 import AnswerExamples from "./AnswerExamples.vue";
 import WordTags from "../../../../ui/WordTags.vue";
@@ -15,8 +17,11 @@ import WordTags from "../../../../ui/WordTags.vue";
 const props = defineProps<{ kind: AnswerKind; file: AnswerFile | null; lists: AnswerLists }>();
 const emit = defineEmits<{ saved: [id: string]; removed: [restored: boolean]; dirty: [on: boolean] }>();
 
-const form = ref(toForm(props.kind, props.file));
-const dirty = computed(() => JSON.stringify(form.value) !== JSON.stringify(toForm(props.kind, props.file)));
+// 从“文档模板”下拉点进来新建的，先按写文档的。
+const preset = useRoute().query.for === "document" ? { for: "document" as const } : {};
+const loaded = () => ({ ...toForm(props.kind, props.file), ...(props.file ? {} : preset) });
+const form = ref(loaded());
+const dirty = computed(() => JSON.stringify(form.value) !== JSON.stringify(loaded()));
 watch(dirty, (on) => emit("dirty", on));
 const saving = ref(false);
 const rows = computed(() => (props.kind === "audiences" ? props.lists.audiences : props.lists.templates));
@@ -46,7 +51,7 @@ async function save() {
 async function remove() {
   const file = props.file!, edited = file.origin === "edited";
   const after = edited ? "你改的内容拿掉，用回 omem 自带的那一份。"
-    : props.kind === "templates" ? "规则、关注和档案里选了它的，之后按默认的写。"
+    : props.kind === "templates" ? (form.value.for === "document" ? "规则、关注和档案里选了它的，之后按没选算。" : "规则、关注和档案里选了它的，之后按默认的写。")
     : file.id === props.lists.defaultAudience ? "它现在是认不出角色时用的那一种，删掉后记得换一种。选了它的人和群，之后按画像和默认来定。"
     : "选了它的人和群，之后按画像和默认来定。";
   if (!(await confirmDialog(edited ? `把“${file.name}”恢复成默认的？` : `删除“${file.name}”？`, { message: `${after}知识库的 Git 历史里还能找回。`, okText: edited ? "恢复默认" : "删除", danger: true }))) return;
@@ -125,6 +130,10 @@ const did = (message: string) => {
         </div>
       </template>
       <template v-else>
+        <div class="field">
+          <span>用在哪</span>
+          <UiSegmented v-model="form.for" :options="[{ value: 'message', label: '回答和消息' }, { value: 'document', label: '写文档' }]" aria-label="用在哪" />
+        </div>
         <label class="field">
           <span>第一句写什么</span>
           <input v-model="form.first" class="input" maxlength="200" placeholder="如 谁受影响、现在好了没有、要不要人处理" />

@@ -117,9 +117,16 @@ export function readAnswer<K extends AnswerKind>(app: App, kind: K, id: string):
   return file;
 }
 
-/** 规则、档案、关注保存时用：新选的那一份要存在。没选、或者和保存前一样时不检查：后来被删掉的不该拦住别的改动。 */
-export function requireTemplate(app: App, id: string | null | undefined, before?: string) {
-  if (id && id !== before && !findAnswer(app, "templates", id)) throw new HttpError(400, `没有这份消息模板：${id}；可选 ${listAnswers(app, "templates").map(t => `${t.id}（${t.name}）`).join("、")}`);
+/**
+ * 规则、档案、关注保存时用：新选的那一份要存在，`template` 只收管消息的，`docTemplate` 只收管文档的。
+ * 没选、或者和保存前一样时不检查：后来被删掉的不该拦住别的改动。
+ */
+export function requireTemplate(app: App, id: string | null | undefined, field: "template" | "docTemplate", before?: string) {
+  if (!id || id === before) return;
+  const kind = field === "template" ? "message" : "document", label = kind === "message" ? "消息模板" : "文档模板";
+  if (findAnswer(app, "templates", id)?.for === kind) return;
+  const usable = listAnswers(app, "templates").filter(t => t.for === kind).map(t => `${t.id}（${t.name}）`).join("、");
+  throw new HttpError(400, `没有这份${label}：${id}；${usable ? `可选 ${usable}` : `还没有${label}，先在“回答方式”里新建一份`}`);
 }
 export function requireAudience(app: App, id: string | null | undefined) {
   if (id && !findAnswer(app, "audiences", id)) throw new HttpError(400, `没有这一种“给谁看”：${id}；可选 ${listAnswers(app, "audiences").map(a => `${a.id}（${a.name}）`).join("、")}`);

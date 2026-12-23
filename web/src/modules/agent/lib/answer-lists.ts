@@ -11,11 +11,12 @@ export function answerLists(fresh = false) {
   return cached;
 }
 
-let asking: Promise<Map<string, string | undefined>> | null = null;
-/** 每份 Agent 档案选的消息模板；一页上几处同时要时只问一次。 */
+type Picked = { template?: string; docTemplate?: string };
+let asking: Promise<Map<string, Picked>> | null = null;
+/** 每份 Agent 档案选的消息模板和文档模板；一页上几处同时要时只问一次。 */
 export function profileTemplates() {
-  asking ??= get<{ name: string; template?: string }[]>("/api/agents")
-    .then((list) => new Map(list.map((s) => [s.name, s.template])))
+  asking ??= get<({ name: string } & Picked)[]>("/api/agents")
+    .then((list) => new Map(list.map((s) => [s.name, s])))
     .finally(() => (asking = null));
   return asking;
 }
