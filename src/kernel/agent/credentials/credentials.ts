@@ -210,7 +210,7 @@ function serial<T>(key: string, fn: () => Promise<T>): Promise<T> {
   void job.finally(() => { if (queues.get(key) === job) queues.delete(key); }).catch(() => {});
   return job;
 }
-async function timed<T>(m: CredentialMethod, ms: number, work: (signal: AbortSignal) => Promise<T>) {
+export async function timed<T>(m: CredentialMethod, ms: number, work: (signal: AbortSignal) => Promise<T>) {
   const ctrl = new AbortController();
   const timer = setTimeout(() => ctrl.abort(new DOMException("凭据操作超时", "TimeoutError")), ms);
   const signal = AbortSignal.any([m.signal, ctrl.signal]);

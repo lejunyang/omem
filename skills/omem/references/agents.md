@@ -24,10 +24,12 @@
 
 关掉 `fullAccess`，明确列出 `tools`。只读 `space`、`spaces` 和群所在的非个人空间。技能限 `skills` 列出的条目，按需列出 `list_skills` 和 `read_skill`。访客禁用浏览器、网页、桌面工具、外接 MCP、派发、工作板、编码启动、记忆和页面写入、技能写入和跨会话发送。
 
-本人可在 `guest.allow` 列出凭据插件声明的命令，如 `[{ command: "acct", prefix: ["user", "get"], lead: ["--site=", "--json"] }]`。
+本人可在 `guest.allow` 列出凭据插件声明的命令，如 `[{ command: "acct", subcommands: ["log", "user"], except: ["user export"], readOnly: true, lead: ["--site=", "--json"] }]`。
 
+- `subcommands` 每项是一个子命令，写到哪一级，下面的都算。省略就是整个程序。`except` 从里面去掉几个，中间夹着参数也算。
+- `readOnly: true` 只放行插件判为只读的调用，其他直接拒绝，不发审批卡。省略时其他调用逐次等审批。给访客开查询时优先用它按组放开，不必逐条列。
 - `lead` 列出子命令前可带的参数。`--site=` 要带一个值，可写 `--site cn` 或 `--site=cn`。`--json` 是开关。例如 `acct --site cn --json user get x`。参数名以 `-` 开头，同一项里不能重复，也不能填 `--`。
-- 省略 `lead` 时从第一个参数逐词匹配 `prefix`。省略 `prefix` 时允许整个程序，这时也要省略 `lead`。
+- 写了 `subcommands` 或 `except` 时，子命令前出现 `lead` 之外的参数会被拒绝。两者都没写时不能写 `lead`。
 - 只读查询先用本人的登录。本人没有可用登录且 `credentials.lending` 为 `auto` 时，可以用成员开放的登录。其他调用用批准人的登录。`guest.approver` 默认 `owner`，设为 `members` 时原群里有登录的成员也能批准。要提前申请，在 `tools` 里单独列出 `request_command_approval`。
 
 ## 豆包云端后端

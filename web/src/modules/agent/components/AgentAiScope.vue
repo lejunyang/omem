@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, onMounted, ref } from "vue";
-import { aiOld, aiPolicy, aiText, effectiveGroups, loadAiOld, loadAiPolicy, parseAi, ruleSummary, scopeReason, selectorText, type ScopeRule } from "../lib/ai-policy";
+import { aiOld, aiPolicy, aiRef, aiText, effectiveGroups, loadAiOld, loadAiPolicy, parseAi, ruleSummary, scopeReason, selectorText, type ScopeRule } from "../lib/ai-policy";
 import type { Probe } from "../lib/probes";
 import AiDefaults, { type PluginBackend, type UnavailableBackend } from "./AiDefaults.vue";
 import AiDenyPicker from "./AiDenyPicker.vue";
@@ -67,6 +67,9 @@ const marks = computed(() => Object.fromEntries(use.value.filter((r) => r.starts
   return why ? [[r, `${why}，这一项不会用到`]] : [];
 })));
 const denying = ref(false);
+/** The AI it starts with, as an entry of the list: with only that chosen, 只用这些 means just that one. */
+const startRef = computed(() => (props.value.agent ? aiRef({ profile: props.value.agent, model: props.value.model, effort: props.value.effort }) : ""));
+const setStrict = (v: boolean) => setAi({ strict: v, ...(v && !use.value.length ? { use: [startRef.value] } : {}) });
 const legacyOnly = computed(() => !use.value.length && !!(props.value.agent || props.value.model || props.value.effort));
 </script>
 
@@ -97,8 +100,8 @@ const legacyOnly = computed(() => !use.value.length && !!(props.value.agent || p
       <AiDenyPicker v-if="denying" :policy="policyBackends" :backends="backends" :taken="deny" @add="(s) => setAi({ deny: [...deny, s] })" @close="denying = false" />
     </div>
     <div class="field">
-      <UiCheckbox :model-value="strict" switch :disabled="!use.length" @update:model-value="(v) => setAi({ strict: v === true })">只用这些</UiCheckbox>
-      <span class="hint">{{ use.length ? "用不了时只在上面这些里换，都不行就排队等" : "先选能用的组或 AI" }}</span>
+      <UiCheckbox :model-value="strict" switch :disabled="!use.length && !startRef" @update:model-value="(v) => setStrict(v === true)">只用这些</UiCheckbox>
+      <span class="hint">{{ use.length ? "用不了时只在上面这些里换，都不行就排队等" : startRef ? "现在只选了“先用”的那个；打开后把它加进“能用的”，只用它" : "先在上面“能用的”里加一个组或 AI，才能打开" }}</span>
     </div>
   </div>
 </template>

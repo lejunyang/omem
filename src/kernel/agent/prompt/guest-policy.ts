@@ -8,6 +8,12 @@ import { commandDeclarations } from "../credentials/credential-registry.ts";
 /** The guest commands understood by the chat loop, including its specific refusals. */
 export const guestCommands = new Set(["help", "stop", "复盘", "跟进", "调研", "pair"]);
 
+/** Subcommand paths, words separated by one space. */
+const paths = (field: string) => z.array(z.string({ error: `${field} 要写成子命令的列表，如 ["log", "user get"]` })
+  .overwrite(path => path.trim().split(/\s+/).join(" "))
+  .refine(path => !!path && !path.split(" ").some(word => word.startsWith("-")), `${field} 每项写子命令，不能为空，也不带参数`),
+{ error: `${field} 要写成子命令的列表，如 ["log", "user get"]` }).min(1, `${field} 不能是空列表，不限就去掉它`);
+
 export const guestSchema = z.object({
   notice: z.string().default(""),
   /** Where the notice is repeated in a topic group: once for the group (default), or in every topic. */
@@ -17,9 +23,14 @@ export const guestSchema = z.object({
   })).default(["help", "stop"]),
   allow: z.array(z.object({
     command: z.string({ error: "要写命令名" }).trim().min(1, "访客命令名不能为空"),
-    prefix: z.array(z.string().trim().min(1, "子命令不能为空")).min(1, "子命令前缀不能为空").optional(),
+    /** Where a call may start, each a subcommand path ("log", "user get"); left out: the whole program. */
+    subcommands: paths("subcommands").optional(),
+    /** Taken out of the above. */
+    except: paths("except").optional(),
+    /** Only what the plugin calls a read; the rest is refused instead of asking for approval. */
+    readOnly: z.boolean().optional(),
     lead: z.array(z.string({ error: "子命令前的参数名要写成字符串" }).trim(), { error: "lead 要写成参数名列表" }).optional(),
-  }, { error: "访客命令名单每项要写 command，可选 prefix 和 lead" }).strict()).optional(),
+  }, { error: "访客命令名单每项要写 command，可选 subcommands、except、readOnly 和 lead" }).strict()).optional(),
   approver: z.enum(["owner", "members"]).optional(),
   perDay: z.number().int().positive().default(30),
   perChatDay: z.number().int().positive().default(200),
@@ -30,11 +41,11 @@ export const guestSchema = z.object({
 export function validateGuestCommands(guest?: z.infer<typeof guestSchema>) {
   if (!guest?.allow?.length) return;
   const declared = new Set(commandDeclarations().map(c => executableName(c.name)));
-  for (const [i, { command, prefix, lead }] of guest.allow.entries()) {
+  for (const [i, { command, subcommands, except, lead }] of guest.allow.entries()) {
     const item = `guest.allow 第 ${i + 1} 项`;
     if (!declared.has(executableName(command))) throw new HttpError(400, `${item}的命令「${command}」没有凭据插件声明`);
     if (!lead) continue;
-    if (!prefix) throw new HttpError(400, `${item}要先指定子命令前缀 prefix，才能设置 lead`);
+    if (!subcommands && !except) throw new HttpError(400, `${item}要先写 subcommands 或 except，才能设置 lead`);
     const names = new Set<string>();
     for (const option of lead) {
       const name = option.replace(/=$/, "");
@@ -44,6 +55,46 @@ export function validateGuestCommands(guest?: z.infer<typeof guestSchema>) {
       names.add(name);
     }
   }
+}
+
+export type GuestAllow = NonNullable<z.infer<typeof guestSchema>["allow"]>[number];
+
+/** Whether a call is within one entry of the list. What cannot be placed is outside. */
+export function matchesGuestArgs(argv: readonly string[], { subcommands, except, lead = [] }: Omit<GuestAllow, "command">) {
+  if (!subcommands && !except) return true;
+  let start = 0;
+  while (argv[start]?.startsWith("-")) {
+    const arg = argv[start++], eq = arg.indexOf("=");
+    if (eq >= 0) {
+      if (!lead.includes(arg.slice(0, eq + 1)) || eq === arg.length - 1) return false;
+    } else if (!lead.includes(arg)) {
+      if (!lead.includes(arg + "=") || !argv[start] || argv[start].startsWith("-")) return false;
+      start++;
+    }
+  }
+  const call = argv.slice(start);
+  // Options may stand between the words of a subcommand, or carry one as their value: an excluded
+  // path counts as soon as its words appear in this order.
+  const loose = call.map(arg => arg.startsWith("-") ? arg.slice(arg.indexOf("=") + 1) : arg);
+  const excluded = (path: string) => {
+    const [first, ...more] = path.split(" ");
+    let at = 0;
+    return loose[0] === first && more.every(word => (at = loose.indexOf(word, at + 1)) > 0);
+  };
+  return (!subcommands || subcommands.some(path => path.split(" ").every((word, i) => call[i] === word))) && !except?.some(excluded);
+}
+
+/** The list as the guest run reads it. */
+export function guestCommandsNote(allow: GuestAllow[] | undefined, wrapper: boolean) {
+  if (!allow?.length) return "";
+  const lines = allow.map(({ command, subcommands, except, readOnly, lead = [] }) => {
+    const call = [command, ...lead.map(option => `[${option.replace(/=$/, "=<值>")}]`)].join(" ");
+    const range = subcommands?.length === 1 ? `\`${call} ${subcommands[0]}\`` : `\`${call}\`${subcommands ? `，子命令限 ${subcommands.join("、")}` : ""}`;
+    return `  - ${range}${except ? `，不含 ${except.join("、")}` : ""}${readOnly ? "，只能查询" : ""}`;
+  });
+  return [`- 访客可用的命令（写到哪一级，下面的子命令都算）：${wrapper ? "用 run_protected_command 运行。" : ""}不知道有哪些子命令和参数时，先带 \`--help\` 看`, ...lines,
+    `  - 查询直接执行。${allow.some(a => a.readOnly) ? "标了“只能查询”的，写操作和判不出性质的调用会被拒绝，不用重试。" : ""}${allow.every(a => a.readOnly) ? "" : "其他调用等审批卡批准，无人批准时请告诉提问人要等有权限的同事处理。"}`,
+  ].join("\n") + "\n";
 }
 
 /** The bot delivers the answer itself. No access to the owner's conversations or other runs. */

@@ -38,7 +38,7 @@ import { listAgentSpecs, DEFAULT_SPEC_TOOLS, skillsOutsideScope, type AgentSpec,
 import { skillBlock, skillSuggestReady, suggestSkills } from "../../../context/skills/skill-suggest.ts";
 import { expandTools, WEB_TOOL_NAMES } from "../../../agents/tool-help.ts";
 import { GUEST_ROLES, roleOverlay, rolesDir } from "../prompt/builtin-roles.ts";
-import { guestToolForbidden } from "../prompt/guest-policy.ts";
+import { guestCommandsNote, guestToolForbidden } from "../prompt/guest-policy.ts";
 import { agentToolEnv } from "../../../agents/tool-cli.ts";
 import { mcpServersFor } from "../mcp-servers.ts";
 import { commandGateDir } from "../commands/command-gate.ts";
@@ -444,9 +444,7 @@ export function prepareRun(
     ? "- 开浏览器用 `aad omem-browser open <资料名> [--url 网址]`（还有 close、list，参数同 desktop-control 的 browser.mjs），不要自己起 Chrome\n" +
       (tools.has("borrow_browser_profile") ? "- 要用别人登录过的浏览器资料，先调 omem 工具 borrow_browser_profile 请资料的主人批准，再按它给的名字打开；不要按别人的资料名直接打开，那只会新建一份空资料\n" : "")
     : browserRun && unisolatedMember ? `- 这一轮没进沙箱，omem 不给浏览器和桌面：不要自己起 Chrome 或用别的资料目录。要开网页或操作桌面时，告诉对方这一步请${nameForOthers(app, OWNER)}来做\n` : "";
-  const guestCommands = guestSpec?.guest?.allow?.map(({ command, prefix = [], lead = [] }) =>
-    [command, ...lead.map(option => `[${option.replace(/=$/, "=<值>")}]`), ...prefix].join(" ")).join("、");
-  const commandNote = guestSpec ? (guestCommands ? `- 访客可用的命令：${guestCommands}。${tools.has("run_protected_command") ? "用 run_protected_command 运行。" : ""}插件判为只读的命令直接执行，其他调用等审批卡批准。无人批准时请告诉提问人要等有权限的同事处理。\n` : "")
+  const commandNote = guestSpec ? guestCommandsNote(guestSpec.guest?.allow, tools.has("run_protected_command"))
     : (!capabilities.localTools ? (tools.has("run_protected_command") ? cloudCommandsNote(protectedCommandLabels(app.config.security.protectedCommands)) : "")
     : unrunnable.length ? protectedCommandsNote(unrunnable, tools) : commandLoginNote(app, userId)) + browserNote;
   // Role texts call the owner "本人"; other people reading an answer do not know who that is.
