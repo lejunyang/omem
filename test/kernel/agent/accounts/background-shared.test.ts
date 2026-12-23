@@ -217,6 +217,21 @@ it("事项跟进只在例行推进允许共享时优先用角色后端", async (
   expect((await follow({ accountUses: ["own", "shared"] })).job.profileId).toBe(login.id);
 });
 
+it("看共同的线先用看线角色配置的共享后端，不管线主人许用哪些来源；没有时按他的来源", async () => {
+  const a = app.config.agents;
+  const look = (accountUses: string[]) => task("agent", "assistant", { input: { sharedLine: true, routine: true, accountUses } });
+  a.roles.assistant = key.id;
+  const { job, subjects } = await look(["own"]);
+  expect(job.profileId).toBe(key.id);
+  expect(subjects).toEqual({ beneficiaryId: member, identityId: member, payerId: "owner" });
+  expect((await task("agent", "assistant", { input: { routine: true, accountUses: ["own", "shared"] } })).job.profileId).toBe(login.id);
+  // 跑起来才限流的，回到线主人许用的来源。
+  vi.mocked(dispatch.runBackend).mockRejectedValueOnce(new Error("429 请求限流"));
+  expect((await look(["own"])).job.profileId).toBe(login.id);
+  delete a.roles.assistant;
+  expect((await look(["own"])).job.profileId).toBe(login.id);
+});
+
 it("例行跟进限流后只用允许的登录来源", async () => {
   app.config.agents.roles["item-follow"] = key.id;
   app.config.agents.members.order = [];

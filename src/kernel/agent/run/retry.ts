@@ -34,7 +34,7 @@ export async function retryRun(app: App, id: string, expectedUserId?: string): P
     if (continued) return { ...continued, continued: true };
     // A failure before checkout has no worktree to continue, but its retry still uses the same budget.
     const task = longTaskForRun(app, r.id);
-    const input = task ? { ...r.input, longTaskId: task.id, retryOf: r.id } : r.input;
+    const input = { ...r.input, executor: r.input.executor, ...(task ? { longTaskId: task.id, retryOf: r.id } : {}) };
     return createCodeRound(app, { kind: "code", spaceId: r.spaceId, title: r.title, input, parentId: r.parentId, lane: r.lane, userId });
   }
   if (r.kind === "agent") {

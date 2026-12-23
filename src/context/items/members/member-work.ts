@@ -1,11 +1,12 @@
 import { capabilityAccess } from "../../../kernel/identity/capabilities.ts";
-import { canReadRun } from "../../../kernel/identity/permissions.ts";
+import { can, canReadRun } from "../../../kernel/identity/permissions.ts";
+import { privateFilter } from "../../../kernel/identity/visibility/private.ts";
 import type { App } from "../../../core/app.ts";
 import { all, one } from "../../../core/db.ts";
 import { nameForOthers, OWNER } from "../../../core/users.ts";
 import { HttpError, zonedParts, zoneMidnight } from "../../../core/util.ts";
 import { itemContext } from "../../../loops/intake/listen.ts";
-import { itemAccess } from "../access.ts";
+import { lineAccess } from "../access.ts";
 import { CHANGE_COLS, changeLite, refTargets, textTargets, type ChangeLite, type RefTarget } from "../changes/changes.ts";
 import { endedLines, endReason, guardsOf, type EndedLine } from "../changes/lifecycle.ts";
 import { lineRoutine } from "./member-routine.ts";
@@ -65,13 +66,14 @@ const sharedId = (app: App, id: string) => !!sharedLine(app, id);
 /** Everything under a line, level by level, and which of it this person sees (an item under a hidden one is hidden). */
 export function visibleTree(app: App, v: Viewer, rootId: string) {
   const shared = sharedId(app, rootId);
+  const own = privateFilter(app, v.userId, "items");
   const rows: Row[] = [];
   const visible = new Set<string>([rootId]);
   let level = [rootId];
   const seen = new Set(level);
   for (let depth = 0; depth < MAX_DEPTH + 2 && level.length; depth++) {
     const next = all<Row>(app.db, `select id, parent_id parentId, coalesce(user_id,'owner') userId, space_id spaceId, status from items
-      where parent_id in (select value from json_each(?)) order by created_at, id limit 2000`, JSON.stringify(level)).filter((r) => !seen.has(r.id));
+      where parent_id in (select value from json_each(?)) and ${own.sql} order by created_at, id limit 2000`, JSON.stringify(level), ...own.params).filter((r) => !seen.has(r.id));
     for (const r of next) {
       seen.add(r.id);
       rows.push(r);
@@ -84,7 +86,7 @@ export function visibleTree(app: App, v: Viewer, rootId: string) {
 
 /** The chain and its metrics follow the same visible ancestry as the work page. Caller checks the item itself. */
 export function visibleBranchIds(app: App, item: Item, userId: string) {
-  if (userId === OWNER) return [item.id, ...descendantIds(app, item.id)];
+  if (userId === OWNER) return [item.id, ...descendantIds(app, item.id, undefined, userId)];
   const root = item.parentId ? getItem(app, rootOf(app, item.id)) : item;
   if (!item.parentId && !lineLike(app, root)) return [item.id];
   const viewer = viewerOf(app, userId);
@@ -171,12 +173,12 @@ export function memberLineView(app: App, v: Viewer, item: Item): MemberLine {
     counts: { changes: counts.n, today: counts.today, lastAt: counts.last },
     timeline: changesOf(app, v, ids, 6).reverse(),
     next: tree.partial ? [] : nextFor(app, v, item),
-    children: prune(childrenOf(app, item.id), tree.visible),
+    children: prune(childrenOf(app, item.id, v.userId), tree.visible),
     listen: c && c.status === "active" ? { id: c.id, assist: c.knobs.assist ?? "off" } : null,
     phase: item.phase, phaseSince: item.phaseSince, watchUntil: item.watchUntil,
     ...(g ? { watch: { flaggedMetrics: g.flaggedMetrics, openProblems: g.openProblems, openItems: g.openItems } } : {}),
     partial: tree.partial, mine, person: person(app, item.userId),
-    can: { edit: itemAccess(app, v.userId, item, "write"), operate: itemAccess(app, v.userId, item, "operate") },
+    can: { edit: lineAccess(app, v.userId, item, "write"), operate: lineAccess(app, v.userId, item, "operate") },
     ...sharedView(app, item, v.userId),
   };
 }
@@ -237,7 +239,7 @@ export async function memberDetail(app: App, id: string, userId: string) {
   if (!seesLine(v, root, sharedId(app, root.id))) throw new HttpError(404, "工作线不存在");
   const tree = visibleTree(app, v, root.id);
   if (!tree.visible.has(id)) throw new HttpError(404, "工作线不存在");
-  const can = { edit: itemAccess(app, userId, item, "write"), operate: itemAccess(app, userId, item, "operate") };
+  const can = { edit: lineAccess(app, userId, item, "write"), operate: lineAccess(app, userId, item, "operate") };
   const who = person(app, item.userId);
   // Their own line with nothing of anyone else under it: the owner's page as it is, for them.
   if (root.userId === userId && !tree.partial) {
@@ -267,7 +269,7 @@ export async function memberDetail(app: App, id: string, userId: string) {
     summary: partial ? null : item.now?.summary ?? null,
     ended: closed ? { at: item.closedAt, status: item.status, reason } : null,
     openUnder: ids.filter((x) => x !== id).filter((x) => { const s = tree.rows.find((r) => r.id === x)?.status; return !!s && !isClosed(s) && s !== "candidate"; }).length,
-    children: prune(childrenOf(app, id), tree.visible),
+    children: prune(childrenOf(app, id, v.userId), tree.visible),
     timeline,
     yielded: { count: 0, recent: [] },
     chats: [],
@@ -287,7 +289,7 @@ export async function memberDetail(app: App, id: string, userId: string) {
  */
 export function linePeopleView(app: App, line: Item, userId: string, visible: Set<string> | null) {
   if (!joinableLine(app, line)) return {};
-  const manage = managesLine(line, userId);
+  const manage = managesLine(app, line, userId);
   const people = linePeople(app, line.id);
   const on = people.some((p) => p.userId === userId);
   const joins = joinsOf(app, { lineId: line.id }).flatMap((j) => {
@@ -300,7 +302,7 @@ export function linePeopleView(app: App, line: Item, userId: string, visible: Se
     ...(people.length && app.config.work.teamLines.ask !== "off" ? { settings: { ask: lineAskOn(app, line.id) } } : {}),
     people: {
       list: people.map((p) => ({ ...p, ...(p.userId === userId || userId === OWNER ? {} : { part: null, partAt: null }) })),
-      can: { manage, join: !on && userId !== line.userId && mayFollow(app, userId, line), owner: userId === OWNER },
+      can: { manage, steward: manage || can(app, userId, "space.manage", line.spaceId), join: !on && userId !== line.userId && mayFollow(app, userId, line), owner: userId === OWNER },
       eligible: manage ? eligiblePeople(app, line) : [],
       joins,
     },

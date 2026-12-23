@@ -22,6 +22,8 @@ export type Proposal = {
 };
 export type ProposalDetail = {
   proposal: Proposal; diff: { label: string; before: string | null; after: string | null }[];
+  /** What it takes from in the proposer's own space: listed for them; others learn only that a private chat is among it (src/kernel/proposals/origins.ts). */
+  origins?: { items?: { ref: string; title: string; private: boolean; chat: boolean }[]; privateChat: boolean };
   actions: ProposalAction[]; originView: unknown; review?: { askId: string; version: string };
 };
 export type ProposalPage = { entries: Proposal[]; next: string | null };

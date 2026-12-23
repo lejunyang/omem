@@ -225,9 +225,9 @@ describe.skipIf(sqliteOnly("设备间拉取按 SQLite 文件打包、合并"))("
     const app = testApp();
     const item = upsertItem(app, undefined, { title: "外部条目" });
     const at = new Date().toISOString();
-    run(app.db, `insert into item_provider_targets(id,provider,target,user_id,space_id,mode,import_mode,cursor)
-      values('target','sample:issues','project','owner','personal','direct','direct','page-2')`);
-    run(app.db, `insert into external_item_links(item_id,target_id,provider,user_id,subjects,external_key,synced_at,snapshot) values(?,'target','sample:issues','owner','{}','one',?,'{}')`, item.id, at);
+    run(app.db, `insert into item_provider_targets(id,provider,target,user_id,space_id,mode,import_mode,cursor,scope)
+      values('target','sample:issues','project','owner','personal','direct','direct','page-2','user:owner')`);
+    run(app.db, `insert into external_item_links(item_id,target_id,provider,home_space,subjects,external_key,synced_at,snapshot) values(?,'target','sample:issues','personal','{}','one',?,'{}')`, item.id, at);
     run(app.db, `insert into item_provider_writes(id,item_id,status,revision,state) values('write',?,'done','v1','ready')`, item.id);
     run(app.db, "insert into plugin_subscriptions(plugin,subscriber,type) values('sample','sample:work','item.status')");
     run(app.db, "insert into plugin_events(seq,id,at,user_id,body) values(1,'event',?,'owner','{}')", at);
@@ -261,9 +261,9 @@ describe.skipIf(sqliteOnly("设备间拉取按 SQLite 文件打包、合并"))("
       const item = upsertItem(app, undefined, { title: "外部事项" });
       run(app.db, `insert into plugin_hook_deliveries(id,plugin,name,received_at,status,format,body,envelope,due_at)
         values(?,'demo','events',0,'pending','webhook','{}','{}',0)`, id);
-      run(app.db, `insert into item_provider_targets(id,provider,target,user_id,space_id,mode,import_mode,cursor)
-        values(?,'demo:issues','repo','owner','personal','confirm','direct','page2')`, id);
-      run(app.db, "insert into external_item_links(item_id,target_id,provider,user_id,subjects,external_key,synced_at,snapshot) values(?,?,'demo:issues','owner','{}','a','2026-11-21','{}')", item.id, id);
+      run(app.db, `insert into item_provider_targets(id,provider,target,user_id,space_id,mode,import_mode,cursor,scope)
+        values(?,'demo:issues','repo','owner','personal','confirm','direct','page2','user:owner')`, id);
+      run(app.db, "insert into external_item_links(item_id,target_id,provider,home_space,subjects,external_key,synced_at,snapshot) values(?,?,'demo:issues','personal','{}','a','2026-11-21','{}')", item.id, id);
       run(app.db, "insert into item_provider_writes(id,item_id,status,revision,state) values(?,?,'done','v1','pending')", id, item.id);
     }
     const f = await snapshot(remote);

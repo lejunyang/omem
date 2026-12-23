@@ -10,21 +10,35 @@ import { itemProviders } from "../../kernel/modules/plugins/hooks/process-hooks.
 import type { CallContext, ExternalItem, ItemProvider } from "../../kernel/modules/plugins/types.ts";
 import { writeParent } from "./tree.ts";
 import { addItemEvent, getItem, onItemStatus, upsertItem } from "./store.ts";
+import { itemAccess } from "./access.ts";
 import { moduleEnabled } from "../../kernel/modules/switch.ts";
+import { extend, extensions } from "../../kernel/modules/extension-points.ts";
+import { personSchema } from "../../kernel/modules/plugins/catalog/object-facts.ts";
+import { personalSpaceId } from "../../core/users.ts";
+import { loginProblem, pluginOf, reportLogin, withTeamLogin, type TeamTarget } from "./tracking/login.ts";
+import { assignOwners, externalDetail, ownerOf, peopleMatcher, personName, personOf, type Matcher } from "./tracking/people.ts";
+
+declare module "../../kernel/modules/extension-points.ts" {
+  interface ExtensionPoints {
+    /** 从外部导入的事项同时是平台上的一个对象：在同一个事务里挂上（loops/flows/ports/imported-objects.ts）。 */
+    importedObject: (app: App, input: { itemId: string; kind: string; key: string; title: string; link: string }) => void;
+  }
+}
 
 export const targetInput = z.object({
   provider: z.string().min(1).max(128), target: z.string().trim().min(1).max(500), spaceId: z.string().min(1).max(500),
   importMode: z.enum(["candidate", "direct"]).default("candidate"),
   mode: z.enum(["confirm", "direct"]).default("confirm"), enabled: z.boolean().default(true),
 });
-type Target = { import_mode: "candidate" | "direct"; subjects: string; id: string; provider: string; target: string; space_id: string; user_id: string; mode: "confirm" | "direct"; enabled: number; cursor: string | null; error: string | null };
+/** `scope`：`user:<id>` 是一个人自己的订阅，`space` 是整个空间的（./tracking/，以 `read_by` 的登录读）。 */
+type Target = { scope: string; read_by: string | null; import_mode: "candidate" | "direct"; subjects: string; id: string; provider: string; target: string; space_id: string; user_id: string; mode: "confirm" | "direct"; enabled: number; cursor: string | null; error: string | null };
 type Link = { direction: "pull" | "push"; revision: string | null; error: string | null; synced_at: string; item_id: string; target_id: string; snapshot: string; dismissed: number };
 type Write = { ask_id: string | null; id: string; item_id: string; status: string; revision: string; state: string; error: string | null };
 const statusResult = z.object({ status: z.string().min(1).max(128), revision: z.string().min(1).max(500).optional() });
 const pageSchema = z.object({
   items: z.array(statusResult.extend({
     key: z.string().min(1).max(500), url: z.httpUrl().max(4096), title: z.string().trim().min(1).max(1000),
-    kind: z.enum(["todo", "watch"]).optional(), assignee: z.string().max(500).optional(), parentKey: z.string().min(1).max(500).optional(),
+    kind: z.enum(["todo", "watch"]).optional(), assignee: z.union([z.string().max(500), personSchema]).optional(), parentKey: z.string().min(1).max(500).optional(),
     updatedAt: z.iso.datetime({ offset: true }).max(64), summary: z.string().max(65536).optional(),
   })).max(500), cursor: z.string().max(8192).optional(), done: z.boolean(),
 });
@@ -37,13 +51,21 @@ const subjectsText = (subjects: Record<string, string>) => JSON.stringify(subjec
 const withSubjects = <T extends Target | undefined>(t: T): T => (t ? { ...t, subjects: subjectsText(JSON.parse(t.subjects || "{}")) } : t);
 
 function targetFor(app: App, user: string, id: string) {
-  const t = withSubjects(one<Target>(app.db, "select * from item_provider_targets where id=? and user_id=?", id, user));
+  const t = withSubjects(one<Target>(app.db, "select * from item_provider_targets where id=? and user_id=? and scope<>'space'", id, user));
   if (!t) throw new HttpError(404, "找不到该订阅");
   requirePerm(app, user, "space.read", t.space_id);
   requirePerm(app, user, "memory.write", t.space_id);
   requirePerm(app, user, "connector.use");
   return t;
 }
+/** 团队订阅归空间，不看设置它的人现在还有没有权限；用谁的登录另有核对（tracking/login.ts）。 */
+function teamTarget(app: App, id: string) {
+  const t = withSubjects(one<Target>(app.db, "select * from item_provider_targets where id=? and scope='space'", id));
+  if (!t) throw new HttpError(404, "找不到该来源");
+  return t;
+}
+/** 这个订阅带来的单子归哪个空间：团队的归它的空间，个人的归他的个人空间，不论事项放在哪。 */
+const homeOf = (t: Target) => (t.scope === "space" ? t.space_id : personalSpaceId(t.user_id));
 
 function providerFor(name: string, space: string) {
   const entry = itemProviders.get(name);
@@ -61,9 +83,9 @@ export function configureTarget(app: App, userId: string, input: z.input<typeof 
   if (t.enabled && !providerFor(t.provider, t.spaceId).def.setStatus && t.mode === "direct")
     throw new HttpError(400, "此提供者只支持导入");
   return tx(app.db, () => {
-    const saved = one<{ id: string }>(app.db, `insert into item_provider_targets(id,provider,target,user_id,space_id,mode,enabled,import_mode)
-      values(?,?,?,?,?,?,?,?) on conflict(user_id,space_id,provider,target) do update set mode=excluded.mode,enabled=excluded.enabled,import_mode=excluded.import_mode returning id`,
-      newId("pt"), t.provider, t.target, userId, t.spaceId, t.mode, Number(t.enabled), t.importMode)!;
+    const saved = one<{ id: string }>(app.db, `insert into item_provider_targets(id,provider,target,user_id,space_id,mode,enabled,import_mode,scope)
+      values(?,?,?,?,?,?,?,?,?) on conflict(scope,space_id,provider,target) do update set mode=excluded.mode,enabled=excluded.enabled,import_mode=excluded.import_mode returning id`,
+      newId("pt"), t.provider, t.target, userId, t.spaceId, t.mode, Number(t.enabled), t.importMode, `user:${userId}`)!;
     // Revoking direct write must also revoke queued work, even if direct write is later re-enabled.
     const obsolete = all<Write>(app.db, `select w.* from item_provider_writes w join external_item_links l on l.item_id=w.item_id
       where l.target_id=? and (?=0 or (?='confirm' and w.state='ready'))`, saved.id, Number(t.enabled), t.mode);
@@ -81,7 +103,7 @@ export function targetsOf(app: App, user: string) {
   return all<Target & { items: number; synced_at: string | null }>(app.db, `select t.*,
     (select count(*) from external_item_links l where l.target_id=t.id and l.dismissed=0) as items,
     (select max(l.synced_at) from external_item_links l where l.target_id=t.id) as synced_at
-    from item_provider_targets t where t.user_id=? order by t.rowid`, user)
+    from item_provider_targets t where t.user_id=? and t.scope<>'space' order by t.rowid`, user)
     .filter(t => can(app, user, "space.read", t.space_id));
 }
 
@@ -90,38 +112,71 @@ const localStatus = (def: ItemProvider, external: string) => {
   const mapped = def.statuses[external];
   return mapped === "active" ? "open" : mapped;
 };
-const detail = (ext: ExternalItem) => [ext.summary, ext.url].filter(Boolean).join("\n\n");
 const writeFor = (app: App, item: string) => one<Write>(app.db, "select * from item_provider_writes where item_id=?", item);
+/** 还没写出去的回写作废，问着的确认一起收回。 */
+function dropWrite(app: App, item: string, why: string) {
+  const write = writeFor(app, item);
+  if (write?.ask_id) lapseAsk(app, write.ask_id, why);
+  run(app.db, "delete from item_provider_writes where item_id=?", item);
+}
 const linkFor = (app: App, item: string) => one<Link>(app.db, "select * from external_item_links where item_id=?", item);
 
 function externalLink(app: App, t: Target, key: string) {
   return one<Link & { space_id: string; item_space: string }>(app.db, `select l.*, t.space_id, i.space_id as item_space from external_item_links l
     join item_provider_targets t on t.id=l.target_id join items i on i.id=l.item_id
-    where l.provider=? and l.user_id=? and l.subjects=? and l.external_key=?`, t.provider, t.user_id, t.subjects, key);
+    where l.provider=? and l.home_space=? and l.subjects=? and l.external_key=?`, t.provider, homeOf(t), t.subjects, key);
+}
+/**
+ * 同一张单在一个空间里只有一件事项：成员自己先订阅进来的，团队订阅接过去跟；团队已经在跟的，个人订阅不再建一件。
+ * 个人订阅之间照旧各有各的。
+ */
+function sameInSpace(app: App, t: Target, key: string) {
+  return one<{ item_id: string }>(app.db, `select l.item_id from external_item_links l join item_provider_targets t on t.id=l.target_id join items i on i.id=l.item_id
+    where l.provider=? and l.external_key=? and i.space_id=? and l.dismissed=0 and case when t.scope='space' then 1 else 0 end=? order by l.item_id limit 1`,
+    t.provider, key, t.space_id, t.scope === "space" ? 0 : 1)?.item_id;
 }
 
-function applyExternal(app: App, t: Target, def: ItemProvider, ext: ExternalItem) {
-  const link = externalLink(app, t, ext.key);
+/** `match`：团队订阅按它把外部负责人对应到成员；个人订阅没有，事项都归订阅的人。 */
+function applyExternal(app: App, t: Target, def: ItemProvider, ext: ExternalItem, match: Matcher | null) {
+  let link = externalLink(app, t, ext.key);
   if (link && (link.space_id !== t.space_id || link.item_space !== t.space_id)) return;
   const status = localStatus(def, ext.status);
   const snapshot = JSON.stringify(ext);
+  const followed = (itemId: string) => {
+    if (def.object) for (const h of extensions("importedObject")) h(app, { itemId, kind: `${pluginOf(t.provider)}:${def.object}`, key: ext.key, title: ext.title, link: ext.url });
+    return itemId;
+  };
   if (!link) {
+    const same = sameInSpace(app, t, ext.key);
+    if (same && t.scope !== "space") return;
+    if (same) {
+      run(app.db, "update external_item_links set home_space=?,subjects=?,target_id=? where item_id=?", homeOf(t), t.subjects, t.id, same);
+      dropWrite(app, same, "这张单子改由团队订阅跟着，只读不回写");
+      if (getItem(app, same).status === "candidate") upsertItem(app, same, { status, note: `「${def.label}」现在由团队订阅跟着` });
+      link = externalLink(app, t, ext.key);
+    }
+  }
+  if (!link) {
+    const owner = match ? ownerOf(app, match, ext, t.user_id) : { userId: t.user_id, unmatched: false };
     const item = upsertItem(app, undefined, {
-      userId: t.user_id, spaceId: t.space_id, title: ext.title, kind: ext.kind,
-      status: t.import_mode === "candidate" ? "candidate" : status, detail: detail(ext), providerUrl: ext.url,
+      userId: owner.userId, spaceId: t.space_id, title: ext.title, kind: ext.kind,
+      status: t.import_mode === "candidate" ? "candidate" : status, detail: externalDetail(ext, owner.unmatched), providerUrl: ext.url,
       note: `从「${def.label}」导入「${ext.title}」（${ext.key}） ${ext.url}`,
     });
-    run(app.db, `insert into external_item_links(item_id,target_id,provider,user_id,subjects,external_key,snapshot,synced_at,revision)
-      values(?,?,?,?,?,?,?,?,?)`, item.id, t.id, t.provider, t.user_id, t.subjects, ext.key, snapshot, now(), ext.revision ?? null);
-    return item.id;
+    run(app.db, `insert into external_item_links(item_id,target_id,provider,home_space,subjects,external_key,snapshot,synced_at,revision)
+      values(?,?,?,?,?,?,?,?,?)`, item.id, t.id, t.provider, homeOf(t), t.subjects, ext.key, snapshot, now(), ext.revision ?? null);
+    return followed(item.id);
   }
   const prev: ExternalItem = JSON.parse(link.snapshot);
   if (Date.parse(ext.updatedAt) < Date.parse(prev.updatedAt)) return;
   run(app.db, "update external_item_links set snapshot=?,synced_at=?,revision=?,direction='pull' where item_id=?", snapshot, now(), ext.revision ?? null, link.item_id);
-  if (link.snapshot === snapshot) return link.dismissed ? undefined : link.item_id;
+  // 几个来源都包括这张单子时，记最近读到它的那个：对象用它写明的登录读。
+  if (t.scope === "space") run(app.db, "update external_item_links set target_id=? where item_id=?", t.id, link.item_id);
   if (link.dismissed) return;
+  followed(link.item_id);
+  if (link.snapshot === snapshot) return link.item_id;
   const local = getItem(app, link.item_id);
-  if (local.userId !== t.user_id || local.spaceId !== t.space_id) throw new Error("事项归属已变化");
+  if (t.scope !== "space" && local.userId !== t.user_id || local.spaceId !== t.space_id) throw new Error("事项归属已变化");
   const write = writeFor(app, local.id);
   if (write && write.revision !== ext.revision) {
     run(app.db, "update external_item_links set error=? where item_id=?", "外部版本已变化，请重新核对", local.id);
@@ -130,9 +185,10 @@ function applyExternal(app: App, t: Target, def: ItemProvider, ext: ExternalItem
   }
   upsertItem(app, local.id, {
     title: local.title === prev.title ? ext.title : undefined,
-    detail: local.detail === detail(prev) ? detail(ext) : undefined,
+    detail: local.detail === externalDetail(prev, false) ? externalDetail(ext, false) : local.detail === externalDetail(prev, true) ? externalDetail(ext, true) : undefined,
     status: !write && local.status === localStatus(def, prev.status) ? status : local.status,
-    note: `「${def.label}」更新：${ext.title}（${ext.status}） ${ext.url}${write && write.revision !== ext.revision ? "；回写因版本冲突暂停" : ""}`,
+    // 挂着对象的，状态变化由对象写进时间线，这里只在事项自己变了时留一条。
+    note: def.object ? undefined : `「${def.label}」更新：${ext.title}（${ext.status}） ${ext.url}${write && write.revision !== ext.revision ? "；回写因版本冲突暂停" : ""}`,
   });
   return local.id;
 }
@@ -145,9 +201,9 @@ onItemStatus((app, before, after) => {
     run(app.db, "update external_item_links set dismissed=? where item_id=?", Number(after.status === "cancelled"), after.id);
     return;
   }
-  const previous = writeFor(app, after.id);
-  if (previous?.ask_id) lapseAsk(app, previous.ask_id, "本地状态已变化");
-  run(app.db, "delete from item_provider_writes where item_id=?", after.id);
+  // 团队订阅只读，不回写。
+  if (one<{ scope: string }>(app.db, "select scope from item_provider_targets where id=?", link.target_id)!.scope === "space") return;
+  dropWrite(app, after.id, "本地状态已变化");
   const t = targetFor(app, after.userId, link.target_id);
   if (!t.enabled || t.space_id !== after.spaceId || link.dismissed) return;
   const def = providerFor(t.provider, t.space_id).def;
@@ -175,18 +231,20 @@ export function providerState(app: App, user: string, itemId: string) {
   const link = linkFor(app, itemId);
   if (!link) return null;
   const item = getItem(app, itemId);
-  if (item.userId !== user) throw new HttpError(404, "找不到事项");
+  const target = withSubjects(one<Target>(app.db, "select * from item_provider_targets where id=?", link.target_id))!;
+  // 个人订阅只有订阅的人看得到；团队订阅的，看得到事项的人都看得到。
+  if (target.scope === "space" ? !itemAccess(app, user, item, "read") : item.userId !== user) throw new HttpError(404, "找不到事项");
+  if (target.scope !== "space" && target.user_id !== user) throw new HttpError(404, "找不到订阅");
   requirePerm(app, user, "space.read", item.spaceId);
-  const target = withSubjects(one<Target>(app.db, "select * from item_provider_targets where id=? and user_id=?", link.target_id, user));
-  if (!target) throw new HttpError(404, "找不到订阅");
   if (target.space_id !== item.spaceId) throw new HttpError(403, "事项空间已变化");
   return { target, syncedAt: link.synced_at, direction: link.direction, error: link.error, external: JSON.parse(link.snapshot) as ExternalItem, write: writeFor(app, itemId) ?? null };
 }
 
 /** What the item page shows of the platform entry an item came from (GET /api/items/:id, /api/work/:id). */
 export function externalView(state: NonNullable<ReturnType<typeof providerState>>) {
+  const person = personOf(state.external.assignee);
   return {
-    ...state.external, provider: state.target.provider, providerLabel: itemProviders.get(state.target.provider)?.def.label ?? null,
+    ...state.external, assignee: person ? personName(person) : undefined, provider: state.target.provider, providerLabel: itemProviders.get(state.target.provider)?.def.label ?? null,
     syncedAt: state.syncedAt, direction: state.direction, error: state.error, write: state.write,
   };
 }
@@ -224,7 +282,7 @@ function boundContext(app: App, t: Target, base: CallContext, writing: boolean) 
 
 // Overlapping targets can contain the same external key. Serialize their pulls and writes.
 const busy = new Set<string>();
-const lockKey = (t: Target) => JSON.stringify([t.user_id, t.space_id, t.provider]);
+const lockKey = (t: Target) => JSON.stringify([t.scope === "space" ? "" : t.user_id, t.space_id, t.provider]);
 async function withTarget<T>(target: Target, fn: () => Promise<T>) {
   const id = lockKey(target);
   if (busy.has(id)) throw new HttpError(409, "订阅正在同步");
@@ -292,20 +350,33 @@ export async function decideProviderWrite(app: App, user: string, item: string, 
   });
 }
 
-export function syncTarget(app: App, user: string, id: string) {
-  const t = targetFor(app, user, id);
+/** 一个人自己的订阅，用他自己的连接读。 */
+export const syncTarget = (app: App, user: string, id: string) => pullTarget(app, id, () => targetFor(app, user, id));
+/** 团队订阅，用写明的那个人的登录读。 */
+export const syncTeamTarget = (app: App, id: string) => pullTarget(app, id, () => teamTarget(app, id));
+
+/** `load`：读出订阅现在的样子，核对它还在、还能用。 */
+function pullTarget(app: App, id: string, load: () => Target) {
+  const t = load(), team = t.scope === "space" ? t as TeamTarget & Target : null;
   return withTarget(t, async () => {
     if (!t.enabled) throw new HttpError(409, "订阅已暂停");
     const entry = providerFor(t.provider, t.space_id);
-    const base = entry.context(app, user, t.space_id, AbortSignal.timeout(30_000));
+    const problem = team && loginProblem(app, team);
+    if (problem) {
+      reportLogin(app, team, problem);
+      throw new HttpError(409, problem);
+    }
+    const signal = AbortSignal.timeout(30_000), base = entry.context(app, t.user_id, t.space_id, signal);
+    const match = team && peopleMatcher(app, t.space_id, entry.plugin);
     let cursor = t.cursor;
     try {
       for (let page = 0; page < 10; page++) {
-        const { ctx, subjects } = boundContext(app, t, base, false);
+        // 团队订阅写明了用谁的登录，他换个账号登录照样读；个人订阅绑定第一次读时的账号。
+        const { ctx, subjects } = team ? { ctx: withTeamLogin(app, team, base, entry.context(app, team.read_by, t.space_id, signal).connection), subjects: {} } : boundContext(app, t, base, false);
         const result = pageSchema.parse(await bounded(ctx.signal, entry.def.pull(ctx, { target: t.target, cursor: cursor ?? undefined })));
         ctx.signal.throwIfAborted();
-        const current = targetFor(app, user, id);
-        if (!current.enabled || current.import_mode !== t.import_mode || current.cursor !== cursor || itemProviders.get(t.provider) !== entry) throw new HttpError(409, "订阅或提供者已变化");
+        const current = load();
+        if (!current.enabled || current.read_by !== t.read_by || current.import_mode !== t.import_mode || current.cursor !== cursor || itemProviders.get(t.provider) !== entry) throw new HttpError(409, "订阅或提供者已变化");
         if (!result.done && (!result.cursor || cursor === result.cursor)) throw new Error("分页游标没有推进");
         tx(app.db, () => {
           const identity = subjectsText(subjects);
@@ -315,7 +386,7 @@ export function syncTarget(app: App, user: string, id: string) {
           run(app.db, "update item_provider_targets set subjects=? where id=?", t.subjects, id);
           const parents = new Map<string, string | undefined>();
           for (const ext of result.items) {
-            const item = applyExternal(app, t, entry.def, ext);
+            const item = applyExternal(app, t, entry.def, ext, match);
             if (item) parents.set(item, ext.parentKey);
           }
           for (const [child, key] of parents) {
@@ -325,6 +396,8 @@ export function syncTarget(app: App, user: string, id: string) {
             // Reparenting also writes to the old parent's timeline. Keep a manual link to another space private.
             const foreignParent = one(app.db, `select 1 from items c join items p on p.id=c.parent_id
               where c.id=? and p.space_id<>?`, child, t.space_id);
+            // 上下级要是同一个人的；负责人不同的两张单，关系看外部单子。
+            if (team && getItem(app, child).userId !== getItem(app, parent.item_id).userId) continue;
             if (!foreignParent) writeParent(app, child, parent.item_id, "agent");
           }
           cursor = result.cursor ?? cursor;
@@ -332,9 +405,13 @@ export function syncTarget(app: App, user: string, id: string) {
         });
         if (result.done) break;
       }
+      if (team) {
+        tx(app.db, () => assignOwners(app, t.space_id));
+        return { cursor };
+      }
       const ready = all<Write>(app.db, `select w.* from item_provider_writes w join external_item_links l on l.item_id=w.item_id
         where l.target_id=? and w.state='ready'`, id);
-      for (const w of ready) await sendWrite(app, user, w.item_id, w.id, true);
+      for (const w of ready) await sendWrite(app, t.user_id, w.item_id, w.id, true);
     } catch (e) {
       run(app.db, "update item_provider_targets set error=? where id=?", (e as Error).message, id);
       throw e;
@@ -350,11 +427,23 @@ export function syncTarget(app: App, user: string, id: string) {
 export async function syncItemProviders(app: App) {
   if (!moduleEnabled("items")) return;
   for (const t of all<Target>(app.db, "select * from item_provider_targets where enabled=1")) {
-    if (busy.has(lockKey(t))) continue;
-    try { await syncTarget(app, t.user_id, t.id); }
+    if (busy.has(lockKey(t)) || t.scope === "space" && !moduleEnabled("tracking")) continue;
+    try { await (t.scope === "space" ? syncTeamTarget(app, t.id) : syncTarget(app, t.user_id, t.id)); }
     catch (e) { run(app.db, "update item_provider_targets set error=? where id=?", (e as Error).message, t.id); }
   }
 }
+
+/**
+ * 回调说到一个还没人跟的对象（plugins/hooks/hooks.ts）：把带来这种对象的订阅各同步一次，在订阅范围里的就进来。
+ * 范围由插件的 `pull` 按订阅目标判断；同步的错误照常记在订阅上。
+ */
+extend("items", "unfollowedObject", async (app, kind) => {
+  for (const t of all<Target>(app.db, "select * from item_provider_targets where enabled=1")) {
+    const def = itemProviders.get(t.provider)?.def;
+    if (!def?.object || `${pluginOf(t.provider)}:${def.object}` !== kind || busy.has(lockKey(t)) || t.scope === "space" && !moduleEnabled("tracking")) continue;
+    await (t.scope === "space" ? syncTeamTarget(app, t.id) : syncTarget(app, t.user_id, t.id)).catch(() => {});
+  }
+});
 
 registerAskHandler("item-provider-write", async (app, ask, ctx) => {
   await decideProviderWrite(app, ask.userId, String(ctx.item), String(ctx.writeId), ask.choice === 0);

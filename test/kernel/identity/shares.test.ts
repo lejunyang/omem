@@ -30,13 +30,15 @@ function fixture() {
   const app = testApp();
   apps.push(app);
   app.config.webUrl = "https://omem.example.test/";
-  const code = upsertSource(app, { spaceId: "personal", kind: "code", uri: "src/refund.ts", title: "src/refund.ts", text: Array.from({ length: 20 }, (_, i) => `line ${i + 1}`).join("\n") });
-  const work = upsertSource(app, { spaceId: "personal", kind: "work", uri: "work/investigations/refund", title: "退款排查", text: "# 退款排查\n结论见下\n| 时间 | 状态 |\n| --- | --- |\n| 10:00 | 失败 |\n| 10:05 | 成功 |\n依据 [原话](src:abc123def#L1) 和 mem:m0abcdefgh" });
+  // A copy anyone with the link opens is made of a shared space's content only; the personal space's opens after a login.
+  createSpace(app, { id: "lib", name: "公共资料" });
+  const code = upsertSource(app, { spaceId: "lib", kind: "code", uri: "src/refund.ts", title: "src/refund.ts", text: Array.from({ length: 20 }, (_, i) => `line ${i + 1}`).join("\n") });
+  const work = upsertSource(app, { spaceId: "lib", kind: "work", uri: "work/investigations/refund", title: "退款排查", text: "# 退款排查\n结论见下\n| 时间 | 状态 |\n| --- | --- |\n| 10:00 | 失败 |\n| 10:05 | 成功 |\n依据 [原话](src:abc123def#L1) 和 mem:m0abcdefgh" });
   const doc = upsertSource(app, { spaceId: "personal", kind: "doc", uri: "https://tenant.larkoffice.com/docx/Guide", title: "退款说明", text: "申请后需确认" });
-  const chat = upsertSource(app, { spaceId: "personal", kind: "chat", uri: `lark:${CHAT}`, title: "退款改造群", text: "[2026-10-29 09:00] 小王: 退款失败了 (om_a1)\n[2026-10-29 09:01] 小李: 我看看 (om_a2)" });
+  const chat = upsertSource(app, { spaceId: "lib", kind: "chat", uri: `lark:${CHAT}`, title: "退款改造群", text: "[2026-10-29 09:00] 小王: 退款失败了 (om_a1)\n[2026-10-29 09:01] 小李: 我看看 (om_a2)" });
   run(app.db, "insert into lark_messages(message_id, chat_id, content, create_ms, source_id, line, position) values('om_a1', ?, '退款失败了', 1, ?, 1, 41)", CHAT, chat.id);
   run(app.db, "insert into lark_messages(message_id, chat_id, content, create_ms, source_id, line) values('om_a2', ?, '我看看', 2, ?, 2)", CHAT, chat.id);
-  const mem = remember(app, { spaceId: "personal", kind: "fact", content: "退款失败多半是渠道超时，见 [记录](src:abc123def#L2)", sourceRefs: [] });
+  const mem = remember(app, { spaceId: "lib", kind: "fact", content: "退款失败多半是渠道超时，见 [记录](src:abc123def#L2)", sourceRefs: [] });
   run(app.db, "insert into runs(id, kind, space_id, status, title, created_at, user_id) values('r_owner', 'ask', 'personal', 'done', '问答', '2026-10-29T10:00:00Z', 'owner')");
   return { app, code, work, doc, chat, mem };
 }
@@ -209,9 +211,11 @@ describe("citations in messages sent outside omem", () => {
     const md = "你问过。[原话](msg:msg0asked0001)\n结论在这。[记录](msg:msg0record001)\n后来又问。[原话](msg:msg0nopos0001)";
     const out = (await resolveCitations(app, md, { chatId: DM, runId: "r_owner" })).split("\n");
     expect(out[0]).toBe(`你问过。[(1)](https://applink.feishu.cn/client/chat/open?openChatId=${DM}&position=7)`);
-    // Never sent to Feishu as a message, or no position known: not a link to the chat the reader is in.
-    expect(out[1]).toMatch(/^结论在这。\[\(2\)\]\(https:\/\/omem\.example\.test\/#\/share\//);
-    expect(out[2]).toMatch(/^后来又问。\[\(3\)\]\(https:\/\/omem\.example\.test\/#\/share\//);
+    // Never sent to Feishu as a message, or no position known: not a link to the chat the reader is in, and what was
+    // said in a personal space is not copied for anyone with the link: the conversation's own page, after a login.
+    expect(out[1]).toBe("结论在这。[(2)](https://omem.example.test/#/ask/c2)");
+    expect(out[2]).toBe("后来又问。[(3)](https://omem.example.test/#/ask/c2)");
+    expect(all(app.db, "select id from shares")).toHaveLength(0);
     // The position is kept on the message: the next answer citing it reads nothing.
     await resolveCitations(app, "你问过。[原话](msg:msg0asked0001)", { chatId: DM });
     expect(calls).toHaveLength(1);
@@ -351,8 +355,8 @@ describe("sharing a review's conclusion", () => {
     const { app, mem } = fixture();
     const { recordReview } = await import("../../../src/loops/coding/review/review.ts");
     const { shareReview } = await import("../../../src/kernel/identity/shares.ts");
-    run(app.db, "insert into runs(id, kind, space_id, status, title, input, output, created_at, user_id) values('r_rev', 'code', 'personal', 'done', '评审退款分支', ?, ?, '2026-10-29T10:00:00Z', 'owner')",
-      JSON.stringify({ branches: { shop: { branch: "origin/feat/refund", base: "origin/main" } }, readSpaces: ["personal"] }), JSON.stringify({ verdict: "awaiting-owner", reviewLead: { summary: "两处要改，见 [原话](src:abc123def#L1)" } }));
+    run(app.db, "insert into runs(id, kind, space_id, status, title, input, output, created_at, user_id) values('r_rev', 'code', 'lib', 'done', '评审退款分支', ?, ?, '2026-10-29T10:00:00Z', 'owner')",
+      JSON.stringify({ branches: { shop: { branch: "origin/feat/refund", base: "origin/main" } }, readSpaces: ["lib"] }), JSON.stringify({ verdict: "awaiting-owner", reviewLead: { summary: "两处要改，见 [原话](src:abc123def#L1)" } }));
     recordReview(app, { codeRunId: "r_rev", round: 1, check: "correctness", verdict: "changes_requested", summary: "过程里的长篇推理", findings: [
       { severity: "minor", title: "日志太多", detail: "每次都打", suggestion: "", evidence: [], confidence: "medium" },
       { severity: "major", file: "src/refund.ts", line: 12, title: "超时没重试", detail: `渠道超时直接失败 [refund.ts](src/refund.ts:12-13)，团队约定见 [记忆](mem:${mem.id})，[看不到的](src:nosuchsrc01#L2)`, suggestion: "加一次重试", evidence: ["src/refund.ts:12"], confidence: "high" },

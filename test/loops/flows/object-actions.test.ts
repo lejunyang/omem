@@ -348,3 +348,40 @@ describe("场景包带流程", () => {
     expect(stage.run.agent).toBe("flowpack-helper");
   });
 });
+
+describe("成员的动作按钮", () => {
+  const PROBE_MEMBERS = `export default function register(api) {
+  for (const [name, members] of [["memprobe_retry", true], ["memprobe_merge", false]]) api.tool({ name, description: "示例平台动作", schema: api.z.object({ key: api.z.string() }), write: true, members,
+    async handler(ctx) { await ctx.store.put("calls", name, { actor: ctx.actor }); return "做完了"; } });
+  api.object({ kind: "change", label: "合并请求", statuses: { open: "进行中" }, final: [],
+    actions: [{ id: "retry", label: "重跑检查", tool: "memprobe_retry" }, { id: "merge", label: "合并", tool: "memprobe_merge" }],
+    match: (url) => url.startsWith("https://example.test/members/") ? url.slice("https://example.test/members/".length) : null,
+    async read(ctx, key) { return { title: "示例 " + key, status: "open", link: "https://example.test/members/" + key }; } });
+}`;
+  afterEach(() => { try { forgetPlugin("memprobe"); } catch { /* not loaded */ } });
+  it.each(["inprocess", "isolated"] as const)("只给点得动的：标了 members 的给成员，其余只给主人；成员点了以自己的身份执行（%s）", async (trust) => {
+    const dir = join(app.home, "plugins", "memprobe");
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(join(dir, "plugin.yaml"), "id: memprobe\nname: 示例成员动作\npermissions: { write: true }\n");
+    writeFileSync(join(dir, "server.mjs"), PROBE_MEMBERS);
+    await reloadPlugin(app, "memprobe").catch(() => loadPlugins(app, [{ dir: join(app.home, "plugins"), source: "data" }]));
+    await trustPlugin(app, "memprobe", trust);
+    createSpace(app, { id: "shared", name: "项目 A" });
+    createUser(app, { id: "member", name: "成员甲" }); addMember(app, "shared", "member", "editor");
+    const headers = { authorization: `Bearer ${createApiToken(app, "member", "test")}` };
+    const i = item("member", "shared"), s = await server();
+    const attached = await attachObject(app, i.id, "https://example.test/members/1", "member");
+    expect(attached.actions.map((a) => a.id)).toEqual(["retry"]);
+    const listed = (await s.inject({ url: `/api/items/${i.id}/objects`, headers })).json();
+    expect(JSON.stringify(listed)).toContain("重跑检查");
+    expect(JSON.stringify(listed)).not.toContain('"id":"merge"');
+    const r = await press(s, i.id, attached.id, "retry", headers);
+    expect(r.statusCode).toBe(200);
+    expect(r.json()).toMatchObject({ ok: true, object: { actions: [{ id: "retry", label: "重跑检查" }] } });
+    expect(pluginStore(app, "memprobe", "member", "shared").get("calls", "memprobe_retry")).toEqual({ actor: "user" });
+    expect(actions()[0]).toMatchObject({ actor: "member", detail: { tool: "memprobe_retry", ok: true } });
+    expect((await press(s, i.id, attached.id, "merge", headers)).statusCode).toBe(403);
+    const mine = item("owner", "shared");
+    expect((await attachObject(app, mine.id, "https://example.test/members/2", "owner")).actions.map((a) => a.id)).toEqual(["retry", "merge"]);
+  });
+});

@@ -50,6 +50,7 @@ export const selfAssistSchema = z.strictObject({
 } satisfies Record<AssistKey<At<"personal">>, z.ZodType>).extend({
   quietStart: z.number().int().min(0).max(23).nullable().optional(),
   quietEnd: z.number().int().min(0).max(23).nullable().optional(),
+  groupAsk: z.boolean().nullable().optional(),
 });
 
 export const spaceSettings = {

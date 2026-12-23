@@ -89,7 +89,7 @@ function linkLines(app: App, texts: string[]) {
 /** Open items that may be about this: ones citing the chat (its sources), then ones sharing the most words with the messages. */
 function itemLines(app: App, input: TriageInput, spaces: string[] | null) {
   type Row = { id: string; title: string; kind: string; status: string; detail: string; source_refs: string; space_id: string; updated_at: string };
-  const rows = all<Row>(app.db, `select id, title, kind, status, detail, source_refs, space_id, updated_at from items where user_id = ? and status in ('open','waiting','snoozed')${spaces ? ` and space_id in (${spaces.map(() => "?").join(",") || "NULL"})` : ""} order by updated_at desc limit 400`, OWNER, ...(spaces ?? []));
+  const rows = all<Row>(app.db, `select id, title, kind, status, detail, source_refs, space_id, updated_at from items where user_id = ? and status in ('open','waiting','snoozed')${spaces ? ` and space_id in (${spaces.map(() => "?").join(",") || "NULL"})` : ""} and visibility <> 'private' order by updated_at desc limit 400`, OWNER, ...(spaces ?? []));
   const sources = [...new Set(input.messages.map((m) => m.sourceId).filter((s): s is string => !!s))];
   const want = grams(input.messages.map((m) => m.text).join(" "));
   const scored = rows.map((r) => {

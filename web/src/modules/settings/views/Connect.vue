@@ -7,6 +7,7 @@ import { state, toast } from "../../../store";
 import { byChat, type ListenView } from "../../intake/lib/listen";
 import { intIn, useSettings } from "../lib/ctx";
 import HelpText from "../../../ui/HelpText.vue";
+import { policyKinds, policyLabel, policyOptions, type Policy } from "../../intake/lib/capture-policy";
 import LarkDocExclusions from "../../intake/components/LarkDocExclusions.vue";
 import LarkCapturedChats, { type CapturedChat } from "../../intake/components/LarkCapturedChats.vue";
 import ProviderApps from "../../members/components/ProviderApps.vue";
@@ -41,7 +42,6 @@ const sub = ref<Sub>(SUBS.some(entry => entry.value === requested) ? requested :
 const listens = ref<ListenView[] | null>(null);
 const activeListens = computed(() => (listens.value ?? []).filter((v) => v.status === "active").length);
 
-type Policy = "ingest" | "involved" | "store" | "skip";
 const larkChats = ref<{ chatId: string; name: string; mode: string; kind: string; muted: boolean; policy: Policy }[]>([]);
 const captured = ref<CapturedChat[] | null>(null);
 const showChats = ref(false);
@@ -50,21 +50,7 @@ const recentNew = computed(() => {
   const known = new Set((captured.value ?? []).map((c) => c.chatId));
   return larkChats.value.filter((c) => !known.has(c.chatId));
 });
-const policyOptions: { value: Policy; label: string; hint: string }[] = [
-  { value: "ingest", label: "保存并整理", hint: "每批新消息都交给助理整理成记忆和事项" },
-  { value: "involved", label: "与我有关时整理", hint: "保存；本人发言、被 @ 或参与的话题有新消息时才整理" },
-  { value: "store", label: "只保存", hint: "可检索、可引用，不整理" },
-  { value: "skip", label: "不读取", hint: "" },
-];
-const policyLabel = Object.fromEntries(policyOptions.map((o) => [o.value, o.label])) as Record<Policy, string>;
 const chatKindLabel: Record<string, string> = { p2p: "单聊", bot: "机器人单聊", "own-bot": "omem 机器人", group: "群聊", topic: "话题群" };
-const policyKinds: [string, string, string][] = [
-  ["p2p", "单聊（人）", "和同事的一对一聊天"],
-  ["bot", "机器人单聊", "通知、审批、工单助手等应用发来的消息"],
-  ["group", "普通群", ""],
-  ["topic", "话题群", "按话题回复的群"],
-  ["muted", "免打扰的会话", "你设了免打扰的群和单聊，优先于上面的类型"],
-];
 async function loadCaptured() {
   captured.value = (await get<{ chats: CapturedChat[] }>("/api/lark/captured").catch(() => ({ chats: [] as CapturedChat[] }))).chats;
 }
@@ -301,7 +287,7 @@ onMounted(() => {
           />
         </SetRow>
         <div class="set-pad kinds-head small muted">按会话类型处理：订阅的会话按“保存并整理”，单个会话可以在下面单独设置，优先于类型</div>
-        <SetRow v-for="[k, l, h] in policyKinds" :key="k" :label="l" :hint="h || undefined">
+        <SetRow v-for="{ kind: k, label: l, hint: h } in policyKinds" :key="k" :label="l" :hint="h || undefined">
           <UiSelect :model-value="config.lark.capture.policies?.[k] ?? 'ingest'" size="sm" width="170px" :aria-label="`${l} 的处理方式`" :options="policyOptions" @change="(v) => setKindPolicy(k, v)" />
         </SetRow>
       </SetCard>

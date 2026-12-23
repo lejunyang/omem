@@ -13,6 +13,7 @@ import { addItemEvent, getItem, isClosed, onItemStatus, upsertItem, type Item } 
 import { holdForToday } from "../today-time.ts";
 import { isTentative, releaseLine } from "../tentative.ts";
 import { mayRunRoutine, routineRunInput } from "../members/member-routine.ts";
+import { leadsLine } from "../members/people.ts";
 import { OWNER } from "../../../core/users.ts";
 import { descendantIds, lineLike, openUnder, rootOf } from "../tree.ts";
 
@@ -262,7 +263,7 @@ function autoEnd(app: App, item: Item, o: { status: "done" | "cancelled"; reason
  */
 export function endLine(app: App, id: string, o: { status: "done" | "cancelled"; by: string; reason?: string; closeChildren?: boolean }) {
   const item = getItem(app, id);
-  if (item.userId !== o.by) throw new HttpError(403, "只有这条线本人能结束它");
+  if (!leadsLine(app, item, o.by)) throw new HttpError(403, "只有这条线本人能结束它");
   if (item.parentId) throw new HttpError(400, "这件事挂在上层下面：在它的工作线上结束");
   if (isClosed(item.status)) throw new HttpError(409, "这条线已经结束了");
   const open = descendantIds(app, id).filter((c) => { const s = one<{ status: string }>(app.db, "select status from items where id = ?", c)?.status; return !!s && !isClosed(s) && s !== "candidate"; });
@@ -280,7 +281,7 @@ export function endLine(app: App, id: string, o: { status: "done" | "cancelled";
 /** Opened again by the owner from the web (重新打开): status open; the status hook restores the rest. */
 export function reopenLine(app: App, id: string, by: string) {
   const item = getItem(app, id);
-  if (item.userId !== by) throw new HttpError(403, "只有这条线本人能重新打开它");
+  if (!leadsLine(app, item, by)) throw new HttpError(403, "只有这条线本人能重新打开它");
   if (!isClosed(item.status)) return item;
   return upsertItem(app, id, { status: "open", note: "本人重新打开了这条线" }, "user");
 }
@@ -389,7 +390,8 @@ export function queueWrapUp(app: App, item: Item) {
 
 export function wrapUpTask(app: App, item: Item) {
   const tz = app.config.timezone;
-  const ids = [item.id, ...descendantIds(app, item.id)];
+  // Written onto the line, where whoever reads it does: without what hangs under it 仅私下, unless the line is itself.
+  const ids = [item.id, ...descendantIds(app, item.id, undefined, item.visibility === "private" ? undefined : "")];
   const kids = all<{ id: string; title: string; kind: string; status: string }>(app.db, `select id, title, kind, status from items where parent_id is not null and id in (${ids.map(() => "?").join(",")}) order by created_at`, ...ids);
   const changes = all<{ at: string; type: string; origin: string; summary: string; title: string }>(app.db,
     `select c.at, c.type, c.origin, c.summary, i.title from item_changes c join items i on i.id = c.item_id where c.item_id in (${ids.map(() => "?").join(",")}) and c.noise = 0 order by c.at desc limit 30`, ...ids);
@@ -627,7 +629,7 @@ export function endedLines(app: App, userId: string, opts: { before?: string; q?
 /** The owner sets a line's phase from the web (PUT /api/work/:id/phase). */
 export function setLinePhase(app: App, id: string, by: string, b: { phase: "active" | "watching" | "done" | "cancelled"; closeChildren?: boolean; days?: number; reason?: string }) {
   const item = getItem(app, id);
-  if (item.userId !== by) throw new HttpError(403, "只有这条线本人能改它的阶段");
+  if (!leadsLine(app, item, by)) throw new HttpError(403, "只有这条线本人能改它的阶段");
   if (item.parentId) throw new HttpError(400, "这件事挂在上层下面：在它的工作线上改");
   if (b.phase === "done" || b.phase === "cancelled") return endLine(app, id, { status: b.phase, by, reason: b.reason, closeChildren: b.closeChildren });
   if (isClosed(item.status)) reopenLine(app, id, by);

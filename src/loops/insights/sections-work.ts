@@ -53,7 +53,7 @@ export function flowsSection(c: Ctx): Section {
   const allowed = accessibleSpaces(c.app, c.viewer);
   // One row per item that runs a flow (a handful to a few hundred), each stage log read through its item index.
   const flows = all<FlowRow>(c.app.db, `select f.item_id,f.flow_id,f.definition,f.started_at,f.ended_at,i.title,i.space_id,i.user_id from item_flows f join items i on i.id=f.item_id
-    where f.started_at < ? and (f.ended_at is null or f.ended_at >= ?)`, c.f.end, c.f.start)
+    where i.visibility <> 'private' and f.started_at < ? and (f.ended_at is null or f.ended_at >= ?)`, c.f.end, c.f.start)
     .filter(f => (!c.f.space || f.space_id === c.f.space) && (allowed === null || allowed.includes(f.space_id)) && (c.owner || f.user_id === c.viewer));
   if (!flows.length) return { ...s, empty: "这段时间没有走流程的事项。" };
   if (runFiltered(c.f)) {
@@ -129,7 +129,7 @@ export function studySection(c: Ctx): Section {
   const s = section("study");
   const allowed = accessibleSpaces(c.app, c.viewer);
   // Only items that have a ledger: a handful, found through the directions' item index.
-  const items = all<{ id: string; title: string; space_id: string }>(c.app.db, "select id,title,space_id from items where id in (select distinct item_id from study_directions)")
+  const items = all<{ id: string; title: string; space_id: string }>(c.app.db, "select id,title,space_id from items where visibility <> 'private' and id in (select distinct item_id from study_directions)")
     .filter(i => (!c.f.space || i.space_id === c.f.space) && (allowed === null || allowed.includes(i.space_id)));
   const specific = runFiltered(c.f);
   const titles = new Map(items.map(i => [i.id, i.title]));
@@ -247,7 +247,7 @@ export function knowledgeSection(c: Ctx, params: Record<string, string> = {}): S
         s.notes.push(showHelpedMemories ? "注入按次数和字数统计。记忆另按来路统计被引用和回扫标为帮上了的次数。" : "自动带上的只记了带了几次、多少字，还没有记后来用没用上。");
       }
     }
-    const pages = all<{ space_id: string; slug: string }>(c.app.db, "select space_id, slug from pages").filter(p => visible(p.space_id));
+    const pages = all<{ space_id: string; slug: string }>(c.app.db, "select space_id, slug from pages where visibility <> 'private'").filter(p => visible(p.space_id));
     const reads = all<{ space_id: string; slug: string; day: string; n: number }>(c.app.db, "select space_id, slug, day, n from page_reads where day >= ? and day <= ?", c.f.from, c.f.to).filter(p => visible(p.space_id));
     const readKeys = new Set(reads.map(p => `${p.space_id}/${p.slug}`));
     const pr = pages.map(p => ({ id: `${p.space_id}/${p.slug}`, at: "", label: `${p.space_id}/${p.slug}`, link: `#/wiki/${encodeURIComponent(p.space_id)}/${p.slug.split("/").map(encodeURIComponent).join("/")}`, value: readKeys.has(`${p.space_id}/${p.slug}`) ? 1 : 0 }));

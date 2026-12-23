@@ -19,7 +19,7 @@ import { askFeishuAbout } from "./visibility.ts";
  *   stays until the next check replaces it. A document linked in one of their chats and never asked
  *   about is shown by title until it is (read asks).
  *
- * Never a source the owner restricted, never for the owner (who reads everything) or a disabled or
+ * Never a source the owner restricted or its person keeps 仅私下, never for the owner (who reads everything) or a disabled or
  * pending account. Derived material (Wiki, memories, notes) follows its own space as before.
  */
 const CACHE_MS = 30_000;
@@ -98,7 +98,7 @@ function readerChatSources(app: App, userId: string): Map<string, number | null>
     const readable = readableSpaces(app, userId);
     const rows = all<{ id: string; space_id: string; origin_key: string }>(app.db,
       `select id, space_id, origin_key from sources where origin_key in (select value from json_each(?))
-         and kind = 'chat' and deleted_at is null and visibility != 'restricted'`,
+         and kind = 'chat' and deleted_at is null and visibility not in ('restricted','private')`,
       JSON.stringify([...e.chats.keys()].map((c) => `lark:chat:${c}`)));
     for (const r of rows) if (!readable.has(r.space_id)) out.set(r.id, e.chats.get(r.origin_key.slice("lark:chat:".length)) ?? null);
     for (const [id, since] of chatAttachments(app, e.chats, readable)) out.set(id, since);
@@ -115,7 +115,7 @@ function readerChatSources(app: App, userId: string): Map<string, number | null>
 function chatAttachments(app: App, chats: Chats, readable: Set<string>): Map<string, null> {
   const out = new Map<string, null>();
   // A range on the indexed address: every `lark:<chat>/…` ('0' sorts right after '/').
-  const files = stmt(app.db, `select id, space_id, uri from sources where uri > ? and uri < ? and kind != 'chat' and deleted_at is null and visibility != 'restricted'`);
+  const files = stmt(app.db, `select id, space_id, uri from sources where uri > ? and uri < ? and kind != 'chat' and deleted_at is null and visibility not in ('restricted','private')`);
   const sent = stmt(app.db, "select create_ms from lark_messages where message_id = ?");
   const naming = stmt(app.db, "select m.create_ms from lark_messages m, json_each(m.resources) r where m.chat_id = ? and json_extract(r.value, '$.sourceId') = ? limit 1");
   for (const [chat, since] of chats) {
@@ -142,7 +142,7 @@ function readerDocs(app: App, userId: string) {
   const docs = e.feishu
     ? outside(all<{ id: string; space_id: string }>(app.db,
       `select s.id, s.space_id from sources s
-         where s.kind = 'doc' and s.deleted_at is null and s.visibility != 'restricted' and coalesce(json_extract(s.meta, '$.documentId'), '') != ''
+         where s.kind = 'doc' and s.deleted_at is null and s.visibility not in ('restricted','private') and coalesce(json_extract(s.meta, '$.documentId'), '') != ''
            and (exists(select 1 from lark_doc_public p where p.token = json_extract(s.meta, '$.documentId') and p.open = 1)
              or exists(select 1 from source_access a where a.source_id = s.id and a.user_id = ? and a.allowed = 1))`, userId))
     : new Set<string>();
@@ -150,7 +150,7 @@ function readerDocs(app: App, userId: string) {
     ? outside(all<{ id: string; space_id: string }>(app.db,
       `select distinct s.id, s.space_id from lark_doc_links k
          join sources s on s.origin_key = 'lark:doc:' || k.token
-       where k.chat_id in (select value from json_each(?)) and s.kind = 'doc' and s.deleted_at is null and s.visibility != 'restricted'
+       where k.chat_id in (select value from json_each(?)) and s.kind = 'doc' and s.deleted_at is null and s.visibility not in ('restricted','private')
          and coalesce(json_extract(s.meta, '$.documentId'), '') != ''
          and not exists(select 1 from source_access a where a.source_id = s.id and a.user_id = ?)`,
       JSON.stringify([...e.chats.keys()]), userId))

@@ -253,7 +253,7 @@ function answerKnowledge(app: App, runId: string) {
   if (contextActive("memory")) {
     const rows = all<{ memory_id: string; via: string; content: string }>(app.db,
       `select r.memory_id, r.via, m.content from memory_recalls r join memories m on m.id = r.memory_id
-       where r.run_id = ? and r.purpose = 'answer' order by r.id`, runId);
+       where r.run_id = ? and r.purpose = 'answer' and m.visibility <> 'private' order by r.id`, runId);
     for (const r of rows) {
       const ref = `mem:${r.memory_id}`;
       const memory = memories.get(ref);

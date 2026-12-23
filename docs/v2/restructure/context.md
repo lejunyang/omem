@@ -120,7 +120,7 @@
 | 问法/检索 | 无独立必开的问法补写任务 | asks-backfill | 写页面和记忆时更新问法。服务启动后定期补齐向量。见 `search/asks/*`、`main.ts` |
 | 记忆 | memory-review、memory-organize、dream | 无 | 写前校验；被引用记忆复核；digest 合并；`memory/jobs/review.ts`、`dream-consolidate.ts` |
 | 人物/工作近况 | work-state | 无 | 整理写共享画像；stale 是读取和维护时判定，不是独立“人物定时”。`sources/profiles.ts`、`work/work-state-job.ts` |
-| 事项/工作线/流程 | heartbeat、item-sweep、item-digest、item-provider-sync | brief | 变化触发跟进、提交归属/对账、提醒；周报 weekly-report 默认开。`items/changes/*`、`loops/flows/engine.ts`、`loops/supervise/weekly-report.ts` |
+| 事项/工作线/流程 | heartbeat、item-sweep、item-digest、item-provider-sync、object-poll | brief | 变化触发跟进、提交归属/对账、提醒；周报 weekly-report 默认开。`items/changes/*`、`loops/flows/engine.ts`、`loops/supervise/weekly-report.ts` |
 | 技能/档案 | profile-review | 无 | profile-review 同时过期提议、检查技能晋升；Agent 技能整理是每分钟 loop，不在 DEFAULTS。`context/profiles/profile-jobs.ts`、`context/skills/agent-skills.ts`、`main.ts:60–65,326–339` |
 | 案例/指标/复盘 | outcome-review、learning-digest、eval-collect | replay | heartbeat 调 collectDue 并收集案例、触发 listen-coach；回扫写口径提名。`kernel/agent/jobs/periodic.ts:193–218`、`loops/intake/listen-coach.ts`、`context/metrics/metrics.ts:738`、`loops/improve/outcome-review.ts` |
 | 学习 | learn | 无 | 没目标不做；tutor 按目标/新材料触发。`loops/learn/jobs/cards.ts:55` |

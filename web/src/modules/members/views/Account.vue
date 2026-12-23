@@ -4,12 +4,13 @@ import { useRoute } from "vue-router";
 import { del, get, logout, patch, post, put } from "../../../api";
 import UiSelect from "../../../ui/UiSelect.vue";
 import ReceptionLink from "../components/ReceptionLink.vue";
+import TeamDocuments from "../components/TeamDocuments.vue";
+import MyAssistant from "../components/MyAssistant.vue";
 import AssistantsSettings from "../../settings/components/AssistantsSettings.vue";
 import AgentAccounts from "../../agent/components/AgentAccounts.vue";
 import SharedQueries from "../../remote/components/SharedQueries.vue";
 import MyCloudLevels from "../../agent/components/security/MyCloudLevels.vue";
 import MyDecisionPlan from "../../agent/components/decision/MyDecisionPlan.vue";
-import MemberQuietHours from "../components/MemberQuietHours.vue";
 import ModuleSlot from "../../ModuleSlot.vue";
 import NotifyOutlets from "../../asks/components/NotifyOutlets.vue";
 import AnswerPreference from "../components/AnswerPreference.vue";
@@ -18,15 +19,14 @@ import UiSegmented from "../../../ui/UiSegmented.vue";
 import ChipPicker from "../../../ui/ChipPicker.vue";
 import Skeleton from "../../../ui/Skeleton.vue";
 import HelpText from "../../../ui/HelpText.vue";
-import LarkDocExclusions from "../../intake/components/LarkDocExclusions.vue";
+import LarkMemberCapture from "../../intake/components/LarkMemberCapture.vue";
 import RunAsConsents from "../../rules/components/RunAsConsents.vue";
 import MonoLine from "../../../ui/MonoLine.vue";
 import { fmtTime, state, toast } from "../../../store";
 import { confirmDialog } from "../../../lib/dialog";
-import { featureOn as active, kindOn, moduleOn, hasCap, capAnywhere } from "../../../lib/caps";
+import { featureOn as active, moduleOn, hasCap } from "../../../lib/caps";
 import { OTHERS, othersLabel, spaceOthersOptions, type Others } from "../../../lib/session-others";
 import { ownerCalled } from "../../../lib/owner-name";
-import { selfHint, SWITCH_LABEL, usesText, type AssistView } from "../lib/member-assist";
 import Icon from "../../../ui/Icon.vue";
 import { LEVEL_HINT, LEVEL_NAME, contents } from "../../plugins/lib/telemetry";
 
@@ -96,7 +96,7 @@ const notice = computed(() =>
 // Connected platforms (src/kernel/identity/connections/connections.ts): features turned on one at a time (an incremental authorization each).
 type Feature = { id: string; label: string; description: string; on?: boolean; paused?: boolean; lacking?: string[] };
 type ShareScope = "self" | "members" | "all";
-type Conn = { id: string; provider: string; label: string; accountName: string; status: "active" | "expired" | "error"; scopes: string[]; features: Feature[]; background: boolean; lastError: string | null; updatedAt: string; capture?: { group: boolean; p2p: boolean; docs: boolean }; sharing?: { scope: ShareScope; members: string[] } };
+type Conn = { id: string; provider: string; label: string; accountName: string; status: "active" | "expired" | "error"; scopes: string[]; features: Feature[]; background: boolean; lastError: string | null; updatedAt: string; capture?: Record<"group" | "p2p" | "docs" | "calendar" | "minutes", boolean>; sharing?: { scope: ShareScope; members: string[] } };
 type KeyField = { key: string; label: string; secret: boolean; optional: boolean; hint: string };
 type Available = { id: string; label: string; unavailable: string | null; group: string; docs: string; identity: boolean; credentials: KeyField[] | null; features: Feature[] };
 type Connections = { connections: Conn[]; available: Available[]; may: boolean; shareWith?: { id: string; name: string }[]; sharedWithMe?: { provider: string; owner: string; ownerName: string }[] };
@@ -159,8 +159,8 @@ async function useFeature(provider: string, f: Feature, on: boolean) {
     toast((e as Error).message, "error");
   }
 }
-/** Which Feishu chats omem saves in the background; granting the messages features alone saves nothing. */
-async function setCapture(patch: { group?: boolean; p2p?: boolean; docs?: boolean }) {
+/** What of their Feishu omem saves in the background; granting the messages features alone saves nothing. */
+async function setCapture(patch: Partial<NonNullable<Conn["capture"]>>) {
   try {
     conns.value = { ...conns.value!, ...(await put<{ connections: Conn[] }>("/api/auth/connections/lark/capture", patch)) };
     toast("已保存采集范围", "ok");
@@ -293,26 +293,6 @@ async function signOut(s: Session) {
     toast((e as Error).message, "error");
   }
 }
-/**
- * 助手替我做的事 (GET/PUT /api/me/assist, src/kernel/identity/member-assist.ts): what the owner turned on for me — the
- * routine work on my lines and whose AI it uses, the review when a flow of mine ends, my daily item
- * card and whether item notices reach my Feishu. The last two are mine to turn off.
- */
-const assist = ref<AssistView | null>(null);
-async function loadAssist() {
-  if (!state.me || state.me.role === "owner" || state.me.role === "observer" || !active("items") || !capAnywhere("items.edit")) return;
-  assist.value = await get<AssistView>("/api/me/assist").catch(() => null);
-}
-const routine = computed(() => assist.value?.routine ?? null);
-async function setSelf(key: "push" | "today", on: boolean) {
-  try {
-    assist.value = await put<AssistView>("/api/me/assist", { [key]: on });
-    toast(on ? "已打开" : "已关掉", "ok");
-  } catch (e) {
-    toast((e as Error).message, "error");
-    assist.value = await get<AssistView>("/api/me/assist").catch(() => assist.value);
-  }
-}
 // What someone else's message does to a turn I started (GET/PUT /api/me/sessions/settings); the owner sets the default in 设置 → 代你回复.
 type OthersSettings = { others: Others | null; defaultOthers: Others; effectiveOthers: Others };
 const OTHERS_HINT: Record<Others, string> = {
@@ -350,16 +330,7 @@ async function setOthers(v: string) {
 const ownerName = computed(() => ownerCalled(state.me));
 // 判断方案: members change their own layer here (src/kernel/asks/plans/manage.ts planEditor); the owner does it in 设置 → 决策.
 const planEditor = computed(() => !!state.me && !["owner", "viewer", "observer"].includes(state.me.role));
-const routineHint = computed(() => {
-  const r = routine.value;
-  if (!r) return "";
-  const what = "每天看一次你自己的线：写现状、提下一步、跟进没动的事、问要不要结束。";
-  if (!r.on) return `${what}要花 AI 的钱，只有${ownerName.value}能打开。`;
-  const use = r.sources?.find((s) => s.ok);
-  const count = r.perDay !== undefined ? `今天 ${r.today ?? 0}/${r.perDay} 次。` : "";
-  return r.ready ? `${what}现在走${use?.label ?? "能用的账号"}。${count}` : `开着，但现在不会跑：${r.reason ?? "没有可用的 AI 账号"}。`;
-});
-onMounted(() => Promise.all([load(), loadManaged(), loadConnections(), loadTokens(), loadAssist(), loadOthers()]).catch((e) => toast((e as Error).message, "error")));
+onMounted(() => Promise.all([load(), loadManaged(), loadConnections(), loadTokens(), loadOthers()]).catch((e) => toast((e as Error).message, "error")));
 </script>
 
 <template>
@@ -402,6 +373,8 @@ onMounted(() => Promise.all([load(), loadManaged(), loadConnections(), loadToken
 
       <ReceptionLink v-if="moduleOn('lark') && hasCap('lark.reception')" />
       <AssistantsSettings v-if="moduleOn('lark')" own />
+
+      <TeamDocuments v-if="moduleOn('lark') && state.me && state.me.role !== 'owner'" />
 
       <h2 class="section-title">已连接的应用</h2>
       <div v-if="askScopes" class="card pad stack warn-box">
@@ -465,26 +438,7 @@ onMounted(() => Promise.all([load(), loadManaged(), loadConnections(), loadToken
             <button v-if="pendingOf(p).length > 1" class="btn ghost sm" :disabled="!conns?.may || !!p.unavailable" @click="pickAll(p)">{{ chosenOf(p).length === pendingOf(p).length ? "全不选" : "全选" }}</button>
           </div>
         </div>
-        <div v-if="p.id === 'lark' && connOf('lark')?.capture" class="stack tight capture">
-          <strong class="small">采集到 omem</strong>
-          <p v-if="kindOn('chats')" class="muted small">授权消息只让助手在你让它看时读。要把聊天保存到你的个人空间（之后能检索、整理），在这里打开；默认不采集。每次读最近活跃的 30 个会话，已经在共享空间里的群不再存一份。文档是你最近打开过的，连同它们链接的文档。</p>
-          <div v-if="kindOn('chats')" class="row wrap feature">
-            <div class="stack tight"><span>群聊</span><span class="muted small">{{ featureOn(connOf('lark')!, "messages") ? "你所在的群" : "先授权“群聊消息”" }}</span></div>
-            <span class="spacer" />
-            <UiCheckbox :model-value="connOf('lark')!.capture!.group" switch size="sm" :disabled="!featureOn(connOf('lark')!, 'messages')" aria-label="采集群聊" @change="(v) => setCapture({ group: v })" />
-          </div>
-          <div v-if="kindOn('chats')" class="row wrap feature">
-            <div class="stack tight"><span>单聊</span><span class="muted small">{{ featureOn(connOf('lark')!, "messages-p2p") ? "你和别人的私聊" : "先授权“单聊消息”" }}</span></div>
-            <span class="spacer" />
-            <UiCheckbox :model-value="connOf('lark')!.capture!.p2p" switch size="sm" :disabled="!featureOn(connOf('lark')!, 'messages-p2p')" aria-label="采集单聊" @change="(v) => setCapture({ p2p: v })" />
-          </div>
-          <div class="row wrap feature">
-            <div class="stack tight"><span>读过的文档</span><span class="muted small">{{ featureOn(connOf('lark')!, "docs") ? "你最近一周打开过的飞书文档" : "先授权“飞书文档”" }}</span></div>
-            <span class="spacer" />
-            <UiCheckbox :model-value="connOf('lark')!.capture!.docs" switch size="sm" :disabled="!featureOn(connOf('lark')!, 'docs')" aria-label="采集读过的文档" @change="(v) => setCapture({ docs: v })" />
-          </div>
-          <LarkDocExclusions v-if="featureOn(connOf('lark')!, 'docs')" :disabled="!connOf('lark')!.capture!.docs" />
-        </div>
+        <LarkMemberCapture v-if="p.id === 'lark' && connOf('lark')?.capture" :capture="connOf('lark')!.capture!" :granted="connOf('lark')!.features.filter((f) => f.on && !f.paused).map((f) => f.id)" @change="setCapture" />
         <div v-if="connOf(p.id)?.sharing" class="stack tight capture">
           <strong class="small">共享给成员</strong>
           <p class="muted small">没连{{ p.label }}的成员可以用你的连接读稿子、发评论；{{ p.label }}里显示的是你的名字，评论末尾会注明是谁让发的，每次写都记审计。</p>
@@ -519,48 +473,7 @@ onMounted(() => Promise.all([load(), loadManaged(), loadConnections(), loadToken
       <AgentAccounts />
       <MyCloudLevels />
 
-      <!-- 助手替我做的事 (src/kernel/identity/member-assist.ts): what the owner turned on for me; the last two are mine to turn off. -->
-      <template v-if="assist && routine">
-        <h2 class="section-title">助手替我做的事</h2>
-        <p class="muted small sec-note">{{ ownerName }}给你开了哪些、现在能不能跑。推到飞书和每天的事项卡你可以自己关；例行推进和用谁的 AI 要花钱，只有{{ ownerName }}能开。</p>
-        <div class="card pad stack assist">
-          <div v-if="active('lines')" class="row wrap feature">
-            <div class="stack tight">
-              <span>{{ SWITCH_LABEL.routine }}<span class="badge" :class="routine.on ? (routine.ready ? 'accent' : 'warn') : ''">{{ routine.on ? (routine.ready ? "开着" : "开着，现在不跑") : "没开" }}</span></span>
-              <span class="muted small">{{ routineHint }}</span>
-            </div>
-          </div>
-          <div v-if="active('lines') && routine.on" class="stack tight small">
-            <span class="muted">用谁的 AI：{{ usesText(assist.effective.uses) }}</span>
-            <ul class="sources">
-              <li v-for="s in routine.sources ?? []" :key="s.use"><span :class="s.ok ? 'ok-text' : 'muted'">{{ s.ok ? "能用" : "用不了" }}</span> {{ s.label }}<template v-if="!s.ok && s.reason">：{{ s.reason }}</template></li>
-            </ul>
-          </div>
-          <div v-if="active('flows')" class="row wrap feature">
-            <div class="stack tight">
-              <span>{{ SWITCH_LABEL.flowReview }}<span class="badge" :class="assist.effective.flowReview ? 'accent' : ''">{{ assist.effective.flowReview ? "开着" : "没开" }}</span></span>
-              <span class="muted small">你事项上的流程走完或停下时，把写好的回顾发给你。{{ ownerName }}给你开的。</span>
-            </div>
-          </div>
-          <div class="row wrap feature">
-            <div class="stack tight">
-              <span>{{ SWITCH_LABEL.today }}</span>
-              <span class="muted small">{{ selfHint("today", assist, ownerName) }}</span>
-            </div>
-            <span class="spacer" />
-            <UiCheckbox :model-value="assist.today.on" switch size="sm" :disabled="assist.today.locked" aria-label="每天一张我的事项卡" @change="(v) => setSelf('today', v)" />
-          </div>
-          <div v-if="moduleOn('lark')" class="row wrap feature">
-            <div class="stack tight">
-              <span>{{ SWITCH_LABEL.push }}</span>
-              <span class="muted small">{{ selfHint("push", assist, ownerName) }}</span>
-            </div>
-            <span class="spacer" />
-            <UiCheckbox :model-value="assist.push.on" switch size="sm" :disabled="assist.push.locked" aria-label="助手自己发起的事项提醒推到我的飞书" @change="(v) => setSelf('push', v)" />
-          </div>
-          <MemberQuietHours v-if="active('lines')" :assist="assist" @update="(v) => (assist = v)" />
-        </div>
-      </template>
+      <MyAssistant />
 
       <MyDecisionPlan v-if="planEditor" />
 
@@ -629,6 +542,7 @@ onMounted(() => Promise.all([load(), loadManaged(), loadConnections(), loadToken
         <div v-for="sp in managed" :key="sp.id" class="card pad stack">
           <div class="row wrap">
             <strong>{{ sp.name }}</strong>
+            <router-link v-if="moduleOn('tracking')" :to="`/tracking/${encodeURIComponent(sp.id)}`" class="small">团队跟踪</router-link>
             <span class="spacer" />
             <UiCheckbox v-if="moduleOn('lark')" :model-value="!!sp.settings?.larkAccess" size="sm" @change="(v) => setLarkAccess(sp.id, v)">飞书文档按各人的飞书权限显示</UiCheckbox>
           </div>
@@ -763,30 +677,6 @@ onMounted(() => Promise.all([load(), loadManaged(), loadConnections(), loadToken
   padding-top: 6px;
   gap: 8px;
   min-width: 0;
-}
-/* 助手替我做的事: the note under the heading, and each item as a row like a connection's features. */
-.sec-note {
-  margin: -4px 0 0;
-  max-width: 62ch;
-}
-.assist > .feature:first-child {
-  border-top: 0;
-  padding-top: 0;
-}
-.assist .badge {
-  margin-left: 8px;
-}
-.sources {
-  margin: 0;
-  padding: 0;
-  list-style: none;
-  display: grid;
-  gap: 2px;
-  min-width: 0;
-  overflow-wrap: anywhere;
-}
-.ok-text {
-  color: var(--ok);
 }
 .input {
   flex: 1;

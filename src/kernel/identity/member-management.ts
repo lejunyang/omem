@@ -65,6 +65,9 @@ export function requireMemberSpaceGrant(app: App, actor: string, space: string, 
   const access = capabilityAccess(app, actor);
   for (const s of access.spaces.filter(s => s.id === space || s.parent_id === space)) {
     for (const perm of r.permissions) {
+      // The built-in 编辑 and 管理 carry 交办编码: whoever manages the space hands them out as before, an
+      // administrator too, who does not hold it. A custom role that lists it takes someone who does.
+      if (perm === "code.delegate" && r.builtin) continue;
       if (!can(app, actor, perm as SpacePerm, s.id) || legacyCapabilities[perm]?.some(c => !access.source(c, s.id)))
         throw new HttpError(403, `不能在空间 ${s.id} 授予自己没有的权限：${perm}`);
     }

@@ -4,9 +4,9 @@ import { answerAsk } from "../../../kernel/asks/asks.ts";
 import type { GroupAnswer } from "../../../kernel/channels/reply-claims.ts";
 import { DAY, progressQuestions } from "./team-line-results.ts";
 
-/** 引用可以逐件作答。沿话题接话只取本人第一次发言，同一条群消息里的几件共享这一次机会。 */
+/** 引用可以逐件作答，到提问作废为止（team-line-ask.ts，满 2 个工作日，遇上长假会久一些）。沿话题接话只取本人第一次发言，同一条群消息里的几件共享这一次机会。 */
 export async function answerTeamLineReply(app: App, reply: GroupAnswer) {
-  const questions = progressQuestions(app, reply.at - 3 * DAY + 1, reply.at + 1, reply.userId)
+  const questions = progressQuestions(app, reply.at - 30 * DAY, reply.at + 1, reply.userId)
     .filter(({ context: c }) => c.teamLineId && c.group?.chatId === reply.chatId);
   const quoted = questions.find(q => q.context.group!.messageId === reply.parentId);
   const match = quoted ?? questions.find(({ context: { group }, created_at }) =>

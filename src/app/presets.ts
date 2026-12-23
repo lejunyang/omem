@@ -10,7 +10,7 @@ import { moduleList } from "./module-list.ts";
 
 const moduleIds = [
   "skills", "memory", "wiki", "work", "learn", "insights", "improve", "profiles", "studies", "designs",
-  "mocks", "uidesign", "metrics", "items", "lines", "flows", "rules", "mentions", "situations", "coding", "intake", "supervise", "emulator", "queries",
+  "mocks", "uidesign", "metrics", "items", "lines", "tracking", "flows", "rules", "mentions", "situations", "coding", "intake", "supervise", "emulator", "queries",
 ] as const;
 const contextIds = [
   "sources", "chats", "people", "pages", "memory", "definitions", "metrics", "search", "items", "lines",
@@ -60,7 +60,7 @@ export const presets = [
   },
   {
     id: "team-development", label: "团队研发",
-    modules: [...workModules, "flows", "coding", "designs", "emulator"],
+    modules: [...workModules, "tracking", "flows", "coding", "designs", "emulator"],
     context: [...workContext, "requirements", "flows", "repo-lessons"],
     // 巡检也能触发回复复盘；只把它的定时行关掉不够。不改回复授权或旧记录。
     settings: { replies: { outcome: { review: { enabled: false } } } },

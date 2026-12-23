@@ -2,7 +2,6 @@ import type { App } from "../../../core/app.ts";
 import { one, run } from "../../../core/db.ts";
 import { getSpace } from "../../../core/spaces.ts";
 import { accessibleSpaces, OWNER, personalSpaceId, userName } from "../../../core/users.ts";
-import { can } from "../../identity/permissions.ts";
 import { trimTools } from "../../identity/tools.ts";
 import { HttpError, newId, now, truncate } from "../../../core/util.ts";
 import { DECISION_PLAN_TOOLS, ROLE_TOOLS, TOOL_GROUPS, WORK_BOARD_TOOLS } from "../../../agents/tool-help.ts";
@@ -109,10 +108,6 @@ export function peerToolContext(app: App, scope: PeerAgentScope, runId: string |
   const tools = peerToolNames({ readOnly: scope.readOnly });
   trimTools(app, userId, tools, { spaces });
   dropUnavailable(app, userId, tools);
-  if (userId !== OWNER) {
-    // Being the coder or reviewer of a delegation is for those who may delegate code.
-    if (!can(app, userId, "code.delegate")) for (const t of PEER_REVIEW_TOOLS) tools.delete(t);
-  }
   return {
     app,
     runId,

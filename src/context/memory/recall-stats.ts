@@ -3,6 +3,7 @@ import type { App } from "../../core/app.ts";
 import { upkeepRoles } from "../../core/config.ts";
 import { all, one, run } from "../../core/db.ts";
 import { now } from "../../core/util.ts";
+import { privateFilter } from "../../kernel/identity/visibility/private.ts";
 
 /**
  * Recall accounting for memories: every time a memory is put in front of an agent it is logged,
@@ -123,10 +124,15 @@ export type MemoryRecallRow = {
 };
 
 /** Per memory, counting runs that answer or act only. "never" leaves preferences out (a conversation always carries them). */
-export function memoriesWithRecall(app: App, opts: { spaceId?: string; sort?: "recalls" | "never" | "unused" | "recent"; limit?: number } = {}): MemoryRecallRow[] {
+export function memoriesWithRecall(app: App, opts: { viewer?: string; spaceId?: string; sort?: "recalls" | "never" | "unused" | "recent"; limit?: number } = {}): MemoryRecallRow[] {
   const limit = Math.min(opts.limit ?? 500, 2000);
   const where: string[] = ["m.status = 'active'"];
   const params: (string | number)[] = [];
+  if (opts.viewer) {
+    const own = privateFilter(app, opts.viewer, "m");
+    where.push(own.sql);
+    params.push(...own.params);
+  }
   if (opts.spaceId) where.push("m.space_id = ?"), params.push(opts.spaceId);
   if (opts.sort === "never") where.push("m.kind != 'preference'");
   const order =

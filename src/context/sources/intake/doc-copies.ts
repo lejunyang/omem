@@ -2,6 +2,7 @@ import type { App } from "../../../core/app.ts";
 import { all, one, run } from "../../../core/db.ts";
 import { now } from "../../../core/util.ts";
 import { activePeople, copiesOf, digested, revisionOf } from "./chat-copies.ts";
+import { privatelyHeld } from "../../../kernel/identity/visibility/private.ts";
 
 /**
  * A document several people here keep a copy of (each in their own space, or one in a team space and
@@ -41,7 +42,7 @@ export type DocPlan = { key: string; version: string; read: boolean; by?: string
 export function planDocRead(app: App, sourceId: string, claim?: string): DocPlan | null {
   const k = readOnceKey(app, sourceId);
   if (!k) return null;
-  const copies = copiesOf(app, k.key);
+  const copies = copiesOf(app, k.key).filter((c) => !c.private);
   if (copies.length < 2 || !copies.some((c) => c.id === sourceId)) return null;
   const plan = (read: boolean, by?: string): DocPlan => ({ ...k, read, ...(by ? { by } : {}) });
   const row = one<{ source_id: string; run_id: string | null }>(app.db, "select source_id, run_id from source_reads where origin_key = ? and version = ?", k.key, k.version);
@@ -84,7 +85,7 @@ export function docPeople(app: App, originKey: string): string[] {
 /** Who a 整理 reading this document reads for, when someone here other than `reader` can read it; null otherwise. */
 export function docReadFor(app: App, sourceId: string, reader: string): { key: string; people: string[] } | null {
   const k = readOnceKey(app, sourceId);
-  if (!k) return null;
+  if (!k || privatelyHeld(app, "source", [sourceId]).size) return null;
   const people = docPeople(app, k.key);
   return people.some((p) => p !== reader) ? { key: k.key, people } : null;
 }

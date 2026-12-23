@@ -50,13 +50,13 @@ export type Line = {
 export type Focus = { types: string[]; words: string[]; note: string };
 /** The reader's place on a shared line: their role, what they care about, and the line's word on what is theirs. */
 export type LineYou = { role: string; part: string | null; partAt: string | null; focus: Focus; owner: boolean; muted: boolean };
-export type LinePerson = { userId: string; name: string; role: string; focus: Focus; addedBy: string; addedAt: string; muted: boolean; part: string | null; partAt: string | null; owner: boolean };
+export type LinePerson = { userId: string; name: string; role: string; focus: Focus; addedBy: string; addedAt: string; muted: boolean; part: string | null; partAt: string | null; owner: boolean; steward: boolean };
 /** An item put on a shared line (src/context/items/members/shared-lines.ts): hung under it, moved into its space, or only noted (linked) as theirs too. */
 export type LineJoin = { id: string; itemId: string | null; userId: string; name: string; mode: "hung" | "moved" | "linked"; basis: string; auto: boolean; at: string; title: string | null; mine: boolean };
 /** A line's people on its page (GET /api/work/:id `people`). */
 export type LinePeople = {
   list: LinePerson[];
-  can: { manage: boolean; join: boolean; owner: boolean };
+  can: { manage: boolean; steward: boolean; join: boolean; owner: boolean };
   eligible: { id: string; name: string }[];
   joins: LineJoin[];
 };

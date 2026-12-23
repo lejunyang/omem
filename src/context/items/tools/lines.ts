@@ -21,7 +21,7 @@ export function registerWorkLineTools() {
 
   def({
     name: "read_line_overview",
-    description: "读共同的线的近况。按人统计未结、卡住、等人、临期或逾期和本周关闭的事项，列出谁在等谁、最近进展时间和缺少会话的事项。只统计本次能读的事项。",
+    description: "读共同的线的近况。按人统计未结、卡住、等人、临期或逾期和本周关闭的事项，列出谁在等谁、最近进展时间和缺少会话的事项。按人的数包括这条线所在空间里挂着的全部事项，明细只列本次能读的。",
     schema: z.object({
       line: z.string().trim().min(1).describe("共同的线的事项 id"),
       stallDays: z.number().int().positive().optional().describe("超过多少天没进展算卡住，不填用设置里的天数（默认 5 天）"),
@@ -38,6 +38,7 @@ export function registerWorkLineTools() {
         `「${truncate(line.title, 120)}」${line.id}（空间 ${line.spaceId}，主人 ${names.get(line.ownerId)}）截至 ${stamp(view.generatedAt)}`,
         "成员｜未结｜卡住｜等人｜3 天内到期或已过期｜本周关闭",
         ...people.map(p => [p.name, p.open, p.stalled, p.waiting, p.dueSoon, p.closedThisWeek].join("｜")),
+        ...(view.hidden ? [`（其中 ${view.hidden} 件没结的这次读不到内容，下面不列）`] : []),
       ].join("\n");
       for (const item of view.items) {
         const waiting = item.blockedBy ? names.get(item.blockedBy) : item.waitingOn;
@@ -57,7 +58,7 @@ export function registerWorkLineTools() {
 
   def({
     name: "line_people",
-    description: "共同的线（共享空间里的顶层工作线，几个人一起跟）的跟进人：list 看谁在跟、各自的角色和关注点（关注哪些变化）；set 把人加上去或改他的角色、关注点（只能加在这个空间里有“看工作线”的人；改别人只有线的主人和本人能做，跟进人自己能改自己的、muted 只能自己设）；remove 把人移走（自己退出，或主人、本人移走别人；主人移不走）。共享空间里还没人跟的线，set 第一个人后就成了共同的线，主人自动在上面。每个人只收到他关注点内的变化，主人收到全部。在对话里本人或同事说“小林也在跟这条线、他只关心提测和缺陷”这类话时用。",
+    description: "共同的线（共享空间里的顶层工作线，几个人一起跟）的跟进人：list 看谁在跟、各自的角色和关注点（关注哪些变化）；set 把人加上去或改他的角色、关注点（只能加在这个空间里有“看工作线”的人；改别人只有线的主人、代理负责人和本人能做，跟进人自己能改自己的、muted 只能自己设）；remove 把人移走（自己退出，或主人、本人移走别人；主人移不走）。共享空间里还没人跟的线，set 第一个人后就成了共同的线，主人自动在上面。每个人只收到他关注点内的变化，主人收到全部。在对话里本人或同事说“小林也在跟这条线、他只关心提测和缺陷”这类话时用。",
     write: true,
     schema: z.object({
       line: z.string().trim().min(1).describe("工作线的事项 id"),
@@ -88,8 +89,8 @@ export function registerWorkLineTools() {
       if (named.length > 1) throw new HttpError(409, `叫“${wanted}”的有 ${named.length} 位，请用 user_id`);
       const target = !wanted ? actor : (findUser(ctx.app, wanted)?.id ?? named[0]?.id ?? (wanted === OWNER ? OWNER : null));
       if (!target) throw new HttpError(404, `omem 里没有“${wanted}”这个人：只能加用 omem 的人`);
-      const manages = people.managesLine(line, actor);
-      if (target !== actor && !manages) throw new HttpError(403, "只有这条线的主人和本人能加、改或移走别人；你只能改自己的");
+      const manages = people.managesLine(ctx.app, line, actor);
+      if (target !== actor && !manages) throw new HttpError(403, "只有这条线的主人和本人能加、改或移走别人（代理负责人也可以）；你只能改自己的");
       if (a.action === "remove") {
         if (!people.personOn(ctx.app, line.id, target)) throw new HttpError(404, `${nameForOthers(ctx.app, target)}不在这条线上`);
         people.removePerson(ctx.app, line.id, target, actor);

@@ -46,7 +46,7 @@ export function levelCandidates(app: App, limit = app.config.quality.audit.level
       s.id key, 'source' type, coalesce(s.attention, 'normal') level, coalesce(s.attention_at, '') writtenAt,
       s.attention_reason reason, s.attention_run runId, coalesce(r.kind, 'level') pipeline, coalesce(r.ai, '') ai, 1 sources
       from sources s left join runs r on r.id = s.attention_run
-      where s.attention_by = 'agent' and s.deleted_at is null
+      where s.attention_by = 'agent' and s.deleted_at is null and s.visibility <> 'private'
         and not exists(select 1 from quality_audits a where a.category = 'level' and a.space_id = s.space_id
           and a.target = 'level-source:' || s.id and a.written_at = coalesce(s.attention_at, ''))
       order by (s.attention in ('ignore','reference')) desc, s.attention_at desc, s.space_id, s.id limit ? offset ?`, size, offset);

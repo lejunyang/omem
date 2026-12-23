@@ -2,6 +2,7 @@
 import { computed, onBeforeUnmount, ref, watch } from "vue";
 import { del, get, post, put } from "../../../api";
 import Icon from "../../../ui/Icon.vue";
+import RangeChoice from "../../../ui/RangeChoice.vue";
 import Skeleton from "../../../ui/Skeleton.vue";
 import UiSelect from "../../../ui/UiSelect.vue";
 import WikiAttention from "../components/WikiAttention.vue";
@@ -250,6 +251,7 @@ const spaceName = computed(() => state.spaces.find((s) => s.id === space.value)?
         <h1 class="title">{{ page.meta.title }}</h1>
         <p v-if="page.meta.summary" class="lead">{{ page.meta.summary }}</p>
         <AsksEditor :key="page.slug" class="page-asks" :asks="page.meta.asks ?? []" :title="page.meta.title" :limit="ASK_LIMIT.page" :editable="canWrite" :save="saveAsks" />
+        <RangeChoice class="page-asks" kind="page" :id="page.id" :space-id="page.spaceId" :visibility="page.meta.visibility" @changed="page.meta.visibility = $event ? 'private' : undefined" />
         <div class="meta row wrap">
           <span v-if="page.meta.kind" class="badge kind-badge" :title="kindOf(page.meta.kind)?.describe ?? `类型 ${page.meta.kind}（提供它的插件停用了）`">{{ kindLabel(page.meta.kind) }}</span>
           <span class="muted small">更新于 {{ page.meta.updated ?? fmtTime(page.updatedAt, false) }}</span>
