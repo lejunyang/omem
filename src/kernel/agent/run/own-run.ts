@@ -158,12 +158,14 @@ function planRun(app: App, profile: AgentProfile | undefined, cwd: string, readO
   const declared = credentialStatePaths(app);
   // The existing lending executor works in a host-created empty directory and receives only this declaration.
   const grantDirs = (context.credentialState?.state ?? []).map(rel => canonical(join(home, rel))).filter(path => declared.includes(path));
+  // Not covered either: on HOME's layer a cover is an empty file, which the command takes for a login.
+  const absent: string[] = [];
   const grantFiles = (context.credentialState?.stateFiles ?? []).flatMap(rel => {
     const path = join(home, rel);
     if (canonical(path) !== path) throw new Error("凭据状态文件不能通过符号链接挂载");
     if (!declared.includes(path)) return [];
     const info = lstatSync(path, { throwIfNoEntry: false });
-    if (!info) return []; // Optional login: keep the missing name masked, never mkdir it or grant its parent.
+    if (!info) { absent.push(path); return []; } // Optional login: never mkdir it or grant its parent.
     if (!info.isFile()) throw new Error("凭据状态文件需要普通文件");
     return [path];
   });
@@ -172,7 +174,7 @@ function planRun(app: App, profile: AgentProfile | undefined, cwd: string, readO
   const env = { ...process.env, ...profile?.env, ...context.env };
   const login = normalizeSandbox({ ...settings, writable: [], hidden: [...(settings.loginPaths ?? defaultLoginPaths),
     ...environmentLoginPaths(env)] }, home, data).hidden;
-  const masked = credentialMaskPlan({ login: [...login, ...(context.logins ?? [])], declared, granted: grant, unique: true });
+  const masked = credentialMaskPlan({ login: [...login, ...(context.logins ?? [])], declared, granted: [...grant, ...absent], unique: true });
   const checked = normalizeSandbox({ ...config, writable: state }, home, data);
   for (const dir of checked.writable) checkStateDirectory(dir);
   // A keyed Codex / Claude Code points its config directory into the data directory, which the
