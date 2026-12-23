@@ -74,6 +74,8 @@ export type CommandDescription = {
   label?: string;
   why?: string;
 };
+/** A part of the command's tree that has queries: `subcommand` is where it starts ("log", "user get"). */
+export type CommandQueries = { subcommand: string; label?: string; count?: number };
 export type CommandJudgeCall = {
   command: string; argv: readonly string[]; cwd: string; member: string; runId: string | null;
   /** The host's current reading of the operation, including any owner fact. */
@@ -128,6 +130,12 @@ export type CredentialCommand = {
   /** Classify the full invocation in the owner's read-only context, within 3 seconds. */
   describe?(call: CommandJudgeCall, ctx: CredentialContext): Promise<CommandDescription | null> | CommandDescription | null;
   readOnly?: CommandMatch[];
+  /**
+   * Optional (hosts with `supportsCommandQueries`): the subcommand groups that have queries, offered to the
+   * owner when picking what an Agent profile's guests may run. Only a list to pick from: each call is still
+   * judged by `readOnly` and `describe`. Called when that page opens, within 15 seconds.
+   */
+  queries?(): Promise<CommandQueries[]> | CommandQueries[];
   /** Optional rules for replaying this command during an evaluation. */
   replay?: {
     /** Flag spellings (e.g. "--limit", "-o") ignored when comparing with a recording. */
@@ -294,6 +302,8 @@ export type CredentialApi = {
   supportsMemberInstallView?: true;
   /** Older hosts omit this flag: they reject a command's `describe` and a verdict's `askEffect`. */
   supportsCommandDescribe?: true;
+  /** Older hosts omit this flag: they reject a command's `queries`. */
+  supportsCommandQueries?: true;
   supportsDownloads?: true;
   /** Older hosts omit this flag: they reject `credential` in an outcome rule and ignore it in an outcome verdict. */
   supportsOutcomeCredential?: true;

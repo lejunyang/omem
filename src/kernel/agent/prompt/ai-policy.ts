@@ -132,7 +132,8 @@ export function policyScope(app: Pick<App, "config">, kind?: string, role?: stri
   }));
   return {
     classId, use, groups, members,
-    order: rule?.order ?? (classId === "coding" || classId === "review" ? "fixed" : "choose"),
+    // A profile that lists single AIs has already put them in order; only groups are weighed against the task.
+    order: spec?.ai?.use?.length && use.every(ref => ref.startsWith("ai:")) ? "fixed" : rule?.order ?? (classId === "coding" || classId === "review" ? "fixed" : "choose"),
     strict: spec?.ai?.strict ?? rule?.strict ?? false,
     said: rule?.said.map(s => s.text) ?? [],
     deny: [

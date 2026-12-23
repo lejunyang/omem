@@ -69,7 +69,7 @@ export const ownerControls: Record<string, string[]> = {
     "PUT /api/agent-accounts/:backend/policy",
     "DELETE /api/agent-accounts/:user/:backend",
   ],
-  "credentials": ["GET /api/credentials/all", "DELETE /api/credentials/:user/:kind"],
+  "credentials": ["GET /api/credentials/all", "GET /api/credentials/queries", "DELETE /api/credentials/:user/:kind"],
   "agents.members": [
     "GET /api/agent-accounts/members",
     "PUT /api/agent-accounts/members",

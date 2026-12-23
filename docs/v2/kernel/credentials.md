@@ -93,6 +93,7 @@ api.credential({
         if (area !== "project" || !action) return null;
         return { op: `project.${action}`, effect: "unknown", lendable: !call.argv.includes("--input") };
       },
+      queries() { return [{ subcommand: "log", label: "查日志", count: 12 }]; },   // 可选（宿主有 supportsCommandQueries 时）：哪些子命令组能查询，供本人在访客档案里选；只是选项，每次调用仍逐条判定
       // describe 无有效结果时仍可用旧的 readOnlyCall(call, ctx) 判定未列出的只读调用。
       resource: [{ match: { subcommand: ["db", "query"] }, key: "db:{option.instance}" }], // 这次调用碰的是哪个资源
       outcome?(call, ctx) { … },   // 可选，插件自己的代码判断这次执行为什么失败，见“命令结果识别”；和 outcomes 都有答案时以它为准

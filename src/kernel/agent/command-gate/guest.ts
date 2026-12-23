@@ -13,6 +13,7 @@ import { digest, executableName, type Operation, type OperationWho } from "../co
 import { selectReadLogin } from "../credentials/credential-access.ts";
 import { credentialCommand } from "../credentials/credential-outcome.ts";
 import { availableLogin } from "../credentials/credentials.ts";
+import { matchesGuestArgs } from "../prompt/guest-policy.ts";
 import { requireGuestSpec } from "../prompt/specs.ts";
 import { addRunEvent, getRun } from "../run/runs.ts";
 import { commandPolicy } from "./policy.ts";
@@ -22,6 +23,7 @@ import { contextOf, createPreAsk, cwdKey, latestPre, markPre, usePreCommand, wai
 type Guest = ReturnType<typeof guestRun>;
 type Command = Extract<Operation, { kind: "command" }>;
 const unavailable = "访客模式下这条命令不可用";
+const queriesOnly = "这份访客档案只放行查询，这条命令是写操作，或判不出是不是只读";
 const waiting = "这次没有执行，请告诉访客要等有权限的同事处理。";
 
 function guestRun(app: App, who: OperationWho) {
@@ -45,33 +47,19 @@ function result(g: Guest, op: Command, decision: "allow" | "deny", reason: strin
   return askId ? { decision, holder } : { decision, holder, guestLoan: reason };
 }
 
-export function matchesGuestArgs(argv: readonly string[], prefix?: readonly string[], lead?: readonly string[]) {
-  if (!prefix) return true;
-  let start = 0;
-  while (lead && argv[start]?.startsWith("-")) {
-    const arg = argv[start++], eq = arg.indexOf("=");
-    if (eq >= 0) {
-      if (!lead.includes(arg.slice(0, eq + 1)) || eq === arg.length - 1) return false;
-    } else if (!lead.includes(arg)) {
-      if (!lead.includes(arg + "=") || !argv[start] || argv[start].startsWith("-")) return false;
-      start++;
-    }
-  }
-  return prefix.every((word, i) => argv[start + i] === word);
-}
-
 /** Both a direct command and an advance request need a plugin declaration for this invocation. */
 async function review(g: Guest, op: Command) {
   const { app, guest, who, runId } = g;
   const command = executableName(op.executable), argv = op.argv;
   const entry = credentialCommand(command, argv);
-  if (!entry || !argv || !op.cwd || !guest.allow?.some(a => executableName(a.command) === command &&
-    matchesGuestArgs(argv, a.prefix, a.lead))) return { denied: unavailable };
+  const allowed = argv ? guest.allow?.filter(a => executableName(a.command) === command && matchesGuestArgs(argv, a)) : undefined;
+  if (!entry || !argv || !op.cwd || !allowed?.length) return { denied: unavailable };
   const call = { command, argv, cwd: op.cwd, member: who.member, runId };
   const description = await describeCall(app, entry, call);
   const policy = await commandPolicy(app, op, who, description);
   if (policy.action === "deny") return { denied: policy.plugin ? "凭据插件拒绝了这条命令" : "操作规则拒绝了这条命令" };
   const { read } = await credentialReadOnly(app, entry, call, description);
+  if (!read && allowed.every(a => a.readOnly)) return { denied: queriesOnly };
   return { op: { kind: "command" as const, executable: command, argv, cwd: op.cwd }, description, read,
     kind: entry.method.kind, waitSeconds: policy.rule?.approval?.waitSeconds ?? 90, reason: policy.reason };
 }
