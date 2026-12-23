@@ -99,6 +99,10 @@ export type CredentialCommand = {
    * `demo-cli tickets …` for one login, the rest of `demo-cli` for another; the longest prefix wins.
    */
   subcommand?: string[];
+  /** Per member command: source under this trusted plugin's private cacheDir, target beneath a declared state directory.
+   * Publish only immutable installation artifacts. Never put login or runtime data in the shared cache.
+   * The invoking member's HOME and argv are untrusted inputs; they cannot authorize programs or sources. */
+  memberInstallView?(ctx: { cacheDir: string; memberHome: string; argv: readonly string[] }): readonly { source: string; target: string }[];
   /** Install directories mounted read-only into members' sandboxes (`~` is this machine's HOME). */
   install?: string[];
   /** State directories it writes, relative to HOME. omem creates them in a member's account HOME. */
@@ -282,6 +286,7 @@ export type CredentialApi = {
   supportsMemberModelSources?: true;
   supportsMemberCommandEnv?: true;
   supportsOwnerCommandEnv?: true;
+  supportsMemberInstallView?: true;
   /** Older hosts omit this flag: they reject a command's `describe` and a verdict's `askEffect`. */
   supportsCommandDescribe?: true;
   supportsDownloads?: true;

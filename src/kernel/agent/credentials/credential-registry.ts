@@ -54,6 +54,7 @@ const providesSchema = z.object({
     state: z.array(z.string().min(1).max(1024)).max(32).default([]),
     stateFiles: z.array(z.string().min(1).max(1024)).max(32).default([]),
     loginEnv: loginEnvSchema.optional(),
+    memberInstallView: z.custom<NonNullable<CredentialCommand["memberInstallView"]>>(v => typeof v === "function").optional(),
     ownerCommandEnv: z.custom<NonNullable<CredentialCommand["ownerCommandEnv"]>>(v => typeof v === "function").optional(),
     memberCommandEnv: z.custom<NonNullable<CredentialCommand["memberCommandEnv"]>>(v => typeof v === "function").optional(),
     describe: z.custom<NonNullable<CredentialCommand["describe"]>>(v => typeof v === "function").optional(),

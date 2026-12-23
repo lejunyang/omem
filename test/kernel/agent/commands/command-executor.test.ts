@@ -393,16 +393,25 @@ it.skipIf(!support.ok)("成员借用本人 AI 登录的沙箱运行：插件登�
   const profile = agentProfileSchema.parse({ id: "fixture", transport: "acp", command: "/bin/sh",
     account: { dirs: [".backend"], owns: [".backend"], env: { SAMPLE_TOKEN: "{home}/.fixture/token" } } });
   app.config.agents.profiles = [profile];
-  const sample = { name: "samplecli", state: [".fixture"], loginEnv: ["SAMPLE_TOKEN"] };
+  const sample = { name: "samplecli", state: [".fixture"], loginEnv: ["SAMPLE_TOKEN"],
+    memberInstallView({ cacheDir }: { cacheDir: string }) {
+      const current = join(cacheDir, "v1");
+      mkdirSync(current, { recursive: true });
+      writeFileSync(join(current, "catalog"), "new");
+      return [{ source: "v1/catalog", target: ".fixture/catalog" }];
+    } };
   const unregister = registerCredential("fixture", { id: "sample", name: "示例", login: async () => ({ user: "example" }),
     provides: { backends: [profile.id], commands: [sample] } }, undefined, app);
   createUser(app, { id: "member", name: "示例成员", role: "member" });
   const member = ensureAccountHome(app, "member");
   mkdirSync(join(member, ".fixture"), { recursive: true });
   writeFileSync(join(member, ".fixture", "login"), "member");
+  writeFileSync(join(member, ".fixture", "catalog"), "old");
   run(app.db, "insert into credential_holds(user_id,kind,state,sharing) values('member','fixture:sample','logged-in','{\"scope\":\"self\"}')");
   writeFileSync(join(bin, "samplecli"), `#!/bin/sh -e
 test "$SAMPLE_TOKEN" = "$HOME/.fixture/token"
+test "$(cat "$HOME/.fixture/catalog")" = new
+if (printf bad > "$HOME/.fixture/catalog") 2>/dev/null; then exit 19; fi
 cat "$HOME/.fixture/login"; printf " "
 cat "$2"; printf " "
 read line; printf "%s" "$line"
@@ -426,6 +435,7 @@ read line; printf "%s" "$line"
     const result = await invoke();
     expect(result.code, result.stderr).toBe(0);
     expect(result.stdout).toBe("member patch-body stdin-body");
+    expect(readFileSync(join(member, ".fixture", "catalog"), "utf8")).toBe("old");
     const audit = app.db.prepare("select actor, detail from audit_events where action='command.execute' and target='samplecli'").all() as { actor: string; detail: string }[];
     expect(audit).toHaveLength(1);
     expect(audit[0].actor).toBe("member");
