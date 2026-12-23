@@ -57,6 +57,9 @@ export const promotable = (s: { kind: string; meta?: Record<string, unknown> | n
 export const judgedForTeam = (app: App, userId: string, s: { kind: string; meta?: Record<string, unknown> | null }) =>
   s.meta?.captureScope === "shared" ? homingOpen(app, userId) && (s.kind !== "doc" || promotable(s)) : promotable(s) && memberHomingOn(app, userId);
 
+/** Told with the materials rather than in the role: a one-to-one stays where it is unless its owner said it may be shared. */
+export const shareableNote = (list: { shareable?: true }[]) => (list.some((c) => c.shareable) ? "；带 shareable 的，它的主人说了这份可以共享，一对一私聊也按内容判断归属，看不出属于哪个空间的照旧留下" : "");
+
 /** The member asked for their filed documents to be read in full only by those Feishu lets view them. */
 export const memberHomingByAccess = (app: App, userId: string) => findUser(app, userId)?.settings.larkDocs?.teamHomingByAccess === true;
 

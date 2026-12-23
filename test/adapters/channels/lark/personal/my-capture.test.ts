@@ -132,7 +132,9 @@ it("私聊设“可以共享”：参与归队判断，归过去以后接着往�
   expect(sourceRoute(app, id)).toMatchObject({ mode: "fallback", pending: 1 });
   run(app.db, "delete from runs");
   const reading = createRun(app, { kind: "ingest", userId: "ann", spaceId: "personal-ann", title: "整理", input: { sourceIds: [id] } });
-  expect((await startJudging(app, reading.id, "personal-ann", [id], {})).candidates).toMatchObject([{ id, shareable: true, member: "小安", allowed: ["project-a"] }]);
+  const judging = await startJudging(app, reading.id, "personal-ann", [id], {});
+  expect(judging.candidates).toMatchObject([{ id, shareable: true, member: "小安", allowed: ["project-a"] }]);
+  expect(judging.section).toContain("一对一私聊也按内容判断归属");
   const r = createRun(app, { kind: "archive", userId: "ann", spaceId: "personal-ann", title: "判断材料归属", input: { sourceIds: [id] } });
   const filed = await callTool({ ...ctx("ann"), runId: r.id, actor: "agent", role: "archivist" }, "classify_source", { source_id: id, hash, space: "project-a", reason: "讲的是项目 A", verdict: "business" });
   expect(filed.isError, filed.text).toBe(false);
