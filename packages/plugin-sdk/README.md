@@ -29,6 +29,21 @@ server. Plugins in omem's data directory need not install this package: omem ser
 
 The plugin format: [docs/v2/plugins.md](https://github.com/lejunyang/omem/blob/main/docs/v2/plugins.md).
 
+## 写给人看的内容
+
+工具会写评论、消息或文档时，登记哪个参数是正文，omem 在写出去之前按这次运行选的模板查一遍（第一句说没说结论、对方看不看得懂），没过就请 Agent 改一次再写：
+
+```ts
+api.tool({ name: "shop_comment", description: "评论一张工单", write: true,
+  schema: api.z.object({ ticket: api.z.string(), comment: api.z.string() }),
+  writes: { kind: "message", label: "工单评论", field: "comment", target: "ticket" },
+  handler: async (ctx, a) => { /* 照常写，不用自己检查 */ return "已评论"; } });
+```
+
+- `kind`：`message` 跟着这次运行选的消息模板；`document` 只在选了文档模板、或设置里给这条途径指定了模板时查。
+- `label` 不超过 20 字，给设置和记录用。`field`、`target` 是 `schema` 里的参数名；`target` 说明写到哪里，改好以后的那一次按它认，不写就当都写到一处。
+- 途径的 id 是 `<插件 id>:<工具名>`，在设置 `answers.outputs` 里能单独关掉。隔离运行和进程内运行都支持。
+
 ## 设备来源
 
 设备池可以接到 omem 的远程页。在 `plugin.yaml` 声明 `permissions: { deviceProvider: true }`，再在服务端调用 `api.deviceProvider(def)`。`DeviceProvider`、`DeviceOffer` 和 `DeviceLease` 从 `@omem-ai/plugin-sdk/server` 导入类型。隔离运行和进程内运行都支持。

@@ -278,6 +278,7 @@ export async function boot(home?: string, opts: BootOptions = {}) {
       void import("./context/search/search-log.ts").then((m) => m.pruneSearchLog(app)).catch((e) => console.warn("[omem] 清理检索记录失败：", (e as Error).message));
       void import("./loops/chat/pair/pair-notes.ts").then(m => m.prunePairNotes(app)).catch(e => console.warn("[omem] 清理 Pair 记录失败：", (e as Error).message));
       void import("./kernel/identity/capture/rules.ts").then(m => m.pruneNotKept(app)).catch(e => console.warn("[omem] 清理没收下的记录失败：", (e as Error).message));
+      void import("./kernel/agent/answer/check/store.ts").then(m => m.pruneOutputChecks(app)).catch(e => console.warn("[omem] 清理输出检查记录失败：", (e as Error).message));
     }, 3600_000).unref();
     // The vector change log keeps its recent part (search/vectors.ts).
     setInterval(() => {

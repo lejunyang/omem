@@ -63,7 +63,7 @@ export const consumers: readonly ConsumerDeclaration[] = [
   {
     id: "chat.guest",
     roles: ["guest"],
-    runs: ["guest"],
+    runs: ["guest", "lark-guest-trial"],
     reads: [
       { kind: "sources", required: false }, { kind: "chats", required: false }, { kind: "pages", required: false },
       { kind: "definitions", required: false }, { kind: "memory", required: false }, { kind: "requirements", required: false },
@@ -148,13 +148,14 @@ export const consumers: readonly ConsumerDeclaration[] = [
     writes: [],
     files: ["pair/pair-double.ts"],
   },
-  // pair-scout.ts：补充回答由宿主交回原会话。
+  // pair-scout.ts：补充回答由宿主交回原会话；pair-rewrite.ts：改稿的两版以哪版为准，记在消息上。
   {
     id: "pair-followup",
     roles: [],
     runs: ["pair-followup"],
     reads: [{ kind: "chats", required: true }],
     writes: [{ kind: "chats", required: false }],
+    files: ["pair/pair-rewrite.ts"],
   },
   // browser-tabs-plan.ts：浏览器页和计划存运行；这两者不在十八种知识里。
   {

@@ -224,6 +224,12 @@ export type PluginTool<S extends z.ZodObject = z.ZodObject> = {
   description: string;
   schema: S;
   write?: boolean;
+  /**
+   * What it writes for people to read (docs/v2/kernel/output-check.md §2): looked over before the call runs, by the
+   * template picked for the run or in the settings for `<plugin id>:<tool name>`. `field`: the argument with the
+   * text; `target`: the argument saying where it goes, so the call that corrects one sent back is recognised.
+   */
+  writes?: { kind: "message" | "document"; label: string; field: string; target?: string };
   /** The plugin's page may call it too (as the owner, never another plugin's). */
   page?: boolean;
   /** Every call by an agent waits for the owner's OK (clicking, typing, anything done on a machine). */

@@ -22,6 +22,10 @@ function stamp(iso: string) {
   return new Date(iso).toLocaleString("zh-CN", { hour12: false, month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit" });
 }
 
+/** A reply rewritten once (loops/chat/pair/pair-rewrite.ts) counts once: the version set aside is one line saying which counts. */
+export const countedText = (m: Pick<ThreadMessage, "text" | "meta">) =>
+  typeof m.meta.replacedBy === "string" ? `（这条回答有两版，这一版不算数，以 msg:${m.meta.replacedBy} 那一版为准）` : m.text;
+
 export function renderMessages(msgs: ThreadMessage[], app?: App) {
   return msgs
     .map((m) => {
@@ -30,7 +34,7 @@ export function renderMessages(msgs: ThreadMessage[], app?: App) {
       // A handed-back run_agent report keeps only the report as its text; its instructions are in the meta.
       const handedBy = handedReportAgent(m.meta);
       const handedNote = handedBy ? (m.meta.wake as { note?: string }).note : undefined;
-      const text = handedNote ? `${handedNote}\n\n${m.text}` : m.text;
+      const text = handedNote ? `${handedNote}\n\n${m.text}` : countedText(m);
       const who = report
         ? `${report.agent}（交办给它的 Agent，第 ${report.round} 轮${report.status === "done" ? "报告" : "失败"}）`
         : m.meta.codeResult ? "编码交办（结果记录）"

@@ -44,8 +44,18 @@ export const pairDoubleSchema = z.object({
   members: z.boolean().default(false),
 });
 export type PairDoubleSettings = z.infer<typeof pairDoubleSchema>;
-export function pairPreset(scout: boolean, check: boolean, watch = false, double = false) {
-  if (watch || double) return "custom" as const;
+/** 改稿：回答没做到这一轮的写法时再写一版。`both` 两版都发，`final` 只发最终那一版。 */
+export const pairRewriteSchema = z.object({
+  enabled: z.boolean().default(false),
+  show: z.enum(["both", "final"]).default("both"),
+  /** 重写最多等这么久，到点用原来的。 */
+  waitSeconds: z.number().int().min(10).max(600).default(45),
+  channels: z.array(z.enum(["web", "lark-p2p", "lark-group"])).default(["web", "lark-p2p"]),
+  members: z.boolean().default(false),
+});
+export type PairRewriteSettings = z.infer<typeof pairRewriteSchema>;
+export function pairPreset(scout: boolean, check: boolean, watch = false, double = false, rewrite = false) {
+  if (watch || double || rewrite) return "custom" as const;
   return check ? scout ? "steady" as const : "custom" as const : scout ? "frugal" as const : "off" as const;
 }
 export const pairingSchema = z.object({
@@ -54,17 +64,26 @@ export const pairingSchema = z.object({
   check: pairCheckSchema.default(() => pairCheckSchema.parse({})),
   watch: pairWatchSchema.default(() => pairWatchSchema.parse({})),
   double: pairDoubleSchema.default(() => pairDoubleSchema.parse({})),
+  rewrite: pairRewriteSchema.default(() => pairRewriteSchema.parse({})),
 }).transform(s => {
-  const preset = s.preset ?? pairPreset(s.scout.enabled, s.check.enabled, s.watch.enabled, s.double.enabled);
+  const preset = s.preset ?? pairPreset(s.scout.enabled, s.check.enabled, s.watch.enabled, s.double.enabled, s.rewrite.enabled);
   return { preset, scout: { ...s.scout, enabled: preset === "custom" ? s.scout.enabled : preset !== "off" },
     check: { ...s.check, enabled: preset === "custom" ? s.check.enabled : preset === "steady" },
     watch: { ...s.watch, enabled: preset === "custom" && s.watch.enabled },
-    double: { ...s.double, enabled: preset === "custom" && s.double.enabled } };
+    double: { ...s.double, enabled: preset === "custom" && s.double.enabled },
+    rewrite: { ...s.rewrite, enabled: preset === "custom" && s.rewrite.enabled } };
 });
 
 export const conversationFields = {
-  /** 回答方式（src/kernel/agent/answer/）：主人之外的人，认不出角色时按哪一种写。 */
-  answers: z.object({ defaultAudience: z.string().trim().min(1).max(48).default("product-ops") }).default({ defaultAudience: "product-ops" }),
+  /** 回答方式（src/kernel/agent/answer/）。 */
+  answers: z.object({
+    /** 主人之外的人，认不出角色时按哪一种写。 */
+    defaultAudience: z.string().trim().min(1).max(48).default("product-ops"),
+    /** 输出检查，按途径（answer、lark-doc、<插件 id>:<工具名>…）：`mode` 盖过模板的 `check`，`template` 是这次运行没选时用的。 */
+    outputs: z.record(z.string().min(1).max(120), z.object({
+      mode: z.enum(["off", "note", "revise"]).optional(), template: z.string().trim().min(1).max(48).optional(),
+    })).default({}),
+  }).default({ defaultAudience: "product-ops", outputs: {} }),
   pairing: pairingSchema.default(() => pairingSchema.parse({})),
   sessions: z
     .object({

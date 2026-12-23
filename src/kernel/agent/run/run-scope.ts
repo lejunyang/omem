@@ -17,7 +17,7 @@ export type ScopeKey = { kind: ScopeKind; key: string; topic: string };
 /** How long after it ended a run still counts as “just done” for the runs sharing its scope. */
 export const RECENT_MINUTES = 30;
 /** Bookkeeping or conversation history, not work anyone would do twice. */
-const IGNORED_KINDS = ["front", "thread-summary", "wake", "note-review", "memory-review", "outcome-review", "replay", "replay-arm", "replay-judge", "eval", "eval-arm", "eval-judge", "role-merge", "profile-review", "flow-review", "speaking-review", "sync", "learn-feed"];
+const IGNORED_KINDS = ["front", "thread-summary", "wake", "note-review", "memory-review", "outcome-review", "replay", "replay-arm", "replay-judge", "eval", "eval-arm", "eval-judge", "role-merge", "profile-review", "flow-review", "speaking-review", "sync", "learn-feed", "lark-guest-trial"];
 
 type RunRow = { id: string; kind: string; input: string; lane: string | null; parent_id: string | null; user_id: string | null; created_at: string };
 

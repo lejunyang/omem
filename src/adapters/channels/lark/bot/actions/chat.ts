@@ -3,10 +3,12 @@ import { OWNER } from "../../../../../core/users.ts";
 import { findThread } from "../../../../../kernel/agent/session/threads.ts";
 import { rawCard, safeJson, type CardActionContext, type CardActionHandlers } from "./shared.ts";
 import { buildCard, closeInteraction } from "../../messages/lark-send.ts";
+import { chooseRewrite } from "../../cards/pair-rewrite.ts";
 
 export const actionHandlers = {
   "guest-approval": handleGuestApproval,
   model: handleModelAction,
+  "pair-rewrite": chooseRewrite,
 } satisfies CardActionHandlers;
 
 async function handleGuestApproval(context: CardActionContext) {

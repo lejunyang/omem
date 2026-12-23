@@ -30,6 +30,7 @@ export function registerSourceNoteTools() {
     name: "save_note",
     description: "把用户明确要求保存的内容存为材料（笔记），之后可检索和引用。",
     write: true,
+    writes: { output: "work-file", kind: "document", label: "工作文件", text: a => a.text, target: () => "" },
     schema: z.object({ title: z.string().optional(), text: z.string(), space: z.string().optional() }),
     handler: async (ctx, a) => {
       const r = await bringText(ctx.app, writeSpace(ctx, a.space, "sources.edit"), { title: a.title, text: a.text }, { userId: ctx.userId });

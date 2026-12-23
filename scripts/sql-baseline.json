@@ -736,7 +736,7 @@
       }
     },
     "json_each": {
-      "count": 290,
+      "count": 291,
       "files": {
         "src/adapters/channels/lark/auth/lark-readers-sync.ts": 1,
         "src/adapters/channels/lark/board-lark-read.ts": 2,
@@ -802,6 +802,7 @@
         "src/context/wiki/generate.ts": 1,
         "src/context/wiki/miss-leads.ts": 6,
         "src/context/wiki/miss-scout.ts": 1,
+        "src/context/wiki/pages/storage.ts": 1,
         "src/context/work/agent-work.ts": 1,
         "src/context/work/work-board.ts": 2,
         "src/kernel/agent/accounts/quota.ts": 2,

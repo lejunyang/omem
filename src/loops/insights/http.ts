@@ -3,6 +3,7 @@ import { z } from "zod";
 import type { App } from "../../core/app.ts";
 import { HttpError } from "../../core/util.ts";
 import { accessibleSpaces, OWNER } from "../../core/users.ts";
+import { checkInsights } from "../../kernel/agent/answer/check/outputs.ts";
 import { q, who } from "../../kernel/http/request.ts";
 import { sectionList, sectionParams } from "./filters.ts";
 
@@ -28,6 +29,11 @@ export function registerInsightRoutes(server: FastifyInstance, app: App) {
     const { pairingInsights } = await import("./pairing.ts");
     const f = normalizeFilters(app, q(insightFilters.pick({ from: true, to: true }), req.query));
     return pairingInsights(app, f.start, f.end);
+  });
+  // What was looked over before it was written, by output and template (kernel/agent/answer/check/).
+  server.get("/api/insights/output-checks", async (req) => {
+    const { days } = q(z.object({ days: z.coerce.number().int().min(1).max(90).default(30) }), req.query);
+    return { days, rows: checkInsights(app, days) };
   });
   server.get("/api/insights/search-funnel", async (req) => {
     const { normalizeFilters, insightFilters } = await import("./insights.ts");

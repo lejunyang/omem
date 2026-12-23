@@ -143,6 +143,7 @@
     "notifications",
     "operation_facts",
     "outlet_deliveries",
+    "output_checks",
     "owner_choices",
     "page_aliases",
     "page_cites",

@@ -16,6 +16,8 @@
 - 新增的只在知识库里。`id` 是小写字母、数字和连字符；名字用中文，写在 `name`。
 - 保存时检查字段，写了不认识的字段会报错，正文最多 6000 字。手改坏的文件会跳过并在日志里写一行，有内置的先用内置的。
 
+消息模板按 `for` 分两种：`message`（默认）管回答和消息，`document` 管写出来的文档（飞书文档、工作文件、知识库页面），叫“文档模板”。字段一样，内置的四份都是 `message`。
+
 给谁看：
 
 ```markdown
@@ -24,6 +26,11 @@ name: 产品运营
 description: 关心影响和结论，不读代码
 roles: [产品, 运营]        # 共享画像里的角色带这些词就算这一种
 plain: 1                   # 越小越不懂技术；群里有几种人时，开头按最小的写
+plainFirst: true           # 第一句不能带代码名、接口名和错误码
+checks:                    # 写给这种人的内容都要答的问题，写法和消息模板的一样
+  - ask: 不读代码的人读得懂全文吗
+    yes: 讲的是用户遇到了什么、谁去处理
+    no: 充满接口、错误码、统计口径、日志这类排查细节
 ---
 （怎么写、不写什么、两三组改写前后）
 ```
@@ -37,13 +44,18 @@ description: 报警群里的排查结论
 first: 谁受影响、现在好了没有、要不要人处理
 fold: [时间窗和失败数, 接口和错误码, 日志链接]
 limits: { first: 40, body: 200 }
+avoid: [本轮核验, 不代表]    # 不能出现的话
 checks:
-  - 只看第一句，知道要不要管吗
+  - 要人处理的，写了找谁、做什么吗
+  - ask: 只看第一句，知道要不要处理吗
+    yes: 第一句写明了要处理、不用处理或者已经恢复
+    no: 第一句只描述了现象或数据
+check: revise              # 发出前查不查：off（默认）| note | revise
 ---
 （结构、两三组改写前后）
 ```
 
-`checks` 现在写进提示词，让 Agent 发出前自己对一遍；以后的发送口检查用同一份。
+`checks` 写进提示词，让 Agent 发出前自己对一遍；写清了两种样子的，输出检查还会交给决策模型判（[output-check.md](output-check.md)）。
 
 ## 2. 怎么选
 
@@ -51,7 +63,9 @@ checks:
 
 **消息模板**：规则动作、关注、持续跟进上选的 > Agent 档案上选的 > 对话默认的“问答”。唤醒沿用它所在会话的那一份；规则的 Agent 设的唤醒，醒来还按那条规则选的。
 
-三处的字段都叫 `template`（规则的 agent 动作、档案的 frontmatter、关注和持续跟进的 `knobs`）。新选的模板不存在时保存报错。存好以后模板被删掉，运行时往下一级退，状态事件里写明；这时改规则或档案的别的地方不受影响。
+**文档模板**：优先级一样，没有内置的默认，哪里都没选就是没有。选了的，状态事件里多一句“写文档按……”。
+
+四处（规则的 agent 动作、档案的 frontmatter、关注和持续跟进的 `knobs`）的字段都叫 `template` 和 `docTemplate`。新选的那一份要存在，并且 `template` 只收 `for: message` 的、`docTemplate` 只收 `for: document` 的，否则保存报错并列出能选的。存好以后模板被删掉，运行时往下一级退，状态事件里写明；这时改规则或档案的别的地方不受影响。
 
 **给谁看**，有人提问时跟着提问的人：
 
@@ -69,6 +83,7 @@ checks:
 ## 3. 放进提示词的位置
 
 - 消息模板一次会话里不变，放在系统提示的环境里。
+- 选了文档模板的，在消息模板后面接一段“## 文档模板：<名>”，开头写明只在写文档时按它。没选时提示词和原来一字不差。会话中途换了或取消了，下一轮在消息前面说一次。
 - 给谁看随提问的人变，放在每一轮的消息前面，和“在场的人”同一处。同一会话里和上一轮相同就只写名字，不重复正文。
 - 规则触发的 Agent 和访客提问没有“这一轮的消息”，给谁看接在任务后面，每次都是全文。
 - 会话开着时改了模板的内容，或者换了一份，下一轮在消息前面给一次新的全文。
@@ -96,16 +111,20 @@ checks:
 | 改两张清单的内容 | Agent 页“回答方式” | 能管 Agent 的人 | `library/_answers/` |
 | 选自己属于哪种，补几句个人要求 | 账号页“助手怎么回我” | 每个人自己 | 用户设置 `answers` |
 | 定群里有哪几种人 | 飞书群的页面“群里有哪几种人” | 能改设置的人 | 群设置 `audiences`，几个机器人共用 |
-| 选消息模板 | 规则编辑页、Agent 档案、关注和持续跟进的设置 | 能改它的人 | 各自的 `template` |
+| 选消息模板、文档模板 | 规则编辑页、Agent 档案、关注和持续跟进的设置 | 能改它的人 | 各自的 `template`、`docTemplate` |
 | 认不出角色时按哪一种 | Agent 页“回答方式”，“给谁看”清单上方 | 能改设置的人，别人只看 | `config.json` 的 `answers.defaultAudience` |
+| 哪条途径查不查、没选模板时用哪份 | 设置 → 自检与复盘的“发出前检查” | 能改设置的人 | `config.json` 的 `answers.outputs`（[output-check.md](output-check.md)） |
 
-界面在 `web/src/modules/agent/components/answer/`：`AnswersPage` 是整页，`TemplateSelect` 是各处共用的“消息模板”下拉。下拉的第一项“按默认”写明会是哪一份：处理它的档案选了就写档案选的，没选写“问答”。档案选了哪份从 `GET /api/agents` 的 `template` 读，读不到（没有看 Agent 的权限）时只说“按默认”。
+界面在 `web/src/modules/agent/components/answer/`：`AnswersPage` 是整页，消息模板和文档模板分两组列，发出前会查的标着“会查”；`AnswerEditor` 是编辑页（“用在哪”定 `for`），里面的 `AnswerChecks` 是问题清单，`AnswerTry` 是“试一试”；`TemplateSelect` 是各处共用的下拉，`use` 属性区分“消息模板”和“文档模板”，各只列自己那一种。
+
+消息模板下拉的第一项“按默认”写明会是哪一份：处理它的档案选了就写档案选的，没选写“问答”。文档模板的第一项是“不指定”，档案选了时下面写明按档案的。档案选了哪份从 `GET /api/agents` 的 `template`、`docTemplate` 读，读不到（没有看 Agent 的权限）时不写名字。
 
 接口在 `src/kernel/agent/http/answers.ts`，群的在 `src/adapters/channels/lark/http/capture.ts`：
 
 | 接口 | 做什么 | 权限 |
 | --- | --- | --- |
 | `GET /api/answers` | 两张清单（带正文），和都没选时用的 `defaultAudience`、`defaultTemplate` | 登录 |
+| `GET /api/answers/outputs`、`POST /api/answers/check` | 输出检查的途径和“试一试”，见 [output-check.md](output-check.md) 第 7 节 | `agents.manage` |
 | `GET /api/answers/:kind/:id` | 读一份；`kind` 是 `audiences` 或 `templates` | 登录 |
 | `PUT /api/answers/:kind/:id` | 存一份：frontmatter 的字段加 `body` | `agents.manage` |
 | `DELETE /api/answers/:kind/:id` | 删掉知识库里的那份，返回恢复成的内置 `restored`，自己新增的是 `null` | `agents.manage` |

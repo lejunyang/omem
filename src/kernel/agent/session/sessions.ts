@@ -5,7 +5,7 @@ import { ModelRestrictedError, modelRestrictionNotices } from "../backends/model
 import { backendEligibilityReason } from "../backends/backend-eligibility.ts";
 import { PAIR_LABELS } from "../../../loops/chat/pair/pair-labels.ts";
 import { recordIncident } from "../../base/diagnostics/incidents.ts";
-import { pairSettings, checkSettings, watchSettings, doubleSettings, pairHistory, pairWorkerPrompt, startPair, stopPair } from "../../../loops/chat/pair/pair-scout.ts";
+import { pairSettings, checkSettings, watchSettings, doubleSettings, rewriteSettings, pairHistory, pairWorkerPrompt, startPair, stopPair } from "../../../loops/chat/pair/pair-scout.ts";
 import type { BrowserOrigin } from "../../../adapters/remote/browser/browser-tools.ts";
 import { remoteCompletionUnknown, skipFailedBackend } from "../run/profiles.ts";
 import { hasRoom } from "../backends/capacity.ts";
@@ -286,11 +286,11 @@ export async function threadTurn(ctx: RunContext, threadId: string, messages: Th
   if (!promptOverride) {
     const pair = pairSettings(app, t, ctx.run.kind, ctx.run.input, messages, userId);
     const double = doubleSettings(app, t, ctx.run.kind, ctx.run.input, messages, userId);
-    const check = double ? null : checkSettings(app, t, ctx.run.kind, ctx.run.input, messages, userId);
+    const check = double ? null : checkSettings(app, t, ctx.run.kind, ctx.run.input, messages, userId), rewrite = double ? null : rewriteSettings(app, t, ctx.run.kind, ctx.run.input, messages, userId);
     const watch = watchSettings(app, t, ctx.run.kind, ctx.run.input, messages, userId);
-    if (pair || check || watch || double) {
+    if (pair || check || watch || double || rewrite) {
       const tool = toolContextForToken(app, prep.token);
-      if (tool) try { startPair(ctx, t, messages, tool, pair, check, watch, double, actor, prep.profile); }
+      if (tool) try { startPair(ctx, t, messages, tool, pair, check, watch, double, actor, prep.profile, rewrite); }
       catch (e) {
         recordIncident(app, { area: "run", code: "pair-failed", severity: "warn", message: `${PAIR_LABELS.name} 启动失败，继续原回答：${(e as Error).message}`, runId: ctx.run.id });
       }

@@ -38,7 +38,7 @@ import { ensureService, stopPluginServices } from "./services/services.ts";
 import { pluginSettings, savePluginSettings } from "./settings.ts";
 import { acceptCredentialDeclarations, checkTelemetryTrust, codeHash, setTrust, setTrustPermanent, trustMode, trustPermanent, trustState, type RunMode } from "./trust.ts";
 import { startSandbox } from "./services/sandbox.ts";
-import { forgetPluginToolCapabilities, setPluginToolCapabilities } from "../../identity/tools.ts"; import { materialWords } from "../../config/materials.ts";
+import { forgetPluginToolCapabilities, setPluginToolCapabilities } from "../../identity/tools.ts"; import { materialWords } from "../../config/materials.ts"; import { pluginWrites } from "./tool-writes.ts";
 import { audit } from "../../identity/permissions.ts";
 import { importFresh } from "./fresh-import.ts";
 import { installInfo } from "./install.ts";
@@ -226,7 +226,7 @@ async function loadPluginCode(app: App, p: LoadedPlugin) {
       const withLogin = (ctx: ToolContext) => manifest.permissions.credential
         ? { ...asPlugin(p.env, ctx), credential: (id: string) => toolCredentialContext(ctx.app, asActing(ctx).userId, `${manifest.id}:${id}`) }
         : asPlugin(p.env, ctx);
-      registerTool({ name: t.name, description: t.description, schema: t.schema, write: t.write, available: t.whenConnected ? connectedTo(manifest.id, () => p.platforms) : undefined, handler: withObjectActions(manifest.id, t.name, (ctx, args) => t.handler(withLogin(ctx), args), audited) }, { approval: t.approval });
+      registerTool({ name: t.name, description: t.description, schema: t.schema, write: t.write, writes: pluginWrites(manifest.id, t, t.schema.shape), available: t.whenConnected ? connectedTo(manifest.id, () => p.platforms) : undefined, handler: withObjectActions(manifest.id, t.name, (ctx, args) => t.handler(withLogin(ctx), args), audited) }, { approval: t.approval });
       p.tools.push({ name: t.name, page: !!t.page, write: !!t.write, approval: !!t.approval, members: !!t.members, ...(t.group ? { group: t.group } : {}), ...(t.rung ? { rung: t.rung } : {}) });
     },
     block(b: PluginBlock<any>) {
