@@ -2,7 +2,7 @@ import { z } from "zod";
 import { memberCapabilities } from "../capabilities.ts";
 import type { FastifyInstance } from "fastify";
 import type { App } from "../../../core/app.ts";
-import { globalPerms, requirePerm, spacesWith } from "../permissions.ts";
+import { delegateSpaces, delegationBlocked, globalPerms, requirePerm, spacesWith } from "../permissions.ts";
 import { listShares, readShare, revokeShare } from "../shares.ts";
 import { accessibleSpaces, getUser, nameForOthers, OWNER } from "../../../core/users.ts";
 import { authOf, q, who } from "../../http/request.ts";
@@ -33,8 +33,9 @@ export function registerAccountRoutes(server: FastifyInstance, app: App) {
     // What the page may offer: global permissions, and the spaces this person writes or manages.
     const { caps, spaceCaps, ownSpaceCaps } = memberCapabilities(app, u.id);
     const { memberTelemetry } = await import("../../modules/plugins/telemetry/telemetry-members.ts");
+    const delegates = delegateSpaces(app, u.id);
     // Built-in modules that are off here (kernel/modules): the page hides their entries.
     const modulesOff = (await import("../../modules/host.ts")).disabledModuleIds();
-    return { ...u, modulesOff, telemetry: memberTelemetry(app, u.id), ownerName: nameForOthers(app, OWNER), caps, spaceCaps, ownSpaceCaps, spaces: accessibleSpaces(app, u.id), perms: globalPerms(app, u.id), writes: spacesWith(app, u.id, "memory.write"), wiki: spacesWith(app, u.id, "wiki.write"), manages: spacesWith(app, u.id, "space.manage"), via: authOf(req)?.via ?? "local", restricted: !!authOf(req)?.restricted, timezone: app.config.timezone };
+    return { ...u, modulesOff, telemetry: memberTelemetry(app, u.id), ownerName: nameForOthers(app, OWNER), caps, spaceCaps, ownSpaceCaps, spaces: accessibleSpaces(app, u.id), perms: globalPerms(app, u.id), writes: spacesWith(app, u.id, "memory.write"), wiki: spacesWith(app, u.id, "wiki.write"), manages: spacesWith(app, u.id, "space.manage"), delegates, delegateBlocked: delegates?.length ? delegationBlocked(app, u.id) : null, via: authOf(req)?.via ?? "local", restricted: !!authOf(req)?.restricted, timezone: app.config.timezone };
   });
 }

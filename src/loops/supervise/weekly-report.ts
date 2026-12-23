@@ -97,7 +97,7 @@ const STATE: Record<string, string> = { pending: "未开始", gated: "等本人�
 function flowProgress(app: App, since: string, userId: string) {
   const log = all<{ item_id: string; stage_id: string; to_state: string; at: string; note: string }>(
     app.db,
-    "select item_id, stage_id, to_state, at, note from item_stage_log where at > ? and item_id in (select id from items where user_id = ?) and to_state in ('done','skipped','blocked','gated') order by at limit 300",
+    "select item_id, stage_id, to_state, at, note from item_stage_log where at > ? and item_id in (select id from items where user_id = ? and visibility <> 'private') and to_state in ('done','skipped','blocked','gated') order by at limit 300",
     since, userId,
   );
   const items = [...new Set(log.map((l) => l.item_id))].slice(0, 15);
@@ -115,7 +115,7 @@ function flowProgress(app: App, since: string, userId: string) {
 function itemChanges(app: App, since: string, userId: string) {
   const items = all<{ id: string; kind: string; status: string; title: string; updated_at: string }>(
     app.db,
-    "select id, kind, status, title, updated_at from items where updated_at > ? and user_id = ? and status != 'candidate' order by status in ('done','cancelled','expired') desc, updated_at desc limit 30",
+    "select id, kind, status, title, updated_at from items where updated_at > ? and user_id = ? and status != 'candidate' and visibility <> 'private' order by status in ('done','cancelled','expired') desc, updated_at desc limit 30",
     since, userId,
   );
   return items.map((i) => {
@@ -128,11 +128,11 @@ function itemChanges(app: App, since: string, userId: string) {
 export function linesEnded(app: App, since: string) {
   const { userId } = hostAccount(app);
   const ended = all<{ id: string; title: string; status: string; closed_at: string; now: string | null }>(app.db,
-    `select i.id, i.title, i.status, i.closed_at, i.now from items i where i.parent_id is null and i.status in ('done','cancelled') and i.closed_at > ? and i.user_id = ?
+    `select i.id, i.title, i.status, i.closed_at, i.now from items i where i.parent_id is null and i.status in ('done','cancelled') and i.closed_at > ? and i.user_id = ? and i.visibility <> 'private'
        and (i.kind = 'line' or i.phase is not null or exists(select 1 from items c where c.parent_id = i.id) or exists(select 1 from item_events e where e.item_id = i.id and e.kind = 'line-end'))
      order by i.closed_at limit 15`, since, userId);
   const watching = all<{ id: string; title: string; phase_since: string; watch_until: string | null }>(app.db,
-    "select id, title, phase_since, watch_until from items where parent_id is null and phase = 'watching' and phase_since > ? and status in ('open','waiting','snoozed') and user_id = ? order by phase_since limit 15", since, userId);
+    "select id, title, phase_since, watch_until from items where parent_id is null and phase = 'watching' and phase_since > ? and status in ('open','waiting','snoozed') and user_id = ? and visibility <> 'private' order by phase_since limit 15", since, userId);
   const reason = (id: string) => one<{ text: string }>(app.db, "select text from item_events where item_id = ? and kind = 'line-end' order by id desc limit 1", id)?.text.replace(/\n?<!--[\s\S]*?-->\s*$/, "").trim();
   return [
     ...ended.map((l) => {

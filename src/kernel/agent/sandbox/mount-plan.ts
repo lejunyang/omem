@@ -143,7 +143,8 @@ export function omemInstallDir() {
 
 /** Inputs are host-selected canonical paths. Extra hidden directories take precedence over every grant. */
 export function ownerMountPlan(box: OwnMountConfig, cwd: string, workspace?: WorkspaceMounts, artifacts?: string, program?: Program | null): WorkspaceMounts & { hide: string[]; masked?: string[]; work: WorkspaceMounts } {
-  const hide = [box.data, ...box.hidden, "/tmp"];
+  const linked = box.linkedFolders ?? [];
+  const hide = [box.data, ...linked, ...box.hidden, "/tmp"];
   // Owner-approved grants (sandbox-grants.ts) ride alongside the settings' writable list; the bindable
   // filters below drop anything hidden, and credential masks still land last in bwrapArgs.
   const { ro, rw: workRw } = workspaceMountPlan({ ro: workspace?.ro ?? [], rw: box.writable }, { ro: box.grantRo, rw: box.grantRw });
@@ -164,15 +165,16 @@ export function ownerMountPlan(box: OwnMountConfig, cwd: string, workspace?: Wor
   const runtime = [...box.runtime, ...(program && executable ? [program.file, executable, installRoot(executable), ...program.prefix.filter(isAbsolute)] : [])];
   if (box.isolatedNetwork && runtime.some(path => [box.home, box.data, "/tmp"].some(dir => under(dir, path))))
     throw new Error("后端运行目录过宽，不能挂入出网隔离沙箱");
-  ro.push(...(box.isolatedNetwork ? runtime.map(canonical) : runtime.filter(path => [box.data, "/tmp"].some(root => path !== root && under(path, root)) || rw.some(dir => under(path, dir)))));
+  ro.push(...(box.isolatedNetwork ? runtime.map(canonical) : runtime.filter(path => [box.data, "/tmp"].some(root => path !== root && under(path, root)) || [...linked, ...rw].some(dir => under(path, dir)))));
   // /tmp itself is private tmpfs, including when it is the working directory.
   const bindable = (path: string) => path !== "/tmp" && visible(path);
   const readOnly = ro.filter(bindable);
   const writable = [...new Set(rw)].filter(p => bindable(p) && !readOnly.some(r => under(p, r)));
   // What Git ignores in a read-only worktree (workspaces.ts ignoredDirs) is the one thing writable inside
   // a read-only folder; never a folder holding HOME, the data folder or the whole root.
+  const ignored: string[] = [];
   for (const p of workspace?.ignored ?? []) {
-    if (bindable(p) && p !== "/" && ![box.home, box.data].some(dir => under(dir, p)) && !writable.some(w => under(p, w))) writable.push(p);
+    if (bindable(p) && p !== "/" && ![box.home, box.data].some(dir => under(dir, p)) && !writable.some(w => under(p, w))) { writable.push(p); ignored.push(p); }
   }
   const links = (workspace?.links ?? []).filter(link => visible(link.path) && visible(link.target));
   const pointers = workspace?.pointers?.filter(pointer => visible(pointer.path));
@@ -182,7 +184,7 @@ export function ownerMountPlan(box: OwnMountConfig, cwd: string, workspace?: Wor
   const work = { rw: writable.filter(shared), ro: [...new Set(sharedRo)], links, pointers,
     runDirs: { runDir: dirs.runDir && writable.includes(dirs.runDir) ? dirs.runDir : undefined,
       artifactDir: dirs.artifactDir && writable.includes(dirs.artifactDir) ? dirs.artifactDir : undefined } };
-  return { hide, masked: box.masked, ro: readOnly, rw: writable, work, pointers,
+  return { hide, masked: box.masked, ro: readOnly, rw: writable, ...(box.linkedFolders && { ignored }), work, pointers,
     links: box.isolatedNetwork && homedir() !== box.home ? [...links, { path: homedir(), target: box.home }] : links };
 }
 

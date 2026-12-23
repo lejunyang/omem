@@ -1,8 +1,10 @@
 import { emitTelemetry } from "../modules/plugins/telemetry/telemetry.ts";
 import { runPredicate, type RunAudience } from "./run-scope.ts";
 import { sourceVisible } from "./visibility.ts";
+import { seesPrivateIn } from "./visibility/private.ts";
 import { consultationSpaces } from "./consultation.ts";
 import { capabilityAccess, ownerSeesAllSpaces, assistKey, declaredCapability, isCapability, disabledModuleCapability, type Capability } from "./capabilities.ts";
+import { sandboxSupport } from "../agent/sandbox/sandbox.ts";
 import type { App } from "../../core/app.ts";
 import { all, one, run } from "../../core/db.ts";
 import { HttpError, json, now, slugify } from "../../core/util.ts";
@@ -13,6 +15,10 @@ import { HttpError, json, now, slugify } from "../../core/util.ts";
  * one space role in each space they are a member of. A user may do P in space S when their global
  * role grants `P@*` (every space but other people's personal ones) or their role in S grants P. The
  * owner has every permission within the instance's personal space policy.
+ *
+ * `code.delegate` is both: a space role gives it for that space and the repositories under it, a global
+ * role in every space its holder can read. Asked without a space it means the global one, which picking
+ * directories on this machine still takes.
  */
 export const GLOBAL_PERMS = {
   "users.manage": "管理用户、角色、邀请和批准",
@@ -21,7 +27,7 @@ export const GLOBAL_PERMS = {
   "agents.manage": "改 Agent 档案、技能、规则和定时任务",
   "spaces.create": "新建空间",
   "runs.read.all": "看所有人的运行",
-  "code.delegate": "交办编码和评审（在宿主机上跑命令）",
+  "code.delegate": "交办编码和评审（所有能进的空间，在宿主机上跑命令），把本机目录或仓库关联到空间",
   "desktop.control": "操作桌面（不是本人时只能开自己的浏览器）",
   "share.external": "生成对外分享链接",
   "connector.use": "连接第三方平台（飞书等）",
@@ -34,6 +40,7 @@ export const SPACE_PERMS = {
   "wiki.write": "写页面、整理 Wiki",
   "capture.route": "把聊天和文档的采集指到这个空间",
   "runs.read": "看这个空间里别人的运行",
+  "code.delegate": "交办编码：在这个空间和它下面的仓库里让 AI 写代码、评审（全程在沙箱里）",
   "space.manage": "成员、空间设置、空间关联",
 } as const;
 export type GlobalPerm = keyof typeof GLOBAL_PERMS;
@@ -54,14 +61,14 @@ export const BUILTIN_ROLES: Role[] = [
     scope: "global",
     builtin: true,
     description: "所有空间（别人的个人空间除外）的管理者；能改 Agent、规则；不能改系统设置、设备、交办编码",
-    permissions: ["agents.manage", "spaces.create", "runs.read.all", "share.external", "connector.use", "tools.external", ...everySpace(SPACE_LIST)],
+    permissions: ["agents.manage", "spaces.create", "runs.read.all", "share.external", "connector.use", "tools.external", ...everySpace(SPACE_LIST.filter((p) => p !== "code.delegate"))],
   },
   { id: "member", name: "成员", scope: "global", builtin: true, description: "能新建空间、连接飞书、生成分享链接；只能用被加入的空间", permissions: ["spaces.create", "connector.use", "share.external", "tools.external"] },
   { id: "viewer", name: "访客", scope: "global", builtin: true, description: "只读被加入的空间，可以提问", permissions: ["tools.external"] },
   { id: "observer", name: "网页只读观察者", scope: "global", builtin: true, description: "阅读获准空间的工作并提问", permissions: ["tools.external"] },
   { id: "reader", name: "只读", scope: "space", builtin: true, description: "检索和阅读", permissions: ["space.read"] },
   { id: "contributor", name: "贡献者", scope: "space", builtin: true, description: "只读 + 导入材料、写记忆和事项", permissions: ["space.read", "source.write", "memory.write"] },
-  { id: "editor", name: "编辑", scope: "space", builtin: true, description: "贡献者 + 写 Wiki、采集进来、看别人的运行", permissions: ["space.read", "source.write", "memory.write", "wiki.write", "capture.route", "runs.read"] },
+  { id: "editor", name: "编辑", scope: "space", builtin: true, description: "贡献者 + 写 Wiki、采集进来、看别人的运行、交办编码", permissions: ["space.read", "source.write", "memory.write", "wiki.write", "capture.route", "runs.read", "code.delegate"] },
   { id: "manager", name: "管理", scope: "space", builtin: true, description: "编辑 + 成员和空间设置", permissions: [...SPACE_LIST] },
 ];
 const BUILTIN = new Map(BUILTIN_ROLES.map((r) => [r.id, r]));
@@ -169,7 +176,7 @@ export function resourceSpace(app: App, kind: "source" | "item" | "design" | "me
   }
 }
 
-type Target = { kind: "run" | "item" | "source" | "design"; id: string } | { spaceId: string; userId: string; status?: string };
+type Target = { kind: "run" | "item" | "source" | "design"; id: string } | { spaceId: string; userId: string; status?: string; visibility?: string };
 export function can(app: App, userId: string, perm: Perm | Capability, target?: string | Target | null, access?: ReturnType<typeof capabilityAccess>): boolean {
   if (disabledModuleCapability(perm)) return false;
   if (target && typeof target === "object") {
@@ -177,11 +184,12 @@ export function can(app: App, userId: string, perm: Perm | Capability, target?: 
     if ("spaceId" in target) {
       const own = target.userId === userId;
       if (!own && (perm !== "items.view" || target.status === "candidate") && !isOwner(app, userId)) return false;
+      if (target.visibility === "private" && !seesPrivateIn(app, userId, target.spaceId)) return false;
       return !!(access ?? capabilityAccess(app, userId, target.spaceId)).source(perm, target.spaceId, own);
     }
     if (target.kind === "run") return canAccessRun(app, userId, target.id, perm);
     if (target.kind === "item") {
-      const item = one<{ spaceId: string; userId: string; status: string }>(app.db, "select space_id spaceId,coalesce(user_id,'owner') userId,status from items where id=?", target.id);
+      const item = one<{ spaceId: string; userId: string; status: string; visibility: string }>(app.db, "select space_id spaceId,coalesce(user_id,'owner') userId,status,visibility from items where id=?", target.id);
       return !!item && can(app, userId, perm, item);
     }
     const space = resourceSpace(app, target.kind, target.id);
@@ -198,9 +206,9 @@ export function can(app: App, userId: string, perm: Perm | Capability, target?: 
   if (spaceId && WRITES.has(perm) && mirrored(app, spaceId)) return false;
   if (u.role === "owner") return !spaceId || ownerSeesAllSpaces(app, u.role) || !othersPersonal(app, spaceId, userId);
   const g = grants(app, u.role);
-  if (perm in GLOBAL_PERMS) return g.has(perm);
+  if (perm in GLOBAL_PERMS && !(spaceId && perm in SPACE_PERMS)) return g.has(perm);
   if (!spaceId || othersPersonal(app, spaceId, userId)) return false;
-  if (g.has(`${perm}@*`)) return true;
+  if (g.has(`${perm}@*`) || (perm in GLOBAL_PERMS && g.has(perm) && can(app, userId, "space.read", spaceId))) return true;
   // A repository under a business space also goes by the business space's members.
   const parent = one<{ parent_id: string | null }>(app.db, "select parent_id from spaces where id = ?", spaceId)?.parent_id ?? spaceId;
   return all<{ role: string }>(app.db, "select role from space_members where space_id in (?, ?) and user_id = ?", spaceId, parent, userId).some((m) => grants(app, spaceRole(m.role)).has(perm));
@@ -220,6 +228,8 @@ export function spacesWith(app: App, userId: string, perm: SpacePerm): string[] 
   }
   if (u.role === "observer" && perm !== "space.read") return [];
   const out = new Set<string>();
+  // A permission held globally that spaces give too (`code.delegate`): every space they can read.
+  if (perm in GLOBAL_PERMS && grants(app, u.role).has(perm)) for (const id of spacesWith(app, userId, "space.read") ?? []) out.add(id);
   if (grants(app, u.role).has(`${perm}@*`))
     for (const s of all<{ id: string; kind: string; owner_id: string }>(app.db, "select id, kind, owner_id from spaces")) if (s.kind !== "personal" || s.owner_id === userId) out.add(s.id);
   for (const m of all<{ space_id: string; role: string }>(app.db, "select space_id, role from space_members where user_id = ?", userId)) if (grants(app, spaceRole(m.role)).has(perm)) out.add(m.space_id);
@@ -241,8 +251,72 @@ export function globalPerms(app: App, userId: string): GlobalPerm[] {
 
 export function requirePerm(app: App, userId: string, perm: Perm | Capability, spaceId?: string | null) {
   if (can(app, userId, perm, spaceId)) return;
-  const label = (GLOBAL_PERMS as Record<string, string>)[perm] ?? (SPACE_PERMS as Record<string, string>)[perm] ?? perm;
+  const [first, second]: Record<string, string>[] = spaceId ? [SPACE_PERMS, GLOBAL_PERMS] : [GLOBAL_PERMS, SPACE_PERMS];
+  const label = first[perm] ?? second[perm] ?? perm;
   throw new HttpError(403, spaceId ? `在空间 ${spaceId} 没有权限：${label}` : `没有权限：${label}`);
+}
+
+// ---- 交办编码 (docs/v2/loops/team-tracking.md 3.3) --------------------------------
+
+/** The spaces with a repository, or holding one, this person may delegate coding in. Null: every space. */
+export function delegateSpaces(app: App, userId: string): string[] | null {
+  const ids = spacesWith(app, userId, "code.delegate");
+  if (!ids?.length) return ids;
+  const repos = new Set(all<{ id: string }>(app.db, `select id from spaces s where s.root_path is not null
+    or exists (select 1 from spaces c where c.parent_id = s.id and c.root_path is not null)`).map((s) => s.id));
+  return ids.filter((id) => repos.has(id));
+}
+/** Whether to offer delegating at all; each delegation is checked against its own repositories. */
+export const mayDelegateSomewhere = (app: App, userId: string) =>
+  can(app, userId, "code.delegate") || delegateSpaces(app, userId)?.length !== 0;
+
+/** The repositories a run's delegation changes or reviews: a later round goes by the first, a review by its coding run. */
+function delegatedRepos(app: App, runId: string): string[] {
+  const row = one<{ space_id: string | null; input: string }>(app.db, "select space_id, input from runs where id = ?", runId);
+  if (!row) return [];
+  const input = json<{ continueFrom?: string; codeRunId?: string; helperOf?: string; repos?: string[] }>(row.input, {});
+  const work = input.continueFrom ?? input.codeRunId ?? input.helperOf;
+  if (work) return delegatedRepos(app, work);
+  return input.repos?.length ? input.repos : row.space_id ? [row.space_id] : [];
+}
+/** Whether this person may delegate in every repository of the run's delegation; a run of no space takes the global permission. */
+export function canDelegateRun(app: App, userId: string, runId: string) {
+  const repos = delegatedRepos(app, runId);
+  return repos.length ? repos.every((repo) => can(app, userId, "code.delegate", repo)) : can(app, userId, "code.delegate");
+}
+/** The same as a check: a run they cannot see does not exist (the global permission never looked), and the refusal names the space that is missing. */
+export function requireDelegateRun(app: App, userId: string, runId: string) {
+  if (!can(app, userId, "code.delegate") && !canReadRun(app, userId, runId)) throw new HttpError(404, "运行不存在");
+  if (canDelegateRun(app, userId, runId)) return;
+  const repos = delegatedRepos(app, runId);
+  for (const repo of repos.length ? repos : [null]) requirePerm(app, userId, "code.delegate", repo);
+}
+
+/**
+ * Where this person's delegations run (docs/v2/kernel/multi-user.md “交办在哪跑”). The owner and whoever
+ * holds the global permission: on this host, as that permission says. A space role gives coding in the space,
+ * not this machine: the agents, preparing dependencies and the checks all stay in the sandbox.
+ */
+export const delegatesInSandbox = (app: App, userId: string) => !can(app, userId, "code.delegate");
+
+/** Why this person cannot start a delegation here: it may only run in the sandbox, and this machine cannot start one. Null: they can. */
+export function delegationBlocked(app: App, userId: string): string | null {
+  if (!delegatesInSandbox(app, userId)) return null;
+  const { ok, reason } = sandboxSupport();
+  return ok ? null : `你的“交办编码”来自空间角色，只能在沙箱里跑，这台机器现在起不了沙箱（${reason ?? "没有可用的沙箱"}）。两种办法：请 omem 的主人在这台机器上装好沙箱，或者请他给你全局的“交办编码”`;
+}
+
+/**
+ * Whether a run belongs to a delegation that stays in the sandbox: settled when the work was started
+ * (`input.executor`, supervisor-code.ts createCodeRound), and the same for its later rounds, its reviews, the
+ * coding helpers and second looks beside them and the questions they ask. One from before the mark runs as it did.
+ */
+export function delegationInSandbox(app: App, runId: string | null | undefined): boolean {
+  const row = runId ? one<{ input: string }>(app.db, "select input from runs where id = ?", runId) : undefined;
+  if (!row) return false;
+  const input = json<{ executor?: string; continueFrom?: string; codeRunId?: string; helperOf?: string; secondLookOf?: string; consultOf?: string | null }>(row.input, {});
+  if (input.executor) return input.executor === "sandbox";
+  return delegationInSandbox(app, input.continueFrom ?? input.codeRunId ?? input.helperOf ?? input.secondLookOf ?? input.consultOf);
 }
 
 /**

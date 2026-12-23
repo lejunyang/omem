@@ -9,7 +9,7 @@ import { callTool, type ToolContext } from "../../../../src/agents/tools.ts";
 import { setLarkCliForTests } from "../../../../src/adapters/channels/lark/lark-cli.ts";
 import { persistChatMessages } from "../../../../src/adapters/channels/lark/messages/lark-messages.ts";
 import type { App } from "../../../../src/core/app.ts";
-import { one, run } from "../../../../src/core/db.ts";
+import { all, one, run } from "../../../../src/core/db.ts";
 import { createApiToken, createUser, linkIdentity, personalSpaceId, updateUser } from "../../../../src/core/users.ts";
 import { refExcerpt, refName, validateItemRefs } from "../../../../src/context/items/work/evidence.ts";
 import { boot } from "../../../../src/main.ts";
@@ -135,6 +135,34 @@ describe("a member reads what they can see in Feishu, though it is filed in the 
 });
 
 describe("where someone's history starts, when their own Feishu says", () => {
+  it("nothing is asked as someone disabled; they are taken in at the next check once enabled again", async () => {
+    const app = testApp();
+    testLarkConfig(app).appId = "cli_test";
+    try {
+      createUser(app, { id: "u2", name: "小王" });
+      linkIdentity(app, "u2", "lark", "ou_wang");
+      storeConnection(app, { userId: "u2", provider: "lark", accountId: "on_wang", accountName: "小王", scopes: [], accessToken: "at_wang", expiresIn: 7200 });
+      seed(app);
+      setChatMemberListerForTests(async () => ({ ids: ["ou_owner", "ou_wang"], complete: true, via: "cli" }));
+      const asked: (string | undefined)[] = [];
+      setLarkCliForTests(async (_args, _cwd, actor) => { asked.push(actor); return { ok: true, data: { messages: [{ message_id: "om_3" }] } }; });
+      const listed = () => all(app.db, "select user_id from lark_chat_members where chat_id = 'oc_team'");
+      updateUser(app, "u2", { disabled: true });
+      await syncChatMembers(app);
+      expect(asked).toEqual([]);
+      expect(listed()).toEqual([]);
+      updateUser(app, "u2", { disabled: false });
+      run(app.db, "update lark_chat_member_sync set checked_at = '2026-01-01T00:00:00.000Z'");
+      await syncChatMembers(app);
+      expect(asked).toEqual(["u2"]);
+      expect(listed()).toEqual([{ user_id: "u2" }]);
+    } finally {
+      setChatMemberListerForTests(null);
+      setLarkCliForTests(null);
+      app.db.close();
+    }
+  });
+
   it("a newcomer whose Feishu shows them only later talk reads from there, and searches only that", async () => {
     const app = testApp();
     testLarkConfig(app).appId = "cli_test";

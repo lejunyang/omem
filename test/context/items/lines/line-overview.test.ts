@@ -7,7 +7,7 @@ import { createSpace } from "../../../../src/core/spaces.ts";
 import { addMember, createApiToken, createUser, personalSpaceId } from "../../../../src/core/users.ts";
 import { teamLineOverview, teamLineProgressItems } from "../../../../src/context/items/members/line-overview.ts";
 import { addPerson } from "../../../../src/context/items/members/people.ts";
-import { upsertItem, type Item } from "../../../../src/context/items/store.ts";
+import { listItems, upsertItem, type Item } from "../../../../src/context/items/store.ts";
 import { upsertSource } from "../../../../src/context/sources/store.ts";
 import { loadRole, prepareRun } from "../../../../src/kernel/agent/run/runner.ts";
 import { ensureConversation } from "../../../../src/kernel/agent/session/threads.ts";
@@ -34,10 +34,11 @@ beforeEach(() => {
   addPerson(app, line.id, "xl", {}, "xw");
 });
 
-afterEach(() => {
+afterEach(async () => {
   vi.restoreAllMocks();
   app.events.emit("close");
   app.db.close();
+  await new Promise<void>(r => setImmediate(r));
 });
 
 function item(id: string, user: string, o: Partial<Item> = {}) {
@@ -112,7 +113,7 @@ it("本周关闭从配置时区的周一零点算起", () => {
   expect(teamLineOverview(app, line.id, "xw", now).people[1].closedThisWeek).toBe(1);
 });
 
-it("隐藏的父项下也看不到，所有计数、等待、成员和没处问的清单都只用可见事项", () => {
+it("个人空间和别的空间里看不到的不带进来；本空间里读不到的只进汇总，不进明细", () => {
   createUser(app, { id: "xz", name: "小周" });
   createSpace(app, { id: "other", name: "项目 B" });
   item("public", "xl");
@@ -121,10 +122,30 @@ it("隐藏的父项下也看不到，所有计数、等待、成员和没处问�
   expect(before.people[2]).toMatchObject({ userId: "xz", name: "小周", open: 1 });
   item("private", "xl", { spaceId: personalSpaceId("xl"), dueAt: ago(1), waitingOn: "小王" });
   item("away", "xl", { spaceId: "other", status: "done", closedAt: ago(1) });
-  item("waiting", "xl", { status: "waiting", waitingOn: "小王" });
-  item("nested", "xl", { parentId: "waiting" });
   item("hidden-person", "hidden", { spaceId: "other" });
   expect(teamLineOverview(app, line.id, "xw", now)).toEqual(before);
+  item("waiting", "xl", { status: "waiting", waitingOn: "小王" });
+  item("nested", "xl", { parentId: "waiting" });
+  const after = teamLineOverview(app, line.id, "xw", now);
+  expect(after.people[1]).toEqual({ ...before.people[1], open: 3, waiting: 1 });
+  expect(after.waits).toContainEqual({ from: "xl", to: "xw", itemIds: [], hidden: 1 });
+  expect(after).toMatchObject({ items: before.items, noChat: before.noChat, hidden: 2 });
+  // 小林自己看，这几件都是他的，明细也有。他个人空间里的只有他看得到。
+  const own = teamLineOverview(app, line.id, "xl", now);
+  expect(own.items.map(i => i.id)).toEqual(expect.arrayContaining(["waiting", "nested", "private"]));
+});
+
+it("线的主人和跟进人看到的件数一样，都和各人自己的事项页对得上", () => {
+  item("a", "xw");
+  item("b", "xw", { status: "waiting", waitingOn: "小林" });
+  item("c", "xw", { status: "snoozed" });
+  item("d", "xl", { status: "waiting", waitingOn: "小王", dueAt: ago(-1) });
+  item("e", "xl", { status: "waiting", updatedAt: ago(9) });
+  const counts = (viewer: string) => teamLineOverview(app, line.id, viewer, now).people;
+  expect(counts("xw")).toEqual(counts("xl"));
+  expect(counts("xw").map(p => [p.userId, p.open, p.stalled, p.waiting, p.dueSoon])).toEqual([["xw", 3, 0, 1, 0], ["xl", 2, 1, 1, 1]]);
+  for (const { userId, open } of counts("xw"))
+    expect(listItems(app, { userId, status: "active", parentId: line.id, limit: 100 })).toHaveLength(open);
 });
 
 it("事项的会话只管这件，线绑定会话后整条线都有地方问", () => {
@@ -199,7 +220,7 @@ it("线主人失去读取权限后，该线没有能问的事项", () => {
   expect(teamLineProgressItems(app, line, now, 5)).toEqual([]);
 });
 
-it("巡看用线主人能读的本空间全部事项，跳过独自推进和先放着的事", () => {
+it("巡看本空间里挂着的全部事项，主人读不到的也在，跳过独自推进和先放着的事", () => {
   app.config.work.teamLines.ask = "group";
   item("solo", "xw");
   item("later", "xw", { status: "snoozed", waitingOn: "小林" });
@@ -215,8 +236,8 @@ it("巡看用线主人能读的本空间全部事项，跳过独自推进和先�
     for (let i = 0; i < 200; i++) item(`task-${i}`, "xl", { updatedAt: ago(8) });
   });
   const ids = teamLineProgressItems(app, line, now, 5).map(i => i.id);
-  expect(ids).toHaveLength(204);
-  expect(ids.slice(200)).toEqual(["parent", "stage", "together", "child"]);
+  expect(ids).toHaveLength(205);
+  expect(ids.slice(200)).toEqual(["hidden", "parent", "stage", "together", "child"]);
 });
 
 it("线详情同类权限，读不到返回 403 或 404，个人线和没挂人的线返回 400", async () => {

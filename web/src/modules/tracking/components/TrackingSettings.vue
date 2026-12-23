@@ -1,0 +1,83 @@
+<script setup lang="ts">
+import { computed, onMounted, ref } from "vue";
+import { get, post, put } from "../../../api";
+import { state, toast } from "../../../store";
+import Skeleton from "../../../ui/Skeleton.vue";
+import ChangeHistory from "./ChangeHistory.vue";
+import ColumnSettings from "./ColumnSettings.vue";
+import PeopleSettings from "./PeopleSettings.vue";
+import ReportChat from "./ReportChat.vue";
+import SourceSettings from "./SourceSettings.vue";
+import { changeText, undoRequest, type Change, type Names, type ReportChats, type Settings, type Source } from "../lib/settings";
+
+/** 团队跟踪的设置（docs/v2/loops/team-tracking.md 第 7 节）：每次保存说清改了什么，最近几次能撤回。 */
+const props = defineProps<{ space: string }>();
+const base = `/api/tracking/${encodeURIComponent(props.space)}`;
+const settings = ref<Settings | null>(null), chats = ref<ReportChats>(null), error = ref(""), chatError = ref(""), busy = ref(false);
+async function load() {
+  try { settings.value = await get<Settings>(base); error.value = ""; }
+  catch (e) { error.value = (e as Error).message; }
+}
+/** 要去问飞书，慢一些，单独取。 */
+async function loadChats() {
+  try { chats.value = await get<ReportChats>(`${base}/chats`); chatError.value = ""; }
+  catch (e) { chatError.value = (e as Error).message; }
+}
+onMounted(() => { void load(); void loadChats(); });
+
+const names = computed<Names>(() => {
+  const s = settings.value!, people = new Map([...s.members, ...s.assigned.map(a => a.user), ...s.sources.map(x => x.readBy)].map(m => [m.id, m.name]));
+  const labels = new Map([...s.providers, ...s.sources.map(x => ({ id: x.provider, label: x.label }))].map(p => [p.id, p.label]));
+  return {
+    stage: id => s.stages.find(x => x.id === id)?.label ?? id,
+    member: id => people.get(id) ?? "已经离开的人",
+    chat: id => { const c = chats.value?.choices.find(x => x.id === id); return c ? `“${c.name}”` : "一个看不到名字的群"; },
+    source: id => labels.get(id) ?? id,
+  };
+});
+
+async function send(path: string, body: unknown) {
+  busy.value = true;
+  const last = settings.value!.changes[0]?.id;
+  try {
+    await put(base + path, body);
+    await load();
+    if (body && typeof body === "object" && "report" in body) await loadChats();
+    const made = settings.value!.changes[0];
+    toast(made && made.id !== last ? changeText(made, names.value) : "和现在一样，没有改动", "ok");
+    return true;
+  } catch (e) {
+    toast((e as Error).message, "error");
+    return false;
+  } finally { busy.value = false; }
+}
+const undo = (c: Change) => { const { path, body } = undoRequest(c); void send(path, body); };
+async function pull(s: Source) {
+  busy.value = true;
+  try {
+    await post(`${base}/sources/${encodeURIComponent(s.id)}/pull`);
+    toast("同步好了。新来的单子几分钟内会读到阶段", "ok");
+  } catch (e) { toast(`没同步成：${(e as Error).message}`, "error"); }
+  finally { await load(); busy.value = false; }
+}
+</script>
+
+<template>
+  <div class="cards">
+    <p v-if="error" class="err" role="alert">{{ error }} <button class="btn ghost sm" @click="load">重试</button></p>
+    <Skeleton v-if="!settings && !error" variant="cards" :rows="4" />
+    <template v-if="settings">
+      <SourceSettings :settings="settings" :busy="busy" :save="body => send('/sources', body)" :pull="pull" />
+      <ColumnSettings :settings="settings" :busy="busy" :save="columns => send('', { columns })" />
+      <PeopleSettings :settings="settings" :busy="busy" :save="people => send('', { people })" />
+      <p v-if="chatError" class="err" role="alert">没取到机器人在哪些群：{{ chatError }} <button class="btn ghost sm" @click="loadChats">重试</button></p>
+      <ReportChat v-else-if="chats" :chats="chats" :owner="state.me?.role === 'owner'" :busy="busy" :save="chatId => send('', { report: { chatId } })" />
+      <ChangeHistory :changes="settings.changes" :names="names" :busy="busy" @undo="undo" />
+    </template>
+  </div>
+</template>
+
+<style scoped>
+.cards { display: grid; grid-template-columns: minmax(0, 1fr); gap: 16px; max-width: 860px; }
+.err { margin: 0; color: var(--danger); }
+</style>

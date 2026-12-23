@@ -4,7 +4,7 @@ import { moduleDef } from "../../../kernel/tools/registry.ts";
 import { executionSchema, validateExecution } from "../../../kernel/agent/execution.ts";
 import { HttpError, truncate } from "../../../core/util.ts";
 import { policyScope } from "../../../kernel/agent/prompt/ai-policy.ts";
-import { codeSpace, space, inScope, canRead } from "../../../kernel/tools/scope.ts";
+import { delegateSpace, space, inScope, canRead } from "../../../kernel/tools/scope.ts";
 import { resolveRef } from "../../../core/git.ts";
 import { longTaskForRun } from "../../../loops/supervise/supervisor-code.ts";
 import { queueCodeWork } from "../../../loops/coding/code-delegate.ts";
@@ -13,6 +13,7 @@ import { reviewAIsSchema, syncSchema, validateReviewChecks, checkedBranchSync, r
 import { itemFor } from "../../../context/items/tools/requirements.ts";
 import { readableDesign } from "../../../loops/designs/tools/read.ts";
 import { getRun } from "../../../kernel/agent/run/runs.ts";
+import { requireDelegateRun, requirePerm } from "../../../kernel/identity/permissions.ts";
 
 export function registerDelegateCodeTool() {
   moduleDef("coding")({
@@ -51,7 +52,7 @@ export function registerDelegateCodeTool() {
       if (a.sync_only && !a.sync) throw new HttpError(400, "sync_only 需要同时给出 sync（拉取或合并 / 变基到哪个分支）");
       const reviewExecution = validateExecution(ctx.app, a.review_execution, userId, false, policyScope(ctx.app, "review"));
       // A business space stands for its repository when it has just one (codeRepos).
-      const ids = [...new Set((await import("../../../loops/coding/code.ts")).codeRepos(ctx.app, "", a.repo_spaces.map((r) => codeSpace(ctx, r))).map((r) => r.id))];
+      const ids = [...new Set((await import("../../../loops/coding/code.ts")).codeRepos(ctx.app, "", a.repo_spaces.map((r) => delegateSpace(ctx, r))).map((r) => r.id))];
       // Without one, work on a branch belongs to the item its earlier delegations were done for.
       const asked = a.item_id ? itemFor(ctx, a.item_id) : (await import("../../../loops/coding/review/review-fix.ts")).itemOnBranch(ctx.app, ids, a.from_branch ?? a.branch, userId) ?? undefined;
       // Another repository than the item's code: the item is background only.
@@ -143,6 +144,7 @@ export function registerReviewBranchTool() {
       const reviewExecutions = await reviewAIsOf(ctx, a.review_executions);
       if (a.rereview_of) {
         const prev = getRun(ctx.app, a.rereview_of);
+        requireDelegateRun(ctx.app, ctx.userId, prev.id);
         if (prev.spaceId) inScope(ctx, prev.spaceId, "评审");
         const { startRereview } = await import("../../../loops/coding/review/rereview.ts");
         const r = await startRereview(ctx.app, a.rereview_of, {
@@ -157,6 +159,7 @@ export function registerReviewBranchTool() {
       const readSpaces = (a.read_spaces ?? []).map((r) => space(ctx, r));
       const reviewExecution = validateExecution(ctx.app, a.review_execution, userId, false, policyScope(ctx.app, "review"));
       const ids = [...new Set(repoSpaces.map((r) => space(ctx, r)))];
+      for (const id of ids) requirePerm(ctx.app, ctx.userId, "code.delegate", id);
       const itemId = a.item_id ? itemFor(ctx, a.item_id) : undefined;
       // The design the branch is held against: the one named, else the item's latest that says how it should be done.
       const ds = await import("../../../loops/designs/store.ts");

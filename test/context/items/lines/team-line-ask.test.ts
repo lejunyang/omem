@@ -5,7 +5,7 @@ import { createSpace } from "../../../../src/core/spaces.ts";
 import { addMember, createUser } from "../../../../src/core/users.ts";
 import { sharedLinesDue } from "../../../../src/context/items/lines/heartbeat.ts";
 import { teamLineOverview } from "../../../../src/context/items/members/line-overview.ts";
-import { addPerson } from "../../../../src/context/items/members/people.ts";
+import { addPerson, setSteward } from "../../../../src/context/items/members/people.ts";
 import { tellLineChanges } from "../../../../src/context/items/members/shared-lines.ts";
 import { answerTeamLineReply } from "../../../../src/context/items/members/team-line-replies.ts";
 import { getItem, upsertItem, type Item } from "../../../../src/context/items/store.ts";
@@ -13,6 +13,7 @@ import { answerAsk, listAsks, type Ask } from "../../../../src/kernel/asks/asks.
 import { registerChannel } from "../../../../src/kernel/channels/registry.ts";
 import type { ChatAddress, SendMeta } from "../../../../src/kernel/channels/contract.ts";
 import { setSelfAssist } from "../../../../src/kernel/identity/member-assist.ts";
+import { buildToday } from "../../../../src/context/items/today.ts";
 import { insights } from "../../../../src/loops/insights/insights.ts";
 import { testApp } from "../../../helpers.ts";
 
@@ -34,7 +35,7 @@ function task(title: string, opts: { age?: number; due?: number; chat?: string |
   const chat = opts.chat === undefined ? "oc_project" : opts.chat;
   run(app.db, `insert into items(id,title,user_id,space_id,parent_id,kind,status,created_at,updated_at,due_at)
     values(?,?,?,'proj',?,'todo',?,?,?,?)`, title, title, opts.user ?? "xw", (opts.line ?? line).id, opts.status ?? "open",
-    stamp(-20), stamp(-(opts.age ?? 6)), opts.due === undefined ? null : stamp(opts.due));
+    stamp(-20), stamp(-(opts.age ?? 8)), opts.due === undefined ? null : stamp(opts.due));
   if (chat) run(app.db, `insert into source_findings(id,item_id,chat_id,source_id,kind,summary,"by",created_at,updated_at)
     values(?,?,?,'s1','progress','开始','user:xw',?,?)`, `f_${title}`, title, chat, stamp(-8), stamp(-8));
 }
@@ -72,12 +73,13 @@ beforeEach(() => {
     asks: { show },
   });
 });
-afterEach(() => {
+afterEach(async () => {
   unregister();
   vi.useRealTimers();
   vi.clearAllMocks();
   app.events.emit("close");
   app.db.close();
+  await new Promise<void>(r => setImmediate(r));
 });
 
 it("默认关和单独关掉的线均不查群、不发消息、不建提问", async () => {
@@ -101,7 +103,7 @@ it("巡检按天在事项的群里问，留提问、审计和运行事件，回�
   await scan();
   await scan(0.1);
   expect(send).toHaveBeenCalledExactlyOnceWith({ channel: "lark", chatId: "oc_project", kind: "group" },
-    '<at user_id="ou_xw"></at> 「检查」已经 6 天没有新进展了，现在到哪了？直接回复这条消息就行。', { plain: true, runId: "tick-1" });
+    '<at user_id="ou_xw"></at> 「检查」已经 6 个工作日没有新进展了，现在到哪了？直接回复这条消息就行。', { plain: true, runId: "tick-1" });
   expect(show).not.toHaveBeenCalled();
   expect(asks()).toMatchObject([{ userId: "xw", status: "pending" }]);
   const { id } = asks()[0];
@@ -121,7 +123,7 @@ it("巡检按天在事项的群里问，留提问、审计和运行事件，回�
   expect(all(app.db, "select id from notifications")).toHaveLength(0);
   expect(await tellLineChanges(app, line)).toBe(1);
   expect(await tellLineChanges(app, line)).toBe(0);
-  await scan(3);
+  await scan(4);
   expect(send).toHaveBeenCalledTimes(1);
 });
 
@@ -140,7 +142,7 @@ it("跨线按逾期、停滞、临期取三件，几件合在一条，剩下一�
   expect(asks()).toHaveLength(3);
   expect(overview().asks?.noChat).toBe(1);
   expect(mention).toHaveBeenCalledTimes(1);
-  expect(send.mock.calls[0][1]).toBe('<at user_id="ou_xw"></at> 「已过期」已过期 1 天，现在到哪了？\n「卡住」已经 9 天没有新进展了，现在到哪了？\n「明天交付」还有 1 天到期，现在到哪了？\n直接回复这条消息就行。');
+  expect(send.mock.calls[0][1]).toBe('<at user_id="ou_xw"></at> 「已过期」已过期 1 天，现在到哪了？\n「卡住」已经 7 个工作日没有新进展了，现在到哪了？\n「明天交付」还有 1 天到期，现在到哪了？\n直接回复这条消息就行。');
   await scan(1);
   expect(asks()).toHaveLength(4);
   expect(send.mock.calls[1][1]).toContain("「后天交付」");
@@ -164,7 +166,7 @@ it("群不可达和未绑定飞书计入没处问，私聊仅给开启推送、�
   expect(overview().asks?.noChat).toBe(3);
   setSelfAssist(app, "xw", { push: true });
   task("群内", { age: 10 });
-  await scan(2);
+  await scan(4);
   expect(send).toHaveBeenCalledTimes(1);
   expect(show.mock.calls.map(([a]) => a.userId)).toEqual(["xw", "xw"]);
   const card = show.mock.calls[0][0];
@@ -233,20 +235,22 @@ it("成员自己的免打扰过后再问，答现在说不了沿用三天冷却"
   await scan(0.1);
   expect(send).toHaveBeenCalledTimes(1);
   await quote("现在说不了");
-  await scan(2.1);
+  await scan(1.1);
   expect(send).toHaveBeenCalledTimes(1);
-  await scan(3.1);
+  await scan(4.1);
   expect(send).toHaveBeenCalledTimes(2);
 });
 
-it("三天未答关闭原问题，近况计最近七天，数据页按提问日期和线的空间统计", async () => {
+it("两个工作日未答关闭原问题，近况计最近七天，数据页按提问日期和线的空间统计", async () => {
   Object.assign(app.config.work.teamLines, { ask: "group", repeatDays: 10 });
   task("设计");
   task("文档");
   task("复核", { chat: null, age: 9 });
   await scan();
   await quote("文档下周交");
-  await scan(3);
+  await scan(1);
+  expect(asks().filter(a => a.status === "pending")).toHaveLength(1);
+  await scan(4);
   expect(asks().find(a => a.status === "cancelled")?.lapsedAs).toBe("没回答");
   expect(overview().asks).toEqual({ asked: 2, answered: 1, unanswered: 1, noChat: 1 });
   const period = { from: "2026-12-10", to: "2026-12-10", space: "proj" };
@@ -254,7 +258,91 @@ it("三天未答关闭原问题，近况计最近七天，数据页按提问日�
   expect(metrics.filter(m => m.cell?.row === "团队线问进度").map(m => [m.cell?.col, m.value]))
     .toEqual([["提问", 2], ["已答", 1], ["没回答", 1], ["没处问", 1]]);
   expect(insights(app, "xl", period, { sections: ["yield"] }).sections).toEqual([]);
-  vi.setSystemTime(start + 11 * day);
+  vi.setSystemTime(start + 12 * day);
   expect(overview().asks).toEqual({ asked: 0, answered: 0, unanswered: 0, noChat: 0 });
+  expect(send).toHaveBeenCalledTimes(1);
+});
+
+it("只在工作日的 10 点到 19 点问，节假日表里的假日不问，调休上班的周末照问", async () => {
+  app.config.work.teamLines.ask = "group";
+  const { holidays } = app.config.workHours.calendars[0];
+  const hour = 1 / 24;
+  task("检查");
+  holidays.add = ["2026-12-10"];
+  await scan();
+  holidays.add = [];
+  // 当地 9:59、19:00，和周六、周日的下午。
+  for (const at of [-3.02 * hour, 6 * hour, 2, 3]) await scan(at);
+  expect(send).not.toHaveBeenCalled();
+  expect(asks()).toEqual([]);
+  holidays.remove = ["2026-12-12"];
+  await scan(2 - 3 * hour);
+  expect(send).toHaveBeenCalledTimes(1);
+});
+
+it("停滞只数工作日：上周三之后的五个工作日还不算，第六个才问", async () => {
+  app.config.work.teamLines.ask = "group";
+  task("核对", { age: 7 });
+  await scan();
+  expect(send).not.toHaveBeenCalled();
+  await scan(1);
+  expect(send.mock.calls[0][1]).toContain("「核对」已经 6 个工作日没有新进展了");
+});
+
+it("两个工作日没人回答，私下告诉线的主人和代理一条，同一条线的合在一起，有新进展之前不再问", async () => {
+  app.config.work.teamLines.ask = "group";
+  addPerson(app, line.id, "xl", {}, "owner");
+  setSteward(app, line.id, "xl", true, "owner");
+  task("设计");
+  task("文档", { status: "waiting" });
+  task("已经办完");
+  await scan();
+  run(app.db, "update items set status='done', closed_at=? where id='已经办完'", stamp(1));
+  await scan(1);
+  const told = (user: string) => all<{ title: string; body: string }>(app.db, "select title,body from notifications where user_id=? and title like '%没人回答'", user);
+  expect(told("owner")).toEqual([]);
+  await scan(4);
+  expect(told("owner")).toHaveLength(1);
+  expect(told("owner")[0].title).toBe("「项目 A」有 2 件事问了进度没人回答");
+  expect(told("owner")[0].body).toMatch(/小王：(「设计」「文档」|「文档」「设计」)/);
+  // 小林读不到别人的事项，只知道有几件。
+  expect(told("xl")).toHaveLength(1);
+  expect(told("xl")[0].body).toContain("小王：2 件你读不到内容的事");
+  expect(told("xl")[0].body).not.toMatch(/设计|文档/);
+  expect(told("xw")).toEqual([]);
+  for (const day of [5, 6, 7, 8]) await scan(day);
+  expect(send).toHaveBeenCalledTimes(1);
+  expect(told("owner")).toHaveLength(1);
+  // 有了进展又停下来，重新问。
+  run(app.db, "insert into item_events(item_id,at,actor,kind,text,source_refs) values('设计',?,'user','note','改了一版','[]')", stamp(5));
+  await scan(12);
+  expect(send).toHaveBeenCalledTimes(1);
+  await scan(13);
+  expect(send).toHaveBeenCalledTimes(2);
+  expect(send.mock.calls[1][1]).toContain("「设计」");
+  expect(send.mock.calls[1][1]).not.toContain("「文档」");
+});
+
+it("成员不让在群里 @ 他时，问题只在网页和他的下一张每日卡上出现，照样能回答", async () => {
+  Object.assign(app.config.work.teamLines, { ask: "group-and-private" });
+  setSelfAssist(app, "xw", { push: true, groupAsk: false });
+  task("检查");
+  task("没有群", { chat: null });
+  await scan();
+  expect(mention).not.toHaveBeenCalled();
+  expect(send).not.toHaveBeenCalled();
+  expect(show).not.toHaveBeenCalled();
+  expect(asks()).toHaveLength(2);
+  expect(overview().asks).toMatchObject({ asked: 2, noChat: 0 });
+  const card = async () => (await buildToday(app, new Date(), "xw"))?.question ?? "";
+  vi.setSystemTime(start + 0.8 * day);
+  expect(await card()).toContain("问你进度的");
+  expect(await card()).toContain("「检查」已经 6 个工作日没有新进展了");
+  await answerAsk(app, asks().find(a => a.question.includes("「检查」"))!.id, { by: "xw", text: "周五交" });
+  expect(changes().map(c => c.detail)).toEqual(["周五交"]);
+  expect(await card()).not.toContain("「检查」");
+  setSelfAssist(app, "xw", { groupAsk: null });
+  task("新的", { age: 20 });
+  await scan(1);
   expect(send).toHaveBeenCalledTimes(1);
 });

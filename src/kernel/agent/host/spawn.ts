@@ -135,6 +135,8 @@ export function launch(command: string, args: string[], opts: LaunchOptions & { 
       boxed.env = { PATH: "/usr/bin:/bin" };
     }
     for (const grant of opts.ownSandbox?.grants ?? opts.workspace?.grants ?? []) boxed?.pinned.add(grant.path);
+    // A folder a sandboxed delegation made in its worktree must still be one: a link put in its place would be followed out of it.
+    for (const path of opts.ownSandbox?.plan.ignored ?? []) boxed?.pinned.add(path);
     // Recheck a credential file on the descriptor actually mounted: even if replaced between
     // planning and launch, a file grant must never open a directory.
     const credentialFiles = opts.ownSandbox?.credentialFiles && new Set(opts.ownSandbox.credentialFiles);

@@ -2,6 +2,7 @@ import { sqliteFunction, all, type Db } from "../../../core/db.ts";
 import type { SQLInputValue } from "node:sqlite";
 import { browserHostRanges, browserHostname, normalizeBrowserUrl } from "./browser-url.ts";
 import { classExclusion, type ClassRule } from "../../../kernel/modules/context-classes.ts";
+import { privateRows } from "../../../kernel/identity/visibility/private.ts";
 
 import type { BrowserWatch, WatchState } from "../../../adapters/remote/watch/watches.ts";
 
@@ -20,6 +21,8 @@ export type BrowserContextGroup =
 export type BrowserContextResult = { groups: BrowserContextGroup[] };
 export type BrowserContextScope = {
   sources: string[] | null; pages: string[] | null; manages: string[] | null; userId: string;
+  /** Whose 仅私下 sources and pages are shown (kernel/identity/visibility/private.ts `privateReader`). */
+  privateOf: string;
   /** Kinds that are off (search/context-off.ts): subclasses of sources and pages left out, pages not read at all. Absent while all are on. */
   off?: { sources: readonly ClassRule[]; pages: readonly ClassRule[]; pagesOff: boolean };
 };
@@ -69,14 +72,14 @@ export function browserSourceQuery(url: string, scope: BrowserContextScope) {
       and (s.visibility='lark-access' or coalesce(json_extract(p.settings,'$.larkAccess'),0)!=0)
   )`;
   params.push(scope.sources === null ? null : "scoped", JSON.stringify(scope.sources),
-    scope.manages === null ? null : "scoped", JSON.stringify(scope.manages), scope.userId);
+    scope.manages === null ? null : "scoped", JSON.stringify(scope.manages), scope.userId, scope.privateOf);
   if (scope.manages !== null) params.push(scope.userId, new Date(Date.now() - 86400_000).toISOString());
   const sql = `with candidates as materialized (${candidates.join(" union all ")})
     select s.id, s.title, s.kind, s.space_id, s.updated_at, s.address from candidates s
     where (? is null or s.space_id in (select value from json_each(?)))
       and (s.visibility!='restricted' or ? is null or s.space_id in (select value from json_each(?))
         or exists(select 1 from source_viewers v where v.source_id=s.id and v.user_id=?))
-      and ${larkVisible}${closed ? ` and ${closed.sql}` : ""}`;
+      and ${privateRows("s")} and ${larkVisible}${closed ? ` and ${closed.sql}` : ""}`;
   if (closed) params.push(...closed.params);
   return { sql, params, host, path: new URL(key).pathname, key };
 }
@@ -86,8 +89,8 @@ export function browserCitedQuery(ids: string[], scope: BrowserContextScope) {
   const closed = scope.off && classExclusion(scope.off.pages, { kind: "p.kind", slug: "p.slug" });
   return { sql: `select p.id, p.slug, p.title, p.space_id, count(*) over () total from pages p
     where p.id in (select c.page_id from page_cites c where c.source_id in (select value from json_each(?)))
-      and (? is null or p.space_id in (select value from json_each(?)))${closed ? ` and ${closed.sql}` : ""}
-    order by p.updated_at desc, p.id limit 5`, params: [JSON.stringify(ids), scope.pages === null ? null : "scoped", JSON.stringify(scope.pages), ...(closed?.params ?? [])] as SQLInputValue[] };
+      and (? is null or p.space_id in (select value from json_each(?))) and ${privateRows("p")}${closed ? ` and ${closed.sql}` : ""}
+    order by p.updated_at desc, p.id limit 5`, params: [JSON.stringify(ids), scope.pages === null ? null : "scoped", JSON.stringify(scope.pages), scope.privateOf, ...(closed?.params ?? [])] as SQLInputValue[] };
 }
 
 type Candidate = { id: string; title: string; kind: string; space_id: string; updated_at: string; address: string | null };

@@ -33,6 +33,13 @@ export function registerSourceAttentionRoutes(server: FastifyInstance, app: App)
     return { visibility: b.visibility, viewers: viewersOf(app, id) };
   });
 
+  // “跟着我 / 仅私下” of something in one's own personal space, with what follows from it.
+  server.put("/api/range", async (req) => {
+    const b = q(z.object({ kind: z.enum(["source", "memory", "page", "item"]), id: z.string().min(1).max(500), range: z.enum(["mine", "private"]) }), req.body);
+    const { changeRange } = await import("../../shared/range.ts");
+    return changeRange(app, who(req), b.kind, b.id, b.range);
+  });
+
   // How much a source matters (sources/attention.ts).
   server.get("/api/sources/levels", async (req) => {
     const o = q(z.object({ space: z.string().optional() }), req.query);

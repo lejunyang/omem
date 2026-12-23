@@ -18,6 +18,11 @@ export type OwnMountConfig = {
   grants?: import("./sandbox-grants.ts").AppliedGrant[];
   /** Granted folders missing on this machine: mentioned in the run's opening note instead of bound. */
   grantMissing?: string[];
+  /**
+   * A delegation that stays in the sandbox (identity/permissions.ts delegationInSandbox): the folders spaces are
+   * linked to on this machine, hidden. Its worktrees and their Git objects are mounted back on top.
+   */
+  linkedFolders?: string[];
   /** Replanned from the same workspace without optional writable paths and grants. */
   minimalPlan?: ReturnType<typeof ownMounts>;
 };
@@ -30,7 +35,7 @@ export function ownSandboxEnv(base: NodeJS.ProcessEnv, run: NodeJS.ProcessEnv, s
   for (const key of Object.keys(out)) if (/^OMEM_/i.test(key)) delete out[key];
   Object.assign(out, run);
   // OMEM_AI_KEY / OMEM_AI_BASE_URL: a backend on a third party's key (config.ts keyedProfiles), as this launch set them.
-  const runKeys = ["OMEM_TOKEN", "OMEM_URL", "OMEM_ARTIFACTS", "OMEM_RUN_DIR", "OMEM_COMMAND_GATE", "OMEM_DESKTOP_TOOLS", "OMEM_BROWSER_PROFILES", "OMEM_BROWSER_PROXY", "OMEM_AI_KEY", "OMEM_AI_BASE_URL"];
+  const runKeys = ["OMEM_TOKEN", "OMEM_URL", "OMEM_ARTIFACTS", "OMEM_RUN_DIR", "OMEM_BASE", "OMEM_COMMAND_GATE", "OMEM_DESKTOP_TOOLS", "OMEM_BROWSER_PROFILES", "OMEM_BROWSER_PROXY", "OMEM_AI_KEY", "OMEM_AI_BASE_URL"];
   for (const key of Object.keys(out)) if (secretEnv.includes(key) || (/^OMEM_/i.test(key) && !runKeys.includes(key))) delete out[key];
   stripCommandLogin(out, run);
   Object.assign(out, privateTmpEnv());

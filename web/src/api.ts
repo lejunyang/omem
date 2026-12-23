@@ -262,6 +262,8 @@ export type Memory = {
   reviewNote?: string | null;
   /** Folder path inside the space; "" = not filed. */
   folder: string;
+  /** Set while it is 仅私下 (ui/RangeChoice.vue). */
+  visibility?: "private";
 };
 export type MemoryFolder = { spaceId: string; path: string; description: string; count: number; total: number };
 export type ModelQuality = { model: string; stored: number; shadow: number; rejected: number; rejectedBy: Record<string, number>; reviewed: number; kept: number; rewritten: number; retracted: number; avgChars: number };
@@ -306,5 +308,5 @@ export function accountLabel(r: Pick<Run, "ai">, me: { id: string; ownerName?: s
 /** “后端 · 模型 · 强度”: the backend and the model by the names the server sent (`ai.backendLabel`, `ai.modelLabel`), else model-names.ts. */
 export const aiLabel = (r: Pick<Run, "ai" | "profileId">) => (r.ai ? aiLine(r.ai) : backendLabel(r.profileId) ?? "");
 export type RunEvent = { seq: number; at: string; type: string; data: any };
-export type Source = { id: string; spaceId: string; kind: string; uri: string; title: string; mime: string | null; meta: any; capturedAt: string; updatedAt: string; deletedAt: string | null; lines?: number; attention?: "focus" | "reference" | "ignore" | null; attentionBy?: "owner" | "agent" | "rule" | null; level?: { level: string; by: string | null; inherited: boolean } };
+export type Source = { id: string; spaceId: string; kind: string; uri: string; title: string; visibility?: string; mime: string | null; meta: any; capturedAt: string; updatedAt: string; deletedAt: string | null; lines?: number; attention?: "focus" | "reference" | "ignore" | null; attentionBy?: "owner" | "agent" | "rule" | null; level?: { level: string; by: string | null; inherited: boolean } };
 export type Card = { id: string; spaceId: string; front: string; back: string; sourceRefs: string[]; dueAt: string; reps: number; lapses: number; state: number; suspended: boolean };

@@ -141,7 +141,7 @@ const moduleOff = computed(() => !!state.me && routed.value && (!pageOn(route.pa
 // Pages someone other than the owner may open: the nav they see, a line's page under 工作, the graph (Wiki), their account,
 // and a question or view sent to them (`#/ui/<id>`, a notice's link: /api/ui/:id answers only its recipients; a
 // proposal's card goes on to the unified detail on 进化).
-const open = computed(() => [...shownNav.value.map((n) => n.to), ...(shownNav.value.some((n) => n.to === "/") ? ["/work"] : []), ...(capAnywhere("wiki.view") ? ["/graph"] : []), "/account", "/ui", ...(settingsEntry.value ? ["/settings"] : []),
+const open = computed(() => [...shownNav.value.map((n) => n.to), ...(shownNav.value.some((n) => n.to === "/") ? ["/work"] : []), ...(capAnywhere("wiki.view") ? ["/graph"] : []), "/account", "/ui", ...activeModules().flatMap(m => m.open ?? []), ...(settingsEntry.value ? ["/settings"] : []),
   // 远程 joins the nav only after asking whether this machine has it: a link opened straight at it is judged before that.
   ...(maySeeRemote.value ? ["/remote"] : []),
   ...visibleCodeTabs().map(entry => entry.to),

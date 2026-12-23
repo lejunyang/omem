@@ -2,7 +2,7 @@ import type { App } from "../../core/app.ts";
 import { all, run } from "../../core/db.ts";
 import { HttpError, json, now } from "../../core/util.ts";
 import { canWrite } from "../../core/users.ts";
-import { can } from "../../kernel/identity/permissions.ts";
+import { requirePerm } from "../../kernel/identity/permissions.ts";
 import { getItem } from "../../context/items/store.ts";
 import { codeWork } from "../coding/tasks/code-works.ts";
 import { queueCodeWork } from "../coding/code-delegate.ts";
@@ -22,7 +22,7 @@ export function findingFix(app: App, f: Finding) {
 }
 export async function fixFinding(app: App, itemId: string, finding: string, note: string | undefined, user: string) {
   assertOwner(app, itemId, user);
-  if (!can(app, user, "code.delegate")) throw new HttpError(403, "没有交办编码的权限");
+  for (const repo of studyScope(app, itemId).repos) requirePerm(app, user, "code.delegate", repo.id);
   const item = getItem(app, itemId);
   if (!canWrite(app, user, item.spaceId)) throw new HttpError(403, "事项空间不可写");
   return queueFindingFix(app, itemId, finding, note);

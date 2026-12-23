@@ -1,0 +1,75 @@
+import { dayKey } from "../../../lib/time.js";
+
+/**
+ * 团队跟踪的总览（`GET /api/tracking/:space/overview`，src/context/items/tracking/overview.ts）怎么读：
+ * 停了几天、负责人怎么写、关联的单子、分列和筛选。阶段的名字照外部系统原样，不在这里下判断。
+ */
+export type Person = { id: string; name: string; userId: string | null };
+export type Stage = { id: string; label: string; group: string | null; since: string | null; due: string | null; owners: Person[]; column: string };
+type Status = { label: string; final: boolean };
+export type Ticket = {
+  id: string; kind: string; kindLabel: string; key: string; title: string; link: string; own: boolean;
+  statusLabel: string; final: boolean; stages: Stage[]; dueAt: string | null; releaseAt: string | null;
+  blockers: { reason: string; waitingOn?: string; since?: string }[];
+  links: { kind: string; kindLabel: string; key: string; title: string; url: string | null; status: Status | null }[];
+  readAt: string | null; unreadable: { since: string; error: string } | null;
+};
+export type Row = {
+  item: { id: string; title: string; canOpen: boolean; status: string | null; dueAt: string | null; parentId: string | null };
+  owner: { id: string; name: string } | null; unmatchedOwner: { id: string; name: string } | null;
+  stages: Stage[]; columns: string[]; objects: Ticket[]; readAt: string | null; unreadable: boolean;
+};
+export type Column = { key: string; name: string };
+export type Overview = { columns: Column[]; rows: Row[]; hasSources: boolean };
+
+/** 只有日期的就是那一天，不按时区挪；带时刻的按设置的时区算。 */
+const dayOf = (at: string) => (/^\d{4}-\d{2}-\d{2}$/.test(at) ? at : dayKey(at));
+/** 从那天到现在过了几天。 */
+export const daysSince = (at: string, now = Date.now()) => Math.round((Date.parse(dayKey(now)) - Date.parse(dayOf(at))) / 86_400_000);
+export function stayed(s: Pick<Stage, "since">, now = Date.now()) {
+  if (!s.since) return "";
+  const n = daysSince(s.since, now);
+  return n > 0 ? `停了 ${n} 天` : "今天到的";
+}
+/** “12/30”，不是今年的带年份。 */
+export function day(at: string, now = Date.now()) {
+  const [y, m, d] = dayOf(at).split("-");
+  return `${y === dayKey(now).slice(0, 4) ? "" : `${y}/`}${m}/${d}`;
+}
+
+/** 这一行自己的那张单子；事项不是导入来的，取先挂上的那张。 */
+export const mainTicket = (r: Row) => r.objects.find(o => o.own) ?? r.objects[0];
+export const dueOf = (r: Row) => mainTicket(r).dueAt ?? r.item.dueAt;
+export const ownerText = (r: Row) => (r.unmatchedOwner ? `${r.unmatchedOwner.name}（未对应）` : r.owner?.name ?? "没写负责人");
+const ownerKey = (r: Row) => (r.unmatchedOwner ? `x:${r.unmatchedOwner.id}` : r.owner?.id ?? "");
+export function ownerOptions(rows: Row[]) {
+  const seen = new Map(rows.map(r => [ownerKey(r), ownerText(r)]));
+  return [...seen].map(([value, label]) => ({ value, label })).sort((a, b) => Number(!a.value) - Number(!b.value) || a.label.localeCompare(b.label, "zh"));
+}
+
+export type Related = { key: string; kindLabel: string; title: string; url: string | null; status: string | null };
+/** 关联的单子：外部系统里连着的在前，再是事项上另外挂的。 */
+export function related(r: Row): Related[] {
+  const main = mainTicket(r);
+  const linked = main.links.map(l => ({ key: `${l.kind}:${l.key}`, kindLabel: l.kindLabel, title: l.title, url: l.url, status: l.status?.label ?? null }));
+  const others = r.objects.filter(o => o !== main && !linked.some(l => l.key === `${o.kind}:${o.key}`));
+  return [...linked, ...others.map(o => ({ key: `${o.kind}:${o.key}`, kindLabel: o.kindLabel, title: o.title, url: o.link, status: o.statusLabel }))];
+}
+/** 外部系统自己记的卡点，一条一句。 */
+export const blockers = (r: Row, now = Date.now()) => r.objects.flatMap(o => o.blockers).map(b =>
+  [b.reason, b.waitingOn && `等${b.waitingOn}`, b.since && daysSince(b.since, now) > 0 && `${daysSince(b.since, now)} 天了`].filter(Boolean).join(" · "));
+/** 同时在别的列里：“研发、测试”。 */
+export const alsoIn = (r: Row, column: string, columns: Column[]) => r.columns.filter(c => c !== column).map(c => columns.find(x => x.key === c)?.name ?? c).join("、");
+
+export type Filter = { column: string; owner: string; unreadable: boolean; q: string };
+/** `owner` 为 `any` 不筛；空串是没写负责人的。 */
+export function filterRows(rows: Row[], f: Filter) {
+  const q = f.q.trim().toLowerCase();
+  return rows.filter(r => (!f.column || r.columns.includes(f.column)) && (f.owner === "any" || ownerKey(r) === f.owner) && (!f.unreadable || r.unreadable)
+    && (!q || r.item.title.toLowerCase().includes(q) || r.objects.some(o => o.key.toLowerCase().includes(q))));
+}
+/** 看板从左到右；一次都没读到的没有阶段，单独放在最后。 */
+export function lanes(columns: Column[], rows: Row[]) {
+  const unread = rows.filter(r => !r.columns.length);
+  return [...columns.map(c => ({ ...c, rows: rows.filter(r => r.columns.includes(c.key)) })), ...(unread.length ? [{ key: "", name: "还没读到", rows: unread }] : [])];
+}

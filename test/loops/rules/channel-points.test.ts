@@ -105,7 +105,7 @@ it("capture 调用 captureChatNow，保留群名并使用原采集策略和只�
   setLarkCliForTests(cli);
   expect(await ruleAction("lark", "capture")!.execute(app, identity, "oc_capture", "项目 A")).toBe(0);
   expect(wrapped).toHaveBeenCalledExactlyOnceWith(app, "oc_capture", "项目 A");
-  expect(personal.capturePolicyFor(app, { chatId: "oc_capture", kind: "group", muted: true })).toBe("ingest");
+  expect(personal.capturePolicyFor(app, { chatId: "oc_capture", kind: "group", muted: true }, "owner")).toBe("ingest");
   expect(cli.mock.calls.some(([args]) => args.includes("+chat-messages-list") && args.includes("oc_capture") && args.includes("user"))).toBe(true);
 });
 

@@ -6,6 +6,7 @@ import { useRoute, useRouter } from "vue-router";
 import { pageParam } from "../../../lib/route";
 import { del, get, post, put, type Source } from "../../../api";
 import UiSegmented from "../../../ui/UiSegmented.vue";
+import RangeChoice from "../../../ui/RangeChoice.vue";
 import ChatView from "../components/ChatView.vue";
 import CodeView from "../components/CodeView.vue";
 import Skeleton from "../../../ui/Skeleton.vue";
@@ -450,6 +451,7 @@ const kindIcon: Record<string, string> = { code: "code", doc: "file", chat: "cha
           </div>
           <SourceAttention v-if="!detail.source.deletedAt && !['code','conversation','activity','work'].includes(detail.source.kind)" :source="detail.source" :notes="detail.notes ?? []" @changed="attentionChanged" @go-line="(a, b) => goLine(a, b)" />
           <SourceReadingTier v-if="!detail.source.deletedAt && detail.readingTier" :source="detail.source" :reading="detail.readingTier" @changed="loadDetail()" />
+          <RangeChoice v-if="!detail.source.deletedAt" class="visibility" kind="source" :id="detail.source.id" :space-id="detail.source.spaceId" :visibility="detail.source.visibility" @changed="loadDetail()" />
           <div v-if="!detail.source.deletedAt && managesSpace(detail.source.spaceId) && detail.source.spaceId.split('-')[0] !== 'personal'" class="row wrap small visibility">
             <span class="muted">谁能看</span>
             <UiSegmented :model-value="(detail.source as Source & { visibility?: string }).visibility ?? 'space'" size="sm" aria-label="谁能看" :options="visibilityOptions(detail.source)" @change="setVisibility" />

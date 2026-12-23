@@ -14,6 +14,8 @@ declare module "../../modules/extension-points.ts" {
       /** 有人找你的分诊由接手这条消息的主助手提议，运行种类与角色名不同。 */
       handling?: { tool: string; chat(input: string): string | undefined };
       globalOnly?: boolean;
+      /** 空间管理者可以给自己空间加题，只影响归到那个空间的判断。 */
+      spaceLayer?: boolean;
       label: string;
       plan(app: App): DecisionPlan;
       chatIds?(app: App, sourceIds: string[]): string[];
@@ -56,7 +58,7 @@ export const patchSchema = z.strictObject({
 });
 
 type Patch = z.infer<typeof patchSchema>;
-export type Target = { task: string; scope: "global" | "chat" | "member"; scope_id: string };
+export type Target = { task: string; scope: "global" | "space" | "chat" | "member"; scope_id: string };
 export type PlanChange = Target & { patch: Patch; reason: string };
 type Layer = PlanChange & {
   id: string; by: "agent" | "user" | "proposal"; by_user: string; created_at: string; replaces: string | null;
@@ -99,17 +101,17 @@ export function overlayDecisionPlan(base: DecisionPlan, layers: Pick<Layer, "sco
   return { plan, locked: [...locked], disabled };
 }
 
-export function effectiveDecisionPlan(app: App, base: DecisionPlan, userId: string | null, chatId?: string) {
+export function effectiveDecisionPlan(app: App, base: DecisionPlan, userId: string | null, chatId?: string, spaceId?: string) {
   const memberId = userId && isOwner(app, userId) ? null : userId;
   const layers = all<Row>(app.db, `select * from decision_plan_layers where task=? and status='active'
-    and (scope='global' or (scope='chat' and scope_id=?) or (scope='member' and scope_id=?))
-    order by case scope when 'global' then 1 when 'chat' then 2 else 3 end`, base.task, chatId ?? null, memberId).map(layer);
+    and (scope='global' or (scope='space' and scope_id=?) or (scope='chat' and scope_id=?) or (scope='member' and scope_id=?))
+    order by case scope when 'global' then 1 when 'space' then 2 when 'chat' then 3 else 4 end`, base.task, spaceId ?? null, chatId ?? null, memberId).map(layer);
   const { plan, locked, disabled } = overlayDecisionPlan(base, layers);
   return { plan, locked, layers, disabled: disabled.map(q => ({ ...q, canEnable: memberId === null || q.disabledIn === "member" })) };
 }
 
 /** 替换和撤回都写 reverted_at。沿生效版的 replaces 回溯，链外的旧版才是被撤回的。 */
-export function decisionPlanHistory(app: App, task: string, memberId: string | null, chatId?: string) {
+export function decisionPlanHistory(app: App, task: string, memberId: string | null, chatId?: string, spaceId?: string) {
   type Version = Omit<Row, "task"> & { status: string; reverted_at: string | null; reverted_by: string | null };
   const rows = all<Version>(app.db, `select l.id,l.scope,l.scope_id,l.patch,l."by",l.by_user,l.reason,l.created_at,
       l.status,l.replaces,l.reverted_at,r.actor as reverted_by
@@ -117,9 +119,9 @@ export function decisionPlanHistory(app: App, task: string, memberId: string | n
     left join audit_events s on s.action='decision-plan.save' and s.target=l.id
     left join audit_events r on r.action='decision-plan.revert' and r.target=l.id
     where l.task=? and ((l.scope='global' and l.scope_id=?) or (l.scope='chat' and l.scope_id=?)
-      or (l.scope='member' and l.scope_id=?))
+      or (l.scope='member' and l.scope_id=?) or (l.scope='space' and l.scope_id=?))
     order by l.created_at desc,s.id desc limit 20`,
-  task, memberId === null ? "" : null, memberId === null ? chatId ?? null : null, memberId);
+  task, memberId === null ? "" : null, memberId === null ? chatId ?? null : null, spaceId ? null : memberId, spaceId ?? null);
   const replaced = new Set<string>();
   return rows.map(({ status, replaces, reverted_at, reverted_by, patch, ...fields }) => {
     const version = { ...fields, patch: JSON.parse(patch) as Patch };
@@ -179,11 +181,11 @@ function checkCombinations(app: App, target: Target) {
   const base = planSource(target.task).plan(app);
   const layers = all<Row>(app.db, "select * from decision_plan_layers where task=? and status='active'", target.task).map(layer);
   const global = layers.filter(l => l.scope === "global");
-  const chats = layers.filter(l => l.scope === "chat");
+  const middle = layers.filter(l => l.scope === "space" || l.scope === "chat");
   const members = layers.filter(l => l.scope === "member");
-  for (const chat of [undefined, ...chats]) {
-    if (target.scope === "chat" && chat?.scope_id !== target.scope_id) continue;
-    const before = chat ? [...global, chat] : global;
+  for (const mid of [undefined, ...middle]) {
+    if ((target.scope === "space" || target.scope === "chat") && !(mid && sameLayer(target, mid))) continue;
+    const before = mid ? [...global, mid] : global;
     if (target.scope !== "member") checkPlan(overlayDecisionPlan(base, before));
     for (const member of members) {
       if (target.scope !== "member" || sameLayer(target, member)) checkPlan(overlayDecisionPlan(base, [...before, member]));
@@ -209,6 +211,13 @@ export function preparePlanChange(app: App, change: Omit<PlanChange, "reason">, 
     if (q.id !== main && (q.instructions?.length ?? 0) > 400) throw new HttpError(400, "问法最多 400 字");
     if (q.options && (q.id !== main || Object.keys(q.options).some(key => !choice!.order.includes(key))))
       throw new HttpError(400, "只能改主问题已有选项的说明");
+  }
+  // 空间只加题和锁题；改和停用限本层自己加的。
+  if (scope === "space") {
+    const own = new Set([...patch.add ?? [], ...all<Row>(app.db, "select * from decision_plan_layers where task=? and status='active' and scope='space' and scope_id=?", task, change.scope_id)
+      .flatMap(r => layer(r).patch.add ?? [])].map(q => q.id));
+    if (patch.combine || patch.context || [...patch.disable ?? [], ...patch.enable ?? [], ...(patch.edit ?? []).map(q => q.id)].some(key => !own.has(key)))
+      throw new HttpError(403, "空间这一层只能加题、锁题，改和停用自己加的题");
   }
   const layers = all<Row>(app.db, `select * from decision_plan_layers where task=? and status='active'
     and (scope='global' or (scope=? and scope_id=?))`, task, scope, change.scope_id).map(layer);

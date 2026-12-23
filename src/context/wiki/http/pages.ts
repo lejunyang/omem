@@ -10,9 +10,10 @@ import { HttpError } from "../../../core/util.ts";
 import { audit, can, isOwner } from "../../../kernel/identity/permissions.ts";
 import { canWrite } from "../../../core/users.ts";
 import { kindList, checkKind } from "../../../kernel/modules/plugins/catalog/formats.ts";
-import { APPEND_ONLY, pageExists, deletePage, listPages, movePages, pageContext, pageVersion, readPage, replacePageAsks, staleDetailFor, syncWiki, wikiNav, writePage } from "../store.ts";
+import { APPEND_ONLY, pageExists, deletePage, listPages, movePages, pageContext, pageVersion, openPage, replacePageAsks, staleDetailFor, syncWiki, wikiNav, writePage } from "../store.ts";
 import { checkOnUse, upkeepStatus } from "../upkeep.ts";
 import { q, who, formatScope } from "../../../kernel/http/request.ts";
+import { privateFilter } from "../../../kernel/identity/visibility/private.ts";
 
 export function registerWikiRoutes(server: FastifyInstance, app: App) {
   // --------------------------------------------------------------------- wiki
@@ -27,8 +28,8 @@ export function registerWikiRoutes(server: FastifyInstance, app: App) {
     const aliases = all<{ alias: string }>(app.db, "select alias from page_aliases where space_id = ?", space).map((r) => r.alias);
     // stale: how many pages cite an original that changed; stalePages: which ones and what changed; upkeep: what checks itself.
     return {
-      nav: wikiNav(app, space),
-      pages: listPages(app, space),
+      nav: wikiNav(app, space, who(req)),
+      pages: listPages(app, space, who(req)),
       aliases,
       stale: staleList.length,
       stalePages: staleList,
@@ -38,8 +39,8 @@ export function registerWikiRoutes(server: FastifyInstance, app: App) {
   server.get("/api/wiki/:space/page/*", async (req) => {
     const { space, "*": slug } = req.params as { space: string; "*": string };
     const v = (req.query as { version?: string }).version;
+    const page = openPage(app, who(req), space, slug);
     if (v) return pageVersion(app, space, slug, v);
-    const page = readPage(app, space, slug);
     // What the checker found when the page was last written (wiki/verify.ts), and — for those who may
     // review the space — what the page leaves open (wiki/questions.ts).
     const { pageChecks } = await import("../verify.ts");
@@ -57,7 +58,7 @@ export function registerWikiRoutes(server: FastifyInstance, app: App) {
   server.get("/api/wiki/:space/questions", async (req) => {
     const space = (req.params as { space: string }).space;
     const { listQuestions, reviewQuestions, questionCounts } = await import("../questions.ts");
-    const titles = new Map(listPages(app, space).map((p) => [p.slug, p.title]));
+    const titles = new Map(listPages(app, space, who(req)).map((p) => [p.slug, p.title]));
     const status = q(z.object({ status: z.enum(["unsettled", "lapsed"]).default("unsettled") }), req.query ?? {}).status;
     const title = (q: ReturnType<typeof listQuestions>[number]) => ({ ...q, pageTitle: titles.get(q.page) ?? q.page });
     if (can(app, who(req), "wiki.write", space)) {
@@ -125,7 +126,7 @@ export function registerWikiRoutes(server: FastifyInstance, app: App) {
   server.put("/api/wiki/:space/asks/*", async (req) => {
     const { space, "*": slug } = req.params as { space: string; "*": string };
     const b = q(z.object({ asks: z.array(z.string()) }), req.body);
-    const before = readPage(app, space, slug);
+    const before = openPage(app, who(req), space, slug);
     const saved = replacePageAsks(app, space, slug, b.asks);
     audit(app, who(req), "wiki.asks", saved.id, { before: (before.meta.asks ?? []).length, after: (saved.meta.asks ?? []).length });
     return { asks: saved.meta.asks ?? [] };
@@ -133,7 +134,7 @@ export function registerWikiRoutes(server: FastifyInstance, app: App) {
   server.put("/api/wiki/:space/page/*", async (req) => {
     const { space, "*": slug } = req.params as { space: string; "*": string };
     const b = q(z.object({ title: z.string(), summary: z.string().optional(), kind: z.string().optional(), body: z.string(), asks: z.array(z.string()).optional(), replaceAsks: z.boolean().optional() }), req.body);
-    const kind = b.kind ?? (pageExists(app, space, slug) ? readPage(app, space, slug).meta.kind : undefined);
+    const kind = b.kind ?? (pageExists(app, space, slug) ? openPage(app, who(req), space, slug).meta.kind : undefined);
     const issues = await checkKind(app, space, who(req), kind, { slug, title: b.title, body: b.body });
     if (issues.length) throw new HttpError(400, issues.map(i => i.text).join("\n"));
     return writePage(app, space, slug, { meta: { title: b.title, summary: b.summary, kind, asks: b.asks }, body: b.body }, { actor: "user", replaceAsks: b.replaceAsks });
@@ -179,7 +180,8 @@ export function registerWikiRoutes(server: FastifyInstance, app: App) {
   });
   server.get("/api/graph", async (req) => {
     const o = q(z.object({ space: z.string().optional() }), req.query);
-    const nodes = all<{ id: string; title: string; space_id: string; kind: string }>(app.db, `select id, title, space_id, kind from pages ${o.space ? "where space_id = ?" : ""}`, ...(o.space ? [o.space] : []));
+    const own = privateFilter(app, who(req), "pages");
+    const nodes = all<{ id: string; title: string; space_id: string; kind: string }>(app.db, `select id, title, space_id, kind from pages where ${own.sql}${o.space ? " and space_id = ?" : ""}`, ...own.params, ...(o.space ? [o.space] : []));
     const ids = new Set(nodes.map((n) => n.id));
     const edges = all<{ from_id: string; to_id: string }>(app.db, "select from_id, to_id from page_links").filter((e) => ids.has(e.from_id) && ids.has(e.to_id));
     return { nodes, edges };

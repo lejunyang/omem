@@ -169,8 +169,10 @@ export type WorkspaceMounts = Pick<SandboxPlan, "ro" | "rw" | "links" | "pointer
 
 export function egressRequested(config: import("../../../core/config.ts").Config, profile: object, own = false) {
   const mode = config.security.egress.mode;
-  if (own) return mode === "all-sandboxed";
-  return !!accountOf(profile) && mode !== "off" && (mode === "all-sandboxed" || config.agents.accountIsolation === "require");
+  // A member's command in omem's own sandbox (sandbox-command.ts) goes out as from that member's account sandbox.
+  const command = "memberCommand" in profile;
+  if (own && !command) return mode === "all-sandboxed";
+  return (command || !!accountOf(profile)) && mode !== "off" && (mode === "all-sandboxed" || config.agents.accountIsolation === "require");
 }
 
 export type SandboxNetwork = { socket: string; secrets?: string; callbackPort?: number; bundle?: string };
@@ -199,6 +201,9 @@ export function stripCommandLogin(env: NodeJS.ProcessEnv, run: NodeJS.ProcessEnv
 
 /** Variables of the service that do not go into a user's sandbox: credentials, and paths into what is hidden. */
 const SECRET = /(?:^|_)(?:API_?KEY|TOKEN|JWT|SECRET|PASSWORD|PASSWD|CREDENTIALS?|AUTH)(?:_|$)|^(?:ANTHROPIC|OPENAI|CLAUDE|CODEX|TRAE|TRAECLI|DOUBAO|GEMINI|GOOGLE|AWS|AZURE|GITHUB|GH|GITLAB|NPM|OMEM|SSH)_/i;
+
+/** The service's own environment without what is private to it: what a repository's command may start from. */
+export const publicEnv = (env: NodeJS.ProcessEnv) => Object.fromEntries(Object.entries(env).filter(([key]) => !SECRET.test(key) && !commandCredentialVariable(key)));
 
 /**
  * The environment inside a user's sandbox. Pure. From the service's own environment: no credentials,

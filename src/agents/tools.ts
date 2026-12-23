@@ -1,5 +1,6 @@
 import { activeAssignment } from "../kernel/identity/run-subjects.ts";
 import { withConsultationTool } from "../kernel/identity/consultation.ts";
+import { readingForRun } from "../kernel/identity/visibility/private.ts";
 import "../kernel/modules/host.ts";
 import { z } from "zod";
 import type { ToolContext } from "../kernel/tools/context.ts";
@@ -163,7 +164,8 @@ export async function itemStepOperation(app: App, userId: string, spaceId: strin
  */
 export async function callTool(ctx: ToolContext, name: string, args: unknown): Promise<{ text: string; isError: boolean; image?: ImageToolOutput["image"]; deniedCapability?: string }> {
   if (!ctx.userId?.trim()) return { text: "工具调用缺少使用人。", isError: true };
-  return withConsultationTool(ctx, () => callForCaller(ctx, name, args));
+  const call = () => withConsultationTool(ctx, () => callForCaller(ctx, name, args));
+  return ctx.runId ? readingForRun(ctx.app, ctx.runId, call) : call();
 }
 
 async function callForCaller(ctx: ToolContext, name: string, args: unknown) {

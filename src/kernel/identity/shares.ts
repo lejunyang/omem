@@ -8,6 +8,7 @@ import { can, canReadRun, requirePerm } from "./permissions.ts";
 import { activeAssignment, runSpaceLimit, runUser } from "./run-subjects.ts";
 import { readPage } from "../../context/wiki/store.ts";
 import { keptHere } from "./visibility.ts";
+import { isHiddenPrivate, privatelyHeld, readingForRun, type PrivateKind } from "./visibility/private.ts";
 
 /**
  * Read-only share links for what a message sent outside omem cites (docs/v2/architecture.md,
@@ -119,7 +120,8 @@ function sourceItem(app: App, scope: string[] | null, id: string, from: number |
   return { kind: "source" as const, title: s.title, sourceKind: s.kind, path: /^https?:/.test(s.uri) || s.uri.startsWith("lark:") ? "" : s.uri, from: a, to: b, start, lines, total, format };
 }
 
-function pageItem(app: App, scope: string[] | null, target: string, runSpace: string | null) {
+/** The page a `[[…]]` names: in the space it says, else the run's own, else the first that has it. */
+function findPage(app: App, scope: string[] | null, target: string, runSpace: string | null) {
   const [where, section] = target.split("#");
   const [maybeSpace, maybeSlug] = where.includes(":") ? where.split(":") : [null, where];
   const slug = (maybeSlug ?? "").trim();
@@ -127,24 +129,54 @@ function pageItem(app: App, scope: string[] | null, target: string, runSpace: st
   const spaces = maybeSpace ? [maybeSpace] : [runSpace, ...(all<{ id: string }>(app.db, "select id from spaces").map((r) => r.id))].filter((s): s is string => !!s);
   for (const space of spaces) {
     if (!inScope(scope, space)) continue;
-    try {
-      const page = readPage(app, space, slug);
-      let body = page.body;
-      if (section) {
-        const lines = body.split("\n");
-        const at = lines.findIndex((l) => /^#{1,6}\s/.test(l) && l.replace(/^#+\s*/, "").trim() === section.trim());
-        if (at >= 0) {
-          const level = /^#+/.exec(lines[at])![0].length;
-          let end = lines.findIndex((l, i) => i > at && /^#{1,6}\s/.test(l) && /^#+/.exec(l)![0].length <= level);
-          if (end < 0) end = lines.length;
-          body = lines.slice(at, end).join("\n");
-        }
-      }
-      const title = String((page.meta as { title?: string }).title ?? slug.split("/").pop() ?? slug);
-      return { kind: "page" as const, title, section: section ?? null, markdown: clipLines(stripRefs(body).split("\n")).join("\n").trim() };
-    } catch {}
+    try { return { page: readPage(app, space, slug), slug, section }; } catch {}
   }
   return null;
+}
+
+function pageItem(app: App, scope: string[] | null, target: string, runSpace: string | null) {
+  const found = findPage(app, scope, target, runSpace);
+  if (!found || privatelyHeld(app, "page", [found.page.id]).size) return null;
+  const { page, slug, section } = found;
+  let body = page.body;
+  if (section) {
+    const lines = body.split("\n");
+    const at = lines.findIndex((l) => /^#{1,6}\s/.test(l) && l.replace(/^#+\s*/, "").trim() === section.trim());
+    if (at >= 0) {
+      const level = /^#+/.exec(lines[at])![0].length;
+      let end = lines.findIndex((l, i) => i > at && /^#{1,6}\s/.test(l) && /^#+/.exec(l)![0].length <= level);
+      if (end < 0) end = lines.length;
+      body = lines.slice(at, end).join("\n");
+    }
+  }
+  const title = String((page.meta as { title?: string }).title ?? slug.split("/").pop() ?? slug);
+  return { kind: "page" as const, title, section: section ?? null, markdown: clipLines(stripRefs(body).split("\n")).join("\n").trim() };
+}
+
+/**
+ * Something cited from a personal space is not copied into a link anyone could open: the citation goes to its own page
+ * in omem, which asks for a login and shows it to whoever may read it there (docs/v2/context/capture-privacy.md 2.1).
+ * `undefined`: not in a personal space. Null: there, but not this run's to cite (outside its spaces, or 仅私下 in an
+ * answer others hear).
+ */
+function personalPage(app: App, userId: string, scope: string[] | null, ref: string, runSpace: string | null): string | null | undefined {
+  const at = (kind: PrivateKind, id: string, space: string | undefined, path: string) =>
+    !space || !one(app.db, "select 1 from spaces where id = ? and kind = 'personal'", space) ? undefined
+      : inScope(scope, space) && !isHiddenPrivate(app, userId, kind, id) ? path : null;
+  let m: RegExpExecArray | null;
+  if ((m = /^src:([A-Za-z0-9_-]+)(?:#L(\d+)(?:-L?(\d+))?)?$/.exec(ref))) {
+    const id = canonicalSourceId(app, m[1]);
+    const s = one<{ space_id: string }>(app.db, "select space_id from sources where id = ? and deleted_at is null", id);
+    return at("source", id, s?.space_id, `/sources/${id}${m[2] ? `?from=${m[2]}&to=${m[3] ?? m[2]}` : ""}`);
+  }
+  if ((m = /^mem:([A-Za-z0-9_-]+)$/.exec(ref)))
+    return at("memory", m[1], one<{ space_id: string }>(app.db, "select space_id from memories where id = ?", m[1])?.space_id, `/memory?id=${m[1]}`);
+  if ((m = /^msg:([A-Za-z0-9_-]+)$/.exec(ref))) {
+    const c = one<{ id: string; space_id: string }>(app.db, "select c.id, c.space_id from messages m join conversations c on c.id = m.conversation_id where m.id = ?", m[1]);
+    return at("source", "", c?.space_id, `/ask/${c?.id}`);
+  }
+  const found = ref.startsWith("wiki:") ? findPage(app, scope, ref.slice(5), runSpace) : null;
+  return found ? at("page", found.page.id, found.page.spaceId, `/wiki/${found.page.spaceId}/${found.page.slug.split("/").map(encodeURIComponent).join("/")}`) : undefined;
 }
 
 type Snapshot = ShareItem extends infer T ? (T extends ShareItem ? Omit<T, "i" | "label" | "mark"> : never) : never;
@@ -153,7 +185,7 @@ function snapshot(app: App, scope: string[] | null, ref: string, runSpace: strin
   if ((m = /^src:([A-Za-z0-9_-]+)(?:#L(\d+)(?:-L?(\d+))?)?$/.exec(ref))) return sourceItem(app, scope, m[1], m[2] ? Number(m[2]) : null, m[3] ? Number(m[3]) : m[2] ? Number(m[2]) : null);
   if ((m = /^mem:([A-Za-z0-9_-]+)$/.exec(ref))) {
     const r = one<{ text: string; space_id: string; status: string; kind: string; created_at: string }>(app.db, "select content as text, space_id, status, kind, created_at from memories where id = ?", m[1]);
-    if (!r || !inScope(scope, r.space_id)) return null;
+    if (!r || !inScope(scope, r.space_id) || privatelyHeld(app, "memory", [m[1]]).size) return null;
     return { kind: "memory", title: "记忆", text: stripRefs(r.text), status: r.status, createdAt: r.created_at };
   }
   if ((m = /^msg:([A-Za-z0-9_-]+)$/.exec(ref))) {
@@ -168,6 +200,7 @@ function snapshot(app: App, scope: string[] | null, ref: string, runSpace: strin
 /**
  * Copy what these references point at into a share, ready to be saved; null when there is no web
  * address to link to, or nothing could be shared (missing, or outside what the run could read).
+ * What is in a personal space is linked at its own page instead (personalPage).
  * The links are known before saving so the caller can number what it shows; `save` writes it.
  */
 export function prepareShare(app: App, input: { refs: ShareRef[]; runId: string; origin?: string }) {
@@ -178,21 +211,27 @@ export function prepareShare(app: App, input: { refs: ShareRef[]; runId: string;
   const { userId, space: runSpace, scope, grant } = access;
   const items: ShareItem[] = [];
   const index = new Map<string, number>();
-  for (const r of input.refs) {
-    if (index.has(r.ref)) continue;
-    const item = snapshot(app, scope, r.ref, runSpace);
-    if (!item) continue;
-    index.set(r.ref, items.length);
-    items.push({ ...item, i: items.length, label: r.label } as ShareItem);
-  }
-  if (!items.length) return null;
+  const pages = new Map<string, string>();
+  readingForRun(app, input.runId, () => {
+    for (const r of input.refs) {
+      if (index.has(r.ref) || pages.has(r.ref)) continue;
+      const own = personalPage(app, userId, scope, r.ref, runSpace);
+      if (own) pages.set(r.ref, `${base}/#${own}`);
+      const item = own === undefined ? snapshot(app, scope, r.ref, runSpace) : null;
+      if (!item) continue;
+      index.set(r.ref, items.length);
+      items.push({ ...item, i: items.length, label: r.label } as ShareItem);
+    }
+  });
+  if (!items.length && !pages.size) return null;
   const token = randomBytes(32).toString("base64url");
   const url = `${base}/#/share/${token}`;
   return {
     url,
-    link: (ref: string) => (index.has(ref) ? `${url}/${index.get(ref)}` : null),
-    /** Write it; `marks` are the numbers the message shows for these refs, `title` its first line. */
+    link: (ref: string) => pages.get(ref) ?? (index.has(ref) ? `${url}/${index.get(ref)}` : null),
+    /** Write it, when anything was copied; `marks` are the numbers the message shows for these refs, `title` its first line. */
     save(marks: Map<string, number> = new Map(), title = "") {
+      if (!items.length) return null;
       const current = citationAccess(app, input.runId);
       if (!current || current.userId !== userId || current.grant !== grant || !can(app, userId, "share.external") ||
           (current.scope && (!scope || scope.some(s => !inScope(current.scope, s))))) throw new HttpError(403, "这次分享的权限已变更");

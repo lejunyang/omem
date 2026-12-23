@@ -7,7 +7,7 @@ import { git, gitAsync } from "../../core/git.ts";
 import { all, run as sql } from "../../core/db.ts";
 import { HttpError, now, truncate } from "../../core/util.ts";
 import type { Execution } from "../../kernel/agent/execution.ts";
-import { addWorktree, recordHostCommand, shell } from "./code.ts";
+import { addWorktree, prepareTree } from "./code.ts";
 import { unmerged, resolveConflicts } from "./branch/code-sync.ts";
 import { identity } from "./branch/code-branch.ts";
 import { commitsByTask, commitTaskNumbers, getTask, taskLabel, taskText, updateTask, workRootOf, type CodeTask } from "./tasks/code-tasks.ts";
@@ -208,8 +208,7 @@ async function runHelper(app: App, roundRunId: string, rootId: string, h: Helper
       const command = setupCommandFor(repo, dir);
       const key = command ? setupKey(dir, command) : null;
       if (command && key) {
-        recordHostCommand(app, getRun(app, roundRunId), repo.id, "setup", h.runId);
-        const r = await shell(command, dir, round.signal);
+        const r = await prepareTree(app, getRun(app, roundRunId), wt, command, round.signal, h.runId);
         if (r.code === 0) setupDone(dir, key);
         else log(`准备命令失败，退出码 ${r.code}`);
       }

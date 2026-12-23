@@ -3,7 +3,7 @@ import type { AppEvent } from "../../core/app.ts";
 import { all, run } from "../../core/db.ts";
 import { HttpError, now } from "../../core/util.ts";
 import { getItem } from "../../context/items/store.ts";
-import { can } from "../../kernel/identity/permissions.ts";
+import { requirePerm } from "../../kernel/identity/permissions.ts";
 import { canWrite } from "../../core/users.ts";
 import { codeWork } from "../coding/tasks/code-works.ts";
 import { getRun } from "../../kernel/agent/run/runs.ts";
@@ -24,11 +24,11 @@ const settled = (f: Finding) => ["rejected", "duplicate"].includes(f.state) || !
 
 export function queueFixes(app: App, itemId: string, ids: string[], note: string | undefined, user: string) {
   assertOwner(app, itemId, user);
-  if (!can(app, user, "code.delegate")) throw new HttpError(403, "没有交办编码的权限");
   if (!canWrite(app, user, getItem(app, itemId).spaceId)) throw new HttpError(403, "事项空间不可写");
   const scope = studyScope(app, itemId);
   if (!scope.allowCode) throw new HttpError(409, "先在研究范围里打开可以改代码");
   if (!scope.repos.length) throw new HttpError(409, "先在研究范围里登记仓库");
+  for (const repo of scope.repos) requirePerm(app, user, "code.delegate", repo.id);
   const all_ = findings(app, itemId), at = now();
   const picked = [...new Set(ids)].map((id) => all_.find((f) => f.id === id) ?? (() => { throw new HttpError(404, `没有这条发现：${id}`); })());
   const blocked = picked.filter((f) => settled(f) || !!f.work_id && codeWork(app, f.work_id)?.stage.group === "active");

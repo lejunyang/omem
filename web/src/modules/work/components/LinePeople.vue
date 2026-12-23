@@ -10,8 +10,8 @@ import { relTime, state, toast } from "../../../store";
 
 /**
  * The people on a shared line (src/context/items/members/people.ts), in 人和群 on its page: who follows it, their role and
- * what changes they care about; 加人 for its 主人 and the owner; each person edits their own, mutes it or
- * leaves; the owner hands the line to someone else. Below them, what was put on the line by the host or a
+ * what changes they care about; 加人 for its 主人, its 代理负责人 and the owner; each person edits their own, mutes it
+ * or leaves; whoever leads it and the space's managers name the 代理负责人; the owner hands the line to someone else. Below them, what was put on the line by the host or a
  * 整理 (src/context/items/members/shared-lines.ts): an item only noted as someone's too, and 不是同一件事 for their person.
  */
 const props = defineProps<{ lineId: string; people: LinePeople }>();
@@ -67,6 +67,14 @@ async function remove(p: LinePerson) {
   });
   if (ok) void act(() => del(`/api/work/${props.lineId}/people/${encodeURIComponent(p.userId)}`), self ? "你不再跟进这条线" : `${p.name}不再跟进这条线`);
 }
+async function setSteward(p: LinePerson) {
+  const last = props.people.list.find((x) => x.steward && x.userId !== p.userId);
+  const ok = p.steward || (await confirmDialog(`让${p.name}当代理负责人？`, {
+    message: `他能做主人能做的事：改这条线、定下一步和收尾、加人、收到问进度没人回答的通知。主人停用或离开这个空间时，由他自动接手。${last ? `现在的代理是${last.name}，会换成他。` : ""}`,
+    okText: "让他代理",
+  }));
+  if (ok) void act(() => put(`/api/work/${props.lineId}/steward`, { user: p.userId, on: !p.steward }), p.steward ? `${p.name}不再是代理负责人` : `${p.name}是这条线的代理负责人了`);
+}
 async function makeOwner(p: LinePerson) {
   const ok = await confirmDialog(`把主人换成${p.name}？`, { message: `这条线的关注和每天看线都改用${p.name}的账号跑，变化全部告诉他。大家的事项还是各自的。`, okText: "换成他" });
   if (ok) void act(() => put(`/api/work/${props.lineId}/owner`, { user: p.userId }), `这条线的主人换成了${p.name}`);
@@ -91,13 +99,14 @@ const hue = (name: string) => `var(--chart-${([...name].reduce((h, ch) => h + ch
       <div class="prow">
         <span class="avatar" :style="{ background: hue(p.name) }" aria-hidden="true">{{ p.name.trim().slice(0, 1) }}</span>
         <span class="pmain">
-          <span class="pname">{{ p.name }}<span v-if="p.owner" class="badge">主人</span><span v-if="p.userId === me" class="badge quiet">你</span><span v-if="p.muted" class="badge quiet">不收变化</span></span>
+          <span class="pname">{{ p.name }}<span v-if="p.owner" class="badge">主人</span><span v-if="p.steward" class="badge">代理负责人</span><span v-if="p.userId === me" class="badge quiet">你</span><span v-if="p.muted" class="badge quiet">不收变化</span></span>
           <span class="small muted pfocus">{{ p.role || "没写角色" }} · 关注{{ p.owner ? "全部变化（主人）" : focusText(p.focus) }}</span>
           <span v-if="p.part" class="small ppart">和{{ p.userId === me ? "你" : "他" }}有关的：{{ p.part }}<span v-if="p.partAt" class="muted"> · {{ relTime(p.partAt) }}</span></span>
         </span>
         <span class="row pacts">
           <button v-if="mayEdit(p) && editing !== p.userId" type="button" class="btn ghost sm" :disabled="busy" @click="edit(p)">改</button>
           <button v-if="p.userId === me && !p.owner" type="button" class="btn ghost sm" :disabled="busy" @click="mute(p, !p.muted)">{{ p.muted ? "收变化" : "不收变化" }}</button>
+          <button v-if="people.can.steward && !p.owner" type="button" class="btn ghost sm" :disabled="busy" @click="setSteward(p)">{{ p.steward ? "不再代理" : "设为代理" }}</button>
           <button v-if="people.can.owner && !p.owner" type="button" class="btn ghost sm" :disabled="busy" :title="`把这条线交给${p.name}`" @click="makeOwner(p)">设为主人</button>
           <button v-if="!p.owner && (p.userId === me || people.can.manage)" type="button" class="btn ghost sm" :disabled="busy" @click="remove(p)">{{ p.userId === me ? "退出" : "移走" }}</button>
         </span>
