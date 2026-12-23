@@ -150,7 +150,9 @@ export type FlowView = {
   stages: FlowStage[]; suits: FlowDefinition[];
   steps?: FlowSteps | null; addStep?: boolean;
   /** 这件事是哪一级；`flow` 是这一级选的流程，正在走的就是它时没有。 */
-  level?: { id: string; label: string; flow: { id: string; name: string } | null } | null;
+  level?: { id: string; label: string; flow: { id: string; name: string } | null; /** 在等谁同意自己开始。 */ waitsFor?: string | null } | null;
+  /** Whose item it is, when not the reader's. */
+  owner?: string | null;
   log: { id: number; stageId: string; at: string; fromState: StageState | null; toState: StageState; actor: string; note: string; runId: string | null }[];
   /** How it went, once the flow ended. */
   review?: FlowReview | null;
@@ -186,11 +188,14 @@ export const stageWords: Record<StageState, string> = { pending: "未到", gated
 export const heldBy = (s: FlowStage) => s.assignee && s.waitingOn && s.waitingOn !== "owner" ? s.assignee : null;
 /** The reader (`me`, their omem user id) holds this stage: theirs to finish, let start or confirm. */
 export const heldByMe = (s: FlowStage, me?: string | null) => !!me && heldBy(s)?.id === me;
-/** A stage's state in a word; a start someone else is to let through names them (“等 小林确认”). */
-export function stateWord(s: FlowStage, me?: string | null) {
+/** A stage's state in a word; a start someone else is to let through names them (“等 小林确认”). `who`: whose item it is, for anyone else. */
+export function stateWord(s: FlowStage, me?: string | null, who?: string | null) {
   const holder = s.state === "gated" ? heldBy(s) : null;
-  return holder && !heldByMe(s, me) ? `等 ${holder.name}确认` : stageWords[s.state];
+  const waits = holder ? heldByMe(s, me) ? null : holder.name : s.state === "gated" ? who : null;
+  return waits ? `等 ${waits}确认` : stageWords[s.state];
 }
+/** The host's line on a turn of the item's owner (“等你：…”) as someone else reads it. */
+export const readBy = (note: string, who?: string | null) => who ? note.replace(/^等你(?=：)/, `等 ${who}`) : note;
 export const ownerTurn = (s: FlowStage) => !heldBy(s) && (s.state === "gated" || s.state === "doing" && (s.by === "owner" || s.waitingOn === "owner" || s.question === "done"));
 export function stageColour(s: FlowStage, me?: string | null) {
   if (s.state !== "done" && s.state !== "blocked" && heldBy(s)) return heldByMe(s, me) ? "warn" : "accent";
@@ -304,5 +309,5 @@ const RUN_REF = /^(?:(?:run|code-work):([\w-]+)|(r[0-9a-z]{15,30}))$/;
 const ITEM_REF = /^(?:item:([\w-]+)|(i[0-9a-z]{15,30}))$/;
 /** What such a link is, in a word (“方案 / 运行 / 事项”). */
 export const evidenceWord = (ref: string) => (ref.startsWith("design:") ? "方案" : ITEM_REF.test(ref.trim()) ? "事项" : "运行");
-export const actorWords = (actor: string) => ({ owner: "你", user: "你", host: "omem", assistant: "助理" }[actor] ?? actor);
+export const actorWords = (actor: string, who?: string | null) => ({ owner: who || "你", user: who || "你", host: "omem", assistant: "助理" }[actor] ?? actor);
 export const objectStatusWords = (status: string) => ({ drafting: "在写", review: "等你确认", approved: "已通过", assessed: "已评估", recorded: "已记录", ended: "已结束", running: "进行中", reviewing: "评审中", peer: "等外部 Agent", "owner-tasks": "等你决定", sync: "同步有冲突", stopped: "已停止", assistant: "助手在处理", paused: "已暂停", "review-open": "有问题待定", "review-ok": "评审通过", confirmed: "还没开始试", active: "在试", done: "完成，等你处理", findings: "等你决定要改的问题", design: "确认方案", plan: "确认评审计划", "no-changes": "没有改动", stalled: "停住了" }[status] ?? "等待进展");

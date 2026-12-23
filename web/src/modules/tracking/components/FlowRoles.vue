@@ -34,7 +34,7 @@ async function add() {
   <SetCard title="流程">
     <template #help>每一级走哪份流程在级别里选。流程里可以写角色代替人名，这里填角色现在是谁，换人只改这一处：没开始的阶段跟着换，已经轮到的不动。</template>
     <div class="set-row">
-      <div class="set-row-text"><div class="set-row-label">定级以后自己开始流程</div><div class="set-row-hint">还没有流程的事，按这一级选的流程开始。关着时在事项页上点“按这一级开始流程”。</div></div>
+      <div class="set-row-text"><div class="set-row-label">定级以后自己开始流程</div><div class="set-row-hint">还没有流程的事，按这一级选的流程开始。流程不是事项主人写的，第一次用到他的事上时先问他。关着时在事项页上点“按这一级开始流程”。</div></div>
       <div class="set-row-ctl"><UiCheckbox :model-value="!!settings.autoFlow" switch :disabled="busy" aria-label="定级以后自己开始流程" @change="v => save({ autoFlow: v })" /></div>
     </div>
     <template v-for="r in roles" :key="r.id">

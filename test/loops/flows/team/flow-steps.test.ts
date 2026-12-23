@@ -42,7 +42,7 @@ it("事项主人加一段、去掉一段、换人、改关卡，只改这一件�
   expect(names(id)).toEqual(["开发", "文案校对", "测试", "安全评审"]);
   expect(view.steps.changed).toEqual([
     { id: added.id, added: true, by: null, gate: null },
-    { id: "test", added: false, by: "小王来做", gate: "开始前先问你" },
+    { id: "test", added: false, by: "小王来做", gate: "开始前先问事项主人" },
   ]);
   expect(view.steps.removed).toMatchObject([{ id: "release", name: "上线", by: "小林" }]);
   expect(readFlow(t.app, "flow").stages.map((s) => s.name)).toEqual(["开发", "测试", "安全评审", "上线"]);
