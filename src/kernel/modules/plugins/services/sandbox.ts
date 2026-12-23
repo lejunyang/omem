@@ -5,7 +5,7 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { z } from "zod";
 import type { App } from "../../../../core/app.ts";
-import { pluginConnectionFor } from "../../../identity/connections/connection-sharing.ts";
+import { callConnection } from "../../../identity/connections/connection-sharing.ts";
 import { extensions } from "../../extension-points.ts";
 import { registerTool, saveSourceFor, watchesFor } from "../../../../agents/tools.ts";
 import type { ToolContext } from "../../../tools/context.ts";
@@ -45,7 +45,7 @@ type Declared = {
   reviews: { id: string; label: string; objectKind: string; resolves: boolean }[];
   tiers?: (Omit<import("../types.ts").RequestTiers, "classify"> & { classifies: boolean })[];
   subscriptions: Pick<import("../types.ts").Subscription, "id" | "events">[];
-  objects: (Omit<PluginObject, "match" | "read" | "workflow" | "readMany"> & { workflows: boolean; batches: boolean })[];
+  objects: (Omit<PluginObject, "match" | "read" | "workflow" | "readMany"> & { workflows: boolean; batches: boolean; finds: boolean })[];
   hooks?: (import("../types.ts").PluginHookOptions & { accepts: boolean })[];
   tools: { name: string; description: string; jsonSchema: Record<string, unknown>; write: boolean; page: boolean; approval: boolean; whenConnected: boolean; members?: boolean; group?: string; rung?: "ask" | "report" }[];
   platforms: (Omit<PluginPlatform, "readers"> & { readers: { kind: string; label: string; id: string; read: boolean; changes: boolean }[] })[];
@@ -148,7 +148,7 @@ export async function startSandbox(
         return { status: r.status, headers, body: Buffer.from(await r.arrayBuffer()).toString("base64") };
       }
       case "connection": {
-        const c = eventCtx ? await eventCtx.connection(String(a.provider)) : call?.connect ? await call.connect(String(a.provider)) : await pluginConnectionFor(app, need().userId, String(a.provider));
+        const c = eventCtx ? await eventCtx.connection(String(a.provider)) : call?.connect ? await call.connect(String(a.provider)) : await callConnection(app, need(), String(a.provider));
         return c ? connectionHandle(call!, c) : null;
       }
       case "store.get":
@@ -311,7 +311,7 @@ export async function startSandbox(
     throw error;
   }
   const undo: (() => void)[] = [];
-  for (const { workflows, batches, ...def } of declared.objects ?? []) {
+  for (const { workflows, batches, finds, ...def } of declared.objects ?? []) {
     // The object may be read as someone a team subscription names (flows/plugins/object-read.ts): the caller's ctx decides which connection.
     const invoke = (t: string) => (ctx: PluginContext, arg: string | string[]) => {
       const toolCtx: ToolContext = { app, userId: ctx.userId, spaceId: ctx.spaceId, runId: ctx.runId, actor: ctx.actor, spaces: [ctx.spaceId], tools: new Set() };
@@ -323,6 +323,7 @@ export async function startSandbox(
       read: invoke("object.read"),
       ...(workflows ? { workflow: invoke("object.workflow") } : {}),
       ...(batches ? { readMany: invoke("object.readMany") } : {}),
+      ...(def.create ? { create: { ...def.create, ...(finds ? { find: invoke("object.find") } : {}) } } : {}),
     }));
   }
   for (const def of declared.hooks ?? []) undo.push(registerHook(plugin.id, {

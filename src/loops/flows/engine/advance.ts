@@ -11,7 +11,7 @@ import { HttpError, now, webBase } from "../../../core/util.ts";
 import { createAsk, getAsk, reviseAsk } from "../../../kernel/asks/asks.ts";
 import { getRun } from "../../../kernel/agent/run/runs.ts";
 import { getItem, isClosed } from "../../../context/items/store.ts";
-import { hasRunner, parseFlowForSave, describeStage, describeFlow } from "../definitions.ts";
+import { creates, hasRunner, parseFlowForSave, describeStage, describeFlow } from "../definitions.ts";
 import { stageTiming, nextRoundAt, roundDayMatches } from "../timing.ts";
 import { codeWorkSince, objectKind } from "../objects.ts";
 import { producedObjects } from "../ports/object-ports.ts";
@@ -33,6 +33,7 @@ import { flowView } from "./view.ts";
 import { getSpace } from "../../../core/spaces.ts";
 import { isOwner } from "../../../kernel/identity/permissions.ts";
 import { tierNames } from "../team/hints.ts";
+import { ticketTurn } from "../requests/tickets.ts";
 
 export const loadItemListeners = () => import("../../intake/listen-items.ts");
 
@@ -217,6 +218,12 @@ export async function advanceNow(app: App, itemId: string, _cause: string, at = 
       const carrierKind = typeof d.by === "object" && "object" in d.by ? d.by.object : null;
       const awaitingRevision = carrierKind && carrierKind !== "code-work" && !carrierKind.includes(":") && s.control.feedback && !s.control.reported;
       const followed = carrierKind && !awaitingRevision ? stageObject(app, item, s, carrierKind) : null;
+      if (creates(d) && !followed && s.state === "doing") {
+        // 还没挂上要建的那张：条件齐了、卡答了，这里接着走。
+        const t = ticketTurn(app, item, carrierKind!);
+        if (s.note !== t.note || s.askId !== t.askId) { changeStage(app, itemId, d.id, "doing", { waitingOn: t.waitingOn, askId: t.askId }, host, t.note); changed = true; }
+        continue;
+      }
       const kind = typeof d.done === "object" && "object" in d.done ? d.done.object : carrierKind;
       const statuses = typeof d.done === "object" && "object" in d.done ? [d.done.status].flat() : undefined;
       // `updated`: the revision moved after this stage started (or was reopened), whatever the status.

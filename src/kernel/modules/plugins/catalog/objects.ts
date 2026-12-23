@@ -1,10 +1,24 @@
-import type { PluginObject, PluginObjectAction } from "../types.ts";
+import type { PluginCreateField, PluginObject, PluginObjectAction } from "../types.ts";
 import type { ToolContext } from "../../../tools/context.ts";
 
 /** Both in-process definitions and IPC proxies use this registry. */
 export type RegisteredObject = Omit<PluginObject, "match"> & { plugin: string; match(url: string): string | null | Promise<string | null> };
 const objects = new Map<string, RegisteredObject>();
-export function validateObject(def: Pick<PluginObject, "kind" | "label" | "statuses" | "final" | "poll" | "actions">) {
+const FIELD_TYPES = ["text", "textarea", "number", "date", "choice"], FIELD_FROM = ["title", "detail", "done", "due", "owner", "requester", "branch", "repo"];
+function validateField(f: PluginCreateField, seen: Set<string>) {
+  if (typeof f?.id !== "string" || !/^[a-z][a-z0-9_]{0,31}$/.test(f.id) || f.id === "idempotency_key") throw new Error(`建单字段 id 不合法：${f?.id}`);
+  if (seen.has(f.id)) throw new Error(`建单字段重复：${f.id}`);
+  seen.add(f.id);
+  if (typeof f.label !== "string" || !f.label.trim() || f.label.length > 40) throw new Error(`建单字段 ${f.id} 要有 40 字以内的名称`);
+  if (!FIELD_TYPES.includes(f.type)) throw new Error(`建单字段 ${f.id} 的 type 只能是 ${FIELD_TYPES.join("、")}`);
+  if (f.from !== undefined && !FIELD_FROM.includes(f.from) && !/^object:[a-z][a-z0-9-]*$/.test(f.from)) throw new Error(`建单字段 ${f.id} 的 from 不认识：${f.from}`);
+  if (f.type !== "choice") return;
+  const options = f.options ?? [];
+  if (options.length < 2 || options.length > 12 || options.some((o) => typeof o?.value !== "string" || !o.value || typeof o.label !== "string" || !o.label.trim())
+    || new Set(options.map((o) => o.label)).size < options.length) throw new Error(`建单字段 ${f.id} 是 choice，要有 2 到 12 个名称不同的选项`);
+  if (f.default !== undefined && !options.some((o) => o.value === f.default)) throw new Error(`建单字段 ${f.id} 的默认值不在选项里`);
+}
+export function validateObject(def: Pick<PluginObject, "kind" | "label" | "statuses" | "final" | "poll" | "actions" | "create" | "shipped">) {
   if (!/^[a-z][a-z0-9-]*$/.test(def.kind)) throw new Error(`对象 kind 不合法：${def.kind}`);
   if (def.statuses && Object.hasOwn(def.statuses, "updated")) throw new Error("对象状态不能叫 updated：它留给“有更新”（修订变了）");
   if (!def.label?.trim() || !def.statuses || !Object.keys(def.statuses).length || Object.values(def.statuses).some((s) => typeof s !== "string" || !s.trim())) throw new Error("对象 statuses 不能为空，状态要有名称");
@@ -21,6 +35,14 @@ export function validateObject(def: Pick<PluginObject, "kind" | "label" | "statu
     if (a.arg !== undefined && (typeof a.arg !== "string" || !/^[A-Za-z_][A-Za-z0-9_]{0,39}$/.test(a.arg))) throw new Error(`对象动作 ${a.id} 的 arg 不合法`);
     if (a.statuses !== undefined && (!Array.isArray(a.statuses) || a.statuses.some((s) => !Object.hasOwn(def.statuses, s)))) throw new Error(`对象动作 ${a.id} 的 statuses 必须都在 statuses 里`);
     if (a.confirm !== undefined && (typeof a.confirm !== "string" || a.confirm.length > 300)) throw new Error(`对象动作 ${a.id} 的 confirm 最多 300 字`);
+    if (a.to !== undefined && !Object.hasOwn(def.statuses, a.to)) throw new Error(`对象动作 ${a.id} 的 to 要在 statuses 里`);
+  }
+  if (def.shipped !== undefined && (!Array.isArray(def.shipped) || def.shipped.some((s) => !def.final.includes(s)))) throw new Error("对象 shipped 必须都在 final 里");
+  if (def.create !== undefined) {
+    if (typeof def.create?.tool !== "string" || !Array.isArray(def.create.fields) || !def.create.fields.length || def.create.fields.length > 20) throw new Error("对象 create 要写工具和 1 到 20 个字段");
+    if (def.create.find !== undefined && typeof def.create.find !== "function") throw new Error("对象 create 的 find 要是函数");
+    const seen = new Set<string>();
+    for (const f of def.create.fields) validateField(f, seen);
   }
 }
 export function registerObject(plugin: string, def: Omit<RegisteredObject, "plugin">) {
@@ -30,7 +52,8 @@ export function registerObject(plugin: string, def: Omit<RegisteredObject, "plug
   if (typeof def.match !== "function" || typeof def.read !== "function") throw new Error("对象需要 match 和 read");
   // An action is one of this plugin's own tools: a button never reaches another plugin's code.
   for (const a of def.actions ?? []) if (!a.tool.startsWith(`${plugin}_`)) throw new Error(`对象动作 ${a.id} 的工具要是本插件的（以 ${plugin}_ 开头）：${a.tool}`);
-  const actions = (def.actions ?? []).map((a): PluginObjectAction => ({ id: a.id, label: a.label.trim(), tool: a.tool, ...(a.arg ? { arg: a.arg } : {}), ...(a.statuses ? { statuses: [...a.statuses] } : {}), ...(a.confirm ? { confirm: a.confirm } : {}) }));
+  if (def.create && !def.create.tool.startsWith(`${plugin}_`)) throw new Error(`建单的工具要是本插件的（以 ${plugin}_ 开头）：${def.create.tool}`);
+  const actions = (def.actions ?? []).map((a): PluginObjectAction => ({ id: a.id, label: a.label.trim(), tool: a.tool, ...(a.arg ? { arg: a.arg } : {}), ...(a.statuses ? { statuses: [...a.statuses] } : {}), ...(a.confirm ? { confirm: a.confirm } : {}), ...(a.to ? { to: a.to } : {}) }));
   const entry = { ...def, statuses: { ...def.statuses }, final: [...def.final], actions, plugin, kind, poll: { minutes: def.poll?.minutes ?? 15 } };
   objects.set(kind, entry);
   return () => { if (objects.get(kind) === entry) objects.delete(kind); };

@@ -16,7 +16,7 @@ export const STORY = "demoflow:story", RELEASE = "demoflow:release", BUILD = "de
 export type Ticket = Pick<PluginObjectFacts, "stages" | "people" | "dueAt" | "releaseAt" | "blockers" | "chats" | "links"> & {
   title: string; status: string; fields?: { label: string; value: string }[]; project?: string; process?: "web" | "client"; assignee?: string | PluginPerson; parent?: string; summary?: string; updatedAt?: string;
 };
-type Demo = { stories: Record<string, Ticket>; builds: Record<string, Ticket>; releases: Record<string, Ticket>; broken: string[] };
+type Demo = { stories: Record<string, Ticket>; builds: Record<string, Ticket>; releases: Record<string, Ticket>; broken: string[]; trouble?: "lost" | "unread" };
 
 const dir = (app: App) => join(app.home, "plugin-data", "demoflow");
 const read = <T>(app: App, name: string, empty: T): T => (existsSync(join(dir(app), name)) ? JSON.parse(readFileSync(join(dir(app), name), "utf8")) as T : empty);
@@ -47,6 +47,10 @@ export function setBuild(app: App, key: string, patch: Partial<Ticket>) {
   d.builds[key] = { ...(d.builds[key] ?? { title: key, status: "open" }), ...patch };
   write(app, d);
 }
+/** 下一次建单出岔子：`lost` 建成了但连接断开、工具报错，`unread` 建成了但读不到。 */
+export const breakCreate = (app: App, trouble: "lost" | "unread") => write(app, { ...demo(app), trouble });
+/** 建过的单子：用谁的登录（by）、替谁（for）、哪张、幂等键、字段。 */
+export const created = (app: App) => read<{ by: string; for: string; kind: "stories" | "builds"; id: string; key: string; fields: Record<string, string> }[]>(app, "made.json", []);
 /** 让这几张单子读不出来（空数组：都恢复）。 */
 export const breakTickets = (app: App, keys: string[]) => write(app, { ...demo(app), broken: keys });
 

@@ -31,9 +31,9 @@ const workflowOf = (r: ObjectRow) => { const w = json<Partial<PluginWorkflow>>(r
 const seen = (r: ObjectRow): Seen => ({ status: r.status, facts: json(r.facts, {}), workflow: workflowOf(r) });
 
 const READ_MS = 15_000, BATCH_MS = 60_000;
-export async function timed<T>(fn: () => T | Promise<T>, ms = READ_MS): Promise<T> {
+export async function timed<T>(fn: () => T | Promise<T>, ms = READ_MS, what = "读取对象"): Promise<T> {
   let timer: NodeJS.Timeout | undefined;
-  try { return await Promise.race([Promise.resolve().then(fn), new Promise<never>((_, reject) => { timer = setTimeout(() => reject(new Error(`读取对象超过 ${ms / 1000} 秒`)), ms); })]); }
+  try { return await Promise.race([Promise.resolve().then(fn), new Promise<never>((_, reject) => { timer = setTimeout(() => reject(new Error(`${what}超过 ${ms / 1000} 秒`)), ms); })]); }
   finally { clearTimeout(timer); }
 }
 
@@ -42,8 +42,11 @@ export function retry(app: App, id: string) { return json<{ failures: number; ne
 
 // ------------------------------------------------------------------ 用谁的身份读
 
-/** `item`：为哪件事项读。`team`：这张单子是团队订阅带来的，登录用来源上写明的那个人的；没有时用事项主人的。 */
-export type Reader = { item: Item; userId: string; spaceId: string; team: TeamTarget | null };
+/**
+ * `item`：为哪件事项读。`team`：这张单子是团队订阅带来的，登录用来源上写明的那个人的；没有时用事项主人的。
+ * `made`：替 `userId` 建的那一张（requests/tickets.ts），用他自己的登录读，事项归别人也一样。
+ */
+export type Reader = { item: Item; userId: string; spaceId: string; team: TeamTarget | null; made?: true };
 /**
  * 借来的登录只用来读订阅范围里的单子：事项导入来的那一张，和它自己在外部系统里关联的（`facts.links`）。
  * 成员手动挂上的别的单子照旧用事项主人的登录，免得借别人的登录看到自己看不到的。
@@ -64,6 +67,9 @@ export function readerOf(app: App, def: RegisteredObject, key: string, items: It
     const on = moduleEnabled("tracking") ? teams.filter((t) => t.team.enabled) : [];
     return on.find((t) => !loginProblem(app, t.team)) ?? on[0] ?? null;
   }
+  const made = one<{ user_id: string; item_id: string }>(app.db, "select user_id,item_id from item_tickets where object_id=? and state='made'", objectId(def.kind, key));
+  const madeFor = made && items.find((i) => i.id === made.item_id);
+  if (madeFor && canWrite(app, made.user_id, madeFor.spaceId)) return { item: madeFor, userId: made.user_id, spaceId: madeFor.spaceId, team: null, made: true };
   const item = items.find((i) => canWrite(app, i.userId, i.spaceId));
   return item ? { item, userId: item.userId, spaceId: item.spaceId, team: null } : null;
 }
@@ -87,8 +93,11 @@ async function contextFor(app: App, def: RegisteredObject, reader: Reader): Prom
 
 // ------------------------------------------------------------------ 读和存
 
-/** `updated`: the status stayed and the revision moved (`from`/`to` are then the same status). */
-export type Change = { from: string; to: string; at: string; updated?: boolean; note?: string };
+/**
+ * `updated`: the status stayed and the revision moved (`from`/`to` are then the same status). `first`: it was never read
+ * before, so nothing changed: only rules that ask for a new object hear of it.
+ */
+export type Change = { from: string; to: string; at: string; updated?: boolean; first?: boolean; note?: string };
 export type ReadResult = { id: string; changedItems: string[]; change: Change | null };
 
 const workflowFor = (def: RegisteredObject, ctx: PluginContext, key: string) => (def.workflow ? timed(() => def.workflow!(ctx, key)) : undefined);
@@ -101,7 +110,7 @@ function store(app: App, def: RegisteredObject, key: string, reader: Reader, old
   if (value.note != null && typeof value.note !== "string") throw new Error("对象的 note 要是字符串");
   const facts = parseFacts(value.facts), workflow = process === undefined ? null : parseWorkflow(process);
   if (pluginObjectKind(def.kind) !== def) throw new Error("来源已停用");
-  if (!reader.team) requireItem(app, reader.item.id, reader.userId, "write");
+  if (!reader.team && !reader.made) requireItem(app, reader.item.id, reader.userId, "write");
   // 同步进来的事项先占一行，状态空着：第一次读到的样子只是起点，不算变化。
   const first = !old?.status;
   const stamp = at.toISOString(), changed = !first && old!.status !== value.status;
@@ -129,7 +138,7 @@ function store(app: App, def: RegisteredObject, key: string, reader: Reader, old
   if (diff) recordObjectChange(app, id, linked, stamp, noted, diff.type);
   gradeRead(app, def.kind, key);
   if (diff || newChat) noteRequirements(app, linked);
-  return { id, changedItems: ids, change: changed ? { from: old!.status, to: value.status, at: stamp, ...(note ? { note } : {}) } : updated ? { from: value.status, to: value.status, at: stamp, updated: true, ...(note ? { note } : {}) } : null };
+  return { id, changedItems: ids, change: first ? { from: "", to: value.status, at: stamp, first: true } : changed ? { from: old!.status, to: value.status, at: stamp, ...(note ? { note } : {}) } : updated ? { from: value.status, to: value.status, at: stamp, updated: true, ...(note ? { note } : {}) } : null };
 }
 
 /** 读失败：状态不动，记原因。第二次失败起标读不到；登录断了马上标，也不退避，登录一恢复就接着读。 */

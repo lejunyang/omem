@@ -1,0 +1,226 @@
+import type { App } from "../../../core/app.ts";
+import { all, one, run, withinTx } from "../../../core/db.ts";
+import { nameForOthers, userName } from "../../../core/users.ts";
+import { HttpError, json, now, truncate, webLink } from "../../../core/util.ts";
+import { addItemEvent, getItem, isClosed, type Item } from "../../../context/items/store.ts";
+import { addRunEvent, createRun, getRun } from "../../../kernel/agent/run/runs.ts";
+import { cancelAsk, createAsk, registerAskHandler, setAskResult, type Ask } from "../../../kernel/asks/asks.ts";
+import type { RunContext } from "../../../kernel/runs/handlers.ts";
+import { audit } from "../../../kernel/identity/permissions.ts";
+import { extensions } from "../../../kernel/modules/extension-points.ts";
+import { nodeId } from "../../../kernel/peers/peers.ts";
+import { callCreate, creatable, findMade, loginGap, ticketKey, type Creatable, type Made } from "../plugins/object-create.ts";
+import { objectId, objectRow, readMade } from "../plugins/objects.ts";
+import { itemFlow, itemStages } from "../store.ts";
+import { changedFields, draftTicket, factsOf, readTicket, ticketFields, ticketLines, waitsText, type Draft, type Ticket } from "./draft.ts";
+import { beginFlow } from "./begin.ts";
+
+/**
+ * 替人建的单子（docs/v2/loops/team-tracking.md 3.2、5.4）。`item_tickets` 一件事项一种单子一行，先写下“正在建”再调工具；
+ * 每次动手之前都按同一个幂等键查一遍有没有建过，所以重试、重启、别的设备都不会建出第二张。只用点头那个人自己的登录，
+ * 没同意过的、和同意时不一样的都先问。状态：agreed 同意了还没建，calling 正在建，made 建好并挂上，asking 等人看，declined 他说不建。
+ */
+type State = "agreed" | "calling" | "made" | "asking" | "declined";
+type Row = { item_id: string; kind: string; user_id: string; node: string; state: State; fields: string; run_id: string | null; ask_id: string | null; object_id: string | null };
+const ASK = "request-ticket";
+const YES = "建", NO = "不建";
+
+export const ticketRow = (app: App, itemId: string, kind: string) => one<Row>(app.db, "select * from item_tickets where item_id=? and kind=?", itemId, kind);
+export const ticketRows = (app: App, itemId: string) => all<Row>(app.db, "select * from item_tickets where item_id=? order by created_at,kind", itemId);
+const agreedOf = (r: Row): Ticket => ({ kind: r.kind, ...json<Omit<Ticket, "kind">>(r.fields, { values: {}, own: [] }) });
+const here = (app: App, r: Row) => r.node === nodeId(app);
+const labelOf = (kind: string) => creatable(kind)?.label ?? kind;
+
+/** 他点了头：记下谁、哪台设备、哪些字段。已经建好的不动。 */
+export function agreeTickets(app: App, itemId: string, tickets: Ticket[], userId: string, askId: string) {
+  const at = now();
+  for (const { kind, ...fields } of tickets) run(app.db, `insert into item_tickets(item_id,kind,user_id,node,state,fields,ask_id,created_at,updated_at) values(?,?,?,?,'agreed',?,?,?,?)
+    on conflict(item_id,kind) do update set user_id=excluded.user_id,node=excluded.node,state='agreed',fields=excluded.fields,run_id=null,ask_id=excluded.ask_id,updated_at=excluded.updated_at where item_tickets.state<>'made'`,
+    itemId, kind, userId, nodeId(app), JSON.stringify(fields), askId, at, at);
+}
+const patch = (app: App, r: Pick<Row, "item_id" | "kind">, state: State, more: Partial<Pick<Row, "ask_id" | "object_id" | "run_id">> = {}) =>
+  run(app.db, "update item_tickets set state=?,ask_id=coalesce(?,ask_id),object_id=coalesce(?,object_id),run_id=?,updated_at=? where item_id=? and kind=?", state, more.ask_id ?? null, more.object_id ?? null, more.run_id ?? null, now(), r.item_id, r.kind);
+
+/** 流程里有一段专门建它、还没轮到的，等到那一段再建。 */
+function waitsForStage(app: App, itemId: string, kind: string) {
+  const f = itemFlow(app, itemId);
+  if (!f || f.endedAt) return false;
+  const rows = itemStages(app, itemId);
+  return f.definition.stages.some((d) => typeof d.by === "object" && "create" in d.by && d.by.create && d.by.object === kind && ["pending", "gated"].includes(rows.find((s) => s.id === d.id)?.state ?? "pending"));
+}
+const working = (app: App, r: Row) => !!r.run_id && ["queued", "running"].includes(getRun(app, r.run_id).status);
+
+/** 排一次运行去建这几种单子；`flow` 是受理时一起开始的流程，先开始再建。 */
+export function queueTickets(app: App, item: Item, kinds: string[], userId: string, start?: { flow: string; agreed: string[] }) {
+  return withinTx(app.db, () => {
+    const r = createRun(app, { kind: "flows-request", spaceId: item.spaceId, userId, title: `${item.title} · ${start ? "受理以后" : `建${kinds.map(labelOf).join("、")}`}`,
+      input: { itemId: item.id, kinds, spaces: [item.spaceId], ...(start ? { start } : {}) } });
+    for (const kind of kinds) run(app.db, "update item_tickets set run_id=? where item_id=? and kind=?", r.id, item.id, kind);
+    return r;
+  });
+}
+
+/** 事项上已经有一张这种单子（有人自己挂的，或者建好的）：就用它。 */
+const attached = (app: App, itemId: string, kind: string) => one<{ id: string }>(app.db, "select o.id from item_materials m join flow_objects o on o.id=m.ref where m.item_id=? and m.kind='object' and o.kind=? order by m.id desc limit 1", itemId, kind)?.id;
+
+/** 等着的、断在半路的都看一遍：能建了就排上，事项结束了就收回问着的卡。跟着对象轮询的定时走。 */
+export function sweepTickets(app: App) {
+  for (const r of all<Row>(app.db, "select * from item_tickets where state in ('agreed','calling','asking') and node=? order by created_at", nodeId(app))) {
+    const item = getItem(app, r.item_id), own = attached(app, item.id, r.kind);
+    if (isClosed(item.status) || own) {
+      if (r.state === "asking" && r.ask_id) cancelAsk(app, r.ask_id, own ? `已经挂上了${labelOf(r.kind)}` : "事项已经结束");
+      if (own) patch(app, r, "made", { object_id: own });
+      continue;
+    }
+    const def = creatable(r.kind);
+    if (r.state === "asking" || !def || working(app, r) || waitsForStage(app, item.id, r.kind) || draftTicket(app, def, factsOf(app, item), item, agreedOf(r)).waits.length) continue;
+    queueTickets(app, item, [r.kind], r.user_id);
+  }
+}
+
+// ------------------------------------------------------------------ 建
+
+export async function runRequestWork(ctx: RunContext) {
+  const { app } = ctx, { itemId, kinds, start } = ctx.run.input as { itemId: string; kinds: string[]; start?: { flow: string; agreed: string[] } };
+  if (start) await beginFlow(app, itemId, start.flow, start.agreed);
+  for (const kind of kinds) await makeTicket(app, ctx.run.id, itemId, kind);
+  const lines = kinds.flatMap((kind) => { const r = ticketRow(app, itemId, kind); return r ? [ticketState(app, r)] : []; });
+  return { text: lines.join("\n"), summary: lines.join("；") };
+}
+
+/** 一张单子现在怎么样，一句话。 */
+function ticketState(app: App, r: Row) {
+  const label = labelOf(r.kind), o = r.object_id ? objectRow(app, r.object_id) : undefined;
+  if (r.state === "made") return `${label}建好了${o ? `：[${o.title || o.key}](${o.link})${o.read_at ? "" : "，还没读到它的状态"}` : ""}`;
+  return r.state === "agreed" ? `${label}还没建，条件齐了就建` : r.state === "calling" ? `${label}正在建` : r.state === "asking" ? `${label}没建成，另发了一张卡问你` : `${label}按你说的没有建`;
+}
+/** 点头的那张卡上写清楚各建成了什么。 */
+function tell(app: App, itemId: string, askId: string | null) {
+  if (askId) setAskResult(app, askId, [`[${getItem(app, itemId).title}](${webLink(app, `#/items/${encodeURIComponent(itemId)}`)})`, ...ticketRows(app, itemId).map((r) => ticketState(app, r))].join("\n"));
+}
+
+async function makeTicket(app: App, runId: string, itemId: string, kind: string) {
+  const r = ticketRow(app, itemId, kind), item = getItem(app, itemId), def = creatable(kind);
+  if (!r || !here(app, r) || !["agreed", "calling"].includes(r.state) || r.run_id !== runId || isClosed(item.status)) return;
+  const own = attached(app, itemId, kind);
+  if (own) return void patch(app, r, "made", { object_id: own });
+  if (!def) return; // 插件停用着：留着，启用以后接着建。
+  if (waitsForStage(app, itemId, kind)) return;
+  const agreed = agreedOf(r), draft = draftTicket(app, def, factsOf(app, item), item, agreed);
+  if (draft.waits.length) return;
+  const who = { userId: r.user_id, spaceId: item.spaceId, runId }, key = ticketKey(itemId, kind), broken = r.state === "calling";
+  const say = (text: string, ok = true) => addRunEvent(app, runId, "status", { text, write: { plugin: def.plugin, tool: def.create.tool, ok } });
+  const ask = (why: string) => { askTicket(app, item, def, r.user_id, draft, why); tell(app, itemId, r.ask_id); };
+  const gap = await loginGap(app, def, r.user_id);
+  if (gap) return ask(gap.text);
+  const changed = changedFields(def, draft, agreed);
+  if (changed.length) return ask(`这件需求后来改过，${changed.map((f) => `「${f.label}」`).join("、")}和你同意的时候不一样了`);
+  const lost = `上一次建${def.label}断在了半路，不能确定建成没有。先到系统里看一眼：已经有了就把链接挂到事项上，确定没有再点“${YES}”`;
+  let found: Made | null | undefined;
+  try { found = await findMade(app, def, who, key); }
+  catch (e) { return ask(`查不了有没有建过：${(e as Error).message}`); }
+  if (!found && broken && found === undefined) return ask(lost);
+  if (!found) {
+    // 只有把它从“同意了”改成“正在建”的那一次能调工具。
+    if (run(app.db, "update item_tickets set state='calling',updated_at=? where item_id=? and kind=? and run_id=? and state in ('agreed','calling')", now(), itemId, kind, runId).changes !== 1) return;
+    say(`用${userName(app, r.user_id)}自己的登录建${def.label}《${String(draft.values.title ?? item.title)}》`);
+    const record = (ok: boolean, detail: Record<string, unknown>) => audit(app, r.user_id, "object.create", `${kind}`, { item: itemId, run: runId, ask: r.ask_id, tool: def.create.tool, key, ok, ...detail });
+    try {
+      found = (await callCreate(app, def, who, key, draft.values)).made;
+      record(true, { link: found?.link ?? null });
+      if (!found) found = await findMade(app, def, who, key).catch(() => null);
+      if (!found) return ask(`${def.label}的工具说建好了，但没给出认得的链接。到系统里找到它，把链接挂到事项上；确定没有再点“${YES}”`);
+    } catch (e) {
+      const why = truncate((e as Error).message.replace(/\s+/g, " "), 300);
+      record(false, { result: why });
+      say(`${def.label}没建成：${why}`, false);
+      // 报了错不等于没建成：再查一次，建过的直接认。
+      found = await findMade(app, def, who, key).catch(() => undefined);
+      if (!found) return ask(found === null ? `没建成：${why}` : `没建成：${why}。${lost.slice(lost.indexOf("不能确定"))}`);
+    }
+  }
+  await adopt(app, item, def, r, found, runId, String(draft.values.title ?? item.title));
+}
+
+/** 建好的单子挂到事项上，马上回读；读不到只标出来，不再建。 */
+async function adopt(app: App, item: Item, def: Creatable, r: Row, made: Made, runId: string, title: string) {
+  const id = objectId(def.kind, made.key);
+  withinTx(app.db, () => {
+    for (const attach of extensions("importedObject")) attach(app, { itemId: item.id, kind: def.kind, key: made.key, title, link: made.link });
+    patch(app, r, "made", { object_id: id, run_id: runId });
+    addItemEvent(app, item.id, "updated", `用${nameForOthers(app, r.user_id)}自己的登录建了${def.label}《${title}》 ${made.link}`, "host", [`object:${id}`], runId);
+  });
+  const read = await readMade(app, item.id, id);
+  addRunEvent(app, runId, "status", { text: `${def.label}建好了：${made.link}${read ? "" : "；没能回读，之后照常再读，不会再建一张"}`, write: { plugin: def.plugin, tool: def.create.tool, ok: true } });
+  if (!read) addItemEvent(app, item.id, "updated", `${def.label}建好了，但现在读不到它的状态：${objectRow(app, id)?.error ?? ""}`, "host");
+  tell(app, item.id, r.ask_id);
+}
+
+// ------------------------------------------------------------------ 问
+
+const spare = (app: App, item: Item) => ({ text: "看这件事", url: webLink(app, `#/items/${encodeURIComponent(item.id)}`) });
+/** 没同意过的、字段变了的、没建成的：问要用谁的登录建的那个人，字段都能在卡上改。同一张单子只留一张卡。 */
+export function askTicket(app: App, item: Item, def: Creatable, userId: string, draft: Draft, why: string): Ask {
+  const facts = factsOf(app, item), old = ticketRow(app, item.id, def.kind);
+  const { kind, values, own } = draft;
+  const ask = createAsk(app, {
+    runId: null, conversationId: null, userId, allowText: false,
+    question: `要为「${item.title}」建一张${def.label}吗？\n\n${why}。\n\n${ticketLines(app, def, draft, facts).join("\n")}\n\n点“${YES}”就用你自己的登录建，只建这一张。`,
+    ui: { head: { title: `建${def.label}`, subtitle: item.title }, links: [spare(app, item)], submitLabel: "确定",
+      fields: [...ticketFields(def, draft, "f_", true), { id: "decide", type: "choice", label: "建不建", required: true, options: [YES, NO], default: YES }] },
+    context: { handler: ASK, itemId: item.id, kind, values, own },
+  });
+  if (old?.state === "asking" && old.ask_id) cancelAsk(app, old.ask_id, "换了一张新的卡");
+  if (!old) agreeTickets(app, item.id, [{ kind, values, own }], userId, ask.id);
+  run(app.db, "update item_tickets set state='asking',user_id=?,node=?,ask_id=?,run_id=null,updated_at=? where item_id=? and kind=?", userId, nodeId(app), ask.id, now(), item.id, kind);
+  return ask;
+}
+
+const filledOf = (app: App, ask: Ask, ctx: Record<string, unknown>) => {
+  const item = getItem(app, String(ctx.itemId)), def = creatable(String(ctx.kind));
+  if (!def) throw new HttpError(409, "读它的插件停用了，现在建不了");
+  if (!ask.value) throw new HttpError(400, "在卡片上选好再提交");
+  const base = draftTicket(app, def, factsOf(app, item), item, { kind: def.kind, values: ctx.values as Ticket["values"], own: ctx.own as string[] });
+  return { item, def, yes: ask.value.decide === YES, ticket: readTicket(def, base, "f_", ask.value, true) };
+};
+registerAskHandler(ASK, async (app, ask, ctx) => {
+  const { item } = filledOf(app, ask, ctx), kind = String(ctx.kind);
+  if (ask.value!.decide !== YES) setAskResult(app, ask.id, `没有建。之后有了${labelOf(kind)}，把链接挂到事项上就行`);
+  else sweepTickets(app);
+  await (await import("../engine.ts")).advance(app, item.id, "答了建单的卡");
+}, (_app, ask, _ctx, by) => { if (by !== ask.userId) throw new HttpError(403, "只有要用他登录建单的人能回答"); }, undefined, (app, ask, ctx) => {
+  const { item, yes, ticket } = filledOf(app, ask, ctx);
+  if (yes) agreeTickets(app, item.id, [ticket], ask.userId, ask.id);
+  else patch(app, { item_id: item.id, kind: ticket.kind }, "declined");
+  return undefined;
+}, async (app, ask, ctx, _by, answer) => {
+  const { item, def, yes } = filledOf(app, answer, ctx);
+  if (isClosed(item.status)) throw new HttpError(409, "这件事已经结束了");
+  if (ticketRow(app, item.id, def.kind)?.ask_id !== ask.id) throw new HttpError(409, "这张卡已经换了新的");
+  const gap = yes ? await loginGap(app, def, ask.userId) : null;
+  if (gap) throw new HttpError(409, gap.text);
+});
+
+/**
+ * 流程走到“建一张单”的那一段，还没挂上它：同意过的去建，没同意过的（别的设备上同意的也算）先问事项主人。
+ * 返回这一段现在写什么、等谁；反复问是同一个答案。
+ */
+export function ticketTurn(app: App, item: Item, kind: string): { note: string; waitingOn: string | null; askId: string | null } {
+  const def = creatable(kind), label = labelOf(kind), r = ticketRow(app, item.id, kind);
+  if (!def) return { note: `建不了${label}：插件停用了，或者它不支持建单`, waitingOn: null, askId: null };
+  const facts = factsOf(app, item);
+  const asking = (userId: string, askId: string | null) => ({ note: `建${label}之前要先答一张卡`, waitingOn: userId === item.userId ? "owner" : nameForOthers(app, userId), askId });
+  if (!r || r.state !== "made" && !here(app, r)) {
+    const draft = draftTicket(app, def, facts, item);
+    if (draft.waits.length) return { note: `${waitsText(draft.waits)}，再问你要不要建${label}`, waitingOn: null, askId: null };
+    const gap = r ? "这张单子是在另一台设备上同意的，那边会去建；要在这台上建就点“建”" : "流程走到了这一步，这张单子还没有人同意过建";
+    return asking(item.userId, askTicket(app, item, def, item.userId, draft, gap).id);
+  }
+  if (r.state === "asking") return asking(r.user_id, r.ask_id);
+  if (r.state === "declined") return { note: `这次不替你建${label}：把它的链接挂到事项上，就接着走`, waitingOn: null, askId: null };
+  if (r.state === "made") return { note: `${label}建过了，又从事项上拿掉了：把链接挂回来就接着走`, waitingOn: null, askId: null };
+  const { waits } = draftTicket(app, def, facts, item, agreedOf(r));
+  if (waits.length) return { note: `${waitsText(waits)}就建${label}`, waitingOn: null, askId: null };
+  if (!working(app, r)) queueTickets(app, item, [kind], r.user_id);
+  return { note: `正在用${nameForOthers(app, r.user_id)}自己的登录建${label}`, waitingOn: null, askId: null };
+}

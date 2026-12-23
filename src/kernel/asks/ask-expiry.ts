@@ -19,7 +19,8 @@ import { disabledAskModule } from "./handlers.ts";
  * delegation's task cards settle themselves (OWN_EXPIRY). The host's proposals that nothing waits on
  * (PROPOSAL_ASKS: a 持续跟进 learned from one item, the day's next steps, a card of proposed lines) age out
  * like anybody's question: unanswered means not now, and what they offered stays where it was (the step on
- * its line, the proposal free to be made again). sweepStaleAsks applies all of it to what is already in the
+ * its line, the proposal free to be made again). A card with a last moment of its own (`context.expiresAt`)
+ * lapses then. sweepStaleAsks applies all of it to what is already in the
  * database: at start (the first start after an upgrade clears what piled up) and with each heartbeat.
  */
 export const LAPSE_REASON = {
@@ -27,10 +28,11 @@ export const LAPSE_REASON = {
   work: "发起它的交办已经结束",
   item: "它所属的事项已经关闭",
   stale: (days: number) => `${days} 天没有人回答`,
+  expired: "到期没有人回答",
 };
 
-type Open = { id: string; run_id: string | null; conversation_id: string | null; user_id: string; kind: string; handler: string | null; created_at: string; shown_at: string | null };
-const OPEN_COLUMNS = "id, run_id, conversation_id, user_id, kind, json_extract(context, '$.handler') handler, created_at, shown_at";
+type Open = { id: string; run_id: string | null; conversation_id: string | null; user_id: string; kind: string; handler: string | null; created_at: string; shown_at: string | null; expires_at: string | null };
+const OPEN_COLUMNS = "id, run_id, conversation_id, user_id, kind, json_extract(context, '$.handler') handler, created_at, shown_at, json_extract(context, '$.expiresAt') expires_at";
 
 function runActive(app: App, runId: string | null) {
   if (!runId) return false;
@@ -164,6 +166,10 @@ export function sweepStaleAsks(app: App, at = Date.now()) {
     const off = disabledAskModule(a.handler);
     if (off) {
       if (lapseAsk(app, a.id, `模块 ${off} 已关闭`, "模块已关闭")) out.module++;
+      continue;
+    }
+    if (a.expires_at && Date.parse(a.expires_at) <= at) {
+      if (lapseAsk(app, a.id, LAPSE_REASON.expired)) out.stale++;
       continue;
     }
     if (ownExpiry(a.handler) || held(app, a)) continue;

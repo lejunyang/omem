@@ -6,7 +6,7 @@ export const contextDeclarations: readonly ContextDeclaration[] = [{
   switchable: true,
   scopes: ["personal", "space", "library"],
   storage: {
-    tables: ["item_flows", "item_stages", "item_stage_log", "item_flow_rounds", "flow_objects", "flow_signals", "flow_gate_grants", "item_flow_reviews"],
+    tables: ["item_flows", "item_tickets", "item_stages", "item_stage_log", "item_flow_rounds", "flow_objects", "flow_signals", "flow_gate_grants", "item_flow_reviews"],
     files: ["library/_flows/*.yaml"],
   },
   read: { tools: [
@@ -15,12 +15,12 @@ export const contextDeclarations: readonly ContextDeclaration[] = [{
     "trial_report", "work_status",
   ], search: false, injections: [] },
   write: { tools: [
-    "save_flow", "flow_start", "stage_report", "stage_reopen", "change_flow_steps", "submit_flow_reconcile", "attach_object", "read_flow_object",
+    "save_flow", "flow_start", "propose_request", "stage_report", "stage_reopen", "change_flow_steps", "submit_flow_reconcile", "attach_object", "read_flow_object",
     "message_supervisor", "notify", "propose_directions",
   ], check: "parseFlowForSave" },
   origin: { refs: ["evidence", "refs", "item_id"], reader: "itemFlow" },
   version: ["latest", "append", "git"],
-  maintenance: ["flow-stage", "flow-runner", "flow-reconcile", "flow-blocker-check", "flow-review"],
+  maintenance: ["flow-stage", "flow-runner", "flows-request", "flow-reconcile", "flow-blocker-check", "flow-review"],
   promotion: [],
   // startFlow 必须读取事项，changeStage 记事项时间线；关卡经 createAsk 等待接收人决定。
   // 需求、技能以及研究/设计/编码 runner 是可选输入，不进入必需边。

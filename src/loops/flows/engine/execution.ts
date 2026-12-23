@@ -14,7 +14,7 @@ import { findAgentSpec } from "../../../kernel/agent/prompt/specs.ts";
 import { getItem, type Item } from "../../../context/items/store.ts";
 import { addLocalMaterials, materialsBrief } from "../../../context/items/work/materials.ts";
 import { itemPlaces } from "../../../context/items/members/places.ts";
-import { runnerApproved, type FlowStage, describeStage, ordinaryOwnerTurn } from "../definitions.ts";
+import { creates, runnerApproved, type FlowStage, describeStage, ordinaryOwnerTurn } from "../definitions.ts";
 import { stageTiming, nextRoundAt, timeLabel } from "../timing.ts";
 import { findObject, latestCodeWork, objectKind, objectStage } from "../objects.ts";
 import { checkStageGitSignals, inspectGitSignal, recordGitSignal } from "../signals.ts";
@@ -22,6 +22,7 @@ import { gateGranted } from "../gates.ts";
 import { drivenStage, ledger, requireDriver, requireLedger } from "../ports/ledger-ports.ts";
 import { changesBrief } from "../follow/index.ts";
 import { assigneeFor, byPerson, displayName } from "../people.ts";
+import { ticketTurn } from "../requests/tickets.ts";
 import { atomic, changeStage, markProgress, getStage, itemFlow, itemStages, type ItemFlow, type StageRow, type StageControl } from "../store.ts";
 import { itemFlowSpaces } from "../spaces.ts";
 import { wholeFlow } from "../team/stages.ts";
@@ -291,6 +292,11 @@ export async function start(app: App, item: Item, f: ItemFlow, d: FlowStage, s: 
     return true;
   }
   const missing = typeof d.by === "object" && "object" in d.by && d.by.object.includes(":") && !carrier;
+  if (missing && creates(d)) {
+    const t = ticketTurn(app, item, (d.by as { object: string }).object);
+    started(null, t.waitingOn, t.askId, control, t.note);
+    return true;
+  }
   const label = typeof d.by === "object" && "object" in d.by ? objectKind(d.by.object)?.label ?? d.by.object : "";
   const handoff = typeof d.by === "object" && "object" in d.by && d.by.object === "code-work" && s.control.objectAfter && carrier?.startsWith("code-work:") ? stageObject(app, item, s, "code-work")?.reworkRound : undefined;
   started(carrier, null, null, control, handoff ? codeHandoffNote(handoff) : missing ? `还没有关联${label}：把链接发给助手，或在事项页挂上` : confirmed ? "本人确认，开始这一段" : "开始这一段");
