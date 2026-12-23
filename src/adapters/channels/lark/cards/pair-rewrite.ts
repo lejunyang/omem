@@ -2,16 +2,24 @@
 import type { App } from "../../../../core/app.ts";
 import { HttpError } from "../../../../core/util.ts";
 import { answerVersions } from "../../../../kernel/channels/answer-versions.ts";
+import { pairAnswerShown } from "../../../../loops/chat/pair/pair-scout.ts";
+import { currentBot } from "../bot-context.ts";
 import { rawCard, type CardActionContext } from "../bot/actions/shared.ts";
-import { cardFor, type AnswerButtons } from "../messages/answer.ts";
-import { recordInteraction, type CardButton, type Interaction } from "../messages/lark-send.ts";
+import { cardFor, type AnswerExtras } from "../messages/answer.ts";
+import { recordInteraction, updateLarkCard, type CardButton, type Interaction } from "../messages/lark-send.ts";
 
 export const rewriteButtons = (chosen?: string): CardButton[] => (["revised", "original"] as const).map(value =>
   ({ text: `${chosen === value ? "✓ " : ""}${answerVersions().labels[value]}`, value, style: chosen === value ? "primary" : "default" }));
 
-export function rewriteChoice(app: App, at: Pick<Interaction, "chatId" | "conversationId" | "runId">, checkId: string, note: string | undefined): AnswerButtons {
+export function rewriteChoice(app: App, at: Pick<Interaction, "chatId" | "conversationId" | "runId">, checkId: string, note: string | undefined): AnswerExtras {
   return { buttons: rewriteButtons(), posted: (messageId, markdown) =>
     recordInteraction(app, { ...at, messageId, purpose: "pair-rewrite", allowed: [], payload: { checkId, markdown, note } }) };
+}
+
+/** 原回答下面那行“触发了改写”：没改成时就地换掉。 */
+export function rewriteLine(app: App, runId: string | null | undefined, note: string | undefined): AnswerExtras | undefined {
+  const bot = currentBot();
+  return runId && note ? { posted: (messageId, markdown) => pairAnswerShown(app, runId, note, line => updateLarkCard(messageId, cardFor(markdown, line), bot)) } : undefined;
 }
 
 export async function chooseRewrite({ app, inter, operatorUser, value }: CardActionContext) {
