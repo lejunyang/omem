@@ -323,16 +323,17 @@ export function larkEventLink(appId: string, brand?: string) {
 }
 
 /** The permissions granted to an app (tenant token → application info); null when they cannot be read. */
-export async function larkAppScopes(appId: string, appSecret: string, request: typeof fetch = fetch): Promise<Set<string> | null> {
+export async function larkAppScopes(appId: string, appSecret: string, request: typeof fetch = fetch, tokenType?: "user" | "tenant"): Promise<Set<string> | null> {
   const base = "https://open.feishu.cn/open-apis";
   try {
     const t = (await (
       await request(`${base}/auth/v3/tenant_access_token/internal`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ app_id: appId, app_secret: appSecret }), signal: AbortSignal.timeout(15_000) })
     ).json()) as { code?: number; tenant_access_token?: string };
     if (t.code !== 0 || !t.tenant_access_token) return null;
-    const app = (await (await request(`${base}/application/v6/applications/${appId}?lang=zh_cn`, { headers: { authorization: `Bearer ${t.tenant_access_token}` }, signal: AbortSignal.timeout(15_000) })).json()) as { code?: number; data?: { app?: { scopes?: { scope: string }[] } } };
-    const have = new Set((app.data?.app?.scopes ?? []).map((s) => s.scope));
-    return app.code === 0 && have.size ? have : null;
+    const app = (await (await request(`${base}/application/v6/applications/${appId}?lang=zh_cn`, { headers: { authorization: `Bearer ${t.tenant_access_token}` }, signal: AbortSignal.timeout(15_000) })).json()) as AppInfo;
+    const scopes = app.data?.app?.scopes;
+    if (app.code !== 0 || !Array.isArray(scopes) || (!tokenType && !scopes.length)) return null;
+    return new Set(scopes.filter((s) => !tokenType || !s.token_types || s.token_types.includes(tokenType)).map((s) => s.scope));
   } catch {
     return null;
   }

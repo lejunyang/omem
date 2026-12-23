@@ -26,6 +26,14 @@ const DOC_WRITE_REQUIRED_SCOPES = [
   "wiki:node:create", "wiki:node:move", LARK_WIKI_COPY_SCOPE, "space:document:move",
 ];
 
+const SHEET_READ_SCOPES = ["sheets:spreadsheet:read", "sheets:spreadsheet.meta:read", "base:app:read", "base:table:read", "base:field:read", "base:record:read", "base:view:read"];
+// Fine-grained Sheets and Base permissions for authoring, not Drive-wide access, deletion or sharing.
+const SHEET_WRITE_SCOPES = [
+  "sheets:spreadsheet:create", "sheets:spreadsheet:write_only", "sheets:spreadsheet.meta:write_only",
+  "base:app:create", "base:app:update", "base:table:create", "base:table:update", "base:field:create", "base:field:update",
+  "base:record:create", "base:record:update", "base:view:write_only",
+];
+
 export const FEATURES: Record<string, Feature[]> = {
   lark: [
     { id: "offline", label: "后台访问", description: "omem 在你不在时也能读（刷新令牌）；采集类功能都要它", scopes: ["offline_access"] },
@@ -63,7 +71,8 @@ export const FEATURES: Record<string, Feature[]> = {
     },
     // Models, projects and the session list are extras (doubao.ts falls back without them): an app that lacks them still offers this.
     { id: "doubao", label: "豆包云端 AI", description: "让 omem 用你的豆包在云端跑任务，豆包以你的身份运行", requiredScopes: DOUBAO_REQUIRED, scopes: DOUBAO_SCOPES },
-    { id: "sheets", label: "表格与多维表格", description: "读你能看到的电子表格和多维表格", scopes: ["sheets:spreadsheet:read", "sheets:spreadsheet.meta:read", "base:app:read", "base:table:read", "base:field:read", "base:record:read", "base:view:read"] },
+    { id: "sheets", label: "表格与多维表格", description: "读你能看到的电子表格和多维表格", scopes: SHEET_READ_SCOPES },
+    { id: "sheets-write", label: "让助手写表格和多维表格", description: "以你的身份新建、编辑电子表格，以及多维表格的数据表、字段、记录和视图。含定位和核对内容所需的读取权限；共享文件仍需批准", scopes: [...SHEET_READ_SCOPES, "drive:drive.metadata:readonly", ...SHEET_WRITE_SCOPES] },
     { id: "calendar", label: "日程", description: "读你的日程", scopes: ["calendar:calendar:read", "calendar:calendar.event:read"] },
     { id: "minutes", label: "妙记与会议", description: "读你的妙记，知道你加入了哪个会议", scopes: ["minutes:minutes:readonly", "minutes:minutes.artifacts:read", "vc:meeting.meetingevent:read"] },
     {
@@ -78,14 +87,15 @@ export const FEATURES: Record<string, Feature[]> = {
 
 /** Which Feishu feature a lark-cli command family uses (one the account page can turn off). */
 const LARK_DOMAIN_FEATURES: Record<string, string> = { im: "messages", contact: "messages", docs: "docs", docx: "docs", wiki: "docs", drive: "docs", markdown: "docs", whiteboard: "docs", sheets: "sheets", base: "sheets", calendar: "calendar", minutes: "minutes", vc: "minutes" };
-export function larkDomainFeature(args: string[]) {
+export function larkDomainFeature(args: string[], write = false) {
+  if (write && (args[0] === "sheets" || args[0] === "base")) return "sheets-write";
   if (args[0] === "im" && args.some((arg, i) => arg === "--chat-type=p2p" || (arg === "--chat-type" && args[i + 1] === "p2p"))) return "messages-p2p";
   return LARK_DOMAIN_FEATURES[args[0] ?? ""] ?? null;
 }
 /** What a lark-cli call needs, to ask for when someone has not connected yet: a document write needs writing too. */
-export function larkCommandFeatures(args: string[]): string[] {
+export function larkCommandFeatures(args: string[], writing = false): string[] {
   if (args[0] === "im" && args[1] === "chat.members" && args[2] === "create") return ["chat-invite"];
-  const f = larkDomainFeature(args);
+  const f = larkDomainFeature(args, writing);
   if (!f) return [];
   // Comments: adding, replying and resolving are writing; listing them is reading.
   const comment = args[0] === "drive" && /comment/.test(args[1] ?? "") && args[1] !== "+list-comments" && !["list", "batch_query"].includes(args[2] ?? "");

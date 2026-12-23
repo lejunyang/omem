@@ -18,10 +18,10 @@ import { needConnection } from "../../../../kernel/identity/connections/connect-
  * and someone who has not connected Feishu gets a clear refusal — never the owner's login in their
  * place. The owner keeps lark-cli's own login, as before.
  */
-setLarkCredentials(async ({ app, userId, runId, ruleId }, args) => {
+setLarkCredentials(async ({ app, userId, runId, ruleId }, args, writing) => {
   const a = app as App;
   const authorization = () => new HttpError(403, needConnection(a, userId, ruleId ? null : runId, {
-    features: larkCommandFeatures(args),
+    features: larkCommandFeatures(args, writing),
     reason: ruleId ? "没有可用的飞书个人登录（尚未连接或需要重新授权）" : "还没有连接飞书",
   }) + (ruleId ? " 本次先跳过这位成员。" : ""));
   if (ruleId && !canActOnLark(a, userId)) throw authorization();
