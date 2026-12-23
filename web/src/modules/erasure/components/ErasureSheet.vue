@@ -6,7 +6,7 @@ import { fmtTime, toast } from "../../../store";
 import SideSheet from "../../../ui/SideSheet.vue";
 import Skeleton from "../../../ui/Skeleton.vue";
 import LeftoverList from "./LeftoverList.vue";
-import { countByKind, erasureTitle, kindText, paragraphsText, scopeText, stageOf, stepsOf, type Erasure, type ErasedItem } from "../lib/erasure";
+import { countByKind, erasureTitle, historyText, kindText, paragraphsText, scopeText, stageOf, stepsOf, type Erasure, type ErasedItem } from "../lib/erasure";
 
 /**
  * 一次删除的回执（`GET /api/erasures/:id`）：到哪一步、还能不能反悔、哪些页面还没重写、两次没写好要他看的是哪几段、
@@ -113,6 +113,7 @@ const AGAIN: Partial<Record<ErasedItem["state"], [string, string]>> = { rewritte
       <section v-if="gone.length && e.status !== 'restored'">
         <h3>删了什么</h3>
         <p class="small">{{ countByKind(gone) }}<template v-if="found">；另外从 {{ found }} 条运行、判断这类记录里清掉了带出来的几段</template>。</p>
+        <p v-if="e.receipt.history" class="small">{{ historyText(e.receipt.history) }}</p>
         <ul v-if="named.length" class="names small">
           <li v-for="i in named.slice(0, 30)" :key="`${i.kind}:${i.id}`"><span class="what">{{ i.title }}<span class="muted">{{ kindText(i.kind) }}</span></span></li>
         </ul>

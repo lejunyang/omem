@@ -290,7 +290,7 @@ async function fetchHeldSnapshot(app: App, peerId: string, selection: PullSelect
   const at = (id: string) => `/api/peer/snapshot/${id}`;
   for (let round = 1; ; round++) {
     const made = await patiently(opts, "向对方要快照", async () => {
-      const res = await peerFetch(app, peerId, "/api/peer/snapshot", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ parts: selection.parts.join(","), strip: !!selection.strip, files: "separate", ...(selection.since ? { since: selection.since } : {}) }), timeoutMs: 60_000 });
+      const res = await peerFetch(app, peerId, "/api/peer/snapshot", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ parts: selection.parts.join(","), strip: !!selection.strip, files: "separate", history: true, ...(selection.since ? { since: selection.since } : {}) }), timeoutMs: 60_000 });
       if (res.status === 404 || res.status === 405) return void (await res.body?.cancel());
       if (!res.ok) throw new Error(`拉取失败：${res.status} ${(await res.text()).slice(0, 200)}`);
       return (await res.json()) as { id: string };
@@ -382,7 +382,7 @@ export async function fetchPeer(app: App, peerId: string, opts: FetchOptions = {
   try {
     if (!(await fetchHeldSnapshot(app, peerId, selection, join(dir, "snapshot.tar"), opts))) {
       // An older device: the snapshot in one stream, made anew for every request.
-      const query = new URLSearchParams({ parts: selection.parts.join(","), strip: selection.strip ? "1" : "0", files: "separate", ...(selection.since ? { since: selection.since } : {}) });
+      const query = new URLSearchParams({ parts: selection.parts.join(","), strip: selection.strip ? "1" : "0", files: "separate", history: "1", ...(selection.since ? { since: selection.since } : {}) });
       await download(`/api/peer/snapshot?${query}`, join(dir, "snapshot.tar"));
     }
     const fetched = unpack(dir, selection);

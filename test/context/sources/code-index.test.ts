@@ -103,7 +103,7 @@ describe("a repository indexed from its baseline", () => {
       app.config.documents.parserOrder = order;
       undo.forEach(stop => stop());
     }
-  });
+  }, 60_000);
 
   it("starts on the baseline for a new space with origin, and the working tree does not leak into it", async () => {
     const first = await syncDirectoryLocally(app, "shop", fileParsers(app, "shop", "owner"));

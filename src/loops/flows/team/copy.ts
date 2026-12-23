@@ -2,6 +2,7 @@ import YAML from "yaml";
 import type { App } from "../../../core/app.ts";
 import { gitAsync } from "../../../core/git.ts";
 import { HttpError } from "../../../core/util.ts";
+import { commitNow } from "../../../kernel/peers/library-history.ts";
 import { flowExists, flowVisibleIn, hasRunner, listFlows, parseFlowForSave, readFlow, runnerApproved, saveFlow } from "../definitions.ts";
 import { proposeFlow } from "../engine/advance.ts";
 import { requireFlowEdit } from "./access.ts";
@@ -39,7 +40,7 @@ export async function copyFlow(app: App, from: string, to: { space: string; id: 
 export async function flowSource(app: App, id: string, spaces: ReadonlySet<string> | null) {
   const { from } = readFlow(app, id, spaces);
   if (!from) return null;
-  const then = from.version ? await gitAsync(app.libraryDir, ["show", `${from.version}:_flows/${from.flow}.yaml`]) : null;
+  const then = from.version ? await gitAsync(app.libraryDir, ["show", `${commitNow(app.libraryDir, from.version)}:_flows/${from.flow}.yaml`]) : null;
   const now = visible(app, from.flow, spaces);
   const before = then?.ok ? then.stdout : null, after = now?.raw ?? null;
   return { flow: from.flow, name: now?.definition?.name ?? from.flow, before, after, changed: before !== null && after !== null && before !== after };
