@@ -59,7 +59,7 @@ export default function register(api) {
 
 | 接口 | 做什么 |
 | --- | --- |
-| `api.tool` | 注册工具。`write: true` 标出会写入；`approval: true` 每次调用都先等你批准；`page: true` 让插件页面也能调 |
+| `api.tool` | 注册工具。`write: true` 标出会写入；`writes: { kind, label, field, target }` 说明哪个参数是写给人看的文字，写出去前会按回答方式查一遍；`approval: true` 每次调用都先等你批准；`page: true` 让插件页面也能调 |
 | `api.block` | 注册一种内容块（题目、表单），Agent 交出这种块，你在页面上作答，插件判分 |
 | `api.connector` / `api.platform` | 加一个能连接的外部平台，以及把平台内容读成材料的读取器 |
 | `api.hook` | 外部平台有变化时回调 omem，不用一直轮询 |
