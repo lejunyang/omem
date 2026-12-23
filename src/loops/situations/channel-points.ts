@@ -20,6 +20,16 @@ export type SituationChats = {
   lastExchange?(app: App, chatId: string, senderId: string, since: number, at: number): { at: number; owner: boolean } | undefined;
   replied?(app: App, chatId: string, topicId: string | null, after: number, aliases: string[], activeSince: number): boolean;
   readChat(app: App, userId: string, chatId: string): Promise<string>;
+  /** 先由访客档案答的跟进（guest/stage.ts）：认人、取群里的话、起一轮访客回答、把答复发到群里或交给本人确认。 */
+  guest?: {
+    /** 发言的人在这个机器人下的 id、已知的别的 id，和他是哪位 omem 成员（不是就为空）。 */
+    person(app: App, senderId: string): { id: string; ids: string[]; userId: string | null };
+    transcript(app: App, chatId: string, after?: string, until?: string): string;
+    /** 运行 id；到了访客提问的上限为空。 */
+    ask(app: App, q: { instanceId: string; chatId: string; spec: string; asker: { id: string; name: string }; messageId: string; said: string; since?: string; until: string; note: string }): string | null;
+    /** 发出去的消息；草稿为空，等本人确认。 */
+    post(app: App, q: { chatId: string; conversationId: string; runId: string; text: string; asker: { id: string }; draft: boolean; situationName: string }): Promise<{ messageId: string } | null>;
+  };
   resolvePeople?(app: App, people: string[], chatId?: string): Promise<{ id: string; name: string; ids: string[] }[]>;
   /** Each result is consumed before requesting the next batch, so the loop can audit and stop on rejection. */
   invitePeople?(chatId: string, people: { id: string; name: string; ids: string[] }[]): AsyncIterable<{

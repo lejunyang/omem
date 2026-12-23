@@ -10,7 +10,7 @@ import { fieldsText, normalizeAnswers, type Tone, type UiField } from "../../../
 import type { App } from "../../../../core/app.ts";
 import { all, one, run } from "../../../../core/db.ts";
 import { deliveryPlan, inQuietHours } from "../../../../kernel/asks/notify.ts";
-import { HttpError, truncate } from "../../../../core/util.ts";
+import { HttpError, localStamp, truncate } from "../../../../core/util.ts";
 import { nameForOthers, OWNER, userName } from "../../../../core/users.ts";
 import { larkOpenIdOf } from "../identity/open-id.ts";
 import { resolveCitationsSync } from "../../../../kernel/channels/common.ts";
@@ -64,17 +64,32 @@ function optionRow(label: string, i: number, inForm: boolean, suggestion: boolea
  * One layout for all of a card's options: short ones are buttons in rows that fit a phone; when any
  * is too long for a button, every option is a numbered line with its own button, in order.
  */
-function optionRows(ask: Ask) {
+function optionRows(ask: Ask, left = ask.options.map((o, i) => ({ o, i }))) {
   const inForm = withText(ask);
-  const short = ask.options.every((o) => textWidth(o.label) <= SHORT && !/[\r\n]/.test(o.label));
+  const short = left.every(({ o }) => textWidth(o.label) <= SHORT && !/[\r\n]/.test(o.label));
   // The first option is the highlighted one, unless it asks to be quiet (AskOption.style).
   const kind = (o: Ask["options"][number], i: number) => o.style ?? (i === 0 ? "primary" : "default");
-  if (!short) return ask.options.map((o, i) => optionRow(o.label, i, inForm, ask.kind === "suggestion", kind(o, i)));
-  return buttonRows(ask.options.map((o, i) => ({ text: o.label, button: button(o.label, `opt_${i}`, kind(o, i), inForm, `ask:${i}`) })));
+  if (!short) return left.map(({ o, i }) => optionRow(o.label, i, inForm, ask.kind === "suggestion", kind(o, i)));
+  return buttonRows(left.map(({ o, i }) => ({ text: o.label, button: button(o.label, `opt_${i}`, kind(o, i), inForm, `ask:${i}`) })));
 }
 
 /** Next-step suggestions always take the owner's own words too: a box under the buttons (or instead of them). */
-const withText = (ask: Ask) => ask.allowText || ask.kind === "suggestion";
+const withText = (ask: Ask) => !ask.steps && (ask.allowText || ask.kind === "suggestion");
+
+/** 贴在群里的下一步（kernel/asks/group-steps.ts）：点过的写谁点的，没点的留着按钮。 */
+function stepsCard(app: App, ask: Ask, steps: NonNullable<Ask["steps"]>) {
+  const taken = ask.options.flatMap((o, i) => steps[i] ? [`✓ ${cardText(o.label)}　${cardText(nameForOthers(app, steps[i].by))} · ${localStamp(steps[i].at, app.config.timezone)}`] : []);
+  const left = ask.options.map((o, i) => ({ o, i })).filter(({ i }) => !steps[i]);
+  const open = ask.status === "pending" && left.length > 0;
+  const card = buildCard({ blocks: [
+    { markdown: ask.question ? cardText(ask.question) : "**下一步**" },
+    ...(taken.length ? [{ markdown: taken.join("\n") }] : []),
+    ...(ask.status === "cancelled" ? [{ note: `没点的不能再点：${ask.lapsed ?? "已过期"}` }] : []),
+  ] });
+  if (open) (card.body as { elements: unknown[] }).elements.push(...optionRows(ask, left),
+    ...(buildCard({ blocks: [{ note: "群里的 omem 成员都能点，按点的人的权限做，每个只做一次。" }] }).body as { elements: unknown[] }).elements);
+  return card;
+}
 
 /** A question that lists several points to answer (1. … 2. …, ①②) gets a box for several lines. */
 const manyPoints = (question: string) => (question.match(/^\s*(?:\d+\s*[.、．)）]|[①-⑩])/gm) ?? []).length >= 2;
@@ -145,6 +160,7 @@ export function askCard(app: App, ask: Ask, opts: AskRenderOptions & { groupAcce
   const purpose = handlerRenderer ? null : one<{ purpose: string | null }>(app.db, "select json_extract(context, '$.purpose') purpose from asks where id = ?", ask.id)?.purpose;
   const renderer = handlerRenderer ?? (purpose ? askRenderers.get(purpose) : undefined);
   if (renderer) return renderer(app, ask, opts);
+  if (ask.steps) return stepsCard(app, ask, ask.steps);
   if (ask.status !== "pending") return answeredCard(app, ask);
   const blocks: CardBlock[] = ask.handler === "credential-confirm" ? [{ markdown: cardText(ask.question) }] : questionBlocks(app, ask);
   // The asking turn's answer, when it only said again what the card says (foldIntoAsk): kept, folded.
@@ -421,7 +437,8 @@ export async function handleAskJoin(app: App, interactionId: string, askId: stri
 }
 
 async function postAsk(app: App, ask: Ask, to: NonNullable<ReturnType<typeof targetFor>>, ephemeralTo?: string, title?: string) {
-  const who = ephemeralTo ?? answererId(app, ask, to.bot);
+  // 群里的下一步不限定谁点：点的时候再核对是不是 omem 成员。
+  const who = ask.steps ? undefined : ephemeralTo ?? answererId(app, ask, to.bot);
   const id = recordInteraction(app, { messageId: null, chatId: to.chatId, conversationId: ask.conversationId, runId: ask.runId, purpose: "ask", allowed: who ? [who] : [], payload: { askId: ask.id, ...(ephemeralTo ? { ephemeral: true } : {}) }, bot: to.bot });
   const images = ask.ui?.view?.length ? await cardImages(ask.ui.view, to.bot, app) : undefined;
   try {
@@ -665,7 +682,8 @@ export async function handleAskAction(app: App, interactionId: string, askId: st
   // Feishu waits about 3 s for this answer, and some answers take longer (confirming a delegation
   // pushes its branches): past ANSWER_WAIT_MS the click is acknowledged and the work goes on; the card
   // is updated again when the ask closes.
-  const answering = answerAsk(app, askId, { ...input, deferEffects: !!ask.handler || ask.kind === "approval" });
+  const inter = ask.steps && getInteraction(app, interactionId);
+  const answering = answerAsk(app, askId, { ...input, ...(inter && { at: { chatId: inter.chatId, messageId: inter.messageId } }), deferEffects: !!ask.handler || ask.kind === "approval" });
   const done = await Promise.race([answering, new Promise<null>((ok) => setTimeout(() => ok(null), ANSWER_WAIT_MS))]);
   if (!done) {
     answering.catch((e) => console.warn(`[omem] 卡片回答 ${askId} 处理失败：${(e as Error).message}`));
@@ -674,5 +692,5 @@ export async function handleAskAction(app: App, interactionId: string, askId: st
   if (done.handler === "queries-once") return { toast: done.approved ? "已批准本次查询" : "已拒绝本次查询", card: askCard(app, done) };
   if (isImmediateAsk(done)) return { toast: done.result ?? "已处理", card: askCard(app, done) };
   if (ask.handler || ask.kind === "approval") return { toast: "收到，正在处理，完成后卡片会更新", card: askCard(app, done) };
-  return { toast: ask.kind === "suggestion" ? "收到，接着做" : "已回答", card: askCard(app, done) };
+  return { toast: ask.steps ? "收到，按你的权限去做，结果回在群里" : ask.kind === "suggestion" ? "收到，接着做" : "已回答", card: askCard(app, done) };
 }

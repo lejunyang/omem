@@ -1,5 +1,5 @@
 {
-  "sqliteVersion": 315,
+  "sqliteVersion": 316,
   "objects": [
     {
       "name": "chunks_fts",
@@ -1661,7 +1661,7 @@
         },
         {
           "file": "src/loops/situations/chat.ts",
-          "line": 50,
+          "line": 52,
           "static": false
         },
         {
@@ -2194,7 +2194,7 @@
       "references": [
         {
           "file": "src/loops/situations/instances.ts",
-          "line": 47,
+          "line": 48,
           "static": false
         }
       ]

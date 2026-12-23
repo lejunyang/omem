@@ -6,12 +6,14 @@ import { OWNER, canWrite } from "../../core/users.ts";
 import { HttpError } from "../../core/util.ts";
 import { updateThread } from "../../kernel/agent/session/threads.ts";
 import { guestPolicyHandlers } from "../../kernel/channels/points.ts";
+import { hostAccount } from "../../kernel/identity/space-jobs.ts";
 import { channelOf } from "../../kernel/channels/registry.ts";
 import { getContext, larkScopeOf } from "../intake/listen.ts";
 import { addMaterials } from "../../context/items/work/materials.ts";
 import { addItemEvent } from "../../context/items/store.ts";
 import { deliverSituation, instanceOfThread, requireInstance, touchSituation, type SituationInstance } from "./instances.ts";
 import { requireSituation } from "./settings.ts";
+import { guestAnswering } from "./guest/state.ts";
 
 export function claimingSituation(app: App, chatId: string) {
   if (!moduleEnabled("situations")) return;
@@ -27,6 +29,7 @@ export async function claimSituationQuestion(app: App, q: { chatId: string; mess
   const instance = row && requireInstance(app, OWNER, row.id);
   if (!instance || !situationResumable(app, instance)) return false;
   if (q.at !== undefined && !situationAccepts(app, q.at)) return false;
+  if (!q.userId && guestAnswering(app, instance.id)) return false; // 访客档案在答，不交给主助手
   if (!q.userId) {
     const policy = guestPolicyHandlers().find(policy => policy.channel === "lark")!;
     if (!policy.takeAsk(app, q.senderId, q.messageId)) return true;
@@ -60,6 +63,12 @@ export function situationOfRun(app: App, runId: string | null, userId: string) {
   const row = one<{ lane: string }>(app.db, `select lane from runs where id=? and user_id=? and kind='ask'
     and lane=json_extract(input,'$.conversationId')`, runId, OWNER);
   return row ? instanceOfThread(app, row.lane) : null;
+}
+
+/** 先由访客档案答的那一轮（guest/stage.ts）是哪一次跟进的。它自己没有跟进的工具，只用来核对草稿。 */
+export function situationOfGuestRun(app: App, runId: string | null) {
+  const follow = runId && one<{ follow: string | null }>(app.db, "select json_extract(input,'$.follow') follow from runs where id=? and kind='guest'", runId)?.follow;
+  return follow ? requireInstance(app, hostAccount(app).userId, follow) : null;
 }
 
 export function situationChatScope(app: App, instance: SituationInstance, allowEnded = false) {

@@ -11,7 +11,7 @@ import { remoteCompletionUnknown, skipFailedBackend } from "../run/profiles.ts";
 import { hasRoom } from "../backends/capacity.ts";
 import { pickOf, policyReason, scopedProfiles, waitForPolicy } from "../prompt/ai-policy.ts";
 import { instanceOfThread } from "../../../loops/situations/instances.ts";
-import { situationLookMaterial, situationPrompt } from "../../../loops/situations/prompt.ts";
+import { guestFollowTurn, situationLookMaterial, situationPrompt } from "../../../loops/situations/prompt.ts";
 import { setActing } from "../../../loops/rules/acting.ts";
 import { contextOfConversation, getContext } from "../../../loops/intake/listen.ts";
 import { credentialSucceeded } from "../credentials/credentials.ts";
@@ -128,7 +128,7 @@ export async function threadTurn(ctx: RunContext, threadId: string, messages: Th
     ctx.output({ itemStepPromptedAt: now() });
   };
   const space = turnSpaceFor(app, userId, t.spaceId);
-  const denyTools = situationClosing ? [...new Set([...(ctx.run.input.denyTools as string[] ?? []), "wake", "run_agent", "ask_agent", "delegate_code", "upsert_item"])] : (ctx.run.input as { denyTools?: string[] }).denyTools;
+  const roundDeny = situationClosing ? ["wake", "run_agent", "ask_agent", "delegate_code", "upsert_item"] : situation ? guestFollowTurn(app, situation, messages).deny : [], given = (ctx.run.input as { denyTools?: string[] }).denyTools, denyTools = roundDeny.length ? [...new Set([...given ?? [], ...roundDeny])] : given;
   const situationReply = situation && getContext(app, situation.contextId)?.knobs.reply;
   // One agent session serves every kind of turn, so it always has stay_quiet; the tool refuses a turn
   // that answers someone (quiet.ts), and only the turns allowed to stay quiet mention it.
@@ -369,7 +369,7 @@ export async function threadTurn(ctx: RunContext, threadId: string, messages: Th
         ? situationPrompt(app, situation, renderMessages(messages.map(m => {
             const look = situationLookMaterial(app, situation, m.meta.situationLookRun);
             return look ? { ...m, text: `${m.text}\n\n${look}` } : m;
-          }), app), situationClosing, withTools, messages.some(m => m.meta.situationStart === true))
+          }), app), situationClosing, withTools, messages)
         : woken
         ? `# 唤醒
 

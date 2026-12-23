@@ -26,6 +26,8 @@ export type ListenKnobs = {
   teamFirstLook?: boolean;
   instanceKey?: "chat";
   forMember?: string;
+  /** 持续跟进：没有 omem 成员出面之前先由哪份访客档案答（src/loops/situations/guest/schema.ts）。 */
+  guest?: Partial<SituationGuest> & { spec: string };
   probes?: string[];
   firstTo?: "chat" | "dm" | "ephemeral";
   /** 消息模板（modules/agent/lib/answers.ts）；没有就按处理它的档案，再没有按默认的那份。 */
@@ -269,7 +271,11 @@ export function byChat(items: ListenView[]) {
 
 /** A 持续跟进 rule's own settings (components/SituationForm, under 持续跟进 on the rules page) from its view. */
 export type SituationLimits = { maxActive: number; maxPerDay: number; windowMinutes: number };
+export type SituationGuest = { spec: string; settleMinutes: number; maxWaitMinutes: number; after: "supplement" | "investigate"; next: "members" | "owner" };
+/** 和服务端的默认值一致（src/loops/situations/guest/schema.ts GUEST_DEFAULTS）。 */
+export const SITUATION_GUEST: SituationGuest = { spec: "", settleMinutes: 2, maxWaitMinutes: 6, after: "supplement", next: "members" };
 export type SituationFormValue = {
+  guest: SituationGuest;
   note: string; spec: string; spaceId: string; reply: ListenKnobs["reply"] | "shadow";
   byChat: boolean; teamFirstLook: boolean; delegated: boolean; handlesOthers: boolean;
   fast: { firstLook?: boolean; probes?: string[]; firstTo?: ListenKnobs["firstTo"] }; limits: SituationLimits; template: string; docTemplate: string;
@@ -278,8 +284,8 @@ export type SituationFormValue = {
 export const SITUATION_LIMITS: Record<keyof SituationLimits, { base: number; max: number }> = {
   maxActive: { base: 3, max: 50 }, maxPerDay: { base: 12, max: 100 }, windowMinutes: { base: 240, max: 30 * 24 * 60 },
 };
-export const SITUATION_REPLY_OPTIONS: Opt<ListenKnobs["reply"]>[] = [
-  { value: "none", label: "不发" }, { value: "draft", label: "先给我看" }, { value: "auto", label: "直接发" },
+export const SITUATION_REPLY_OPTIONS: Opt<SituationFormValue["reply"]>[] = [
+  { value: "none", label: "不发" }, { value: "shadow", label: "只记不发" }, { value: "draft", label: "先给我看" }, { value: "auto", label: "直接发" },
 ];
 export function situationForm(v: ListenView | null, defaults: Partial<SituationFormValue> = {}): SituationFormValue {
   const k = v?.knobs;
@@ -288,6 +294,7 @@ export function situationForm(v: ListenView | null, defaults: Partial<SituationF
     fast: { ...(k?.firstLook ? { firstLook: true } : {}), ...(k?.probes?.length ? { probes: [...k.probes] } : {}), ...(k?.firstTo ? { firstTo: k.firstTo } : {}) },
     reply: k?.reply ?? "none", template: k?.template ?? "", docTemplate: k?.docTemplate ?? "",
     byChat: k?.instanceKey === "chat", teamFirstLook: !!k?.teamFirstLook,
+    guest: { ...SITUATION_GUEST, ...k?.guest },
     delegated: !!k?.forMember, handlesOthers: k?.othersAsks === "handle",
     limits: { maxActive: k?.maxActive ?? SITUATION_LIMITS.maxActive.base, maxPerDay: k?.maxPerDay ?? SITUATION_LIMITS.maxPerDay.base, windowMinutes: k?.windowMinutes ?? SITUATION_LIMITS.windowMinutes.base },
     ...defaults,
@@ -296,6 +303,7 @@ export function situationForm(v: ListenView | null, defaults: Partial<SituationF
 /** What saving the settings sends (POST / PUT /api/listen, kind situation): the knobs as the server keeps them. */
 export function situationBody(f: SituationFormValue) {
   const knobs = { reply: f.reply, firstLook: f.fast.firstLook ?? false, instanceKey: f.byChat ? "chat" : null,
-    teamFirstLook: !!(f.byChat && f.fast.firstLook && f.teamFirstLook && !f.delegated && !f.handlesOthers), probes: f.fast.probes?.length ? f.fast.probes : null, firstTo: f.fast.firstTo ?? null, template: f.template || null, docTemplate: f.docTemplate || null, ...f.limits };
+    teamFirstLook: !!(f.byChat && f.fast.firstLook && f.teamFirstLook && !f.delegated && !f.handlesOthers), probes: f.fast.probes?.length ? f.fast.probes : null, firstTo: f.fast.firstTo ?? null, template: f.template || null, docTemplate: f.docTemplate || null, ...f.limits,
+    guest: f.byChat && f.guest.spec ? { ...f.guest, maxWaitMinutes: Math.max(f.guest.settleMinutes, f.guest.maxWaitMinutes) } : null };
   return { note: f.note.trim(), spec: f.spec, spaceId: f.spaceId, knobs };
 }

@@ -18,14 +18,31 @@ import UiSegmented from "../../../ui/UiSegmented.vue";
 const model = defineModel<SituationFormValue>({ required: true });
 
 /** The Agent profiles that may handle it, 主助手 first. */
-const specs = ref<{ name: string; description?: string }[]>([]);
-onMounted(() => void get<{ name: string; description?: string }[]>("/api/agents").then((r) => (specs.value = r)).catch(() => {}));
+type Spec = { name: string; description?: string; status?: string; guest?: unknown };
+const specs = ref<Spec[]>([]);
+onMounted(() => void get<Spec[]>("/api/agents").then((r) => (specs.value = r)).catch(() => {}));
 const specOptions = computed(() => {
   const list = [{ value: "assistant", label: "主助手", hint: "你的主助手，带着你挂的技能" }];
   for (const s of specs.value) if (s.name !== "assistant") list.push({ value: s.name, label: s.name, hint: s.description ?? "" });
   if (model.value.spec && !list.some((o) => o.value === model.value.spec)) list.push({ value: model.value.spec, label: model.value.spec, hint: "档案不在了" });
   return list;
 });
+/** 先由哪份访客档案答：只列启用的访客档案。 */
+const guestOptions = computed(() => {
+  const list = [{ value: "", label: "不用", hint: "一开始就由处理者跟" }];
+  for (const s of specs.value) if (s.guest && s.status !== "draft") list.push({ value: s.name, label: s.name, hint: s.description ?? "" });
+  if (model.value.guest.spec && !list.some((o) => o.value === model.value.guest.spec)) list.push({ value: model.value.guest.spec, label: model.value.guest.spec, hint: "档案停用了或不在了" });
+  return list;
+});
+const guestUnavailable = computed(() => !model.value.byChat ? "先打开“按群分次”。" : model.value.reply === "none" ? "“这一次的群里”要选只记不发、先给我看或直接发。" : model.value.delegated ? "这条规则已指定代办成员。" : "");
+function setMinutes(key: "settleMinutes" | "maxWaitMinutes", e: Event, max: number) {
+  const input = e.target as HTMLInputElement, v = Number(input.value);
+  if (input.value.trim() === "" || !(v >= 0 && v <= max)) {
+    input.value = String(model.value.guest[key]);
+    return void toast(`填 0–${max} 分钟`, "error");
+  }
+  model.value.guest[key] = v;
+}
 const spaceOptions = computed(() => state.spaces.map((s) => ({ value: s.id, label: s.name })));
 
 const teamUnavailable = computed(() => {
@@ -72,6 +89,24 @@ function setLimit(key: keyof SituationLimits, e: Event, label: string) {
       <span>这一次的群里</span>
       <UiSegmented v-model="model.reply" size="sm" aria-label="这一次的群里" :options="SITUATION_REPLY_OPTIONS" />
       <span class="hint">助手找到这一次对应的群后，把说明里要发到群里的内容发过去；不发时只私下告诉你。</span>
+    </div>
+    <div class="field">
+      <span>先由访客档案答</span>
+      <UiSelect v-model="model.guest.spec" :options="guestOptions" :search-at="8" aria-label="先由访客档案答" :disabled="!!guestUnavailable && !model.guest.spec" />
+      <span v-if="guestUnavailable" class="hint" :class="{ 'warn-line': !!model.guest.spec }">{{ guestUnavailable }}</span>
+      <span v-else class="hint">群里还没有 omem 成员出面时，由这份档案按自己的权限和 AI 答，没人 @ 也答。成员在群里开口，或答过以后被拉进群，就交给处理者。</span>
+      <template v-if="model.guest.spec">
+        <div class="limits">
+          <label class="limit"><span>发起人停</span><input class="input set-num" type="number" inputmode="decimal" min="0" max="60" step="0.5" aria-label="发起人停几分钟才答" :value="model.guest.settleMinutes" @change="setMinutes('settleMinutes', $event, 60)" /><span>分钟再答</span></label>
+          <label class="limit"><span>一直在说，最多等</span><input class="input set-num" type="number" inputmode="decimal" min="0" max="240" step="0.5" aria-label="最多等几分钟" :value="model.guest.maxWaitMinutes" @change="setMinutes('maxWaitMinutes', $event, 240)" /><span>分钟</span></label>
+        </div>
+        <span class="hint">答过以后，编号、报错、诉求这类关键信息变了才再查，在群里接着发一条新的；催促和寒暄不算。</span>
+        <div class="two">
+          <div class="field"><span>成员接手以后</span><UiSegmented v-model="model.guest.after" size="sm" aria-label="成员接手以后" :options="[{ value: 'supplement', label: '只总结和补充' }, { value: 'investigate', label: '接着查' }]" /></div>
+          <div class="field"><span>下一步按钮谁能点</span><UiSegmented v-model="model.guest.next" size="sm" aria-label="下一步按钮谁能点" :options="[{ value: 'members', label: '群里的成员' }, { value: 'owner', label: '只有我' }]" /></div>
+        </div>
+        <span v-if="model.guest.next === 'members'" class="hint">按钮贴在群里，谁点就按谁的权限和登录做，每个只做一次。</span>
+      </template>
     </div>
     <div v-if="kindOn('answers')" class="field"><span>消息模板</span><TemplateSelect v-model="model.template" :spec="model.spec" /></div>
     <div v-if="kindOn('answers')" class="field"><span>文档模板</span><TemplateSelect v-model="model.docTemplate" use="document" :spec="model.spec" /></div>

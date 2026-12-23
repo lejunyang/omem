@@ -1,7 +1,8 @@
 import type { App } from "../../../core/app.ts";
 import { one, run } from "../../../core/db.ts";
-import { now, sha256, stableJson } from "../../../core/util.ts";
+import { now, sha256, stableJson, truncate } from "../../../core/util.ts";
 import type { AgentSpec } from "../prompt/specs.ts";
+import { callList } from "../run/run-calls.ts";
 import type { runRole } from "../run/runner.ts";
 import { sessionForTurn } from "./live.ts";
 import { personSessions, savePersonSession } from "./person-sessions.ts";
@@ -42,6 +43,24 @@ export function guestSession(app: App, threadId: string, senderId: string, userI
       run(app.db, "update conversations set updated_at = ?, agent_turns = ? where id = ?", now(), turns, threadId);
     },
   };
+}
+
+/** One guest exchange for whoever takes over: the question, the names and outcomes of its queries, the answer.
+ * Never a query's arguments, stdout or tool results. */
+export function guestTurnText(app: App, turn: { id: string; input: string; output: string }, answerMax = 800) {
+  const { guestSpec, senderName, text } = JSON.parse(turn.input);
+  const { verdict, answer } = JSON.parse(turn.output);
+  const calls = callList(app, turn.id).map(call => {
+    const command = call.name === "run_protected_command" && (call.args as { command?: string })?.command;
+    const name = (command || call.name).split(/\s/)[0];
+    return `${name}（${call.isError || call.code ? "失败" : "完成"}）`;
+  });
+  return [
+    `${truncate(senderName, 60)} 问：${truncate(text, 500)}`,
+    calls.length ? `查询：${truncate(calls.join("、"), 300)}` : "",
+    answer ? `${guestSpec} 回答：${truncate(answer, answerMax)}`
+      : verdict === "refuse" ? "门卫已拒绝" : verdict === "ignore" ? "门卫已忽略" : `${guestSpec} 尚未回答`,
+  ].filter(Boolean).join("\n");
 }
 
 /** A handover runs in this conversation's lane. Once it takes the backend session, a guest cannot

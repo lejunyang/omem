@@ -3,6 +3,7 @@ import { moduleEnabled } from "../../kernel/modules/switch.ts";
 import { intakeEnabled } from "./enabled.ts";
 import { DEFAULT_CONTEXT_ID } from "../../context/cases/records.ts";
 import { escalationsSchema, type Escalation } from "../situations/escalation-schema.ts";
+import { guestFollowSchema, type GuestFollow } from "../situations/guest/schema.ts";
 import { conditionSchema, type Condition } from "../rules/types.ts";
 import { instanceOfThread } from "../situations/instances.ts";
 import { DEFAULT_ACTIVE, DEFAULT_PER_DAY, DEFAULT_WINDOW_MINUTES, HARD_ACTIVE, HARD_PER_DAY, MAX_WINDOW_MINUTES } from "../situations/limits.ts";
@@ -14,7 +15,7 @@ import { captureSpace } from "../../kernel/identity/capture-space.ts";
 import { activeUser, findUser, OWNER, personalSpaceId } from "../../core/users.ts";
 import { hostAccount } from "../../kernel/identity/space-jobs.ts";
 import { addMessage, chatSettings, createThread, findThread, setChatSettings, updateThread, type WatchBrief } from "../../kernel/agent/session/threads.ts";
-import { findAgentSpec } from "../../kernel/agent/prompt/specs.ts";
+import { findAgentSpec, requireGuestSpec } from "../../kernel/agent/prompt/specs.ts";
 import { requireTemplate } from "../../kernel/agent/answer/files.ts";
 
 /**
@@ -96,6 +97,8 @@ export type ListenKnobs = {
    * design assistant's cards go to them. Their spaces bound what the round reads and writes.
    */
   forMember?: string;
+  /** 持续跟进：没有 omem 成员出面之前，先由这份访客档案答（src/loops/situations/guest/）。 */
+  guest?: GuestFollow;
   /** 消息模板的 id（src/kernel/agent/answer/）；不填按处理它的档案，再没有就是“问答”。 */
   template?: string;
   /** 写文档时按哪一份文档模板；不填按处理它的档案，再没有就是不指定。 */
@@ -353,11 +356,21 @@ export function saveContext(app: App, input: SaveContextInput, chatName: (chatId
     }
     if (knobs.quietDays !== undefined && (!Number.isInteger(knobs.quietDays) || knobs.quietDays < 1 || knobs.quietDays > 365)) throw new HttpError(400, "quietDays 应为 1–365 的整数");
     if (knobs.instanceKey !== undefined && knobs.instanceKey !== "chat") throw new HttpError(400, "instanceKey 只能设为 chat");
+    if (knobs.guest !== undefined) {
+      const result = guestFollowSchema.safeParse(knobs.guest);
+      if (!result.success) throw new HttpError(400, `访客档案的设置不对：${result.error.issues.map(i => i.message).join("；")}`);
+      if (knobs.instanceKey !== "chat") throw new HttpError(400, "先由访客档案答，要打开“按群分次”");
+      if (knobs.reply === "none") throw new HttpError(400, "先由访客档案答，“这一次的群里”要选只记不发、先给我看或直接发");
+      if (knobs.forMember) throw new HttpError(400, "先由访客档案答和“为成员做”不能一起用");
+      knobs.guest = result.data;
+      // 档案后来停用时，别的设置照样能改。
+      if (result.data.spec !== prev?.knobs.guest?.spec) requireGuestSpec(app, result.data.spec);
+    }
     if (knobs.forMember !== undefined) {
       const u = findUser(app, knobs.forMember);
       if (!u || knobs.forMember === OWNER || u.disabledAt || u.status !== "active") throw new HttpError(400, `“为成员做”要写一位可用成员的 id：${knobs.forMember}`);
     }
-  } else delete knobs.forMember;
+  } else { delete knobs.forMember; delete knobs.guest; }
   if (knobs.pattern) {
     try {
       new RegExp(knobs.pattern);

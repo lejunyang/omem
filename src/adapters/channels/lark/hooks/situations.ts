@@ -11,6 +11,7 @@ import { withBot } from "../bot-context.ts";
 import { larkMainIds } from "../identity/open-id.ts";
 import { botAddFailure, larkBotInfo, larkClientFor } from "../messages/lark-send.ts";
 import { resolveMention } from "../identity/lark-people.ts";
+import { guestFollow } from "../bot/guest-follow.ts";
 
 /** The people a stored message @-s, and whether the owner (in either id space) or the bot is among them. */
 function mentioned(app: App, stored: string) {
@@ -86,6 +87,7 @@ extend("lark", "situationChats", {
       || !!one(app.db, `select 1 from lark_messages where chat_id=? and create_ms>? and sender_kind='owner'
         and (? is null or thread_id=?) limit 1`, chatId, after, topicId, topicId);
   },
+  guest: guestFollow,
   readChat: async (app, userId, chatId) => {
     requireHostAccount(app, userId);
     const { readChat } = await import("../identity/lark-invite.ts");
