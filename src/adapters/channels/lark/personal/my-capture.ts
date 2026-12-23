@@ -56,11 +56,11 @@ function reads(app: App, userId: string) {
   if (userId === hostAccount(app).userId) {
     const c = larkConfig(app).capture, chats = c.mode !== "off";
     const on: Record<Kind, boolean> = { group: chats, p2p: chats, docs: c.recentDocs, calendar: c.calendar, minutes: c.minutes };
-    return { host: true, connected: true, subscribed: c.mode === "subscribed", granted: kinds, on: kinds.filter((k) => on[k]) };
+    return { host: true, connected: true, expired: false, subscribed: c.mode === "subscribed", granted: kinds, on: kinds.filter((k) => on[k]) };
   }
   const connection = findConnection(app, userId, "lark"), features = connection ? usableFeatures(app, connection) : [];
   const on = [...chatTypes(app, userId, features), ...otherKinds(app, userId, features)];
-  return { host: false, connected: connection?.status === "active", subscribed: false, granted: kinds.filter((k) => features.includes(FEATURE[k])), on: kinds.filter((k) => on.includes(k)) };
+  return { host: false, connected: connection?.status === "active", expired: !!connection && connection.status !== "active", subscribed: false, granted: kinds.filter((k) => features.includes(FEATURE[k])), on: kinds.filter((k) => on.includes(k)) };
 }
 
 /** Their recently active chats as Feishu lists them now; none of what is said in them is asked for. */

@@ -590,7 +590,7 @@ connectors:
 - `shared`：一对一私聊和成员的会话因此参与归属判断，走归档角色的 `classify_source`。归过去的那份由他的采集接着往里写；他改回 `mine` 或 `private` 后不再写过去，新消息进他的个人空间。
 - 在材料页改一个聊天的范围，同时记成这个会话的单独设置。日程、妙记和文档的范围在第一次收下时定。
 
-**接口和工具**：`/api/lark/my-capture` 一组（`http/my-capture.ts`）列出和修改自己的设置、规则、排序，列出最近的会话和各自的口径来自哪里，试一条规则会命中哪些会话，列出没收下的。工具 `my_capture` 同样只能看和改这次运行为之工作的人自己的，写操作要是他本人这一轮说的。每次改写都写审计（`capture.setting`、`capture.rule.*`）。
+**接口和工具**：`/api/lark/my-capture` 一组（`http/my-capture.ts`）列出和修改自己的设置、规则、排序，列出最近的会话和各自的口径来自哪里，试一条规则会命中哪些会话，把贴的链接认成条件里的编号和名字（`POST …/target`），列出没收下的，列出已经收的（`GET …/kept`，`personal/kept.ts`：只查本人个人空间，按更新时间一页一页取）。规则条件里的会话和文档可以带 `names`（编号到名字），只用来显示。页面是账号页的“我的资料”（`web/src/modules/members/components/mine/`），本人和成员同一套。工具 `my_capture` 同样只能看和改这次运行为之工作的人自己的，写操作要是他本人这一轮说的。每次改写都写审计（`capture.setting`、`capture.rule.*`）。
 
 **没收下的记录**在 `material_decisions`：哪个会话或哪条消息编号、按哪条规则、什么时候，不记内容，留 90 天，只在本机。`capture_settings` 和 `capture_rules` 随设备同步，取消和删除都留着行。
 
@@ -605,7 +605,7 @@ connectors:
 
 ### 文档采集的范围（2026-11-24）
 
-- 每人一份：`users.settings.larkCapture.docs`（成员读不读最近打开的文档；没设过按打开算，和这项出现之前一样）、`larkDocs.skipLibrary`，和 `capture_settings` 里收集为 `skip` 的文档、页面、知识库、文件夹（账号页的排除清单，原来存在 `larkDocs.exclude`）。规则也管文档：`docs/lark-doc-filter.ts` 的 `docRules` 先按链接问一次，读回来再按标题和正文问一次，挡下的抛 `LeftOut`，不入库；规则没变就不再读它。本人的总开关仍是 `lark.capture.recentDocs`，不再管成员的。
+- 每人一份：`users.settings.larkCapture.docs`（成员读不读最近打开的文档；没设过按打开算，和这项出现之前一样）、`larkDocs.skipLibrary`，和 `capture_settings` 里收集为 `skip` 的文档、页面、知识库、文件夹（账号页“我的资料”里单独设的，原来存在 `larkDocs.exclude`）。规则也管文档：`docs/lark-doc-filter.ts` 的 `docRules` 先按链接问一次，读回来再按标题和正文问一次，挡下的抛 `LeftOut`，不入库；规则和文档的单独设置都没变就不再读它。本人的总开关仍是 `lark.capture.recentDocs`，不再管成员的。
 - 排除项按链接认：`/docx|docs|doc/<token>` 单篇，`/wiki/<token>` 页面连同子页面（沿父节点往上找），`/wiki/space/<id>` 整个知识库，`/drive/folder/<token>` 文件夹（往下列五层、两千篇，半小时内复用）。个人文档库用 `my_library` 查到的空间 id 认，成员默认跳过，本人默认不跳。
 - 生效范围：最近打开的文档、它们按层数跟随的链接和子页面（`ImportOpts.skip`），本人聊天里出现的文档链接，和没读到的文档的重试。读不到节点信息时不跳过，按原来的方式读或失败。本人让助手读的、规则和监听指定的不受影响；已入库的不删。
 - 登录页和账号页的连接链接可带 `capture=docs,group,p2p`：只对这次勾了的功能写入，存在 `kv` 的 `auth_capture:<state>`，授权回来时取一次（`src/kernel/identity/login/login.ts`）。

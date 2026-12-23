@@ -2,7 +2,7 @@ import { all } from "../../../../core/db.ts";
 import type { App } from "../../../../core/app.ts";
 import { personalSpaceId } from "../../../../core/users.ts";
 import { json } from "../../../../core/util.ts";
-import { CAPTURE_KINDS, type CaptureKind, type CaptureScope } from "../../../../kernel/identity/capture/rules.ts";
+import { type CaptureKind, type CaptureScope } from "../../../../kernel/identity/capture/rules.ts";
 import { restrictedSourceFilter } from "../../../../kernel/identity/visibility.ts";
 import { classExclusion, closedClassRules } from "../../../../kernel/modules/context-classes.ts";
 import { DOC_PATHS, parseDocRule } from "../docs/lark-doc-filter.ts";
@@ -16,7 +16,7 @@ import { defaultScopes } from "./my-capture.ts";
 export const KEPT_KINDS = ["chat", "doc", "event", "meeting"] as const;
 type KeptKind = (typeof KEPT_KINDS)[number];
 export type Kept = {
-  id: string; kind: KeptKind; what: string; title: string; updatedAt: string; url?: string;
+  id: string; kind: KeptKind; what: CaptureKind; title: string; updatedAt: string; url?: string;
   /** Who it is for now; `said`: they or a rule of theirs said so, not the default. */
   scope: CaptureScope; said: boolean;
   /** What PUT /my-capture/setting takes for it; an event or minutes have none and only go between 跟着我 and 仅私下. */
@@ -48,7 +48,7 @@ export function kept(app: App, userId: string, o: { kind?: KeptKind; q?: string;
     // “仅私下” is the source's own; one taken back on its page still carries what capture last wrote.
     const said = r.visibility === "private" ? "private" : meta.captureScope === "shared" ? "shared" : meta.captureScope ? "mine" : undefined;
     const target = r.kind === "chat" ? r.uri.slice("lark:".length) : r.kind === "doc" ? parseDocRule(r.uri)?.url : undefined;
-    return { id: r.id, kind: r.kind, what: CAPTURE_KINDS[kind], title: r.title, updatedAt: r.updatedAt, scope: said ?? scopes[kind], said: !!said, ...(target ? { target } : {}), ...(r.kind === "doc" ? { url: r.uri } : {}) };
+    return { id: r.id, kind: r.kind, what: kind, title: r.title, updatedAt: r.updatedAt, scope: said ?? scopes[kind], said: !!said, ...(target ? { target } : {}), ...(r.kind === "doc" ? { url: r.uri } : {}) };
   });
   const last = items.at(-1);
   return { items, next: rows.length > o.limit && last ? `${last.updatedAt}~${last.id}` : null };

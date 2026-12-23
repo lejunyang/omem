@@ -55,8 +55,8 @@ const put = (spaceId: string, kind: "chat" | "doc" | "event" | "meeting" | "web"
 };
 
 it("现在读不读：成员按自己的授权和开关，本人按实例的采集设置；默认给谁看各按各的", async () => {
-  expect((await mine("ann")).reads).toEqual({ host: false, connected: true, subscribed: false, granted: ["group", "docs"], on: ["group", "docs"] });
-  expect((await mine("bob")).reads).toEqual({ host: false, connected: false, subscribed: false, granted: [], on: [] });
+  expect((await mine("ann")).reads).toEqual({ host: false, connected: true, expired: false, subscribed: false, granted: ["group", "docs"], on: ["group", "docs"] });
+  expect((await mine("bob")).reads).toEqual({ host: false, connected: false, expired: false, subscribed: false, granted: [], on: [] });
   expect((await mine("owner")).reads).toMatchObject({ host: true, subscribed: true, on: expect.not.arrayContaining(["docs"]) });
   expect((await mine("owner")).scopes).toMatchObject({ group: "shared", p2p: "mine", doc: "shared" });
   // 没有能归过去的团队空间，文档就留在自己这里。
@@ -88,7 +88,7 @@ it("已经收的：只有自己个人空间里从飞书收来的，一个会话�
   put("project-a", "chat", "lark:oc_c", "项目 A 群", "2026-12-22");
   const all = await keptBy("ann");
   expect(all.items.map((r) => [r.title, r.what, r.scope, r.said, r.target])).toEqual([
-    ["值班群", "话题群", "mine", false, "oc_a"], ["项目 A 方案", "文档", "shared", true, `${ORIGIN}/docx/Plan`], ["日程：周会", "日程", "mine", false, undefined],
+    ["值班群", "topic", "mine", false, "oc_a"], ["项目 A 方案", "doc", "shared", true, `${ORIGIN}/docx/Plan`], ["日程：周会", "event", "mine", false, undefined],
   ]);
   expect((await keptBy("ann", "?kind=doc")).items.map((r) => r.title)).toEqual(["项目 A 方案"]);
   expect((await keptBy("ann", `?q=${encodeURIComponent("值班")}`)).items).toHaveLength(1);
