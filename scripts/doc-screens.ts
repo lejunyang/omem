@@ -764,7 +764,10 @@ const demoWait = (ms: number, signal: AbortSignal) => new Promise<void>((resolve
 });
 registerCredential("codehub", {
   id: "token", name: "示例代码托管", describe: "代码托管的命令行登录：查合并请求、流水线和评审意见。",
-  provides: { commands: [{ name: "hub-demo", state: [".config/hub-demo"], readOnly: [{ subcommand: ["pr", "list"] }] }] },
+  provides: { commands: [{ name: "hub-demo", state: [".config/hub-demo"], readOnly: [{ subcommand: ["pr", "list"] }], queries: () => [
+    { subcommand: "pr", label: "合并请求、评审意见和检查结果", count: 14 }, { subcommand: "pipeline", label: "流水线、日志和产物", count: 9 },
+    { subcommand: "issue", label: "问题单和关联提交", count: 6 }, { subcommand: "release", label: "发布记录", count: 4 },
+  ] }] },
   async login(ctx, show) {
     show({ url: "https://code.example.com/login/device", code: "DEMO-4821" });
     await demoWait(8000, ctx.signal);
@@ -773,6 +776,9 @@ registerCredential("codehub", {
   },
   async logout() {},
 }, () => ({}), app);
+// What its guests may look up, once the command is declared (the `agent-guest` shot).
+saveAgentSpec(app, { name: "help-desk", tools: ["search", "read_source", "list_skills", "read_skill", "run_protected_command"], guest: { ...findAgentSpec(app, "help-desk")!.guest!,
+  allow: [{ command: "hub-demo", subcommands: ["pr", "pipeline"], except: ["pipeline secrets"], readOnly: true, lead: ["--json"] }] } }, "user");
 const pluginTurn = async (plugin: string, agent: string, spaceId: string, title: string, runId = `r_${plugin}_demo`) => {
   const { id: conversationId } = await createSession(app, { plugin, agent, spaceId, userId: "owner", title });
   run(app.db, "insert into runs(id,kind,space_id,status,title,input,created_at,lane) values(?,?,?,?,?,?,?,?)", runId, "ask", spaceId, "running", title, JSON.stringify({ conversationId }), new Date().toISOString(), conversationId);
@@ -3186,6 +3192,7 @@ const shots: { name: string; path: string; width?: number; dark?: boolean; space
   { name: "rules", path: `/rules?id=${rule.id}` },
   { name: "meeting-rule-confirmation", path: `/rules?id=${meetingRule.id}`, prepare: async (p) => { await p.getByText("入会确认", { exact: true }).scrollIntoViewIfNeeded(); } },
   { name: "agents", path: "/agents" },
+  { name: "agent-guest", path: "/agents?name=help-desk", prepare: async (p) => { const c = p.locator(".guest-mode .cmd").first(); await c.waitFor(); await p.getByText("从查询清单里选").first().waitFor(); await c.evaluate((e) => e.scrollIntoView({ block: "center" })); } },
   // 技能 → 我的 as 小林 sees it: his own skills, one open with its template under references/.
   { name: "skills-mine", path: "/agents?tab=skills&mine=daily-standup", init: { "omem-token": xiaolinToken }, prepare: async (p) => { await p.locator(".ref-row").first().click(); await p.locator(".ref-body textarea").waitFor(); } },
   // 进化: 小林's skill offered to the shop space, opened to the team's version and its template.

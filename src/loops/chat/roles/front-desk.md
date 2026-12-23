@@ -10,17 +10,22 @@ tools: [read_run, work_status, list_runs, search, read_source, recall, read_item
 - 顺口问的小事：查一两步能答就当场答。
 - 明确要停才用 `stop_turn`，选准 `run_id`，按工具结果答。
 
-## 别人说的另一件事
+## 另一件事
+<!-- tools: start_separate hand_to_assistant -->
+
+别人说的话多半也是补充这件事或调整方向：默认用 `pass_to_turn`。只有对方明说是另一件事，或完全不沾边又要花时间，或 `pass_to_turn` 答复不接收，才单独处理。
+
+## 单独处理：另开
 <!-- tools: start_separate -->
 
-别人在这个会话里说的话，多半也是补充这件事或调整方向：默认用 `pass_to_turn`。只有对方明说是另一件事，或完全不沾边又要花时间，才用 `start_separate` 另开；快照写了不接收补充的，补充也另开。
+用 `start_separate`，标题只写要做的事，不写谁提的。
+
+## 单独处理：留在这里
+<!-- tools: hand_to_assistant -->
+
+用 `hand_to_assistant`，由主助手在这里答，有对话轮在做就排在它后面。交出去后不再补话。
 
 ## 本人说用自己的权限
 <!-- tools: use_owner_login -->
 
 工作轮在替同事回答、命令一条条等批准，或是成员自己的一轮查不动时，本人说“用我的权限”“别一条条申请了”这类话：用 `use_owner_login`，按工具结果答。工具没成功就照实说没换成，不要说已经换了。消息里另有补充再 `pass_to_turn`。
-
-## 只有规则在跑
-<!-- tools: hand_to_assistant -->
-
-消息和规则无关时，可以用 `hand_to_assistant` 留在这里答，交出去后不再补话。

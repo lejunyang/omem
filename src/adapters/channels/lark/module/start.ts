@@ -370,6 +370,11 @@ const peers = {
       },
     },
     "backfill-status": { description: "飞书历史回溯的总体进度（已完成、进行中、未开始、失败、速度）", schema: z.object({}), run: async (app) => (await import("../lark-personal.ts")).backfillOverview(app) },
+    "lark-chat-text": {
+      description: "找出正文行数比消息少的飞书会话材料（被新消息盖掉过），按保存的消息重新拼出正文；默认只列出来，apply: true 才改，id 只看一份",
+      schema: z.object({ id: z.string().regex(/^s[\w-]+$/).max(64).optional(), apply: z.boolean().default(false) }),
+      run: async (app, a) => (await import("../messages/lark-chat-rebuild.ts")).repairChats(app, a),
+    },
     "lark-fill-files": {
       description: "补拉已保存的飞书消息里缺的图片和附件（chat_ids 限定会话，不给则全部），在后台运行，完成后发通知；status: true 只看进度",
       schema: z.object({ chat_ids: z.array(z.string().regex(/^oc_[\w-]+$/)).max(500).optional(), status: z.boolean().default(false) }),

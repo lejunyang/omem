@@ -349,7 +349,7 @@ export function enqueueCoordination(app: App, work: AgentWork, messageId: string
   // The owner may have written in the topic meanwhile: one turn takes both.
   const userId = runUser(app, work.askRunId);
   const waiting = queuedInLane(app, work.workConversationId, "ask");
-  if (waiting && runUser(app, waiting.id) === userId) {
+  if (waiting && runUser(app, waiting.id) === userId && !waiting.input.afterTurn) {
     const ids = [...((waiting.input.messageIds as string[] | undefined) ?? []), messageId];
     const coordinate = { workId: work.askRunId, sourceRunIds: [...(((waiting.input.coordinate as { sourceRunIds?: string[] } | undefined)?.sourceRunIds) ?? []), ...sourceRunIds] };
     if (updateQueuedRun(app, waiting.id, { input: { ...waiting.input, messageIds: ids, coordinate } })) return waiting.id;

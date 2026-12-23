@@ -13,8 +13,6 @@ import { ANSWER, pickFor, review, type Picked } from "../../../kernel/agent/answ
 import { addCheck, noteRevised, PAIR_REWRITE, preferCheck, rewrittenCheck, settleCheck } from "../../../kernel/agent/answer/check/store.ts";
 import { getRun, runUser, type RunContext } from "../../../kernel/agent/run/runs.ts";
 import type { AnswerVersion } from "../../../kernel/channels/answer-versions.ts";
-import { extend } from "../../../kernel/modules/extension-points.ts";
-import { PAIR_LABELS } from "./pair-labels.ts";
 
 /** 回答下面那一行和运行记录里写的。`show`：两版都发，还是只发最终那一版。 */
 export type RewriteShown = { checkId: string; show: PairRewriteSettings["show"]; result: "running" | AnswerVersion; why: string };
@@ -94,4 +92,3 @@ export function preferRewrite(app: App, userId: string | null, checkId: string, 
   preferCheck(app, checkId, preferred);
   keepVersion(app, String(getRun(app, check.run_id).input.conversationId), { checkId, at: check.at }, preferred, preferred);
 }
-extend("agent", "answerVersions", { labels: PAIR_LABELS.rewriteChoices, prefer: preferRewrite });
