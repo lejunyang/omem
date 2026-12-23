@@ -3,7 +3,8 @@ import { audit } from "../../kernel/identity/permissions.ts";
 import { all, one, run } from "../../core/db.ts";
 import { OWNER } from "../../core/users.ts";
 import { now } from "../../core/util.ts";
-import { createAsk, registerAskHandler, type Ask } from "../../kernel/asks/asks.ts";
+import { registerAskHandler, type Ask } from "../../kernel/asks/asks.ts";
+import { askToSendDirectly, countFrom, inARow, startOver } from "../../kernel/asks/send-ladder.ts";
 import { mentionChannel, type MentionChannel, type MentionInfo } from "./channel.ts";
 import { REFUSALS } from "./reply-learn.ts";
 
@@ -27,14 +28,12 @@ import { REFUSALS } from "./reply-learn.ts";
  *   or turned down for another reason (结论不对, 内容不合适, …: a reply was wanted, a better one) breaks
  *   the count.
  *
- * The host only counts and asks; what to reply stays the handler's, whether to send stays the owner's.
+ * The host only counts and asks (kernel/asks/send-ladder.ts, shared with the team's posts); what to reply stays the
+ * handler's, whether to send stays the owner's.
  */
 type Kind = "p2p" | "group";
 
-const STREAK_DAYS = 60;
-const ASK_AGAIN_DAYS = 30;
-const askedKey = (channel: string, kind: Kind) => `reply_promote:${channel}:${kind}`;
-const resetKey = (channel: string, kind: Kind) => `reply_streak_reset:${channel}:${kind}`;
+const keysOf = (channel: string, kind: Kind) => ({ asked: `reply_promote:${channel}:${kind}`, reset: `reply_streak_reset:${channel}:${kind}` });
 const kv = (app: App, key: string) => one<{ value: string }>(app.db, "select value from kv where key = ?", key)?.value;
 const setKv = (app: App, key: string, value: string) => run(app.db, "insert into kv(key,value) values(?, ?) on conflict(key) do update set value = excluded.value", key, value);
 const kindLabel = (kind: Kind) => (kind === "p2p" ? "私聊里找你的人" : "群里找你的人");
@@ -63,27 +62,19 @@ export function replyRest(app: App, channel: string | undefined, kind: Kind): Re
   if (r && Date.parse(r.until) > Date.now()) return r;
   run(app.db, "delete from kv where key = ?", restKey(id, kind));
   // The count starts again from the end of the rest.
-  if (r) setKv(app, resetKey(id, kind), r.until);
+  if (r) startOver(app, keysOf(id, kind), r.until);
   return null;
 }
 
 /** The drafts for this kind of chat turned down in a row lately (answered by the owner, or not needed), back to the first one that was not. */
 export function refusalStreak(app: App, channel: string, kind: Kind): number {
-  const window = new Date(Date.now() - STREAK_DAYS * 86400_000).toISOString();
-  const reset = kv(app, resetKey(channel, kind));
-  const since = reset && reset > window ? reset : window;
   const rows = all<{ decision: string; reason: string | null }>(
     app.db,
     "select decision, reason from reply_samples where channel = ? and chat_kind = ? and decision in ('sent', 'edited', 'dropped', 'preempted', 'auto') and decided_at > ? order by decided_at desc limit 100",
-    channel, kind, since,
+    channel, kind, countFrom(app, keysOf(channel, kind)),
   );
-  let n = 0;
-  for (const r of rows) {
-    // A plain 不发 from an old card (no reason) counts as not needed: the new card's default.
-    if (!(r.decision === "preempted" || (r.decision === "dropped" && (!r.reason || REFUSALS.includes(r.reason))))) break;
-    n++;
-  }
-  return n;
+  // A plain 不发 from an old card (no reason) counts as not needed: the new card's default.
+  return inARow(rows, (r) => r.decision === "preempted" || (r.decision === "dropped" && (!r.reason || REFUSALS.includes(r.reason))));
 }
 
 const kindPlace = (kind: Kind) => (kind === "p2p" ? "私聊里找你的消息" : "群里找你的消息");
@@ -134,7 +125,7 @@ export function endReplyRest(app: App, channelId: string | undefined, kind: Kind
   const id = channelId ?? "lark";
   if (!kv(app, restKey(id, kind))) return false;
   run(app.db, "delete from kv where key = ?", restKey(id, kind));
-  setKv(app, resetKey(id, kind), now());
+  startOver(app, keysOf(id, kind));
   audit(app, OWNER, "mention-reply.rest-end", `${id}:${kind}`, {});
   return true;
 }
@@ -156,20 +147,12 @@ function day(app: App, iso: string) {
 
 /** How many of the latest drafts for this kind of chat the owner sent unchanged, back to the first one changed or not sent. */
 export function draftStreak(app: App, channel: string, kind: Kind): number {
-  const window = new Date(Date.now() - STREAK_DAYS * 86400_000).toISOString();
-  const reset = kv(app, resetKey(channel, kind));
-  const since = reset && reset > window ? reset : window;
   const rows = all<{ decision: string }>(
     app.db,
     "select decision from reply_samples where channel = ? and chat_kind = ? and decision in ('sent', 'edited', 'dropped', 'preempted') and decided_at > ? order by decided_at desc limit 100",
-    channel, kind, since,
+    channel, kind, countFrom(app, keysOf(channel, kind)),
   );
-  let n = 0;
-  for (const r of rows) {
-    if (r.decision !== "sent") break;
-    n++;
-  }
-  return n;
+  return inARow(rows, (r) => r.decision === "sent");
 }
 
 /**
@@ -178,7 +161,6 @@ export function draftStreak(app: App, channel: string, kind: Kind): number {
  */
 export function suggestReplyPromotion(app: App, channelId: string | undefined, kind: Kind): Ask | null {
   const after = app.config.mentions.reply.promoteAfter ?? 10;
-  if (!after) return null;
   let channel: MentionChannel;
   try {
     channel = mentionChannel(channelId);
@@ -186,11 +168,7 @@ export function suggestReplyPromotion(app: App, channelId: string | undefined, k
     return null;
   }
   if (!channel.reply?.setMode || channel.reply.mode(app, kind) !== "draft") return null;
-  if (draftStreak(app, channel.id, kind) < after) return null;
-  const last = Date.parse(kv(app, askedKey(channel.id, kind)) ?? "");
-  if (Number.isFinite(last) && Date.now() - last < ASK_AGAIN_DAYS * 86400_000) return null;
-  setKv(app, askedKey(channel.id, kind), now());
-  return createAsk(app, {
+  return askToSendDirectly(app, keysOf(channel.id, kind), after, () => draftStreak(app, channel.id, kind), () => ({
     decision: { action: "identity.use", ownerId: OWNER },
     runId: null,
     conversationId: null,
@@ -198,7 +176,7 @@ export function suggestReplyPromotion(app: App, channelId: string | undefined, k
     options: [{ label: "直接发，发完告诉我" }, { label: "继续先给我看" }],
     allowText: false,
     context: { handler: "reply-promote", channel: channel.id, kind },
-  });
+  }));
 }
 
 registerAskHandler("reply-promote", async (app, ask, context) => {
@@ -237,7 +215,7 @@ export function demoteReplyFor(app: App, runId: string | null | undefined): { ki
   }
   if (!channel.reply?.setMode || channel.reply.mode(app, m.chatKind) !== "auto") return null;
   channel.reply.setMode(app, m.chatKind, "draft");
-  setKv(app, resetKey(channel.id, m.chatKind), now());
+  startOver(app, keysOf(channel.id, m.chatKind));
   audit(app, OWNER, "mention-reply.demote", `${channel.id}:${m.chatKind}`, { runId });
   return { kind: m.chatKind, who: m.senderName };
 }

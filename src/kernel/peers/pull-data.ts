@@ -30,6 +30,8 @@ const corePullTables: Table[] = [
   // 需求的提醒和“不对”（items/tracking/signals/）：现在有效的以后算的为准，反馈只加。
   { name: "item_signals", key: ["item_id"], newer: "updated_at" },
   { name: "signal_feedback", key: ["id"] },
+  // 往群里发过的、在等人看的（items/tracking/push/）：别的设备看得到发过什么，接着发的只有提它的那台。
+  { name: "team_posts", key: ["id"], newer: "updated_at" },
   { name: "item_flows", key: ["item_id"], newer: "updated_at" },
   { name: "flow_gate_grants", key: ["flow_id", "stage_id", "user_id"], newer: "updated_at" },
   { name: "item_stages", key: ["item_id", "stage_id"], newer: "updated_at" },

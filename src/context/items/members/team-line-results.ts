@@ -10,6 +10,11 @@ type ProgressContext = {
   handler: string;
   progressItem: string;
   teamLineId?: string;
+  /** 团队跟踪在这个空间里推进的、没有挂在线上的事（tracking/push/）。 */
+  nudge?: string;
+  /** 给人看过再发的那一条（tracking/push/posts.ts）。 */
+  post?: string;
+  /** 巡检问的；推进问的没有运行，是空的。 */
   fromRun: string;
   title: string;
   /** 群里问的和只留在网页上的都有；没有 `group` 的是后一种。 */
