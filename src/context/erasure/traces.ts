@@ -65,6 +65,7 @@ const TRACES: Trace[] = [
   { table: "pair_looks", key: ["id"], text: ["signals", "text", "suggestion", "basis"], run: "run_id", at: "at" },
   { table: "pair_checks", key: ["id"], text: ["gap", "basis"], run: "run_id", at: "at" },
   { table: "pair_notes", key: ["id"], text: ["why"], run: "run_id", at: "at" },
+  { table: "output_checks", key: ["id"], text: ["text", "revised", "problems", "revised_problems"], run: "run_id", at: "at" },
   { table: "card_interactions", key: ["id"], text: ["payload"], run: "run_id", at: "created_at" },
   { table: "ui_pages", key: ["id", "version"], text: ["title", "html"], user: "t.user_id", run: "run_id", at: "created_at" },
   { table: "ui_views", key: ["id"], text: ["title", "components"], user: "t.user_id", run: "run_id", at: "created_at" },

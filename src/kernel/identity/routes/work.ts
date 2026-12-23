@@ -22,6 +22,8 @@ export const workRoutes: Record<string, RouteRule> = {
   "PUT /api/me/assist": "self",
   // 回答方式 (src/kernel/agent/http/answers.ts): the two lists are read by every picker; changing them is managing agents.
   "GET /api/answers": "self",
+  "GET /api/answers/outputs": AGENTS,
+  "POST /api/answers/check": AGENTS,
   "GET /api/answers/:kind/:id": "self",
   "PUT /api/answers/:kind/:id": AGENTS,
   "DELETE /api/answers/:kind/:id": AGENTS,

@@ -8,7 +8,7 @@ import type { FirstLookFields as FirstLook } from "./first-look";
 export type Reply = "none" | "draft" | "auto";
 type Unless = "owner-engaged" | "answered";
 export type Action =
-  | { type: "agent"; spec: string; space?: string; task: string; ownTopic: boolean; reply: Reply | "silent"; hideThinking?: boolean; failureTo?: "owner" | "chat"; allowUrgent?: boolean; allowPrivate?: boolean; merge?: boolean; mergeReply?: "combined" | "separate"; template?: string; ai?: { profile: string; model?: string; effort?: string }; fullAccess?: boolean; runAs?: string[]; runAsAnyone?: boolean; runAsFor?: "member" } & FirstLook
+  | { type: "agent"; spec: string; space?: string; task: string; ownTopic: boolean; reply: Reply | "silent"; hideThinking?: boolean; failureTo?: "owner" | "chat"; allowUrgent?: boolean; allowPrivate?: boolean; merge?: boolean; mergeReply?: "combined" | "separate"; template?: string; docTemplate?: string; ai?: { profile: string; model?: string; effort?: string }; fullAccess?: boolean; runAs?: string[]; runAsAnyone?: boolean; runAsFor?: "member" } & FirstLook
   | { type: "watch"; spec: string; on: "all" | "mention" | "keyword"; pattern?: string; reply: Reply }
   | { type: "context"; context: string; adopt?: boolean }
   | { type: "invite-bot" }

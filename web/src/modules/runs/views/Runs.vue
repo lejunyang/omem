@@ -10,6 +10,7 @@ import ChipPicker from "../../../ui/ChipPicker.vue";
 import UiSegmented from "../../../ui/UiSegmented.vue";
 import UiSelect from "../../../ui/UiSelect.vue";
 import Markdown from "../../../ui/Markdown.vue";
+import RunOutputChecks from "../components/RunOutputChecks.vue";
 import RunResult from "../components/RunResult.vue";
 import RunActivity from "../components/RunActivity.vue";
 import TaskBoard from "../components/TaskBoard.vue";
@@ -285,6 +286,8 @@ const kindOptions = computed(() => [
         </section>
 
         <RunResult :key="detail.run.id" :text="detail.run.kind === 'wiki-write' && out.gate ? '' : String(finalText)" :reply="ctxInfo?.reply" :space="detail.run.spaceId ?? undefined" />
+        <!-- What it wrote for people and was looked over first (docs/v2/kernel/output-check.md): nothing on a run without. -->
+        <RunOutputChecks :key="`checks:${detail.run.id}`" :run-id="detail.run.id" :status="detail.run.status" :space="detail.run.spaceId ?? undefined" />
 
         <!-- The whole work this run belongs to, block by block (the board's own track opens from its block);
              when the view cannot be read the board stays alone. -->

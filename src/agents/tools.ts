@@ -40,6 +40,7 @@ import { addRunEvent, runUser } from "../kernel/agent/run/runs.ts";
 import { isHostBug, noteToolBug } from "../kernel/base/diagnostics/tool-bugs.ts";
 import { takeBranchSyncSteering } from "../loops/coding/branch/code-round-sync.ts";
 import { sayAllowed, takeSayNudge } from "../loops/chat/say.ts";
+import { checkCall, nobodyReads, wrote } from "../kernel/agent/answer/check/calls.ts";
 import { takeCodeSteering } from "../loops/coding/code-steer.ts";
 import { setApprovalExecutor } from "../kernel/asks/asks.ts";
 import { identityOwnerOf } from "../kernel/asks/recipients.ts";
@@ -297,6 +298,9 @@ async function callToolNow(ctx: ToolContext, name: string, args: unknown): Promi
   const pairResult = ctx.view?.evalTools?.pairTool?.(name, parsed.data);
   if (pairResult) return pairResult;
   if (ctx.view?.tape && !LIVE_TOOLS.has(name)) return ctx.view.tape.tool(name, parsed.data);
+  // What people will read is looked over before it is written, and before anyone is asked to approve it (kernel/agent/answer/check/).
+  const checked = await checkCall(ctx, tool, parsed.data, () => callTool(ctx, name, args));
+  if (checked.stop) return checked.stop;
   const op = { kind: "tool" as const, name, args: parsed.data };
   const who = operationWho(ctx);
   const decision = ctx.actor === "agent" ? decide(ctx.app, op, who) : undefined;
@@ -313,9 +317,11 @@ async function callToolNow(ctx: ToolContext, name: string, args: unknown): Promi
   if (tool.write && MIRROR_FORWARDED.has(name)) {
     const { forwardToHome } = await import("../kernel/peers/mesh-write.ts");
     const there = await forwardToHome(ctx.app, ctx, name, parsed.data as Record<string, unknown>);
+    if (there && !there.isError) wrote(ctx, tool, parsed.data);
     if (there) return there;
   }
   const out = await runTool(ctx, tool, name, parsed.data);
+  if (checked.note && !out.isError) out.text += checked.note;
   if (names && !out.isError) out.text += `\n\n（忽略了不认识的参数。${argNamesText(name, names)}）`;
   // On the middle rung (approval-ladder.ts): done without asking, and the owner is told what was done.
   if (legacy && (ctx.app.config.approvals.report ?? []).includes(name))
@@ -381,6 +387,7 @@ async function runTool(ctx: ToolContext, tool: Tool, name: string, data: unknown
       }
     }
     const output = await runWithChannelIdentity(ctx, tool, parsed.data as Record<string, unknown>);
+    wrote(ctx, tool, parsed.data);
     const text = typeof output === "string" ? output : output.text;
     if (ctx.runId && tool.write && one(ctx.app.db, "select id from runs where id=?", ctx.runId)) {
       const guestCommand = ctx.role === "guest" && ctx.spec && (name === "run_protected_command" || name === "request_command_approval");
@@ -402,7 +409,7 @@ function branchSyncSteering(ctx: ToolContext) {
 
 /** Messages that arrived for this turn's conversation while it runs (steer.ts). */
 async function steering(ctx: ToolContext) {
-  if (!ctx.runId) return "";
+  if (!ctx.runId || nobodyReads(ctx.runId)) return "";
   try {
     // …and what the owner said in a background run's scope meanwhile (awareness.ts), each message once.
     const hasSay = sayAllowed(ctx);

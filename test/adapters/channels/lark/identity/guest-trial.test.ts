@@ -2,7 +2,6 @@ import { mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { afterAll, beforeAll, expect, it, vi } from "vitest";
-// First: the modules load each other in the order the program does.
 import { boot } from "../../../../../src/main.ts";
 import { startGuestTrial } from "../../../../../src/adapters/channels/lark/bot/guest-trial.ts";
 import { setLarkClient } from "../../../../../src/adapters/channels/lark/messages/lark-send.ts";

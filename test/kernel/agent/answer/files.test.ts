@@ -5,6 +5,7 @@ import type { App } from "../../../../src/core/app.ts";
 import { answerHistory, deleteAnswer, findAnswer, listAnswers, readAnswer, saveAnswer } from "../../../../src/kernel/agent/answer/files.ts";
 import { findAgentSpec, saveAgentSpec, saveRaw } from "../../../../src/kernel/agent/prompt/specs.ts";
 import { saveContext } from "../../../../src/loops/intake/listen.ts";
+import { saveRule } from "../../../../src/loops/rules/store.ts";
 import { testApp } from "../../../helpers.ts";
 
 let app: App;
@@ -41,6 +42,14 @@ it("存一份进 Git，能列历史；自己新增的删掉就没了，内置的
   expect(findAnswer(app, "audiences", "on-call")).toBeNull();
 });
 
+it("发出前的问题：一句话的留着自己对，写清两种样子的原样存下；只写一边的不行", () => {
+  const judged = { ask: "只看第一句，知道要不要处理吗", yes: "写明了", no: "只有现象" };
+  const saved = saveAnswer(app, "templates", "weekly", { name: "周报", for: "document", first: "这周定了什么", avoid: ["本轮核验"], checks: ["有日期吗", judged], check: "revise", body: "先写结论。" });
+  expect(saved).toMatchObject({ for: "document", avoid: ["本轮核验"], checks: [{ ask: "有日期吗" }, judged], check: "revise" });
+  expect(readFileSync(join(app.libraryDir, "_answers", "templates", "weekly.md"), "utf8")).toContain("- 有日期吗\n");
+  expect(() => saveAnswer(app, "templates", "weekly", { name: "周报", first: "结论", checks: [{ ask: "有日期吗", yes: "有" }], body: "先写结论。" })).toThrow(/checks/);
+});
+
 it("格式不对的存不进去；手改坏的文件先用内置的", () => {
   expect(() => saveAnswer(app, "audiences", "../x", mine)).toThrow(/名称不合法/);
   expect(() => saveAnswer(app, "audiences", "on-call", { ...mine, plain: undefined })).toThrow(/plain/);
@@ -72,4 +81,37 @@ it("关注选模板：不存在的报错，存在的记在它的设置里", () =
   const input = { kind: "place", name: "项目 A 值班", chats: ["oc_project"], spec: "assistant", userId: "owner" };
   expect(() => saveContext(app, { ...input, knobs: { template: "nope" } } as never)).toThrow(/没有这份消息模板：nope/);
   expect(saveContext(app, { ...input, knobs: { template: "alert" } } as never).knobs.template).toBe("alert");
+});
+
+it("四处的文档模板：各只收自己那一种，报错列出能选的；存进去再读得回来", () => {
+  const profile = { name: "writer", description: "写周报", prompt: "先收材料。", tools: ["search"] };
+  const input = { kind: "place", name: "项目 A 值班", chats: ["oc_project"], spec: "assistant", userId: "owner" };
+  const rule = (action: Record<string, unknown>) => saveRule(app, {
+    name: "周报", description: "写周报", enabled: true, trigger: { event: "message" }, conditions: { field: "chat.id", op: "equals", value: "oc_project" },
+    actions: [{ type: "agent", spec: "assistant", task: "写周报", ...action }],
+  } as never, "user", "owner");
+  expect(() => saveAgentSpec(app, { ...profile, docTemplate: "alert" } as never, "user")).toThrow(/没有这份文档模板：alert；还没有文档模板/);
+  saveAnswer(app, "templates", "weekly", { name: "周报", for: "document", first: "这周定了什么", body: "先写结论。" });
+  for (const save of [
+    () => saveAgentSpec(app, { ...profile, docTemplate: "alert" } as never, "user"),
+    () => saveRaw(app, "agent", "writer", "---\ndescription: 写周报\ndocTemplate: alert\n---\n先收材料。"),
+    () => saveContext(app, { ...input, knobs: { docTemplate: "alert" } } as never),
+    () => rule({ docTemplate: "alert" }),
+  ]) expect(save).toThrow(/没有这份文档模板：alert；可选 weekly（周报）/);
+  for (const save of [
+    () => saveAgentSpec(app, { ...profile, template: "weekly" } as never, "user"),
+    () => saveContext(app, { ...input, knobs: { template: "weekly" } } as never),
+    () => rule({ template: "weekly" }),
+  ]) expect(save).toThrow(/没有这份消息模板：weekly；可选 (?!.*weekly（)/);
+
+  expect(saveAgentSpec(app, { ...profile, docTemplate: "weekly" } as never, "user").docTemplate).toBe("weekly");
+  expect(readFileSync(join(app.libraryDir, "_agents", "writer.md"), "utf8")).toContain("docTemplate: weekly");
+  expect(saveContext(app, { ...input, knobs: { docTemplate: "weekly" } } as never).knobs.docTemplate).toBe("weekly");
+  const saved = rule({ docTemplate: "weekly" });
+  expect(saved.actions[0]).toMatchObject({ docTemplate: "weekly" });
+  // 模板删掉后，别的改动照样能存。
+  deleteAnswer(app, "templates", "weekly");
+  expect(saveRule(app, { ...saved, enabled: false } as never, "user", "owner").enabled).toBe(false);
+  saveAgentSpec(app, { name: "writer", docTemplate: "" } as never, "user");
+  expect(findAgentSpec(app, "writer")?.docTemplate || undefined).toBeUndefined();
 });

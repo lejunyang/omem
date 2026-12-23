@@ -22,6 +22,7 @@ import { runSendFile } from "../../../../kernel/tools/files.ts";
 import { AGENT_NOTE } from "../../../../kernel/asks/asks.ts";
 
 const def = moduleDef("lark");
+const written = { output: "lark-doc", kind: "document", label: "飞书文档" } as const;
 
 // ---- Feishu docs written as the owner -------------------------------------------------
 
@@ -151,6 +152,8 @@ export function registerLarkDocumentTools() {
     description:
       "以本人身份新建飞书文档（lark-cli，文档归本人所有），用于本人让你整理成文档的内容。默认放在本人的个人文档库根目录；parent 可给个人文档库里的页面、知识库页面或云空间文件夹的链接。放在个人文档库或本人自己的文件夹里直接建；放进别人也在用的知识库或别人的文件夹，要本人批准（会把具体位置给本人确认）。content 默认按 Markdown。缺权限时会把授权链接发给本人。",
     write: true,
+    // 改的时候可能连标题一起换，新建的都算同一处。
+    writes: { ...written, text: a => a.content, target: () => "" },
     schema: z.object({
       title: z.string().min(1).max(200),
       content: z.string().min(1),
@@ -176,6 +179,7 @@ export function registerLarkDocumentTools() {
     description:
       "以本人身份编辑飞书文档。先用 lark_doc_fetch 读要改的那部分拿到 block id，再按最小范围改：str_replace 把 pattern（一小段行内原文）换成 content（空 content 即删除）；block_replace 换掉一个 block（block_id）或同一父节点下连续的几个（start_block_id + end_block_id），整段、列表、整张表格用它（只改表格里几格的文字用 str_replace）；block_insert_after 在 block_id 后插入；block_delete 删除；block_move_after / block_copy_insert_after 把 src_block_ids 移到 / 复制到 block_id 后；append 追加到末尾；overwrite 整篇覆盖（会丢掉图片、评论和暂不支持的内容，只在本人要求整篇重写时用）。block_* 的 content 默认是 DocxXML（和 lark_doc_fetch 读到的一样，写法见技能 lark-docs），其余默认 Markdown。每次写入后旧 block id 可能失效，再改前重新读。本人自己的文档直接改；共享文档的批准按文档复用，不因换轮或换会话失效。首次调用用 approval_docs 列出本次所有待编辑文档、summary 概括整体改动；批准后这些文档后续的局部编辑和失败重试不重复审批，整篇覆盖需单独批准。",
     write: true,
+    writes: { ...written, text: a => a.content, target: a => `${a.doc}#${a.block_id ?? a.start_block_id ?? a.command}` },
     schema: z.object({
       doc: z.string().describe("文档链接（/docx/… 或 /wiki/…）"),
       command: z.enum(["append", "str_replace", "block_replace", "block_insert_after", "block_delete", "block_move_after", "block_copy_insert_after", "overwrite"]),

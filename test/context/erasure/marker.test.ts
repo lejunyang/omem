@@ -18,6 +18,7 @@ import { upsertSource } from "../../../src/context/sources/store.ts";
 import { goOn } from "../../../src/context/erasure/service.ts";
 import { startWorker, stopWorker } from "../../../src/kernel/agent/run/runs.ts";
 import { readPage, writePage } from "../../../src/context/wiki/store.ts";
+import { addCheck, noteRevised } from "../../../src/kernel/agent/answer/check/store.ts";
 import { capMaterial, recordDecision } from "../../../src/kernel/asks/decision-log.ts";
 import { addMessage, createThread } from "../../../src/kernel/agent/session/threads.ts";
 import { keepPromptTexts } from "../../../src/kernel/agent/prompt/prompt-log.ts";
@@ -109,6 +110,10 @@ describe("删掉一段私聊以后，哪里都搜不到它", async () => {
   // 采集规则判错三次以后按提议改写，把那几条抄成了例外（adapters/channels/lark/personal/misjudged.ts）。
   run(app.db, "insert into capture_rules(id, user_id, ord, name, conditions, collect, updated_at, updated_by) values('cr1','mei',1,'闲聊不收',?,'skip',?,'mei')", JSON.stringify({ field: "about", op: "equals", value: `闲聊的（下面这几种不算：“${said}”）` }), now());
 
+  // 发出前查过的回答留着原文和改后的两版（kernel/agent/answer/check/）。
+  noteRevised(app, addCheck(app, { run_id: ingest, at: now(), output: "answer", target: "", template: "alert", audience: "product-ops", mode: "revise", text: `小王说：${said}`, outcome: "returned", answers: [],
+    problems: [{ rule: "first", text: "第一句 52 字，要在 40 字以内" }] }), `不用处理。${said}`, []);
+
   const thread = createThread(app, { spaceId: space, channel: "web", title: "问暗号", userId: "mei" });
   const asked = finishedRun(app, { kind: "ask", user: "mei", title: "暗号是什么", input: { conversationId: thread.id }, events: [
     ["tool", { id: "t1", name: "search", status: "completed", output: `1. 小王（src:${chat}#L1）\n${textOf(app, chat).split("\n")[0]}` }], ["text", { text: `小王说暗号是${MARK}，周五之前给名单。` }]] });
@@ -120,7 +125,7 @@ describe("删掉一段私聊以后，哪里都搜不到它", async () => {
 
   const reads = async () => {
     const urls = [`/api/sources/${chat}`, `/api/sources/${chat}/messages`, `/api/sources/${attachment}`, `/api/files/${file}`, `/api/memories?space=${space}`, `/api/items?space=${space}`, `/api/items/${item.id}`, `/api/items/${kept.id}`,
-      `/api/wiki/${space}`, `/api/wiki/${space}/page/people/wang`, `/api/findings?source=${chat}`, `/api/findings?chat=oc_wang`, "/api/profiles?subject=chat:oc_wang", `/api/conversations/${thread.id}`, `/api/runs/${ingest}`, `/api/runs/${asked}`, `/api/runs/${ingest}/prompts/1`, "/api/notifications", "/api/asks", "/api/shares"];
+      `/api/wiki/${space}`, `/api/wiki/${space}/page/people/wang`, `/api/findings?source=${chat}`, `/api/findings?chat=oc_wang`, "/api/profiles?subject=chat:oc_wang", `/api/conversations/${thread.id}`, `/api/runs/${ingest}`, `/api/runs/${ingest}/output-checks`, `/api/runs/${asked}`, `/api/runs/${ingest}/prompts/1`, "/api/notifications", "/api/asks", "/api/shares"];
     const out: string[] = [];
     for (const url of urls) if ((await call("GET", url)).body.includes(MARK)) out.push(url);
     return out;
@@ -130,7 +135,7 @@ describe("删掉一段私聊以后，哪里都搜不到它", async () => {
 
   it("删之前到处都有：数据库的表、文件和接口", async () => {
     const tables = new Set(tablesWith(app, MARK).map((t) => t.split(".")[0]));
-    for (const t of ["sources", "chunks", "lark_messages", "source_findings", "profile_facts", "source_notes", "memories", "pages", "items", "item_events", "item_changes", "decisions", "messages", "runs", "run_events", "notifications", "shares", "asks"]) expect(tables, t).toContain(t);
+    for (const t of ["sources", "chunks", "lark_messages", "source_findings", "profile_facts", "source_notes", "memories", "pages", "items", "item_events", "item_changes", "decisions", "output_checks", "messages", "runs", "run_events", "notifications", "shares", "asks"]) expect(tables, t).toContain(t);
     expect(filesWith(app, MARK).length).toBeGreaterThanOrEqual(3);
     expect((await reads()).length).toBeGreaterThan(8);
     expect((await found()).length).toBeGreaterThan(3);

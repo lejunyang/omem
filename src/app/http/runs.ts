@@ -8,11 +8,12 @@ import type { App } from "../../core/app.ts";
 import { all, one } from "../../core/db.ts";
 import { spaceFamily } from "../../core/spaces.ts";
 import { HttpError } from "../../core/util.ts";
-import { can, canAccessRun, canDelegateRun, runAudience, canReadRun, runReadableSpaces } from "../../kernel/identity/permissions.ts";
+import { can, canAccessRun, canDelegateRun, hasAllSpaces, runAudience, canReadRun, runReadableSpaces } from "../../kernel/identity/permissions.ts";
 import { runCards } from "../../kernel/asks/run-cards.ts";
 import { interimMessages } from "../../loops/chat/live-progress.ts";
 import { canReadConversation, OWNER } from "../../core/users.ts";
 import { runKeptFrom, runWrites, visibleRunEvent, writeVisible } from "../../kernel/agent/run/run-writes.ts";
+import { checksOfRun } from "../../kernel/agent/answer/check/outputs.ts";
 import { itemsOfRun } from "../../context/items/work/materials.ts";
 import { q, who } from "../../kernel/http/request.ts";
 
@@ -129,6 +130,14 @@ export function registerRunRoutes(server: FastifyInstance, app: App) {
     const found = (await import("../../kernel/agent/prompt/prompt-log.ts")).promptOfEvent(app, id, Number(seq));
     if (!found) throw new HttpError(404, "这次运行没有这条提示词记录");
     return found;
+  });
+  // What was looked over before it was written, both versions (kernel/agent/answer/check/). As in the run's events, what
+  // went out through a tool is shown only to those who read every space; the answer to whoever may read the run.
+  server.get("/api/runs/:id/output-checks", async (req) => {
+    const { id } = req.params as { id: string }, me = who(req);
+    if (runKeptFrom(app, me, id)) throw new HttpError(403, "这次运行用到了别人设成仅私下的内容，写了什么只有他自己能看");
+    const all = hasAllSpaces(app, me);
+    return { checks: checksOfRun(app, id).filter(c => all || c.output === "answer") };
   });
   // The owner read the follow-up and says the label is wrong (agents/reply-outcomes.ts).
   server.post("/api/runs/:id/reply-outcome", async (req) => {

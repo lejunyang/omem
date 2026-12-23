@@ -222,6 +222,78 @@ describe("规则触发的 Agent", () => {
   });
 });
 
+describe("文档模板", () => {
+  const weekly = (body = "先写结论，再写下周要做什么。") => saveAnswer(app, "templates", "weekly", { name: "周报", for: "document", first: "这周定了什么", checks: ["写了谁做吗"], check: "revise", body });
+  const design = () => saveAnswer(app, "templates", "design-note", { name: "方案说明", for: "document", first: "要改什么", body: "按背景、做法、风险写。" });
+  const DOC = "## 文档模板：周报";
+
+  it("档案选了才有这一段，接在消息模板后面；没选时提示词里没有，运行页也不提", async () => {
+    weekly();
+    saveAgentSpec(app, { name: "writer", description: "写周报", prompt: "先收材料。", tools: ["search"] } as never, "user");
+    const without = await turn(thread("owner", false, "writer").id, "写一下本周进展", { userId: "owner" });
+    expect(without.system + without.message).not.toContain("文档模板");
+    expect(chosen(without.runId)[0].text).not.toContain("写文档");
+    saveAgentSpec(app, { name: "writer", docTemplate: "weekly" } as never, "user");
+    const r = await turn(thread("owner", false, "writer").id, "写一下本周进展", { userId: "owner" });
+    expect(r.system.indexOf(DOC)).toBeGreaterThan(r.system.indexOf("## 消息模板：问答"));
+    expect(r.system).toContain("写文档（飞书文档、工作文件、知识库页面）时按这一份；发消息和最后的回答按上面那份。");
+    expect(r.system).toContain("- 写出去前自己对一遍：写了谁做吗");
+    expect(r.system).toContain("先写结论，再写下周要做什么。");
+    expect(chosen(r.runId)[0].text).toContain("写文档按“周报”（档案 writer选的）");
+  });
+
+  it("会话中途换了、改了或取消了文档模板，下一轮给出来", async () => {
+    weekly();
+    design();
+    saveAgentSpec(app, { name: "writer", description: "写周报", prompt: "先收材料。", tools: ["search"] } as never, "user");
+    const t = thread("owner", false, "writer");
+    await turn(t.id, "第一句", { userId: "owner" });
+    saveAgentSpec(app, { name: "writer", docTemplate: "weekly" } as never, "user");
+    const added = await turn(t.id, "第二句", { userId: "owner" });
+    expect(added.message).toContain("# 文档模板换了");
+    expect(added.message).toContain(DOC);
+    expect(added.message).not.toContain("消息模板换了");
+    expect((await turn(t.id, "第三句", { userId: "owner" })).message).not.toContain("文档模板");
+    saveAgentSpec(app, { name: "writer", docTemplate: "design-note" } as never, "user");
+    expect((await turn(t.id, "第四句", { userId: "owner" })).message).toContain("## 文档模板：方案说明");
+    saveAgentSpec(app, { name: "writer", docTemplate: "" } as never, "user");
+    expect((await turn(t.id, "第五句", { userId: "owner" })).message).toContain("没有指定文档模板");
+  });
+
+  it("规则选的盖过档案的；它设的唤醒沿用；选的那份删掉了退回档案的并说明", async () => {
+    weekly();
+    design();
+    saveAgentSpec(app, { name: "checker", description: "查报警", prompt: "查原因。", tools: ["search"], docTemplate: "design-note" } as never, "user");
+    saveRule(app, {
+      name: "报警处理", description: "有报警就查", enabled: true, trigger: { event: "message" }, conditions: { field: "chat.id", op: "equals", value: "oc_project" },
+      actions: [{ type: "agent", spec: "checker", task: "查一下这条报警", reply: "auto", docTemplate: "weekly" }],
+    } as never, "user", "owner");
+    await dispatchRuleEvent(app, { key: "lark:om_alarm", kind: "message", at: new Date().toISOString(), chat: { id: "oc_project", name: "项目 A 报警群", kind: "group" }, sender: { name: "发布系统", kind: "bot" },
+      message: { id: "om_alarm", text: "发票接口超时", type: "text", mentionsOwner: false, mentionsBot: false, topicId: null }, via: "capture" } as never);
+    const fire = async () => {
+      for (const { id } of all<{ id: string }>(app.db, "select id from runs where kind='rule-fire' and status='queued'")) { await __testHandlers.get("rule-fire")!(contextOf(id)); finish(id); }
+      const { id } = all<{ id: string }>(app.db, "select id from runs where kind='agent' order by created_at desc, rowid desc limit 1")[0];
+      await __testHandlers.get("agent")!(contextOf(id));
+      return { runId: id, ...seen.at(-1)! };
+    };
+    const r = await fire();
+    expect(r.system).toContain(DOC);
+    expect(r.system).not.toContain("## 文档模板：方案说明");
+    expect(chosen(r.runId)[0].text).toContain("写文档按“周报”（规则「报警处理」选的）");
+
+    const t = thread("owner", true);
+    const out = fireWake(app, { note: "把结论补进周报", target: { conversationId: t.id }, setBy: { runId: r.runId, agent: "checker" }, setAt: new Date().toISOString() });
+    const woken = getRun(app, out.runId!);
+    expect(woken.input.docTemplate).toBe("weekly");
+    await threadTurn(contextOf(woken.id), t.id, threadMessages(app, t.id, { limit: 5 }).slice(-1), "owner");
+    expect(seen.at(-1)!.system).toContain(DOC);
+
+    deleteAnswer(app, "templates", "weekly");
+    await threadTurn(contextOf(woken.id), t.id, threadMessages(app, t.id, { limit: 5 }).slice(-1), "owner");
+    expect(chosen(woken.id).at(-1)!.text).toContain("文档模板 weekly 已经不在了");
+  });
+});
+
 it("关掉“回答方式”这一种 context：对话不带这两段，也不记选择", async () => {
   syncModules({ context: { disabled: ["answers"] } });
   try {
