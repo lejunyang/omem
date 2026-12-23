@@ -751,7 +751,7 @@ export function describePlugin(p: LoadedPlugin) {
     spaces: describeSpaces(host, p.manifest.id, p.manifest),
     agents: p.manifest.agents.map((n) => ({ name: `${p.manifest.id}-${n}`, description: p.specs.find((s) => s.name === `${p.manifest.id}-${n}`)?.description ?? "" })),
     skills: p.manifest.skills,
-    ...(host ? broughtBy(host, p) : { flows: [], rules: [], mcp: [] }),
+    ...(host ? broughtBy(host, p) : { flows: [], rules: [], mcp: [], answers: [], outlines: [] }),
     channels: p.channels,
     // own: the plugin's page in a sandboxed frame (built or not yet); otherwise the shell's default page.
     page: p.enabled && p.manifest.page ? { title: p.manifest.page.title, own: hasOwnPage(p), built: !!pluginWebDir(p) || devPages(p) } : null,

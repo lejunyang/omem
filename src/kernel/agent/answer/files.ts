@@ -115,6 +115,26 @@ export function saveAnswer(app: App, kind: AnswerKind, id: string, input: Record
   return readAnswer(app, kind, id);
 }
 
+const libraryFile = (app: App, kind: AnswerKind, id: string) => join(libraryDir(app, kind), `${id}.md`);
+/** 知识库里那份的原文；没有时是 null。场景包导出和卸载用。 */
+export function libraryAnswer(app: App, kind: AnswerKind, id: string) {
+  const file = libraryFile(app, kind, checkId(id));
+  return existsSync(file) ? readFileSync(file, "utf8") : null;
+}
+export const isBuiltinAnswer = (kind: AnswerKind, id: string) => existsSync(join(builtinDir(kind), `${id}.md`));
+/** 名称和格式不对时抛错，说明哪里不对。 */
+export function checkAnswerFile(kind: AnswerKind, id: string, raw: string) { parse(kind, checkId(id), raw, "own"); }
+
+/** 场景包带来的一份原样写进知识库；知识库里已有同名文件时不动，返回 false。 */
+export function addAnswer(app: App, kind: AnswerKind, id: string, raw: string, by: string) {
+  checkAnswerFile(kind, id, raw);
+  if (existsSync(libraryFile(app, kind, id))) return false;
+  mkdirSync(libraryDir(app, kind), { recursive: true });
+  writeFileSync(libraryFile(app, kind, id), raw);
+  commitLibrary(app.libraryDir, `${by}: create answer ${kind}/${id}`);
+  return true;
+}
+
 /** 删掉知识库里的那份：内置的回到原文，自己新增的就没有了。 */
 export function deleteAnswer(app: App, kind: AnswerKind, id: string) {
   const file = join(libraryDir(app, kind), `${checkId(id)}.md`);
