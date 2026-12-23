@@ -10,7 +10,7 @@ import { tools, type Tool, type Writes } from "../../../tools/registry.ts";
 import { quietSet } from "../../run/profiles.ts";
 import { addRunEvent } from "../../runs/events.ts";
 import { extraFacts } from "./facts.ts";
-import type { Problem } from "./inspect.ts";
+import type { Problem } from "./judge.ts";
 import { outputLabel, pickFor, review } from "./outputs.ts";
 import { originalsOf, type Original } from "./running.ts";
 import { addCheck, noteRevised, pendingCheck, pendingChecks, returnedCount, settleCheck, type Pending } from "./store.ts";

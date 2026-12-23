@@ -28,7 +28,7 @@ it("每份内置的正文里都有例子，原样存回去内容不变", () => {
 });
 
 it("字数留空就是不限，空着的自查问题不存；存不了时说清楚差什么", () => {
-  const form = { ...toForm("templates", null), id: "weekly", name: "周报", first: "这周定了什么", bodyMax: 300, checks: [{ ask: "有日期吗", yes: "", no: "", na: "" }, { ask: "写了谁做吗", yes: "每条都有人名", no: "只写了事", na: "这段只有图" }, { ask: " ", yes: "", no: "", na: "" }], body: "先写结论，再写下周要谁做什么。" };
+  const form = { ...toForm("templates", null), id: "weekly", name: "周报", first: "这周定了什么", bodyMax: 300, checks: [{ ask: "有日期吗", yes: "", no: "", na: "", request: false }, { ask: "写了谁做吗", yes: "每条都有人名", no: "只写了事", na: "这段只有图", request: false }, { ask: " ", yes: "", no: "", na: "", request: false }], body: "先写结论，再写下周要谁做什么。" };
   expect(toInput("templates", form)).toMatchObject({ limits: { body: 300 }, checks: ["有日期吗", { ask: "写了谁做吗", yes: "每条都有人名", no: "只写了事", na: "这段只有图" }] });
   expect(formProblem("templates", form, ["answer"])).toBe("");
   expect(formProblem("templates", { ...form, id: "周报" }, [])).toContain("英文名");
@@ -38,19 +38,19 @@ it("字数留空就是不限，空着的自查问题不存；存不了时说清�
   expect(formProblem("audiences", { ...form, plain: "" }, null)).toContain("懂多少技术");
 });
 
-it("查写法的几项来回转换不丢：不能出现的话、没过怎么办、第一句不带代码名、两种问题", () => {
-  const checks = [{ ask: "每个问题都写清楚了吗", yes: "写了是什么", no: "只有名字", na: "这段在写指标" }, { ask: "数字是这周的吗" }];
-  const weekly = saveAnswer(app, "templates", "weekly", { name: "周报", for: "document", first: "这周定了什么", avoid: ["持续推进", "有序开展"], check: "note", checks, body: "先写结论。" });
-  expect(toForm("templates", weekly)).toMatchObject({ for: "document", avoid: ["持续推进", "有序开展"], check: "note", checks: [checks[0], { ask: "数字是这周的吗", yes: "", no: "", na: "" }] });
+it("查写法的几项来回转换不丢：没过怎么办、两种问题、要不要对照对方要的", () => {
+  const checks = [{ ask: "每个问题都写清楚了吗", yes: "写了是什么", no: "只有名字", na: "这段在写指标", request: true }, { ask: "数字是这周的吗" }];
+  const weekly = saveAnswer(app, "templates", "weekly", { name: "周报", for: "document", first: "这周定了什么", check: "note", checks, body: "先写结论。" });
+  expect(toForm("templates", weekly)).toMatchObject({ for: "document", check: "note", checks: [checks[0], { ask: "数字是这周的吗", yes: "", no: "", na: "", request: false }] });
   expect(saveAnswer(app, "templates", "weekly", toInput("templates", toForm("templates", weekly)))).toEqual(weekly);
-  const finance = saveAnswer(app, "audiences", "finance", { name: "财务", plain: 2, plainFirst: true, checks, body: "先写金额。" });
-  expect(toForm("audiences", finance)).toMatchObject({ plainFirst: true, checks: [checks[0], { ask: "数字是这周的吗" }] });
+  const finance = saveAnswer(app, "audiences", "finance", { name: "财务", plain: 2, checks, body: "先写金额。" });
+  expect(toForm("audiences", finance)).toMatchObject({ checks: [checks[0], { ask: "数字是这周的吗" }] });
   expect(saveAnswer(app, "audiences", "finance", toInput("audiences", toForm("audiences", finance)))).toEqual(finance);
 });
 
 it("问题只填了一边、只写了用不上的情况、没写问题本身，都不能存，说得出差哪一处", () => {
   const form = { ...toForm("templates", null), id: "weekly", name: "周报", first: "这周定了什么", body: "先写结论。" };
-  const q = { ask: "每个问题都写清楚了吗", yes: "", no: "", na: "" };
+  const q = { ask: "每个问题都写清楚了吗", yes: "", no: "", na: "", request: false };
   const said = (change: Partial<typeof q>) => formProblem("templates", { ...form, checks: [{ ...q, ...change }] }, []);
   expect(said({})).toBe("");
   expect(said({ yes: "写了是什么" })).toContain("没做到是什么样");
@@ -61,12 +61,15 @@ it("问题只填了一边、只写了用不上的情况、没写问题本身，�
 });
 
 it("试一试：送去判的是写全了两边的那几题，顺序和回来的答案一样", () => {
-  const full = { ask: "写清楚了吗", yes: "写了是什么", no: "只有名字", na: "" };
-  expect(judged([{ ask: "数字对吗", yes: "", no: "", na: "" }, full, { ...full, ask: " " }, { ...full, no: "" }])).toEqual([full]);
-  const base = { checked: true, problems: [], answers: [], ms: 620 };
+  const full = { ask: "写清楚了吗", yes: "写了是什么", no: "只有名字", na: "", request: false };
+  expect(judged([{ ask: "数字对吗", yes: "", no: "", na: "", request: false }, full, { ...full, ask: " " }, { ...full, no: "" }], "")).toEqual([full]);
+  const compared = { ...full, request: true };
+  expect([judged([full, compared], " "), judged([full, compared], "抬头能改吗")]).toEqual([[full], [full, compared]]);
+  const base = { checked: true, problems: [], answers: [{ ask: "写清楚了吗", said: "做到" as const, sure: 0.9, failed: false }], ms: 620 };
   expect(tryHeadline(base)).toBe("都过了");
-  expect(tryHeadline({ ...base, missing: "没有可用的决策模型" })).toBe("程序筛的都过了");
-  expect(tryHeadline({ ...base, problems: [{ rule: "first", text: "第一句太长" }, { rule: "question", text: "没做到" }] })).toBe("2 条没过");
+  expect(tryHeadline({ ...base, answers: [], missing: "没有可用的决策模型" })).toBe("没查成");
+  expect(tryHeadline({ ...base, answers: [] })).toBe("没有要判的问题");
+  expect(tryHeadline({ ...base, problems: [{ rule: "question", text: "没做到" }] })).toBe("1 条没过");
   expect(tryHeadline({ ...base, checked: false })).toContain("不到 40 字");
 });
 

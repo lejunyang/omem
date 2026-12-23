@@ -4,10 +4,12 @@ import { one } from "../../../../core/db.ts";
 import { json } from "../../../../core/util.ts";
 import { tools, type Writes } from "../../../tools/registry.ts";
 import { runBeneficiary } from "../../../identity/run-subjects.ts";
+import { addRunEvent } from "../../runs/events.ts";
 import { answerPreference } from "../choose.ts";
 import { findAnswer, type Audience, type CheckMode, type Template } from "../files.ts";
-import { inspect, type Problem } from "./inspect.ts";
-import { judge, type Verdict } from "./judge.ts";
+import { inspect } from "./inspect.ts";
+import { judge, type Judged } from "./judge.ts";
+import { requestOf } from "./request.ts";
 import { checkStats, runChecks } from "./store.ts";
 
 type Output = Pick<Writes, "output" | "kind" | "label">;
@@ -36,20 +38,17 @@ export function pickFor(app: App, runId: string, { output, kind, own }: Pick<Wri
 /** 运行选的在前，其次是给这条途径指定的；已经删掉的跳过。 */
 const templateOf = (app: App, ...ids: (string | undefined)[]) => ids.map(id => id ? findAnswer(app, "templates", id) : null).find(t => t) ?? null;
 
-type Rules = { template: Pick<Template, "for" | "fold" | "limits" | "avoid" | "checks">; audience: Audience | undefined };
-export type Review = { problems: Problem[]; answers: Verdict[]; /** 决策模型没问成的原因。 */ missing?: string };
-/** 查一遍：程序筛，再问决策模型。太短的不查，返回 null。`runId` 为 null 时不留决策记录。 */
-export async function review(app: App, text: string, { template, audience }: Rules, runId: string | null): Promise<Review | null> {
-  const looked = inspect(text, template, audience);
-  if (!looked) return null;
-  const { answers, problems, missing } = await judge(app, looked, template, audience, runId);
-  return { problems: [...looked.problems, ...problems], answers, ...(missing ? { missing } : {}) };
+/** 查一遍，由决策模型判。太短的、没有要判的问题、没问成的都算没查，返回 null；没问成的写进运行记录。 */
+export async function review(app: App, text: string, { template, audience }: Pick<Picked, "template" | "audience">, runId: string): Promise<Judged | null> {
+  const looked = inspect(text, template), found = looked && await judge(app, looked, template, audience, requestOf(app, runId), runId);
+  if (found?.missing) addRunEvent(app, runId, "status", { text: `写法没查成：${found.missing}` });
+  return found?.answers.length ? found : null;
 }
 
-/** 编辑页的“试一试”：拿一段文字试还没存的那份，不写记录。`checked` 为假是文字太短，不会查。 */
-export async function tryCheck(app: App, text: string, template: Template | undefined, audience: Audience | undefined) {
-  const started = Date.now(), found = await review(app, text, { template: template ?? { for: "message", fold: [], limits: {}, avoid: [], checks: [] }, audience }, null);
-  return { checked: !!found, problems: [], answers: [], ...found, ms: Date.now() - started };
+/** 编辑页的“试一试”：拿一段文字试还没存的那份，不写记录。`request` 是对方要的。`checked` 为假是文字太短，不会查。 */
+export async function tryCheck(app: App, text: string, template: Template | undefined, audience: Audience | undefined, request: string) {
+  const started = Date.now(), looked = inspect(text, template ?? { for: "message", fold: [] });
+  return { checked: !!looked, problems: [], answers: [], ...(looked && await judge(app, looked, template ?? { checks: [] }, audience, request, null)), ms: Date.now() - started };
 }
 
 export const outputLabel = (output: string) => output === ANSWER.output ? ANSWER.label : tools.find(t => t.writes?.output === output)?.writes?.label ?? output;
