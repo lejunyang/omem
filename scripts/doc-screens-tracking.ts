@@ -2,7 +2,7 @@
  * Demo data for the 团队跟踪 page (web/src/modules/tracking), made up: a team space 项目 A that follows a
  * fictional requirement system through the example plugin the tests use (test/fixtures/plugins/demoflow).
  * Twelve tickets on two processes: one in two stages at once, one that can no longer be read, two whose
- * owner is no member yet, one with a development and a release ticket, one with a blocker the system records. Reminders
+ * owner is no member yet, one whose development and release tickets came along by themselves, one with a blocker the system records. Reminders
  * come from the plugin (two past their planned day) and from two standards the team wrote.
  * A 大需求 with milestones, who waits for whom and a 拆分表 to confirm (seedLine).
  * What the bot would say in groups: two posts waiting for the owner's word, some sent, one person it could not reach.
@@ -32,7 +32,7 @@ import { submitProposal } from "../src/kernel/proposals/service.ts";
 import { setChatSettings } from "../src/kernel/agent/session/threads.ts";
 import { registerChannel } from "../src/kernel/channels/registry.ts";
 import { loadPlugins, trustPlugin } from "../src/kernel/modules/plugins/registry.ts";
-import { attachObject, pollObjects } from "../src/loops/flows/plugins/objects.ts";
+import { pollObjects } from "../src/loops/flows/plugins/objects.ts";
 import { breakTickets, buildUrl, installDemo, releaseUrl, setBuild, setRelease, setStory, signIn, STORIES, type Ticket } from "../test/fixtures/demo-delivery.ts";
 
 const SPACE = "project-a";
@@ -119,7 +119,7 @@ async function seedLine(app: App, itemOf: (key: string) => string) {
 }
 
 export async function seedTracking(app: App) {
-  await installDemo(app);
+  await installDemo(app, { follows: true });
   createSpace(app, { id: SPACE, name: "项目 A", kind: "project", description: "商城的需求从提出到上线" });
   await installTiers(app);
   const people = [["lead", "小周", "manager"], ["lin", "小林", "editor"], ["wang", "小王", "editor"], ["chen", "小陈", "editor"]] as const;
@@ -158,12 +158,12 @@ export async function seedTracking(app: App) {
   await syncTeamTarget(app, id);
   await pollObjects(app, new Date(Date.now() + 16 * 60_000));
   const itemOf = (key: string) => one<{ item_id: string }>(app.db, "select item_id from external_item_links where external_key=?", key)!.item_id;
-  for (const url of [buildUrl("D-501"), releaseUrl("R-88")]) await attachObject(app, itemOf("S-1001"), url, "owner");
   // Two failed reads in a row: this one says 读不到 and keeps what was read last.
   breakTickets(app, ["S-1006"]);
   for (const minutes of [40, 80]) await pollObjects(app, new Date(Date.now() + minutes * 60_000));
   breakTickets(app, []);
-  run(app.db, "update flow_objects set read_at=? where key like 'S-10%'", new Date(Date.now() - 4 * 60_000).toISOString());
+  const lately = new Date(Date.now() - 4 * 60_000).toISOString();
+  run(app.db, "update flow_objects set read_at=?,checked_at=?,changed_at=min(changed_at,?)", lately, lately, lately);
   run(app.db, "update flow_objects set read_at=? where key='S-1006'", new Date(Date.now() - 26 * 3_600_000).toISOString());
 
   // No level field on these two; the decision model would have looked and not been sure.

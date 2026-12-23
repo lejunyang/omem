@@ -7,7 +7,7 @@ export const contextDeclarations: readonly ContextDeclaration[] = [
     label: "事项和时间线",
     switchable: true,
     scopes: ["personal", "space"],
-    storage: { tables: ["items", "item_events", "item_changes", "item_materials", "item_checks", "item_update_proposals", "item_links"] },
+    storage: { tables: ["items", "item_events", "item_changes", "item_materials", "item_checks", "item_update_proposals", "item_links", "item_object_skips"] },
     read: {
       tools: [
         "list_items", "read_item", "read_line_overview", "list_item_proposals", "assess_design", "close_direction", "continue_code_run",

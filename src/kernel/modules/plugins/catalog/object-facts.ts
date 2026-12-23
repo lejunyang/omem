@@ -16,7 +16,7 @@ const factsSchema = z.object({
   dueAt: when.optional(), releaseAt: when.optional(),
   blockers: z.array(z.object({ reason: line(500), waitingOn: line(200).optional(), since: when.optional() })).max(50).optional(),
   chats: z.array(z.object({ id: line(200), name: line(200).optional() })).max(50).optional(),
-  links: z.array(z.object({ kind: line(200), key: line(4000), title: line(1000).optional(), url: z.httpUrl().max(4096).optional(), waits: z.boolean().optional() })).max(100).optional(),
+  links: z.array(z.object({ kind: line(200), key: line(4000), label: line(40).optional(), title: line(1000).optional(), url: z.httpUrl().max(4096).optional(), waits: z.boolean().optional() })).max(100).optional(),
 });
 const signalsSchema = z.array(z.object({
   id: line(32), label: line(40).optional(), detail: line(500).optional(), people: z.array(personSchema).max(20).optional(), since: when.optional(),

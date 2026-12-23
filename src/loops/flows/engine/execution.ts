@@ -27,7 +27,7 @@ import { atomic, changeStage, markProgress, getStage, itemFlow, itemStages, type
 import { itemFlowSpaces } from "../spaces.ts";
 import { wholeFlow } from "../team/stages.ts";
 import { ownerTaskLine, ownerTimingAt, ownerTurnNote, pendingPushConfirmation } from "../owner-turn.ts";
-import { host, serial, definition, withdraw, codeHandoffNote, stageObject } from "./state.ts";
+import { host, serial, definition, withdraw, codeHandoffNote, goalOf, stageObject } from "./state.ts";
 import { askNote, question, ownerSaidBrief, ownerAlreadySaid, ownerTurn, askOwnerNow } from "./questions.ts";
 
 // The few most recent places; read_item lists them all with their latest lines.
@@ -246,7 +246,7 @@ export async function start(app: App, item: Item, f: ItemFlow, d: FlowStage, s: 
   const produce = typeof d.by === "object" && "object" in d.by && !d.by.object.includes(":") ? objectStage(d.by.object) : null;
   withdraw(app, s);
   if (typeof d.by === "object") {
-    const obj = "object" in d.by ? stageObject(app, item, s, d.by.object) : null;
+    const obj = "object" in d.by ? stageObject(app, item, s, d.by.object, goalOf(d, d.by.object)) : null;
     if ("object" in d.by && d.by.object.includes(":")) { carrier = obj?.ref ?? null; }
     else if (obj && (!s.control.feedback || "object" in d.by && d.by.object === "code-work" && s.control.objectAfter)) { carrier = obj.ref; control.runId = undefined; }
     else {

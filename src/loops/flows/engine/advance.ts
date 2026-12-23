@@ -25,7 +25,7 @@ import { observableOwnerTurn, ownerTurnNote, pendingPushConfirmation } from "../
 import { prematureStart, unmetNeed } from "../prerequisites.ts";
 import { queueDeliveryFallback } from "../blocker-review.ts";
 import { appendCardEvidence, flowEvidenceLinks, stageCardLabels } from "../stages/card.ts";
-import { host, serial, running, definition, resetStreak, withdraw, ownerSignal, withdrawStartGate, codeHandoffNote, dropUpstream, stageName, settleUpstream, stageRunActive, roundComplete, objectDone, stageObject, behindObject, usedMinutes, finishUsage, validEvidence } from "./state.ts";
+import { host, serial, running, definition, resetStreak, withdraw, ownerSignal, withdrawStartGate, codeHandoffNote, dropUpstream, stageName, settleUpstream, stageRunActive, roundComplete, objectDone, goalOf, stageObject, behindObject, usedMinutes, finishUsage, validEvidence } from "./state.ts";
 import { questionCard, resultNote, askNote, question, reviseCompletionAsk, askBlocker, gate, whenMaterial } from "./questions.ts";
 import { scheduleStageRetry, resumeBlockedNow, escalateStage } from "./retry.ts";
 import { stageAI, stageItemStart, stopStageRun, deadlineAt, start, waitStage } from "./execution.ts";
@@ -217,7 +217,7 @@ export async function advanceNow(app: App, itemId: string, _cause: string, at = 
       if (typeof d.done === "object" && "signal" in d.done && d.done.signal.includes(":")) void pollFlowSignal(app, f, d, s).catch(err => console.warn("流程信号检查失败", err));
       const carrierKind = typeof d.by === "object" && "object" in d.by ? d.by.object : null;
       const awaitingRevision = carrierKind && carrierKind !== "code-work" && !carrierKind.includes(":") && s.control.feedback && !s.control.reported;
-      const followed = carrierKind && !awaitingRevision ? stageObject(app, item, s, carrierKind) : null;
+      const followed = carrierKind && !awaitingRevision ? stageObject(app, item, s, carrierKind, goalOf(d, carrierKind)) : null;
       if (creates(d) && !followed && s.state === "doing") {
         // 还没挂上要建的那张：条件齐了、卡答了，这里接着走。
         const t = ticketTurn(app, item, carrierKind!);
@@ -228,7 +228,7 @@ export async function advanceNow(app: App, itemId: string, _cause: string, at = 
       const statuses = typeof d.done === "object" && "object" in d.done ? [d.done.status].flat() : undefined;
       // `updated`: the revision moved after this stage started (or was reopened), whatever the status.
       const updatedAfter = statuses?.includes("updated") ? s.control.objectAfter ?? s.enteredAt ?? undefined : undefined;
-      const obj = kind && !awaitingRevision ? stageObject(app, item, s, kind, kind.includes(":") && kind !== carrierKind ? { statuses, after: s.control.objectAfter, updatedAfter } : undefined) : null;
+      const obj = kind && !awaitingRevision ? stageObject(app, item, s, kind, kind.includes(":") && kind !== carrierKind ? { statuses, after: s.control.objectAfter, updatedAfter } : goalOf(d, kind)) : null;
       if (followed?.reworkBlocked) {
         if (s.state !== "blocked" || s.note !== followed.reworkBlocked) {
           withdraw(app, s);

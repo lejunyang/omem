@@ -203,6 +203,8 @@ export type PluginObject = {
   readMany?(ctx: PluginContext, keys: string[]): Promise<import("../../../../packages/plugin-sdk/objects.ts").PluginObjectRead[]>;
   signals?: Record<string, string>;
   assess?(ctx: PluginContext, facts: import("../../../../packages/plugin-sdk/objects.ts").PluginAssessFacts): Promise<import("../../../../packages/plugin-sdk/objects.ts").PluginObjectSignal[]>;
+  /** The kinds among its `links` that come under it and are put on the item with it (src/context/items/tracking/linked.ts). */
+  follows?: string[];
   statuses: Record<string, string>;
   final: string[];
   poll?: { minutes: number };
