@@ -28,7 +28,8 @@ import { accountMountPlan, bwrapArgs, commandPath, shownIn, under as inside } fr
 let backendStateCheck: ((backend: string, home: string, paths: string[]) => void) | undefined;
 export function setBackendStateCheck(check: typeof backendStateCheck) { backendStateCheck = check; }
 
-export class SandboxStartError extends Error {}
+/** `paused`: the same sandbox failed several times just now and is left alone for a minute; trying again at once is no use. */
+export class SandboxStartError extends Error { paused?: boolean; }
 
 export type SandboxSupport = { ok: boolean; bwrap?: string; version?: string; reason?: string };
 

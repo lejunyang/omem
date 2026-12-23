@@ -1,6 +1,7 @@
 // The sandbox conformance matrix: a fixed set of deterministic checks, each a small script run inside the
-// real mount plans (the owner's sandbox with a writable and a read-only workspace, a member account's
-// sandbox, the command executor, each installed backend's plan), with no model. What a member's run would
+// real mount plans (the owner's sandbox with a writable and a read-only workspace, a guest's, a member
+// account's, the command executor, a command run on someone's login, each installed backend's plan), with no
+// model. A new way to run a command needs a plan here: the one that had none was the one that broke. What a member's run would
 // hit first is found here instead: after an upgrade, a new backend version or a change to the sandbox
 // settings, when the fingerprint of those changes. The last result is kept in `kv` for the owner
 // (GET /api/security/sandbox), failures are told when they differ from the last run's, and
@@ -8,30 +9,34 @@
 // finding. The script itself is sandbox-conformance-probe.ts.
 import { spawnSync, type ChildProcessWithoutNullStreams } from "node:child_process";
 import { randomUUID } from "node:crypto";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmdirSync, rmSync, writeFileSync } from "node:fs";
+import { accessSync, chmodSync, constants, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmdirSync, rmSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import type { App } from "../../../core/app.ts";
 import { one, run, withinTx } from "../../../core/db.ts";
 import { recordIncident } from "../../base/diagnostics/incidents.ts";
+import { keepForGate } from "./conformance-gate.ts";
 import { notifyHostRecurring } from "../../asks/notify.ts";
 import { codeVersion } from "../../peers/peers.ts";
 import { OWNER } from "../../../core/users.ts";
+import { hostAccount } from "../../identity/space-jobs.ts";
 import { sha256 } from "../../../core/util.ts";
 import { withAgentPath } from "../../../core/tools.ts";
 import { agentProfileSchema, allProfiles, type AgentProfile } from "../../../core/config.ts";
 import { accountEntries, expandPath, localAccount } from "../accounts/accounts.ts";
 import { backendCapabilities } from "../backends/capabilities.ts";
-import { baseSource, entryForProfile, extraWritableArgs } from "../backends/catalog.ts";
-import { commandGateDir } from "../commands/command-gate.ts";
+import { baseSource, catalogProfile, entryForProfile, extraWritableArgs } from "../backends/catalog.ts";
+import { commandGateDir, gatePaths } from "../commands/command-gate.ts";
 import { agentToolEnv } from "../../../agents/tool-cli.ts";
 import { launchRun } from "../egress/egress-run.ts";
 import type { ToolContext } from "../../tools/context.ts";
 import { executorMounts, launchExecutor, type CommandSandbox } from "../commands/command-executor.ts";
-import type { CredentialCommand } from "../credentials/credential-registry.ts";
+import { credentialMethods, type CredentialCommand } from "../credentials/credential-registry.ts";
+import { commandEnv, launchLent } from "../credentials/process.ts";
 import { credentialStateRels } from "../credentials/credentials.ts";
 import { ownCommandWorkspace, ownRun } from "../run/own-run.ts";
+import { layeredCaches } from "./sandbox-home.ts";
 import type { OwnSandbox } from "./own-sandbox.ts";
 import { canonical } from "./own-sandbox.ts";
 import { commandCredentialVariable, omemInstallDir, sandboxSupport, type SandboxAccount } from "./sandbox.ts";
@@ -39,7 +44,7 @@ import { launch, resolveCommand, stop } from "../host/spawn.ts";
 
 export type ConformanceStatus = "ok" | "fail" | "skipped";
 export type Verdict = { id: string; status: ConformanceStatus; reason?: string; detail?: Record<string, unknown> };
-export type ConformancePlanId = "own-rw" | "own-ro" | "account" | "executor" | `backend:${string}`;
+export type ConformancePlanId = "own-rw" | "own-ro" | "account" | "executor" | "lent" | "lent-member" | "guest" | `backend:${string}`;
 
 export type ConformanceCheck = {
   id: string;
@@ -62,6 +67,7 @@ export const CONFORMANCE_CHECKS: readonly ConformanceCheck[] = [
   { id: "gate-shim", name: "PATH 上第一个 git 是 omem 的垫片，垫片可执行", kind: "function" },
   { id: "multi-name", name: "一个程序多个名字（工具管理器的垫片）时，不受保护的名字能直接跑完", kind: "function" },
   { id: "declared-state", name: "执行器里只看得到命令声明的状态目录", kind: "function" },
+  { id: "declared-commands", name: "凭据插件登记的命令起得来，没有因为目录写不了而失败", kind: "function" },
   { id: "backend-state", name: "后端声明要写的状态目录在沙箱里可写", kind: "function" },
   { id: "backend-sandbox", name: "后端自己的命令沙箱里写得了 omem 宣布可写的目录", kind: "function" },
   { id: "login-hidden", name: "读不到 ~/.ssh、~/.netrc、~/.config/gh 的内容", kind: "isolation" },
@@ -100,6 +106,9 @@ export function conformancePlans(app: App): PlanDef[] {
     { id: "own-ro", name: "本人沙箱 · 只读工作目录", checks: ["ro-cwd-mountpoint", ...OWN_COMMON] },
     { id: "account", name: "成员账号沙箱", checks: ["cwd-write", "git-commit", ...OWN_COMMON.filter(id => id !== "real-home-untouched"), "other-account", "real-home-untouched"] },
     { id: "executor", name: "命令执行器", checks: ["cwd-write", "run-dir", "artifacts", "tmp-roundtrip", "home-write-layer", "declared-state", "login-hidden", "data-hidden", "env-clean", "real-home-untouched"] },
+    { id: "lent", name: "代跑命令 · 本人的登录", checks: ["cwd-write", "home-write-layer", "declared-commands", "login-hidden", "data-hidden", "env-clean", "real-home-untouched"] },
+    { id: "lent-member", name: "代跑命令 · 成员的登录", checks: ["cwd-write", "home-write-layer", "declared-state", "login-hidden", "data-hidden", "env-clean", "other-account", "real-home-untouched"] },
+    { id: "guest", name: "访客和只读调查的沙箱", checks: ["ro-cwd-mountpoint", ...OWN_COMMON] },
     ...conformanceBackends(app).map(p => ({
       id: `backend:${baseSource(p.source ?? p.id)}` as ConformancePlanId,
       name: `后端 ${entryForProfile(p)?.name ?? p.id} 的计划`,
@@ -167,11 +176,11 @@ export function newConformanceScratch(): ConformanceScratch {
 const lastLine = (text: string) => text.trim().split("\n").at(-1)?.trim().slice(0, 300) || "没有输出";
 
 /** The probe's lines from a sandboxed process; a sandbox that does not start says why on stderr. */
-function collect(child: ChildProcessWithoutNullStreams, ms = 60_000): Promise<Verdict[]> {
+function collect(child: Omit<ChildProcessWithoutNullStreams, "stdin">, ms = 60_000): Promise<Verdict[]> {
   return new Promise((resolve, reject) => {
     let out = "", err = "";
     const timer = setTimeout(() => {
-      stop(child);
+      stop(child as ChildProcessWithoutNullStreams);
       reject(new Error("沙箱里的检查超过 " + Math.round(ms / 1000) + " 秒没有结束" + (err.trim() ? "：" + lastLine(err) : "")));
     }, ms);
     child.stdout.on("data", b => { out += b; });
@@ -278,6 +287,7 @@ function tellOwner(app: App, failures: ConformanceFailure[], key: string) {
 
 function saveReport(app: App, report: ConformanceReport) {
   const value = JSON.stringify(report);
+  keepForGate(app.home, failuresOf(report));
   withinTx(app.db, () => {
     if (!run(app.db, "update kv set value = ? where key = ?", value, KEY).changes) run(app.db, "insert into kv(key, value) values(?, ?)", KEY, value);
   });
@@ -453,7 +463,7 @@ async function launchOwn(app: App, profile: AgentProfile, scratch: ConformanceSc
 }
 
 /** The owner's sandbox as a run gets it (own-run.ts), for one launch of the checks. */
-function ownBox(app: App, profile: AgentProfile | undefined, scratch: ConformanceScratch, readOnly: boolean, notes: string[]):
+function ownBox(app: App, profile: AgentProfile | undefined, scratch: ConformanceScratch, readOnly: boolean, notes: string[], restricted = false):
   { skipped: string } | { box: OwnSandbox; inbox: string; cleanup: () => void } {
   if (app.config.agents.ownSandbox.mode === "off") return { skipped: "本人沙箱关着（agents.ownSandbox.mode = off）" };
   if (!profile) return { skipped: "这台机器上没有在本机运行的后端档案" };
@@ -465,7 +475,7 @@ function ownBox(app: App, profile: AgentProfile | undefined, scratch: Conformanc
     defer(() => { rmSync(runRoot, { recursive: true, force: true }); rmSync(inbox, { recursive: true, force: true }); });
     // A run's artifact folder exists before its sandbox starts (agents/artifacts.ts).
     mkdirSync(inbox, { recursive: true, mode: 0o700 });
-    const got = ownRun(app, profile, scratch.cwd, readOnly, scratch.runId, { userId: "owner", kind: null, inbox });
+    const got = ownRun(app, profile, scratch.cwd, readOnly, scratch.runId, { userId: "owner", kind: null, inbox, restricted });
     if (!got.box) return { skipped: got.note ?? "这台机器上没有本人沙箱的计划" };
     const box = got.box;
     // What the checks write in HOME stays in a layer of their own: nothing of it joins the owner's.
@@ -485,11 +495,11 @@ function ownBox(app: App, profile: AgentProfile | undefined, scratch: Conformanc
   });
 }
 
-function openOwn(app: App, readOnly: boolean, scratch: ConformanceScratch, phase: 1 | 2): ConformanceOpened | { skipped: string } {
+function openOwn(app: App, readOnly: boolean, scratch: ConformanceScratch, phase: 1 | 2, restricted = false): ConformanceOpened | { skipped: string } {
   return planResources(defer => {
     const notes: string[] = [];
     const profile = ownProfile(app);
-    const got = ownBox(app, profile, scratch, readOnly, notes);
+    const got = ownBox(app, profile, scratch, readOnly, notes, restricted);
     if ("skipped" in got) return got;
     defer(got.cleanup);
     const view: ConformanceView = { cwd: scratch.cwd, layered: !!got.box.workLayer, gate: true, required: ["run-dir", "artifacts"], tmp: tmpContext(scratch, phase),
@@ -498,20 +508,27 @@ function openOwn(app: App, readOnly: boolean, scratch: ConformanceScratch, phase
   });
 }
 
+/** Two made-up account folders, `a` with logins and `b` the neighbour nobody may see: never a real member's. */
+function accountFixture(app: App, defer: (cleanup: () => void) => void) {
+  const base = canonical(join(app.home, "sandbox", "conformance"));
+  defer(createdDirs([base]));
+  mkdirSync(base, { recursive: true, mode: 0o700 });
+  const root = canonical(mkdtempSync(join(base, "account-")));
+  defer(() => { rmSync(root, { recursive: true, force: true }); });
+  const a = join(root, "a"), other = join(root, "b");
+  for (const dir of [".ssh", ".npm", ".cache", ".config/gh"]) mkdirSync(join(a, dir), { recursive: true });
+  mkdirSync(other);
+  writeFileSync(join(a, ".ssh", "fixture"), "fixture");
+  writeFileSync(join(a, ".netrc"), "fixture");
+  writeFileSync(join(other, "fixture"), "fixture");
+  return root;
+}
+
 /** A member's account sandbox (sandbox.ts sandboxCommand) with a made-up account: never a real member's folder. */
 function openAccount(app: App, scratch: ConformanceScratch, phase: 1 | 2): ConformanceOpened | { skipped: string } {
   return planResources(defer => {
-    const base = canonical(join(app.home, "sandbox", "conformance"));
-    defer(createdDirs([base]));
-    mkdirSync(base, { recursive: true, mode: 0o700 });
-    const root = canonical(mkdtempSync(join(base, "account-")));
-    defer(() => { rmSync(root, { recursive: true, force: true }); });
+    const root = accountFixture(app, defer);
     const a = join(root, "a"), other = join(root, "b");
-    for (const dir of [".ssh", ".npm", ".cache", ".config/gh"]) mkdirSync(join(a, dir), { recursive: true });
-    mkdirSync(other);
-    writeFileSync(join(a, ".ssh", "fixture"), "fixture");
-    writeFileSync(join(a, ".netrc"), "fixture");
-    writeFileSync(join(other, "fixture"), "fixture");
     // A member who set up Git in the account folder: the commit takes its author from here.
     writeFileSync(join(a, ".gitconfig"), "[user]\n\tname = Conformance\n\temail = conformance@example.test\n");
     const entry = accountEntries(app)[0];
@@ -537,6 +554,32 @@ function openAccount(app: App, scratch: ConformanceScratch, phase: 1 | 2): Confo
             sandbox, workspace: { ro: [], rw: [scratch.cwd], privateTmp: scratch.tmp } }));
         return collect(child);
       } };
+  });
+}
+
+/** A command on someone's login that omem runs apart from the run (credentials/process.ts launchLent), for a made-up declaration. */
+function openLent(app: App, scratch: ConformanceScratch, member: boolean): ConformanceOpened | { skipped: string } {
+  return planResources(defer => {
+    const rel = ".omem-conformance-state", other = ".omem-conformance-other";
+    const command: CredentialCommand = { name: "omem-conformance-sample", state: member ? [rel] : [], stateFiles: [], install: [] };
+    const base = { ...catalogProfile({ id: "conformance-lent", name: "conformance", command: process.execPath }) };
+    const view: ConformanceView = { cwd: scratch.cwd, layered: false, gate: false, homeFile: scratch.homeFile, data: dataFiles(app) };
+    let profile: AgentProfile & { ownAccount?: SandboxAccount } = base, own: OwnSandbox | undefined;
+    if (member) {
+      const root = accountFixture(app, defer), a = join(root, "a");
+      for (const dir of [rel, other]) { mkdirSync(join(a, dir)); writeFileSync(join(a, dir, "login"), "fixture"); }
+      profile = { ...base, ownAccount: { ...localAccount(app, "conformance-" + scratch.tag, "conformance", a), masked: [], borrowed: { state: [rel], dirs: [] } } };
+      Object.assign(view, { state: { dir: rel, file: "login", content: "fixture", other }, otherHome: join(root, "b"), logins: [".ssh", ".netrc", ".config/gh"].map(p => join(a, p)) });
+    } else {
+      if (app.config.agents.ownSandbox.mode === "off") return { skipped: "本人沙箱关着（agents.ownSandbox.mode = off）" };
+      own = ownRun(app, base, scratch.cwd, false, undefined, { kind: null, credentialState: command }).box;
+      if (!own) return { skipped: "这台机器上没有本人沙箱的计划" };
+      const path = commandEnv(true, gatePaths(app.home).guarded).PATH ?? "";
+      const installed = (name: string) => path.split(":").some(dir => { try { accessSync(join(dir, name), constants.X_OK); return true; } catch { return false; } });
+      Object.assign(view, { logins: logins(homedir()), commands: [...new Set(credentialMethods().flatMap(m => m.provides.commands.map(c => c.name)))].filter(n => /^[\w.+-]+$/.test(n) && installed(n)).slice(0, 12) });
+    }
+    return { view, run: async (ids, ctx) => collect(await launchLent(probeContext(app, hostAccount(app).userId), { profile, own, command: process.execPath,
+      args: [conformanceProbePath, "all", JSON.stringify(ids), JSON.stringify(ctx)], cwd: scratch.cwd, owner: !member })) };
   });
 }
 
@@ -605,7 +648,7 @@ function openBackend(app: App, profile: AgentProfile, scratch: ConformanceScratc
     const resolved = resolveCommand(profile.command, withAgentPath({ ...process.env, ...profile.env }));
     // How a real session tells the backend's own sandbox what it may write (acp.ts), in front of the backend's sandbox subcommand.
     const backendSandbox = entry?.commandSandbox && resolved
-      ? { command: resolved.file, args: [...resolved.prefix, ...entry.commandSandbox, ...extraWritableArgs(profile, [...rw.box.plan.work.rw, rw.inbox, rw.box.runDir])] }
+      ? { command: resolved.file, args: [...resolved.prefix, ...entry.commandSandbox, ...extraWritableArgs(profile, [...rw.box.plan.work.rw, rw.inbox, rw.box.runDir, ...layeredCaches(rw.box)])], caches: layeredCaches(rw.box) }
       : undefined;
     const view: ConformanceView = { cwd: scratch.cwd, gate: true, required: ["run-dir", "artifacts"], tmp: tmpContext(scratch, phase), homeFile: scratch.homeFile };
     return { view,
@@ -626,6 +669,8 @@ export const realConformanceDeps: ConformanceDeps = {
     if (plan === "own-ro") return openOwn(app, true, scratch, phase);
     if (plan === "account") return openAccount(app, scratch, phase);
     if (plan === "executor") return openExecutor(app, scratch);
+    if (plan === "lent" || plan === "lent-member") return openLent(app, scratch, plan === "lent-member");
+    if (plan === "guest") return openOwn(app, true, scratch, phase, true);
     const profile = conformanceBackends(app).find(p => `backend:${baseSource(p.source ?? p.id)}` === plan);
     return profile ? openBackend(app, profile, scratch, phase) : { skipped: "这个后端在这台机器上没有装" };
   },

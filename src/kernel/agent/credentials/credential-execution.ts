@@ -7,7 +7,7 @@ import { activeUser, findUser, nameForOthers, OWNER, userName } from "../../../c
 import { COMMAND_TIMEOUT_SEC } from "../../../core/util.ts";
 import { catalogProfile } from "../backends/catalog.ts";
 import { localAccount } from "../accounts/accounts.ts";
-import { commandLine, gatePaths } from "../commands/command-gate.ts";
+import { commandLine } from "../commands/command-gate.ts";
 import { collectedExecution, ISOLATED_CWD_NOTICE } from "../commands/command-executor.ts";
 import { actingAs } from "../../../loops/rules/acting.ts";
 import { confirmCredential, confirmOwnerWrite } from "./credential-confirm.ts";
@@ -24,16 +24,14 @@ import { availableLogin, canStartLogin, checkCredential, expireCommandCredential
 import { credentialReadOnly, describeCall, noteOperationFactHit, type DescribedOperation } from "../commands/operation-facts.ts";
 import { shownArgv } from "../commands/command-args.ts";
 import { waitForCredential } from "./credential-wait.ts";
-import { launchRun } from "../egress/egress-run.ts";
 import { decide, digest, operationWho } from "../commands/operation-policy.ts";
 import { ownRun } from "../run/own-run.ts";
 import { addRunEvent, getRun } from "../run/runs.ts";
 import { sandboxFailure } from "../run/run-trouble.ts";
 import { sandboxSupport } from "../sandbox/sandbox.ts";
-import { launch } from "../host/spawn.ts";
 import type { ToolContext } from "../../tools/context.ts";
 import { beneficiaryFor } from "../../identity/run-subjects.ts";
-import { type Execution, type Entry, collect, withNotice, commandEnv, type Ran, THROWAWAY_NOTICE, type Caller as RunCaller } from "./process.ts";
+import { type Execution, type Entry, collect, launchLent, withNotice, type Ran, THROWAWAY_NOTICE, type Caller as RunCaller } from "./process.ts";
 
 const OWNER_COMMAND_SETUP_FAILED = "这条命令没有启动：omem 未能准备所选账号的命令隔离环境。请检查凭据声明中的目录和文件类型。";
 type Caller = RunCaller & { userId: string; onOwnerSetupFailure?: () => void };
@@ -111,10 +109,8 @@ async function runWith(ctx: Caller, entry: Entry, args: string[], holder: string
       }
     }
     if (owner && app.config.agents.ownSandbox.mode !== "off" && !ownBox) return "unavailable";
-    const child = await launchRun(profile, { app, runId, source: "executor", context: ctx, signal, ownSandbox: ownBox }, (sandbox, ownSandbox) => {
-      start(cwd);
-      return launch(command.name, args, { cwd, sandbox, ownSandbox, commandLogin: owner && command.ownerCommandEnv ? login : undefined, baseEnv: commandEnv(owner, gatePaths(app.home).guarded), directOnly: true, stdin: "ignore" });
-    });
+    const child = await launchLent(ctx, { profile, own: ownBox, command: command.name, args, cwd, owner, signal,
+      commandLogin: owner && command.ownerCommandEnv ? login : undefined, check: () => start(cwd) });
     const { execution, output } = await collect(child, signal);
     const aborted = signal.aborted;
     let notice = THROWAWAY_NOTICE;
