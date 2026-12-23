@@ -109,7 +109,8 @@ export type ChannelInstance = {
   view?(view: ShownView): Promise<boolean>;
   /** One message updated while a run goes on; without it only the start and the result are posted. */
   progress?(to: ChatAddress, runId: string, options?: { reply?: { answersOwner: boolean } }): { update(markdown: string): Promise<void>; close(ok: boolean): Promise<void> };
-  openTopic?(at: SentRef, title: string): Promise<ChatAddress>;
+  /** Opens a topic from this message; `opening` is the first message in it. */
+  openTopic?(at: SentRef, opening: string): Promise<ChatAddress>;
   upload?(to: ChatAddress, file: { path: string; kind: "image" | "file" }, meta: SendMeta): Promise<SentRef | null>;
   readState?(refs: SentRef[], userId: string): Promise<Record<string, boolean | null>>;
   reactionsBy?(ref: SentRef, userId: string): Promise<string[] | null>;

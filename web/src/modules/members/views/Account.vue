@@ -298,7 +298,7 @@ type OthersSettings = { others: Others | null; defaultOthers: Others; effectiveO
 const OTHERS_HINT: Record<Others, string> = {
   follow: "补充和改方向都照做；我没要求过的改动会先向我确认。",
   material: "对我原来的事有帮助就采纳；改目标或另加要求要我确认。",
-  separate: "不并入我的这一轮，别人的消息另开一个会话处理。",
+  separate: "不并入我的这一轮：在话题里排到后面单独答，在群里从那条消息下另开话题。",
 };
 const sessionOthers = ref<OthersSettings | null>(null);
 const othersOptions = [{ value: "", label: "沿用空间设置" }, ...OTHERS];

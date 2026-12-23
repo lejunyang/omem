@@ -73,7 +73,9 @@ function joinLane(app: App, rule: Rule, a: AgentAction, e: RuleEvent, lane: stri
   // Each handover has its own transcript, session choice and reply policy.
   if (a.handover) return { lane, triggers: [trigger] };
   const own = runsInLane(app, lane).filter((r) => r.kind === "agent" && !r.input.firstLook && !r.input.handover && (r.input.rule as { id?: string } | undefined)?.id === rule.id
-    && canJoinRuleRun(app, r, userId, spaceId));
+    && canJoinRuleRun(app, r, userId, spaceId)
+    // What a person added to the running work is not a trigger of its own, and no trigger joins it there.
+    && !(a.mergeReply === "separate" && r.input.frontRuleContinuation && r.status === "queued"));
   if (a.mergeReply === "separate") {
     // A wave (alerts one after another): the triggers wait together in the lane's next run, which
     // handles them in one go, each still done and answered on its own. The running one is left alone.
@@ -107,13 +109,19 @@ function appendRuleTriggers(app: App, waiting: Run, incoming: RuleTrigger[]) {
 }
 
 /** Append to the rule's lane, keeping the original action, tool scope and reply policy. */
+/**
+ * What someone wrote to the bot in the topic a rule's run works in, for that run (steer.ts takeTriggers) or a
+ * continuation of it. Also with separate replies: that setting keeps triggers apart, this adds to one of them.
+ */
 export function queueRuleSupplement(app: App, work: Run, triggers: RuleTrigger[]) {
   const rule = work.input.rule as { id: string; merge?: boolean; mergeReply?: string };
-  if (!work.lane || !rule?.id || rule.merge === false || rule.mergeReply === "separate" || work.input.firstLook) return;
+  if (!work.lane || !rule?.id || rule.merge === false || work.input.firstLook) return;
+  const separate = rule.mergeReply === "separate";
   const { userId, runSpace } = requireHostRun(app, work.id);
   const waiting = runsInLane(app, work.lane).find(r => r.kind === "agent" && r.status === "queued" && !r.input.firstLook && !r.input.handover
     && canJoinRuleRun(app, r, userId, runSpace)
-    && (r.input.rule as typeof rule | undefined)?.id === rule.id && (r.input.rule as typeof rule).mergeReply !== "separate"
+    && (r.input.rule as typeof rule | undefined)?.id === rule.id && ((r.input.rule as typeof rule).mergeReply === "separate") === separate
+    && (!separate || r.input.frontRuleContinuation)
     && !(r.input.triggers as RuleTrigger[] | undefined)?.some(t => t.front && t.front.targetRunId !== work.id));
   if (waiting && appendRuleTriggers(app, waiting, triggers)) return waiting.id;
   const { moreTriggers: _more, resumeSessionId: _oldSession, ...input } = work.input;

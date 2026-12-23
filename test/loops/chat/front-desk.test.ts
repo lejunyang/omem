@@ -543,8 +543,8 @@ describe("front desk during a live ask", async () => {
     } finally { release("pair"); await waitForRun(app, work.runId!); }
   }, 15_000);
 
-  it.each([false, true])("moves a Feishu task into a new ordinary topic (from topic=%s)", async nested => {
-    const key = nested ? "topic-split" : "main-split";
+  it("opens an ordinary Feishu topic from the message itself for another matter in the chat", async () => {
+    const key = "main-split";
     const replies: { to: string; inThread: boolean; content: string }[] = [];
     const roots: { chat: string; content: string }[] = [];
     const reactions: { to: string; type: string }[] = [];
@@ -552,7 +552,7 @@ describe("front desk during a live ask", async () => {
     setCotSdk({ request: async req => {
       if (req.method === "POST" && req.url.endsWith("/message_cot")) {
         bubbles.push(req.data as typeof bubbles[number]);
-        return nested ? { code: 0, data: { cot_id: "cot_split", message_id: "om_cot_split" } } : { code: 0, data: {} };
+        return { code: 0, data: {} };
       }
       return { code: 0, data: {} };
     } });
@@ -572,7 +572,7 @@ describe("front desk during a live ask", async () => {
         return { code: 0, data: { reaction_id: `reaction_${reactions.length}` } };
       }, delete: async () => ({ code: 0 }) } },
     });
-    const address = { channel: "lark", chatId: `oc_${key}`, isGroup: true, ...(nested ? { topicId: "omt_original" } : {}), mergeMs: 0 };
+    const address = { channel: "lark", chatId: `oc_${key}`, isGroup: true, mergeMs: 0 };
     const first = await receive(app, { userId: "owner", ...address, externalMessageId: `om_work_${key}`, text: `原来的工作 @hold ${key}` });
     await ready(key);
     age(first.runId!);
@@ -595,10 +595,10 @@ describe("front desk during a live ask", async () => {
       await ready(movedKey);
       expect([getRun(app, first.runId!).status, getRun(app, moved.runId).status]).toEqual(["running", "running"]);
       expect(getRun(app, moved.runId)).toMatchObject({ kind: "ask", lane: next.id });
-      expect(replies[0]).toMatchObject({ to: nested ? "om_root" : `om_new_${key}`, inThread: true, content: expect.stringContaining("核对账单") });
-      expect(roots).toHaveLength(nested ? 1 : 0);
-      if (nested) expect(roots[0]).toMatchObject({ chat: address.chatId, content: expect.stringMatching(/ou_owner.*核对账单.*另一件事原话/) });
-      expect(replies[1]).toMatchObject({ to: `om_new_${key}`, inThread: nested, content: expect.stringContaining("openThreadId=omt_split") });
+      // One fixed line opens the topic; no root message, title, quotation or pointer goes into the chat.
+      expect(replies).toEqual([{ to: `om_new_${key}`, inThread: true, content: JSON.stringify({ text: "收到，在这个话题里处理。" }) }]);
+      expect(roots).toEqual([]);
+      expect(conversationMessages(app, first.thread.id)).toContainEqual(expect.objectContaining({ role: "assistant", text: expect.stringContaining("openThreadId=omt_split") }));
       expect(conversationMessages(app, first.thread.id)).toContainEqual(expect.objectContaining({ role: "user", meta: expect.objectContaining({ movedTo: moved }) }));
       // 假 Agent 可能先到达等待点，飞书气泡由另一条定时器发出。
       await vi.waitFor(() => expect(bubbles).toEqual([expect.objectContaining({ origin_message_id: "om_split_1" })]));
@@ -606,8 +606,8 @@ describe("front desk during a live ask", async () => {
       release(movedKey);
       expect((await waitForRun(app, moved.runId)).output.channelDelivered).toBe(true);
       expect(bubbles).toHaveLength(1);
-      expect(replies).toHaveLength(3);
-      expect(replies[2]).toMatchObject({ to: "om_split_1", inThread: true, content: expect.stringContaining("另一件事原话") });
+      expect(replies).toHaveLength(2);
+      expect(replies[1]).toMatchObject({ to: "om_split_1", inThread: true, content: expect.stringContaining("另一件事原话") });
       release(key);
       await waitForRun(app, first.runId!);
       setChatSettings(app, address.channel, address.chatId, { mode: "chat" });
@@ -689,7 +689,7 @@ describe("front desk during a live ask", async () => {
     } finally { close(); updateUser(app, "owner", { settings: { sessionOthers: null } }); }
   });
 
-  it("redacts rule internals, refuses separate replies, and hands unrelated messages back to the same conversation", async () => {
+  it("redacts rule internals and hands unrelated messages back to the same conversation", async () => {
     const { r, close, inb } = runningRule("oc_rule_separate", "omt_refund", { mergeReply: "separate" });
     const { member } = shared("rule-stopper");
     const controller = new AbortController();
@@ -702,14 +702,12 @@ describe("front desk during a live ask", async () => {
       const memberPrompt = prompts().findLast(p => p.includes(`msg:${denied.messageId}`))!;
       expect(memberPrompt).toContain("群里公开的差异");
       for (const hidden of ["规则的私有标题", "规则的私有任务", "触发摘要：记录有差异", "退款规则"]) expect(memberPrompt).not.toContain(hidden);
-      const declined = await receive(app, { userId: "owner", ...inb, text: "试着转交 @front-pass" });
-      expect((await waitForRun(app, declined.runId!)).output.answer).toContain("规则不接收追加事件");
       const hops: string[] = [];
       const answer = await answerFromChannel(app, { userId: "owner", ...inb, text: "和规则无关 @front-hand" }, { onStart: id => { hops.push(id); } });
       expect(JSON.parse(answer!).msgs).toEqual(["和规则无关 @front-hand"]);
       expect(hops).toHaveLength(2);
       expect(getRun(app, hops[0]).output.handedTo).toBe(hops[1]);
-      expect(getRun(app, hops[1])).toMatchObject({ kind: "ask", lane: declined.thread.id });
+      expect(getRun(app, hops[1])).toMatchObject({ kind: "ask", lane: denied.thread.id });
       const stopped = await receive(app, { userId: "owner", ...inb, text: "停止规则 @front-stop" });
       expect((await waitForRun(app, stopped.runId!)).output.answer).toContain("已要求停止");
       expect(controller.signal.aborted).toBe(true);

@@ -441,7 +441,7 @@ export type ChannelInstance = {
   view?(view: ShownView): Promise<boolean>;
   /** 进度消息：改同一条。没有就只发开始和结果。 */
   progress?(to: ChatAddress, runId: string): { update(markdown: string): Promise<void>; close(ok: boolean): Promise<void> };
-  openTopic?(at: SentRef, title: string): Promise<ChatAddress>;
+  openTopic?(at: SentRef, opening: string): Promise<ChatAddress>;
   upload?(to: ChatAddress, file: { path: string; kind: "image" | "file" }, meta: SendMeta): Promise<SentRef | null>;
   readState?(refs: SentRef[], userId: string): Promise<Record<string, boolean | null>>;
   reactionsBy?(ref: SentRef, userId: string): Promise<string[] | null>;

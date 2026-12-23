@@ -9,7 +9,7 @@ import { addMessage, createThread } from "../../../../src/kernel/agent/session/t
 import * as runner from "../../../../src/kernel/agent/run/runner.ts";
 import * as quick from "../../../../src/kernel/agent/backends/quick-role-ai.ts";
 import * as inbox from "../../../../src/kernel/agent/session/inbox.ts";
-import { runFrontDesk } from "../../../../src/loops/chat/front-desk.ts";
+import { handToAssistant, runFrontDesk } from "../../../../src/loops/chat/front-desk.ts";
 import { startSeparate } from "../../../../src/loops/chat/front-separate.ts";
 import { guestSpaces, emptyGuestSpace } from "../../../../src/adapters/channels/lark/bot/lark-guest.ts";
 import { setLarkBotClient } from "../../../../src/adapters/channels/lark/messages/lark-send.ts";
@@ -27,12 +27,12 @@ beforeEach(() => {
 const lark: (() => void)[] = [];
 afterEach(() => { for (const stop of lark.splice(0)) stop(); vi.restoreAllMocks(); setLarkBotClient("project", null); syncModules({}); app.db.close(); });
 
-function front(spaceId = "personal", channel = "lark", key = "oc_project", guest = true) {
+function front(spaceId = "personal", channel = "lark", key = "oc_project", guest = true, inThread = false) {
   const t = createThread(app, { userId: "owner", spaceId, channel, key });
   const initial = addMessage(app, t.id, "user", "原任务", null, {});
   const working = createRun(app, { kind: "ask", userId: "owner", spaceId, lane: t.id, title: "原任务", input: { conversationId: t.id, messageIds: [initial] } });
   run(app.db, "update runs set status='running',started_at=? where id=?", new Date().toISOString(), working.id);
-  const id = addMessage(app, t.id, "user", "另一件事", null, guest ? { asker: "小王", askerId: "ou_guest", larkSenderId: "ou_guest" } : { externalId: "om_original", larkInThread: true, larkSenderId: "ou_sender" });
+  const id = addMessage(app, t.id, "user", "另一件事", null, guest ? { asker: "小王", askerId: "ou_guest", larkSenderId: "ou_guest" } : { externalId: "om_original", larkInThread: inThread, larkSenderId: "ou_sender" });
   const r = createRun(app, { kind: "front", userId: "owner", spaceId, title: "前台", input: { conversationId: t.id, messageIds: [id], workingRunId: working.id } });
   run(app.db, "update runs set status='running' where id=?", r.id);
   return getRun(app, r.id);
@@ -66,29 +66,38 @@ it("模块关闭时没有访客策略：访客什么都读不到，只落在空�
   expect(runner.runRole).toHaveBeenCalledWith(app, expect.objectContaining({ spaceId: "guest", spaces: ["guest"], readScope: ["guest"] }));
 });
 
-it("另开话题经渠道上下文仍由会话所属机器人发送相同 text 和 uuid", async () => {
+it("另开话题由会话所属机器人从对方那条消息下开，群里不另发消息", async () => {
   const create = vi.fn(async () => ({ code: 0, data: { message_id: "om_root" } }));
   const reply = vi.fn(async () => ({ code: 0, data: { message_id: "om_new", thread_id: "omt_new" } }));
   setLarkBotClient("project", { im: { message: { create, reply } } }, "ou_bot", "项目 A 助手");
   // The bot's channel instance, as startLarkBot registers it: the new topic is opened through it.
   lark.push(registerChannel(app, larkChannelInstance(app, "project")));
   vi.spyOn(inbox, "queueTurn").mockReturnValue({ runId: "queued-test" } as never);
-  const r = front("personal", "lark:project", "oc_project#omt_old", false);
-  expect(await startSeparate(app, r, "新任务")).toBe("已转到新话题，指路消息已留在原会话。");
-  expect(create).toHaveBeenCalledExactlyOnceWith({ params: { receive_id_type: "chat_id" }, data: {
-    receive_id: "oc_project", msg_type: "text", content: JSON.stringify({ text: '<at user_id="ou_sender"></at> 新任务\n\n> 另一件事' }), uuid: `front-root-${r.id}`,
+  const r = front("personal", "lark:project", "oc_project", false);
+  expect(await startSeparate(app, r, "新任务")).toBe("已在对方那条消息下开了话题，主助手在里面接着做。");
+  expect(create).not.toHaveBeenCalled();
+  expect(inbox.deliverToThread).not.toHaveBeenCalled();
+  expect(reply).toHaveBeenCalledExactlyOnceWith({ path: { message_id: "om_original" }, data: {
+    msg_type: "text", content: JSON.stringify({ text: "收到，在这个话题里处理。" }), reply_in_thread: true, uuid: "topic-om_original",
   } });
-  expect(reply).toHaveBeenCalledExactlyOnceWith({ path: { message_id: "om_root" }, data: {
-    msg_type: "text", content: JSON.stringify({ text: "新任务" }), reply_in_thread: true, uuid: "topic-om_root",
-  } });
-  expect(inbox.queueTurn).toHaveBeenCalledWith(app, expect.objectContaining({ channel: "lark:project", key: "oc_project#omt_new" }), expect.any(Array), expect.objectContaining({ input: { separated: true, recoverReply: true } }));
+  expect(inbox.queueTurn).toHaveBeenCalledWith(app, expect.objectContaining({ channel: "lark:project", key: "oc_project#omt_new", title: "新任务" }), expect.any(Array), expect.objectContaining({ input: { separated: true, recoverReply: true } }));
+});
+
+it.each([["oc_project#omt_old", false], ["oc_project", true]])("已经在话题里的不再另开（会话 %s，消息在话题里=%s）", async (key, inThread) => {
+  const queue = vi.spyOn(inbox, "queueTurn");
+  const r = front("personal", "lark", key, false, inThread);
+  expect(await startSeparate(app, r, "新任务")).toContain("hand_to_assistant");
+  expect(getRun(app, r.id).output.movedTo).toBeUndefined();
+  expect(queue).not.toHaveBeenCalled();
+  expect(handToAssistant(app, r)).toContain("排在手上这一轮之后");
+  expect(getRun(app, String(getRun(app, r.id).output.handedTo))).toMatchObject({ kind: "ask", status: "queued", input: { afterTurn: true } });
 });
 
 it("飞书模块关闭后另开话题保留未连接时的原异常，非飞书仍能开新会话", async () => {
   vi.spyOn(inbox, "queueTurn").mockReturnValue({ runId: "queued-test" } as never);
-  const before = await startSeparate(app, front("personal", "lark", "oc_project#omt_old", false), "新任务").catch((e: Error) => e.message);
+  const before = await startSeparate(app, front("personal", "lark", "oc_project", false), "新任务").catch((e: Error) => e.message);
   expect(before).toBe("飞书机器人未连接：在 omem setup → 渠道 里配置飞书机器人并重启服务");
   syncModules({ modules: { disabled: ["lark"] } });
-  await expect(startSeparate(app, front("personal", "lark", "oc_project#omt_old", false), "新任务")).rejects.toThrow(before);
+  await expect(startSeparate(app, front("personal", "lark", "oc_project", false), "新任务")).rejects.toThrow(before);
   expect(await startSeparate(app, front("personal", "web", "web-project", false), "新任务")).toBe("已转到新会话，指路消息已留在原会话。");
 });

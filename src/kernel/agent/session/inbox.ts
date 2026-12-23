@@ -337,7 +337,9 @@ export function queueTurn(app: App, thread: Thread, messages: Pick<ThreadMessage
   const waitingUser = waiting ? (waiting.input.userId as string | undefined) ?? runUser(app, waiting.id) : OWNER;
   const fromFront = input.passedOn || opts.handedFromFront;
   // A transfer or sidebar request has its own authorized messages and delivery target.
-  const compatibleTransfer = !input.postAnswer && !waiting?.input.postAnswer && !input.passedOn && !waiting?.input.passedOn && !input.cardTurnOf && !waiting?.input.cardTurnOf;
+  const compatibleTransfer = !input.postAnswer && !waiting?.input.postAnswer && !input.passedOn && !waiting?.input.passedOn && !input.cardTurnOf && !waiting?.input.cardTurnOf
+    // Another matter kept for after the running turn stays apart from what adds to that turn (steer.ts claimSteering).
+    && !!input.afterTurn === !!waiting?.input.afterTurn;
   if (waiting && (workingRunId ? waitingUser === userId && waiting.input.frontPerson === messagePerson(messages)
     && sameJson(waiting.input.workingRunIds ?? [waiting.input.workingRunId], workingRunIds)
     && sameJson(waiting.input.turnAi ?? null, input.turnAi ?? null)
