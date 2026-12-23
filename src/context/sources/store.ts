@@ -99,6 +99,11 @@ export type UpsertInput = {
    * spares reading it again for the partial reindex. Used only when its hash is the stored one.
    */
   previousText?: string;
+  /**
+   * A text that goes on from what a copy has (a chat: what it had, and the new lines): which copy that was, null when
+   * there was none. Were it to be written over another one, everything in that would be gone: `WrittenElsewhere` instead.
+   */
+  goesOn?: string | null;
 };
 export type UpsertResult = { id: string; status: "created" | "updated" | "unchanged" };
 
@@ -127,6 +132,15 @@ export function originKeyOf(input: { kind: string; uri: string; meta?: Record<st
 /** Whose capture it is, when the material says (a document read with someone's own connection). */
 const capturer = (input: UpsertInput) => (typeof input.meta?.capturedBy === "string" ? input.meta.capturedBy : undefined);
 
+/** Where it is filed there is a copy already, and the text does not go on from that one (`goesOn`): read it, and write again. */
+export class WrittenElsewhere extends Error {
+  readonly id: string;
+  constructor(id: string) {
+    super(`这段内容要写进 ${id}，却不是接着它的正文写的`);
+    this.id = id;
+  }
+}
+
 /**
  * Store the latest version of a source and rebuild its chunks/index. Code and
  * documents keep only the newest original; conversation sources append.
@@ -150,6 +164,7 @@ export function upsertSource(app: App, input: UpsertInput): UpsertResult {
     input.spaceId,
     input.uri,
   );
+  if (input.goesOn !== undefined && existing && !existing.deleted_at && existing.id !== input.goesOn) throw new WrittenElsewhere(existing.id);
   // Deleted on purpose (kernel/identity/capture/blocks.ts): what collects by itself does not bring it back; someone adding it by hand does.
   const collected = input.archive || input.kind === "chat" || input.kind === "conversation" || !!input.meta?.originKey;
   const blocked = collected && (!existing || !!existing.deleted_at)
@@ -552,11 +567,18 @@ export function appendedRange(app: App, existing: { id: string; meta: Record<str
 
 /** Append lines to a conversation-like source (chat transcripts). */
 export function appendToSource(app: App, input: Omit<UpsertInput, "text"> & { lines: string[] }) {
-  const existing = findSourceByUri(app, input.spaceId, input.uri);
-  const prev = existing && !existing.deletedAt ? sourceText(app, existing.id) : "";
+  try { return appendTo(app, input); } catch (e) {
+    // Filed in another space since: after what it has there.
+    if (!(e instanceof WrittenElsewhere)) throw e;
+    return appendTo(app, { ...input, spaceId: getSource(app, e.id).spaceId });
+  }
+}
+function appendTo(app: App, input: Omit<UpsertInput, "text"> & { lines: string[] }) {
+  const found = findSourceByUri(app, input.spaceId, input.uri), existing = found && !found.deletedAt ? found : null;
+  const prev = existing ? sourceText(app, existing.id) : "";
   const text = (prev ? prev + "\n" : "") + input.lines.join("\n");
   // Returned: where these lines begin. Kept in meta: where the lines no ingest run has read begin.
   const appendedFrom = prev ? prev.split("\n").length + 1 : 1;
-  const unread = appendedRange(app, existing && !existing.deletedAt ? existing : null, appendedFrom);
-  return { ...upsertSource(app, { ...input, text, previousText: prev, meta: { ...(existing?.meta ?? {}), ...(input.meta ?? {}), ...unread } }), appendedFrom };
+  const unread = appendedRange(app, existing, appendedFrom);
+  return { ...upsertSource(app, { ...input, text, previousText: prev, goesOn: existing?.id ?? null, meta: { ...(found?.meta ?? {}), ...(input.meta ?? {}), ...unread } }), appendedFrom };
 }

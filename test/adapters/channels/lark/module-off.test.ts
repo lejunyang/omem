@@ -134,7 +134,7 @@ const peerNames = [
   "lark-auth", "lark-chats", "lark-captured", "lark-recent-docs", "lark-raw", "lark-wiki-node", "lark-doc-raw", "lark-whois",
   "lark-bot-permissions", "lark-doc-subscribe", "lark-docs-refresh", "lark-kb-home", "lark-kb-list", "lark-kb-discover",
   "lark-kb-read", "lark-kb-digest", "lark-kb-failures", "lark-kb-map", "lark-doc-import", "lark-docs-status",
-  "lark-docs-missing", "lark-docs-check", "lark-poll", "backfill", "backfill-status", "lark-fill-files",
+  "lark-docs-missing", "lark-docs-check", "lark-poll", "backfill", "backfill-status", "lark-chat-text", "lark-fill-files",
 ];
 
 it("关闭时飞书和旧地址返回 404，开启和重开后路由与规则恢复", async () => {
