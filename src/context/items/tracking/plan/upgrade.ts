@@ -45,7 +45,7 @@ export function fold(app: App, line: Item, by: string): Item {
   return withinTx(app.db, () => {
     swapContexts(app, line.id, item.id);
     hang(app, item.id, null, "user");
-    run(app.db, `insert into item_materials(item_id,kind,ref,label,meta,added_by,created_at) select ?,m.kind,m.ref,m.label,m.meta,m.added_by,m.created_at from item_materials m
+    run(app.db, `insert into item_materials(item_id,kind,ref,label,meta,added_by,created_at,via) select ?,m.kind,m.ref,m.label,m.meta,m.added_by,m.created_at,m.via from item_materials m
       where m.item_id=? and not exists(select 1 from item_materials x where x.item_id=? and x.kind=m.kind and x.ref=m.ref)`, item.id, line.id, item.id);
     closeFolded(app, line.id, `并回了「${truncate(item.title, 60)}」`);
     addItemEvent(app, item.id, FOLD, `「${line.title}」这条线并回了这一件，挂在线上的材料都抄过来了`, "user", [`item:${line.id}`]);
