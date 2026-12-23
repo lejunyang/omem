@@ -3,7 +3,7 @@
  * fictional requirement system through the example plugin the tests use (test/fixtures/plugins/demoflow).
  * Twelve tickets on two processes: one in two stages at once, one that can no longer be read, two whose
  * owner is no member yet, one with a development and a release ticket, one with a blocker the system records. Reminders
- * come from the plugin (one past its planned day) and from two standards the team wrote.
+ * come from the plugin (two past their planned day) and from two standards the team wrote.
  * scripts/doc-screens.ts calls it before the server starts.
  */
 import type { App } from "../src/core/app.ts";
@@ -42,7 +42,7 @@ export async function seedTracking(app: App) {
   story(2, "退款详情页改版", { assignee: wang, stages: [at("ui", 2)], dueAt: date(14) });
   story(3, "发票抬头可以保存多个", { assignee: chen, stages: [at("fe", 1), at("qa", 1)], dueAt: date(4), releaseAt: date(8) });
   story(4, "优惠券叠加规则调整", { assignee: wang, stages: [at("be", 9, -2)], dueAt: date(1), blockers: [{ reason: "叠加上限还没定", waitingOn: "运营", since: date(-6) }] });
-  story(5, "售后进度推送", { assignee: { id: "zhao", name: "小赵" }, stages: [at("ui", 6)] });
+  story(5, "售后进度推送", { assignee: { id: "zhao", name: "小赵" }, stages: [at("ui", 8, -1)] });
   story(6, "搜索结果按销量排序", { assignee: lin, stages: [at("qa", 2)], releaseAt: date(8) });
   story(7, "地址簿去重", { assignee: { id: "sun", name: "小孙" }, stages: [at("be", 0)], dueAt: date(20) });
   story(8, "商品评价加图片", { assignee: chen, stages: [at("qa", 4)] });
