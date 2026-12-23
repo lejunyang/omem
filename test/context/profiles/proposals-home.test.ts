@@ -137,8 +137,8 @@ it("provider 只导出，登记由组装负责；成员仅看自己提的团队�
   expect((await profileProposalKind.read(app, own, caller("editor"))).diff).toEqual([]);
   await expect(profileProposalKind.read(app, other, caller("editor"))).rejects.toMatchObject({ status: 404 });
   await expect(profileProposalKind.read(app, privateId, caller("editor"))).rejects.toMatchObject({ status: 404 });
-  // An administrator decides prompt and settings changes (agents.manage implies profiles.proposals.decide, P5b): the waiting prompt, not members' skill edits.
-  expect((await profileProposalKind.list(app, { limit: 20 }, caller("manager"))).entries.map(entry => entry.ref.id)).toEqual([privateId]);
+  // Agent management alone does not grant decisions over global prompt and settings changes.
+  expect((await profileProposalKind.list(app, { limit: 20 }, caller("manager"))).entries.map(entry => entry.ref.id)).toEqual([]);
   expect((await profileProposalKind.list(app, { limit: 20 }, caller("owner"))).entries.map(entry => entry.ref.id).sort()).toEqual([own, other, privateId].sort());
   await expect(profileProposalKind.read(app, "share-a", caller("owner"))).rejects.toMatchObject({ status: 404 });
 });
