@@ -20,7 +20,8 @@ export function recipients(m: Pick<Address, "mentions">) {
 // handle other people's questions too. Only automatic starts in chat-keyed groups are affected.
 export function personalReply(c: ListenContext) {
   const k = c.knobs;
-  return c.kind === "situation" && k.instanceKey === "chat" && !k.forMember && k.othersAsks !== "handle" &&
+  // 先由访客档案答的跟的是整张单子，谁和谁说话都看，不是替本人回。
+  return c.kind === "situation" && k.instanceKey === "chat" && !k.guest && !k.forMember && k.othersAsks !== "handle" &&
     (k.firstLook || k.reply === "draft" || k.reply === "auto");
 }
 

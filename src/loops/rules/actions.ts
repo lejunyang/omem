@@ -13,7 +13,7 @@ import { takeLadder } from "../../kernel/runs/ladder.ts";
 import { all, one, run } from "../../core/db.ts";
 import { HttpError, now, truncate } from "../../core/util.ts";
 import { createRun, getRun, runsInLane, updateQueuedRun, type Run } from "../../kernel/agent/run/runs.ts";
-import { callList } from "../../kernel/agent/run/run-calls.ts";
+import { guestTurnText } from "../../kernel/agent/session/guest.ts";
 import { readAgentSpec } from "../../kernel/agent/prompt/specs.ts";
 import { getThread, resolveThread, updateThread } from "../../kernel/agent/session/threads.ts";
 import { listWorkFiles, workFileLines } from "../../context/sources/work.ts";
@@ -470,8 +470,7 @@ export function deepAgent(app: App, rule: Rule, a: AgentAction, e: RuleEvent, re
   return agentAction(app, rule, a, e, reason, { pre, outputs });
 }
 
-/** Guest profiles keep their exchanges in runs, one lane per group, topic and profile. Only the
- * query names and outcomes travel with the answer, never arguments, stdout or tool results. */
+/** Guest profiles keep their exchanges in runs, one lane per group, topic and profile. */
 function guestHandover(app: App, rule: Rule, a: AgentAction, e: RuleEvent, userId: string) {
   if (!a.handover) return;
   const channel = e.bot && e.bot !== "main" ? `lark:${e.bot}` : "lark";
@@ -482,21 +481,7 @@ function guestHandover(app: App, rule: Rule, a: AgentAction, e: RuleEvent, userI
      order by r.created_at desc, r.id desc limit 20`, channel, key, `${key}#%`) : [];
   const conversationId = a.handover !== true && a.handover.thread === "continue" && (e.chat?.users ?? 0) > 0 ? turns[0]?.lane : undefined;
   const handover = { thread: conversationId ? "continue" : "new", turns: turns.length };
-  const lines = turns.reverse().map(turn => {
-    const { guestSpec, senderName, text } = JSON.parse(turn.input);
-    const { verdict, answer } = JSON.parse(turn.output);
-    const calls = callList(app, turn.id).map(call => {
-      const command = call.name === "run_protected_command" && (call.args as { command?: string })?.command;
-      const name = (command || call.name).split(/\s/)[0];
-      return `${name}（${call.isError || call.code ? "失败" : "完成"}）`;
-    });
-    return [
-      `${truncate(senderName, 60)} 问：${truncate(text, 500)}`,
-      calls.length ? `查询：${truncate(calls.join("、"), 300)}` : "",
-      answer ? `${guestSpec} 回答：${truncate(answer, 800)}`
-        : verdict === "refuse" ? "门卫已拒绝" : verdict === "ignore" ? "门卫已忽略" : `${guestSpec} 尚未回答`,
-    ].filter(Boolean).join("\n");
-  });
+  const lines = turns.reverse().map(turn => guestTurnText(app, turn));
   return {
     conversationId,
     input: { handover, ...(conversationId && { conversationId }) },
@@ -598,7 +583,7 @@ async function agentAction(app: App, rule: Rule, a: AgentAction, e: RuleEvent, r
       ...handover?.input,
       ...(threadId && reply === "auto" ? { threadId } : {}),
       ...(replyAt && reply === "auto" ? { replyAt } : {}),
-      rule: { id: rule.id, name: rule.name, template: a.template, docTemplate: a.docTemplate, merge: handover ? false : a.merge, mergeReply: a.mergeReply, failureTo: a.failureTo ?? "owner", failureChatId: chatId, failureBot: bot, ...runAsInput(a) },
+      rule: { id: rule.id, name: rule.name, wants: rule.description, template: a.template, docTemplate: a.docTemplate, merge: handover ? false : a.merge, mergeReply: a.mergeReply, failureTo: a.failureTo ?? "owner", failureChatId: chatId, failureBot: bot, ...runAsInput(a) },
       hideThinking: !!a.hideThinking,
       ...ruleAI(rule, a),
       lark,
@@ -710,7 +695,7 @@ async function silentAgent(app: App, rule: Rule, a: AgentAction, e: RuleEvent, r
       spec: spec.name,
       ...assistantScope(spec.name, space, lark, userId),
       task,
-      rule: { id: rule.id, name: rule.name, template: a.template, docTemplate: a.docTemplate, merge: handover ? false : a.merge, mergeReply: a.mergeReply, failureTo: a.failureTo ?? "owner", failureChatId: chatId, failureBot: e.bot, ...runAsInput(a) },
+      rule: { id: rule.id, name: rule.name, wants: rule.description, template: a.template, docTemplate: a.docTemplate, merge: handover ? false : a.merge, mergeReply: a.mergeReply, failureTo: a.failureTo ?? "owner", failureChatId: chatId, failureBot: e.bot, ...runAsInput(a) },
       hideThinking: !!a.hideThinking,
       ...ruleAI(rule, a),
       silent: { chatId, messageId: e.message?.id, topicId: e.message?.topicId ?? null },

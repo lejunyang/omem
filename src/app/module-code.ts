@@ -33,6 +33,8 @@ import { watchContext } from "../loops/chat/owner-now.ts";
 import { listenReason } from "../loops/intake/listen.ts";
 import { rulesNaming } from "../loops/rules/store.ts";
 import { situationReason } from "../loops/situations/instances.ts";
+import "../loops/situations/guest/stage.ts";
+import "../loops/situations/guest/steps.ts";
 import "../loops/supervise/bind.ts";
 import "./proposal-code.ts";
 import "../loops/intake/tools/metrics.ts";

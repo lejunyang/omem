@@ -33,6 +33,8 @@
 
 ## 2. 以成员身份读写
 
+群里的下一步按钮（持续跟进的 `knobs.guest.next = members`，`src/kernel/asks/group/steps.ts`）按点的人起一轮，和他自己在群里 @ 机器人说那句话一样：用他的权限和登录，回答由机器人发，不新增以成员身份写飞书的路径。
+
 规则只有在 `act_as(user)` 换成已同意的成员后，才能用他的飞书连接读写。允许写的范围沿用 `lark_doc_*` 和 `lark_write` 的现有规则：他自己的文件直接写，写其他文件、任务或申请目录授权时，机器人私聊发卡片给该成员，只有他能批准，批准按飞书调用者隔离。每次以成员身份写入都记审计和运行事件。动作设了“为成员做”（`runAsFor: member`）时，换人后工具的空间、命令审批、`notify` 和插件看到的调用者也都换成他（`src/loops/rules/acting.ts`），不设时只借他的登录、结果归本人。没有他的登录就提醒他授权并跳过。飞书消息、卡片、表情和发文件仍走机器人。禁止以成员身份发消息、邮件或日程邀请，`lark_invite` 等仅限本人的操作先 `act_as(null)`。持续跟进的规则设了“为成员做”（`knobs.forMember`）时，宿主在私聊里问这位成员一次，他同意后每一轮开始就换成他（`src/loops/situations/settings.ts` 的 `situationMember`），效果同 `runAsFor: member`：草稿确认、通知和卡片发给他；同意前仍为本人做。
 
 团队跟踪自动进需求群可以用成员的身份拉 omem 自己的机器人（本人 2026-12-23 同意新增，`src/context/items/tracking/groups/join.ts`）。只有两种情况：

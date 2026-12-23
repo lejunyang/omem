@@ -105,7 +105,7 @@
       "files": {}
     },
     "dynamic": {
-      "count": 771,
+      "count": 772,
       "files": {
         "src/adapters/channels/lark/board-lark-read.ts": 1,
         "src/adapters/channels/lark/bot/lark-actions.ts": 1,
@@ -380,6 +380,7 @@
         "src/loops/rules/store.ts": 2,
         "src/loops/situations/awareness.ts": 2,
         "src/loops/situations/chat.ts": 1,
+        "src/loops/situations/guest/stage.ts": 1,
         "src/loops/situations/instances.ts": 7,
         "src/loops/situations/marks.ts": 2,
         "src/loops/situations/teaching.ts": 1,
@@ -393,7 +394,7 @@
       }
     },
     "json": {
-      "count": 31,
+      "count": 33,
       "files": {
         "src/adapters/channels/lark/cards/lark-code-progress.ts": 1,
         "src/adapters/channels/lark/cards/lark-work-progress.ts": 1,
@@ -411,6 +412,7 @@
         "src/kernel/agent/run/runs.ts": 2,
         "src/kernel/agent/session/session-cleanup.ts": 1,
         "src/kernel/asks/asks.ts": 1,
+        "src/kernel/asks/group/steps.ts": 2,
         "src/kernel/asks/notify-reactions.ts": 1,
         "src/kernel/base/message-origins.ts": 1,
         "src/loops/chat/front-separate.ts": 1,
@@ -425,7 +427,7 @@
       }
     },
     "json_extract": {
-      "count": 671,
+      "count": 676,
       "files": {
         "src/adapters/channels/lark/auth/lark-readers-sync.ts": 3,
         "src/adapters/channels/lark/bot/actions/context.ts": 1,
@@ -569,8 +571,9 @@
         "src/kernel/asks/approval-ladder.ts": 1,
         "src/kernel/asks/ask-expiry.ts": 11,
         "src/kernel/asks/ask-urgency.ts": 3,
-        "src/kernel/asks/asks.ts": 10,
+        "src/kernel/asks/asks.ts": 11,
         "src/kernel/asks/decision-log.ts": 2,
+        "src/kernel/asks/group/steps.ts": 1,
         "src/kernel/asks/http/notifications.ts": 1,
         "src/kernel/asks/notify-outcome.ts": 2,
         "src/kernel/asks/notify-reactions.ts": 1,
@@ -716,7 +719,9 @@
         "src/loops/rules/quiet-stats.ts": 2,
         "src/loops/rules/store.ts": 4,
         "src/loops/situations/awareness.ts": 3,
-        "src/loops/situations/chat.ts": 4,
+        "src/loops/situations/chat.ts": 5,
+        "src/loops/situations/guest/stage.ts": 1,
+        "src/loops/situations/guest/steps.ts": 1,
         "src/loops/situations/instances.ts": 1,
         "src/loops/situations/marks.ts": 2,
         "src/loops/situations/settings.ts": 2,
@@ -929,7 +934,7 @@
       }
     },
     "json_set": {
-      "count": 86,
+      "count": 88,
       "files": {
         "src/adapters/channels/lark/bot/actions/context.ts": 1,
         "src/adapters/channels/lark/bot/messages.ts": 1,
@@ -960,6 +965,7 @@
         "src/kernel/agent/session/inbox.ts": 1,
         "src/kernel/agent/session/session-cleanup.ts": 1,
         "src/kernel/asks/asks.ts": 2,
+        "src/kernel/asks/group/steps.ts": 2,
         "src/kernel/asks/notify-reactions.ts": 3,
         "src/kernel/asks/notify.ts": 5,
         "src/kernel/base/message-origins.ts": 1,
@@ -1010,7 +1016,7 @@
       "files": {}
     },
     "json_remove": {
-      "count": 15,
+      "count": 16,
       "files": {
         "src/adapters/channels/lark/bot/messages.ts": 1,
         "src/context/items/today.ts": 1,
@@ -1021,6 +1027,7 @@
         "src/loops/flows/engine/advance.ts": 1,
         "src/loops/improve/behavior-changes.ts": 2,
         "src/loops/mentions/state.ts": 1,
+        "src/loops/situations/guest/steps.ts": 1,
         "src/loops/supervise/long-tasks.ts": 1
       }
     },

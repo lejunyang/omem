@@ -38,7 +38,7 @@ const ops = { name: "产品运营", description: "不读代码", checks: [plain]
 
 describe("交给决策模型的问题", () => {
   it("每题在做到和没做到两种样子里选，写了 na 的多一个；模板的在前，一次问完；没写两种样子的不问", async () => {
-    const r = await judge(app, looked, { checks: [manage, { ask: "写了找谁吗" }, { ...manage, ask: "问题写清楚了吗", na: "这段在写指标" }] }, ops, "r1");
+    const r = await judge(app, looked, { checks: [manage, { ask: "写了找谁吗" }, { ...manage, ask: "问题写清楚了吗", na: "这段在写指标" }] }, ops, "", "r1");
     expect(r).toEqual({ problems: [], answers: ["知道要不要管吗", "问题写清楚了吗", "外行读得懂吗"].map(ask => ({ ask, said: "做到", sure: 0.9, failed: false })) });
     expect(asked).toHaveLength(1);
     const [{ questions, ...material }] = asked;
@@ -55,7 +55,7 @@ describe("交给决策模型的问题", () => {
 
   it("有七成把握没做到才算没过；把握不够、选了“不适用”的不算。记进判断记录，数据页看得到", async () => {
     says = { q1: ["no", 0.8], q2: ["no", 0.6], q3: ["na", 0.95] };
-    const r = await judge(app, looked, { checks: [manage, { ...plain, ask: "把握不够的一题" }, { ...manage, ask: "用不上的一题", na: "这段在写指标" }] }, undefined, "r1");
+    const r = await judge(app, looked, { checks: [manage, { ...plain, ask: "把握不够的一题" }, { ...manage, ask: "用不上的一题", na: "这段在写指标" }] }, undefined, "", "r1");
     expect(r.answers).toEqual([
       { ask: "知道要不要管吗", said: "没做到", sure: 0.8, failed: true }, { ask: "把握不够的一题", said: "没做到", sure: 0.6, failed: false }, { ask: "用不上的一题", said: "不适用", sure: 0.95, failed: false },
     ]);
@@ -65,22 +65,36 @@ describe("交给决策模型的问题", () => {
       { scene: "output-check", ref: "r1", choice: "no", taken: "no", threshold: 0.7 }, { scene: "output-check", ref: "r1", choice: "no", taken: "yes", threshold: 0.7 }, { scene: "output-check", ref: "r1", choice: "na", taken: "na", threshold: 0.7 },
     ]);
     app.config.ai.decision.thresholds = { "output-check": 0.55 } as never;
-    expect((await judge(app, looked, { checks: [manage, { ...plain, ask: "把握不够的一题" }] }, undefined, "r1")).problems).toHaveLength(2);
+    expect((await judge(app, looked, { checks: [manage, { ...plain, ask: "把握不够的一题" }] }, undefined, "", "r1")).problems).toHaveLength(2);
   });
 
   it("一次最多八题；全文最多给 4000 字；试一试不留判断记录", async () => {
-    await judge(app, { first: "一", body: "好".repeat(5000) }, { checks: Array.from({ length: 8 }, (_, i) => ({ ...manage, ask: `第 ${i + 1} 题` })) }, ops, null);
+    await judge(app, { first: "一", body: "好".repeat(5000) }, { checks: Array.from({ length: 8 }, (_, i) => ({ ...manage, ask: `第 ${i + 1} 题` })) }, ops, "", null);
     expect(asked[0].questions.map(q => q.instructions.split("。")[1])).toEqual(Array.from({ length: 8 }, (_, i) => `第 ${i + 1} 题`));
     expect(JSON.stringify(asked[0]).match(/好/g)).toHaveLength(4000);
     expect(all(app.db, "select 1 from decisions")).toEqual([]);
   });
 
+  it("要对照对方要的那几题另发一次，只有那一次带上；没有对方要的就不问", async () => {
+    const fits: Question = { ask: "长短合适吗", yes: "合适", no: "太长", request: true };
+    says = { q2: ["no", 0.9] };
+    const r = await judge(app, looked, { checks: [manage, fits] }, ops, "发票抬头还能改吗", "r1");
+    expect(r.answers.map(a => [a.ask, a.failed])).toEqual([["知道要不要管吗", false], ["长短合适吗", true], ["外行读得懂吗", false]]);
+    expect(asked.map(a => [a.questions.map(q => q.name), JSON.stringify(a).includes("发票抬头还能改吗")])).toEqual([[["q1", "q3"], false], [["q2"], true]]);
+    // 对方的话只在材料里：删材料时按材料清，问题那一栏不清。
+    expect(all(app.db, "select question from decisions where question like '%发票抬头%'")).toEqual([]);
+    expect(all(app.db, "select 1 from decisions where material like '%发票抬头%'")).toHaveLength(1);
+    asked = [];
+    expect((await judge(app, looked, { checks: [manage, fits] }, undefined, "", "r1")).answers.map(a => a.ask)).toEqual(["知道要不要管吗"]);
+    expect(asked).toHaveLength(1);
+  });
+
   it("没有决策模型、出错时说明没问成；没有要问的不请求", async () => {
     setDecisionFetchForTests(async () => { throw new Error("连不上"); });
-    expect(await judge(app, looked, { checks: [manage] }, ops, "r1")).toEqual({ answers: [], problems: [], missing: expect.stringContaining("连不上") });
+    expect(await judge(app, looked, { checks: [manage] }, ops, "", "r1")).toEqual({ answers: [], problems: [], missing: expect.stringContaining("连不上") });
     app.config.ai.decision.provider = "";
-    expect(await judge(app, looked, { checks: [manage] }, ops, "r1")).toEqual({ answers: [], problems: [], missing: "没有可用的决策模型" });
-    expect(await judge(app, looked, { checks: [{ ask: "写了找谁吗" }] }, undefined, "r1")).toEqual({ answers: [], problems: [] });
+    expect(await judge(app, looked, { checks: [manage] }, ops, "", "r1")).toEqual({ answers: [], problems: [], missing: "没有可用的决策模型" });
+    expect(await judge(app, looked, { checks: [{ ask: "写了找谁吗" }] }, undefined, "", "r1")).toEqual({ answers: [], problems: [] });
     expect(asked).toEqual([]);
   });
 });

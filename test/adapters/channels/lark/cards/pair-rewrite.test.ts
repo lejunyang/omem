@@ -10,8 +10,10 @@ import { one } from "../../../../../src/core/db.ts";
 import { createUser, linkIdentity } from "../../../../../src/core/users.ts";
 import { saveAnswer } from "../../../../../src/kernel/agent/answer/files.ts";
 import { releaseAll } from "../../../../../src/kernel/agent/session/sessions.ts";
+import { setDecisionFetchForTests } from "../../../../../src/kernel/asks/decision.ts";
 import { boot } from "../../../../../src/main.ts";
 import { readyHome } from "../../../../helpers.ts";
+import { fakeDecisions } from "../../../../kernel/agent/answer/check/fake-decisions.ts";
 
 const home = mkdtempSync(join(tmpdir(), "omem-lark-rewrite-"));
 writeFileSync(join(home, "config.json"), JSON.stringify({
@@ -20,7 +22,8 @@ writeFileSync(join(home, "config.json"), JSON.stringify({
   sessions: { mergeMs: 0, contentWaitMs: 0 }, pairing: { rewrite: { enabled: true } },
 }));
 const { app, server } = await boot(readyHome(home), { port: 0, quiet: true, background: false });
-saveAnswer(app, "templates", "answer", { name: "问答", first: "结论", avoid: ["退款需三天"], body: "第一句写结论。" });
+saveAnswer(app, "templates", "answer", { name: "问答", first: "结论", checks: [{ ask: "退款时间写对了吗", yes: "写对了", no: "写的是退款需三天" }], body: "第一句写结论。" });
+fakeDecisions(app, (ask, material) => ask.includes("退款时间写对了吗") && material.includes("退款需三天"));
 // 每条消息现在的样子：发出去的和改过的都落在这里。
 const shown = new Map<string, { to?: string; content: string }>();
 const calls: Record<string, (o: any) => Promise<unknown>> = {
@@ -39,7 +42,7 @@ const client = (path: string): any => new Proxy(function () {}, {
 setCotSdk({ request: async () => ({ code: 0, data: { cot_id: "cot", message_id: "om_cot" } }) });
 vi.spyOn(console, "info").mockImplementation(() => {});
 const bot = await setupLarkBot(app, "main", client(""));
-afterAll(async () => { vi.restoreAllMocks(); setCotSdk(null); setLarkBotClient("main", null); releaseAll(); await server.close(); });
+afterAll(async () => { setDecisionFetchForTests(null); vi.restoreAllMocks(); setCotSdk(null); setLarkBotClient("main", null); releaseAll(); await server.close(); });
 
 const say = async (id: string, key: string, how = "") => {
   await bot.message({ sender: { sender_type: "user", sender_id: { open_id: "ou_owner" } }, message: {
@@ -56,7 +59,7 @@ const card = (text: string) => vi.waitFor(() => {
 it("原回答下面写明没过的是什么；新版引用它，两个按钮能点、能改选，别人点不了", async () => {
   await say("om_ask", "lark-both");
   const revised = await card("三天退款。"), original = await card("原回答：退款需三天");
-  expect(original.content).toContain("触发了改写：出现了不能写的话：退款需三天");
+  expect(original.content).toContain("触发了改写：“退款时间写对了吗”没做到");
   expect(revised.to).toBe(original.id);
   expect(revised.content).toContain("新版更好");
   expect(revised.content).toContain("原来的更好");

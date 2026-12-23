@@ -6,6 +6,7 @@ import { HttpError, newId, now, truncate, webLink } from "../../core/util.ts";
 import { addressAsk, addressedTo, requireAnswerer, saveAddressedAsk, type AnswerPolicy, type AskAddress } from "./recipients.ts";
 import { OPTION_LABEL_MAX, fieldsText, hasUi, normalizeAnswers, summarizeAnswers, viewText, type AskUi, type ViewComponent } from "./ui-blocks.ts";
 import { noteChoices } from "../../context/items/choices.ts";
+import { takeGroupStep, type GroupSteps } from "./group/steps.ts";
 import { stageCardUi } from "../../loops/flows/stages/card.ts";
 import { askActions, askHandlers, askLapses, disabledAskModule } from "./handlers.ts";
 export { isImmediateAsk, registerAskAction, registerAskHandler, registerAskLapse } from "./handlers.ts";
@@ -35,6 +36,8 @@ export type Ask = {
   question: string;
   options: AskOption[];
   allowText: boolean;
+  /** Buttons any omem member of the group may press, each once (group/steps.ts): which were, and by whom. */
+  steps?: GroupSteps["taken"];
   tool: string | null;
   args: Record<string, unknown> | null;
   status: "pending" | "answered" | "cancelled";
@@ -93,12 +96,12 @@ type Row = {
 };
 
 export function toAsk(r: Row, requester?: string): Ask {
-  const context = JSON.parse(r.context ?? "{}") as { answerPolicy?: AnswerPolicy; operationApproval?: unknown; askedBy?: string; toName?: string; supervisorTaskId?: string; codeQuestionWorkId?: string; lapsed?: string; lapsedAs?: string; handler?: string; stageCard?: Ask["stageCard"] };
+  const context = JSON.parse(r.context ?? "{}") as { answerPolicy?: AnswerPolicy; steps?: GroupSteps; operationApproval?: unknown; askedBy?: string; toName?: string; supervisorTaskId?: string; codeQuestionWorkId?: string; lapsed?: string; lapsedAs?: string; handler?: string; stageCard?: Ask["stageCard"] };
   // A delegated approver sees the decision, not data returned using the requester's privileges.
   const hidePayload = context.operationApproval && context.askedBy !== r.user_id && requester !== context.askedBy;
   return {
     id: r.id,
-    ...(context.stageCard ? { stageCard: context.stageCard } : {}),
+    ...(context.stageCard ? { stageCard: context.stageCard } : {}), ...(context.steps && { steps: context.steps.taken }),
     runId: r.run_id,
     conversationId: r.conversation_id,
     userId: r.user_id,
@@ -186,7 +189,7 @@ export function createAsk(
   const options = (input.options ?? []).filter((o) => o.label.trim()).slice(0, 6).map((o) => ({ label: o.label.trim().slice(0, OPTION_LABEL_MAX).trimEnd(), ...(o.message?.trim() ? { message: o.message.trim().slice(0, 2000) } : {}), ...(o.style === "default" ? { style: o.style } : {}) }));
   // An agent's newer suggestions replace its older ones in the same conversation.
   const conversationId = input.conversationId !== undefined ? input.conversationId : conversationOfRun(app, input.runId);
-  if (kind === "suggestion" && conversationId) cancelOpen(app, conversationId, "suggestion");
+  if (kind === "suggestion" && conversationId && !input.context?.steps) cancelOpen(app, conversationId, "suggestion");
   saveAddressedAsk(app, id, others, () => run(
     app.db,
     "insert into asks(id,run_id,conversation_id,user_id,kind,question,options,allow_text,tool,args,context,ui,status,consumed,created_at) values(?,?,?,?,?,?,?,?,?,?,?,?,'pending',0,?)",
@@ -408,7 +411,7 @@ export function lapseAsk(app: App, id: string, reason: string, as?: string) {
 }
 
 function cancelOpen(app: App, conversationId: string, kind: AskKind) {
-  const open = all<Row>(app.db, "select * from asks where conversation_id = ? and kind = ? and status = 'pending'", conversationId, kind).map(r => toAsk(r));
+  const open = all<Row>(app.db, "select * from asks where conversation_id = ? and kind = ? and status = 'pending' and json_extract(context,'$.steps') is null", conversationId, kind).map(r => toAsk(r));
   if (!open.length) return;
   run(app.db, `update asks set status = 'cancelled', answered_at = ? where id in (${open.map(() => "?").join(",")})`, now(), ...open.map((a) => a.id));
   for (const a of open) closed(app, { ...a, status: "cancelled" });
@@ -434,9 +437,12 @@ export async function reviseAsk(app: App, id: string, question: string, addOptio
   if (stageCard) run(app.db, "update asks set context=json_patch(context,json(?)) where id=?", JSON.stringify({ stageCard, ...(stageAction ? { action: stageAction } : {}) }), id);
   // The whole card replaced (one more thing asked on it): its buttons and fields, and what its handler reads.
   if (form) run(app.db, "update asks set options=?,ui=?,context=? where id=?", JSON.stringify(form.options), JSON.stringify(form.ui), JSON.stringify({ ...JSON.parse(askRow(app, id).context ?? "{}"), ...form.context }), id);
+  return redrawAsk(app, id);
+}
+export async function redrawAsk(app: App, id: string) {
   const ask = getAsk(app, id);
   app.emit({ type: "ask", id, status: ask.status, conversationId: ask.conversationId });
-  for (const s of sinks) await s.revised?.(app, ask).catch(() => {});
+  for (const s of sinks) await (ask.status === "pending" ? s.revised : s.closed)?.(app, ask).catch(() => {});
   return ask;
 }
 
@@ -485,7 +491,7 @@ export function setApprovalExecutor(e: Executor) {
   executor = e;
 }
 
-type AnswerInput = { choice?: number | null; text?: string; value?: Record<string, unknown>; approved?: boolean; by: string; viaMessage?: boolean; viaCommandCard?: boolean; deferEffects?: boolean };
+type AnswerInput = { choice?: number | null; text?: string; value?: Record<string, unknown>; approved?: boolean; by: string; viaMessage?: boolean; viaCommandCard?: boolean; deferEffects?: boolean; at?: { chatId: string | null; messageId?: string | null } };
 
 /**
  * Record an answer: a choice (index into the options), free text, or approve/refuse. Then an
@@ -497,6 +503,7 @@ export async function answerAsk(app: App, id: string, input: AnswerInput): Promi
   const row = askRow(app, id);
   const before = toAsk(row);
   const context = JSON.parse(row.context ?? "{}") as Record<string, unknown>;
+  if (context.steps) return takeGroupStep(app, id, input);
   if (context.codeQuestionWorkId && input.by !== "code-assistant" && input.by !== "code-owner")
     throw new HttpError(403, "这个提问交给了发起编码交办的助手");
   const off = disabledAskModule(before.handler);

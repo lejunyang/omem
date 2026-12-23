@@ -11,7 +11,7 @@ afterAll(() => { closeReadProcess(app); app.db.close(); });
 it("改稿：查了、触发了、改成了多少，选了哪版，多等了多久；模板自己查的不算", async () => {
   const add = (outcome: Outcome, ms: number, { target = PAIR_REWRITE, at = day(1) } = {}) => {
     const id = addCheck(app, { run_id: "r", at, output: "answer", target, template: "answer", audience: undefined, mode: "revise", text: "演示",
-      problems: outcome === "passed" ? [] : [{ rule: "first", text: "演示" }], answers: [], outcome });
+      problems: outcome === "passed" ? [] : [{ rule: "question", text: "演示" }], answers: [], outcome });
     run(app.db, "update output_checks set ms = ? where id = ?", ms, id);
     return id;
   };

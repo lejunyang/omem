@@ -7,8 +7,7 @@ import { HttpError, json, now, untilAbort } from "../../../core/util.ts";
 import { similarity } from "../../../context/shared/text-quality.ts";
 import { factsProblem } from "../../../kernel/agent/answer/check/calls.ts";
 import { extraFacts } from "../../../kernel/agent/answer/check/facts.ts";
-import type { Problem } from "../../../kernel/agent/answer/check/inspect.ts";
-import type { Verdict } from "../../../kernel/agent/answer/check/judge.ts";
+import type { Problem, Verdict } from "../../../kernel/agent/answer/check/judge.ts";
 import { ANSWER, pickFor, review, type Picked } from "../../../kernel/agent/answer/check/outputs.ts";
 import { addCheck, noteRevised, PAIR_REWRITE, preferCheck, rewrittenCheck, settleCheck } from "../../../kernel/agent/answer/check/store.ts";
 import { getRun, runUser, type RunContext } from "../../../kernel/agent/run/runs.ts";
@@ -29,14 +28,11 @@ export async function checkWriting(ctx: RunContext, show: Rewrite["show"], answe
   // 没过的先记成用了原来那一版，新版真的发出去再改：中途重启也对得上。
   const checkId = addCheck(app, { run_id: id, at, output: ANSWER.output, target: PAIR_REWRITE, template: picked.template.id, audience: picked.audience?.id,
     mode: picked.mode, text: answer, problems, answers, outcome: problems.length ? "original" : "passed" });
-  return problems.length ? { checkId, at, show, result: "running", why: whyLine(problems, answers), problems, picked } : undefined;
+  return problems.length ? { checkId, at, show, result: "running", why: whyLine(answers), problems, picked } : undefined;
 }
 
-/** 给人看的一句：没过的是什么。 */
-const whyLine = (problems: Problem[], answers: Verdict[]) => [
-  ...problems.filter(p => p.rule !== "question").map(p => p.rule === "code" ? `第一句带了 ${p.words!.length} 个代码名` : p.text),
-  ...answers.filter(a => a.failed).map(a => `“${a.ask.replace(/[？?]$/, "")}”没做到`),
-].join("；");
+/** 给人看的一句：没过的是哪几个问题。 */
+const whyLine = (answers: Verdict[]) => answers.filter(a => a.failed).map(a => `“${a.ask.replace(/[？?]$/, "")}”没做到`).join("；");
 
 /** 改好的这一版能不能用，结果记下来。`runId` 是回答那一轮，`ctx` 是重写这一轮；`given` 是另外递给它的材料，空的就是只改写法。
  * 有材料时本来就要补内容，多出来的数字只记不拦：不然检查查出的缺口会跟着一起丢掉。 */

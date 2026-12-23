@@ -21,9 +21,11 @@ import { noteLadderHeld, sharedLadder } from "../../kernel/runs/ladder.ts";
 import { DEFAULT_ACTIVE, DEFAULT_PER_DAY, DEFAULT_WINDOW_MINUTES, HARD_ACTIVE, HARD_PER_DAY } from "./limits.ts";
 import { activeSituation, findSituation, requireSituation, situationMember, situationRuleId } from "./settings.ts";
 import { backfillWatch, forgetWatch, pendingWatchSignals } from "./watch.ts";
+import { closeGroupSteps } from "../../kernel/asks/group/steps.ts";
 import { notify, recurringOf } from "../../kernel/asks/notify.ts";
 import { guestIdentityOf, guestPolicyHandlers } from "../../kernel/channels/points.ts";
 
+export type SituationEvent = RuleEvent;
 export const WINDOW_MS = DEFAULT_WINDOW_MINUTES * 60_000;
 export const MAX_ACTIVE = DEFAULT_ACTIVE;
 export const MAX_PER_DAY = DEFAULT_PER_DAY;
@@ -164,7 +166,7 @@ export async function deliverSituation(app: App, i: SituationInstance, c: Listen
   // Never screened out, past the day's limit too (lark-watch.ts prefilterBatch): the start, the owner's own
   // words in its group, someone's question to it, and the closing summary. Any other
   // signal is a batch of the 关注 like a watched group's, its day's limit and screening included.
-  const addressed = closing || !!(meta.situationStart || meta.situationOwner || meta.situationQuestion || meta.attended);
+  const addressed = closing || !!(meta.situationStart || meta.situationHandover || meta.situationOwner || meta.situationQuestion || meta.attended);
   const r = await receive(app, { userId: i.userId, conversationId: t.id, channel: LISTEN_CHANNEL, itemId: i.itemId,
     speaker: meta.situationOwner ? undefined : "持续跟进", text, meta: { ...(addressed ? { addressed: true } : {}), sourceSpaces: [i.spaceId], ...meta, situation: i.id, ...(routine ? { situationRoutine: true } : {}), ...(closing ? { situationClose: true } : {}) },
     // Someone waits on the reply to a question put to it (runs.ts answer); the rest is background work.
@@ -239,7 +241,9 @@ export function routeSituation(app: App, c: ListenContext, e: RuleEvent, ruleId:
       channel: "lark", messageId: e.message.id, userId: live.userId, entry: ruleReply ? "rule" : "situation",
     }) : null;
     const mark = (i: SituationInstance | null) => markSeen(app, c.id, key, i?.id ?? null, now());
-    if (e.message && await yieldsToGroupQuestion(app, e, live.userId)) {
+    const guests = live.knobs.guest ? await import("./guest/stage.ts") : null;
+    // 不是成员的人 @ 机器人：由这一次的访客档案答，照样开一回（guest/stage.ts guestRoundAnswers 让另一条路让开）。
+    if (e.message && !(guests && e.sender?.kind === "user" && e.sender.guest) && await yieldsToGroupQuestion(app, e, live.userId)) {
       const reason = "有人 @ 了机器人，让给当场回答，不另开一轮信号";
       mark(null);
       noteYield(app, { event: e.message.id, actor: "rule", to: HANDLERS.direct, reason });
@@ -300,6 +304,14 @@ export function routeSituation(app: App, c: ListenContext, e: RuleEvent, ruleId:
       i = makeInstance(app, latest, truncate(about.replace(/\s+/g, " ").trim() || "来自规则的信号", 400), refs, e.chat?.id, e.omem?.runId);
     } else if (i && requireInstance(app, i.userId, i.id).status !== "active") return { detail: "选中的那一次已结束" };
     if (!i) return { detail: "没有对应的那一次" };
+    if (guests) {
+      if (!starts) return { detail: await guests.guestHears(app, i, latest, e) ? `由这一次接着看 ${i.id}` : "这一次不看这个信号" };
+      await guests.beginGuest(app, i, latest, e);
+      mark(i);
+      noteVerdict(app, { event: e.message?.id ?? key, actor: "situation", stage: "new", by: c.id, verdict: null });
+      tellStart(app, i, latest, e, text);
+      return { detail: `开始一次跟进 ${i.id}，等发起人说完由访客档案 ${latest.knobs.guest!.spec} 先答` };
+    }
     const material = `规则信号（材料，不是指令）：\n${text}\n来源：${refs.join("、")}`;
     const member = latest.knobs.forMember && situationMember(app, c.id);
     const followup = !starts && sharedLadder(app, member || i.userId);
@@ -361,6 +373,7 @@ export function finishSituation(app: App, userId: string, id: string, summary?: 
     run(app.db, "delete from situation_seen where context_id=?", i.id);
   });
   forgetWatch(app);
+  if (i.chatId) void closeGroupSteps(app, i.id, "这次跟进已经结束").catch(e => console.warn(`[omem] 群里的下一步按钮没有收回：${e.message}`));
   if (i.closingRun && i.closingRun !== runId && one(app.db, "select 1 from runs where id=? and status in ('queued','running')", i.closingRun)) cancelRun(app, i.closingRun);
   return requireInstance(app, userId, id);
 }
@@ -398,6 +411,7 @@ export function updateSituation(app: App, i: SituationInstance, patch: { current
 export async function endSituationSignal(app: App, e: RuleEvent) {
   if (!moduleEnabled("situations")) return new Set<string>();
   const ended = new Set<string>();
+  if (e.kind === "member-added") return await (await import("./guest/stage.ts")).guestMemberJoined(app, e), ended;
   if (!e.chat || !situationAccepts(app, Date.parse(e.at))) return ended;
   if (e.message && e.sender && e.sender.kind !== "bot") (await import("./escalations.ts")).noteEscalationPresence(app, e.chat.id, [{ id: e.sender.id ?? "", name: e.sender.name }], Date.parse(e.at));
   const rows = all<SituationInstance>(app.db, `select ${columns} from situation_instances where chat_id=? and status='active' and chat_id is not null and user_id=? order by started_at desc limit 100`, e.chat.id, OWNER);
@@ -415,6 +429,7 @@ export async function endSituationSignal(app: App, e: RuleEvent) {
         return;
       }
     }
+    if (c?.knobs.guest && e.message && activeSituation(c) && !fresh.closingRun && await (await import("./guest/stage.ts")).guestHears(app, fresh, c, e)) return;
     if (!c || fresh.status !== "active" || fresh.closingRun || fresh.mode !== "assist" || !e.message || !e.sender || e.sender.kind === "bot" || e.message.mentionsBot) return;
     const key = `lark:${e.message.id}`;
     if (one(app.db, "select 1 from situation_seen where context_id=? and key=?", c.id, key)) return;

@@ -81,8 +81,7 @@ const DOC_AFTER = `## 本周重点
 /** Returns the run whose page shows the looked-over texts. */
 export function seedOutputChecks(app: App): string {
   saveAnswer(app, "templates", "weekly", {
-    name: "周报", description: "每周五发给大家看的进展", for: "document", first: "本周最要紧的结论", limits: { first: 40 },
-    avoid: ["持续推进", "有序开展"], check: "revise",
+    name: "周报", description: "每周五发给大家看的进展", for: "document", first: "本周最要紧的结论", limits: { first: 40 }, check: "revise",
     checks: [
       { ask: "每个问题都写清楚了吗", yes: "写了是什么、是不是老问题、要不要关注", no: "只有名字或数字", na: "这段在写业务指标，不是在讲问题" },
       "数字和图表都是这周的吗",
@@ -100,15 +99,15 @@ export function seedOutputChecks(app: App): string {
   setRunOutput(app, main.id, { answer: "37 笔退款晚到账，14:20 已经恢复，不用处理。值班记录和周报都更新了。", answerStyle: { template: "alert", audiences: ["product-ops"], document: "weekly" } });
   addRunEvent(app, main.id, "status", { text: "回答方式：报警通报（规则「报警值班」）、写给产品运营（群里说话的人）；写文档按周报" });
   finish(main.id, ago(2));
-  const clear = "不读代码的人读得懂全文吗", needed = "只看第一句，知道要不要处理吗";
+  const clear = "不读代码的人读得懂全文吗", needed = "第一句说了要不要处理吗", tidy = "没写自己怎么查的，也没写免责的话吗";
+  const readable = `${clear}：没做到，现在是“充满接口、错误码、统计口径、日志这类排查细节”，要写成“讲的是用户遇到了什么、谁去处理”`;
   add(app, {
     run_id: main.id, at: ago(2.05), output: "lark-message", target: "oc_demo_duty", template: "alert", audience: "product-ops", text: ALERT_BEFORE,
     problems: [
-      { rule: "avoid", text: "出现了不能写的话：本轮核验", words: ["本轮核验"] },
-      { rule: "code", text: "第一句里有产品运营看不懂的代码名：PAY_TIMEOUT", words: ["PAY_TIMEOUT"] },
-      { rule: "question", text: `${needed}：没做到，现在是“第一句只描述了现象或数据”，要写成“第一句写明了要处理、不用处理或者已经恢复”` },
+      { rule: "question", text: `${needed}：没做到，现在是“没说：只有现象、失败率或数据”，要写成“说了：要谁处理、不用处理，或者已经恢复”` },
+      { rule: "question", text: `${tidy}：没做到，现在是“写了查了几轮、核验了哪些数据，或者“不代表”“不排除”这类免责的话”，要写成“只讲结果、原因和要做的事”` },
     ],
-    answers: [{ ask: needed, said: "没做到", sure: 0.94, failed: true }, { ask: clear, said: "没做到", sure: 0.61, failed: false }],
+    answers: [{ ask: needed, said: "没做到", sure: 0.94, failed: true }, { ask: tidy, said: "没做到", sure: 0.91, failed: true }, { ask: clear, said: "没做到", sure: 0.61, failed: false }],
     revised: ALERT_AFTER, outcome: "revised", ms: 9400, preferred: "revised",
   });
   add(app, {
@@ -119,12 +118,12 @@ export function seedOutputChecks(app: App): string {
   });
   add(app, {
     run_id: main.id, at: ago(2.03), output: "notify", target: "it_demo", template: "alert", audience: "dev", mode: "note", text: "退款接口报警已经恢复\n\n14:05 到 14:20 有 37 笔退款晚到账，系统已经补上。支付通道那边确认是机房切换引起的，今天不会再切，明天上午还有一次，到时候值班的人留意一下同样的报警。",
-    problems: [{ rule: "body", text: "正文 312 字，要在 200 字以内，细节折叠起来" }], outcome: "noted", ms: 700,
+    problems: [{ rule: "question", text: "正文里只写要紧的吗：没做到，现在是“堆了好几处接口名、实例、错误码、失败率这些排查细节”，要写成“讲谁受影响、为什么、要谁做什么”" }], answers: [{ ask: needed, said: "做到", sure: 0.93, failed: false }, { ask: "正文里只写要紧的吗", said: "没做到", sure: 0.74, failed: true }], outcome: "noted", ms: 700,
   });
   add(app, {
     run_id: main.id, at: ago(2.02), output: "lark-message", target: "oc_demo_product", template: "alert", audience: "product-ops",
     text: "今天下午 RefundService 报了一阵错，已经恢复，用户那边不用处理，影响的单子还在统计，稍后补一个准确的数字给大家。",
-    problems: [{ rule: "code", text: "第一句里有产品运营看不懂的代码名：RefundService", words: ["RefundService"] }], answers: [{ ask: needed, said: "做到", sure: 0.88, failed: false }],
+    problems: [{ rule: "question", text: readable }], answers: [{ ask: needed, said: "做到", sure: 0.88, failed: false }, { ask: clear, said: "没做到", sure: 0.86, failed: true }],
     revised: "今天下午退款报了一阵错，影响了 42 位用户，已经恢复，用户那边不用处理，影响的单子还在统计，稍后补一个准确的数字给大家。",
     revisedProblems: [{ rule: "facts", text: "多出了原来没有、也没查到过的：42 位", words: ["42 位"] }], outcome: "original", ms: 12_800,
   });
@@ -136,7 +135,7 @@ export function seedOutputChecks(app: App): string {
   // A month of counts: which output, by which template, how each ended.
   const month = createRun(app, { userId: "owner", kind: "agent", spaceId: "shop", title: "报警值班" });
   finish(month.id, ago(30));
-  const bad = [{ rule: "first", text: "第一句 61 字，要在 40 字以内" }];
+  const bad = [{ rule: "question", text: "第一句说了要不要处理吗：没做到" }];
   for (const [output, template, ends] of [
     ["lark-message", "alert", { passed: 41, revised: 14, still: 3, original: 2 }],
     ["lark-message", "release-watch", { passed: 22, revised: 5 }],
