@@ -223,7 +223,7 @@ it("下一步按钮贴在群里：成员都能点，按点的人的身份做，�
   await say(5, "小林", "我来看");
   const main = one<{ id: string }>(app.db, "select id from runs where lane=? and kind='ask' order by rowid desc limit 1", round().conversationId)!;
   const ctx = { app, userId: "owner", actor: "agent" as const, role: "assistant" as const, runId: main.id, spaceId: "personal", spaces: null, tools: null };
-  const reply = await callTool(ctx, "suggest_next", { options: [{ label: "查配额记录", message: "查编号 1001 最近的配额记录" }, "拟转派说明"] });
+  const reply = await callTool(ctx, "suggest_next", { options: [{ label: "查配额记录", message: "查编号 1001 最近的配额记录" }, "拟转派说明", "看最近三天的报错"] });
   expect(reply.isError, reply.text).toBe(false);
   expect(reply.text).toContain("群里的 omem 成员都能点");
   registerLarkAsks(app, () => "ou_owner");
@@ -246,11 +246,16 @@ it("下一步按钮贴在群里：成员都能点，按点的人的身份做，�
   expect(said(turn.lane)[0]).toMatchObject({ text: expect.stringContaining("查编号 1001 最近的配额记录"), meta: { userId: "member", externalId: message_id } });
   expect(JSON.parse(one<{ input: string }>(app.db, "select input from runs where id=?", turn.id)!.input)).toMatchObject({ postAnswer: true });
   expect((await click("ou_member", 0)).toast).toMatchObject({ type: "error", content: expect.stringContaining("已经点过") });
+  // 同一张卡上另一位成员点别的一步，另起他自己的一轮。
+  createUser(app, { id: "other", name: "小王" });
+  linkIdentity(app, "other", "lark", "ou_other");
+  expect((await click("ou_other", 1)).toast).toMatchObject({ type: "success" });
+  expect(inGroup().map(x => x.user_id)).toEqual(["member", "other"]);
   // 网页上别的成员点不了；跟进结束后剩下的按钮也不再能点。
-  await expect(answerAsk(app, ask.id, { choice: 1, by: "member" })).rejects.toThrow("只有这个群里");
+  await expect(answerAsk(app, ask.id, { choice: 2, by: "member" })).rejects.toThrow("只有这个群里");
   finishSituation(app, "owner", round().id, "处理完了");
   await vi.waitFor(() => expect(one<{ status: string }>(app.db, "select status from asks where id=?", ask.id)!.status).toBe("cancelled"));
-  expect(inGroup()).toHaveLength(1);
+  expect(inGroup()).toHaveLength(2);
   // 结束后还有学习那一步在排，等它排完再收。
   await new Promise(r => setTimeout(r, 300));
 });
