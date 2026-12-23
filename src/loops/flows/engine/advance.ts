@@ -31,6 +31,7 @@ import { scheduleStageRetry, resumeBlockedNow, escalateStage } from "./retry.ts"
 import { stageAI, stageItemStart, stopStageRun, deadlineAt, start, waitStage } from "./execution.ts";
 import { flowView } from "./view.ts";
 import { getSpace } from "../../../core/spaces.ts";
+import { isOwner } from "../../../kernel/identity/permissions.ts";
 import { tierNames } from "../team/hints.ts";
 
 export const loadItemListeners = () => import("../../intake/listen-items.ts");
@@ -516,6 +517,6 @@ export async function stopFlowNow(app: App, id: string, userId: string, reconcil
 export function proposeFlow(app: App, raw: string, by: FlowActor & { userId: string }, inline?: {itemId: string; startedAt: string}) {
   const f = parseFlowForSave(app, raw), space = f.space ? getSpace(app, f.space) : null, names = tierNames(app, f);
   const to = hasRunner(f) ? "owner" : by.userId;
-  return createAsk(app, { runId: by.runId ?? null, userId: to, question: `${inline ? `这次的「${f.name}」已走完，要存成以后可复用的模板吗？` : `启用流程「${f.name}」吗？`}\n${space ? `归「${space.name}」${to !== by.userId ? `，${displayName(app, by.userId)}提交的，有交给插件执行的阶段，要你批准` : ""}。\n` : ""}${describeFlow(f)}\n${f.stages.map((s) => { const w = describeStage(s, personLabel(app, true, f.space)); return `- ${s.name}：${w.carrier}；${w.gate}，${w.done}${w.when ? `；${w.when}` : ""}${[w.ai, w.time, w.budget].filter(Boolean).map((v) => `；${v}`).join("")}${s.tiers ? `；只有${s.tiers.map((t) => names.get(t) ?? t).join("、")}才有` : ""}`; }).join("\n")}`,
+  return createAsk(app, { runId: by.runId ?? null, userId: to, question: `${inline ? `这次的「${f.name}」已走完，要存成以后可复用的模板吗？` : `启用流程「${f.name}」吗？`}\n${space ? `归「${space.name}」${to !== by.userId ? `，${displayName(app, by.userId)}提交的，有交给插件执行的阶段，要你批准` : ""}。\n` : ""}${describeFlow(f)}\n${f.stages.map((s) => { const w = describeStage(s, personLabel(app, isOwner(app, to), f.space)); return `- ${s.name}：${w.carrier}；${w.gate}，${w.done}${w.when ? `；${w.when}` : ""}${[w.ai, w.time, w.budget].filter(Boolean).map((v) => `；${v}`).join("")}${s.tiers ? `；只有${s.tiers.map((t) => names.get(t) ?? t).join("、")}才有` : ""}`; }).join("\n")}`,
     options: [{ label: inline ? "存成模板" : "启用" }, { label: "不用" }], allowText: false, context: { handler: "flow-save", raw, by: by.userId, ...(inline ? { itemId: inline.itemId, inlineStartedAt: inline.startedAt } : {}) } });
 }
