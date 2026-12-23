@@ -39,6 +39,8 @@ export type BackupState = {
   problem?: string;
   /** The device did not answer at the last look. */
   away?: boolean;
+  /** The device's database was newer than this omem at the last pull that finished: what that left out. */
+  behind?: string;
   /** When the owner was last told it is not getting through. */
   toldAt?: string;
   /** Since when it has not been getting through (the first look that failed after the last good pull). */
@@ -117,7 +119,7 @@ export function setBackupPullerForTests(fn: Puller | null) {
 }
 
 /** What the pull said it brought, in a line. */
-const summarize = (output: string) => output.split("\n").map((l) => l.trim()).filter((l) => /新增 \d|合并完成|知识库冲突/.test(l)).slice(-12).map((l) => l.replace(/\s+/g, " ")).join("；").slice(0, 600);
+const summarize = (output: string) => output.split("\n").map((l) => l.trim()).filter((l) => /新增 \d|合并完成|知识库冲突|这次没带上/.test(l)).slice(-12).map((l) => l.replace(/\s+/g, " ")).join("；").slice(0, 600);
 
 const STALE_MS = 3 * 86400_000;
 
@@ -162,8 +164,9 @@ export async function runBackup(app: App, peer: string, opts: { probeMs?: number
       if (fresh) console.log(`[omem] 备份 ${peer}：${fresh}`);
       r = await puller(app, b);
     } catch (e) { r = { ok: false, output: `备份库打不开或挪不开：${(e as Error).message}` }; }
+    const behind = r.output.split("\n").find((l) => l.includes("这次没带上"))?.trim();
     const s: BackupState = r.ok
-      ? { okAt: now(), summary: [fresh, summarize(r.output) || "没有新内容"].filter(Boolean).join("；"), ms: Date.now() - started, triedAt: now() }
+      ? { ...(behind ? { behind } : {}), okAt: now(), summary: [fresh, summarize(r.output) || "没有新内容"].filter(Boolean).join("；"), ms: Date.now() - started, triedAt: now() }
       : { ...prev, triedAt: now(), away: false, problem: r.output.split("\n").filter(Boolean).slice(-3).join(" / ").slice(0, 400) || "拉取没有成功", failingSince: prev.failingSince ?? now(), fails: (prev.fails ?? 0) + 1 };
     if (r.ok) console.log(`[omem] 备份 ${peer} → ${b.to}：${s.summary}（${Math.round((s.ms ?? 0) / 1000)} 秒）`);
     else {
@@ -171,6 +174,8 @@ export async function runBackup(app: App, peer: string, opts: { probeMs?: number
       console.warn(`[omem] 备份 ${peer} 没有成功：${s.problem}`);
     }
     save(app, peer, r.ok ? s : tellIfFailing(app, b, s));
+    // Said once, when it starts: every pull until this device is updated would say the same.
+    if (r.ok && behind && !prev.behind) notifyHost(app, { title: `${peer} 的备份不全：这台的 omem 该更新了`, body: `${behind}。更新并重启后，下一次备份会补上新加的表。`, link: "#/settings?tab=peers" });
     if (r.ok && fresh) notifyHost(app, { title: `${peer} 的备份重新拉了一份`, body: `${fresh}。备份目录：${b.to}。确认新的没问题后，旧的那份可以删掉腾空间。`, link: "#/settings?tab=peers" });
     return { ...s, ran: true };
   } catch (e) {

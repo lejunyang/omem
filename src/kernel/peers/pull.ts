@@ -20,7 +20,8 @@ import { refTables } from "../../context/sources/links/duplicates.ts";
 import { catalogChanged } from "../../context/sources/catalog.ts";
 import { syncWiki } from "../../context/wiki/store.ts";
 import { App } from "../../core/app.ts";
-import { all, one, openDb, run, tx, sqliteRun, sqliteExec, requireSqlite, type Db } from "../../core/db.ts";
+import { all, one, openDb, run, SCHEMA_VERSION, tx, sqliteRun, sqliteExec, requireSqlite, type Db } from "../../core/db.ts";
+import { sqliteFileVersion } from "../db/sqlite-file.ts";
 import { commitLibrary, git } from "../../core/git.ts";
 import { listSpaces } from "../../core/spaces.ts";
 import { columns, copyForMerge, dropSyncTriggers, mergeEntryRevocations, pauseImportedLongTasks, prepareData, pullTables, RANGE_COLUMNS, rewriteLibrary, type Row } from "./pull-data.ts";
@@ -280,10 +281,15 @@ export const knownBySyncKey = (table: string) => ` and (x.sync_key = '' or not e
 
 /** Pulling packs and merges SQLite files; a PostgreSQL deployment uses the database's own backups and replicas. */
 export const PULL_SQLITE_ONLY = "设备间拉取（按 SQLite 文件打包、合并）";
+/** 对方的库比这台的程序新：合并只取两边都有的表和列，少了什么要说出来。 */
+export const newerThanHere = (version: number) => version > SCHEMA_VERSION
+  ? `对方的库是第 ${version} 版，这台的 omem 只到第 ${SCHEMA_VERSION} 版：新加的表和列这次没带上，先更新这台再拉` : "";
 export function mergeLibrary(app: App, fetched: Fetched | string, opts: { dryRun?: boolean; log?: (s: string) => void; preferRemote?: boolean } = {}): MergeReport {
   requireSqlite(app.db, PULL_SQLITE_ONLY);
   const log = opts.log ?? (() => {});
   const dir = typeof fetched === "string" ? fetched : fetched.dbDir;
+  const newer = newerThanHere(sqliteFileVersion(join(dir, "omem.db")));
+  if (newer) log(newer);
   const databasePath = copyForMerge(dir);
   if (typeof fetched !== "string") narrow(fetched);
   const files = typeof fetched === "string" ? join(dir, "files") : fetched.filesDir;
