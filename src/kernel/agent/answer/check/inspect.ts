@@ -42,12 +42,13 @@ function withoutFold(text: string, shape: Shape) {
 }
 
 const heading = (line: string) => /^\s*#{1,6}\s/.test(line);
-/** 第一句：标题行不算，开头 @ 的人不算。 */
+/** 一行里的正文：去掉列表符号、加粗和开头 @ 的人；只 @ 了人的是空的。 */
+const said = (line: string) => line
+  .replace(/^\s*(?:#{1,6}\s+|>\s*|[-*+]\s+|\d+(?:[.)]\s+|、))+/, "").replace(/\*/g, "")
+  .replace(/^\s*(?:@[^\s@，,：:。]{1,30}(?:[\s，,：:]+|$))+/, "").trim();
+/** 第一句：标题行不算，只 @ 了人的那一行不算。 */
 function firstSentence(body: string) {
-  const lines = body.split("\n").filter(line => line.trim());
-  const line = (lines.find(l => !heading(l)) ?? lines[0] ?? "")
-    .replace(/^\s*(?:#{1,6}\s+|>\s*|[-*+]\s+|\d+(?:[.)]\s+|、))+/, "").replace(/\*/g, "")
-    .replace(/^\s*(?:@[^\s@，,：:。]{1,30}[\s，,：:]+)+/, "").trim();
+  const lines = body.split("\n").filter(said), line = said(lines.find(l => !heading(l)) ?? lines[0] ?? "");
   return /^.*?(?:[。！？!?]|\.(?=\s|$)|$)/.exec(line)![0].trim();
 }
 
