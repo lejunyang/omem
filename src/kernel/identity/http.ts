@@ -13,7 +13,7 @@ import { findSpace } from "../../core/spaces.ts";
 import { HttpError, now } from "../../core/util.ts";
 import { accessibleSpaces, addMember, createUser, emailHolder, findUser, getUser, identitiesOf, listUsers, ownTokens, OWNER, removeMember, revokeOwnToken, setUserRole, unlinkIdentity, updateUser, userForToken } from "../../core/users.ts";
 import { AUDIT_GROUPS, auditRows } from "./audit-view.ts";
-import { audit, auditLog, can, deleteRole, findRole, GLOBAL_PERMS, listRoles, requirePerm, saveRole, SPACE_PERMS } from "./permissions.ts";
+import { audit, auditLog, can, deleteRole, findRole, GLOBAL_PERMS, listRoles, PERM_HINTS, requirePerm, saveRole, SPACE_PERMS } from "./permissions.ts";
 import { connectionsOf, connectWithCredentials, disconnect, scopesToKeep, setChatCapture, setFeatureOff } from "./connections/connections.ts";
 import { appView, setAppConfig } from "./login/apps.ts";
 import { listWatches, removeWatch, syncWatches } from "../modules/plugins/catalog/platforms.ts";
@@ -647,7 +647,7 @@ export function registerAuthRoutes(server: FastifyInstance, app: App, who: (req:
     return { ok: true };
   });
 
-  server.get("/api/access/roles", async () => ({ roles: listRoles(app), global: GLOBAL_PERMS, space: SPACE_PERMS }));
+  server.get("/api/access/roles", async () => ({ roles: listRoles(app), global: GLOBAL_PERMS, space: SPACE_PERMS, hints: PERM_HINTS }));
   // Bound transport bytes, not the number of grants: saveRole accepts only the finite set of
   // declared keys for this scope. A growing module catalog must not make an ordinary role unsavable.
   const roleRequest = { bodyLimit: 128 * 1024 };

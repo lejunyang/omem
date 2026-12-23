@@ -5,7 +5,7 @@ import { renderToString } from "vue/server-renderer";
 import { createMemoryHistory, createRouter } from "vue-router";
 import { followMe, type Me } from "../../web/src/lib/caps.ts";
 import { useUsage, type Usage } from "../../web/src/modules/insights/lib/usage.ts";
-import { describeCapability } from "../../web/src/modules/members/lib/capability-areas.ts";
+import type { Capability, RoleBook } from "../../web/src/modules/members/lib/capability-areas.ts";
 import RoleCapabilities from "../../web/src/modules/members/components/RoleCapabilities.vue";
 
 const grant = "insights.all.view";
@@ -82,22 +82,28 @@ it.each(["forbidden", "canViewAll"])("falls back to self on server denial (%s)",
   expect(page.calls.map(c => c.url)).toEqual(["/api/insights/usage?scope=all", "/api/insights/usage?scope=self"]);
 });
 
-it("renders every role checkbox, with assistant defaults and individual settings outside the choices", async () => {
-  const catalog = [...Array.from({ length: 63 }, (_, i) => "work.test" + i), grant, "listen.own", "skills.own"].map(key =>
-    describeCapability({ key, name: key, description: "", area: key.split(".")[0], scope: "global", action: "view",
-      presets: [], assignment: key.endsWith(".own") ? "member-assist" : "role", explicitOnly: key === grant }));
+it("renders every role checkbox once, locks what is already given, and keeps explanations out of the page", async () => {
+  const cap = (key: string, extra: Partial<Capability> = {}): Capability => ({ key, name: key, description: "一段说明", area: key.slice(0, key.lastIndexOf(".")), scope: "global", action: "view",
+    presets: [], assignment: key.endsWith(".own") ? "member-assist" : "role", explicitOnly: key === grant, ...extra });
+  const catalog = [...Array.from({ length: 63 }, (_, i) => cap("work.test" + i)), cap(grant), cap("runs.view", { includedIn: ["runs.read.all"] }),
+    cap("settings.ai.view", { name: "看AI设置" }), cap("settings.ai.edit", { name: "改AI设置", action: "edit" }), cap("listen.own"), cap("skills.own")];
+  const book: RoleBook = { roles: [], global: { "runs.read.all": "管所有人的运行" }, space: {}, hints: { global: { "runs.read.all": "看和操作" }, space: {} } };
   const router = createRouter({ history: createMemoryHistory(), routes: [{ path: "/settings", component: RoleCapabilities }] });
   await router.push("/settings");
   const app = createSSRApp({ render: () => h(RoleCapabilities, {
-    catalog, modelValue: ["listen.own", grant], scope: "global", defaults: { listen: false, skills: true },
+    catalog, book, modelValue: ["listen.own", grant, "runs.read.all"], scope: "global", defaults: { listen: false, skills: true },
     users: [{ id: "member", name: "小夏", status: "active", role: "member" }],
   }) }).use(router);
   const html = await renderToString(app);
-  expect(html.match(/role="checkbox"/g)).toHaveLength(64);
-  expect(html.match(/aria-checked="true"/g)).toHaveLength(1);
-  expect(html).toContain("需明确授予");
-  expect(html).toContain("观察自己的群 · 默认关");
-  expect(html).toContain("建自己的技能 · 默认开");
-  expect(html).toContain("为成员单独设置");
+  expect(html.match(/role="checkbox"/g)).toHaveLength(68);
+  // The two chosen, and the one the wider permission brings along: ticked, and out of reach.
+  expect(html.match(/aria-checked="true"/g)).toHaveLength(3);
+  expect(html.match(/aria-disabled="true"/g)).toHaveLength(1);
+  // An explanation is in the (i)'s label and its tooltip, never a paragraph on the page.
+  expect(html).not.toContain("一段说明</");
+  expect(html).toContain('aria-label="说明：一段说明');
+  expect(html).toMatch(/观察自己的群|listen\.own/);
+  expect(html).toContain("默认关");
+  expect(html).toContain("给某个人单独设");
   expect(html).toContain("/settings?card=member-assist");
 });

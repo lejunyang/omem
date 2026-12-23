@@ -1,8 +1,8 @@
 <script setup lang="ts">
-import { groupCapabilities, isAssist, type Capability } from "../lib/capability-areas";
-import { bilingual as t } from "../../../lib/bilingual";
+import { builtinIds, groupPoints, isAssist, memberPoints, pointTip, type Capability, type Point, type RoleBook } from "../lib/capability-areas";
 import { computed, onBeforeUnmount, ref, watch } from "vue";
 import { get, put } from "../../../api";
+import HelpTip from "../../../ui/HelpTip.vue";
 import Icon from "../../../ui/Icon.vue";
 import SideSheet from "../../../ui/SideSheet.vue";
 import Skeleton from "../../../ui/Skeleton.vue";
@@ -15,7 +15,8 @@ import { state, toast } from "../../../store";
  * What one member may do (src/kernel/identity/capabilities.ts, docs/v2/kernel/multi-user.md “成员能力”): the preset on
  * top, then every capability by area with where it comes from, and a three-way choice — follow the
  * preset, allow, or not. A space-scoped one opens to the spaces the member can read, each with its own
- * choice. Changes stay here until 保存 sends the whole set (`PUT /api/members/:id/capabilities`).
+ * choice. What only a role can give (写知识页、交办编码) stands among them, read-only, so the sheet shows
+ * everything the person can do. Changes stay here until 保存 sends the whole set (`PUT /api/members/:id/capabilities`).
  */
 
 export type MemberCapsData = {
@@ -23,13 +24,12 @@ export type MemberCapsData = {
   overrides: { capability: string; scope_kind: "global" | "space"; scope_id: string; effect: "allow" | "deny" }[];
   effective: Record<string, string | null | Record<string, string>>;
 };
-type Role = { id: string; name: string; description: string; scope: string };
 type Choice = "inherit" | "allow" | "deny";
 
 const props = defineProps<{
   user: { id: string; name: string; role: string; spaces: { space: string; name: string; role: string }[] };
   catalog: Capability[];
-  roles: Role[];
+  book: RoleBook;
   /** The owner may give any preset; someone else with 管理成员权限 only the ones without management. */
   owner: boolean;
 }>();
@@ -62,15 +62,28 @@ void load();
 
 // ---- the preset ---------------------------------------------------------------------------------
 const presets = computed(() =>
-  props.roles
+  props.book.roles
     .filter((r) => r.scope === "global" && r.id !== "owner" && (props.owner || ["member", "viewer", "observer"].includes(r.id) || r.id === data.value?.preset))
     .map((r) => ({ value: r.id, label: r.name, hint: r.description })),
 );
-const roleName = (id: string) => props.roles.find((r) => r.id === id)?.name ?? id;
-const presetHint = computed(() => props.roles.find((r) => r.id === preset.value)?.description ?? "");
+const roleName = (id: string) => props.book.roles.find((r) => r.id === id)?.name ?? id;
+const presetHint = computed(() => props.book.roles.find((r) => r.id === preset.value)?.description ?? "");
 
 // ---- the capabilities, by area -------------------------------------------------------------------
-const groups = computed(() => groupCapabilities(props.catalog));
+const points = computed(() => memberPoints(props.catalog, props.book));
+const groups = computed(() => groupPoints(points.value).map((g) => ({ ...g, rows: g.points.map((p) => ({ p, c: p.cap })) })));
+const builtin = computed(() => builtinIds(props.book));
+/** A permission only roles give: from the (new) preset, or from the roles in some of their spaces. */
+function fromRole(p: Point): { on: boolean; text: string } {
+  const none = { on: false, text: "" };
+  const of = (id: string) => props.book.roles.find((r) => r.id === id)?.permissions ?? [];
+  // The read-only observer's space roles stop at reading (src/kernel/identity/permissions.ts `can`).
+  if (preset.value === "observer" && !["space.read", "tools.external"].includes(p.perm!)) return none;
+  if (p.scope === "global") return of(preset.value).includes(p.perm!) ? { on: true, text: "预设带的" } : none;
+  if (of(preset.value).includes(`${p.perm}@*`)) return { on: true, text: "预设带的，所有空间" };
+  const n = props.user.spaces.filter((s) => !s.space.startsWith("personal") && of(s.role === "owner" ? "manager" : s.role).includes(p.perm!)).length;
+  return n ? { on: true, text: `${n} 个空间的角色带的` } : none;
+}
 
 /** The spaces the member can read: their memberships, and any space a capability reaches or an override names. */
 const spaces = computed(() => {
@@ -90,12 +103,12 @@ function setChoice(cap: string, space: string, v: Choice) {
   draft.value = next;
 }
 const OPTIONS: { value: Choice; label: string }[] = [{ value: "inherit", label: "跟预设" }, { value: "allow", label: "允许" }, { value: "deny", label: "不给" }];
-const ASSIST_OPTIONS: { value: Choice; label: string }[] = [{ value: "inherit", label: t("跟默认", "Default") }, ...OPTIONS.slice(1)];
+const ASSIST_OPTIONS: { value: Choice; label: string }[] = [{ value: "inherit", label: "跟默认" }, ...OPTIONS.slice(1)];
 const SPACE_OPTIONS: { value: Choice; label: string }[] = [{ value: "inherit", label: "跟上面" }, { value: "allow", label: "允许" }, { value: "deny", label: "不给" }];
 
 /** Where a capability comes from when nothing is set on it: the (new) preset, a space role, or nothing. */
 function inherited(c: Capability, space?: string): { on: boolean; from: string } {
-  if (isAssist(c)) return { on: c.presets.includes(preset.value), from: t("助手默认", "Assistant default") };
+  if (isAssist(c)) return { on: c.presets.includes(preset.value), from: "助手默认" };
   if (c.presets.includes(preset.value)) return { on: true, from: "预设带的" };
   const eff = data.value?.effective[c.key];
   const viaRole = eff && typeof eff === "object" ? (space ? eff[space] === "spaceRole" : Object.values(eff).includes("spaceRole")) : eff === "spaceRole";
@@ -197,16 +210,23 @@ watch(() => props.user.id, () => { data.value = null; saving.value = false; save
           <UiSelect v-model="preset" size="sm" width="200px" :aria-label="`${user.name}的预设`" :options="presets" />
         </div>
         <p v-if="presetHint" class="mc-preset-hint">{{ presetHint }}</p>
+        <p class="mc-preset-hint">写着“随角色”的，换预设或改他在空间里的角色才会变。</p>
       </section>
 
-      <section v-for="g in groups" :key="g.label" class="mc-group" :aria-label="g.label">
+      <section v-for="g in groups" :key="g.id" class="mc-group" :aria-label="g.label">
         <h3 class="mc-area">{{ g.label }}</h3>
-        <div v-for="c in g.caps" :key="c.key" class="mc-cap" :class="{ open: openCaps.has(c.key) }">
+        <template v-for="{ p, c } in g.rows" :key="p.key">
+        <div v-if="!c" class="mc-cap mc-row">
+          <div class="mc-line">
+            <HelpTip class="mc-name" :text="pointTip(p, points, builtin)">{{ p.name }}</HelpTip>
+            <span class="mc-state" :class="{ on: fromRole(p).on }"><i aria-hidden="true" />{{ fromRole(p).on ? "有" : "没有" }}<template v-if="fromRole(p).text"> · {{ fromRole(p).text }}</template></span>
+          </div>
+          <span class="mc-pick mc-fixed">随角色</span>
+        </div>
+        <div v-else class="mc-cap" :class="{ open: openCaps.has(c.key) }">
           <div class="mc-row">
-            <div class="mc-what">
               <div class="mc-line">
-                <span class="mc-name">{{ c.name }}</span>
-                <span v-if="c.explicitOnly" class="badge">{{ t("需明确授予", "Explicit grant") }}</span>
+                <HelpTip class="mc-name" :text="pointTip(p, points, builtin)">{{ c.name }}</HelpTip>
                 <span class="mc-state" :class="{ on: stateOf(c).on, set: choice(c.key) !== 'inherit' }"><i aria-hidden="true" />{{ stateOf(c).label ?? (stateOf(c).on ? "有" : "没有") }}<template v-if="stateOf(c).text"> · {{ stateOf(c).text }}</template></span>
                 <button
                   v-if="c.scope === 'space' && spaces.length"
@@ -220,8 +240,6 @@ watch(() => props.user.id, () => { data.value = null; saving.value = false; save
                   {{ spaceSet(c.key) ? `${spaceSet(c.key)} 个空间另设` : "按空间" }}<Icon name="down" :size="12" class="mc-chev" />
                 </button>
               </div>
-              <div class="mc-desc">{{ c.description }}</div>
-            </div>
             <UiSegmented v-if="owner || !isAssist(c)" class="mc-pick" :model-value="choice(c.key)" size="sm" :aria-label="c.scope === 'space' ? `${c.name}：所有空间` : c.name" :options="isAssist(c) ? ASSIST_OPTIONS : OPTIONS" @change="(v) => setChoice(c.key, '', v)" />
           </div>
           <div v-if="c.scope === 'space' && openCaps.has(c.key)" :id="`mc-sp-${c.key}`" class="mc-space-list">
@@ -232,6 +250,7 @@ watch(() => props.user.id, () => { data.value = null; saving.value = false; save
             </div>
           </div>
         </div>
+        </template>
       </section>
     </template>
 

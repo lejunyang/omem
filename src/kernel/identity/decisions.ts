@@ -16,7 +16,7 @@ export type Decision =
   | { action: "code.delegate"; ownerId: string; spaces: string[]; repos?: string[]; limited?: { capability: Capability; repo: string } }
   | { action: "flow.gate-override"; itemId: string }
   | { action: "space.manage"; spaceId: string }
-  | { action: "agents.manage" | "settings.manage" | "users.manage" | "peers.manage" }
+  | { action: "agents.manage" | "settings.manage" | "users.manage" }
   /** Whoever currently holds a capability, on this space or globally. The provider still limits which objects they see. */
   | { action: "capability"; capability: Capability; spaceId: string | null }
   /** Whoever leads this shared line now: its 主人 and its 代理负责人. */

@@ -69,7 +69,7 @@ export const flowsModule: ModuleManifest = {
   ],
   requires: ["items"],
   capabilities: {
-    "flows.edit": ["space", "改流程", "新建、修改和删除归这个空间的流程，去掉事项上团队定死的阶段；通用流程仍只有主人能改", { observerDefault: false, legacySpacePermission: "space.manage", denyOnMirror: true }],
+    "flows.edit": ["space", "改流程", "新建、改和删归这个空间的流程，去掉事项上团队定死的阶段。通用流程只有主人能改。", { observerDefault: false, legacySpacePermission: "space.manage", denyOnMirror: true }],
   },
   adopts: { roles: ["flow-reconcile"], runKinds: ["flow-stage", "flow-runner", "flow-reconcile", "flow-blocker-check", "flow-review"] },
   roles: [{ name: "flow-reconcile", file: new URL("./roles/flow-reconcile.md", import.meta.url), group: "work" }],
