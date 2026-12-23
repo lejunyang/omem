@@ -74,7 +74,7 @@ export function chatTypes(app: App, userId: string, features: string[]) {
 }
 
 /** What is saved beside chats: granted, and not turned off here (all three are on until they turn them off). */
-function otherKinds(app: App, userId: string, features: string[]) {
+export function otherKinds(app: App, userId: string, features: string[]) {
   const on = findUser(app, userId)?.settings.larkCapture ?? {};
   return features.filter((f) => (f === "calendar" && on.calendar !== false) || (f === "minutes" && on.minutes !== false) || (f === "docs" && docCaptureOf(app, userId).on));
 }

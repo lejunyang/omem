@@ -9,7 +9,7 @@ import { chatContextOf, setChatSettings, type ChatSettings } from "../../../../k
 import { larkActing, larkCli } from "../lark-cli.ts";
 import { larkConfig, type LarkConfig } from "../module/config.ts";
 import { findUser, personalSpaceId } from "../../../../core/users.ts";
-import { captureBook, captureSettings, noteNotKept, refused, saveCaptureSetting, type CaptureFacts, type CaptureScope, type Decided } from "../../../../kernel/identity/capture/rules.ts";
+import { captureBook, captureSettings, kindScope, noteNotKept, refused, saveCaptureSetting, type CaptureFacts, type CaptureScope, type Decided } from "../../../../kernel/identity/capture/rules.ts";
 import { extensions } from "../../../../kernel/modules/extension-points.ts";
 import { workSpans } from "../../../../kernel/runs/work-hours.ts";
 import { hostAccount } from "../../../../kernel/identity/space-jobs.ts";
@@ -143,8 +143,7 @@ export function chatCapture(app: App, userId: string) {
     const fixed: Decided<CapturePolicy> | null = chat.kind === "own-bot" ? { value: "skip", by: "default" }
       : subscribed.has(chat.chatId) && !book.settings.get(chat.chatId)?.collect ? { value: "ingest", by: "setting" } : null;
     const collect = (more: Partial<CaptureFacts>) => fixed ?? book.collect({ ...facts, ...more }, fallback);
-    // Default ranges are what happens anyway: the owner's groups are judged for a team space, one-to-ones and members' chats are not.
-    const scope: Decided<CaptureScope> = book.scope(facts, host && (chat.kind === "group" || chat.kind === "topic") ? "shared" : "mine");
+    const scope: Decided<CaptureScope> = book.scope(facts, kindScope(host, facts.kind));
     const of = (m: LarkMessage) => collect({ text: messageText(m), sender: [m.sender?.name, m.sender?.id].filter((x) => x !== undefined), offHours: offHours(timeMs(m.create_time)) });
     return {
       facts,
