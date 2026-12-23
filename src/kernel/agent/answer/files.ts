@@ -21,6 +21,20 @@ export const OWNER_AUDIENCE = "dev";
 const line = (max: number) => z.string().trim().min(1).max(max);
 const lines = (count: number, max: number) => z.array(line(max)).max(count).default([]);
 const words = z.number().int().min(10).max(5000).optional();
+/**
+ * 发出前要答的一个问题。只写一句话的，写的人自己对一遍；写清做到和没做到各是什么样的，输出检查还会交给决策模型判：
+ * 只给一句是非题时它答得不准（docs/v2/kernel/output-check.md 第 4 节）。
+ */
+export type Question = { ask: string; yes?: string; no?: string };
+const question: z.ZodType<Question> = z.union([
+  line(120).transform(ask => ({ ask })),
+  z.strictObject({ ask: line(120), yes: line(120), no: line(120) }),
+  z.strictObject({ ask: line(120) }),
+]);
+const questions = z.array(question).max(8).default([]);
+export const checkModes = ["off", "note", "revise"] as const;
+/** 没过时怎么办：不查 / 照常写出去，记下来 / 退回改一次。 */
+export type CheckMode = (typeof checkModes)[number];
 const metaSchemas = {
   audiences: z.strictObject({
     name: line(20), description: line(200).optional(),
@@ -28,17 +42,26 @@ const metaSchemas = {
     roles: lines(30, 20),
     /** 越小越不懂技术：群里有几种人时，开头按最小的写。 */
     plain: z.number().int().min(0).max(9),
+    /** 第一句不能带代码名、接口名和错误码。 */
+    plainFirst: z.boolean().default(false),
+    /** 写给这种人的内容都要答的问题。 */
+    checks: questions,
   }),
   templates: z.strictObject({
     name: line(20), description: line(200).optional(),
+    /** 管回答和消息，还是管文档。 */
+    for: z.enum(["message", "document"]).default("message"),
     /** 第一句写什么。 */
     first: line(200),
     /** 哪些内容折叠。 */
     fold: lines(12, 60),
     /** 第一句和整条的字数。 */
     limits: z.strictObject({ first: words, body: words }).default({}),
-    /** 发出前自己对一遍的问题。 */
-    checks: lines(8, 120),
+    /** 不能出现的话。 */
+    avoid: lines(20, 40),
+    /** 发出前要答的问题。 */
+    checks: questions,
+    check: z.enum(checkModes).default("off"),
   }),
 };
 /** builtin：随版本的原文；edited：知识库里的同名文件盖过了内置的；own：只在知识库里。 */
@@ -110,7 +133,8 @@ export function saveAnswer(app: App, kind: AnswerKind, id: string, input: Record
   const meta = check(kind, rest, body);
   const existed = existsSync(join(libraryDir(app, kind), `${id}.md`));
   mkdirSync(libraryDir(app, kind), { recursive: true });
-  writeFileSync(join(libraryDir(app, kind), `${id}.md`), `---\n${YAML.stringify(meta).trim()}\n---\n\n${body}\n`);
+  const file = { ...meta, checks: meta.checks.map(c => c.yes ? c : c.ask) };
+  writeFileSync(join(libraryDir(app, kind), `${id}.md`), `---\n${YAML.stringify(file).trim()}\n---\n\n${body}\n`);
   commitLibrary(app.libraryDir, `user: ${existed ? "update" : "create"} answer ${kind}/${id}`);
   return readAnswer(app, kind, id);
 }

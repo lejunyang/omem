@@ -30,7 +30,9 @@ function templateText(t: Template, tools: ReadonlySet<string>) {
     `- 第一句写：${t.first}${first ? `（${first} 字以内）` : ""}`,
     ...(body ? [`- 正文 ${body} 字以内，折叠的不算`] : []),
     ...(t.fold.length ? [`- 折叠：${t.fold.join("、")}。${tools.has("show") ? "用 `show` 的 `fold` 组件放在回答下面；没有地方展示时，" : ""}在正文后面单独写一段，前面加一行小标题`, ...FOLD_LAYOUT] : []),
-    ...(t.checks.length ? [`- 发出前自己对一遍：${t.checks.join("；")}`] : []),
+    ...(t.avoid.length ? [`- 不能出现这些话：${t.avoid.join("、")}`] : []),
+    ...(t.checks.length ? [`- 发出前自己对一遍：${t.checks.map(c => c.ask).join("；")}`] : []),
+    ...(t.check === "revise" ? ["- 宿主发出前也按上面几条看，没做到会退回来让你改一次"] : []),
     "",
     t.body,
   ].join("\n");
