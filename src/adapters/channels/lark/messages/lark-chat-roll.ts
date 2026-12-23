@@ -58,6 +58,32 @@ export function rollDue(app: App, source: { id: string; uri: string; meta: Recor
   return later && sourceLineCount(app, source.id) >= CHAT_ROLL.lines ? last : null;
 }
 
+/** What a live chat source is called as history in this space: the next free address of its last month, and its marks. Null when it is not one or its months are unknown. */
+function asHistory(app: App, s: { id: string; uri: string; meta: Record<string, unknown> }, space: string) {
+  const chat = LIVE_URI.exec(s.uri)?.[1], last = chat && liveLastMonth(app, s);
+  if (!last) return null;
+  const first = lineMonth(app, s.id, "asc");
+  let uri = `lark:${chat}@${last}`;
+  for (let n = 2; one(app.db, "select 1 from sources where space_id = ? and uri = ?", space, uri); n++) uri = `lark:${chat}@${last}~${n}`;
+  const meta: Record<string, unknown> = { ...s.meta, history: true, month: last, rolledAt: now() };
+  delete meta.lastMonth;
+  if (first && first < last) meta.fromMonth = first;
+  return { uri, meta };
+}
+
+/** When the messages of this copy were sent, first to last. One that came from another device says its copy on the message alone. */
+const sentBetween = (app: App, id: string) => one<{ first: number | null; last: number | null }>(app.db, `select min(at) first, max(at) last from (
+  select m.create_ms at from lark_message_lines l join lark_messages m on m.message_id = l.message_id where l.source_id = ?
+  union all select create_ms from lark_messages where source_id = ? and line is not null)`, id, id)!;
+
+/** Two parts of one chat that were kept apart (kernel/channels/material-points.ts): the earlier as history beside the later, the live one. */
+export function pastBeside(app: App, part: string, live: string) {
+  const row = (id: string) => one<{ id: string; space_id: string; uri: string; meta: string }>(app.db, "select id, space_id, uri, meta from sources where id = ?", id)!;
+  const s = row(part), there = row(live), ends = sentBetween(app, part).last, begins = sentBetween(app, live).first;
+  const past = ends === null || begins === null ? null : asHistory(app, { ...s, meta: json(s.meta, {}) }, there.space_id);
+  return past && ends! > begins! ? "overlap" as const : past;
+}
+
 /**
  * Put a live chat source aside as history and start an empty live one in its place (see above).
  * Returns both ids, or null when it is not a live chat source or its months are unknown.
@@ -67,25 +93,19 @@ export function rollChatSource(app: App, sourceId: string): { archived: string; 
     attention: string | null; attention_by: string | null; attention_at: string | null; attention_reason: string | null; node_level: string | null; node_level_by: string | null; visibility: string; origin_key: string | null };
   const s = one<Row>(app.db, `select id, space_id, kind, uri, title, mime, meta, captured_at, deleted_at, attention, attention_by, attention_at, attention_reason,
     node_level, node_level_by, visibility, origin_key from sources where id = ?`, sourceId);
-  const chat = s && LIVE_URI.exec(s.uri)?.[1];
-  if (!s || !chat || s.kind !== "chat" || s.deleted_at) return null;
+  if (!s || s.kind !== "chat" || s.deleted_at) return null;
   const meta = json<Record<string, unknown>>(s.meta, {});
-  const last = liveLastMonth(app, { id: s.id, meta });
-  if (!last) return null;
-  const first = lineMonth(app, s.id, "asc");
-  let uri = `lark:${chat}@${last}`;
-  for (let n = 2; one(app.db, "select 1 from sources where space_id = ? and uri = ?", s.space_id, uri); n++) uri = `lark:${chat}@${last}~${n}`;
+  const past = asHistory(app, { id: s.id, uri: s.uri, meta }, s.space_id);
+  if (!past) return null;
+  const { uri } = past;
   // The new live source starts with nothing read and no month; the old one is labelled by its months.
   const liveMeta = { ...meta };
   for (const k of ["lastMonth", "appendedFrom", "history", "month", "fromMonth", "rolledAt"]) delete liveMeta[k];
-  const archivedMeta: Record<string, unknown> = { ...meta, history: true, month: last, rolledAt: now() };
-  delete archivedMeta.lastMonth;
-  if (first && first < last) archivedMeta.fromMonth = first;
   const live = newId("s");
   const at = now();
   tx(app.db, () => {
     // Title, text and chunks stay: the lines are where they were, and the chat's name is still its name.
-    run(app.db, "update sources set uri = ?, meta = ?, origin_key = ? where id = ?", uri, JSON.stringify(archivedMeta), originKeyOf({ kind: "chat", uri }), s.id);
+    run(app.db, "update sources set uri = ?, meta = ?, origin_key = ? where id = ?", uri, JSON.stringify(past.meta), originKeyOf({ kind: "chat", uri }), s.id);
     run(app.db, `insert into sources(id, space_id, kind, uri, title, mime, hash, text, meta, captured_at, updated_at, origin_key,
         attention, attention_by, attention_at, attention_reason, node_level, node_level_by, visibility) values(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
       live, s.space_id, "chat", s.uri, s.title, s.mime, sha256(""), "", JSON.stringify(liveMeta), s.captured_at, at, s.origin_key,
