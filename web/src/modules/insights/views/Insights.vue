@@ -23,6 +23,7 @@ import ReportSection from "../components/ReportSection.vue";
 import InsightsNav from "../components/InsightsNav.vue";
 import InsightsFilters from "../components/InsightsFilters.vue";
 import LazyBlock from "../components/LazyBlock.vue";
+import OutputCheckInsights from "../components/OutputCheckInsights.vue";
 import PairingInsights from "../../chat/components/PairingInsights.vue";
 import PersonalSkillsInsights from "../components/PersonalSkillsInsights.vue";
 import { activeModules } from "../../index";
@@ -46,7 +47,7 @@ import type { Overview, SectionInfo } from "../../../../../src/loops/insights/ty
  * being read (`section=tokens`) and the open number (`detail`); any number opens its drawer.
  */
 type Info = SectionInfo & { client?: undefined };
-type Client = { id: string; group: string; title: string; client: "notify" | "pairing" | "slot" | "skills" | "health" | "long"; component?: Component };
+type Client = { id: string; group: string; title: string; client: "notify" | "pairing" | "output-check" | "slot" | "skills" | "health" | "long"; component?: Component };
 type Item = Info | Client;
 
 const route = useRoute(), router = useRouter();
@@ -159,6 +160,7 @@ const owner = computed(() => state.me?.role === "owner" && overview.value?.owner
 const clients = computed<Client[]>(() => [
   ...(owner.value ? [{ id: "notify-effect", group: "notify", title: "提醒的效果", client: "notify" as const }] : []),
   ...(owner.value ? [{ id: "pairing", group: "answers", title: "Pair", client: "pairing" as const }] : []),
+  ...(owner.value ? [{ id: "output-check", group: "answers", title: "发出前检查", client: "output-check" as const }] : []),
   ...activeModules().flatMap(m => { const slot = m.slots?.insights; return slot ? [{ id: `slot-${m.id}`, group: "code", title: slot.title ?? m.nav?.[0]?.label ?? m.id, client: "slot" as const, component: slot.component }] : []; }),
   ...(owner.value && featureOn("skills") ? [{ id: "personal-skills", group: "code", title: "个人技能", client: "skills" as const }] : []),
   ...(owner.value ? [{ id: "health", group: "system", title: "服务状态", client: "health" as const }] : []),
@@ -383,6 +385,7 @@ const answered = computed(() => loader.block("shield").section?.metrics.find(m =
                 <LazyBlock v-else :id="item.id" :show="mounted.has(item.id)" @empty="onDrawn(item.id, $event)">
                   <NotifyEffect v-if="item.client === 'notify'" />
                   <PairingInsights v-else-if="item.client === 'pairing'" :from="overview.from" :to="overview.to" />
+                  <OutputCheckInsights v-else-if="item.client === 'output-check'" :from="overview.from" />
                   <component :is="item.component" v-else-if="item.client === 'slot'" :from="overview.from" :to="overview.to" :space="q('space') || undefined" />
                   <PersonalSkillsInsights v-else-if="item.client === 'skills'" />
                   <ServiceHealth v-else-if="item.client === 'health'" />

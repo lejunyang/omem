@@ -90,6 +90,7 @@ export const knowledgeRoutes: Record<string, RouteRule> = {
   "GET /api/conversations/:id": cap("conversations.view", "global"),
   "POST /api/conversations/:id/review": "owner",
   "DELETE /api/conversations/:id": "self",
+  "POST /api/pairing/rewrites/:id/preferred": "self",
   "GET /api/asks": "self",
   "GET /api/asks/:id": "self",
   "POST /api/asks/:id/answer": "self",

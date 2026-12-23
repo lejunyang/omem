@@ -1,22 +1,33 @@
 <script setup lang="ts">
-import { computed, nextTick, ref, watch } from "vue";
+import { computed, ref, watch } from "vue";
+import { useRoute } from "vue-router";
 import { del, get, put } from "../../../../api";
 import { confirmDialog } from "../../../../lib/dialog";
 import { fmtTime, toast } from "../../../../store";
+import { settingsArea } from "../../../../lib/caps";
 import Icon from "../../../../ui/Icon.vue";
-import { formProblem, KIND_NAME, ORIGIN_NAME, toForm, toInput, type AnswerFile, type AnswerKind, type AnswerLists } from "../../lib/answers";
+import UiCheckbox from "../../../../ui/UiCheckbox.vue";
+import UiSegmented from "../../../../ui/UiSegmented.vue";
+import { formProblem, ORIGIN_NAME, toForm, toInput, type AnswerFile, type AnswerKind, type AnswerLists } from "../../lib/answers";
+import { MODES } from "../../lib/answer-check";
+import AnswerChecks from "./AnswerChecks.vue";
 import AnswerExamples from "./AnswerExamples.vue";
+import AnswerTry from "./AnswerTry.vue";
 import WordTags from "../../../../ui/WordTags.vue";
 
 /**
  * 一份“给谁看”或“消息模板”：字段用控件，正文上方把里面的改写前后摆出来。内置的改了就存进知识库，
- * “恢复默认”把那份拿掉；自己加的才有“删除”。`file` 为空就是新建一份。
+ * “恢复默认”把那份拿掉；自己加的才有“删除”。`file` 为空就是新建一份。中间一段是发出前查什么
+ * （docs/v2/kernel/output-check.md），“试一试”按还没存的内容查一遍。
  */
 const props = defineProps<{ kind: AnswerKind; file: AnswerFile | null; lists: AnswerLists }>();
 const emit = defineEmits<{ saved: [id: string]; removed: [restored: boolean]; dirty: [on: boolean] }>();
 
-const form = ref(toForm(props.kind, props.file));
-const dirty = computed(() => JSON.stringify(form.value) !== JSON.stringify(toForm(props.kind, props.file)));
+// 从“文档模板”下拉点进来新建的，先按写文档的。
+const preset = useRoute().query.for === "document" ? { for: "document" as const } : {};
+const loaded = () => ({ ...toForm(props.kind, props.file), ...(props.file ? {} : preset) });
+const form = ref(loaded());
+const dirty = computed(() => JSON.stringify(form.value) !== JSON.stringify(loaded()));
 watch(dirty, (on) => emit("dirty", on));
 const saving = ref(false);
 const rows = computed(() => (props.kind === "audiences" ? props.lists.audiences : props.lists.templates));
@@ -46,7 +57,7 @@ async function save() {
 async function remove() {
   const file = props.file!, edited = file.origin === "edited";
   const after = edited ? "你改的内容拿掉，用回 omem 自带的那一份。"
-    : props.kind === "templates" ? "规则、关注和档案里选了它的，之后按默认的写。"
+    : props.kind === "templates" ? (form.value.for === "document" ? "规则、关注和档案里选了它的，之后按没选算。" : "规则、关注和档案里选了它的，之后按默认的写。")
     : file.id === props.lists.defaultAudience ? "它现在是认不出角色时用的那一种，删掉后记得换一种。选了它的人和群，之后按画像和默认来定。"
     : "选了它的人和群，之后按画像和默认来定。";
   if (!(await confirmDialog(edited ? `把“${file.name}”恢复成默认的？` : `删除“${file.name}”？`, { message: `${after}知识库的 Git 历史里还能找回。`, okText: edited ? "恢复默认" : "删除", danger: true }))) return;
@@ -67,11 +78,9 @@ const order = computed(() => {
   return [...others, me].sort((a, b) => a.plain - b.plain).map((a) => `${a.name} ${a.plain}`).join("、");
 });
 
-const checksBox = ref<HTMLElement>();
-function addCheck() {
-  form.value.checks.push("");
-  void nextTick(() => checksBox.value?.querySelectorAll("input")[form.value.checks.length - 1]?.focus());
-}
+// ---- 发出前检查 ----
+const title = computed(() => (props.kind === "audiences" ? "给谁看" : form.value.for === "document" ? "文档模板" : "消息模板"));
+const mode = computed(() => MODES.find((m) => m.value === form.value.check)!);
 
 // ---- 历史 ----
 type Commit = { hash: string; at: string; message: string };
@@ -90,7 +99,7 @@ const did = (message: string) => {
 <template>
   <div class="page">
     <header class="dh row">
-      <h2>{{ file ? file.name : kind === "audiences" ? "新建一种“给谁看”" : "新建消息模板" }}</h2>
+      <h2>{{ file ? file.name : kind === "audiences" ? "新建一种“给谁看”" : `新建${title}` }}</h2>
       <span v-if="file" class="badge" :class="{ accent: file.origin === 'edited' }">{{ ORIGIN_NAME[file.origin] }}</span>
       <span class="spacer" />
       <button v-if="file?.origin === 'edited'" type="button" class="btn ghost sm" @click="remove">恢复默认</button>
@@ -125,6 +134,10 @@ const did = (message: string) => {
         </div>
       </template>
       <template v-else>
+        <div class="field">
+          <span>用在哪</span>
+          <UiSegmented v-model="form.for" :options="[{ value: 'message', label: '回答和消息' }, { value: 'document', label: '写文档' }]" aria-label="用在哪" />
+        </div>
         <label class="field">
           <span>第一句写什么</span>
           <input v-model="form.first" class="input" maxlength="200" placeholder="如 谁受影响、现在好了没有、要不要人处理" />
@@ -141,18 +154,31 @@ const did = (message: string) => {
             <label class="row">整条<input v-model.number="form.bodyMax" class="input set-num" type="number" inputmode="numeric" min="10" max="5000" placeholder="不限" />字</label>
           </div>
         </div>
-        <div class="field">
-          <span>发出前自己对一遍</span>
-          <div ref="checksBox" class="checks">
-            <div v-for="(_, i) in form.checks" :key="i" class="row">
-              <input v-model="form.checks[i]" class="input sm" maxlength="120" :aria-label="`第 ${i + 1} 个问题`" placeholder="如 只看第一句，知道要不要管吗" @keydown.enter.prevent="form.checks.length < 8 && addCheck()" />
-              <button type="button" class="btn ghost sm icon" :aria-label="`去掉第 ${i + 1} 个问题`" @click="form.checks.splice(i, 1)"><Icon name="x" :size="14" /></button>
-            </div>
-            <button v-if="form.checks.length < 8" type="button" class="btn ghost sm add-check" @click="addCheck"><Icon name="plus" :size="14" />加一个问题</button>
-          </div>
-          <span class="hint">助手写完先拿这几个问题问自己，答不上就改了再发。</span>
-        </div>
       </template>
+
+      <section class="before" aria-labelledby="answer-before">
+        <h3 id="answer-before">发出前检查</h3>
+        <div v-if="kind === 'audiences'" class="field">
+          <UiCheckbox v-model="form.plainFirst" switch>第一句不能带代码名</UiCheckbox>
+          <span class="hint">接口名、错误码、文件路径、驼峰写法都算，中文名和单号不算。</span>
+        </div>
+        <div v-else class="field">
+          <span>不能出现的话</span>
+          <WordTags v-model="form.avoid" label="加一句不能出现的话" placeholder="加一句，回车" :max="20" :max-length="40" />
+          <span class="hint">一个字不差地出现了就算没过。</span>
+        </div>
+        <div class="field">
+          <span>{{ kind === "audiences" ? "写给这种人的都要答的问题" : "要答的问题" }}</span>
+          <AnswerChecks v-model="form.checks" />
+        </div>
+        <div v-if="kind === 'templates'" class="field">
+          <span>没过怎么办</span>
+          <UiSegmented v-model="form.check" :options="MODES.map(({ value, label, hint }) => ({ value, label, title: hint }))" aria-label="没过怎么办" />
+          <span class="hint">{{ mode.hint }}<template v-if="settingsArea('assistant', 'view')"> 某一种途径要单独定，去<router-link to="/settings?card=output-check">设置</router-link>。</template></span>
+        </div>
+        <p v-else class="hint">查不查、没过怎么办，看这一次用的是哪份模板。</p>
+        <AnswerTry :kind="kind" :form="form" />
+      </section>
 
       <section class="field" aria-label="改写前后">
         <span>改写前后</span>
@@ -160,7 +186,7 @@ const did = (message: string) => {
       </section>
       <label class="field">
         <span class="row"><span class="grow">正文</span><small class="muted" :class="{ over: form.body.length > 6000 }">{{ form.body.length }} / 6000 字</small></span>
-        <textarea v-model="form.body" class="editor" spellcheck="false" :aria-label="`${KIND_NAME[kind]}的正文`" />
+        <textarea v-model="form.body" class="editor" spellcheck="false" :aria-label="`${title}的正文`" />
         <span class="hint">怎么写、不写什么，再加两三组改写前后。每次回答都会带上，写短一点。</span>
       </label>
     </div>
@@ -206,12 +232,25 @@ const did = (message: string) => {
 .limits .row {
   gap: 6px;
 }
-.checks {
+.before {
   display: grid;
-  gap: 6px;
+  gap: 16px;
+  padding: 18px 0;
+  border-block: 1px solid var(--line);
   min-width: 0;
 }
-.add-check {
+.before h3 {
+  margin: 0;
+  font-size: 15px;
+  font-weight: 650;
+}
+.before p.hint {
+  margin: 0;
+  padding: 0;
+  font-size: 12px;
+  color: var(--muted);
+}
+.field > .ui-seg {
   justify-self: start;
 }
 .over {

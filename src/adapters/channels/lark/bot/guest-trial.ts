@@ -4,7 +4,6 @@ import { all } from "../../../../core/db.ts";
 import { HttpError, localStamp, truncate } from "../../../../core/util.ts";
 import { guestAnswer } from "../../../../kernel/agent/answer/runs.ts";
 import { shownArgv } from "../../../../kernel/agent/commands/command-args.ts";
-import { READ_ONLY_TOOLS } from "../../../../kernel/agent/host/peer-agent.ts";
 import { requireGuestSpec } from "../../../../kernel/agent/prompt/specs.ts";
 import { runRole } from "../../../../kernel/agent/run/runner.ts";
 import { createRun, setRunOutput, type RunContext } from "../../../../kernel/agent/run/runs.ts";
@@ -31,7 +30,8 @@ type Step = { until: string; answer: string; ms: number; ai: unknown; commands: 
 type Line = { sender_id: string | null; sender_name: string; sender_kind: string; content: string; create_ms: number };
 
 /** The chat is read from what is given, never live: the tool would show what was said later. Runs and conversations could hold the original answer. */
-const TRIAL_TOOLS = [...[...READ_ONLY_TOOLS].filter(t => t !== "list_runs" && t !== "read_run"), "list_skills", "read_skill", "run_protected_command"];
+const TRIAL_TOOLS = ["search", "scan", "read_source", "source_outline", "list_sources", "find_symbol", "list_spaces", "list_pages", "read_page", "recall", "list_items",
+  "list_skills", "read_skill", "run_protected_command"];
 const STEP_MINUTES = 25;
 const MAX_CHARS = 16_000;
 

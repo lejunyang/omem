@@ -25,7 +25,7 @@ import { requireGuestSpec } from "../prompt/specs.ts";
  */
 export type ThreadSettings = {
   /** Only this conversation; enabled explicitly overrides the global scout switch. */
-  pairing?: { double?: { pendingFor: string | null }; watch?: { enabled: boolean }; scout?: { enabled: boolean; deliver?: "hold" | "followup" }; check?: { enabled: boolean; deliver?: "hold" | "followup" } };
+  pairing?: { double?: { pendingFor: string | null }; watch?: { enabled: boolean }; rewrite?: { enabled: boolean }; scout?: { enabled: boolean; deliver?: "hold" | "followup" }; check?: { enabled: boolean; deliver?: "hold" | "followup" } };
   /** Agent spec that answers in this thread instead of the assistant. */
   spec?: string;
   /** Backend agent profile override (codex, claude…). */

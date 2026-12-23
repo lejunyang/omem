@@ -8,6 +8,7 @@ export const http: Partial<ModuleManifest> = {
       "GET /api/insights/usage": "self",
       "GET /api/insights/overview": "self",
       "GET /api/insights/pairing": "owner",
+      "GET /api/insights/output-checks": "owner",
       "GET /api/insights/search-funnel": "self",
       "GET /api/insights/search-misses": "owner",
       "GET /api/insights/knowledge-gaps": "owner",

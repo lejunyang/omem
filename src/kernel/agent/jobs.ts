@@ -30,8 +30,11 @@ import { reviseHollow } from "../../loops/chat/reply-check.ts";
 import { stageResult } from "../../loops/coding/tasks/stage-results.ts";
 import { retireRecordedSession } from "./session/session-cleanup.ts";
 import { takeGuestSession } from "./session/guest.ts";
+import { countedText } from "./session/history.ts";
 import { maybeSummarize, threadTurn } from "./session/sessions.ts";
 import { ruleAnswer } from "./answer/runs.ts";
+import { answerPick, checkAnswer } from "./answer/check/answer.ts";
+import { settleOutputs } from "./answer/check/calls.ts";
 import { readAgentSpec } from "./prompt/specs.ts";
 import { addMessage, getThread, handedReportAgent, threadMessages, updateThread, messagesById } from "./session/threads.ts";
 import { addRunEvent, getRun, registerRequeueHook, ResumeAfterAiLogin, runUser, registerHandler, setRunOutput, type RunContext } from "./run/runs.ts";
@@ -209,6 +212,12 @@ async function answerTurn(ctx: RunContext) {
     answer = await recheckAnswer(ctx, answer, async (prompt) => (await threadTurn(ctx, input.conversationId, msgs, input.userId ?? runUser(ctx.app, ctx.run.id), prompt, "conversation/recheck")).text);
     // A reply that says nothing (only what it is about to do, a bare “收到”, only ways out): back to it once (reply-check.ts).
     answer = await reviseHollow(ctx, answer, async (prompt) => (await threadTurn(ctx, input.conversationId, msgs, input.userId ?? runUser(ctx.app, ctx.run.id), prompt, "conversation/revise")).text);
+    // What it sent back for a correction and never sent again goes out first, then the answer is looked over the same way (answer/check/).
+    await settleOutputs(ctx);
+    // `/pair 改稿` looks the writing over itself, once the answer is settled.
+    const style = pairForRun(ctx.app, ctx.run.id)?.rewriteSettings ? null : answerPick(ctx);
+    if (style) answer = await stageResult(ctx, "reply/style", "写法检查", () => checkAnswer(ctx, style, answer,
+      async (prompt, signal) => (await threadTurn({ ...ctx, signal }, input.conversationId, msgs, input.userId ?? runUser(ctx.app, ctx.run.id), prompt, "conversation/restyle")).text));
   }
   const pair = pairForRun(ctx.app, ctx.run.id);
   if (pair) answer = await finishPairAnswer(ctx, pair, answer);
@@ -410,7 +419,7 @@ async function runAgentTask(ctx: RunContext) {
   const scheduledScope = await checkScheduledTask(ctx);
   // 规则触发的（和它自己的唤醒）结论会给人看；run_agent 交办的报告是材料，写给交办它的助手。
   const answerStyle = rule ? ruleAnswer(ctx, spec) : undefined;
-  const go = (resume?: string, turnTask = fullTask, stageKey = "agent/task") => {
+  const go = (resume?: string, turnTask = fullTask, stageKey = "agent/task", signal = ctx.signal) => {
     let readScope = scheduledScope ? scheduledScope() : assistantScope?.readScope;
     if (ctx.run.input.resumeFromCard) {
       const prior = resumeFromRun && cardRunAccount(ctx.app, resumeFromRun);
@@ -448,7 +457,7 @@ async function runAgentTask(ctx: RunContext) {
       spaceId,
       task: turnTask,
       runId: ctx.run.id,
-      signal: ctx.signal,
+      signal,
       onEvent: (e) => ctx.event(e.type, e),
       ...(resume && guest),
       resumeSessionId: resume,
@@ -491,6 +500,12 @@ async function runAgentTask(ctx: RunContext) {
       const again = await go(session, prompt, "agent/revise").catch((e) => (session && !ctx.signal.aborted ? go(undefined, prompt, "agent/revise") : Promise.reject(e)));
       return replyOf(again).trim();
     });
+    // What it sent back for a correction and never sent again goes out first, then the answer itself is looked over
+    // (answer/check/): a rule's, or one the owner asked this agent for. A report to another agent is not read by people.
+    await settleOutputs(ctx);
+    const style = rule || (!ctx.run.parentId && !agentWorkId) ? answerPick(ctx) : null;
+    if (style) answer = await stageResult(ctx, "reply/style", "写法检查", () => checkAnswer(ctx, style, answer,
+      async (prompt, signal) => replyOf(await go(session, prompt, "agent/restyle", signal))));
   }
   // A line's next step the owner said 就这么做 to: done, its conclusion goes to the line and the owner (items/lines.ts).
   const lineNext = (ctx.run.input as { lineNext?: string }).lineNext;
@@ -553,7 +568,7 @@ registerHandler("thread-summary", async (ctx) => {
   if (!fresh.length) return { quiet: true };
   // Group members in a 关注's conversation speak for themselves: only the owner's own words are “本人”.
   const who = (m: (typeof fresh)[number]) => (m.role === "user" ? (typeof m.meta.speaker === "string" ? m.meta.speaker : typeof m.meta.asker === "string" ? m.meta.asker : "本人") : handedReportAgent(m.meta) ? `${handedReportAgent(m.meta)} 交回的报告` : m.meta.interim === true ? "助理（中途消息）" : "助理");
-  const transcript = fresh.map((m) => `${who(m)}（${localStamp(m.createdAt, ctx.app.config.timezone)}）：${truncate(m.text, 1200)}`).join("\n\n");
+  const transcript = fresh.map((m) => `${who(m)}（${localStamp(m.createdAt, ctx.app.config.timezone)}）：${truncate(countedText(m), 1200)}`).join("\n\n");
   const listening = t.channel === "listen"
     ? "\n\n这是助手替本人关注的群（一个或几个）的会话：写成三段，“在聊的话题”（谁在推进什么）、“没结的问题”（谁问了什么、还在等什么）、“已有结论”（定了什么、查清了什么，带人名）。只写群里的事，不写助手的处理过程。"
     : "";

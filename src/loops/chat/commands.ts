@@ -341,12 +341,15 @@ const commands: Record<string, Command> = {
         pairing.scout = { ...pairing.scout, enabled: action !== "off" };
         pairing.check = { ...pairing.check, enabled: action === "steady" };
         pairing.watch = { enabled: false };
+        pairing.rewrite = { enabled: false };
         pairing.double = { pendingFor: null };
       } else if (action === "double-off") {
         if (inb.userId !== OWNER && pairing.double?.pendingFor !== inb.userId) return `本会话没有你待用的${PAIR_LABELS.double}。`;
         pairing.double = { pendingFor: null };
       } else if (action === "watch" || action === "watch-off") {
         pairing.watch = { enabled: action === "watch" };
+      } else if (action === "rewrite" || action === "rewrite-off") {
+        pairing.rewrite = { enabled: action === "rewrite" };
       } else if (action?.startsWith("scout")) {
         pairing.scout = { enabled: true, deliver: action === "scout-hold" ? "hold" : action === "scout-followup" ? "followup" : pairing.scout?.deliver };
       } else if (action?.startsWith("check")) {
@@ -358,7 +361,8 @@ const commands: Record<string, Command> = {
         const enabled = override?.enabled ?? cfg.enabled, deliver = override?.deliver ?? cfg.deliver;
         return `${enabled ? `${PAIR_LABELS[part]} · ${deliver === "hold" ? part === "check" ? PAIR_LABELS.checkHold : PAIR_LABELS.hold : PAIR_LABELS.followup}` : "关"}（${override ? "会话设置" : "跟随总设置"}）`;
       };
-      return `本会话 ${PAIR_LABELS.name}：${status("scout")}；${PAIR_LABELS.check}：${status("check")}；${PAIR_LABELS.watch}：${(pairing.watch?.enabled ?? app.config.pairing.watch.enabled) ? "开" : "关"}（${pairing.watch ? "会话设置" : "跟随总设置"}）；${PAIR_LABELS.double}：${pairing.double?.pendingFor === inb.userId ? "下一问待用" : "没有待用的一次"}。`;
+      const onOff = (part: "watch" | "rewrite") => `${(pairing[part]?.enabled ?? app.config.pairing[part].enabled) ? "开" : "关"}（${pairing[part] ? "会话设置" : "跟随总设置"}）`;
+      return `本会话 ${PAIR_LABELS.name}：${status("scout")}；${PAIR_LABELS.check}：${status("check")}；${PAIR_LABELS.watch}：${onOff("watch")}；${PAIR_LABELS.rewrite}：${onOff("rewrite")}；${PAIR_LABELS.double}：${pairing.double?.pendingFor === inb.userId ? "下一问待用" : "没有待用的一次"}。`;
     },
   },
   调研: {
