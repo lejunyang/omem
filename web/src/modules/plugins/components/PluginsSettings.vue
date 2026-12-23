@@ -34,7 +34,7 @@ const picking = ref<string | null>(null);
 const source = ref("");
 const busy = ref(false);
 
-const { install, update, unlink, remove, setEnabled } = usePluginInstall(source, busy, load);
+const { warned, install, update, unlink, remove, setEnabled } = usePluginInstall(source, busy, load);
 
 async function load() {
   plugins.value = await get<Plugin[]>("/api/plugins");
@@ -135,6 +135,7 @@ onMounted(() => void load().then(locate).catch((e) => toast((e as Error).message
         <button class="btn sm primary" :disabled="busy || !source.trim()" @click="install">{{ busy ? "安装中…" : "安装" }}</button>
       </div>
       <p class="muted small">不运行包里的安装脚本；GitHub 来源要写 tag 或提交，分支会在信任之后变。</p>
+      <div v-if="warned" class="stack" role="status"><strong>{{ warned.id }} 装好了，有几处要留意</strong><p v-for="w in warned.warnings" :key="w" class="hint">{{ w }}</p></div>
     </div>
     <PluginPack />
     <PluginSettings v-if="editing" :key="editing.id" :plugin="editing.id" :title="editing.name" @close="editing = null" @saved="load" />

@@ -1,7 +1,7 @@
 import { del, post, put } from "../../../api";
 import { confirmDialog, promptDialog } from "../../../lib/dialog";
 import { state, toast } from "../../../store";
-import type { Ref } from "vue";
+import { ref, type Ref } from "vue";
 import type { Plugin } from "./plugin-details";
 
 export function usePluginInstall(source: Ref<string>, busy: Ref<boolean>, load: () => Promise<void>) {
@@ -9,7 +9,10 @@ export function usePluginInstall(source: Ref<string>, busy: Ref<boolean>, load: 
 
   /** A package from source (docs/v2/loops/flows.md §8): what the server would run, shown before anything of it runs. */
   type BuildPlan = { id: string; source: string; missing: string[]; commands: string[]; scripts: Record<string, string>; key: string };
-  type Installed = { id: string; version: string; replaced: boolean; buildLog?: string };
+  type Installed = { id: string; version: string; replaced: boolean; buildLog?: string; warnings?: string[] };
+  /** 刚装上或更新的那一个有要留意的：缺依赖、文件格式不对。下次安装时换掉。 */
+  const warned = ref<{ id: string; warnings: string[] } | null>(null);
+  const warn = (r: Installed) => { warned.value = r.warnings?.length ? { id: r.id, warnings: r.warnings } : null; };
   /** Install or update; when the package must be built first, ask with the exact commands, then ask the server again with that plan. */
   async function installing(path: string, body: Record<string, unknown>): Promise<Installed | null> {
     const r = await post<Installed | { build: BuildPlan }>(path, body);
@@ -30,6 +33,7 @@ export function usePluginInstall(source: Ref<string>, busy: Ref<boolean>, load: 
       const r = await installing("/api/plugins/install", { source: source.value.trim() });
       if (!r) return;
       toast(`已${r.replaced ? "更新" : "安装"} ${r.id}${r.version ? ` ${r.version}` : ""}；带代码的看过权限后点“信任并运行”`, "ok");
+      warn(r);
       source.value = "";
       await load();
       state.pluginsChanged++;
@@ -48,6 +52,7 @@ export function usePluginInstall(source: Ref<string>, busy: Ref<boolean>, load: 
       const r = await installing(`/api/plugins/${p.id}/update`, { source: next || undefined });
       if (!r) return;
       toast(`已更新到 ${r.version || "最新"}；代码变了，要重新信任`, "ok");
+      warn(r);
       await load();
     } catch (e) {
       toast((e as Error).message, "error");
@@ -84,5 +89,5 @@ export function usePluginInstall(source: Ref<string>, busy: Ref<boolean>, load: 
     }
   }
 
-  return { install, update, unlink, remove, setEnabled };
+  return { warned, install, update, unlink, remove, setEnabled };
 }
