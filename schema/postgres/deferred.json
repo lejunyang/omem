@@ -1661,7 +1661,7 @@
         },
         {
           "file": "src/loops/situations/chat.ts",
-          "line": 52,
+          "line": 53,
           "static": false
         },
         {
@@ -2194,7 +2194,7 @@
       "references": [
         {
           "file": "src/loops/situations/instances.ts",
-          "line": 48,
+          "line": 49,
           "static": false
         }
       ]

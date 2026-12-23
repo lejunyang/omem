@@ -79,7 +79,7 @@
 - **接手后做到哪一步**：`after` 默认 `supplement`，交接轮和例行轮不给跑命令、派活、定时复查的工具，点名问它或点了按钮才查。`investigate` 时处理者接着查。
 - **几档回复**：影子只写 `situation_marks`（`by: "guest"`），收尾时和真人答复对照；草稿发给本人确认；自动直接发。
 
-**下一步按钮**：`next` 默认 `members`，处理者用 `suggest_next` 给的按钮贴在群里（`src/kernel/asks/group-steps.ts`）。
+**下一步按钮**：`next` 默认 `members`，处理者用 `suggest_next` 给的按钮贴在群里（`src/kernel/asks/group/steps.ts`）。
 
 - 点击时核对有效成员，并且点击来自这个群。观察者和不是成员的人点了只有提示。
 - 谁点就为谁起一轮，用他的权限、登录和 AI 额度，和他在群里 @ 机器人说这句话一样。写入照常走审批。

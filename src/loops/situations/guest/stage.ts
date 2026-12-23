@@ -2,20 +2,18 @@ import type { App } from "../../../core/app.ts";
 import { all, one } from "../../../core/db.ts";
 import { now, truncate } from "../../../core/util.ts";
 import { addItemEvent } from "../../../context/items/store.ts";
+import { guestSettings } from "../../../kernel/agent/prompt/guest-follow.ts";
 import { cancelRun, getRun } from "../../../kernel/agent/run/runs.ts";
 import { decide, decisionReady } from "../../../kernel/asks/decision.ts";
 import { extend } from "../../../kernel/modules/extension-points.ts";
 import { moduleEnabled } from "../../../kernel/modules/switch.ts";
-import { getContext, type ListenContext } from "../../intake/listen.ts";
-import type { RuleEvent } from "../../rules/types.ts";
 import { markSeen } from "../addressing.ts";
 import { situationChats } from "../channel-points.ts";
-import { deliverSituation, requireInstance, serialSituation, touchSituation, type SituationInstance } from "../instances.ts";
+import { deliverSituation, requireInstance, serialSituation, touchSituation, type SituationEvent, type SituationInstance } from "../instances.ts";
 import { recordSituationMark } from "../marks.ts";
-import { activeSituation } from "../settings.ts";
+import { activeSituation, situationContext, type SituationRule } from "../settings.ts";
 import { situationResumable } from "../state.ts";
 import { FIRST_NOTE, handoverMaterial, NOT_CHANGED, RECHECK_NOTE } from "./prompt.ts";
-import { guestSettings } from "./schema.ts";
 import { guestAnswering, guestStage, saveGuestStage, type GuestStage, type Pending } from "./state.ts";
 
 /**
@@ -31,13 +29,13 @@ const MAX_SAID = 20;
 /** 决策模型说“没变”要有这么大把握，拿不准就再答一次：访客档案自己还能说“无需更新”。 */
 const SURE_SAME = 0.65;
 
-export function beginGuest(app: App, i: SituationInstance, c: ListenContext, e: RuleEvent) {
+export function beginGuest(app: App, i: SituationInstance, c: SituationRule, e: SituationEvent) {
   saveGuestStage(app, i.id, { stage: "wait", runs: [] });
   return guestHears(app, i, c, e);
 }
 
 /** 群里有人说话。返回 true：这一次自己看着这条消息，别的路不用再管。 */
-export async function guestHears(app: App, i: SituationInstance, c: ListenContext, e: RuleEvent): Promise<boolean> {
+export async function guestHears(app: App, i: SituationInstance, c: SituationRule, e: SituationEvent): Promise<boolean> {
   const s = guestStage(app, i.id), m = e.message, from = e.sender;
   if (!c.knobs.guest || !s || !m || !from || from.kind === "bot") return false;
   const key = `lark:${m.id}`;
@@ -66,7 +64,7 @@ export async function guestHears(app: App, i: SituationInstance, c: ListenContex
 }
 
 /** 成员接手以后，群里的新消息攒着交给主助手看有没有新事实。@ 机器人的由当场回答的那条路管。 */
-async function hearsAfter(app: App, i: SituationInstance, c: ListenContext, e: RuleEvent, key: string) {
+async function hearsAfter(app: App, i: SituationInstance, c: SituationRule, e: SituationEvent, key: string) {
   const m = e.message!, from = e.sender!;
   if (m.mentionsBot || one(app.db, "select 1 from situation_seen where context_id=? and key=?", c.id, key)) return true;
   if (!isCommand(m.text)) {
@@ -79,7 +77,7 @@ async function hearsAfter(app: App, i: SituationInstance, c: ListenContext, e: R
 }
 
 /** 有人被拉进群：答过以后进来的 omem 成员算接手。建群时一起拉进来的不算。 */
-export async function guestMemberJoined(app: App, e: RuleEvent) {
+export async function guestMemberJoined(app: App, e: SituationEvent) {
   if (!moduleEnabled("situations") || !e.chat || !e.member || e.member.kind === "guest") return;
   for (const { id, contextId, userId } of guestRounds(app, e.chat.id)) await serialSituation(app, contextId, async () => {
     const i = requireInstance(app, userId, id), c = following(app, i), s = guestStage(app, id);
@@ -94,7 +92,7 @@ const guestRounds = (app: App, chatId?: string) => all<{ id: string; contextId: 
    ${chatId ? "and chat_id=?" : ""} order by started_at limit 300`, ...(chatId ? [chatId] : []));
 
 function following(app: App, i: SituationInstance) {
-  const c = getContext(app, i.contextId);
+  const c = situationContext(app, i.contextId);
   return i.status === "active" && !i.closingRun && situationResumable(app, i) && c?.knobs.guest && activeSituation(c) ? c : null;
 }
 
@@ -133,7 +131,7 @@ async function step(app: App, userId: string, id: string) {
 }
 
 /** 一轮答完：先记下答复，再按这条跟进的档位记影子、给本人确认或直接发。 */
-async function settle(app: App, i: SituationInstance, c: ListenContext, s: GuestStage) {
+async function settle(app: App, i: SituationInstance, c: SituationRule, s: GuestStage) {
   const { id, asked } = s.run!, first = s.stage === "wait", r = getRun(app, id);
   const text = r.status === "done" ? String((r.output as { answer?: unknown }).answer ?? "").trim() : "";
   delete s.run;
@@ -157,7 +155,7 @@ async function settle(app: App, i: SituationInstance, c: ListenContext, s: Guest
   if (s.joined) await handOver(app, i, c, s, { by: s.joined, how: "joined" });
 }
 
-async function post(app: App, i: SituationInstance, c: ListenContext, s: GuestStage, runId: string, text: string) {
+async function post(app: App, i: SituationInstance, c: SituationRule, s: GuestStage, runId: string, text: string) {
   const mode = c.knobs.reply;
   if (mode === "none") return;
   if (mode === "shadow") return void recordSituationMark(app, i, "shadow", { content: { markdown: text }, target: { chatId: i.chatId }, evidence: text, by: "guest" }, runId);
@@ -176,7 +174,7 @@ async function keyInfoChanged(app: App, i: SituationInstance, s: GuestStage, p: 
 }
 
 /** 成员出面：还没写完的那轮停掉，主助手拿着访客阶段的问答和群里的话写交接。 */
-async function handOver(app: App, i: SituationInstance, c: ListenContext, s: GuestStage, who: { by: string; how: "joined" | "spoke" }) {
+async function handOver(app: App, i: SituationInstance, c: SituationRule, s: GuestStage, who: { by: string; how: "joined" | "spoke" }) {
   if (s.run) {
     cancelRun(app, s.run.id);
     delete s.run;
@@ -195,7 +193,7 @@ async function guestRoundAnswers(app: App, chatId: string, ruled: Promise<void> 
   if (!moduleEnabled("situations") || !one(app.db, `select 1 from listen_contexts where kind='situation' and status='active'
     and json_extract(settings,'$.knobs.guest') is not null and json_extract(settings,'$.knobs.reply')='auto' limit 1`)) return false;
   await ruled;
-  return guestRounds(app, chatId).some(({ id, contextId }) => guestAnswering(app, id) && getContext(app, contextId)?.knobs.reply === "auto");
+  return guestRounds(app, chatId).some(({ id, contextId }) => guestAnswering(app, id) && situationContext(app, contextId)?.knobs.reply === "auto");
 }
 declare module "../../../kernel/modules/extension-points.ts" {
   interface ExtensionPoints { guestRoundAnswers: typeof guestRoundAnswers }

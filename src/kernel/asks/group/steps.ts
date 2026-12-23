@@ -1,10 +1,10 @@
-import type { App } from "../../core/app.ts";
-import { all, one, run, withinTx } from "../../core/db.ts";
-import { activeUser, findUser, nameForOthers } from "../../core/users.ts";
-import { HttpError, json, now } from "../../core/util.ts";
-import { captureSpace } from "../identity/capture-space.ts";
-import { audit } from "../identity/permissions.ts";
-import type { AskOption } from "./asks.ts";
+import type { App } from "../../../core/app.ts";
+import { all, one, run, withinTx } from "../../../core/db.ts";
+import { activeUser, findUser, nameForOthers } from "../../../core/users.ts";
+import { HttpError, json, now } from "../../../core/util.ts";
+import { captureSpace } from "../../identity/capture-space.ts";
+import { audit } from "../../identity/permissions.ts";
+import type { AskOption } from "../asks.ts";
 
 /**
  * 贴在群里的下一步按钮（docs/v2/loops/situations.md）：群里的 omem 成员都能点。谁点就当成这个人在群里对机器人说了那句话，
@@ -16,7 +16,7 @@ export type GroupSteps = { channel: string; chatId: string; round: string; taken
 
 /** 同一次跟进又附了新的下一步，或者跟进结束了：旧卡上的按钮不再能点。 */
 export async function closeGroupSteps(app: App, round: string, why: string) {
-  const { lapseAsk } = await import("./asks.ts");
+  const { lapseAsk } = await import("../asks.ts");
   for (const { id } of all<{ id: string }>(app.db, "select id from asks where status='pending' and kind='suggestion' and json_extract(context,'$.steps.round')=?", round)) lapseAsk(app, id, why, "已过期");
 }
 
@@ -24,7 +24,7 @@ const NOT_MEMBER = "只有这个群里的 omem 成员能点";
 
 /** `at`：从哪个群的哪张卡片点的；网页上只有这次跟进的本人能点。 */
 export async function takeGroupStep(app: App, id: string, input: { choice?: number | null; by: string; at?: { chatId: string | null; messageId?: string | null } }) {
-  const { getAsk, redrawAsk } = await import("./asks.ts");
+  const { getAsk, redrawAsk } = await import("../asks.ts");
   const choice = input.choice ?? -1;
   const taken = withinTx(app.db, () => {
     const row = one<{ status: string; user_id: string; options: string; context: string; run_id: string | null }>(app.db, "select status,user_id,options,context,run_id from asks where id=?", id);
@@ -46,7 +46,7 @@ export async function takeGroupStep(app: App, id: string, input: { choice?: numb
   });
   const { steps, option } = taken;
   try {
-    const { receive } = await import("../agent/session/inbox.ts");
+    const { receive } = await import("../../agent/session/inbox.ts");
     const r = await receive(app, { channel: steps.channel, chatId: steps.chatId, isGroup: true, userId: input.by, spaceId: captureSpace(app, steps.channel, steps.chatId, input.by),
       text: `${option.message ?? option.label}\n\n（点了群里的下一步按钮。先读这个群最近的消息，再只做这一步，结果写给群里看。）`,
       ...(input.at?.messageId ? { externalMessageId: input.at.messageId } : {}), mergeMs: 0, postAnswer: true, meta: { groupStep: { askId: id, step: choice } } });

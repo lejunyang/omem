@@ -6,7 +6,7 @@ import { HttpError, newId, now, truncate, webLink } from "../../core/util.ts";
 import { addressAsk, addressedTo, requireAnswerer, saveAddressedAsk, type AnswerPolicy, type AskAddress } from "./recipients.ts";
 import { OPTION_LABEL_MAX, fieldsText, hasUi, normalizeAnswers, summarizeAnswers, viewText, type AskUi, type ViewComponent } from "./ui-blocks.ts";
 import { noteChoices } from "../../context/items/choices.ts";
-import { takeGroupStep, type GroupSteps } from "./group-steps.ts";
+import { takeGroupStep, type GroupSteps } from "./group/steps.ts";
 import { stageCardUi } from "../../loops/flows/stages/card.ts";
 import { askActions, askHandlers, disabledAskModule } from "./handlers.ts";
 export { isImmediateAsk, registerAskAction, registerAskHandler } from "./handlers.ts";
@@ -36,7 +36,7 @@ export type Ask = {
   question: string;
   options: AskOption[];
   allowText: boolean;
-  /** Buttons any omem member of the group may press, each once (group-steps.ts): which were, and by whom. */
+  /** Buttons any omem member of the group may press, each once (group/steps.ts): which were, and by whom. */
   steps?: GroupSteps["taken"];
   tool: string | null;
   args: Record<string, unknown> | null;

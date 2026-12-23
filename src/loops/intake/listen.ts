@@ -3,7 +3,7 @@ import { moduleEnabled } from "../../kernel/modules/switch.ts";
 import { intakeEnabled } from "./enabled.ts";
 import { DEFAULT_CONTEXT_ID } from "../../context/cases/records.ts";
 import { escalationsSchema, type Escalation } from "../situations/escalation-schema.ts";
-import { guestFollowSchema, type GuestFollow } from "../situations/guest/schema.ts";
+import { guestFollowSchema, type GuestFollow } from "../../kernel/agent/prompt/guest-follow.ts";
 import { conditionSchema, type Condition } from "../rules/types.ts";
 import { instanceOfThread } from "../situations/instances.ts";
 import { DEFAULT_ACTIVE, DEFAULT_PER_DAY, DEFAULT_WINDOW_MINUTES, HARD_ACTIVE, HARD_PER_DAY, MAX_WINDOW_MINUTES } from "../situations/limits.ts";

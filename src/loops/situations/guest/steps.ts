@@ -1,19 +1,19 @@
 import type { App } from "../../../core/app.ts";
 import { all, run } from "../../../core/db.ts";
-import { closeGroupSteps, type GroupSteps } from "../../../kernel/asks/group-steps.ts";
+import { closeGroupSteps, type GroupSteps } from "../../../kernel/asks/group/steps.ts";
 import type { AskOption } from "../../../kernel/asks/asks.ts";
+import { guestSettings } from "../../../kernel/agent/prompt/guest-follow.ts";
 import { extend } from "../../../kernel/modules/extension-points.ts";
-import { getContext } from "../../intake/listen.ts";
 import { situationOfRun } from "../chat.ts";
 import { recordSituationMark } from "../marks.ts";
-import { guestSettings } from "./schema.ts";
+import { situationContext } from "../settings.ts";
 
 /**
- * 成员接手以后，主助手附的下一步按钮贴到这一次的群里，群里的 omem 成员都能点（kernel/asks/group-steps.ts）。
+ * 成员接手以后，主助手附的下一步按钮贴到这一次的群里，群里的 omem 成员都能点（kernel/asks/group/steps.ts）。
  * 影子档只记下来；草稿档等总结那条草稿发出去以后再贴。
  */
 async function groupSteps(app: App, runId: string | null, userId: string, options: AskOption[], question: string): Promise<string | null> {
-  const i = situationOfRun(app, runId, userId), c = i && getContext(app, i.contextId);
+  const i = situationOfRun(app, runId, userId), c = i && situationContext(app, i.contextId);
   if (!i?.chatId || !c?.knobs.guest || guestSettings(c.knobs.guest).next !== "members" || c.knobs.reply === "none") return null;
   if (c.knobs.reply === "shadow") {
     recordSituationMark(app, i, "shadow", { content: { steps: options }, target: { chatId: i.chatId }, evidence: question }, runId);
