@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, expect, it } from "vitest";
 import type { App } from "../../../../src/core/app.ts";
 import { listAnswers, saveAnswer } from "../../../../src/kernel/agent/answer/files.ts";
-import { formProblem, rewrites, toForm, toInput, type AnswerFile } from "../../../../web/src/modules/agent/lib/answers.ts";
+import { formProblem, rewrites, templatesFor, toForm, toInput, type AnswerFile } from "../../../../web/src/modules/agent/lib/answers.ts";
 import { testApp } from "../../../helpers.ts";
 
 let app: App;
@@ -35,4 +35,12 @@ it("字数留空就是不限，空着的自查问题不存；存不了时说清�
   expect(formProblem("templates", { ...form, bodyMax: 3 }, null)).toContain("字数");
   expect(formProblem("templates", { ...form, body: toForm("templates", null).body }, [])).toContain("空样子");
   expect(formProblem("audiences", { ...form, plain: "" }, null)).toContain("懂多少技术");
+});
+
+it("两种下拉各列各的；已经选着的那份改了用途也还在", () => {
+  saveAnswer(app, "templates", "weekly", { name: "周报", for: "document", first: "这周定了什么", body: "先写结论。" });
+  const all = listAnswers(app, "templates");
+  expect(templatesFor(all, "document").map(t => t.id)).toEqual(["weekly"]);
+  expect(templatesFor(all, "message").map(t => t.id)).not.toContain("weekly");
+  expect(templatesFor(all, "message", "weekly").map(t => t.id)).toContain("weekly");
 });

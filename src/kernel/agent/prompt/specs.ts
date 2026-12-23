@@ -54,7 +54,7 @@ export const agentSpecSchema = z.object({
   status: z.enum(["active", "draft"]).default("active"),
   /** Where the Agent page lists it: the owner's own grouping of profiles, a few words. Nothing else goes by it. */
   group: z.string().trim().max(24).optional(),
-  template: z.string().trim().max(48).optional(), // 消息模板的 id（../answer/files.ts）；不填就是“问答”
+  template: z.string().trim().max(48).optional(), docTemplate: z.string().trim().max(48).optional(), // 消息模板（不填就是“问答”）、文档模板（不填不指定）的 id，../answer/files.ts
   /** Backend agent profile id (codex, claude, …); empty = the assistant's. */
   class: classSchema.optional(),
   ai: specAiSchema.optional(),
@@ -180,7 +180,7 @@ export function saveAgentSpec(app: App, input: Omit<Partial<z.input<typeof agent
   const { prompt, ...rest } = input;
   const merged = agentSpecSchema.parse({ ...(prev ?? {}), ...Object.fromEntries(Object.entries(rest).filter(([, v]) => v !== undefined)), ...(rest.guest === null ? { guest: undefined } : {}) }); // `guest: null` takes the guest block off
   validateGuestCommands(merged.guest);
-  requireTemplate(app, merged.template, prev?.template);
+  for (const field of ["template", "docTemplate"] as const) requireTemplate(app, merged[field], field, prev?.[field]);
   // `group:<id>` is expanded when the profile runs (tool-help.ts expandTools): a group that does not exist would silently give nothing.
   if (merged.ai) {
     const classId = merged.class ?? "agents";
@@ -605,7 +605,7 @@ export function saveRaw(app: App, kind: "agent" | "skill", name: string, raw: st
   if (kind === "agent") {
     checkProfileWrite(app, name, meta.plugin);
     validateGuestCommands(agentSpecSchema.parse({ ...meta, name }).guest);
-    requireTemplate(app, meta.template as string | undefined, findAgentSpec(app, name)?.template);
+    for (const field of ["template", "docTemplate"] as const) requireTemplate(app, meta[field] as string | undefined, field, findAgentSpec(app, name)?.[field]);
     if (!body) throw new HttpError(400, "需要写 system prompt（正文）");
     mkdirSync(agentsDir(app), { recursive: true });
     writeFileSync(join(agentsDir(app), `${name}.md`), raw.endsWith("\n") ? raw : raw + "\n");

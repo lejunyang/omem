@@ -295,6 +295,10 @@ const SPACE_HINT = "消息和第一次看到的群只看这个空间的会话，
                 <span>消息模板</span>
                 <TemplateSelect :model-value="a.template" :spec="a.spec" size="sm" @update:model-value="(v) => ((a.template = v || undefined), touch())" />
               </div>
+              <div v-if="kindOn('answers')" class="field">
+                <span>文档模板</span>
+                <TemplateSelect use="document" :model-value="a.docTemplate" :spec="a.spec" size="sm" @update:model-value="(v) => ((a.docTemplate = v || undefined), touch())" />
+              </div>
               <div class="row wrap">
                 <UiCheckbox :model-value="!!a.ai" size="sm" @change="(v) => toggleAI(a, v)">指定 AI</UiCheckbox>
                 <small class="muted">{{ a.ai ? "这条规则交出去的运行用下面选的后端、模型和思考强度。" : `不指定就用档案自己的设置${specAgent(a.spec) ? `（${specAgent(a.spec)}）` : ""}，按 设置 → 后端与模型 → 任务选型 可在开始前自动换成更合适的候选，出错时换兜底；模型写在要求里不会生效。` }}</small>
