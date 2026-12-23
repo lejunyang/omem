@@ -95,9 +95,9 @@ export function registerLarkCommandTools() {
       approval_targets: z.array(z.string().min(1)).min(1).max(20).optional().describe("首次审批时列出本次要改的全部文件链接，一次批准"),
     }),
     handler: async (ctx, a) => {
-      ownerOnly(ctx, commandFeature(a.command, true));
       const c = await import("../lark-cli-tools.ts");
       const path = await c.checkWrite(a.command);
+      ownerOnly(ctx, commandFeature(a.command, true));
       const target = await c.writeTarget(ctx.app, a.command, a.target);
       c.checkTouches(a.command, target);
       const targets = [target];

@@ -35,7 +35,7 @@ const def = moduleDef("lark");
  */
 /** Which connection feature a lark-cli command uses (one the account page can turn off), or null. */
 export function commandFeature(command: string[], write = false) {
-  const f = larkDomainFeature(command);
+  const f = larkDomainFeature(command, write);
   return write && f === "docs" ? "doc-write" : f;
 }
 
@@ -52,10 +52,10 @@ export function ownerOnly(ctx: ToolContext, feature?: string | null) {
   if (user !== OWNER) {
     requirePerm(ctx.app, user, "connector.use");
     const delegated = user !== ctx.userId;
+    featureGate(ctx, feature);
     if (!canActOnLark(ctx.app, user)) throw new HttpError(403, needConnection(ctx.app, user, delegated ? null : ctx.runId, {
       features: feature ? [feature] : [], reason: delegated ? "没有可用的飞书个人登录（尚未连接或需要重新授权）" : "还没有连接飞书（或连接要重新授权）",
     }) + (delegated ? " 本次先跳过这位成员。" : ""));
-    featureGate(ctx, feature);
   }
   // Like the bot's lark_* tools: omem's own runs only (an outside agent over `omem mcp` has no Feishu scope).
   if (ctx.actor === "agent" && ctx.larkChats === undefined) throw new HttpError(403, "以本人身份用飞书只在 omem 自己的运行里可用");
