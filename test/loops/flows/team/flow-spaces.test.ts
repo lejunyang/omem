@@ -133,7 +133,7 @@ it("从通用流程复制一份，模板后来改了什么看得出来，两份�
   expect((await t.call("lin", "GET", "/flows/delivery-x/source")).json().source).toBeNull();
 
   // 打包给别处用时不带这里的空间和来源。
-  const pack = packPlugin(t.app, { id: "shop-pack", name: "示例", agents: [], flows: ["ours"], out: join(t.app.home, "out", "shop-pack") });
+  const pack = packPlugin(t.app, { id: "shoppack", name: "示例", agents: [], flows: ["ours"], out: join(t.app.home, "out", "shoppack") });
   expect(YAML.parse(readFileSync(join(pack.dir, "flows", "ours.yaml"), "utf8"))).toEqual({ id: "ours", name: "我们的", stages: [{ id: "do", name: "开发", by: "wait" }] });
 
   // 没写适用范围的、只写了事项类型的都照样能复制。
