@@ -26,6 +26,8 @@ export const data = {
   runKinds: {
     // A guest's question to the bot (bot/lark-guest.ts).
     guest: async (ctx) => (await import("../bot/lark-guest.ts")).guestRun(ctx),
+    // A guest profile tried on what was already said in a group: nothing is sent (bot/guest-trial.ts).
+    "lark-guest-trial": async (ctx) => (await import("../bot/guest-trial.ts")).guestTrialRun(ctx),
     // The owner's commands in one-to-one chats (bot/lark-commands.ts).
     "lark-command": async (ctx) => (await import("../bot/lark-commands.ts")).commandRun(ctx),
     "lark-resource-parse": async (ctx) => (await import("../docs/lark-resource-parse.ts")).parseLarkResource(ctx),

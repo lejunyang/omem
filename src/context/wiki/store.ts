@@ -11,7 +11,7 @@ import { HttpError, now } from "../../core/util.ts";
 import { type PageMeta, citeStale, checkSlug, wikiDir, pageFile, parsePage, serializePage, indexPage, removeIndex, resolveSlug, aliasesOf, type PageSummary, listPages, savePageEdit } from "./pages/storage.ts";
 import { hiddenPrivate } from "../../kernel/identity/visibility/private.ts";
 
-export { type PageMeta, type Page, APPEND_ONLY, type PageCite, checkSlug, parsePage, serializePage, extractLinks, extractCites, resolveSourceRef, writePage, addPageAsks, replacePageAsks, deletePage, resolveSlug, readPage, openPage, pageExists, pageContext, pageAsOf, pageVersion, type PageSummary, listPages, syncWiki } from "./pages/storage.ts";
+export { type PageMeta, type Page, APPEND_ONLY, type PageCite, checkSlug, parsePage, serializePage, extractLinks, extractCites, resolveSourceRef, writePage, addPageAsks, replacePageAsks, deletePage, resolveSlug, readPage, openPage, pageExists, pageContext, pageAsOf, pagesWrittenAfter, pageVersion, type PageSummary, listPages, syncWiki } from "./pages/storage.ts";
 
 export type NavNode = {
   /** The page this entry opens: a page, or a folder's `index` page. */

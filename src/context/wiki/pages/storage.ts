@@ -391,6 +391,12 @@ function versionsHiddenUntil(app: App, pageId: string): number {
     where i.kind = 'page' and i.ref = ? and i.state <> 'left' and e.status in ('hidden', 'erased')`, pageId)?.at ?? "") || 0;
 }
 
+/** Pages (`space/slug`) first written after `asOf`: a replay does not show them, often they are the very case the question led to. */
+export function pagesWrittenAfter(app: App, asOf: string | undefined, ids: string[]): Set<string> {
+  if (!asOf || !ids.length) return new Set();
+  return new Set(all<{ id: string }>(app.db, "select id from pages where id in (select value from json_each(?)) and created_at > ?", JSON.stringify(ids), asOf).map((r) => r.id));
+}
+
 /**
  * The page as it stood at `asOf`, from the library's Git history: the last commit on its file at or
  * before that time. Null when the page had no committed version then (written later, or no history).
