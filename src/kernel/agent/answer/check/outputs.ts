@@ -18,13 +18,13 @@ export const ANSWER: Output = { output: "answer", kind: "message", label: "回�
 export type RunAnswerStyle = { template: string; audiences: string[]; document?: string };
 export type Picked = { template: Template; audience: Audience | undefined; mode: Exclude<CheckMode, "off"> };
 
-/** 这次运行写到这条途径上要不要查、按哪份查；不查是 null。内容取现在的：会话开着时可能改过。 */
-export function pickFor(app: App, runId: string, { output, kind, own }: Pick<Writes, "output" | "kind" | "own">): Picked | null {
+/** 这次运行写到这条途径上要不要查、按哪份查；不查是 null。内容取现在的：会话开着时可能改过。`always`：不管模板和途径怎么设都查（改稿）。 */
+export function pickFor(app: App, runId: string, { output, kind, own }: Pick<Writes, "output" | "kind" | "own">, always = false): Picked | null {
   const row = one<{ output: string }>(app.db, "select output from runs where id = ?", runId);
   if (!row) return null;
   const style = json<{ answerStyle?: RunAnswerStyle }>(row.output, {}).answerStyle, set = app.config.answers.outputs[output];
   const template = templateOf(app, kind === "document" ? style?.document : style?.template, set?.template);
-  const mode = set?.mode ?? template?.check ?? "off";
+  const mode = always ? "revise" : set?.mode ?? template?.check ?? "off";
   if (!template || mode === "off") return null;
   // 发给本人的通知按他自己那一种查，不按群里的人。
   const readers = own ? [answerPreference(app, runBeneficiary(app, runId)).effective.id] : style?.audiences ?? [];

@@ -12,6 +12,8 @@ updated: 2026-12-23
 - **怎么查**：程序先数，再由决策模型在“做到”“没做到”里选，场景 `output-check`，默认门槛 0.7。改后多出没有来历的数字或链接就用原来的；没再写的由宿主按原来的写出去。
 - **记录**：表 `output_checks`（迁移 0315，只在本机，留 90 天），擦除名单已登记。接口 `GET /api/answers/outputs`、`POST /api/answers/check`、`GET /api/runs/:id/output-checks`、`GET /api/insights/output-checks`。
 - **界面**（叫“发出前检查”）：回答方式的编辑页改查什么，贴一段文字先试；设置 → 自检与复盘按途径定；运行页看两版对照；数据页看查了多少、改好多少。
+- **`/pair 改稿`**：Pair 的第五种，默认关、默认只有本人能用。回答写法没做到就再写一版，两版都发，由提问的人选；接口 `POST /api/pairing/rewrites/:id/preferred`，扩展点 `answerVersions`，数据页 Pair 加一块。
+- **“问答”模板**：多一个能交给模型判的问题“只写了答案，没写自己怎么查的吗”。
 - **修正**：换“认不出角色时按哪一种”会清掉各途径的设置，现在一起带上。
 - **文档模板**：模板加 `for: message | document`，规则、关注、持续跟进和档案能另选 `docTemplate`。
 - **拿问题考 Wiki 页面**：发布前看页面答不答得上它要答的问题，场景 `wiki-exam`，默认门槛 0.8。

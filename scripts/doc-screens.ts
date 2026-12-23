@@ -78,6 +78,7 @@ import { recordWikiNodes } from "../src/adapters/channels/lark/docs/lark-wiki.ts
 import { writePage } from "../src/context/wiki/store.ts";
 import { seedUiDesign, seedUiDesignShots } from "./doc-screens-uidesign.ts";
 import { type EraseDemo, seedErasures } from "./doc-screens-erase.ts";
+import { seedPairRewrite } from "./doc-screens-rewrite.ts";
 import { seedMaterial } from "./doc-screens-material.ts";
 import { seedEffects } from "./doc-screens-effects.ts";
 import { seedTracking } from "./doc-screens-tracking.ts";
@@ -1652,6 +1653,7 @@ run(app.db, "update items set updated_at = ? where id = ?", ago(0, 6), ticketLin
 // The month's ask runs above are ordinary turns; the partner was switched on twelve days ago and ran
 // beside most of them since. Notes in every state, a few 查完再发 waits, and some rounds without usage.
 let pairThread = "", pairCheckRun = "", pairWatchRun = "", pairDoubleRun = "";
+const rewriteThread = seedPairRewrite(app);
 {
   let seed = 11;
   const rnd = () => ((seed = (seed * 1103515245 + 12345) % 2147483648) / 2147483648);
@@ -3216,8 +3218,9 @@ const shots: { name: string; path: string; width?: number; dark?: boolean; space
   { name: "ask-question", path: `/ask/${decide.id}` },
   { name: "ask-form", path: `/ask/${rollout.id}`, prepare: async (p) => { await p.waitForTimeout(800); await p.getByText("先灰度 10%").click(); await p.getByText("逐条确认退款规则").scrollIntoViewIfNeeded(); await p.waitForTimeout(300); } },
   { name: "ask-long-turn", path: `/ask/${longTurn.id}`, prepare: async (p) => { await p.waitForTimeout(1200); } },
-  // Pair: the lines under three answers (帮查 with its 补充, 帮查 + 检查 + 盯着, 双答); its card in 自检与复盘
+  // Pair: an answer rewritten once with both versions kept; the lines under three answers (帮查 with its 补充, 帮查 + 检查 + 盯着, 双答); its card in 自检与复盘
   // with the check's fields open; a check run's checklist, a look of 盯着 and a 双答 merge; the data page's block.
+  { name: "ask-pair-rewrite", path: `/ask/${rewriteThread}`, prepare: async (p) => { await p.waitForTimeout(1200); } },
   { name: "ask-pairing", path: `/ask/${pairThread}`, prepare: async (p) => { await p.waitForTimeout(1200); } },
   { name: "settings-pairing", path: "/settings?card=pairing", prepare: async (p) => { await p.locator('.pair-kind[data-kind="check"] .pair-more > summary').click(); await p.waitForTimeout(1000); } },
   { name: "runs-pair-check", path: `/runs/${pairCheckRun}`, prepare: async (p) => { await p.waitForTimeout(1000); } },

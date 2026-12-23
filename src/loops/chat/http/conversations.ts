@@ -10,6 +10,7 @@ import { canReadRun } from "../../../kernel/identity/permissions.ts";
 import { canReadConversation } from "../../../core/users.ts";
 import { deleteSource } from "../../../context/sources/store.ts";
 import { q, who } from "../../../kernel/http/request.ts";
+import { preferRewrite } from "../pair/pair-rewrite.ts";
 
 export function registerConversationRoutes(server: FastifyInstance, app: App) {
   server.get("/api/conversations/:id", async (req) => {
@@ -28,6 +29,12 @@ export function registerConversationRoutes(server: FastifyInstance, app: App) {
     const range = q(z.object({ runId, from: runId, to: runId }).strict(), req.body ?? {});
     const { startConversationReview } = await import("../conversation-review.ts");
     return { conversationId: startConversationReview(app, who(req), id, range).id };
+  });
+  // 改稿发了两版的回答，哪版更好（可以改选）。
+  server.post("/api/pairing/rewrites/:id/preferred", async (req) => {
+    const { preferred } = q(z.object({ preferred: z.enum(["original", "revised"]) }).strict(), req.body);
+    preferRewrite(app, who(req), (req.params as { id: string }).id, preferred);
+    return { preferred };
   });
   server.delete("/api/conversations/:id", async (req) => {
     const id = (req.params as { id: string }).id;

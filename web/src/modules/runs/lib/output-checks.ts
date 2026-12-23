@@ -25,8 +25,8 @@ export function outcomeOf({ outcome, revisedProblems }: Pick<OutputCheck, "outco
   return left ? { text: `改了一次，还有 ${left} 条没过`, tone: "warn" as const } : OUTCOME[outcome];
 }
 
-/** 写到哪里，看得懂的才给：群、消息和事项的只是内部编号。 */
-export const placeOf = ({ output, target }: Pick<OutputCheck, "output" | "target">) => (["lark-message", "notify"].includes(output) ? "" : target);
+/** 写到哪里，看得懂的才给：群、消息和事项的只是内部编号，回答的是 `/pair 改稿` 的记号。 */
+export const placeOf = ({ output, target }: Pick<OutputCheck, "output" | "target">) => (["answer", "lark-message", "notify"].includes(output) ? "" : target);
 
 /** 一段一段分开：空行隔开的，和没有缩进的每一行；代码块和表格不拆。 */
 function parts(text: string): string[] {

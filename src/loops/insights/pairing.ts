@@ -1,5 +1,6 @@
 import type { App } from "../../core/app.ts";
 import { readProcess } from "../../context/search/read-process.ts";
+import { rewriteStats } from "../../kernel/agent/answer/check/store.ts";
 
 // Time-bounded indexed reads run off the HTTP thread. Notes use the scout index; usage uses the
 // existing latest split-token projection, not context-window snapshots or a scan of run events.
@@ -163,9 +164,9 @@ export async function pairingInsights(app: App, from: string, to: string) {
     wait: { medianMs: r.doubleMedianMs, maxMs: r.doubleMaxMs },
     usage: { second: { input: r.secondInputTokens, output: r.secondOutputTokens, cached: r.secondCachedTokens, reported: r.secondReported, missing: r.secondMissing },
       merge: { input: r.mergeInputTokens, output: r.mergeOutputTokens, cached: r.mergeCachedTokens, reported: r.mergeReported, missing: r.mergeMissing } } };
-  return { from, to, checks, looks, doubles, rounds: { withPair: r.withPair, withoutPair: r.withoutPair },
+  return { from, to, checks, looks, doubles, rewrites: rewriteStats(app, from, to), rounds: { withPair: r.withPair, withoutPair: r.withoutPair },
     notes: { total: r.total, accepted: r.accepted, adopted: r.adopted, adoptionRate: r.accepted ? r.adopted / r.accepted : null, states },
     hold: { rounds: r.holdRounds, medianMs: r.medianMs, maxMs: r.maxMs },
     usage: { input: r.inputTokens, output: r.outputTokens, cached: r.cachedTokens, reported: r.reported, missing: r.missing },
-    retentionDays: 90, note: "按普通回答轮的开始日期计；采纳指打开、引用或补答改变回答，分母为接收的提醒。仅列同期数量，不作因果结论。提醒、清单和看的记录保留 90 天；看过的轮数与平均次数按子运行计（含失败和取消），结论比例、递话、本人选择及跳过只计留存记录；无结论的看不进入结论比例，未选择单列。通过率以成功结束且仍留有五项完整清单的检查为分母；缺口与改答按留存清单统计。失败运行保留轮数与用量。双答按主轮保存的摘要计，合成比例含回退和取消；矛盾比例只计合成成功且有摘要的轮次，没有摘要单列。第二答和合成的用量分别列出，缺报不当零消耗。" };
+    retentionDays: 90, note: "按普通回答轮的开始日期计；采纳指打开、引用或补答改变回答，分母为接收的提醒。仅列同期数量，不作因果结论。提醒、清单和看的记录保留 90 天；看过的轮数与平均次数按子运行计（含失败和取消），结论比例、递话、本人选择及跳过只计留存记录；无结论的看不进入结论比例，未选择单列。通过率以成功结束且仍留有五项完整清单的检查为分母；缺口与改答按留存清单统计。失败运行保留轮数与用量。双答按主轮保存的摘要计，合成比例含回退和取消；矛盾比例只计合成成功且有摘要的轮次，没有摘要单列。第二答和合成的用量分别列出，缺报不当零消耗。改稿按查的时间计，看的是写法，不说明内容对不对。" };
 }

@@ -14,7 +14,7 @@ import UiSelect from "../../../ui/UiSelect.vue";
 
 /**
  * 设置 → 助手 → 自检与复盘 → Pair (`pairing`, docs/v2/loops/pairing.md): a second agent beside the answering
- * one. One preset (关 / 省 / 稳 / 自定义) decides 帮查 and 交卷检查; 盯着 and 双答 are never in a preset
+ * one. One preset (关 / 省 / 稳 / 自定义) decides 帮查 and 交卷检查; 盯着, 双答 and 改稿 are never in a preset
  * and only open under 自定义. Each kind is one row with its switch, its own fields folded under it.
  * Which AI the first three use is their role on the Agent page; 双答 picks its second AI here.
  *
@@ -27,9 +27,10 @@ type Scout = { enabled: boolean; deliver: "hold" | "followup"; budgetSeconds: nu
 type Check = { enabled: boolean; deliver: "hold" | "followup"; budgetSeconds: number; holdSeconds: number; minAnswerChars: number; channels: Channel[]; members: boolean };
 type Watch = { enabled: boolean; afterMinutes: number; afterToolCalls: number; everyMinutes: number; maxLooks: number; budgetSeconds: number; askOwner: boolean; channels: Channel[]; members: boolean };
 type Double = { enabled: boolean; ai: string | AiPick; timeoutSeconds: number; channels: Channel[]; members: boolean };
+type Rewrite = { enabled: boolean; show: "both" | "final"; waitSeconds: number; channels: Channel[]; members: boolean };
 type Preset = "off" | "frugal" | "steady" | "custom";
-type Pairing = { preset: Preset; scout: Scout; check: Check; watch: Watch; double: Double };
-type Kind = "scout" | "check" | "watch" | "double";
+type Pairing = { preset: Preset; scout: Scout; check: Check; watch: Watch; double: Double; rewrite: Rewrite };
+type Kind = "scout" | "check" | "watch" | "double" | "rewrite";
 
 const CH: Channel[] = ["web", "lark-p2p"];
 const DEFAULTS: Pairing = {
@@ -38,12 +39,13 @@ const DEFAULTS: Pairing = {
   check: { enabled: false, deliver: "followup", budgetSeconds: 45, holdSeconds: 45, minAnswerChars: 80, channels: CH, members: false },
   watch: { enabled: false, afterMinutes: 5, afterToolCalls: 40, everyMinutes: 5, maxLooks: 4, budgetSeconds: 60, askOwner: false, channels: CH, members: false },
   double: { enabled: false, ai: "", timeoutSeconds: 300, channels: CH, members: false },
+  rewrite: { enabled: false, show: "both", waitSeconds: 45, channels: CH, members: false },
 };
 const { config, profiles, saveConfig } = useSettings();
 const { loadProbes } = useBackends(profiles);
 const p = computed<Pairing>(() => {
   const c = config.value?.pairing ?? {};
-  return { preset: c.preset ?? "off", scout: { ...DEFAULTS.scout, ...c.scout }, check: { ...DEFAULTS.check, ...c.check }, watch: { ...DEFAULTS.watch, ...c.watch }, double: { ...DEFAULTS.double, ...c.double } };
+  return { preset: c.preset ?? "off", scout: { ...DEFAULTS.scout, ...c.scout }, check: { ...DEFAULTS.check, ...c.check }, watch: { ...DEFAULTS.watch, ...c.watch }, double: { ...DEFAULTS.double, ...c.double }, rewrite: { ...DEFAULTS.rewrite, ...c.rewrite } };
 });
 const L = computed(() => pairDisplay.labels);
 const cmd = computed(() => `/${pairDisplay.command}`);
@@ -52,13 +54,13 @@ onMounted(() => void loadPairDisplay());
 // ---- the preset -----------------------------------------------------------------------------------
 const fixed = computed(() => p.value.preset !== "custom");
 const PRESET_SAYS: Record<Preset, string> = {
-  off: "四种都不开",
+  off: "五种都不开",
   frugal: "只开帮查：每个问题多一次便宜模型的短运行",
   steady: "开帮查和交卷检查：多一次查、一次读，有要紧的缺口补答一轮",
-  custom: "下面四种各自开关",
+  custom: "下面五种各自开关",
 };
 const presetOptions = computed(() => (["off", "frugal", "steady", "custom"] as Preset[]).map((v) => ({ value: v, label: L.value.presets[v] ?? v, title: PRESET_SAYS[v] })));
-const presetHint = computed(() => `${PRESET_SAYS[p.value.preset]}。${L.value.watch}和${L.value.double}不在任何一档里，要用就选${L.value.presets.custom}`);
+const presetHint = computed(() => `${PRESET_SAYS[p.value.preset]}。${L.value.watch}、${L.value.double}和${L.value.rewrite}不在任何一档里，要用就选${L.value.presets.custom}`);
 
 const cur = () => p.value as unknown as PairingSettings;
 function setPreset(v: Preset) {
@@ -82,11 +84,13 @@ const kinds = computed(() => {
     { kind: "check", label: `交卷${L.value.check}`, says: "回答写好后按五项清单读一遍，有要紧的缺口让助手补一轮" },
     { kind: "watch", label: L.value.watch, says: "长的一轮里隔一段看进展，打转或偏题时递一句建议" },
     { kind: "double", label: L.value.double, says: "点名的重要问题由另一家的模型独立再答一遍，助手核对分歧后合成" },
+    { kind: "rewrite", label: L.value.rewrite, says: "回答写好后对照消息模板看写法，没做到就让助手再写一版；只看写法，不查对错" },
   ];
   return heads.map((h) => ({
     ...h,
     on: p.value[h.kind].enabled,
     role: ROLES[h.kind],
+    preset: inPreset(h.kind),
     // What stands in for the switch under a fixed preset.
     lock: !fixed.value ? "" : inPreset(h.kind) ? `“${name}”档${p.value[h.kind].enabled ? "开着" : "关着"}` : `不在“${name}”档里`,
   }));
@@ -122,13 +126,15 @@ function num(kind: Kind, key: string, e: Event, min: number, max: number, what: 
 }
 const scoutDeliver = [{ value: "followup", label: "先发后补" }, { value: "hold", label: "查完再发" }] as const;
 const checkDeliver = computed(() => [{ value: "followup" as const, label: L.value.followup }, { value: "hold" as const, label: L.value.checkHold }]);
+const REWRITE_SHOW = [{ value: "both" as const, label: "两版都发" }, { value: "final" as const, label: "只发最终版" }];
 const summary = computed<Record<Kind, string>>(() => {
-  const { scout: s, check: c, watch: w, double: d } = p.value;
+  const { scout: s, check: c, watch: w, double: d, rewrite: r } = p.value;
   return {
     scout: [s.deliver === "hold" ? "查完再发" : "先发后补", `查 ${s.budgetSeconds} 秒`, `每轮 ${s.maxNotes} 条`, channelText(s.channels), s.members ? "含成员" : ""].filter(Boolean).join(" · "),
     check: [c.deliver === "hold" ? L.value.checkHold : L.value.followup, `查 ${c.budgetSeconds} 秒`, `短于 ${c.minAnswerChars} 字不查`, channelText(c.channels), c.members ? "含成员" : ""].filter(Boolean).join(" · "),
     watch: [`${w.afterMinutes} 分钟或 ${w.afterToolCalls} 次调用后看`, `每 ${w.everyMinutes} 分钟`, `最多 ${w.maxLooks} 次`, w.askOwner ? "可以问你" : "不问你", channelText(w.channels)].join(" · "),
     double: [doubleAiText.value, `总时限 ${d.timeoutSeconds} 秒`, channelText(d.channels), d.members ? "含成员" : ""].filter(Boolean).join(" · "),
+    rewrite: [REWRITE_SHOW.find((o) => o.value === r.show)!.label, `最多等 ${r.waitSeconds} 秒`, channelText(r.channels), r.members ? "含成员" : ""].filter(Boolean).join(" · "),
   };
 });
 
@@ -172,7 +178,7 @@ function setOneAi(v: AiPick) {
 
 <template>
   <SetCard v-if="config" id="set-pairing" :title="`${L.name}：回答旁的第二个 Agent`" :keys="['pairing']">
-    <template #help>助手回答时，另起一个 Agent 在旁边查遗漏、交卷前检查、盯长任务的进展，或者独立再答一遍；默认都关。帮查和检查用省的那组 AI，每个问题多一两次短运行；盯着要不弱于干活的模型，双答至少多花一倍。每种用哪个 AI 在 Agent 页对应的角色里改，双答的第二个 AI 在它的细项里选。</template>
+    <template #help>助手回答时，另起一个 Agent 在旁边查遗漏、交卷前检查、盯长任务的进展，或者独立再答一遍；默认都关。帮查和检查用省的那组 AI，每个问题多一两次短运行；盯着要不弱于干活的模型，双答至少多花一倍。每种用哪个 AI 在 Agent 页对应的角色里改，双答的第二个 AI 在它的细项里选。改稿不另起 Agent，由助手自己把那条回答再写一遍，每条回答多一次短的判断。</template>
     <SetRow label="用哪一档" :hint="presetHint">
       <UiSegmented :model-value="p.preset" size="sm" aria-label="Pair 用哪一档" :options="presetOptions" @change="setPreset" />
     </SetRow>
@@ -183,7 +189,7 @@ function setOneAi(v: AiPick) {
         <template #hint>
           {{ k.says }}<template v-if="k.role"> · <RouterLink :to="{ path: '/agents', query: { tab: 'agents', role: k.role } }">用哪个 AI</RouterLink></template>
         </template>
-        <span v-if="k.lock" class="pair-lock small" :title="k.kind === 'watch' || k.kind === 'double' ? `${k.label}不在任何一档里，选“${L.presets.custom}”才能开` : `由“${L.presets[p.preset]}”档决定；要单独开关，选“${L.presets.custom}”`">{{ k.lock }}</span>
+        <span v-if="k.lock" class="pair-lock small" :title="!k.preset ? `${k.label}不在任何一档里，选“${L.presets.custom}”才能开` : `由“${L.presets[p.preset]}”档决定；要单独开关，选“${L.presets.custom}”`">{{ k.lock }}</span>
         <UiCheckbox v-else :model-value="k.on" switch :aria-label="`开启${k.label}`" @change="(v) => toggle(k.kind, v)" />
       </SetRow>
       <details class="pair-more">
@@ -240,6 +246,15 @@ function setOneAi(v: AiPick) {
           </SetRow>
         </template>
 
+        <template v-else-if="k.kind === 'rewrite'">
+          <SetRow label="没做到时怎么发" :hint="p.rewrite.show === 'both' ? '原回答照常发，下面写明哪里没做到；接着发改好的一版，由你选哪版更好' : '先不发，改好了只发最终那一版，回答会慢一些'" :off="!k.on">
+            <UiSegmented :model-value="p.rewrite.show" size="sm" aria-label="写法没做到时怎么发" :options="REWRITE_SHOW" @change="(v) => setPart('rewrite', { show: v })" />
+          </SetRow>
+          <SetRow label="重写最多等多久" hint="10–600 秒，到点就用原回答" :off="!k.on">
+            <input class="input set-num" type="number" inputmode="numeric" min="10" max="600" aria-label="重写最多等多久（秒）" :value="p.rewrite.waitSeconds" @change="num('rewrite', 'waitSeconds', $event, 10, 600, '重写最多等多久')" />
+          </SetRow>
+        </template>
+
         <template v-else>
           <SetRow label="第二个回答用哪个 AI" :hint="aiMode === 'auto' ? '按主答的档位选同档、不同家的模型；没有就只答一遍' : '必须和主答不是同一家，否则只答一遍'" :off="!k.on">
             <UiSegmented :model-value="aiMode" size="sm" aria-label="第二个回答用哪个 AI" :options="AI_MODES" @change="setAiMode" />
@@ -265,7 +280,7 @@ function setOneAi(v: AiPick) {
     </div>
 
     <div class="set-pad">
-      <p class="muted small">单个对话可以自己改：<code>{{ cmd }} {{ L.scout }}</code>、<code>{{ cmd }} {{ L.check }}</code>、<code>{{ cmd }} {{ L.watch }}</code>、<code>{{ cmd }} {{ L.presets.steady }}</code>、<code>{{ cmd }} {{ L.presets.off }}</code>；双答要逐问点名，发 <code>{{ cmd }} {{ L.double }} 问题</code>。只发 <code>{{ cmd }}</code> 看现在是什么。</p>
+      <p class="muted small">单个对话可以自己改：<code>{{ cmd }} {{ L.scout }}</code>、<code>{{ cmd }} {{ L.check }}</code>、<code>{{ cmd }} {{ L.watch }}</code>、<code>{{ cmd }} {{ L.rewrite }}</code>、<code>{{ cmd }} {{ L.presets.steady }}</code>、<code>{{ cmd }} {{ L.presets.off }}</code>；双答要逐问点名，发 <code>{{ cmd }} {{ L.double }} 问题</code>。只发 <code>{{ cmd }}</code> 看现在是什么。</p>
     </div>
   </SetCard>
 </template>

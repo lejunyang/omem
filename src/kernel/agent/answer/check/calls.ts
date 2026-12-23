@@ -54,7 +54,7 @@ export async function checkCall(ctx: ToolContext, tool: Tool, args: unknown, wri
 /** 退回以后的下一次：不再拦，再查一遍只是记下来。消息多出了没有来历的数字或链接，就写原来那一版；文档常常分几次写，只记不换。 */
 async function secondTry(app: App, runId: string, w: Writes, before: Pending, text: string, original: Original | undefined) {
   const picked = pickFor(app, runId, w), found = picked && await review(app, text, picked, runId);
-  const extra = extraFacts(app, runId, before.text, text);
+  const extra = extraFacts(app, [runId], before.text, text);
   noteRevised(app, before.id, text, [...found?.problems ?? [], ...factsProblem(extra)]);
   if (!extra.length || w.kind === "document" || !original || original.acting !== actingAs(runId)) return {};
   original.using = true;

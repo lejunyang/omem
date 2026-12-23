@@ -43,6 +43,25 @@ export function pendingCheck(app: App, runId: string, output: string, target: st
   const waiting = pendingChecks(app, runId).filter(c => c.output === output);
   return waiting.find(c => c.target === target) ?? (waiting.length === 1 && (!target || !waiting[0].target) ? waiting[0] : undefined);
 }
+/** `/pair 改稿` 查的回答，`target` 记成它：和模板自己写的“退回改一次”分开数。 */
+export const PAIR_REWRITE = "pair";
+/** 发过新版的那一次改稿，本人能选哪版更好。 */
+export const rewrittenCheck = (app: App, id: string) =>
+  one<Pick<Row, "id" | "run_id" | "at">>(app.db, "select id, run_id, at from output_checks where id = ? and target = ? and outcome = 'revised'", id, PAIR_REWRITE);
+export function preferCheck(app: App, id: string, preferred: "original" | "revised") {
+  run(app.db, "update output_checks set preferred = ? where id = ?", preferred, id);
+}
+/** 数据页的改稿一块。`checkMs`：过了的回答为查多等的；`rewriteMs`：没过的，从开始查到新版发出去。 */
+export function rewriteStats(app: App, from: string, to: string) {
+  const r = one<{ checked: number; triggered: number; revised: number; better: number; worse: number; check_ms: number | null; rewrite_ms: number | null }>(app.db, `select
+      count(*) checked, count(case when outcome <> 'passed' then 1 end) triggered, count(case when outcome = 'revised' then 1 end) revised,
+      count(case when preferred = 'revised' then 1 end) better, count(case when preferred = 'original' then 1 end) worse,
+      avg(case when outcome = 'passed' then ms end) check_ms, avg(case when outcome = 'revised' then ms end) rewrite_ms
+    from output_checks where at >= ? and at < ? and target = ?`, from, to, PAIR_REWRITE)!;
+  return { checked: r.checked, triggered: r.triggered, revised: r.revised, preferred: { revised: r.better, original: r.worse },
+    checkMs: r.check_ms === null ? null : Math.round(Number(r.check_ms)), rewriteMs: r.rewrite_ms === null ? null : Math.round(Number(r.rewrite_ms)) };
+}
+
 export const returnedCount = (app: App, runId: string) =>
   one<{ n: number }>(app.db, "select count(*) n from output_checks where run_id = ? and outcome not in ('passed','noted')", runId)!.n;
 
@@ -55,14 +74,14 @@ export function runChecks(app: App, runId: string) {
   }));
 }
 
-/** 按途径和模板：查了多少、没过多少、退回后改好了多少、平均多等多久。 */
+/** 按途径和模板：查了多少、没过多少、退回后改好了多少、平均多等多久。改稿的在 `rewriteStats`，这里不算。 */
 export function checkStats(app: App, days: number) {
   return all<{ output: string; template: string; checked: number; failed: number; returned: number; fixed: number; original: number; lost: number; ms: number }>(app.db, `select output, template,
       count(*) checked, count(case when problems <> '[]' then 1 end) failed,
       count(case when outcome not in ('passed','noted') then 1 end) returned,
       count(case when outcome = 'revised' and revised_problems = '[]' then 1 end) fixed,
       count(case when outcome = 'original' then 1 end) original, count(case when outcome = 'lost' then 1 end) lost, avg(ms) ms
-    from output_checks where at >= ? group by output, template order by output, template`, new Date(Date.now() - days * 86400_000).toISOString())
+    from output_checks where at >= ? and target <> ? group by output, template order by output, template`, new Date(Date.now() - days * 86400_000).toISOString(), PAIR_REWRITE)
     .map(r => ({ ...r, ms: Math.round(Number(r.ms)) }));
 }
 

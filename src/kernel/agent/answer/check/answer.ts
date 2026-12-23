@@ -36,7 +36,7 @@ export async function checkAnswer(ctx: Ctx, picked: Picked, answer: string, rewr
   }
   ctx.event("status", { text: `回答先不发，退回改一次写法：${problems.map(p => p.text).join("；")}` });
   const revised = await inTime(ctx, signal => rewrite(rewriteNote(problems), signal));
-  const extra = extraFacts(app, id, answer, revised), quiet = quietSet(app, id);
+  const extra = extraFacts(app, [id], answer, revised), quiet = quietSet(app, id);
   const after = revised ? await review(app, revised, picked, id) : null;
   const check = record("returned");
   if (revised) noteRevised(app, check.id, revised, [...after?.problems ?? [], ...factsProblem(extra)]);
@@ -50,10 +50,11 @@ export async function checkAnswer(ctx: Ctx, picked: Picked, answer: string, rewr
   return use ? revised : answer;
 }
 
-const rewriteNote = (problems: Problem[]) => `你刚才的回答还没有发出去，写法上这几条没做到：
+/** 请写它的那个会话重写一遍。`sent`：原来那一版已经发出去了；`gaps`：前面还列了要补的内容，两样一起改。 */
+export const rewriteNote = (problems: Problem[], { sent = false, gaps = false } = {}) => `你刚才的回答${sent ? "已经发出去了" : "还没有发出去"}，写法上这几条没做到：
 ${problemList(problems)}
 
-按这几条改一遍，直接写出改好的完整回答。事实、数字、链接和引用照原来的，不要加新的；不用再查，也不用说改了什么。`;
+${gaps ? "上面要补的内容和这几条一起改" : "按这几条改一遍"}，直接写出改好的完整回答${sent ? "，会作为新的一版接着发出去" : ""}。${gaps ? "除了要补的，" : ""}事实、数字、链接和引用照原来的，不要加新的；${gaps ? "" : "不用再查，也"}不用说改了什么。`;
 
 /** 没改成（出错、到点）返回空的；运行被取消、服务要重启时照常抛出去。 */
 async function inTime(ctx: Ctx, work: (signal: AbortSignal) => Promise<string>) {
