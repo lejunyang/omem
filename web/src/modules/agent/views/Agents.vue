@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { aiLine } from "../lib/model-names";
-import { accessKey, featureOn, kindOn, moduleOn, hasCap, hasPerm } from "../../../lib/caps";
+import { accessKey, featureOn, kindOn, moduleOn, hasPerm } from "../../../lib/caps";
 import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { onBeforeRouteLeave } from "vue-router";
 import { del, get, post, put } from "../../../api";
@@ -21,6 +21,9 @@ import Skeleton from "../../../ui/Skeleton.vue";
 import UiCheckbox from "../../../ui/UiCheckbox.vue";
 import UiSelect from "../../../ui/UiSelect.vue";
 import ToolPicker from "../components/ToolPicker.vue";
+import AgentTabs from "../components/nav/AgentTabs.vue";
+import AnswersPage from "../components/answer/AnswersPage.vue";
+import TemplateSelect from "../components/answer/TemplateSelect.vue";
 import AgentSkillsPanel from "../components/AgentSkillsPanel.vue";
 import SkillGroupPage from "../../skills/components/SkillGroupPage.vue";
 import SkillTree from "../../skills/components/SkillTree.vue";
@@ -402,32 +405,16 @@ async function takeBack() {
 
 <template>
   <ReviewSettings v-if="tab === 'review'">
-    <template #tabs>
-      <div v-if="hasPerm('agents.manage')" class="head row wrap">
-        <button v-if="kindOn('agents')" class="tab" @click="go({ tab: 'agents' })">Agent 档案</button>
-        <button v-if="featureOn('skills')" class="tab" @click="go({ tab: 'skills' })">技能</button>
-        <button v-if="owner" class="tab" @click="go({ tab: 'mcp' })">MCP 服务</button>
-        <button class="tab on">评审</button>
-      </div>
-    </template>
+    <template #tabs><AgentTabs v-if="hasPerm('agents.manage')" :tab="tab" :owner="owner" @go="go" /></template>
   </ReviewSettings>
+  <AnswersPage v-else-if="tab === 'answers'"><template #tabs><AgentTabs :tab="tab" :owner="owner" @go="go" /></template></AnswersPage>
   <div v-else-if="tab === 'mcp'">
-    <div class="head row wrap">
-      <button v-if="kindOn('agents')" class="tab" @click="go({ tab: 'agents' })">Agent 档案</button>
-      <button v-if="featureOn('skills')" class="tab" @click="go({ tab: 'skills' })">技能</button>
-      <button class="tab on">MCP 服务</button>
-      <button v-if="moduleOn('coding') && hasCap('settings.assistant.view')" class="tab" @click="go({ tab: 'review' })">评审</button>
-    </div>
+    <AgentTabs :tab="tab" :owner="owner" @go="go" />
     <McpServices :servers="mcpServers" :loading="loading" :error="mcpError" @changed="loadLists" @dirty="(on) => dirty = on" />
   </div>
   <div v-else class="agents">
     <aside class="list-col">
-      <div class="head row wrap">
-        <button v-if="manager && kindOn('agents')" class="tab" :class="{ on: tab === 'agents' }" @click="go({ tab: 'agents' })">Agent 档案</button>
-        <button v-if="featureOn('skills')" class="tab" :class="{ on: tab === 'skills' }" @click="go({ tab: 'skills' })">技能</button>
-        <button v-if="owner" class="tab" @click="go({ tab: 'mcp' })">MCP 服务</button>
-        <button v-if="moduleOn('coding') && hasCap('settings.assistant.view')" class="tab" @click="go({ tab: 'review' })">评审</button>
-      </div>
+      <AgentTabs :tab="tab" :owner="owner" @go="go" />
       <div v-if="tab === 'skills' && teamVisible && personal" class="seg">
         <UiSegmented :model-value="segment" :options="segments" size="sm" aria-label="团队的技能还是我的" @update:model-value="setSegment" />
       </div>
@@ -577,6 +564,7 @@ async function takeBack() {
               <span>能用的 AI</span>
               <AgentAiScope :value="form" :backends="options.backends" :unavailable-backends="options.unavailableBackends" :default-backend="options.defaultBackend" @change="(patch) => { Object.assign(form, patch); dirty = true; }" />
             </div>
+            <div v-if="kindOn('answers')" class="field"><span>消息模板</span><TemplateSelect :model-value="form.template" @update:model-value="(v) => ((form.template = v), (dirty = true))" /></div>
             <div class="grid">
               <div class="field">
                 <span>空间</span>

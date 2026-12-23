@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, expect, it } from "vitest";
 import type { App } from "../../../../src/core/app.ts";
 import { createApiToken, createUser } from "../../../../src/core/users.ts";
+import { saveAgentSpec } from "../../../../src/kernel/agent/prompt/specs.ts";
 import { startServer } from "../../../../src/app/http/server.ts";
 import { testApp } from "../../../helpers.ts";
 
@@ -54,4 +55,9 @@ it("群里有哪几种人：用群设置的权限，没选时给推出来的和�
   });
   expect((await call("owner", "PUT", url, { audiences: ["nope"] })).status).toBe(400);
   expect((await call("owner", "PUT", url, { audiences: [] })).body.audiences).toEqual([]);
+});
+
+it("能管 Agent 的成员看得到档案选了哪份消息模板：规则和关注里的“按默认”要写明是它", async () => {
+  saveAgentSpec(app, { name: "oncall", description: "查报警", prompt: "查。", template: "alert" }, "user");
+  expect((await call("manager", "GET", "/api/agents")).body.find((s: { name: string }) => s.name === "oncall")).toMatchObject({ template: "alert" });
 });
