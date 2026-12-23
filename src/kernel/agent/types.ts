@@ -156,6 +156,8 @@ export type AgentResult = {
   text: string;
   /** What it said after its last tool call: the reply to show (falls back to text). */
   reply?: string;
+  /** The turn ended without its answer (unfinishedReply): for callers whose product is that answer. */
+  unfinished?: boolean;
   stopReason: string;
   sessionId?: string;
   agent: string;
@@ -231,6 +233,20 @@ export function cutSegment(segments: string[], title?: string | null) {
     return;
   }
   segments.push("");
+}
+/** A tool call written out as text: the model meant to call it, the turn ended instead. */
+const LEAKED_CALL = /^\s*<[/|｜]*\s*(?:mcp__\w+|(?:\w+:)?(?:invoke|function_calls?|tool_calls?)\b|DSML).*$/gim;
+/**
+ * Whether a turn stopped before its answer: nothing said after the last tool call but a line of narration before
+ * it, or a tool call written out as text. Some models end a turn right after thinking about the next query.
+ * Many runs end this way on purpose (their last act is a tool call), so it is only reported here.
+ */
+export function unfinishedReply(segments: string[]) {
+  if (!segments.some(s => s.trim())) return true;
+  const last = segments[segments.length - 1].trim(), rest = last.replace(LEAKED_CALL, "").trim();
+  if (last && rest === last) return false;
+  // An answer already written, then one more call or a stray tag after it, stands.
+  return (last ? rest : segments.findLast(s => s.trim())!.trim()).length < ANSWER_BEFORE_BUTTONS;
 }
 /** Error carrying a retryable classification (provider queue / rate limit / idle-after-queue). */
 export function agentRunError(message: string, kind: AgentFailureKind, queued = false, model?: string): Error & { kind: AgentFailureKind; queued: boolean; model?: string } {

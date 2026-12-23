@@ -2,7 +2,7 @@ import { keyedModelInfo } from "../../../core/config.ts";
 import type { AgentProfile } from "../../../core/config.ts";
 import { sandboxStartError, idleTimeoutFor, idleWatchdog, launch, stop } from "../host/spawn.ts";
 import { accountOf } from "../sandbox/sandbox.ts";
-import { cutSegment, replyFromSegments, type AgentEvent, type AgentRequest, type AgentResult, type TokenCounts } from "../types.ts";
+import { cutSegment, replyFromSegments, unfinishedReply, type AgentEvent, type AgentRequest, type AgentResult, type TokenCounts } from "../types.ts";
 import { claudeRateLimitEvent } from "../accounts/quota.ts";
 import { keyEnv } from "../ai/ai-keys.ts";
 import { registerRelayClient, relayUsage } from "../ai/ai-relay-addr.ts";
@@ -209,5 +209,5 @@ export async function runCli(profile: AgentProfile, req: AgentRequest, emit: (e:
     const fallback = usage.end();
     if (fallback) emit({ type: "tokens", ...fallback, source: "relay" });
   });
-  return { text, reply: replyFromSegments(segments), stopReason: "end_turn", agent: profile.command, sessionId };
+  return { text, reply: replyFromSegments(segments), unfinished: unfinishedReply(segments), stopReason: "end_turn", agent: profile.command, sessionId };
 }
