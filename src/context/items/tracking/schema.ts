@@ -2,6 +2,7 @@ import { z } from "zod";
 import { HttpError } from "../../../core/util.ts";
 import { OPS, type ConditionOf } from "../../../kernel/base/conditions.ts";
 import { tierListOf, tierShape } from "../../../kernel/modules/plugins/catalog/tiers.ts";
+import { standardsSchema } from "./signals/schema.ts";
 
 // 团队跟踪设置的形状；清单（module.ts）只引入这一份，读写在 settings.ts。
 /** 没归到任何一列的阶段放在这里，名字用它原来的。 */
@@ -44,12 +45,14 @@ export const trackingPatch = z.object({ columns: columnsSchema, people: peopleSc
   roles: rolesSchema.nullable(),
   /** 定级以后，还没有流程的事项自己按这一级的流程开始。 */
   autoFlow: z.boolean().nullable(),
+  /** 什么情况给提醒（signals/）。 */
+  standards: standardsSchema,
 }).partial().strict();
 export type TrackingPatch = z.infer<typeof trackingPatch>;
 export type Tracking = Required<Omit<TrackingPatch, "join" | "tiers" | "tierList" | "roles" | "autoFlow">> & { join: Required<z.infer<typeof joinSchema>>; tiers?: Tier[] | null; tierList?: string | null; roles?: Role[] | null; autoFlow?: boolean | null };
 /** 没设过的用默认值补齐；级别、角色、自动开始没设过就不写。 */
 export const fillTracking = ({ tiers, tierList, roles, autoFlow, ...t }: TrackingPatch): Tracking => ({
-  columns: [], people: {}, report: { chatId: null }, ...t, join: { enabled: false, perDay: 10, asOwner: false, ...t.join },
+  columns: [], people: {}, report: { chatId: null }, standards: { own: [], off: [] }, ...t, join: { enabled: false, perDay: 10, asOwner: false, ...t.join },
   ...(tiers ? { tiers } : {}), ...(tierList ? { tierList } : {}), ...(roles?.length ? { roles } : {}), ...(autoFlow ? { autoFlow } : {}),
 });
 

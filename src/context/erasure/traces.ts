@@ -75,6 +75,10 @@ const TRACES: Trace[] = [
   { table: "fed_outbox", key: ["id"], text: ["args"], run: "run_id", at: "created_at" },
   { table: "incidents", key: ["id"], text: ["message", "detail"], user: "t.user_id", run: "run_id", at: "last_at" },
   { table: "kv", key: ["key"], text: ["value"] },
+  // The reminders on a requirement (items/tracking/signals/): what they go by may repeat a blocker noted from anyone's chat, so nobody's is said. The next round works them out again from what is left.
+  { table: "item_signals", key: ["item_id"], text: ["signals", "judged"], at: "updated_at" },
+  { table: "signal_feedback", key: ["id"], text: ["facts"], at: "at" },
+  { table: "flow_objects", key: ["id"], text: ["signals"], at: "updated_at" },
 ];
 
 /** Where a sweep has got to. `step`: 0 the runs, then TRACES in order, then the transcripts, then the files. */

@@ -69,6 +69,7 @@ import { registerNominateDistillTool } from "../loops/rules/tools/wiki.ts";
 import { registerProposalKind } from "../kernel/proposals/registry.ts";
 import { wikiPromotionProposalKind } from "../context/wiki/proposals/provider.ts";
 import { distillNominationProposalKind } from "../context/wiki/distill/proposal-provider.ts";
+import { trackingStandardProposalKind } from "../context/items/tracking/signals/dispute.ts";
 
 extend("agent", "sandboxAssets", async (app, scope) => {
   const { readProcess } = await import("../context/search/read-process.ts");
@@ -114,3 +115,5 @@ registerWikiOutlineTools();
 registerProposalKind("wiki", wikiPromotionProposalKind);
 registerProposalKind("wiki", distillNominationProposalKind);
 registerProposalKind("wiki", wikiOutlineProposalKind);
+// 团队跟踪（src/context/items/tracking/module.ts）：说“不对”攒够了，提议改提醒的标准。
+registerProposalKind("tracking", trackingStandardProposalKind);

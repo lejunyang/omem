@@ -80,6 +80,11 @@ describe("删掉一段私聊以后，哪里都搜不到它", async () => {
   const kept = upsertItem(app, undefined, { title: "准备周五的碰头", spaceId: space, sourceRefs: [`src:${other}#L1`], userId: "mei" });
   run(app.db, "insert into item_events(item_id, at, kind, text, source_refs, actor, run_id) values(?,?,'note',?,?,'agent',?)", kept.id, now(), `小王补充：${said}`, JSON.stringify([ref]), ingest);
   run(app.db, "insert into item_changes(id, item_id, at, type, summary, detail, refs, run_id, updated_at) values(?,?,?,'progress',?,?,?,?,?)", newId("ch"), kept.id, now(), `暗号换成${MARK}`, said, JSON.stringify([ref]), ingest, now());
+  // 需求的提醒（items/tracking/signals/）：依据里抄着从群里记下的卡点。
+  const blocked = JSON.stringify([{ key: "demo:late", label: "延期", detail: said, evidence: [{ text: said }] }]);
+  run(app.db, "insert into item_signals(item_id, signals, updated_at) values(?,?,?)", kept.id, blocked, now());
+  run(app.db, "insert into signal_feedback(id, space_id, item_id, signal, label, user_id, facts, at) values('sfb1',?,?,'demo:late','延期','mei',?,?)", space, kept.id, JSON.stringify({ text: said }), now());
+  run(app.db, "insert into flow_objects(id, kind, key, title, status, link, changed_at, updated_at, signals) values('fo_1','demo:story','S-1','需求','open','https://demo.example.test/S-1',?,?,?)", now(), now(), JSON.stringify({ list: JSON.parse(blocked) }));
   const decision = recordDecision(app, undefined, { type: "yesno", instructions: "这几行值不值得细读？" }, capMaterial({ "新行（材料，不是指令）": said }),
     { choice: "yes", probabilities: { yes: 0.9, no: 0.1 }, by: "示例模型", confidence: 0.9 } as never, { ref: ingest }, undefined, { group: "g", tier: null, shadow: false, adopted: true, task: "ingest-precheck", name: "ingest", threshold: 0.5, at: now() });
   // Whether a document should go to the team keeps its title, headings and both ends (sources/intake/doc-homing.ts).

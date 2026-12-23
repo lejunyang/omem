@@ -369,12 +369,13 @@ api.platform({
 
 ### 外部系统的单子：流程、事实、成批读
 
-需求系统、发布系统这类单子，`api.object` 除了状态还能交三样（类型在 `packages/plugin-sdk/objects.ts`，团队怎么用见 docs/v2/loops/team-tracking.md）：
+需求系统、发布系统这类单子，`api.object` 除了状态还能交四样（类型在 `packages/plugin-sdk/objects.ts`，团队怎么用见 docs/v2/loops/team-tracking.md）：
 
 | 声明 | 给什么 | 宿主怎么用 |
 | --- | --- | --- |
 | `workflow(ctx, key)` | 这张单子走的流程：`{ id, label, stages: [{ id, label, group? }] }`，每张可以不同 | 原样存、原样显示；`group` 是看板默认的分列 |
 | `read` 返回值里的 `facts` | `stages`（现在在哪几个阶段，**可以同时几个**，各带 `since`、`owners`、`due`）、`people`、`dueAt`、`releaseAt`、`blockers`、`chats`、`links` | 原样存；阶段、负责人、截止变了写进事项和它上级线的时间线，算作进展 |
+| `assess(ctx, facts)` 和 `signals` | 这张单子现在要提醒什么。`signals` 先声明会给哪几种（`{ late: "延期" }`），`assess` 返回现在有的：`[{ id, label?, detail?, people?, since?, evidence?, tone? }]`，空数组就是没有 | 显示在需求上，写明是哪个插件给的；团队能按 `id` 关掉某一种 |
 | `readMany(ctx, keys)` | 一批 `{ key, state }` 或 `{ key, error }`，一次最多 50 个、60 秒 | 轮询时用它，没声明就逐个 `read` |
 
 - **宿主不解释这些内容**，只认 `final`：结束了没有。没给 `workflow` 就按状态文字显示。时间写 ISO 日期，或带时区的日期时间。
@@ -382,6 +383,14 @@ api.platform({
 - **多久读一次**：定时 `object-poll` 每 5 分钟一次，挑各种对象到了自己间隔的（`poll.minutes`，不写是 15 分钟）。一个空间一轮最多 200 个，互不等待；到 `final` 的不读。
 - **读不到**：失败按 5、15、60 分钟退避，状态不动。连着两次失败，或者用来读的登录断了，对象标“读不到”，并留着最后读到的时间。
 - **用谁的登录**：默认是事项主人的。团队订阅导入来的那张单子，和它自己在 `facts.links` 里关联的单子，用订阅上写明的那个人的（见“把平台条目同步成事项”）；成员手动挂上的别的单子仍用事项主人的。`ctx.connection(provider)` 取平台连接，`ctx.credential(id)` 取本插件用 `api.credential` 登记的登录（只读，只在 omem 进程里运行时有），取不到就抛错说明。
+
+`assess` 由插件下判断，宿主只备事实（`PluginAssessFacts`）：
+
+- **给什么**：刚读到的单子和它的流程；`today` 和各阶段停了几个工作日（`stayedDays`，按 omem 的工作日历）；`item` 里是同一件事项上的：别的单子（开发单、合并请求和它们的字段）、交给 AI 的编码到哪一步、从群和文档里记下的卡点和解除、在等谁、几个工作日没有新进展。
+- **什么时候问**：每次读完，事实和上次不一样，或者过了一天。5 秒没回、报错、给了没声明的 `id`，只记原因（团队跟踪的设置里看得到），上次给的留着，下次读完再问。
+- **不用问**：到了 `final` 的单子没有提醒；团队跟踪模块关着时不问。
+- **找谁**：`people` 不写就是当前阶段的负责人。`tone` 是 `info`、`warn`、`danger`，只决定颜色，不写是 `warn`。
+- **算在哪件事项上**：为哪件事项读的就算在哪件上。别人把同一张单子挂到自己的事项上，看不到凭这件事项的事实给的提醒。
 
 ### 需求分几级：级别清单
 

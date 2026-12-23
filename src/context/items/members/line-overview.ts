@@ -7,6 +7,7 @@ import { requireOpenClass } from "../../../kernel/modules/context-classes.ts";
 import { chatSourceLinks, lastGroupMessage } from "../../sources/profiles.ts";
 import { itemAccess } from "../access.ts";
 import { getItem, isClosed, toItem, type Item, type ItemRow } from "../store.ts";
+import { signalViewer } from "../tracking/signals/store.ts";
 import { chatFollowChoices, larkChatOfUri } from "../work/chat-follow-state.ts";
 import { seesItem, seesLine, viewerOf } from "./member-work.ts";
 import { joinableLine } from "./people.ts";
@@ -26,7 +27,7 @@ type Row = ItemRow & {
 };
 
 // 近况和问进度都是给别人看的，谁的“仅私下”事项都不算。只登记了跟进人的 linked 事项不在树上。先按事项汇总时间线，再关联会话，避免事件和会话相乘。
-// 进展沿用事项收尾的人工操作和带来源的记录，排除系统自动跟群等带来源的事件。
+// 进展沿用事项收尾的人工操作和带来源的记录，排除系统自动跟群等带来源的事件。需求的提醒（tracking/signals/facts.ts）也按这个口径，改时一起改。
 function overviewRows(app: App, lineId: string, forAsk: boolean) {
   return all<Row>(app.db, `with recursive branch(id, depth) as (
       select id, 0 from items where id = ?
@@ -200,12 +201,16 @@ function overviewData(app: App, line: Item, viewerId: string, now: number, stall
   return { people, waits, items, visible, counted, open, together, linked: linkedChats(app, line, open, rows, forAsk) };
 }
 
-/** 共同的线的近况。汇总（按人的数、谁在等谁、问进度的次数）按整条线算，明细只列看的人读得到的，`hidden` 是另外还有几件没结。 */
+/**
+ * 共同的线的近况。汇总（按人的数、谁在等谁、问进度的次数）按整条线算，明细只列看的人读得到的，`hidden` 是另外还有几件没结。
+ * `signals` 是哪几件上有提醒，插件和团队标准给的（tracking/signals/）。
+ */
 /** `stallDays` left out: the same threshold the daily asking uses (`work.teamLines.stallDays`), so the page and the asking agree. */
 export function teamLineOverview(app: App, lineId: string, viewerId: string, now = Date.now(), stallDays = app.config.work.teamLines.stallDays, spaces?: readonly string[] | null) {
   const line = getItem(app, lineId);
   const { people, waits, items, visible, counted, open, linked } = overviewData(app, line, viewerId, now, stallDays, spaces, false)!;
   const seen = items.filter(i => visible.has(i.id));
+  const signals = signalViewer(app, line.spaceId, viewerId), flagged = seen.map(i => [i.id, signals(i.id, true)] as const).filter(([, list]) => list.length);
   const noChat = linked.get(lineId)!.size ? [] : open.filter(i => visible.has(i.id) && !linked.has(i.id)).map(i => i.id);
   return {
     line: { id: line.id, title: line.title, ownerId: line.userId, spaceId: line.spaceId },
@@ -213,7 +218,7 @@ export function teamLineOverview(app: App, lineId: string, viewerId: string, now
     waits: [...waits.values()].map(w => {
       const itemIds = w.itemIds.filter(id => visible.has(id)), hidden = w.itemIds.length - itemIds.length;
       return { ...w, itemIds, ...(hidden ? { hidden } : {}) };
-    }), noChat, generatedAt: new Date(now).toISOString(),
+    }), noChat, ...(flagged.length ? { signals: Object.fromEntries(flagged) } : {}), generatedAt: new Date(now).toISOString(),
     ...(app.config.work.teamLines.ask === "off" ? {} : { asks: teamLineAskCounts(app, lineId, counted, now) }),
   };
 }

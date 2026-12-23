@@ -11,6 +11,7 @@ import JoinSettings from "./JoinSettings.vue";
 import PeopleSettings from "./PeopleSettings.vue";
 import ReportChat from "./ReportChat.vue";
 import SourceSettings from "./SourceSettings.vue";
+import StandardSettings from "./signals/StandardSettings.vue";
 import TierSettings from "./TierSettings.vue";
 import { changeText, undoRequest, type Change, type Names, type ReportChats, type Settings, type Source } from "../lib/settings";
 
@@ -37,6 +38,7 @@ const names = computed<Names>(() => {
     member: id => people.get(id) ?? "已经离开的人",
     chat: id => { const c = chats.value?.choices.find(x => x.id === id); return c ? `“${c.name}”` : "一个看不到名字的群"; },
     source: id => labels.get(id) ?? id,
+    signal: key => s.signals.given.find(g => g.key === key)?.label ?? key,
     tierList: key => { const l = s.levels.lists.find(x => x.key === key); return l ? `“${l.label}”` : "一份现在没有的清单"; },
   };
 });
@@ -77,6 +79,7 @@ async function pull(s: Source) {
       <SourceSettings :settings="settings" :busy="busy" :save="body => send('/sources', body)" :pull="pull" />
       <ColumnSettings :settings="settings" :busy="busy" :save="columns => send('', { columns })" />
       <TierSettings :levels="settings.levels" :space="space" :busy="busy" :save="(patch, failed) => send('', patch, failed)" />
+      <StandardSettings :settings="settings" :busy="busy" :save="standards => send('', { standards })" :trial="s => post(`${base}/standards/try`, s)" />
       <PeopleSettings :settings="settings" :busy="busy" :save="people => send('', { people })" />
       <FlowRoles :settings="settings" :busy="busy" :save="patch => send('', patch)" />
       <p v-if="chatError" class="err" role="alert">没取到机器人在哪些群：{{ chatError }} <button class="btn ghost sm" @click="loadChats">重试</button></p>
