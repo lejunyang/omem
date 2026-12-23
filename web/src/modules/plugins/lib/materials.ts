@@ -17,7 +17,7 @@ export type MyFilter = {
 };
 export type SecretDo = "none" | "ask" | "mask";
 export type SecretRule = { spaces: string[]; from: string[]; kinds: string[]; do: SecretDo; before: boolean };
-export type Materials = { filters: Record<string, unknown>; order: string[]; secrets: { rules: SecretRule[]; except: { domains: string[]; words: string[]; sources: string[] } } };
+export type Materials = { filters: Record<string, unknown>; order: string[]; judge: { use: "follow" | "one" | "local"; provider: string; model: string }; secrets: { rules: SecretRule[]; except: { domains: string[]; words: string[]; sources: string[] } } };
 
 /** 一页上几个插件各有一张卡，只读一次。 */
 const filters = ref<MaterialFilterView[] | null>(null), failed = ref(""), secrets = ref(0);

@@ -1,7 +1,7 @@
 import { expect, it } from "vitest";
 import { captureConditions, tryCondition, type CaptureCondition } from "../../../../../src/kernel/identity/capture/rules.ts";
 import {
-  because, conditionProblem, conditionRows, conditionText, draftCondition, draftName, draftOf, draftProblem, followOption, moved, newDraft, newRow, onlyFiles, rowsCondition, rowText, timeRange, whoReads,
+  because, conditionProblem, conditionRows, conditionText, draftCondition, draftName, draftOf, draftProblem, draftSentence, followOption, judgedText, moved, newDraft, newRow, onlyFiles, rowsCondition, rowText, timeRange, whoReads,
   type Condition, type Rule,
 } from "../../../../../web/src/modules/members/lib/my-material.ts";
 
@@ -91,4 +91,19 @@ it("现在这样是因为什么；时间筛选；挪位置", () => {
   expect(moved(["a", "b", "c"], 0, 2)).toEqual(["b", "c", "a"]);
   expect(moved(["a", "b", "c"], 2, 0)).toEqual(["c", "a", "b"]);
   expect(moved(["a", "b", "c"], 0, 9)).toEqual(["b", "c", "a"]);
+});
+
+it("一句话说明：来回不走样，一条规则只能写一句；套了几层的也认得出要模型判断", () => {
+  const about: Condition = { field: "about", op: "equals", value: "聊到招聘、薪资的", unsure: "hold" }, both: Condition = { all: [{ field: "kind", op: "in", value: ["p2p"] }, { not: { field: "about", op: "equals", value: "聊工作的" } }] };
+  for (const c of [about, both]) {
+    expect(round(c)).toEqual(c);
+    expect(captureConditions.safeParse(c).success).toBe(true);
+  }
+  const draft = newDraft({ rows: [{ ...newRow("about"), text: " 聊到招聘的 " }], collect: "skip" });
+  expect([draftProblem(draft), draftSentence(draft), draftName(draft, names)]).toEqual(["", "聊到招聘的", "“聊到招聘的”"]);
+  expect(conditionText(both, "", names)).toBe("和同事的单聊，并且不是“聊工作的”");
+  expect(conditionProblem(newDraft({ rows: [newRow("about")] }))).toContain("还没写完");
+  expect(conditionProblem({ ...draft, rows: [...draft.rows!, { ...newRow("about"), text: "另一句" }] })).toContain("最多写一句");
+  expect(draftSentence(draftOf({ id: "cr_1", name: "招聘", conditions: { any: [{ all: [about] }] }, collect: "skip", scope: null, enabled: true, says: "" }))).toBe("聊到招聘、薪资的");
+  expect([judgedText({}), judgedText({ sure: 0.934 }), judgedText({ sure: 0.55, waits: "doubt" }), judgedText({ waits: "model" })]).toEqual(["", "模型判的，把握 93%", "模型没把握（55%），先没收", expect.stringContaining("没有响应")]);
 });

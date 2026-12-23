@@ -10,6 +10,7 @@ import HelpText from "../../../ui/HelpText.vue";
 import { policyKinds, policyLabel, policyOptions, type Policy } from "../../intake/lib/capture-policy";
 import LarkCapturedChats, { type CapturedChat } from "../../intake/components/LarkCapturedChats.vue";
 import ProviderApps from "../../members/components/ProviderApps.vue";
+import CaptureJudge from "../components/CaptureJudge.vue";
 import SecretHandling from "../components/SecretHandling.vue";
 import SetCard from "../components/SetCard.vue";
 import SourceParsers from "../../sources/components/SourceParsers.vue";
@@ -35,7 +36,7 @@ const SUBS: { value: Sub; label: string }[] = [
   { value: "platforms", label: "其他平台" },
 ];
 const route = useRoute();
-const fromCard: Record<string, Sub> = { "lark-docs": "docs", "lark-recent-docs": "docs", "lark-kb": "docs", "lark-capture": "capture", platforms: "platforms", "source-parsers": "platforms", secrets: "materials", "materials-plugins": "materials", "materials-redo": "materials" };
+const fromCard: Record<string, Sub> = { "lark-docs": "docs", "lark-recent-docs": "docs", "lark-kb": "docs", "lark-capture": "capture", platforms: "platforms", "source-parsers": "platforms", secrets: "materials", "materials-plugins": "materials", "materials-redo": "materials", "capture-judge": "materials" };
 const requested = fromCard[String(route.query.card ?? "")] ?? (SUBS.some((s) => s.value === route.query.sub) ? (route.query.sub as Sub) : "docs");
 const sub = ref<Sub>(SUBS.some(entry => entry.value === requested) ? requested : "docs");
 
@@ -318,7 +319,7 @@ onMounted(() => {
       </SetCard>
     </template>
 
-    <SecretHandling v-else-if="sub === 'materials'" />
+    <template v-else-if="sub === 'materials'"><SecretHandling /><CaptureJudge /></template>
     <template v-else>
       <div id="set-platforms"><ProviderApps /></div>
       <SourceParsers />
