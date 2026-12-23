@@ -9,7 +9,7 @@ import { canReadProfileDetails } from "./store.ts";
 /**
  * Who decides the changes reviews propose for a profile (docs/v2/restructure/proposals.md P5b): the prompt and
  * settings proposals go to everyone holding `profiles.proposals.decide` (src/kernel/identity/capabilities.ts), which
- * a custom role can list and `agents.manage` implies; the owner holds it always. They see that one proposal's diff,
+ * a custom role can list or the owner can explicitly grant; `agents.manage` does not imply it. The owner holds it always. They see that one proposal's diff,
  * who proposed it, why and until when, never the rest of the profile or its learning history (canReadProfileDetails).
  * A whole skill text (one the owner wrote by hand, a member's edit of a team skill) stays with `agents.manage`.
  */
