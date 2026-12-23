@@ -2,10 +2,12 @@
  * 团队跟踪的设置（`GET /api/tracking/:space`，src/context/items/tracking/http.ts）：看板分列怎么改，
  * 每次修改怎么说成一句话、怎么撤回。分列里记的是阶段的 id；按接口写进来的分组名照样认。
  */
+import { standardsText, type SignalOptions, type Standards } from "./signals.js";
+
 export type BoardColumn = { name: string; stages: string[] };
 export type KnownStage = { id: string; label: string; group: string | null; kind: string; kindLabel: string; workflow: string | null; column: string; count: number };
 type People = Record<string, Record<string, string>>;
-type Block = { columns?: BoardColumn[]; people?: People; report?: { chatId: string | null } };
+type Block = { columns?: BoardColumn[]; people?: People; report?: { chatId: string | null }; standards?: Standards };
 type SourceState = { provider: string; target: string; readBy: string; enabled: boolean };
 export type Change = { id: number; at: string; by: { id: string; name: string }; undoable: boolean } & (
   { kind: "settings"; before: Block; after: Block } | { kind: "source"; before: SourceState | null; after: SourceState });
@@ -16,7 +18,7 @@ export type Settings = {
   columns: BoardColumn[]; people: People; report: { chatId: string | null }; sources: Source[]; providers: Provider[]; members: Named[];
   unmatched: { plugin: string; id: string; name: string; email: string | null; items: number }[];
   assigned: { plugin: string; id: string; name: string; user: Named }[];
-  stages: KnownStage[]; changes: Change[];
+  stages: KnownStage[]; changes: Change[]; standards: Standards; signals: SignalOptions;
 };
 export type ReportChats = { choices: Named[]; current: { id: string; state: "ok" | "hidden" | "gone" } | null } | null;
 
@@ -52,7 +54,7 @@ export function stageGroups(stages: KnownStage[]) {
   return [...groups].map(([title, list]) => ({ title, stages: list }));
 }
 
-export type Names = { stage(id: string): string; member(id: string): string; chat(id: string): string; source(provider: string): string };
+export type Names = { stage(id: string): string; member(id: string): string; chat(id: string): string; source(provider: string): string; signal(key: string): string };
 const quoted = (names: string[]) => names.map(n => `“${n}”`).join("、");
 function columnsText(before: BoardColumn[], after: BoardColumn[], n: Names) {
   if (!before.length) return `看板分成 ${after.length} 列：${after.map(c => c.name).join("、")}`;
@@ -92,6 +94,7 @@ export function changeText(c: Change, n: Names) {
     after.columns && columnsText(before.columns ?? [], after.columns, n),
     after.people && peopleText(before.people ?? {}, after.people, n),
     after.report && (after.report.chatId ? `推送到${n.chat(after.report.chatId)}` : "不再指定推送到哪个群"),
+    after.standards && standardsText(before.standards ?? { own: [], off: [] }, after.standards, n.signal),
   ].filter(Boolean).join("；");
 }
 /** 撤回：把改之前的样子照平常的接口写回去。加来源的撤回是停用它，读到的单子留着。 */

@@ -6,7 +6,7 @@ import { lanes, type Column, type Row } from "../lib/overview";
 
 /** 按团队分的列看：宽屏一列一栏，窄屏是能折叠的一段段，先展开第一个有单子的。 */
 /** `all` 是没筛之前的全部列：“也在”要叫得出筛掉的那几列的名字。 */
-const props = defineProps<{ columns: Column[]; all: Column[]; rows: Row[]; now: number }>();
+const props = defineProps<{ space: string; columns: Column[]; all: Column[]; rows: Row[]; now: number }>();
 const board = computed(() => lanes(props.columns, props.rows));
 const media = window.matchMedia("(max-width: 760px)"), narrow = ref(media.matches);
 const onMedia = () => { narrow.value = media.matches; };
@@ -25,7 +25,7 @@ const open = (key: string) => !narrow.value || (toggled.value[key] ?? key === fi
         <template v-else>{{ l.name }}<span class="n">{{ l.rows.length }}</span></template>
       </h2>
       <template v-if="open(l.key)">
-        <TrackingCard v-for="r in l.rows" :key="r.item.id" :row="r" :column="l.key" :columns="all" :now="now" />
+        <TrackingCard v-for="r in l.rows" :key="r.item.id" :row="r" :space="space" :column="l.key" :columns="all" :now="now" />
         <span v-if="!l.rows.length" class="none">没有</span>
       </template>
     </section>

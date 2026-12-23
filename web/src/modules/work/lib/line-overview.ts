@@ -17,7 +17,11 @@ export type LineOverview = {
   /** Open items counted in `people` whose content the reader may not see. */
   hidden: number;
   asks?: OverviewAsks;
+  signals?: OverviewSignals;
 };
+
+/** 哪几件上有提醒（团队跟踪的插件和团队标准给的），按事项。 */
+export type OverviewSignals = Record<string, import("../../tracking/lib/signals").Signal[]>;
 
 /** The columns of the per-person table, in order; `loud` ones stand out when not zero. */
 export const COUNT_COLUMNS: { key: Exclude<keyof OverviewPerson, "userId" | "name">; label: string; loud?: boolean }[] = [

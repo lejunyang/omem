@@ -1,20 +1,23 @@
 import { describe, expect, it } from "vitest";
 import { alsoIn, blockers, day, filterRows, lanes, ownerOptions, ownerText, related, stayed, type Row, type Stage, type Ticket } from "../../../../web/src/modules/tracking/lib/overview.ts";
 import { changeText, columnIndex, placeStage, startColumns, undoRequest, type Change, type KnownStage, type Names } from "../../../../web/src/modules/tracking/lib/settings.ts";
+import { newRow, rowDone, signalOptions, toPart, toRow, type Part, type Signal } from "../../../../web/src/modules/tracking/lib/signals.ts";
 import { setTimeZone } from "../../../../web/src/lib/time.ts";
 
 setTimeZone("Asia/Shanghai");
 const now = Date.parse("2026-12-23T04:00:00Z");
-const stage = (id: string, column: string, since: string | null = null): Stage => ({ id, label: id, group: null, since, due: null, owners: [], column });
+const stage = (id: string, column: string, since: string | null = null, stayedDays: number | null = null): Stage => ({ id, label: id, group: null, since, due: null, owners: [], column, stayedDays });
+const signal = (key: string, label: string, name = label): Signal => ({ key, name, label, detail: null, tone: "warn", source: "示例交付", people: [], evidence: [], since: "2026-12-21T04:00:00Z", asOf: null, canDispute: true, disputed: false });
 const ticket = (key: string, more: Partial<Ticket> = {}): Ticket => ({ id: `fo_${key}`, kind: "demo:story", kindLabel: "需求单", key, title: key, link: `https://demo.example.test/${key}`, own: true, statusLabel: "进行中", final: false, stages: [], dueAt: null, releaseAt: null, blockers: [], links: [], readAt: "2026-12-23T02:00:00Z", unreadable: null, ...more });
 const row = (title: string, more: Partial<Row> = {}): Row => ({
   item: { id: title, title, canOpen: true, status: "open", dueAt: null, parentId: null }, owner: { id: "lin", name: "小林" }, unmatchedOwner: null,
-  stages: [], columns: [], objects: [ticket(title)], readAt: null, unreadable: false, ...more,
+  stages: [], columns: [], objects: [ticket(title)], readAt: null, unreadable: false, signals: [], ...more,
 });
 
 describe("总览怎么读", () => {
-  it("停了几天按日历日算，只有日期的不按时区挪", () => {
-    expect(stayed(stage("fe", "研发", "2026-12-20"), now)).toBe("停了 3 天");
+  it("停了几天写服务端算好的工作日；只有日期的不按时区挪", () => {
+    expect(stayed(stage("fe", "研发", "2026-12-18", 3), now)).toBe("停了 3 个工作日");
+    expect(stayed(stage("fe", "研发", "2026-12-19", 0), now)).toBe("还没过一个工作日");
     // 上海已经是 23 日凌晨。
     expect(stayed(stage("fe", "研发", "2026-12-22T17:00:00Z"), now)).toBe("今天到的");
     expect(stayed(stage("fe", "研发"), now)).toBe("");
@@ -33,7 +36,7 @@ describe("总览怎么读", () => {
     ];
     expect(rows.map(ownerText)).toEqual(["小林（未对应）", "小林", "没写负责人"]);
     expect(ownerOptions(rows).map(o => o.label)).toEqual(["小林", "小林（未对应）", "没写负责人"]);
-    const pick = (f: Partial<Parameters<typeof filterRows>[1]>) => filterRows(rows, { column: "", owner: "any", unreadable: false, q: "", ...f }).map(r => r.item.title);
+    const pick = (f: Partial<Parameters<typeof filterRows>[1]>) => filterRows(rows, { column: "", owner: "any", signal: "", unreadable: false, q: "", ...f }).map(r => r.item.title);
     expect([pick({}), pick({ owner: "x:xiaolin" }), pick({ owner: "" }), pick({ column: "研发" }), pick({ unreadable: true }), pick({ q: " s-2" })])
       .toEqual([["导出列表", "改版", "别的"], ["导出列表"], ["别的"], ["导出列表"], ["改版"], ["改版"]]);
   });
@@ -44,6 +47,21 @@ describe("总览怎么读", () => {
     ] });
     expect(related(r).map(x => [x.kindLabel, x.status])).toEqual([["开发单", "开发中"], ["发布单", null], ["合并请求", "已合并"]]);
     expect(blockers(r, now)).toEqual(["等设计稿 · 等小王 · 2 天了"]);
+  });
+});
+
+describe("提醒", () => {
+  it("能按有没有、哪一种筛；同一种写的字不同时用它的名字；都没有时没有“正常”这样的字", () => {
+    const rows = [row("甲", { signals: [signal("demo:open", "还有 2 张没合并", "开发单没合并"), signal("team:a", "停太久")] }), row("乙", { signals: [signal("demo:open", "还有 1 张没合并", "开发单没合并")] }), row("丙")];
+    expect(signalOptions(rows).map(o => o.label)).toEqual(["有没有提醒都看", "有提醒的", "开发单没合并", "停太久"]);
+    const pick = (want: string) => filterRows(rows, { column: "", owner: "any", signal: want, unreadable: false, q: "" }).map(r => r.item.title);
+    expect([pick(""), pick("any"), pick("demo:open"), pick("team:a")]).toEqual([["甲", "乙", "丙"], ["甲", "乙"], ["甲", "乙"], ["甲"]]);
+    expect(signalOptions([row("丙")]).map(o => o.label).join()).not.toContain("正常");
+  });
+  it("编辑框里的一行和存的条件来回不变；没填完的看得出来", () => {
+    const parts: Part[] = [{ field: "stage", op: "in", value: ["fe"] }, { not: { field: "linked", op: "in", value: ["git:pr"] } }, { field: "dueIn", op: "lte", value: "-1" }, { field: "blocked", op: "is", value: false }];
+    expect(parts.map(toRow).map(toPart)).toEqual(parts);
+    expect([newRow("choice", "stage"), newRow("number", "dueIn"), newRow("flag", "blocked"), toRow(parts[2])].map(rowDone)).toEqual([false, false, true, true]);
   });
 });
 
@@ -64,7 +82,7 @@ describe("看板分列", () => {
 });
 
 describe("最近的修改", () => {
-  const names: Names = { stage: id => ({ fe: "前端开发", be: "后端开发", qa: "提测" })[id] ?? id, member: id => ({ lin: "小林", lead: "小周" })[id] ?? id, chat: () => "“项目 A 需求群”", source: () => "需求单" };
+  const names: Names = { stage: id => ({ fe: "前端开发", be: "后端开发", qa: "提测" })[id] ?? id, member: id => ({ lin: "小林", lead: "小周" })[id] ?? id, chat: () => "“项目 A 需求群”", source: () => "需求单", signal: () => "延期" };
   const settings = (before: object, after: object) => changeText({ id: 1, at: "", by: { id: "lead", name: "小周" }, undoable: true, kind: "settings", before, after } as Change, names);
   it("说清分列、人、群改了什么", () => {
     expect(settings({ columns: [] }, { columns: [{ name: "研发", stages: ["fe"] }, { name: "测试", stages: ["qa"] }] })).toBe("看板分成 2 列：研发、测试");
@@ -72,6 +90,10 @@ describe("最近的修改", () => {
     expect(settings({ columns: [{ name: "研发", stages: ["fe", "be"] }, { name: "旧", stages: ["qa"] }] }, { columns: [{ name: "研发", stages: ["fe"] }] })).toBe("看板：去掉“旧”；后端开发不归列了");
     expect(settings({ columns: [{ name: "甲", stages: [] }, { name: "乙", stages: [] }] }, { columns: [{ name: "乙", stages: [] }, { name: "甲", stages: [] }] })).toBe("看板：调了先后");
     expect(settings({ people: { demo: { a: "lin" } } }, { people: { demo: { b: "lead" } } })).toBe("人的对应：b 是小周；a 不再指定");
+    const stuck = { id: "stuck", name: "停太久", tone: "warn", who: "stage", when: { all: [{ field: "stayedDays", op: "gte", value: "3" }] }, ask: null }, none = { own: [], off: [] };
+    expect(settings({ standards: none }, { standards: { own: [stuck], off: ["demo:late"] } })).toBe("提醒标准：加了“停太久”；关掉插件的“延期”");
+    expect(settings({ standards: { own: [stuck], off: ["demo:late"] } }, { standards: { own: [{ ...stuck, tone: "danger" }], off: [] } })).toBe("提醒标准：改了“停太久”；重新打开插件的“延期”");
+    expect(settings({ standards: { own: [stuck], off: [] } }, { standards: none })).toBe("提醒标准：去掉“停太久”");
     expect(settings({ report: { chatId: null } }, { report: { chatId: "oc_1" } })).toBe("推送到“项目 A 需求群”");
   });
   it("来源的撤回：改回之前的样子，新加的停用", () => {

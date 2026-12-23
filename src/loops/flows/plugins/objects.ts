@@ -8,6 +8,7 @@ import { pluginObjectKind, pluginObjectKinds, type RegisteredObject } from "../.
 import { toolAllowed } from "../../../kernel/identity/tools.ts";
 import type { PluginObjectAction } from "../../../kernel/modules/plugins/types.ts";
 import type { FlowObject } from "../objects.ts";
+import { assessObject } from "./object-assess.ts";
 import { linkedItems, objectId, objectRow, readBatch, readerOf, readObject, retry, timed, type Change, type ObjectRow, type Reader, type ReadResult } from "./object-read.ts";
 
 export { linkedItems, objectId, objectRow, timed, type ObjectRow };
@@ -102,6 +103,12 @@ async function objectRuleEvent(app: App, id: string, change: Change) {
   }
 }
 
+/** 提醒总按轮询会用的那件事项的事实给：别人临时读一次、另挂到一件上，不会换成凭他那件给的。 */
+async function assessNow(app: App, def: RegisteredObject, key: string) {
+  const reader = readerOf(app, def, key, linkedItems(app, objectId(def.kind, key)).map((id) => getItem(app, id)).filter((i) => !isClosed(i.status)));
+  if (reader) await assessObject(app, def, key, reader, new Date());
+}
+
 export async function attachObject(app: App, itemId: string, url: string, userId: string, by: "user" | "agent" = "user") {
   assertObjectItem(app, itemId, userId, true);
   if (typeof url !== "string" || !url.trim() || url.length > 4000) throw new HttpError(400, "请给对象的链接");
@@ -117,6 +124,7 @@ export async function attachObject(app: App, itemId: string, url: string, userId
       const o = row(app, r.id)!;
       const added = run(app.db, "insert or ignore into item_materials(item_id,kind,ref,label,meta,added_by,created_at) values(?,'object',?,?,'{}',?,?)", itemId, r.id, o.title, by, now()).changes;
       if (added) addItemEvent(app, itemId, "updated", `关联${def.label}《${o.title}》 ${o.link}`, by);
+      await assessNow(app, def, key);
       return r;
     });
     await settle(app, result, [itemId]);
@@ -146,7 +154,9 @@ export async function refreshObject(app: App, id: string, prefer?: string, opts?
   try {
     const result = await serial(app, `${r.kind}:${r.key}`, async () => {
       if (pluginObjectKind(r.kind) !== def) return null;
-      return readObject(app, def, r.key, reader, new Date());
+      const read = await readObject(app, def, r.key, reader, new Date());
+      await assessNow(app, def, r.key);
+      return read;
     });
     if (!result) return false;
     await settle(app, result);
@@ -184,21 +194,29 @@ async function readJobs(app: App, jobs: Job[], at: Date) {
     const key = j.def.readMany ? JSON.stringify([j.def.kind, j.reader.userId, j.reader.team?.id ?? ""]) : j.row.id;
     batches.set(key, [...(batches.get(key) ?? []), j]);
   }
+  // 提醒边读边问，最后一起等：插件一直不回时只耽误这一轮的末尾，不挡后面的单子读。
+  const asked: Promise<void>[] = [];
   for (const list of batches.values()) for (let n = 0; n < list.length; n += BATCH) {
     const { def, reader, row: r } = list[n];
+    // 一批读的登录是同一个，各自为哪件事项读不一样。
+    const assess = (j: Job) => asked.push(assessObject(app, def, j.row.key, j.reader, at).catch((e) => console.warn(`[omem] ${def.label}的提醒没有问成`, e)));
     try {
       if (def.readMany) {
         const rows = list.slice(n, n + BATCH).map((j) => j.row);
-        for (const result of await readBatch(app, def, rows, reader, at, (x, fn) => serial(app, lockOf(x), fn))) await settle(app, result);
+        for (const result of await readBatch(app, def, rows, reader, at, (x, fn) => serial(app, lockOf(x), fn))) {
+          assess(list.find((j) => j.row.id === result.id)!);
+          await settle(app, result);
+        }
         continue;
       }
       const result = await serial(app, lockOf(r), async () => {
         const fresh = row(app, r.id);
         return fresh && pluginObjectKind(r.kind) === def && due(def, fresh, at) ? readObject(app, def, r.key, reader, at) : null;
       });
-      if (result) await settle(app, result);
+      if (result) assess(list[n]), await settle(app, result);
     } catch { /* Each object's error is retained; the next one still gets checked. */ }
   }
+  await Promise.all(asked);
 }
 
 const polling = new WeakMap<App, Promise<void>>();

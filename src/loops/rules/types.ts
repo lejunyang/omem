@@ -1,6 +1,7 @@
 import type { ChannelEvent } from "../../kernel/channels/events.ts";
 export type { ChannelEvent } from "../../kernel/channels/events.ts";
 import { COMMAND_TIMEOUT_SEC } from "../../core/util.ts";
+import { OPS, type Op } from "../../kernel/base/conditions.ts";
 import { z } from "zod";
 
 /**
@@ -122,8 +123,6 @@ export type OmemFacts = {
   watchId?: string; label?: string; url?: string; condition?: string; oldText?: string; newText?: string;
   newFindings?: number; fixed?: number; still?: number; runId?: string; ruleId?: string; link?: string;
 };
-export const OPS = ["equals", "contains", "startsWith", "endsWith", "matches", "in", "is", "gte", "lte"] as const;
-export type Op = (typeof OPS)[number];
 
 export type Leaf = { field: Field; op: Op; value: string | boolean | string[] };
 export type Condition = Leaf | { all: Condition[] } | { any: Condition[] } | { not: Condition };

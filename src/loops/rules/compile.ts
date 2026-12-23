@@ -7,10 +7,11 @@ import { probeFor } from "../improve/probe.ts";
 import { listAgentProfiles } from "../../kernel/agent/run/runner.ts";
 import { one } from "../../core/db.ts";
 import { truncate } from "../../core/util.ts";
+import { OPS } from "../../kernel/base/conditions.ts";
 import { describe } from "./conditions.ts";
 import { pluginObjectKinds } from "../../kernel/modules/plugins/catalog/objects.ts";
 import { listContexts } from "../intake/listen.ts";
-import { FIELDS, OMEM_TYPE_LABEL, OMEM_TYPES, OPS, ruleInputSchema, type Rule, type RuleEvent, type RuleInput } from "./types.ts";
+import { FIELDS, OMEM_TYPE_LABEL, OMEM_TYPES, ruleInputSchema, type Rule, type RuleEvent, type RuleInput } from "./types.ts";
 
 /**
  * The model's two jobs for rules: turn the owner's words into a rule the host can evaluate
