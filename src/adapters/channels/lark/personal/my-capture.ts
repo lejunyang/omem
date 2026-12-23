@@ -7,13 +7,12 @@ import {
   CAPTURE_FIELDS, CAPTURE_KINDS, COLLECT_LABELS, SCOPE_LABELS, captureRules, captureSettings, kindScope, saveCaptureRule, saveCaptureSetting, tryCondition,
   type CaptureCondition, type CaptureField, type CaptureKind, type CaptureScope, type CaptureSetting, type Decided, type Origin, type TargetKind,
 } from "../../../../kernel/identity/capture/rules.ts";
-import { memberHomingOn } from "../../../../context/sources/intake/member-homing.ts";
 import { extensions } from "../../../../kernel/modules/extension-points.ts";
 import type { CapturePolicy } from "../../../../core/config.ts";
 import { usableFeatures } from "../../../../kernel/identity/connections/connections.ts";
 import { hostAccount } from "../../../../kernel/identity/space-jobs.ts";
 import { findConnection } from "../../../../kernel/identity/vault.ts";
-import { asThem, describeDocRule, parseDocRule } from "../docs/lark-doc-filter.ts";
+import { asThem, describeDocRule, docCaptureOf, parseDocRule } from "../docs/lark-doc-filter.ts";
 import { findLarkDoc } from "../docs/links.ts";
 import { chatTypes, otherKinds } from "../lark-member-capture.ts";
 import { larkConfig } from "../module/config.ts";
@@ -41,7 +40,7 @@ export function myCapture(app: App, userId: string) {
 /** Theirs while nothing is said. A member who turned filing into team spaces off, or has no team space to file into, keeps their documents. */
 export function defaultScopes(app: App, userId: string): Record<CaptureKind, CaptureScope> {
   const host = userId === hostAccount(app).userId;
-  const of = (kind: CaptureKind) => (kind === "doc" && !host && !memberHomingOn(app, userId) ? "mine" : kindScope(host, kind));
+  const of = (kind: CaptureKind) => (kind === "doc" && !host && !docCaptureOf(app, userId).teamHoming?.active ? "mine" : kindScope(host, kind));
   return Object.fromEntries(Object.keys(CAPTURE_KINDS).map((kind) => [kind, of(kind as CaptureKind)])) as Record<CaptureKind, CaptureScope>;
 }
 

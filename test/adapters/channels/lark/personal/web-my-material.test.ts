@@ -83,7 +83,7 @@ it("只管文档的规则拿会话试不出来，要说一声", () => {
 it("现在这样是因为什么；时间筛选；挪位置", () => {
   expect(because({ value: "skip", by: "rule", rule: "cr_1", name: "免打扰的不收" }, false)).toBe("规则“免打扰的不收”");
   expect(because({ value: "ingest", by: "setting" }, true)).toBe("单独设的");
-  expect(because({ value: "ingest", by: "setting" }, false)).toBe("你订阅了它");
+  expect(because({ value: "ingest", by: "setting" }, false)).toBe("在 设置 → 采集 里订阅了它");
   expect(followOption({ value: "skip", by: "default" }, "不收").label).toBe("不收（默认）");
   expect(followOption({ value: "skip", by: "setting" }, "不收").label).toBe("按规则和默认");
   const now = Date.parse("2026-12-23T00:00:00.000Z");
