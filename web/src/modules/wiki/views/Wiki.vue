@@ -13,6 +13,7 @@ import WikiCoverage from "../components/WikiCoverage.vue";
 import OutlineEntry from "../components/outline/OutlineEntry.vue";
 import OutlineHome from "../components/outline/OutlineHome.vue";
 import OutlineSheet from "../components/outline/OutlineSheet.vue";
+import GateSheet from "../components/gate/GateSheet.vue";
 import { useWikiOutline } from "../lib/outline-state";
 import { confirmDialog, promptDialog } from "../../../lib/dialog";
 import Markdown from "../../../ui/Markdown.vue";
@@ -122,7 +123,7 @@ function toNotice() {
   staleOpen.value = true;
 }
 // The page's "更多" menu: the less used actions, so the header keeps two buttons.
-const moreOpen = ref(false);
+const moreOpen = ref(false), gateOpen = ref(false);
 const moreBox = ref<HTMLElement>();
 const closeMore = (e: Event) => {
   if (moreOpen.value && !moreBox.value?.contains(e.target as Node)) moreOpen.value = false;
@@ -133,7 +134,7 @@ function fromMore(fn: () => unknown) {
   moreOpen.value = false;
   void fn();
 }
-watch(viewer, () => { moreOpen.value = staleOpen.value = false; });
+watch(viewer, () => { moreOpen.value = staleOpen.value = gateOpen.value = false; });
 /** 问法 are saved with the page as it is (its title, summary, kind and body), replacing the list. */
 async function saveAsks(asks: string[]) {
   const p = page.value!;
@@ -275,6 +276,7 @@ const spaceName = computed(() => state.spaces.find((s) => s.id === space.value)?
               <div v-if="moreOpen" class="more-menu" role="menu" @keydown.esc="moreOpen = false">
                 <button v-if="canWrite" role="menuitem" type="button" @click="fromMore(correctPage)">这页有错<span class="muted small">指出错误，助理修改并排查同类</span></button>
                 <button v-if="page.slug !== 'index'" role="menuitem" type="button" @click="fromMore(movePage)">移动<span class="muted small">换个目录或路径</span></button>
+                <button role="menuitem" type="button" @click="fromMore(() => (gateOpen = true))">找出不必单独成页的<span class="muted small">把这个空间看一遍，列出清单</span></button>
                 <button role="menuitem" type="button" class="danger" @click="fromMore(remove)">删除页面</button>
               </div>
             </div>
@@ -324,6 +326,7 @@ const spaceName = computed(() => state.spaces.find((s) => s.id === space.value)?
     </aside>
 
     <OutlineSheet v-if="outline.sheet" :key="space" :space="space" :outline="outline.data" :error="outline.error" :editable="canWrite" :manage="outline.manage" :pages="pages" :adding="outline.sheet === 'new'" @close="outline.close" @changed="outline.load" @plan="planOpen = true" />
+    <GateSheet v-if="gateOpen" :key="space" :space="space" :pages="pages" @close="gateOpen = false" />
     <WikiAttention v-if="staleOpen" :editable="canWrite" :space="space" :pages="stalePageList" :titles="titles" :upkeep="upkeep" @check="lint" @close="staleOpen = false" />
     <WikiQuestions v-if="canReview && questionsOpen" :key="viewer" :space="space" :editable="canWrite" :can-read="canRead" @close="closeQuestions" @open="openQuestionPage" />
 
@@ -367,7 +370,7 @@ const spaceName = computed(() => state.spaces.find((s) => s.id === space.value)?
     <div v-if="planOpen" class="modal-overlay" @mousedown.self="planOpen = false">
       <div class="modal">
         <header class="row"><strong>规划 Wiki 目录</strong><span class="spacer" /><button class="btn ghost sm icon" @click="planOpen = false"><Icon name="x" /></button></header>
-        <p class="muted small">助理会调查「{{ spaceName }}」的材料，{{ outline.data?.sections.length ? `按收录提纲的 ${outline.data.sections.length} 个栏目规划页面` : "规划页面（概览、端到端流程、核心概念、修改指南等）" }}，然后逐页写作。已有页面会被考虑复用。</p>
+        <p class="muted small">助理会调查「{{ spaceName }}」的材料，{{ outline.data?.sections.length ? `按收录提纲的 ${outline.data.sections.length} 个栏目规划页面` : "规划页面（概览、端到端流程、核心概念、修改指南等）" }}，{{ pages.length ? "然后逐页写作。已有页面会被考虑复用。" : "每个栏目先写一页样张，看过再写其余的。" }}</p>
         <label class="field"><span>用户与重点（可选）</span><textarea v-model="planFocus" class="textarea" rows="4" placeholder="例如：用户是刚加入的后端开发，重点是消息处理流程和怎么加一个新渠道。" /></label>
         <div class="row"><span class="spacer" /><button class="btn primary" @click="plan"><Icon name="sparkles" :size="15" />开始</button></div>
       </div>
