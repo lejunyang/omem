@@ -7,7 +7,9 @@ import type { App } from "../../../core/app.ts";
 import { git } from "../../../core/git.ts";
 import { findSpace } from "../../../core/spaces.ts";
 import { HttpError, truncate } from "../../../core/util.ts";
-import { setRunOutput, type Run } from "../../../kernel/agent/run/runs.ts";
+import { runUser, setRunOutput, type Run } from "../../../kernel/agent/run/runs.ts";
+import { personIdentity } from "../../../kernel/agent/git/member-git.ts";
+import { delegationInSandbox } from "../../../kernel/identity/permissions.ts";
 import type { WorktreeRef } from "../branch/worktree-index.ts";
 import { linkRunToItem, workItem } from "../../../context/items/work/materials.ts";
 import { worktreesOf, homeSpace, codeRepos } from "./worktrees.ts";
@@ -121,22 +123,26 @@ export function othersReviewOf(app: App, run: Run): boolean {
   if (known !== undefined) return known;
   const wts = worktreesOf(app, run.id).filter((w) => w.tip);
   if (!wts.length) return false;
-  const others = authoredByOthers(wts.map((wt) => ({ ...wt, repo: findSpace(app, wt.space)?.rootPath })));
+  const others = authoredByOthers(wts.map((wt) => ({ ...wt, repo: findSpace(app, wt.space)?.rootPath })), reviewerEmail(app, run));
   setRunOutput(app, run.id, { othersWork: others });
   return others;
 }
+
+/** Whose commits are the reviewer's own when that is not this machine's identity: a member's delegations commit as themselves (member-git.ts). */
+export const reviewerEmail = (app: App, run: Run) => delegationInSandbox(app, run.id) ? personIdentity(app, runUser(app, run.id))?.email : undefined;
 
 /**
  * Whether none of the reviewed branches' own commits are the owner's: the repository knows the
  * owner's Git email and no commit since the base carries it. Without an email set, or with nothing
  * committed, it cannot be told and the branch counts as the owner's (the review then asks what to fix).
+ * `email`: the reviewer's, when it is not the repository's.
  */
-export function authoredByOthers(worktrees: (Pick<WorktreeRef, "path" | "base" | "tip"> & { repo?: string | null })[]): boolean {
+export function authoredByOthers(worktrees: (Pick<WorktreeRef, "path" | "base" | "tip"> & { repo?: string | null })[], email?: string): boolean {
   let others = 0;
   for (const wt of worktrees) {
     // The owner's identity is the repository's own setting; a pooled workspace may not carry it.
     const at = wt.repo || wt.path;
-    const mine = git(at, ["config", "user.email"]).stdout.trim().toLowerCase();
+    const mine = (email ?? git(at, ["config", "user.email"]).stdout.trim()).toLowerCase();
     if (!mine || !wt.tip) return false;
     const authors = git(at, ["log", "--no-merges", "--format=%ae", "-n", "500", `${wt.base}..${wt.tip}`]).stdout.split("\n").map((a) => a.trim().toLowerCase()).filter(Boolean);
     // omem's own commits where no identity was set (code-branch.ts) are the owner's work too.
