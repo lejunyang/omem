@@ -25,7 +25,7 @@ export const standardMaterial = (app: App, f: Facts) => ({ "今天": f.today, "�
 function factsHash(f: Facts) {
   const { row, kept } = f;
   return sha256(JSON.stringify([row.item.title, row.stages.map(s => [s.id, s.since, s.due, s.owners.map(o => o.id)]), f.basis.map(o => [o.status, o.dueAt, o.releaseAt]), f.blockers, f.values.linkedStatus,
-    kept.waitingOn, kept.notes, kept.coding.map(c => [c.title, c.stage]), kept.lastProgressAt.slice(0, 10)]));
+    kept.waitingOn, kept.notes, kept.coding.map(c => [c.title, c.stage]), kept.lastProgressAt.slice(0, 10), ...(kept.waitsFor?.map(w => w.title) ?? [])]));
 }
 
 const RETRY_MS = 3600_000;
@@ -49,7 +49,7 @@ function met(c: Condition, v: Values, whole: Values) {
   return "all" in c ? partsOf(c).every(holds) : partsOf(c).some(holds);
 }
 /** 固定条件在哪几个阶段上成立；没有阶段的单子只有整件一说。不成立是 null。 */
-function metIn(f: Facts, c: Condition): { stage: StageView | null; values: Values }[] | null {
+export function metIn(f: Facts, c: Condition): { stage: StageView | null; values: Values }[] | null {
   const hits = (f.stages.length ? f.stages : [{ stage: null, values: f.values }]).filter(s => met(c, s.values, f.values));
   return hits.length ? hits : null;
 }

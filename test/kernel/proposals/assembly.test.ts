@@ -13,10 +13,11 @@ it("组装重复加载只登记一次，常驻种类不随模块关闭", async (
   expect(new Set(before.map(kind => kind.id)).size).toBe(before.length);
   syncModules({ modules: { disabled: ["mocks", "uidesign"] } });
   const permanent = before.filter(kind => !["mock.change", "uidesign.spec"].includes(kind.id));
-  // 技能分享、技能发布、技能候选、记忆晋升、Wiki 页晋升、口径晋升、材料分享、档案改动、事项更新、沉淀提名、AI 规则、进化历史、判断方案、只入库、收录提纲、提醒的标准、申请删除。
-  expect(permanent).toHaveLength(17);
+  // 技能分享、技能发布、技能候选、记忆晋升、Wiki 页晋升、口径晋升、材料分享、档案改动、事项更新、沉淀提名、AI 规则、进化历史、判断方案、只入库、收录提纲、提醒的标准、申请删除、大需求的拆分表、一句话规则的改写。
+  expect(permanent).toHaveLength(19);
   expect(permanent.map(kind => kind.id)).toContain("decision-plan");
   expect(permanent.map(kind => kind.id)).toContain("reading-store");
+  expect(permanent.map(kind => kind.id)).toContain("line-breakdown");
   expect(listProposalKinds()).toEqual(permanent);
   syncModules({});
   expect(listProposalKinds()).toEqual(before);

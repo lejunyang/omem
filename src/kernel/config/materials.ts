@@ -42,6 +42,15 @@ export const secretRule = z.object({
 });
 export type SecretRule = z.infer<typeof secretRule>;
 
+/**
+ * Which model judges what people wrote as one sentence in their capture rules (kernel/identity/capture/judge-model.ts):
+ * the decision models as everywhere, one named here, or only the one on this machine. Everyone chooses within it.
+ */
+const judgeSetting = z.object({ use: z.enum(["follow", "one", "local"]).default("follow"), provider: z.string().default(""), model: z.string().default("") })
+  .refine((j) => j.use !== "one" || j.provider, "选一个模型");
+export type JudgeSetting = z.infer<typeof judgeSetting>;
+const FOLLOW: JudgeSetting = { use: "follow", provider: "", model: "" };
+
 export const materialsConfig = z.object({
   filters: z.record(z.string(), materialFilterSetting).default({}),
   /** In which order they look; those not named come after, by name. */
@@ -53,4 +62,5 @@ export const materialsConfig = z.object({
     except: z.object({ domains: z.array(word).default([]), words: z.array(word).default(["测试账号"]), sources: z.array(z.string().trim().min(1).max(1000)).default([]) })
       .default(() => ({ domains: [], words: ["测试账号"], sources: [] })),
   }).default(() => ({ rules: [], except: { domains: [], words: ["测试账号"], sources: [] } })),
-}).default(() => ({ filters: {}, order: [], secrets: { rules: [], except: { domains: [], words: ["测试账号"], sources: [] } } }));
+  judge: judgeSetting.default(() => FOLLOW),
+}).default(() => ({ filters: {}, order: [], judge: FOLLOW, secrets: { rules: [], except: { domains: [], words: ["测试账号"], sources: [] } } }));

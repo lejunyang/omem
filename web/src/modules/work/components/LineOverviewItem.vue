@@ -24,6 +24,7 @@ const soon = computed(() => due.value !== null && !overdue.value && due.value <=
       <span v-if="item.stalledDays" class="warn">{{ item.stalledDays }} 天没进展</span>
       <span v-else>{{ relTime(item.lastProgressAt) }}有进展</span>
       <span v-if="item.waitingOn">等 {{ waitText(item, names) }}</span>
+      <span v-for="w in item.waitsFor ?? []" :key="w.id">先等「{{ w.title }}」{{ w.days ? `，${w.days} 个工作日了` : "" }}</span>
     </span>
     <SignalList v-if="signals" :signals="signals" :space="space" :item-id="item.id" />
   </div>

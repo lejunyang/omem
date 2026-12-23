@@ -90,7 +90,7 @@ export async function readChatHistory(app: App, client: any, opts: { chatId: str
   const capture = holder ? chatCapture(app, holder)(knownChat(app, opts.chatId, name)) : null;
   const keeps = (m: LarkMessage) => !capture || capture.keeps(m);
   // Read for whoever asks as it is; what is stored went past the plugins, or nothing of this page is while one does not answer.
-  const heard = await hear(app, { userId: holder, chatId: opts.chatId, name, does: capture, space: () => spaceId, messages: messages.filter(keeps) }).catch((e) => { if (e instanceof MaterialHeld) return null; throw e; });
+  const heard = await hear(app, { userId: holder, chatId: opts.chatId, name, does: capture, space: () => spaceId, messages: messages.filter((m) => !capture || capture.may(m)) }).catch((e) => { if (e instanceof MaterialHeld) return null; throw e; });
   const does = capture && { ...capture, ...(heard?.scope ? capture.lean(heard.scope) : {}) };
   const saved: { id?: string; written?: string[] } = heard ? persistChatMessages(app, { chatId: opts.chatId, spaceId, name, chat: alone ? { mode: "p2p", kind: "bot" } : groupForm(app, opts.chatId), messages: heard.messages, owner, scope: does?.said, scopeBy: does?.scopeBy, keeps, ...heard.store }) : {};
   await does?.stored(saved.id);

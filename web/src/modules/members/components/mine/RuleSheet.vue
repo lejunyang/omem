@@ -6,9 +6,10 @@ import { toast } from "../../../../store";
 import SideSheet from "../../../../ui/SideSheet.vue";
 import Skeleton from "../../../../ui/Skeleton.vue";
 import UiSelect from "../../../../ui/UiSelect.vue";
-import { COLLECT, conditionProblem, draftCondition, draftName, draftProblem, onlyFiles, SCOPE, type Draft } from "../../lib/my-material";
+import { COLLECT, conditionProblem, draftCondition, draftName, draftProblem, draftSentence, onlyFiles, SCOPE, type Draft } from "../../lib/my-material";
 import { useMyMaterial } from "../../lib/use-my-material";
 import RuleConditions from "./RuleConditions.vue";
+import TrySentence from "./TrySentence.vue";
 
 /** 写或改一条规则：什么情况、怎么收、给谁看，存之前拿最近的会话试一次（POST /api/lark/my-capture/try）。 */
 const { editing, names: known, saveRule, info } = useMyMaterial();
@@ -58,6 +59,7 @@ async function close() {
   if (JSON.stringify(editing.value) !== opened && !(await confirmDialog("不保存这条规则？", { okText: "不保存", danger: true }))) return;
   editing.value = null;
 }
+const sentence = computed(() => draftSentence(draft.value));
 const KEEP = { value: "" as const, label: "不管", hint: "看后面的规则和默认" };
 </script>
 
@@ -89,6 +91,7 @@ const KEEP = { value: "" as const, label: "不管", hint: "看后面的规则和
           <ul v-if="p.list.length"><li v-for="c in p.list.slice(0, SHOWN)" :key="c.chatId" class="ellipsis" :title="c.name">{{ c.name }}</li><li v-if="p.list.length > SHOWN" class="muted">还有 {{ p.list.length - SHOWN }} 个</li></ul>
         </div>
       </div>
+      <TrySentence v-if="sentence && !onlyFiles(draft)" :conditions="draftCondition(draft, names)" :ready="!conditionProblem(draft) && !!info?.reads.connected" />
     </section>
     <template #foot>
       <span class="grow small" :class="{ problem: refused }" role="status">{{ refused || draftProblem(draft) }}</span>

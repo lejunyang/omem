@@ -7,8 +7,8 @@ export type Scope = "private" | "mine" | "shared";
 export type Kind = "group" | "topic" | "p2p" | "bot" | "doc" | "event" | "meeting";
 export type ChatPolicy = "group" | "topic" | "p2p" | "bot" | "muted";
 export type Read = "group" | "p2p" | "docs" | "calendar" | "minutes";
-export type Field = "kind" | "target" | "peer" | "name" | "muted" | "external" | "offHours" | "text" | "sender";
-type Leaf = { field: Field; op: "equals" | "in" | "contains" | "startsWith" | "endsWith" | "is"; value: string | boolean | string[]; names?: Record<string, string> };
+export type Field = "kind" | "target" | "peer" | "name" | "muted" | "external" | "offHours" | "text" | "sender" | "about";
+type Leaf = { field: Field; op: "equals" | "in" | "contains" | "startsWith" | "endsWith" | "is"; value: string | boolean | string[]; names?: Record<string, string>; unsure?: "hold" };
 export type Condition = Leaf | { all: Condition[] } | { any: Condition[] } | { not: Condition };
 export type Rule = { id: string; name: string; conditions: Condition; collect: Collect | null; scope: Scope | null; enabled: boolean; says: string };
 export type Setting = { kind: "chat" | "doc" | "wiki" | "folder" | "space"; target: string; name: string; url: string; collect: Collect | null; scope: Scope | null };
@@ -16,7 +16,12 @@ export type Setting = { kind: "chat" | "doc" | "wiki" | "folder" | "space"; targ
 export type MyCapture = {
   settings: Setting[]; rules: Rule[]; names: Record<string, string>; defaults: Record<ChatPolicy, Collect>; scopes: Record<Kind, Scope>;
   reads: { host: boolean; connected: boolean; expired: boolean; subscribed: boolean; granted: Read[]; on: Read[] };
+  judge: JudgeView;
 };
+/** 判断一句话规则的模型。`goes`：内容会发到哪里，几个都可能用到时逐个写。 */
+export type Judge = { key: string; label: string; goes: string[]; ready: boolean };
+/** `options`：主人开放的几个，第一个是他定的；`chosen`：自己选过的；`off`：不过模型的会话，编号到名字。 */
+export type JudgeView = { now: Judge; options: Judge[]; chosen: string | null; off: Record<string, string> };
 type Origin = { by: "setting" | "default" } | { by: "rule"; rule: string; name: string };
 export type Decided<T> = { value: T } & Origin;
 export type MyChat = { chatId: string; name: string; kind: Kind; muted: boolean; external?: boolean; on: boolean; collect: Decided<Collect>; scope: Decided<Scope> };
@@ -49,7 +54,7 @@ export const followOption = (d: Decided<Collect | Scope> | null, label: string) 
 
 // ------------------------------------------------------------------ 规则的条件
 
-type Input = "kinds" | "targets" | "words" | "flag";
+type Input = "kinds" | "targets" | "words" | "flag" | "sentence";
 /** `noun`：一句话里怎么叫它；`yes`、`no`：是不是的那几项，一句话里怎么说。 */
 export const FIELDS: { value: Field; label: string; input: Input; hint?: string; noun?: string; yes?: string; no?: string }[] = [
   { value: "kind", label: "类型", input: "kinds" },
@@ -61,22 +66,23 @@ export const FIELDS: { value: Field; label: string; input: Input; hint?: string;
   { value: "offHours", label: "发的时间", input: "flag", yes: "工作时间以外", no: "工作时间里" },
   { value: "text", label: "内容里的词", input: "words", noun: "内容", hint: "要读到内容才知道" },
   { value: "sender", label: "谁说的", input: "words", noun: "说话的人", hint: "要读到内容才知道" },
+  { value: "about", label: "一句话说明", input: "sentence", hint: "模型看内容判断，比如“聊到招聘和薪资的”" },
 ];
 const fieldOf = (field: Field) => FIELDS.find(f => f.value === field)!;
 export const inputOf = (field: Field) => fieldOf(field).input;
 /** 怎么比；`!` 开头的是反过来。 */
 const HOW = { in: "是", "!in": "不是", contains: "包含", "!contains": "不包含", startsWith: "开头是", "!startsWith": "开头不是", endsWith: "结尾是", "!endsWith": "结尾不是" } as const;
 export type How = keyof typeof HOW | "is" | "!is";
-export const howLabel = (field: Field, how: How) => (how === "is" ? fieldOf(field).yes! : how === "!is" ? fieldOf(field).no! : HOW[how]);
+export const howLabel = (field: Field, how: How) => (field === "about" ? (how === "in" ? "符合" : "不符合") : how === "is" ? fieldOf(field).yes! : how === "!is" ? fieldOf(field).no! : HOW[how]);
 const TEXTS: How[] = ["contains", "!contains", "in", "!in", "startsWith", "!startsWith", "endsWith", "!endsWith"];
 export const howsOf = (field: Field): How[] => (inputOf(field) === "words" ? TEXTS : inputOf(field) === "flag" ? ["is", "!is"] : ["in", "!in"]);
 
-/** 编辑里的一行。`text` 是正在打的几个词，用顿号隔开；类型和具体的会话在 `ids`。 */
-export type Row = { field: Field; how: How; ids: string[]; text: string };
+/** 编辑里的一行。`text` 是正在打的几个词，用顿号隔开，或那一句话；类型和具体的会话在 `ids`。`hold`：模型判断不了就先不收。 */
+export type Row = { field: Field; how: How; ids: string[]; text: string; hold?: boolean };
 export const newRow = (field: Field = "name"): Row => ({ field, how: howsOf(field)[0], ids: [], text: "" });
 const SEPARATORS = /[,，、]/;
 const words = (text: string) => text.split(SEPARATORS).map(w => w.trim()).filter(Boolean);
-const valuesOf = (r: Row) => (inputOf(r.field) === "words" ? words(r.text) : r.ids);
+const valuesOf = (r: Row) => (inputOf(r.field) === "words" ? words(r.text) : inputOf(r.field) === "sentence" ? [r.text.trim()].filter(Boolean) : r.ids);
 
 function leafRow(c: Condition): Row | null {
   const no = "not" in c, leaf = no ? c.not : c;
@@ -84,6 +90,7 @@ function leafRow(c: Condition): Row | null {
   if (leaf.op === "is") return { ...newRow(leaf.field), how: (leaf.value === true) !== no ? "is" : "!is" };
   const how = `${no ? "!" : ""}${leaf.op === "equals" ? "in" : leaf.op}` as How, values = [leaf.value].flat().map(String);
   if (!howsOf(leaf.field).includes(how)) return null;
+  if (leaf.field === "about") return { field: "about", how, ids: [], text: values[0], hold: leaf.unsure === "hold" };
   if (inputOf(leaf.field) !== "words") return { field: leaf.field, how, ids: values, text: "" };
   return values.some(v => SEPARATORS.test(v)) ? null : { field: leaf.field, how, ids: [], text: values.join("、") };
 }
@@ -96,6 +103,10 @@ export function conditionRows(c: Condition): { mode: "all" | "any"; rows: Row[] 
 export function rowsCondition(mode: "all" | "any", rows: Row[], names: Record<string, string>): Condition {
   const list = rows.map((r): Condition => {
     const op = r.how.replace("!", "") as Leaf["op"], values = valuesOf(r);
+    if (r.field === "about") {
+      const said: Leaf = { field: "about", op: "equals", value: values[0] ?? "", ...(r.hold ? { unsure: "hold" } : {}) };
+      return r.how === "!in" ? { not: said } : said;
+    }
     const known = r.field === "target" ? Object.fromEntries(values.filter(v => names[v]).map(v => [v, names[v]])) : {};
     const leaf: Leaf = { field: r.field, op, value: op === "is" ? true : values, ...(Object.keys(known).length ? { names: known } : {}) };
     return r.how.startsWith("!") ? { not: leaf } : leaf;
@@ -106,6 +117,7 @@ export function rowsCondition(mode: "all" | "any", rows: Row[], names: Record<st
 /** 一行读出来：名字包含“聚餐”、“面试”。 */
 export function rowText(r: Row, names: Record<string, string>): string {
   if (inputOf(r.field) === "flag") return howLabel(r.field, r.how);
+  if (r.field === "about") return `${r.how === "!in" ? "不是" : ""}“${r.text.trim()}”`;
   const values = valuesOf(r).map(v => (r.field === "kind" ? kindLabel(v) : r.field === "target" ? names[v] ?? "一个会话或文档" : v));
   const said = values.map(v => `“${v}”`).join("、");
   return r.field === "kind" || r.field === "target" ? `${r.how === "!in" ? "不是" : ""}${values.join("、")}` : `${fieldOf(r.field).noun ?? fieldOf(r.field).label}${howLabel(r.field, r.how)}${said}`;
@@ -127,6 +139,7 @@ export const draftOf = (r: Rule): Draft => ({ id: r.id, name: r.name, collect: r
 export function conditionProblem(d: Draft): string {
   if (!d.rows) return "";
   if (!d.rows.length) return "至少写一条条件";
+  if (d.rows.filter(r => r.field === "about").length > 1) return "一条规则最多写一句话说明：写进同一句里，或者分成两条规则";
   const empty = d.rows.find(r => inputOf(r.field) !== "flag" && !valuesOf(r).length);
   return empty ? `“${fieldOf(empty.field).label}”那一条还没写完` : "";
 }
@@ -138,6 +151,10 @@ export function draftName(d: Draft, names: Record<string, string>): string {
   const said = d.rows ? d.rows.map(r => rowText(r, names)).join(d.mode === "all" ? "，" : "，或") : d.says ?? "";
   return said.length > 58 ? `${said.slice(0, 57)}…` : said;
 }
+const sentences = (c: Condition): Leaf[] => ("all" in c ? c.all.flatMap(sentences) : "any" in c ? c.any.flatMap(sentences) : "not" in c ? sentences(c.not) : c.field === "about" ? [c] : []);
+/** 要模型判断的那一句。 */
+export const sentenceIn = (c: Condition): string => String(sentences(c)[0]?.value ?? "");
+export const draftSentence = (d: Draft) => (d.rows ? d.rows.find(r => r.field === "about")?.text.trim() ?? "" : sentenceIn(d.written!));
 /** 这条规则只管文档、日程或妙记：拿最近的会话试不出来。 */
 export const onlyFiles = (d: Draft) => d.mode === "all" && !!d.rows?.some(r => r.field === "kind" && r.how === "in" && r.ids.length > 0 && r.ids.every(k => ["doc", "event", "meeting"].includes(k)));
 
@@ -169,7 +186,11 @@ export function timeRange(value: string, now = Date.now()): { since?: string; un
   return !days ? {} : { [days > 0 ? "since" : "until"]: new Date(now - Math.abs(days) * DAY).toISOString() };
 }
 
-export type NotKept = { kind: string; target: string; messageId: string; name: string; by: Origin["by"]; rule: string | null; ruleName: string | null; at: string };
+/** `sure`：模型判的，有多大把握；`waits`：还没判过，是模型没响应，还是没把握。 */
+export type NotKept = { kind: string; target: string; messageId: string; name: string; by: Origin["by"]; rule: string | null; ruleName: string | null; at: string; sure?: number; waits?: "model" | "doubt" };
+export const percent = (sure: number) => `${Math.round(sure * 100)}%`;
+/** 一句话规则怎么没收的；固定条件定的是空串。 */
+export const judgedText = (r: Pick<NotKept, "sure" | "waits">) => (r.waits === "model" ? "模型没有响应，还没判过，先不收；恢复后自动补上" : r.waits === "doubt" ? `模型没把握（${percent(r.sure ?? 0)}），先没收` : r.sure === undefined ? "" : `模型判的，把握 ${percent(r.sure)}`);
 export const notKeptWhat = (r: NotKept) =>
   r.kind === "chat" ? (r.messageId ? "里面的一条消息" : "整个会话") : r.kind === "event" ? "一个日程" : r.kind === "meeting" ? "一份妙记" : "一篇文档";
 /** 能不能单独设成收：会话和文档可以，日程、妙记只能改规则。 */

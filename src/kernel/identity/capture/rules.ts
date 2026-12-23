@@ -31,24 +31,33 @@ export type TargetKind = (typeof TARGET_KINDS)[number];
 
 export const CAPTURE_FIELDS = {
   kind: "类型", target: "具体的会话、文档、知识库或文件夹", peer: "和谁的单聊", name: "名字", muted: "免打扰", external: "有外部成员",
-  offHours: "工作时间以外", text: "内容里的词", sender: "谁说的",
+  offHours: "工作时间以外", text: "内容里的词", sender: "谁说的", about: "一句话说明，模型看内容判断符不符合",
 } as const;
 export type CaptureField = keyof typeof CAPTURE_FIELDS;
 /** Known only once a message or a document has been read; of a message, not of the chat it is in. */
-const OF_ONE_MESSAGE: CaptureField[] = ["text", "sender", "offHours"];
+const OF_ONE_MESSAGE: CaptureField[] = ["text", "sender", "offHours", "about"];
 const FLAGS: CaptureField[] = ["muted", "external", "offHours"];
 
 const word = z.string().trim().min(1).max(200);
-/** `names`: what the ids in `value` are called, for showing the rule to its person; deciding does not look at it. */
-type Leaf = { field: CaptureField; op: "equals" | "in" | "contains" | "startsWith" | "endsWith" | "is"; value: string | boolean | string[]; names?: Record<string, string> };
+/** How long the one sentence of a rule may be. */
+export const SENTENCE = 400;
+/**
+ * `names`: what the ids in `value` are called, for showing the rule to its person; deciding does not look at it.
+ * `unsure`, on what a model judges: what it could not tell is not kept until it can.
+ */
+type Leaf = { field: CaptureField; op: "equals" | "in" | "contains" | "startsWith" | "endsWith" | "is"; value: string | boolean | string[]; names?: Record<string, string>; unsure?: "hold" };
 export type CaptureCondition = Leaf | { all: CaptureCondition[] } | { any: CaptureCondition[] } | { not: CaptureCondition };
 const leaf = z.object({
   field: z.enum(Object.keys(CAPTURE_FIELDS) as [CaptureField, ...CaptureField[]]),
   op: z.enum(["equals", "in", "contains", "startsWith", "endsWith", "is"]),
-  value: z.union([word, z.boolean(), z.array(word).min(1).max(100)]),
+  value: z.union([z.string().trim().min(1).max(SENTENCE), z.boolean(), z.array(word).min(1).max(100)]),
   names: z.record(z.string().max(200), z.string().max(500)).optional(),
+  unsure: z.literal("hold").optional(),
 }).superRefine((c, ctx) => {
   const wrong = (message: string) => ctx.addIssue({ code: "custom", message });
+  if (c.field === "about") { if (c.op !== "equals" || typeof c.value !== "string") wrong("一句话说明用 equals，值是那句话"); return; }
+  if (typeof c.value === "string" && c.value.length > 200) return wrong("最多 200 个字");
+  if (c.unsure) return wrong("只有一句话说明能写 unsure");
   if (FLAGS.includes(c.field) !== (c.op === "is") || (c.op === "is") !== (typeof c.value === "boolean")) return wrong("免打扰、有外部成员、工作时间以外用 is，值是 true 或 false；别的条件不用 is");
   if ((c.field === "kind" || c.field === "target") && !["equals", "in"].includes(c.op)) return wrong("类型和具体的会话用 equals 或 in");
   if (c.field === "kind" && [c.value].flat().some((v) => !Object.hasOwn(CAPTURE_KINDS, String(v)))) wrong(`类型只有：${JSON.stringify(CAPTURE_KINDS)}`);
@@ -56,7 +65,7 @@ const leaf = z.object({
 const conditions: z.ZodType<CaptureCondition> = z.lazy(() => z.union([
   leaf, z.object({ all: z.array(conditions).min(1).max(30) }), z.object({ any: z.array(conditions).min(1).max(30) }), z.object({ not: conditions }),
 ]));
-export const captureConditions = conditions.describe(`{field, op, value}，或 {all: […]}、{any: […]}、{not: …} 组合。field：${JSON.stringify(CAPTURE_FIELDS)}。kind 的取值：${JSON.stringify(CAPTURE_KINDS)}。target 填会话 id、文档或知识库的 token，names 写它们各叫什么（编号到名字，给他看规则时用）。文字类用 contains / equals / startsWith / endsWith / in，不分大小写`);
+export const captureConditions = conditions.describe(`{field, op, value}，或 {all: […]}、{any: […]}、{not: …} 组合。field：${JSON.stringify(CAPTURE_FIELDS)}。kind 的取值：${JSON.stringify(CAPTURE_KINDS)}。target 填会话 id、文档或知识库的 token，names 写它们各叫什么（编号到名字，给他看规则时用）。文字类用 contains / equals / startsWith / endsWith / in，不分大小写。about 用 equals，值是一句话，例如“聊到招聘和薪资的”，每条消息或每篇文档由决策模型判断；一条规则最多一句，别的条件先判，不满足就不问模型；unsure: "hold" 是判断不了就先不收`);
 
 const collect = capturePolicy.nullable(), scope = z.enum(SCOPES).nullable();
 const captureRuleSchema = z.object({ name: z.string().trim().min(1).max(60), conditions: captureConditions, collect: collect.default(null), scope: scope.default(null), enabled: z.boolean().default(true) });
@@ -67,12 +76,34 @@ export const captureSettingSchema = z.object({ kind: z.enum(TARGET_KINDS), targe
 export type CaptureRule = z.infer<typeof captureRuleSchema> & { id: string };
 export type CaptureSetting = { kind: TargetKind; target: string; name: string; url: string; collect: CapturePolicy | null; scope: CaptureScope | null; updatedAt: string };
 
+const leaves = (c: CaptureCondition): Leaf[] => ("all" in c || "any" in c ? ("all" in c ? c.all : c.any).flatMap(leaves) : "not" in c ? leaves(c.not) : [c]);
 /** The fields a condition turns on. */
-function captureFields(c: CaptureCondition): CaptureField[] {
-  if ("all" in c || "any" in c) return ("all" in c ? c.all : c.any).flatMap(captureFields);
-  return "not" in c ? captureFields(c.not) : [c.field];
+const captureFields = (c: CaptureCondition): CaptureField[] => leaves(c).map((l) => l.field);
+/** What a model judges of it, in the person's words. */
+export function sentenceOf(c: CaptureCondition): { says: string; hold: boolean } | null {
+  const l = leaves(c).find((x) => x.field === "about");
+  return l ? { says: String(l.value), hold: l.unsure === "hold" } : null;
 }
-const holds = (c: CaptureCondition, facts: CaptureFacts) => conditionHolds<CaptureField>(c, (field) => facts[field]);
+/** Whether the rule is for what its sentence fits (true) or for what it does not (“不是……的”). */
+export function meansFit(c: CaptureCondition): boolean {
+  if ("not" in c) return !meansFit(c.not);
+  const inside = "all" in c ? c.all : "any" in c ? c.any : [];
+  return inside.filter((x) => leaves(x).some((l) => l.field === "about")).every(meansFit);
+}
+/** The same with another sentence in it. */
+export function withSentence(c: CaptureCondition, says: string): CaptureCondition {
+  if ("all" in c) return { all: c.all.map((x) => withSentence(x, says)) };
+  if ("any" in c) return { any: c.any.map((x) => withSentence(x, says)) };
+  if ("not" in c) return { not: withSentence(c.not, says) };
+  return c.field === "about" ? { ...c, value: says } : c;
+}
+function holds(c: CaptureCondition, facts: CaptureFacts): boolean | undefined {
+  return conditionHolds<CaptureField>(c, (field) => {
+    if (field !== "about") return facts[field];
+    const { says } = sentenceOf(c)!, yes = facts.said?.get(says);
+    return yes === undefined ? undefined : yes ? says : "";
+  });
+}
 
 // ---- what they set ------------------------------------------------------------------
 
@@ -101,12 +132,17 @@ export function captureRules(app: App, userId: string): CaptureRule[] {
     .map((r) => ({ ...r, conditions: json<CaptureCondition>(r.conditions, { any: [] }), enabled: !!r.enabled }));
 }
 
+/** Whether a model judges anything of this person's: without a rule with a sentence in it, none is ever asked. */
+export const hasSentences = (app: App, userId: string) => captureRules(app, userId).some((r) => r.enabled && !!sentenceOf(r.conditions));
+
 function ownRule(app: App, userId: string, id: string): CaptureRule {
   const rule = captureRules(app, userId).find((r) => r.id === id);
   if (!rule) throw new HttpError(404, "没有这条采集规则，或它不是你的");
   return rule;
 }
 
+/** For the audit log: what people wrote for a model says what they keep to themselves, and is on the rule. */
+const audited = (r: CaptureRule | z.infer<typeof captureRuleSchema>) => ({ ...r, conditions: withSentence(r.conditions, "…") });
 const given = <T extends object>(patch: T) => Object.fromEntries(Object.entries(patch).filter(([, v]) => v !== undefined));
 
 export function saveCaptureRule(app: App, userId: string, patch: z.infer<typeof captureRulePatch>, id?: string): CaptureRule {
@@ -114,24 +150,25 @@ export function saveCaptureRule(app: App, userId: string, patch: z.infer<typeof 
   if (!old && (!patch.name || !patch.conditions)) throw new HttpError(400, "新规则要有名字和条件");
   const r = captureRuleSchema.parse({ ...old, ...given(patch) });
   if (!r.collect && !r.scope) throw new HttpError(400, "收集和范围至少填一个，不然这条规则什么也不改");
+  if (captureFields(r.conditions).filter((f) => f === "about").length > 1) throw new HttpError(400, "一条规则最多写一句话说明：两种情况就写成两条规则，或者写进同一句里");
   const depth = (c: CaptureCondition): number => 1 + Math.max(0, ..."all" in c ? c.all.map(depth) : "any" in c ? c.any.map(depth) : "not" in c ? [depth(c.not)] : [0]);
   if (depth(r.conditions) > 8) throw new HttpError(400, "条件嵌套不能超过 8 层");
   // A chat is one piece of material: it cannot be 仅私下 for one sentence and 跟着我 for the next.
   if (r.scope && captureFields(r.conditions).some((f) => OF_ONE_MESSAGE.includes(f)) && CHAT_KINDS.some((kind) => holds(r.conditions, { kind }) !== false))
-    throw new HttpError(400, "聊天的范围按整个会话算，不看单独一句话：给范围的规则不能用“内容里的词”“谁说的”“工作时间以外”，除非同时限定类型是文档、日程或妙记");
+    throw new HttpError(400, "聊天的范围按整个会话算，不看单独一句话：给范围的规则不能用“内容里的词”“谁说的”“工作时间以外”和一句话说明，除非同时限定类型是文档、日程或妙记");
   const to = id ?? newId("cr");
   const values = [r.name, JSON.stringify(r.conditions), r.collect, r.scope, Number(r.enabled), now(), userId, to, userId];
   if (old) run(app.db, "update capture_rules set name = ?, conditions = ?, collect = ?, scope = ?, enabled = ?, updated_at = ?, updated_by = ? where id = ? and user_id = ?", ...values);
   else run(app.db, `insert into capture_rules(name, conditions, collect, scope, enabled, updated_at, updated_by, id, user_id, ord)
     values(?,?,?,?,?,?,?,?,?,(select coalesce(max(ord), 0) + 1 from capture_rules where user_id = ?))`, ...values, userId);
-  audit(app, userId, old ? "capture.rule.change" : "capture.rule.add", to, { ...(old ? { from: old } : {}), to: r });
+  audit(app, userId, old ? "capture.rule.change" : "capture.rule.add", to, { ...(old ? { from: audited(old) } : {}), to: audited(r) });
   return { ...r, id: to };
 }
 
 export function removeCaptureRule(app: App, userId: string, id: string): CaptureRule {
   const old = ownRule(app, userId, id);
   run(app.db, "update capture_rules set deleted_at = ?, updated_at = ?, updated_by = ? where id = ?", now(), now(), userId, id);
-  audit(app, userId, "capture.rule.remove", id, { from: old });
+  audit(app, userId, "capture.rule.remove", id, { from: audited(old) });
   return old;
 }
 
@@ -151,7 +188,11 @@ export function orderCaptureRules(app: App, userId: string, ids: string[]): Capt
  */
 export type CaptureFacts = {
   kind: CaptureKind; target?: string[]; peer?: string[]; name?: string; muted?: boolean; external?: boolean; offHours?: boolean; text?: string; sender?: string[];
+  /** The sentences a model has judged it by (judge.ts), and whether each fits. One it could not tell is not in here. */
+  said?: ReadonlyMap<string, boolean>;
 };
+/** A rule's sentence still to be judged. */
+export type Sentence = { rule: string; name: string; says: string; hold: boolean };
 export type Origin = { by: "setting" | "default" } | { by: "rule"; rule: string; name: string };
 export type Decided<T> = { value: T } & Origin;
 /** Not kept because they said so, not by the default of its kind. */
@@ -170,9 +211,27 @@ export function captureBook(app: App, userId: string, channel: string) {
     const rule = rules.find((r) => r[knob] && holds(r.conditions, facts));
     return rule ? { value: rule[knob] as V, by: "rule", rule: rule.id, name: rule.name } : { value: fallback, by: "default" };
   }
+  const sentences = new Map(rules.flatMap((r) => { const s = sentenceOf(r.conditions); return s ? [[r.id, s] as const] : []; }));
+  /** The sentences that `decide` still turns on: of the rules before the first that surely holds, those only waiting for theirs. */
+  function open<K extends "collect" | "scope">(knob: K, facts: CaptureFacts, fallback: NonNullable<CaptureRule[K]>): Sentence[] {
+    if (!sentences.size || (facts.target ?? []).some((t) => settings.get(t)?.[knob])) return [];
+    const now: string = decide(knob, facts, fallback).value, out: (Sentence & { value: string })[] = [];
+    for (const r of rules) {
+      const held = r[knob] ? holds(r.conditions, facts) : false, s = sentences.get(r.id);
+      if (held) break;
+      if (held === false || !s || facts.said?.has(s.says)) continue;
+      if ([true, false].some((yes) => holds(r.conditions, { ...facts, said: new Map([...facts.said ?? [], [s.says, yes]]) }))) out.push({ rule: r.id, name: r.name, ...s, value: r[knob]! });
+    }
+    // The last ones change nothing when they say what comes of it anyway; “不收” by a rule does, an @ of them comes in all the same without it.
+    while (out.length && out.at(-1)!.value === now && now !== "skip") out.pop();
+    return out;
+  }
   return {
     settings,
     rules: rules.length,
+    /** The rules a model judges, by id; with none of them, no model is ever asked. */
+    sentences,
+    open,
     /** Changes with the rules and with what is said of a document: what was left out for its content is looked at again then. */
     version: one<{ at: string | null }>(app.db, `select max(at) at from (select max(updated_at) at from capture_rules where user_id = ?
       union all select max(updated_at) at from capture_settings where user_id = ? and channel = ? and target_kind <> 'chat') said`, userId, userId, channel)?.at ?? "",
@@ -195,8 +254,7 @@ export function captureBook(app: App, userId: string, channel: string) {
     },
   };
 }
-const targetsOf = (c: CaptureCondition): string[] =>
-  "all" in c || "any" in c ? ("all" in c ? c.all : c.any).flatMap(targetsOf) : "not" in c ? targetsOf(c.not) : c.field === "target" ? [c.value].flat().map(String) : [];
+const targetsOf = (c: CaptureCondition): string[] => leaves(c).flatMap((l) => (l.field === "target" ? [l.value].flat().map(String) : []));
 
 /** Which of these a rule would match: `maybe` when it takes the content to tell. */
 export function tryCondition(c: CaptureCondition, facts: CaptureFacts): "yes" | "maybe" | "no" {
@@ -212,7 +270,13 @@ export type CaptureFilter = {
   skip(url: string, read?: { title: string; text: string }): Promise<string | null>;
   /** Who it is for, null when they said nothing. */
   scope(url: string, read: { title: string; text: string }): Promise<CaptureScope | null>;
+  /** What a model makes of it by their sentences (judge.ts), asked last. */
+  judge(url: string, read: { title: string; text: string }, to: Bound): Promise<Judged>;
 };
+/** Where it is about to be stored: the space, and whether that is a team's. */
+export type Bound = { space: string; team: boolean };
+/** `out`: not kept, and why. `open`: kept, though not judged yet; nobody else gets it meanwhile. */
+export type Judged = { out?: string; scope?: CaptureScope; open?: true };
 /** Read, and left out for what it says: nothing of it is stored. */
 export class LeftOut extends HttpError { constructor(why: string) { super(422, why); } }
 
@@ -240,11 +304,15 @@ export function noteNotKept(app: App, userId: string, what: NotKept, why: Origin
   else run(app.db, "insert into material_decisions(name, result, decided_by, rule_id, at, user_id, channel, target_kind, target, message_id) values(?,'skip',?,?,?,?,?,?,?,?)", what.name ?? "", why.by, rule, now(), ...key);
 }
 
-export type NotKeptRow = { kind: string; target: string; messageId: string; name: string; by: Origin["by"]; rule: string | null; ruleName: string | null; at: string };
+/** `sure`: a model judged it, how sure it was; `waits`: it could not tell, or did not answer. */
+export type NotKeptRow = { kind: string; target: string; messageId: string; name: string; by: Origin["by"]; rule: string | null; ruleName: string | null; at: string; sure?: number; waits?: "model" | "doubt" };
 export function notKept(app: App, userId: string, channel: string, opts: { limit: number; before?: string }): NotKeptRow[] {
-  return all<NotKeptRow>(app.db, `select d.target_kind kind, d.target, d.message_id "messageId", d.name, d.decided_by "by", d.rule_id "rule", r.name "ruleName", d.at
-    from material_decisions d left join capture_rules r on r.id = d.rule_id where d.user_id = ? and d.channel = ? and d.decided_by in ('setting', 'rule', 'default') and d.at < ? order by d.at desc limit ?`,
-    userId, channel, opts.before ?? "9999", opts.limit);
+  return all<NotKeptRow & { result: string; detail: string }>(app.db, `select d.target_kind kind, d.target, d.message_id "messageId", d.name, d.decided_by "by", d.rule_id "rule", r.name "ruleName", d.at, d.result, d.detail
+    from material_decisions d left join capture_rules r on r.id = d.rule_id where d.user_id = ? and d.channel = ? and d.decided_by in ('setting', 'rule', 'default') and d.result in ('skip', 'held', 'out') and d.at < ? order by d.at desc limit ?`,
+    userId, channel, opts.before ?? "9999", opts.limit).map(({ result, detail, ...r }) => {
+    const model = json<{ rule?: string; sure?: number }[]>(detail, []).find((c) => c.rule === r.rule);
+    return { ...r, ...(model?.sure === undefined ? {} : { sure: model.sure }), ...(result === "skip" ? {} : { waits: result === "held" ? "model" as const : "doubt" as const }) };
+  });
 }
 
 /** Hourly, with the other logs (main.ts). */

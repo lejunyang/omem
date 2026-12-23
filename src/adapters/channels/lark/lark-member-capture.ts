@@ -112,7 +112,7 @@ async function captureChats(app: App, userId: string, touched: Map<string, Set<s
       const theirs = capture({ ...chat, kind });
       // What they said to leave out goes nowhere from here: not stored, not handed to a 关注; nor what a plugin leaves
       // out. While one that has to look does not answer, their cursor stays and the next pass reads it again.
-      const screened = await hear(app, { userId, chatId: chat.chatId, name: chat.name, does: theirs, space: () => theirs.place().spaceId, messages: fresh.filter((m) => theirs.keeps(m) || void theirs.note(m)) })
+      const screened = await hear(app, { userId, chatId: chat.chatId, name: chat.name, does: theirs, space: () => theirs.place().spaceId, messages: fresh.filter((m) => theirs.may(m) || void theirs.note(m)) })
         .catch((e) => { if (e instanceof MaterialHeld) return null; throw e; });
       if (!screened) continue;
       const { messages: heard } = screened, does = { ...theirs, ...(screened.scope ? theirs.lean(screened.scope) : {}) };

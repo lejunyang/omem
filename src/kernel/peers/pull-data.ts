@@ -46,6 +46,9 @@ const corePullTables: Table[] = [
   // Who follows a shared line and what they care about (items/people.ts); the items put on one (items/shared-lines.ts).
   { name: "item_people", key: ["item_id", "user_id"], newer: "updated_at" },
   { name: "line_joins", key: ["id"], newer: "updated_at" },
+  // 谁等谁和线上的里程碑（items/tracking/plan/）：去掉的也留着行，最后改的为准。
+  { name: "item_links", key: ["item_id", "waits_for"], newer: "updated_at" },
+  { name: "item_milestones", key: ["id"], newer: "updated_at" },
   // What the owner (or a member) kept, dropped or put off among proposals (items/choices.ts): the latest answer wins.
   { name: "owner_choices", key: ["user_id", "kind", "target"], newer: "updated_at" },
   { name: "conversations", key: ["id"], newer: "updated_at", local: ["agent_session", "agent_cwd"] },

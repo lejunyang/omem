@@ -3608,6 +3608,20 @@ const shots: { name: string; path: string; width?: number; dark?: boolean; space
     await card.evaluate(el => el.scrollIntoView({ block: "start" }));
     await p.waitForTimeout(300);
   } },
+  // A 大需求 on its line's page: the milestones, what comes late and why, an item a row; then the 拆分表 being changed.
+  { name: "line-plan", path: "/", space: "project-a", before: seedTeamTracking, prepare: async (p) => {
+    await p.goto(`${url}/#/work/${(await trackingDemo!).line}`);
+    await p.locator(".strip .stone").nth(1).waitFor();
+    await p.locator(".plan").evaluate((e) => e.scrollIntoView({ block: "start" }));
+    await p.waitForTimeout(400);
+  } },
+  { name: "line-breakdown", path: "/", space: "project-a", before: seedTeamTracking, prepare: async (p) => {
+    await p.goto(`${url}/#/work/${(await trackingDemo!).line}`);
+    await p.getByRole("button", { name: "看拆分表" }).click();
+    await p.locator(".split .piece .picks").first().waitFor();
+    await p.locator(".split").evaluate((e) => e.scrollIntoView({ block: "start" }));
+    await p.waitForTimeout(400);
+  } },
   // 账号 → 我的资料 as 小林: his rules and his recent chats, each with what is done with it and why.
   { name: "my-material", path: "/account?section=mine", init: { "omem-token": xiaolinToken }, before: seedMyMaterial, prepare: async (p) => {
     await p.locator(".chat").first().waitFor();
@@ -3623,6 +3637,21 @@ const shots: { name: string; path: string; width?: number; dark?: boolean; space
   { name: "erase-receipt", path: "/account?section=mine&tab=log", init: { "omem-token": xiaolinToken, "omem-space": "personal-xiaolin" }, before: async () => void (await seedDeleting()), prepare: async (p) => {
     await p.locator(".one", { hasText: "没写好" }).click();
     await p.locator(".side-sheet .look").waitFor();
+    await p.waitForTimeout(300);
+  } },
+  // A rule written as one sentence, tried on a few recent messages before it is saved (the model's answers are made up here).
+  { name: "my-material-sentence", path: "/account?section=mine", init: { "omem-token": xiaolinToken }, before: async (p) => {
+    await seedMyMaterial();
+    const m = (chat: string, sender: string, text: string, applies: boolean | null, sure: number) => ({ chat, sender, text, applies, sure });
+    await p.route("**/api/lark/my-capture/try-sentence", route => route.fulfill({ json: { label: "跟随 omem 的决策模型", goes: [], messages: [
+      m("退款改造讨论群", "小王", "接口约定更新了，看下第三节", false, 0.97), m("退款改造讨论群", "小王", "后端那个岗位下周开始约人聊", true, 0.94), m("退款改造讨论群", "阿青", "第三节的例子写错了，我改一下", false, 0.96),
+      m("项目 A 复盘", "小林", "这次人手确实紧，下季度再看", null, 0.58), m("项目 A 复盘", "小王", "复盘材料周四前给我", false, 0.95),
+    ] } }));
+  }, prepare: async (p) => {
+    await p.locator(".chat").first().waitFor();
+    await p.getByRole("button", { name: "改规则“招聘和薪资的不收”" }).click();
+    await p.getByRole("button", { name: "拿最近几条问一次模型" }).click();
+    await p.locator(".sentence .tried").waitFor();
     await p.waitForTimeout(300);
   } },
 ];

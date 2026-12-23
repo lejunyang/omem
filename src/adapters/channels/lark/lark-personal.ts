@@ -1,5 +1,7 @@
 import { sharedCopyFor } from "../../../kernel/identity/capture-space.ts";
-import { captureBook, LeftOut, noteNotKept, refused, type CaptureFacts } from "../../../kernel/identity/capture/rules.ts";
+import { captureBook, LeftOut, noteNotKept, refused, type Bound, type CaptureFacts } from "../../../kernel/identity/capture/rules.ts";
+import { judgeWhole, saidOf, wholeId } from "../../../kernel/identity/capture/judge.ts";
+import { personalSpaceId } from "../../../core/users.ts";
 import { workSpans } from "../../../kernel/runs/work-hours.ts";
 import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -59,7 +61,7 @@ async function importLinkedDocs(app: App, spaceId: string, text: string): Promis
   const urls = new Set(text.match(DOC_LINK) ?? []);
   if (!urls.size) return ids;
   const { userId } = hostAccount(app);
-  const { skip, scope, digested } = docRules(app, userId);
+  const { skip, scope, judge, digested } = docRules(app, userId);
   const { findLarkDoc } = await import("./docs/lark-docs.ts");
   for (const url of urls) {
     if (await skip(url).catch(() => null)) continue;
@@ -68,7 +70,7 @@ async function importLinkedDocs(app: App, spaceId: string, text: string): Promis
     // A doc linked again within a day is not re-read.
     if (updatedAt && Date.now() - Date.parse(updatedAt) < 86400_000) continue;
     try {
-      const r = await importUrl(app, spaceId, url, { archive: true, user: userId, skip, scope });
+      const r = await importUrl(app, spaceId, url, { archive: true, user: userId, skip, scope, judge });
       ids.push(...(await digested([r.id, ...(r.related ?? [])].map((id) => docOf(app, id)))));
     } catch (e) {
       if (e instanceof LeftOut || e instanceof MaterialHeld) continue;
@@ -182,10 +184,11 @@ async function captureChat(app: App, chat: LarkChat, c: CaptureCtx) {
     const his = capture({ ...chat, kind });
     // What he said to leave out goes nowhere: not stored, not handed to the rules or “有人找你”; nor what a plugin leaves
     // out. While one that has to look does not answer, this chat waits: its cursors stay, and the next poll reads it again.
-    const wanted = said.filter((m) => his.of(m).value !== "skip" || void his.note(m));
+    const wanted = said.filter((m) => his.may(m, "any") || void his.note(m));
     const heard = await hear(app, { userId, chatId: chat.chatId, name: chat.name, does: his, space: () => his.place().spaceId, messages: wanted }).catch(unlessHeld);
     if (!heard) return 0;
-    const { messages } = heard, does = { ...his, ...(heard.scope ? his.lean(heard.scope) : {}) };
+    // What only a sentence of his could have kept, and did not.
+    const messages = his.book.sentences.size ? heard.messages.filter((m) => his.of(m).value !== "skip") : heard.messages, does = { ...his, ...(heard.scope ? his.lean(heard.scope) : {}) };
     const involved = involves(messages, owner, involvedThreads);
     // The chat cursor follows the listing itself; nested replies can be newer than hosts not fetched yet.
     const commitCursors = () => {
@@ -328,13 +331,13 @@ async function captureMentions(app: App, endMs: number, touched: Map<string, Set
   let waits = false;
   for (const at of found) {
     const chatId = at.chat_id!, name = at.chat_name ?? chatId;
-    const his = capture(knownChat(app, chatId, name)), d = his.of(at);
-    if (refused(d)) { his.note(at); continue; }
+    const his = capture(knownChat(app, chatId, name));
+    if (!his.may(at)) { his.note(at); continue; }
     const heard = await hear(app, { userId, chatId, name, does: his, space: () => his.place().spaceId, messages: [at] }).catch(unlessHeld);
     waits ||= !heard;
     const [m] = heard?.messages ?? [];
     if (!heard || !m) continue;
-    const does = { ...his, ...(heard.scope ? his.lean(heard.scope) : {}) };
+    const does = { ...his, ...(heard.scope ? his.lean(heard.scope) : {}) }, d = his.of(at);
     const r = persistChatMessages(app, { chatId, ...does.place(), name, chat: groupForm(app, chatId), messages: [m], owner, scope: does.said, scopeBy: does.scopeBy, keeps: does.keeps, ...heard.store });
     await does.stored(r.id);
     // An @ of him is digested whatever the chat's own setting says, unless one of his rules only keeps it.
@@ -371,7 +374,7 @@ export async function captureRecentDocs(app: App, touched: Map<string, Set<strin
   const cfg = larkConfig(app).capture;
   const spaceId = who?.spaceId ?? ownerSpace(app);
   const user = who ? who.userId : hostAccount(app).userId;
-  const { skip, scope, digested, version } = docRules(app, user);
+  const { skip, scope, judge, digested, version } = docRules(app, user);
   // A document left out for what it says is not read again until the rules change.
   const leftOut = `left:${version}`;
   let token: string | undefined;
@@ -391,7 +394,7 @@ export async function captureRecentDocs(app: App, touched: Map<string, Set<strin
       if (await skip(url).catch(() => null)) continue;
       let left = false;
       try {
-        const s = await importUrl(app, spaceId, url, { archive: true, user, skip, scope });
+        const s = await importUrl(app, spaceId, url, { archive: true, user, skip, scope, judge });
         touched.set(spaceId, new Set([...(touched.get(spaceId) ?? []), ...(await digested([s.id, ...(s.related ?? [])].map((id) => docOf(app, id))))]));
       } catch (e) {
         if (e instanceof MaterialHeld) continue;
@@ -427,6 +430,7 @@ function hourlyDue(app: App, key: string, minutes = 60) {
   return true;
 }
 
+type Entry = { name: string; sender?: string[]; at?: number; text?: string };
 /**
  * What this person said about calendar events or minutes (kernel/identity/capture/rules.ts). `keep`: whether to store
  * one, with its text once that is read; `store`: stored that way, whether to digest it.
@@ -434,21 +438,23 @@ function hourlyDue(app: App, key: string, minutes = 60) {
 function entryRules(app: App, kind: "event" | "meeting", userId: string, spaceId: string) {
   const book = captureBook(app, userId, "lark");
   const own = personalSpaceOwner(app, spaceId) === userId;
-  type Entry = { name: string; sender?: string[]; at?: number; text?: string };
   const facts = ({ at, ...e }: Entry): CaptureFacts => ({ kind, ...e, ...(at && book.uses("offHours") ? { offHours: !workSpans(app, at, at + 1).length } : {}) });
   return {
     any: book.mayKeep({ kind }, "ingest"),
     keep(uri: string, e: Entry): boolean {
       if (e.text === undefined && book.mayKeep(facts(e), "ingest")) return true;
+      if (e.text !== undefined && book.open("collect", facts(e), "ingest").length) return true;
       const d = book.collect(facts(e), "ingest");
       if (d.value === "skip") noteNotKept(app, userId, { channel: "lark", kind, target: uri }, d);
       return d.value !== "skip";
     },
-    /** Null when a plugin left it out, or has to look first and does not answer: then the next pass brings it again. */
+    /** Throws when it is left out, or a plugin or model has to look first and does not answer: then the next pass brings it again. */
     async store(input: Omit<UpsertInput, "spaceId" | "archive" | "kind">, e: Entry) {
-      const said = own ? book.scope(facts(e), "mine") : null;
-      const r = await materialIntake().bringIn(app, { ...input, archive: true, spaceId, kind, meta: { ...input.meta, ...(said && said.by !== "default" ? { captureScope: said.value } : {}) } }, { userId });
-      return { ...r, digest: book.collect(facts(e), "ingest").value !== "store" };
+      const said = own ? book.scope(facts(e), "mine") : null, meta = { ...input.meta, ...(said && said.by !== "default" ? { captureScope: said.value } : {}) };
+      const judge = (seen: { title: string; text: string }, to: Bound) =>
+        judgeWhole(app, { userId, kind, about: { channel: "lark", kind, target: input.uri }, ...seen, ...to, book, facts: facts(e), collect: "ingest", scope: "mine" });
+      const r = await materialIntake().bringIn(app, { ...input, archive: true, spaceId, kind, meta }, { userId, ...(book.sentences.size ? { judge } : {}) });
+      return { ...r, digest: book.collect({ ...facts(e), said: saidOf(app, userId, wholeId(input.uri, input.text)) }, "ingest").value !== "store" };
     },
   };
 }
@@ -515,20 +521,14 @@ export async function captureMinutes(app: App, touched: Map<string, Set<string>>
   }
   let n = 0;
   for (const [token, title] of tokens) {
-    const uri = `lark:minutes:${token}`;
-    if ((who && sharedCopyFor(app, who.userId, uri, "member-capture")) || !rules.keep(uri, { name: title })) {
+    if (who && sharedCopyFor(app, who.userId, minutesUri(token), "member-capture")) {
       seen.add(token);
       continue;
     }
     try {
-      const m = await minutesText(token, title);
-      const entry = { name: m.title, text: m.text };
-      if (!rules.keep(uri, entry)) {
-        seen.add(token);
-        continue;
-      }
-      const r = await rules.store({ uri, title: `妙记：${m.title}`, text: m.text, meta: { via: "lark-cli", minuteToken: token } }, entry);
+      const r = await takeMinutes(app, rules, token, title);
       seen.add(token);
+      if (!r) continue;
       if (r.digest) touched.set(spaceId, new Set([...(touched.get(spaceId) ?? []), r.id]));
       n++;
     } catch (e) {
@@ -541,6 +541,26 @@ export async function captureMinutes(app: App, touched: Map<string, Set<string>>
   run(app.db, "insert into kv(key,value) values(?, ?) on conflict(key) do update set value = excluded.value", seenKey, JSON.stringify([...seen].slice(-500)));
   run(app.db, "insert into kv(key,value) values(?, ?) on conflict(key) do update set value = excluded.value", sinceKey, new Date(Date.now() - 86400_000).toISOString());
   return n;
+}
+
+const minutesUri = (token: string) => `lark:minutes:${token}`;
+/** Null when it is not to be kept. */
+async function takeMinutes(app: App, rules: ReturnType<typeof entryRules>, token: string, title: string) {
+  const uri = minutesUri(token);
+  if (!rules.keep(uri, { name: title })) return null;
+  const m = await minutesText(token, title), entry = { name: m.title, text: m.text };
+  return rules.keep(uri, entry) ? rules.store({ uri, title: `妙记：${m.title}`, text: m.text, meta: { via: "lark-cli", minuteToken: token } }, entry) : null;
+}
+/**
+ * One event or minutes, looked at once more for a sentence of theirs: from what is here of it, and minutes that were not
+ * kept from Feishu again (an event comes with the next poll while it is still ahead). Throws LeftOut when it goes.
+ */
+export async function entryAgain(app: App, userId: string, spaceId: string, kind: "event" | "meeting", uri: string) {
+  const home = personalSpaceId(userId), s = one<{ title: string; text: string; meta: string }>(app.db, "select title, text, meta from sources where uri = ? and deleted_at is null and space_id = ?", uri, home);
+  const rules = entryRules(app, kind, userId, s ? home : spaceId), token = /^lark:minutes:(.+)$/.exec(uri)?.[1];
+  if (!s) return void (token && await takeMinutes(app, rules, token, token));
+  const { captureScope: _, scopeBy: __, labels: ___, ...meta } = json<Record<string, unknown>>(s.meta, {});
+  await rules.store({ uri, title: s.title, text: s.text, meta }, { name: s.title.replace(/^(日程|妙记)：/, ""), text: s.text });
 }
 
 /** One minutes' summary, todos, chapters and transcript as text (owner identity, read-only). */

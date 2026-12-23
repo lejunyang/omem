@@ -77,9 +77,9 @@ export async function retryMissingDocs(app: App, opts: { force?: boolean } = {})
       let error: string | undefined;
       try {
         const r = await readAs(app, reader, async () => {
-          const { skip, scope } = docRules(app, reader), left = await skip(m.url);
+          const { skip, scope, judge } = docRules(app, reader), left = await skip(m.url);
           if (left) throw new LeftOut(left);
-          return importLarkDocument(app, m.spaceId, m.url, { depth: Math.max(0, docLinkDepth - 1), force: true, unreadable: [], skip, scope });
+          return importLarkDocument(app, m.spaceId, m.url, { depth: Math.max(0, docLinkDepth - 1), force: true, unreadable: [], skip, scope, judge });
         });
         const current = missingList(app, q.key).find(matches);
         const row = one<{ title: string }>(app.db, "select title from sources where id = ?", r.id);

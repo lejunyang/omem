@@ -7,7 +7,7 @@ export const contextDeclarations: readonly ContextDeclaration[] = [
     label: "事项和时间线",
     switchable: true,
     scopes: ["personal", "space"],
-    storage: { tables: ["items", "item_events", "item_changes", "item_materials", "item_checks", "item_update_proposals"] },
+    storage: { tables: ["items", "item_events", "item_changes", "item_materials", "item_checks", "item_update_proposals", "item_links"] },
     read: {
       tools: [
         "list_items", "read_item", "read_line_overview", "list_item_proposals", "assess_design", "close_direction", "continue_code_run",
@@ -59,9 +59,9 @@ export const contextDeclarations: readonly ContextDeclaration[] = [
     label: "工作线",
     switchable: true,
     scopes: ["personal", "space"],
-    // 工作线是 items 里 kind=line 的行（work/lines.ts 375）；下一步和跟进的人只属于线（迁移 0111-0147 的 item_next、0223-0279 的 item_people）。
+    // 工作线是 items 里 kind=line 的行（work/lines.ts 375）；下一步和跟进的人、里程碑只属于线（迁移 0111-0147 的 item_next、0223-0279 的 item_people、0314 的 item_milestones）。
     storage: {
-      tables: ["item_next", "item_people"],
+      tables: ["item_next", "item_people", "item_milestones"],
       subsetOf: [{ kind: "items", tables: ["items", "item_events", "item_changes", "item_materials"], where: ["kind = 'line'"] }],
     },
     read: { tools: ["list_items", "read_item", "list_item_proposals", "line_people", "read_line_overview"], search: false, injections: [] },
@@ -69,7 +69,7 @@ export const contextDeclarations: readonly ContextDeclaration[] = [
       // 通用事项工具同样能写 line；propose_lines 还会把普通事项挂在线下，submit_line_state 也接受顶层事项。
       tools: [
         "upsert_item", "note_item_change", "settle_items", "propose_item_update", "resolve_item_proposal", "sync_assigned_item",
-        "propose_lines", "submit_line_state", "line_people", "attach_object", "claim_commits", "submit_item_step", "split_requirements",
+        "propose_lines", "propose_breakdown", "submit_line_state", "line_people", "attach_object", "claim_commits", "submit_item_step", "split_requirements",
         "flow_start", "stage_report", "stage_reopen", "submit_flow_reconcile", "meeting_outcomes",
       ],
       check: "lineOfRun",
