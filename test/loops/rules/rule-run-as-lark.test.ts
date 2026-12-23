@@ -176,7 +176,8 @@ it("消息仍走机器人，拉人要先换回，成员没登录会被提醒且�
     const result = await callTool(ctx, tool, args);
     expect(result).toMatchObject({ isError: true, text: expect.stringMatching(/小安没有可用的飞书个人登录.*跳过/s) });
   }
-  expect(calls).toHaveLength(0);
+  // 只在本机查过命令是读还是写，没有一次带着谁的登录去飞书。
+  expect(calls.filter(c => c.args.at(-1) !== "--help")).toHaveLength(0);
   expect(one(app.db, "select 1 from notifications where user_id = ? and title like '飞书授权%'", member)).toBeTruthy();
 });
 
