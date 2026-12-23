@@ -21,7 +21,7 @@ const leaf = z.union([
 ]);
 const part = z.union([leaf, z.object({ not: choice }).strict()]);
 const parts = z.array(part).min(1).max(8);
-const condition = z.union([z.object({ all: parts }).strict(), z.object({ any: parts }).strict()]);
+export const condition = z.union([z.object({ all: parts }).strict(), z.object({ any: parts }).strict()]);
 export type Part = z.infer<typeof part>;
 export type Condition = z.infer<typeof condition>;
 /** 读不到的字段算不上，写“不是”也一样。 */

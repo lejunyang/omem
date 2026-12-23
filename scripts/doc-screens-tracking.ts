@@ -4,6 +4,7 @@
  * Twelve tickets on two processes: one in two stages at once, one that can no longer be read, two whose
  * owner is no member yet, one with a development and a release ticket, one with a blocker the system records. Reminders
  * come from the plugin (two past their planned day) and from two standards the team wrote.
+ * A 大需求 with milestones, who waits for whom and a 拆分表 to confirm (seedLine).
  * What the bot would say in groups: two posts waiting for the owner's word, some sent, one person it could not reach.
  * A second small plugin gives this space its 级别 list and reads the level off a ticket field; two tickets
  * have none and stay 没定下来.
@@ -15,12 +16,19 @@ import type { App } from "../src/core/app.ts";
 import { one, run, setKv } from "../src/core/db.ts";
 import { createSpace } from "../src/core/spaces.ts";
 import { addMember, createApiToken, createUser, linkIdentity } from "../src/core/users.ts";
+import { addPerson } from "../src/context/items/members/people.ts";
+import { setParent } from "../src/context/items/parent.ts";
 import { syncTeamTarget } from "../src/context/items/providers.ts";
+import { upsertItem } from "../src/context/items/store.ts";
+import { addLink } from "../src/context/items/tracking/plan/links.ts";
+import { saveMilestone } from "../src/context/items/tracking/plan/milestones.ts";
 import { present } from "../src/context/items/tracking/push/confirm.ts";
 import { addPost, setPost, type Post } from "../src/context/items/tracking/push/posts.ts";
 import { saveTracking } from "../src/context/items/tracking/settings.ts";
 import { signalRound } from "../src/context/items/tracking/signals/round.ts";
 import { saveSource } from "../src/context/items/tracking/sources.ts";
+import { upsertSource } from "../src/context/sources/store.ts";
+import { submitProposal } from "../src/kernel/proposals/service.ts";
 import { setChatSettings } from "../src/kernel/agent/session/threads.ts";
 import { registerChannel } from "../src/kernel/channels/registry.ts";
 import { loadPlugins, trustPlugin } from "../src/kernel/modules/plugins/registry.ts";
@@ -73,6 +81,41 @@ async function seedPosts(app: App, itemOf: (key: string) => string) {
   ].join("\n\n") });
   addPost(app, { ...needs, kind: "nudge", why: "需求上有提醒", items: about("S-1009", "wang", ""), text: "《客户端首页改版》停在开发 8 个工作日了，卡在首页接口还没定。今天能定下来吗？直接回复这条消息就行。" });
   await present(app, new Date());
+}
+
+/**
+ * A 大需求 on that board: a shared line with five items (two of them tickets), who waits for whom, a milestone reached, one that
+ * comes late because of 退款接口, and a 拆分表 the assistant handed in, waiting for the line's 主人.
+ */
+async function seedLine(app: App, itemOf: (key: string) => string) {
+  const line = upsertItem(app, undefined, { kind: "line", spaceId: SPACE, userId: "owner", title: "退款改造", detail: "支持部分退款，用户自己能看到退到哪一步" }, "user");
+  // Whoever is on a line may read lines and items here; the space's own role 编辑 does not say so.
+  const at = new Date().toISOString();
+  for (const [id, role] of [["lin", "后端"], ["wang", "前端"], ["chen", "测试"]]) {
+    for (const cap of ["work.view", "items.view"]) run(app.db, "insert into member_capability_overrides(user_id,capability,scope_kind,scope_id,effect,created_at,created_by,updated_at) values(?,?,'space',?,'allow',?,'owner',?)", `team-${id}`, cap, SPACE, at, at);
+    addPerson(app, line.id, `team-${id}`, { role }, "owner");
+  }
+  const piece = (title: string, id: string, due: number) => {
+    const i = upsertItem(app, undefined, { spaceId: SPACE, userId: id === "owner" ? id : `team-${id}`, title, dueAt: new Date(Date.now() + due * 86_400_000).toISOString() }, "user");
+    setParent(app, i.id, line.id);
+    return i.id;
+  };
+  const scheme = piece("退款方案评审", "owner", -4), api = piece("退款接口", "lin", -2), web = itemOf("S-1002"), push = itemOf("S-1005"), test = piece("退款回归测试", "chen", 9);
+  for (const id of [web, push]) setParent(app, id, line.id);
+  upsertItem(app, scheme, { status: "done" }, "user");
+  for (const [a, b] of [[web, api], [push, api], [test, web]]) addLink(app, a, b, { origin: "breakdown", by: "owner" });
+  run(app.db, "update item_links set created_at=?,due=?,upstream_due=? where waits_for=?", new Date(Date.now() - 6 * 86_400_000).toISOString(), date(14), date(-2), api);
+  const all = (...items: string[]) => [{ who: { items }, when: null }];
+  saveMilestone(app, line, "owner", { name: "方案定稿", due: date(-3), needs: all(scheme) });
+  saveMilestone(app, line, "owner", { name: "开发完", due: date(12), needs: all(api, web) });
+  saveMilestone(app, line, "owner", { name: "上线", due: date(21), needs: all(web, push, test) });
+  const doc = upsertSource(app, { spaceId: SPACE, kind: "doc", uri: "doc/refund-plan", title: "《退款改造需求》", text: "一、部分退款：按商品行选要退的数量\n二、退款记录：客服能查到每一笔是谁退的\n三、短信通知：到账以后告诉用户\n先有接口，再做记录页" }).id;
+  await submitProposal(app, { userId: "owner", runId: null }, { kind: "line-breakdown", input: { line: line.id, milestones: [{ key: "dev", name: "开发完" }], rows: [
+    { key: "log", title: "退款记录接口", detail: "按订单和操作人查，带退款原因", owner: "小林", tier: "normal", due: date(5), milestone: "dev", basis: [`src:${doc}#L2`] },
+    { key: "logPage", title: "客服的退款记录页", owner: "小王", tier: "normal", waits: ["log"], milestone: "dev", basis: [`src:${doc}#L2`, `src:${doc}#L4`] },
+    { key: "sms", title: "到账短信", owner: "小陈", tier: "tweak", due: date(10), basis: [`src:${doc}#L3`] },
+  ] } });
+  return line.id;
 }
 
 export async function seedTracking(app: App) {
@@ -139,6 +182,7 @@ export async function seedTracking(app: App) {
   setChatSettings(app, "lark", "oc_demo_need", { spaceId: SPACE });
   registerChannel(app, { id: "lark", provider: "lark", label: "飞书", maxLength: 4000, caps: {}, notice: false, send: async () => null, direct: () => null,
     groups: async () => [{ id: "oc_demo_plan", name: "项目 A 排期群" }, { id: "oc_demo_need", name: "项目 A 需求群" }, { id: "oc_demo_other", name: "退款改造讨论群" }] });
+  const line = await seedLine(app, itemOf);
   await seedPosts(app, itemOf);
-  return { space: SPACE, manager: createApiToken(app, "team-lead", "演示"), member: createApiToken(app, "team-lin", "演示") };
+  return { space: SPACE, line, manager: createApiToken(app, "team-lead", "演示"), member: createApiToken(app, "team-lin", "演示") };
 }

@@ -66,8 +66,12 @@ import "../context/items/tracking/groups/asks.ts";
 // 要发到群里的卡、新出现的提醒、群里的回应和负面表情（push/）。
 import "../context/items/tracking/push/round.ts";
 import "../context/items/tracking/push/outcome.ts";
+// 上游做完时在下游记一条（plan/links.ts），拆完以后的“这几件分给你”（breakdown/assign.ts）。
+import "../context/items/tracking/plan/links.ts";
+import "../context/items/tracking/breakdown/assign.ts";
 // The lines module (src/context/items/lines/module.ts): its three tools register themselves.
 import "../context/items/tools/lines.ts";
+import "../context/items/tools/breakdown.ts";
 import { registerPageReadTools, registerWikiLeadTools, registerPageWriteTools, registerGenerateWikiTool } from "../context/wiki/tools/pages.ts";
 import { registerWikiPlanTools } from "../context/wiki/tools/plan.ts";
 import { registerWikiOutlineTools } from "../context/wiki/tools/outline.ts";
@@ -77,6 +81,7 @@ import { registerProposalKind } from "../kernel/proposals/registry.ts";
 import { wikiPromotionProposalKind } from "../context/wiki/proposals/provider.ts";
 import { distillNominationProposalKind } from "../context/wiki/distill/proposal-provider.ts";
 import { trackingStandardProposalKind } from "../context/items/tracking/signals/dispute.ts";
+import { lineBreakdownProposalKind } from "../context/items/tracking/breakdown/proposal.ts";
 
 extend("agent", "sandboxAssets", async (app, scope) => {
   const { readProcess } = await import("../context/search/read-process.ts");
@@ -93,6 +98,7 @@ extend("items", "ingestItemsFollowing", itemsFollowing);
 extend("flows", "tierFlowExists", flowExistsFor);
 extend("flows", "beginFlow", async (...args) => (await import("../loops/flows/requests/begin.ts")).beginFlow(...args));
 extend("flows", "tierChanged", (app, itemId) => void import("../loops/flows/team/grade.ts").then((m) => m.followTier(app, itemId)).catch((e) => console.warn(`[omem] 事项 ${itemId} 的流程没有跟着级别变：${(e as Error).message}`)));
+extend("flows", "waitsOver", (app, itemId) => void import("../loops/flows/team/start-asks.ts").then((m) => m.startByTier(app, itemId)).catch((e) => console.warn(`[omem] 事项 ${itemId} 等的都做完了，流程没有开始：${(e as Error).message}`)));
 extend("items", "ingestWatchContext", watchContext);
 extend("items", "ingestFollow", async (...args) => (await import("../loops/flows/follow/index.ts")).ingestFollow(...args));
 extend("intake", "ingestChatWatch", listenReason);
@@ -126,3 +132,4 @@ registerProposalKind("wiki", distillNominationProposalKind);
 registerProposalKind("wiki", wikiOutlineProposalKind);
 // 团队跟踪（src/context/items/tracking/module.ts）：说“不对”攒够了，提议改提醒的标准。
 registerProposalKind("tracking", trackingStandardProposalKind);
+registerProposalKind("tracking", lineBreakdownProposalKind);

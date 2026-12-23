@@ -53,7 +53,8 @@ export function itemTier(app: App, item: Pick<Item, "id" | "spaceId">) {
   const row = graded(app, item.id);
   if (!row.tier_at && !isSharedSpace(app, item.spaceId)) return null;
   const levels = tiersOf(app, item.spaceId);
-  return { current: tierView(app, row, levels), from: levels.from, options: levels.tiers.map((t) => ({ id: t.id, label: t.label, hint: t.hint })) };
+  // `split`：这一级要拆成多件、挂在一条共同的线下。
+  return { current: tierView(app, row, levels), split: levels.tiers.find((t) => t.id === row.tier)?.split === "line", from: levels.from, options: levels.tiers.map((t) => ({ id: t.id, label: t.label, hint: t.hint })) };
 }
 
 function write(app: App, item: Item, levels: Levels, tier: string | null, by: string, actor: string, override: boolean, runId?: string) {

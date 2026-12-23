@@ -62,6 +62,8 @@ const HANDLERS: Record<string, { label: string; group: Group }> = {
   today: { label: "今天", group: "propose" },
   "line-propose": { label: "工作线", group: "propose" },
   "line-next": { label: "下一步", group: "propose" },
+  // Which of the items a 拆分表 gave this person are not theirs (src/context/items/tracking/breakdown/assign.ts).
+  "breakdown-assign": { label: "分给你的", group: "ask" },
   "line-end": { label: "收尾", group: "propose" },
   "wiki-questions": { label: "Wiki", group: "propose" },
   "wiki-outline-samples": { label: "Wiki 样张", group: "propose" },
