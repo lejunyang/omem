@@ -1,3 +1,4 @@
+import { heldMessage } from "../../../../kernel/base/message-origins.ts";
 import { currentLarkMaterials } from "./recall-material.ts";
 import type { App } from "../../../../core/app.ts";
 import { all, one } from "../../../../core/db.ts";
@@ -72,7 +73,7 @@ function storedMessages(app: App, ids: string[]): MentionMessage[] {
     const m = one<{ message_id: string; thread_id: string | null; parent_id: string | null; sender_id: string | null; sender_name: string; msg_type: string; content: string; create_ms: number; source_id: string | null }>(app.db, "select * from lark_messages where message_id = ?", id);
     if (!m) continue;
     const at = one<{ source_id: string; line: number }>(app.db, "select l.source_id, l.line from lark_message_lines l join sources s on s.id = l.source_id where l.message_id = ? and s.deleted_at is null order by (l.source_id = ?) desc, s.captured_at limit 1", id, m.source_id ?? "");
-    const parent = m.parent_id ? one<{ sender_name: string; content: string }>(app.db, "select sender_name, content from lark_messages where message_id = ?", m.parent_id) : undefined;
+    const parent = m.parent_id ? one<{ sender_name: string; content: string }>(app.db, `select sender_name, content from lark_messages where message_id = ? and ${heldMessage("lark_messages")}`, m.parent_id) : undefined;
     out.push({
       id,
       sender: m.sender_name || "?",
@@ -98,8 +99,8 @@ function talkAround(app: App, chatId: string, topicId: string | null, messages: 
   const topic = topicId ? " and thread_id = ?" : "";
   const args = topicId ? [chatId, topicId] : [chatId];
   type Row = { message_id: string; sender_name: string; sender_kind: string; msg_type: string; content: string; create_ms: number };
-  const before = all<Row>(app.db, `select message_id, sender_name, sender_kind, msg_type, content, create_ms from lark_messages where chat_id = ?${topic} and create_ms <= ? order by create_ms desc limit ?`, ...args, first, LIMITS.around + ids.size).reverse();
-  const after = all<Row>(app.db, `select message_id, sender_name, sender_kind, msg_type, content, create_ms from lark_messages where chat_id = ?${topic} and create_ms > ? order by create_ms limit 5`, ...args, last);
+  const before = all<Row>(app.db, `select message_id, sender_name, sender_kind, msg_type, content, create_ms from lark_messages where chat_id = ?${topic} and create_ms <= ? and ${heldMessage("lark_messages")} order by create_ms desc limit ?`, ...args, first, LIMITS.around + ids.size).reverse();
+  const after = all<Row>(app.db, `select message_id, sender_name, sender_kind, msg_type, content, create_ms from lark_messages where chat_id = ?${topic} and create_ms > ? and ${heldMessage("lark_messages")} order by create_ms limit 5`, ...args, last);
   const lines: string[] = [];
   let chars = 0;
   // Newest first, so the budget keeps what is closest to the messages.

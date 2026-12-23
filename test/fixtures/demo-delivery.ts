@@ -6,7 +6,7 @@ import { run } from "../../src/core/db.ts";
 import { accountHome } from "../../src/kernel/agent/accounts/accounts.ts";
 import { storeConnection } from "../../src/kernel/identity/vault.ts";
 import { forgetPlugin, loadPlugins, trustPlugin } from "../../src/kernel/modules/plugins/registry.ts";
-import type { PluginObjectFacts, PluginPerson } from "../../src/kernel/modules/plugins/types.ts";
+import type { PluginAssessFacts, PluginObjectFacts, PluginPerson } from "../../src/kernel/modules/plugins/types.ts";
 
 /**
  * 团队跟踪各期共用的示例插件 `demoflow`：一个假的需求系统（网页、客户端两套流程，单子能同时在几个阶段上）和一个
@@ -14,9 +14,9 @@ import type { PluginObjectFacts, PluginPerson } from "../../src/kernel/modules/p
  */
 export const STORY = "demoflow:story", RELEASE = "demoflow:release", BUILD = "demoflow:build", STORIES = "demoflow:stories";
 export type Ticket = Pick<PluginObjectFacts, "stages" | "people" | "dueAt" | "releaseAt" | "blockers" | "chats" | "links"> & {
-  title: string; status: string; project?: string; process?: "web" | "client"; assignee?: string | PluginPerson; parent?: string; summary?: string; updatedAt?: string;
+  title: string; status: string; fields?: { label: string; value: string }[]; project?: string; process?: "web" | "client"; assignee?: string | PluginPerson; parent?: string; summary?: string; updatedAt?: string;
 };
-type Demo = { stories: Record<string, Ticket>; builds: Record<string, Ticket>; releases: Record<string, Ticket>; broken: string[] };
+type Demo = { stories: Record<string, Ticket>; builds: Record<string, Ticket>; releases: Record<string, Ticket>; broken: string[]; assess?: "hang" | "throw" | "unknown" };
 
 const dir = (app: App) => join(app.home, "plugin-data", "demoflow");
 const read = <T>(app: App, name: string, empty: T): T => (existsSync(join(dir(app), name)) ? JSON.parse(readFileSync(join(dir(app), name), "utf8")) as T : empty);
@@ -49,6 +49,11 @@ export function setBuild(app: App, key: string, patch: Partial<Ticket>) {
 }
 /** 让这几张单子读不出来（空数组：都恢复）。 */
 export const breakTickets = (app: App, keys: string[]) => write(app, { ...demo(app), broken: keys });
+
+/** 需求单的 assess 怎么表现；不给就照规矩答。 */
+export const setAssess = (app: App, mode?: Demo["assess"]) => write(app, { ...demo(app), assess: mode });
+/** 每次被问要不要提醒，拿到的事实。 */
+export const assessed = (app: App) => read<PluginAssessFacts[]>(app, "asked.json", []);
 
 export const storyUrl = (key: string) => `https://demo.example.test/stories/${key}`;
 export const buildUrl = (key: string) => `https://demo.example.test/builds/${key}`;

@@ -9,6 +9,7 @@ import { decideScenePlan, type DecisionPlan } from "../../../kernel/asks/decisio
 import { pluginObjectKind } from "../../../kernel/modules/plugins/catalog/objects.ts";
 import { itemProviders, tierLists } from "../../../kernel/modules/plugins/hooks/process-hooks.ts";
 import type { ExternalItem, PluginObjectFacts, TierRequest } from "../../../kernel/modules/plugins/types.ts";
+import { extensions } from "../../../kernel/modules/extension-points.ts";
 import { moduleEnabled } from "../../../kernel/modules/switch.ts";
 import { addItemEvent, getItem, isClosed, type Item } from "../store.ts";
 import { refExcerpt } from "../work/evidence.ts";
@@ -25,6 +26,13 @@ import { tiersOf, type Levels } from "./tiers.ts";
 /** `items.tier*`：`by` 是 `person:<id>` / `plugin:<id>` / `rule` / `model`；`tier` 空而 `by=model` 是拿不准。 */
 export type Graded = { tier: string | null; tier_by: string | null; tier_at: string | null };
 const graded = (app: App, id: string) => one<Graded>(app.db, "select tier,tier_by,tier_at from items where id=?", id)!;
+/** 这件事记着的级别编号，清单里已经删掉的也照样给。 */
+export const tierIdOf = (app: App, itemId: string) => graded(app, itemId).tier;
+/** 这件事现在是哪一级、这一级怎么跟；没定级、那一级不在清单里了，或关了团队跟踪时是 null。 */
+export function tierOf(app: App, item: Pick<Item, "id" | "spaceId">): Tier | null {
+  const id = moduleEnabled("tracking") ? tierIdOf(app, item.id) : null;
+  return (id && tiersOf(app, item.spaceId).tiers.find((t) => t.id === id)) || null;
+}
 const byPerson = (by: string | null) => !!by?.startsWith("person:");
 
 export type TierView = { id: string | null; label: string | null; by: string | null; byLabel: string; at: string; missing: boolean };
@@ -57,6 +65,7 @@ function write(app: App, item: Item, levels: Levels, tier: string | null, by: st
     addItemEvent(app, item.id, "tier", `级别：${name(before.tier)} → ${name(tier)}（${tierView(app, { tier, tier_by: by, tier_at: at }, levels)!.byLabel}）`, actor, [], runId);
   }
   app.emit({ type: "changed", entity: "item", id: item.id, spaceId: item.spaceId });
+  if (tier !== before.tier) for (const changed of extensions("tierChanged")) changed(app, item.id);
 }
 
 export function requireTier(app: App, spaceId: string, tier: string) {

@@ -5,11 +5,13 @@ import { findUser, personalSpaceId, updateUser } from "../../../core/users.ts";
 import { HttpError, json, zonedParts, zoneMidnight } from "../../../core/util.ts";
 import { notify } from "../../../kernel/asks/notify.ts";
 import { audit, can } from "../../../kernel/identity/permissions.ts";
+import { hostAccount } from "../../../kernel/identity/space-jobs.ts";
 import { moveSource } from "./archive.ts";
 import { judgeReadiness } from "./doc-homing.ts";
 import { pinHere, yielder } from "./homing.ts";
 import { kbHome } from "./kb-home.ts";
-import { homingPrefs, markFiled, memberHomingByAccess, memberHomingOn, memberOfSpace, type HomingPrefs } from "./member-homing.ts";
+import { homingPrefs, judgedForTeam, markFiled, memberHomingByAccess, memberOfSpace, type HomingPrefs } from "./member-homing.ts";
+import { getSource } from "../store.ts";
 
 /**
  * A member's own view of their documents that are now in team spaces (docs/v2/loops/archive-routing.md,
@@ -17,11 +19,12 @@ import { homingPrefs, markFiled, memberHomingByAccess, memberHomingOn, memberOfS
  * back, whatever their role in the space it is in now. Documents they captured straight into a space
  * because their knowledge base is filed there are listed too, and stay there. Here as well: the
  * documents waiting for their yes, where they said to leave documents alone, and the one-time second
- * look at what was filed before readiness was judged.
+ * look at what was filed before readiness was judged. The owner sees and takes back his own the same way
+ * (what a rule or the archivist moved out of his personal space, homing.ts); the rest of filing his is in 归档规则.
  */
 
-/** `review`: judged afterwards to be something that had better not be in the team space. */
-export type MemberDoc = { id: string; title: string; uri: string; space: string; spaceName: string; at: string; reason: string; pages: number; returnable: boolean; review?: Review["kind"] };
+/** `access`: who reads it there (the source's visibility). `review`: judged afterwards to be something that had better not be in the team space. */
+export type MemberDoc = { id: string; title: string; uri: string; space: string; spaceName: string; access: string; at: string; reason: string; pages: number; returnable: boolean; review?: Review["kind"] };
 type Review = { kind: "draft" | "personal"; at: string };
 type Filing = { member?: string; review?: Review };
 
@@ -42,13 +45,13 @@ function citingPages(app: App, id: string): string[] {
 }
 
 type Found = Omit<MemberDoc, "pages"> & { reviewedAt?: string };
-type Row = { id: string; title: string; uri: string; space: string; space_name: string; meta: string; captured_at: string };
-const found = (r: Row, at: string, reason: string, returnable: boolean): Found =>
-  ({ id: r.id, title: r.title, uri: r.uri, space: r.space, spaceName: r.space_name, at, reason, returnable });
+type Row = { id: string; title: string; uri: string; space: string; space_name: string; visibility: string; meta: string; captured_at: string };
+const found = (r: Omit<Row, "meta" | "captured_at">, at: string, reason: string, returnable: boolean): Found =>
+  ({ id: r.id, title: r.title, uri: r.uri, space: r.space, spaceName: r.space_name, access: r.visibility, at, reason, returnable });
 
 /** The source as listed here: not deleted, and in a team space. */
 const inTeam = (app: App, id: string) => one<Row>(app.db,
-  `select s.id, s.title, s.uri, s.space_id space, p.name space_name, s.meta, s.captured_at from sources s join spaces p on p.id = s.space_id
+  `select s.id, s.title, s.uri, s.space_id space, p.name space_name, s.visibility, s.meta, s.captured_at from sources s join spaces p on p.id = s.space_id
     where s.id = ? and s.deleted_at is null and p.kind not in ('personal', 'worktree')`, id);
 
 function teamDocs(app: App, userId: string): Found[] {
@@ -60,7 +63,7 @@ function teamDocs(app: App, userId: string): Found[] {
     if (r) out.set(r.id, { ...found(r, m.at, m.reason, true), ...(review ? { review: review.kind, reviewedAt: review.at } : {}) });
   }
   const captured = all<Row>(app.db,
-    `select s.id, s.title, s.uri, s.space_id space, p.name space_name, s.meta, s.captured_at from sources s join spaces p on p.id = s.space_id
+    `select s.id, s.title, s.uri, s.space_id space, p.name space_name, s.visibility, s.meta, s.captured_at from sources s join spaces p on p.id = s.space_id
       where s.kind = 'doc' and s.deleted_at is null and p.kind not in ('personal', 'worktree') and s.meta like ?`, jsonPair("capturedBy", userId));
   for (const r of captured) {
     if (out.has(r.id)) continue;
@@ -70,8 +73,31 @@ function teamDocs(app: App, userId: string): Found[] {
   return [...out.values()].sort((a, b) => Number(!!b.review) - Number(!!a.review) || b.at.localeCompare(a.at) || b.id.localeCompare(a.id));
 }
 
-/** The member's documents now in team spaces, newest first; `spaces`: how many are in each, for the filter. */
+/** The owner's, newest first: the last move of each, by a rule or the archivist, out of his personal space to where it still is. */
+const hostMoves = (app: App, userId: string, opts: { space?: string; id?: string; limit: number; offset: number }) =>
+  all<Omit<Row, "meta" | "captured_at"> & { at: string; reason: string }>(app.db,
+    `select s.id, s.title, s.uri, s.space_id space, p.name space_name, s.visibility, m.at, m.reason
+      from source_moves m join sources s on s.id = m.source_id and s.space_id = m.to_space join spaces p on p.id = s.space_id join spaces h on h.id = m.from_space
+        left join source_routes r on r.source_id = m.source_id
+      where h.kind = 'personal' and h.owner_id = ? and p.kind not in ('personal', 'worktree') and s.deleted_at is null and coalesce(m.mode, r.mode, '') in ('ai', 'rule', 'binding', 'follow')
+        and not exists (select 1 from source_moves l where l.source_id = m.source_id and l.id > m.id) and (? = '' or s.space_id = ?) and (? = '' or s.id = ?)
+      order by m.id desc limit ? offset ?`, userId, opts.space ?? "", opts.space ?? "", opts.id ?? "", opts.id ?? "", opts.limit, opts.offset);
+/** A page of them, and how many are in each space: the same moves, counted. */
+function hostDocs(app: App, userId: string, opts: { space?: string; limit: number; offset: number }) {
+  const spaces = all<{ id: string; name: string; n: number }>(app.db,
+    `select s.space_id id, p.name, count(*) n
+      from source_moves m join sources s on s.id = m.source_id and s.space_id = m.to_space join spaces p on p.id = s.space_id join spaces h on h.id = m.from_space
+        left join source_routes r on r.source_id = m.source_id
+      where h.kind = 'personal' and h.owner_id = ? and p.kind not in ('personal', 'worktree') and s.deleted_at is null and coalesce(m.mode, r.mode, '') in ('ai', 'rule', 'binding', 'follow')
+        and not exists (select 1 from source_moves l where l.source_id = m.source_id and l.id > m.id)
+      group by s.space_id, p.name order by s.space_id`, userId);
+  const items = hostMoves(app, userId, opts).map((r): MemberDoc => ({ ...found(r, r.at, r.reason, true), pages: citingPages(app, r.id).length }));
+  return { items, total: spaces.filter((s) => !opts.space || s.id === opts.space).reduce((n, s) => n + s.n, 0), spaces };
+}
+
+/** Their documents now in team spaces, newest first; `spaces`: how many are in each, for the filter. */
 export function memberDocs(app: App, userId: string, opts: { space?: string; limit: number; offset: number }) {
+  if (userId === hostAccount(app).userId) return hostDocs(app, userId, opts);
   const every = teamDocs(app, userId);
   const spaces = new Map<string, { id: string; name: string; n: number }>();
   for (const d of every) {
@@ -84,12 +110,12 @@ export function memberDocs(app: App, userId: string, opts: { space?: string; lim
 }
 
 /**
- * The member takes documents back into their personal space; `manual` pins them there, so nothing files
+ * They take documents back into their personal space; `manual` pins them there, so nothing files
  * them out again. Refused as a whole when one is not theirs. `pages`: team pages whose citations of the
  * returned ones no longer open.
  */
 export async function returnMemberDocs(app: App, userId: string, ids: string[]) {
-  const theirs = new Set(filings(app, userId).map((m) => m.source_id));
+  const theirs = userId === hostAccount(app).userId ? new Set(ids.filter((id) => hostMoves(app, userId, { id, limit: 1, offset: 0 }).length)) : new Set(filings(app, userId).map((m) => m.source_id));
   if (ids.some((id) => !theirs.has(id))) throw new HttpError(403, "只能移回归过去的你自己的文档");
   const own = personalSpaceId(userId);
   const tick = yielder();
@@ -166,7 +192,7 @@ export async function decideWaitingDocs(app: App, userId: string, ids: string[],
     try {
       if (!file) pinHere(app, id, "本人决定：就留在这里");
       else {
-        if (!memberHomingOn(app, userId) || !can(app, userId, "capture.route", d.target)) throw new HttpError(403, `现在不能归到「${d.targetName}」`);
+        if (!judgedForTeam(app, userId, getSource(app, id)) || !can(app, userId, "capture.route", d.target)) throw new HttpError(403, `现在不能归到「${d.targetName}」`);
         const byAccess = memberHomingByAccess(app, userId);
         moveSource(app, id, d.target, d.reason, "ai", undefined, d.hash, { member: userId, ...(byAccess ? { byAccess: true } : {}) });
         markFiled(app, id, userId, byAccess);

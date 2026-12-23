@@ -294,6 +294,21 @@ describe("流程、事实和成批读", () => {
     expect(reads("batch")).toBe(2);
     expect(one<{ workflow: string }>(app.db, "select workflow from flow_objects where key='1'")?.workflow).toBe(JSON.stringify(flow));
   });
+  it("隔离运行的插件也能给提醒：拿到单子和同一件事项上的事实；没声明 signals 的 assess 装不上", async () => {
+    const code = (signals: string) => `export default function register(api) {
+      api.object({ kind: "change", label: "需求单", statuses: { open: "进行中" }, final: [], match: (url) => url.split("/").at(-1), ${signals}
+        read: async (_ctx, key) => ({ title: "单子 " + key, status: "open", link: "https://example.test/changes/" + key, facts: ${JSON.stringify(facts)} }),
+        assess: async (_ctx, f) => [{ id: "late", detail: f.key + " 截止 " + f.facts.dueAt + "，另挂 " + f.item.objects.length + " 张" }] });
+    }`;
+    const file = join(app.home, "plugins", "objectprobe", "server.mjs");
+    writeFileSync(file, code('signals: { late: "快延期" },'));
+    untrustPlugin(app, "objectprobe"); await trustPlugin(app, "objectprobe", "isolated");
+    const i = item(); await attachObject(app, i.id, url("1"), "owner"); await attachObject(app, i.id, url("2"), "owner");
+    const given = () => all<{ key: string; signals: string }>(app.db, "select key,signals from flow_objects order by key").map((r) => JSON.parse(r.signals).list);
+    expect(given()).toEqual([[{ id: "late", detail: "1 截止 2026-12-30，另挂 0 张" }], [{ id: "late", detail: "2 截止 2026-12-30，另挂 1 张" }]]);
+    writeFileSync(file, code(""));
+    untrustPlugin(app, "objectprobe"); await expect(trustPlugin(app, "objectprobe", "isolated")).rejects.toThrow("assess 要和 signals 一起声明");
+  });
   it("流程种类关着时，定时不读对象", async () => {
     const i = item(); await attachObject(app, i.id, url(), "owner"); oldChecks();
     const poll = flowsModule.schedules!.find((s) => s.id === "object-poll")!;

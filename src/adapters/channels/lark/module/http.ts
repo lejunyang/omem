@@ -70,6 +70,17 @@ export const http = {
       "PUT /api/lark/doc-capture": "self",
       "GET /api/lark/chat-policies": "self",
       "PUT /api/lark/chat-policies": "self",
+      "GET /api/lark/my-capture": "self",
+      "GET /api/lark/my-capture/chats": "self",
+      "GET /api/lark/my-capture/not-kept": "self",
+      "GET /api/lark/my-capture/kept": "self",
+      "POST /api/lark/my-capture/target": "self",
+      "PUT /api/lark/my-capture/setting": "self",
+      "POST /api/lark/my-capture/rules": "self",
+      "PUT /api/lark/my-capture/rules/:id": "self",
+      "DELETE /api/lark/my-capture/rules/:id": "self",
+      "PUT /api/lark/my-capture/order": "self",
+      "POST /api/lark/my-capture/try": "self",
     },
     legacy: [
       "GET /api/sources/:id/messages",
@@ -90,6 +101,7 @@ export const http = {
       await registerLarkWatchRoutes(server, app, OWNER);
       await registerRuleOptionsRoutes(server, app, OWNER);
       await registerLarkDocCaptureRoutes(server, app);
+      (await import("../http/my-capture.ts")).registerMyCapture(server, app);
     },
   },
 } satisfies Partial<ModuleManifest>;
@@ -186,7 +198,7 @@ export async function registerRuleOptionsRoutes(server: FastifyInstance, app: Ap
     }
   };
   server.get("/api/rule-options", async (req) => {
-    const { FIELDS, OPS, EVENT_FIELDS, OMEM_TYPE_LABEL: OMEM_TYPE_LABELS } = await import("../../../../loops/rules/types.ts");
+    const [{ FIELDS, EVENT_FIELDS, OMEM_TYPE_LABEL: OMEM_TYPE_LABELS }, { OPS }] = await Promise.all([import("../../../../loops/rules/types.ts"), import("../../../../kernel/base/conditions.ts")]);
     const { larkBotInfo } = await import("../messages/lark-send.ts");
     const { ruleGroups } = await import("../../../../loops/rules/destinations.ts");
     return {

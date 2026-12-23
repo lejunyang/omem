@@ -3,7 +3,7 @@ import { renameMemberGit } from "../../../kernel/agent/git/member-git.ts";
 import { existsSync } from "node:fs";
 import type { App } from "../../../core/app.ts";
 import { all, one } from "../../../core/db.ts";
-import { fetchBranch, fetchBranchAsync, git, gitAsync } from "../../../core/git.ts";
+import { git, gitAsync } from "../../../core/git.ts";
 import { findSpace, getSpace } from "../../../core/spaces.ts";
 import { HttpError } from "../../../core/util.ts";
 import { cancelHostAsks, ROUND_ASKS } from "../../../kernel/asks/asks.ts";
@@ -11,6 +11,7 @@ import { getRun, reviveReviewedRun, runUser, setRunOutput } from "../../../kerne
 import { dropWorktreeSpace, worktreeSpacesOf, type WorktreeRef } from "./worktree-index.ts";
 import { checkCommandOf, requireCheckEvidence } from "../checks/code-check-state.ts";
 import { releaseWorkspace, workDirOf } from "./workspaces.ts";
+import { commitAs, ownGit, pushLogins, remoteOf, requirePushLogins, type Remote } from "./delegation-remote.ts";
 import { identity, head, tipOf, ancestor, same, checkedOutAt, changeBase, withDiffBase, assertOwnRange, temporaryWorkBranch, rounds } from "./worktrees.ts";
 
 export {
@@ -47,6 +48,7 @@ export function branchStatus(app: App, runId: string) {
   const run = getRun(app, runId);
   const first = String(run.input.continueFrom ?? run.id);
   const out = getRun(app, first).output;
+  const logins = pushLogins(app, first);
   return ((out.worktrees ?? []) as WorktreeRef[]).filter((w) => w.commits).map((w) => withDiffBase(app, first, w)).map((wt) => {
     const root = findSpace(app, wt.space)?.rootPath ?? "";
     const tip = root ? tipOf(root, wt.branch) : null;
@@ -67,6 +69,8 @@ export function branchStatus(app: App, runId: string) {
       workspace: existsSync(wt.path) ? workDirOf(wt) : null,
       remote, pushed: !!tracking, ahead: counts?.[0] ?? null, behind: counts?.[1] ?? null,
       pushedAt: ((out.pushed ?? []) as { space: string; at: string }[]).find((p) => p.space === wt.space)?.at ?? null,
+      // The initiator's own Git login it is pushed with (delegation-remote.ts); null: this machine's.
+      login: logins.find((l) => l.space === wt.space) ?? null,
     };
   });
 }
@@ -141,7 +145,7 @@ export function squashWorkBranch(app: App, runId: string, space: string, message
   const t = targetOf(app, runId, space);
   if (!message.trim()) throw new HttpError(400, "填写压缩后的提交信息");
   const { base, tip } = squashRange(t);
-  const made = git(t.root, [...identity(t.root), "commit-tree", `${tip}^{tree}`, "-p", base, "-F", "-"], message.trim());
+  const made = git(t.root, [...identity(t.root), ...commitAs(app, t.first), "commit-tree", `${tip}^{tree}`, "-p", base, "-F", "-"], message.trim());
   if (!made.ok) throw new HttpError(409, `压缩失败：${made.stderr.trim().slice(0, 400)}`);
   const squashed = made.stdout.trim();
   const elsewhere = checkedOutAt(t.root, t.wt.branch);
@@ -168,8 +172,8 @@ async function releaseWorktreeAsync(root: string, first: string, wt: WorktreeRef
  * The fetch and the push go over the network (each took over ten seconds on a slow remote): they run without
  * holding the main thread, the quick local checks in between stay synchronous.
  */
-async function pushWorkBranch(root: string, wt: WorktreeRef, force: boolean, before: { branch: string }[], rev?: string, batchBase?: string) {
-  const fetched = await fetchBranchAsync(root, wt.branch);
+async function pushWorkBranch(remote: Remote, root: string, wt: WorktreeRef, force: boolean, before: { branch: string }[], rev?: string, batchBase?: string) {
+  const fetched = await remote.fetch(root, wt.branch);
   const tip = rev ?? tipOf(root, wt.branch)!;
   const known = git(root, ["rev-parse", "--verify", "--quiet", `refs/remotes/origin/${wt.branch}`]).stdout.trim();
   const publishedBase = batchBase && !known && (wt.cutFrom ?? wt.targetBranch)
@@ -186,7 +190,7 @@ async function pushWorkBranch(root: string, wt: WorktreeRef, force: boolean, bef
   }
   const forced = diverged;
   const lease = batchBase || forced ? [`--force-with-lease=refs/heads/${wt.branch}:${known}`] : [];
-  const r = await gitAsync(root, ["-c", "remote.origin.mirror=false", "push", "--porcelain", "--no-follow-tags", "--recurse-submodules=no", ...lease, "origin", `${rev ?? `refs/heads/${wt.branch}`}:refs/heads/${wt.branch}`], { timeoutMs: 300_000 });
+  const r = await remote.push(root, { space: wt.space, branch: wt.branch, commit: tip, from: rev ?? `refs/heads/${wt.branch}`, lease });
   if (!r.ok) throw new HttpError(409, `${before.length ? `${before.map((p) => p.branch).join("、")} 已推送；` : ""}推送 ${wt.space} 的 ${wt.branch} 失败：${(r.stderr || r.stdout).trim().slice(0, 800)}`);
   git(root, ["branch", `--set-upstream-to=origin/${wt.branch}`, wt.branch]);
   return { space: wt.space, branch: wt.branch, at: new Date().toISOString(), head: tip, ...(forced ? { forced: true } : {}), ...(rewritten ? { rewritten } : {}) };
@@ -247,6 +251,8 @@ async function deliverBranchWorkNow(app: App, runId: string, first: string, opts
       if (!git(root, ["remote", "get-url", "origin"]).ok) throw new HttpError(409, `${wt.space} 没有 origin，不能推送检查点`);
     }
   }
+  requirePushLogins(app, first, wts.map((w) => w.space));
+  const remote = remoteOf(app, first);
   const pushed: Awaited<ReturnType<typeof pushWorkBranch>>[] = [];
   const notes: string[] = [];
   for (const wt of wts) {
@@ -254,7 +260,7 @@ async function deliverBranchWorkNow(app: App, runId: string, first: string, opts
     if (wt.pending && !rev) throw new HttpError(409, `${wt.space} 有一轮的提交没能放回分支 ${wt.branch}（${wt.pending.slice(0, 8)}，在工作区里）：等下一轮合并进来再推送`);
     const t = targetOf(app, runId, wt.space, { idle: !opts.heads });
     if (!git(t.root, ["remote", "get-url", "origin"]).ok) { notes.push(`${wt.space}：没有 origin，只在本地`); continue; }
-    const p = await pushWorkBranch(t.root, wt, !!opts.force, pushed, rev, opts.bases?.[wt.space]);
+    const p = await pushWorkBranch(remote, t.root, wt, !!opts.force, pushed, rev, opts.bases?.[wt.space]);
     pushed.push(p);
     if (p.rewritten) notes.push(rewrittenNote(p));
   }
@@ -310,8 +316,9 @@ export function confirmDestination(app: App, runId: string): string {
     const onto = landingBranch(app, first, wt);
     return [onto && onto !== wt.branch ? `${wt.space} 没有 origin，合进本地的 ${onto}` : `${wt.space} 没有 origin，留在本地分支 ${wt.branch}`];
   });
-  if (!local.length) return "确认后推到 origin";
-  return local.length === wts.length && wts.length === 1 ? `确认后不推送：${local[0]}` : `确认后推到 origin（${local.join("；")}）`;
+  const push = `确认后${ownGit(app, first)}推到 origin`;
+  if (!local.length) return push;
+  return local.length === wts.length && wts.length === 1 ? `确认后不推送：${local[0]}` : `${push}（${local.join("；")}）`;
 }
 
 /**
@@ -378,7 +385,9 @@ async function confirmBranchRunNow(app: App, runId: string, opts: { squash?: str
   if (opts.push !== false) {
     const behind = behindLanding(app, runId, wts.map((w) => w.space));
     if (behind.length) throw new HttpError(409, behind.map((b) => `${b.space}：没有 origin，${b.onto} 上有这次交办之外的新提交，现在确认合不进去。先把 ${b.onto} 同步进工作分支，没冲突、检查通过会再发确认卡`).join("\n"));
+    requirePushLogins(app, first, wts.map((w) => w.space));
   }
+  const remote = remoteOf(app, first);
   const pushed: { space: string; branch: string; at: string; head: string; forced?: boolean }[] = [];
   const notes: string[] = every.filter((w) => !wts.includes(w)).map((w) => `${w.space}：没动（分支 ${w.branch} 保留，没有推送）`);
   if (opts.squash?.trim()) for (const wt of wts) squashRange(targetOf(app, runId, wt.space));
@@ -399,7 +408,7 @@ async function confirmBranchRunNow(app: App, runId: string, opts: { squash?: str
       notes.push(`${wt.space}：${landLocally(t.root, wt, landingBranch(app, first, wt))}`);
       continue;
     }
-    const p = await pushWorkBranch(t.root, wt, force, pushed);
+    const p = await pushWorkBranch(remote, t.root, wt, force, pushed);
     pushed.push(p);
     if (p.rewritten) notes.push(rewrittenNote(p));
   }
@@ -520,7 +529,7 @@ export async function settleCodeWorks(app: App) {
       await releaseBranchRunAsync(app, r.id);
       for (const s of worktreeSpacesOf(app, r.id)) void dropWorktreeSpace(app, s.id);
     };
-    const pushed = await pushedOutside(app, first.output, wts);
+    const pushed = await pushedOutside(app, remoteOf(app, r.id), first.output, wts);
     if (pushed) {
       await settle({ appliedAt: new Date().toISOString(), settled: "pushed-outside", pushed: [...((first.output.pushed ?? []) as unknown[]), ...pushed] });
       out.pushed.push(r.id);
@@ -540,7 +549,7 @@ export async function settleCodeWorks(app: App) {
 }
 
 /** Each work branch on origin with all it committed, none of it pushed by omem: the branches as pushed, else null. */
-async function pushedOutside(app: App, out: Record<string, unknown>, wts: WorktreeRef[]) {
+async function pushedOutside(app: App, remote: Remote, out: Record<string, unknown>, wts: WorktreeRef[]) {
   const mine = wts.filter((w) => w.commits);
   if (!mine.length || mine.some((w) => w.pending)) return null;
   const delivered = new Set([
@@ -552,9 +561,9 @@ async function pushedOutside(app: App, out: Record<string, unknown>, wts: Worktr
     const root = findSpace(app, wt.space)?.rootPath;
     const tip = root && existsSync(root) ? tipOf(root, wt.branch) : null;
     if (!root || !tip || delivered.has(`${wt.space}\0${tip}`)) return null;
-    await fetchBranchAsync(root, wt.branch);
-    const remote = git(root, ["rev-parse", "--verify", "--quiet", `refs/remotes/origin/${wt.branch}`]).stdout.trim();
-    if (!remote || !ancestor(root, tip, remote)) return null;
+    await remote.fetch(root, wt.branch);
+    const theirs = git(root, ["rev-parse", "--verify", "--quiet", `refs/remotes/origin/${wt.branch}`]).stdout.trim();
+    if (!theirs || !ancestor(root, tip, theirs)) return null;
     res.push({ space: wt.space, branch: wt.branch, at: new Date().toISOString(), head: tip, outside: true });
   }
   return res;

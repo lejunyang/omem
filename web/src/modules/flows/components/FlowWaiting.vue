@@ -21,7 +21,7 @@ import { heldBy, heldByMe, nextWords, ownerTurn, stageActions, stageWords, type 
  */
 // `editable` defaults to true: Vue reads a boolean prop left out as false, which hid every button on run pages.
 // `mineOnly`: only the stages handed to the reader (someone else's work page, which shows nothing else to answer).
-const props = withDefaults(defineProps<{ item: { id: string; title: string; spaceId: string }; flow?: FlowView | null; editable?: boolean; titled?: boolean; mineOnly?: boolean }>(), { flow: undefined, editable: true });
+const props = withDefaults(defineProps<{ item: { id: string; title: string; spaceId: string }; flow?: FlowView | null; editable?: boolean; titled?: boolean; mineOnly?: boolean; /** Whose item it is when not the reader's: their turn reads “等 小王”. */ who?: string | null }>(), { flow: undefined, editable: true });
 const emit = defineEmits<{ changed: [view: FlowView | null] }>();
 const router = useRouter();
 
@@ -47,10 +47,11 @@ onBeforeUnmount(() => { ++seq; off(); resync(); });
 
 const may = computed(() => props.editable);
 const me = computed(() => state.me?.id ?? null);
+const whose = computed(() => props.who ?? view.value?.owner ?? null);
 /** Handed to the reader: theirs to answer even without the right to edit the item. */
 const mine = (s: FlowStage) => heldByMe(s, me.value);
 /** Handed to someone else: the owner reads it as theirs and may click for them, nobody else acts on it. */
-const theirs = (s: FlowStage) => !!heldBy(s) && !mine(s) && s.state !== "blocked";
+const theirs = (s: FlowStage) => !mine(s) && (!!whose.value || !!heldBy(s) && s.state !== "blocked");
 const can = (s: FlowStage) => may.value || mine(s);
 const waiting = computed(() => (view.value?.flow?.endedAt ? [] : ((view.value?.stages ?? []) as FlowStage[]).filter((s) => mine(s) || !props.mineOnly && (ownerTurn(s) || s.state === "blocked" || may.value && !!heldBy(s)))));
 const text = (s: FlowStage) => s.result || s.note;
@@ -58,7 +59,7 @@ const text = (s: FlowStage) => s.result || s.note;
 function head(s: FlowStage) {
   if (s.gateReview) return "被检查拦下";
   if (s.state === "blocked") return "卡住了";
-  if (theirs(s)) return `等 ${heldBy(s)!.name}`;
+  if (theirs(s)) return `等 ${heldBy(s)?.name ?? whose.value}`;
   return mine(s) ? "交给你" : "等你";
 }
 
@@ -79,7 +80,7 @@ const boxed = (s: FlowStage) => !!replyMeaning(s) || buttons(s).some((a) => a.re
 function placeholder(s: FlowStage) {
   if (replyMeaning(s)) return `写一句话：${replyMeaning(s)}，或作为按钮的原因`;
   if (s.state === "doing" && s.by === "owner") return "怎么定的、结果在哪（可不写）；跳过要写原因";
-  if (theirs(s)) return `替${heldBy(s)!.name}点时可以写一句怎么做的（可不写）；跳过要写原因`;
+  if (theirs(s)) return `替${heldBy(s)?.name ?? whose.value}点时可以写一句怎么做的（可不写）；跳过要写原因`;
   if (mine(s)) return "怎么做的、结果在哪（可不写）";
   return "写一句原因，再点下面的按钮";
 }
@@ -152,7 +153,7 @@ async function answer(s: FlowStage, choice?: number) {
 <template>
   <div v-if="waiting.length" class="flow-waiting">
     <p v-if="titled" class="small muted head">
-      <router-link :to="`/items/${item.id}/flow`">事项「{{ item.title }}」的流程</router-link>在等你
+      <router-link :to="`/items/${item.id}/flow`">事项「{{ item.title }}」的流程</router-link>在等{{ whose ?? "你" }}
     </p>
     <p v-if="error" class="error small" role="alert">{{ error }}</p>
     <section v-for="s in waiting" :key="`w-${s.id}`" class="turn" :class="{ theirs: theirs(s) }" :aria-label="`${head(s)}：${s.name}`">
@@ -192,10 +193,10 @@ async function answer(s: FlowStage, choice?: number) {
       <template v-else>
       <div class="turn-head"><Icon :name="s.state === 'blocked' ? 'alert' : 'check'" :size="16" /><strong>{{ head(s) }}：{{ s.name }}</strong></div>
       <div class="words">
-        <RichText tag="p" class="small" :text="readableIds(nextWords(s, null, me))" :space="item.spaceId" :lines="opened[s.id] ? undefined : 2" />
-        <button v-if="nextWords(s, null, me).length > 120" type="button" class="lnk small" :aria-expanded="!!opened[s.id]" @click="opened[s.id] = !opened[s.id]">{{ opened[s.id] ? "收起" : "展开" }}</button>
+        <RichText tag="p" class="small" :text="readableIds(nextWords(s, whose, me))" :space="item.spaceId" :lines="opened[s.id] ? undefined : 2" />
+        <button v-if="nextWords(s, whose, me).length > 120" type="button" class="lnk small" :aria-expanded="!!opened[s.id]" @click="opened[s.id] = !opened[s.id]">{{ opened[s.id] ? "收起" : "展开" }}</button>
       </div>
-      <FlowStagePlugin v-if="s.gateReview" :item-id="item.id" :stage="s" :editable="may" flat @changed="pluginChanged" />
+      <FlowStagePlugin v-if="s.gateReview" :item-id="item.id" :stage="s" :editable="may" :who="whose" flat @changed="pluginChanged" />
       <Markdown v-else-if="s.state === 'blocked' && text(s)" :source="readableIds(text(s))" :space="item.spaceId" compact />
       <template v-if="can(s)">
         <textarea v-if="boxed(s)" v-model="replies[s.id]" class="textarea" rows="2" :aria-label="`给「${s.name}」写的话`" :placeholder="placeholder(s)" />

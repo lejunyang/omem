@@ -4,7 +4,12 @@ import { closeSync, copyFileSync, createReadStream, readSync, existsSync, lstatS
 import { dirname, join, resolve } from "node:path";
 import { pipeline } from "node:stream/promises";
 import type { App } from "../../../core/app.ts";
-import { git } from "../../../core/git.ts";
+import { git, type GitIdentity } from "../../../core/git.ts";
+import { delegationInSandbox } from "../../identity/permissions.ts";
+import { runUser } from "../../identity/run-subjects.ts";
+import { findUser } from "../../../core/users.ts";
+import { accountHome } from "../accounts/home.ts";
+import { readSandboxConfig } from "../sandbox/sandbox-config-file.ts";
 import { sandboxSupport } from "../sandbox/sandbox.ts";
 
 type State = { tree: string; admin: string; common: string; ref: string; base: string; format: string; renameTo?: string; pending?: string };
@@ -26,6 +31,24 @@ function checked(dir: string, args: string[]) {
 function save(file: string, state: State) {
   writeFileSync(file + ".new", JSON.stringify(state));
   renameSync(file + ".new", file);
+}
+
+/**
+ * Who a member's commits are by: what their Git login set in their account folder, else their omem account's
+ * email. Null: neither is known. Read as the sandbox reads it, a link planted there names no other file.
+ */
+export function personIdentity(app: App, userId: string): GitIdentity | null {
+  const user = findUser(app, userId);
+  const config = process.platform === "linux" ? readSandboxConfig(join(accountHome(app, userId), ".gitconfig")).toString() : "";
+  const set = (key: string) => config && git(app.home, ["config", "--file", "-", "--no-includes", "--get", key], config).stdout.trim();
+  const email = set("user.email") || user?.email;
+  return email ? { name: set("user.name") || user!.name, email } : null;
+}
+
+/** Who commits made here are by: in a delegation that stays in the sandbox the person who started it, when known; else omem. */
+function committer(app: App, actor: string): GitIdentity {
+  const [runId] = actor.split(/[\\/]/);
+  return (delegationInSandbox(app, runId) && personIdentity(app, runUser(app, runId))) || { name: "omem", email: "omem@localhost" };
 }
 
 /** Only the gitdir is writable in the agent namespace. The pointer and receipt stay host-owned. */
@@ -55,8 +78,9 @@ export function memberGitMount(app: App, actor: string, space: string, tree: str
       writeFileSync(join(repo, "objects/info/alternates"), join(common, "objects") + "\n");
       const local = ["--git-dir", repo, "--work-tree", tree];
       checked(tmp, [...local, "config", "core.bare", "false"]);
-      checked(tmp, [...local, "config", "user.name", "omem"]);
-      checked(tmp, [...local, "config", "user.email", "omem@localhost"]);
+      const { name, email } = committer(app, actor);
+      checked(tmp, [...local, "config", "user.name", name]);
+      checked(tmp, [...local, "config", "user.email", email]);
       checked(tmp, [...local, "symbolic-ref", "HEAD", ref || "refs/heads/work"]);
       checked(tmp, [...local, "update-ref", "HEAD", base]);
       checked(tmp, [...local, "read-tree", base]);
@@ -83,8 +107,8 @@ git symbolic-ref HEAD "$1"
 git config core.bare false
 git config core.hooksPath /dev/null
 git config core.fsmonitor false
-git config user.name omem
-git config user.email omem@localhost
+git config user.name "$6"
+git config user.email "$7"
 git merge-base --is-ancestor "$2" HEAD || { echo '成员提交没有从预期基点快进' >&2; exit 1; }
 if test "$5" != committed; then
   git read-tree HEAD
@@ -116,9 +140,9 @@ function gitNamespace(state: State, root: string, readOnly = false, extra: strin
   return { file: support.bwrap, args };
 }
 
-async function exportPack(state: State, root: string, message: string, file: string, committedOnly: boolean) {
+async function exportPack(state: State, root: string, message: string, file: string, committedOnly: boolean, by: GitIdentity) {
   const ns = gitNamespace(state, root, committedOnly);
-  const args = [...ns.args, "/bin/sh", "-c", exportScript, "git-export", state.ref || "refs/heads/work", state.base, message, state.format, committedOnly ? "committed" : "all"];
+  const args = [...ns.args, "/bin/sh", "-c", exportScript, "git-export", state.ref || "refs/heads/work", state.base, message, state.format, committedOnly ? "committed" : "all", by.name, by.email];
   const fd = openSync(file, "wx", 0o600);
   try {
     await new Promise<void>((ok, fail) => {
@@ -294,7 +318,7 @@ export async function receiveMemberGit(app: App, actor: string, space: string, t
     };
     verify();
     rmSync(pack, { force: true });
-    await exportPack(state, root, message, pack, committedOnly);
+    await exportPack(state, root, message, pack, committedOnly, committer(app, actor));
     if (!statSync(pack).size) {
       if (verify() !== state.base) throw new Error("成员分支与待接收的提交不一致");
       return true;

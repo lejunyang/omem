@@ -170,7 +170,7 @@ export type PluginSignal = { kind: string; keys: Record<string, unknown>; payloa
  * `note`: what changed this time, in a line (shown on the item's timeline).
  */
 export type PluginObjectState = import("../../../../packages/plugin-sdk/objects.ts").PluginObjectState;
-export type { PluginObjectFacts, PluginObjectRead, PluginPerson, PluginWorkflow } from "../../../../packages/plugin-sdk/objects.ts";
+export type { PluginAssessFacts, PluginObjectFacts, PluginObjectRead, PluginObjectSignal, PluginPerson, PluginWorkflow } from "../../../../packages/plugin-sdk/objects.ts";
 export type * from "../../../../packages/plugin-sdk/hook.ts";
 /** What the host does next: read these objects again (kind without the plugin prefix is its own), record these signals. */
 export type PluginHookResult = { refresh?: { kind: string; key: string }[]; emit?: PluginSignal[] };
@@ -196,6 +196,8 @@ export type PluginObject = {
   read(ctx: PluginContext, key: string): Promise<PluginObjectState>;
   workflow?(ctx: PluginContext, key: string): Promise<import("../../../../packages/plugin-sdk/objects.ts").PluginWorkflow>;
   readMany?(ctx: PluginContext, keys: string[]): Promise<import("../../../../packages/plugin-sdk/objects.ts").PluginObjectRead[]>;
+  signals?: Record<string, string>;
+  assess?(ctx: PluginContext, facts: import("../../../../packages/plugin-sdk/objects.ts").PluginAssessFacts): Promise<import("../../../../packages/plugin-sdk/objects.ts").PluginObjectSignal[]>;
   statuses: Record<string, string>;
   final: string[];
   poll?: { minutes: number };
@@ -336,6 +338,7 @@ export type PluginApi = import("../../../../packages/plugin-sdk/server.ts").Proc
   supportsCommandDescribe?: true;
   supportsDownloads?: true;
   supportsOutcomeCredential?: true;
+  supportsGitHosts?: true;
   acceptsCommandLoginEnv?(key: string): boolean;
   credential(def: import("../../agent/credentials/credential-registry.ts").CredentialDef): void;
   /**

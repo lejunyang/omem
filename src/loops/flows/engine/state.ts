@@ -80,7 +80,9 @@ export function stageRunActive(app: App, s: StageRow) {
 }
 
 export function roundComplete(app: App, f: ItemFlow) {
-  return itemStages(app, f.itemId).every((s) => ["done", "skipped"].includes(s.state));
+  // By the definition: a stage taken out of this item may still have its row on another device.
+  const rows = itemStages(app, f.itemId);
+  return f.definition.stages.every((d) => ["done", "skipped"].includes(rows.find((r) => r.id === d.id)?.state ?? "pending"));
 }
 
 export function objectDone(d: FlowStage, obj: NonNullable<ReturnType<typeof findObject>>) {

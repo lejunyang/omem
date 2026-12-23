@@ -1,5 +1,6 @@
 import type { App } from "../../../../core/app.ts";
 import { larkCli } from "../lark-cli.ts";
+import type { CaptureScope } from "../../../../kernel/identity/capture/rules.ts";
 import { type MediaCost, downloadMedia } from "./media.ts";
 
 const SHEET_ROWS = 200;
@@ -38,6 +39,8 @@ export type LarkDocMeta = {
   /** Whose Feishu it was read with; `perReader`: it carries other files' content as that person saw it. */
   capturedBy?: string;
   perReader?: boolean;
+  /** Who that person said it is for (context/sources/intake/capture-scope.ts). */
+  captureScope?: CaptureScope;
   /** When omem last read it, when its content last changed here, Feishu's last edit, the last update check. */
   fetchedAt?: string;
   changedAt?: string;

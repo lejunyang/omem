@@ -31,6 +31,7 @@ const outcome = z.union([
   z.object({ json: z.string().startsWith("$."), present: z.literal(true), credential: otherLogin }).strict(),
   z.object({ json: z.string().startsWith("$."), contains: z.string().min(4).max(200), credential: otherLogin }).strict(),
 ]);
+const hostPattern = (message: string) => z.string().max(253).regex(/^(?:\*\.)?[a-z0-9](?:[a-z0-9-]*[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]*[a-z0-9])?)+$/i, message);
 const providesSchema = z.object({
   downloads: z.array(z.object({
     origin: z.string().url().refine(value => {
@@ -50,6 +51,7 @@ const providesSchema = z.object({
   commands: z.array(z.object({
     name: commandNameSchema,
     subcommand: z.array(z.string().min(1).max(100)).min(1).max(8).optional(),
+    hosts: z.array(hostPattern("Git 主机写成 git.example.com 或 *.example.com")).min(1).max(16).optional(),
     install: z.array(z.string().min(1).max(1024)).max(32).default([]),
     state: z.array(z.string().min(1).max(1024)).max(32).default([]),
     stateFiles: z.array(z.string().min(1).max(1024)).max(32).default([]),
@@ -69,7 +71,7 @@ const providesSchema = z.object({
     outcome: z.custom<NonNullable<CredentialCommand["outcome"]>>(v => typeof v === "function").optional(),
     outcomes: z.object({ unauthenticated: z.array(outcome).optional(), expired: z.array(outcome).optional(),
       denied: z.array(outcome.refine(o => !o.credential, "只有 unauthenticated 和 expired 可以指向另一个凭据")).optional(), applyUrl: z.union([z.string().startsWith("$."), z.array(z.string().startsWith("$.")).min(1).max(8)]).optional(),
-      applyHosts: z.array(z.string().max(253).regex(/^(?:\*\.)?[a-z0-9](?:[a-z0-9-]*[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]*[a-z0-9])?)+$/i, "申请链接的域名写成 example.com 或 *.example.com")).min(1).max(16).optional() }).strict().optional(),
+      applyHosts: z.array(hostPattern("申请链接的域名写成 example.com 或 *.example.com")).min(1).max(16).optional() }).strict().optional(),
   }).strict()).max(128).default([]),
 }).strict();
 /** A command's login state, folders and files: what is masked, mounted and cleared as its login. */

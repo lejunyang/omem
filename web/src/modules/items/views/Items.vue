@@ -15,6 +15,7 @@ import FindingList from "../../profiles/components/FindingList.vue";
 import ItemPlaces from "../components/ItemPlaces.vue";
 import ItemFlow from "../../flows/components/ItemFlow.vue";
 import ItemObjects from "../components/ItemObjects.vue";
+import ItemSignals from "../../tracking/components/signals/ItemSignals.vue";
 import ItemChain from "../components/ItemChain.vue";
 import ProgressBoard from "../../runs/components/ProgressBoard.vue";
 import ItemExternal from "../components/ItemExternal.vue";
@@ -246,6 +247,7 @@ async function addNote() {
         </div>
         <ItemTier :item-id="detail.item.id" />
         <ItemExternal v-if="detail.external" :item-id="detail.item.id" :external="detail.external" :editable="canEdit" @changed="loadDetail" />
+        <ItemSignals v-if="moduleOn('tracking')" :item-id="detail.item.id" :space="detail.item.spaceId" />
         <ItemFlow v-if="featureOn('flows')" :item-id="detail.item.id" :editable="canEdit" />
         <ItemMetrics v-if="featureOn('metrics') && capIn('metrics.view', detail.item.spaceId)" :item-id="detail.item.id" />
         <ItemListen :item-id="detail.item.id" :editable="canEdit" />

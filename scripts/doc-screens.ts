@@ -77,6 +77,7 @@ import { addSourceNote, setAttention, setNodeLevel } from "../src/context/source
 import { recordWikiNodes } from "../src/adapters/channels/lark/docs/lark-wiki.ts";
 import { writePage } from "../src/context/wiki/store.ts";
 import { seedUiDesign, seedUiDesignShots } from "./doc-screens-uidesign.ts";
+import { seedMaterial } from "./doc-screens-material.ts";
 import { seedTracking } from "./doc-screens-tracking.ts";
 import { defineMetric, recordPoints } from "../src/context/metrics/metrics.ts";
 import { snapshotOmemUsage } from "../src/context/metrics/omem-usage.ts";
@@ -1461,6 +1462,8 @@ const seedFastLane = async () => void (await fastLane());
 // 团队跟踪 (scripts/doc-screens-tracking.ts), likewise only before its own shots.
 let trackingDemo: ReturnType<typeof seedTracking> | undefined;
 const seedTeamTracking = async () => void (await (trackingDemo ??= seedTracking(app)));
+let materialDemo = false;
+const seedMyMaterial = async () => { if (!materialDemo) seedMaterial(app, "xiaolin"); materialDemo = true; };
 async function fastLane() {
 if (fastLaneSeeded) return;
 fastLaneSeeded = true;
@@ -2893,6 +2896,8 @@ if (serveOnly) {
   await seedTeamTracking();
   const tracked = await trackingDemo!;
   console.log(`团队跟踪：${url}/#/tracking/${tracked.space}；空间管理者小周 ${url}/?token=${tracked.manager}#/tracking/${tracked.space}?tab=settings、成员小林 ${url}/?token=${tracked.member}#/tracking/${tracked.space}`);
+  await seedMyMaterial();
+  console.log(`我的资料：小林 ${url}/?token=${xiaolinToken}#/account?section=mine、本人 ${url}/#/account?section=mine`);
   if (scenarioB) console.log(`[scenario-b] ${JSON.stringify(await seedScenarioB())}`);
   const cleanup = async () => { await server.close(); for (const id of ["stagekit", "helperkit", "acmeauth"]) forgetPlugin(id); app.events.emit("close"); app.db.close(); closeVault(home); rmSync(home, { recursive: true, force: true, maxRetries: 10, retryDelay: 300 }); process.exit(); };
   process.once("SIGINT", cleanup); process.once("SIGTERM", cleanup);
@@ -3577,6 +3582,29 @@ const shots: { name: string; path: string; width?: number; dark?: boolean; space
   // 团队跟踪: the board by the team's columns, and the settings with a stage no column holds yet.
   { name: "team-tracking", path: "/tracking/project-a", space: "project-a", before: seedTeamTracking },
   { name: "team-tracking-settings", path: "/tracking/project-a?tab=settings", space: "project-a", before: seedTeamTracking, prepare: async (p) => { await p.locator(".loose").waitFor(); await p.waitForTimeout(300); } },
+  // Its 级别 card being edited: a copy of the plugin's list, the last level open with two conditions.
+  { name: "team-tracking-tiers", path: "/tracking/project-a?tab=settings", space: "project-a", before: seedTeamTracking, prepare: async (p) => {
+    await p.getByRole("button", { name: "改成我们自己的" }).click();
+    const card = p.locator(".set-card").filter({ has: p.locator(".fold") });
+    await card.locator(".fold").nth(2).click();
+    for (const [at, field, how, value] of [[0, "涉及几个仓库", "不少于", "2"], [1, "单子上的“规模”", "是其中之一", "大、很大"]] as const) {
+      await card.getByRole("button", { name: "加一条" }).click();
+      for (const [label, option] of [["看哪一项", field], ["怎么比", how]]) {
+        await card.getByRole("combobox", { name: label }).nth(at).click();
+        await p.getByRole("option", { name: option, exact: true }).click();
+      }
+      await card.getByLabel("比什么").nth(at).fill(value);
+    }
+    await p.getByRole("radio", { name: "满足一条就算" }).click();
+    await card.evaluate(el => el.scrollIntoView({ block: "start" }));
+    await p.waitForTimeout(300);
+  } },
+  // 账号 → 我的资料 as 小林: his rules and his recent chats, each with what is done with it and why.
+  { name: "my-material", path: "/account?section=mine", init: { "omem-token": xiaolinToken }, before: seedMyMaterial, prepare: async (p) => {
+    await p.locator(".chat").first().waitFor();
+    await p.locator(".set-card").filter({ has: p.locator(".rules") }).evaluate(el => el.scrollIntoView({ block: "start" }));
+    await p.waitForTimeout(300);
+  } },
 ];
 let failed = 0;
 let overflowCount = 0;

@@ -8,6 +8,7 @@ import type { FastifyInstance, FastifyRequest } from "fastify";
 import { z } from "zod";
 import { applyCodeRun, codeApplyTargets, codeFolders, codeRunsAt, codeRepos, discardCodeRun } from "../code.ts";
 import { actCodeGit, codeGitActionSchema, readCodeGit } from "../branch/code-git.ts";
+import { requireOwnPush } from "../branch/delegation-remote.ts";
 import { resolveRunProfile } from "../../../kernel/agent/run/runner.ts";
 import type { RoleName } from "../../../core/config.ts";
 import { cancelRun, getRun, reviewRounds } from "../../../kernel/agent/run/runs.ts";
@@ -275,6 +276,7 @@ export function registerDelegationActions(server: FastifyInstance, app: App) {
   server.post("/api/runs/:id/apply", async (req) => {
     const id = (req.params as { id: string }).id;
     ownOrGlobal(app, req, id);
+    requireOwnPush(app, who(req), id);
     // `spaces`: push only these repositories of a delegation on work branches; the others are left as they are.
     const b = q(z.object({ squash: z.string().trim().max(10000).optional(), force: z.boolean().optional(), spaces: z.array(z.string().min(1)).max(50).optional() }), req.body ?? {});
     return applyCodeRun(app, id, { squash: b.squash || undefined, force: b.force, spaces: b.spaces });
@@ -284,7 +286,8 @@ export function registerDelegationActions(server: FastifyInstance, app: App) {
     const id = (req.params as { id: string }).id;
     const owner = one<{ user_id: string | null }>(app.db, "select user_id from runs where id = ?", id)?.user_id;
     if (who(req) !== OWNER && owner !== who(req)) throw new HttpError(404, "运行不存在");
-    return (await import("../branch/code-branch.ts")).branchStatus(app, id);
+    // `mine`: the viewer is the one whose Git login it is pushed with, who alone confirms it.
+    return (await import("../branch/code-branch.ts")).branchStatus(app, id).map((b) => ({ ...b, login: b.login && { ...b.login, mine: who(req) === owner } }));
   });
   server.post("/api/runs/:id/branch", async (req) => {
     const id = (req.params as { id: string }).id;
@@ -312,6 +315,7 @@ export function registerDelegationActions(server: FastifyInstance, app: App) {
     ownOrGlobal(app, req, (req.params as { id: string }).id);
     const body = q(codeGitActionSchema, req.body);
     if (!(scopeFor(app, who(req), [body.space]) ?? [body.space]).includes(body.space)) throw new HttpError(403, "不能访问该仓库");
+    if (body.action !== "commit") requireOwnPush(app, who(req), (req.params as { id: string }).id);
     return actCodeGit(app, (req.params as { id: string }).id, body, who(req));
   });
   // The target branch moved since the work began: redo the work on its latest commit (code-sync.ts).

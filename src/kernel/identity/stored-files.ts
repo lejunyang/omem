@@ -22,15 +22,10 @@ function ensureFileRefs(app: App) {
   return job;
 }
 
-/** A name may be shared by several originals, uploads or runs containing the same bytes. */
-export async function storedFileReadable(app: App, userId: string, name: string) {
-  if (userId === OWNER) return true;
-  await ensureFileRefs(app);
-  // Use the requested name's owners even when the bytes are served from its compressed copy.
-  const names = "select ? name union select original from file_variants where file=? and status='done'";
-  if (one(app.db, `select 1 from stored_file_uploads where user_id=? and name in (${names}) limit 1`, userId, name, name)) return true;
-  // Resolve messages in one query; several messages can refer to the same run.
-  const owners = all<{ kind: "source" | "deleted" | "run" | "user"; id: string }>(app.db, `
+type FileOwner = { kind: "source" | "deleted" | "run" | "user"; id: string };
+/** What a stored file hangs on. Resolve messages in one query; several messages can refer to the same run. */
+function fileOwners(app: App, name: string, names: string) {
+  return all<FileOwner>(app.db, `
     with names as (${names}), refs as (
       select origin,ref,target from stored_file_refs where name in (select name from names)
     ), chats as (
@@ -47,6 +42,20 @@ export async function storedFileReadable(app: App, userId: string, name: string)
     union select case when m.run_id is null then 'user' else 'run' end, coalesce(m.run_id,c.user_id)
       from refs join messages m on m.id=refs.target join conversations c on c.id=m.conversation_id
       where refs.origin='messages'`, name, name);
+}
+
+/** A name may be shared by several originals, uploads or runs containing the same bytes. */
+export async function storedFileReadable(app: App, userId: string, name: string) {
+  await ensureFileRefs(app);
+  // Use the requested name's owners even when the bytes are served from its compressed copy.
+  const names = "select ? name union select original from file_variants where file=? and status='done'";
+  // Deleted on purpose, waiting to be wiped (src/context/erasure/): nobody opens it, whoever uploaded it included.
+  if (one(app.db, `select 1 from erasure_items where kind='file' and state='hidden' and ref in (${names}) limit 1`, name, name)) return false;
+  const owners = fileOwners(app, name, names);
+  // Only deleted materials are left of it: gone with them.
+  if (owners.length && owners.every(owner => owner.kind === "deleted")) return false;
+  if (userId === OWNER) return true;
+  if (one(app.db, `select 1 from stored_file_uploads where user_id=? and name in (${names}) limit 1`, userId, name, name)) return true;
   // Old clients could submit an attachment by name. A message reference cannot confer access to a restricted original.
   const originals = owners.filter(owner => owner.kind === "source" || owner.kind === "deleted");
   if (originals.length) {

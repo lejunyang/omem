@@ -49,6 +49,7 @@ export function registerWorkLineTools() {
           item.stalledDays && `卡住 ${item.stalledDays} 天`,
           item.dueAt && `截止 ${stamp(item.dueAt)}`,
           noChat.has(item.id) && "未关联会话",
+          view.signals?.[item.id] && `提醒：${view.signals[item.id].map(s => `${s.label}（${s.source}）`).join("、")}`,
         ].filter(Boolean).join(" · ");
         if (text.length > limit) break;
       }

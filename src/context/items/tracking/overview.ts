@@ -9,16 +9,18 @@ import { itemProviders } from "../../../kernel/modules/plugins/hooks/process-hoo
 import type { ExternalItem, PluginObjectFacts, PluginPerson, PluginWorkflow } from "../../../kernel/modules/plugins/types.ts";
 import { itemAccess } from "../access.ts";
 import { toItem, type ItemRow } from "../store.ts";
+import { workdaysFrom } from "./days.ts";
 import { pluginOf } from "./login.ts";
 import { peopleMatcher, personName, personOf, type Matcher } from "./people.ts";
 import { OTHER, type Tracking } from "./schema.ts";
 import { trackingOf } from "./settings.ts";
 import { tierView, type Graded, type TierView } from "./classify.ts";
 import { tiersOf } from "./tiers.ts";
+import { signalViewer, type SignalView } from "./signals/store.ts";
 
 /**
  * 一个空间的总览（docs/v2/loops/team-tracking.md 2.2、第 10 节）：每件挂着外部对象的事项一行，阶段照外部系统原样，
- * 按团队分的列归类。只摆事实，不判断正常不正常。刚结束的留一周，看得到上线了什么。
+ * 按团队分的列归类。只摆事实，不判断正常不正常；提醒是插件和团队给的，这里照样带上。刚结束的留一周，看得到上线了什么。
  *
  * 谁看得到什么都在这里定：团队订阅带来的单子，进得去空间的人都看得到外部单子本身（登录就是为团队借的）；
  * 事项里的东西（事项页、挂上的别的对象）和不是团队订阅来的事项，要对它有“看事项”。
@@ -32,6 +34,8 @@ type Row = ItemRow & {
 export type Person = { id: string; name: string; userId: string | null };
 export type StageView = {
   id: string; label: string; group: string | null; since: string | null; due: string | null; owners: Person[];
+  /** 停了几个工作日；外部系统没说什么时候到这一段的，算不出来。 */
+  stayedDays: number | null;
   /** 归到哪一列：`columns` 里的 key，没归上的是 `other`。 */
   column: string;
 };
@@ -57,6 +61,8 @@ export type OverviewRow = {
   /** 现在在哪几个阶段、归哪几列：看它自己的那张单子；不是导入来的事项，看挂着的还没结束的对象。 */
   stages: StageView[]; columns: string[]; objects: ObjectLine[]; readAt: string | null; unreadable: boolean;
   tier: TierView | null;
+  /** 插件和团队标准现在给的提醒（signals/）；谁都没给就是空的，不写正常不正常。读不到时是最后读到那时候的。 */
+  signals: SignalView[];
 };
 type Stage = { id: string; label: string; group: string | null };
 /** 这个空间的单子会走到的阶段：归在哪一列，现在有几张在上面。 */
@@ -83,15 +89,21 @@ function columnOf(columns: Tracking["columns"], s: Stage) {
 /** 这个对象就是事项导入来的那张单子。 */
 const ownTicket = (r: Row) => !!r.provider && r.external_key === r.o_key && r.o_kind === `${pluginOf(r.provider)}:${itemProviders.get(r.provider)?.def.object}`;
 
+/** 事项归哪几列、有没有提醒，看它自己的那张单子；不是导入来的，看还没结束的那些。 */
+export function basisOf<T extends Pick<ObjectLine, "own" | "final">>(objects: T[]) {
+  const own = objects.filter(o => o.own), open = objects.filter(o => !o.final);
+  return own.length ? own : open.length ? open : objects;
+}
+
 /** `attached`：同一件事项挂着的全部对象，关联的单子从这里知道现在的状态。 */
-function objectLine(r: Row, columns: Tracking["columns"], person: (p: PluginPerson) => Person, attached: Row[]): ObjectLine & { known: Stage[] } {
+function objectLine(r: Row, columns: Tracking["columns"], person: (p: PluginPerson) => Person, stayed: (since: string) => number, attached: Row[]): ObjectLine & { known: Stage[] } {
   const facts = json<PluginObjectFacts>(r.o_facts, {}), { label: statusLabel, final } = statusOf(r);
   const w = json<Partial<PluginWorkflow>>(r.o_workflow, {}), workflow = w.id ? w as PluginWorkflow : null;
   const known = r.o_status ? stagesOf(r.o_kind, workflow) : [];
   const now = facts.stages?.length ? facts.stages : r.o_status ? [{ id: r.o_status }] : [];
   const stages = now.map((s: NonNullable<PluginObjectFacts["stages"]>[number]): StageView => {
     const stage = known.find(k => k.id === s.id) ?? { id: s.id, label: facts.stages?.length ? s.id : statusLabel, group: null };
-    return { ...stage, since: s.since ?? null, due: s.due ?? null, owners: (s.owners ?? []).map(person), column: columnOf(columns, stage) };
+    return { ...stage, since: s.since ?? null, due: s.due ?? null, owners: (s.owners ?? []).map(person), column: columnOf(columns, stage), stayedDays: s.since ? stayed(s.since) : null };
   });
   return {
     id: r.o_id, kind: r.o_kind, kindLabel: kindLabel(r.o_kind), key: r.o_key, title: r.o_title, link: r.o_link, own: ownTicket(r),
@@ -124,20 +136,18 @@ export function trackingOverview(app: App, spaceId: string, reader: string | nul
     if (!matchers.has(plugin)) matchers.set(plugin, peopleMatcher(app, spaceId, plugin));
     return matchers.get(plugin)!;
   };
-  const stages = new Map<string, KnownStage>(), result: OverviewRow[] = [];
+  const stages = new Map<string, KnownStage>(), result: OverviewRow[] = [], signals = signalViewer(app, spaceId, reader);
   for (const attached of items.values()) {
     const r = attached[0], canOpen = reader === null || itemAccess(app, reader, { userId: r.user_id, spaceId: r.space_id }, "read", access!);
     const shown = canOpen ? attached : inside && r.team ? attached.filter(ownTicket) : [];
     if (!shown.length) continue;
     const found = shown.map(o => {
       const match = matcher(o.o_kind.split(":")[0]);
-      return objectLine(o, columns, p => ({ id: p.id, name: personName(p), userId: match(p) }), attached);
+      return objectLine(o, columns, p => ({ id: p.id, name: personName(p), userId: match(p) }), since => workdaysFrom(app, since, new Date(at)), attached);
     });
     const item = toItem(r), p = r.snapshot ? personOf((JSON.parse(r.snapshot) as ExternalItem).assignee) : null;
     const member = p && matcher(pluginOf(r.provider!))(p), owner = r.team ? member : item.userId;
-    // 事项归哪几列看它自己的那张单子；不是导入来的，看还没结束的那些。
-    const own = found.filter(o => o.own), open = found.filter(o => !o.final);
-    const basis = own.length ? own : open.length ? open : found;
+    const basis = basisOf(found);
     // 流程里的阶段全列出来：外部系统新加了一个，还没有单子走到那里也看得到它没归列。
     for (const o of basis) for (const s of [...o.known, ...o.stages]) {
       const key = JSON.stringify([o.kind, o.workflow?.id, s.id]);
@@ -156,6 +166,7 @@ export function trackingOverview(app: App, spaceId: string, reader: string | nul
       readAt: read.includes(null) ? null : (read as string[]).reduce((a, b) => (a < b ? a : b)),
       unreadable: found.some(o => !!o.unreadable),
       tier: tierView(app, r, levels),
+      signals: signals(item.id, canOpen),
     });
   }
   const known = [...stages.values()], unassigned = known.filter(s => s.column === OTHER);

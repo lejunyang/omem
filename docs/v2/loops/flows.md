@@ -111,6 +111,20 @@ stages:
     by: { run: { skill: weekly-update } }
 ```
 
+最外层和阶段上还有几样给团队用的，不写就和原来一样：
+
+| 写法 | 意思 |
+| --- | --- |
+| `space: <空间 id>` | 归这个空间：那里有“改流程”（`flows.edit`，默认给“管理”）的人能新建、改、删；只能用在它和它下面的仓库空间，别的空间看不到，实例主人也不能拿去别处用。不写是通用流程，只有实例主人能改 |
+| `from: { flow, version }` | 从哪份通用流程复制来的，和复制时知识库的提交。由“复制一份”写上 |
+| 阶段的 `tiers: [<级别编号>…]` | 只有这几级的事项才有这一段，见 3.3 |
+| `by: { role: qa }`、`gate: { role: … }` | 团队跟踪设置里的角色，见 3.2 |
+
+- **谁能改哪份**只在 `src/loops/flows/team/access.ts` 判断：原来那份和要存的这份都得归他改，所以不能把别处的流程改成自己的，也不能把自己的改成通用的。
+- **带插件执行动作的**（`runner`），管理者提交后先发卡给实例主人，批准了才存；内容一变就要再批。
+- **复制一份**（`team/copy.ts`）只从通用流程复制，去掉模板的 `for.spaces`。`GET /api/flows/:id/source` 给出模板复制那时和现在的原文，页面逐行对比，不合并。
+- **提示不拒绝**（`team/hints.ts`）：用到团队级别清单里没有的编号、还没设人的角色，校验和列表给提示。通用流程看它的适用空间，没写就看所有团队空间。
+
 仓库里不带任何具体平台的技能：`deploy-staging`、`release` 这类技能是本人放在数据目录里的（接内部平台的那些），流程只引用名字。
 
 流程不限于研发。值班排查可以是：接报 → 定位 → 修复（要确认）→ 验证 → 记进案例页。出一份文档可以是：收集材料 → 初稿 → 本人改 → 发出 → 跟进反馈。
@@ -126,6 +140,7 @@ stages:
 | `object: <类型>` | 背后是一个有自己生命周期的对象：方案、交办、评审，或插件提供的合并请求、流水线、部署单 | 对象到了终态 |
 | `owner` | 本人自己做 | 本人说做完了；也可写 Git 信号 |
 | `person: <人>` | 交给指定的一个人做（见下文“交给某个人”） | 那个人说做完了；也可写 Git 信号 |
+| `role: <角色>` | 交给团队跟踪设置里这个角色现在的人，其余和 `person` 一样 | 同 `person` |
 | `wait` | 什么都不做，只等 | 信号 |
 
 **怎样算完成（`done`）**，四种，优先用靠前的：
@@ -154,9 +169,11 @@ stages:
 - **别人替 ta**：事项主人和本人可以替 ta 做完、确认或补录，阶段日志写“本人代小王做完了”“小林代小王：……”；助手或别的运行替 ta 报做完，先发卡片问 ta。ta 选“做不了”，这一段卡住、交回事项主人，处理后再交给 ta。
 - **到人**：`personStagesFor(app, userId)`（`src/loops/flows/people.ts`）列出等某个人的阶段（做 / 开始 / 确认三类，一次带索引的查询，最多 50 条），给每日卡片和“等我的”用；`ask_member_progress` 不写人时问当前阶段的承担人。
 
+**写角色（`by: { role }`、`gate: { role }`）**：角色在团队跟踪设置的 `roles` 里对应到一个人，或按星期轮的一张表（按配置时区的那一天算）。阶段轮到时才看现在是谁，换人以后没开始的阶段跟着换；已经轮到的留在原来的人手里，页面写明“现在是谁”（`roleNow`，周表按轮到那天算，不会每天提示）。没设人、那天没排人的落回事项主人，页面写“还没设人，算事项主人”。仓库空间没设的用它上面团队空间的。代码里角色和人是同一种引用，前面带 `role:`（`people.ts` 的 `roleRefOf`）。
+
 阶段完成前，本人还可以启用插件检查。检查只能收紧已有完成规则，拦下时给出原因与证据，系统主人可选“仍然通过”。发卡和放行时都检查他能否查看事项、操作流程。撤权后旧卡不能放行，重新提交不合格的结果也不会发新卡。成员可以补齐结果再试。强制超时暂停，非强制错误记下后放行；进入前的签字和关卡升降保持原来的规则。
 
-**什么时候才需要（`when`）**：一句话或不写。不写就是总要做。第一期直接调用已配置的决策模型，记录选项与概率；未配置或调用失败就问事项本人。每次尝试判断一次，已经判“要做”的重开后不再判断；本人仍可跳过或重开。
+**什么时候才需要（`when`）**：一句话或不写。不写就是总要做。第一期直接调用已配置的决策模型，记录选项与概率；未配置或调用失败就问事项本人。判断时给它看标题、说明、各段到哪了，有需求点和前面阶段的结论也带上。每次尝试判断一次，已经判“要做”的重开后不再判断；本人仍可跳过或重开。
 
 ### 3.3 一件事上的流程
 
@@ -171,6 +188,26 @@ stages:
 运行阶段还可写 `tools: [propose_directions]` 等临时工具，只接受 study 分组，不增加其他权限。定方向有尚未做完的已确认方向时直接跳过；记录、trials 对象与内置研究流程见 `studies.md`。研究非 manual 流程连着 `flows.idleRounds` 轮（默认 3）没有新发现，就停止自动开轮并告诉本人；manual 只显示计数。
 
 事项开始走流程时，把定义**复制一份**到这件事上（`item_flows.definition`）。之后改模板不影响进行中的事；在这件事上加一步、去一步、改关卡，只改这份副本，页面上标出“和模板不同的地方”。
+
+**按级别增减**：事项的级别不在阶段的 `tiers` 里，这件事就没有这一段，后面等它的改成等它的前提（和跳过一段的算法一样）。没定级的事项只有没写 `tiers` 的阶段，所以一份流程至少要有一段不写，下一轮的起点也不能写。
+
+- `item_flows.definition` 只放这件事现在有的阶段，读它的地方都不用管级别；整份步骤（含这一级没有的）在 `item_flows.changes.stages`。没有 `tiers`、也没改过步骤的流程，`changes` 是空的。
+- 级别定下来或中途换级（`team/grade.ts`）：没开始的按新级别增减，开始过的都留着；新补的阶段排在已经开始的前面时，已经开始的照常做完。
+- 还没有过流程的事项，团队在跟踪设置里打开 `autoFlow` 后，定级就按那一级的 `flow` 开始，算事项主人开始的，他没同意过的先问他（team-tracking.md 6.2）；开始不了的原因写进事项的经过。默认关，页面给“按这一级开始流程”。已经有流程的不换，页面写明这一级选的是哪一份。
+
+**改这一件事的步骤**（`team/steps.ts`，`POST /api/items/:id/flow/steps`，一次一处）：
+
+| 改动 | 什么时候行 | 改完 |
+| --- | --- | --- |
+| `add` 加一段 | 任何时候，放在某一段后面 | 原来等那一段、还没开始的，改成等新加的 |
+| `remove` 去掉 | 没开始过的 | 后面的改成等它的前提 |
+| `by` 换承担人 | 没做完的；跟着交办或外部对象正在做的，先在那边停下 | 已经轮到的从原来的人那里收回来交给新的人，不再问一次要不要开始 |
+| `gate` 改关卡 | 没开始的 | 等着的开始卡收回，按新的问 |
+
+- **谁能改**：事项主人。标了 `fixed` 的阶段，去掉和改关卡要空间的 `flows.edit`，管理者对看得到的别人的事项也能改这两样；换承担人仍由事项主人改。做完的只能重开。
+- **助手提出**：工具 `change_flow_steps` 先核对行不行，再发确认卡给事项主人，点头才改。
+- **记录**：逐条记在 `item_flows.changes.edits`：`at`、`by`、`op`、`stage`、`name`，加的一段带 `after`，换人和改关卡带 `from`、`to`。流程编号在 `item_flows.flow_id`，同一处改动出现几次按这些统计。页面上的“和模板不同”是它们合起来的结果，加了又去掉、改了又改回来的不算。
+- 不能只在一件事上加插件执行的阶段；研究流程的步骤连着方向和试验，不能单独改。
 
 阶段的状态：
 
@@ -298,7 +335,8 @@ stages:
 - **看板**（`#/board`）：所有在走流程的事项按阶段分列，可以筛“等我的”“卡住的”，停太久的标出来。
 - **今日页**：多一栏“等你过的关卡”。每日简报读同一份数据。
 - **飞书**：每件事一张进度卡，原地更新（沿用现有的一项工作一张进度卡），卡上是这条阶段线和当前关卡的按钮。
-- **流程定义**：表单（阶段列表，每个阶段几个字段）加原文两种改法，不做画布。
+- **流程定义**：表单（阶段列表，每个阶段几个字段）加原文两种改法，不做画布。团队的流程按空间分组；没有权限改的能看，通用流程可以“复制一份给团队”。
+- **事项页和流程页**：流程上有“改这件事的步骤”，写明和模板不同的地方、按级别没有哪几段（`components/FlowSteps.vue`）。
 
 ## 8. 插件
 
@@ -448,16 +486,16 @@ api.slot("item.panel", { block: "ci_summary", when: { object: "pull-request" } }
 
 表：
 
-- `item_flows(item_id, flow_id, definition, started_at, ended_at, auto_streak)`：一件事的流程副本。
+- `item_flows(item_id, flow_id, definition, started_at, ended_at, auto_streak, changes)`：一件事的流程副本。`changes` 是 `{ stages, edits }`，见 3.3。
 - `item_stages(item_id, stage_id, state, attempt, entered_at, done_at, by, waiting_on, evidence, note)`。
 - `item_stage_log(id, item_id, stage_id, at, from_state, to_state, actor, run_id, refs, note, round, waiting_on, event)`：阶段类指标和流程回顾都读它；`waiting_on` 是这一行之后这一段在等谁，`event` 标出状态说不清的那几种（重开、拒绝、关卡的问和答……，见 `src/loops/flows/review.ts`）。
 - `item_flow_reviews(item_id, started_at, flow_id, user_id, ended_at, how, review, coach_run, updated_at)`：流程结束时的回顾，随事项拉取。
 - `flow_signals(id, at, kind, keys, payload, item_id, outcome)`：留 30 天。
 - `flow_objects(id, provider, kind, key, title, status, fields, link, checked_at, changed_at)`、`item_objects(item_id, object_id, stage_id, added_by, at)`。
 
-工具（新分组 `flow`）：`flow_start`、`stage_report`（做完了 / 卡住了 / 建议跳过，附依据）、`stage_reopen`、`attach_object`、`note_item_change`、`save_flow`；`read_item` 多返回流程。写入照常按空间和事项的主人限定。
+工具（新分组 `flow`）：`flow_start`、`stage_report`（做完了 / 卡住了 / 建议跳过，附依据）、`stage_reopen`、`change_flow_steps`（改一件事的步骤，事项主人点头才改）、`attach_object`、`note_item_change`、`save_flow`（写了 `space` 的，那个空间的管理者也能起草，卡发给他）；`read_item` 多返回流程。写入照常按空间和事项的主人限定。
 
-接口：第一期是 `GET /api/flows`、`PUT/DELETE /api/flows/:id`、`GET/POST/DELETE /api/items/:id/flow`、`POST /api/items/:id/flow/stages/:stage/{confirm,hold,skip,reopen,done}`；具体响应见“第一期的实现”。补录、签字、授权与 `GET /api/flows/board` 见文末第四期记录；数据页接口另见第 10 节。
+接口：第一期是 `GET /api/flows`、`PUT/DELETE /api/flows/:id`、`GET/POST/DELETE /api/items/:id/flow`、`POST /api/items/:id/flow/stages/:stage/{confirm,hold,skip,reopen,done}`；具体响应见“第一期的实现”。团队流程：`POST /api/flows/:id/copy`（`{ space, id, name }`）、`GET /api/flows/:id/source`、`POST /api/items/:id/flow/steps`、`GET /api/items/:id/flow/carriers`（换承担人时能选的人和角色）；`GET /api/flows` 每份带 `canEdit`、`hints`，`?item=` 只列这件事项用得上的。补录、签字、授权与 `GET /api/flows/board` 见文末第四期记录；数据页接口另见第 10 节。
 
 设置：`flows: { autoAdvance: 3, staleDays: 2, follow: { enabled: true, quietMinutes: 20, maxMessages: 30 } }`。第二期已有本机 `flow_signals`；`flow_objects`、`item_objects` 留待后续。
 

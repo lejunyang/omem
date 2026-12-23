@@ -2,10 +2,12 @@ import { spawnSync } from "node:child_process";
 import { copyFileSync, existsSync, readFileSync, rmSync, statSync } from "node:fs";
 import { isAbsolute, join } from "node:path";
 import type { App } from "../../../core/app.ts";
-import { fetchBranchAsync, git, resolveRef } from "../../../core/git.ts";
+import { git, resolveRef } from "../../../core/git.ts";
 import { HttpError } from "../../../core/util.ts";
 import type { WorktreeRef } from "../branch/worktree-index.ts";
 import { changeBase } from "../branch/code-branch.ts";
+import { remoteOf } from "../branch/delegation-remote.ts";
+import { runUser } from "../../../kernel/agent/run/runs.ts";
 import { leavesTree, workDirOf } from "../branch/workspaces.ts";
 import { taskLabel, workState, getTask, gitDirOf, listCheckpoints, tipRef, headsAt } from "./store.ts";
 
@@ -93,7 +95,9 @@ export async function workPatches(app: App, rootId: string, worktrees: WorktreeR
     for (const wt of worktrees) {
       const dir = gitDirOf(app, wt);
       if (!dir) continue;
-      if (sel.base.startsWith("origin/")) await fetchBranchAsync(dir, sel.base, 60_000);
+      const remote = remoteOf(app, rootId);
+      // On the initiator's own login only for the initiator: anyone else reads what is here.
+      if (sel.base.startsWith("origin/") && (!remote.own || sel.userId === runUser(app, rootId))) await remote.fetch(dir, sel.base, 60_000);
       const base = resolveRef(dir, sel.base);
       if (!base) throw new HttpError(400, `${wt.space} 里没有分支 ${sel.base}`);
       const own = wt.branch ? git(dir, ["rev-parse", "--verify", "--quiet", `refs/heads/${wt.branch}^{commit}`]).stdout.trim() : "";

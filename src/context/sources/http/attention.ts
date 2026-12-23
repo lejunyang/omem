@@ -8,6 +8,7 @@ import { HttpError } from "../../../core/util.ts";
 import { hiddenSourceIds, setVisibility, sourceVisible, viewersOf } from "../../../kernel/identity/visibility.ts";
 import { OWNER, scopeFor } from "../../../core/users.ts";
 import { getSource, listSources } from "../store.ts";
+import { canonicalSourceId } from "../links/duplicates.ts";
 import { READING_TIERS, supportsReadingTier } from "../intake/reading-tier.ts";
 import { readingPaceSchema, setReadingPace } from "../intake/reading-pace.ts";
 import { retimeIngest } from "../jobs/ingest.ts";
@@ -37,7 +38,9 @@ export function registerSourceAttentionRoutes(server: FastifyInstance, app: App)
   server.put("/api/range", async (req) => {
     const b = q(z.object({ kind: z.enum(["source", "memory", "page", "item"]), id: z.string().min(1).max(500), range: z.enum(["mine", "private"]) }), req.body);
     const { changeRange } = await import("../../shared/range.ts");
-    return changeRange(app, who(req), b.kind, b.id, b.range);
+    const change = await changeRange(app, who(req), b.kind, b.id, b.range);
+    if (b.kind === "source") (await import("../intake/capture-scope.ts")).rangeChosen(app, who(req), canonicalSourceId(app, b.id), b.range);
+    return change;
   });
 
   // How much a source matters (sources/attention.ts).

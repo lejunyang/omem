@@ -1,7 +1,7 @@
 <script setup lang="ts">
-import { computed, nextTick, onMounted, ref } from "vue";
-import { useRoute } from "vue-router";
+import { computed, onMounted, ref } from "vue";
 import { get, post, put } from "../../../api";
+import { hasCap, hasPerm, moduleOn } from "../../../lib/caps";
 import Skeleton from "../../../ui/Skeleton.vue";
 import UiCheckbox from "../../../ui/UiCheckbox.vue";
 import UiSelect from "../../../ui/UiSelect.vue";
@@ -10,20 +10,22 @@ import { confirmDialog } from "../../../lib/dialog";
 import { fmtTime, toast } from "../../../store";
 
 /**
- * “归到团队空间的文档” (src/context/sources/intake/member-moves.ts): what of mine is in a team space now,
- * why, and taking it back into my personal space.
+ * “归到团队空间的” (src/context/sources/intake/member-moves.ts), in 我的资料 → 已经收的: what of mine is in a team space now,
+ * who reads it there and why, and taking it back into my personal space. `host`: the owner's; whether his are filed, and
+ * the ones waiting for him, are set in 归档规则.
  */
-type Doc = { id: string; title: string; uri: string; space: string; spaceName: string; at: string; reason: string; pages: number; returnable: boolean; review?: "draft" | "personal" };
+const props = defineProps<{ host: boolean }>();
+type Doc = { id: string; title: string; uri: string; space: string; spaceName: string; access: string; at: string; reason: string; pages: number; returnable: boolean; review?: "draft" | "personal" };
 type Dir = { token: string; label: string };
 type Waiting = { id: string; title: string; uri: string; target: string; targetName: string; reason: string };
 type Prefs = { ask: boolean; skipDirs: Dir[]; dirs: Dir[]; waiting: Waiting[] };
 type Homing = { on: boolean; active: boolean; spaces: string[]; byAccess: boolean };
 const REVIEW = { draft: "草稿", personal: "个人内容" };
+const whoReads = (d: Doc) => (d.access === "lark-access" ? "飞书里有权限的人能看全文" : d.access === "restricted" ? "只有指定的人能看" : `能看“${d.spaceName}”的人都能看`);
+const archive = computed(() => moduleOn("intake") && hasCap("rules.view") && hasPerm("agents.manage"));
 type Page = { items: Doc[]; total: number; spaces: { id: string; name: string; n: number }[] };
 
 const SIZE = 30;
-const route = useRoute();
-const root = ref<HTMLElement | null>(null);
 const data = ref<Page | null>(null);
 const space = ref("");
 const offset = ref(0);
@@ -119,20 +121,14 @@ async function takeBack() {
   await load(0);
   busy.value = false;
 }
-onMounted(async () => {
-  await Promise.all([load(0), loadPrefs()]);
-  if (route.query.section !== "team-documents") return;
-  await nextTick();
-  root.value?.scrollIntoView({ block: "start" });
-});
+onMounted(() => Promise.all([load(0), props.host ? undefined : loadPrefs()]));
 </script>
 
 <template>
-  <section ref="root" class="team-docs stack">
-    <h2 class="section-title">归到团队空间的文档</h2>
-    <p class="muted small note">你的飞书文档里属于团队业务的，会归到团队空间，能读那个空间的人都能看。不想放过去的可以移回来。</p>
-    <Skeleton v-if="!prefs" :rows="2" />
-    <div v-else-if="homing" class="card pad stack tight">
+  <section class="team-docs stack">
+    <p class="muted small note">{{ host ? "从你的个人空间归到团队空间的，能看那个空间的人都能看。" : "你的飞书文档里属于团队业务的，和你设成“可以共享”的会话，会归到团队空间，能看那个空间的人都能看。" }}不想放过去的可以移回来，移回后只在你的个人空间。<template v-if="host && archive">自动归档的开关和等你定的，在<router-link to="/rules/archive">归档规则</router-link>。</template></p>
+    <Skeleton v-if="!host && !prefs" :rows="2" />
+    <div v-else-if="prefs && homing" class="card pad stack tight">
       <div class="row wrap set">
         <div class="stack tight grow">
           <span>团队的文档归入团队空间</span>
@@ -180,7 +176,7 @@ onMounted(async () => {
       </div>
     </div>
     <Skeleton v-if="!data" :rows="3" />
-    <div v-else-if="!data.total && !space" class="card pad muted small">还没有你的文档归到团队空间。有了之后会列在这里，每周一也会发一条汇总给你。</div>
+    <div v-else-if="!data.total && !space" class="card pad muted small">还没有你的东西归到团队空间。有了之后会列在这里{{ host ? "" : "，每周一也会发一条汇总给你" }}。</div>
     <template v-else>
       <div class="row wrap bar">
         <UiSelect :model-value="space" :options="spaceOptions" size="sm" width="min(100%, 240px)" aria-label="按空间筛" @update:model-value="(v) => filter(v as string)" />
@@ -195,7 +191,7 @@ onMounted(async () => {
           <div class="body">
             <router-link :to="`/sources/${d.id}`">{{ d.title }}</router-link>
             <span v-if="d.review" class="badge warn flag">可能不该在团队里：{{ REVIEW[d.review] }}</span>
-            <p class="small muted">现在在 {{ d.spaceName }} · {{ fmtTime(d.at) }}<template v-if="d.pages"> · {{ d.pages }} 个页面引用</template><template v-if="/^https?:/.test(d.uri)"> · <a :href="d.uri" target="_blank" rel="noopener noreferrer">打开原文</a></template></p>
+            <p class="small muted">现在在 {{ d.spaceName }} · {{ whoReads(d) }} · {{ fmtTime(d.at) }}<template v-if="d.pages"> · {{ d.pages }} 个页面引用</template><template v-if="/^https?:/.test(d.uri)"> · <a :href="d.uri" target="_blank" rel="noopener noreferrer">打开原文</a></template></p>
             <span v-if="!d.returnable" class="badge">{{ d.reason }}</span>
             <RichText v-else tag="p" class="small" :text="d.reason" />
           </div>
@@ -213,6 +209,8 @@ onMounted(async () => {
 
 <style scoped>
 .note { margin: 0; }
+.tight { gap: 2px; }
+.card.tight { gap: 8px; }
 .bar { gap: 8px; }
 .list { display: grid; min-width: 0; }
 .doc { display: flex; gap: 10px; align-items: flex-start; padding: 10px 0; min-width: 0; overflow-wrap: anywhere; }

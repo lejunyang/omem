@@ -13,7 +13,7 @@ import type { Execution } from "../../kernel/agent/execution.ts";
 import { roleNames, type RoleName } from "../../core/config.ts";
 import { findAgentSpec, readSkill, skillUsable } from "../../kernel/agent/prompt/specs.ts";
 import { getItem, isClosed } from "../../context/items/store.ts";
-import { hasRunner, runnerApproved, flowAppliesTo, readFlow, saveFlow } from "./definitions.ts";
+import { hasRunner, runnerApproved, flowAppliesTo, flowSpaces, parseFlow, readFlow, saveFlow } from "./definitions.ts";
 import { stageOfRun } from "./objects.ts";
 import { attachLedgers, ledgerOf, requireLedger, stageDriver } from "./ports/ledger-ports.ts";
 import { resetGateStreak, revokeGate } from "./gates.ts";
@@ -34,6 +34,11 @@ import { question, blockerCard } from "./engine/questions.ts";
 import { localStage, type StageItem, batchTask, prepareStage } from "./engine/execution.ts";
 import { roundNow, advance, advanceNow, reportStage, RECONCILED_DONE, loadItemListeners } from "./engine/advance.ts";
 import { flowView } from "./engine/view.ts";
+import { findSpace } from "../../core/spaces.ts";
+import { tierIdOf } from "../../context/items/tracking/classify.ts";
+import { requireFlowEdit } from "./team/access.ts";
+import { stagesFor } from "./team/stages.ts";
+import { noticeItem, refreshStartAsks } from "./team/start-asks.ts";
 import { contextActive } from "../../kernel/modules/context-state.ts";
 import { requireContextOpen } from "../../kernel/modules/context-classes.ts";
 
@@ -69,9 +74,13 @@ export async function startFlow(app: App, itemId: string, flowId: string | Inlin
     if (typeof flowId === "string" && inlineId(f.id)) throw new HttpError(400, "这个 id 留给一次性流程，请更换模板 id");
     if (isClosed(item.status)) throw new HttpError(409, "事项已结束");
     if (hasRunner(f) && !runnerApproved(app, f)) throw new HttpError(403, "含插件运行器的流程需要本人确认");
-    if (visibleSpaces && !flowAppliesTo(f, item)) throw new HttpError(400, "这个流程不适用于该事项");
+    if (visibleSpaces && !flowAppliesTo(app, f, item)) throw new HttpError(400, "这个流程不适用于该事项");
+    if (f.space && !flowSpaces(app, f)!.has(item.spaceId)) throw new HttpError(400, `这份流程归「${findSpace(app, f.space)?.name ?? f.space}」，只能用在它和它下面的仓库空间`);
+    // Stages for some tiers only: the item goes with the ones its tier has, the rest wait in `changes` (team/stages.ts).
+    const tiered = f.stages.some((s) => s.tiers);
+    const definition = tiered ? { ...f, stages: stagesFor(f.stages, tierIdOf(app, itemId)) } : f;
     // Everyone the flow names must be able to take this item's stages: an active person who can read it.
-    checkPeopleForItem(app, f.stages, item);
+    checkPeopleForItem(app, definition.stages, item);
     if (by.userId && item.userId !== by.userId) throw new HttpError(403, "只能开始自己的事项流程");
     if (itemFlow(app, itemId)?.endedAt === null) throw new HttpError(409, "事项已经在走一个流程");
     atomic(app, () => {
@@ -79,9 +88,9 @@ export async function startFlow(app: App, itemId: string, flowId: string | Inlin
       withdrawReconcileAsks(app, itemId);
       run(app.db, "delete from item_stages where item_id=?", itemId);
       const at = now();
-      run(app.db, `insert into item_flows(item_id,flow_id,definition,started_at,started_by,updated_at,round_started_at) values(?,?,?,?,?,?,?) on conflict(item_id) do update set flow_id=excluded.flow_id,definition=excluded.definition,started_at=excluded.started_at,ended_at=null,auto_streak=0,card=null,started_by=excluded.started_by,updated_at=excluded.updated_at,round=1,round_started_at=excluded.round_started_at,round_closed_at=null,next_round_at=null`, itemId, f.id, JSON.stringify(f), at, by.actor, at, at);
+      run(app.db, `insert into item_flows(item_id,flow_id,definition,started_at,started_by,updated_at,round_started_at,changes) values(?,?,?,?,?,?,?,?) on conflict(item_id) do update set flow_id=excluded.flow_id,definition=excluded.definition,changes=excluded.changes,started_at=excluded.started_at,ended_at=null,auto_streak=0,card=null,started_by=excluded.started_by,updated_at=excluded.updated_at,round=1,round_started_at=excluded.round_started_at,round_closed_at=null,next_round_at=null`, itemId, f.id, JSON.stringify(definition), at, by.actor, at, at, tiered ? JSON.stringify({ stages: f.stages, edits: [] }) : null);
     });
-    for (const d of f.stages) changeStage(app, itemId, d.id, "pending", {}, by, "加入流程");
+    for (const d of definition.stages) changeStage(app, itemId, d.id, "pending", {}, by, "加入流程");
     // The matter gets its 「关注」 (only reading) if it has none: its groups, one context, later replies.
     try { (await loadItemListeners()).flowStarted(app, itemId); } catch (e) { console.warn(`[omem] 没能给事项建关注：${(e as Error).message}`); }
     const started = itemFlow(app, itemId)!;
@@ -188,15 +197,19 @@ registerAskHandler("flow-plugin-gate", async (app, ask, ctx) => {
 }, (app, ctx, answer) => serial(app, String(ctx.itemId), answer));
 
 registerAskHandler("flow-save", async (app, ask, ctx) => {
-  if (ask.userId !== "owner" || ask.answeredBy !== "owner" || ask.choice !== 0) return;
-  saveFlow(app, String(ctx.raw), "owner", true);
-}, (_app, ask, _ctx, by) => {
-  if (ask.userId !== "owner" || by !== "owner") throw new HttpError(403, "流程定义只能由主人确认启用");
+  if (ask.answeredBy !== ask.userId || ask.choice !== 0) return;
+  saveFlow(app, String(ctx.raw), ask.userId, true, typeof ctx.by === "string" ? ctx.by : ask.userId);
+}, (app, ask, ctx, by, answer) => {
+  if (ask.userId !== by) throw new HttpError(403, "流程定义只能由主人、或管它那个空间的人确认启用");
+  if (answer.choice !== 0) return;
+  const f = parseFlow(String(ctx.raw), false);
+  requireFlowEdit(app, by, f.id, f);
 });
 
 export async function flowReminders(app: App, at = new Date()) {
   if (!contextActive("flows")) return;
   attachFlows(app);
+  await refreshStartAsks(app);
   for (const { item_id: id } of all<{ item_id: string }>(app.db, "select item_id from item_flows where ended_at is null")) await serial(app, id, async () => {
     // Recover terminal runs missed during downtime, then remind only the still-waiting stages.
     await advanceNow(app, id, "例行检查", at);
@@ -231,6 +244,7 @@ export function attachFlows(app: App) {
   const listener = (e: AppEvent) => {
     if (!contextActive("flows")) return;
     if (e.type === "changed" && e.entity === "item") {
+      noticeItem(app, e.id);
       const f = itemFlow(app, e.id);
       if (f && !f.endedAt && isClosed(getItem(app, e.id).status)) void advance(app, e.id, "事项关闭").catch((err) => console.warn(`[omem] 事项关闭时结束流程失败：${(err as Error).message}`));
       return;

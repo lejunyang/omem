@@ -1,3 +1,4 @@
+import { coverBlocked } from "../identity/capture/blocks.ts";
 import { cpSync, existsSync, mkdtempSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { DatabaseSync, SQLInputValue } from "node:sqlite";
@@ -26,6 +27,9 @@ const corePullTables: Table[] = [
   { name: "item_chat_follow", key: ["item_id", "chat_id"], newer: "updated_at",
     local: ["empty_batches", "last_batch", "checked_at", "clues", "evidence"] },
   { name: "flow_objects", key: ["id"], newer: "updated_at" },
+  // 需求的提醒和“不对”（items/tracking/signals/）：现在有效的以后算的为准，反馈只加。
+  { name: "item_signals", key: ["item_id"], newer: "updated_at" },
+  { name: "signal_feedback", key: ["id"] },
   { name: "item_flows", key: ["item_id"], newer: "updated_at" },
   { name: "flow_gate_grants", key: ["flow_id", "stage_id", "user_id"], newer: "updated_at" },
   { name: "item_stages", key: ["item_id", "stage_id"], newer: "updated_at" },
@@ -51,6 +55,9 @@ const corePullTables: Table[] = [
   { name: "handled_messages", key: ["channel", "message_id"] },
   { name: "chat_settings", key: ["channel", "chat_id"], newer: "sync_updated_at" },
   { name: "shadow_writes", key: ["id"] },
+  // What each person said about their own captured chats and documents (kernel/identity/capture/rules.ts); one taken back or deleted keeps its row.
+  { name: "capture_settings", key: ["user_id", "channel", "target_kind", "target"], newer: "updated_at" },
+  { name: "capture_rules", key: ["id"], newer: "updated_at" },
   { name: "profile_proposals", key: ["id"], newer: "sync_updated_at" },
   // New proposal records travel; pending asks are localized by pull.ts, never reusable on this device.
   { name: "proposals", key: ["kind", "id"], newer: "updated_at" },
@@ -364,6 +371,8 @@ export function prepareData(local: DatabaseSync, databasePath: string, paths: Ma
     for (const s of all<Source>(remote, "select * from sources")) {
       const have = find(s.id, s.space_id, s.uri);
       prepared.ids.set(s.id, have?.id ?? s.id);
+      // Single messages deleted here on purpose do not come back with their copy of the chat.
+      if (s.kind === "chat" && !s.deleted_at) s.text = coverBlocked({ db: local }, s.space_id, s.text);
       if (have && !have.deleted_at && !s.deleted_at && (s.kind === "chat" || s.kind === "conversation")) {
         const remoteId = s.id;
         const merged = joinChat(have.text, s.text);

@@ -9,6 +9,7 @@ import type { App } from "../../../../core/app.ts";
 import { one } from "../../../../core/db.ts";
 import { importCapturedFile, keepOriginal, needsDocumentConversion } from "../../../../context/sources/import.ts";
 import type { Inbound } from "./messages.ts";
+import type { keptOf } from "./group-capture.ts";
 
 export function botResources(app: App, client: any, { cfg, groupName, groupSpace, botOpenId, extra, kept }: {
   cfg: { defaultSpace: string };
@@ -17,7 +18,7 @@ export function botResources(app: App, client: any, { cfg, groupName, groupSpace
   botOpenId: string | null;
   extra: { id: string } | null;
   /** What is kept of a group's message (group-capture.ts). */
-  kept: (m: Inbound) => { store: boolean; ingest: boolean };
+  kept: (m: Inbound) => ReturnType<typeof keptOf>;
 }) {
   /**
    * Images and files sent to the bot (or in its groups) become sources; the ingest role reads them. In a
@@ -30,7 +31,7 @@ export function botResources(app: App, client: any, { cfg, groupName, groupSpace
     const c = inline ? {} : (JSON.parse(msg.content || "{}") as { image_key?: string; file_key?: string; file_name?: string });
     const key = inline ?? c.file_key ?? c.image_key;
     if (!key || larkMaterialRecalled(app, m.chatId, m.messageId)) return;
-    const { store, ingest } = m.chatType === "group" ? kept(m) : { store: true, ingest: true };
+    const { store, ingest, capture } = m.chatType === "group" ? kept(m) : { store: true, ingest: true };
     if (!store) return;
     if (m.chatType === "group" && one(app.db, "select 1 from lark_messages m,json_each(m.resources) r where m.chat_id=? and m.message_id=? and r.key=?", m.chatId, m.messageId, key)) return;
     const dir = await mkdtemp(join(tmpdir(), "omem-lark-"));
@@ -41,13 +42,13 @@ export function botResources(app: App, client: any, { cfg, groupName, groupSpace
       const res = await client.im.messageResource.get({ path: { message_id: msg.message_id, file_key: key }, params: { type: type === "image" ? "image" : "file" } });
       await res.writeFile(file);
       if (larkMaterialRecalled(app, m.chatId, m.messageId)) return;
-      const spaceId = m.chatType === "group" ? groupSpace(m.chatId) : cfg.defaultSpace;
+      const place = capture?.place() ?? { spaceId: m.chatType === "group" ? groupSpace(m.chatId) : cfg.defaultSpace }, { spaceId } = place;
       const stored = keepOriginal(app, file);
       const converts = m.chatType === "group" && needsDocumentConversion(file), deferred = converts && ingest;
       const r = converts ? null : await importCapturedFile(app, spaceId, file, inline ? `lark:${m.chatId}/${msg.message_id}/${key}/${key}` : `lark:${m.chatId}/${name}`);
       if (larkMaterialRecalled(app, m.chatId, m.messageId)) return;
       if (m.chatType === "group") {
-        persistChatMessages(app, { chatId: m.chatId, spaceId, name: groupName(m.chatId), chat: groupForm(app, m.chatId), messages: [{ message_id: m.messageId, chat_id: m.chatId, msg_type: m.type ?? "file", content: m.text, raw_content: m.raw, create_time: m.createTime, thread_id: m.topicId, parent_id: m.parentId, root_id: m.rootId, sender: { id: m.senderId, name: m.senderName, sender_type: m.fromApp ? "app" : "user" } }], resources: new Map([[m.messageId, { [key]: { type, sourceId: r?.id, file: stored, name, ...(deferred ? { parse: { status: "pending" as const } } : {}) } }]]) });
+        persistChatMessages(app, { chatId: m.chatId, ...place, name: groupName(m.chatId), chat: groupForm(app, m.chatId), messages: [{ message_id: m.messageId, chat_id: m.chatId, msg_type: m.type ?? "file", content: m.text, raw_content: m.raw, create_time: m.createTime, thread_id: m.topicId, parent_id: m.parentId, root_id: m.rootId, sender: { id: m.senderId, name: m.senderName, sender_type: m.fromApp ? "app" : "user" } }], resources: new Map([[m.messageId, { [key]: { type, sourceId: r?.id, file: stored, name, ...(deferred ? { parse: { status: "pending" as const } } : {}) } }]]), scope: capture?.said, keeps: capture?.keeps });
       }
       if (ingest && r && r.status !== "unchanged") scheduleIngest(app, spaceId, [r.id], `飞书${m.chatType === "group" ? "群" : "私聊"}附件`);
     } finally {
