@@ -5,7 +5,8 @@
 export type BoardColumn = { name: string; stages: string[] };
 export type KnownStage = { id: string; label: string; group: string | null; kind: string; kindLabel: string; workflow: string | null; column: string; count: number };
 type People = Record<string, Record<string, string>>;
-type Join = { enabled: boolean; perDay: number };
+/** `asOwner`：能不能用主人的身份拉，只有他自己能改。 */
+type Join = { enabled: boolean; perDay: number; asOwner: boolean };
 type Block = { columns?: BoardColumn[]; people?: People; report?: { chatId: string | null }; join?: Join };
 type SourceState = { provider: string; target: string; readBy: string; enabled: boolean };
 export type Change = { id: number; at: string; by: { id: string; name: string }; undoable: boolean } & (
@@ -86,7 +87,8 @@ function peopleText(before: People, after: People, n: Names) {
   return `人的对应：${[...set, ...[...old.keys()].filter(key => !now.has(key)).map(key => `${account(key)} 不再指定`)].join("；")}`;
 }
 function joinChange(before: Join | undefined, after: Join) {
-  const parts = [before?.enabled !== after.enabled && (after.enabled ? "打开自动进需求群" : "关掉自动进需求群"), before && before.perDay !== after.perDay && `每天最多进 ${after.perDay} 个群`];
+  const parts = [before?.enabled !== after.enabled && (after.enabled ? "打开自动进需求群" : "关掉自动进需求群"), before && before.perDay !== after.perDay && `每天最多进 ${after.perDay} 个群`,
+    !!before?.asOwner !== after.asOwner && (after.asOwner ? "允许用主人的身份拉机器人" : "不再用主人的身份拉机器人")];
   return parts.filter(Boolean).join("，");
 }
 export const joinText = (j: Joined) => ({ joined: "进去了", pending: "等群管理员批准", failed: `没进去：${j.error}` })[j.result];

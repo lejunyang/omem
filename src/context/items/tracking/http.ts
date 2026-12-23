@@ -4,6 +4,7 @@ import { q } from "../../../kernel/http/request.ts";
 import { syncTeamTarget } from "../providers.ts";
 import { getItem } from "../store.ts";
 import { trackingChanges } from "./changes.ts";
+import { ownerConsent } from "./groups/asks.ts";
 import { noteRequirements, requirementsIn } from "./groups/find.ts";
 import { createGroup, itemGroups, recentJoins } from "./groups/view.ts";
 import { trackingOverview } from "./overview.ts";
@@ -33,7 +34,9 @@ export function registerTrackingRoutes(server: FastifyInstance, app: App, who: (
   server.put("/api/tracking/:space", async req => {
     const id = space(req), patch = q(trackingPatch, req.body), chatId = patch.report?.chatId;
     if (chatId && chatId !== trackingOf(app, id).report.chatId) await requireReportChat(app, id, who(req), chatId);
+    const before = trackingOf(app, id).join;
     saveTracking(app, id, who(req), patch);
+    if (patch.join) ownerConsent(app, id, who(req), before, patch.join);
     if (patch.people) assignOwners(app, id);
     // 刚打开就去看一遍，不等到第二天。
     if (patch.join?.enabled) noteRequirements(app, requirementsIn(app, id).map(i => i.id));

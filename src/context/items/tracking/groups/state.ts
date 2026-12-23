@@ -7,8 +7,11 @@ import type { Found } from "./find.ts";
 /** 一个群走到哪一步，每个群一条，存在 kv；拉了几次、用谁的身份、成没成在审计里。被移出过在会话设置的 botRemovedAt。 */
 export type Trace = {
   space: string; items: string[]; name: string | null; at: string;
-  /** `pending` 等群管理员批准；`external` 有外部人员，问了本人；`asked` 发了卡片请人拉；`nobody` 没有人能拉；`limit` 今天的次数用完了。 */
-  state: "joined" | "pending" | "external" | "asked" | "nobody" | "failed" | "limit";
+  /**
+   * `pending` 等群管理员批准；`external` 有外部人员，问了本人；`asked` 发了卡片请人拉；`later` 今天已经给他发过一张，改天再请；
+   * `nobody` 没有人能拉；`limit` 今天的次数用完了。
+   */
+  state: "joined" | "pending" | "external" | "asked" | "later" | "nobody" | "failed" | "limit";
   /** 用谁的身份拉的，或者在问谁。 */
   who?: string;
   error?: string;

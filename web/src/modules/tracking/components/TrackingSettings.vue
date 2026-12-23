@@ -75,7 +75,7 @@ async function pull(s: Source) {
       <p v-if="chatError" class="err" role="alert">没取到机器人在哪些群：{{ chatError }} <button class="btn ghost sm" @click="loadChats">重试</button></p>
       <template v-else-if="chats">
         <ReportChat :chats="chats" :owner="state.me?.role === 'owner'" :busy="busy" :save="chatId => send('', { report: { chatId } })" />
-        <JoinSettings :settings="settings" :owner="ownerWord(state.me)" :busy="busy" :save="join => send('', { join })" />
+        <JoinSettings :settings="settings" :owner="ownerWord(state.me)" :mine="state.me?.role === 'owner'" :busy="busy" :save="join => send('', { join })" />
       </template>
       <ChangeHistory :changes="settings.changes" :names="names" :busy="busy" @undo="undo" />
     </template>

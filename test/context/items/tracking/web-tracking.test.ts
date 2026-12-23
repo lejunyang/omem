@@ -73,8 +73,10 @@ describe("最近的修改", () => {
     expect(settings({ columns: [{ name: "甲", stages: [] }, { name: "乙", stages: [] }] }, { columns: [{ name: "乙", stages: [] }, { name: "甲", stages: [] }] })).toBe("看板：调了先后");
     expect(settings({ people: { demo: { a: "lin" } } }, { people: { demo: { b: "lead" } } })).toBe("人的对应：b 是小周；a 不再指定");
     expect(settings({ report: { chatId: null } }, { report: { chatId: "oc_1" } })).toBe("推送到“项目 A 需求群”");
-    expect(settings({ join: { enabled: false, perDay: 10 } }, { join: { enabled: true, perDay: 10 } })).toBe("打开自动进需求群");
-    expect(settings({ join: { enabled: true, perDay: 10 } }, { join: { enabled: true, perDay: 5 } })).toBe("每天最多进 5 个群");
+    const join = { enabled: false, perDay: 10, asOwner: false };
+    expect(settings({ join }, { join: { ...join, enabled: true } })).toBe("打开自动进需求群");
+    expect(settings({ join }, { join: { ...join, perDay: 5 } })).toBe("每天最多进 5 个群");
+    expect(settings({ join }, { join: { enabled: true, perDay: 10, asOwner: true } })).toBe("打开自动进需求群，允许用主人的身份拉机器人");
   });
   it("来源的撤回：改回之前的样子，新加的停用", () => {
     const after = { provider: "demo:stories", target: "shop", readBy: "lead", enabled: true };

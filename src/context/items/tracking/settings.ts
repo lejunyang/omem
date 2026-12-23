@@ -2,23 +2,24 @@ import type { App } from "../../../core/app.ts";
 import { findSpace, getSpace, updateSpace } from "../../../core/spaces.ts";
 import { findUser } from "../../../core/users.ts";
 import { HttpError, sameJson } from "../../../core/util.ts";
-import { audit } from "../../../kernel/identity/permissions.ts";
-import { normalizeTracking, trackingDefaults, type Tracking } from "./schema.ts";
+import { audit, isOwner } from "../../../kernel/identity/permissions.ts";
+import { fillTracking, normalizeTracking, type Tracking, type TrackingPatch } from "./schema.ts";
 
 /**
  * 团队跟踪设置（docs/v2/loops/team-tracking.md 第 7 节），空间设置的 `tracking` 一块：看板分几列、外部账号是哪位成员、推送到哪个群、自动进需求群。
  * 来源订阅带着游标和错误，存在 item_provider_targets。
  */
 export function trackingOf(app: App, spaceId: string): Tracking {
-  return { ...trackingDefaults(), ...findSpace(app, spaceId)?.settings.tracking as Partial<Tracking> | undefined };
+  return fillTracking(findSpace(app, spaceId)?.settings.tracking as TrackingPatch | undefined ?? {});
 }
 
-/** 改设置，只动给出的几块；审计里留改动前后的样子。 */
-export function saveTracking(app: App, spaceId: string, by: string, patch: Partial<Tracking>) {
+/** 改设置，只动给出的几块；审计里留改动前后的样子。能不能用实例主人的身份拉机器人，只有他自己能改。 */
+export function saveTracking(app: App, spaceId: string, by: string, patch: TrackingPatch) {
   const before = trackingOf(app, spaceId);
   for (const id of new Set(Object.values(patch.people ?? {}).flatMap(accounts => Object.values(accounts))))
     if (!findUser(app, id)) throw new HttpError(400, `没有这位成员：${id}`);
-  const after = normalizeTracking({ ...before, ...patch });
+  const after = normalizeTracking({ ...before, ...patch, join: { ...before.join, ...patch.join } });
+  if (after.join.asOwner !== before.join.asOwner && !isOwner(app, by)) throw new HttpError(403, "能不能用主人的身份拉机器人，只有主人自己能改");
   const keys = (["columns", "people", "report", "join"] as const).filter(k => !sameJson(before[k], after[k]));
   if (!keys.length) return before;
   updateSpace(app, spaceId, { settings: { ...getSpace(app, spaceId).settings, tracking: after } });
