@@ -13,7 +13,7 @@ const root = fileURLToPath(new URL("../../", import.meta.url));
 const cli = join(root, "src", "cli.ts");
 const fixtureAgent = fileURLToPath(new URL("./context-acceptance-agent.ts", import.meta.url));
 const contract = {
-  "personal-notes": { modules: ["memory", "wiki"], absent: ["flows", "rules", "coding", "intake", "mentions", "metrics"], kinds: ["sources", "search", "asks", "pages", "memory"], schedules: [] },
+  "personal-notes": { modules: ["memory", "wiki"], absent: ["flows", "rules", "coding", "intake", "mentions", "metrics"], kinds: ["sources", "search", "asks", "answers", "pages", "memory"], schedules: [] },
   "team-development": { modules: ["memory", "wiki", "flows", "coding", "rules", "intake", "supervise"], absent: ["metrics", "mentions", "studies"], kinds: ["sources", "pages", "memory", "flows", "requirements", "repo-lessons"], schedules: ["wiki-coverage", "wiki-resolve", "memory-review", "memory-organize", "work-state", "item-sweep", "heartbeat", "repo-sync"] },
   "on-call": { modules: ["memory", "wiki", "rules", "intake", "mentions", "situations", "supervise", "metrics"], absent: ["flows", "coding", "studies"], kinds: ["sources", "pages", "memory", "cases", "items", "metrics"], schedules: ["heartbeat", "item-sweep", "memory-review", "wiki-resolve", "work-state"] },
 };

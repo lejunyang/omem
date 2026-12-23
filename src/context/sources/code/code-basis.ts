@@ -65,12 +65,13 @@ async function codeBasis(caller: Caller, spaceId: string): Promise<string | null
   return latest ? `最新代码（${at}）` : `${at} 的代码`;
 }
 
-/** codeVersion with the basis sentence after it. */
+/** codeVersion with how an answer names it: here rather than in the standing instructions, so only a run that read code is told. */
 export async function codeOrigin(caller: Caller, spaceId: string) {
   const version = codeVersion(caller.app, spaceId);
   if (!version) return null;
   const basis = await codeBasis(caller, spaceId);
-  return basis ? `${version}；依据写法：${basis}` : version;
+  if (!basis) return version;
+  return `${version}；依据写法：回答末尾单独一行“依据：${basis}”，${basis.startsWith("分支 ") ? "正文说明是这个分支的代码，可能和线上不同" : "正文不写分支"}，提交号问到才给`;
 }
 
 /** The provenance lines for the code spaces among `spaceIds` (search results), one per space. */
