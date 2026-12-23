@@ -108,6 +108,8 @@ export const ROUTE_RULES: Record<string, RouteRule> = {
   "GET /api/me/team-documents/settings": "self",
   "PUT /api/me/team-documents/settings": "self",
   "POST /api/me/team-documents/decide": "self",
+  // Edit rights where the material is (and, but for what goes back to its person, where it came from): the handler checks both.
+  "POST /api/archive/homing/return": "self",
   "GET /api/me/agent-accounts": "self",
   "PUT /api/me/agent-accounts/settings": "self",
   "POST /api/me/agent-accounts/:backend/login": "self",
@@ -283,7 +285,7 @@ export const ROUTE_RULES: Record<string, RouteRule> = {
       "GET /api/notify-ignore-rules", "POST /api/notify-ignore-rules/delete",
       "GET /api/archive-rules", "GET /api/archive-options", "POST /api/archive-rules", "PUT /api/archive-rules/order", "PUT /api/archive-rules/:id", "DELETE /api/archive-rules/:id", "POST /api/archive-rules/draft",
       "POST /api/archive/preview", "POST /api/archive/apply", "POST /api/archive/classify",
-      "GET /api/archive/homing", "POST /api/archive/homing/return", "POST /api/archive/homing/assign", "POST /api/archive/homing/sweep",
+      "GET /api/archive/homing", "POST /api/archive/homing/assign", "POST /api/archive/homing/sweep",
       "GET /api/attention-rules", "PUT /api/attention-rules/:id", "DELETE /api/attention-rules/:id", "POST /api/attention-rules/apply",
     ].map((r) => [r, AGENTS]),
   ),

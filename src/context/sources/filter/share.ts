@@ -66,7 +66,7 @@ export async function fileSource(app: App, id: string, target: string, reason: s
   if (!owner || nothingOn(app) || !isTeam(app, target)) return move();
   const at = passage(app, s, { moment: "share", userId: owner, spaceId: target, team: true }), does = at && sharing(app, at);
   if (!at || !does) return move();
-  movable(app, id, target, expectedHash);
+  movable(app, id, target, expectedHash, does.splits);
   const seen = await look(app, s, at);
   const stay = (why: string, verdict: string | null) => {
     run(app.db, "update source_routes set mode = 'fallback', reason = ?, decision_hash = ?, pending = 0, verdict = ?, suggested = ? where source_id = ?", why, s.hash, verdict, JSON.stringify(verdict ? [target] : []), id);
@@ -254,7 +254,7 @@ export async function catchUpAll(app: App, afresh = false): Promise<string[]> {
   for (const m of missing(app)) await each(m.original, async () => {
     const s = getSource(app, m.original), like = sourceRoute(app, m.like)!;
     const at = passage(app, s, { moment: "share", userId: personalSpaceOwner(app, s.spaceId), spaceId: m.target, team: true })!;
-    movable(app, s.id, m.target);
+    movable(app, s.id, m.target, undefined, true);
     const copy = makeCopy(app, s, m.target, await look(app, s, at), { reason: like.reason, mode: like.mode, ruleId: like.rule_id, detail: {} });
     done.push(copy.id);
     return false;

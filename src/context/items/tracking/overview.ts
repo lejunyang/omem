@@ -23,7 +23,7 @@ import { signalViewer, type SignalView } from "./signals/store.ts";
  * 按团队分的列归类。只摆事实，不判断正常不正常；提醒是插件和团队给的，这里照样带上。刚结束的留一周，看得到上线了什么。
  *
  * 谁看得到什么都在这里定：团队订阅带来的单子，进得去空间的人都看得到外部单子本身（登录就是为团队借的）；
- * 事项里的东西（事项页、挂上的别的对象）和不是团队订阅来的事项，要对它有“看事项”。
+ * 事项里的东西（事项页、挂上的别的对象）和不是团队订阅来的事项，要对它有“看别人的事项”。
  */
 const ENDED_MS = 7 * 86_400_000;
 
@@ -52,7 +52,7 @@ export type ObjectLine = {
   unreadable: { since: string; error: string } | null;
 };
 export type OverviewRow = {
-  /** `canOpen` 为假：读者没有“看事项”，标题用外部单子的，事项自己的几样都空着，也不能链到事项页。 */
+  /** `canOpen` 为假：读者没有“看别人的事项”，标题用外部单子的，事项自己的几样都空着，也不能链到事项页。 */
   item: { id: string; title: string; canOpen: boolean; status: string | null; dueAt: string | null; parentId: string | null };
   /** 团队订阅来的是单子上的负责人对应到的成员，没写或没对应上为 null；别的事项是事项归谁。 */
   owner: { id: string; name: string } | null;

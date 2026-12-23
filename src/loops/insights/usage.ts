@@ -39,14 +39,14 @@ export function usageStats(app: App, viewer: string, input: z.input<typeof usage
   // Per-member rows need the full grant; the team grant sees the same totals without them.
   const canViewMembers = !!access.source("insights.all.view");
   const canViewAll = canViewMembers || !!access.source("insights.team.view");
-  if (opts.scope === "all" && !canViewAll) throw new HttpError(403, "没有查看全员运行统计的权限，可请管理员在角色或成员权限中开启");
+  if (opts.scope === "all" && !canViewAll) throw new HttpError(403, "没有“看每个成员的用量”或“看团队总用量”，可以请主人在 设置 → 成员 里打开");
   const { from, to, days, start, end } = normalizeFilters(app, opts);
   const allMembers = opts.scope === "all";
   if (opts.space && (!can(app, viewer, "space.read", opts.space) || !findSpace(app, opts.space))) throw new HttpError(403, "没有这个空间的阅读权限");
   let role: ReturnType<typeof listRoles>[number] | undefined;
   if (opts.role) {
     if (!allMembers) throw new HttpError(400, "仅全员统计可以按成员当前角色筛选");
-    if (!canViewMembers) throw new HttpError(403, "按角色筛选需要查看全员运行统计的权限");
+    if (!canViewMembers) throw new HttpError(403, "按角色筛选要有“看每个成员的用量”");
     const matches = listRoles(app, "global").filter(r => r.id === opts.role || r.name === opts.role);
     if (matches.length !== 1) throw new HttpError(400, "请指定唯一的现有全局角色名称或 ID");
     role = matches[0];

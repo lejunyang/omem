@@ -7,9 +7,10 @@ import { del, get, post, put } from "../../../api";
 import McpServices from "../components/McpServices.vue";
 import AiDefaults from "../components/AiDefaults.vue";
 import AgentAiScope from "../components/AgentAiScope.vue";
-import { aiOld, aiPolicy, aiText, effectiveGroups, loadAiOld, loadAiPolicy, refText, scopeReason, selectorText } from "../lib/ai-policy";
+import { aiOld, aiPolicy, aiText, effectiveGroups, loadAiOld, loadAiPolicy, ruleSummary, scopeReason } from "../lib/ai-policy";
 import VirtualList from "../../../ui/VirtualList.vue";
 import ChipPicker from "../../../ui/ChipPicker.vue";
+import HelpTip from "../../../ui/HelpTip.vue";
 import Icon from "../../../ui/Icon.vue";
 import ReviewSettings from "../../coding/components/ReviewSettings.vue";
 import FeedbackStats from "../../improve/components/FeedbackStats.vue";
@@ -119,12 +120,11 @@ const roleScope = computed(() => {
   if (!id) return null;
   const c = view.classes[id], rule = view.policy.classes[id];
   const groups = effectiveGroups(view.groups, aiOld.data?.tiers, aiOld.data?.candidates);
-  const scope = rule?.use.length ? rule.use.map((r) => refText(r, groups, view.backends)).join(" → ") : "全部 AI";
   const deny = [...view.policy.deny.map((selector) => ({ selector, rule: "所有类别都" })), ...(rule?.deny ?? []).map((selector) => ({ selector, rule: c.name }))];
-  const out = deny.map((d) => selectorText(d.selector, view.backends));
+  const summary = ruleSummary(rule?.use ?? [], deny.map((d) => d.selector), groups, view.backends);
   const pick = { profile: roleAi.value.agent || options.value.globalDefaultBackend, ...(roleAi.value.model ? { model: roleAi.value.model } : {}), ...(roleAi.value.effort ? { effort: roleAi.value.effort } : {}) };
   const why = pick.profile ? scopeReason(pick, { name: c.name, use: rule?.use ?? [], deny }, groups, view.backends, options.value.backends) : undefined;
-  return { line: `算“${c.name}”：能用 ${scope}${out.length ? `，不用 ${out.join("、")}` : ""}`, conflict: why ? `${aiText(pick, view.backends)}：${why}，运行时跳过它，换用范围里的` : "" };
+  return { line: `这个角色的运行算“${c.name}”：${summary.line}`, detail: summary.detail, conflict: why ? `${aiText(pick, view.backends)}：${why}，运行时跳过它，换用范围里的` : "" };
 });
 const roleAiDirty = ref(false);
 function updateRoleAi(v: { agent?: string; model?: string; effort?: string }) {
@@ -646,7 +646,7 @@ async function takeBack() {
           <p class="muted small">这个角色平时用的 AI。助手为某个任务临时换用时不改这里。</p>
           <p v-if="roleDetail.notice" class="small role-notice">{{ roleDetail.notice }}</p>
           <AiDefaults :model-value="roleAi" :backends="options.backends" :unavailable-backends="options.unavailableBackends" :default-backend="options.globalDefaultBackend" @update:model-value="updateRoleAi" />
-          <p v-if="roleScope" class="small muted">这个角色的运行{{ roleScope.line }}。<RouterLink :to="{ path: '/settings', query: { tab: 'agents', section: 'rules', card: 'ai-rules' } }">改类别规则</RouterLink></p>
+          <p v-if="roleScope" class="small muted role-scope"><HelpTip :text="roleScope.detail">{{ roleScope.line }}</HelpTip><RouterLink :to="{ path: '/settings', query: { tab: 'agents', section: 'rules', card: 'ai-rules' } }">改类别规则</RouterLink></p>
           <p v-if="roleScope?.conflict" class="small warn-text">{{ roleScope.conflict }}</p>
           <div v-if="!['guest', 'gatekeeper'].includes(roleName!)" class="field">
             <UiCheckbox :model-value="!!roleDetail.role.overlay?.fullAccess" switch @change="setRoleFullAccess">完全访问：命令不进沙箱、不经审批</UiCheckbox>

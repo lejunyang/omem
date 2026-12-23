@@ -5,7 +5,7 @@ import type { App } from "../../../core/app.ts";
 import { run } from "../../../core/db.ts";
 import { getSpace } from "../../../core/spaces.ts";
 import { HttpError } from "../../../core/util.ts";
-import { requirePerm } from "../../../kernel/identity/permissions.ts";
+import { can, requirePerm } from "../../../kernel/identity/permissions.ts";
 import { sourceVisible } from "../../../kernel/identity/visibility.ts";
 import { requireOpenClass } from "../../../kernel/modules/context-classes.ts";
 import { getSource } from "../store.ts";
@@ -61,12 +61,16 @@ export function registerArchiveRoutes(server: FastifyInstance, app: App) {
   server.get("/api/archive/homing", async req => {
     const seen = (id: string) => sourceVisible(app, who(req), id) === true;
     const o = (await import("../intake/homing.ts")).homingOverview(app);
-    return { ...o, moved: o.moved.filter(m => seen(m.sourceId)), undecided: o.undecided.filter(u => seen(u.id)) };
+    return { ...o, moved: o.moved.filter(m => seen(m.sourceId)), brought: o.brought.filter(b => seen(b.sourceId)), undecided: o.undecided.filter(u => seen(u.id)) };
   });
   server.post("/api/archive/homing/return", async req => {
     const b = q(z.object({ id: z.string() }), req.body);
-    const { lastMove, returnSource } = await import("../intake/homing.ts");
-    for (const space of [getSource(app, b.id).spaceId, lastMove(app, b.id)?.from_space]) requirePerm(app, who(req), "sources.edit", space);
+    const { broughtHere, giveBack, lastMove, returnSource } = await import("../intake/homing.ts");
+    requirePerm(app, who(req), "sources.edit", getSource(app, b.id).spaceId);
+    const brought = broughtHere(app, b.id);
+    if (brought) return giveBack(app, brought, who(req));
+    const last = lastMove(app, b.id);
+    if (last) requirePerm(app, who(req), "sources.edit", last.from_space);
     return returnSource(app, b.id);
   });
   server.post("/api/archive/homing/assign", async req => {
@@ -84,9 +88,11 @@ export function registerArchiveRoutes(server: FastifyInstance, app: App) {
   server.post("/api/spaces/:id/citation-reach/recheck", async req => (await import("../links/reach.ts")).queueUnreachable(app, (req.params as { id: string }).id, who(req)));
   server.get("/api/sources/:id/archive", async req => {
     const id = (req.params as { id: string }).id;
-    getSource(app, id);
+    const { spaceId } = getSource(app, id);
     const { sourceRoute, archiveHistory } = await import("../intake/archive.ts");
-    return { route: sourceRoute(app, id), history: archiveHistory(app, id) };
+    const { broughtHere } = await import("../intake/homing.ts");
+    // `from`: whose it was, for someone who may give it back.
+    return { route: sourceRoute(app, id), history: archiveHistory(app, id), from: can(app, who(req), "sources.edit", spaceId) ? broughtHere(app, id)?.person ?? null : null };
   });
   server.post("/api/sources/:id/move", async req => {
     const b = q(z.object({ space: z.string(), hash: z.string(), reason: z.string().min(1).max(500), path: z.string().min(1).max(200).optional() }), req.body);

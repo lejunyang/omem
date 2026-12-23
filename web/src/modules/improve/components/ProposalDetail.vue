@@ -134,6 +134,7 @@ const results = computed(() => (p.value?.resultRefs ?? []).map((r) => {
   if (kind === "page") return { text: `Wiki 页 ${id.split("/").slice(1).join("/")}`, to: `/wiki/${id}` };
   if (kind === "item") return { text: "事项", to: `/items/${id}` };
   if (kind === "src" || kind === "mem") return { text: "", cite: `[${kind === "src" ? "材料" : "记忆"}](${r})` };
+  if (kind === "flow") return { text: "改好的流程", to: `/flows?flow=${encodeURIComponent(id)}` };
   if (kind === "skill") return { text: `技能 ${id}`, to: "" };
   // Whoever agreed carried it out: the receipt and taking it back are theirs.
   if (kind === "erasure") return p.value?.decided?.by === me.value ? { text: "这次删除的回执，还能反悔时在那里反悔", to: `/account?section=mine&tab=log&erasure=${encodeURIComponent(id)}` } : { text: "已经删掉了", to: "" };

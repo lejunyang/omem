@@ -7,18 +7,21 @@ import UiCheckbox from "../../../ui/UiCheckbox.vue";
 import UiSelect from "../../../ui/UiSelect.vue";
 import { confirmDialog } from "../../../lib/dialog";
 import { fmtTime, state, toast } from "../../../store";
+import GiveBack from "../../sources/components/GiveBack.vue";
 
 /**
  * “从个人空间归位” on the archive rules page (src/context/sources/intake/homing.ts, docs/v2/loops/archive-routing.md):
  * what was moved out of the owner's personal space automatically and on what grounds (each can be
- * moved back and then stays), what the archivist could not decide (filed here in batches), and which
+ * moved back and then stays), what was brought into it out of someone else's the same way (given back
+ * to them), what the archivist could not decide (filed here in batches), and which
  * citations of a space's pages its readers cannot open.
  */
 type Moved = { moveId: number; sourceId: string; title: string; kind: string; from: string; to: string; now: string; reason: string; mode: string | null; at: string; returnable: boolean; detail?: { judgedIn?: string } };
+type Brought = { sourceId: string; title: string; person: string; at: string; reason: string };
 type Undecided = { id: string; title: string; space: string; reason: string; verdict: string; suggested: string[] };
 type Report = { at: string; followed: number; byRule: number; queued: number; left: number; ms?: number; stopped?: boolean };
 type Progress = { running: boolean; phase: string; done: number; total: number; startedAt: string };
-type Overview = { moved: Moved[]; undecided: Undecided[]; queue: { priority: number; n: number }[]; last: Report | null; progress: Progress | null; settings: { autoMove: boolean; nightly: number; members?: boolean } };
+type Overview = { moved: Moved[]; brought: Brought[]; undecided: Undecided[]; queue: { priority: number; n: number }[]; last: Report | null; progress: Progress | null; settings: { autoMove: boolean; nightly: number; members?: boolean } };
 type Reach = { readers: string[]; citedSources: number; entries: { sourceId: string; title: string; space: string; pages: { slug: string; title: string }[]; blocked: string[]; unknown: string[]; rejudgeable: boolean }[] };
 
 const data = ref<Overview | null>(null);
@@ -149,6 +152,19 @@ async function rejudge() {
         <button v-if="m.returnable" class="btn sm" :disabled="busy" @click="moveBack(m)">移回</button>
         <span v-else class="muted small">已在 {{ name(m.now) }}</span>
       </div>
+
+      <template v-if="data.brought.length">
+        <h3>从别人的个人空间自动归过来的</h3>
+        <p class="muted small">还过去以后只在对方的个人空间里。对方那边已经接着收同一个群的，这份作为更早的一段放在前面。</p>
+        <div v-for="b in data.brought" :key="b.sourceId" class="line">
+          <div class="grow">
+            <router-link :to="`/sources/${b.sourceId}`">{{ b.title }}</router-link>
+            <p class="small muted">原来在{{ b.person }}的个人空间 · {{ when(b.at) }}</p>
+            <RichText tag="p" class="small" :text="b.reason" />
+          </div>
+          <GiveBack :id="b.sourceId" :title="b.title" :person="b.person" @done="load" />
+        </div>
+      </template>
 
       <h3>判断不了，等你定</h3>
       <p v-if="!data.undecided.length" class="muted small">没有等你定的材料。</p>

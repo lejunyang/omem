@@ -26,6 +26,12 @@ export type ChannelMaterials = {
   reread(app: App, what: { userId: string | null; spaceId: string; kind: string; target: string; messages: string[]; /** Rules and “有人找你” have not had these messages either. */ unheard: boolean; asThem: boolean }): Promise<{ gone: string[] }>;
   /** Messages here of their copy of a chat, judged by their own sentences (kernel/identity/capture/judge.ts): `out`, those they would not have kept. */
   judgeAgain(app: App, what: { userId: string; chat: string; messages: string[] }): Promise<{ out: string[] }>;
+  /**
+   * `part` of a chat is to go where its copy `live`, at the same address, goes on being collected. When all of it comes
+   * before that one (the message where they meet may be in both): the address of a past month there and the marks that
+   * go with it, its lines as they are. `overlap` when it does not; null when this is not for the channel to say.
+   */
+  past(app: App, part: string, live: string): { uri: string; meta: Record<string, unknown> } | "overlap" | null;
 };
 declare module "../modules/extension-points.ts" {
   interface ExtensionPoints { channelMaterials: ChannelMaterials }

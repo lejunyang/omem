@@ -79,6 +79,7 @@ import { writePage } from "../src/context/wiki/store.ts";
 import { seedUiDesign, seedUiDesignShots } from "./doc-screens-uidesign.ts";
 import { type EraseDemo, seedErasures } from "./doc-screens-erase.ts";
 import { seedMaterial } from "./doc-screens-material.ts";
+import { seedEffects } from "./doc-screens-effects.ts";
 import { seedTracking } from "./doc-screens-tracking.ts";
 import { defineMetric, recordPoints } from "../src/context/metrics/metrics.ts";
 import { snapshotOmemUsage } from "../src/context/metrics/omem-usage.ts";
@@ -1463,6 +1464,9 @@ const seedFastLane = async () => void (await fastLane());
 // 团队跟踪 (scripts/doc-screens-tracking.ts), likewise only before its own shots.
 let trackingDemo: ReturnType<typeof seedTracking> | undefined;
 const seedTeamTracking = async () => void (await (trackingDemo ??= seedTracking(app)));
+// 效果 (scripts/doc-screens-effects.ts): after the other 团队跟踪 shots, it adds a month of posts and changes levels.
+let effectsDemo: Promise<void> | undefined;
+const seedTeamEffects = async () => { await seedTeamTracking(); await (effectsDemo ??= seedEffects(app)); };
 let materialDemo = false;
 const seedMyMaterial = async () => { if (!materialDemo) seedMaterial(app, "xiaolin"); materialDemo = true; };
 // 主动删除 (scripts/doc-screens-erase.ts), after 我的资料.
@@ -2897,7 +2901,7 @@ if (serveOnly) {
   console.log(`在豆包云端跑的一轮（交换仓库、产物）：${url}/#/runs/${cloudRun.id}；云端级别（本人带令牌）${url}/?token=${ownerToken}#/settings?card=cloud-tools、小林的账号页 ${url}/?token=${xiaolinToken}#/account`);
   console.log(`向量和重排的假云端接口：${fakeApiUrl}（模型名写 missing-model 会失败）`);
   console.log(`以别人的身份看（演示令牌）：小周（只读观察者）${url}/?token=${xiaozhouToken}；小林（成员，另设几项）${url}/?token=${xiaolinToken}；小吴（成员）${url}/?token=${xiaowuToken}；本人带令牌（云端工具要它）${url}/?token=${ownerToken}`);
-  await seedTeamTracking();
+  await seedTeamEffects();
   const tracked = await trackingDemo!;
   console.log(`团队跟踪：${url}/#/tracking/${tracked.space}；空间管理者小周 ${url}/?token=${tracked.manager}#/tracking/${tracked.space}?tab=settings、成员小林 ${url}/?token=${tracked.member}#/tracking/${tracked.space}`);
   await seedMyMaterial();
@@ -3413,7 +3417,7 @@ const shots: { name: string; path: string; width?: number; dark?: boolean; space
   }, prepare: async (p) => {
     await p.getByRole("button", { name: "小林能做什么" }).click();
     await p.locator(".mc-cap").first().waitFor();
-    await p.locator(".mc-cap", { hasText: "看事项" }).getByRole("button", { name: /空间另设/ }).click();
+    await p.locator(".mc-cap", { hasText: "看别人的事项" }).getByRole("button", { name: /空间另设/ }).click();
     await p.waitForTimeout(300);
   } },
   // 设置 → 成员 → 成员的助手: the defaults every member gets, the order the routine runs take an AI in, and
@@ -3621,6 +3625,14 @@ const shots: { name: string; path: string; width?: number; dark?: boolean; space
     await p.locator(".split .piece .picks").first().waitFor();
     await p.locator(".split").evaluate((e) => e.scrollIntoView({ block: "start" }));
     await p.waitForTimeout(400);
+  } },
+  // What came of it all: flows, posts, reminders and levels counted, one number opened, and what is proposed below.
+  { name: "team-tracking-effects", path: "/tracking/project-a?tab=effects", space: "project-a", before: seedTeamEffects, prepare: async (p) => {
+    // As 小周, who runs the space: what is proposed is his to decide.
+    await p.evaluate((token) => localStorage.setItem("omem-token", token), (await trackingDemo!).manager);
+    await p.reload();
+    await p.getByRole("button", { name: /^推进，没发/ }).click();
+    await p.waitForTimeout(300);
   } },
   // 账号 → 我的资料 as 小林: his rules and his recent chats, each with what is done with it and why.
   { name: "my-material", path: "/account?section=mine", init: { "omem-token": xiaolinToken }, before: seedMyMaterial, prepare: async (p) => {
