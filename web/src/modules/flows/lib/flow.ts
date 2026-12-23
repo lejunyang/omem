@@ -96,7 +96,7 @@ export function testSummary(tests: StageTest[]) {
   const n = (s: StageTest["status"]) => tests.filter((t) => t.status === s).length;
   return `${tests.length} 条：${(["passed", "failed", "skipped"] as const).filter((s) => n(s)).map((s) => `${testWords[s]} ${n(s)}`).join("，")}`;
 }
-export type FlowDefinition = { id: string; name: string; description?: string; stages: { id: string; name: string; note?: string; gate: string | { person: string }; by: string | { run?: { agent?: string }; object?: string; person?: string } }[] };
+export type FlowDefinition = { id: string; name: string; description?: string; for?: { kinds?: string[]; spaces?: string[] }; stages: { id: string; name: string; note?: string; gate: string | { person: string }; by: string | { run?: { agent?: string }; object?: string; person?: string } }[] };
 /** A person a definition names, as the owner reads it before starting: `item-owner` is whoever the item belongs to. */
 export const personRef = (ref: string) => ref === "item-owner" ? "事项主人" : ref === "owner" ? "你" : ref;
 export type FlowFile = { id: string; raw: string; definition: FlowDefinition | null; problem: string | null; /** Gates of this flow the owner agreed to stop being asked at. */ grants?: { stage: string; grantedAt: string }[] };

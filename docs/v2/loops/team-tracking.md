@@ -472,8 +472,8 @@ A1 之前要先在本机用假的外部系统写一个示例插件，带两套�
 
 | 接口 | 做什么 |
 | --- | --- |
-| `GET /api/tracking/:space` 的 `levels` | `from`（`team` / `plugin` / `builtin`）、`list`（用着的插件清单）、`lists`（能选的）、`tiers` |
-| `PUT /api/tracking/:space` 的 `tiers`、`tierList` | 整份改团队的级别（null 回到插件或内置的），选用哪份插件清单；流程只能选现有的 |
+| `GET /api/tracking/:space` 的 `levels` | `from`（`team` / `plugin` / `builtin`）、`list`（用着的插件清单）、`lists`（能选的）、`tiers`；改清单时要选的：`kinds`（能替人建的几种单子）、`fields`（读到的单子上有哪些字段，写条件用） |
+| `PUT /api/tracking/:space` 的 `tiers`、`tierList` | 整份改团队的级别（null 回到插件或内置的），选用哪份插件清单；流程只能选现有的，不存在时 400，`tier` 是哪一级的编号 |
 | `GET /api/tracking/items/:id/tier` | 一件事项的级别、可选的几级、能不能改；要“看事项” |
 | `PUT /api/tracking/items/:id/tier` | `{ tier }`，人定级；要“改事项” |
 | `POST /api/tracking/items/:id/tier/grade` | 重新定级，返回 `outcome`：`set`、`unsure`、`none` |
@@ -484,6 +484,8 @@ A1 之前要先在本机用假的外部系统写一个示例插件，带两套�
 - **决策模型**是判断场景 `request-tier`，门槛默认 0.6。不到门槛记“拿不准”，已经有级别的保持原样。
 - **什么时候自动定**：团队订阅带来的在办单子读到字段以后定一次；看过的事项说明大改时重定（长一点的那份 40 字以上，相邻两字的重合不到六成）。
 - **人定过的**只有本人改，或有人点“重新定级”。
+- **级别的编号**由页面随机生成，不给人看，改名、挪动都不变，因为事项上记着它。
+- **页面上的条件**一行一条，只有一层。接口写进来的更深的嵌套只读显示，改别的时原样存回去（`web/src/modules/tracking/lib/tiers.ts`）。
 
 一件事项归哪几列只看它自己的那张单子；不是导入来的事项，看挂着的还没结束的对象。
 

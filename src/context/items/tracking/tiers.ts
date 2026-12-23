@@ -1,6 +1,8 @@
 import type { App } from "../../../core/app.ts";
-import { HttpError } from "../../../core/util.ts";
+import { all } from "../../../core/db.ts";
+import { HttpError, json } from "../../../core/util.ts";
 import { extensions } from "../../../kernel/modules/extension-points.ts";
+import { pluginObjectKinds } from "../../../kernel/modules/plugins/catalog/objects.ts";
 import { tierLists } from "../../../kernel/modules/plugins/hooks/process-hooks.ts";
 import type { Tier } from "./schema.ts";
 import { trackingOf } from "./settings.ts";
@@ -26,7 +28,7 @@ export const tierListsFor = (spaceId: string) => [...tierLists].filter(([, e]) =
 
 export function requireFlows(app: App, tiers: readonly Tier[]) {
   const missing = tiers.find((t) => !extensions("tierFlowExists").some((has) => has(app, t.flow)));
-  if (missing) throw new HttpError(400, `级别「${missing.label}」选的流程 ${missing.flow} 不存在`);
+  if (missing) throw new HttpError(400, `级别「${missing.label}」选的流程 ${missing.flow} 不存在`, { tier: missing.id });
 }
 
 /** 这个空间现在用哪份清单、来自哪里。别处要清单都经这里。 */
@@ -44,8 +46,13 @@ export function tiersOf(app: App, spaceId: string) {
   };
 }
 export type Levels = ReturnType<typeof tiersOf>;
-/** 给接口看的：不带插件的代码。 */
+/** 设置页看的：不带插件的代码，加上能替人建的几种单子（`kinds`）、固定条件能看单子上的哪些字段（`fields`）。 */
 export function levelsView(app: App, spaceId: string) {
   const { plugin: _, ...view } = tiersOf(app, spaceId);
-  return view;
+  const tickets = all<{ fields: string }>(app.db, `select distinct o.fields from items i join external_item_links l on l.item_id=i.id
+    join item_materials m on m.item_id=i.id and m.kind='object' join flow_objects o on o.id=m.ref and o.key=l.external_key where i.space_id=?`, spaceId);
+  return {
+    ...view, kinds: pluginObjectKinds().map((k) => ({ kind: k.kind, label: k.label })),
+    fields: [...new Set(tickets.flatMap((t) => json<{ label: string }[]>(t.fields, []).map((f) => f.label)))],
+  };
 }
