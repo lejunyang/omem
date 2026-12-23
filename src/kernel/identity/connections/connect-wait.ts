@@ -4,7 +4,8 @@ import { notify } from "../../asks/notify.ts";
 import { json, now, webLink } from "../../../core/util.ts";
 import { activeUser, findUser, OWNER, userName } from "../../../core/users.ts";
 import { canResumeLogin } from "../run-subjects.ts";
-import { featuresOf, grantedFeatures, scopesFor } from "../features.ts";
+import { usableFeatures } from "./connections.ts";
+import { featuresOf, scopesFor } from "../features.ts";
 import { loginProvider } from "./providers.ts";
 import { findConnection } from "../vault.ts";
 
@@ -102,7 +103,7 @@ export function connectionGranted(app: App, userId: string, provider: string) {
   if (!list.length) return;
   const granted = (w: Waiting, c = findConnection(app, userId, provider)) => {
     if (!c || c.status !== "active") return false;
-    const have = new Set(grantedFeatures(provider, c.scopes)), scopes = new Set(c.scopes);
+    const have = new Set(usableFeatures(app, c)), scopes = new Set(c.scopes);
     return w.features.every((f) => have.has(f)) && w.scopes.every((s) => scopes.has(s));
   };
   const connection = findConnection(app, userId, provider);

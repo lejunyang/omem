@@ -1097,6 +1097,7 @@ HOME 下有挂载点（2026-12-14，`test/kernel/agent/sandbox/sandbox-home.test
 - 在对话里让助手“把这次评审发给小王看”：助手用 `share_review`，回复里是同样的链接。
 - 一个分支评审挂在事项上、事项的流程停在“挑问题”（等你）：评审运行页概览顶部有“事项「…」的流程在等你”和这一段的卡片，点“做完了”后流程继续，卡片消失；流程页上的同一张卡片照常可用。流程不等你时运行页不显示。
 - 成员没连接飞书时让助手写飞书文档，助手回复和私聊通知带 `#/login?provider=lark&features=doc-write`。授权后同一会话出现 `[授权]` 一轮并接着写。（`test/kernel/identity/connections/connections.test.ts`）
+- 成员在授权页勾“让助手写表格和多维表格”或在建表、编辑时收到链接，均整组申请。只同意建表时，账号页不算已开，任务不提前续跑；应用缺项列出需开通的权限。关掉写表仍能按原授权查数，操作共享文件仍须批准。
 - 成员已连接飞书，`lark_read` 读电子表格或多维表格时遇到该功能的权限缺口，链接预勾 `features=sheets`，飞书授权请求包含表格与多维表格的七项读取权限和 `offline_access`。同一轮重复遇到这个缺口只发一张卡。回调拿到实际缺的 scope 即可续跑；已有它却仍被飞书拒绝时提示核对资源权限。日程、妙记、群聊、单聊和知识库也按对应功能补权；目录外的 `search:message` 等权限仍用 `scopes=`。（`test/kernel/identity/connections/connections.test.ts`）
 - 成员已连接飞书，`lark_doc_fetch` 报缺 `docx:document` 或 `docx:document:readonly` 时，回复和私聊链接带 `features=docs`，登录页预勾「文档与知识库」。拿到 `docx:document:readonly` 后，等待读取的会话接着做。只授权编辑时继续等待。（`test/kernel/identity/connections/connections.test.ts`）
 - 登录页勾选「文档与知识库」，飞书授权请求携带正文、搜索、知识库目录、云盘及素材权限和 `offline_access`。已有旧文档权限但缺 `search:docs:read` 的连接可在账号页补授权，已有旧文档权限和搜索权限的继续采集。（`test/kernel/identity/connections/connections.test.ts`）
