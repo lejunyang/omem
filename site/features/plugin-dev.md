@@ -63,6 +63,7 @@ export default function register(api) {
 | `api.block` | 注册一种内容块（题目、表单），Agent 交出这种块，你在页面上作答，插件判分 |
 | `api.connector` / `api.platform` | 加一个能连接的外部平台，以及把平台内容读成材料的读取器 |
 | `api.hook` | 外部平台有变化时回调 omem，不用一直轮询 |
+| `api.materialFilter` | 材料存下来之前、移到团队空间之前看一遍：不收、打码、改给谁看、贴标签 |
 | `api.telemetry` | 订阅运行数据和错误，上报到自己的监控（见下方“插件上报”） |
 | `api.service(name)` | 启动清单里声明的常驻服务，页面经 omem 和它通信 |
 
@@ -78,6 +79,31 @@ permissions:
 ```
 
 代码注册了没声明的东西，加载时直接报错。
+
+### 例子：把薪资数字打码
+
+```yaml
+permissions:
+  material:
+    kinds: [chat, doc, web, note]   # 看哪几类
+    moments: [collect, share]       # 存下来之前、移到团队空间之前
+    can: [redact, tags]             # 结果里能用什么
+```
+
+```js
+api.materialFilter({
+  id: "payroll", label: "薪酬信息",
+  kinds: ["chat", "doc", "web", "note"], moments: ["collect", "share"], can: ["redact", "tags"],
+  check(ctx, batch) {
+    return batch.items.map((item) => {
+      const redact = findSalary(item.text);   // [{ start, end, label: "薪资" }]
+      return redact.length ? { id: item.id, redact, tags: ["提到薪资"], reason: "提到薪资" } : { id: item.id };
+    });
+  },
+});
+```
+
+插件只给位置，omem 写成“［已隐去：薪资］”。每条都要还一个结果，位置不能越界或重叠，每批最多 5 秒；不对或超时，这一批都按没响应处理。能直接装的例子在仓库的 [`examples/plugins/guardkit`](https://github.com/lejunyang/omem/tree/main/examples/plugins/guardkit)，全部字段见 [插件文档](https://github.com/lejunyang/omem/blob/main/docs/v2/plugins.md)。
 
 ## 3. 插件页面
 
