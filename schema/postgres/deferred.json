@@ -1,5 +1,5 @@
 {
-  "sqliteVersion": 307,
+  "sqliteVersion": 308,
   "objects": [
     {
       "name": "chunks_fts",

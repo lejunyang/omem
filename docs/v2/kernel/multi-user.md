@@ -341,7 +341,8 @@ omem 现在按对象 id 存：结构化消息 `lark_messages` 的主键是 `mess
 | 助手 · 编辑评审设置 | `PUT review-settings` | 交办编码权限 | `settings.assistant.edit` |
 | AI · 修改角色模型 | `PUT agent-role-model` | 全局设置权限 | `settings.ai.edit`，读取模型配置另需 view |
 | 远程 · 查看、导航 | `POST remote/sessions/:id/view`、`POST remote/sessions/:id/navigate` | 观察者先被通用写请求检查拦下 | 按会话所有权或有效授权决定；受托者需匹配的能力，导航需操作授权 |
-| 流程 · 推进实例 | `POST/DELETE items/:id/flow…` | `flows.operate` 和事项归属 | 同前。修改共用流程定义仍限本人 |
+| 流程 · 推进实例 | `POST/DELETE items/:id/flow…` | `flows.operate` 和事项归属 | 同前。改这件事的步骤同样看归属；标了 `fixed` 的阶段要空间的 `flows.edit` |
+| 流程 · 改定义 | `PUT/DELETE flows/:id`、`POST flows/:id/copy`、`POST flows/validate` | 限本人 | 归空间的要那个团队空间的 `flows.edit`（默认给“管理”，个人空间不算），通用的仍限本人；接口自己判断（`src/loops/flows/team/access.ts`）。带插件执行动作的，提交后由本人批准 |
 | 运行 · 取消、重试、删除产物 | `POST runs/:id/cancel`、`POST runs/:id/retry`、`DELETE runs/:id/artifacts/:artifact` | `runs.operate` 和运行范围 | 同前。代码交办、Git 与发布操作另需原权限 |
 | 规则 · 编辑 | `POST/PUT/DELETE rules…` | `rules.edit` | 同前。以本人身份发消息及启用规则的确认仍单独检查 |
 

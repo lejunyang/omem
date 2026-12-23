@@ -83,7 +83,7 @@ export function inspectSchema(db: Db): CheckSchema {
 export const JSON_COLUMNS_WITHOUT_DEFAULT: Readonly<Record<string, readonly string[]>> = {
   archive_rules: ["body"], asks: ["args", "context", "ui", "value"], attention_rules: ["body"], code_checkpoints: ["heads"],
   code_refs: ["bindings"], code_tasks: ["options"], design_revisions: ["body"], digest_jobs: ["body"],
-  item_changes: ["refs", "sources", "added"], item_flow_reviews: ["review"], item_flow_rounds: ["stages"], item_flows: ["definition"],
+  item_changes: ["refs", "sources", "added"], item_flow_reviews: ["review"], item_flow_rounds: ["stages"], item_flows: ["definition", "changes"],
   item_repairs: ["snapshot"], item_update_proposals: ["source_refs"], items: ["watch", "now"], metrics: ["view"],
   plugin_records: ["data"], profile_proposals: ["body"], review_findings: ["revised", "external"], reviews: ["change_points"],
   rules: ["trigger", "conditions", "actions", "temporary", "origin"], runs: ["ai", "scope", "trigger"], study_findings: ["trials"],

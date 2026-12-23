@@ -8,6 +8,7 @@ import { runnerApproved } from "../definitions.ts";
 import { reportStage } from "../engine.ts";
 import { evidenceSchema, flowContext } from "./signals.ts";
 import { getStage, itemFlow } from "../store.ts";
+import { wholeFlow } from "../team/stages.ts";
 
 const resultSchema = z.object({ ref: z.string().min(1).max(1024), status: z.enum(["running", "done", "failed"]),
   summary: z.string().max(4000).optional(), evidence: evidenceSchema.optional() });
@@ -56,7 +57,7 @@ export async function runPluginStage(ctx: RunContext) {
   const due = () => Date.now() >= deadline || !!expiry?.aborted;
   try {
     if (!entry || entry.spaces.length && !entry.spaces.includes(item.spaceId)) throw Error("当前空间的运行器不可用");
-    if (!runnerApproved(app, f.definition, itemId)) throw Error("插件运行器需要本人确认");
+    if (!runnerApproved(app, wholeFlow(f), itemId)) throw Error("插件运行器需要本人确认");
     if (!result || result.status === "running") {
       const remaining = deadline - Date.now();
       if (remaining <= 0) throw Error("已到阶段时限");

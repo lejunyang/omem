@@ -1,8 +1,9 @@
 import { z } from "zod";
 import { HttpError, newId, truncate } from "../../core/util.ts";
 import { gateSchema, hasRunner, parseFlow, stageFields, type FlowDefinition } from "./definitions.ts";
+import { byPerson } from "./people.ts";
 
-export const inlineStages = z.array(stageFields.extend({
+export const inlineStages = z.array(stageFields.omit({ tiers: true }).extend({
   gate: gateSchema.optional(),
   effect: z.enum(["read", "local", "external"]).optional().describe("只读 / 本地可回退 / 写外部系统或发消息；有疑问就留空或填 external"),
 })).min(1).max(20);
@@ -14,7 +15,7 @@ export function inlineDefinition(start: InlineStart, title: string) {
     // Unknown actions ask first. A wait, or a stage handed to a named person (they do it themselves),
     // absent an explicit effect, starts without the host doing anything. A gate a named person answers
     // already asks first, so it stays.
-    const safe = effect === "read" || effect === "local" || (!effect && (s.by === "wait" || typeof s.by === "object" && "person" in s.by));
+    const safe = effect === "read" || effect === "local" || (!effect && (s.by === "wait" || !!byPerson(s)));
     return { ...s, gate: safe || typeof s.gate === "object" ? s.gate ?? "auto" : "confirm" };
   });
   const flow = parseFlow(JSON.stringify({ id: newId("once-"), name: start.name ?? truncate(title, 200), stages }));

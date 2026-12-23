@@ -6,6 +6,7 @@ import { state, toast } from "../../../store";
 import Skeleton from "../../../ui/Skeleton.vue";
 import ChangeHistory from "./ChangeHistory.vue";
 import ColumnSettings from "./ColumnSettings.vue";
+import FlowRoles from "./FlowRoles.vue";
 import JoinSettings from "./JoinSettings.vue";
 import PeopleSettings from "./PeopleSettings.vue";
 import ReportChat from "./ReportChat.vue";
@@ -77,6 +78,7 @@ async function pull(s: Source) {
       <ColumnSettings :settings="settings" :busy="busy" :save="columns => send('', { columns })" />
       <TierSettings :levels="settings.levels" :space="space" :busy="busy" :save="(patch, failed) => send('', patch, failed)" />
       <PeopleSettings :settings="settings" :busy="busy" :save="people => send('', { people })" />
+      <FlowRoles :settings="settings" :busy="busy" :save="patch => send('', patch)" />
       <p v-if="chatError" class="err" role="alert">没取到机器人在哪些群：{{ chatError }} <button class="btn ghost sm" @click="loadChats">重试</button></p>
       <template v-else-if="chats">
         <ReportChat :chats="chats" :owner="state.me?.role === 'owner'" :busy="busy" :save="chatId => send('', { report: { chatId } })" />
