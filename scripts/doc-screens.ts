@@ -3608,6 +3608,21 @@ const shots: { name: string; path: string; width?: number; dark?: boolean; space
     await p.locator(".set-card").filter({ has: p.locator(".rules") }).evaluate(el => el.scrollIntoView({ block: "start" }));
     await p.waitForTimeout(300);
   } },
+  // A rule written as one sentence, tried on a few recent messages before it is saved (the model's answers are made up here).
+  { name: "my-material-sentence", path: "/account?section=mine", init: { "omem-token": xiaolinToken }, before: async (p) => {
+    await seedMyMaterial();
+    const m = (chat: string, sender: string, text: string, applies: boolean | null, sure: number) => ({ chat, sender, text, applies, sure });
+    await p.route("**/api/lark/my-capture/try-sentence", route => route.fulfill({ json: { label: "跟随 omem 的决策模型", goes: [], messages: [
+      m("退款改造讨论群", "小王", "接口约定更新了，看下第三节", false, 0.97), m("退款改造讨论群", "小王", "后端那个岗位下周开始约人聊", true, 0.94), m("退款改造讨论群", "阿青", "第三节的例子写错了，我改一下", false, 0.96),
+      m("项目 A 复盘", "小林", "这次人手确实紧，下季度再看", null, 0.58), m("项目 A 复盘", "小王", "复盘材料周四前给我", false, 0.95),
+    ] } }));
+  }, prepare: async (p) => {
+    await p.locator(".chat").first().waitFor();
+    await p.getByRole("button", { name: "改规则“招聘和薪资的不收”" }).click();
+    await p.getByRole("button", { name: "拿最近几条问一次模型" }).click();
+    await p.locator(".sentence .tried").waitFor();
+    await p.waitForTimeout(300);
+  } },
 ];
 let failed = 0;
 let overflowCount = 0;
