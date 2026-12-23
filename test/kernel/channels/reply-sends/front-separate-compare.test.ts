@@ -1,6 +1,6 @@
-// front-separate.ts: the front desk moving another matter to a new Feishu topic. The root message (text,
-// uuid, purpose, bot), the topic opened under it and the chat context the new conversation starts with are
-// compared with what the code produced before it went through the instance (fixtures/front-separate.json).
+// front-separate.ts: the front desk moving another matter to a new Feishu topic, opened from the person's own
+// message. The request that opens it (text, uuid, bot) and the chat context the new conversation starts with
+// are compared with fixtures/front-separate.json. Messages already in a topic are never moved.
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { testApp, testLarkConfig } from "../../../helpers.ts";
 import type { App } from "../../../../src/core/app.ts";
@@ -8,7 +8,7 @@ import { run } from "../../../../src/core/db.ts";
 import { appendToSource } from "../../../../src/context/sources/store.ts";
 import { createRun, getRun } from "../../../../src/kernel/agent/run/runs.ts";
 import * as inbox from "../../../../src/kernel/agent/session/inbox.ts";
-import { addMessage, createThread, type Thread } from "../../../../src/kernel/agent/session/threads.ts";
+import { addMessage, conversationMessages, createThread, type Thread } from "../../../../src/kernel/agent/session/threads.ts";
 import { registerChannel } from "../../../../src/kernel/channels/registry.ts";
 import { syncModules } from "../../../../src/kernel/modules/host.ts";
 import { startSeparate } from "../../../../src/loops/chat/front-separate.ts";
@@ -50,26 +50,23 @@ function front(channel: string, key: string, meta: Record<string, unknown>, grou
 function moved() {
   const [, next, copied] = vi.mocked(inbox.queueTurn).mock.calls.at(-1)! as unknown as [unknown, Thread, { text: string; meta: Record<string, unknown> }[]];
   const keep = ["context", "contextLabel", "externalId", "larkInThread", "topicId", "topicRootId"];
-  const pointer = vi.mocked(inbox.deliverToThread).mock.calls.at(-1)!;
+  expect(inbox.deliverToThread).not.toHaveBeenCalled();
   return {
     thread: { channel: next.channel, key: next.key, lastMessageId: next.settings.lastMessageId, lastTopicId: next.settings.lastTopicId, group: next.settings.group },
     copied: copied.map(m => ({ text: m.text, ...Object.fromEntries(keep.filter(k => k in m.meta).map(k => [k, m.meta[k]])) })),
-    pointer: pointer[2],
+    pointer: conversationMessages(app, String(next.settings.separatedFrom)).at(-1)!.text,
   };
 }
 
-it("另开话题：根消息、开话题的请求、新会话带的群上下文都和改动前相同", async () => {
+it("另开话题：开话题的请求、新会话带的群上下文和留在原会话的链接", async () => {
   const lines = Array.from({ length: 30 }, (_, i) => `[小林 08:${String(i).padStart(2, "0")}] 群里第 ${i + 1} 条`);
   lines.splice(3, 0, "[小王 07:50 话题 omt_new_2] 话题的第一条", "[小王 07:51 话题 omt_new_1] 另一个话题的第一条");
   appendToSource(app, { spaceId: chatSpace(app, "lark", "oc_project"), kind: "chat", uri: "lark:oc_project", title: "项目 A 群", lines });
   const sender = { externalId: "om_original", larkSenderId: "ou_sender" };
   const cases: Record<string, [string, string, Record<string, unknown>, boolean?]> = {
-    mainFromTopic: ["lark", "oc_project#omt_old", { ...sender, larkInThread: true }],
     mainFromChat: ["lark", "oc_project", { ...sender, larkInThread: false }],
-    mainInThreadNoTopicKey: ["lark", "oc_project", { ...sender, larkInThread: true }],
-    mainGuestNoMention: ["lark", "oc_project#omt_old", { externalId: "om_original", larkInThread: true, larkSenderId: "guest-1", asker: "小王" }],
-    mainPrivate: ["lark", "oc_private#omt_old", { ...sender, larkInThread: true }, false],
-    helperFromTopic: ["lark:helper", "oc_project#omt_old", { ...sender, larkInThread: true }],
+    mainGuest: ["lark", "oc_project", { externalId: "om_original", larkInThread: false, larkSenderId: "guest-1", asker: "小王" }],
+    mainPrivate: ["lark", "oc_private", { ...sender, larkInThread: false }, false],
     helperFromChat: ["lark:helper", "oc_project", { ...sender, larkInThread: false }],
   };
   const seen: Record<string, unknown> = {};
@@ -85,14 +82,13 @@ it("另开话题：根消息、开话题的请求、新会话带的群上下文�
   matchesFixture(import.meta.dirname, "front-separate", seen);
 });
 
-it("机器人没连上：另开话题报的错和改动前相同，没有留下新会话", async () => {
-  const failure = (channel: string, key: string, inThread: boolean) => startSeparate(app, front(channel, key, { externalId: "om_original", larkInThread: inThread, larkSenderId: "ou_sender" }), "新任务")
+it("机器人没连上：另开话题报未连接，没有留下新会话", async () => {
+  const failure = (channel: string) => startSeparate(app, front(channel, "oc_project", { externalId: "om_original", larkInThread: false, larkSenderId: "ou_sender" }), "新任务")
     .then(() => null, (e: Error & { status?: number }) => ({ message: e.message, status: e.status }));
   const main = { message: "飞书机器人未连接：在 omem setup → 渠道 里配置飞书机器人并重启服务", status: 503 };
-  expect(await failure("lark", "oc_project#omt_old", true)).toEqual(main);
-  expect(await failure("lark", "oc_project", false)).toEqual(main);
-  expect(await failure("lark:helper", "oc_project", false)).toEqual({ message: "飞书机器人 helper 未连接", status: 503 });
+  expect(await failure("lark")).toEqual(main);
+  expect(await failure("lark:helper")).toEqual({ message: "飞书机器人 helper 未连接", status: 503 });
   syncModules({ modules: { disabled: ["lark"] } });
-  expect(await failure("lark", "oc_project#omt_old", true)).toEqual(main);
+  expect(await failure("lark")).toEqual(main);
   expect(inbox.queueTurn).not.toHaveBeenCalled();
 });
