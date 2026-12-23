@@ -44,6 +44,7 @@ import { correctionLessons } from "./corrections.ts";
 import { writeSection, type gateAI } from "./outline/planning.ts";
 import { gateDraft, heldPage } from "./outline/gate.ts";
 import { askToContinue, type SampleSource } from "./outline/samples.ts";
+import { addExam, EXAM_NOTICE, examines, examLine, examPage, type ExamTotals, type PageExam } from "./outline/exam.ts";
 
 /** Checks of one page in one run: the first look and up to two after revisions. */
 export const CHECK_ROUNDS = 3;
@@ -73,6 +74,8 @@ export type CheckRecord = {
   history: { round: number; findings: Finding[]; summary?: string }[];
   /** What was left out of the page because nobody was sure: its open questions (the writer's and the checker's). */
   questions?: string[];
+  /** 核对之前拿问题考页面的结果（outline/exam.ts）。 */
+  exam?: PageExam;
 };
 
 // ---------------------------------------------------------------- drafts
@@ -336,6 +339,7 @@ export async function writeAndVerify(ctx: RunContext) {
     entryRefs,
     pageQuestions.length ? `这页挂着的未决问题（不在页面里）：先自己查（代码、材料；标着“上次查过”的重点看那之后新进来或改过的材料），查清了就写进页面并用 settle_wiki_question 标成 resolved；材料里查不到的标成 needs-owner，给出 importance，note 写查过哪里、该问谁（它留在这页上，以后有人用到时再确认，不会为它去问本人）；已有回答的照回答写：\n${questionsText(pageQuestions)}` : "",
     verify ? "提交后页面先作为草稿，由核对角色逐条对照材料和代码核对；核对提出的问题会交回给你改，改完才发布。" : "",
+    verify && examines(ctx, brief.slug, brief.kind) ? EXAM_NOTICE : "",
     "其他已有/计划中的页面（需要时链接它们，不要重复讲）：\n" +
       (pagesNow.length > 80 ? `${folderOverview(pagesNow)}\n页面太多没有逐个列出：用 list_pages(folder=…) 看相关目录。` : pagesNow.map((p) => `- [[${p.slug}]] ${p.title}`).join("\n")),
   ]
@@ -370,6 +374,9 @@ export async function writeAndVerify(ctx: RunContext) {
   if (!first) throw new Error(`写作结束但没有提交页面 ${brief.slug}`);
   const held = !exists && await gateDraft(ctx, brief, first, userId, readSpaces);
   if (held) return held;
+  const examined = await examPage(ctx, brief, writer);
+  reply = examined.reply ?? reply;
+  if (reply.skipped) return reply.skipped;
   const history: CheckRecord["history"] = [];
   const notes = [...indexes.notes];
   let status: CheckRecord["status"] = "passed";
@@ -425,7 +432,7 @@ export async function writeAndVerify(ctx: RunContext) {
     if (q?.status === "answered") updateQuestion(app, id, { status: "resolved", note: `${q.note || "有了答案"}；已写进页面` });
   }
   const questions = [...(draft.questions ?? []).map((q) => q.question), ...fromChecker.keys()];
-  const rec: CheckRecord = { runId: ctx.run.id, at: now(), status, rounds: history.length, fixed, ...writeCounts(app, ctx.run.id), open, notes, history, questions: [...new Set(questions)].filter(Boolean) };
+  const rec: CheckRecord = { runId: ctx.run.id, at: now(), status, rounds: history.length, fixed, ...writeCounts(app, ctx.run.id), open, notes, history, questions: [...new Set(questions)].filter(Boolean), exam: examined.exam };
   recordCheck(app, spaceId, p.slug, rec);
   return { summary: reply.text.trim(), page: p.id, published: true, check: status, rounds: history.length, open: open.length, notes };
 }
@@ -457,6 +464,7 @@ export type GenerationReport = {
   /** 判了不单独成页的，草稿留在 `runId` 里。 */
   held: { slug: string; title: string; runId: string; into?: { slug: string; title: string }; reason: string }[];
   notes: string[];
+  exam?: ExamTotals;
   /** Open questions the pages left: settled by an agent, or still on their pages. */
   resolvedByAgent: number;
   questionsLeft: number;
@@ -580,6 +588,7 @@ export function generationReport(app: App, g: Generation): GenerationReport {
     const rec = pageChecks(app, g.spaceId, p.slug).find((c) => c.runId === last.id);
     if (!rec) continue;
     report.fixed += rec.fixed;
+    if (rec.exam) report.exam = addExam(report.exam, rec.exam);
     const stuck = standoffs(rec);
     for (const f of stuck) report.conflicts.push({ slug: p.slug, title: p.title, text: `${truncate(f.problem, 160)}（原句“${truncate(f.quote, 40)}”）` });
     report.otherOpen += rec.open.filter((f) => f.kind !== "unsure").length - stuck.length;
@@ -623,6 +632,7 @@ export function reportText(g: Generation, r: GenerationReport) {
   if (r.written.length) lines.push(`写了 ${r.written.length} 页：${r.written.slice(0, 12).map(ref).join("、")}${r.written.length > 12 ? " 等" : ""}。`);
   if (r.held.length) lines.push(`没有单独成页的 ${r.held.length} 页：\n${r.held.map((h) => `- [${h.title}](#/runs/${h.runId})${h.into ? `，并进 ${ref(h.into)}` : ""}：${h.reason}`).join("\n")}`, "草稿都留着，点开那一页的运行记录可以选“还是发布”。");
   const auto = r.fixed + r.rejected + r.restored;
+  if (r.exam) lines.push(examLine(r.exam));
   if (auto) lines.push(`自动修了 ${auto} 处：写入时拦下 ${r.rejected} 处、核对后改正 ${r.fixed} 处${r.restored ? `、补回入口 ${r.restored} 处` : ""}。`);
   if (r.resolvedByAgent) lines.push(`写作时拿不准的 ${r.resolvedByAgent} 个问题已经查清，写进了页面。`);
   if (r.otherOpen) lines.push(`最后一轮核对还提了 ${r.otherOpen} 条意见没来得及改，记在各页右栏的“核对”里。`);

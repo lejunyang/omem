@@ -15,6 +15,7 @@ export type CheckRecord = {
   open: Finding[];
   notes: string[];
   history: { round: number; findings: Finding[]; summary?: string }[];
+  exam?: { asked: number; missed: string[]; left: string[]; head?: boolean };
 };
 
 const props = defineProps<{ checks: CheckRecord[] }>();
@@ -27,6 +28,18 @@ const fixedText = computed(() => {
   const parts = [c.rejected ? `写入时拦下 ${c.rejected} 处` : "", c.fixed ? `核对后改正 ${c.fixed} 处` : "", c.restored ? `补回入口 ${c.restored} 处` : ""].filter(Boolean);
   return parts.join("，");
 });
+const examText = computed(() => {
+  const e = last.value.exam;
+  if (!e) return "";
+  const added = e.missed.length - e.left.length;
+  return [
+    `考了 ${e.asked} 个问题`,
+    e.missed.length || e.head === false ? "" : "都答得上",
+    e.head === false ? "第一次考时开头没答上第一个" : "",
+    added ? `补了 ${added} 个` : "",
+    e.left.length ? `还有 ${e.left.length} 个答不上：${e.left.join("；")}` : "",
+  ].filter(Boolean).join("，");
+});
 </script>
 
 <template>
@@ -37,6 +50,7 @@ const fixedText = computed(() => {
       <span class="muted small">{{ relTime(last.at) }}{{ last.rounds ? ` · ${last.rounds} 轮` : "" }}</span>
     </div>
     <div v-if="fixedText" class="muted small">{{ fixedText }}</div>
+    <div v-if="examText" class="muted small note">{{ examText }}</div>
     <ul v-if="last.open.length" class="open">
       <li v-for="(f, i) in last.open" :key="i">
         <span class="kind">{{ KIND[f.kind] ?? f.kind }}</span>
