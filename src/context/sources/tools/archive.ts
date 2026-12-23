@@ -7,7 +7,7 @@ import { writeSpace } from "../../../kernel/tools/scope.ts";
 import { findSpace } from "../../../core/spaces.ts";
 import { userName, scopeFor } from "../../../core/users.ts";
 import { can } from "../../../kernel/identity/permissions.ts";
-import { isPrivateChat, sourceRoute, prepareArchive, moveSource, ARCHIVE_FIELDS, archiveRuleSchema } from "../intake/archive.ts";
+import { staysPut, sourceRoute, prepareArchive, moveSource, ARCHIVE_FIELDS, archiveRuleSchema } from "../intake/archive.ts";
 import { run } from "../../../core/db.ts";
 import { archiveEvidence } from "../intake/homing.ts";
 import type { ToolContext } from "../../../kernel/tools/context.ts";
@@ -43,12 +43,12 @@ export function registerArchiveTools() {
       if (member) {
         if (findSpace(ctx.app, target)?.kind === "personal") target = s.spaceId;
         if (target !== s.spaceId) {
-          if (!homing.promotable(s) || !homing.memberHomingOn(ctx.app, member)) throw new HttpError(400, `这是${userName(ctx.app, member)}个人空间里的材料，现在不自动归到团队空间：space 填它现在的空间 ${s.spaceId}，verdict 填 personal`);
+          if (!homing.judgedForTeam(ctx.app, member, s)) throw new HttpError(400, `这是${userName(ctx.app, member)}个人空间里的材料，现在不自动归到团队空间：space 填它现在的空间 ${s.spaceId}，verdict 填 personal`);
           if (!can(ctx.app, member, "capture.route", target)) throw new HttpError(403, `${userName(ctx.app, member)}不能往空间 ${target} 采集，这篇文档不能归过去：space 填任务里 allowed 列出的空间，或它现在的空间 ${s.spaceId}`);
         }
       }
       if (s.hash !== a.hash) throw new HttpError(409, `材料已更新（现在的 hash 是 ${s.hash}），读新增的部分后用新的 hash 再判断`);
-      if (isPrivateChat(ctx.app, s) && target !== s.spaceId) throw new HttpError(400, "这是一对一私聊：不自动归到别的空间，只由本人手动移动。space 填它现在的空间，verdict 填 personal");
+      if (staysPut(ctx.app, s) && target !== s.spaceId) throw new HttpError(400, "这是一对一私聊：不自动归到别的空间，只由本人手动移动。space 填它现在的空间，verdict 填 personal");
       if (!sourceRoute(ctx.app, s.id)?.pending) throw new HttpError(409, "归属已由设置或其他任务确定");
       const p = prepareArchive(ctx.app, { ...s, text: sourceText(ctx.app, s.id), archive: true });
       if (p && p.mode !== "fallback") throw new HttpError(409, "已有设置或规则确定归属，不能覆盖");

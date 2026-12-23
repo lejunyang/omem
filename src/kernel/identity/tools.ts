@@ -45,6 +45,8 @@ const toolCapabilities: Record<string, ToolCapability> = {
   propose_item_update: "memory.write", resolve_item_proposal: "items.edit",
   // 整理结果与画像 (sources/findings.ts, sources/profiles.ts): reads filtered by what the reader may see, writes checked as the writer.
   record_findings: "memory.write", revise_source_finding: "memory.write", update_profile: "memory.write", read_findings: "sources.view", read_profile: "sources.view",
+  // Everyone's own Feishu capture settings: the handler reads and changes only those of the person the run is for.
+  my_capture: "ask.send",
   // A QR image of a text, kept on the run (nothing of a space is read): anyone who may use the assistant.
   make_qr: "ask.send",
   peer_search: "owner", peer_read: "owner", suggest_next: "ask.send", say: "ask.send", show: "ask.send", withdraw_ask: "ask.send",

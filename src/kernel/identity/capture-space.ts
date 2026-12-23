@@ -4,6 +4,7 @@ import { OWNER, personalSpaceId } from "../../core/users.ts";
 import { can } from "./permissions.ts";
 import { hostAccount } from "./space-jobs.ts";
 import { findSpace } from "../../core/spaces.ts";
+import { json } from "../../core/util.ts";
 import { captureRoutingOf } from "../channels/points.ts";
 
 import { archivedMessageSpaces } from "../base/message-origins.ts";
@@ -87,12 +88,14 @@ export function messageSourceSpaces(app: App, channel: string, messages: { id?: 
 /**
  * Someone other than the owner capturing a thing (by origin_key) that already has a copy in a shared
  * space they read: it is not stored again for them; they are recorded as able to see it
- * (source_viewers, docs/v2/kernel/multi-user.md “采集前先查”). Returns that copy, or null.
+ * (source_viewers, docs/v2/kernel/multi-user.md “采集前先查”). Returns that copy, or null. One filed there out of their
+ * own capture because they said it may be shared (capture/rules.ts) does not count: it goes on being fed from it.
  */
 export function sharedCopyFor(app: App, userId: string, originKey: string, evidence: string) {
   if (userId === OWNER) return null;
   const readable = new Set(all<{ id: string }>(app.db, "select id from spaces").map((s) => s.id).filter((s) => can(app, userId, "space.read", s)));
-  const copy = all<{ id: string; space_id: string }>(app.db, "select id, space_id from sources where origin_key = ? and deleted_at is null", originKey).find((c) => readable.has(c.space_id) && !c.space_id.startsWith("personal"));
+  const copy = all<{ id: string; space_id: string; meta: string; origin: string | null }>(app.db, "select s.id, s.space_id, s.meta, r.origin_space origin from sources s left join source_routes r on r.source_id = s.id where s.origin_key = ? and s.deleted_at is null", originKey)
+    .filter((c) => c.origin !== personalSpaceId(userId) || json<Record<string, unknown>>(c.meta, {}).captureScope !== "shared").find((c) => readable.has(c.space_id) && !c.space_id.startsWith("personal"));
   if (!copy) return null;
   run(app.db, "insert into source_viewers(source_id,user_id,evidence,at) values(?,?,?,?) on conflict(source_id,user_id) do update set at = excluded.at", copy.id, userId, evidence, new Date().toISOString());
   return copy;

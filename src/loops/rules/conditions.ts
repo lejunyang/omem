@@ -1,4 +1,6 @@
 import { HttpError } from "../../core/util.ts";
+import { leafMatches } from "../../kernel/base/conditions.ts";
+export { leafMatches };
 import { FIELDS, type Condition, type Field, type Leaf, type RuleEvent } from "./types.ts";
 
 /**
@@ -180,44 +182,6 @@ export function eventReader(e: RuleEvent, lookups: { chatBots?: (chatId: string)
         return e.omem?.still;
     }
   };
-}
-
-const norm = (s: string) => s.toLowerCase();
-
-export function leafMatches(leaf: Pick<Leaf, "op" | "value">, raw: unknown): boolean {
-  if (raw === undefined || raw === null) return false;
-  if (leaf.op === "is") return Boolean(raw) === (leaf.value === true || leaf.value === "true");
-  if (leaf.op === "gte" || leaf.op === "lte") {
-    const n = Number(raw);
-    const w = Number(Array.isArray(leaf.value) ? leaf.value[0] : leaf.value);
-    if (!Number.isFinite(n) || !Number.isFinite(w)) return false;
-    return leaf.op === "gte" ? n >= w : n <= w;
-  }
-  const values = Array.isArray(raw) ? raw.map(String) : [String(raw)];
-  const want = Array.isArray(leaf.value) ? leaf.value.map(String) : [String(leaf.value)];
-  const any = (f: (v: string, w: string) => boolean) => values.some((v) => want.some((w) => f(norm(v), norm(w))));
-  switch (leaf.op) {
-    case "equals":
-    case "in":
-      return any((v, w) => v === w);
-    case "contains":
-      return any((v, w) => v.includes(w));
-    case "startsWith":
-      return any((v, w) => v.startsWith(w));
-    case "endsWith":
-      return any((v, w) => v.endsWith(w));
-    case "matches":
-      return values.some((v) => want.some((w) => safeRegex(w)?.test(v) ?? false));
-  }
-  return false;
-}
-
-function safeRegex(p: string) {
-  try {
-    return new RegExp(p, "i");
-  } catch {
-    return null;
-  }
 }
 
 export async function evaluate(c: Condition, read: FieldReader): Promise<boolean> {

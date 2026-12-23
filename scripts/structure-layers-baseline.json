@@ -51,7 +51,6 @@
     "context:sources>adapters:remote": 2,
     "context:sources>loops:coding": 2,
     "context:sources>loops:flows": 2,
-    "context:sources>loops:rules": 2,
     "context:wiki>loops:coding": 2,
     "context:work>loops:chat": 1,
     "context:work>loops:coding": 3,

@@ -51,6 +51,9 @@ const corePullTables: Table[] = [
   { name: "handled_messages", key: ["channel", "message_id"] },
   { name: "chat_settings", key: ["channel", "chat_id"], newer: "sync_updated_at" },
   { name: "shadow_writes", key: ["id"] },
+  // What each person said about their own captured chats and documents (kernel/identity/capture/rules.ts); one taken back or deleted keeps its row.
+  { name: "capture_settings", key: ["user_id", "channel", "target_kind", "target"], newer: "updated_at" },
+  { name: "capture_rules", key: ["id"], newer: "updated_at" },
   { name: "profile_proposals", key: ["id"], newer: "sync_updated_at" },
   // New proposal records travel; pending asks are localized by pull.ts, never reusable on this device.
   { name: "proposals", key: ["kind", "id"], newer: "updated_at" },
