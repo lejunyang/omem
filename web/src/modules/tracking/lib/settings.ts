@@ -5,14 +5,18 @@
 export type BoardColumn = { name: string; stages: string[] };
 export type KnownStage = { id: string; label: string; group: string | null; kind: string; kindLabel: string; workflow: string | null; column: string; count: number };
 type People = Record<string, Record<string, string>>;
-type Block = { columns?: BoardColumn[]; people?: People; report?: { chatId: string | null } };
+/** 流程里写的角色现在是谁：一个人，或按星期轮。 */
+export type Role = { id: string; label: string; who: string | Partial<Record<string, string>> };
+export const WEEK = [["mon", "周一"], ["tue", "周二"], ["wed", "周三"], ["thu", "周四"], ["fri", "周五"], ["sat", "周六"], ["sun", "周日"]].map(([id, label]) => ({ id, label }));
+type FlowBlock = { roles?: Role[] | null; autoFlow?: boolean | null };
+type Block = FlowBlock & { columns?: BoardColumn[]; people?: People; report?: { chatId: string | null } };
 type SourceState = { provider: string; target: string; readBy: string; enabled: boolean };
 export type Change = { id: number; at: string; by: { id: string; name: string }; undoable: boolean } & (
   { kind: "settings"; before: Block; after: Block } | { kind: "source"; before: SourceState | null; after: SourceState });
 export type Named = { id: string; name: string };
 export type Source = { id: string; provider: string; label: string; target: string; enabled: boolean; readBy: Named; setBy: Named; problem: string | null; items: number; syncedAt: string | null };
 export type Provider = { id: string; label: string; targetHint: string | null; readers: Named[] };
-export type Settings = {
+export type Settings = FlowBlock & {
   columns: BoardColumn[]; people: People; report: { chatId: string | null }; sources: Source[]; providers: Provider[]; members: Named[];
   unmatched: { plugin: string; id: string; name: string; email: string | null; items: number }[];
   assigned: { plugin: string; id: string; name: string; user: Named }[];
@@ -79,6 +83,12 @@ function peopleText(before: People, after: People, n: Names) {
   const set = [...now].filter(([key, user]) => old.get(key) !== user).map(([key, user]) => `${account(key)} 是${n.member(user)}`);
   return `人的对应：${[...set, ...[...old.keys()].filter(key => !now.has(key)).map(key => `${account(key)} 不再指定`)].join("；")}`;
 }
+const roleWho = (r: Role, n: Names) => (typeof r.who === "string" ? n.member(r.who) : WEEK.filter(d => (r.who as Record<string, string>)[d.id]).map(d => `${d.label}${n.member((r.who as Record<string, string>)[d.id])}`).join("、") || "没排人");
+function rolesText(before: Role[], after: Role[], n: Names) {
+  const old = new Map(before.map(r => [r.id, r]));
+  const set = after.filter(r => JSON.stringify(old.get(r.id)) !== JSON.stringify(r)).map(r => `${r.label}是${roleWho(r, n)}`);
+  return `流程里的角色：${[...set, ...before.filter(r => !after.some(x => x.id === r.id)).map(r => `去掉${r.label}`)].join("；")}`;
+}
 /** 一次修改改了什么，一句话。 */
 export function changeText(c: Change, n: Names) {
   if (c.kind === "source") {
@@ -91,6 +101,8 @@ export function changeText(c: Change, n: Names) {
   return [
     after.columns && columnsText(before.columns ?? [], after.columns, n),
     after.people && peopleText(before.people ?? {}, after.people, n),
+    after.roles !== undefined && rolesText(before.roles ?? [], after.roles ?? [], n),
+    after.autoFlow !== undefined && (after.autoFlow ? "定级以后自己开始流程" : "定级以后不再自己开始流程"),
     after.report && (after.report.chatId ? `推送到${n.chat(after.report.chatId)}` : "不再指定推送到哪个群"),
   ].filter(Boolean).join("；");
 }

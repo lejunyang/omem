@@ -61,7 +61,7 @@ const toolCapabilities: Record<string, ToolCapability> = {
   list_conversations: "conversations.view", read_conversation: "conversations.view",
   list_runs: "runs.view", read_run: "runs.view", long_task_status: "items.view",
   metric_read: "metrics.view", metric_define: "metrics.edit", metric_record: "metrics.edit",
-  read_flow_reviews: "flows.view", read_flow_object: "flows.operate", submit_flow_reconcile: "flows.operate", flow_start: "flows.operate", stage_report: "flows.operate", stage_reopen: "flows.operate",
+  read_flow_reviews: "flows.view", read_flow_object: "flows.operate", submit_flow_reconcile: "flows.operate", flow_start: "flows.operate", stage_report: "flows.operate", stage_reopen: "flows.operate", change_flow_steps: "flows.operate",
   switch_run_ai: "runs.operate", take_over_run: "runs.operate",
   ask_user: "ask.send", wait_answer: "ask.send", cancel_wake: "ask.send", personal_rules: "rules.own", list_rules: "rules.view", save_rule: "rules.edit", list_items: "items.view", read_item: "items.view", read_line_overview: "items.view",
   list_flows: "flows.view", upsert_item: "items.edit", search: "search.use", read_source: "sources.view",
@@ -117,6 +117,11 @@ export function memberToolAccess(app: App, userId: string, scope: ToolScope = un
       return { ...denied, reason: "外部搜索已对成员关闭" };
     if (["create_space", "connect_repository"].includes(name) && scope.spaces !== null)
       return { ...denied, reason: `这项操作需要${nameForOthers(app, OWNER)}在不限空间的会话中发起` };
+    // A team's own flow is its managers' to draft (loops/flows/team/access.ts), the shared ones stay the owner's: the handler tells which.
+    if (name === "save_flow" && access.preset !== "owner") {
+      const writable = writableInRun(access.spaces.filter(s => s.kind !== "personal" && access.source("flows.edit", s.id)).map(s => s.id));
+      if (writable.length) return { ...allowedScope, writable };
+    }
     if (cap === "owner") return userId === OWNER && access.preset === "owner"
       ? allowedScope : { ...denied, reason: `这项操作仅限${nameForOthers(app, OWNER)}` };
     if (access.preset === "owner") return allowedScope;

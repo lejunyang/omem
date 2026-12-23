@@ -6,6 +6,9 @@ import { consumers } from "./context/consumers.ts";
 declare module "../../kernel/agent/role-catalog.ts" {
   interface ModuleRoles { "flow-reconcile": true }
 }
+declare module "../../kernel/identity/capabilities.ts" {
+  interface ModuleCapabilities { "flows.edit": true }
+}
 declare module "../../kernel/agent/run/run-kinds.ts" {
   interface ModuleRunKinds {
     "flow-stage": true; "flow-runner": true; "flow-reconcile": true; "flow-blocker-check": true; "flow-review": true;
@@ -17,13 +20,19 @@ const rules: Record<string, RouteRule> = {
   "GET /api/flows/board": cap("flows.view", "list"),
   "PUT /api/flows/:id/checks": "owner",
   "DELETE /api/flows/:id/gates/:stage": "self",
-  "POST /api/flows/validate": "owner",
-  "PUT /api/flows/:id": "owner",
-  "DELETE /api/flows/:id": "owner",
+  // 哪份流程归谁改在 team/access.ts：归空间的要那个空间的 flows.edit，通用的只有实例主人。
+  "POST /api/flows/validate": "handler",
+  "PUT /api/flows/:id": "handler",
+  "DELETE /api/flows/:id": "handler",
+  "POST /api/flows/:id/copy": "handler",
+  "GET /api/flows/:id/source": cap("flows.view", "list"),
   "GET /api/items/:id/flow": cap("flows.view", "item:p.id"),
   "POST /api/items/:id/flow/changes/:change": cap("flows.operate", "item:p.id"),
   "POST /api/items/:id/flow": cap("flows.operate", "item:p.id"),
   "DELETE /api/items/:id/flow": cap("flows.operate", "item:p.id"),
+  // 自己的事自己改；标了 fixed 的阶段由空间管理者改，他对这件事只有查看（team/steps.ts）。
+  "GET /api/items/:id/flow/carriers": cap("flows.view", "item:p.id"),
+  "POST /api/items/:id/flow/steps": cap("flows.view", "item:p.id"),
   "POST /api/items/:id/flow/stages/:stage/confirm": STAGE_HOLDER,
   "POST /api/items/:id/flow/stages/:stage/hold": STAGE_HOLDER,
   "POST /api/items/:id/flow/stages/:stage/skip": cap("flows.operate", "item:p.id"),
@@ -53,6 +62,9 @@ export const flowsModule: ModuleManifest = {
     ...roles.map(role => ({ id: `flow-stage:${role}`, label: "流程阶段执行", lane: "P1" as const })),
   ],
   requires: ["items"],
+  capabilities: {
+    "flows.edit": ["space", "改流程", "新建、修改和删除归这个空间的流程，去掉事项上团队定死的阶段；通用流程仍只有主人能改", { observerDefault: false, legacySpacePermission: "space.manage", denyOnMirror: true }],
+  },
   adopts: { roles: ["flow-reconcile"], runKinds: ["flow-stage", "flow-runner", "flow-reconcile", "flow-blocker-check", "flow-review"] },
   roles: [{ name: "flow-reconcile", file: new URL("./roles/flow-reconcile.md", import.meta.url), group: "work" }],
   runKinds: {

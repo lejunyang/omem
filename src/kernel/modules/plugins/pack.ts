@@ -145,8 +145,10 @@ export function packPlugin(app: App, input: PackInput, presetExists?: PresetLook
   // A flow travels as its file; the skills, agents and object kinds it names are the receiver's to have.
   const flows = [...new Set(o.flows)];
   for (const id of flows) {
-    const f = readFlow(app, id);
-    files.set(`flows/${id}.yaml`, Buffer.from(listFlows(app).find((x) => x.id === id)!.raw));
+    const f = readFlow(app, id), raw = listFlows(app).find((x) => x.id === id)!.raw, doc = YAML.parseDocument(raw);
+    // Which space keeps it, and the flow it was copied from, are this instance's: the receiver gets a shared one.
+    const local = [doc.delete("space"), doc.delete("from")].includes(true);
+    files.set(`flows/${id}.yaml`, Buffer.from(local ? String(doc) : raw));
     for (const s of f.stages) {
       const by = (typeof s.by === "object" ? s.by : {}) as { run?: { agent?: string; skill?: string }; object?: string; agent?: string; skill?: string };
       const done = (typeof s.done === "object" ? s.done : {}) as { object?: string };

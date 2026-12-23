@@ -5,6 +5,8 @@ import { decide, decisionReady } from "../../../kernel/asks/decision.ts";
 import { truncate, webLink } from "../../../core/util.ts";
 import { createAsk, getAsk, reviseAsk } from "../../../kernel/asks/asks.ts";
 import { getItem, type Item } from "../../../context/items/store.ts";
+import { itemMaterials } from "../../../context/items/work/materials.ts";
+import { reqBrief } from "../../../context/items/work/requirements.ts";
 import { type FlowStage, describeStage } from "../definitions.ts";
 import { timeLabel } from "../timing.ts";
 import { latestCodeWork } from "../objects.ts";
@@ -27,7 +29,7 @@ export function questionCard(app: App, f: ItemFlow, d: FlowStage, s: StageRow, k
   const rows = itemStages(app, f.itemId), item = getItem(app, f.itemId);
   const ups = d.needs.map((id) => ({ def: f.definition.stages.find((x) => x.id === id), row: rows.find((r) => r.id === id) })).filter((u) => u.def && u.row && ["done", "skipped"].includes(u.row.state));
   const next = f.definition.stages.filter((x) => x.needs.includes(d.id)).map((x) => x.name);
-  const said = describeStage(d, personLabel(app));
+  const said = describeStage(d, personLabel(app, false, item.spaceId));
   const w = to && d.by === "owner" ? { ...said, carrier: `${displayName(app, item.userId)}来做` } : said;
   const work = [s.by, ...(p.evidence ?? [])].find((ref) => ref?.startsWith("code-work:"));
   const codeStage = [d.by, d.done].some(spec => typeof spec === "object" && "object" in spec && spec.object === "code-work")
@@ -142,6 +144,17 @@ export function blockerOptions(d: FlowStage, s: StageRow) {
   const choices = blockerChoices(s);
   if (choices.length) return [...choices.map(choiceLabel), stageCardLabels.handled, stageCardLabels.hold].map(label => ({ label }));
   return [...(s.state === "blocked" && canResumeStage(d, s) ? [stageCardLabels.resume] : []), stageCardLabels.handled, stageCardLabels.hold].map(label => ({ label }));
+}
+
+/** `when` 判断时看的：事项和各段到哪了，有需求点、前面阶段有结论的带上。 */
+export function whenMaterial(app: App, item: Item, f: ItemFlow, rows: StageRow[]) {
+  const points = reqBrief(app, itemMaterials(app, item.id).filter((m) => m.kind === "req").map((m) => m.ref), { compact: true });
+  const results = f.definition.stages.flatMap((d) => {
+    const row = rows.find((r) => r.id === d.id && r.state === "done"), said = row ? askNote(resultNote(app, item.id, row), 800) : "";
+    return said && !ROUTINE.has(said) ? [{ 阶段: d.name, 结论: said }] : [];
+  });
+  return { title: item.title, detail: item.detail, stages: rows.map((r) => ({ id: r.id, state: r.state })),
+    ...(points ? { 需求点: truncate(points, 4000) } : {}), ...(results.length ? { 前面阶段的结论: results } : {}) };
 }
 
 export function askBlocker(app: App, item: Item, f: ItemFlow, d: FlowStage, s: StageRow) {
