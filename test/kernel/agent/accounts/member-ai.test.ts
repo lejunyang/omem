@@ -20,6 +20,7 @@ import { ResumeAfterAiLogin, createRun, getRun, runEvents, queuedInLane, setRunO
 import { SandboxStartError } from "../../../../src/kernel/agent/host/spawn.ts";
 import * as sandbox from "../../../../src/kernel/agent/sandbox/sandbox.ts";
 import { setSandboxSupportForTests } from "../../../../src/kernel/agent/sandbox/sandbox.ts";
+import { clearSandboxFaults } from "../../../../src/kernel/agent/sandbox/sandbox-recovery.ts";
 import { releaseAll } from "../../../../src/kernel/agent/session/sessions.ts";
 import { callTool } from "../../../../src/agents/tools.ts";
 import { getThread, updateThread } from "../../../../src/kernel/agent/session/threads.ts";
@@ -358,17 +359,18 @@ describe.skipIf(process.platform !== "linux")("成员的 AI 选择和飞书登�
     } finally { backend.mockRestore(); }
   });
 
-  it("成员会话启动沙箱失败，跳过同一后端的其他模型，仍可换后端", async () => {
+  it.each([["偶然一次，重新准备挂载后在同一后端接着做", 1, "codex"], ["连续两次，跳过同一后端的其他模型，仍可换后端", 2, "alternate"]] as const)("成员会话启动沙箱失败：%s", async (_name, times, used) => {
     order();
     ensureAccountHome(app, "ann");
     run(app.db, "insert into kv(key,value) values('agent_account:ann:codex',?)", JSON.stringify({ state: "logged-in" }));
     app.config.agents.members.order.splice(1, 0, { profile: "codex", use: "own", model: "m2" });
-    const launch = vi.spyOn(sandbox, "sandboxCommand").mockImplementationOnce(() => { throw new SandboxStartError("挂载失败"); });
+    const launch = vi.spyOn(sandbox, "sandboxCommand");
+    for (let i = 0; i < times; i++) launch.mockImplementationOnce(() => { throw new SandboxStartError("挂载失败"); });
     try {
-      const done = await answer((await ask("member-sandbox", "核对说明")).runId!);
-      expect(done.ai?.profile).toBe("alternate");
-      expect(runEvents(app, done.id).some(e => JSON.stringify(e.data).includes("挂载失败"))).toBe(true);
-    } finally { launch.mockRestore(); }
+      const done = await answer((await ask("member-sandbox-" + times, "核对说明")).runId!);
+      expect(done.ai?.profile).toBe(used);
+      expect(runEvents(app, done.id).some(e => JSON.stringify(e.data).includes("沙箱没有启动成功（挂载失败），重新准备挂载再试一次"))).toBe(true);
+    } finally { launch.mockRestore(); clearSandboxFaults(app); }
   });
 
   it("成员指定的后端临时不可用，按成员顺序回答，保留原选择", async () => {

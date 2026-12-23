@@ -47,3 +47,11 @@ it("an HTTP 400 error object whose own message says access was denied is a denia
   expect(commandError('{"ok":false,"error":{"status":400,"message":"permission denied: apply for permission: '+link+'"}}',1)).toMatchObject({reason:"denied",applyUrl:link});
   expect(commandError('{"ok":false,"error":{"status":400,"message":"invalid page size"}}',1)).toMatchObject({reason:"failed",definitive:true});
 });
+
+it("退出码 0、JSON 后面还有正文的是文档，里面的示例不算这次的结果", () => {
+  const guide = '# 用法\n失败时返回：\n```json\n{"ok":false,"error":{"code":"NoPermission","message":"permission denied"}}\n```\n然后重试。\n';
+  expect(commandError(guide, 0)).toBeUndefined();
+  expect(commandError('正在查询…\n{"ok":false,"error":{"code":"NoPermission"}}\n[omem] 已提示\n', 0)?.reason).toBe("denied");
+  // A failing exit still reads the last frame, whatever follows it.
+  expect(commandError(guide, 1)?.reason).toBe("denied");
+});

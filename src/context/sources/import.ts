@@ -1,4 +1,4 @@
-import { resolveCodeRefs } from "./code/callgraph.ts";
+import { closeCodeImport, openCodeImport, resolveCodeRefs } from "./code/callgraph.ts";
 import { directoryImport } from "./import-process.ts";
 import { ensureGrammars } from "./code/treesitter.ts";
 import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
@@ -248,6 +248,7 @@ export async function syncDirectoryLocally(app: App, spaceId: string, parsers: F
   const exclude = ((space.settings.exclude as string[] | undefined) ?? []).map(globToRegex);
   const files = repoFiles(space.rootPath, file => !!fileParser(app, parsers, file)).filter((f) => !exclude.some((re) => re.test(f)));
   await ensureGrammars(files);
+  const interrupted = openCodeImport(app, spaceId);
   const present = new Set(files);
   const seen = new Set<string>();
   for (const [i, rel] of files.entries()) {
@@ -292,7 +293,8 @@ export async function syncDirectoryLocally(app: App, spaceId: string, parsers: F
       report.removed++;
     }
   }
-  if (report.created || report.updated || report.removed || !space.settings.lastSync) resolveCodeRefs(app, spaceId);
+  if (report.created || report.updated || report.removed || interrupted || !space.settings.lastSync) await resolveCodeRefs(app, spaceId);
+  else closeCodeImport(app, spaceId);
   updateSpace(app, spaceId, { settings: { ...getSpace(app, spaceId).settings, lastSync: new Date().toISOString(), commit: headCommit(space.rootPath) } });
   baseline.recordDirectoryState(app, spaceId);
   return report;
@@ -309,6 +311,7 @@ export async function importDirectoryLocally(app: App, spaceId: string, dir: str
   const report = emptyReport();
   const files = repoFiles(root, file => !!fileParser(app, parsers, file));
   await ensureGrammars(files);
+  openCodeImport(app, spaceId);
   for (const [i, rel] of files.entries()) {
     try {
       const r = await importFile(app, spaceId, join(root, rel), { parsers, bring, uri: `${basename(root)}/${rel}` });
@@ -319,7 +322,7 @@ export async function importDirectoryLocally(app: App, spaceId: string, dir: str
     }
     if (onProgress && i % 50 === 0) await onProgress(i, files.length);
   }
-  resolveCodeRefs(app, spaceId);
+  await resolveCodeRefs(app, spaceId);
   return report;
 }
 

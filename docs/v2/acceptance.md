@@ -900,6 +900,9 @@ HOME 下有挂载点（2026-12-14，`test/kernel/agent/sandbox/sandbox-home.test
 2. 没套沙箱的运行报同样的错归“后端自己的沙箱”；状态里引用的报错去掉“改用某 AI”的后缀；Agent 读到的源码里出现的 `bwrap: "…"` 不算。
 3. 凭据命令失败：输出是 `错误: {…} (errno=401)`、插件没有对应声明时，发“凭据插件没认出这是‘没权限’”，正文带命令和子命令；插件已声明成 denied 的不发；`timeout after 403 ms` 这类数字不算；输出里 omem 自己的 `[omem] …` 提示（嵌套命令失败时带出来的，含“没有权限”字样，包括被外层命令转义进 JSON 的）不算。
 
+4. 源码里的 `"EROFS"`、正文里提到的只读文件系统、Agent 自己的转述都不算；`401 … JWT expired` 不算没权限；JSON 示例后面还有正文、退出码 0 的文档不算失败。
+5. 同一轮里 `npm ci` 报 `EROFS`，后来换了缓存目录的 `npm ci` 做成了：只在错误记录里有，没有卡。没做成的照常发。运行还在跑时，十分钟内不发。
+
 在常驻服务器上：把过去两周的运行事件按同样的判定重放，签名去重后共 29 种、每天最多 8 种。
 
 ## 本人沙箱与完全访问（2026-11-21）
@@ -5989,6 +5992,9 @@ PATH 上 aad 先找到的是 osdk 的 shim（在宿主上能用）时，执行�
 | hl-04 | 服务跑满一小时后查 `metric_points` 里 `omem.health.%` | 有小时点和天点；重启不丢；超过 14 天的小时点被删 | `test/kernel/base/health.test.ts` |
 | hl-05 | 本人打开 数据 → omem 自己 | 有“服务状态”，正常时只有一行；展开有 24 小时和 14 天走势、卡在哪、检索各阶段、内存。成员看不到，`/api/health` 对成员返回 403 | 手动 |
 | hl-06 | 构造连续 3 小时每小时 240 次卡顿（此前一周每小时 5 次）；之后连续 2 小时正常 | 本人收到一条“omem 服务最近经常卡住”，每小时更新同一条；恢复后收到“已恢复”。成员收不到 | `test/kernel/base/health.test.ts` |
+| hl-15 | 服务进程被 `kill -9`；抛一个没接住的错误；`omem service restart` | 前两种重新起来后本人马上收到一张卡：停了多久、原因、打断了哪些运行、七天几次；一小时内再来的并进同一张。计划内的重启只计数。服务状态写“最近 14 天异常重启 N 次” | `test/kernel/base/service-restarts.test.ts`；真机手动 |
+| hl-16 | 另一个连接占着写锁超过五秒，这时定时器和运行事件要写库 | 服务不退出，错误记录里有一条 `db-busy`；运行事件稍后按原来的顺序补上，编号不重复 | `test/kernel/base/incidents.test.ts`、`test/kernel/agent/runs/run-events-busy.test.ts` |
+| hl-17 | 重新同步一个有上百万条引用的仓库，文件没有变 | 只写变了的引用，单个事务不超过 100 毫秒；中途杀掉再同步，没算完的调用关系会补上 | `test/context/sources/callgraph.test.ts` |
 | hl-07 | 同一时段的记录不满 3 天时，连续 3 小时每小时 80 次卡顿；再换成每小时冻住 6 分钟 | 前者不提醒，后者提醒 | `test/kernel/base/health.test.ts` |
 | hl-08 | 并发请求两次 `/api/diag`，再查一次。另让其中一项出错或超时 | 诊断走独立的只读进程。每次返回七项计数，并发请求只汇总一次工具耗时。后一次注明缓存时间。出错或超过 5 秒的部分写“没拿到”，其余照常，失败的查询可重试 | `test/kernel/base/health.test.ts`、`test/sql-plans/reads.plan.ts` |
 | hl-09 | `curl /api/peer/snapshot` 中途断开 | 复制快照的子进程随之结束 | `test/kernel/peers/pull-snapshot-abort.test.ts` |
@@ -6499,6 +6505,8 @@ PATH 上 aad 先找到的是 osdk 的 shim（在宿主上能用）时，执行�
 | 执行器里的命令垫片 | 上报结果后收到 `retryUnknown`，回闸门重查；成功替换成本人的结果，失败保留成员原结果 | `test/kernel/agent/credentials/credential-execution.test.ts` |
 | 不再提议改插件 | 一个插件攒够例子也不发提议、不发起编码交办；启动时取消还挂着的旧提议，例子的查看和删除接口保留 | `test/loops/improve/command-learning.test.ts` |
 | 兼容矩阵跑一遍 | 支持 bubblewrap、本人沙箱打开的机器上，服务启动 3 分钟后且没有运行在跑：`GET /api/security/sandbox` 的 `conformance` 里有 `own-rw`、`own-ro`、`account`、`executor` 和每个已装后端的计划，每项是 `ok`、`fail` 或带原因的 `skipped` | `test/kernel/agent/sandbox/sandbox-conformance.test.ts`；常驻服务器手动 |
+| 代跑和访客的计划 | 矩阵里有 `lent`、`lent-member`、`guest`：HOME 写得进、真实 HOME 里没有留下，登录文件看不到；用本人登录代跑的命令写没声明的缓存也能做完 | `sandbox-conformance.test.ts`、`credential-execution.test.ts`、`sandbox-home.test.ts`（Linux） |
+| 更新前把关 | 新代码让一项原来能过的检查失败时更新：停在构建之前，列出是哪几项，服务没有重启；原来就不过的不挡；加 `--no-sandbox-check` 照常更新 | `test/kernel/agent/sandbox/conformance-gate.test.ts`；真机手动 |
 | 重跑的时机 | 改一项沙箱设置并保存，`conformance.stale` 先变 `true`，后台重跑后变回 `false`；升级后端或 bubblewrap 后下一次定时检查重跑；`POST /api/security/sandbox/conformance` 本人可手动重跑并写审计，成员 403 | 同上 |
 | 有一项失败 | 本人收到一条通知和问题记录，写明计划、检查项和原因；重跑或升级后还是这几项不再通知，原因变了、或修好后又坏了再通知（2026-12-16） | `test/kernel/agent/sandbox/sandbox-conformance.test.ts` |
 | 一个程序多个名字 | PATH 上有工具管理器的垫片目录、其中一个名字是受保护命令时：成员沙箱里运行同一目录下不受保护的名字（如 `python3 --version`）几秒内正常结束，不卡到超时；受保护的名字仍进闸门；矩阵的 `multi-name` 一项通过（2026-12-16） | `test/kernel/agent/commands/channel/command-mounts.test.ts`；真机看矩阵结果 |

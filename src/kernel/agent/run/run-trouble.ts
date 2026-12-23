@@ -1,7 +1,7 @@
 import { recordIncident } from "../../base/diagnostics/incidents.ts";
 import { troubleSignature } from "../../base/diagnostics/incident-text.ts";
 import type { App } from "../../../core/app.ts";
-import { one } from "../../../core/db.ts";
+import { all, one } from "../../../core/db.ts";
 import { notifyRecurring } from "../../asks/notify.ts";
 import { userName } from "../../../core/users.ts";
 import { canReadRun } from "../../identity/permissions.ts";
@@ -18,15 +18,20 @@ import { truncate } from "../../../core/util.ts";
  * that does not exist.
  */
 export type TroubleArea = "sandbox" | "sandbox-minimal" | "sandbox-check" | "backend-sandbox" | "access" | "login" | "denied" | "missing-tool";
-export type Trouble = { area: TroubleArea; signature: string; line: string; command?: string };
+/** `step`: the failed command as the agent ran it, whole, to see whether it worked later in the run. */
+export type Trouble = { area: TroubleArea; signature: string; line: string; command?: string; step?: string };
 
 /** Runs whose commands omem itself put in a sandbox (runner.ts), until their tool token is revoked. */
 const boxed = new Set<string>();
 export function markSandboxedRun(runId: string) { boxed.add(runId); }
 export function unmarkSandboxedRun(runId: string) { boxed.delete(runId); }
 
-const SANDBOX_LINE = /\bbwrap: (?!['"`{(])\S.*|Read-only file system|\bEROFS\b|这台机器不能按账号启动 Agent|数据只读视图不可用/;
+/** An error line itself (a path, then the reason; a code the program names), not prose or source that mentions one. */
+const SANDBOX_LINE = /\bbwrap: (?!['"`{(])\S.*|(?:: |\] )read-only file system(?=$|[:.,'"\s(])|\bEROFS: read-only|\bcode['"]?:? ?['"]?EROFS\b|这台机器不能按账号启动 Agent|数据只读视图不可用/i;
 const DENIAL = /\b(?:HTTP|status(?:_code)?|errno|code)\W{0,3}(?:401|403)\b|unauthori[sz]ed|forbidden|permission denied|no permission|access denied|not authori[sz]ed|没有权限|无权限|权限不足|无访问权限/i;
+
+/** A login that ran out reads as "unauthorized" too: that is the login's trouble, not a permission nobody declared. */
+const EXPIRY = /\b(?:jwt|token|session|credential|login)s?\b.{0,60}\bexpir|\bexpir\w*.{0,30}\b(?:jwt|token|session|credential|login)s?\b|(?:登录|令牌|凭证|会话).{0,8}(?:过期|失效)/i;
 
 const OMEM_NOTICE = /\[omem\](?:(?!\\n).)*/g;
 
@@ -50,7 +55,8 @@ function textOf(type: string, data: unknown): { text: string; command?: string }
 export function sandboxTrouble(runId: string, type: string, data: unknown): Trouble | null {
   // A preflight event already has a precise outcome. Its quoted bwrap text
   // is not another failed command from the backend.
-  if (type === "status" && data && typeof data === "object" && "sandboxRecovery" in data) return null;
+  // The agent's own account of a failure (commandTrouble) is handled where it is reported.
+  if (type === "status" && data && typeof data === "object" && ("sandboxRecovery" in data || "commandTrouble" in data)) return null;
   const got = textOf(type, data);
   if (!got?.text) return null;
   const found = got.text.split("\n").map(l => l.trim()).find(l => SANDBOX_LINE.test(l));
@@ -61,14 +67,14 @@ export function sandboxTrouble(runId: string, type: string, data: unknown): Trou
   // A quote ends at its closing mark (“…输出“bwrap: …”是没有权限”), or the words after it make a second signature.
   const line = at >= 0 ? found.slice(at).split(/”|）[，,]|）$/)[0]! : found;
   const area: TroubleArea = boxed.has(runId) ? "sandbox" : "backend-sandbox";
-  return { area, signature: `${area}:${troubleSignature(line)}`, line: truncate(line, 300), command: got.command && truncate(got.command, 160) };
+  return { area, signature: `${area}:${troubleSignature(line)}`, line: truncate(line, 300), command: got.command && truncate(got.command, 160), step: got.command };
 }
 
 /** A credential command failed with what reads as a refusal, but the plugin's outcomes did not call it one. */
 export function undeclaredDenial(commandName: string, words: string[], output: string): Trouble | null {
   // omem's own notices (a nested command's, which names "没有权限" among the reasons to report, sometimes quoted
   // inside the outer command's JSON) say nothing about the command: drop each up to the next newline, escaped or not.
-  const line = output.split("\n").map(l => l.replace(OMEM_NOTICE, "").trim()).find(l => DENIAL.test(l));
+  const line = output.split("\n").map(l => l.replace(OMEM_NOTICE, "").trim()).find(l => DENIAL.test(l) && !EXPIRY.test(l));
   if (!line) return null;
   const command = [commandName, ...words].join(" ");
   return { area: "access", signature: `access:${command}`, line: truncate(line, 300), command };
@@ -95,19 +101,56 @@ const HINTS: Record<TroubleArea, string> = {
   "missing-tool": "助手报告这一轮要用的程序找不到，omem 查过这一轮的 PATH 里确实没有。需要的话装上，或把它所在的目录加进 omem 服务的 PATH。",
 };
 
-type Occurrence = { runId: string; userId: string | null; trouble: Trouble };
-type Pending = { runs: Occurrence[]; times: number; timer?: NodeJS.Timeout; sentAt: number };
+type Occurrence = { runId: string; userId: string | null; trouble: Trouble; at: number };
+/** `runs`: every run it happened in, told or not. `fresh`: those the owner has not been told about yet. */
+type Pending = { runs: Occurrence[]; fresh: Occurrence[]; timer?: NodeJS.Timeout; sentAt: number };
 const pending = new Map<App, Map<string, Pending>>();
 /** A first occurrence is told after a short wait (other runs failing the same way join it); updates at most this often. */
 const FIRST_MS = 60_000, UPDATE_MS = 10 * 60_000;
+const HELD = new Set<TroubleArea>(["sandbox", "backend-sandbox"]);
+/** While the run goes on, how long to wait and see whether it gets past a sandbox error by itself. */
+const HOLD_MS = 10 * 60_000;
 
-function flush(app: App, p: Pending) {
+const FILTERS = new Set(["cd", "export", "set", "echo", "true", "cat", "head", "tail", "grep", "sed", "tee", "sort", "wc"]);
+/** The programs a command line runs, each with the first word after it that is not an option ("npm ci"). */
+function steps(line: string) {
+  const inner = /^\s*(?:\/\S*\/)?(?:ba|z|da)?sh\s+-\w*c\s+(['"]?)([\s\S]+)\1\s*$/.exec(line)?.[2] ?? line;
+  return inner.split(/&&|\|\||[;|\n]/).flatMap(part => {
+    const words = part.trim().replace(/^[`$(\s]+/, "").split(/\s+/).filter(w => w && !/^\w+=/.test(w) && !/^\d*[<>]/.test(w));
+    const program = words[0]?.split("/").at(-1);
+    return program && !FILTERS.has(program) ? [{ program, words: words.slice(1), sub: words.slice(1).find(w => !w.startsWith("-")) }] : [];
+  });
+}
+
+/** The run got past it: the same step worked later, or (an error starting the agent) another attempt finished the run. */
+function recovered(app: App, o: Occurrence, status: string | undefined) {
+  if (!HELD.has(o.trouble.area)) return false;
+  if (!o.trouble.step) return status === "done";
+  const failed = steps(o.trouble.step);
+  if (!failed.length) return false;
+  return all<{ data: string }>(app.db, "select data from run_events where run_id = ? and type = 'tool' and at >= ? order by seq", o.runId, new Date(o.at).toISOString()).some(row => {
+    const e = JSON.parse(row.data) as { status?: string; title?: unknown };
+    if (e.status !== "completed" || typeof e.title !== "string") return false;
+    const later = steps(e.title);
+    return failed.every(f => later.some(l => l.program === f.program && (!f.sub || l.words.includes(f.sub))));
+  });
+}
+
+function flush(app: App, p: Pending, now = false) {
   p.timer = undefined;
-  if (!p.times) return;
+  // One the run got past by itself stays in the incidents and is not sent.
+  const due: Occurrence[] = [], waiting: Occurrence[] = [];
+  for (const o of p.fresh) {
+    const status = one<{ status: string }>(app.db, "select status from runs where id = ?", o.runId)?.status;
+    if (recovered(app, o, status)) continue;
+    (!now && HELD.has(o.trouble.area) && status === "running" && Date.now() - o.at < HOLD_MS ? waiting : due).push(o);
+  }
+  p.fresh = waiting;
+  if (waiting.length) arm(app, p, FIRST_MS);
+  if (!due.length) return;
   const recipient = hostAccount(app).userId;
   // A batch can span accounts and the owner may have lost access while the timer was running.
-  const visible = p.runs.slice(-p.times).filter(r => canReadRun(app, recipient, r.runId));
-  p.times = 0;
+  const visible = due.filter(r => canReadRun(app, recipient, r.runId));
   const latest = visible.at(-1);
   if (!latest) return;
   const { trouble } = latest;
@@ -126,25 +169,29 @@ function flush(app: App, p: Pending) {
   p.sentAt = Date.now();
 }
 
+function arm(app: App, p: Pending, wait: number) {
+  p.timer = setTimeout(() => { try { flush(app, p); } catch (e) { console.warn("[omem] 运行问题通知失败", e); } }, wait);
+  p.timer.unref();
+}
+
 /** Tell the owner, folding the same problem across runs: once per run, the first within a minute, then at most every ten. */
 export function reportTrouble(app: App, runId: string, trouble: Trouble) {
   let byKey = pending.get(app);
   if (!byKey) pending.set(app, (byKey = new Map()));
   let p = byKey.get(trouble.signature);
-  if (!p) byKey.set(trouble.signature, (p = { runs: [], times: 0, sentAt: 0 }));
+  if (!p) byKey.set(trouble.signature, (p = { runs: [], fresh: [], sentAt: 0 }));
   if (p.runs.some(r => r.runId === runId)) return;
   recordIncident(app, { area: trouble.area.includes("sandbox") ? "sandbox" : "command", code: trouble.area,
     severity: trouble.area === "sandbox-minimal" || trouble.area === "sandbox-check" ? "warn" : "error",
     message: trouble.line, fingerprint: trouble.signature, runId, detail: { command: trouble.command } });
   const userId = one<{ user_id: string | null }>(app.db, "select user_id from runs where id = ?", runId)?.user_id ?? null;
-  p.runs.push({ runId, trouble, userId });
+  const seen = { runId, trouble, userId, at: Date.now() };
+  p.runs.push(seen);
+  p.fresh.push(seen);
   if (p.runs.length > 20) p.runs.shift();
-  p.times++;
+  if (p.fresh.length > 20) p.fresh.shift();
   if (p.timer) return;
-  const wait = Math.max(FIRST_MS, p.sentAt + UPDATE_MS - Date.now());
-  const entry = p;
-  p.timer = setTimeout(() => { try { flush(app, entry); } catch (e) { console.warn("[omem] 运行问题通知失败", e); } }, wait);
-  p.timer.unref();
+  arm(app, p, Math.max(FIRST_MS, p.sentAt + UPDATE_MS - Date.now()));
 }
 
 /** Called for every run event written (runs.ts addRunEvent); cheap unless a line matches. */
@@ -158,6 +205,6 @@ export function noteRunEvent(app: App, runId: string, type: string, data: unknow
 export function flushTroubles(app: App) {
   for (const p of pending.get(app)?.values() ?? []) {
     if (p.timer) clearTimeout(p.timer);
-    flush(app, p);
+    flush(app, p, true);
   }
 }

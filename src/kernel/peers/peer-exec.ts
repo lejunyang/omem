@@ -386,8 +386,8 @@ export const peerCommands: Record<string, Command> = {
     },
   },
   update: {
-    description: "部署：scripts/upgrade.ts（git pull --ff-only、pnpm install、构建），然后重启服务；origin 的历史被改写过时先发卡片请本人确认是否重置检出",
-    schema: z.object({ restart: z.boolean().default(true), global: z.boolean().default(false) }),
+    description: "部署：scripts/upgrade.ts（git pull --ff-only、pnpm install、沙箱兼容检查、构建），然后重启服务；检查出现新的失败就不构建、不重启（skipSandboxCheck 跳过）；origin 的历史被改写过时先发卡片请本人确认是否重置检出",
+    schema: z.object({ restart: z.boolean().default(true), global: z.boolean().default(false), skipSandboxCheck: z.boolean().default(false) }),
     run: async (app, a) => {
       const root = await packageRoot();
       if (!existsSync(join(root, "scripts", "upgrade.ts"))) throw new HttpError(400, "这台机器上的 omem 不是源码仓库（没有 scripts/upgrade.ts），不能远程更新");

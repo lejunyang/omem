@@ -46,6 +46,13 @@ export function outputFrame(raw: string): Obj | undefined {
   return begin < 0 ? last : undefined;
 }
 
+/**
+ * The frame that is this call's result. A command that exited 0 and printed more after the JSON printed a document
+ * (help, a guide with examples): what the example says is not what happened.
+ */
+export const resultFrame = (output: string, exit: number) => exit === 0 && !settled(output) ? undefined : outputFrame(output);
+export const settled = (output: string) => /[}\]]\s*(?:\n\[omem\] [^\n]*\s*)*$/.test(output);
+
 const msgKeys = ["message", "Message", "msg", "errmsg", "err_msg", "error_msg", "errorMessage", "error_message"];
 const codeKeys = ["code", "Code", "error_code", "errorCode", "type", "errorType"];
 const denialCode = /^(?:AccessForbidden|AccessDenied(?:Exception)?|PermissionDenied|NoPermission|Forbidden|InsufficientPermissions?)$/i;
@@ -143,7 +150,7 @@ function envelope(o: Obj, depth: number, inner = false): CommandError | undefine
   }
   return root;
 }
-export function commandError(output: string, exit: number, frame = outputFrame(output)): CommandError | undefined {
+export function commandError(output: string, exit: number, frame = resultFrame(output, exit)): CommandError | undefined {
   if (exit === 126 && /^\[omem\] /m.test(output)) return failed(true);
   if (frame) {
     // Without a failing process, require an explicit protocol failure; a row can have an error, code or status column.

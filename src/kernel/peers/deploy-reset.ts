@@ -63,13 +63,13 @@ export async function rewrittenUpstream(root: string): Promise<Rewritten | null>
   return { branch, head, remote, copied: mine.length - own.length, own, dirty };
 }
 
-type Upgrade = { global: boolean; restart: boolean };
+type Upgrade = { global: boolean; restart: boolean; skipSandboxCheck?: boolean };
 
 /** scripts/upgrade.ts (pull, install, build), then a restart when asked. */
 export async function runUpgrade(app: App, root: string, opts: Upgrade) {
   const script = join(root, "scripts", "upgrade.ts");
   if (!existsSync(script)) throw new HttpError(400, "这台机器上的 omem 不是源码仓库（没有 scripts/upgrade.ts），不能远程更新");
-  const r = await sh(process.execPath, [script, ...(opts.global ? [] : ["--no-global"])], root, 900_000);
+  const r = await sh(process.execPath, [script, ...(opts.global ? [] : ["--no-global"]), ...(opts.skipSandboxCheck ? ["--no-sandbox-check"] : [])], root, 900_000);
   const tail = (r.stdout + r.stderr).split("\n").slice(-40).join("\n");
   if (r.code !== 0) return { ok: false as const, code: r.code, output: tail };
   if (opts.restart) restartSoon(app);
