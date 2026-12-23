@@ -14,9 +14,9 @@ import { createRun, runUser, type RunContext } from "../../../kernel/agent/run/r
 import { agent, quietOf } from "../../../kernel/agent/jobs/role.ts";
 import { moduleEnabled } from "../../../kernel/modules/switch.ts";
 import { syncLintPages } from "../upkeep.ts";
-import { draftOutlineTask, OUTLINE_TOOLS, plannerAI, planSections, skippedText } from "../outline/planning.ts";
+import { draftOutlineTask, OUTLINE_TOOLS, plannerAI, planSections, samplePages, skippedText } from "../outline/planning.ts";
 import type { PlannedPage, Skipped } from "../outline/schema.ts";
-import { isNewWiki } from "../outline/state.ts";
+import { isNewWiki, needsSamples } from "../outline/state.ts";
 
 // --------------------------------------------------------------------- wiki
 
@@ -26,8 +26,10 @@ export async function planWiki(ctx: RunContext) {
   const { autoWrite = true, readSpaces, planned } = input;
   // 新空间，或者人要求整理出提纲：这次只交一份收录提纲的提议（outline/proposal.ts），不规划页面。
   const isNew = isNewWiki(ctx.app, spaceId), drafting = isNew || input.outline === true;
-  // 提纲说的是整个空间：补写几份重点文档时遇到新空间，也看全部材料，不照只说那几份的要求。
-  const { focus, sourceIds } = drafting && input.sourceIds?.length ? {} : input;
+  // 有提纲、还没有页面的空间（套用了内置模板）：这次每个栏目只写一页样张，问过人再写其余的（outline/samples.ts）。
+  const sampling = !drafting && needsSamples(ctx.app, spaceId);
+  // 提纲和样张说的是整个空间：补写几份重点文档时遇到还没有页面的空间，也看全部材料，不照只说那几份的要求。
+  const { focus, sourceIds } = (drafting || sampling) && input.sourceIds?.length ? {} : input;
   const { userId, readSpaces: sources, indexes } = await prepareWikiReading(ctx, readSpaces ?? [spaceId], sourceIds);
   const existing = listPages(ctx.app, spaceId);
   const relatedPages = runReadScope(ctx.app, ctx.run.id, relatedIds(ctx.app, spaceId))
@@ -53,7 +55,7 @@ export async function planWiki(ctx: RunContext) {
       ...(drafting ? [draftOutlineTask(isNew, focus)] : [
         kindBrief(spaceId),
         focus ? `本人的要求：${focus}` : "为这个空间规划完整的 Wiki。",
-        planSections(ctx.app, spaceId, planned),
+        planSections(ctx.app, spaceId, planned, sampling),
       ]),
       indexes.synced.length ? `规划前已同步这些代码空间的索引：${indexes.synced.join("、")}。` : "",
       indexes.notes.join("\n"),
@@ -88,9 +90,9 @@ export async function planWiki(ctx: RunContext) {
       .map(r => ({ id: r.id, slug: json<{ brief?: PageBrief }>(r.input, {}).brief?.slug }));
     // 人自己说了要写什么的不判；其余新写的页在核对之前先判该不该单独成页（outline/gate.ts）。
     const named = !!focus && ctx.run.input.auto !== true && !sourceIds?.length;
-    const writes = pages.map((page) => ({ slug: page.slug, title: page.title, runId: existingWrites.find(w => w.slug === page.slug)?.id ?? createRun(ctx.app, { kind: "wiki-write", spaceId, title: `写作：${page.title}`, input: { brief: page, ...(!named && { gate: true }), instructions: focus, ...(ctx.run.input.auto === true && { auto: true }), readSpaces: sources, ai: ctx.run.input.ai, generation: ctx.run.id }, parentId: ctx.run.id, userId }).id }));
+    const writes = (sampling ? samplePages(pages) : pages).map((page) => ({ slug: page.slug, title: page.title, runId: existingWrites.find(w => w.slug === page.slug)?.id ?? createRun(ctx.app, { kind: "wiki-write", spaceId, title: `${sampling ? "样张" : "写作"}：${page.title}`, input: { brief: page, ...(sampling ? { sample: true } : !named && { gate: true }), instructions: focus, ...(ctx.run.input.auto === true && { auto: true }), readSpaces: sources, ai: ctx.run.input.ai, generation: ctx.run.id }, parentId: ctx.run.id, userId }).id }));
     const { startGeneration } = await import("../verify.ts");
-    startGeneration(ctx.app, { id: ctx.run.id, spaceId, userId, planRunId: ctx.run.id, notes: indexes.notes, writes });
+    startGeneration(ctx.app, { id: ctx.run.id, spaceId, userId, planRunId: ctx.run.id, notes: indexes.notes, ...(sampling && { samples: { plan: ctx.run.id } }), writes });
   }
   return { summary: [r.text.trim(), skippedText(skipped)].filter(Boolean).join("\n\n"), pages: pages.length, ...(indexes.synced.length ? { synced: indexes.synced } : {}) };
 }
