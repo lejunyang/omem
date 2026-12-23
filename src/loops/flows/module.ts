@@ -68,6 +68,8 @@ export const flowsModule: ModuleManifest = {
     async run(app) {
       if (!(await import("../../kernel/modules/context-state.ts")).consumerActive("flows.engine")) return;
       await (await import("./plugins/objects.ts")).pollObjects(app).catch(e => console.warn("[omem] 读取外部对象失败", e));
+      // 单子变了、绑了新群的，机器人当轮去看要不要进。
+      await (await import("../../context/items/tracking/groups/join.ts")).joinRound(app).catch(e => console.warn("[omem] 需求群没有看完", e));
     },
   }],
   askHandlers: ["flow-stage", "flow-plugin-gate", "flow-save", "flow-reconcile-step"],

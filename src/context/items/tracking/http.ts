@@ -2,7 +2,10 @@ import type { FastifyInstance, FastifyRequest } from "fastify";
 import type { App } from "../../../core/app.ts";
 import { q } from "../../../kernel/http/request.ts";
 import { syncTeamTarget } from "../providers.ts";
+import { getItem } from "../store.ts";
 import { trackingChanges } from "./changes.ts";
+import { noteRequirements, requirementsIn } from "./groups/find.ts";
+import { createGroup, itemGroups, recentJoins } from "./groups/view.ts";
 import { trackingOverview } from "./overview.ts";
 import { assignedPeople, assignOwners, matchChoices, unmatchedPeople } from "./people.ts";
 import { reportChats, requireReportChat } from "./report-chats.ts";
@@ -17,14 +20,23 @@ export function registerTrackingRoutes(server: FastifyInstance, app: App, who: (
     ...trackingOf(app, id), sources: teamSources(app, id), providers: availableProviders(app, id, viewer),
     unmatched: unmatchedPeople(app, id), assigned: assignedPeople(app, id), members: matchChoices(app, id),
     stages: trackingOverview(app, id, null).stages, changes: trackingChanges(app, id),
+    joins: recentJoins(app, id, viewer),
   });
   server.get("/api/tracking/-/spaces", async req => trackedSpaces(app, who(req)));
+  const item = (req: FastifyRequest) => getItem(app, (req.params as { id: string }).id);
+  server.get("/api/tracking/-/items/:id/groups", async req => itemGroups(app, item(req), who(req)));
+  server.post("/api/tracking/-/items/:id/groups", async req => {
+    await createGroup(app, item(req), who(req));
+    return itemGroups(app, item(req), who(req));
+  });
   server.get("/api/tracking/:space", async req => settings(space(req), who(req)));
   server.put("/api/tracking/:space", async req => {
     const id = space(req), patch = q(trackingPatch, req.body), chatId = patch.report?.chatId;
     if (chatId && chatId !== trackingOf(app, id).report.chatId) await requireReportChat(app, id, who(req), chatId);
     saveTracking(app, id, who(req), patch);
     if (patch.people) assignOwners(app, id);
+    // 刚打开就去看一遍，不等到第二天。
+    if (patch.join?.enabled) noteRequirements(app, requirementsIn(app, id).map(i => i.id));
     return settings(id, who(req));
   });
   server.get("/api/tracking/:space/chats", async req => reportChats(app, space(req), who(req)));

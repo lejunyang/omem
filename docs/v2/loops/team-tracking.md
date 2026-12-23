@@ -301,6 +301,18 @@ api.requestTiers({
 
 **进群以后：** 群自动挂到这件需求上，内容归到团队空间；机器人说一句是为哪件需求来的、谁让它来的、怎么移出去。这句话也走 5.5 的确认。
 
+**怎么跑的**（`src/context/items/tracking/groups/`）：
+
+- **看哪些群**（`find.ts`）：团队订阅带来的、还没结束的单子和共同的线。前面一处有群就不往后看；只认单子自己绑定的，后来手动挂到事项上的别的单子不算；从事项上拿掉过的群、私聊不算。
+- **什么时候**：`object-poll` 读到单子变了或绑了新的群，当轮就看这几件；刚打开开关时全部看一遍；之后每个工作日 10 点以后全部看一次。没接飞书时整个不跑。
+- **谁在群里**：成员先看 `readerChats`。omem 没见过的群那里没有记录，这时只有这件需求自己的人（负责人、线上的人）打开了开关，才用他自己的登录看这一个群。
+- **当天失败的**：同一个人的身份当天不再试同一个群。
+- **请负责人的卡**：没答的卡不超过今天剩下的次数。需求结束、或者机器人已经进群，卡就作废。
+- **被移出**：主机器人的移出事件记成会话设置的 `botRemovedAt`，人把它拉回来就清掉。断线时没收到事件的，下次发现它不在了也这样记。
+- **归属**：群已经归到别的空间时不改，也不挂过来。还没人说话的群先占一份空的材料，事项当场挂得上。
+- **怎么调渠道**：扩展点 `botInvites`（用某个人的身份看群、拉机器人、归属、建群）和 `botJoined`（机器人进了一个群），都在 `src/kernel/channels/bot-invites.ts`，飞书的实现在 `hooks/bot-invites.ts`。
+- **记在哪**：走到哪一步每个群一条，存 `kv` 的 `tracking_join:<群>`；每拉一次写审计 `lark.invite-own-bot`，`via` 是 `tracking`，上限和设置页的记录都从这里数。
+
 ## 6. 流程：团队可配，能动态调整
 
 ### 6.1 团队自己的流程
@@ -344,7 +356,7 @@ api.requestTiers({
 | **标准** | 什么情况给提醒，见 2.3 | 插件给的，没有就不判断 |
 | **人** | 外部账号对应成员；角色对应到人 | 邮箱自动 |
 | **推送和推进** | 哪个群（在设置里从机器人能发言的群中选）、哪种消息、什么时候、先确认还是直接发 | 全关，打开后先发给本人确认 |
-| **进群** | 自动进群开不开 | 关 |
+| **进群** | 自动进群开不开，每天最多进几个群 | 关，10 个 |
 
 现有的 `work.teamLines.ask` 变成实例允许的上限和新团队的默认值，仍然只有本人能改。
 
@@ -435,8 +447,10 @@ A1 之前要先在本机用假的外部系统写一个示例插件，带两套�
 | 接口 | 做什么 |
 | --- | --- |
 | `GET /api/tracking/-/spaces` | 设了来源、自己进得去的空间，工作页和事项页的入口用 |
-| `GET /api/tracking/:space` | `columns`、`people`（插件 → 外部账号 → 成员）、`report`（`{ chatId }`）、`sources`（已订阅的来源，带用谁的登录、谁设的、现在的问题、件数）、`providers`（能订阅的来源，各带能选谁的登录）、`unmatched`（没对应上的人）、`assigned`（手动指定过的）、`members`（能对应到的成员）、`stages`（单子会走到的全部阶段，分列时从这里选）、`changes`（最近 5 次修改） |
-| `PUT /api/tracking/:space` | 改 `columns`、`people`、`report`，只动给出的；改了 `people` 马上重算事项归谁。返回同上 |
+| `GET /api/tracking/-/items/:id/groups` | 一件需求的群：`groups[]` 是 `name`（他看不到的群为空）、`state`（`in` 进去了，`waiting` 在等人，`out` 没进）和说明的一句 `text`。不是团队的需求、没接飞书时返回 `null`。要“看事项” |
+| `POST /api/tracking/-/items/:id/groups` | 没有需求群时由机器人建一个，点的人当群主，不拉别人；建好挂到事项上。要“改事项” |
+| `GET /api/tracking/:space` | `columns`、`people`（插件 → 外部账号 → 成员）、`report`（`{ chatId }`）、`join`（`{ enabled, perDay }`，自动进需求群）、`joins`（最近进的 10 个群，看不到的群没有名字）、`sources`（已订阅的来源，带用谁的登录、谁设的、现在的问题、件数）、`providers`（能订阅的来源，各带能选谁的登录）、`unmatched`（没对应上的人）、`assigned`（手动指定过的）、`members`（能对应到的成员）、`stages`（单子会走到的全部阶段，分列时从这里选）、`changes`（最近 5 次修改） |
+| `PUT /api/tracking/:space` | 改 `columns`、`people`、`report`、`join`，只动给出的；改了 `people` 马上重算事项归谁。返回同上 |
 | `GET /api/tracking/:space/chats` | 推送到哪个群：`choices` 是能选的，`current` 是现在选的（`ok`；`hidden` 是别人选的、他看不到的群；`gone` 是机器人已经不在里面）。没接飞书时返回 `null` |
 | `PUT /api/tracking/:space/sources` | `{ provider, target, readBy, enabled? }`，加一个来源或改已有的；同一个空间里 `provider` + `target` 唯一 |
 | `POST /api/tracking/:space/sources/:id/pull` | 现在同步一次 |

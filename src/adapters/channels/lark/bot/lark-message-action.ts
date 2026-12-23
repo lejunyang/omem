@@ -283,12 +283,12 @@ export async function chatSource(app: App, userId: string, chatId: string): Prom
 }
 
 /** The login page asking for “拉人进群” on omem's own app (it also connects someone not connected yet). */
-async function inviteLink(app: App) {
+export async function inviteLink(app: App) {
   return (await import("../../../../kernel/identity/connections/connect-wait.ts")).connectLink(app, ["chat-invite"]);
 }
 
 /** Whether this person's own Feishu identity may add members (the owner's lark-cli login always may). */
-async function mayInvite(app: App, userId: string) {
+export async function mayInvite(app: App, userId: string) {
   if (userId === OWNER) return true;
   const { findConnection } = await import("../../../../kernel/identity/vault.ts");
   const { usableFeatures } = await import("../../../../kernel/identity/connections/connections.ts");
@@ -298,23 +298,26 @@ async function mayInvite(app: App, userId: string) {
 
 /**
  * The chat as the person sees it with their own Feishu login: the owner's lark-cli login, a member's
- * own connection (asLarkUser), never the owner's for a member. `in` is null when the check failed.
+ * own connection (asLarkUser), never the owner's for a member. `in` is null when the check failed;
+ * `external` unless Feishu says the group has nobody from outside the company.
  */
-async function personView(app: App, userId: string, chatId: string): Promise<{ kind: ChatSource["kind"]; name: string | null; in: boolean | null; problem?: string }> {
+export async function personView(app: App, userId: string, chatId: string): Promise<{ kind: ChatSource["kind"]; name: string | null; external: boolean; in: boolean | null; problem?: string }> {
   const { larkCli } = await import("../lark-cli.ts");
   const { asLarkUser } = await import("../auth/lark-user.ts");
   return asLarkUser(app, userId, async () => {
     let kind: ChatSource["kind"] = null;
     let name: string | null = null;
+    let external = true;
     try {
       const v = await larkCli(["im", "chats", "get", "--chat-id", chatId, "--as", "user", "--format", "json"], 60_000);
-      const d = (v?.data ?? v) as { chat_mode?: string; name?: string };
+      const d = (v?.data ?? v) as { chat_mode?: string; name?: string; external?: boolean };
       kind = modeOf(d?.chat_mode);
       name = d?.name || null;
+      external = d?.external !== false;
     } catch (e) {
       const msg = (e as Error).message;
       // No connection of their own: say so, instead of “not in the group”.
-      if (userId !== OWNER && /授权|连接|authoriz|token/i.test(msg)) return { kind: null, name: null, in: null, problem: "你还没在 omem 里连上自己的飞书，查不到这个群：在账号页授权飞书后再试" };
+      if (userId !== OWNER && /授权|连接|authoriz|token/i.test(msg)) return { kind: null, name: null, external, in: null, problem: "你还没在 omem 里连上自己的飞书，查不到这个群：在账号页授权飞书后再试" };
     }
     let isIn: boolean | null = null;
     try {
@@ -322,7 +325,7 @@ async function personView(app: App, userId: string, chatId: string): Promise<{ k
       const v = (m?.data ?? m)?.is_in_chat;
       isIn = typeof v === "boolean" ? v : null;
     } catch {}
-    return { kind, name, in: isIn };
+    return { kind, name, external, in: isIn };
   });
 }
 
