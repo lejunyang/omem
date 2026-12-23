@@ -10,6 +10,7 @@ import "./intake-meetings.ts";
 import "./chat.ts";
 import "./situations.ts";
 import "./supervise.ts";
+import "./bot-invites.ts";
 import "./context.ts";
 import "./kernel.ts";
 import "./doubao.ts";

@@ -56,6 +56,8 @@ import "../context/wiki/module/bind.ts";
 import "../context/items/tools/manage.ts";
 import "../context/items/tools/proposals.ts";
 import "./http/items.ts";
+// 团队跟踪（src/context/items/tracking/module.ts）：进群要问人的几张卡，重启以后还能接着答。
+import "../context/items/tracking/groups/asks.ts";
 // The lines module (src/context/items/lines/module.ts): its three tools register themselves.
 import "../context/items/tools/lines.ts";
 import { registerPageReadTools, registerWikiLeadTools, registerPageWriteTools, registerGenerateWikiTool } from "../context/wiki/tools/pages.ts";

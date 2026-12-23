@@ -59,6 +59,7 @@ import { larkNotificationOutlet } from "./notifications.ts";
 import { registerBotReplies } from "./replies.ts";
 import { botResources } from "./resources.ts";
 import { keptOf } from "./group-capture.ts";
+import { ownBotMoved } from "./own-bot-moved.ts";
 import { botRuleMessage, emitMemberAdded } from "./rule-events.ts";
 import { groupUserCount } from "../../../../kernel/channels/events.ts";
 
@@ -90,6 +91,8 @@ export async function startLarkBot(app: App, ref: BotRef = "main") {
   catch (e) { unregister(); throw e; }
   const dispatcher = new lark.EventDispatcher({ loggerLevel: lark.LoggerLevel.warn }).register({
     "im.chat.member.user.added_v1": (d: unknown) => handlers.memberAdded(d),
+    "im.chat.member.bot.added_v1": (d: unknown) => void handlers.botMoved(d, true),
+    "im.chat.member.bot.deleted_v1": (d: unknown) => void handlers.botMoved(d, false),
     "im.chat.updated_v1": (d: unknown) => handlers.chatEvent(d, "updated"),
     "im.chat.disbanded_v1": (d: unknown) => handlers.chatEvent(d, "disbanded"),
     "im.message.receive_v1": handlers.message,
@@ -778,6 +781,7 @@ export async function setupLarkBot(app: App, ref: BotRef, client: any) {
       });
       return {};
     },
+    botMoved: (data: any, inside: boolean) => ownBotMoved(app, ref, data, inside),
     chatEvent: async (data: any, event: "updated" | "disbanded") => {
       const { dispatchRuleEvent } = await import("../../../../loops/rules/engine.ts");
       if (!data.chat_id) return {};
