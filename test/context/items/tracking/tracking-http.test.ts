@@ -1,7 +1,7 @@
 import type { FastifyInstance } from "fastify";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import type { App } from "../../../../src/core/app.ts";
-import { all, one, run } from "../../../../src/core/db.ts";
+import { all, one, run, setKv } from "../../../../src/core/db.ts";
 import { createSpace, getSpace } from "../../../../src/core/spaces.ts";
 import { addMember, createApiToken, createUser, linkIdentity } from "../../../../src/core/users.ts";
 import { now } from "../../../../src/core/util.ts";
@@ -12,6 +12,7 @@ import { can, saveRole } from "../../../../src/kernel/identity/permissions.ts";
 import { closeVault } from "../../../../src/kernel/identity/vault.ts";
 import { createHookSecret } from "../../../../src/kernel/modules/plugins/hooks/hooks.ts";
 import { syncItemProviders } from "../../../../src/context/items/providers.ts";
+import { addPost, setPost } from "../../../../src/context/items/tracking/push/posts.ts";
 import { signalRound } from "../../../../src/context/items/tracking/signals/round.ts";
 import { pollObjects } from "../../../../src/loops/flows/plugins/objects.ts";
 import { installDemo, reads, removeDemo, setStory, signIn, STORIES } from "../../../fixtures/demo-delivery.ts";
@@ -149,6 +150,31 @@ it("最近的修改带前后的样子；没再改过的能撤回，写回去设�
   expect(added).toMatchObject({ kind: "source", before: null, after: { ...source, enabled: true } });
   expect((await call("lead", "PUT", "", last.before)).json()).toMatchObject({ columns: [{ name: "在做", stages: ["fe"] }], people: {}, assigned: [] });
   expect((await changes()).map((c: { undoable: boolean }) => c.undoable)).toEqual([true, false, true, true]);
+});
+
+it("推送和推进：管理者能打开、能看发过什么；谁来确认只有主人能改；看不到的群没有名字和原文；从直接发改回先确认", async () => {
+  await call("lead", "PUT", "", { push: { nudge: { on: true, signals: ["demoflow:late"] } } });
+  for (const user of ["lin", "outsider"]) {
+    expect((await call(user, "GET", "/posts")).statusCode).toBe(403);
+    expect((await call(user, "PUT", "", { push: { nudge: { on: false } } })).statusCode).toBe(403);
+    expect((await call(user, "POST", "/posts/here")).statusCode).toBe(403);
+  }
+  expect((await call("lead", "PUT", "", { push: { status: { on: true } } })).body).toContain("先选好推送到哪个群");
+  expect((await call("lead", "PUT", "", { push: { confirm: "managers" } })).statusCode).toBe(403);
+  expect((await call("lead", "GET", "")).json()).toMatchObject({
+    push: { status: { on: false }, nudge: { on: true, signals: ["demoflow:late"] }, confirm: "owner" }, pushing: { elsewhere: [], connected: false, managers: ["小周"], direct: [], progress: false },
+  });
+  // 只改一项，别的不动。
+  expect((await call("lead", "PUT", "", { push: { nudge: { signals: [] } } })).json().push.nudge).toEqual({ on: true, signals: [] });
+
+  const { id } = addPost(app, { spaceId: "team", kind: "change", chatId: "oc_far", chatName: "别处的群", day: "2026-12-23", why: "有变化", text: "《导出》：已上线" });
+  setPost(app, id, { state: "sent", decidedBy: "owner", askId: null, sentAt: now() });
+  setKv(app.db, "tracking_direct:team:change:oc_far", JSON.stringify({ by: "owner", at: now(), chatName: "别处的群" }));
+  const seen = (await call("lead", "GET", "/posts")).json();
+  expect(seen).toMatchObject({ asks: [], waiting: 0, recent: [{ kind: "change", chat: null, text: null, state: "sent", direct: true, by: "主人", reply: null }], stuck: [] });
+  expect((await call("lead", "GET", "")).json().pushing.direct).toMatchObject([{ kind: "change", chat: null, by: "主人" }]);
+  expect((await call("lead", "POST", "/posts/confirm", { kind: "change", chatId: "oc_far" })).json()).toEqual({ ok: true });
+  expect((await call("lead", "GET", "")).json().pushing.direct).toEqual([]);
 });
 
 it("提醒的标准：管理者能看能改、试一下、关掉插件的一种，改完马上按新的算；组员改不了，看得到的能说不对", async () => {

@@ -77,6 +77,7 @@ const coreConfigSchema = z.object({
   approvals: securityFields.approvals,
   asks: securityFields.asks,
   archive: knowledgeFields.archive,
+  materials: knowledgeFields.materials,
   security: securityFields.security,
   ide: systemFields.ide,
   preview: systemFields.preview,

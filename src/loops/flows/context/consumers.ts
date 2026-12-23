@@ -113,6 +113,15 @@ export const consumers: readonly ConsumerDeclaration[] = [
     writes: [{ kind: "items", required: false }, { kind: "flows", required: true }, { kind: "asks", required: false }],
     files: ["plugins/runner.ts"],
   },
+  // requests/：受理需求、替人建单、上线以后收尾。
+  {
+    id: "flow-requests",
+    roles: [],
+    runs: ["flows-request"],
+    reads: [{ kind: "items", required: true }, { kind: "flows", required: true }, { kind: "asks", required: false }, { kind: "chats", required: false }],
+    writes: [{ kind: "items", required: true }, { kind: "flows", required: true }, { kind: "asks", required: false }],
+    files: ["requests/accept.ts", "requests/begin.ts", "requests/draft.ts", "requests/finish.ts", "requests/tickets.ts", "plugins/object-create.ts"],
+  },
   // engine.ts / store.ts：启动、关联与 changeStage。
   {
     id: "flows.engine",

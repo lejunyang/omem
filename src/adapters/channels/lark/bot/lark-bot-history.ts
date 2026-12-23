@@ -5,6 +5,8 @@ import { all, one } from "../../../../core/db.ts";
 import { HttpError } from "../../../../core/util.ts";
 import { formatLine, groupForm, persistChatMessages, type LarkMessage } from "../messages/lark-messages.ts";
 import { chatCapture, knownChat } from "../personal/chats.ts";
+import { hear } from "../personal/screen.ts";
+import { MaterialHeld } from "../../../../kernel/identity/capture/screen.ts";
 import { personalSpaceOwner } from "../../../../kernel/identity/space-jobs.ts";
 import { larkPrivateChat } from "../messages/lark-send.ts";
 import { chatSpace } from "../lark-personal.ts";
@@ -18,7 +20,7 @@ import { chatSpace } from "../lark-personal.ts";
  */
 export type HistoryPage = { sourceId: string | null; lines: { line: number | null; text: string; /** Set when the line is in a source put aside as history, not `sourceId`. */ in?: string }[]; cursor: string | null; note?: string };
 
-type ApiMessage = {
+export type ApiMessage = {
   message_id?: string; msg_type?: string; create_time?: string; deleted?: boolean; thread_id?: string; parent_id?: string; root_id?: string; chat_id?: string;
   sender?: { id?: string; id_type?: string; sender_type?: string };
   body?: { content?: string };
@@ -30,7 +32,7 @@ export function chatRecordSpace(app: App, chatId: string) {
   return one<{ space_id: string }>(app.db, "select space_id from sources where uri = ? and deleted_at is null order by captured_at limit 1", `lark:${chatId}`)?.space_id ?? chatSpace(app, "lark", chatId);
 }
 
-function toMessage(app: App, chatId: string, m: ApiMessage): LarkMessage | null {
+export function toMessage(app: App, chatId: string, m: ApiMessage): LarkMessage | null {
   if (!m.message_id) return null;
   if (m.deleted) { if (!m.chat_id || m.chat_id === chatId) recallLarkMaterial(app, chatId, m.message_id); return null; }
   const senderId = m.sender?.id ?? "";
@@ -87,8 +89,11 @@ export async function readChatHistory(app: App, client: any, opts: { chatId: str
   // In someone's personal space, what they said not to keep of this group is read for whoever asks, not stored.
   const capture = holder ? chatCapture(app, holder)(knownChat(app, opts.chatId, name)) : null;
   const keeps = (m: LarkMessage) => !capture || capture.keeps(m);
-  const saved = persistChatMessages(app, { chatId: opts.chatId, spaceId, name, chat: alone ? { mode: "p2p", kind: "bot" } : groupForm(app, opts.chatId), messages: messages.filter(keeps), owner, scope: capture?.said, keeps });
-  await capture?.stored(saved.id);
+  // Read for whoever asks as it is; what is stored went past the plugins, or nothing of this page is while one does not answer.
+  const heard = await hear(app, { userId: holder, chatId: opts.chatId, name, does: capture, space: () => spaceId, messages: messages.filter(keeps) }).catch((e) => { if (e instanceof MaterialHeld) return null; throw e; });
+  const does = capture && { ...capture, ...(heard?.scope ? capture.lean(heard.scope) : {}) };
+  const saved: { id?: string; written?: string[] } = heard ? persistChatMessages(app, { chatId: opts.chatId, spaceId, name, chat: alone ? { mode: "p2p", kind: "bot" } : groupForm(app, opts.chatId), messages: heard.messages, owner, scope: does?.said, scopeBy: does?.scopeBy, keeps, ...heard.store }) : {};
+  await does?.stored(saved.id);
   const ids = messages.map((m) => m.message_id);
   // A busy chat's older messages may sit in a source put aside as history (lark-chat-roll.ts): each line
   // is read where it is, and says which source it is in when that is not the live one.
@@ -101,6 +106,8 @@ export async function readChatHistory(app: App, client: any, opts: { chatId: str
   return { sourceId: saved.id ?? null, lines: messages.map((m) => {
     if (!keeps(m)) return { line: null, text: formatLine(m, { owner }) };
     const r = at.get(m.message_id);
+    // Not stored, for a plugin's sake: shown to whoever asked, as what its person leaves out is.
+    if (!r && !heard?.messages.some((x) => x.message_id === m.message_id)) return { line: null, text: formatLine(m, { owner }) };
     return r ? { line: r.line, text: textOf(r.source_id)[r.line - 1] ?? "", ...(r.source_id !== saved.id ? { in: r.source_id } : {}) } : { line: null, text: "" };
   }).filter((x) => x.text), cursor };
 }

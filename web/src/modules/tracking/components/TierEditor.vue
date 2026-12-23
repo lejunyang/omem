@@ -12,7 +12,7 @@ const set = (patch: Partial<Draft>) => { draft.value = { ...draft.value, ...patc
 const flowOptions = computed(() => (props.flows.some(f => f.value === draft.value.flow) ? props.flows : [...props.flows, { value: draft.value.flow, label: props.names.flow(draft.value.flow) }]));
 const kindOptions = computed(() => {
   const { kinds } = props.levels, twice = (label: string) => kinds.filter(k => k.label === label).length > 1;
-  return [...kinds.map(k => ({ value: k.kind, label: k.label, hint: twice(k.label) ? `插件 ${k.kind.split(":")[0]}` : undefined })),
+  return [...kinds.map(k => ({ value: k.kind, label: k.label, hint: [twice(k.label) ? `插件 ${k.kind.split(":")[0]}` : "", k.create ? "" : "插件还不能替人建"].filter(Boolean).join("，") || undefined })),
     ...draft.value.create.filter(c => !kinds.some(k => k.kind === c)).map(c => ({ value: c, label: props.names.kind(c) }))];
 });
 </script>

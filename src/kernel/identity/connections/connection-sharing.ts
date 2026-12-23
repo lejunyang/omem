@@ -103,6 +103,11 @@ export function noteSharedUse(call: object, use: { provider: string; owner: stri
 }
 export const sharedUsesOf = (call: object) => uses.get(call) ?? [];
 
+/** The connection one plugin tool call gets: `ownLogin` calls write in that person's name, so somebody else's shared one is not for them. */
+export async function callConnection(app: App, call: { userId: string; ownLogin?: boolean }, provider: string, onShared?: (use: { provider: string; owner: string }) => void) {
+  return call.ownLogin ? pluginConnection(app, call.userId, provider) : pluginConnectionFor(app, call.userId, provider, onShared);
+}
+
 /**
  * A plugin's view of a connection for this person: their own when they have one (in any state: an
  * expired one says to authorize again instead of quietly using someone else's), else one shared with

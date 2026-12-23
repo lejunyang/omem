@@ -1,5 +1,6 @@
 import { ERASED, heldMessage } from "../../../../kernel/base/message-origins.ts";
 import { blockedRefs, materialBlock } from "../../../../kernel/identity/capture/blocks.ts";
+import { type Covered, coveredAs, coveredLines, lineIn, saidIn, saidInFull } from "./covered.ts";
 import { currentLarkMaterials, larkResourceRecalled, larkMaterialRecalled } from "./recall-material.ts";
 import { existsSync, readFileSync, renameSync } from "node:fs";
 import { noteCapturedMessages } from "../../../../loops/situations/watch.ts";
@@ -10,7 +11,9 @@ import { json } from "../../../../core/util.ts";
 import { hasStoredFile } from "../../../../kernel/db/stored-files.ts";
 import { existingChatSpace } from "../../../../kernel/identity/capture-space.ts";
 import { hostAccount, personalSpaceOwner } from "../../../../kernel/identity/space-jobs.ts";
-import type { CaptureScope } from "../../../../kernel/identity/capture/rules.ts";
+import { LeftOut, type CaptureScope } from "../../../../kernel/identity/capture/rules.ts";
+import { MaterialHeld } from "../../../../kernel/identity/capture/screen.ts";
+import { materialIntake } from "../../../../kernel/identity/capture/arriving.ts";
 import { importCapturedFile, keepOriginal, needsDocumentConversion } from "../../../../context/sources/import.ts";
 import { resourceKeys } from "../docs/lark-resource-keys.ts";
 import { queueResourceParsing } from "../docs/lark-resource-parse.ts";
@@ -21,6 +24,7 @@ import { noteDocLinks } from "../../../../context/sources/links/doc-links.ts";
 import { cliIdsIn, learnCliPeople, peopleByCliIds } from "../identity/lark-people.ts";
 import { MENTION_WITH_ID, withoutOpenIds } from "../identity/open-id.ts";
 export { MENTION_WITH_ID, withoutOpenIds };
+export { fillResources, fillResourcesInBackground, fillResourcesStatus, missingResources } from "./fill-resources.ts";
 
 /**
  * Feishu messages as structured rows (`lark_messages`) next to the chat source text.
@@ -58,6 +62,10 @@ export type LarkMessage = {
   nested?: boolean;
   /** Set on a thread host whose replies all came nested with it. */
   expanded?: boolean;
+  /** Not what came: a plugin, or the look for passwords and keys, covered or rewrote it on the way in (personal/screen.ts). */
+  covered?: true;
+  /** What was put on it then, for rules to go by. */
+  labels?: string[];
   /** lark-cli: the message's place in its chat; `applink …/chat/open?openChatId=…&position=` opens the chat there. */
   message_position?: string | number;
 };
@@ -194,8 +202,18 @@ export async function keepResources(app: App, spaceId: string, chatId: string, m
         } else if (asSources && !optional && !ref.sourceId) {
           const imported = await importCapturedFile(app, spaceId, file, `lark:${chatId}/${name ?? basename(file)}`, archive);
           if (imported) ref.sourceId = imported.id;
+          // Covered on the way in: the file as it was sent is not kept either.
+          if (imported?.covered) delete ref.file;
         }
       } catch (e) {
+        if (e instanceof LeftOut) {
+          const file = refs[r.key]?.file;
+          delete refs[r.key];
+          if (file) materialIntake().dropFile(app, file);
+          continue;
+        }
+        // A plugin has to look at it first and does not answer: read again later, as a file that takes converting is.
+        if (e instanceof MaterialHeld) { refs[r.key].parse ??= { status: "pending" }; continue; }
         if (strict && !optional) throw e;
         console.warn(`[omem] 保存飞书附件失败（${m.message_id}/${r.key}）：${(e as Error).message}`);
       }
@@ -259,18 +277,20 @@ export function storeMessages(
   messages = currentLarkMaterials(app, chatId, messages);
   if (!messages.length) return;
   tx(app.db, () => {
+    // The row is everyone's: it says what came as long as some copy still does.
+    const others = new Set(messages.filter((m) => m.covered && saidInFull(app, m.message_id, opts.sourceId)).map((m) => m.message_id));
     messages.forEach((m, i) =>
       run(
         app.db,
         `insert into lark_messages(message_id,chat_id,thread_id,parent_id,sender_id,sender_name,sender_kind,msg_type,content,create_ms,source_id,line,archive,resources,reactions,mentions,raw_content,position)
          values(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
          on conflict(message_id) do update set thread_id = coalesce(excluded.thread_id, lark_messages.thread_id), parent_id = coalesce(excluded.parent_id, lark_messages.parent_id),
-           content = excluded.content,
+           content = case when ? = 1 then lark_messages.content else excluded.content end,
            sender_name = case when excluded.sender_name != '' then excluded.sender_name else lark_messages.sender_name end,
            sender_kind = case when excluded.sender_kind != 'user' then excluded.sender_kind else lark_messages.sender_kind end,
            source_id = coalesce(excluded.source_id, lark_messages.source_id), line = coalesce(excluded.line, lark_messages.line),
            archive = coalesce(excluded.archive, lark_messages.archive), resources = json_patch(lark_messages.resources, excluded.resources),
-           reactions = excluded.reactions, mentions = case when excluded.mentions != '[]' then excluded.mentions else lark_messages.mentions end, raw_content = coalesce(excluded.raw_content, lark_messages.raw_content),
+           reactions = excluded.reactions, mentions = case when excluded.mentions != '[]' then excluded.mentions else lark_messages.mentions end, raw_content = case when ? = 1 then excluded.raw_content else coalesce(excluded.raw_content, lark_messages.raw_content) end,
            position = coalesce(excluded.position, lark_messages.position)`,
         m.message_id,
         m.chat_id ?? chatId,
@@ -290,6 +310,7 @@ export function storeMessages(
         JSON.stringify((m.mentions ?? []).map((x) => ({ id: typeof x.id === "string" ? x.id : (x.id?.open_id ?? ""), name: x.name ?? "" })).filter((x) => x.id)),
         m.raw_content ?? (typeof m.content === "object" ? JSON.stringify(m.content) : typeof m.content === "string" && /^\s*[{[]/.test(m.content) ? m.content : null),
         positionOf(m),
+        Number(others.has(m.message_id)), Number(!!m.covered && !others.has(m.message_id)),
       ),
     );
     // Which documents each message links (src/context/sources/links/doc-links.ts).
@@ -298,7 +319,8 @@ export function storeMessages(
     if (opts.sourceId)
       messages.forEach((m, i) => {
         const line = opts.lines?.get(m.message_id) ?? (opts.firstLine !== undefined ? opts.firstLine + i : null);
-        if (line !== null) run(app.db, "insert into lark_message_lines(source_id,message_id,line) values(?,?,?) on conflict(source_id,message_id) do update set line = excluded.line", opts.sourceId!, m.message_id, line);
+        if (line !== null) run(app.db, "insert into lark_message_lines(source_id,message_id,line,redactions) values(?,?,?,?) on conflict(source_id,message_id) do update set line = excluded.line, redactions = excluded.redactions",
+          opts.sourceId!, m.message_id, line, m.covered ? coveredAs(app, messageText(m)) : null);
       });
   });
   // A round of 持续跟进 watching a name these messages mention gets them (situations/watch.ts; nothing is read while none watches).
@@ -318,7 +340,7 @@ export async function learnPeople(app: App, messages: LarkMessage[]) {
 }
 
 /** Quoted (replied-to) messages: from what is stored, else fetched once and stored as context. */
-export async function quotedMessages(app: App, chatId: string, messages: LarkMessage[], owner?: string, keeps: (m: LarkMessage) => boolean = () => true): Promise<Map<string, Quoted>> {
+export async function quotedMessages(app: App, chatId: string, messages: LarkMessage[], owner?: string, keeps: (m: LarkMessage) => boolean = () => true, screen: (messages: LarkMessage[]) => Promise<LarkMessage[]> = async (m) => m): Promise<Map<string, Quoted>> {
   const out = new Map<string, Quoted>();
   const inBatch = new Map(currentLarkMaterials(app, chatId, messages).map((m) => [m.message_id, m]));
   const missing: string[] = [];
@@ -337,7 +359,7 @@ export async function quotedMessages(app: App, chatId: string, messages: LarkMes
   for (let i = 0; i < missing.length; i += 50) {
     try {
       const v = await larkCli(["im", "+messages-mget", "--message-ids", missing.slice(i, i + 50).join(","), "--no-reactions", "--as", "user", "--format", "json"]);
-      const got = currentLarkMaterials(app, chatId, flattenReplies((v.data?.messages ?? []) as LarkMessage[]).filter((m) => missing.includes(m.message_id) && keeps(m)));
+      const got = await screen(currentLarkMaterials(app, chatId, flattenReplies((v.data?.messages ?? []) as LarkMessage[]).filter((m) => missing.includes(m.message_id) && keeps(m))));
       storeMessages(app, chatId, got, { owner });
       for (const m of got) out.set(m.message_id, { sender: m.sender?.name ?? "?", text: messageText(m) });
     } catch (e) {
@@ -419,6 +441,9 @@ export function sourceMessages(app: App, sourceId: string, from = 1, to = Number
      order by m.create_ms, m.line`,
     sourceId, sourceId, sourceId, sourceId, sourceId, from, to,
   );
+  // As this copy has them. One with something covered in it does not show what is quoted from outside it either.
+  const covered = coveredLines(app, sourceId), asHere = (r: Row, c: Covered | null | undefined) => (c ? { ...r, content: c.text ?? r.content, resources: "{}" } : r);
+  if (covered.size) rows.forEach((r, i) => { rows[i] = asHere(r, covered.get(r.message_id)); });
   const parents = new Set(rows.map((r) => r.parent_id).filter((p): p is string => !!p));
   const have = new Set(rows.map((r) => r.message_id));
   const quoted: Record<string, ChatMessageView & { sourceId: string | null }> = {};
@@ -426,8 +451,9 @@ export function sourceMessages(app: App, sourceId: string, from = 1, to = Number
   const gone = blockedRefs(app, { spaceId: space ?? "" }, [...parents]);
   for (const p of parents) {
     if (have.has(p)) continue;
-    const r = gone.has(p) ? undefined : one<Row>(app.db, `select * from lark_messages where message_id = ? and ${heldMessage("lark_messages")}`, p);
-    if (r) quoted[p] = { ...toView(r, local), sourceId: r.source_id };
+    const here = covered.size ? lineIn(app, space!, p) : null;
+    const r = gone.has(p) || here === undefined ? undefined : one<Row>(app.db, `select * from lark_messages where message_id = ? and ${heldMessage("lark_messages")}`, p);
+    if (r) quoted[p] = { ...toView(asHere(r, here), local), sourceId: r.source_id };
   }
   const views = rows.map(r => toView(r, local));
   // Mentions: the stored list (text messages) and `@名字(ou_…)` inside cards, resolved to name + email.
@@ -472,7 +498,7 @@ export function messageResourceFile(app: App, messageId: string, key: string): P
   return p;
 }
 
-function knownResourceFile(app: App, messageId: string, key: string): string | null {
+export function knownResourceFile(app: App, messageId: string, key: string): string | null {
   const row = one<{ resources: string }>(app.db, "select resources from lark_messages where message_id = ?", messageId);
   const fromRow = row ? json<Record<string, ResourceRef>>(row.resources, {})[key]?.file : undefined;
   if (fromRow && hasStoredFile(app, fromRow)) return fromRow;
@@ -524,83 +550,6 @@ async function downloadResource(app: App, messageId: string, key: string): Promi
   }
 }
 
-// ---- filling in what was never downloaded ------------------------------------------------
-
-/** Image and file keys a message refers to: `![Image](img_…)`, `[Image: img_…]`, `<file key="file_…">`, `<video key=…>`. */
-const keysIn = (text: string) => [...resourceKeys(text).required];
-
-/**
- * Images and files of captured messages that have no local copy: rows whose download failed or was
- * off, and lines of chat sources captured before rows were kept. `chatIds` limits it to those chats.
- */
-export function missingResources(app: App, chatIds?: string[]) {
-  const out: { messageId: string; key: string }[] = [];
-  const inChats = chatIds?.length ? ` and chat_id in (${chatIds.map(() => "?").join(",")})` : "";
-  const rows = all<{ message_id: string; content: string; raw_content: string | null; msg_type: string; resources: string }>(
-    app.db,
-    `select message_id, content, raw_content, msg_type, resources from lark_messages where (content like '%img_%' or content like '%file_%' or raw_content like '%key%' or resources != '{}')${inChats}`,
-    ...(chatIds ?? []),
-  );
-  for (const r of rows) {
-    const refs = json<Record<string, ResourceRef>>(r.resources, {});
-    const keys = resourceKeys(r.content, r.raw_content, r.msg_type);
-    for (const [key, ref] of Object.entries(refs)) if (!ref.optional && !keys.optional.has(key)) keys.required.add(key);
-    for (const key of keys.required) if (!knownResourceFile(app, r.message_id, key)) out.push({ messageId: r.message_id, key });
-  }
-  const uris = chatIds?.length ? ` and (${chatIds.map(() => "(uri = ? or uri like ?)").join(" or ")})` : " and uri like 'lark:oc_%'";
-  const sources = all<{ text: string }>(app.db, `select text from sources where kind = 'chat' and deleted_at is null${uris}`, ...(chatIds ?? []).flatMap((c) => [`lark:${c}`, `lark:${c}@%`]));
-  for (const s of sources)
-    for (const line of s.text.split("\n")) {
-      const id = /\((om_[\w-]+)\)\s*$/.exec(line)?.[1];
-      if (!id || !/(?:img|file)_/.test(line) || one(app.db, "select 1 from lark_messages where message_id = ?", id)) continue;
-      for (const key of keysIn(line)) if (!knownResourceFile(app, id, key)) out.push({ messageId: id, key });
-    }
-  return out;
-}
-
-type FillProgress = { chats: string[] | null; total: number; done: number; fetched: number; failed: number; startedAt: string; finishedAt?: string };
-let filling: FillProgress | null = null;
-let lastFill: FillProgress | null = null;
-
-/** Download every missing image and file (see missingResources) one at a time. The owner's lark-cli reads them; the bot is the fallback for its own chats. */
-export async function fillResources(app: App, chatIds?: string[], onProgress?: (p: FillProgress) => void) {
-  const todo = missingResources(app, chatIds);
-  const p: FillProgress = { chats: chatIds?.length ? chatIds : null, total: todo.length, done: 0, fetched: 0, failed: 0, startedAt: new Date().toISOString() };
-  filling = p;
-  try {
-    for (const t of todo) {
-      const file = await messageResourceFile(app, t.messageId, t.key).catch(() => null);
-      if (file) p.fetched++;
-      else p.failed++;
-      p.done++;
-      onProgress?.(p);
-    }
-  } finally {
-    p.finishedAt = new Date().toISOString();
-    lastFill = p;
-    filling = null;
-  }
-  return p;
-}
-
-/** fillResources without waiting; the owner gets a notification when it is done. */
-export function fillResourcesInBackground(app: App, chatIds?: string[], notifyConversationId?: string) {
-  if (filling) return { started: false, reason: "上一次补拉还没结束", progress: filling };
-  const total = missingResources(app, chatIds).length;
-  if (!total) return { started: false, reason: "没有缺图片或附件的消息" };
-  void fillResources(app, chatIds)
-    .then(async (p) => {
-      const { notifyHost } = await import("../../../../kernel/asks/notify.ts");
-      notifyHost(app, { title: `飞书图片和附件补拉完成：${p.fetched}/${p.total}`, body: p.failed ? `${p.failed} 个读不到（多半是已过期、被撤回或没有权限）。` : "全部补齐。", ...(notifyConversationId ? { larkConversationId: notifyConversationId } : { urgency: "later" as const }) });
-    })
-    .catch((e) => console.warn("[omem] 补拉飞书图片和附件失败：", (e as Error).message));
-  return { started: true, total };
-}
-
-export function fillResourcesStatus() {
-  return filling ? { running: true, ...filling } : lastFill ? { running: false, ...lastFill } : null;
-}
-
 /**
  * `owner`: the installation owner's id, kept on the shared message row. `self`: whom this copy is read for, marked “（本人）” in its text (the owner by default; "" marks nobody).
  * `chat`: its mode and kind as the listing said; left out, as capture recorded them before.
@@ -609,6 +558,8 @@ export function fillResourcesStatus() {
  */
 type PersistInput = { chatId: string; spaceId: string; name: string; chat?: ChatForm; messages: LarkMessage[]; owner?: string; self?: string; resources?: Map<string, Record<string, ResourceRef>>; archive?: string; userId?: string; scope?: CaptureScope | null;
   keeps?: (m: LarkMessage) => boolean;
+  /** What a plugin came to on the way in (personal/screen.ts): labels, that `scope` is its word, and what quoted messages say. */
+  labels?: string[]; scopeBy?: "plugin"; quotes?: ReadonlyMap<string, string>;
   /** Messages deleted from this space on purpose, among the batch and what it replies to: not stored, nor quoted. */ gone?: ReadonlySet<string> };
 /** Feishu's chat mode (p2p, group, topic) and what omem takes the chat for (a bot's one-to-one is `bot`). */
 export type ChatForm = { mode: string; kind: string };
@@ -739,6 +690,9 @@ function persistInto(app: App, input: PersistInput, inBatch: Map<string, LarkMes
     const parent = parentOf(m);
     const batchParent = inBatch.get(parent);
     const stored = !batchParent && parent ? one<{ sender_id: string | null; sender_name: string; content: string; create_ms: number }>(app.db, "select sender_id,sender_name,content,create_ms from lark_messages where message_id=? and chat_id=?", parent, input.chatId) : undefined;
+    // What this copy has in its place, or a plugin just made of it, goes before the row everyone shares.
+    const said = stored && (saidIn(app, spaceId, parent) ?? input.quotes?.get(parent));
+    if (stored && said !== undefined) stored.content = said!;
     const quote = input.gone?.has(parent) ? { sender_name: "", content: ERASED } : batchParent ? { sender_name: batchParent.sender?.name ?? "?", content: messageText(batchParent) }
       : stored && input.keeps?.({ message_id: parent, msg_type: "text", content: stored.content, create_time: String(stored.create_ms), sender: { id: stored.sender_id ?? "", name: stored.sender_name } }) !== false ? stored : undefined;
     const line = formatLine(m, { owner: input.self ?? input.owner, resources: local(resources), quoted: quote ? { sender: quote.sender_name, text: quote.content } : null });
@@ -759,7 +713,10 @@ function persistInto(app: App, input: PersistInput, inBatch: Map<string, LarkMes
     if (input.scope !== undefined && theirs) {
       if (input.scope) meta.captureScope = input.scope;
       else delete meta.captureScope;
+      if (input.scope && input.scopeBy) meta.scopeBy = input.scopeBy;
+      else delete meta.scopeBy;
     }
+    if (input.labels?.length) meta.labels = [...new Set([...(meta.labels as string[] | undefined ?? []), ...input.labels])];
     // Where the lines no ingest run has read begin (agents/jobs.ts scheduleIngest): without it every
     // new message had the whole chat read again from its first line. A replayed message changes no count.
     const added = target.writes.filter(w => w.line > target.had).map(w => w.line);

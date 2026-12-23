@@ -9,6 +9,7 @@ import { json } from "../../../../core/util.ts";
 import { larkCli } from "../lark-cli.ts";
 import { hostAccount } from "../../../../kernel/identity/space-jobs.ts";
 import { chatCapture, knownChat } from "../personal/chats.ts";
+import { hear } from "../personal/screen.ts";
 import { flattenReplies, keepResources, monthOf, persistChatMessages, timeMs, type LarkMessage } from "./lark-messages.ts";
 
 export type HistoryScan = {
@@ -57,15 +58,17 @@ export async function historyPage(app: App, input: { chatId: string; name: strin
     if (!Array.isArray(v.data?.messages)) throw new Error("历史分页缺少 messages，保留当前页进度");
     const raw = flattenReplies(v.data.messages) as LarkMessage[];
     const { appId } = larkConfig(app);
-    const messages = currentLarkMaterials(app, chatId, raw).filter(m => timeMs(m.create_time) >= target && timeMs(m.create_time) <= scan.end && !(appId && m.sender?.id === appId))
-      .filter(m => capture.keeps(m) || void capture.note(m));
+    // A plugin that has to look and does not answer fails this page: it is read again after a while.
+    const heard = await hear(app, { userId: hostAccount(app).userId, chatId, name: input.name, does: capture, space: () => spaceId, messages: currentLarkMaterials(app, chatId, raw).filter(m => timeMs(m.create_time) >= target && timeMs(m.create_time) <= scan.end && !(appId && m.sender?.id === appId))
+      .filter(m => capture.keeps(m) || void capture.note(m)) });
+    const { messages } = heard, does = { ...capture, ...(heard.scope ? capture.lean(heard.scope) : {}) };
     if (thread) for (const m of messages) m.thread_id = thread;
     const groups = new Map<string, LarkMessage[]>();
     for (const m of messages) { const month = monthOf(timeMs(m.create_time)); groups.set(month, [...(groups.get(month) ?? []), m]); }
     const persist = (resources?: Awaited<ReturnType<typeof keepResources>>) => {
       for (const [month, group] of groups) {
-        const result = persistChatMessages(app, { chatId, ...place, name: input.name, messages: group, owner, resources, archive: month, scope: capture.said, keeps: capture.keeps });
-        void capture.stored(result.id);
+        const result = persistChatMessages(app, { chatId, ...place, name: input.name, messages: group, owner, resources, archive: month, scope: does.said, scopeBy: does.scopeBy, keeps: does.keeps, ...heard.store });
+        void does.stored(result.id);
         if (result.id && !scan.touched.includes(result.id)) scan.touched.push(result.id);
       }
     };
@@ -73,7 +76,7 @@ export async function historyPage(app: App, input: { chatId: string; name: strin
     save();
     const strict = (scan.failures ?? 0) < STRICT_TRIES;
     if (!strict) console.warn(`[omem] 回溯飞书历史 ${input.name}：这一页已失败 ${scan.failures} 次，跳过下载不了的附件继续（之后可用 lark fill-files 补拉）`);
-    if (dir) persist(await keepResources(app, spaceId, chatId, messages, dir, input.ingest, strict, capture.said !== "private" && capture.said !== "mine"));
+    if (dir) persist(await keepResources(app, spaceId, chatId, messages, dir, input.ingest, strict, does.said !== "private" && does.said !== "mine"));
     if (typeof v.data.has_more !== "boolean") throw new Error("历史分页缺少 has_more，不能证明耗尽");
     if (v.data.has_more && (typeof v.data.page_token !== "string" || !v.data.page_token || v.data.page_token === scan.token)) throw new Error("历史分页令牌缺失或重复，保留当前页进度");
     if (!thread) for (const m of raw) if (m.thread_id && !scan.threads.includes(m.thread_id)) scan.threads.push(m.thread_id);

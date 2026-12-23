@@ -12,6 +12,7 @@ import { hiddenPrivate } from "../../../kernel/identity/visibility/private.ts";
 import { can, spacePredicate } from "../../../kernel/identity/permissions.ts";
 import { readerAccessNow } from "../../../kernel/identity/chat-readers.ts";
 import { canReadConversation, canWrite, scopeFor } from "../../../core/users.ts";
+import { eraseRight } from "../../erasure/access.ts";
 import { getSource, listSourcePaths, readSource, resolveSourceUris, sourceOutline } from "../store.ts";
 import { anchorsOf, anchorSummary, citeView, holderCiteList } from "../links/cite-anchors.ts";
 import { parserList } from "../../../kernel/modules/plugins/catalog/formats.ts";
@@ -116,7 +117,7 @@ export function registerSourceReadRoutes(server: FastifyInstance, app: App) {
     const within = spacePredicate(spacesWithCapability(app, user, "wiki.view"), "p.space_id");
     const citedBy = all<{ page_id: string; title: string }>(app.db, `select distinct c.page_id, p.title from page_cites c join pages p on p.id = c.page_id where c.source_id = ? and ${within.sql}`, sid, ...within.params);
     const readingTier = supportsReadingTier(r.source) ? readingDetails(app, r.source, user) : undefined;
-    return { ...r, readingTier, outline: sourceOutline(app, sid), citedBy, notes: sourceNotes(app, sid), ...(cite ? { cite } : {}) };
+    return { ...r, readingTier, erase: eraseRight(app, user, sid), outline: sourceOutline(app, sid), citedBy, notes: sourceNotes(app, sid), ...(cite ? { cite } : {}) };
   });
   // 整理结果与画像 (docs/v2/context/source-findings.md): each reader gets the findings and facts whose cited sources they may all see.
   /** Whether this person may mark a finding or fact wrong: they may write the space of every source it cites (as the retract endpoints check). */

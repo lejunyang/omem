@@ -80,6 +80,8 @@ registerScheduleKind("homing-digest", (app) => void import("./context/sources/in
 // Group chats that kept reading empty, put to their reader as one proposal to stop reading them (sources/intake/reading-store.ts).
 registerScheduleKind("erasure", (app) => void import("./context/erasure/service.ts").then((m) => m.goOn(app)).catch((e) => console.warn(`[omem] 删除的内容没有擦完：${(e as Error).message}`)));
 registerScheduleKind("reading-store", (app) => void import("./context/sources/intake/reading-store.ts").then((m) => m.proposeReadingStore(app)).catch((e) => console.warn(`[omem] 只入库提议没有提成：${(e as Error).message}`)));
+// What waited for a plugin to look at it, once it answers again (sources/filter/redo.ts).
+registerScheduleKind("material-checks", (app) => void import("./context/sources/filter/redo.ts").then((m) => m.recover(app)).catch((e) => console.warn(`[omem] 停着的内容没有补上：${(e as Error).message}`)));
 registerScheduleKind("platform-sync", (app) => void import("./kernel/modules/plugins/catalog/platforms.ts").then((m) => m.syncWatches(app)).catch((e) => console.warn(`[omem] 平台同步失败：${(e as Error).message}`)));
 
 export type BootOptions = { port?: number; host?: string; quiet?: boolean; background?: boolean };
@@ -209,6 +211,8 @@ export async function boot(home?: string, opts: BootOptions = {}) {
     // Temporary directories a restart interrupted (a snapshot half built, an export): nobody else removes them.
     void import("./kernel/base/diagnostics/temp-sweep.ts").then((m) => m.sweepTemp()).then((n) => { if (n) console.log(`[omem] 清掉了 ${n} 个上次没来得及删的临时目录`); });
     restartScheduler(app);
+    // Processed copies in team spaces follow their originals (sources/filter/share.ts).
+    void import("./context/sources/filter/share.ts").then((m) => m.followOriginals(app));
     // Plan usage limits of the logged-in accounts (agents/quota.ts), for choosing backends here and on paired devices.
     void import("./kernel/agent/accounts/quota.ts").then((m) => m.startQuotaWatch(app));
     // The cards of paired nodes (core/mesh.ts): looked at every ten minutes.

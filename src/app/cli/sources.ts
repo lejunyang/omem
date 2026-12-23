@@ -8,7 +8,7 @@ import type { App } from "../../core/app.ts";
 import { createSpace, findSpace, getSpace, kindLabel, listSpaces, relatedSpaces, relateSpaces, repositoryParent, setSpaceParent, unrelateSpaces, updateSpace } from "../../core/spaces.ts";
 import { initRepository } from "../../kernel/base/repositories.ts";
 import { search } from "../../context/search/search.ts";
-import { importDirectory, importFile, importText, importUrl, syncDirectorySpace } from "../../context/sources/import.ts";
+import { importDirectory, importFile, bringText, importUrl, syncDirectorySpace } from "../../context/sources/import.ts";
 import type { CliRuntime } from "./runtime.ts";
 
 export function sourceCommands(program: Command, { open, runJob, loadImportFormats }: CliRuntime) {
@@ -97,7 +97,7 @@ export function sourceCommands(program: Command, { open, runJob, loadImportForma
       let ids: string[] = [];
       if (input === "-") {
         const text = readFileSync(0, "utf8");
-        const r = importText(app, o.space, { title: o.title, text });
+        const r = await bringText(app, o.space, { title: o.title, text }, { userId: hostAccount(app).userId });
         ids = [r.id];
         console.log(`已保存 ${r.id}`);
       } else if (/^https?:\/\//.test(input)) {
@@ -116,7 +116,7 @@ export function sourceCommands(program: Command, { open, runJob, loadImportForma
         ids = r.status === "unchanged" ? [] : [r.id];
         console.log(`${r.status} ${r.id}`);
       } else {
-        const r = importText(app, o.space, { title: o.title, text: input });
+        const r = await bringText(app, o.space, { title: o.title, text: input }, { userId: hostAccount(app).userId });
         ids = [r.id];
         console.log(`已保存 ${r.id}`);
       }

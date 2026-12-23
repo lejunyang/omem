@@ -172,6 +172,25 @@ api.object({ ...object, actions: [{ id: "merge", label: "合并", tool: "shop_me
 - 事项页对象卡上按当前状态出按钮。本人点了确认后直接执行（不出审批卡片）；Agent 调用同一个工具时走它的审批档位，第一次见到时是“每次问”。每次执行写审计，执行完宿主马上重读一次对象。
 - 动作工具放在 `object-actions` 分组，主助手可以用。插件拿不到令牌：工具里照常用 `ctx.connection(...).fetch` 代发；隔离运行的插件同样可以声明动作。GitHub 的“合并”（`github_merge_pull_request`）是完整例子。
 
+- `to` 写做完以后的状态。是 `shipped` 里的，上线以后宿主会问建单的人要不要点它；上线、发布、合并这类动作写 `ships: true`，宿主不提议、也不问要不要以后自动。
+
+### 替人建单
+
+对象写了 `create`（`PluginObjectCreate`、`PluginCreateField`），宿主就能替点过头的人建一张：
+
+```ts
+api.tool({ name: "shop_ticket_new", description: "建一张工单", write: true, members: true,
+  schema: api.z.object({ title: api.z.string(), idempotency_key: api.z.string() }),
+  handler: async (ctx, a) => { /* 用 ctx.connection(...) 建，带上 a.idempotency_key */ return "建好了 https://demo.example/t/7"; } });
+api.object({ ...ticket, create: {
+  tool: "shop_ticket_new",
+  fields: [{ id: "title", label: "标题", type: "text", required: true, from: "title" }],
+  find: async (ctx, key) => null,   // 这个键建过就返回它的链接
+} });
+```
+
+`fields` 的 `type` 是 `text`、`textarea`、`number`、`date`、`choice`（带 2 到 12 个 `options`），值按 `from`、`default`、请人在卡片上填的先后取。工具返回的文字里要有 `match` 认得的链接。建单只用那个人自己的登录，写了 `find` 才会在断开以后自动接着来。`from` 的取值和完整规则见 docs/v2/plugins.md 的“替人建单”。
+
 ### 存图片和二进制
 
 工具里用 `ctx.saveArtifact({ name, data, caption })` 存一张图或一个导出文件（`data` 是 `Uint8Array`，最多 20 MB，`name` 带扩展名）。返回 `PluginArtifact`：
@@ -182,6 +201,29 @@ api.object({ ...object, actions: [{ id: "merge", label: "合并", tool: "shop_me
 | 没有运行（本人在页面上调、外部 Agent 调） | 调用者的存储文件 | `file:<名字>` | `/api/files/<名字>`，调用者自己能打开 |
 
 `path` 是文件在 omem 机器上的位置，给能读图片的 Agent。Figma 的 `figma_render` 是完整例子。
+
+## 处理材料
+
+`MaterialFilter`、`MaterialBatch`、`MaterialVerdict` 是 `api.materialFilter` 的类型，从 `@omem-ai/plugin-sdk/server` 引入。材料存下来之前、移到团队空间之前交给 `check(ctx, batch)`，每条还一个结果。
+
+```ts
+import type { MaterialFilter } from "@omem-ai/plugin-sdk/server";
+
+const payroll: MaterialFilter = {
+  id: "payroll", label: "薪酬信息",
+  kinds: ["chat", "doc"], moments: ["share"], can: ["redact"],
+  check: (_ctx, batch) => batch.items.map((it) => ({
+    id: it.id,
+    redact: [...it.text.matchAll(/月薪\s*(\d+)/g)].map((m) => ({ start: m.index + m[0].length - m[1].length, end: m.index + m[0].length, label: "薪资" })),
+  })),
+};
+```
+
+- `start`、`end` 是 JavaScript 字符串下标。不能越界、不能重叠；打成什么样由 omem 写。
+- 条数和 `id` 要和给的对得上，用到的结果都要在 `can` 和清单的 `permissions.material` 里。不对的话整批作废。
+- 每批最多 5 秒。`reason` 会给材料的主人看，不要把内容写进去。
+
+规则、失败时怎么办和设置见仓库的 `docs/v2/plugins.md`“处理材料”，例子是 `examples/plugins/guardkit`。
 
 ## 需求级别清单
 

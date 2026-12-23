@@ -40,7 +40,7 @@ export function noteRuleVerdict(app: App, rule: Rule, e: RuleEvent, stage: strin
 
 type AgentAction = Extract<RuleAction, { type: "agent" }>;
 /** What runs carry along: the discussion around the event, and what probe and script steps printed (later actions use it). */
-type Extra = { discussion?: string; outputs?: StepOutput[] };
+type Extra = { discussion?: string; outputs?: StepOutput[]; /** 前面的动作建的事项，后面开始流程时用。 */ items?: string[] };
 /** Actions that read what earlier probe and script steps printed. */
 const USES_OUTPUTS = new Set(["agent", "check", "notify", "forward"]);
 /** Step outputs as the later actions show them: none → "". */
@@ -140,7 +140,7 @@ export async function runActions(app: App, rule: Rule, e: RuleEvent, reason: str
   const { userId, spaceId: personal } = ruleAccount(app, rule);
   const reply = ruleReply(app, rule, e);
   const out: ActionResult[] = [];
-  const extra: Extra = { ...given, outputs: [...(given.outputs ?? [])] };
+  const extra: Extra = { ...given, outputs: [...(given.outputs ?? [])], items: [...(given.items ?? [])] };
   for (let i = 0; i < actions.length; i++) {
     const a = actions[i];
     if (a.type === "guest") continue;
@@ -154,7 +154,7 @@ export async function runActions(app: App, rule: Rule, e: RuleEvent, reason: str
         userId,
         spaceId: rule.spaceId ?? (e.chat ? chatSpace(app, "lark", e.chat.id, userId) : e.doc?.space ?? e.object?.space ?? e.omem?.space ?? personal),
         title: `规则「${rule.name}」：${minutesText(a.minutes)}后接着做`,
-        input: { ruleId: rule.id, ruleSpaceId: rule.spaceId ?? null, key: e.key, event: e, actions: rest, reason, ...(extra.discussion ? { discussion: extra.discussion } : {}), ...(extra.outputs?.length ? { outputs: extra.outputs } : {}) },
+        input: { ruleId: rule.id, ruleSpaceId: rule.spaceId ?? null, key: e.key, event: e, actions: rest, reason, ...(extra.discussion ? { discussion: extra.discussion } : {}), ...(extra.outputs?.length ? { outputs: extra.outputs } : {}), ...(extra.items?.length ? { items: extra.items } : {}) },
         notBefore: new Date(Date.now() + a.minutes * 60_000).toISOString(),
       });
       out.push({ action: "delay", ok: true, detail: `${minutesText(a.minutes)}后接着做后面 ${rest.length} 个动作`, runId: r.id });
@@ -292,6 +292,9 @@ async function runAction(app: App, rule: Rule, a: Exclude<RuleAction, { type: "g
       await channelAction("invite-bot").execute(app, ruleIdentity(app, rule), id);
       return { action: "invite-bot", ok: true, detail: `已把机器人加进 ${e.chat?.name ?? id}` };
     }
+    case "create-item":
+    case "start-flow":
+      return { action: a.type, ...(await (await import("./steps/items.ts")).runItemAction(app, rule, a, e, extra.items!)) };
     case "forward":
       return (await import("./forward.ts")).forwardAction(app, rule, a, e, outputsOf(extra, 1500));
     case "probe": {

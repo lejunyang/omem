@@ -100,7 +100,7 @@ it("全开时研究的分组、工具、接口、运行种类、拉取顺序、�
     expect((runKinds as readonly string[]).includes("peer-trial")).toBe(false);
     expect(__testHandlers.has("peer-trial")).toBe(true);
     const order = pullTables.map(t => t.name);
-    expect(order.slice(order.indexOf("item_stage_log"), order.indexOf("item_changes") + 1)).toEqual(["item_stage_log", ...tables, "item_changes"]);
+    expect(order.slice(order.indexOf("item_stage_log"), order.indexOf("item_changes") + 1)).toEqual(["item_stage_log", ...tables, "item_tickets", "item_changes"]);
     expect(pullTables.filter(t => tables.includes(t.name))).toEqual(studiesModule.pull!.tables);
     const found = contextConsumers().filter(c => consumers.includes(c.consumer.id));
     expect(found.map(c => [c.consumer.id, c.owner])).toEqual(consumers.map(id => [id, "studies"]));

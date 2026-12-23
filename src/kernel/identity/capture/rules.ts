@@ -214,7 +214,7 @@ export type CaptureFilter = {
   scope(url: string, read: { title: string; text: string }): Promise<CaptureScope | null>;
 };
 /** Read, and left out for what it says: nothing of it is stored. */
-export class LeftOut extends Error {}
+export class LeftOut extends HttpError { constructor(why: string) { super(422, why); } }
 
 /** Putting a scope on stored sources, which the sources themselves do (context/sources/intake/capture-scope.ts). */
 export type CaptureScopes = {
@@ -236,14 +236,14 @@ export function noteNotKept(app: App, userId: string, what: NotKept, why: Origin
   const last = one<{ by: string; rule: string | null; at: string }>(app.db, `select decided_by "by", rule_id "rule", at from material_decisions
     where user_id = ? and channel = ? and target_kind = ? and target = ? and message_id = ?`, ...key);
   if (last && last.by === why.by && last.rule === rule && Date.now() - Date.parse(last.at) < 86400_000) return;
-  if (last) run(app.db, "update material_decisions set name = ?, decided_by = ?, rule_id = ?, at = ? where user_id = ? and channel = ? and target_kind = ? and target = ? and message_id = ?", what.name ?? "", why.by, rule, now(), ...key);
+  if (last) run(app.db, "update material_decisions set result = 'skip', detail = '[]', name = ?, decided_by = ?, rule_id = ?, at = ? where user_id = ? and channel = ? and target_kind = ? and target = ? and message_id = ?", what.name ?? "", why.by, rule, now(), ...key);
   else run(app.db, "insert into material_decisions(name, result, decided_by, rule_id, at, user_id, channel, target_kind, target, message_id) values(?,'skip',?,?,?,?,?,?,?,?)", what.name ?? "", why.by, rule, now(), ...key);
 }
 
 export type NotKeptRow = { kind: string; target: string; messageId: string; name: string; by: Origin["by"]; rule: string | null; ruleName: string | null; at: string };
 export function notKept(app: App, userId: string, channel: string, opts: { limit: number; before?: string }): NotKeptRow[] {
   return all<NotKeptRow>(app.db, `select d.target_kind kind, d.target, d.message_id "messageId", d.name, d.decided_by "by", d.rule_id "rule", r.name "ruleName", d.at
-    from material_decisions d left join capture_rules r on r.id = d.rule_id where d.user_id = ? and d.channel = ? and d.at < ? order by d.at desc limit ?`,
+    from material_decisions d left join capture_rules r on r.id = d.rule_id where d.user_id = ? and d.channel = ? and d.decided_by in ('setting', 'rule', 'default') and d.at < ? order by d.at desc limit ?`,
     userId, channel, opts.before ?? "9999", opts.limit);
 }
 

@@ -131,6 +131,16 @@ export async function reviewMemories(ctx: RunContext, helpedCounts: (app: App, i
   const app = ctx.app;
   const cfg = app.config.memory.review;
   const { userId, spaceId } = maintenance(ctx, "memory-review");
+  // Memories part of whose evidence was deleted, written again from the rest alone (context/erasure/rewrite.ts).
+  const { erased } = ctx.run.input as { erased?: string[] };
+  if (erased) {
+    const task = (await import("../../erasure/memories.ts")).erasedTask(app, spaceId, erased);
+    if (!task) return { quiet: true, summary: "没有等着重写的记忆" };
+    const r = await runRole(app, { role: "memory-reviewer", userId, readScope: [spaceId], requiredTools: ["review_memories"], spaceId, spaces: [spaceId], task, runId: ctx.run.id,
+      signal: ctx.signal, onEvent: (e) => ctx.event(e.type, e), profileId: cfg.profile, model: cfg.model, effort: cfg.effort, reuseSession: true });
+    run(app.db, "update runs set profile_id = ? where id = ?", r.profileId, ctx.run.id);
+    return { quiet: true, reviewed: erased.length, summary: r.text.trim() };
+  }
   const related = runReadScope(app, ctx.run.id, relatedIds(app, spaceId)).filter(id => can(app, userId, "memories.view", id));
   const readScope = [spaceId, ...related];
   const visible = new Map<string, boolean>();

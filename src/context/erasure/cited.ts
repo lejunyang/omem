@@ -6,6 +6,9 @@ import { json, now } from "../../core/util.ts";
 import { pageRefs } from "../wiki/pages/storage.ts";
 import type { Targets } from "./scope.ts";
 
+/** What an item is called once its text is gone. */
+export const ITEM_GONE = "已删除的事项";
+
 /**
  * What was written from a set of materials, looked up by what each thing cites: a memory, a page, a finding, a line of
  * an item's timeline… One place, by line, a chat's lines included. Tables that keep their references as a list are read
@@ -34,7 +37,7 @@ export const CARRIERS: Record<Exclude<CitedKind, "page" | "answer">, Carrier> = 
   profile: { table: "profile_facts", refs: ["refs"], text: ["topic", "text", "reason"], title: first("text"), space: "null", item: "item_id", run: "run_id",
     blank: () => ({ topic: null, text: ERASED, reason: null, retracted: 1, stale_at: now(), updated_at: now() }) },
   item: { table: "items", refs: ["source_refs"], text: ["title", "detail", "waiting_on", "watch", "now"], title: "t.title", space: "t.space_id",
-    blank: (o) => ({ title: "已删除的事项", detail: "", waiting_on: null, watch: null, now: null, source_refs: "[]", remind_at: null, status: "cancelled", closed_at: o.closed_at ?? now(), updated_at: now() }) },
+    blank: (o) => ({ title: ITEM_GONE, detail: "", waiting_on: null, watch: null, now: null, source_refs: "[]", remind_at: null, status: "cancelled", closed_at: o.closed_at ?? now(), updated_at: now() }) },
   "item-event": { table: "item_events", refs: ["source_refs"], text: ["text"], title: first("text"), space: ofItem, item: "item_id", run: "run_id",
     blank: () => ({ text: ERASED, source_refs: "[]" }) },
   "item-change": { table: "item_changes", refs: ["refs", "sources"], text: ["summary", "detail", "risk", "next", "added", "req"], title: first("summary"), space: ofItem, item: "item_id", run: "run_id",

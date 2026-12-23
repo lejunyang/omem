@@ -29,6 +29,7 @@ export type PluginChannel = {
   close?: () => void | Promise<void>;
 };
 
+export type PluginSaved = { id: string; created: boolean; changed: boolean; space: string };
 export type PluginContext = {
   app: App;
   plugin: string;
@@ -73,8 +74,9 @@ export type PluginContext = {
   /**
    * Keep something as a source (a page, a message thread, a ticket from a connected platform), in a
    * space this call may write (the run's own by default). Tool calls only; the same uri updates it.
+   * Await it: a plugin may have to look at it first (`api.materialFilter`), and may say not to keep it, which throws.
    */
-  saveSource?(input: PluginSourceInput): { id: string; created: boolean; changed: boolean; space: string };
+  saveSource?(input: PluginSourceInput): PluginSaved | Promise<PluginSaved>;
   /**
    * Keep an image or other bytes (a rendered frame, an export), at most 20 MB: on this call's run as
    * one of its artifacts (src/kernel/agent/run/artifacts.ts), or, with no run, as a stored file of this person
@@ -188,7 +190,10 @@ export type PluginHook = import("../../../../packages/plugin-sdk/hook.ts").Plugi
  * agent calling the tool are the same call, under the same approval rung. `statuses`: only in these
  * (the button is not shown otherwise); left out, in any.
  */
-export type PluginObjectAction = { id: string; label: string; tool: string; arg?: string; statuses?: string[]; confirm?: string };
+export type PluginObjectAction = import("../../../../packages/plugin-sdk/objects.ts").PluginObjectAction;
+export type { PluginCreateField } from "../../../../packages/plugin-sdk/objects.ts";
+/** How omem makes one for a person who agreed to it (src/loops/flows/plugins/object-create.ts). */
+export type PluginObjectCreate = Omit<import("../../../../packages/plugin-sdk/objects.ts").PluginObjectCreate, "find"> & { find?(ctx: PluginContext, key: string): Promise<string | null> };
 export type PluginObject = {
   kind: string;
   label: string;
@@ -202,6 +207,9 @@ export type PluginObject = {
   final: string[];
   poll?: { minutes: number };
   actions?: PluginObjectAction[];
+  create?: PluginObjectCreate;
+  /** Those of `final` that mean it is out for users (src/loops/flows/requests/finish.ts). */
+  shipped?: string[];
 };
 
 /** A platform people connect (logging in with it, or only binding): see src/kernel/identity/connections/providers.ts LoginProvider. */

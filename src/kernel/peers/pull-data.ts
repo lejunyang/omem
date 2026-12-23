@@ -30,12 +30,16 @@ const corePullTables: Table[] = [
   // 需求的提醒和“不对”（items/tracking/signals/）：现在有效的以后算的为准，反馈只加。
   { name: "item_signals", key: ["item_id"], newer: "updated_at" },
   { name: "signal_feedback", key: ["id"] },
+  // 往群里发过的、在等人看的（items/tracking/push/）：别的设备看得到发过什么，接着发的只有提它的那台。
+  { name: "team_posts", key: ["id"], newer: "updated_at" },
   { name: "item_flows", key: ["item_id"], newer: "updated_at" },
   { name: "flow_gate_grants", key: ["flow_id", "stage_id", "user_id"], newer: "updated_at" },
   { name: "item_stages", key: ["item_id", "stage_id"], newer: "updated_at" },
   { name: "item_flow_rounds", key: ["item_id", "started_at", "round"], newer: "updated_at" },
   { name: "item_flow_reviews", key: ["item_id", "started_at"], newer: "updated_at" },
   { name: "item_stage_log", key: ["id"], integer: true, natural: ["sync_key"], newer: "at" },
+  // Which outside tickets were agreed to and made for an item (loops/flows/requests/tickets.ts): only the device it was agreed on makes them.
+  { name: "item_tickets", key: ["item_id", "kind"], newer: "updated_at", local: ["run_id", "ask_id"] },
   { name: "item_changes", key: ["id"], newer: "updated_at" },
   // A line's suggested next steps (items/lines.ts): travel with the item, the owner's latest answer wins.
   { name: "item_next", key: ["id"], newer: "updated_at" },
@@ -324,10 +328,15 @@ export function copyForMerge(dir: string): string {
   } finally { original.close(); }
 }
 
+/** A row changed in the private copy is no newer than it was. */
+export function dropSyncTriggers(remote: DatabaseSync) {
+  for (const t of all<{ name: string }>(remote, "select name from sqlite_master where type = 'trigger' and name glob '*_sync_*'")) exec(remote, `drop trigger ${t.name}`);
+}
+
 export function prepareData(local: DatabaseSync, databasePath: string, paths: Map<string, string>): Prepared {
   const remote = openDb(databasePath);
   sqliteExec(remote, "pragma foreign_keys = off");
-  for (const t of all<{ name: string }>(remote, "select name from sqlite_master where type = 'trigger' and name glob '*_sync_*'")) exec(remote, `drop trigger ${t.name}`);
+  dropSyncTriggers(remote);
   const prepared: Prepared = { databasePath, sources: [], ids: new Map(), entryIds: new Map(), lines: new Map(), aliases: [], moves: [] };
   try {
     pauseImportedLongTasks(remote);

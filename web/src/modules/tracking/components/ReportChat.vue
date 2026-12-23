@@ -15,7 +15,7 @@ const options = computed(() => [
 
 <template>
   <SetCard title="推送到哪个群">
-    <template #help>需求的整体状态以后由机器人发到这个群，现在先选好，还不会发。{{ owner ? "能选的是机器人在里面的群。" : "能选的是机器人和你都在里面的群，和已经归到这个空间的群。" }}没有想要的群，先把机器人拉进去。</template>
+    <template #help>需求的整体状态和重要变化由机器人发到这个群，发不发、什么时候发在下面的“推送和推进”里。{{ owner ? "能选的是机器人在里面的群。" : "能选的是机器人和你都在里面的群，和已经归到这个空间的群。" }}没有想要的群，先把机器人拉进去。</template>
     <div class="set-row">
       <div class="set-row-text"><div class="set-row-label">群</div><div v-if="chats.current?.state === 'gone'" class="set-row-hint gone">机器人不在这个群里了：把它拉回去，或者换一个群。</div></div>
       <div class="set-row-ctl"><UiSelect :model-value="chats.current?.id ?? ''" width="260px" :search-at="2" :disabled="busy" aria-label="推送到哪个群" :options="options" @change="v => save(v || null)" /></div>

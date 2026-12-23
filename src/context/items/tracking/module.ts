@@ -1,5 +1,5 @@
 // 团队跟踪模块（docs/v2/loops/team-tracking.md）：团队空间订阅外部系统的单子、看板分列、外部负责人对应到成员、总览、需求上的提醒（signals/）、
-// 机器人自动进需求群（groups/，默认关）。对外部系统只读：不建单、不回写；只在读不到时告诉设置来源的人。对象本身由流程模块读（loops/flows/plugins/），这里给出它用谁的登录（./login.ts）。
+// 机器人自动进需求群（groups/，默认关）、往群里推送和推进（push/，默认全关，每条先给人看）。对外部系统只读：不建单、不回写；只在读不到时告诉设置来源的人。对象本身由流程模块读（loops/flows/plugins/），这里给出它用谁的登录（./login.ts）。
 // 关掉时团队订阅不再同步，它带来的对象也不再读；事项、对应关系和设置都留着，个人的事项同步照常。
 import type { ModuleManifest } from "../../../kernel/modules/manifest.ts";
 import { cap, s, type RouteRule } from "../../../kernel/identity/routes/rule.ts";
@@ -21,6 +21,10 @@ const rules: Record<string, RouteRule> = {
   "GET /api/tracking/:space": MANAGE,
   "PUT /api/tracking/:space": MANAGE,
   "GET /api/tracking/:space/chats": MANAGE,
+  // 往群里发的：在等人看的、发过的、没处找人的（push/）；改由这台设备发、某一种改回先确认。
+  "GET /api/tracking/:space/posts": MANAGE,
+  "POST /api/tracking/:space/posts/here": MANAGE,
+  "POST /api/tracking/:space/posts/confirm": MANAGE,
   "PUT /api/tracking/:space/sources": MANAGE,
   "POST /api/tracking/:space/sources/:id/pull": MANAGE,
   // 进得去这个空间就能打开；没有“看事项”的只看到团队订阅来的单子本身（overview.ts）。
@@ -40,7 +44,7 @@ export const trackingModule: ModuleManifest = {
   description: "团队空间订阅需求系统、发布系统里的单子，按团队分的列看现在到哪；关掉后不再同步和读取，已有的事项留着",
   requires: ["items"],
   capabilities: {
-    "tracking.manage": ["space", "管理团队跟踪", "设置这个空间订阅哪些外部单子、用谁的登录读、看板分几列、外部账号是哪位成员、什么情况给提醒、机器人自动进不进需求群", { observerDefault: false, legacySpacePermission: "space.manage", denyOnMirror: true }],
+    "tracking.manage": ["space", "管理团队跟踪", "设置这个空间订阅哪些外部单子、用谁的登录读、看板分几列、外部账号是哪位成员、什么情况给提醒、机器人自动进不进需求群、往群里推送什么", { observerDefault: false, legacySpacePermission: "space.manage", denyOnMirror: true }],
   },
   spaceSettings: { normalize: normalizeTracking },
   // 等群管理员批准的、请了人还没答的群，机器人一进去就接着办（groups/join.ts）。
@@ -48,13 +52,20 @@ export const trackingModule: ModuleManifest = {
     const [{ botArrived }, { CHANNEL }] = await Promise.all([import("./groups/join.ts"), import("./report-chats.ts")]);
     if (channel === CHANNEL) await botArrived(app, chatId, by);
   }] },
-  // 请人拉机器人、有外部人员先问本人、进群后那句话发不发、能不能用本人的身份（groups/asks.ts）。
-  askHandlers: ["tracking-pull", "tracking-external", "tracking-hello", "tracking-as-owner"],
+  // 请人拉机器人、有外部人员先问本人、能不能用本人的身份（groups/asks.ts）；要发到群里的每一条、以后要不要直接发（push/confirm.ts、push/direct.ts）。
+  askHandlers: ["tracking-pull", "tracking-external", "tracking-as-owner", "tracking-posts", "tracking-direct"],
+  // 比读外部单子和算提醒的那一轮（object-poll）晚一分钟，拿到的是刚算好的。
+  schedules: [{
+    id: "tracking-push", kind: "tracking-push", cron: "4-59/5 * * * *", enabled: true, label: "团队跟踪往群里发的整体状态、重要变化和推进：到了时间或有变化就拟好，先给人看再发（没有空间打开时什么都不做）",
+    run: async app => (await import("./push/round.ts")).pushRound(app),
+  }],
   consumers,
   modelTasks: () => [
     { id: "request-tier", label: "需求定级", lane: "P1", onNoJudge: "hold" },
     // 一句话写的提醒标准（signals/judge.ts）；没有决策模型时不判，照旧显示别的。
     { id: "tracking-signals", label: "需求的提醒标准", lane: "P2", onNoJudge: "skip" },
+    { id: "tracking-status", label: "整体状态的说明", lane: "P2" },
+    { id: "tracking-nudge", label: "推进的来龙去脉", lane: "P2" },
     { id: "tracking-signals-replay", label: "试一条提醒标准", lane: "P0", replayOf: "tracking-signals" },
   ],
   routes: {

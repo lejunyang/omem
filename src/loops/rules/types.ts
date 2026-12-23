@@ -32,6 +32,7 @@ export const FIELDS = {
   "message.mentionsBot": "@ 了 omem 机器人",
   "message.inTopic": "在话题里",
   "message.cardTitle": "卡片标题",
+  "message.labels": "消息上的标签（处理插件贴的，或“含账号或密钥”这类）",
   "meeting.title": "会议标题",
   "meeting.no": "会议号（9 位）",
   "meeting.participants": "参会人（名字：你入会时和之后十分钟内在会里的人）",
@@ -67,7 +68,7 @@ export const FIELDS = {
   "object.from": "原来的状态（状态标识）",
   "object.link": "对象链接",
   "object.items": "关联的事项（标题）",
-  "object.change": "变化（status 状态变了 / updated 状态没变、有更新）",
+  "object.change": "变化（status 状态变了 / updated 状态没变、有更新 / new 新单子进来）",
   "object.note": "这次变了什么（插件给的一句话，有更新时常有）",
   "omem.type": "事件（run.done 运行结束 / run.failed 运行失败 / review.done 评审结束 / code.applied 交办已应用 / code.discarded 交办已丢弃 / ask.answered 提问已回答 / ask.expired 提问已失效 / item.created 新事项 / item.status 事项状态变了 / flow.stage 流程阶段变了 / plugin.signal 插件信号 / browser.watch.changed 网页观察内容变了）",
   "omem.watchId": "观察任务 id",
@@ -220,6 +221,9 @@ export const actionSchema = z.discriminatedUnion("type", [
   // adopt: the group it came from joins the 关注 (later messages come too) until its problems are closed and it went quiet (listen.ts `adoptChat`).
   z.object({ type: z.literal("context"), context: z.string().trim().min(1), adopt: z.boolean().optional() }),
   z.object({ type: z.literal("invite-bot") }),
+  /** 建一件事项、按一份流程开始（rules/steps/items.ts）：宿主照做，不经模型。`title` 空着用触发的标题，`owner` 空着归规则的账号。 */
+  z.object({ type: z.literal("create-item"), title: z.string().trim().max(200).default(""), owner: z.string().trim().max(200).optional().transform((v) => v || undefined) }),
+  z.object({ type: z.literal("start-flow"), flow: z.string().trim().min(1, "选一份流程").max(100) }),
   /**
    * Post the triggering message (with where it came from and the owner's `note`) into another chat
    * through omem's bot. A group the bot is not in gets it added as the owner first; a person's private
@@ -341,8 +345,8 @@ export const ruleInputSchema = z.object({
     objectKind: z.string().trim().min(3).max(80).optional(),
     /** …and which new states it is about (the kind's status ids); left out or empty, any. */
     objectStatuses: z.array(z.string().trim().min(1).max(100)).max(20).optional(),
-    /** …and which changes: its status (`status`, the default), or a new revision with the status unchanged (`updated`). */
-    objectChanges: z.array(z.enum(["status", "updated"])).min(1).max(2).optional(),
+    /** …and which changes: its status (`status`, the default), a new revision with the status unchanged (`updated`), or an object read for the first time (`new`: a ticket that just came in). */
+    objectChanges: z.array(z.enum(["status", "updated", "new"])).min(1).max(3).optional(),
     /** An `omem` rule: which of omem's own events (OMEM_TYPES); at least one. */
     omemTypes: z.array(z.enum(OMEM_TYPES)).max(OMEM_TYPES.length).optional(),
     /**
@@ -390,7 +394,7 @@ export type RuleEvent = Omit<ChannelEvent, "kind" | "via"> & {
    * A plugin object linked to items changed state (src/loops/flows/plugins/objects.ts): only the items in
    * spaces the rules' owner can read; `space` is the first one's, where an agent reads.
    */
-  object?: { id: string; kind: string; label: string; title: string; change?: "status" | "updated"; note?: string; from: string; fromLabel: string; to: string; toLabel: string; link: string; items: { id: string; title: string; space: string }[]; space: string };
+  object?: { id: string; kind: string; label: string; title: string; change?: "status" | "updated" | "new"; note?: string; from: string; fromLabel: string; to: string; toLabel: string; link: string; items: { id: string; title: string; space: string }[]; space: string };
   /** Something that happened inside omem (src/loops/rules/omem-events.ts). */
   omem?: OmemFacts;
   /** The message a “wait for a message” step got (fast.ts); the actions after it use it as what to pass on. */

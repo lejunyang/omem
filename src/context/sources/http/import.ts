@@ -7,12 +7,16 @@ import { z } from "zod";
 import { scheduleIngest } from "../../../kernel/agent/jobs.ts";
 import type { App } from "../../../core/app.ts";
 import { getSpace } from "../../../core/spaces.ts";
-import { importFile, importText, importUrl } from "../import.ts";
+import { importFile, bringText, importUrl } from "../import.ts";
 import { deleteSource, getSource } from "../store.ts";
 import { canonicalSourceId } from "../links/duplicates.ts";
 import { noteBrought, requireErasable } from "../../erasure/access.ts";
+import { MaterialHeld } from "../../../kernel/identity/capture/screen.ts";
 import { audit } from "../../../kernel/identity/permissions.ts";
 import { q, who } from "../../../kernel/http/request.ts";
+
+/** The plugin that has to look does not answer, and whoever brings this in would rather keep it 仅私下 now than wait. */
+const unseen = z.boolean().optional();
 
 export function registerSourceImportRoutes(server: FastifyInstance, app: App) {
   server.get("/api/sources/:id/relations", async (req) => {
@@ -27,15 +31,15 @@ export function registerSourceImportRoutes(server: FastifyInstance, app: App) {
     return { ok: true };
   });
   server.post("/api/sources/text", async (req) => {
-    const b = q(z.object({ space: z.string().default("personal"), title: z.string().optional(), text: z.string().min(1), kind: z.enum(["note", "chat", "doc"]).optional(), ingest: z.boolean().default(true) }), req.body);
-    const r = importText(app, b.space, { title: b.title, text: b.text, kind: b.kind });
+    const b = q(z.object({ space: z.string().default("personal"), title: z.string().optional(), text: z.string().min(1), kind: z.enum(["note", "chat", "doc"]).optional(), ingest: z.boolean().default(true), unseen }), req.body);
+    const r = await bringText(app, b.space, { title: b.title, text: b.text, kind: b.kind }, { userId: who(req), unseen: b.unseen });
     if (r.status === "created") noteBrought(app, r.id, who(req));
     const ingest = b.ingest ? scheduleIngest(app, b.space, [r.id]) : null;
     return { ...r, ingestRun: ingest?.id ?? null };
   });
   server.post("/api/sources/url", async (req) => {
-    const b = q(z.object({ space: z.string().default("personal"), url: z.string().url(), ingest: z.boolean().default(true) }), req.body);
-    const r = await importUrl(app, b.space, b.url, { user: who(req) });
+    const b = q(z.object({ space: z.string().default("personal"), url: z.string().url(), ingest: z.boolean().default(true), unseen }), req.body);
+    const r = await importUrl(app, b.space, b.url, { user: who(req), unseen: b.unseen });
     if (r.status === "created") noteBrought(app, r.id, who(req));
     const ids = [...(r.status !== "unchanged" ? [r.id] : []), ...(r.related ?? [])];
     const ingest = b.ingest && ids.length ? scheduleIngest(app, b.space, ids) : null;
@@ -47,20 +51,20 @@ export function registerSourceImportRoutes(server: FastifyInstance, app: App) {
     return saveClip(app, who(req), q(clipSchema, req.body));
   });
   server.post("/api/sources/upload", async (req) => {
-    const space = (req.query as { space?: string }).space ?? "personal";
+    const { space = "personal", unseen: now } = req.query as { space?: string; unseen?: string };
     getSpace(app, space);
     const dir = await mkdtemp(join(tmpdir(), "omem-up-"));
-    const results: { name: string; id?: string; status?: string; error?: string }[] = [];
+    const results: { name: string; id?: string; status?: string; error?: string; held?: true }[] = [];
     try {
       for await (const part of req.files()) {
         const file = join(dir, part.filename.replace(/[\\/]/g, "_"));
         await writeFile(file, await part.toBuffer());
         try {
-          const r = await importFile(app, space, file, { uri: part.filename, mime: part.mimetype, user: who(req) });
+          const r = await importFile(app, space, file, { uri: part.filename, mime: part.mimetype, user: who(req), unseen: now === "1" });
           if (r?.status === "created") noteBrought(app, r.id, who(req));
           results.push(r ? { name: part.filename, id: r.id, status: r.status } : { name: part.filename, error: "没有能读这种格式的解析器" });
         } catch (e) {
-          results.push({ name: part.filename, error: (e as Error).message });
+          results.push({ name: part.filename, error: (e as Error).message, ...(e instanceof MaterialHeld ? { held: true } : {}) });
         }
       }
     } finally {

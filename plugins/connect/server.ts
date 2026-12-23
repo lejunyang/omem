@@ -163,7 +163,7 @@ export default function register(api: PluginApi) {
       let saved = "";
       if (a.save) {
         if (!ctx.saveSource) throw new Error("这里不能保存材料");
-        const r = ctx.saveSource({ space: a.space, kind: doc.kind ?? "doc", uri: `${d.id}:${a.kind}/${doc.id ?? a.id.trim()}`, title: doc.title, text: doc.text, meta: { provider: d.id, url: doc.url, platformUpdatedAt: doc.updatedAt } });
+        const r = await ctx.saveSource({ space: a.space, kind: doc.kind ?? "doc", uri: `${d.id}:${a.kind}/${doc.id ?? a.id.trim()}`, title: doc.title, text: doc.text, meta: { provider: d.id, url: doc.url, platformUpdatedAt: doc.updatedAt } });
         saved = `（${r.created ? "已新建" : r.changed ? "已更新" : "没有变化"}材料 ${r.id}，空间 ${r.space}）`;
       }
       const cut = doc.text.length > a.max_chars;
@@ -216,7 +216,7 @@ export default function register(api: PluginApi) {
     handler: async (ctx, a) => {
       const d = platform(a.provider);
       if (!ctx.saveSource) throw new Error("这里不能保存材料");
-      const r = ctx.saveSource({ space: a.space, kind: a.kind, uri: `${d.id}:${a.id}`, title: a.title, text: a.text, meta: { provider: d.id, url: a.url, platformUpdatedAt: a.updated_at } });
+      const r = await ctx.saveSource({ space: a.space, kind: a.kind, uri: `${d.id}:${a.id}`, title: a.title, text: a.text, meta: { provider: d.id, url: a.url, platformUpdatedAt: a.updated_at } });
       return `${r.created ? "已新建" : r.changed ? "已更新" : "没有变化"}：${a.title}（材料 ${r.id}，空间 ${r.space}）`;
     },
   });

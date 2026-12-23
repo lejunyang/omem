@@ -52,7 +52,7 @@ plugins/<id>/
 - **进程与权限**：插件代码在单独的 Node 进程里运行，启用 Node 的权限模型。它只能读自己的目录和 omem 的包、读写 `<数据目录>/plugin-data/<id>/`，读不到 `secrets/`、配置、数据库和本人的其他文件，也不能启动子进程。网络不受限制，进程的环境变量里也没有 omem 的令牌和密钥。
 - **工具与平台包**：它的工具和平台包的读取器在 omem 里注册成代理，调用时转给它的进程。参数由插件自己的 zod 定义检查，宿主列工具时用它给出的 JSON Schema。
 - **宿主代办的事**：要读平台（`ctx.connection(...).fetch`）、读写插件记录（`ctx.store`）、存材料（`ctx.saveSource`）、设盯着（`ctx.watches`）、启动服务时，进程向 omem 发请求。omem 按**正在进行的那次调用**的人和空间回答，不认插件自己报的身份。令牌由 omem 加在请求上，插件拿不到。
-- **写法要求**：`ctx.store`、`ctx.saveSource`、`ctx.watches` 在隔离运行时返回 Promise，所以要写 `await`；写了 `await` 在 omem 进程里运行时也照样能用。
+- **写法要求**：`ctx.store`、`ctx.saveSource`、`ctx.watches` 在隔离运行时返回 Promise，所以要写 `await`；写了 `await` 在 omem 进程里运行时也照样能用。打开了处理材料的插件以后，进程内的 `ctx.saveSource` 也返回 Promise，被别的插件拦下时会抛错。
 - **不能做的**：内容块（`api.block`）和放块的插槽（`api.slot`）、新的连接器（`api.connector`、`api.appConfig`）、鉴权方式（`api.authenticator`）、AI 账号的登录方式（`api.agentLogin`）、凭据（`api.credential`，需要读写成员账号目录）、聊天渠道（`api.channel`）都需要代码在 omem 里运行。用到它们的插件在设置页选“在 omem 里运行…”，确认框会说明后果。
 
 **在 omem 里运行**：代码以 omem 的全部权限运行，只适合你自己写的或逐行看过的插件。运行方式记在 `secrets/plugin-trust.json` 的 `mode` 里；以前信任过的插件按原来的方式在 omem 里运行。代码注册了清单没声明的东西，或者没能启动，信任会被撤回。
@@ -392,6 +392,43 @@ api.platform({
 - **找谁**：`people` 不写就是当前阶段的负责人。`tone` 是 `info`、`warn`、`danger`，只决定颜色，不写是 `warn`。
 - **算在哪件事项上**：为哪件事项读的就算在哪件上。别人把同一张单子挂到自己的事项上，看不到凭这件事项的事实给的提醒。
 
+### 替人建单：`create`
+
+`api.object` 写了 `create`，宿主就能替一个人建这种单子：受理需求时、流程走到“建单”那一段时用（docs/v2/loops/team-tracking.md 3.2、5.4）。隔离运行的插件也能写。
+
+```ts
+api.object({
+  kind: "story", label: "需求单", match, read, statuses, final: ["online", "dropped"],
+  shipped: ["online"],                                   // final 里哪几个算上线了
+  actions: [{ id: "online", label: "推到已上线", tool: "demo_story_online", to: "online" }],
+  create: {
+    tool: "demo_story_create",
+    fields: [
+      { id: "title", label: "标题", type: "text", required: true, from: "title" },
+      { id: "owner", label: "负责人", type: "text", required: true, from: "owner" },
+      { id: "priority", label: "优先级", type: "choice", options: [{ value: "P1", label: "高" }, { value: "P2", label: "普通" }], default: "P2" },
+    ],
+    find: async (ctx, key) => linkOfTicketWithKey(key),   // 没建过返回 null
+  },
+});
+```
+
+| 字段的 `from` | 值从哪来 |
+| --- | --- |
+| `title`、`detail`、`done`、`due` | 需求的标题、做什么、怎么算做完、截止（`2026-12-30`） |
+| `owner`、`requester` | 做的人、提的人在这个系统里的账号：团队跟踪里指定过的在前，没有就用他的邮箱 |
+| `branch`、`repo` | 事项的编码交办在哪个分支、仓库的远端地址。没有之前这张单子先不建 |
+| `object:<类型>` | 事项上挂着的另一种单子的键，例如开发单关联需求单。没有之前先不建 |
+| 不写 | 用 `default`；也没有默认值就在卡片上请人填 |
+
+- **怎么调**：`tool` 是本插件的写工具，要标 `members: true` 成员才建得了。宿主把各字段按 `id` 传进去，再加一个 `idempotency_key`；同一件事项的同一种单子每次都是同一个键，重试、重启、别的设备上都一样。
+- **返回什么**：返回的文字里带上这张单子的链接，要是 `match` 认得的。宿主按它挂到事项上，马上用同一个人的登录 `read` 一次。
+- **`find` 尽量写**：每次动手之前宿主先问一遍，建过的直接认下。工具报错以后也问，所以“建成了但连接断开”不会建出第二张。没写 `find` 的，断在半路就不再自动重试，请人先去系统里看一眼。
+- **只用他自己的登录**：`ctx.credential(id)` 和 `ctx.connection(provider)` 只给点头那个人自己的，别人共享的、借给团队订阅的都取不到。他没连接时卡片上先给连接的入口。
+- **助手自己调这个工具**：第一次见到时审批档位是“每次问”。成员的调用每次都问成员自己，主人放开的只算主人自己的。
+
+`shipped` 和动作的 `to`、`ships`：受理来的事项上，有对象到了 `shipped` 里的状态，宿主回去告诉提需求的人；替他建的单子有动作的 `to` 在自己的 `shipped` 里，就问他要不要点。上线、发布、合并这类动作写 `ships: true`，宿主不会提议，也不会问“以后自动吗”。
+
 ### 需求分几级：级别清单
 
 `api.requestTiers({ id, label, tiers, classify? })` 给团队跟踪一份需求级别清单（做什么用见 docs/v2/loops/team-tracking.md 3.1，类型 `RequestTiers` 在 `packages/plugin-sdk/server.ts`）。不需要清单权限，隔离运行的插件也能用。
@@ -415,7 +452,7 @@ api.requestTiers({
 | `label`、`hint` | 名字，和什么样的需求算这一级（决策模型按它选） |
 | `flow` | 流程 id |
 | `split` | `none` 不拆，`stages` 按阶段分人，`line` 拆成多件挂在一条线下 |
-| `create` | 替提出人建哪些单（对象类型），不带前缀的是本插件的 |
+| `create` | 替提出人建哪些单（对象类型），不带前缀的是本插件的；对象要写了 `create` 才建得了 |
 | `confirm` | `requester`、`owner`、`both` |
 | `follow` | `light`、`normal`、`full` |
 
@@ -1144,6 +1181,54 @@ api.slot("item.panel", { block: "ci_summary", when: { object: "pull-request" } }
 ```
 
 表格使用 `{"kind":"table","columns":["名称"],"rowLines":[[1,2],[3,4]]}`。行号从 1 起，包含两端，最多 2 万条。记录的展示顺序可以和正文顺序不同。检索、引用、注入检测都读同一份正文。重新建索引时按保存的行范围切分。停用插件后，已有材料仍可读；再次导入原文件时按当时启用的解析器和内置规则重新解析。返回越界行号或抛错会保留上一版材料。
+
+## 处理材料
+
+`api.materialFilter` 让插件在材料存下来之前、移到团队空间之前看一遍：不收、只收下不整理、改给谁看、打码、改写正文、贴标签。设计和宿主那边的细节在[采集与隐私](context/capture-privacy.md)第 5、12 节，完整例子是 [guardkit](../../examples/plugins/guardkit/README.md)。进程内和隔离运行都能用。
+
+清单里写它看什么、能做什么，本人信任时看到的就是这几行：
+
+```yaml
+permissions:
+  material:
+    kinds: [chat, doc]          # chat doc web event meeting note
+    moments: [collect, share]   # collect 存下来之前；share 移到团队空间之前
+    can: [redact, tags]         # skip store scope redact text tags
+```
+
+```js
+api.materialFilter({
+  id: "payroll", label: "薪酬信息",
+  kinds: ["chat", "doc"], moments: ["collect", "share"], can: ["redact", "tags"],
+  onError: "hold",
+  async check(ctx, batch) {
+    return batch.items.map((it) => ({ id: it.id, redact: findSalary(it.text), tags: ["提到薪资"], reason: "提到薪资" }));
+  },
+});
+```
+
+**拿到什么**：`batch` 只有这一批的内容（一次最多 100 条或 20 万字），和 `kind`、`moment`、`from`（飞书、网页、上传、剪藏……）、`team`（是不是放进团队空间）、`title`、`url`。没有别的材料，也没有是谁的。`ctx` 有 `signal` 和本人给这个插件填的 `settings`。
+
+**要还什么**：每条一个结果，用 `id` 对上。
+
+| 字段 | 作用 | 要声明 |
+| --- | --- | --- |
+| `keep: "skip"` | 不收，不落库 | `skip` |
+| `keep: "store"` | 收下能搜到，不整理 | `store` |
+| `scope` | `private` 仅私下、`mine` 跟着我、`team` 可以共享。聊天按整个会话算 | `scope` |
+| `redact: [{ start, end, label }]` | 只给位置，宿主写成“［已隐去：薪资］” | `redact` |
+| `text` | 改写正文，和 `redact` 只能给一样 | `text` |
+| `tags` | 标签，每条最多 10 个 | `tags` |
+| `reason` | 给材料的主人看的原因，截到 60 字。写为什么，不要把内容写进去 | 不用 |
+
+少一条、多一条、位置越界或重叠、用了没声明的结果，这一整批都不算，按没响应处理。
+
+**没响应时**：每批最多 5 秒。隔离运行的进程退出了会自动重启一次（一分钟内不再重启第二次）。还不行就看 `onError`，本人能改：
+
+- `hold` 停住等：不收，也不往前读，恢复后补上；半小时没好就通知本人和受影响的成员。只贴标签的之外默认这样。
+- `pass` 先收下，恢复后补处理。只贴标签的默认这样。
+
+装好、信任以后它还什么都看不到，要本人在插件卡的“处理材料”里打开。打开时把当时的声明一起记下：代码没加载成功、改动后还没重新信任时，宿主照这份声明停住等，不会当成没有这个插件。停用或卸载插件才算不再经过它。
 
 ## 加一种 Wiki 页面类型
 

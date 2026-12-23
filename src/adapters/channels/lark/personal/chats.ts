@@ -146,15 +146,36 @@ export function chatCapture(app: App, userId: string) {
     const fixed: Decided<CapturePolicy> | null = chat.kind === "own-bot" ? { value: "skip", by: "default" } : deleted ? { value: "skip", by: "setting" }
       : subscribed.has(chat.chatId) && !book.settings.get(chat.chatId)?.collect ? { value: "ingest", by: "setting" } : null;
     const collect = (more: Partial<CaptureFacts>) => fixed ?? book.collect({ ...facts, ...more }, fallback);
-    const scope: Decided<CaptureScope> = book.scope(facts, kindScope(host, facts.kind));
+    const theirs: Decided<CaptureScope> = book.scope(facts, kindScope(host, facts.kind));
     const of = (m: LarkMessage) => collect({ text: messageText(m), sender: [m.sender?.name, m.sender?.id].filter((x) => x !== undefined), offHours: offHours(timeMs(m.create_time)) });
+    /** Who a copy of this chat is for, and what goes with that. `plugin`: one's word, over the default or over theirs (personal/screen.ts). */
+    const goes = (scope: Decided<CaptureScope>, plugin?: CaptureScope) => ({
+      scope,
+      /** Said by them, for the source (`meta.captureScope`); null while defaults decide. */
+      said: plugin ?? (scope.by === "default" ? null : scope.value),
+      ...(plugin ? { scopeBy: "plugin" as const } : {}),
+      /** Right after storing some of it: 仅私下 holds for the whole chat, what was here before included. */
+      async stored(id: string | undefined) {
+        if (id && (plugin ?? (scope.by === "default" ? null : scope.value)) === "private") await extensions("captureScopes")[0].keepPrivate(app, userId, id);
+      },
+      /**
+       * Where this capture of the chat goes, as persistChatMessages takes it (`userId`: only there). What stays with them
+       * does not feed a copy filed in a team space, one filed while they said it may be shared included; a space the
+       * owner bound the chat to is his own word.
+       */
+      place(): { spaceId: string; userId?: string } {
+        const spaceId = captureSpace(app, "lark", chat.chatId, userId);
+        const filed = () => json<Record<string, unknown>>(one<{ meta: string }>(app.db, "select meta from sources where space_id = ? and uri = ?", spaceId, `lark:${chat.chatId}`)?.meta, {}).captureScope === "shared";
+        const stays = scope.value !== "shared" && (scope.by === "default" && !plugin ? filed() : !(host && chatBinding(app, "lark", chat.chatId)));
+        return stays ? { spaceId: personalSpaceId(userId), userId } : { spaceId, ...(host ? {} : { userId }) };
+      },
+    });
     return {
       facts,
       /** By what is known of the chat itself, now. */
       policy: collect({ offHours: offHours(Date.now()) }),
-      scope,
-      /** Said by them, for the source (`meta.captureScope`); null while defaults decide. */
-      said: scope.by === "default" ? null : scope.value,
+      ...goes(theirs),
+      lean: (plugin: CaptureScope) => goes({ ...theirs, value: plugin }, plugin),
       of,
       /** Not something they said to leave out: also asked of what a message quotes. */
       keeps: (m: LarkMessage) => !refused(of(m)),
@@ -166,21 +187,6 @@ export function chatCapture(app: App, userId: string) {
         const work = workSpans(app, from, to);
         const open = working ? work : [...work.map((w, i) => ({ from: i ? work[i - 1].to : from, to: w.from })), { from: work.at(-1)?.to ?? from, to }].filter((r) => r.from < r.to);
         return open.length ? { from: open[0].from, to: open.at(-1)!.to } : null;
-      },
-      /** Right after storing some of it: 仅私下 holds for the whole chat, what was here before included. */
-      async stored(id: string | undefined) {
-        if (id && scope.by !== "default" && scope.value === "private") await extensions("captureScopes")[0].keepPrivate(app, userId, id);
-      },
-      /**
-       * Where this capture of the chat goes, as persistChatMessages takes it (`userId`: only there). What stays with them
-       * does not feed a copy filed in a team space, one filed while they said it may be shared included; a space the
-       * owner bound the chat to is his own word.
-       */
-      place(): { spaceId: string; userId?: string } {
-        const spaceId = captureSpace(app, "lark", chat.chatId, userId);
-        const filed = () => json<Record<string, unknown>>(one<{ meta: string }>(app.db, "select meta from sources where space_id = ? and uri = ?", spaceId, `lark:${chat.chatId}`)?.meta, {}).captureScope === "shared";
-        const stays = scope.value !== "shared" && (scope.by === "default" ? filed() : !(host && chatBinding(app, "lark", chat.chatId)));
-        return stays ? { spaceId: personalSpaceId(userId), userId } : { spaceId, ...(host ? {} : { userId }) };
       },
       /** For the record of what was not kept: this message when it is for what they said about it, else the whole chat. */
       note(m?: LarkMessage) {

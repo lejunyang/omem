@@ -150,7 +150,7 @@ export function moved<T>(list: T[], from: number, to: number): T[] {
 
 // ------------------------------------------------------------------ 已经收的、没收的
 
-export type Kept = { id: string; kind: "chat" | "doc" | "event" | "meeting"; what: Kind; title: string; updatedAt: string; url?: string; scope: Scope; said: boolean; target?: string };
+export type Kept = { id: string; kind: "chat" | "doc" | "event" | "meeting"; what: Kind; title: string; updatedAt: string; url?: string; scope: Scope; said: boolean; target?: string; labels?: string[] };
 /**
  * 个人空间里的一份现在谁能看。不是仅私下的，飞书里本来就看得到它的同事也查得到（src/kernel/identity/chat-readers.ts）；
  * `owner`：omem 的主人能看这个人的个人空间时，怎么叫他。

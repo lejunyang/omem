@@ -2,6 +2,8 @@
 // implementations behind what their manifests are asked synchronously (a module's tools/index.ts).
 // Loaded wherever a data directory is opened (core/app.ts) and wherever the tools are (agents/tools.ts),
 // so the manifests themselves can stay thin (src/app/module-list.ts).
+import { bringIn, bringInNow, bringLine, dropFile, keptMarks } from "../context/sources/filter/intake.ts";
+import { fileSource } from "../context/sources/filter/share.ts";
 import "./context-code.ts";
 import "./first-look.ts";
 import { extend } from "../kernel/modules/extension-points.ts";
@@ -18,6 +20,7 @@ import { groupUserCount } from "../context/sources/intake/chat-copies.ts";
 import { chatPeople } from "../context/sources/run-context.ts";
 import "../loops/flows/ports/item-heartbeat.ts";
 import "../loops/flows/ports/imported-objects.ts";
+import "../loops/flows/requests/asks.ts";
 import { flowExistsFor } from "../loops/flows/definitions.ts";
 import { itemsFollowing } from "../loops/flows/follow/sources.ts";
 import { watchContext } from "../loops/chat/owner-now.ts";
@@ -37,6 +40,7 @@ import "../loops/designs/hooks/flows.ts";
 import "../loops/studies/hooks/flows.ts";
 import "./tools/studies.ts";
 import "../context/profiles/proposals/apply.ts";
+import "../context/erasure/devices.ts";
 import "../adapters/channels/lark/tools/index.ts";
 import "../adapters/remote/emulator/tools/index.ts";
 import "../adapters/remote/queries/tools/index.ts";
@@ -59,6 +63,9 @@ import "../context/items/tools/proposals.ts";
 import "./http/items.ts";
 // 团队跟踪（src/context/items/tracking/module.ts）：进群要问人的几张卡，重启以后还能接着答。
 import "../context/items/tracking/groups/asks.ts";
+// 要发到群里的卡、新出现的提醒、群里的回应和负面表情（push/）。
+import "../context/items/tracking/push/round.ts";
+import "../context/items/tracking/push/outcome.ts";
 // The lines module (src/context/items/lines/module.ts): its three tools register themselves.
 import "../context/items/tools/lines.ts";
 import { registerPageReadTools, registerWikiLeadTools, registerPageWriteTools, registerGenerateWikiTool } from "../context/wiki/tools/pages.ts";
@@ -84,6 +91,7 @@ extend("lines", "groupAnswers", {
 // 追加材料排队时，同步问各环节这个人正在跟什么。
 extend("items", "ingestItemsFollowing", itemsFollowing);
 extend("flows", "tierFlowExists", flowExistsFor);
+extend("flows", "beginFlow", async (...args) => (await import("../loops/flows/requests/begin.ts")).beginFlow(...args));
 extend("flows", "tierChanged", (app, itemId) => void import("../loops/flows/team/grade.ts").then((m) => m.followTier(app, itemId)).catch((e) => console.warn(`[omem] 事项 ${itemId} 的流程没有跟着级别变：${(e as Error).message}`)));
 extend("items", "ingestWatchContext", watchContext);
 extend("items", "ingestFollow", async (...args) => (await import("../loops/flows/follow/index.ts")).ingestFollow(...args));
@@ -93,6 +101,7 @@ extend("situations", "ingestChatWatch", situationReason);
 extend("sources", "ingestLinked", restoreReading);
 extend("sources", "documentCopy", findDocumentCopy);
 extend("sources", "captureScopes", { keepPrivate, chooseScope });
+extend("sources", "materialIntake", { bringIn, bringInNow, bringLine, dropFile, keptMarks, file: fileSource });
 extend("sources", "groupUserCount", groupUserCount);
 extend("sources", "chatPeople", chatPeople);
 extend("sources", "decisionPlan", {

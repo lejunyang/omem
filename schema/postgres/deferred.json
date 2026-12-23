@@ -1,5 +1,5 @@
 {
-  "sqliteVersion": 309,
+  "sqliteVersion": 313,
   "objects": [
     {
       "name": "chunks_fts",
@@ -1340,6 +1340,11 @@
       "references": []
     },
     {
+      "table": "item_tickets",
+      "column": "rowid",
+      "references": []
+    },
+    {
       "table": "item_update_proposals",
       "column": "rowid",
       "references": []
@@ -1350,7 +1355,7 @@
       "references": [
         {
           "file": "src/context/sources/intake/homing.ts",
-          "line": 303,
+          "line": 304,
           "static": true
         }
       ]
@@ -1376,7 +1381,7 @@
       "references": [
         {
           "file": "src/adapters/channels/lark/personal/chats.ts",
-          "line": 346,
+          "line": 352,
           "static": true
         }
       ]
@@ -1535,7 +1540,7 @@
       "references": [
         {
           "file": "src/context/sources/intake/homing.ts",
-          "line": 306,
+          "line": 307,
           "static": true
         }
       ]
@@ -1566,7 +1571,7 @@
       "references": [
         {
           "file": "src/adapters/channels/lark/bot/messages.ts",
-          "line": 52,
+          "line": 53,
           "static": true
         },
         {
@@ -1728,7 +1733,7 @@
       "references": [
         {
           "file": "src/context/sources/intake/homing.ts",
-          "line": 299,
+          "line": 300,
           "static": true
         }
       ]
@@ -2052,7 +2057,7 @@
         },
         {
           "file": "src/context/sources/jobs/ingest.ts",
-          "line": 296,
+          "line": 297,
           "static": true
         },
         {
@@ -2359,6 +2364,11 @@
       "references": []
     },
     {
+      "table": "team_posts",
+      "column": "rowid",
+      "references": []
+    },
+    {
       "table": "ui_pages",
       "column": "rowid",
       "references": []
@@ -2518,32 +2528,32 @@
     },
     {
       "file": "src/kernel/peers/pull-data.ts",
-      "line": 227,
+      "line": 231,
       "sql": "select rowid as _rowid, ${…} from ${…} where rowid > ? order by rowid limit ${…}"
     },
     {
       "file": "src/kernel/peers/pull-data.ts",
-      "line": 404,
+      "line": 413,
       "sql": "select rowid as _rowid, * from ${…} where source_id is not null"
     },
     {
       "file": "src/kernel/peers/pull-data.ts",
-      "line": 408,
+      "line": 417,
       "sql": "update ${…} set line = ?, sync_updated_at = sync_updated_at where rowid = ?"
     },
     {
       "file": "src/kernel/peers/pull-data.ts",
-      "line": 411,
+      "line": 420,
       "sql": "update ${…} set line_start = ?, line_end = ? where rowid = ?"
     },
     {
       "file": "src/kernel/peers/pull-data.ts",
-      "line": 436,
+      "line": 445,
       "sql": "update ${…} set ${…} where rowid = ?"
     },
     {
       "file": "src/kernel/peers/pull-data.ts",
-      "line": 506,
+      "line": 515,
       "sql": "update ${…} set ${…} = ? where rowid = ?"
     },
     {
@@ -2553,12 +2563,12 @@
     },
     {
       "file": "src/kernel/peers/pull.ts",
-      "line": 187,
+      "line": 206,
       "sql": "select rowid as _rowid, * from ${…}"
     },
     {
       "file": "src/kernel/peers/pull.ts",
-      "line": 189,
+      "line": 208,
       "sql": "update ${…} set ${…} where rowid = ?"
     },
     {

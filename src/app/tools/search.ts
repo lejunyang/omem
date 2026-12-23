@@ -402,13 +402,14 @@ export function registerSourceScanTools() {
       query: z.string().optional(),
       kind: z.string().optional(),
       level: z.enum(LEVELS).optional(),
+      label: z.string().max(40).optional().describe("只列贴了这个标签的，如“含账号或密钥”；别的标签由处理材料的插件贴"),
       limit: z.number().int().optional(),
     }),
     handler: (ctx, a) => {
       const sp = space(ctx, a.space);
       if (a.recent_days && a.under !== undefined) throw new HttpError(400, "recent_days 按整个空间列出，请去掉 under");
-      if (a.under !== undefined || (!a.query && !a.recent_days)) return catalogListing(ctx, sp, a.under ?? "", a.depth ?? 1, { hiddenSources: hiddenSourceIds(ctx.app, ctx.userId, sp), kind: a.kind, level: a.level, q: a.query }, a.limit ?? 200);
-      const r = listSources(ctx.app, { userId: ctx.userId, spaceId: sp, q: a.query, kind: a.kind, level: a.level, updatedSince: a.recent_days ? new Date(Date.now() - a.recent_days * 86400000).toISOString() : undefined, limit: Math.max(1, a.limit ?? 200) });
+      if (a.under !== undefined || (!a.query && !a.recent_days && !a.label)) return catalogListing(ctx, sp, a.under ?? "", a.depth ?? 1, { hiddenSources: hiddenSourceIds(ctx.app, ctx.userId, sp), kind: a.kind, level: a.level, q: a.query }, a.limit ?? 200);
+      const r = listSources(ctx.app, { userId: ctx.userId, spaceId: sp, q: a.query, kind: a.kind, level: a.level, label: a.label, updatedSince: a.recent_days ? new Date(Date.now() - a.recent_days * 86400000).toISOString() : undefined, limit: Math.max(1, a.limit ?? 200) });
       // A replay arm does not see what was captured after the question or levels it was told to leave out.
       if (ctx.view) r.sources = r.sources.filter((s) => !sourceHidden(ctx.view, { captured_at: s.capturedAt, level: s.level?.level ?? null }));
       return `共 ${r.total} 个材料${r.total > r.sources.length ? `，显示前 ${r.sources.length} 个` : ""}\n` + r.sources.map((s) => `- ${s.id} ${s.uri}${a.recent_days ? `「${s.title}」 ${s.updatedAt.slice(0, 10)}` : ""} (${s.kind}, ${s.lines} 行${s.attention ? `，${LEVEL_LABELS[s.attention as Level]}` : ""})`).join("\n");

@@ -1,6 +1,7 @@
 import { telemetryDeclaration } from "./telemetry/telemetry-schema.ts";
 import { pluginBackendSchema } from "./catalog/backends.ts";
 import { z } from "zod";
+import { materialDeclaration } from "../../config/materials.ts";
 import type { AgentSpec } from "../../agent/prompt/specs.ts";
 import type { PluginEnv } from "./catalog/blocks.ts";
 import { serviceSchema, streamSchema } from "./services/services.ts";
@@ -93,6 +94,8 @@ export const manifestSchema = z.object({
       flow: z.object({ gate: z.boolean().optional(), run: z.boolean().optional(), signal: z.boolean().optional() }).strict().optional(),
       notify: z.object({ deliver: z.boolean().default(false), ask: z.boolean().default(false) }).optional(),
       sourceParser: z.boolean().default(false),
+      /** It looks at material on its way in (`api.materialFilter`): of which kinds, when, and what its answers may do. */
+      material: materialDeclaration.optional(),
       wikiPageKind: z.boolean().default(false),
       reviewProvider: z.boolean().default(false),
       itemProvider: z.boolean().default(false),

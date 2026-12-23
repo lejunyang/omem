@@ -1,10 +1,13 @@
 import { createHash } from "node:crypto";
 import type { App } from "../../../core/app.ts";
-import { findUser, updateUser } from "../../../core/users.ts";
-import { stableJson } from "../../../core/util.ts";
+import { findUser, nameForOthers, updateUser } from "../../../core/users.ts";
+import { stableJson, truncate } from "../../../core/util.ts";
 import type { Item } from "../../../context/items/store.ts";
 import { autoFlowOpener } from "../../../context/items/tracking/changes.ts";
-import { flowEditedBy, listFlows, type FlowDefinition, type FlowStage } from "../definitions.ts";
+import { trackingOf } from "../../../context/items/tracking/settings.ts";
+import { describeStage, flowEditedBy, listFlows, type FlowDefinition, type FlowStage } from "../definitions.ts";
+import { personLabel } from "../people.ts";
+import { tierNames } from "./hints.ts";
 
 /**
  * 定级以后自己开始流程，用的是事项主人的身份、账号和连接（docs/v2/loops/team-tracking.md 6.2）。流程是他最后改的，或者自动开始
@@ -22,9 +25,20 @@ export function aiPrint(f: FlowDefinition) {
   return createHash("sha256").update(told.sort().join("\n")).digest("hex");
 }
 
-/** 不用再问他：流程是他最后改的、自动开始是他打开的，或者他答应过这份流程现在的内容。 */
+export const KEEP = "选了以后都自动开始，之后这些步骤的内容改了会再问你；在账号页能收回。";
+/** 请他同意之前要让他看到的：流程是谁写的、会用他的身份做哪几段。`who`：流程算谁的，读的人就是他时是“你”。`own`：这件事有的那几段。 */
+export function flowWords(app: App, f: FlowDefinition, who = "你", own = f.stages) {
+  const by = flowEditedBy(app, f), names = tierNames(app, f), stages = aiStages({ ...f, stages: own }), label = personLabel(app, false, f.space);
+  return [
+    by ? `这份流程是${nameForOthers(app, by)}最后改的。` : "没有记下这份流程是谁最后改的。",
+    stages.length ? `由 AI 跑的这几段，会用${who}的身份、${who}的 AI 账号和${who}连着的飞书：\n${stages.map((s) => `- 「${s.name}」：${describeStage(s, label).carrier}${s.tiers ? `（只有${s.tiers.map((t) => names.get(t) ?? t).join("、")}才有）` : ""}${s.note ? `。${truncate(s.note.replace(/\s+/g, " "), 300)}` : ""}`).join("\n")}`
+      : "里面没有由 AI 跑的步骤，只是到了哪一段就找哪一段的人。",
+  ].join("\n");
+}
+
+/** 不用再问他：流程是他最后改的、自动开始现在开着而且是他打开的，或者他答应过这份流程现在的内容。 */
 export const agreed = (app: App, item: Pick<Item, "userId" | "spaceId">, f: FlowDefinition) =>
-  flowEditedBy(app, f) === item.userId || autoFlowOpener(app, item.spaceId) === item.userId || findUser(app, item.userId)?.settings.flowStart?.[f.id] === aiPrint(f);
+  flowEditedBy(app, f) === item.userId || !!trackingOf(app, item.spaceId).autoFlow && autoFlowOpener(app, item.spaceId) === item.userId || findUser(app, item.userId)?.settings.flowStart?.[f.id] === aiPrint(f);
 
 export function agree(app: App, userId: string, f: FlowDefinition) {
   updateUser(app, userId, { settings: { flowStart: { ...findUser(app, userId)?.settings.flowStart, [f.id]: aiPrint(f) } } });

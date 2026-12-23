@@ -25,7 +25,7 @@ export function registerMyCapture(server: FastifyInstance, app: App) {
   server.post("/api/lark/my-capture/target", async (req) => lookUpTarget(app, who(req), q(z.object({ link: z.string().trim().min(1).max(1000) }), req.body).link));
   // What capture stored in their personal space, newest first, a page at a time.
   server.get("/api/lark/my-capture/kept", async (req) => kept(app, who(req), q(z.object({
-    kind: z.enum(KEPT_KINDS).optional(), q: z.string().trim().max(200).optional(), since: z.string().max(40).optional(), until: z.string().max(40).optional(),
+    kind: z.enum(KEPT_KINDS).optional(), q: z.string().trim().max(200).optional(), label: z.string().trim().max(40).optional(), since: z.string().max(40).optional(), until: z.string().max(40).optional(),
     after: z.string().max(200).optional(), limit: z.coerce.number().int().min(1).max(100).default(30),
   }), req.query)));
   // Why something was not kept, newest first: the chat or message and the rule, never what it said.

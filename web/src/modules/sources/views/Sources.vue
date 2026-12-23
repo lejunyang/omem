@@ -4,10 +4,14 @@ import RichText from "../../../ui/RichText.vue";
 import { computed, nextTick, onMounted, ref, watch } from "vue";
 import { useRoute, useRouter } from "vue-router";
 import { pageParam } from "../../../lib/route";
-import { del, get, post, put, type Source } from "../../../api";
+import { get, post, put, type Source } from "../../../api";
 import UiSegmented from "../../../ui/UiSegmented.vue";
 import RangeChoice from "../../../ui/RangeChoice.vue";
-import ChatView from "../components/ChatView.vue";
+import ChatView, { type PickedMessage } from "../components/ChatView.vue";
+import DeleteMenu from "../../erasure/components/DeleteMenu.vue";
+import RequestSheet from "../../erasure/components/RequestSheet.vue";
+import { pickedScope } from "../../erasure/lib/erasure";
+import { scopeQuery } from "../../../../../src/kernel/base/erase-scope";
 import CodeView from "../components/CodeView.vue";
 import Skeleton from "../../../ui/Skeleton.vue";
 import VirtualList from "../../../ui/VirtualList.vue";
@@ -40,6 +44,9 @@ const q = ref("");
 const kind = ref("");
 // How much the owner cares: focus / normal / reference / ignore (sources/attention.ts).
 const level = ref("");
+/** 贴了这个标签的（处理插件和账号密码的识别贴的），从标签本身或设置页点过来：列成一串，不按目录。 */
+const label = computed(() => (typeof route.query.label === "string" ? route.query.label : ""));
+const labels = computed(() => { const l = detail.value?.source.meta?.labels; return Array.isArray(l) ? l.filter((x): x is string => typeof x === "string") : []; });
 const levelCounts = ref<Record<string, number> | null>(null);
 const LEVEL_SHORT: Record<string, string> = { focus: "重点", reference: "仅检索", ignore: "忽略" };
 const levelOptions = computed(() => [
@@ -72,10 +79,10 @@ async function moveOriginal() {
   if (!(await confirmDialog("把这份材料移到其他空间？", { message: "材料 ID 和已有引用不变；之后自动归档不会再改动它。", okText: "移过去" }))) return;
   moving.value = true;
   try {
-    await post(`/api/sources/${s.id}/move`, { space: moveTarget.value, hash: s.hash, reason: moveReason.value });
+    const there = await post<Source>(`/api/sources/${s.id}/move`, { space: moveTarget.value, hash: s.hash, reason: moveReason.value });
     await Promise.all([load(), loadDetail()]);
     showMove.value = false;
-    toast("已移到新空间", "ok");
+    toast(there.id === s.id ? "已移到新空间" : `「${spaceName(there.spaceId)}」里放了一份处理过的副本，原文还在这里`, "ok", there.id === s.id ? undefined : `#/sources/${there.id}`);
   } catch (e) { toast((e as Error).message, "error"); }
   finally { moving.value = false; }
 }
@@ -94,7 +101,7 @@ const itemsEl = ref<HTMLElement | null>(null);
 const repos = computed(() => state.spaces.filter((s) => s.parentId === state.space));
 const parentSpace = computed(() => state.spaces.find((s) => s.id === space.value?.parentId) ?? null);
 /** Spaces other than repositories are browsed as the catalog tree (SourceTree loads it lazily). */
-const catalogView = computed(() => !!space.value && space.value.kind !== "repo");
+const catalogView = computed(() => !!space.value && space.value.kind !== "repo" && !label.value);
 const digestAllowed = computed(() => catalogView.value && canDigestSpace(state.space));
 watch([() => state.me?.id, () => state.space, digestAllowed], () => { digestOpen.value = false; }, { flush: "sync" });
 /** Only the flat list (no space chosen) pages through /api/sources; the tree and a repository do not. */
@@ -157,6 +164,7 @@ async function loadPage(offset: number) {
   if (q.value) p.set("q", q.value);
   if (kind.value) p.set("kind", kind.value);
   if (level.value) p.set("level", level.value);
+  if (label.value) p.set("label", label.value);
   return get<{ total: number; sources: Source[] }>(`/api/sources?${p}`);
 }
 /** A page came back empty: stop even if the total says there is more. Reset by `load`. */
@@ -225,7 +233,7 @@ onMounted(() => {
   if (catalogView.value) void loadReviewCount();
 });
 watch(kind, load);
-watch(level, load);
+watch([level, label], load);
 /** After a level or a note changed: the detail, the counts and the list's badges. */
 // Who may see a source beyond its space (src/kernel/identity/visibility.ts): the owner and the space's managers decide.
 const managesSpace = (space: string) => !state.me || state.me.role === "owner" || !!state.me.manages?.includes(space);
@@ -345,11 +353,17 @@ async function openSymbol(sourceId: string, qname: string) {
   symbol.value = qname;
   relations.value = await get<Relations>(`/api/sources/${sourceId}/relations?qname=${encodeURIComponent(qname)}`);
 }
-async function remove() {
-  if (!detail.value || !(await confirmDialog(`移除材料「${detail.value.source.title}」？`, { message: "引用它的页面会提示材料已移除。", okText: "移除", danger: true }))) return;
-  await del(`/api/sources/${detail.value.source.id}`);
+function removed() {
   router.push("/sources");
   void load();
+}
+// Deleting: some messages of a chat are ticked in it first; the rest goes from the menu (modules/erasure/components/DeleteMenu.vue).
+const picking = ref(false), asking = ref<[number, number] | null>(null);
+watch(id, () => { picking.value = false; asking.value = null; });
+function pickedMessages(list: PickedMessage[]) {
+  const s = detail.value!.source;
+  if (detail.value!.erase === "apply") asking.value = [Math.min(...list.map((m) => m.line)), Math.max(...list.map((m) => m.line))];
+  else void router.push({ path: "/erase", query: scopeQuery(pickedScope(s.id, list)) });
 }
 async function makeCards() {
   if (!detail.value) return;
@@ -394,6 +408,7 @@ const kindIcon: Record<string, string> = { code: "code", doc: "file", chat: "cha
             <Icon :name="reviewing ? 'left' : 'check'" :size="14" />{{ reviewing ? "回到目录" : "待复核" }}<span v-if="!reviewing && reviewCount" class="badge accent n">{{ reviewCount }}</span>
           </button>
         </div>
+        <div v-if="label" class="filter-row small"><span class="muted">贴了</span><span class="badge accent ellipsis">{{ label }}</span><span class="spacer" /><router-link class="btn ghost sm" :to="{ path: route.path }">看全部</router-link></div>
       </div>
       <div ref="itemsEl" class="items" @scroll.passive="onListScroll">
         <SourceReview v-if="catalogView && reviewing" ref="reviewRef" :space="state.space" @count="(n) => (reviewCount = n)" @changed="attentionChanged" />
@@ -411,14 +426,14 @@ const kindIcon: Record<string, string> = { code: "code", doc: "file", chat: "cha
         </VirtualList>
         <VirtualList v-else :items="list" :item-key="(s) => s.id" :estimate="52">
           <template #default="{ item: s }">
-            <router-link :to="`/sources/${s.id}`" class="row-btn flat" :class="{ on: s.id === id }">
+            <router-link :to="{ path: `/sources/${s.id}`, query: label ? { label } : {} }" class="row-btn flat" :class="{ on: s.id === id }">
               <Icon :name="kindIcon[s.kind] ?? 'file'" :size="15" />
               <div class="grow"><div class="ellipsis">{{ s.title }}</div><div class="muted small">{{ relTime(s.updatedAt) }}<template v-if="s.lines !== undefined"> · {{ s.lines }} 行</template><template v-if="s.attention"> · <span :class="['lvl', s.attention]">{{ LEVEL_SHORT[s.attention] }}</span></template></div></div>
             </router-link>
           </template>
         </VirtualList>
         <div v-if="!catalogView && !list.length && !listLoading" class="empty small">
-          <p>这个空间还没有材料。</p>
+          <p>{{ label ? "这个空间里没有贴了这个标签的。" : "这个空间还没有材料。" }}</p>
           <button class="btn sm" @click="state.capture = true"><Icon name="plus" :size="14" />保存材料</button>
         </div>
         <!-- Same height whether it is loading or waiting: a row that comes and goes moves the scroll position. -->
@@ -441,13 +456,14 @@ const kindIcon: Record<string, string> = { code: "code", doc: "file", chat: "cha
             <span class="badge">{{ detail.source.kind }}</span>
             <span class="muted small">{{ detail.source.lines }} 行 · 更新于 {{ fmtTime(detail.source.updatedAt) }} · 首次保存 {{ fmtTime(detail.source.capturedAt, false) }}</span>
             <span v-if="detail.source.kind === 'work'" class="muted small">{{ detail.source.meta?.expiresAt ? `${fmtTime(String(detail.source.meta.expiresAt))} 过期` : "永久保留" }}</span>
+            <router-link v-for="l in labels" :key="l" class="badge" :to="{ path: route.path, query: { label: l } }" :title="`看这个空间里别的“${l}”`">{{ l }}</router-link>
             <span v-if="parserLine" class="muted small" :title="parserId ?? undefined">{{ parserLine }}</span>
             <span class="spacer" />
             <UiSegmented v-if="display" v-model="structured" size="sm" aria-label="怎么看这份材料" :options="viewOptions" />
             <button v-if="(isMarkdown || isChat) && !showStructured" class="btn ghost sm" @click="raw = !raw">{{ raw ? (isChat ? "聊天视图" : "排版视图") : "原文行号" }}</button>
             <button v-if="larkChatId" class="btn ghost sm" title="把更早的消息也读进来" @click="backfill"><Icon name="history" :size="14" />回溯历史</button>
             <button v-if="moduleOn('learn')" class="btn ghost sm" @click="makeCards"><Icon name="cap" :size="14" />生成卡片</button>
-            <button class="btn ghost sm icon danger" title="移除" @click="remove"><Icon name="trash" :size="14" /></button>
+            <DeleteMenu v-if="!detail.source.deletedAt" :key="detail.source.id" :source="detail.source" :right="detail.erase" :cited-by="detail.citedBy" :can-pick="isChat && !raw && !showStructured" @pick="picking = true" @removed="removed" />
           </div>
           <SourceAttention v-if="!detail.source.deletedAt && !['code','conversation','activity','work'].includes(detail.source.kind)" :source="detail.source" :notes="detail.notes ?? []" @changed="attentionChanged" @go-line="(a, b) => goLine(a, b)" />
           <SourceReadingTier v-if="!detail.source.deletedAt && detail.readingTier" :source="detail.source" :reading="detail.readingTier" @changed="loadDetail()" />
@@ -482,7 +498,7 @@ const kindIcon: Record<string, string> = { code: "code", doc: "file", chat: "cha
               <button class="btn ghost sm" :disabled="detailLoading" @click="loadAll">加载全部</button>
             </div>
             <SourceStructured v-if="showStructured && display" :source-id="detail.source.id" :text="detail.text" :start="detail.lineStart" :display="display" :space="detail.source.spaceId" :from="hl?.from" :to="hl?.to" @pick="pickLines" @raw="rawAt" />
-            <ChatView v-else-if="isChat && !raw" :source-id="detail.source.id" :text="detail.text" :start="detail.lineStart" :space="detail.source.spaceId" :from="hl?.from" :to="hl?.to" />
+            <ChatView v-else-if="isChat && !raw" :source-id="detail.source.id" :text="detail.text" :start="detail.lineStart" :space="detail.source.spaceId" :from="hl?.from" :to="hl?.to" :picking="picking" :pick-text="detail.erase === 'apply' ? '申请删除' : '看会影响什么'" @picked="pickedMessages" @cancel="picking = false" />
             <CodeView v-else-if="raw || !isMarkdown" :text="detail.text" :start="detail.lineStart" :path="detail.source.uri" :from="hl?.from" :to="hl?.to" :wrap="isMarkdown || isChat" />
             <div v-else-if="docParts?.cited.trim()" class="card pad doc">
               <Markdown v-if="docParts.before.trim()" :source="docParts.before" :space="detail.source.spaceId" />
@@ -512,6 +528,7 @@ const kindIcon: Record<string, string> = { code: "code", doc: "file", chat: "cha
         </div>
       </template>
     </main>
+    <RequestSheet v-if="asking && detail" :source="detail.source.id" :title="detail.source.title" chat :lines="asking" @close="asking = null" />
     <DigestJobs v-if="digestOpen && digestAllowed" :space="state.space" @close="digestOpen = false; loadLevels()" />
   </div>
 </template>
@@ -749,6 +766,10 @@ const kindIcon: Record<string, string> = { code: "code", doc: "file", chat: "cha
   .outline {
     display: none;
   }
+}
+/* Under the app's own bar at the top (App.vue .topbar): the bottom of a chat being picked from stays on the screen. */
+@media (max-width: 860px) {
+  .sources { height: calc(100% - 47px); }
 }
 @media (max-width: 760px) {
   .sources {

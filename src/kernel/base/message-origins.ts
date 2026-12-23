@@ -40,9 +40,9 @@ export const heldMessage = (m: string) => `(${m}.content <> '${ERASED}' and (
  */
 export function dropBlockedMessages(app: Pick<App, "db">) {
   const unheld = `content <> '${ERASED}' and not exists (select 1 from lark_message_lines hl join sources hs on hs.id = hl.source_id where hl.message_id = lark_messages.message_id and hs.deleted_at is null)`;
-  run(app.db, `delete from lark_messages where ${unheld} and source_id in (select b.source_id from capture_blocks b join sources s on s.id = b.source_id where s.deleted_at is not null)`);
+  run(app.db, `delete from lark_messages where ${unheld} and source_id in (select b.source_id from capture_blocks b join sources s on s.id = b.source_id where s.deleted_at is not null and b.lifted_at is null)`);
   run(app.db, `update lark_messages set content = ?, msg_type = 'text', raw_content = null, resources = '{}', mentions = '[]', reactions = '[]', parent_id = null, source_id = null, line = null
-    where ${unheld} and message_id in (select ref from capture_blocks where kind = 'message')`, ERASED);
+    where ${unheld} and message_id in (select ref from capture_blocks where kind = 'message' and lifted_at is null)`, ERASED);
 }
 
 export const archivedMessageSpaces = (app: Pick<App, "db">, messageIds: string[]) =>

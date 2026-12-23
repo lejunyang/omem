@@ -3,7 +3,9 @@ import type { App } from "../../core/app.ts";
 import { all, one } from "../../core/db.ts";
 import { personalSpaceId } from "../../core/users.ts";
 import { HttpError, json } from "../../core/util.ts";
+import type { EraseScope } from "../../kernel/base/erase-scope.ts";
 import { channelErasures, erasureOf, type ChannelErasure } from "../../kernel/channels/erasure-points.ts";
+import { chatAddress } from "../../kernel/identity/capture/blocks.ts";
 import { sourceFamily } from "../shared/range.ts";
 import { canonicalSourceId } from "../sources/links/duplicates.ts";
 import { eraseRight } from "./access.ts";
@@ -11,9 +13,9 @@ import { eraseRight } from "./access.ts";
 const id = z.string().min(1).max(200);
 const when = z.string().refine((v) => !Number.isNaN(Date.parse(v)), "时间要是 ISO 格式");
 /** What is to be deleted, as the person says it (docs/v2/context/capture-privacy.md 4.1). */
-export const scopeSchema = z.discriminatedUnion("kind", [
-  /** Materials by id, or what was ticked in a search: a chat's lines (`from`, `to`), any other material whole. */
-  z.object({ kind: z.literal("sources"), sources: z.array(z.object({ id, from: z.number().int().min(1).optional(), to: z.number().int().min(1).optional() })).min(1).max(500) }),
+export const scopeSchema: z.ZodType<EraseScope> = z.discriminatedUnion("kind", [
+  /** Materials by id, or what was ticked in a search or a list: a chat's lines (`from`, `to`) or all of the conversation (`chat`), any other material whole. */
+  z.object({ kind: z.literal("sources"), sources: z.array(z.object({ id, from: z.number().int().min(1).optional(), to: z.number().int().min(1).optional(), /** All of the conversation it is of; anything else whole. */ chat: z.literal(true).optional() })).min(1).max(500) }),
   /** A whole conversation: every month put aside, and what was sent in it. */
   z.object({ kind: z.literal("chat"), source: id }),
   z.object({ kind: z.literal("messages"), source: id, messages: z.array(id).min(1).max(2000) }),
@@ -22,7 +24,7 @@ export const scopeSchema = z.discriminatedUnion("kind", [
   /** Someone: the private chats with them, and what they said, or was said to them, in one's own copies of groups. */
   z.object({ kind: z.literal("person"), person: z.string().min(1).max(200) }),
 ]);
-export type Scope = z.infer<typeof scopeSchema>;
+export type Scope = EraseScope;
 
 /** Which materials, and which lines of them; null: all of it. */
 export type Targets = Map<string, Set<number> | null>;
@@ -79,11 +81,19 @@ export function resolveScope(app: App, userId: string, scope: Scope): Resolved {
   };
   const family = (s: { id: string; space_id: string }) => sourceFamily(app, s.id, s.space_id);
   const chatsOf = (s: { id: string; space_id: string }) => family(s).filter((f) => f.chat).map((f) => f.id);
+  const conversation = (s: { id: string; space_id: string }) => {
+    whole(family(s).map((f) => f.id));
+    // A file sent in it and filed in another space since, when it is theirs there too.
+    const base = chatAddress(uriOf(app, s.id));
+    for (const { id } of all<{ id: string }>(app.db, "select id from spaces where id <> ?", s.space_id))
+      whole(all<{ id: string }>(app.db, "select id from sources where space_id = ? and uri > ? and uri < ? and deleted_at is null", id, `${base}/`, `${base}0`).flatMap((f) => (eraseRight(app, userId, f.id) === "own" ? [f.id] : [])));
+  };
 
   if (scope.kind === "sources") {
     for (const t of scope.sources) {
       const s = find(t.id);
-      if (s.kind === "chat" && t.from) {
+      if (t.chat && s.kind === "chat") conversation(s);
+      else if (s.kind === "chat" && t.from) {
         const to = t.to ?? t.from;
         lines(Array.from({ length: Math.min(to - t.from, 20_000) + 1 }, (_, i) => ({ sourceId: s.id, line: t.from! + i })));
         lines((erasureOf(uriOf(app, s.id))?.lines(app, s.id, t.from, to) ?? []).map((l) => ({ sourceId: s.id, ...l })));
@@ -92,7 +102,7 @@ export function resolveScope(app: App, userId: string, scope: Scope): Resolved {
   } else if (scope.kind === "chat") {
     const s = find(scope.source);
     if (s.kind !== "chat") throw new HttpError(400, "这份材料不是会话");
-    whole(family(s).map((f) => f.id));
+    conversation(s);
   } else if (scope.kind === "messages") {
     lines(linesOf(app, chatsOf(find(scope.source)), { ids: scope.messages }));
   } else if (scope.kind === "period") {
@@ -116,6 +126,13 @@ export function resolveScope(app: App, userId: string, scope: Scope): Resolved {
   }
   // What was sent with a message goes with it.
   for (const [source, at] of out.messages) whole(erasureOf(uriOf(app, source))?.sentWith(app, source, [...at.values()]) ?? []);
+  // The processed copy a team has of it (sources/filter/share.ts) is made from it, line by line: it goes with it.
+  for (const [source, at] of [...out.targets]) for (const c of all<{ id: string }>(app.db, "select r.source_id id from source_routes r join sources c on c.id = r.source_id where r.copy_of = ? and c.deleted_at is null", source)) {
+    if (out.targets.has(c.id)) continue;
+    out.targets.set(c.id, at && new Set(at));
+    const said = out.messages.get(source);
+    if (said) out.messages.set(c.id, new Map(said));
+  }
   for (const s of [...out.targets.keys()]) {
     const right = eraseRight(app, userId, s);
     if (right === "manage") out.managed = true;
@@ -127,6 +144,12 @@ export function resolveScope(app: App, userId: string, scope: Scope): Resolved {
   return out;
 }
 
+/** Their private chats with someone, one for each whatever months were put aside. */
+export function privateChatsWith(app: App, userId: string, person: string): { id: string; title: string }[] {
+  const names = new Set([person, ...channelErasures().flatMap((c) => c.names(app, person))]);
+  return all<{ id: string; title: string; uri: string }>(app.db, "select id, title, uri from sources where space_id = ? and kind = 'chat' and deleted_at is null order by title", personalSpaceId(userId))
+    .filter((s) => s.uri === chatAddress(s.uri) && names.has(s.title) && isPrivateChat(app, s.id)).map(({ id, title }) => ({ id, title }));
+}
 const liveChats = (app: App, spaceId: string) => all<{ id: string }>(app.db, "select id from sources where space_id = ? and kind = 'chat' and deleted_at is null", spaceId).map((r) => r.id);
 const isPrivateChat = (app: App, sourceId: string) => {
   const m = json<{ chatMode?: string; chatKind?: string }>(one<{ meta: string }>(app.db, "select meta from sources where id = ?", sourceId)?.meta, {});

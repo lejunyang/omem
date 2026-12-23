@@ -4,37 +4,30 @@ import type { App } from "../../core/app.ts";
 import { all, one, run, tx } from "../../core/db.ts";
 import { commitLibrary } from "../../core/git.ts";
 import { HttpError, json, newId, now } from "../../core/util.ts";
-import { audit } from "../../kernel/identity/permissions.ts";
+import { audit, can } from "../../kernel/identity/permissions.ts";
 import { cancelRun } from "../../kernel/agent/run/runs.ts";
-import { onlyAbout } from "./cited.ts";
+import { scheduleIngest } from "../sources/jobs/ingest.ts";
+import { leftUnread } from "../sources/intake/chat-copies.ts";
+import { CARRIERS, onlyAbout } from "./cited.ts";
 import { dropHeld, heldTitles, Hold } from "./held.ts";
-import { fileHeld, hide, unhide } from "./hide.ts";
-import { Passages } from "./passages.ts";
-import { describe, elsewhere, makePlan, type Impact, type Leftover } from "./plan.ts";
+import { block, fileHeld, GONE_TITLE, hide, unhide, type HideItem } from "./hide.ts";
+import { describe, elsewhere, makePlan, planAgain, type Impact, type Leftover, type Plan } from "./plan.ts";
+import { callOff, conclude, rewriteErased } from "./rewrite.ts";
+import { addPrints, contextOf, detailOf, itemsOf, UNDO_HOURS, waits, type Detail, type Item, type Receipt, type Row } from "./rows.ts";
 import type { Scope } from "./scope.ts";
-import { newSweep, sweepOf, sweepPage, type SweepContext } from "./traces.ts";
+import { settle } from "./settle.ts";
+import { newSweep, sweepOf, sweepPage } from "./traces.ts";
 
 /**
- * Deleting on purpose (docs/v2/context/capture-privacy.md 第 4 节), the first three of its steps: what it would touch
- * (`preview`), out of sight at once (`confirm`), wiped a day later or right away (`goOn`). In between it can be taken
- * back (`undo`). Pages, items and memories that rest on other things too are left to be written again: their
- * `erasure_items` say `masked` or `rewrite`, and the deletion keeps its fingerprint for checking the new text.
+ * Deleting on purpose (docs/v2/context/capture-privacy.md 第 4 节): what it would touch (`preview`), out of sight at once
+ * (`confirm`), wiped a day later or right away (`goOn`). In between it can be taken back (`undo`). What rests on other
+ * things too is settled when the rest is wiped (settle.ts), pages and memories written again after it (rewrite.ts); the
+ * person's other devices carry it out after this one (devices.ts).
  */
-const UNDO_HOURS = 24;
-type Receipt = {
-  /** What went, by kind. */
-  cleared: Record<string, number>;
-  /** Records it was taken out of, by table. */
-  found: Record<string, number>;
-  files: number;
-  beyond: Leftover[];
-};
-type Row = { id: string; user_id: string; scope: string; reason: string | null; status: "hidden" | "erased" | "restored"; sweep: string | null; hidden_at: string; erase_at: string; erased_at: string | null; restored_at: string | null; receipt: string };
-type Item = { kind: string; ref: string; class: string; space_id: string | null; state: string; detail: string };
 
 /** Read only: what a deletion would take, what stands on more than it, and what cannot be reached. */
-export function preview(app: App, userId: string, scope: Scope): Impact {
-  return describe(app, userId, makePlan(app, userId, scope));
+export function preview(app: App, userId: string, scope: Scope, except?: string[]): Impact {
+  return describe(app, userId, makePlan(app, userId, scope, new Set(except)));
 }
 
 /** `except`: the keys unticked on the list. `now`: no day to change their mind. */
@@ -46,37 +39,64 @@ export function confirm(app: App, userId: string, input: { scope: Scope; except?
     throw new HttpError(400, "这个范围里没有可删的内容");
   }
   if (plan.resolved.managed && !input.reason?.trim()) throw new HttpError(400, "删除空间里别人采的材料要写原因");
-  const impact = describe(app, userId, plan), at = now();
+  const impact = describe(app, userId, plan), at = now(), reason = input.reason?.trim() || null;
   const targets = [...plan.targets.keys()];
-  const since = targets.map((t) => one<{ at: string }>(app.db, "select captured_at at from sources where id = ?", t)!.at).reduce((a, b) => (a < b ? a : b), at);
-  let edited = false;
-  tx(app.db, () => {
-    run(app.db, "insert into erasures(id, user_id, scope, reason, status, sweep, hidden_at, erase_at, updated_at) values(?,?,?,?,'hidden',?,?,?,?)",
-      id, userId, JSON.stringify(input.scope), input.reason?.trim() || null, JSON.stringify(newSweep(new Date(Date.parse(since) - 86400_000).toISOString())), at,
-      input.now ? at : new Date(Date.parse(at) + UNDO_HOURS * 3600_000).toISOString(), at);
-    const done = hide(app, userId, id, plan, new Hold(app, id, input.now));
-    edited = done.pages;
-    for (const i of new Map(done.items.map((i) => [`${i.kind}:${i.ref}`, i])).values()) run(app.db, `insert into erasure_items(erasure_id, kind, ref, class, space_id, state, detail, updated_at) values(?,?,?,?,?,?,?,?)`,
-      id, i.kind, i.ref, i.class, i.spaceId, i.state, JSON.stringify(i.detail ?? {}), at);
-    const receipt: Receipt = { cleared: {}, found: {}, files: 0, beyond: impact.beyond };
-    run(app.db, "update erasures set receipt = ? where id = ?", JSON.stringify(receipt), id);
-    run(app.db, "insert into erasure_prints(erasure_id, passages) values(?,?)", id, JSON.stringify({ all: done.passages.encode(), sole: done.sole === done.passages ? null : done.sole.encode() }));
-    audit(app, userId, "erasure.confirm", `erasure:${id}`, { sources: targets.slice(0, 100), count: targets.length, managed: plan.resolved.managed, now: !!input.now, ...(input.reason?.trim() ? { reason: input.reason.trim() } : {}) });
-  });
-  if (edited) {
-    commitLibrary(app.libraryDir, "user: 删除了部分依据");
-    // The page's versions up to this one are not given out (wiki/pages/storage.ts).
-    run(app.db, "update erasure_items set updated_at = ? where erasure_id = ? and kind = 'page'", now(), id);
-  }
-  stopReading(app, id);
-  announce(app, targets);
+  carryOut(app, {
+    id, user_id: userId, scope: JSON.stringify(input.scope), reason, hidden_at: at, erase_at: input.now ? at : new Date(Date.parse(at) + UNDO_HOURS * 3600_000).toISOString(), kept: JSON.stringify(input.except ?? []),
+  }, plan, { beyond: impact.beyond, before: () => block(app, userId, id, plan), audit: { action: "erasure.confirm", detail: { sources: targets.slice(0, 100), count: targets.length, managed: plan.resolved.managed, now: !!input.now, ...(reason ? { reason } : {}) } } });
   start(app);
   return view(app, get(app, userId, id));
 }
 
+/**
+ * Everything the plan names is out of sight when this returns, whoever confirmed it here or on another device, and again
+ * when something of it came back (`undo` of another deletion of the same thing). `quiet`: held.ts.
+ */
+export function carryOut(app: App, e: Pick<Row, "id" | "user_id" | "scope" | "reason" | "hidden_at" | "erase_at" | "kept">, plan: Plan, opts: {
+  beyond: Leftover[]; before?: () => void; quiet?: boolean; also?: readonly HideItem[]; audit: { action: string; detail: Record<string, unknown> };
+}) {
+  const at = now(), targets = [...plan.targets.keys()];
+  // Read before their rows are emptied: nothing recorded earlier than the material can have any of it.
+  const since = targets.map((t) => one<{ at: string }>(app.db, "select captured_at at from sources where id = ?", t)?.at ?? at).reduce((a, b) => (a < b ? a : b), at);
+  let edited = false;
+  tx(app.db, () => {
+    run(app.db, `insert into erasures(id, user_id, scope, reason, status, sweep, hidden_at, erase_at, kept, updated_at) values(?,?,?,?,'hidden',?,?,?,?,?)
+      on conflict(id) do update set status = 'hidden', sweep = excluded.sweep, erase_at = excluded.erase_at, erased_at = null, restored_at = null, updated_at = excluded.updated_at`,
+      e.id, e.user_id, e.scope, e.reason, JSON.stringify(newSweep(new Date(Date.parse(since) - 86400_000).toISOString())), e.hidden_at, e.erase_at, e.kept, at);
+    opts.before?.();
+    const done = hide(app, e.user_id, e.id, plan, new Hold(app, e.id, e.erase_at <= at, opts.quiet));
+    edited = done.pages;
+    keepItems(app, e.id, [...opts.also ?? [], ...done.items]);
+    run(app.db, "update erasures set receipt = ? where id = ?", JSON.stringify({ cleared: {}, found: {}, files: 0, beyond: opts.beyond, ...(opts.quiet && { received: true }) } satisfies Receipt), e.id);
+    addPrints(app, e.id, done.passages, done.sole);
+    // Nothing of it was here (another device's deletion): there is nothing to look for in the records either.
+    if (done.passages.empty && !done.items.length) run(app.db, "update erasures set sweep = null where id = ?", e.id);
+    audit(app, e.user_id, opts.audit.action, `erasure:${e.id}`, opts.audit.detail);
+  });
+  if (edited) {
+    commitLibrary(app.libraryDir, "user: 删除了部分依据");
+    // The page's versions up to this one are not given out (wiki/pages/storage.ts).
+    run(app.db, "update erasure_items set updated_at = ? where erasure_id = ? and kind = 'page'", now(), e.id);
+  }
+  stopReading(app, e.id);
+  callOff(app, e.id);
+  for (const t of targets) {
+    const unread = leftUnread(app, t);
+    if (unread) scheduleIngest(app, unread.copy.spaceId, [unread.copy.id], "", { from: { [unread.copy.id]: unread.from } });
+  }
+  announce(app, targets);
+}
+
+/** One row for each thing, the latest word on it. */
+export function keepItems(app: App, id: string, items: readonly HideItem[]) {
+  for (const i of items) run(app.db, `insert into erasure_items(erasure_id, kind, ref, class, space_id, state, detail, updated_at) values(?,?,?,?,?,?,?,?)
+    on conflict(erasure_id, kind, ref) do update set class = excluded.class, state = excluded.state, detail = excluded.detail, updated_at = excluded.updated_at`,
+    id, i.kind, i.ref, i.class, i.spaceId, i.state, JSON.stringify(i.detail ?? {}), now());
+}
+
 /** Runs reading nothing but what was deleted, or about to. */
 function stopReading(app: App, id: string) {
-  const whole = new Set(all<Item>(app.db, "select ref from erasure_items where erasure_id = ? and kind = 'source' and class = 'target' and state = 'hidden'", id).map((i) => i.ref));
+  const whole = new Set(itemsOf(app, id).flatMap((i) => (i.kind === "source" && i.class === "target" && i.state === "hidden" ? [i.ref] : [])));
   for (const r of all<{ id: string; input: string }>(app.db, "select id, input from runs where status in ('queued', 'running') and kind in ('ingest', 'archive')"))
     if (onlyAbout(r.input, (s) => whole.has(s))) cancelRun(app, r.id);
 }
@@ -97,20 +117,56 @@ function get(app: App, userId: string, id: string): Row {
 export function undo(app: App, userId: string, id: string) {
   const e = get(app, userId, id);
   if (e.status === "restored") throw new HttpError(409, "这次删除已经撤回了");
-  if (e.status !== "hidden" || e.erase_at <= e.hidden_at) throw new HttpError(409, "已经擦掉，找不回来了");
+  if (e.status !== "hidden" || e.erase_at <= now()) throw new HttpError(409, "已经擦掉，找不回来了");
+  takeBack(app, e, now(), "erasure.undo");
+  return view(app, get(app, userId, id));
+}
+
+/** The deletion is off, here or as another device says (`at`: when). What it took comes back as far as it is held here. */
+export function takeBack(app: App, e: Row, at: string, action: string) {
   let back: ReturnType<typeof unhide> = { sources: [], pages: false };
   tx(app.db, () => {
-    back = unhide(app, id);
-    dropHeld(app, id);
-    const at = now();
-    run(app.db, "update erasure_items set state = 'restored', updated_at = ? where erasure_id = ? and class <> 'beyond'", at, id);
-    run(app.db, "update erasures set status = 'restored', restored_at = ?, sweep = null, updated_at = ? where id = ?", at, at, id);
-    run(app.db, "delete from erasure_prints where erasure_id = ?", id);
-    audit(app, userId, "erasure.undo", `erasure:${id}`, { count: back.sources.length });
+    back = unhide(app, e.id);
+    dropHeld(app, e.id);
+    // What was cleaned on its way from another device has nothing here to put back: that device's version is taken at the next pull.
+    for (const i of itemsOf(app, e.id)) {
+      const c = detailOf(i).late ? CARRIERS[i.kind as keyof typeof CARRIERS] : undefined;
+      if (c && "updated_at" in c.blank({})) run(app.db, `update ${c.table} set updated_at = '' where id = ?`, i.ref);
+    }
+    run(app.db, "update erasure_items set state = 'restored', updated_at = ? where erasure_id = ? and class <> 'beyond'", now(), e.id);
+    run(app.db, "update erasures set status = 'restored', restored_at = ?, sweep = null, updated_at = ? where id = ?", at, now(), e.id);
+    run(app.db, "delete from erasure_prints where erasure_id = ?", e.id);
+    audit(app, e.user_id, action, `erasure:${e.id}`, { count: back.sources.length });
   });
   if (back.pages) commitLibrary(app.libraryDir, "user: 撤回了一次删除");
   announce(app, back.sources);
-  return view(app, get(app, userId, id));
+  callOff(app, e.id);
+  coverAgain(app, e.id);
+}
+
+/** What an undo put back that another deletion covers too: hidden again under that one. */
+function coverAgain(app: App, undone: string) {
+  for (const e of all<Row>(app.db, "select * from erasures where status <> 'restored' and id <> ? order by hidden_at", undone)) {
+    const plan = planAgain(app, e);
+    if (plan) carryAgain(app, e, plan, { after: undone });
+  }
+}
+function carryAgain(app: App, e: Row, plan: Plan, detail: Record<string, unknown>) {
+  const { beyond, received } = json<Receipt>(e.receipt, {} as Receipt);
+  carryOut(app, e, plan, { beyond, quiet: received, audit: { action: "erasure.again", detail } });
+}
+
+/** Not waiting for the night: what is left of a wiped deletion is written again now, what was given up tried once more. */
+export function rewriteNow(app: App, userId: string, id: string) {
+  const e = get(app, userId, id);
+  if (e.status !== "erased") throw new HttpError(409, e.status === "hidden" ? "还没擦掉，擦掉以后才重写" : "这次删除已经撤回了");
+  const left = itemsOf(app, id).filter(waits);
+  if (!left.length) throw new HttpError(409, "没有要重写的了");
+  for (const i of left) if (detailOf(i).stuck) run(app.db, "update erasure_items set detail = ? where erasure_id = ? and kind = ? and ref = ?", JSON.stringify({ ...detailOf(i), stuck: undefined, tries: 0, refused: 0 }), id, i.kind, i.ref);
+  audit(app, userId, "erasure.rewrite", `erasure:${id}`, { count: left.length });
+  rewriteErased(app, id);
+  conclude(app, id);
+  return view(app, e);
 }
 
 /** Not waiting for the day to pass. */
@@ -138,7 +194,7 @@ export function goOn(app: App): Promise<void> {
     const failed = new Set<string>();
     for (;;) {
       const e = all<Row>(app.db, "select * from erasures where status = 'hidden' and (sweep is not null or erase_at <= ?) order by hidden_at", now()).find((r) => !failed.has(r.id));
-      if (!e) return;
+      if (!e) return rewriteErased(app);
       try { await finish(app, e); } catch (error) {
         failed.add(e.id);
         console.warn(`[omem] 删除 ${e.id} 还没做完，下一次接着做：${(error as Error).message}`);
@@ -171,31 +227,20 @@ async function finish(app: App, e: Row) {
   const due = live();
   if (!due || due.erase_at > now()) return;
   const receipt = json<Receipt & { again?: boolean }>(due.receipt, {} as Receipt);
-  // A run already going when it was hidden may have written since: once more, over what is newer.
-  if (!receipt.again && Date.parse(now()) - Date.parse(due.hidden_at) > 10 * 60_000) {
+  // A run already going when it was hidden may have written since: once more, what cites it and the records that are newer.
+  if (!receipt.again && !c.all.empty && Date.parse(now()) - Date.parse(due.hidden_at) > 10 * 60_000) {
+    const plan = planAgain(app, due);
+    if (plan) carryAgain(app, due, plan, {});
     run(app.db, "update erasures set sweep = ?, receipt = ? where id = ?", JSON.stringify(newSweep(new Date(Date.parse(due.hidden_at) - 3600_000).toISOString(), receipt.found)), JSON.stringify({ ...receipt, again: true }), e.id);
     return finish(app, { ...due, sweep: null });
   }
   wipe(app, due);
 }
 
-function contextOf(app: App, e: Row): SweepContext {
-  const items = all<Item>(app.db, "select * from erasure_items where erasure_id = ?", e.id);
-  const targets = items.filter((i) => i.kind === "source" && i.class === "target");
-  const homes = new Map(all<{ id: string; owner_id: string | null }>(app.db, "select id, owner_id from spaces where kind = 'personal'").map((s) => [s.id, s.owner_id]));
-  const team = targets.some((t) => !homes.has(t.space_id ?? ""));
-  const print = json<{ all: string; sole: string | null } | null>(one<{ passages: string }>(app.db, "select passages from erasure_prints where erasure_id = ?", e.id)?.passages, null), passages = Passages.decode(print?.all ?? null);
-  return {
-    erasureId: e.id, hold: new Hold(app, e.id, e.erase_at <= e.hidden_at), all: passages, sole: print?.sole ? Passages.decode(print.sole) : passages,
-    people: team ? null : new Set([e.user_id, ...targets.flatMap((t) => homes.get(t.space_id!) ?? [])]),
-    sources: new Map(targets.map((t) => [t.ref, t.state === "hidden"])),
-    related: new Set(items.flatMap((i) => (i.kind === "run" ? [i.ref] : []))),
-  };
-}
-
 /** No way back from here: what was held goes, and the files nobody else has. */
 function wipe(app: App, e: Row) {
-  const items = all<Item>(app.db, "select * from erasure_items where erasure_id = ?", e.id), at = now();
+  const items = itemsOf(app, e.id), at = now(), before = json<Receipt>(e.receipt, {} as Receipt);
+  let again = new Map<string, Record<string, number>>();
   const files = items.filter((i) => i.kind === "file" && i.state === "hidden").map((i) => i.ref).filter((f) => !fileHeld(app, f));
   const stored = files.flatMap((f) => [f, ...all<{ file: string }>(app.db, "select file from file_variants where original = ? and file is not null", f).map((v) => v.file)]);
   for (const f of stored) rmSync(join(app.filesDir, f), { force: true });
@@ -206,34 +251,44 @@ function wipe(app: App, e: Row) {
       run(app.db, "delete from stored_file_uploads where name = ?", f);
     }
     run(app.db, "update erasure_items set state = 'erased', updated_at = ? where erasure_id = ? and (state = 'hidden' or kind = 'source' and state = 'masked')", at, e.id);
-    const left = items.filter((i) => i.state === "rewrite" || i.kind === "page" && i.state === "masked").length;
-    const before = json<Receipt>(e.receipt, {} as Receipt), cleared: Record<string, number> = {};
+    again = settle(app, e.id, before.received);
+    const cleared: Record<string, number> = {};
     for (const i of items) if (i.class === "target" || i.class === "only") cleared[i.kind] = (cleared[i.kind] ?? 0) + 1;
-    const beyond = (before.beyond ?? []).filter((b) => !["history", "backups", "devices"].includes(b.what)).concat(
-      left ? [{ what: "rewrite", n: left, where: "还有别的依据的记忆、页面和事项，等去掉这份依据后重写" }] : [], elsewhere(app, items.some((i) => i.kind === "page")),
+    const beyond = (before.beyond ?? []).filter((b) => !["history", "backups", "devices"].includes(b.what)).concat(elsewhere(app, items.some((i) => i.kind === "page")),
       { what: "sessions", n: 1, where: "AI 后端自己保存的会话，到期由各后端清理" },
       { what: "database", n: 1, where: "数据库文件里腾出来的空页，被新内容盖掉或整理数据库（omem db vacuum）之后才没有" });
-    if (!left) run(app.db, "delete from erasure_prints where erasure_id = ?", e.id);
     run(app.db, "update erasures set status = 'erased', erased_at = ?, sweep = null, receipt = ?, updated_at = ? where id = ?",
-      at, JSON.stringify({ cleared, found: before.found ?? {}, files: files.length, beyond } satisfies Receipt), at, e.id);
+      at, JSON.stringify({ cleared, found: before.found ?? {}, files: files.length, beyond, ...(before.received && { received: true }) } satisfies Receipt), at, e.id);
     audit(app, e.user_id, "erasure.wiped", `erasure:${e.id}`, { cleared, files: files.length });
+    conclude(app, e.id);
   });
+  for (const [space, from] of again) scheduleIngest(app, space, Object.keys(from), "一部分依据删掉了，按剩下的重新整理", { from });
 }
 
 // ---- reading -------------------------------------------------------------------------
 
 function view(app: App, e: Row) {
-  const items = all<Item>(app.db, "select * from erasure_items where erasure_id = ? order by class, kind, ref", e.id);
-  const fresh = one<Row>(app.db, "select * from erasures where id = ?", e.id)!;
-  const count = (state: string) => items.filter((i) => i.state === state).length;
+  const items = itemsOf(app, e.id).map((i) => ({ ...i, ...detailOf(i) }));
+  const fresh = one<Row>(app.db, "select * from erasures where id = ?", e.id)!, canUndo = fresh.status === "hidden" && fresh.erase_at > now();
   return {
-    id: fresh.id, scope: json<Scope>(fresh.scope, {} as Scope), reason: fresh.reason, status: fresh.status,
+    id: fresh.id, scope: json<Scope>(fresh.scope, {} as Scope), reason: fresh.reason, status: fresh.status, what: whatOf(app, e.id, items, canUndo),
     hiddenAt: fresh.hidden_at, eraseAt: fresh.erase_at, erasedAt: fresh.erased_at, restoredAt: fresh.restored_at,
     /** The records are still being gone through. */
-    sweeping: fresh.sweep !== null, canUndo: fresh.status === "hidden" && fresh.erase_at > now(),
-    toRewrite: count("rewrite") + items.filter((i) => i.kind === "page" && i.state === "masked").length,
+    sweeping: fresh.sweep !== null, canUndo,
+    toRewrite: items.filter((i) => waits(i) && !i.stuck).length, rewritten: items.filter((i) => i.rewritten).length, stuck: items.filter((i) => waits(i) && i.stuck).length,
     receipt: json<Receipt>(fresh.receipt, {} as Receipt),
   };
+}
+
+/** What it was of, for the person to tell one deletion from another: how many materials and lines, and the names of the first few. A material's own name is gone once it is wiped, a chat's stays. */
+function whatOf(app: App, id: string, items: (Item & Detail)[], canUndo: boolean) {
+  const targets = items.filter((i) => i.kind === "source" && i.class === "target"), held = canUndo && targets.length ? heldTitles(app, id) : new Map<string, string>(), titles: string[] = [];
+  for (const t of targets) {
+    if (titles.length === 3) break;
+    const title = held.get(t.ref) ?? one<{ title: string }>(app.db, "select title from sources where id = ?", t.ref)?.title;
+    if (title && title !== GONE_TITLE) titles.push(title);
+  }
+  return { sources: targets.length, lines: targets.reduce((n, t) => n + (t.lines ?? []).reduce((m, [a, b]) => m + b - a + 1, 0), 0), withdrawn: items.filter((i) => i.kind === "source" && i.class === "beyond").length, titles };
 }
 
 export function listErasures(app: App, userId: string, opts: { limit: number; offset: number }) {
@@ -241,12 +296,23 @@ export function listErasures(app: App, userId: string, opts: { limit: number; of
   return { items: rows.map((r) => view(app, r)), total: one<{ n: number }>(app.db, "select count(*) n from erasures where user_id = ?", userId)!.n };
 }
 
-/** One deletion with each thing it took; titles only while it can be taken back. */
+/** A page or a memory that stands, by its name as it is now. */
+function standingTitle(app: App, userId: string, i: Item): string | null {
+  if (i.class !== "shared" || !i.space_id || !can(app, userId, "space.read", i.space_id)) return null;
+  if (i.kind === "page") return one<{ title: string }>(app.db, "select title from pages where id = ?", i.ref)?.title ?? null;
+  return i.kind === "memory" ? one<{ subject: string }>(app.db, "select subject from memories where id = ?", i.ref)?.subject || null : null;
+}
+
+/** One deletion with each thing it took: what is gone has its title only while it can be taken back, what stands and is written again always. */
 export function erasure(app: App, userId: string, id: string) {
   const e = get(app, userId, id), titles = heldTitles(app, id);
   return {
     ...view(app, e),
-    items: all<Item>(app.db, "select * from erasure_items where erasure_id = ? and class <> 'trace' order by class desc, kind, ref", id)
-      .map((i) => ({ kind: i.kind, id: i.ref, class: i.class, state: i.state, spaceId: i.space_id, title: titles.get(i.ref) ?? null, detail: json<Record<string, unknown>>(i.detail, {}) })),
+    items: itemsOf(app, id).filter((i) => i.class !== "trace").sort((a, b) => (a.class < b.class ? 1 : a.class > b.class ? -1 : `${a.kind}:${a.ref}` < `${b.kind}:${b.ref}` ? -1 : 1)).map((i) => {
+      const d = detailOf(i);
+      /** `rewriting`: a run is at it; `stuck`: `paragraphs` are for the person to look at (0: the title or the summary). */
+      const state = d.rewritten ? "rewritten" : waits(i) && d.stuck ? "stuck" : waits(i) && d.run ? "rewriting" : i.state;
+      return { kind: i.kind, id: i.ref, class: i.class, state, spaceId: i.space_id, title: titles.get(i.ref) ?? standingTitle(app, userId, i), runId: d.run ?? null, paragraphs: d.stuck ?? null, detail: { ...(d.lines ? { lines: d.lines } : {}), ...(d.item ? { item: d.item } : {}) } };
+    }),
   };
 }
