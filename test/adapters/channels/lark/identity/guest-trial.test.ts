@@ -1,0 +1,88 @@
+import { mkdtempSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join, resolve } from "node:path";
+import { afterAll, beforeAll, expect, it, vi } from "vitest";
+// First: the modules load each other in the order the program does.
+import { boot } from "../../../../../src/main.ts";
+import { startGuestTrial } from "../../../../../src/adapters/channels/lark/bot/guest-trial.ts";
+import { setLarkClient } from "../../../../../src/adapters/channels/lark/messages/lark-send.ts";
+import { callTool, issueToolToken, toolContextForToken } from "../../../../../src/agents/tools.ts";
+import { writePage } from "../../../../../src/context/wiki/store.ts";
+import { run } from "../../../../../src/core/db.ts";
+import { createSpace } from "../../../../../src/core/spaces.ts";
+import { createApiToken, createUser } from "../../../../../src/core/users.ts";
+import { saveAgentSpec } from "../../../../../src/kernel/agent/prompt/specs.ts";
+import { getRun, waitForRun } from "../../../../../src/kernel/agent/run/runs.ts";
+import { releaseAll } from "../../../../../src/kernel/agent/session/sessions.ts";
+import { readyHome } from "../../../../helpers.ts";
+
+const chatId = "oc_ticket", minute = (n: number) => Date.parse("2026-12-01T02:00:00Z") + n * 60_000, iso = (n: number) => new Date(minute(n)).toISOString();
+let app: Awaited<ReturnType<typeof boot>>["app"], server: Awaited<ReturnType<typeof boot>>["server"];
+const create = vi.fn(async () => ({ code: 0, data: { message_id: "om_sent" } }));
+
+beforeAll(async () => {
+  const home = mkdtempSync(join(tmpdir(), "omem-trial-"));
+  writeFileSync(join(home, "config.json"), JSON.stringify({
+    lark: { ownerOpenId: "ou_owner", appId: "cli_bot" }, sessions: { mergeMs: 0 },
+    agents: { default: "fake", profiles: [{ id: "fake", transport: "acp", command: process.execPath, args: [resolve("test/fake-acp-agent.ts")], env: { FAKE_MODE: "echo" } }] },
+  }));
+  ({ app, server } = await boot(readyHome(home), { port: 0, quiet: true, background: false }));
+  setLarkClient({ im: { message: { create, reply: create } } } as never);
+  createSpace(app, { id: "team", name: "项目 A", kind: "project" });
+  saveAgentSpec(app, { name: "duty", description: "答疑助手", prompt: "回答值班问题。", tools: ["search", "read_page", "lark_chat_history"], space: "team", guest: { perDay: 1 } }, "user");
+  const say = (id: string, n: number, name: string, text: string, kind = "user") => run(app.db,
+    "insert into lark_messages(message_id,chat_id,sender_id,sender_name,sender_kind,content,create_ms) values(?,?,?,?,?,?,?)", id, chatId, "ou_" + name, name, kind, text, minute(n));
+  say("om_0", 0, "工单机器人", "新工单：导出失败", "app");
+  say("om_1", 1, "小李", "导出一直失败，编号 1001");
+  say("om_2", 5, "小李", "更正一下，编号是 1002");
+  say("om_3", 30, "小王", "原因找到了，是配额用完");
+}, 60_000);
+afterAll(() => { setLarkClient(null); releaseAll(); server.close(); });
+
+it("按时间一步步答：每步只看到当时已有的消息，同一个会话接着答，什么都不发", async () => {
+  const { id } = startGuestTrial(app, { spec: "duty", chatId, steps: [{ until: iso(2) }, { until: iso(6), note: "编号变了就重新查。" }] });
+  const done = await waitForRun(app, id);
+  expect(done.error).toBeNull();
+  const { steps } = getRun(app, id).output as unknown as { steps: { until: string; answer: string }[] };
+  expect(steps.map(s => s.until)).toEqual([iso(2), iso(6)]);
+  expect(steps[0].answer).toContain("编号 1001");
+  expect(steps[0].answer).toContain("新工单：导出失败");
+  expect(steps[0].answer).not.toContain("1002");
+  expect(steps[1].answer).toContain("编号是 1002");
+  expect(steps[1].answer).toContain("编号变了就重新查。");
+  for (const s of steps) expect(s.answer).not.toContain("配额用完");
+  expect(create).not.toHaveBeenCalled();
+  // Not a question of the group or of its people: neither their limits nor the usage page count it.
+  expect(getRun(app, id)).toMatchObject({ kind: "lark-guest-trial", input: { senderId: "trial" } });
+}, 60_000);
+
+it("步骤要按时间往后、有新的真人发言，只有本人能发起", async () => {
+  expect(() => startGuestTrial(app, { spec: "duty", chatId, steps: [{ until: iso(0) }] })).toThrow("没有新的真人发言");
+  expect(() => startGuestTrial(app, { spec: "duty", chatId, steps: [{ until: iso(6) }, { until: iso(2) }] })).toThrow("晚于前一步");
+  expect(() => startGuestTrial(app, { spec: "none", chatId, steps: [{ until: iso(6) }] })).toThrow();
+  createUser(app, { id: "member", name: "小林" });
+  const payload = { spec: "duty", chatId, steps: [{ until: iso(2) }] };
+  const headers = { authorization: "Bearer " + createApiToken(app, "member") };
+  expect((await server.inject({ method: "POST", url: "/api/lark/guest-trials", payload, headers })).statusCode).toBe(403);
+  const mine = await server.inject({ method: "POST", url: "/api/lark/guest-trials", payload });
+  expect(mine.statusCode).toBe(200);
+  await waitForRun(app, mine.json().runId);
+}, 60_000);
+
+it("回到当时的视角看不到后来才写的页面，改过的页面不给后来的摘要", async () => {
+  const page = (slug: string, title: string, at: string) => {
+    writePage(app, "team", slug, { meta: { title, summary: "导出配额" }, body: `${title}：导出配额用完时在后台加额度。` }, { actor: "user" });
+    run(app.db, "update pages set created_at = ? where id = ?", at, `team/${slug}`);
+  };
+  page("cases/old", "旧案例", iso(-60));
+  page("cases/this-one", "这一单的结论", iso(60));
+  const ctx = toolContextForToken(app, issueToolToken({ userId: "owner", runId: null, spaceId: "team", spaces: ["team"], tools: null, actor: "agent", view: { asOf: iso(2) } }))!;
+  const text = async (name: string, args: object) => (await callTool(ctx, name, args)).text;
+  const listed = await text("list_pages", {});
+  expect(listed).toContain("cases/old");
+  expect(listed).not.toContain("cases/this-one");
+  expect(await text("read_page", { page: "cases/this-one" })).toContain("提问之后才写的");
+  const found = await text("search", { query: "导出配额" });
+  expect(found).not.toContain("这一单的结论");
+  expect(found).not.toContain("后台加额度");
+}, 60_000);

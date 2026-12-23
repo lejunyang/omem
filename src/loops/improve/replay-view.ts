@@ -1,6 +1,7 @@
 import type { App } from "../../core/app.ts";
 import { all } from "../../core/db.ts";
 import type { Hit } from "../../context/search/search.ts";
+import { pagesWrittenAfter } from "../../context/wiki/pages/storage.ts";
 import { levelSql, type Level } from "../../context/sources/intake/attention.ts";
 import type { FrozenPack } from "./evals/frozen.ts";
 import type { TapeReplay } from "./evals/tape.ts";
@@ -41,6 +42,8 @@ export type RunView = {
   hideMessages?: ReadonlySet<string>;
   tape?: TapeReplay;
   commandReplay?: { root: string; live: LiveCommandCache };
+  /** 访客试答 (channels/lark/bot/guest-trial.ts): the profile's queries run for real, on the logins it runs them with in a group. */
+  liveCommands?: true;
   hideSkills?: string[];
   /** In-memory evaluation delivery, after normal tool authorization. */
   evalTools?: {
@@ -176,6 +179,7 @@ export function filterHits(app: App, view: RunView | undefined, hits: Hit[]): Hi
       ? all<{ id: string; updated_at: string }>(app.db, "select id, updated_at from pages where id in (select value from json_each(?))", JSON.stringify(hits.filter((h) => h.type === "page").map((h) => h.id))).map((r) => [r.id, r.updated_at])
       : [],
   );
+  const written = pagesWrittenAfter(app, view.asOf, [...pageTimes.keys()]);
   const out: Hit[] = [];
   for (const h of hits) {
     if (h.type === "memory") {
@@ -185,8 +189,10 @@ export function filterHits(app: App, view: RunView | undefined, hits: Hit[]): Hi
     }
     if (h.type === "page") {
       if (view.noPages) continue;
+      if (written.has(h.id)) continue;
       const at = pageTimes.get(h.id);
-      out.push(view.asOf && at && at > view.asOf ? { ...h, later: true } : h);
+      // What matched may be the later text: read_page gives the version of that time.
+      out.push(view.asOf && at && at > view.asOf ? { ...h, later: true, snippet: "（摘要是后来的，用 read_page 看当时的版本）" } : h);
       continue;
     }
     const s = h.sourceId ? srcs.get(h.sourceId) : undefined;

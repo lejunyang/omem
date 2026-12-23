@@ -63,7 +63,7 @@ export const consumers: readonly ConsumerDeclaration[] = [
   {
     id: "chat.guest",
     roles: ["guest"],
-    runs: ["guest"],
+    runs: ["guest", "lark-guest-trial"],
     reads: [
       { kind: "sources", required: false }, { kind: "chats", required: false }, { kind: "pages", required: false },
       { kind: "definitions", required: false }, { kind: "memory", required: false }, { kind: "requirements", required: false },

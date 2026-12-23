@@ -12,7 +12,7 @@ declare module "../../../kernel/agent/role-catalog.ts" {
   interface ModuleRoles { curator: true; "kb-scout": true }
 }
 declare module "../../../kernel/agent/run/run-kinds.ts" {
-  interface ModuleRunKinds { guest: true; "lark-command": true; "lark-resource-parse": true; curate: true; "kb-scout": true }
+  interface ModuleRunKinds { guest: true; "lark-command": true; "lark-resource-parse": true; curate: true; "kb-scout": true; "lark-guest-trial": true }
 }
 
 declare module "../../../kernel/identity/capabilities.ts" {
@@ -36,6 +36,7 @@ export const larkModule: ModuleManifest = {
   modelTasks: () => [
     { id: "guest", label: "访客提问", lane: "P0", onNoJudge: "run" },
     { id: "gatekeeper", label: "访客把关", lane: "P0", onNoJudge: "run" },
+    { id: "lark-guest-trial:guest", label: "访客试答", lane: "P2" },
     { id: "lark-command", label: "私聊指令", lane: "P0" },
     { id: "meeting", label: "会议旁听预筛", lane: "P1", onNoJudge: "run" },
     { id: "curate:curator", label: "筛选关注群", lane: "P3" },
