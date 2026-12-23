@@ -53,7 +53,7 @@ export function ownerOf(app: App, match: Matcher, ext: ExternalItem, subscriber:
 }
 
 /** 事项换到另一个人名下。上面是共同的线（或能成为共同的线）时他也上线；和别人的事项之间的上下级就解开。 */
-function handTo(app: App, item: Item, userId: string) {
+export function handTo(app: App, item: Item, userId: string, why = "照外部单子的负责人") {
   const parent = item.parentId ? findItem(app, item.parentId) : null;
   if (parent && parent.userId !== userId) {
     if (!joinableLine(app, parent) || isClosed(parent.status) || !mayFollow(app, userId, parent)) writeParent(app, item.id, null, "agent");
@@ -62,7 +62,7 @@ function handTo(app: App, item: Item, userId: string) {
   for (const id of childIds(app, item.id)) if (getItem(app, id).userId !== userId) writeParent(app, id, null, "agent");
   run(app.db, "update items set user_id=?, updated_at=? where id=?", userId, now(), item.id);
   run(app.db, "update listen_contexts set user_id=? where kind='item' and item_id=?", userId, item.id);
-  addItemEvent(app, item.id, "updated", `改归${nameForOthers(app, userId)}：照外部单子的负责人`, "host");
+  addItemEvent(app, item.id, "updated", `改归${nameForOthers(app, userId)}：${why}`, "host");
   app.emit({ type: "changed", entity: "item", id: item.id, spaceId: item.spaceId });
 }
 

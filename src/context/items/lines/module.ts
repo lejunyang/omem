@@ -20,7 +20,7 @@ export const linesModule: ModuleManifest = {
   // 输入里带 lineState。下一步的运行（lineNext）事项也用，不算在这里。
   runInputKeys: ["lineState"],
   toolGroups: [
-    { id: "lines", capability: "items.edit", label: "共同的线的跟进人和近况", doc: "items", tools: ["line_people", "read_line_overview"] },
+    { id: "lines", capability: "items.edit", label: "共同的线的跟进人、近况和拆分", doc: "items", tools: ["line_people", "read_line_overview", "propose_breakdown"] },
   ],
   consumers: consumers.filter(c => c.id === "items.lines"),
   ...http,

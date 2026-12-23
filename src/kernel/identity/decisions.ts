@@ -2,6 +2,7 @@ import { can, findRole } from "./permissions.ts";
 import type { Capability } from "./capabilities.ts";
 import type { App } from "../../core/app.ts";
 import { all } from "../../core/db.ts";
+import { extensions } from "../modules/extension-points.ts";
 import { spaceHome } from "./context-ownership.ts";
 import { activeUser, findUser, listUsers, type User } from "../../core/users.ts";
 import { activeAssignment } from "./run-subjects.ts";
@@ -18,8 +19,17 @@ export type Decision =
   | { action: "agents.manage" | "settings.manage" | "users.manage" | "peers.manage" }
   /** Whoever currently holds a capability, on this space or globally. The provider still limits which objects they see. */
   | { action: "capability"; capability: Capability; spaceId: string | null }
+  /** Whoever leads this shared line now: its 主人 and its 代理负责人. */
+  | { action: "line.lead"; itemId: string }
   /** The resource's owner decides; a disabled owner leaves no one, as for the other owner decisions. */
   | { action: "resource.decide"; ownerId: string };
+
+declare module "../modules/extension-points.ts" {
+  interface ExtensionPoints {
+    /** Who leads a shared line (context/items/members/people.ts). */
+    lineLeaders: (app: App, lineId: string) => string[];
+  }
+}
 
 function person(user: User | null): user is User {
   return activeUser(user) && user.kind === "person";
@@ -48,6 +58,10 @@ export function decisionMakers(app: App, decision: Decision): string[] {
   if (decision.action === "capability") {
     // A read-only observer never decides, whatever its grants say.
     return users.filter(u => u.role !== "observer" && can(app, u.id, decision.capability, decision.spaceId)).map(u => u.id);
+  }
+  if (decision.action === "line.lead") {
+    const leaders = new Set(extensions("lineLeaders").flatMap(of => of(app, decision.itemId)));
+    return users.filter(u => u.role !== "observer" && leaders.has(u.id)).map(u => u.id);
   }
   if (decision.action === "flow.gate-override") {
     // An instance-wide check can only be waived by its administrator, and only on a visible item.

@@ -13,6 +13,8 @@ import SideSheet from "../../../ui/SideSheet.vue";
 import Skeleton from "../../../ui/Skeleton.vue";
 import UiSegmented from "../../../ui/UiSegmented.vue";
 import UiSelect from "../../../ui/UiSelect.vue";
+import BreakdownProposal from "../../tracking/components/plan/BreakdownProposal.vue";
+import { BREAKDOWN_KIND } from "../../tracking/lib/plan";
 import OutlineProposal from "../../wiki/components/outline/OutlineProposal.vue";
 import { OUTLINE_KIND } from "../../wiki/lib/outline";
 
@@ -75,7 +77,7 @@ const spaceName = (id: string) => state.spaces.find((s) => s.id === id)?.name ??
 const label = computed(() => kindLabel(kinds.value, props.target.kind));
 const files = computed(() => diffFiles(detail.value?.diff ?? []));
 const sideable = computed(() => splitFits.value && files.value.some((f) => f.status === "changed"));
-const width = computed(() => (diffLayout.value === "split" && sideable.value ? 1180 : 860));
+const width = computed(() => (props.target.kind === BREAKDOWN_KIND ? 1080 : diffLayout.value === "split" && sideable.value ? 1180 : 860));
 const due = computed(() => (p.value ? deadline(p.value, Date.now(), !!detail.value?.actions.includes("undo")) : null));
 const draft = computed(() => p.value?.state === "draft");
 const own = computed(() => !!p.value && p.value.origin.userId === me.value);
@@ -87,11 +89,11 @@ const readonly = computed(() => {
   return "你只能查看这条提议：决定权不在你这里，或者你已经不在当时的决定名单里。";
 });
 /** On a draft, withdrawing is dropping it. */
-const actionText = (a: ProposalAction) => (a === "withdraw" && draft.value ? "放弃草稿" : a === "adopt" && outline.value?.said ? "按改过的采纳" : ACTION[a]);
-/** A Wiki outline is read and edited as cards instead of a diff; adopting sends what the decider changed. */
-const outline = ref<InstanceType<typeof OutlineProposal>>();
+const actionText = (a: ProposalAction) => (a === "withdraw" && draft.value ? "放弃草稿" : a === "adopt" && breakdown.value ? "确认，一次建好" : a === "adopt" && outline.value?.said ? "按改过的采纳" : ACTION[a]);
+/** A Wiki outline and a 拆分表 are read and edited as cards instead of a diff; adopting sends what the decider changed. */
+const outline = ref<{ said: string; take(): { change?: unknown } | false }>(), breakdown = computed(() => props.target.kind === BREAKDOWN_KIND);
 async function close() {
-  if (outline.value?.said && !(await confirmDialog("改过的提纲还没采纳，关掉就丢了", { okText: "不要了，关掉", danger: true }))) return;
+  if (outline.value?.said && !(await confirmDialog(breakdown.value ? "改过的拆分表还没确认，关掉就丢了" : "改过的提纲还没采纳，关掉就丢了", { okText: "不要了，关掉", danger: true }))) return;
   emit("close");
 }
 const decidedLine = computed(() => {
@@ -278,6 +280,7 @@ async function run(what: ProposalAction | "submit", step: () => Promise<void>) {
       </div>
 
       <OutlineProposal v-if="p.ref.kind === OUTLINE_KIND" :key="p.version" ref="outline" :proposal="p" :editable="detail.actions.includes('adopt')" />
+      <BreakdownProposal v-else-if="breakdown" :key="p.version" ref="outline" :proposal="p" :editable="detail.actions.includes('adopt')" />
       <ChangeBlocks v-else-if="files.length" :files="files" :sides="['现在的', '提议的']" />
       <p v-else class="muted small">这条提议没有可以对照的正文{{ p.ref.kind === "profile.change" ? "：档案的正文只给本人看" : "" }}。</p>
 

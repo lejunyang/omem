@@ -118,8 +118,9 @@ export const consumers: readonly ConsumerDeclaration[] = [
     id: "flow-requests",
     roles: [],
     runs: ["flows-request"],
-    reads: [{ kind: "items", required: true }, { kind: "flows", required: true }, { kind: "asks", required: false }, { kind: "chats", required: false }],
-    writes: [{ kind: "items", required: true }, { kind: "flows", required: true }, { kind: "asks", required: false }],
+    // 级别要拆成多件的，点头以后建一条共同的线（context/items/tracking/plan/upgrade.ts）。
+    reads: [{ kind: "items", required: true }, { kind: "lines", required: false }, { kind: "flows", required: true }, { kind: "asks", required: false }, { kind: "chats", required: false }],
+    writes: [{ kind: "items", required: true }, { kind: "lines", required: false }, { kind: "flows", required: true }, { kind: "asks", required: false }],
     files: ["requests/accept.ts", "requests/begin.ts", "requests/draft.ts", "requests/finish.ts", "requests/tickets.ts", "plugins/object-create.ts"],
   },
   // engine.ts / store.ts：启动、关联与 changeStage。
