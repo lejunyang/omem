@@ -30,7 +30,7 @@ export function installGateBridge() {
     try {
       const response = await handshakeMessage({ type: "omem-bridge:hook-state" });
       if (turn !== generation) return;
-      if (!response?.ok) throw new Error(response?.error ?? "后台没有返回握手状态，请刷新页面后再试");
+      if (!response?.ok) throw new Error(response?.error ?? "后台没有返回握手状态，请到扩展管理页重新加载 omem 扩展，再刷新页面");
       const next: HookGateState = response.state;
       // 只有后台按实际 documentId 确认的文档才能解除启动闸并下发可发送状态。
       stage = "document";
