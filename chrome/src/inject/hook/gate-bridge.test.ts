@@ -95,7 +95,7 @@ test("后台完全不回话七秒后失败并记录，醒来后下一笔保存�
   const failures: { stage: string; error: string }[] = [];
   document.addEventListener(GATE_HANDSHAKE_FAILURE, e => failures.push(JSON.parse((e as CustomEvent).detail)));
   const gate = createHookGate(); installGateBridge();
-  const failed = expect(gate.ready("PUT")).rejects.toThrow("omem 扩展没响应，刷新页面后再试");
+  const failed = expect(gate.ready("PUT")).rejects.toThrow("omem 扩展没响应，请到扩展管理页重新加载 omem 扩展，再刷新页面");
   await vi.advanceTimersByTimeAsync(6999); expect(failures).toEqual([]);
   await vi.advanceTimersByTimeAsync(1); await failed;
   expect(failures).toEqual(expect.arrayContaining([expect.objectContaining({ stage: "hook-state" }), expect.objectContaining({ stage: "timeout" })]));

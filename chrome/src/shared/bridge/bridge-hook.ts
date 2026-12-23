@@ -10,7 +10,8 @@ export const GATE_OBSERVED = "omem:gate-observed";
 export const GATE_SYNC = "omem-bridge:gate-sync";
 export const GATE_HANDSHAKE = "omem:gate-handshake";
 export const GATE_HANDSHAKE_FAILURE = "omem:gate-handshake-failure";
-export const GATE_HANDSHAKE_TIMEOUT = "omem 扩展没响应，刷新页面后再试";
+/** 只刷新页面常常没用：扩展从 dist 重新构建后没重新加载时，页面脚本是新的、后台还是旧的，认不出握手消息。 */
+export const GATE_HANDSHAKE_TIMEOUT = "omem 扩展没响应，请到扩展管理页重新加载 omem 扩展，再刷新页面";
 export type HandshakeStage = "hook-state" | "document" | "hook-ready" | "timeout";
 /** 诊断事件也是页面材料：只接受固定阶段和有界错误，不执行其中的内容。 */
 export function parseHandshakeFailure(raw: unknown): { stage: HandshakeStage; error: string } | null {

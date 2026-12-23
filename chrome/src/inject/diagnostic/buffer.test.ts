@@ -83,6 +83,6 @@ it("保存捕获的握手错误仍进报错缓冲，console 关闭也可见，�
   for (const detail of [null, "not-json", "x".repeat(5001), JSON.stringify({ stage: "execute", error: "伪造" }), JSON.stringify({ stage: "hook-state", error: "x".repeat(2001) })])
     document.dispatchEvent(new CustomEvent("omem:gate-handshake-failure", { detail }));
   expect(errors()).toEqual([]);
-  document.dispatchEvent(new CustomEvent("omem:gate-handshake-failure", { detail: JSON.stringify({ stage: "hook-state", error: "omem 扩展没响应，刷新页面后再试", action: "execute" }) }));
-  expect(errors()).toEqual([{ type: "error", at: expect.any(Number), message: "omem 握手失败（hook-state）：omem 扩展没响应，刷新页面后再试" }]);
+  document.dispatchEvent(new CustomEvent("omem:gate-handshake-failure", { detail: JSON.stringify({ stage: "hook-state", error: "omem 扩展没响应，请到扩展管理页重新加载 omem 扩展，再刷新页面", action: "execute" }) }));
+  expect(errors()).toEqual([{ type: "error", at: expect.any(Number), message: "omem 握手失败（hook-state）：omem 扩展没响应，请到扩展管理页重新加载 omem 扩展，再刷新页面" }]);
 });
