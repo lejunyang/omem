@@ -175,7 +175,7 @@ export async function reviewMemories(ctx: RunContext, helpedCounts: (app: App, i
   ].sort(() => Math.random() - 0.5);
   // Related spaces: the reviewer may read them and sees what they already hold on the same thing.
   const alikeIn = (e: { content: string; subject: string }) => {
-    const alike = similarMemories(app, related, e.content, e.subject, 2);
+    const alike = similarMemories(app, related, e.content, e.subject, 2, userId);
     return alike.length ? `\n  相关空间里相近的：${alike.map((x) => `${x.id}（${x.space_id}）「${truncate(x.content, 80)}」`).join("；")}` : "";
   };
   const task = [

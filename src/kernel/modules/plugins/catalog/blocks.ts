@@ -1,6 +1,7 @@
 import type { App } from "../../../../core/app.ts";
 import { all, one, run } from "../../../../core/db.ts";
 import { readableSourceIds } from "../../../identity/visibility.ts";
+import { hiddenPrivate } from "../../../identity/visibility/private.ts";
 import { spacesWithCapability } from "../../../identity/capabilities.ts";
 import { OWNER } from "../../../../core/users.ts";
 import { HttpError, json, newId, now, truncate, webLink } from "../../../../core/util.ts";
@@ -135,7 +136,8 @@ export function pluginContext(app: App, env: PluginEnv, c: { userId: string; spa
       if (!ids.length || !Array.isArray(selected) || !selected.length) return new Map();
       const allowed = spacesWithCapability(app, c.userId, "sources.view");
       const spaces = selected.filter(id => !allowed || allowed.includes(id));
-      const visible = c.userId === OWNER ? ids : [...readableSourceIds(app, c.userId, ids)];
+      const hidden = hiddenPrivate(app, c.userId, "source", ids);
+      const visible = c.userId === OWNER ? ids.filter(id => !hidden.has(id)) : [...readableSourceIds(app, c.userId, ids)];
       const rows = all<{ id: string; title: string; lines: number }>(app.db, `select id, title,
         case when text='' then 0 else length(text)-length(replace(text,char(10),''))+1 end as lines
         from sources where id in (select value from json_each(?)) and space_id in (select value from json_each(?)) and deleted_at is null`,

@@ -6,6 +6,7 @@ import { queryTerms } from "../search/tokenize.ts";
 import { textIndex } from "../search/text-index.ts";
 import { DEFAULT_DUPLICATE_THRESHOLD, DUPLICATE_CANDIDATES_PER_SPACE, isEventLog, isHedging, isProcessLog, similarity } from "../shared/text-quality.ts";
 import { getMemory, type Memory, type MemoryKind } from "./store.ts";
+import { hiddenPrivate } from "../../kernel/identity/visibility/private.ts";
 import { entryCite, entryCiteClosed } from "../sources/shared/cites.ts";
 
 /**
@@ -126,10 +127,12 @@ function nearDuplicate(app: App, spaceIds: string[], content: string, subject: s
 
 /**
  * Memories in other (related) spaces that say much the same. Not a reason to refuse a write —
- * each space may need its own — but worth knowing when writing or reviewing.
+ * each space may need its own — but worth knowing when writing or reviewing. `viewer`: who is told of them.
  */
-export function similarMemories(app: App, spaceIds: string[], content: string, subject?: string, limit = 3) {
-  return nearDuplicate(app, spaceIds, content, subject, undefined, memoryLimits(app).duplicate * 0.8, null).slice(0, limit);
+export function similarMemories(app: App, spaceIds: string[], content: string, subject?: string, limit = 3, viewer?: string) {
+  const found = nearDuplicate(app, spaceIds, content, subject, undefined, memoryLimits(app).duplicate * 0.8, null);
+  const hidden = viewer ? hiddenPrivate(app, viewer, "memory", found.map(m => m.id)) : null;
+  return (hidden?.size ? found.filter(m => !hidden.has(m.id)) : found).slice(0, limit);
 }
 
 export type Provenance = { runId?: string | null; agentProfile?: string | null; model?: string | null; effort?: string | null; shadow?: boolean };

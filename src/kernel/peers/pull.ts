@@ -20,7 +20,7 @@ import { App } from "../../core/app.ts";
 import { all, one, openDb, run, tx, sqliteRun, sqliteExec, requireSqlite } from "../../core/db.ts";
 import { commitLibrary, git } from "../../core/git.ts";
 import { listSpaces } from "../../core/spaces.ts";
-import { columns, copyForMerge, mergeEntryRevocations, pauseImportedLongTasks, prepareData, pullTables, rewriteLibrary, type Row } from "./pull-data.ts";
+import { columns, copyForMerge, mergeEntryRevocations, pauseImportedLongTasks, prepareData, pullTables, RANGE_COLUMNS, rewriteLibrary, type Row } from "./pull-data.ts";
 import { installRepositories, readManifest, registerPulledRepositories, relocate } from "./pull-repos.ts";
 import { now, sha256 } from "../../core/util.ts";
 import { PULL_PARTS, type Fetched, type PullPart } from "./pull-transfer.ts";
@@ -319,14 +319,16 @@ export function mergeLibrary(app: App, fetched: Fetched | string, opts: { dryRun
       let blocked = 0;
       for (const s of prepared.sources) {
         const id = prepared.ids.get(s.id)!;
-        const have = one(db, "select text, updated_at, deleted_at from sources where id = ?", id) as { text: string; updated_at: string; deleted_at: string | null } | undefined;
+        const have = one(db, "select text, updated_at, deleted_at, visibility_at from sources where id = ?", id) as { text: string; updated_at: string; deleted_at: string | null; visibility_at: string | null } | undefined;
+        if (have && s.visibility_at) run(db, "update sources set visibility = ?, visibility_by = ?, visibility_at = ? where id = ? and coalesce(visibility_at, '') < ?", s.visibility, s.visibility_by, s.visibility_at, id, s.visibility_at);
         const growing = (s.kind === "chat" || s.kind === "conversation") && !s.deleted_at && !have?.deleted_at;
         const wins = !have || (growing ? s.text !== have.text || s.updated_at > have.updated_at : s.updated_at > have.updated_at);
         if (!wins) { tally("sources").kept++; continue; }
         // One source at an address in a space. Another one of this side's is there (it could not follow
         // a move, or was captured here on its own after theirs left): theirs is left out, not the whole pull.
         if (one(db, "select 1 from sources where space_id = ? and uri = ? and id != ?", s.space_id, s.uri, id)) { blocked++; continue; }
-        const cols = columns(db, "sources").filter((c) => c !== "id");
+        const later = have?.visibility_at && !(String(s.visibility_at ?? "") > have.visibility_at);
+        const cols = columns(db, "sources").filter((c) => c !== "id" && !(later && RANGE_COLUMNS.includes(c)));
         const vals = cols.map((c) => s[c]);
         if (have) run(db, `update sources set ${cols.map((c) => `${c} = ?`).join(",")} where id = ?`, ...vals, id);
         else run(db, `insert into sources(id,${cols.join(",")}) values(?,${cols.map(() => "?").join(",")})`, id, ...vals);
@@ -377,6 +379,8 @@ export function mergeLibrary(app: App, fetched: Fetched | string, opts: { dryRun
           const update = cols.filter((c) => !t.key.includes(c));
           updated += Number(run(db, `update main.${t.name} as l set ${update.map((c) => `${quoted(c)} = ${t.name === "digest_jobs" && c === "status" ? "case when x.status = 'active' then 'paused' else x.status end" : `x.${quoted(c)}`}`).join(",")} from r.${t.name} x where ${match} and ${stamp("x")} > ${stamp("l")}${sourceCheck}${t.name === "runs" ? " and l.status not in ('queued','running')" : ""}`).changes);
         }
+        if (t.local?.includes("visibility_at")) run(db, `update main.${t.name} as l set visibility = x.visibility, visibility_by = x.visibility_by, visibility_at = x.visibility_at
+          from r.${t.name} x where ${match} and x.visibility_at > coalesce(l.visibility_at, '')`);
         const total = Number((one(db, `select count(*) n from r.${t.name}`) as { n: number }).n);
         Object.assign(tally(t.name), { added: Number(added), updated, kept: total - Number(added) - updated });
       }

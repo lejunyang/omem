@@ -2,6 +2,7 @@ import type { App } from "../../core/app.ts";
 import { all, one, run } from "../../core/db.ts";
 import { accessibleSpaces } from "../../core/users.ts";
 import { HttpError, now } from "../../core/util.ts";
+import { privateFilter } from "../../kernel/identity/visibility/private.ts";
 import { mayFollow, sharedLine } from "./members/people.ts";
 import { addItemEvent, getItem, isClosed } from "./store.ts";
 
@@ -31,12 +32,13 @@ export const rootOf = (app: App, id: string) => ancestorIds(app, id).at(-1) ?? i
 
 export const childIds = (app: App, id: string) => all<{ id: string }>(app.db, "select id from items where parent_id = ? order by created_at, id", id).map((r) => r.id);
 
-/** Everything under an item, level by level (not the item itself). */
-export function descendantIds(app: App, id: string, spaces?: string[]): string[] {
+/** Everything under an item, level by level (not the item itself); given to `viewer` ("" for whoever reads it), without what is kept 仅私下 from them (visibility/private.ts). */
+export function descendantIds(app: App, id: string, spaces?: string[], viewer?: string): string[] {
   const out: string[] = [];
   let level = [id];
+  const own = viewer !== undefined ? privateFilter(app, viewer, "items") : { sql: "1=1", params: [] };
   for (let depth = 0; depth < MAX_DEPTH + 2 && level.length; depth++) {
-    const next = all<{ id: string }>(app.db, `select id from items where parent_id in (${level.map(() => "?").join(",")}) ${spaces ? "and space_id in (select value from json_each(?))" : ""} order by created_at, id`, ...level, ...(spaces ? [JSON.stringify(spaces)] : [])).map((r) => r.id).filter((x) => x !== id && !out.includes(x));
+    const next = all<{ id: string }>(app.db, `select id from items where parent_id in (${level.map(() => "?").join(",")}) ${spaces ? "and space_id in (select value from json_each(?))" : ""} and ${own.sql} order by created_at, id`, ...level, ...(spaces ? [JSON.stringify(spaces)] : []), ...own.params).map((r) => r.id).filter((x) => x !== id && !out.includes(x));
     out.push(...next);
     level = next;
   }

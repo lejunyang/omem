@@ -10,6 +10,7 @@ import { personalSpaceId } from "../../core/users.ts";
 import { aliasTarget } from "../../context/sources/links/duplicates.ts";
 import { can, canAccessRun, runAudience, canReadRun, isOwner, mayDelegateSomewhere, requireDelegateRun, requirePerm, resourceSpace } from "./permissions.ts";
 import { requireReadable, sourceReadable } from "./visibility.ts";
+import { isHiddenPrivate, type PrivateKind } from "./visibility/private.ts";
 import { readerAccessNow } from "./chat-readers.ts";
 import { holdsStage } from "../../loops/flows/people.ts";
 import { type RouteRule, g, s, cap, RUN, AGENTS, SETTINGS, CODE_HOST, CODE_RUN, USERS } from "./routes/rule.ts";
@@ -461,13 +462,19 @@ onModuleSync((enabled) => {
   }
 });
 
-/** The space a rule's `at` points to for this request. */
-async function locate(app: App, req: FastifyRequest, at: string): Promise<string | null> {
+/** What a rule's `at` names in this request: a space, or (`through`) an object by its id. */
+function named(req: FastifyRequest, at: string) {
   const [through, where] = at.includes(":") ? at.split(":") : [null, at];
   const [from, key] = where.split(".");
   const bag = (from === "p" ? req.params : from === "q" ? req.query : req.body) as Record<string, unknown> | null;
   const value = bag?.[key];
-  if (typeof value !== "string" || !value) return null;
+  return { through, value: typeof value === "string" && value ? value : null };
+}
+
+/** The space a rule's `at` points to for this request. */
+async function locate(app: App, req: FastifyRequest, at: string): Promise<string | null> {
+  const { through, value } = named(req, at);
+  if (!value) return null;
   if (!through) return value;
   if (through === "src") return resourceSpace(app, "source", aliasTarget(app, value) ?? value) ?? null;
   if (through === "mem") return resourceSpace(app, "memory", value) ?? null;
@@ -506,10 +513,19 @@ export function requireAskAccess(app: App, userId: string, id: string) {
   throw new HttpError(403, "观察者不能回答这项提问");
 }
 
+const NAMED: Record<string, PrivateKind> = { src: "source", mem: "memory", item: "item" };
+/** What someone keeps 仅私下 is as missing as an unknown id, for the owner too: whatever the route does with it. */
+function requireNotPrivate(app: App, req: FastifyRequest, userId: string, at: string) {
+  const { through, value } = named(req, at);
+  const kind = through && NAMED[through];
+  if (kind && value && isHiddenPrivate(app, userId, kind, kind === "source" ? aliasTarget(app, value) ?? value : value)) throw new HttpError(404, "要找的内容不存在");
+}
+
 export async function checkRoute(app: App, req: FastifyRequest, userId: string) {
   const owner = isOwner(app, userId);
-  if (owner && app.config.members.ownerSeesPersonal) return;
   const rule = ROUTE_RULES[routeKey(req)] ?? ROUTE_RULES[`* ${req.routeOptions.url}`];
+  if (rule && typeof rule === "object" && "at" in rule) requireNotPrivate(app, req, userId, rule.at);
+  if (owner && app.config.members.ownerSeesPersonal) return;
   if (owner) {
     // Global administration still works. Even owner-only routes can name one space or run.
     const url = req.routeOptions.url ?? "";

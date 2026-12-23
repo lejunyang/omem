@@ -1,4 +1,4 @@
-import { restrictedSourceFilter } from "../../kernel/identity/visibility.ts";
+import { restrictedSourceFilter, type Visibility } from "../../kernel/identity/visibility.ts";
 import { prepareArchive, finishArchive, moveSource } from "./intake/archive.ts";
 import { applyAttentionRules, effectiveLevel, levelSql, relocateNotes } from "./intake/attention.ts";
 import { goneAnchors, relocateAnchors } from "./links/cite-anchors.ts";
@@ -36,8 +36,8 @@ export type Source = {
   nodeLevel?: string | null;
   nodeLevelBy?: string | null;
   level?: { level: string; by: string | null; inherited: boolean };
-  /** restricted: only its viewers and the space's managers; lark-access: a Feishu document read in full only by those Feishu lets view it (src/kernel/identity/visibility.ts). */
-  visibility?: "space" | "restricted" | "lark-access";
+  /** restricted: only its viewers and the space's managers; lark-access: a Feishu document read in full only by those Feishu lets view it; private: 仅私下 (src/kernel/identity/visibility.ts). */
+  visibility?: Visibility;
 };
 type Row = {
   visibility?: string | null;
@@ -76,7 +76,7 @@ const toSource = (r: Row): Source => ({
   nodeLevel: r.node_level ?? null,
   nodeLevelBy: r.node_level_by ?? null,
   level: effectiveLevel(r),
-  visibility: r.visibility === "restricted" || r.visibility === "lark-access" ? r.visibility : "space",
+  visibility: (r.visibility ?? "space") as Visibility,
 });
 const COLS = "id,space_id,kind,uri,title,mime,hash,meta,captured_at,updated_at,deleted_at,attention,attention_by,node_level,node_level_by,visibility";
 
@@ -192,6 +192,9 @@ export function upsertSource(app: App, input: UpsertInput): UpsertResult {
         at,
         originKeyOf(input),
       );
+      // Another month of a chat kept 仅私下, or a file sent in it, is so from the start (context/shared/range.ts).
+      run(app.db, `update sources set visibility = 'private', visibility_at = ? where id = ? and exists (select 1 from sources c
+        where c.space_id = ? and c.uri = ? and c.kind = 'chat' and c.visibility = 'private' and c.id <> sources.id)`, at, id, input.spaceId, input.uri.replace(/[@/].*$/, ""));
     }
     if (!patched) writeIndex(app, id, input.spaceId, input.kind, input.uri, input.title, text, input.meta);
     if (before !== null) relocateNotes(app, id, before, text);

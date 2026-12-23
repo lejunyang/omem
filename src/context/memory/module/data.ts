@@ -22,7 +22,7 @@ export const data: Partial<ModuleManifest> = {
     after: { memory_folders: "space_relation_declines", memories: "memory_folders", memory_rejections: "chat_settings" },
     tables: [
       { name: "memory_folders", key: ["space_id", "path"], newer: "updated_at" },
-      { name: "memories", key: ["id"], newer: "updated_at", local: ["embedding"] },
+      { name: "memories", key: ["id"], newer: "updated_at", local: ["embedding", "visibility", "visibility_by", "visibility_at"] },
       { name: "memory_rejections", key: ["id"] },
     ],
   },

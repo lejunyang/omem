@@ -11,11 +11,11 @@ export function itemScope(app: App, userId: string, spaces: string[] | null = nu
   const requested = scopeFor(app, userId, spaces);
   const readable = access.range("items.view", true);
   const spaceIds = requested ? requested.filter(id => !readable || readable.includes(id)) : readable;
-  return { userId: userId === OWNER ? undefined : userId, spaceIds: spaceIds ?? undefined, sharedSpaces: access.range("items.view") ?? undefined };
+  return { viewer: userId, userId: userId === OWNER ? undefined : userId, spaceIds: spaceIds ?? undefined, sharedSpaces: access.range("items.view") ?? undefined };
 }
 
 type Mode = "read" | "write" | "operate" | "flow";
-export function itemAccess(app: App, userId: string, item: Pick<Item, "userId" | "spaceId">, mode: Mode, access?: ReturnType<typeof capabilityAccess>) {
+export function itemAccess(app: App, userId: string, item: Pick<Item, "userId" | "spaceId" | "visibility">, mode: Mode, access?: ReturnType<typeof capabilityAccess>) {
   const cap = { read: "items.view", write: "items.edit", operate: "items.operate", flow: "flows.operate" } as const;
   return can(app, userId, cap[mode], item, access);
 }

@@ -48,7 +48,7 @@ export function profileDetail(app: App, name: string, reader = profileReader(app
   });
   const availableSkills = listSkills(app, { includeDrafts: true }).map((s) => ({ replay: skillDisplayTally(app, s.name), name: s.name, description: s.description, status: s.status }));
   // Only memories that belong to this profile; shared ones live on the memory page.
-  const memories = listMemories(app, { agent: name, agentScope: "own", spaceIds: reader.spaces ?? undefined, status: "active", limit: 200 });
+  const memories = listMemories(app, { viewer: reader.userId, agent: name, agentScope: "own", spaceIds: reader.spaces ?? undefined, status: "active", limit: 200 });
   const proposals = profileChanges(app, reader, { target: name, limit: 50 })
     .map((p) => ({ replay: p.kind === "skill" ? skillTally(app, `proposal:${p.id}`) : undefined, id: p.id, kind: p.kind, title: p.title, body: p.body, reason: p.reason, status: p.status, createdAt: p.created_at, runId: p.run_id }));
   return {

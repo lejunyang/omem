@@ -59,6 +59,7 @@ export const sourceShareProposalKind: ProposalKind = {
   list: (app, query, caller) => listVisibleProposals(app, caller, { ...query, kind: SHARE_KIND }),
   read: (app, id, caller) => readProposalDetail(app, caller, { kind: SHARE_KIND, id }),
   decision: (_app, p) => promotionDecision(p.to),
+  madeFrom: p => [`src:${sourceShareChange.parse(p.change).sourceId}`],
   async validate(app, p) { checkedShare(app, p); },
   async preview(_app, p) {
     const change = sourceShareChange.parse(p.change);

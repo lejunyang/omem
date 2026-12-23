@@ -16,6 +16,7 @@ import { can, isOwner } from "../../kernel/identity/permissions.ts";
 import { runReadScope } from "../../kernel/identity/run-subjects.ts";
 import { hostAccount } from "../../kernel/identity/space-jobs.ts";
 import { readableSourceIds, readableSourceQuery } from "../../kernel/identity/visibility.ts";
+import { hiddenPrivate, privateFilter } from "../../kernel/identity/visibility/private.ts";
 import { readAgentSpec } from "../../kernel/agent/prompt/specs.ts";
 import { classExclusion, closedClassRules } from "../../kernel/modules/context-classes.ts";
 
@@ -118,6 +119,10 @@ function pendingSql(app: App, job: Pick<DigestJob, "spaceId" | "mode" | "body"> 
     const visible = readableSourceQuery(app, userId, job.spaceId);
     w.sql += ` and s.id in (${visible.sql})`;
     w.params.push(...visible.params);
+  } else {
+    const own = privateFilter(app, userId, "s");
+    w.sql += ` and ${own.sql}`;
+    w.params.push(...own.params);
   }
   // Not the sources of a closed subclass (chats, data definitions, cases: kernel/modules/context-classes.ts): counted and taken only while it is on.
   const off = classExclusion(closedClassRules("sources"), { kind: "s.kind", uri: "s.uri" });
@@ -416,9 +421,10 @@ function requireBatchUser(ctx: RunContext, job: DigestJob) {
 /** An id saved in a queued batch is not permission to send its body to a model. */
 function batchSources(app: App, userId: string, spaceId: string, ids: string[]) {
   const allowed = isOwner(app, userId) ? null : readableSourceIds(app, userId, ids, spaceId);
+  const hidden = hiddenPrivate(app, userId, "source", ids);
   const hashes = new Map<string, string>();
   for (const id of ids) {
-    if (allowed && !allowed.has(id)) continue;
+    if (allowed && !allowed.has(id) || hidden.has(id)) continue;
     const source = one<{ hash: string }>(app.db, "select hash from sources where id=? and space_id=? and deleted_at is null", id, spaceId);
     if (source) hashes.set(id, source.hash);
   }

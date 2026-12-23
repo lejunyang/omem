@@ -7,6 +7,7 @@ import { hostAccount } from "../../../kernel/identity/space-jobs.ts";
 import type { GroupPresence } from "../../../kernel/channels/events.ts";
 import { getSource, ingestedTo } from "../store.ts";
 import { fixedReadingTier } from "./attention.ts";
+import { privatelyHeld } from "../../../kernel/identity/visibility/private.ts";
 
 /**
  * A Feishu group several people here capture is kept once per space: the owner's copy, each member's,
@@ -27,7 +28,7 @@ import { fixedReadingTier } from "./attention.ts";
 
 const MESSAGE_ID = /\((om_[\w-]+)\)\s*$/;
 
-export type Copy = { id: string; spaceId: string; rank: number; user: string | null };
+export type Copy = { id: string; spaceId: string; rank: number; user: string | null; /** 仅私下: read for its own person only, never for the other copies. */ private: boolean };
 
 /** The Feishu chat a chat source is a copy of, or null. */
 export function chatOfSource(app: App, sourceId: string): string | null {
@@ -64,14 +65,14 @@ export function chatCopies(app: App, chatId: string): Copy[] {
  * is the platform's revision when the copy has one, else its text's hash.
  */
 export function copiesOf(app: App, originKey: string, kind?: string): (Copy & { version: string })[] {
-  const rows = all<{ id: string; space_id: string; kind: string | null; owner_id: string | null; meta: string | null; hash: string }>(app.db,
-    `select s.id, s.space_id, sp.kind, sp.owner_id, s.meta, s.hash from sources s left join spaces sp on sp.id = s.space_id
+  const rows = all<{ id: string; space_id: string; kind: string | null; owner_id: string | null; meta: string | null; hash: string; visibility: string }>(app.db,
+    `select s.id, s.space_id, sp.kind, sp.owner_id, s.meta, s.hash, s.visibility from sources s left join spaces sp on sp.id = s.space_id
       where s.origin_key = ? and s.deleted_at is null and (? is null or s.kind = ?)`, originKey, kind ?? null, kind ?? null);
   const order = listUsers(app).map((u) => u.id);
   const copies = rows.map((r) => {
     const user = r.kind === "personal" ? (r.owner_id && r.owner_id !== OWNER ? r.owner_id : r.space_id === "personal" ? OWNER : r.owner_id ?? OWNER) : null;
     const rank = user === null ? 0 : user === OWNER ? 1 : 2 + Math.max(0, order.indexOf(user));
-    return { id: r.id, spaceId: r.space_id, rank, user, version: revisionOf(r.meta) ?? r.hash };
+    return { id: r.id, spaceId: r.space_id, rank, user, private: r.visibility === "private", version: revisionOf(r.meta) ?? r.hash };
   });
   return copies.sort((a, b) => a.rank - b.rank || a.spaceId.localeCompare(b.spaceId) || a.id.localeCompare(b.id));
 }
@@ -80,7 +81,7 @@ export function copiesOf(app: App, originKey: string, kind?: string): (Copy & { 
 export function sharedCopies(app: App, sourceId: string): { chatId: string; copies: Copy[] } | null {
   const chatId = chatOfSource(app, sourceId);
   if (!chatId) return null;
-  const copies = chatCopies(app, chatId);
+  const copies = chatCopies(app, chatId).filter((c) => !c.private);
   if (copies.length < 2 || !copies.some((c) => c.id === sourceId) || !knownGroup(app, chatId)) return null;
   return { chatId, copies };
 }
@@ -216,7 +217,7 @@ export function activePeople(app: App, ids: Iterable<string>): string[] {
  */
 export function groupReadFor(app: App, sourceId: string, reader: string): { chatId: string; people: string[] } | null {
   const chatId = chatOfSource(app, sourceId);
-  if (!chatId || !knownGroup(app, chatId)) return null;
+  if (!chatId || !knownGroup(app, chatId) || privatelyHeld(app, "source", [sourceId]).size) return null;
   const people = peopleInGroup(app, chatId);
   return people.some((p) => p !== reader) ? { chatId, people } : null;
 }

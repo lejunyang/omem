@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
+import { useRoute } from "vue-router";
 import { aiLine, modelLabel } from "../../agent/lib/model-names";
 import { get, onServerEvent, type Memory } from "../../../api";
 import MemoryCard from "../components/MemoryCard.vue";
@@ -15,6 +16,7 @@ import { useMemoryFolders } from "../lib/memory-folders";
 import { useMemoryEditor } from "../lib/memory-editor";
 import { useMemoryReports } from "../lib/memory-reports";
 
+const route = useRoute();
 const tab = ref<"list" | "quality" | "recall" | "gaps">("list");
 const memories = ref<Memory[]>([]);
 /** Memories whose cited originals changed or are gone get a mark (docs/v2/context/cite-anchors.md §5). */
@@ -74,6 +76,8 @@ async function loadTags() {
   tags.value = await get<{ tag: string; n: number }[]>(`/api/memory-tags${scope.value === "space" ? `?space=${state.space}` : ""}`).catch(() => []);
 }
 onMounted(() => (load(), loadTags(), loadFolders()));
+// A citation in a message sent outside omem opens the memory here (src/kernel/identity/shares.ts personalPage).
+watch(() => route.query.id, (id) => { if (typeof id === "string" && id) openCitation({ kind: "memory", id }); }, { immediate: true });
 watch([kind, status, review, tag], load);
 watch(sel, load, { deep: true });
 watch(scope, () => {

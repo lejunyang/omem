@@ -18,6 +18,7 @@ import { conditionSchema } from "../rules/types.ts";
 import { HARD_ACTIVE, HARD_PER_DAY, MAX_WINDOW_MINUTES } from "../situations/limits.ts";
 import { VERDICTS } from "./watch-trial.ts";
 import { watchChannel } from "./channel-points.ts";
+import { privateFilter } from "../../kernel/identity/visibility/private.ts";
 
 /**
  * The web side of 「关注」(连接 → 飞书会话): the list with the default “someone looks for you”, one 关注 in
@@ -121,12 +122,13 @@ function memoriesFrom(app: App, chats: string[], userId: string, limit = 30) {
   if (spaces && !spaces.length) return [];
   const sources = all<{ id: string }>(app.db, `select id from sources where deleted_at is null and (${chats.map(() => "uri = ? or uri like ?").join(" or ")})`, ...chats.flatMap((c) => [`lark:${c}`, `lark:${c}@%`])).map((r) => r.id);
   if (!sources.length) return [];
+  const own = privateFilter(app, userId, "memories");
   return all<{ id: string; kind: string; subject: string | null; content: string; created_at: string; status: string }>(
     app.db,
     `select id, kind, subject, content, created_at, status from memories where status = 'active' and (user_id is null or user_id = ?)
-       ${spaces ? `and space_id in (${spaces.map(() => "?").join(",")})` : ""}
+       ${spaces ? `and space_id in (${spaces.map(() => "?").join(",")})` : ""} and ${own.sql}
        and exists (select 1 from json_each(memories.source_refs) r where ${sources.map(() => "r.value like ?").join(" or ")}) order by created_at desc limit ?`,
-    userId, ...(spaces ?? []), ...sources.map((id) => `src:${id}%`), limit,
+    userId, ...(spaces ?? []), ...own.params, ...sources.map((id) => `src:${id}%`), limit,
   );
 }
 

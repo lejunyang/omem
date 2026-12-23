@@ -16,7 +16,7 @@ export function useWikiPage() {
     id: string;
     spaceId: string;
     slug: string;
-    meta: { title: string; summary?: string; kind?: string; updated?: string; asks?: string[] };
+    meta: { title: string; summary?: string; kind?: string; updated?: string; asks?: string[]; visibility?: "private" };
     body: string;
     updatedAt: string;
     context: {

@@ -12,7 +12,7 @@ import { can, canAccessRun, canDelegateRun, runAudience, canReadRun, runReadable
 import { runCards } from "../../kernel/asks/run-cards.ts";
 import { interimMessages } from "../../loops/chat/live-progress.ts";
 import { canReadConversation, OWNER } from "../../core/users.ts";
-import { runWrites, visibleRunEvent, writeVisible } from "../../kernel/agent/run/run-writes.ts";
+import { runKeptFrom, runWrites, visibleRunEvent, writeVisible } from "../../kernel/agent/run/run-writes.ts";
 import { itemsOfRun } from "../../context/items/work/materials.ts";
 import { q, who } from "../../kernel/http/request.ts";
 
@@ -105,6 +105,7 @@ export function registerRunRoutes(server: FastifyInstance, app: App) {
     const reviewerSpaces = spacesWithCapability(app,who(req),"code.review.view");
     const diff = r.kind === "code" && showReview ? codeDiffView(app,id) : null;
     const events = runEvents(app,id,o.after ?? 0);
+    const kept = runKeptFrom(app, who(req), id);
     const mine = runUser(app,id) === who(req);
     const boardId = r.input.boardTaskId ? r.parentId : r.output.boardId ?? id;
     const board = typeof boardId === "string" && one(app.db, "select 1 from agent_work_tasks where work_id=? limit 1", boardId)
@@ -112,10 +113,10 @@ export function registerRunRoutes(server: FastifyInstance, app: App) {
     return {
       cloudArtifacts: showReview ? (await import("../../adapters/backends/doubao/doubao.ts")).doubaoArtifacts(app, id) : [],
       can: { operate: canAccessRun(app, who(req), id, "runs.operate"), edit: (who(req) === OWNER || mine) && canDelegateRun(app, who(req), id), prompts: who(req) === OWNER || mine },
-      board, run: { ...shownRun(r), ...(!showReview ? {input:{},output:{},error:null} : diff ? { output: diff.output } : {}), waiting: queueReason(app, r) },
-      events: events.map(e => visibleRunEvent(app, who(req), e, showReview)), children, patches: diff?.patches.filter(p => !reviewerSpaces || reviewerSpaces.includes(p.space)),
-      context: runContext(app, r, who(req), showReview && o.after === undefined),
-      writes: runWrites(app, r).filter(w => writeVisible(app, who(req), w)),
+      board, ...(kept ? { kept } : {}), run: { ...shownRun(r), ...(!showReview || kept ? {input:{},output:{},error:null} : diff ? { output: diff.output } : {}), waiting: queueReason(app, r) },
+      events: events.map(e => visibleRunEvent(app, who(req), e, showReview, kept)), children, patches: diff?.patches.filter(p => !reviewerSpaces || reviewerSpaces.includes(p.space)),
+      context: { ...runContext(app, r, who(req), showReview && !kept && o.after === undefined), ...(kept ? { question: undefined } : {}) },
+      writes: kept ? [] : runWrites(app, r).filter(w => writeVisible(app, who(req), w)),
       reply: (await import("../../loops/chat/reply-outcomes.ts")).replyOutcome(app, id)
     };
   });
@@ -124,6 +125,7 @@ export function registerRunRoutes(server: FastifyInstance, app: App) {
   server.get("/api/runs/:id/prompts/:seq", async (req) => {
     const { id, seq } = req.params as { id: string; seq: string };
     if (who(req) !== OWNER && runUser(app, id) !== who(req)) throw new HttpError(403, "只有本人和这次运行为之工作的人能看提示词原文");
+    if (runKeptFrom(app, who(req), id)) throw new HttpError(403, "这次运行用到了别人设成仅私下的内容，提示词只有他自己能看");
     const found = (await import("../../kernel/agent/prompt/prompt-log.ts")).promptOfEvent(app, id, Number(seq));
     if (!found) throw new HttpError(404, "这次运行没有这条提示词记录");
     return found;

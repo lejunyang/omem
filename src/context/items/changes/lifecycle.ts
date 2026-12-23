@@ -390,7 +390,8 @@ export function queueWrapUp(app: App, item: Item) {
 
 export function wrapUpTask(app: App, item: Item) {
   const tz = app.config.timezone;
-  const ids = [item.id, ...descendantIds(app, item.id)];
+  // Written onto the line, where whoever reads it does: without what hangs under it 仅私下, unless the line is itself.
+  const ids = [item.id, ...descendantIds(app, item.id, undefined, item.visibility === "private" ? undefined : "")];
   const kids = all<{ id: string; title: string; kind: string; status: string }>(app.db, `select id, title, kind, status from items where parent_id is not null and id in (${ids.map(() => "?").join(",")}) order by created_at`, ...ids);
   const changes = all<{ at: string; type: string; origin: string; summary: string; title: string }>(app.db,
     `select c.at, c.type, c.origin, c.summary, i.title from item_changes c join items i on i.id = c.item_id where c.item_id in (${ids.map(() => "?").join(",")}) and c.noise = 0 order by c.at desc limit 30`, ...ids);

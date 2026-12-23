@@ -7,6 +7,7 @@ import { personCard, workStateBrief } from "../work/work-state.ts";
 import { findItem, isClosed } from "../items/store.ts";
 import { chatOpenItems, chatProfile, personKey, profileFacts, subjectName, type ProfileFact } from "./profiles.ts";
 import { renderPeopleContext, type PeopleContextPayload } from "./injection.ts";
+import { privateFilter } from "../../kernel/identity/visibility/private.ts";
 
 /**
  * 人物和群的上下文: what a run is told about the chats and the people its work involves, made in one
@@ -101,8 +102,9 @@ function userOf(app: App, who: Who): string | null {
 
 /** The open lines of work of a person (items of kind `line`), newest last. */
 function linesOf(app: App, userId: string, limit = LIMITS.lines) {
+  const own = privateFilter(app, userId, "items");
   return all<{ id: string; title: string }>(app.db,
-    "select id, title from items where kind = 'line' and coalesce(user_id, 'owner') = ? and status not in ('done','cancelled','expired','candidate') order by updated_at desc limit ?", userId, limit);
+    `select id, title from items where kind = 'line' and coalesce(user_id, 'owner') = ? and status not in ('done','cancelled','expired','candidate') and ${own.sql} order by updated_at desc limit ?`, userId, ...own.params, limit);
 }
 
 function personLine(app: App, who: Who, reader: ContextReader): string {

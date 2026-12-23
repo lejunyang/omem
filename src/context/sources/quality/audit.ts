@@ -105,7 +105,7 @@ export function auditCandidates(app: App, at = Date.now(), spaces: string[] | nu
      where ((? = 1 and w.run_id in (select value from requested))
        or (? = 0 and (w.at > ? or w.id in (
          select (select max(x.id) from page_writes x where x.space_id = u.space_id and x.slug = u.slug)
-         from pages u where u.id in (select value from requested))))) and w.actor = 'agent'
+         from pages u where u.id in (select value from requested))))) and w.actor = 'agent' and p.visibility <> 'private'
        and w.id = (select max(x.id) from page_writes x where x.space_id = w.space_id and x.slug = w.slug)
        and not exists (select 1 from quality_audits a where a.space_id = w.space_id and a.target = w.slug and a.written_at >= w.at and a.verdict != 'unchecked')
        and (? = 1 or (select count(*) from quality_audits a where a.space_id = w.space_id and a.target = w.slug and a.written_at >= w.at and a.verdict = 'unchecked') < 2)`,

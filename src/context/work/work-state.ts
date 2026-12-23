@@ -2,7 +2,8 @@ import type { App } from "../../core/app.ts";
 import { all, one, run } from "../../core/db.ts";
 import { moduleEnabled } from "../../kernel/modules/switch.ts";
 import { truncate } from "../../core/util.ts";
-import { checkSlug, deletePage, movePages, pageExists, readPage, writePage } from "../wiki/store.ts";
+import { checkSlug, deletePage, movePages, openPage, pageExists, readPage, writePage } from "../wiki/store.ts";
+import { spaceJobUser } from "../../kernel/identity/space-jobs.ts";
 
 /**
  * The owner's work state (docs/v2/context/work-state.md). Work goes on for days or weeks; the runs that
@@ -142,10 +143,10 @@ export function keepOwnerSection(before: string, after: string): string {
 
 // ------------------------------------------------------------------ reading it back
 
-/** The page, or null when there is none yet. */
+/** The page, or null when there is none yet, or its person keeps it 仅私下 and others hear this answer. */
 function pageOrNull(app: App, slug: string) {
   try {
-    return pageExists(app, WORK_STATE_SPACE, slug) ? readPage(app, WORK_STATE_SPACE, slug) : null;
+    return pageExists(app, WORK_STATE_SPACE, slug) ? openPage(app, spaceJobUser(app, WORK_STATE_SPACE)!, WORK_STATE_SPACE, slug) : null;
   } catch {
     return null;
   }

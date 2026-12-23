@@ -11,6 +11,7 @@ import { getItem } from "../../context/items/store.ts";
 import { designChanges, designDiff } from "./changes.ts";
 import { decideDesign, designRevisions, designSummary, getDesign, listDesigns, setConcernState, type Design } from "./store.ts";
 import { CONCERN_STATES } from "./types.ts";
+import { isHiddenPrivate } from "../../kernel/identity/visibility/private.ts";
 
 /**
  * Designs over HTTP (docs/v2/loops/coding/coding-plan.md §6.4): list and read them in the spaces the person may
@@ -45,7 +46,7 @@ export function registerDesignRoutes(server: FastifyInstance, app: App, who: (re
     const { designBodyAt } = await import("./store.ts");
     const body = designBodyAt(app, d, o.revision);
     const shown = { ...d, body };
-    const item = d.itemId ? one<{ id: string; title: string }>(app.db, "select id, title from items where id = ?", d.itemId) ?? null : null;
+    const item = d.itemId && !isHiddenPrivate(app, who(req), "item", d.itemId) ? one<{ id: string; title: string }>(app.db, "select id, title from items where id = ?", d.itemId) ?? null : null;
     const reqs = d.itemId
       ? all<{ id: string; title: string; kind: string }>(app.db, "select n.id, n.title, n.kind from item_materials m join req_nodes n on n.id = m.ref where m.kind = 'req' and n.status = 'active' and m.item_id = ? order by m.id", d.itemId)
       : [];
