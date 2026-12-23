@@ -3,7 +3,8 @@ import { z } from "zod";
 import type { App } from "../../../core/app.ts";
 import { q, who } from "../../http/request.ts";
 import { answerPreference, saveAnswerPreference } from "../answer/choose.ts";
-import { answerHistory, answerKinds, DEFAULT_TEMPLATE, deleteAnswer, listAnswers, readAnswer, saveAnswer } from "../answer/files.ts";
+import { listOutputs, tryCheck } from "../answer/check/outputs.ts";
+import { answerHistory, answerKinds, DEFAULT_TEMPLATE, deleteAnswer, draftAnswer, listAnswers, readAnswer, saveAnswer } from "../answer/files.ts";
 
 /**
  * 回答方式（docs/v2/kernel/answer-style.md 第 5 节）：两张清单登录就能看（各处下拉要用），改内容要能管 Agent；
@@ -14,6 +15,14 @@ export function registerAnswerRoutes(server: FastifyInstance, app: App) {
   server.get("/api/answers", async () => ({
     audiences: listAnswers(app, "audiences"), templates: listAnswers(app, "templates"), defaultAudience: app.config.answers.defaultAudience, defaultTemplate: DEFAULT_TEMPLATE,
   }));
+  // 输出检查（docs/v2/kernel/output-check.md）：有哪些途径，和拿一段文字试一份还没存的模板或“给谁看”。
+  server.get("/api/answers/outputs", async () => ({ outputs: listOutputs(app) }));
+  server.post("/api/answers/check", async req => {
+    const draft = z.record(z.string(), z.unknown()).optional();
+    const { text, template, audience } = q(z.strictObject({ text: z.string().trim().min(1).max(20_000), template: draft, audience: draft })
+      .refine(b => b.template || b.audience, "template 和 audience 至少给一份"), req.body);
+    return tryCheck(app, text, template && draftAnswer("templates", template), audience && draftAnswer("audiences", audience));
+  });
   server.get("/api/answers/:kind/:id", async req => { const { kind, id } = q(at, req.params); return readAnswer(app, kind, id); });
   server.put("/api/answers/:kind/:id", async req => {
     const { kind, id } = q(at, req.params);

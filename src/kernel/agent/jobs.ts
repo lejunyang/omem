@@ -32,6 +32,8 @@ import { retireRecordedSession } from "./session/session-cleanup.ts";
 import { takeGuestSession } from "./session/guest.ts";
 import { maybeSummarize, threadTurn } from "./session/sessions.ts";
 import { ruleAnswer } from "./answer/runs.ts";
+import { answerPick, checkAnswer } from "./answer/check/answer.ts";
+import { settleOutputs } from "./answer/check/calls.ts";
 import { readAgentSpec } from "./prompt/specs.ts";
 import { addMessage, getThread, handedReportAgent, threadMessages, updateThread, messagesById } from "./session/threads.ts";
 import { addRunEvent, getRun, registerRequeueHook, ResumeAfterAiLogin, runUser, registerHandler, setRunOutput, type RunContext } from "./run/runs.ts";
@@ -209,6 +211,11 @@ async function answerTurn(ctx: RunContext) {
     answer = await recheckAnswer(ctx, answer, async (prompt) => (await threadTurn(ctx, input.conversationId, msgs, input.userId ?? runUser(ctx.app, ctx.run.id), prompt, "conversation/recheck")).text);
     // A reply that says nothing (only what it is about to do, a bare “收到”, only ways out): back to it once (reply-check.ts).
     answer = await reviseHollow(ctx, answer, async (prompt) => (await threadTurn(ctx, input.conversationId, msgs, input.userId ?? runUser(ctx.app, ctx.run.id), prompt, "conversation/revise")).text);
+    // What it sent back for a correction and never sent again goes out first, then the answer is looked over the same way (answer/check/).
+    await settleOutputs(ctx);
+    const style = answerPick(ctx);
+    if (style) answer = await stageResult(ctx, "reply/style", "写法检查", () => checkAnswer(ctx, style, answer,
+      async (prompt, signal) => (await threadTurn({ ...ctx, signal }, input.conversationId, msgs, input.userId ?? runUser(ctx.app, ctx.run.id), prompt, "conversation/restyle")).text));
   }
   const pair = pairForRun(ctx.app, ctx.run.id);
   if (pair) answer = await finishPairAnswer(ctx, pair, answer);
@@ -410,7 +417,7 @@ async function runAgentTask(ctx: RunContext) {
   const scheduledScope = await checkScheduledTask(ctx);
   // 规则触发的（和它自己的唤醒）结论会给人看；run_agent 交办的报告是材料，写给交办它的助手。
   const answerStyle = rule ? ruleAnswer(ctx, spec) : undefined;
-  const go = (resume?: string, turnTask = fullTask, stageKey = "agent/task") => {
+  const go = (resume?: string, turnTask = fullTask, stageKey = "agent/task", signal = ctx.signal) => {
     let readScope = scheduledScope ? scheduledScope() : assistantScope?.readScope;
     if (ctx.run.input.resumeFromCard) {
       const prior = resumeFromRun && cardRunAccount(ctx.app, resumeFromRun);
@@ -448,7 +455,7 @@ async function runAgentTask(ctx: RunContext) {
       spaceId,
       task: turnTask,
       runId: ctx.run.id,
-      signal: ctx.signal,
+      signal,
       onEvent: (e) => ctx.event(e.type, e),
       ...(resume && guest),
       resumeSessionId: resume,
@@ -491,6 +498,12 @@ async function runAgentTask(ctx: RunContext) {
       const again = await go(session, prompt, "agent/revise").catch((e) => (session && !ctx.signal.aborted ? go(undefined, prompt, "agent/revise") : Promise.reject(e)));
       return replyOf(again).trim();
     });
+    // What it sent back for a correction and never sent again goes out first, then the answer itself is looked over
+    // (answer/check/): a rule's, or one the owner asked this agent for. A report to another agent is not read by people.
+    await settleOutputs(ctx);
+    const style = rule || (!ctx.run.parentId && !agentWorkId) ? answerPick(ctx) : null;
+    if (style) answer = await stageResult(ctx, "reply/style", "写法检查", () => checkAnswer(ctx, style, answer,
+      async (prompt, signal) => replyOf(await go(session, prompt, "agent/restyle", signal))));
   }
   // A line's next step the owner said 就这么做 to: done, its conclusion goes to the line and the owner (items/lines.ts).
   const lineNext = (ctx.run.input as { lineNext?: string }).lineNext;
