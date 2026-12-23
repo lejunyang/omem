@@ -67,9 +67,13 @@ it.skipIf(!support.ok)("脚本在真实的沙箱里跑完整张矩阵，不留�
   const real = mkdtempSync(join("/var/tmp", "gate-home-"));
   try {
     writeFileSync(join(real, ".gitconfig"), "[user]\n\tname = Conformance\n\temail = conformance@example.test\n");
-    keepForGate(join(real, ".omem"), []);
+    // A command some plugin declares, installed on this machine: run for real, with no plugin loaded.
+    const bin = join(real, "bin");
+    mkdirSync(bin);
+    writeFileSync(join(bin, "sample-cli"), '#!/bin/sh\nmkdir -p "$HOME/.sample-cache" && echo "sample-cli 1.0" > "$HOME/.sample-cache/version" && cat "$HOME/.sample-cache/version"\n', { mode: 0o755 });
+    keepForGate(join(real, ".omem"), [], ["sample-cli"]);
     const before = readdirSync(real).sort();
-    const r = spawnSync(process.execPath, ["scripts/sandbox-gate.ts", "--home", join(real, ".omem")], { encoding: "utf8", env: { ...process.env, HOME: real }, timeout: 170_000 });
+    const r = spawnSync(process.execPath, ["scripts/sandbox-gate.ts", "--home", join(real, ".omem")], { encoding: "utf8", env: { ...process.env, HOME: real, PATH: bin + ":" + process.env.PATH }, timeout: 170_000 });
     expect(r.status, r.stdout + r.stderr).toBe(0);
     expect(r.stdout).toMatch(/\d+ 项通过，没有新的失败/);
     expect(readdirSync(real).sort()).toEqual(before);

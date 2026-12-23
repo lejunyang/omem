@@ -148,8 +148,8 @@ export type ConformanceReport = {
  * the isolation checks fail on purpose), `fingerprint` and `notify`; the service uses `realConformanceDeps`.
  */
 export type ConformanceDeps = {
-  /** Opens one plan's sandbox for one launch (2: the launch after the first, for /tmp across launches). */
-  open: (app: App, plan: ConformancePlanId, scratch: ConformanceScratch, phase: 1 | 2) => Promise<ConformanceOpened | { skipped: string }>;
+  /** Opens one plan's sandbox for one launch (2: the launch after the first, for /tmp across launches). `commands`: the declared ones, where no plugin is loaded. */
+  open: (app: App, plan: ConformancePlanId, scratch: ConformanceScratch, phase: 1 | 2, commands?: string[]) => Promise<ConformanceOpened | { skipped: string }>;
   fingerprint?: (app: App) => Promise<string>;
   notify?: (app: App, failures: ConformanceFailure[], key: string) => void;
 };
@@ -287,7 +287,7 @@ function tellOwner(app: App, failures: ConformanceFailure[], key: string) {
 
 function saveReport(app: App, report: ConformanceReport) {
   const value = JSON.stringify(report);
-  keepForGate(app.home, failuresOf(report));
+  keepForGate(app.home, failuresOf(report), declaredCommands());
   withinTx(app.db, () => {
     if (!run(app.db, "update kv set value = ? where key = ?", value, KEY).changes) run(app.db, "insert into kv(key, value) values(?, ?)", KEY, value);
   });
@@ -557,8 +557,10 @@ function openAccount(app: App, scratch: ConformanceScratch, phase: 1 | 2): Confo
   });
 }
 
+const declaredCommands = () => [...new Set(credentialMethods().flatMap(m => m.provides.commands.map(c => c.name)))].filter(name => /^[\w.+-]+$/.test(name));
+
 /** A command on someone's login that omem runs apart from the run (credentials/process.ts launchLent), for a made-up declaration. */
-function openLent(app: App, scratch: ConformanceScratch, member: boolean): ConformanceOpened | { skipped: string } {
+function openLent(app: App, scratch: ConformanceScratch, member: boolean, commands = declaredCommands()): ConformanceOpened | { skipped: string } {
   return planResources(defer => {
     const rel = ".omem-conformance-state", other = ".omem-conformance-other";
     const command: CredentialCommand = { name: "omem-conformance-sample", state: member ? [rel] : [], stateFiles: [], install: [] };
@@ -576,7 +578,7 @@ function openLent(app: App, scratch: ConformanceScratch, member: boolean): Confo
       if (!own) return { skipped: "这台机器上没有本人沙箱的计划" };
       const path = commandEnv(true, gatePaths(app.home).guarded).PATH ?? "";
       const installed = (name: string) => path.split(":").some(dir => { try { accessSync(join(dir, name), constants.X_OK); return true; } catch { return false; } });
-      Object.assign(view, { logins: logins(homedir()), commands: [...new Set(credentialMethods().flatMap(m => m.provides.commands.map(c => c.name)))].filter(n => /^[\w.+-]+$/.test(n) && installed(n)).slice(0, 12) });
+      Object.assign(view, { logins: logins(homedir()), commands: commands.filter(installed).slice(0, 12) });
     }
     return { view, run: async (ids, ctx) => collect(await launchLent(probeContext(app, hostAccount(app).userId), { profile, own, command: process.execPath,
       args: [conformanceProbePath, "all", JSON.stringify(ids), JSON.stringify(ctx)], cwd: scratch.cwd, owner: !member })) };
@@ -663,13 +665,13 @@ function openBackend(app: App, profile: AgentProfile, scratch: ConformanceScratc
 }
 
 export const realConformanceDeps: ConformanceDeps = {
-  async open(app, plan, scratch, phase) {
+  async open(app, plan, scratch, phase, commands) {
     if (!sandboxSupport().ok) return { skipped: "这台机器不支持沙箱：" + (sandboxSupport().reason ?? "没有 bubblewrap") };
     if (plan === "own-rw") return openOwn(app, false, scratch, phase);
     if (plan === "own-ro") return openOwn(app, true, scratch, phase);
     if (plan === "account") return openAccount(app, scratch, phase);
     if (plan === "executor") return openExecutor(app, scratch);
-    if (plan === "lent" || plan === "lent-member") return openLent(app, scratch, plan === "lent-member");
+    if (plan === "lent" || plan === "lent-member") return openLent(app, scratch, plan === "lent-member", commands);
     if (plan === "guest") return openOwn(app, true, scratch, phase, true);
     const profile = conformanceBackends(app).find(p => `backend:${baseSource(p.source ?? p.id)}` === plan);
     return profile ? openBackend(app, profile, scratch, phase) : { skipped: "这个后端在这台机器上没有装" };
