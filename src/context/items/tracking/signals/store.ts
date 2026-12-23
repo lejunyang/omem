@@ -1,9 +1,9 @@
 import type { App } from "../../../../core/app.ts";
 import { all, run } from "../../../../core/db.ts";
-import { json } from "../../../../core/util.ts";
+import { json, sha256, stableJson } from "../../../../core/util.ts";
 import type { Person } from "../overview.ts";
 import { isSharedSpace } from "../../members/people.ts";
-import type { Tone } from "./schema.ts";
+import type { Standard, Standards, Tone } from "./schema.ts";
 
 /** 一件事项上现在有效的一条提醒，每轮由 round.ts 算好存进 `item_signals`；别处都从这里读，不再判断一遍。 */
 export type Signal = {
@@ -21,17 +21,35 @@ export type Signal = {
   since: string;
 };
 export const TEAM = "team:";
+/** 存着的比给人看的多两样，复盘用（../effects/）：第一次看到它是什么时候（插件给的 `since` 可以更早），团队标准当时的写法。 */
+export type KeptSignal = Signal & { seen: string; rule?: string };
+export const ruleOf = (s: Pick<Standard, "when" | "ask">) => sha256(stableJson([s.when, s.ask])).slice(0, 16);
+/** 现在还在给这一条：插件的没关掉，团队的标准还在，而且没改过。 */
+export const stillGiven = ({ own, off }: Standards) => ({ key, rule }: Pick<KeptSignal, "key" | "rule">) => (key.startsWith(TEAM) ? own.some(s => TEAM + s.id === key && ruleOf(s) === rule) : !off.includes(key));
+/** 已经没有了的一条。`off`：关掉了、去掉了或者改过标准才没有的，不是那件事解决了。 */
+export type PastSignal = Pick<KeptSignal, "key" | "object" | "name" | "source" | "since" | "seen" | "rule"> & { until: string; off?: true };
+/** 留多久，比复盘能选的最长一段（半年）多一点。 */
+const PAST_MS = 200 * 86_400_000;
+/** 刚没有的几条接到以前的后面。 */
+export const endSignals = (past: PastSignal[], gone: KeptSignal[], at: string, given: (s: KeptSignal) => boolean): PastSignal[] => [
+  ...past.filter(p => Date.parse(at) - Date.parse(p.until) < PAST_MS),
+  ...gone.map(s => ({ key: s.key, object: s.object, name: s.name, source: s.source, since: s.since, seen: s.seen, ...(s.rule ? { rule: s.rule } : {}), until: at, ...(given(s) ? {} : { off: true as const }) })),
+];
 export const sameSignal = (a: Pick<Signal, "key" | "object">, b: Pick<Signal, "key" | "object">) => a.key === b.key && a.object === b.object;
 
 /** 一句话标准上次的回答：凭什么事实、什么时候问的；`failedAt` 是上次没问成的时间。 */
 export type Judged = { facts?: string; at?: string; failedAt?: string; answers: Record<string, { ask: string; yes: boolean; sure: number }> };
 type Row = { item_id: string; signals: string; judged: string };
-export type Stored = { signals: Signal[]; judged: Judged };
+/** `past` 和 `judged` 存在同一列里。 */
+export type Stored = { signals: KeptSignal[]; judged: Judged; past: PastSignal[] };
 export const storedSignals = (app: App, spaceId: string) => new Map(all<Row>(app.db, "select s.item_id,s.signals,s.judged from item_signals s join items i on i.id=s.item_id where i.space_id=?", spaceId)
-  .map(r => [r.item_id, { signals: json<Signal[]>(r.signals, []), judged: json<Judged>(r.judged, { answers: {} }) }] as const));
-export const NOTHING: Stored = { signals: [], judged: { answers: {} } };
-export function saveSignals(app: App, itemId: string, { signals, judged }: Stored, at: string) {
-  const row = [JSON.stringify(signals), JSON.stringify(judged), at, itemId];
+  .map(r => {
+    const { past = [], ...judged } = json<Judged & { past?: PastSignal[] }>(r.judged, { answers: {} });
+    return [r.item_id, { signals: json<KeptSignal[]>(r.signals, []), judged, past }] as const;
+  }));
+export const NOTHING: Stored = { signals: [], judged: { answers: {} }, past: [] };
+export function saveSignals(app: App, itemId: string, { signals, judged, past }: Stored, at: string) {
+  const row = [JSON.stringify(signals), JSON.stringify({ ...judged, past }), at, itemId];
   if (!run(app.db, "update item_signals set signals=?,judged=?,updated_at=? where item_id=?", ...row).changes)
     run(app.db, "insert into item_signals(signals,judged,updated_at,item_id) values(?,?,?,?)", ...row);
 }
@@ -54,7 +72,7 @@ export function signalViewer(app: App, spaceId: string, reader: string | null) {
   const stored = storedSignals(app, spaceId), stale = staleSince(app, spaceId), canDispute = isSharedSpace(app, spaceId);
   const said = new Set(reader && canDispute ? all<{ item_id: string; signal: string; at: string }>(app.db, "select item_id,signal,max(at) at from signal_feedback where space_id=? and user_id=? group by item_id,signal", spaceId, reader)
     .flatMap(f => (stored.get(f.item_id)?.signals ?? []).filter(s => s.key === f.signal && s.since <= f.at).map(s => `${f.item_id} ${s.key}`)) : []);
-  return (itemId: string, open: boolean): SignalView[] => (stored.get(itemId)?.signals ?? []).map(s => ({
+  return (itemId: string, open: boolean): SignalView[] => (stored.get(itemId)?.signals ?? []).map(({ seen: _seen, rule: _rule, ...s }) => ({
     ...s, ...(open ? {} : { detail: null, people: [], evidence: [], object: null }), asOf: stale.get(itemId) ?? null, canDispute, disputed: said.has(`${itemId} ${s.key}`),
   }));
 }

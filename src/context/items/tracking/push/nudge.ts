@@ -30,6 +30,9 @@ import type { ObjectLine, OverviewRow } from "../overview.ts";
  * （members/team-line-ask.ts）是第四种，由巡检拿出要问谁，从同一处（members/ask-people.ts）问，这里只接它要给人看的。
  */
 const TONE = { danger: 0, warn: 1, info: 2 };
+/** 一条推进问的那几条提醒，写在它的 `key` 里；`asksAbout` 是反过来看问没问到这一条。 */
+const signalsKey = (list: Pick<Signal, "key" | "since">[]) => `signal:${list.map(s => `${s.key}@${s.since}`).sort().join(",")}`;
+export const asksAbout = (key: string, s: Pick<Signal, "key" | "since">) => key.startsWith("signal:") && key.slice("signal:".length).split(",").includes(`${s.key}@${s.since}`);
 /** 没处找的一件：没有群、他不在群里、单子上的人还没对应到成员。 */
 export type Stuck = { itemId: string; who: string; why: string };
 type Due = Wanted & { /** 要说清来龙去脉的事实；空的用模板就够。 */ story: string[] };
@@ -91,7 +94,7 @@ export function wantedIn(app: App, spaceId: string, at: Date): { due: Due[]; stu
     }
     for (const [userId, list] of bySignal) {
       const names = list.map(s => `「${s.label}」`).join(""), now = [f.stages && `现在在${f.stages}`, dates].filter(Boolean).join("，");
-      add(userId, 2 + Math.min(...list.map(s => TONE[s.tone])), `signal:${list.map(s => `${s.key}@${s.since}`).sort().join(",")}`, `《${title}》${now ? `${now}，` : ""}有提醒${names}。现在怎么样了，还差什么？`,
+      add(userId, 2 + Math.min(...list.map(s => TONE[s.tone])), signalsKey(list), `《${title}》${now ? `${now}，` : ""}有提醒${names}。现在怎么样了，还差什么？`,
         notes.length ? [`需求《${title}》有提醒${names}`, now, ...notes].filter(Boolean) : []);
     }
   }
