@@ -424,13 +424,15 @@ export function nudgePlugin(app: App, conversationId: string | null) {
  * A question still waiting, shown again where it was shown. The answer path and old button
  * indices stay the same; a host handler can append one choice it understands.
  */
-export async function reviseAsk(app: App, id: string, question: string, addOption?: AskOption, stageCard?: Ask["stageCard"], stageAction?: string): Promise<Ask> {
+export async function reviseAsk(app: App, id: string, question: string, addOption?: AskOption, stageCard?: Ask["stageCard"], stageAction?: string, form?: { options: AskOption[]; ui: AskUi; context: Record<string, unknown> }): Promise<Ask> {
   const before = getAsk(app, id);
   if (before.status !== "pending") throw new HttpError(409, "这个提问已经结束了");
   if (addOption && before.options.length < 6 && !before.options.some(o => o.label === addOption.label))
     run(app.db, "update asks set question=?,options=? where id=?", question, JSON.stringify([...before.options, addOption]), id);
   else run(app.db, "update asks set question=? where id=?", question, id);
   if (stageCard) run(app.db, "update asks set context=json_patch(context,json(?)) where id=?", JSON.stringify({ stageCard, ...(stageAction ? { action: stageAction } : {}) }), id);
+  // The whole card replaced (one more thing asked on it): its buttons and fields, and what its handler reads.
+  if (form) run(app.db, "update asks set options=?,ui=?,context=? where id=?", JSON.stringify(form.options), JSON.stringify(form.ui), JSON.stringify({ ...JSON.parse(askRow(app, id).context ?? "{}"), ...form.context }), id);
   const ask = getAsk(app, id);
   app.emit({ type: "ask", id, status: ask.status, conversationId: ask.conversationId });
   for (const s of sinks) await s.revised?.(app, ask).catch(() => {});

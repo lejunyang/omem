@@ -14,7 +14,7 @@ import UiSelect from "../../../ui/UiSelect.vue";
  * YAML says in ways these pickers do not cover stays as it is (`保持定义里写的`).
  */
 /** `unavailable`: this stage's job or signal the server found no plugin offering now (`POST /api/flows/validate`). */
-const props = defineProps<{ raw: string; stage: RawStage; hooks: FlowHooks; names: PluginNames; unavailable?: UnavailableReference[]; disabled?: boolean; problem?: string; /** 不是主人在改：插件执行的要主人批准。 */ ownerOnly?: boolean; /** 团队的级别清单。 */ levels?: { id: string; label: string }[] }>();
+const props = defineProps<{ raw: string; stage: RawStage; hooks: FlowHooks; names: PluginNames; unavailable?: UnavailableReference[]; disabled?: boolean; problem?: string; /** 不是主人在改：插件执行的要主人批准。 */ ownerOnly?: boolean; /** 事项主人怎么称呼，团队流程里是“事项主人”。 */ you?: string; /** 团队的级别清单。 */ levels?: { id: string; label: string }[] }>();
 /** 哪几级才有这一段；清单里已经没有的编号照样列出来，去掉就回不来了。 */
 const tiers = computed(() => (Array.isArray(props.stage.tiers) ? props.stage.tiers.map(String) : []));
 const tierOptions = computed(() => [...(props.levels ?? []).map((l) => ({ value: l.id, label: l.label })), ...tiers.value.filter((t) => !props.levels?.some((l) => l.id === t)).map((t) => ({ value: t, label: t, hint: "级别清单里没有" }))]);
@@ -29,8 +29,8 @@ const signal = computed<HookOption | null>(() => (done.value.kind === "signal" ?
 const gitSignal = computed(() => done.value.kind === "signal" && !pluginOf(done.value.id));
 const minutes = computed(() => props.stage.budget?.minutes ?? null);
 
-const carriers = computed(() => carrierOptions(props.hooks.runners, carrier.value, props.names));
-const dones = computed(() => doneOptions(props.hooks.signals, done.value, signalAllowed(carrier.value), props.names));
+const carriers = computed(() => carrierOptions(props.hooks.runners, carrier.value, props.names, props.you));
+const dones = computed(() => doneOptions(props.hooks.signals, done.value, signalAllowed(carrier.value), props.names, props.you));
 
 function pickCarrier(v: string) {
   if (v === carrierValue(carrier.value)) return;
