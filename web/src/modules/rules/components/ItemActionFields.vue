@@ -25,7 +25,7 @@ onMounted(() => { if (action.value.type === "start-flow") void load(); });
   <template v-if="action.type === 'create-item'">
     <div class="row wrap">
       <input v-model="action.title" class="input sm grow" maxlength="200" placeholder="事项标题，不填就用触发的标题" aria-label="事项标题" @input="emit('change')" />
-      <input :value="action.owner ?? ''" class="input sm" placeholder="归谁，不填归主人" aria-label="事项归谁" @input="e => set({ owner: (e.target as HTMLInputElement).value.trim() || undefined })" />
+      <input :value="action.owner ?? ''" class="input sm who" placeholder="归谁，不填归主人" aria-label="事项归谁" @input="e => set({ owner: (e.target as HTMLInputElement).value.trim() || undefined })" />
     </div>
     <small class="muted">直接建，不经过模型。事项归这条规则的空间，没选空间就归触发它的那个空间；说明里写上触发的内容。归谁写 omem 里的名字。</small>
   </template>
@@ -37,5 +37,6 @@ onMounted(() => { if (action.value.type === "start-flow") void load(); });
 </template>
 
 <style scoped>
-.grow { flex: 1 1 220px; min-width: 0; }
+.grow { flex: 1 1 260px; min-width: 0; width: auto; }
+.who { flex: 0 1 200px; min-width: 0; width: auto; }
 </style>

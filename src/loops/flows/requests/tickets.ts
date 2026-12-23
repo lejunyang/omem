@@ -9,7 +9,7 @@ import type { RunContext } from "../../../kernel/runs/handlers.ts";
 import { audit, can } from "../../../kernel/identity/permissions.ts";
 import { extensions } from "../../../kernel/modules/extension-points.ts";
 import { nodeId } from "../../../kernel/peers/peers.ts";
-import { callCreate, creatable, findMade, loginGap, ticketKey, type Creatable, type Made } from "../plugins/object-create.ts";
+import { callCreate, creatable, findMade, loginGap, needLogin, ticketKey, type Creatable, type LoginGap, type Made } from "../plugins/object-create.ts";
 import { objectId, objectRow, readMade } from "../plugins/objects.ts";
 import { itemFlow, itemStages } from "../store.ts";
 import { changedFields, draftTicket, factsOf, readTicket, ticketFields, ticketLines, waitsText, type Draft, type Ticket } from "./draft.ts";
@@ -112,11 +112,11 @@ async function makeTicket(app: App, runId: string, itemId: string, kind: string)
   if (draft.waits.length) return;
   const who = { userId: r.user_id, spaceId: item.spaceId, runId }, key = ticketKey(itemId, kind), broken = r.state === "calling";
   const say = (text: string, ok = true) => addRunEvent(app, runId, "status", { text, write: { plugin: def.plugin, tool: def.create.tool, ok } });
-  const ask = (why: string) => { askTicket(app, item, def, r.user_id, draft, why); tell(app, itemId, r.ask_id); };
+  const ask = (why: string, gap?: LoginGap) => { askTicket(app, item, def, r.user_id, draft, why, gap); tell(app, itemId, r.ask_id); };
   // 他离开了这个空间，当初点的头就不算了：换事项主人定，用他自己的登录。
   if (!can(app, r.user_id, "space.read", item.spaceId)) return void askTicket(app, item, def, item.userId, draft, `${nameForOthers(app, r.user_id)}同意过建，但已经不在这个空间里了`);
   const gap = await loginGap(app, def, r.user_id);
-  if (gap) return ask(gap.text);
+  if (gap) return ask(gap.text, gap);
   const changed = changedFields(def, draft, agreed);
   if (changed.length) return ask(`这件需求后来改过，${changed.map((f) => `「${f.label}」`).join("、")}和你同意的时候不一样了`);
   const lost = `上一次建${def.label}断在了半路，不能确定建成没有。先到系统里看一眼：已经有了就把链接挂到事项上，确定没有再点“${YES}”`;
@@ -162,15 +162,14 @@ async function adopt(app: App, item: Item, def: Creatable, r: Row, made: Made, r
 
 // ------------------------------------------------------------------ 问
 
-const spare = (app: App, item: Item) => ({ text: "看这件事", url: webLink(app, `#/items/${encodeURIComponent(item.id)}`) });
 /** 没同意过的、字段变了的、没建成的：问要用谁的登录建的那个人，字段都能在卡上改。同一张单子只留一张卡。 */
-export function askTicket(app: App, item: Item, def: Creatable, userId: string, draft: Draft, why: string): Ask {
+export function askTicket(app: App, item: Item, def: Creatable, userId: string, draft: Draft, why: string, gap?: LoginGap): Ask {
   const facts = factsOf(app, item), old = ticketRow(app, item.id, def.kind);
   const { kind, values, own } = draft;
   const ask = createAsk(app, {
     runId: null, conversationId: null, userId, allowText: false,
-    question: `要为「${item.title}」建一张${def.label}吗？\n\n${why}。\n\n${ticketLines(app, def, draft, facts).join("\n")}\n\n点“${YES}”就用你自己的登录建，只建这一张。`,
-    ui: { head: { title: `建${def.label}`, subtitle: item.title }, links: [spare(app, item)], submitLabel: "确定",
+    question: `要为「${item.title}」建一张${def.label}吗？\n\n${why.replace(/[。.]$/, "")}。\n\n${ticketLines(app, def, draft, facts).join("\n")}\n\n点“${YES}”就用你自己的登录建，只建这一张。`,
+    ui: { head: { title: `建${def.label}`, subtitle: item.title }, links: [...(gap?.link ? [gap.link] : []), { text: "看这件事", url: webLink(app, `#/items/${encodeURIComponent(item.id)}`) }], submitLabel: "确定",
       fields: [...ticketFields(def, draft, "f_", true), { id: "decide", type: "choice", label: "建不建", required: true, options: [YES, NO], default: YES }] },
     context: { handler: ASK, itemId: item.id, kind, values, own },
   });
@@ -202,7 +201,7 @@ registerAskHandler(ASK, async (app, ask, ctx) => {
   if (isClosed(item.status)) throw new HttpError(409, "这件事已经结束了");
   if (ticketRow(app, item.id, def.kind)?.ask_id !== ask.id) throw new HttpError(409, "这张卡已经换了新的");
   const gap = yes ? await loginGap(app, def, ask.userId) : null;
-  if (gap) throw new HttpError(409, gap.text);
+  if (gap) throw needLogin(gap);
 });
 
 /**
