@@ -21,7 +21,7 @@ export type CombineMode = "any" | "all" | "score";
 /** 多选一方案的合法：主问题先按门槛选定，加的题只能往 `order` 后面（更谨慎的）抬；门槛和顺序由场景定，这里改不了。 */
 export type PlanCombine = { mode: CombineMode; threshold: number } | { mode: "choice"; threshold: number; order: string[] };
 export type PlanLayer = {
-  id: string; scope: "global" | "chat" | "member"; scope_id: string; patch: PlanPatch;
+  id: string; scope: "global" | "space" | "chat" | "member"; scope_id: string; patch: PlanPatch;
   by: "agent" | "user" | "proposal"; by_user: string; reason: string; created_at: string; replaces: string | null;
 };
 /** `context` 里的 null 是整块都给、不截（巡检预查沿用原预筛的几项）。 */
@@ -44,7 +44,7 @@ export type Transition = { from: string; to: string; count: number };
 export type Replay =
   | { recomputed: number; unavailable: number; more: number; less: number; missed: number; missedGroups: string[]; transitions?: undefined }
   | { recomputed: number; unavailable: number; transitions: Transition[]; more?: undefined; less?: undefined; missed?: undefined; missedGroups?: undefined };
-export type Scope = "global" | "chat" | "mine";
+export type Scope = "global" | "chat" | "mine" | "space";
 
 /**
  * 有判断方案的任务。没有接口列出它们（服务端的扩展点 `decisionPlan` 带 `label`，但不对外），所以写死这四项，
@@ -65,6 +65,8 @@ export type PlanTask = {
   example: string;
   /** 只有本人的全局一层：不能按群改，成员看不到（`notify-known`）。 */
   globalOnly?: boolean;
+  /** 不按群分，按空间分：空间管理者给自己空间加题。加的题只会把东西留下，没有合起来算和回放。 */
+  spaces?: boolean;
   /** 多选一的主问题：各选项的名字，按从不管到最谨慎的顺序（服务端的 `combine.order`）。 */
   choices?: Record<string, string>;
 };
@@ -87,6 +89,10 @@ export const PLAN_TASKS: PlanTask[] = [
   {
     value: "notify-known", label: "你已经知道", line: "后台要发给你的通知，你是不是已经知道了（知道就不发）", act: "不发", unit: "条", more: "少发", less: "多发",
     context: {}, capped: false, chatNote: "", example: "本人是不是已经在群里说过这条通知的结论？", globalOnly: true,
+  },
+  {
+    value: "doc-homing", label: "文档归队", line: "成员的飞书文档现在该不该归到团队空间", act: "归队", unit: "篇", more: "", less: "",
+    context: {}, capped: false, chatNote: "", example: "这篇里有没有还没对外公布的报价？", spaces: true,
   },
 ];
 export const planTask = (task: unknown) => PLAN_TASKS.find((t) => t.value === task) ?? PLAN_TASKS[0];
@@ -114,7 +120,7 @@ export const contextLabel = (task: string, key: string) => planTask(task).contex
 export const BY_LABEL: Record<PlanLayer["by"], string> = { agent: "对话", proposal: "提议", user: "页面" };
 
 const layerOf = (scope: Scope): PlanLayer["scope"] => (scope === "mine" ? "member" : scope);
-export const SCOPE_WORD: Record<PlanLayer["scope"], string> = { global: "全局", chat: "这个群", member: "你自己" };
+export const SCOPE_WORD: Record<PlanLayer["scope"], string> = { global: "全局", space: "这个空间", chat: "这个群", member: "你自己" };
 
 /**
  * 一道题从哪来：最上面一层里加它的那一层；都没加就是内置的。成员只拿到自己那一层，
@@ -122,12 +128,12 @@ export const SCOPE_WORD: Record<PlanLayer["scope"], string> = { global: "全局"
  */
 export function originOf(id: string, layers: PlanLayer[], owner = true): { text: string; scope: PlanLayer["scope"] | null } {
   for (const l of [...layers].reverse()) {
-    if (l.patch.add?.some((q) => q.id === id)) return { text: l.scope === "global" ? (owner ? "你设的全局" : "全局加的") : l.scope === "chat" ? "这个群加的" : "你自己加的", scope: l.scope };
+    if (l.patch.add?.some((q) => q.id === id)) return { text: l.scope === "global" ? (owner ? "你设的全局" : "全局加的") : l.scope === "chat" ? "这个群加的" : l.scope === "space" ? "这个空间加的" : "你自己加的", scope: l.scope };
   }
   return { text: owner ? "内置" : "共用", scope: null };
 }
 export const editedIn = (id: string, layers: PlanLayer[]) => layers.filter((l) => l.patch.edit?.some((e) => e.id === id)).map((l) => l.scope);
-export const DISABLED_IN: Record<PlanLayer["scope"], string> = { global: "全局停用的", chat: "这个群停用的", member: "你自己停用的" };
+export const DISABLED_IN: Record<PlanLayer["scope"], string> = { global: "全局停用的", space: "这个空间停用的", chat: "这个群停用的", member: "你自己停用的" };
 
 // ---------------------------------------------------------------- the draft
 /** `options` 只有多选一的主问题有；`atLeast` 只有多选一方案里加的是非题有。 */
@@ -212,7 +218,7 @@ export function patchFrom(view: PlanView, scope: Scope, d: Draft): { patch: Plan
   if (d.enable.length) patch.enable = [...d.enable];
   if (scope !== "mine") {
     // 多选一方案的门槛和顺序由场景定，服务端不收 combine。
-    if (!choice && d.mode !== "choice") {
+    if (scope !== "space" && !choice && d.mode !== "choice") {
       const t = Number(d.threshold);
       if (!Number.isFinite(t) || d.threshold.trim() === "") return { patch, error: "门槛要是数字" };
       const combine: PlanPatch["combine"] = {};
@@ -221,7 +227,7 @@ export function patchFrom(view: PlanView, scope: Scope, d: Draft): { patch: Plan
       if (Object.keys(combine).length) patch.combine = combine;
     }
     const context: Record<string, number> = {};
-    for (const [k, raw] of Object.entries(d.context)) {
+    for (const [k, raw] of Object.entries(scope === "space" ? {} : d.context)) {
       const n = Number(raw);
       if (raw.trim() === "" || !Number.isInteger(n) || n < 0) return { patch, error: `「${contextLabel(view.plan.task, k)}」要填 0 或正整数` };
       if (n !== view.plan.context[k]) context[k] = n;
