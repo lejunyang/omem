@@ -104,7 +104,7 @@ function explained(login: GitLogin, r: PersonGitResult, push: boolean): GitResul
   const said = (r.stderr || r.stdout).trim(), on = `「${login.name}」（${login.host}）`;
   const why = r.reason === "expired" || r.reason === "unauthenticated" ? `你的 Git 登录${on}过期了，到账号页重新登录${push ? "，再点一次就能推" : ""}`
     : r.reason === "denied" ? `${login.host} 拒绝了：你的账号没有这个仓库的${push ? "写" : "读"}权限${r.applyUrl ? `，可以到 ${r.applyUrl} 申请` : ""}`
-      : r.notice;
+      : r.why;
   return { ...r, stderr: [why, said].filter(Boolean).join("\n") };
 }
 
