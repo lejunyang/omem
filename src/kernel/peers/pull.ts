@@ -12,6 +12,7 @@ import { dirname, join, relative } from "node:path";
 import type { DatabaseSync } from "node:sqlite";
 import { dropBlockedMessages } from "../base/message-origins.ts";
 import { materialBlock } from "../identity/capture/blocks.ts";
+import { registeredExtensions } from "../modules/extension-points.ts";
 import { reindexMemory } from "../../context/memory/store.ts";
 import { reindexReq } from "../../context/items/work/requirements.ts";
 import { reindexSource } from "../../context/sources/store.ts";
@@ -19,10 +20,10 @@ import { refTables } from "../../context/sources/links/duplicates.ts";
 import { catalogChanged } from "../../context/sources/catalog.ts";
 import { syncWiki } from "../../context/wiki/store.ts";
 import { App } from "../../core/app.ts";
-import { all, one, openDb, run, tx, sqliteRun, sqliteExec, requireSqlite } from "../../core/db.ts";
+import { all, one, openDb, run, tx, sqliteRun, sqliteExec, requireSqlite, type Db } from "../../core/db.ts";
 import { commitLibrary, git } from "../../core/git.ts";
 import { listSpaces } from "../../core/spaces.ts";
-import { columns, copyForMerge, mergeEntryRevocations, pauseImportedLongTasks, prepareData, pullTables, RANGE_COLUMNS, rewriteLibrary, type Row } from "./pull-data.ts";
+import { columns, copyForMerge, dropSyncTriggers, mergeEntryRevocations, pauseImportedLongTasks, prepareData, pullTables, RANGE_COLUMNS, rewriteLibrary, type Row } from "./pull-data.ts";
 import { installRepositories, readManifest, registerPulledRepositories, relocate } from "./pull-repos.ts";
 import { now, sha256 } from "../../core/util.ts";
 import { PULL_PARTS, type Fetched, type PullPart } from "./pull-transfer.ts";
@@ -32,6 +33,26 @@ export { fetchRemote, fetchPeer, snapshotStream, filesStream, parseParts, PULL_P
  * Device credentials, capture cursors, process sessions and search projections remain local.
  * Portable row identities distinguish integer primary keys allocated independently on two machines. */
 export type PullOptions = { overwrite?: boolean; remoteHome?: string; dryRun?: boolean; log?: (s: string) => void };
+/** The other side's data on its way in: a private copy, to be changed freely (what is changed is no newer for it). */
+export type Incoming = { db: Db; dir: string; libraryDir: string; filesDir: string };
+/** What was deleted on purpose, between devices (context/erasure/devices.ts). */
+export type PeerErasure = {
+  /**
+   * Before anything is merged: deletions made or taken back there are carried out here, and what comes is cleaned of
+   * those made here. `library`: right before the pages are merged, false to leave them out this time; `merged`: after.
+   */
+  incoming(app: App, from: Incoming): { library(): boolean; merged(): void };
+  /** All of this device's data was replaced: what had been deleted in it (`old`) is deleted in what came. */
+  replaced(app: App, old: Db): void;
+  /** Goes on with what takes time (records, files, wiping what is due). */
+  finish(app: App): Promise<void>;
+};
+declare module "../modules/extension-points.ts" {
+  interface ExtensionPoints { peerErasure: PeerErasure }
+}
+const erasures = () => registeredExtensions("peerErasure").map((r) => r.handler);
+/** After a merge, by whoever waits for it: a backup's directory has no service of its own to go on with the deletions. */
+export const finishErasures = async (app: App) => { for (const e of erasures()) await e.finish(app); };
 export type MergeReport = Record<string, { added: number; updated: number; kept: number }> & { wiki?: { merged: boolean; conflicts: string[] } };
 
 /** Incoming Git data supplies objects and history, never commands from its config or hooks. */
@@ -116,8 +137,6 @@ export function overwriteLocal(home: string, fetched: Fetched | string) {
   // whose files are in this device's data directory (src/remote), and this device's bot's document subscriptions, and platform watches (they sync with this device's tokens).
   const deviceTables = ["incidents", "model_sends", "injection_renders", "api_tokens", "kv", "lark_cursors", "lark_meetings", "lark_meeting_lines", "shares", "session_cleanup", "remote_recordings", "lark_doc_subscriptions", "platform_watches", "flow_signals", "item_follow_cursors", "git_commit_cursors", "plugin_events", "plugin_deliveries", "plugin_subscriptions", "credential_kinds", "credential_holds", "credential_onboarding", "credential_access", "credential_run_grants", "outlet_deliveries"];
   deviceTables.push("plugin_hook_deliveries", "decision_plan_layers");
-  // What was deleted here on purpose is not collected again, whatever the copy it is replaced by.
-  deviceTables.push("capture_blocks");
   // What omem learned from failed commands (agents/command-learning.ts): about this device's plugins, logins and repositories.
   deviceTables.push("command_trouble_reports", "learned_command_troubles", "command_trouble_proposals", "operation_facts");
   // Sandbox mount grants name paths on this machine's filesystem, so they stay with the device like the learned troubles.
@@ -214,6 +233,8 @@ export function overwriteLocal(home: string, fetched: Fetched | string) {
       const after = resolveSettings(fields, readSettingsRecord(app, manifest.id, OWNER));
       changedTelemetryDestination(app, manifest.id, manifest.name, declared, OWNER, before, after);
     }
+    // What was deleted here on purpose stays deleted, whatever the copy it is replaced by.
+    if (old) for (const e of erasures()) e.replaced(app, old);
   } finally { old?.close(); app.db.close(); }
   return backup;
 }
@@ -265,6 +286,12 @@ export function mergeLibrary(app: App, fetched: Fetched | string, opts: { dryRun
   const tally = (name: string) => (report[name] ??= { added: 0, updated: 0, kept: 0 });
   const db = app.db;
   const protectedRuns = all<{ id: string }>(db, "select id from runs where status in ('queued','running')").map((r) => r.id);
+  const deletions = [] as ReturnType<PeerErasure["incoming"]>[];
+  if (!opts.dryRun) {
+    const theirs = openDb(databasePath);
+    dropSyncTriggers(theirs);
+    try { for (const e of erasures()) deletions.push(e.incoming(app, { db: theirs, dir, libraryDir: lib, filesDir: files })); } finally { theirs.close(); }
+  }
   // Attachments first: they are named by their content, so they are right whatever happens next, and
   // a later step that fails does not send tens of thousands of them over the network again.
   if (!opts.dryRun && existsSync(files)) {
@@ -411,7 +438,11 @@ export function mergeLibrary(app: App, fetched: Fetched | string, opts: { dryRun
     for (const { manifest, declared, before } of destinations)
       changedTelemetryDestination(app, manifest.id, manifest.name, declared, OWNER, before, pluginSettings(app, manifest.id, manifest.settings, OWNER));
     rewriteLibrary(lib, prepared, paths);
-    report.wiki = mergeWikiFiles(app, lib, log, !!opts.preferRemote);
+    const pages = deletions.map((d) => d.library()).every(Boolean);
+    if (!pages) log("知识库这次没有合并：对方的页面里有刚删掉的内容，等这次删除擦掉或撤回以后再合并。");
+    report.wiki = pages ? mergeWikiFiles(app, lib, log, !!opts.preferRemote) : { merged: false, conflicts: [] };
+    for (const d of deletions) d.merged();
+    commitLibrary(app.libraryDir, "pull: apply deletions");
     for (const s of listSpaces(app)) syncWiki(app, s.id);
     // Sources and knowledge-base nodes came in around upsertSource: the cached trees are built again.
     catalogChanged(app, undefined, undefined, "拉取");

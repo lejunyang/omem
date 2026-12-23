@@ -1,3 +1,5 @@
+import { asSaidTo } from "../messages/covered.ts";
+import { hostAccount } from "../../../../kernel/identity/space-jobs.ts";
 import type { App } from "../../../../core/app.ts";
 import { one } from "../../../../core/db.ts";
 import { truncate } from "../../../../core/util.ts";
@@ -8,7 +10,7 @@ import { readableQuote } from "../identity/open-id.ts";
 import { buildCard, cardText, type CardBlock, type Target } from "../messages/lark-send.ts";
 
 type Reply = {
-  sender_name: string | null; content: string | null; position: number | null; thread_id: string | null;
+  message_id: string; sender_name: string | null; content: string; position: number | null; thread_id: string | null;
   source_id: string | null; title: string | null;
 };
 
@@ -24,11 +26,11 @@ export function draftReplyCard(app: App, draft: {
   const blocks: CardBlock[] = [];
   if (chat) {
     const row = target.replyTo ? one<Reply>(app.db,
-      `select m.sender_name, m.content, m.position, m.thread_id, m.source_id, s.title
+      `select m.message_id, m.sender_name, m.content, m.position, m.thread_id, m.source_id, s.title
        from lark_messages m left join sources s on s.id = m.source_id and s.deleted_at is null
        where m.message_id = ? and m.chat_id = ?`, target.replyTo, chat) : undefined;
     // A member approving a draft must not see an excerpt from someone else's private capture.
-    const reply = row && (!member || (row.source_id && row.title && sourceVisible(app, member, row.source_id) === true)) ? row : undefined;
+    const reply = row && (!member || (row.source_id && row.title && sourceVisible(app, member, row.source_id) === true)) ? asSaidTo(app, member ?? hostAccount(app).userId, [row])[0] : undefined;
     const name = member ? reply?.title : chatName(app, chat);
     const title = name && name !== chat ? label(name) : "";
     const open = reply?.position != null ? "查看原消息" : reply?.thread_id ? "查看话题" : "打开会话";

@@ -7,7 +7,9 @@ import { overrideFeatures } from "../../../identity/features.ts";
 import { loginProvider } from "../../../identity/connections/providers.ts";
 import { markShareable } from "../../../identity/connections/shareable-providers.ts";
 import { pluginConnection } from "../../../identity/connections/connections.ts";
-import { deleteSource, findSourceByUri, upsertSource } from "../../../../context/sources/store.ts";
+import { deleteSource, findSourceByUri } from "../../../../context/sources/store.ts";
+import { materialIntake } from "../../../identity/capture/arriving.ts";
+import { LeftOut } from "../../../identity/capture/rules.ts";
 import type { PlatformDoc, PlatformReader, PlatformWatch, PluginPlatform } from "../types.ts";
 
 /**
@@ -51,18 +53,18 @@ export const platformName = (provider: string) => provider.replace(/^connect-/, 
 export const sourceUri = (provider: string, kind: string, id: string) => `${platformName(provider)}:${kind}/${id}`;
 
 /** Keep what a reader gave as a source in a space this person may write. */
-export function savePlatformDoc(app: App, input: { userId: string; spaceId: string; provider: string; kind: string; id: string; doc: PlatformDoc }) {
+export async function savePlatformDoc(app: App, input: { userId: string; spaceId: string; provider: string; kind: string; id: string; doc: PlatformDoc }) {
   if (!canWrite(app, input.userId, input.spaceId)) throw new HttpError(403, `无权写空间 ${input.spaceId}`);
   if (!input.doc.text.trim()) throw new HttpError(400, `${input.doc.title || input.id} 没有正文`);
   const uri = sourceUri(input.provider, input.kind, input.id);
-  const r = upsertSource(app, {
+  const r = await materialIntake().bringIn(app, {
     spaceId: input.spaceId,
     kind: input.doc.kind ?? "doc",
     uri,
     title: input.doc.title.slice(0, 300) || uri,
     text: input.doc.text,
     meta: { originKey: uri, provider: platformName(input.provider), url: input.doc.url, platformUpdatedAt: input.doc.updatedAt, capturedBy: input.userId },
-  });
+  }, { userId: input.userId });
   return { id: r.id, created: r.status === "created", changed: r.status !== "unchanged", uri };
 }
 
@@ -136,7 +138,8 @@ async function syncOne(app: App, w: Row) {
     if (!r.read) return 0;
     const doc = await r.read(c, id);
     if (!doc?.text.trim()) return 0;
-    return savePlatformDoc(app, { userId: w.user_id, spaceId: w.space_id, provider: w.provider, kind, id: doc.id ?? id, doc }).changed ? 1 : 0;
+    const saved = await savePlatformDoc(app, { userId: w.user_id, spaceId: w.space_id, provider: w.provider, kind, id: doc.id ?? id, doc }).catch((e) => { if (e instanceof LeftOut) return null; throw e; });
+    return saved?.changed ? 1 : 0;
   };
   // What a container no longer holds: its sources here are removed, keeping a tombstone.
   const bury = (gone: { kind: string; id: string }[] | undefined) => {

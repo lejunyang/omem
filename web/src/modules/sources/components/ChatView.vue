@@ -1,11 +1,12 @@
 <script setup lang="ts">
 import { computed, nextTick, onMounted, ref, watch } from "vue";
 import { get } from "../../../api";
-import { larkToMarkdown, parseChatLines, senderHue, type ChatMsg } from "../lib/chat";
+import { isErased, larkToMarkdown, parseChatLines, senderHue, type ChatMsg } from "../lib/chat";
 import { fmtTime, openCitation } from "../../../store";
 import Icon from "../../../ui/Icon.vue";
 import Markdown from "../../../ui/Markdown.vue";
 import Skeleton from "../../../ui/Skeleton.vue";
+import UiCheckbox from "../../../ui/UiCheckbox.vue";
 import VirtualList from "../../../ui/VirtualList.vue";
 import { fmt } from "../../../lib/time";
 
@@ -14,11 +15,15 @@ import { fmt } from "../../../lib/time";
  * files, cards and topics. Uses the structured messages kept for Feishu captures; older
  * captures and other channels are parsed from their lines. Long chats render only what is
  * on screen. `from`/`to` (source lines from a citation) highlight and scroll to the message.
+ * `picking`: messages are ticked, one by one, a day at a time or up to one (Shift), for `pickText` to be done with them.
  */
 /** `start`: the line number of `text`'s first line when only part of a long chat is loaded. */
-const props = withDefaults(defineProps<{ sourceId: string; text: string; start?: number; space?: string; from?: number; to?: number }>(), { start: 1 });
+const props = withDefaults(defineProps<{ sourceId: string; text: string; start?: number; space?: string; from?: number; to?: number; picking?: boolean; pickText?: string }>(), { start: 1 });
+/** `stored`: kept by its channel under its own id, not only as a line of the text. */
+export type PickedMessage = { id: string; line: number; stored: boolean };
+const emit = defineEmits<{ picked: [PickedMessage[]]; cancel: [] }>();
 
-type Row = { kind: "day"; key: string; label: string } | { kind: "msg"; key: string; m: ChatMsg; grouped: boolean };
+type Row = { kind: "day"; key: string; label: string; first: ChatMsg } | { kind: "msg"; key: string; m: ChatMsg; grouped: boolean };
 
 const loading = ref(true);
 const messages = ref<ChatMsg[]>([]);
@@ -26,6 +31,7 @@ const quoted = ref<Record<string, ChatMsg & { sourceId: string | null }>>({});
 const thread = ref<string | null>(null);
 const list = ref<{ scrollToIndex: (i: number, align?: "start" | "center") => Promise<void> } | null>(null);
 
+let stored = new Set<number>();
 async function load() {
   loading.value = true;
   try {
@@ -35,6 +41,7 @@ async function load() {
     const byLine = new Map(r.messages.filter((m) => m.line).map((m) => [m.line!, m]));
     messages.value = parsed.map((p) => byLine.get(p.line!) ?? p).filter((m) => m.content.trim() || Object.keys(m.resources).length);
     quoted.value = r.quoted;
+    stored = new Set(r.messages.filter((m) => m.line).map((m) => m.line!));
   } finally {
     loading.value = false;
   }
@@ -59,7 +66,7 @@ const rows = computed<Row[]>(() => {
     if (thread.value && m.threadId !== thread.value) continue;
     const d = m.time ? fmt(m.time, { year: "numeric", month: "long", day: "numeric", weekday: "short" }) : "";
     if (d && d !== day) {
-      out.push({ kind: "day", key: `d-${d}`, label: d });
+      out.push({ kind: "day", key: `d-${d}`, label: d, first: m });
       day = d;
       prev = null;
     }
@@ -91,6 +98,35 @@ function jumpTo(q: ReturnType<typeof quoteOf>) {
     if (i >= 0) void list.value?.scrollToIndex(i, "center");
   } else if ((q as { sourceId?: string }).sourceId) openCitation({ kind: "source", id: (q as { sourceId: string }).sourceId, from: (q as { line?: number }).line ?? undefined, to: (q as { line?: number }).line ?? undefined });
 }
+// Ticking messages, by their line: what is on the screen changes with the thread shown, the lines do not.
+const ticked = ref<ReadonlySet<number>>(new Set());
+let last: number | null = null;
+watch(() => [props.picking, props.sourceId], () => { ticked.value = new Set(); last = null; });
+const pickable = (m: ChatMsg) => m.line !== null && !isErased(m);
+const shownMessages = computed(() => rows.value.flatMap((r) => (r.kind === "msg" && pickable(r.m) ? [r.m] : [])));
+function set(lines: number[], on: boolean) {
+  const next = new Set(ticked.value);
+  for (const n of lines) if (on) next.add(n); else next.delete(n);
+  ticked.value = next;
+}
+function tick(m: ChatMsg, upTo = false) {
+  const on = !ticked.value.has(m.line!);
+  const [a, b] = upTo && last !== null ? [Math.min(last, m.line!), Math.max(last, m.line!)] : [m.line!, m.line!];
+  set(shownMessages.value.flatMap((x) => (x.line! >= a && x.line! <= b ? [x.line!] : [])), on);
+  last = m.line;
+}
+const dayOf = (m: ChatMsg) => fmt(m.time, { year: "numeric", month: "numeric", day: "numeric" });
+function tickDay(first: ChatMsg) {
+  const lines = shownMessages.value.filter((m) => m.time && dayOf(m) === dayOf(first)).map((m) => m.line!);
+  set(lines, !lines.every((n) => ticked.value.has(n)));
+}
+/** In the row, but not on a link, a picture or a button in it. */
+function onRow(m: ChatMsg, e: MouseEvent) {
+  if (!props.picking || !pickable(m) || (e.target as HTMLElement).closest("a, button, img, video, label")) return;
+  tick(m, e.shiftKey);
+}
+const send = () => emit("picked", messages.value.flatMap((m) => (m.line !== null && ticked.value.has(m.line) ? [{ id: m.id, line: m.line, stored: stored.has(m.line) }] : [])));
+
 const initial = (name: string) => (name || "?").replace(/^[^\p{L}\p{N}]+/u, "").slice(0, 1).toUpperCase() || "?";
 const timeOf = (iso: string) => (iso ? fmt(iso, { hour: "2-digit", minute: "2-digit" }) : "");
 const md = (m: ChatMsg) => larkToMarkdown(m.content, m.resources, m.mentions, m.id);
@@ -109,8 +145,9 @@ const reactionList = (m: ChatMsg) => (m.reactions as { emoji_type?: string; emoj
     <div v-else-if="!messages.length" class="muted small empty">没有消息。</div>
     <VirtualList v-else ref="list" :items="rows" :item-key="(r) => r.key" :estimate="72">
       <template #default="{ item: r }">
-        <div v-if="r.kind === 'day'" class="day"><span>{{ r.label }}</span></div>
-        <div v-else class="msg" :class="[r.m.senderKind, { grouped: r.grouped, hl: hl(r.m), sys: r.m.senderKind === 'system' }]" :id="r.m.line ? `L${r.m.line}` : undefined">
+        <div v-if="r.kind === 'day'" class="day"><span>{{ r.label }}</span><button v-if="picking" type="button" class="lnk" @click="tickDay(r.first)">选这天的</button></div>
+        <div v-else class="msg" :class="[r.m.senderKind, { grouped: r.grouped, hl: hl(r.m), sys: r.m.senderKind === 'system', picking, on: picking && r.m.line !== null && ticked.has(r.m.line) }]" :id="r.m.line ? `L${r.m.line}` : undefined" @click="onRow(r.m, $event)">
+          <span v-if="picking" class="tick" @click.capture.stop.prevent="pickable(r.m) && tick(r.m, $event.shiftKey)"><UiCheckbox v-if="pickable(r.m)" :model-value="ticked.has(r.m.line!)" :aria-label="`选中${r.m.sender || '这一条'} ${timeOf(r.m.time)}：${r.m.content.slice(0, 40)}`" @change="tick(r.m)" /></span>
           <template v-if="r.m.senderKind === 'system' && !r.m.sender">
             <div class="sysline">{{ r.m.content }}</div>
           </template>
@@ -142,6 +179,12 @@ const reactionList = (m: ChatMsg) => (m.reactions as { emoji_type?: string; emoj
         </div>
       </template>
     </VirtualList>
+    <div v-if="picking" class="picks">
+      <span class="small" aria-live="polite">{{ ticked.size ? `选了 ${ticked.size} 条` : "点消息来选，按住 Shift 点另一条选中间的" }}</span>
+      <span class="spacer" />
+      <button type="button" class="btn ghost sm" @click="emit('cancel')">不选了</button>
+      <button type="button" class="btn sm danger" :disabled="!ticked.size" @click="send">{{ pickText }}</button>
+    </div>
   </div>
 </template>
 
@@ -179,6 +222,33 @@ const reactionList = (m: ChatMsg) => (m.reactions as { emoji_type?: string; emoj
 }
 .msg.grouped {
   padding-top: 1px;
+}
+.msg.picking {
+  cursor: pointer;
+  user-select: none;
+}
+.msg.picking.on {
+  background: var(--accent-soft);
+}
+.tick {
+  flex: none;
+  width: 18px;
+  padding-top: 2px;
+}
+.picks {
+  position: sticky;
+  bottom: 0;
+  z-index: 3;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-top: 10px;
+  padding: 10px 14px;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius);
+  background: var(--panel);
+  box-shadow: var(--shadow);
 }
 .msg.hl {
   background: var(--mark);

@@ -3,6 +3,7 @@ import { HttpError } from "../../../../core/util.ts";
 import { larkOpenIdOf } from "../identity/open-id.ts";
 import { memberIn, privateChatOnList } from "../identity/chat-access.ts";
 import { audit, can, isOwner } from "../../../../kernel/identity/permissions.ts";
+import { messageFeedback } from "../../../../kernel/channels/message-feedback.ts";
 import { larkConfig } from "../module/config.ts";
 import { larkClientFor, larkErrorText } from "./lark-send.ts";
 
@@ -69,6 +70,7 @@ export async function recallBotMessage(app: App, userId: string, chatId: string,
     const r = await larkClientFor("main").im.message.delete({ path: { message_id: messageId } });
     if (r?.code !== 0) throw new Error(r?.msg || "飞书没有确认撤回");
     audit(app, userId, "lark.recall", messageId, { chatId, selected });
+    messageFeedback(app, { channel: "lark", messageId, what: "recalled", by: userId });
     return { recalled: true };
   } catch (e) {
     const error = larkErrorText(e);

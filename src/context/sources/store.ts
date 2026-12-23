@@ -13,6 +13,7 @@ import { readProcess } from "../search/read-process.ts";
 import { vectorIndex } from "../search/vectors/vectors.ts";
 import { sourceDisplaySchema } from "../../kernel/modules/plugins/catalog/formats.ts";
 import { chatWindows, chunkSource } from "./chunk.ts";
+import { labelPattern } from "../../kernel/identity/capture/labels.ts";
 import { materialBlock } from "../../kernel/identity/capture/blocks.ts";
 import { classExclusion, closedClassRules } from "../../kernel/modules/context-classes.ts";
 
@@ -407,7 +408,7 @@ export function readSource(app: App, id: string, from?: number, to?: number, las
   return { source: { ...source, lines: total }, lineStart: start, lineEnd: end, text: total ? sliceLines(text, start, end) : "" };
 }
 
-export function listSources(app: App, opts: { userId?: string; spaceId?: string; kind?: string; q?: string; limit?: number; offset?: number; includeDeleted?: boolean; updatedSince?: string; level?: string }) {
+export function listSources(app: App, opts: { userId?: string; spaceId?: string; kind?: string; q?: string; limit?: number; offset?: number; includeDeleted?: boolean; updatedSince?: string; level?: string; label?: string }) {
   const where: string[] = [];
   const params: (string | number)[] = [];
   if (opts.userId) {
@@ -426,6 +427,10 @@ export function listSources(app: App, opts: { userId?: string; spaceId?: string;
   if (opts.kind) {
     where.push("kind = ?");
     params.push(opts.kind);
+  }
+  if (opts.label) {
+    where.push("meta like ?");
+    params.push(labelPattern(opts.label));
   }
   if (opts.updatedSince) {
     where.push("updated_at >= ?");

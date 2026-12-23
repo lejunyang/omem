@@ -5,7 +5,7 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { z } from "zod";
 import type { App } from "../../../../core/app.ts";
-import { pluginConnectionFor } from "../../../identity/connections/connection-sharing.ts";
+import { callConnection } from "../../../identity/connections/connection-sharing.ts";
 import { extensions } from "../../extension-points.ts";
 import { registerTool, saveSourceFor, watchesFor } from "../../../../agents/tools.ts";
 import type { ToolContext } from "../../../tools/context.ts";
@@ -16,6 +16,7 @@ import { registerHook } from "../hooks/hooks.ts";
 import { HOOK_ACCEPT_IPC_MS } from "../hooks/hook-accept.ts";
 import { emitPluginSignal } from "../catalog/signals.ts";
 import { ensureService } from "./services.ts";
+import { PluginExited } from "./exited.ts";
 import { pluginStore } from "../store.ts";
 import type { PluginAssessFacts, PluginConnection, PluginContext, PluginPlatform, PluginObject } from "../types.ts";
 
@@ -36,6 +37,7 @@ type Declared = {
   signals: Omit<import("../types.ts").FlowSignal, "check">[];
   notifiers: { id: string; name: string; resolves: boolean; updates: boolean; asks: boolean; retracts: boolean }[];
   parsers: Omit<import("../types.ts").SourceParser, "parse">[];
+  materials: Omit<import("../types.ts").MaterialFilter, "check">[];
   kinds: (Omit<import("../types.ts").WikiPageKind, "check"> & { checked: boolean })[];
   items: (Pick<import("../types.ts").ItemProvider, "id" | "label" | "statuses" | "targetHint" | "object"> & { writable: boolean })[];
   devices: (Pick<import("../types.ts").DeviceProvider, "id" | "label" | "access"> & { renews: boolean })[];
@@ -45,7 +47,7 @@ type Declared = {
   reviews: { id: string; label: string; objectKind: string; resolves: boolean }[];
   tiers?: (Omit<import("../types.ts").RequestTiers, "classify"> & { classifies: boolean })[];
   subscriptions: Pick<import("../types.ts").Subscription, "id" | "events">[];
-  objects: (Omit<PluginObject, "match" | "read" | "workflow" | "readMany" | "assess"> & { workflows: boolean; batches: boolean; assesses: boolean })[];
+  objects: (Omit<PluginObject, "match" | "read" | "workflow" | "readMany" | "assess"> & { workflows: boolean; batches: boolean; assesses: boolean; finds: boolean })[];
   hooks?: (import("../types.ts").PluginHookOptions & { accepts: boolean })[];
   tools: { name: string; description: string; jsonSchema: Record<string, unknown>; write: boolean; page: boolean; approval: boolean; whenConnected: boolean; members?: boolean; group?: string; rung?: "ask" | "report" }[];
   platforms: (Omit<PluginPlatform, "readers"> & { readers: { kind: string; label: string; id: string; read: boolean; changes: boolean }[] })[];
@@ -82,7 +84,7 @@ export async function startSandbox(
   }
   const ask = (msg: Record<string, unknown>, ctx?: ToolContext, scope?: import("../types.ts").CallContext | AbortSignal, readerConnection?: PluginConnection, telemetryCtx?: TelemetryContext, connect?: PluginContext["connection"]) =>
     new Promise<any>((ok, fail) => {
-      if (dead) return fail(new Error(`插件 ${plugin.id} 的进程已经退出：${dead}`));
+      if (dead) return fail(new PluginExited(`插件 ${plugin.id} 的进程已经退出：${dead}`));
       const id = ++seq;
       const acquiring = msg.t === "device" && msg.method === "acquire";
       // acquireDevice times out its caller after 30s. Allow one more interval for the provider's final reply.
@@ -93,7 +95,7 @@ export async function startSandbox(
         fail(new Error(`插件 ${plugin.id} 超过 ${callMs / 1000} 秒没有回应`));
       }, callMs);
       const eventCtx = scope instanceof AbortSignal ? undefined : scope;
-      const signal = ["retriever", "reranker", "notifier", "embedder", "flowSignal", "stageRunner", "stageGate", "telemetry", "device"].includes(String(msg.t))
+      const signal = ["retriever", "reranker", "notifier", "embedder", "flowSignal", "stageRunner", "stageGate", "telemetry", "device", "material"].includes(String(msg.t))
         ? (scope instanceof AbortSignal ? scope : scope?.signal) : undefined;
       const cancel = () => {
         if (child.connected) child.send({ t: "cancel", id });
@@ -148,7 +150,7 @@ export async function startSandbox(
         return { status: r.status, headers, body: Buffer.from(await r.arrayBuffer()).toString("base64") };
       }
       case "connection": {
-        const c = eventCtx ? await eventCtx.connection(String(a.provider)) : call?.connect ? await call.connect(String(a.provider)) : await pluginConnectionFor(app, need().userId, String(a.provider));
+        const c = eventCtx ? await eventCtx.connection(String(a.provider)) : call?.connect ? await call.connect(String(a.provider)) : await callConnection(app, need(), String(a.provider));
         return c ? connectionHandle(call!, c) : null;
       }
       case "store.get":
@@ -229,7 +231,7 @@ export async function startSandbox(
       fail(new Error(`插件 ${plugin.id} 的进程退出了（${dead}）`));
       for (const p of pending.values()) {
         clearTimeout(p.timer);
-        p.fail(new Error(`插件 ${plugin.id} 的进程退出了（${dead}）`));
+        p.fail(new PluginExited(`插件 ${plugin.id} 的进程退出了（${dead}）`));
       }
       pending.clear();
     });
@@ -274,6 +276,8 @@ export async function startSandbox(
       const invoke = proxy("parse", def.id);
       opts.sourceParser({ ...def, parse: (ctx, input) => invoke(ctx, "parse", { ...input, bytes: Buffer.from(input.bytes).toString("base64") }) });
     }
+    for (const def of declared.materials) opts.materialFilter({ ...def, check: (ctx, batch) =>
+      ask({ t: "material", name: def.id, batch, settings: ctx.settings }, undefined, ctx.signal) });
     for (const def of declared.kinds) {
       const invoke = proxy("check", def.kind);
       opts.wikiPageKind({ ...def, check: def.checked ? (ctx, page) => invoke(ctx, "check", page) : undefined });
@@ -311,7 +315,7 @@ export async function startSandbox(
     throw error;
   }
   const undo: (() => void)[] = [];
-  for (const { workflows, batches, assesses, ...def } of declared.objects ?? []) {
+  for (const { workflows, batches, assesses, finds, ...def } of declared.objects ?? []) {
     // The object may be read as someone a team subscription names (flows/plugins/object-read.ts): the caller's ctx decides which connection.
     const invoke = (t: string) => (ctx: PluginContext, arg: string | string[] | PluginAssessFacts) => {
       const toolCtx: ToolContext = { app, userId: ctx.userId, spaceId: ctx.spaceId, runId: ctx.runId, actor: ctx.actor, spaces: [ctx.spaceId], tools: new Set() };
@@ -324,6 +328,7 @@ export async function startSandbox(
       ...(workflows ? { workflow: invoke("object.workflow") } : {}),
       ...(batches ? { readMany: invoke("object.readMany") } : {}),
       ...(assesses ? { assess: invoke("object.assess") } : {}),
+      ...(def.create ? { create: { ...def.create, ...(finds ? { find: invoke("object.find") } : {}) } } : {}),
     }));
   }
   for (const def of declared.hooks ?? []) undo.push(registerHook(plugin.id, {

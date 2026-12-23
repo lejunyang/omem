@@ -8,6 +8,10 @@ import { hostAccount, personalSpaceOwner } from "../../../../kernel/identity/spa
 import { createRun, type RunContext } from "../../../../kernel/agent/run/runs.ts";
 import { prepareFileImport } from "../../../../context/sources/import.ts";
 import { upsertSource } from "../../../../context/sources/store.ts";
+import { materialIntake } from "../../../../kernel/identity/capture/arriving.ts";
+import { nothingOn } from "../../../../kernel/identity/capture/filters.ts";
+import { LeftOut } from "../../../../kernel/identity/capture/rules.ts";
+import { MaterialHeld } from "../../../../kernel/identity/capture/screen.ts";
 import type { ResourceRef } from "../messages/lark-messages.ts";
 
 /** Queue after the message and original files are committed. Failed jobs are retried explicitly. */
@@ -87,12 +91,16 @@ export async function parseLarkResource(ctx: RunContext) {
     if (!material) throw new Error("附件暂不支持内容解析，原文件已保存");
     const { scheduleIngest } = await import("../../../../kernel/agent/jobs.ts");
     ctx.signal.throwIfAborted();
+    const arriving = { ...material, captureUserId: userId }, by = { userId };
+    // Plugins look first, which takes waiting for; else all of it is one write below.
+    if (!nothingOn(app) && !current()) return { skipped: "附件已变化", quiet: true };
+    const seen = nothingOn(app) ? null : await materialIntake().bringIn(app, arriving, by);
     // Store the material, its citation, the parse marker and the follow-up together.
     return tx(app.db, () => {
       const latest = current();
       if (!latest) return { skipped: "附件已变化", quiet: true };
       if (resourceAccount(ctx, spaceId) !== userId) throw new HttpError(403, "解析期间采集账号已变化");
-      const imported = upsertSource(app, { ...material, captureUserId: userId });
+      const imported = seen ?? materialIntake().bringInNow(app, arriving, by)!;
       // Keep citation line numbers stable when linking the parsed source to its original message.
       const source = one<{ id: string; space_id: string; uri: string; title: string; text: string; meta: string }>(app.db, "select * from sources where id=? and deleted_at is null", latest.row.source_id);
       if (source && latest.row.line) {
@@ -103,12 +111,27 @@ export async function parseLarkResource(ctx: RunContext) {
         }
       }
       latest.refs[key] = { ...latest.refs[key], sourceId: imported.id, parse: { status: "done", runId: ctx.run.id } };
+      // Something in it was covered: the file as it was sent is not kept either.
+      if (imported.covered) delete latest.refs[key].file;
       scheduleIngest(app, spaceId, [imported.id], "已保存附件解析完成");
       run(app.db, "update lark_messages set resources=? where message_id=?", JSON.stringify(latest.refs), messageId);
       return { sourceId: imported.id, file };
     });
   } catch (e) {
     const latest = current();
+    const save = (refs: Record<string, ResourceRef>) => run(app.db, "update lark_messages set resources=? where message_id=?", JSON.stringify(refs), messageId);
+    if (latest && e instanceof LeftOut) {
+      delete latest.refs[key];
+      save(latest.refs);
+      materialIntake().dropFile(app, file);
+      return { skipped: e.message, quiet: true };
+    }
+    if (latest && e instanceof MaterialHeld) {
+      const again = createRun(app, { kind: "lark-resource-parse", userId, spaceId, title: ctx.run.title, lane: "lark-resource-parse", input: ctx.run.input, notBefore: new Date(Date.now() + 10 * 60_000).toISOString() });
+      latest.refs[key].parse = { status: "pending", runId: again.id };
+      save(latest.refs);
+      return { skipped: e.message, quiet: true };
+    }
     if (latest) {
       latest.refs[key].parse = { status: "failed", runId: ctx.run.id, error: (e as Error).message.slice(0, 500) };
       run(app.db, "update lark_messages set resources=? where message_id=?", JSON.stringify(latest.refs), messageId);

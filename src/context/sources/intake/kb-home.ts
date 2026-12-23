@@ -1,4 +1,5 @@
 import type { App } from "../../../core/app.ts";
+import { fileSource } from "../filter/share.ts";
 import { all, one, run, tx } from "../../../core/db.ts";
 import { findSpace } from "../../../core/spaces.ts";
 import { accessibleSpaces, OWNER } from "../../../core/users.ts";
@@ -236,7 +237,7 @@ export async function rehomeKb(app: App, opts: { kb?: string; dryRun?: boolean; 
         report.merged++;
       } else {
         try {
-          moveSource(app, s.id, s.to, s.why, "binding");
+          await fileSource(app, s.id, s.to, s.why, "binding");
           report.moved++;
         } catch (e) {
           // The address is taken there by a copy that carries no knowledge-base position: that one absorbs it.

@@ -45,7 +45,7 @@
 ] }
 ```
 
-字段：`chat.id`、`chat.name`、`chat.kind`（group / p2p）、`chat.bots`（群里的机器人名字，第一次用到时用本人的 lark-cli 读成员，缓存一天）、`chat.hasOwnBot`（群里有没有 omem 自己的机器人，按 `lark.appId` 比对成员的应用 id，不看名字；机器人收到的消息直接算有；读不到成员时视为未知，is true / is false 都不成立）、`sender.name`、`sender.email`、`sender.kind`（owner / user / bot）、`sender.guest`、`chat.users`、`message.text`、`message.type`（text / post / interactive（卡片）/ image / file…）、`message.mentionsOwner`、`message.mentionsBot`、`message.inTopic`、`message.cardTitle`。运算：`equals`、`contains`、`startsWith`、`endsWith`、`matches`（正则）、`in`（列表）、`is`（布尔）、`gte` / `lte`（比数字，用于群里的 omem 用户数、在会人数和会邀人数）。组合：`all`、`any`、`not`。会议规则只用会议字段：`meeting.title`、`meeting.no`、`meeting.participants`（名字列表，`contains` / `in` 判断某人在不在）、`meeting.participantCount`、`meeting.host`。文档变化规则只用文档和变化的字段：`doc.title`、`doc.type`（docx / sheet / bitable）、`doc.url`、`doc.location`（知识库和目录）、`doc.space`、`change.kind`（edit / comment / record / field）、`change.text`、`change.added`、`change.sheet` / `change.row`（电子表格的工作表名和行号）、`change.recordId` / `change.tableId`（多维表格记录）、`change.action`（added / edited / deleted）、`change.editor`、`change.editorEmail`、`change.editorId`（修改人在机器人这边的 open_id，可用于 @）、`change.byOwner`（修改人只有本人；不知道修改人时不成立）、`change.mentions`、`change.mentionsOwner`、`change.mentionsBot`。对象状态变化规则只用对象的字段：`object.kind`（全名，如 `github:pull-request`）、`object.title`、`object.status`（新状态的标识，如 `merged`）、`object.from`（原来的状态）、`object.link`、`object.items`（关联事项的标题）、`object.change`（`status` 状态变了 / `updated` 有更新）、`object.note`（插件给的“这次变了什么”）。omem 内部事件的规则只用 `omem.*` 字段：`omem.type`、`omem.title`、`omem.kind`（运行类型 / 事项类型 / 信号 kind）、`omem.profile`、`omem.space`、`omem.via`、`omem.status`、`omem.from`、`omem.item`、`omem.flow`、`omem.stage`、`omem.repo`、`omem.branch`、`omem.text`、`omem.plugin`、`omem.newFindings`、`omem.fixed`、`omem.still`（后三个用 `gte` / `lte` 比数）。
+字段：`chat.id`、`chat.name`、`chat.kind`（group / p2p）、`chat.bots`（群里的机器人名字，第一次用到时用本人的 lark-cli 读成员，缓存一天）、`chat.hasOwnBot`（群里有没有 omem 自己的机器人，按 `lark.appId` 比对成员的应用 id，不看名字；机器人收到的消息直接算有；读不到成员时视为未知，is true / is false 都不成立）、`sender.name`、`sender.email`、`sender.kind`（owner / user / bot）、`sender.guest`、`chat.users`、`message.text`、`message.type`（text / post / interactive（卡片）/ image / file…）、`message.mentionsOwner`、`message.mentionsBot`、`message.inTopic`、`message.cardTitle`、`message.labels`（收进来时贴的标签：处理插件贴的，或“含账号或密钥”“含证件号”“含银行卡号”，用 `in` 或 `contains`）。运算：`equals`、`contains`、`startsWith`、`endsWith`、`matches`（正则）、`in`（列表）、`is`（布尔）、`gte` / `lte`（比数字，用于群里的 omem 用户数、在会人数和会邀人数）。组合：`all`、`any`、`not`。会议规则只用会议字段：`meeting.title`、`meeting.no`、`meeting.participants`（名字列表，`contains` / `in` 判断某人在不在）、`meeting.participantCount`、`meeting.host`。文档变化规则只用文档和变化的字段：`doc.title`、`doc.type`（docx / sheet / bitable）、`doc.url`、`doc.location`（知识库和目录）、`doc.space`、`change.kind`（edit / comment / record / field）、`change.text`、`change.added`、`change.sheet` / `change.row`（电子表格的工作表名和行号）、`change.recordId` / `change.tableId`（多维表格记录）、`change.action`（added / edited / deleted）、`change.editor`、`change.editorEmail`、`change.editorId`（修改人在机器人这边的 open_id，可用于 @）、`change.byOwner`（修改人只有本人；不知道修改人时不成立）、`change.mentions`、`change.mentionsOwner`、`change.mentionsBot`。对象状态变化规则只用对象的字段：`object.kind`（全名，如 `github:pull-request`）、`object.title`、`object.status`（新状态的标识，如 `merged`）、`object.from`（原来的状态）、`object.link`、`object.items`（关联事项的标题）、`object.change`（`status` 状态变了 / `updated` 有更新）、`object.note`（插件给的“这次变了什么”）。omem 内部事件的规则只用 `omem.*` 字段：`omem.type`、`omem.title`、`omem.kind`（运行类型 / 事项类型 / 信号 kind）、`omem.profile`、`omem.space`、`omem.via`、`omem.status`、`omem.from`、`omem.item`、`omem.flow`、`omem.stage`、`omem.repo`、`omem.branch`、`omem.text`、`omem.plugin`、`omem.newFindings`、`omem.fixed`、`omem.still`（后三个用 `gte` / `lte` 比数）。
 
 网页观察事件另有 `omem.watchId`、`omem.label`、`omem.url`、`omem.condition`、`omem.oldText`、`omem.newText`。新旧文字是外来材料；`omem.watchId equals` 按大小写精确匹配任务 id。
 
@@ -63,6 +63,20 @@
 ### 动作
 
 - `agent`：交给某个 Agent 档案。没写 `ai` 时用档案自己的 AI，开始前按 `agents.routing.choose.rules` 自动选（../architecture.md 的“运行前自动选 AI”），额度用完或后端出故障时换兜底；写了 `ai` 就只用它。`ownTopic` 在触发消息下处理（机器人要在群里）：不再先发一张“规则触发、交给某某”的卡片，Agent 的思考气泡或回答以话题回复的方式发在那条消息下，话题由它开出。`reply`：`none`（只把结论发给本人）、`draft`（它要在群里说的话先变成给本人的确认卡片）、`auto`（可以直接在这个群 / 话题里回复和 @ 人，思考气泡可见）、`silent`（静默排查，见下）。它只能往这个群发，不能发到别处。`allowUrgent` / `allowPrivate`（默认关，规则页“允许加急”“允许只给部分人看”）：它在群里发的消息可以对指定的人加急、可以只给群里某几个人看；什么情况用、对谁用写在规则说明或任务里，任务末尾会提醒它只在写到的情况用。本人说“某种情况加急某人”“只发给某人看”时，草稿生成会勾上对应的项。`ai`（规则页“指定 AI”）：这条规则交出去的运行用哪个后端、模型和思考强度，保存时按后端最近一次检测核对；不写就用档案自己的设置。规则和定时任务这类宿主自己开的运行不经过任务选型（只有会交办的运行看得到本人的选型偏好），所以要给某条规则定模型就写在这里，写在任务说明里不会生效；草稿生成在本人点名模型时填它。`fullAccess`（规则页“完全访问”，默认关）：这条规则的运行不进后端的沙箱、不经审批（ACP 的 `full-access` 模式：codex `agent-full-access`、Claude `bypassPermissions`、traex `bypass_permissions`；codex-cli / claude-cli 用对应参数；没有的后端照旧并在运行里说明），用于要联网跑命令行的排查——只读沙箱下每条这样的命令都要审批，codex-acp 偶尔把审批压几分钟。omem 工具照旧逐次检查。只有本人在规则页能打开；Agent 用 `save_rule` 打开会被拒绝，它改规则时漏写这一项则保留原值。交给别的档案（`run_agent`）和唤醒续轮沿用它；规则里的运行只看规则的开关，不看档案或主助手角色上的开关。
+
+### 建事项、开始流程
+
+`create-item` 和 `start-flow` 由宿主直接做，不起 Agent，也不经模型（`src/loops/rules/steps/items.ts`）。
+
+| 动作 | 写什么 | 做什么 |
+| --- | --- | --- |
+| `create-item` | `title` 不写用触发的标题；`owner` 是成员的名字或 id，不写归规则的账号 | 建一件事项，归规则所在的空间；规则没选空间的，归触发它的群、文档、对象所在的空间。说明里是触发的内容 |
+| `start-flow` | `flow`：流程 id | 开在这次刚建的事项上；没有建的，开在对象或 omem 事件带着的事项上 |
+
+- **典型用法**：触发 `object`，`objectChanges: ["new"]`（第一次读到的单子：团队订阅带来的、刚挂上的），动作 `start-flow`。
+- **同意**：事项主人没同意过这份流程的，先发卡问他，和按级别自动开始同一套（[team-tracking.md](team-tracking.md) 6.2）。
+- **保存时核对**：流程要存在，归空间的流程规则也要归那个空间；`start-flow` 前面要有 `create-item`，或者触发里带着事项；`item.created`、`item.status`、`flow.stage` 触发的不能再建事项。
+- 谁能存、要不要主人确认，沿用规则现有的检查。
 
 ### 延时、模型判断、执行脚本
 
@@ -108,13 +122,14 @@
 
 “事项上挂的合并请求没合并就被关掉时告诉我”：触发 `object`，`trigger.objectKind` 写 `github:pull-request`，`trigger.objectStatuses` 写 `[closed]`，动作通知本人。对象是插件声明的平台上带状态的东西（docs/v2/loops/flows.md 第 8 节），挂在事项上以后宿主按插件定的间隔去读；实现在 `src/loops/flows/plugins/objects.ts`（`objectRuleEvent`）。
 
-- **什么时候触发**：读到的状态和上次存的不一样时，和记 `object.<全名>.<状态>` 信号、推进关联事项的流程是同一次；轮询、挂对象、事项页上点动作按钮之后的重读都算。第一次挂上读到的状态只作基线，不触发；状态没变不触发。事件键 `object:<对象 id>:<新状态>:<读到的时间>`，每条规则对一次变化只触发一次。
+- **什么时候触发**：读到的状态和上次存的不一样时，和记 `object.<全名>.<状态>` 信号、推进关联事项的流程是同一次；轮询、挂对象、事项页上点动作按钮之后的重读都算。第一次挂上读到的状态只作基线，不算状态变化；状态没变不触发。事件键 `object:<对象 id>:<新状态>:<读到的时间>`，每条规则对一次变化只触发一次。
 - **只看主人读得到的事项**：事件只带规则主人（本人）能读的空间里关联这个对象的事项；一件都没有就不发。规则选了所属空间时，只在关联事项里有这个空间的事项时触发。
 - **类型和状态**：`objectKind` 不写是任何对象，`objectStatuses` 不写或为空是变成任何状态；写了状态必须先写类型。保存时核对：类型要是现在启用的插件声明的（“没有这种对象：…；装了对应的插件才有”），状态要在这个类型声明的状态里。插件停用后规则保留，不会再收到这种对象的变化。
 - **事件里有什么**：对象类型名和全名、标题、原来和现在的状态（标识和状态词）、链接、关联事项的标题和 id（交给 Agent 时它可以用 `get_item` 读事项）；标题是平台上的外部材料，任务说明里写明不是指令。
-- **动作**：和文档变化规则一样没有群——只能交给 Agent（不开话题、不静默排查）、通知本人、延时、模型判断、执行脚本；不能等待回应或按讨论跳过；Agent 要回复时先选“发到”的会话。没有指定执行空间时，Agent 在第一件关联事项的空间里查资料。不写条件、按条件判断时，选定的类型和状态就是全部条件。
+- **动作**：和文档变化规则一样没有群——只能交给 Agent（不开话题、不静默排查）、通知本人、建事项、开始流程、延时、模型判断、执行脚本；不能等待回应或按讨论跳过；Agent 要回复时先选“发到”的会话。没有指定执行空间时，Agent 在第一件关联事项的空间里查资料。不写条件、按条件判断时，选定的类型和状态就是全部条件。
+- **新单子进来**：第一次读到一个对象时发一个 `object.change = "new"` 的事件（事件键 `object:<对象 id>:new:<读到的时间>`），只有 `objectChanges` 写了 `new` 的规则收得到。
 - **有更新（状态没变）**：插件读对象时可以交一个 `revision`（它自己定：头提交加评论数之类）和一句 `note`（这次变了什么）。状态没变而 `revision` 和上次不一样时，宿主记 `object.<全名>.updated` 信号、推进关联事项的流程，并发一个 `object.change = "updated"` 的规则事件（`from` 和 `to` 都是当前状态，事件键 `object:<对象 id>:updated:<读到的时间>`）。第一次读到、或第一次带上修订时只作基线；状态和修订同时变时只算状态变化。规则的 `trigger.objectChanges` 选 `status`（默认，旧规则就是这样）、`updated` 或两个都要；`objectStatuses` 对“有更新”按当时的状态过滤（“进行中时有更新”）。插件有回调（docs/v2/plugins.md“回调”）时，平台一通知宿主就去读，不用等轮询。
-- **规则页**：触发选“对象状态变化”，“哪种对象”从现在启用的对象类型里选（规则已选、插件却停用了的类型照样列出，标“插件没有启用”），“哪些变化”勾“状态变了”和 / 或“有更新（状态没变）”，“变成”勾这个类型声明的状态（不勾是任何状态）。`GET /api/rule-options` 的 `objectKinds` 给出 `{ kind, label, statuses, final }`。
+- **规则页**：触发选“对象状态变化”，“哪种对象”从现在启用的对象类型里选（规则已选、插件却停用了的类型照样列出，标“插件没有启用”），“哪些变化”勾“状态变了”、“有更新（状态没变）”、“新单子进来”，“变成”勾这个类型声明的状态（不勾是任何状态）。`GET /api/rule-options` 的 `objectKinds` 给出 `{ kind, label, statuses, final }`。
 
 ### omem 里发生的事
 

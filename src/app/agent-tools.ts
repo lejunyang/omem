@@ -6,6 +6,7 @@ import { registerRepositoryTools } from "../loops/coding/tools/spaces.ts";
 import { registerAccessTools } from "../kernel/tools/access.ts";
 import { registerSourceSearchTools, registerSourceScanTools } from "./tools/search.ts";
 import { registerPeerTools } from "../kernel/tools/peers.ts";
+import { registerFindToDeleteTool } from "../context/erasure/tools/find.ts";
 import { registerSourceOutlineTool, registerAttentionTools } from "../context/sources/tools/catalog.ts";
 import { registerFindSymbolTool } from "../loops/coding/tools/search.ts";
 import { registerConversationTools } from "../context/items/tools/conversations.ts";
@@ -25,6 +26,7 @@ import {
   registerAttachObjectTool, registerFlowTools, registerSubmitItemStepTool, registerFlowStartTool,
   registerChangeFlowStepTool, registerReadFlowObjectTool, registerReadFlowReviewsTool, registerAskMemberProgressTool,
 } from "../loops/flows/tools/objects.ts";
+import { registerProposeRequestTool } from "../loops/flows/tools/requests.ts";
 import { registerNoteItemChangeTool, registerFlowStageTools, registerSubmitFlowReconcileTool } from "./tools/flows.ts";
 import { registerMeetingOutcomesTool } from "../loops/improve/tools/meetings.ts";
 import { registerItemUpdateTool, registerReadItemTool } from "./tools/items.ts";
@@ -74,6 +76,7 @@ function registerBuiltInTools() {
   registerSourceOutlineTool();
   registerSourceScanTools();
   registerAttentionTools();
+  registerFindToDeleteTool();
   registerLevelCheckTool();
   registerFindSymbolTool();
 
@@ -104,6 +107,7 @@ function registerBuiltInTools() {
   registerMeetingOutcomesTool();
   // 线的三个工具由工作线模块登记（src/app/module-code.ts）。
   registerFlowStartTool();
+  registerProposeRequestTool();
   registerFlowStageTools();
   registerChangeFlowStepTool();
   registerReadFlowObjectTool();

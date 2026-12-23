@@ -10,7 +10,9 @@ import { all, one, run } from "../../../core/db.ts";
 import { findSpace } from "../../../core/spaces.ts";
 import { json, now } from "../../../core/util.ts";
 import { importFile, importUrl } from "../../../context/sources/import.ts";
-import { findSourceByUri, getSource, sourceText, upsertSource, type UpsertInput } from "../../../context/sources/store.ts";
+import { MaterialHeld } from "../../../kernel/identity/capture/screen.ts";
+import { materialIntake } from "../../../kernel/identity/capture/arriving.ts";
+import { findSourceByUri, getSource, sourceText, type UpsertInput } from "../../../context/sources/store.ts";
 import { larkCli } from "./lark-cli.ts";
 import { docRules } from "./docs/lark-doc-filter.ts";
 import { hostAccount, personalSpaceOwner } from "../../../kernel/identity/space-jobs.ts";
@@ -20,6 +22,7 @@ import { groupUserCount, type ChannelEvent } from "../../../kernel/channels/even
 import { capturedUser } from "./auth/lark-readers-sync.ts";
 import { getSubscriptions, type ChatKind, type LarkChat, ownBotChat, listLarkChats, chatCapture, knownChat, setCapturePolicy, involves, kindSeen, wantsIngest, planBackfill, startBackfill, ownerOpenId } from "./personal/chats.ts";
 import { fetchMessages, cursor, saveCursor, newer, DOC_LINK } from "./personal/messages.ts";
+import { hear } from "./personal/screen.ts";
 import { larkConfig } from "./module/config.ts";
 
 export {
@@ -68,7 +71,7 @@ async function importLinkedDocs(app: App, spaceId: string, text: string): Promis
       const r = await importUrl(app, spaceId, url, { archive: true, user: userId, skip, scope });
       ids.push(...(await digested([r.id, ...(r.related ?? [])].map((id) => docOf(app, id)))));
     } catch (e) {
-      if (e instanceof LeftOut) continue;
+      if (e instanceof LeftOut || e instanceof MaterialHeld) continue;
       console.warn(`[omem] 读取飞书文档失败 ${url}：${(e as Error).message}`);
     }
   }
@@ -98,13 +101,13 @@ export async function capturedRuleMessage(app: App, chat: NonNullable<ChannelEve
     chat: chat.kind === "group" && !("users" in chat) ? { ...chat, users: groupUserCount(app, chat.id) } : chat,
     sender: { id: senderId, name: m.sender?.name ?? senderId ?? "?", email, kind, guest: kind === "user" && !capturedUser(app, senderId ?? null) },
     message: { id: m.message_id, text, type: m.msg_type, mentionsOwner: !!owner && recipients.includes(owner),
-      ...(recipients.length && { mentions: recipients }), ...(m.parent_id && { parentId: m.parent_id }), ...(m.root_id && { rootId: m.root_id }), ...botMention, topicId: m.thread_id ?? null, cardTitle: /<card title="([^"]*)"/.exec(text)?.[1] ?? null },
+      ...(recipients.length && { mentions: recipients }), ...(m.parent_id && { parentId: m.parent_id }), ...(m.root_id && { rootId: m.root_id }), ...botMention, ...(m.labels && { labels: m.labels }), topicId: m.thread_id ?? null, cardTitle: /<card title="([^"]*)"/.exec(text)?.[1] ?? null },
     via: "capture",
   };
 }
 
 /** Rule events for a captured batch: the chat when it is read for the first time, then each message. */
-async function ruleEvents(app: App, chat: LarkChat, messages: LarkMessage[], owner: string | undefined, first: boolean) {
+export async function ruleEvents(app: App, chat: Pick<LarkChat, "chatId" | "name" | "mode">, messages: LarkMessage[], owner: string | undefined, first: boolean) {
   const where = { id: chat.chatId, name: chat.name, kind: chat.mode === "p2p" ? ("p2p" as const) : ("group" as const),
     users: chat.mode === "p2p" ? undefined : groupUserCount(app, chat.chatId) };
   const out: ChannelEvent[] = first ? [{ key: `chat-new:${chat.chatId}`, kind: "chat-new", at: new Date().toISOString(), chat: where, via: "capture" }] : [];
@@ -125,6 +128,8 @@ export async function captureChatNow(app: App, chatId: string, name: string) {
   for (const [spaceId, ids] of touched) scheduleIngest(app, spaceId, [...ids], "规则：优先采集的群", { soon: true });
   return n;
 }
+
+const unlessHeld = (e: unknown) => { if (e instanceof MaterialHeld) return null; throw e; };
 
 async function captureChat(app: App, chat: LarkChat, c: CaptureCtx) {
   const { touched, owner } = c;
@@ -174,9 +179,13 @@ async function captureChat(app: App, chat: LarkChat, c: CaptureCtx) {
     const ownApp = larkConfig(app).appId;
     const said = [...fresh, ...replies].filter((m) => !(ownApp && m.sender?.id === ownApp)).sort((a, b) => timeMs(a.create_time) - timeMs(b.create_time));
     const kind = kindSeen(chat.kind, said, owner);
-    const does = capture({ ...chat, kind });
-    // What he said to leave out goes nowhere: not stored, not handed to the rules or “有人找你”.
-    const messages = said.filter((m) => does.of(m).value !== "skip" || void does.note(m));
+    const his = capture({ ...chat, kind });
+    // What he said to leave out goes nowhere: not stored, not handed to the rules or “有人找你”; nor what a plugin leaves
+    // out. While one that has to look does not answer, this chat waits: its cursors stay, and the next poll reads it again.
+    const wanted = said.filter((m) => his.of(m).value !== "skip" || void his.note(m));
+    const heard = await hear(app, { userId, chatId: chat.chatId, name: chat.name, does: his, space: () => his.place().spaceId, messages: wanted }).catch(unlessHeld);
+    if (!heard) return 0;
+    const { messages } = heard, does = { ...his, ...(heard.scope ? his.lean(heard.scope) : {}) };
     const involved = involves(messages, owner, involvedThreads);
     // The chat cursor follows the listing itself; nested replies can be newer than hosts not fetched yet.
     const commitCursors = () => {
@@ -185,16 +194,16 @@ async function captureChat(app: App, chat: LarkChat, c: CaptureCtx) {
     };
     if (!messages.length) { commitCursors(); return 0; }
 
-    const ingest = messages.some((m) => wantsIngest(does.of(m).value, involves([m], owner, involvedThreads)));
+    const ingest = messages.some((m) => wantsIngest(heard.policy(m, does.of(m).value), involves([m], owner, involvedThreads)));
     const place = does.place(), { spaceId } = place;
     const ids = touched.get(spaceId) ?? new Set<string>();
     const resources = dir ? await keepResources(app, spaceId, chat.chatId, messages, dir, ingest, false, does.said !== "private" && does.said !== "mine") : new Map<string, Record<string, ResourceRef>>();
-    await quotedMessages(app, chat.chatId, messages, owner, does.keeps);
+    await quotedMessages(app, chat.chatId, messages, owner, does.keeps, heard.cover);
     const linked: string[] = [];
     for (const m of messages) {
       if (cfg.docs && ingest) linked.push(...(await importLinkedDocs(app, spaceId, messageText(m))));
     }
-    const r = persistChatMessages(app, { chatId: chat.chatId, ...place, name: chat.name, chat: { mode: chat.mode, kind }, messages, owner, resources, scope: does.said, keeps: does.keeps });
+    const r = persistChatMessages(app, { chatId: chat.chatId, ...place, name: chat.name, chat: { mode: chat.mode, kind }, messages, owner, resources, scope: does.said, scopeBy: does.scopeBy, keeps: does.keeps, ...heard.store });
     await does.stored(r.id);
     commitCursors();
     await learnPeople(app, messages);
@@ -316,19 +325,26 @@ async function captureMentions(app: App, endMs: number, touched: Map<string, Set
   const found = (await fetchMessages(["+messages-search", "--at-chatter-ids", owner, "--chat-type", "group"], since - 1, endMs, { complete: true })).filter(
     (m) => m.chat_id && m.chat_id !== own && mentionIds(m).includes(owner),
   );
-  for (const m of found) {
-    const chatId = m.chat_id!, name = m.chat_name ?? chatId;
-    const does = capture(knownChat(app, chatId, name)), d = does.of(m);
-    if (refused(d)) { does.note(m); continue; }
-    const r = persistChatMessages(app, { chatId, ...does.place(), name, chat: groupForm(app, chatId), messages: [m], owner, scope: does.said, keeps: does.keeps });
+  let waits = false;
+  for (const at of found) {
+    const chatId = at.chat_id!, name = at.chat_name ?? chatId;
+    const his = capture(knownChat(app, chatId, name)), d = his.of(at);
+    if (refused(d)) { his.note(at); continue; }
+    const heard = await hear(app, { userId, chatId, name, does: his, space: () => his.place().spaceId, messages: [at] }).catch(unlessHeld);
+    waits ||= !heard;
+    const [m] = heard?.messages ?? [];
+    if (!heard || !m) continue;
+    const does = { ...his, ...(heard.scope ? his.lean(heard.scope) : {}) };
+    const r = persistChatMessages(app, { chatId, ...does.place(), name, chat: groupForm(app, chatId), messages: [m], owner, scope: does.said, scopeBy: does.scopeBy, keeps: does.keeps, ...heard.store });
     await does.stored(r.id);
     // An @ of him is digested whatever the chat's own setting says, unless one of his rules only keeps it.
-    if (r.id && (d.by !== "rule" || wantsIngest(d.value, true))) touched.set(r.spaceId, (touched.get(r.spaceId) ?? new Set()).add(r.id));
+    if (r.id && heard.policy(m, d.value) !== "store" && (d.by !== "rule" || wantsIngest(d.value, true))) touched.set(r.spaceId, (touched.get(r.spaceId) ?? new Set()).add(r.id));
     // Found ahead of the read of the chat itself, which is what hands messages to the rules.
     dispatchLarkMessages(app, { route: "search", userId, chatId, name, messages: [m], owner });
   }
   await learnPeople(app, found);
-  run(app.db, "insert into kv(key,value) values('lark_mentions_since_ms', ?) on conflict(key) do update set value = excluded.value", String(endMs));
+  // Searched again from the same time while a plugin keeps some of them waiting; what came in is not doubled.
+  if (!waits) run(app.db, "insert into kv(key,value) values('lark_mentions_since_ms', ?) on conflict(key) do update set value = excluded.value", String(endMs));
   return found;
 }
 
@@ -378,6 +394,7 @@ export async function captureRecentDocs(app: App, touched: Map<string, Set<strin
         const s = await importUrl(app, spaceId, url, { archive: true, user, skip, scope });
         touched.set(spaceId, new Set([...(touched.get(spaceId) ?? []), ...(await digested([s.id, ...(s.related ?? [])].map((id) => docOf(app, id))))]));
       } catch (e) {
+        if (e instanceof MaterialHeld) continue;
         left = e instanceof LeftOut;
         if (!left) console.warn(`[omem] 读取最近打开的飞书文档失败 ${url}：${(e as Error).message}`);
       }
@@ -427,9 +444,10 @@ function entryRules(app: App, kind: "event" | "meeting", userId: string, spaceId
       if (d.value === "skip") noteNotKept(app, userId, { channel: "lark", kind, target: uri }, d);
       return d.value !== "skip";
     },
-    store(input: Omit<UpsertInput, "spaceId" | "archive" | "kind">, e: Entry) {
+    /** Null when a plugin left it out, or has to look first and does not answer: then the next pass brings it again. */
+    async store(input: Omit<UpsertInput, "spaceId" | "archive" | "kind">, e: Entry) {
       const said = own ? book.scope(facts(e), "mine") : null;
-      const r = upsertSource(app, { ...input, archive: true, spaceId, kind, meta: { ...input.meta, ...(said && said.by !== "default" ? { captureScope: said.value } : {}) } });
+      const r = await materialIntake().bringIn(app, { ...input, archive: true, spaceId, kind, meta: { ...input.meta, ...(said && said.by !== "default" ? { captureScope: said.value } : {}) } }, { userId });
       return { ...r, digest: book.collect(facts(e), "ingest").value !== "store" };
     },
   };
@@ -469,8 +487,8 @@ export async function captureCalendar(app: App, touched: Map<string, Set<string>
     const uri = `lark:calendar:${id}`;
     const entry = { name: String(e.summary ?? e.title ?? id), text, sender: [e.organizer?.display_name ?? e.event_organizer?.display_name].filter(Boolean), at: Date.parse(when(e.start_time)) };
     if (!rules.keep(uri, entry)) continue;
-    const r = rules.store({ uri, title: `日程：${entry.name}`, text, meta: { via: "lark-cli", start: when(e.start_time) } }, entry);
-    if (r.status !== "unchanged") {
+    const r = await rules.store({ uri, title: `日程：${entry.name}`, text, meta: { via: "lark-cli", start: when(e.start_time) } }, entry).catch((x) => { if (x instanceof LeftOut || x instanceof MaterialHeld) return null; throw x; });
+    if (r && r.status !== "unchanged") {
       n++;
       if (r.digest) touched.set(spaceId, new Set([...(touched.get(spaceId) ?? []), r.id]));
     }
@@ -509,11 +527,12 @@ export async function captureMinutes(app: App, touched: Map<string, Set<string>>
         seen.add(token);
         continue;
       }
-      const r = rules.store({ uri, title: `妙记：${m.title}`, text: m.text, meta: { via: "lark-cli", minuteToken: token } }, entry);
+      const r = await rules.store({ uri, title: `妙记：${m.title}`, text: m.text, meta: { via: "lark-cli", minuteToken: token } }, entry);
       seen.add(token);
       if (r.digest) touched.set(spaceId, new Set([...(touched.get(spaceId) ?? []), r.id]));
       n++;
     } catch (e) {
+      if (e instanceof LeftOut) { seen.add(token); continue; }
       console.warn(`[omem] 读取妙记 ${token} 失败：${(e as Error).message}`);
     }
   }

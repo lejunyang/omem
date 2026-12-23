@@ -75,7 +75,7 @@ async function giveUp() {
       <span>现在用的是{{ source }}</span>
       <UiSelect v-if="!team && levels.lists.length > 1" :model-value="levels.list ?? ''" size="sm" width="200px" :disabled="busy || !!drafts" aria-label="用哪一份清单" :options="levels.lists.map(l => ({ value: l.key, label: l.label }))" @change="key => save({ tierList: key })" />
       <button v-if="team && !drafts" type="button" class="btn ghost sm" :disabled="busy" @click="giveUp"><Icon name="history" :size="13" />回到{{ origin }}</button>
-      <p class="note">级别现在用来定级、显示和筛选。流程、拆分、建单、点头、跟得多紧先存着，还没有照着做。</p>
+      <p class="note">助手受理需求时照着做：走哪份流程、替他建哪些单、谁点头。跟得多紧决定整体状态里写多细。拆不拆现在只记着，还不影响怎么跟。</p>
     </div>
     <p v-if="flowError" class="set-link problem" role="alert">没取到有哪些流程：{{ flowError }} <button type="button" class="btn ghost sm" @click="loadFlows">重试</button></p>
 

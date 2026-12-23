@@ -4,6 +4,7 @@ import { chatSettings } from "../../../../kernel/agent/session/threads.ts";
 import { getRun } from "../../../../kernel/agent/run/runs.ts";
 import { groupUserCount, noteGroupUsers, type ChannelEvent } from "../../../../kernel/channels/events.ts";
 import { audit } from "../../../../kernel/identity/permissions.ts";
+import { findSecrets } from "../../../../kernel/identity/capture/secrets.ts";
 import { hostAccount } from "../../../../kernel/identity/space-jobs.ts";
 import { extensions } from "../../../../kernel/modules/extension-points.ts";
 import { capturedUser } from "../auth/lark-readers-sync.ts";
@@ -33,9 +34,14 @@ export function botRuleMessage(app: App, bot: BotRef, m: Inbound, name: string, 
     sender: { id: m.senderId, name: m.senderName, email, kind, guest },
     message: { id: m.messageId, text: m.text, type: m.type ?? "text", mentionsOwner: !!owner && m.mentions.includes(owner),
       ...(m.mentions.length && { mentions: m.mentions }), ...(m.parentId && { parentId: m.parentId }), ...(m.rootId && { rootId: m.rootId }),
-      mentionsBot: m.mentionsBot, ...(asksPeer && { botWillAnswer: true }), topicId: m.topicId ?? null, cardTitle: /<card title="([^"]*)"/.exec(m.text)?.[1] ?? null },
+      mentionsBot: m.mentionsBot, ...(asksPeer && { botWillAnswer: true }), ...labelsOn(app, m), topicId: m.topicId ?? null, cardTitle: /<card title="([^"]*)"/.exec(m.text)?.[1] ?? null },
   };
 }
+
+const labelsOn = (app: App, m: Inbound) => {
+  const labels = m.screened ? m.screened.labels : [...new Set(findSecrets(m.text, app.config.materials.secrets.except).map((s): string => s.tag))];
+  return labels?.length ? { labels } : {};
+};
 
 /** Each G1 answer records lark.guest-answer. A refusal or an ordinary guest turn does not. */
 export async function emitMemberAdded(app: App, bot: BotRef, chatId: string, eventId: string,

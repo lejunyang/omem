@@ -2,17 +2,15 @@ import { createHash } from "node:crypto";
 import type { App } from "../../../core/app.ts";
 import { all, one, run, setKv } from "../../../core/db.ts";
 import { nameForOthers } from "../../../core/users.ts";
-import { HttpError, json, sameJson, truncate, webLink } from "../../../core/util.ts";
+import { HttpError, json, sameJson, webLink } from "../../../core/util.ts";
 import { addItemEvent, findItem, isClosed, type Item } from "../../../context/items/store.ts";
 import { tierOf } from "../../../context/items/tracking/classify.ts";
 import { trackingOf } from "../../../context/items/tracking/settings.ts";
 import { createAsk, lapseAsk, listAsks, registerAskHandler, reviseAsk, setAskResult } from "../../../kernel/asks/asks.ts";
-import { describeStage, flowEditedBy, listFlows, type FlowDefinition } from "../definitions.ts";
+import { listFlows } from "../definitions.ts";
 import { startFlow } from "../engine.ts";
-import { personLabel } from "../people.ts";
 import { itemFlow } from "../store.ts";
-import { agree, agreed, aiPrint, aiStages } from "./consent.ts";
-import { tierNames } from "./hints.ts";
+import { agree, agreed, aiPrint, flowWords, KEEP } from "./consent.ts";
 
 /**
  * 定级以后按那一级的流程自己开始（docs/v2/loops/team-tracking.md 6.2）。事项主人没同意过的先问他，没答之前不开始；
@@ -112,18 +110,8 @@ export function noticeItem(app: App, itemId: string) {
 
 type Asked = { item: string; flow: string; print: string };
 const flowsOf = (items: readonly { flow: string }[]) => [...new Set(items.map((x) => x.flow))];
-/** 流程是谁写的、会用他的身份做哪几段。 */
-function flowWords(app: App, f: FlowDefinition) {
-  const by = flowEditedBy(app, f), names = tierNames(app, f), stages = aiStages(f), label = personLabel(app, false, f.space);
-  return [
-    by ? `这份流程是${nameForOthers(app, by)}最后改的。` : "没有记下这份流程是谁最后改的。",
-    stages.length ? `由 AI 跑的这几段，会用你的身份、你的 AI 账号和你连着的飞书：\n${stages.map((s) => `- 「${s.name}」：${describeStage(s, label).carrier}${s.tiers ? `（只有${s.tiers.map((t) => names.get(t) ?? t).join("、")}才有）` : ""}${s.note ? `。${truncate(s.note.replace(/\s+/g, " "), 300)}` : ""}`).join("\n")}`
-      : "里面没有由 AI 跑的步骤，只是到了哪一段就找哪一段的人。",
-  ].join("\n");
-}
 /** 字段编号最多 40 个字符，流程编号自己就可能有这么长，截断会把两份混成一份。 */
 const flowField = (id: string) => `f_${createHash("sha256").update(id).digest("hex").slice(0, 24)}`;
-const KEEP = "选了以后都自动开始，之后这些步骤的内容改了会再问你；在账号页能收回。";
 /** 不发给流程已经不在了的：下一轮 settle 会写明原因。 */
 function cardOf(app: App, items: Asked[]) {
   const flow = (id: string) => listFlows(app).find((x) => x.id === id)!.definition!, item = (id: string) => findItem(app, id)!;

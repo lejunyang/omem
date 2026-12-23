@@ -77,6 +77,7 @@ import { addSourceNote, setAttention, setNodeLevel } from "../src/context/source
 import { recordWikiNodes } from "../src/adapters/channels/lark/docs/lark-wiki.ts";
 import { writePage } from "../src/context/wiki/store.ts";
 import { seedUiDesign, seedUiDesignShots } from "./doc-screens-uidesign.ts";
+import { type EraseDemo, seedErasures } from "./doc-screens-erase.ts";
 import { seedMaterial } from "./doc-screens-material.ts";
 import { seedTracking } from "./doc-screens-tracking.ts";
 import { defineMetric, recordPoints } from "../src/context/metrics/metrics.ts";
@@ -1464,6 +1465,9 @@ let trackingDemo: ReturnType<typeof seedTracking> | undefined;
 const seedTeamTracking = async () => void (await (trackingDemo ??= seedTracking(app)));
 let materialDemo = false;
 const seedMyMaterial = async () => { if (!materialDemo) seedMaterial(app, "xiaolin"); materialDemo = true; };
+// 主动删除 (scripts/doc-screens-erase.ts), after 我的资料.
+let eraseDemo: Promise<EraseDemo> | undefined;
+const seedDeleting = async () => { await seedMyMaterial(); return (eraseDemo ??= seedErasures(app, "xiaolin")); };
 async function fastLane() {
 if (fastLaneSeeded) return;
 fastLaneSeeded = true;
@@ -2898,6 +2902,8 @@ if (serveOnly) {
   console.log(`团队跟踪：${url}/#/tracking/${tracked.space}；空间管理者小周 ${url}/?token=${tracked.manager}#/tracking/${tracked.space}?tab=settings、成员小林 ${url}/?token=${tracked.member}#/tracking/${tracked.space}`);
   await seedMyMaterial();
   console.log(`我的资料：小林 ${url}/?token=${xiaolinToken}#/account?section=mine、本人 ${url}/#/account?section=mine`);
+  const erase = await seedDeleting();
+  console.log(`主动删除：小林看影响 ${url}/?token=${xiaolinToken}#/erase?chat=${erase.chat}、影响很多 #/erase?src=${erase.notes}、没写好的 #/account?section=mine&tab=log&erasure=${erase.stuck}、还能反悔的 …&erasure=${erase.hidden}；本人删团队的 ${url}/#/erase?src=${erase.team}`);
   if (scenarioB) console.log(`[scenario-b] ${JSON.stringify(await seedScenarioB())}`);
   const cleanup = async () => { await server.close(); for (const id of ["stagekit", "helperkit", "acmeauth"]) forgetPlugin(id); app.events.emit("close"); app.db.close(); closeVault(home); rmSync(home, { recursive: true, force: true, maxRetries: 10, retryDelay: 300 }); process.exit(); };
   process.once("SIGINT", cleanup); process.once("SIGTERM", cleanup);
@@ -3582,6 +3588,9 @@ const shots: { name: string; path: string; width?: number; dark?: boolean; space
   // 团队跟踪: the board by the team's columns, and the settings with a stage no column holds yet.
   { name: "team-tracking", path: "/tracking/project-a", space: "project-a", before: seedTeamTracking },
   { name: "team-tracking-settings", path: "/tracking/project-a?tab=settings", space: "project-a", before: seedTeamTracking, prepare: async (p) => { await p.locator(".loose").waitFor(); await p.waitForTimeout(300); } },
+  // What waits to go into a group, and what the settings let it say.
+  { name: "team-tracking-posts", path: "/tracking/project-a?tab=posts", space: "project-a", before: seedTeamTracking, prepare: async (p) => { await p.locator(".posts .ask").first().waitFor(); await p.waitForTimeout(300); } },
+  { name: "team-tracking-push", path: "/tracking/project-a?tab=settings", space: "project-a", before: seedTeamTracking, prepare: async (p) => { await p.locator(".signals").waitFor(); await p.locator(".signals").evaluate((e) => e.closest("section, .set-card, article")?.scrollIntoView({ block: "center" })); await p.waitForTimeout(300); } },
   // Its 级别 card being edited: a copy of the plugin's list, the last level open with two conditions.
   { name: "team-tracking-tiers", path: "/tracking/project-a?tab=settings", space: "project-a", before: seedTeamTracking, prepare: async (p) => {
     await p.getByRole("button", { name: "改成我们自己的" }).click();
@@ -3603,6 +3612,17 @@ const shots: { name: string; path: string; width?: number; dark?: boolean; space
   { name: "my-material", path: "/account?section=mine", init: { "omem-token": xiaolinToken }, before: seedMyMaterial, prepare: async (p) => {
     await p.locator(".chat").first().waitFor();
     await p.locator(".set-card").filter({ has: p.locator(".rules") }).evaluate(el => el.scrollIntoView({ block: "start" }));
+    await p.waitForTimeout(300);
+  } },
+  // 删材料之前先看影响, and the receipt of one with a page nobody managed to write.
+  { name: "erase-impact", path: "/account?section=mine&tab=log", init: { "omem-token": xiaolinToken, "omem-space": "personal-xiaolin" }, before: async () => void (await seedDeleting()), prepare: async (p) => {
+    await p.evaluate((hash) => { location.hash = hash; }, `#/erase?chat=${(await seedDeleting()).chat}`);
+    await p.locator(".block").nth(2).waitFor();
+    await p.waitForTimeout(300);
+  } },
+  { name: "erase-receipt", path: "/account?section=mine&tab=log", init: { "omem-token": xiaolinToken, "omem-space": "personal-xiaolin" }, before: async () => void (await seedDeleting()), prepare: async (p) => {
+    await p.locator(".one", { hasText: "没写好" }).click();
+    await p.locator(".side-sheet .look").waitFor();
     await p.waitForTimeout(300);
   } },
 ];

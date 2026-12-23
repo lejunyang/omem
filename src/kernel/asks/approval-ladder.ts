@@ -67,11 +67,12 @@ export function approvalStreak(app: App, tool: string, userId: string): number {
 /**
  * After an approval: when the streak has reached `promoteAfter`, ask the owner once whether this
  * tool may run and be reported from now on. `eligible` says whether the tool may leave the first
- * rung at all (not the always-approve ones). Returns the question, or null.
+ * rung at all (not the always-approve ones). `soon`: this tool asks after fewer than `promoteAfter`.
+ * Returns the question, or null.
  */
-export function suggestPromotion(app: App, ask: Pick<Ask, "tool" | "userId">, eligible: (tool: string) => boolean): Ask | null {
+export function suggestPromotion(app: App, ask: Pick<Ask, "tool" | "userId">, eligible: (tool: string) => boolean, soon = Infinity): Ask | null {
   const tool = ask.tool;
-  const after = app.config.approvals.promoteAfter ?? 10;
+  const after = Math.min(app.config.approvals.promoteAfter ?? 10, soon);
   if (!tool || !after || ask.userId !== OWNER || rungOf(app, tool) !== "ask" || !eligible(tool)) return null;
   if (approvalStreak(app, tool, ask.userId) < after) return null;
   const last = Date.parse(one<{ value: string }>(app.db, "select value from kv where key = ?", askedKey(tool))?.value ?? "");

@@ -4,7 +4,7 @@ import { one } from "../../core/db.ts";
 import { canonicalSourceId } from "../sources/links/duplicates.ts";
 import { extractCites, indexPage, pageFile, parsePage, removeIndex, resolveSourceRef, savePageEdit } from "../wiki/pages/storage.ts";
 import type { HeldPage, Hold } from "./held.ts";
-import type { Passages } from "./passages.ts";
+import type { Gone } from "./gone.ts";
 
 /**
  * What a page shows where a paragraph rested on something deleted, until it is written again. The mark after it (not
@@ -12,9 +12,11 @@ import type { Passages } from "./passages.ts";
  */
 const COVERED = "这一段的依据已删除，正在重写";
 const mark = (erasureId: string, n: number) => `<!--erased:${erasureId}:${n}-->`;
+/** The marks in a page, each with its deletion. */
+export const marksIn = (body: string) => [...body.matchAll(/<!--erased:([\w-]+):\d+-->/g)].map((m) => ({ mark: m[0], erasure: m[1] }));
 
 /** The stretches of a page that stand or go on their own: paragraphs, and the entries of a list one by one. */
-function paragraphs(body: string): string[] {
+export function paragraphs(body: string): string[] {
   const out: string[] = [];
   let fence = false, open = false;
   for (const line of body.split("\n")) {
@@ -30,11 +32,20 @@ function paragraphs(body: string): string[] {
 
 export type CiteGone = (sourceId: string, from: number | null, to: number | null) => boolean;
 
-const rests = (app: App, spaceId: string, p: string, gone: CiteGone, memories: ReadonlySet<string>) =>
-  extractCites(p).some((c) => { const s = resolveSourceRef(app, spaceId, c.ref); return !!s && gone(canonicalSourceId(app, s.id), c.lineStart, c.lineEnd); })
-  || [...p.matchAll(/\bmem:([A-Za-z0-9_-]+)/g)].some((m) => memories.has(m[1]));
+/** What a paragraph cites, split into what is deleted and what is left. */
+function cites(app: App, spaceId: string, p: string, gone: CiteGone, memories: ReadonlySet<string>) {
+  const out = { gone: false, left: new Set<string>() };
+  const put = (deleted: boolean, ref: string) => { if (deleted) out.gone = true; else out.left.add(ref); };
+  for (const c of extractCites(p)) {
+    const s = resolveSourceRef(app, spaceId, c.ref);
+    if (s) put(gone(canonicalSourceId(app, s.id), c.lineStart, c.lineEnd), `src:${c.ref}${c.lineStart ? `#L${c.lineStart}${c.lineEnd !== c.lineStart ? `-L${c.lineEnd}` : ""}` : ""}`);
+  }
+  for (const m of p.matchAll(/\bmem:([A-Za-z0-9_-]+)/g)) put(memories.has(m[1]), m[0]);
+  return out;
+}
+const rests = (...at: Parameters<typeof cites>) => cites(...at).gone;
 
-const split = (id: string) => ({ spaceId: id.slice(0, id.indexOf("/")), slug: id.slice(id.indexOf("/") + 1) });
+export const split = (id: string) => ({ spaceId: id.slice(0, id.indexOf("/")), slug: id.slice(id.indexOf("/") + 1) });
 
 /** What a page says from what is deleted: all of it, or the paragraphs that cite it. */
 export function pageTexts(app: App, id: string, only: boolean, gone: CiteGone, memories: ReadonlySet<string>): string[] {
@@ -44,21 +55,25 @@ export function pageTexts(app: App, id: string, only: boolean, gone: CiteGone, m
   return only ? [meta.title, meta.summary ?? "", ...(meta.asks ?? []), body] : paragraphs(body).filter((p) => rests(app, spaceId, p, gone, memories));
 }
 
-function cover(app: App, spaceId: string, body: string, erasureId: string, gone: CiteGone, memories: ReadonlySet<string>, passages: Passages) {
-  const parts: [string, string][] = [];
+/** `left`: what each covered paragraph still has to stand on, by its mark. `from`: a page covered again (another device's copy) goes on counting. */
+function cover(app: App, spaceId: string, body: string, erasureId: string, gone: CiteGone, memories: ReadonlySet<string>, text: Gone) {
+  const parts: [string, string][] = [], left: Record<string, string[]> = {};
+  const from = marksIn(body).filter((m) => m.erasure === erasureId).length;
   const next = paragraphs(body).map((p) => {
-    if (!rests(app, spaceId, p, gone, memories) && !passages.find(p, true).length) return p;
-    const at = mark(erasureId, parts.length);
+    const has = cites(app, spaceId, p, gone, memories);
+    if (!has.gone && !text.in(p, spaceId)) return p;
+    const at = mark(erasureId, from + parts.length);
     parts.push([at, p]);
+    left[at] = [...has.left];
     return `${/^\s*([-*+]|\d+[.)])\s/.exec(p)?.[0] ?? /^#{1,6}\s/.exec(p)?.[0] ?? ""}${COVERED}${at}`;
   });
-  return { parts, body: next.join("\n") };
+  return { parts, left, body: next.join("\n") };
 }
 
-/** Inside the caller's transaction; the library is committed by the caller once that is through. */
-export function hidePage(app: App, hold: Hold, erasureId: string, id: string, only: boolean, gone: CiteGone, memories: ReadonlySet<string>, passages: Passages) {
+/** Inside the caller's transaction; the library is committed by the caller once that is through. Returns what each covered paragraph still stands on; null when there is no such page. */
+export function hidePage(app: App, hold: Hold, erasureId: string, id: string, only: boolean, gone: CiteGone, memories: ReadonlySet<string>, text: Gone): Record<string, string[]> | null {
   const { spaceId, slug } = split(id), file = pageFile(app, spaceId, slug);
-  if (!existsSync(file)) return false;
+  if (!existsSync(file)) return null;
   const raw = readFileSync(file, "utf8");
   // How each citation stood when it was written comes back with the page.
   const createdAt = one<{ at: string | null }>(app.db, "select created_at at from pages where id = ?", id)?.at ?? null;
@@ -68,15 +83,15 @@ export function hidePage(app: App, hold: Hold, erasureId: string, id: string, on
     hold.keep("page", id, { spaceId, slug, raw, createdAt } satisfies HeldPage);
     removeIndex(app, id);
     rmSync(file);
-    return true;
+    return {};
   }
-  const page = parsePage(raw), covered = cover(app, spaceId, page.body, erasureId, gone, memories, passages);
-  // Its summary and the questions it answers cite nothing: only what repeats the deleted text word for word goes.
-  const summary = page.meta.summary && passages.scrub(page.meta.summary, true);
-  const asks = page.meta.asks?.filter((a) => !passages.find(a, true).length);
+  const page = parsePage(raw), covered = cover(app, spaceId, page.body, erasureId, gone, memories, text);
+  // Its title, its summary and the questions it answers cite nothing: only what repeats the deleted text goes.
+  const title = text.take(page.meta.title, spaceId), summary = page.meta.summary && text.take(page.meta.summary, spaceId);
+  const asks = page.meta.asks?.filter((a) => !text.in(a, spaceId));
   hold.keep("page", id, { spaceId, slug, raw, createdAt, parts: covered.parts } satisfies HeldPage);
-  savePageEdit(app, spaceId, slug, { ...page.meta, ...(summary ? { summary } : {}), ...(asks ? { asks } : {}) }, covered.body);
-  return true;
+  savePageEdit(app, spaceId, slug, { ...page.meta, ...(title ? { title } : {}), ...(summary ? { summary } : {}), ...(asks ? { asks } : {}) }, covered.body);
+  return covered.left;
 }
 
 /** Puts a page back; of one that stayed, the paragraphs still covered. One written anew or deleted since is left as it is now. */
@@ -91,5 +106,5 @@ export function restorePage(app: App, p: HeldPage) {
   const now = parsePage(readFileSync(file, "utf8"));
   let body = now.body;
   for (const [at, was] of p.parts) body = body.replace(new RegExp(`^.*${at}`, "m"), () => was);
-  savePageEdit(app, p.spaceId, p.slug, { ...now.meta, summary: held.meta.summary, asks: held.meta.asks }, body);
+  savePageEdit(app, p.spaceId, p.slug, { ...now.meta, title: held.meta.title, summary: held.meta.summary, asks: held.meta.asks }, body);
 }

@@ -32,6 +32,8 @@ export function generateWiki(app: App, input: {
   correctionId?: string;
   /** 沉淀提名：这几条的内容写进 `pages` 那一页，由那次写作结算（outline/gate.ts）。 */
   distill?: string[];
+  /** The covered paragraphs of these pages, by their marks: only they are written, from what they still stand on (context/erasure/rewrite.ts). */
+  erased?: string[];
   /** Plan only from these originals, merging into existing pages where the topic fits. */
   sourceIds?: string[];
   /** 只按现有的页面整理一份收录提纲提议，不规划页面（outline/）。 */
@@ -72,7 +74,7 @@ export function generateWiki(app: App, input: {
       const p = existing.get(slug)!;
       return createRun(app, {
         kind: "wiki-write", spaceId, title: `写作：${p.title}`, userId, parentId: input.parentId,
-        input: { brief: { slug, title: p.title, kind: p.kind, question: p.summary || p.title, outline: "按本人的补充要求修改这一页，其余内容保留", entry_points: [] }, instructions: input.focus, readSpaces, ai: input.ai, correctionId: input.correctionId, ...(input.distill && { distill: input.distill, existed: true }) },
+        input: { brief: { slug, title: p.title, kind: p.kind, question: p.summary || p.title, outline: "按本人的补充要求修改这一页，其余内容保留", entry_points: [] }, instructions: input.focus, readSpaces, ai: input.ai, correctionId: input.correctionId, ...(input.distill && { distill: input.distill, existed: true }), ...(input.erased && { erased: input.erased }) },
       });
     });
     // Reported together when the last of them ends (verify.ts).

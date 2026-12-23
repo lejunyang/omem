@@ -66,6 +66,8 @@ export interface ToolContext {
   operationGrant?: { key: string; expiresAt: number; approver: string; resolved?: { from: unknown; target: string } };
   /** A person pressed an object's action button on this item's page (src/loops/flows/object-actions.ts): the call is about that item and object. */
   objectAction?: { item: string; object: string };
+  /** The call makes or changes something on a platform in the caller's own name (src/loops/flows/plugins/object-create.ts): a connection someone shared with them does not count. */
+  ownLogin?: boolean;
   /** Built-in role of the run (ingest, dreamer…); background roles must cite sources for memories. */
   role?: string;
   /** Agent spec running, if any: its experience/preference memories are its own. */

@@ -73,6 +73,11 @@ export function requireTier(app: App, spaceId: string, tier: string) {
   if (!tiers.some((t) => t.id === tier)) throw new HttpError(400, `没有级别 ${tier}，可选：${tiers.map((t) => `${t.id}（${t.label}）`).join("、")}`);
 }
 
+/** 刚受理的需求，级别在受理卡上已经定了：跟着事项一起写下，不再触发按级别开始流程，那也是卡上定的。 */
+export function acceptTier(app: App, itemId: string, tier: string, by: string) {
+  run(app.db, "update items set tier=?,tier_by=?,tier_at=? where id=?", tier, by, now(), itemId);
+}
+
 /** 人定的级别：页面上改，或本人在对话里说了让助手改。 */
 export function setTierByPerson(app: App, itemId: string, tier: string, userId: string, actor: "user" | "agent", runId?: string) {
   const item = getItem(app, itemId);
@@ -164,6 +169,18 @@ async function fromPlugin(app: App, item: Item, levels: Levels, request: TierReq
   }
 }
 
+/** 这件需求算哪一级，只判断不写。还没建事项的受理也问这里（编号留空）。 */
+export async function judgeTier(app: App, item: Item, levels = tiersOf(app, item.spaceId)): Promise<{ tier: string; by: string } | "unsure" | "none"> {
+  const request = tierRequest(app, item);
+  const found = await fromPlugin(app, item, levels, request);
+  if (found) return found;
+  for (const t of levels.tiers) if (t.when && await matches(t.when, request)) return { tier: t.id, by: "rule" };
+  if (!decisionReady(app, TIER_SCENE)) return "none";
+  const answer = await decideScenePlan(app, tierPlan(app, levels.tiers), tierMaterial(app, item), {});
+  if (!answer) return "none";
+  return levels.tiers.some((t) => t.id === answer.taken) ? { tier: answer.taken, by: "model" } : "unsure";
+}
+
 /**
  * `asked`：有人点了“重新定级”，结论可以盖掉人以前定的。`unsure`：决策模型把握不够，记“拿不准”，已经有级别的不动。
  * `none`：没有谁能下结论（没配决策模型），或人定过的自动定级。
@@ -171,20 +188,11 @@ async function fromPlugin(app: App, item: Item, levels: Levels, request: TierReq
 export async function gradeItem(app: App, itemId: string, asked = false): Promise<"set" | "unsure" | "none"> {
   const item = getItem(app, itemId);
   if (!asked && byPerson(graded(app, itemId).tier_by)) return "none";
-  const levels = tiersOf(app, item.spaceId), request = tierRequest(app, item);
-  let found = await fromPlugin(app, item, levels, request);
-  for (const t of found ? [] : levels.tiers) {
-    if (t.when && await matches(t.when, request)) { found = { tier: t.id, by: "rule" }; break; }
-  }
-  if (!found) {
-    if (!decisionReady(app, TIER_SCENE)) return "none";
-    const answer = await decideScenePlan(app, tierPlan(app, levels.tiers), tierMaterial(app, item), {});
-    if (!answer) return "none";
-    if (!levels.tiers.some((t) => t.id === answer.taken)) {
-      if (!graded(app, itemId).tier) write(app, item, levels, null, "model", "host", false);
-      return "unsure";
-    }
-    found = { tier: answer.taken, by: "model" };
+  const levels = tiersOf(app, item.spaceId), found = await judgeTier(app, item, levels);
+  if (found === "none") return "none";
+  if (found === "unsure") {
+    if (!graded(app, itemId).tier) write(app, item, levels, null, "model", "host", false);
+    return "unsure";
   }
   write(app, item, levels, found.tier, found.by, "host", asked);
   return "set";

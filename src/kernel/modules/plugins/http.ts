@@ -1,5 +1,6 @@
 import { telemetryGrant } from "./telemetry/telemetry-schema.ts";
 import { loadConfig, saveConfig } from "../../../core/config.ts";
+import { forgetFilters } from "../../identity/capture/filters.ts";
 import { audit } from "../../identity/permissions.ts";
 import { describeTelemetry } from "./telemetry/telemetry.ts";
 import { createReadStream, existsSync, statSync } from "node:fs";
@@ -244,11 +245,13 @@ export function registerPluginRoutes(server: FastifyInstance, app: App, who: (re
     if (p.linked) {
       await retirePlugin(app, id);
       unlinkPlugin(app, id);
+      forgetFilters(app, id);
       return { ok: true, unlinked: true };
     }
     await retirePlugin(app, id);
     removeInstalled(app, id);
     setTrust(app, id, null);
+    forgetFilters(app, id);
     return { ok: true };
   });
   server.delete("/api/plugins/:id/trust", async (req) => untrustPlugin(app, plugin(req).manifest.id));

@@ -47,6 +47,8 @@ const toolCapabilities: Record<string, ToolCapability> = {
   record_findings: "memory.write", revise_source_finding: "memory.write", update_profile: "memory.write", read_findings: "sources.view", read_profile: "sources.view",
   // Everyone's own Feishu capture settings: the handler reads and changes only those of the person the run is for.
   my_capture: "ask.send",
+  // What someone wants deleted of their own collected material: worked out, never carried out; whose it is to delete is judged per material.
+  find_to_delete: "ask.send",
   // A QR image of a text, kept on the run (nothing of a space is read): anyone who may use the assistant.
   make_qr: "ask.send",
   peer_search: "owner", peer_read: "owner", suggest_next: "ask.send", say: "ask.send", show: "ask.send", withdraw_ask: "ask.send",
@@ -54,7 +56,7 @@ const toolCapabilities: Record<string, ToolCapability> = {
   write_file: "sources.edit", save_note: "sources.edit", import_url: "sources.edit", annotate_source: "sources.edit", set_source_attention: "sources.edit",
   describe_source: "sources.edit", review_notes: "sources.edit",
   supervise_report: "items.operate",
-  attach_object: "items.edit", note_item_change: "items.edit", submit_item_step: "items.edit",
+  attach_object: "items.edit", propose_request: "items.edit", note_item_change: "items.edit", submit_item_step: "items.edit",
   list_memory_folders: "memories.view", remember: "memory.write", supersede: "memory.write", forget: "memory.write",
   review_memories: "memory.write", organize_memories: "memory.write",
   write_page: "wiki.write", correct_page: "wiki.write", move_page: "wiki.write", confirm_page: "wiki.write", generate_wiki: "wiki.write", answer_wiki_question: "wiki.write",

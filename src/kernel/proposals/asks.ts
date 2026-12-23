@@ -38,6 +38,13 @@ export function moveProposalAsk(app: App, id: string, version: string) {
 }
 /** The question a record was decided on (asked after it was created): its saved recipients still bound who may undo the result. */
 export const decidedProposalAsk = (app: App, p: Proposal) => latestAsk(app, p.ref, "answered", p.createdAt);
+/** What whoever decided a record wrote with it; empty when they wrote nothing. */
+export function decidedNote(app: App, p: Proposal): string {
+  const ask = decidedProposalAsk(app, p);
+  return ask ? answerNote(one<{ answer: string | null }>(app.db, "select answer from asks where id=?", ask.id)!) : "";
+}
+/** The words after the choice in an answer. */
+export const answerNote = (ask: Pick<Ask, "answer">) => ask.answer?.split("：").slice(1).join("：") ?? "";
 
 /** Answers count only from the saved recipients who still hold the decision; nobody is added to an old card. */
 export function eligibleDeciders(app: App, ask: ProposalAsk): string[] {

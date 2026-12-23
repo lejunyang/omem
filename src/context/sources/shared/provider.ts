@@ -34,7 +34,7 @@ export const sourceShareProposalKind: ProposalKind = {
         version: "", decision: null, decided: null, expiresAt: null, undoUntil: null, resultRefs: [], createdAt: now() };
     }
     const source = shareSource(app, ref.slice(4), caller.userId);
-    shareTarget(app, caller.userId, to.spaceId);
+    shareTarget(app, caller.userId, to.spaceId, source);
     const existing = liveEntry(app, source.id, to.spaceId);
     if (existing) throw new HttpError(409, `这份材料已经分享到这个空间（条目 src:${existing.id}）`);
     return { ref: { kind: this.id, id: newId("p") }, from: { level: "personal", userId: caller.userId, spaceId: source.spaceId }, to,
