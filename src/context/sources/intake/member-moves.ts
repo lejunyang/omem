@@ -9,7 +9,7 @@ import { audit, can } from "../../../kernel/identity/permissions.ts";
 import { hostAccount } from "../../../kernel/identity/space-jobs.ts";
 import { moveSource } from "./archive.ts";
 import { judgeReadiness } from "./doc-homing.ts";
-import { pinHere, yielder } from "./homing.ts";
+import { pinHere, settleAtHome, yielder } from "./homing.ts";
 import { kbHome } from "./kb-home.ts";
 import { homingPrefs, judgedForTeam, markFiled, memberHomingByAccess, memberOfSpace, type HomingPrefs } from "./member-homing.ts";
 import { getSource } from "../store.ts";
@@ -130,9 +130,7 @@ export async function returnMemberDocs(app: App, userId: string, ids: string[]) 
       await fileSource(app, id, own, "本人移回：就留在这里");
       // Moves leave a pointer where the source was. Kept, whatever is captured into that team space from
       // this address later would be written into the member's personal copy, and the team would get none.
-      run(app.db, "delete from source_locations where source_id = ? and origin_space != ?", id, own);
-      // Only its owner reads their personal space; checking Feishu there would lock them out once disconnected.
-      run(app.db, "update sources set visibility = 'space' where id = ? and visibility = 'lark-access'", id);
+      settleAtHome(app, id, own);
       audit(app, userId, "source.team_return", `src:${id}`, { from, to: own });
       for (const p of cited) pages.add(p);
       results.push({ id, ok: true });
