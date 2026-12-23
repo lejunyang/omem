@@ -13,6 +13,7 @@ export const consumers: readonly ConsumerDeclaration[] = [
       { kind: "lines", required: false }, { kind: "memory", required: false }, { kind: "pages", required: false },
       { kind: "people", required: false }, { kind: "work", required: false }, { kind: "cases", required: false },
       { kind: "skills", required: false }, { kind: "agents", required: false }, { kind: "asks", required: false },
+      { kind: "answers", required: false },
     ],
     writes: [
       { kind: "chats", required: false }, { kind: "sources", required: false }, { kind: "memory", required: false },

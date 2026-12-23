@@ -23,6 +23,8 @@ export type PageMeta = {
   /** guide | concept | howto | reference | topic | person | project | index */
   kind?: string;
   order?: number;
+  /** 收录提纲里的栏目 id（wiki/outline/）。 */
+  section?: string;
   tags?: string[];
   /** Questions a reader might ask; independent of former paths in aliases. */
   asks?: string[];
@@ -250,7 +252,7 @@ export function writePage(
     : { visibility: writtenPrivate(app, spaceId, pageRefs(input.body), opts.runId) ? "private" as const : undefined };
   const asks = cleanAsks([...(opts.replaceAsks ? [] : before.asks ?? []), ...(input.meta.asks ?? [])], input.meta.title, 8);
   const aliases = [...new Set([...aliasesOf(before), ...aliasesOf(input.meta)])].filter((a) => a !== slug);
-  const meta = { ...input.meta, ...(asks.length || input.meta.asks !== undefined || before.asks !== undefined ? { asks } : {}), ...(aliases.length ? { aliases } : {}), ...range, updated: now().slice(0, 10) };
+  const meta = { ...input.meta, ...(asks.length || input.meta.asks !== undefined || before.asks !== undefined ? { asks } : {}), ...(aliases.length ? { aliases } : {}), section: input.meta.section ?? before.section, ...range, updated: now().slice(0, 10) };
   writeFileSync(file, serializePage(meta, input.body));
   indexPage(app, spaceId, slug, meta, input.body.trim() + "\n", now(), undefined, createdAt);
   if (opts.commit !== false) commitLibrary(app.libraryDir, opts.message ?? `${opts.actor ?? "agent"}: update ${spaceId}/${slug}`);

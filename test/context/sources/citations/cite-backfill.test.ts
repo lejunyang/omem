@@ -149,7 +149,7 @@ describe("backfilling citation anchors", () => {
     sh(root, "checkout", "-q", "-");
     const writer = createRun(app, { userId: "owner", kind: "agent", spaceId: "shop-api", title: "写方案", input: {} });
     addRunEvent(app, writer.id, "tool", { type: "tool", id: "t2", title: "Tool: omem/read_source", status: "completed",
-      output: `材料 s0brcopy00000000 · br-shop-api-feat-refund-note-1a2b3c:note.ts · code · 共 2 行 · 更新于 2026-01-03\n代码来自：分支 feat/refund-note 的提交 ${branchHead.slice(0, 8)}（2026-01-03），相对 origin/main 改过的文件；其余文件按 shop-api\n\n    1│// 退款备注` });
+      output: `材料 s0brcopy00000000 · br-shop-api-feat-refund-note-1a2b3c:note.ts · code · 共 2 行 · 更新于 2026-01-03\n代码来自：分支 feat/refund-note 的提交 ${branchHead.slice(0, 8)}（2026-01-03），相对 origin/main 改过的文件；其余文件按 shop-api；依据写法：分支 feat/refund-note（01-03）\n\n    1│// 退款备注` });
     run(app.db, "insert into designs(id, space_id, title, origin, status, revision, body, created_at, updated_at) values('dg-note', 'shop-api', '退款备注', 'owner', 'draft', 1, '{}', '2026-01-03', '2026-01-03')");
     run(app.db, "insert into design_revisions(design_id, revision, body, run_id, at) values('dg-note', 1, ?, ?, '2026-01-03T12:00:00Z')",
       JSON.stringify({ summary: "备注取订单上的字段，见 [备注](src:s0brcopy00000000#L2-L2)" }), writer.id);

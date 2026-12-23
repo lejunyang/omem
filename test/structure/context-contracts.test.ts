@@ -241,7 +241,7 @@ describe("context V0 静态契约", () => {
     const baseline = JSON.parse(readFileSync(new URL(baselineFile, root), "utf8")) as Baseline;
     const comparison = compareBaseline(createBaseline(report, data.sources), baseline);
     expect(comparison.errors, comparison.errors.join("\n")).toEqual([]);
-    expect(new Set(data.kinds.map(k => k.id)).size).toBe(18);
+    expect(new Set(data.kinds.map(k => k.id)).size).toBe(19);
     expect(summary(report).consumers).toBeGreaterThan(100);
     expect(performance.now() - started).toBeLessThan(60_000);
   }, 120_000);

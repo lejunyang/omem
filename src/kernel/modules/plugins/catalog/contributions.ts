@@ -6,7 +6,9 @@ import type { App } from "../../../../core/app.ts";
 import { one, run, tx } from "../../../../core/db.ts";
 import { findSpace } from "../../../../core/spaces.ts";
 import { OWNER } from "../../../../core/users.ts";
-import { HttpError, now } from "../../../../core/util.ts";
+import { HttpError, now, sha256 } from "../../../../core/util.ts";
+import { addAnswer, deleteAnswer, isBuiltinAnswer, libraryAnswer, type AnswerKind } from "../../../agent/answer/files.ts";
+import { checkPackOutlines, packAnswerFiles, packOutlineSets } from "./pack-files.ts";
 import { listMcpServers, saveMcpServer } from "../../../agent/mcp-servers.ts";
 import { listRules, saveRule } from "../../../../loops/rules/store.ts";
 import { addFlowIfMissing, flowExists } from "../../../../loops/flows/definitions.ts";
@@ -26,11 +28,11 @@ export const pluginMcpSchema = z.object({
   .refine((s) => s.url ? !s.env.length : !s.headers.length, "命令用 env，网址用 headers");
 
 /** Reserved host state survives plugin removal and cannot be changed through plugin_query/put. */
-function imported(app: App, id: string, key: "rules" | "flows" = "rules"): Record<string, string> {
+function imported(app: App, id: string, key: "rules" | "flows" | "answers" = "rules"): Record<string, string> {
   const row = one<{ data: string }>(app.db, "select data from plugin_records where id = ?", `${id}:owner:_setup:${key}`);
   return row ? JSON.parse(row.data) : {};
 }
-function remember(app: App, p: LoadedPlugin, names: Record<string, string>, key: "rules" | "flows" = "rules") {
+function remember(app: App, p: LoadedPlugin, names: Record<string, string>, key: "rules" | "flows" | "answers" = "rules") {
   const at = now(), id = p.manifest.id;
   run(app.db, `insert into plugin_records(id,plugin,user_id,space_id,collection,key,data,created_at,updated_at)
     values(?,?,?,'personal','_setup',?,?,?,?) on conflict(id) do update set data=excluded.data,updated_at=excluded.updated_at`,
@@ -68,6 +70,50 @@ export function seedFlows(app: App, p: LoadedPlugin) {
     }
   }
   flowErrors.set(p.manifest.id, errors);
+}
+
+/** 没有写进知识库的回答方式和原因（插件详情里显示，下次再试）。 */
+const answerErrors = new Map<string, Record<string, string>>();
+/**
+ * 场景包带来的 `answers/<种类>/<id>.md`：每份写进知识库一次，已有同名文件的保留原来的。记下写入内容的摘要，
+ * 卸载时只拿掉没改过的；本人删掉的不再补回来。
+ */
+function seedAnswers(app: App, p: LoadedPlugin) {
+  const files = packAnswerFiles(p.dir);
+  if (!files.length) return;
+  const done = imported(app, p.manifest.id, "answers");
+  const errors: Record<string, string> = {};
+  for (const f of files) {
+    const key = `${f.kind}/${f.id}`;
+    if (Object.hasOwn(done, key)) continue;
+    try {
+      done[key] = addAnswer(app, f.kind, f.id, f.raw, `plugin ${p.manifest.id}`) ? sha256(f.raw) : "kept";
+      remember(app, p, done, "answers");
+    } catch (e) {
+      errors[key] = (e as Error).message;
+      console.warn(`[omem] 插件 ${p.manifest.id} 的回答方式 ${key} 没有加入：${errors[key]}`);
+    }
+  }
+  answerErrors.set(p.manifest.id, errors);
+}
+
+/** 卸载场景包：它写进知识库、之后没改过的回答方式一起拿掉。 */
+export function removeSeededAnswers(app: App, plugin: string) {
+  for (const [key, mark] of Object.entries(imported(app, plugin, "answers"))) {
+    const [kind, id] = key.split("/") as [AnswerKind, string];
+    const raw = libraryAnswer(app, kind, id);
+    if (raw !== null && sha256(raw) === mark) deleteAnswer(app, kind, id);
+  }
+  run(app.db, "delete from plugin_records where id = ?", `${plugin}:owner:_setup:answers`);
+}
+
+function broughtAnswers(app: App, p: LoadedPlugin) {
+  const done = imported(app, p.manifest.id, "answers");
+  return packAnswerFiles(p.dir).map(({ kind, id }) => {
+    const key = `${kind}/${id}`, mark = done[key], error = answerErrors.get(p.manifest.id)?.[key] ?? null;
+    const status = error ? "failed" : !mark ? "pending" : mark === "kept" ? "kept" : libraryAnswer(app, kind, id) !== null ? "added" : "deleted";
+    return { kind, id, status, builtin: isBuiltinAnswer(kind, id), error };
+  });
 }
 
 type ParsedRule = ReturnType<ExtensionPoints["taskRuleSeeds"]["parse"]>;
@@ -131,6 +177,7 @@ export function seedContributions(app: App, p: LoadedPlugin) {
   }
   refused.set(p.manifest.id, errors);
   seedFlows(app, p);
+  seedAnswers(app, p);
   for (const [short, s] of Object.entries(p.manifest.mcp)) {
     const name = `${p.manifest.id}-${short}`;
     if (app.config.mcp.servers[name] || (s.command && p.trust !== "trusted" && p.trust !== "builtin")) continue;
@@ -142,6 +189,8 @@ export function seedContributions(app: App, p: LoadedPlugin) {
 export function broughtBy(app: App, p: LoadedPlugin) {
   const rules = listRules(app), servers = listMcpServers(app), names = imported(app, p.manifest.id), flows = imported(app, p.manifest.id, "flows");
   return {
+    answers: broughtAnswers(app, p),
+    outlines: packOutlineSets(p.dir).map((set) => ({ name: set.name, errors: checkPackOutlines(set) })),
     // added: put into the flows by this plugin; kept: the owner already had one of that id; error: not added yet, and why.
     flows: p.manifest.flows.map((file) => ({ id: file, added: flows[file] === "added", kept: flows[file] === "kept", exists: flowExists(app, file), error: flowErrors.get(p.manifest.id)?.[file] ?? null })),
     rules: p.manifest.rules.map((file) => {

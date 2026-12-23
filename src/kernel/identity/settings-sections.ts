@@ -15,7 +15,7 @@ export const sections = Object.keys(sectionNames) as Section[];
 export const settingSections = {
   host: "system", port: "system", database: "system", token: "security", webUrl: "channels", https: "system",
   browserBridge: "channels", plugins: "ai", remoteGrants: "channels", shares: "channels", auth: "members", timezone: "assistant",
-  language: "system", concurrency: "ai", interactiveConcurrency: "ai", dream: "assistant", sessions: "ai",
+  language: "system", concurrency: "ai", interactiveConcurrency: "ai", dream: "assistant", sessions: "ai", answers: "assistant",
   agents: "ai", review: "assistant", approvals: "security", asks: "assistant", archive: "knowledge",
   security: "security", credentials: "security", ide: "system", preview: "system", node: "channels", backups: "channels",
   wiki: "knowledge", replies: "assistant", notes: "knowledge", citations: "knowledge", memory: "knowledge", embeddings: "knowledge",

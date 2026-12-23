@@ -25,6 +25,8 @@ import { beneficiaryFor } from "../../../kernel/identity/run-subjects.ts";
 import { executionSchema, validateExecution } from "../../../kernel/agent/execution.ts";
 import { generateWiki } from "../generate.ts";
 import { checkOnUse } from "../upkeep.ts";
+import { sectionLengthIssue, sectionOf } from "../outline/planning.ts";
+import { isNewWiki } from "../outline/state.ts";
 import { policyScope } from "../../../kernel/agent/prompt/ai-policy.ts";
 import { closedClassOf, requireOpenClass } from "../../../kernel/modules/context-classes.ts";
 
@@ -195,6 +197,7 @@ export function registerPageWriteTools() {
     schema: z.object({
       page: z.string().describe("页面路径，如 overview、retrieval/how-search-works；index 是空间目录页"),
       title: z.string(),
+      section: z.string().optional().describe("归哪个栏目（栏目 id）；空间有收录提纲时新页必填，改已有的页不填就保持原来的"),
       asks: z.array(z.string()).optional().describe("用户会怎样问这页；每条 4–80 字，最多 8 条，自动去重修剪"),
       replace_asks: z.boolean().optional().describe("true 替换已有问法（asks=[] 清空）；默认合并保留"),
       summary: z.string().describe("一两句话：用户读完能得到什么"),
@@ -254,7 +257,9 @@ export function registerPageWriteTools() {
       }
       if (!existed && !forSomeone && wc.isWikiKnowledgePage(id, slug, kind) && !wikiRoles.some(role => role.name === ctx.role && role.createsPages))
         refuse(["nomination-required"], "后台运行里只有 Wiki 写作角色可以新建知识页。请用 nominate_distill 提名，kind 填 knowledge，detail 写草稿，refs 写依据，新页省略 target。", 403);
+      const section = sectionOf(ctx.app, { spaceId: id, slug, kind, asked: a.section, before: previous?.meta.section, existed, run: ctx.runId ? getRun(ctx.app, ctx.runId) : null });
       const checked = wc.checkPageWrite(ctx.app, { spaceId: id, slug, kind, title: a.title, body: a.body.replace(/^#\s+.+\n+/, ""), before, readable: ctx.spaces, restoreLost: wv.refusals(ctx.app, ctx.runId, "lost-entries") > 0 || !ctx.runId, writer: { userId: ctx.userId, spaces: ctx.spaces } });
+      checked.errors.push(...sectionLengthIssue(section, checked.body));
       // Diagrams that will not draw (mermaid's own parser, the one the web page uses).
       checked.errors.push(...(await wc.mermaidIssues(checked.body)));
       // Check the text that will be saved, including the owner's own section.
@@ -270,11 +275,11 @@ export function registerPageWriteTools() {
       const questions = (a.questions ?? []).map((q) => (typeof q === "string" ? { question: q } : q)).filter((q) => q.question.trim());
       const notes = checked.notes.length ? `\n${checked.notes.map((n) => `- ${n}`).join("\n")}` : "";
       if (draft) {
-        wv.saveDraft(ctx.app, ctx.runId!, { slug, title: a.title, summary: a.summary, kind, body, reason: a.reason, questions, asks: a.asks, replaceAsks: a.replace_asks });
+        wv.saveDraft(ctx.app, ctx.runId!, { slug, title: a.title, summary: a.summary, kind, section: section?.id, body, reason: a.reason, questions, asks: a.asks, replaceAsks: a.replace_asks });
         setRunOutput(ctx.app, ctx.runId!, { writeNotes: checked.notes });
         return `已保存页面 ${id}/${slug} 的草稿（${wc.textLength(body)} 字）：写作结束后由核对角色对照材料和代码核对，有问题会交回给你改，通过后发布。${notes}`;
       }
-      const p = writePage(ctx.app, id, a.page, { meta: { title: a.title, summary: a.summary, kind, asks: a.asks }, body }, { replaceAsks: a.replace_asks, actor: ctx.actor, runId: ctx.runId, message: `${ctx.actor}: ${existed ? "update" : "create"} ${id}/${a.page}${a.reason ? " — " + a.reason : ""}${ctx.runId ? ` (run ${ctx.runId})` : ""}` });
+      const p = writePage(ctx.app, id, a.page, { meta: { title: a.title, summary: a.summary, kind, section: section?.id, asks: a.asks }, body }, { replaceAsks: a.replace_asks, actor: ctx.actor, runId: ctx.runId, message: `${ctx.actor}: ${existed ? "update" : "create"} ${id}/${a.page}${a.reason ? " — " + a.reason : ""}${ctx.runId ? ` (run ${ctx.runId})` : ""}` });
       // The log is read by whoever reads the space: a page kept 仅私下 does not show in it.
       if (p.meta.visibility !== "private") appendLog(ctx.app, id, `${existed ? "更新" : "新建"} [[${p.slug}]]${a.reason ? "：" + a.reason : ""}`);
       if (ctx.runId) ctx.app.emit({ type: "run-event", runId: ctx.runId, seq: -1, event: { type: "change", data: { entity: "page", id: p.id }, at: new Date().toISOString() } });
@@ -417,12 +422,14 @@ export function registerGenerateWikiTool() {
     }),
     handler: (ctx, a) => {
       const userId = beneficiaryFor(ctx);
+      const space = wikiSpace(ctx, a.space), isNew = isNewWiki(ctx.app, space);
       const r = generateWiki(ctx.app, {
-        spaceId: wikiSpace(ctx, a.space), focus: a.focus, autoWrite: a.auto_write, sourceSpaces: a.source_spaces, ai: validateExecution(ctx.app, a.execution, userId, false, policyScope(ctx.app, "wiki-write")), pages: a.pages,
+        spaceId: space, focus: a.focus, autoWrite: a.auto_write, sourceSpaces: a.source_spaces, ai: validateExecution(ctx.app, a.execution, userId, false, policyScope(ctx.app, "wiki-write")), pages: a.pages,
         userId, parentId: ctx.runId, readable: ctx.spaces, writable: ctx.writable ?? ctx.spaces,
       });
       const writes = (r as { writeRuns?: string[] }).writeRuns;
       if (writes) return `已安排修改 ${writes.length} 页，写作运行 ${writes.join("、")}，写入空间 ${r.spaceId}。用 read_run 查看；目前尚未完成。`;
+      if (isNew) return `空间 ${r.spaceId} 还没有页面，也没有收录提纲：已安排先起草一份提纲提议，运行 ${r.id}，状态 ${r.status}。有权管理这个空间的人采纳后，每个栏目先写一页样张；看过样张再写其余的页。`;
       return `已安排 Wiki ${a.auto_write === false ? "目录规划" : "规划与逐页写作"}，运行 ${r.id}，状态 ${r.status}，写入空间 ${r.spaceId}。用 read_run 查看计划和写作子运行；目前尚未生成完成。`;
     },
   });

@@ -1541,7 +1541,7 @@
         },
         {
           "file": "src/kernel/agent/session/threads.ts",
-          "line": 384,
+          "line": 386,
           "static": true
         },
         {

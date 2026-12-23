@@ -4,7 +4,7 @@
 // person cards, cases, sharing and syncing between devices whether this module is on or not, and the
 // `pages` context kind stays declared by src/app/context-list.ts with this module as its owner.
 // The parts in module/ import types and constants only; src/app/module-code.ts
-// registers the tools and the two proposal kinds.
+// registers the tools and the three proposal kinds.
 import type { ModuleManifest } from "../../kernel/modules/manifest.ts";
 import { consumers } from "./consumers.ts";
 import { data } from "./module/data.ts";
@@ -70,9 +70,10 @@ export const wikiModule: ModuleManifest = {
   // Shared roles (wiki-checker, distiller and asks-writer) are registered in the core.
   roles: wikiRoles,
   toolGroups: [
-    { id: "wiki", capability: "wiki.write", label: "Wiki", doc: "wiki", tools: ["list_pages", "read_page", "write_page", "correct_page", "move_page", "confirm_page", "generate_wiki", "submit_plan", "submit_page_check", "settle_wiki_question", "answer_wiki_question"] },
+    { id: "wiki", capability: "wiki.write", label: "Wiki", doc: "wiki", tools: ["list_pages", "read_page", "write_page", "correct_page", "move_page", "confirm_page", "generate_wiki", "submit_plan", "submit_page_check", "settle_wiki_question", "answer_wiki_question", "submit_outline", "list_wiki_sections", "save_wiki_section"] },
   ],
-  toolMarks: { handIn: ["submit_plan", "submit_page_check", "settle_wiki_question", "settle_leads", "settle_nominations"] },
+  toolMarks: { handIn: ["submit_plan", "submit_outline", "submit_page_check", "settle_wiki_question", "settle_leads", "settle_nominations"] },
+  askHandlers: ["wiki-outline-samples"],
   consumers: consumers.filter(c => !core.has(c.id)),
   ...data, ...http, ...hooks,
 };

@@ -40,6 +40,8 @@ const firstBatch = [
   ["metrics.focus", "turn", "MetricsFocusTurnInput"],
   ["work.summary", "cold", "WorkSummaryColdInput"],
   ["work.summary", "turn", "WorkSummaryTurnInput"],
+  // 空间 Wiki 的收录提纲目录，不在首批里。
+  ["pages.outline", "environment", "WikiOutlineEnvironmentInput"],
   ["items.focus", "turn", "ItemsFocusTurnInput"],
   ["items.ingest", "task", "IngestItemsTaskInput"],
   ["skills.mounted", "environment", "SkillsMountedEnvironmentInput"],
@@ -135,6 +137,7 @@ describe("事实种类声明", () => {
     const injections = facts.flatMap(fact => fact.read.injections.map(injection => ({ kind: fact.id, injection })));
     expect(injections.map(({ kind, injection }) => [kind, injection.id, injection.slots, injection.inputs])).toEqual([
       ["people", "people.context", ["task", "cold"], { task: "PeopleContextTaskInput", cold: "PeopleContextColdInput" }],
+      ["pages", "pages.outline", ["environment"], { environment: "WikiOutlineEnvironmentInput" }],
       ["memory", "memory.lessons", ["environment"], { environment: "LessonsInput" }],
       ["memory", "memory.passive", ["task", "turn"], { task: "PassiveTaskInput", turn: "PassiveTurnInput" }],
       ["metrics", "metrics.focus", ["turn"], { turn: "MetricsFocusTurnInput" }],
