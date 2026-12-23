@@ -74,6 +74,8 @@ checks:
 - 会话开着时改了模板的内容，或者换了一份，下一轮在消息前面给一次新的全文。
 - 访客也带，只是文字，不涉及权限。
 
+折叠里怎么排是各份模板共用的几条，写在 `injection.ts` 的 `FOLD_LAYOUT`，模板的 `fold` 有内容时跟着给：一类一个小标题，代码按调用先后一条一行，记录和成组的值用表格，日志和入参用代码块。模板的 `fold` 只列放哪几类，每一项就是一个小标题。
+
 它是一种 context（`answers`，`src/kernel/agent/answer/context.ts`），两段注入是 `answers.template` 和 `answers.audience`。在 `context.disabled` 里关掉它，回答就不带这两段，选过的都还在。
 
 ## 4. 代码依据

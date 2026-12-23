@@ -11,6 +11,15 @@ export type AnswerAudienceTaskInput = Chosen<"task">;
 /** `seen`：接着用的 Agent 会话已经读过的；新会话没有。 */
 export type AnswerAudienceTurnInput = Chosen<"turn"> & { seen: AnswerSeen | undefined };
 
+/** 折叠里怎么排：不说清楚时，代码位置、日志和步骤会挤成一段段长句。各份模板共用。 */
+const FOLD_LAYOUT = [
+  "- 折叠里分开放，打开的人是来查东西的：",
+  "  - 一类一个加粗小标题，下面只放这一类，没有的不写",
+  "  - 代码按调用先后一条一行：`文件` 的 `函数`，它做什么，链接",
+  "  - 几条记录、几组值用两三列的表格；编号和 LogID 只放进表格、代码块或链接，不写进句子",
+  "  - 日志、入参和 SQL 用代码块，前面一句话说它证明什么",
+];
+
 function templateText(t: Template, tools: ReadonlySet<string>) {
   const { first, body } = t.limits;
   return [
@@ -20,7 +29,7 @@ function templateText(t: Template, tools: ReadonlySet<string>) {
     "",
     `- 第一句写：${t.first}${first ? `（${first} 字以内）` : ""}`,
     ...(body ? [`- 正文 ${body} 字以内，折叠的不算`] : []),
-    ...(t.fold.length ? [`- 折叠：${t.fold.join("、")}。${tools.has("show") ? "用 `show` 的 `fold` 组件放在回答下面；没有地方展示时，" : ""}在正文后面单独写一段，前面加一行小标题`] : []),
+    ...(t.fold.length ? [`- 折叠：${t.fold.join("、")}。${tools.has("show") ? "用 `show` 的 `fold` 组件放在回答下面；没有地方展示时，" : ""}在正文后面单独写一段，前面加一行小标题`, ...FOLD_LAYOUT] : []),
     ...(t.checks.length ? [`- 发出前自己对一遍：${t.checks.join("；")}`] : []),
     "",
     t.body,
