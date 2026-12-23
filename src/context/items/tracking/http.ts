@@ -13,6 +13,8 @@ import { itemAccess, requireItem } from "../access.ts";
 import { gradeItem, itemTier, setTierByPerson } from "./classify.ts";
 import { levelsView } from "./tiers.ts";
 import { assignedPeople, assignOwners, matchChoices, unmatchedPeople } from "./people.ts";
+import { registerPushRoutes } from "./push/http.ts";
+import { pushSettings } from "./push/view.ts";
 import { reportChats, requireReportChat } from "./report-chats.ts";
 import { trackingPatch } from "./schema.ts";
 import { saveTracking, trackingOf } from "./settings.ts";
@@ -34,7 +36,7 @@ export function registerTrackingRoutes(server: FastifyInstance, app: App, who: (
       ...trackingOf(app, id), sources: teamSources(app, id), providers: availableProviders(app, id, viewer),
       unmatched: unmatchedPeople(app, id), assigned: assignedPeople(app, id), members: matchChoices(app, id),
       stages: whole.stages, changes: trackingChanges(app, id), levels: levelsView(app, id),
-      joins: recentJoins(app, id, viewer), signals: await standardOptions(app, id, whole),
+      joins: recentJoins(app, id, viewer), signals: await standardOptions(app, id, whole), pushing: pushSettings(app, id, viewer),
     };
   };
   server.get("/api/tracking/-/spaces", async req => trackedSpaces(app, who(req)));
@@ -58,6 +60,7 @@ export function registerTrackingRoutes(server: FastifyInstance, app: App, who: (
     if (patch.standards) await refreshSignals(app, id, { ask: false });
     return settings(id, who(req));
   });
+  registerPushRoutes(server, app, who);
   server.get("/api/tracking/:space/chats", async req => reportChats(app, space(req), who(req)));
   server.put("/api/tracking/:space/sources", async req => saveSource(app, space(req), who(req), q(sourceInput, req.body)));
   server.post("/api/tracking/:space/sources/:id/pull", async req => {

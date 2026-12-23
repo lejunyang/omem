@@ -7,6 +7,8 @@ import { hostAccount } from "../../../../kernel/identity/space-jobs.ts";
 import { notificationForReaction, queueNegativeNotification } from "../../../../kernel/asks/notify-reactions.ts";
 import { noteReply } from "../../../../loops/chat/reply-outcomes.ts";
 import { aiLine } from "../../../../kernel/agent/ai/model-names.ts";
+import { messageFeedback } from "../../../../kernel/channels/message-feedback.ts";
+import { channelOfBot } from "../bot-context.ts";
 import { insertLarkSent } from "./sent-rows.ts";
 
 /**
@@ -131,6 +133,7 @@ export function onLarkReaction(app: App, bot: string, d: ReactionEvent, kind: "c
     polarity,
     atOf(d.action_time),
   );
+  if (onBot && polarity === "negative") messageFeedback(app, { channel: channelOfBot(bot), messageId, what: "disliked", by: actorKind === "owner" ? hostAccount(app).userId : null });
   if (actorKind === "owner" && polarity === "negative") {
     const notificationId = notificationForReaction(app, messageId);
     if (notificationId) queueNegativeNotification(app, notificationId);
