@@ -26,6 +26,7 @@ export const http = {
       "GET /api/watches": { g: "agents.manage" },
       "DELETE /api/watches/:chatId": { g: "agents.manage" },
       "GET /api/rule-options": { g: "agents.manage" },
+      "POST /api/lark/guest-trials": "owner",
       "GET /api/lark/doubao-send": "owner",
       "POST /api/lark/doubao-send/test": "owner",
       "GET /api/feedback/stats": { g: "agents.manage" },

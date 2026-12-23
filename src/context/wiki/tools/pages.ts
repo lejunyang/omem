@@ -1,7 +1,7 @@
 import { z } from "zod";
 import { def as coreDef, moduleDef } from "../../../kernel/tools/registry.ts";
 import {
-  listPages, folderOverview, folderOf, checkSlug, readPage, openPage, pageAsOf, pageContext, pageExists, writePage,
+  listPages, folderOverview, folderOf, checkSlug, readPage, openPage, pageAsOf, pagesWrittenAfter, pageContext, pageExists, writePage,
   appendLog, movePages, confirmPage,
 } from "../store.ts";
 import { space, writeSpace } from "../../../kernel/tools/scope.ts";
@@ -49,7 +49,9 @@ export function registerPageReadTools() {
     handler: (ctx, a) => {
       if (ctx.view?.noPages) return "（这次不看 Wiki 页面）";
       // Pages of a closed subclass (work state, person cards, case pages: src/kernel/modules/context-classes.ts) are not listed.
-      const pages = listPages(ctx.app, space(ctx, a.space), ctx.userId).filter((p) => !closedClassOf("pages", p));
+      const at = space(ctx, a.space), listed = listPages(ctx.app, at, ctx.userId).filter((p) => !closedClassOf("pages", p));
+      const later = pagesWrittenAfter(ctx.app, ctx.view?.asOf, listed.map((p) => `${at}/${p.slug}`));
+      const pages = later.size ? listed.filter((p) => !later.has(`${at}/${p.slug}`)) : listed;
       if (!pages.length) return "（这个空间还没有页面）";
       const asOf = ctx.view?.asOf;
       const line = (p: (typeof pages)[number]) => `- ${p.slug}「${p.title}」${p.summary ? "：" + truncate(p.summary, 100) : ""}${p.staleSources ? `（${p.staleSources} 个引用材料已变化）` : ""}${asOf && p.updatedAt > asOf ? "（提问之后改过，可能泄题）" : ""}`;
@@ -96,6 +98,7 @@ export function registerPageReadTools() {
         throw e;
       }
       requireOpenClass("pages", { slug: p.slug, kind: p.meta.kind ?? "page" }, `读页面 ${id}/${p.slug}`);
+      if (pagesWrittenAfter(ctx.app, ctx.view?.asOf, [`${id}/${p.slug}`]).size) throw new HttpError(404, `页面 ${id}/${p.slug} 是提问之后才写的`);
       const asOf = ctx.view?.asOf;
       // A replay reads the page as it was at the question when the library's history has that version.
       const then = asOf && p.updatedAt > asOf ? pageAsOf(ctx.app, id, p.slug, asOf) : null;
@@ -194,6 +197,7 @@ export function registerPageWriteTools() {
     description:
       "创建或整体替换一篇 Wiki 页面（Markdown，会进入 Git 历史）。只有 Wiki 写作角色能新建知识页，其他角色用 nominate_distill 提名缺少的知识页。正文中用 [[slug]] 链接其他页面，用 [文字](src:<材料id>#L起-L止) 引用材料。修改已有页面前先 read_page。",
     write: true,
+    writes: { output: "wiki-page", kind: "document", label: "Wiki 页面", text: a => a.body, target: a => a.page },
     schema: z.object({
       page: z.string().describe("页面路径，如 overview、retrieval/how-search-works；index 是空间目录页"),
       title: z.string(),

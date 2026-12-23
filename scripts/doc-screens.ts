@@ -78,9 +78,11 @@ import { recordWikiNodes } from "../src/adapters/channels/lark/docs/lark-wiki.ts
 import { writePage } from "../src/context/wiki/store.ts";
 import { seedUiDesign, seedUiDesignShots } from "./doc-screens-uidesign.ts";
 import { type EraseDemo, seedErasures } from "./doc-screens-erase.ts";
+import { seedPairRewrite } from "./doc-screens-rewrite.ts";
 import { seedMaterial } from "./doc-screens-material.ts";
 import { seedEffects } from "./doc-screens-effects.ts";
 import { seedTracking } from "./doc-screens-tracking.ts";
+import { seedOutputChecks } from "./doc-screens-checks.ts";
 import { defineMetric, recordPoints } from "../src/context/metrics/metrics.ts";
 import { snapshotOmemUsage } from "../src/context/metrics/omem-usage.ts";
 import { writeWorkFile } from "../src/context/sources/work.ts";
@@ -1478,6 +1480,9 @@ const seedMyMaterial = async () => { if (!materialDemo) seedMaterial(app, "xiaol
 // 主动删除 (scripts/doc-screens-erase.ts), after 我的资料.
 let eraseDemo: Promise<EraseDemo> | undefined;
 const seedDeleting = async () => { await seedMyMaterial(); return (eraseDemo ??= seedErasures(app, "xiaolin")); };
+// 发出前检查 (scripts/doc-screens-checks.ts), last: it gives the demo a decision model.
+let checkedRun = "";
+const seedChecks = async () => void (checkedRun ||= seedOutputChecks(app));
 async function fastLane() {
 if (fastLaneSeeded) return;
 fastLaneSeeded = true;
@@ -1654,6 +1659,7 @@ run(app.db, "update items set updated_at = ? where id = ?", ago(0, 6), ticketLin
 // The month's ask runs above are ordinary turns; the partner was switched on twelve days ago and ran
 // beside most of them since. Notes in every state, a few 查完再发 waits, and some rounds without usage.
 let pairThread = "", pairCheckRun = "", pairWatchRun = "", pairDoubleRun = "";
+const rewriteThread = seedPairRewrite(app);
 {
   let seed = 11;
   const rnd = () => ((seed = (seed * 1103515245 + 12345) % 2147483648) / 2147483648);
@@ -2914,6 +2920,8 @@ if (serveOnly) {
   console.log(`我的资料：小林 ${url}/?token=${xiaolinToken}#/account?section=mine、本人 ${url}/#/account?section=mine`);
   const erase = await seedDeleting();
   console.log(`主动删除：小林看影响 ${url}/?token=${xiaolinToken}#/erase?chat=${erase.chat}、影响很多 #/erase?src=${erase.notes}、没写好的 #/account?section=mine&tab=log&erasure=${erase.stuck}、还能反悔的 …&erasure=${erase.hidden}；本人删团队的 ${url}/#/erase?src=${erase.team}`);
+  await seedChecks();
+  console.log(`发出前检查：运行 ${url}/#/runs/${checkedRun}、编辑页 ${url}/#/agents?tab=answers&kind=templates&id=weekly、设置 ${url}/#/settings?card=output-check、数据 ${url}/#/insights?tab=omem&section=output-check`);
   if (scenarioB) console.log(`[scenario-b] ${JSON.stringify(await seedScenarioB())}`);
   const cleanup = async () => { await server.close(); for (const id of ["stagekit", "helperkit", "acmeauth"]) forgetPlugin(id); app.events.emit("close"); app.db.close(); closeVault(home); rmSync(home, { recursive: true, force: true, maxRetries: 10, retryDelay: 300 }); process.exit(); };
   process.once("SIGINT", cleanup); process.once("SIGTERM", cleanup);
@@ -3217,8 +3225,9 @@ const shots: { name: string; path: string; width?: number; dark?: boolean; space
   { name: "ask-question", path: `/ask/${decide.id}` },
   { name: "ask-form", path: `/ask/${rollout.id}`, prepare: async (p) => { await p.waitForTimeout(800); await p.getByText("先灰度 10%").click(); await p.getByText("逐条确认退款规则").scrollIntoViewIfNeeded(); await p.waitForTimeout(300); } },
   { name: "ask-long-turn", path: `/ask/${longTurn.id}`, prepare: async (p) => { await p.waitForTimeout(1200); } },
-  // Pair: the lines under three answers (帮查 with its 补充, 帮查 + 检查 + 盯着, 双答); its card in 自检与复盘
+  // Pair: an answer rewritten once with both versions kept; the lines under three answers (帮查 with its 补充, 帮查 + 检查 + 盯着, 双答); its card in 自检与复盘
   // with the check's fields open; a check run's checklist, a look of 盯着 and a 双答 merge; the data page's block.
+  { name: "ask-pair-rewrite", path: `/ask/${rewriteThread}`, prepare: async (p) => { await p.waitForTimeout(1200); } },
   { name: "ask-pairing", path: `/ask/${pairThread}`, prepare: async (p) => { await p.waitForTimeout(1200); } },
   { name: "settings-pairing", path: "/settings?card=pairing", prepare: async (p) => { await p.locator('.pair-kind[data-kind="check"] .pair-more > summary').click(); await p.waitForTimeout(1000); } },
   { name: "runs-pair-check", path: `/runs/${pairCheckRun}`, prepare: async (p) => { await p.waitForTimeout(1000); } },
@@ -3671,6 +3680,29 @@ const shots: { name: string; path: string; width?: number; dark?: boolean; space
     await p.getByRole("button", { name: "改规则“招聘和薪资的不收”" }).click();
     await p.getByRole("button", { name: "拿最近几条问一次模型" }).click();
     await p.locator(".sentence .tried").waitFor();
+    await p.waitForTimeout(300);
+  } },
+  // 发出前检查: the editor after trying a text twice, the outputs in the settings, a run's two versions side by side.
+  { name: "answer-check", path: "/agents?tab=answers&kind=templates&id=alert", before: seedChecks, prepare: async (p) => {
+    await p.getByLabel("要试的文字").fill("【排查结论】14:05 触发退款接口错误率报警，错误码 PAY_TIMEOUT，共 37 次，本轮核验均已自动重试成功，14:20 后指标回落。支付通道超时，RefundService 重试任务已补上。");
+    const go = p.locator(".try .btn").first();
+    await go.click();
+    await p.locator(".try .q").waitFor();
+    await p.getByLabel("没做到是什么样").fill("第一句只有现象、数字或者错误码，看不出要不要管");
+    await go.click();
+    await p.getByText("上一次：").waitFor();
+    await p.locator(".try").evaluate((e) => e.scrollIntoView({ block: "end" }));
+    await p.waitForTimeout(300);
+  } },
+  { name: "settings-output-check", path: "/settings?card=output-check", before: seedChecks, prepare: async (p) => {
+    await p.locator("#set-output-check .o").nth(6).waitFor();
+    await p.locator("#set-output-check").evaluate((e) => e.scrollIntoView({ block: "center" }));
+    await p.waitForTimeout(300);
+  } },
+  { name: "runs-output-check", path: "/", before: seedChecks, prepare: async (p) => {
+    await p.goto(`${url}/#/runs/${checkedRun}`);
+    await p.locator("section.checks .line").first().click();
+    await p.locator("section.checks").evaluate((e) => e.scrollIntoView({ block: "center" }));
     await p.waitForTimeout(300);
   } },
 ];

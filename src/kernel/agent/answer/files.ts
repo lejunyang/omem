@@ -21,6 +21,20 @@ export const OWNER_AUDIENCE = "dev";
 const line = (max: number) => z.string().trim().min(1).max(max);
 const lines = (count: number, max: number) => z.array(line(max)).max(count).default([]);
 const words = z.number().int().min(10).max(5000).optional();
+/**
+ * 发出前要答的一个问题。只写一句话的，写的人自己对一遍；写清做到和没做到各是什么样的，输出检查还会交给决策模型判：
+ * 只给一句是非题时它答得不准（docs/v2/kernel/output-check.md 第 4 节）。
+ */
+export type Question = { ask: string; yes?: string; no?: string; /** 这一段用不上这个问题时是什么样；文档一段一段写，图注和指标不该拿“问题写清楚了吗”去问。 */ na?: string };
+const question: z.ZodType<Question> = z.union([
+  line(120).transform(ask => ({ ask })),
+  z.strictObject({ ask: line(120), yes: line(120), no: line(120), na: line(120).optional() }),
+  z.strictObject({ ask: line(120) }),
+]);
+const questions = z.array(question).max(8).default([]);
+export const checkModes = ["off", "note", "revise"] as const;
+/** 没过时怎么办：不查 / 照常写出去，记下来 / 退回改一次。 */
+export type CheckMode = (typeof checkModes)[number];
 const metaSchemas = {
   audiences: z.strictObject({
     name: line(20), description: line(200).optional(),
@@ -28,17 +42,26 @@ const metaSchemas = {
     roles: lines(30, 20),
     /** 越小越不懂技术：群里有几种人时，开头按最小的写。 */
     plain: z.number().int().min(0).max(9),
+    /** 第一句不能带代码名、接口名和错误码。 */
+    plainFirst: z.boolean().default(false),
+    /** 写给这种人的内容都要答的问题。 */
+    checks: questions,
   }),
   templates: z.strictObject({
     name: line(20), description: line(200).optional(),
+    /** 管回答和消息，还是管文档。 */
+    for: z.enum(["message", "document"]).default("message"),
     /** 第一句写什么。 */
     first: line(200),
     /** 哪些内容折叠。 */
     fold: lines(12, 60),
     /** 第一句和整条的字数。 */
     limits: z.strictObject({ first: words, body: words }).default({}),
-    /** 发出前自己对一遍的问题。 */
-    checks: lines(8, 120),
+    /** 不能出现的话。 */
+    avoid: lines(20, 40),
+    /** 发出前要答的问题。 */
+    checks: questions,
+    check: z.enum(checkModes).default("off"),
   }),
 };
 /** builtin：随版本的原文；edited：知识库里的同名文件盖过了内置的；own：只在知识库里。 */
@@ -62,6 +85,16 @@ function check<K extends AnswerKind>(kind: K, meta: unknown, body: string) {
   if (!body.trim()) throw new HttpError(400, `${LABEL[kind]}要写正文`);
   if (body.length > 6000) throw new HttpError(400, `${LABEL[kind]}的正文最多 6000 字：每一轮都会带上它`);
   return parsed.data as z.infer<(typeof metaSchemas)[K]>;
+}
+/** 编辑页交来的一份，格式不对就抛错；保存和“试一试”用同一份校验。 */
+function checkInput<K extends AnswerKind>(kind: K, { body: text, ...meta }: Record<string, unknown>) {
+  const body = typeof text === "string" ? text.trim() : "";
+  return { meta: check(kind, meta, body), body };
+}
+/** 还没存的一份。 */
+export function draftAnswer<K extends AnswerKind>(kind: K, input: Record<string, unknown>): Files[K] {
+  const { meta, body } = checkInput(kind, input);
+  return { ...meta, id: "draft", body, origin: "own" } as unknown as Files[K];
 }
 
 function parse<K extends AnswerKind>(kind: K, id: string, raw: string, origin: Stored["origin"]): Files[K] {
@@ -94,9 +127,16 @@ export function readAnswer<K extends AnswerKind>(app: App, kind: K, id: string):
   return file;
 }
 
-/** 规则、档案、关注保存时用：新选的那一份要存在。没选、或者和保存前一样时不检查：后来被删掉的不该拦住别的改动。 */
-export function requireTemplate(app: App, id: string | null | undefined, before?: string) {
-  if (id && id !== before && !findAnswer(app, "templates", id)) throw new HttpError(400, `没有这份消息模板：${id}；可选 ${listAnswers(app, "templates").map(t => `${t.id}（${t.name}）`).join("、")}`);
+/**
+ * 规则、档案、关注保存时用：新选的那一份要存在，`template` 只收管消息的，`docTemplate` 只收管文档的。
+ * 没选、或者和保存前一样时不检查：后来被删掉的不该拦住别的改动。
+ */
+export function requireTemplate(app: App, id: string | null | undefined, field: "template" | "docTemplate", before?: string) {
+  if (!id || id === before) return;
+  const kind = field === "template" ? "message" : "document", label = kind === "message" ? "消息模板" : "文档模板";
+  if (findAnswer(app, "templates", id)?.for === kind) return;
+  const usable = listAnswers(app, "templates").filter(t => t.for === kind).map(t => `${t.id}（${t.name}）`).join("、");
+  throw new HttpError(400, `没有这份${label}：${id}；${usable ? `可选 ${usable}` : `还没有${label}，先在“回答方式”里新建一份`}`);
 }
 export function requireAudience(app: App, id: string | null | undefined) {
   if (id && !findAnswer(app, "audiences", id)) throw new HttpError(400, `没有这一种“给谁看”：${id}；可选 ${listAnswers(app, "audiences").map(a => `${a.id}（${a.name}）`).join("、")}`);
@@ -105,12 +145,11 @@ export function requireAudience(app: App, id: string | null | undefined) {
 /** 存进知识库：同名的盖过内置，进 Git。 */
 export function saveAnswer(app: App, kind: AnswerKind, id: string, input: Record<string, unknown>) {
   checkId(id);
-  const { body: text, ...rest } = input;
-  const body = typeof text === "string" ? text.trim() : "";
-  const meta = check(kind, rest, body);
+  const { meta, body } = checkInput(kind, input);
   const existed = existsSync(join(libraryDir(app, kind), `${id}.md`));
   mkdirSync(libraryDir(app, kind), { recursive: true });
-  writeFileSync(join(libraryDir(app, kind), `${id}.md`), `---\n${YAML.stringify(meta).trim()}\n---\n\n${body}\n`);
+  const file = { ...meta, checks: meta.checks.map(c => c.yes ? c : c.ask) };
+  writeFileSync(join(libraryDir(app, kind), `${id}.md`), `---\n${YAML.stringify(file).trim()}\n---\n\n${body}\n`);
   commitLibrary(app.libraryDir, `user: ${existed ? "update" : "create"} answer ${kind}/${id}`);
   return readAnswer(app, kind, id);
 }

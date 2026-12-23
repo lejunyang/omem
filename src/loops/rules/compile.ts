@@ -53,7 +53,7 @@ export async function draftRule(app: App, userId: string, description: string, c
     const models = probeFor(app, p, userId)?.models ?? [];
     return `- ${p.id}${p.model ? `（默认模型 ${p.model}）` : ""}${models.length ? `：可选模型 ${models.slice(0, 12).join("、")}` : ""}`;
   }).join("\n") || "（没有可用的后端）";
-  const templates = listAnswers(app, "templates").map(t => `- ${t.id}：${t.name}${t.description ? `，${t.description}` : ""}`).join("\n");
+  const templates = listAnswers(app, "templates").filter(t => t.for === "message").map(t => `- ${t.id}：${t.name}${t.description ? `，${t.description}` : ""}`).join("\n");
   const prompt = [
     "把本人的一句话规则写成 omem 能执行的规则。只输出一个 JSON 对象，不要解释、不要代码块围栏。",
     "",

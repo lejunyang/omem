@@ -15,9 +15,9 @@ import Markdown from "../Markdown.vue";
  * one it replaces (lib/diffLayout, the same choice as code diffs; one column on a narrow screen and for
  * a file that is all new or all gone). Long lines wrap in both.
  */
-const props = withDefaults(defineProps<{ files: ChangeFile[]; /** What the two sides are, when they are not a change that happened. */ sides?: [string, string] }>(), { sides: () => ["改动前", "改动后"] });
+const props = withDefaults(defineProps<{ files: ChangeFile[]; /** What the two sides are, when they are not a change that happened. */ sides?: [string, string]; /** Two whole versions to choose between, not a change to read: side by side wherever it fits, whatever the choice for diffs. */ beside?: boolean }>(), { sides: () => ["改动前", "改动后"] });
 
-const split = computed(() => diffLayout.value === "split" && splitFits.value);
+const split = computed(() => (props.beside || diffLayout.value === "split") && splitFits.value);
 const splitFile = (f: ChangeFile) => split.value && f.status === "changed";
 
 function scale(f: ChangeFile) {

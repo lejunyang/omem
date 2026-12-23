@@ -36,7 +36,7 @@ export function recordLarkSent(app: App, s: SentRecord) {
   const conversationId = insertLarkSent(app, s);
   if (s.purpose === "answer" && s.runId) {
     noteReply(app, { runId: s.runId, channel: "lark", chatId: s.chatId, conversationId, messageId: s.messageId });
-    pairAnswerSent(app, s.runId, conversationId);
+    pairAnswerSent(app, s.runId, conversationId, s.messageId);
   }
 }
 

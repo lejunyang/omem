@@ -15,7 +15,7 @@ import { testApp } from "../../../helpers.ts";
 const purposes = [
   "supervisor", "ask", "guest-approval", "meeting-join", "listen-meeting", "meeting-answer",
   "rule-script", "command-gate",
-  "watch-brief", "watch-draft", "watch-promote", "probe-proposal", "first-look", "draft", "agent", "model",
+  "watch-brief", "watch-draft", "watch-promote", "probe-proposal", "first-look", "draft", "agent", "model", "pair-rewrite",
 ];
 const directory = new URL("../../../../src/adapters/channels/lark/bot/actions/", import.meta.url);
 const tables = await Promise.all(readdirSync(directory)

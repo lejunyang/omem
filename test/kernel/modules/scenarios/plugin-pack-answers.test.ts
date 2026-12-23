@@ -8,6 +8,7 @@ import { findAnswer, saveAnswer } from "../../../../src/kernel/agent/answer/file
 import { packChoices, packPlugin } from "../../../../src/kernel/modules/plugins/pack.ts";
 import { installPlugin, removeInstalled } from "../../../../src/kernel/modules/plugins/install.ts";
 import { describePlugin, forgetPlugin, getPlugin, reloadPlugin, setPluginEnabled } from "../../../../src/kernel/modules/plugins/registry.ts";
+import { listRules } from "../../../../src/loops/rules/store.ts";
 import { applyOutlineSet, outlineSets } from "../../../../src/context/wiki/outline/templates.ts";
 import { listSections, saveSection } from "../../../../src/context/wiki/outline/sections.ts";
 
@@ -63,6 +64,15 @@ describe("场景包带回答方式和提纲", () => {
     expect(setNames()).toContain("客服");
     expect(listSections(app, "project-a")).toEqual([]);
     expect(applyOutlineSet(app, "project-a", "客服", "owner").map(s => s.name)).toEqual(["排查案例"]);
+  });
+
+  it("规则按包里自带的模板写：第一次装上就建得出来", async () => {
+    const app = testApp();
+    const rule = YAML.stringify({ name: "有新消息就看", description: "项目 A 有新消息时看一遍", judge: "ai", actions: [{ type: "agent", spec: "assistant", task: "看一遍新消息。", template: "weekly" }] });
+    const result = await install(app, source(app, "rulepack", { ...FILES, "plugin.yaml": "id: rulepack\nname: 示例场景\nrules: [weekly]\n", "rules/weekly.yaml": rule }));
+    expect(result.warnings ?? []).toEqual([]);
+    expect(card("rulepack").rules).toMatchObject([{ file: "weekly", error: null }]);
+    expect(listRules(app).map(r => r.actions[0])).toMatchObject([{ template: "weekly" }]);
   });
 
   it("同名的已有文件保留自己的；和内置套名相同的提纲另起名字", async () => {

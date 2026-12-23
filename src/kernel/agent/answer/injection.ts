@@ -21,19 +21,33 @@ const FOLD_LAYOUT = [
 ];
 
 function templateText(t: Template, tools: ReadonlySet<string>) {
-  const { first, body } = t.limits;
   return [
     `## 消息模板：${t.name}`,
     "",
     "你最后的回答和发出去的消息按这一份写。任务、规则或对方写明了别的格式，以那边为准。",
     "",
-    `- 第一句写：${t.first}${first ? `（${first} 字以内）` : ""}`,
-    ...(body ? [`- 正文 ${body} 字以内，折叠的不算`] : []),
-    ...(t.fold.length ? [`- 折叠：${t.fold.join("、")}。${tools.has("show") ? "用 `show` 的 `fold` 组件放在回答下面；没有地方展示时，" : ""}在正文后面单独写一段，前面加一行小标题`, ...FOLD_LAYOUT] : []),
-    ...(t.checks.length ? [`- 发出前自己对一遍：${t.checks.join("；")}`] : []),
+    ...rules(t, tools.has("show") ? "用 `show` 的 `fold` 组件放在回答下面；没有地方展示时，" : "", "发出"),
     "",
     t.body,
   ].join("\n");
+}
+
+/** 文档模板接在消息模板后面；哪里都没选时什么都不加。 */
+function documentText(t: Template | undefined) {
+  return t ? ["", "", `## 文档模板：${t.name}`, "", "写文档（飞书文档、工作文件、知识库页面）时按这一份；发消息和最后的回答按上面那份。", "", ...rules(t, "", "写出去"), "", t.body].join("\n") : "";
+}
+
+/** 一份模板写明的几条要求。`show`：折叠的内容能不能放进展示组件；`send`：这一份管的文字是发出去还是写出去。 */
+function rules(t: Template, show: string, send: "发出" | "写出去") {
+  const { first, body } = t.limits;
+  return [
+    `- 第一句写：${t.first}${first ? `（${first} 字以内）` : ""}`,
+    ...(body ? [`- 正文 ${body} 字以内，折叠的不算`] : []),
+    ...(t.fold.length ? [`- 折叠：${t.fold.join("、")}。${show}在正文后面单独写一段，前面加一行小标题`, ...FOLD_LAYOUT] : []),
+    ...(t.avoid.length ? [`- 不能出现这些话：${t.avoid.join("、")}`] : []),
+    ...(t.checks.length ? [`- ${send}前自己对一遍：${t.checks.map(c => c.ask).join("；")}`] : []),
+    ...(t.check === "revise" ? [`- 宿主${send}前也按上面几条看，没做到会退回来让你改一次`] : []),
+  ];
 }
 
 const audienceBlock = (a: Audience, note = "") => `## ${a.name}${note}\n\n${a.body}`;
@@ -52,7 +66,7 @@ export function bindAnswerInjections(): void {
   const owner = "answers";
   registerContextPredicate<"environment", AnswerTemplateEnvironmentInput>(owner, "answers.chosen", "environment", "AnswerTemplateEnvironmentInput", input => !!input.answer);
   registerContextInjection<"environment", AnswerTemplateEnvironmentInput>(owner, "answers.template", "environment", "AnswerTemplateEnvironmentInput", {
-    mode: "sync", render: input => templateText(input.answer!.template, input.tools),
+    mode: "sync", render: input => templateText(input.answer!.template, input.tools) + documentText(input.answer!.document),
   });
   registerContextPredicate<"task", AnswerAudienceTaskInput>(owner, "answers.audienceChosen", "task", "AnswerAudienceTaskInput", input => !!input.answer);
   registerContextInjection<"task", AnswerAudienceTaskInput>(owner, "answers.audience", "task", "AnswerAudienceTaskInput", {
@@ -65,7 +79,9 @@ export function bindAnswerInjections(): void {
       const now = seenOf(answer!);
       // 会话进行中换了模板或改了它的内容：系统提示里还是旧的，这一轮把新的给出来。
       const template = seen && seen.template !== now.template ? `# 消息模板换了，从这一轮起按这份写\n\n${templateText(answer!.template, tools)}\n\n` : "";
-      return template + (seen?.audience === now.audience ? `（写给谁看：${answer!.audiences.map(a => a.name).join("、")}，和上一轮一样）` : audienceText(answer!));
+      const document = !seen || seen.document === now.document ? ""
+        : answer!.document ? `# 文档模板换了，从这一轮起写文档按这份${documentText(answer!.document)}\n\n` : "（从这一轮起没有指定文档模板）\n\n";
+      return template + document + (seen?.audience === now.audience ? `（写给谁看：${answer!.audiences.map(a => a.name).join("、")}，和上一轮一样）` : audienceText(answer!));
     },
   });
 }

@@ -91,6 +91,7 @@ export function useSpecEditor(catalog: ReturnType<typeof useAgentCatalog>) {
           description: f.description.trim(),
           group: f.group?.trim() ?? "",
           template: f.template ?? "",
+          docTemplate: f.docTemplate ?? "",
           agent: f.agent ?? "",
           model: f.model?.trim() ?? "",
           effort: f.effort ?? "",

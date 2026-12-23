@@ -58,6 +58,7 @@ const knobsSchema = z
     firstTo: z.enum(["chat", "dm", "ephemeral"]).nullable(),
     forMember: z.string().trim().min(1).max(80).nullable(),
     template: z.string().trim().min(1).max(48).nullable(),
+    docTemplate: z.string().trim().min(1).max(48).nullable(),
   })
   .partial();
 /** A body that does not parse is the client's mistake (400), not the server's. */

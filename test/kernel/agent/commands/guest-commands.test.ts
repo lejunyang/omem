@@ -202,11 +202,11 @@ it("本人登录优先，缺失或过期时只借插件、出借设置和持有�
   expect(destinations).toEqual([]);
 });
 
-it("本人没配登录时，命令入口用开放的成员目录查，审计和运行事件只记一次借用", async () => {
+it.each([undefined, { asOf: "2026-12-01T00:00:00.000Z", liveCommands: true as const }])("本人没配登录时，命令入口用开放的成员目录查，审计和运行事件只记一次借用（视角 %j）", async view => {
   profile();
   member("wang", "小王", true);
   setCredentialSharing(app, "wang", "fixture:account", { scope: "all" });
-  const { app: _, ...ctx } = turn();
+  const { app: _, ...ctx } = { ...turn(), view };
   const token = issueToolToken(ctx);
   const server = await startServer(app, { port: 0, host: "127.0.0.1", quiet: true });
   setSandboxSupportForTests({ ok: true, bwrap: "fixture" });
@@ -396,4 +396,19 @@ it("同一张预申请只列需要批准的命令，每条按完整参数核销�
   expect((await changed).decision).toBe("deny");
   expect(destinations).toEqual(["ou_owner", "ou_owner"]);
   expect(JSON.stringify([runEvents(app, ctx.runId), auditLog(app)])).not.toContain(sample);
+});
+
+it("试答里写操作和判不出的命令直接拒绝，不发审批卡", async () => {
+  profile("owner");
+  member("wang", "小王", true);
+  const input = { guestSpec, senderId: "trial", senderName: "试答", chatId, role: "guest", trial: {} };
+  const runId = createRun(app, { userId, kind: "lark-guest-trial", title: "试答", spaceId: "project-a", input }).id;
+  const ctx = { ...turn(), runId };
+  for (const args of [write, unknown]) {
+    const denied = await commandGate(app, ctx, { command, args, cwd: "/tmp" });
+    expect(denied).toMatchObject({ decision: "deny", message: expect.stringContaining("试答里只跑查询") });
+  }
+  expect((await commandGate(app, ctx, { command, args: read, cwd: "/tmp" })).decision).toBe("allow");
+  expect(listAsks(app)).toEqual([]);
+  expect(destinations).toEqual([]);
 });

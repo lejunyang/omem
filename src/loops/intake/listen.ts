@@ -98,6 +98,8 @@ export type ListenKnobs = {
   forMember?: string;
   /** 消息模板的 id（src/kernel/agent/answer/）；不填按处理它的档案，再没有就是“问答”。 */
   template?: string;
+  /** 写文档时按哪一份文档模板；不填按处理它的档案，再没有就是不指定。 */
+  docTemplate?: string;
 };
 export type ListenContext = {
   id: string;
@@ -322,7 +324,8 @@ export function saveContext(app: App, input: SaveContextInput, chatName: (chatId
   const spec = input.spec ?? prev?.spec ?? "assistant";
   if (spec !== "assistant" && !findAgentSpec(app, spec)) throw new HttpError(400, `没有 Agent 档案 ${spec}：先建好处理它的 Agent（说明怎么处理、用哪些技能和工具），或交给 assistant`);
   const knobs = { ...(prev?.knobs ?? { ...DEFAULT_KNOBS, ...KIND_KNOBS[kind] }), ...input.knobs };
-  requireTemplate(app, input.knobs?.template, prev?.knobs.template);
+  requireTemplate(app, input.knobs?.template, "template", prev?.knobs.template);
+  requireTemplate(app, input.knobs?.docTemplate, "docTemplate", prev?.knobs.docTemplate);
   const spaceId = input.spaceId === undefined ? (prev?.spaceId ?? null) : input.spaceId;
   if (prev?.knobs.teamFirstLook && input.knobs?.teamFirstLook !== true &&
       (prev.spaceId !== spaceId || !knobs.firstLook || !knobs.instanceKey || knobs.forMember || knobs.reply === "shadow" || knobs.othersAsks === "handle"))

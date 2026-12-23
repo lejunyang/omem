@@ -171,7 +171,7 @@ function ownerEligible(ctx: Caller, entry: Entry, live: () => boolean, said = fa
 
 /** Both execution paths use this check; a plugin's explicit failed/ok is never an unknown failure. */
 async function retryUnrecognized(ctx: Caller, entry: Entry, args: string[], own: UnknownFailure, live: () => boolean) {
-  if (!own.unrecognized || own.execution.code === 0 || actingAs(ctx.runId) || getRun(ctx.app, ctx.runId).kind === "guest" ||
+  if (!own.unrecognized || own.execution.code === 0 || actingAs(ctx.runId) || ctx.role === "guest" || getRun(ctx.app, ctx.runId).kind === "guest" ||
       findUser(ctx.app, ctx.userId)?.kind !== "person" || !ownerEligible(ctx, entry, live)) return false;
   const text = Buffer.from(own.execution.stderr, "base64").toString().slice(-8000) + "\n" + own.output.slice(-8000);
   if (commandRateLimited(text)) return false;

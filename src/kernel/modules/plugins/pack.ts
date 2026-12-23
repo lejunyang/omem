@@ -81,8 +81,8 @@ function packableSpace(app: App, id: string) {
 
 export function packChoices(app: App) {
   const spaces = listSpaces(app).filter((s) => ["project", "topic", "learning"].includes(s.kind) && !s.rootPath).map((s) => ({ id: s.id, name: s.name }));
-  const answerLabel: Record<AnswerKind, string> = { audiences: "给谁看", templates: "消息模板" };
-  return { answers: answerKinds.flatMap((kind) => listAnswers(app, kind).filter((a) => a.origin !== "builtin").map((a) => ({ id: `${kind}/${a.id}`, name: `${answerLabel[kind]}：${a.name}` }))),
+  const answerLabel = (kind: AnswerKind, file: object) => kind === "audiences" ? "给谁看" : "for" in file && file.for === "document" ? "文档模板" : "消息模板";
+  return { answers: answerKinds.flatMap((kind) => listAnswers(app, kind).filter((a) => a.origin !== "builtin").map((a) => ({ id: `${kind}/${a.id}`, name: `${answerLabel(kind, a)}：${a.name}` }))),
     outlines: spaces.filter((s) => exportPackOutline(app, s.id).length), agents: listAgentSpecs(app).map((a) => ({ id: a.name, name: a.name })),
     spaces,
     skills: listSkills(app).map((s) => ({ id: s.name, name: s.name })),
