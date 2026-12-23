@@ -3,7 +3,7 @@ import type { Routine } from "../../work/lib/routine";
 import { get } from "../../../api";
 import { fmtTime, state } from "../../../store";
 import { accessKey, hasCap, moduleOn } from "../../../lib/caps";
-import { describeCapability, type Capability } from "./capability-areas";
+import type { Capability } from "./capability-areas";
 import type { MemberCapsData } from "../components/MemberCaps.vue";
 import type { Ref, ComputedRef } from "vue";
 
@@ -42,7 +42,7 @@ export function useMemberCapabilities(users: Ref<User[] | null>) {
     if (!catalog.value) {
       const caps = await get<Capability[]>("/api/capabilities").catch(() => null);
       if (n !== seq || viewer !== accessKey()) return;
-      catalog.value = caps?.map(describeCapability) ?? null;
+      catalog.value = caps;
     }
     if (!catalog.value) return;
     const people = list.filter((x) => x.role !== "owner" && x.status !== "pending");

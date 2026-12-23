@@ -599,7 +599,7 @@ describe("roles and permissions", async () => {
     // Its scope includes ann's personal space: nobody else (but the owner).
     expect(canReadRun(app, "bob", mine.id)).toBe(false);
     expect(canReadRun(app, "cat", mine.id)).toBe(false);
-    // Only the team: an editor there (runs.read) and the admin may; a contributor may not.
+    // Only the team: an editor there (runs.view) and the admin may; a contributor may not.
     expect(canReadRun(app, "bob", teamOnly.id)).toBe(true);
     expect(canReadRun(app, "cat", teamOnly.id)).toBe(true);
     expect(canReadRun(app, "dan", teamOnly.id)).toBe(false);

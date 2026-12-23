@@ -1,52 +1,108 @@
-import { bilingual as t } from "../../../lib/bilingual.js";
-
-/** Shared by the role editor and the member's individual choices. */
+/**
+ * Every permission point in one list, for the role editor and a member's 能做什么: the capabilities of
+ * `GET /api/capabilities` and the wider permissions only a role holds (`GET /api/access/roles`), grouped by
+ * what they are about. Names and explanations come from the server, so the page, a refusal and the
+ * assistant call the same thing the same; only the grouping and the order live here.
+ */
 export type Capability = {
   key: string; scope: "global" | "space"; name: string; description: string;
   area: string; action: string; presets: string[];
   assignment: "role" | "member-assist"; explicitOnly: boolean;
+  /** Any member has it whatever their role lists. */
+  everyone?: boolean;
+  /** The permissions that bring it along when a role holds them. */
+  includedIn?: string[];
+};
+export type Role = { id: string; name: string; description: string; scope: "global" | "space"; builtin: boolean; permissions: string[] };
+/** `GET /api/access/roles`. */
+export type RoleBook = {
+  roles: Role[]; global: Record<string, string>; space: Record<string, string>;
+  hints?: { global: Record<string, string>; space: Record<string, string> };
+};
+/** A box in the role editor, a row in 能做什么. `perm`: a permission only roles give, by its bare name. */
+export type Point = {
+  key: string; name: string; description: string; scope: "global" | "space";
+  cap?: Capability; perm?: string;
+  /** In a global role: holds in every space, joined or not. */
+  everywhere?: boolean;
 };
 
-export const CAPABILITY_AREAS = [
-  { label: t("工作与事项", "Work and items"), areas: ["work", "items", "tracking"] },
-  { label: t("用量与工作指标", "Usage and work metrics"), areas: ["insights", "metrics"] },
-  { label: t("资料与知识", "Sources and knowledge"), areas: ["sources", "search", "wiki", "memories", "requirements", "designs"] },
-  { label: t("助手与技能", "Agents and skills"), areas: ["agents", "profiles", "skills"] },
-  { label: t("规则与流程", "Rules and flows"), areas: ["rules", "flows", "listen"] },
-  { label: t("运行与编码", "Runs and coding"), areas: ["runs", "code", "uidesign"] },
-  { label: t("对话与通知", "Conversations and notifications"), areas: ["conversations", "ask", "notifications"] },
-  { label: t("飞书", "Feishu"), areas: ["lark"] },
-  { label: t("远程", "Remote access"), areas: ["remote", "emulator"] },
-  { label: t("设置与成员", "Settings and members"), areas: ["settings"] },
+/** `keys` in reading order: seeing, then changing, then managing; what is not named (a new module's) follows by its area. */
+export const POINT_GROUPS = [
+  { id: "knowledge", label: "材料与知识", areas: ["sources", "search", "wiki", "memories", "requirements", "designs"], keys: [
+    "space.read", "search.use", "sources.view", "wiki.view", "memories.view", "requirements.view", "designs.view", "wiki.review.view",
+    "source.write", "sources.edit", "sources.digest", "capture.route", "memory.write", "wiki.write"] },
+  { id: "work", label: "工作与事项", areas: ["work", "items", "tracking", "metrics"], keys: [
+    "work.view", "items.view", "items.edit", "items.operate", "tracking.manage", "metrics.view", "metrics.edit"] },
+  { id: "flows", label: "规则与流程", areas: ["rules", "flows", "schedules"], keys: [
+    "rules.view", "rules.edit", "rules.space.view", "rules.space.edit", "rules.own", "schedules.run", "flows.view", "flows.operate", "flows.edit"] },
+  { id: "runs", label: "运行与用量", areas: ["runs", "insights"], keys: [
+    "runs.operate", "runs.view", "runs.read.all", "insights.team.view", "insights.all.view"] },
+  { id: "coding", label: "编码与设计", areas: ["code", "uidesign"], keys: ["code.work.view", "code.review.view", "code.delegate"] },
+  { id: "assistant", label: "助手与对话", areas: ["ask", "conversations", "notifications", "agents", "profiles", "skills", "listen"], keys: [
+    "ask.send", "conversations.view", "notifications.view", "agents.view", "agents.manage", "profiles.proposals.decide"] },
+  { id: "outside", label: "飞书与外部", areas: ["lark"], keys: ["connector.use", "tools.external", "share.external"] },
+  { id: "remote", label: "远程与设备", areas: ["remote", "emulator"], keys: ["remote.view", "remote.operate", "remote.browser", "desktop.control", "remote.devices"] },
+  { id: "members", label: "空间与成员", areas: [], keys: ["spaces.create", "space.manage", "settings.members", "users.manage"] },
+  { id: "settings", label: "设置", areas: ["settings"], keys: ["settings.manage"] },
 ];
-export function groupCapabilities<T extends { area: string }>(catalog: T[]) {
-  const root = (c: T) => c.area.split(".")[0];
-  const known = new Set(CAPABILITY_AREAS.flatMap(a => a.areas));
-  const out = CAPABILITY_AREAS.map(a => ({ label: a.label, caps: catalog.filter(c => a.areas.includes(root(c))) }));
-  const rest = catalog.filter(c => !known.has(root(c)));
-  if (rest.length) out.push({ label: t("其他", "Other"), caps: rest });
-  return out.filter(g => g.caps.length);
+export type PointGroup = { id: string; label: string; points: Point[] };
+
+export function groupPoints(points: Point[]): PointGroup[] {
+  const bare = (p: Point) => p.perm ?? p.key;
+  const named = new Map(POINT_GROUPS.flatMap(g => g.keys.map((k, i) => [k, { id: g.id, at: i }] as const)));
+  const homeOf = (p: Point) => named.get(bare(p))?.id ?? POINT_GROUPS.find(g => p.cap && g.areas.includes(p.cap.area.split(".")[0]))?.id ?? "other";
+  const at = (p: Point) => named.get(bare(p))?.at ?? 1000;
+  return [...POINT_GROUPS, { id: "other", label: "其他" }]
+    .map(g => ({ id: g.id, label: g.label, points: points.filter(p => homeOf(p) === g.id).sort((a, b) => at(a) - at(b)) }))
+    .filter(g => g.points.length);
 }
 
-const labels: Record<string, [string, string]> = {
-  "insights.all.view": [t("查看所有成员的用量", "View all members’ usage"), t("只看运行次数、Token 和模型汇总，不能查看他人的运行明细。", "Run counts, tokens and model totals only. Individual runs stay private.")],
-  "insights.team.view": [t("查看团队总用量", "View team usage totals"), t("只看全员合计的运行次数、Token 和模型汇总，不含每位成员的明细。", "Team-wide run counts, tokens and model totals, without a per-member breakdown.")],
-  "metrics.view": [t("查看工作指标", "View work metrics"), t("查看空间里的工作指标和变化。每个人都能查看自己的用量。", "View metrics and changes in this space. Everyone can see their own usage.")],
-  "metrics.edit": [t("管理工作指标", "Manage work metrics"), t("在授权空间创建、修改、删除指标和管理采集。", "Create, edit, delete and collect metrics in the granted spaces.")],
-  "tracking.manage": [t("管理团队跟踪", "Manage team tracking"), t("设置这个空间订阅哪些外部单子、用谁的登录读、看板分几列、外部账号是哪位成员、什么情况给提醒、机器人自动进不进需求群。", "Choose the external sources this space follows, whose login reads them, the board columns, who each external account is, what gets a reminder and whether the bot joins requirement groups by itself.")],
-  "flows.edit": [t("改流程", "Edit flows"), t("新建、修改和删除归这个空间的流程，去掉事项上团队定死的阶段。通用流程只有主人能改。", "Create, change and delete this space’s flows, and take out stages its flows fix. Shared flows stay the owner’s.")],
-  "wiki.review.view": [t("查看 Wiki 审阅内容", "View Wiki reviews"), t("只读查看未决问题、指正和重点文档覆盖情况。", "Read open questions, corrections and document coverage.")],
-  "agents.view": [t("查看技能与助手档案", "View skills and agent profiles"), t("阅读共享的已发布技能，查看助手档案和 AI 后端选项。", "Read published shared skills, agent profiles and AI backend options.")],
-  "settings.members": [t("管理成员名单", "Manage the member list"), t("管理成员、邀请和成员权限。只有主人能建角色。", "Manage members, invitations and grants. Only the owner can create roles.")],
-  "settings.members.view": [t("查看成员配置", "View member settings"), t("只读查看成员配置，不含成员名单。", "Read member settings without access to the member list.")],
-  "settings.members.edit": [t("修改成员配置", "Edit member settings"), t("修改可委派的成员配置，不含成员名单和主人专属项。", "Edit delegated settings, excluding the member list and owner-only controls.")],
-  "listen.own": [t("观察自己的群", "Monitor own groups"), t("在自己的关注页设置群观察。", "Set up monitoring for your own groups.")],
-  "skills.own": [t("建自己的技能", "Create personal skills"), t("创建只有自己的助手会用的技能。", "Create skills for your own assistant.")],
-};
-export function describeCapability(c: Capability) {
-  const [name, description] = labels[c.key] ?? [c.name, c.description];
-  return { ...c, name, description };
+const capPoint = (cap: Capability): Point => ({ key: cap.key, name: cap.name, description: cap.description, scope: cap.scope, cap });
+const permPoint = (book: RoleBook, scope: "global" | "space", perm: string): Point =>
+  ({ key: perm, perm, scope, name: book[scope][perm], description: book.hints?.[scope][perm] ?? "" });
+
+/** What a role of this scope can hold, under the names it saves them by. */
+export function rolePoints(catalog: Capability[], book: RoleBook, scope: "global" | "space"): Point[] {
+  const space = Object.keys(book.space).filter(p => scope === "space" || !book.global[p]).map(p =>
+    ({ ...permPoint(book, "space", p), ...(scope === "global" ? { key: `${p}@*`, everywhere: true } : {}) }));
+  return [
+    ...(scope === "global" ? Object.keys(book.global).map(p => permPoint(book, "global", p)) : []), ...space,
+    ...catalog.filter(c => !isAssist(c) && (scope === "global" || c.scope === "space")).map(capPoint),
+  ];
 }
+/** Everything one member may have: the capabilities set one by one, and beside them what only their roles give. */
+export const memberPoints = (catalog: Capability[], book: RoleBook): Point[] => [
+  ...Object.keys(book.global).map(p => permPoint(book, "global", p)),
+  ...Object.keys(book.space).map(p => ({ ...permPoint(book, "space", p), key: `space:${p}` })),
+  ...catalog.map(capPoint),
+];
+
+/** Why a box of the role editor is ticked without being chosen; "" when it is the editor's to tick. */
+export function lockedBy(p: Point, held: readonly string[], book: RoleBook, scope: "global" | "space"): string {
+  if (!p.cap) return "";
+  if (p.cap.everyone) return "每个成员都有，不用勾。";
+  const names = held.map(k => k.replace(/@\*$/, "")).filter(k => p.cap!.includedIn?.includes(k))
+    .map(k => (scope === "space" ? book.space[k] : undefined) ?? book.global[k] ?? book.space[k] ?? "管理成员");
+  return names.length ? `${[...new Set(names)].map(n => `“${n}”`).join("、")}已经带上了，不用单独勾。` : "";
+}
+/** The tooltip of a point: what it is, what it brings along, who has it by default. */
+export function pointTip(p: Point, points: Point[], builtin: ReadonlySet<string>): string[] {
+  const brings = p.perm ? points.filter(x => x.cap?.includedIn?.includes(p.perm!)).map(x => x.name) : [];
+  return [
+    p.description,
+    brings.length ? `自动带上：${brings.join("、")}。` : "",
+    p.everywhere ? "对所有空间生效，不用先把他加进空间；别人的个人空间除外。" : "",
+    p.cap?.explicitOnly && !p.cap.presets.some(r => r !== "owner" && builtin.has(r)) ? "内置角色都不带这一项，要给谁得单独勾上。" : "",
+  ].filter(Boolean);
+}
+export const builtinIds = (book: RoleBook) => new Set(book.roles.filter(r => r.builtin).map(r => r.id));
+
+/** What a role holds, by group, for its line in 角色对照. */
+export function roleHoldings(role: Role, catalog: Capability[], book: RoleBook): PointGroup[] {
+  return groupPoints([...rolePoints(catalog, book, role.scope), ...catalog.filter(isAssist).map(capPoint)].filter(p => role.permissions.includes(p.key)));
+}
+
 export const assistSwitch = (key: string) => key === "listen.own" ? "listen" : key === "skills.own" ? "skills" : undefined;
 export const isAssist = (c: Capability) => c.assignment === "member-assist" || !!assistSwitch(c.key);
 export function rolePermissions(permissions: string[], catalog: Capability[], existing: boolean) {

@@ -86,6 +86,24 @@ it("权限清单与预设、空间旧权限、显式授予、只读空间和模�
   expect(grants("stats-test", "sample.all.view")).toBe("preset");
 });
 
+it("目录里写的“谁带上谁”和真正判断时给的一样", () => {
+  const space = "implied-space";
+  createSpace(app, { id: space, name: "示例二" });
+  const roleKeys = [...Object.keys(GLOBAL_PERMS), ...Object.keys(SPACE_PERMS).map(p => p + "@*"), "settings.members"];
+  const id = saveRole(app, { id: "implied", name: "对照", scope: "global", permissions: [] }).id;
+  createUser(app, { id: "implied-test", name: "对照", role: id });
+  for (const key of roleKeys) {
+    // Reading comes first for anything of a space, so it is always there beside the permission under test.
+    saveRole(app, { id, name: "对照", scope: "global", permissions: ["space.read@*", key] });
+    const held = ["space.read", key.replace(/@\*$/, "")];
+    const access = capabilityAccess(app, "implied-test");
+    for (const c of capabilityCatalog(app).filter(c => c.assignment === "role" && c.key !== key)) {
+      const said = c.everyone || c.includedIn.some(p => held.includes(p));
+      expect(!!access.source(c.key, c.scope === "space" ? space : undefined), `${key} → ${c.key}`).toBe(said);
+    }
+  }
+});
+
 it("每条启用的接口权限和工具分组都引用目录里声明的权限", () => {
   const known = (key: string) => !!declaredCapability(key) || Object.hasOwn(GLOBAL_PERMS, key) || Object.hasOwn(SPACE_PERMS, key);
   for (const [route, rule] of Object.entries(ROUTE_RULES)) {

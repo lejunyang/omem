@@ -73,7 +73,7 @@ export function ruleSpace(ctx: ToolContext, requested: string) {
     const hint = ok.length
       ? `这次能放规则的空间：${names}${ok.length > 12 ? " 等" : ""}`
       : who === OWNER ? "这次运行没有能写的空间：到能写那个空间的对话里再建"
-      : "你这次没有能放规则的空间：要系统主人在 设置 → 成员 给你授予“维护本空间规则”，并把你加进那个空间";
+      : "你这次没有能放规则的空间：要系统主人在 设置 → 成员 给你授予“改空间规则”，并把你加进那个空间";
     throw new HttpError(e.status, `规则不能放在空间 ${requested}：${e.message}。${hint}`);
   }
 }
