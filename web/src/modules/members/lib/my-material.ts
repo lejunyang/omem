@@ -41,8 +41,8 @@ export const KINDS: { value: Kind; label: string }[] = [
 export const kindLabel = (k: string) => KINDS.find(o => o.value === k)?.label ?? k;
 export const SETTING_KIND: Record<Setting["kind"], string> = { chat: "会话", doc: "文档", wiki: "知识库页面和它下面的", folder: "文件夹", space: "整个知识库" };
 
-/** 一个会话现在这样，是因为什么。订阅过的会话也算“单独设的”，只是要在 设置 → 采集 里取消。 */
-export const because = (d: Decided<unknown>, own: boolean) => (d.by === "rule" ? `规则“${d.name}”` : d.by === "default" ? "按默认" : own ? "单独设的" : "你订阅了它");
+/** 一个会话现在这样，是因为什么。主人订阅过的会话也算单独设的，只是要在 设置 → 采集 里取消。 */
+export const because = (d: Decided<unknown>, own: boolean) => (d.by === "rule" ? `规则“${d.name}”` : d.by === "default" ? "按默认" : own ? "单独设的" : "在 设置 → 采集 里订阅了它");
 /** 选择框里“不单独设”那一项：没单独设时写着现在是什么，设过的写着能恢复。 */
 export const followOption = (d: Decided<Collect | Scope> | null, label: string) =>
   ({ value: "" as const, label: d && d.by !== "setting" ? `${label}（${d.by === "rule" ? "按规则" : "默认"}）` : "按规则和默认", hint: "不单独设，跟着规则和默认走" });

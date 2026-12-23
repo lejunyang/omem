@@ -56,7 +56,7 @@ const leaf = z.object({
 const conditions: z.ZodType<CaptureCondition> = z.lazy(() => z.union([
   leaf, z.object({ all: z.array(conditions).min(1).max(30) }), z.object({ any: z.array(conditions).min(1).max(30) }), z.object({ not: conditions }),
 ]));
-export const captureConditions = conditions.describe(`{field, op, value}，或 {all: […]}、{any: […]}、{not: …} 组合。field：${JSON.stringify(CAPTURE_FIELDS)}。kind 的取值：${JSON.stringify(CAPTURE_KINDS)}。target 填会话 id、文档或知识库的 token。文字类用 contains / equals / startsWith / endsWith / in，不分大小写`);
+export const captureConditions = conditions.describe(`{field, op, value}，或 {all: […]}、{any: […]}、{not: …} 组合。field：${JSON.stringify(CAPTURE_FIELDS)}。kind 的取值：${JSON.stringify(CAPTURE_KINDS)}。target 填会话 id、文档或知识库的 token，names 写它们各叫什么（编号到名字，给他看规则时用）。文字类用 contains / equals / startsWith / endsWith / in，不分大小写`);
 
 const collect = capturePolicy.nullable(), scope = z.enum(SCOPES).nullable();
 const captureRuleSchema = z.object({ name: z.string().trim().min(1).max(60), conditions: captureConditions, collect: collect.default(null), scope: scope.default(null), enabled: z.boolean().default(true) });

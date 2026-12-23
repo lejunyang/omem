@@ -73,17 +73,26 @@ function teamDocs(app: App, userId: string): Found[] {
   return [...out.values()].sort((a, b) => Number(!!b.review) - Number(!!a.review) || b.at.localeCompare(a.at) || b.id.localeCompare(a.id));
 }
 
-/** The owner's, a page at a time: the last move of each, by a rule or the archivist, out of his personal space to where it still is. */
-const HOST_MOVES = `from source_moves m join sources s on s.id = m.source_id and s.space_id = m.to_space join spaces p on p.id = s.space_id join spaces h on h.id = m.from_space
-  left join source_routes r on r.source_id = m.source_id
-  where h.kind = 'personal' and h.owner_id = ? and p.kind not in ('personal', 'worktree') and s.deleted_at is null and coalesce(m.mode, r.mode, '') in ('ai', 'rule', 'binding', 'follow')
-    and not exists (select 1 from source_moves l where l.source_id = m.source_id and l.id > m.id)`;
+/** The owner's, newest first: the last move of each, by a rule or the archivist, out of his personal space to where it still is. */
+const hostMoves = (app: App, userId: string, opts: { space?: string; id?: string; limit: number; offset: number }) =>
+  all<Omit<Row, "meta" | "captured_at"> & { at: string; reason: string }>(app.db,
+    `select s.id, s.title, s.uri, s.space_id space, p.name space_name, s.visibility, m.at, m.reason
+      from source_moves m join sources s on s.id = m.source_id and s.space_id = m.to_space join spaces p on p.id = s.space_id join spaces h on h.id = m.from_space
+        left join source_routes r on r.source_id = m.source_id
+      where h.kind = 'personal' and h.owner_id = ? and p.kind not in ('personal', 'worktree') and s.deleted_at is null and coalesce(m.mode, r.mode, '') in ('ai', 'rule', 'binding', 'follow')
+        and not exists (select 1 from source_moves l where l.source_id = m.source_id and l.id > m.id) and (? = '' or s.space_id = ?) and (? = '' or s.id = ?)
+      order by m.id desc limit ? offset ?`, userId, opts.space ?? "", opts.space ?? "", opts.id ?? "", opts.id ?? "", opts.limit, opts.offset);
+/** A page of them, and how many are in each space: the same moves, counted. */
 function hostDocs(app: App, userId: string, opts: { space?: string; limit: number; offset: number }) {
-  const spaces = all<{ id: string; name: string; n: number }>(app.db, `select s.space_id id, p.name, count(*) n ${HOST_MOVES} group by s.space_id, p.name order by s.space_id`, userId);
-  const rows = all<Omit<Row, "meta" | "captured_at"> & { at: string; reason: string }>(app.db,
-    `select s.id, s.title, s.uri, s.space_id space, p.name space_name, s.visibility, m.at, m.reason ${HOST_MOVES} ${opts.space ? "and s.space_id = ?" : ""} order by m.id desc limit ? offset ?`,
-    userId, ...(opts.space ? [opts.space] : []), opts.limit, opts.offset);
-  return { items: rows.map((r): MemberDoc => ({ ...found(r, r.at, r.reason, true), pages: citingPages(app, r.id).length })), total: spaces.filter((s) => !opts.space || s.id === opts.space).reduce((n, s) => n + s.n, 0), spaces };
+  const spaces = all<{ id: string; name: string; n: number }>(app.db,
+    `select s.space_id id, p.name, count(*) n
+      from source_moves m join sources s on s.id = m.source_id and s.space_id = m.to_space join spaces p on p.id = s.space_id join spaces h on h.id = m.from_space
+        left join source_routes r on r.source_id = m.source_id
+      where h.kind = 'personal' and h.owner_id = ? and p.kind not in ('personal', 'worktree') and s.deleted_at is null and coalesce(m.mode, r.mode, '') in ('ai', 'rule', 'binding', 'follow')
+        and not exists (select 1 from source_moves l where l.source_id = m.source_id and l.id > m.id)
+      group by s.space_id, p.name order by s.space_id`, userId);
+  const items = hostMoves(app, userId, opts).map((r): MemberDoc => ({ ...found(r, r.at, r.reason, true), pages: citingPages(app, r.id).length }));
+  return { items, total: spaces.filter((s) => !opts.space || s.id === opts.space).reduce((n, s) => n + s.n, 0), spaces };
 }
 
 /** Their documents now in team spaces, newest first; `spaces`: how many are in each, for the filter. */
@@ -106,7 +115,7 @@ export function memberDocs(app: App, userId: string, opts: { space?: string; lim
  * returned ones no longer open.
  */
 export async function returnMemberDocs(app: App, userId: string, ids: string[]) {
-  const theirs = userId === hostAccount(app).userId ? new Set(ids.filter((id) => one(app.db, `select 1 ${HOST_MOVES} and s.id = ?`, userId, id))) : new Set(filings(app, userId).map((m) => m.source_id));
+  const theirs = userId === hostAccount(app).userId ? new Set(ids.filter((id) => hostMoves(app, userId, { id, limit: 1, offset: 0 }).length)) : new Set(filings(app, userId).map((m) => m.source_id));
   if (ids.some((id) => !theirs.has(id))) throw new HttpError(403, "只能移回归过去的你自己的文档");
   const own = personalSpaceId(userId);
   const tick = yielder();

@@ -68,7 +68,7 @@ onMounted(() => { if (!chats.value && !listing.value && info.value!.reads.connec
             <div class="what">
               <span class="name ellipsis" :title="r.name">{{ r.name }}</span>
               <span class="small muted meta">
-                <span v-if="r.chat">{{ kindLabel(r.chat.kind) }}</span><span v-else>不在最近的会话里</span>
+                <span v-if="r.chat">{{ kindLabel(r.chat.kind) }}</span><span v-else>{{ chats ? "单独设过的，不在最近的会话里" : "单独设过的" }}</span>
                 <span v-if="r.chat?.muted">免打扰</span><span v-if="r.chat?.external">有外部成员</span>
                 <span v-if="r.chat && !r.chat.on" class="warn-text">这类没打开，现在不读</span>
                 <template v-else>

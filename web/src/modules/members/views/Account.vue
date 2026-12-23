@@ -439,7 +439,7 @@ onMounted(() => Promise.all([load(), loadManaged(), loadConnections(), loadToken
             <button v-if="pendingOf(p).length > 1" class="btn ghost sm" :disabled="!conns?.may || !!p.unavailable" @click="pickAll(p)">{{ chosenOf(p).length === pendingOf(p).length ? "全不选" : "全选" }}</button>
           </div>
         </div>
-        <p v-if="p.id === 'lark' && connOf('lark')" class="small">授权只让助手在你让它看时读。哪些自动收进 omem、给谁看，在<router-link to="/account?section=mine">我的资料</router-link>里定。</p>
+        <p v-if="p.id === 'lark' && connOf('lark')" class="small">授权以后，文档、日程和妙记默认自动收进 omem，聊天默认不收。收什么、给谁看，在<router-link to="/account?section=mine">我的资料</router-link>里定。</p>
         <div v-if="connOf(p.id)?.sharing" class="stack tight capture">
           <strong class="small">共享给成员</strong>
           <p class="muted small">没连{{ p.label }}的成员可以用你的连接读稿子、发评论；{{ p.label }}里显示的是你的名字，评论末尾会注明是谁让发的，每次写都记审计。</p>
