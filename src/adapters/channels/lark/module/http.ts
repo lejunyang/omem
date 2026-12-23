@@ -73,6 +73,8 @@ export const http = {
       "GET /api/lark/my-capture": "self",
       "GET /api/lark/my-capture/chats": "self",
       "GET /api/lark/my-capture/not-kept": "self",
+      "GET /api/lark/my-capture/kept": "self",
+      "POST /api/lark/my-capture/target": "self",
       "PUT /api/lark/my-capture/setting": "self",
       "POST /api/lark/my-capture/rules": "self",
       "PUT /api/lark/my-capture/rules/:id": "self",

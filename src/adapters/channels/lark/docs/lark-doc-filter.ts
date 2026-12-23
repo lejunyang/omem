@@ -65,6 +65,10 @@ export function docCaptureOf(app: App, userId: string): DocCapture {
   };
 }
 
+/** The first part of a document's address in Feishu, by what kind it is; pages of a knowledge base are under wiki. */
+const FILE_PATHS = ["docx", "docs", "doc", "sheets", "base", "mindnotes", "file", "slides"];
+export const DOC_PATHS = ["wiki", ...FILE_PATHS];
+
 /** What a link points at, as a rule; null for something that is not a document, a folder or a knowledge base. */
 export function parseDocRule(input: string): DocRule | null {
   let u: URL;
@@ -77,7 +81,7 @@ export function parseDocRule(input: string): DocRule | null {
   if (parts[0] === "wiki" && parts[1] === "settings") { const t = tok(parts[2]); return t ? { kind: "space", token: t, url: `${u.origin}/wiki/space/${t}` } : null; }
   if (parts[0] === "wiki") { const t = tok(parts[1]); return t ? { kind: "wiki", token: t, url } : null; }
   if (parts[0] === "drive" && parts[1] === "folder") { const t = tok(parts[2]); return t ? { kind: "folder", token: t, url } : null; }
-  if (["docx", "docs", "doc", "sheets", "base", "mindnotes", "file", "slides"].includes(parts[0] ?? "")) { const t = tok(parts[1]); return t ? { kind: "doc", token: t, url } : null; }
+  if (FILE_PATHS.includes(parts[0] ?? "")) { const t = tok(parts[1]); return t ? { kind: "doc", token: t, url } : null; }
   return null;
 }
 

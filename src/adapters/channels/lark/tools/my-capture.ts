@@ -43,13 +43,13 @@ export function registerMyCaptureTool() {
         `- ${c.chatId} ${c.name}${c.muted ? "（免打扰）" : ""}：${c.on ? `${COLLECT_LABELS[c.collect.value]}（${because(c.collect)}）` : "这类会话的采集没打开"}，${SCOPE_LABELS[c.scope.value]}（${because(c.scope)}）`).join("\n") || "（没有会话）";
       if (a.action === "why") return notKept(app, userId, "lark", { limit: 50 }).map((r) =>
         `- ${r.at} ${r.name || r.target}${r.messageId ? ` 的消息 ${r.messageId}` : ""}：${r.by === "rule" ? `规则“${r.ruleName ?? r.rule}”` : r.by === "setting" ? "单独设了不收" : "这类会话默认不收"}`).join("\n") || "（最近没有因为设置而没收的）";
-      if (!ownTurn(ctx)) throw new HttpError(403, "采集设置只听用户本人在这一轮里说的：请他自己来说，或到账号页改");
+      if (!ownTurn(ctx)) throw new HttpError(403, "采集设置只听用户本人在这一轮里说的：请他自己来说，或到账号页的“我的资料”里改");
       if (a.action === "set") {
         const target = a.target === "current" ? runLarkChat(ctx) : a.target;
         if (!target) throw new HttpError(400, a.target ? "这个会话不是飞书会话，没有“这个群”可指：先用 chats 查到 chat_id" : "填要设的会话 chat_id 或文档链接");
         if (a.collect === undefined && a.scope === undefined) throw new HttpError(400, "收集（collect）和范围（scope）至少给一个");
         const { setting, filed } = await setMine(app, userId, target, { collect: a.collect, scope: a.scope });
-        return `已改：${describeSetting(setting)}${filed.length ? `。以前归到${filed.map((s) => `「${s}」`).join("、")}的那份还在那里，要拿回来到账号页的清单里移回` : ""}${a.collect === "skip" ? "。以前收下的还在" : ""}${a.scope === null ? "。已经是仅私下的内容不会自动放开，要放开就设成跟着我" : ""}`;
+        return `已改：${describeSetting(setting)}${filed.length ? `。以前归到${filed.map((s) => `「${s}」`).join("、")}的那份还在那里，要拿回来到账号页的“我的资料 → 已经收的”里移回` : ""}${a.collect === "skip" ? "。以前收下的还在" : ""}${a.scope === null ? "。已经是仅私下的内容不会自动放开，要放开就设成跟着我" : ""}`;
       }
       if (a.action === "save_rule") {
         if (!a.rule) throw new HttpError(400, "填 rule：名字、条件，和 collect / scope 里要定的");
