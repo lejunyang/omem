@@ -39,8 +39,8 @@ const RULES = [
   "没过的主题放进 `skipped`，写去向和理由；归不进任何栏目又值得写的，去向是 new-section。不写是正常结果，`pages` 可以是空的。",
 ].join("\n");
 
-/** 有提纲时规划多看到的一段；没有提纲时是空的。 */
-export function planSections(app: App, spaceId: string, planned: PlannedPage[] = []) {
+/** 有提纲时规划多看到的一段；没有提纲时是空的。`samples`：这次每个栏目只先写一页样张。 */
+export function planSections(app: App, spaceId: string, planned: PlannedPage[] = [], samples = false) {
   const sections = listSections(app, spaceId);
   if (!sections.length) return "";
   const counts = sectionCounts(app, spaceId);
@@ -48,8 +48,15 @@ export function planSections(app: App, spaceId: string, planned: PlannedPage[] =
     "## 收录提纲\n\n这个空间按下面的栏目收页面，页面分哪几类、放哪个目录都以它为准。角色说明里的“典型结构”是给没有提纲的空间用的，这次不照它。",
     ...sections.map(s => sectionText(s, `（现有 ${counts.get(s.id) ?? 0} 页）`, [field("样张", s.sample ? `[[${s.sample}]]` : "")])),
     RULES,
-    planned.length ? `提纲提议里打算写、样张之外的页，照材料重新判断要不要写：\n${planned.map(p => `- ${p.slug}「${p.title}」：${p.who}${p.sources.length ? `（依据 ${p.sources.join("、")}）` : ""}`).join("\n")}` : "",
+    samples ? "这个空间还没有页面：每个栏目排在最前的一页先写成样张，人看过才写其余的。把材料最齐、最有代表性的一页排在这个栏目的最前面。" : "",
+    planned.length ? `样张之外打算写的页，照材料重新判断要不要写：\n${planned.map(p => `- ${p.slug}「${p.title}」：${p.who}${p.sources.length ? `（依据 ${p.sources.join("、")}）` : ""}`).join("\n")}` : "",
   ].filter(Boolean).join("\n\n");
+}
+
+/** 每个栏目的第一页写成样张；目录说明页不归栏目，留到后面写。 */
+export function samplePages<T extends { slug: string; kind?: string; section?: string }>(pages: T[]) {
+  const inSections = pages.filter(p => !isIndex(p.slug, p.kind));
+  return inSections.filter((p, i) => inSections.findIndex(q => q.section === p.section) === i);
 }
 
 const available = (sections: Section[]) => `这个空间的栏目：${sections.map(s => `${s.id}（${s.name}）`).join("、")}。`;

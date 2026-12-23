@@ -26,7 +26,7 @@ import { executionSchema, validateExecution } from "../../../kernel/agent/execut
 import { generateWiki } from "../generate.ts";
 import { checkOnUse } from "../upkeep.ts";
 import { sectionLengthIssue, sectionOf } from "../outline/planning.ts";
-import { isNewWiki } from "../outline/state.ts";
+import { isNewWiki, needsSamples } from "../outline/state.ts";
 import { policyScope } from "../../../kernel/agent/prompt/ai-policy.ts";
 import { closedClassOf, requireOpenClass } from "../../../kernel/modules/context-classes.ts";
 
@@ -421,7 +421,7 @@ export function registerGenerateWikiTool() {
     }),
     handler: (ctx, a) => {
       const userId = beneficiaryFor(ctx);
-      const space = wikiSpace(ctx, a.space), isNew = isNewWiki(ctx.app, space);
+      const space = wikiSpace(ctx, a.space), isNew = isNewWiki(ctx.app, space), sampling = needsSamples(ctx.app, space) && a.auto_write !== false;
       const r = generateWiki(ctx.app, {
         spaceId: space, focus: a.focus, autoWrite: a.auto_write, sourceSpaces: a.source_spaces, ai: validateExecution(ctx.app, a.execution, userId, false, policyScope(ctx.app, "wiki-write")), pages: a.pages,
         userId, parentId: ctx.runId, readable: ctx.spaces, writable: ctx.writable ?? ctx.spaces,
@@ -429,6 +429,7 @@ export function registerGenerateWikiTool() {
       const writes = (r as { writeRuns?: string[] }).writeRuns;
       if (writes) return `已安排修改 ${writes.length} 页，写作运行 ${writes.join("、")}，写入空间 ${r.spaceId}。用 read_run 查看；目前尚未完成。`;
       if (isNew) return `空间 ${r.spaceId} 还没有页面，也没有收录提纲：已安排先起草一份提纲提议，运行 ${r.id}，状态 ${r.status}。有权管理这个空间的人采纳后，每个栏目先写一页样张；看过样张再写其余的页。`;
+      if (sampling) return `空间 ${r.spaceId} 有收录提纲、还没有页面：已安排规划，运行 ${r.id}，状态 ${r.status}，这次每个栏目只先写一页样张。样张写好后会问要不要照这样继续，选了继续再写其余的页。`;
       return `已安排 Wiki ${a.auto_write === false ? "目录规划" : "规划与逐页写作"}，运行 ${r.id}，状态 ${r.status}，写入空间 ${r.spaceId}。用 read_run 查看计划和写作子运行；目前尚未生成完成。`;
     },
   });

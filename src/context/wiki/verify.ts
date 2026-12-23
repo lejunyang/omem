@@ -43,7 +43,7 @@ import { codeSpaces, mermaidCheckable, sameTopicElsewhere, SOFT_LENGTH, textLeng
 import { correctionLessons } from "./corrections.ts";
 import { writeSection, type gateAI } from "./outline/planning.ts";
 import { gateDraft, heldPage } from "./outline/gate.ts";
-import { askToContinue } from "./outline/samples.ts";
+import { askToContinue, type SampleSource } from "./outline/samples.ts";
 
 /** Checks of one page in one run: the first look and up to two after revisions. */
 export const CHECK_ROUNDS = 3;
@@ -436,7 +436,7 @@ function writeCounts(app: App, runId: string) {
 // ---------------------------------------------------------------- a generation
 
 type GenPage = { slug: string; title: string; runs: string[] };
-export type Generation = { id: string; spaceId: string; userId: string; planRunId?: string; startedAt: string; pages: GenPage[]; notes: string[]; resolveRunId?: string; reportedAt?: string; report?: GenerationReport; notify?: boolean; /** 这一批是哪份收录提纲提议的样张。 */ outline?: string };
+export type Generation = { id: string; spaceId: string; userId: string; planRunId?: string; startedAt: string; pages: GenPage[]; notes: string[]; resolveRunId?: string; reportedAt?: string; report?: GenerationReport; notify?: boolean; /** 这一批是样张，写完问人要不要接着写（outline/samples.ts）。 */ samples?: SampleSource };
 export type GenerationReport = {
   written: { slug: string; title: string }[];
   fixed: number;
@@ -471,10 +471,10 @@ const patchInput = (app: App, runId: string, patch: Record<string, unknown>) => 
 };
 
 /** A generation's writing runs, queued together: settled (and reported) when the last one ends. */
-export function startGeneration(app: App, input: { id?: string; spaceId: string; userId?: string | null; planRunId?: string; notes?: string[]; notify?: boolean; outline?: string; writes: { slug: string; title: string; runId: string }[] }) {
+export function startGeneration(app: App, input: { id?: string; spaceId: string; userId?: string | null; planRunId?: string; notes?: string[]; notify?: boolean; samples?: SampleSource; writes: { slug: string; title: string; runId: string }[] }) {
   const g: Generation = { id: input.id ?? newId("wg"), spaceId: input.spaceId, userId: input.userId ?? runUser(app, input.planRunId ?? input.writes[0]?.runId ?? null), planRunId: input.planRunId, startedAt: now(), pages: input.writes.map((w) => ({ slug: w.slug, title: w.title, runs: [w.runId] })), notes: input.notes ?? [] };
   g.notify = input.notify;
-  g.outline = input.outline;
+  g.samples = input.samples;
   saveGeneration(app, g);
   for (const w of input.writes) patchInput(app, w.runId, { generation: g.id });
   return g;
@@ -543,7 +543,7 @@ function finish(app: App, g: Generation) {
   g.reportedAt = now();
   saveGeneration(app, g);
   // 样张写完了：不发普通的汇报，问人要不要照着写其余的页。
-  if (g.outline) askToContinue(app, g.spaceId, g.outline, reportText(g, report));
+  if (g.samples) askToContinue(app, g.spaceId, g.samples, reportText(g, report));
   else if (g.notify !== false && can(app, g.userId, "space.read", g.spaceId)) deliverReport(app, g, report);
   if (g.planRunId && one(app.db, "select 1 from runs where id = ?", g.planRunId)) setRunOutput(app, g.planRunId, { report: g.report });
   saveGeneration(app, g);

@@ -5,6 +5,7 @@ import { all, one, run } from "../../../../src/core/db.ts";
 import { createSpace } from "../../../../src/core/spaces.ts";
 import { addMember, createUser, personalSpaceId } from "../../../../src/core/users.ts";
 import { createRun, getRun, runEvents } from "../../../../src/kernel/agent/run/runs.ts";
+import { writePage } from "../../../../src/context/wiki/store.ts";
 import * as runner from "../../../../src/kernel/agent/run/runner.ts";
 import { submitTasks } from "../../../../src/loops/improve/outcome-review.ts";
 import { nextBatch, nominate, runDistill, scheduleDistill, settleNominations, settleWrites, type NominationRow } from "../../../../src/context/wiki/distill.ts";
@@ -19,6 +20,8 @@ beforeEach(() => {
   app = testApp();
   createUser(app, { id: writer, name: "小王" });
   createUser(app, { id: other, name: "小林" });
+  // 已经有页面的空间照常写；还没有页面的先等收录提纲（../outline/distill-wait.test.ts）。
+  writePage(app, space, "about", { meta: { title: "关于", summary: "" }, body: "示例空间的说明。" }, { actor: "user" });
 });
 afterEach(() => {
   vi.restoreAllMocks();
