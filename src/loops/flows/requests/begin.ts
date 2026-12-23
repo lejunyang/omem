@@ -4,35 +4,40 @@ import { addItemEvent, getItem, isClosed } from "../../../context/items/store.ts
 import { createAsk, registerAskHandler, setAskResult } from "../../../kernel/asks/asks.ts";
 import { readFlow } from "../definitions.ts";
 import { itemFlow } from "../store.ts";
+import { agree, agreed, aiPrint, flowWords, KEEP } from "../team/consent.ts";
 
 /**
- * 受理以后、规则命中以后开始流程。流程用事项主人的身份和额度往下走，所以要他点过头：`agreed` 里有他就直接开始，
- * 没有就问他一次。返回做了什么，给规则的记录用。
+ * 受理以后、规则命中以后开始流程。流程用事项主人的身份和额度往下走，所以要他同意过，算法和按级别自动开始是同一处
+ * （team/consent.ts）。`nods`：刚在受理卡上点过头的人和他看到的那份流程，这一件就不再问他。
  */
 const ASK = "request-flow";
-export async function beginFlow(app: App, itemId: string, flowId: string, agreed: string[]): Promise<{ started: boolean; note: string }> {
-  const item = getItem(app, itemId), f = readFlow(app, flowId);
+export type Nods = { users: string[]; print: string };
+export async function beginFlow(app: App, itemId: string, flowId: string, nods?: Nods): Promise<{ started: boolean; note: string }> {
+  const item = getItem(app, itemId), f = readFlow(app, flowId), print = aiPrint(f);
   if (itemFlow(app, itemId)?.endedAt === null) return { started: false, note: "已经在走一个流程" };
-  if (agreed.includes(item.userId)) {
+  if (nods?.users.includes(item.userId) && nods.print === print || agreed(app, item, f)) {
     try {
-      await (await import("../engine.ts")).startFlow(app, itemId, flowId, { actor: "owner", userId: item.userId });
+      await (await import("../engine.ts")).startFlow(app, itemId, flowId, { actor: "host", userId: item.userId });
       return { started: true, note: `开始了流程「${f.name}」` };
     } catch (e) {
-      addItemEvent(app, itemId, "stage", `没能开始流程「${f.name}」：${(e as Error).message}`, "host");
-      return { started: false, note: `没能开始流程「${f.name}」：${(e as Error).message}` };
+      const note = `没能开始流程「${f.name}」：${(e as Error).message}`;
+      addItemEvent(app, itemId, "stage", note, "host");
+      return { started: false, note };
     }
   }
   createAsk(app, {
-    runId: null, conversationId: null, userId: item.userId, allowText: false, options: [{ label: "开始" }, { label: "先不开始" }],
-    question: `「${item.title}」归你做，按流程「${f.name}」开始吗？\n\n${item.detail}\n\n${f.stages.map((s, i) => `${i + 1}. ${s.name}`).join("\n")}\n\n开始以后，由助手做的几段用你的额度。先不开始的话，事项照样留着，随时能在事项页上开始。`,
-    ui: { head: { title: "有一件事归你做", subtitle: item.title }, links: [{ text: "看这件事", url: webLink(app, `#/items/${encodeURIComponent(itemId)}`) }] },
-    context: { handler: ASK, itemId, flowId },
+    runId: null, conversationId: null, userId: item.userId, allowText: false, options: [{ label: "开始，以后这份流程都自动开始" }, { label: "只这一次" }, { label: "不用" }],
+    question: `「${item.title}」归你做，按「${f.name}」开始走流程，可以吗？\n\n${item.detail}\n\n${flowWords(app, f)}\n\n点“不用”，事项照样留着，随时能在事项页上开始。${KEEP}`,
+    ui: { head: { title: "有一件事归你做", subtitle: item.title }, links: [{ text: "看这件事", url: webLink(app, `#/items/${encodeURIComponent(itemId)}`) }, { text: `看「${f.name}」怎么走`, url: webLink(app, `#/flows?flow=${encodeURIComponent(flowId)}`) }] },
+    context: { handler: ASK, itemId, flowId, print },
   });
-  return { started: false, note: `问了事项主人要不要按「${f.name}」开始` };
+  return { started: false, note: `在等事项主人同意按「${f.name}」开始` };
 }
 registerAskHandler(ASK, async (app, ask, ctx) => {
-  if (ask.choice !== 0) return;
-  setAskResult(app, ask.id, (await beginFlow(app, String(ctx.itemId), String(ctx.flowId), [ask.userId])).note);
+  const itemId = String(ctx.itemId), flowId = String(ctx.flowId), f = readFlow(app, flowId), print = String(ctx.print);
+  if (ask.choice === 2) return;
+  if (ask.choice === 0 && aiPrint(f) === print) agree(app, ask.userId, f);
+  setAskResult(app, ask.id, (await beginFlow(app, itemId, flowId, { users: [ask.userId], print })).note);
 }, (app, ask, ctx, by) => {
   if (by !== ask.userId) throw new HttpError(403, "只有事项主人能决定开始流程");
   const item = getItem(app, String(ctx.itemId));

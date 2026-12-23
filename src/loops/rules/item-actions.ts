@@ -16,8 +16,8 @@ import type { Rule, RuleAction, RuleEvent } from "./types.ts";
  */
 declare module "../../kernel/modules/extension-points.ts" {
   interface ExtensionPoints {
-    /** 给一件事项开始流程（loops/flows/requests/begin.ts）。`agreed` 里没有事项主人的，先问他一次。 */
-    beginFlow: (app: App, itemId: string, flowId: string, agreed: string[]) => Promise<{ started: boolean; note: string }>;
+    /** 给一件事项开始流程（loops/flows/requests/begin.ts）；事项主人没同意过这份流程的，先问他。 */
+    beginFlow: (app: App, itemId: string, flowId: string) => Promise<{ started: boolean; note: string }>;
   }
 }
 
@@ -64,6 +64,6 @@ export async function runItemAction(app: App, rule: Rule, a: Extract<RuleAction,
   const own = items.length ? [items.at(-1)!] : (e.object?.items.filter((i) => !rule.spaceId || i.space === rule.spaceId).map((i) => i.id) ?? (e.omem?.item ? [e.omem.item.id] : []));
   if (!own.length) return { ok: false, detail: "这次触发没有事项，流程没有开始" };
   const done = [];
-  for (const id of own) done.push(await begin(app, id, a.flow, [userId]));
+  for (const id of own) done.push(await begin(app, id, a.flow));
   return { ok: done.some((d) => !d.note.startsWith("没能")), detail: done.map((d) => d.note).join("；") };
 }

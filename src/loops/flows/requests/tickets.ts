@@ -13,7 +13,7 @@ import { callCreate, creatable, findMade, loginGap, ticketKey, type Creatable, t
 import { objectId, objectRow, readMade } from "../plugins/objects.ts";
 import { itemFlow, itemStages } from "../store.ts";
 import { changedFields, draftTicket, factsOf, readTicket, ticketFields, ticketLines, waitsText, type Draft, type Ticket } from "./draft.ts";
-import { beginFlow } from "./begin.ts";
+import { beginFlow, type Nods } from "./begin.ts";
 
 /**
  * 替人建的单子（docs/v2/loops/team-tracking.md 3.2、5.4）。`item_tickets` 一件事项一种单子一行，先写下“正在建”再调工具；
@@ -51,7 +51,7 @@ function waitsForStage(app: App, itemId: string, kind: string) {
 const working = (app: App, r: Row) => !!r.run_id && ["queued", "running"].includes(getRun(app, r.run_id).status);
 
 /** 排一次运行去建这几种单子；`flow` 是受理时一起开始的流程，先开始再建。 */
-export function queueTickets(app: App, item: Item, kinds: string[], userId: string, start?: { flow: string; agreed: string[] }) {
+export function queueTickets(app: App, item: Item, kinds: string[], userId: string, start?: { flow: string; nods: Nods }) {
   return withinTx(app.db, () => {
     const r = createRun(app, { kind: "flows-request", spaceId: item.spaceId, userId, title: `${item.title} · ${start ? "受理以后" : `建${kinds.map(labelOf).join("、")}`}`,
       input: { itemId: item.id, kinds, spaces: [item.spaceId], ...(start ? { start } : {}) } });
@@ -81,8 +81,8 @@ export function sweepTickets(app: App) {
 // ------------------------------------------------------------------ 建
 
 export async function runRequestWork(ctx: RunContext) {
-  const { app } = ctx, { itemId, kinds, start } = ctx.run.input as { itemId: string; kinds: string[]; start?: { flow: string; agreed: string[] } };
-  if (start) await beginFlow(app, itemId, start.flow, start.agreed);
+  const { app } = ctx, { itemId, kinds, start } = ctx.run.input as { itemId: string; kinds: string[]; start?: { flow: string; nods: Nods } };
+  if (start) await beginFlow(app, itemId, start.flow, start.nods);
   for (const kind of kinds) await makeTicket(app, ctx.run.id, itemId, kind);
   const lines = kinds.flatMap((kind) => { const r = ticketRow(app, itemId, kind); return r ? [ticketState(app, r)] : []; });
   return { text: lines.join("\n"), summary: lines.join("；") };

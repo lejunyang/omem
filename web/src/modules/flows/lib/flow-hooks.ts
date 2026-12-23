@@ -185,6 +185,7 @@ export function parseParams(text: string): { ok: true; value: Record<string, unk
 // ---- options for the pickers ------------------------------------------------------------------------
 
 export type Option = { value: string; label: string; hint?: string; group?: string };
+/** `you` in the options: how the item's owner reads, “事项主人” in a team's flow. */
 /** A plugin's name where we know it (the plugin list), else its id. */
 export type PluginNames = Record<string, string>;
 const groupOf = (id: string, names: PluginNames) => `插件 · ${names[pluginOf(id) ?? ""] ?? pluginOf(id)}`;
@@ -192,8 +193,8 @@ const groupOf = (id: string, names: PluginNames) => `插件 · ${names[pluginOf(
  * The completion choices: the defaults, Git's two, then each plugin's signals under the plugin. A saved
  * signal no plugin offers now stays listed (`停用了`), so the choice is never dropped silently.
  */
-export function doneOptions(signals: HookOption[], current: DoneChoice, allowed: boolean, names: PluginNames = {}): Option[] {
-  const list: Option[] = [{ value: "default", label: "按谁来做的默认", group: "内置" }, { value: "confirm", label: "做完要你点头", group: "内置" }];
+export function doneOptions(signals: HookOption[], current: DoneChoice, allowed: boolean, names: PluginNames = {}, you = "你"): Option[] {
+  const list: Option[] = [{ value: "default", label: "按谁来做的默认", group: "内置" }, { value: "confirm", label: `做完要${you}点头`, group: "内置" }];
   if (allowed) {
     list.push({ value: "signal:git.pushed", label: "改动推到远端", group: "内置" }, { value: "signal:git.merged", label: "改动合进目标分支", group: "内置" });
     for (const s of signals) list.push({ value: `signal:${s.id}`, label: s.name, hint: s.id, group: groupOf(s.id, names) });
@@ -203,10 +204,10 @@ export function doneOptions(signals: HookOption[], current: DoneChoice, allowed:
   if (current.kind === "other") list.unshift({ value: "other", label: "保持定义里写的", group: "内置" });
   return list;
 }
-export function carrierOptions(runners: HookOption[], current: CarrierChoice, names: PluginNames = {}): Option[] {
+export function carrierOptions(runners: HookOption[], current: CarrierChoice, names: PluginNames = {}, you = "你"): Option[] {
   const list: Option[] = [];
   if (current.kind === "other") list.push({ value: "other", label: "保持定义里写的", group: "内置" });
-  list.push({ value: "owner", label: "你来做", group: "内置" }, { value: "wait", label: "只等进展", group: "内置" });
+  list.push({ value: "owner", label: `${you}来做`, group: "内置" }, { value: "wait", label: "只等进展", group: "内置" });
   for (const r of runners) list.push({ value: `runner:${r.id}`, label: `插件执行：${r.name}`, hint: r.id, group: groupOf(r.id, names) });
   if (current.kind === "runner" && !runners.some((r) => r.id === current.id))
     list.push({ value: `runner:${current.id}`, label: `${current.id}（停用了）`, group: groupOf(current.id, names) });

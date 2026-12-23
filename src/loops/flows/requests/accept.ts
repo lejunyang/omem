@@ -15,6 +15,7 @@ import { audit, can } from "../../../kernel/identity/permissions.ts";
 import { readFlow } from "../definitions.ts";
 import { usablePerson } from "../people.ts";
 import { creatable, loginGap } from "../plugins/object-create.ts";
+import { aiPrint, flowWords } from "../team/consent.ts";
 import { stagesFor } from "../team/stages.ts";
 import { composeDetail, DAY, draftTicket, dueAtOf, readTicket, ticketFields, ticketLines, type Facts, type Ticket } from "./draft.ts";
 import { agreeTickets, queueTickets } from "./tickets.ts";
@@ -27,8 +28,8 @@ const ASK = "request-accept";
 const YES = "照这样办", NO = "不用了";
 const DAYS = 3;
 type Picked = { id: string; by: string };
-/** `agreed`：已经点过头的人。`ref`：他当初那句话，`msg:<id>`。 */
-type Pending = { facts: Facts; tier: Picked; tickets: Ticket[]; agreed: string[]; ref: string | null };
+/** `agreed`：已经点过头的人。`print`：卡上写的那份流程，发卡时是什么样（team/consent.ts）。`ref`：他当初那句话，`msg:<id>`。 */
+type Pending = { facts: Facts; tier: Picked; tickets: Ticket[]; agreed: string[]; ref: string | null; print?: string };
 
 const tierIn = (app: App, p: Pending): Tier => {
   const tier = tiersOf(app, p.facts.spaceId).tiers.find((t) => t.id === p.tier.id);
@@ -87,7 +88,8 @@ export async function proposeRequest(app: App, raw: RequestInput): Promise<strin
 async function sendCard(app: App, p: Pending): Promise<Ask> {
   const tier = tierIn(app, p), who = nodders(tier, p.facts).find((id) => !p.agreed.includes(id))!, creator = creatorOf(tier, p.facts);
   const { tiers } = tiersOf(app, p.facts.spaceId), list = drafts(app, tier, p), first = !p.agreed.length;
-  const flow = readFlow(app, tier.flow), steps = stagesFor(flow.stages, tier.id).map((s) => s.name).join(" → ");
+  // 流程算做的人开始的：他点了头就不再另问，所以会用他的身份做什么也写在卡上。
+  const flow = readFlow(app, tier.flow), stages = stagesFor(flow.stages, tier.id), steps = stages.map((s) => s.name).join(" → ");
   const mine = creator === who ? "你自己" : nameForOthers(app, creator);
   const f = p.facts, name = (id: string) => id === who ? "你" : nameForOthers(app, id);
   // 要用他的登录而他还没连接：先给连接的入口，连好了再点。
@@ -97,7 +99,7 @@ async function sendCard(app: App, p: Pending): Promise<Ask> {
   const question = [
     `${first && who === f.requesterId ? "这件需求照下面这样办吗？" : `${nameForOthers(app, f.requesterId)}提了一件需求，归${name(f.ownerId)}做，行吗？`}`,
     first ? "" : [`**${f.title}**`, f.detail, `怎么算做完：${f.done}`, f.due ? `截止：${f.due}` : ""].filter(Boolean).join("\n\n"),
-    `**级别**：${tier.label}。走流程「${flow.name}」：${steps}`,
+    `**级别**：${tier.label}。走流程「${flow.name}」：${steps}\n\n${flowWords(app, flow, name(f.ownerId), stages)}`,
     list.length ? `**会替${mine === "你自己" ? "你" : mine}建 ${list.length} 张单，用${mine}的登录**：\n\n${list.map(({ def, draft }) => `**${def.label}**\n${ticketLines(app, def, draft, f).join("\n")}`).join("\n\n")}` : "**不替你建外部的单子**",
     gaps.map((g) => g.text).join("\n"),
     unbuilt.length ? `建不了的：${unbuilt.join("、")}（插件没有启用，或者不支持建单）` : "",
@@ -117,7 +119,7 @@ async function sendCard(app: App, p: Pending): Promise<Ask> {
     runId: null, conversationId: null, userId: who, question, allowText: !first,
     ...(first ? {} : { options: [{ label: YES }, { label: NO }] }),
     ui: { head: { title: first ? "受理一件需求" : "一件需求等你点头", subtitle: f.title }, ...(links.length ? { links } : {}), ...(first ? { fields, submitLabel: "确定" } : {}) },
-    context: { handler: ASK, pending: p, expiresAt: new Date(Date.now() + DAYS * 86_400_000).toISOString() },
+    context: { handler: ASK, pending: { ...p, print: aiPrint(flow) }, expiresAt: new Date(Date.now() + DAYS * 86_400_000).toISOString() },
   });
 }
 
@@ -158,7 +160,7 @@ function accept(app: App, p: Pending, ask: Ask) {
   acceptTier(app, item.id, tier.id, p.tier.by);
   const creator = creatorOf(tier, f);
   agreeTickets(app, item.id, p.tickets, creator, ask.id);
-  queueTickets(app, item, p.tickets.map((t) => t.kind), creator, { flow: tier.flow, agreed: p.agreed });
+  queueTickets(app, item, p.tickets.map((t) => t.kind), creator, { flow: tier.flow, nods: { users: p.agreed, print: p.print! } });
   audit(app, ask.userId, "request.accept", item.id, { ask: ask.id, requester: f.requesterId, agreed: p.agreed, tier: tier.id, tickets: p.tickets, creator });
   return `受理了：[${item.title}](${webLink(app, `#/items/${encodeURIComponent(item.id)}`)})`;
 }

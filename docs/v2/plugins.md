@@ -383,6 +383,43 @@ api.platform({
 - **读不到**：失败按 5、15、60 分钟退避，状态不动。连着两次失败，或者用来读的登录断了，对象标“读不到”，并留着最后读到的时间。
 - **用谁的登录**：默认是事项主人的。团队订阅导入来的那张单子，和它自己在 `facts.links` 里关联的单子，用订阅上写明的那个人的（见“把平台条目同步成事项”）；成员手动挂上的别的单子仍用事项主人的。`ctx.connection(provider)` 取平台连接，`ctx.credential(id)` 取本插件用 `api.credential` 登记的登录（只读，只在 omem 进程里运行时有），取不到就抛错说明。
 
+### 替人建单：`create`
+
+`api.object` 写了 `create`，宿主就能替一个人建这种单子：受理需求时、流程走到“建单”那一段时用（docs/v2/loops/team-tracking.md 3.2、5.4）。隔离运行的插件也能写。
+
+```ts
+api.object({
+  kind: "story", label: "需求单", match, read, statuses, final: ["online", "dropped"],
+  shipped: ["online"],                                   // final 里哪几个算上线了
+  actions: [{ id: "online", label: "推到已上线", tool: "demo_story_online", to: "online" }],
+  create: {
+    tool: "demo_story_create",
+    fields: [
+      { id: "title", label: "标题", type: "text", required: true, from: "title" },
+      { id: "owner", label: "负责人", type: "text", required: true, from: "owner" },
+      { id: "priority", label: "优先级", type: "choice", options: [{ value: "P1", label: "高" }, { value: "P2", label: "普通" }], default: "P2" },
+    ],
+    find: async (ctx, key) => linkOfTicketWithKey(key),   // 没建过返回 null
+  },
+});
+```
+
+| 字段的 `from` | 值从哪来 |
+| --- | --- |
+| `title`、`detail`、`done`、`due` | 需求的标题、做什么、怎么算做完、截止（`2026-12-30`） |
+| `owner`、`requester` | 做的人、提的人在这个系统里的账号：团队跟踪里指定过的在前，没有就用他的邮箱 |
+| `branch`、`repo` | 事项的编码交办在哪个分支、仓库的远端地址。没有之前这张单子先不建 |
+| `object:<类型>` | 事项上挂着的另一种单子的键，例如开发单关联需求单。没有之前先不建 |
+| 不写 | 用 `default`；也没有默认值就在卡片上请人填 |
+
+- **怎么调**：`tool` 是本插件的写工具，要标 `members: true` 成员才建得了。宿主把各字段按 `id` 传进去，再加一个 `idempotency_key`；同一件事项的同一种单子每次都是同一个键，重试、重启、别的设备上都一样。
+- **返回什么**：返回的文字里带上这张单子的链接，要是 `match` 认得的。宿主按它挂到事项上，马上用同一个人的登录 `read` 一次。
+- **`find` 尽量写**：每次动手之前宿主先问一遍，建过的直接认下。工具报错以后也问，所以“建成了但连接断开”不会建出第二张。没写 `find` 的，断在半路就不再自动重试，请人先去系统里看一眼。
+- **只用他自己的登录**：`ctx.credential(id)` 和 `ctx.connection(provider)` 只给点头那个人自己的，别人共享的、借给团队订阅的都取不到。他没连接时卡片上先给连接的入口。
+- **助手自己调这个工具**：第一次见到时审批档位是“每次问”。成员的调用每次都问成员自己，主人放开的只算主人自己的。
+
+`shipped` 和动作的 `to`、`ships`：受理来的事项上，有对象到了 `shipped` 里的状态，宿主回去告诉提需求的人；替他建的单子有动作的 `to` 在自己的 `shipped` 里，就问他要不要点。上线、发布、合并这类动作写 `ships: true`，宿主不会提议，也不会问“以后自动吗”。
+
 ### 需求分几级：级别清单
 
 `api.requestTiers({ id, label, tiers, classify? })` 给团队跟踪一份需求级别清单（做什么用见 docs/v2/loops/team-tracking.md 3.1，类型 `RequestTiers` 在 `packages/plugin-sdk/server.ts`）。不需要清单权限，隔离运行的插件也能用。
@@ -406,7 +443,7 @@ api.requestTiers({
 | `label`、`hint` | 名字，和什么样的需求算这一级（决策模型按它选） |
 | `flow` | 流程 id |
 | `split` | `none` 不拆，`stages` 按阶段分人，`line` 拆成多件挂在一条线下 |
-| `create` | 替提出人建哪些单（对象类型），不带前缀的是本插件的 |
+| `create` | 替提出人建哪些单（对象类型），不带前缀的是本插件的；对象要写了 `create` 才建得了 |
 | `confirm` | `requester`、`owner`、`both` |
 | `follow` | `light`、`normal`、`full` |
 

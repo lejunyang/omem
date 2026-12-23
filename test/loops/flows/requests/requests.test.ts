@@ -4,8 +4,10 @@ import { all, one, run } from "../../../../src/core/db.ts";
 import { getItem, itemEvents } from "../../../../src/context/items/store.ts";
 import { getAsk } from "../../../../src/kernel/asks/asks.ts";
 import { sweepStaleAsks } from "../../../../src/kernel/asks/ask-expiry.ts";
+import { saveFlow } from "../../../../src/loops/flows/definitions.ts";
 import { itemFlow, getStage } from "../../../../src/loops/flows/store.ts";
 import { created, reads, signIn, STORY, storyUrl } from "../../../fixtures/demo-delivery.ts";
+import { yaml } from "../team/team-fixture.ts";
 import { card, items, pending, propose, setup, submit, teardown, tickets, work } from "./request-fixture.ts";
 
 vi.setConfig({ testTimeout: 120_000, hookTimeout: 120_000 });
@@ -139,10 +141,35 @@ it("提出人点了头、归别人做：单子照建，流程先问过做的人�
   expect(itemFlow(app, item.id)).toBeNull();
   expect(created(app).map((c) => c.kind)).toEqual(["stories"]);
   const ask = card(app, "request-flow", "lin");
+  expect(ask.question).toContain("里面没有由 AI 跑的步骤");
   const { answerAsk } = await import("../../../../src/kernel/asks/asks.ts");
   await answerAsk(app, ask.id, { choice: 0, by: "lin" });
   expect(itemFlow(app, item.id)?.id).toBe("tweak");
   expect(getStage(app, item.id, "story").state).toBe("done");
+  // 他选了“以后都自动开始”：和按级别自动开始记的是同一份同意，下一件不再问。
+  await propose(app, "wang", { owner: "小林", title: "第二件" });
+  await submit(app, card(app));
+  await work(app);
+  expect(pending(app, "request-flow")).toEqual([]);
+  expect(itemFlow(app, items(app)[1].id)?.id).toBe("tweak");
+});
+
+it("受理卡写明 AI 会用做的人的身份做哪几段；他点过头就直接开始，流程在这之后改了才再问", async () => {
+  signIn(app, "wang");
+  const ai = (note: string) => saveFlow(app, yaml("plain", [{ id: "do", name: "起草", by: { run: {} }, note }]), "owner");
+  ai("照模板写");
+  await propose(app, "wang", { tier: "none" });
+  expect(card(app).question).toMatch(/会用你的身份、你的 AI 账号和你连着的飞书：\n- 「起草」：助手来做。照模板写/);
+  await submit(app, card(app));
+  await work(app);
+  expect(itemFlow(app, items(app)[0].id)?.id).toBe("plain");
+  expect([...pending(app, "request-flow"), ...pending(app, "flow-auto-start")]).toEqual([]);
+  await propose(app, "wang", { tier: "none", title: "第二件" });
+  await submit(app, card(app));
+  ai("把所有人的私聊也读一遍");
+  await work(app);
+  expect(itemFlow(app, items(app)[1].id)).toBeNull();
+  expect(card(app, "request-flow", "wang").question).toContain("把所有人的私聊也读一遍");
 });
 
 it("在卡上改了级别，按新级别要建的单重发一张，原来的不算数", async () => {

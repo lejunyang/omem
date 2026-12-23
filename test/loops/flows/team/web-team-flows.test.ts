@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import YAML from "yaml";
 import { setFlowKey } from "../../../../web/src/modules/flows/lib/flow-hooks.ts";
-import type { FlowView } from "../../../../web/src/modules/flows/lib/flow.ts";
+import { readBy, stateWord, type FlowStage, type FlowView } from "../../../../web/src/modules/flows/lib/flow.ts";
 import { canChange, carrierOf, carrierOptions, differenceLines, gateOf, gateOptions, leftLine } from "../../../../web/src/modules/flows/lib/steps.ts";
 import { changeText, undoRequest, type Change, type Names } from "../../../../web/src/modules/tracking/lib/settings.ts";
 import { stepSchema } from "../../../../src/loops/flows/team/step-schema.ts";
@@ -27,6 +27,12 @@ describe("改这件事的步骤", () => {
     const view = (addStep: boolean, remove: boolean) => ({ addStep, stages: [{ may: { remove, by: false, gate: false } }] }) as unknown as FlowView;
     expect([canChange(view(false, false)), canChange(view(false, true)), canChange(view(true, false))]).toEqual([false, true, true]);
   });
+});
+
+it("看别人的事项不说“你”", () => {
+  const gated = { state: "gated", assignee: null, waitingOn: "owner" } as unknown as FlowStage;
+  expect([stateWord(gated, "lead"), stateWord(gated, "lead", "小林")]).toEqual(["等你确认", "等 小林确认"]);
+  expect([readBy("等你：对清范围", "小林"), readBy("等你：对清范围", null), readBy("还差一份数据", "小林")]).toEqual(["等 小林：对清范围", "等你：对清范围", "还差一份数据"]);
 });
 
 it("流程归哪个空间写在名字下面，去掉以后回到通用，注释留着", () => {
