@@ -40,9 +40,6 @@ export function recordLarkSent(app: App, s: SentRecord) {
   }
 }
 
-/** The card that holds an answer, and how to draw it again with another small line under it. */
-export { pairAnswerShown } from "../../../../loops/chat/pair/pair-scout.ts";
-
 /** Later knowledge about a sent message: the progress card that became the answer, the run behind it. */
 export function markLarkSent(app: App, messageId: string | null | undefined, patch: { purpose?: SentPurpose; runId?: string | null; conversationId?: string | null; chatId?: string | null; bot?: string }) {
   if (!messageId) return;

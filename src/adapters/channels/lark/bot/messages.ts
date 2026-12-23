@@ -2,6 +2,7 @@ import type { Lean } from "../personal/chats.ts";
 import { deliverAnswer } from "../messages/answer.ts";
 import { currentBot } from "../bot-context.ts";
 import { markLarkSent } from "../cards/lark-feedback.ts";
+import { rewriteLine } from "../cards/pair-rewrite.ts";
 import { attachShareMessage } from "../../../../kernel/identity/shares.ts";
 import { pairingLine, type PairDisplay } from "../../../../loops/chat/pair/pair-labels.ts";
 import { backendLabel, modelLabel } from "../../../../kernel/agent/ai/model-names.ts";
@@ -70,7 +71,7 @@ export async function postBotAnswer(app: App, runId: string | null, to: { chatId
   if (runId && getRun(app, runId).status !== "done") await endTurnCard(app, runId, to.chatId);
   const card = runId ? turnCard(app, runId) : null;
   const holder = await deliverAnswer(app, { ...to, replyTo: to.replyTo ?? card ?? undefined, runId,
-    uuid: runId ? `reply-${runId}` : undefined }, card, markdown, note);
+    uuid: runId ? `reply-${runId}` : undefined }, card, markdown, note, rewriteLine(app, runId, note));
   if (card && runId) setTurnCard(app, runId, null);
   return holder;
 }

@@ -12,7 +12,7 @@ import { buildCard, sendLark, updateLarkCard } from "../messages/lark-send.ts";
 import type { BotRef } from "./lark-bots.ts";
 import { larkSenderNames } from "../identity/lark-sender.ts";
 import { markLarkSent } from "../cards/lark-feedback.ts";
-import { rewriteChoice } from "../cards/pair-rewrite.ts";
+import { rewriteChoice, rewriteLine } from "../cards/pair-rewrite.ts";
 import { CHAT_GONE, larkErrorText } from "../messages/lark-send.ts";
 import { endTurnCard, answerNote, type ContentLookups, type Inbound, kv } from "./messages.ts";
 import { extensions } from "../../../../kernel/modules/extension-points.ts";
@@ -132,7 +132,7 @@ export function registerBotReplies(app: App, ref: BotRef, client: any, channel: 
     }
     const note = answerNote(app, runId);
     const { checkId } = (meta.pairRewrite ?? {}) as { checkId?: string };
-    const choice = checkId ? rewriteChoice(app, { chatId, conversationId: thread.id, runId }, checkId, note) : undefined;
+    const extras = checkId ? rewriteChoice(app, { chatId, conversationId: thread.id, runId }, checkId, note) : rewriteLine(app, runId, note);
     if (runId && meta.failed === true) await endTurnCard(app, runId, chatId);
     const finalAnswer = meta.failed !== true && (meta.recoverReply || Array.isArray(meta.replyTo));
     if (runId && finalAnswer) {
@@ -147,7 +147,7 @@ export function registerBotReplies(app: App, ref: BotRef, client: any, channel: 
         const anchor = typeof meta.larkReplyTo === "string" ? meta.larkReplyTo : card;
         const holder = await deliverAnswer(app, { chatId, replyTo: anchor,
           inThread: typeof meta.larkInThread === "boolean" ? meta.larkInThread : !!topic,
-          runId, conversationId: thread.id, uuid: `reply-${runId}` }, card, markdown, note, choice);
+          runId, conversationId: thread.id, uuid: `reply-${runId}` }, card, markdown, note, extras);
         setTurnCard(app, runId, null);
         markLarkSent(app, holder, { purpose: "answer", runId, chatId, bot: ref });
         await sent(holder);
@@ -204,7 +204,7 @@ export function registerBotReplies(app: App, ref: BotRef, client: any, channel: 
     }
     const inThread = typeof meta.larkInThread === "boolean" ? meta.larkInThread : !!topic;
     const rec = { runId: cite.runId, conversationId: thread.id, ...(meta.recoverReply ? { uuid: `reply-${runId ?? omemId}` } : {}) };
-    if (finalAnswer && runId) await sent(await deliverAnswer(app, { ...rec, runId, chatId, replyTo: quote, inThread }, null, markdown, note, choice));
+    if (finalAnswer && runId) await sent(await deliverAnswer(app, { ...rec, runId, chatId, replyTo: quote, inThread }, null, markdown, note, extras));
     else await sent((await reply(chatId, markdown, quote, inThread, note, rec)).messageId);
   }
 
