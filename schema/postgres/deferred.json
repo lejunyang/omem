@@ -2583,12 +2583,12 @@
     },
     {
       "file": "src/kernel/peers/pull.ts",
-      "line": 212,
+      "line": 213,
       "sql": "select rowid as _rowid, * from ${…}"
     },
     {
       "file": "src/kernel/peers/pull.ts",
-      "line": 214,
+      "line": 215,
       "sql": "update ${…} set ${…} where rowid = ?"
     },
     {
