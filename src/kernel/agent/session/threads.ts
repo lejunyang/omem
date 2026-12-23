@@ -179,8 +179,6 @@ export type ChatSettings = {
   watch?: WatchRule;
   /** 「关注」 reading this chat (channel "lark-watch", channels/listen.ts). */
   contexts?: string[];
-  /** Feishu capture (channel "lark-capture"): what happens to this chat's messages. */
-  policy?: "ingest" | "involved" | "store" | "skip";
 };
 export type WatchRule = {
   /** The agent spec handling it, or "assistant" (the main assistant). */

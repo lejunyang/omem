@@ -6,6 +6,8 @@ import { listRuns } from "../../../../../src/kernel/agent/run/runs.ts";
 import { chatContext } from "../../../../../src/adapters/channels/lark/bot/lark-bots.ts";
 import { setupLarkBot } from "../../../../../src/adapters/channels/lark/bot/lark-bot.ts";
 import { setLarkCliForTests } from "../../../../../src/adapters/channels/lark/lark-cli.ts";
+import { readChatHistory } from "../../../../../src/adapters/channels/lark/bot/lark-bot-history.ts";
+import { saveCaptureRule } from "../../../../../src/kernel/identity/capture/rules.ts";
 import { setCapturePolicy, setChatSpace } from "../../../../../src/adapters/channels/lark/lark-personal.ts";
 import * as mentions from "../../../../../src/adapters/channels/lark/messages/lark-mentions.ts";
 import * as watch from "../../../../../src/adapters/channels/lark/messages/lark-watch.ts";
@@ -123,4 +125,19 @@ it("只存的群里，图片照样存成材料，有人问起时读得到，但�
   const kept = () => JSON.parse(one<{ resources: string }>(app.db, "select resources from lark_messages where message_id = ?", id)?.resources ?? "{}").img_1;
   await expect.poll(() => kept()?.sourceId).toBeTruthy();
   expect(digests()).toBe(0);
+});
+
+it("本人的规则在机器人的群里只管存不存：含词的不落库，规则和关注照常收到；群里问起时读得到但不记进材料", async () => {
+  saveCaptureRule(app, "owner", { name: "不收薪资", conditions: { field: "text", op: "contains", value: "薪资" }, collect: "skip" });
+  saveCaptureRule(app, "owner", { name: "项目群仅私下", conditions: { field: "name", op: "contains", value: "项目 A" }, scope: "private" });
+  const secret = await hear("薪资明细见附件", { at: "ou_owner" });
+  const plain = await hear("周会改到周三");
+  expect([stored(secret), stored(plain)]).toEqual([false, true]);
+  await expect.poll(() => seen).toEqual({ rules: [secret, plain], watch: [secret, plain], mentions: [plain] });
+  const kept = one<{ id: string; text: string; visibility: string }>(app.db, "select id, text, visibility from sources where uri = 'lark:oc_team'")!;
+  expect(kept).toMatchObject({ visibility: "private", text: expect.not.stringContaining("薪资") });
+  const item = (id: string, text: string) => ({ message_id: id, msg_type: "text", create_time: String(Date.now()), sender: { id: "ou_wang", id_type: "open_id" }, body: { content: JSON.stringify({ text }) } });
+  const page = await readChatHistory(app, { im: { message: { list: async () => ({ code: 0, data: { items: [item(secret, "薪资明细见附件"), item("om_older", "更早的一条")] } }) } } }, { chatId: "oc_team" });
+  expect(page.lines.map((l) => [l.line === null, l.text.includes("薪资")])).toEqual([[false, false], [true, true]]);
+  expect(stored(secret)).toBe(false);
 });

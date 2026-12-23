@@ -1,13 +1,13 @@
 import type { App } from "../../core/app.ts";
 import { extensions } from "../../kernel/modules/extension-points.ts";
+import type { CaptureFilter } from "../../kernel/identity/capture/rules.ts";
 import type { UpsertResult } from "./store.ts";
 
 export type SourceImportOptions = {
   userId: string;
   depth?: number;
   archive?: boolean;
-  skip?: (url: string) => Promise<string | null>;
-};
+} & Partial<CaptureFilter>;
 export type SourceImportResult = UpsertResult & {
   related?: string[];
   missing?: { url: string; title: string; error: string }[];

@@ -3,7 +3,9 @@ import { larkConfig } from "../module/config.ts";
 import type { App } from "../../../../core/app.ts";
 import { all, one } from "../../../../core/db.ts";
 import { HttpError } from "../../../../core/util.ts";
-import { groupForm, persistChatMessages, type LarkMessage } from "../messages/lark-messages.ts";
+import { formatLine, groupForm, persistChatMessages, type LarkMessage } from "../messages/lark-messages.ts";
+import { chatCapture, knownChat } from "../personal/chats.ts";
+import { personalSpaceOwner } from "../../../../kernel/identity/space-jobs.ts";
 import { larkPrivateChat } from "../messages/lark-send.ts";
 import { chatSpace } from "../lark-personal.ts";
 
@@ -12,7 +14,7 @@ import { chatSpace } from "../lark-personal.ts";
  * was asked — before it joined, or while the owner's capture was not in the chat. A bot reads the
  * chats it is a member of; whether history from before it joined is visible is the chat's own
  * setting (“新成员可查看历史消息”). What it reads goes into the chat's source like any capture, so the
- * lines can be cited (`src:…#L…`) and are found by search afterwards.
+ * lines can be cited (`src:…#L…`) and are found by search afterwards. A line of null: read, and not kept.
  */
 export type HistoryPage = { sourceId: string | null; lines: { line: number | null; text: string; /** Set when the line is in a source put aside as history, not `sourceId`. */ in?: string }[]; cursor: string | null; note?: string };
 
@@ -81,7 +83,12 @@ export async function readChatHistory(app: App, client: any, opts: { chatId: str
   if (!messages.length) return { sourceId: null, lines: [], cursor, note: items.length ? undefined : "没有读到更早的消息：可能是群设置不让新成员看进群前的历史" };
   const spaceId = chatRecordSpace(app, opts.chatId);
   const name = one<{ title: string }>(app.db, "select title from sources where uri = ? and deleted_at is null order by captured_at limit 1", `lark:${opts.chatId}`)?.title ?? opts.chatName ?? opts.chatId;
-  const saved = persistChatMessages(app, { chatId: opts.chatId, spaceId, name, chat: larkPrivateChat(app, opts.chatId) ? { mode: "p2p", kind: "bot" } : groupForm(app, opts.chatId), messages, owner: larkConfig(app).ownerOpenId || undefined });
+  const alone = larkPrivateChat(app, opts.chatId), holder = alone ? null : personalSpaceOwner(app, spaceId), owner = larkConfig(app).ownerOpenId || undefined;
+  // In someone's personal space, what they said not to keep of this group is read for whoever asks, not stored.
+  const capture = holder ? chatCapture(app, holder)(knownChat(app, opts.chatId, name)) : null;
+  const keeps = (m: LarkMessage) => !capture || capture.keeps(m);
+  const saved = persistChatMessages(app, { chatId: opts.chatId, spaceId, name, chat: alone ? { mode: "p2p", kind: "bot" } : groupForm(app, opts.chatId), messages: messages.filter(keeps), owner, scope: capture?.said, keeps });
+  await capture?.stored(saved.id);
   const ids = messages.map((m) => m.message_id);
   // A busy chat's older messages may sit in a source put aside as history (lark-chat-roll.ts): each line
   // is read where it is, and says which source it is in when that is not the live one.
@@ -91,8 +98,9 @@ export async function readChatHistory(app: App, client: any, opts: { chatId: str
   const at = new Map(rows.map((x) => [x.message_id, x]));
   const texts = new Map<string, string[]>();
   const textOf = (id: string) => texts.get(id) ?? texts.set(id, (one<{ text: string }>(app.db, "select text from sources where id = ?", id)?.text ?? "").split("\n")).get(id)!;
-  return { sourceId: saved.id ?? null, lines: ids.map((id) => {
-    const r = at.get(id);
+  return { sourceId: saved.id ?? null, lines: messages.map((m) => {
+    if (!keeps(m)) return { line: null, text: formatLine(m, { owner }) };
+    const r = at.get(m.message_id);
     return r ? { line: r.line, text: textOf(r.source_id)[r.line - 1] ?? "", ...(r.source_id !== saved.id ? { in: r.source_id } : {}) } : { line: null, text: "" };
   }).filter((x) => x.text), cursor };
 }
