@@ -112,7 +112,7 @@ export type FlowDefinition = { id: string; name: string; description?: string; /
 /** A person a definition names, as the owner reads it before starting: `item-owner` is whoever the item belongs to. */
 export const personRef = (ref: string) => ref === "item-owner" ? "事项主人" : ref === "owner" ? "你" : ref;
 /** 开始前的确认里，一段交给谁：点名的人，或团队的角色。 */
-export const handedTo = (s: FlowDefinition["stages"][number]) => typeof s.by !== "object" ? "" : s.by.person ? personRef(s.by.person) : s.by.role ? `角色 ${s.by.role}` : "";
+export const handedTo = (s: FlowDefinition["stages"][number]) => typeof s.by !== "object" ? "" : s.by.person ? personRef(s.by.person) : s.by.role ? `角色「${s.by.role}」` : "";
 export type FlowFile = { id: string; raw: string; definition: FlowDefinition | null; problem: string | null; /** 读的人能不能改它。 */ canEdit?: boolean; /** 写了清单里没有的级别、还没设人的角色。 */ hints?: string[]; /** Gates of this flow the owner agreed to stop being asked at. */ grants?: { stage: string; grantedAt: string }[] };
 /** Something this item's chats and documents said after the flow began, as the follow-up run put it (docs/v2/loops/flows.md). */
 export type FlowChange = {
