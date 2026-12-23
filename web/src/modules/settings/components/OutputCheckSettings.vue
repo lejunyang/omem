@@ -16,13 +16,16 @@ import SetCard from "./SetCard.vue";
  */
 const { config, saveConfig } = useSettings();
 const outputs = ref<Output[] | null>(null);
+/** 有没有能用的决策模型：没有就什么都查不了。 */
+const judge = ref(true);
 const templates = ref<Template[]>([]);
 const error = ref("");
 async function load() {
   error.value = "";
   try {
-    const [o, lists] = await Promise.all([get<{ outputs: Output[] }>("/api/answers/outputs"), answerLists()]);
+    const [o, lists] = await Promise.all([get<{ outputs: Output[]; judge: boolean }>("/api/answers/outputs"), answerLists()]);
     outputs.value = o.outputs;
+    judge.value = o.judge;
     templates.value = lists.templates;
   } catch (e) {
     error.value = (e as Error).message;
@@ -46,12 +49,13 @@ const MODE_OPTIONS = [{ value: "", label: "跟着模板", hint: "模板里写的
 
 <template>
   <SetCard v-if="hasPerm('agents.manage')" id="set-output-check" title="发出前检查" :keys="['answers.outputs']">
-    <template #help>写给人看的文字发出去之前，先照模板查一遍写法：第一句说没说结论、对方看不看得懂、有没有不该出现的话。查什么写在模板里，这里定哪些途径查。规则、关注和档案另选了模板的，按它们选的。数字对不对不归它管。</template>
+    <template #help>写给人看的文字发出去之前，先由决策模型照模板里的问题查一遍写法：第一句说没说结论、对方看不看得懂、有没有写成流水。问什么写在模板里，这里定哪些途径查。规则、关注和档案另选了模板的，按它们选的。数字对不对不归它管。</template>
     <template #aside><RouterLink class="small" to="/agents?tab=answers">改模板</RouterLink></template>
     <div class="set-pad outputs">
       <p v-if="error" class="err small" role="alert">没读出来：{{ error }} <button type="button" class="btn sm" @click="load">重试</button></p>
       <Skeleton v-else-if="!outputs" :rows="5" />
       <template v-else>
+        <p v-if="!judge" class="err small" role="status">还没有能用的决策模型，下面设了要查的都不会查。<RouterLink to="/settings?tab=agents&section=decision">去设置</RouterLink></p>
         <div class="o head small" aria-hidden="true"><span>写到哪</span><span>没另选时按哪份</span><span>没过怎么办</span></div>
         <section v-for="o in outputs" :key="o.id" class="o" :aria-label="o.label">
           <div class="what">

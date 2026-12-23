@@ -25,10 +25,16 @@ const words = z.number().int().min(10).max(5000).optional();
  * 发出前要答的一个问题。只写一句话的，写的人自己对一遍；写清做到和没做到各是什么样的，输出检查还会交给决策模型判：
  * 只给一句是非题时它答得不准（docs/v2/kernel/output-check.md 第 4 节）。
  */
-export type Question = { ask: string; yes?: string; no?: string; /** 这一段用不上这个问题时是什么样；文档一段一段写，图注和指标不该拿“问题写清楚了吗”去问。 */ na?: string };
+export type Question = {
+  ask: string; yes?: string; no?: string;
+  /** 这一段用不上这个问题时是什么样；文档一段一段写，图注和指标不该拿“问题写清楚了吗”去问。 */
+  na?: string;
+  /** 要对照对方要的才能判，比如长短合不合适；别的问题不带，带上反而判不准。 */
+  request?: boolean;
+};
 const question: z.ZodType<Question> = z.union([
   line(120).transform(ask => ({ ask })),
-  z.strictObject({ ask: line(120), yes: line(120), no: line(120), na: line(120).optional() }),
+  z.strictObject({ ask: line(120), yes: line(120), no: line(120), na: line(120).optional(), request: z.boolean().optional() }),
   z.strictObject({ ask: line(120) }),
 ]);
 const questions = z.array(question).max(8).default([]);
@@ -42,8 +48,6 @@ const metaSchemas = {
     roles: lines(30, 20),
     /** 越小越不懂技术：群里有几种人时，开头按最小的写。 */
     plain: z.number().int().min(0).max(9),
-    /** 第一句不能带代码名、接口名和错误码。 */
-    plainFirst: z.boolean().default(false),
     /** 写给这种人的内容都要答的问题。 */
     checks: questions,
   }),
@@ -55,10 +59,8 @@ const metaSchemas = {
     first: line(200),
     /** 哪些内容折叠。 */
     fold: lines(12, 60),
-    /** 第一句和整条的字数。 */
+    /** 第一句和整条一般写多少字：只提醒写的人，写长了不算没过。 */
     limits: z.strictObject({ first: words, body: words }).default({}),
-    /** 不能出现的话。 */
-    avoid: lines(20, 40),
     /** 发出前要答的问题。 */
     checks: questions,
     check: z.enum(checkModes).default("off"),

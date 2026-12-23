@@ -6,7 +6,6 @@ import { confirmDialog } from "../../../../lib/dialog";
 import { fmtTime, toast } from "../../../../store";
 import { settingsArea } from "../../../../lib/caps";
 import Icon from "../../../../ui/Icon.vue";
-import UiCheckbox from "../../../../ui/UiCheckbox.vue";
 import UiSegmented from "../../../../ui/UiSegmented.vue";
 import { formProblem, ORIGIN_NAME, toForm, toInput, type AnswerFile, type AnswerKind, type AnswerLists } from "../../lib/answers";
 import { MODES } from "../../lib/answer-check";
@@ -148,27 +147,20 @@ const did = (message: string) => {
           <span class="hint">要接着查的人点开才看，别人不用读。</span>
         </div>
         <div class="field">
-          <span>最多写多少字</span>
+          <span>一般写多少字</span>
           <div class="limits small">
             <label class="row">第一句<input v-model.number="form.firstMax" class="input set-num" type="number" inputmode="numeric" min="10" max="5000" placeholder="不限" />字</label>
             <label class="row">整条<input v-model.number="form.bodyMax" class="input set-num" type="number" inputmode="numeric" min="10" max="5000" placeholder="不限" />字</label>
           </div>
+          <span class="hint">只提醒写的人。要说的确实多，写长了不算没过。</span>
         </div>
       </template>
 
       <section class="before" aria-labelledby="answer-before">
         <h3 id="answer-before">发出前检查</h3>
-        <div v-if="kind === 'audiences'" class="field">
-          <UiCheckbox v-model="form.plainFirst" switch>第一句不能带代码名</UiCheckbox>
-          <span class="hint">接口名、错误码、文件路径、驼峰写法都算，中文名和单号不算。</span>
-        </div>
-        <div v-else class="field">
-          <span>不能出现的话</span>
-          <WordTags v-model="form.avoid" label="加一句不能出现的话" placeholder="加一句，回车" :max="20" :max-length="40" />
-          <span class="hint">一个字不差地出现了就算没过。</span>
-        </div>
         <div class="field">
           <span>{{ kind === "audiences" ? "写给这种人的都要答的问题" : "要答的问题" }}</span>
+          <span class="hint">写清做到和没做到两种样子的，由决策模型按意思判，不看字数和关键字。</span>
           <AnswerChecks v-model="form.checks" />
         </div>
         <div v-if="kind === 'templates'" class="field">

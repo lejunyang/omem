@@ -14,8 +14,10 @@ import { conversationMessages, createThread, threadMessages, type ThreadMessage 
 import { createApiToken, createUser } from "../../../../src/core/users.ts";
 import { callTool } from "../../../../src/agents/tools.ts";
 import { pairForRun, rewriteSettings, stopPair } from "../../../../src/loops/chat/pair/pair-scout.ts";
+import { setDecisionFetchForTests } from "../../../../src/kernel/asks/decision.ts";
 import { boot } from "../../../../src/main.ts";
 import { readyHome, testApp } from "../../../helpers.ts";
+import { fakeDecisions } from "../../../kernel/agent/answer/check/fake-decisions.ts";
 
 it("关着时不查库、不起定时器；只有主人自己的普通提问能用", () => {
   const app = testApp(), t = createThread(app, { userId: "owner", spaceId: "personal", channel: "web" });
@@ -52,15 +54,17 @@ describe("经假 ACP 跑一遍", async () => {
   const { app, server } = await boot(readyHome(home), { port: 0, quiet: true, background: false });
   const threads: string[] = [];
   /** 假 Agent 的第一版总有“退款需三天”，重写的那版没有。 */
-  const template = (avoid: string[], check: "off" | "revise" = "off") => saveAnswer(app, "templates", "answer", { name: "问答", first: "结论", avoid, check, body: "第一句写结论。" });
-  beforeEach(() => { template(["退款需三天"]); });
+  const ASKED = { ask: "退款时间写对了吗", yes: "写对了", no: "写的是退款需三天" };
+  const template = (check: "off" | "revise" = "off") => saveAnswer(app, "templates", "answer", { name: "问答", first: "结论", checks: [ASKED], check, body: "第一句写结论。" });
+  let wrong = "退款需三天";
+  beforeEach(() => { template(); wrong = "退款需三天"; fakeDecisions(app, (ask, material) => ask.includes(ASKED.ask) && material.includes(wrong)); });
   afterEach(() => {
     for (const id of threads.splice(0)) stopPair(app, id);
     Object.assign(app.config.pairing.rewrite, { enabled: true, show: "both", waitSeconds: 45 });
     Object.assign(app.config.pairing.check, { enabled: false, deliver: "followup" });
     return new Promise<void>(done => setImmediate(done));
   });
-  afterAll(async () => { releaseAll(); await server.close(); });
+  afterAll(async () => { setDecisionFetchForTests(null); releaseAll(); await server.close(); });
 
   const go = (key: string, part = "restyle") => writeFileSync(join(home, `${key}.${part}.go`), "");
   const ready = (key: string, part = "restyle") => vi.waitFor(() => expect(existsSync(join(home, `${key}.${part}.ready`))).toBe(true), { timeout: 15_000 });
@@ -75,10 +79,10 @@ describe("经假 ACP 跑一遍", async () => {
   const messages = (id: string) => conversationMessages(app, id).filter(m => m.role === "assistant") as (ThreadMessage & { meta: Record<string, any> })[];
   const turns = (key: string) => readFileSync(join(home, "pair-turns.jsonl"), "utf8").split("\n").filter(Boolean).map(s => JSON.parse(s)).filter(t => t.key === key);
   const finish = async (r: { runId: string | null }) => { const work = await waitForRun(app, r.runId!); await settled(r.runId!); return work; };
-  const WHY = "出现了不能写的话：退款需三天";
+  const WHY = "“退款时间写对了吗”没做到";
 
   it("过了：什么都不加，只留一条记录", async () => {
-    template([]);
+    wrong = "不会出现的话";
     const r = await begin("pass");
     await finish(r);
     expect(messages(r.conversationId)).toHaveLength(1);
@@ -104,7 +108,7 @@ describe("经假 ACP 跑一遍", async () => {
     const [first, second, ...more] = turns("both");
     expect(more).toEqual([]);
     expect(second.sessionId).toBe(first.sessionId);
-    expect(second.prompt).toContain(`写法上这几条没做到：\n1. ${WHY}`);
+    expect(second.prompt).toContain(`写法上这几条没做到：\n1. ${ASKED.ask}：没做到，现在是“${ASKED.no}”`);
     expect(second.prompt).toContain("你刚才的回答已经发出去了");
     expect(runChecks(app, r.runId!)).toEqual([expect.objectContaining({ outcome: "revised", preferred: null, text: original.text, revised: revised.text, revisedProblems: [] })]);
 
@@ -161,7 +165,7 @@ describe("经假 ACP 跑一遍", async () => {
   });
 
   it("模板自己也写了退回改一次：只查一遍、只改一次；关着改稿时照模板的来", async () => {
-    template(["退款需三天"], "revise");
+    template("revise");
     const r = await begin("once");
     await finish(r);
     expect(runChecks(app, r.runId!)).toHaveLength(1);
@@ -186,7 +190,7 @@ describe("经假 ACP 跑一遍", async () => {
     const revision = turns(key).filter(t => t.revision || t.restyle);
     expect(revision).toHaveLength(1);
     expect(revision[0].prompt).toContain("清单 2 [must]");
-    expect(revision[0].prompt).toContain(WHY);
+    expect(revision[0].prompt).toContain(ASKED.ask);
     expect(messages(r.conversationId).map(m => m.text)).toEqual(deliver === "hold" ? ["退款需要七天。"] : [expect.stringContaining("原回答："), "退款需要七天。"]);
     expect(messages(r.conversationId)[0].meta.pairing.line).toContain(deliver === "hold" ? `改过写法：${WHY}` : `触发了改写：${WHY}`);
     expect(runChecks(app, r.runId!)[0].outcome).toBe("revised");
@@ -238,7 +242,7 @@ describe("经假 ACP 跑一遍", async () => {
     const old = await begin("talk", "@restyle-gate");
     await waitForRun(app, old.runId!);
     await ready("talk");
-    template([]);
+    wrong = "不会出现的话";
     const next = await ask(app, { userId: "owner", conversationId: old.conversationId, text: "换个问题：账单呢 @pair talk-next @long" });
     expect(pairForRun(app, old.runId!)).toBeUndefined();
     await waitForRun(app, next.runId!);

@@ -43,9 +43,9 @@ it("存一份进 Git，能列历史；自己新增的删掉就没了，内置的
 });
 
 it("发出前的问题：一句话的留着自己对，写清两种样子的原样存下；只写一边的不行", () => {
-  const judged = { ask: "只看第一句，知道要不要处理吗", yes: "写明了", no: "只有现象" };
-  const saved = saveAnswer(app, "templates", "weekly", { name: "周报", for: "document", first: "这周定了什么", avoid: ["本轮核验"], checks: ["有日期吗", judged], check: "revise", body: "先写结论。" });
-  expect(saved).toMatchObject({ for: "document", avoid: ["本轮核验"], checks: [{ ask: "有日期吗" }, judged], check: "revise" });
+  const judged = { ask: "只看第一句，知道要不要处理吗", yes: "写明了", no: "只有现象" }, compared = { ask: "长短合适吗", yes: "合适", no: "太长", request: true };
+  const saved = saveAnswer(app, "templates", "weekly", { name: "周报", for: "document", first: "这周定了什么", checks: ["有日期吗", judged, compared], check: "revise", body: "先写结论。" });
+  expect(saved).toMatchObject({ for: "document", checks: [{ ask: "有日期吗" }, judged, compared], check: "revise" });
   expect(readFileSync(join(app.libraryDir, "_answers", "templates", "weekly.md"), "utf8")).toContain("- 有日期吗\n");
   expect(() => saveAnswer(app, "templates", "weekly", { name: "周报", first: "结论", checks: [{ ask: "有日期吗", yes: "有" }], body: "先写结论。" })).toThrow(/checks/);
 });
