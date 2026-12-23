@@ -438,4 +438,23 @@ A1 之前要先在本机用假的外部系统写一个示例插件，带两套�
 - `columns[]`：从左到右的列。没配列时按插件给的分组，没有分组就按阶段；配了列以后，没归上的 `column` 是 `other`，`label` 仍是原来的名字。
 - `unassigned[]`：还没归列的阶段，外部系统新加、还没有单子走到的也在里面，`count` 是现在有几张。
 
+总览的 `rows[].tier` 是 `{ id, label, by, byLabel, at, missing }`（没看过这件事时是 null），`tiers[]` 是现在用的几级。
+
+级别的接口和字段：
+
+| 接口 | 做什么 |
+| --- | --- |
+| `GET /api/tracking/:space` 的 `levels` | `from`（`team` / `plugin` / `builtin`）、`list`（用着的插件清单）、`lists`（能选的）、`tiers` |
+| `PUT /api/tracking/:space` 的 `tiers`、`tierList` | 整份改团队的级别（null 回到插件或内置的），选用哪份插件清单；流程只能选现有的 |
+| `GET /api/tracking/items/:id/tier` | 一件事项的级别、可选的几级、能不能改；要“看事项” |
+| `PUT /api/tracking/items/:id/tier` | `{ tier }`，人定级；要“改事项” |
+| `POST /api/tracking/items/:id/tier/grade` | 重新定级，返回 `outcome`：`set`、`unsure`、`none` |
+
+定级的几条细节：
+
+- **固定条件**写在团队级别的 `when` 上，写法同规则条件（`all` / `any` / `not` 和 `{ field, op, value }`）。字段有 `title`、`detail`、`source`、`repos`、`ticket.status`、`ticket.field.<字段名>`。几级都对得上时取清单里靠前的。
+- **决策模型**是判断场景 `request-tier`，门槛默认 0.6。不到门槛记“拿不准”，已经有级别的保持原样。
+- **什么时候自动定**：团队订阅带来的在办单子读到字段以后定一次；看过的事项说明大改时重定（长一点的那份 40 字以上，相邻两字的重合不到六成）。
+- **人定过的**只有本人改，或有人点“重新定级”。
+
 一件事项归哪几列只看它自己的那张单子；不是导入来的事项，看挂着的还没结束的对象。改设置和来源写审计 `tracking.settings`、`tracking.source`，留前后的样子。

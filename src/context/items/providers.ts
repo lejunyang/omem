@@ -16,6 +16,7 @@ import { extend, extensions } from "../../kernel/modules/extension-points.ts";
 import { personSchema } from "../../kernel/modules/plugins/catalog/object-facts.ts";
 import { personalSpaceId } from "../../core/users.ts";
 import { loginProblem, pluginOf, reportLogin, withTeamLogin, type TeamTarget } from "./tracking/login.ts";
+import { gradePulled } from "./tracking/classify.ts";
 import { assignOwners, externalDetail, ownerOf, peopleMatcher, personName, personOf, type Matcher } from "./tracking/people.ts";
 
 declare module "../../kernel/modules/extension-points.ts" {
@@ -407,6 +408,7 @@ function pullTarget(app: App, id: string, load: () => Target) {
       }
       if (team) {
         tx(app.db, () => assignOwners(app, t.space_id));
+        gradePulled(app, id);
         return { cursor };
       }
       const ready = all<Write>(app.db, `select w.* from item_provider_writes w join external_item_links l on l.item_id=w.item_id

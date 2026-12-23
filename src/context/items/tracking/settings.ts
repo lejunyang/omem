@@ -4,6 +4,7 @@ import { findUser } from "../../../core/users.ts";
 import { HttpError, sameJson } from "../../../core/util.ts";
 import { audit } from "../../../kernel/identity/permissions.ts";
 import { normalizeTracking, type Tracking } from "./schema.ts";
+import { requireFlows, tierListsFor } from "./tiers.ts";
 
 /**
  * 团队跟踪设置（docs/v2/loops/team-tracking.md 第 7 节），空间设置的 `tracking` 一块：看板分几列、外部账号是哪位成员。
@@ -11,7 +12,7 @@ import { normalizeTracking, type Tracking } from "./schema.ts";
  */
 export function trackingOf(app: App, spaceId: string): Tracking {
   const t = findSpace(app, spaceId)?.settings.tracking as Partial<Tracking> | undefined;
-  return { columns: t?.columns ?? [], people: t?.people ?? {} };
+  return { columns: t?.columns ?? [], people: t?.people ?? {}, ...(t?.tiers ? { tiers: t.tiers } : {}), ...(t?.tierList ? { tierList: t.tierList } : {}) };
 }
 
 /** 改设置，只动给出的几块；审计里留改动前后的样子。 */
@@ -20,7 +21,9 @@ export function saveTracking(app: App, spaceId: string, by: string, patch: Parti
   for (const id of new Set(Object.values(patch.people ?? {}).flatMap(accounts => Object.values(accounts))))
     if (!findUser(app, id)) throw new HttpError(400, `没有这位成员：${id}`);
   const after = normalizeTracking({ ...before, ...patch });
-  const keys = (["columns", "people"] as const).filter(k => !sameJson(before[k], after[k]));
+  if (patch.tiers) requireFlows(app, after.tiers!);
+  if (patch.tierList && !tierListsFor(spaceId).some(([key]) => key === patch.tierList)) throw new HttpError(400, `这个空间没有级别清单 ${patch.tierList}`);
+  const keys = (["columns", "people", "tiers", "tierList"] as const).filter(k => !sameJson(before[k], after[k]));
   if (!keys.length) return before;
   updateSpace(app, spaceId, { settings: { ...getSpace(app, spaceId).settings, tracking: after } });
   const only = (t: Tracking) => Object.fromEntries(keys.map(k => [k, t[k]]));

@@ -1,5 +1,7 @@
 import { z } from "zod";
 import { HttpError } from "../../../core/util.ts";
+import { OPS, type ConditionOf } from "../../../kernel/base/conditions.ts";
+import { tierListOf, tierShape } from "../../../kernel/modules/plugins/catalog/tiers.ts";
 
 // 团队跟踪设置的形状；清单（module.ts）只引入这一份，读写在 settings.ts。
 /** 没归到任何一列的阶段放在这里，名字用它原来的。 */
@@ -11,14 +13,27 @@ const columnsSchema = z.array(z.object({
 }).strict()).max(20);
 /** 插件 → 外部账号 → 成员。 */
 const peopleSchema = z.record(z.string().min(1).max(64), z.record(z.string().min(1).max(500), z.string().min(1).max(200)));
-export const trackingPatch = z.object({ columns: columnsSchema, people: peopleSchema }).partial().strict();
-export type Tracking = { columns: z.infer<typeof columnsSchema>; people: z.infer<typeof peopleSchema> };
+/** 固定条件能看的：事项的标题、说明、来源、仓库数，外部单子的状态和字段（`ticket.field.<字段名>`）。 */
+export const TIER_FIELDS = ["title", "detail", "source", "repos", "ticket.status"] as const;
+export type TierField = (typeof TIER_FIELDS)[number] | `ticket.field.${string}`;
+export type TierCondition = ConditionOf<TierField>;
+const tierField = z.union([z.enum(TIER_FIELDS), z.custom<`ticket.field.${string}`>((v) => typeof v === "string" && /^ticket\.field\..+/.test(v), "不认识的字段")]);
+const conditionSchema: z.ZodType<TierCondition> = z.lazy(() => z.union([
+  z.strictObject({ field: tierField, op: z.enum(OPS), value: z.union([z.string(), z.boolean(), z.array(z.string())]) }),
+  z.strictObject({ all: z.array(conditionSchema).min(1) }), z.strictObject({ any: z.array(conditionSchema).min(1) }), z.strictObject({ not: conditionSchema }),
+]));
+const tierSchema = z.strictObject({ ...tierShape, when: conditionSchema.optional() });
+export type Tier = z.infer<typeof tierSchema>;
+/** `tiers`：团队改过的级别清单，null 回到插件或内置的；`tierList`：几份插件清单里用哪一份（`plugin:id`）。 */
+export const trackingPatch = z.object({ columns: columnsSchema, people: peopleSchema, tiers: tierListOf(tierSchema).nullable(), tierList: z.string().max(200).nullable() }).partial().strict();
+export type Tracking = { columns: z.infer<typeof columnsSchema>; people: z.infer<typeof peopleSchema>; tiers?: Tier[] | null; tierList?: string | null };
 
 /** 空间设置里 `tracking` 一块的核对（模块清单的 spaceSettings）：写进去的一定是整份、合规的。 */
 export function normalizeTracking(next: unknown): Tracking {
   const r = trackingPatch.safeParse(next ?? {});
   if (!r.success) throw new HttpError(400, `团队跟踪设置有误：${r.error.issues[0].path.join(".")} ${r.error.issues[0].message}`);
-  const t = { columns: r.data.columns ?? [], people: r.data.people ?? {} };
+  const { tiers, tierList } = r.data;
+  const t: Tracking = { columns: r.data.columns ?? [], people: r.data.people ?? {}, ...(tiers ? { tiers } : {}), ...(tierList ? { tierList } : {}) };
   const names = t.columns.map(c => c.name), stages = t.columns.flatMap(c => c.stages);
   const twice = names.find((n, i) => names.indexOf(n) !== i);
   if (twice) throw new HttpError(400, `有两列都叫「${twice}」`);

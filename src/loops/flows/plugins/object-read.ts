@@ -1,5 +1,6 @@
 import { requireItem } from "../../../context/items/access.ts";
 import { addItemEvent, type Item } from "../../../context/items/store.ts";
+import { gradeRead } from "../../../context/items/tracking/classify.ts";
 import { loginProblem, reportLogin, teamTicketOf, withTeamLogin, type TeamTarget } from "../../../context/items/tracking/login.ts";
 import type { App } from "../../../core/app.ts";
 import { all, one, run, tx } from "../../../core/db.ts";
@@ -124,6 +125,7 @@ function store(app: App, def: RegisteredObject, key: string, reader: Reader, old
     else if (updated) for (const itemId of linked) addItemEvent(app, itemId, "updated", `${def.label}《${value.title}》有更新${note ? `：${note}` : ""} ${value.link}`, "host");
   });
   if (diff) recordObjectChange(app, id, linked, stamp, noted, diff.type);
+  gradeRead(app, def.kind, key);
   return { id, changedItems: ids, change: changed ? { from: old!.status, to: value.status, at: stamp, ...(note ? { note } : {}) } : updated ? { from: value.status, to: value.status, at: stamp, updated: true, ...(note ? { note } : {}) } : null };
 }
 
