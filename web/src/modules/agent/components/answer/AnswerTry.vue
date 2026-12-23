@@ -47,7 +47,7 @@ const sure = (v: Verdict) => (v.sure === null ? "" : `${Math.round(v.sure * 100)
 <template>
   <section class="try" aria-labelledby="answer-try">
     <h4 id="answer-try">试一试</h4>
-    <p class="hint">贴一段写好的文字，按上面现在的内容查，不用先保存。问题要拿写得好的和不好的各试几段，分得开再打开。</p>
+    <p class="hint">贴一段写好的文字，按上面现在的内容查，不用先保存。问题要拿写得好的和不好的各试几段，分得开再打开。<template v-if="kind === 'templates'">这里只查这一份；真发的时候，“给谁看”里写的也一起查。</template></p>
     <textarea v-model="text" class="textarea" rows="5" maxlength="20000" aria-label="要试的文字" placeholder="贴一段消息、回答或文档里的一节" @keydown.ctrl.enter.prevent="run" @keydown.meta.enter.prevent="run" />
     <div class="go">
       <button type="button" class="btn sm" :disabled="busy" @click="run">{{ busy ? "在查…" : shown ? "再试一次" : "试一下" }}</button>
