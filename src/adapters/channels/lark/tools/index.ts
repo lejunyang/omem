@@ -8,6 +8,7 @@ import { registerLarkChatHistoryTool } from "./history.ts";
 import { registerLarkAdministrationTools } from "./administration.ts";
 import { registerRefreshItemNotificationTool, registerRetryCodeProgressTool } from "./maintenance.ts";
 import { registerLarkSendTool, registerLarkCardTool, registerLarkFileAndWatchTools } from "./sending.ts";
+import { registerMyCaptureTool } from "./my-capture.ts";
 import { registerLarkInviteTool } from "./invite.ts";
 import { registerLarkCommandTools } from "./commands.ts";
 // The implementations behind the manifest's run kinds and schedules (module/bound.ts).
@@ -40,3 +41,4 @@ registerLarkChatHistoryTool();
 registerLarkCommandTools();
 registerRetryCodeProgressTool();
 registerLarkAdministrationTools();
+registerMyCaptureTool();

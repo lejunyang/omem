@@ -1,5 +1,5 @@
 {
-  "sqliteVersion": 305,
+  "sqliteVersion": 306,
   "objects": [
     {
       "name": "chunks_fts",
@@ -786,7 +786,7 @@
       "references": [
         {
           "file": "src/context/sources/intake/archive.ts",
-          "line": 52,
+          "line": 51,
           "static": true
         }
       ]
@@ -860,6 +860,16 @@
     },
     {
       "table": "browser_watches",
+      "column": "rowid",
+      "references": []
+    },
+    {
+      "table": "capture_rules",
+      "column": "rowid",
+      "references": []
+    },
+    {
+      "table": "capture_settings",
       "column": "rowid",
       "references": []
     },
@@ -1336,7 +1346,7 @@
       "references": [
         {
           "file": "src/adapters/channels/lark/personal/chats.ts",
-          "line": 267,
+          "line": 342,
           "static": true
         }
       ]
@@ -1480,6 +1490,11 @@
       "references": []
     },
     {
+      "table": "material_decisions",
+      "column": "rowid",
+      "references": []
+    },
+    {
       "table": "member_capability_overrides",
       "column": "rowid",
       "references": []
@@ -1541,7 +1556,7 @@
         },
         {
           "file": "src/kernel/agent/session/threads.ts",
-          "line": 388,
+          "line": 386,
           "static": true
         },
         {
@@ -2002,7 +2017,7 @@
       "references": [
         {
           "file": "src/context/sources/intake/archive.ts",
-          "line": 285,
+          "line": 300,
           "static": true
         },
         {
@@ -2468,32 +2483,32 @@
     },
     {
       "file": "src/kernel/peers/pull-data.ts",
-      "line": 220,
+      "line": 223,
       "sql": "select rowid as _rowid, ${…} from ${…} where rowid > ? order by rowid limit ${…}"
     },
     {
       "file": "src/kernel/peers/pull-data.ts",
-      "line": 395,
+      "line": 398,
       "sql": "select rowid as _rowid, * from ${…} where source_id is not null"
     },
     {
       "file": "src/kernel/peers/pull-data.ts",
-      "line": 399,
+      "line": 402,
       "sql": "update ${…} set line = ?, sync_updated_at = sync_updated_at where rowid = ?"
     },
     {
       "file": "src/kernel/peers/pull-data.ts",
-      "line": 402,
+      "line": 405,
       "sql": "update ${…} set line_start = ?, line_end = ? where rowid = ?"
     },
     {
       "file": "src/kernel/peers/pull-data.ts",
-      "line": 427,
+      "line": 430,
       "sql": "update ${…} set ${…} where rowid = ?"
     },
     {
       "file": "src/kernel/peers/pull-data.ts",
-      "line": 497,
+      "line": 500,
       "sql": "update ${…} set ${…} = ? where rowid = ?"
     },
     {

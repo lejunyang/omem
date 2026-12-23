@@ -192,9 +192,10 @@ export function upsertSource(app: App, input: UpsertInput): UpsertResult {
         at,
         originKeyOf(input),
       );
-      // Another month of a chat kept 仅私下, or a file sent in it, is so from the start (context/shared/range.ts).
-      run(app.db, `update sources set visibility = 'private', visibility_at = ? where id = ? and exists (select 1 from sources c
-        where c.space_id = ? and c.uri = ? and c.kind = 'chat' and c.visibility = 'private' and c.id <> sources.id)`, at, id, input.spaceId, input.uri.replace(/[@/].*$/, ""));
+      // Another month of a chat kept 仅私下, or a file sent in it, is so from the start (context/shared/range.ts), and
+      // what its owner's capture settings keep 仅私下 (intake/capture-scope.ts).
+      run(app.db, `update sources set visibility = 'private', visibility_at = ? where id = ? and (? = 'private' or exists (select 1 from sources c
+        where c.space_id = ? and c.uri = ? and c.kind = 'chat' and c.visibility = 'private' and c.id <> sources.id))`, at, id, String(input.meta?.captureScope ?? ""), input.spaceId, input.uri.replace(/[@/].*$/, ""));
     }
     if (!patched) writeIndex(app, id, input.spaceId, input.kind, input.uri, input.title, text, input.meta);
     if (before !== null) relocateNotes(app, id, before, text);

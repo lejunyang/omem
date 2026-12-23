@@ -49,7 +49,7 @@ const LEND_DENIED = new Set([
   "lark_write", "lark_invite", "lark_chat_create", "lark_chat_manage", "lark_doc_create", "lark_doc_update", "lark_doc_move", "lark_doc_copy", "lark_doc_authorize",
   "lark_send", "lark_react", "lark_card", "request_command_approval", "lark_send_file", "reply_to_asker", "meeting_suggest", "say",
   "run_agent", "ask_agent", ...WORK_BOARD_TOOLS,
-  "stay_quiet", "report_rule_failure", "act_as", ...DECISION_PLAN_TOOLS,
+  "stay_quiet", "report_rule_failure", "act_as", "my_capture", ...DECISION_PLAN_TOOLS,
 ]);
 
 const MAX_LENT_TOOLS = 12;

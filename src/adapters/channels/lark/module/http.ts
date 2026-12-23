@@ -70,6 +70,15 @@ export const http = {
       "PUT /api/lark/doc-capture": "self",
       "GET /api/lark/chat-policies": "self",
       "PUT /api/lark/chat-policies": "self",
+      "GET /api/lark/my-capture": "self",
+      "GET /api/lark/my-capture/chats": "self",
+      "GET /api/lark/my-capture/not-kept": "self",
+      "PUT /api/lark/my-capture/setting": "self",
+      "POST /api/lark/my-capture/rules": "self",
+      "PUT /api/lark/my-capture/rules/:id": "self",
+      "DELETE /api/lark/my-capture/rules/:id": "self",
+      "PUT /api/lark/my-capture/order": "self",
+      "POST /api/lark/my-capture/try": "self",
     },
     legacy: [
       "GET /api/sources/:id/messages",
@@ -90,6 +99,7 @@ export const http = {
       await registerLarkWatchRoutes(server, app, OWNER);
       await registerRuleOptionsRoutes(server, app, OWNER);
       await registerLarkDocCaptureRoutes(server, app);
+      (await import("../http/my-capture.ts")).registerMyCapture(server, app);
     },
   },
 } satisfies Partial<ModuleManifest>;

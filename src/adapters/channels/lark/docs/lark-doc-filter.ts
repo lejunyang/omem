@@ -7,13 +7,15 @@ import { memberHomingByAccess, memberHomingOn, memberHomingWanted, teamSpacesFor
 import { larkCli } from "../lark-cli.ts";
 import { personalLibrary, wikiNode, type WikiNode } from "./lark-wiki.ts";
 import { larkConfig } from "../module/config.ts";
+import { captureBook, captureSettings, noteNotKept, refused, saveCaptureSetting, type CaptureFacts, type CaptureScope, type Decided } from "../../../../kernel/identity/capture/rules.ts";
+import type { CapturePolicy } from "../../../../core/config.ts";
 
 /**
  * Which Feishu documents a person lets omem keep on its own (docs/v2/kernel/multi-user.md, “文档采集的范围”):
  * the documents they opened lately (lark-personal.ts captureRecentDocs), the documents those link to
- * or list as child pages, and for the owner the documents linked in captured chats. Each person keeps
- * their own list (`settings.larkDocs`): single documents, a knowledge-base page with everything under
- * it, a whole knowledge base, a cloud-space folder, and their personal document library as one switch.
+ * or list as child pages, and for the owner the documents linked in captured chats. Each person says it for
+ * single documents, a knowledge-base page with everything under it, a whole knowledge base, a cloud-space
+ * folder, or by rules (kernel/identity/capture/rules.ts); their personal document library is one switch.
  * A document someone hands the assistant themselves is not filtered: they asked for it.
  */
 export type DocRule = { kind: "doc" | "wiki" | "space" | "folder"; token: string; url: string; title?: string };
@@ -34,7 +36,7 @@ export type DocCapture = {
  * `teamHoming`: false when the member turned off having their documents filed into team spaces;
  * `teamHomingByAccess`: true when the ones filed keep Feishu's own permission (sources/member-homing.ts).
  */
-export type DocCaptureSettings = { skipLibrary?: boolean; exclude?: DocRule[]; teamHoming?: boolean; teamHomingByAccess?: boolean };
+export type DocCaptureSettings = { skipLibrary?: boolean; teamHoming?: boolean; teamHomingByAccess?: boolean };
 declare module "../../../../core/users.ts" {
   interface UserSettings {
     /** Which documents omem leaves out when it keeps them on its own (this file). */
@@ -57,7 +59,7 @@ export function docCaptureOf(app: App, userId: string): DocCapture {
     // Members who connected before this switch existed keep what they had (on); the login page and the account page set it.
     on: owner ? larkConfig(app).capture.recentDocs : u?.settings.larkCapture?.docs ?? true,
     skipLibrary: s.skipLibrary ?? !owner,
-    exclude: s.exclude ?? [],
+    exclude: captureSettings(app, userId, "lark").flatMap(({ kind, target, name, url, collect }) => (kind === "chat" || collect !== "skip" ? [] : [{ kind, token: target, url, ...(name ? { title: name } : {}) }])),
     // A member with a team space to capture into: their own switch, the spaces, and whether it is in effect now (the owner's switches count too).
     ...(owner ? {} : teamHomingOf(app, userId)),
   };
@@ -80,10 +82,10 @@ export function parseDocRule(input: string): DocRule | null {
 }
 
 /** As the person whose list it is (the owner's own login otherwise). */
-const asThem = <T>(app: App, userId: string, fn: () => Promise<T>) => (userId === OWNER ? fn() : asLarkUser(app, userId, fn));
+export const asThem = <T>(app: App, userId: string, fn: () => Promise<T>) => (userId === OWNER ? fn() : asLarkUser(app, userId, fn));
 
 /** A title for the rule, as far as their login can read it; a rule without one shows its link. */
-async function describe(app: App, userId: string, rule: DocRule): Promise<DocRule> {
+export async function describeDocRule(app: App, userId: string, rule: DocRule): Promise<DocRule> {
   try {
     return await asThem(app, userId, async () => {
       if (rule.kind === "wiki" || rule.kind === "doc") {
@@ -106,16 +108,18 @@ export async function setDocCapture(app: App, userId: string, patch: { on?: bool
   const u = findUser(app, userId);
   if (!u) throw new HttpError(404, "没有这个用户");
   if (patch.on !== undefined && userId === OWNER) throw new HttpError(400, "你自己的在 设置 → 采集 → 飞书文档 里开关");
-  const now = docCaptureOf(app, userId);
-  let exclude = now.exclude;
+  const { exclude } = docCaptureOf(app, userId);
   if (patch.add) {
     const rule = parseDocRule(patch.add);
     if (!rule) throw new HttpError(400, "认不出这个链接：贴飞书文档、知识库页面、知识库首页或云空间文件夹的链接");
     if (exclude.length >= MAX_RULES) throw new HttpError(400, `最多排除 ${MAX_RULES} 项`);
-    if (!exclude.some((r) => r.kind === rule.kind && r.token === rule.token)) exclude = [...exclude, await describe(app, userId, rule)];
+    if (!exclude.some((r) => r.kind === rule.kind && r.token === rule.token)) {
+      const { title } = await describeDocRule(app, userId, rule);
+      saveCaptureSetting(app, userId, "lark", { kind: rule.kind, target: rule.token, url: rule.url, name: title, collect: "skip" });
+    }
   }
-  if (patch.remove) exclude = exclude.filter((r) => r.token !== patch.remove);
-  const larkDocs: DocCaptureSettings = { ...(u.settings.larkDocs ?? {}), exclude, ...(patch.skipLibrary !== undefined ? { skipLibrary: patch.skipLibrary } : {}), ...(patch.teamHoming !== undefined && userId !== OWNER ? { teamHoming: patch.teamHoming } : {}), ...(patch.teamHomingByAccess !== undefined && userId !== OWNER ? { teamHomingByAccess: patch.teamHomingByAccess } : {}) };
+  for (const r of exclude) if (r.token === patch.remove) saveCaptureSetting(app, userId, "lark", { kind: r.kind, target: r.token, collect: null });
+  const larkDocs: DocCaptureSettings = { ...(u.settings.larkDocs ?? {}), ...(patch.skipLibrary !== undefined ? { skipLibrary: patch.skipLibrary } : {}), ...(patch.teamHoming !== undefined && userId !== OWNER ? { teamHoming: patch.teamHoming } : {}), ...(patch.teamHomingByAccess !== undefined && userId !== OWNER ? { teamHomingByAccess: patch.teamHomingByAccess } : {}) };
   updateUser(app, userId, { settings: { larkDocs, ...(patch.on !== undefined ? { larkCapture: { ...(u.settings.larkCapture ?? {}), docs: patch.on } } : {}) } });
   return docCaptureOf(app, userId);
 }
@@ -152,63 +156,94 @@ function tokenOf(url: string): { token: string; wiki: boolean } | null {
   return r && (r.kind === "doc" || r.kind === "wiki") ? { token: r.token, wiki: r.kind === "wiki" } : null;
 }
 
+type DocRead = { title: string; text: string };
+const KIND_LABELS = { doc: "排除的文档", folder: "排除的文件夹", space: "排除的知识库", wiki: "排除的知识库页面" };
+
 /**
- * For one capture pass: why a document is left out (null: keep it). Runs as whoever is capturing (the
- * caller is already inside their Feishu login). Looks a knowledge-base page up once, and walks up its
- * parents only when a page rule needs it; an unreadable lookup keeps the document (it then fails to
- * import the usual way rather than being hidden by a guess).
+ * For one capture pass, what this person said about documents. Runs as whoever is capturing (the caller is
+ * already inside their Feishu login). Looks a knowledge-base page up once, and walks up its parents only when
+ * something said needs it; an unreadable lookup keeps the document (it then fails to import the usual way
+ * rather than being hidden by a guess).
  */
-export function docSkipper(app: App, userId: string) {
-  const c = docCaptureOf(app, userId);
-  const docs = new Set(c.exclude.filter((r) => r.kind === "doc").map((r) => r.token));
-  const pages = new Set(c.exclude.filter((r) => r.kind === "wiki").map((r) => r.token));
-  const spaces = new Set(c.exclude.filter((r) => r.kind === "space").map((r) => r.token));
-  const folders = c.exclude.filter((r) => r.kind === "folder");
-  const needWiki = pages.size > 0 || spaces.size > 0 || c.skipLibrary;
+export function docRules(app: App, userId: string) {
+  const { skipLibrary } = docCaptureOf(app, userId);
+  const book = captureBook(app, userId, "lark");
+  const said = [...book.settings.values()].filter((s) => s.kind !== "chat");
+  const folders = [...new Set([...said.filter((s) => s.kind === "folder").map((s) => s.target), ...book.targets().flatMap((t) => /^folder:(.+)$/.exec(t)?.[1] ?? [])])];
+  const climb = said.some((s) => s.kind === "wiki") || book.uses("target");
+  const needWiki = climb || skipLibrary || said.some((s) => s.kind === "space");
+  const quiet = !said.length && !skipLibrary && !book.rules;
   const nodes = new Map<string, Promise<WikiNode | null>>();
   const node = (t: string) => {
     if (!nodes.has(t)) nodes.set(t, wikiNode(app, t).catch(() => null));
     return nodes.get(t)!;
   };
   let library: Promise<string | null> | null = null;
-  const inFolders = async (token: string) => {
-    for (const f of folders) {
-      const key = `${userId}:${f.token}`;
-      let hit = folderCache.get(key);
-      if (!hit || hit.until < Date.now()) {
-        hit = { until: Date.now() + FOLDER_TTL, tokens: listFolder(f.token).catch(() => new Set<string>()) };
-        folderCache.set(key, hit);
-      }
-      if ((await hit.tokens).has(token)) return f;
+  const inFolder = async (folder: string, token: string) => {
+    const key = `${userId}:${folder}`;
+    let hit = folderCache.get(key);
+    if (!hit || hit.until < Date.now()) {
+      hit = { until: Date.now() + FOLDER_TTL, tokens: listFolder(folder).catch(() => new Set<string>()) };
+      folderCache.set(key, hit);
     }
-    return null;
+    return (await hit.tokens).has(token);
   };
-  const named = (r: DocRule | undefined, fallback: string) => (r?.title ? `${fallback}《${r.title}》` : fallback);
-  return async (url: string): Promise<string | null> => {
+  /** The document, then what it is in from near to far: folders, the pages above it, its knowledge base. */
+  async function look(url: string, read?: DocRead): Promise<{ facts: CaptureFacts; inLibrary: boolean } | null> {
     const t = tokenOf(url);
     if (!t) return null;
-    if (docs.has(t.token)) return "排除的文档";
-    if (folders.length && !t.wiki) {
-      const f = await inFolders(t.token);
-      if (f) return named(f, "排除的文件夹");
-    }
-    if (!needWiki) return null;
-    const n = await node(t.token);
-    if (!n) return null;
-    if (docs.has(n.objToken) || docs.has(n.nodeToken)) return "排除的文档";
-    if (spaces.has(n.spaceId)) return named(c.exclude.find((r) => r.kind === "space" && r.token === n.spaceId), "排除的知识库");
-    if (c.skipLibrary) {
-      library ??= personalLibrary(app).catch(() => null);
-      if (n.spaceId && n.spaceId === (await library)) return "个人文档库";
-    }
-    if (pages.size) {
-      let cur: WikiNode | null = n;
-      for (let i = 0; cur && i < 64; i++) {
-        if (pages.has(cur.nodeToken)) return named(c.exclude.find((r) => r.kind === "wiki" && r.token === cur!.nodeToken), "排除的知识库页面");
-        cur = cur.parentNodeToken ? await node(cur.parentNodeToken) : null;
+    const target = [t.token];
+    if (!t.wiki) for (const f of folders) if (await inFolder(f, t.token)) target.push(f, `folder:${f}`);
+    const n = needWiki ? await node(t.token) : null;
+    if (n) {
+      target.push(n.objToken, n.nodeToken);
+      if (climb) {
+        let up = n.parentNodeToken;
+        for (let i = 0; up && i < 64; i++) {
+          target.push(up);
+          up = (await node(up))?.parentNodeToken;
+        }
       }
+      target.push(n.spaceId);
     }
-    return null;
+    const inLibrary = skipLibrary && !!n?.spaceId && n.spaceId === (await (library ??= personalLibrary(app).catch(() => null)));
+    return { facts: { kind: "doc", target, name: read?.title ?? n?.title, text: read?.text }, inLibrary };
+  }
+  const why = (d: Decided<CapturePolicy>, target: string[]) => {
+    if (d.by === "default") return "个人文档库";
+    if (d.by === "rule") return `采集规则“${d.name}”`;
+    const s = said.find((x) => x.collect && target.includes(x.target))!;
+    return `${KIND_LABELS[s.kind as keyof typeof KIND_LABELS]}${s.kind !== "doc" && s.name ? `《${s.name}》` : ""}`;
+  };
+  return {
+    /** Why it is left out, null to keep it: asked before it is read, and again with what it says. */
+    async skip(url: string, read?: DocRead): Promise<string | null> {
+      const seen = quiet ? null : await look(url, read);
+      if (!seen) return null;
+      const fallback = seen.inLibrary ? "skip" : "ingest";
+      if (!read && book.mayKeep(seen.facts, fallback)) return null;
+      const d = book.collect(seen.facts, fallback);
+      if (d.value !== "skip") return null;
+      if (refused(d)) noteNotKept(app, userId, { channel: "lark", kind: "doc", target: url }, d);
+      return why(d, seen.facts.target!);
+    },
+    /** Who they said it is for; null when they said nothing. */
+    async scope(url: string, read: DocRead): Promise<CaptureScope | null> {
+      const seen = quiet ? null : await look(url, read);
+      const d = seen && book.scope(seen.facts, "shared");
+      return d && d.by !== "default" ? d.value : null;
+    },
+    /** Of what was just captured, what is to be digested: not what they said to only keep. */
+    async digested(docs: ({ id: string; url: string } & DocRead)[]): Promise<string[]> {
+      const out: string[] = [];
+      for (const { id, url, ...read } of docs) {
+        const seen = quiet ? null : await look(url, read);
+        if (!seen || book.collect(seen.facts, "ingest").value !== "store") out.push(id);
+      }
+      return out;
+    },
+    /** Changes with the rules: what was left out for its content is looked at again then. */
+    version: book.version,
   };
 }
-export type DocSkipper = ReturnType<typeof docSkipper>;
+export const docSkipper = (app: App, userId: string) => docRules(app, userId).skip;
