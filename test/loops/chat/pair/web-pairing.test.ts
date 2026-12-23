@@ -47,6 +47,20 @@ it("shows the server's line, adds the wait, and stays quiet when no kind has any
   expect(web.pairLine({ checkRunId: "r_c", checked: true, gaps: 0, checkDeliver: "followup", checkHoldMs: 0 })).toBe("复核：通过");
 });
 
+it("says what 改稿 found, and leads to the answer's own run, where both versions are", () => {
+  const rewrite = { checkId: "oc_1", show: "both" as const, why: "第一句没有结论" };
+  const line = (r: object, others: PairDisplay = {}) => pairingLine({ ...others, rewrite: { ...rewrite, ...r } as never }, true);
+  expect(line({ result: "running" })).toBe("触发了改写：第一句没有结论");
+  expect(line({ result: "revised" })).toBe("触发了改写：第一句没有结论");
+  expect(line({ result: "original" })).toBe("没改成，用原回答");
+  expect(line({ result: "revised", show: "final" })).toBe("改过写法：第一句没有结论");
+  expect(line({ result: "original", show: "final" }, { checked: true, gaps: 0 })).toBe("复核：通过 · 触发了改写，没改成，用原回答");
+  const meta = { rewrite: { ...rewrite, result: "revised" as const }, line: line({ result: "revised" }) };
+  expect(web.pairLineShown(meta)).toBe(true);
+  expect(web.pairLine(meta)).toBe("触发了改写：第一句没有结论");
+  expect(web.pairLink(meta, "r_turn")).toBe("r_turn");
+});
+
 it("links the line to the one Pair run that spoke, or to the answer's run when several did", () => {
   expect(web.pairLink({ checkRunId: "r_c", checked: true, gaps: 1 }, "r_turn")).toBe("r_c");
   expect(web.pairLink({ looks: 2, nudges: 1, watchRunIds: ["r_w1", "r_w2"] }, "r_turn")).toBe("r_w2");

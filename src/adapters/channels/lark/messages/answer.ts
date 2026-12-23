@@ -1,7 +1,9 @@
 import type { App } from "../../../../core/app.ts";
 import { larkCardMarkdown } from "../cards/lark-markdown.ts";
 import { answerDocument } from "../docs/answer-document.ts";
-import { buildCard, larkClient, larkErrorText, replyTargetGone, sendLark, updateLarkCard, type Target } from "./lark-send.ts";
+import { buildCard, larkClient, larkErrorText, replyTargetGone, sendLark, updateLarkCard, type CardButton, type Target } from "./lark-send.ts";
+import { currentBot } from "../bot-context.ts";
+import { pairAnswerShown } from "../cards/lark-feedback.ts";
 
 // Leave room under 30 KB for escaping, mentions and Feishu's own formatting.
 const CARD_BYTES = 28_000;
@@ -25,8 +27,11 @@ function rejectedCard(e: unknown) {
     (/\b230099\b/.test(error) && !/card action is lock/i.test(error));
 }
 
-function cardFor(markdown: string, note?: string) {
-  return buildCard({ blocks: [{ markdown }, ...(note ? [{ note }] : [])] });
+/** Buttons under an answer. `posted` hears which message carries them and the text above them; an answer sent as a file or as text has none. */
+export type AnswerButtons = { buttons: CardButton[]; posted: (messageId: string, markdown: string) => void };
+
+export function cardFor(markdown: string, note?: string, buttons?: CardButton[]) {
+  return buildCard({ blocks: [{ markdown }, ...(buttons ? [{ buttons }] : []), ...(note ? [{ note }] : [])] });
 }
 
 // The answer itself has already arrived. A failed status update must not resend the file or text.
@@ -39,10 +44,10 @@ async function closeCard(id: string, status: string, note?: string, at = "") {
   }
 }
 
-async function post(to: Target, cardId: string | null, markdown: string, note?: string) {
+async function post(to: Target, cardId: string | null, markdown: string, note?: string, buttons?: CardButton[]) {
   if (cardId) {
     try {
-      await updateLarkCard(cardId, cardFor(markdown, note));
+      await updateLarkCard(cardId, cardFor(markdown, note, buttons));
       return cardId;
     } catch (e) {
       if (rejectedCard(e)) throw e;
@@ -50,7 +55,7 @@ async function post(to: Target, cardId: string | null, markdown: string, note?: 
       if (replyTargetGone(e)) cardId = null;
     }
   }
-  const sent = await sendLark(to, { markdown, note });
+  const sent = await (buttons ? sendLark({ ...to, purpose: "answer" }, { card: cardFor(markdown, note, buttons) }) : sendLark(to, { markdown, note }));
   if (cardId) await closeCard(cardId, "完整回答已另发。", note);
   return sent.messageId;
 }
@@ -90,13 +95,19 @@ async function sendText(to: Target, text: string) {
 }
 
 /** Only final conversation answers use this path. Interactive cards and tool sends keep their own contracts. */
-export async function deliverAnswer(app: App, to: Target, cardId: string | null, answer: string, note?: string) {
-  const markdown = answer || "（没有回答）";
+export async function deliverAnswer(app: App, to: Target, cardId: string | null, answer: string, note?: string, choice?: AnswerButtons) {
+  const markdown = answer || "（没有回答）", bot = to.bot ?? currentBot();
+  const show = async (body: string) => {
+    const id = await post(to, cardId, body, note, choice?.buttons);
+    if (to.runId && note) pairAnswerShown(app, to.runId, note, line => updateLarkCard(id, cardFor(body, line), bot));
+    choice?.posted(id, body);
+    return id;
+  };
   const bytes = Buffer.byteLength(markdown);
   if (markdown.length <= 20_000 && bytes <= CARD_BYTES && !tooManyTables(markdown)
-    && Buffer.byteLength(JSON.stringify(larkCardMarkdown(cardFor(markdown, note)))) <= CARD_BYTES) {
+    && Buffer.byteLength(JSON.stringify(larkCardMarkdown(cardFor(markdown, note, choice?.buttons)))) <= CARD_BYTES) {
     try {
-      return await post(to, cardId, markdown, note);
+      return await show(markdown);
     } catch (e) {
       if (!rejectedCard(e)) throw e;
     }
@@ -107,7 +118,7 @@ export async function deliverAnswer(app: App, to: Target, cardId: string | null,
   if (url) {
     const link = `${at}[打开完整回答](${url})`;
     try {
-      return await post(to, cardId, link, note);
+      return await show(link);
     } catch (e) {
       if (!rejectedCard(e)) throw e;
       const id = await sendText(to, url);
