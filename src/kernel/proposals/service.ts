@@ -11,12 +11,13 @@ import { findProposalKind, listProposalKinds } from "./registry.ts";
 import { compareProposals, decodeProposalCursor, encodeProposalCursor, insertProposal, listProposals,
   dropDraft, ProposalConflictError, proposalFromRow, readProposal, updateProposalState, type ProposalRow } from "./repository.ts";
 import { answerAction, answerChoice, askDeciders, askedProposal, canDecide, decidedProposalAsk, decidesFor, eligibleDeciders, HANDLED,
-  notifyDeciders, openProposalAsk, PROPOSAL_ASK, toProposalAsk, type ProposalAsk } from "./asks.ts";
+  moveProposalAsk, notifyDeciders, openProposalAsk, PROPOSAL_ASK, toProposalAsk, type ProposalAsk } from "./asks.ts";
 import type { Level, Proposal, ProposalAction, ProposalCaller, ProposalDetail, ProposalEffect, ProposalKind, ProposalPage,
   ProposalQuery, ProposalRef, ProposalState, SqlValue } from "./types.ts";
 
 export type { ProposalAction };
-export type DecideInput = { action: ProposalAction; version: string; askId?: string; note?: string };
+/** `change`: adopt it as the decider edited it (the kind's `revise` checks it). */
+export type DecideInput = { action: ProposalAction; version: string; askId?: string; note?: string; change?: unknown };
 
 const DAY = 86400_000;
 export const PENDING_DAYS = 14;
@@ -476,12 +477,24 @@ export async function settleProposalAnswer(app: App, ask: Ask, context: Record<s
 }
 
 /**
+ * The decider's edited content replaces the pending record's, and its open question moves to the new version
+ * with it: whoever still holds the old version gets a conflict instead of adopting what they have not read.
+ */
+async function reviseAsked(app: App, kind: ProposalKind, p: Proposal, ask: ProposalAsk, caller: ProposalCaller, change: unknown) {
+  if (!canDecide(app, ask, caller.userId)) throw new HttpError(403, "你不能决定这条提议，或这类提议不支持这个动作");
+  const next = kind.revise!(app, p, change);
+  await kind.validate(app, { ...p, ...next }, caller);
+  tx(app.db, () => moveProposalAsk(app, ask.id, updateProposalState(app.db, p.ref, p.version, { state: "pending", ...next })));
+}
+
+/**
  * The single decision entry for HTTP and tools; cards answer the same question and go through the same
  * checks. Adopting and rejecting are recorded as the open question's answer, so the version, authority and
  * validation checks are the answer's own, and of two concurrent deciders only one wins.
  */
 export async function decideProposal(app: App, caller: ProposalCaller, ref: ProposalRef, input: DecideInput): Promise<Proposal> {
   const kind = enabledKind(ref.kind);
+  if (input.change !== undefined && !kind.revise) throw new HttpError(400, `「${kind.label}」不能改了再采纳`);
   if (!native(kind)) return decideOriginal(app, kind, ref, caller, input);
   const p = load(app, ref, caller);
   if (p.version !== input.version) throw new ProposalConflictError(ref);
@@ -490,6 +503,7 @@ export async function decideProposal(app: App, caller: ProposalCaller, ref: Prop
     if (p.state !== "pending") throw new HttpError(409, HANDLED);
     if (input.askId !== undefined && ask?.id !== input.askId) throw new HttpError(409, STALE_ASK);
     if (!ask) throw new HttpError(403, "你不能决定这条提议，或这类提议不支持这个动作");
+    if (input.action === "adopt" && input.change !== undefined) await reviseAsked(app, kind, p, ask, caller, input.change);
     try {
       await answerAsk(app, ask.id, { choice: answerChoice(input.action), text: input.note, by: caller.userId });
     } catch (error) {

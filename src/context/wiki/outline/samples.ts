@@ -3,8 +3,10 @@
  * 选了继续才规划其余的页。进展都在现有的地方：提议、这一批写作（verify.ts 的 Generation）和提问。
  */
 import type { App } from "../../../core/app.ts";
+import { one } from "../../../core/db.ts";
 import { getSpace, relatedIds } from "../../../core/spaces.ts";
-import { createAsk, setAskResult } from "../../../kernel/asks/asks.ts";
+import { HttpError } from "../../../core/util.ts";
+import { addressedAsk, createAsk, setAskResult } from "../../../kernel/asks/asks.ts";
 import { registerAskHandler } from "../../../kernel/asks/handlers.ts";
 import type { Execution } from "../../../kernel/agent/execution.ts";
 import { createRun, getRun, runUser } from "../../../kernel/agent/run/runs.ts";
@@ -14,11 +16,10 @@ import type { Proposal } from "../../../kernel/proposals/types.ts";
 import { generateWiki } from "../generate.ts";
 import { pageExists } from "../store.ts";
 import { startGeneration, type PageBrief } from "../verify.ts";
-import { OUTLINE_KIND, type OutlineChange } from "./schema.ts";
+import { OUTLINE_KIND, SAMPLES_ASK, type OutlineChange } from "./schema.ts";
 import { listSections, saveSection } from "./sections.ts";
+import { samplePages } from "./state.ts";
 
-/** 样张写完的提问；模块关掉后不再能答（module.ts 的 askHandlers）。 */
-export const SAMPLES_ASK = "wiki-outline-samples";
 const GO_ON = 0;
 
 /** 起草提纲的那次规划带的要求，写样张和其余的页时接着用。补写重点文档起的那次除外，它的要求只说那几份文档。 */
@@ -48,6 +49,14 @@ export function askToContinue(app: App, spaceId: string, proposalId: string, rep
     options: [{ label: "照这样继续" }, { label: "先不写" }],
     context: { handler: SAMPLES_ASK, spaceId, proposalId },
   });
+}
+
+/** 那个提问问的是哪几页，给答得了它的人看。 */
+export function samplesOfAsk(app: App, askId: string, userId: string) {
+  if (addressedAsk(app, askId, userId).handler !== SAMPLES_ASK) throw new HttpError(404, "这个提问问的不是样张");
+  const { proposalId } = JSON.parse(one<{ context: string }>(app.db, "select context from asks where id = ?", askId)!.context) as { proposalId: string };
+  const change = readProposal(app.db, { kind: OUTLINE_KIND, id: proposalId })!.change as OutlineChange;
+  return { spaceId: change.spaceId, samples: samplePages(app, change) };
 }
 
 /** 样张定下来：以后这个栏目的页照它写，再规划其余的。 */

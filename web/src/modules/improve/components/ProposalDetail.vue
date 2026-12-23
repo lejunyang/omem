@@ -13,6 +13,8 @@ import SideSheet from "../../../ui/SideSheet.vue";
 import Skeleton from "../../../ui/Skeleton.vue";
 import UiSegmented from "../../../ui/UiSegmented.vue";
 import UiSelect from "../../../ui/UiSelect.vue";
+import OutlineProposal from "../../wiki/components/outline/OutlineProposal.vue";
+import { OUTLINE_KIND } from "../../wiki/lib/outline";
 
 /**
  * One proposal of any kind (`GET /api/proposals/:kind/:id`), in a sheet over the page it was opened from:
@@ -85,7 +87,13 @@ const readonly = computed(() => {
   return "你只能查看这条提议：决定权不在你这里，或者你已经不在当时的决定名单里。";
 });
 /** On a draft, withdrawing is dropping it. */
-const actionText = (a: ProposalAction) => (a === "withdraw" && draft.value ? "放弃草稿" : ACTION[a]);
+const actionText = (a: ProposalAction) => (a === "withdraw" && draft.value ? "放弃草稿" : a === "adopt" && outline.value?.said ? "按改过的采纳" : ACTION[a]);
+/** A Wiki outline is read and edited as cards instead of a diff; adopting sends what the decider changed. */
+const outline = ref<InstanceType<typeof OutlineProposal>>();
+async function close() {
+  if (outline.value?.said && !(await confirmDialog("改过的提纲还没采纳，关掉就丢了", { okText: "不要了，关掉", danger: true }))) return;
+  emit("close");
+}
 const decidedLine = computed(() => {
   const x = p.value;
   if (!x?.decided) return "";
@@ -157,6 +165,8 @@ const busy = ref<ProposalAction | "submit" | "">("");
 const base = () => `/api/proposals/${encodeURIComponent(props.target.kind)}/${encodeURIComponent(props.target.id)}`;
 async function act(a: ProposalAction) {
   const d = detail.value!;
+  const edits = a === "adopt" ? outline.value?.take() : {};
+  if (edits === false) return;
   let note = "";
   if (a === "reject") {
     const r = await promptDialog("不采纳这条提议？", { message: "可以写一句原因，会转告提议人；不写也行。", placeholder: "比如：团队里已经有同样的约定", okText: "不采纳" });
@@ -171,7 +181,7 @@ async function act(a: ProposalAction) {
     note = r.trim();
   }
   // The question it is bound to: the link's, else the one the detail names; the version read with it.
-  const body = { version: d.proposal.version, ...(props.ask ?? d.review?.askId ? { askId: props.ask ?? d.review!.askId } : {}), note };
+  const body = { version: d.proposal.version, ...(props.ask ?? d.review?.askId ? { askId: props.ask ?? d.review!.askId } : {}), note, ...edits };
   await run(a, async () => {
     if (a === "adopt" || a === "reject") await post(`${base()}/decide`, { ...body, action: a });
     else await post(`${base()}/${a}`, body);
@@ -199,9 +209,9 @@ async function run(what: ProposalAction | "submit", step: () => Promise<void>) {
 </script>
 
 <template>
-  <SideSheet :label="p ? `提议：${p.title}` : '提议'" :tag="label" :tone="p?.state === 'pending' && detail?.actions.length ? 'warn' : ''" :width="width" @close="emit('close')">
+  <SideSheet :label="p ? `提议：${p.title}` : '提议'" :tag="label" :tone="p?.state === 'pending' && detail?.actions.length ? 'warn' : ''" :width="width" @close="close">
     <template #head>
-      <button type="button" class="btn ghost sm back" @click="emit('close')"><Icon name="left" :size="14" />返回</button>
+      <button type="button" class="btn ghost sm back" @click="close"><Icon name="left" :size="14" />返回</button>
     </template>
     <Skeleton v-if="loading" variant="lines" :rows="6" />
     <div v-else-if="stale" class="notice warn" role="status">
@@ -253,7 +263,8 @@ async function run(what: ProposalAction | "submit", step: () => Promise<void>) {
         <UiSegmented v-if="sideable" v-model="diffLayout" size="sm" :options="diffLayoutOptions" aria-label="对照的排列" />
       </div>
 
-      <ChangeBlocks v-if="files.length" :files="files" :sides="['现在的', '提议的']" />
+      <OutlineProposal v-if="p.ref.kind === OUTLINE_KIND" :key="p.version" ref="outline" :proposal="p" :editable="detail.actions.includes('adopt')" />
+      <ChangeBlocks v-else-if="files.length" :files="files" :sides="['现在的', '提议的']" />
       <p v-else class="muted small">这条提议没有可以对照的正文{{ p.ref.kind === "profile.change" ? "：档案的正文只给本人看" : "" }}。</p>
 
       <section v-if="published.length" class="part">

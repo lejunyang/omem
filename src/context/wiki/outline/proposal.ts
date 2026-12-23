@@ -11,12 +11,12 @@ import { listVisibleProposals, readProposalDetail } from "../../../kernel/propos
 import type { Level, Proposal, ProposalKind } from "../../../kernel/proposals/types.ts";
 import { refsVisible } from "../../sources/findings.ts";
 import { checkSlug, pageExists } from "../store.ts";
-import { OUTLINE_KIND, outlineSchema, type OutlineChange, type OutlineInput } from "./schema.ts";
-import { checkedSection, listSections, serializeSection, writeSections } from "./sections.ts";
+import { editedOutline, OUTLINE_KIND, outlineSchema, type OutlineChange, type OutlineInput } from "./schema.ts";
+import { checkedSection, issuesText, listSections, serializeSection, writeSections } from "./sections.ts";
 import { isNewWiki, requireNoOpenOutline } from "./state.ts";
 
-/** 栏目和打算写的页对不对得上这个空间；一次列全，免得一处一处退。 */
-function checkOutline(app: App, change: OutlineChange, userId: string, isNew: boolean) {
+/** 栏目和打算写的页对不对得上这个空间；一次列全，免得一处一处退。`readable`：一页的依据能不能用。 */
+function checkOutline(app: App, change: OutlineChange, isNew: boolean, readable: (refs: string[]) => boolean) {
   const wrong: string[] = [], ids = change.sections.map(s => s.id);
   if (new Set(ids).size !== ids.length) wrong.push("栏目 id 有重复");
   for (const s of change.sections) {
@@ -24,7 +24,7 @@ function checkOutline(app: App, change: OutlineChange, userId: string, isNew: bo
     if (s.sample && !pageExists(app, change.spaceId, s.sample)) wrong.push(`${s.id}：样张页面不存在 ${s.sample}`);
     for (const p of s.pages) {
       if (!checkSlug(p.slug).startsWith(`${s.folder}/`)) wrong.push(`${s.id}：${p.slug} 不在栏目的目录 ${s.folder}/ 下`);
-      if (p.sources.length && !refsVisible(app, userId, p.sources)) wrong.push(`${s.id}：「${p.title}」的依据里有找不到或读不到的材料，用 search 拿到材料 id 再写`);
+      if (!readable(p.sources)) wrong.push(`${s.id}：「${p.title}」的依据里有找不到或读不到的材料，用 search 拿到材料 id 再写`);
     }
   }
   if (wrong.length) throw new HttpError(400, `提纲没有收下，改好再提交：\n${wrong.map(w => `- ${w}`).join("\n")}`);
@@ -36,19 +36,21 @@ function summaryText({ sections, questions }: OutlineChange) {
 }
 
 const changeOf = (p: Proposal) => p.change as OutlineChange;
+const titleOf = (app: App, { spaceId, sections }: OutlineChange) => `「${getSpace(app, spaceId).name}」的收录提纲：${sections.map(s => s.name).join("、")}`;
+const checkedSections = (spaceId: string, sections: OutlineChange["sections"]) => sections.map(s => ({ ...s, ...checkedSection(spaceId, s) }));
 
 export const wikiOutlineProposalKind: ProposalKind = {
   id: OUTLINE_KIND, label: "Wiki 收录提纲", store: "proposals", schema: outlineSchema,
   async create(app, input, caller) {
     const { space, ...content } = input as OutlineInput;
-    const { id: spaceId, name, kind } = getSpace(app, space);
+    const { id: spaceId, kind } = getSpace(app, space);
     if (!can(app, caller.userId, "wiki.write", spaceId)) throw new HttpError(403, `不能为空间 ${spaceId} 提收录提纲`);
     requireNoOpenOutline(app, spaceId);
-    const change: OutlineChange = { spaceId, ...content, sections: content.sections.map(s => ({ ...s, ...checkedSection(spaceId, s) })) };
-    checkOutline(app, change, caller.userId, isNewWiki(app, spaceId));
+    const change: OutlineChange = { spaceId, ...content, sections: checkedSections(spaceId, content.sections) };
+    checkOutline(app, change, isNewWiki(app, spaceId), refs => !refs.length || refsVisible(app, caller.userId, refs));
     const level: Level = kind === "personal" ? { level: "personal", spaceId, userId: spaceJobUser(app, spaceId)! } : { level: "space", spaceId };
     return {
-      ref: { kind: OUTLINE_KIND, id: newId("p") }, from: level, to: level, title: `「${name}」的收录提纲：${change.sections.map(s => s.name).join("、")}`, change,
+      ref: { kind: OUTLINE_KIND, id: newId("p") }, from: level, to: level, title: titleOf(app, change), change,
       origin: { type: caller.runId ? "agent" : "human", ...caller }, evidence: { refs: [...new Set(change.sections.flatMap(s => s.pages.flatMap(p => p.sources)))] },
       state: "pending", nativeState: "pending", version: "", decision: null, decided: null, expiresAt: null, undoUntil: null, resultRefs: [], createdAt: now(),
     };
@@ -67,6 +69,14 @@ export const wikiOutlineProposalKind: ProposalKind = {
       ...sections.map(({ pages, ...s }) => ({ label: `栏目：${s.name}`, before: null, after: [serializeSection(s).trim(),
         pages.length ? `打算写的页（第一页先写成样张）\n${pages.map(x => `- ${x.title}（${x.slug}）：${x.who}${x.sources.length ? `\n  依据：${x.sources.join("、")}` : ""}`).join("\n")}` : ""].filter(Boolean).join("\n\n") })),
     ];
+  },
+  revise(app, p, input) {
+    const { questions, spaceId, sections } = changeOf(p), known = new Set(p.evidence.refs), edited = editedOutline.safeParse(input);
+    if (!edited.success) throw new HttpError(400, `提纲没有收下：${issuesText(edited.error)}`);
+    const change: OutlineChange = { spaceId, questions, sections: checkedSections(spaceId, edited.data.sections) };
+    // 依据只能是提出时查过的那些：之后材料删了或收了权限，不挡着人采纳。
+    checkOutline(app, change, sections.some(s => s.pages.length), refs => refs.every(r => known.has(r)));
+    return { title: titleOf(app, change), change };
   },
   async adopt(app, p, caller) {
     const { spaceId, sections } = changeOf(p);
