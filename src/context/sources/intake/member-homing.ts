@@ -40,15 +40,21 @@ export function teamSpacesFor(app: App, userId: string): string[] {
 /** The member's own switch (their account page); on unless they turned it off. */
 export const memberHomingWanted = (app: App, userId: string) => findUser(app, userId)?.settings.larkDocs?.teamHoming !== false;
 
-/** Whether this member's documents are filed into team spaces now. */
-export function memberHomingOn(app: App, userId: string) {
+/** Whether anything of this member's may be filed into team spaces now, as the installation has it. */
+function homingOpen(app: App, userId: string) {
   const cfg = app.config.archive;
-  return cfg.autoMove && cfg.members !== false && memberHomingWanted(app, userId) && teamSpacesFor(app, userId).length > 0;
+  return cfg.autoMove && cfg.members !== false && teamSpacesFor(app, userId).length > 0;
 }
+/** Whether this member's documents are filed into team spaces now. */
+export const memberHomingOn = (app: App, userId: string) => homingOpen(app, userId) && memberHomingWanted(app, userId);
 
 /** A Feishu document, as the reader's connection gave it and nothing more. */
 export const promotable = (s: { kind: string; meta?: Record<string, unknown> | null }) =>
   s.kind === "doc" && typeof s.meta?.documentId === "string" && !!s.meta.documentId && !s.meta.perReader;
+
+/** Whether this of a member's is judged for a team space now: what they said may be shared (kernel/identity/capture/rules.ts), and documents while that is on. */
+export const judgedForTeam = (app: App, userId: string, s: { kind: string; meta?: Record<string, unknown> | null }) =>
+  s.meta?.captureScope === "shared" ? homingOpen(app, userId) && (s.kind !== "doc" || promotable(s)) : promotable(s) && memberHomingOn(app, userId);
 
 /** The member asked for their filed documents to be read in full only by those Feishu lets view them. */
 export const memberHomingByAccess = (app: App, userId: string) => findUser(app, userId)?.settings.larkDocs?.teamHomingByAccess === true;

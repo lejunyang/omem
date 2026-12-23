@@ -7,6 +7,7 @@ import "./first-look.ts";
 import { extend } from "../kernel/modules/extension-points.ts";
 import { contextActive } from "../kernel/modules/context-state.ts";
 import { findDocumentCopy } from "../context/sources/store.ts";
+import { chooseScope, keepPrivate } from "../context/sources/intake/capture-scope.ts";
 import { restoreReading } from "../context/sources/jobs/ingest.ts";
 import { ingestPlan, ingestChatIds, resolvePlanChat } from "../context/sources/ingest-plan.ts";
 import { docHomingPlanSource } from "../context/sources/intake/doc-homing.ts";
@@ -89,6 +90,7 @@ extend("rules", "ingestRulesNaming", rulesNaming);
 extend("situations", "ingestChatWatch", situationReason);
 extend("sources", "ingestLinked", restoreReading);
 extend("sources", "documentCopy", findDocumentCopy);
+extend("sources", "captureScopes", { keepPrivate, chooseScope });
 extend("sources", "groupUserCount", groupUserCount);
 extend("sources", "chatPeople", chatPeople);
 extend("sources", "decisionPlan", {

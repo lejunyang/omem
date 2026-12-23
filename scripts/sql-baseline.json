@@ -436,7 +436,7 @@
         "src/adapters/channels/lark/identity/grants.ts": 1,
         "src/adapters/channels/lark/knowledge/reading.ts": 1,
         "src/adapters/channels/lark/lark-meetings.ts": 3,
-        "src/adapters/channels/lark/lark-personal.ts": 2,
+        "src/adapters/channels/lark/lark-personal.ts": 1,
         "src/adapters/channels/lark/messages/lark-send.ts": 1,
         "src/adapters/channels/lark/messages/lark-watch.ts": 1,
         "src/adapters/channels/lark/messages/mention-reply.ts": 1,
@@ -565,6 +565,7 @@
         "src/kernel/channels/citations.ts": 1,
         "src/kernel/db/migrations/0298.ts": 1,
         "src/kernel/db/migrations/0300.ts": 1,
+        "src/kernel/db/migrations/0306.ts": 1,
         "src/kernel/db/storage-scan.ts": 3,
         "src/kernel/identity/capabilities.ts": 1,
         "src/kernel/identity/chat-readers.ts": 4,
@@ -719,7 +720,7 @@
       }
     },
     "json_each": {
-      "count": 289,
+      "count": 290,
       "files": {
         "src/adapters/channels/lark/auth/lark-readers-sync.ts": 1,
         "src/adapters/channels/lark/board-lark-read.ts": 2,
@@ -805,6 +806,7 @@
         "src/kernel/asks/notify.ts": 1,
         "src/kernel/base/media/media.ts": 1,
         "src/kernel/base/message-origins.ts": 2,
+        "src/kernel/db/migrations/0306.ts": 1,
         "src/kernel/db/storage-scan.ts": 2,
         "src/kernel/identity/chat-readers.ts": 7,
         "src/kernel/identity/run-scope.ts": 2,
@@ -991,13 +993,14 @@
       "files": {}
     },
     "json_remove": {
-      "count": 14,
+      "count": 15,
       "files": {
         "src/adapters/channels/lark/bot/messages.ts": 1,
         "src/context/items/today.ts": 1,
         "src/context/items/work/materials.ts": 1,
         "src/kernel/asks/asks.ts": 3,
         "src/kernel/asks/notify.ts": 3,
+        "src/kernel/db/migrations/0306.ts": 1,
         "src/loops/flows/engine/advance.ts": 1,
         "src/loops/improve/behavior-changes.ts": 2,
         "src/loops/mentions/state.ts": 1,
@@ -1302,7 +1305,7 @@
       }
     },
     "on conflict": {
-      "count": 239,
+      "count": 240,
       "files": {
         "src/adapters/channels/lark/auth/lark-readers-sync.ts": 5,
         "src/adapters/channels/lark/bot/lark-bots.ts": 1,
@@ -1360,8 +1363,7 @@
         "src/context/search/vectors/vectors.ts": 1,
         "src/context/sources/activity.ts": 1,
         "src/context/sources/code/code-index.ts": 1,
-        "src/context/sources/http/archive.ts": 1,
-        "src/context/sources/intake/archive.ts": 3,
+        "src/context/sources/intake/archive.ts": 4,
         "src/context/sources/intake/attention.ts": 3,
         "src/context/sources/intake/chat-copies.ts": 1,
         "src/context/sources/intake/homing.ts": 7,
@@ -1402,6 +1404,7 @@
         "src/kernel/asks/notify.ts": 1,
         "src/kernel/base/diagnostics/health.ts": 1,
         "src/kernel/base/diagnostics/injection-observability.ts": 1,
+        "src/kernel/db/migrations/0306.ts": 1,
         "src/kernel/db/sql-dialect/index.ts": 3,
         "src/kernel/db/sql-dialect/lexer.ts": 1,
         "src/kernel/db/sql-dialect/rules.ts": 3,

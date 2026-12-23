@@ -9,7 +9,8 @@ import { moveSource } from "./archive.ts";
 import { judgeReadiness } from "./doc-homing.ts";
 import { pinHere, yielder } from "./homing.ts";
 import { kbHome } from "./kb-home.ts";
-import { homingPrefs, markFiled, memberHomingByAccess, memberHomingOn, memberOfSpace, type HomingPrefs } from "./member-homing.ts";
+import { homingPrefs, judgedForTeam, markFiled, memberHomingByAccess, memberOfSpace, type HomingPrefs } from "./member-homing.ts";
+import { getSource } from "../store.ts";
 
 /**
  * A member's own view of their documents that are now in team spaces (docs/v2/loops/archive-routing.md,
@@ -166,7 +167,7 @@ export async function decideWaitingDocs(app: App, userId: string, ids: string[],
     try {
       if (!file) pinHere(app, id, "本人决定：就留在这里");
       else {
-        if (!memberHomingOn(app, userId) || !can(app, userId, "capture.route", d.target)) throw new HttpError(403, `现在不能归到「${d.targetName}」`);
+        if (!judgedForTeam(app, userId, getSource(app, id)) || !can(app, userId, "capture.route", d.target)) throw new HttpError(403, `现在不能归到「${d.targetName}」`);
         const byAccess = memberHomingByAccess(app, userId);
         moveSource(app, id, d.target, d.reason, "ai", undefined, d.hash, { member: userId, ...(byAccess ? { byAccess: true } : {}) });
         markFiled(app, id, userId, byAccess);

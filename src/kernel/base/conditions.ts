@@ -1,6 +1,6 @@
 /**
- * The condition language shared by rules (loops/rules/conditions.ts) and request tiers
- * (context/items/tracking): `all` / `any` / `not` over leaves of `{ field, op, value }`.
+ * The condition language shared by rules (loops/rules/conditions.ts), request tiers (context/items/tracking),
+ * archive rules (context/sources/intake/archive.ts) and capture rules (kernel/identity/capture/rules.ts): `all` / `any` / `not` over leaves of `{ field, op, value }`.
  * Each user brings its own fields and says where their values come from.
  */
 export const OPS = ["equals", "contains", "startsWith", "endsWith", "matches", "in", "is", "gte", "lte"] as const;
@@ -63,4 +63,19 @@ function safeRegex(p: string) {
   } catch {
     return null;
   }
+}
+
+/** The same over values at hand: undefined when it turns on something `read` does not know (undefined or null). */
+export function conditionHolds<F extends string>(c: ConditionOf<F>, read: (field: F) => unknown): boolean | undefined {
+  if ("all" in c || "any" in c) {
+    const values = ("all" in c ? c.all : c.any).map((x) => conditionHolds(x, read));
+    if ("all" in c) return values.includes(false) ? false : values.includes(undefined) ? undefined : true;
+    return values.includes(true) ? true : values.includes(undefined) ? undefined : false;
+  }
+  if ("not" in c) {
+    const value = conditionHolds(c.not, read);
+    return value === undefined ? undefined : !value;
+  }
+  const value = read(c.field);
+  return value === undefined || value === null ? undefined : leafMatches(c, value);
 }
