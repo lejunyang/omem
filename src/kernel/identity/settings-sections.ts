@@ -16,7 +16,7 @@ export const settingSections = {
   host: "system", port: "system", database: "system", token: "security", webUrl: "channels", https: "system",
   browserBridge: "channels", plugins: "ai", remoteGrants: "channels", shares: "channels", auth: "members", timezone: "assistant",
   language: "system", concurrency: "ai", interactiveConcurrency: "ai", dream: "assistant", sessions: "ai", answers: "assistant",
-  agents: "ai", review: "assistant", approvals: "security", asks: "assistant", archive: "knowledge",
+  agents: "ai", review: "assistant", approvals: "security", asks: "assistant", archive: "knowledge", materials: "knowledge",
   security: "security", credentials: "security", ide: "system", preview: "system", node: "channels", backups: "channels",
   wiki: "knowledge", replies: "assistant", notes: "knowledge", citations: "knowledge", memory: "knowledge", embeddings: "knowledge",
   web: "ai", search: "knowledge", rerank: "knowledge", documents: "knowledge", ai: "ai", guard: "security",
@@ -41,6 +41,9 @@ export const ownerControls: Record<string, string[]> = {
   "database": [],
   "web": ["GET /api/web/settings", "PUT /api/web/settings", "PUT /api/web/providers/:id/key", "POST /api/web/providers/:id/test"],
   "plugins.telemetry": ["PUT /api/plugins/:id/telemetry"],
+  // Which plugins see what everyone collects (http of src/context/sources/filter/).
+  "materials.filters": ["PUT /api/materials/filters/:key"],
+  "materials.order": ["PUT /api/materials/order"],
   "workHours": ["PUT /api/work-hours", "POST /api/work-hours/refresh"],
   "mentions.reply": [
     "GET /api/lark/doubao-send",

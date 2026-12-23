@@ -58,7 +58,8 @@ import {
 import { larkNotificationOutlet } from "./notifications.ts";
 import { registerBotReplies } from "./replies.ts";
 import { botResources } from "./resources.ts";
-import { heardMessage, keptOf } from "./group-capture.ts";
+import { nothingOn } from "../../../../kernel/identity/capture/filters.ts";
+import { heardIn, heardMessage, keptOf } from "./group-capture.ts";
 import { ownBotMoved } from "./own-bot-moved.ts";
 import { botRuleMessage, emitMemberAdded } from "./rule-events.ts";
 import { groupUserCount } from "../../../../kernel/channels/events.ts";
@@ -201,7 +202,7 @@ export async function setupLarkBot(app: App, ref: BotRef, client: any) {
     const uri = `lark:${m.chatId}`;
     const before = findSourceByUri(app, spaceId, uri);
     const message = heardMessage(m);
-    const r = kept.store ? persistChatMessages(app, { chatId: m.chatId, ...place, name: before?.title ?? groupName(m.chatId), chat: groupForm(app, m.chatId), messages: [message], owner: ownerOpenId(), scope: kept.capture?.said, keeps: kept.capture?.keeps }) : null;
+    const r = kept.store ? persistChatMessages(app, { chatId: m.chatId, ...place, name: before?.title ?? groupName(m.chatId), chat: groupForm(app, m.chatId), messages: [message], owner: ownerOpenId(), ...kept.storing }) : null;
     void kept.capture?.stored(r?.id);
     if (r) {
       if (!r.id) return;
@@ -434,7 +435,7 @@ export async function setupLarkBot(app: App, ref: BotRef, client: any) {
       if (holdsMention) startJudging(key);
       try {
         await dispatchLarkMessages(app, {
-          route: "bot", message: m, result: group, keeps, main: !extra, asksBot, reviewCommand, botOpenId, who, groupName,
+          route: "bot", message: m.heard ?? m, result: group, keeps: keeps && m.heard !== null, main: !extra, asksBot, reviewCommand, botOpenId, who, groupName,
           capture(m) {
             captureGroup(m);
             if (m.type === "video_chat") void import("../lark-meetings.ts")
@@ -442,16 +443,17 @@ export async function setupLarkBot(app: App, ref: BotRef, client: any) {
               .catch((e) => console.warn(`[omem] 处理群里发起的会议失败：${(e as Error).message}`));
           },
           situation: async () => {
+            if (m.heard === null) return;
             personSpoke(m.chatId, m.topicId);
             const { endSituationSignal } = await import("../../../../loops/situations/instances.ts");
-            await endSituationSignal(app, { key, kind: "message", at: new Date(Number(m.createTime) || Date.now()).toISOString(), via: "bot", chat: { id: m.chatId, name: groupName(m.chatId), kind: "group" }, sender: { id: m.senderId, name: m.senderName, kind: who(m) === OWNER ? "owner" : "user" }, message: { id: m.messageId, text: m.text, type: m.type ?? "text", mentionsOwner: false, mentionsBot: !!asksBot } });
+            await endSituationSignal(app, { key, kind: "message", at: new Date(Number(m.createTime) || Date.now()).toISOString(), via: "bot", chat: { id: m.chatId, name: groupName(m.chatId), kind: "group" }, sender: { id: m.senderId, name: m.senderName, kind: who(m) === OWNER ? "owner" : "user" }, message: { id: m.messageId, text: (m.heard ?? m).text, type: m.type ?? "text", mentionsOwner: false, mentionsBot: !!asksBot } });
           },
           groupAnswer: () => groupAnswer(m, who, spoken),
           situationQuestion: async () => {
             const { claimSituationQuestion } = await import("../../../../loops/situations/chat.ts");
             return claimSituationQuestion(app, { chatId: m.chatId, messageId: m.messageId, senderId: m.senderId, senderName: m.senderName, userId: who(m), text: spoken(m), topicId: m.topicId, bot: ref, at: Number(m.createTime) });
           },
-          supervisorTopic, answersHumanGroupAsk, markAddressed, rules: event => dispatchToRules(m, event),
+          supervisorTopic, answersHumanGroupAsk, markAddressed, rules: event => dispatchToRules(m.heard ?? m, event),
         });
         if (!group.addressed) return;
       } finally {
@@ -669,11 +671,13 @@ export async function setupLarkBot(app: App, ref: BotRef, client: any) {
     };
     if (m.topicId && m.rootId) bindTopicRoot(app, channel, m.chatId, m.rootId, m.topicId);
     const keeps = m.chatType === "p2p" || (await keepsRecords(ref, m.chatId));
-    if ((["image", "file"].includes(msg.message_type) || (m.chatType === "group" && ["media", "audio"].includes(msg.message_type))) && (m.chatType === "group" ? keeps : who(m)))
-      saveResource(msg, m).catch((e) => console.warn("[omem] 飞书附件保存失败", e));
+    if (keeps && m.chatType === "group" && !nothingOn(app)) m.heard = await heardIn(app, m, ownerOpenId(), groupName(m.chatId));
+    const heard = m.heard === undefined ? m : m.heard;
+    if (heard && (["image", "file"].includes(msg.message_type) || (m.chatType === "group" && ["media", "audio"].includes(msg.message_type))) && (m.chatType === "group" ? keeps : who(m)))
+      saveResource(msg, heard).catch((e) => console.warn("[omem] 飞书附件保存失败", e));
     // Images pasted into a rich-text message (often the same message that asks): kept like a group's own images.
-    if (msg.message_type === "post" && m.chatType === "group" && keeps)
-      for (const key of resourceKeys(msg.content).required) if (key.startsWith("img_")) saveResource(msg, m, key).catch((e) => console.warn("[omem] 飞书附件保存失败", e));
+    if (heard && msg.message_type === "post" && m.chatType === "group" && keeps)
+      for (const key of resourceKeys(msg.content).required) if (key.startsWith("img_")) saveResource(msg, heard, key).catch((e) => console.warn("[omem] 飞书附件保存失败", e));
     // A reply a module claims (one under a prototype version's message is a comment on that version) is
     // not a question for the assistant; one that @s the bot still asks it.
     if (m.parentId && !fromApp && !m.mentionsBot && (m.chatType === "p2p" || keeps)) {
@@ -681,7 +685,7 @@ export async function setupLarkBot(app: App, ref: BotRef, client: any) {
         if (!(await claim.owns(app, { parentId: m.parentId, rootId: m.rootId }))) continue;
         if (m.chatType === "group" && singleReply(app)) claimMessage(app, hostAccount(app).userId, m.messageId, { direct: true });
         await claim.take(app, { messageId: m.messageId, parentId: m.parentId, rootId: m.rootId, userId: who(m), senderName: m.senderName, text: m.text, images: () => replyImages(msg) }).then(async (kept) => kept && (await reactLark(m.messageId, "DONE").catch(() => {}))).catch((e) => console.warn(`[omem] 回复没记下：${(e as Error).message}`));
-        if (m.chatType === "group") captureGroup(m);
+        if (m.chatType === "group" && heard) captureGroup(heard);
         return;
       }
     }
@@ -699,7 +703,7 @@ export async function setupLarkBot(app: App, ref: BotRef, client: any) {
         if (m.quote?.sender && m.quote.senderId && m.quote.senderId !== botOpenId) m.people[m.quote.sender] = m.quote.senderId;
       }
       await handle(m, undefined, request);
-    } else if (m.chatType === "group" && keeps) captureGroup(m);
+    } else if (m.chatType === "group" && keeps && heard) captureGroup(heard);
   };
 
   // Another omem bot @-ed this one (lark-bots.ts): it answers in its own conversation there.

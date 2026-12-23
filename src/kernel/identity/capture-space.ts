@@ -90,11 +90,12 @@ export function messageSourceSpaces(app: App, channel: string, messages: { id?: 
  * space they read: it is not stored again for them; they are recorded as able to see it
  * (source_viewers, docs/v2/kernel/multi-user.md “采集前先查”). Returns that copy, or null. One filed there out of their
  * own capture because they said it may be shared (capture/rules.ts) does not count: it goes on being fed from it.
+ * Nor does a processed copy (context/sources/filter/share.ts): it is not what they would have read.
  */
 export function sharedCopyFor(app: App, userId: string, originKey: string, evidence: string) {
   if (userId === OWNER) return null;
   const readable = new Set(all<{ id: string }>(app.db, "select id from spaces").map((s) => s.id).filter((s) => can(app, userId, "space.read", s)));
-  const copy = all<{ id: string; space_id: string; meta: string; origin: string | null }>(app.db, "select s.id, s.space_id, s.meta, r.origin_space origin from sources s left join source_routes r on r.source_id = s.id where s.origin_key = ? and s.deleted_at is null", originKey)
+  const copy = all<{ id: string; space_id: string; meta: string; origin: string | null }>(app.db, "select s.id, s.space_id, s.meta, r.origin_space origin from sources s left join source_routes r on r.source_id = s.id where s.origin_key = ? and s.deleted_at is null and r.copy_of is null", originKey)
     .filter((c) => c.origin !== personalSpaceId(userId) || json<Record<string, unknown>>(c.meta, {}).captureScope !== "shared").find((c) => readable.has(c.space_id) && !c.space_id.startsWith("personal"));
   if (!copy) return null;
   run(app.db, "insert into source_viewers(source_id,user_id,evidence,at) values(?,?,?,?) on conflict(source_id,user_id) do update set at = excluded.at", copy.id, userId, evidence, new Date().toISOString());

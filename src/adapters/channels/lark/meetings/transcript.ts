@@ -2,7 +2,9 @@ import type { App } from "../../../../core/app.ts";
 import { hostCaptureSpace } from "../../../../kernel/identity/capture-space.ts";
 import { all, one, run } from "../../../../core/db.ts";
 import { HttpError, json } from "../../../../core/util.ts";
-import { upsertSource } from "../../../../context/sources/store.ts";
+import { materialIntake } from "../../../../kernel/identity/capture/arriving.ts";
+import { LeftOut } from "../../../../kernel/identity/capture/rules.ts";
+import { hostAccount } from "../../../../kernel/identity/space-jobs.ts";
 import { type MeetingPlan, getRow, peopleOf, update } from "./join.ts";
 import { type Row, str, botCall, type NormEvent, ms, person } from "./api.ts";
 
@@ -95,7 +97,8 @@ function substantialMinutes(lines: LineRow[], minutes: string) {
 }
 
 /** The meeting as one source: who, when, and every line in order (minutes appended once they exist). */
-export function writeSource(app: App, row: Row, minutes?: string) {
+/** Null when it is not to be kept. */
+export async function writeSource(app: App, row: Row, minutes?: string) {
   const plan = row.plan ? json<MeetingPlan>(row.plan, null as never) : null;
   if (!plan?.record) return null;
   const lines = all<LineRow>(app.db, "select seq, at_ms, kind, speaker, text from lark_meeting_lines where meeting_id = ? order by at_ms, seq", row.meeting_id);
@@ -107,7 +110,8 @@ export function writeSource(app: App, row: Row, minutes?: string) {
     lines.length || !minutes ? `## 会中记录\n\n${lines.length ? lines.map(lineText).join("\n") : "（还没有记录）"}` : "",
     minutes ? `## 妙记\n\n${minutes}` : "",
   ].filter(Boolean).join("\n\n");
-  const r = upsertSource(app, { archive: true, spaceId: row.space_id ?? hostCaptureSpace(app, "lark"), kind: "meeting", uri: `lark:meeting:${row.meeting_id}`, title: `会议：${row.topic || "无标题"}（${day}）`, text, meta: { via: "lark-meeting", meetingId: row.meeting_id, meetingNo: row.meeting_no, rule: plan.ruleId } });
+  const r = await materialIntake().bringIn(app, { archive: true, spaceId: row.space_id ?? hostCaptureSpace(app, "lark"), kind: "meeting", uri: `lark:meeting:${row.meeting_id}`, title: `会议：${row.topic || "无标题"}（${day}）`, text, meta: { via: "lark-meeting", meetingId: row.meeting_id, meetingNo: row.meeting_no, rule: plan.ruleId } }, { userId: hostAccount(app).userId }).catch((e) => { if (e instanceof LeftOut) return null; throw e; });
+  if (!r) return null;
   if (r.id !== row.source_id) update(app, row.meeting_id, { source_id: r.id });
   return { ...r, substantial: !!minutes && substantialMinutes(lines, minutes) };
 }

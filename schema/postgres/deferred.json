@@ -1,5 +1,5 @@
 {
-  "sqliteVersion": 309,
+  "sqliteVersion": 310,
   "objects": [
     {
       "name": "chunks_fts",
@@ -1350,7 +1350,7 @@
       "references": [
         {
           "file": "src/context/sources/intake/homing.ts",
-          "line": 303,
+          "line": 304,
           "static": true
         }
       ]
@@ -1376,7 +1376,7 @@
       "references": [
         {
           "file": "src/adapters/channels/lark/personal/chats.ts",
-          "line": 346,
+          "line": 352,
           "static": true
         }
       ]
@@ -1535,7 +1535,7 @@
       "references": [
         {
           "file": "src/context/sources/intake/homing.ts",
-          "line": 306,
+          "line": 307,
           "static": true
         }
       ]
@@ -1566,7 +1566,7 @@
       "references": [
         {
           "file": "src/adapters/channels/lark/bot/messages.ts",
-          "line": 52,
+          "line": 53,
           "static": true
         },
         {
@@ -1728,7 +1728,7 @@
       "references": [
         {
           "file": "src/context/sources/intake/homing.ts",
-          "line": 299,
+          "line": 300,
           "static": true
         }
       ]
@@ -2052,7 +2052,7 @@
         },
         {
           "file": "src/context/sources/jobs/ingest.ts",
-          "line": 296,
+          "line": 297,
           "static": true
         },
         {

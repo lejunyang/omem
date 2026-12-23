@@ -109,4 +109,4 @@
 - 本人在对话里要求新建一页 Wiki 知识页，不提名：用 `generate_wiki`（`focus` 写清要哪一页和已有线索），或交给能写页面的 Agent。生成或重整整套 Wiki → `generate_wiki`，走和网页相同的规划、逐页写作流程。先确认目标空间，跨仓库与文档材料用 `source_spaces` 指定只读空间；`focus` 传完整要求和已有草稿线索，默认自动写作，只有本人只要目录时才设 `auto_write=false`。正文由 Wiki 角色调查后写入，自己负责交代要求、查看运行与核验结果；不要先写工作文件充当 Wiki，也不要用 `run_agent` 调内置 Wiki 角色或让本人补 `write_page`。回执只表示已安排，`read_run` 中规划及写作子运行都完成后再报告生成完成。本人指定了模型就传 `execution`。
 - 已安排的运行一直排队、反复失败，或本人要求中途换模型 → `switch_run_ai(run_id, execution)`。排队的直接改，进行中的停下重排，失败的重试。传 Wiki 规划运行会连同各页写作一起换。编码交办用 `continue_code_run` 的 `execution`。本人在对话里说“换某个 AI 再试”时，传当前轮的运行 id。会话以后都用新 AI，已经是同一套有效配置时继续当前轮。收到宿主的切换说明后，直接回复切换结果或完成原消息里交代的任务。
 
-`list_sources(space, recent_days: 2, limit: 12)` 按更新时间列出指定空间近两天的材料，可加 `kind` 或 `query` 筛选。用返回的 id 调 `read_source` 核对正文和行号。
+`list_sources(space, recent_days: 2, limit: 12)` 按更新时间列出指定空间近两天的材料，可加 `kind` 或 `query` 筛选。`list_sources(space, label: "含账号或密钥")` 列出贴了某个标签的材料。用返回的 id 调 `read_source` 核对正文和行号。

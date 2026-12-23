@@ -7,7 +7,10 @@ import { can } from "../../../kernel/identity/permissions.ts";
 import { checkLibraryLanding } from "../../../kernel/proposals/library-target.ts";
 import type { Proposal } from "../../../kernel/proposals/types.ts";
 import { canonicalSourceId } from "../links/duplicates.ts";
+import { passage, sharing } from "../filter/passage.ts";
 import { getSource, type Source } from "../store.ts";
+import { nothingOn } from "../../../kernel/identity/capture/filters.ts";
+import { personalSpaceOwner } from "../../../kernel/identity/space-jobs.ts";
 import { checkReshare, perReaderCopy } from "./access.ts";
 
 /** What sharing a material means, said when the confirmation is missing. */
@@ -43,9 +46,19 @@ export function shareSource(app: App, id: string, userId: string): Source {
   return s;
 }
 
-export function shareTarget(app: App, userId: string, spaceId: string) {
+/**
+ * An entry gives the original as it is. Where something is covered or held back on the way to that space, it gets a
+ * processed copy (../filter/share.ts), so no entry is made.
+ */
+function givesOriginal(app: App, s: Source, spaceId: string) {
+  const at = nothingOn(app) ? null : passage(app, s, { moment: "share", userId: personalSpaceOwner(app, s.spaceId), spaceId, team: true });
+  if (at && sharing(app, at)?.splits) throw new HttpError(422, "往这个空间去的材料要先处理（打码等），分享条目给的是原文，不能这样分享。在材料页把它移到那个空间：那边拿到的是处理过的副本，原文还在你这里");
+}
+
+export function shareTarget(app: App, userId: string, spaceId: string, source: Source) {
   if (spaceHome(app, spaceId)?.level !== "space") throw new HttpError(400, "材料分享的目标须为团队空间");
   if (!can(app, userId, "sources.view", spaceId)) throw new HttpError(403, "请选择你能读的目标空间");
+  givesOriginal(app, source, spaceId);
 }
 
 /**
@@ -79,5 +92,6 @@ export function checkedShare(app: App, p: Proposal) {
   if (at !== p.from.spaceId) throw new HttpError(409, "原件已挪出个人空间或已清除，请重新提出分享");
   const source = shareSource(app, change.sourceId, p.from.userId);
   if (spaceHome(app, p.to.spaceId)?.level !== "space") throw new HttpError(409, "目标已不是团队空间，请重新提出分享");
+  givesOriginal(app, source, p.to.spaceId);
   return { change, source, ownerId: p.from.userId };
 }

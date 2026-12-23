@@ -50,7 +50,7 @@ export type RunMode = "isolated" | "inprocess";
 type NotifyGrants = { ask: boolean; deliver: boolean };
 type FlowGrants = { [name: string]: boolean | undefined };
 /** `permanent`: the owner trusts this plugin whatever it becomes (its code, declarations and grants change without asking again). */
-type Record = { telemetry?: TelemetryDeclaration; credentialDeclarations?: string; credentialHash?: string; embedder?: boolean; backends?: string; flow?: FlowGrants; notify?: NotifyGrants; hash: string; at: string; mode?: RunMode; dir?: string; permanent?: boolean };
+type Record = { material?: string; telemetry?: TelemetryDeclaration; credentialDeclarations?: string; credentialHash?: string; embedder?: boolean; backends?: string; flow?: FlowGrants; notify?: NotifyGrants; hash: string; at: string; mode?: RunMode; dir?: string; permanent?: boolean };
 const file = (app: App) => join(app.home, "secrets", "plugin-trust.json");
 
 function read(app: App): { [id: string]: Record } {
@@ -69,7 +69,7 @@ function write(app: App, all: { [id: string]: Record }) {
 }
 
 /** trusted: confirmed and unchanged; changed: confirmed, but the code is not what was confirmed; required: never confirmed. */
-export function trustState(app: App, id: string, dir: string, linked = false, notify?: NotifyGrants, embedder = false, backends: unknown[] = [], flow?: FlowGrants, credential = false, telemetry?: TelemetryDeclaration): "trusted" | "changed" | "required" {
+export function trustState(app: App, id: string, dir: string, linked = false, notify?: NotifyGrants, embedder = false, backends: unknown[] = [], flow?: FlowGrants, credential = false, telemetry?: TelemetryDeclaration, material?: unknown): "trusted" | "changed" | "required" {
   const r = read(app)[id];
   if (!r) return "required";
   // Trusted for good: later code, declarations and grants load without asking. A linked plugin still
@@ -80,6 +80,7 @@ export function trustState(app: App, id: string, dir: string, linked = false, no
   if (linked && (backends.length || r.backends && r.backends !== "[]") && r.backends !== JSON.stringify(backends)) return "changed";
   // A trust by directory holds only for that linked directory; a copy (or another directory) is checked by its code.
   if (linked && ((embedder && !r.embedder) || (notify?.ask && !r.notify?.ask) || (notify?.deliver && !r.notify?.deliver))) return "changed";
+  if (linked && material && r.material !== JSON.stringify(material)) return "changed";
   if (linked && Object.entries(flow ?? {}).some(([key, granted]) => granted && !r.flow?.[key])) return "changed";
   if (linked || r.dir) return linked && r.dir === dir ? "trusted" : "changed";
   return r.hash === codeHash(dir) ? "trusted" : "changed";
@@ -103,11 +104,11 @@ export const trustMode = (app: App, id: string): RunMode => {
 };
 
 /** `permanent`: undefined keeps what was chosen before (trusting again after a change does not drop it). */
-export function setTrust(app: App, id: string, dir: string | null, mode: RunMode = "isolated", linked = false, notify?: NotifyGrants, embedder = false, backends: unknown[] = [], flow?: FlowGrants, credential = false, permanent?: boolean, telemetry?: TelemetryDeclaration) {
+export function setTrust(app: App, id: string, dir: string | null, mode: RunMode = "isolated", linked = false, notify?: NotifyGrants, embedder = false, backends: unknown[] = [], flow?: FlowGrants, credential = false, permanent?: boolean, telemetry?: TelemetryDeclaration, material?: unknown) {
   const all = read(app);
   const keep = permanent ?? all[id]?.permanent;
   const forGood = keep ? { permanent: true } : {};
-  if (dir && linked) all[id] = { telemetry, credentialHash: credential ? codeHash(dir) : undefined, hash: "", at: now(), mode, dir, notify, embedder, flow, backends: JSON.stringify(backends), ...forGood };
+  if (dir && linked) all[id] = { ...(material ? { material: JSON.stringify(material) } : {}), telemetry, credentialHash: credential ? codeHash(dir) : undefined, hash: "", at: now(), mode, dir, notify, embedder, flow, backends: JSON.stringify(backends), ...forGood };
   else if (dir) all[id] = { telemetry, hash: codeHash(dir), at: now(), mode, ...forGood };
   else delete all[id];
   write(app, all);

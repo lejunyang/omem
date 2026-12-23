@@ -1,4 +1,5 @@
 import type { App } from "../../../core/app.ts";
+import { fileSource } from "../filter/share.ts";
 import { all, one, run } from "../../../core/db.ts";
 import { json } from "../../../core/util.ts";
 import { userName } from "../../../core/users.ts";
@@ -105,10 +106,10 @@ export async function startJudging(app: App, runId: string, spaceId: string, sou
       // Settings may have changed since collection. Deterministic rules still win.
       const p = prepareArchive(app, { ...s, text: sourceText(app, id), archive: true });
       if (p && p.mode !== "fallback") {
-        moveSource(app, id, p.input.spaceId, p.reason, p.mode, p.ruleId);
+        const filed = await fileSource(app, id, p.input.spaceId, p.reason, p.mode, p.ruleId);
         if (p.input.spaceId === spaceId) keep.push(id);
         else {
-          await handOver(app, runId, id, start, p.reason);
+          await handOver(app, runId, filed.id, start, p.reason);
           said.push(`材料 ${id} 按${p.reason}放到 ${p.input.spaceId}，由那边整理`);
         }
         continue;
@@ -155,10 +156,11 @@ export async function startJudging(app: App, runId: string, spaceId: string, sou
 }
 
 /** After classify_source filed a source of this 整理 run elsewhere: that space's 整理 reads it, told why. */
-export async function judgedAway(app: App, runId: string, id: string, from: string, reason: string) {
+export async function judgedAway(app: App, runId: string, id: string, from: string, reason: string, filed: string) {
   const starts = getRun(app, runId).input.sourceStarts as Record<string, number> | undefined;
-  await handOver(app, runId, id, starts?.[id] ?? 1, `从 ${from} 归到这里（整理读它时的判断）：${reason}`);
-  addRunEvent(app, runId, "status", { text: `材料 ${id} 归到 ${getSource(app, id).spaceId}，交给那个空间的整理` });
+  // A processed copy has the same lines.
+  await handOver(app, runId, filed, starts?.[id] ?? 1, `从 ${from} 归到这里（整理读它时的判断）：${reason}`);
+  addRunEvent(app, runId, "status", { text: `材料 ${id} 归到 ${getSource(app, filed).spaceId}，交给那个空间的整理` });
 }
 
 /**

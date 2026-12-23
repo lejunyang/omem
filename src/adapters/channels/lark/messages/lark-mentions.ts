@@ -1,3 +1,5 @@
+import { hostAccount } from "../../../../kernel/identity/space-jobs.ts";
+import { asSaidTo } from "./covered.ts";
 import { heldMessage } from "../../../../kernel/base/message-origins.ts";
 import { currentLarkMaterials } from "./recall-material.ts";
 import type { App } from "../../../../core/app.ts";
@@ -72,8 +74,11 @@ function storedMessages(app: App, ids: string[]): MentionMessage[] {
   for (const id of ids) {
     const m = one<{ message_id: string; thread_id: string | null; parent_id: string | null; sender_id: string | null; sender_name: string; msg_type: string; content: string; create_ms: number; source_id: string | null }>(app.db, "select * from lark_messages where message_id = ?", id);
     if (!m) continue;
+    const { userId } = hostAccount(app);
+    asSaidTo(app, userId, [m]);
     const at = one<{ source_id: string; line: number }>(app.db, "select l.source_id, l.line from lark_message_lines l join sources s on s.id = l.source_id where l.message_id = ? and s.deleted_at is null order by (l.source_id = ?) desc, s.captured_at limit 1", id, m.source_id ?? "");
-    const parent = m.parent_id ? one<{ sender_name: string; content: string }>(app.db, `select sender_name, content from lark_messages where message_id = ? and ${heldMessage("lark_messages")}`, m.parent_id) : undefined;
+    const parent = m.parent_id ? one<{ message_id: string; sender_name: string; content: string }>(app.db, `select message_id, sender_name, content from lark_messages where message_id = ? and ${heldMessage("lark_messages")}`, m.parent_id) : undefined;
+    if (parent) asSaidTo(app, userId, [parent]);
     out.push({
       id,
       sender: m.sender_name || "?",
@@ -104,7 +109,7 @@ function talkAround(app: App, chatId: string, topicId: string | null, messages: 
   const lines: string[] = [];
   let chars = 0;
   // Newest first, so the budget keeps what is closest to the messages.
-  for (const r of [...before, ...after].filter((r) => !ids.has(r.message_id)).reverse()) {
+  for (const r of asSaidTo(app, hostAccount(app).userId, [...before, ...after]).filter((r) => !ids.has(r.message_id)).reverse()) {
     const line = `[${localTime(app, r.create_ms)}] ${r.sender_name || "?"}${r.sender_kind === "owner" ? "（本人）" : r.sender_kind === "app" ? "（机器人）" : ""}：${truncate(messageText({ content: r.content, msg_type: r.msg_type }).replace(/\s+/g, " "), 300)}`;
     if (chars + line.length > LIMITS.aroundChars) break;
     chars += line.length;

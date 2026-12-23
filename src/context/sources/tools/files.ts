@@ -1,11 +1,12 @@
 import { z } from "zod";
 import { def } from "../../../kernel/tools/registry.ts";
 import { requireReadable } from "../../../kernel/identity/visibility.ts";
-import { getSource, sourceText, upsertSource } from "../store.ts";
+import { getSource, sourceText } from "../store.ts";
+import { bringIn } from "../filter/intake.ts";
 import { inScope, writeSpace } from "../../../kernel/tools/scope.ts";
 import { HttpError } from "../../../core/util.ts";
 import { resolveSource } from "./resolve.ts";
-import { importText, importUrl } from "../import.ts";
+import { bringText, importUrl } from "../import.ts";
 
 export function registerSourceNoteTools() {
   def({
@@ -20,7 +21,7 @@ export function registerSourceNoteTools() {
       inScope(ctx, s.spaceId, "材料", "sources.edit");
       if (s.kind !== "image") throw new HttpError(400, "只能为图片材料补充描述");
       const head = sourceText(ctx.app, id).split("\n")[0];
-      upsertSource(ctx.app, { spaceId: s.spaceId, kind: s.kind, uri: s.uri, title: s.title, mime: s.mime, meta: { ...s.meta, describedAt: new Date().toISOString() }, text: `${head}\n\n${a.description.trim()}` });
+      await bringIn(ctx.app, { spaceId: s.spaceId, kind: s.kind, uri: s.uri, title: s.title, mime: s.mime, meta: { ...s.meta, describedAt: new Date().toISOString() }, text: `${head}\n\n${a.description.trim()}` }, { userId: ctx.userId });
       return `已为 ${s.uri} 补充描述`;
     },
   });
@@ -30,8 +31,8 @@ export function registerSourceNoteTools() {
     description: "把用户明确要求保存的内容存为材料（笔记），之后可检索和引用。",
     write: true,
     schema: z.object({ title: z.string().optional(), text: z.string(), space: z.string().optional() }),
-    handler: (ctx, a) => {
-      const r = importText(ctx.app, writeSpace(ctx, a.space, "sources.edit"), { title: a.title, text: a.text });
+    handler: async (ctx, a) => {
+      const r = await bringText(ctx.app, writeSpace(ctx, a.space, "sources.edit"), { title: a.title, text: a.text }, { userId: ctx.userId });
       return `已保存为材料 ${r.id}`;
     },
   });

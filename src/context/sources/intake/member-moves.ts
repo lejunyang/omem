@@ -1,4 +1,5 @@
 import type { App } from "../../../core/app.ts";
+import { fileSource } from "../filter/share.ts";
 import { all, one, run, setKv } from "../../../core/db.ts";
 import { findSpace } from "../../../core/spaces.ts";
 import { findUser, personalSpaceId, updateUser } from "../../../core/users.ts";
@@ -126,7 +127,7 @@ export async function returnMemberDocs(app: App, userId: string, ids: string[]) 
       const from = inTeam(app, id)?.space;
       if (!from) throw new HttpError(409, "已经删除，或已经不在团队空间里");
       const cited = citingPages(app, id);
-      moveSource(app, id, own, "本人移回：就留在这里", "manual");
+      await fileSource(app, id, own, "本人移回：就留在这里");
       // Moves leave a pointer where the source was. Kept, whatever is captured into that team space from
       // this address later would be written into the member's personal copy, and the team would get none.
       run(app.db, "delete from source_locations where source_id = ? and origin_space != ?", id, own);
@@ -194,8 +195,8 @@ export async function decideWaitingDocs(app: App, userId: string, ids: string[],
       else {
         if (!judgedForTeam(app, userId, getSource(app, id)) || !can(app, userId, "capture.route", d.target)) throw new HttpError(403, `现在不能归到「${d.targetName}」`);
         const byAccess = memberHomingByAccess(app, userId);
-        moveSource(app, id, d.target, d.reason, "ai", undefined, d.hash, { member: userId, ...(byAccess ? { byAccess: true } : {}) });
-        markFiled(app, id, userId, byAccess);
+        const filed = await fileSource(app, id, d.target, d.reason, "ai", undefined, d.hash, { member: userId, ...(byAccess ? { byAccess: true } : {}) }, true);
+        markFiled(app, filed.id, userId, byAccess);
         audit(app, userId, "source.team_file", `src:${id}`, { to: d.target });
       }
       results.push({ id, ok: true });

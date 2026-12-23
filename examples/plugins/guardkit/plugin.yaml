@@ -1,0 +1,14 @@
+id: guardkit
+name: 薪酬信息处理
+description: 示例：材料收进来之前、移到团队空间之前过一遍，把薪资数字打码，写着“请勿留存”的不收。
+version: '1'
+settings:
+  - key: words
+    label: 出现这些词就算薪资（逗号分开）
+    type: text
+    default: 月薪,薪资,年包
+permissions:
+  material:
+    kinds: [chat, doc, web, note]
+    moments: [collect, share]
+    can: [skip, scope, redact, tags]

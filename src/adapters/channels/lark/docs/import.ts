@@ -8,9 +8,11 @@ import { asLarkUser } from "../auth/lark-user.ts";
 import { findConnection } from "../../../../kernel/identity/vault.ts";
 import { sourceText, upsertSource, type UpsertResult } from "../../../../context/sources/store.ts";
 import { LeftOut, type CaptureFilter } from "../../../../kernel/identity/capture/rules.ts";
+import { MaterialHeld } from "../../../../kernel/identity/capture/screen.ts";
 import { hostAccount, personalSpaceOwner } from "../../../../kernel/identity/space-jobs.ts";
 import { catalogSourceChanged } from "../../../../context/sources/catalog.ts";
-import { moveSource, sourceRoute } from "../../../../context/sources/intake/archive.ts";
+import { sourceRoute } from "../../../../context/sources/intake/archive.ts";
+import { materialIntake } from "../../../../kernel/identity/capture/arriving.ts";
 import { kbHomeFor, noteKbRoute, pinned, type KbHome } from "../../../../context/sources/intake/kb-home.ts";
 import { larkActing } from "../lark-cli.ts";
 import { type LarkDocMeta, normalizeDocUrl, fetchDoc, label, type Ctx, localize } from "./content.ts";
@@ -96,7 +98,7 @@ export async function importLarkDocument(app: App, spaceId: string, input: strin
   const cfg = larkConfig(app).capture;
   const given = opts.depth ?? cfg.docLinkDepth;
   const { url, origin, token, type } = normalizeDocUrl(input);
-  const chain = new Set(opts.chain ?? []).add(url);
+  const chain = new Set(opts.chain ?? []).add(url), reader = larkActing()?.userId ?? hostAccount(app).userId;
   const unreadable = opts.unreadable ?? [];
   const budget = opts.budget ?? { left: cfg.docMaxPerImport };
   let existing = await findLarkDoc(app, spaceId, url, !!opts.archive);
@@ -126,8 +128,8 @@ export async function importLarkDocument(app: App, spaceId: string, input: strin
           ?? (wikiUrl ? await findLarkDoc(app, home.space, wikiUrl) : undefined)
           ?? (doc.documentId ? await findLarkDoc(app, home.space, `${origin}/docx/${doc.documentId}`) : undefined);
       // No copy at home yet: the one here moves there (a copy at home takes over; the stray one is merged by the nightly pass).
-      if (!there && here) moveSource(app, here.id, home.space, home.why, "binding");
-      existing = there ?? here;
+      const filed = !there && here ? await materialIntake().file(app, here.id, home.space, home.why, "binding") : undefined;
+      existing = there ?? (filed ? await findLarkDoc(app, home.space, filed.uri) : undefined);
       prev = json<Partial<LarkDocMeta>>(existing?.meta, {});
       spaceId = home.space;
       redirected = home;
@@ -150,7 +152,7 @@ export async function importLarkDocument(app: App, spaceId: string, input: strin
   const deeper = given > (prev.depth ?? -1);
   if (existing && !opts.force && !deeper && prev.revision && prev.revision === doc.revision && prev.media && !Object.keys(prev.missing ?? {}).length) {
     const meta = { ...prev, ...wikiMeta, fetchedAt, depth, ...(uri === wikiUrl ? { url: wikiUrl } : {}) };
-    if (opts.archive) upsertSource(app, { archive: true, spaceId, kind: "doc", uri, title: existing.title, text: sourceText(app, existing.id), meta });
+    if (opts.archive) await materialIntake().bringIn(app, { archive: true, spaceId, kind: "doc", uri, title: existing.title, text: sourceText(app, existing.id), meta }, { userId: reader });
     run(app.db, "update sources set meta = ? where id = ?", JSON.stringify(meta), existing.id);
     // The address and the knowledge-base place may have changed without an event: the trees take them.
     catalogSourceChanged(app, existing.id);
@@ -198,7 +200,7 @@ export async function importLarkDocument(app: App, spaceId: string, input: strin
       related.push(...r.related);
       nestedMissing.push(...r.missing);
     } catch (e) {
-      if (e instanceof LeftOut) continue;
+      if (e instanceof LeftOut || e instanceof MaterialHeld) continue;
       if (have) local.set(link.url, { id: have.id, title: have.title });
       else missing.push({ url: link.url, title: link.title, error: (e as Error).message.slice(0, 200) });
     }
@@ -208,7 +210,7 @@ export async function importLarkDocument(app: App, spaceId: string, input: strin
   const keptMedia = Object.fromEntries(Object.entries(ctx.media).filter(([t]) => ctx.used.has(t)));
   const acting = larkActing();
   // Said by rules when it first comes in; afterwards it changes on the document itself.
-  const captureScope = existing ? prev.captureScope : said && personalSpaceOwner(app, spaceId) === (acting?.userId ?? hostAccount(app).userId) ? said : undefined;
+  const captureScope = existing ? (prev.scopeBy ? undefined : prev.captureScope) : said && personalSpaceOwner(app, spaceId) === (acting?.userId ?? hostAccount(app).userId) ? said : undefined;
   const meta: LarkDocMeta = {
     ...wikiMeta,
     url: uri === wikiUrl ? wikiUrl : url,
@@ -236,15 +238,15 @@ export async function importLarkDocument(app: App, spaceId: string, input: strin
   if (acting && doc.documentId && !one(app.db, "select 1 from sources where space_id = ? and uri = ?", spaceId, uri)) {
     const readable = accessibleSpaces(app, acting.userId) ?? [];
     // A copy carrying other files as its reader saw them (perReader) has its own key: not reused here.
-    const copy = all<{ id: string; space_id: string }>(app.db, "select id, space_id from sources where origin_key = ? and deleted_at is null", `lark:doc:${doc.documentId}`).find((c) => c.space_id !== spaceId && readable.includes(c.space_id) && !c.space_id.startsWith("personal"));
+    const copy = all<{ id: string; space_id: string }>(app.db, "select id, space_id from sources where origin_key = ? and deleted_at is null and not exists (select 1 from source_routes r where r.source_id = sources.id and r.copy_of is not null)", `lark:doc:${doc.documentId}`).find((c) => c.space_id !== spaceId && readable.includes(c.space_id) && !c.space_id.startsWith("personal"));
     if (copy) {
       run(app.db, "insert into source_viewers(source_id,user_id,evidence,at) values(?,?,?,?) on conflict(source_id,user_id) do update set at = excluded.at", copy.id, acting.userId, "doc-import", now());
       return { id: copy.id, status: "unchanged" as const, related: [...new Set(related)], missing: [] };
     }
   }
-  const r = upsertSource(app, { archive: opts.archive, spaceId, kind: "doc", uri, title: doc.title, text, meta });
+  const r = await materialIntake().bringIn(app, { archive: opts.archive, spaceId, kind: "doc", uri, title: doc.title, text, meta }, { userId: reader });
   if (r.status === "unchanged") {
-    run(app.db, "update sources set meta = ? where id = ?", JSON.stringify(meta), r.id);
+    run(app.db, "update sources set meta = ? where id = ?", JSON.stringify({ ...meta, ...materialIntake().keptMarks(one<{ meta: string }>(app.db, "select meta from sources where id = ?", r.id)?.meta ?? "") }), r.id);
     catalogSourceChanged(app, r.id);
   }
   if (wiki) linkWikiSource(app, wiki.nodeToken, r.id);
