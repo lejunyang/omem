@@ -12,11 +12,13 @@ export type Ticket = {
   id: string; kind: string; kindLabel: string; key: string; title: string; link: string; own: boolean;
   statusLabel: string; final: boolean; stages: Stage[]; dueAt: string | null; releaseAt: string | null;
   blockers: { reason: string; waitingOn?: string; since?: string }[];
+  /** 跟着哪张单子自动挂上的，有人挂的为 null；`leftOut` 是它关联的里面，到了上限还没跟的有几张。 */
+  follows: { id: string; kindLabel: string; title: string } | null; leftOut: number;
   links: { kind: string; kindLabel: string; key: string; title: string; url: string | null; status: Status | null }[];
   readAt: string | null; unreadable: { since: string; error: string } | null;
 };
 export type Row = {
-  item: { id: string; title: string; canOpen: boolean; status: string | null; dueAt: string | null; parentId: string | null };
+  item: { id: string; title: string; canOpen: boolean; canEdit: boolean; status: string | null; dueAt: string | null; parentId: string | null };
   owner: { id: string; name: string } | null; unmatchedOwner: { id: string; name: string } | null;
   stages: Stage[]; columns: string[]; objects: Ticket[]; readAt: string | null; unreadable: boolean; signals: Signal[];
   /** 还没看过这件时是 null；`id` 空而 `by` 是 `model` 是拿不准；`missing` 是编号已经不在清单里。 */
@@ -51,14 +53,23 @@ export function ownerOptions(rows: Row[]) {
   return [...seen].map(([value, label]) => ({ value, label })).sort((a, b) => Number(!a.value) - Number(!b.value) || a.label.localeCompare(b.label, "zh"));
 }
 
-export type Related = { key: string; kindLabel: string; title: string; url: string | null; status: string | null };
+export type Related = {
+  key: string; kindLabel: string; title: string; url: string | null; status: string | null;
+  /** 现在读不到的原因；读得到、没挂上的是 null。 */
+  lost: string | null;
+  /** 跟着哪张单子自动挂上的；`id` 是摘掉它时用的编号。有人挂的、没挂上的都是 null。 */
+  along: { id: string; of: string } | null;
+};
 /** 关联的单子：外部系统里连着的在前，再是事项上另外挂的。 */
 export function related(r: Row): Related[] {
-  const main = mainTicket(r);
-  const linked = main.links.map(l => ({ key: `${l.kind}:${l.key}`, kindLabel: l.kindLabel, title: l.title, url: l.url, status: l.status?.label ?? null }));
+  const main = mainTicket(r), at = new Map(r.objects.map(o => [`${o.kind}:${o.key}`, o]));
+  const along = (o: Ticket | undefined) => (o?.follows ? { id: o.id, of: o.follows.id === main.id ? o.follows.kindLabel : `${o.follows.kindLabel}《${o.follows.title}》` } : null);
+  const linked = main.links.map(l => { const key = `${l.kind}:${l.key}`; return { key, kindLabel: l.kindLabel, title: l.title, url: l.url, status: l.status?.label ?? null, lost: at.get(key)?.unreadable?.error ?? null, along: along(at.get(key)) }; });
   const others = r.objects.filter(o => o !== main && !linked.some(l => l.key === `${o.kind}:${o.key}`));
-  return [...linked, ...others.map(o => ({ key: `${o.kind}:${o.key}`, kindLabel: o.kindLabel, title: o.title, url: o.link, status: o.statusLabel }))];
+  return [...linked, ...others.map(o => ({ key: `${o.kind}:${o.key}`, kindLabel: o.kindLabel, title: o.title, url: o.link || null, status: o.statusLabel, lost: o.unreadable?.error ?? null, along: along(o) }))];
 }
+/** 关联的单子里还有几张没跟。 */
+export const leftOut = (r: Row) => r.objects.reduce((n, o) => n + o.leftOut, 0);
 /** 外部系统自己记的卡点，一条一句。 */
 export const blockers = (r: Row, now = Date.now()) => r.objects.flatMap(o => o.blockers).map(b =>
   [b.reason, b.waitingOn && `等${b.waitingOn}`, b.since && daysSince(b.since, now) > 0 && `${daysSince(b.since, now)} 天了`].filter(Boolean).join(" · "));

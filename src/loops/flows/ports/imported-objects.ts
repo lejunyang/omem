@@ -8,6 +8,8 @@ import { objectId, objectRow } from "../plugins/object-read.ts";
 extend("flows", "importedObject", (app, { itemId, kind, key, title, link }) => {
   const id = objectId(kind, key), at = now();
   if (!objectRow(app, id)) run(app.db, "insert into flow_objects(id,kind,key,title,status,link,changed_at,updated_at) values(?,?,?,?,'',?,?,?)", id, kind, key, title, link, at, at);
-  if (!one(app.db, "select 1 from item_materials where item_id=? and kind='object' and ref=?", itemId, id))
-    run(app.db, "insert into item_materials(item_id,kind,ref,label,meta,added_by,created_at) values(?,'object',?,?,'{}','agent',?)", itemId, id, title, at);
+  // 替人建的那张可能已经跟着需求单挂上了：算人挂的，那边不再关联也不撤。
+  const there = one<{ via: string | null }>(app.db, "select via from item_materials where item_id=? and kind='object' and ref=?", itemId, id);
+  if (!there) run(app.db, "insert into item_materials(item_id,kind,ref,label,meta,added_by,created_at) values(?,'object',?,?,'{}','agent',?)", itemId, id, title, at);
+  else if (there.via) run(app.db, "update item_materials set via=null where item_id=? and kind='object' and ref=?", itemId, id);
 });

@@ -62,8 +62,8 @@ export function queueTickets(app: App, item: Item, kinds: string[], userId: stri
   });
 }
 
-/** 事项上已经有一张这种单子（有人自己挂的，或者建好的）：就用它。 */
-const attached = (app: App, itemId: string, kind: string) => one<{ id: string }>(app.db, "select o.id from item_materials m join flow_objects o on o.id=m.ref where m.item_id=? and m.kind='object' and o.kind=? order by m.id desc limit 1", itemId, kind)?.id;
+/** 事项上已经有一张这种单子（有人自己挂的、建好的，或者跟着别的单子自动挂上的）：就用它，不再建一张。 */
+const attached = (app: App, itemId: string, kind: string) => one<{ id: string }>(app.db, "select o.id from item_materials m join flow_objects o on o.id=m.ref where m.item_id=? and m.kind='object' and o.kind=? order by case when m.via is null then 0 else 1 end,m.id desc limit 1", itemId, kind)?.id;
 
 /** 等着的、断在半路的都看一遍：能建了就排上，事项结束了就收回问着的卡。跟着对象轮询的定时走。 */
 export function sweepTickets(app: App) {

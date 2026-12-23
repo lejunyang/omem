@@ -384,7 +384,7 @@ function pullTarget(app: App, id: string, load: () => Target) {
     try {
       for (let page = 0; page < 10; page++) {
         // 团队订阅写明了用谁的登录，他换个账号登录照样读；个人订阅绑定第一次读时的账号。
-        const { ctx, subjects } = team ? { ctx: withTeamLogin(app, team, base, entry.context(app, team.read_by, t.space_id, signal).connection), subjects: {} } : boundContext(app, t, base, false);
+        const { ctx, subjects } = team ? { ctx: withTeamLogin(app, team, entry.plugin, base, entry.context(app, team.read_by, t.space_id, signal).connection), subjects: {} } : boundContext(app, t, base, false);
         const result = pageSchema.parse(await bounded(ctx.signal, entry.def.pull(ctx, { target: t.target, cursor: cursor ?? undefined })));
         ctx.signal.throwIfAborted();
         const current = load();

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { alsoIn, blockers, day, filterRows, lanes, ownerOptions, ownerText, related, stayed, type Row, type Stage, type Ticket } from "../../../../web/src/modules/tracking/lib/overview.ts";
+import { alsoIn, blockers, day, filterRows, lanes, leftOut, ownerOptions, ownerText, related, stayed, type Row, type Stage, type Ticket } from "../../../../web/src/modules/tracking/lib/overview.ts";
 import { changeText, columnIndex, placeStage, startColumns, undoRequest, type Change, type KnownStage, type Names } from "../../../../web/src/modules/tracking/lib/settings.ts";
 import { newRow, rowDone, signalOptions, toPart, toRow, type Part, type Signal } from "../../../../web/src/modules/tracking/lib/signals.ts";
 import { setTimeZone } from "../../../../web/src/lib/time.ts";
@@ -8,9 +8,9 @@ setTimeZone("Asia/Shanghai");
 const now = Date.parse("2026-12-23T04:00:00Z");
 const stage = (id: string, column: string, since: string | null = null, stayedDays: number | null = null): Stage => ({ id, label: id, group: null, since, due: null, owners: [], column, stayedDays });
 const signal = (key: string, label: string, name = label): Signal => ({ key, name, label, detail: null, tone: "warn", source: "示例交付", people: [], evidence: [], since: "2026-12-21T04:00:00Z", asOf: null, canDispute: true, disputed: false });
-const ticket = (key: string, more: Partial<Ticket> = {}): Ticket => ({ id: `fo_${key}`, kind: "demo:story", kindLabel: "需求单", key, title: key, link: `https://demo.example.test/${key}`, own: true, statusLabel: "进行中", final: false, stages: [], dueAt: null, releaseAt: null, blockers: [], links: [], readAt: "2026-12-23T02:00:00Z", unreadable: null, ...more });
+const ticket = (key: string, more: Partial<Ticket> = {}): Ticket => ({ id: `fo_${key}`, kind: "demo:story", kindLabel: "需求单", key, title: key, link: `https://demo.example.test/${key}`, own: true, follows: null, leftOut: 0, statusLabel: "进行中", final: false, stages: [], dueAt: null, releaseAt: null, blockers: [], links: [], readAt: "2026-12-23T02:00:00Z", unreadable: null, ...more });
 const row = (title: string, more: Partial<Row> = {}): Row => ({
-  item: { id: title, title, canOpen: true, status: "open", dueAt: null, parentId: null }, owner: { id: "lin", name: "小林" }, unmatchedOwner: null,
+  item: { id: title, title, canOpen: true, canEdit: true, status: "open", dueAt: null, parentId: null }, owner: { id: "lin", name: "小林" }, unmatchedOwner: null,
   stages: [], columns: [], objects: [ticket(title)], readAt: null, unreadable: false, tier: null, signals: [], ...more,
 });
 
@@ -47,6 +47,15 @@ describe("总览怎么读", () => {
     ] });
     expect(related(r).map(x => [x.kindLabel, x.status])).toEqual([["开发单", "开发中"], ["发布单", null], ["合并请求", "已合并"]]);
     expect(blockers(r, now)).toEqual(["等设计稿 · 等小王 · 2 天了"]);
+  });
+  it("自动跟上的写明跟着哪张来的：跟着这件自己的单子只写种类，跟着别的写上标题；人挂的不写", () => {
+    const up = (t: Ticket) => ({ id: t.id, kindLabel: t.kindLabel, title: t.title });
+    const story = ticket("S-1", { leftOut: 3, links: ["D-1", "D-2"].map(key => ({ kind: "demo:build", kindLabel: "开发单", key, title: key, url: null, status: null })) });
+    const build = ticket("D-1", { kind: "demo:build", kindLabel: "开发单", own: false, follows: up(story) });
+    const r = row("甲", { objects: [story, build, ticket("R-1", { kind: "demo:release", kindLabel: "发布单", own: false, link: "", follows: up(build) }), ticket("P-7", { kind: "git:pr", kindLabel: "合并请求", own: false })] });
+    expect(related(r).map(x => [x.title, x.along])).toEqual([["D-1", { id: "fo_D-1", of: "需求单" }], ["D-2", null], ["R-1", { id: "fo_R-1", of: "开发单《D-1》" }], ["P-7", null]]);
+    expect(related(r)[2].url).toBeNull();
+    expect(leftOut(r)).toBe(3);
   });
 });
 

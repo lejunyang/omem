@@ -16,6 +16,8 @@ const RELEASE = { id: "gray-release", label: "灰度发布", stages: [
 export default function register(api) {
   const file = (name) => join(api.dataDir, name);
   const load = (name, empty) => (existsSync(file(name)) ? JSON.parse(readFileSync(file(name), "utf8")) : empty);
+  // 声明只在加载时读一次。
+  const chained = load("options.json", {}).follows, failed = (fields) => (chained && fields?.some((f) => f.label === "流水线" && f.value === "失败") ? [{ id: "pipeline", people: [] }] : []);
   const system = () => ({ stories: {}, builds: {}, releases: {}, broken: [], ...load("system.json", {}) });
   async function signedIn(ctx, what) {
     const login = ctx.credential?.("account"), token = login && await login.secret.get();
@@ -84,7 +86,8 @@ export default function register(api) {
     },
     async workflow(_ctx, key) { return system().stories[key].process === "client" ? CLIENT : WEB; },
     // 这个系统的规矩：阶段过了计划日期算延期；提测了还没有合并的开发单算缺东西。system.json 的 assess 让它变慢、报错或乱给。
-    signals: { late: "延期", unmerged: "开发单没合并" },
+    ...(chained ? { follows: ["build", "release"] } : {}),
+    signals: { late: "延期", unmerged: "开发单没合并", ...(chained ? { pipeline: "流水线失败" } : {}) },
     async assess(_ctx, facts) {
       writeFileSync(file("asked.json"), JSON.stringify([...load("asked.json", []), facts]));
       const mode = system().assess;
@@ -96,6 +99,7 @@ export default function register(api) {
       return [
         ...(late.length ? [{ id: "late", detail: `计划 ${late[0].due} 完成`, people: late.flatMap((s) => s.owners ?? []), tone: "danger", evidence: [{ text: `${facts.stayedDays[late[0].id] ?? 0} 个工作日前到这一段`, url: facts.link }] }] : []),
         ...(open.length && facts.facts.stages?.some((s) => s.id === "qa") ? [{ id: "unmerged", label: `还有 ${open.length} 张开发单没合并` }] : []),
+        ...failed(facts.fields),
       ];
     },
   });
@@ -105,6 +109,7 @@ export default function register(api) {
       { id: "title", label: "标题", type: "text", required: true, from: "title" }, { id: "branch", label: "分支", type: "text", required: true, from: "branch" },
       { id: "story", label: "需求单", type: "text", required: true, from: "object:story" },
     ] },
+    ...(chained ? { follows: ["release"], signals: { pipeline: "流水线失败" }, assess: async (_ctx, facts) => failed(facts.fields) } : {}),
     async read(ctx, key) { await signedIn(ctx, [key]); return state("builds", key); },
   });
   api.object({
