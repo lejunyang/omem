@@ -29,6 +29,8 @@ export const actions = [
   { value: "delay" as const, label: "延时" },
   { value: "check" as const, label: "模型判断" },
   { value: "agent" as const, label: "交给主助手" },
+  { value: "create-item" as const, label: "建一件事项" },
+  { value: "start-flow" as const, label: "开始流程" },
 ];
 type Step = typeof actions[number]["value"];
 export function newAction(type: Step): Action {
@@ -37,6 +39,8 @@ export function newAction(type: Step): Action {
     case "delay": return { type, minutes: 15 };
     case "check": return { type, question: "" };
     case "agent": return { type, spec: "assistant", task: "", reply: "none", ownTopic: false };
+    case "create-item": return { type, title: "" };
+    case "start-flow": return { type, flow: "" };
   }
 }
 export function newTrigger(event: Rule["trigger"]["event"]): Rule["trigger"] {
@@ -88,7 +92,7 @@ export function spaceBody(r: Rule, space: string) {
   if (!r.conditions && r.judge !== "ai" && ["message", "chat-new", "doc"].includes(t.event)) throw new Error("请添加触发条件");
   if (t.event === "omem" && !t.omemTypes?.length) throw new Error("请至少选一种事件");
   const last = r.actions.at(-1);
-  if (!last || last.type === "delay" || last.type === "check") throw new Error("最后一步要通知主人或交给主助手");
+  if (!last || last.type === "delay" || last.type === "check") throw new Error("最后一步要是真做一件事：通知主人、交给主助手、建事项或开始流程");
   return {
     spaceId: space, name: r.name.trim(), description: r.description.trim() || r.name.trim(), enabled: r.enabled,
     trigger: { event: t.event, once: t.once, waitMinutes: t.waitMinutes, unless: t.unless,
@@ -102,6 +106,8 @@ export function spaceBody(r: Rule, space: string) {
         case "notify": return { type: a.type, urgent: a.urgent };
         case "check": return { type: a.type, question: a.question };
         case "delay": return { type: a.type, minutes: a.minutes };
+        case "create-item": return { type: a.type, title: a.title, owner: a.owner };
+        case "start-flow": return { type: a.type, flow: a.flow };
         default: throw new Error("不支持这个动作");
       }
     }),

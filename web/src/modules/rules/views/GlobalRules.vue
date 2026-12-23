@@ -6,6 +6,7 @@ import RuleReplay from "../components/RuleReplay.vue";
 import Icon from "../../../ui/Icon.vue";
 import RuleScopes from "../components/RuleScopes.vue";
 import RuleSummary from "../components/RuleSummary.vue";
+import ItemActionFields from "../components/ItemActionFields.vue";
 import WakeList from "../components/WakeList.vue";
 import RuleTabs from "../components/RuleTabs.vue";
 import RuleConditions from "../components/RuleConditions.vue";
@@ -206,13 +207,14 @@ const SPACE_HINT = "消息和第一次看到的群只看这个空间的会话，
               <span class="small">哪些变化</span>
               <UiCheckbox :model-value="(form.trigger.objectChanges ?? ['status']).includes('status')" size="sm" @change="(v) => toggleObjectChange('status', v)">状态变了</UiCheckbox>
               <UiCheckbox :model-value="(form.trigger.objectChanges ?? ['status']).includes('updated')" size="sm" title="状态没变，但插件说它有更新：新的提交、新的评论……" @change="(v) => toggleObjectChange('updated', v)">有更新（状态没变）</UiCheckbox>
+              <UiCheckbox :model-value="(form.trigger.objectChanges ?? ['status']).includes('new')" size="sm" title="第一次读到的单子：团队订阅带来的、刚挂上的" @change="(v) => toggleObjectChange('new', v)">新单子进来</UiCheckbox>
             </div>
             <div v-if="objectStatuses.length" class="row wrap">
               <span class="small">{{ (form.trigger.objectChanges ?? ['status']).includes('status') ? "变成" : "当时是" }}</span>
               <UiCheckbox v-for="s in objectStatuses" :key="s.id" :model-value="!!form.trigger.objectStatuses?.includes(s.id)" size="sm" @change="(v) => toggleObjectStatus(s.id, v)">{{ s.label }}</UiCheckbox>
               <small class="muted">{{ form.trigger.objectStatuses?.length ? "" : "不勾就是变成任何状态" }}</small>
             </div>
-            <small class="muted">事项上挂的合并请求这类平台对象（{{ options.objectKinds?.length ? "由启用的插件提供" : "还没有启用带对象类型的插件" }}）变了时判断：omem 按插件定的间隔去读（插件有回调的，平台一通知就读），读到的状态和上次不一样就触发一次；“有更新”是状态没变、插件说它有新东西（新的提交、新的评论）。只看你能读的空间里的事项；上面选了空间就只看这个空间的事项。第一次挂上时读到的不算变化。</small>
+            <small class="muted">事项上挂的合并请求这类平台对象（{{ options.objectKinds?.length ? "由启用的插件提供" : "还没有启用带对象类型的插件" }}）变了时判断：omem 按插件定的间隔去读（插件有回调的，平台一通知就读），读到的状态和上次不一样就触发一次；“有更新”是状态没变、插件说它有新东西（新的提交、新的评论）。只看你能读的空间里的事项；上面选了空间就只看这个空间的事项。第一次读到的不算变化，算“新单子进来”。</small>
           </template>
           <template v-if="omemRule">
             <div class="row wrap omem-types">
@@ -508,6 +510,7 @@ const SPACE_HINT = "消息和第一次看到的群只看这个空间的会话，
               </div>
               <small class="muted">触发后每 10 秒读一次这个会话，等触发之后的第一条符合的新消息；等到了，后面的动作处理这一条（比如“转发到 · 回到触发的会话”）。</small>
             </template>
+            <ItemActionFields v-else-if="a.type === 'create-item' || a.type === 'start-flow'" :model-value="a" :space="form.spaceId || undefined" @change="touch" />
             <p v-else-if="a.type === 'invite-bot'" class="muted small">以你的身份把 omem 的机器人加进这个群（只加机器人，不发消息）。{{ options.botReady ? "" : "还没配置飞书机器人。" }}</p>
             <p v-else class="muted small">把这个群设为与你有关：立刻采集一次，之后每次都读并交给整理（免打扰的群也读）。</p>
           </div>
