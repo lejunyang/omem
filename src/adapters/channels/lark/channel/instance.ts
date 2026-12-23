@@ -96,8 +96,8 @@ export function larkChannelInstance(app: App, bot: BotRef, parts?: ReturnType<ty
       return { channel: id, chatId, kind: "p2p" };
     },
     edit: (ref, markdown) => withBot(bot, () => updateLarkCard(ref.messageId, buildCard({ blocks: [{ markdown }] }), bot)),
-    openTopic: (at, title) => withBot(bot, async (): Promise<ChatAddress> => {
-      const topic = await openLarkTopic(at.messageId, title);
+    openTopic: (at, opening) => withBot(bot, async (): Promise<ChatAddress> => {
+      const topic = await openLarkTopic(at.messageId, opening);
       return { channel: id, chatId: at.chatId, kind: larkPrivateChat(app, at.chatId) ? "p2p" : "group", topicId: topic.topicId, replyTo: topic.messageId };
     }),
     upload: (to, file, meta) => withBot(bot, async () => refOf(to, await sendLark(target(to, meta), await uploadLark(file.path, bot)))),

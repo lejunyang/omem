@@ -8,6 +8,7 @@ import { saveAgentSpec } from "../../../src/kernel/agent/prompt/specs.ts";
 import { takeSteering, triggerNote } from "../../../src/loops/chat/steer.ts";
 import { all, run } from "../../../src/core/db.ts";
 import { setLarkClient } from "../../../src/adapters/channels/lark/messages/lark-send.ts";
+import { queueRuleSupplement } from "../../../src/loops/rules/actions.ts";
 import { dispatchRuleEvent } from "../../../src/loops/rules/engine.ts";
 import { listFirings, saveRule } from "../../../src/loops/rules/store.ts";
 import type { RuleEvent } from "../../../src/loops/rules/types.ts";
@@ -212,6 +213,36 @@ it("queues separate replies in one agent session; a wave waits together in the n
     app.db.close();
   }
 }, 60000);
+
+it("separate replies: what someone adds in the running trigger's topic joins that run, apart from the wave waiting behind it", async () => {
+  const { app, agentRuns } = setup(true, "separate");
+  try {
+    await dispatchRuleEvent(app, alert("om_1", "CPU 使用率超过 90%"));
+    const first = getRun(app, agentRuns()[0].id);
+    run(app.db, "update runs set status = 'running' where id = ?", first.id);
+    await dispatchRuleEvent(app, alert("om_2", "接口超时率 12%"));
+    const wave = agentRuns()[1].id;
+    const front = (n: number) => [{ messageId: `om_add_${n}`, topicId: "omt_1", at: new Date().toISOString(), summary: `补充 ${n}`,
+      front: { messageId: `msg:add-${n}`, targetRunId: first.id, sender: "owner", instruction: "照做" } }];
+    const added = queueRuleSupplement(app, first, front(1))!;
+    expect(queueRuleSupplement(app, first, front(2))).toBe(added);
+    expect(added).not.toBe(wave);
+    // A new trigger still waits with the wave, never with the additions.
+    await dispatchRuleEvent(app, alert("om_3", "磁盘满"));
+    const triggers = (id: string) => (getRun(app, id).input.triggers as { messageId: string }[]).map(t => t.messageId);
+    expect([triggers(wave), triggers(added)]).toEqual([["om_2", "om_3"], ["om_add_1", "om_add_2"]]);
+    const note = takeSteering(app, first.id)!;
+    expect(note).toContain("补充了 2 条");
+    expect(note).toContain("不是新的触发");
+    expect(note).not.toContain("接口超时率");
+    expect(getRun(app, added)).toMatchObject({ status: "cancelled", output: { steeredInto: first.id } });
+    expect(getRun(app, wave).status).toBe("queued");
+    expect(takeSteering(app, first.id)).toBeNull();
+  } finally {
+    setLarkClient(null);
+    app.db.close();
+  }
+});
 
 it("retires a restarted rule run's replaced session and cleans the last one when the batch ends", async () => {
   const { app, agentRuns } = setup(true, "separate");
