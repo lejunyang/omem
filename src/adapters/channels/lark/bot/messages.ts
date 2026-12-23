@@ -1,4 +1,4 @@
-import type { CaptureScope } from "../../../../kernel/identity/capture/rules.ts";
+import type { Lean } from "../personal/chats.ts";
 import { deliverAnswer } from "../messages/answer.ts";
 import { currentBot } from "../bot-context.ts";
 import { markLarkSent } from "../cards/lark-feedback.ts";
@@ -138,7 +138,7 @@ export type Inbound = {
   /** As the plugins left it for the chat's record and what goes by it (group-capture.ts); null: not for them. Answering whoever asked goes by the message itself. */
   heard?: Inbound | null;
   /** On `heard`: what came of the look at it. */
-  screened?: { covered: boolean; store: boolean; scope: CaptureScope | null; labels?: string[]; quotes?: ReadonlyMap<string, string> };
+  screened?: { covered: boolean; store: boolean; scope: Lean | null; labels?: string[]; quotes?: ReadonlyMap<string, string> };
 };
 
 export function messageText(raw: string | undefined, type: string | undefined): string {

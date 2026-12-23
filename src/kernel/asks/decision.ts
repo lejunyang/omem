@@ -47,7 +47,8 @@ export function setDecisionFetchForTests(f: Fetch | null) {
 }
 
 /** Whether a decision model is configured and usable now. */
-export function decisionReady(app: App, task?: string) {
+export function decisionReady(app: App, task?: string, pick?: DecisionChoice) {
+  if (pick) return decisionStatus(app.config, pick, app.home, true).ready;
   const { tiers, routes } = app.config.ai.decision;
   const route = task && routes?.[task];
   if (route) return route.some(name => tiers![name].models.some(c => decisionStatus(app.config, c, app.home, true).ready));
@@ -64,6 +65,8 @@ type Answer = Omit<DecisionResult, "by">;
 export type DecisionOptions = {
   task: string; timeoutMs?: number; signal?: AbortSignal; media?: DecisionMediaInput; only?: DecisionChoice; probe?: boolean;
   stop?: string | ((answer: DecisionResult) => boolean); threshold?: number; ref?: string;
+  /** The one model someone chose for this: no other is asked instead. Its quotas and pauses hold, unlike with `only`. */
+  pick?: DecisionChoice;
   /** 多选一方案只需主问题有结论，加题没答上也保留主问题的选择。 */
   main?: string;
   /** 和方案一起问的后续处理选项，独立于方案的八道题。 */
@@ -142,7 +145,7 @@ export async function decideMany(app: App, material: Material, questions: Record
 
 async function askTask(app: App, material: Material, questions: Questions, opts: DecisionOptions, single: boolean) {
   const route = app.config.ai.decision.routes?.[modelTask(opts.task)?.replayOf ?? opts.task];
-  if (!route || opts.only || opts.probe) return decideQuestions(app, material, questions, opts, single);
+  if (!route || opts.only || opts.pick || opts.probe) return decideQuestions(app, material, questions, opts, single);
   const { decideByTier } = await import("./decision-tiers.ts");
   return decideByTier(app, material, questions, opts, route, (model, pending, timeoutMs, tier, shadow) =>
     decideQuestions(app, material, pending, { ...opts, timeoutMs }, single, { model, tier, shadow }));
@@ -150,7 +153,7 @@ async function askTask(app: App, material: Material, questions: Questions, opts:
 
 async function decideQuestions(app: App, material: Material, questions: Questions, opts: DecisionOptions, single: boolean,
   tierModel?: { model: DecisionChoice; tier: number; shadow: boolean }): Promise<Record<string, DecisionResult> | null> {
-  const order = decisionOrder(app, Math.random, tierModel?.model ?? opts.only, !!tierModel);
+  const order = decisionOrder(app, Math.random, tierModel?.model ?? opts.only ?? opts.pick, !!(tierModel ?? opts.pick));
   if (!order.length) return null;
   const media = Object.fromEntries(Object.entries(opts.media ?? {}).filter(([, v]) => v?.length)) as DecisionMediaInput;
   // Judging without the picture would answer a different question: only the ones that read it are asked.

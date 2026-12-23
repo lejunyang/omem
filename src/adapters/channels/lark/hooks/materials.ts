@@ -9,15 +9,17 @@ import { asLarkUser } from "../auth/lark-user.ts";
 import { docRules } from "../docs/lark-doc-filter.ts";
 import { importLarkDocument, readAs } from "../docs/import.ts";
 import { larkCli } from "../lark-cli.ts";
-import { ruleEvents } from "../lark-personal.ts";
+import { entryAgain, ruleEvents } from "../lark-personal.ts";
 import { getRow } from "../meetings/join.ts";
 import { writeSource } from "../meetings/transcript.ts";
 import { coveredAs, saidInFull } from "../messages/covered.ts";
 import { dispatchLarkMessages } from "../messages/dispatch.ts";
 import { flattenReplies, groupForm, persistChatMessages, type LarkMessage, type ResourceRef } from "../messages/lark-messages.ts";
 import { larkClient, larkOwnerOpenId } from "../messages/lark-send.ts";
-import { chatCapture, knownChat } from "../personal/chats.ts";
-import { hear } from "../personal/screen.ts";
+import { chatCapture, knownChat, type ChatKind } from "../personal/chats.ts";
+import { hear, judgeMessages } from "../personal/screen.ts";
+import { LeftOut } from "../../../../kernel/identity/capture/rules.ts";
+import { personalSpaceId } from "../../../../core/users.ts";
 
 /** 插件处理过的副本，和插件恢复以后重新读 (kernel/channels/material-points.ts)。 */
 const lark: ChannelMaterials = {
@@ -40,6 +42,11 @@ const lark: ChannelMaterials = {
   covered: (app, source) => all<{ id: string }>(app.db, "select message_id id from lark_message_lines where source_id = ? and redactions is not null order by line", source).map((r) => r.id),
   async reread(app, what) {
     if (what.kind === "chat") return rereadChat(app, what);
+    if (what.asThem && (what.kind === "event" || what.target.startsWith("lark:minutes:"))) {
+      const userId = what.userId!, kind = what.kind === "event" ? "event" : "meeting";
+      await readAs(app, userId, () => entryAgain(app, userId, what.spaceId, kind, what.target)).catch(unlessLeftOut);
+      return { gone: [] };
+    }
     if (what.kind === "meeting") {
       const row = getRow(app, what.target.replace(/^lark:meeting:/, ""));
       if (row) await writeSource(app, row);
@@ -50,22 +57,35 @@ const lark: ChannelMaterials = {
     const userId = what.userId ?? hostAccount(app).userId;
     try {
       await readAs(app, userId, async () => {
-        const { skip, scope } = docRules(app, userId);
-        await importLarkDocument(app, what.spaceId, what.target, { depth: 0, archive: true, force: true, skip, scope });
+        const { skip, scope, judge } = docRules(app, userId);
+        await importLarkDocument(app, what.spaceId, what.target, { depth: 0, archive: true, force: true, skip, scope, judge });
       });
       return { gone: [] };
     } catch (e) {
+      if (e instanceof LeftOut) return { gone: [] };
       if (/3380002|3380003|not ?found|deleted|已删除|不存在|没有权限|no permission|forbidden/i.test((e as Error).message)) return { gone: [what.target] };
       throw e;
     }
   },
+  /** 只看这几条，前后文照样给模型；已经不在的（撤回、删掉的）不用再判。 */
+  async judgeAgain(app, { userId, chat, messages }) {
+    const spaceId = personalSpaceId(userId), does = chatCapture(app, userId)(knownChat(app, chat)), name = does.facts.name ?? chat;
+    const here = messages.flatMap((id) => {
+      const m = one<{ type: string; content: string; at: number; sender: string; by: string | null; redactions: string | null }>(app.db, `select m.msg_type type, m.content, m.create_ms at, m.sender_name sender, m.sender_id "by", l.redactions from lark_messages m
+        join lark_message_lines l on l.message_id = m.message_id join sources s on s.id = l.source_id where m.message_id = ? and s.space_id = ? and s.deleted_at is null limit 1`, id, spaceId);
+      return m ? [{ message_id: id, msg_type: m.type, content: json<{ text?: string }>(m.redactions, {}).text ?? m.content, create_time: String(m.at), sender: { id: m.by ?? "", name: m.sender } }] : [];
+    });
+    const came = await judgeMessages(app, { userId, chatId: chat, name, does, space: () => spaceId }, here);
+    return { out: here.map((m) => m.message_id).filter((id) => came.get(id) === "out") };
+  },
 };
+const unlessLeftOut = (e: unknown) => { if (!(e instanceof LeftOut)) throw e; };
 extend("lark", "channelMaterials", lark);
 
 /** By their ids: the bot what it heard, else the person whose copy it is, with the bot for what they cannot. */
-async function rereadChat(app: App, { userId, target: chatId, spaceId, messages: ids, unheard }: Parameters<ChannelMaterials["reread"]>[1]) {
+async function rereadChat(app: App, { userId, target: chatId, spaceId, messages: ids, unheard, asThem }: Parameters<ChannelMaterials["reread"]>[1]) {
   const host = hostAccount(app).userId, found = new Map<string, LarkMessage>();
-  if (!unheard) for (let i = 0; i < ids.length; i += 50) {
+  if (asThem) for (let i = 0; i < ids.length; i += 50) {
     const read = () => larkCli(["im", "+messages-mget", "--message-ids", ids.slice(i, i + 50).join(","), "--no-reactions", "--as", "user", "--format", "json"]);
     const v = await (userId && userId !== host ? asLarkUser(app, userId, read) : read()).catch(() => null);
     for (const m of flattenReplies((v?.data?.messages ?? []) as LarkMessage[])) found.set(m.message_id, m);
@@ -79,12 +99,17 @@ async function rereadChat(app: App, { userId, target: chatId, spaceId, messages:
   if (messages.length) {
     const name = one<{ title: string }>(app.db, "select title from sources where space_id = ? and uri = ?", spaceId, `lark:${chatId}`)?.title ?? knownChat(app, chatId).name ?? chatId;
     const does = userId ? chatCapture(app, userId)(knownChat(app, chatId, name)) : null, owner = larkOwnerOpenId(app, "main") ?? undefined;
-    const wanted = messages.filter((m) => !does || does.keeps(m));
+    const wanted = messages.filter((m) => !does || does.may(m));
     const heard = await hear(app, { userId, chatId, name, does, space: () => spaceId, messages: wanted });
     const goes = does && { ...does, ...(heard.scope ? does.lean(heard.scope) : {}) };
     const r = persistChatMessages(app, { chatId, spaceId, ...(goes?.place() ?? {}), name, chat: groupForm(app, chatId), messages: heard.messages, owner, scope: goes?.said, scopeBy: goes?.scopeBy, keeps: goes?.keeps, ...heard.store });
     await goes?.stored(r.id);
-    if (unheard) await dispatchLarkMessages(app, { route: "personal", userId: host, chatId, name, messages: heard.messages, owner, kind: "group", ruleEvents: () => ruleEvents(app, { chatId, name, mode: "group" }, heard.messages, owner, false) });
+    // Someone else's goes where their own capture hands it: to the 关注 that read this group.
+    if (unheard && userId && userId !== host) await dispatchLarkMessages(app, { route: "member", userId, chatId, name, messages: heard.messages });
+    else if (unheard) {
+      const form = groupForm(app, chatId), alone = form.mode === "p2p";
+      await dispatchLarkMessages(app, { route: "personal", userId: host, chatId, name, messages: heard.messages, owner, kind: alone ? form.kind as ChatKind : "group", ruleEvents: () => ruleEvents(app, { chatId, name, mode: alone ? "p2p" : "group" }, heard.messages, owner, false) });
+    }
   }
   return { gone: ids.filter((id) => !found.has(id)) };
 }

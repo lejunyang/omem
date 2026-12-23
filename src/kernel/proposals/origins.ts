@@ -7,8 +7,8 @@ import { isHiddenPrivate, namedIn, type PrivateKind } from "../identity/visibili
 import { findProposalKind } from "./registry.ts";
 import type { Proposal } from "./types.ts";
 
-/** One thing in the proposer's own space a proposal takes from: `private` 仅私下, `chat` said in a private chat. */
-export type ProposalOrigin = { ref: string; title: string; private: boolean; chat: boolean };
+/** One thing in the proposer's own space a proposal takes from: `private` 仅私下, `chat` said in a private chat, `unjudged` kept before one of their capture rules could be judged for it. */
+export type ProposalOrigin = { ref: string; title: string; private: boolean; chat: boolean; unjudged?: true };
 
 const parse = (ref: string): { kind: PrivateKind; id: string } | null => {
   const m = /^(src|mem|page):([^#]+)/.exec(ref);
@@ -38,7 +38,7 @@ export function proposalOrigins(app: App, p: Proposal): ProposalOrigin[] {
     if (!at) return;
     if (at.kind === "source") {
       const s = one<{ title: string; kind: string; uri: string; meta: string; visibility: string }>(app.db, "select title, kind, uri, meta, visibility from sources where id = ? and space_id = ?", at.id, space);
-      if (s) out.set(`src:${at.id}`, { ref: `src:${at.id}`, title: s.title, private: s.visibility === "private", chat: saidInPrivate(app, s) });
+      if (s) out.set(`src:${at.id}`, { ref: `src:${at.id}`, title: s.title, private: s.visibility === "private", chat: saidInPrivate(app, s), ...(json<{ scopeBy?: string }>(s.meta, {}).scopeBy === "unjudged" ? { unjudged: true } : {}) });
       return;
     }
     const row = at.kind === "memory"
@@ -63,4 +63,7 @@ export function requireOwnOrigins(app: App, userId: string, p: Proposal) {
     const at = parse(ref);
     if (at && isHiddenPrivate(app, userId, at.kind, at.id)) throw new HttpError(404, `来源不存在：${ref}`);
   }
+  if (p.to?.level === "personal") return;
+  const open = proposalOrigins(app, p).find(o => o.unjudged);
+  if (open) throw new HttpError(409, `「${open.title}」里有内容还没按他的采集规则判过，判过以后才能提给团队；他可以到“我的资料 → 记录”里先说收不收`);
 }

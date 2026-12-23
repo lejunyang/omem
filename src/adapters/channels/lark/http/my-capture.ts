@@ -4,7 +4,9 @@ import type { App } from "../../../../core/app.ts";
 import { captureConditions, captureRulePatch, captureSettingSchema, notKept, orderCaptureRules, removeCaptureRule } from "../../../../kernel/identity/capture/rules.ts";
 import { q, who } from "../../../../kernel/http/request.ts";
 import { KEPT_KINDS, kept } from "../personal/kept.ts";
-import { lookUpTarget, myCapture, myChats, saveMyRule, setMine, tryRule } from "../personal/my-capture.ts";
+import { chooseJudge, judgeView } from "../../../../kernel/identity/capture/judge-model.ts";
+import { sayApplies } from "../personal/misjudged.ts";
+import { lookUpTarget, myCapture, myChats, saveMyRule, setMine, tryRule, trySentence } from "../personal/my-capture.ts";
 
 /** Everyone their own (docs/v2/context/capture-privacy.md 第 3 节): the owner and the members the same way. */
 export function registerMyCapture(server: FastifyInstance, app: App) {
@@ -21,6 +23,18 @@ export function registerMyCapture(server: FastifyInstance, app: App) {
   server.delete("/api/lark/my-capture/rules/:id", async (req) => ({ removed: removeCaptureRule(app, who(req), ruleId(req)) }));
   server.put("/api/lark/my-capture/order", async (req) => ({ rules: orderCaptureRules(app, who(req), q(z.object({ ids: z.array(z.string()).max(1000) }), req.body).ids) }));
   server.post("/api/lark/my-capture/try", async (req) => tryRule(app, who(req), q(z.object({ conditions: captureConditions }), req.body).conditions));
+  // The same for its sentence: a few of their newest messages go to the model that judges for them.
+  server.post("/api/lark/my-capture/try-sentence", async (req) => trySentence(app, who(req), q(z.object({ conditions: captureConditions }), req.body).conditions));
+  // Which model judges the sentences, within what the owner allows; and the chats of theirs none reads.
+  server.put("/api/lark/my-capture/judge", async (req) => {
+    chooseJudge(app, who(req), q(z.object({ use: z.string().max(200).nullable().optional(), chat: z.object({ id: z.string().regex(/^oc_[\w-]+$/), name: z.string().max(500), off: z.boolean() }).optional() }), req.body));
+    return judgeView(app, who(req));
+  });
+  // One a model judged: whether the rule is for it, in their own word.
+  server.post("/api/lark/my-capture/judged", async (req) => {
+    const { applies, ...what } = q(z.object({ kind: z.enum(["chat", "doc", "event", "meeting"]), target: z.string().min(1).max(1000), messageId: z.string().max(200).default(""), rule: z.string().min(1).max(100), applies: z.boolean() }), req.body);
+    return sayApplies(app, who(req), what, applies);
+  });
   // A link pasted into a rule being written: the id conditions compare with, and what it is called.
   server.post("/api/lark/my-capture/target", async (req) => lookUpTarget(app, who(req), q(z.object({ link: z.string().trim().min(1).max(1000) }), req.body).link));
   // What capture stored in their personal space, newest first, a page at a time.

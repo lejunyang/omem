@@ -4,24 +4,28 @@ import { personalSpaceId } from "../../../core/users.ts";
 import { HttpError, json, now } from "../../../core/util.ts";
 import { notify, notifyHost } from "../../../kernel/asks/notify.ts";
 import { channelMaterialsOf, type LineCover } from "../../../kernel/channels/material-points.ts";
-import { HEARD, settled, waiting, type Waiting } from "../../../kernel/identity/capture/checks.ts";
+import { doubted, HEARD, settled, waiting, type Waiting } from "../../../kernel/identity/capture/checks.ts";
 import { isTeam, nothingOn } from "../../../kernel/identity/capture/filters.ts";
+import { givenUp, holdKey, judgeAnswers, LABEL, outdated } from "../../../kernel/identity/capture/judge.ts";
+import { allowed, judgeOf, judges } from "../../../kernel/identity/capture/judge-model.ts";
 import { LeftOut, SCOPES } from "../../../kernel/identity/capture/rules.ts";
-import { answers, holdsNow, MaterialHeld, saveHolds } from "../../../kernel/identity/capture/screen.ts";
+import { answers, holdsNow, MaterialHeld, saveHolds, wentWell } from "../../../kernel/identity/capture/screen.ts";
 import { audit } from "../../../kernel/identity/permissions.ts";
 import { hostAccount, personalSpaceOwner } from "../../../kernel/identity/space-jobs.ts";
 import { changeRange } from "../../shared/range.ts";
 import { chooseScope, keepPrivate } from "../intake/capture-scope.ts";
 import { deleteSource, getSource, sourceText, upsertSource, type Source } from "../store.ts";
 import { bringIn } from "./intake.ts";
+import { byRule, judgeWaiting } from "./judged.ts";
 import { withoutQuote, writeLine } from "./lines.ts";
 import { labelled, passage } from "./passage.ts";
 import { labelsOf } from "../../../kernel/identity/capture/labels.ts";
 import { catchUp, catchUpAll, copyOf, fileSource, lineId, look } from "./share.ts";
 
 /**
- * Looking again: what came while a plugin did not answer, once it does (docs/v2/context/capture-privacy.md 5.3), and
- * what is here already, when someone asks for it after changing the settings; never by itself.
+ * Looking again: what came while a plugin, or the model that judges people's own sentences, did not answer, once it does
+ * (docs/v2/context/capture-privacy.md 3.4, 5.3), and what is here already, when someone asks for it after changing the
+ * settings; never by itself.
  */
 
 /** What became of one source: `lost`: something of it stays covered, though nothing says so any more, since the original cannot be read again. */
@@ -71,12 +75,12 @@ async function original(app: App, s: Source): Promise<boolean> {
   if (s.kind === "chat") {
     const ids = channel?.covered(app, s.id) ?? [];
     if (!ids.length || !channel) return false;
-    const { gone } = await channel.reread(app, { userId: personalSpaceOwner(app, s.spaceId), spaceId: s.spaceId, kind: "chat", target: s.uri.replace(/^[a-z]+:|[@/].*$/g, ""), messages: ids, unheard: false });
+    const { gone } = await channel.reread(app, { userId: personalSpaceOwner(app, s.spaceId), spaceId: s.spaceId, kind: "chat", target: s.uri.replace(/^[a-z]+:|[@/].*$/g, ""), messages: ids, unheard: false, asThem: true });
     return gone.length > 0;
   }
   if (!s.meta.covered) return false;
   if (!channel) return true;
-  return (await channel.reread(app, { userId, spaceId: s.spaceId, kind: s.kind, target: s.uri, messages: [], unheard: false })).gone.length > 0;
+  return (await channel.reread(app, { userId, spaceId: s.spaceId, kind: s.kind, target: s.uri, messages: [], unheard: false, asThem: false })).gone.length > 0;
 }
 
 /** A chat, line by line, as its messages would come in now. */
@@ -171,11 +175,13 @@ export async function goOn(app: App) {
 const TELL_AFTER_MS = 30 * 60_000;
 /** Every ten minutes (kernel/runs/scheduler.ts): what waited is looked at, or whoever waits is told. */
 export async function recover(app: App, at = Date.now()) {
-  const rows = waiting(app);
-  if (nothingOn(app) && !rows.length) return;
-  const back = new Map<string, boolean>();
-  for (const key of new Set([...holdsNow(app).keys(), ...rows.flatMap(waitsFor)])) back.set(key, await answers(app, key));
-  const ready = rows.filter((r) => waitsFor(r).every((key) => back.get(key)));
+  // What a model could not tell is asked of another one, or by another sentence, once there is one.
+  const rows = [...waiting(app), ...doubted(app).filter((r) => byRule(r) && r.checks.some((c) => outdated(app, r.userId!, c)))];
+  if (nothingOn(app) && !rows.length && !holdsNow(app).size) return;
+  const back = new Map<string, boolean>(), needs = new Map(rows.map((r) => [r, waitsFor(app, r)]));
+  for (const key of new Set([...holdsNow(app).keys(), ...[...needs.values()].flat()])) back.set(key, await answersNow(app, key));
+  // A message the bot heard is taken after an hour as if the sentence were not there: read again, that is what comes of it.
+  const ready = rows.filter((r) => needs.get(r)!.every((key) => back.get(key) || (r.kind === HEARD && isJudge(key) && givenUp(app, key, at))));
   for (const group of together(ready)) {
     try { await takeUp(app, group); }
     catch (e) { if (!(e instanceof MaterialHeld)) console.warn(`[omem] 插件恢复后补处理失败：${(e as Error).message}`); }
@@ -184,24 +190,35 @@ export async function recover(app: App, at = Date.now()) {
   await goOn(app);
   tellHolds(app, at);
 }
-const waitsFor = (r: Waiting) => r.checks.filter((c) => c.result === "held" || c.result === "later").map((c) => c.by);
+const isJudge = (key: string) => key.startsWith("judge:");
+/** Which plugins, and which model: the one that judges for its person now, whoever did not answer then. */
+const waitsFor = (app: App, r: Waiting) => [...new Set([...r.checks.filter((c) => !c.rule && (c.result === "held" || c.result === "later")).map((c) => c.by), ...(byRule(r) ? ["judge:"] : [])]
+  .map((by) => (isJudge(by) && r.userId ? holdKey(judgeOf(app, r.userId)) : by)))];
+async function answersNow(app: App, key: string): Promise<boolean> {
+  if (!isJudge(key)) return answers(app, key);
+  const j = [...judges(app), ...allowed(app)].find((x) => holdKey(x) === key);
+  // No longer to be chosen: nobody asks it any more.
+  return j ? judgeAnswers(app, j) : (wentWell(app, key), true);
+}
 /** The messages of one chat at once. */
 function together(rows: Waiting[]): Waiting[][] {
   const out = new Map<string, Waiting[]>();
-  for (const r of rows) { const key = JSON.stringify([r.userId, r.channel, r.kind, r.target, r.result]); (out.get(key) ?? out.set(key, []).get(key)!).push(r); }
+  for (const r of rows) { const key = JSON.stringify([r.userId, r.channel, r.kind, r.target, r.result, byRule(r)]); (out.get(key) ?? out.set(key, []).get(key)!).push(r); }
   return [...out.values()];
 }
 
 async function takeUp(app: App, rows: Waiting[]) {
   const [r] = rows, spaceId = r.checks.find((c) => c.space)?.space ?? (r.userId ? personalSpaceId(r.userId) : "");
   const channel = channelMaterialsOf(`${r.channel}:`);
+  const lost = (n: number, why: string) => { if (n) (r.userId ? notify : notifyHost)(app, { title: `「${r.name}」有 ${r.kind === "chat" || r.kind === HEARD ? `${n} 条消息` : "一份内容"}没有收下`, body: `${why}，恢复后去飞书重读，已经读不到了。`, urgency: "silent", userId: r.userId ?? hostAccount(app).userId }); };
+  if (byRule(r)) lost(await judgeWaiting(app, rows), `${LABEL}没有响应的时候先没收的`);
+  if (byRule(r) && (r.result !== "later" || !r.checks.some((c) => !c.rule && c.result === "later"))) return;
   if (r.result === "held") {
     // What a poll reads is read again by the poll, whose cursor stayed; what someone brought in by hand was theirs to try again.
     const again_ = r.kind === HEARD || (r.channel === "lark" && (r.kind === "doc" || r.kind === "meeting"));
-    const gone = again_ && channel ? (await channel.reread(app, { userId: r.userId, spaceId, kind: r.kind === HEARD ? "chat" : r.kind, target: r.target, messages: r.kind === HEARD ? rows.map((x) => x.messageId!) : [], unheard: r.kind === HEARD })).gone : [];
+    const gone = again_ && channel ? (await channel.reread(app, { userId: r.userId, spaceId, kind: r.kind === HEARD ? "chat" : r.kind, target: r.target, messages: r.kind === HEARD ? rows.map((x) => x.messageId!) : [], unheard: r.kind === HEARD, asThem: false })).gone : [];
     for (const x of rows) settled(app, x);
-    const n = r.kind === HEARD ? gone.length : 0;
-    if (n) (r.userId ? notify : notifyHost)(app, { title: `「${r.name}」有 ${n} 条消息没有收下`, body: "处理插件没有响应的时候收到的，插件恢复后去飞书重读，已经读不到了。", urgency: "silent", userId: r.userId ?? hostAccount(app).userId });
+    if (r.kind === HEARD) lost(gone.length, `${r.checks.some((c) => isJudge(c.by)) ? LABEL : "处理插件"}没有响应的时候收到的`);
     return;
   }
   const uri = r.kind === "chat" ? `${r.channel}:${r.target}` : r.target;
@@ -213,12 +230,14 @@ async function takeUp(app: App, rows: Waiting[]) {
 
 function tellHolds(app: App, at: number) {
   let told = false;
-  for (const [, h] of holdsNow(app)) {
+  for (const [key, h] of holdsNow(app)) {
     if (h.told || !h.waits || at - Date.parse(h.since) < TELL_AFTER_MS) continue;
     h.told = told = true;
-    const text = { title: `处理插件“${h.label}”没有响应，有内容停着没收`, body: `从 ${new Date(h.since).toLocaleString("zh-CN", { timeZone: app.config.timezone, hour12: false })} 起：${h.error}。\n要经它处理的内容先不收，也不往前读，它恢复后自动补上。`, urgency: "normal" as const };
+    const since = new Date(h.since).toLocaleString("zh-CN", { timeZone: app.config.timezone, hour12: false });
+    const text = isJudge(key) ? { title: `${LABEL}没有响应，有内容停着没收`, body: `从 ${since} 起：${h.error}。\n要它判断的内容先不收，也不往前读。满一小时还没好，就当没有这条规则先收下，标上“还没判过”，不给团队看；恢复后补判，该不收的会删掉。`, urgency: "normal" as const }
+      : { title: `处理插件“${h.label}”没有响应，有内容停着没收`, body: `从 ${since} 起：${h.error}。\n要经它处理的内容先不收，也不往前读，它恢复后自动补上。`, urgency: "normal" as const };
     const host = hostAccount(app).userId;
-    notifyHost(app, { ...text, link: "#/settings?tab=plugins" });
+    notifyHost(app, { ...text, link: isJudge(key) ? "#/account?section=mine" : "#/settings?tab=plugins" });
     for (const userId of h.users) if (userId !== host) notify(app, { ...text, link: "#/account?section=mine", userId });
   }
   if (told) saveHolds(app);

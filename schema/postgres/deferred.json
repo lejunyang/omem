@@ -1381,7 +1381,7 @@
       "references": [
         {
           "file": "src/adapters/channels/lark/personal/chats.ts",
-          "line": 352,
+          "line": 366,
           "static": true
         }
       ]

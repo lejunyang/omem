@@ -32,6 +32,8 @@ const coreTasks: readonly ModelTask[] = [
   { id: "ingest-precheck", label: "新增材料精读预判", lane: "P2", onNoJudge: "run" },
   { id: "ingest-precheck-replay", label: "精读轻判方案回放", lane: "P3" },
   { id: "doc-homing", label: "文档归队判断", lane: "P2", onNoJudge: "run" },
+  { id: "capture-screen", label: "采集筛选（一句话规则）", lane: "P2", onNoJudge: "hold" },
+  { id: "capture-screen-try", label: "试一条一句话规则", lane: "P0", replayOf: "capture-screen" },
   { id: "ingest-condition", label: "精读临时条件", lane: "P2", onNoJudge: "run" },
   { id: "ingest:ingest", label: "新增材料精读", lane: "P2" },
   { id: "ingest-shadow:ingest", label: "新增材料对照精读", lane: "P2" },
