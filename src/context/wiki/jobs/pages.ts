@@ -86,7 +86,9 @@ export async function planWiki(ctx: RunContext) {
     const existingWrites = all<{ id: string; input: string }>(ctx.app.db, "select id,input from runs where parent_id = ? and kind = 'wiki-write' limit 1000", ctx.run.id)
       .filter(r => runUser(ctx.app, r.id) === userId)
       .map(r => ({ id: r.id, slug: json<{ brief?: PageBrief }>(r.input, {}).brief?.slug }));
-    const writes = pages.map((page) => ({ slug: page.slug, title: page.title, runId: existingWrites.find(w => w.slug === page.slug)?.id ?? createRun(ctx.app, { kind: "wiki-write", spaceId, title: `写作：${page.title}`, input: { brief: page, instructions: focus, ...(ctx.run.input.auto === true && { auto: true }), readSpaces: sources, ai: ctx.run.input.ai, generation: ctx.run.id }, parentId: ctx.run.id, userId }).id }));
+    // 人自己说了要写什么的不判；其余新写的页在核对之前先判该不该单独成页（outline/gate.ts）。
+    const named = !!focus && ctx.run.input.auto !== true && !sourceIds?.length;
+    const writes = pages.map((page) => ({ slug: page.slug, title: page.title, runId: existingWrites.find(w => w.slug === page.slug)?.id ?? createRun(ctx.app, { kind: "wiki-write", spaceId, title: `写作：${page.title}`, input: { brief: page, ...(!named && { gate: true }), instructions: focus, ...(ctx.run.input.auto === true && { auto: true }), readSpaces: sources, ai: ctx.run.input.ai, generation: ctx.run.id }, parentId: ctx.run.id, userId }).id }));
     const { startGeneration } = await import("../verify.ts");
     startGeneration(ctx.app, { id: ctx.run.id, spaceId, userId, planRunId: ctx.run.id, notes: indexes.notes, writes });
   }

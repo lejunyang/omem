@@ -1,5 +1,6 @@
 /** 提纲在规划和写作里的用处（docs/v2/context/wiki-outline.md 第 3、4 节）：给规划和写作者的任务文字、交回的计划怎么检查、规划用哪组 AI。 */
 import type { App } from "../../../core/app.ts";
+import type { RoleName } from "../../../core/config.ts";
 import { HttpError } from "../../../core/util.ts";
 import { isAiMember } from "../../../kernel/agent/accounts/member.ts";
 import { memberAi } from "../../../kernel/agent/accounts/member-ai.ts";
@@ -24,7 +25,7 @@ export const skippedText = (skipped: Skipped[] | undefined) => skipped?.length
 const field = (label: string, value: string) => value ? `- ${label}：${value}` : "";
 const limitText = (s: Section) => s.limits?.chars ? `不超过 ${Math.min(s.limits.chars, HARD_LENGTH)} 字` : "";
 
-function sectionText(s: Section, head: string, extra: string[] = []) {
+export function sectionText(s: Section, head: string, extra: string[] = []) {
   return [`### ${s.id}「${s.name}」${head}`, field("回答", s.answers), field("收", s.collect), field("不收", s.skip), field("写给", s.readers.join("、")),
     field("什么时候看", s.when), field("页面", [`类型 ${s.kind}`, `放在 ${s.folder}/ 下`, limitText(s)].filter(Boolean).join("，")), ...extra].filter(Boolean).join("\n");
 }
@@ -69,17 +70,21 @@ export function checkPlan(app: App, spaceId: string, pages: { slug: string; titl
 }
 
 /**
- * 规划定的是整套页面，用强的那一组 AI。人指定过的仍然以人为准：这次运行点名的、给这个角色设的、
- * “写作”这一类只许用的，以及成员自己的默认 AI 和给成员排的顺序。
+ * 这个角色默认用哪一组 AI。人指定过的以人为准：给这个角色设的、这一类运行只许用的，以及成员自己的默认 AI 和给成员排的顺序。
  */
-export function plannerAI(app: App, run: Pick<Run, "kind" | "input">, userId: string) {
-  const role = "wiki-planner", { roles, roleModels, roleGroups, policy, members } = app.config.agents, own = memberAi(app, userId);
-  const scope = policyScope(app, run.kind);
-  if (run.input.ai || roles[role] || roleModels[role] || roleGroups[role] || (scope && policy.classes[scope.classId]?.use.length)
+function tierAI(app: App, role: RoleName, tier: "strong" | "cheap", kind: string, userId: string) {
+  const { roles, roleModels, roleGroups, policy, members } = app.config.agents, own = memberAi(app, userId);
+  const scope = policyScope(app, kind);
+  if (roles[role] || roleModels[role] || roleGroups[role] || (scope && policy.classes[scope.classId]?.use.length)
     || own.profile || own.model || own.effort || (isAiMember(app, userId) && members.order.length)) return {};
-  const strong = groupPick(app, "strong", userId, scope);
-  return strong ? { profileId: strong.profile, model: strong.model, effort: strong.effort } : {};
+  const pick = groupPick(app, tier, userId, scope);
+  return pick ? { profileId: pick.profile, model: pick.model, effort: pick.effort } : {};
 }
+
+/** 规划定的是整套页面，用强的那一组；这次运行点名的 AI 优先。 */
+export const plannerAI = (app: App, run: Pick<Run, "kind" | "input">, userId: string) => run.input.ai ? {} : tierAI(app, "wiki-planner", "strong", run.kind, userId);
+/** 判整页只看一页和一段说明，用省的那一组。运行点名的 AI 是给写作的，不用在这里。 */
+export const gateAI = (app: App, kind: string, userId: string) => tierAI(app, "wiki-gate", "cheap", kind, userId);
 
 /** 只交提纲的那次规划用的工具：不能交页面计划，也不能写页面、移动页面。 */
 export const OUTLINE_TOOLS = { addTools: ["submit_outline"], denyTools: ["submit_plan", "write_page", "move_page"] };
