@@ -7,6 +7,13 @@ export function sqliteReadOnlyQuery(path: string, sql: string) {
   finally { db.close(); }
 }
 
+/** `pragma user_version` of a database file, without opening it for writing or migrating it. */
+export function sqliteFileVersion(path: string): number {
+  const db = openSqliteFile(path, { readOnly: true });
+  try { return Number(sqliteOne<{ user_version: number }>(db, "pragma user_version")!.user_version); }
+  finally { db.close(); }
+}
+
 export function sqliteFreeBytes(db: Db): number {
   return Number(sqliteOne<{ freelist_count: number }>(db, "pragma freelist_count")!.freelist_count)
     * Number(sqliteOne<{ page_size: number }>(db, "pragma page_size")!.page_size);
