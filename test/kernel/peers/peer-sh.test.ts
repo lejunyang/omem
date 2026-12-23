@@ -9,6 +9,8 @@ vi.mock("node:child_process", async (original) => {
   return { ...actual, spawn: (file: string, args: string[], opts: import("node:child_process").SpawnOptions) => {
     // The update handler is exercised with a local fixture, never the real upgrade script.
     if (/[\\/]scripts[\\/]upgrade\.ts$/.test(args[0] ?? "")) return actual.spawn(process.execPath, ["-e", `setTimeout(() => { console.log('fixture update'); process.exitCode = ${control.updateCode}; }, 100)`], opts);
+    // Nor the network: on a shallow CI checkout, fetching a main that moved on meanwhile downloads the whole history.
+    if (file === "git" && args.includes("fetch")) return actual.spawn(process.execPath, ["-e", "process.exitCode = 1"], opts);
     return actual.spawn(file, args, opts);
   } };
 });
