@@ -3,13 +3,17 @@ import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { onBeforeRouteLeave, useRouter } from "vue-router";
 import { del, get, post, put } from "../../../api";
 import { confirmDialog } from "../../../lib/dialog";
-import type { FlowFile } from "../lib/flow";
-import { doneOf, pluginOf, readStages, stagePluginParts, summarySignal, type FlowCheck, type FlowHooks, type PendingCheck, type PluginNames, type StageSummary, type UnavailableCheck, type UnavailableReference } from "../lib/flow-hooks";
+import { handedTo, type FlowFile } from "../lib/flow";
+import { doneOf, pluginOf, readStages, setFlowKey, stagePluginParts, summarySignal, type FlowCheck, type FlowHooks, type PendingCheck, type PluginNames, type StageSummary, type UnavailableCheck, type UnavailableReference } from "../lib/flow-hooks";
+import { editableSpaces, groupFlows } from "../lib/team";
 import FlowChecks from "../components/FlowChecks.vue";
+import FlowCopy from "../components/FlowCopy.vue";
+import FlowSource from "../components/FlowSource.vue";
 import FlowStageHooks from "../components/FlowStageHooks.vue";
 import FlowTabs from "../components/FlowTabs.vue";
 import Icon from "../../../ui/Icon.vue";
 import Skeleton from "../../../ui/Skeleton.vue";
+import UiSelect from "../../../ui/UiSelect.vue";
 import { state, toast } from "../../../store";
 
 /**
@@ -18,7 +22,8 @@ import { state, toast } from "../../../store";
  * conversation, lists drafts waiting for 启用, and shows each flow as stages; the YAML is there for
  * whoever wants to read or edit it, folded away.
  */
-type Draft = { askId: string; conversationId: string | null; createdAt: string; id: string; name: string; description: string; stages: number; replaces: boolean };
+/** `yours`: theirs to answer; false for one they submitted that waits for the owner (a plugin's job in it). */
+type Draft = { askId: string; yours?: boolean; conversationId: string | null; createdAt: string; id: string; name: string; description: string; stages: number; replaces: boolean };
 const router = useRouter();
 const drafts = ref<Draft[]>([]);
 /** The YAML of the open flow, shown only when asked for (a new flow written by hand opens with it). */
@@ -33,7 +38,7 @@ const examples = [
 ];
 /** What the assistant is asked: the owner's words, and how to go about it. */
 function draftPrompt(words: string) {
-  return `帮我建一个流程：\n\n${words.trim()}\n\n先弄清楚：分几段、每段做什么、谁来做（我自己、你的一次运行、交办编码、只是等别人）、哪一段开始前要先问我、每段做到什么算完、做完要不要一轮一轮重复。拿不准的先问我，问清楚了再用 save_flow 起草给我确认。`;
+  return `帮我建一个流程：\n\n${words.trim()}\n\n先弄清楚：分几段、每段做什么、谁来做（我自己、你的一次运行、交办编码、只是等别人）、哪一段开始前要先问我、每段做到什么算完、做完要不要一轮一轮重复。拿不准的先问我，问清楚了再用 save_flow 起草给我确认。${ownerOnly.value && spaces.value.length ? `这份流程归空间「${homeName.value}」，定义里写上 space: ${home.value}。` : ""}`;
 }
 async function startConversation(text: string) {
   if (!text.trim() || starting.value) return;
@@ -61,8 +66,13 @@ async function answerDraft(d: Draft, choice: 0 | 1) {
   }
 }
 
-type Step = { id: string; name: string; carrier: string; gate: string; done: string; when: string; needs: string[]; ai?: string; time?: string; budget?: string };
-type Reading = { ok: boolean; id?: string; name?: string; description?: string; problem?: string; stages?: Step[]; repeatDescription?: string; unavailableReferences?: UnavailableReference[]; unavailableChecks?: UnavailableCheck[] };
+/** 他能改流程的空间；不是主人的，新的流程归其中一个。 */
+const spaces = computed(editableSpaces);
+const home = computed(() => (spaces.value.find((s) => s.id === state.space) ?? spaces.value[0])?.id ?? "");
+const spaceName = (id: string) => state.spaces.find((s) => s.id === id)?.name ?? id;
+const homeName = computed(() => spaceName(home.value));
+type Step = { id: string; tiers?: string[]; name: string; carrier: string; gate: string; done: string; when: string; needs: string[]; ai?: string; time?: string; budget?: string };
+type Reading = { ok: boolean; id?: string; name?: string; description?: string; problem?: string; stages?: Step[]; repeatDescription?: string; unavailableReferences?: UnavailableReference[]; unavailableChecks?: UnavailableCheck[]; /** Reads well, but is not theirs to save: why. */ refused?: string | null; space?: string | null; hints?: string[]; levels?: { id: string; label: string }[] };
 const template = `# id 用小写字母、数字和连字符；保存后保持不变。
 id: my-flow
 name: 我的流程
@@ -82,7 +92,7 @@ type Listed = FlowFile & { checks?: FlowCheck[]; pendingCheckScopes?: PendingChe
 const files = ref<Listed[]>([]), loading = ref(true), error = ref(""), busy = ref(false);
 /** What plugins offer flows (signals, jobs, checks), and their names for grouping. */
 const hooks = ref<FlowHooks>({ signals: [], runners: [], gates: [] }), names = ref<PluginNames>({});
-/** Only the owner submits definitions with a plugin's job (they run code without anyone watching). */
+/** Not the owner: a definition with a plugin's job waits for the owner's approval (it runs code without anyone watching). */
 const ownerOnly = computed(() => !!state.me && state.me.role !== "owner");
 /** The stages as written, for the pickers; the step whose pickers are open. */
 const rawStages = computed(() => new Map(readStages(raw.value).map((s) => [s.id, s])));
@@ -107,13 +117,24 @@ function pluginNote(id: string) {
   return { text: parts.signal ? `等插件的信号：${parts.signal}` : "", gone: parts.gone.map((g) => ({ id: g.id, words: g.kind === "runner" ? "轮到它时会卡住等你处理" : "你可以手动完成这一段" })) };
 }
 const current = computed(() => files.value.find((f) => f.id === selected.value));
+const groups = computed(() => groupFlows(files.value, spaceName));
+/** The open one is theirs to change; a shared flow is the owner's, and can be copied for a team instead. */
+const editable = computed(() => !current.value || current.value.canEdit !== false);
+const copying = ref(false);
+async function copied(r: { id: string; ask?: string }) {
+  copying.value = false;
+  toast(r.ask ? "已提交：里面有交给插件执行的阶段，主人批准以后才会有这一份" : "复制好了", "ok");
+  await load();
+  const made = files.value.find((f) => f.id === r.id);
+  if (made) await open(made);
+}
 const editing = ref(false), selected = ref<string | null>(null), raw = ref(""), original = ref("");
 /** `reading` is the answer for the text as it is now; `shown` is the last one that parsed, kept on screen while the owner types. */
 const reading = ref<Reading | null>(null), shown = ref<Reading | null>(null), validating = ref(false);
 let validationSeq = 0, listSeq = 0, timer: ReturnType<typeof setTimeout> | undefined;
 const changed = computed(() => raw.value !== original.value);
 const renamed = computed(() => !!selected.value && !!reading.value?.ok && reading.value.id !== selected.value);
-const valid = computed(() => !validating.value && !!reading.value?.ok && !renamed.value);
+const valid = computed(() => !validating.value && !!reading.value?.ok && !renamed.value && !reading.value.refused);
 /**
  * The server's word on a capability no plugin offers now, said as what to do. Only a job or signal newly
  * written into a stage (or given other parameters) is refused: what was saved stays as it was.
@@ -124,7 +145,7 @@ const problemWords = computed(() => {
 });
 const steps = computed(() => shown.value);
 const title = computed(() => shown.value?.name ?? files.value.find((f) => f.id === selected.value)?.definition?.name ?? selected.value ?? "新流程");
-const status = computed(() => validating.value ? "正在核对…" : submitted.value ? "已提交，等你启用" : !selected.value ? "还没保存" : changed.value ? "有没保存的修改" : "已保存");
+const status = computed(() => validating.value ? "正在核对…" : submitted.value ? ownerOnly.value ? "已提交，等主人批准" : "已提交，等你启用" : !selected.value ? "还没保存" : changed.value ? "有没保存的修改" : "已保存");
 
 async function load() {
   const request = ++listSeq;
@@ -167,7 +188,7 @@ function summary(f: FlowFile) {
   const stages = f.definition?.stages ?? [];
   const yours = stages.filter((s) => s.by === "owner").length, asked = stages.filter((s) => s.gate === "confirm" && s.by !== "owner").length;
   // Stages handed to a named person, and starts someone named lets through.
-  const handed = stages.filter((s) => typeof s.by === "object" && !!s.by.person).length, gatedBy = stages.filter((s) => typeof s.gate === "object").length;
+  const handed = stages.filter((s) => !!handedTo(s)).length, gatedBy = stages.filter((s) => typeof s.gate === "object").length;
   return [`${stages.length} 段`, yours ? `${yours} 段你来做` : "", handed ? `${handed} 段交给指定的人` : "", asked ? `${asked} 段开始前先问你` : "", gatedBy ? `${gatedBy} 段开始前问指定的人` : ""].filter(Boolean).join(" · ");
 }
 /** The stages a step waits for, said only when it is not simply "the one before". */
@@ -180,7 +201,8 @@ const canLeave = () => !changed.value || confirmDialog("放弃没保存的修改
 /** Open a flow, or (none given) a new one written by hand. */
 async function open(file?: FlowFile) {
   if (busy.value || !await canLeave()) return;
-  const next = file?.raw ?? template;
+  const next = file?.raw ?? (ownerOnly.value ? setFlowKey(template, "space", home.value) : template);
+  copying.value = false;
   if (next !== raw.value) reading.value = shown.value = null;
   selected.value = file?.id ?? null;
   original.value = file?.raw ?? "";
@@ -243,7 +265,8 @@ onBeforeUnmount(() => { ++validationSeq; ++listSeq; clearTimeout(timer); window.
               <div class="grow">
                 <div class="row"><strong class="ellipsis">{{ d.name }}</strong><span class="badge warn">草稿</span></div>
                 <div class="muted small">{{ d.stages }} 段<template v-if="d.replaces"> · 会替换现有的同名流程</template></div>
-                <div class="row draft-actions">
+                <div v-if="d.yours === false" class="muted small">有交给插件执行的阶段，等主人批准</div>
+                <div v-else class="row draft-actions">
                   <button class="btn primary sm" type="button" @click="answerDraft(d, 0)">启用</button>
                   <button class="btn ghost sm" type="button" @click="answerDraft(d, 1)">不用</button>
                   <router-link v-if="d.conversationId" :to="`/ask/${d.conversationId}`" class="btn ghost sm">看对话</router-link>
@@ -251,15 +274,17 @@ onBeforeUnmount(() => { ++validationSeq; ++listSeq; clearTimeout(timer); window.
               </div>
             </div>
           </template>
-          <div v-if="files.length" class="group">流程</div>
-          <div v-for="f in files" :key="f.id" class="li" :class="{ on: editing && selected === f.id }">
-            <button class="grow pick" type="button" :disabled="busy" @click="open(f)">
-              <div class="row"><strong class="ellipsis">{{ f.definition?.name ?? f.id }}</strong></div>
-              <div v-if="f.definition?.description" class="muted small clamp">{{ f.definition.description }}</div>
-              <div v-if="f.definition" class="muted small">{{ summary(f) }}</div>
-              <div v-if="f.problem" class="err small clamp">这份定义读不了：{{ f.problem }}</div>
-            </button>
-          </div>
+          <template v-for="g in groups" :key="g.title">
+            <div class="group">{{ g.title }}</div>
+            <div v-for="f in g.files" :key="f.id" class="li" :class="{ on: editing && selected === f.id }">
+              <button class="grow pick" type="button" :disabled="busy" @click="open(f)">
+                <div class="row"><strong class="ellipsis">{{ f.definition?.name ?? f.id }}</strong><span v-if="f.hints?.length" class="badge warn" :title="f.hints.join('\n')">要看一下</span></div>
+                <div v-if="f.definition?.description" class="muted small clamp">{{ f.definition.description }}</div>
+                <div v-if="f.definition" class="muted small">{{ summary(f) }}</div>
+                <div v-if="f.problem" class="err small clamp">这份定义读不了：{{ f.problem }}</div>
+              </button>
+            </div>
+          </template>
           <p v-if="!files.length && !error" class="muted small hint">还没有流程。</p>
           <p v-if="error && !editing" class="err small hint" role="alert">{{ error }} <button class="btn ghost sm" @click="load">重试</button></p>
         </template>
@@ -297,17 +322,28 @@ onBeforeUnmount(() => { ++validationSeq; ++listSeq; clearTimeout(timer); window.
           <strong class="title ellipsis">{{ title }}</strong>
           <span v-if="changed || !selected" class="muted small" role="status">{{ status }}</span>
           <button v-if="changed || !selected" class="btn primary sm" :disabled="!valid || !changed || busy" @click="save">保存</button>
-          <button v-if="selected" class="btn ghost sm danger" :disabled="busy" @click="remove"><Icon name="trash" :size="14" />删除</button>
+          <button v-if="selected && current?.definition && !current.definition.space && spaces.length" class="btn ghost sm" :disabled="busy || changed" :aria-expanded="copying" @click="copying = !copying"><Icon name="copy" :size="14" />复制一份给团队</button>
+          <button v-if="selected && editable" class="btn ghost sm danger" :disabled="busy" @click="remove"><Icon name="trash" :size="14" />删除</button>
         </header>
+        <FlowCopy v-if="copying && selected" :from="selected" :name="title" :taken="files.map((f) => f.id)" @copied="copied" @cancel="copying = false" />
+        <div v-if="editable && spaces.length && !reading?.problem" class="row wrap home">
+          <span class="small">归哪里管</span>
+          <UiSelect :model-value="shown?.space ?? ''" size="sm" width="200px" aria-label="归哪里管" :disabled="busy" :options="[...(ownerOnly ? [] : [{ value: '', label: '通用流程' }]), ...spaces.map((s) => ({ value: s.id, label: s.name }))]" @change="(v) => (raw = setFlowKey(raw, 'space', v || undefined))" />
+          <span class="muted small">{{ shown?.space ? `${spaceName(shown.space)}的管理者能改，只用在这个空间和它下面的仓库` : "哪个空间都能用，只有主人能改" }}</span>
+        </div>
+        <p v-else-if="!editable" class="muted small">{{ current?.definition?.space ? `这份流程归「${spaceName(current.definition.space)}」，由那里的管理者改。` : `这是通用流程，只有主人能改。${spaces.length ? "想按自己团队的做法改，复制一份。" : ""}` }}</p>
+        <FlowSource v-if="selected && current?.definition?.from" :id="selected" />
+        <ul v-if="shown?.hints?.length" class="hints small"><li v-for="h in shown.hints" :key="h">{{ h }}。</li></ul>
         <p v-if="shown?.description" class="muted desc">{{ shown.description }}</p>
         <p v-if="error" class="err small" role="alert">{{ error }}</p>
         <div v-if="submitted" class="submitted" role="status">
-          <p><strong>已提交，等你启用才生效</strong></p>
-          <p class="small">这一版有交给插件执行的阶段，要在确认卡上点“启用”才保存；在那之前，现在这份照常用。确认卡也在左边的草稿和工作页的“需要你处理”里。</p>
-          <div class="row wrap">
+          <p><strong>{{ ownerOnly ? "已提交，等主人批准才生效" : "已提交，等你启用才生效" }}</strong></p>
+          <p v-if="ownerOnly" class="small">这一版有交给插件执行的阶段，主人在确认卡上批准以后才保存；在那之前，现在这份照常用。</p>
+          <p v-else class="small">这一版有交给插件执行的阶段，要在确认卡上点“启用”才保存；在那之前，现在这份照常用。确认卡也在左边的草稿和工作页的“需要你处理”里。</p>
+          <div v-if="!ownerOnly" class="row wrap">
             <template v-if="drafts.find((d) => d.askId === submitted!.askId)">
-              <button class="btn primary sm" type="button" :disabled="ownerOnly" @click="answerDraft(drafts.find((d) => d.askId === submitted!.askId)!, 0)">启用</button>
-              <button class="btn ghost sm" type="button" :disabled="ownerOnly" @click="answerDraft(drafts.find((d) => d.askId === submitted!.askId)!, 1)">不用</button>
+              <button class="btn primary sm" type="button" @click="answerDraft(drafts.find((d) => d.askId === submitted!.askId)!, 0)">启用</button>
+              <button class="btn ghost sm" type="button" @click="answerDraft(drafts.find((d) => d.askId === submitted!.askId)!, 1)">不用</button>
             </template>
             <router-link to="/" class="btn ghost sm">去“需要你处理”</router-link>
           </div>
@@ -317,6 +353,7 @@ onBeforeUnmount(() => { ++validationSeq; ++listSeq; clearTimeout(timer); window.
           <section class="reading" aria-live="polite">
             <h3>它会怎么走</h3>
             <p v-if="reading?.problem" class="err small">{{ problemWords }}</p>
+            <p v-else-if="editable && reading?.refused" class="err small">{{ reading.refused }}。</p>
             <p v-else-if="renamed" class="err small">改已有的流程时 id 要保持 {{ selected }}。要另存一份，点左上的 ＋ 新建。</p>
             <Skeleton v-if="!steps && validating" variant="text" :rows="5" />
             <ol v-else-if="steps?.stages" class="steps" :class="{ stale: !!shown && (!!reading?.problem || validating) }">
@@ -326,6 +363,7 @@ onBeforeUnmount(() => { ++validationSeq; ++listSeq; clearTimeout(timer); window.
                   <div class="step-head"><strong>{{ s.name }}</strong><span class="muted">{{ s.carrier }}</span></div>
                   <div class="muted">{{ s.gate }}，{{ s.done }}。</div>
                   <div v-if="s.when" class="muted">{{ s.when }}</div>
+                  <div v-if="s.tiers" class="muted">只有{{ s.tiers.join("、") }}才有这一段</div>
                   <div v-if="s.ai || s.time || s.budget" class="muted">{{ [s.ai, s.time, s.budget].filter(Boolean).join("；") }}</div>
                   <div v-if="waits(s, i)" class="muted">{{ waits(s, i) }}</div>
                   <div v-if="grants.has(s.id)" class="granted">你连着同意过，现在轮到它就直接开始。<button type="button" class="link" :disabled="busy" @click="askAgain(s)">改回每次问我</button></div>
@@ -333,8 +371,8 @@ onBeforeUnmount(() => { ++validationSeq; ++listSeq; clearTimeout(timer); window.
                     <span v-if="pluginNote(s.id)!.text">{{ pluginNote(s.id)!.text }}</span>
                     <span v-for="g in pluginNote(s.id)!.gone" :key="g.id" class="gone"><span class="badge warn">插件停用了</span> <span class="mono">{{ g.id }}</span>：{{ g.words }}</span>
                   </div>
-                  <button v-if="rawStages.has(s.id)" type="button" class="link tune" :aria-expanded="tuning === s.id" :disabled="busy" @click="tuning = tuning === s.id ? null : s.id">{{ tuning === s.id ? "收起" : "改谁来做、怎么算完" }}</button>
-                  <FlowStageHooks v-if="tuning === s.id && rawStages.has(s.id)" v-model:raw="raw" :stage="rawStages.get(s.id)!" :hooks="hooks" :names="names" :unavailable="unavailable.filter((u) => u.stage === s.id)" :disabled="busy" :owner-only="ownerOnly" :problem="reading?.problem" />
+                  <button v-if="editable && rawStages.has(s.id)" type="button" class="link tune" :aria-expanded="tuning === s.id" :disabled="busy" @click="tuning = tuning === s.id ? null : s.id">{{ tuning === s.id ? "收起" : "改谁来做、怎么算完、哪几级才有" }}</button>
+                  <FlowStageHooks v-if="tuning === s.id && rawStages.has(s.id)" v-model:raw="raw" :stage="rawStages.get(s.id)!" :hooks="hooks" :names="names" :unavailable="unavailable.filter((u) => u.stage === s.id)" :disabled="busy" :owner-only="ownerOnly" :levels="steps?.levels" :problem="reading?.problem" />
                 </div>
               </li>
             </ol>
@@ -345,20 +383,26 @@ onBeforeUnmount(() => { ++validationSeq; ++listSeq; clearTimeout(timer); window.
 
           <section v-if="showSource" class="source">
             <div class="row"><span class="muted small">定义（YAML）</span><span class="spacer" /><button v-if="selected" type="button" class="btn ghost sm" @click="showSource = false">收起</button></div>
-            <label class="field"><span class="sr-only">定义（YAML）</span><textarea v-model="raw" class="textarea" spellcheck="false" rows="24" :disabled="busy" maxlength="60000" /></label>
+            <label class="field"><span class="sr-only">定义（YAML）</span><textarea v-model="raw" class="textarea" spellcheck="false" rows="24" :disabled="busy" :readonly="!editable" maxlength="60000" /></label>
             <details class="guide">
               <summary>每一段可以写什么</summary>
               <dl>
                 <dt><code>by</code></dt>
-                <dd>谁来做：<code>owner</code> 你来做；<code>{ person: 小王 }</code> 交给某个人做（写 omem 成员的名字或 id，<code>item-owner</code> 是事项主人；轮到时卡片发给 ta，ta 说做完了才往下走，你也可以替 ta 点）；<code>wait</code> 只等进展；<code>{ run: {} }</code> 交给助手的一次运行（可写 <code>agent</code>、<code>skill</code>）；<code>{ object: code-work }</code> 或 <code>design</code> 跟着编码交办或方案走；装了插件以后还能跟着它的对象走，写 <code>{ object: "插件:类型" }</code>（比如 <code>"github:pull-request"</code>），在事项页的“外部状态”里挂上链接；插件能执行的阶段写 <code>{ runner: "插件:id", with: {…} }</code>，配 <code>budget: { minutes }</code> 作时限，要你点“启用”才生效。</dd>
+                <dd>谁来做：<code>owner</code> 你来做；<code>{ person: 小王 }</code> 交给某个人做（写 omem 成员的名字或 id，<code>item-owner</code> 是事项主人；轮到时卡片发给 ta，ta 说做完了才往下走，你也可以替 ta 点）；<code>wait</code> 只等进展；<code>{ run: {} }</code> 交给助手的一次运行（可写 <code>agent</code>、<code>skill</code>）；<code>{ object: code-work }</code> 或 <code>design</code> 跟着编码交办或方案走；装了插件以后还能跟着它的对象走，写 <code>{ object: "插件:类型" }</code>（比如 <code>"github:pull-request"</code>），在事项页的“外部状态”里挂上链接；<code>{ role: qa }</code> 是团队跟踪设置里的角色，换人只改那一处；插件能执行的阶段写 <code>{ runner: "插件:id", with: {…} }</code>，配 <code>budget: { minutes }</code> 作时限，要你点“启用”才生效。</dd>
                 <dt><code>gate</code></dt>
-                <dd><code>confirm</code> 开始前先问你；<code>{ person: 小林 }</code> 开始前问小林，ta 点了才开始；不写就轮到自己开始。点到的人要能读到那件事项，读不到的流程开始不了。</dd>
+                <dd><code>confirm</code> 开始前先问你；<code>{ person: 小林 }</code> 开始前问小林，ta 点了才开始，也可以写 <code>{ role: qa }</code>；不写就轮到自己开始。点到的人要能读到那件事项，读不到的流程开始不了。</dd>
                 <dt><code>done</code></dt>
                 <dd>做到什么算完：<code>confirm</code> 要你点头；<code>{ signal: git.pushed }</code> 改动推到远端就算（<code>git.merged</code> 是合进目标分支，只用在你来做、交给某个人或只等的阶段）；插件的信号写 <code>{ signal: "插件:id", with: {…} }</code>，同样只用在这几种阶段；<code>{ object: "插件:类型", status: merged }</code> 是这件事挂着的那个外部对象到了这个状态就算；也可以写一句话；不写就按“谁来做”默认。</dd>
                 <dt><code>needs</code></dt>
                 <dd>要等哪些阶段做完，写它们的 id；不写就等上一段，<code>[]</code> 是不用等。</dd>
                 <dt><code>when</code></dt>
                 <dd>一句话，说明什么情况下才需要这一段；不符合时跳过。</dd>
+                <dt><code>tiers</code></dt>
+                <dd>哪几级的事才有这一段，写级别编号：<code>tiers: [normal, project]</code>。级别在团队跟踪的设置里定；没定级的事没有这一段，定了级再补上。至少要有一段不写。</dd>
+                <dt><code>fixed</code></dt>
+                <dd><code>true</code> 是必须有的一段：在事项上改步骤时，只有空间的管理者能去掉它、改它的关卡，它也不会变成直接开始。</dd>
+                <dt><code>space</code></dt>
+                <dd>写在最外层：归哪个空间，那里的管理者能改，只能用在它和它下面的仓库。</dd>
                 <dt><code>ai</code></dt>
                 <dd>这一段的运行用哪一档模型：<code>strong</code> 好的、<code>standard</code> 中档、<code>cheap</code> 省的（各用哪个模型在 设置 → 后端与模型 → 默认 AI 与档位 里配）。加 <code>escalate: { to: strong, max: 2 }</code>，交不出结果或拿不准时换那一档重做，每轮最多 2 次。</dd>
                 <dt><code>at</code>、<code>window</code></dt>
@@ -378,7 +422,7 @@ onBeforeUnmount(() => { ++validationSeq; ++listSeq; clearTimeout(timer); window.
 
         <FlowChecks v-if="current?.definition && (hooks.gates.length || current.checks?.length)" :flow-id="current.id" :stages="current.definition.stages.map((s) => ({ id: s.id, name: s.name }))" :gates="hooks.gates" :checks="current.checks ?? []" :pending="current.pendingCheckScopes ?? []" :unavailable="current.unavailableChecks ?? []" :names="names" :editable="!ownerOnly" @saved="(c) => (current!.checks = c)" />
 
-        <section v-if="selected" class="change">
+        <section v-if="selected && editable" class="change">
           <label class="field">
             <span>想怎么改，跟助理说</span>
             <textarea v-model="change" class="textarea" rows="2" placeholder="例如：编码前加一段“出方案”，方案要我确认；预发验收改成每段都先问我。" />
@@ -458,6 +502,8 @@ onBeforeUnmount(() => { ++validationSeq; ++listSeq; clearTimeout(timer); window.
 
 .source .field > span { font-size: 12.5px; color: var(--ink-2); }
 .source textarea { width: 100%; font-family: var(--mono); font-size: 12.5px; line-height: 1.6; tab-size: 2; white-space: pre-wrap; overflow-wrap: anywhere; resize: vertical; }
+.home { gap: 8px; }
+.hints { margin: 0; padding: 0 0 0 1.2em; display: grid; gap: 2px; color: var(--warn); line-height: 1.6; }
 .granted { color: var(--ink-2); }
 .granted .link { margin-left: 6px; padding: 0; border: 0; background: none; color: var(--muted); cursor: pointer; font: inherit; text-decoration: underline; }
 .granted .link:hover { color: var(--ink); }

@@ -20,7 +20,7 @@ const flows = ref<{ value: string; label: string; usable: boolean }[] | null>(nu
 async function loadFlows() {
   try {
     const { flows: all } = await get<{ flows: FlowFile[] }>("/api/flows");
-    flows.value = all.flatMap(({ id, definition: d }) => (d ? [{ value: id, label: d.name, usable: (d.for?.kinds ?? ["todo"]).includes("todo") && (!d.for?.spaces?.length || d.for.spaces.includes(props.space)) }] : []));
+    flows.value = all.flatMap(({ id, definition: d }) => (d ? [{ value: id, label: d.name, usable: (!d.space || d.space === props.space) && (d.for?.kinds ?? ["todo"]).includes("todo") && (!d.for?.spaces?.length || d.for.spaces.includes(props.space)) }] : []));
     flowError.value = "";
   } catch (e) { flowError.value = (e as Error).message; }
 }
