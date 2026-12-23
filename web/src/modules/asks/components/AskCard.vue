@@ -5,6 +5,8 @@ import { post, type Ask } from "../../../api";
 import Markdown from "../../../ui/Markdown.vue";
 import UiFields from "./UiFields.vue";
 import UiView from "./UiView.vue";
+import AskSamples from "../../wiki/components/outline/AskSamples.vue";
+import { SAMPLES_ASK } from "../../wiki/lib/outline";
 import { toast } from "../../../store";
 
 /**
@@ -82,6 +84,7 @@ async function answer(body: { choice?: number; approved?: boolean; value?: Recor
       </div>
       <button v-if="long" type="button" class="btn ghost sm more" @click="expanded = !expanded">{{ expanded ? "收起" : "展开全部" }}</button>
     </template>
+    <AskSamples v-if="ask.handler === SAMPLES_ASK" :ask-id="ask.id" />
     <UiView v-if="ask.ui?.view?.length" class="ask-view" :components="ask.ui.view" :ask-id="ask.id" :can-submit="!fields.length && ask.status === 'pending'" :draft="(ask as { draft?: unknown }).draft" @answered="emit('answered', ask)" />
     <div v-if="ask.ui?.links?.length" class="ask-links">
       <a v-for="l in ask.ui.links" :key="l.url" :href="hrefOf(l.url)" :target="inApp(l.url) ? undefined : '_blank'" :rel="inApp(l.url) ? undefined : 'noopener'">{{ l.text }}<span aria-hidden="true">{{ inApp(l.url) ? " →" : " ↗" }}</span></a>
