@@ -4,6 +4,7 @@ import { hostAccount } from "../../../../kernel/identity/space-jobs.ts";
 import { decisionMakers } from "../../../../kernel/identity/decisions.ts";
 import { isOwner } from "../../../../kernel/identity/permissions.ts";
 import { getAsk } from "../../../../kernel/asks/asks.ts";
+import { nodeId } from "../../../../kernel/peers/peers.ts";
 import { itemAccess } from "../../access.ts";
 import { progressQuestions } from "../../members/team-line-results.ts";
 import { findItem } from "../../store.ts";
@@ -26,7 +27,7 @@ const RECENT_MS = 30 * 86_400_000, MOST = 30;
 
 export function pushView(app: App, spaceId: string, viewer: string) {
   const { push } = trackingOf(app, spaceId), sees = seesGroup(app, spaceId, viewer), mine = mayConfirm(app, spaceId, viewer);
-  const posts = postsSince(app, spaceId, new Date(Date.now() - RECENT_MS).toISOString()), waiting = posts.filter(p => p.state === "waiting");
+  const posts = postsSince(app, spaceId, new Date(Date.now() - RECENT_MS).toISOString()), waiting = posts.filter(p => p.state === "waiting" && p.node === nodeId(app));
   const answered = new Map(posts.some(p => p.kind === "nudge" && p.state === "sent") ? progressQuestions(app, Date.now() - RECENT_MS, Date.now() + 1).flatMap(q => (q.context.post && q.status === "answered" ? [[q.context.post, q.user_id] as const] : [])) : []);
   const reply = (p: Post) => { const by = p.outcome.reply?.by ?? answered.get(p.id); return by ? nameForOthers(app, by) : null; };
   return {

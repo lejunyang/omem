@@ -30,7 +30,8 @@ function stopped(app: App, p: Post, at: Date) {
   if (!talkingHours(app, at)) return "现在不是工作日的 10 点到 19 点";
   if (p.kind !== "hello" && !push[p.kind].on) return "这种推送已经关掉了";
   if ((p.kind === "status" || p.kind === "change") && report.chatId !== p.chatId) return "推送的群换过了";
-  if (privatelyHeld(app, "item", p.items.map(i => i.itemId)).size) return "里面有一件改成了仅私下";
+  // 整体状态说到的是拟的时候列进去的每一件。
+  if (privatelyHeld(app, "item", [...p.items.map(i => i.itemId), ...Object.keys(p.snapshot.columns ?? {})]).size) return "里面有一件改成了仅私下";
   if (!roomIn(app, p, todayIn(app, at), false, p.id)) return p.kind === "change" ? `这个群今天已经发过 ${PER_REPORT_CHAT} 条变化` : `这个群今天已经说过 ${PER_NEED_GROUP} 条了`;
   return null;
 }
