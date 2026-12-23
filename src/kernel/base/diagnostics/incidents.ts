@@ -3,7 +3,8 @@ import { telemetryRunScope } from "../../modules/plugins/telemetry/telemetry-con
 import { createHash } from "node:crypto";
 import { z } from "zod";
 import type { App } from "../../../core/app.ts";
-import { all, one, run, withinTx } from "../../../core/db.ts";
+import { all, inTx, one, run, withinTx } from "../../../core/db.ts";
+import { isDbBusy } from "../../db/busy.ts";
 import { runAudience, spacePredicate, spacesWith } from "../../identity/permissions.ts";
 import { runPredicate } from "../../identity/run-scope.ts";
 import { troubleSignature } from "./incident-text.ts";
@@ -18,6 +19,8 @@ export type IncidentInput = {
 export type Incident = IncidentInput & { id: string; fingerprint: string; count: number; firstAt: string; lastAt: string };
 const WINDOW = 10 * 60_000;
 export const INCIDENT_LIMIT = 20_000;
+/** A step given up because the database was busy, with the service going on (installIncidentHandlers). */
+export const BUSY_STEP = "db-busy";
 
 /** Logging must never replace the failure the caller is handling. */
 export function recordIncident(app: App, input: IncidentInput): Incident | undefined {
@@ -85,13 +88,25 @@ export function listIncidents(app: App, query: z.infer<typeof incidentQuery>, us
     order by last_at desc limit ?`, ...params, query.limit);
 }
 
-/** Node's monitor sees both uncaught exceptions and default-fatal rejections without handling them. */
+/**
+ * An error nobody caught, thrown or rejected. It ends the service, as Node does by default: what it left half
+ * done is unknown. The exception is a write the database was too busy to take: the statement did nothing and
+ * no transaction is open, so only that step is lost and everyone else's work goes on.
+ */
 export function installIncidentHandlers(app: App) {
   if (process.env.VITEST || process.env.NODE_ENV === "test") return;
+  const survivable = (error: unknown) => { try { return isDbBusy(error) && !inTx(app.db); } catch { return false; } };
   const handler = (error: Error, origin: string) => {
+    if (survivable(error)) {
+      console.error("[omem] 数据库忙，有一步没有做成，服务继续：", error);
+      recordIncident(app, { area: "host", code: BUSY_STEP, severity: "error", message: error.message, detail: error.stack });
+      return;
+    }
     recordIncident(app, { area: "host", code: origin === "unhandledRejection" ? "unhandled-rejection" : "uncaught",
-      severity: origin === "unhandledRejection" ? "error" : "fatal", message: error.message, detail: error.stack });
+      severity: origin === "unhandledRejection" ? "error" : "fatal", message: error?.message ?? String(error), detail: error?.stack });
+    console.error(error);
+    process.exit(1);
   };
-  process.on("uncaughtExceptionMonitor", handler);
-  app.events.once("close", () => process.off("uncaughtExceptionMonitor", handler));
+  process.on("uncaughtException", handler);
+  app.events.once("close", () => process.off("uncaughtException", handler));
 }
