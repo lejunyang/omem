@@ -24,7 +24,8 @@ import { stagesFor, wholeFlow, withoutStage, withStage, type FlowChanges, type F
 
 type Op = Step["op"];
 
-const begun = (rows: readonly StageRow[]) => new Set(rows.filter((r) => r.attempt > 0 || !["pending", "gated"].includes(r.state)).map((r) => r.id));
+/** 开始过的阶段，做完的、重开的都算。 */
+export const begunStages = (rows: readonly StageRow[]) => new Set(rows.filter((r) => r.attempt > 0 || !["pending", "gated"].includes(r.state)).map((r) => r.id));
 
 /** 这个人对这件事的步骤有哪些权：自己的事都能改，标了 `fixed` 的阶段要空间的“改流程”。 */
 export function stepRights(app: App, item: Item, userId: string) {
@@ -39,7 +40,7 @@ export function stepRefused(rights: StepRights, op: Op, d?: FlowStage, s?: Stage
   if (kept ? !rights.manage : !rights.own)
     return no(403, kept ? `「${d.name}」是团队定下必须有的一段，只有空间的管理者能${op === "remove" ? "去掉" : "改它的关卡"}` : "只有事项本人能改这件事的步骤");
   if (!d || !s) return null;
-  const started = begun([s]).size > 0, over = ["done", "skipped"].includes(s.state);
+  const started = begunStages([s]).size > 0, over = ["done", "skipped"].includes(s.state);
   if (over && op !== "remove") return no(409, `「${d.name}」已经${s.state === "done" ? "做完" : "跳过"}了，先重开这一段再改`);
   if (op === "remove" && started) return no(409, s.state === "done" || s.state === "stale" ? `「${d.name}」已经做完过，不能去掉，只能重开` : `「${d.name}」已经开始了，不能去掉；不做了可以跳过它`);
   if (op === "gate" && started && s.state !== "stale") return no(409, `「${d.name}」已经开始了，关卡管不到它`);
@@ -55,7 +56,7 @@ function checkCarrier(d: FlowStage["by"]) {
 
 const isRun = (carrier: FlowStage["by"]) => typeof carrier === "object" && "run" in carrier;
 /** 换承担人：只有运行才用得上的几样（模型、工具、时限、合并推送）不跟着换给别人。 */
-function carriedBy({ ai, escalate, tools, budget, together, confirm, ...s }: FlowStage, to: FlowStage["by"]): FlowStage {
+export function carriedBy({ ai, escalate, tools, budget, together, confirm, ...s }: FlowStage, to: FlowStage["by"]): FlowStage {
   return { ...s, ...(isRun(to) ? { ai, escalate, tools, budget, together, confirm } : {}), by: to };
 }
 
@@ -65,7 +66,7 @@ function carriedBy({ ai, escalate, tools, budget, together, confirm, ...s }: Flo
  */
 export function applyStages(app: App, f: ItemFlow, changes: FlowChanges, actor: FlowActor, note: string, check = true) {
   const id = f.itemId, rows = itemStages(app, id);
-  const next: FlowDefinition = { ...f.definition, stages: stagesFor(changes.stages, tierIdOf(app, id), begun(rows), f.definition.stages) };
+  const next: FlowDefinition = { ...f.definition, stages: stagesFor(changes.stages, tierIdOf(app, id), begunStages(rows), f.definition.stages) };
   if (!check && !next.stages.length) return { gone: [], added: [] };
   const def = check ? parseFlow(JSON.stringify(next), true, f.definition) : next;
   const had = new Set(f.definition.stages.map((s) => s.id)), has = new Set(def.stages.map((s) => s.id));
@@ -101,7 +102,7 @@ export function changeStep(app: App, itemId: string, step: Step, userId: string,
     if (step.op === "add") {
       const { op: _, after, done, gate = "auto", ...rest } = step;
       const added: FlowStage = { id: newId("step-"), ...rest, needs: [after], gate, fixed: false, ...(done ? { done } : {}) };
-      put(withStage(base.stages, added, after, begun(itemStages(app, itemId))), edit({ op: "add", stage: added.id, name: added.name, after }), `${who}在这件事上加了这一段`);
+      put(withStage(base.stages, added, after, begunStages(itemStages(app, itemId))), edit({ op: "add", stage: added.id, name: added.name, after }), `${who}在这件事上加了这一段`);
     } else if (step.op === "remove") {
       put(withoutStage(base.stages, d!.id), edit({ op: "remove", stage: d!.id, name: d!.name }));
       addItemEvent(app, itemId, "stage", `${who}在这件事上去掉了「${d!.name}」`, actor.actor, [], runId);

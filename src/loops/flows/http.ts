@@ -14,6 +14,7 @@ import { isOwner } from "../../kernel/identity/permissions.ts";
 import { flowEditor, flowRefused, requireFlowEdit, requireFlowKeeper } from "./team/access.ts";
 import { agreements, takeBack } from "./team/consent.ts";
 import { copyFlow, flowSource, submitFlow } from "./team/copy.ts";
+import { stageTimes } from "./team/habits.ts";
 import { teamHints, teamTiers } from "./team/hints.ts";
 import { stepSchema } from "./team/step-schema.ts";
 import { carriers, changeStep, stepRefused, stepRights } from "./team/steps.ts";
@@ -158,6 +159,8 @@ export function registerFlowRoutes(server: FastifyInstance, app: App, who: (req:
     return copyFlow(app, (req.params as { id: string }).id, to, who(req), visibleTo(who(req)));
   });
   server.get("/api/flows/:id/source", async (req) => ({ source: await flowSource(app, (req.params as { id: string }).id, visibleTo(who(req))) }));
+  // How long each stage has really taken, and where it got stuck: counted from the reviews kept when flows end.
+  server.get("/api/flows/:id/times", async (req) => stageTimes(app, readFlow(app, (req.params as { id: string }).id, visibleTo(who(req)))));
   server.get("/api/flows/agreed", async (req) => agreements(app, who(req)));
   server.delete("/api/flows/agreed/:flow", async (req) => { takeBack(app, who(req), (req.params as { flow: string }).flow); return agreements(app, who(req)); });
   server.get("/api/items/:id/flow", async (req) => view(app, itemId(req, false), who(req)));
