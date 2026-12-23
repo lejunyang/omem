@@ -1,11 +1,11 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
-import { onBeforeRouteLeave, useRouter } from "vue-router";
+import { onBeforeRouteLeave, useRoute, useRouter } from "vue-router";
 import { del, get, post, put } from "../../../api";
 import { confirmDialog } from "../../../lib/dialog";
 import { handedTo, type FlowFile } from "../lib/flow";
 import { doneOf, pluginOf, readStages, setFlowKey, stagePluginParts, summarySignal, type FlowCheck, type FlowHooks, type PendingCheck, type PluginNames, type StageSummary, type UnavailableCheck, type UnavailableReference } from "../lib/flow-hooks";
-import { editableSpaces, groupFlows } from "../lib/team";
+import { editableSpaces, groupFlows, keepsFlows } from "../lib/team";
 import FlowChecks from "../components/FlowChecks.vue";
 import FlowCopy from "../components/FlowCopy.vue";
 import FlowSource from "../components/FlowSource.vue";
@@ -24,7 +24,7 @@ import { state, toast } from "../../../store";
  */
 /** `yours`: theirs to answer; false for one they submitted that waits for the owner (a plugin's job in it). */
 type Draft = { askId: string; yours?: boolean; conversationId: string | null; createdAt: string; id: string; name: string; description: string; stages: number; replaces: boolean };
-const router = useRouter();
+const route = useRoute(), router = useRouter();
 const drafts = ref<Draft[]>([]);
 /** The YAML of the open flow, shown only when asked for (a new flow written by hand opens with it). */
 const showSource = ref(false);
@@ -169,7 +169,8 @@ watch(raw, () => {
   const request = ++validationSeq, yaml = raw.value;
   validating.value = true;
   timer = setTimeout(async () => {
-    try { const result = await post<Reading>("/api/flows/validate", { yaml }); if (request === validationSeq) { reading.value = result; if (result.ok) shown.value = result; } }
+    // Not theirs to change: only read, which needs no right to edit any.
+    try { const result = editable.value ? await post<Reading>("/api/flows/validate", { yaml }) : await get<Reading>(`/api/flows/${encodeURIComponent(selected.value!)}/reading`); if (request === validationSeq) { reading.value = result; if (result.ok) shown.value = result; } }
     catch (e) { if (request === validationSeq) reading.value = { ok: false, problem: (e as Error).message }; }
     finally { if (request === validationSeq) validating.value = false; }
   }, 350);
@@ -186,10 +187,10 @@ async function askAgain(stage: Step) {
 /** What a definition in the list comes to, in a few words. */
 function summary(f: FlowFile) {
   const stages = f.definition?.stages ?? [];
-  const yours = stages.filter((s) => s.by === "owner").length, asked = stages.filter((s) => s.gate === "confirm" && s.by !== "owner").length;
+  const you = f.definition?.space ? "事项主人" : "你", yours = stages.filter((s) => s.by === "owner").length, asked = stages.filter((s) => s.gate === "confirm" && s.by !== "owner").length;
   // Stages handed to a named person, and starts someone named lets through.
   const handed = stages.filter((s) => !!handedTo(s)).length, gatedBy = stages.filter((s) => typeof s.gate === "object").length;
-  return [`${stages.length} 段`, yours ? `${yours} 段你来做` : "", handed ? `${handed} 段交给指定的人` : "", asked ? `${asked} 段开始前先问你` : "", gatedBy ? `${gatedBy} 段开始前问指定的人` : ""].filter(Boolean).join(" · ");
+  return [`${stages.length} 段`, yours ? `${yours} 段${you}来做` : "", handed ? `${handed} 段交给指定的人` : "", asked ? `${asked} 段开始前先问${you}` : "", gatedBy ? `${gatedBy} 段开始前问指定的人` : ""].filter(Boolean).join(" · ");
 }
 /** The stages a step waits for, said only when it is not simply "the one before". */
 function waits(s: Step, i: number) {
@@ -242,7 +243,14 @@ async function remove() {
   catch (e) { error.value = (e as Error).message; }
   finally { busy.value = false; }
 }
-onMounted(load);
+/** `?flow=`: opened at one flow, from the card that asks to start it. */
+onMounted(async () => {
+  await load();
+  const asked = files.value.find((f) => f.id === route.query.flow);
+  if (asked) await open(asked);
+});
+/** Reading only: someone who may change none sees how each goes, nothing to make one with. */
+const keeper = computed(keepsFlows);
 onBeforeRouteLeave(() => busy.value ? false : canLeave());
 function beforeUnload(e: BeforeUnloadEvent) { if (changed.value) e.preventDefault(); }
 window.addEventListener("beforeunload", beforeUnload);
@@ -258,7 +266,7 @@ onBeforeUnmount(() => { ++validationSeq; ++listSeq; clearTimeout(timer); window.
       <div class="items">
         <Skeleton v-if="loading" :rows="4" />
         <template v-else>
-          <button class="li new" :class="{ on: !editing }" type="button" :disabled="busy" @click="startNew"><Icon name="sparkles" :size="15" />和助理一起建一个流程</button>
+          <button v-if="keeper" class="li new" :class="{ on: !editing }" type="button" :disabled="busy" @click="startNew"><Icon name="sparkles" :size="15" />和助理一起建一个流程</button>
           <template v-if="drafts.length">
             <div class="group">等你确认的草稿</div>
             <div v-for="d in drafts" :key="d.askId" class="li draft">
@@ -292,7 +300,8 @@ onBeforeUnmount(() => { ++validationSeq; ++listSeq; clearTimeout(timer); window.
     </aside>
 
     <main class="detail">
-      <div v-if="!editing" class="start">
+      <p v-if="!editing && !keeper" class="muted start">选一份，看它怎么走。</p>
+      <div v-else-if="!editing" class="start">
         <h2>和助理一起定一个流程</h2>
         <p class="lead">流程是一类事的固定做法：分几段，轮到谁就交给谁，要你拍板的地方停下来等你。讲讲这类事你平时怎么做，助理会问清楚拿不准的地方，起草好发给你确认，你点“启用”才生效。</p>
         <ol class="asks-list">
@@ -372,7 +381,7 @@ onBeforeUnmount(() => { ++validationSeq; ++listSeq; clearTimeout(timer); window.
                     <span v-for="g in pluginNote(s.id)!.gone" :key="g.id" class="gone"><span class="badge warn">插件停用了</span> <span class="mono">{{ g.id }}</span>：{{ g.words }}</span>
                   </div>
                   <button v-if="editable && rawStages.has(s.id)" type="button" class="link tune" :aria-expanded="tuning === s.id" :disabled="busy" @click="tuning = tuning === s.id ? null : s.id">{{ tuning === s.id ? "收起" : "改谁来做、怎么算完、哪几级才有" }}</button>
-                  <FlowStageHooks v-if="tuning === s.id && rawStages.has(s.id)" v-model:raw="raw" :stage="rawStages.get(s.id)!" :hooks="hooks" :names="names" :unavailable="unavailable.filter((u) => u.stage === s.id)" :disabled="busy" :owner-only="ownerOnly" :levels="steps?.levels" :problem="reading?.problem" />
+                  <FlowStageHooks v-if="tuning === s.id && rawStages.has(s.id)" v-model:raw="raw" :stage="rawStages.get(s.id)!" :hooks="hooks" :names="names" :unavailable="unavailable.filter((u) => u.stage === s.id)" :disabled="busy" :owner-only="ownerOnly" :you="shown?.space ? '事项主人' : undefined" :levels="steps?.levels" :problem="reading?.problem" />
                 </div>
               </li>
             </ol>

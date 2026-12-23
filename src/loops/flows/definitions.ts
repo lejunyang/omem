@@ -9,7 +9,7 @@ import YAML from "yaml";
 import { z } from "zod";
 import type { App } from "../../core/app.ts";
 import { commitLibrary } from "../../core/git.ts";
-import { HttpError, stableJson } from "../../core/util.ts";
+import { HttpError, json, stableJson } from "../../core/util.ts";
 import type { Item } from "../../context/items/store.ts";
 import { declaredGroupTools, TOOL_GROUPS } from "../../agents/tool-help.ts";
 import { drivenStage, stageDriver } from "./ports/ledger-ports.ts";
@@ -17,7 +17,7 @@ import { pruneGateGrants } from "./gates.ts";
 import { pluginObjectKind } from "../../kernel/modules/plugins/catalog/objects.ts";
 
 import { createHash } from "node:crypto";
-import { all, one, run } from "../../core/db.ts";
+import { all, one, run, setKv } from "../../core/db.ts";
 import { getSpace } from "../../core/spaces.ts";
 import { tierShape } from "../../kernel/modules/plugins/catalog/tiers.ts";
 import { flowSignals, stageRunners } from "../../kernel/modules/plugins/hooks/process-hooks.ts";
@@ -119,8 +119,9 @@ const plainPerson = (ref: string) => ref === ITEM_OWNER ? "事项主人" : ref =
 /**
  * A stage in the owner's words: who does it, how it starts, what ends it and when it is needed. The definitions page and the confirm card say the same thing.
  * `person`: how a named person reads (loops/flows/people.ts personLabel turns ids into names).
+ * `you`: how the item's owner reads: “你” to whoever starts it on their own items, “事项主人” in a team's flow.
  */
-export function describeStage(s: FlowStage, person: (ref: string) => string = plainPerson) {
+export function describeStage(s: FlowStage, person: (ref: string) => string = plainPerson, you = "你") {
   const fixes = typeof s.by === "object" && "object" in s.by && s.by.object === "fixes";
   const trials = typeof s.by === "object" && "object" in s.by && s.by.object === "trials";
   const object = typeof s.by === "object" && "object" in s.by ? objectWords(s.by.object) : null;
@@ -128,9 +129,9 @@ export function describeStage(s: FlowStage, person: (ref: string) => string = pl
   const doer = byPerson(s), starter = gatePerson(s);
   const who = doer ? person(doer) : "";
   return {
-    carrier: typeof s.by === "object" && "runner" in s.by ? `这个阶段会由插件 ${s.by.runner} 执行：${stageRunners.get(s.by.runner)?.def.describe ?? "运行器已停用"}` : fixes ? "逐条改缺陷，评审通过后重跑" : typeof s.by === "object" && "object" in s.by && s.by.object === "trials" ? "按确认的方向逐个去试" : s.by === "owner" ? "你来做" : doer ? `${who}来做` : s.by === "wait" ? "只等进展" : object ? `跟着${object}走` : `${!run?.agent || run.agent === "assistant" ? "助手来做" : `交给 ${run.agent}`}${run?.skill ? `，用技能 ${run.skill}` : ""}`,
-    gate: starter ? `开始前先问${person(starter)}，${person(starter)}点了才开始` : s.gate === "confirm" ? "开始前先问你" : ordinaryOwnerTurn(s) ? "轮到时记入事项进展" : s.by === "owner" ? "轮到就来找你" : doer ? `轮到就发卡片给${who}` : s.by === "wait" ? "轮到就开始等" : "轮到就自己开始",
-    done: typeof s.done === "object" ? "signal" in s.done ? s.done.signal === "git.pushed" ? `改动推到远端就算做完（${doer ? `${who}或你` : "你"}也可以自己点做完）` : s.done.signal === "git.merged" ? "改动合进目标分支就算做完" : (flowSignals.get(s.done.signal)?.def.describe ?? "等的信号现在没人能判断") + `（${doer ? `${who}或你` : "你"}也可以自己点做完）` : `${objectWords(s.done.object)}到了 ${[s.done.status].flat().map((status) => statusWords(typeof s.done === "object" && "object" in s.done ? s.done.object : "", status)).join(" / ")} 算做完` : s.done === "confirm" ? doer ? `${who}说做完了还要你点头` : "做完要你点头" : s.done ? bare(s.done) : fixes ? "改完并重跑或预算用满就算做完" : trials ? "队列做完或本轮预算用满就算做完" : object ? `${object}完成就算做完` : s.by === "owner" ? "助手核实完成后记下，不用回来点" : doer ? `${who}说做完了就算做完` : "交了结果就算做完",
+    carrier: typeof s.by === "object" && "runner" in s.by ? `这个阶段会由插件 ${s.by.runner} 执行：${stageRunners.get(s.by.runner)?.def.describe ?? "运行器已停用"}` : fixes ? "逐条改缺陷，评审通过后重跑" : typeof s.by === "object" && "object" in s.by && s.by.object === "trials" ? "按确认的方向逐个去试" : s.by === "owner" ? `${you}来做` : doer ? `${who}来做` : s.by === "wait" ? "只等进展" : object ? `跟着${object}走` : `${!run?.agent || run.agent === "assistant" ? "助手来做" : `交给 ${run.agent}`}${run?.skill ? `，用技能 ${run.skill}` : ""}`,
+    gate: starter ? `开始前先问${person(starter)}，${person(starter)}点了才开始` : s.gate === "confirm" ? `开始前先问${you}` : ordinaryOwnerTurn(s) ? "轮到时记入事项进展" : s.by === "owner" ? `轮到就来找${you}` : doer ? `轮到就发卡片给${who}` : s.by === "wait" ? "轮到就开始等" : "轮到就自己开始",
+    done: typeof s.done === "object" ? "signal" in s.done ? s.done.signal === "git.pushed" ? `改动推到远端就算做完（${doer ? `${who}或${you}` : you}也可以自己点做完）` : s.done.signal === "git.merged" ? "改动合进目标分支就算做完" : (flowSignals.get(s.done.signal)?.def.describe ?? "等的信号现在没人能判断") + `（${doer ? `${who}或${you}` : you}也可以自己点做完）` : `${objectWords(s.done.object)}到了 ${[s.done.status].flat().map((status) => statusWords(typeof s.done === "object" && "object" in s.done ? s.done.object : "", status)).join(" / ")} 算做完` : s.done === "confirm" ? doer ? `${who}说做完了还要${you}点头` : `做完要${you}点头` : s.done ? bare(s.done) : fixes ? "改完并重跑或预算用满就算做完" : trials ? "队列做完或本轮预算用满就算做完" : object ? `${object}完成就算做完` : s.by === "owner" ? "助手核实完成后记下，不用回来点" : doer ? `${who}说做完了就算做完` : "交了结果就算做完",
     when: s.when ? `只在需要时做：${bare(s.when)}` : "",
     ai: s.ai || s.escalate ? `${aiWords(s.ai)}${s.escalate ? `；拿不准时最多请${aiWords(s.escalate.to).replace(/^用/, "")}看 ${s.escalate.max} 次` : ""}` : "",
     time: [s.at ? `这一轮 ${s.at} 以后开始` : "", s.window ? `只在 ${s.window.replace("-", "–")} 之间开始` : ""].filter(Boolean).join("；"),
@@ -319,13 +320,21 @@ function replaceRunnerGrant(app: App, id: string, next?: FlowDefinition) {
   if (next) run(app.db, "insert or replace into kv(key,value) values(?,?)", key, runnerGrant(next));
   else run(app.db, "delete from kv where key=?", key);
 }
-export function saveFlow(app: App, raw: string, by: string, confirmedRunner = false) {
+const EDITED = "flow-edited:";
+/** 现在这份内容是谁最后改的。自带的、插件带来的、直接改文件的没有记录，是 null。 */
+export function flowEditedBy(app: App, f: FlowDefinition) {
+  const saved = json<{ by: string; hash: string } | null>(one<{ value: string }>(app.db, "select value from kv where key=?", EDITED + f.id)?.value, null);
+  return saved?.hash === runnerGrant(f) ? saved.by : null;
+}
+/** `author`：谁写的这一版；带插件执行动作的由主人批准后才存，写的人是提交的那位。 */
+export function saveFlow(app: App, raw: string, by: string, confirmedRunner = false, author = by) {
   const f = parseFlowForSave(app, raw);
   if (hasRunner(f) && !(confirmedRunner && by === "owner") && !runnerApproved(app, f)) throw new HttpError(403, "含插件运行器的流程需要本人确认");
   const path = file(app, f.id);
   mkdirSync(join(app.libraryDir, "_flows"), { recursive: true });
   writeFileSync(path, raw.endsWith("\n") ? raw : `${raw}\n`);
   replaceRunnerGrant(app, f.id, hasRunner(f) ? f : undefined);
+  setKv(app.db, EDITED + f.id, JSON.stringify({ by: author, hash: runnerGrant(f) }));
   pruneGateGrants(app, f.id, f.stages);
   commitLibrary(app.libraryDir, `${by}: 保存流程 ${f.id}`);
   return f;
@@ -334,7 +343,7 @@ export function removeFlow(app: App, id: string, by = "user") {
   const path = file(app, id);
   if (!existsSync(path)) throw new HttpError(404, `没有流程 ${id}`);
   unlinkSync(path);
-  run(app.db, "delete from kv where key=?", "flow-checks:" + id);
+  run(app.db, "delete from kv where key in (?,?)", "flow-checks:" + id, EDITED + id);
   replaceRunnerGrant(app, id);
   pruneGateGrants(app, id, []);
   commitLibrary(app.libraryDir, `${by}: 删除流程 ${id}`);

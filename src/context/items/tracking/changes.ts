@@ -12,6 +12,12 @@ type Change = { id: number; at: string; by: { id: string; name: string }; undoab
   | { kind: "source"; before: SourceState | null; after: SourceState }
 );
 
+/** 现在的“定级以后自己开始流程”是谁打开的，没记到是 null。 */
+export function autoFlowOpener(app: App, spaceId: string): string | null {
+  return all<{ actor: string; detail: string }>(app.db, "select actor,detail from audit_events where action='tracking.settings' and target=? order by id desc", spaceId)
+    .find(r => (JSON.parse(r.detail) as { after: Partial<Tracking> }).after.autoFlow)?.actor ?? null;
+}
+
 /**
  * 设置最近的几次修改，从审计里读，新的在前。撤回就是把 `before` 照平常的接口写回去；`undoable` 是现在还和改完时
  * 一样：之后同一处又改过的，写回去会盖掉后来的改动。

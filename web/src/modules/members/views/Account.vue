@@ -6,6 +6,7 @@ import UiSelect from "../../../ui/UiSelect.vue";
 import ReceptionLink from "../components/ReceptionLink.vue";
 import TeamDocuments from "../components/TeamDocuments.vue";
 import MyAssistant from "../components/MyAssistant.vue";
+import FlowConsents from "../../flows/components/FlowConsents.vue";
 import AssistantsSettings from "../../settings/components/AssistantsSettings.vue";
 import AgentAccounts from "../../agent/components/AgentAccounts.vue";
 import SharedQueries from "../../remote/components/SharedQueries.vue";
@@ -474,6 +475,8 @@ onMounted(() => Promise.all([load(), loadManaged(), loadConnections(), loadToken
       <MyCloudLevels />
 
       <MyAssistant />
+
+      <FlowConsents v-if="moduleOn('flows')" />
 
       <MyDecisionPlan v-if="planEditor" />
 

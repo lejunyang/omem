@@ -9,7 +9,7 @@ import { addMember, createUser, personalSpaceId } from "../../../../src/core/use
 import { packPlugin } from "../../../../src/kernel/modules/plugins/pack.ts";
 import { forgetPlugin, loadPlugins, trustPlugin } from "../../../../src/kernel/modules/plugins/registry.ts";
 import { saveTracking } from "../../../../src/context/items/tracking/settings.ts";
-import { listFlows, runnerApproved, saveFlow } from "../../../../src/loops/flows/definitions.ts";
+import { flowEditedBy, listFlows, runnerApproved, saveFlow } from "../../../../src/loops/flows/definitions.ts";
 import { startFlow } from "../../../../src/loops/flows/engine.ts";
 import { stagePlugin } from "../flow-plugin-fixture.ts";
 import { close, team, yaml } from "./team-fixture.ts";
@@ -97,6 +97,8 @@ it("带插件执行动作的，管理者提交以后要实例主人批准才存"
     await expect(answerAsk(t.app, askId, { choice: 0, by: "lead" })).rejects.toThrow();
     await answerAsk(t.app, askId, { choice: 0, by: "owner" });
     expect(runnerApproved(t.app, listFlows(t.app)[0].definition!)).toBe(true);
+    // 主人只是批准，写的人还是提交的小周。
+    expect(flowEditedBy(t.app, listFlows(t.app)[0].definition!)).toBe("lead");
     // 每改一次动作都要再批。
     expect((await put("lead", "ours", job(true), { space: "team" })).json().askId).toEqual(expect.any(String));
   } finally { forgetPlugin("stagekit"); vi.unstubAllEnvs(); }
