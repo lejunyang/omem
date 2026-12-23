@@ -29,8 +29,8 @@ export type AnswerReader = { userId: string; guest?: boolean };
 /** 一个人：omem 用户，或只有飞书 ID 的同事。 */
 export type Person = { userId?: string; openId?: string };
 export type AnswerFacts = {
-  /** 哪里选了模板，靠前的先算。 */
-  picks: { by: string; id: string | undefined }[];
+  /** 哪里选了模板，靠前的先算：`id` 是消息模板，`doc` 是文档模板。 */
+  picks: { by: string; id: string | undefined; doc: string | undefined }[];
   /** 提问的人；没有人提问就不给。 */
   asker?: Person;
   /** 消息发到哪些群。 */
@@ -39,6 +39,8 @@ export type AnswerFacts = {
 };
 export type AnswerStyle = {
   template: Template;
+  /** 写文档时按哪一份；哪里都没选就没有。 */
+  document?: Template;
   /** 第一个是开头按哪种写，其余的各折叠一段。 */
   audiences: Audience[];
   /** 提问的人自己补的要求。 */
@@ -110,21 +112,25 @@ export function chatAudiences(app: App, chats: string[], reader: AnswerReader): 
 
 export function chooseAnswer(app: App, facts: AnswerFacts): AnswerStyle {
   const gone: string[] = [];
-  let template: Template | null = null, by = "默认";
-  for (const pick of facts.picks) {
-    if (!pick.id) continue;
-    template = findAnswer(app, "templates", pick.id);
-    if (template) { by = `${pick.by}选的`; break; }
-    gone.push(`${pick.by}选的消息模板 ${pick.id} 已经不在了`);
-  }
-  template ??= readAnswer(app, "templates", DEFAULT_TEMPLATE);
+  /** 靠前的地方先算；选的那一份已经删掉了就往下一级退。 */
+  const picked = (key: "id" | "doc", label: string) => {
+    for (const pick of facts.picks) {
+      const id = pick[key];
+      if (!id) continue;
+      const found = findAnswer(app, "templates", id);
+      if (found) return { found, by: `${pick.by}选的` };
+      gone.push(`${pick.by}选的${label} ${id} 已经不在了`);
+    }
+  };
+  const message = picked("id", "消息模板"), doc = picked("doc", "文档模板");
+  const template = message?.found ?? readAnswer(app, "templates", DEFAULT_TEMPLATE), by = message?.by ?? "默认";
   const asked = facts.asker ?? (facts.chats.length ? undefined : { userId: facts.reader.userId });
   const one = asked && forAsker(app, facts, asked, listAnswers(app, "audiences"));
   const { audiences, why } = one ? { audiences: [one.audience], why: one.why } : chatAudiences(app, facts.chats, facts.reader);
   const [first, ...rest] = audiences.map(a => a.name);
   return {
-    template, audiences, ...(one?.extra ? { extra: one.extra } : {}),
-    why: [`回答方式：按“${template.name}”写（${by}），给${first}看（${why}）${rest.length ? `，另给${rest.join("、")}折叠` : ""}`, ...gone].join("；"),
+    template, ...(doc ? { document: doc.found } : {}), audiences, ...(one?.extra ? { extra: one.extra } : {}),
+    why: [`回答方式：按“${template.name}”写（${by}），给${first}看（${why}）${rest.length ? `，另给${rest.join("、")}折叠` : ""}`, ...(doc ? [`写文档按“${doc.found.name}”（${doc.by}）`] : []), ...gone].join("；"),
   };
 }
 

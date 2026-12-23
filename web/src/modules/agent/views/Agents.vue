@@ -565,6 +565,7 @@ async function takeBack() {
               <AgentAiScope :value="form" :backends="options.backends" :unavailable-backends="options.unavailableBackends" :default-backend="options.defaultBackend" @change="(patch) => { Object.assign(form, patch); dirty = true; }" />
             </div>
             <div v-if="kindOn('answers')" class="field"><span>消息模板</span><TemplateSelect :model-value="form.template" @update:model-value="(v) => ((form.template = v), (dirty = true))" /></div>
+            <div v-if="kindOn('answers')" class="field"><span>文档模板</span><TemplateSelect use="document" :model-value="form.docTemplate" @update:model-value="(v) => ((form.docTemplate = v), (dirty = true))" /></div>
             <div class="grid">
               <div class="field">
                 <span>空间</span>

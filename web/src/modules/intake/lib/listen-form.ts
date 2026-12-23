@@ -15,6 +15,8 @@ export function useListenForm(c: ComputedRef<ListenView | null>, detail: Ref<Lis
     fast: FirstLook;
     /** 消息模板的 id；空字符串是按默认。 */
     template: string;
+    /** 文档模板的 id；空字符串是不指定。 */
+    docTemplate: string;
   };
   type Form = { note: string; chats: string[]; handle: string; skip: string; valid: string; knobs: KnobForm };
   function toForm(v: ListenView): Form {
@@ -31,6 +33,7 @@ export function useListenForm(c: ComputedRef<ListenView | null>, detail: Ref<Lis
         prefilter: k.prefilter === undefined ? "global" : k.prefilter ? "on" : "off",
         fast: { ...(k.firstLook ? { firstLook: true } : {}), ...(k.probes?.length ? { probes: [...k.probes] } : {}), ...(k.firstTo ? { firstTo: k.firstTo } : {}) },
         template: k.template ?? "",
+        docTemplate: k.docTemplate ?? "",
       },
     };
   }
@@ -80,7 +83,7 @@ export function useListenForm(c: ComputedRef<ListenView | null>, detail: Ref<Lis
         if ((f.firstTo ?? null) !== (b.firstTo ?? null)) knobs.firstTo = f.firstTo ?? null;
         continue;
       }
-      knobs[key] = key === "prefilter" ? (now === "global" ? null : now === "on") : key === "template" ? now || null : now;
+      knobs[key] = key === "prefilter" ? (now === "global" ? null : now === "on") : key === "template" || key === "docTemplate" ? now || null : now;
     }
     if (Object.keys(knobs).length) body.knobs = knobs;
     saving.value = true;

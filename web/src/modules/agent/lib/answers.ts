@@ -43,6 +43,9 @@ export function rewrites(body: string): Rewrite[] {
   return out;
 }
 
+/** 一个下拉里能选的：管这一种的；已经选着的那份即使后来改了用途也留着。 */
+export const templatesFor = (templates: Template[], use: Template["for"], selected?: string | null) => templates.filter((t) => t.for === use || t.id === selected);
+
 /** 编辑页上的一份；数字框空着就是不限。 */
 export type AnswerForm = {
   id: string; name: string; description: string; body: string;

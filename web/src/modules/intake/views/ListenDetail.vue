@@ -395,6 +395,7 @@ const outcomeTone = { handled: "ok", quiet: "", screened: "" } as const;
                   <span v-else class="hint">{{ readsOnly ? "不回时，这些群的新消息由每天的跟进读，记成这件事的变化；打开回复后，再设看哪些消息、要不要去查。" : KNOB.reply.hint }}</span>
                 </div>
                 <div v-if="kindOn('answers') && !readsOnly" class="field"><span>消息模板</span><TemplateSelect v-model="form.knobs.template" :spec="c.spec" size="sm" /></div>
+                <div v-if="kindOn('answers') && !readsOnly" class="field"><span>文档模板</span><TemplateSelect v-model="form.knobs.docTemplate" use="document" :spec="c.spec" size="sm" /></div>
               </div>
 
               <template v-if="!readsOnly">
