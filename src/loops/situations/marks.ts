@@ -9,7 +9,7 @@ import { requireSituation } from "./settings.ts";
 import type { SituationInstance } from "./instances.ts";
 
 export const markSituationArgs = z.object({ kind: z.enum(["business", "outcome", "shadow-verdict"]), belongs: z.boolean().optional(), guide: z.string().max(1000).optional(), outcome: z.enum(["answered", "guided", "escalated-resolved", "inconclusive"]).optional(), shadow: z.number().int().positive().optional(), verdict: z.enum(["correct", "wrong", "should-not-answer"]).optional(), evidence: z.string().min(1).max(3000) });
-export type MarkKind = "first-response" | "escalation" | "shadow" | "mode" | "business" | "outcome" | "shadow-verdict" | "owner-relay" | "owner-relay-reset";
+export type MarkKind = "first-response" | "escalation" | "shadow" | "mode" | "business" | "outcome" | "shadow-verdict" | "owner-relay" | "owner-relay-reset" | "handover";
 export function recordSituationMark(app: App, i: SituationInstance, kind: MarkKind, data: Record<string, unknown>, runId: string | null, at = Date.now()) {
   const result = run(app.db, "insert or ignore into situation_marks(instance_id,context_id,kind,at,data,run_id) values(?,?,?,?,?,?)", i.id, i.contextId, kind, new Date(at).toISOString(), JSON.stringify(data), runId);
   return Number(result.lastInsertRowid);

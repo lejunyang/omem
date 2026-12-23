@@ -319,7 +319,7 @@ export async function setupLarkBot(app: App, ref: BotRef, client: any) {
       if (messageClaims(app, { channel: "lark", messageId: m.messageId, entry: "direct", userId: null }).claimedByRule) return false;
     } else if (!guestsAllowed(app, m.chatType)) return false;
     const text = spoken(m);
-    if (!text) return false;
+    if (!text || (!m.fromApp && m.chatType === "group" && await extensions("guestRoundAnswers")[0]?.(app, m.chatId, ruled))) return false;
     const bound = m.chatType === "group" ? chatSettings(app, channel, m.chatId).guestSpec : undefined;
     const event = bound ? undefined : ruleMessage(m);
     const match = event && await (await import("../../../../loops/rules/engine.ts")).selectGuestRule(app, event);
@@ -447,7 +447,7 @@ export async function setupLarkBot(app: App, ref: BotRef, client: any) {
             if (m.heard === null) return;
             personSpoke(m.chatId, m.topicId);
             const { endSituationSignal } = await import("../../../../loops/situations/instances.ts");
-            await endSituationSignal(app, { key, kind: "message", at: new Date(Number(m.createTime) || Date.now()).toISOString(), via: "bot", chat: { id: m.chatId, name: groupName(m.chatId), kind: "group" }, sender: { id: m.senderId, name: m.senderName, kind: who(m) === OWNER ? "owner" : "user" }, message: { id: m.messageId, text: (m.heard ?? m).text, type: m.type ?? "text", mentionsOwner: false, mentionsBot: !!asksBot } });
+            await endSituationSignal(app, { key, kind: "message", at: new Date(Number(m.createTime) || Date.now()).toISOString(), via: "bot", chat: { id: m.chatId, name: groupName(m.chatId), kind: "group" }, sender: { id: m.senderId, name: m.senderName, kind: m.fromApp ? "bot" : who(m) === OWNER ? "owner" : "user" }, message: { id: m.messageId, text: (m.heard ?? m).text, type: m.type ?? "text", mentionsOwner: false, mentionsBot: !!asksBot } });
           },
           groupAnswer: () => groupAnswer(m, who, spoken),
           situationQuestion: async () => {

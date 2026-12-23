@@ -14,6 +14,7 @@ import { contextActive } from "../../kernel/modules/context-state.ts";
 import { playbookOf, readablePlaybookRow, playbookPath } from "./listen-cases.ts";
 import { contextsOfChat, defaultContext, getContext, listContexts, removeContext, requireContext, saveContext, type ListenContext, type ListenKnobs } from "./listen.ts";
 import { escalationsSchema } from "../situations/escalation-schema.ts";
+import { guestFollowSchema } from "../situations/guest/schema.ts";
 import { conditionSchema } from "../rules/types.ts";
 import { HARD_ACTIVE, HARD_PER_DAY, MAX_WINDOW_MINUTES } from "../situations/limits.ts";
 import { VERDICTS } from "./watch-trial.ts";
@@ -57,6 +58,7 @@ const knobsSchema = z
     probes: z.array(z.string().trim().min(1).max(40)).max(8).nullable(),
     firstTo: z.enum(["chat", "dm", "ephemeral"]).nullable(),
     forMember: z.string().trim().min(1).max(80).nullable(),
+    guest: guestFollowSchema.nullable(),
     template: z.string().trim().min(1).max(48).nullable(),
     docTemplate: z.string().trim().min(1).max(48).nullable(),
   })

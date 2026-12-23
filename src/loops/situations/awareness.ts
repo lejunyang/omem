@@ -13,6 +13,7 @@ import { noteOwnerRelayLimit, ownerRelayLimit } from "./marks.ts";
 import { startingSignal } from "./belonging.ts";
 import { mentions, watchOf } from "./watch.ts";
 import { chatName } from "../../kernel/agent/run/run-scope.ts";
+import { guestAnswering } from "./guest/state.ts";
 import { closeDueSituations, deliverSituation, listSituations, touchSituation, type SituationInstance } from "./instances.ts";
 
 import { OWNER_WORDS } from "../../kernel/identity/context-ownership.ts";
@@ -201,7 +202,9 @@ export async function tickSituations(app: App) {
   try {
     await (await import("./escalations.ts")).tickEscalations(app);
     await closeDueSituations(app);
-    const active = listSituations(app, OWNER, { status: "active", limit: 1000 }).filter(i => situationResumable(app, i));
+    await (await import("./guest/stage.ts")).tickGuests(app);
+    // 还在由访客档案答的那些，主助手不出面：别处的进展等成员接手以后再给它。
+    const active = listSituations(app, OWNER, { status: "active", limit: 1000 }).filter(i => situationResumable(app, i) && !guestAnswering(app, i.id));
     const batch = sharedOwnerMoves(app, active.filter(i => !i.closingRun && !getContext(app, i.contextId)?.knobs.forMember));
     // Cap simultaneous model work across instances; no active situations means no message scans.
     for (let k = 0; k < active.length; k += 3) await Promise.all(active.slice(k, k + 3).map(async i => {

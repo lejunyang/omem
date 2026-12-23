@@ -13,6 +13,7 @@ export const situationsModule: ModuleManifest = {
   modelTasks: () => [
     { id: "situation", label: "持续跟进归属", lane: "P1", onNoJudge: "skip" },
     { id: "situation-awareness", label: "持续跟进进展", lane: "P1", onNoJudge: "run" },
+    { id: "situation-recheck", label: "访客答过后有没有新的关键信息", lane: "P1", onNoJudge: "run" },
     { id: "situation-teaching", label: "持续跟进提议", lane: "P1", onNoJudge: "run" },
   ],
   consumers,

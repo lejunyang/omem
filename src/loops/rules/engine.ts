@@ -92,6 +92,7 @@ export async function replyCandidates(app: App, e: RuleEvent, fastRules?: Rule[]
 export async function dispatchRuleEvent(app: App, e: RuleEvent, only?: (r: Rule) => boolean) {
   const on = rulesEnabled();
   if (!on && e.kind !== "message") return;
+  if (on && e.kind === "member-added") await (await import("../situations/guest/stage.ts")).guestMemberJoined(app, e);
   const ended = on && e.kind !== "member-added" ? await (await import("../situations/instances.ts")).endSituationSignal(app, e) : new Set<string>();
   const plan = e.message && checked.get(e.message);
   // 同群已有一回，但没有信号、接手人发言或登记标识唤醒它。本次没有处理机会。

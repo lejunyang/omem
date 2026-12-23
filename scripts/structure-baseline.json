@@ -4,10 +4,12 @@
   "dirs": {
     "test/context/items": 26
   },
-  "files": {},
+  "files": {
+    "src/kernel/agent/session/sessions.ts": 801
+  },
   "owner": {
-    "total": 1145,
-    "outsideIdentity": 1095,
+    "total": 1146,
+    "outsideIdentity": 1096,
     "files": 300
   },
   "channelImports": [
