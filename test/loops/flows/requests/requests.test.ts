@@ -6,9 +6,10 @@ import { getAsk } from "../../../../src/kernel/asks/asks.ts";
 import { sweepStaleAsks } from "../../../../src/kernel/asks/ask-expiry.ts";
 import { saveFlow } from "../../../../src/loops/flows/definitions.ts";
 import { itemFlow, getStage } from "../../../../src/loops/flows/store.ts";
-import { created, reads, signIn, STORY, storyUrl } from "../../../fixtures/demo-delivery.ts";
+import { saveTracking } from "../../../../src/context/items/tracking/settings.ts";
+import { BUILD, created, reads, signIn, STORY, storyUrl } from "../../../fixtures/demo-delivery.ts";
 import { yaml } from "../team/team-fixture.ts";
-import { card, items, pending, propose, setup, submit, teardown, tickets, work } from "./request-fixture.ts";
+import { card, items, pending, propose, setup, submit, teardown, tickets, TIERS, work } from "./request-fixture.ts";
 
 vi.setConfig({ testTimeout: 120_000, hookTimeout: 120_000 });
 let app: App;
@@ -184,6 +185,21 @@ it("在卡上改了级别，按新级别要建的单重发一张，原来的不�
   expect(items(app)).toMatchObject([{ title: "先记着", tier: "none" }]);
   expect(created(app)).toEqual([]);
   expect(one(app.db, "select tier_by from items")).toEqual({ tier_by: "person:wang" });
+});
+
+it("发卡以后级别清单又加了一张单：他没看过的不建，按现在的重发", async () => {
+  signIn(app, "wang");
+  await propose(app, "wang", { tier: "normal", owner: "小王" });
+  const ask = card(app);
+  expect(ask.question).toContain("建 1 张单");
+  saveTracking(app, "team", "owner", { tiers: TIERS.map((t) => t.id === "normal" ? { ...t, create: [STORY, BUILD] } : t) });
+  await submit(app, ask, { title: "改过的标题" });
+  expect(items(app)).toEqual([]);
+  const again = card(app);
+  expect(again.question).toContain("建 2 张单");
+  await submit(app, again);
+  expect(items(app)).toMatchObject([{ title: "改过的标题" }]);
+  expect(tickets(app).map((x) => x.kind)).toEqual([BUILD, STORY]);
 });
 
 it("级别拿不准就让助手回问，带上级别再来", async () => {

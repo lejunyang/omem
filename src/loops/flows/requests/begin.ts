@@ -1,4 +1,5 @@
 import type { App } from "../../../core/app.ts";
+import { one } from "../../../core/db.ts";
 import { HttpError, webLink } from "../../../core/util.ts";
 import { addItemEvent, getItem, isClosed } from "../../../context/items/store.ts";
 import { createAsk, registerAskHandler, setAskResult } from "../../../kernel/asks/asks.ts";
@@ -25,7 +26,9 @@ export async function beginFlow(app: App, itemId: string, flowId: string, nods?:
       return { started: false, note };
     }
   }
-  createAsk(app, {
+  // 重启以后重跑、规则又命中一次，都不再发第二张。
+  const asked = one(app.db, "select 1 from asks where status='pending' and user_id=? and context like ? and context like ?", item.userId, `%"handler":"${ASK}"%`, `%"itemId":"${itemId}"%`);
+  if (!asked) createAsk(app, {
     runId: null, conversationId: null, userId: item.userId, allowText: false, options: [{ label: "开始，以后这份流程都自动开始" }, { label: "只这一次" }, { label: "不用" }],
     question: `「${item.title}」归你做，按「${f.name}」开始走流程，可以吗？\n\n${item.detail}\n\n${flowWords(app, f)}\n\n点“不用”，事项照样留着，随时能在事项页上开始。${KEEP}`,
     ui: { head: { title: "有一件事归你做", subtitle: item.title }, links: [{ text: "看这件事", url: webLink(app, `#/items/${encodeURIComponent(itemId)}`) }, { text: `看「${f.name}」怎么走`, url: webLink(app, `#/flows?flow=${encodeURIComponent(flowId)}`) }] },
