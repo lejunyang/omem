@@ -154,6 +154,8 @@ export function seedContributions(app: App, p: LoadedPlugin) {
   if (!p.enabled) return;
   const names = imported(app, p.manifest.id);
   const errors: Record<string, string> = {};
+  // 规则可以选包里自带的模板，存规则时要查得到它。
+  seedAnswers(app, p);
   for (const seed of extensions("taskRuleSeeds")) for (const file of p.manifest.rules) {
     if (Object.hasOwn(names, file)) continue;
     try {
@@ -177,7 +179,6 @@ export function seedContributions(app: App, p: LoadedPlugin) {
   }
   refused.set(p.manifest.id, errors);
   seedFlows(app, p);
-  seedAnswers(app, p);
   for (const [short, s] of Object.entries(p.manifest.mcp)) {
     const name = `${p.manifest.id}-${short}`;
     if (app.config.mcp.servers[name] || (s.command && p.trust !== "trusted" && p.trust !== "builtin")) continue;
