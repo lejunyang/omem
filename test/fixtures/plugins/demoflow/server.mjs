@@ -25,8 +25,8 @@ export default function register(api) {
   const state = (kind, key) => {
     const s = system(), x = s[kind][key];
     if (!x || s.broken?.includes(key)) throw new Error(`${key} 读不出来`);
-    const { stages, people, dueAt, releaseAt, blockers, chats, links } = x;
-    return { title: x.title, status: x.status, link: `https://demo.example.test/${kind}/${key}`, facts: { stages, people, dueAt, releaseAt, blockers, chats, links } };
+    const { fields, stages, people, dueAt, releaseAt, blockers, chats, links } = x;
+    return { title: x.title, status: x.status, fields, link: `https://demo.example.test/${kind}/${key}`, facts: { stages, people, dueAt, releaseAt, blockers, chats, links } };
   };
   const match = (kind) => (url) => (url.startsWith(`https://demo.example.test/${kind}/`) ? url.split("/").at(-1) : null);
 
