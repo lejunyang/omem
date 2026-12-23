@@ -106,6 +106,19 @@ it("撤回第一次改级别，回到没改过的那份清单", async () => {
   expect(tiersOf(app, "team").from).toBe("builtin");
 });
 
+it("设置页看得到能建哪些单、单子上有哪些字段；流程不存在时说清是哪一级", async () => {
+  await installDemo(app);
+  signIn(app, "lead");
+  setStory(app, "S-1", { title: "导出", fields: [{ label: "规模", value: "大" }, { label: "优先级", value: "高" }] });
+  const { id } = (await call("lead", "PUT", "/api/tracking/team/sources", { provider: STORIES, target: "shop", readBy: "lead" })).json();
+  await call("lead", "POST", `/api/tracking/team/sources/${id}/pull`);
+  await pollObjects(app);
+  const { levels } = (await call("lead", "GET", "/api/tracking/team")).json();
+  expect(levels).toMatchObject({ from: "builtin", fields: ["规模", "优先级"], kinds: [{ kind: "demoflow:story", label: "需求单" }, { kind: "demoflow:build", label: "开发单" }, { kind: "demoflow:release", label: "发布单" }] });
+  const failed = await call("lead", "PUT", "/api/tracking/team", { tiers: [level("a"), level("b", { flow: "nope" })] });
+  expect([failed.statusCode, failed.json()]).toEqual([400, { error: "级别「级别 b」选的流程 nope 不存在", tier: "b" }]);
+});
+
 it("只有 tracking.manage 能改清单", async () => {
   const body = { tiers: [level("a"), level("b")] };
   for (const user of ["lin", "viewer"]) expect((await call(user, "PUT", "/api/tracking/team", body)).statusCode).toBe(403);

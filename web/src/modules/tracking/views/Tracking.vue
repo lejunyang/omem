@@ -13,7 +13,7 @@ import UiSelect from "../../../ui/UiSelect.vue";
 import TrackingBoard from "../components/TrackingBoard.vue";
 import TrackingSettings from "../components/TrackingSettings.vue";
 import TrackingTable from "../components/TrackingTable.vue";
-import { filterRows, ownerOptions, type Filter, type Overview } from "../lib/overview";
+import { filterRows, ownerOptions, tierOptions, type Filter, type Overview } from "../lib/overview";
 
 /**
  * 一个团队空间的团队跟踪（docs/v2/loops/team-tracking.md 第 10 节）：外部系统里的单子现在到哪，按团队分的列看；
@@ -54,7 +54,7 @@ type View = "board" | "table";
 const view = ref<View>((() => { try { return localStorage.getItem(VIEW_KEY) === "table" ? "table" : "board"; } catch { return "board"; } })());
 watch(view, v => { try { localStorage.setItem(VIEW_KEY, v); } catch { /* private mode */ } });
 
-const none = (): Filter => ({ column: "", owner: "any", unreadable: false, q: "" });
+const none = (): Filter => ({ column: "", owner: "any", tier: "", unreadable: false, q: "" });
 const filter = ref(none());
 const rows = computed(() => data.value?.rows ?? []);
 const shown = computed(() => filterRows(rows.value, filter.value));
@@ -99,6 +99,7 @@ const columns = computed(() => (data.value?.columns ?? []).filter(c => !filter.v
           <label class="search"><Icon name="search" :size="14" /><input v-model="filter.q" type="search" placeholder="搜标题或单号" aria-label="搜标题或单号" /></label>
           <UiSelect v-model="filter.column" size="sm" width="140px" aria-label="哪一列" :options="[{ value: '', label: '全部列' }, ...data.columns.map(c => ({ value: c.key, label: c.name }))]" />
           <UiSelect v-model="filter.owner" size="sm" width="160px" aria-label="谁负责" :options="[{ value: 'any', label: '全部负责人' }, ...ownerOptions(rows)]" />
+          <UiSelect v-model="filter.tier" size="sm" width="140px" aria-label="哪一级" :options="tierOptions(rows, data.tiers)" />
           <UiCheckbox v-if="lost || filter.unreadable" v-model="filter.unreadable" size="sm">只看读不到的（{{ lost }}）</UiCheckbox>
           <span class="spacer" />
           <UiSegmented v-model="view" size="sm" aria-label="怎么看" :options="[{ value: 'board', label: '看板' }, { value: 'table', label: '表格' }]" />
