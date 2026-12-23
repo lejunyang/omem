@@ -201,7 +201,7 @@ it("全开时六个模块的登记与各自单独测试记下的一致，关掉�
     const slice = (from: string, to: string) => on.pull.slice(on.pull.indexOf(from), on.pull.indexOf(to) + 1);
     expect(slice("runs", "messages")).toEqual(["runs", "cards", "learn_goals", "card_interactions", "messages"]);
     expect(slice("run_scope", "notifications")).toEqual(["run_scope", "card_reviews", "notifications"]);
-    expect(slice("item_stage_log", "item_changes")).toEqual(["item_stage_log", "study_scopes", "study_directions", "study_trials", "study_findings", "study_pushes", "item_changes"]);
+    expect(slice("item_stage_log", "item_changes")).toEqual(["item_stage_log", "study_scopes", "study_directions", "study_trials", "study_findings", "study_pushes", "item_tickets", "item_changes"]);
     expect(on.pull.slice(on.pull.indexOf("voice_sessions"), on.pull.indexOf("voice_sessions") + 4)).toEqual(["voice_sessions", "designs", "design_revisions", "item_events"]);
     expect(on.pull.slice(on.pull.indexOf("file_variants"), on.pull.indexOf("file_variants") + 4)).toEqual(["file_variants", "replays", "replay_effects", "req_nodes"]);
     expect(new Set(on.pull).size).toBe(on.pull.length);
