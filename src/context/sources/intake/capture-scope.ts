@@ -23,7 +23,7 @@ export async function keepPrivate(app: App, userId: string, id: string) {
 export async function chooseScope(app: App, userId: string, id: string, scope: CaptureScope | null) {
   const s = getSource(app, id);
   if (personalSpaceOwner(app, s.spaceId) !== userId) return;
-  const { captureScope: _, ...meta } = s.meta;
+  const { captureScope: _, scopeBy: __, ...meta } = s.meta;
   const next = scope ? { ...meta, captureScope: scope } : meta;
   run(app.db, "update sources set meta = ? where id = ?", JSON.stringify(next), id);
   if (!scope) return;

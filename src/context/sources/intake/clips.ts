@@ -10,7 +10,7 @@ import { getSpace } from "../../../core/spaces.ts";
 import { hasStoredFile, markStoredFileAdded } from "../../../kernel/db/stored-files.ts";
 import { HttpError, newId, sha256 } from "../../../core/util.ts";
 import { diagnosticMarkdown, diagnosticSchema, diagnosticText, diagnosticUrl } from "./clip-diagnostic.ts";
-import { upsertSource } from "../store.ts";
+import { bringIn } from "../filter/intake.ts";
 
 /**
  * A clip from a client that is not omem itself (the side panel of the browser extension, its 「选择」 page): text with
@@ -38,6 +38,8 @@ export const clipSchema = z.object({
    * remote/demos.ts; it is organized when the demonstration stops).
    */
   turn: z.boolean().default(true),
+  /** 仅私下 for now, without waiting for a plugin that does not answer. */
+  unseen: z.boolean().optional(),
   browser: browserOrigin.optional(),
   diagnostic: diagnosticSchema.optional(),
   images: z
@@ -107,9 +109,10 @@ export async function saveClip(app: App, userId: string, input: ClipInput) {
     const prefix = imageText(input.text, images);
     appendix = "\n\n" + diagnosticMarkdown(diagnostic, MAX_TEXT - prefix.length - 2);
   }
+  const by = { userId, unseen: input.unseen };
   for (const img of images) {
     storeImage(app, img.buf, img.name);
-    img.sourceId = upsertSource(app, {
+    img.sourceId = (await bringIn(app, {
       spaceId: input.space,
       kind: "image",
       uri: `clip/${clip}/${img.key}${img.ext}`,
@@ -117,7 +120,7 @@ export async function saveClip(app: App, userId: string, input: ClipInput) {
       text: `![${img.title}](omem-file:${img.name})`,
       mime: img.ext === ".jpg" ? "image/jpeg" : `image/${img.ext.slice(1)}`,
       meta: { original: img.name, clip: meta ? { ...meta.clip, id: clip } : clip, ...(pageUrl ? { pageUrl } : {}) },
-    }).id;
+    }, by)).id;
     noteBrought(app, img.sourceId, userId);
   }
   const text = imageText(input.text, images) + appendix;
@@ -125,10 +128,10 @@ export async function saveClip(app: App, userId: string, input: ClipInput) {
 
   if (input.mode === "source") {
     const title = clipTitle.trim() || text.trim().split("\n")[0].replace(/^#+\s*/, "").slice(0, 60) || "网页上选中的内容";
-    const note = upsertSource(app, {
+    const note = await bringIn(app, {
       spaceId: input.space, title, text, kind: "note", uri: `clip/${clip}`,
       meta: pageUrl ? { ...meta, pageUrl } : meta,
-    });
+    }, by);
     noteBrought(app, note.id, userId);
     const run = scheduleIngest(app, input.space, [note.id, ...images.map((i) => i.sourceId)]);
     return { mode: "source" as const, sourceId: note.id, imageSources, ingestRun: run?.id ?? null };

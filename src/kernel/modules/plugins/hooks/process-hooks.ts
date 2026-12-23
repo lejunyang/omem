@@ -9,6 +9,7 @@ import type { StageGate, StageRunner, FlowSignal, Notifier, CallContext, ItemPro
 import type { PluginManifest } from "../registry.ts";
 
 import { registerFormats } from "../catalog/formats.ts";
+import { registerMaterials } from "../catalog/materials.ts";
 import { pluginSettings } from "../settings.ts";
 import { pluginSpaces } from "../catalog/spaces.ts";
 import { pluginTierList } from "../catalog/tiers.ts";
@@ -99,6 +100,7 @@ export function registerProcessHooks(manifest: PluginManifest, undo: (() => void
   }
   return {
     ...registerFormats(manifest, version, spaces, context, undo),
+    ...registerMaterials(manifest, undo, lifetime.signal),
     stageGate(def) {
       if (!manifest.permissions.flow?.gate) throw new Error("缺少 permissions.flow.gate");
       if (!def.name?.trim() || !def.describe?.trim() || typeof def.review !== "function") throw new Error("阶段检查声明无效");

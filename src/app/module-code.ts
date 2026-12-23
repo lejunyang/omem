@@ -2,6 +2,8 @@
 // implementations behind what their manifests are asked synchronously (a module's tools/index.ts).
 // Loaded wherever a data directory is opened (core/app.ts) and wherever the tools are (agents/tools.ts),
 // so the manifests themselves can stay thin (src/app/module-list.ts).
+import { bringIn, bringInNow, bringLine, dropFile, keptMarks } from "../context/sources/filter/intake.ts";
+import { fileSource } from "../context/sources/filter/share.ts";
 import "./context-code.ts";
 import "./first-look.ts";
 import { extend } from "../kernel/modules/extension-points.ts";
@@ -99,6 +101,7 @@ extend("situations", "ingestChatWatch", situationReason);
 extend("sources", "ingestLinked", restoreReading);
 extend("sources", "documentCopy", findDocumentCopy);
 extend("sources", "captureScopes", { keepPrivate, chooseScope });
+extend("sources", "materialIntake", { bringIn, bringInNow, bringLine, dropFile, keptMarks, file: fileSource });
 extend("sources", "groupUserCount", groupUserCount);
 extend("sources", "chatPeople", chatPeople);
 extend("sources", "decisionPlan", {

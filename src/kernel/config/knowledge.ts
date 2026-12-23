@@ -1,3 +1,4 @@
+import { materialsConfig } from "./materials.ts";
 import { z } from "zod";
 
 // Search API providers receive query text and the passages being indexed or ranked.
@@ -108,6 +109,8 @@ export const knowledgeFields = {
     /** Members' Feishu documents are filed into the team spaces they may capture into (sources/member-homing.ts); each member can turn their own off. */
     members: z.boolean().default(true),
   }).default({ autoMove: true, nightly: 60, members: true }),
+  /** Plugins that look at material on its way in, and passwords and keys (src/kernel/identity/capture/screen.ts). */
+  materials: materialsConfig,
   /** Memory quality: write-time checks, cross-model review, side-by-side comparison. */
   wiki: z.object({
     /**

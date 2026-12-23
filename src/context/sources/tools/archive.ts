@@ -8,6 +8,7 @@ import { findSpace } from "../../../core/spaces.ts";
 import { userName, scopeFor } from "../../../core/users.ts";
 import { can } from "../../../kernel/identity/permissions.ts";
 import { staysPut, sourceRoute, prepareArchive, moveSource, ARCHIVE_FIELDS, archiveRuleSchema } from "../intake/archive.ts";
+import { fileSource } from "../filter/share.ts";
 import { run } from "../../../core/db.ts";
 import { archiveEvidence } from "../intake/homing.ts";
 import type { ToolContext } from "../../../kernel/tools/context.ts";
@@ -71,16 +72,17 @@ export function registerArchiveTools() {
       // Filed, a member's document is the team's to read; one whose member asked for it keeps Feishu's own permission as its property.
       const byAccess = !kept && !!member && homing.memberHomingByAccess(ctx.app, member);
       const detail = kept ? by : { ...(archiveEvidence(ctx.app, s.id, { userId: ctx.userId, scope: ctx.spaces }) as Record<string, unknown>), ...(member ? { member } : {}), ...(byAccess ? { byAccess: true } : {}), ...by };
-      moveSource(ctx.app, s.id, target, a.reason, kept ? "fallback" : "ai", undefined, a.hash, detail);
-      if (!kept && member) homing.markFiled(ctx.app, s.id, member, byAccess);
-      if (unjudged) run(ctx.app.db, "update source_routes set reason = ? where source_id = ?", a.reason + unjudged, s.id);
+      // What is there now: the source, or a processed copy of it (sources/filter/share.ts).
+      const filed = kept ? moveSource(ctx.app, s.id, target, a.reason, "fallback", undefined, a.hash, detail) : await fileSource(ctx.app, s.id, target, a.reason, "ai", undefined, a.hash, detail);
+      if (!kept && member) homing.markFiled(ctx.app, filed.id, member, byAccess);
+      if (unjudged) run(ctx.app.db, "update source_routes set reason = ? where source_id = ?", a.reason + unjudged, filed.id);
       if (kept) {
         const verdict = a.verdict === "unsure" || (candidates.length && a.verdict !== "personal") ? "unsure" : "personal";
         run(ctx.app.db, "update source_routes set verdict=?, suggested=? where source_id=?", verdict, JSON.stringify(candidates), s.id);
         return verdict === "unsure" ? `留在 ${s.spaceId}，记为“判断不了”，本人会在归档规则页看到${candidates.length ? `（可能的空间：${candidates.join("、")}）` : ""}。${then}` : `留在 ${s.spaceId}；有新旁证时会再判断。${then}`;
       }
-      if (reading) await (await import("../intake/ingest-homing.ts")).judgedAway(ctx.app, ctx.runId, s.id, s.spaceId, a.reason);
-      return `已归档到 ${target}；材料 ID ${s.id} 保持不变。${byAccess ? "按这位成员的设置，只有在飞书里能看这篇的人读得到全文。" : ""}${reading ? `这次不再为它写记忆、事项、整理结果、画像或页面：${target} 的整理会读它，你写的依据会带过去。` : ""}`;
+      if (reading) await (await import("../intake/ingest-homing.ts")).judgedAway(ctx.app, ctx.runId, s.id, s.spaceId, a.reason, filed.id);
+      return `已归档到 ${target}；${filed.id === s.id ? `材料 ID ${s.id} 保持不变` : `那边是处理过的副本 ${filed.id}，原文留在 ${s.spaceId}`}。${byAccess ? "按这位成员的设置，只有在飞书里能看这篇的人读得到全文。" : ""}${reading ? `这次不再为它写记忆、事项、整理结果、画像或页面：${target} 的整理会读它，你写的依据会带过去。` : ""}`;
     },
   });
 

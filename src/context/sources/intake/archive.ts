@@ -214,7 +214,7 @@ export const MEMBER_PENDING = "成员的文档：判断是不是团队的资料"
 function chatJudgement(app: App, chatId: string, except?: string) {
   return one<{ mode: Route["mode"]; reason: string; space_id: string }>(app.db,
     `select r.mode, r.reason, s.space_id from sources s join source_routes r on r.source_id = s.id
-      where json_extract(s.meta, '$.chatId') = ? and s.id != ? and s.deleted_at is null and r.pending = 0
+      where json_extract(s.meta, '$.chatId') = ? and s.id != ? and s.deleted_at is null and r.pending = 0 and r.copy_of is null
         and (r.mode in ('ai','manual') or (r.mode = 'fallback' and r.decision_hash is not null and r.reason not in (?, ?)))
       order by r.mode = 'fallback', s.updated_at desc limit 1`, chatId, except ?? "", MINE_REASON, PRIVATE_CHAT_REASON);
 }
@@ -369,8 +369,8 @@ export function compactArchiveQueue(app: App) {
   return cancelled;
 }
 
-/** Keep IDs, chunk IDs, embeddings, message positions and citations stable. */
-export function moveSource(app: App, id: string, target: string, reason: string, mode: Route["mode"] = "manual", ruleId?: string, expectedHash?: string, detail?: Record<string, unknown>) {
+/** Whether it may go there: what `moveSource` asks, and making a processed copy of it there instead (sources/filter/share.ts). */
+export function movable(app: App, id: string, target: string, expectedHash?: string) {
   const s = getSource(app, id);
   if (s.deletedAt) throw new HttpError(409, "材料已删除");
   if (expectedHash && s.hash !== expectedHash) throw new HttpError(409, "材料已更新，请重新预览");
@@ -381,6 +381,11 @@ export function moveSource(app: App, id: string, target: string, reason: string,
   const there = one<{ id: string; deleted_at: string | null }>(app.db, "select id, deleted_at from sources where space_id=? and uri=? and id!=?", target, s.uri, id);
   if (there && !there.deleted_at) throw new HttpError(409, "目标空间已有同地址材料，请先处理重复材料");
   if (there) purgeSource(app, there.id);
+  return s;
+}
+/** Keep IDs, chunk IDs, embeddings, message positions and citations stable. */
+export function moveSource(app: App, id: string, target: string, reason: string, mode: Route["mode"] = "manual", ruleId?: string, expectedHash?: string, detail?: Record<string, unknown>) {
+  const s = movable(app, id, target, expectedHash);
   tx(app.db, () => {
     run(app.db, "insert or ignore into source_locations(origin_space,uri,source_id) values(?,?,?)", s.spaceId, s.uri, id);
     run(app.db, "update sources set space_id=? where id=?", target, id);
@@ -406,16 +411,19 @@ export function previewArchive(app: App, spaceId: string, limit = 100, offset = 
     return { id, title: s.title, hash: s.hash, from: s.spaceId, target: pinned ? s.spaceId : r?.target ?? s.spaceId, ruleId: pinned ? undefined : r?.id, ruleVersion: pinned || !r ? undefined : sha256(JSON.stringify(r)), reason: pinned ? "已手动指定或绑定" : r ? `归档规则：${r.name}` : "未命中规则，保留当前空间", conflict: !!r && !!one(app.db, "select 1 from sources where space_id=? and uri=? and id!=?", r.target, s.uri, id) };
   });
 }
-export function applyArchivePreview(app: App, spaceId: string, entries: { id: string; hash: string; ruleId: string; ruleVersion: string; target: string }[]) {
-  return entries.map(e => {
+export async function applyArchivePreview(app: App, spaceId: string, entries: { id: string; hash: string; ruleId: string; ruleVersion: string; target: string }[]) {
+  const { fileSource } = await import("../filter/share.ts");
+  const out: { id: string; ok: boolean; error?: string }[] = [];
+  for (const e of entries) {
     try {
       const s = getSource(app, e.id);
       if (s.spaceId !== spaceId) throw new HttpError(409, "材料空间已变化");
       if (["manual", "binding"].includes(sourceRoute(app, e.id)?.mode ?? "") || (typeof s.meta.chatId === "string" && !!chatBinding(app, archiveChannel(s) ?? "", s.meta.chatId))) throw new HttpError(409, "材料已指定归属");
       const r = matchedRule(app, { ...s, text: sourceText(app, e.id) });
       if (!r || r.id !== e.ruleId || r.target !== e.target || sha256(JSON.stringify(r)) !== e.ruleVersion) throw new HttpError(409, "规则已变化，请重新预览");
-      moveSource(app, e.id, r.target, `归档规则：${r.name}`, "rule", r.id, e.hash);
-      return { id: e.id, ok: true };
-    } catch (err) { return { id: e.id, ok: false, error: (err as Error).message }; }
-  });
+      await fileSource(app, e.id, r.target, `归档规则：${r.name}`, "rule", r.id, e.hash);
+      out.push({ id: e.id, ok: true });
+    } catch (err) { out.push({ id: e.id, ok: false, error: (err as Error).message }); }
+  }
+  return out;
 }

@@ -3,7 +3,7 @@ import { ref } from "vue";
 import { useClipSend, type SendMode } from "./use-clip-send.ts";
 import type { OmemContext } from "../use-omem.ts";
 import type { DemoContext } from "../use-demo.ts";
-import type { ClipRequest, ClipResponse } from "../../shared/omem-client.ts";
+import { OmemError, type ClipRequest, type ClipResponse } from "../../shared/omem-client.ts";
 
 vi.mock("vue", async (original) => ({
   ...await original<typeof import("vue")>(),
@@ -49,6 +49,20 @@ describe("剪藏发送的页面地址", () => {
       expect(sent.browser).toEqual({ ...browser, url: "https://example.test/current?api_key=%5BREDACTED%5D&view=list" });
       expect(browser.url).toContain("fixture-key");
     } else expect(sent.browser).toBeUndefined();
+  });
+
+  it("处理插件没有响应：可以不等，同一份内容先存成仅私下", async () => {
+    const h = harness("source");
+    h.request.mockRejectedValueOnce(new OmemError("处理插件“薪酬信息”没有响应，这一份先不收", 503));
+    await h.send("source", async () => ({ mode: "source", title: "内容", text: "原文", pageUrl: "", images: [] }));
+    const failed = h.state.value;
+    if (failed?.phase !== "error" || !failed.keepUnseen) throw new Error("该给一个先存下来的办法");
+    failed.keepUnseen();
+    await vi.waitFor(() => expect(h.state.value?.phase).toBe("done"));
+    expect(h.request.mock.calls.map(([clip]) => [clip.text, clip.unseen])).toEqual([["原文", undefined], ["原文", true]]);
+    h.request.mockRejectedValueOnce(new OmemError("没有写权限", 403));
+    await h.send("source", async () => ({ mode: "source", title: "内容", text: "原文", pageUrl: "", images: [] }));
+    expect(h.state.value).toEqual({ phase: "error", mode: "source", message: "没有写权限" });
   });
 
   it("安全地址按原样发送，空来源保持为空", async () => {

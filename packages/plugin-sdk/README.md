@@ -202,6 +202,29 @@ api.object({ ...ticket, create: {
 
 `path` 是文件在 omem 机器上的位置，给能读图片的 Agent。Figma 的 `figma_render` 是完整例子。
 
+## 处理材料
+
+`MaterialFilter`、`MaterialBatch`、`MaterialVerdict` 是 `api.materialFilter` 的类型，从 `@omem-ai/plugin-sdk/server` 引入。材料存下来之前、移到团队空间之前交给 `check(ctx, batch)`，每条还一个结果。
+
+```ts
+import type { MaterialFilter } from "@omem-ai/plugin-sdk/server";
+
+const payroll: MaterialFilter = {
+  id: "payroll", label: "薪酬信息",
+  kinds: ["chat", "doc"], moments: ["share"], can: ["redact"],
+  check: (_ctx, batch) => batch.items.map((it) => ({
+    id: it.id,
+    redact: [...it.text.matchAll(/月薪\s*(\d+)/g)].map((m) => ({ start: m.index + m[0].length - m[1].length, end: m.index + m[0].length, label: "薪资" })),
+  })),
+};
+```
+
+- `start`、`end` 是 JavaScript 字符串下标。不能越界、不能重叠；打成什么样由 omem 写。
+- 条数和 `id` 要和给的对得上，用到的结果都要在 `can` 和清单的 `permissions.material` 里。不对的话整批作废。
+- 每批最多 5 秒。`reason` 会给材料的主人看，不要把内容写进去。
+
+规则、失败时怎么办和设置见仓库的 `docs/v2/plugins.md`“处理材料”，例子是 `examples/plugins/guardkit`。
+
 ## 需求级别清单
 
 `api.requestTiers({ id, label, tiers, classify? })` 声明这个团队的需求分几级（两到六级）。类型 `RequestTiers / RequestTier / TierRequest` 从主入口导出，字段见 docs/v2/plugins.md 的“需求分几级”。

@@ -316,6 +316,8 @@ export const ROUTE_RULES: Record<string, RouteRule> = {
   "POST /api/my/skills/:name/share": "self",
   "PUT /api/plugins/:id/settings": "self",
   "PUT /api/plugins/:id/telemetry": "owner",
+  "PUT /api/materials/filters/:key": "owner",
+  "PUT /api/materials/order": "owner",
   "POST /api/plugins/telemetry/reload": "owner",
   "PUT /api/plugins/:id/icon": cap("settings.ai.edit"),
   "GET /api/agents": cap("agents.view"),
