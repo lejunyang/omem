@@ -9,7 +9,7 @@ import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { configSchema, defaultWorkHours, loadConfig, saveConfig, workHoursSchema } from "../../../src/core/config.ts";
-import { workedMs, breakdown, calendarDays } from "../../../src/kernel/runs/work-hours.ts";
+import { workedMs, breakdown, calendarDays, workdayHour, workdaysSince } from "../../../src/kernel/runs/work-hours.ts";
 import { sourceKey, parseHolidays, refreshHolidays, holidayStatus, holidayConnection } from "../../../src/kernel/runs/holidays.ts";
 import { run } from "../../../src/core/db.ts";
 import { testApp } from "../../helpers.ts";
@@ -193,4 +193,20 @@ describe("工作时间设置与计算", () => {
     expect(workedMs(app, "natural", 0, 0)).toBe(0);
     expect(workedMs(app, "natural", "2026-12-31T23:00:00+08:00", "2027-01-01T01:00:00+08:00")).toBe(2 * hour);
   });
+});
+
+it("按默认口径数工作日：当天不算，周末和假日跳过，调休的周末算；当天的钟点按口径的时区", () => {
+  const app = fixture(), c = app.config.workHours.calendars[0];
+  // 2026-12-10 是周四。
+  expect(workdaysSince(app, "2026-12-10T01:00:00+08:00", "2026-12-10T23:00:00+08:00")).toBe(0);
+  expect(workdaysSince(app, "2026-12-10T23:00:00+08:00", "2026-12-14T09:00:00+08:00")).toBe(2);
+  expect(workdayHour(app, new Date("2026-12-10T10:30:00+08:00"))).toBe(10);
+  expect(workdayHour(app, new Date("2026-12-12T10:30:00+08:00"))).toBeNull();
+  c.holidays.add = ["2026-12-14"];
+  c.holidays.remove = ["2026-12-12"];
+  expect(workdaysSince(app, "2026-12-10T23:00:00+08:00", "2026-12-14T09:00:00+08:00")).toBe(2);
+  expect(workdayHour(app, new Date("2026-12-14T10:30:00+08:00"))).toBeNull();
+  expect(workdayHour(app, new Date("2026-12-12T10:30:00+08:00"))).toBe(10);
+  c.timeZone = "America/New_York";
+  expect(workdayHour(app, new Date("2026-12-10T10:30:00+08:00"))).toBe(21);
 });

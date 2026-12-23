@@ -31,7 +31,7 @@ export type ReadingStoreChange = { chats: Chat[]; exclude: string[] };
 
 /** 成员采集的会话可能只有群成员记录，本机采集的会话还可以从采集游标认出单聊。 */
 function groupChat(app: App, source: Source, chat: string) {
-  if (isPrivateChat(source) || source.meta.chatKind === "bot") return false;
+  if (isPrivateChat(app, source) || source.meta.chatKind === "bot") return false;
   return storedChannelSemantics("lark")?.capturedGroup(app, chat) ?? knownGroup(app, chat);
 }
 

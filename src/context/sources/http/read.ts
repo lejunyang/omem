@@ -8,6 +8,7 @@ import type { App } from "../../../core/app.ts";
 import { all, one, run } from "../../../core/db.ts";
 import { HttpError } from "../../../core/util.ts";
 import { hiddenSourceIds, sourceReadable } from "../../../kernel/identity/visibility.ts";
+import { hiddenPrivate } from "../../../kernel/identity/visibility/private.ts";
 import { can, spacePredicate } from "../../../kernel/identity/permissions.ts";
 import { readerAccessNow } from "../../../kernel/identity/chat-readers.ts";
 import { canReadConversation, canWrite, scopeFor } from "../../../core/users.ts";
@@ -77,7 +78,9 @@ export function registerSourceReadRoutes(server: FastifyInstance, app: App) {
   // Behind a list mark: which of one material's citations moved, changed or are gone, within the same spaces as the summary.
   server.get("/api/cite-anchors", async (req) => {
     const o = q(z.object({ holder: z.string().min(1).max(500) }), req.query);
-    return { holder: o.holder, cites: holderCiteList(app, o.holder, spacesWithCapability(app, who(req), "sources.view")) };
+    const cites = holderCiteList(app, o.holder, spacesWithCapability(app, who(req), "sources.view"));
+    const hidden = hiddenPrivate(app, who(req), "source", cites.map((c) => c.sourceId));
+    return { holder: o.holder, cites: cites.filter((c) => !hidden.has(c.sourceId)) };
   });
   // Anchors for materials written before anchors existed (docs/v2/context/cite-anchors.md §13): what the last run did; run it (again).
   server.get("/api/cite-anchors/backfill", async () => (await import("../links/cite-backfill.ts")).citeBackfillReport(app));

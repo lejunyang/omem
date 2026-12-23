@@ -178,7 +178,7 @@ async function main() {
     },
     itemProvider(def) {
       items.set(def.id, def);
-      declared.items.push({ id: def.id, label: def.label, statuses: def.statuses, targetHint: def.targetHint, writable: !!def.setStatus });
+      declared.items.push({ id: def.id, label: def.label, statuses: def.statuses, targetHint: def.targetHint, object: def.object, writable: !!def.setStatus });
     },
     deviceProvider(def) {
       if (def.memberCredential !== undefined) throw new Error("只有进程内运行的设备来源可以声明成员凭据");
@@ -193,8 +193,8 @@ async function main() {
       validateObject(def);
       if (objects.has(def.kind)) throw new Error(`对象类型重复注册：${def.kind}`);
       objects.set(def.kind, def);
-      const { match, read, ...metadata } = def;
-      declared.objects.push(metadata);
+      const { match, read, workflow, readMany, ...metadata } = def;
+      declared.objects.push({ ...metadata, workflows: !!workflow, batches: !!readMany });
     },
     hook(def) {
       validateHook(def);
@@ -312,10 +312,14 @@ process.on("message", async (m: Msg) => {
       const parsed = t.schema.safeParse(m.args ?? {});
       if (!parsed.success) throw new Error(parsed.error.issues.map((i) => `${i.path.join(".")}: ${i.message}`).join("; "));
       value = await t.handler(contextOf({ ...m.ctx, call: m.id }, process.env.OMEM_PLUGIN_ID!), parsed.data);
-    } else if (m.t === "object.match" || m.t === "object.read") {
+    } else if (m.t.startsWith("object.")) {
       const def = objects.get(m.kind);
       if (!def) throw new Error(`没有对象类型 ${m.kind}`);
-      value = m.t === "object.match" ? await def.match(m.url) : await def.read(contextOf({ ...m.ctx, call: m.id }, process.env.OMEM_PLUGIN_ID!), m.key);
+      if (m.t === "object.match") value = await def.match(m.url);
+      else {
+        const ctx = contextOf({ ...m.ctx, call: m.id }, process.env.OMEM_PLUGIN_ID!);
+        value = m.t === "object.read" ? await def.read(ctx, m.arg) : m.t === "object.workflow" ? await def.workflow!(ctx, m.arg) : await def.readMany!(ctx, m.arg);
+      }
     } else if (m.t === "hook.accept") {
       const accept = hooks.get(m.name)?.accept;
       if (!accept) throw new Error(`回调 ${m.name} 没有 accept`);

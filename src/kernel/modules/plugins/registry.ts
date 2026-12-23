@@ -356,8 +356,9 @@ function groupTools(p: LoadedPlugin) {
   if (shared) shared.tools = [...new Set([...shared.tools, ...actions])];
   const own = names.filter((n) => !shared || !actions.has(n));
   if (p.source === "builtin") setPluginToolCapabilities(p.tools.filter((t) => own.includes(t.name)));
-  // A data plugin's tool marked `members`: anyone who may use the assistant, as themselves.
-  else setPluginToolCapabilities(p.tools.filter((t) => own.includes(t.name) && t.members).map((t) => ({ ...t, capability: "ask.send" as const })));
+  // A tool marked `members` in a data plugin, or behind an object button: anyone who may use the assistant, as
+  // themselves. An unmarked button's tool stays with the owner (the object-actions group).
+  setPluginToolCapabilities(p.tools.filter((t) => t.members && !(p.source === "builtin" && own.includes(t.name))).map((t) => ({ ...t, capability: "ask.send" as const })));
   const byGroup = new Map<string, string[]>([[p.manifest.id, []]]);
   for (const t of p.tools) if (own.includes(t.name)) {
     const id = t.group ?? p.manifest.id;

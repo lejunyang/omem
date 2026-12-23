@@ -9,6 +9,7 @@ import { defaultSchedule, listSchedules, nextRuns, scheduleLabels, triggerSchedu
 import { asksBackfillConfig, pendingAsks } from "../../context/search/asks/asks-backfill.ts";
 import { HttpError } from "../../core/util.ts";
 import { can, isOwner, runAudience, spacePredicate } from "../../kernel/identity/permissions.ts";
+import { privateFilter } from "../../kernel/identity/visibility/private.ts";
 import { accessibleSpaces } from "../../core/users.ts";
 import { extensions } from "../../kernel/modules/extension-points.ts";
 import type {} from "../../kernel/agent/jobs/periodic.ts";
@@ -50,8 +51,8 @@ export function registerHomeRoutes(server: FastifyInstance, app: App) {
   server.get("/api/home", async req => {
     const userId = who(req);
     const spaces = accessibleSpaces(app, userId);
-    const items = listItems(app, { status: "active", spaceIds: spaces ?? undefined });
-    const within = spacePredicate(spaces);
+    const items = listItems(app, { viewer: userId, status: "active", spaceIds: spaces ?? undefined });
+    const within = spacePredicate(spaces), own = privateFilter(app, userId, "sources");
     return {
       decisions: items.filter((i) => i.kind === "decision"),
       dueSoon: items.filter((i) => (i.dueAt || i.remindAt) && new Date(i.dueAt ?? i.remindAt!).getTime() < Date.now() + 3 * 86400_000),
@@ -59,7 +60,7 @@ export function registerHomeRoutes(server: FastifyInstance, app: App) {
       runs: listRuns(app, { limit: 8, visibleTo: runAudience(app, userId) }).map(shownRun),
       study: extensions("studySummary")[0]?.(app, userId) ?? { total: 0, due: 0, reviewedToday: 0 },
       notifications: listNotifications(app, who(req), 8),
-      recentSources: all(app.db, `select id, space_id spaceId, kind, uri, title, updated_at updatedAt from sources where deleted_at is null and kind not in ('code', 'conversation') and ${within.sql} order by updated_at desc limit 8`, ...within.params),
+      recentSources: all(app.db, `select id, space_id spaceId, kind, uri, title, updated_at updatedAt from sources where deleted_at is null and kind not in ('code', 'conversation') and ${within.sql} and ${own.sql} order by updated_at desc limit 8`, ...within.params, ...own.params),
     };
   });
   server.get("/api/schedules", async req => {

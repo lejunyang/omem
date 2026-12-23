@@ -3,6 +3,7 @@ import { computed, onBeforeUnmount, ref, watch } from "vue";
 import { useRouter } from "vue-router";
 import { del, get, onServerEvent, onServerResync, post, put } from "../../../api";
 import { promptDialog } from "../../../lib/dialog";
+import { delegateBlocked, mayDelegate } from "../../../lib/caps";
 import { refAction } from "../../../lib/refs";
 import { landOn } from "../../coding/lib/landing";
 import { objectStatusWords } from "../../flows/lib/flow";
@@ -30,7 +31,9 @@ const router = useRouter();
 const selecting = ref(false), chosen = ref<Set<string>>(new Set());
 /** The AI backends the coding and review AI can be picked from, loaded with the scope. */
 const backends = ref<{ id: string; name: string }[]>([]);
-const canFix = computed(() => !!data.value?.scope?.allowCode && !!data.value.scope.repos.length);
+/** 交给改 is a delegation in every repository of the scope (lib/caps.ts mayDelegate). */
+const mayFix = computed(() => !!data.value?.scope?.allowCode && !!data.value.scope.repos.length && data.value.scope.repos.every((r) => mayDelegate(r.id)));
+const canFix = computed(() => mayFix.value && !delegateBlocked());
 const fixable = (f: StudyFinding) => !f.fixedAt && !["rejected", "duplicate"].includes(f.state) && !f.queued && !f.fix?.active;
 let seq = 0, epoch = 0, picked = false;
 /** The repositories that could be added to the scope, loaded when the owner opens it. */
@@ -274,6 +277,7 @@ const trialMeta = (t: StudyTrial) => [trialWord(t), t.peer ? `在 ${t.peer} 上`
       <div v-if="tab === 'findings'" class="rows">
         <p v-if="!allFindings.length" class="muted small">还没有发现。一轮试验跑完，小结会把几个试验里的同一个问题归并成一条，列在这里等你看。</p>
         <p v-else-if="!findings.length" class="muted small">发现都改好了。</p>
+        <p v-if="editable && mayFix && delegateBlocked() && findings.some(fixable)" class="muted small">现在不能交给改。{{ delegateBlocked() }}。</p>
         <div v-if="editable && canFix && findings.some(fixable)" class="rows-head small muted">
           <template v-if="!selecting"><span>可以挑几条一起交给改，按顺序一次交办一条</span><button type="button" class="link" @click="selecting = true">挑几条交给改</button></template>
           <template v-else>

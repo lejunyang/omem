@@ -40,6 +40,8 @@ export const knowledgeRoutes: Record<string, RouteRule> = {
   "POST /api/profile-facts/:id/retract": "self",
   "DELETE /api/sources/:id": cap("sources.edit", "src:p.id"),
   "PUT /api/sources/:id/visibility": s("space.manage", "src:p.id"),
+  // “跟着我 / 仅私下” of one's own source, memory, page or item: the handler checks whose space it is (context/shared/range.ts).
+  "PUT /api/range": "self",
   "POST /api/sources/:id/move": AGENTS,
   "POST /api/sources/text": cap("sources.edit", "b.space"),
   "POST /api/sources/url": cap("sources.edit", "b.space"),

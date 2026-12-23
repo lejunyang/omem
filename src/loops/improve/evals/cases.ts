@@ -15,6 +15,7 @@ import { pageAsOf, readPage } from "../../../context/wiki/store.ts";
 import { answerMessageIds, caseQuestions, originalTurn, resolveCaseRun, type CaseRange, type EvalTurn, type Original } from "./turns.ts";
 import { FrozenPack, type FrozenMemory, type FrozenPage, type FrozenSource } from "./frozen.ts";
 import { parseTape, readTape, replayable, sweepTapes, tapeFromEvents, unreplayable, type TapeEntry } from "./tape.ts";
+import { privatelyHeld } from "../../../kernel/identity/visibility/private.ts";
 
 /**
  * The evaluation set's cases (docs/v2/loops/evals.md): a question the owner asked the assistant, kept with
@@ -161,6 +162,8 @@ function freezeSource(app: App, id: string, ranges: [number, number][], role: "c
     app.db, "select id, space_id, kind, uri, title, hash, captured_at, updated_at, deleted_at from sources where id = ?", id);
   if (!row) return `引用的材料 ${id} 已经找不到了，没有冻结到`;
   if (row.deleted_at) return `材料《${row.title || row.uri}》已经移除，没有冻结到`;
+  // A case keeps its own copy, for whoever keeps the evaluation set: nothing 仅私下 goes into one.
+  if (privatelyHeld(app, "source", [id]).size) return `引用的材料 ${id} 设成了仅私下，没有冻结`;
   const body = sourceText(app, id);
   let lines = body.split("\n");
   let hiddenLines: FrozenSource["hiddenLines"];
@@ -213,6 +216,7 @@ function freezePage(app: App, id: string, role: "cited" | "read", asOf: string):
   const [spaceId, ...rest] = id.split("/");
   try {
     const p = readPage(app, spaceId, rest.join("/"));
+    if (p.meta.visibility === "private") return `引用的页面 ${id} 设成了仅私下，没有冻结`;
     const row = one<{ hash: string; updated_at: string }>(app.db, "select hash, updated_at from pages where id = ?", p.id);
     const updatedAt = row?.updated_at ?? p.updatedAt;
     // Rewritten after the question (often from this very conversation): freeze the version it had then.
@@ -325,7 +329,7 @@ function saveCase(app: App, runId: string, input: CollectInput): EvalCase {
   const memories: FrozenMemory[] = [];
   const memIds = [...new Set([...cited.memories, ...read.memories])];
   if (memIds.length)
-    for (const m of all<{ id: string; space_id: string; kind: string; subject: string | null; content: string; created_at: string }>(app.db, "select id, space_id, kind, subject, content, created_at from memories where id in (select value from json_each(?))", JSON.stringify(memIds))) {
+    for (const m of all<{ id: string; space_id: string; kind: string; subject: string | null; content: string; created_at: string }>(app.db, "select id, space_id, kind, subject, content, created_at from memories where visibility <> 'private' and id in (select value from json_each(?))", JSON.stringify(memIds))) {
       if (m.created_at > lastAsOf) continue;
       memories.push({ id: m.id, spaceId: m.space_id, kind: m.kind, subject: m.subject ?? "", content: m.content.replace(/\n（撤回原因：[\s\S]*$/, ""), createdAt: m.created_at, role: cited.memories.has(m.id) ? "cited" : "read" });
     }

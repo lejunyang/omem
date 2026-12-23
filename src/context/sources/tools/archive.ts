@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { def } from "../../../kernel/tools/registry.ts";
-import { HttpError, now } from "../../../core/util.ts";
+import { HttpError } from "../../../core/util.ts";
 import { getRun, setRunOutput } from "../../../kernel/agent/run/runs.ts";
 import { getSource, sourceText } from "../store.ts";
 import { writeSpace } from "../../../kernel/tools/scope.ts";
@@ -48,30 +48,35 @@ export function registerArchiveTools() {
         }
       }
       if (s.hash !== a.hash) throw new HttpError(409, `材料已更新（现在的 hash 是 ${s.hash}），读新增的部分后用新的 hash 再判断`);
-      if (isPrivateChat(s) && target !== s.spaceId) throw new HttpError(400, "这是一对一私聊：不自动归到别的空间，只由本人手动移动。space 填它现在的空间，verdict 填 personal");
+      if (isPrivateChat(ctx.app, s) && target !== s.spaceId) throw new HttpError(400, "这是一对一私聊：不自动归到别的空间，只由本人手动移动。space 填它现在的空间，verdict 填 personal");
       if (!sourceRoute(ctx.app, s.id)?.pending) throw new HttpError(409, "归属已由设置或其他任务确定");
       const p = prepareArchive(ctx.app, { ...s, text: sourceText(ctx.app, s.id), archive: true });
       if (p && p.mode !== "fallback") throw new HttpError(409, "已有设置或规则确定归属，不能覆盖");
       const kept = target === s.spaceId || findSpace(ctx.app, target)?.kind === "personal";
       const candidates = (a.candidates ?? []).filter((id) => findSpace(ctx.app, id) && id !== s.spaceId);
-      // With automatic moves off, a judgement for a business space waits for the owner (src/context/sources/intake/homing.ts).
-      if (!kept && !ctx.app.config.archive.autoMove) {
-        run(ctx.app.db, "update source_routes set pending=0, decision_hash=?, mode='fallback', reason=?, verdict='proposed', suggested=? where source_id=?", a.hash, a.reason, JSON.stringify([target]), s.id);
-        return `已记下建议归到 ${target}；自动移动已关闭，等本人在归档规则页“从个人空间归位”里确认。${reading ? "在那之前它留在这里，照常整理。" : ""}`;
+      // Which run judged it: a 整理 reading it, or the 归属判断 run (sources/homing.ts homingOverview; a restarted 整理 knows what it filed).
+      const by = { judgedIn: reading ? "ingest" : "archive", run: ctx.runId };
+      const then = reading ? "接着照常整理它。" : "";
+      // A member's document goes only once it is ready to (intake/doc-homing.ts).
+      const gate = member && !kept ? await (await import("../intake/doc-homing.ts")).holdMemberDoc(ctx.app, s.id, member, target, a.hash, ctx.runId, by) : null;
+      if (gate && gate.held !== null) return `${gate.held}${then}`;
+      const unjudged = gate && !gate.judged ? "（没做成稿判断）" : "";
+      const askFirst = !!member && !kept && !!homing.homingPrefs(ctx.app, member).teamHomingAsk;
+      // With automatic moves off, or a member who asked to be asked, a judgement for a business space waits (intake/homing.ts, member-moves.ts).
+      if (!kept && (!ctx.app.config.archive.autoMove || askFirst)) {
+        run(ctx.app.db, "update source_routes set pending=0, decision_hash=?, mode='fallback', reason=?, verdict='proposed', suggested=? where source_id=?", a.hash, a.reason + unjudged, JSON.stringify([target]), s.id);
+        const who = askFirst ? `${userName(ctx.app, member!)}设了先问再归，等本人在账号页确认` : "自动移动已关闭，等本人在归档规则页“从个人空间归位”里确认";
+        return `已记下建议归到 ${target}；${who}。${reading ? "在那之前它留在这里，照常整理。" : ""}`;
       }
       // Filed, a member's document is the team's to read; one whose member asked for it keeps Feishu's own permission as its property.
       const byAccess = !kept && !!member && homing.memberHomingByAccess(ctx.app, member);
-      // Which run judged it: a 整理 reading it, or the 归属判断 run (sources/homing.ts homingOverview; a restarted 整理 knows what it filed).
-      const by = { judgedIn: reading ? "ingest" : "archive", run: ctx.runId };
       const detail = kept ? by : { ...(archiveEvidence(ctx.app, s.id, { userId: ctx.userId, scope: ctx.spaces }) as Record<string, unknown>), ...(member ? { member } : {}), ...(byAccess ? { byAccess: true } : {}), ...by };
       moveSource(ctx.app, s.id, target, a.reason, kept ? "fallback" : "ai", undefined, a.hash, detail);
-      if (byAccess) run(ctx.app.db, "update sources set visibility = 'lark-access' where id = ? and visibility = 'space'", s.id);
-      // Who brought it in keeps being counted among those who have seen it.
-      if (!kept && member) run(ctx.app.db, "insert into source_viewers(source_id,user_id,evidence,at) values(?,?,'captured',?) on conflict(source_id,user_id) do nothing", s.id, member, now());
+      if (!kept && member) homing.markFiled(ctx.app, s.id, member, byAccess);
+      if (unjudged) run(ctx.app.db, "update source_routes set reason = ? where source_id = ?", a.reason + unjudged, s.id);
       if (kept) {
         const verdict = a.verdict === "unsure" || (candidates.length && a.verdict !== "personal") ? "unsure" : "personal";
         run(ctx.app.db, "update source_routes set verdict=?, suggested=? where source_id=?", verdict, JSON.stringify(candidates), s.id);
-        const then = reading ? "接着照常整理它。" : "";
         return verdict === "unsure" ? `留在 ${s.spaceId}，记为“判断不了”，本人会在归档规则页看到${candidates.length ? `（可能的空间：${candidates.join("、")}）` : ""}。${then}` : `留在 ${s.spaceId}；有新旁证时会再判断。${then}`;
       }
       if (reading) await (await import("../intake/ingest-homing.ts")).judgedAway(ctx.app, ctx.runId, s.id, s.spaceId, a.reason);

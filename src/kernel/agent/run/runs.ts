@@ -13,12 +13,14 @@ import { all, one, run, tx, withinTx } from "../../../core/db.ts";
 import { HttpError, json, newId, now, localStamp } from "../../../core/util.ts";
 import { scopeFor, userName } from "../../../core/users.ts";
 import { releaseAssignment, runUser } from "../../identity/run-subjects.ts";
+import { isOwner } from "../../identity/permissions.ts";
 export { runUser } from "../../identity/run-subjects.ts";
 import { triggerFor, type RunTrigger } from "../../runs/run-trigger.ts";
 import { offerReviewPublish } from "../../../loops/coding/review/review-sync.ts";
 import { emitOmem, runOutputFacts } from "../../../loops/rules/omem-events.ts";
 import { beginSearchLog, finishSearchLog } from "../../../context/search/search-log.ts";
 import { searchRun } from "../../../context/search/trace.ts";
+import { readingForRun } from "../../identity/visibility/private.ts";
 import { ANSWER_PRIORITY, setDefaultAiPriority } from "../ai/ai-rate-limit.ts";
 import { disabledRunModule, hasDisabledRuns, handlers, type RunContext } from "../../runs/handlers.ts";
 import type { RunKind } from "./run-kinds.ts";
@@ -234,6 +236,9 @@ const personOf = (app: App, row: Pick<Row, "id" | "user_id">) => row.user_id ?? 
 const runningFor = (app: App, userId: string) => all<Pick<Row, "id" | "user_id">>(app.db,
   `select id,user_id from runs where status = 'running' and ${answerSql()} and (user_id = ? or user_id is null)`, userId)
   .filter(row => personOf(app, row) === userId).length;
+/** Coding rounds and branch reviews of one member at a time (`agents.capacity.codePerMember`): their next ones wait, everyone else's go on. The owner has no limit. */
+const codeSlot = `(q.kind != 'code' or exists (select 1 from users u where u.id = q.user_id and u.role = 'owner')
+  or (select count(*) from runs mine where mine.status = 'running' and mine.kind = 'code' and mine.user_id = q.user_id) < ?)`;
 /** Answers this worker runs, by person: like `active`, what decides whether one more may start. */
 const activeBy = new Map<string, number>();
 const classSql = (cls: Cls, t = "") => (cls === "interactive" ? answerSql(t) : cls === "bulk" ? `${t}kind in (${inList(BULK)})` : `not ${answerSql(t)} and ${t}kind not in (${inList(BULK)})`);
@@ -374,6 +379,11 @@ export function queueReason(app: App, r: Run): string | null {
     const user = personOf(app, row), mine = runningFor(app, user), each = app.config.interactiveConcurrency;
     if (mine >= each) return `等${userName(app, user)}自己的对话空位：每人同时最多 ${each} 个，正在运行 ${mine} 个`;
   }
+  if (row.kind === "code" && !isOwner(app, personOf(app, row))) {
+    const user = personOf(app, row), each = app.config.agents.capacity.codePerMember;
+    const mine = one<{ n: number }>(app.db, "select count(*) n from runs where status = 'running' and kind = 'code' and user_id = ?", user)!.n;
+    if (mine >= each) return `等${userName(app, user)}自己的编码空位：成员每人同时最多 ${each} 件，正在进行 ${mine} 件`;
+  }
   const limit = limitOf(app, cls);
   const same = classSql(cls);
   const running = one<{ n: number }>(app.db, `select count(*) n from runs where status = 'running' and ${same}`)!.n;
@@ -422,12 +432,14 @@ function nextRunnable(app: App): Row | undefined {
        and ${boardSlot}
        and (${open.map((c) => `(${classSql(c, "q.")}${backup && c === "background" ? ` and q.kind in (${inList(BACKUP_RUNS)})` : ""})`).join(" or ")})
        and (not ${answerSql("q.")} or q.user_id is null or q.user_id not in (select value from json_each(?)))
+       and ${codeSlot}
        and (q.lane is null or not exists (select 1 from runs r where r.lane = q.lane and r.status = 'running'))
        and (q.lane is null or not exists (select 1 from runs r where r.lane = q.lane and r.status = 'queued'
          and (r.created_at < q.created_at or (r.created_at = q.created_at and r.rowid < q.rowid))))
      order by ${rankSql("q.")}, q.created_at limit 100`,
     now(), now(), app.config.agents.workBoard.concurrency, now(),
     JSON.stringify([...activeBy].filter(([, n]) => n >= app.config.interactiveConcurrency).map(([user]) => user)),
+    app.config.agents.capacity.codePerMember,
   );
   const seenLanes = new Set<string>();
   for (const c of candidates) {
@@ -514,7 +526,7 @@ function kick(app: App) {
     // A run is nobody's message handling: it speaks as the bot its conversation belongs to (tools
     // and channels decide), not as whichever bot's event happened to queue it.
     beginSearchLog(app, { ...r, userId: person });
-    withDefaultChannels(() => searchRun.run(r.id, async () => handler(ctx)))
+    withDefaultChannels(() => searchRun.run(r.id, () => readingForRun(app, r.id, async () => handler(ctx))))
       .finally(() => releaseAssignment(r.id))
       .then((out) => {
         flushRunText(app, r.id);

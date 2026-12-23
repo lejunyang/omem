@@ -22,6 +22,7 @@ import { addRunEvent } from "../../../kernel/agent/run/runs.ts";
 import { executionSchema } from "../../../kernel/agent/execution.ts";
 import { checkProfile } from "../../../kernel/tools/turn.ts";
 import { closedClassOf, closedClassRules } from "../../../kernel/modules/context-classes.ts";
+import { hiddenPrivate } from "../../../kernel/identity/visibility/private.ts";
 
 export function registerSourceOutlineTool() {
   def({
@@ -157,7 +158,8 @@ export function registerAttentionTools() {
       const filter = { ids: a.ids, chat_id: a.chat_id, title_contains: a.title_contains, wiki_path_contains: a.wiki_path_contains, space: a.space ? space(ctx, a.space) : undefined };
       if (!a.ids?.length && !a.chat_id && !a.title_contains && !a.wiki_path_contains) throw new HttpError(400, "给出 under、ids、chat_id、title_contains 或 wiki_path_contains 之一");
       // Not the sources of a subclass that is off (src/kernel/modules/context-classes.ts).
-      const rows = selectSources(ctx.app, filter, ctx.writable ?? ctx.spaces ?? null).filter((r) => !closedClassOf("sources", r));
+      const picked = selectSources(ctx.app, filter, ctx.writable ?? ctx.spaces ?? null), hidden = hiddenPrivate(ctx.app, ctx.userId, "source", picked.map((r) => r.id));
+      const rows = picked.filter((r) => !closedClassOf("sources", r) && !hidden.has(r.id));
       if (!rows.length) return "没有符合条件的材料（或不在本次能改的空间里）。";
       const r = setAttention(ctx.app, rows.map((x) => x.id), a.level, by, { reason: a.reason, runId: ctx.runId });
       if (ctx.runId) addRunEvent(ctx.app, ctx.runId, "status", { text: `${LEVEL_LABELS[a.level]}：${rows.length} 份（${a.reason}）` });

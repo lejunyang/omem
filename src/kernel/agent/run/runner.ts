@@ -30,11 +30,11 @@ import { backendCapabilities, hasHostTools, prefersProtectedCommands, protectedC
 import { revokeToolToken } from "../../../agents/tools.ts";
 import { runSetupFault } from "../../runs/run-setup.ts";
 import { agentRunError, type AgentEvent, type AgentRequest, type AgentResult } from "../types.ts";
-import { OWNER, userName } from "../../../core/users.ts";
+import { OWNER } from "../../../core/users.ts";
 import { DEFAULT_SPEC_TOOLS, type AgentSpec } from "../prompt/specs.ts";
 import { expandTools } from "../../../agents/tool-help.ts";
 import { answerRelay } from "../ai/ai-relay-addr.ts";
-import { accountBlocked, accountFor, isAiMember, memberAccountPlan, MemberOwnerQuotaChanged, selectedMemberAccount, unisolatedReason } from "../accounts/accounts.ts";
+import { accountBlocked, accountFor, isAiMember, memberAccountPlan, MemberOwnerQuotaChanged, selectedMemberAccount } from "../accounts/accounts.ts";
 import { memberAi } from "../accounts/member-ai.ts";
 import { backgroundFallback, backgroundShared, memberOrderCandidates, memberRunOrder, orderRoutineAccounts, QUIET_MEMBER_KINDS, routinePlan, routineUses, selectMemberRunAccount } from "../accounts/member-run-ai.ts";
 import { payerCandidates } from "../accounts/space-payer.ts";
@@ -43,9 +43,8 @@ import { addRunEvent, answeringNow, getRun, ResumeRunAt, runUser, someoneWaits, 
 import type { CodingRecovery } from "../../../loops/coding/code-recovery.ts";
 import { SandboxStartError } from "../host/spawn.ts";
 import type { WorktreeRef } from "../../../loops/coding/branch/worktree-index.ts";
-import { accountOf } from "../sandbox/sandbox.ts";
 import { type LessonSet, ABOUT_CHARS, lessonsOfTask, type ReplayArm } from "./lessons.ts";
-import { planSpaceWork, remoteCompletionUnknown, skipFailedBackend, type Actor, resolveRunProfile, readableSpaces, recordRunAI, accountProfile, recordIsolation, distinctProfiles, isBackendDown, noteBreakdown, quietSet, quietAfterAll, actorScope, failoverProfiles, isRetryableAgentError, noteQuota, handInTools, takeRestart, restartNote } from "./profiles.ts";
+import { planSpaceWork, remoteCompletionUnknown, skipFailedBackend, type Actor, resolveRunProfile, readableSpaces, recordRunAI, accountProfile, recordIsolation, requireIsolation, distinctProfiles, isBackendDown, noteBreakdown, quietSet, quietAfterAll, actorScope, failoverProfiles, isRetryableAgentError, noteQuota, handInTools, takeRestart, restartNote } from "./profiles.ts";
 import { type LarkAccess, turnHeader, prepareRun, taskSkillHints, reportAiUsage } from "./prepare.ts";
 import { injectionBase, taskBlocks } from "./context-inputs.ts";
 import { backendLabel, modelLabel } from "../ai/model-names.ts";
@@ -215,7 +214,7 @@ async function runRoleOnce(app: App, request: RoleRunInput & { spec?: AgentSpec;
     }
   }
   const scope = actorScope(app, actor, input.reviewCheck || input.reviewLead ? "review" : runKind);
-  const runInput = json<{ ai?: Execution; turnContext?: unknown; conversationId?: string; threadId?: string; routine?: boolean; accountUses?: unknown; ownAccountOnly?: boolean; protectedCommandWrite?: boolean }>(row?.input ?? "{}", {});
+  const runInput = json<{ ai?: Execution; turnContext?: unknown; conversationId?: string; threadId?: string; routine?: boolean; sharedLine?: boolean; accountUses?: unknown; ownAccountOnly?: boolean; protectedCommandWrite?: boolean }>(row?.input ?? "{}", {});
   const ownAI = input.ownAI || runKind === "code" || runKind === "review";
   const member = input.role !== "guest" && input.role !== "gatekeeper" && !input.borrow && !input.shadow && !input.replay && isAiMember(app, input.userId) ? input.userId : undefined;
   // Routine work on a member's line (items/member-routine.ts): only the account sources the owner allows for them, in order.
@@ -313,9 +312,11 @@ async function runRoleOnce(app: App, request: RoleRunInput & { spec?: AgentSpec;
   const namedAI = !!(execution || specified || input.profileId || input.model || input.effort);
   const unnamed = !namedAI && !input.resumeSessionId && !input.spec?.agent && !input.spec?.model && !input.spec?.effort;
   const memberOrder = unnamed ? order : undefined;
-  const quiet = runKind && QUIET_MEMBER_KINDS.get(runKind);
-  const shared = member && quiet && unnamed && !input.spec && !input.selectedProfile && (!uses || runInput.routine && uses.includes("shared"))
+  // The look at a shared line (items/member-routine.ts) is the team's: the role's shared backend first, whatever sources its 主人 may use.
+  const quiet = runKind && (runInput.sharedLine ? "order" : QUIET_MEMBER_KINDS.get(runKind));
+  const shared = member && quiet && unnamed && !input.spec && !input.selectedProfile && (!uses || runInput.sharedLine || runInput.routine && uses.includes("shared"))
     ? backgroundShared(app, member, input.profileRole ?? input.role, scope, supports) : undefined;
+  const sources = uses && runInput.sharedLine && shared?.profile ? [...new Set(["shared" as const, ...uses])] : uses;
   const supervising = input.role === "supervisor";
   const fixed = supervising || !!input.boardAccess || !!input.shadow || !!input.fixedAI || execution?.source === "flow" ||
     !!(execution || specified || login) && app.config.agents.routing.pinnedFallback === "never";
@@ -431,7 +432,7 @@ async function runRoleOnce(app: App, request: RoleRunInput & { spec?: AgentSpec;
     if (p.id === shared?.id) return [];
     const low = !meetsFloor(p);
     if (low && !coding?.quotaSwitch) return [];
-    const plan = member ? uses ? routinePlan(app, member, p, uses) : memberAccountPlan(app, member, p) : null;
+    const plan = member ? sources ? routinePlan(app, member, p, sources) : memberAccountPlan(app, member, p) : null;
     const ready = plan ? (plan.kind === "ready" ? plan.profile : null) : accountBlocked(app, input.userId, p) ? null : accountFor(app, input.userId, p);
     if (!ready) return [];
     if (excluded(app, ready)) {
@@ -443,7 +444,7 @@ async function runRoleOnce(app: App, request: RoleRunInput & { spec?: AgentSpec;
     spare.push(ready);
     return [];
   });
-  if (member && uses) spare = orderRoutineAccounts(app, member, uses, primary, candidates, spare);
+  if (member && sources) spare = orderRoutineAccounts(app, member, sources, primary, candidates, spare);
   // Member runs have already chosen the payer. Only the owner's work in a member's space uses space-payer.ts.
   const spaceWork = !member && runKind && !borrowed && !input.shadow && !input.replay && !input.selectedProfile
     ? planSpaceWork(app, input, runKind, namedBeforeChoice) : null;
@@ -629,8 +630,7 @@ async function runRoleOnce(app: App, request: RoleRunInput & { spec?: AgentSpec;
       const send = agentSend(app, "agent", sendTask);
       try {
         recordIsolation(app, input.runId, input.userId, prep.profile, spaceWork);
-        if (input.requireSandbox && input.userId !== OWNER && !prep.isolation.box && !accountOf(prep.profile))
-          throw new HttpError(403, `${userName(app, input.userId)}的这次运行没进沙箱（${unisolatedReason(app, input.userId, prep.profile) ?? "这台机器或这个后端不能隔离成员的运行"}），不能在工作区里改文件`);
+        requireIsolation(app, input, prep.profile, !!prep.isolation.box);
         if (prep.isolation.note) emit({ type: "status", text: prep.isolation.note });
         const task = [input.task, ...taskBlocks(injectionBase(app, prep), { task: input.task, hits: citedHits(app, hits), canRecall: prep.tools.has("recall"),
           suggest: !!base.skillSuggest, replay: !!input.replay, skillHits, ingestItems: input.ingestItems, answer: input.answer })].filter(Boolean).join("\n\n");

@@ -127,8 +127,9 @@ export async function syncChatMembers(app: App, limit = BUDGET.chats) {
     }
     const members = listed.ids.map((id) => userOfOpenId(app, id));
     const host = hostAccount(app).userId;
-    const users = new Set(members.filter((u): u is string => !!u && u !== host && findUser(app, u)?.status === "active"));
     const had = new Set(all<{ user_id: string }>(app.db, "select user_id from lark_chat_members where chat_id = ?", chat_id).map((r) => r.user_id));
+    // Someone disabled stays on the roster they are on (they read nothing), and is not taken in: that asks Feishu as them.
+    const users = new Set(members.filter((u): u is string => !!u && u !== host && (had.has(u) ? findUser(app, u)?.status === "active" : activeUser(findUser(app, u)))));
     const starts = new Map<string, number | null>();
     for (const u of users) if (!had.has(u)) starts.set(u, await historyStart(app, u, chat_id));
     tx(app.db, () => {

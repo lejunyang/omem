@@ -4,6 +4,7 @@ import { z } from "zod";
 import { run } from "../../../../core/db.ts";
 import type { App } from "../../../../core/app.ts";
 import { pluginConnection } from "../../../identity/connections/connections.ts";
+import { toolCredentialContext } from "../../../agent/credentials/credentials.ts";
 import type { StageGate, StageRunner, FlowSignal, Notifier, CallContext, ItemProvider, MetricProvider, EmbedderProvider, Retriever, Reranker, ReviewProvider, ProcessApi, Subscription, CiProvider, DeviceProvider } from "../../../../../packages/plugin-sdk/server.ts";
 import type { PluginManifest } from "../registry.ts";
 
@@ -14,6 +15,8 @@ import { pluginSpaces } from "../catalog/spaces.ts";
 type Entry<T> = {
   spaces: readonly string[];
   plugin: string;
+  /** Platforms the manifest lets it connect to. */
+  connectors?: readonly string[];
   def: T;
   context(app: App, userId: string, spaceId: string, signal: AbortSignal): CallContext;
 };
@@ -67,6 +70,7 @@ export function registerProcessHooks(manifest: PluginManifest, undo: (() => void
     const signal = AbortSignal.any([lifetime.signal, callSignal]);
     return {
       userId, spaceId, signal,
+      ...(manifest.permissions.credential ? { credential: (id: string) => toolCredentialContext(app, userId, `${manifest.id}:${id}`) } : {}),
       async connection(provider) {
         signal.throwIfAborted();
         if (!manifest.connectors.some(c => c.provider === provider)) throw new Error("连接未获授权");
@@ -86,7 +90,7 @@ export function registerProcessHooks(manifest: PluginManifest, undo: (() => void
     if (!/^[a-z][a-z0-9-]{0,47}$/.test(def.id)) throw new Error("插件能力 id 无效");
     const key = manifest.id + ":" + def.id;
     if (map.has(key)) throw new Error("重复注册 " + key);
-    const entry = { plugin: manifest.id, def, spaces, context, settings: (app: App, user: string) => pluginSettings(app, manifest.id, manifest.settings, user), lifetime: lifetime.signal };
+    const entry = { plugin: manifest.id, connectors: manifest.connectors.map(c => c.provider), def, spaces, context, settings: (app: App, user: string) => pluginSettings(app, manifest.id, manifest.settings, user), lifetime: lifetime.signal };
     map.set(key, entry);
     undo.push(() => { map.delete(key); });
   }

@@ -14,7 +14,7 @@ import { addMaterials } from "./materials.ts";
 import { fingerprint, mayPropose, recordChoice } from "../choices.ts";
 import { byHandRunInput, mayRunRoutine, routineRunInput } from "../members/member-routine.ts";
 import { setParent } from "../parent.ts";
-import { isShared, personOn, proposeFocus, setPart } from "../members/people.ts";
+import { isShared, leadsLine, personOn, proposeFocus, setPart } from "../members/people.ts";
 import { clearTentative, isTentative, markTentative, tentativeAmong } from "../tentative.ts";
 import { judgePhase, saveWrapUp } from "../changes/lifecycle.ts";
 import { addItemEvent, getItem, isClosed, upsertItem, type LineNow } from "../store.ts";
@@ -95,9 +95,13 @@ function lineOfRun(app: App, runId: string) {
 /** At most this many steps a day the assistant starts by itself for one person, over all their lines. */
 export const AUTO_NEXT_PER_DAY = 6;
 
-/** Whether the look's steps may start without the owner: its 关注 is on 直接做 (the default), and a member has their own routine. */
+/**
+ * Whether the look's steps may start without the owner: its 关注 is on 直接做 (the default), and a member has their
+ * own routine. A shared line looked at without a 关注 (`listenAssist` is the line itself) has none started for it.
+ */
 function mayStartItself(app: App, runId: string, item: ReturnType<typeof getItem>) {
   const c = (getRun(app, runId).input as { listenAssist?: string }).listenAssist;
+  if (c === item.id) return false;
   const assist = c ? json<{ knobs?: { assist?: string } }>(one<{ settings: string }>(app.db, "select settings from listen_contexts where id = ?", c)?.settings, {}).knobs?.assist : undefined;
   if ((assist ?? "act") !== "act") return false;
   return item.userId === OWNER || mayRunRoutine(app, item.userId);
@@ -275,7 +279,7 @@ function nextTask(app: App, n: NextLite, line: ReturnType<typeof getItem>, actor
 export function decideNext(app: App, id: string, status: "doing" | "declined" | "done", by: string, actor: "user" | "agent" = "user", notice?: NoticeStep) {
   const n = getNext(app, id);
   let line = getItem(app, n.itemId);
-  if (by !== line.userId) throw new HttpError(403, "只有这条线本人能定它的下一步");
+  if (!leadsLine(app, line, by)) throw new HttpError(403, "只有这条线本人能定它的下一步");
   if (status === "doing" && n.status !== "open" && n.status !== "declined") throw new HttpError(409, n.status === "doing" ? "这一步已经在做了" : "这一步已经处理过了");
   if (status === "declined" && n.status !== "open") throw new HttpError(409, "只有还没定的下一步能选不用");
   const at = now();
@@ -285,16 +289,18 @@ export function decideNext(app: App, id: string, status: "doing" | "declined" | 
       if (line.status === "candidate") line = upsertItem(app, line.id, { status: line.kind === "waiting" ? "waiting" : "open", note: "本人让我动手做它的一步，这件事留下了" }, "user");
       if (clearTentative(app, rootOf(app, line.id))) addItemEvent(app, rootOf(app, line.id), "note", "本人定了这条线的一步：它不再是暂定的", "user");
     }
+    // Whoever decides it has it done as themselves; what the assistant starts by itself runs as the 主人.
+    const userId = actor === "user" ? by : line.userId;
     const r = createRun(app, {
-      kind: "agent", spaceId: line.spaceId, lane: `line-next:${line.id}`, userId: line.userId,
+      kind: "agent", spaceId: line.spaceId, lane: `line-next:${line.id}`, userId,
       title: `下一步「${truncate(n.text, 40)}」`,
       input: {
         spec: "assistant", task: nextTask(app, n, line, actor, notice), lineNext: n.id, ...(actor === "agent" ? { lineNextAuto: true } : {}), ...(notice ? { fromNotice: notice } : {}),
         // A member's line runs on the account sources the owner allows for them, in order; what the assistant
         // starts by itself is a routine run, counted against their daily cap (items/member-routine.ts).
-        ...(actor === "agent" ? routineRunInput(app, line.userId) : byHandRunInput(app, line.userId)),
+        ...(actor === "agent" ? routineRunInput(app, userId) : byHandRunInput(app, userId)),
         // Set going from a notice card: it may answer in the chats the notice is about, as drafts the owner confirms first.
-        assistantScope: { spaces: [...new Set([line.spaceId, "personal"])], userId: line.userId, denyTools: notice?.chats?.length ? nextDenied(n.kind).filter((t) => t !== "lark_send" && t !== "lark_card") : nextDenied(n.kind), lark: { chats: notice?.chats ?? [], draft: true } },
+        assistantScope: { spaces: [...new Set([line.spaceId, "personal"])], userId, denyTools: notice?.chats?.length ? nextDenied(n.kind).filter((t) => t !== "lark_send" && t !== "lark_card") : nextDenied(n.kind), lark: { chats: notice?.chats ?? [], draft: true } },
       },
     });
     runId = r.id;
@@ -349,7 +355,7 @@ export async function nextRunDone(app: App, nextId: string, runId: string, answe
     notify(app, { userId: line.userId, title: `「${truncate(line.title, 30)}」：${truncate(input.fromNotice.label || n.text, 30)}，做完了`, body: truncate(answer, 1500), urgency: "normal", need: "result", entity: "item", entityId: line.id, sourceRefs: [], graceDone: true, link: `#/runs/${runId}`, runId });
     return;
   }
-  notify(app, { userId: line.userId, title: `「${truncate(line.title, 30)}」的下一步做完了`, body: `**${n.text}**\n\n${truncate(answer, 1500)}`, urgency: "later", link: `#/work/${line.id}`, runId });
+  notify(app, { userId: runUser(app, runId), title: `「${truncate(line.title, 30)}」的下一步做完了`, body: `**${n.text}**\n\n${truncate(answer, 1500)}`, urgency: "later", link: `#/work/${line.id}`, runId });
 }
 
 // ------------------------------------------------------------------ proposed lines
@@ -443,7 +449,7 @@ export async function proposeLines(app: App, runId: string, input: z.input<typeo
 /** The owner keeps a line the assistant put together: a line like any other from now on. */
 export function keepLine(app: App, id: string, by: string) {
   const line = getItem(app, id);
-  if (by !== line.userId) throw new HttpError(403, "只有这条线本人能留下它");
+  if (!leadsLine(app, line, by)) throw new HttpError(403, "只有这条线本人能留下它");
   if (clearTentative(app, id)) addItemEvent(app, id, "note", "本人留下了这条我归的线", "user");
   app.emit({ type: "changed", entity: "item", id, spaceId: line.spaceId });
   return getItem(app, id);
@@ -456,7 +462,7 @@ export function keepLine(app: App, id: string, by: string) {
  */
 export function dissolveLine(app: App, id: string, by: string) {
   const line = getItem(app, id);
-  if (by !== line.userId) throw new HttpError(403, "只有这条线本人能解散它");
+  if (!leadsLine(app, line, by)) throw new HttpError(403, "只有这条线本人能解散它");
   if (line.kind !== "line" || !isTentative(app, id)) throw new HttpError(409, "只有我自己归的、还没被你留下的线能解散；别的线在它的页面上结束");
   const kids = all<{ id: string }>(app.db, "select id from items where parent_id = ?", id);
   for (const k of kids) setParent(app, k.id, null, "user");

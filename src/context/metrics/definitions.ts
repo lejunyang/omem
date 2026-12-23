@@ -57,7 +57,7 @@ type EntryRow = { id: string; space_id: string; uri: string; title: string; text
 export type Definition = DefinitionHead & { id: string; spaceId: string; path: string; updatedAt: string; keys: string[] };
 
 const entries = (app: App, spaces: string[] | null, limit?: number) =>
-  all<EntryRow>(app.db, `select id, space_id, uri, title, text, updated_at from sources where kind = 'work' and deleted_at is null and uri like 'work/${DEF_DIR}/%'
+  all<EntryRow>(app.db, `select id, space_id, uri, title, text, updated_at from sources where kind = 'work' and deleted_at is null and visibility <> 'private' and uri like 'work/${DEF_DIR}/%'
     ${spaces ? "and space_id in (select value from json_each(?))" : ""} order by uri${limit ? " limit ?" : ""}`, ...(spaces ? [JSON.stringify(spaces)] : []), ...(limit ? [limit] : []))
     .map((r): Definition => {
       const path = r.uri.slice(5);

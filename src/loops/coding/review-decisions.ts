@@ -24,8 +24,9 @@ export function reviewAddress(app: App, code: Run) {
   const ownerId = runUser(app, code.id);
   const spaces = [code.spaceId, ...[code.input.repos, code.input.readSpaces].flatMap(ids => Array.isArray(ids) ? ids : [])]
     .filter((s): s is string => typeof s === "string");
+  const repos = Array.isArray(code.input.repos) && code.input.repos.length ? code.input.repos as string[] : [code.spaceId!];
   const limited = limitedScope(app, code, ownerId);
-  return { runId: code.id, decision: { action: "code.delegate" as const, ownerId, spaces: [...new Set(spaces)], ...(limited && { limited }) } };
+  return { runId: code.id, decision: { action: "code.delegate" as const, ownerId, spaces: [...new Set(spaces)], repos: [...new Set(repos)], ...(limited && { limited }) } };
 }
 
 export function requireCodeUser(app: App, code: Run, participant?: string) {

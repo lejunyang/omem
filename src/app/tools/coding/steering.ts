@@ -6,7 +6,7 @@ import { HttpError, sameJson } from "../../../core/util.ts";
 import { policyScope } from "../../../kernel/agent/prompt/ai-policy.ts";
 import { queueBranchSync, normalizeBranchSync } from "../../../loops/coding/branch/code-round-sync.ts";
 import { getRun, runUser } from "../../../kernel/agent/run/runs.ts";
-import { codeSpace } from "../../../kernel/tools/scope.ts";
+import { delegatedRun } from "../../../kernel/tools/scope.ts";
 import { findThread } from "../../../kernel/agent/session/threads.ts";
 import { syncSchema, roundReviewSchema, checkedBranchSync, roundReviewOf } from "../../../loops/coding/tools/reviews.ts";
 import type { ToolContext } from "../../../kernel/tools/context.ts";
@@ -113,7 +113,7 @@ export function registerCodeSteeringTools() {
       if ((last.input as { branches?: unknown }).branches) throw new HttpError(400, "这是对已有分支的评审，本身不能续轮编码：要按评审意见修改就带 fix（问题编号）或 task，会基于该分支交办");
       const chain = codeChainFor(ctx.app, last) ?? (last.output as { codeChain?: import("../../../loops/coding/tasks/code-chain.ts").CodeChain }).codeChain ?? null;
 
-      for (const id of [last.spaceId!, ...((last.input.repos as string[] | undefined) ?? [])]) codeSpace(ctx, id);
+      delegatedRun(ctx, last);
       if ((chain ? findThread(ctx.app, chain.conversationId)?.userId : runUser(ctx.app, last.id)) !== userId) throw new HttpError(403, "只能继续本人发起的编码交办");
       // Waiting for its design to be confirmed: going on means coding without waiting (designs/work.ts).
       if (last.output.verdict === "awaiting-design") {
@@ -218,7 +218,7 @@ export function registerCodeSteeringTools() {
     }),
     handler: async (ctx, a) => {
       const r = getRun(ctx.app, a.run_id);
-      for (const id of [r.spaceId!, ...((r.input.repos as string[] | undefined) ?? [])]) codeSpace(ctx, id);
+      delegatedRun(ctx, r);
       const { requestSplit } = await import("../../../loops/coding/review/review-chain.ts");
       const userId = beneficiaryFor(ctx);
       const split = await requestSplit(ctx.app, r.id, { note: a.request, revise: true, userId, execution: validateExecution(ctx.app, a.execution, userId, false, policyScope(ctx.app, "req-split")) });
@@ -233,7 +233,7 @@ type ContinueArgs = { run_id: string; task?: string; fix?: number[]; later?: num
 async function fixFindings(ctx: ToolContext, a: ContinueArgs, execution: Execution | undefined, reviewExecution: Execution | undefined) {
     const r = getRun(ctx.app, a.run_id);
     const review = await roundReviewOf(ctx, a);
-    for (const id of [r.spaceId!, ...((r.input.repos as string[] | undefined) ?? [])]) codeSpace(ctx, id);
+    delegatedRun(ctx, r);
     const { setFindingDecision, startFix } = await import("../../../loops/coding/review/review-fix.ts");
     for (const id of a.later ?? []) setFindingDecision(ctx.app, r.id, id, "later", "", ctx.actor);
     for (const w of a.wontfix ?? []) setFindingDecision(ctx.app, r.id, w.id, "wontfix", w.reason, ctx.actor);
@@ -247,7 +247,7 @@ async function fixFindings(ctx: ToolContext, a: ContinueArgs, execution: Executi
 /** The delegation a steering call is about, checked against the caller's spaces and owner. */
 function steerable(ctx: ToolContext, runId: string) {
   const r = getRun(ctx.app, runId);
-  for (const id of [r.spaceId!, ...((r.input.repos as string[] | undefined) ?? [])]) codeSpace(ctx, id);
+  delegatedRun(ctx, r);
   if (runUser(ctx.app, r.id) !== beneficiaryFor(ctx)) throw new HttpError(403, "只能调整本人发起的编码交办");
   return r;
 }

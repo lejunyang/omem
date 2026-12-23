@@ -1,6 +1,7 @@
 import type { App } from "../../core/app.ts";
 import { all, one, run, tx } from "../../core/db.ts";
 import { HttpError, json, newId, now } from "../../core/util.ts";
+import { hiddenPrivate, privateFilter, writtenPrivate } from "../../kernel/identity/visibility/private.ts";
 import { cleanAsks } from "../search/asks.ts";
 import { terms } from "../search/tokenize.ts";
 import { textIndex } from "../search/text-index.ts";
@@ -36,6 +37,8 @@ export type Memory = {
   reviewedAt?: string | null;
   reviewVerdict?: string | null;
   reviewNote?: string | null;
+  /** Set only while it is 仅私下 (src/kernel/identity/visibility/private.ts). */
+  visibility?: "private";
 };
 type Row = {
   id: string;
@@ -63,6 +66,7 @@ type Row = {
   reviewed_at: string | null;
   review_verdict: string | null;
   review_note: string | null;
+  visibility: string;
 };
 const toMemory = (r: Row): Memory => ({
   id: r.id,
@@ -90,6 +94,7 @@ const toMemory = (r: Row): Memory => ({
   reviewedAt: r.reviewed_at,
   reviewVerdict: r.review_verdict,
   reviewNote: r.review_note,
+  ...(r.visibility === "private" ? { visibility: "private" as const } : {}),
 });
 
 function index(app: App, id: string, spaceId: string, subject: string, content: string, asks: string[] = [], tags: string[] = []) {
@@ -165,6 +170,8 @@ export function rememberInTransaction(app: App, input: RememberInput): Memory {
     input.createdBy === "user" ? "user" : null,
     JSON.stringify(cleanAsks(input.asks, input.subject ?? "", 5)),
   );
+  // Written from something 仅私下, it is so too; a preference says what the person wants, wherever it was heard.
+  if (input.kind !== "preference" && writtenPrivate(app, input.spaceId, input.sourceRefs ?? [], input.runId)) run(app.db, "update memories set visibility='private', visibility_at=? where id=?", at, id);
   reindexMemory(app, id);
   anchorHolder(app, `mem:${id}`);
   return getMemory(app, id);
@@ -210,6 +217,9 @@ export function supersedeInTransaction(app: App, oldId: string, input: Omit<Reme
   run(app.db, "update memories set user_id = o.user_id, agent = o.agent, tags = o.tags, folder = o.folder from (select user_id, agent, tags, folder from memories where id = ?) o where memories.id = ?", oldId, id);
   if (input.createdBy === "user") run(app.db, "update memories set reviewed_at = ?, review_verdict = 'keep', reviewed_by = 'user' where id = ?", at, id);
   run(app.db, "update memories set status='superseded', valid_to=?, superseded_by=?, updated_at=? where id=?", input.validFrom ?? at, id, at, oldId);
+  // …and its range: the person's own choice, else 仅私下 when the old version was or what corrects it is.
+  if ((input.kind ?? old.kind) !== "preference") run(app.db, "update memories set visibility = case when o.visibility_by is null and ? = 1 then 'private' else o.visibility end, visibility_by = o.visibility_by, visibility_at = o.visibility_at from (select visibility, visibility_by, visibility_at from memories where id = ?) o where memories.id = ?",
+    Number(writtenPrivate(app, old.spaceId, input.sourceRefs ?? [], input.runId)), oldId, id);
   run(app.db, "update memories set asks=? where id=?", JSON.stringify(cleanAsks(input.asks ?? old.asks, input.subject ?? old.subject, 5)), id);
   reindexMemory(app, id);
   anchorHolder(app, `mem:${id}`);
@@ -247,6 +257,7 @@ export function updateMemoryText(app: App, id: string, patch: { content?: string
     now(),
     id,
   );
+  if ((patch.kind ?? m.kind) === "preference" && m.visibility) run(app.db, "update memories set visibility='space', visibility_by=null, visibility_at=? where id=?", now(), id);
   reindexMemory(app, id);
   anchorHolder(app, `mem:${id}`);
   app.emit({ type: "changed", entity: "memory", id, spaceId: m.spaceId });
@@ -270,9 +281,15 @@ export function replaceMemoryAsks(app: App, id: string, asks: string[]) {
   return getMemory(app, id);
 }
 
-export function listMemories(app: App, opts: { spaceId?: string; /** only these spaces (what someone other than the owner can read) */ spaceIds?: string[]; status?: string; kind?: string; subject?: string; tag?: string; /** that folder and everything under it; null = not filed */ folder?: string | null; agent?: string | null; /** "visible" (default): shared + that spec; "own": that spec only */ agentScope?: "own" | "visible"; review?: "pending" | "keep" | "rewrite" | "retract"; limit?: number; offset?: number }) {
+/** `viewer`: who the list is given to (仅私下 ones only to their own person, src/kernel/identity/visibility/private.ts); left out by upkeep that shows it to nobody. */
+export function listMemories(app: App, opts: { viewer?: string; spaceId?: string; /** only these spaces (what someone other than the owner can read) */ spaceIds?: string[]; status?: string; kind?: string; subject?: string; tag?: string; /** that folder and everything under it; null = not filed */ folder?: string | null; agent?: string | null; /** "visible" (default): shared + that spec; "own": that spec only */ agentScope?: "own" | "visible"; review?: "pending" | "keep" | "rewrite" | "retract"; limit?: number; offset?: number }) {
   const where: string[] = [];
   const params: string[] = [];
+  if (opts.viewer) {
+    const own = privateFilter(app, opts.viewer, "memories");
+    where.push(own.sql);
+    params.push(...own.params);
+  }
   if (opts.folder === null) where.push("folder = ''");
   else if (opts.folder) where.push("(folder = ? or folder like ? escape '\\')"), params.push(opts.folder, opts.folder.replace(/[\\%_]/g, "\\$&") + "/%");
   if (opts.tag) where.push("exists (select 1 from json_each(memories.tags) where value = ?)"), params.push(opts.tag);
@@ -293,8 +310,8 @@ export function listMemories(app: App, opts: { spaceId?: string; /** only these 
   return all<Row>(app.db, `select * from memories ${where.length ? "where " + where.join(" and ") : ""} order by updated_at desc, id desc limit ? offset ?`, ...params, opts.limit ?? 200, opts.offset ?? 0).map(toMemory);
 }
 
-/** The full chain of versions that a memory belongs to, oldest first. */
-export function memoryHistory(app: App, id: string): Memory[] {
+/** The full chain of versions that a memory belongs to, oldest first; for `viewer`, without the ones kept from them (仅私下). */
+export function memoryHistory(app: App, id: string, viewer?: string): Memory[] {
   let first = getMemory(app, id);
   const guard = new Set<string>();
   while (first.supersedes && !guard.has(first.supersedes)) {
@@ -303,16 +320,19 @@ export function memoryHistory(app: App, id: string): Memory[] {
   }
   const chain = [first];
   while (chain[chain.length - 1].supersededBy) chain.push(getMemory(app, chain[chain.length - 1].supersededBy!));
-  return chain;
+  const hidden = viewer ? hiddenPrivate(app, viewer, "memory", chain.map(m => m.id)) : null;
+  return hidden?.size ? chain.filter(m => !hidden.has(m.id)) : chain;
 }
 
-/** Tags of active memories in one space, in these spaces, or everywhere. */
-export function memoryTags(app: App, spaceId?: string, spaceIds?: string[]) {
+/** Tags of active memories in one space, in these spaces, or everywhere, as `viewer` may see them. */
+export function memoryTags(app: App, spaceId?: string, spaceIds?: string[], viewer?: string) {
   const spaces = spaceId ? [spaceId] : spaceIds;
+  const own = viewer ? privateFilter(app, viewer, "memories") : { sql: "1=1", params: [] };
   return all<{ tag: string; n: number }>(
     app.db,
-    `select j.value tag, count(*) n from memories, json_each(memories.tags) j where status = 'active' ${spaces ? `and space_id in (${spaces.map(() => "?").join(",") || "null"})` : ""} group by j.value order by n desc limit 100`,
+    `select j.value tag, count(*) n from memories, json_each(memories.tags) j where status = 'active' ${spaces ? `and space_id in (${spaces.map(() => "?").join(",") || "null"})` : ""} and ${own.sql} group by j.value order by n desc limit 100`,
     ...(spaces ?? []),
+    ...own.params,
   );
 }
 

@@ -12,6 +12,8 @@ type ProgressContext = {
   teamLineId?: string;
   fromRun: string;
   title: string;
+  /** 群里问的和只留在网页上的都有；没有 `group` 的是后一种。 */
+  noCard?: boolean;
   group?: SentRef;
   replyId?: string;
   lapsedAs?: string;
@@ -19,8 +21,8 @@ type ProgressContext = {
 
 // 成员提问属于收件人，巡检运行只记在 context.fromRun。用 asks_pending 的状态、时间缩小范围。
 export function progressQuestions(app: App, since: number, until: number, userId?: string) {
-  return all<{ id: string; user_id: string; created_at: string; status: string; context: string }>(app.db,
-    `select id,user_id,created_at,status,context from asks
+  return all<{ id: string; user_id: string; created_at: string; status: string; question: string; context: string }>(app.db,
+    `select id,user_id,created_at,status,question,context from asks
      where status in ('pending','answered','cancelled') and created_at >= ? and created_at < ?
        and run_id is null and kind = 'question' and context is not null and user_id = coalesce(?,user_id)
      order by created_at desc`, new Date(since).toISOString(), new Date(until).toISOString(), userId ?? null)
@@ -52,7 +54,7 @@ export function teamLineResults(app: App, since: number, until: number, include:
   return { asked, answered, unanswered, noChat: [...missing.values()] };
 }
 
-export function teamLineAskCounts(app: App, lineId: string, visible: Set<string>, now: number) {
-  const r = teamLineResults(app, now - 7 * DAY, now + 1, (line, item) => line === lineId && visible.has(item));
+export function teamLineAskCounts(app: App, lineId: string, items: Set<string>, now: number) {
+  const r = teamLineResults(app, now - 7 * DAY, now + 1, (line, item) => line === lineId && items.has(item));
   return { asked: r.asked.length, answered: r.answered.length, unanswered: r.unanswered.length, noChat: r.noChat.length };
 }

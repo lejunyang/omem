@@ -21,6 +21,8 @@ const rules: Record<string, RouteRule> = {
   "POST /api/wiki/:space/sections/order": s("wiki.write", "p.space"),
   "POST /api/wiki/:space/sections/template": s("wiki.write", "p.space"),
   "POST /api/wiki/:space/sections/derive": s("wiki.write", "p.space"),
+  "POST /api/wiki/:space/gate": s("wiki.write", "p.space"),
+  "POST /api/wiki/:space/drafts/:run/publish": s("wiki.write", "p.space"),
   "GET /api/wiki/:space": cap("wiki.view", "p.space"),
   "GET /api/wiki/:space/page/*": cap("wiki.view", "p.space"),
   "PUT /api/wiki/:space/page/*": s("wiki.write", "p.space"),

@@ -7,7 +7,10 @@ import { json, now } from "../../../../core/util.ts";
 import type { CapturePolicy } from "../../../../core/config.ts";
 import { chatContextOf, chatSettings, setChatSettings, type ChatSettings } from "../../../../kernel/agent/session/threads.ts";
 import { larkActing, larkCli } from "../lark-cli.ts";
-import { larkConfig } from "../module/config.ts";
+import { larkConfig, type LarkConfig } from "../module/config.ts";
+import { findUser } from "../../../../core/users.ts";
+import { hostAccount } from "../../../../kernel/identity/space-jobs.ts";
+import { isApp, mentionIds, type LarkMessage } from "../messages/lark-messages.ts";
 
 /** A chat the owner chose to always read and organize; how far it was read is in `lark_cursors`. */
 export type Subscription = { chatId: string; name: string; spaceId: string };
@@ -42,10 +45,10 @@ export type ChatKind = "p2p" | "bot" | "own-bot" | "group" | "topic";
 export const CHAT_KIND_LABELS: Record<ChatKind, string> = { p2p: "单聊", bot: "机器人单聊", "own-bot": "omem 机器人", group: "群聊", topic: "话题群" };
 export const POLICY_LABELS: Record<CapturePolicy, string> = { ingest: "保存并整理", involved: "保存，与本人有关时整理", store: "只保存", skip: "不读取" };
 export type LarkChat = { chatId: string; name: string; mode: string; kind: ChatKind; muted: boolean };
-type RawChat = { chat_id: string; name: string; chat_mode: string; p2p_target_type?: string };
+type RawChat = { chat_id: string; name: string; chat_mode: string; p2p_target_type?: string; p2p_target_id?: string };
 
-async function rawChats(pages: number, excludeMuted: boolean) {
-  const args = ["im", "+chat-list", "--as", "user", "--types", "p2p,group", "--sort", "active_time", "--page-size", "100", "--page-all", "--page-limit", String(pages), "--format", "json"];
+async function rawChats(pages: number, excludeMuted: boolean, types: string) {
+  const args = ["im", "+chat-list", "--as", "user", "--types", types, "--sort", "active_time", "--page-size", "100", "--page-all", "--page-limit", String(pages), "--format", "json"];
   if (excludeMuted) args.push("--exclude-muted");
   const v = await larkCli(args);
   return (v.data?.chats ?? []) as RawChat[];
@@ -56,9 +59,11 @@ export function ownBotChat(app: App) {
   return one<{ value: string }>(app.db, "select value from kv where key = 'lark_owner_chat'")?.value ?? null;
 }
 
-export function chatKind(app: App, c: { chat_id: string; chat_mode: string; p2p_target_type?: string }): ChatKind {
+export function chatKind(app: App, c: Omit<RawChat, "name">): ChatKind {
   if (c.chat_id === ownBotChat(app)) return "own-bot";
   if (c.chat_mode === "p2p") {
+    // A member's listing is in the main bot's id space, so theirs with the bot is known by its open_id.
+    if (c.p2p_target_id && c.p2p_target_id === one<{ value: string }>(app.db, "select value from kv where key = 'lark_bot_open_id'")?.value) return "own-bot";
     // Learned from messages: a p2p whose other side only ever speaks as an app.
     const seen = one<{ kind: string }>(app.db, "select kind from lark_cursors where chat_id = ?", c.chat_id)?.kind;
     if (seen === "bot" || seen === "own-bot") return seen;
@@ -67,18 +72,27 @@ export function chatKind(app: App, c: { chat_id: string; chat_mode: string; p2p_
   return c.chat_mode === "topic" ? "topic" : "group";
 }
 
+/** A one-to-one whose other side only ever speaks as an app is a bot's (notifications), whatever the listing said. */
+export function kindSeen(kind: ChatKind, messages: LarkMessage[], me: string | undefined): ChatKind {
+  const others = messages.filter((m) => m.sender?.id !== me && m.msg_type !== "system");
+  return kind === "p2p" && others.length && others.every(isApp) ? "bot" : kind;
+}
+
 /**
- * The owner's chats, most recently active first, with kind and do-not-disturb state.
- * Mute state costs a second listing, so it is refreshed at most every half hour.
+ * The chats of whoever this runs as (asLarkUser; the owner otherwise), most recently active first, with
+ * kind and do-not-disturb state. Mute state costs a second listing, so it is refreshed every half hour, or
+ * when a chat turns up whose state was not looked at.
  */
-export async function listLarkChats(app: App, pages = 3): Promise<LarkChat[]> {
-  const all = await rawChats(pages, false);
+export async function listLarkChats(app: App, pages = 3, types = "p2p,group"): Promise<LarkChat[]> {
+  const all = await rawChats(pages, false, types);
   const actor = larkActing();
   const key = actor ? `lark_unmuted:${actor.userId}` : "lark_unmuted";
-  let cache = json<{ at?: number; pages?: number; ids?: string[] }>(one<{ value: string }>(app.db, "select value from kv where key = ?", key)?.value, {});
-  if (!cache.at || Date.now() - cache.at > 30 * 60_000 || (cache.pages ?? 0) < pages) {
+  let cache = json<{ at?: number; pages?: number; types?: string; ids?: string[]; muted?: string[] }>(one<{ value: string }>(app.db, "select value from kv where key = ?", key)?.value, {});
+  const looked = new Set([...(cache.ids ?? []), ...(cache.muted ?? [])]);
+  if (!cache.at || Date.now() - cache.at > 30 * 60_000 || (cache.pages ?? 0) < pages || cache.types !== types || all.some((c) => !looked.has(c.chat_id))) {
     try {
-      cache = { at: Date.now(), pages, ids: (await rawChats(pages, true)).map((c) => c.chat_id) };
+      const ids = (await rawChats(pages, true, types)).map((c) => c.chat_id), open = new Set(ids);
+      cache = { at: Date.now(), pages, types, ids, muted: all.map((c) => c.chat_id).filter((id) => !open.has(id)) };
       run(app.db, "insert into kv(key,value) values(?,?) on conflict(key) do update set value = excluded.value", key, JSON.stringify(cache));
     } catch (e) {
       console.warn("[omem] 读取飞书免打扰状态失败，暂按未免打扰处理：", (e as Error).message);
@@ -89,18 +103,35 @@ export async function listLarkChats(app: App, pages = 3): Promise<LarkChat[]> {
   return all.map((c) => ({ chatId: c.chat_id, name: c.name || c.chat_id, mode: c.chat_mode, kind: chatKind(app, c), muted: !unmuted.has(c.chat_id) }));
 }
 
-/** The capture policy for one chat: its own setting, then explicit opt-ins, then do-not-disturb, then its kind. */
-export function capturePolicyFor(app: App, chat: { chatId: string; kind: ChatKind; muted: boolean }): CapturePolicy {
-  return policyOf(app, chat, chatSettings(app, "lark-capture", chat.chatId).policy, getSubscriptions(app).some((s) => s.chatId === chat.chatId));
+export type KindPolicies = LarkConfig["capture"]["policies"];
+/** What each kind of chat does for this person: the installation's, with the member's own choices over it (`larkCapture.policies`). */
+export function kindPoliciesOf(app: App, userId: string): KindPolicies {
+  return { ...larkConfig(app).capture.policies, ...findUser(app, userId)?.settings.larkCapture?.policies };
 }
-function policyOf(app: App, chat: { kind: ChatKind; muted: boolean }, own: CapturePolicy | undefined, subscribed: boolean): CapturePolicy {
+
+/**
+ * The capture policy for one chat in this person's capture: its own setting, then explicit opt-ins, then
+ * do-not-disturb, then its kind. Settings of single chats and subscriptions are the installation's: they
+ * say nothing about a member's capture.
+ */
+export function capturePolicyFor(app: App, chat: { chatId: string; kind: ChatKind; muted: boolean }, userId: string): CapturePolicy {
+  const policies = kindPoliciesOf(app, userId);
+  if (userId !== hostAccount(app).userId) return policyOf(policies, chat, undefined, false);
+  return policyOf(policies, chat, chatSettings(app, "lark-capture", chat.chatId).policy, getSubscriptions(app).some((s) => s.chatId === chat.chatId));
+}
+function policyOf(policies: KindPolicies, chat: { kind: ChatKind; muted: boolean }, own: CapturePolicy | undefined, subscribed: boolean): CapturePolicy {
   if (chat.kind === "own-bot") return "skip";
   if (own) return own;
   if (subscribed) return "ingest";
-  const policies = larkConfig(app).capture.policies;
   if (chat.muted) return policies.muted;
   return policies[chat.kind];
 }
+/** Whether a batch has to do with this person: they speak in it, are @-ed, or it goes on in a topic they took part in. */
+export function involves(messages: LarkMessage[], me: string | undefined, topics: ReadonlySet<string> = new Set()) {
+  return !!me && messages.some((m) => m.sender?.id === me || mentionIds(m).includes(me) || (!!m.thread_id && topics.has(m.thread_id)));
+}
+/** Whether the ingest role should see this batch, given the chat's policy and whether the person is in it. */
+export const wantsIngest = (policy: CapturePolicy, involved: boolean) => policy === "ingest" || (policy === "involved" && involved);
 
 export function setCapturePolicy(app: App, chatId: string, policy: CapturePolicy | null) {
   setChatSettings(app, "lark-capture", chatId, { policy: policy ?? undefined });
@@ -123,6 +154,7 @@ export function capturedChats(app: App) {
   const owns = new Map(all<{ chat_id: string; settings: string }>(app.db, "select chat_id, settings from chat_settings where channel = 'lark-capture'").map((r) => [r.chat_id, json<{ policy?: CapturePolicy }>(r.settings, {}).policy]));
   const spaces = ownerCaptureSpaces(app, "lark", rows.map((r) => r.chat_id));
   const answering = botChatSettings(app);
+  const policies = kindPoliciesOf(app, hostAccount(app).userId);
   return rows.map((r) => {
     const kind = (r.kind || (r.chat_mode === "p2p" ? "p2p" : r.chat_mode === "topic" ? "topic" : "group")) as ChatKind;
     const own = owns.get(r.chat_id) ?? null;
@@ -136,7 +168,7 @@ export function capturedChats(app: App) {
       /** Subscribed but never read yet: no cursor. */
       captured: seen.has(r.chat_id),
       lastMessageAt: r.last_time ? new Date(r.last_time).toISOString() : null,
-      policy: policyOf(app, { kind, muted: !!r.muted }, own ?? undefined, subscribed),
+      policy: policyOf(policies, { kind, muted: !!r.muted }, own ?? undefined, subscribed),
       own,
       subscribed,
       spaceId: spaces.get(r.chat_id)!,
@@ -232,13 +264,20 @@ export function backfillStatus(app: App, chatId: string) {
  * and those given up on (no longer a member, no permission).
  */
 function pendingBackfill(app: App, due = false) {
-  const rows = all<{ chat_id: string; name: string; backfill_to_ms: number; backfill_ingest: number }>(app.db,
-    "select chat_id,name,backfill_to_ms,backfill_ingest from lark_cursors where chat_id not like 'thread:%' and backfill_to_ms is not null order by rowid");
+  const rows = all<{ chat_id: string; name: string; chat_mode: string; backfill_to_ms: number; backfill_ingest: number }>(app.db,
+    "select chat_id,name,chat_mode,backfill_to_ms,backfill_ingest from lark_cursors where chat_id not like 'thread:%' and backfill_to_ms is not null order by rowid");
   return rows
     .map((c) => ({ ...c, scan: historyScan(app, c.chat_id) }))
     .filter((c) => !(c.scan?.phase === "done" && c.scan.evidence === "remote-exhausted" && c.scan.target === c.backfill_to_ms))
     .filter((c) => !due || historyDue(c.scan?.target === c.backfill_to_ms ? c.scan : undefined))
     .sort((a, b) => (a.scan?.attemptedAt ?? 0) - (b.scan?.attemptedAt ?? 0));
+}
+
+/** History asked for before capture ever listed the chat: asked until known, so its pages say whether it is a one-to-one. */
+async function learnMode(app: App, chatId: string) {
+  const v = await larkCli(["im", "chats", "get", "--chat-id", chatId, "--as", "user", "--format", "json"], 60_000).catch(() => null);
+  const mode = (v?.data ?? v)?.chat_mode;
+  if (typeof mode === "string") run(app.db, "update lark_cursors set chat_mode = ? where chat_id = ? and chat_mode = ''", mode, chatId);
 }
 
 /**
@@ -252,6 +291,7 @@ export async function backfillTick(app: App, owner?: string) {
   const touched = new Map<string, Set<string>>();
   await Promise.all(batch.map(async (c) => {
     try {
+      if (!c.chat_mode) await learnMode(app, c.chat_id);
       const scan = await historyPage(app, { chatId: c.chat_id, name: c.name, target: c.backfill_to_ms, spaceId: chatSpace(app, "lark", c.chat_id), owner, ingest: !!c.backfill_ingest });
       if (scan.phase === "done" && c.backfill_ingest) {
         const space = chatSpace(app, "lark", c.chat_id);

@@ -39,8 +39,6 @@ export type Section = z.output<typeof sectionSchema> & { id: string };
 
 /** 提纲提议的种类名。 */
 export const OUTLINE_KIND = "wiki-outline";
-/** 样张写完的提问；模块关掉后不再能答（module.ts 的 askHandlers）。 */
-export const SAMPLES_ASK = "wiki-outline-samples";
 
 const plannedPage = z.object({
   slug: z.string().trim().min(1).max(200).describe("页面路径，在栏目的目录下"),

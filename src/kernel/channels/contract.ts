@@ -114,6 +114,8 @@ export type ChannelInstance = {
   readState?(refs: SentRef[], userId: string): Promise<Record<string, boolean | null>>;
   reactionsBy?(ref: SentRef, userId: string): Promise<string[] | null>;
   chat?(chatId: string): Promise<{ name: string; kind: "p2p" | "group"; members?: ChatMember[] } | null>;
+  /** The groups this instance's own bot is in. Their names are for whoever may see them: the caller decides. */
+  groups?(): Promise<{ id: string; name: string }[]>;
   /** Whether this instance's own bot is in the chat; null when the channel could not tell. */
   inChat?(chatId: string): Promise<boolean | null>;
   /** Address plain text to a bound user. Null unless the bot and user are both in this group. */

@@ -5,6 +5,7 @@ import { accessibleSpaces, OWNER, scopeFor } from "../../../core/users.ts";
 import { spacesWithCapability } from "../../../kernel/identity/capabilities.ts";
 import { can, isOwner, spacesWith } from "../../../kernel/identity/permissions.ts";
 import { visibleHits } from "../../../kernel/identity/visibility.ts";
+import { privateReader } from "../../../kernel/identity/visibility/private.ts";
 import { skillsOutsideScope } from "../../../kernel/agent/prompt/specs.ts";
 import { moduleEnabled } from "../../../kernel/modules/switch.ts";
 import { browserContentQuery, normalizeBrowserUrl } from "./browser-url.ts";
@@ -37,7 +38,7 @@ export async function browserContext(app: App, userId: string, input: z.infer<ty
   const closed = off.sources.length || off.pages.length || off.types.includes("page")
     ? { off: { sources: off.sources, pages: off.pages, pagesOff: off.types.includes("page") } } : {};
   const result = await readProcess(app).request<BrowserContextResult>({ op: "browser-context", url: input.url,
-    scope: { sources: scope("sources.view"), pages: scope("wiki.view"), manages: spacesWith(app, userId, "space.manage"), userId, ...closed },
+    scope: { sources: scope("sources.view"), pages: scope("wiki.view"), manages: spacesWith(app, userId, "space.manage"), userId, privateOf: privateReader(app, userId), ...closed },
     libraryDir: app.libraryDir, skills: skills && !!can(app, userId, "agents.view"),
     outsideSkills: skills ? [...skillsOutsideScope(app, undefined, accessibleSpaces(app, userId))] : [],
   });

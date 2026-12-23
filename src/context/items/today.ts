@@ -21,6 +21,7 @@ import { getItem, isClosed, UTC } from "./store.ts";
 import { tentativeAmong } from "./tentative.ts";
 import { todayMinute, todayOn } from "./today-time.ts";
 import { assignedForToday } from "./members/assigned-sweep.ts";
+import { progressQuestions } from "./members/team-line-results.ts";
 import { descendantIds, rootOf } from "./tree.ts";
 import { personStagesFor } from "../../loops/flows/people.ts";
 
@@ -34,7 +35,8 @@ import { personStagesFor } from "../../loops/flows/people.ts";
  *    line-end questions asked at night (lifecycle.ts, held by today-time.ts), and what a finished item
  *    taught (situations/teaching.ts, on one card only). Each is one field.
  * 2. 等你做的: steps that are the owner's own to do, found in what changed on an item (loops/flows/takeover.ts),
- *    each on one card; 快到期: the owner's own items due within three days, a line.
+ *    each on one card; 问你进度的: a shared line's question to someone who is not asked in the group;
+ *    快到期: the owner's own items due within three days, a line.
  * 3. 我在跟的: the lines whose “截至今天” changed since the last card, a sentence each, with what the
  *    assistant did on them by itself. A line with nothing new is not listed; a line the assistant put
  *    together (items/tentative.ts) only comes up through a step under 1. Then the shared lines they follow
@@ -134,6 +136,18 @@ function ownStepsPart(app: App, userId: string, since: string) {
     order by a.created_at limit 4`, userId, since);
   if (!rows.length) return "";
   return [`**等你做的**`, ...rows.slice(0, 3).map((r) => `- ${link(app, cardLine(r.question.split("\n")[0], 60), `#/ui/${r.id}`)}${r.title ? `（${cardLine(r.title, 20)}）` : ""}`), rows.length > 3 ? "还有几步在工作页。" : ""].filter(Boolean).join("\n");
+}
+
+/**
+ * 团队线问进度时，不要在群里 @ 他的人（members/team-line-ask.ts）在这里看到问题：每个只在问出来后的第一张卡上列一次，
+ * 之后在“需要你处理”里等他。
+ */
+function askedPart(app: App, at: Date, userId: string, since: string) {
+  if (!contextActive("lines")) return "";
+  const rows = progressQuestions(app, Date.parse(since) + 1, at.getTime() + 1, userId)
+    .filter(q => q.status === "pending" && q.context.teamLineId && q.context.noCard && !q.context.group);
+  if (!rows.length) return "";
+  return [`**问你进度的**`, ...rows.map(r => `- ${link(app, cardLine(r.question, 60), `#/ui/${r.id}`)}`)].join("\n");
 }
 
 /**
@@ -261,15 +275,16 @@ export async function buildToday(app: App, at = new Date(), userId: string): Pro
   const since = kv(app, `today_card_at:${userId}`) ?? new Date(at.getTime() - DAY).toISOString();
   const decide = decidePart(app, userId, fields);
   const own = ownStepsPart(app, userId, since);
+  const asked = askedPart(app, at, userId, since);
   const handed = handedPart(app, userId);
   const due = duePart(app, at, userId);
   const lines = linesPart(app, userId, since);
   const shared = sharedPart(app, userId, since);
   const brief = userId === OWNER ? briefPart(app, at) : "";
-  if (!brief && !decide.text && !own && !handed && !due && !lines && !shared) return null;
+  if (!brief && !decide.text && !own && !asked && !handed && !due && !lines && !shared) return null;
   const tail = await tailPart(app, at, userId, decide.more, since);
   return {
-    question: [`**${todayTitle(app, at)}**`, brief, decide.text, own, handed, due, lines, shared, tail.text].filter(Boolean).join("\n\n"),
+    question: [`**${todayTitle(app, at)}**`, brief, decide.text, own, asked, handed, due, lines, shared, tail.text].filter(Boolean).join("\n\n"),
     fields,
     context: { handler: "today", day: zonedParts(at, app.config.timezone).date, ...decide.ctx, ...(tail.digest ? { digest: true } : {}), replayRan: tail.replayRan, ...(brief ? { brief: true } : {}) },
   };

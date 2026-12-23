@@ -1,12 +1,12 @@
 import { spawnSync } from "node:child_process";
-import { copyFileSync, existsSync, readFileSync, realpathSync, rmSync, statSync } from "node:fs";
-import { isAbsolute, join, relative } from "node:path";
+import { copyFileSync, existsSync, readFileSync, rmSync, statSync } from "node:fs";
+import { isAbsolute, join } from "node:path";
 import type { App } from "../../../core/app.ts";
 import { fetchBranchAsync, git, resolveRef } from "../../../core/git.ts";
 import { HttpError } from "../../../core/util.ts";
 import type { WorktreeRef } from "../branch/worktree-index.ts";
 import { changeBase } from "../branch/code-branch.ts";
-import { workDirOf } from "../branch/workspaces.ts";
+import { leavesTree, workDirOf } from "../branch/workspaces.ts";
 import { taskLabel, workState, getTask, gitDirOf, listCheckpoints, tipRef, headsAt } from "./store.ts";
 
 // ---- diffs ----------------------------------------------------------------------------------------
@@ -146,10 +146,7 @@ export function fileAt(app: App, worktrees: WorktreeRef[], space: string, path: 
     const top = git(wt.path, ["rev-parse", "--show-toplevel"]).stdout.trim() || workDirOf(wt);
     const file = join(top, path);
     if (!existsSync(file) || !statSync(file).isFile()) return null;
-    // A link out of the workspace is not the work's file.
-    const inside = relative(realpathSync(top), realpathSync(file));
-    if (inside.startsWith("..") || isAbsolute(inside)) return null;
-    return readFileSync(file);
+    return leavesTree(top, file) ? null : readFileSync(file);
   }
   if (!/^[0-9a-f]{7,64}$/.test(rev) || git(dir, ["cat-file", "-t", rev]).stdout.trim() !== "commit") throw new HttpError(400, `${rev} 不是这个仓库里的提交`);
   if (path.split("/").includes("..") || path.startsWith("/")) throw new HttpError(400, "文件路径不对");

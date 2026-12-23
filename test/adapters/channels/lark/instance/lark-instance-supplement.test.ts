@@ -44,6 +44,19 @@ it("查询抛异常或机器人没连上时是查不到", async () => {
   } finally { app.db.close(); }
 });
 
+it("机器人在哪些群：翻页取全；飞书拒绝就报错，不当成一个群都没有", async () => {
+  const app = testApp();
+  const list = vi.fn(async ({ params }: { params: { page_token?: string } }) => ({ code: 0, data: params.page_token
+    ? { items: [{ chat_id: "oc_b", name: "" }], has_more: false }
+    : { items: [{ chat_id: "oc_a", name: "项目 A" }], has_more: true, page_token: "next" } }));
+  setLarkClient({ im: { chat: { list } } });
+  try {
+    expect(await larkChannelInstance(app, "main").groups!()).toEqual([{ id: "oc_a", name: "项目 A" }, { id: "oc_b", name: "没有名字的群" }]);
+    setLarkClient({ im: { chat: { list: async () => ({ code: 99991663, msg: "no permission" }) } } });
+    await expect(larkChannelInstance(app, "main").groups!()).rejects.toThrow("no permission");
+  } finally { app.db.close(); }
+});
+
 it("群提问按机器人应用里绑定的 open_id 翻页找人，只 @ 事项主人", async () => {
   const app = testApp();
   const member = createUser(app, { id: "member", name: "小林" });

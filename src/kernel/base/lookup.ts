@@ -1,4 +1,5 @@
 import { can, canReadRun } from "../identity/permissions.ts";
+import { isHiddenPrivate } from "../identity/visibility/private.ts";
 import type { App } from "../../core/app.ts";
 import { one } from "../../core/db.ts";
 import { accessibleSpaces } from "../../core/users.ts";
@@ -41,7 +42,7 @@ export function lookupId(app: App, raw: string, userId: string): IdHit[] {
   const r = one<{ id: string; kind: string; space_id: string | null; title: string; status: string; created_at: string; user_id: string | null }>(app.db, "select id, kind, space_id, title, status, created_at, user_id from runs where id = ?", id);
   if (r && canReadRun(app, userId, r.id)) out.push({ type: "run", id: r.id, title: r.title || r.kind, snippet: `${r.kind} · ${r.status}`, spaceId: r.space_id, at: r.created_at });
   const m = one<{ id: string; space_id: string; subject: string | null; content: string; kind: string; status: string }>(app.db, "select id, space_id, subject, content, kind, status from memories where id = ?", id);
-  if (m && can(app, userId, "memories.view", m.space_id)) push({ type: "memory", id: m.id, title: m.subject || "记忆", snippet: clip(m.content), spaceId: m.space_id });
+  if (m && can(app, userId, "memories.view", m.space_id) && !isHiddenPrivate(app, userId, "memory", m.id)) push({ type: "memory", id: m.id, title: m.subject || "记忆", snippet: clip(m.content), spaceId: m.space_id });
   const s = one<{ id: string; space_id: string; title: string; uri: string; text: string; kind: string }>(app.db, "select id, space_id, title, uri, substr(text, 1, 400) text, kind from sources where id = ?", id);
   if (s && can(app, userId, "sources.view", { kind: "source", id: s.id })) push({ type: "source", id: s.id, title: s.title || s.uri, snippet: clip(s.text), spaceId: s.space_id });
   const i = one<{ id: string; space_id: string; title: string; detail: string; status: string; user_id: string | null }>(app.db, "select * from items where id = ?", id);
@@ -57,6 +58,6 @@ export function lookupId(app: App, raw: string, userId: string): IdHit[] {
     if (n) out.push({ type: "notification", id: n.id, title: n.title, snippet: clip(n.body), spaceId: null, at: n.at });
   }
   const p = one<{ id: string; space_id: string; slug: string; title: string; summary: string }>(app.db, "select id, space_id, slug, title, summary from pages where id = ?", id.replace(/:/, "/"));
-  if (p && can(app, userId, "wiki.view", p.space_id)) push({ type: "page", id: p.id, title: p.title, snippet: clip(p.summary), spaceId: p.space_id, slug: p.slug });
+  if (p && can(app, userId, "wiki.view", p.space_id) && !isHiddenPrivate(app, userId, "page", p.id)) push({ type: "page", id: p.id, title: p.title, snippet: clip(p.summary), spaceId: p.space_id, slug: p.slug });
   return out;
 }

@@ -31,7 +31,7 @@ export function registerObject(plugin: string, def: Omit<RegisteredObject, "plug
   // An action is one of this plugin's own tools: a button never reaches another plugin's code.
   for (const a of def.actions ?? []) if (!a.tool.startsWith(`${plugin}_`)) throw new Error(`对象动作 ${a.id} 的工具要是本插件的（以 ${plugin}_ 开头）：${a.tool}`);
   const actions = (def.actions ?? []).map((a): PluginObjectAction => ({ id: a.id, label: a.label.trim(), tool: a.tool, ...(a.arg ? { arg: a.arg } : {}), ...(a.statuses ? { statuses: [...a.statuses] } : {}), ...(a.confirm ? { confirm: a.confirm } : {}) }));
-  const entry = { ...def, statuses: { ...def.statuses }, final: [...def.final], actions, plugin, kind, poll: { minutes: def.poll?.minutes ?? 5 } };
+  const entry = { ...def, statuses: { ...def.statuses }, final: [...def.final], actions, plugin, kind, poll: { minutes: def.poll?.minutes ?? 15 } };
   objects.set(kind, entry);
   return () => { if (objects.get(kind) === entry) objects.delete(kind); };
 }

@@ -81,6 +81,16 @@ it("runs planning and writing through ACP/MCP, preserving requirements, user and
   expect((await callTool(ctx, "read_run", { run_id: plan.id })).text).toContain(`[wiki-write/done]`);
 }, 60000);
 
+it("asks the page gate over ACP/MCP before the first check of a page nobody named", async () => {
+  createSpace(app, { id: "desk", name: "desk", kind: "project" });
+  const brief = { slug: "overview", title: "概览", kind: "guide", question: "如何开始？", outline: "以示例说明", entry_points: [] };
+  const writing = createRun(app, { userId: "owner", kind: "wiki-write", spaceId: "desk", title: "写作：概览", input: { brief, gate: true, readSpaces: ["desk", "materials"] } });
+  startWorker(app);
+  const finished = await waitForRun(app, writing.id);
+  expect(finished.status, finished.error ?? "").toBe("done");
+  expect(finished.output).toMatchObject({ published: true, check: "passed", gates: { overview: { verdict: "keep", reason: "值班的人会来查" } } });
+}, 60000);
+
 it("lets a checked distillation writer read the numbered query evidence over ACP/MCP", async () => {
   const { recordCommand } = await import("../../../src/loops/improve/evals/tape.ts");
   const evidence = createRun(app, { userId: "owner", kind: "ask", spaceId: "materials", title: "查退款失败" });

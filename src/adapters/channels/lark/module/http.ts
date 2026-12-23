@@ -68,6 +68,8 @@ export const http = {
       "POST /api/lark/bot-check/:ref/scan": "self",
       "GET /api/lark/doc-capture": "self",
       "PUT /api/lark/doc-capture": "self",
+      "GET /api/lark/chat-policies": "self",
+      "PUT /api/lark/chat-policies": "self",
     },
     legacy: [
       "GET /api/sources/:id/messages",

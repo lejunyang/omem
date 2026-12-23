@@ -28,7 +28,7 @@ const choosing = computed(() => props.editable && !names.value && step.value?.st
       <OutlineStep v-if="step" :space="space" :progress="step" :manage="manage" :editable="editable" @changed="emit('changed')" @plan="emit('plan')" />
       <OutlineStart v-if="choosing" :space="space" :pages="0" :manage="manage" @changed="emit('changed')" @add="emit('open', true)" />
       <div v-else-if="names" class="next">
-        <span v-if="running && !step" class="small busy">助理在写了，写好一页这里就有一页（{{ running }} 个任务在跑）。</span>
+        <span v-if="running && !step" class="small busy">助理在规划，每个栏目先写一页样张（{{ running }} 个任务在跑）。</span>
         <button v-else-if="editable && !step" type="button" class="btn primary" @click="emit('plan')"><Icon name="sparkles" :size="16" />按提纲开始写</button>
         <button type="button" class="btn" @click="emit('open', false)">{{ editable ? "看看或改提纲" : "看提纲" }}</button>
       </div>
