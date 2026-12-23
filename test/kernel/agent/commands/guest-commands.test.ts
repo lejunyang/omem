@@ -9,7 +9,7 @@ import { one, run } from "../../../../src/core/db.ts";
 import { createSpace } from "../../../../src/core/spaces.ts";
 import { createUser, linkIdentity } from "../../../../src/core/users.ts";
 import { accountHome } from "../../../../src/kernel/agent/accounts/accounts.ts";
-import { matchesGuestArgs } from "../../../../src/kernel/agent/command-gate/guest.ts";
+import { matchesGuestArgs } from "../../../../src/kernel/agent/prompt/guest-policy.ts";
 import { commandGate, decideCommandCard } from "../../../../src/kernel/agent/commands/command-gate.ts";
 import { digest } from "../../../../src/kernel/agent/commands/operation-policy.ts";
 import { guestCredential } from "../../../../src/kernel/agent/credentials/credential-outcome.ts";
@@ -59,7 +59,7 @@ beforeEach(() => {
 afterEach(() => { setLarkClient(null); drop(); app.db.close(); });
 
 function profile(approver?: "owner" | "members") {
-  const allow = ["get", "list", "verify", "edit"].map(verb => ({ command, prefix: ["user", verb] }));
+  const allow = ["get", "list", "verify", "edit"].map(verb => ({ command, subcommands: ["user " + verb] }));
   saveAgentSpec(app, { name: guestSpec, description: "答疑", prompt: "查询项目资料。", tools, guest: { allow, approver } }, "user");
 }
 function turn() {
@@ -88,20 +88,51 @@ async function card() {
 const rule = { id: "guest-rule", enabled: true, revision: 1, scope: { guest: true }, match: { kind: "command", executable: command } } as const;
 
 it("只跳过 lead 声明的参数，开关后的第一个词就是子命令", () => {
-  const prefix = ["user", "get"], lead = ["--site=", "--json"];
-  for (const args of [read, ["--site", "cn", "--json", ...read], ["--site=cn", ...read], ["--json", ...read, "--more"]])
-    expect(matchesGuestArgs(args, prefix, lead), args.join(" ")).toBe(true);
+  const allow = { subcommands: ["user get", "log"], lead: ["--site=", "--json"] };
+  for (const args of [read, ["--site", "cn", "--json", ...read], ["--site=cn", ...read], ["--json", ...read, "--more"], ["--json", "log", "search", "x"]])
+    expect(matchesGuestArgs(args, allow), args.join(" ")).toBe(true);
   for (const args of [["--x", "danger", ...read], ["--json", "danger", ...read], ["--json=cn", ...read],
-    ["--site"], ["--site", ...read], ["--site=", ...read], ["--site", "--x", ...read], ["--site=cn", "user", "get-all"]])
-    expect(matchesGuestArgs(args, prefix, lead), args.join(" ")).toBe(false);
-  expect(matchesGuestArgs(["--site", "cn", "--json", ...read], prefix, ["--site="])).toBe(false);
-  expect(matchesGuestArgs(["--json", ...read], prefix)).toBe(false);
-  expect(matchesGuestArgs(["--json", ...read], ["--json", ...prefix])).toBe(true);
-  expect(matchesGuestArgs(["--json", ...read])).toBe(true);
+    ["--site"], ["--site", ...read], ["--site=", ...read], ["--site", "--x", ...read], ["--site=cn", "user", "get-all"], ["user", "list"], ["logs"], []])
+    expect(matchesGuestArgs(args, allow), args.join(" ")).toBe(false);
+  expect(matchesGuestArgs(["--site", "cn", "--json", ...read], { ...allow, lead: ["--site="] })).toBe(false);
+  expect(matchesGuestArgs(["--json", ...read], { subcommands: ["user get"] })).toBe(false);
+  expect(matchesGuestArgs(["--json", ...read], {})).toBe(true);
+});
+
+it("排除的子命令夹着参数、写成参数值也算，看不出子命令从哪开始的一律拒绝", () => {
+  const allow = { subcommands: ["user", "rpc"], except: ["user export all", "rpc call"], lead: ["--site="] };
+  for (const args of [["user", "export", "one"], ["rpc", "core", "list"], ["--site", "cn", "user", "get"]])
+    expect(matchesGuestArgs(args, allow), args.join(" ")).toBe(true);
+  for (const args of [["user", "export", "all"], ["user", "--page", "2", "export", "--json", "all"], ["user", "--resource=export", "--action=all"],
+    ["--site=cn", "rpc", "--debug", "call", "x"]])
+    expect(matchesGuestArgs(args, allow), args.join(" ")).toBe(false);
+  const whole = { except: ["rpc call"] };
+  expect(matchesGuestArgs(["user", "get"], whole)).toBe(true);
+  expect(matchesGuestArgs(["rpc", "call"], whole)).toBe(false);
+  expect(matchesGuestArgs(["--profile", "other", "rpc", "call"], whole)).toBe(false);
+});
+
+it("只放行查询的命令：一组里的查询直接跑，写操作和判不出的直接拒绝，不发审批卡", async () => {
+  const save = (allow: object[]) => saveAgentSpec(app, { name: guestSpec, description: "答疑", prompt: "查询项目资料。", tools, guest: { allow } } as never, "user");
+  save([{ command, subcommands: ["user"], readOnly: true }]);
+  const ctx = turn();
+  for (const args of [read, ["user", "list", sample]]) expect((await gate(ctx, args)).decision, args.join(" ")).toBe("allow");
+  // `group get` reads too, but the entry does not name it; a read that must not use a lent login is not one here.
+  expect(await gate(ctx, ["group", "get", sample])).toMatchObject({ decision: "deny", message: expect.stringContaining("不可用") });
+  for (const args of [unknown, write, ["user", "list", "--private"]])
+    expect(await gate(ctx, args), args.join(" ")).toMatchObject({ decision: "deny", message: expect.stringContaining("只放行查询") });
+  expect((await request(ctx, write)).isError).toBe(true);
+  expect(pending()).toEqual([]);
+  expect(destinations).toEqual([]);
+  // Another entry that lets the same call ask for approval still does.
+  save([{ command, subcommands: ["user"], readOnly: true }, { command, subcommands: ["user edit"] }]);
+  const asked = gate(turn(), write);
+  await decideCommandCard(app, { askId: (await card()).id }, false, userId);
+  expect((await asked).decision).toBe("deny");
 });
 
 it("直接调用和预申请共用 lead，插件、操作规则和审计仍看原始参数", async () => {
-  const allow = [{ command, prefix: ["user", "get"], lead: ["--site=", "--json"] }];
+  const allow = [{ command, subcommands: ["user get"], lead: ["--site=", "--json"] }];
   saveAgentSpec(app, { name: guestSpec, description: "答疑", prompt: "查询项目资料。", tools, guest: { allow } }, "user");
   const ctx = turn(), args = ["--site", "cn", "--json", ...read];
   expect((await gate(ctx, args)).decision).toBe("allow");

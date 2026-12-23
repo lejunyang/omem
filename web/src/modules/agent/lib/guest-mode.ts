@@ -3,7 +3,8 @@
  * copy of the server's rule for the tools a guest profile may never have, so the form can show them
  * before saving. The server stays the source of truth: its message is shown when a save is refused.
  */
-export type GuestAllow = { command: string; prefix?: string[]; lead?: string[] };
+/** `subcommands`: where a call may start (none: the whole program); `except`: taken out of it; `readOnly`: only queries, the rest is refused. */
+export type GuestAllow = { command: string; subcommands?: string[]; except?: string[]; readOnly?: boolean; lead?: string[] };
 export type Guest = {
   notice: string;
   noticeEvery: "chat" | "topic";
@@ -27,7 +28,9 @@ export function guestFrom(g: Partial<Guest> | undefined | null): Guest | undefin
     commands: [...(g.commands ?? b.commands)],
     ...(g.allow ? { allow: g.allow.map((a) => ({
       command: a.command,
-      ...(a.prefix ? { prefix: [...a.prefix] } : {}),
+      ...(a.subcommands ? { subcommands: [...a.subcommands] } : {}),
+      ...(a.except ? { except: [...a.except] } : {}),
+      ...(a.readOnly ? { readOnly: true } : {}),
       ...(a.lead ? { lead: [...a.lead] } : {}),
     })) } : {}),
     ...(g.approver ? { approver: g.approver } : {}),
@@ -96,20 +99,37 @@ export function guestDenied(list: string[], tools: Tool[], groups: Group[]): str
   return expandList(list, tools, groups).filter((n) => blocked.has(n) || (n === "request_command_approval" && !list.includes(n)));
 }
 
-/** Allowed command rows as typed: both the sub-command and its leading options use spaces. */
-export type AllowRow = { command: string; prefix: string; lead: string };
+/** Allowed command rows as edited: the leading options are typed with spaces, the rest are lists. */
+export type AllowRow = { command: string; subcommands: string[]; except: string[]; readOnly: boolean; lead: string };
+export const blankRow = (): AllowRow => ({ command: "", subcommands: [], except: [], readOnly: true, lead: "" });
 export const rowsOf = (allow: GuestAllow[] | undefined): AllowRow[] => (allow ?? []).map((a) => ({
-  command: a.command, prefix: (a.prefix ?? []).join(" "), lead: (a.lead ?? []).join(" "),
+  command: a.command, subcommands: [...(a.subcommands ?? [])], except: [...(a.except ?? [])], readOnly: !!a.readOnly, lead: (a.lead ?? []).join(" "),
 }));
 export function allowOf(rows: AllowRow[]): GuestAllow[] {
   return rows.flatMap((r) => {
     const command = r.command.trim();
-    const prefix = r.prefix.split(/\s+/).filter(Boolean);
     const lead = r.lead.split(/\s+/).filter(Boolean);
-    if (!command && !prefix.length && !lead.length) return [];
-    return [{ command, ...(prefix.length ? { prefix } : {}), ...(lead.length ? { lead } : {}) }];
+    if (!command && !r.subcommands.length && !r.except.length && !lead.length) return [];
+    return [{
+      command,
+      ...(r.subcommands.length ? { subcommands: [...r.subcommands] } : {}),
+      ...(r.except.length ? { except: [...r.except] } : {}),
+      ...(r.readOnly ? { readOnly: true } : {}),
+      ...(lead.length ? { lead } : {}),
+    }];
   });
 }
+/** One entry as people read it: “acct：log、user get（不含 user export），只能查询”. */
+export function allowText(a: GuestAllow): string {
+  const except = a.except?.length ? `（不含 ${a.except.join("、")}）` : "";
+  return `${a.command}：${a.subcommands?.length ? a.subcommands.join("、") : "全部子命令"}${except}${a.readOnly ? "，只能查询" : ""}`;
+}
+
+/** A command's subcommand groups that have queries, as its plugin lists them (`GET /api/credentials/queries`). */
+export type CommandQueries = { subcommand: string; label?: string; count?: number };
+export const queryOptions = (list: CommandQueries[], taken: string[]) => list.filter((q) => !taken.includes(q.subcommand)).map((q) => ({
+  value: q.subcommand, label: q.subcommand, hint: [q.label, q.count ? `${q.count} 条查询` : ""].filter(Boolean).join(" · "),
+}));
 
 /** Commands declared by credential plugins (`GET /api/credentials` → `credentials[].commands`, "git push" style). */
 export function declaredCommands(credentials: { name: string; commands: string[] }[]): { value: string; label: string; hint: string }[] {

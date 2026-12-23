@@ -148,7 +148,11 @@ export function prepareArchive(app: App, input: UpsertInput): { input: UpsertInp
   if (input.captureUserId && input.captureUserId !== OWNER && !(said === "shared" && memberOfSpace(app, input.spaceId) === input.captureUserId)) {
     return { input, mode: "binding", reason: "按采集账号确定的空间", origin: input.spaceId };
   }
-  const found = routedSource(app, input.spaceId, input.uri) ?? one<{ id: string; space_id: string }>(app.db, "select id,space_id from sources where space_id=? and uri=?", input.spaceId, input.uri);
+  const own = () => one<{ id: string; space_id: string }>(app.db, "select id,space_id from sources where space_id=? and uri=?", input.spaceId, input.uri);
+  const routed = routedSource(app, input.spaceId, input.uri);
+  // A chat goes on being written: not in a team's copy once its owner said it stays with them, nor ever in someone else's personal space.
+  const away = !!routed && input.kind === "chat" && routed.space_id !== input.spaceId && (said === "mine" || said === "private" || !!personalSpaceOwner(app, routed.space_id));
+  const found = (away ? undefined : routed) ?? own();
   const recorded = found ? sourceRoute(app, found.id) : undefined;
   // Kept back by a capture setting that has been taken away since, or a one-to-one before it was said to be shareable: not judged yet.
   const prev = recorded && (recorded.reason === MINE_REASON || recorded.reason === PRIVATE_CHAT_REASON && said === "shared") ? { ...recorded, decision_hash: null } : recorded;

@@ -70,9 +70,9 @@ Agent 启动时，宿主为启用的 command 规则和已启用、受信任的�
 
 ## 访客档案的命令
 
-在 `guest` 角色回答且运行输入有 `guestSpec` 时，闸门按档案的 `guest.allow` 核对凭据插件声明的程序名。可选的 `prefix` 从第一个参数起逐个词匹配。名单外的调用直接拒绝。操作规则或插件 `judge` 拒绝的调用也直接拒绝。操作规则写 `scope: { guest: true }` 可限定所有访客档案，写 `scope: { guestSpec: "help-desk" }` 可限定一份档案。
+在 `guest` 角色回答且运行输入有 `guestSpec` 时，闸门按档案的 `guest.allow` 核对凭据插件声明的程序名（`guest-policy.ts` 的 `matchesGuestArgs`）。先跳过 `lead` 声明的参数，再拿剩下的词和 `subcommands` 逐词比对，子命令前出现没声明的参数就不算匹配。`except` 按“这些词依次出现”判断，夹着的参数和 `--x=词` 也算，宁可多拦。名单外的调用直接拒绝。操作规则或插件 `judge` 拒绝的调用也直接拒绝。操作规则写 `scope: { guest: true }` 可限定所有访客档案，写 `scope: { guestSpec: "help-desk" }` 可限定一份档案。
 
-名单内的调用由 `credentialReadOnly` 判定。只读调用直接用本人的登录，授权来自档案。其余调用发一次性审批卡，默认私发本人。`guest.approver: members` 把卡发到原群，本人或群内持有相应登录的 omem 成员可以批准。成员须亲自点卡片，宿主用批准人的登录执行。超时后本次调用失败。
+名单内的调用由 `credentialReadOnly` 判定。只读调用直接用本人的登录，授权来自档案。命中的条目都标了 `readOnly` 时，其余调用直接拒绝；否则发一次性审批卡，默认私发本人。`guest.approver: members` 把卡发到原群，本人或群内持有相应登录的 omem 成员可以批准。成员须亲自点卡片，宿主用批准人的登录执行。超时后本次调用失败。
 
 档案在 `tools` 里点名 `request_command_approval` 才能提前申请。审批绑定本次运行、程序名、完整参数和申请时指定的目录，卡上每条命令只放行一次。ACP 权限回调把批准留给本轮 PATH 垫片核销。放行和拒绝都写 `credentials.command` 和运行事件，参数只记哈希，省去命令输出。
 

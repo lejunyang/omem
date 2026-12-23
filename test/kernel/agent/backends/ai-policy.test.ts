@@ -41,6 +41,16 @@ it("起步、故障接手和交办保存共用同一条排除规则，strict 限
   app.db.close();
 });
 
+it("档案直接列出的 AI 按写的先后用，不再问决策模型；列了组的仍按类别的规则", () => {
+  const app = testApp();
+  app.config.agents.profiles.push(profile("first", "flash"), profile("second", "flash-economy"));
+  const spec = { ai: { use: ["ai:first · flash · high", "ai:second · flash-economy · high"], strict: true } };
+  expect(policyScope(app, "guest", undefined, spec)).toMatchObject({ order: "fixed", strict: true, members: [{ profile: "first" }, { profile: "second" }] });
+  expect(policyScope(app, "guest", undefined, { ai: { use: ["cheap", "ai:first"], strict: true } })?.order).toBe("choose");
+  expect(policyScope(app, "guest", undefined, {})?.order).toBe("choose");
+  app.db.close();
+});
+
 it("严格等待重排同一运行，到原定期限失败并通知本人", async () => {
   const app = testApp();
   const { createRun, getRun, setRunOutput, ResumeRunAt } = await import("../../../../src/kernel/agent/run/runs.ts");

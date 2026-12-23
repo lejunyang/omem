@@ -18,7 +18,7 @@ import { materialIntake } from "../../../../kernel/identity/capture/arriving.ts"
 import { importCapturedFile, keepOriginal, needsDocumentConversion } from "../../../../context/sources/import.ts";
 import { resourceKeys } from "../docs/lark-resource-keys.ts";
 import { queueResourceParsing } from "../docs/lark-resource-parse.ts";
-import { appendedRange, findSourceByUri, sourceText, upsertSource, type UpsertResult } from "../../../../context/sources/store.ts";
+import { appendedRange, findSourceByUri, sourceText, upsertSource, WrittenElsewhere, type UpsertResult } from "../../../../context/sources/store.ts";
 import { larkActing, larkCli } from "../lark-cli.ts";
 import { rollChatSource, rollDue } from "./lark-chat-roll.ts";
 import { noteDocLinks } from "../../../../context/sources/links/doc-links.ts";
@@ -394,7 +394,7 @@ export type ChatMessageView = {
 
 // The message and original file are shared. The parsed source, task and its
 // diagnostics belong to the space that requested conversion.
-function localResources(app: App, spaceId: string) {
+export function localResources(app: App, spaceId: string) {
   const visible = new Map<string, boolean>();
   return (refs: Record<string, ResourceRef>) => {
     const result: Record<string, ResourceRef> = {};
@@ -569,6 +569,7 @@ const recordedForm = (app: App, chatId: string) => one<ChatForm>(app.db, "select
 export const groupForm = (app: App, chatId: string): ChatForm => recordedForm(app, chatId) ?? { mode: "group", kind: "group" };
 /** What is read of a chat source to place messages in it: never its text, which a busy chat has megabytes of. */
 type ChatSourceRow = { id: string; space_id: string; uri: string; title: string; meta: string };
+type PersistResult = { id: string | undefined; spaceId: string; status: UpsertResult["status"]; written: string[] };
 const monthOfTime = (t: string) => { const ms = timeMs(t); return Number.isFinite(ms) ? monthOf(ms) : ""; };
 
 /** Where each line of a chat text starts (an empty text has no lines). */
@@ -630,8 +631,9 @@ function liveChatSource(app: App, input: Pick<PersistInput, "chatId" | "spaceId"
   return other ? find(other) : undefined;
 }
 
-function persistInto(app: App, input: PersistInput, inBatch: Map<string, LarkMessage>) {
-  const existing = liveChatSource(app, input);
+/** `onto`: the copy it turned out to be filed in, whose text was not the one the lines were put after. */
+function persistInto(app: App, input: PersistInput, inBatch: Map<string, LarkMessage>, onto?: ChatSourceRow): PersistResult {
+  const existing = onto ?? liveChatSource(app, input);
   const spaceId = existing?.space_id ?? input.spaceId;
   const form = input.chat ?? recordedForm(app, input.chatId);
   const theirs = personalSpaceOwner(app, spaceId) === (input.userId ?? hostAccount(app).userId);
@@ -672,7 +674,7 @@ function persistInto(app: App, input: PersistInput, inBatch: Map<string, LarkMes
     const legacy = !row?.source_id && mayBeLegacy(m) ? one<ChatSourceRow>(app.db, "select id, space_id, uri, title, meta from sources where deleted_at is null and space_id=? and (uri=? or uri glob ?) and instr(text,?)>0 limit 1", spaceId, `lark:${input.chatId}`, `lark:${input.chatId}@*`, `(${m.message_id})`) : undefined;
     const archive = input.archive ? one<ChatSourceRow>(app.db, "select id, space_id, uri, title, meta from sources where deleted_at is null and space_id=? and uri=? limit 1", spaceId, `lark:${input.chatId}@${input.archive}`) : undefined;
     const known = row?.source_id ? validSources.get(row.source_id) : undefined;
-    const source = known ?? legacy ?? (input.archive ? archive : existing);
+    const source = known ?? legacy ?? (input.archive ? archive ?? onto : existing);
     const targetKey = source?.id ?? `new:${input.archive ?? "live"}`;
     let target = targets.get(targetKey);
     if (!target) {
@@ -696,7 +698,7 @@ function persistInto(app: App, input: PersistInput, inBatch: Map<string, LarkMes
     if (stored && said !== undefined) stored.content = said!;
     const quote = input.gone?.has(parent) ? { sender_name: "", content: ERASED } : batchParent ? { sender_name: batchParent.sender?.name ?? "?", content: messageText(batchParent) }
       : stored && input.keeps?.({ message_id: parent, msg_type: "text", content: stored.content, create_time: String(stored.create_ms), sender: { id: stored.sender_id ?? "", name: stored.sender_name } }) !== false ? stored : undefined;
-    const line = formatLine(m, { owner: input.self ?? input.owner, resources: local(resources), quoted: quote ? { sender: quote.sender_name, text: quote.content } : null });
+    const line = formatLine(m, { owner: theirs ? input.self ?? input.owner : input.owner, resources: local(resources), quoted: quote ? { sender: quote.sender_name, text: quote.content } : null });
     if (index >= target.had) target.appended[index - target.had] = line;
     else {
       target.lines ??= target.text.split("\n");
@@ -732,7 +734,14 @@ function persistInto(app: App, input: PersistInput, inBatch: Map<string, LarkMes
     }
     const head = target.changed ? target.lines!.join("\n") : target.text;
     const text = !target.appended.length ? head : head ? `${head}\n${target.appended.join("\n")}` : target.appended.join("\n");
-    const r = upsertSource(app, { archive: true, captureUserId: input.userId, spaceId: source?.space_id ?? spaceId, uri, title: source?.title ?? (input.archive ? `${input.name}（${input.archive} 历史）` : input.name), kind: "chat", text, previousText: source ? target.text : undefined, meta });
+    let r: UpsertResult;
+    try {
+      r = upsertSource(app, { archive: true, captureUserId: input.userId, spaceId: source?.space_id ?? spaceId, uri, title: source?.title ?? (input.archive ? `${input.name}（${input.archive} 历史）` : input.name), kind: "chat", text, previousText: source ? target.text : undefined, goesOn: source?.id ?? null, meta });
+    } catch (e) {
+      // Filed where a copy is that was not looked in: after what that has, once. What this batch wrote already is found where it is.
+      if (!(e instanceof WrittenElsewhere) || onto) throw e;
+      return persistInto(app, input, inBatch, one<ChatSourceRow>(app.db, "select id, space_id, uri, title, meta from sources where id = ?", e.id));
+    }
     sourceId = r.id;
     if (r.status !== "unchanged") status = status === "created" ? status : r.status;
     if (added.length && r.status !== "unchanged" && !written.includes(r.id)) written.push(r.id);

@@ -1,4 +1,5 @@
 import { pluginBackendStatus } from "./backends/catalog.ts";
+import { commandQueries } from "./credentials/command-queries.ts";
 import { allCredentials, answerCredentialInput, logoutCredential, myCredentials, setCredentialSharing, startCredentialLogin } from "./credentials/credentials.ts";
 import type { RequestAuth } from "../identity/http.ts";
 import type { FastifyInstance, FastifyRequest } from "fastify";
@@ -38,6 +39,11 @@ export function registerAgentAccountRoutes(server: FastifyInstance, app: App, wh
     return { ok: true };
   });
   server.get("/api/credentials/all", async () => allCredentials(app));
+  server.get("/api/credentials/queries", async req => {
+    const { command } = req.query as { command?: string };
+    if (!command) throw new HttpError(400, "要给 command");
+    return { queries: await commandQueries(command) };
+  });
   // What omem learned from the agent's reports about failed commands (agents/command-learning.ts): one plugin's, or `host=1` for other commands.
   server.get("/api/command-troubles/learned", async req => {
     const { plugin, host } = req.query as { plugin?: string; host?: string };

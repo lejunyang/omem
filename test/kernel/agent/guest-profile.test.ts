@@ -42,14 +42,15 @@ it("访客名单只收凭据插件登记的命令，结构化保存和原文保�
   const drop = registerCredential("fixture", { id: "account", name: "示例账号", login: async () => ({ user: "demo" }), provides: { commands: [{ name: "acct" }] } });
   app.config.security.protectedCommands = [{ name: "other-cli", state: [], loginEnv: [] }];
   try {
-    const allow = [{ command: "acct", prefix: ["user", "get"] }];
+    const allow = [{ command: "acct", subcommands: ["user get"], except: ["user get all"], readOnly: true }];
     const spec = saveAgentSpec(app, { ...profile, guest: { allow, approver: "members" } }, "user");
     expect(spec.guest).toMatchObject({ allow, approver: "members" });
     expect(() => saveAgentSpec(app, { ...profile, tools: ["group:lark-msg"] }, "user")).toThrow("request_command_approval");
     for (const command of ["other-cli", "unknown"]) {
       expect(() => saveAgentSpec(app, { ...profile, guest: { allow: [...allow, { command }] } }, "user")).toThrow(`第 2 项的命令「${command}」`);
     }
-    for (const entry of ["{}", "null", "{ command: ' ' }", "{ command: acct, prefix: [''] }", "{ command: acct, prefix: [] }", "{ command: unknown }"]) {
+    for (const entry of ["{}", "null", "{ command: ' ' }", "{ command: acct, subcommands: [''] }", "{ command: acct, subcommands: [] }", "{ command: acct, except: [] }",
+      "{ command: acct, subcommands: ['--json user'] }", "{ command: acct, prefix: [user] }", "{ command: unknown }"]) {
       const raw = `---\ndescription: 答疑\ntools: [search]\nguest:\n  allow: [{command: acct}, ${entry}]\n---\n查资料。`;
       expect(() => saveRaw(app, "agent", profile.name, raw), entry).toThrow(/"allow",\s+1|第 2 项/);
     }
@@ -62,25 +63,33 @@ it("访客档案保存时核对子命令前的参数名和带值写法，运行�
   app.baseUrl = "http://127.0.0.1:1";
   const drop = registerCredential("fixture", { id: "account", name: "示例账号", login: async () => ({ user: "demo" }), provides: { commands: [{ name: "acct" }] } });
   try {
-    const command = "acct", prefix = ["user", "get"], lead = ["--site=", "--json"];
-    const allow = [{ command, prefix, lead }];
+    const command = "acct", subcommands = ["user get"], lead = ["--site=", "--json"];
+    const allow = [{ command, subcommands, lead }];
     const spec = saveAgentSpec(app, { ...profile, guest: { allow } }, "user");
     expect(requireGuestSpec(app, profile.name).guest.allow).toEqual(allow);
     const prep = prepareRun(app, { actor: { spec }, role: "guest", guestTurn: true, userId: "owner", runId: null, spaceId: "personal" });
     try {
       expect(prep.system).toContain("acct [--site=<值>] [--json] user get");
+      expect(prep.system).toContain("其他调用等审批卡批准");
     } finally { revokeToolToken(prep.token); }
+    const wide = saveAgentSpec(app, { ...profile, guest: { allow: [{ command, subcommands: ["  user   get ", "log"], except: ["log tail"], readOnly: true, lead }] } }, "user");
+    expect(wide.guest?.allow?.[0].subcommands).toEqual(["user get", "log"]);
+    const queries = prepareRun(app, { actor: { spec: wide }, role: "guest", guestTurn: true, userId: "owner", runId: null, spaceId: "personal" });
+    try {
+      expect(queries.system).toContain("`acct [--site=<值>] [--json]`，子命令限 user get、log，不含 log tail，只能查询");
+      expect(queries.system).not.toContain("审批卡");
+    } finally { revokeToolToken(queries.token); }
     for (const [entry, error] of [
-      [{ command, prefix, lead: ["site"] }, "以 - 开头"],
-      [{ command, prefix, lead: ["--"] }, "不能包含 --"],
-      [{ command, prefix, lead: ["--json", "--json"] }, "重复"],
-      [{ command, prefix, lead: ["--site=", "--site"] }, "重复"],
-      [{ command, lead }, "子命令前缀"],
+      [{ command, subcommands, lead: ["site"] }, "以 - 开头"],
+      [{ command, subcommands, lead: ["--"] }, "不能包含 --"],
+      [{ command, subcommands, lead: ["--json", "--json"] }, "重复"],
+      [{ command, subcommands, lead: ["--site=", "--site"] }, "重复"],
+      [{ command, lead }, "要先写 subcommands 或 except"],
     ] as const) {
       const raw = `---\ndescription: 答疑\ntools: [search]\nguest:\n  allow: [${JSON.stringify(entry)}]\n---\n查资料。`;
       expect(() => saveRaw(app, "agent", profile.name, raw)).toThrow(error);
     }
-    expect(() => saveAgentSpec(app, { ...profile, guest: { allow: [{ command, lead }] } }, "user")).toThrow("子命令前缀");
+    expect(() => saveAgentSpec(app, { ...profile, guest: { allow: [{ command, lead }] } }, "user")).toThrow("要先写 subcommands 或 except");
   } finally { drop(); app.db.close(); }
 });
 
@@ -104,7 +113,7 @@ it("访客档案明确列出的命令工具可以用，申请审批限提问的�
   const drop = registerCredential("fixture", { id: "account", name: "示例账号", login: async () => ({ user: "demo" }),
     ownerLogin: async () => ({ user: "demo" }), provides: { commands: [{ name: "acct" }, { name: "other-cli" }] } });
   const tools = ["run_protected_command", "request_command_approval"];
-  const spec = saveAgentSpec(app, { ...profile, tools, guest: { allow: [{ command: "acct", prefix: ["user", "get"] }] } }, "user");
+  const spec = saveAgentSpec(app, { ...profile, tools, guest: { allow: [{ command: "acct", subcommands: ["user get"] }] } }, "user");
   const runId = createRun(app, { kind: "guest", userId: "owner", spaceId: "personal", title: "访客提问",
     input: { guestSpec: spec.name, chatId: "oc_project", bot: "duty" } }).id;
   const prep = prepareRun(app, { actor: { spec }, role: "guest", guestTurn: true, userId: "owner", runId, spaceId: "personal" });

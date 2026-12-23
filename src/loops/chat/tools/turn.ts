@@ -84,7 +84,7 @@ export function registerChatTurnTools() {
 
   def({
     name: "start_separate", write: true,
-    description: "另一件事而且不能当场答：用一句标题另开会话（飞书另开话题）并行做。成功后宿主会发指路消息，直接结束。",
+    description: "另一件事而且不能当场答：另开会话并行做，飞书从对方那条消息下开话题。title 只写要做的事，不写谁提的。成功后直接结束。",
     schema: z.object({ title: z.string().trim().min(1).max(100) }),
     handler: async (ctx, a) => {
       const { frontToolRun } = await import("../front-desk.ts");
@@ -104,7 +104,7 @@ export function registerChatTurnTools() {
 
   def({
     name: "hand_to_assistant", write: true,
-    description: "这条消息和规则无关，且本会话没有对话轮在运行：让主助手在这里答。转交后直接结束。",
+    description: "另一件事，留在这里由主助手单独答：只有规则在跑就马上答，有对话轮在做就排在它后面。转交后直接结束。",
     schema: z.object({}),
     handler: async (ctx) => {
       const { frontToolRun, handToAssistant } = await import("../front-desk.ts");

@@ -23,7 +23,8 @@ import type { ToolContext } from "../../../kernel/tools/context.ts";
 import { bindPairReader, closePairRecord, deliverLateNotes, finishPairWork, openPairRecord, pairNotes, pairSummary, observePairRevision, type PairRecord } from "./pair-notes.ts";
 import { checkSummary, deliverCheckGaps, pairChecks } from "./pair-checks.ts";
 import { PAIR_LABELS, pairingLine, rewriteLine } from "./pair-labels.ts";
-import { acceptRewrite, checkWriting, endRewrite, keepVersion, originalVersion, type Rewrite } from "./pair-rewrite.ts";
+import { acceptRewrite, checkWriting, endRewrite, keepVersion, originalVersion, preferRewrite, type Rewrite } from "./pair-rewrite.ts";
+import { extend } from "../../../kernel/modules/extension-points.ts";
 
 export const PAIR_TOOLS = ["search", "recall", "read_page", "read_source", "read_profile", "pair_progress", "pair_note"] as const;
 export const CHECK_TOOLS = ["search", "recall", "read_page", "read_source", "read_profile", "pair_progress", "pair_verdict"] as const;
@@ -43,7 +44,7 @@ export function pairAnswerSent(app: App, runId: string, conversationId: string |
   if (p?.rec.conversationId === conversationId) p.sent(messageId);
 }
 /** 回答的卡片发出去了：改写没改成时，用 `redraw` 把下面那行换掉。 */
-export function pairAnswerShown(app: App, runId: string, note: string, redraw: (note: string) => Promise<unknown>) {
+function pairAnswerShown(app: App, runId: string, note: string, redraw: (note: string) => Promise<unknown>) {
   const p = pairForRun(app, runId), w = p?.rewrite;
   if (!p || !w) return;
   const said = rewriteLine(w);
@@ -362,3 +363,4 @@ registerHandler("pair-followup", async ctx => {
   } catch (e) { failed(p, (e as Error).message); return { quiet: true }; }
   finally { clearTimeout(timer); close(p); }
 });
+extend("agent", "answerVersions", { labels: PAIR_LABELS.rewriteChoices, prefer: preferRewrite, shown: pairAnswerShown });
