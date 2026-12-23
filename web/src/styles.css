@@ -1187,10 +1187,8 @@ input[type="number"].input::-webkit-outer-spin-button {
 }
 .mc-cap { border-bottom: 1px solid var(--line); min-width: 0; }
 .mc-row { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 4px 12px; padding: 8px 0; }
-.mc-what { min-width: 0; display: grid; gap: 2px; }
-.mc-line { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 8px; min-width: 0; }
+.mc-line { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 8px; min-width: 0; }
 .mc-name { font-size: 14px; color: var(--ink); }
-.mc-desc { font-size: 13px; color: var(--muted); line-height: 1.5; }
 .mc-state { display: inline-flex; align-items: center; gap: 4px; font-size: 12px; color: var(--muted); white-space: nowrap; }
 .mc-state i { width: 6px; height: 6px; border-radius: 50%; background: var(--line-strong); }
 .mc-state.on { color: var(--ink-2); }
@@ -1213,6 +1211,7 @@ input[type="number"].input::-webkit-outer-spin-button {
 .mc-save-error { font-size: 13px; color: var(--danger); flex-basis: 100%; order: 3; }
 .mc-grow { flex: 1; }
 .mc-pick { justify-self: end; }
+.mc-fixed { font-size: 12px; color: var(--muted); padding: 5px 0; }
 @media (max-width: 560px) {
   .mc-row { grid-template-columns: minmax(0, 1fr); }
   .mc-pick { justify-self: start; }

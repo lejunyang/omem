@@ -179,6 +179,20 @@ export function effectiveGroups(groups: AiGroup[] | undefined, tiers: Partial<Re
 /** The old tiers or candidates are still kept apart: the first save of the groups takes them in. */
 export const hasOldSettings = (tiers: Record<string, unknown> | undefined, candidates: unknown[] | undefined) => !!(tiers && Object.keys(tiers).length) || !!candidates?.length;
 
+/**
+ * What a category's rule allows, in one line: its first choice and how many stand behind it, how many are kept out.
+ * The whole order and every exclusion by name are `detail`, for the tooltip beside the line.
+ */
+export function ruleSummary(use: string[], deny: string[], groups: AiGroup[], backends: PolicyBackend[]) {
+  const names = use.map((r) => refText(r, groups, backends));
+  const out = [...new Set(deny.map((s) => selectorText(s, backends)))];
+  const first = names.length > 1 ? `先用 ${names[0]}，后面还有 ${names.length - 1} 个备选` : names.length ? `只用 ${names[0]}` : "全部 AI 都能用";
+  return {
+    line: `${first}${out.length ? `，排除了 ${out.length} 项` : ""}`,
+    detail: [...(names.length > 1 ? ["按这个顺序用：", ...names.map((n, i) => `${i + 1}. ${n}`)] : []), ...(out.length ? [`不用：${out.join("、")}`] : [])],
+  };
+}
+
 // ---- who a rule leaves out (the same reading as src/kernel/agent/prompt/ai-policy.ts, for marking conflicts) -
 export type ScopeRule = { use: string[]; deny: { selector: string; rule: string }[]; name: string };
 type BackendDefaults = { id: string; model?: string; effort?: string };
@@ -214,5 +228,8 @@ export function scopeReason(p: AiPick, rule: ScopeRule, groups: AiGroup[], backe
   const ai = filled(p, defaults);
   const blocked = rule.deny.find((d) => selectorMatches(d.selector, ai, backends));
   if (blocked) return `${blocked.rule}不用 ${selectorText(blocked.selector, backends)}`;
-  if (rule.use.length && !useMembers(rule.use, groups, defaults).some((m) => same(m, ai))) return `${rule.name}只用 ${rule.use.map((r) => refText(r, groups, backends)).join("、")}`;
+  if (rule.use.length && !useMembers(rule.use, groups, defaults).some((m) => same(m, ai))) {
+    const names = rule.use.map((r) => refText(r, groups, backends));
+    return `${rule.name}只用 ${names.length > 3 ? `${names[0]} 等 ${names.length} 项` : names.join("、")}`;
+  }
 }

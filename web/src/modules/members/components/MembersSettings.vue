@@ -1,8 +1,9 @@
 <script setup lang="ts">
 import RoleCapabilities from "./RoleCapabilities.vue";
 import type { Assist } from "../lib/member-assist";
-import { assistSwitch, isAssist, rolePermissions } from "../lib/capability-areas";
+import { roleHoldings, rolePermissions, type Role, type RoleBook } from "../lib/capability-areas";
 import HelpText from "../../../ui/HelpText.vue";
+import HelpTip from "../../../ui/HelpTip.vue";
 import { computed, nextTick, onBeforeUnmount, onMounted, ref } from "vue";
 import { routineText } from "../../work/lib/routine";
 import { del, get, patch, post, put } from "../../../api";
@@ -33,8 +34,6 @@ import {
  * changed. This machine and the owner's paired devices never need to log in.
  */
 type Auth = { enabled: boolean; providers: string[]; primary: string | null; signup: Record<string, "approve" | "closed" | "open">; sessionDays: number; connectors: string[] };
-type Role = { id: string; name: string; scope: "global" | "space"; description: string; permissions: string[]; builtin: boolean };
-type Roles = { roles: Role[]; global: Record<string, string>; space: Record<string, string> };
 type Audit = { id: number; at: string; actor: string; action: string; target: string; detail: Record<string, unknown> };
 
 /** The login settings: the owner's (and whoever may change settings); someone who only manages members gets none. */
@@ -44,7 +43,7 @@ const webUrl = ref("");
 const providers = ref<Provider[]>([]);
 const users = ref<User[] | null>(null);
 const invites = ref<Invite[]>([]);
-const roles = ref<Roles | null>(null);
+const roles = ref<RoleBook | null>(null);
 const log = ref<Audit[]>([]);
 const showLog = ref(false);
 const form = ref({ role: "member", spaces: [] as { space: string; role: string }[], allowAny: false, note: "", days: "7" });
@@ -63,20 +62,12 @@ const spaceOptions = computed(() => state.spaces.filter((s) => s.kind !== "perso
 const globalRoles = computed(() => (roles.value?.roles ?? []).filter((r) => r.scope === "global" && r.id !== "owner"));
 const spaceRoles = computed(() => (roles.value?.roles ?? []).filter((r) => r.scope === "space"));
 const roleName = (id: string) => (id === "owner" && "主人") || roles.value?.roles.find((r) => r.id === (id === "owner" ? "manager" : id))?.name || id;
-const permLabel = (p: string, scope: "global" | "space") => {
-  const cap = catalog.value?.find((c) => c.key === p);
-  if (cap) return isAssist(cap) ? `${cap.name}（由成员的助手设置）` : cap.name;
-  const [name, all] = p.split("@");
-  // 交办编码 is in both lists: what a space role gives is worded for the space.
-  const text = (scope === "space" ? roles.value?.space[name] : roles.value?.global[name]) ?? roles.value?.space[name] ?? name;
-  return all ? `${text}（所有空间）` : text;
-};
+/** What each role holds, by group: a short one is spelled out, a long one says how many of each, the names in the tooltip. */
+const holdings = computed(() => new Map(roles.value && catalog.value ? roles.value.roles.filter((r) => r.id !== "owner").map((r) => {
+  const groups = roleHoldings(r, catalog.value!, roles.value!);
+  return [r.id, { groups, names: r.permissions.length <= 8 ? groups.flatMap((g) => g.points.map((p) => p.name)).join(" · ") || "没有额外权限" : "" }] as const;
+}) : []));
 const defaults = ref<Assist | null>(null);
-const baseChoices = computed(() => draft.value ? permChoices(draft.value.scope).filter(p =>
-  !assistSwitch(p) && !catalog.value?.some(c => c.key === p)) : []);
-// A global role can hold its own permissions and space permissions in every space.
-const permChoices = (scope: "global" | "space") =>
-  scope === "space" ? Object.keys(roles.value?.space ?? {}) : [...Object.keys(roles.value?.global ?? {}), ...Object.keys(roles.value?.space ?? {}).filter((p) => !roles.value?.global[p]).map((p) => `${p}@*`)];
 const SIGNUP = [
   { value: "approve", label: "等批准" },
   { value: "open", label: "直接进入" },
@@ -97,7 +88,7 @@ async function load() {
   const n = ++seq;
   // The login settings are asked for only by someone who may change them (lib/caps.ts: `auth` is the owner's).
   const settings = isOwner.value && settingsKey("auth").edit ? get<{ config: { auth: Auth; webUrl?: string } }>("/api/settings").catch(() => null) : Promise.resolve(null);
-  const [s, p, u, i, r] = await Promise.all([settings, isOwner.value && settingsArea("members", "view") ? get<Provider[]>("/api/auth/providers") : [], get<User[]>("/api/users"), get<Invite[]>("/api/invites"), get<Roles>("/api/access/roles")]);
+  const [s, p, u, i, r] = await Promise.all([settings, isOwner.value && settingsArea("members", "view") ? get<Provider[]>("/api/auth/providers") : [], get<User[]>("/api/users"), get<Invite[]>("/api/invites"), get<RoleBook>("/api/access/roles")]);
   if (n !== seq || !active()) return;
   auth.value = s?.config.auth ?? null;
   webUrl.value = s?.config.webUrl ?? "";
@@ -227,7 +218,7 @@ async function saveRole() {
     else await post("/api/access/roles", { name: d.name, scope: d.scope, description: d.description, permissions: rolePermissions(d.permissions, catalog.value, false) });
     if (!active() || draft.value !== d) return;
     draft.value = null;
-    roles.value = await get<Roles>("/api/access/roles");
+    roles.value = await get<RoleBook>("/api/access/roles");
     toast("已保存角色", "ok");
   } catch (e) {
     fail(e);
@@ -238,7 +229,7 @@ async function deleteRole(r: Role) {
   try {
     if (!active() || !isOwner.value) return;
     await del(`/api/access/roles/${r.id}`);
-    roles.value = await get<Roles>("/api/access/roles");
+    roles.value = await get<RoleBook>("/api/access/roles");
   } catch (e) {
     fail(e);
   }
@@ -452,7 +443,7 @@ onMounted(() => load().catch(fail));
         </div>
       </SetCard>
 
-      <MemberCaps v-if="capsFor && catalog && roles" :user="capsFor" :catalog="catalog" :roles="roles.roles" :owner="isOwner" @close="capsFor = null" @saved="(d) => capsSaved(capsFor!, d)" />
+      <MemberCaps v-if="capsFor && catalog && roles" :user="capsFor" :catalog="catalog" :book="roles" :owner="isOwner" @close="capsFor = null" @saved="(d) => capsSaved(capsFor!, d)" />
 
       <slot name="after-members" :refresh="load" />
 
@@ -468,11 +459,7 @@ onMounted(() => load().catch(fail));
             <strong>{{ draft.id ? "编辑角色" : `新建${draft.scope === "global" ? "全局" : "空间"}角色` }}</strong>
             <input v-model="draft.name" class="input sm" placeholder="名字，如：审稿人" maxlength="40" aria-label="角色名字" />
             <input v-model="draft.description" class="input sm" placeholder="一句话说明" maxlength="200" aria-label="角色说明" />
-            <span class="small muted">基本权限</span>
-            <div class="perm-grid">
-              <UiCheckbox v-for="p in baseChoices" :key="p" v-model="draft.permissions" :value="p" size="sm">{{ permLabel(p, draft.scope) }}</UiCheckbox>
-            </div>
-            <RoleCapabilities v-if="catalog" v-model="draft.permissions" :scope="draft.scope" :catalog="catalog" :defaults="defaults" :users="others" @open="openAssist" />
+            <RoleCapabilities v-if="catalog && roles" v-model="draft.permissions" :scope="draft.scope" :catalog="catalog" :book="roles" :defaults="defaults" :users="others" @open="openAssist" />
             <p v-else class="hint">尚未取得能力目录。<button class="btn ghost sm" @click="loadCaps(users ?? [])">重试</button></p>
             <div class="row"><button class="btn sm primary" :disabled="!catalog" @click="saveRole">保存</button><button class="btn ghost sm" @click="draft = null">取消</button></div>
           </div>
@@ -488,7 +475,11 @@ onMounted(() => load().catch(fail));
                 </template>
               </div>
               <p v-if="r.description" class="muted small">{{ r.description }}</p>
-              <p class="small perms">{{ r.id === "owner" ? "全部" : r.permissions.map((p) => permLabel(p, r.scope)).join("、") || "（没有额外权限）" }}</p>
+              <p v-if="r.id === 'owner'" class="small perms">全部</p>
+              <p v-else-if="holdings.get(r.id)?.names" class="small perms">{{ holdings.get(r.id)!.names }}</p>
+              <div v-else class="small perms perm-groups">
+                <HelpTip v-for="g in holdings.get(r.id)?.groups" :key="g.id" :text="g.points.map((p) => p.name).join(' · ')">{{ g.label }} {{ g.points.length }} 项</HelpTip>
+              </div>
             </div>
           </div>
         </template>
@@ -768,10 +759,10 @@ onMounted(() => load().catch(fail));
 .editor {
   background: var(--sunken);
 }
-.perm-grid {
-  display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(min(100%, 220px), 1fr));
-  gap: 6px 12px;
+.perm-groups {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px 14px;
 }
 @media (max-width: 640px) {
   .person-row {
