@@ -5,6 +5,7 @@ import { lapseItemAsks } from "../../kernel/asks/ask-expiry.ts";
 import { all, one, run, withinTx } from "../../core/db.ts";
 import { scopeFor } from "../../core/users.ts";
 import { HttpError, json, newId, now, sameJson } from "../../core/util.ts";
+import { privateFilter, requireOwnSpace, seesPrivateIn, writtenPrivate } from "../../kernel/identity/visibility/private.ts";
 import { emitOmem } from "../../loops/rules/omem-events.ts";
 import { anchorItemEvent } from "../sources/links/cite-anchors.ts";
 import { noteAutoOutcome } from "./work/auto-cases.ts";
@@ -55,6 +56,8 @@ export type Item = {
   phase: LinePhase | null;
   phaseSince: string | null;
   watchUntil: string | null;
+  /** Set only while it is 仅私下 (src/kernel/identity/visibility/private.ts). */
+  visibility?: "private";
 };
 export type ItemEvent = { id: number; itemId: string; at: string; kind: string; text: string; sourceRefs: string[]; actor: string;
   /** Its portable identity: the holder of its citations is `item-event:<syncKey>` (sources/cite-anchors.ts). */
@@ -82,6 +85,7 @@ type Row = {
   phase: string | null;
   phase_since: string | null;
   watch_until: string | null;
+  visibility: string;
 };
 export type ItemRow = Row;
 export const toItem = (r: Row): Item => ({
@@ -106,6 +110,7 @@ export const toItem = (r: Row): Item => ({
   phase: r.phase === "watching" ? "watching" : null,
   phaseSince: r.phase_since ?? null,
   watchUntil: r.watch_until ?? null,
+  ...(r.visibility === "private" ? { visibility: "private" as const } : {}),
 });
 
 export function findItem(app: App, id: string) {
@@ -121,7 +126,7 @@ export function getItem(app: App, id: string): Item {
 
 export function canReadItem(app: App, item: Item, userId: string, spaces: string[] | null = null) {
   const readable = scopeFor(app, userId, spaces);
-  return item.userId === userId && (!readable || readable.includes(item.spaceId));
+  return item.userId === userId && (!readable || readable.includes(item.spaceId)) && (item.visibility !== "private" || seesPrivateIn(app, userId, item.spaceId));
 }
 
 export function requireReadableItem(app: App, id: string, userId: string, spaces: string[] | null = null) {
@@ -140,9 +145,13 @@ export function itemEvents(app: App, id: string): ItemEvent[] {
 
 export function addItemEvent(app: App, itemId: string, kind: string, text: string, actor = "agent", sourceRefs: string[] = [], runId?: string) {
   anchorItemEvent(app, run(app.db, "insert into item_events(item_id,at,kind,text,source_refs,actor,run_id) values(?,?,?,?,?,?,?)", itemId, now(), kind, text, JSON.stringify(sourceRefs), actor, runId ?? null).lastInsertRowid);
+  // What it goes on from is 仅私下, so it is too, unless its person chose otherwise (context/shared/range.ts).
+  const item = one<{ space_id: string }>(app.db, "select space_id from items where id = ? and visibility = 'space' and visibility_by is null", itemId);
+  if (item && writtenPrivate(app, item.space_id, sourceRefs, kind === "created" ? runId : null))
+    run(app.db, "update items set visibility = 'private', visibility_at = ? where id = ?", now(), itemId);
 }
 
-export type ItemInput = Partial<Omit<Item, "id" | "createdAt" | "updatedAt" | "closedAt" | "parentId" | "now" | "phase" | "phaseSince" | "watchUntil">> & { providerUrl?: string; note?: string; sourceRefsMode?: "merge" | "replace" | "remove"; expectedSourceRefs?: string[] };
+export type ItemInput = Partial<Omit<Item, "id" | "createdAt" | "updatedAt" | "closedAt" | "parentId" | "now" | "phase" | "phaseSince" | "watchUntil" | "visibility">> & { providerUrl?: string; note?: string; sourceRefsMode?: "merge" | "replace" | "remove"; expectedSourceRefs?: string[] };
 
 const FIELD_LABEL: Record<string, string> = {
   title: "标题",
@@ -185,6 +194,8 @@ function itemFact(app: App, item: Pick<Item, "spaceId" | "id" | "kind" | "status
 export function upsertItem(app: App, id: string | undefined, input: ItemInput, actor: "agent" | "user" = "agent", runId?: string): Item {
   const at = now();
   if (input.sourceRefsMode && input.sourceRefsMode !== "merge" && !id) throw new HttpError(400, "来源纠正必须指定已有事项");
+  if (input.sourceRefs?.length && input.sourceRefsMode !== "remove")
+    requireOwnSpace(app, id ? getItem(app, id).spaceId : input.spaceId ?? "personal", input.sourceRefs);
   if (!id) {
     if (!input.title) throw new HttpError(400, "事项需要标题");
     const newIdValue = newId("i");
@@ -291,7 +302,8 @@ function fmt(v: unknown) {
   return String(v);
 }
 
-export function listItems(app: App, opts: { sharedSpaces?: string[]; spaceIds?: string[]; spaceId?: string; status?: string; kind?: string; q?: string; limit?: number; userId?: string; parentId?: string; topLevel?: boolean; openClasses?: boolean }) {
+/** `viewer`: who the list is given to (仅私下 ones only to their own person, src/kernel/identity/visibility/private.ts); left out by upkeep that shows it to nobody. */
+export function listItems(app: App, opts: { viewer?: string; sharedSpaces?: string[]; spaceIds?: string[]; spaceId?: string; status?: string; kind?: string; q?: string; limit?: number; userId?: string; parentId?: string; topLevel?: boolean; openClasses?: boolean }) {
   const where: string[] = [];
   const params: (string | number)[] = [];
   if (opts.userId) {
@@ -302,6 +314,11 @@ export function listItems(app: App, opts: { sharedSpaces?: string[]; spaceIds?: 
       where.push("user_id = ?");
       params.push(opts.userId);
     }
+  }
+  if (opts.viewer) {
+    const own = privateFilter(app, opts.viewer, "items");
+    where.push(own.sql);
+    params.push(...own.params);
   }
   if (opts.parentId) where.push("parent_id = ?"), params.push(opts.parentId);
   if (opts.topLevel) where.push("parent_id is null");

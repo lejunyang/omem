@@ -5,6 +5,16 @@ kind: reference
 updated: 2026-12-23
 ---
 
+## 2026-12-23　采集与隐私第二步：能自己设（B1）
+
+设计在 `docs/v2/context/capture-privacy.md`。
+
+- 个人空间的材料、记忆、页面、事项加“仅私下”：只有本人能看，助手只在私聊和网页里用，群里不用，实例主人也看不到。默认“跟着我”和以前一样，在哪问都能用。在材料页、Wiki 页、记忆条目上改（`PUT /api/range`）。
+- 判断集中在 `src/kernel/identity/visibility/private.ts`，`test/structure/private-readers.test.ts` 守着：新写的读取没经过它会失败。
+- 群里的回答引用个人空间的内容时，链接改成要登录，以前是不登录、不过期的快照。
+- 用到仅私下内容的提议先给本人看过再提交；跨服务的检索和同步不带走仅私下的记忆和页面。
+- 第 304 版迁移：`memories`、`pages`、`items` 加 `visibility`、`visibility_by`，`sources`、`memories`、`items` 加 `visibility_at`。
+
 ## 2026-12-23　团队跟踪第二步：外部系统接得进来（A1）
 
 设计在 `docs/v2/loops/team-tracking.md`，插件写法在 `docs/v2/plugins.md`“外部系统的单子”。

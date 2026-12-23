@@ -194,7 +194,7 @@ export async function lineStateTask(app: App, c: ListenContext | null, item: Ite
   // A shared line: only what is kept in its own space goes into what everyone on it reads (docs/v2/context/team-work.md 5.3).
   const shared = isShared(app, item);
   const inSpace = shared ? [item.spaceId] : undefined;
-  const ids = [item.id, ...descendantIds(app, item.id, inSpace)];
+  const ids = [item.id, ...descendantIds(app, item.id, inSpace, item.userId)];
   type Row = { id: string; title: string; kind: string; status: string; due_at: string | null; waiting_on: string | null; parent_id: string | null };
   const rows = all<Row>(app.db, `select id, title, kind, status, due_at, waiting_on, parent_id from items where id in (${ids.map(() => "?").join(",")}) order by created_at`, ...ids);
   const tree: string[] = [];

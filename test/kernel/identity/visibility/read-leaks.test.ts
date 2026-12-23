@@ -4,6 +4,7 @@ import { startServer } from "../../../../src/app/http/server.ts";
 import { run } from "../../../../src/core/db.ts";
 import { createSpace } from "../../../../src/core/spaces.ts";
 import { createApiToken, createUser, personalSpaceId } from "../../../../src/core/users.ts";
+import { setRange } from "../../../../src/context/shared/range.ts";
 import { moveSource } from "../../../../src/context/sources/intake/archive.ts";
 import { deleteSource, getSource, upsertSource } from "../../../../src/context/sources/store.ts";
 import { replayRule, testRule } from "../../../../src/loops/rules/engine.ts";
@@ -99,6 +100,12 @@ describe("读取越界", async () => {
       run(app.db, "insert into lark_messages(message_id,chat_id,sender_name,sender_kind,msg_type,content,create_ms,resources,reactions,mentions) values(?,?,?,?,?,?,?,?,?,?)",
         id, chatId, "小林", "user", "text", text, Date.now() - 500, "{}", "[]", "[]");
     expect(await tried()).toEqual(["退款：成员的私聊", "退款：成员私聊里引用的", "退款：本人的会话", "退款：没归档的会话", "退款：项目群"].sort());
+    expect(await hits()).toBe(5);
+    // The member keeps the chat 仅私下: the owner is given none of it, whatever the instance lets them see.
+    setRange(app, member, "source", theirs, "private");
+    expect(await tried()).toEqual(["退款：本人的会话", "退款：没归档的会话", "退款：项目群"].sort());
+    expect(await hits()).toBe(3);
+    setRange(app, member, "source", theirs, "mine");
     expect(await hits()).toBe(5);
     app.config.members.ownerSeesPersonal = false;
     expect(await tried()).toEqual(["退款：本人的会话", "退款：没归档的会话", "退款：项目群"].sort());

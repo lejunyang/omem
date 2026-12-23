@@ -39,6 +39,11 @@ export type ProposalPage = { entries: Proposal[]; next: string | null };
 export type ProposalDiff = { label: string; before: string | null; after: string | null }[];
 export type ProposalDetail = {
   proposal: Proposal;
+  /**
+   * What it takes from in the proposer's own space (kernel/proposals/origins.ts), listed for them alone; whoever
+   * decides is told only whether a private chat is among it.
+   */
+  origins?: { items?: import("./origins.ts").ProposalOrigin[]; privateChat: boolean };
   diff: ProposalDiff;
   actions: ("adopt" | "reject" | "withdraw" | "undo")[];
   originView: unknown;
@@ -82,6 +87,8 @@ export type ProposalKind = {
    * Local reads only.
    */
   visibleWhere?(app: App, userId: string): { sql: string; params: SqlValue[] };
+  /** References to what the record takes from that its evidence does not name (`src:`, `mem:`, `page:`). */
+  madeFrom?(proposal: Proposal): string[];
   schema?: ZodType;
   promotions?: readonly { from: Level["level"]; to: Level["level"] }[];
   /**

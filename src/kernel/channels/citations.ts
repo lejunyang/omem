@@ -4,6 +4,7 @@ import { canonicalSourceId } from "../../context/sources/links/duplicates.ts";
 import { json, webBase } from "../../core/util.ts";
 import { citationAccess, prepareShare, type ShareRef } from "../identity/shares.ts";
 import { sourceVisible } from "../identity/visibility.ts";
+import { readingForRun } from "../identity/visibility/private.ts";
 import { citationReaderOf } from "./citation-readers.ts";
 
 /**
@@ -18,7 +19,8 @@ import { citationReaderOf } from "./citation-readers.ts";
  * - a run (`run:` + its id: a delegation, a review, a trial) → its page on the web, when `webUrl`
  *   is set (the owner's own page: a run is not copied into a share);
  * - anything else (code, working files, memories, pages, messages in omem) → a read-only share
- *   link holding a copy of just the cited parts (core/shares.ts), when `webUrl` is set;
+ *   link holding a copy of just the cited parts (core/shares.ts), when `webUrl` is set; what is in
+ *   someone's personal space → its own page on the web, which asks for a login;
  * - nothing to link to → no reference text at all.
  *
  * A citation that is part of the sentence (`见[《差旅报销制度》](src:…)第 3 条`) keeps its words
@@ -98,7 +100,7 @@ function citationFilter(app: App, runId?: string | null) {
     if (m[1] === "src") {
       const id = canonicalSourceId(app, m[2]);
       const row = one<{ space_id: string }>(app.db, "select space_id from sources where id=? and deleted_at is null", id);
-      return !!row && (!scope || scope.includes(row.space_id)) && sourceVisible(app, userId, id) === true;
+      return !!row && (!scope || scope.includes(row.space_id)) && readingForRun(app, runId, () => sourceVisible(app, userId, id)) === true;
     }
     const row = one<{ space_id: string }>(app.db, "select c.space_id from messages m join conversations c on c.id=m.conversation_id where m.id=?", m[2]);
     return !!row && (!scope || scope.includes(row.space_id));

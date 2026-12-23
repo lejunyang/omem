@@ -9,6 +9,7 @@ import { rerankScores } from "../search/rerank.ts";
 import { citeText } from "../sources/links/cite-anchors.ts";
 import { similarity } from "./quality.ts";
 import { getMemory, type Memory } from "./store.ts";
+import { privateFilter } from "../../kernel/identity/visibility/private.ts";
 
 /**
  * Memories close to a piece of text, by cosine on memory vectors (needs embeddings; empty without).
@@ -26,6 +27,8 @@ type NearInput = {
   limit: number;
   /** Whose memories count: personal ones of this user and shared ones (null = any user). */
   userId?: string | null;
+  /** Who reads what is found (`userId` when left out): 仅私下 ones only for their own person; with neither, none. */
+  viewer?: string;
   /** Shared memories plus this profile's own (undefined = all profiles' memories). */
   spec?: string | null;
   /** Preferences and experience only once the reviewer (or the owner) accepted them, as in the lessons every run is told. */
@@ -51,6 +54,9 @@ export async function nearMemories(app: App, input: NearInput): Promise<PassiveH
   if (input.spec !== undefined) where.push("(agent is null or agent = ?)") && params.push(input.spec ?? "");
   if (input.userId) where.push("(user_id is null or user_id = ?)") && params.push(input.userId);
   if (spaces) where.push(`space_id in (${spaces.map(() => "?").join(",")})`) && params.push(...spaces);
+  const own = privateFilter(app, input.viewer ?? input.userId ?? "", "memories");
+  where.push(own.sql);
+  params.push(...own.params);
   // 同分时沿用 SQLite 的 memories_embedded 索引顺序。带问法的候选走另一条查询。
   const order = input.passiveAt && !hasAsks ? " order by space_id, rowid" : "";
   const scored = await readProcess(app, "vector").request<MemoryVectorHit[]>({ op: "memory-vectors", vector: q,
@@ -163,17 +169,19 @@ const normSubject =(s: string) => s.replace(/[\s·・\-_:：]/g, "").toLowerCase
  * vectors, the same subject or many shared bigrams). Exact duplicates are refused earlier by the
  * write checks; these are the near ones the writer should look at and decide about.
  */
-export async function memoriesNearWrite(app: App, input: { spaceId: string; content: string; subject?: string; agent?: string | null; replacing?: string }): Promise<Memory[]> {
+export async function memoriesNearWrite(app: App, input: { viewer?: string; spaceId: string; content: string; subject?: string; agent?: string | null; replacing?: string }): Promise<Memory[]> {
   if (!moduleEnabled("memory")) return [];
   const text = input.subject ? `${input.subject}：${input.content}` : input.content;
-  const byVector = await nearMemories(app, { text, spaces: [input.spaceId], threshold: SAME_TOPIC, limit: 5, spec: input.agent ?? null, kind: "passage", exclude: input.replacing ? new Set([input.replacing]) : undefined });
+  const byVector = await nearMemories(app, { viewer: input.viewer, text, spaces: [input.spaceId], threshold: SAME_TOPIC, limit: 5, spec: input.agent ?? null, kind: "passage", exclude: input.replacing ? new Set([input.replacing]) : undefined });
   const found = new Map(byVector.map((h) => [h.memory.id, h.memory]));
   const subject = input.subject ? normSubject(input.subject) : "";
+  const own = privateFilter(app, input.viewer ?? "", "memories");
   const rows = all<{ id: string; subject: string; content: string }>(
     app.db,
-    "select id, subject, content from memories where space_id = ? and status = 'active' and (agent is null or agent = ?) order by updated_at desc limit 2000",
+    `select id, subject, content from memories where space_id = ? and status = 'active' and (agent is null or agent = ?) and ${own.sql} order by updated_at desc limit 2000`,
     input.spaceId,
     input.agent ?? "",
+    ...own.params,
   );
   for (const r of rows) {
     if (found.size >= 5) break;

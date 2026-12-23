@@ -6,6 +6,8 @@ import { logRejection, formatProblems, similarMemories, checkMemory, markReviewe
 import { HttpError, truncate, now } from "../../../core/util.ts";
 import { normalizeFolder, folderProblems, ensureFolder, moveMemories, folderTreeText, relocateFolder, removeFolder } from "../folders.ts";
 import { can } from "../../../kernel/identity/permissions.ts";
+import type { ToolContext } from "../../../kernel/tools/context.ts";
+import { isHiddenPrivate, requireOwnSpace } from "../../../kernel/identity/visibility/private.ts";
 import { beneficiaryFor } from "../../../kernel/identity/run-subjects.ts";
 import { remember, getMemory, supersede, retract } from "../store.ts";
 import { relatedIds } from "../../../core/spaces.ts";
@@ -13,6 +15,14 @@ import { memoryProblems, provenance } from "./validation.ts";
 import { ownProfile, checkProfile } from "../../../kernel/tools/turn.ts";
 import { one, run } from "../../../core/db.ts";
 import { refreshAnchors } from "../../sources/links/cite-anchors.ts";
+
+/** A memory this call may read or change by its id; one kept from it (仅私下) is as missing as an unknown id. */
+function memoryFor(ctx: ToolContext, id: string) {
+  const m = getMemory(ctx.app, id);
+  inScope(ctx, m.spaceId, "记忆");
+  if (isHiddenPrivate(ctx.app, ctx.userId, "memory", id)) throw new HttpError(404, `记忆不存在：${id}`);
+  return m;
+}
 
 export function registerMemoryTools() {
   const def = moduleDef("memory");
@@ -39,6 +49,7 @@ export function registerMemoryTools() {
     }),
     handler: async (ctx, a) => {
       const spaceId = writeSpace(ctx, a.space);
+      requireOwnSpace(ctx.app, spaceId, a.source_refs ?? []);
       const problems = memoryProblems(ctx, { spaceId, kind: a.kind, content: a.content, subject: a.subject, sourceRefs: a.source_refs });
       if (problems.length) {
         logRejection(ctx.app, spaceId, { tool: "remember", kind: a.kind, content: a.content }, problems, provenance(ctx));
@@ -61,7 +72,7 @@ export function registerMemoryTools() {
       // what is already there. Only agents are stopped; the owner writes as they like.
       if (ctx.actor === "agent" && can(ctx.app, ctx.userId, "memories.view", spaceId)) {
         const { memoriesNearWrite } = await import("../passive.ts");
-        const near = (await memoriesNearWrite(ctx.app, { spaceId, content: a.content, subject: a.subject, agent: agentForMemory })).filter((x) => !a.distinct_from?.includes(x.id));
+        const near = (await memoriesNearWrite(ctx.app, { viewer: ctx.userId, spaceId, content: a.content, subject: a.subject, agent: agentForMemory })).filter((x) => !a.distinct_from?.includes(x.id));
         if (near.length) {
           const subjects = [...new Set(near.map((x) => x.subject).filter(Boolean))];
           const tags = [...new Set(near.flatMap((x) => x.tags ?? []))];
@@ -93,7 +104,7 @@ export function registerMemoryTools() {
       });
       if (folder) ensureFolder(ctx.app, spaceId, folder, a.folder_description ?? "", ctx.actor === "user" ? "user" : "agent");
       const others = relatedIds(ctx.app, spaceId).filter(id => canRead(ctx, id) && can(ctx.app, ctx.userId, "memories.view", id));
-      const alike = similarMemories(ctx.app, others, a.content, a.subject);
+      const alike = similarMemories(ctx.app, others, a.content, a.subject, 3, ctx.userId);
       const hint = alike.length
         ? `\n相关空间里有相近的记忆：${alike.map((x) => `${x.id}（${x.space_id}）「${truncate(x.content, 60)}」`).join("；")}。如果说的是同一件事且两边结论不同，以有材料依据的为准，在当前空间更正；两边都需要的约定，可以只留一处并在页面里链接。`
         : "";
@@ -115,8 +126,8 @@ export function registerMemoryTools() {
       folder: z.string().optional().describe("不填沿用旧记忆的目录；要换目录时填已有目录"),
     }),
     handler: (ctx, a) => {
-      const old = getMemory(ctx.app, a.memory_id);
-      inScope(ctx, old.spaceId, "记忆");
+      const old = memoryFor(ctx, a.memory_id);
+      requireOwnSpace(ctx.app, old.spaceId, a.source_refs ?? []);
       const folder = a.folder === undefined ? undefined : normalizeFolder(a.folder);
       const misfiled = folder !== undefined && ctx.actor === "agent" ? folderProblems(ctx.app, old.spaceId, folder) : [];
       if (misfiled.length) throw new HttpError(422, `还没更正：目录有问题——\n${misfiled.map((p) => `- ${p}`).join("\n")}\n新目录先用 organize_memories 建好并写说明，或不填 folder 沿用原目录。`);
@@ -157,8 +168,7 @@ export function registerMemoryTools() {
             out.push(`${v.memory_id} ${v.verdict}`);
             continue;
           }
-          const m = getMemory(ctx.app, v.memory_id);
-          inScope(ctx, m.spaceId, "记忆");
+          const m = memoryFor(ctx, v.memory_id);
           if (m.status !== "active") {
             out.push(`${m.id} 已不是有效状态，跳过`);
             continue;
@@ -215,7 +225,7 @@ export function registerMemoryTools() {
     write: true,
     schema: z.object({ memory_id: z.string(), reason: z.string() }),
     handler: (ctx, a) => {
-      inScope(ctx, getMemory(ctx.app, a.memory_id).spaceId, "记忆");
+      memoryFor(ctx, a.memory_id);
       retract(ctx.app, a.memory_id, a.reason);
       return `已撤回 ${a.memory_id}`;
     },
@@ -258,7 +268,7 @@ export function registerMemoryTools() {
           } else if (x.op === "move") {
             if (!x.memory_ids?.length) throw new HttpError(400, "move 要给出 memory_ids");
             if (folder) check(folder, x.description);
-            for (const id of x.memory_ids) inScope(ctx, getMemory(ctx.app, id).spaceId, "记忆");
+            for (const id of x.memory_ids) memoryFor(ctx, id);
             const n = moveMemories(ctx.app, spaceId, x.memory_ids, folder, by);
             if (folder && x.description) ensureFolder(ctx.app, spaceId, folder, x.description, by);
             out.push(`${i + 1}. ${n} 条放进「${folder || "未归档"}」${n < x.memory_ids.length ? `（另 ${x.memory_ids.length - n} 条本来就在那里）` : ""}`);

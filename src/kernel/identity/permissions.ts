@@ -1,6 +1,7 @@
 import { emitTelemetry } from "../modules/plugins/telemetry/telemetry.ts";
 import { runPredicate, type RunAudience } from "./run-scope.ts";
 import { sourceVisible } from "./visibility.ts";
+import { seesPrivateIn } from "./visibility/private.ts";
 import { consultationSpaces } from "./consultation.ts";
 import { capabilityAccess, ownerSeesAllSpaces, assistKey, declaredCapability, isCapability, disabledModuleCapability, type Capability } from "./capabilities.ts";
 import type { App } from "../../core/app.ts";
@@ -174,7 +175,7 @@ export function resourceSpace(app: App, kind: "source" | "item" | "design" | "me
   }
 }
 
-type Target = { kind: "run" | "item" | "source" | "design"; id: string } | { spaceId: string; userId: string; status?: string };
+type Target = { kind: "run" | "item" | "source" | "design"; id: string } | { spaceId: string; userId: string; status?: string; visibility?: string };
 export function can(app: App, userId: string, perm: Perm | Capability, target?: string | Target | null, access?: ReturnType<typeof capabilityAccess>): boolean {
   if (disabledModuleCapability(perm)) return false;
   if (target && typeof target === "object") {
@@ -182,11 +183,12 @@ export function can(app: App, userId: string, perm: Perm | Capability, target?: 
     if ("spaceId" in target) {
       const own = target.userId === userId;
       if (!own && (perm !== "items.view" || target.status === "candidate") && !isOwner(app, userId)) return false;
+      if (target.visibility === "private" && !seesPrivateIn(app, userId, target.spaceId)) return false;
       return !!(access ?? capabilityAccess(app, userId, target.spaceId)).source(perm, target.spaceId, own);
     }
     if (target.kind === "run") return canAccessRun(app, userId, target.id, perm);
     if (target.kind === "item") {
-      const item = one<{ spaceId: string; userId: string; status: string }>(app.db, "select space_id spaceId,coalesce(user_id,'owner') userId,status from items where id=?", target.id);
+      const item = one<{ spaceId: string; userId: string; status: string; visibility: string }>(app.db, "select space_id spaceId,coalesce(user_id,'owner') userId,status,visibility from items where id=?", target.id);
       return !!item && can(app, userId, perm, item);
     }
     const space = resourceSpace(app, target.kind, target.id);

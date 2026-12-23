@@ -20,6 +20,7 @@ import { offerReviewPublish } from "../../../loops/coding/review/review-sync.ts"
 import { emitOmem, runOutputFacts } from "../../../loops/rules/omem-events.ts";
 import { beginSearchLog, finishSearchLog } from "../../../context/search/search-log.ts";
 import { searchRun } from "../../../context/search/trace.ts";
+import { readingForRun } from "../../identity/visibility/private.ts";
 import { ANSWER_PRIORITY, setDefaultAiPriority } from "../ai/ai-rate-limit.ts";
 import { disabledRunModule, hasDisabledRuns, handlers, type RunContext } from "../../runs/handlers.ts";
 import type { RunKind } from "./run-kinds.ts";
@@ -525,7 +526,7 @@ function kick(app: App) {
     // A run is nobody's message handling: it speaks as the bot its conversation belongs to (tools
     // and channels decide), not as whichever bot's event happened to queue it.
     beginSearchLog(app, { ...r, userId: person });
-    withDefaultChannels(() => searchRun.run(r.id, async () => handler(ctx)))
+    withDefaultChannels(() => searchRun.run(r.id, () => readingForRun(app, r.id, async () => handler(ctx))))
       .finally(() => releaseAssignment(r.id))
       .then((out) => {
         flushRunText(app, r.id);

@@ -285,8 +285,8 @@ describe("POST /api/browser/context", async () => {
     expect(searchLatency(app)).toEqual([]);
   });
   it("uses indexes for exact URI, host ranges and pageUrl in the actual query", () => {
-    const query = browserSourceQuery("https://shop.example.com/refund", { sources: ["project-a"], pages: ["project-a"], manages: [], userId: "member-a" });
-    const cited = browserCitedQuery(["src-a", "src-b"], { sources: ["project-a"], pages: ["project-a"], manages: [], userId: "member-a" });
+    const query = browserSourceQuery("https://shop.example.com/refund", { sources: ["project-a"], pages: ["project-a"], manages: [], userId: "member-a", privateOf: "member-a" });
+    const cited = browserCitedQuery(["src-a", "src-b"], { sources: ["project-a"], pages: ["project-a"], manages: [], userId: "member-a", privateOf: "member-a" });
     const skills = browserSkillQuery("https://skills.example.com/page", "member-a");
     if (pgMode) {
       // PostgreSQL: with only these indexes on the table, each lookup has an index condition and nothing is read whole.

@@ -1,7 +1,7 @@
 import { z } from "zod";
 import { def as coreDef, moduleDef } from "../../../kernel/tools/registry.ts";
 import {
-  listPages, folderOverview, folderOf, checkSlug, readPage, pageAsOf, pageContext, pageExists, writePage,
+  listPages, folderOverview, folderOf, checkSlug, readPage, openPage, pageAsOf, pageContext, pageExists, writePage,
   appendLog, movePages, confirmPage,
 } from "../store.ts";
 import { space, writeSpace } from "../../../kernel/tools/scope.ts";
@@ -47,7 +47,7 @@ export function registerPageReadTools() {
     handler: (ctx, a) => {
       if (ctx.view?.noPages) return "（这次不看 Wiki 页面）";
       // Pages of a closed subclass (work state, person cards, case pages: src/kernel/modules/context-classes.ts) are not listed.
-      const pages = listPages(ctx.app, space(ctx, a.space)).filter((p) => !closedClassOf("pages", p));
+      const pages = listPages(ctx.app, space(ctx, a.space), ctx.userId).filter((p) => !closedClassOf("pages", p));
       if (!pages.length) return "（这个空间还没有页面）";
       const asOf = ctx.view?.asOf;
       const line = (p: (typeof pages)[number]) => `- ${p.slug}「${p.title}」${p.summary ? "：" + truncate(p.summary, 100) : ""}${p.staleSources ? `（${p.staleSources} 个引用材料已变化）` : ""}${asOf && p.updatedAt > asOf ? "（提问之后改过，可能泄题）" : ""}`;
@@ -86,7 +86,7 @@ export function registerPageReadTools() {
       const draft = wv.draftTarget(ctx.app, ctx.runId, id, checkSlug(slug)) ? wv.draftOf(ctx.app, ctx.runId!) : null;
       if (draft) return `页面 ${id}/${draft.slug} 的草稿（还没发布，你这次提交的版本）·${draft.kind}\n---\n# ${draft.title}\n> ${draft.summary}\n\n${draft.body}`;
       let p: ReturnType<typeof readPage>;
-      try { p = readPage(ctx.app, id, slug); }
+      try { p = openPage(ctx.app, ctx.userId, id, slug); }
       catch (e) {
         const tail = slug.split("/").at(-1) ?? "";
         if (e instanceof HttpError && e.status === 404 && /^[A-Za-z0-9]{20,}$/.test(tail) && /[A-Z]/.test(tail))
@@ -238,7 +238,7 @@ export function registerPageWriteTools() {
       const wv = await import("../verify.ts");
       const slug = checkSlug(a.page);
       const draft = wv.draftTarget(ctx.app, ctx.runId, id, slug);
-      const previous = existed ? readPage(ctx.app, id, slug) : null;
+      const previous = existed ? openPage(ctx.app, ctx.userId, id, slug) : null;
       const before = previous?.body ?? null;
       const kind = a.kind ?? previous?.meta.kind ?? "page";
       // Neither the page as it is nor as it would be may be of a closed subclass: a person card does not become a plain page.
@@ -275,7 +275,8 @@ export function registerPageWriteTools() {
         return `已保存页面 ${id}/${slug} 的草稿（${wc.textLength(body)} 字）：写作结束后由核对角色对照材料和代码核对，有问题会交回给你改，通过后发布。${notes}`;
       }
       const p = writePage(ctx.app, id, a.page, { meta: { title: a.title, summary: a.summary, kind, asks: a.asks }, body }, { replaceAsks: a.replace_asks, actor: ctx.actor, runId: ctx.runId, message: `${ctx.actor}: ${existed ? "update" : "create"} ${id}/${a.page}${a.reason ? " — " + a.reason : ""}${ctx.runId ? ` (run ${ctx.runId})` : ""}` });
-      appendLog(ctx.app, id, `${existed ? "更新" : "新建"} [[${p.slug}]]${a.reason ? "：" + a.reason : ""}`);
+      // The log is read by whoever reads the space: a page kept 仅私下 does not show in it.
+      if (p.meta.visibility !== "private") appendLog(ctx.app, id, `${existed ? "更新" : "新建"} [[${p.slug}]]${a.reason ? "：" + a.reason : ""}`);
       if (ctx.runId) ctx.app.emit({ type: "run-event", runId: ctx.runId, seq: -1, event: { type: "change", data: { entity: "page", id: p.id }, at: new Date().toISOString() } });
       // What the writer was not sure of: kept as the page's open questions (wiki/questions.ts), not in the page.
       const asked = questions.length ? (await import("../questions.ts")).addQuestions(ctx.app, id, p.slug, questions, { source: "writer", runId: ctx.runId }) : [];

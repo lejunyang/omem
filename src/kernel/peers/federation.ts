@@ -10,6 +10,7 @@ import { deleteSource, sourceText, upsertSource } from "../../context/sources/st
 import { deletePage, readPage, writePage } from "../../context/wiki/store.ts";
 import { getMemory, remember, retract, type MemoryKind } from "../../context/memory/store.ts";
 import { keptHere, keptHereIds } from "../identity/visibility.ts";
+import { privatelyHeld } from "../identity/visibility/private.ts";
 
 /**
  * Sharing between omem servers (docs/v2/kernel/multi-user.md, “多服务连接”).
@@ -131,7 +132,10 @@ export async function fedSearch(app: App, userId: string, input: { query: string
   };
   const hits = await search(app, input.query, { userId, shared, spaces: shared.spaces, types: ["chunk", "page", "memory"], limit: Math.min(input.limit ?? 10, 30) * 2 });
   const out: FedHit[] = [];
+  // Asked from another server, there is no telling who hears the answer: 仅私下 stays here, their own included.
+  const kept = new Set((["page", "memory"] as const).flatMap(kind => [...privatelyHeld(app, kind, hits.flatMap(h => h.type === kind ? [h.id] : []))]));
   for (const h of hits.filter(shared.filter(hits))) {
+    if (kept.has(h.id)) continue;
     if (h.type === "page") out.push({ type: "page", id: h.id, space: h.spaceId, title: h.title, snippet: h.snippet });
     else if (h.type === "memory") out.push({ type: "memory", id: h.id, space: h.spaceId, title: h.title, snippet: h.snippet });
     else if (h.type === "chunk" && h.sourceKind) {
@@ -166,7 +170,9 @@ export function fedChanges(app: App, userId: string, space: string, since: numbe
   const changes: Change[] = [];
   for (const r of [...last.values()].sort((a, b) => a.seq - b.seq)) {
     const c: Change = { seq: r.seq, entity: r.entity as Change["entity"], op: r.op as Change["op"], id: r.entity_id };
-    if (r.op === "upsert") {
+    // Set 仅私下 since: the copy there goes (range.ts logs the change either way).
+    if (r.op === "upsert" && privatelyHeld(app, c.entity, [c.id]).size) c.op = "delete";
+    else if (r.op === "upsert") {
       if (r.entity === "source") {
         const s = one<{ kind: string; uri: string; title: string; origin_key: string | null; space_id: string; deleted_at: string | null }>(app.db, "select kind, uri, title, origin_key, space_id, deleted_at from sources where id = ?", r.entity_id);
         if (!s || s.deleted_at || s.space_id !== space) c.op = "delete";

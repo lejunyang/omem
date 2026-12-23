@@ -1,6 +1,7 @@
 import { canAccessRun, runAudience } from "../../../kernel/identity/permissions.ts";
 import { runPredicate } from "../../../kernel/identity/run-scope.ts";
 import { restrictedSourceFilter } from "../../../kernel/identity/visibility.ts";
+import { privateFilter } from "../../../kernel/identity/visibility/private.ts";
 import type { App } from "../../../core/app.ts";
 import { all, one, withinTx } from "../../../core/db.ts";
 import { json, truncate } from "../../../core/util.ts";
@@ -126,13 +127,14 @@ export function itemsAt(app: App, places: Place[], userId: string, limit = 3, in
   const srcs = places.filter((p) => p.kind === "source").map((p) => p.ref);
   if (!convs.length && !srcs.length) return [];
   const { spaceIds: spaces } = itemScope(app, userId);
+  const own = privateFilter(app, userId, "i");
   const rows = all<ItemRow>(app.db,
     `select i.* from items i
       where i.user_id = ? ${includeClosed ? "" : "and i.status in ('open','waiting','snoozed')"}
-        ${spaces ? "and i.space_id in (select value from json_each(?))" : ""}
+        ${spaces ? "and i.space_id in (select value from json_each(?))" : ""} and ${own.sql}
         and i.id in (select m.item_id from item_materials m where (m.kind = 'conversation' and m.ref in (${convs.map(() => "?").join(",") || "''"})) or (m.kind = 'source' and m.ref in (${srcs.map(() => "?").join(",") || "''"})))
       order by i.updated_at desc, i.id limit ?`,
-    userId, ...(spaces ? [JSON.stringify(spaces)] : []), ...convs, ...srcs, limit);
+    userId, ...(spaces ? [JSON.stringify(spaces)] : []), ...own.params, ...convs, ...srcs, limit);
   return rows.map(toItem);
 }
 
@@ -208,9 +210,9 @@ export function materialCandidates(app: App, text: string, userId: string, limit
   const people = [...new Set(context.people ?? [])].filter((n) => n.length >= 2 && n !== "本人");
   const sources = context.sources ?? [];
   const lastAt = context.lastAt;
-  const allowed = accessibleSpaces(app, userId);
+  const allowed = accessibleSpaces(app, userId), own = privateFilter(app, userId, "items");
   type Row = { id: string; title: string; detail: string; waiting_on: string | null; source_refs: string; space_id: string; updated_at: string };
-  const rows = all<Row>(app.db, `select id, title, detail, waiting_on, source_refs, space_id, updated_at from items where user_id = ? and status in (${OPEN.map(() => "?").join(",")}) order by updated_at desc limit 300`, userId, ...OPEN);
+  const rows = all<Row>(app.db, `select id, title, detail, waiting_on, source_refs, space_id, updated_at from items where user_id = ? and status in (${OPEN.map(() => "?").join(",")}) and ${own.sql} order by updated_at desc limit 300`, userId, ...OPEN, ...own.params);
   const scored = rows.filter((r) => !allowed || allowed.includes(r.space_id)).map((r) => {
     const body = `${r.title} ${r.detail} ${r.waiting_on ?? ""}`;
     const reasons: string[] = [];

@@ -66,7 +66,7 @@ export async function sweepMemberHoming(app: App, limit = app.config.archive.nig
     if (queued >= limit || !memberHomingOn(app, m.owner_id)) continue;
     const rows = all<{ id: string; hash: string; meta: string }>(app.db,
       `select s.id, s.hash, s.meta from sources s left join source_routes r on r.source_id = s.id
-        where s.space_id = ? and s.kind = 'doc' and s.deleted_at is null and coalesce(json_extract(s.meta, '$.documentId'), '') != ''
+        where s.space_id = ? and s.kind = 'doc' and s.deleted_at is null and s.visibility <> 'private' and coalesce(json_extract(s.meta, '$.documentId'), '') != ''
           and (r.source_id is null or (r.mode = 'binding' and r.reason = '采集入口指定空间' and r.pending = 0 and r.decision_hash is null))
         order by s.updated_at desc limit ?`, m.id, (limit - queued) * 2);
     for (const r of rows) {

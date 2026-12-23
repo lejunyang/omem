@@ -155,6 +155,7 @@ const kindOptions = computed(() => [
             <router-link v-for="it in ctxInfo?.items ?? []" :key="it.id" :to="`/items/${it.id}`" class="item-link" :title="it.title">事项：{{ it.title }}</router-link>
           </div>
           <h1 :title="hintOf(detail.run)">{{ detail.run.title }}</h1>
+          <p v-if="detail.kept" class="muted small">这次运行用到了别人设成仅私下的内容，读了什么、答了什么只有他自己能看。</p>
           <p v-if="detail.run.waiting" class="muted small waiting" title="omem 自己的排队：开始运行时才选定后端和模型">排队中：{{ detail.run.waiting }}。开始运行时才选定后端和模型；后端自己的排队会在开始后的过程里显示。</p>
           <div v-if="mayOperate" class="row wrap">
             <button v-if="['queued', 'running'].includes(detail.run.status)" class="btn sm" @click="act('cancel')"><Icon name="stop" :size="13" />停止</button>

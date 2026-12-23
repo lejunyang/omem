@@ -5,12 +5,13 @@ import { all, one, run } from "../../../core/db.ts";
 import { HttpError, newId, now } from "../../../core/util.ts";
 import { can } from "../../../kernel/identity/permissions.ts";
 import { requireReadable } from "../../../kernel/identity/visibility.ts";
-import { readPage } from "../../../context/wiki/store.ts";
+import { openPage } from "../../../context/wiki/store.ts";
 import { observeSearchRun } from "../../../context/search/search-log.ts";
 import { trackLiveProgress } from "../live-progress.ts";
 import { queueRunSteering } from "../steer.ts";
 import { prunePairChecks } from "./pair-checks.ts";
 import { PAIR_LABELS } from "./pair-labels.ts";
+import { isHiddenPrivate } from "../../../kernel/identity/visibility/private.ts";
 
 export type PairNote = { id: string; at: string; run_id: string; scout_run_id: string; conversation_id: string; ref: string; why: string;
   state: "delivered" | "late" | "seen" | "dropped"; delivered_at: string | null; opened: number; cited: number; changed: number };
@@ -82,7 +83,7 @@ async function checkedRef(app: App, rec: PairRecord, raw: string) {
     if (slash < 1) throw new HttpError(400, "页面 ref 必须带空间：page:<空间>/<路径>");
     spaceId = id.slice(0, slash);
     if ((rec.spaces && !rec.spaces.includes(spaceId)) || !can(app, rec.userId, "wiki.view", spaceId)) throw new HttpError(403, "提醒的出处不在本轮可读范围内");
-    const page = readPage(app, spaceId, id.slice(slash + 1));
+    const page = openPage(app, rec.userId, spaceId, id.slice(slash + 1));
     canonical = `page:${spaceId}/${page.slug}`;
   } else {
     const row = one<{ space_id: string }>(app.db, kind === "mem" ? "select space_id from memories where id=?" : "select space_id from sources where id=? and deleted_at is null", id);
@@ -90,6 +91,7 @@ async function checkedRef(app: App, rec: PairRecord, raw: string) {
     spaceId = row.space_id;
     if ((rec.spaces && !rec.spaces.includes(spaceId)) || !can(app, rec.userId, kind === "mem" ? "memories.view" : "sources.view", spaceId)) throw new HttpError(403, "提醒的出处不在本轮可读范围内");
     if (kind === "src") await requireReadable(app, rec.userId, id);
+    else if (isHiddenPrivate(app, rec.userId, "memory", id)) throw new HttpError(404, "提醒的出处不存在");
   }
   return canonical;
 }
