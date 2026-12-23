@@ -1,4 +1,5 @@
 import { afterAll, afterEach, beforeEach, describe, expect, it } from "vitest";
+import { coveredAs } from "../../../../src/adapters/channels/lark/messages/covered.ts";
 import { rebuildChat, repairChats } from "../../../../src/adapters/channels/lark/messages/lark-chat-rebuild.ts";
 import { persistChatMessages, type LarkMessage } from "../../../../src/adapters/channels/lark/messages/lark-messages.ts";
 import { moveSource } from "../../../../src/context/sources/intake/archive.ts";
@@ -95,6 +96,15 @@ describe("按消息重新拼出正文", () => {
     put(undefined, [say(6)]);
     expect(numbers(source)).toEqual([1, 2, 3, 4, 5, 6]);
     expect(getSource(app, source).meta.appendedFrom).toBe(6);
+  });
+  it("收的时候处理过的几行，照处理过的写，引用它的也是", () => {
+    const source = put(undefined, [say(1, "密码是 abc123"), say(2, "收到", { reply_to: id(1) }), say(3)]);
+    lose(source, 3);
+    run(app.db, "update lark_message_lines set redactions = ? where source_id = ? and message_id = ?", coveredAs(app, "密码是 ［已打码］"), source, id(1));
+    expect(rebuildChat(app, source)).toEqual({ lines: 3 });
+    const text = sourceText(app, source);
+    expect(text).not.toContain("abc123");
+    expect(text.match(/［已打码］/g)).toHaveLength(2);
   });
   it("有一行对不上任何保存的消息：不动", () => {
     const source = put(undefined, [say(1), say(2), say(3)]);

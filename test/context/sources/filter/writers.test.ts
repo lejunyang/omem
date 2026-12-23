@@ -29,6 +29,7 @@ const DIRECT: Record<string, [number, string]> = {
   "src/adapters/channels/lark/messages/lark-messages.ts": [1, "飞书消息：调用它的几处都先过 hear"],
   "src/adapters/channels/lark/messages/recall-material.ts": [1, "撤回：把一行换成“已撤回”"],
   "src/adapters/channels/lark/messages/lark-chat-roll.ts": [1, "换月时插一份空的"],
+  "src/adapters/channels/lark/messages/lark-chat-rebuild.ts": [1, "正文被盖掉的，按已经收下的消息重新拼：处理过的几行照处理过的写"],
   "src/adapters/channels/lark/docs/import.ts": [1, "给已经收下的文档补上互相的链接"],
   "src/adapters/channels/lark/docs/lark-resource-parse.ts": [1, "在已经收下的那一行后面加附件的编号"],
 };
