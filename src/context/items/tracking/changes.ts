@@ -23,7 +23,7 @@ export function trackingChanges(app: App, spaceId: string): Change[] {
     const base = { id: r.id, at: r.at, by: { id: r.actor, name: nameForOthers(app, r.actor) } };
     if (r.action === "tracking.settings") {
       const { before, after } = JSON.parse(r.detail) as { before: Partial<Tracking>; after: Partial<Tracking> };
-      return { ...base, kind: "settings", before, after, undoable: (Object.keys(after) as (keyof Tracking)[]).every(k => sameJson(now[k], after[k])) };
+      return { ...base, kind: "settings", before, after, undoable: (Object.keys(after) as (keyof Tracking)[]).every(k => sameJson(now[k] ?? null, after[k])) };
     }
     const { id, before, after } = JSON.parse(r.detail) as { id: string; before: SourceState | null; after: SourceState };
     const t = one<TeamTarget>(app.db, "select * from item_provider_targets where id=?", id);

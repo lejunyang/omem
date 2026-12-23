@@ -18,6 +18,7 @@ import ItemObjects from "../components/ItemObjects.vue";
 import ItemChain from "../components/ItemChain.vue";
 import ProgressBoard from "../../runs/components/ProgressBoard.vue";
 import ItemExternal from "../components/ItemExternal.vue";
+import ItemTier from "../components/ItemTier.vue";
 import ItemListen from "../components/ItemListen.vue";
 import DemoControl from "../../remote/components/DemoControl.vue";
 import ItemMetrics from "../../insights/components/ItemMetrics.vue";
@@ -242,6 +243,7 @@ async function addNote() {
           <span class="spacer" />
           <button v-if="canEdit" class="btn sm" @click="keep(detail.item)">{{ closedStatuses.includes(detail.item.status) ? "恢复" : "保留" }}</button>
         </div>
+        <ItemTier :item-id="detail.item.id" />
         <ItemExternal v-if="detail.external" :item-id="detail.item.id" :external="detail.external" :editable="canEdit" @changed="loadDetail" />
         <ItemFlow v-if="featureOn('flows')" :item-id="detail.item.id" :editable="canEdit" />
         <ItemMetrics v-if="featureOn('metrics') && capIn('metrics.view', detail.item.spaceId)" :item-id="detail.item.id" />
