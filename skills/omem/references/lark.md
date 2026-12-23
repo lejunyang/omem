@@ -112,6 +112,7 @@ omem 每周列出本人能看到的飞书知识库，交给 `kb-scout` 提归属
 {"action":"save_rule","rule":{"name":"单聊里的薪资不收","conditions":{"all":[{"field":"kind","op":"equals","value":"p2p"},{"field":"text","op":"contains","value":"薪资"}]},"collect":"skip"}}
 ```
 
+- 条件里点名会话或文档（`field: "target"`）时，加上 `"names": {"oc_…": "项目 A 群"}`：他在账号页的“我的资料”里看规则时显示名字。
 - 聊天的范围按整个会话算，给范围的规则不能用 `text`、`sender`、`offHours`，除非同时限定类型是文档、日程或妙记。
 - 改成“不收”只管以后，以前收下的还在；他想删掉以前的，另外告诉他去材料页删。
 - 他问“为什么没收到”，用 `why`：只有会话、消息编号和原因，没有内容。

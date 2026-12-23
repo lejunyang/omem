@@ -1,10 +1,10 @@
 <script setup lang="ts">
-import { computed, onMounted, ref, watch } from "vue";
-import { useRoute } from "vue-router";
+import { computed, nextTick, onMounted, ref, watch } from "vue";
+import { useRoute, useRouter } from "vue-router";
 import { del, get, logout, patch, post, put } from "../../../api";
 import UiSelect from "../../../ui/UiSelect.vue";
 import ReceptionLink from "../components/ReceptionLink.vue";
-import TeamDocuments from "../components/TeamDocuments.vue";
+import MyMaterial from "../components/mine/MyMaterial.vue";
 import MyAssistant from "../components/MyAssistant.vue";
 import FlowConsents from "../../flows/components/FlowConsents.vue";
 import AssistantsSettings from "../../settings/components/AssistantsSettings.vue";
@@ -20,7 +20,6 @@ import UiSegmented from "../../../ui/UiSegmented.vue";
 import ChipPicker from "../../../ui/ChipPicker.vue";
 import Skeleton from "../../../ui/Skeleton.vue";
 import HelpText from "../../../ui/HelpText.vue";
-import LarkMemberCapture from "../../intake/components/LarkMemberCapture.vue";
 import RunAsConsents from "../../rules/components/RunAsConsents.vue";
 import MonoLine from "../../../ui/MonoLine.vue";
 import { fmtTime, state, toast } from "../../../store";
@@ -49,7 +48,11 @@ type Account = {
   ownerSeesPersonal: boolean;
 };
 
-const route = useRoute();
+const route = useRoute(), router = useRouter();
+/** 我的资料 is a view of this page of its own (components/mine/); `team-documents` is where the weekly note points. */
+const VIEWS = [{ value: "me" as const, label: "账号" }, { value: "mine" as const, label: "我的资料" }];
+const view = computed(() => (moduleOn("lark") && ["mine", "team-documents"].includes(String(route.query.section)) ? "mine" : "me"));
+const show = (to: "me" | "mine") => router.push({ query: to === "mine" ? { section: "mine" } : {} });
 const acc = ref<Account | null>(null);
 const loginProviders = computed(() => acc.value?.providers.filter(provider => provider.id !== "lark" || moduleOn("lark")) ?? []);
 // Spaces this person manages (space.manage): their members, by user id. The owner does this in 设置 → 成员.
@@ -97,7 +100,7 @@ const notice = computed(() =>
 // Connected platforms (src/kernel/identity/connections/connections.ts): features turned on one at a time (an incremental authorization each).
 type Feature = { id: string; label: string; description: string; on?: boolean; paused?: boolean; lacking?: string[] };
 type ShareScope = "self" | "members" | "all";
-type Conn = { id: string; provider: string; label: string; accountName: string; status: "active" | "expired" | "error"; scopes: string[]; features: Feature[]; background: boolean; lastError: string | null; updatedAt: string; capture?: Record<"group" | "p2p" | "docs" | "calendar" | "minutes", boolean>; sharing?: { scope: ShareScope; members: string[] } };
+type Conn = { id: string; provider: string; label: string; accountName: string; status: "active" | "expired" | "error"; scopes: string[]; features: Feature[]; background: boolean; lastError: string | null; updatedAt: string; sharing?: { scope: ShareScope; members: string[] } };
 type KeyField = { key: string; label: string; secret: boolean; optional: boolean; hint: string };
 type Available = { id: string; label: string; unavailable: string | null; group: string; docs: string; identity: boolean; credentials: KeyField[] | null; features: Feature[] };
 type Connections = { connections: Conn[]; available: Available[]; may: boolean; shareWith?: { id: string; name: string }[]; sharedWithMe?: { provider: string; owner: string; ownerName: string }[] };
@@ -160,16 +163,6 @@ async function useFeature(provider: string, f: Feature, on: boolean) {
     toast((e as Error).message, "error");
   }
 }
-/** What of their Feishu omem saves in the background; granting the messages features alone saves nothing. */
-async function setCapture(patch: Partial<NonNullable<Conn["capture"]>>) {
-  try {
-    conns.value = { ...conns.value!, ...(await put<{ connections: Conn[] }>("/api/auth/connections/lark/capture", patch)) };
-    toast("已保存采集范围", "ok");
-  } catch (e) {
-    toast((e as Error).message, "error");
-  }
-}
-const featureOn = (c: Conn, id: string) => c.features.some((f) => f.id === id && f.on && !f.paused);
 /**
  * Sharing a connection with members (src/kernel/identity/connections/connection-sharing.ts), on platforms that allow it: they
  * use it when they have not connected their own. 指定成员 is saved once someone is picked.
@@ -224,7 +217,13 @@ async function disconnectProvider(c: Conn) {
 // Each platform's permissions, Feishu's capture choices and synced items stay folded until opened: a
 // platform with many features would otherwise push everything below it off the page.
 const openProv = ref<Record<string, boolean>>({});
-const provOpen = (id: string) => !!openProv.value[id] || (id === "lark" && !!askScopes.value);
+const provOpen = (id: string) => openProv.value[id] ?? (id === route.query.provider || (id === "lark" && !!askScopes.value));
+/** A link to one platform (`?provider=lark`, from 我的资料): brought into view once it is there. */
+watch(() => view.value === "me" && !!acc.value && !!conns.value && String(route.query.provider ?? ""), async (id) => {
+  if (!id) return;
+  await nextTick();
+  document.getElementById(`provider-${id}`)?.scrollIntoView({ block: "start" });
+}, { immediate: true });
 const toggleProv = (id: string) => (openProv.value[id] = !provOpen(id));
 /** The line next to a folded platform: how much of it is on. */
 function provSummary(p: Available) {
@@ -335,10 +334,14 @@ onMounted(() => Promise.all([load(), loadManaged(), loadConnections(), loadToken
 </script>
 
 <template>
-  <div class="page stack account">
-    <div class="page-head"><div><h1>账号</h1><p>登录方式和登录过的设备。</p></div></div>
+  <div class="page stack account" :class="{ wide: view === 'mine' }">
+    <div class="page-head">
+      <div class="head-text"><h1>{{ view === "mine" ? "我的资料" : "账号" }}</h1><p>{{ view === "mine" ? "你的飞书内容收什么、给谁看，由你定。只管你自己那一份：同一个群里别人也在收的，别人那份照旧。" : "登录方式和登录过的设备。" }}</p></div>
+      <UiSegmented v-if="moduleOn('lark')" :model-value="view" aria-label="看账号还是我的资料" :options="VIEWS" @change="show" />
+    </div>
     <div v-if="notice" class="card pad small" :class="notice.kind === 'err' ? 'err' : 'ok'">{{ notice.text }}</div>
     <Skeleton v-if="!acc" variant="text" :rows="6" />
+    <MyMaterial v-else-if="view === 'mine'" :owner-sees="acc.user.role !== 'owner' && acc.ownerSeesPersonal" />
     <template v-else>
       <div class="card pad row who">
         <img v-if="acc.user.avatar" :src="acc.user.avatar" alt="" class="avatar" referrerpolicy="no-referrer" />
@@ -375,8 +378,6 @@ onMounted(() => Promise.all([load(), loadManaged(), loadConnections(), loadToken
       <ReceptionLink v-if="moduleOn('lark') && hasCap('lark.reception')" />
       <AssistantsSettings v-if="moduleOn('lark')" own />
 
-      <TeamDocuments v-if="moduleOn('lark') && state.me && state.me.role !== 'owner'" />
-
       <h2 class="section-title">已连接的应用</h2>
       <div v-if="askScopes" class="card pad stack warn-box">
         <strong>需要补一项飞书权限</strong>
@@ -386,7 +387,7 @@ onMounted(() => Promise.all([load(), loadManaged(), loadConnections(), loadToken
       <HelpText>连接后，助手和后台采集以你的身份读你在这个平台上能看到的内容；写入（文档、表格）不在你自己的文件里时先问你。令牌只存在运行 omem 的这台机器上。<template v-if="state.me?.role === 'owner'">你本人用 lark-cli 的登录读写飞书（设置 → 采集），不用在这里连接；可以连接的其他平台在 设置 → 采集 → 其他平台 里开放。</template></HelpText>
       <div v-if="conns && !conns.may" class="card pad muted small">你的角色不能连接第三方平台，需要的话请 omem 的主人调整。</div>
       <input v-if="offeredProviders.length > 6" v-model="connQuery" class="input" type="search" placeholder="搜平台" aria-label="搜可以连接的平台" />
-      <div v-for="p in shownProviders" :key="p.id" class="card pad stack prov" :class="{ open: provOpen(p.id) }">
+      <div v-for="p in shownProviders" :id="`provider-${p.id}`" :key="p.id" class="card pad stack prov" :class="{ open: provOpen(p.id) }">
         <div class="row wrap prov-head">
           <button type="button" class="prov-toggle" :aria-expanded="provOpen(p.id)" :aria-label="`${provOpen(p.id) ? '收起' : '展开'}${p.label}的权限`" @click="toggleProv(p.id)">
             <Icon name="right" :size="14" class="chev" />
@@ -439,7 +440,7 @@ onMounted(() => Promise.all([load(), loadManaged(), loadConnections(), loadToken
             <button v-if="pendingOf(p).length > 1" class="btn ghost sm" :disabled="!conns?.may || !!p.unavailable" @click="pickAll(p)">{{ chosenOf(p).length === pendingOf(p).length ? "全不选" : "全选" }}</button>
           </div>
         </div>
-        <LarkMemberCapture v-if="p.id === 'lark' && connOf('lark')?.capture" :capture="connOf('lark')!.capture!" :granted="connOf('lark')!.features.filter((f) => f.on && !f.paused).map((f) => f.id)" @change="setCapture" />
+        <p v-if="p.id === 'lark' && connOf('lark')" class="small">授权以后，文档、日程和妙记默认自动收进 omem，聊天默认不收。收什么、给谁看，在<router-link to="/account?section=mine">我的资料</router-link>里定。</p>
         <div v-if="connOf(p.id)?.sharing" class="stack tight capture">
           <strong class="small">共享给成员</strong>
           <p class="muted small">没连{{ p.label }}的成员可以用你的连接读稿子、发评论；{{ p.label }}里显示的是你的名字，评论末尾会注明是谁让发的，每次写都记审计。</p>
@@ -580,6 +581,9 @@ onMounted(() => Promise.all([load(), loadManaged(), loadConnections(), loadToken
 
 <style scoped>
 .account { max-width: 760px; }
+.account.wide { max-width: 960px; }
+.wide > .page-head { margin-bottom: 0; }
+.head-text { flex: 1 1 220px; min-width: 0; }
 .aliases { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; min-width: 0; }
 .alias { display: inline-flex; align-items: center; gap: 6px; min-width: 0; max-width: 100%; }
 .cmd {

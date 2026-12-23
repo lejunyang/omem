@@ -1,4 +1,4 @@
-/** What capture does with the chats of a kind (src/adapters/channels/lark/personal/chats.ts): the same words in 设置 → 采集 and on a member's account page. */
+/** What capture does with the chats of a kind (src/adapters/channels/lark/personal/chats.ts), in the words 设置 → 采集 uses. */
 export type Policy = "ingest" | "involved" | "store" | "skip";
 export type PolicyKind = "p2p" | "bot" | "group" | "topic" | "muted";
 export type PolicyOption = { value: Policy; label: string; hint: string };
