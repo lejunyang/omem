@@ -80,6 +80,18 @@
     "implementation | flow-reconcile | write | asks | src/loops/flows/reconcile.ts | - | 封装 write src/kernel/asks/asks.ts:reviseAsk": 1,
     "implementation | flow-reconcile | write | items | src/loops/flows/reconcile.ts | - | 封装 write src/context/items/changes/changes.ts:addChange": 1,
     "implementation | flow-reconcile | write | items | src/loops/flows/reconcile.ts | - | 封装 write src/context/items/store.ts:upsertItem": 1,
+    "implementation | flow-requests | read | asks | src/loops/flows/requests/accept.ts | - | SQL read asks": 1,
+    "implementation | flow-requests | read | asks | src/loops/flows/requests/accept.ts | - | 封装 read src/kernel/asks/asks.ts:createAsk": 1,
+    "implementation | flow-requests | read | asks | src/loops/flows/requests/accept.ts | - | 封装 read src/kernel/asks/asks.ts:setAskResult": 2,
+    "implementation | flow-requests | read | asks | src/loops/flows/requests/begin.ts | - | 封装 read src/kernel/asks/asks.ts:createAsk": 1,
+    "implementation | flow-requests | read | asks | src/loops/flows/requests/begin.ts | - | 封装 read src/kernel/asks/asks.ts:setAskResult": 1,
+    "implementation | flow-requests | read | asks | src/loops/flows/requests/finish.ts | - | 封装 read src/kernel/asks/asks.ts:createAsk": 2,
+    "implementation | flow-requests | read | asks | src/loops/flows/requests/finish.ts | - | 封装 read src/kernel/asks/asks.ts:setAskResult": 2,
+    "implementation | flow-requests | read | asks | src/loops/flows/requests/tickets.ts | - | 封装 read src/kernel/asks/asks.ts:cancelAsk": 2,
+    "implementation | flow-requests | read | asks | src/loops/flows/requests/tickets.ts | - | 封装 read src/kernel/asks/asks.ts:createAsk": 1,
+    "implementation | flow-requests | read | asks | src/loops/flows/requests/tickets.ts | - | 封装 read src/kernel/asks/asks.ts:setAskResult": 2,
+    "implementation | flow-requests | read | chats | src/loops/flows/requests/finish.ts | - | SQL read conversations": 1,
+    "implementation | flow-requests | read | chats | src/loops/flows/requests/finish.ts | - | SQL read messages": 1,
     "implementation | flows.engine | read | asks | src/loops/flows/engine.ts | - | 封装 read src/kernel/asks/asks.ts:getAsk": 2,
     "implementation | flows.engine | read | asks | src/loops/flows/engine/advance.ts | - | SQL read asks": 1,
     "implementation | flows.engine | read | asks | src/loops/flows/engine/advance.ts | - | 封装 read src/kernel/asks/asks.ts:createAsk": 1,
@@ -128,6 +140,8 @@
     "implementation | items.lines | write | metrics | src/context/items/changes/lifecycle.ts | - | SQL write metrics": 2,
     "implementation | items.provider-sync | read | asks | src/context/items/providers.ts | - | 封装 read src/kernel/asks/asks.ts:createAsk": 1,
     "implementation | items.provider-sync | read | asks | src/context/items/providers.ts | - | 封装 read src/kernel/asks/asks.ts:lapseAsk": 5,
+    "implementation | items.provider-sync | read | flows | src/context/items/providers.ts | - | SQL read flow_objects": 1,
+    "implementation | items.provider-sync | read | flows | src/context/items/providers.ts | - | SQL read item_tickets": 1,
     "implementation | items.provider-sync | write | asks | src/context/items/providers.ts | - | 封装 write src/kernel/asks/asks.ts:createAsk": 1,
     "implementation | items.provider-sync | write | asks | src/context/items/providers.ts | - | 封装 write src/kernel/asks/asks.ts:lapseAsk": 5,
     "implementation | listen-coach | write | people | src/loops/intake/listen-coach.ts | - | 封装 write src/context/sources/work.ts:writeWorkFile": 1,
@@ -200,5 +214,5 @@
     "implementation | wiki.coverage | read | items | src/context/wiki/coverage.ts | - | SQL read item_materials": 1,
     "implementation | wiki.coverage | read | items | src/context/wiki/coverage.ts | - | SQL read items": 1
   },
-  "ambiguities": 1399
+  "ambiguities": 1429
 }

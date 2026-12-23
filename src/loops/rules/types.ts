@@ -220,7 +220,7 @@ export const actionSchema = z.discriminatedUnion("type", [
   // adopt: the group it came from joins the 关注 (later messages come too) until its problems are closed and it went quiet (listen.ts `adoptChat`).
   z.object({ type: z.literal("context"), context: z.string().trim().min(1), adopt: z.boolean().optional() }),
   z.object({ type: z.literal("invite-bot") }),
-  /** 建一件事项、按一份流程开始（rules/item-actions.ts）：宿主照做，不经模型。`title` 空着用触发的标题，`owner` 空着归规则的账号。 */
+  /** 建一件事项、按一份流程开始（rules/steps/items.ts）：宿主照做，不经模型。`title` 空着用触发的标题，`owner` 空着归规则的账号。 */
   z.object({ type: z.literal("create-item"), title: z.string().trim().max(200).default(""), owner: z.string().trim().max(200).optional().transform((v) => v || undefined) }),
   z.object({ type: z.literal("start-flow"), flow: z.string().trim().min(1, "选一份流程").max(100) }),
   /**

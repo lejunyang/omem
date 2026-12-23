@@ -55,9 +55,11 @@ export class ProposalConflictError extends Error {
 
 /** State and its decision/result metadata change together, with a single compare-and-swap write. */
 export function updateProposalState(db: Db, ref: ProposalRef, version: string,
-  update: { state: ProposalState } & Partial<Pick<Proposal, "to" | "decision" | "decided" | "expiresAt" | "undoUntil" | "resultRefs">>): string {
+  update: { state: ProposalState } & Partial<Pick<Proposal, "title" | "change" | "to" | "decision" | "decided" | "expiresAt" | "undoUntil" | "resultRefs">>): string {
   const next = randomUUID(), fields = ["state=?", "version=?", "updated_at=?"];
   const params: SqlParams = [update.state, next, new Date().toISOString()];
+  if (update.title !== undefined) { fields.push("title=?"); params.push(update.title); }
+  if (update.change !== undefined) { fields.push("change=?"); params.push(JSON.stringify(update.change)); }
   if (update.to !== undefined) { fields.push("to_scope=?"); params.push(update.to === null ? null : JSON.stringify(update.to)); }
   if (update.decision !== undefined) { fields.push("decision=?"); params.push(update.decision === null ? null : JSON.stringify(update.decision)); }
   if (update.decided !== undefined) { fields.push("decided_by=?", "decided_at=?"); params.push(update.decided?.by ?? null, update.decided?.at ?? null); }

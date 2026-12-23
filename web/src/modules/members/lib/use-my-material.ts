@@ -1,0 +1,80 @@
+import { computed, inject, provide, ref, type InjectionKey } from "vue";
+import { useRoute, useRouter } from "vue-router";
+import { get, post, put } from "../../../api";
+import { confirmDialog } from "../../../lib/dialog";
+import { toast } from "../../../store";
+import type { Collect, Draft, MyCapture, MyChat, Rule, Scope, Setting } from "./my-material";
+
+export type Tab = "collect" | "kept" | "log";
+type Patch = { name?: string; collect?: Collect | null; scope?: Scope | null };
+
+/**
+ * What the parts of “我的资料” share (components/mine/): the person's settings and rules, their recent chats as Feishu
+ * lists them (slow, so asked once and again only when what is done with them may have changed), and the rule being written.
+ */
+function create() {
+  const route = useRoute(), router = useRouter();
+  const info = ref<MyCapture | null>(null), failed = ref("");
+  const chats = ref<MyChat[] | null>(null), chatsFailed = ref(""), listing = ref(false);
+  const editing = ref<Draft | null>(null);
+  const tab = computed<Tab>(() => (route.query.section === "team-documents" || route.query.tab === "kept" ? "kept" : route.query.tab === "log" ? "log" : "collect"));
+  /** `section=team-documents` is what the weekly note links to. */
+  const team = computed(() => route.query.section === "team-documents" || route.query.where === "team");
+  const goto = (to: Tab, where?: "team") => router.replace({ query: { section: "mine", ...(to === "collect" ? {} : { tab: to }), ...(where ? { where } : {}) } });
+
+  async function load() {
+    try {
+      info.value = await get<MyCapture>("/api/lark/my-capture");
+      failed.value = "";
+    } catch (e) {
+      failed.value = (e as Error).message;
+    }
+  }
+  let asked = 0;
+  async function listChats() {
+    const mine = ++asked;
+    listing.value = true;
+    try {
+      const r = await get<{ chats: MyChat[] }>("/api/lark/my-capture/chats");
+      if (mine === asked) [chats.value, chatsFailed.value] = [r.chats, ""];
+    } catch (e) {
+      if (mine === asked) chatsFailed.value = (e as Error).message;
+    }
+    if (mine === asked) listing.value = false;
+  }
+  /** After a rule or a default changed: what is done with the listed chats may differ now. */
+  const changed = () => Promise.all([load(), chats.value ? listChats() : undefined]);
+
+  /** One chat (by id) or document, folder, knowledge base (by link). */
+  async function decide(target: string, patch: Patch, note: string): Promise<boolean> {
+    let filed: string[];
+    try {
+      filed = (await put<{ setting: Setting; filed: string[] }>("/api/lark/my-capture/setting", { target, ...patch })).filed;
+    } catch (e) {
+      toast((e as Error).message, "error");
+      return false;
+    }
+    toast(note, "ok");
+    for (const c of chats.value ?? []) if (c.chatId === target) Object.assign(c, patch.collect ? { collect: { value: patch.collect, by: "setting" } } : {}, patch.scope ? { scope: { value: patch.scope, by: "setting" } } : {});
+    await Promise.all([load(), chats.value && (patch.collect === null || patch.scope === null) ? listChats() : undefined]);
+    if (filed.length && (await confirmDialog("团队空间里还有一份", {
+      message: `以前归到${filed.map((s) => `「${s}」`).join("、")}的那份还在那里，能看那个空间的人照样能看。以后新的内容不会再写过去。要把那份拿回来，去清单里移回。`, okText: "去移回",
+    }))) void goto("kept", "team");
+    return true;
+  }
+
+  async function saveRule(rule: Partial<Rule>, id?: string) {
+    await (id ? put(`/api/lark/my-capture/rules/${id}`, rule) : post("/api/lark/my-capture/rules", rule));
+    void changed();
+  }
+  const names = computed(() => ({ ...Object.fromEntries((chats.value ?? []).map((c) => [c.chatId, c.name])), ...info.value?.names }));
+  return { info, failed, load, chats, chatsFailed, listing, listChats, changed, decide, saveRule, editing, names, tab, team, goto };
+}
+export type MyMaterial = ReturnType<typeof create>;
+const KEY: InjectionKey<MyMaterial> = Symbol("my-material");
+export function provideMyMaterial(): MyMaterial {
+  const m = create();
+  provide(KEY, m);
+  return m;
+}
+export const useMyMaterial = () => inject(KEY)!;

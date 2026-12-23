@@ -3,9 +3,11 @@ import { computed } from "vue";
 import { dayLabel } from "../lib/work";
 import { waitText, type OverviewItem } from "../lib/line-overview";
 import { relTime } from "../../../store";
+import SignalList from "../../tracking/components/signals/SignalList.vue";
+import type { Signal } from "../../tracking/lib/signals";
 
 /** One open item in a shared line's 近况 (components/LineOverview.vue): title, whose, how long without progress, due, whom it waits on. */
-const props = defineProps<{ item: OverviewItem; names: Map<string, string>; showOwner: boolean }>();
+const props = defineProps<{ item: OverviewItem; names: Map<string, string>; showOwner: boolean; space: string; signals?: Signal[] }>();
 const DAY = 86_400_000;
 const due = computed(() => (props.item.dueAt ? Date.parse(props.item.dueAt) : null));
 const overdue = computed(() => due.value !== null && due.value < Date.now());
@@ -23,6 +25,7 @@ const soon = computed(() => due.value !== null && !overdue.value && due.value <=
       <span v-else>{{ relTime(item.lastProgressAt) }}有进展</span>
       <span v-if="item.waitingOn">等 {{ waitText(item, names) }}</span>
     </span>
+    <SignalList v-if="signals" :signals="signals" :space="space" :item-id="item.id" />
   </div>
 </template>
 

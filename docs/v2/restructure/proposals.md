@@ -460,7 +460,7 @@ P12 同时给 `hitFilter/visibleHits` 增加可选的条目解析回调，最小
 | `GET /api/proposals/:kind/:id` | 统一详情、diff、当前可用 actions、公开 originView；skill.share 详情附原 askId/version。通知入口的可选 query `ask/version` 必须匹配该 ask，过期或重提返回失效/409；不把未获授权源正文或私人 run 混入 |
 | `GET /api/skills/share-asks/:askId/proposal` | P4 在 `src/context/skills/http/personal.ts` 提供，映射逻辑归 P2 搬迁后的 `share/review.ts`；返回 `{ref,askId,version}`，version 对应保存的 shareVersion。先校验原 ask 名单与当前权限，再核对 handler、当前提议/ask 和版本；失效返回 409，不为旧卡换新凭据 |
 | `POST /api/proposals` | 请求 `{kind,input}`，身份由登录解析；注册 schema 校验并生成记录；无自行指定决定名单的字段 |
-| `POST /api/proposals/:kind/:id/decide` | `{version,askId?,action:"adopt"\|"reject",note}`；skill.share 的 version 与 shareVersion 一致，通知/旧地址进入时携带原 askId。服务校验它与当前 ask 一致，并接原名单与版本核验；列表入口也绑定同一 ask，成果由 provider 写入 |
+| `POST /api/proposals/:kind/:id/decide` | `{version,askId?,action:"adopt"\|"reject",note,change?}`；`change` 是改过再采纳的内容，只收种类声明了 `revise` 的（`wiki-outline`），过了种类检查才写进记录并换版本，别的种类带了它返回 400；skill.share 的 version 与 shareVersion 一致，通知/旧地址进入时携带原 askId。服务校验它与当前 ask 一致，并接原名单与版本核验；列表入口也绑定同一 ask，成果由 provider 写入 |
 | `POST …/submit` | host draft 主人确认公开版与落点后提交同一条记录；重新计算目标路由 |
 | `POST …/withdraw`、`POST …/undo` | 只有提供方支持且用户有权时可用；undo 校验成果版本及期限；不承诺所有旧类型能撤销 |
 

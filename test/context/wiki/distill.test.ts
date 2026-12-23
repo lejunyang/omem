@@ -59,6 +59,9 @@ const fresh = () => {
   app.config.agents.default = "strong";
   Object.assign(app.config.replies.outcome.review, { fromHour: 0, toHour: 24 });
   createSpace(app, { id: "shop", name: "示例商城" });
+  // 已经有页面的空间照常写；还没有页面的先等收录提纲（outline/distill-wait.test.ts）。
+  for (const space of ["shop", "personal"]) writePage(app, space, "about", { meta: { title: "关于", summary: "" }, body: "示例空间的说明。" }, { actor: "user" });
+  run(app.db, "delete from page_writes");
   return app;
 };
 const handle = (app: App, kind: string, runId: string) => handlers.get(kind)!({ app, run: getRun(app, runId), signal: new AbortController().signal, event: () => {}, output: () => {} } as never);

@@ -7,7 +7,7 @@ import { allProfiles, excludedReviewModelsSchema } from "../../../core/config.ts
 import { all, one, run, tx } from "../../../core/db.ts";
 import { HttpError, newId, now } from "../../../core/util.ts";
 import { anchorHolder, dropReviewAnchors, findingHolder } from "../../../context/sources/links/cite-anchors.ts";
-import { leafMatches } from "../../rules/conditions.ts";
+import { leafMatches } from "../../../kernel/base/conditions.ts";
 import { isBuiltinRole } from "../../../kernel/agent/prompt/builtin-roles.ts";
 import { findAgentSpec, listAgentSpecs } from "../../../kernel/agent/prompt/specs.ts";
 import { independence, type AI, type Independence } from "../../../kernel/agent/backends/families.ts";

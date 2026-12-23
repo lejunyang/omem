@@ -2,7 +2,8 @@
  * Demo data for the 团队跟踪 page (web/src/modules/tracking), made up: a team space 项目 A that follows a
  * fictional requirement system through the example plugin the tests use (test/fixtures/plugins/demoflow).
  * Twelve tickets on two processes: one in two stages at once, one that can no longer be read, two whose
- * owner is no member yet, one with a development and a release ticket, one with a blocker the system records.
+ * owner is no member yet, one with a development and a release ticket, one with a blocker the system records. Reminders
+ * come from the plugin (two past their planned day) and from two standards the team wrote.
  * A second small plugin gives this space its 级别 list and reads the level off a ticket field; two tickets
  * have none and stay 没定下来.
  * scripts/doc-screens.ts calls it before the server starts.
@@ -15,6 +16,7 @@ import { createSpace } from "../src/core/spaces.ts";
 import { addMember, createApiToken, createUser, linkIdentity } from "../src/core/users.ts";
 import { syncTeamTarget } from "../src/context/items/providers.ts";
 import { saveTracking } from "../src/context/items/tracking/settings.ts";
+import { signalRound } from "../src/context/items/tracking/signals/round.ts";
 import { saveSource } from "../src/context/items/tracking/sources.ts";
 import { setChatSettings } from "../src/kernel/agent/session/threads.ts";
 import { registerChannel } from "../src/kernel/channels/registry.ts";
@@ -64,8 +66,8 @@ export async function seedTracking(app: App) {
   });
   story(2, "退款详情页改版", { assignee: wang, stages: [at("ui", 2)], dueAt: date(14) });
   story(3, "发票抬头可以保存多个", { assignee: chen, stages: [at("fe", 1), at("qa", 1)], dueAt: date(4), releaseAt: date(8) });
-  story(4, "优惠券叠加规则调整", { assignee: wang, stages: [at("be", 9)], dueAt: date(1), blockers: [{ reason: "叠加上限还没定", waitingOn: "运营", since: date(-6) }] });
-  story(5, "售后进度推送", { assignee: { id: "zhao", name: "小赵" }, stages: [at("ui", 6)] });
+  story(4, "优惠券叠加规则调整", { assignee: wang, stages: [at("be", 9, -2)], dueAt: date(1), blockers: [{ reason: "叠加上限还没定", waitingOn: "运营", since: date(-6) }] });
+  story(5, "售后进度推送", { assignee: { id: "zhao", name: "小赵" }, stages: [at("ui", 8, -1)] });
   story(6, "搜索结果按销量排序", { assignee: lin, stages: [at("qa", 2)], releaseAt: date(8) });
   story(7, "地址簿去重", { assignee: { id: "sun", name: "小孙" }, stages: [at("be", 0)], dueAt: date(20) });
   story(8, "商品评价加图片", { assignee: chen, stages: [at("qa", 4)] });
@@ -96,6 +98,11 @@ export async function seedTracking(app: App) {
   run(app.db, "update items set tier_by='model' where space_id=? and tier is null", SPACE);
 
   saveTracking(app, SPACE, "team-lead", { columns: [{ name: "设计中", stages: ["ui", "plan"] }, { name: "开发中", stages: ["fe", "be", "dev"] }, { name: "测试", stages: ["qa"] }, { name: "上线了", stages: ["online"] }] });
+  saveTracking(app, SPACE, "team-lead", { standards: { off: [], own: [
+    { id: "stuck", name: "停太久", tone: "warn", who: "stage", when: { all: [{ field: "column", op: "in", value: ["设计中", "开发中"] }, { field: "stayedDays", op: "gte", value: "5" }] }, ask: null },
+    { id: "soon", name: "快到期还没提测", tone: "danger", who: "owner", when: { all: [{ field: "dueIn", op: "lte", value: "4" }, { not: { field: "column", op: "in", value: ["测试", "上线了"] } }] }, ask: null },
+  ] } });
+  await signalRound(app);
   saveTracking(app, SPACE, "owner", { report: { chatId: "oc_demo_plan" } });
   // The bot's groups as Feishu would list them; 小周 is in one of them, another belongs to the space.
   linkIdentity(app, "team-lead", "lark", "ou_demo_team_lead");

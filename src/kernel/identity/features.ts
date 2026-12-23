@@ -33,13 +33,13 @@ export const FEATURES: Record<string, Feature[]> = {
     {
       id: "messages",
       label: "群聊消息",
-      description: "助手在你让它看时，以你的身份读你所在的群。默认不采集，要保存到 omem 在账号页打开采集",
+      description: "助手在你让它看时，以你的身份读你所在的群。默认不采集，要保存到 omem 在账号页的“我的资料”里打开",
       scopes: ["im:chat:read", "im:message:readonly", "im:message.group_msg:get_as_user", "im:resource", "contact:user.base:readonly"],
     },
     {
       id: "messages-p2p",
       label: "单聊消息",
-      description: "助手在你让它看时，以你的身份读你的单聊。默认不采集，要保存到 omem 在账号页打开采集",
+      description: "助手在你让它看时，以你的身份读你的单聊。默认不采集，要保存到 omem 在账号页的“我的资料”里打开",
       scopes: ["im:chat:read", "im:message:readonly", "im:message.p2p_msg:get_as_user", "im:resource", "contact:user.base:readonly"],
     },
     {

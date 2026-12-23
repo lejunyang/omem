@@ -20,7 +20,7 @@ export type CheckRecord = {
 const props = defineProps<{ checks: CheckRecord[] }>();
 const last = computed(() => props.checks[0]);
 const expanded = ref(false);
-const KIND: Record<string, string> = { cite: "引用", code: "代码", negative: "否定说法", duplicate: "重复", conflict: "冲突", wording: "写法", length: "篇幅", other: "其他" };
+const KIND: Record<string, string> = { cite: "引用", code: "代码", negative: "否定说法", duplicate: "重复", conflict: "冲突", wording: "写法", length: "篇幅", offtopic: "和问题无关", other: "其他" };
 const STATUS: Record<CheckRecord["status"], string> = { passed: "核对通过", open: "有没解决的问题", unchecked: "没有核对完", off: "这个空间关了核对" };
 const fixedText = computed(() => {
   const c = last.value;

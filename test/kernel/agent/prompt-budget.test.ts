@@ -74,7 +74,10 @@ supervisor: ["supervise", 5703, 5650, 2612, 2559],
 "wiki-writer": ["wiki-write", 6444, 6391, 4133, 4080],
 "wiki-linter": ["wiki-lint", 5145, 5197, 2627, 2574],
 "wiki-organizer": ["wiki-organize", 4646, 4698, 2765, 2712],
-"wiki-checker": ["wiki-write", 6430, 6377, 4126, 4073],
+  // 实测 2026-12-23：加了“没有用的段落”（offtopic）一条之后。
+"wiki-checker": ["wiki-write", 6685, 6632, 4289, 4236],
+  // 实测 2026-12-23：新角色，判断一页该不该单独成页。
+"wiki-gate": ["wiki-gate", 3991, 3938, 2232, 2179],
   // 实测 2026-12-02：事项通知按 need（decide / act / result / fyi）写、交 did 之后。
   // 实测 2026-12-03：加“对着本人和团队在做的事判断、聊天只读标出的新行”一段之后。
 "heartbeat": ["heartbeat", 8565, 8421, 4166, 4113],

@@ -2,7 +2,8 @@ import type { ConsumerDeclaration } from "../../../kernel/modules/context-types.
 
 export const consumers: readonly ConsumerDeclaration[] = [
   // files 从事项的目录（src/context/items/）写起。团队订阅带来的事项归谁（people.ts），总览里挂着的外部对象现在在哪几个阶段（overview.ts），
-  // 需求的群在哪（groups/find.ts）和机器人进群后挂到事项上（groups/join.ts）。
+  // 需求的群在哪（groups/find.ts）和机器人进群后挂到事项上（groups/join.ts），
+  // 需求上的提醒凭什么事实、现在有哪些、说“不对”以后提议改标准（signals/）。
   {
     id: "tracking",
     roles: [],
@@ -15,6 +16,7 @@ export const consumers: readonly ConsumerDeclaration[] = [
       { kind: "items", required: true }, { kind: "lines", required: false }, { kind: "asks", required: false },
       { kind: "sources", required: false }, { kind: "people", required: false }, // 新群先占一份空的材料；存材料的函数也会写人物。
     ],
-    files: ["tracking/overview.ts", "tracking/people.ts", "tracking/groups/find.ts", "tracking/groups/join.ts", "tracking/groups/asks.ts"],
+    files: ["tracking/overview.ts", "tracking/people.ts", "tracking/groups/find.ts", "tracking/groups/join.ts", "tracking/groups/asks.ts",
+      "tracking/signals/facts.ts", "tracking/signals/round.ts", "tracking/signals/store.ts", "tracking/signals/options.ts", "tracking/signals/dispute.ts"],
   },
 ];

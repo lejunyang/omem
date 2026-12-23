@@ -18,12 +18,14 @@ function validateField(f: PluginCreateField, seen: Set<string>) {
     || new Set(options.map((o) => o.label)).size < options.length) throw new Error(`建单字段 ${f.id} 是 choice，要有 2 到 12 个名称不同的选项`);
   if (f.default !== undefined && !options.some((o) => o.value === f.default)) throw new Error(`建单字段 ${f.id} 的默认值不在选项里`);
 }
-export function validateObject(def: Pick<PluginObject, "kind" | "label" | "statuses" | "final" | "poll" | "actions" | "create" | "shipped">) {
+export function validateObject(def: Pick<PluginObject, "kind" | "label" | "statuses" | "final" | "poll" | "actions" | "create" | "shipped" | "signals"> & { assess?: unknown }) {
   if (!/^[a-z][a-z0-9-]*$/.test(def.kind)) throw new Error(`对象 kind 不合法：${def.kind}`);
   if (def.statuses && Object.hasOwn(def.statuses, "updated")) throw new Error("对象状态不能叫 updated：它留给“有更新”（修订变了）");
   if (!def.label?.trim() || !def.statuses || !Object.keys(def.statuses).length || Object.values(def.statuses).some((s) => typeof s !== "string" || !s.trim())) throw new Error("对象 statuses 不能为空，状态要有名称");
   if (!Array.isArray(def.final) || def.final.some((s) => !Object.hasOwn(def.statuses, s))) throw new Error("对象 final 必须都在 statuses 里");
   if (def.poll && (!Number.isFinite(def.poll.minutes) || def.poll.minutes < 1)) throw new Error("对象 poll.minutes 最短 1 分钟");
+  if (!!def.assess !== !!Object.keys(def.signals ?? {}).length) throw new Error("对象的 assess 要和 signals 一起声明：会给哪几种提醒");
+  for (const [id, name] of Object.entries(def.signals ?? {})) if (!/^[a-z][a-z0-9-]{0,31}$/.test(id) || typeof name !== "string" || !name.trim() || name.length > 20) throw new Error(`对象的提醒 ${id} 不合法：id 用小写字母、数字和短横线，名称 20 字以内`);
   if (def.actions !== undefined && !Array.isArray(def.actions)) throw new Error("对象 actions 要是数组");
   const ids = new Set<string>();
   for (const a of def.actions ?? []) {
