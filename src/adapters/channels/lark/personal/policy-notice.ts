@@ -41,7 +41,7 @@ export function tellPolicyChange(app: App, people: { userId: string; types: stri
       question: [
         `飞书采集的口径换了。你打开了${types.map((t) => (t === "group" ? "群聊" : "单聊")).join("和")}采集，以前读到的会话每一批都整理，现在按会话类型处理：`,
         lines.join("\n"),
-        "已经存下的不变。想按类型单独改，到 omem 的账号页，展开飞书，在“采集到 omem”里选。",
+        "已经存下的不变。想按类型单独改，到 omem 的账号页，在“我的资料”的“收什么”里选。",
       ].join("\n\n"),
       options: [{ label: "按新的来" }, { label: "改回都整理" }], allowText: false,
       context: { handler: HANDLER },
