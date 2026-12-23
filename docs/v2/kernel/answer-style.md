@@ -111,4 +111,4 @@ checks:
 
 每份文件的 `origin` 说明来历：`builtin` 是内置原文，`edited` 是改过的内置，`own` 是自己新增的。
 
-场景包可以带 `answers/audiences/`、`answers/templates/`，装上后进知识库，不盖掉已有的同名文件。
+场景包可以带 `answers/audiences/`、`answers/templates/`，装上后进知识库，不盖掉知识库里已有的同名文件；和内置同名的盖过内置。卸载时拿掉没改过的（[plugins.md](../plugins.md) 的场景包一节）。

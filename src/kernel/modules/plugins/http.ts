@@ -66,7 +66,7 @@ export function registerPluginRoutes(server: FastifyInstance, app: App, who: (re
     return {
       id, name, description, icon, iconChosen, source, slots, agents, skills, page, enabled, version, settings, tools, voice, telemetry,
       channels: channels.map(({ id, label, running }) => ({ id, label, running })),
-      spaces: [], flows: [], rules: [], mcp: [], services: [], streams: [], hooks: [], connectors: [],
+      spaces: [], flows: [], rules: [], mcp: [], answers: [], outlines: [], services: [], streams: [], hooks: [], connectors: [],
       permissions: { tools: permissionTools, writes, hostTools, providers, platforms, agentLogin, uses, notify, services: [], space: null },
     };
   };

@@ -15,7 +15,7 @@ import Skeleton from "../../../ui/Skeleton.vue";
 import UiCheckbox from "../../../ui/UiCheckbox.vue";
 import PluginTelemetry from "./PluginTelemetry.vue";
 import {
-  type Service, type Plugin, permissionNotes, permissionLines, telemetryReadonly, setTelemetry, summary,
+  type Service, type Plugin, permissionNotes, permissionLines, ANSWER_KIND, answerStatus, telemetryReadonly, setTelemetry, summary,
   hasDetail, sourceTag, SLOT_WORDS, RUN_MODE,
 } from "../lib/plugin-details";
 import { usePluginHooks } from "../lib/plugin-hooks";
@@ -283,6 +283,23 @@ onMounted(() => void load().then(locate).catch((e) => toast((e as Error).message
               <span v-for="m in p.mcp" :key="m.name">
                 <RouterLink class="lnk" to="/agents?tab=mcp">{{ m.name }}</RouterLink>
                 <span class="muted"> · {{ m.added ? "已加入" : "等待启用或信任" }}<template v-if="m.missing.length"> · 还要填：{{ m.missing.join("、") }}</template></span>
+              </span>
+            </dd>
+          </template>
+          <template v-if="p.answers.length">
+            <dt>回答方式</dt>
+            <dd class="lines">
+              <span v-for="a in p.answers" :key="`${a.kind}/${a.id}`">
+                <code>{{ a.id }}</code><span class="muted"> · {{ ANSWER_KIND[a.kind] }} · {{ answerStatus(a) }}</span>
+              </span>
+            </dd>
+          </template>
+          <template v-if="p.outlines.length">
+            <dt>收录提纲</dt>
+            <dd class="lines">
+              <span v-for="o in p.outlines" :key="o.name">
+                {{ o.name }}
+                <span v-for="e in o.errors" :key="e" class="warn-text">{{ e }}</span>
               </span>
             </dd>
           </template>

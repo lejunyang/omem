@@ -46,7 +46,7 @@ order: 1
 | 来源 | 说明 |
 | --- | --- |
 | 内置模板 | `src/context/wiki/outline/templates/<套>/<id>.md`：问题排查、产品研发、数据分析、学习、个人笔记 |
-| 场景包 | 带 `outlines/<套>/`，装上只多一套可选的，不改已有空间 |
+| 场景包 | 带 `outlines/<套>/`，装上只多一套可选的，不改已有空间；停用或卸载后选项消失。规划时也能从里面挑 |
 | AI 起草 | 规划角色读完材料，从模板里挑、改，或者新写 |
 
 空间里的文件说了算，模板之后改了不影响它。
@@ -66,7 +66,7 @@ order: 1
 
 | 接口 | 做什么 |
 | --- | --- |
-| `GET /api/wiki/outlines` | 内置的几套模板 |
+| `GET /api/wiki/outlines` | 内置的和场景包带来的几套模板 |
 | `GET /api/wiki/:space/sections` | 栏目和各自的页数，写坏的文件 |
 | `PUT`、`DELETE /api/wiki/:space/sections/:id` | 改或加一个栏目（只传要改的字段，`recheck`、`limits`、`sample` 传 null 去掉）；删栏目，页面留在原处 |
 | `POST /api/wiki/:space/sections/order` | 排序，`ids` 列全 |
