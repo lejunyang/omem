@@ -21,6 +21,30 @@ export function archivedMessageCopies(app: Pick<App, "db">, messageIds: string[]
   }
   return copies;
 }
+/** What stands where a message, a line or a passage was deleted on purpose (src/context/erasure/). */
+export const ERASED = "这条内容已删除";
+
+/**
+ * The condition that leaves out messages nobody keeps any more: every copy that had them was deleted, or their text
+ * was. The row is shared by all copies, so whoever reads it by chat or by id, past the copies, asks this; one that
+ * never was in a copy (a quoted parent) is read as before. `m`: the table's name in the query.
+ */
+export const heldMessage = (m: string) => `(${m}.content <> '${ERASED}' and (
+  exists (select 1 from lark_message_lines hl join sources hs on hs.id = hl.source_id where hl.message_id = ${m}.message_id and hs.deleted_at is null)
+  or exists (select 1 from sources hs where hs.id = ${m}.source_id and hs.deleted_at is null)
+  or (${m}.source_id is null and not exists (select 1 from lark_message_lines hl where hl.message_id = ${m}.message_id))))`;
+
+/**
+ * After another device's rows came in (peers/pull.ts): messages of a chat not to be collected here, or blocked one by
+ * one (identity/capture/blocks.ts), are not taken from them, unless a copy that stands here has them.
+ */
+export function dropBlockedMessages(app: Pick<App, "db">) {
+  const unheld = `content <> '${ERASED}' and not exists (select 1 from lark_message_lines hl join sources hs on hs.id = hl.source_id where hl.message_id = lark_messages.message_id and hs.deleted_at is null)`;
+  run(app.db, `delete from lark_messages where ${unheld} and source_id in (select b.source_id from capture_blocks b join sources s on s.id = b.source_id where s.deleted_at is not null)`);
+  run(app.db, `update lark_messages set content = ?, msg_type = 'text', raw_content = null, resources = '{}', mentions = '[]', reactions = '[]', parent_id = null, source_id = null, line = null
+    where ${unheld} and message_id in (select ref from capture_blocks where kind = 'message')`, ERASED);
+}
+
 export const archivedMessageSpaces = (app: Pick<App, "db">, messageIds: string[]) =>
   new Map([...archivedMessageCopies(app, messageIds)].map(([id, copies]) => [id, [...new Set(copies.map(c => c.spaceId))]]));
 

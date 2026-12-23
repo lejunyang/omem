@@ -1,3 +1,4 @@
+import { materialBlock } from "../../../../kernel/identity/capture/blocks.ts";
 import { captureSpace, chatBinding, hostCaptureSpace as chatSpace, ownerCaptureSpaces } from "../../../../kernel/identity/capture-space.ts";
 import { historyDue, historyScan, resetHistoryScan, historyPage, RATE_LIMITED, retryHistoryNow } from "../messages/lark-history.ts";
 import { scheduleIngest } from "../../../../kernel/agent/jobs.ts";
@@ -140,7 +141,9 @@ export function chatCapture(app: App, userId: string) {
     const facts: CaptureFacts = { kind: chat.kind === "own-bot" ? "bot" : chat.kind, target: [chat.chatId], name: chat.name, muted: chat.muted, external: chat.external,
       ...(chat.kind === "p2p" ? { peer: [chat.name, chat.peer].filter((x) => x !== undefined) } : {}) };
     const fallback = chat.kind === "own-bot" ? "skip" : chat.muted ? policies.muted : policies[chat.kind];
-    const fixed: Decided<CapturePolicy> | null = chat.kind === "own-bot" ? { value: "skip", by: "default" }
+    // Deleted on purpose with “别再收”: Feishu is not even asked (kernel/identity/capture/blocks.ts).
+    const deleted = !!materialBlock(app, { spaceId: personalSpaceId(userId), userId }, { uri: `lark:${chat.chatId}` });
+    const fixed: Decided<CapturePolicy> | null = chat.kind === "own-bot" ? { value: "skip", by: "default" } : deleted ? { value: "skip", by: "setting" }
       : subscribed.has(chat.chatId) && !book.settings.get(chat.chatId)?.collect ? { value: "ingest", by: "setting" } : null;
     const collect = (more: Partial<CaptureFacts>) => fixed ?? book.collect({ ...facts, ...more }, fallback);
     // Default ranges are what happens anyway: the owner's groups are judged for a team space, one-to-ones and members' chats are not.
