@@ -9,7 +9,7 @@ import { effectiveDecisionPlan } from "../../../kernel/asks/plans/layers.ts";
 import { ingestChatIds, ingestPlan } from "../ingest-plan.ts";
 import { nameForOthers, OWNER, scopeFor, userName } from "../../../core/users.ts";
 import { canFile, ingestJudges, queueArchive, sourceRoute, moveSource, prepareArchive } from "../intake/archive.ts";
-import { memberOfSpace, teamSpacesFor } from "../intake/member-homing.ts";
+import { memberOfSpace, shareableNote, teamSpacesFor } from "../intake/member-homing.ts";
 import { groupReadFor, peopleInGroup, planCopyRead, type CopyPlan } from "../intake/chat-copies.ts";
 import { docReadFor, planDocRead } from "../intake/doc-copies.ts";
 import { archiveEvidenceFor, noteJudged, previousJudgement, visibleEvidence, type Evidence } from "../intake/homing.ts";
@@ -524,7 +524,7 @@ export async function runArchive(ctx: RunContext) {
       if (Object.keys(shown).length) c.evidence = shown;
       noteJudged(ctx.app, c.id, e);
     }
-    const r = await agent(ctx, "archivist", spaceId, `判断这些材料的空间归属（evidence 是宿主查到的旁证，again 是这次重新判断的原因；带 member 的是这位成员个人空间里的文档，只能归到 allowed 里的空间，留下时 space 填 stay）：${JSON.stringify(candidates)}`, spaces, spaces ?? undefined);
+    const r = await agent(ctx, "archivist", spaceId, `判断这些材料的空间归属（evidence 是宿主查到的旁证，again 是这次重新判断的原因；带 member 的是这位成员个人空间里的文档，只能归到 allowed 里的空间，留下时 space 填 stay${shareableNote(candidates)}）：${JSON.stringify(candidates)}`, spaces, spaces ?? undefined);
     completed = true;
     return { summary: r.text.trim() };
   } finally {

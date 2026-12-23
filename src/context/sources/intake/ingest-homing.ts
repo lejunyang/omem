@@ -7,7 +7,7 @@ import { canFile, ingestJudges, moveSource, prepareArchive, queueArchive, source
 import { archiveEvidenceFor, noteJudged, previousJudgement, visibleEvidence, type Evidence } from "./homing.ts";
 import { runSpaceLimit } from "../../../kernel/identity/run-subjects.ts";
 import { chatOfSource } from "./chat-copies.ts";
-import { memberOfSpace, teamSpacesFor } from "./member-homing.ts";
+import { memberOfSpace, shareableNote, teamSpacesFor } from "./member-homing.ts";
 import { getSource, sourceText } from "../store.ts";
 
 /**
@@ -72,7 +72,7 @@ export function judgeSection(list: Judged[]) {
     used += line.length;
     return line;
   });
-  return `\n\n归属待判断（${list.length} 份）：这几份还没定放在哪个空间。为它写任何东西之前，先按“判断材料归哪个空间”调用 classify_source（留下也要调用）；判到别的空间的，这次不再为它写，宿主交给那个空间的整理，reason 会带过去。evidence 是宿主查到的旁证，聊天的用途和在谈的事见上面的群资料；带 member 的是这位成员个人空间里的文档，只能归到 allowed 里的空间，留下时 space 填 stay。\n${lines.join("\n")}`;
+  return `\n\n归属待判断（${list.length} 份）：这几份还没定放在哪个空间。为它写任何东西之前，先按“判断材料归哪个空间”调用 classify_source（留下也要调用）；判到别的空间的，这次不再为它写，宿主交给那个空间的整理，reason 会带过去。evidence 是宿主查到的旁证，聊天的用途和在谈的事见上面的群资料；带 member 的是这位成员个人空间里的文档，只能归到 allowed 里的空间，留下时 space 填 stay${shareableNote(list)}。\n${lines.join("\n")}`;
 }
 
 /**
