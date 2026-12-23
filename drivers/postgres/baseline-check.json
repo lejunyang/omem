@@ -92,6 +92,7 @@
     "item_materials",
     "item_milestones",
     "item_next",
+    "item_object_skips",
     "item_people",
     "item_provider_targets",
     "item_provider_writes",

@@ -128,4 +128,4 @@ export const objectKind = (kind: string): ObjectKind | undefined => {
   const def = pluginObjectKind(kind);
   return kind.includes(":") ? def ? { kind, label: def.label, find: (app, item) => findPluginObject(app, item, kind) } : undefined : flowObjects().find((x) => x.kind === kind);
 };
-export const findObject = (app: App, item: Item, kind: string, opts?: { statuses?: string[]; after?: string; updatedAfter?: string }): FlowObject | null => kind.includes(":") ? findPluginObject(app, item, kind, opts) : objectKind(kind)?.find(app, item) ?? null;
+export const findObject = (app: App, item: Item, kind: string, opts?: Parameters<typeof findPluginObject>[3]): FlowObject | null => kind.includes(":") ? findPluginObject(app, item, kind, opts) : objectKind(kind)?.find(app, item) ?? null;
