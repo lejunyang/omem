@@ -3,6 +3,8 @@ import { computed, onMounted, ref, watch } from "vue";
 import { get } from "../../../api";
 import { state, toast } from "../../../store";
 import { SITUATION_LIMITS, SITUATION_REPLY_OPTIONS, type SituationFormValue, type SituationLimits } from "../../intake/lib/listen";
+import TemplateSelect from "../../agent/components/answer/TemplateSelect.vue";
+import { kindOn } from "../../../lib/caps";
 import FirstLookFields from "../../rules/components/FirstLookFields.vue";
 import UiCheckbox from "../../../ui/UiCheckbox.vue";
 import UiSelect from "../../../ui/UiSelect.vue";
@@ -71,6 +73,7 @@ function setLimit(key: keyof SituationLimits, e: Event, label: string) {
       <UiSegmented v-model="model.reply" size="sm" aria-label="这一次的群里" :options="SITUATION_REPLY_OPTIONS" />
       <span class="hint">助手找到这一次对应的群后，把说明里要发到群里的内容发过去；不发时只私下告诉你。</span>
     </div>
+    <div v-if="kindOn('answers')" class="field"><span>消息模板</span><TemplateSelect v-model="model.template" :spec="model.spec" /></div>
     <div class="field">
       <span>上限</span>
       <div class="limits">

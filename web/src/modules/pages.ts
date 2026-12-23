@@ -24,7 +24,7 @@ export function pageOn(path: string, tab?: unknown) {
     case "agents":
       if (tab === "review") return moduleOn("coding");
       if (tab === "skills" || !hasPerm("agents.manage")) return featureOn("skills");
-      return tab === "mcp" || kindOn("agents");
+      return tab === "mcp" || kindOn(tab === "answers" ? "answers" : "agents");
     case "code": return visibleCodeTabs().some(entry => entry.id === (child === "designs" || child === "reqs" ? child : "work"));
     default: return true;
   }

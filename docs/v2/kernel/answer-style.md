@@ -93,9 +93,11 @@ checks:
 | --- | --- | --- | --- |
 | 改两张清单的内容 | Agent 页“回答方式” | 能管 Agent 的人 | `library/_answers/` |
 | 选自己属于哪种，补几句个人要求 | 账号页“助手怎么回我” | 每个人自己 | 用户设置 `answers` |
-| 定群里有哪几种人 | 飞书群的页面 | 能管这个群的人 | 群设置 `audiences`，几个机器人共用 |
+| 定群里有哪几种人 | 飞书群的页面“群里有哪几种人” | 能改设置的人 | 群设置 `audiences`，几个机器人共用 |
 | 选消息模板 | 规则编辑页、Agent 档案、关注和持续跟进的设置 | 能改它的人 | 各自的 `template` |
-| 认不出角色时按哪一种 | 设置 `answers.defaultAudience` | 能改设置的人 | `config.json` |
+| 认不出角色时按哪一种 | Agent 页“回答方式”，“给谁看”清单上方 | 能改设置的人，别人只看 | `config.json` 的 `answers.defaultAudience` |
+
+界面在 `web/src/modules/agent/components/answer/`：`AnswersPage` 是整页，`TemplateSelect` 是各处共用的“消息模板”下拉。下拉的第一项“按默认”写明会是哪一份：处理它的档案选了就写档案选的，没选写“问答”。档案选了哪份从 `GET /api/agents` 的 `template` 读，读不到（没有看 Agent 的权限）时只说“按默认”。
 
 接口在 `src/kernel/agent/http/answers.ts`，群的在 `src/adapters/channels/lark/http/capture.ts`：
 

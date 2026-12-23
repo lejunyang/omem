@@ -28,6 +28,8 @@ export type ListenKnobs = {
   forMember?: string;
   probes?: string[];
   firstTo?: "chat" | "dm" | "ephemeral";
+  /** 消息模板（modules/agent/lib/answers.ts）；没有就按处理它的档案，再没有按默认的那份。 */
+  template?: string;
   /** A 持续跟进 rule's limits: rounds open at once, new rounds a day, how long a round watches at first (minutes). */
   maxActive?: number;
   maxPerDay?: number;
@@ -269,7 +271,7 @@ export type SituationLimits = { maxActive: number; maxPerDay: number; windowMinu
 export type SituationFormValue = {
   note: string; spec: string; spaceId: string; reply: ListenKnobs["reply"] | "shadow";
   byChat: boolean; teamFirstLook: boolean; delegated: boolean; handlesOthers: boolean;
-  fast: { firstLook?: boolean; probes?: string[]; firstTo?: ListenKnobs["firstTo"] }; limits: SituationLimits;
+  fast: { firstLook?: boolean; probes?: string[]; firstTo?: ListenKnobs["firstTo"] }; limits: SituationLimits; template: string;
 };
 /** The server's defaults (src/loops/situations/limits.ts) and the most each may be. */
 export const SITUATION_LIMITS: Record<keyof SituationLimits, { base: number; max: number }> = {
@@ -283,7 +285,7 @@ export function situationForm(v: ListenView | null, defaults: Partial<SituationF
   return {
     note: v?.note ?? "", spec: v?.spec ?? "assistant", spaceId: v?.spaceId ?? "personal",
     fast: { ...(k?.firstLook ? { firstLook: true } : {}), ...(k?.probes?.length ? { probes: [...k.probes] } : {}), ...(k?.firstTo ? { firstTo: k.firstTo } : {}) },
-    reply: k?.reply ?? "none",
+    reply: k?.reply ?? "none", template: k?.template ?? "",
     byChat: k?.instanceKey === "chat", teamFirstLook: !!k?.teamFirstLook,
     delegated: !!k?.forMember, handlesOthers: k?.othersAsks === "handle",
     limits: { maxActive: k?.maxActive ?? SITUATION_LIMITS.maxActive.base, maxPerDay: k?.maxPerDay ?? SITUATION_LIMITS.maxPerDay.base, windowMinutes: k?.windowMinutes ?? SITUATION_LIMITS.windowMinutes.base },
@@ -293,6 +295,6 @@ export function situationForm(v: ListenView | null, defaults: Partial<SituationF
 /** What saving the settings sends (POST / PUT /api/listen, kind situation): the knobs as the server keeps them. */
 export function situationBody(f: SituationFormValue) {
   const knobs = { reply: f.reply, firstLook: f.fast.firstLook ?? false, instanceKey: f.byChat ? "chat" : null,
-    teamFirstLook: !!(f.byChat && f.fast.firstLook && f.teamFirstLook && !f.delegated && !f.handlesOthers), probes: f.fast.probes?.length ? f.fast.probes : null, firstTo: f.fast.firstTo ?? null, ...f.limits };
+    teamFirstLook: !!(f.byChat && f.fast.firstLook && f.teamFirstLook && !f.delegated && !f.handlesOthers), probes: f.fast.probes?.length ? f.fast.probes : null, firstTo: f.fast.firstTo ?? null, template: f.template || null, ...f.limits };
   return { note: f.note.trim(), spec: f.spec, spaceId: f.spaceId, knobs };
 }

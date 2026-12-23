@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { moduleOn } from "../../../lib/caps";
+import { kindOn, moduleOn } from "../../../lib/caps";
 import RichText from "../../../ui/RichText.vue";
 import { computed, reactive } from "vue";
 import RuleReplay from "../components/RuleReplay.vue";
@@ -11,6 +11,7 @@ import RuleTabs from "../components/RuleTabs.vue";
 import RuleConditions from "../components/RuleConditions.vue";
 import Skeleton from "../../../ui/Skeleton.vue";
 import AiDefaults from "../../agent/components/AiDefaults.vue";
+import TemplateSelect from "../../agent/components/answer/TemplateSelect.vue";
 import UiCheckbox from "../../../ui/UiCheckbox.vue";
 import UiSegmented from "../../../ui/UiSegmented.vue";
 import UiSelect from "../../../ui/UiSelect.vue";
@@ -287,6 +288,10 @@ const SPACE_HINT = "消息和第一次看到的群只看这个空间的会话，
                 <UiCheckbox :model-value="!!a.allowUrgent" size="sm" @change="(v) => ((a.allowUrgent = v), touch())">允许加急</UiCheckbox>
                 <UiCheckbox :model-value="!!a.allowPrivate" size="sm" @change="(v) => ((a.allowPrivate = v), touch())">允许只给部分人看</UiCheckbox>
                 <small class="muted">什么时候用、对谁用写在要求里，没写就不用</small>
+              </div>
+              <div v-if="kindOn('answers')" class="field">
+                <span>消息模板</span>
+                <TemplateSelect :model-value="a.template" :spec="a.spec" size="sm" @update:model-value="(v) => ((a.template = v || undefined), touch())" />
               </div>
               <div class="row wrap">
                 <UiCheckbox :model-value="!!a.ai" size="sm" @change="(v) => toggleAI(a, v)">指定 AI</UiCheckbox>
