@@ -1,6 +1,5 @@
 import type { App } from "../../../../core/app.ts";
 import { all } from "../../../../core/db.ts";
-import { json } from "../../../../core/util.ts";
 import { decisionReady } from "../../../../kernel/asks/decision.ts";
 import { pluginObjectKind, pluginObjectKinds } from "../../../../kernel/modules/plugins/catalog/objects.ts";
 import type { KnownStage, OverviewRow } from "../overview.ts";
@@ -9,7 +8,7 @@ import { trackingOf } from "../settings.ts";
 import { CODING } from "./facts.ts";
 import { TASK } from "./judge.ts";
 import { FIELDS, partsOf, type Condition, type Field, type Part, type Standard } from "./schema.ts";
-import type { Assessed } from "./round.ts";
+import { assessedIn } from "./round.ts";
 
 /** 设置“标准”那一块要用的（docs/v2/loops/team-tracking.md 第 7 节）：插件给哪几种提醒，写固定条件时能选什么，条件怎么说成一句话。 */
 const LABELS: Record<Field, string> = {
@@ -36,7 +35,7 @@ export async function standardOptions(app: App, spaceId: string, { stages, rows 
   const choices = choicesOf(stages), used = new Set(rows.flatMap(r => r.objects.map(o => o.kind.split(":")[0])));
   const failed = new Map<string, { source: string; object: string; error: string; count: number }>();
   for (const o of all<{ kind: string; signals: string }>(app.db, `select distinct o.id,o.kind,o.signals from flow_objects o join item_materials m on m.ref=o.id and m.kind='object' join items i on i.id=m.item_id where i.space_id=? and o.signals<>'{}'`, spaceId)) {
-    const { error } = json<Assessed>(o.signals, {}), def = pluginObjectKind(o.kind);
+    const error = assessedIn(o.signals).find(a => a.error)?.error, def = pluginObjectKind(o.kind);
     if (error && def) failed.set(`${o.kind} ${error}`, { source: nameOf(def.plugin), object: def.label, error, count: (failed.get(`${o.kind} ${error}`)?.count ?? 0) + 1 });
   }
   return {

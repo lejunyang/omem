@@ -274,7 +274,7 @@ const basisOf = (k: Key) => k.kind === "chat" ? `同一个群「${k.label}」` :
 async function lineKeys(app: App, line: Item): Promise<Key[]> {
   const ids = [line.id, ...descendantIds(app, line.id, [line.spaceId])];
   const keys = new Map<string, Key>();
-  const mats = all<{ kind: string; ref: string }>(app.db, "select kind, ref from item_materials where item_id in (select value from json_each(?)) and kind in ('source','req','object') limit 300", JSON.stringify(ids));
+  const mats = all<{ kind: string; ref: string }>(app.db, "select kind, ref from item_materials where item_id in (select value from json_each(?)) and kind in ('source','req','object') and via is null limit 300", JSON.stringify(ids));
   const sources = new Set(mats.filter((m) => m.kind === "source").map((m) => m.ref));
   for (const r of all<{ source_refs: string }>(app.db, "select source_refs from items where id in (select value from json_each(?))", JSON.stringify(ids)))
     for (const ref of json<string[]>(r.source_refs, [])) { const s = srcIdOf(ref); if (s) sources.add(s); }

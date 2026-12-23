@@ -25,11 +25,11 @@ export const TWEAK = [
   { id: "release", name: "上线", needs: ["code"], by: { object: RELEASE } },
 ];
 
-/** 项目 A：小王提需求，小林做，两人都看得到这个空间的事项。实例主人是 owner。 */
-export async function setup() {
+/** 项目 A：小王提需求，小林做，两人都看得到这个空间的事项。实例主人是 owner。`follows`：示例系统声明往下跟哪几种单子。 */
+export async function setup(opts: { follows?: boolean } = {}) {
   const app = testApp();
   app.config.timezone = "Asia/Shanghai";
-  await installDemo(app);
+  await installDemo(app, opts);
   createSpace(app, { id: "team", name: "项目 A", kind: "project" });
   saveRole(app, { id: "teammate", name: "组员", scope: "space", permissions: ["space.read", "source.write", "memory.write", "items.view", "work.view"] });
   for (const [id, name] of [["wang", "小王"], ["lin", "小林"]] as const) { createUser(app, { id, name, email: `${id}@example.com` }); addMember(app, "team", id, "teammate"); }
