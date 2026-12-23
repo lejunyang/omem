@@ -1,5 +1,6 @@
 import type { App } from "../../../core/app.ts";
 import { extensions } from "../../modules/extension-points.ts";
+import type { Bound, Judged } from "./rules.ts";
 
 /**
  * Material on its way in, for whoever brings it (channels, plugins' platforms, tools): the one check it passes and
@@ -10,11 +11,11 @@ export type Arriving = {
   spaceId: string; uri: string; title: string; text: string; mime?: string | null; meta?: Record<string, unknown>; archive?: boolean; captureUserId?: string;
   kind: "doc" | "code" | "chat" | "note" | "web" | "image" | "conversation" | "event" | "meeting" | "activity" | "work";
 };
-/** `userId`: for whom. `unseen`: they would rather have it kept 仅私下 now than wait for a plugin that does not answer. `again`: looked at once more though nothing in it changed, because the settings did. */
-export type By = { userId: string; unseen?: boolean; again?: boolean };
+/** `userId`: for whom. `unseen`: they would rather have it kept 仅私下 now than wait for a plugin that does not answer. `again`: looked at once more though nothing in it changed, because the settings did. `judge`: a model, by their own sentences, once the plugins have seen it. */
+export type By = { userId: string; unseen?: boolean; again?: boolean; judge?: (read: { title: string; text: string }, to: Bound) => Promise<Judged> };
 export type Arrived = { id: string; status: "created" | "updated" | "unchanged"; /** Not all of what came was stored. */ covered?: true };
 export type MaterialIntake = {
-  /** Looked at and stored. Throws LeftOut (rules.ts) for what is not to be kept, MaterialHeld (screen.ts) when a plugin that has to look does not answer. */
+  /** Looked at and stored. Throws LeftOut (rules.ts) for what is not to be kept, MaterialHeld (screen.ts) when a plugin or a model that has to look does not answer. */
   bringIn(app: App, input: Arriving, by: By): Promise<Arrived>;
   /** The same at once while nothing is turned on; null when it has to be waited for. */
   bringInNow(app: App, input: Arriving, by: By): Arrived | null;
@@ -26,6 +27,8 @@ export type MaterialIntake = {
   dropFile(app: App, name: string): void;
   /** What earlier looks left on a source, for a write that brings the same text. */
   keptMarks(meta: string): Record<string, unknown>;
+  /** One a model judged by a sentence of theirs, put right by their own word (context/sources/filter/judged.ts). */
+  sayApplies(app: App, userId: string, what: { channel: string; kind: string; target: string; messageId: string; rule: string }, applies: boolean): Promise<{ gone: boolean; wrong: boolean }>;
 };
 declare module "../../modules/extension-points.ts" {
   interface ExtensionPoints { materialIntake: MaterialIntake }

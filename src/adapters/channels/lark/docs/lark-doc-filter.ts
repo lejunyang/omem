@@ -7,7 +7,8 @@ import { memberHomingByAccess, memberHomingOn, memberHomingWanted, teamSpacesFor
 import { larkCli } from "../lark-cli.ts";
 import { personalLibrary, wikiNode, type WikiNode } from "./lark-wiki.ts";
 import { larkConfig } from "../module/config.ts";
-import { captureBook, captureSettings, noteNotKept, refused, saveCaptureSetting, type CaptureFacts, type CaptureScope, type Decided } from "../../../../kernel/identity/capture/rules.ts";
+import { captureBook, captureSettings, noteNotKept, refused, saveCaptureSetting, type CaptureFacts, type Bound, type CaptureScope, type Decided, type Judged } from "../../../../kernel/identity/capture/rules.ts";
+import { judgeWhole, saidOf, wholeId } from "../../../../kernel/identity/capture/judge.ts";
 import type { CapturePolicy } from "../../../../core/config.ts";
 
 /**
@@ -221,7 +222,7 @@ export function docRules(app: App, userId: string) {
       const seen = quiet ? null : await look(url, read);
       if (!seen) return null;
       const fallback = seen.inLibrary ? "skip" : "ingest";
-      if (!read && book.mayKeep(seen.facts, fallback)) return null;
+      if (!read ? book.mayKeep(seen.facts, fallback) : book.open("collect", seen.facts, fallback).length) return null;
       const d = book.collect(seen.facts, fallback);
       if (d.value !== "skip") return null;
       if (refused(d)) noteNotKept(app, userId, { channel: "lark", kind: "doc", target: url }, d);
@@ -233,12 +234,17 @@ export function docRules(app: App, userId: string) {
       const d = seen && book.scope(seen.facts, "shared");
       return d && d.by !== "default" ? d.value : null;
     },
+    /** By their own sentences, on what the plugins left of it. */
+    async judge(url: string, read: DocRead, to: Bound): Promise<Judged> {
+      const seen = book.sentences.size ? await look(url, read) : null;
+      return seen ? judgeWhole(app, { userId, kind: "doc", about: { channel: "lark", kind: "doc", target: url }, ...read, ...to, book, facts: seen.facts, collect: seen.inLibrary ? "skip" : "ingest", scope: "shared" }) : {};
+    },
     /** Of what was just captured, what is to be digested: not what they said to only keep. */
     async digested(docs: ({ id: string; url: string } & DocRead)[]): Promise<string[]> {
       const out: string[] = [];
       for (const { id, url, ...read } of docs) {
         const seen = quiet ? null : await look(url, read);
-        if (!seen || book.collect(seen.facts, "ingest").value !== "store") out.push(id);
+        if (!seen || book.collect({ ...seen.facts, said: saidOf(app, userId, wholeId(url, read.text)) }, "ingest").value !== "store") out.push(id);
       }
       return out;
     },

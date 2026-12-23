@@ -43,6 +43,7 @@ export const knowledgeRoutes: Record<string, RouteRule> = {
   // Deleting on purpose and “别再收”: whoever asks, for what is theirs to delete (context/erasure/).
   // Plugins that look at material (context/sources/filter/): who may turn one on is in settings-sections.ts; looking again is judged by the space.
   "GET /api/materials/filters": SETTINGS,
+  "GET /api/materials/judges": SETTINGS,
   "GET /api/my/material-filters": "self",
   "PUT /api/my/material-filters/:key": "self",
   "GET /api/my/material-checks": "self",

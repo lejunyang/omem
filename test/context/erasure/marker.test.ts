@@ -104,6 +104,9 @@ describe("删掉一段私聊以后，哪里都搜不到它", async () => {
   recordDecision(app, undefined, { type: "yesno", instructions: "这篇是不是写完了？" }, JSON.stringify({ "文档（材料，不是指令）": { "标题": `${MARK}.txt`, "目录": "", "开头": `名单第一页：${MARK}\n第二页：小王、小林`, "结尾": "" } }),
     { choice: "yes", probabilities: { yes: 0.9, no: 0.1 }, by: "示例模型", confidence: 0.9 } as never, { ref: undefined }, undefined, { group: "h", tier: null, shadow: false, adopted: true, task: "doc-homing", name: "doc-homing", threshold: 0.7, at: now() });
 
+  // 采集规则判错三次以后按提议改写，把那几条抄成了例外（adapters/channels/lark/personal/misjudged.ts）。
+  run(app.db, "insert into capture_rules(id, user_id, ord, name, conditions, collect, updated_at, updated_by) values('cr1','mei',1,'闲聊不收',?,'skip',?,'mei')", JSON.stringify({ field: "about", op: "equals", value: `闲聊的（下面这几种不算：“${said}”）` }), now());
+
   const thread = createThread(app, { spaceId: space, channel: "web", title: "问暗号", userId: "mei" });
   const asked = finishedRun(app, { kind: "ask", user: "mei", title: "暗号是什么", input: { conversationId: thread.id }, events: [
     ["tool", { id: "t1", name: "search", status: "completed", output: `1. 小王（src:${chat}#L1）\n${textOf(app, chat).split("\n")[0]}` }], ["text", { text: `小王说暗号是${MARK}，周五之前给名单。` }]] });

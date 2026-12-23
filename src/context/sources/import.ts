@@ -362,7 +362,7 @@ export async function importUrl(app: App, spaceId: string, url: string, opts: { 
   const name = basename(new URL(url).pathname);
   const parser = pickParser(parsers.list, order, name, !!importer || builtinFile(name), undefined, url);
   if (!parser) {
-    if (importer) return importer.import(app, spaceId, url, { userId: opts.user, depth: opts.depth, archive: opts.archive, skip: opts.skip, scope: opts.scope });
+    if (importer) return importer.import(app, spaceId, url, { userId: opts.user, depth: opts.depth, archive: opts.archive, skip: opts.skip, scope: opts.scope, judge: opts.judge });
     // A document link needs the module's authenticated reader. A plain fetch can return a sign-in page.
     const disabled = registeredExtensions("sourceImporters").find(({ handler }) => handler.match(url));
     if (disabled) throw new HttpError(400, `这个地址需要启用 ${disabled.module} 模块`);
