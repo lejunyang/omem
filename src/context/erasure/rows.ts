@@ -14,6 +14,8 @@ export type Receipt = {
   found: Record<string, number>;
   files: number;
   beyond: Leftover[];
+  /** The library's Git history was cleaned of it (history/carry-out.ts): when, and how many commits were rewritten. */
+  history?: { at: string; commits: number };
   /** Carried out after another device: that one writes again what rested on it, and what it changed is newer than what is changed here. */
   received?: true;
 };
@@ -23,7 +25,7 @@ export type Row = {
   /** What the person unticked: another device leaves it too. */
   kept: string;
 };
-export type Item = { erasure_id: string; kind: string; ref: string; class: string; space_id: string | null; state: string; detail: string };
+export type Item = { erasure_id: string; kind: string; ref: string; class: string; space_id: string | null; state: string; detail: string; updated_at: string };
 export type Detail = {
   /** For a chat taken in part: its lines, as ranges. */
   lines?: [number, number][];

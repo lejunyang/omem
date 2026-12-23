@@ -24,6 +24,7 @@ import { all, one, openDb, run, tx, sqliteRun, sqliteExec, requireSqlite, type D
 import { commitLibrary, git } from "../../core/git.ts";
 import { listSpaces } from "../../core/spaces.ts";
 import { columns, copyForMerge, dropSyncTriggers, mergeEntryRevocations, pauseImportedLongTasks, prepareData, pullTables, RANGE_COLUMNS, rewriteLibrary, type Row } from "./pull-data.ts";
+import { historiesApart, learnRewritings, type Apart } from "./library-history.ts";
 import { installRepositories, readManifest, registerPulledRepositories, relocate } from "./pull-repos.ts";
 import { now, sha256 } from "../../core/util.ts";
 import { PULL_PARTS, type Fetched, type PullPart } from "./pull-transfer.ts";
@@ -53,10 +54,10 @@ declare module "../modules/extension-points.ts" {
 const erasures = () => registeredExtensions("peerErasure").map((r) => r.handler);
 /** After a merge, by whoever waits for it: a backup's directory has no service of its own to go on with the deletions. */
 export const finishErasures = async (app: App) => { for (const e of erasures()) await e.finish(app); };
-export type MergeReport = Record<string, { added: number; updated: number; kept: number }> & { wiki?: { merged: boolean; conflicts: string[] } };
+export type MergeReport = Record<string, { added: number; updated: number; kept: number }> & { wiki?: { merged: boolean; conflicts: string[]; /** Not merged: one side's history was rewritten to take out what was deleted, the other's was not (library-history.ts). */ apart?: Apart } };
 
 /** Incoming Git data supplies objects and history, never commands from its config or hooks. */
-function sanitizeLibrary(dir: string) {
+export function sanitizeLibrary(dir: string) {
   if (!existsSync(join(dir, ".git"))) return;
   const format = git(dir, ["rev-parse", "--show-object-format"]).stdout.trim();
   if (!["sha1", "sha256"].includes(format) || !lstatSync(join(dir, ".git")).isDirectory()) throw new Error("知识库 Git 格式不支持");
@@ -132,6 +133,10 @@ export function overwriteLocal(home: string, fetched: Fetched | string) {
   // Validate the snapshot and schema before moving any local data.
   openDb(join(dir, "omem.db"), { snapshot: true }).close();
   readManifest(dir);
+  if (existsSync(lib)) {
+    sanitizeLibrary(lib);
+    if (historiesApart(join(home, "library"), lib)?.whose === "theirs") throw new Error("没有替换：对方的知识库还是清理历史之前的，换过来会把清掉的内容带回来。先在对方那台上换成新的历史（omem erase-history --from <这台>），或者用合并的方式拉取。");
+  }
   // Meetings this device is following (lark-meetings.ts) stay with it; their records travel as sources.
   // Share links point at this device's web address, so they stay too; so do remote recordings,
   // whose files are in this device's data directory (src/remote), and this device's bot's document subscriptions, and platform watches (they sync with this device's tokens).
@@ -158,6 +163,7 @@ export function overwriteLocal(home: string, fetched: Fetched | string) {
     cpSync(join(dir, "omem.db"), join(home, "omem.db"));
     if (existsSync(lib)) cpSync(lib, join(home, "library"), { recursive: true });
     sanitizeLibrary(join(home, "library"));
+    learnRewritings(join(home, "library"), join(backup, "library"));
     mkdirSync(join(home, "files"), { recursive: true });
     if (existsSync(files)) copyDirContents(files, join(home, "files"));
     // Attachments not transferred because this machine had them: from the backup.
@@ -440,7 +446,10 @@ export function mergeLibrary(app: App, fetched: Fetched | string, opts: { dryRun
     rewriteLibrary(lib, prepared, paths);
     const pages = deletions.map((d) => d.library()).every(Boolean);
     if (!pages) log("知识库这次没有合并：对方的页面里有刚删掉的内容，等这次删除擦掉或撤回以后再合并。");
-    report.wiki = pages ? mergeWikiFiles(app, lib, log, !!opts.preferRemote) : { merged: false, conflicts: [] };
+    if (pages) sanitizeLibrary(lib);
+    const apart = pages ? historiesApart(app.libraryDir, lib) : null;
+    report.wiki = apart ? { merged: false, conflicts: [], apart } : pages ? mergeWikiFiles(app, lib, log, !!opts.preferRemote) : { merged: false, conflicts: [] };
+    if (report.wiki.merged) learnRewritings(app.libraryDir, lib);
     for (const d of deletions) d.merged();
     commitLibrary(app.libraryDir, "pull: apply deletions");
     for (const s of listSpaces(app)) syncWiki(app, s.id);

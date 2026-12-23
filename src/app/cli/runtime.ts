@@ -30,6 +30,7 @@ export function cliRuntime(program: Command) {
     if (program.opts().home) process.env.OMEM_HOME = home();
   });
   const open = () => openCliApp(home());
+  const openAt = (dir?: string) => openCliApp(dir ?? home());
 
   // Standalone imports need the same trusted format registrations as the server.
   let closeImportFormats: (() => void) | undefined;
@@ -142,7 +143,7 @@ export function cliRuntime(program: Command) {
     return r;
   }
 
-  return { home, open, runJob, runningServer, loadImportFormats };
+  return { home, open, openAt, runJob, runningServer, loadImportFormats };
 }
 
 export type CliRuntime = ReturnType<typeof cliRuntime>;
