@@ -10,6 +10,7 @@ import { q, who } from "../../../kernel/http/request.ts";
 import { checkCounts, checksOf } from "../../../kernel/identity/capture/checks.ts";
 import { choiceOf, chooseFilter, declared, defaultOnError, materialFilters } from "../../../kernel/identity/capture/filters.ts";
 import { filterTimes, holdsNow } from "../../../kernel/identity/capture/screen.ts";
+import { judges } from "../../../kernel/identity/capture/judge-model.ts";
 import { audit, requirePerm } from "../../../kernel/identity/permissions.ts";
 import { personalSpaceOwner } from "../../../kernel/identity/space-jobs.ts";
 import { listPlugins } from "../../../kernel/modules/plugins/registry.ts";
@@ -24,6 +25,8 @@ export function registerMaterialFilterRoutes(server: FastifyInstance, app: App) 
   const every = () => [...new Set([...materialFilters.keys(), ...Object.keys(app.config.materials.filters)])].sort((a, b) => place(a) - place(b) || a.localeCompare(b));
   const place = (key: string) => { const i = app.config.materials.order.indexOf(key); return i < 0 ? 9999 : i; };
 
+  // What people's own sentences can be judged by, and where that sends their material; the choice is `materials.judge`.
+  server.get("/api/materials/judges", async () => ({ judges: judges(app).map(({ pick, ...j }) => ({ ...j, ...(pick ? { provider: pick.provider, model: pick.model } : {}) })) }));
   server.get("/api/materials/filters", async () => {
     const counts = checkCounts(app), holds = holdsNow(app);
     return { secrets: counts.secret ?? 0, filters: every().map((key) => {

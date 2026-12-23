@@ -11,6 +11,8 @@ import { larkActing, larkCli } from "../lark-cli.ts";
 import { larkConfig, type LarkConfig } from "../module/config.ts";
 import { findUser, personalSpaceId } from "../../../../core/users.ts";
 import { captureBook, captureSettings, kindScope, noteNotKept, refused, saveCaptureSetting, type CaptureFacts, type CaptureScope, type Decided } from "../../../../kernel/identity/capture/rules.ts";
+import { saidOf } from "../../../../kernel/identity/capture/judge.ts";
+import { unjudged } from "../../../../kernel/identity/capture/judge-model.ts";
 import { extensions } from "../../../../kernel/modules/extension-points.ts";
 import { workSpans } from "../../../../kernel/runs/work-hours.ts";
 import { hostAccount } from "../../../../kernel/identity/space-jobs.ts";
@@ -122,6 +124,9 @@ export function kindPoliciesOf(app: App, userId: string): KindPolicies {
   return { ...larkConfig(app).capture.policies, ...findUser(app, userId)?.settings.larkCapture?.policies };
 }
 
+/** Who a chat's copy is for, by someone's or something's word over the person's own: “unjudged”, that a sentence of theirs has not been judged for some of it yet. */
+export type Lean = CaptureScope | "unjudged";
+
 /** A chat as capture knows it; a rule about something not known here does not match. */
 export type ChatFacts = Pick<LarkChat, "chatId" | "kind" | "muted"> & Partial<LarkChat>;
 
@@ -136,6 +141,7 @@ export function chatCapture(app: App, userId: string) {
   const policies = kindPoliciesOf(app, userId);
   const host = userId === hostAccount(app).userId;
   const subscribed = new Set(host ? getSubscriptions(app).map((s) => s.chatId) : []);
+  const off = book.sentences.size ? unjudged(app, userId) : {};
   const offHours = (at: number) => (book.uses("offHours") ? !workSpans(app, at, at + 1).length : undefined);
   return (chat: ChatFacts) => {
     const facts: CaptureFacts = { kind: chat.kind === "own-bot" ? "bot" : chat.kind, target: [chat.chatId], name: chat.name, muted: chat.muted, external: chat.external,
@@ -147,13 +153,17 @@ export function chatCapture(app: App, userId: string) {
       : subscribed.has(chat.chatId) && !book.settings.get(chat.chatId)?.collect ? { value: "ingest", by: "setting" } : null;
     const collect = (more: Partial<CaptureFacts>) => fixed ?? book.collect({ ...facts, ...more }, fallback);
     const theirs: Decided<CaptureScope> = book.scope(facts, kindScope(host, facts.kind));
-    const of = (m: LarkMessage) => collect({ text: messageText(m), sender: [m.sender?.name, m.sender?.id].filter((x) => x !== undefined), offHours: offHours(timeMs(m.create_time)) });
-    /** Who a copy of this chat is for, and what goes with that. `plugin`: one's word, over the default or over theirs (personal/screen.ts). */
-    const goes = (scope: Decided<CaptureScope>, plugin?: CaptureScope) => ({
+    const known = (m: LarkMessage): CaptureFacts => ({ ...facts, text: messageText(m), sender: [m.sender?.name, m.sender?.id].filter((x) => x !== undefined), offHours: offHours(timeMs(m.create_time)),
+      ...(book.sentences.size ? { said: saidOf(app, userId, m.message_id) } : {}) });
+    const of = (m: LarkMessage) => fixed ?? book.collect(known(m), fallback);
+    /** The sentences of theirs that still decide about this one; none in a chat they let no model read. */
+    const asks = (m: LarkMessage) => (!book.sentences.size || fixed || Object.hasOwn(off, chat.chatId) || m.msg_type === "system" ? [] : book.open("collect", known(m), fallback));
+    /** Who a copy of this chat is for, and what goes with that. `plugin`: a word over the default or over theirs, and whose (personal/screen.ts). */
+    const goes = (scope: Decided<CaptureScope>, plugin?: CaptureScope, by: "plugin" | "unjudged" = "plugin") => ({
       scope,
       /** Said by them, for the source (`meta.captureScope`); null while defaults decide. */
       said: plugin ?? (scope.by === "default" ? null : scope.value),
-      ...(plugin ? { scopeBy: "plugin" as const } : {}),
+      ...(plugin ? { scopeBy: by } : {}),
       /** Right after storing some of it: 仅私下 holds for the whole chat, what was here before included. */
       async stored(id: string | undefined) {
         if (id && (plugin ?? (scope.by === "default" ? null : scope.value)) === "private") await extensions("captureScopes")[0].keepPrivate(app, userId, id);
@@ -175,10 +185,14 @@ export function chatCapture(app: App, userId: string) {
       /** By what is known of the chat itself, now. */
       policy: collect({ offHours: offHours(Date.now()) }),
       ...goes(theirs),
-      lean: (plugin: CaptureScope) => goes({ ...theirs, value: plugin }, plugin),
-      of,
+      lean: (to: Lean) => { const scope = to === "unjudged" ? "mine" : to; return goes({ ...theirs, value: scope }, scope, to === "unjudged" ? to : "plugin"); },
+      of, asks,
+      /** Rules of theirs a model judges, if any (kernel/identity/capture/judge.ts). */
+      book,
       /** Not something they said to leave out: also asked of what a message quotes. */
       keeps: (m: LarkMessage) => !refused(of(m)),
+      /** Worth going on with: kept as far as anyone knows, or for a model to say. */
+      may: (m: LarkMessage, skipped: "refused" | "any" = "refused") => { const d = of(m); return !(skipped === "any" ? d.value === "skip" : refused(d)) || asks(m).length > 0; },
       /** The part of this time worth asking Feishu for, null when nothing said then would be kept. */
       window(from: number, to: number): { from: number; to: number } | null {
         const may = (off?: boolean) => (fixed ? fixed.value !== "skip" : book.mayKeep({ ...facts, offHours: off }, fallback));

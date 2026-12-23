@@ -29,7 +29,7 @@ export type Screened = { text?: string; hits: number; tags: string[]; keep?: "sk
 export class MaterialHeld extends HttpError {
   readonly filter: string;
   readonly label: string;
-  constructor(filter: string, label: string) { super(503, `处理插件“${label}”没有响应，这一份先不收`); this.filter = filter; this.label = label; }
+  constructor(filter: string, label: string, why = `处理插件“${label}”没有响应，这一份先不收`) { super(503, why); this.filter = filter; this.label = label; }
 }
 
 const BATCH_MS = 5000, PIECES = 100, CHARS = 200_000;
@@ -173,12 +173,12 @@ export function saveHolds(app: App) {
   if (now.size) setKv(app.db, HOLDS, JSON.stringify(Object.fromEntries(now)));
   else run(app.db, "delete from kv where key = ?", HOLDS);
 }
-function wentWell(app: App, key: string) { if (holdsNow(app).delete(key)) saveHolds(app); }
-function wentWrong(app: App, f: ActiveFilter, userId: string | null, e: Error) {
+export function wentWell(app: App, key: string) { if (holdsNow(app).delete(key)) saveHolds(app); }
+export function wentWrong(app: App, f: Pick<ActiveFilter, "key" | "label" | "onError">, userId: string | null, e: Error) {
   const now = holdsNow(app), last = now.get(f.key), users = [...new Set([...(last?.users ?? []), ...(userId ? [userId] : [])])];
   const error = e.name === "TimeoutError" ? `${BATCH_MS / 1000} 秒内没有结果` : e.message.slice(0, 300);
   if (last && last.error === error && last.users.length === users.length) return;
   now.set(f.key, { since: new Date().toISOString(), ...last, label: f.label, error, waits: f.onError === "hold", users });
   saveHolds(app);
-  console.warn(`[omem] 处理插件 ${f.key} 没有结果：${error}`);
+  console.warn(`[omem] ${f.key} 没有结果，要它看的内容${f.onError === "hold" ? "先不收" : "先收下"}：${error}`);
 }

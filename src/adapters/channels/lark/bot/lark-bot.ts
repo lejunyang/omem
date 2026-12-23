@@ -59,6 +59,7 @@ import { larkNotificationOutlet } from "./notifications.ts";
 import { registerBotReplies } from "./replies.ts";
 import { botResources } from "./resources.ts";
 import { nothingOn } from "../../../../kernel/identity/capture/filters.ts";
+import { hasSentences } from "../../../../kernel/identity/capture/rules.ts";
 import { heardIn, heardMessage, keptOf } from "./group-capture.ts";
 import { ownBotMoved } from "./own-bot-moved.ts";
 import { botRuleMessage, emitMemberAdded } from "./rule-events.ts";
@@ -671,7 +672,7 @@ export async function setupLarkBot(app: App, ref: BotRef, client: any) {
     };
     if (m.topicId && m.rootId) bindTopicRoot(app, channel, m.chatId, m.rootId, m.topicId);
     const keeps = m.chatType === "p2p" || (await keepsRecords(ref, m.chatId));
-    if (keeps && m.chatType === "group" && !nothingOn(app)) m.heard = await heardIn(app, m, ownerOpenId(), groupName(m.chatId));
+    if (keeps && m.chatType === "group" && (!nothingOn(app) || hasSentences(app, hostAccount(app).userId))) m.heard = await heardIn(app, m, ownerOpenId(), groupName(m.chatId));
     const heard = m.heard === undefined ? m : m.heard;
     if (heard && (["image", "file"].includes(msg.message_type) || (m.chatType === "group" && ["media", "audio"].includes(msg.message_type))) && (m.chatType === "group" ? keeps : who(m)))
       saveResource(msg, heard).catch((e) => console.warn("[omem] 飞书附件保存失败", e));

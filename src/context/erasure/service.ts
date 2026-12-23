@@ -30,8 +30,8 @@ export function preview(app: App, userId: string, scope: Scope, except?: string[
   return describe(app, userId, makePlan(app, userId, scope, new Set(except)));
 }
 
-/** `except`: the keys unticked on the list. `now`: no day to change their mind. */
-export function confirm(app: App, userId: string, input: { scope: Scope; except?: string[]; reason?: string; now?: boolean }) {
+/** `except`: the keys unticked on the list. `now`: no day to change their mind. `byRule`: a rule of theirs asks for it, and goes on deciding: nothing is put on “别再收”. */
+export function confirm(app: App, userId: string, input: { scope: Scope; except?: string[]; reason?: string; now?: boolean; byRule?: true }) {
   const id = newId("er");
   const plan = makePlan(app, userId, input.scope, new Set(input.except));
   if (!plan.targets.size && !plan.resolved.shared.length) {
@@ -43,7 +43,7 @@ export function confirm(app: App, userId: string, input: { scope: Scope; except?
   const targets = [...plan.targets.keys()];
   carryOut(app, {
     id, user_id: userId, scope: JSON.stringify(input.scope), reason, hidden_at: at, erase_at: input.now ? at : new Date(Date.parse(at) + UNDO_HOURS * 3600_000).toISOString(), kept: JSON.stringify(input.except ?? []),
-  }, plan, { beyond: impact.beyond, before: () => block(app, userId, id, plan), audit: { action: "erasure.confirm", detail: { sources: targets.slice(0, 100), count: targets.length, managed: plan.resolved.managed, now: !!input.now, ...(reason ? { reason } : {}) } } });
+  }, plan, { beyond: impact.beyond, ...(input.byRule ? {} : { before: () => block(app, userId, id, plan) }), audit: { action: "erasure.confirm", detail: { sources: targets.slice(0, 100), count: targets.length, managed: plan.resolved.managed, now: !!input.now, ...(input.byRule ? { byRule: true } : {}), ...(reason ? { reason } : {}) } } });
   start(app);
   return view(app, get(app, userId, id));
 }

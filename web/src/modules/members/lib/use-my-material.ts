@@ -4,7 +4,7 @@ import { get, post, put } from "../../../api";
 import { moduleOn } from "../../../lib/caps";
 import { confirmDialog } from "../../../lib/dialog";
 import { toast } from "../../../store";
-import type { Collect, Draft, MyCapture, MyChat, Rule, Scope, Setting } from "./my-material";
+import type { Collect, Draft, JudgeView, MyCapture, MyChat, NotKept, Rule, Scope, Setting } from "./my-material";
 
 export type Tab = "collect" | "kept" | "log";
 type Patch = { name?: string; collect?: Collect | null; scope?: Scope | null };
@@ -68,8 +68,29 @@ function create() {
     await (id ? put(`/api/lark/my-capture/rules/${id}`, rule) : post("/api/lark/my-capture/rules", rule));
     void changed();
   }
+  /** 用哪个模型判断；`chat`：这个会话过不过模型。 */
+  async function chooseJudge(patch: { use?: string | null; chat?: { id: string; name: string; off: boolean } }, note: string) {
+    try {
+      info.value!.judge = await put<JudgeView>("/api/lark/my-capture/judge", patch);
+      toast(note, "ok");
+    } catch (e) {
+      toast((e as Error).message, "error");
+    }
+  }
+  /** 模型判的这一条，该不该照那条规则来（POST /api/lark/my-capture/judged）。成了给 true。 */
+  async function sayApplies(r: Pick<NotKept, "kind" | "target" | "messageId" | "rule">, applies: boolean, note: string): Promise<boolean> {
+    try {
+      const { gone, proposed } = await post<{ gone: boolean; proposed: boolean }>("/api/lark/my-capture/judged", { kind: r.kind, target: r.target, messageId: r.messageId, rule: r.rule, applies });
+      toast(gone ? "记下了；这一条在飞书里已经读不到，补不回来" : note, gone ? "error" : "ok");
+      if (proposed) toast("这条规则判错三次了，提议了一种改写，在“提议”里看看", "ok");
+      return true;
+    } catch (e) {
+      toast((e as Error).message, "error");
+      return false;
+    }
+  }
   const names = computed(() => ({ ...Object.fromEntries((chats.value ?? []).map((c) => [c.chatId, c.name])), ...info.value?.names }));
-  return { info, failed, load, chats, chatsFailed, listing, listChats, changed, decide, saveRule, editing, names, tab, team, goto };
+  return { info, failed, load, chats, chatsFailed, listing, listChats, changed, decide, saveRule, chooseJudge, sayApplies, editing, names, tab, team, goto };
 }
 export type MyMaterial = ReturnType<typeof create>;
 const KEY: InjectionKey<MyMaterial> = Symbol("my-material");

@@ -13,6 +13,7 @@ import { existingChatSpace } from "../../../../kernel/identity/capture-space.ts"
 import { hostAccount, personalSpaceOwner } from "../../../../kernel/identity/space-jobs.ts";
 import { LeftOut, type CaptureScope } from "../../../../kernel/identity/capture/rules.ts";
 import { MaterialHeld } from "../../../../kernel/identity/capture/screen.ts";
+import { labelsOf, UNJUDGED } from "../../../../kernel/identity/capture/labels.ts";
 import { materialIntake } from "../../../../kernel/identity/capture/arriving.ts";
 import { importCapturedFile, keepOriginal, needsDocumentConversion } from "../../../../context/sources/import.ts";
 import { resourceKeys } from "../docs/lark-resource-keys.ts";
@@ -559,7 +560,7 @@ async function downloadResource(app: App, messageId: string, key: string): Promi
 type PersistInput = { chatId: string; spaceId: string; name: string; chat?: ChatForm; messages: LarkMessage[]; owner?: string; self?: string; resources?: Map<string, Record<string, ResourceRef>>; archive?: string; userId?: string; scope?: CaptureScope | null;
   keeps?: (m: LarkMessage) => boolean;
   /** What a plugin came to on the way in (personal/screen.ts): labels, that `scope` is its word, and what quoted messages say. */
-  labels?: string[]; scopeBy?: "plugin"; quotes?: ReadonlyMap<string, string>;
+  labels?: string[]; scopeBy?: "plugin" | "unjudged"; quotes?: ReadonlyMap<string, string>;
   /** Messages deleted from this space on purpose, among the batch and what it replies to: not stored, nor quoted. */ gone?: ReadonlySet<string> };
 /** Feishu's chat mode (p2p, group, topic) and what omem takes the chat for (a bot's one-to-one is `bot`). */
 export type ChatForm = { mode: string; kind: string };
@@ -716,7 +717,8 @@ function persistInto(app: App, input: PersistInput, inBatch: Map<string, LarkMes
       if (input.scope && input.scopeBy) meta.scopeBy = input.scopeBy;
       else delete meta.scopeBy;
     }
-    if (input.labels?.length) meta.labels = [...new Set([...(meta.labels as string[] | undefined ?? []), ...input.labels])];
+    const labels = [...new Set([...labelsOf(meta).filter((l) => l !== UNJUDGED || input.scope === undefined || !theirs), ...input.labels ?? [], ...(meta.scopeBy === "unjudged" ? [UNJUDGED] : [])])];
+    if (labels.length) meta.labels = labels; else delete meta.labels;
     // Where the lines no ingest run has read begin (agents/jobs.ts scheduleIngest): without it every
     // new message had the whole chat read again from its first line. A replayed message changes no count.
     const added = target.writes.filter(w => w.line > target.had).map(w => w.line);

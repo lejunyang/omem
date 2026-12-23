@@ -60,7 +60,7 @@ export async function historyPage(app: App, input: { chatId: string; name: strin
     const { appId } = larkConfig(app);
     // A plugin that has to look and does not answer fails this page: it is read again after a while.
     const heard = await hear(app, { userId: hostAccount(app).userId, chatId, name: input.name, does: capture, space: () => spaceId, messages: currentLarkMaterials(app, chatId, raw).filter(m => timeMs(m.create_time) >= target && timeMs(m.create_time) <= scan.end && !(appId && m.sender?.id === appId))
-      .filter(m => capture.keeps(m) || void capture.note(m)) });
+      .filter(m => capture.may(m) || void capture.note(m)) });
     const { messages } = heard, does = { ...capture, ...(heard.scope ? capture.lean(heard.scope) : {}) };
     if (thread) for (const m of messages) m.thread_id = thread;
     const groups = new Map<string, LarkMessage[]>();

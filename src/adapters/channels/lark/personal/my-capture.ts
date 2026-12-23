@@ -4,10 +4,13 @@ import { findSpace } from "../../../../core/spaces.ts";
 import { personalSpaceId } from "../../../../core/users.ts";
 import { HttpError } from "../../../../core/util.ts";
 import {
-  CAPTURE_FIELDS, CAPTURE_KINDS, COLLECT_LABELS, SCOPE_LABELS, captureRules, captureSettings, kindScope, saveCaptureRule, saveCaptureSetting, tryCondition,
+  CAPTURE_FIELDS, CAPTURE_KINDS, COLLECT_LABELS, SCOPE_LABELS, captureRules, captureSettings, kindScope, saveCaptureRule, saveCaptureSetting, sentenceOf, tryCondition,
   type CaptureCondition, type CaptureField, type CaptureKind, type CaptureScope, type CaptureSetting, type Decided, type Origin, type TargetKind,
 } from "../../../../kernel/identity/capture/rules.ts";
+import { tryJudge, type ToJudge } from "../../../../kernel/identity/capture/judge.ts";
+import { judgeOf, judgeView, unjudged } from "../../../../kernel/identity/capture/judge-model.ts";
 import { extensions } from "../../../../kernel/modules/extension-points.ts";
+import { workSpans } from "../../../../kernel/runs/work-hours.ts";
 import type { CapturePolicy } from "../../../../core/config.ts";
 import { usableFeatures } from "../../../../kernel/identity/connections/connections.ts";
 import { hostAccount } from "../../../../kernel/identity/space-jobs.ts";
@@ -15,7 +18,9 @@ import { findConnection } from "../../../../kernel/identity/vault.ts";
 import { asThem, describeDocRule, docCaptureOf, parseDocRule } from "../docs/lark-doc-filter.ts";
 import { findLarkDoc } from "../docs/links.ts";
 import { chatTypes, otherKinds } from "../lark-member-capture.ts";
+import { messageText, timeMs, type LarkMessage } from "../messages/lark-messages.ts";
 import { larkConfig } from "../module/config.ts";
+import { fetchMessages } from "./messages.ts";
 import { chatCapture, getSubscriptions, kindPoliciesOf, listLarkChats, type LarkChat } from "./chats.ts";
 
 /**
@@ -33,6 +38,8 @@ export function myCapture(app: App, userId: string) {
     /** What each kind does while nothing else is said: how chats are collected, and who all of them are for. */
     defaults: kindPoliciesOf(app, userId), scopes: defaultScopes(app, userId),
     reads: reads(app, userId),
+    /** Which model judges the sentences in their rules, and where what it reads goes. */
+    judge: judgeView(app, userId),
     kinds: CAPTURE_KINDS, fields: CAPTURE_FIELDS, collect: COLLECT_LABELS, scope: SCOPE_LABELS,
   };
 }
@@ -96,6 +103,43 @@ export async function tryRule(app: App, userId: string, conditions: CaptureCondi
   return { looked: found.length, matches: found.filter((x) => x.match === "yes"), maybe: found.filter((x) => x.match === "maybe") };
 }
 
+const TRY = { chats: 3, messages: 20, days: 7 };
+/** One message of theirs as the model took it. `applies`: whether the rule would be for it; null when it could not tell. */
+export type Tried = { chat: string; sender: string; text: string; at: string; applies: boolean | null; sure: number };
+/**
+ * A rule with a sentence, before it is saved: a few of the newest messages of a few chats its other conditions fit, read
+ * from Feishu now and sent to the model that judges for them. Nothing of it is stored.
+ */
+export async function trySentence(app: App, userId: string, conditions: CaptureCondition): Promise<{ label: string; goes: string[]; messages: Tried[] }> {
+  const c = withTokens(conditions), sentence = sentenceOf(c), judge = judgeOf(app, userId), off = unjudged(app, userId);
+  if (!sentence) throw new HttpError(400, "这条规则里没有要模型判断的一句话");
+  if (!judge.ready) throw new HttpError(409, `${judge.label}现在用不了：看看 设置 → 后端与模型 → 决策`);
+  const { chats } = await listed(app, userId), capture = chatCapture(app, userId), found: { chat: LarkChat; facts: ReturnType<ReturnType<typeof chatCapture>>["facts"]; m: LarkMessage }[] = [];
+  let read = 0;
+  for (const chat of chats) {
+    if (read >= TRY.chats) break;
+    const { facts } = capture(chat);
+    if (chat.kind === "own-bot" || Object.hasOwn(off, chat.chatId) || tryCondition(c, facts) !== "maybe") continue;
+    const newest = await asThem(app, userId, () => fetchMessages(["+chat-messages-list", "--chat-id", chat.chatId, "--order", "desc"], Date.now() - TRY.days * 86400_000, Date.now(), { pages: 1, capture: { app, chatId: chat.chatId } }));
+    const fits = newest.filter((m) => m.msg_type !== "system" && messageText(m).trim()).sort((a, b) => timeMs(b.create_time) - timeMs(a.create_time))
+      .map((m) => ({ chat, m, facts: { ...facts, text: messageText(m), sender: [m.sender?.name, m.sender?.id].filter((x) => x !== undefined), offHours: !workSpans(app, timeMs(m.create_time), timeMs(m.create_time) + 1).length } }))
+      .filter((x) => tryCondition(c, x.facts) === "maybe").slice(0, Math.ceil(TRY.messages / TRY.chats));
+    if (fits.length) read++;
+    found.push(...fits.reverse());
+  }
+  const out: Tried[] = [];
+  for (const id of new Set(found.map((x) => x.chat.chatId))) {
+    const here = found.filter((x) => x.chat.chatId === id).slice(0, TRY.messages - out.length);
+    const pieces = here.map(({ m }): ToJudge => ({ id: m.message_id, text: messageText(m), sender: m.sender?.name ?? "", about: { userId, channel: "lark", kind: "chat", target: id, messageId: m.message_id }, ask: [{ rule: "", name: "", ...sentence }] }));
+    const said = await tryJudge(app, { userId, kind: "chat", title: here[0].chat.name, pieces });
+    for (const { m, chat, facts } of here) {
+      const a = said.get(m.message_id)!, fits = a.yes === null ? null : tryCondition(c, { ...facts, said: new Map([[sentence.says, a.yes]]) }) === "yes";
+      out.push({ chat: chat.name, sender: m.sender?.name ?? "", text: messageText(m).slice(0, 300), at: new Date(timeMs(m.create_time)).toISOString(), applies: fits, sure: a.sure });
+    }
+  }
+  return { label: judge.label, goes: judge.goes, messages: out };
+}
+
 /** A link pasted as a target becomes the id conditions compare with; a folder says that it is one. */
 function targetOf(input: string): string {
   const doc = parseDocRule(input);
@@ -149,6 +193,7 @@ export function describeCondition(c: CaptureCondition, named = (id: string) => i
   if ("all" in c) return c.all.map(inside).join("，并且");
   if ("any" in c) return c.any.map(inside).join("，或者");
   if ("not" in c) return `不是（${describeCondition(c.not, named)}）`;
+  if (c.field === "about") return `模型看内容判断“${c.value}”${c.unsure === "hold" ? "（判断不了就先不收）" : ""}`;
   const label: string = CAPTURE_FIELDS[c.field as CaptureField];
   if (c.op === "is") return c.value ? label : `不是${label}`;
   const values = [c.value].flat().map(String);

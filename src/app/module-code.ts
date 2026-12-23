@@ -3,6 +3,7 @@
 // Loaded wherever a data directory is opened (core/app.ts) and wherever the tools are (agents/tools.ts),
 // so the manifests themselves can stay thin (src/app/module-list.ts).
 import { bringIn, bringInNow, bringLine, dropFile, keptMarks } from "../context/sources/filter/intake.ts";
+import { sayApplies } from "../context/sources/filter/judged.ts";
 import { fileSource } from "../context/sources/filter/share.ts";
 import "./context-code.ts";
 import "./first-look.ts";
@@ -78,6 +79,7 @@ import { registerWikiOutlineTools } from "../context/wiki/tools/outline.ts";
 import { wikiOutlineProposalKind } from "../context/wiki/outline/proposal.ts";
 import { registerNominateDistillTool } from "../loops/rules/tools/wiki.ts";
 import { registerProposalKind } from "../kernel/proposals/registry.ts";
+import { captureSentenceProposalKind } from "../adapters/channels/lark/personal/misjudged.ts";
 import { wikiPromotionProposalKind } from "../context/wiki/proposals/provider.ts";
 import { distillNominationProposalKind } from "../context/wiki/distill/proposal-provider.ts";
 import { trackingStandardProposalKind } from "../context/items/tracking/signals/dispute.ts";
@@ -107,7 +109,7 @@ extend("situations", "ingestChatWatch", situationReason);
 extend("sources", "ingestLinked", restoreReading);
 extend("sources", "documentCopy", findDocumentCopy);
 extend("sources", "captureScopes", { keepPrivate, chooseScope });
-extend("sources", "materialIntake", { bringIn, bringInNow, bringLine, dropFile, keptMarks, file: fileSource });
+extend("sources", "materialIntake", { bringIn, bringInNow, bringLine, dropFile, keptMarks, file: fileSource, sayApplies });
 extend("sources", "groupUserCount", groupUserCount);
 extend("sources", "chatPeople", chatPeople);
 extend("sources", "decisionPlan", {
@@ -133,3 +135,4 @@ registerProposalKind("wiki", wikiOutlineProposalKind);
 // 团队跟踪（src/context/items/tracking/module.ts）：说“不对”攒够了，提议改提醒的标准。
 registerProposalKind("tracking", trackingStandardProposalKind);
 registerProposalKind("tracking", lineBreakdownProposalKind);
+registerProposalKind("lark", captureSentenceProposalKind);
