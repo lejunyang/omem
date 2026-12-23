@@ -266,6 +266,8 @@ export function upsertItem(app: App, id: string | undefined, input: ItemInput, a
     if (changes.length || input.note || JSON.stringify(nextRefs) !== JSON.stringify(old.sourceRefs)) addItemEvent(app, id, changes.length ? "updated" : "note", [input.note, changes.join("；")].filter(Boolean).join("\n"), actor, mode === "remove" ? [] : input.sourceRefs ?? [], runId);
   });
   app.emit({ type: "changed", entity: "item", id, spaceId: old.spaceId });
+  // A description rewritten is graded again (items/tracking/classify.ts).
+  if (next.detail !== old.detail) void import("./tracking/classify.ts").then((m) => m.gradeRewritten(app, id, old.detail, next.detail)).catch((e) => console.warn(`[omem] 说明改动后定级失败：${(e as Error).message}`));
   if (!isClosed(next.status) && (reopening || (mode !== "remove" && input.sourceRefs?.length)))
     for (const linked of extensions("ingestLinked")) linked(app, { refs: reopening ? nextRefs : input.sourceRefs! });
   // What the owner did with an item the assistant made on its own teaches the roles that make them (items/auto-cases.ts).

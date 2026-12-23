@@ -15,6 +15,7 @@ import { triagePlan } from "../loops/mentions/triage.ts";
 import { groupUserCount } from "../context/sources/intake/chat-copies.ts";
 import "../loops/flows/ports/item-heartbeat.ts";
 import "../loops/flows/ports/imported-objects.ts";
+import { flowExists } from "../loops/flows/definitions.ts";
 import { itemsFollowing } from "../loops/flows/follow/sources.ts";
 import { watchContext } from "../loops/chat/owner-now.ts";
 import { listenReason } from "../loops/intake/listen.ts";
@@ -74,6 +75,7 @@ extend("lines", "groupAnswers", {
 
 // 追加材料排队时，同步问各环节这个人正在跟什么。
 extend("items", "ingestItemsFollowing", itemsFollowing);
+extend("flows", "tierFlowExists", flowExists);
 extend("items", "ingestWatchContext", watchContext);
 extend("items", "ingestFollow", async (...args) => (await import("../loops/flows/follow/index.ts")).ingestFollow(...args));
 extend("intake", "ingestChatWatch", listenReason);

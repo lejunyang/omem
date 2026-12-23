@@ -163,6 +163,10 @@ api.object({ ...object, actions: [{ id: "merge", label: "合并", tool: "shop_me
 
 `path` 是文件在 omem 机器上的位置，给能读图片的 Agent。Figma 的 `figma_render` 是完整例子。
 
+## 需求级别清单
+
+`api.requestTiers({ id, label, tiers, classify? })` 声明这个团队的需求分几级（两到六级）。类型 `RequestTiers / RequestTier / TierRequest` 从主入口导出，字段见 docs/v2/plugins.md 的“需求分几级”。
+
 ## 界面插槽
 
 服务端的 `api.slot(at, { block, when })` 把一个只展示的内容块放到 omem 自己的页面上：`item.panel`（事项页侧栏）、`flow.stage`（流程阶段下面）、`today`（今日页）。本包从主入口导出 `PluginSlot / PluginSlotWhen / PluginSlotPlace / PluginSlotContext / PluginSlotView / PluginSlotBlock / PluginSlotApi` 类型（`slots.ts`）。

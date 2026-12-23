@@ -1,0 +1,51 @@
+import type { App } from "../../../core/app.ts";
+import { HttpError } from "../../../core/util.ts";
+import { extensions } from "../../../kernel/modules/extension-points.ts";
+import { tierLists } from "../../../kernel/modules/plugins/hooks/process-hooks.ts";
+import type { Tier } from "./schema.ts";
+import { trackingOf } from "./settings.ts";
+
+/** 需求分几级（docs/v2/loops/team-tracking.md 3.1）：团队改过的，插件给的，内置的，按这个先后。 */
+
+declare module "../../../kernel/modules/extension-points.ts" {
+  interface ExtensionPoints {
+    /** 有没有这份流程（loops/flows）：团队的级别只能选现有的。 */
+    tierFlowExists: (app: App, id: string) => boolean;
+  }
+}
+
+/** 没有插件时用的三级，团队复制后随便改。 */
+export const BUILTIN_TIERS: readonly Tier[] = [
+  { id: "tweak", label: "小改动", hint: "一个人、一处，不用设计和评审，一两天做完", flow: "delivery", split: "none", create: [], confirm: "requester", follow: "light" },
+  { id: "normal", label: "常规需求", hint: "一次上线，但要设计、评审或提测，两三个角色接力", flow: "delivery", split: "stages", create: [], confirm: "requester", follow: "normal" },
+  { id: "project", label: "大需求", hint: "多端或多个团队，或者分几次上线", flow: "delivery", split: "line", create: [], confirm: "both", follow: "full" },
+];
+
+/** 用得上这个空间的插件清单：没声明空间的插件哪里都算，声明了的只在它自己的空间。 */
+export const tierListsFor = (spaceId: string) => [...tierLists].filter(([, e]) => !e.spaces.length || e.spaces.includes(spaceId));
+
+export function requireFlows(app: App, tiers: readonly Tier[]) {
+  const missing = tiers.find((t) => !extensions("tierFlowExists").some((has) => has(app, t.flow)));
+  if (missing) throw new HttpError(400, `级别「${missing.label}」选的流程 ${missing.flow} 不存在`);
+}
+
+/** 这个空间现在用哪份清单、来自哪里。别处要清单都经这里。 */
+export function tiersOf(app: App, spaceId: string) {
+  const { tiers, tierList } = trackingOf(app, spaceId);
+  const found = tierListsFor(spaceId);
+  // 选中的那份插件清单；团队改过以后，它的 classify 仍然用。
+  const chosen = found.find(([key]) => key === tierList) ?? found[0];
+  return {
+    from: tiers ? "team" as const : chosen ? "plugin" as const : "builtin" as const,
+    list: chosen?.[0] ?? null,
+    lists: found.map(([key, e]) => ({ key, label: e.def.label })),
+    tiers: tiers ?? (chosen ? chosen[1].def.tiers as Tier[] : [...BUILTIN_TIERS]),
+    plugin: chosen?.[1] ?? null,
+  };
+}
+export type Levels = ReturnType<typeof tiersOf>;
+/** 给接口看的：不带插件的代码。 */
+export function levelsView(app: App, spaceId: string) {
+  const { plugin: _, ...view } = tiersOf(app, spaceId);
+  return view;
+}

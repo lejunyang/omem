@@ -18,6 +18,9 @@ const rules: Record<string, RouteRule> = {
   "POST /api/tracking/:space/sources/:id/pull": MANAGE,
   // 进得去这个空间就能打开，每件事项再按“看事项”逐件过滤：没有这项权限的只看到自己的。
   "GET /api/tracking/:space/overview": s("space.read", "p.space"),
+  "GET /api/tracking/items/:id/tier": cap("items.view", "item:p.id"),
+  "PUT /api/tracking/items/:id/tier": cap("items.edit", "item:p.id"),
+  "POST /api/tracking/items/:id/tier/grade": cap("items.edit", "item:p.id"),
 };
 
 export const trackingModule: ModuleManifest = {
@@ -30,6 +33,7 @@ export const trackingModule: ModuleManifest = {
   },
   spaceSettings: { normalize: normalizeTracking },
   consumers,
+  modelTasks: () => [{ id: "request-tier", label: "需求定级", lane: "P1", onNoJudge: "hold" }],
   routes: {
     rules,
     async register(server, app, who) {

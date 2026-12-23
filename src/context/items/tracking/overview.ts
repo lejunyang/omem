@@ -12,6 +12,8 @@ import { pluginOf } from "./login.ts";
 import { peopleMatcher, personName, personOf, type Matcher } from "./people.ts";
 import { OTHER, type Tracking } from "./schema.ts";
 import { trackingOf } from "./settings.ts";
+import { tierView, type Graded, type TierView } from "./classify.ts";
+import { tiersOf } from "./tiers.ts";
 
 /**
  * 一个空间的总览（docs/v2/loops/team-tracking.md 2.2、第 10 节）：每件挂着外部对象的事项一行，阶段照外部系统原样，
@@ -22,7 +24,7 @@ const ENDED_MS = 7 * 86_400_000;
 type Row = ItemRow & {
   o_id: string; o_kind: string; o_key: string; o_title: string; o_status: string; o_link: string; o_workflow: string; o_facts: string;
   o_read_at: string | null; o_unreadable_at: string | null; o_error: string | null; provider: string | null; external_key: string | null; snapshot: string | null;
-};
+} & Graded;
 export type Person = { id: string; name: string; userId: string | null };
 export type StageView = {
   id: string; label: string; group: string | null; since: string | null; due: string | null; owners: Person[];
@@ -46,6 +48,7 @@ export type OverviewRow = {
   /** 外部单子上的负责人，还没对应到成员时才有。 */
   unmatchedOwner: { id: string; name: string } | null;
   objects: ObjectLine[]; columns: string[]; readAt: string | null; unreadable: boolean;
+  tier: TierView | null;
 };
 type Stage = { id: string; label: string; group: string | null };
 /** 这个空间的单子会走到的阶段：归在哪一列，现在有几张在上面。 */
@@ -89,6 +92,7 @@ function objectLine(r: Row, columns: Tracking["columns"], person: (p: PluginPers
 
 /** 读者只看到他读得到的事项；列和阶段也只从这些事项里来。`reader` 为 null 是整个空间，只给设置页取阶段清单用。 */
 export function trackingOverview(app: App, spaceId: string, reader: string | null, at = Date.now()) {
+  const levels = tiersOf(app, spaceId);
   const { columns } = trackingOf(app, spaceId), access = reader === null ? null : capabilityAccess(app, reader);
   const rows = all<Row>(app.db, `select i.*, o.id o_id,o.kind o_kind,o.key o_key,o.title o_title,o.status o_status,o.link o_link,o.workflow o_workflow,o.facts o_facts,
       o.read_at o_read_at,o.unreadable_at o_unreadable_at,o.error o_error, l.provider, l.external_key, l.snapshot
@@ -129,6 +133,7 @@ export function trackingOverview(app: App, spaceId: string, reader: string | nul
       columns: [...new Set(basis.flatMap(o => o.stages.map(s => s.column)))],
       readAt: read.includes(null) ? null : (read as string[]).reduce((a, b) => (a < b ? a : b)),
       unreadable: found.some(o => !!o.unreadable),
+      tier: tierView(app, r, levels),
     });
   }
   const known = [...stages.values()], unassigned = known.filter(s => s.column === OTHER);
@@ -137,5 +142,7 @@ export function trackingOverview(app: App, spaceId: string, reader: string | nul
     /** 看板从左到右；没配列时按插件给的分组和先后。 */
     columns: [...names.map(key => ({ key, name: key })), ...(unassigned.some(s => s.count) ? [{ key: OTHER, name: "其他" }] : [])],
     rows: result, stages: known, unassigned,
+    /** 现在用的几级，按级别筛用。 */
+    tiers: levels.tiers.map(t => ({ id: t.id, label: t.label })),
   };
 }
