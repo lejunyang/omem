@@ -47,7 +47,7 @@ export function registerDecisionRecordRoutes(server: FastifyInstance, app: App) 
           or (f.task='heartbeat-precheck' and d.scene='heartbeat' and coalesce(d.task,d.scene)='heartbeat')
           or (f.task='heartbeat' and d.task='heartbeat-precheck' and d.scene='heartbeat'))
         and (f.scene is null or d.scene=f.scene or d.task='heartbeat-precheck' or (d.scene='heartbeat' and f.scene='related')
-          or (d.task in ('triage','notify-known') and d.scene=d.task || ':' || f.scene))
+          or d.scene=d.task || ':' || f.scene)
         and (f.model is null or d."by"=f.model or d."by" like ? escape '!')
         and (f.run_id is null or r.id=f.run_id) and (f.label is null or coalesce(d.label,'unlabelled')=f.label)
       order by d.at desc,d.id desc`,

@@ -8,6 +8,7 @@ import { decideScene, decisionReport, labelDecisions } from "../../../../src/ker
 import { DecisionCooling, resetDecisionCooldownForTests, setDecisionFetchForTests } from "../../../../src/kernel/asks/decision.ts";
 import { notify, type Notification } from "../../../../src/kernel/asks/notify.ts";
 import { ownerKnowsBackgroundNotification } from "../../../../src/kernel/asks/owner-notification-knowledge.ts";
+import { saveDecisionPlan } from "../../../../src/kernel/asks/plans/manage.ts";
 import { clearInsightsCache, insights } from "../../../../src/loops/insights/insights.ts";
 import { testApp, testHome } from "../../../helpers.ts";
 
@@ -60,6 +61,20 @@ it("本人知道的把握达到场景门槛才略过推送，原题、说明和�
   const calls = fake({ first: 0.85 });
   expect(await ownerKnowsBackgroundNotification(app, n)).toBe(false);
   expect(calls).toEqual([request("first")]);
+});
+
+it("加的题能让某类通知一定不推，没有本人说过的话时也问；没加题时没有依据就不问", async () => {
+  run(app.db, "delete from lark_messages");
+  const ask = (extra: number) => setDecisionFetchForTests(async (_url, init) => Response.json({ answers: Object.fromEntries(
+    Object.keys(JSON.parse(String(init!.body)).questions).map(id => [id, { type: "noul", noul: id === "others" ? extra : 0.1 }])) }));
+  ask(0.95);
+  expect(await ownerKnowsBackgroundNotification(app, n)).toBe(false);
+  expect(all(app.db, "select id from decisions")).toEqual([]);
+  await saveDecisionPlan({ app, userId: "owner", spaces: null }, { task: "notify-known", scope: "global", reason: "别人负责的不用推",
+    add: [{ id: "others", instructions: "是不是在说别人负责的需求有了进展？", pick: "yes" }] }, "user");
+  expect(await ownerKnowsBackgroundNotification(app, n)).toBe(true);
+  ask(0.5);
+  expect(await ownerKnowsBackgroundNotification(app, n)).toBe(false);
 });
 
 it("拒答、请求失败和冷却继续抛给推送入口，未配置时直接放行", async () => {

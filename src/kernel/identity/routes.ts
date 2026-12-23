@@ -72,6 +72,7 @@ export const ROUTE_RULES: Record<string, RouteRule> = {
   "GET /api/ai/decision/records": "owner",
   "GET /api/ai/decision/records/:id": "owner",
   "GET /api/ai/decision/plans": "self",
+  "GET /api/ai/decision/plans/tasks": "self",
   "PUT /api/ai/decision/plans": "self",
   "POST /api/ai/decision/plans/replay": "self",
   "POST /api/ai/decision/plans/revert": "self",

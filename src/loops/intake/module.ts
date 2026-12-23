@@ -30,7 +30,7 @@ export const intakeModule: ModuleManifest = {
   label: "关注",
   description: "群聊关注、关注旁听、问题回查和回复经验；关闭不影响材料导入和指标",
   modelTasks: () => [
-    { id: "watch", label: "群关注预筛", lane: "P1", onNoJudge: "run" },
+    { id: "watch", label: "关注的群有新消息要不要看", lane: "P1", onNoJudge: "run" },
     { id: "listen-triage:listen-triage", label: "联合分诊", lane: "P1", onNoJudge: "run" },
     { id: "listen-coach:listen-coach", label: "关注复盘", lane: "P3" },
     { id: "meeting-answer", label: "会议答复判断", lane: "P1", onNoJudge: "run" },

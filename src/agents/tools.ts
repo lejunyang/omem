@@ -150,7 +150,7 @@ async function checkToolOperation(
 /** The confirmation shows exactly the canonical tool arguments that will be replayed. */
 export async function itemStepOperation(app: App, userId: string, spaceId: string, op: StepOperation): Promise<StepOperation> {
   const { loadRole } = await import("../kernel/agent/run/runner.ts");
-  const allowed = new Set(["lark_send", "lark_doc_create", "lark_doc_update", "lark_doc_move", "lark_doc_copy", "lark_write",
+  const allowed = new Set(["write_file", "lark_send", "lark_doc_create", "lark_doc_update", "lark_doc_move", "lark_doc_copy", "lark_write",
     ...(TOOL_GROUPS.find(g => g.id === "object-actions")?.tools ?? [])]);
   const tool = allowed.has(op.tool) && toolList().find(t => t.name === op.tool && t.write);
   if (!tool || !contextToolNames({ app, userId, spaceId, spaces: [spaceId], writable: [spaceId], runId: null, actor: "agent", tools: new Set(loadRole("assistant", app).tools) }).has(op.tool))
@@ -159,7 +159,7 @@ export async function itemStepOperation(app: App, userId: string, spaceId: strin
   if (op.tool === "lark_send" && (args.user_id || args.urgent || args.only_to || !args.chat_id || (args.mentions as string[] | undefined)?.includes("all")))
     throw new HttpError(400, "只能用机器人在事项关注的关联群回复，不私聊、不加急、不指定部分成员");
   if (op.tool === "lark_write" && args.approval_targets) throw new HttpError(400, "只确认这一个目标，不随操作申请其他文件的审批");
-  if (JSON.stringify(args).length > 7000) throw new HttpError(400, "操作参数太长，不能完整放在确认卡片里");
+  if (op.tool !== "write_file" && JSON.stringify(args).length > 7000) throw new HttpError(400, "操作参数太长，不能完整放在确认卡片里");
   return { tool: op.tool, args };
 }
 

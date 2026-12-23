@@ -4,13 +4,13 @@ import Icon from "../../../../ui/Icon.vue";
 import { MAIN_MAX, choiceLabel, type DraftQuestion } from "../../lib/decision-plan";
 
 /**
- * 多选一方案的主问题（有人找你的分诊）：问法是整份角色说明，默认收起；三种处理的名字和先后固定，只能改说明。
+ * 定结论的那道主问题：问法长的默认收起；几种结论的名字和先后固定，只能改说明。
  * 主问题不能停用，可以锁住（锁住后成员不能改）。改动直接写进草稿里的这道题（`q`）。
  */
 const props = defineProps<{
   q: DraftQuestion;
   task: string;
-  /** 从小到大更谨慎的选项 id（服务端的 `combine.order`）。 */
+  /** 几种结论的 id，从不管到要管（服务端的 `combine.order`）。 */
   order: string[];
   origin: string;
   edited: boolean;
@@ -52,14 +52,14 @@ function toggleEdit() {
       <textarea v-model="q.instructions" class="textarea" rows="10" :maxlength="MAIN_MAX" aria-label="主问题的问法" />
       <span class="small" :class="count > MAIN_MAX ? 'warn' : 'muted'">{{ count }} / {{ MAIN_MAX }}</span>
     </div>
-    <ol class="opts" aria-label="三种处理">
+    <ol class="opts" aria-label="几种结论">
       <li v-for="id in order" :key="id" class="opt">
-        <span class="opt-name small">{{ choiceLabel(task, id) }}</span>
+        <span class="opt-name small">{{ choiceLabel(task, id) }} <code v-if="q.instructions.includes(id)" class="muted" title="问法里用的代号">{{ id }}</code></span>
         <textarea v-if="editing && q.options" v-model="q.options[id]" class="textarea" rows="2" :aria-label="`「${choiceLabel(task, id)}」的说明`" />
         <span v-else class="small opt-text">{{ q.options?.[id] }}</span>
       </li>
     </ol>
-    <p class="small muted fixed">三种处理的名字和先后是固定的，只能改说明。</p>
+    <p v-if="editing" class="small muted fixed">几种结论的名字和先后是固定的，只能改说明。</p>
   </section>
 </template>
 
@@ -124,7 +124,7 @@ function toggleEdit() {
 }
 .opt {
   display: grid;
-  grid-template-columns: 6.5em minmax(0, 1fr);
+  grid-template-columns: 10em minmax(0, 1fr);
   gap: 8px;
   align-items: baseline;
   min-width: 0;

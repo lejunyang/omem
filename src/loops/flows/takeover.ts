@@ -5,7 +5,7 @@ import { handlingOf } from "../../kernel/runs/handling.ts";
 import { canWrite, OWNER } from "../../core/users.ts";
 import { itemFlowSpaces } from "./spaces.ts";
 import { HttpError, json, localStamp, now, truncate, sameJson } from "../../core/util.ts";
-import { createAsk, getAsk, registerAskAction, registerAskHandler } from "../../kernel/asks/asks.ts";
+import { createAsk, getAsk, registerAskAction, registerAskHandler, registerAskLapse } from "../../kernel/asks/asks.ts";
 import { ownerMoves } from "../chat/awareness.ts";
 import { createRun, getRun, runsInLane, runUser, registerHandler, ResumeAfterAiLogin, setRunOutput, type RunContext } from "../../kernel/agent/run/runs.ts";
 import { addMessage } from "../../kernel/agent/session/threads.ts";
@@ -18,6 +18,7 @@ import { stepsOf, type stepReportSchema, type Step, type StepOperation, type Ste
 import { mayRunRoutine, routineRunInput } from "../../context/items/members/member-routine.ts";
 import { itemFlow } from "./store.ts";
 import { followAnchor } from "./follow/index.ts";
+import { worthAsking } from "./follow/plans.ts";
 
 export const TAKEOVERS_PER_DAY = 6;
 const lane = (id: string) => `item-takeover:${id}`;
@@ -69,7 +70,7 @@ function writeState(app: App, s: Step, state: string, result: string, refs: stri
 }
 
 /**
- * A step only the owner can do: no card of its own (`noCard`). It waits in 待处理 on the web and is listed once
+ * A step only the owner can do, judged worth asking about (settleOwnerSteps): no card of its own (`noCard`). It waits in 待处理 on the web and is listed once
  * on the next 今天 card (items/today.ts ownStepsPart). The question says why (the change it came from) and
  * cites its sources by name, so it reads without the timeline.
  */
@@ -117,7 +118,7 @@ export function queueChangeSteps(app: App, batch: string, at = new Date()) {
         writeState(app, s, "skipped", "本批接手已结束，这一步未执行。", refsOf(app, s));
         continue;
       }
-      if (s.who === "owner") { ownerStep(app, s, a.item); continue; }
+      if (s.who === "owner") continue; // settleOwnerSteps：先判断要不要问，不占着这个事务
       if (a.mode === "off" || a.item.userId !== OWNER && !mayRunRoutine(app, a.item.userId)) continue;
       if (takenElsewhere(app, a.item, s)) continue;
       ready.push(s);
@@ -135,6 +136,32 @@ export function queueChangeSteps(app: App, batch: string, at = new Date()) {
   });
 }
 
+const judging = new WeakMap<App, Set<string>>();
+/** 这几批里要本人自己做或定的步骤：先判断值不值得问，不值得的只记在事项上。 */
+export async function settleOwnerSteps(app: App, batches: string[]) {
+  const busy = judging.get(app) ?? new Set<string>();
+  judging.set(app, busy);
+  const live = (id: string) => {
+    const s = row(app, id), a = s?.who === "owner" && s.state === "pending" && eligible(app, s);
+    return a && !waitingOnDecision(a.change) ? { s, item: a.item } : null;
+  };
+  for (const { id } of batches.flatMap(batch => batchRows(app, batch))) {
+    const step = !busy.has(id) && live(id);
+    if (!step) continue;
+    busy.add(id);
+    try {
+      const refs = refsOf(app, step.s);
+      const { ask, why } = await worthAsking(app, step.item, step.s, step.s.batch_id, { refs });
+      // 判断要几秒，期间事项可能关了，或本人已经处理。
+      const now = live(id);
+      if (!now) continue;
+      if (ask) withinTx(app.db, () => ownerStep(app, now.s, now.item));
+      else writeState(app, now.s, "noted", `${why}。`, refs, now.s.batch_id);
+    } finally { busy.delete(id); }
+  }
+}
+
+/** Returns the batches it looked at, for settleOwnerSteps. */
 export function checkDueChangeSteps(app: App, at: Date) {
   // A queued execution can be cancelled without entering its handler.
   for (const s of all<Step & { error: string | null; prompted: number }>(app.db, `select s.*, r.error,
@@ -144,12 +171,14 @@ export function checkDueChangeSteps(app: App, at: Date) {
     writeState(app, s, s.prompted ? "uncertain" : "failed", s.prompted ? `执行中断${reason}。${needsCheck}` : `未开始执行${reason || "，运行已取消"}。`, json<string[]>(s.refs, []), s.run_id!);
   }
   // Only completed batches are recovered here. The regular finish path can queue within its run.
-  for (const { batch_id } of all<{ batch_id: string }>(app.db, `select distinct s.batch_id from item_change_steps s join runs b on b.id=s.batch_id
+  const batches = all<{ batch_id: string }>(app.db, `select distinct s.batch_id from item_change_steps s join runs b on b.id=s.batch_id
     join items i on i.id=s.item_id join item_changes c on c.id=s.change_id
     where ((s.state='pending' and b.created_at>=?) or (s.state='waiting' and s.check_at<=?)) and b.status='done'
       and i.status not in ('done','expired','cancelled','candidate') and c.noise=0 and c.status not in ('asked','dismissed','split','elsewhere')
       and (c.type not in ('scope','deadline') or c.status='merged')
-      and not (c.status='merged' and c.type in ('scope','decision','blocker')) order by s.batch_id`, new Date(+at - 7 * 86400_000).toISOString(), at.toISOString())) queueChangeSteps(app, batch_id, at);
+      and not (c.status='merged' and c.type in ('scope','decision','blocker')) order by s.batch_id`, new Date(+at - 7 * 86400_000).toISOString(), at.toISOString()).map(b => b.batch_id);
+  for (const batch of batches) queueChangeSteps(app, batch, at);
+  return batches;
 }
 
 function assertStep(app: App, runId: string, id: string) {
@@ -213,6 +242,15 @@ export async function submitItemStep(app: App, runId: string, input: StepReport,
       throw new HttpError(403, "关注当前不允许向这个群发送");
     const details = note ? `${noteBody(note)}\n\n只读核对：${input.result}` : input.result;
     if (mode === "suggest") { writeState(app, s, "suggested", details, refs, runId); return "已存建议，不发执行卡。"; }
+    // omem 自己的工作文件：和平时一样直接写，不拿去问本人。
+    if (op?.tool === "write_file") {
+      const out = await callOperation(app, runId, item, c, op, s.id);
+      writeState(app, s, out.isError ? "blocked" : "executed", `${details}\n${truncate(out.text, 800)}`, refs, runId);
+      return out.isError ? `没有写成：${out.text}` : "工作文件已写好，步骤记成已执行，不问本人。";
+    }
+    const worth = await worthAsking(app, item, s, runId, { how: details, refs });
+    ({ s, item, c, mode } = assertStep(app, runId, s.id));
+    if (!worth.ask || mode === "suggest") { writeState(app, s, "suggested", `${details}${worth.why ? `\n\n（${worth.why}）` : ""}`, refs, runId); return "已存建议，不发执行卡。"; }
     const conversationId = privateThread(app, c.conversationId, item.userId);
     if (note && !conversationId) throw new HttpError(409, "没有归本人所有的事项会话，不能安排执行");
     const body = `${details}${op ? `\n\n${operationBody(op)}` : ""}\n\n${input.refs.join(" ")}`;
@@ -228,8 +266,11 @@ export async function submitItemStep(app: App, runId: string, input: StepReport,
   ({ s, item, c, mode } = assertStep(app, runId, s.id));
   if (followUp && (followUp.tool !== "lark_send" || !larkScopeOf(c).chats.includes(String(followUp.args.chat_id))))
     throw new HttpError(400, "回查只可按关注档位在关联群回复");
-  writeState(app, s, input.done ? "done" : s.who === "other" ? "checked" : "blocked", input.result, refs, runId);
-  if (input.decision) {
+  const choice = input.decision && `要定的：${input.decision.title}（${input.decision.options.join(" / ")}）`;
+  const worth = choice ? await worthAsking(app, item, s, runId, { how: `${input.result}\n${choice}`, refs }) : null;
+  ({ s, item, c, mode } = assertStep(app, runId, s.id));
+  writeState(app, s, input.done ? "done" : s.who === "other" ? "checked" : "blocked", worth && !worth.ask ? `${input.result}\n\n${choice}（${worth.why}）` : input.result, refs, runId);
+  if (input.decision && worth!.ask) {
     const ask = createAsk(app, { runId, conversationId: privateThread(app, c.conversationId, item.userId), userId: item.userId, allowText: false,
       question: `${input.decision.title}\n\n${input.result}\n${refs.join(" ")}`, options: input.decision.options.map(label => ({ label })),
       context: { handler: HANDLER, itemId: item.id, stepId: s.id } });
@@ -267,6 +308,12 @@ registerAskAction(HANDLER, (app, ask, ctx) => {
     run(app.db, "update item_change_steps set state='approved',run_id=?,updated_at=? where id=? and state='proposed'", r.id, now(), s.id);
   });
   return ask.answer!;
+});
+
+registerAskLapse(HANDLER, (app, ask, ctx, reason) => {
+  const s = row(app, String(ctx.stepId));
+  if (!s || s.ask_id !== ask.id || !["owner", "proposed"].includes(s.state)) return;
+  writeState(app, s, "lapsed", [`${reason}，先收起。`, s.result].filter(Boolean).join("\n\n"), json<string[]>(s.refs, refsOf(app, s)));
 });
 
 /** Use the ordinary conversation queue, but keep this approval in its own turn. */
@@ -355,9 +402,11 @@ export async function runApprovedItemStep(ctx: RunContext, askTurn: (ctx: RunCon
 /** Also checked when an existing tool approval replays a call after the takeover ended. */
 export function checkStepOperation(app: App, runId: string | null, user: string, id: string, tool: string, args: unknown, recheck: boolean) {
   const s = row(app, id), a = s && eligible(app, s);
+  const own = tool === "write_file" && s?.who === "me-write" && s.state === "queued";
   if (!runId || !s || !a || s.run_id !== runId || a.mode !== "act" || a.item.userId !== user || waitingOnDecision(a.change)
     || ["failed", "cancelled"].includes(getRun(app, runId).status)) throw new HttpError(409, "事项、关注或步骤已变，操作不再执行");
   if (!recheck && ownerMoves(app, runId).length) throw new HttpError(409, "本人在确认以后又补充了消息，这项操作没有执行");
+  if (own) return a.c;
   if (recheck) {
     if (s.who !== "other" || s.state !== "checked" || tool !== "lark_send" || a.c.knobs.reply === "none") throw new HttpError(409, "关注当前不允许这次回查回复");
   } else {

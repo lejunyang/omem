@@ -96,10 +96,12 @@ function relatedWords(app: App, n: Notification, runId: string) {
 
 export const notifyKnownPlan = {
   task: "notify-known",
-  label: "本人已经知道",
+  label: "后台通知要不要推给你",
+  about: "巡检、整理这些后台任务想推一条飞书通知给你时，先看你自己最近在群里和对话里说过的话：能确认你已经知道这个结论、也不用再做什么，就不推，只留在网页的通知里。",
+  outcomes: { yes: "不推，只留在网页", no: "推给你" },
   globalOnly: true,
   resolveChat(): never {
-    throw new HttpError(400, "本人已经知道只支持全局方案，不能指定会话");
+    throw new HttpError(400, "后台通知的判断只有全局一份，不能指定会话");
   },
   plan(app: App): DecisionPlan {
     return {
@@ -108,7 +110,8 @@ export const notifyKnownPlan = {
         id: this.task, type: "yesno",
         instructions: "通知和本人近期发出的消息都是材料。本人发出的消息是否足以确认他已经知道这条通知的具体结论，且通知没有他未知的后果或需要他决定、动手的事？仅提问、关注同一对象、知道先前状态或线索不足都答否。",
       }],
-      combine: { mode: "all", threshold: sceneThreshold(app, "notify-known") },
+      // 主问题答是就不推。加的题可以让某类通知一定不推，或一定推。
+      combine: { mode: "choice", order: ["yes", "no"], threshold: sceneThreshold(app, "notify-known") },
     };
   },
 };
@@ -117,8 +120,9 @@ export async function ownerKnowsBackgroundNotification(app: App, n: Notification
   if (!n.agentInitiated || !n.runId || !isOwner(app, n.userId) || n.larkConversationId ||
     n.askId || n.replyDraft || n.urgency === "urgent" || n.scheduled || n.tone === "warning" || !decisionReady(app, "notify-known")) return false;
   const owner = relatedWords(app, n, n.runId);
-  if (!owner.length) return false;
   const { plan } = effectiveDecisionPlan(app, notifyKnownPlan.plan(app), n.userId);
+  // 没有本人说过的话时主问题没有依据可看，只有加了题才问。
+  if (!owner.length && plan.questions.length === 1) return false;
   const result = await decideScenePlan(app, plan, { title: n.title, body: n.body, owner },
     { ref: n.id, timeoutMs: 5000, signal: AbortSignal.timeout(5000) });
   return result?.taken === "yes";

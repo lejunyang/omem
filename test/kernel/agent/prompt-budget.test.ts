@@ -27,7 +27,8 @@ supervisor: ["supervise", 5703, 5650, 2612, 2559],
   // 实测 2026-12-02：输入分整理结果和原始行两节、整理说错了先读材料再修订之后。
   // 实测 2026-12-03：item-keeper 并进来以后（共同的“怎么读材料”、对着本人和团队在做的事判断），item-follow 场景。
   // 实测 2026-12-07：同一个群的几件事项合在一轮跟进（“也跟着……的其他事项”一句）之后。
-"item-follow": ["item-follow", 4630, 6667, 2228, 4153],
+  // 实测 2026-12-24：加了“本人在写的文档、他自己会安排的事不交步骤”一条之后。
+"item-follow": ["item-follow", 4630, 6765, 2228, 4273],
   // 实测：加上三种下一步的分法，以及本人自己做的阶段由对账认结果之后。
 "flow-reconcile": ["flow-reconcile", 6349, 6296, 3669, 3616],
   // Mid-round branch sync: the assistant passes `sync` and waits on the round, the coder calls sync_branch.
@@ -48,7 +49,8 @@ supervisor: ["supervise", 5703, 5650, 2612, 2559],
   // 实测 2026-12-04：加了“发现缺的或过时的就提名”（nominate_distill 进了主助手）之后。
   // 实测 2026-12-07：流程阶段交给指定的人（`by` / `gate: { person }`、ask_member_progress 不写人、“交给你的那一段”）之后。
   // 实测 2026-12-23：加了“受理需求”一句（怎么受理在 propose_request 的工具说明里）之后，MCP 对话为 22179。
-"assistant": ["agent", 22179, 20643, 1732, 1581],
+  // 实测 2026-12-24：接手一节写明工作文件直接写、值不值得问由宿主判断，加了用户说“别再问”时怎么加题之后。
+"assistant": ["agent", 22314, 20763, 1732, 1581],
 // 实测 2026-12-19：researcher、dreamer 和 distiller 增加 nominate_distill，带上共同的提名说明。
 "researcher": ["agent", 9646, 9593, 1902, 1849],
   // 实测 2026-11-29：新页面放进目录、参照知识库层级的一条之后。

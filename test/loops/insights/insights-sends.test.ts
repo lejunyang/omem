@@ -94,11 +94,11 @@ it("巡检按本地日期分开数预查、间隔和多看，只有跳过记录�
   recordModelSend(app, { ...decision, task: "heartbeat", at: second }, "ok");
   const [first] = insights(app, "owner", { ...period, to: period.from }, onlySends).sections;
   expect(first.empty).toBeUndefined();
-  expect(first.metrics.map(m => [m.label, m.value])).toEqual([["巡检预查直接跳过的轮次", 2]]);
+  expect(first.metrics.map(m => [m.label, m.value])).toEqual([["判断后直接跳过的轮次", 2]]);
   const [both] = insights(app, "owner", period, onlySends).sections;
   expect(both.metrics.map(m => [m.label, m.value])).toEqual([
     ["发出的请求", 1], ["被拒绝", 0], ["失败", 0],
-    ["巡检预查直接跳过的轮次", 2], ["因为间隔没到而推后的轮次", 1], ["起了 Agent 但没有要说的轮次", 1],
+    ["判断后直接跳过的轮次", 2], ["因为间隔没到而推后的轮次", 1], ["起了 Agent 但没有要说的轮次", 1],
   ]);
 });
 

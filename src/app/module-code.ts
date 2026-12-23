@@ -17,6 +17,9 @@ import { docHomingPlanSource } from "../context/sources/intake/doc-homing.ts";
 import { heartbeatPlan } from "../loops/supervise/heartbeat-plan.ts";
 import { notifyKnownPlan } from "../kernel/asks/owner-notification-knowledge.ts";
 import { triagePlan } from "../loops/mentions/triage.ts";
+import { itemPlan } from "../context/items/work/auto.ts";
+import { followPlan, stepAskPlan } from "../loops/flows/follow/plans.ts";
+import { meetingPlan } from "../loops/improve/meeting-outcomes.ts";
 import { groupUserCount } from "../context/sources/intake/chat-copies.ts";
 import { chatPeople } from "../context/sources/run-context.ts";
 import "../loops/flows/ports/item-heartbeat.ts";
@@ -117,13 +120,19 @@ extend("sources", "materialIntake", { bringIn, bringInNow, bringLine, dropFile, 
 extend("sources", "groupUserCount", groupUserCount);
 extend("sources", "chatPeople", chatPeople);
 extend("sources", "decisionPlan", {
-  task: ingestPlan.task, plan: () => ingestPlan, proposer: "ingest", label: "精读轻判", chatIds: ingestChatIds, resolveChat: resolvePlanChat,
+  task: ingestPlan.task, plan: () => ingestPlan, proposer: "ingest", label: "群里的新消息要不要细读", chatIds: ingestChatIds, resolveChat: resolvePlanChat,
+  about: "群消息攒成一批后，先答几道题，再定要不要让模型从头细读、记事实和待办。都答不是的那批只存着，照样能搜到。",
+  outcomes: { no: "不细读，只存着", yes: "细读" },
 });
 // 普通巡检和材料一起常驻，关闭简报与长任务后仍会运行。
 extend("sources", "decisionPlan", { ...heartbeatPlan, resolveChat: resolvePlanChat });
 extend("asks", "decisionPlan", notifyKnownPlan);
 extend("sources", "decisionPlan", docHomingPlanSource);
 extend("mentions", "decisionPlan", { ...triagePlan, resolveChat: resolvePlanChat });
+extend("items", "decisionPlan", itemPlan);
+extend("flows", "decisionPlan", followPlan);
+extend("flows", "decisionPlan", stepAskPlan);
+extend("improve", "decisionPlan", meetingPlan);
 
 // The wiki module (src/context/wiki/module.ts): its tools in the order the core had them, and its three proposal kinds.
 registerPageReadTools();

@@ -67,7 +67,7 @@ it("旧做法八题分诊后另问两题，共用阶梯合问，按加题上调�
   const ids = ["handler", "progress", "time", "delivery", "sign", "review", "meeting"];
   await saveDecisionPlan({ app, userId: "owner", spaces: null }, {
     task: "triage", scope: "global", reason: "核对交付情况",
-    add: ids.map(id => ({ id, instructions: "涉及项目 A 的交付吗？", atLeast: "handle" })),
+    add: ids.map(id => ({ id, instructions: "涉及项目 A 的交付吗？", pick: "handle" })),
   }, "user");
   const calls = requests("ignore", 0.9);
   const expected = { action: "handle", handler: "demo", canProgress: true };

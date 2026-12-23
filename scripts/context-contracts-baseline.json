@@ -119,7 +119,7 @@
     "implementation | item-follow | write | asks | src/loops/flows/follow/index.ts | - | 封装 write src/kernel/asks/asks.ts:answerAsk": 1,
     "implementation | item-follow | write | asks | src/loops/flows/follow/index.ts | - | 封装 write src/kernel/asks/asks.ts:cancelAsk": 1,
     "implementation | item-follow | write | asks | src/loops/flows/follow/index.ts | - | 封装 write src/kernel/asks/asks.ts:createAsk": 1,
-    "implementation | item-follow | write | asks | src/loops/flows/follow/index.ts | - | 封装 write src/kernel/asks/decision-log.ts:decideScene": 1,
+    "implementation | item-follow | write | asks | src/loops/flows/follow/index.ts | - | 封装 write src/kernel/asks/decision-plan.ts:decideScenePlan": 1,
     "implementation | item-takeover | read | asks | src/loops/flows/takeover.ts | - | SQL read asks": 3,
     "implementation | item-takeover | read | asks | src/loops/flows/takeover.ts | - | 封装 read src/kernel/asks/asks.ts:createAsk": 3,
     "implementation | item-takeover | read | asks | src/loops/flows/takeover.ts | - | 封装 read src/kernel/asks/asks.ts:getAsk": 1,

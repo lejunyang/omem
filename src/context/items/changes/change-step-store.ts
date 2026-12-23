@@ -35,7 +35,7 @@ export const stepReportSchema = z.object({
   step_id: z.string(), result: z.string().trim().min(1).max(3000), refs: z.array(z.string()).max(16),
   done: z.boolean().optional().describe("达到完成条件才为 true；查不到或仍等别人就填 false"),
   decision: z.object({ title: z.string().trim().min(1).max(200), options: z.array(z.string().trim().min(1).max(40)).min(2).max(6) }).optional(),
-  operation: operationSchema.optional().describe("一条可重放的外部写入工具及完整参数"),
+  operation: operationSchema.optional().describe("一条可重放的写入工具及完整参数；改 omem 自己的工作文件用 write_file，交了就写，不问本人"),
   operation_note: operationNoteSchema.optional().describe("没有可重放的工具时写操作说明；result 和 refs 填只读核对的结论和依据。不能和 operation 同填"),
   execution_status: z.enum(["executed", "failed", "uncertain"]).optional().describe("仅用于本人批准操作说明后的执行轮：已核对执行结果 / 明确未完成 / 可能已执行但无法核对；result 写结果或原因"),
 });
@@ -49,7 +49,7 @@ export type Step = {
 const STEP_LABEL: Record<string, string> = {
   flow: "交给流程", pending: "待接手", waiting: "等别人", queued: "已接手", owner: "等本人", proposed: "等确认执行", approved: "已同意执行",
   done: "已处理", checked: "已回查，仍在等", declined: "不执行", suggested: "仅建议", blocked: "未完成", submitted: "已调用，见结果", skipped: "未接手",
-  executed: "已执行", failed: "执行失败", uncertain: "不确定，需要核对",
+  noted: "只记着，没来问", lapsed: "没等到回答，收起了", executed: "已执行", failed: "执行失败", uncertain: "不确定，需要核对",
 };
 export function stepsOf(app: App, changeId: string) {
   return all<Step>(app.db, "select * from item_change_steps where change_id=? order by id", changeId);

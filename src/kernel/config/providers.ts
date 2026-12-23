@@ -131,6 +131,8 @@ export const providersFields = {
           triage: z.number().min(0.5).max(0.99).default(DECISION_SCENES.triage.default),
           progress: z.number().min(0.5).max(0.99).default(DECISION_SCENES.progress.default),
           item: z.number().min(0.5).max(0.99).default(DECISION_SCENES.item.default),
+          "step-ask": z.number().min(0.5).max(0.99).default(DECISION_SCENES["step-ask"].default),
+          "meeting-outcomes": z.number().min(0.5).max(0.99).default(DECISION_SCENES["meeting-outcomes"].default),
           firstlook: z.number().min(0.5).max(0.99).default(DECISION_SCENES.firstlook.default),
           "notify-known": z.number().min(0.5).max(0.99).default(DECISION_SCENES["notify-known"].default),
           "request-tier": z.number().min(0.5).max(0.99).default(DECISION_SCENES["request-tier"].default),

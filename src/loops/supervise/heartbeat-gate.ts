@@ -322,7 +322,7 @@ export async function heartbeatGate(app: App, watching: Item[], fresh: Fresh[], 
   if (app.config.heartbeat.gate === "off") return { look: true, why: "" };
   const results = ingestResults(app, userId, fresh);
   if (!related && fresh.every(s => results.get(s.id) === "") && !watchedChat(app, userId, fresh)) {
-    return { look: false, defer: "precheck", why: "巡检预查：精读已读完，没留下记忆、事项更新或提醒，这批材料留到补看" };
+    return { look: false, defer: "precheck", why: "精读已读完，没留下记忆、事项更新或提醒，这批材料留到补看" };
   }
   if (fresh.length > MAX_FRESH) return { look: true, why: `新材料 ${fresh.length} 份，超过预筛能看的 ${MAX_FRESH} 份，直接交给助手` };
   const preview = fresh.map(s => ({ ...s, ingest: results.get(s.id) }));
@@ -354,7 +354,7 @@ async function judgeGroup(app: App, userId: string, watching: Item[], fresh: Pre
     const { match, decision } = await evaluateDecisionPlan(app, plan, material, { signal, ref, sources, modelTask });
     if (!decision) return { verdict: "unknown", why: "" };
     if (plan.questions.length > 1 || plan.questions[0].id !== plan.scene!.questionId || plan.combine.mode !== "any")
-      return { verdict: match ? "look" : "defer", why: `预筛：按巡检预查方案的 ${plan.questions.length} 道题判断，${match ? "要看" : "不用看"}` };
+      return { verdict: match ? "look" : "defer", why: `预筛：按判断方案的 ${plan.questions.length} 道题判断，${match ? "要看" : "不用看"}` };
     const said = describeScene(decision, { yes: "要看", no: "不用看" });
     return match ? { verdict: "look", why: `预筛：${said}` } : { verdict: "defer", why: `预筛：新材料和关注、等待的事项无关（${said}）` };
   } catch (e) {

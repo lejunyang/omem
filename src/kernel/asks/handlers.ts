@@ -31,6 +31,12 @@ export const askActions = new Map<string, (app: App, ask: Ask, context: Record<s
 export function registerAskAction(name: string, action: (app: App, ask: Ask, context: Record<string, unknown>) => string) {
   askActions.set(name, action);
 }
+/** 卡片没等到回答就收起时，发卡的模块跟着更新自己那条记录。 */
+type AskLapse = (app: App, ask: Ask, context: Record<string, unknown>, reason: string) => void;
+export const askLapses = new Map<string, AskLapse>();
+export function registerAskLapse(name: string, lapse: AskLapse) {
+  askLapses.set(name, lapse);
+}
 export const isImmediateAsk = (ask: Ask) => !!ask.handler && askActions.has(ask.handler);
 export function registerAskHandler(name: string, handle: AskHandler, guard?: AskGuard, scope?: AnswerScope, commit?: AnswerCommit, prepare?: AnswerPrepare) {
   askHandlers.set(name, { handle, guard, scope, commit, prepare });

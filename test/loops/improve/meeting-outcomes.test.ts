@@ -1,6 +1,8 @@
 import "../../../src/app/module-list.ts";
 import { syncModules } from "../../../src/kernel/modules/host.ts";
 import { rmSync } from "node:fs";
+import { setKey } from "../../../src/kernel/agent/ai/ai-keys.ts";
+import { setDecisionFetchForTests } from "../../../src/kernel/asks/decision.ts";
 import { afterEach, describe, expect, it } from "vitest";
 import type { App } from "../../../src/core/app.ts";
 import { all, one, run } from "../../../src/core/db.ts";
@@ -19,6 +21,7 @@ import { testApp } from "../../helpers.ts";
 
 const apps: App[] = [];
 afterEach(() => {
+  setDecisionFetchForTests(null);
   for (const app of apps.splice(0)) { app.events.emit("close"); app.db.close(); rmSync(app.home, { force: true, recursive: true }); }
 });
 
@@ -40,6 +43,17 @@ async function setup() {
     open_questions: [{ what: "部分发货要不要拆单退", refs: [src(4)] }],
   });
   return { app, line, record, summaryRun, ctx, src, outcomes };
+}
+function judge(app: App, choice: string | null, p: number) {
+  app.config.ai.providers = [{ id: "demo", kind: "typesafe" }] as never;
+  Object.assign(app.config.ai.decision, { provider: "demo", model: "first" });
+  setKey(app.home, "demo", "test-key");
+  const calls: { state: Record<string, string> }[] = [];
+  setDecisionFetchForTests(async (_url, init) => {
+    calls.push(JSON.parse(String(init!.body)));
+    return choice ? Response.json({ answers: { q: { type: "choice", choice, probabilities: { [choice]: p } } } }) : Response.json({}, { status: 500 });
+  });
+  return calls;
 }
 const changes = (app: App, itemId: string) => all<{ type: string; summary: string; due: string | null; origin: string; refs: string }>(app.db, "select type, summary, due, origin, refs from item_changes where item_id = ? order by type", itemId);
 
@@ -103,18 +117,29 @@ describe("会议结束后，把决定结构化地写到关联的事项", () => {
     expect(changes(t.app, t.line.id)).toHaveLength(3);
   });
 
-  it("没有确认关联的只出候选，本人同意后才记，会议记录也挂到那件事上", async () => {
+  it.each([["record", 0.9, 3], ["record", 0.5, 0], ["skip", 0.9, 0], [null, 0, 0]] as const)("没确认关联的由决策模型定记不记，都不问本人（%s %s）", async (choice, p, count) => {
     const t = await setup();
     const other = upsertItem(t.app, undefined, { title: "退款接口文档：运费跟着商品一起退，周三前发出来" }, "user");
+    const calls = judge(t.app, choice, p);
     const r = await callTool(t.ctx(t.summaryRun().id), "meeting_outcomes", t.outcomes(other.id));
-    expect(r.text).toContain("先问本人");
+    expect(r.isError, r.text).toBe(false);
+    expect(changes(t.app, other.id)).toHaveLength(count);
+    expect(calls[0].state).toMatchObject({ 会议: "退款评审会", 关联的依据: expect.stringContaining("看着像"), 会上的结果: expect.stringContaining("小李：发接口文档") });
+    expect(listAsks(t.app, { status: "pending" })).toHaveLength(0);
+  });
+
+  it("已确认关联的，只有判断说不是这件事才不记；没配决策模型时照记，没确认的不记", async () => {
+    for (const [choice, p, count] of [["skip", 0.9, 0], ["record", 0.5, 3], [null, 0, 3]] as const) {
+      const t = await setup();
+      judge(t.app, choice, p);
+      await callTool(t.ctx(t.summaryRun().id), "meeting_outcomes", t.outcomes(t.line.id));
+      expect(changes(t.app, t.line.id), String(choice)).toHaveLength(count);
+    }
+    const t = await setup();
+    const other = upsertItem(t.app, undefined, { title: "退款接口文档：运费跟着商品一起退，周三前发出来" }, "user");
+    expect((await callTool(t.ctx(t.summaryRun().id), "meeting_outcomes", t.outcomes(other.id))).text).toContain("留在会议纪要里");
     expect(changes(t.app, other.id)).toHaveLength(0);
-    const ask = listAsks(t.app, { status: "pending" }).find((a) => a.handler === "meeting-outcomes")!;
-    expect(ask.options.map((o) => o.label)).toEqual(["有关，记进去", "不用"]);
-    await answerAsk(t.app, ask.id, { choice: 0, by: "owner" });
-    expect(changes(t.app, other.id)).toHaveLength(3);
-    expect(one(t.app.db, "select 1 from item_materials where item_id = ? and kind = 'source' and ref = ?", other.id, t.record.id)).toBeTruthy();
-    expect(meetingLinks(t.app, "m_demo", "owner").confirmed.map((c) => c.item.id)).toContain(other.id);
+    expect(listAsks(t.app, { status: "pending" })).toHaveLength(0);
   });
 
   it("任务没列出的事项不交，也不问本人", async () => {
@@ -126,16 +151,19 @@ describe("会议结束后，把决定结构化地写到关联的事项", () => {
     expect(listAsks(t.app, { status: "pending" }).filter((a) => a.handler === "meeting-outcomes")).toHaveLength(0);
   });
 
-  it("本人说“不用”记到那件事，同一场会再交也不再问", async () => {
+  it("改成不问之前发出去的卡仍能回答：同意就记并挂上会议记录，说不用以后也不记", async () => {
     const t = await setup();
     const other = upsertItem(t.app, undefined, { title: "退款接口文档：运费跟着商品一起退，周三前发出来" }, "user");
-    await callTool(t.ctx(t.summaryRun().id), "meeting_outcomes", t.outcomes(other.id));
-    const ask = listAsks(t.app, { status: "pending" }).find((a) => a.handler === "meeting-outcomes")!;
-    await answerAsk(t.app, ask.id, { choice: 1, by: "owner" });
-    const again = await callTool(t.ctx(t.summaryRun().id), "meeting_outcomes", t.outcomes(other.id));
-    expect(again.text).toContain("不再问");
-    expect(listAsks(t.app, { status: "pending" }).filter((a) => a.handler === "meeting-outcomes")).toHaveLength(0);
+    const card = () => createAsk(t.app, { runId: t.summaryRun().id, userId: "owner", allowText: false, question: "记进去吗？", options: [{ label: "有关，记进去" }, { label: "不用" }],
+      context: { handler: "meeting-outcomes", meetingId: "m_demo", itemId: other.id, outcomes: t.outcomes(other.id), choice: { kind: "meeting-item", target: `m_demo>${other.id}` } } });
+    await answerAsk(t.app, card().id, { choice: 1, by: "owner" });
+    judge(t.app, "record", 0.9);
+    expect((await callTool(t.ctx(t.summaryRun().id), "meeting_outcomes", t.outcomes(other.id))).text).toContain("不记到它上面");
     expect(changes(t.app, other.id)).toHaveLength(0);
+    await answerAsk(t.app, card().id, { choice: 0, by: "owner" });
+    expect(changes(t.app, other.id)).toHaveLength(3);
+    expect(one(t.app.db, "select 1 from item_materials where item_id = ? and kind = 'source' and ref = ?", other.id, t.record.id)).toBeTruthy();
+    expect(meetingLinks(t.app, "m_demo", "owner").confirmed.map((c) => c.item.id)).toContain(other.id);
   });
 
   it("别的空间的事项写不进去；引用要是这场会的记录；会中旁听不交", async () => {

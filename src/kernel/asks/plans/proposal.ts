@@ -24,11 +24,11 @@ export const decisionPlanProposalKind: ProposalKind = {
   async create(app, input, caller) {
     const { task, scope, chat, reason, ...patch } = input as typeof proposePlan._output;
     const { proposer, label, handling } = planSource(task);
-    if (!proposer) throw new HttpError(403, `${label}只能由本人修改`);
+    if (!proposer) throw new HttpError(403, `「${label}」只能由本人改`);
     const row = one<{ id: string; space_id: string; input: string }>(app.db,
       "select id,space_id,input from runs where id=? and kind=? and user_id=?", caller.runId, handling ? "agent" : proposer, caller.userId);
     const currentChat = row && handling?.chat(row.input);
-    if (!row || (handling && !currentChat)) throw new HttpError(403, `只有执行${label}的运行可以提议改这份方案`);
+    if (!row || (handling && !currentChat)) throw new HttpError(403, `只有执行「${label}」的运行可以提议改它`);
     if (scope === "chat" && (!chat || (handling ? chat !== currentChat : !batchChats(app, task, row.input, row.id).includes(chat))))
       throw new HttpError(403, "只能提议改这批正在读的会话");
     const change = { task, scope, scope_id: scope === "chat" ? chat! : "", patch, reason };
@@ -40,7 +40,7 @@ export const decisionPlanProposalKind: ProposalKind = {
     return {
       ref: { kind, id: newId("p") }, to: { level: "library" },
       from: home?.level === "personal" ? { ...home, spaceId: row.space_id } : { level: "space", spaceId: row.space_id },
-      title: `修改${change.scope_id || "全局"}的${label}方案`, change: { ...change, replay },
+      title: `改「${label}」的判断（${change.scope_id || "全局"}）`, change: { ...change, replay },
       origin: { type: "agent", ...caller }, evidence: { refs: [] }, state: "pending", nativeState: "pending",
       version: "", decision: null, decided: null, expiresAt: null, undoUntil: null, resultRefs: [], createdAt: now(),
     };

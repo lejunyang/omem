@@ -38,7 +38,7 @@ export const larkModule: ModuleManifest = {
     { id: "gatekeeper", label: "访客把关", lane: "P0", onNoJudge: "run" },
     { id: "lark-guest-trial:guest", label: "访客试答", lane: "P2" },
     { id: "lark-command", label: "私聊指令", lane: "P0" },
-    { id: "meeting", label: "会议旁听预筛", lane: "P1", onNoJudge: "run" },
+    { id: "meeting", label: "会上这一段要不要听", lane: "P1", onNoJudge: "run" },
     { id: "curate:curator", label: "筛选关注群", lane: "P3" },
     { id: "kb-scout:kb-scout", label: "知识库筛选", lane: "P3" },
   ],

@@ -871,7 +871,7 @@ HOME 下有挂载点（2026-12-14，`test/kernel/agent/sandbox/sandbox-home.test
 - 一个本人旁观的群里有人发了系统通知（“环境三天后回收”）：整理新材料的运行要么不建，要么建成“助手先跟着”的事项（原来叫候选）；它不出现在事项页的四栏里，到了提醒时间也不推送。运行记录里 `upsert_item` 带了 `why` 和 `follow`，没带的那次被退回了。
 - 本人在群里说“好，周五前我看完回你”：整理建的事项直接打开，`why` 引用了本人那一行。
 - 助手先跟着的事项不上清点卡，也不在“今天”里逐条问“要不要跟”；带 `my_step` 的在“今天”的“要你定的”里问一次（见 item-auto-02）。事项页顶部“助手先跟着的”一节每件写着“要跟的：…”，仍有“留下 / 不要”：点留下，它进了对应的栏，提醒时间还在；点不要，它变成取消。7 天没有本人动作、也没有带来源的新进展的自动放下（见 item-auto-03），第二天“今天”最后一行的“我收掉了……”（关掉“今天”时是事项清点卡）不把它当作“已过期”报。
-- 设置 → 后端与模型 → 决策 的门槛列表里有“自动建事项”，报告里有它的记录条数。
+- 设置 → 后端与模型 → 决策 的门槛列表里有“要不要替你建事项”，报告里有它的记录条数。
 - 做过几次留下和不要之后，下一次整理新材料、巡检、简报、有人找你的运行任务里有“本人最近对你自动建的事项的取舍”，列着刚才那几件；有人找你的“本人以往怎么回”里没有这些事项。
 - 没配决策模型时：理由里引用了本人原话（群里本人那一行或本人发给助手的消息）或写了某个「关注」的名字的直接建，其余的都是助手先跟着。
 - 自动验证：`test/context/items/item-gate.test.ts`（本人这一轮不受影响、没有理由被拒、决策模型把握不够时助手先跟着且不提醒不问、说不清是谁的事时不建、旧清点卡上的按钮和事项页的留下 / 不要、每次取舍成为案例、同名的不重复建、整理任务里的取舍块）。上面几条都还没在真机上走过。
@@ -1776,6 +1776,10 @@ git diff --check
 | takeover-04 | 用假 ACP 申请运行查询命令和被规则禁止的写命令，再调用写回工具 | 查询放行、写命令被拦；走现有 ACP / MCP 路径，只读调查不提供外部写入工具 | 同上 |
 | takeover-05 | 无可重放工具时交操作说明，分别点“执行”“不执行”，并用 `suggest` 再交一次 | 卡片有具体动作、对象、依据和预期结果；同意后在事项会话开普通助手轮，命令另行审批，结果写回步骤；拒绝不起轮，`suggest` 不出卡 | 同上 |
 | takeover-06 | 执行轮已发给助手后中断，随后批准已无人等待的命令审批并接手新变化 | 标为“不确定，需要核对”，不自动重做；迟到的审批不另起执行轮，接手提示先按原操作和对象只读核对，确认后写回步骤 | 同上 |
+| takeover-07 | 用假决策模型让 `step-ask` 分别答“问”（把握够、不够）、“只记着”和报错；再加题“是不是在问要不要改本人的汇报文档”，答是就只记着 | 只有把握够的“问”发卡；其余步骤显示“只记着，没来问”，外部操作存成建议；加的题能压下也能提上来 | `test/loops/flows/step-ask.test.ts` |
+| takeover-08 | 接手轮交 `write_file`；再把关注设成 `suggest` 交一次 | 直接写好、不发卡；`suggest` 只存成建议 | 同上 |
+| takeover-09 | 事项上的提问卡放 3 天不理，再来一条同类变化 | 卡变成已失效，步骤写“没等到回答，收起了”；下次判断的材料里有“没理” | 同上 |
+| takeover-10 | 会后结果指向没确认关联的事项，决策模型分别答记（把握够、不够）、不记和报错 | 只有把握够的记上；其余留在纪要里，都不发卡 | `test/loops/improve/meeting-outcomes.test.ts` |
 
 ## 流程第四期服务端：补录、签字、关卡、每日上限和看板（2026-11-15）
 
@@ -3890,7 +3894,7 @@ TraeX 与其他 ACP 的清理补验：
 | decision-multi-trial | 试用接口指定提供方和模型 | 只测试指定模型，不改变保存的列表 | `test/app/settings-restart.test.ts` |
 | decision-tiers | 给精读预判配两级和一个影子，分别模拟分歧、暂停、低把握、超时和抽查写入 | 同级并行，按合议方式和最低把握决定是否继续。超时交回调用方。每个请求计数，每题最多采用一行。同一运行抽查结果固定，精读留下成果时，报告和数据页给说可跳过的模型各记一次漏看。 | `test/kernel/asks/decision/decision-tiers.test.ts`、`decision-log.test.ts`、`test/context/sources/import/ingest-window.test.ts`、`test/loops/insights/insights-sends.test.ts` |
 | decision-R6 | 假模型分别走原模型池和分级路线。让成员读群消息，模拟漏答、抽查、重试和临时条件命中，按运行编号分页查判断。 | 背景只列可读的事项，超过 3000 字从末尾裁。四题全否且每题把握至少 0.7 才可跳过。运行事件和逐题答案共用组号。抽查按题标注，报告和数据页按题对照。临时条件命中仍立即读。只有本人能查记录和材料，按运行可见范围返回。 | `test/kernel/asks/decision/decision-plan.test.ts`、`decision-records.test.ts`、`test/context/sources/import/ingest-precheck-context.test.ts`、`ingest-window.test.ts`、`reading-pace.test.ts`、`test/loops/insights/insights-sends.test.ts` |
-| decision-R7 | 在对话里分别改全局、单个会话和个人题目。用单群与多群材料触发轻判，回放后采纳精读提议，再撤销。 | 成员可改自加题、停用未锁的题。多群跳过会话层。每层只留一个生效版本，7 天内能退回上一版。每个任务最多 3 条待决定提议。改合成方式只重算，缺新题最多补问 30 组，抽查漏看最多列 10 个组号。 | `test/kernel/asks/decision/decision-plan-layers.test.ts`、`decision-plans-http.test.ts`、`plan-replay.test.ts`、`test/kernel/proposals/decision-plan.test.ts`、`test/context/sources/import/ingest-plan.test.ts` |
+| decision-R7 | 在对话里分别改全局、单个会话和个人题目。用单群与多群材料触发“要不要细读”的判断，回放后采纳精读提议，再撤销。 | 成员可改自加题、停用未锁的题。多群跳过会话层。每层只留一个生效版本，7 天内能退回上一版。每个任务最多 3 条待决定提议。改合成方式只重算，缺新题最多补问 30 组，抽查漏看最多列 10 个组号。 | `test/kernel/asks/decision/decision-plan-layers.test.ts`、`decision-plans-http.test.ts`、`plan-replay.test.ts`、`test/kernel/proposals/decision-plan.test.ts`、`test/context/sources/import/ingest-plan.test.ts` |
 | decision-R10 | 停用题目后在同层恢复，试在会话里恢复全局停用的题，再采纳和撤销恢复提议。替换和撤回后分别用本人、成员和访客身份查方案。 | 停用题带原文、来源和恢复权限。历史按保存时间倒序列最近 20 版，区分生效、替换和撤回。成员只看自己的补丁和历史，只能恢复自己停用且没锁的题。回放只算自己名下的判断，恢复题缺答案的批次单列。访客访问四个接口都返回 403。 | `test/kernel/asks/decision/decision-plan-layers.test.ts`、`decision-plans-http.test.ts`、`plan-replay.test.ts`、`test/kernel/proposals/decision-plan.test.ts` |
 | decision-R11 | 用同一批材料对照巡检原题与内置方案，模拟限流、冷却、分级、影子和补看。加题、锁题、停用和恢复，回放新旧记录，采纳再撤销巡检提议。 | 默认请求体、请求数、结论、原因和统计一致。任一题为是就看。单会话才用会话层，成员题只对自己的批次生效。按 `heartbeat-precheck` 查到每道题和同批组号。旧单题沿用原答案，新题最多补问 30 组。 | `test/loops/supervise/heartbeat-plan-default.test.ts`、`heartbeat-plan.test.ts`、`test/kernel/asks/decision/heartbeat-proposal.test.ts` |
 | decision-notify-known | 用假模型对照原题与内置方案，改问法后回放并撤回。用成员身份和会话范围试改。 | 默认请求体逐字节相同，请求数、推送判断和统计一致。仅本人能改全局。按 `notify-known` 查新旧记录，回放按通知编号取材料。 | `test/kernel/asks/decision/notify-known-plan-default.test.ts`、`notification-plan.test.ts` |
@@ -4933,6 +4937,7 @@ TraeX 与其他 ACP 的清理补验：
 | 43u | `omem peer backup <设备> --to <目录>`，本机服务在运行；白天断开到那台设备的网络，晚上恢复 | 断开期间 `omem peer backup` 显示“最近一次没连上”，不报错不提醒；恢复后 20 分钟内自动拉取，显示“上次成功”和带来了什么；`omem --home <目录> serve --no-background` 能打开这份数据，日志里没有定时任务和采集 | `test/kernel/peers/peer-backup.test.ts`（真实拉取、连不上、恢复）；真实设备和经中间设备转发待验 |
 | 43v | 对一个十几 GB 的库 `omem peer pull <设备> --to <目录>` 两次（第二次在对方有少量新材料之后） | 第一次：对方临时目录里的快照只有几 GB（没有检索分块和向量），不再出现一份整库副本；第二次：日志写“材料和运行事件只取那之后变过的”，传输和合并都明显变快，新材料都到了，引用旧材料的新事项照样指向本机的材料；`--full` 回到完整拉取 | `test/kernel/peers/pull-incremental.test.ts`（两个节点）；大库上的耗时和体积待真机 |
 | 43v2 | 两台都是新版本，经一台中间设备 `omem peer pull <设备> --to <目录>` 一个几 GB 的库；传到一半断开中间设备的网络一两分钟再恢复；另在 Windows 上拉一个知识库里有中文目录名的库 | 日志写“快照 N MB，分块取”，断开时写“传到 a / b 时断了…接着传”，恢复后从断点继续，不重新生成快照；对方 `tmp/pull-held/` 在拉完后是空的；断开超过 15 分钟才报“没再收到数据”并失败。Windows 上解包不报 `Invalid empty pathname`，中文目录名和文件名原样 | `test/kernel/peers/pull-resume.test.ts`（中间放一个会掐断响应的转发器）、`test/kernel/peers/pull-untar.test.ts`；2026-11-29 Windows 经中间设备拉常驻服务器实测：对方旧版本时整份下载、解包通过；对方更新后 1.2 GB 快照分块取、解包、合并通过。传到一半断网再恢复没在真机上做 |
+| 43v2b | 把备份目录里 `omem.db` 的 `user_version` 改成 291（比迁移基线旧），再备份一次 | 旧库改名 `omem.db.v291` 留着，拉到一份完整的新库，通知一条“<设备> 的备份重新拉了一份”；再备份一次按平常合并 | `test/kernel/peers/peer-backup.test.ts` |
 | 43v3 | 设了自动备份的设备上，让拉取连续失败（如把备份目录所在磁盘写满） | 第 3 次失败后通知一次“<设备> 的备份连续 3 次没拉下来”，正文带最后的报错；`omem peer backup` 的状态里是同一条报错；之后的自动重试间隔逐次变长（最久 6 小时），`--now` 立即重试；成功一次后计数清零 | `test/kernel/peers/peer-backup.test.ts` |
 | 43v4 | 在没有飞书机器人的设备上设自动备份，被备份的设备有机器人，让拉取连续失败 3 次 | 这台的通知列表里一条；本人的飞书上同时收到“<设备> 的备份连续 3 次没拉下来（<这台> 上的备份）”；被备份的设备连不上时由另一台配对的、有机器人的设备发；这台的服务日志写明由哪台发出，都发不出时也写一行 | `test/kernel/peers/peer-backup.test.ts` |
 | 43v5 | 设了自动备份的设备上，设置 → 设备 → 这台的用途 选“仅备份”，再 `omem service restart` | 保存时提示“这台的用途（渠道和后台循环）要重启服务后才生效”；之后定时任务页除自动备份外没有下次时间，日志里只有“仅备份：……”和备份，没有整理、巡检和飞书；排队的后台运行一直是排队，运行页的排队原因是“这台只做备份”；配对的设备用这台的 Agent 照常能跑一轮，把这台登记成研究执行环境后派来的试验照常开始；改回“完整”后排队的后台运行开始跑 | `test/kernel/peers/node-mode.test.ts`；重启后的部分待在真实备份机上验 |

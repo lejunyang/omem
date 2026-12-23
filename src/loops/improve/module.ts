@@ -20,6 +20,8 @@ export const improveModule: ModuleManifest = {
   label: "评测与复盘",
   description: "评测集（收题、冻结证据、几套配置并排重答）和夜间复盘（回到提问时重答、盲评，把结论用到记忆、材料级别和技能上）",
   modelTasks: () => [
+    { id: "meeting-outcomes", label: "会议结果要不要记到事项上", lane: "P1", onNoJudge: "skip" },
+    { id: "meeting-outcomes-replay", label: "会议结果要不要记到事项上（回放）", lane: "P3" },
     { id: "replay-arm:assistant", label: "复盘重答", lane: "P3" },
     { id: "eval-arm:assistant", label: "评测重答", lane: "P3" },
   ],

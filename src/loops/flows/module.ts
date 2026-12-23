@@ -56,7 +56,10 @@ export const flowsModule: ModuleManifest = {
   label: "流程",
   description: "流程模板、阶段、关卡和对账；关闭后保留已有数据和普通事项",
   modelTasks: roles => [
-    { id: "follow", label: "事项跟进预筛", lane: "P1", onNoJudge: "run" },
+    { id: "follow", label: "事项有新动静要不要跟进", lane: "P1", onNoJudge: "run" },
+    { id: "follow-replay", label: "事项有新动静要不要跟进（回放）", lane: "P3" },
+    { id: "step-ask", label: "下一步要不要来问你", lane: "P1", onNoJudge: "skip" },
+    { id: "step-ask-replay", label: "下一步要不要来问你（回放）", lane: "P3" },
     { id: "item-follow:item-follow", label: "事项跟进", lane: "P1", onNoJudge: "run" },
     { id: "item-takeover:assistant", label: "流程接手", lane: "P1" },
     { id: "commit-claim:commit-claim", label: "认领代码提交", lane: "P1" },

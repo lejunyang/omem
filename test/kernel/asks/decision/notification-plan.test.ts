@@ -51,7 +51,7 @@ it("本人改知情判断的问法，按通知 id 回放旧单题，撤回后用
   expect(all(app.db, "select task,group_id,ref from decisions")).toEqual([{ task: null, group_id: null, ref: n.id }]);
 
   const replay = await server.inject({ method: "POST", url: url + "/replay", payload: change });
-  expect(replay.json()).toMatchObject({ recomputed: 1, unavailable: 0, more: 0, less: 1 });
+  expect(replay.json()).toMatchObject({ recomputed: 1, unavailable: 0, transitions: [{ from: "yes", to: "no", count: 1 }] });
   expect(await read()).toEqual(before);
   const saved = await callTool(ctx, "save_decision_plan", change);
   expect(JSON.parse(saved.text)).toMatchObject({ plan: { questions: change.edit }, replay: replay.json() });

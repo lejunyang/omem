@@ -65,7 +65,7 @@ it("巡检只能提议本批会话，采纳前看回放，撤销后还原", asyn
   const { ref } = JSON.parse(result.text);
   const { proposal, review } = await readProposalDetail(app, caller, ref);
   expect(proposal).toMatchObject({
-    title: "修改oc_a的巡检预查方案", state: "pending", decision: { action: "settings.manage" },
+    title: "改「要不要起一次巡检」的判断（oc_a）", state: "pending", decision: { action: "settings.manage" },
     change: { task, scope: "chat", scope_id: "oc_a", replay: { recomputed: 1 } },
   });
   expect(await view()).toEqual(before);

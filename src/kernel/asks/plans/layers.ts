@@ -16,7 +16,12 @@ declare module "../../modules/extension-points.ts" {
       globalOnly?: boolean;
       /** 空间管理者可以给自己空间加题，只影响归到那个空间的判断。 */
       spaceLayer?: boolean;
+      /** 判什么，说成一句问话。 */
       label: string;
+      /** 一两句说清什么时候判、答是或选了某一项会怎样。网页和工具都给人看这一段。 */
+      about: string;
+      /** 几种结论的叫法，按不管到要管排。加的题答是时可以指定其中一种；没写的方案，加的题作用固定，写在 about 里。 */
+      outcomes?: Record<string, string>;
       plan(app: App): DecisionPlan;
       chatIds?(app: App, sourceIds: string[]): string[];
       resolveChat(app: App, chat: string, userId: string, spaces: string[] | null): string;
@@ -45,7 +50,7 @@ export function batchChats(app: App, task: string, input: string, runId: string)
 
 const id = z.string().trim().min(1);
 const wording = z.string().trim().min(1);
-const question = z.strictObject({ id, instructions: wording.max(400), weight: z.number().optional(), atLeast: id.optional() });
+const question = z.strictObject({ id, instructions: wording.max(400), weight: z.number().optional(), pick: id.optional() });
 export const patchSchema = z.strictObject({
   add: z.array(question).optional(),
   disable: z.array(id).optional(),
@@ -82,7 +87,9 @@ export function overlayDecisionPlan(base: DecisionPlan, layers: Pick<Layer, "sco
     const questions = plan.questions.map(q => {
       const edit = patch.edit?.find(e => e.id === q.id);
       if (!edit || (scope === "member" && locked.has(q.id))) return q;
-      return q.type === "choice" ? { ...q, ...edit, options: { ...q.options, ...edit.options } } : { ...q, ...edit };
+      if (q.type === "choice") return { ...q, ...edit, options: { ...q.options, ...edit.options } };
+      const { options, ...rest } = edit;
+      return { ...q, ...rest, ...(options?.yes ? { yes: options.yes } : {}), ...(options?.no ? { no: options.no } : {}) };
     });
     for (const q of patch.add ?? []) {
       questions.push({ ...q, type: "yesno" });
@@ -94,7 +101,7 @@ export function overlayDecisionPlan(base: DecisionPlan, layers: Pick<Layer, "sco
   const disabled = plan.questions.flatMap(q => {
     const { id, instructions, weight } = q;
     const disabledIn = off.get(id);
-    return disabledIn ? [{ id, instructions, weight, ...(q.type === "yesno" && q.atLeast ? { atLeast: q.atLeast } : {}),
+    return disabledIn ? [{ id, instructions, weight, ...(q.type === "yesno" && q.pick ? { pick: q.pick } : {}),
       source: added.get(id) ?? "builtin", disabledIn }] : [];
   });
   if (off.size) plan = { ...plan, questions: plan.questions.filter(q => !off.has(q.id)) };
@@ -201,12 +208,13 @@ export function preparePlanChange(app: App, change: Omit<PlanChange, "reason">, 
   const main = choice && base.scene!.questionId;
   if (choice && patch.combine) throw new HttpError(400, "主问题的选项顺序和门槛由场景指定");
   if (main && patch.disable?.includes(main)) throw new HttpError(400, "主问题不能停用");
+  const picks: readonly string[] = choice ? choice.order : source.outcomes ? ["no"] : [];
   for (const q of [...patch.add ?? [], ...patch.edit ?? []]) {
-    if (choice && q.weight !== undefined) throw new HttpError(400, "多选一方案按选项顺序判断，不能设权重");
-    if (q.atLeast && (!choice || q.id === main || choice.order.indexOf(q.atLeast) < 1))
-      throw new HttpError(400, "atLeast 只能填主问题中更谨慎的选项");
+    if (choice && q.weight !== undefined) throw new HttpError(400, "有主问题的方案不按权重算，不能设权重");
+    if (q.pick && (q.id === main || !picks.includes(q.pick)))
+      throw new HttpError(400, picks.length ? `pick 只能填 ${picks.join("、")}，主问题不填` : `${source.label}：加的题作用固定，不填 pick`);
   }
-  if (choice && patch.add?.some(q => !q.atLeast)) throw new HttpError(400, "加题要用 atLeast 指定答是时至少按哪个选项处理");
+  if (choice && patch.add?.some(q => !q.pick)) throw new HttpError(400, "加题要用 pick 写明答是时按哪个选项处理");
   for (const q of patch.edit ?? []) {
     if (q.id !== main && (q.instructions?.length ?? 0) > 400) throw new HttpError(400, "问法最多 400 字");
     if (q.options && (q.id !== main || Object.keys(q.options).some(key => !choice!.order.includes(key))))
@@ -237,6 +245,9 @@ export function preparePlanChange(app: App, change: Omit<PlanChange, "reason">, 
     if (patch.enable?.some(id => !old?.patch.disable?.includes(id)))
       throw new HttpError(403, "成员只能恢复自己停用的题，本人停用的题请本人恢复");
     if (main && patch.edit?.some(e => e.id === main && current.locked.includes(e.id))) throw new HttpError(403, "成员不能修改锁住的题");
+    // 锁住的题要一直算数，个人加的题不能答是就跳过它。
+    if (current.locked.length && picks.length && [...patch.add ?? [], ...patch.edit ?? []].some(q => q.pick === picks[0]))
+      throw new HttpError(403, "本人锁了题，个人加的题不能答是就不管");
     if (patch.edit?.some(e => e.id !== main && !old?.patch.add?.some(q => q.id === e.id)))
       throw new HttpError(403, main ? "成员只能改自己加的题和未锁的主问题" : "成员只能改自己加的题");
     // 单个会话加的题或恢复的题，个人层也可以按 id 停用。

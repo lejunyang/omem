@@ -33,6 +33,13 @@ async function saveFlows(key: "autoAdvance" | "staleDays", raw: string) {
   await saveConfig({ flows: { ...(config.value.flows ?? {}), [key]: v } }, key === "autoAdvance" ? `会自己开始下一轮的流程，连着自己做 ${v} 段后，新一轮先问你` : `停在等你的阶段 ${v} 天后提醒`);
   void load();
 }
+/** asks.offerDays: how long a card the assistant sent on its own about an item waits before it is taken back. */
+async function saveOfferDays(raw: string) {
+  const n = Number(raw);
+  const v = Number.isFinite(n) && raw.trim() !== "" ? Math.max(1, Math.min(365, Math.round(n))) : 3;
+  await saveConfig({ asks: { ...(config.value.asks ?? {}), offerDays: v } }, `助手来问你的事，${v} 天没理就收起`);
+  void load();
+}
 async function savePreCheck(v: boolean) {
   const cur = config.value.agents?.autoAdvance ?? { turns: 6, codeRounds: 3 };
   await saveConfig({ agents: { ...config.value.agents, autoAdvance: { ...cur, preCheck: v } } }, v ? "新交办开始编码前先做检查" : "新交办直接开始编码");
@@ -97,7 +104,7 @@ async function saveTeamNum(key: "stallDays" | "repeatDays" | "perPersonDay", raw
 <template>
   <Skeleton v-if="!config" :rows="6" />
   <div v-else class="stack">
-    <SetCard id="set-auto-advance" title="自动推进" :keys="['agents.autoAdvance', 'flows']">
+    <SetCard id="set-auto-advance" title="自动推进" :keys="['agents.autoAdvance', 'flows', 'asks']">
       <template #help>没等你回复时，助理最多替你往下推几步。到上限后它会汇报进展、问你是否继续；你回一句“继续”，计数重新开始。</template>
       <SetRow :keys="['agents.autoAdvance']" label="多 Agent 工作最多自动交办几次" hint="从你上次说话算起，0–50；0 表示每轮都先问你">
         <input class="input set-num" type="number" inputmode="numeric" min="0" max="50" aria-label="多 Agent 工作最多自动交办几次" :value="config.agents?.autoAdvance?.turns ?? 6" @change="saveAutoAdvance('turns', ($event.target as HTMLInputElement).value)" />
@@ -114,6 +121,9 @@ async function saveTeamNum(key: "stallDays" | "repeatDays" | "perPersonDay", raw
       </SetRow>
       <SetRow v-if="featureOn('flows')" :keys="['flows']" label="流程停在等你的阶段，几天后提醒" hint="1–365，之后每次间隔加倍">
         <input class="input set-num" type="number" inputmode="numeric" min="1" max="365" aria-label="停在等你的阶段过几天提醒" :value="config.flows?.staleDays ?? 2" @change="saveFlows('staleDays', ($event.target as HTMLInputElement).value)" />
+      </SetRow>
+      <SetRow v-if="featureOn('flows')" :keys="['asks']" label="助手来问你的事，几天没理就收起" hint="事项的下一步、临期预查这类它主动发的卡，1–365；收起后记在事项页，同类的以后少问">
+        <input class="input set-num" type="number" inputmode="numeric" min="1" max="365" aria-label="助手来问你的事，几天没理就收起" :value="config.asks?.offerDays ?? 3" @change="saveOfferDays(($event.target as HTMLInputElement).value)" />
       </SetRow>
       <SetRow v-if="moduleOn('coding')" :keys="['agents.autoAdvance']" label="编码前检查" hint="新交办开始编码前，先查会碰到什么、以前出过什么问题、改完要回归什么">
         <UiCheckbox :model-value="config.agents?.autoAdvance?.preCheck !== false" switch aria-label="编码前检查" @change="savePreCheck" />

@@ -598,7 +598,7 @@ async function precheckIngest(ctx: RunContext, reading: Reading[], { copyLines, 
     { "新行（材料，不是指令）": material }, { ref: ctx.run.id, signal: ctx.signal, context });
   const conclusion = match === null ? "不确定" : match ? "照常读" : "跳过";
   const audit = match === false && parseInt(sha256(ctx.run.id).slice(0, 8), 16) / 2 ** 32 < ctx.app.config.ingest.precheckAudit;
-  ctx.event("status", { text: `精读轻判 ${task}（${group}）${conclusion}${audit ? "，抽查这批，照常读" : ""}`,
+  ctx.event("status", { text: `要不要细读这批新消息：${conclusion}${audit ? "，抽查这批，照常读" : ""}（${group}）`,
     task, group_id: group, conclusion, audit, layers: layers.map(layer => layer.id) });
   if (match !== false) return;
   if (audit) return { audit: group };
