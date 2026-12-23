@@ -15,9 +15,11 @@ import * as dispatch from "../../../../../src/kernel/agent/run/dispatch.ts";
 import { __testHandlers, addRunEvent, createRun, getRun, setRunOutput, type RunContext } from "../../../../../src/kernel/agent/run/runs.ts";
 import { releaseAll } from "../../../../../src/kernel/agent/session/sessions.ts";
 import { addMessage, createThread, threadMessages } from "../../../../../src/kernel/agent/session/threads.ts";
+import { setDecisionFetchForTests } from "../../../../../src/kernel/asks/decision.ts";
 import { dispatchRuleEvent } from "../../../../../src/loops/rules/engine.ts";
 import { saveRule } from "../../../../../src/loops/rules/store.ts";
 import { testApp } from "../../../../helpers.ts";
+import { CONCLUSION, fakeDecisions, NO_CONCLUSION, noConclusion } from "./fake-decisions.ts";
 
 const LONG = "【排查结论】14:05 触发退款接口错误率报警，经排查为下游支付通道超时所致，共 37 次，均已自动重试成功，建议持续关注后续指标。";
 const GOOD = "37 笔退款晚到账，已恢复，不用处理。\n\n支付通道超时了一阵子，这些退款系统已经自动补上，用户不用重新申请。";
@@ -45,10 +47,12 @@ beforeEach(() => {
       alive: () => alive, close: () => { alive = false; }, discard: async () => {}, steer: async () => "unsupported", prompt: async (message: string) => reply(message) } as unknown as AcpHandle;
   });
   vi.spyOn(dispatch, "runBackend").mockImplementation(async (_app, _profile, request) => ({ ...reply(request.prompt), sessionId: "s1" }));
-  saveAnswer(app, "templates", "brief", { name: "简报", first: "结论", limits: { first: 20 }, check: "revise", body: "第一句写结论。" });
+  fakeDecisions(app, noConclusion);
+  saveAnswer(app, "templates", "brief", { name: "简报", first: "结论", checks: [CONCLUSION], check: "revise", body: "第一句写结论。" });
 });
 afterEach(() => {
   releaseAll();
+  setDecisionFetchForTests(null);
   vi.useRealTimers();
   vi.restoreAllMocks();
   app.db.close();
@@ -73,7 +77,7 @@ describe("重写最后的回答", () => {
   it("没过的重写一次，说明哪几条没做到；没有问题的不重写", async () => {
     const r = start(), rewrite = vi.fn(async (_prompt: string) => `${GOOD}\n`);
     expect(await r.check(LONG, rewrite)).toBe(GOOD);
-    expect(rewrite.mock.calls[0][0]).toMatch(/^你刚才的回答还没有发出去，写法上这几条没做到：\n1\. 第一句 \d+ 字，要在 20 字以内/);
+    expect(rewrite.mock.calls[0][0]).toContain(`你刚才的回答还没有发出去，写法上这几条没做到：\n1. ${NO_CONCLUSION}\n`);
     expect(r.row()).toMatchObject({ output: "answer", template: "brief", outcome: "revised", text: LONG, revised: GOOD, revisedProblems: [] });
     expect(await r.check(GOOD, rewrite)).toBe(GOOD);
     expect(rewrite).toHaveBeenCalledTimes(1);
@@ -140,7 +144,7 @@ describe("接在两处回答后面", () => {
   });
 
   it("对话的模板打开“退回改一次”：同一个会话再写一遍，只发改好的", async () => {
-    saveAnswer(app, "templates", "answer", { name: "问答", first: "结论", limits: { first: 20 }, check: "revise", body: "第一句写结论。" });
+    saveAnswer(app, "templates", "answer", { name: "问答", first: "结论", checks: [CONCLUSION], check: "revise", body: "第一句写结论。" });
     replies = [LONG, GOOD];
     const r = await ask("退款报警是怎么回事？");
     expect([r.answer, r.posted, prompts.length]).toEqual([GOOD, [GOOD], 2]);

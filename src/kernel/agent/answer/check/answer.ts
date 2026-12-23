@@ -5,7 +5,7 @@ import { quietSet } from "../../run/profiles.ts";
 import { stoppedMeanwhile } from "../../run/runs.ts";
 import { MAX_RETURNS, factsProblem, problemList } from "./calls.ts";
 import { extraFacts } from "./facts.ts";
-import type { Problem } from "./inspect.ts";
+import type { Problem } from "./judge.ts";
 import { ANSWER, pickFor, review, type Picked } from "./outputs.ts";
 import { addCheck, noteRevised, returnedCount, settleCheck } from "./store.ts";
 

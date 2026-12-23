@@ -15,11 +15,11 @@ export const MODES: { value: CheckMode; label: string; hint: string }[] = [
 
 // ---- 试一试 ----
 export type TryResult = { checked: boolean; problems: Problem[]; answers: Verdict[]; /** 没问成决策模型的原因。 */ missing?: string; ms: number };
-/** 交给模型判的那几题：两边都写了的，和服务端问的一样、顺序也一样。 */
-export const judged = (checks: AnswerForm["checks"]) => checks.filter((c) => c.ask.trim() && c.yes.trim() && c.no.trim());
-export const tryHeadline = (r: TryResult) => (!r.checked ? "去掉折叠的部分不到 40 字，太短的不查" : r.problems.length ? `${r.problems.length} 条没过` : r.missing ? "程序筛的都过了" : "都过了");
+/** 交给模型判的那几题：两边都写了的；要对照的，写了对方要的才问。和服务端问的一样、顺序也一样。 */
+export const judged = (checks: AnswerForm["checks"], request: string) => checks.filter((c) => c.ask.trim() && c.yes.trim() && c.no.trim() && (!c.request || !!request.trim()));
 /** 服务端在没有配决策模型时给的原因（answer/check/judge.ts）；别的是问了但没答上来。 */
 export const NO_MODEL = "没有可用的决策模型";
+export const tryHeadline = (r: TryResult) => (!r.checked ? "去掉折叠的部分不到 40 字，太短的不查" : r.missing ? "没查成" : !r.answers.length ? "没有要判的问题" : r.problems.length ? `${r.problems.length} 条没过` : "都过了");
 
 // ---- 哪些途径查 ----
 export type OutputSet = { template?: string; mode?: CheckMode };

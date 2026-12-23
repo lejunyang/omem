@@ -112,7 +112,7 @@ describe("删掉一段私聊以后，哪里都搜不到它", async () => {
 
   // 发出前查过的回答留着原文和改后的两版（kernel/agent/answer/check/）。
   noteRevised(app, addCheck(app, { run_id: ingest, at: now(), output: "answer", target: "", template: "alert", audience: "product-ops", mode: "revise", text: `小王说：${said}`, outcome: "returned", answers: [],
-    problems: [{ rule: "first", text: "第一句 52 字，要在 40 字以内" }] }), `不用处理。${said}`, []);
+    problems: [{ rule: "question", text: "第一句写了结论吗：没做到" }] }), `不用处理。${said}`, []);
 
   const thread = createThread(app, { spaceId: space, channel: "web", title: "问暗号", userId: "mei" });
   const asked = finishedRun(app, { kind: "ask", user: "mei", title: "暗号是什么", input: { conversationId: thread.id }, events: [

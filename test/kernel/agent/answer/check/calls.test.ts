@@ -9,11 +9,13 @@ import { pruneOutputChecks, runChecks } from "../../../../../src/kernel/agent/an
 import { saveAnswer } from "../../../../../src/kernel/agent/answer/files.ts";
 import { addRunEvent, createRun, getRun, ResumeRunAt, setRunOutput, startWorker, stopWorker, __testHandlers, type RunContext } from "../../../../../src/kernel/agent/run/runs.ts";
 import { answerAsk } from "../../../../../src/kernel/asks/asks.ts";
+import { setDecisionFetchForTests } from "../../../../../src/kernel/asks/decision.ts";
 import type { ToolContext } from "../../../../../src/kernel/tools/context.ts";
 import { tools } from "../../../../../src/kernel/tools/registry.ts";
 import { testApp } from "../../../../helpers.ts";
+import { CONCLUSION, fakeDecisions, NO_CONCLUSION, noConclusion } from "./fake-decisions.ts";
 
-// 没有配决策模型：只剩程序筛，第一句超过 20 字的上限就算没过。
+// 假的决策模型：第一句以“【排查结论】”开头的算没写结论，带服务名的算外行读不懂。
 const LONG = "【排查结论】14:05 触发退款接口错误率报警，经排查为下游支付通道超时所致，共 37 次，均已自动重试成功。";
 const GOOD = "37 笔退款晚到账，已恢复，不用处理。\n\n支付通道超时了一阵子，这些退款系统已经自动补上，用户不用重新申请。";
 const NEW_FACT = GOOD.replace("37 笔", "412 笔");
@@ -23,8 +25,9 @@ beforeEach(() => {
   app = testApp();
   sent = [];
   abort = new AbortController();
-  saveAnswer(app, "templates", "brief", { name: "简报", first: "结论", limits: { first: 20 }, check: "revise", body: "第一句写结论。" });
-  saveAnswer(app, "templates", "report", { name: "周报", for: "document", first: "结论", limits: { first: 20 }, check: "revise", body: "第一句写结论。" });
+  fakeDecisions(app, (ask, material) => noConclusion(ask, material) || ask.includes("不读代码的人读得懂") && material.includes("RefundService"));
+  saveAnswer(app, "templates", "brief", { name: "简报", first: "结论", checks: [CONCLUSION], check: "revise", body: "第一句写结论。" });
+  saveAnswer(app, "templates", "report", { name: "周报", for: "document", first: "结论", checks: [CONCLUSION], check: "revise", body: "第一句写结论。" });
   const schema = z.object({ to: z.string(), text: z.string() });
   const at = { text: (a: { text: string }) => a.text, target: (a: { to: string }) => a.to };
   registerTool({ name: "demo_send", description: "发", schema, write: true, writes: { output: "demo-message", kind: "message", label: "演示消息", ...at },
@@ -34,6 +37,7 @@ beforeEach(() => {
 });
 afterEach(() => {
   unregisterTools(["demo_send", "demo_doc"]);
+  setDecisionFetchForTests(null);
   app.db.close();
   rmSync(app.home, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
   return new Promise<void>(done => setImmediate(done));
@@ -57,14 +61,14 @@ describe("退回改一次", () => {
     const r = start();
     await withOutputs(r, async () => {
       const back = await send(r, LONG);
-      expect(back).toEqual({ isError: true, text: expect.stringMatching(/^还没写出去，这几条没做到：\n1\. 第一句 \d+ 字，要在 20 字以内\n改好后用同样的目标（oc_1）再调一次 demo_send。$/) });
+      expect(back).toEqual({ isError: true, text: `还没写出去，这几条没做到：\n1. ${NO_CONCLUSION}\n改好后用同样的目标（oc_1）再调一次 demo_send。` });
       expect(sent).toEqual([]);
       expect(await send(r, GOOD)).toMatchObject({ isError: false, text: "已发送" });
     });
     expect(sent).toEqual([GOOD]);
     expect(runChecks(app, r.run.id)).toEqual([expect.objectContaining({
       output: "demo-message", target: "oc_1", template: "brief", audience: "product-ops", mode: "revise", outcome: "revised", text: LONG, revised: GOOD, revisedProblems: [], preferred: null,
-      problems: [{ rule: "first", text: expect.stringContaining("要在 20 字以内") }],
+      problems: [{ rule: "question", text: NO_CONCLUSION }],
     })]);
     expect(events(r)).toEqual([expect.stringContaining("演示消息先没写出去，退回改一次")]);
   });
@@ -73,7 +77,7 @@ describe("退回改一次", () => {
     const r = start({ template: "brief", audiences: ["product-ops", "dev"] });
     await withOutputs(r, async () => {
       expect(await send(r, `${GOOD}\n\n**研发**\nPAY_TIMEOUT，见 RefundService。`)).toMatchObject({ isError: false });
-      expect((await send(r, `RefundService 已恢复。${GOOD}`)).text).toContain("第一句里有产品运营看不懂的代码名：RefundService");
+      expect((await send(r, `RefundService 已恢复。${GOOD}`)).text).toContain("不读代码的人读得懂全文吗：没做到");
     });
     expect(outcomes(r)).toEqual(["passed", "original"]);
   });

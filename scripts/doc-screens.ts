@@ -3702,10 +3702,10 @@ const shots: { name: string; path: string; width?: number; dark?: boolean; space
     await p.getByLabel("要试的文字").fill("【排查结论】14:05 触发退款接口错误率报警，错误码 PAY_TIMEOUT，共 37 次，本轮核验均已自动重试成功，14:20 后指标回落。支付通道超时，RefundService 重试任务已补上。");
     const go = p.locator(".try .btn").first();
     await go.click();
-    await p.locator(".try .q").waitFor();
-    await p.getByLabel("没做到是什么样").fill("第一句只有现象、数字或者错误码，看不出要不要管");
+    await p.locator(".try .q").first().waitFor();
+    await p.getByLabel("没做到是什么样").first().fill("第一句只有现象、数字或者错误码，看不出要不要管");
     await go.click();
-    await p.getByText("上一次：").waitFor();
+    await p.getByText("上一次：").first().waitFor();
     await p.locator(".try").evaluate((e) => e.scrollIntoView({ block: "end" }));
     await p.waitForTimeout(300);
   } },
