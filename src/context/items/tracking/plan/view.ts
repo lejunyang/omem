@@ -16,7 +16,7 @@ import { choicesOf, conditionText, type Choices } from "../signals/options.ts";
 import type { SignalView } from "../signals/store.ts";
 import { tiersOf } from "../tiers.ts";
 import { boardOf, type Board } from "./board.ts";
-import { forecast, needProgress } from "./forecast.ts";
+import { forecaster, needProgress } from "./forecast.ts";
 import type { Need } from "./schema.ts";
 import { milestonesOf, openWaits, waitsOf, type Milestone, type Origin } from "./store.ts";
 
@@ -31,10 +31,16 @@ type Namer = (id: string) => Named;
 /** `reader` 为 null 是给宿主自己拼话用的。 */
 function namer(app: App, line: Item, reader: string | null): Namer {
   const seen = reader === null || isOwner(app, reader) ? null : visibleTree(app, viewerOf(app, reader), line.id).visible;
+  // 同一件在几个里程碑、几行里都会说到。
+  const known = new Map<string, Named>();
   return id => {
+    const said = known.get(id);
+    if (said) return said;
     const item = getItem(app, id), hidden = item.visibility === "private";
     const canOpen = !hidden && (reader === null || itemAccess(app, reader, item, "read") && (!seen || seen.has(id) || !isUnder(app, line, id)));
-    return { id, canOpen, title: hidden ? null : canOpen ? item.title : publicTitle(app, item) };
+    const named = { id, canOpen, title: hidden ? null : canOpen ? item.title : publicTitle(app, item) };
+    known.set(id, named);
+    return named;
   };
 }
 const isUnder = (app: App, line: Item, id: string) => { for (let at = findItem(app, id)?.parentId, n = 0; at && n < 5; at = findItem(app, at)?.parentId, n++) if (at === line.id) return true; return false; };
@@ -43,11 +49,11 @@ const listed = (list: Named[]) => { const named = list.flatMap(n => n.title ?? [
 /** 一条要求说成一句话。 */
 function needText(n: Need, name: Namer, choices: Choices, tiers: Map<string, string>) {
   const who = "tier" in n.who ? `级别是“${tiers.get(n.who.tier) ?? n.who.tier}”的` : listed(n.who.items.map(name));
-  return `${who}都要${n.when ? conditionText(n.when, choices) : "做完"}`;
+  return `${who}${"items" in n.who && n.who.items.length === 1 ? "要" : "都要"}${n.when ? conditionText(n.when, choices) : "做完"}`;
 }
-function milestoneView(app: App, m: Milestone, board: Board, ctx: { name: Namer; choices: Choices; tiers: Map<string, string>; now: Date }) {
+function milestoneView(m: Milestone, board: Board, plan: ReturnType<typeof forecaster>, ctx: { name: Namer; choices: Choices; tiers: Map<string, string> }) {
   const needs = m.needs.map(n => { const p = needProgress(n, board); return { ...n, text: needText({ ...n, who: "items" in n.who ? { items: n.who.items.filter(id => board.has(id)) } : n.who }, ctx.name, ctx.choices, ctx.tiers), met: p.met, total: p.total, left: p.left.map(ctx.name) }; });
-  const f = m.reachedAt ? null : forecast(app, m, board, waitsOf(app, [...board.keys()]), ctx.now);
+  const f = m.reachedAt ? null : plan(m);
   return {
     id: m.id, name: m.name, due: m.due, reachedAt: m.reachedAt, needs, met: needs.reduce((n, x) => n + x.met, 0), total: needs.reduce((n, x) => n + x.total, 0),
     /** 按现在的计划；达成了的不推。 */
@@ -58,14 +64,14 @@ export type MilestoneView = ReturnType<typeof milestoneView>;
 
 const contextOf = (app: App, line: Item, reader: string | null, now: Date) => {
   const { stages, columns } = trackingOverview(app, line.spaceId, null, now.getTime()), { tiers } = tiersOf(app, line.spaceId);
-  return { name: namer(app, line, reader), choices: choicesOf(stages), stages, columns, tiers: new Map(tiers.map(t => [t.id, t.label])), now };
+  return { name: namer(app, line, reader), choices: choicesOf(stages), stages, columns, tiers: new Map(tiers.map(t => [t.id, t.label])) };
 };
 /** 给看线的助手的几行。 */
 export function milestoneLines(app: App, line: Item, now: Date): string[] {
   const list = milestonesOf(app, line.id);
   if (!list.length) return [];
-  const board = boardOf(app, line.id, now), ctx = contextOf(app, line, null, now);
-  return list.map(m => milestoneView(app, m, board, ctx)).map(m => [`「${m.name}」${m.due ?? "没写日期"}：${m.needs.map(n => n.text).join("；")}`,
+  const board = boardOf(app, line.id, now), ctx = contextOf(app, line, null, now), plan = forecaster(app, board, waitsOf(app, [...board.keys()]), now);
+  return list.map(m => milestoneView(m, board, plan, ctx)).map(m => [`「${m.name}」${m.due ?? "没写日期"}：${m.needs.map(n => n.text).join("；")}`,
     m.reachedAt ? "已经达成" : `到了 ${m.met} / ${m.total} 件`,
     m.plan?.day && `按现在的计划 ${m.plan.day} 能到${m.plan.late ? `，晚 ${m.plan.late} 个工作日，晚在「${m.plan.on!.title ?? "一件事"}」` : ""}`,
     m.plan?.undated.length && `有 ${m.plan.undated.length} 件没有日期，算不准`].filter(Boolean).join("，"));
@@ -95,7 +101,7 @@ export type PlanRow = Named & {
 export function linePlan(app: App, line: Item, reader: string, now = new Date()) {
   const board = boardOf(app, line.id, now), ctx = contextOf(app, line, reader, now), lead = mayPlan(app, line, reader), pieces = [...board.values()].filter(p => p.over !== "dropped");
   const spaces = [...new Set(pieces.map(p => p.item.spaceId))], mine = new Map(spaces.flatMap(s => trackingOverview(app, s, reader, now.getTime()).rows.map((r): [string, OverviewRow] => [r.item.id, r])));
-  const links = waitsOf(app, [...board.keys()]), waits = openWaits(app, pieces.filter(p => !p.over).map(p => p.item.id), now);
+  const links = waitsOf(app, [...board.keys()]), plan = forecaster(app, board, links, now), waits = openWaits(app, pieces.filter(p => !p.over).map(p => p.item.id), now);
   const rows = pieces.flatMap((p): PlanRow[] => {
     const id = p.item.id, named = ctx.name(id), row = mine.get(id) ?? null, ticket = row?.objects.find(o => o.own) ?? row?.objects[0];
     if (!named.title) return [];
@@ -119,7 +125,7 @@ export function linePlan(app: App, line: Item, reader: string, now = new Date())
   for (const [down, list] of waits) for (const w of list) { const b = blocking.get(w.id) ?? { days: 0, waits: [] }; blocking.set(w.id, { days: Math.max(b.days, w.days), waits: [...b.waits, down] }); }
   const kids = childIds(app, line.id).map(id => getItem(app, id)).filter(i => i.status !== "candidate" && i.status !== "cancelled");
   return {
-    milestones: milestonesOf(app, line.id).map(m => milestoneView(app, m, board, ctx)), rows,
+    milestones: milestonesOf(app, line.id).map(m => milestoneView(m, board, plan, ctx)), rows,
     /** 线下还有几件，他连标题也看不到。 */
     hidden: pieces.length - rows.length,
     columns: ctx.columns.flatMap(c => (counts.has(c.key) ? [{ name: c.name, count: counts.get(c.key)! }] : [])),

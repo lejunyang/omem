@@ -59,8 +59,8 @@ const rows = (): Record<string, unknown>[] => [
 ];
 const stones = [{ key: "ready", name: "提测", due: "2026-12-30" }];
 /** 助手在为这条线做的那次运行里交一张表。 */
-async function propose(input: Record<string, unknown> = {}, user = "lead") {
-  const r = createRun(app, { kind: "agent", spaceId: "team", title: "拆", userId: user, input: { spec: "assistant" } });
+async function propose(input: Record<string, unknown> = {}, user = "lead", runId?: string) {
+  const r = runId ? { id: runId } : createRun(app, { kind: "agent", spaceId: "team", title: "拆", userId: user, input: { spec: "assistant" } });
   const said = await callTool({ app, runId: r.id, spaceId: "team", spaces: ["team"], writable: ["team"], tools: null, actor: "agent", role: "assistant", userId: user }, "propose_breakdown", { line: line.id, rows: rows(), milestones: stones, ...input });
   if (said.isError) throw new Error(said.text);
   return said.text;
@@ -76,7 +76,7 @@ describe("交一张拆分表", () => {
   it("只存成提议，什么都不建；线的主人和代理负责人来定", async () => {
     setSteward(app, line.id, "lin", true, "lead");
     const before = count();
-    expect(await propose()).toContain("拆分表交上去了（把「退款改造」拆成 2 件），在等小周或者代理负责人");
+    expect(await propose()).toContain("拆分表交上去了（拆「退款改造」：新建 2 件），在等小周或者代理负责人");
     expect(count()).toBe(before);
     expect(table()).toEqual({
       rows: [{ key: "api", item: null, title: "退款接口", detail: "支持部分退款", owner: "lin", tier: "normal", due: "2026-12-25", waits: [], milestone: "ready", basis: [`src:${doc}#L1`] },
@@ -195,7 +195,7 @@ describe("这几件分给你", () => {
 });
 
 describe("让助手去拆", () => {
-  it("为线的主人排一次只读团队空间的运行，写明已有的和能选的；排着的不再排一次", () => {
+  it("为线的主人排一次只读团队空间的运行，写明已有的和能选的；排着的不再排一次", async () => {
     line = upsertItem(app, undefined, { kind: "line", spaceId: "team", userId: "owner", title: "对账改造" }, "user"); addPerson(app, line.id, "lin", {}, "owner");
     const kid = upsertItem(app, undefined, { spaceId: "team", userId: "owner", title: "出方案" }, "user"); run(app.db, "update items set parent_id=? where id=?", line.id, kid.id);
     const id = startBreakdown(app, line, "先拆后端"), r = getRun(app, id), input = r.input as { task: string; assistantScope: { spaces: string[]; denyTools: string[] } };
@@ -204,6 +204,11 @@ describe("让助手去拆", () => {
     expect(input.task).toContain("他说：先拆后端"); expect(input.task).toContain(`- ${kid.id}「出方案」`); expect(input.task).toContain("project（大需求");
     expect(startBreakdown(app, line)).toBe(id);
     expect(linePlan(app, line, "owner").breakdown).toEqual({ proposal: null, run: { id, status: "queued" } });
+    // 看完没交表的，线页上还说得出来；交过表的只看表。
+    run(app.db, "update runs set status='done' where id=?", id);
+    expect(linePlan(app, line, "owner").breakdown).toEqual({ proposal: null, run: { id, status: "done" } });
+    await propose({}, "owner", id); await adopt(undefined, "owner");
+    expect(linePlan(app, line, "owner").breakdown).toEqual({ proposal: null, run: null });
   });
 });
 

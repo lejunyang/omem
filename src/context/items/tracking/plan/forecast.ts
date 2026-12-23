@@ -32,27 +32,35 @@ export type Forecast = {
  * 一件最早哪天能好：自己计划的那天（已经过了就是今天），和要等的几件好了以后再过一段，取晚的。那一段是这一头上次排日期时
  * 排在上游之后几个工作日，所以上游拖几天，下游跟着晚几天；这一头自己改过日期就按新的算。
  */
-export function forecast(app: App, m: Pick<Milestone, "due" | "needs">, board: Board, links: Link[], now: Date): Forecast {
-  const today = dayOf(app, now), undated = new Set<string>(), seen = new Map<string, { at: string; from: string } | null>();
+export function forecaster(app: App, board: Board, links: Link[], now: Date) {
+  // 一条线的几个里程碑多半说的是同一批事，同一件只推一遍。
+  type Ready = { at: string; from: string } | null;
+  const today = dayOf(app, now), seen = new Map<string, { ready: Ready; undated: Set<string> }>();
   // 只要到某一列、某个阶段的（`stage`），看现在这一段计划哪天过：截止那天是全做完，不拿来当。
-  function ready(id: string, stage: boolean): { at: string; from: string } | null {
+  const planned = (id: string, stage: boolean) => (stage ? board.get(id)!.stageDue : board.get(id)!.due);
+  function ready(id: string, stage: boolean): { ready: Ready; undated: Set<string> } {
     const key = `${id} ${stage}`, known = seen.get(key);
-    if (known !== undefined) return known;
-    seen.set(key, null);
-    const p = board.get(id)!, day = stage ? p.stageDue : p.due;
-    if (!day) undated.add(id);
-    let best = day ? { at: day < today ? today : day, from: id } : null;
+    if (known) return known;
+    const day = planned(id, stage), own = board.get(id)!.due, undated = new Set(day ? [] : [id]);
+    seen.set(key, { ready: null, undated });
+    let best: Ready = day ? { at: day < today ? today : day, from: id } : null;
     for (const l of links.filter(x => x.itemId === id)) {
-      const up = board.get(l.waitsFor), first = up && !up.over ? ready(l.waitsFor, false) : null;
-      if (!first) continue;
-      const base = l.due === p.due ? l.upstreamDue ?? up!.due : up!.due;
-      const at = addWorkdays(app, first.at, !stage && day && base && base < day ? workdaysBetween(app, base, day) : 0);
-      if (!best || at > best.at) best = { at, from: first.from };
+      const up = board.get(l.waitsFor);
+      if (!up || up.over) continue;
+      const first = ready(l.waitsFor, false), base = l.due === own ? l.upstreamDue ?? up.due : up.due;
+      for (const x of first.undated) undated.add(x);
+      if (!first.ready) continue;
+      const at = addWorkdays(app, first.ready.at, !stage && day && base && base < day ? workdaysBetween(app, base, day) : 0);
+      if (!best || at > best.at) best = { at, from: first.ready.from };
     }
-    seen.set(key, best);
-    return best;
+    const found = { ready: best, undated };
+    seen.set(key, found);
+    return found;
   }
-  const last = m.needs.flatMap(n => needProgress(n, board).left.flatMap(id => ready(id, !!n.when) ?? [])).sort((a, b) => b.at.localeCompare(a.at))[0];
-  const late = last && m.due ? workdaysBetween(app, m.due, last.at) : null;
-  return { day: last?.at ?? null, late, on: late ? last.from : null, undated: [...undated] };
+  return (m: Pick<Milestone, "due" | "needs">): Forecast => {
+    const left = m.needs.flatMap(n => needProgress(n, board).left.map(id => ({ dated: !!planned(id, !!n.when), ...ready(id, !!n.when) })));
+    // 自己没有日期的那件，等的都好了以后还要多久不知道，不拿来当哪天能到。
+    const last = left.flatMap(x => (x.dated ? x.ready! : [])).sort((a, b) => b.at.localeCompare(a.at))[0], late = last && m.due ? workdaysBetween(app, m.due, last.at) : null;
+    return { day: last?.at ?? null, late, on: late ? last.from : null, undated: [...new Set(left.flatMap(x => [...x.undated]))] };
+  };
 }

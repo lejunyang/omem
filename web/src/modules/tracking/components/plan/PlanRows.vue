@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, ref } from "vue";
+import { dayKey } from "../../../../lib/time";
 import { fmtTime } from "../../../../store";
 import Icon from "../../../../ui/Icon.vue";
 import UiSelect from "../../../../ui/UiSelect.vue";
@@ -17,6 +18,7 @@ const shown = computed(() => (all.value ? sorted.value : sorted.value.slice(0, F
 const mayAdd = (r: PlanRow) => !r.over && (props.plan.can.edit || r.mine);
 const others = (r: PlanRow) => props.plan.rows.filter(o => o.id !== r.id && !o.over && !r.waits.some(w => w.id === o.id) && !o.waits.some(w => w.id === r.id)).map(o => ({ value: o.id, label: nameOf(o) }));
 function pick(r: PlanRow, id: string) { adding.value = null; emit("wait", r, id); }
+const late = (r: PlanRow) => !r.over && !!r.due && r.due < dayKey(Date.now());
 const stayed = (s: PlanRow["stages"][number]) => (s.stayedDays ? `停了 ${s.stayedDays} 个工作日` : "");
 </script>
 
@@ -28,7 +30,7 @@ const stayed = (s: PlanRow["stages"][number]) => (s.stayedDays ? `停了 ${s.sta
         <span role="cell" class="lines">
           <router-link v-if="r.canOpen" :to="`/work/${r.id}`" class="title">{{ nameOf(r) }}</router-link>
           <a v-else-if="r.ticket" :href="r.ticket.link" target="_blank" rel="noreferrer" class="title">{{ nameOf(r) }}</a>
-          <span class="muted small">{{ [r.tier, r.due && `计划 ${day(r.due)}`].filter(Boolean).join(" · ") }}</span>
+          <span class="muted small">{{ r.tier }}<template v-if="r.due">{{ r.tier ? " · " : "" }}<span :class="{ late: late(r) }">计划 {{ day(r.due) }}{{ late(r) ? "，已经过了" : "" }}</span></template></span>
           <SignalList :signals="r.signals" :space="space" :item-id="r.id" />
         </span>
         <span role="cell" class="lines">
@@ -63,6 +65,7 @@ const stayed = (s: PlanRow["stages"][number]) => (s.stayedDays ? `停了 ${s.sta
 .th { padding: 6px 0; border-top: 0; font-size: 12px; font-weight: 600; color: var(--muted); }
 .lines { display: grid; align-content: start; justify-items: start; gap: 2px; }
 .title { font-size: 14px; font-weight: 550; color: var(--ink); }
+.late { color: var(--warn); }
 .over .title { font-weight: 400; color: var(--muted); }
 .wait .btn { height: 20px; width: 20px; vertical-align: middle; }
 .add { color: var(--muted); }

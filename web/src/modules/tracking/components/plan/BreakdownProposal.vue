@@ -39,6 +39,7 @@ const waitsOn = (r: Row) => waitable(table.value, r.key).map(x => ({ value: x.ke
 const already = (r: Row) => plan.value?.rows.find(x => x.id === r.item)?.waits.map(w => `「${w.title}」`).join("") ?? "";
 const cites = (r: Row) => r.basis.map((b, i) => `[依据 ${i + 1}](${b})`).join("　");
 const goal = (m: Stone) => (m.columns.length ? m.columns[0] : ""), setGoal = (m: Stone, id: string) => { m.columns = id ? from(edits.value!.columns, id) : []; };
+const LABELS = ["谁来做", "级别", "计划哪天做完", "先等哪几件", "算进哪个里程碑"], made = computed(() => table.value.rows.filter(r => !r.item).length);
 const opened = ref(new Set<string>());
 function toggle(key: string) { if (!opened.value.delete(key)) opened.value.add(key); }
 const label = (r: Row) => r.title.trim() || "这一件";
@@ -55,9 +56,9 @@ const label = (r: Row) => r.title.trim() || "这一件";
       <h3>里程碑</h3>
       <div v-for="m in table.milestones" :key="m.key" class="stone">
         <template v-if="edits">
-          <input v-model="m.name" class="input sm" maxlength="60" placeholder="例如：提测" aria-label="里程碑的名字" />
+          <input v-model="m.name" class="input" maxlength="60" placeholder="例如：提测" aria-label="里程碑的名字" />
           <DayPick v-model="m.due" :label="`“${m.name}”的日期`" />
-          <UiSelect :model-value="goal(m)" size="sm" :options="goals" :aria-label="`“${m.name}”到哪算到了`" @change="v => setGoal(m, v)" />
+          <UiSelect :model-value="goal(m)" :options="goals" :aria-label="`“${m.name}”到哪算到了`" @change="v => setGoal(m, v)" />
           <button type="button" class="btn ghost sm icon" :aria-label="`去掉里程碑“${m.name}”`" title="去掉" @click="dropStone(table, m.key)"><Icon name="trash" :size="13" /></button>
         </template>
         <span v-else>{{ m.name }}<span class="muted">{{ m.due ? ` · ${m.due}` : "" }}{{ m.columns.length ? ` · 到“${m.columns[0]}”` : "" }}</span></span>
@@ -67,22 +68,23 @@ const label = (r: Row) => r.title.trim() || "这一件";
     </section>
 
     <section aria-label="拆成哪几件">
-      <h3>拆成 {{ table.rows.length }} 件</h3>
+      <h3>新拆 {{ made }} 件<span v-if="made < table.rows.length" class="muted">，另有 {{ table.rows.length - made }} 件已经有的</span></h3>
+      <div v-if="edits" class="picks names small muted" aria-hidden="true"><span v-for="l in LABELS" :key="l">{{ l }}</span></div>
       <div v-for="r in table.rows" :key="r.key" class="piece" :class="{ have: r.item }">
         <div class="head">
           <span v-if="r.item" class="name">{{ r.title }}<span class="badge">已经有的</span></span>
-          <input v-else-if="edits" v-model="r.title" class="input sm name" maxlength="200" placeholder="要做成什么" aria-label="标题" />
+          <input v-else-if="edits" v-model="r.title" class="input name" maxlength="200" placeholder="要做成什么" aria-label="标题" />
           <span v-else class="name">{{ r.title }}</span>
           <button v-if="edits && !r.item" type="button" class="btn ghost sm icon" :aria-label="`不拆「${label(r)}」`" title="去掉这一件" @click="dropRow(table, r.key)"><Icon name="trash" :size="13" /></button>
         </div>
         <div v-if="edits" class="picks">
-          <span v-if="r.item" class="fixed">归 {{ ownerOf(r) || "没写负责人" }}</span>
-          <UiSelect v-else :model-value="r.owner ?? ''" size="sm" :options="people" placeholder="谁来做" :aria-label="`「${label(r)}」谁来做`" @change="v => { r.owner = v; }" />
-          <UiSelect :model-value="r.tier ?? ''" size="sm" :options="tiers" :aria-label="`「${label(r)}」的级别`" @change="v => { r.tier = v || null; }" />
-          <span v-if="r.item" class="fixed">{{ r.due ? `计划 ${r.due}` : "没写日期" }}</span>
-          <DayPick v-else v-model="r.due" :label="`「${label(r)}」计划哪天做完`" />
-          <UiSelect v-model="r.waits" multiple size="sm" :options="waitsOn(r)" placeholder="不用等别的" :aria-label="`「${label(r)}」要先等哪几件`" />
-          <UiSelect :model-value="r.milestone ?? ''" size="sm" :options="stones" :aria-label="`「${label(r)}」算进哪个里程碑`" @change="v => { r.milestone = v || null; }" />
+          <div class="cell" :data-label="LABELS[0]"><span v-if="r.item" class="fixed">{{ ownerOf(r) || "没写负责人" }}</span>
+            <UiSelect v-else :model-value="r.owner ?? ''" :options="people" placeholder="选一个人" :aria-label="`「${label(r)}」谁来做`" @change="v => { r.owner = v; }" /></div>
+          <div class="cell" :data-label="LABELS[1]"><UiSelect :model-value="r.tier ?? ''" :options="tiers" :aria-label="`「${label(r)}」的级别`" @change="v => { r.tier = v || null; }" /></div>
+          <div class="cell" :data-label="LABELS[2]"><span v-if="r.item" class="fixed">{{ r.due ?? "没写" }}</span>
+            <DayPick v-else v-model="r.due" :label="`「${label(r)}」计划哪天做完`" /></div>
+          <div class="cell" :data-label="LABELS[3]"><UiSelect v-model="r.waits" multiple :options="waitsOn(r)" placeholder="不用等别的" :aria-label="`「${label(r)}」要先等哪几件`" /></div>
+          <div class="cell" :data-label="LABELS[4]"><UiSelect :model-value="r.milestone ?? ''" :options="stones" :aria-label="`「${label(r)}」算进哪个里程碑`" @change="v => { r.milestone = v || null; }" /></div>
         </div>
         <p v-else class="small muted">{{ [ownerOf(r), r.due && `计划 ${r.due}`, r.waits.length && `先等${r.waits.map(k => `「${table.rows.find(x => x.key === k)?.title}」`).join("")}`].filter(Boolean).join(" · ") }}</p>
         <p v-if="already(r)" class="small muted">已经在等{{ already(r) }}</p>
@@ -107,6 +109,7 @@ const label = (r: Row) => r.title.trim() || "这一件";
 .split section { display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px; min-width: 0; }
 .split section > .btn { justify-self: start; }
 .split h3 { margin: 0; font-size: 15px; font-weight: 600; }
+.split h3 .muted { font-weight: 400; }
 .split p { margin: 0; overflow-wrap: anywhere; }
 .stone { display: grid; grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr) minmax(0, 1fr) auto; gap: 8px; align-items: center; font-size: 13.5px; }
 .piece { display: grid; grid-template-columns: minmax(0, 1fr); gap: 7px; padding: 11px 0; border-top: 1px solid var(--line); }
@@ -114,11 +117,19 @@ const label = (r: Row) => r.title.trim() || "这一件";
 .name { flex: 1; min-width: 0; font-size: 14px; font-weight: 550; overflow-wrap: anywhere; }
 .name .badge { margin-left: 8px; font-weight: 400; }
 .picks { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 8px; align-items: center; }
-.fixed { font-size: 13px; color: var(--ink-2); overflow-wrap: anywhere; }
+.names { padding-top: 2px; }
+.cell { display: grid; grid-template-columns: minmax(0, 1fr); min-width: 0; }
+.fixed { font-size: 13.5px; color: var(--ink-2); overflow-wrap: anywhere; }
 .more { display: flex; flex-wrap: wrap; gap: 4px 14px; align-items: baseline; }
 .warn { color: var(--warn); }
 @media (max-width: 760px) {
-  .stone, .picks { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-  .stone .input { grid-column: 1 / -1; }
+  .picks { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .stone { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) auto; }
+  .stone > .input { grid-column: 1 / 3; }
+  .stone > .btn { grid-area: 1 / 3; }
+  .stone > :nth-child(3) { grid-column: 2 / 4; }
+  .names { display: none; }
+  .cell { gap: 2px; align-content: start; }
+  .cell::before { content: attr(data-label); font-size: 12px; color: var(--muted); }
 }
 </style>

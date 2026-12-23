@@ -88,7 +88,7 @@ describe("删掉一段私聊以后，哪里都搜不到它", async () => {
   // 受理时同意的单子字段（flows/requests/tickets.ts），从他说的话里整理出来。
   run(app.db, "insert into item_tickets(item_id, kind, user_id, node, state, fields, created_at, updated_at) values(?,'demo:story','mei','n1','agreed',?,?,?)", kept.id, JSON.stringify({ values: { title: "需求", detail: said }, own: [] }), now(), now());
   // 拆分时定的里程碑（items/tracking/plan/），名字从需求里来。
-  run(app.db, "insert into item_milestones(id, item_id, name, needs, added_by, created_at, updated_at) values('ms_1',?,?,'[]','mei',?,?)", kept.id, `交出${MARK}的名单`, now(), now());
+  run(app.db, "insert into item_milestones(id, item_id, name, needs, added_by, created_at, updated_at) values('ms_1',?,?,'[]','mei',?,?)", kept.id, said, now(), now());
   // 往群里发的（items/tracking/push/）：推进里说了从群里记下的卡点。
   run(app.db, `insert into team_posts(id, space_id, kind, chat_id, day, items, why, text, snapshot, state, node, created_at, updated_at) values('tp_1',?,'nudge','oc_need','2026-12-23',?,?,?,?,'sent','here',?,?)`,
     space, JSON.stringify([{ itemId: kept.id, text: said, key: "waiting:" }]), said, said, JSON.stringify({ core: said }), now(), now());
