@@ -26,6 +26,10 @@ const rules: Record<string, RouteRule> = {
   "DELETE /api/flows/:id": "self",
   "POST /api/flows/:id/copy": "self",
   "GET /api/flows/:id/source": cap("flows.view", "list"),
+  "GET /api/flows/:id/reading": cap("flows.view", "list"),
+  // 自己答应过哪些流程以后都自动开始，和收回。
+  "GET /api/flows/agreed": "self",
+  "DELETE /api/flows/agreed/:flow": "self",
   "GET /api/items/:id/flow": cap("flows.view", "item:p.id"),
   "POST /api/items/:id/flow/changes/:change": cap("flows.operate", "item:p.id"),
   "POST /api/items/:id/flow": cap("flows.operate", "item:p.id"),
@@ -86,7 +90,7 @@ export const flowsModule: ModuleManifest = {
       void import("../../context/items/tracking/signals/round.ts").then(m => m.signalRound(app)).catch(e => console.warn("[omem] 需求的提醒没有算完", e));
     },
   }],
-  askHandlers: ["flow-stage", "flow-plugin-gate", "flow-save", "flow-reconcile-step"],
+  askHandlers: ["flow-stage", "flow-auto-start", "flow-plugin-gate", "flow-save", "flow-reconcile-step"],
   // 本地试验仍用 study-trial；与某一轮阶段绑定的旧队列也不能在流程关闭后跑。
   runInputKeys: ["flowStartedAt"],
   consumers: consumers.filter(c => c.id.startsWith("flow-") || c.id === "flows.engine"),

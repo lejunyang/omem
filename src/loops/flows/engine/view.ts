@@ -13,6 +13,7 @@ import { byPerson, displayName, gatePerson, personLabel, roleMoved } from "../pe
 import { tierOf } from "../../../context/items/tracking/classify.ts";
 import { tierNames } from "../team/hints.ts";
 import { differences, wholeFlow } from "../team/stages.ts";
+import { startWaitsFor } from "../team/start-asks.ts";
 import { itemFlow, itemStages, stageLog, roundHistory, type ItemFlow, type StageRow } from "../store.ts";
 import { storedReview } from "../review.ts";
 import { pendingReconcileAsk } from "../reconcile.ts";
@@ -94,18 +95,19 @@ function stepsView(app: App, item: Item, f: ItemFlow) {
   return {
     changed: [...stages].flatMap(([id, x]) => {
       const d = now(id);
-      return d ? [{ id, added: !!x.added, by: x.by ? describeStage({ ...d, by: x.by.from }, label).carrier : null, gate: x.gate ? describeStage({ ...d, gate: x.gate.from }, label).gate : null }] : [];
+      return d ? [{ id, added: !!x.added, by: x.by ? describeStage({ ...d, by: x.by.from }, label, "事项主人").carrier : null, gate: x.gate ? describeStage({ ...d, gate: x.gate.from }, label, "事项主人").gate : null }] : [];
     }),
     removed: removed.map((e) => ({ id: e.stage, name: e.name, by: displayName(app, e.by), at: e.at })),
     left: f.changes.stages.filter((s) => !now(s.id)).map((s) => ({ id: s.id, name: s.name, tiers: (s.tiers ?? []).map((t) => names.get(t) ?? t) })),
   };
 }
-/** 这件事是哪一级、这一级选的是哪份流程；在走的就是那份时 `flow` 是 null。 */
+/** 这件事是哪一级、这一级选的是哪份流程；在走的就是那份时 `flow` 是 null。`waitsFor`：在等谁同意自己开始。 */
 function levelView(app: App, item: Item, f: ItemFlow | null) {
   const tier = tierOf(app, item);
   if (!tier) return null;
   const name = tier.flow === f?.id ? null : listFlows(app).find((x) => x.id === tier.flow)?.definition?.name;
-  return { id: tier.id, label: tier.label, flow: name ? { id: tier.flow, name } : null };
+  const waits = f ? null : startWaitsFor(app, item.id);
+  return { id: tier.id, label: tier.label, flow: name ? { id: tier.flow, name } : null, ...(waits ? { waitsFor: displayName(app, waits) } : {}) };
 }
 /** "等到 01:00 再开始" with no reason in front: the stage's time line already says it. */
 const WAITING_NOTE = /^等到 .+ 再开始$/;

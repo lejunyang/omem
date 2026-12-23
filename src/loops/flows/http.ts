@@ -6,12 +6,13 @@ import { z } from "zod";
 import type { App } from "../../core/app.ts";
 import { HttpError } from "../../core/util.ts";
 import { itemScope, requireItem } from "../../context/items/access.ts";
-import { flowVisibleIn, flowSpaces, listFlows, parseFlow, parseFlowForSave, unavailableFlowReferences, summarizeStage, removeFlow, describeStage, describeFlow, budgetSchema } from "./definitions.ts";
+import { flowVisibleIn, flowSpaces, listFlows, parseFlow, parseFlowForSave, readFlow, unavailableFlowReferences, summarizeStage, removeFlow, describeStage, describeFlow, budgetSchema, type FlowDefinition } from "./definitions.ts";
 import { flowView, flowStageCards, followStudyNow, ownerAction, recordStage, signStageTest, startFlow, startRound, stopFlow, updateStageBudget, type OwnerAction } from "./engine.ts";
 import { itemFlow, itemStages } from "./store.ts";
 import { getItem } from "../../context/items/store.ts";
 import { isOwner } from "../../kernel/identity/permissions.ts";
 import { flowEditor, flowRefused, requireFlowEdit, requireFlowKeeper } from "./team/access.ts";
+import { agreements, takeBack } from "./team/consent.ts";
 import { copyFlow, flowSource, submitFlow } from "./team/copy.ts";
 import { teamHints, teamTiers } from "./team/hints.ts";
 import { stepSchema } from "./team/step-schema.ts";
@@ -67,12 +68,14 @@ export function flowBoard(app: App, userId: string, only?: "mine" | "blocked") {
 /** The engine's question kind is needed to distinguish an entry gate from completion approval. */
 function view(app: App, id: string, userId: string, payload = flowView(app, id)) {
   const rows = itemStages(app, id);
-  const cards = flowStageCards(app, id, userId), flow = itemFlow(app, id), rights = stepRights(app, getItem(app, id), userId);
+  const item = getItem(app, id), cards = flowStageCards(app, id, userId), flow = itemFlow(app, id), rights = stepRights(app, item, userId);
+  // “你” in it is the item's owner: anyone else reads the name.
+  const owner = item.userId === userId ? null : displayName(app, item.userId);
   // Which of the steps this reader may change now: the same rule the change itself goes by (team/steps.ts).
   const may = (op: "remove" | "by" | "gate", stage: string) => !!flow && !flow.endedAt && !payload.flow?.study
     && !stepRefused(rights, op, flow.definition.stages.find((d) => d.id === stage), rows.find((r) => r.id === stage));
-  return { ...payload, addStep: !!flow && !flow.endedAt && !payload.flow?.study && !stepRefused(rights, "add"),
-    stages: payload.stages.map((s) => ({ ...s, question: rows.find((r) => r.id === s.id)?.control.question ?? null, card: cards.get(s.id), may: { remove: may("remove", s.id), by: may("by", s.id), gate: may("gate", s.id) } })) };
+  return { ...payload, owner, addStep: !!flow && !flow.endedAt && !payload.flow?.study && !stepRefused(rights, "add"),
+    stages: payload.stages.map((s) => ({ ...s, ...(owner && s.carrier.kind === "owner" ? { carrier: { ...s.carrier, label: owner } } : {}), question: rows.find((r) => r.id === s.id)?.control.question ?? null, card: cards.get(s.id), may: { remove: may("remove", s.id), by: may("by", s.id), gate: may("gate", s.id) } })) };
 }
 
 function body<T extends z.ZodType>(schema: T, input: unknown): z.infer<T> {
@@ -121,14 +124,21 @@ export function registerFlowRoutes(server: FastifyInstance, app: App, who: (req:
     revokeGate(app, id, stage, who(req));
     return { ok: true };
   });
+  /** A definition in words, for the definitions page. In a team's flow the item's owner is whoever's item it is, not the reader. */
+  const reading = (f: FlowDefinition, userId: string) => {
+    const tiers = teamTiers(app, f), label = personLabel(app, isOwner(app, userId), f.space);
+    return { ok: true, unavailableReferences: unavailableFlowReferences(f), unavailableChecks: gateSettingsForFlow(app, f.id).unavailableChecks, id: f.id, name: f.name, description: f.description, repeat: f.repeat ?? null, repeatDescription: describeFlow(f), space: f.space ?? null, hints: teamHints(app, f), levels: [...tiers].map(([id, label]) => ({ id, label })),
+      stages: f.stages.map((s) => ({ id: s.id, name: s.name, ...describeStage(s, label, f.space ? "事项主人" : undefined), needs: s.needs, ...(s.tiers ? { tiers: s.tiers.map((t) => tiers.get(t) ?? t) } : {}) })) };
+  };
+  // Read by whoever sees the flow, also when they may not change any.
+  server.get("/api/flows/:id/reading", async (req) => reading(readFlow(app, (req.params as { id: string }).id, visibleTo(who(req))), who(req)));
   server.post("/api/flows/validate", async (req) => {
     requireFlowKeeper(app, who(req));
     const raw = body(z.object({ yaml: z.string().max(60000) }), req.body).yaml, userId = who(req);
     try {
-      const f = parseFlowForSave(app, raw), tiers = teamTiers(app, f);
+      const f = parseFlowForSave(app, raw);
       // `refused`: it reads well, but is not theirs to save.
-      return { ok: true, refused: flowRefused(app, userId, f.id, f), unavailableReferences: unavailableFlowReferences(f), unavailableChecks: gateSettingsForFlow(app, f.id).unavailableChecks, id: f.id, name: f.name, description: f.description, repeat: f.repeat ?? null, repeatDescription: describeFlow(f), space: f.space ?? null, hints: teamHints(app, f), levels: [...tiers].map(([id, label]) => ({ id, label })),
-        stages: f.stages.map((s) => ({ id: s.id, name: s.name, ...describeStage(s, personLabel(app, isOwner(app, userId), f.space)), needs: s.needs, ...(s.tiers ? { tiers: s.tiers.map((t) => tiers.get(t) ?? t) } : {}) })) };
+      return { ...reading(f, userId), refused: flowRefused(app, userId, f.id, f) };
     } catch (e) { return { ok: false, problem: (e as Error).message }; }
   });
   server.put("/api/flows/:id", async (req) => {
@@ -148,6 +158,8 @@ export function registerFlowRoutes(server: FastifyInstance, app: App, who: (req:
     return copyFlow(app, (req.params as { id: string }).id, to, who(req), visibleTo(who(req)));
   });
   server.get("/api/flows/:id/source", async (req) => ({ source: await flowSource(app, (req.params as { id: string }).id, visibleTo(who(req))) }));
+  server.get("/api/flows/agreed", async (req) => agreements(app, who(req)));
+  server.delete("/api/flows/agreed/:flow", async (req) => { takeBack(app, who(req), (req.params as { flow: string }).flow); return agreements(app, who(req)); });
   server.get("/api/items/:id/flow", async (req) => view(app, itemId(req, false), who(req)));
   server.post("/api/items/:id/flow", async (req) => { const id = itemId(req, true); return view(app, id, who(req), await startFlow(app, id, body(z.object({ flow: z.string() }), req.body).flow, { actor: "owner", userId: who(req) })); });
   server.delete("/api/items/:id/flow", async (req) => { const id = itemId(req, true); return view(app, id, who(req), await stopFlow(app, id, who(req))); });

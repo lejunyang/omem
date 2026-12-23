@@ -15,7 +15,6 @@ import { canShowRemote, type RemoteAvailability } from "./modules/remote/lib/dev
 import { spaceOptions } from "./modules/spaces/lib/spaces";
 import { activeContextIds, capAnywhere, hasCap, hasPerm, moduleOn, runningModules, settingsAnywhere, settingsArea, type RuntimeModule } from "./lib/caps";
 import { pageOn, visibleCodeTabs } from "./modules/pages";
-import { keepsFlows } from "./modules/flows/lib/team";
 import { preloadRoute, preloadWhenIdle } from "./preload";
 import { activeModules, withModuleNav } from "./modules";
 import type { NavEntry } from "./modules/types";
@@ -146,8 +145,8 @@ const open = computed(() => [...shownNav.value.map((n) => n.to), ...(shownNav.va
   // 远程 joins the nav only after asking whether this machine has it: a link opened straight at it is judged before that.
   ...(maySeeRemote.value ? ["/remote"] : []),
   ...visibleCodeTabs().map(entry => entry.to),
-  // 流程定义 is for whoever may change a team's flows; which spaces those are is known once the spaces are loaded.
-  ...((state.spaces.length ? keepsFlows() : capAnywhere("flows.edit")) ? ["/flows"] : []),
+  // 流程定义: a card asking to start one links to it, so whoever sees flows may read it there.
+  ...(capAnywhere("flows.view") ? ["/flows"] : []),
   ...(hasCap("rules.view") && hasPerm("agents.manage") ? ["/rules/archive"] : []),
   ...(hasCap("rules.view") ? ["/rules/probes"] : []),
 ]);

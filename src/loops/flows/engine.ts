@@ -38,6 +38,7 @@ import { findSpace } from "../../core/spaces.ts";
 import { tierIdOf } from "../../context/items/tracking/classify.ts";
 import { requireFlowEdit } from "./team/access.ts";
 import { stagesFor } from "./team/stages.ts";
+import { noticeItem, refreshStartAsks } from "./team/start-asks.ts";
 import { contextActive } from "../../kernel/modules/context-state.ts";
 import { requireContextOpen } from "../../kernel/modules/context-classes.ts";
 
@@ -197,7 +198,7 @@ registerAskHandler("flow-plugin-gate", async (app, ask, ctx) => {
 
 registerAskHandler("flow-save", async (app, ask, ctx) => {
   if (ask.answeredBy !== ask.userId || ask.choice !== 0) return;
-  saveFlow(app, String(ctx.raw), ask.userId, true);
+  saveFlow(app, String(ctx.raw), ask.userId, true, typeof ctx.by === "string" ? ctx.by : ask.userId);
 }, (app, ask, ctx, by, answer) => {
   if (ask.userId !== by) throw new HttpError(403, "流程定义只能由主人、或管它那个空间的人确认启用");
   if (answer.choice !== 0) return;
@@ -208,6 +209,7 @@ registerAskHandler("flow-save", async (app, ask, ctx) => {
 export async function flowReminders(app: App, at = new Date()) {
   if (!contextActive("flows")) return;
   attachFlows(app);
+  await refreshStartAsks(app);
   for (const { item_id: id } of all<{ item_id: string }>(app.db, "select item_id from item_flows where ended_at is null")) await serial(app, id, async () => {
     // Recover terminal runs missed during downtime, then remind only the still-waiting stages.
     await advanceNow(app, id, "例行检查", at);
@@ -242,6 +244,7 @@ export function attachFlows(app: App) {
   const listener = (e: AppEvent) => {
     if (!contextActive("flows")) return;
     if (e.type === "changed" && e.entity === "item") {
+      noticeItem(app, e.id);
       const f = itemFlow(app, e.id);
       if (f && !f.endedAt && isClosed(getItem(app, e.id).status)) void advance(app, e.id, "事项关闭").catch((err) => console.warn(`[omem] 事项关闭时结束流程失败：${(err as Error).message}`));
       return;
