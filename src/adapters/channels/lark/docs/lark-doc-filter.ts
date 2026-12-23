@@ -246,4 +246,3 @@ export function docRules(app: App, userId: string) {
     version: book.version,
   };
 }
-export const docSkipper = (app: App, userId: string) => docRules(app, userId).skip;

@@ -182,8 +182,9 @@ export function chatCapture(app: App, userId: string) {
       },
       /** For the record of what was not kept: this message when it is for what they said about it, else the whole chat. */
       note(m?: LarkMessage) {
-        const d = m && of(m), one = d && refused(d) ? { d, id: m.message_id } : { d: collect({ offHours: offHours(Date.now()) }), id: "" };
-        noteNotKept(app, userId, { channel: "lark", kind: "chat", target: chat.chatId, messageId: one.id, name: chat.name }, one.d);
+        const said = m && of(m), about = { channel: "lark", kind: "chat", target: chat.chatId, name: chat.name } as const;
+        if (said && refused(said)) noteNotKept(app, userId, { ...about, messageId: m.message_id }, said);
+        else noteNotKept(app, userId, about, collect({ offHours: offHours(Date.now()) }));
       },
     };
   };
@@ -206,9 +207,10 @@ export function involves(messages: LarkMessage[], me: string | undefined, topics
 /** Whether the ingest role should see this batch, given the chat's policy and whether the person is in it. */
 export const wantsIngest = (policy: CapturePolicy, involved: boolean) => policy === "ingest" || (policy === "involved" && involved);
 
-export function setCapturePolicy(app: App, chatId: string, policy: CapturePolicy | null) {
+/** The owner's setting for one chat; `by`: who changes it, when that is someone who manages the settings for him. */
+export function setCapturePolicy(app: App, chatId: string, policy: CapturePolicy | null, by?: string) {
   const { userId } = hostAccount(app);
-  saveCaptureSetting(app, userId, "lark", { kind: "chat", target: chatId, collect: policy });
+  saveCaptureSetting(app, userId, "lark", { kind: "chat", target: chatId, collect: policy }, by);
 }
 
 /**

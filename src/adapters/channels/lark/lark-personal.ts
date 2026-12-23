@@ -424,7 +424,7 @@ function entryRules(app: App, kind: "event" | "meeting", userId: string, spaceId
     keep(uri: string, e: Entry): boolean {
       if (e.text === undefined && book.mayKeep(facts(e), "ingest")) return true;
       const d = book.collect(facts(e), "ingest");
-      if (d.value === "skip") noteNotKept(app, userId, { channel: "lark", kind, target: uri, name: e.name }, d);
+      if (d.value === "skip") noteNotKept(app, userId, { channel: "lark", kind, target: uri }, d);
       return d.value !== "skip";
     },
     store(input: Omit<UpsertInput, "spaceId" | "archive" | "kind">, e: Entry) {
