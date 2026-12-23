@@ -1,13 +1,20 @@
 import type { ConsumerDeclaration } from "../../../kernel/modules/context-types.ts";
 
 export const consumers: readonly ConsumerDeclaration[] = [
-  // files 从事项的目录（src/context/items/）写起。团队订阅带来的事项归谁（people.ts），总览里挂着的外部对象现在在哪几个阶段（overview.ts）。
+  // files 从事项的目录（src/context/items/）写起。团队订阅带来的事项归谁（people.ts），总览里挂着的外部对象现在在哪几个阶段（overview.ts），
+  // 需求的群在哪（groups/find.ts）和机器人进群后挂到事项上（groups/join.ts）。
   {
     id: "tracking",
     roles: [],
     runs: [],
-    reads: [{ kind: "items", required: true }, { kind: "lines", required: false }, { kind: "flows", required: true }],
-    writes: [{ kind: "items", required: true }, { kind: "lines", required: false }],
-    files: ["tracking/overview.ts", "tracking/people.ts"],
+    reads: [
+      { kind: "items", required: true }, { kind: "lines", required: false }, { kind: "flows", required: true },
+      { kind: "sources", required: false }, { kind: "chats", required: false }, { kind: "asks", required: false },
+    ],
+    writes: [
+      { kind: "items", required: true }, { kind: "lines", required: false }, { kind: "asks", required: false },
+      { kind: "sources", required: false }, { kind: "people", required: false }, // 新群先占一份空的材料；存材料的函数也会写人物。
+    ],
+    files: ["tracking/overview.ts", "tracking/people.ts", "tracking/groups/find.ts", "tracking/groups/join.ts", "tracking/groups/asks.ts"],
   },
 ];

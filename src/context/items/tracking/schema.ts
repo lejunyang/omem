@@ -26,16 +26,23 @@ const tierSchema = z.strictObject({ ...tierShape, when: conditionSchema.optional
 export type Tier = z.infer<typeof tierSchema>;
 /** 推送到哪个群；能选哪些、谁能选在 report-chats.ts。 */
 const reportSchema = z.object({ chatId: z.string().min(1).max(200).nullable() }).strict();
+/** 自动进需求群（./groups/）：开不开，每天最多进几个，能不能用实例主人的身份拉（只有他自己能改，settings.ts）。 */
+const joinSchema = z.object({ enabled: z.boolean(), perDay: z.number().int().min(1).max(50), asOwner: z.boolean() }).partial().strict();
 /** `tiers`：团队改过的级别清单，null 回到插件或内置的；`tierList`：几份插件清单里用哪一份（`plugin:id`）。 */
-export const trackingPatch = z.object({ columns: columnsSchema, people: peopleSchema, report: reportSchema, tiers: tierListOf(tierSchema).nullable(), tierList: z.string().max(200).nullable() }).partial().strict();
-export type Tracking = { columns: z.infer<typeof columnsSchema>; people: z.infer<typeof peopleSchema>; report: z.infer<typeof reportSchema>; tiers?: Tier[] | null; tierList?: string | null };
+export const trackingPatch = z.object({ columns: columnsSchema, people: peopleSchema, report: reportSchema, join: joinSchema, tiers: tierListOf(tierSchema).nullable(), tierList: z.string().max(200).nullable() }).partial().strict();
+export type TrackingPatch = z.infer<typeof trackingPatch>;
+export type Tracking = Required<Omit<TrackingPatch, "join" | "tiers" | "tierList">> & { join: Required<z.infer<typeof joinSchema>>; tiers?: Tier[] | null; tierList?: string | null };
+/** 没设过的用默认值补齐；级别没设过就不写，回到插件或内置的。 */
+export const fillTracking = ({ tiers, tierList, ...t }: TrackingPatch): Tracking => ({
+  columns: [], people: {}, report: { chatId: null }, ...t, join: { enabled: false, perDay: 10, asOwner: false, ...t.join },
+  ...(tiers ? { tiers } : {}), ...(tierList ? { tierList } : {}),
+});
 
 /** 空间设置里 `tracking` 一块的核对（模块清单的 spaceSettings）：写进去的一定是整份、合规的。 */
 export function normalizeTracking(next: unknown): Tracking {
   const r = trackingPatch.safeParse(next ?? {});
   if (!r.success) throw new HttpError(400, `团队跟踪设置有误：${r.error.issues[0].path.join(".")} ${r.error.issues[0].message}`);
-  const { tiers, tierList } = r.data;
-  const t: Tracking = { columns: r.data.columns ?? [], people: r.data.people ?? {}, report: r.data.report ?? { chatId: null }, ...(tiers ? { tiers } : {}), ...(tierList ? { tierList } : {}) };
+  const t = fillTracking(r.data);
   const names = t.columns.map(c => c.name), stages = t.columns.flatMap(c => c.stages);
   const twice = names.find((n, i) => names.indexOf(n) !== i);
   if (twice) throw new HttpError(400, `有两列都叫「${twice}」`);
