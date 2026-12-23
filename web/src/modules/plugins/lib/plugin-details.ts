@@ -36,6 +36,9 @@ export type Plugin = {
   flows?: { id: string; added: boolean; kept: boolean; exists: boolean; error: string | null }[];
   rules: { file: string; id: string | null; name: string; enabled: boolean; created: boolean; error?: string | null }[];
   mcp: { name: string; added: boolean; missing: string[] }[];
+  /** 场景包带来的回答方式和提纲模板。 */
+  answers: { kind: "audiences" | "templates"; id: string; status: "pending" | "added" | "kept" | "deleted" | "failed"; builtin: boolean; error: string | null }[];
+  outlines: { name: string; errors: string[] }[];
   tools: string[];
   page: { title: string } | null;
   services: { name: string; description: string; command: string }[];
@@ -55,6 +58,13 @@ export type Plugin = {
 };
 
 // ------------------------------------------------------------------ what a plugin may do and brings
+
+export const ANSWER_KIND = { audiences: "给谁看", templates: "消息模板" };
+export function answerStatus(a: Plugin["answers"][number]) {
+  if (a.status === "failed") return `没有加入：${a.error}`;
+  if (a.status === "added") return a.builtin ? "已加入，盖过内置的那份" : "已加入";
+  return { kept: "已有，保留你的", deleted: "已删除，不再自动加入", pending: "尚未加入" }[a.status];
+}
 
 /** Its own tools, in one line (the trust dialog). */
 function toolLine(p: Plugin) {
@@ -104,6 +114,8 @@ export function summary(p: Plugin) {
     n(p.flows?.length ?? 0, "个流程"),
     n(p.spaces.length, "个空间"),
     n(p.mcp.length, "个 MCP"),
+    n(p.answers.length, "份回答方式"),
+    n(p.outlines.length, "套收录提纲"),
     n(p.backends?.length ?? 0, "个 AI 后端"),
     n(p.services.length, "个服务"),
     n(p.hooks?.length ?? 0, "个回调"),
@@ -119,7 +131,7 @@ export function hasDetail(p: Plugin) {
   return !!(
     m.tools.length || m.writes || m.hostTools.length || permissionNotes(p, true).length ||
     p.page || p.slots?.length || p.agents.length || p.skills.length || p.backends?.length || p.spaces.length ||
-    p.flows?.length || p.rules.length || p.mcp.length || p.dir || p.installed || p.linked ||
+    p.flows?.length || p.rules.length || p.mcp.length || p.answers.length || p.outlines.length || p.dir || p.installed || p.linked ||
     (p.trust === "trusted" && p.runMode) || (m.credential && p.source === "data") ||
     p.services.length || p.hooks?.length
   );
