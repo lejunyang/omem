@@ -31,7 +31,7 @@ export { AI_KEY_BACKENDS, type KeyBackend, ARK_BASE, providerFormats, keyBackend
 export {
   sessionOthersSchema, type SessionOthers, pairScoutSchema, type PairScoutSettings, pairCheckSchema,
   type PairCheckSettings, pairWatchSchema, type PairWatchSettings, pairDoubleSchema,
-  type PairDoubleSettings, pairPreset, pairingSchema,
+  type PairDoubleSettings, pairRewriteSchema, type PairRewriteSettings, pairPreset, pairingSchema,
 } from "../kernel/config/conversation.ts";
 export {
   commandRuleSchema, type CommandRule, jsonPattern, operationScopeSchema, operationRuleSchema,

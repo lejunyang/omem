@@ -5,7 +5,7 @@ import { loadPairDisplay, pairDisplay, pairIcon, pairLine, pairLineShown, pairLi
 
 /**
  * The one quiet line under an answer Pair ran beside (docs/v2/loops/pairing.md): what 帮查 sent, what the
- * check found, what 盯着 said while it worked, how 双答 ended. The words are the server's (`line`);
+ * check found, what 盯着 said while it worked, how 双答 ended, what 改稿 found wrong with the writing. The words are the server's (`line`);
  * nothing at all when no kind has anything to say. It links to the one Pair run that spoke, or to the
  * answer's own run (`turnRunId`), which lists every Pair run under it.
  */
@@ -22,6 +22,7 @@ const title = computed(() => {
     parts.check ? "交卷检查：按五项清单读了一遍回答，有要紧的缺口就补一轮" : "",
     parts.watch ? `${pairDisplay.labels.watch}：长的一轮里隔一段看进展，必要时递一句建议或问你` : "",
     parts.double ? `${pairDisplay.labels.double}：另一家的模型独立答一遍，助手核对分歧后合成` : "",
+    parts.rewrite ? `${pairDisplay.labels.rewrite}：对照消息模板看写法，没做到的由助手再写一版；只看写法，不查对错` : "",
   ].filter(Boolean);
   return `${name} 在旁边做了这些——${said.join("；")}。点开看 ${name} 这一轮的运行。`;
 });

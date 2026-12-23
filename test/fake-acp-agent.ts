@@ -526,6 +526,7 @@ new AgentSideConnection(
         const check = prompt.includes("# 交卷检查");
         const watching = prompt.includes("# Pair 看进展");
         const revision = prompt.includes("# Pair 补查");
+        const restyle = prompt.includes("# Pair 改稿");
         const gate = async (part: string) => {
           const path = join(home, `${key}.${part}`);
           writeFileSync(path + ".ready", "");
@@ -543,7 +544,7 @@ new AgentSideConnection(
           appendFileSync(join(home, "pair-tools.jsonl"), JSON.stringify({ key, scout, check, watching, revision, second, merge, name, result }) + "\n");
           return result;
         };
-        appendFileSync(join(home, "pair-turns.jsonl"), JSON.stringify({ key, scout, check, watching, revision, second, merge, prompt, sessionId: p.sessionId, pid: process.pid }) + "\n");
+        appendFileSync(join(home, "pair-turns.jsonl"), JSON.stringify({ key, scout, check, watching, revision, restyle, second, merge, prompt, sessionId: p.sessionId, pid: process.pid }) + "\n");
         const ref = /@ref (src:[A-Za-z0-9_-]+)/.exec(prompt)?.[1];
         const answer = "原回答：退款需三天。" + (prompt.includes("@long") ? "退款时间按工作日计算，处理范围包含普通订单和取消订单；申请时需要提供订单号，并核对款项状态及收款账户。遇到金额不一致时要联系人工处理，跨月退款仍以申请日为起点。" : "");
         if (revision) appendFileSync(join(home, "pair-revisions.jsonl"), JSON.stringify({ key, prompt }) + "\n");
@@ -596,6 +597,9 @@ new AgentSideConnection(
               ...(item === 2 && !pass ? { gap: "退款天数与规则不一致", basis: ref ?? "提问要求退款天数", severity: prompt.includes("@check-minor") ? "minor" : "must" } : {}),
             })) });
             await say("检查结束");
+          } else if (restyle) {
+            if (prompt.includes("@restyle-gate")) await gate("restyle");
+            await say(prompt.includes("@restyle-same") ? answer.slice(0, -1) : answer.replace("原回答：退款需三天。", prompt.includes("@restyle-new") ? "共 412 笔。" : "三天退款。\n\n"));
           } else if (revision) {
             if (prompt.includes("@revision-gate")) await gate("revision");
             if (prompt.includes("@revision-fail")) throw Error("假补答失败");
