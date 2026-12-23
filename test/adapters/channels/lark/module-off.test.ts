@@ -70,6 +70,7 @@ const expected: [string, string, string][] = [
   ["set_chat_watch", "lark-capture", "owner"],
   ["set_lark_backfill", "lark-capture", "owner"],
   ["set_lark_capture_policy", "lark-capture", "owner"],
+  ["my_capture", "lark-capture", "ask.send"],
   ["set_lark_subscription", "lark-capture", "owner"],
   ["propose_knowledge_mapping", "lark-capture", "owner"],
   ["lark_wiki_crawl", "collect", "settings.manage"],
@@ -141,7 +142,7 @@ it("关闭时飞书和旧地址返回 404，开启和重开后路由与规则恢
   const { ROUTE_RULES } = await import("../../../../src/kernel/identity/routes.ts");
   const { http } = await import("../../../../src/adapters/channels/lark/module/http.ts");
   const migrated = Object.keys(http.routes.rules);
-  expect(migrated).toHaveLength(51);
+  expect(migrated).toHaveLength(60);
   expect(migrated).toEqual(expect.arrayContaining(["POST /api/lark/chat-action", "POST /api/lark/message-action/recall"]));
   expect(http.routes.legacy).toHaveLength(7);
   for (const disabled of [[], ["lark"], []]) {
