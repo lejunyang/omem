@@ -8,7 +8,7 @@ import { HttpError } from "../../../core/util.ts";
 import { getRun } from "../../../kernel/agent/run/runs.ts";
 import { hasSyncStash, syncInProgress } from "./code-sync.ts";
 import type { WorktreeRef } from "./worktree-index.ts";
-import { leaseWorkspace, workDirOf } from "./workspaces.ts";
+import { addTree, leaseWorkspace, workDirOf } from "./workspaces.ts";
 import { extensions } from "../../../kernel/modules/extension-points.ts";
 
 const ID = ["-c", "user.name=omem", "-c", "user.email=omem@localhost"];
@@ -210,7 +210,7 @@ export function branchWorktree(app: App, repo: Space, runId: string, path: strin
     if (slot) ref.slot = slot.path;
     else {
       git(root, ["worktree", "prune"]);
-      const made = git(root, ["worktree", "add", "-q", "--detach", path, tip ?? ref.base]);
+      const made = addTree(app, root, runId, path, tip ?? ref.base);
       if (!made.ok) throw new Error(`在 ${repo.id} 创建工作区失败：${made.stderr}`);
     }
   }

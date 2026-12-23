@@ -7,7 +7,7 @@ import CodeWorkList from "../components/CodeWorkList.vue";
 import DelegateDialog from "../components/DelegateDialog.vue";
 import Icon from "../../../ui/Icon.vue";
 import UiSegmented from "../../../ui/UiSegmented.vue";
-import { mayDelegate } from "../../../lib/caps";
+import { delegateBlocked, mayDelegate } from "../../../lib/caps";
 import { pageParam } from "../../../lib/route";
 import { state } from "../../../store";
 
@@ -22,7 +22,7 @@ const id = pageParam("/code/:id?");
 const keyword = ref("");
 const scope = ref<"space" | "all">("space");
 /** 交办 hands work to the coding Agent on this machine: the owner, or someone who holds 交办编码 in some space. */
-const canStart = computed(() => mayDelegate());
+const canStart = computed(() => mayDelegate() && !delegateBlocked());
 const delegateOpen = ref(false);
 
 // One CodeWork per work: another round of the same work (picked in its activity, or just started from
@@ -57,6 +57,7 @@ const notWork = () => void router.replace(`/runs/${id.value}`);
     <aside class="list-col">
       <div class="head">
         <div class="row top"><CodeTabs current="work" /><span class="spacer" /><button v-if="canStart" class="btn sm" title="交办编码任务或评审一个分支" @click="delegateOpen = true"><Icon name="code" :size="14" />交办</button></div>
+        <p v-if="delegateBlocked()" class="muted small blocked">现在不能交办。{{ delegateBlocked() }}。</p>
         <label class="search"><Icon name="search" :size="14" /><input v-model="keyword" placeholder="标题、分支、任务里的字或 id" aria-label="搜索交办" /></label>
         <UiSegmented v-model="scope" size="sm" aria-label="范围" :options="[{ value: 'space', label: '当前空间' }, { value: 'all', label: '所有空间' }]" />
       </div>
@@ -96,6 +97,10 @@ const notWork = () => void router.replace(`/runs/${id.value}`);
   display: grid;
   gap: 8px;
   justify-items: start;
+}
+.blocked {
+  margin: 0;
+  line-height: 1.6;
 }
 .head .top {
   width: 100%;

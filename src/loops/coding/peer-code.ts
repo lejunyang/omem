@@ -1,7 +1,6 @@
 import { moduleEnabled } from "../../kernel/modules/switch.ts";
 import { requireReviewModel } from "../../kernel/agent/backends/models.ts";
 import { repoLessonsForTask } from "./injection.ts";
-import { spawn } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { basename, dirname, isAbsolute, join, relative, resolve } from "node:path";
 import type { App } from "../../core/app.ts";
@@ -13,6 +12,7 @@ import { materialsBrief } from "../../context/items/work/materials.ts";
 import type { CodeInput } from "./code.ts";
 import { getRun, runUser, type Run } from "../../kernel/agent/run/runs.ts";
 import { workDirOf } from "./branch/workspaces.ts";
+import { commandPlace, type CommandPlace, killCommand, startCommand } from "./run/checks.ts";
 import { changeBase } from "./branch/code-branch.ts";
 
 /**
@@ -109,21 +109,21 @@ export function peerCommands(app: App, spaceId: string): Record<string, string> 
   return out;
 }
 
-function runShell(command: string, cwd: string, job: Job, timeoutMs: number, env: Record<string, string> = {}) {
-  const isWin = process.platform === "win32";
-  const child = spawn(isWin ? (process.env.ComSpec ?? "cmd.exe") : "sh", isWin ? ["/d", "/s", "/c", `"${command}"`] : ["-c", command], { cwd, windowsHide: true, windowsVerbatimArguments: isWin, env: { ...process.env, CI: "1", ...env } });
-  const add = (d: Buffer) => { job.output = (job.output + stripAnsi(d.toString())).slice(-30000); };
-  child.stdout.on("data", add);
-  child.stderr.on("data", add);
-  const timer = setTimeout(() => child.kill("SIGKILL"), timeoutMs);
+function runShell(command: string, cwd: string, job: Job, timeoutMs: number, env: Record<string, string>, place: CommandPlace | undefined) {
+  const add = (text: string) => { job.output = (job.output + stripAnsi(text)).slice(-30000); };
   return new Promise<void>((done) => {
-    const end = (code: number) => {
-      clearTimeout(timer);
+    const end = async (code: number, said = "") => {
+      add(said + (await place?.end() ?? ""));
       Object.assign(job, { done: true, code, ms: Date.now() - job.started });
       done();
     };
-    child.on("close", (code) => end(code ?? -1));
-    child.on("error", (e) => { job.output += String(e); end(-1); });
+    startCommand(command, cwd, env, new AbortController().signal, place, (child) => {
+      child.stdout.on("data", (d: Buffer) => add(d.toString()));
+      child.stderr.on("data", (d: Buffer) => add(d.toString()));
+      const timer = setTimeout(() => killCommand(child), timeoutMs);
+      child.on("close", (code) => { clearTimeout(timer); void end(code ?? -1); });
+      child.on("error", (e) => { clearTimeout(timer); void end(-1, String(e)); });
+    }).catch((e) => end(-1, String(e)));
   });
 }
 
@@ -268,7 +268,7 @@ ${String(work.last.input.task ?? "")}` : "";
       // Screenshots and reports the command writes to OMEM_ARTIFACTS become the round's artifacts.
       const art = await import("../../kernel/agent/run/artifacts.ts");
       const round = work.last.id;
-      const finished = runShell(command, workDirOf(w), job, 30 * 60_000, { OMEM_ARTIFACTS: art.artifactInbox(app, round) }).then(async () => {
+      const finished = runShell(command, workDirOf(w), job, 30 * 60_000, { OMEM_ARTIFACTS: art.artifactInbox(app, round) }, commandPlace(app, round, w)).then(async () => {
         const taken = await art.collectInbox(app, round, { source: "command", by: `peer:${caller}`, caption: `命令 ${command}` }).catch((e: Error) => ({ made: [], skipped: [e.message] }));
         job.artifacts = art.takenText(taken);
       });

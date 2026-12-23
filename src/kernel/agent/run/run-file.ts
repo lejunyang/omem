@@ -21,7 +21,7 @@ export type RunFile = { from: "worktree" | "branch" | "repo" | "source"; space: 
 export async function readRunFile(app: App, runId: string, o: { space?: string; path: string }, userId: string): Promise<RunFile> {
   const r = getRun(app, runId);
   if (r.kind !== "code") throw new HttpError(400, "只有编码交办有文件");
-  const { worktreesOf } = await import("../../../loops/coding/code.ts");
+  const { leavesTree, worktreesOf } = await import("../../../loops/coding/code.ts");
   const root = (r.output as { continueFrom?: string }).continueFrom ?? (r.input as { continueFrom?: string }).continueFrom ?? r.id;
   const worktrees = worktreesOf(app, root);
   const input = getRun(app, root).input as { repos?: string[]; readSpaces?: string[]; itemId?: string };
@@ -42,6 +42,7 @@ export async function readRunFile(app: App, runId: string, o: { space?: string; 
     if (!base) continue;
     const full = resolvePath(base, path);
     if (!full.startsWith(resolvePath(base) + sep) || !existsSync(full) || statSync(full).isDirectory()) continue;
+    if (wt && base === wt.path && leavesTree(base, full)) continue;
     return { from: wt && existsSync(wt.path) ? "worktree" : "repo", space, path, bytes: () => readFileSync(full), size: statSync(full).size };
   }
   const { materialSpaces } = await import("../../../context/items/work/materials.ts");

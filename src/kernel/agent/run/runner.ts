@@ -30,11 +30,11 @@ import { backendCapabilities, hasHostTools, prefersProtectedCommands, protectedC
 import { revokeToolToken } from "../../../agents/tools.ts";
 import { runSetupFault } from "../../runs/run-setup.ts";
 import { agentRunError, type AgentEvent, type AgentRequest, type AgentResult } from "../types.ts";
-import { OWNER, userName } from "../../../core/users.ts";
+import { OWNER } from "../../../core/users.ts";
 import { DEFAULT_SPEC_TOOLS, type AgentSpec } from "../prompt/specs.ts";
 import { expandTools } from "../../../agents/tool-help.ts";
 import { answerRelay } from "../ai/ai-relay-addr.ts";
-import { accountBlocked, accountFor, isAiMember, memberAccountPlan, MemberOwnerQuotaChanged, selectedMemberAccount, unisolatedReason } from "../accounts/accounts.ts";
+import { accountBlocked, accountFor, isAiMember, memberAccountPlan, MemberOwnerQuotaChanged, selectedMemberAccount } from "../accounts/accounts.ts";
 import { memberAi } from "../accounts/member-ai.ts";
 import { backgroundFallback, backgroundShared, memberOrderCandidates, memberRunOrder, orderRoutineAccounts, QUIET_MEMBER_KINDS, routinePlan, routineUses, selectMemberRunAccount } from "../accounts/member-run-ai.ts";
 import { payerCandidates } from "../accounts/space-payer.ts";
@@ -43,9 +43,8 @@ import { addRunEvent, answeringNow, getRun, ResumeRunAt, runUser, someoneWaits, 
 import type { CodingRecovery } from "../../../loops/coding/code-recovery.ts";
 import { SandboxStartError } from "../host/spawn.ts";
 import type { WorktreeRef } from "../../../loops/coding/branch/worktree-index.ts";
-import { accountOf } from "../sandbox/sandbox.ts";
 import { type LessonSet, ABOUT_CHARS, lessonsOfTask, type ReplayArm } from "./lessons.ts";
-import { planSpaceWork, remoteCompletionUnknown, skipFailedBackend, type Actor, resolveRunProfile, readableSpaces, recordRunAI, accountProfile, recordIsolation, distinctProfiles, isBackendDown, noteBreakdown, quietSet, quietAfterAll, actorScope, failoverProfiles, isRetryableAgentError, noteQuota, handInTools, takeRestart, restartNote } from "./profiles.ts";
+import { planSpaceWork, remoteCompletionUnknown, skipFailedBackend, type Actor, resolveRunProfile, readableSpaces, recordRunAI, accountProfile, recordIsolation, requireIsolation, distinctProfiles, isBackendDown, noteBreakdown, quietSet, quietAfterAll, actorScope, failoverProfiles, isRetryableAgentError, noteQuota, handInTools, takeRestart, restartNote } from "./profiles.ts";
 import { type LarkAccess, turnHeader, prepareRun, taskSkillHints, reportAiUsage } from "./prepare.ts";
 import { injectionBase, taskBlocks } from "./context-inputs.ts";
 import { backendLabel, modelLabel } from "../ai/model-names.ts";
@@ -629,8 +628,7 @@ async function runRoleOnce(app: App, request: RoleRunInput & { spec?: AgentSpec;
       const send = agentSend(app, "agent", sendTask);
       try {
         recordIsolation(app, input.runId, input.userId, prep.profile, spaceWork);
-        if (input.requireSandbox && input.userId !== OWNER && !prep.isolation.box && !accountOf(prep.profile))
-          throw new HttpError(403, `${userName(app, input.userId)}的这次运行没进沙箱（${unisolatedReason(app, input.userId, prep.profile) ?? "这台机器或这个后端不能隔离成员的运行"}），不能在工作区里改文件`);
+        requireIsolation(app, input, prep.profile, !!prep.isolation.box);
         if (prep.isolation.note) emit({ type: "status", text: prep.isolation.note });
         const task = [input.task, ...taskBlocks(injectionBase(app, prep), { task: input.task, hits: citedHits(app, hits), canRecall: prep.tools.has("recall"),
           suggest: !!base.skillSuggest, replay: !!input.replay, skillHits, ingestItems: input.ingestItems })].filter(Boolean).join("\n\n");

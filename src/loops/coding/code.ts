@@ -28,14 +28,15 @@ import { OWNER } from "../../core/users.ts";
 import { retireRecordedSession } from "../../kernel/agent/session/session-cleanup.ts";
 import { materialSpaces, materialsBrief } from "../../context/items/work/materials.ts";
 import { extensions } from "../../kernel/modules/extension-points.ts";
-import { shell, type Check, recordHostCommand, repositoryCommand } from "./run/checks.ts";
+import { type Check, prepareTree, repositoryCommand, requireSandboxHere } from "./run/checks.ts";
 import { type CodeInput, authoredByOthers } from "./run/request.ts";
 import { type RepoResult, worktreesOf, codeRepos, patchFile, checkoutBranch, branchSummary, changeRange, ignoredAdded, reviewMetrics } from "./run/worktrees.ts";
 import { conflictTask, askSyncConflict } from "./run/sync.ts";
 
-export { shell, type Check, recordHostCommand, repositoryCommand, latestCheck } from "./run/checks.ts";
+export { shell, type Check, prepareTree, repositoryCommand, latestCheck } from "./run/checks.ts";
 export { type CodeInput, type PeerReviewer, isBranchReview, isOthersReview, othersReviewOf, authoredByOthers, type BranchReviewRequest, createBranchReview } from "./run/request.ts";
 export { type IgnoredFiles, worktreesOf, homeSpace, codeRepos, addWorktree, ignoredAdded, ignoredText, reviewMetrics, codePatches, codeDiffView } from "./run/worktrees.ts";
+export { leavesTree } from "./branch/workspaces.ts";
 export { type AppliedTarget, codeFolders, codeRunsAt, codeApplyTargets, applyCodeRun, discardCodeRun, discardCodeRunAsync } from "./run/apply.ts";
 export { conflictTask, settleCodeSync, queueMoveToTarget, queueSyncRound, requestCodeSync } from "./run/sync.ts";
 
@@ -56,6 +57,7 @@ export async function runCodeTask(ctx: RunContext) {
   const { app, run } = ctx;
   const input = run.input as CodeInput;
   const owner = requireCodeUser(app, run);
+  requireSandboxHere(app, run.id);
   // A later round continues the first run: same worktrees and its coding Agent session.
   const { codeChainFor, codeAssistantFor, reportConversation } = await import("./tasks/code-chain.ts");
   const chain = codeChainFor(app, run);
@@ -208,8 +210,7 @@ ${input.task}
     const key = command ? setupKey(dir, command) : null;
     if (!command || !key) continue;
     ctx.event("status", { text: `准备依赖${multi ? `（${repo.id}）` : ""}：${command}` });
-    recordHostCommand(app, run, repo.id, "setup");
-    const r = await shell(command, dir, ctx.signal);
+    const r = await prepareTree(app, run, worktrees[i], command, ctx.signal);
     if (ctx.signal.aborted) throw new Error("已取消");
     if (r.code === 0) {
       setupDone(dir, key);
