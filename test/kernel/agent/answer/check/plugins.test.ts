@@ -8,10 +8,12 @@ import { withOutputs } from "../../../../../src/kernel/agent/answer/check/runnin
 import { runChecks } from "../../../../../src/kernel/agent/answer/check/store.ts";
 import { saveAnswer } from "../../../../../src/kernel/agent/answer/files.ts";
 import { addRunEvent, createRun, getRun, setRunOutput } from "../../../../../src/kernel/agent/run/runs.ts";
+import { setDecisionFetchForTests } from "../../../../../src/kernel/asks/decision.ts";
 import { loadPlugins, trustPlugin, untrustPlugin } from "../../../../../src/kernel/modules/plugins/registry.ts";
 import { pluginWrites } from "../../../../../src/kernel/modules/plugins/tool-writes.ts";
 import type { ToolContext } from "../../../../../src/kernel/tools/context.ts";
 import { testApp } from "../../../../helpers.ts";
+import { CONCLUSION, fakeDecisions, noConclusion } from "./fake-decisions.ts";
 
 const LONG = "【排查结论】14:05 触发退款接口错误率报警，经排查为下游支付通道超时所致，共 37 次，均已自动重试成功。";
 const GOOD = "37 笔退款晚到账，已恢复，不用处理。\n\n支付通道超时了一阵子，这些退款系统已经自动补上，用户不用重新申请。";
@@ -20,7 +22,8 @@ const GOOD = "37 笔退款晚到账，已恢复，不用处理。\n\n支付通�
 describe("插件工具的输出检查", async () => {
   const app = testApp();
   app.config.answers.outputs = Object.fromEntries(["ticketa", "ticketb"].map(id => [`${id}:${id}_comment`, { template: "brief" }]));
-  saveAnswer(app, "templates", "brief", { name: "简报", first: "结论", limits: { first: 20 }, check: "revise", body: "第一句写结论。" });
+  fakeDecisions(app, noConclusion);
+  saveAnswer(app, "templates", "brief", { name: "简报", first: "结论", checks: [CONCLUSION], check: "revise", body: "第一句写结论。" });
   const dir = (id: string) => join(app.home, "plugins", id);
   for (const id of ["ticketa", "ticketb"]) {
     mkdirSync(dir(id), { recursive: true });
@@ -33,6 +36,7 @@ describe("插件工具的输出检查", async () => {
   }
   await loadPlugins(app, [{ dir: join(app.home, "plugins"), source: "data" }]);
   afterAll(() => {
+    setDecisionFetchForTests(null);
     for (const id of ["ticketa", "ticketb"]) untrustPlugin(app, id);
     app.db.close();
     rmSync(app.home, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });

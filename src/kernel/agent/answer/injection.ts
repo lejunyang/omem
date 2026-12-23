@@ -41,12 +41,11 @@ function documentText(t: Template | undefined) {
 function rules(t: Template, show: string, send: "发出" | "写出去") {
   const { first, body } = t.limits;
   return [
-    `- 第一句写：${t.first}${first ? `（${first} 字以内）` : ""}`,
-    ...(body ? [`- 正文 ${body} 字以内，折叠的不算`] : []),
+    `- 第一句写：${t.first}${first ? `（一般 ${first} 字以内）` : ""}`,
+    ...(body ? [`- 正文一般 ${body} 字以内，折叠的不算；要说的确实多就写长`] : []),
     ...(t.fold.length ? [`- 折叠：${t.fold.join("、")}。${show}在正文后面单独写一段，前面加一行小标题`, ...FOLD_LAYOUT] : []),
-    ...(t.avoid.length ? [`- 不能出现这些话：${t.avoid.join("、")}`] : []),
     ...(t.checks.length ? [`- ${send}前自己对一遍：${t.checks.map(c => c.ask).join("；")}`] : []),
-    ...(t.check === "revise" ? [`- 宿主${send}前也按上面几条看，没做到会退回来让你改一次`] : []),
+    ...(t.check === "revise" ? [`- 宿主${send}前也会看这几个问题，没做到会退回来让你改一次`] : []),
   ];
 }
 

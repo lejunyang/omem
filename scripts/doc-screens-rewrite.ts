@@ -18,7 +18,7 @@ export function seedPairRewrite(app: App) {
     ({ id: addCheck(app, { run_id: runId, at: when, output: "answer", target: PAIR_REWRITE, template: "answer", audience: undefined, mode: "revise", text, problems, answers: [], outcome: problems.length ? "original" : "passed" }), at: when });
   const took = (id: string, ms: number) => run(app.db, "update output_checks set ms = ? where id = ?", ms, id);
   for (let i = 0; i < 64; i++) {
-    const failed = i % 3 === 0, c = looked(at(now - (i + 1) * 7.5 * 3600_000), `r_demo_rewrite_${i}`, failed ? [{ rule: "first", text: "演示" }] : []);
+    const failed = i % 3 === 0, c = looked(at(now - (i + 1) * 7.5 * 3600_000), `r_demo_rewrite_${i}`, failed ? [{ rule: "question", text: "演示" }] : []);
     if (failed && i % 12) {
       settleCheck(app, c, "revised");
       if (i % 5) preferCheck(app, c.id, i % 4 ? "revised" : "original");
@@ -40,8 +40,8 @@ export function seedPairRewrite(app: App) {
     "**钱都退到客户账上了，只是单子的状态没更新，可以先这样回客户。**",
     "", "- 今天有 6 笔，都是昨晚渠道超时以后重试成功的。", "- 渠道第一次失败留下了一条记录，重试成功的通知被当成重复的跳过了，单子就停在“处理中”。", "- 要先手工改这 6 笔的状态，再让失败的记录可以重试。",
   ].join("\n");
-  const c = looked(new Date().toISOString(), turn.id, [{ rule: "first", text: "第一句 134 字，要在 40 字以内" }], before);
-  const rewrite: RewriteShown = { checkId: c.id, show: "both", result: "revised", why: "第一句 134 字，要在 40 字以内；第一句带了 6 个代码名" };
+  const c = looked(new Date().toISOString(), turn.id, [{ rule: "question", text: "不读代码的人读得懂全文吗：没做到" }], before);
+  const rewrite: RewriteShown = { checkId: c.id, show: "both", result: "revised", why: "“不读代码的人读得懂全文吗”没做到" };
   const of = addMessage(app, th.id, "assistant", before, turn.id, { replyTo: [q], pairing: { rewrite, line: pairingLine({ rewrite }, true) } });
   addMessage(app, th.id, "assistant", after, again.id, { replyTo: [q], pairFollowup: true, pairRewrite: { checkId: c.id, of }, runId: again.id });
   noteRevised(app, c.id, after, []);
