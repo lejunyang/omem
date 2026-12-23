@@ -90,7 +90,11 @@ const answer = (a: Ask, patch: Record<string, unknown> = {}, by = a.userId) =>
 const texts = () => sent.map(s => s.text);
 const posts = () => all<{ kind: string; state: string; reason: string | null }>(app.db, "select kind,state,reason from team_posts order by created_at,id");
 const asked = () => listAsks(app).filter(a => a.handler === "member-progress");
-const older = () => { run(app.db, "update item_events set at='2026-12-01T00:00:00.000Z'"); run(app.db, "update items set updated_at='2026-12-01T00:00:00.000Z'"); };
+const older = () => {
+  run(app.db, "update item_events set at='2026-12-01T00:00:00.000Z'"); run(app.db, "update items set updated_at='2026-12-01T00:00:00.000Z'");
+  // 时间是冻住的，几件的创建时间会一样，先后就看随机的编号了：按单号错开，S-1 最新，最先轮到。
+  all<{ id: string }>(app.db, "select item_id id from external_item_links order by external_key").forEach(({ id }, i) => run(app.db, "update items set created_at=? where id=?", new Date(Date.UTC(2026, 10, 30 - i)).toISOString(), id));
+};
 
 describe("默认和开关", () => {
   it("默认全关：有提醒、有人在等、有单子上线，一条都不拟也不发", async () => {
