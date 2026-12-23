@@ -115,7 +115,7 @@ export function describeFlow(f: FlowDefinition) {
   return `${r.every === "manual" ? "做完以后停着，你点了才开始下一轮" : r.every === "done" ? "做完以后开始下一轮，连续自动开始到上限先问你" : r.every === "day" ? "每天开始新的一轮，上一轮没做完就不开新的" : `每周${r.every.map((d) => names[d]).join("、周")}开始新的一轮，上一轮没做完就不开新的`}，从「${start}」起`;
 }
 /** A person ref as the definitions read it with no app at hand: the owner is “你”, the item's owner “事项主人”. */
-const plainPerson = (ref: string) => ref === ITEM_OWNER ? "事项主人" : ref === "owner" ? "你" : roleRefOf(ref) ? `角色 ${roleRefOf(ref)}` : ref;
+const plainPerson = (ref: string) => ref === ITEM_OWNER ? "事项主人" : ref === "owner" ? "你" : roleRefOf(ref) ? `角色「${roleRefOf(ref)}」` : ref;
 /**
  * A stage in the owner's words: who does it, how it starts, what ends it and when it is needed. The definitions page and the confirm card say the same thing.
  * `person`: how a named person reads (loops/flows/people.ts personLabel turns ids into names).

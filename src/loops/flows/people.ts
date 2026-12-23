@@ -93,7 +93,7 @@ export function personLabel(app: App, you = false, spaceId?: string) {
   return (ref: string) => {
     const role = roleRefOf(ref);
     if (role) {
-      if (!spaceId) return `角色 ${role}`;
+      if (!spaceId) return `角色「${role}」`;
       const { label, userId } = roleHolder(app, spaceId, role);
       return `${label}（${userId ? displayName(app, userId) : "还没设人，算事项主人"}）`;
     }
