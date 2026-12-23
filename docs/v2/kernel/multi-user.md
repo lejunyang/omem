@@ -516,6 +516,7 @@ omem 现在按对象 id 存：结构化消息 `lark_messages` 的主键是 `mess
 | 我的消息 | 采集自己的单聊和群聊 | `im:chat:read` `im:message:readonly` `im:message.group_msg:get_as_user` `im:message.p2p_msg:get_as_user` `im:resource` |
 | 文档与知识库 | 读正文、搜索和采集最近打开的文档、浏览知识库与云盘目录、读取素材 | 正文 `docx:document:readonly` `docs:document.content:read`。搜索 `search:docs:read`。知识库 `wiki:node:read` `wiki:wiki:readonly` `wiki:node:retrieve` `wiki:space:retrieve` `wiki:space:read`。云盘及素材 `space:document:retrieve` `drive:drive.metadata:readonly` `drive:file:download` `docs:document.media:download` `board:whiteboard:node:read` `docs:permission.member:auth`（下载前核对当前用户的导出权限） |
 | 表格与多维表格 | 读电子表格、多维表格 | `sheets:spreadsheet:read` `sheets:spreadsheet.meta:read` `base:app:read` `base:table:read` `base:field:read` `base:record:read` `base:view:read`（飞书现在的细分权限，旧的 `sheets:spreadsheet:readonly`、`bitable:app:readonly` 新应用申请不到） |
+| 让助手写表格和多维表格 | 新建、编辑工作簿、多维表格及数据表、字段、记录和视图 | 同时申请上行的读取权限、用于判断文件归属的只读元数据，以及创建和编辑用的细分权限；不申请删除、分享和管理协作者权限。 |
 | 日程 | 采集日程 | `calendar:calendar:read` `calendar:calendar.event:read` |
 | 妙记与会议 | 妙记、入会事件 | `minutes:minutes:readonly` `minutes:minutes.artifacts:read` `vc:meeting.meetingevent:read` |
 | 让助手写文档 | 新建、编辑、移动和完整复制文档 | 读取操作对象 `docx:document:readonly` `wiki:node:read` `wiki:node:retrieve` `wiki:space:read` `drive:drive.metadata:readonly`。新建、编辑和插入素材 `docx:document:create` `docx:document:write_only` `docs:document.media:upload` `wiki:node:create`。移动、复制 `wiki:node:move` `wiki:node:copy` `space:document:move` |

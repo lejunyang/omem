@@ -36,7 +36,7 @@ export type SandboxSupport = { ok: boolean; bwrap?: string; version?: string; re
 export type SandboxAccount = {
   guarded?: string;
   /** In a borrowed HOME, bind only shared state and create the other required directories privately. */
-  borrowed?: { state: string[]; dirs: string[] };
+  borrowed?: { state: string[]; dirs: string[]; installView?: SandboxPlan["installView"] };
   backendState?: string[];
   masked?: string[];
   network?: SandboxNetwork;
@@ -148,6 +148,8 @@ export type SandboxPlan = {
   /** Host-assigned pool links to recreate inside the private run directory. */
   links?: { path: string; target: string }[];
   pointers?: { source: string; path: string }[];
+  /** Read-only installation artifacts, only for this member command. */
+  installView?: { source: string; path: string }[];
   /** Writable folders shown at another path, under a private mount (a browser profile lent for one run, lending.ts). */
   binds?: { source: string; path: string }[];
   cwd: string;

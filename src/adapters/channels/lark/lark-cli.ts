@@ -34,7 +34,7 @@ export type LarkActor = {
 export const larkActor = new AsyncLocalStorage<LarkActor>();
 /** `rejected`: Feishu turned the token down (lark-cli's `authentication` errors), so it is refreshed before the next call. */
 type Credentials = { appId: string; token: string; brand?: string; rejected?: () => void };
-let credentials: ((actor: LarkActor, args: string[]) => Promise<Credentials>) | null = null;
+let credentials: ((actor: LarkActor, args: string[], writing: boolean) => Promise<Credentials>) | null = null;
 /** src/adapters/channels/lark/auth/lark-user.ts hands in how to get a person's token (kept out of here: no import cycle). */
 export function setLarkCredentials(fn: typeof credentials) {
   credentials = fn;
@@ -122,12 +122,12 @@ export async function larkCliAsBot(bot: { appId: string; appSecret: string; bran
 }
 
 /** Run the official lark-cli (bundled npm dependency) and parse its JSON output. */
-export async function larkCli(args: string[], timeoutMs = 90_000, cwd?: string): Promise<any> {
+export async function larkCli(args: string[], timeoutMs = 90_000, cwd?: string, writing = false): Promise<any> {
   const context = larkActor.getStore();
   context?.beforeCall?.(args);
   const actor = larkActing();
   if (actor && !credentials) throw new Error("飞书：还不能以这个用户的身份调用（没有接上连接器）");
-  const user = actor ? await credentials!(actor, args) : null;
+  const user = actor ? await credentials!(actor, args, writing) : null;
   context?.beforeCall?.(args);
   if (override) { const result = await override(args, cwd, actor?.userId); if (!user) noticeLoginGone(result); assertLarkResult(result); return result; }
   const script = larkCliInstallation().script;
@@ -139,6 +139,7 @@ export async function larkCli(args: string[], timeoutMs = 90_000, cwd?: string):
     assertLarkResult(value);
     return value;
   } catch (e) {
+    if (e instanceof LarkScopeError) throw e; // ok:false JSON from a command that exited successfully.
     const raw = `${(e as { stderr?: string }).stderr ?? ""}${(e as { stdout?: string }).stdout ?? ""}`;
     if (e instanceof Error && !e.message.includes("Command failed")) throw new Error(e.message.slice(0, 300));
     // A failing command still prints its JSON error ({ ok: false, error: { type, message, hint } }); keep what it says.
@@ -182,7 +183,7 @@ export async function larkCli(args: string[], timeoutMs = 90_000, cwd?: string):
 
 /** A remote mutation, after the tool has validated its command and approval. */
 export async function larkCliWrite(args: string[], timeoutMs?: number, cwd?: string): Promise<any> {
-  const value = await larkCli(args, timeoutMs, cwd);
+  const value = await larkCli(args, timeoutMs, cwd, true);
   larkActor.getStore()?.afterWrite?.(args);
   return value;
 }

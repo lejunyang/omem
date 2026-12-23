@@ -11,9 +11,15 @@ vi.mock("@larksuiteoapi/node-sdk", () => ({
     constructor(options: Record<string, unknown>) { this.appSecret = options.appSecret; calls.clients.push(options); }
   },
 }));
-import { larkCliAsBot } from "../../../../src/adapters/channels/lark/lark-cli.ts";
+import { larkCliAsBot, larkCli, LarkScopeError } from "../../../../src/adapters/channels/lark/lark-cli.ts";
 
 afterEach(() => { vi.unstubAllEnvs(); calls.exec.mockReset(); calls.token.mockReset(); calls.clients.length = 0; });
+
+it("preserves the per-user scope failure on a zero-exit CLI error", async () => {
+  const error = { ok: false, error: { missing_scopes: ["sheets:spreadsheet:write_only"] } };
+  calls.exec.mockResolvedValue({ stdout: JSON.stringify(error) });
+  await expect(larkCli(["sheets", "+table-put"])).rejects.toBeInstanceOf(LarkScopeError);
+});
 
 describe("bot credentials passed to lark-cli", () => {
   it("passes a minted tenant token and removes inherited user, secret and proxy credentials", async () => {

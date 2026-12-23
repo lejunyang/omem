@@ -95,14 +95,22 @@ export async function requestUserScopes(app: App, scopes: string[], reason: stri
   pending.set(key, { url, until: Date.now() + seconds * 1000 });
   const asked = notifyHost(app, {
     tone: "warning",
-    title: "飞书授权：需要补一项权限",
+    title: "飞书授权：助手需要你确认",
     body: `${reason}需要你在 lark-cli 的登录里授权：${key}\n\n在飞书里打开链接确认（${Math.round(seconds / 60)} 分钟内有效）：${url}\n\n确认后 omem 会自动完成登录，之后重试即可。`,
     urgency: "normal",
   });
   // Polls until the owner confirms (or the code expires); then the new scopes are in the login.
   void larkCli(["auth", "login", "--device-code", code, "--json"], seconds * 1000 + 30_000)
-    .then(() => {
+    .then(async () => {
       cached = null;
+      if (scopes.length > 1) {
+        const have = await userScopes(true);
+        const missing = scopes.filter((s) => !have?.has(s));
+        if (missing.length) {
+          notifyHost(app, { title: "飞书授权尚未确认齐全", body: have ? `这次登录仍缺少：${missing.join("、")}。` : "已完成登录，但没有读到实际授权的权限清单。", tone: "warning", replaces: asked.id });
+          return;
+        }
+      }
       notifyHost(app, { title: "飞书授权已完成", body: `lark-cli 已获得：${key}`, tone: "done", replaces: asked.id });
     })
     .catch((e) => console.warn(`[omem] 飞书授权没有完成（${key}）：${(e as Error).message}`))
@@ -142,6 +150,9 @@ export async function asOwner<T>(app: App, reason: string, fn: () => Promise<T>,
     if (!requested.length)
       throw new HttpError(403, `${reason}未找到适合申请的只读权限（飞书返回：${e.scopes.join(" 或 ")}）。请应用管理员核对接口权限；不会为这次读取申请读写权限。`);
     const scope = requested[0];
+    // Only the write entry point supplies this feature. A read failure must never ask for writing.
+    const bundle = permission?.feature === "sheets-write" && !permission.readOnly
+      ? featuresOf("lark").find((f) => f.id === "sheets-write" && requested.some((s) => f.scopes.includes(s))) : undefined;
     // Someone else's connection (src/adapters/channels/lark/auth/lark-user.ts): they authorize the scope on their own connection, from the account page.
     const actor = larkActing();
     // A colleague's grant (auth/grants.ts) lacks it: dropped, so the next try gives them a fresh link with what is needed.
@@ -151,6 +162,17 @@ export async function asOwner<T>(app: App, reason: string, fn: () => Promise<T>,
     }
     if (actor) {
       const enabled = await loginProvider("lark")?.grantedScopes?.(app).catch(() => null);
+      const off = featuresOff(app, actor.userId, "lark");
+      const already = findConnection(app, actor.userId, "lark")?.scopes ?? [];
+      if (bundle) {
+        if (off.includes(bundle.id)) throw new HttpError(403, `你在 omem 的账号页关掉了「${bundle.label}」，要用请在账号页重新打开。`);
+        const relevant = requested.filter((s) => bundle.scopes.includes(s));
+        if (relevant.every((s) => already.includes(s))) throw new HttpError(403, `${reason}被飞书拒绝。当前连接已授权 ${relevant.join("、")}，请检查飞书里的资源访问权限。`);
+        const missing = enabled ? bundle.scopes.filter((s) => !enabled.has(s)) : [];
+        if (missing.length) throw new HttpError(403, `当前飞书应用还没开通「${bundle.label}」需要的权限（${missing.join("、")}），请应用管理员开通并发布后再试。`);
+        const { needConnection } = await import("../../../../kernel/identity/connections/connect-wait.ts");
+        throw new HttpError(403, needConnection(app, actor.userId, actor.ruleId ? null : actor.runId, { features: [bundle.id], reason: `${reason}缺少表格写权限` }));
+      }
       const candidates = enabled ? requested.filter((s) => enabled.has(s)) : requested;
       if (!candidates.length)
         throw new HttpError(403, `${reason}需要飞书权限 ${requested.join(" 或 ")}，但当前飞书应用没有开通。请应用管理员开通后再试。`);
@@ -163,10 +185,9 @@ export async function asOwner<T>(app: App, reason: string, fn: () => Promise<T>,
         required = candidates.find((s) => privateChats?.scopes.includes(s));
         if (required) feature = privateChats;
       }
-      if (feature && featuresOff(app, actor.userId, "lark").includes(feature.id))
+      if (feature && off.includes(feature.id))
         throw new HttpError(403, `你在 omem 的账号页关掉了「${feature.label}」，要用请在账号页重新打开。`);
-      const have = findConnection(app, actor.userId, "lark")?.scopes ?? [];
-      const granted = candidates.find((s) => (!required || feature?.scopes.includes(s)) && have.includes(s));
+      const granted = candidates.find((s) => (!required || feature?.scopes.includes(s)) && already.includes(s));
       if (granted) throw new HttpError(403, `${reason}被飞书拒绝。当前连接已授权 ${granted}，请检查飞书里的资源访问权限。`);
       const { needConnection } = await import("../../../../kernel/identity/connections/connect-wait.ts");
       const ask = required ?? candidates[0];
@@ -174,12 +195,13 @@ export async function asOwner<T>(app: App, reason: string, fn: () => Promise<T>,
         ? { features: [feature.id], requiredScopes: [required] } : { scopes: [ask] };
       throw new HttpError(403, needConnection(app, actor.userId, actor.ruleId ? null : actor.runId, { ...request, reason: `${reason}缺少飞书权限 ${ask}` }));
     }
-    const missing = requested.join(" 或 ");
+    const askScopes = bundle?.scopes ?? [scope];
+    const missing = bundle ? `「${bundle.label}」` : requested.join(" 或 ");
     let link = "";
     try {
-      link = (await requestUserScopes(app, [scope], reason)).url;
+      link = (await requestUserScopes(app, askScopes, reason)).url;
     } catch (x) {
-      throw new HttpError(403, `缺少飞书权限 ${missing}，发起授权也失败了：${(x as Error).message}。请在运行 omem 的电脑上执行 lark-cli auth login --scope "${scope}"`);
+      throw new HttpError(403, `缺少飞书权限 ${missing}，发起授权也失败了：${(x as Error).message}。请在运行 omem 的电脑上执行 lark-cli auth login --scope "${askScopes.join(" ")}"`);
     }
     throw new HttpError(403, `缺少飞书权限 ${missing}。已把授权链接发给本人（${link}）；本人确认后再试，不要换别的方式绕过。`);
   }

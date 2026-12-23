@@ -68,7 +68,7 @@ const COMMENT_READ_COMMANDS = new Set(["drive +list-comments", "drive file.comme
 async function run(app: App, args: string[], label: string, execute = larkCli) {
   const dir = mkdtempSync(join(tmpdir(), "omem-lark-"));
   try {
-    const feature = larkDomainFeature(args);
+    const feature = larkDomainFeature(args, execute === larkCliWrite);
     const alternatives = COMMENT_READ_COMMANDS.has(commandPath(args).join(" ")) ? LARK_COMMENT_READ_SCOPES : undefined;
     const v = await asOwner(app, label, () => execute([...args, "--as", "user"], 180_000, dir), { feature, alternatives, readOnly: execute === larkCli });
     const files = readdirSync(dir).map((f) => `${f}（${statSync(join(dir, f)).size} 字节）`);
@@ -136,7 +136,7 @@ export async function writeTarget(app: App, args: string[], target: string | und
   let personal = false;
   let title = "";
   if (me) {
-    const v = await asOwner(app, "读取云空间文件信息", () => larkCli(["drive", "metas", "batch_query", "--data", JSON.stringify({ request_docs: [{ doc_token: m[2], doc_type: type }] }), "--as", "user"], 60_000), { feature: "docs" });
+    const v = await asOwner(app, "读取云空间文件信息", () => larkCli(["drive", "metas", "batch_query", "--data", JSON.stringify({ request_docs: [{ doc_token: m[2], doc_type: type }] }), "--as", "user"], 60_000), larkDomainFeature(args, true) === "sheets-write" ? { feature: "sheets-write", alternatives: ["drive:drive.metadata:readonly", "drive:drive"] } : { feature: "docs" });
     const meta = (v?.data?.metas ?? [])[0] as { owner_id?: string; title?: string } | undefined;
     personal = meta?.owner_id === me;
     title = meta?.title ?? "";

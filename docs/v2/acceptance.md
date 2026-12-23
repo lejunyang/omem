@@ -988,6 +988,7 @@ HOME 下有挂载点（2026-12-14，`test/kernel/agent/sandbox/sandbox-home.test
 
 - 用假插件使本人的登录检查先抛错或超时，再明确返回 `missing` 或 `expired`。检查无结果时，成员应可按出借设置选到本人的 AI 后端登录，重复检查当天只提醒一次。明确缺失或过期后再让检查抛错，成员仍应收到登录提示。命令垫片在登录状态未知时须先取得服务对发起人的实时读取确认，返回未知时留在本地。见 `test/kernel/agent/credentials/credentials.test.ts` 和 `test/kernel/agent/credentials/credential-execution.test.ts`。
 
+- 共享安装（2026-12-23）：示例凭据命令把新版程序和清单投到成员状态目录。用自己的账号及借用 AI 登录时都看到新版，能写自己的运行数据，不能改共享文件；运行结束后个人旧安装未被覆盖。越界路径、重叠挂载或符号链接的声明不能启动。
 - 登录文件（2026-12-10）：插件命令声明 `stateFiles: [".acme-auth/auth.json"]`。成员的账号目录只建出 `.acme-auth`，没有 `auth.json`；事先在那里放一个空目录，准备账号目录后应被删掉，放了东西的目录和已有的文件不动。文件写好后成员经执行器运行这个命令能读到它，Agent 自己的 shell 里读到的是空内容（`test/kernel/agent/credentials/credentials.test.ts`、`test/kernel/agent/commands/command-executor.test.ts`）。常驻服务上：成员运行那个内部命令行不再报 `EISDIR … .agents/auth.json`。
 - 插件没加载上（2026-12-10）：链接的假插件登记带 `state` 和 `stateFiles` 的凭据，沙箱状态的遮住清单里有这两个路径。把插件改坏到校验不过（比如命令里多一个宿主不认识的字段），服务日志出现“跳过插件”，凭据从凭据页消失，遮住清单和成员账号目录的遮住路径仍有这两个路径，成员的一轮在沙箱里读不到本人的登录。取消链接后两个路径不再遮住；重新链接并加载成功后又遮住。
 - 用假资源服务和假命令验证代跑。发起人缺少有效登录，命令匹配只读声明，持有人已开放凭据且出借方式为 `auto`。核对预检收到运行令牌标明的发起人、命令名和完整 argv。服务确认该人可读本次返回的数据，插件返回 `allowed: true` 和 `verifiedRead: true` 后，检查执行所用的登录、空目录回收、运行事件和审计。Linux 上在成员沙箱内读取已声明的状态目录，同一 HOME 下的私有文件应不可见。见 `test/kernel/agent/credentials/credential-execution.test.ts`。
@@ -1096,6 +1097,7 @@ HOME 下有挂载点（2026-12-14，`test/kernel/agent/sandbox/sandbox-home.test
 - 在对话里让助手“把这次评审发给小王看”：助手用 `share_review`，回复里是同样的链接。
 - 一个分支评审挂在事项上、事项的流程停在“挑问题”（等你）：评审运行页概览顶部有“事项「…」的流程在等你”和这一段的卡片，点“做完了”后流程继续，卡片消失；流程页上的同一张卡片照常可用。流程不等你时运行页不显示。
 - 成员没连接飞书时让助手写飞书文档，助手回复和私聊通知带 `#/login?provider=lark&features=doc-write`。授权后同一会话出现 `[授权]` 一轮并接着写。（`test/kernel/identity/connections/connections.test.ts`）
+- 成员在授权页勾“让助手写表格和多维表格”或在建表、编辑时收到链接，均整组申请。只同意建表时，账号页不算已开，任务不提前续跑；应用缺项列出需开通的权限。关掉写表仍能按原授权查数，操作共享文件仍须批准。
 - 成员已连接飞书，`lark_read` 读电子表格或多维表格时遇到该功能的权限缺口，链接预勾 `features=sheets`，飞书授权请求包含表格与多维表格的七项读取权限和 `offline_access`。同一轮重复遇到这个缺口只发一张卡。回调拿到实际缺的 scope 即可续跑；已有它却仍被飞书拒绝时提示核对资源权限。日程、妙记、群聊、单聊和知识库也按对应功能补权；目录外的 `search:message` 等权限仍用 `scopes=`。（`test/kernel/identity/connections/connections.test.ts`）
 - 成员已连接飞书，`lark_doc_fetch` 报缺 `docx:document` 或 `docx:document:readonly` 时，回复和私聊链接带 `features=docs`，登录页预勾「文档与知识库」。拿到 `docx:document:readonly` 后，等待读取的会话接着做。只授权编辑时继续等待。（`test/kernel/identity/connections/connections.test.ts`）
 - 登录页勾选「文档与知识库」，飞书授权请求携带正文、搜索、知识库目录、云盘及素材权限和 `offline_access`。已有旧文档权限但缺 `search:docs:read` 的连接可在账号页补授权，已有旧文档权限和搜索权限的继续采集。（`test/kernel/identity/connections/connections.test.ts`）
