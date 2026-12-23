@@ -2,7 +2,7 @@
 
 一个空间收哪几类内容、每一类写成什么样，由空间自己的**收录提纲**定，不由写作的模型临时决定。提纲由三到六个**栏目**组成。
 
-代码在 `src/context/wiki/outline/`：`schema.ts`（数据形状）、`sections.ts`（栏目文件）、`templates.ts`（内置模板）、`pages.ts`（页面归哪个栏目、环境里的目录、复查）、`planning.ts`（规划和写作的任务文字、检查交回的计划）、`proposal.ts`（提议）、`samples.ts`（样张和接着写的提问）、`state.ts`（一个空间走到哪一步）。工具在 `tools/outline.ts`，接口在 `http/outline.ts`。
+代码在 `src/context/wiki/outline/`：`schema.ts`（数据形状）、`sections.ts`（栏目文件）、`templates.ts`（内置模板）、`pages.ts`（页面归哪个栏目、环境里的目录、复查）、`planning.ts`（规划和写作的任务文字、检查交回的计划）、`proposal.ts`（提议）、`samples.ts`（样张和接着写的提问）、`state.ts`（自动规划要不要先等着）、`progress.ts`（走到哪一步，给网页看）、`gate.ts` 和 `sweep.ts`（该不该单独成页，见第 4 节）。工具在 `tools/outline.ts`，接口在 `http/outline.ts`。
 
 ## 1. 栏目文件
 
@@ -83,15 +83,44 @@ order: 1
 | 接口 | 做什么 |
 | --- | --- |
 | `GET /api/wiki/outlines` | 内置的和场景包带来的几套模板 |
-| `GET /api/wiki/:space/sections` | 栏目和各自的页数，写坏的文件 |
+| `GET /api/wiki/:space/sections` | 栏目和各自的页数，写坏的文件，`progress`（走到哪一步，见下） |
 | `PUT`、`DELETE /api/wiki/:space/sections/:id` | 改或加一个栏目（只传要改的字段，`recheck`、`limits`、`sample` 传 null 去掉）；删栏目，页面留在原处 |
 | `POST /api/wiki/:space/sections/order` | 排序，`ids` 列全 |
 | `POST /api/wiki/:space/sections/template` | 从一套模板开始，只给还没有提纲的空间 |
 | `POST /api/wiki/:space/sections/derive` | 按现有页面整理出一份提纲提议 |
+| `GET /api/wiki/outline-samples?ask=<提问>` | 一条“要不要照样张继续”的提问问的是哪几页；只给看得到这条提问的人 |
 | `POST /api/wiki/:space/drafts/:run/publish` | “还是发布”：`:run` 是判了不单独成页的那次写作运行，它的草稿接着核对、发布 |
 | `POST /api/wiki/:space/gate` | 找出不必单独成页的：起一次 `wiki-gate` 运行，结果在它的输出里 |
 
-已有页面、没有提纲的空间照旧规划和写作。可以在 Wiki 页点“整理出收录提纲”，按现有目录反推一份提议；同意后新页必须归到一个栏目，旧页不动。
+已有页面、没有提纲的空间照旧规划和写作。可以在 Wiki 页的“收录提纲”里点“开始整理”，按现有目录反推一份提议；同意后新页必须归到一个栏目，旧页不动。
+
+### 走到哪一步
+
+`progress` 由 `progress.ts` 的 `outlineProgress` 从提议、运行、这一批写作和提问推出来，只给能写这个空间 Wiki 或能管理它的人；没有等着的事就没有这一项。
+
+| `step` | 什么时候 | 网页上 |
+| --- | --- | --- |
+| `drafting` | 起草的运行在排队或在跑 | 起草中，能看运行 |
+| `failed` | 最近一次起草没有交出提议 | 说没有交出提纲，仍给开始的办法 |
+| `proposed` | 提议等人决定 | 能管理的人看到“等你定”，别的人看到在等谁 |
+| `declined` | 提议没有采纳、到期或撤回，空间仍没有栏目 | 说没有采纳，仍给开始的办法 |
+| `sampling` | 样张没写完：提纲采纳之后，或者套用模板的空间第一次规划之后 | 每个栏目的样张写好了没有 |
+| `review` | 提问等人回答 | 能答的人直接在这里看样张、作答 |
+| `held` | 选了先不写 | “接着写”打开规划 |
+
+`proposalId` 和 `askId` 只在这个人看得到那条提议、答得了那条提问时才带。套用模板的空间没有提议，样张那几步不带 `proposalId`。
+
+### 改过再采纳
+
+决定的人可以去掉栏目和打算写的页、改字，采纳时把改过的那份一起交（`POST /api/proposals/:kind/:id/decide` 的 `change`）。这个入口由提议种类自己声明 `revise`，现在只有 `wiki-outline` 有：
+
+- 栏目可以少于三个，至少留一个；三到六个的要求只管起草的角色。
+- 依据只能是提出时查过的那些材料，要加新的得重新起草。
+- 改过的那份照样过种类的检查，通过才写进记录，版本随之换新，开着的提问跟着换到新版本；没过就什么都不改。
+
+### 网页
+
+组件在 `web/src/modules/wiki/components/outline/`：`OutlineHome`（还没有页面的空间打开 Wiki 看到的）、`OutlineEntry`（目录里那一行）、`OutlineSheet`（看和改提纲）、`OutlineStep`（走到哪一步）、`OutlineProposal`（提议详情里的那一段）、`AskSamples`（提问卡里的样张）。文字和换算在 `lib/outline.ts`，取数在 `lib/outline-state.ts`。
 
 ## 4. 该不该写
 
@@ -139,6 +168,16 @@ order: 1
 - 一次最多看 60 页，`left` 是还剩多少页。再起一次就接着往下看，看完一圈从头再来。
 - 输出的 `items` 是可以并走或去掉的页，带 `verdict`、`page`、`reason`、`quote`。
 - 同一个空间同时只有一次。
+
+### 网页
+
+组件在 `web/src/modules/wiki/components/gate/`，文字在 `lib/gate.ts`：
+
+| 组件 | 在哪 | 做什么 |
+| --- | --- | --- |
+| `HeldPage` | 那次写作的运行页 | 理由、依据的原话、草稿、并进了哪一页，能写 Wiki 的人有“还是发布”。点过之后换成那次发布的链接；接口拒绝时把原因写在按钮上面 |
+| `HeldPages` | 规划的运行页，这一批写完之后 | 列出 `output.report.held`，每页一行理由，展开就是上面那一块 |
+| `GateSheet` | Wiki 页“更多操作”里的“找出不必单独成页的” | 起一次、看进展、看清单。分几次看完的空间，这一圈的几次合成一份清单。没有删除，只能打开页面自己处理 |
 
 ## 5. 助手怎么用
 

@@ -64,6 +64,7 @@ const HANDLERS: Record<string, { label: string; group: Group }> = {
   "line-next": { label: "下一步", group: "propose" },
   "line-end": { label: "收尾", group: "propose" },
   "wiki-questions": { label: "Wiki", group: "propose" },
+  "wiki-outline-samples": { label: "Wiki 样张", group: "propose" },
   "rule-enable": { label: "规则", group: "propose" },
   "flow-save": { label: "流程定义", group: "propose" },
   "reply-promote": { label: "以后自动", group: "propose" },

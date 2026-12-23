@@ -59,7 +59,9 @@ export function runWrites(app: App, run: Run): RunWrite[] {
   let memIndex = 0;
 
   for (const { name, args = {}, result } of events) {
-    if (!name) continue;
+    // A page kept as a draft and not published is nothing to open, and a verdict handed to the host is not a write.
+    if (!name || name === "submit_page_check" || name === "submit_page_gate") continue;
+    if (name === "write_page" && run.output.published === false && /^已保存页面 \S+ 的草稿/.test(result ?? "")) continue;
     const action = actionOf(result);
     if (name === "write_file") {
       const id = /src:(\S+?)（/.exec(result ?? "")?.[1] ?? one<{ id: string }>(app.db, "select id from sources where kind = 'work' and json_extract(meta, '$.runId') = ? and uri like ? order by updated_at desc limit 1", run.id, `%${String(args.path ?? "").replace(/^work\//, "")}`)?.id;
