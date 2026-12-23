@@ -154,7 +154,13 @@ onMounted(async () => {
 
       <template v-else-if="s.user && s.user.status === 'active' && asking && askedProviderOf(s)">
         <h2>给 omem 授权{{ askedProviderOf(s)!.label }}</h2>
-        <p class="muted">{{ s.user.name }}，助手刚才要以你的身份用{{ askedProviderOf(s)!.label }}，缺少下面勾选的功能。在{{ askedProviderOf(s)!.label }}里确认后，它会接着做刚才的事。</p>
+        <p class="muted">助手需要使用你的{{ askedProviderOf(s)!.label }}账号来完成刚才的任务。请查看本次申请的权限，再到{{ askedProviderOf(s)!.label }}确认授权。</p>
+        <div v-if="askedScopes.length" class="extra-scopes">
+          <strong>本次还需授权的权限</strong>
+          <ul>
+            <li v-for="(scope, i) in askedScopes" :key="i" class="mono scope-list">{{ scope }}</li>
+          </ul>
+        </div>
         <div class="stack tight features">
           <UiCheckbox v-for="f in askedProviderOf(s)!.features ?? []" :key="f.id" v-model="picked[askedProvider]" :value="f.id" size="sm" :disabled="!!f.lacking">
             <span class="feat"><span>{{ f.label }}</span><span class="muted small">{{ f.description }}</span><span v-if="f.lacking" class="warn-text small">{{ lackNote(f) }}</span></span>
@@ -166,7 +172,6 @@ onMounted(async () => {
               <span class="feat"><span>{{ c.label }}</span><span class="muted small">{{ c.hint }}</span></span>
             </UiCheckbox>
         </div>
-        <p v-if="askedScopes.length" class="muted small">另外要补的权限：<span class="mono">{{ askedScopes.join("、") }}</span></p>
         <div class="row wrap">
           <button class="btn primary" :disabled="!!askedProviderOf(s)!.unavailable || (!picked[askedProvider]?.length && !askedScopes.length)" @click="connect(askedProviderOf(s)!)">去{{ askedProviderOf(s)!.label }}授权</button>
           <router-link class="btn ghost" to="/">先不用</router-link>
@@ -221,6 +226,14 @@ onMounted(async () => {
 
 <style scoped>
 .scope-list { overflow-wrap: anywhere; }
+.extra-scopes {
+  border-inline-start: 3px solid var(--line);
+  padding-inline-start: 12px;
+}
+.extra-scopes ul {
+  margin: 4px 0 0;
+  padding-inline-start: 1.25em;
+}
 .login {
   min-height: 100vh;
   display: grid;
