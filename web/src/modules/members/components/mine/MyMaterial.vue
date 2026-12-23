@@ -4,6 +4,7 @@ import Skeleton from "../../../../ui/Skeleton.vue";
 import { provideMyMaterial, type Tab } from "../../lib/use-my-material";
 import CollectTab from "./CollectTab.vue";
 import KeptTab from "./KeptTab.vue";
+import Checks from "./Checks.vue";
 import NotKept from "./NotKept.vue";
 import RuleSheet from "./RuleSheet.vue";
 
@@ -34,7 +35,7 @@ onMounted(load);
       <Skeleton v-else-if="!info" variant="cards" :rows="4" />
       <CollectTab v-else-if="tab === 'collect'" />
       <KeptTab v-else-if="tab === 'kept'" :owner-sees="ownerSees" />
-      <NotKept v-else />
+      <div v-else class="stack"><NotKept /><Checks /></div>
     </div>
     <RuleSheet />
   </div>

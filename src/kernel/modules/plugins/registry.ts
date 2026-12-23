@@ -38,7 +38,7 @@ import { ensureService, stopPluginServices } from "./services/services.ts";
 import { pluginSettings, savePluginSettings } from "./settings.ts";
 import { acceptCredentialDeclarations, checkTelemetryTrust, codeHash, setTrust, setTrustPermanent, trustMode, trustPermanent, trustState, type RunMode } from "./trust.ts";
 import { startSandbox } from "./services/sandbox.ts";
-import { forgetPluginToolCapabilities, setPluginToolCapabilities } from "../../identity/tools.ts";
+import { forgetPluginToolCapabilities, setPluginToolCapabilities } from "../../identity/tools.ts"; import { materialWords } from "../../config/materials.ts";
 import { audit } from "../../identity/permissions.ts";
 import { importFresh } from "./fresh-import.ts";
 import { installInfo } from "./install.ts";
@@ -147,7 +147,7 @@ async function register(app: App, dir: string, manifest: PluginManifest, source:
     manifest,
     dir,
     source,
-    trust: source === "builtin" ? "builtin" : hasCode(dir, manifest) ? trustState(app, manifest.id, dir, linked, manifest.permissions.notify, manifest.permissions.embedder, manifest.backends, manifest.permissions.flow, manifest.permissions.credential, manifest.permissions.telemetry) : "none",
+    trust: source === "builtin" ? "builtin" : hasCode(dir, manifest) ? trustState(app, manifest.id, dir, linked, manifest.permissions.notify, manifest.permissions.embedder, manifest.backends, manifest.permissions.flow, manifest.permissions.credential, manifest.permissions.telemetry, manifest.permissions.material) : "none",
     linked,
     enabled: !app.config.plugins.disabled.includes(manifest.id),
     specs: [],
@@ -186,7 +186,7 @@ async function register(app: App, dir: string, manifest: PluginManifest, source:
 }
 
 /** Run the plugin's server code: its tools and blocks register. Data plugins only once trusted. */
-async function loadCode(app: App, p: LoadedPlugin) {
+export async function loadCode(app: App, p: LoadedPlugin) {
   p.connectors.push(registerPluginBackends(p.manifest.id));
   await loadPluginCode(app, p);
   if (p.trust === "changed") return;
@@ -451,7 +451,7 @@ export async function trustPlugin(app: App, id: string, mode: RunMode = "isolate
   }
   if (p.trust !== "trusted" || before !== mode) {
     if (p.trust === "trusted") await stopDeviceProviders(app, id);
-    setTrust(app, id, p.dir, mode, p.linked, p.manifest.permissions.notify, p.manifest.permissions.embedder, p.manifest.backends, p.manifest.permissions.flow, p.manifest.permissions.credential, permanent, p.manifest.permissions.telemetry);
+    setTrust(app, id, p.dir, mode, p.linked, p.manifest.permissions.notify, p.manifest.permissions.embedder, p.manifest.backends, p.manifest.permissions.flow, p.manifest.permissions.credential, permanent, p.manifest.permissions.telemetry, p.manifest.permissions.material);
     if (permanent !== undefined) audit(app, OWNER, permanent ? "plugins.trust.permanent" : "plugins.trust.permanent.off", id, { mode });
     unloadCode(p);
     p.trust = "trusted";
@@ -483,7 +483,7 @@ export function untrustPlugin(app: App, id: string) {
   return describePlugin(p);
 }
 
-function unloadCode(p: LoadedPlugin) {
+export function unloadCode(p: LoadedPlugin) {
   const names = p.tools.map((t) => t.name);
   unregisterTools(names);
   forgetPluginToolCapabilities(names);
@@ -782,6 +782,7 @@ export function describePlugin(p: LoadedPlugin) {
       writes: p.tools.some((t) => t.write) || (!codeRuns(p) && p.manifest.permissions.write),
       flow: p.manifest.permissions.flow,
       notify: p.manifest.permissions.notify,
+      material: p.manifest.permissions.material ? materialWords(p.manifest.permissions.material) : null,
       embedder: p.manifest.permissions.embedder,
       embeddingNotice: p.manifest.permissions.embedder ? "要算向量的正文（材料分块、记忆、查询）会交给这个插件，插件可能把它发到外部服务。" : null,
       hostTools: p.manifest.tools,

@@ -16,6 +16,7 @@ import { registerHook } from "../hooks/hooks.ts";
 import { HOOK_ACCEPT_IPC_MS } from "../hooks/hook-accept.ts";
 import { emitPluginSignal } from "../catalog/signals.ts";
 import { ensureService } from "./services.ts";
+import { PluginExited } from "./exited.ts";
 import { pluginStore } from "../store.ts";
 import type { PluginAssessFacts, PluginConnection, PluginContext, PluginPlatform, PluginObject } from "../types.ts";
 
@@ -36,6 +37,7 @@ type Declared = {
   signals: Omit<import("../types.ts").FlowSignal, "check">[];
   notifiers: { id: string; name: string; resolves: boolean; updates: boolean; asks: boolean; retracts: boolean }[];
   parsers: Omit<import("../types.ts").SourceParser, "parse">[];
+  materials: Omit<import("../types.ts").MaterialFilter, "check">[];
   kinds: (Omit<import("../types.ts").WikiPageKind, "check"> & { checked: boolean })[];
   items: (Pick<import("../types.ts").ItemProvider, "id" | "label" | "statuses" | "targetHint" | "object"> & { writable: boolean })[];
   devices: (Pick<import("../types.ts").DeviceProvider, "id" | "label" | "access"> & { renews: boolean })[];
@@ -82,7 +84,7 @@ export async function startSandbox(
   }
   const ask = (msg: Record<string, unknown>, ctx?: ToolContext, scope?: import("../types.ts").CallContext | AbortSignal, readerConnection?: PluginConnection, telemetryCtx?: TelemetryContext, connect?: PluginContext["connection"]) =>
     new Promise<any>((ok, fail) => {
-      if (dead) return fail(new Error(`插件 ${plugin.id} 的进程已经退出：${dead}`));
+      if (dead) return fail(new PluginExited(`插件 ${plugin.id} 的进程已经退出：${dead}`));
       const id = ++seq;
       const acquiring = msg.t === "device" && msg.method === "acquire";
       // acquireDevice times out its caller after 30s. Allow one more interval for the provider's final reply.
@@ -93,7 +95,7 @@ export async function startSandbox(
         fail(new Error(`插件 ${plugin.id} 超过 ${callMs / 1000} 秒没有回应`));
       }, callMs);
       const eventCtx = scope instanceof AbortSignal ? undefined : scope;
-      const signal = ["retriever", "reranker", "notifier", "embedder", "flowSignal", "stageRunner", "stageGate", "telemetry", "device"].includes(String(msg.t))
+      const signal = ["retriever", "reranker", "notifier", "embedder", "flowSignal", "stageRunner", "stageGate", "telemetry", "device", "material"].includes(String(msg.t))
         ? (scope instanceof AbortSignal ? scope : scope?.signal) : undefined;
       const cancel = () => {
         if (child.connected) child.send({ t: "cancel", id });
@@ -229,7 +231,7 @@ export async function startSandbox(
       fail(new Error(`插件 ${plugin.id} 的进程退出了（${dead}）`));
       for (const p of pending.values()) {
         clearTimeout(p.timer);
-        p.fail(new Error(`插件 ${plugin.id} 的进程退出了（${dead}）`));
+        p.fail(new PluginExited(`插件 ${plugin.id} 的进程退出了（${dead}）`));
       }
       pending.clear();
     });
@@ -274,6 +276,8 @@ export async function startSandbox(
       const invoke = proxy("parse", def.id);
       opts.sourceParser({ ...def, parse: (ctx, input) => invoke(ctx, "parse", { ...input, bytes: Buffer.from(input.bytes).toString("base64") }) });
     }
+    for (const def of declared.materials) opts.materialFilter({ ...def, check: (ctx, batch) =>
+      ask({ t: "material", name: def.id, batch, settings: ctx.settings }, undefined, ctx.signal) });
     for (const def of declared.kinds) {
       const invoke = proxy("check", def.kind);
       opts.wikiPageKind({ ...def, check: def.checked ? (ctx, page) => invoke(ctx, "check", page) : undefined });

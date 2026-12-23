@@ -8,13 +8,13 @@ import type { ImportJob, ImportMessage } from "./import-process.ts";
 import type { FileParsers } from "../../kernel/modules/plugins/catalog/formats.ts";
 
 type Start = { home: string; config: Config; job: ImportJob; list: FileParsers["list"] };
-type ParseReply = { result: Awaited<ReturnType<FileParsers["parse"]>> } | { error: string };
-let receive: ((reply: ParseReply) => void) | undefined;
+type Answer = { result: unknown } | { error: string };
+let receive: ((reply: Answer) => void) | undefined;
 let resume: (() => void) | undefined;
 let started = false;
 const send = (m: ImportMessage) => process.send?.(m);
 process.on("disconnect", () => process.exit(0));
-process.on("message", (m: Start & { continue?: boolean; parsed?: ParseReply }) => {
+process.on("message", (m: Start & { continue?: boolean; parsed?: Answer }) => {
   if (m.parsed) { receive?.(m.parsed); receive = undefined; return; }
   if (m.continue) { resume?.(); resume = undefined; return; }
   if (started) return;
@@ -35,16 +35,15 @@ async function run(m: Start) {
       resume = resolve;
       send({ progress: { done, total } });
     });
-    const parsers: FileParsers = {
-      list: m.list,
-      parse: (key, input) => new Promise((resolve, reject) => {
-        receive = reply => "error" in reply ? reject(new Error(reply.error)) : resolve(reply.result);
-        send({ parse: { key, input } });
-      }),
-    };
+    // What only the service has: the plugins. One question at a time.
+    const askService = <T>(question: ImportMessage) => new Promise<T>((resolve, reject) => {
+      receive = reply => "error" in reply ? reject(new Error(reply.error)) : resolve(reply.result as T);
+      send(question);
+    });
+    const parsers: FileParsers = { list: m.list, parse: (key, input) => askService({ parse: { key, input } }) };
     result = m.job.kind === "sync"
       ? await syncDirectoryLocally(app, m.job.spaceId, parsers, progress)
-      : await importDirectoryLocally(app, m.job.spaceId, m.job.dir, parsers, progress);
+      : await importDirectoryLocally(app, m.job.spaceId, m.job.dir, parsers, (source) => askService({ bring: source }), progress);
   } catch (e) {
     error = (e as Error).message;
   } finally {

@@ -6,7 +6,7 @@ import { z } from "zod";
 import type { ToolContext } from "../kernel/tools/context.ts";
 import { HttpError } from "../core/util.ts";
 import { writeSpace } from "../kernel/tools/scope.ts";
-import { upsertSource } from "../context/sources/store.ts";
+import { materialIntake, type Arrived, type Arriving } from "../kernel/identity/capture/arriving.ts";
 import { OWNER, userName, wordingForOthers, scopeFor, canWrite, activeUser, findUser } from "../core/users.ts";
 import { pluginChange } from "../kernel/modules/plugins/catalog/objects.ts";
 import { isOwner } from "../kernel/identity/permissions.ts";
@@ -70,8 +70,11 @@ export function saveSourceFor(ctx: ToolContext, input: { space?: string; kind?: 
   if (!input.text.trim()) throw new HttpError(400, `${input.title || input.uri} 没有正文`);
   const spaceId = writeSpace(ctx, input.space, "sources.edit");
   if (input.meta && ("original" in input.meta || "media" in input.meta)) throw new HttpError(400, "存储文件归属由宿主在保存文件时登记");
-  const r = upsertSource(ctx.app, { spaceId, kind: input.kind ?? "doc", uri: input.uri, title: input.title.trim().slice(0, 300) || input.uri, text: input.text, meta: { ...(input.meta ?? {}), originKey: input.uri, capturedBy: ctx.userId } });
-  return { id: r.id, created: r.status === "created", changed: r.status !== "unchanged", space: spaceId };
+  const source: Arriving = { spaceId, kind: input.kind ?? "doc", uri: input.uri, title: input.title.trim().slice(0, 300) || input.uri, text: input.text, meta: { ...(input.meta ?? {}), originKey: input.uri, capturedBy: ctx.userId } };
+  const kept = (r: Arrived) => ({ id: r.id, created: r.status === "created", changed: r.status !== "unchanged", space: spaceId });
+  // At once while no plugin has to look at it first.
+  const by = { userId: ctx.userId }, now = materialIntake().bringInNow(ctx.app, source, by);
+  return now ? kept(now) : materialIntake().bringIn(ctx.app, source, by).then(kept);
 }
 
 /**

@@ -29,6 +29,7 @@ export type PluginChannel = {
   close?: () => void | Promise<void>;
 };
 
+export type PluginSaved = { id: string; created: boolean; changed: boolean; space: string };
 export type PluginContext = {
   app: App;
   plugin: string;
@@ -73,8 +74,9 @@ export type PluginContext = {
   /**
    * Keep something as a source (a page, a message thread, a ticket from a connected platform), in a
    * space this call may write (the run's own by default). Tool calls only; the same uri updates it.
+   * Await it: a plugin may have to look at it first (`api.materialFilter`), and may say not to keep it, which throws.
    */
-  saveSource?(input: PluginSourceInput): { id: string; created: boolean; changed: boolean; space: string };
+  saveSource?(input: PluginSourceInput): PluginSaved | Promise<PluginSaved>;
   /**
    * Keep an image or other bytes (a rendered frame, an export), at most 20 MB: on this call's run as
    * one of its artifacts (src/kernel/agent/run/artifacts.ts), or, with no run, as a stored file of this person

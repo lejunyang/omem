@@ -63,6 +63,8 @@ export function eventReader(e: RuleEvent, lookups: { chatBots?: (chatId: string)
         return e.message ? !!e.message.topicId : undefined;
       case "message.cardTitle":
         return e.message?.cardTitle ?? undefined;
+      case "message.labels":
+        return e.message?.labels ?? [];
       case "meeting.title":
         return e.meeting?.title;
       case "meeting.no":

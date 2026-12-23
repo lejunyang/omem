@@ -7,6 +7,8 @@ import { findConnection, listConnections } from "../../../kernel/identity/vault.
 import type { App } from "../../../core/app.ts";
 import { sharedCopyFor } from "../../../kernel/identity/capture-space.ts";
 import { refused } from "../../../kernel/identity/capture/rules.ts";
+import { MaterialHeld } from "../../../kernel/identity/capture/screen.ts";
+import { hear } from "./personal/screen.ts";
 import { one, run } from "../../../core/db.ts";
 import { json } from "../../../core/util.ts";
 import { persistChatMessages, timeMs, type LarkMessage } from "./messages/lark-messages.ts";
@@ -107,11 +109,15 @@ async function captureChats(app: App, userId: string, touched: Map<string, Set<s
       const prev = cursor(app, userId, chat.chatId);
       const fresh = newer(await fetchMessages(["+chat-messages-list", "--chat-id", chat.chatId, "--order", "asc"], window.from, window.to, { pages: 5, capture: { app, chatId: chat.chatId } }), prev);
       const kind = kindSeen(chat.kind, fresh, me);
-      const does = capture({ ...chat, kind });
-      // What they said to leave out goes nowhere from here: not stored, not handed to a 关注.
-      const heard = fresh.filter((m) => does.keeps(m) || void does.note(m));
+      const theirs = capture({ ...chat, kind });
+      // What they said to leave out goes nowhere from here: not stored, not handed to a 关注; nor what a plugin leaves
+      // out. While one that has to look does not answer, their cursor stays and the next pass reads it again.
+      const screened = await hear(app, { userId, chatId: chat.chatId, name: chat.name, does: theirs, space: () => theirs.place().spaceId, messages: fresh.filter((m) => theirs.keeps(m) || void theirs.note(m)) })
+        .catch((e) => { if (e instanceof MaterialHeld) return null; throw e; });
+      if (!screened) continue;
+      const { messages: heard } = screened, does = { ...theirs, ...(screened.scope ? theirs.lean(screened.scope) : {}) };
       const reading = watched(chat);
-      const messages = heard.map((m) => ({ m, policy: does.of(m).value })).map((x) => (x.policy === "skip" && reading ? { ...x, policy: "store" as const } : x)).filter((x) => x.policy !== "skip");
+      const messages = heard.map((m) => ({ m, policy: screened.policy(m, does.of(m).value) })).map((x) => (x.policy === "skip" && reading ? { ...x, policy: "store" as const } : x)).filter((x) => x.policy !== "skip");
       // omem's own bot answering them (it @s whoever asked) is not someone talking to them.
       const said = (m: LarkMessage) => !(appId && m.sender?.id === appId);
       const topics = new Set(prev?.topics);
@@ -123,7 +129,7 @@ async function captureChats(app: App, userId: string, touched: Map<string, Set<s
         const owner = larkConfig(app).ownerOpenId || undefined;
         const own = spaceId === personal;
         const self = own ? me ?? "" : owner;
-        const r = persistChatMessages(app, { chatId: chat.chatId, ...place, name: chat.name, chat: { mode: chat.mode, kind }, messages: messages.map((x) => x.m), owner, self, scope: does.said, keeps: does.keeps });
+        const r = persistChatMessages(app, { chatId: chat.chatId, ...place, name: chat.name, chat: { mode: chat.mode, kind }, messages: messages.map((x) => x.m), owner, self, scope: does.said, scopeBy: does.scopeBy, keeps: does.keeps, ...screened.store });
         await does.stored(r.id);
         // A team space's chat is the team's material, whoever of them it has to do with.
         if (!own || messages.some(({ m, policy }) => wantsIngest(policy, said(m) && involves([m], me, topics)))) {

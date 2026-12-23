@@ -1,0 +1,106 @@
+import { afterEach, beforeEach, expect, it } from "vitest";
+import type { App } from "../../../../src/core/app.ts";
+import { createSpace } from "../../../../src/core/spaces.ts";
+import { addMember, createApiToken, createUser, personalSpaceId } from "../../../../src/core/users.ts";
+import { startServer } from "../../../../src/app/http/server.ts";
+import { callTool } from "../../../../src/agents/tools.ts";
+import { bringText } from "../../../../src/context/sources/import.ts";
+import { redoState } from "../../../../src/context/sources/filter/redo.ts";
+import { fileSource } from "../../../../src/context/sources/filter/share.ts";
+import { sourceShareProposalKind } from "../../../../src/context/sources/shared/provider.ts";
+import { submitProposal } from "../../../../src/kernel/proposals/service.ts";
+import "../../../../src/app/proposal-code.ts";
+import { testApp } from "../../../helpers.ts";
+import { addFilter } from "./fixture.ts";
+
+let app: App;
+let filter: ReturnType<typeof addFilter> | undefined;
+let server: Awaited<ReturnType<typeof startServer>>;
+const tokens: Record<string, string> = {};
+const ask = async (user: string, method: "GET" | "POST" | "PUT", url: string, payload?: object) => {
+  const r = await server.inject({ method, url, remoteAddress: "10.0.0.9", headers: { authorization: `Bearer ${tokens[user]}` }, ...(payload ? { payload } : {}) });
+  return { status: r.statusCode, body: r.json() };
+};
+const redone = async () => { while (!redoState(app)?.finishedAt) await new Promise((r) => setTimeout(r, 10)); return redoState(app)!; };
+
+beforeEach(async () => {
+  app = testApp();
+  for (const [id, name] of [["wang", "小王"], ["lin", "小林"], ["zhou", "小周"]]) createUser(app, { id, name });
+  createSpace(app, { id: "team", name: "项目 A", kind: "project" });
+  addMember(app, "team", "wang", "editor");
+  addMember(app, "team", "lin", "manager");
+  addMember(app, "team", "zhou", "reader");
+  for (const id of ["owner", "wang", "lin", "zhou"]) tokens[id] = createApiToken(app, id, "测试");
+  server = await startServer(app, { port: 0, host: "127.0.0.1", quiet: true });
+});
+afterEach(async () => { filter?.stop(); filter = undefined; await server.close(); app.db.close(); });
+
+it("插件给谁看由本人定；成员只管自己的，看得到谁打开的", async () => {
+  filter = addFilter(app, {}, { on: "off" });
+  const url = `/api/materials/filters/${encodeURIComponent(filter.key)}`;
+  expect((await ask("lin", "PUT", url, { on: "all" })).status).toBe(403);
+  expect((await ask("owner", "PUT", url, { on: "spaces", spaces: ["没有这个"] })).status).toBe(400);
+  expect((await ask("owner", "PUT", url, { on: "spaces", spaces: ["team"], force: true })).status).toBe(200);
+  expect((await ask("wang", "GET", "/api/my/material-filters")).body.filters).toMatchObject([{ key: filter.key, on: true, owner: { spaces: ["项目 A"], force: true } }]);
+  expect((await ask("wang", "PUT", `/api/my/material-filters/${encodeURIComponent(filter.key)}`, { on: false })).status).toBe(403);
+  expect((await ask("owner", "PUT", url, { force: false })).status).toBe(200);
+  expect(app.config.materials.filters[filter.key]).toMatchObject({ on: "spaces", spaces: ["team"], force: false });
+  expect((await ask("wang", "PUT", `/api/my/material-filters/${encodeURIComponent(filter.key)}`, { on: false })).status).toBe(200);
+  expect((await ask("wang", "GET", "/api/my/material-filters")).body.filters).toMatchObject([{ on: false, mine: { on: false } }]);
+  expect((await ask("lin", "GET", "/api/my/material-filters")).body.filters).toMatchObject([{ on: true, mine: null }]);
+});
+
+it("账号密码的处理在设置里改，不动插件那部分；插件那部分走不了设置接口", async () => {
+  filter = addFilter(app, {}, { on: "all" });
+  const secrets = { rules: [{ spaces: ["team"], from: [], kinds: [], do: "mask", before: false }], except: { domains: ["test.example.com"], words: [], sources: [] } };
+  expect((await ask("owner", "PUT", "/api/settings", { materials: { secrets } })).status).toBe(200);
+  expect(app.config.materials).toMatchObject({ secrets, filters: { [filter.key]: { on: "all" } } });
+  expect((await ask("lin", "PUT", "/api/settings", { materials: { filters: {} } })).status).toBe(403);
+  expect(Object.keys(app.config.materials.filters)).toEqual([filter.key]);
+});
+
+it("做过什么：材料的主人看明细，别人看不到，记录里没有内容", async () => {
+  filter = addFilter(app, {});
+  await bringText(app, personalSpaceId("wang"), { text: "小林月薪 30000", title: "调薪" }, { userId: "wang" });
+  const mine = (await ask("wang", "GET", "/api/my/material-checks")).body.rows;
+  expect(mine).toHaveLength(1);
+  expect(JSON.stringify(mine)).not.toContain("30000");
+  expect((await ask("lin", "GET", "/api/my/material-checks")).body.rows).toEqual([]);
+  const seen = (await ask("owner", "GET", "/api/materials/filters")).body.filters;
+  expect(seen).toMatchObject([{ key: filter.key, count: 1 }]);
+  expect(JSON.stringify(seen)).not.toContain("调薪");
+});
+
+it("重新处理：自己的个人空间和自己管的空间才行", async () => {
+  await bringText(app, "team", { text: "小林月薪 30000" }, { userId: "lin" });
+  filter = addFilter(app, {});
+  for (const user of ["wang", "zhou"]) expect((await ask(user, "POST", "/api/materials/redo", { space: "team" })).status).toBe(403);
+  expect((await ask("lin", "POST", "/api/materials/redo", { space: personalSpaceId("wang") })).status).toBe(403);
+  expect((await ask("lin", "POST", "/api/materials/redo", {})).status).toBe(400);
+  expect((await ask("lin", "POST", "/api/materials/redo", { space: "team" })).status).toBe(200);
+  expect(await redone()).toMatchObject({ total: 1, changed: 1, failed: 0 });
+  expect((await ask("lin", "GET", "/api/materials/redo")).body.redo).toMatchObject({ spaceName: "项目 A", byName: "小林" });
+  expect((await ask("zhou", "GET", "/api/materials/redo")).body).toEqual({ redo: null, busy: false });
+  expect((await ask("wang", "POST", "/api/materials/redo", { space: personalSpaceId("wang") })).status).toBe(200);
+  await redone();
+});
+
+it("按标签找得到，助手的 list_sources 也一样", async () => {
+  await bringText(app, "team", { text: "登录密码：Zx9!kkQ2", title: "环境说明" }, { userId: "lin" });
+  await bringText(app, "team", { text: "周会纪要", title: "周会" }, { userId: "lin" });
+  const label = encodeURIComponent("含账号或密钥");
+  expect((await ask("lin", "GET", `/api/sources?space=team&label=${label}`)).body.sources.map((s: { title: string }) => s.title)).toEqual(["环境说明"]);
+  const listed = await callTool({ app, userId: "lin", spaceId: "team", runId: null, spaces: null, tools: null, actor: "agent" }, "list_sources", { space: "team", label: "含账号或密钥" });
+  expect(listed.text).toContain("共 1 个材料");
+});
+
+it("往这个空间去的要打码时，不给原件的分享条目；没有处理的照旧", async () => {
+  const { id } = await bringText(app, personalSpaceId("wang"), { text: "小林月薪 30000", title: "调薪" }, { userId: "wang" });
+  const offer = () => submitProposal(app, { userId: "wang", runId: null }, { kind: sourceShareProposalKind.id, input: { source: `src:${id}`, to: { level: "space", spaceId: "team" }, content: { continuous: true } } });
+  filter = addFilter(app, {});
+  await expect(offer()).rejects.toThrow("移到那个空间");
+  const copy = await fileSource(app, id, "team", "本人指定空间");
+  expect(copy.id).not.toBe(id);
+  filter.stop(); delete app.config.materials.filters[filter.key];
+  expect(await offer()).toMatchObject({ state: "pending" });
+});

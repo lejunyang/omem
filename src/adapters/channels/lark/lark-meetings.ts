@@ -20,6 +20,7 @@ import {
 import { type Row, str, resolveMeetingId, botCall, fetchEvents, ms, sample, log, findKey } from "./meetings/api.ts";
 import { linesOf, saveLines, type LineRow, lineText, writeSource } from "./meetings/transcript.ts";
 import { larkConfig } from "./module/config.ts";
+import { MaterialHeld } from "../../../kernel/identity/capture/screen.ts";
 
 export {
   type MeetingPlan, type MeetingInfo, meetingRow, findMeetingRow, setMeetingAnswers, countOf, recentMeetingEvents, meetingAction, meetingCard, decideMeetingJoin,
@@ -367,7 +368,7 @@ async function listen(app: App, row: Row): Promise<void> {
   if (got.events.length) update(app, row.meeting_id, { participants: JSON.stringify(people) });
   const added = saveLines(app, row.meeting_id, lines);
   const fresh = getRow(app, row.meeting_id)!;
-  if (added.size && plan.record && isDue(`src:${row.meeting_id}`, 2 * 60_000)) writeSource(app, fresh);
+  if (added.size && plan.record && isDue(`src:${row.meeting_id}`, 2 * 60_000)) await writeSource(app, fresh).catch(heldBack);
   if (plan.importShared && (plan.record || plan.spec)) for (const s of shares) await importShared(app, fresh, s);
   const owner = await ownerIds(app);
   // Questions put to one of our bots and the owner's /ai 停, held by the rule's answer settings (meeting-answers.ts).
@@ -624,7 +625,7 @@ export async function meetingEnded(app: App, id: string, why: string) {
     return;
   }
   const done = getRow(app, id)!;
-  const src = writeSource(app, done);
+  const src = await writeSource(app, done).catch(heldBack);
   if (src) {
     const { scheduleIngest } = await import("../../../kernel/agent/jobs.ts");
     scheduleIngest(app, done.space_id ?? hostCaptureSpace(app, "lark"), [src.id], "会议记录");
@@ -635,6 +636,9 @@ export async function meetingEnded(app: App, id: string, why: string) {
     if (src || answered) notifyHost(app, { title: `会议「${row.topic || "无标题"}」${src ? "的记录已保存" : "结束了"}`, body: [`规则「${plan.ruleName}」。${src ? "会后妙记生成后会补进同一份记录。" : ""}`, answered ? `\n机器人在会中聊天里：\n${truncate(answered, 3000)}` : ""].join(""), link: src ? `#/sources/${src.id}` : "#/rules", urgency: "silent" });
   }
 }
+
+/** A plugin that has to look does not answer: written once it does (messages/reread.ts). */
+const heldBack = (e: unknown) => { if (e instanceof MaterialHeld) return null; throw e; };
 
 /** After a recorded meeting: its minutes, once Feishu has them, go into the same source. */
 async function mergeMinutes(app: App, row: Row) {
@@ -653,7 +657,7 @@ async function mergeMinutes(app: App, row: Row) {
   const { scheduleIngest } = await import("../../../kernel/agent/jobs.ts");
   const fresh = getRow(app, row.meeting_id)!;
   if (fresh.minutes_token) return;
-  const src = writeSource(app, fresh, minutes);
+  const src = await writeSource(app, fresh, minutes);
   if (src && src.status !== "unchanged") scheduleIngest(app, space, [src.id], "会议妙记");
   tx(app.db, () => {
     if (getRow(app, row.meeting_id)!.minutes_token) return;

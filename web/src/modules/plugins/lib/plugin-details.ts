@@ -1,3 +1,4 @@
+import type { MaterialWords } from "./materials";
 import { state } from "../../../store";
 import { declaredLine, type PluginTelemetry as PluginTelemetryState, type TelemetryDeclared } from "./telemetry";
 
@@ -54,7 +55,7 @@ export type Plugin = {
   backends?: { id: string; name: string; command: string; args: string[] }[];
   /** 插件上报 (docs/v2/kernel/plugin-telemetry.md): null when it declares none; only the owner gets it. */
   telemetry?: PluginTelemetryState | null;
-  permissions: { telemetry?: TelemetryDeclared; flow?: { signal?: boolean; run?: boolean; gate?: boolean }; tools: { name: string; write: boolean; approval: boolean }[]; writes: boolean; hostTools: string[]; providers: string[]; platforms: string[]; agentLogin?: string[]; credential?: boolean; uses: string[]; services: string[]; space: string | null };
+  permissions: { telemetry?: TelemetryDeclared; flow?: { signal?: boolean; run?: boolean; gate?: boolean }; tools: { name: string; write: boolean; approval: boolean }[]; writes: boolean; hostTools: string[]; providers: string[]; platforms: string[]; agentLogin?: string[]; credential?: boolean; material?: MaterialWords | null; uses: string[]; services: string[]; space: string | null };
 };
 
 // ------------------------------------------------------------------ what a plugin may do and brings
@@ -84,6 +85,7 @@ export function permissionNotes(p: Plugin, detail = false) {
     m.platforms.length ? `给这些平台加读取和同步：${m.platforms.map((x) => x.replace(/^connect-/, "")).join("、")}` : "",
     m.agentLogin?.length ? `给成员登录这些 AI 后端，把凭据写进他们的账号目录：${m.agentLogin.join("、")}` : "",
     m.credential ? "给成员登记凭据：成员授权一次，凭据写进他们的账号目录，供给 AI 后端和命令行" : "",
+    m.material ? `会看到采集进来的原文：${m.material.kinds.join("、")}，在${m.material.moments.join("、")}；能做的：${m.material.can.join("、")}。你在下面打开“处理材料”以后才开始看。隔离运行的插件照样能联网，omem 拦不住它把看到的发出去` : "",
     m.uses.length ? `以你的身份调用：${m.uses.join("、")}` : "",
     commands.length ? `在这台机器上运行：${commands.join("；")}` : "",
     m.space && !(detail && p.spaces.length) ? `用自己的空间 ${m.space}` : "",

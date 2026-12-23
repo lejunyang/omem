@@ -34,6 +34,8 @@ export type ChannelEvent = {
   member?: { kind: "owner" | "user" | "guest"; name: string };
   message?: {
     id: string; text: string; type: string; mentionsOwner: boolean; mentionsBot: boolean; topicId?: string | null; cardTitle?: string | null;
+    /** What a plugin, or the look for passwords and keys, put on it on the way in (identity/capture/screen.ts). */
+    labels?: string[];
     /** Explicit recipients as seen by the source. The channel must verify them before delivery. */
     mentions?: string[];
     parentId?: string;

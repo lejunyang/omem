@@ -1,7 +1,7 @@
 import type { BridgeReply } from "../../shared/bridge/bridge-messages.ts";
 import { ref, watch } from "vue";
 import type { DemoInfo } from "../../shared/demo";
-import type { ClipRequest, ConversationTurn } from "../../shared/omem-client";
+import { OmemError, type ClipRequest, type ConversationTurn } from "../../shared/omem-client";
 import type { DemoContext } from "../use-demo";
 import type { OmemContext } from "../use-omem";
 import { redactUrl } from "../../shared/diagnostics/diagnostic-network.ts";
@@ -14,7 +14,8 @@ export type SendMode = "ask" | "source" | "demo";
 
 export type SendState =
   | { phase: "sending"; mode: SendMode }
-  | { phase: "error"; mode: SendMode; message: string }
+  /** keepUnseen：omem 那边的处理插件没有响应，可以不等它，先存成仅私下。 */
+  | { phase: "error"; mode: SendMode; message: string; keepUnseen?: () => void }
   | { phase: "done"; mode: "demo"; goal: string; link: string | null }
   | ({ phase: "done"; mode: "ask"; link: string | null } & ConversationTurn)
   | { phase: "done"; mode: "source"; sourceId: string; link: string | null };
@@ -29,13 +30,14 @@ export function useClipSend(omem: OmemContext, demo: DemoContext) {
   watch(omem.account, clear, { flush: "sync" });
 
   /** 发一次。组装（截图、快照）失败和发送失败一样显示在结果条里。 */
-  async function send(mode: SendMode, build: BuildClip): Promise<void> {
+  async function send(mode: SendMode, build: BuildClip, unseen = false): Promise<void> {
     const ticket = ++sequence;
     // 演示中：发到演示的对话里，只记下、不起一轮；发出去的那一刻演示若已在别处结束，就按普通的问答发。
     const inDemo = mode === "demo" ? demo.current.value : null;
     state.value = { phase: "sending", mode };
+    let built: Awaited<ReturnType<BuildClip>> | null = null;
     try {
-      const clip = await build({ mode: mode === "source" ? "source" : "ask", space: omem.space.value, demo: inDemo });
+      const clip = built = await build({ mode: mode === "source" ? "source" : "ask", space: omem.space.value, demo: inDemo });
       if (ticket !== sequence) return;
       if (mode === "ask") {
         const window = await chrome.windows.getCurrent();
@@ -46,7 +48,7 @@ export function useClipSend(omem: OmemContext, demo: DemoContext) {
       if (clip.pageUrl) clip.pageUrl = redactUrl(clip.pageUrl);
       if (clip.browser) clip.browser = { ...clip.browser, url: redactUrl(clip.browser.url) };
       if (ticket !== sequence) return;
-      const result = await omem.send(clip);
+      const result = await omem.send(unseen ? { ...clip, unseen } : clip);
       if (ticket !== sequence) return;
       if (result.mode === "note") {
         state.value = { phase: "done", mode: "demo", goal: inDemo?.goal ?? "", link: omem.webUrl(`/ask/${result.conversationId}`) };
@@ -61,7 +63,8 @@ export function useClipSend(omem: OmemContext, demo: DemoContext) {
         runId: result.runId, link: omem.webUrl(`/ask/${result.conversationId}`) };
     } catch (error) {
       if (ticket !== sequence) return;
-      state.value = { phase: "error", mode, message: (error as Error).message };
+      const same = built, held = !unseen && same && error instanceof OmemError && error.status === 503;
+      state.value = { phase: "error", mode, message: (error as Error).message, ...(held ? { keepUnseen: () => void send(mode, async () => same, true) } : {}) };
     }
   }
 

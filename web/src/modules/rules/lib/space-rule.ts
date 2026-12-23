@@ -7,7 +7,7 @@ import { TRIGGERS, type Action, type Rule } from "./rule-model";
 const chat = { "chat.name": "群名", "chat.kind": "会话类型" };
 export const fields: Record<string, Record<string, string>> = {
   message: {
-    "message.text": "消息内容", "message.type": "消息类型", "message.cardTitle": "卡片标题",
+    "message.text": "消息内容", "message.type": "消息类型", "message.cardTitle": "卡片标题", "message.labels": "消息上的标签",
     "message.mentionsOwner": "@ 了主人", "message.mentionsBot": "@ 了机器人", "message.inTopic": "在话题里",
     "sender.name": "发送人", "sender.kind": "发送人类型", ...chat,
   },

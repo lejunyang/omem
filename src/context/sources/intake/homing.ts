@@ -1,4 +1,5 @@
 import { performance } from "node:perf_hooks";
+import { fileSource } from "../filter/share.ts";
 import type { App } from "../../../core/app.ts";
 import { chatBinding } from "../../../kernel/identity/capture-space.ts";
 import { all, one, run, tx } from "../../../core/db.ts";
@@ -485,7 +486,7 @@ async function runSweep(app: App, opts: { budget?: number; maxMs?: number }): Pr
     const p = prepareArchive(app, { ...s, text: sourceText(app, s.id), archive: true });
     if (p && (p.mode === "rule" || p.mode === "binding") && p.input.spaceId !== s.spaceId) {
       try {
-        moveSource(app, s.id, p.input.spaceId, p.reason, p.mode, p.ruleId);
+        await fileSource(app, s.id, p.input.spaceId, p.reason, p.mode, p.ruleId);
         byRule++;
       } catch (e) {
         console.warn(`[omem] 材料 ${s.id} 按规则归档失败：${(e as Error).message}`);
@@ -592,25 +593,25 @@ export function pinHere(app: App, id: string, reason: string) {
   run(app.db, "delete from archive_recheck where source_id = ?", id);
 }
 
-function moveTo(app: App, id: string, target: string, reason: string) {
+async function moveTo(app: App, id: string, target: string, reason: string): Promise<string> {
   const s = getSource(app, id);
-  if (s.spaceId === target) return pinHere(app, id, reason);
+  if (s.spaceId === target) return pinHere(app, id, reason), id;
   if (s.kind === "work") {
     moveWorkFile(app, id, target, reason);
     pinHere(app, id, reason);
-  } else moveSource(app, id, target, reason, "manual");
+  } else return (await fileSource(app, id, target, reason)).id;
+  return id;
 }
 
 export const lastMove = (app: App, id: string) =>
   one<{ from_space: string; to_space: string }>(app.db, "select from_space, to_space from source_moves where source_id = ? order by id desc limit 1", id);
 
 /** Undo an automatic move: back where it came from, and kept there from now on. The callers check who asks. */
-export function returnSource(app: App, id: string) {
+export async function returnSource(app: App, id: string) {
   const s = getSource(app, id);
   const m = lastMove(app, id);
   if (!m || m.to_space !== s.spaceId || m.from_space === s.spaceId) throw new HttpError(409, "这份材料最近没有被移动过，或已经不在移去的空间");
-  moveTo(app, id, m.from_space, "本人移回：就留在这里");
-  return getSource(app, id);
+  return getSource(app, await moveTo(app, id, m.from_space, "本人移回：就留在这里"));
 }
 
 /** The owner files sources by hand (into a space, or keeps them where they are); each one pinned. Yields between sources. */
@@ -625,7 +626,7 @@ export async function assignSources(app: App, ids: string[], target: string) {
       const s = getSource(app, id);
       if (s.deletedAt) throw new HttpError(409, "材料已删除");
       if (NOT_ARCHIVED.includes(s.kind) && s.kind !== "work") throw new HttpError(400, "代码、对话和活动由所属工作区管理");
-      moveTo(app, id, target, s.spaceId === target ? "本人确认放在这里" : "本人指定空间");
+      await moveTo(app, id, target, s.spaceId === target ? "本人确认放在这里" : "本人指定空间");
       out.push({ id, ok: true });
     } catch (e) {
       out.push({ id, ok: false, error: (e as Error).message });

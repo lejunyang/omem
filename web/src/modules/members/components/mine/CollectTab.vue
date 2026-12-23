@@ -3,10 +3,11 @@ import { COLLECT, SCOPE } from "../../lib/my-material";
 import { useMyMaterial } from "../../lib/use-my-material";
 import DocChoices from "./DocChoices.vue";
 import KindDefaults from "./KindDefaults.vue";
+import MaterialPlugins from "./MaterialPlugins.vue";
 import RecentChats from "./RecentChats.vue";
 import RuleList from "./RuleList.vue";
 
-/** “收什么”：两件事各有几档、每种类型的默认、规则、最近的会话、单独设过的文档。 */
+/** “收什么”：两件事各有几档、每种类型的默认、规则、最近的会话、单独设过的文档、正在看我材料的插件。 */
 const { info } = useMyMaterial();
 </script>
 
@@ -31,6 +32,7 @@ const { info } = useMyMaterial();
     <RuleList />
     <RecentChats />
     <DocChoices />
+    <MaterialPlugins />
   </div>
 </template>
 
