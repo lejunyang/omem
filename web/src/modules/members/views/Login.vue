@@ -147,8 +147,8 @@ onMounted(async () => {
       </template>
 
       <template v-else-if="s.user && s.user.status === 'active' && granted">
-        <h2>已授权</h2>
-        <p class="muted">新授权的功能已经生效。助手刚才因为没有授权没做成的事会自动接着做，回到原来的对话看结果就行。</p>
+        <h2>授权结果已更新</h2>
+        <p class="muted">如果刚才的任务所需权限已经全部授予，助手会自动接着做。你可以回到原来的对话查看进展，也可以在账号页查看当前已授权的功能。</p>
         <div class="row"><router-link class="btn primary" to="/">进入 omem</router-link></div>
       </template>
 
