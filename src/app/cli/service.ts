@@ -7,6 +7,7 @@ import type { Command } from "commander";
 import type { App } from "../../core/app.ts";
 import { boot } from "../../main.ts";
 import type { CliRuntime } from "./runtime.ts";
+import { inBackground } from "../../kernel/db/busy.ts";
 
 export function webCommand(program: Command, open: () => App) {
   program.command("web").description("外部搜索提供方").command("test <provider>")
@@ -26,11 +27,19 @@ export function serviceCommands(program: Command, { home, open, runningServer }:
     .option("--host <host>", "监听地址")
     .option("--no-background", "只开网页和接口：不启动定时任务、渠道和采集（打开一份备份数据来看时用，配合 --home <目录>）")
     .action(async (o) => {
+      const bootAt = Date.now();
       const { app } = await boot(home(), { port: o.port, host: o.host, background: o.background });
+      // A copy opened to look at (--no-background) is not the service: it neither counts nor tells.
+      const restarts = await import("../../kernel/base/diagnostics/service-restarts.ts");
+      if (o.background !== false) {
+        inBackground("记录这次启动", () => restarts.noteServiceStarted(app, bootAt));
+        restarts.keepServiceAlive(app);
+      }
       let stopping = false;
       const shutdown = async () => {
         if (stopping) return;
         stopping = true;
+        try { restarts.noteServiceStopping(app); } catch (e) { console.warn(`[omem] 没记下这次是正常停止：${(e as Error).message}`); }
         stopScheduler(app);
         (await import("../../kernel/agent/run/runs.ts")).stopWorker();
         // Turns running under agent hosts are held for the omem that comes back (agents/hosted.ts); their

@@ -1,6 +1,7 @@
 import { z } from "zod";
 import type { App } from "../../../core/app.ts";
 import { all, one, run, tx, withinTx, stmt } from "../../../core/db.ts";
+import { inBackground } from "../../../kernel/db/busy.ts";
 import { HttpError, json, newId, now, truncate } from "../../../core/util.ts";
 import { archiveCondition, matchesArchive, type ArchiveCondition } from "./archive.ts";
 import { hashOf, passageOf, quoteOf, locate } from "../links/anchor.ts";
@@ -282,7 +283,7 @@ export function scheduleNodeLevelsLater(app: App, except: ReadonlySet<string> = 
   const t = setTimeout(() => {
     const done = later.get(app);
     later.delete(app);
-    scheduleNodeLevels(app, undefined, undefined, { except: done?.except });
+    inBackground("重算目录关注程度", () => scheduleNodeLevels(app, undefined, undefined, { except: done?.except }));
   }, LEVELS_LATER_MS);
   t.unref?.();
   later.set(app, { timer: t, except: new Set(except) });

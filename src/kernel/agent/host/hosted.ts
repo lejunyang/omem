@@ -176,7 +176,8 @@ export class HostedChild extends EventEmitter {
     let hello: ((h: HostHello) => void) | undefined;
     const got = new Promise<HostHello>((resolve) => (hello = resolve));
     sock.on("data", frameReader((type, payload) => {
-      if (this.inert) return;
+      // What still comes after the agent ended has no stream to go to: writing into an ended one throws out of the socket.
+      if (this.inert || this.exited) return;
       if (type === FRAME.stdout) this.stdout.write(payload);
       else if (type === FRAME.stderr) this.stderr.write(payload);
       else if (type === FRAME.hello) hello?.(JSON.parse(payload.toString("utf8")));

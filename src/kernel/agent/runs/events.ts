@@ -3,7 +3,8 @@ import { redactRecordedJwts } from "../../../adapters/remote/recording/redact.ts
 import { noteRunEvent } from "../run/run-trouble.ts";
 import { noteCommandGateEvent } from "../commands/command-gate-watch.ts";
 import type { App } from "../../../core/app.ts";
-import { all, one, run } from "../../../core/db.ts";
+import { all, inTx, one, run } from "../../../core/db.ts";
+import { inBackground, isDbBusy } from "../../db/busy.ts";
 import { json, now } from "../../../core/util.ts";
 import { keepPromptTexts } from "../prompt/prompt-log.ts";
 import type { TokenCounts } from "../types.ts";
@@ -18,17 +19,50 @@ const textBuffers = new Map<string, Map<string, TextBuffer>>();
 
 function nextSeq(app: App, runId: string) {
   let s = seqs.get(runId);
-  if (s === undefined) s = one<{ s: number | null }>(app.db, "select max(seq) s from run_events where run_id = ?", runId)?.s ?? 0;
+  if (s === undefined) s = Math.max(one<{ s: number | null }>(app.db, "select max(seq) s from run_events where run_id = ?", runId)?.s ?? 0,
+    ...(waiting.get(app) ?? []).filter(e => e.runId === runId).map(e => e.seq));
   s++;
   seqs.set(runId, s);
   return s;
 }
 
-function writeEvent(app: App, runId: string, type: string, data: unknown, at = now()) {
-  const seq = nextSeq(app, runId);
+type RunEventRow = { runId: string; seq: number; at: string; type: string; data: unknown };
+/** Events the database was too busy to take, in order; present only while some wait. */
+const waiting = new WeakMap<App, RunEventRow[]>();
+const RETRY_MS = 1000;
+
+function storeEvent(app: App, { runId, seq, at, type, data }: RunEventRow) {
   run(app.db, "insert into run_events(run_id,seq,at,type,data) values(?,?,?,?,?)", runId, seq, at, type, JSON.stringify(data));
   app.emit({ type: "run-event", runId, seq, event: { type, data, at } });
-  return seq;
+}
+
+/**
+ * What a run did is recorded from timers and streams, where a thrown error would end the service: a row the
+ * database cannot take now (another process is writing) waits its turn, and so do the ones after it.
+ */
+function writeEvent(app: App, runId: string, type: string, data: unknown, at = now()) {
+  const row = { runId, seq: nextSeq(app, runId), at, type, data };
+  const queue = waiting.get(app);
+  // Inside a caller's transaction the write lock is already held.
+  if (queue && !inTx(app.db)) queue.push(row);
+  else try { storeEvent(app, row); } catch (error) {
+    if (!isDbBusy(error)) throw error;
+    waiting.set(app, [row]);
+    setTimeout(() => storeWaiting(app), RETRY_MS).unref();
+  }
+  return row.seq;
+}
+
+function storeWaiting(app: App) {
+  const queue = waiting.get(app) ?? [];
+  while (queue.length) {
+    try { storeEvent(app, queue[0]); } catch (error) {
+      if (isDbBusy(error)) { setTimeout(() => storeWaiting(app), RETRY_MS).unref(); return; }
+      console.error(`[omem] 运行 ${queue[0].runId} 的一条过程没有存下来：`, error);
+    }
+    queue.shift();
+  }
+  waiting.delete(app);
 }
 
 /** Offline recovery keeps the original turn time even when the event is appended days later. */
@@ -84,7 +118,7 @@ export function addRunEvent(app: App, runId: string, type: string, data: unknown
     flushText(app, runId, stream);
     let bufs = textBuffers.get(runId);
     if (!bufs) textBuffers.set(runId, (bufs = new Map()));
-    bufs.set(stream, { type, text, tags, timer: setTimeout(() => flushText(app, runId, stream), 1500) });
+    bufs.set(stream, { type, text, tags, timer: setTimeout(() => inBackground("保存运行过程", () => flushText(app, runId, stream)), 1500) });
     delta();
     return;
   }

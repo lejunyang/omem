@@ -123,6 +123,13 @@ function namesIn(words: string[], managed: ReadonlySet<string>, depth: number): 
   return [];
 }
 
+/** "which X && X …" where the lookup printed no path for X: whether X ran cannot be told, and most likely it is not installed. */
+function notFound(commands: string[][], output: string) {
+  const asked = commands.flatMap(words => ["which", "type", "hash"].includes(words[0]!) ? words.slice(1) : words[0] === "command" && /^-[vV]/.test(words[1] ?? "") ? words.slice(2) : []);
+  const found = new Set(output.split("\n").flatMap(line => /(?:^|\s)\/(?:\S*\/)?([^\s\/]+)\s*$/.exec(line)?.[1] ?? []).map(executableName));
+  return new Set(asked.map(executableName).filter(name => !found.has(name)));
+}
+
 type Call = { id?: string; status?: string; kind?: string; title?: string; input?: unknown; output?: unknown };
 type Watch = { managed: Set<string>; finished: Set<string>; calls: Map<string, Call>; seen: Map<string, number>; expected: Map<string, number>;
   startedAt: string; credited: Set<number>; warned: boolean };
@@ -202,7 +209,8 @@ export function noteCommandGateEvent(app: App, runId: string, type: string, data
   w.finished.add(e.id);
   const command = commandOf(call);
   const words = vector(command) ? [command] : shellCommands(command);
-  const names = words.flatMap(cmd => namesIn(cmd, w.managed, 3));
+  const absent = typeof command === "string" ? notFound(words, String(call.output ?? "")) : new Set<string>();
+  const names = words.flatMap(cmd => namesIn(cmd, w.managed, 3)).filter(name => !absent.has(name));
   if (!names.length) return;
   // With no output ACP only tells us the attempt failed. In particular, a backend may
   // block the wrapper's loopback connection before the program starts. Consume any gate

@@ -1,12 +1,14 @@
 import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
-import { describe, expect, it } from "vitest";
+import { DatabaseSync } from "node:sqlite";
+import { describe, expect, it, vi } from "vitest";
 import { callTool } from "../../../src/agents/tools.ts";
-import { all } from "../../../src/core/db.ts";
+import { all, one, run, tx } from "../../../src/core/db.ts";
+import { openCodeImport, resolveCodeRefs } from "../../../src/context/sources/code/callgraph.ts";
 import { createSpace } from "../../../src/core/spaces.ts";
 import { syncDirectorySpace } from "../../../src/context/sources/import.ts";
-import { testApp } from "../../helpers.ts";
+import { sqliteTestApp, testApp } from "../../helpers.ts";
 
 function repo(files: Record<string, string>) {
   const root = mkdtempSync(join(tmpdir(), "omem-cg-"));
@@ -357,5 +359,53 @@ describe("scan", () => {
     expect(all30).toMatch(/31 个材料共 31 行命中/);
     const ranged = (await callTool(ctx, "scan", { terms: ["gym"], since: "2026-01-10", until: "2026-01-19" })).text;
     expect(ranged).toMatch(/10 个材料共 10 行命中/);
+  });
+
+  it("writes only the references whose target changed, and lets other writers in between", async () => {
+    const app = sqliteTestApp();
+    const root = repo({ "src/a.ts": 'import { b } from "./b.ts";\nexport function a() { b(); }\n', "src/b.ts": "export function b() {}\n" });
+    createSpace(app, { id: "locks", name: "项目 A", kind: "repo", rootPath: root });
+    await syncDirectorySpace(app, "locks", undefined, "owner");
+    const settled = edges(app, "locks");
+    expect(settled).toEqual(["src/a.ts#a -> src/b.ts#b"]);
+    app.db.exec("create table written(n integer); create trigger written_refs after update on code_refs begin insert into written values (1); end");
+    const written = () => one<{ n: number }>(app.db, "select count(*) n from written")!.n;
+    await resolveCodeRefs(app, "locks");
+    expect(written()).toBe(0);
+
+    const a = one<{ id: string }>(app.db, "select id from sources where uri = 'src/a.ts'")!.id;
+    tx(app.db, () => { for (let i = 0; i < 2000; i++) run(app.db, "insert into code_refs(source_id,space_id,from_qname,to_name,kind,line,to_source_id) values(?,'locks','a',?,'call',1,'gone')", a, "missing" + i); });
+    // Every look at the clock is 50 ms later: a transaction ends after a few hundred rows on any machine.
+    let clock = 0;
+    const slow = vi.spyOn(performance, "now").mockImplementation(() => (clock += 50));
+    const other = new DatabaseSync(join(app.home, "omem.db"));
+    other.exec("pragma busy_timeout = 0");
+    const midway: number[] = [];
+    const timer = setInterval(() => {
+      other.exec("begin immediate"); other.exec("rollback");
+      midway.push(Number(other.prepare("select count(*) n from code_refs where to_source_id = 'gone'").get()!.n));
+    }, 20);
+    await resolveCodeRefs(app, "locks");
+    clearInterval(timer);
+    slow.mockRestore();
+    other.close();
+    expect(written()).toBe(2000);
+    expect(midway.some(n => n > 0 && n < 2000)).toBe(true);
+    expect(edges(app, "locks")).toEqual(settled);
+  });
+
+  it("resolves after an import that stopped before its references were", async () => {
+    const app = testApp();
+    const root = repo({ "src/a.ts": 'import { b } from "./b.ts";\nexport function a() { b(); }\n', "src/b.ts": "export function b() {}\n" });
+    createSpace(app, { id: "stopped", name: "项目 A", kind: "repo", rootPath: root });
+    await syncDirectorySpace(app, "stopped", undefined, "owner");
+    // As the service going away leaves it: the files are stored, the import never ended, nothing is resolved.
+    run(app.db, "update code_refs set to_source_id = null, to_qname = null");
+    expect(openCodeImport(app, "stopped")).toBe(false);
+    const again = await syncDirectorySpace(app, "stopped", undefined, "owner");
+    expect(again).toMatchObject({ created: 0, updated: 0 });
+    expect(edges(app, "stopped")).toEqual(["src/a.ts#a -> src/b.ts#b"]);
+    // Ended properly: the next one starts clean.
+    expect(openCodeImport(app, "stopped")).toBe(false);
   });
 });
