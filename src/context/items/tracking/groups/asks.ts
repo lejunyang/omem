@@ -5,16 +5,16 @@ import { nameForOthers } from "../../../../core/users.ts";
 import { HttpError, webLink } from "../../../../core/util.ts";
 import { createAsk, lapseAsk, registerAskHandler, setAskResult, type Ask } from "../../../../kernel/asks/asks.ts";
 import { botInvitesOf } from "../../../../kernel/channels/bot-invites.ts";
-import { sendTo } from "../../../../kernel/channels/registry.ts";
 import { hostAccount } from "../../../../kernel/identity/space-jobs.ts";
+import { addPost, todayIn } from "../push/posts.ts";
 import { CHANNEL, seesGroup } from "../report-chats.ts";
 import type { Tracking, TrackingPatch } from "../schema.ts";
 import { saveTracking, trackingOf } from "../settings.ts";
 import { groupsOf, noteRequirements, requirementsIn, type Found } from "./find.ts";
 import { today } from "./state.ts";
 
-/** 进群要问人的几件事：请负责人拉、有外部人员先问本人、进群后的那句话发不发、能不能用本人的身份拉。 */
-const PULL_ASK = "tracking-pull", EXTERNAL_ASK = "tracking-external", HELLO_ASK = "tracking-hello", CONSENT_ASK = "tracking-as-owner";
+/** 进群要问人的几件事：请负责人拉、有外部人员先问本人、能不能用本人的身份拉。 */
+const PULL_ASK = "tracking-pull", EXTERNAL_ASK = "tracking-external", CONSENT_ASK = "tracking-as-owner";
 
 export const titlesOf = (g: Found) => `《${g.items[0].title}》${g.items.length > 1 ? `等 ${g.items.length} 件需求` : ""}`;
 const itemLink = (app: App, g: Found) => ({ text: "看这件需求", url: webLink(app, `#/${g.items[0].kind === "line" ? "work" : "items"}/${encodeURIComponent(g.items[0].id)}`) });
@@ -74,21 +74,14 @@ registerAskHandler(EXTERNAL_ASK, async (app, ask, ctx) => {
   setAskResult(app, ask.id, await answerExternal(app, String(ctx.chat), ask.choice === 0));
 }, guard);
 
-/** 进群后说的一句，先给本人看。推送的发送确认做好以后，换成那一处。 */
+/** 进群后说的一句，和别的推送一样先给人看，点了才发（../push/confirm.ts）。 */
 export function draftHello(app: App, g: Found, by: string | null) {
-  const text = `我是为${titlesOf(g)}来的${by ? `，${nameForOthers(app, by)}让我来的` : ""}；不需要的话把我移出去就行，我不会再自己进来。`;
-  createAsk(app, {
-    runId: null, conversationId: null, userId: hostAccount(app).userId, allowText: false, options: [{ label: "发" }, { label: "不发" }],
-    question: `机器人进了「${g.name ?? "一个需求群"}」，在群里说这句吗？\n\n${text}`,
-    ui: { head: { title: "机器人进了需求群", subtitle: g.name ?? g.items[0].title } },
-    context: { handler: HELLO_ASK, chat: g.id, text },
+  addPost(app, {
+    spaceId: g.space, kind: "hello", chatId: g.id, chatName: g.name, day: todayIn(app, new Date()), why: "机器人刚进群，说明是为哪件需求来的",
+    text: `我是为${titlesOf(g)}来的${by ? `，${nameForOthers(app, by)}让我来的` : ""}；不需要的话把我移出去就行，我不会再自己进来。`,
+    items: g.items.map(i => ({ itemId: i.id, text: "", key: "hello" })),
   });
 }
-registerAskHandler(HELLO_ASK, async (app, ask, ctx) => {
-  if (ask.choice !== 0) return;
-  const sent = await sendTo(app, { channel: CHANNEL, chatId: String(ctx.chat), kind: "group" }, String(ctx.text), { plain: true, dedupeKey: ask.id }).catch((e: Error) => e);
-  setAskResult(app, ask.id, sent instanceof Error ? `没发出去：${sent.message}` : sent ? "发到群里了" : "没发出去：飞书没有连上");
-}, guard);
 
 /**
  * 别人打开了自动进群，不等于本人同意用他的身份：问本人一次，之前跳过他。他自己在设置里定了，就不用再答。

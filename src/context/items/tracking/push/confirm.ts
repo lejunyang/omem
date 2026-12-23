@@ -1,0 +1,104 @@
+import type { App } from "../../../../core/app.ts";
+import { findSpace } from "../../../../core/spaces.ts";
+import { nameForOthers } from "../../../../core/users.ts";
+import { HttpError, now, webLink } from "../../../../core/util.ts";
+import { chatName as knownName } from "../../../../kernel/agent/run/run-scope.ts";
+import { createAsk, getAsk, lapseAsk, registerAskHandler, setAskResult } from "../../../../kernel/asks/asks.ts";
+import type { UiField } from "../../../../kernel/asks/ui-blocks.ts";
+import { channelOf } from "../../../../kernel/channels/registry.ts";
+import { talkingHours } from "../../members/ask-people.ts";
+import { CHANNEL } from "../report-chats.ts";
+import { trackingOf } from "../settings.ts";
+import { confirmer, directOf, guard, KIND_LABEL, suggestDirect } from "./direct.ts";
+import { getPost, mine, setPost, todayIn, type Post } from "./posts.ts";
+import { UNTIL_HOUR } from "./schema.ts";
+import { sendPost } from "./send.ts";
+
+/**
+ * 每条要发到群里的先给人看（docs/v2/loops/team-tracking.md 5.5）：同一轮里一个空间的几条合成一张卡，逐条勾、能改字，
+ * 飞书上的卡和网页的“待确认的推送”是同一条提问。当天没处理的作废，不会自己发出去。
+ */
+const POSTS_ASK = "tracking-posts";
+/** 一张卡放得下几条，再多的另起一张。 */
+const PER_CARD = 8;
+const groupOf = (p: Post) => (p.chatName ? `「${p.chatName}」` : p.kind === "nudge" || p.kind === "hello" ? "需求群" : "推送的群");
+export const whoOf = (app: App, p: Post) => (p.items[0]?.userId ? nameForOthers(app, p.items[0].userId) : null);
+const whereOf = (app: App, p: Post) => [`发到${groupOf(p)}`, whoOf(app, p) && `@ ${whoOf(app, p)}`].filter(Boolean).join("，");
+
+function askAbout(app: App, spaceId: string, posts: Post[]) {
+  const n = posts.length, name = findSpace(app, spaceId)?.name ?? spaceId;
+  const fields = posts.flatMap((p, i): UiField[] => {
+    const group = `${n > 1 ? `${i + 1}. ` : ""}${KIND_LABEL[p.kind]}`;
+    return [
+      { id: `s${i}`, type: "toggle", label: whereOf(app, p), help: p.why, required: false, default: true, group },
+      { id: `t${i}`, type: "textarea", label: "原文，可以改", required: false, default: p.text, group },
+    ];
+  });
+  const { id } = createAsk(app, {
+    ...confirmer(app, spaceId), runId: null, conversationId: null, allowText: false,
+    question: `「${name}」有 ${n} 条要由机器人发到群里，你看过才发：\n\n${posts.map(p => `${whereOf(app, p)}（${p.why}）：\n${p.text}`).join("\n\n")}`,
+    ui: {
+      head: { title: n > 1 ? `要发到群里的 ${n} 条` : "要发到群里的一条", subtitle: name },
+      body: `勾着的由机器人发出去，去掉勾的不发，字可以直接改。今天 ${UNTIL_HOUR} 点前没处理就作废。`,
+      // 带格式的先给看发出去是什么样，原文在下面改。
+      view: posts.filter(p => p.kind === "status" || p.kind === "change").map(p => ({ type: "markdown", text: p.text })),
+      fields, submitLabel: n > 1 ? "发勾上的" : "就这样",
+      links: [{ text: "在网页上看", url: webLink(app, `#/tracking/${encodeURIComponent(spaceId)}?tab=posts`) }],
+    },
+    context: { handler: POSTS_ASK, space: spaceId, posts: posts.map(p => p.id) },
+  });
+  for (const p of posts) setPost(app, p.id, { state: "waiting", askId: id });
+}
+registerAskHandler(POSTS_ASK, async (app, ask, ctx) => {
+  const results: string[] = [], by = ask.answeredBy!, at = new Date();
+  for (const [i, id] of (ctx.posts as string[]).entries()) {
+    const p = getPost(app, id)!;
+    let said = "不发";
+    if (ask.value?.[`s${i}`] === true) {
+      said = await sendPost(app, id, by, at, String(ask.value[`t${i}`]));
+      const done = getPost(app, id)!;
+      if (done.state === "sent" && !done.edited) suggestDirect(app, done);
+    } else setPost(app, id, { state: "dropped", decidedBy: by, decidedAt: now() }, ["waiting"]);
+    results.push(`${KIND_LABEL[p.kind]}，${whereOf(app, p)}：${said}`);
+  }
+  app.emit({ type: "changed", entity: "space", id: String(ctx.space) });
+  setAskResult(app, ask.id, results.join("\n"));
+}, guard, undefined, undefined, async (_app, _ask, ctx, _by, answer) => {
+  if ((ctx.posts as string[]).some((_, i) => answer.value?.[`s${i}`] === true && !answer.value[`t${i}`])) throw new HttpError(400, "勾了要发的，原文不能是空的");
+});
+
+/** 群叫什么：见过的群有名字，没见过的问一次渠道。 */
+async function chatName(app: App, chatId: string) {
+  const name = knownName(app, chatId);
+  return name !== chatId ? name : (await channelOf(app, CHANNEL)?.chat?.(chatId).catch(() => null))?.name || null;
+}
+/** 这一轮攒下的：点过“以后直接发”的发出去，其余每个空间一张卡。 */
+export async function present(app: App, at: Date) {
+  const held = mine(app, "held"), day = todayIn(app, at);
+  for (const spaceId of new Set(held.map(p => p.spaceId))) {
+    const ask: Post[] = [];
+    for (const h of held.filter(x => x.spaceId === spaceId)) {
+      const p = { ...h, day, chatName: h.chatName ?? await chatName(app, h.chatId) };
+      setPost(app, p.id, { day, chatName: p.chatName });
+      const direct = directOf(app, p);
+      if (direct) await sendPost(app, p.id, direct.by, at);
+      else ask.push(p);
+    }
+    for (let i = 0; i < ask.length; i += PER_CARD) askAbout(app, spaceId, ask.slice(i, i + PER_CARD));
+    app.emit({ type: "changed", entity: "space", id: spaceId });
+  }
+}
+
+/** 当天过了能发的时间还没处理的作废；这种推送关掉了的也作废。 */
+export function lapseWaiting(app: App, at: Date) {
+  const waiting = mine(app, "waiting"), over = !talkingHours(app, at), day = todayIn(app, at);
+  for (const ask of new Set(waiting.map(p => p.askId!))) {
+    const posts = waiting.filter(p => p.askId === ask);
+    const off = posts.every(p => p.kind !== "hello" && !trackingOf(app, p.spaceId).push[p.kind].on);
+    if (!off && !over && posts[0].day === day) continue;
+    const why = off ? "这种推送已经关掉了" : "当天没处理";
+    lapseAsk(app, ask, why, "没有发");
+    // 刚答的那张正在发，不动它。
+    if (posts[0].day !== day || getAsk(app, ask).status !== "answered") for (const p of posts) setPost(app, p.id, { state: "lapsed", reason: why }, ["waiting"]);
+  }
+}

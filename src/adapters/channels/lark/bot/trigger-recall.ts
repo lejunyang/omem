@@ -2,6 +2,8 @@ import type { App, AppEvent } from "../../../../core/app.ts";
 import { all, one } from "../../../../core/db.ts";
 import { getRun, stopRequested, stopRun } from "../../../../kernel/agent/run/runs.ts";
 import { cancelAsk } from "../../../../kernel/asks/asks.ts";
+import { messageFeedback } from "../../../../kernel/channels/message-feedback.ts";
+import { channelOfBot } from "../bot-context.ts";
 import { recallRunOutputs } from "../cards/recall-outputs.ts";
 import { markRunRecalled, recalledRun } from "../cards/recall-mark.ts";
 import { firstDelivery, type Inbound } from "./messages.ts";
@@ -86,6 +88,7 @@ export function larkTriggerRecall(app: App, bot: string, appId: string) {
       if (data.app_id && data.app_id !== appId) return {};
       const t = key({ messageId: data.message_id, chatId: data.chat_id, tenantKey: data.tenant_key });
       remember(app, receipt(t), t.messageId);
+      messageFeedback(app, { channel: channelOfBot(bot), messageId: t.messageId, what: "recalled", by: null });
       // Start cancellation synchronously, without waiting for material updates or remote deletions.
       await Promise.all([stopTree(app, t), import("../messages/recall-material.ts").then(m => m.recallLarkMaterial(app, t.chatId, t.messageId))]);
       return {};

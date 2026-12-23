@@ -7,6 +7,7 @@ import { syncTeamTarget } from "../../../../src/context/items/providers.ts";
 import { getItem, upsertItem } from "../../../../src/context/items/store.ts";
 import { joinRound } from "../../../../src/context/items/tracking/groups/join.ts";
 import { itemGroups } from "../../../../src/context/items/tracking/groups/view.ts";
+import { pushRound } from "../../../../src/context/items/tracking/push/round.ts";
 import { saveTracking } from "../../../../src/context/items/tracking/settings.ts";
 import { saveSource } from "../../../../src/context/items/tracking/sources.ts";
 import { itemMaterials } from "../../../../src/context/items/work/materials.ts";
@@ -59,6 +60,8 @@ function fakeFeishu() {
 const allow = (userId: string) => storeConnection(app, { userId, provider: "lark", accountId: `acc_${userId}`, accountName: userId, scopes: scopesFor("lark", ["messages", "chat-invite"]), accessToken: "test-token" });
 const inGroup = (userId: string, chatId: string) => { run(app.db, "insert into lark_chat_members(chat_id,user_id,listed_at) values(?,?,?)", chatId, userId, now()); forgetReaders(app); };
 const asks = (handler: string) => listAsks(app, { status: "pending" }).filter(a => a.handler === handler);
+/** 进群后要说的那句，和别的推送一样等推送那一轮给主人看（push/）。 */
+const hellos = () => all<{ text: string }>(app.db, "select text from team_posts where kind='hello' order by created_at").map(p => p.text);
 const answer = (a: Ask, choice: number) => answerAsk(app, a.id, { choice, by: a.userId });
 const itemOf = (key: string) => getItem(app, one<{ id: string }>(app.db, "select item_id id from external_item_links where external_key=?", key)!.id);
 const added = () => calls.filter(c => c.what.startsWith("add"));
@@ -105,14 +108,19 @@ describe("用谁的身份", () => {
     expect(one(app.db, "select space_id,uri,title,kind,text from sources where id=?", m.ref)).toEqual({ space_id: "team", uri: "lark:oc_need", title: "导出需求群", kind: "chat", text: "" });
     expect(await view("S-1")).toEqual([{ id: "oc_need", name: "导出需求群", state: "in", text: "机器人在群里" }]);
     // 没点发之前群里什么都没有。
-    const [hello] = asks("tracking-hello");
-    expect(hello).toMatchObject({ userId: "owner", options: [{ label: "发" }, { label: "不发" }] });
+    expect(hellos()).toHaveLength(1);
     expect(sent).toEqual([]);
-    expect((await answer(hello, 0)).result).toBe("发到群里了");
+    vi.useFakeTimers({ toFake: ["Date"], now: Date.parse("2026-12-21T03:00:00Z") });
+    await pushRound(app);
+    const [hello] = asks("tracking-posts");
+    expect(hello).toMatchObject({ userId: "owner", ui: { fields: [{ id: "s0", label: "发到「导出需求群」" }, { id: "t0" }] } });
+    expect(sent).toEqual([]);
+    expect((await answerAsk(app, hello.id, { by: "owner", value: { s0: true, t0: hellos()[0] } })).result).toBe("进群后的第一句，发到「导出需求群」：发出去了");
+    vi.useRealTimers();
     expect(sent).toEqual([{ chatId: "oc_need", text: "我是为《列表页导出》来的，主人让我来的；不需要的话把我移出去就行，我不会再自己进来。" }]);
     await poll(30); await morning();
     expect(added()).toHaveLength(1);
-    expect(asks("tracking-hello")).toEqual([]);
+    expect(hellos()).toHaveLength(1);
   });
 
   it("本人不在：用打开了开关、在群里的成员的；没打开开关的、没授权拉人的都不用，也不拿他们的登录去看", async () => {
@@ -153,7 +161,7 @@ describe("用谁的身份", () => {
     expect(asks("tracking-pull")).toHaveLength(1);
     expect((await answer(card, 0)).result).toBe("机器人进群了");
     expect(added()).toEqual([{ who: "lin", what: "add oc_need" }]);
-    expect(asks("tracking-hello")[0].question).toContain("我是为《列表页导出》来的，小林让我来的");
+    expect(hellos()[0]).toContain("我是为《列表页导出》来的，小林让我来的");
   });
 
   it("点了“不用”，这个群不再问他；没有别的人能拉就写明", async () => {
@@ -269,10 +277,10 @@ describe("边界", () => {
     expect(asks("tracking-pull")).toEqual([]);
     expect(audits()).toEqual([]);
     expect(chatBinding(app, "lark", "oc_need")).toBe("team");
-    expect(asks("tracking-hello")[0].question).toContain("小王让我来的");
+    expect(hellos()[0]).toContain("小王让我来的");
     // 和需求无关的群，进了什么都不做。
     await ownBotMoved(app, "main", { chat_id: "oc_else", operator_id: { open_id: "ou_wang" } }, true);
-    expect(asks("tracking-hello")).toHaveLength(1);
+    expect(hellos()).toHaveLength(1);
     expect(chatBinding(app, "lark", "oc_else")).toBeUndefined();
   });
 
@@ -342,7 +350,7 @@ describe("边界", () => {
     await ownBotMoved(app, "main", { chat_id: "oc_need", operator_id: { open_id: "ou_wang" } }, true);
     expect(audits().map(a => [a.who, a.result])).toEqual([["owner", "pending"], ["owner", "joined"]]);
     expect(itemMaterials(app, itemOf("S-1").id).some(m => m.kind === "source")).toBe(true);
-    expect(asks("tracking-hello")).toHaveLength(1);
+    expect(hellos()).toHaveLength(1);
   });
 
   it("飞书没让进：当天不拿同一个人的身份再试，审计里有原因", async () => {
@@ -437,7 +445,7 @@ describe("群在哪", () => {
     await story("S-2"); await poll(); await story("S-3"); await poll(30);
     expect(added()).toHaveLength(1);
     for (const key of ["S-1", "S-2", "S-3"]) expect(itemMaterials(app, itemOf(key).id).filter(m => m.kind === "source")).toHaveLength(1);
-    expect(asks("tracking-hello")).toHaveLength(1);
+    expect(hellos()).toHaveLength(1);
   });
 
   it("群名只给看得到的人：单子上写着的随事项给，挂上的群按他在不在里面", async () => {

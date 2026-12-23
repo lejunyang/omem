@@ -18,3 +18,5 @@ export function currentBot(): string {
 export function botOfChannel(channel: string | null | undefined): string {
   return channel?.startsWith("lark:") ? channel.slice(5) : "main";
 }
+/** The other way round. */
+export const channelOfBot = (bot: string) => (bot === "main" ? "lark" : `lark:${bot}`);

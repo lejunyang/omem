@@ -1,0 +1,81 @@
+import type { App } from "../../../../core/app.ts";
+import { now, zonedParts } from "../../../../core/util.ts";
+import { channelOf, sendTo } from "../../../../kernel/channels/registry.ts";
+import { selfAssist } from "../../../../kernel/identity/member-assist.ts";
+import { audit } from "../../../../kernel/identity/permissions.ts";
+import { privatelyHeld } from "../../../../kernel/identity/visibility/private.ts";
+import { askable, askedSoFar, groupText, lookBack, sayInGroup, talkingHours } from "../../members/ask-people.ts";
+import { CHANNEL } from "../report-chats.ts";
+import { trackingOf } from "../settings.ts";
+import { keptFacts } from "../signals/facts.ts";
+import { getPost, postsOfDay, setPost, todayIn, type Post, type PostItem } from "./posts.ts";
+
+/**
+ * 真正往群里发（docs/v2/loops/team-tracking.md 5.3–5.5）。只有这里会发：看过点了发的，和点过“以后直接发”的。只用机器人发。
+ * 该不该发在这时再看一遍：确认的时候可能已经过了时间、群里说够了、他刚说过进展。
+ */
+/** 一个需求群一天几条主动消息，推送群一天几条变化。 */
+const PER_NEED_GROUP = 2, PER_REPORT_CHAT = 3;
+/** 今天这个群还能不能再说一条这种的。`pending` 为真时，等着人看的也占一条：不让人看一堆注定发不出去的。 */
+export function roomIn(app: App, p: Pick<Post, "kind" | "chatId">, day: string, pending: boolean, except?: string) {
+  const states = pending ? ["held", "waiting", "sending", "sent"] : ["sending", "sent"];
+  const said = postsOfDay(app, p.chatId, day).filter(x => x.id !== except && states.includes(x.state));
+  if (p.kind === "nudge") return said.filter(x => x.kind === "nudge" || x.kind === "hello").length < PER_NEED_GROUP;
+  return p.kind !== "change" || said.filter(x => x.kind === "change").length < PER_REPORT_CHAT;
+}
+
+/** 现在不能发的原因。 */
+function stopped(app: App, p: Post, at: Date) {
+  const { push, report } = trackingOf(app, p.spaceId);
+  if (!talkingHours(app, at)) return "现在不是工作日的 10 点到 19 点";
+  if (p.kind !== "hello" && !push[p.kind].on) return "这种推送已经关掉了";
+  if ((p.kind === "status" || p.kind === "change") && report.chatId !== p.chatId) return "推送的群换过了";
+  if (privatelyHeld(app, "item", p.items.map(i => i.itemId)).size) return "里面有一件改成了仅私下";
+  if (!roomIn(app, p, todayIn(app, at), false, p.id)) return p.kind === "change" ? `这个群今天已经发过 ${PER_REPORT_CHAT} 条变化` : `这个群今天已经说过 ${PER_NEED_GROUP} 条了`;
+  return null;
+}
+/** 推进：还该问的是哪几件，或者不能问的原因。 */
+function stillAsk(app: App, p: Post, at: Date): PostItem[] | string {
+  const userId = p.items[0].userId!, day = todayIn(app, at), { perPersonDay } = app.config.work.teamLines;
+  if (!askable(app, userId)) return "他现在不能用 omem";
+  if (selfAssist(app, userId).groupAsk === false) return "他不想在群里被 @";
+  const open = p.items.flatMap(i => {
+    const last = keptFacts(app, p.spaceId, at, i.itemId).get(i.itemId)?.lastProgressAt;
+    return last ? [{ ...i, last }] : [];
+  });
+  if (!open.length) return "这件事已经结束了";
+  const quiet = open.filter(i => i.last < p.createdAt || zonedParts(i.last, app.config.timezone).date !== day);
+  if (!quiet.length) return "刚说过进展，不用再问";
+  const left = perPersonDay - (askedSoFar(app, at.getTime(), lookBack(app, at.getTime(), []), false).counts.get(userId) ?? 0);
+  if (left <= 0 || p.edited && quiet.length > left) return `今天已经问过他 ${perPersonDay - left} 件了`;
+  return quiet.slice(0, left).map(({ last: _, ...i }) => i);
+}
+
+/** 发一条，返回写在卡上的结果。`text` 是改过的原文；`by` 是谁点的，直接发的是当初点“直接发”的人。 */
+export async function sendPost(app: App, id: string, by: string, at: Date, text?: string): Promise<string> {
+  const before = getPost(app, id)!, edited = text !== undefined && text !== before.text;
+  if (!setPost(app, id, { state: "sending", decidedBy: by, decidedAt: now(), ...(edited ? { text, edited } : {}) }, ["held", "waiting"])) return "已经处理过了";
+  const p = getPost(app, id)!;
+  const stop = (why: string) => { setPost(app, id, { state: "failed", reason: why }); return `没发：${why}`; };
+  try {
+    const why = stopped(app, p, at);
+    if (why) return stop(why);
+    let items = p.items, sent;
+    if (p.kind === "nudge") {
+      const ask = stillAsk(app, p, at);
+      if (typeof ask === "string") return stop(ask);
+      const { userId } = ask[0], mention = await channelOf(app, CHANNEL)?.groupMention?.(p.chatId, userId!);
+      if (!mention) return stop("机器人或者他不在群里了");
+      items = ask;
+      const said = p.edited ? p.text : groupText(ask.map(i => ({ question: i.text })));
+      if (said !== p.text) setPost(app, id, { text: said, items });
+      sent = await sayInGroup(app, { chatId: p.chatId, mention }, said,
+        ask.map(i => ({ itemId: i.itemId, userId: userId!, question: p.edited ? p.text : i.text, title: i.title!, lineId: i.lineId ?? null, spaceId: p.spaceId })), { runId: ask[0].runId ?? null, post: id });
+    } else sent = await sendTo(app, { channel: CHANNEL, chatId: p.chatId, kind: "group" }, p.text, { plain: p.kind === "hello", dedupeKey: id });
+    if (!sent) return stop("飞书没有连上");
+    setPost(app, id, { state: "sent", messageId: sent.messageId, sentAt: now() });
+    audit(app, by, "tracking.post", p.chatId, { post: id, space: p.spaceId, kind: p.kind, items: items.map(i => i.itemId), direct: !p.askId, edited: p.edited });
+    app.emit({ type: "changed", entity: "space", id: p.spaceId });
+    return "发出去了";
+  } catch (e) { return stop((e as Error).message); }
+}

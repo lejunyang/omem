@@ -1,0 +1,138 @@
+import type { App } from "../../../../core/app.ts";
+import { all, one, setKv } from "../../../../core/db.ts";
+import { nameForOthers } from "../../../../core/users.ts";
+import { json, sameJson, zonedParts } from "../../../../core/util.ts";
+import { inQuietHours } from "../../../../kernel/asks/notify.ts";
+import { privatelyHeld, namedIn } from "../../../../kernel/identity/visibility/private.ts";
+import { extend } from "../../../../kernel/modules/extension-points.ts";
+import { copyIn, openSharedLines } from "../../members/shared-lines.ts";
+import { askPeople, groupText, type NoPlace, type Wanted } from "../../members/ask-people.ts";
+import { teamLineProgressItems } from "../../members/line-overview.ts";
+import { sharedRootOf } from "../../members/people.ts";
+import { getItem } from "../../store.ts";
+import { groupsOf } from "../groups/find.ts";
+import { matchChoices, peopleMatcher, type Matcher } from "../people.ts";
+import { trackingOf } from "../settings.ts";
+import { keptFacts } from "../signals/facts.ts";
+import { activeSignals, type Signal } from "../signals/store.ts";
+import { hereSince } from "./here.ts";
+import { addPost, mine, nudgesSince, setPost, todayIn } from "./posts.ts";
+import { phrase } from "./says.ts";
+import { roomIn } from "./send.ts";
+import { ticketsIn } from "./status.ts";
+import { dayText, factsOf } from "./words.ts";
+import type { ObjectLine, OverviewRow } from "../overview.ts";
+
+/**
+ * 推进（docs/v2/loops/team-tracking.md 5.2）：在需求自己的群里找一个人说一件事。每个工作日看一次，看两种：团队勾过的提醒，
+ * 找提醒里写的人；在等别人的，找被等的那个。每天问进度（members/team-line-ask.ts）是第三种，由巡检拿出要问谁，从同一处
+ * （members/ask-people.ts）问，这里只接它要给人看的。“上游刚完成”要等第 4 节的先后关系，做了以后也从 `wantedIn` 拿出来。
+ */
+const TONE = { danger: 0, warn: 1, info: 2 };
+/** 没处找的一件：没有群、他不在群里、单子上的人还没对应到成员。 */
+export type Stuck = { itemId: string; who: string; why: string };
+type Due = Wanted & { /** 要说清来龙去脉的事实；空的用模板就够。 */ story: string[] };
+
+/** 单子上写的在等谁，是哪位成员。 */
+function waitedFor(row: OverviewRow, ticket: ObjectLine, name: string, match: (plugin: string) => Matcher, members: { id: string; name: string }[]) {
+  const known = [...ticket.people, ...row.stages.flatMap(s => s.owners)].find(p => p.name === name || p.id === name), byName = members.filter(m => m.name === name);
+  return known?.userId ?? match(ticket.kind.split(":")[0])({ id: name }) ?? (byName.length === 1 ? byName[0].id : null);
+}
+/** 群里能说的来龙去脉：还没解除的卡点里，依据都在这个空间里、没有设成仅私下的那些。从谁的私聊里记下的不说。 */
+function openNotes(app: App, spaceId: string, itemId: string) {
+  const rows = all<{ type: string; summary: string; refs: string }>(app.db, "select type,summary,refs from item_changes where item_id=? and type in ('blocker','resolved') and noise=0 and status<>'dismissed' order by at,id", itemId);
+  return rows.slice(rows.findLastIndex(r => r.type === "resolved") + 1).filter(r => {
+    const { sources } = namedIn(json<string[]>(r.refs, []));
+    return sources.length && !privatelyHeld(app, "source", sources).size && sources.every(id => copyIn(app, id, spaceId));
+  }).map(r => r.summary).slice(-3);
+}
+
+/** 今天要找谁说哪件事，要紧的在前；`stuck` 是连找谁都定不下来的。 */
+export function wantedIn(app: App, spaceId: string, at: Date): { due: Due[]; stuck: Stuck[] } {
+  const { nudge } = trackingOf(app, spaceId).push, today = todayIn(app, at), kept = keptFacts(app, spaceId, at);
+  const due: (Due & { order: number })[] = [], stuck: Stuck[] = [], members = matchChoices(app, spaceId), matchers = new Map<string, Matcher>();
+  const match = (plugin: string) => matchers.get(plugin) ?? matchers.set(plugin, peopleMatcher(app, spaceId, plugin)).get(plugin)!;
+  const signals = new Map<string, Signal[]>();
+  // 单子现在读不到的，提醒凭的是旧数据，不拿它去找人。
+  for (const s of activeSignals(app, spaceId)) if (!s.asOf && nudge.signals.includes(s.signal.key)) signals.set(s.itemId, [...(signals.get(s.itemId) ?? []), s.signal]);
+  for (const { row, ticket } of ticketsIn(app, spaceId, at).tickets) {
+    const id = row.item.id, k = kept.get(id);
+    // 今天已经有人说过进展的不再问。
+    if (!k || ticket.final || ticket.unreadable || zonedParts(k.lastProgressAt, app.config.timezone).date === today) continue;
+    const item = getItem(app, id), f = factsOf(app, row, ticket), title = ticket.title;
+    const add = (userId: string, order: number, key: string, question: string, story: string[]) => {
+      if (due.some(d => d.itemId === id && d.userId === userId)) return;
+      due.push({ itemId: id, title, userId, spaceId, lineId: sharedRootOf(app, id)?.id ?? null, chats: groupsOf(app, item).map(g => g.id), question, key, lastProgressAt: k.lastProgressAt, privately: false, story, order });
+    };
+    const notes = openNotes(app, spaceId, id), dates = [ticket.dueAt && `计划 ${dayText(app, ticket.dueAt)}完成`, ticket.releaseAt && `计划 ${dayText(app, ticket.releaseAt)}上线`].filter(Boolean).join("，");
+    // 在等别人：外部单子上写着的，和从群里记下的。
+    const waits = [...ticket.blockers.flatMap(b => (b.waitingOn ? [{ on: b.waitingOn, reason: b.reason }] : [])), ...(item.waitingOn ? [{ on: item.waitingOn, reason: "" }] : [])];
+    for (const w of waits) {
+      const userId = w.on.startsWith("user:") ? w.on.slice(5) : waitedFor(row, ticket, w.on, match, members);
+      // 群里记下的可能是一样东西，不是人。
+      if (!userId && w.reason) stuck.push({ itemId: id, who: w.on, why: "还没对应到成员" });
+      if (!userId) continue;
+      if (userId === item.userId && !w.reason) continue;
+      const story = notes.length && !w.reason ? [`需求《${title}》在等他`, f.stages && `现在在${f.stages}`, dates, ...notes].filter(Boolean) : [];
+      add(userId, 0, `waiting:${w.on}:${w.reason}`, `《${title}》在等你${w.reason ? `：${w.reason}` : ""}${dates ? `，${dates}` : ""}。今天能给吗？`, story);
+    }
+    // 有提醒：同一个人的几条提醒合着说。
+    const bySignal = new Map<string, Signal[]>();
+    for (const s of signals.get(id) ?? []) for (const p of s.people) {
+      if (p.userId) bySignal.set(p.userId, [...(bySignal.get(p.userId) ?? []), s]);
+      else stuck.push({ itemId: id, who: p.name, why: "还没对应到成员" });
+    }
+    for (const [userId, list] of bySignal) {
+      const names = list.map(s => `「${s.label}」`).join(""), now = [f.stages && `现在在${f.stages}`, dates].filter(Boolean).join("，");
+      add(userId, 1 + Math.min(...list.map(s => TONE[s.tone])), `signal:${list.map(s => `${s.key}@${s.since}`).sort().join(",")}`, `《${title}》${now ? `${now}，` : ""}有提醒${names}。现在怎么样了，还差什么？`,
+        notes.length ? [`需求《${title}》有提醒${names}`, now, ...notes].filter(Boolean) : []);
+    }
+  }
+  // 共同的线下面的事，记下了在等线上的谁。
+  for (const line of openSharedLines(app, Number.MAX_SAFE_INTEGER).filter(l => l.spaceId === spaceId))
+    for (const i of teamLineProgressItems(app, line, at.getTime(), app.config.work.teamLines.stallDays)) {
+      if (!i.blockedBy || i.blockedBy === i.ownerId || due.some(d => d.itemId === i.id) || zonedParts(i.lastProgressAt, app.config.timezone).date === today) continue;
+      const notes = openNotes(app, spaceId, i.id);
+      due.push({ itemId: i.id, title: i.title, userId: i.blockedBy, spaceId, lineId: line.id, chats: i.chatId ? [i.chatId] : [], key: `waiting:${i.waitingOn}:`, lastProgressAt: i.lastProgressAt, privately: false, order: 0,
+        question: `「${i.title}」${nameForOthers(app, i.ownerId)}在等你，今天能给吗？`, story: notes.length ? [`${nameForOthers(app, i.ownerId)}的「${i.title}」在等他`, ...notes] : [] });
+    }
+  return { due: due.sort((a, b) => a.order - b.order).map(({ order: _, ...d }) => d), stuck };
+}
+
+const dayKey = (spaceId: string) => `tracking_nudge_day:${spaceId}`, stuckKey = (spaceId: string) => `tracking_nudge_stuck:${spaceId}`;
+const kv = (app: App, key: string) => one<{ value: string }>(app.db, "select value from kv where key=?", key)?.value;
+export const stuckIn = (app: App, spaceId: string) => json<Stuck[]>(kv(app, stuckKey(spaceId)), []);
+
+/** 每个工作日看一次。在免打扰时段里的人，过了再补看他的。 */
+export async function nudgesDue(app: App, spaceId: string, at: Date) {
+  const day = todayIn(app, at), last = json<{ day: string; quiet: string[] } | null>(kv(app, dayKey(spaceId)), null), again = last?.day === day ? last.quiet : null;
+  if (again?.every(u => inQuietHours(app, at, u))) return;
+  const { due, stuck } = wantedIn(app, spaceId, at), list = again ? due.filter(d => again.includes(d.userId)) : due;
+  const quiet = [...new Set(list.filter(d => inQuietHours(app, at, d.userId)).map(d => d.userId))];
+  setKv(app.db, dayKey(spaceId), JSON.stringify({ day, quiet }));
+  const stories = new Map(list.map(d => [`${d.itemId} ${d.userId}`, d.story]));
+  const nowhere: NoPlace[] = await askPeople(app, list.filter(d => !quiet.includes(d.userId)), { at, runId: null });
+  // 群里说过卡点的，光说在等他看不明白，由模型把来龙去脉拟成一句；拟不出来用模板。
+  for (const p of mine(app, "held").filter(x => x.kind === "nudge" && x.spaceId === spaceId)) {
+    const items = await Promise.all(p.items.map(async i => {
+      const story = stories.get(`${i.itemId} ${i.userId}`), said = story?.length ? await phrase(app, nameForOthers(app, i.userId), story) : null;
+      return said ? { ...i, text: said } : i;
+    }));
+    setPost(app, p.id, { items, text: groupText(items.map(i => ({ question: i.text }))) });
+  }
+  const all = [...stuck, ...nowhere.map(n => ({ itemId: n.itemId, who: nameForOthers(app, n.userId), why: n.why }))];
+  const next = again ? [...stuckIn(app, spaceId), ...all] : all;
+  setKv(app.db, stuckKey(spaceId), JSON.stringify(next.filter((s, i) => next.findIndex(x => sameJson(x, s)) === i)));
+}
+
+/** 打开了“推进”的空间，要在群里说的先给人看：问进度的也一样。 */
+extend("tracking", "groupNudges", {
+  drafted: (app, since) => nudgesSince(app, since).flatMap(p => (p.state === "sent" || p.state === "failed" ? [] : p.items.map(i => ({ itemId: i.itemId, userId: i.userId!, key: i.key, at: p.createdAt, waiting: p.state === "held" || p.state === "waiting" || p.state === "sending", dropped: p.state === "dropped" })))),
+  holds: (app, spaceId) => trackingOf(app, spaceId).push.nudge.on,
+  take(app, { spaceId, chatId, userId, items }, runId, at) {
+    const day = todayIn(app, at);
+    if (!hereSince(app, spaceId).nudge || !roomIn(app, { kind: "nudge", chatId }, day, true)) return;
+    addPost(app, { spaceId, kind: "nudge", chatId, day, why: whyOf(items), text: groupText(items), items: items.map(i => ({ itemId: i.itemId, userId, text: i.question, key: i.key, title: i.title, lineId: i.lineId, runId })) });
+  },
+});
+const whyOf = (items: Wanted[]) => [...new Set(items.map(i => (i.key.startsWith("waiting:") ? "有人在等他" : i.key.startsWith("signal:") ? "需求上有提醒" : "很久没有进展，或者快到期了")))].join("；");
