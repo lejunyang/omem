@@ -96,7 +96,8 @@ it("级别选了哪份流程：默认只给按钮，团队打开以后定级就�
   expect((await t.call("lin", "GET", `/items/${manual}/flow`)).json().level).toEqual({ id: "tweak", label: "小改动", flow: { id: "small-flow", name: "流程 small-flow" } });
 
   expect((await t.call("lead", "PUT", "/tracking/team", { autoFlow: true })).json().autoFlow).toBe(true);
-  const auto = t.item("自动开始");
+  // 小周打开的，他自己的事不用再问他；别人的在 flow-start-asks.test.ts。
+  const auto = t.item("自动开始", "lead");
   grade(auto, "tweak");
   await vi.waitFor(() => expect(itemFlow(t.app, auto)).toMatchObject({ id: "small-flow", startedBy: "host" }));
   await vi.waitFor(() => expect(itemEvents(t.app, auto).some((e) => e.text.includes("按级别开始了流程「流程 small-flow」"))).toBe(true));

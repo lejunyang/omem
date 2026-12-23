@@ -67,8 +67,6 @@ function save() {
   if (e?.op === "gate") void send({ op: "gate", stage: e.stage, gate: gateOf(value.value) }, "改好了");
   if (e?.op === "add") void send({ op: "add", name: added.name.trim(), ...(added.note.trim() ? { note: added.note.trim() } : {}), after: added.after, by: carrierOf(added.by), gate: gateOf(added.gate), ...(added.check ? { done: "confirm" } : {}) }, `加了「${added.name.trim()}」`);
 }
-/** 看的人不一定是事项主人（空间管理者也看得到），不说“你”。 */
-const carrierWords = (s: FlowStage) => s.carrier.kind === "owner" ? "事项主人" : s.carrier.label;
 const gateWords = (s: FlowStage) => s.personGate ? `开始前问${s.personGate.name}` : s.gate === "confirm" ? "开始前问事项主人" : "";
 </script>
 
@@ -88,7 +86,7 @@ const gateWords = (s: FlowStage) => s.personGate ? `开始前问${s.personGate.n
       <ol v-else-if="who" class="rows">
         <li v-for="s in flow.stages" :key="s.id">
           <div class="row-line">
-            <span class="what"><strong>{{ s.name }}</strong><span class="muted small">{{ [carrierWords(s), gateWords(s)].filter(Boolean).join(" · ") }}</span></span>
+            <span class="what"><strong>{{ s.name }}</strong><span class="muted small">{{ [s.carrier.label, gateWords(s)].filter(Boolean).join(" · ") }}</span></span>
             <span class="acts">
               <button v-if="s.may?.by" type="button" class="btn ghost sm" :disabled="busy" :aria-expanded="editing?.op === 'by' && editing.stage === s.id" @click="edit('by', s)">换人</button>
               <button v-if="s.may?.gate" type="button" class="btn ghost sm" :disabled="busy" :aria-expanded="editing?.op === 'gate' && editing.stage === s.id" @click="edit('gate', s)">改关卡</button>

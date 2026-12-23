@@ -12,7 +12,7 @@ import FlowWaiting from "../components/FlowWaiting.vue";
 import FlowStagePlugin from "../components/FlowStagePlugin.vue";
 import FlowSteps from "../components/FlowSteps.vue";
 import type { Material } from "../../items/components/ItemMaterials.vue";
-import { evidenceLink, evidenceWord, heldBy, ownerTurn, stageColour, stageNameIn, stageWords, stateWord, testWords, type FlowStage, type FlowView, type StageTest } from "../lib/flow";
+import { evidenceLink, evidenceWord, heldBy, ownerTurn, readBy, stageColour, stageNameIn, stageWords, stateWord, testWords, type FlowStage, type FlowView, type StageTest } from "../lib/flow";
 import { refAction } from "../../../lib/refs";
 import { landing } from "../lib/flow-hooks";
 import { landOn } from "../../coding/lib/landing";
@@ -67,6 +67,8 @@ onBeforeUnmount(() => { ++seq; off(); resync(); });
 
 const item = computed(() => detail.value?.item);
 const editable = computed(() => !!item.value && (!state.me || item.value.userId === state.me.id));
+/** Whose item it is when someone else reads it: their turn is never “你”. */
+const whose = computed(() => props.who || flow.value?.owner || null);
 const stages = computed(() => (flow.value?.stages ?? []) as Stage[]);
 const ended = computed(() => !!flow.value?.flow?.endedAt);
 const me = computed(() => state.me?.id ?? null);
@@ -76,7 +78,7 @@ const current = computed(() => waiting.value[0] ?? stages.value.find((s) => ["do
 /** Stages that have something to tell: done, being done, stuck, or skipped with a reason. */
 const told = computed(() => stages.value.filter((s) => s.state !== "pending" && (s.result || s.note || s.tests?.length || s.shots?.length || ["done", "doing", "blocked", "stale"].includes(s.state))));
 const upcoming = computed(() => ended.value ? [] : stages.value.filter((s) => ["pending", "gated"].includes(s.state) && !waiting.value.includes(s)));
-const text = (s: Stage) => s.result || s.note;
+const text = (s: Stage) => readBy(s.result || s.note, whose.value);
 const images = (list: Shot[] | undefined) => (list ?? []).filter((a) => a.kind === "image" && !(a as { earlier?: boolean }).earlier);
 /** Pictures of the stage's earlier tries (before it was redone): folded under the latest. */
 const earlier = (list: Shot[] | undefined) => (list ?? []).filter((a) => a.kind === "image" && (a as { earlier?: boolean }).earlier);
@@ -87,7 +89,7 @@ const dot = (s: Stage) => stageColour(s, me.value);
 const asks = (s: Stage) => {
   const p = s.personGate;
   if (p) return `，开始前问${p.ref === me.value || p.name === state.me?.name ? "你" : p.name}`;
-  return s.gate === "confirm" || s.state === "gated" ? "，开始前问你" : "";
+  return s.gate === "confirm" || s.state === "gated" ? `，开始前问${whose.value ?? "你"}` : "";
 };
 const sources = computed(() => (detail.value?.materials ?? []).filter((m) => !m.missing));
 const refLabel = (r: string, i: number) => r.startsWith("src:") ? `材料 ${i + 1}` : r.startsWith("code-work:") ? "编码交办" : `${evidenceWord(r)} ${i + 1}`;
@@ -129,7 +131,7 @@ function openRef(r: string) {
         <div class="meta small muted row wrap">
           <span v-if="flow?.flow">{{ flow.flow.name }}</span>
           <span v-if="flow?.flow?.id.startsWith('once-')" class="badge" title="助手为这件事临时排的阶段清单，不是保存过的流程模板">一次性清单</span>
-          <span v-if="current">· 现在在「{{ current.name }}」，{{ stateWord(current, me) }}</span>
+          <span v-if="current">· 现在在「{{ current.name }}」，{{ stateWord(current, me, whose) }}</span>
           <span v-if="ended">· 流程已结束</span>
           <span v-if="item.spaceId !== 'personal'" class="badge">{{ spaceName(item.spaceId) }}</span>
           <span class="spacer" />
@@ -137,7 +139,7 @@ function openRef(r: string) {
           <router-link :to="`/items/${item.id}`" class="btn ghost sm">事项详情</router-link>
         </div>
         <ol v-if="stages.length" class="strip" aria-label="阶段">
-          <li v-for="s in stages" :key="s.id" :class="dot(s)"><a :href="`#stage-${s.id}`" @click.prevent="jump(s.id)">{{ s.name }}</a><span class="muted">{{ stateWord(s, me) }}</span></li>
+          <li v-for="s in stages" :key="s.id" :class="dot(s)"><a :href="`#stage-${s.id}`" @click.prevent="jump(s.id)">{{ s.name }}</a><span class="muted">{{ stateWord(s, me, whose) }}</span></li>
         </ol>
       </header>
 
@@ -145,7 +147,7 @@ function openRef(r: string) {
       <p v-if="error" class="error small" role="alert">{{ error }}</p>
 
       <!-- Embedded in someone else's work page, which shows nothing to answer: only the stages handed to the reader. -->
-      <FlowWaiting v-if="!embedded || who" :item="{ id: item.id, title: item.title, spaceId: item.spaceId }" :flow="flow" :editable="editable" :mine-only="!!embedded" @changed="(v) => (v ? (flow = v) : load())" />
+      <FlowWaiting v-if="!embedded || who" :item="{ id: item.id, title: item.title, spaceId: item.spaceId }" :flow="flow" :editable="editable" :who="whose" :mine-only="!!embedded" @changed="(v) => (v ? (flow = v) : load())" />
 
       <FlowSteps v-if="flow?.flow && !ended" :item-id="item.id" :flow="flow" @changed="(v) => (flow = v)" />
 
@@ -159,10 +161,10 @@ function openRef(r: string) {
         </section>
 
         <section v-for="s in told" :id="`stage-${s.id}`" :key="s.id" class="chapter">
-          <h2><span class="dot" :class="dot(s)" />{{ s.name }}<span class="when muted small">{{ stateWord(s, me) }}{{ when(s) ? ` · ${when(s)}` : "" }}{{ s.attempt > 1 ? ` · 第 ${s.attempt} 次` : "" }}</span></h2>
+          <h2><span class="dot" :class="dot(s)" />{{ s.name }}<span class="when muted small">{{ stateWord(s, me, whose) }}{{ when(s) ? ` · ${when(s)}` : "" }}{{ s.attempt > 1 ? ` · 第 ${s.attempt} 次` : "" }}</span></h2>
           <Markdown v-if="text(s)" :source="text(s)" class="prose" />
           <p v-else class="muted">{{ s.state === "doing" ? "正在做，还没写结果。" : "没有写结果。" }}</p>
-          <FlowStagePlugin :item-id="item.id" :stage="s" :editable="editable" :actions="false" :who="editable ? null : who || '负责人'" @changed="(v) => (v ? (flow = v) : load())" />
+          <FlowStagePlugin :item-id="item.id" :stage="s" :editable="editable" :actions="false" :who="whose" @changed="(v) => (v ? (flow = v) : load())" />
           <ShotGrid v-if="images(s.shots).length" :items="images(s.shots)" />
           <details v-if="earlier(s.shots).length" class="earlier small">
             <summary class="muted">之前几次的截图（{{ earlier(s.shots).length }}）</summary>
