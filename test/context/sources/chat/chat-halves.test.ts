@@ -115,12 +115,18 @@ describe("还给原来的人", () => {
     expect(leads()).toEqual([{ space: "personal-lin", id: old }]);
   });
 
-  it("时间交错的接不起来，那边的在前面也接不起来：409，两份都不动", async () => {
+  it("时间交错的接不起来：409，两份都不动", async () => {
     const { old, live } = halves({ before: [say(1, "先按发货算"), say(5, "又说按订单算")], after: [say(3, "周五给结论"), say(4, "收到")] });
     const rows = () => all(app.db, "select * from sources where uri like ? order by id", `${URI}%`), had = rows();
     expect(await giveBack(old)).toMatchObject({ status: 409, body: { error: expect.stringContaining("时间有重叠") } });
     expect(rows()).toEqual(had);
     expect([getSource(app, old).spaceId, getSource(app, live).spaceId]).toEqual(["personal", "personal-lin"]);
+  });
+
+  it("要移的是后半段也接不起来：对方那份还是接着收的", () => {
+    const early = capture("lin", [say(1, "先按发货算")]), late = capture(undefined, [say(5, "按订单算")]);
+    expect(() => moveSource(app, late, "personal-lin", "本人指定空间")).toThrow("时间有重叠");
+    expect([getSource(app, early).uri, getSource(app, late).spaceId]).toEqual([URI, "personal"]);
   });
 
   it("还回去以后新消息记在他自己接着收的那一份；主人那边再收到这个群，另存自己的一份", async () => {
