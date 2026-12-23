@@ -7,8 +7,8 @@ import { addressAsk, addressedTo, requireAnswerer, saveAddressedAsk, type Answer
 import { OPTION_LABEL_MAX, fieldsText, hasUi, normalizeAnswers, summarizeAnswers, viewText, type AskUi, type ViewComponent } from "./ui-blocks.ts";
 import { noteChoices } from "../../context/items/choices.ts";
 import { stageCardUi } from "../../loops/flows/stages/card.ts";
-import { askActions, askHandlers, disabledAskModule } from "./handlers.ts";
-export { isImmediateAsk, registerAskAction, registerAskHandler } from "./handlers.ts";
+import { askActions, askHandlers, askLapses, disabledAskModule } from "./handlers.ts";
+export { isImmediateAsk, registerAskAction, registerAskHandler, registerAskLapse } from "./handlers.ts";
 
 /** Marks a line of a tool's result that is for the agent (how to go on), not for the owner reading the approval's outcome. */
 export const AGENT_NOTE = "（给 Agent）";
@@ -398,8 +398,9 @@ export function lapseAsk(app: App, id: string, reason: string, as?: string) {
   if (!r) return false;
   const changed = run(app.db, "update asks set status = 'cancelled', answered_at = ?, context = json_set(coalesce(context, '{}'), '$.lapsed', ?, '$.lapsedAs', ?) where id = ? and status = 'pending'", now(), reason, as ?? null, id).changes;
   if (!changed) return false;
-  const ask = getAsk(app, id);
-  if (JSON.parse(r.context ?? "{}").codeQuestionWorkId) {
+  const ask = getAsk(app, id), context = JSON.parse(r.context ?? "{}");
+  if (ask.handler) askLapses.get(ask.handler)?.(app, ask, context, reason);
+  if (context.codeQuestionWorkId) {
     for (const w of [...(waiters.get(id) ?? [])]) w(ask);
     for (const relay of all<{ id: string }>(app.db, "select id from asks where status='pending' and json_extract(context,'$.codeQuestionId')=?", id)) lapseAsk(app, relay.id, reason);
   } else closed(app, ask);

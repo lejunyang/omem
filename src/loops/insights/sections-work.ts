@@ -525,7 +525,7 @@ export function sendsSection(c: Ctx): Section {
   const { wasted } = one<{ wasted: number }>(c.app.db,
     "select count(*) wasted from decisions where adopted=1 and scene='heartbeat' and taken=? and label='unneeded' and at>=? and at<?",
     DECISION_SCENES.heartbeat.cautious, c.f.start, c.f.end)!;
-  if (precheck) judgments.push(metric(c, "sends:heartbeat:precheck", "巡检预查直接跳过的轮次", precheck, [], "轮"));
+  if (precheck) judgments.push(metric(c, "sends:heartbeat:precheck", "判断后直接跳过的轮次", precheck, [], "轮"));
   if (gap) judgments.push(metric(c, "sends:heartbeat:gap", "因为间隔没到而推后的轮次", gap, [], "轮"));
   if (wasted) judgments.push(metric(c, "sends:heartbeat:wasted", "起了 Agent 但没有要说的轮次", wasted, [], "轮"));
   for (const m of decisionModelStats(c.app, c.f.start, c.f.end, true)) {

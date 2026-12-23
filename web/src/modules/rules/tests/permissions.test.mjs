@@ -282,7 +282,7 @@ it("can run but cannot edit or configure, including nested settings and absent r
   expect(root.nodes.find(n => n.props.role === "switch").props["aria-disabled"]).toBe(true);
   await click(named("展开"));
   expect(root.content).toContain("只读");
-  expect(named("先预筛新材料")).toBeUndefined();
+  expect(named("先判断要不要巡检")).toBeUndefined();
   await click(root.nodes.find(n => n.props.title === "立即运行"));
   expect(api.post).toHaveBeenCalledWith("/api/schedules/t/run");
   expect(api.put).not.toHaveBeenCalled();
@@ -412,5 +412,5 @@ it("sends cron without configuration from a canEdit-only row", async () => {
   expression.props.onChange();
   await flush();
   expect(api.put).toHaveBeenCalledWith("/api/schedules/t", { cron: "0 10 1 * *" });
-  expect(named("先预筛新材料")).toBeUndefined();
+  expect(named("先判断要不要巡检")).toBeUndefined();
 });

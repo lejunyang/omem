@@ -262,7 +262,7 @@ export function decisionModelStats(app: App, from: string, to: string, groupedOn
     const task = d.task ?? d.scene, shadow = !!d.shadow;
     // 已登记的场景仍按任务汇总。判断方案用 scene 记题目 id。
     const questionId = task === "heartbeat-precheck" ? d.scene.slice("heartbeat:".length)
-      : (task === "triage" || task === "notify-known") && d.scene.startsWith(task + ":") ? d.scene.slice(task.length + 1)
+      : d.scene.startsWith(task + ":") ? d.scene.slice(task.length + 1)
       : task !== d.scene && !Object.hasOwn(DECISION_SCENES, task) ? d.scene : undefined;
     const model = decisionModelName(d.by);
     const key = JSON.stringify([task, questionId, model, shadow]);

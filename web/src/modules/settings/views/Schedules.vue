@@ -127,7 +127,7 @@ async function saveCoverage(key: "nightly" | "perSpace", event: Event) {
   await saveConfig({ wiki: { ...config.value.wiki, coverage: { ...config.value.wiki.coverage, [key]: value } } });
 }
 async function saveHeartbeat(patch: { gate?: "off" | "decision"; sweepHours?: number }) {
-  await saveConfig({ heartbeat: { ...config.value.heartbeat, ...patch } }, "已保存巡检预筛设置");
+  await saveConfig({ heartbeat: { ...config.value.heartbeat, ...patch } }, "已保存巡检设置");
 }
 /** Who looks at new material that bears on watched items (`supervise.heartbeat.material`): 精读 alongside its reading, or a patrol of its own. */
 const MATERIAL = [
@@ -216,9 +216,9 @@ async function saveIngest(key: "chatLines" | "chatChars" | "chatWaitMinutes", e:
 
           <template v-if="allows(s, 'canConfigure')">
             <div v-if="s.kind === 'heartbeat' && settingsKey('heartbeat').edit && config?.heartbeat" class="job-opts">
-              <SetRow label="先预筛新材料">
+              <SetRow label="先判断要不要巡检">
                 <template #hint><span>先让决策模型看新材料和关注、等待中的事项有没有关系，没关系就不启动助手；没配决策模型时不起作用（<RouterLink :to="{ path: '/settings', query: { tab: 'agents', section: 'decision' } }">AI → 决策</RouterLink>）</span></template>
-                <UiCheckbox :model-value="config.heartbeat.gate === 'decision'" switch aria-label="先预筛新材料" @change="(v) => saveHeartbeat({ gate: v ? 'decision' : 'off' })" />
+                <UiCheckbox :model-value="config.heartbeat.gate === 'decision'" switch aria-label="先判断要不要巡检" @change="(v) => saveHeartbeat({ gate: v ? 'decision' : 'off' })" />
               </SetRow>
               <SetRow v-if="settingsKey('supervise').edit" label="新消息里和在盯的事有关的" :hint="materialHint[config.supervise?.heartbeat?.material === 'agent' ? 'agent' : 'ingest']">
                 <UiSegmented :model-value="config.supervise?.heartbeat?.material ?? 'ingest'" size="sm" aria-label="新消息里和在盯的事有关的" :options="MATERIAL" @change="(v) => saveMaterial(v)" />

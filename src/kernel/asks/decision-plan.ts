@@ -5,7 +5,8 @@ import { decide, decideMany, type DecisionOptions, type DecisionQuestion, type D
 import { capMaterial, decideScene, DECISION_SCENES, recordDecision, sceneThreshold, takeDecision, type DecisionScene, type SceneResult } from "./decision-log.ts";
 
 type PlanQuestion = { id: string; weight?: number } & (
-  | (Extract<DecisionQuestion, { type: "yesno" }> & { atLeast?: string })
+  /** `pick`：答是（把握达到门槛）就按哪个结论处理。主问题方案填它的选项，几道题合起来算的方案只能填 no（答是就不做）。 */
+  | (Extract<DecisionQuestion, { type: "yesno" }> & { pick?: string })
   | (Extract<DecisionQuestion, { type: "choice" }> & { positive?: string })
 );
 export type DecisionPlan = {
@@ -17,28 +18,38 @@ export type DecisionPlan = {
   context: Record<string, number | null>;
   contextLimit?: number;
   combine: { mode: "any" | "all" | "score"; threshold: number }
+    /** 一道主问题定结论，加的题可以改它。order 从最不打扰人的排到最要管的。 */
     | { mode: "choice"; threshold: number; order: readonly string[] };
 };
+/** 答是就不做的题：不参加合起来算，只有明确答是才生效。 */
+const isVeto = (q: PlanQuestion) => q.type === "yesno" && q.pick === "no";
 
 /** 单选题由方案指定哪个选项算“是”。any 只在每题都明确否定时才算否。 */
 export function combineAnswers(plan: DecisionPlan, answers: Record<string, DecisionResult>) {
   const { mode, threshold } = plan.combine;
-  let score = 0;
+  let score = 0, counted = 0, vetoed = false;
   const taken: Record<string, string> = {};
   for (const q of plan.questions) {
     const r = answers[q.id];
     if (!r?.choice) return null;
     const yes = q.type === "choice" ? q.positive! : "yes";
     const sure = threshold === 0 || (r.confidence ?? r.probabilities[r.choice]) >= threshold;
+    if (isVeto(q)) {
+      const veto = r.choice === "yes" && sure;
+      taken[q.id] = veto ? "yes" : "no";
+      vetoed ||= veto;
+      continue;
+    }
+    counted++;
     const positive = mode === "any" ? r.choice === yes || !sure : r.choice === yes && sure;
     if (mode === "score") score += r.probabilities[yes] * (q.weight ?? 1);
     else if (positive) score++;
     taken[q.id] = mode === "any" && !sure ? yes : r.choice;
   }
-  return { taken, match: mode === "score" ? score >= threshold : mode === "all" ? score === plan.questions.length : score > 0 };
+  return { taken, match: !vetoed && (mode === "score" ? score >= threshold : mode === "all" ? score === counted : score > 0) };
 }
 
-/** 主问题先按场景门槛选定做法。加题只有明确答是才能把结论往上抬。 */
+/** 主问题先按场景门槛选定做法。加的题明确答是时按它写的结论处理，几道题同时答是取更要管的那个。 */
 export function planResult(plan: DecisionPlan, answers: Record<string, DecisionResult>) {
   if (plan.combine.mode !== "choice") return combineAnswers(plan, answers);
   const { name, questionId } = plan.scene!;
@@ -47,15 +58,15 @@ export function planResult(plan: DecisionPlan, answers: Record<string, DecisionR
   if (!main || !order.includes(main.choice)) return null;
   const taken: Record<string, string> = {};
   const initial = takeDecision(name, main, threshold);
-  let choice = initial;
+  let picked: string | undefined;
   for (const q of plan.questions) {
-    if (q.type !== "yesno") continue;
+    if (q.type !== "yesno" || q.id === questionId) continue;
     const r = answers[q.id];
-    const raise = r?.choice === "yes" && r.probabilities.yes >= threshold;
-    taken[q.id] = raise ? "yes" : "no";
-    if (raise && order.indexOf(q.atLeast!) > order.indexOf(choice)) choice = q.atLeast!;
+    const sure = r?.choice === "yes" && r.probabilities.yes >= threshold;
+    taken[q.id] = sure ? "yes" : "no";
+    if (sure && order.indexOf(q.pick!) > order.indexOf(picked ?? "")) picked = q.pick!;
   }
-  taken[questionId] = choice;
+  taken[questionId] = picked ?? initial;
   return { taken, match: null, initial };
 }
 

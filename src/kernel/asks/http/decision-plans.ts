@@ -5,7 +5,7 @@ import { HttpError } from "../../../core/util.ts";
 import { q, who } from "../../http/request.ts";
 import { isOwner } from "../../identity/permissions.ts";
 import { decisionPlanHistory } from "../plans/layers.ts";
-import { planEdit, planEditor, planQuery, previewDecisionPlan, readDecisionPlan, saveDecisionPlan, savePlan } from "../plans/manage.ts";
+import { listDecisionPlans, planEdit, planEditor, planQuery, previewDecisionPlan, readDecisionPlan, saveDecisionPlan, savePlan } from "../plans/manage.ts";
 
 const replay = planEdit.extend({ days: z.number().int().positive().optional(), reason: savePlan.shape.reason.optional() });
 const revert = savePlan.pick({ task: true, scope: true, chat: true, space: true, reason: true });
@@ -26,6 +26,11 @@ export function registerDecisionPlanRoutes(server: FastifyInstance, app: App) {
     const { view, chatId } = readDecisionPlan(caller(userId), args);
     const memberId = isOwner(app, userId) ? null : userId;
     return { ...visible(memberId, view), history: decisionPlanHistory(app, view.plan.task, memberId, chatId, args.space) };
+  });
+  server.get(path + "/tasks", async req => {
+    const userId = who(req);
+    if (!planEditor(app, userId)) throw new HttpError(403, "只有本人和成员可以查看判断方案");
+    return listDecisionPlans({ app, userId });
   });
   server.put(path, async req => save(who(req), q(savePlan, req.body)));
   server.post(path + "/replay", async req => {

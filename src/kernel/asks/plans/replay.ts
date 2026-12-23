@@ -24,12 +24,17 @@ export async function replayDecisionPlan(app: App, task: string, base: DecisionP
   }) {
   const since = new Date(Date.now() - days * 86400_000).toISOString();
   const viewer = runAudience(app, userId);
-  // 知情判断的 ref 指通知，分诊和巡检指运行。旧单题一行一组，分级只取同组的采用票。
-  const notification = base.scene?.name === "notify-known";
+  // 知情判断的 ref 指通知，事项跟进指事项，其余指运行。旧单题一行一组，分级只取同组的采用票。
+  const notification = base.scene?.name === "notify-known", item = base.scene?.name === "follow";
   const rows = notification ? iterate<SceneVote>(app.db, `select d.id,d.group_id,d.scene,d.choice,d.probabilities,d."by",d.label,d.ref,
       d.question,d.sources,d.taken,n.user_id,n.context input
     from decisions d join notifications n on n.id=d.ref
     where (d.task=? or (d.scene=? and d.task is null)) and d.adopted=1 and d.at>=? and n.user_id=?
+    order by d.at desc,d.group_id desc,d.id desc`, task, task, since, userId)
+    : item ? iterate<SceneVote>(app.db, `select d.id,d.group_id,d.scene,d.choice,d.probabilities,d."by",d.label,d.ref,
+      d.question,d.sources,d.taken,i.user_id,'{}' input
+    from decisions d join items i on i.id=d.ref
+    where (d.task=? or (d.scene=? and d.task is null)) and d.adopted=1 and d.at>=? and i.user_id=?
     order by d.at desc,d.group_id desc,d.id desc`, task, task, since, userId)
     : base.scene ? iterate<SceneVote>(app.db, `select d.id,d.group_id,d.scene,d.choice,d.probabilities,d."by",d.label,d.ref,
       d.question,d.sources,d.taken,r.user_id,r.input
@@ -50,7 +55,7 @@ export async function replayDecisionPlan(app: App, task: string, base: DecisionP
     let group = groups.get(key);
     if (!group) {
       if ("user_id" in row && row.user_id === null && runUser(app, row.ref) !== userId) continue;
-      if (viewer && !canAccessRun(app, userId, notification ? JSON.parse(row.input).runId : row.ref, "runs.view", viewer)) continue;
+      if (viewer && !item && !canAccessRun(app, userId, notification ? JSON.parse(row.input).runId : row.ref, "runs.view", viewer)) continue;
       group = { row, read: event?.conclusion === "照常读" || !!event?.audit, missed: false, answers: Object.create(null) };
       groups.set(key, group);
     }
@@ -83,8 +88,9 @@ export async function replayDecisionPlan(app: App, task: string, base: DecisionP
       if (!Object.hasOwn(answers, q.id)) return true;
       if (task !== plan.scene?.name) return false;
       const old = answers[q.id].question!;
-      return old.instructions !== q.instructions || (q.type === "choice" &&
-        (old.type !== "choice" || Object.keys(q.options).some(k => q.options[k] !== old.options[k])));
+      return old.instructions !== q.instructions || (q.type === "choice"
+        ? old.type !== "choice" || Object.keys(q.options).some(k => q.options[k] !== old.options[k])
+        : old.type !== "yesno" || old.yes !== q.yes || old.no !== q.no);
     });
     // 恢复的题缺旧答时整组计入 unavailable。改了问法或选项说明时，用当时的材料重问。
     if (missing.length) {

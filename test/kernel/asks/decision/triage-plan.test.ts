@@ -17,7 +17,7 @@ import { testApp, testHome } from "../../../helpers.ts";
 
 const task = "triage", chat = "oc_a", reason = "跟进项目 A 的故障";
 const global = { task, scope: "global", reason } as const;
-const incident = { id: "incident", instructions: "消息里提到线上故障或回滚？", atLeast: "notify" };
+const incident = { id: "incident", instructions: "消息里提到线上故障或回滚？", pick: "notify" };
 const owner = "owner", member = "lin";
 const material = { 消息: "项目 A 要回滚吗？" };
 let app: ReturnType<typeof testApp>;
@@ -58,7 +58,7 @@ afterEach(() => {
   app.db.close();
 });
 
-it.each([false, true])("只有加题明确答是才提高处理级别，记录保留主问题原答案（分级 %s）", async tiered => {
+it.each([false, true])("加题明确答是就按它写的处理，能往上提也能往下压，记录保留主问题原答案（分级 %s）", async tiered => {
   if (tiered) {
     app.config.ai.decision.routes = { triage: ["tiny"] };
     app.config.ai.decision.tiers = { tiny: { agree: "all", models: [{ provider: "demo", model: "first" }] } };
@@ -73,7 +73,7 @@ it.each([false, true])("只有加题明确答是才提高处理级别，记录�
       questions: [{ id: task, type: "choice" }, incident],
     });
     for (const [choice, yes, expected] of [
-      ["ignore", 0.9, "notify"], ["handle", 0.9, "handle"], ["ignore", 0.59, "ignore"],
+      ["ignore", 0.9, "notify"], ["handle", 0.9, "notify"], ["ignore", 0.59, "ignore"],
       ["ignore", 0.1, "ignore"], ["ignore", null, "ignore"], ["notify", 0.9, "notify"],
     ] as const) {
       const calls = fake(choice, yes);
@@ -137,11 +137,11 @@ it("会话逐项改选项说明，成员只改找自己的消息，锁住时已�
   expect(read(member, chat).plan).toEqual(read(owner, chat).plan);
 });
 
-it("固定主问题、选项和谨慎顺序，加题必须指定有效的上调选项", async () => {
+it("固定主问题、选项和先后，加题必须指定答是时按哪个选项处理", async () => {
   for (const patch of [
-    { disable: [task], add: [incident] }, { add: [{ ...incident, atLeast: undefined }] },
-    { add: [{ ...incident, atLeast: "ignore" }] }, { add: [{ ...incident, atLeast: "other" }] },
-    { edit: [{ id: task, options: { other: "其他" } }] }, { edit: [{ id: task, atLeast: "notify" }] },
+    { disable: [task], add: [incident] }, { add: [{ ...incident, pick: undefined }] },
+    { add: [{ ...incident, pick: "other" }] },
+    { edit: [{ id: task, options: { other: "其他" } }] }, { edit: [{ id: task, pick: "notify" }] },
     { combine: { mode: "all" as const } }, { combine: { threshold: 0.9 } },
   ]) await expect(save(owner, { ...global, ...patch })).rejects.toMatchObject({ status: 400 });
   expect(read(owner).layers).toEqual([]);
@@ -166,14 +166,14 @@ it("按运行的会话和被找的人回放旧单题与加题后的记录，按�
   const extra = fake("handle", 0.9);
   expect(await previewDecisionPlan(editor(owner), { ...global, edit: [{ id: task, options: { handle: "要查交付日期" } }] }))
     .toMatchObject({ recomputed: 4, transitions: expect.arrayContaining([
-      { from: "ignore", to: "handle", count: 3 }, { from: "notify", to: "handle", count: 1 },
+      { from: "ignore", to: "handle", count: 1 }, { from: "ignore", to: "notify", count: 2 },
     ]) });
   expect(extra).toHaveLength(4);
-  const raised = await previewDecisionPlan(editor(owner), { task, scope: "chat", chat, edit: [{ id: incident.id, atLeast: "handle" }] });
+  const raised = await previewDecisionPlan(editor(owner), { task, scope: "chat", chat, edit: [{ id: incident.id, pick: "handle" }] });
   expect(raised).toMatchObject({ recomputed: 3, transitions: expect.arrayContaining([
     { from: "ignore", to: "handle", count: 2 }, { from: "notify", to: "handle", count: 1 },
   ]) });
-  expect(await previewDecisionPlan(editor(member), { task, scope: "mine", add: [{ ...incident, id: "mine", atLeast: "handle" }] }))
+  expect(await previewDecisionPlan(editor(member), { task, scope: "mine", add: [{ ...incident, id: "mine", pick: "handle" }] }))
     .toMatchObject({ recomputed: 1, transitions: [{ from: "ignore", to: "handle", count: 1 }] });
   expect(all(app.db, "select id from decisions")).toHaveLength(6);
 });

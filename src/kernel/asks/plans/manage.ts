@@ -3,6 +3,7 @@ import type { App } from "../../../core/app.ts";
 import { activeUser, findUser } from "../../../core/users.ts";
 import { HttpError } from "../../../core/util.ts";
 import { can, isOwner } from "../../identity/permissions.ts";
+import { extensions } from "../../modules/extension-points.ts";
 import { effectiveDecisionPlan, patchSchema, planSource, preparePlanChange, revertPlanLayer, writePlanLayer, type Target } from "./layers.ts";
 import { replayDecisionPlan } from "./replay.ts";
 
@@ -20,9 +21,22 @@ export function planEditor(app: App, userId: string) {
   return activeUser(user) && user.kind === "person" && user.role !== "viewer" && user.role !== "observer";
 }
 
+/** 这个人能看的判断：各判什么、答了会怎样。成员看不到只有本人全局一份的，空间管理者看得到能按空间加题的。 */
+export function listDecisionPlans({ app, userId }: Pick<Caller, "app" | "userId">) {
+  const owner = isOwner(app, userId);
+  return extensions("decisionPlan").filter(s => owner || !s.globalOnly).map(s => {
+    const { questions, combine, scene } = s.plan(app);
+    return {
+      task: s.task, label: s.label, about: s.about, outcomes: s.outcomes ?? null, mode: combine.mode,
+      main: combine.mode === "choice" ? scene!.questionId : null, builtin: questions.length,
+      globalOnly: !!s.globalOnly, spaceLayer: !!s.spaceLayer, perChat: !!s.chatIds || !!s.handling,
+    };
+  });
+}
+
 function manageSpace({ app, userId, spaces }: Caller, task: string, space: string) {
   const source = planSource(task);
-  if (!source.spaceLayer) throw new HttpError(400, `${source.label}的方案不按空间分`);
+  if (!source.spaceLayer) throw new HttpError(400, `「${source.label}」不按空间分`);
   if ((spaces && !spaces.includes(space)) || !can(app, userId, "space.manage", space)) throw new HttpError(403, "只有空间的管理者能看和改这个空间的题");
 }
 
@@ -38,7 +52,7 @@ export function readDecisionPlan(caller: Caller, { task, chat, space }: z.infer<
   const { app, userId, spaces } = caller;
   const source = planSource(task);
   if (space) manageSpace(caller, task, space);
-  if (source.globalOnly && !isOwner(app, userId)) throw new HttpError(403, `只有本人可以查看${source.label}的全局方案`);
+  if (source.globalOnly && !isOwner(app, userId)) throw new HttpError(403, `「${source.label}」只有本人能看`);
   const chatId = chat && source.resolveChat(app, chat, userId, spaces);
   return { chatId, view: viewOf(app, task, userId, chatId, space) };
 }
@@ -53,7 +67,7 @@ function targetFor(caller: Caller, { task, chat, scope, space }: z.infer<typeof 
   }
   if (!isOwner(app, userId)) {
     const source = planSource(task);
-    if (source.globalOnly) throw new HttpError(403, `${source.label}只供本人设置全局方案，成员不能修改`);
+    if (source.globalOnly) throw new HttpError(403, `「${source.label}」只有本人能改，成员不能改`);
     if (scope !== "mine") throw new HttpError(403, "成员只能改自己的判断方案（scope=mine）");
     return { task, scope: "member", scope_id: userId };
   }

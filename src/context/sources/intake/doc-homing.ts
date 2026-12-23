@@ -27,8 +27,9 @@ export const docHomingPlan = {
 
 /** How the plan is offered to the pages and tools that edit plans. It is not per chat. */
 export const docHomingPlanSource = {
-  task: docHomingPlan.task, label: "文档归队", plan: () => docHomingPlan, spaceLayer: true,
-  resolveChat: (): string => { throw new HttpError(400, "文档归队的方案不按会话分"); },
+  task: docHomingPlan.task, label: "文档要不要移到团队空间", plan: () => docHomingPlan, spaceLayer: true,
+  about: "成员写的飞书文档属于团队业务时，先看它是不是个人内容、写完了没有。写完的才移到团队空间；加的题答是，这篇就留在个人空间。",
+  resolveChat: (): string => { throw new HttpError(400, "文档移到团队空间的判断不按会话分"); },
 };
 
 const DAY = 86400_000;

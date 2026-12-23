@@ -75,7 +75,7 @@ it("四个方案接口共用巡检门槛，新增题一起问，记录页逐题�
     expect(await records("&scene=today")).toMatchObject([{ task, questionId: "today", choice: "yes", adopted: true, runId: ref }]);
     expect(await records("&scene=related")).toMatchObject([{ task, questionId: "related", choice: "no", taken: "yes", threshold: 0.75 }]);
     const report = decisionReport(app);
-    expect(report.tasks).toContainEqual({ id: task, label: "巡检预查" });
+    expect(report.tasks).toContainEqual({ id: task, label: "要不要起一次巡检" });
     expect(report.scenes.find(s => s.scene === "heartbeat")).toMatchObject({ records: 1, risky: 0 });
     const preview = await server.inject({ method: "POST", url: path + "/replay", payload: { ...global, disable: ["today"] } });
     expect(preview.json()).toMatchObject({ recomputed: 1, less: 1, more: 0 });

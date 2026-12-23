@@ -20,7 +20,9 @@ import { disabledAskModule } from "./handlers.ts";
  * (PROPOSAL_ASKS: a 持续跟进 learned from one item, the day's next steps, a card of proposed lines) age out
  * like anybody's question: unanswered means not now, and what they offered stays where it was (the step on
  * its line, the proposal free to be made again). A card with a last moment of its own (`context.expiresAt`)
- * lapses then. sweepStaleAsks applies all of it to what is already in the
+ * lapses then. The assistant's offers on an item (OFFER_ASKS: a next step, a meeting's outcomes, a deadline
+ * coming up) go sooner, after `asks.offerDays` days: by then the matter has moved on, and the next one like it
+ * is judged with this one counted as passed over (loops/flows/follow/plans.ts). sweepStaleAsks applies all of it to what is already in the
  * database: at start (the first start after an upgrade clears what piled up) and with each heartbeat.
  */
 export const LAPSE_REASON = {
@@ -114,6 +116,7 @@ const CLOSED = new Set(["done", "cancelled", "expired"]);
 const OWN_EXPIRY = ["command-gate", "code-task"];
 /** Host cards that only propose: no work waits on them, so they lapse with age like a question nobody answered. */
 const PROPOSAL_ASKS = ["situation-teach", "situation-teach-edit", "line-next", "line-propose"];
+const OFFER_ASKS = ["item-step", "meeting-outcomes", "item-deadline-check"];
 const ownExpiry = (handler: string | null) => !!handler && OWN_EXPIRY.includes(handler);
 
 /** Lapse the open asks of these runs (but not those that settle themselves, OWN_EXPIRY). */
@@ -153,6 +156,7 @@ export function staleDays(app: App) {
 }
 /** A week: past it, a question has been passed over, and whatever needs it asks again. */
 export const DEFAULT_STALE_DAYS = 7;
+export const DEFAULT_OFFER_DAYS = 3;
 
 /**
  * Everything open that should have lapsed by the rules above, from what is in the database (the owner's
@@ -161,7 +165,7 @@ export const DEFAULT_STALE_DAYS = 7;
 export function sweepStaleAsks(app: App, at = Date.now()) {
   const out = { message: 0, work: 0, item: 0, stale: 0, module: 0 };
   const days = staleDays(app);
-  const cutoff = days > 0 ? new Date(at - days * 86400_000).toISOString() : null;
+  const offerDays = days > 0 ? Math.min(days, app.config.asks?.offerDays ?? DEFAULT_OFFER_DAYS) : 0;
   for (const a of all<Open>(app.db, `select ${OPEN_COLUMNS} from asks where status = 'pending' order by created_at`)) {
     const off = disabledAskModule(a.handler);
     if (off) {
@@ -186,15 +190,17 @@ export function sweepStaleAsks(app: App, at = Date.now()) {
       continue;
     }
     // The host's cards for work still going on stay: cancelled, they would only be asked again.
-    if (a.handler && !PROPOSAL_ASKS.includes(a.handler)) continue;
+    const offer = !!a.handler && OFFER_ASKS.includes(a.handler);
+    if (a.handler && !offer && !PROPOSAL_ASKS.includes(a.handler)) continue;
     // 3. The owner said something else in its conversation after it was shown.
-    if (a.conversation_id && a.shown_at && (a.kind === "question" || a.kind === "suggestion") && ownerSpokeAfter(app, a.conversation_id, a.user_id, a.shown_at)) {
+    if (!offer && a.conversation_id && a.shown_at && (a.kind === "question" || a.kind === "suggestion") && ownerSpokeAfter(app, a.conversation_id, a.user_id, a.shown_at)) {
       if (lapseAsk(app, a.id, LAPSE_REASON.message)) out.message++;
       continue;
     }
     // 4. Left unanswered too long.
-    if (cutoff && a.created_at < cutoff) {
-      if (lapseAsk(app, a.id, LAPSE_REASON.stale(days))) out.stale++;
+    const limit = offer ? offerDays : days;
+    if (limit > 0 && a.created_at < new Date(at - limit * 86400_000).toISOString()) {
+      if (lapseAsk(app, a.id, LAPSE_REASON.stale(limit))) out.stale++;
     }
   }
   return out;

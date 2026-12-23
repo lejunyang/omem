@@ -307,7 +307,7 @@ describe("流程上下文跟进", () => {
     await followContexts(t.app);
     expect(t.queued()).toHaveLength(1);
     expect(flowView(t.app, t.item.id).follow[0]).toMatchObject({ line: 3, pending: 0 });
-    expect(all(t.app.db, "select outcome from flow_signals where type='context.batch'")).toContainEqual({ outcome: "预筛没有结论，按设置跳过" });
+    expect(all(t.app.db, "select outcome from flow_signals where type='context.batch'")).toContainEqual({ outcome: "没判断出要不要跟进，按设置跳过" });
   });
   it("工具只接受本次运行的事项、批次内的行和这件事的阶段，且只给 item-follow", async () => {
     const t = await setup(); const { r, ref } = await t.processing();

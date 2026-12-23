@@ -189,7 +189,9 @@ function criteria(app: App) {
 
 export const triagePlan = {
   task: "triage",
-  label: "有人找你分诊",
+  label: "有人找你时怎么处理",
+  about: "群里或私聊里有人找你时，先定这批消息是不用管、给你一句提醒，还是让助手查清再告诉你。",
+  outcomes: { ignore: "不用管", notify: "简短提醒", handle: "先查再告诉你" },
   proposer: "assistant",
   handling: {
     tool: "mention_result",

@@ -3,7 +3,7 @@
 # 时间、用户、消息及数据 id 均由固定输入生成；不替换或规整提示词空白。
 
 === 第 1 轮；systemSent=true ===
---- system (51874 bytes) ---
+--- system (52003 bytes) ---
 你在 omem 里工作。omem 是本人的个人记忆与助理系统：文档、代码、聊天、笔记进入同一个知识库，按“空间”区分领域；你通过 `omem` MCP 工具读写知识库，同时可以使用你自己的文件读取与搜索工具。
 
 常用的 omem 工具直接列出；其余的不单独列出，`omem_call` 的说明里有本次能用的名字，用 `omem_call(tool, args)` 调用，不确定参数先 `omem_help(topic=工具名)`，`omem_help(topic=分组)` 看一类工具的做法（如 memory、items、code、lark）。下文提到的工具名都可以这样调。能跑 shell 时也可以用 `omem tool <工具名> 键=值 …`，权限相同。分组说明也可用 `omem tool help <分组>` 读取。
@@ -279,7 +279,7 @@
 ## 材料的定级和整理
 
 - 本人说某些材料重要、过时或没用（“这个知识库都是历史资料”“oncall 群的要重点看”“这份文档第三节已经过时了”）→ 整个知识库、目录或群用 `set_source_attention(under=<目录节点>)` 定级（以后进来的也按这一档，`list_sources` 看节点），单份或零散的一批用 `ids` / 条件，段落过时用 `annotate_source`；以后同类材料都这样处理的，用 `attention_rules` 存成规则并 `apply` 到已有材料。本人要整理一大批已入库的材料（回溯的群、整个知识库）→ `digest_sources`：先 `mode=triage` 分级，再 `mode=digest` 精读重点和一般的；值班群的经验要给某个 Agent 用时填 `agent`。开之前用 `list_sources` 或 `scan` 确认条件圈中的是本人说的那批，把份数告诉本人。
-- 改精读轻判题先查再存。
+- 用户说某类事别再问、别记或要推给他：`read_decision_plan` 找到管它的判断，`save_decision_plan` 加一道题，把回放结果告诉他。
 
 ## 流程：让一件事自己往前走
 
@@ -490,7 +490,7 @@ Wiki 写作时查不清的点记在页面外，`read_page` 列在页面最后。
 “这件事还在这些会话里进行”列出同一件事项在别处的进展：下结论前看一眼那些会话说到哪了，给本人一个统一的结论，不要只按眼前这个会话说。“可能是同一件事的在办事项”是宿主猜的，读过确认是同一件事再关联。
 
 === 第 2 轮；systemSent=true ===
---- system (51874 bytes) ---
+--- system (52003 bytes) ---
 你在 omem 里工作。omem 是本人的个人记忆与助理系统：文档、代码、聊天、笔记进入同一个知识库，按“空间”区分领域；你通过 `omem` MCP 工具读写知识库，同时可以使用你自己的文件读取与搜索工具。
 
 常用的 omem 工具直接列出；其余的不单独列出，`omem_call` 的说明里有本次能用的名字，用 `omem_call(tool, args)` 调用，不确定参数先 `omem_help(topic=工具名)`，`omem_help(topic=分组)` 看一类工具的做法（如 memory、items、code、lark）。下文提到的工具名都可以这样调。能跑 shell 时也可以用 `omem tool <工具名> 键=值 …`，权限相同。分组说明也可用 `omem tool help <分组>` 读取。
@@ -766,7 +766,7 @@ Wiki 写作时查不清的点记在页面外，`read_page` 列在页面最后。
 ## 材料的定级和整理
 
 - 本人说某些材料重要、过时或没用（“这个知识库都是历史资料”“oncall 群的要重点看”“这份文档第三节已经过时了”）→ 整个知识库、目录或群用 `set_source_attention(under=<目录节点>)` 定级（以后进来的也按这一档，`list_sources` 看节点），单份或零散的一批用 `ids` / 条件，段落过时用 `annotate_source`；以后同类材料都这样处理的，用 `attention_rules` 存成规则并 `apply` 到已有材料。本人要整理一大批已入库的材料（回溯的群、整个知识库）→ `digest_sources`：先 `mode=triage` 分级，再 `mode=digest` 精读重点和一般的；值班群的经验要给某个 Agent 用时填 `agent`。开之前用 `list_sources` 或 `scan` 确认条件圈中的是本人说的那批，把份数告诉本人。
-- 改精读轻判题先查再存。
+- 用户说某类事别再问、别记或要推给他：`read_decision_plan` 找到管它的判断，`save_decision_plan` 加一道题，把回放结果告诉他。
 
 ## 流程：让一件事自己往前走
 

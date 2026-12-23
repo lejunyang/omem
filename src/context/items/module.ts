@@ -25,7 +25,8 @@ export const itemsModule: ModuleManifest = {
   label: "事项",
   description: "事项的整理、提醒、摘要、外部同步和事项页；关掉后流程也会停（流程依赖事项）",
   modelTasks: () => [
-    { id: "item", label: "自动建事项", lane: "P1", onNoJudge: "run" },
+    { id: "item", label: "要不要替你建事项", lane: "P1", onNoJudge: "run" },
+    { id: "item-replay", label: "要不要替你建事项（回放）", lane: "P3" },
     { id: "item-settle:item-follow", label: "事项结算", lane: "P1" },
     { id: "item-deadline-check:assistant", label: "事项到期检查", lane: "P1" },
   ],

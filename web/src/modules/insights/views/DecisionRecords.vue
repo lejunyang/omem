@@ -19,7 +19,7 @@ import {
 } from "../lib/decision-records";
 
 /**
- * 判断记录（#/decisions）：决策模型每次轻判问了什么、看了什么、怎么答的。筛选记在地址里（task、scene、model、label、
+ * 判断记录（#/decisions）：决策模型每次判断问了什么、看了什么、怎么答的。筛选记在地址里（task、scene、model、label、
  * range、adopted、runId），`group` 标出从运行详情点过来的那次判断，`record` 打开右侧的详情。
  */
 const route = useRoute();
@@ -30,7 +30,7 @@ const PAGE = 100;
 
 const str = (v: unknown) => (typeof v === "string" ? v : "");
 const task = computed(() => str(route.query.task));
-// 分诊和“本人已经知道”的旧记录只有场景没有任务：按任务筛的用任务，否则用场景。成员看不到只有本人一层的任务。
+// 有些旧记录只有场景没有任务：按任务筛的用任务，否则用场景。成员看不到只有本人一层的任务。
 const planLink = computed(() => {
   const owner = !state.me || state.me.role === "owner";
   const which = [task.value, scene.value].find((t) => (owner ? isPlanTask(t) : memberTask(t)));
@@ -176,7 +176,7 @@ function clearFilters() {
     <div class="page-head">
       <div>
         <h1>判断记录</h1>
-        <p>决策模型每次轻判问了什么、看了哪些材料、怎么答的。记录保留 90 天。</p>
+        <p>决策模型每次判断问了什么、看了哪些材料、怎么答的。记录保留 90 天。</p>
       </div>
       <span class="spacer" />
       <router-link class="btn ghost sm" :to="planLink">判断方案</router-link>
@@ -217,7 +217,7 @@ function clearFilters() {
     </div>
     <div v-else-if="!groups.length && noneYet" class="empty">
       <h3>还没有判断记录</h3>
-      <p>决策模型第一次轻判之后，这里会列出每一题的问法、材料和回答。</p>
+      <p>决策模型第一次判断之后，这里会列出每一题的问法、材料和回答。</p>
       <router-link class="btn ghost sm" to="/settings?tab=agents&section=decision">去看决策设置</router-link>
     </div>
     <div v-else-if="!groups.length" class="empty">

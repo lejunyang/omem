@@ -13,7 +13,9 @@ const related = { id: "related", type: "yesno", instructions, yes: "要看", no:
 export const heartbeatPlan = {
   task: "heartbeat-precheck",
   proposer: "heartbeat",
-  label: "巡检预查",
+  label: "要不要起一次巡检",
+  about: "每隔一阵助手会巡检一次新材料，看有没有该提醒你的。起之前先看一眼：答「不用看」就不起这一次，省下一轮模型，也不会有提醒。",
+  outcomes: { no: "不巡检", yes: "巡检一次" },
   plan(app: App): DecisionPlan {
     return {
       task: this.task, scene: { name: "heartbeat", questionId: related.id },

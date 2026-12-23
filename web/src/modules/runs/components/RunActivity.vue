@@ -100,7 +100,7 @@ function stepArgs(s: Step) {
 }
 const shownStep = ref<string | null>(null);
 const statusLines = computed(() => events.value.filter((e) => (e.type === "status" && typeof e.data?.group_id !== "string") || e.type === "check").slice(-3));
-/** A light judgement this run went through (精读轻判 …): its records answer the owner only (`/api/ai/decision/records`). */
+/** A light judgement this run went through (要不要细读这批新消息 …): its records answer the owner only (`/api/ai/decision/records`). */
 const judgements = computed(() => events.value.filter((e) => e.type === "status" && typeof e.data?.group_id === "string" && typeof e.data?.task === "string"));
 const seesDecisions = computed(() => !state.me || state.me.role === "owner");
 const text = computed(() => events.value.filter((e) => e.type === "text").map((e) => e.data.text).join("") + live.value);

@@ -2839,7 +2839,7 @@ if (serveOnly) {
       run(app.db, "update decisions set label = 'needed', label_why = '抽查漏看', labelled_at = ? where group_id = ? and scene = 'mine' and adopted = 1", at, group);
       run(app.db, "update decisions set label = 'unneeded', label_why = '抽查判对', labelled_at = ? where group_id = ? and scene <> 'mine' and adopted = 1", at, group);
     }
-    addRunEvent(app, r.id, "status", { text: `精读轻判 ${precheck.task}（${group}）跳过${audited ? "，抽查这批，照常读" : ""}`, task: precheck.task, group_id: group, conclusion: "跳过", audit: audited });
+    addRunEvent(app, r.id, "status", { text: `要不要细读这批新消息：${precheck.task}（${group}）跳过${audited ? "，抽查这批，照常读" : ""}`, task: precheck.task, group_id: group, conclusion: "跳过", audit: audited });
     run(app.db, "update runs set status = 'done', quiet = 1, created_at = ?, started_at = ?, finished_at = ? where id = ?", at, at, at, r.id);
     precheckRuns.push(r.id);
   }
@@ -2857,14 +2857,14 @@ if (serveOnly) {
     revertPlanLayer(app, { task: precheck.task, scope: "global", scope_id: "" }, "owner", "多读了一倍，先退回去");
     const v4 = change("member", xiaolin.id, { disable: ["facts"] }, "我的群里很少有要记的事实", "user", xiaolin.id);
     const day = 86_400_000;
-    // 巡检预查也有一版全局的：加了一道问截止时间的题。
+    // “要不要起一次巡检”也有一版全局的：加了一道问截止时间的题。
     const v5 = writePlanLayer(app, { ...preparePlanChange(app, { task: "heartbeat-precheck", scope: "global", scope_id: "", patch: {
       add: [{ id: "deadline", instructions: "新材料里有没有提到本人手上事项的截止时间变了？" }] } }, null).next,
     reason: "项目 A 的上线日期在群里改过两次，巡检都没起来" }, "user", "owner");
     // 有人找你的分诊也有一版全局的：加了一道答“是”时至少简短提醒的题；再留三次分诊的记录给“先看影响”重算。
     const { triagePlan } = await import("../src/loops/mentions/triage.ts");
     const v6 = writePlanLayer(app, { ...preparePlanChange(app, { task: "triage", scope: "global", scope_id: "", patch: {
-      add: [{ id: "waiting-today", instructions: "对方是不是在等本人今天给答复，晚了会耽误他的事？", atLeast: "notify" }] } }, null).next,
+      add: [{ id: "waiting-today", instructions: "对方是不是在等本人今天给答复，晚了会耽误他的事？", pick: "notify" }] } }, null).next,
     reason: "小王两次催评审都被当成不用管" }, "user", "owner");
     const main = triagePlan.plan(app).questions[0];
     for (const [n, h, text, choice, p] of [
@@ -2900,7 +2900,7 @@ if (serveOnly) {
         i < 3 ? "mention" : "watch", "done", JSON.stringify({ candidates: {}, expiresAt: Date.parse(at) + 600_000 }), i < 3 ? "handoff" : null);
     }
   }
-  console.log(`判断记录 ${url}/#/decisions；带轻判的整理运行 ${url}/#/runs/${precheckRuns[0]}`);
+  console.log(`判断记录 ${url}/#/decisions；带判断的整理运行 ${url}/#/runs/${precheckRuns[0]}`);
   console.log(`精读档位：群 ${url}/#/sources/${chat}、设置 ${url}/#/settings?card=reading-tiers；决策分级 ${url}/#/settings?tab=agents&section=decision、判断方案 ${url}/#/settings?tab=agents&section=decision&card=decision-plan（巡检预查加 &task=heartbeat-precheck）`);
   console.log(`交给小林的阶段：本人看 ${url}/#/items/${handed.id}/flow，小林看 ${url}/?token=${xiaolinToken}#/items/${handed.id}/flow`);
   console.log(`引用锚（回答和事项时间线引用的段落后来变了）：回答 ${url}/#/ask/${citeThread}、事项 ${url}/#/items/${item.id}`);
