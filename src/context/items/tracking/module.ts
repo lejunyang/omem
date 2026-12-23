@@ -29,7 +29,7 @@ const rules: Record<string, RouteRule> = {
   "GET /api/tracking/:space/effects": MANAGE,
   "PUT /api/tracking/:space/sources": MANAGE,
   "POST /api/tracking/:space/sources/:id/pull": MANAGE,
-  // 进得去这个空间就能打开；没有“看事项”的只看到团队订阅来的单子本身（overview.ts）。
+  // 进得去这个空间就能打开；没有“看别人的事项”的只看到团队订阅来的单子本身（overview.ts）。
   "GET /api/tracking/:space/overview": s("space.read", "p.space"),
   // 需求上的提醒：看得到就能说它不对，看不看得到在 overview.ts 里定。
   "GET /api/tracking/-/items/:id/signals": cap("items.view", "item:p.id"),
@@ -57,7 +57,7 @@ export const trackingModule: ModuleManifest = {
   description: "团队空间订阅需求系统、发布系统里的单子，按团队分的列看现在到哪；关掉后不再同步和读取，已有的事项留着",
   requires: ["items"],
   capabilities: {
-    "tracking.manage": ["space", "管理团队跟踪", "设置这个空间订阅哪些外部单子、用谁的登录读、看板分几列、外部账号是哪位成员、什么情况给提醒、机器人自动进不进需求群、往群里推送什么", { observerDefault: false, legacySpacePermission: "space.manage", denyOnMirror: true }],
+    "tracking.manage": ["space", "管理团队跟踪", "设置这个空间跟踪哪些外部单子、用谁的登录读、看板怎么分列、外部账号对应哪位成员、什么时候提醒、机器人进不进需求群、往群里推什么。", { observerDefault: false, legacySpacePermission: "space.manage", denyOnMirror: true }],
   },
   spaceSettings: { normalize: normalizeTracking },
   // 等群管理员批准的、请了人还没答的群，机器人一进去就接着办（groups/join.ts）。

@@ -76,7 +76,7 @@ export function registerTrackingRoutes(server: FastifyInstance, app: App, who: (
     return { ok: true };
   });
   server.get("/api/tracking/:space/overview", async req => ({ ...trackingOverview(app, space(req), who(req)), hasSources: trackedSpaces(app, who(req)).some(s => s.id === space(req)) }));
-  // 一件事项现在的提醒，事项页用；要“看事项”，在 module.ts。
+  // 一件事项现在的提醒，事项页用；要“看别人的事项”，在 module.ts。
   server.get("/api/tracking/-/items/:id/signals", async req => signalViewer(app, item(req).spaceId, who(req))(item(req).id, true));
   server.post("/api/tracking/:space/signals/dispute", async req => {
     await disputeSignal(app, space(req), who(req), q(disputeInput, req.body));

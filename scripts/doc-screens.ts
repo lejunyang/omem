@@ -3417,7 +3417,7 @@ const shots: { name: string; path: string; width?: number; dark?: boolean; space
   }, prepare: async (p) => {
     await p.getByRole("button", { name: "小林能做什么" }).click();
     await p.locator(".mc-cap").first().waitFor();
-    await p.locator(".mc-cap", { hasText: "看事项" }).getByRole("button", { name: /空间另设/ }).click();
+    await p.locator(".mc-cap", { hasText: "看别人的事项" }).getByRole("button", { name: /空间另设/ }).click();
     await p.waitForTimeout(300);
   } },
   // 设置 → 成员 → 成员的助手: the defaults every member gets, the order the routine runs take an AI in, and

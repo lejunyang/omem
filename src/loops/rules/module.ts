@@ -58,9 +58,9 @@ export const rulesModule: ModuleManifest = {
   id: RULES_MODULE,
   label: "规则",
   capabilities: {
-    "rules.space.view": ["space", "看本空间规则", "仅查看所选共享空间的规则摘要", { explicitOnly: true }],
-    "rules.space.edit": ["space", "维护本空间规则", "共同编辑这个共享空间的普通规则，不含全局规则、脚本和执行身份；启用由实例主人确认", { explicitOnly: true, denyOnMirror: true }],
-    "rules.own": ["global", "管理我的提醒规则", "自己设置运行完成或失败提醒；只看本人的运行，只通知本人，不调用模型", { explicitOnly: true }],
+    "rules.space.view": ["space", "看空间规则", "看这个共享空间的规则摘要，看不到全局规则。给了“看所有规则”就不用再给。", { explicitOnly: true }],
+    "rules.space.edit": ["space", "改空间规则", "一起编辑这个共享空间的普通规则。全局规则、脚本和执行身份改不了，启用要主人确认。", { explicitOnly: true, denyOnMirror: true }],
+    "rules.own": ["global", "管自己的提醒规则", "自己的运行完成或失败时提醒自己。只管自己的运行，不调用 AI。", { explicitOnly: true }],
   },
   config: { schema: ruleSettings, section: "assistant" },
   description: "业务规则与自动触发，不影响操作审批、成员身份撤回和 Agent 的临时唤醒",

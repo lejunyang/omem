@@ -232,11 +232,11 @@ describe.skipIf(!existsSync(executable))("team access in the web app with interc
     await page.getByText("小夏", { exact: true }).waitFor();
     await page.getByRole("button", { name: "展开", exact: true }).last().click();
     await page.locator(".roles").getByText("编辑", { exact: true }).click();
-    await page.getByText("观察自己的群 · 默认开").waitFor();
-    await page.getByText("建自己的技能 · 默认关").waitFor();
+    await page.getByText("listen.own · 默认开").waitFor();
+    await page.getByText("skills.own · 默认关").waitFor();
     const editor = page.locator(".editor");
     expect(await editor.getByRole("checkbox").count()).toBe(keys.length - 2);
-    await editor.getByRole("checkbox", { name: "查看所有成员的用量" }).click();
+    await editor.getByRole("checkbox", { name: "insights.all.view" }).click();
     await checkLayout(page);
     await editor.getByText("保存", { exact: true }).click();
     await editor.waitFor({ state: "detached" });

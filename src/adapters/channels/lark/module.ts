@@ -28,10 +28,10 @@ export const larkModule: ModuleManifest = {
   id: "lark",
   label: "飞书",
   capabilities: {
-    "lark.recall": ["global", "撤回机器人消息", "在自己参与的会话中，通过消息快捷操作撤回主机器人发的消息"],
-    "lark.pin": ["global", "Pin 和取消 Pin", "让机器人在自己加入的群里 Pin 或取消 Pin 消息，普通群需私聊确认"],
-    "lark.reception": ["global", "签名建群链接", "在账号页生成自己的链接，让拿到链接的人发起建群，由自己当群主"],
-    "lark.rename": ["global", "修改群名", "让机器人修改自己加入的群的名称，普通群需私聊确认"],
+    "lark.recall": ["global", "撤回机器人消息", "在自己也在的会话里，用消息快捷操作撤回主机器人发的消息。只有主人能给。"],
+    "lark.pin": ["global", "Pin 和取消 Pin", "让机器人在自己也在的群里 Pin 或取消 Pin 消息，普通群要先私聊确认。只有主人能给。"],
+    "lark.reception": ["global", "签名建群链接", "在账号页生成自己的链接，拿到链接的人可以发起建群，群主是他自己。只有主人能给。"],
+    "lark.rename": ["global", "修改群名", "让机器人改自己也在的群的名字，普通群要先私聊确认。只有主人能给。"],
   },
   modelTasks: () => [
     { id: "guest", label: "访客提问", lane: "P0", onNoJudge: "run" },

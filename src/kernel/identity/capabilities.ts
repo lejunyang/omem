@@ -2,55 +2,66 @@ import type { CapabilityDefinition } from "../modules/manifest.ts";
 import { modules, onModuleSync } from "../modules/sync.ts";
 import type { App } from "../../core/app.ts";
 import { all, one } from "../../core/db.ts";
-import { listRoles } from "./permissions.ts";
+import { GLOBAL_PERMS, listRoles, SPACE_PERMS } from "./permissions.ts";
 import { consultationSpaces } from "./consultation.ts";
 import type { MemberAssist } from "../../core/config.ts";
 
 import { sectionNames, sections, type Section } from "./settings-sections.ts";
 
 type SettingsCapability = `settings.${Section}.${"view" | "edit"}`;
+/** What each settings area holds, in the words of the settings page. */
+const sectionContents: Record<Section, string> = {
+  knowledge: "材料采集与入库、Wiki、记忆、检索和归档", assistant: "通知与打扰、代你回复、推进工作、自检与复盘、定时任务",
+  ai: "后端与模型、并发、AI 规则、外部搜索和插件", channels: "飞书等渠道、设备和分享", members: "成员的助手默认值和登录方式",
+  security: "审批、凭据、受保护命令和访问规则", system: "语言、预览、模块开关和数据库",
+};
 const settingsDefinitions = Object.fromEntries(sections.flatMap(section =>
   (["view", "edit"] as const).map(action => [`settings.${section}.${action}`,
-    ["global", `${action === "view" ? "查看" : "修改"}${sectionNames[section]}设置`, `${sectionNames[section]}区域的配置`]]))) as Record<SettingsCapability, ["global", string, string]>;
+    ["global", `${action === "view" ? "看" : "改"}${sectionNames[section]}设置`,
+      action === "view" ? `只能看：${sectionContents[section]}。` : `能改：${sectionContents[section]}。标着只有主人能改的项除外${section === "security" || section === "system" ? "；这一项只有主人能给" : ""}。`]]))) as Record<SettingsCapability, ["global", string, string]>;
 
+/**
+ * Name and explanation of every capability: the only copy, shown in the role editor and a member's 能做什么 and
+ * quoted by refusals. The name says what it does by itself; the explanation (a tooltip) says where it stops.
+ */
 const coreDefinitions = {
   ...settingsDefinitions,
-  "settings.members.view": ["global", "查看成员设置", "查看成员配置和登录方式；不开放成员名单、邀请和权限管理"],
-  "settings.members.edit": ["global", "修改成员设置", "修改可委派的成员配置；不能借此管理成员、修改登录方式或主人专属设置"],
-  "sources.digest": ["space", "整理已有材料", "在获准的空间内整理已经采集的材料，不含导入和修改其他空间；还要这个空间的看材料和空间角色里的写记忆和事项，分级另要改材料", { denyOnMirror: true }],
-  "schedules.run": ["global", "立即执行实例定时任务", "手动触发实例的定时任务；不同于运行自己的任务", { explicitOnly: true }],
-  "work.view": ["space", "看工作线", "看本人的工作线、变化和下一步"],
-  "items.view": ["space", "看事项", "看共享空间里其他人的事项和进展"],
-  "items.operate": ["space", "更新进展", "更新自己事项的状态和进展", { denyOnMirror: true }],
-  "items.edit": ["space", "改事项", "新建事项，编辑自己的事项内容、材料、业务对象和上级事项", { denyOnMirror: true }],
-  "sources.view": ["space", "看材料", "阅读有权访问的文档和其他材料"],
-  "sources.edit": ["space", "改材料", "导入、标注、调整单份材料的关注程度及编辑可读材料", { denyOnMirror: true }],
-  "search.use": ["space", "检索", "在可读空间里搜索"],
-  "wiki.view": ["space", "看知识页", "阅读空间的知识页"],
-  "memories.view": ["space", "看记忆", "查看空间的记忆"],
-  "requirements.view": ["space", "看需求", "阅读需求和测试结果"],
-  "designs.view": ["space", "看方案", "阅读方案和决定"],
-  "rules.view": ["global", "看规则", "查看全局规则和可读空间的规则"],
-  "rules.edit": ["global", "改规则", "新建、编辑和删除规则"],
-  "flows.view": ["space", "看流程", "查看流程定义、实例和看板"],
-  "flows.operate": ["space", "推进流程", "推进自己的流程实例", { denyOnMirror: true }],
-  "runs.view": ["space", "看运行", "阅读可见范围内的运行记录"],
-  "runs.operate": ["space", "操作运行", "停止或重试获准操作的运行，删除相应运行的产物"],
-  "code.work.view": ["space", "看编码", "查看编码交办、各轮和修改项"],
-  "code.review.view": ["space", "看评审", "查看评审问题和代码差异"],
-  "conversations.view": ["global", "看自己的对话", "查看自己的对话记录"],
-  "agents.view": ["global", "查看技能与助手档案", "列出和读取技能，查看 Agent 档案和 AI 后端选项"],
-  "profiles.proposals.decide": ["global", "决定档案改动提议", "收到复盘提的提示词和设置改动及到期提醒，在提议详情里看这一条的前后差异、提议人和理由，采纳或不采纳；档案的其他正文和学习历史仍只给本人；默认仅本人，其他成员须单独授权", { explicitOnly: true }],
-  "ask.send": ["global", "提问", "在自己的对话里向助手提问"],
-  "notifications.view": ["global", "看通知", "阅读发给自己的通知"],
-  "metrics.view": ["space", "看指标", "查看项目或业务指标和变化；不是助手运行次数和 Token 统计"],
-  "remote.view": ["global", "看远程会话", "看授权给他的远程会话"],
-  "remote.operate": ["global", "操作远程会话", "操作授权给他的远程会话"],
-  "remote.devices": ["global", "使用插件设备", "在远程页从向成员开放的设备池里选设备、操作和归还。不能连接服务机上的手机或手填 ADB 地址"],
-  "remote.browser": ["global", "用自己的远程浏览器", "在远程页开自己的浏览器、保存自己的登录配置；不能连桌面，也访问不了运行 omem 的机器上的地址"],
-  "settings.members": ["global", "管理成员权限", "查看成员名单和邀请，管理普通成员及自己有权分配的能力；创建角色和修改登录身份仍限主人"],
-  "listen.own":["global", "观察自己的群", "建自己的关注：看自己采集的群和机器人也在的群，按他自己的身份和本人给的 AI 账号来源分诊和处理，回复只出草稿给他确认"],
-  "skills.own": ["global", "建自己的技能", "建只进他自己运行的个人技能（说明文字和参考资料，不带脚本），可以提给团队；别的成员看不到，本人看得到"],
+  "settings.members.view": ["global", "看成员设置", "只能看成员的助手默认值和登录方式，看不到成员名单。"],
+  "settings.members.edit": ["global", "改成员设置", "改主人放开的成员设置。不能管理成员，也不能改登录方式；这一项只有主人能给。"],
+  "sources.digest": ["space", "整理已有材料", "让助手整理这个空间里已经采进来的材料。还要有这个空间的“看材料”和“写记忆、事项和方案”，要改材料级别再加“改材料”。", { denyOnMirror: true }],
+  "schedules.run": ["global", "手动触发定时任务", "立即执行一次实例的定时任务，不能改时间和参数。", { explicitOnly: true }],
+  "work.view": ["space", "看工作线", "看主人放在这个空间里的工作线、变化和下一步。自己的线一直能看。"],
+  "items.view": ["space", "看别人的事项", "看空间里别人的事项和进展。自己的事项一直能看。"],
+  "items.operate": ["space", "更新事项进展", "改自己事项的状态和进展。", { denyOnMirror: true }],
+  "items.edit": ["space", "改事项", "新建事项，改自己事项的内容、材料、业务对象和上级事项。", { denyOnMirror: true }],
+  "sources.view": ["space", "看材料", "看空间里的文档、聊天记录、代码等材料原文。"],
+  "sources.edit": ["space", "改材料", "导入材料、加标注，改单份材料的关注程度和可编辑的内容。", { denyOnMirror: true }],
+  "search.use": ["space", "检索", "在能读的空间里搜索。"],
+  "wiki.view": ["space", "看知识页", "看空间的 Wiki 页面。"],
+  "memories.view": ["space", "看记忆", "看空间里记下来的事实、偏好和决定。"],
+  "requirements.view": ["space", "看需求", "看需求和测试结果。"],
+  "designs.view": ["space", "看方案", "看方案和已经定下的决定。"],
+  "rules.view": ["global", "看所有规则", "看全局规则和能读的空间的规则。"],
+  "rules.edit": ["global", "改所有规则", "新建、编辑和删除规则，不限某个空间。只想让人改一个空间的规则，用“改空间规则”。"],
+  "flows.view": ["space", "看流程", "看流程定义、进行中的流程和看板。"],
+  "flows.operate": ["space", "推进流程", "推进自己事项上的流程。", { denyOnMirror: true }],
+  "runs.view": ["space", "看别人的运行", "看空间里别人发起的运行记录，只能看。自己的运行一直能看。"],
+  "runs.operate": ["space", "操作自己的运行", "停止、重试自己发起的运行，删除它的产物。要操作别人的，用“管所有人的运行”。"],
+  "code.work.view": ["space", "看编码", "看编码交办、每一轮的过程和修改项。"],
+  "code.review.view": ["space", "看评审", "看评审提的问题和代码差异。"],
+  "conversations.view": ["global", "看自己的对话", "看自己和助手的对话记录，看不到别人的。"],
+  "agents.view": ["global", "看技能与助手档案", "看已发布的技能、Agent 档案和可选的 AI 后端。改要用“管理助手”。"],
+  "profiles.proposals.decide": ["global", "决定档案改动提议", "复盘提出改 Agent 档案的提示词或设置时收到通知，看改动前后，决定采不采纳。看不到档案的其他正文和学习历史；只有主人能给。", { explicitOnly: true }],
+  "ask.send": ["global", "提问", "在自己的对话里向助手提问。"],
+  "notifications.view": ["global", "看自己的通知", "看发给自己的通知。"],
+  "metrics.view": ["space", "看工作指标", "看空间里项目或业务的指标和变化，不是助手的运行次数和 Token。"],
+  "remote.view": ["global", "看远程会话", "看别人授权给他的远程会话。"],
+  "remote.operate": ["global", "操作远程会话", "操作别人授权给他的远程会话。"],
+  "remote.devices": ["global", "使用插件设备", "从向成员开放的设备池里选设备，操作和归还。不能连服务机上的手机，也不能手填 ADB 地址。"],
+  "remote.browser": ["global", "用自己的远程浏览器", "在远程页开自己的浏览器，保存自己的登录。不能连桌面，也打不开运行 omem 的机器上的地址。"],
+  "settings.members": ["global", "管理成员", "看成员名单，邀请和停用普通成员，给他们分配自己也有的权限。建角色、改登录身份只有主人能做。"],
+  "listen.own": ["global", "观察自己的群", "建自己的关注：看自己采集的群和机器人也在的群，按他自己的身份分诊和处理，回复只出草稿给他确认。"],
+  "skills.own": ["global", "建自己的技能", "建只有自己的助手会用的技能（说明文字和参考资料，不带脚本），可以提给团队。别的成员看不到，主人看得到。"],
 } as const;
 /** Modules augment this interface with their declared capability keys. */
 export interface ModuleCapabilities {}
@@ -79,7 +90,6 @@ const coreLegacy: Record<string, Capability[]> = {
   "settings.manage": ["settings.ai.view", "settings.ai.edit", "settings.channels.view", "settings.channels.edit",
     "settings.knowledge.view", "settings.knowledge.edit", "settings.system.view", "settings.system.edit"],
   "code.delegate": ["code.work.view", "code.review.view"],
-  "runs.read": ["runs.view"],
   "runs.read.all": ["runs.view", "runs.operate"],
   "desktop.control": ["settings.channels.view"],
   "users.manage": ["settings.members"],
@@ -151,6 +161,17 @@ function assistOverrides(app: App, userId: string, role: string): Override[] {
   });
 }
 
+/**
+ * What a role gives without its box being ticked: `everyone` is what any member has whatever the role lists,
+ * `includedIn` the permissions that bring the capability along. Asked of `presetGrants` itself, so the role
+ * editor's locked boxes always agree with what the role really gives.
+ */
+function impliedBy(key: Capability) {
+  const gives = (perms: string[]) => presetGrants("", perms, key) || (key === "settings.members.view" && presetGrants("", perms, "settings.members"));
+  const everyone = !assistKey(key) && gives([]);
+  return { everyone, includedIn: everyone ? [] : [...new Set([...Object.keys(GLOBAL_PERMS), ...Object.keys(SPACE_PERMS), "settings.members"])].filter(p => p !== key && gives([p])) };
+}
+
 export function capabilityCatalog(app: App) {
   const presets = listRoles(app, "global");
   const assist = app.config.members.assist.defaults;
@@ -161,7 +182,7 @@ export function capabilityCatalog(app: App) {
     const granted = sw ? presets.filter(r => r.id === "owner" || (assist[sw] && assistDefaultFor(r.id, "person"))) : presets.filter(r =>
       presetGrants(r.id, r.permissions, key) || (key === "settings.members.view" && presetGrants(r.id, r.permissions, "settings.members")));
     return { key, scope, name, description, assignment: sw ? "member-assist" as const : "role" as const,
-      explicitOnly: policy?.explicitOnly === true, area: key.slice(0, split), action: key === "settings.members" ? "manage" : key.slice(split + 1), presets: granted.map(r => r.id) };
+      explicitOnly: policy?.explicitOnly === true, ...impliedBy(key), area: key.slice(0, split), action: key === "settings.members" ? "manage" : key.slice(split + 1), presets: granted.map(r => r.id) };
   });
 }
 export type Override = { capability: Capability; scope_kind: "global" | "space"; scope_id: string; effect: "allow" | "deny" };
