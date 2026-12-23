@@ -99,6 +99,7 @@ const embedders = new Map<string, import("../types.ts").EmbedderProvider>();
 const rerankers = new Map<string, import("../types.ts").Reranker>();
 const activeSearch = new Map<number, AbortController>();
 const parsers = new Map<string, import("../types.ts").SourceParser>();
+const materials = new Map<string, import("../types.ts").MaterialFilter>();
 const kinds = new Map<string, import("../types.ts").WikiPageKind>();
 const reviews = new Map<string, import("../types.ts").ReviewProvider>();
 const tierLists = new Map<string, import("../types.ts").RequestTiers>();
@@ -111,7 +112,7 @@ async function main() {
   const dir = process.env.OMEM_PLUGIN_DIR!;
   const file = process.env.OMEM_PLUGIN_SERVER!;
   const plugin = process.env.OMEM_PLUGIN_ID!;
-  const declared: { telemetry: unknown[]; gates: unknown[]; runners: unknown[]; signals: unknown[]; notifiers: unknown[]; parsers: unknown[]; kinds: unknown[]; items: unknown[]; devices: unknown[]; retrievers: unknown[]; rerankers: unknown[]; embedders: unknown[]; reviews: unknown[]; tiers: unknown[]; subscriptions: unknown[]; tools: unknown[]; platforms: unknown[]; objects: unknown[]; hooks: unknown[] } = { telemetry: [], gates: [], runners: [], signals: [], notifiers: [], parsers: [], kinds: [], items: [], devices: [], retrievers: [], rerankers: [], embedders: [], reviews: [], tiers: [], subscriptions: [], tools: [], platforms: [], objects: [], hooks: [] };
+  const declared: { telemetry: unknown[]; gates: unknown[]; runners: unknown[]; signals: unknown[]; notifiers: unknown[]; parsers: unknown[]; materials: unknown[]; kinds: unknown[]; items: unknown[]; devices: unknown[]; retrievers: unknown[]; rerankers: unknown[]; embedders: unknown[]; reviews: unknown[]; tiers: unknown[]; subscriptions: unknown[]; tools: unknown[]; platforms: unknown[]; objects: unknown[]; hooks: unknown[] } = { telemetry: [], gates: [], runners: [], signals: [], notifiers: [], parsers: [], materials: [], kinds: [], items: [], devices: [], retrievers: [], rerankers: [], embedders: [], reviews: [], tiers: [], subscriptions: [], tools: [], platforms: [], objects: [], hooks: [] };
   const platforms = JSON.parse(process.env.OMEM_PLATFORMS ?? "[]") as PluginPlatform[];
   const api: PluginApi = {
     id: plugin,
@@ -141,6 +142,12 @@ async function main() {
       if (typeof def.parse !== "function") throw new Error("解析器缺少 parse 方法");
       parsers.set(def.id, def);
       declared.parsers.push({ id: def.id, label: def.label, match: def.match });
+    },
+    materialFilter(def) {
+      if (typeof def.check !== "function") throw new Error("材料处理缺少 check");
+      materials.set(def.id, def);
+      const { check, ...meta } = def;
+      declared.materials.push(meta);
     },
     wikiPageKind(def) {
       const { check, ...meta } = def;
@@ -248,7 +255,7 @@ process.on("message", async (m: Msg) => {
   }
   try {
     let value: unknown;
-    const search = ["retriever", "reranker", "notifier", "embedder", "flowSignal", "stageRunner", "stageGate", "telemetry", "device"].includes(m.t) ? new AbortController() : null;
+    const search = ["retriever", "reranker", "notifier", "embedder", "flowSignal", "stageRunner", "stageGate", "telemetry", "device", "material"].includes(m.t) ? new AbortController() : null;
     if (search) activeSearch.set(m.id!, search);
     if (m.t === "telemetry") {
       const store = (op: string) => (...args: unknown[]) => rpc(`store.${op}`, { args, call: m.id });
@@ -257,7 +264,8 @@ process.on("message", async (m: Msg) => {
       try { await telemetry.get(m.name)!.handle({ signal: search!.signal, settings: m.settings,
         store: { get: store("get"), put: store("put"), delete: store("delete") } }, m.events); }
       finally { telemetryActive.delete(m.name); }
-    } else if (m.t === "stageGate") value = await gates.get(m.name)!.review(m.arg, search!.signal);
+    } else if (m.t === "material") value = await materials.get(m.name)!.check({ signal: search!.signal, settings: m.settings }, m.batch);
+    else if (m.t === "stageGate") value = await gates.get(m.name)!.review(m.arg, search!.signal);
     else if (m.t === "stageRunner") {
       const def = runners.get(m.name)!;
       if (m.method === "start") value = await def.start(m.arg, search!.signal);

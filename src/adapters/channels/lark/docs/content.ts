@@ -41,6 +41,8 @@ export type LarkDocMeta = {
   perReader?: boolean;
   /** Who that person said it is for (context/sources/intake/capture-scope.ts). */
   captureScope?: CaptureScope;
+  /** `plugin`: not said by them (context/sources/filter/intake.ts). */
+  scopeBy?: string;
   /** When omem last read it, when its content last changed here, Feishu's last edit, the last update check. */
   fetchedAt?: string;
   changedAt?: string;

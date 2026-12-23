@@ -1,3 +1,4 @@
+import { asSaidTo } from "./covered.ts";
 import { moduleEnabled } from "../../../../kernel/modules/switch.ts";
 import { extensions } from "../../../../kernel/modules/extension-points.ts";
 import { decideScene, describeScene, noJudgeAction } from "../../../../kernel/asks/decision-log.ts";
@@ -370,11 +371,11 @@ export async function seedContext(app: App, c: ListenContext) {
   let routed = 0;
   for (const chatId of c.chats) {
     const name = groupName(app, chatId);
-    const rows = all<{ message_id: string; sender_id: string | null; sender_name: string; sender_kind: string; content: string; create_ms: number; thread_id: string | null }>(
+    const rows = asSaidTo(app, hostAccount(app).userId, all<{ message_id: string; sender_id: string | null; sender_name: string; sender_kind: string; content: string; create_ms: number; thread_id: string | null }>(
       app.db,
       "select message_id, sender_id, sender_name, sender_kind, content, create_ms, thread_id from lark_messages where chat_id = ? and create_ms >= ? and create_ms < ? and sender_kind != 'system' order by create_ms desc limit 200",
       chatId, from, since,
-    ).reverse();
+    )).reverse();
     const recent = c.knobs.backlog === "off" ? [] : rows.filter((r) => r.create_ms >= backlogFrom && r.sender_kind !== "app");
     const recentIds = new Set(recent.map((r) => r.message_id));
     const rest = rows.filter((r) => !recentIds.has(r.message_id));

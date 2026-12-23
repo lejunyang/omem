@@ -1,6 +1,9 @@
 import { scheduleIngest } from "../../../kernel/agent/jobs.ts";
 import type { App } from "../../../core/app.ts";
-import { appendToSource, sourceText } from "../../../context/sources/store.ts";
+import { materialIntake } from "../../../kernel/identity/capture/arriving.ts";
+import { findSourceByUri, sourceText } from "../../../context/sources/store.ts";
+import { LeftOut } from "../../../kernel/identity/capture/rules.ts";
+import { MaterialHeld } from "../../../kernel/identity/capture/screen.ts";
 import { identitiesOf } from "../../../core/users.ts";
 import type { ChannelInstance, ChatAddress } from "../../../kernel/channels/contract.ts";
 import { receiveMessage, registerChannel, sendTo } from "../../../kernel/channels/registry.ts";
@@ -79,18 +82,15 @@ export async function startOneBot(app: App) {
     if (e.message_type === "group" && e.group_id) {
       const spaceId = cfg.groupSpaces[String(e.group_id)] ?? cfg.defaultSpace;
       const at = new Date((e.time ?? Date.now() / 1000) * 1000).toISOString().slice(0, 16).replace("T", " ");
-      const r = appendToSource(app, {
-        spaceId,
-        kind: "chat",
-        uri: `onebot:group:${e.group_id}`,
-        title: `${cfg.name} 群 ${e.group_id}`,
-        lines: [`[${at}] ${e.sender?.card || e.sender?.nickname || e.user_id}: ${text.replace(/\n/g, " ⏎ ")}`],
-      });
-      scheduleIngest(app, spaceId, [r.id], "", { origin: `${cfg.name} 群新消息` });
+      const uri = `onebot:group:${e.group_id}`;
+      // Left out by a plugin, or one that has to look does not answer: the message is not here to read again, so it is not kept.
+      const r = await materialIntake().bringLine(app, { spaceId, uri, title: `${cfg.name} 群 ${e.group_id}` }, { id: String(e.message_id ?? e.time ?? Date.now()), sender: String(e.sender?.card || e.sender?.nickname || e.user_id), at, text })
+        .catch((x) => { if (x instanceof LeftOut || x instanceof MaterialHeld) return null; throw x; });
+      if (r) scheduleIngest(app, spaceId, [r.id], "", { origin: `${cfg.name} 群新消息` });
       const mentionsBot = Array.isArray(e.message) && e.message.some((s) => s.type === "at" && String(s.data.qq) === String(e.self_id));
       if (mentionsBot) {
-        const lines = sourceText(app, r.id).split("\n").filter(Boolean);
-        lines.pop();
+        const lines = sourceText(app, r?.id ?? findSourceByUri(app, spaceId, uri)?.id ?? "").split("\n").filter(Boolean);
+        if (r) lines.pop();
         await receiveMessage(app, inst, {
           address: { channel: "onebot", chatId: `group:${e.group_id}`, kind: "group" },
           senderId: String(e.user_id), addressed: true, allowEmptyText: true,

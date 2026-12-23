@@ -170,7 +170,7 @@ describe("source archiving", () => {
     expect(listRuns(app, { kind: "archive" })).toHaveLength(1);
   });
 
-  it("previews historical rules and refuses stale, pinned or conflicting moves without losing data", () => {
+  it("previews historical rules and refuses stale, pinned or conflicting moves without losing data", async () => {
     const app = setup();
     const a = upsertSource(app, { ...material, archive: false });
     run(app.db, "delete from source_routes where source_id=?", a.id);
@@ -178,13 +178,13 @@ describe("source archiving", () => {
     const rows = previewArchive(app, "personal");
     expect(rows[0]).toMatchObject({ id: a.id, target: "project-a", ruleId: r.id });
     upsertSource(app, { ...material, archive: false, text: "更新正文" });
-    expect(applyArchivePreview(app, "personal", [{ id: a.id, hash: rows[0].hash, ruleId: r.id, ruleVersion: rows[0].ruleVersion!, target: rows[0].target }])[0].ok).toBe(false);
+    expect((await applyArchivePreview(app, "personal", [{ id: a.id, hash: rows[0].hash, ruleId: r.id, ruleVersion: rows[0].ruleVersion!, target: rows[0].target }]))[0].ok).toBe(false);
     const fresh = previewArchive(app, "personal")[0];
     saveArchiveRule(app, { ...rule, target: "project-b" }, r.id);
-    expect(applyArchivePreview(app, "personal", [{ id: a.id, hash: fresh.hash, ruleId: r.id, ruleVersion: fresh.ruleVersion!, target: fresh.target }])[0].ok).toBe(false);
+    expect((await applyArchivePreview(app, "personal", [{ id: a.id, hash: fresh.hash, ruleId: r.id, ruleVersion: fresh.ruleVersion!, target: fresh.target }]))[0].ok).toBe(false);
     saveArchiveRule(app, rule, r.id);
     upsertSource(app, { ...material, archive: false, spaceId: "project-a" });
-    expect(applyArchivePreview(app, "personal", [{ id: a.id, hash: fresh.hash, ruleId: r.id, ruleVersion: fresh.ruleVersion!, target: fresh.target }])[0].ok).toBe(false);
+    expect((await applyArchivePreview(app, "personal", [{ id: a.id, hash: fresh.hash, ruleId: r.id, ruleVersion: fresh.ruleVersion!, target: fresh.target }]))[0].ok).toBe(false);
     expect(getSource(app, a.id).spaceId).toBe("personal");
     expect(sourceText(app, a.id)).toBe("更新正文");
     moveSource(app, a.id, "project-b", "本人手动归属");

@@ -5,7 +5,10 @@ import { refused } from "../../../../kernel/identity/capture/rules.ts";
 import { chatBinding } from "../../../../kernel/identity/capture-space.ts";
 import { hostAccount } from "../../../../kernel/identity/space-jobs.ts";
 import { chatCapture, knownChat, wantsIngest, type ChatCapture } from "../personal/chats.ts";
-import type { LarkMessage } from "../messages/lark-messages.ts";
+import { messageText, type LarkMessage, type persistChatMessages } from "../messages/lark-messages.ts";
+import { HEARD, noteChecks } from "../../../../kernel/identity/capture/checks.ts";
+import { hear, labelsNow } from "../personal/screen.ts";
+import { MaterialHeld } from "../../../../kernel/identity/capture/screen.ts";
 import type { Inbound } from "./messages.ts";
 
 type Asked = Pick<Inbound, "chatId" | "senderId" | "mentions" | "topicId" | "parentId" | "rootId">;
@@ -27,24 +30,51 @@ export const heardMessage = (m: Inbound): LarkMessage => ({
   content: m.text.replace(/@_user_\d+/g, (key) => (m.mentionNames?.[key] ? `@${m.mentionNames[key].name}` : key)),
   raw_content: m.raw, create_time: m.createTime, thread_id: m.topicId, parent_id: m.parentId, root_id: m.rootId,
   sender: { id: m.senderId, name: m.senderName, sender_type: m.fromApp ? "app" : "user" }, mentions: m.mentions.map((id) => ({ id })),
+  ...(m.screened?.covered ? { covered: true as const } : {}),
 });
+
+/** What goes with storing it, for persistChatMessages. */
+type Storing = Pick<Parameters<typeof persistChatMessages>[1], "scope" | "scopeBy" | "keeps" | "labels" | "quotes">;
+const boundTo = (app: App, chatId: string) => { const bound = chatBinding(app, "lark", chatId); return bound && findSpace(app, bound)?.kind !== "personal" ? bound : undefined; };
+
+/**
+ * The message as the plugins turned on for this chat leave it (personal/screen.ts), looked at before it parts into the
+ * record, rules and “有人找你”. Null: one left it out, or has to look and does not answer. Then none of them gets it
+ * now; it is on record by its id and read again once the plugin is back (hooks/materials.ts).
+ */
+export async function heardIn(app: App, m: Inbound, owner: string | undefined, name: string): Promise<Inbound | null> {
+  const bound = boundTo(app, m.chatId), { userId } = hostAccount(app);
+  const does = bound ? null : chatCapture(app, userId)(knownChat(app, m.chatId, name));
+  const said = heardMessage(m);
+  const heard = await hear(app, { userId: bound ? null : userId, chatId: m.chatId, name, does, space: () => bound ?? does!.place().spaceId, messages: [said] }).catch((e) => {
+    if (!(e instanceof MaterialHeld)) throw e;
+    // Nobody hands it to the bot again: read by its id once the plugin is back (context/sources/filter/redo.ts).
+    noteChecks(app, { userId: bound ? null : userId, channel: "lark", kind: HEARD, target: m.chatId, messageId: m.messageId, name }, [{ moment: "collect", by: e.filter, label: e.label, result: "held", space: bound ?? does!.place().spaceId }]);
+    return null;
+  });
+  const [kept] = heard?.messages ?? [];
+  if (!heard || !kept) return null;
+  return { ...m, ...(kept.covered ? { text: messageText(kept), raw: undefined } : {}), screened: { covered: !!kept.covered, store: heard.policy(kept, "ingest") === "store", scope: heard.scope, ...heard.store } };
+}
 
 /**
  * What the bot keeps of a message in a group it is in: what the owner's capture does with that chat and message
  * (personal/chats.ts), one message being the batch. Rules, 关注 and answers get the event whatever comes out.
  * A group bound to a team space is the team's own material: kept and read whole. `capture`: what goes with storing it.
  */
-export function keptOf(app: App, m: Inbound, owner: string | undefined, name: string): { store: boolean; ingest: boolean; capture?: ChatCapture } {
-  const bound = chatBinding(app, "lark", m.chatId);
-  if (bound && findSpace(app, bound)?.kind !== "personal") return { store: true, ingest: true };
-  const capture = chatCapture(app, hostAccount(app).userId)(knownChat(app, m.chatId, name));
+export function keptOf(app: App, m: Inbound, owner: string | undefined, name: string): { store: boolean; ingest: boolean; capture?: ChatCapture; storing: Storing } {
+  const bound = boundTo(app, m.chatId), { scope, store: only } = m.screened ?? { scope: null, store: false };
+  const seen = m.screened ? { labels: m.screened.labels, quotes: m.screened.quotes } : labelsNow(app, { userId: bound ? null : hostAccount(app).userId, chatId: m.chatId, name, messages: [heardMessage(m)] });
+  if (bound) return { store: true, ingest: !only, storing: seen };
+  const his = chatCapture(app, hostAccount(app).userId)(knownChat(app, m.chatId, name)), capture = { ...his, ...(scope ? his.lean(scope) : {}) };
+  const storing = { ...seen, scope: capture.said, scopeBy: capture.scopeBy, keeps: capture.keeps };
   const d = capture.of(heardMessage(m));
   const asked = !!owner && m.mentions.includes(owner);
   if (d.value === "skip") {
     // As the owner's capture searches them out (captureMentions): an @ of the owner, unless he said not to keep it.
     const keep = asked && !refused(d);
     if (!keep) capture.note(capture.policy.value === "skip" ? undefined : heardMessage(m));
-    return { store: keep, ingest: keep, capture };
+    return { store: keep, ingest: keep && !only, capture, storing };
   }
-  return { store: true, ingest: wantsIngest(d.value, asked || (!!owner && (m.senderId === owner || ownerInTopic(app, m, owner)))), capture };
+  return { store: true, ingest: !only && wantsIngest(d.value, asked || (!!owner && (m.senderId === owner || ownerInTopic(app, m, owner)))), capture, storing };
 }

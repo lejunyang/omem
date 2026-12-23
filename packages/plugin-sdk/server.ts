@@ -3,6 +3,8 @@ export type { CloudIdentity } from "./cloud-identity.ts";
 export type * from "./otlp.ts";
 export type { TelemetryEventV1, TelemetryLevel, TelemetryType, TelemetryPattern, TelemetryContent, TelemetryContext, TelemetrySubscription } from "./telemetry.ts";
 import type { TelemetrySubscription } from "./telemetry.ts";
+export type * from "./material.ts";
+import type { MaterialFilter } from "./material.ts";
 import type { ZodType } from "zod";
 export type { CommandDescription, CommandJudgeCall, CommandOutcomeCall, CommandOutcomeVerdict, CommandVerdict, CredentialApi, CredentialCommand, CredentialContext, CredentialDef, CredentialDownload, CredentialOutcome, CredentialPrompt, CredentialShow, CredentialStep } from "./credential.ts";
 import type { PluginConnection, PluginPerson } from "./objects.ts";
@@ -230,6 +232,7 @@ export type ProcessApi = {
   reranker(def: Reranker): void;
   embedder(def: EmbedderProvider): void;
   sourceParser(def: SourceParser): void;
+  materialFilter(def: MaterialFilter): void;
   wikiPageKind(def: WikiPageKind): void;
   subscribe(def: Subscription): void;
   reviewProvider(def: ReviewProvider): void;

@@ -6,9 +6,11 @@ import { vectorIndex } from "../search/vectors/vectors.ts";
 import { fileParsers } from "../../kernel/modules/plugins/catalog/formats.ts";
 import type { ParserInput } from "../../kernel/modules/plugins/types.ts";
 import type { ImportReport } from "./import.ts";
+import { materialIntake } from "../../kernel/identity/capture/arriving.ts";
+import type { UpsertInput } from "./store.ts";
 
 export type ImportJob = { user: string } & ({ kind: "sync"; spaceId: string } | { kind: "directory"; spaceId: string; dir: string });
-export type ImportMessage = { parse: { key: string; input: ParserInput } } | { event: AppEvent } | { progress: { done: number; total: number } } | { result: ImportReport } | { error: string };
+export type ImportMessage = { parse: { key: string; input: ParserInput } } | { bring: UpsertInput } | { event: AppEvent } | { progress: { done: number; total: number } } | { result: ImportReport } | { error: string };
 type Queue = { tail: Promise<unknown>; closed: boolean; cancel?: () => void };
 const queues = new WeakMap<App, Queue>();
 
@@ -66,10 +68,12 @@ function execute(app: App, queue: Queue, job: ImportJob, progress?: (done: numbe
     child.on("error", () => void finish(new Error("目录导入进程无法启动")));
     child.on("exit", () => void finish(new Error("目录导入进程提前退出；已保存的文件保留，可重试同步")));
     child.on("message", (m: ImportMessage) => {
-      if ("parse" in m) {
-        const reply = (parsed: unknown) => {
-          if (!finished) child.send({ parsed }, (error) => { if (error) void finish(error); });
-        };
+      const reply = (parsed: unknown) => {
+        if (!finished) child.send({ parsed }, (error) => { if (error) void finish(error); });
+      };
+      // Plugins run here (sources/filter/intake.ts); the process waits, with no write of its own open.
+      if ("bring" in m) void materialIntake().bringIn(app, m.bring, { userId: job.user }).then(result => reply({ result }), error => reply({ error: String(error.message) }));
+      else if ("parse" in m) {
         void parsers.parse(m.parse.key, m.parse.input).then(result => reply({ result }), error => reply({ error: String(error.message) }));
       } else if ("event" in m) events.push(m.event);
       else if ("progress" in m) {

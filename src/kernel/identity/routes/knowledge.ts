@@ -41,6 +41,13 @@ export const knowledgeRoutes: Record<string, RouteRule> = {
   // Their own, or as a manager of the space: the handler checks (context/erasure/access.ts).
   "DELETE /api/sources/:id": cap("sources.edit", "src:p.id"),
   // Deleting on purpose and “别再收”: whoever asks, for what is theirs to delete (context/erasure/).
+  // Plugins that look at material (context/sources/filter/): who may turn one on is in settings-sections.ts; looking again is judged by the space.
+  "GET /api/materials/filters": SETTINGS,
+  "GET /api/my/material-filters": "self",
+  "PUT /api/my/material-filters/:key": "self",
+  "GET /api/my/material-checks": "self",
+  "POST /api/materials/redo": "self",
+  "GET /api/materials/redo": "self",
   "POST /api/erasures/preview": "self",
   "POST /api/erasures": "self",
   "GET /api/erasures": "self",

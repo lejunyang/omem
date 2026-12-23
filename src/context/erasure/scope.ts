@@ -116,6 +116,13 @@ export function resolveScope(app: App, userId: string, scope: Scope): Resolved {
   }
   // What was sent with a message goes with it.
   for (const [source, at] of out.messages) whole(erasureOf(uriOf(app, source))?.sentWith(app, source, [...at.values()]) ?? []);
+  // The processed copy a team has of it (sources/filter/share.ts) is made from it, line by line: it goes with it.
+  for (const [source, at] of [...out.targets]) for (const c of all<{ id: string }>(app.db, "select r.source_id id from source_routes r join sources c on c.id = r.source_id where r.copy_of = ? and c.deleted_at is null", source)) {
+    if (out.targets.has(c.id)) continue;
+    out.targets.set(c.id, at && new Set(at));
+    const said = out.messages.get(source);
+    if (said) out.messages.set(c.id, new Map(said));
+  }
   for (const s of [...out.targets.keys()]) {
     const right = eraseRight(app, userId, s);
     if (right === "manage") out.managed = true;

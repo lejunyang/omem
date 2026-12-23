@@ -1,14 +1,16 @@
 import { can, isOwner, requirePerm } from "../../../kernel/identity/permissions.ts";
+import { filedAs, fileSource } from "../filter/share.ts";
 import { contextActive } from "../../../kernel/modules/context-state.ts";
 import { runReadScope, runSpaceLimit } from "../../../kernel/identity/run-subjects.ts";
 import { requireSpaceJob, spaceJobUser } from "../../../kernel/identity/space-jobs.ts";
+import { MaterialHeld } from "../../../kernel/identity/capture/screen.ts";
 import { sourceReadable, sourceVisible } from "../../../kernel/identity/visibility.ts";
 import { outcomeLine, outcomeStats } from "../../../kernel/asks/notify-outcome.ts";
 import { evaluateDecisionPlan } from "../../../kernel/asks/decision-plan.ts";
 import { effectiveDecisionPlan } from "../../../kernel/asks/plans/layers.ts";
 import { ingestChatIds, ingestPlan } from "../ingest-plan.ts";
 import { nameForOthers, OWNER, scopeFor, userName } from "../../../core/users.ts";
-import { canFile, ingestJudges, queueArchive, sourceRoute, moveSource, prepareArchive } from "../intake/archive.ts";
+import { canFile, ingestJudges, queueArchive, sourceRoute, prepareArchive } from "../intake/archive.ts";
 import { memberOfSpace, shareableNote, teamSpacesFor } from "../intake/member-homing.ts";
 import { groupReadFor, peopleInGroup, planCopyRead, type CopyPlan } from "../intake/chat-copies.ts";
 import { docReadFor, planDocRead } from "../intake/doc-copies.ts";
@@ -43,7 +45,6 @@ type IngestHooks = {
 };
 
 // ------------------------------------------------------------------- ingest
-
 /**
  * Queue the understanding of new material. A request (`note` or `soon`) gets the same half minute as
  * a whole document. A capture's `origin` describes the source without hurrying it. `from`: the line to read a
@@ -495,7 +496,7 @@ export async function runArchive(ctx: RunContext) {
             run(ctx.app.db, "update source_routes set pending=0 where source_id=?", id);
             continue;
           }
-          moveSource(ctx.app, id, p.input.spaceId, p.reason, p.mode, p.ruleId);
+          await fileSource(ctx.app, id, p.input.spaceId, p.reason, p.mode, p.ruleId);
           continue;
         }
         // The same conversation was already judged to stay here.
@@ -510,7 +511,7 @@ export async function runArchive(ctx: RunContext) {
         const member = memberOfSpace(ctx.app, s.spaceId);
         candidates.push({ id, hash: s.hash, title: s.title, ...(again ? { again } : {}), ...(s.meta.captureScope === "shared" ? { shareable: true as const } : {}), ...(member ? { member: userName(ctx.app, member), stay: s.spaceId, allowed: teamSpacesFor(ctx.app, member) } : {}) });
       } catch (error) {
-        run(ctx.app.db, "update source_routes set pending=0 where source_id=?", id);
+        if (!(error instanceof MaterialHeld)) run(ctx.app.db, "update source_routes set pending=0 where source_id=?", id);
         ctx.event("status", { text: `材料 ${id} 暂未归档：${(error as Error).message}` });
       }
     }
@@ -532,16 +533,13 @@ export async function runArchive(ctx: RunContext) {
     for (const { id, hash } of candidates) {
       if (sourceRoute(ctx.app, id)?.pending) run(ctx.app.db, "update source_routes set pending=0,decision_hash=? where source_id=? and exists(select 1 from sources where id=? and hash=?)", completed ? hash : null, id, id, hash);
     }
-    const ready: string[] = [];
-    for (const id of ids) {
-      if (sourceRoute(ctx.app, id)?.ingest) {
-        run(ctx.app.db, "update source_routes set ingest=0 where source_id=?", id);
-        ready.push(id);
-      }
+    const ready: string[] = [], starts = (getRun(ctx.app, ctx.run.id).input.starts ?? {}) as Record<string, number>, from: Record<string, number> = {};
+    for (const id of ids) if (sourceRoute(ctx.app, id)?.ingest) {
+      run(ctx.app.db, "update source_routes set ingest=0 where source_id=?", id);
+      for (const read of filedAs(ctx.app, id)) { ready.push(read); if (id in starts) from[read] = starts[id]; }
     }
     // Lines a 整理 handed back unread (sources/ingest-homing.ts) are read from where it left them.
-    const from = (getRun(ctx.app, ctx.run.id).input.starts ?? {}) as Record<string, number>;
-    scheduleIngest(ctx.app, ctx.run.spaceId!, ready, "", { from: Object.fromEntries(ready.filter((id) => id in from).map((id) => [id, from[id]])) });
+    scheduleIngest(ctx.app, ctx.run.spaceId!, ready, "", { from });
   }
 }
 

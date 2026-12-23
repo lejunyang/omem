@@ -23,7 +23,7 @@ function ensureFileRefs(app: App) {
 }
 
 type FileOwner = { kind: "source" | "deleted" | "run" | "user"; id: string };
-/** What a stored file hangs on. Resolve messages in one query; several messages can refer to the same run. */
+/** What a stored file hangs on. A copy of a chat that has a message covered has none of what was sent with it. Resolve messages in one query; several messages can refer to the same run. */
 function fileOwners(app: App, name: string, names: string) {
   return all<FileOwner>(app.db, `
     with names as (${names}), refs as (
@@ -33,9 +33,11 @@ function fileOwners(app: App, name: string, names: string) {
       union select substr(key,10,instr(key,'/')-10) from kv
         where key glob 'lark_res:*' and value in (select name from names)
     ), source_ids as (
-      select target id from refs where origin in ('sources','lark_messages')
-      union select l.source_id from chats join lark_message_lines l on l.message_id=chats.id
+      select target id from refs where origin='sources' or (origin='lark_messages'
+        and not exists (select 1 from lark_message_lines c where c.message_id=refs.ref and c.source_id=refs.target and c.redactions is not null))
+      union select l.source_id from chats join lark_message_lines l on l.message_id=chats.id where l.redactions is null
       union select m.source_id from chats join lark_messages m on m.message_id=chats.id
+        where not exists (select 1 from lark_message_lines c where c.message_id=m.message_id and c.source_id=m.source_id and c.redactions is not null)
     )
     select case when s.deleted_at is null then 'source' else 'deleted' end kind,s.id from source_ids join sources s on s.id=source_ids.id
     union select 'run',target from refs where origin='run_events'

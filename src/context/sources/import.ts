@@ -19,6 +19,8 @@ import { MAX_INPUT, fileParsers, pickParser, type FileParsers } from "../../kern
 import { classify } from "./chunk.ts";
 import { sourceImporters, type SourceImportResult } from "./importers.ts";
 import type { CaptureFilter } from "../../kernel/identity/capture/rules.ts";
+import { bringIn } from "./filter/intake.ts";
+import type { Arrived, By } from "../../kernel/identity/capture/arriving.ts";
 import { deleteSource, upsertSource, type SourceKind, type UpsertInput, type UpsertResult } from "./store.ts";
 
 const SKIP_DIRS = new Set(["node_modules", ".git", "dist", "build", "out", "target", ".next", ".nuxt", ".venv", "venv", "__pycache__", ".idea", ".vscode", "coverage", ".cache", ".turbo", ".gradle", "vendor", ".omem"]);
@@ -121,7 +123,7 @@ export async function parseFileBytes(app: App, parsers: FileParsers, key: string
 
 type FileImportOptions = {
   uri?: string; mime?: string; directoryRoot?: string; signal?: AbortSignal; archive?: boolean;
-} & ({ user: string } | { parsers: FileParsers });
+} & ({ user: string; /** 仅私下 for now, without waiting for a plugin that does not answer. */ unseen?: boolean } | { parsers: FileParsers; bring?: (source: UpsertInput) => Promise<UpsertResult> });
 
 /** Like automatic ingest, an attachment captured in the background belongs to its destination space. */
 export async function importCapturedFile(app: App, spaceId: string, file: string, uri: string, archive = false) {
@@ -132,9 +134,12 @@ export async function importCapturedFile(app: App, spaceId: string, file: string
 }
 
 /** Import one file into a space. Binary documents are converted; originals are kept in files/. */
-export async function importFile(app: App, spaceId: string, file: string, options: FileImportOptions): Promise<UpsertResult | null> {
+export async function importFile(app: App, spaceId: string, file: string, options: FileImportOptions): Promise<Arrived | null> {
   const source = await prepareFileImport(app, spaceId, file, options);
-  return source && upsertSource(app, source);
+  if (!source) return null;
+  if ("user" in options) return bringIn(app, source, { userId: options.user, unseen: options.unseen });
+  // In the import process: a repository's own files as they are, a folder of material by whoever may look at it.
+  return options.bring ? options.bring(source) : upsertSource(app, source);
 }
 
 /** Convert before opening a transaction. Deferred imports check their originating
@@ -299,14 +304,14 @@ export async function importDirectory(app: App, spaceId: string, dir: string, us
   return directoryImport(app, { kind: "directory", spaceId, user, dir: resolve(dir) });
 }
 
-export async function importDirectoryLocally(app: App, spaceId: string, dir: string, parsers: FileParsers, onProgress?: (done: number, total: number) => Promise<void>): Promise<ImportReport> {
+export async function importDirectoryLocally(app: App, spaceId: string, dir: string, parsers: FileParsers, bring: (source: UpsertInput) => Promise<UpsertResult>, onProgress?: (done: number, total: number) => Promise<void>): Promise<ImportReport> {
   const root = resolve(dir);
   const report = emptyReport();
   const files = repoFiles(root, file => !!fileParser(app, parsers, file));
   await ensureGrammars(files);
   for (const [i, rel] of files.entries()) {
     try {
-      const r = await importFile(app, spaceId, join(root, rel), { parsers, uri: `${basename(root)}/${rel}` });
+      const r = await importFile(app, spaceId, join(root, rel), { parsers, bring, uri: `${basename(root)}/${rel}` });
       if (r) tally(report, r);
       else report.skipped.push(rel);
     } catch (e) {
@@ -318,10 +323,15 @@ export async function importDirectoryLocally(app: App, spaceId: string, dir: str
   return report;
 }
 
-export function importText(app: App, spaceId: string, input: { title?: string; text: string; kind?: SourceKind; uri?: string; meta?: Record<string, unknown> }) {
+type TextInput = { title?: string; text: string; kind?: SourceKind; uri?: string; meta?: Record<string, unknown> };
+function textSource(spaceId: string, input: TextInput): UpsertInput {
   const title = input.title?.trim() || input.text.trim().split("\n")[0].slice(0, 60) || "笔记";
-  return upsertSource(app, { spaceId, kind: input.kind ?? "note", uri: input.uri ?? `note/${newId()}`, title, text: input.text, meta: input.meta });
+  return { spaceId, kind: input.kind ?? "note", uri: input.uri ?? `note/${newId()}`, title, text: input.text, meta: input.meta };
 }
+/** Text omem made itself. */
+export const importText = (app: App, spaceId: string, input: TextInput) => upsertSource(app, textSource(spaceId, input));
+/** Text someone pasted, or asked to have kept. */
+export const bringText = (app: App, spaceId: string, input: TextInput, by: By): Promise<Arrived> => bringIn(app, textSource(spaceId, input), by);
 
 export function htmlToText(html: string) {
   const title = /<title[^>]*>([\s\S]*?)<\/title>/i.exec(html)?.[1]?.trim() ?? "";
@@ -345,8 +355,8 @@ export function htmlToText(html: string) {
 export const isLarkImportUrl = (url: string) => sourceImporters().some((importer) => importer.match(url));
 
 /** Import a web page or channel document, including any linked documents the importer reads. */
-export async function importUrl(app: App, spaceId: string, url: string, opts: { depth?: number; archive?: boolean; user: string } & Partial<CaptureFilter>): Promise<SourceImportResult> {
-  const importer = sourceImporters().find((entry) => entry.match(url));
+export async function importUrl(app: App, spaceId: string, url: string, opts: { depth?: number; archive?: boolean; user: string; unseen?: boolean } & Partial<CaptureFilter>): Promise<SourceImportResult> {
+  const importer = sourceImporters().find((entry) => entry.match(url)), by = { userId: opts.user, unseen: opts.unseen };
   const parsers = fileParsers(app, spaceId, opts.user);
   const order = app.config.documents.parserOrder ?? [];
   const name = basename(new URL(url).pathname);
@@ -369,12 +379,12 @@ export async function importUrl(app: App, spaceId: string, url: string, opts: { 
       chunks.push(chunk);
     }
     const parsed = await parsers.parse(parser.id, { name: name || url, url, mimeType: type, bytes: Buffer.concat(chunks) });
-    return upsertSource(app, { archive: opts.archive, spaceId, kind: "web", uri: url, title: parsed.title ?? url, text: parsed.text,
-      meta: { url, parser: parsed.parser, fields: parsed.meta, display: parsed.display } });
+    return bringIn(app, { archive: opts.archive, spaceId, kind: "web", uri: url, title: parsed.title ?? url, text: parsed.text,
+      meta: { url, parser: parsed.parser, fields: parsed.meta, display: parsed.display } }, by);
   }
   const raw = await res.text();
   const { title, body } = type.includes("html") ? htmlToText(raw) : { title: url, body: raw };
-  return upsertSource(app, { archive: opts.archive, spaceId, kind: "web", uri: url, title: title || url, text: body, meta: { url } });
+  return bringIn(app, { archive: opts.archive, spaceId, kind: "web", uri: url, title: title || url, text: body, meta: { url } }, by);
 }
 
 export function recordImport(app: App, spaceId: string, label: string, report: ImportReport) {

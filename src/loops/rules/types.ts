@@ -32,6 +32,7 @@ export const FIELDS = {
   "message.mentionsBot": "@ 了 omem 机器人",
   "message.inTopic": "在话题里",
   "message.cardTitle": "卡片标题",
+  "message.labels": "消息上的标签（处理插件贴的，或“含账号或密钥”这类）",
   "meeting.title": "会议标题",
   "meeting.no": "会议号（9 位）",
   "meeting.participants": "参会人（名字：你入会时和之后十分钟内在会里的人）",
