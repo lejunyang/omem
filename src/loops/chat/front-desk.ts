@@ -20,7 +20,7 @@ import { addRunEvent, cancelRun, getRun, isAnswer, isStopping, runUser, setRunOu
 import { releaseGuestCards } from "../../kernel/agent/commands/command-gate.ts";
 import { runRole } from "../../kernel/agent/run/runner.ts";
 import { renderMessages, steerLiveTurn, threadActor } from "../../kernel/agent/session/sessions.ts";
-import { addMessage, getThread, guestSender, messagesById, type Thread } from "../../kernel/agent/session/threads.ts";
+import { addMessage, getThread, guestSender, messagesById, type Thread, type ThreadMessage } from "../../kernel/agent/session/threads.ts";
 import { isTurnAuthor, messagePerson, othersForTurn, othersNote, turnPerson } from "../../kernel/agent/session/turn-others.ts";
 
 // Keep the cold prompt small enough for the cheap tier; older detail yields to the current turn.
@@ -31,21 +31,31 @@ const RELATED_DAYS_MS = 7 * 86400_000;
 const RELATED_SHOWN = 3;
 
 const triggersOf = (r: Run) => (r.input.triggers as RuleTrigger[] | undefined) ?? [];
-// Same scope as run-scope.ts: a whole-chat operation overlaps any of its topics.
-const sameTopic = (a?: string | null, b?: string | null) => !a || !b || a === b;
+/**
+ * Whether a trigger's work goes on in this topic. A trigger posted in the chat itself has no topic yet: the
+ * run's answer opens one under it, so the topic is known by the message it started from (`rootId`), or by
+ * what the capture stored for that message since.
+ */
+const inTopic = (app: App, t: RuleTrigger, topicId: string, rootId?: string) => t.topicId ? t.topicId === topicId
+  : !!t.messageId && (t.messageId === rootId || t.messageId === topicId
+    || one<{ thread_id: string | null }>(app.db, "select thread_id from lark_messages where message_id=?", t.messageId)?.thread_id === topicId);
+/** A message already in a topic stays there: Feishu cannot open a topic inside one. */
+export const staysHere = (thread: Thread, messages: Pick<ThreadMessage, "meta">[]) => !!thread.key?.includes("#") || !!replyAddress(messages).larkInThread;
 const active = (r: Run) => r.status === "running" && !stopRequested(r.id) && !r.output.replacedBy;
 
 /**
  * The work under way that a new message from `person` goes to the front desk for. `named`: the message names
  * an AI for its own turn (`/claude …`), which only a turn nobody waits on makes it wait behind.
+ * A rule's run counts only in the topic it works in: elsewhere in the chat the assistant answers as usual.
  */
 export function frontWork(app: App, thread: Thread, inb: Inbound, person: string, named = false) {
   const ask = workingTurn(app, thread.id);
   if (named) return ask && !isAnswer(ask) ? [ask] : [];
-  const ruleRuns = inb.addressedToBot && inb.isGroup && inb.chatId && (inb.channel === "lark" || inb.channel?.startsWith("lark:"))
+  const topicId = inb.topicId;
+  const ruleRuns = topicId && inb.addressedToBot && inb.isGroup && inb.chatId && (inb.channel === "lark" || inb.channel?.startsWith("lark:"))
     ? all<{ id: string }>(app.db, `select id from runs where kind='agent' and status='running' and lane like 'rule:%'
         and substr(lane,-length(?))=? and json_type(input,'$.rule')='object' order by rowid`, `:${inb.chatId}`, `:${inb.chatId}`)
-      .map(r => getRun(app, r.id)).filter(r => active(r) && (!triggersOf(r).length || triggersOf(r).some(t => sameTopic(t.topicId, inb.topicId))))
+      .map(r => getRun(app, r.id)).filter(r => active(r) && triggersOf(r).some(t => inTopic(app, t, topicId, inb.topicRootId)))
     : [];
   // A turn nobody waits on (a wake-up, a coordination turn) counts as old at once: a person's new message
   // does not wait minutes behind it for a word.
@@ -116,14 +126,17 @@ function publicWork(app: App, working: Run) {
 
 export function workSnapshot(app: App, threadId: string, working: Run, reader: Reader, person = reader.user, limit = SNAPSHOT_CHARS) {
   const thread = getThread(app, threadId);
-  const rule = working.input.rule as { id: string; name?: string; merge?: boolean; mergeReply?: string } | undefined;
+  const rule = working.input.rule as { id: string; name?: string; merge?: boolean } | undefined;
   const full = isTurnAuthor(person, turnPerson(app, working));
   const at = working.startedAt;
   const ai = full && working.ai && aiLine(working.ai);
   const words = (ids: unknown) => messagesById(app, threadId, ids).filter(m => m.role === "user").slice(-6).reverse()
     .map(m => `- msg:${m.id} ${truncate(m.text, 300)}`).join("\n");
-  const [chat, topic] = (thread.key ?? "").split("#");
-  const events = rule ? triggersOf(working).filter(t => full || t.messageId && sameTopic(t.topicId, topic)).slice(-6).map(t => {
+  const [chat, keyTopic] = (thread.key ?? "").split("#");
+  const last = rule && !full ? one<{ meta: string }>(app.db, "select meta from messages where conversation_id=? and role='user' order by created_at desc limit 1", threadId) : undefined;
+  const here = JSON.parse(last?.meta ?? "{}") as { topicId?: string; topicRootId?: string };
+  const topic = here.topicId ?? keyTopic;
+  const events = rule ? triggersOf(working).filter(t => full || t.messageId && (!topic || inTopic(app, t, topic, here.topicRootId))).slice(-6).map(t => {
     const summary = full ? t.summary : t.publicSummary ?? one<{ content: string }>(app.db, "select content from lark_messages where message_id=? and chat_id=?", t.messageId, chat)?.content;
     return summary ? `- ${truncate(summary, 300)}` : "";
   }).filter(Boolean).join("\n") : "";
@@ -137,7 +150,7 @@ export function workSnapshot(app: App, threadId: string, working: Run, reader: R
     "select verdict,text,suggestion from pair_looks where run_id=? and verdict is not null order by look_no desc limit 1", working.id) : undefined;
   const describ = rule && full && (findRule(app, rule.id)?.description ?? rule.name);
   const policy = !isTurnAuthor(person, turnPerson(app, working)) ? ` · 别人的补充：${othersForTurn(app, working)} · 你不能停止这轮` : "";
-  const noMerge = rule && (rule.merge === false || rule.mergeReply === "separate" || working.input.firstLook);
+  const noMerge = rule && (rule.merge === false || working.input.firstLook);
   return truncate([
     `## ${rule ? "正在处理的规则运行" : "正在处理的对话轮"}（${working.id}）\n${at ? `已用 ${Math.max(0, Math.floor((Date.now() - Date.parse(at)) / 1000))} 秒` : "开始时间未记录"}${full && at ? ` · 开始：${at}` : ""}${ai ? ` · AI：${ai}` : ""}${policy}${noMerge ? " · 规则不接收追加事件" : ""}`,
     !full && "这轮由别人发起：它的运行记录和会话读不到（read_run、work_status、read_conversation 会被拒绝），进展只有这里写的。",
@@ -192,7 +205,9 @@ export async function passToTurn(app: App, front: Run, id?: string): Promise<str
   if (!out.passedTo) {
     const own = isTurnAuthor(person, turnPerson(app, working));
     const mode = own ? null : othersForTurn(app, working);
-    if (mode === "separate") return "这位发起人的设置不接收别人的补充；请当场答，或为另一件事另开会话。";
+    // Where the message goes when the work does not take it: a turn of its own, here or in a topic from it.
+    const apart = staysHere(thread, messages) || !workingTurn(app, thread.id) ? "请当场答，或用 hand_to_assistant 让主助手在这里单独答。" : "请当场答，或用 start_separate 另开。";
+    if (mode === "separate") return `这位发起人的设置不接收别人的补充；${apart}`;
     let next: string;
     if (isRule) {
       const triggers = messages.map(m => ({ messageId: typeof m.meta.externalId === "string" ? m.meta.externalId : null,
@@ -202,7 +217,7 @@ export async function passToTurn(app: App, front: Run, id?: string): Promise<str
         front: { messageId: m.id, targetRunId: working.id, sender: person, instruction: mode ? othersNote(app, working, person, mode, m.meta) : "这是本人直接给这条规则的指令，在规则允许的范围内照做。" },
       }));
       const queued = queueRuleSupplement(app, working, triggers);
-      if (!queued) return "这条规则不接收追加事件；请当场答，或把另一件事交给主助手。";
+      if (!queued) return `这条规则不接收追加事件；${apart}`;
       next = queued;
     } else {
       next = queueTurn(app, thread, messages, { userId, trigger: front.trigger, answer: true, input: { passedOn: { frontRunId: front.id, targetRunId: working.id }, ...carried(front) } })!.runId;
@@ -267,14 +282,17 @@ export async function useOwnerLogin(app: App, front: Run, id?: string) {
   return `已放行：这一轮之后的命令直接用${nameForOthers(app, OWNER)}的登录跑${released ? `，等着的 ${released} 张审批卡片已批准` : ""}；规则或插件拦下的写操作仍会单独问。消息里还有别的要求就再用 pass_to_turn 转给工作轮。`;
 }
 
+/** The message gets a turn of its own in this conversation: at once, or in a topic after the turn at work there. */
 export function handToAssistant(app: App, front: Run, ended = false) {
   const { thread, userId, messages } = frontInput(app, front);
   const out = getRun(app, front.id).output;
   if (out.handedTo || openingSeparate.has(front.id) || out.passedTo) return "这几条消息已经交出去了。";
-  if (!ended && workingTurn(app, thread.id)) return "本会话还有工作轮在运行；另一件事请用 start_separate 另开会话。";
-  const next = queueTurn(app, thread, messages, { userId, trigger: front.trigger, handedFromFront: true, answer: true, input: { ...(front.input.recoverReply ? { recoverReply: true } : {}), ...carried(front) } })!;
+  const behind = !ended && !!workingTurn(app, thread.id);
+  if (behind && !staysHere(thread, messages)) return "本会话还有工作轮在运行；另一件事请用 start_separate 另开。";
+  const next = queueTurn(app, thread, messages, { userId, trigger: front.trigger, handedFromFront: true, answer: true,
+    input: { ...(front.input.recoverReply ? { recoverReply: true } : {}), ...(behind ? { afterTurn: true } : {}), ...carried(front) } })!;
   setRunOutput(app, front.id, { handedTo: next.runId });
-  return "已交给本会话的主助手，渠道会直接等它的回答。";
+  return behind ? "已排在手上这一轮之后，由主助手在这里单独答，渠道会直接等它的回答。" : "已交给本会话的主助手，渠道会直接等它的回答。";
 }
 
 export async function runFrontDesk(ctx: RunContext) {
@@ -303,7 +321,7 @@ export async function runFrontDesk(ctx: RunContext) {
     const reader = { user: userId, spaces };
     const words = current.some(r => !isTurnAuthor(person, turnPerson(app, r))) ? messages.map(m => ({ ...m, meta: { ...m.meta, context: undefined } })) : messages;
     // Someone who writes again while their own turn goes on is adding to it: people take another matter
-    // elsewhere, so their follow-ups are never split off into a conversation of their own.
+    // elsewhere, so their follow-ups never get a turn or a conversation of their own.
     const ownTurn = current.every(r => r.kind === "ask" && turnPerson(app, r) === person);
     const budget = Math.floor(SNAPSHOT_CHARS / work.length);
     const task = work.map(r => active(r) ? workSnapshot(app, thread.id, r, reader, person, budget) : `## ${r.kind === "ask" ? "对话轮" : "规则运行"}（${r.id}）已结束`).join("\n\n");
@@ -320,7 +338,9 @@ export async function runFrontDesk(ctx: RunContext) {
       const result = await runRole(app, { role: "front-desk", runId: front.id, userId, spaces: requested,
         readScope: guestTurn ? requested ?? undefined : undefined, guestTurn, guestSenderId: guestSenderId ?? undefined,
         fullAccess: guestTurn ? guestPolicy?.fullAccess?.(app) ?? false : undefined,
-        denyTools: [...(guestTurn ? ["read_run", "work_status", "list_runs", "recall", "read_conversation"] : []), ...(ownTurn ? ["start_separate"] : []),
+        denyTools: [...(guestTurn ? ["read_run", "work_status", "list_runs", "recall", "read_conversation"] : []),
+          // One way at most to handle another matter: in a topic it stays there, elsewhere it opens one.
+          ...(ownTurn || staysHere(thread, messages) ? ["start_separate"] : []), ...(ownTurn || !staysHere(thread, messages) ? ["hand_to_assistant"] : []),
           // Only the owner's own words can lend their login, and only to a turn answering a colleague or a member's turn.
           ...(person === OWNER && !guestTurn && current.some(r => answersColleague(app, r) || memberTurn(app, r)) ? [] : ["use_owner_login"])],
         spaceId, profileId, model, effort,

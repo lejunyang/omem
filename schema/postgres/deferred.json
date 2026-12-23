@@ -1596,7 +1596,7 @@
         },
         {
           "file": "src/kernel/agent/session/inbox.ts",
-          "line": 446,
+          "line": 448,
           "static": true
         },
         {
@@ -2082,7 +2082,7 @@
         },
         {
           "file": "src/loops/chat/front-desk.ts",
-          "line": 46,
+          "line": 56,
           "static": true
         },
         {

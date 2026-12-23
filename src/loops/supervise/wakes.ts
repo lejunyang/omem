@@ -152,7 +152,7 @@ function deliverWake(app: App, w: WakeInput, userId: string, trigger?: string): 
     };
     if (waiting && waiting.spaceId === spaceId && runUser(app, waiting.id) === userId
       && (waiting.input.userId ?? userId) === userId && waiting.input.conversationId === conversationId
-      && !waiting.input.itemStepApproval && !waiting.input.passedOn && !waiting.input.turnAi && !waiting.input.aiLoginWait) {
+      && !waiting.input.itemStepApproval && !waiting.input.passedOn && !waiting.input.turnAi && !waiting.input.aiLoginWait && !waiting.input.afterTurn) {
       const ids = (waiting.input.messageIds as string[] | undefined) ?? (typeof waiting.input.messageId === "string" ? [waiting.input.messageId] : []);
       if (guestSender(messagesById(app, conversationId, ids)) === undefined
         && updateQueuedRun(app, waiting.id, { input: { ...waiting.input, messageIds: [...ids, messageId], wake: true } })) return bind(waiting.id);

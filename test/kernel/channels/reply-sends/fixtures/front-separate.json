@@ -1,84 +1,6 @@
 {
-  "mainFromTopic": {
-    "said": "已转到新话题，指路消息已留在原会话。",
-    "requests": [
-      {
-        "bot": "main",
-        "op": "create",
-        "args": {
-          "params": {
-            "receive_id_type": "chat_id"
-          },
-          "data": {
-            "receive_id": "oc_project",
-            "msg_type": "text",
-            "content": "{\"text\":\"<at user_id=\\\"ou_sender\\\"></at> 退款改造 ＜排期＞\\n\\n> 退款改造的 ＜b＞排期＜/b＞ 另外看一下\\n> 第二行\"}",
-            "uuid": "front-root-RUN"
-          }
-        }
-      },
-      {
-        "bot": "main",
-        "op": "reply",
-        "args": {
-          "path": {
-            "message_id": "om_sent_1"
-          },
-          "data": {
-            "msg_type": "text",
-            "content": "{\"text\":\"退款改造 排期\"}",
-            "reply_in_thread": true,
-            "uuid": "topic-om_sent_1"
-          }
-        }
-      }
-    ],
-    "receipts": [
-      {
-        "messageId": "om_sent_1",
-        "chatId": "oc_project",
-        "runId": null,
-        "conversationId": null,
-        "purpose": "progress",
-        "bot": "main"
-      },
-      {
-        "messageId": "om_sent_2",
-        "chatId": "oc_demo",
-        "runId": null,
-        "conversationId": null,
-        "purpose": "answer",
-        "bot": "main",
-        "topicRoot": {
-          "root": "om_sent_1",
-          "topicId": "omt_new_2"
-        }
-      }
-    ],
-    "lookups": [],
-    "located": [],
-    "thread": {
-      "channel": "lark",
-      "key": "oc_project#omt_new_2",
-      "lastMessageId": "om_sent_2",
-      "lastTopicId": "omt_new_2",
-      "group": true
-    },
-    "copied": [
-      {
-        "text": "退款改造的 <b>排期</b> 另外看一下\n第二行",
-        "context": "[小王 07:50 话题 omt_new_2] 话题的第一条\n[小林 08:15] 群里第 16 条\n[小林 08:16] 群里第 17 条\n[小林 08:17] 群里第 18 条\n[小林 08:18] 群里第 19 条\n[小林 08:19] 群里第 20 条\n[小林 08:20] 群里第 21 条\n[小林 08:21] 群里第 22 条\n[小林 08:22] 群里第 23 条\n[小林 08:23] 群里第 24 条\n[小林 08:24] 群里第 25 条\n[小林 08:25] 群里第 26 条\n[小林 08:26] 群里第 27 条\n[小林 08:27] 群里第 28 条\n[小林 08:28] 群里第 29 条\n[小林 08:29] 群里第 30 条",
-        "contextLabel": "群里",
-        "externalId": "om_sent_2",
-        "larkInThread": true,
-        "topicId": "omt_new_2",
-        "topicRootId": "om_sent_1"
-      }
-    ],
-    "pointer": "这是另一件事，在[新话题](https://applink.feishu.cn/client/chat/open?openChatId=oc_project&openThreadId=omt_new_2)里处理。"
-  },
   "mainFromChat": {
-    "said": "已转到新话题，指路消息已留在原会话。",
+    "said": "已在对方那条消息下开了话题，主助手在里面接着做。",
     "requests": [
       {
         "bot": "main",
@@ -89,7 +11,7 @@
           },
           "data": {
             "msg_type": "text",
-            "content": "{\"text\":\"退款改造 排期\"}",
+            "content": "{\"text\":\"收到，在这个话题里处理。\"}",
             "reply_in_thread": true,
             "uuid": "topic-om_original"
           }
@@ -130,38 +52,23 @@
         "topicRootId": "om_original"
       }
     ],
-    "pointer": "这是另一件事，在[新话题](https://applink.feishu.cn/client/chat/open?openChatId=oc_project&openThreadId=omt_new_1)里处理。"
+    "pointer": "这件事在[新话题](https://applink.feishu.cn/client/chat/open?openChatId=oc_project&openThreadId=omt_new_1)里单独处理。"
   },
-  "mainInThreadNoTopicKey": {
-    "said": "已转到新话题，指路消息已留在原会话。",
+  "mainGuest": {
+    "said": "已在对方那条消息下开了话题，主助手在里面接着做。",
     "requests": [
-      {
-        "bot": "main",
-        "op": "create",
-        "args": {
-          "params": {
-            "receive_id_type": "chat_id"
-          },
-          "data": {
-            "receive_id": "oc_project",
-            "msg_type": "text",
-            "content": "{\"text\":\"<at user_id=\\\"ou_sender\\\"></at> 退款改造 ＜排期＞\\n\\n> 退款改造的 ＜b＞排期＜/b＞ 另外看一下\\n> 第二行\"}",
-            "uuid": "front-root-RUN"
-          }
-        }
-      },
       {
         "bot": "main",
         "op": "reply",
         "args": {
           "path": {
-            "message_id": "om_sent_1"
+            "message_id": "om_original"
           },
           "data": {
             "msg_type": "text",
-            "content": "{\"text\":\"退款改造 排期\"}",
+            "content": "{\"text\":\"收到，在这个话题里处理。\"}",
             "reply_in_thread": true,
-            "uuid": "topic-om_sent_1"
+            "uuid": "topic-om_original"
           }
         }
       }
@@ -169,22 +76,14 @@
     "receipts": [
       {
         "messageId": "om_sent_1",
-        "chatId": "oc_project",
-        "runId": null,
-        "conversationId": null,
-        "purpose": "progress",
-        "bot": "main"
-      },
-      {
-        "messageId": "om_sent_2",
         "chatId": "oc_demo",
         "runId": null,
         "conversationId": null,
         "purpose": "answer",
         "bot": "main",
         "topicRoot": {
-          "root": "om_sent_1",
-          "topicId": "omt_new_2"
+          "root": "om_original",
+          "topicId": "omt_new_1"
         }
       }
     ],
@@ -192,132 +91,39 @@
     "located": [],
     "thread": {
       "channel": "lark",
-      "key": "oc_project#omt_new_2",
-      "lastMessageId": "om_sent_2",
-      "lastTopicId": "omt_new_2",
+      "key": "oc_project#omt_new_1",
+      "lastMessageId": "om_sent_1",
+      "lastTopicId": "omt_new_1",
       "group": true
     },
     "copied": [
       {
         "text": "退款改造的 <b>排期</b> 另外看一下\n第二行",
-        "context": "[小王 07:50 话题 omt_new_2] 话题的第一条\n[小林 08:15] 群里第 16 条\n[小林 08:16] 群里第 17 条\n[小林 08:17] 群里第 18 条\n[小林 08:18] 群里第 19 条\n[小林 08:19] 群里第 20 条\n[小林 08:20] 群里第 21 条\n[小林 08:21] 群里第 22 条\n[小林 08:22] 群里第 23 条\n[小林 08:23] 群里第 24 条\n[小林 08:24] 群里第 25 条\n[小林 08:25] 群里第 26 条\n[小林 08:26] 群里第 27 条\n[小林 08:27] 群里第 28 条\n[小林 08:28] 群里第 29 条\n[小林 08:29] 群里第 30 条",
+        "context": "[小王 07:51 话题 omt_new_1] 另一个话题的第一条\n[小林 08:15] 群里第 16 条\n[小林 08:16] 群里第 17 条\n[小林 08:17] 群里第 18 条\n[小林 08:18] 群里第 19 条\n[小林 08:19] 群里第 20 条\n[小林 08:20] 群里第 21 条\n[小林 08:21] 群里第 22 条\n[小林 08:22] 群里第 23 条\n[小林 08:23] 群里第 24 条\n[小林 08:24] 群里第 25 条\n[小林 08:25] 群里第 26 条\n[小林 08:26] 群里第 27 条\n[小林 08:27] 群里第 28 条\n[小林 08:28] 群里第 29 条\n[小林 08:29] 群里第 30 条",
         "contextLabel": "群里",
-        "externalId": "om_sent_2",
+        "externalId": "om_sent_1",
         "larkInThread": true,
-        "topicId": "omt_new_2",
-        "topicRootId": "om_sent_1"
+        "topicId": "omt_new_1",
+        "topicRootId": "om_original"
       }
     ],
-    "pointer": "这是另一件事，在[新话题](https://applink.feishu.cn/client/chat/open?openChatId=oc_project&openThreadId=omt_new_2)里处理。"
-  },
-  "mainGuestNoMention": {
-    "said": "已转到新话题，指路消息已留在原会话。",
-    "requests": [
-      {
-        "bot": "main",
-        "op": "create",
-        "args": {
-          "params": {
-            "receive_id_type": "chat_id"
-          },
-          "data": {
-            "receive_id": "oc_project",
-            "msg_type": "text",
-            "content": "{\"text\":\"退款改造 ＜排期＞\\n\\n> 退款改造的 ＜b＞排期＜/b＞ 另外看一下\\n> 第二行\"}",
-            "uuid": "front-root-RUN"
-          }
-        }
-      },
-      {
-        "bot": "main",
-        "op": "reply",
-        "args": {
-          "path": {
-            "message_id": "om_sent_1"
-          },
-          "data": {
-            "msg_type": "text",
-            "content": "{\"text\":\"退款改造 排期\"}",
-            "reply_in_thread": true,
-            "uuid": "topic-om_sent_1"
-          }
-        }
-      }
-    ],
-    "receipts": [
-      {
-        "messageId": "om_sent_1",
-        "chatId": "oc_project",
-        "runId": null,
-        "conversationId": null,
-        "purpose": "progress",
-        "bot": "main"
-      },
-      {
-        "messageId": "om_sent_2",
-        "chatId": "oc_demo",
-        "runId": null,
-        "conversationId": null,
-        "purpose": "answer",
-        "bot": "main",
-        "topicRoot": {
-          "root": "om_sent_1",
-          "topicId": "omt_new_2"
-        }
-      }
-    ],
-    "lookups": [],
-    "located": [],
-    "thread": {
-      "channel": "lark",
-      "key": "oc_project#omt_new_2",
-      "lastMessageId": "om_sent_2",
-      "lastTopicId": "omt_new_2",
-      "group": true
-    },
-    "copied": [
-      {
-        "text": "退款改造的 <b>排期</b> 另外看一下\n第二行",
-        "context": "[小王 07:50 话题 omt_new_2] 话题的第一条\n[小林 08:15] 群里第 16 条\n[小林 08:16] 群里第 17 条\n[小林 08:17] 群里第 18 条\n[小林 08:18] 群里第 19 条\n[小林 08:19] 群里第 20 条\n[小林 08:20] 群里第 21 条\n[小林 08:21] 群里第 22 条\n[小林 08:22] 群里第 23 条\n[小林 08:23] 群里第 24 条\n[小林 08:24] 群里第 25 条\n[小林 08:25] 群里第 26 条\n[小林 08:26] 群里第 27 条\n[小林 08:27] 群里第 28 条\n[小林 08:28] 群里第 29 条\n[小林 08:29] 群里第 30 条",
-        "contextLabel": "群里",
-        "externalId": "om_sent_2",
-        "larkInThread": true,
-        "topicId": "omt_new_2",
-        "topicRootId": "om_sent_1"
-      }
-    ],
-    "pointer": "这是另一件事，在[新话题](https://applink.feishu.cn/client/chat/open?openChatId=oc_project&openThreadId=omt_new_2)里处理。"
+    "pointer": "这件事在[新话题](https://applink.feishu.cn/client/chat/open?openChatId=oc_project&openThreadId=omt_new_1)里单独处理。"
   },
   "mainPrivate": {
-    "said": "已转到新话题，指路消息已留在原会话。",
+    "said": "已在对方那条消息下开了话题，主助手在里面接着做。",
     "requests": [
-      {
-        "bot": "main",
-        "op": "create",
-        "args": {
-          "params": {
-            "receive_id_type": "chat_id"
-          },
-          "data": {
-            "receive_id": "oc_private",
-            "msg_type": "text",
-            "content": "{\"text\":\"<at user_id=\\\"ou_sender\\\"></at> 退款改造 ＜排期＞\\n\\n> 退款改造的 ＜b＞排期＜/b＞ 另外看一下\\n> 第二行\"}",
-            "uuid": "front-root-RUN"
-          }
-        }
-      },
       {
         "bot": "main",
         "op": "reply",
         "args": {
           "path": {
-            "message_id": "om_sent_1"
+            "message_id": "om_original"
           },
           "data": {
             "msg_type": "text",
-            "content": "{\"text\":\"退款改造 排期\"}",
+            "content": "{\"text\":\"收到，在这个话题里处理。\"}",
             "reply_in_thread": true,
-            "uuid": "topic-om_sent_1"
+            "uuid": "topic-om_original"
           }
         }
       }
@@ -325,22 +131,14 @@
     "receipts": [
       {
         "messageId": "om_sent_1",
-        "chatId": "oc_private",
-        "runId": null,
-        "conversationId": null,
-        "purpose": "progress",
-        "bot": "main"
-      },
-      {
-        "messageId": "om_sent_2",
         "chatId": "oc_demo",
         "runId": null,
         "conversationId": null,
         "purpose": "answer",
         "bot": "main",
         "topicRoot": {
-          "root": "om_sent_1",
-          "topicId": "omt_new_2"
+          "root": "om_original",
+          "topicId": "omt_new_1"
         }
       }
     ],
@@ -348,102 +146,24 @@
     "located": [],
     "thread": {
       "channel": "lark",
-      "key": "oc_private#omt_new_2",
-      "lastMessageId": "om_sent_2",
-      "lastTopicId": "omt_new_2",
+      "key": "oc_private#omt_new_1",
+      "lastMessageId": "om_sent_1",
+      "lastTopicId": "omt_new_1",
       "group": false
     },
     "copied": [
       {
         "text": "退款改造的 <b>排期</b> 另外看一下\n第二行",
-        "externalId": "om_sent_2",
+        "externalId": "om_sent_1",
         "larkInThread": true,
-        "topicId": "omt_new_2",
-        "topicRootId": "om_sent_1"
+        "topicId": "omt_new_1",
+        "topicRootId": "om_original"
       }
     ],
-    "pointer": "这是另一件事，在[新话题](https://applink.feishu.cn/client/chat/open?openChatId=oc_private&openThreadId=omt_new_2)里处理。"
-  },
-  "helperFromTopic": {
-    "said": "已转到新话题，指路消息已留在原会话。",
-    "requests": [
-      {
-        "bot": "helper",
-        "op": "create",
-        "args": {
-          "params": {
-            "receive_id_type": "chat_id"
-          },
-          "data": {
-            "receive_id": "oc_project",
-            "msg_type": "text",
-            "content": "{\"text\":\"<at user_id=\\\"ou_sender\\\"></at> 退款改造 ＜排期＞\\n\\n> 退款改造的 ＜b＞排期＜/b＞ 另外看一下\\n> 第二行\"}",
-            "uuid": "front-root-RUN"
-          }
-        }
-      },
-      {
-        "bot": "helper",
-        "op": "reply",
-        "args": {
-          "path": {
-            "message_id": "om_sent_1"
-          },
-          "data": {
-            "msg_type": "text",
-            "content": "{\"text\":\"退款改造 排期\"}",
-            "reply_in_thread": true,
-            "uuid": "topic-om_sent_1"
-          }
-        }
-      }
-    ],
-    "receipts": [
-      {
-        "messageId": "om_sent_1",
-        "chatId": "oc_project",
-        "runId": null,
-        "conversationId": null,
-        "purpose": "progress",
-        "bot": "helper"
-      },
-      {
-        "messageId": "om_sent_2",
-        "chatId": "oc_demo",
-        "runId": null,
-        "conversationId": null,
-        "purpose": "answer",
-        "bot": "helper",
-        "topicRoot": {
-          "root": "om_sent_1",
-          "topicId": "omt_new_2"
-        }
-      }
-    ],
-    "lookups": [],
-    "located": [],
-    "thread": {
-      "channel": "lark:helper",
-      "key": "oc_project#omt_new_2",
-      "lastMessageId": "om_sent_2",
-      "lastTopicId": "omt_new_2",
-      "group": true
-    },
-    "copied": [
-      {
-        "text": "退款改造的 <b>排期</b> 另外看一下\n第二行",
-        "context": "[小王 07:50 话题 omt_new_2] 话题的第一条\n[小林 08:15] 群里第 16 条\n[小林 08:16] 群里第 17 条\n[小林 08:17] 群里第 18 条\n[小林 08:18] 群里第 19 条\n[小林 08:19] 群里第 20 条\n[小林 08:20] 群里第 21 条\n[小林 08:21] 群里第 22 条\n[小林 08:22] 群里第 23 条\n[小林 08:23] 群里第 24 条\n[小林 08:24] 群里第 25 条\n[小林 08:25] 群里第 26 条\n[小林 08:26] 群里第 27 条\n[小林 08:27] 群里第 28 条\n[小林 08:28] 群里第 29 条\n[小林 08:29] 群里第 30 条",
-        "contextLabel": "群里",
-        "externalId": "om_sent_2",
-        "larkInThread": true,
-        "topicId": "omt_new_2",
-        "topicRootId": "om_sent_1"
-      }
-    ],
-    "pointer": "这是另一件事，在[新话题](https://applink.feishu.cn/client/chat/open?openChatId=oc_project&openThreadId=omt_new_2)里处理。"
+    "pointer": "这件事在[新话题](https://applink.feishu.cn/client/chat/open?openChatId=oc_private&openThreadId=omt_new_1)里单独处理。"
   },
   "helperFromChat": {
-    "said": "已转到新话题，指路消息已留在原会话。",
+    "said": "已在对方那条消息下开了话题，主助手在里面接着做。",
     "requests": [
       {
         "bot": "helper",
@@ -454,7 +174,7 @@
           },
           "data": {
             "msg_type": "text",
-            "content": "{\"text\":\"退款改造 排期\"}",
+            "content": "{\"text\":\"收到，在这个话题里处理。\"}",
             "reply_in_thread": true,
             "uuid": "topic-om_original"
           }
@@ -495,6 +215,6 @@
         "topicRootId": "om_original"
       }
     ],
-    "pointer": "这是另一件事，在[新话题](https://applink.feishu.cn/client/chat/open?openChatId=oc_project&openThreadId=omt_new_1)里处理。"
+    "pointer": "这件事在[新话题](https://applink.feishu.cn/client/chat/open?openChatId=oc_project&openThreadId=omt_new_1)里单独处理。"
   }
 }
