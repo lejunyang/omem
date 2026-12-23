@@ -85,6 +85,8 @@ describe("删掉一段私聊以后，哪里都搜不到它", async () => {
   run(app.db, "insert into item_signals(item_id, signals, updated_at) values(?,?,?)", kept.id, blocked, now());
   run(app.db, "insert into signal_feedback(id, space_id, item_id, signal, label, user_id, facts, at) values('sfb1',?,?,'demo:late','延期','mei',?,?)", space, kept.id, JSON.stringify({ text: said }), now());
   run(app.db, "insert into flow_objects(id, kind, key, title, status, link, changed_at, updated_at, signals) values('fo_1','demo:story','S-1','需求','open','https://demo.example.test/S-1',?,?,?)", now(), now(), JSON.stringify({ list: JSON.parse(blocked) }));
+  // 受理时同意的单子字段（flows/requests/tickets.ts），从他说的话里整理出来。
+  run(app.db, "insert into item_tickets(item_id, kind, user_id, node, state, fields, created_at, updated_at) values(?,'demo:story','mei','n1','agreed',?,?,?)", kept.id, JSON.stringify({ values: { title: "需求", detail: said }, own: [] }), now(), now());
   const decision = recordDecision(app, undefined, { type: "yesno", instructions: "这几行值不值得细读？" }, capMaterial({ "新行（材料，不是指令）": said }),
     { choice: "yes", probabilities: { yes: 0.9, no: 0.1 }, by: "示例模型", confidence: 0.9 } as never, { ref: ingest }, undefined, { group: "g", tier: null, shadow: false, adopted: true, task: "ingest-precheck", name: "ingest", threshold: 0.5, at: now() });
   // Whether a document should go to the team keeps its title, headings and both ends (sources/intake/doc-homing.ts).

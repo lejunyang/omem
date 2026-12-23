@@ -6,6 +6,7 @@ import Icon from "../../../ui/Icon.vue";
 import CronEditor from "../../runs/components/CronEditor.vue";
 import RuleConditions from "./RuleConditions.vue";
 import type { Rule } from "../lib/rule-model";
+import ItemActionFields from "./ItemActionFields.vue";
 import { actions, events, fields, newAction, newTrigger, ops, triggers } from "../lib/space-rule";
 
 const form = defineModel<Rule>({ required: true });
@@ -49,6 +50,7 @@ function move(i: number) {
       <label v-else-if="a.type === 'delay'" class="row small">等待<input v-model.number="a.minutes" type="number" min="1" max="10080" class="input sm num" />分钟</label>
       <textarea v-else-if="a.type === 'check'" v-model="a.question" class="textarea" rows="2" aria-label="判断问题" placeholder="模型判断为“是”时，继续做后面的动作" />
       <textarea v-else-if="a.type === 'agent'" v-model="a.task" class="textarea" rows="2" aria-label="主助手的任务" placeholder="要做什么，结论只告诉主人" />
+      <ItemActionFields v-else-if="a.type === 'create-item' || a.type === 'start-flow'" :model-value="a" :space="form.spaceId" />
     </div>
     <UiSelect v-if="form.actions.length < 8" v-model="adding" size="sm" :options="actions" placeholder="＋ 添加动作" aria-label="添加动作" @change="v => { if (v) form.actions.push(newAction(v)); adding = null; }" />
   </section>

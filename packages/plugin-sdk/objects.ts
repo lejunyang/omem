@@ -117,9 +117,32 @@ export type PluginObjectRead = { key: string; state?: PluginObjectState; error?:
  * A button on the object's card (merge, rerun failed checks): one of the plugin's own tools
  * (`<plugin id>_…`), called with the object's key in `arg` (default `key`). An agent calling the same
  * tool goes through the same approval rung. `statuses`: shown only in these; `confirm`: one more
- * sentence for the confirmation dialog.
+ * sentence for the confirmation dialog. `to`: the status it leaves the object in; one of `shipped` is what omem
+ * offers once the release is out. `ships`: it releases, publishes or merges, which people do themselves: omem never
+ * offers it and never asks whether to do it unasked from now on.
  */
-export type PluginObjectAction = { id: string; label: string; tool: string; arg?: string; statuses?: string[]; confirm?: string };
+export type PluginObjectAction = { id: string; label: string; tool: string; arg?: string; statuses?: string[]; confirm?: string; to?: string; ships?: true };
+/**
+ * One field of what `create` asks for. Its value comes from the request (`from`: its title, what to do, how to tell it
+ * is done, the due date as YYYY-MM-DD, the account here of whoever does it or asked for it), else `default`, else the
+ * person fills it in on the card. `branch`, `repo` (the remote's address) and `object:<kind>` (the key of the item's
+ * object of that kind) exist only once the work has got there: until then the object is not made.
+ */
+export type PluginCreateField = {
+  id: string; label: string; type: "text" | "textarea" | "number" | "date" | "choice"; required?: boolean;
+  /** `choice`: 2 to 12 of them. */
+  options?: { value: string; label: string }[];
+  from?: "title" | "detail" | "done" | "due" | "owner" | "requester" | "branch" | "repo" | `object:${string}`;
+  default?: string | number;
+};
+/**
+ * How omem makes one of these for a person, after they agreed to exactly these fields. `tool`: one of the plugin's own
+ * tools, called as that person with their own login (never one shared with or lent to them) with the fields by `id` and
+ * `idempotency_key`, the same for every try at the same object; what it returns has the object's link, one `match`
+ * knows. `find`: the link of the object made with that key, or null; without it a try that broke off is never repeated
+ * by itself.
+ */
+export type PluginObjectCreate = { tool: string; fields: PluginCreateField[]; find?(ctx: PluginObjectContext, key: string): Promise<string | null> };
 export type PluginObject = {
   kind: string; label: string;
   match(url: string): string | null;
@@ -134,6 +157,9 @@ export type PluginObject = {
   assess?(ctx: PluginObjectContext, facts: PluginAssessFacts): Promise<PluginObjectSignal[]>;
   statuses: Record<string, string>; final: string[]; poll?: { minutes: number };
   actions?: PluginObjectAction[];
+  create?: PluginObjectCreate;
+  /** Those of `final` that mean it is out for users: reaching one, omem tells whoever asked for the work. */
+  shipped?: string[];
 };
 /**
  * `refresh`: objects omem reads again now (kind without the plugin prefix). One nobody follows yet makes omem

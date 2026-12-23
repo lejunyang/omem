@@ -36,6 +36,8 @@ const corePullTables: Table[] = [
   { name: "item_flow_rounds", key: ["item_id", "started_at", "round"], newer: "updated_at" },
   { name: "item_flow_reviews", key: ["item_id", "started_at"], newer: "updated_at" },
   { name: "item_stage_log", key: ["id"], integer: true, natural: ["sync_key"], newer: "at" },
+  // Which outside tickets were agreed to and made for an item (loops/flows/requests/tickets.ts): only the device it was agreed on makes them.
+  { name: "item_tickets", key: ["item_id", "kind"], newer: "updated_at", local: ["run_id", "ask_id"] },
   { name: "item_changes", key: ["id"], newer: "updated_at" },
   // A line's suggested next steps (items/lines.ts): travel with the item, the owner's latest answer wins.
   { name: "item_next", key: ["id"], newer: "updated_at" },

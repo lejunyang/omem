@@ -11,7 +11,7 @@ export type Tier = {
 /** `list` 是用着的那份插件清单，团队改过以后回去也是回到它；`fields` 是读到的单子上有的字段。 */
 export type Levels = {
   from: "team" | "plugin" | "builtin"; list: string | null; lists: { key: string; label: string }[]; tiers: Tier[];
-  kinds: { kind: string; label: string }[]; fields: string[];
+  kinds: { kind: string; label: string; create: boolean }[]; fields: string[];
 };
 export const FEWEST = 2, MOST = 6;
 

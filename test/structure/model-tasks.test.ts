@@ -48,7 +48,7 @@ it("按运行种类和角色枚举 Agent 启动时的任务", () => {
   const withoutAgent = new Set([
     "queries-preview", "agent-followup", "sync", "wake", "peer-agent", "speaking-review", "probe",
     "replay", "replay-judge", "eval", "eval-judge", "role-merge", "lark-resource-parse",
-    "flow-runner", "flow-blocker-check", "rule-fire", "rule-script", "mention", "problem-follow",
+    "flow-runner", "flows-request", "flow-blocker-check", "rule-fire", "rule-script", "mention", "problem-follow",
   ]);
   // 通用运行和子运行按实际调用取角色。其余用消费者登记的运行种类与角色。
   const rolesByKind: Record<string, readonly string[]> = {
