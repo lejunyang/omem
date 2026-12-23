@@ -9,6 +9,8 @@ import { HttpError, now, sha256 } from "../../../core/util.ts";
 import { forgetPluginHooks } from "./hooks/hooks.ts";
 import { retireCredentialPlugin } from "../../agent/credentials/credential-registry.ts";
 import { readLinks } from "./catalog/links.ts";
+import { removeSeededAnswers } from "./catalog/contributions.ts";
+import { packFileProblems } from "./catalog/pack-files.ts";
 import { isBuiltinPlugin, dataPluginsDir, manifestSchema, type PluginManifest } from "./registry.ts";
 import { inspectScenario, type PresetLookup } from "./scenario-metadata.ts";
 
@@ -225,6 +227,7 @@ export async function installPlugin(app: App, spec: string, opts: { build?: stri
     }
     const manifest = checked.data;
     const scenario = inspectScenario(dir, manifest.scenario, opts.presetExists);
+    const warnings = [...(scenario.warnings ?? []), ...packFileProblems(dir)];
     if (isBuiltinPlugin(manifest.id)) throw new HttpError(409, `插件 id ${manifest.id} 和内置插件重名`);
     if (readLinks(app)[manifest.id]) throw new HttpError(409, `插件 ${manifest.id} 链接着开发目录（${readLinks(app)[manifest.id].dir}）：先 omem plugin unlink ${manifest.id}`);
     const target = checkedTarget(app, manifest.id);
@@ -244,7 +247,7 @@ export async function installPlugin(app: App, spec: string, opts: { build?: stri
     writeFileSync(join(dir, INFO), JSON.stringify({ source: sourceText(src), version, installedAt: now() } satisfies InstallInfo, null, 2));
     if (replaced) rmSync(target, { recursive: true, force: true });
     cpSync(dir, target, { recursive: true });
-    return { id: manifest.id, dir: target, version, replaced, ...(buildLog ? { buildLog } : {}), ...scenario };
+    return { id: manifest.id, dir: target, version, replaced, ...(buildLog ? { buildLog } : {}), ...scenario, ...(warnings.length ? { warnings } : {}) };
   } finally {
     rmSync(work, { recursive: true, force: true });
   }
@@ -255,6 +258,7 @@ export function removeInstalled(app: App, id: string) {
   const dir = checkedTarget(app, id);
   if (!installInfo(dir)) throw new HttpError(400, `插件 ${id} 不是装进来的，不删除；要删就自己删 ${dir}`);
   rmSync(dir, { recursive: true, force: true });
+  removeSeededAnswers(app, id);
   forgetPluginHooks(app, id);
   retireCredentialPlugin(app, id);
 }

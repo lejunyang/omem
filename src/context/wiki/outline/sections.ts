@@ -36,16 +36,19 @@ export function serializeSection({ id: _id, body, ...meta }: Section) {
 
 const byOrder = (a: Section, b: Section) => (a.order ?? 99) - (b.order ?? 99) || (a.id < b.id ? -1 : 1);
 
-/** 一个目录下的栏目文件。写坏的单独列出来，不影响别的栏目。 */
-export function readSectionDir(dir: string): { sections: Section[]; problems: { id: string; message: string }[] } {
+/** 一批栏目文件。写坏的单独列出来，不影响别的栏目。 */
+export function readSectionFiles(files: { id: string; raw: string }[]): { sections: Section[]; problems: { id: string; message: string }[] } {
   const sections: Section[] = [], problems: { id: string; message: string }[] = [];
-  for (const file of existsSync(dir) ? readdirSync(dir).filter(f => f.endsWith(".md")) : []) {
-    const id = file.slice(0, -3);
-    try { sections.push(parseSection(id, readFileSync(join(dir, file), "utf8"))); }
+  for (const { id, raw } of files) {
+    try { sections.push(parseSection(id, raw)); }
     catch (e) { problems.push({ id, message: (e as Error).message }); }
   }
   return { sections: sections.sort(byOrder), problems };
 }
+
+/** 一个目录下的栏目文件。 */
+export const readSectionDir = (dir: string) => readSectionFiles((existsSync(dir) ? readdirSync(dir).filter(f => f.endsWith(".md")) : [])
+  .map(file => ({ id: file.slice(0, -3), raw: readFileSync(join(dir, file), "utf8") })));
 
 export const readOutline = (app: App, spaceId: string) => readSectionDir(sectionsDir(app, spaceId));
 /** 空间的栏目，按顺序；没有提纲时是空的。 */
