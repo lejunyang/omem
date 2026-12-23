@@ -1,5 +1,5 @@
 {
-  "sqliteVersion": 309,
+  "sqliteVersion": 310,
   "objects": [
     {
       "name": "chunks_fts",
@@ -2359,6 +2359,11 @@
       "references": []
     },
     {
+      "table": "team_posts",
+      "column": "rowid",
+      "references": []
+    },
+    {
       "table": "ui_pages",
       "column": "rowid",
       "references": []
@@ -2518,32 +2523,32 @@
     },
     {
       "file": "src/kernel/peers/pull-data.ts",
-      "line": 227,
+      "line": 229,
       "sql": "select rowid as _rowid, ${…} from ${…} where rowid > ? order by rowid limit ${…}"
     },
     {
       "file": "src/kernel/peers/pull-data.ts",
-      "line": 404,
+      "line": 406,
       "sql": "select rowid as _rowid, * from ${…} where source_id is not null"
     },
     {
       "file": "src/kernel/peers/pull-data.ts",
-      "line": 408,
+      "line": 410,
       "sql": "update ${…} set line = ?, sync_updated_at = sync_updated_at where rowid = ?"
     },
     {
       "file": "src/kernel/peers/pull-data.ts",
-      "line": 411,
+      "line": 413,
       "sql": "update ${…} set line_start = ?, line_end = ? where rowid = ?"
     },
     {
       "file": "src/kernel/peers/pull-data.ts",
-      "line": 436,
+      "line": 438,
       "sql": "update ${…} set ${…} where rowid = ?"
     },
     {
       "file": "src/kernel/peers/pull-data.ts",
-      "line": 506,
+      "line": 508,
       "sql": "update ${…} set ${…} = ? where rowid = ?"
     },
     {

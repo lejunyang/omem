@@ -1,7 +1,6 @@
 import type { App } from "../../../../core/app.ts";
 import { one, setKv } from "../../../../core/db.ts";
 import { json, now } from "../../../../core/util.ts";
-import { nodeId } from "../../../../kernel/peers/peers.ts";
 import { SWITCHES, type Push, type Switch } from "./schema.ts";
 
 /**
@@ -12,7 +11,6 @@ const key = (spaceId: string) => `tracking_push_here:${spaceId}`;
 type Here = Partial<Record<Switch, string>>;
 /** 本机从什么时候开始发这几种；没有的由别的设备发，或者没打开。 */
 export const hereSince = (app: App, spaceId: string) => json<Here>(one<{ value: string }>(app.db, "select value from kv where key=?", key(spaceId))?.value, {});
-export const nodeHere = nodeId;
 
 /** 刚打开的记到本机，关掉的去掉。 */
 export function noteSwitches(app: App, spaceId: string, before: Push, after: Push) {

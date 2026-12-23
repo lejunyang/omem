@@ -1,7 +1,7 @@
 import type { App } from "../../../../core/app.ts";
 import { all, one, run } from "../../../../core/db.ts";
 import { json, newId, now, zonedParts } from "../../../../core/util.ts";
-import { nodeHere } from "./here.ts";
+import { nodeId } from "../../../../kernel/peers/peers.ts";
 import type { PostKind } from "./schema.ts";
 
 /** 往群里发的每一条，存在 `team_posts`（kernel/db/migrations/0313.ts）。读写都在这里。 */
@@ -36,29 +36,26 @@ const toPost = (r: Row): Post => ({
 
 export const todayIn = (app: App, at: Date) => zonedParts(at, app.config.timezone).date;
 
-/** 新的一条。`id` 给出时同样的只有一条：两台设备各自拟过的，同步以后还是一条。 */
+/** 新的一条。`id` 给出时是固定的：两台设备各自拟过的，同步以后还是一条。 */
 export function addPost(app: App, p: Pick<Post, "spaceId" | "kind" | "chatId" | "day" | "text" | "why"> & Partial<Pick<Post, "id" | "chatName" | "items" | "snapshot">> & { state?: "gathering" | "held" }): Post {
   const id = p.id ?? newId("tp"), at = now();
-  run(app.db, `insert into team_posts(id,space_id,kind,chat_id,chat_name,day,items,why,text,snapshot,state,node,created_at,updated_at) values(?,?,?,?,?,?,?,?,?,?,?,?,?,?) on conflict(id) do nothing`,
-    id, p.spaceId, p.kind, p.chatId, p.chatName ?? null, p.day, JSON.stringify(p.items ?? []), p.why, p.text, JSON.stringify(p.snapshot ?? {}), p.state ?? "held", nodeHere(app), at, at);
+  run(app.db, `insert into team_posts(id,space_id,kind,chat_id,chat_name,day,items,why,text,snapshot,state,node,created_at,updated_at) values(?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+    id, p.spaceId, p.kind, p.chatId, p.chatName ?? null, p.day, JSON.stringify(p.items ?? []), p.why, p.text, JSON.stringify(p.snapshot ?? {}), p.state ?? "held", nodeId(app), at, at);
   return getPost(app, id)!;
 }
 export const getPost = (app: App, id: string) => { const r = one<Row>(app.db, "select * from team_posts where id=?", id); return r ? toPost(r) : null; };
 
 /** 改一条；`from` 给出时只在它还是这几种状态时改，改没改到由返回值说。 */
 export function setPost(app: App, id: string, patch: Partial<Omit<Post, "id" | "spaceId" | "kind" | "chatId" | "node" | "createdAt">>, from?: PostState[]): boolean {
-  const columns: Record<string, string | number | null> = {};
-  for (const [k, v] of Object.entries(patch)) {
-    const column = k.replace(/[A-Z]/g, c => `_${c.toLowerCase()}`);
-    columns[column] = typeof v === "boolean" ? Number(v) : v !== null && typeof v === "object" ? JSON.stringify(v) : v ?? null;
-  }
-  const names = Object.keys(columns);
-  return run(app.db, `update team_posts set ${names.map(n => `${n}=?,`).join("")} updated_at=? where id=? ${from ? `and state in (${from.map(() => "?").join(",")})` : ""}`,
-    ...Object.values(columns), now(), id, ...(from ?? [])).changes === 1;
+  const old = getPost(app, id);
+  if (!old || from && !from.includes(old.state)) return false;
+  const p = { ...old, ...patch };
+  return run(app.db, `update team_posts set day=?,chat_name=?,items=?,why=?,text=?,snapshot=?,state=?,reason=?,ask_id=?,message_id=?,decided_by=?,edited=?,outcome=?,decided_at=?,sent_at=?,updated_at=? where id=? and state=?`,
+    p.day, p.chatName, JSON.stringify(p.items), p.why, p.text, JSON.stringify(p.snapshot), p.state, p.reason, p.askId, p.messageId, p.decidedBy, Number(p.edited), JSON.stringify(p.outcome), p.decidedAt, p.sentAt, now(), id, old.state).changes === 1;
 }
 
 /** 这台设备提的、还在这一步的；别的设备同步过来的不管。 */
-export const mine = (app: App, state: PostState) => all<Row>(app.db, "select * from team_posts where state=? and node=? order by created_at,id", state, nodeHere(app)).map(toPost);
+export const mine = (app: App, state: PostState) => all<Row>(app.db, "select * from team_posts where state=? and node=? order by created_at,id", state, nodeId(app)).map(toPost);
 /** 一个空间从 `since` 起的，新的在前。 */
 export const postsSince = (app: App, spaceId: string, since: string) => all<Row>(app.db, "select * from team_posts where space_id=? and created_at>=? order by created_at desc,id desc", spaceId, since).map(toPost);
 /** 所有空间从 `since` 起的推进。 */
@@ -68,9 +65,9 @@ export const postsOfDay = (app: App, chatId: string, day: string) => all<Row>(ap
 /** 同一个空间、同一个群、同一种，答过的，新的在前。 */
 export const decidedPosts = (app: App, p: Pick<Post, "spaceId" | "kind" | "chatId">, since: string) => all<Row>(app.db, `select * from team_posts where space_id=? and kind=? and chat_id=? and ask_id is not null
   and state in ('sent','dropped') and decided_at>? order by decided_at desc,id desc limit 100`, p.spaceId, p.kind, p.chatId, since).map(toPost);
-/** 发到这个群的这一条消息，是不是这里发的。 */
-export const postByMessage = (app: App, messageIds: string[]) => {
-  const r = messageIds.length ? one<Row>(app.db, `select * from team_posts where message_id in (${messageIds.map(() => "?").join(",")}) limit 1`, ...messageIds) : undefined;
+/** 这一条消息（或者它回复的那条）是不是这里发的。 */
+export const postByMessage = (app: App, messageId: string, or = messageId) => {
+  const r = one<Row>(app.db, "select * from team_posts where message_id in (?,?) limit 1", messageId, or);
   return r ? toPost(r) : null;
 };
 /** 有没有发过什么：没有的话群里的每条消息都不用来对。 */

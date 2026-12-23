@@ -1,10 +1,10 @@
 import type { App } from "../../../../core/app.ts";
 import { findSpace } from "../../../../core/spaces.ts";
 import { nameForOthers } from "../../../../core/users.ts";
-import { HttpError, now, webLink } from "../../../../core/util.ts";
+import { HttpError, now } from "../../../../core/util.ts";
 import { chatName as knownName } from "../../../../kernel/agent/run/run-scope.ts";
 import { createAsk, getAsk, lapseAsk, registerAskHandler, setAskResult } from "../../../../kernel/asks/asks.ts";
-import type { UiField } from "../../../../kernel/asks/ui-blocks.ts";
+import type { UiField, ViewComponent } from "../../../../kernel/asks/ui-blocks.ts";
 import { channelOf } from "../../../../kernel/channels/registry.ts";
 import { talkingHours } from "../../members/ask-people.ts";
 import { CHANNEL } from "../report-chats.ts";
@@ -40,10 +40,11 @@ function askAbout(app: App, spaceId: string, posts: Post[]) {
     ui: {
       head: { title: n > 1 ? `要发到群里的 ${n} 条` : "要发到群里的一条", subtitle: name },
       body: `勾着的由机器人发出去，去掉勾的不发，字可以直接改。今天 ${UNTIL_HOUR} 点前没处理就作废。`,
-      // 带格式的先给看发出去是什么样，原文在下面改。
-      view: posts.filter(p => p.kind === "status" || p.kind === "change").map(p => ({ type: "markdown", text: p.text })),
+      // 带格式的先给看发出去是什么样，原文在下面改。飞书里换一行就是换行，网页上要写明。
+      view: posts.filter(p => p.kind === "status" || p.kind === "change").flatMap((p): ViewComponent[] => [
+        { type: "heading", text: `${KIND_LABEL[p.kind]}，发出去是这样` }, { type: "markdown", text: p.text.replace(/([^\n])\n(?=[^\n-])/g, "$1  \n") },
+      ]),
       fields, submitLabel: n > 1 ? "发勾上的" : "就这样",
-      links: [{ text: "在网页上看", url: webLink(app, `#/tracking/${encodeURIComponent(spaceId)}?tab=posts`) }],
     },
     context: { handler: POSTS_ASK, space: spaceId, posts: posts.map(p => p.id) },
   });
