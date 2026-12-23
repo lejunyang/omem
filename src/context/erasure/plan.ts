@@ -18,7 +18,7 @@ import { detailOf, itemsOf, type Row } from "./rows.ts";
 import { resolveScope, type Resolved, type Scope, type Targets } from "./scope.ts";
 
 /** One thing on the list the person looks through before deleting: they can open it, and leave it out by its `key`. */
-export type Listed = { key: string; kind: CitedKind | "source"; id: string; title: string; spaceId: string | null; space: string; link: string | null; /** For a chat taken in part: how many of its lines. */ lines?: number };
+export type Listed = { key: string; kind: CitedKind | "source"; id: string; title: string; spaceId: string | null; space: string; link: string | null; /** For a chat taken in part: how many of its lines. */ lines?: number; /** Someone else's: a chat, of which only the lines about the person can be asked for. */ chat?: true };
 export type Leftover = { what: "copies" | "sent" | "others" | "devices" | "backups" | "history" | "database" | "rewrite" | "stuck" | "sessions"; n: number; where: string };
 export type Impact = {
   /** What is deleted itself. */
@@ -107,7 +107,7 @@ export function describe(app: App, userId: string, plan: Plan): Impact {
   const names = new Map(all<{ id: string; name: string }>(app.db, "select id, name from spaces").map((s) => [s.id, s.name]));
   const listed = (c: { kind: Listed["kind"]; id: string; title: string; spaceId: string | null; itemId?: string | null }, more: Partial<Listed> = {}): Listed =>
     ({ key: `${c.kind}:${c.id}`, kind: c.kind, id: c.id, title: c.title, spaceId: c.spaceId, space: names.get(c.spaceId ?? "") ?? "", link: linkOf(c), ...more });
-  const sources = (ids: string[]) => [...parts(ids)].flatMap((p) => all<{ id: string; title: string; spaceId: string }>(app.db, `select id, title, space_id spaceId from sources where id in (${places(p.length)}) order by title`, ...p));
+  const sources = (ids: string[]) => [...parts(ids)].flatMap((p) => all<{ id: string; title: string; spaceId: string; type: string }>(app.db, `select id, title, space_id spaceId, kind type from sources where id in (${places(p.length)}) order by title`, ...p));
   const own = touchable(app, userId, plan.cited);
   return {
     targets: sources([...plan.targets.keys()]).map((s) => { const at = plan.targets.get(s.id); return listed({ kind: "source", ...s }, at ? { lines: at.size } : {}); }),
@@ -115,7 +115,7 @@ export function describe(app: App, userId: string, plan: Plan): Impact {
     shared: own.filter((c) => !c.only).map((c) => listed(c)),
     traces: traces(app, plan),
     beyond: beyond(app, plan, plan.cited.length - own.length),
-    apply: sources(plan.resolved.apply).map((s) => listed({ kind: "source", ...s })),
+    apply: sources(plan.resolved.apply).map((s) => listed({ kind: "source", ...s }, s.type === "chat" ? { chat: true } : {})),
     withdraw: sources(plan.resolved.shared).map((s) => listed({ kind: "source", ...s })),
     needsReason: plan.resolved.managed,
   };

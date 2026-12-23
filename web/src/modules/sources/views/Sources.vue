@@ -4,10 +4,14 @@ import RichText from "../../../ui/RichText.vue";
 import { computed, nextTick, onMounted, ref, watch } from "vue";
 import { useRoute, useRouter } from "vue-router";
 import { pageParam } from "../../../lib/route";
-import { del, get, post, put, type Source } from "../../../api";
+import { get, post, put, type Source } from "../../../api";
 import UiSegmented from "../../../ui/UiSegmented.vue";
 import RangeChoice from "../../../ui/RangeChoice.vue";
-import ChatView from "../components/ChatView.vue";
+import ChatView, { type PickedMessage } from "../components/ChatView.vue";
+import DeleteMenu from "../../erasure/components/DeleteMenu.vue";
+import RequestSheet from "../../erasure/components/RequestSheet.vue";
+import { pickedScope } from "../../erasure/lib/erasure";
+import { scopeQuery } from "../../../../../src/kernel/base/erase-scope";
 import CodeView from "../components/CodeView.vue";
 import Skeleton from "../../../ui/Skeleton.vue";
 import VirtualList from "../../../ui/VirtualList.vue";
@@ -349,11 +353,17 @@ async function openSymbol(sourceId: string, qname: string) {
   symbol.value = qname;
   relations.value = await get<Relations>(`/api/sources/${sourceId}/relations?qname=${encodeURIComponent(qname)}`);
 }
-async function remove() {
-  if (!detail.value || !(await confirmDialog(`移除材料「${detail.value.source.title}」？`, { message: "引用它的页面会提示材料已移除。", okText: "移除", danger: true }))) return;
-  await del(`/api/sources/${detail.value.source.id}`);
+function removed() {
   router.push("/sources");
   void load();
+}
+// Deleting: some messages of a chat are ticked in it first; the rest goes from the menu (modules/erasure/components/DeleteMenu.vue).
+const picking = ref(false), asking = ref<[number, number] | null>(null);
+watch(id, () => { picking.value = false; asking.value = null; });
+function pickedMessages(list: PickedMessage[]) {
+  const s = detail.value!.source;
+  if (detail.value!.erase === "apply") asking.value = [Math.min(...list.map((m) => m.line)), Math.max(...list.map((m) => m.line))];
+  else void router.push({ path: "/erase", query: scopeQuery(pickedScope(s.id, list)) });
 }
 async function makeCards() {
   if (!detail.value) return;
@@ -453,7 +463,7 @@ const kindIcon: Record<string, string> = { code: "code", doc: "file", chat: "cha
             <button v-if="(isMarkdown || isChat) && !showStructured" class="btn ghost sm" @click="raw = !raw">{{ raw ? (isChat ? "聊天视图" : "排版视图") : "原文行号" }}</button>
             <button v-if="larkChatId" class="btn ghost sm" title="把更早的消息也读进来" @click="backfill"><Icon name="history" :size="14" />回溯历史</button>
             <button v-if="moduleOn('learn')" class="btn ghost sm" @click="makeCards"><Icon name="cap" :size="14" />生成卡片</button>
-            <button class="btn ghost sm icon danger" title="移除" @click="remove"><Icon name="trash" :size="14" /></button>
+            <DeleteMenu v-if="!detail.source.deletedAt" :key="detail.source.id" :source="detail.source" :right="detail.erase" :cited-by="detail.citedBy" :can-pick="isChat && !raw && !showStructured" @pick="picking = true" @removed="removed" />
           </div>
           <SourceAttention v-if="!detail.source.deletedAt && !['code','conversation','activity','work'].includes(detail.source.kind)" :source="detail.source" :notes="detail.notes ?? []" @changed="attentionChanged" @go-line="(a, b) => goLine(a, b)" />
           <SourceReadingTier v-if="!detail.source.deletedAt && detail.readingTier" :source="detail.source" :reading="detail.readingTier" @changed="loadDetail()" />
@@ -488,7 +498,7 @@ const kindIcon: Record<string, string> = { code: "code", doc: "file", chat: "cha
               <button class="btn ghost sm" :disabled="detailLoading" @click="loadAll">加载全部</button>
             </div>
             <SourceStructured v-if="showStructured && display" :source-id="detail.source.id" :text="detail.text" :start="detail.lineStart" :display="display" :space="detail.source.spaceId" :from="hl?.from" :to="hl?.to" @pick="pickLines" @raw="rawAt" />
-            <ChatView v-else-if="isChat && !raw" :source-id="detail.source.id" :text="detail.text" :start="detail.lineStart" :space="detail.source.spaceId" :from="hl?.from" :to="hl?.to" />
+            <ChatView v-else-if="isChat && !raw" :source-id="detail.source.id" :text="detail.text" :start="detail.lineStart" :space="detail.source.spaceId" :from="hl?.from" :to="hl?.to" :picking="picking" :pick-text="detail.erase === 'apply' ? '申请删除' : '看会影响什么'" @picked="pickedMessages" @cancel="picking = false" />
             <CodeView v-else-if="raw || !isMarkdown" :text="detail.text" :start="detail.lineStart" :path="detail.source.uri" :from="hl?.from" :to="hl?.to" :wrap="isMarkdown || isChat" />
             <div v-else-if="docParts?.cited.trim()" class="card pad doc">
               <Markdown v-if="docParts.before.trim()" :source="docParts.before" :space="detail.source.spaceId" />
@@ -518,6 +528,7 @@ const kindIcon: Record<string, string> = { code: "code", doc: "file", chat: "cha
         </div>
       </template>
     </main>
+    <RequestSheet v-if="asking && detail" :source="detail.source.id" :title="detail.source.title" chat :lines="asking" @close="asking = null" />
     <DigestJobs v-if="digestOpen && digestAllowed" :space="state.space" @close="digestOpen = false; loadLevels()" />
   </div>
 </template>
@@ -755,6 +766,10 @@ const kindIcon: Record<string, string> = { code: "code", doc: "file", chat: "cha
   .outline {
     display: none;
   }
+}
+/* Under the app's own bar at the top (App.vue .topbar): the bottom of a chat being picked from stays on the screen. */
+@media (max-width: 860px) {
+  .sources { height: calc(100% - 47px); }
 }
 @media (max-width: 760px) {
   .sources {

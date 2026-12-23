@@ -7,7 +7,7 @@ import Icon from "./Icon.vue";
  * component). Items are `button role="menuitem"` in the default slot; `pick` closes the menu, then runs.
  * Esc and a click outside close it; focus goes back to the button.
  */
-const props = withDefaults(defineProps<{ label?: string }>(), { label: "更多操作" });
+const props = withDefaults(defineProps<{ label?: string; /** Another button than “…”: 删除 with several ways. */ icon?: string }>(), { label: "更多操作", icon: "more" });
 const open = ref(false);
 const box = ref<HTMLElement>();
 const trigger = ref<HTMLButtonElement>();
@@ -35,7 +35,7 @@ function pick(fn: () => unknown) {
 
 <template>
   <div ref="box" class="more-wrap">
-    <button ref="trigger" type="button" class="btn ghost sm icon" :title="props.label" :aria-label="props.label" aria-haspopup="menu" :aria-expanded="open" @click="toggle"><Icon name="more" :size="15" /></button>
+    <button ref="trigger" type="button" class="btn ghost sm icon" :title="props.label" :aria-label="props.label" aria-haspopup="menu" :aria-expanded="open" @click="toggle"><Icon :name="props.icon" :size="15" /></button>
     <div v-if="open" class="more-menu" role="menu" @keydown.esc.prevent="close">
       <slot :pick="pick" />
     </div>

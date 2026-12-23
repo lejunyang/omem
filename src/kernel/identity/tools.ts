@@ -47,6 +47,8 @@ const toolCapabilities: Record<string, ToolCapability> = {
   record_findings: "memory.write", revise_source_finding: "memory.write", update_profile: "memory.write", read_findings: "sources.view", read_profile: "sources.view",
   // Everyone's own Feishu capture settings: the handler reads and changes only those of the person the run is for.
   my_capture: "ask.send",
+  // What someone wants deleted of their own collected material: worked out, never carried out; whose it is to delete is judged per material.
+  find_to_delete: "ask.send",
   // A QR image of a text, kept on the run (nothing of a space is read): anyone who may use the assistant.
   make_qr: "ask.send",
   peer_search: "owner", peer_read: "owner", suggest_next: "ask.send", say: "ask.send", show: "ask.send", withdraw_ask: "ask.send",

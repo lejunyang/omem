@@ -19,9 +19,11 @@ export function registerErasureRoutes(server: FastifyInstance, app: App) {
     await Promise.race([m.goOn(app).catch(() => {}), new Promise((resolve) => setTimeout(resolve, WAIT_MS).unref())]);
     return m.erasure(app, userId, e.id);
   };
-  server.post("/api/erasures/preview", async (req) => (await service()).preview(app, who(req), q(z.object({ scope: scopeSchema }), req.body).scope));
+  /** What the person unticked, by key. */
+  const except = z.array(z.string().max(300)).max(5000).optional();
+  server.post("/api/erasures/preview", async (req) => { const o = q(z.object({ scope: scopeSchema, except }), req.body); return (await service()).preview(app, who(req), o.scope, o.except); });
   server.post("/api/erasures", async (req) => settled((await service()).confirm(app, who(req), q(z.object({
-    scope: scopeSchema, except: z.array(z.string().max(300)).max(5000).optional(), reason: z.string().max(500).optional(), now: z.boolean().optional(),
+    scope: scopeSchema, except, reason: z.string().max(500).optional(), now: z.boolean().optional(),
   }), req.body)), who(req)));
   server.get("/api/erasures", async (req) => (await service()).listErasures(app, who(req), q(page, req.query)));
   server.get("/api/erasures/:id", async (req) => (await service()).erasure(app, who(req), id(req)));

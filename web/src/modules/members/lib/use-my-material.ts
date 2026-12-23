@@ -1,6 +1,7 @@
 import { computed, inject, provide, ref, type InjectionKey } from "vue";
 import { useRoute, useRouter } from "vue-router";
 import { get, post, put } from "../../../api";
+import { moduleOn } from "../../../lib/caps";
 import { confirmDialog } from "../../../lib/dialog";
 import { toast } from "../../../store";
 import type { Collect, Draft, MyCapture, MyChat, Rule, Scope, Setting } from "./my-material";
@@ -17,7 +18,7 @@ function create() {
   const info = ref<MyCapture | null>(null), failed = ref("");
   const chats = ref<MyChat[] | null>(null), chatsFailed = ref(""), listing = ref(false);
   const editing = ref<Draft | null>(null);
-  const tab = computed<Tab>(() => (route.query.section === "team-documents" || route.query.tab === "kept" ? "kept" : route.query.tab === "log" ? "log" : "collect"));
+  const tab = computed<Tab>(() => (!moduleOn("lark") ? "log" : route.query.section === "team-documents" || route.query.tab === "kept" ? "kept" : route.query.tab === "log" ? "log" : "collect"));
   /** `section=team-documents` is what the weekly note links to. */
   const team = computed(() => route.query.section === "team-documents" || route.query.where === "team");
   const goto = (to: Tab, where?: "team") => router.replace({ query: { section: "mine", ...(to === "collect" ? {} : { tab: to }), ...(where ? { where } : {}) } });

@@ -6,6 +6,7 @@ import { registerRepositoryTools } from "../loops/coding/tools/spaces.ts";
 import { registerAccessTools } from "../kernel/tools/access.ts";
 import { registerSourceSearchTools, registerSourceScanTools } from "./tools/search.ts";
 import { registerPeerTools } from "../kernel/tools/peers.ts";
+import { registerFindToDeleteTool } from "../context/erasure/tools/find.ts";
 import { registerSourceOutlineTool, registerAttentionTools } from "../context/sources/tools/catalog.ts";
 import { registerFindSymbolTool } from "../loops/coding/tools/search.ts";
 import { registerConversationTools } from "../context/items/tools/conversations.ts";
@@ -75,6 +76,7 @@ function registerBuiltInTools() {
   registerSourceOutlineTool();
   registerSourceScanTools();
   registerAttentionTools();
+  registerFindToDeleteTool();
   registerLevelCheckTool();
   registerFindSymbolTool();
 

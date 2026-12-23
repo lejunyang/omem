@@ -1,3 +1,4 @@
+import type { EraseRight } from "../../erasure/lib/erasure";
 import { computed, nextTick, ref, watch } from "vue";
 import { get, post, type Source } from "../../../api";
 import { readsAsDocument } from "./sources";
@@ -21,6 +22,8 @@ export type Detail = {
   /** A group chat (or a document linked there) of theirs filed in a space they cannot open: earlier lines blanked. */
   asReader?: boolean;
   notes: SourceNote[];
+  /** Whose it is to delete (src/context/erasure/access.ts); absent when read as one of their chats. */
+  erase?: EraseRight;
   /** Chats only: the reading tier right now (src/context/sources/intake/reading.ts `readingDetails`). */
   readingTier?: ReadingTierView;
 };

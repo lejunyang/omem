@@ -11,7 +11,7 @@ import { proposalOrigins, requireOwnOrigins } from "./origins.ts";
 import { findProposalKind, listProposalKinds } from "./registry.ts";
 import { compareProposals, decodeProposalCursor, encodeProposalCursor, insertProposal, listProposals,
   dropDraft, ProposalConflictError, proposalFromRow, readProposal, updateProposalState, type ProposalRow } from "./repository.ts";
-import { answerAction, answerChoice, askDeciders, askedProposal, canDecide, decidedProposalAsk, decidesFor, eligibleDeciders, HANDLED,
+import { answerAction, answerChoice, answerNote, askDeciders, askedProposal, canDecide, decidedProposalAsk, decidesFor, eligibleDeciders, HANDLED,
   moveProposalAsk, notifyDeciders, openProposalAsk, PROPOSAL_ASK, toProposalAsk, type ProposalAsk } from "./asks.ts";
 import type { Level, Proposal, ProposalAction, ProposalCaller, ProposalDetail, ProposalEffect, ProposalKind, ProposalPage,
   ProposalQuery, ProposalRef, ProposalState, SqlValue } from "./types.ts";
@@ -370,9 +370,9 @@ const settle = (app: App, p: Proposal, update: StateUpdate): Proposal =>
   ({ ...p, ...update, nativeState: update.state, version: updateProposalState(app.db, p.ref, p.version, update) });
 
 /** After a kernel-table record is settled: drop its reminder and tell the proposer (unless they did it). */
-function settled(app: App, p: Proposal, caller: ProposalCaller, action: ProposalAction, note: string) {
+function settled(app: App, kind: ProposalKind, p: Proposal, caller: ProposalCaller, action: ProposalAction, note: string) {
   forgetReminder(app, p.ref);
-  if (p.origin.userId !== caller.userId) tellProposer(app, p, `你的提议${OUTCOME[action]}：${p.title}`, action === "reject" ? note || undefined : undefined);
+  if (p.origin.userId !== caller.userId) tellProposer(app, p, `你的提议${OUTCOME[action]}：${p.title}`, action === "reject" || action === "adopt" && kind.rejectReason ? note || undefined : undefined);
 }
 
 /**
@@ -395,7 +395,7 @@ async function execute(app: App, kind: ProposalKind, p: Proposal, caller: Propos
       throw error;
     }
   }
-  settled(app, p, caller, action, note);
+  settled(app, kind, p, caller, action, note);
   return result;
 }
 
@@ -434,8 +434,6 @@ function answeredRecord(app: App, context: Record<string, unknown>): { kind: Pro
 
 const ANSWERED = { adopt: "已采纳，已通知提议人", reject: "未采纳，已通知提议人" };
 
-const answerNote = (ask: Ask) => ask.answer?.split("：").slice(1).join("：") ?? "";
-
 /**
  * Adopting or rejecting a kernel-table record, awaited before the answer is written (the ask's prepare
  * step), whether the answer comes from a card or from decideProposal: the record at the asked version,
@@ -473,7 +471,7 @@ export async function settleProposalAnswer(app: App, ask: Ask, context: Record<s
   const kind = enabledKind(ref.kind);
   const caller = { userId: ask.answeredBy!, runId: null };
   const action = answerAction(ask), note = answerNote(ask);
-  if (kind.commit) return settled(app, readProposal(app.db, ref)!, caller, action, note);
+  if (kind.commit) return settled(app, kind, readProposal(app.db, ref)!, caller, action, note);
   try {
     const p = readProposal(app.db, ref);
     if (!p || p.version !== context.proposalVersion) throw new ProposalConflictError(ref);
