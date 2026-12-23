@@ -2,6 +2,7 @@ import { mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { assertOwnRange, changeBase, planBranch, withDiffBase } from "../../../../src/loops/coding/branch/code-branch.ts";
+import { hostRemote } from "../../../../src/loops/coding/branch/delegation-remote.ts";
 import { finishSync, settleDiffBase, syncWorktree } from "../../../../src/loops/coding/branch/code-sync.ts";
 import { addTask, getTask, recordCheckpoint, scheduleWorkRevert, settleCodingRound, updateTask } from "../../../../src/loops/coding/tasks/code-tasks.ts";
 import { createRun, setRunOutput } from "../../../../src/kernel/agent/run/runs.ts";
@@ -65,7 +66,7 @@ afterEach(async () => {
 
 /** A delegation on the existing release branch, worktree detached at the local branch's tip. */
 async function delegate(): Promise<{ id: string; wt: WorktreeRef }> {
-  const plan = await planBranch(getSpace(app, "shop"), "r1", { from: "release" });
+  const plan = await planBranch(getSpace(app, "shop"), "r1", { from: "release" }, hostRemote);
   sh(root, "worktree", "add", "-q", "--detach", path, plan.base);
   const wt: WorktreeRef = { space: "shop", path, branch: plan.branch, base: plan.base, start: plan.base, targetBranch: plan.branch, commits: true, ...(plan.diffBase ? { diffBase: plan.diffBase } : {}) };
   const r = createRun(app, { userId: "owner", kind: "code", spaceId: "shop", title: "示例改动", input: { task: "改", taskMode: true } });
@@ -80,7 +81,7 @@ describe("the comparison base of a reused branch", { timeout: 60000 }, () => {
     sh(root, "update-ref", "refs/remotes/origin/release", stale); // the planning machine has not fetched yet
     const { wt } = await delegate();
     expect(wt).toMatchObject({ start: stale, diffBase: stale });
-    expect((await syncWorktree(root, wt, { pull: true }, noConflicts, () => {})).stopped).toBeNull();
+    expect((await syncWorktree(root, wt, { pull: true, fetch: hostRemote.fetch }, noConflicts, () => {})).stopped).toBeNull();
     settleDiffBase(wt);
     expect(wt.diffBase).toBe(ahead);
     const mine = commit(path, "app.ts", "export const a = 2;\n", "mine");
@@ -88,7 +89,7 @@ describe("the comparison base of a reused branch", { timeout: 60000 }, () => {
     expect(sh(path, "diff", "--name-only", changeBase(path, wt), "HEAD")).toBe("app.ts");
     // An older endpoint (before a later sync) still compares from the origin commit it contained.
     const later = advanceOrigin(2, "later");
-    expect((await syncWorktree(root, wt, { pull: true }, noConflicts, () => {})).stopped).toBeNull();
+    expect((await syncWorktree(root, wt, { pull: true, fetch: hostRemote.fetch }, noConflicts, () => {})).stopped).toBeNull();
     settleDiffBase(wt);
     expect(wt.diffBase).toBe(later);
     expect(changeBase(path, wt, mine)).toBe(ahead);
@@ -100,7 +101,7 @@ describe("the comparison base of a reused branch", { timeout: 60000 }, () => {
     sh(root, "checkout", "-q", "main");
     commit(root, "upstream.ts", "export const u = 1;\n", "upstream");
     sh(root, "push", "-q", "origin", "main");
-    expect((await syncWorktree(root, wt, { onto: "main" }, noConflicts, () => {})).stopped).toBeNull();
+    expect((await syncWorktree(root, wt, { onto: "main", fetch: hostRemote.fetch }, noConflicts, () => {})).stopped).toBeNull();
     settleDiffBase(wt);
     expect(wt.diffBase).toBe(sh(path, "rev-parse", "HEAD"));
     commit(path, "app.ts", "export const a = 2;\n", "mine");
@@ -109,7 +110,7 @@ describe("the comparison base of a reused branch", { timeout: 60000 }, () => {
     const before = wt.diffBase;
     commit(root, "upstream2.ts", "export const v = 1;\n", "upstream 2");
     sh(root, "push", "-q", "origin", "main");
-    expect((await syncWorktree(root, wt, { onto: "main" }, noConflicts, () => {})).stopped).toBeNull();
+    expect((await syncWorktree(root, wt, { onto: "main", fetch: hostRemote.fetch }, noConflicts, () => {})).stopped).toBeNull();
     settleDiffBase(wt);
     expect(wt.diffBase).toBe(before);
     expect(sh(path, "diff", "--name-only", changeBase(path, wt), "HEAD").split("\n")).toContain("app.ts");
@@ -121,7 +122,7 @@ describe("the comparison base of a reused branch", { timeout: 60000 }, () => {
     const base = wt.diffBase;
     sh(path, "push", "-q", "origin", `${mine}:refs/heads/release`);
     advanceOrigin(2, "after-push");
-    expect((await syncWorktree(root, wt, { pull: true }, noConflicts, () => {})).stopped).toBeNull();
+    expect((await syncWorktree(root, wt, { pull: true, fetch: hostRemote.fetch }, noConflicts, () => {})).stopped).toBeNull();
     settleDiffBase(wt);
     expect(wt.diffBase).toBe(base);
     expect(sh(path, "diff", "--name-only", changeBase(path, wt), "HEAD").split("\n")).toContain("app.ts");
@@ -134,7 +135,7 @@ describe("the comparison base of a reused branch", { timeout: 60000 }, () => {
     commit(other, "app.ts", "export const a = 3;\n", "theirs");
     sh(other, "push", "-q", "origin", "release");
     const theirs = sh(other, "rev-parse", "HEAD");
-    const r = await syncWorktree(root, wt, { pull: true }, async () => {}, () => {});
+    const r = await syncWorktree(root, wt, { pull: true, fetch: hostRemote.fetch }, async () => {}, () => {});
     expect(r.stopped).toBeTruthy();
     settleDiffBase(wt);
     expect(wt).toMatchObject({ diffBaseNext: theirs });

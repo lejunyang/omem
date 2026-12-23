@@ -1,7 +1,7 @@
 import { afterEach, expect, it } from "vitest";
 import { captureChoice, pendingCapture } from "../../../../../src/kernel/identity/login/login.ts";
 import { setLarkCliForTests } from "../../../../../src/adapters/channels/lark/lark-cli.ts";
-import { docCaptureOf, docSkipper, parseDocRule, setDocCapture } from "../../../../../src/adapters/channels/lark/docs/lark-doc-filter.ts";
+import { docCaptureOf, docRules, parseDocRule, setDocCapture } from "../../../../../src/adapters/channels/lark/docs/lark-doc-filter.ts";
 import { captureRecentDocs } from "../../../../../src/adapters/channels/lark/lark-personal.ts";
 import { all, run } from "../../../../../src/core/db.ts";
 import { createUser, OWNER } from "../../../../../src/core/users.ts";
@@ -9,6 +9,7 @@ import { testApp } from "../../../../helpers.ts";
 
 afterEach(() => setLarkCliForTests(null));
 const ORIGIN = "https://tenant.larkoffice.com";
+const docSkipper = (...args: Parameters<typeof docRules>) => docRules(...args).skip;
 
 // A small Feishu: a personal library (LIB) with one page, a team base (TEAM) with 方案 → 细节, a folder with a doc.
 const nodes: Record<string, { space_id: string; node_token: string; obj_token: string; obj_type: string; title: string; parent_node_token?: string }> = {

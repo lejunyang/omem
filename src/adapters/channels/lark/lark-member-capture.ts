@@ -5,7 +5,8 @@ import { activeUser, findUser, personalSpaceId, userName } from "../../../core/u
 import { larkOpenIdOf } from "./identity/open-id.ts";
 import { findConnection, listConnections } from "../../../kernel/identity/vault.ts";
 import type { App } from "../../../core/app.ts";
-import { captureSpace, sharedCopyFor } from "../../../kernel/identity/capture-space.ts";
+import { sharedCopyFor } from "../../../kernel/identity/capture-space.ts";
+import { refused } from "../../../kernel/identity/capture/rules.ts";
 import { one, run } from "../../../core/db.ts";
 import { json } from "../../../core/util.ts";
 import { persistChatMessages, timeMs, type LarkMessage } from "./messages/lark-messages.ts";
@@ -15,7 +16,7 @@ import { chatListened, contextsOfChat } from "../../../loops/intake/listen.ts";
 import { docCaptureOf } from "./docs/lark-doc-filter.ts";
 import { captureCalendar, captureMinutes, captureRecentDocs, fetchMessages } from "./lark-personal.ts";
 import { larkConfig } from "./module/config.ts";
-import { capturePolicyFor, involves, kindSeen, listLarkChats, wantsIngest, type LarkChat } from "./personal/chats.ts";
+import { chatCapture, involves, kindSeen, listLarkChats, wantsIngest, type LarkChat } from "./personal/chats.ts";
 import { tellPolicyChange } from "./personal/policy-notice.ts";
 
 /**
@@ -73,62 +74,70 @@ export function chatTypes(app: App, userId: string, features: string[]) {
 }
 
 /** What is saved beside chats: granted, and not turned off here (all three are on until they turn them off). */
-function otherKinds(app: App, userId: string, features: string[]) {
+export function otherKinds(app: App, userId: string, features: string[]) {
   const on = findUser(app, userId)?.settings.larkCapture ?? {};
   return features.filter((f) => (f === "calendar" && on.calendar !== false) || (f === "minutes" && on.minutes !== false) || (f === "docs" && docCaptureOf(app, userId).on));
 }
 
-/**
- * Their policy for the chat. A one-to-one with another of omem's bots is known by the conversation kept there, and is
- * no material either; a group their own 关注 reads is read for it all the same, and kept without being digested.
- */
-function memberPolicy(app: App, userId: string, chat: LarkChat) {
-  if (chat.kind === "bot" && larkPrivateChat(app, chat.chatId)) return "skip";
-  const policy = capturePolicyFor(app, chat, userId);
-  return policy === "skip" && chat.mode !== "p2p" && chatListened(app, chat.chatId) && contextsOfChat(app, chat.chatId, userId).length ? "store" : policy;
-}
-
 /** Their recently active chats; returns how many messages were kept. */
 async function captureChats(app: App, userId: string, touched: Map<string, Set<string>>, types: string[]) {
+  const capture = chatCapture(app, userId);
+  const endMs = Date.now();
+  // A group their own 关注 reads is read for it though chats of its kind are not, and kept without being digested; not one they said to leave out.
+  const watched = (chat: LarkChat) => chat.mode !== "p2p" && chatListened(app, chat.chatId) && contextsOfChat(app, chat.chatId, userId).length > 0;
   // Feishu is asked for no message of a chat that is not kept, and such a chat takes no place among the ones read.
-  const chats = (await listLarkChats(app, 1, types.join(","))).filter((c) => memberPolicy(app, userId, c) !== "skip").slice(0, CHATS);
+  const chats = (await listLarkChats(app, 1, types.join(","))).flatMap((chat) => {
+    // A one-to-one with another of omem's bots is known by the conversation kept there, and is no material either.
+    if (chat.kind === "own-bot" || (chat.kind === "bot" && larkPrivateChat(app, chat.chatId))) return [];
+    const from = cursor(app, userId, chat.chatId)?.lastTime ?? endMs - LOOKBACK_MS;
+    const does = capture(chat);
+    const window = does.window(from, endMs) ?? (!refused(does.policy) && watched(chat) ? { from, to: endMs } : null);
+    if (!window) does.note();
+    return window ? [{ chat, window }] : [];
+  }).slice(0, CHATS);
   const me = larkOpenIdOf(app, userId);
   const { appId } = larkConfig(app);
-  const endMs = Date.now();
+  const personal = personalSpaceId(userId);
   let kept = 0;
-  for (const chat of chats) {
+  for (const { chat, window } of chats) {
     try {
-      // A copy in a shared space they read: reading it again would only duplicate it.
+      // A copy in a shared space they read: reading it again would only duplicate it. Not the one filed there because they
+      // said the chat may be shared: it goes on being fed from here, until they take that back.
       if (sharedCopyFor(app, userId, `lark:chat:${chat.chatId}`, "member-capture")) continue;
       const prev = cursor(app, userId, chat.chatId);
-      const fresh = newer(await fetchMessages(["+chat-messages-list", "--chat-id", chat.chatId, "--order", "asc"], prev?.lastTime ?? endMs - LOOKBACK_MS, endMs, { pages: 5, capture: { app, chatId: chat.chatId } }), prev);
-      // omem's own bot answering them (it @s whoever asked) is not someone talking to them.
-      const said = fresh.filter((m) => !(appId && m.sender?.id === appId));
-      const topics = new Set(prev?.topics);
-      for (const m of said) if (m.thread_id && involves([m], me)) topics.add(m.thread_id);
+      const fresh = newer(await fetchMessages(["+chat-messages-list", "--chat-id", chat.chatId, "--order", "asc"], window.from, window.to, { pages: 5, capture: { app, chatId: chat.chatId } }), prev);
       const kind = kindSeen(chat.kind, fresh, me);
-      const policy = memberPolicy(app, userId, { ...chat, kind });
-      if (fresh.length && policy !== "skip") {
-        const spaceId = captureSpace(app, "lark", chat.chatId, userId);
+      const does = capture({ ...chat, kind });
+      // What they said to leave out goes nowhere from here: not stored, not handed to a 关注.
+      const heard = fresh.filter((m) => does.keeps(m) || void does.note(m));
+      const reading = watched(chat);
+      const messages = heard.map((m) => ({ m, policy: does.of(m).value })).map((x) => (x.policy === "skip" && reading ? { ...x, policy: "store" as const } : x)).filter((x) => x.policy !== "skip");
+      // omem's own bot answering them (it @s whoever asked) is not someone talking to them.
+      const said = (m: LarkMessage) => !(appId && m.sender?.id === appId);
+      const topics = new Set(prev?.topics);
+      for (const m of heard) if (m.thread_id && said(m) && involves([m], me)) topics.add(m.thread_id);
+      if (messages.length) {
+        const place = does.place(), { spaceId } = place;
         // “（本人）” marks whom the space is read for: them in their own space, the owner in a team space.
         // The message row is shared by every copy: there only the owner's own messages are the owner's.
         const owner = larkConfig(app).ownerOpenId || undefined;
-        const own = spaceId === personalSpaceId(userId);
+        const own = spaceId === personal;
         const self = own ? me ?? "" : owner;
-        const r = persistChatMessages(app, { chatId: chat.chatId, spaceId, name: chat.name, chat: { mode: chat.mode, kind }, messages: fresh, owner, self, userId });
+        const r = persistChatMessages(app, { chatId: chat.chatId, ...place, name: chat.name, chat: { mode: chat.mode, kind }, messages: messages.map((x) => x.m), owner, self, scope: does.said, keeps: does.keeps });
+        await does.stored(r.id);
         // A team space's chat is the team's material, whoever of them it has to do with.
-        if (!own || wantsIngest(policy, involves(said, me, topics))) {
+        if (!own || messages.some(({ m, policy }) => wantsIngest(policy, said(m) && involves([m], me, topics)))) {
           if (r.id && r.status !== "unchanged") touched.set(spaceId, (touched.get(spaceId) ?? new Set()).add(r.id));
           // A chat put aside at a new month (lark-chat-roll.ts) got its last lines in this batch too.
           for (const id of r.written) touched.set(spaceId, (touched.get(spaceId) ?? new Set()).add(id));
         }
-        kept += fresh.length;
+        kept += messages.length;
       }
       saveCursor(app, userId, chat.chatId, fresh, prev, topics);
       // A group in someone's 关注 (his own, the owner's) gets what his capture saw first: each message once,
       // whichever path sees it first (lark-watch.ts). Private chats are never in a 关注.
-      if (fresh.length && chat.mode !== "p2p" && chatListened(app, chat.chatId)) {
-        await dispatchLarkMessages(app, { route: "member", userId, chatId: chat.chatId, name: chat.name, messages: fresh });
+      if (heard.length && chat.mode !== "p2p" && chatListened(app, chat.chatId)) {
+        await dispatchLarkMessages(app, { route: "member", userId, chatId: chat.chatId, name: chat.name, messages: heard });
       }
     } catch (e) {
       console.warn(`[omem] 读取 ${userName(app, userId)} 的飞书会话失败 ${chat.name}：${(e as Error).message}`);

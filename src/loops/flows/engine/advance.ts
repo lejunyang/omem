@@ -26,10 +26,13 @@ import { prematureStart, unmetNeed } from "../prerequisites.ts";
 import { queueDeliveryFallback } from "../blocker-review.ts";
 import { appendCardEvidence, flowEvidenceLinks, stageCardLabels } from "../stages/card.ts";
 import { host, serial, running, definition, resetStreak, withdraw, ownerSignal, withdrawStartGate, codeHandoffNote, dropUpstream, stageName, settleUpstream, stageRunActive, roundComplete, objectDone, stageObject, behindObject, usedMinutes, finishUsage, validEvidence } from "./state.ts";
-import { questionCard, resultNote, askNote, question, reviseCompletionAsk, askBlocker, gate } from "./questions.ts";
+import { questionCard, resultNote, askNote, question, reviseCompletionAsk, askBlocker, gate, whenMaterial } from "./questions.ts";
 import { scheduleStageRetry, resumeBlockedNow, escalateStage } from "./retry.ts";
 import { stageAI, stageItemStart, stopStageRun, deadlineAt, start, waitStage } from "./execution.ts";
 import { flowView } from "./view.ts";
+import { getSpace } from "../../../core/spaces.ts";
+import { isOwner } from "../../../kernel/identity/permissions.ts";
+import { tierNames } from "../team/hints.ts";
 
 export const loadItemListeners = () => import("../../intake/listen-items.ts");
 
@@ -166,7 +169,7 @@ export async function advanceNow(app: App, itemId: string, _cause: string, at = 
         }
         if (d.when && !s.control.whenYes && s.control.whenAttempt !== s.attempt + 1) {
           let answer: Awaited<ReturnType<typeof decide>> = null;
-          try { if (decisionReady(app, "flow-when")) answer = await decide(app, { title: item.title, detail: item.detail, stages: rows.map((r) => ({ id: r.id, state: r.state })) }, { type: "yesno", instructions: d.when }, { task: "flow-when" }); } catch { /* Failure asks the owner; never treats uncertainty as consent. */ }
+          try { if (decisionReady(app, "flow-when")) answer = await decide(app, whenMaterial(app, item, f, rows), { type: "yesno", instructions: d.when }, { task: "flow-when" }); } catch { /* Failure asks the owner; never treats uncertainty as consent. */ }
           if (!answer || !["yes", "no"].includes(answer.choice)) { gate(app, f, d, s, "when"); changed = true; continue; }
           const yes = answer.choice === "yes";
           s = changeStage(app, itemId, d.id, yes ? s.state : "skipped", { control: { ...s.control, whenYes: yes, whenNo: !yes, whenAttempt: s.attempt + 1 } }, host, `条件判断：${describeDecision(answer)}`);
@@ -303,7 +306,7 @@ export async function advanceNow(app: App, itemId: string, _cause: string, at = 
     }
     changed = settleUpstream(app, itemId) || changed;
     const rows = itemStages(app, itemId);
-    if (rows.every((s) => ["done", "skipped"].includes(s.state))) {
+    if (roundComplete(app, itemFlow(app, itemId)!)) {
       const f = itemFlow(app, itemId)!;
       closeRound(app, f, at);
       if (!f.definition.repeat) { await end(app, itemId, "流程走完了", "completed"); return; }
@@ -512,7 +515,8 @@ export async function stopFlowNow(app: App, id: string, userId: string, reconcil
 }
 
 export function proposeFlow(app: App, raw: string, by: FlowActor & { userId: string }, inline?: {itemId: string; startedAt: string}) {
-  const f = parseFlowForSave(app, raw);
-  return createAsk(app, { runId: by.runId ?? null, userId: hasRunner(f) ? "owner" : by.userId, question: `${inline ? `这次的「${f.name}」已走完，要存成以后可复用的模板吗？` : `启用流程「${f.name}」吗？`}\n${describeFlow(f)}\n${f.stages.map((s) => { const w = describeStage(s, personLabel(app, true)); return `- ${s.name}：${w.carrier}；${w.gate}，${w.done}${w.when ? `；${w.when}` : ""}${[w.ai, w.time, w.budget].filter(Boolean).map((v) => `；${v}`).join("")}`; }).join("\n")}`,
-    options: [{ label: inline ? "存成模板" : "启用" }, { label: "不用" }], allowText: false, context: { handler: "flow-save", raw, ...(inline ? { itemId: inline.itemId, inlineStartedAt: inline.startedAt } : {}) } });
+  const f = parseFlowForSave(app, raw), space = f.space ? getSpace(app, f.space) : null, names = tierNames(app, f);
+  const to = hasRunner(f) ? "owner" : by.userId;
+  return createAsk(app, { runId: by.runId ?? null, userId: to, question: `${inline ? `这次的「${f.name}」已走完，要存成以后可复用的模板吗？` : `启用流程「${f.name}」吗？`}\n${space ? `归「${space.name}」${to !== by.userId ? `，${displayName(app, by.userId)}提交的，有交给插件执行的阶段，要你批准` : ""}。\n` : ""}${describeFlow(f)}\n${f.stages.map((s) => { const w = describeStage(s, personLabel(app, isOwner(app, to), f.space), f.space ? "事项主人" : undefined); return `- ${s.name}：${w.carrier}；${w.gate}，${w.done}${w.when ? `；${w.when}` : ""}${[w.ai, w.time, w.budget].filter(Boolean).map((v) => `；${v}`).join("")}${s.tiers ? `；只有${s.tiers.map((t) => names.get(t) ?? t).join("、")}才有` : ""}`; }).join("\n")}`,
+    options: [{ label: inline ? "存成模板" : "启用" }, { label: "不用" }], allowText: false, context: { handler: "flow-save", raw, by: by.userId, ...(inline ? { itemId: inline.itemId, inlineStartedAt: inline.startedAt } : {}) } });
 }

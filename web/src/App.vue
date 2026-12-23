@@ -145,6 +145,8 @@ const open = computed(() => [...shownNav.value.map((n) => n.to), ...(shownNav.va
   // 远程 joins the nav only after asking whether this machine has it: a link opened straight at it is judged before that.
   ...(maySeeRemote.value ? ["/remote"] : []),
   ...visibleCodeTabs().map(entry => entry.to),
+  // 流程定义: a card asking to start one links to it, so whoever sees flows may read it there.
+  ...(capAnywhere("flows.view") ? ["/flows"] : []),
   ...(hasCap("rules.view") && hasPerm("agents.manage") ? ["/rules/archive"] : []),
   ...(hasCap("rules.view") ? ["/rules/probes"] : []),
 ]);

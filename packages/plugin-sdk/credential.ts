@@ -103,6 +103,11 @@ export type CredentialCommand = {
    * Publish only immutable installation artifacts. Never put login or runtime data in the shared cache.
    * The invoking member's HOME and argv are untrusted inputs; they cannot authorize programs or sources. */
   memberInstallView?(ctx: { cacheDir: string; memberHome: string; argv: readonly string[] }): readonly { source: string; target: string }[];
+  /**
+   * For `git` (hosts with `supportsGitHosts`): the hosts this login signs in to (`git.example.com`, `*.example.com`).
+   * Members are then never sent to this login for a repository somewhere else. Without it, any host.
+   */
+  hosts?: string[];
   /** Install directories mounted read-only into members' sandboxes (`~` is this machine's HOME). */
   install?: string[];
   /** State directories it writes, relative to HOME. omem creates them in a member's account HOME. */
@@ -292,6 +297,8 @@ export type CredentialApi = {
   supportsDownloads?: true;
   /** Older hosts omit this flag: they reject `credential` in an outcome rule and ignore it in an outcome verdict. */
   supportsOutcomeCredential?: true;
+  /** Older hosts omit this flag: they reject a command's `hosts`. */
+  supportsGitHosts?: true;
   /** Check the host's declaration rules without reading values or claiming a variable. */
   acceptsCommandLoginEnv?(key: string): boolean;
   credential(def: CredentialDef): void;

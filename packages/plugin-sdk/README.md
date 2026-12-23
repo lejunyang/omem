@@ -65,7 +65,7 @@ const { traces, logs, metrics } = toOtlp(events, {
 
 ## 带状态的对象与信号
 
-服务端由宿主传入的 `api` 支持 `api.object`，本包从主入口导出 `PluginObject / PluginObjectState / PluginObjectFacts / PluginWorkflow / PluginObjectRead / PluginPerson / PluginObjectContext / PluginObjectApi / PluginSignal / PluginConnection / PluginHook / PluginHookRequest / PluginHookResult` 类型；沿用页面 SDK 的类型导出和声明构建方式，不把宿主的 App 和完整 PluginApi 带进页面包。
+服务端由宿主传入的 `api` 支持 `api.object`，本包从主入口导出 `PluginObject / PluginObjectState / PluginObjectFacts / PluginWorkflow / PluginObjectRead / PluginObjectSignal / PluginAssessFacts / PluginPerson / PluginObjectContext / PluginObjectApi / PluginSignal / PluginConnection / PluginHook / PluginHookRequest / PluginHookResult` 类型；沿用页面 SDK 的类型导出和声明构建方式，不把宿主的 App 和完整 PluginApi 带进页面包。
 
 ```ts
 import type { PluginObject } from "@omem-ai/plugin-sdk";
@@ -115,6 +115,26 @@ const story: PluginObject = {
   readMany: async (ctx, keys) => keys.map((key) => ({ key, error: "没有权限" })),
 };
 ```
+
+单子要不要提醒由你判断。`signals` 声明会给哪几种，`assess` 返回现在有的，类型是 `PluginObjectSignal`、`PluginAssessFacts`：
+
+```ts
+const watched: PluginObject = {
+  ...story,
+  signals: { late: "延期", unmerged: "开发单没合并" },   // id → 名字，团队能逐种关掉
+  assess: async (ctx, facts) => {
+    const late = facts.facts.stages?.find((s) => s.due && s.due < facts.today);
+    const open = facts.item.objects.filter((o) => o.kind === "demo:build" && !o.final);
+    return [
+      // people 不写就找当前阶段的负责人；tone 只决定颜色
+      ...(late ? [{ id: "late", detail: `计划 ${late.due} 完成`, people: late.owners, tone: "danger" as const }] : []),
+      ...(open.length ? [{ id: "unmerged", label: `还有 ${open.length} 张没合并`, evidence: open.map((o) => ({ text: o.title, url: o.link })) }] : []),
+    ];
+  },
+};
+```
+
+读完单子、事实变了或者过了一天时问一次，5 秒内要回；隔离运行的插件也能用。
 
 宿主不解释这些内容，只按 `final` 判断结束没有。`ctx.credential("<id>")` 取本插件自己登记的登录，和 `ctx.connection` 一样取不到就抛错；它只在 omem 进程里运行时有。`api.itemProvider` 声明 `object: "story"` 后，导入的事项自动挂上键相同的这种对象。
 
@@ -238,6 +258,8 @@ const source: CredentialDownload = {
 - **要复制的内容**：`text`，比如一段公钥；不能放秘密。
 - **问这个人**：`input: { label, hint?, placeholder?, secret?, choices? }`，在账号页填一行或选一项，`show` 返回 `Promise<string>`。只有他自己的网页会话能答，每个问题只收一次。答案只交给这次登录，omem 不存、不记、不发飞书。登录结束或下一次 `show` 时，这个 `Promise` 被拒绝。
 - **飞书私聊**：带 `text` 或 `input` 的步骤，私聊里只发账号页的链接。
+
+给 git 登录某个代码平台时，在每条 git 声明上写 `hosts: ["git.example.com"]`（先看 `api.supportsGitHosts`）。成员推送别的主机上的仓库时，omem 就不会叫他来登录这一份。登录只认 SSH 或只认 HTTPS 时，在他账号目录的 `.gitconfig` 里写好 `url.<登录认的地址>.insteadOf`，omem 给的是仓库登记的原样地址。
 
 凭据插件也可以用 `api.tool` 登记自己的工具（比如提交权限申请），规则和其他插件工具一样；工具里 `ctx.credential(<凭据 id>)` 返回调用者自己那份登录的上下文（秘密只读），没登录时是 `null`。离线示例在仓库的 `examples/plugins/acmeauth`，完整说明见 [credentials.md](https://github.com/lejunyang/omem/blob/main/docs/v2/kernel/credentials.md)。
 

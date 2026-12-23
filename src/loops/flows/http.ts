@@ -6,9 +6,17 @@ import { z } from "zod";
 import type { App } from "../../core/app.ts";
 import { HttpError } from "../../core/util.ts";
 import { itemScope, requireItem } from "../../context/items/access.ts";
-import { hasRunner, runnerApproved, flowVisibleIn, listFlows, parseFlow, parseFlowForSave, unavailableFlowReferences, summarizeStage, removeFlow, saveFlow, describeStage, describeFlow, budgetSchema } from "./definitions.ts";
-import { proposeFlow, flowView, flowStageCards, followStudyNow, ownerAction, recordStage, signStageTest, startFlow, startRound, stopFlow, updateStageBudget, type OwnerAction } from "./engine.ts";
-import { itemStages } from "./store.ts";
+import { flowVisibleIn, flowSpaces, listFlows, parseFlow, parseFlowForSave, readFlow, unavailableFlowReferences, summarizeStage, removeFlow, describeStage, describeFlow, budgetSchema, type FlowDefinition } from "./definitions.ts";
+import { flowView, flowStageCards, followStudyNow, ownerAction, recordStage, signStageTest, startFlow, startRound, stopFlow, updateStageBudget, type OwnerAction } from "./engine.ts";
+import { itemFlow, itemStages } from "./store.ts";
+import { getItem } from "../../context/items/store.ts";
+import { isOwner } from "../../kernel/identity/permissions.ts";
+import { flowEditor, flowRefused, requireFlowEdit, requireFlowKeeper } from "./team/access.ts";
+import { agreements, takeBack } from "./team/consent.ts";
+import { copyFlow, flowSource, submitFlow } from "./team/copy.ts";
+import { teamHints, teamTiers } from "./team/hints.ts";
+import { stepSchema } from "./team/step-schema.ts";
+import { carriers, changeStep, stepRefused, stepRights } from "./team/steps.ts";
 import { displayName, holdsStage, personLabel } from "./people.ts";
 import { settleChange } from "./follow/index.ts";
 import { all } from "../../core/db.ts";
@@ -60,8 +68,14 @@ export function flowBoard(app: App, userId: string, only?: "mine" | "blocked") {
 /** The engine's question kind is needed to distinguish an entry gate from completion approval. */
 function view(app: App, id: string, userId: string, payload = flowView(app, id)) {
   const rows = itemStages(app, id);
-  const cards = flowStageCards(app, id, userId);
-  return { ...payload, stages: payload.stages.map((s) => ({ ...s, question: rows.find((r) => r.id === s.id)?.control.question ?? null, card: cards.get(s.id) })) };
+  const item = getItem(app, id), cards = flowStageCards(app, id, userId), flow = itemFlow(app, id), rights = stepRights(app, item, userId);
+  // “你” in it is the item's owner: anyone else reads the name.
+  const owner = item.userId === userId ? null : displayName(app, item.userId);
+  // Which of the steps this reader may change now: the same rule the change itself goes by (team/steps.ts).
+  const may = (op: "remove" | "by" | "gate", stage: string) => !!flow && !flow.endedAt && !payload.flow?.study
+    && !stepRefused(rights, op, flow.definition.stages.find((d) => d.id === stage), rows.find((r) => r.id === stage));
+  return { ...payload, owner, addStep: !!flow && !flow.endedAt && !payload.flow?.study && !stepRefused(rights, "add"),
+    stages: payload.stages.map((s) => ({ ...s, ...(owner && s.carrier.kind === "owner" ? { carrier: { ...s.carrier, label: owner } } : {}), question: rows.find((r) => r.id === s.id)?.control.question ?? null, card: cards.get(s.id), may: { remove: may("remove", s.id), by: may("by", s.id), gate: may("gate", s.id) } })) };
 }
 
 function body<T extends z.ZodType>(schema: T, input: unknown): z.infer<T> {
@@ -73,25 +87,29 @@ export function registerFlowRoutes(server: FastifyInstance, app: App, who: (req:
   const itemId = (req: FastifyRequest, write: boolean) =>
     requireItem(app, (req.params as { id: string }).id, who(req), write ? "flow" : "read").id;
   // drafts: definitions the assistant wrote up (save_flow) still waiting for the owner's 启用 / 不用.
+  const visibleTo = (userId: string) => { const scope = spacesWithCapability(app, userId, "flows.view"); return scope && new Set(scope); };
   server.get("/api/flows", async (req) => {
     const userId = who(req);
-    const scope = spacesWithCapability(app, userId, "flows.view");
-    const allowed = scope && new Set(scope);
-    const flows = listFlows(app).filter(f => flowVisibleIn(f.definition, allowed));
-    const drafts = all<{ id: string; context: string; created_at: string; conversation_id: string | null }>(
-      app.db, "select id, context, created_at, conversation_id from asks where status = 'pending' and user_id = ? and json_extract(context, '$.handler') = 'flow-save' order by created_at desc limit 20", userId,
+    const { item } = body(z.object({ item: z.string().optional() }), req.query);
+    const allowed = visibleTo(userId), scope = allowed && [...allowed], mayEdit = flowEditor(app, userId);
+    // `item`: the ones that can be started on it. A flow of another space cannot, whoever asks.
+    const at = item && requireItem(app, item, who(req), "read").spaceId;
+    const flows = listFlows(app).filter(f => flowVisibleIn(app, f.definition, allowed) && (!at || !f.definition?.space || flowSpaces(app, f.definition)!.has(at)));
+    // Theirs to answer, and the ones they submitted that wait for the owner (a plugin's job in them).
+    const drafts = all<{ id: string; context: string; created_at: string; conversation_id: string | null; user_id: string }>(
+      app.db, "select id, context, created_at, conversation_id, user_id from asks where status = 'pending' and (user_id = ? or json_extract(context, '$.by') = ?) and json_extract(context, '$.handler') = 'flow-save' order by created_at desc limit 20", userId, userId,
     ).flatMap((a) => {
       try {
         const raw = String((JSON.parse(a.context) as { raw?: unknown }).raw ?? "");
         const f = parseFlow(raw, false);
-        if (!flowVisibleIn(f, allowed)) return [];
-        return [{ askId: a.id, conversationId: a.conversation_id, createdAt: a.created_at, id: f.id, name: f.name, description: f.description ?? "", stages: f.stages.length, replaces: flows.some((x) => x.id === f.id) }];
+        if (!flowVisibleIn(app, f, allowed)) return [];
+        return [{ askId: a.id, yours: a.user_id === userId, conversationId: a.conversation_id, createdAt: a.created_at, id: f.id, name: f.name, description: f.description ?? "", stages: f.stages.length, replaces: flows.some((x) => x.id === f.id) }];
       } catch {
         return [];
       }
     });
     const available = (entries: typeof flowSignals | typeof stageRunners) => Array.from(entries as ReadonlyMap<string, { spaces: readonly string[]; def: { name: string; describe: string; params?: Record<string, unknown> } }>).filter(([, e]) => !scope || !e.spaces.length || e.spaces.some(s => scope.includes(s))).map(([id, { def }]) => ({ id, name: def.name, describe: def.describe, params: def.params }));
-    return { signals: available(flowSignals), runners: available(stageRunners), gates: [...stageGates].filter(([, e]) => !scope || !e.spaces.length || e.spaces.some(s => scope.includes(s))).map(([id,{def}]) => ({id,name:def.name,describe:def.describe,applies:def.applies})), flows: flows.map((f) => ({ ...f, stageSummaries: f.definition?.stages.map(s => summarizeStage(s, f.definition!.stages)) ?? [], ...gateSettingsForFlow(app, f.id), grants: gateGrants(app, f.id, userId) })), drafts };
+    return { signals: available(flowSignals), runners: available(stageRunners), gates: [...stageGates].filter(([, e]) => !scope || !e.spaces.length || e.spaces.some(s => scope.includes(s))).map(([id,{def}]) => ({id,name:def.name,describe:def.describe,applies:def.applies})), flows: flows.map((f) => ({ ...f, canEdit: mayEdit(f.definition), hints: f.definition ? teamHints(app, f.definition) : [], stageSummaries: f.definition?.stages.map(s => summarizeStage(s, f.definition!.stages)) ?? [], ...gateSettingsForFlow(app, f.id), grants: gateGrants(app, f.id, userId) })), drafts };
   });
   server.get("/api/flows/board", async (req) => {
     const { only } = body(z.object({ only: z.enum(["mine", "blocked"]).optional() }), req.query);
@@ -106,21 +124,42 @@ export function registerFlowRoutes(server: FastifyInstance, app: App, who: (req:
     revokeGate(app, id, stage, who(req));
     return { ok: true };
   });
+  /** A definition in words, for the definitions page. In a team's flow the item's owner is whoever's item it is, not the reader. */
+  const reading = (f: FlowDefinition, userId: string) => {
+    const tiers = teamTiers(app, f), label = personLabel(app, isOwner(app, userId), f.space);
+    return { ok: true, unavailableReferences: unavailableFlowReferences(f), unavailableChecks: gateSettingsForFlow(app, f.id).unavailableChecks, id: f.id, name: f.name, description: f.description, repeat: f.repeat ?? null, repeatDescription: describeFlow(f), space: f.space ?? null, hints: teamHints(app, f), levels: [...tiers].map(([id, label]) => ({ id, label })),
+      stages: f.stages.map((s) => ({ id: s.id, name: s.name, ...describeStage(s, label, f.space ? "事项主人" : undefined), needs: s.needs, ...(s.tiers ? { tiers: s.tiers.map((t) => tiers.get(t) ?? t) } : {}) })) };
+  };
+  // Read by whoever sees the flow, also when they may not change any.
+  server.get("/api/flows/:id/reading", async (req) => reading(readFlow(app, (req.params as { id: string }).id, visibleTo(who(req))), who(req)));
   server.post("/api/flows/validate", async (req) => {
-    const raw = body(z.object({ yaml: z.string().max(60000) }), req.body).yaml;
+    requireFlowKeeper(app, who(req));
+    const raw = body(z.object({ yaml: z.string().max(60000) }), req.body).yaml, userId = who(req);
     try {
       const f = parseFlowForSave(app, raw);
-      return { ok: true, unavailableReferences: unavailableFlowReferences(f), unavailableChecks: gateSettingsForFlow(app, f.id).unavailableChecks, id: f.id, name: f.name, description: f.description, repeat: f.repeat ?? null, repeatDescription: describeFlow(f), stages: f.stages.map((s) => ({ id: s.id, name: s.name, ...describeStage(s, personLabel(app, true)), needs: s.needs })) };
+      // `refused`: it reads well, but is not theirs to save.
+      return { ...reading(f, userId), refused: flowRefused(app, userId, f.id, f) };
     } catch (e) { return { ok: false, problem: (e as Error).message }; }
   });
   server.put("/api/flows/:id", async (req) => {
     const raw = typeof req.body === "string" ? req.body : body(z.object({ yaml: z.string().max(60000) }), req.body).yaml;
-    const f = parseFlowForSave(app, raw);
-    if (f.id !== (req.params as { id: string }).id) throw new HttpError(400, "路径 id 必须与流程定义 id 相同");
-    if (hasRunner(f) && !runnerApproved(app, f)) return { askId: proposeFlow(app, raw, { actor: "owner", userId: who(req) }).id };
-    return saveFlow(app, raw, "owner");
+    requireFlowKeeper(app, who(req));
+    return submitFlow(app, (req.params as { id: string }).id, raw, who(req));
   });
-  server.delete("/api/flows/:id", async (req) => { removeFlow(app, (req.params as { id: string }).id, "owner"); return { ok: true }; });
+  server.delete("/api/flows/:id", async (req) => {
+    const { id } = req.params as { id: string };
+    requireFlowEdit(app, who(req), id);
+    removeFlow(app, id, who(req));
+    return { ok: true };
+  });
+  server.post("/api/flows/:id/copy", async (req) => {
+    requireFlowKeeper(app, who(req));
+    const to = body(z.object({ space: z.string().min(1), id: z.string().min(1), name: z.string().trim().min(1).max(200) }).strict(), req.body);
+    return copyFlow(app, (req.params as { id: string }).id, to, who(req), visibleTo(who(req)));
+  });
+  server.get("/api/flows/:id/source", async (req) => ({ source: await flowSource(app, (req.params as { id: string }).id, visibleTo(who(req))) }));
+  server.get("/api/flows/agreed", async (req) => agreements(app, who(req)));
+  server.delete("/api/flows/agreed/:flow", async (req) => { takeBack(app, who(req), (req.params as { flow: string }).flow); return agreements(app, who(req)); });
   server.get("/api/items/:id/flow", async (req) => view(app, itemId(req, false), who(req)));
   server.post("/api/items/:id/flow", async (req) => { const id = itemId(req, true); return view(app, id, who(req), await startFlow(app, id, body(z.object({ flow: z.string() }), req.body).flow, { actor: "owner", userId: who(req) })); });
   server.delete("/api/items/:id/flow", async (req) => { const id = itemId(req, true); return view(app, id, who(req), await stopFlow(app, id, who(req))); });
@@ -142,6 +181,12 @@ export function registerFlowRoutes(server: FastifyInstance, app: App, who: (req:
     const ai = z.union([z.string().trim().min(1).max(200), z.object({ profile: z.string().trim().min(1).max(200), model: z.string().trim().min(1).max(200).optional(), effort: z.string().trim().min(1).max(100).optional() }).strict()]);
     const patch = body(z.object({ budget: budgetSchema.optional(), escalate: z.object({ max: z.number().int().min(0).max(100) }).strict().optional(), ai: ai.nullable().optional() }).strict(), req.body);
     return view(app, id, who(req), await updateStageBudget(app, id, stage, patch, who(req)));
+  });
+  // One step of this item's own copy: its owner's, or a `fixed` one its space's managers may take out (team/steps.ts).
+  server.get("/api/items/:id/flow/carriers", async (req) => carriers(app, getItem(app, itemId(req, false)), who(req)));
+  server.post("/api/items/:id/flow/steps", async (req) => {
+    const id = itemId(req, false);
+    return view(app, id, who(req), await changeStep(app, id, body(stepSchema, req.body), who(req)));
   });
   // The person a stage is handed to may answer it with only read access to the item; the engine checks what is theirs.
   const stageItem = (req: FastifyRequest, record = false) => {

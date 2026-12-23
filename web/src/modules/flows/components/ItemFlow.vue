@@ -3,8 +3,10 @@ import { aiLine } from "../../agent/lib/model-names";
 import { computed, onBeforeUnmount, ref, watch } from "vue";
 import { del, get, onServerEvent, onServerResync, patch, post } from "../../../api";
 import { confirmDialog, promptDialog } from "../../../lib/dialog";
-import { actorWords, changeChoices, changeHeads, changeStatus, changeWords, clockTime, evidenceLink, evidenceWord, heldBy, heldByMe, minutesWords, nextWords, objectStatusWords, ownerTurn, personRef, reviewHow, reviewNotes, stageActions, stageColour, stageLine, stageWords, stateWord, testSummary, testWords, verdictWords, type FlowAction, type FlowChange, type FlowDefinition, type FlowFile, type FlowStage, type FlowView, type StageTest } from "../lib/flow";
+import { actorWords, changeChoices, changeHeads, changeStatus, changeWords, clockTime, evidenceLink, evidenceWord, heldBy, heldByMe, minutesWords, nextWords, objectStatusWords, ownerTurn, handedTo, readBy, reviewHow, reviewNotes, stageActions, stageColour, stageLine, stageNameIn, stageWords, stateWord, testSummary, testWords, verdictWords, type FlowAction, type FlowChange, type FlowDefinition, type FlowFile, type FlowStage, type FlowView, type StageTest } from "../lib/flow";
 import FlowStagePlugin from "./FlowStagePlugin.vue";
+import FlowStartAsk from "./FlowStartAsk.vue";
+import FlowSteps from "./FlowSteps.vue";
 import ItemStudy from "../../studies/components/ItemStudy.vue";
 import PluginSlots from "../../plugins/components/PluginSlots.vue";
 import RankBars from "../../../ui/charts/RankBars.vue";
@@ -25,6 +27,8 @@ const now = ref(Date.now());
 const clock = setInterval(() => { now.value = Date.now(); }, 60000);
 /** The reader, for a stage handed to them (`by: { person }`, `gate: { person }`): theirs to click even without the right to edit the item. */
 const me = computed(() => state.me?.id ?? null);
+/** Whose item it is when not the reader's: given by the page, else said by the server. */
+const who = computed(() => props.carrier ?? data.value?.owner ?? null);
 const mine = (s: FlowStage) => heldByMe(s, me.value);
 const current = computed(() => data.value?.stages.find((s) => ownerTurn(s) || s.state === "blocked" || !!heldBy(s)) ?? data.value?.stages.find((s) => ["doing", "stale", "pending"].includes(s.state)) ?? data.value?.stages.at(-1));
 const stage = computed(() => data.value?.stages.find((s) => s.id === selected.value) ?? current.value);
@@ -92,8 +96,13 @@ async function mutate(id: string, path: string, payload?: unknown, remove = fals
 }
 async function start(def: FlowDefinition) {
   const id = props.itemId, generation = epoch;
-  if (!await confirmDialog(`开始「${def.name}」`, { message: def.stages.map((s) => `${s.name}：${(s.note || (s.by === "owner" ? "由你完成" : typeof s.by === "object" && s.by.person ? `交给${personRef(s.by.person)}` : s.by === "wait" ? "等待进展" : "由助理跟进")).replace(/[。！？\s]+$/, "")}。`).join("\n"), okText: "开始" })) return;
+  if (!await confirmDialog(`开始「${def.name}」`, { message: def.stages.map((s) => `${s.name}：${(s.note || (s.by === "owner" ? "由你完成" : handedTo(s) ? `交给${handedTo(s)}` : s.by === "wait" ? "等待进展" : "由助理跟进")).replace(/[。！？\s]+$/, "")}。`).join("\n"), okText: "开始" })) return;
   if (generation === epoch) await mutate(id, `/api/items/${id}/flow`, { flow: def.id });
+}
+/** 按级别选的那一份开始。 */
+async function startLevel() {
+  const id = props.itemId, generation = epoch, level = data.value!.level!;
+  if (await confirmDialog(`开始「${level.flow!.name}」`, { message: `这件事是「${level.label}」，按这一级走这份流程，只有别的级别才有的阶段不会出现。`, okText: "开始" }) && generation === epoch) await mutate(id, `/api/items/${id}/flow`, { flow: level.flow!.id });
 }
 async function pick() {
   picking.value = !picking.value;
@@ -101,7 +110,7 @@ async function pick() {
   const request = ++pickerSeq;
   pickerLoading.value = true;
   try {
-    const result = await get<{ flows: FlowFile[] }>("/api/flows");
+    const result = await get<{ flows: FlowFile[] }>(`/api/flows?item=${encodeURIComponent(props.itemId)}`);
     if (request === pickerSeq) { definitions.value = result.flows.flatMap((f) => f.definition ? [f.definition] : []); choice.value = definitions.value[0]?.id ?? ""; }
   } catch (e) { if (request === pickerSeq) error.value = (e as Error).message; }
   finally { if (request === pickerSeq) pickerLoading.value = false; }
@@ -194,7 +203,12 @@ async function stop() {
   <section class="item-flow" aria-label="事项流程" :aria-busy="busy">
     <Skeleton v-if="loading" variant="text" :rows="2" />
     <p v-if="error" class="error small" role="alert">{{ error }} <button class="btn ghost sm" :disabled="busy" @click="load">重试</button></p>
+    <template v-if="data && !data.flow && data.level?.waitsFor">
+      <p v-if="who" class="muted small level">在等{{ data.level.waitsFor }}同意按「{{ data.level.flow?.name }}」自己开始。</p>
+      <FlowStartAsk v-else @answered="load" />
+    </template>
     <template v-if="data && !data.flow && editable">
+      <div v-if="data.level?.flow" class="row wrap small">这件事是「{{ data.level.label }}」，这一级走「{{ data.level.flow.name }}」 <button class="btn sm" :disabled="busy" @click="startLevel">按这一级开始流程</button></div>
       <div v-if="data.suits[0]" class="row wrap small muted">可以按流程推进：{{ data.suits[0].name }} <button class="btn ghost sm" :disabled="busy" @click="start(data.suits[0])">开始</button><button v-if="data.suits.length > 1" class="btn ghost sm" :aria-expanded="picking" @click="pick">其他流程…</button></div>
       <button v-if="!data.suits.length" class="btn ghost sm" :aria-expanded="picking" :disabled="busy" @click="pick">用流程推进…</button>
       <div v-if="picking" class="stack">
@@ -212,7 +226,7 @@ async function stop() {
         <router-link :to="`/items/${itemId}/flow`" class="btn sm">打开流程页</router-link>
         <button v-if="editable && !data.flow.endedAt" type="button" class="link small" :disabled="busy" @click="stop">停止流程</button>
       </div>
-      <p v-if="data.flow.study && !data.flow.endedAt && !carrier" class="muted small follow-line">
+      <p v-if="data.flow.study && !data.flow.endedAt && !who" class="muted small follow-line">
         <template v-if="data.supervisor">由 {{ data.supervisor.ai }} 跟进{{ data.supervisor.status === "paused" ? "（已暂停）" : "" }}：方向、下一轮和验收由它来定，要你拍板的才问你。</template>
         <template v-else>方向、下一轮和验收都等你来定。</template>
         <button v-if="editable && data.supervisor" type="button" class="link small" :disabled="busy" @click="unfollow">不用跟进</button>
@@ -222,9 +236,11 @@ async function stop() {
         <button v-for="s in data.stages" :key="s.id" type="button" class="segment" :class="[stageColour(s, me), { selected: stage?.id === s.id, skipped: s.state === 'skipped' }]" :aria-pressed="stage?.id === s.id" @click="selected = s.id">
           <span class="segment-bar" />
           <span class="segment-name">{{ s.name }}</span>
-          <span class="segment-line">{{ stageLine(s, now, carrier, me) || "　" }}</span>
+          <span class="segment-line">{{ stageLine(s, now, who, me) || "　" }}</span>
         </button>
       </div>
+      <p v-if="data.level?.flow && !data.flow.endedAt" class="muted small level">这件事现在是「{{ data.level.label }}」，这一级选的流程是「{{ data.level.flow.name }}」。已经在走的不会自己换；要换，先停止现在的流程再开始那一份。</p>
+      <FlowSteps v-if="!data.flow.endedAt" :item-id="itemId" :flow="data" @changed="(v) => (data = v)" />
       <div v-if="data.flow.canStartRound" class="round-done">
         <p>第 {{ data.flow.round ?? 1 }} 轮做完了。{{ data.flow.nextRoundAt ? `下一轮 ${clockTime(data.flow.nextRoundAt)} 开始，也可以现在就开始。` : "下一轮等你开始。" }}</p>
         <div v-if="editable" class="row wrap"><button type="button" class="btn sm primary" :disabled="busy" @click="nextRound">再来一轮</button></div>
@@ -236,17 +252,17 @@ async function stop() {
           <li v-for="n in review.notes" :key="n">{{ n }}</li>
         </ul>
       </div>
-      <div v-for="s in carrier ? [] : upstreamAsks" :key="`up-${s.id}`" class="turn">
+      <div v-for="s in who ? [] : upstreamAsks" :key="`up-${s.id}`" class="turn">
         <p><span class="turn-kind">上游重开了</span>「{{ s.upstream!.name }}」重开了，正在做的「{{ s.name }}」是按重开前的做的。要停下吗？</p>
         <p class="turn-note">原因：{{ s.upstream!.reason }}。停下就取消这一段正在做的（交办只停下、不丢弃），等「{{ s.upstream!.name }}」做完再重新做；不答的话它做完后也要再复核一次。</p>
         <div v-if="editable" class="row wrap"><button type="button" class="btn sm primary" :disabled="busy" @click="answerUpstream(s, 0)">停下</button><button type="button" class="btn sm ghost" :disabled="busy" @click="answerUpstream(s, 1)">继续做</button></div>
       </div>
-      <div v-for="s in waiting" :key="s.id" class="turn" :class="{ theirs: !mine(s) && (!!carrier || !!heldBy(s) && s.state !== 'blocked') }">
-        <p>{{ nextWords(s, carrier, me) }}</p>
-        <FlowStagePlugin v-if="s.gateReview" :item-id="itemId" :stage="s" :editable="editable && !carrier" :who="carrier" flat @changed="(v) => (v ? (data = v) : load())" />
+      <div v-for="s in waiting" :key="s.id" class="turn" :class="{ theirs: !mine(s) && (!!who || !!heldBy(s) && s.state !== 'blocked') }">
+        <p>{{ nextWords(s, who, me) }}</p>
+        <FlowStagePlugin v-if="s.gateReview" :item-id="itemId" :stage="s" :editable="editable && !who" :who="who" flat @changed="(v) => (v ? (data = v) : load())" />
         <div v-if="editable || mine(s)" class="row wrap"><button v-for="(a, i) in stageActions(s, me)" :key="a.label" type="button" class="btn sm" :class="i === 0 ? 'primary' : 'ghost'" :disabled="busy" @click="act(s, a)">{{ a.label }}</button></div>
       </div>
-      <div v-for="c in carrier ? [] : asked" :key="c.id" class="turn">
+      <div v-for="c in who ? [] : asked" :key="c.id" class="turn">
         <p><span class="turn-kind">{{ changeHeads[c.type] }}</span>{{ c.summary }}</p>
         <Markdown v-if="c.detail" :source="c.detail" class="stage-text" />
         <p class="turn-note">
@@ -257,7 +273,7 @@ async function stop() {
         <div v-if="editable" class="row wrap"><button v-for="(a, i) in changeChoices(c)" :key="a.choice" type="button" class="btn sm" :class="i === 0 ? 'primary' : 'ghost'" :disabled="busy" @click="settle(c, a.choice)">{{ a.label }}</button></div>
       </div>
       <div v-if="stage" class="stage-detail">
-        <div class="stage-title"><strong>{{ stage.name }}</strong><span class="muted">{{ stateWord(stage, me) }}{{ stage.recorded ? "（补录的）" : "" }}</span></div>
+        <div class="stage-title"><strong>{{ stage.name }}</strong><span class="muted">{{ stateWord(stage, me, who) }}{{ stage.recorded ? "（补录的）" : "" }}</span></div>
         <Markdown v-if="stage.instruction && !waiting.some((s) => s.id === stage!.id)" :source="stage.instruction" class="stage-text" />
         <dl class="stage-facts">
           <dt>谁来做</dt>
@@ -300,10 +316,10 @@ async function stop() {
           </template>
           <template v-if="stage.note">
             <dt>最近</dt>
-            <dd><Markdown :source="stage.note" class="stage-text" /></dd>
+            <dd><Markdown :source="readBy(stage.note, who)" class="stage-text" /></dd>
           </template>
         </dl>
-        <FlowStagePlugin v-if="!(stage.gateReview && waiting.some((s) => s.id === stage!.id))" :item-id="itemId" :stage="stage" :editable="editable && !carrier" :who="carrier" @changed="(v) => (v ? (data = v) : load())" />
+        <FlowStagePlugin v-if="!(stage.gateReview && waiting.some((s) => s.id === stage!.id))" :item-id="itemId" :stage="stage" :editable="editable && !who" :who="who" @changed="(v) => (v ? (data = v) : load())" />
         <div v-if="stage.shots?.length" class="stage-shots">
           <div class="tests-head"><span>截图</span><span class="muted">{{ stage.shots.length }} 张</span></div>
           <RunArtifacts :items="stage.shots" />
@@ -372,8 +388,8 @@ async function stop() {
         <summary>经过</summary>
         <ol>
           <li v-for="l in data.log.slice(0, historyCount)" :key="l.id">
-            <span class="history-what">{{ data.stages.find((s) => s.id === l.stageId)?.name ?? l.stageId }}：{{ stageWords[l.toState] }}</span>
-            <span class="muted">{{ fmtTime(l.at) }} · {{ actorWords(l.actor) }}</span>
+            <span class="history-what">{{ stageNameIn(data, l.stageId) }}：{{ stageWords[l.toState] }}</span>
+            <span class="muted">{{ fmtTime(l.at) }} · {{ actorWords(l.actor, who) }}</span>
             <Markdown v-if="l.note" :source="l.note" class="stage-text muted" />
           </li>
         </ol>
@@ -389,6 +405,7 @@ async function stop() {
 .flow-name { font-size: 12.5px; font-weight: 600; color: var(--ink-2); }
 .follow-line { margin: 0; }
 .follow-line .link { margin-left: 6px; }
+.level { margin: 0; line-height: 1.6; }
 .once { font-size: 11.5px; }
 .link { padding: 0; border: 0; background: none; color: var(--muted); cursor: pointer; font: inherit; font-size: 12.5px; }
 .link:hover { color: var(--ink); text-decoration: underline; }

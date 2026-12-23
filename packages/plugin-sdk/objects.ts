@@ -76,6 +76,41 @@ export type PluginObjectFacts = {
 };
 /** The process one object goes through, in the platform's own names and order; each object may have another. */
 export type PluginWorkflow = { id: string; label: string; stages: { id: string; label: string; group?: string }[] };
+/**
+ * One reminder about an object, from your own knowledge of the platform (stuck, about to be late, something missing).
+ * `id`: one of the object's `signals`; `label`: what is written on it, the name in `signals` when left out;
+ * `people`: who should look, whoever has its current stages when left out; `since`: an ISO date or date-time with an
+ * offset, when you first gave it otherwise; `evidence`: what it goes by, a line each; `tone` is only its colour.
+ */
+export type PluginObjectSignal = {
+  id: string; label?: string; detail?: string; people?: PluginPerson[]; since?: string;
+  evidence?: { text: string; url?: string }[]; tone?: "info" | "warn" | "danger";
+};
+/** What omem knows about the object when it asks for reminders: the state just read, and what hangs on the same item. */
+export type PluginAssessFacts = PluginObjectState & {
+  key: string; facts: PluginObjectFacts; workflow: PluginWorkflow | null;
+  /** When omem first saw it in this status. */
+  statusSince: string;
+  /** Today in omem's time zone, `YYYY-MM-DD`. */
+  today: string;
+  /** Workdays (omem's work calendar) it has been in each of its stages, by stage id; a stage without `since` is left out. */
+  stayedDays: Record<string, number>;
+  item: {
+    dueAt: string | null;
+    /** Whom the item waits on, in words. */
+    waitingOn: string | null;
+    /** Workdays since anything last moved on it. */
+    quietDays: number;
+    /** The other objects on the item, of any plugin: `kind` is the full name (`github:pull-request`). */
+    objects: (PluginObjectState & { kind: string; label: string; key: string; statusLabel: string; final: boolean })[];
+    /** Coding handed to an Agent for the item. */
+    coding: { title: string; stage: PluginCodingStage; at: string }[];
+    /** Blockers and their resolutions omem noted from chats and documents, oldest first. */
+    notes: { kind: "blocker" | "resolved"; text: string; at: string }[];
+  };
+};
+/** `peer`: with an Agent on another device; `assistant`: back with the assistant that started it; `owner`: waiting for a person. */
+export type PluginCodingStage = "coding" | "reviewing" | "peer" | "assistant" | "owner" | "done" | "applied" | "discarded";
 /** One object of a batch: its state, or why it could not be read. */
 export type PluginObjectRead = { key: string; state?: PluginObjectState; error?: string };
 /**
@@ -93,6 +128,10 @@ export type PluginObject = {
   workflow?(ctx: PluginObjectContext, key: string): Promise<PluginWorkflow>;
   /** Read up to 50 objects in one go (within 60 seconds); without it, polling calls `read` for each. */
   readMany?(ctx: PluginObjectContext, keys: string[]): Promise<PluginObjectRead[]>;
+  /** The reminders `assess` may give, id to name: a team can turn each of them off. */
+  signals?: Record<string, string>;
+  /** The reminders it has now; the last answer stands until the next. Asked after a read when something changed, and once a day; not once it is final. Within 5 seconds. */
+  assess?(ctx: PluginObjectContext, facts: PluginAssessFacts): Promise<PluginObjectSignal[]>;
   statuses: Record<string, string>; final: string[]; poll?: { minutes: number };
   actions?: PluginObjectAction[];
 };

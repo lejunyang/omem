@@ -12,6 +12,8 @@ import {
   MISSING_PREFIX, UNATTRIBUTED_MISSING_KEY, refreshLarkWikiLocation, importLarkDocument, type Missing, isPermanent, missingList, saveMissing, missingQueues,
   missingDocs, tellUnreadable, canReadAs, readAs, withLarkDocReader, relinkParent,
 } from "./import.ts";
+import { docRules } from "./lark-doc-filter.ts";
+import { LeftOut } from "../../../../kernel/identity/capture/rules.ts";
 import { larkConfig } from "../module/config.ts";
 
 export { type LarkDocMeta, normalizeDocUrl, readLarkDocument, csvRows, csvToTable, sheetCsv, boldAsHtml } from "./content.ts";
@@ -74,7 +76,11 @@ export async function retryMissingDocs(app: App, opts: { force?: boolean } = {})
       tried++;
       let error: string | undefined;
       try {
-        const r = await readAs(app, reader, () => importLarkDocument(app, m.spaceId, m.url, { depth: Math.max(0, docLinkDepth - 1), force: true, unreadable: [] }));
+        const r = await readAs(app, reader, async () => {
+          const { skip, scope } = docRules(app, reader), left = await skip(m.url);
+          if (left) throw new LeftOut(left);
+          return importLarkDocument(app, m.spaceId, m.url, { depth: Math.max(0, docLinkDepth - 1), force: true, unreadable: [], skip, scope });
+        });
         const current = missingList(app, q.key).find(matches);
         const row = one<{ title: string }>(app.db, "select title from sources where id = ?", r.id);
         if (current?.gaveUp !== "owner") {
@@ -85,7 +91,8 @@ export async function retryMissingDocs(app: App, opts: { force?: boolean } = {})
         }
         imported.push({ spaceId: m.spaceId, id: r.id });
       } catch (e) {
-        error = (e as Error).message.slice(0, 200);
+        // Left out by its reader since: no longer waited for.
+        if (!(e instanceof LeftOut)) error = (e as Error).message.slice(0, 200);
       }
       withinTx(app.db, () => {
         const list = missingList(app, q.key);

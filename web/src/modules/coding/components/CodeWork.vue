@@ -31,6 +31,7 @@ import { addQuote, quotesOf, type QuoteKind } from "../../runs/lib/quotes";
 import { refAction } from "../../../lib/refs";
 import { CHECK_STATE, checkRows, findingWhere, parsePatches, pointCount, pointQuote, POINT_STATUS, SEV, useReviews, type ChangePoint } from "../lib/reviews";
 import { progressText, stripAnsi, type CodeWorkDetail, type WorkAction } from "../lib/works";
+import { loginPage, type PushLogin } from "../lib/push-login";
 import { countLine } from "../../designs/lib/designs";
 import { plainLine } from "../../../lib/plain";
 import type { CloudArtifact } from "../../runs/lib/run-cloud";
@@ -141,7 +142,7 @@ const unchecked = computed(() => (out.value.repos ?? []).filter((r) => !r.check)
 const canFix = computed(() => canEdit.value && run.value?.status === "done" && (branchReview.value || !out.value.discardedAt));
 
 // ---- the branch lines at the top ----------------------------------------------------------------
-type Branch = { space: string; branch: string; exists: boolean; base: string; cutFrom: string | null; newBranch: boolean; commits: unknown[]; root: string; mainBranch: string | null; checkedOut: string | null; inMain: boolean; workspace: string | null; remote: boolean; pushed: boolean; ahead: number | null; behind: number | null; pushedAt: string | null };
+type Branch = { space: string; branch: string; exists: boolean; base: string; cutFrom: string | null; newBranch: boolean; commits: unknown[]; root: string; mainBranch: string | null; checkedOut: string | null; inMain: boolean; workspace: string | null; remote: boolean; pushed: boolean; ahead: number | null; behind: number | null; pushedAt: string | null; login: PushLogin | null };
 const branches = ref<Branch[] | null>(null);
 watch(() => [work.value?.rootId, work.value?.branchWork, work.value?.latestId, run.value?.status] as const, async ([root, bw]) => {
   if (!root || !bw) return void (branches.value = null);
@@ -426,7 +427,8 @@ const ctx = computed(() => detail.value?.context ?? null);
           <template v-if="branches?.length">
             <div v-for="b in branches" :key="b.space" class="br">
               <div class="line"><strong v-if="multiRepo">{{ spaceName(b.space) }}</strong><span class="muted">{{ b.newBranch ? `从 ${b.cutFrom ?? "提交"}@${b.base.slice(0, 7)} 切出` : `接着已有分支（从 ${b.base.slice(0, 7)} 起）` }}</span><span class="muted" aria-hidden="true">→</span><code>{{ b.branch }}</code><span>{{ b.commits.length }} 个提交</span><span class="muted">·</span><span>{{ pushState(b) }}</span></div>
-              <div class="line muted small">{{ whereText(b) }}<template v-if="!out.appliedAt && b.remote"> · 确认后推送到 <code>origin/{{ b.branch }}</code>，归还工作区</template><template v-else-if="!out.appliedAt"> · 确认后归还工作区，分支留在本地</template><template v-if="!b.exists"> · 分支已经不在了</template></div>
+              <div class="line muted small">{{ whereText(b) }}<template v-if="!out.appliedAt && b.remote"> · 确认后{{ b.login ? `用${b.login.mine ? "你" : b.login.by}自己的 Git ` : "" }}推送到 <code>origin/{{ b.branch }}</code>，归还工作区</template><template v-else-if="!out.appliedAt"> · 确认后归还工作区，分支留在本地</template><template v-if="!b.exists"> · 分支已经不在了</template></div>
+              <div v-if="!out.appliedAt && b.login?.mine && b.login.state !== 'ready'" class="line small">{{ b.login.text }}<router-link v-if="b.login.state === 'missing'" :to="loginPage(b.login)">去登录</router-link></div>
             </div>
           </template>
           <template v-else>

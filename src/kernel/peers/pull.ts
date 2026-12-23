@@ -10,6 +10,8 @@ import { cpSync, existsSync, lstatSync, mkdirSync, readdirSync, renameSync, rmSy
 import { tmpdir } from "node:os";
 import { dirname, join, relative } from "node:path";
 import type { DatabaseSync } from "node:sqlite";
+import { dropBlockedMessages } from "../base/message-origins.ts";
+import { materialBlock } from "../identity/capture/blocks.ts";
 import { reindexMemory } from "../../context/memory/store.ts";
 import { reindexReq } from "../../context/items/work/requirements.ts";
 import { reindexSource } from "../../context/sources/store.ts";
@@ -114,6 +116,8 @@ export function overwriteLocal(home: string, fetched: Fetched | string) {
   // whose files are in this device's data directory (src/remote), and this device's bot's document subscriptions, and platform watches (they sync with this device's tokens).
   const deviceTables = ["incidents", "model_sends", "injection_renders", "api_tokens", "kv", "lark_cursors", "lark_meetings", "lark_meeting_lines", "shares", "session_cleanup", "remote_recordings", "lark_doc_subscriptions", "platform_watches", "flow_signals", "item_follow_cursors", "git_commit_cursors", "plugin_events", "plugin_deliveries", "plugin_subscriptions", "credential_kinds", "credential_holds", "credential_onboarding", "credential_access", "credential_run_grants", "outlet_deliveries"];
   deviceTables.push("plugin_hook_deliveries", "decision_plan_layers");
+  // What was deleted here on purpose is not collected again, whatever the copy it is replaced by.
+  deviceTables.push("capture_blocks");
   // What omem learned from failed commands (agents/command-learning.ts): about this device's plugins, logins and repositories.
   deviceTables.push("command_trouble_reports", "learned_command_troubles", "command_trouble_proposals", "operation_facts");
   // Sandbox mount grants name paths on this machine's filesystem, so they stay with the device like the learned troubles.
@@ -319,6 +323,8 @@ export function mergeLibrary(app: App, fetched: Fetched | string, opts: { dryRun
       let blocked = 0;
       for (const s of prepared.sources) {
         const id = prepared.ids.get(s.id)!;
+        // Deleted here on purpose (identity/capture/blocks.ts): their copy does not bring it back.
+        if (!s.deleted_at && materialBlock(app, { spaceId: String(s.space_id) }, { uri: String(s.uri), originKey: s.origin_key as string | null })) { tally("sources").kept++; continue; }
         const have = one(db, "select text, updated_at, deleted_at, visibility_at from sources where id = ?", id) as { text: string; updated_at: string; deleted_at: string | null; visibility_at: string | null } | undefined;
         if (have && s.visibility_at) run(db, "update sources set visibility = ?, visibility_by = ?, visibility_at = ? where id = ? and coalesce(visibility_at, '') < ?", s.visibility, s.visibility_by, s.visibility_at, id, s.visibility_at);
         const growing = (s.kind === "chat" || s.kind === "conversation") && !s.deleted_at && !have?.deleted_at;
@@ -384,6 +390,7 @@ export function mergeLibrary(app: App, fetched: Fetched | string, opts: { dryRun
         const total = Number((one(db, `select count(*) n from r.${t.name}`) as { n: number }).n);
         Object.assign(tally(t.name), { added: Number(added), updated, kept: total - Number(added) - updated });
       }
+      dropBlockedMessages(app);
       // Directory entries from chat senders are portable; existing identities remain authoritative.
       for (const p of all<Row>(db, "select * from r.lark_people")) {
         const found = one(db, "select 1 from lark_people where (email is not null and email = ?) or (cli_open_id is not null and cli_open_id = ?) or (bot_open_id is not null and bot_open_id = ?) or (user_id is not null and user_id = ?) or (email is null and cli_open_id is null and bot_open_id is null and user_id is null and name = ?)", p.email, p.cli_open_id, p.bot_open_id, p.user_id, p.name);

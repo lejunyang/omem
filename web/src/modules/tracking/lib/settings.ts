@@ -1,13 +1,20 @@
 /**
  * 团队跟踪的设置（`GET /api/tracking/:space`，src/context/items/tracking/http.ts）：看板分列怎么改，
- * 每次修改怎么说成一句话、怎么撤回。分列里记的是阶段的 id；按接口写进来的分组名照样认。
+ * 每次修改怎么说成一句话、怎么撤回。分列里记的是阶段的 id；按接口写进来的分组名照样认。级别在 ./tiers.ts。
  */
+import { standardsText, type SignalOptions, type Standards } from "./signals.js";
+import { tiersText, type Levels, type Tier } from "./tiers.js";
+
 export type BoardColumn = { name: string; stages: string[] };
 export type KnownStage = { id: string; label: string; group: string | null; kind: string; kindLabel: string; workflow: string | null; column: string; count: number };
 type People = Record<string, Record<string, string>>;
+/** 流程里写的角色现在是谁：一个人，或按星期轮。 */
+export type Role = { id: string; label: string; who: string | Partial<Record<string, string>> };
+export const WEEK = [["mon", "周一"], ["tue", "周二"], ["wed", "周三"], ["thu", "周四"], ["fri", "周五"], ["sat", "周六"], ["sun", "周日"]].map(([id, label]) => ({ id, label }));
+type FlowBlock = { roles?: Role[] | null; autoFlow?: boolean | null };
 /** `asOwner`：能不能用主人的身份拉，只有他自己能改。 */
 type Join = { enabled: boolean; perDay: number; asOwner: boolean };
-type Block = { columns?: BoardColumn[]; people?: People; report?: { chatId: string | null }; join?: Join };
+type Block = FlowBlock & { columns?: BoardColumn[]; people?: People; report?: { chatId: string | null }; join?: Join; tiers?: Tier[] | null; tierList?: string | null; standards?: Standards };
 type SourceState = { provider: string; target: string; readBy: string; enabled: boolean };
 export type Change = { id: number; at: string; by: { id: string; name: string }; undoable: boolean } & (
   { kind: "settings"; before: Block; after: Block } | { kind: "source"; before: SourceState | null; after: SourceState });
@@ -19,11 +26,11 @@ export type Joined = {
   at: string; group: string | null; who: Named; result: "joined" | "pending" | "failed"; error: string | null;
   item: { id: string; title: string | null; canOpen: boolean; line: boolean } | null;
 };
-export type Settings = {
+export type Settings = FlowBlock & {
   columns: BoardColumn[]; people: People; report: { chatId: string | null }; join: Join; joins: Joined[]; sources: Source[]; providers: Provider[]; members: Named[];
   unmatched: { plugin: string; id: string; name: string; email: string | null; items: number }[];
   assigned: { plugin: string; id: string; name: string; user: Named }[];
-  stages: KnownStage[]; changes: Change[];
+  stages: KnownStage[]; changes: Change[]; levels: Levels; standards: Standards; signals: SignalOptions;
 };
 export type ReportChats = { choices: Named[]; current: { id: string; state: "ok" | "hidden" | "gone" } | null } | null;
 
@@ -59,7 +66,7 @@ export function stageGroups(stages: KnownStage[]) {
   return [...groups].map(([title, list]) => ({ title, stages: list }));
 }
 
-export type Names = { stage(id: string): string; member(id: string): string; chat(id: string): string; source(provider: string): string };
+export type Names = { stage(id: string): string; member(id: string): string; chat(id: string): string; source(provider: string): string; tierList(key: string): string; signal(key: string): string };
 const quoted = (names: string[]) => names.map(n => `“${n}”`).join("、");
 function columnsText(before: BoardColumn[], after: BoardColumn[], n: Names) {
   if (!before.length) return `看板分成 ${after.length} 列：${after.map(c => c.name).join("、")}`;
@@ -92,6 +99,12 @@ function joinChange(before: Join | undefined, after: Join) {
   return parts.filter(Boolean).join("，");
 }
 export const joinText = (j: Joined) => ({ joined: "进去了", pending: "等群管理员批准", failed: `没进去：${j.error}` })[j.result];
+const roleWho = (r: Role, n: Names) => (typeof r.who === "string" ? n.member(r.who) : WEEK.filter(d => (r.who as Record<string, string>)[d.id]).map(d => `${d.label}${n.member((r.who as Record<string, string>)[d.id])}`).join("、") || "没排人");
+function rolesText(before: Role[], after: Role[], n: Names) {
+  const old = new Map(before.map(r => [r.id, r]));
+  const set = after.filter(r => JSON.stringify(old.get(r.id)) !== JSON.stringify(r)).map(r => `${r.label}是${roleWho(r, n)}`);
+  return `流程里的角色：${[...set, ...before.filter(r => !after.some(x => x.id === r.id)).map(r => `去掉${r.label}`)].join("；")}`;
+}
 /** 一次修改改了什么，一句话。 */
 export function changeText(c: Change, n: Names) {
   if (c.kind === "source") {
@@ -104,8 +117,13 @@ export function changeText(c: Change, n: Names) {
   return [
     after.columns && columnsText(before.columns ?? [], after.columns, n),
     after.people && peopleText(before.people ?? {}, after.people, n),
+    after.roles !== undefined && rolesText(before.roles ?? [], after.roles ?? [], n),
+    after.autoFlow !== undefined && (after.autoFlow ? "定级以后自己开始流程" : "定级以后不再自己开始流程"),
     after.report && (after.report.chatId ? `推送到${n.chat(after.report.chatId)}` : "不再指定推送到哪个群"),
+    after.standards && standardsText(before.standards ?? { own: [], off: [] }, after.standards, n.signal),
     after.join && joinChange(before.join, after.join),
+    after.tiers !== undefined && tiersText(before.tiers ?? null, after.tiers),
+    after.tierList !== undefined && (after.tierList ? `级别清单选用${n.tierList(after.tierList)}` : "级别清单不再指定用哪一份"),
   ].filter(Boolean).join("；");
 }
 /** 撤回：把改之前的样子照平常的接口写回去。加来源的撤回是停用它，读到的单子留着。 */

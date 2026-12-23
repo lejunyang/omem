@@ -2,6 +2,7 @@ import { z } from "zod";
 import { HttpError } from "../../../core/util.ts";
 import { OPS, type ConditionOf } from "../../../kernel/base/conditions.ts";
 import { tierListOf, tierShape } from "../../../kernel/modules/plugins/catalog/tiers.ts";
+import { standardsSchema } from "./signals/schema.ts";
 
 // 团队跟踪设置的形状；清单（module.ts）只引入这一份，读写在 settings.ts。
 /** 没归到任何一列的阶段放在这里，名字用它原来的。 */
@@ -28,14 +29,31 @@ export type Tier = z.infer<typeof tierSchema>;
 const reportSchema = z.object({ chatId: z.string().min(1).max(200).nullable() }).strict();
 /** 自动进需求群（./groups/）：开不开，每天最多进几个，能不能用实例主人的身份拉（只有他自己能改，settings.ts）。 */
 const joinSchema = z.object({ enabled: z.boolean(), perDay: z.number().int().min(1).max(50), asOwner: z.boolean() }).partial().strict();
+/** 流程里写的角色现在是谁：一个人，或按星期轮（那天没写的算没排人）。没设的角色落回事项主人。 */
+const roleSchema = z.strictObject({
+  id: z.string().regex(/^[a-z][a-z0-9-]{0,39}$/, "角色编号只能用小写字母、数字和连字符，以字母开头"),
+  label: z.string().trim().min(1).max(40),
+  who: z.union([z.string().min(1).max(200), z.partialRecord(z.enum(["mon", "tue", "wed", "thu", "fri", "sat", "sun"]), z.string().min(1).max(200))]),
+});
+export type Role = z.infer<typeof roleSchema>;
+const rolesSchema = z.array(roleSchema).max(20).superRefine((roles, ctx) => roles.forEach((r, i) => {
+  if (roles.findIndex(x => x.id === r.id) !== i) ctx.addIssue({ code: "custom", path: [i, "id"], message: `有两个角色的编号都是「${r.id}」` });
+}));
 /** `tiers`：团队改过的级别清单，null 回到插件或内置的；`tierList`：几份插件清单里用哪一份（`plugin:id`）。 */
-export const trackingPatch = z.object({ columns: columnsSchema, people: peopleSchema, report: reportSchema, join: joinSchema, tiers: tierListOf(tierSchema).nullable(), tierList: z.string().max(200).nullable() }).partial().strict();
+export const trackingPatch = z.object({ columns: columnsSchema, people: peopleSchema, report: reportSchema, join: joinSchema, tiers: tierListOf(tierSchema).nullable(), tierList: z.string().max(200).nullable(),
+  // 没设过的记成空，撤回要写得回去。
+  roles: rolesSchema.nullable(),
+  /** 定级以后，还没有流程的事项自己按这一级的流程开始。 */
+  autoFlow: z.boolean().nullable(),
+  /** 什么情况给提醒（signals/）。 */
+  standards: standardsSchema,
+}).partial().strict();
 export type TrackingPatch = z.infer<typeof trackingPatch>;
-export type Tracking = Required<Omit<TrackingPatch, "join" | "tiers" | "tierList">> & { join: Required<z.infer<typeof joinSchema>>; tiers?: Tier[] | null; tierList?: string | null };
-/** 没设过的用默认值补齐；级别没设过就不写，回到插件或内置的。 */
-export const fillTracking = ({ tiers, tierList, ...t }: TrackingPatch): Tracking => ({
-  columns: [], people: {}, report: { chatId: null }, ...t, join: { enabled: false, perDay: 10, asOwner: false, ...t.join },
-  ...(tiers ? { tiers } : {}), ...(tierList ? { tierList } : {}),
+export type Tracking = Required<Omit<TrackingPatch, "join" | "tiers" | "tierList" | "roles" | "autoFlow">> & { join: Required<z.infer<typeof joinSchema>>; tiers?: Tier[] | null; tierList?: string | null; roles?: Role[] | null; autoFlow?: boolean | null };
+/** 没设过的用默认值补齐；级别、角色、自动开始没设过就不写。 */
+export const fillTracking = ({ tiers, tierList, roles, autoFlow, ...t }: TrackingPatch): Tracking => ({
+  columns: [], people: {}, report: { chatId: null }, standards: { own: [], off: [] }, ...t, join: { enabled: false, perDay: 10, asOwner: false, ...t.join },
+  ...(tiers ? { tiers } : {}), ...(tierList ? { tierList } : {}), ...(roles?.length ? { roles } : {}), ...(autoFlow ? { autoFlow } : {}),
 });
 
 /** 空间设置里 `tracking` 一块的核对（模块清单的 spaceSettings）：写进去的一定是整份、合规的。 */

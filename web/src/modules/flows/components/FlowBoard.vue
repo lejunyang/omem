@@ -2,6 +2,7 @@
 import { computed, onBeforeUnmount, onMounted, ref } from "vue";
 import { get, onServerEvent, onServerResync } from "../../../api";
 import { boardLine, boardYours, type BoardRow, type FlowFile } from "../lib/flow";
+import { keepsFlows } from "../lib/team";
 import Skeleton from "../../../ui/Skeleton.vue";
 import UiSegmented from "../../../ui/UiSegmented.vue";
 import { fmtTime, state } from "../../../store";
@@ -61,7 +62,7 @@ const sections = computed(() => {
     <div class="toolbar row wrap">
       <UiSegmented v-model="only" size="sm" aria-label="看哪些" :options="filters" />
       <span class="spacer" />
-      <router-link v-if="!state.me || state.me.role === 'owner'" to="/flows" class="small">流程定义</router-link>
+      <router-link v-if="keepsFlows()" to="/flows" class="small">流程定义</router-link>
     </div>
     <p v-if="error" class="error small" role="alert">{{ error }} <button class="btn ghost sm" @click="load">重试</button></p>
     <Skeleton v-if="!rows && !error" variant="cards" :rows="3" />

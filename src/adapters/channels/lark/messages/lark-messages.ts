@@ -1,3 +1,5 @@
+import { ERASED, heldMessage } from "../../../../kernel/base/message-origins.ts";
+import { blockedRefs, materialBlock } from "../../../../kernel/identity/capture/blocks.ts";
 import { currentLarkMaterials, larkResourceRecalled, larkMaterialRecalled } from "./recall-material.ts";
 import { existsSync, readFileSync, renameSync } from "node:fs";
 import { noteCapturedMessages } from "../../../../loops/situations/watch.ts";
@@ -7,7 +9,8 @@ import { all, one, run, tx } from "../../../../core/db.ts";
 import { json } from "../../../../core/util.ts";
 import { hasStoredFile } from "../../../../kernel/db/stored-files.ts";
 import { existingChatSpace } from "../../../../kernel/identity/capture-space.ts";
-import { hostAccount } from "../../../../kernel/identity/space-jobs.ts";
+import { hostAccount, personalSpaceOwner } from "../../../../kernel/identity/space-jobs.ts";
+import type { CaptureScope } from "../../../../kernel/identity/capture/rules.ts";
 import { importCapturedFile, keepOriginal, needsDocumentConversion } from "../../../../context/sources/import.ts";
 import { resourceKeys } from "../docs/lark-resource-keys.ts";
 import { queueResourceParsing } from "../docs/lark-resource-parse.ts";
@@ -162,9 +165,9 @@ export function withExtension(path: string) {
 /**
  * Downloaded resources (lark-cli `--download-resources`, files under `cwd`): kept as originals.
  * When the batch will be understood by the ingest role they also become sources, so the agent
- * can look at them; otherwise they are only files the chat view shows.
+ * can look at them; otherwise they are only files the chat view shows. `archive`: whether they may be filed elsewhere.
  */
-export async function keepResources(app: App, spaceId: string, chatId: string, messages: LarkMessage[], cwd: string, asSources: boolean, strict = false) {
+export async function keepResources(app: App, spaceId: string, chatId: string, messages: LarkMessage[], cwd: string, asSources: boolean, strict = false, archive = true) {
   const byMessage = new Map<string, Record<string, ResourceRef>>();
   for (const m of currentLarkMaterials(app, chatId, messages)) {
     const keys = resourceKeys(messageText(m), m.raw_content, m.msg_type);
@@ -189,7 +192,7 @@ export async function keepResources(app: App, spaceId: string, chatId: string, m
         if (asSources && !optional && !ref.sourceId && needsDocumentConversion(file)) {
           ref.parse ??= { status: "pending" };
         } else if (asSources && !optional && !ref.sourceId) {
-          const imported = await importCapturedFile(app, spaceId, file, `lark:${chatId}/${name ?? basename(file)}`, true);
+          const imported = await importCapturedFile(app, spaceId, file, `lark:${chatId}/${name ?? basename(file)}`, archive);
           if (imported) ref.sourceId = imported.id;
         }
       } catch (e) {
@@ -315,7 +318,7 @@ export async function learnPeople(app: App, messages: LarkMessage[]) {
 }
 
 /** Quoted (replied-to) messages: from what is stored, else fetched once and stored as context. */
-export async function quotedMessages(app: App, chatId: string, messages: LarkMessage[], owner?: string): Promise<Map<string, Quoted>> {
+export async function quotedMessages(app: App, chatId: string, messages: LarkMessage[], owner?: string, keeps: (m: LarkMessage) => boolean = () => true): Promise<Map<string, Quoted>> {
   const out = new Map<string, Quoted>();
   const inBatch = new Map(currentLarkMaterials(app, chatId, messages).map((m) => [m.message_id, m]));
   const missing: string[] = [];
@@ -334,7 +337,7 @@ export async function quotedMessages(app: App, chatId: string, messages: LarkMes
   for (let i = 0; i < missing.length; i += 50) {
     try {
       const v = await larkCli(["im", "+messages-mget", "--message-ids", missing.slice(i, i + 50).join(","), "--no-reactions", "--as", "user", "--format", "json"]);
-      const got = currentLarkMaterials(app, chatId, flattenReplies((v.data?.messages ?? []) as LarkMessage[]).filter((m) => missing.includes(m.message_id)));
+      const got = currentLarkMaterials(app, chatId, flattenReplies((v.data?.messages ?? []) as LarkMessage[]).filter((m) => missing.includes(m.message_id) && keeps(m)));
       storeMessages(app, chatId, got, { owner });
       for (const m of got) out.set(m.message_id, { sender: m.sender?.name ?? "?", text: messageText(m) });
     } catch (e) {
@@ -419,9 +422,11 @@ export function sourceMessages(app: App, sourceId: string, from = 1, to = Number
   const parents = new Set(rows.map((r) => r.parent_id).filter((p): p is string => !!p));
   const have = new Set(rows.map((r) => r.message_id));
   const quoted: Record<string, ChatMessageView & { sourceId: string | null }> = {};
+  // Deleted from this space on purpose: another person's copy may still have the row (identity/capture/blocks.ts).
+  const gone = blockedRefs(app, { spaceId: space ?? "" }, [...parents]);
   for (const p of parents) {
     if (have.has(p)) continue;
-    const r = one<Row>(app.db, "select * from lark_messages where message_id = ?", p);
+    const r = gone.has(p) ? undefined : one<Row>(app.db, `select * from lark_messages where message_id = ? and ${heldMessage("lark_messages")}`, p);
     if (r) quoted[p] = { ...toView(r, local), sourceId: r.source_id };
   }
   const views = rows.map(r => toView(r, local));
@@ -599,8 +604,12 @@ export function fillResourcesStatus() {
 /**
  * `owner`: the installation owner's id, kept on the shared message row. `self`: whom this copy is read for, marked “（本人）” in its text (the owner by default; "" marks nobody).
  * `chat`: its mode and kind as the listing said; left out, as capture recorded them before.
+ * `scope`, `keeps`: what the person it is captured for said (personal/chats.ts chatCapture `said`, `keeps`): who this copy is for (null:
+ * nothing; left out: as it is), and which messages it does without, so that a quote does not bring one back.
  */
-type PersistInput = { chatId: string; spaceId: string; name: string; chat?: ChatForm; messages: LarkMessage[]; owner?: string; self?: string; resources?: Map<string, Record<string, ResourceRef>>; archive?: string; userId?: string };
+type PersistInput = { chatId: string; spaceId: string; name: string; chat?: ChatForm; messages: LarkMessage[]; owner?: string; self?: string; resources?: Map<string, Record<string, ResourceRef>>; archive?: string; userId?: string; scope?: CaptureScope | null;
+  keeps?: (m: LarkMessage) => boolean;
+  /** Messages deleted from this space on purpose, among the batch and what it replies to: not stored, nor quoted. */ gone?: ReadonlySet<string> };
 /** Feishu's chat mode (p2p, group, topic) and what omem takes the chat for (a bot's one-to-one is `bot`). */
 export type ChatForm = { mode: string; kind: string };
 const recordedForm = (app: App, chatId: string) => one<ChatForm>(app.db, "select chat_mode mode, kind from lark_cursors where chat_id = ? and chat_mode != ''", chatId);
@@ -638,7 +647,10 @@ function lineOfMessage(text: string, starts: number[], id: string, from = 0): nu
 /** Both identities use the same chat/message location. Replayed messages update that line. */
 /** `userId`: whose capture it is (the owner's by default). */
 export function persistChatMessages(app: App, input: PersistInput) {
-  input = { ...input, messages: currentLarkMaterials(app, input.chatId, input.messages) };
+  const at = { spaceId: liveChatSource(app, input)?.space_id ?? input.spaceId, userId: input.userId }, uri = `lark:${input.chatId}`;
+  if (materialBlock(app, at, { uri })) return { id: undefined, spaceId: input.spaceId, status: "unchanged" as const, written: [] };
+  const gone = blockedRefs(app, at, input.messages.flatMap(m => [m.message_id, parentOf(m)].filter(Boolean)));
+  input = { ...input, gone, messages: currentLarkMaterials(app, input.chatId, input.messages).filter(m => !gone.has(m.message_id)) };
   const inBatch = new Map(input.messages.map(m => [m.message_id, m]));
   if (input.archive) return persistInto(app, input, inBatch);
   // A busy chat's live source is put aside when a new month starts (lark-chat-roll.ts): the messages
@@ -658,10 +670,10 @@ export function persistChatMessages(app: App, input: PersistInput) {
 
 /** A member writes only in their selected space. The installation may follow a
  * previous move, but never use another account's personal copy as its own. */
-function liveChatSource(app: App, input: Pick<PersistInput, "chatId" | "spaceId" | "userId">) {
+function liveChatSource(app: App, input: Pick<PersistInput, "chatId" | "spaceId" | "userId" | "scope">) {
   const find = (space: string) => one<ChatSourceRow>(app.db, "select id, space_id, uri, title, meta from sources where uri=? and space_id=? and deleted_at is null order by captured_at limit 1", `lark:${input.chatId}`, space);
   const local = find(input.spaceId);
-  if (local || input.userId) return local;
+  if (local || input.userId || input.scope === "mine" || input.scope === "private") return local;
   const other = existingChatSpace(app, "lark", input.chatId, hostAccount(app).userId);
   return other ? find(other) : undefined;
 }
@@ -670,6 +682,7 @@ function persistInto(app: App, input: PersistInput, inBatch: Map<string, LarkMes
   const existing = liveChatSource(app, input);
   const spaceId = existing?.space_id ?? input.spaceId;
   const form = input.chat ?? recordedForm(app, input.chatId);
+  const theirs = personalSpaceOwner(app, spaceId) === (input.userId ?? hostAccount(app).userId);
   const local = localResources(app, spaceId);
   type Target = {
     source?: ChatSourceRow;
@@ -725,7 +738,9 @@ function persistInto(app: App, input: PersistInput, inBatch: Map<string, LarkMes
     if (index === undefined) index = target.had + target.appended.length;
     const parent = parentOf(m);
     const batchParent = inBatch.get(parent);
-    const quote = batchParent ? { sender_name: batchParent.sender?.name ?? "?", content: messageText(batchParent) } : parent ? one<{ sender_name: string; content: string }>(app.db, "select sender_name,content from lark_messages where message_id=? and chat_id=?", parent, input.chatId) : undefined;
+    const stored = !batchParent && parent ? one<{ sender_id: string | null; sender_name: string; content: string; create_ms: number }>(app.db, "select sender_id,sender_name,content,create_ms from lark_messages where message_id=? and chat_id=?", parent, input.chatId) : undefined;
+    const quote = input.gone?.has(parent) ? { sender_name: "", content: ERASED } : batchParent ? { sender_name: batchParent.sender?.name ?? "?", content: messageText(batchParent) }
+      : stored && input.keeps?.({ message_id: parent, msg_type: "text", content: stored.content, create_time: String(stored.create_ms), sender: { id: stored.sender_id ?? "", name: stored.sender_name } }) !== false ? stored : undefined;
     const line = formatLine(m, { owner: input.self ?? input.owner, resources: local(resources), quoted: quote ? { sender: quote.sender_name, text: quote.content } : null });
     if (index >= target.had) target.appended[index - target.had] = line;
     else {
@@ -738,9 +753,13 @@ function persistInto(app: App, input: PersistInput, inBatch: Map<string, LarkMes
   }
   for (const target of targets.values()) {
     const source = target.source;
-    const meta: Record<string, unknown> = source ? json(source.meta, {}) : { chatId: input.chatId, ...(input.archive ? { history: true, month: input.archive, via: "lark-cli" } : {}) };
+    const meta: Record<string, unknown> = source ? json(source.meta, {}) : { chatId: input.chatId, ...(input.userId ? { capturedBy: input.userId } : {}), ...(input.archive ? { history: true, month: input.archive, via: "lark-cli" } : {}) };
     // A one-to-one never leaves its space by inference (intake/archive.ts isPrivateChat).
     if (form) Object.assign(meta, { chatMode: form.mode, chatKind: form.kind || form.mode });
+    if (input.scope !== undefined && theirs) {
+      if (input.scope) meta.captureScope = input.scope;
+      else delete meta.captureScope;
+    }
     // Where the lines no ingest run has read begin (agents/jobs.ts scheduleIngest): without it every
     // new message had the whole chat read again from its first line. A replayed message changes no count.
     const added = target.writes.filter(w => w.line > target.had).map(w => w.line);

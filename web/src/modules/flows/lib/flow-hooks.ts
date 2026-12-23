@@ -4,7 +4,7 @@
  * parameters a plugin declares as a JSON Schema, and the words the item's flow shows. Presentation only:
  * the server checks every definition again when it is saved.
  */
-import YAML, { isMap, isSeq, type Document } from "yaml";
+import YAML, { isMap, isSeq, type Document, type YAMLMap } from "yaml";
 
 export type HookOption = { id: string; name: string; describe: string; params?: Record<string, unknown> };
 export type GateOption = { id: string; name: string; describe: string; applies?: { flows?: string[]; stages?: string[] } };
@@ -44,7 +44,7 @@ export const pluginOf = (id: string) => (id.includes(":") ? id.slice(0, id.index
 // ---- a stage's carrier and completion, in the YAML ---------------------------------------------------
 
 /** A stage as written: only the parts these choices change. */
-export type RawStage = { id: string; name?: string; by?: unknown; done?: unknown; budget?: { minutes?: number } & Record<string, unknown> };
+export type RawStage = { id: string; name?: string; by?: unknown; done?: unknown; tiers?: unknown; budget?: { minutes?: number } & Record<string, unknown> };
 export type CarrierChoice = { kind: "owner" } | { kind: "wait" } | { kind: "runner"; id: string; with: Record<string, unknown> } | { kind: "other" };
 export type DoneChoice = { kind: "default" } | { kind: "confirm" } | { kind: "signal"; id: string; with: Record<string, unknown> } | { kind: "other" };
 
@@ -98,6 +98,18 @@ export function setStageKeys(raw: string, id: string, keys: Record<string, unkno
   for (const [key, value] of Object.entries(keys)) {
     if (value === undefined) doc.deleteIn(["stages", i, key]);
     else doc.setIn(["stages", i, key], typeof value === "object" && value !== null ? flowNode(doc, value) : value);
+  }
+  return String(doc);
+}
+/** 流程自己的一项（归哪个空间），写在名字下面；undefined 去掉。 */
+export function setFlowKey(raw: string, key: string, value: string | undefined) {
+  const doc = YAML.parseDocument(raw);
+  if (doc.errors.length || !isMap(doc.contents)) return raw;
+  if (value === undefined) doc.delete(key);
+  else if (doc.has(key)) doc.set(key, value);
+  else {
+    const pairs = (doc.contents as YAMLMap).items;
+    pairs.splice(pairs.findIndex((p) => String(p.key) === "name") + 1, 0, doc.createPair(key, value));
   }
   return String(doc);
 }
@@ -173,6 +185,7 @@ export function parseParams(text: string): { ok: true; value: Record<string, unk
 // ---- options for the pickers ------------------------------------------------------------------------
 
 export type Option = { value: string; label: string; hint?: string; group?: string };
+/** `you` in the options: how the item's owner reads, “事项主人” in a team's flow. */
 /** A plugin's name where we know it (the plugin list), else its id. */
 export type PluginNames = Record<string, string>;
 const groupOf = (id: string, names: PluginNames) => `插件 · ${names[pluginOf(id) ?? ""] ?? pluginOf(id)}`;
@@ -180,8 +193,8 @@ const groupOf = (id: string, names: PluginNames) => `插件 · ${names[pluginOf(
  * The completion choices: the defaults, Git's two, then each plugin's signals under the plugin. A saved
  * signal no plugin offers now stays listed (`停用了`), so the choice is never dropped silently.
  */
-export function doneOptions(signals: HookOption[], current: DoneChoice, allowed: boolean, names: PluginNames = {}): Option[] {
-  const list: Option[] = [{ value: "default", label: "按谁来做的默认", group: "内置" }, { value: "confirm", label: "做完要你点头", group: "内置" }];
+export function doneOptions(signals: HookOption[], current: DoneChoice, allowed: boolean, names: PluginNames = {}, you = "你"): Option[] {
+  const list: Option[] = [{ value: "default", label: "按谁来做的默认", group: "内置" }, { value: "confirm", label: `做完要${you}点头`, group: "内置" }];
   if (allowed) {
     list.push({ value: "signal:git.pushed", label: "改动推到远端", group: "内置" }, { value: "signal:git.merged", label: "改动合进目标分支", group: "内置" });
     for (const s of signals) list.push({ value: `signal:${s.id}`, label: s.name, hint: s.id, group: groupOf(s.id, names) });
@@ -191,10 +204,10 @@ export function doneOptions(signals: HookOption[], current: DoneChoice, allowed:
   if (current.kind === "other") list.unshift({ value: "other", label: "保持定义里写的", group: "内置" });
   return list;
 }
-export function carrierOptions(runners: HookOption[], current: CarrierChoice, names: PluginNames = {}): Option[] {
+export function carrierOptions(runners: HookOption[], current: CarrierChoice, names: PluginNames = {}, you = "你"): Option[] {
   const list: Option[] = [];
   if (current.kind === "other") list.push({ value: "other", label: "保持定义里写的", group: "内置" });
-  list.push({ value: "owner", label: "你来做", group: "内置" }, { value: "wait", label: "只等进展", group: "内置" });
+  list.push({ value: "owner", label: `${you}来做`, group: "内置" }, { value: "wait", label: "只等进展", group: "内置" });
   for (const r of runners) list.push({ value: `runner:${r.id}`, label: `插件执行：${r.name}`, hint: r.id, group: groupOf(r.id, names) });
   if (current.kind === "runner" && !runners.some((r) => r.id === current.id))
     list.push({ value: `runner:${current.id}`, label: `${current.id}（停用了）`, group: groupOf(current.id, names) });

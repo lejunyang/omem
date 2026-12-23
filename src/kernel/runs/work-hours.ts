@@ -132,6 +132,11 @@ export function breakdown(app: App, calendarId: string, from: string | number | 
   }
   return result;
 }
+/** 默认口径下，`from` 到 `to` 之间上班的时段，按先后。午休这类休息算在里面，早于 `to` 一年多的部分不看。 */
+export function workSpans(app: App, from: number, to: number): Interval[] {
+  return merge(breakdown(app, app.config.workHours.default, Math.max(from, to - 399 * DAY), to)
+    .flatMap(d => [...d.work, ...d.deducted].map(r => ({ from: Date.parse(r.from), to: Date.parse(r.to) }))));
+}
 export function workedMs(app: App, calendarId: string, from: string | number | Date, to: string | number | Date): number {
   return breakdown(app, calendarId, from, to).reduce((sum, d) => sum + d.workedMs, 0);
 }

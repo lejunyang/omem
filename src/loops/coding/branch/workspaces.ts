@@ -5,7 +5,7 @@ import { git, gitAsync, SANDBOXED_TREE, TREE_GUARD } from "../../../core/git.ts"
 import { getSpace, type Space } from "../../../core/spaces.ts";
 import { now, sha256 } from "../../../core/util.ts";
 import type { WorkspaceMounts } from "../../../kernel/agent/sandbox/sandbox.ts";
-import { memberGitMount } from "../../../kernel/agent/git/member-git.ts";
+import { memberGitMount, personIdentity } from "../../../kernel/agent/git/member-git.ts";
 import { runUser } from "../../../kernel/agent/run/runs.ts";
 import { delegationInSandbox } from "../../../kernel/identity/permissions.ts";
 import type { WorktreeRef } from "./worktree-index.ts";
@@ -143,17 +143,18 @@ const cleared = (head: string) => [["reset", "-q", "--hard"], ["checkout", "-q",
 /**
  * A slot's next run takes over what Git ignores there (dependencies, build output), and runs it. What a sandboxed
  * delegation left is only for that person's next sandboxed one: anyone else gets the tree without it. The mark also
- * keeps the host's own Git from running anything out of the tree (core/git.ts treeArgs).
+ * keeps the host's own Git from running anything out of the tree, and commits there in that person's name (core/git.ts treeArgs).
  */
 function handOver(app: App, root: string, runId: string, dir: string) {
   const admin = gitDir(dir)!, mark = join(admin, SANDBOXED_TREE);
   const by = delegationInSandbox(app, runId) ? runUser(app, runId) : "";
-  const before = existsSync(mark) ? readFileSync(mark, "utf8") : "";
+  const before = existsSync(mark) ? readFileSync(mark, "utf8").split("\n")[0] : "";
   if (before && before !== by) {
     for (const args of cleared(git(root, ["rev-parse", "HEAD"]).stdout.trim())) git(dir, args);
     rmSync(join(admin, SETUP), { force: true });
   }
-  if (by) writeFileSync(mark, by);
+  const who = by && personIdentity(app, by);
+  if (by) writeFileSync(mark, who ? [by, who.name, who.email].join("\n") : by);
   else rmSync(mark, { force: true });
 }
 

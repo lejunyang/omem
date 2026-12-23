@@ -6,6 +6,7 @@ import { fmtTime, relTime, toast } from "../../../store";
 import Skeleton from "../../../ui/Skeleton.vue";
 import UiCheckbox from "../../../ui/UiCheckbox.vue";
 import UiSegmented from "../../../ui/UiSegmented.vue";
+import { loginPage, type PushLogin } from "../lib/push-login";
 
 // A delegation's work branches (src/loops/coding/branch/code-branch.ts): the commits each round made, where the
 // branch is checked out, and the one decision left to the owner: confirm, which pushes.
@@ -17,6 +18,7 @@ type Branch = {
   space: string; branch: string; exists: boolean; cutFrom: string | null; newBranch: boolean; commits: Commit[]; stat: string;
   root: string; mainBranch: string | null; checkedOut: string | null; inMain: boolean; workspace: string | null;
   remote: boolean; pushed: boolean; ahead: number | null; behind: number | null; pushedAt: string | null;
+  login: PushLogin | null;
 };
 const list = ref<Branch[] | null>(null);
 const loading = ref(false);
@@ -38,6 +40,9 @@ watch(list, (l) => {
 const pushing = computed(() => (list.value ?? []).filter((b) => !multi.value || chosen.value.includes(b.space)));
 const left = computed(() => (list.value ?? []).filter((b) => !pushing.value.includes(b)));
 const diverged = computed(() => pushing.value.some((b) => (b.behind ?? 0) > 0));
+/** Pushed on the Git login of whoever delegated it: only they confirm, and first they need that login. */
+const login = computed(() => (list.value ?? []).find((b) => b.login)?.login ?? null);
+const wanting = computed(() => [...new Map(pushing.value.flatMap((b) => (b.login && b.login.state !== "ready" ? [[b.login.text, b.login] as const] : []))).values()]);
 const locked = computed(() => props.busy || working.value || !!props.confirmedAt);
 
 async function load() {
@@ -100,7 +105,7 @@ async function confirmRun() {
   working.value = true;
   try {
     const r = await post<{ pushed: { branch: string }[]; notes: string[] }>(`/api/runs/${props.runId}/apply`, { ...(squash.value && message.value.trim() ? { squash: message.value.trim() } : {}), ...(force.value ? { force: true } : {}), ...(left.value.length ? { spaces: pushing.value.map((b) => b.space) } : {}) });
-    toast(r.pushed.length ? `已推送 ${r.pushed.map((p) => p.branch).join("、")}` : r.notes.join("；") || "已确认", "ok");
+    toast(r.pushed.length ? `已${login.value ? "用你自己的 Git " : ""}推送 ${r.pushed.map((p) => p.branch).join("、")}` : r.notes.join("；") || "已确认", "ok");
     emit("changed");
   } catch (e) {
     toast((e as Error).message, "error");
@@ -115,6 +120,7 @@ const pushState = (b: Branch) => !b.remote ? "没有 origin" : !b.pushed ? "未�
   <section class="card pad block branch-panel" aria-label="工作分支">
     <div class="row wrap head">
       <div class="section-title">工作分支</div>
+      <span v-if="confirmedAt && login" class="muted small">用{{ login.mine ? "你" : login.by }}自己的 Git 推送</span>
       <span v-if="confirmedAt" class="badge ok">已确认 {{ fmtTime(confirmedAt) }}</span>
       <span v-else-if="busy" class="muted small">这一轮结束后可以操作分支</span>
       <button class="btn ghost sm" :disabled="loading" @click="load">刷新</button>
@@ -148,7 +154,8 @@ const pushState = (b: Branch) => !b.remote ? "没有 origin" : !b.pushed ? "未�
         <button class="btn sm primary" :disabled="!onto.trim()" @click="sync">开始</button>
       </div>
     </div>
-    <div v-if="list?.length && !confirmedAt" class="confirm stack">
+    <p v-if="list?.length && !confirmedAt && login && !login.mine" class="confirm muted small">推送由{{ login.by }}自己确认，用{{ login.by }}自己的 Git 登录。</p>
+    <div v-else-if="list?.length && !confirmedAt" class="confirm stack">
       <div v-if="multi" class="row wrap pick" role="group" aria-label="要推送的仓库">
         <span class="muted small">推送</span>
         <UiCheckbox v-for="b in list" :key="b.space" v-model="chosen" :value="b.space" size="sm" :disabled="locked">{{ spaceName(b.space) }}</UiCheckbox>
@@ -158,9 +165,13 @@ const pushState = (b: Branch) => !b.remote ? "没有 origin" : !b.pushed ? "未�
         <UiCheckbox v-if="diverged" v-model="force" size="sm" :disabled="locked" title="远端分支有本地没有的提交时：按上次拉取的状态覆盖">覆盖远端</UiCheckbox>
       </div>
       <input v-if="squash" v-model="message" class="input sm" maxlength="10000" :disabled="locked" placeholder="压缩后的提交信息" aria-label="压缩后的提交信息" />
+      <div v-for="l in wanting" :key="l.text" class="row wrap login-wait" role="status">
+        <span class="grow">{{ l.text }}</span>
+        <router-link v-if="l.state === 'missing'" class="btn sm" :to="loginPage(l)">去登录</router-link>
+      </div>
       <div class="row">
         <button class="btn primary sm" :disabled="locked || (squash && !message.trim()) || !pushing.length" @click="confirmRun">确认并推送</button>
-        <span class="muted small">{{ left.length ? `只推 ${pushing.map((b) => spaceName(b.space)).join("、")}，${left.map((b) => spaceName(b.space)).join("、")} 不动。` : "" }}推到 origin 的同名分支，归还工作区；分支保留。</span>
+        <span class="muted small">{{ left.length ? `只推 ${pushing.map((b) => spaceName(b.space)).join("、")}，${left.map((b) => spaceName(b.space)).join("、")} 不动。` : "" }}{{ login ? "用你自己的 Git " : "" }}推到 origin 的同名分支，归还工作区；分支保留。</span>
       </div>
     </div>
   </section>
@@ -184,6 +195,8 @@ const pushState = (b: Branch) => !b.remote ? "没有 origin" : !b.pushed ? "未�
 .sync { align-items: center; gap: 8px; }
 .sync .grow { flex: 1; min-width: 160px; }
 .pick { align-items: center; gap: 6px 14px; }
-.confirm { gap: 8px; border-top: 1px solid var(--line); padding-top: 12px; }
+.confirm { gap: 8px; margin: 0; border-top: 1px solid var(--line); padding-top: 12px; }
+.login-wait { align-items: center; gap: 8px 10px; padding: 8px 12px; border: 1px solid var(--warn); border-radius: var(--radius); font-size: 13px; }
+.login-wait .grow { flex: 1 1 14em; min-width: 0; overflow-wrap: anywhere; }
 .err { color: var(--danger); margin: 0; }
 </style>
