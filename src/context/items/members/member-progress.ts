@@ -25,6 +25,9 @@ export const UNABLE_OPTION = "现在说不了";
 /** After “现在说不了”, the same item is not asked of the same person again for this long. */
 export const PROGRESS_COOLDOWN_MS = 3 * 86_400_000;
 
+/** 机器人替团队问的，不是谁的助手来问的。 */
+export const isTeamAsk = (c: { teamLineId?: unknown; nudge?: unknown }) => !!(c.teamLineId || c.nudge);
+
 const COOL = (itemId: string, userId: string) => `member_progress_unable:${itemId}:${userId}`;
 
 /** The person, by omem id or exact name. */
@@ -98,12 +101,13 @@ registerAskHandler(PROGRESS_HANDLER, async (app, ask, ctx) => {
   if (!one(app.db, "select 1 from items where id = ?", itemId)) return;
   const item = getItem(app, itemId);
   const who = userName(app, ask.userId);
-  const said = ctx.teamLineId && ask.choice === null ? ask.answer! : ask.answer?.replace(new RegExp(`^${UNABLE_OPTION}：?`), "").trim() ?? "";
+  const team = isTeamAsk(ctx);
+  const said = team && ask.choice === null ? ask.answer! : ask.answer?.replace(new RegExp(`^${UNABLE_OPTION}：?`), "").trim() ?? "";
   const asker = typeof ctx.askedBy === "string" ? ctx.askedBy : OWNER;
-  if ((ask.choice === 0 && !said) || (ctx.teamLineId && said === UNABLE_OPTION)) {
+  if ((ask.choice === 0 && !said) || (team && said === UNABLE_OPTION)) {
     setKv(app.db, COOL(item.id, ask.userId), now());
-    addItemEvent(app, item.id, "note", `问了${who}进展，${who}说现在说不了`, ctx.teamLineId ? "host" : "user");
-    if (ctx.teamLineId) return;
+    addItemEvent(app, item.id, "note", `问了${who}进展，${who}说现在说不了`, team ? "host" : "user");
+    if (team) return;
     notify(app, { userId: asker, title: `${who}现在说不了「${truncate(item.title, 30)}」的进展`, body: `${PROGRESS_COOLDOWN_MS / 86_400_000} 天内不再问 ta 这件事。`, urgency: "later", link: `#/work/${item.id}` });
     return;
   }
@@ -111,7 +115,7 @@ registerAskHandler(PROGRESS_HANDLER, async (app, ask, ctx) => {
   // The answer word for word, once: keyed by this question.
   recordChange(app, { itemId: item.id, type: "info", origin: "member", source: `ask:${ask.id}`,
     summary: `${who}${ctx.together ? "（一起回答的）" : ""}：${said}`, detail: said, runId: null });
-  if (ctx.teamLineId) return; // 共同的线由 tellLineChanges 汇总通知。
+  if (team) return; // 共同的线由 tellLineChanges 汇总通知，别的回答就在那个群里。
   notify(app, { userId: asker, title: `${who}回了「${truncate(item.title, 30)}」的进展`, body: truncate(said, 1500), urgency: "later", link: `#/work/${item.id}` });
 }, (_app, ask, _ctx, by) => {
   if (by !== ask.userId) throw new HttpError(403, "只有被问的人能回答");

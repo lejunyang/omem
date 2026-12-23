@@ -3582,6 +3582,9 @@ const shots: { name: string; path: string; width?: number; dark?: boolean; space
   // 团队跟踪: the board by the team's columns, and the settings with a stage no column holds yet.
   { name: "team-tracking", path: "/tracking/project-a", space: "project-a", before: seedTeamTracking },
   { name: "team-tracking-settings", path: "/tracking/project-a?tab=settings", space: "project-a", before: seedTeamTracking, prepare: async (p) => { await p.locator(".loose").waitFor(); await p.waitForTimeout(300); } },
+  // What waits to go into a group, and what the settings let it say.
+  { name: "team-tracking-posts", path: "/tracking/project-a?tab=posts", space: "project-a", before: seedTeamTracking, prepare: async (p) => { await p.locator(".posts .ask").first().waitFor(); await p.waitForTimeout(300); } },
+  { name: "team-tracking-push", path: "/tracking/project-a?tab=settings", space: "project-a", before: seedTeamTracking, prepare: async (p) => { await p.locator(".signals").waitFor(); await p.locator(".signals").evaluate((e) => e.closest("section, .set-card, article")?.scrollIntoView({ block: "center" })); await p.waitForTimeout(300); } },
   // Its 级别 card being edited: a copy of the plugin's list, the last level open with two conditions.
   { name: "team-tracking-tiers", path: "/tracking/project-a?tab=settings", space: "project-a", before: seedTeamTracking, prepare: async (p) => {
     await p.getByRole("button", { name: "改成我们自己的" }).click();

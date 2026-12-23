@@ -10,6 +10,7 @@ import FlowRoles from "./FlowRoles.vue";
 import JoinSettings from "./JoinSettings.vue";
 import PeopleSettings from "./PeopleSettings.vue";
 import ReportChat from "./ReportChat.vue";
+import PushSettings from "./push/PushSettings.vue";
 import SourceSettings from "./SourceSettings.vue";
 import StandardSettings from "./signals/StandardSettings.vue";
 import TierSettings from "./TierSettings.vue";
@@ -38,7 +39,7 @@ const names = computed<Names>(() => {
     member: id => people.get(id) ?? "已经离开的人",
     chat: id => { const c = chats.value?.choices.find(x => x.id === id); return c ? `“${c.name}”` : "一个看不到名字的群"; },
     source: id => labels.get(id) ?? id,
-    signal: key => s.signals.given.find(g => g.key === key)?.label ?? key,
+    signal: key => s.signals.given.find(g => g.key === key)?.label ?? s.standards.own.find(x => `team:${x.id}` === key)?.name ?? "一种现在没有的提醒",
     tierList: key => { const l = s.levels.lists.find(x => x.key === key); return l ? `“${l.label}”` : "一份现在没有的清单"; },
   };
 });
@@ -59,6 +60,13 @@ async function send(path: string, body: unknown, failed?: (e: Error) => void) {
     toast((e as Error).message, "error");
     return false;
   } finally { busy.value = false; }
+}
+/** 不是改设置的两件：改由这台设备发，某一种改回先确认。 */
+async function act(path: string, done: string, body?: unknown) {
+  busy.value = true;
+  try { await post(base + path, body); await load(); toast(done, "ok"); }
+  catch (e) { toast((e as Error).message, "error"); }
+  finally { busy.value = false; }
 }
 const undo = (c: Change) => { const { path, body } = undoRequest(c); void send(path, body); };
 async function pull(s: Source) {
@@ -85,6 +93,8 @@ async function pull(s: Source) {
       <p v-if="chatError" class="err" role="alert">没取到机器人在哪些群：{{ chatError }} <button class="btn ghost sm" @click="loadChats">重试</button></p>
       <template v-else-if="chats">
         <ReportChat :chats="chats" :owner="state.me?.role === 'owner'" :busy="busy" :save="chatId => send('', { report: { chatId } })" />
+        <PushSettings :settings="settings" :chosen="!!settings.report.chatId" :owner="ownerWord(state.me)" :mine="state.me?.role === 'owner'" :busy="busy" :save="push => send('', { push })"
+          :here="() => act('/posts/here', '以后由这台设备发')" :ask="d => act('/posts/confirm', '以后这种先给人看', { kind: d.kind, chatId: d.chatId })" />
         <JoinSettings :settings="settings" :owner="ownerWord(state.me)" :mine="state.me?.role === 'owner'" :busy="busy" :save="join => send('', { join })" />
       </template>
       <ChangeHistory :changes="settings.changes" :names="names" :busy="busy" @undo="undo" />

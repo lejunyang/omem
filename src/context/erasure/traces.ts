@@ -81,6 +81,8 @@ const TRACES: Trace[] = [
   { table: "flow_objects", key: ["id"], text: ["signals"], at: "updated_at" },
   // What a ticket was agreed to say (loops/flows/requests/tickets.ts), out of what its requester told the assistant.
   { table: "item_tickets", key: ["item_id", "kind"], text: ["fields"], user: "t.user_id", run: "run_id", at: "updated_at" },
+  // What went (or waits to go) into a group (items/tracking/push/): a nudge may tell a blocker noted from a chat.
+  { table: "team_posts", key: ["id"], text: ["items", "why", "text", "snapshot"], at: "created_at" },
 ];
 
 /** Where a sweep has got to. `step`: 0 the runs, then TRACES in order, then the transcripts, then the files. */

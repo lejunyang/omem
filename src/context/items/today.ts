@@ -139,13 +139,13 @@ function ownStepsPart(app: App, userId: string, since: string) {
 }
 
 /**
- * 团队线问进度时，不要在群里 @ 他的人（members/team-line-ask.ts）在这里看到问题：每个只在问出来后的第一张卡上列一次，
+ * 团队线问进度、团队跟踪推进时，不要在群里 @ 他的人（members/ask-people.ts）在这里看到问题：每个只在问出来后的第一张卡上列一次，
  * 之后在“需要你处理”里等他。
  */
 function askedPart(app: App, at: Date, userId: string, since: string) {
-  if (!contextActive("lines")) return "";
+  const lines = contextActive("lines");
   const rows = progressQuestions(app, Date.parse(since) + 1, at.getTime() + 1, userId)
-    .filter(q => q.status === "pending" && q.context.teamLineId && q.context.noCard && !q.context.group);
+    .filter(q => q.status === "pending" && (q.context.teamLineId ? lines : q.context.nudge) && q.context.noCard && !q.context.group);
   if (!rows.length) return "";
   return [`**问你进度的**`, ...rows.map(r => `- ${link(app, cardLine(r.question, 60), `#/ui/${r.id}`)}`)].join("\n");
 }
