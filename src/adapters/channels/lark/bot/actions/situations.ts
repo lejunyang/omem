@@ -27,11 +27,11 @@ async function decideDraft(context: CardActionContext) {
     let retry = !p.situationChat;
     try {
       if (p.situationChat) {
-        const { situationOfRun, situationChatScope, situationSendError, situationQuestionOfRun } = await import("../../../../../loops/situations/chat.ts");
+        const { situationOfRun, situationOfGuestRun, situationChatScope, situationSendError, situationQuestionOfRun } = await import("../../../../../loops/situations/chat.ts");
         const { getContext } = await import("../../../../../loops/intake/listen.ts");
         const { recordSituationMark } = await import("../../../../../loops/situations/marks.ts");
         const owner = hostAccount(app).userId;
-        const situation = situationOfRun(app, inter.runId, owner);
+        const situation = situationOfRun(app, inter.runId, owner) ?? situationOfGuestRun(app, inter.runId);
         if (!situation || !situationChatScope(app, situation, true).chats.includes(p.situationChat) ||
             getContext(app, situation.contextId)?.knobs.reply !== "draft" || p.target.userId ||
             (p.target.chatId && p.target.chatId !== p.situationChat))
@@ -48,6 +48,7 @@ async function decideDraft(context: CardActionContext) {
         retry = true;
         const sent = await deliverLark({ ...p.target, onReplyGone: "fail" }, p.content, p.delivery).catch(error => { throw situationSendError(error); });
         retry = false;
+        void extensions("groupStepsRelease")[0]?.(app, situation.id).catch((e: Error) => console.warn(`[omem] 下一步按钮没有发到群里：${e.message}`));
         try {
           recordSituationMark(app, situation, "first-response", { by: "bot", messageId: sent.messageId, elapsedMs: Date.now() - Date.parse(situation.startedAt) }, inter.runId);
         } catch (e) { console.warn("[omem] 草稿已发出，记录首次回应失败", e); }

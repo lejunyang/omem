@@ -56,7 +56,7 @@ const TRACES: Trace[] = [
   { table: "reply_outcomes", key: ["run_id"], text: ["evidence", "revised_why", "checked_why", "missing"], run: "run_id", at: "at" },
   { table: "rule_firings", key: ["id"], text: ["summary", "reason", "results"], at: "at" },
   { table: "handled_messages", key: ["channel", "message_id"], text: ["reason"], run: "run_id", at: "at" },
-  { table: "situation_instances", key: ["id"], text: ["title", "current", "summary"], user: "t.user_id" },
+  { table: "situation_instances", key: ["id"], text: ["title", "current", "summary", "guest"], user: "t.user_id" },
   { table: "situation_marks", key: ["seq"], text: ["data"], run: "run_id", at: "at" },
   { table: "situation_feedback", key: ["seq"], text: ["text"], run: "run_id" },
   { table: "listen_problems", key: ["id"], text: ["title", "known", "awaiting", "done_when", "conclusion"], run: "run_id", at: "updated_at" },

@@ -1,6 +1,8 @@
 <script setup lang="ts">
 import { nextTick, ref, toRaw, watch } from "vue";
 import Icon from "../../../../ui/Icon.vue";
+import HelpTip from "../../../../ui/HelpTip.vue";
+import UiCheckbox from "../../../../ui/UiCheckbox.vue";
 import { questionProblem, type AnswerForm } from "../../lib/answers";
 
 /**
@@ -11,8 +13,8 @@ type Check = AnswerForm["checks"][number];
 const checks = defineModel<Check[]>({ required: true });
 const MAX = 8;
 const SIDES = [
-  { key: "yes", label: "做到了是什么样", placeholder: "如 第一句写明了要处理、不用处理或者已经恢复" },
-  { key: "no", label: "没做到是什么样", placeholder: "如 第一句只描述了现象或数据" },
+  { key: "yes", label: "做到了是什么样", placeholder: "如 说了：要谁处理、不用处理，或者已经恢复" },
+  { key: "no", label: "没做到是什么样", placeholder: "如 没说：只有现象、失败率或数据" },
   { key: "na", label: "什么时候用不上", placeholder: "可以不写。如 这段在写业务指标，不是在讲问题" },
 ] as const;
 
@@ -27,7 +29,7 @@ watch(() => checks.value.map((c) => toRaw(c)), (list) => {
 
 const box = ref<HTMLElement>();
 function add() {
-  checks.value.push({ ask: "", yes: "", no: "", na: "" });
+  checks.value.push({ ask: "", yes: "", no: "", na: "", request: false });
   void nextTick(() => [...(box.value?.querySelectorAll<HTMLElement>(".ask") ?? [])].at(-1)?.focus());
 }
 function expand(c: Check, i: number) {
@@ -40,11 +42,12 @@ function expand(c: Check, i: number) {
   <div ref="box" class="checks">
     <div v-for="(c, i) in checks" :key="keyOf(c)" class="q">
       <div class="line">
-        <textarea v-model="c.ask" class="textarea ask grows" rows="1" maxlength="120" :aria-label="`第 ${i + 1} 个问题`" placeholder="如 只看第一句，知道要不要处理吗" @keydown.enter.prevent="checks.length < MAX && add()" />
+        <textarea v-model="c.ask" class="textarea ask grows" rows="1" maxlength="120" :aria-label="`第 ${i + 1} 个问题`" placeholder="如 第一句说了要不要处理吗" @keydown.enter.prevent="checks.length < MAX && add()" />
         <button type="button" class="btn ghost sm icon" :aria-label="`去掉第 ${i + 1} 个问题`" @click="checks.splice(i, 1)"><Icon name="x" :size="14" /></button>
       </div>
       <div v-if="open[keyOf(c)]" class="sides">
         <label v-for="s in SIDES" :key="s.key"><span>{{ s.label }}</span><textarea v-model="c[s.key]" class="textarea side grows" rows="1" maxlength="120" :placeholder="s.placeholder" @keydown.enter.prevent /></label>
+        <HelpTip skip-tab text="把对方说的话一起给模型看，规则发的给规则写的要求。长短合不合适、有没有答全这类问题才开，别的开了反而判不准。"><UiCheckbox v-model="c.request" size="sm">要对照对方要的</UiCheckbox></HelpTip>
       </div>
       <p class="who small">
         <span v-if="questionProblem(c)" class="lacks" role="status">{{ questionProblem(c) }}</span>
@@ -95,7 +98,7 @@ function expand(c: Check, i: number) {
   border-left: 2px solid var(--line);
   min-width: 0;
 }
-.sides label {
+.sides > label {
   display: grid;
   grid-template-columns: 8em minmax(0, 1fr);
   align-items: baseline;
@@ -129,7 +132,7 @@ function expand(c: Check, i: number) {
   .sides {
     margin-right: 0;
   }
-  .sides label {
+  .sides > label {
     grid-template-columns: minmax(0, 1fr);
     gap: 3px;
   }

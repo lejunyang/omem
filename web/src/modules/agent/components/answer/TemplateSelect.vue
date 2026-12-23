@@ -52,7 +52,7 @@ const now = computed(() => (props.modelValue && find(props.modelValue)) || fallb
   <div class="template-select">
     <UiSelect :model-value="modelValue ?? ''" :size="size" width="100%" :options="options" :disabled="!lists" :aria-label="label" @change="(v) => emit('update:modelValue', v as string)" />
     <p v-if="doc" class="hint muted small">写飞书文档、工作文件时按这份写。<template v-if="!modelValue && fromSpec">档案 {{ profile }} 选的是“{{ fromSpec.name }}”。</template><router-link v-if="hasPerm('agents.manage')" :to="{ path: '/agents', query: { tab: 'answers', kind: 'templates', ...(now ? { id: now.id } : { new: '1', for: 'document' }) } }">{{ now ? "看全文" : "新建文档模板" }}</router-link></p>
-    <p v-else-if="now" class="hint muted small">第一句写{{ now.first }}<template v-if="now.limits.body">；整条不超过 {{ now.limits.body }} 字</template>。<router-link v-if="hasPerm('agents.manage')" :to="{ path: '/agents', query: { tab: 'answers', kind: 'templates', id: now.id } }">看全文</router-link></p>
+    <p v-else-if="now" class="hint muted small">第一句写{{ now.first }}<template v-if="now.limits.body">；整条一般 {{ now.limits.body }} 字以内</template>。<router-link v-if="hasPerm('agents.manage')" :to="{ path: '/agents', query: { tab: 'answers', kind: 'templates', id: now.id } }">看全文</router-link></p>
   </div>
 </template>
 

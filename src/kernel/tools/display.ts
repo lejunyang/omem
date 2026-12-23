@@ -1,3 +1,4 @@
+import { extensions } from "../modules/extension-points.ts";
 import { isAbsolute, join, basename } from "node:path";
 import { readFileSync } from "node:fs";
 import { z } from "zod";
@@ -33,6 +34,8 @@ export function registerDisplayTools() {
     schema: z.object({ options: z.array(askOption).min(1).max(3), question: z.string().optional().describe("一句话说明要本人选什么（可省）") }),
     handler: async (ctx, a) => {
       if (ctx.shadow) return "（对比运行）不附建议按钮。";
+      const inGroup = await extensions("groupSteps")[0]?.(ctx.app, ctx.runId, ctx.userId, toOptions(a.options), a.question ?? "");
+      if (inGroup) return inGroup;
       const { createAsk, conversationOfRun } = await import("../asks/asks.ts");
       if (!conversationOfRun(ctx.app, ctx.runId)) return "这次运行不在对话里，没有地方放按钮；把建议写在回答里即可。";
       if (one(ctx.app.db, "select 1 from asks where run_id = ? and status = 'pending' and json_extract(context, '$.handler') = 'rule-enable'", ctx.runId))

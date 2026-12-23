@@ -6,12 +6,12 @@ export type AnswerKind = "audiences" | "templates";
 /** builtin：内置的原文；edited：改过的内置；own：自己加的。 */
 type Stored = { id: string; name: string; description?: string; body: string; origin: "builtin" | "edited" | "own" };
 /** 写了 yes / no 的问题，发出前还交给决策模型判。 */
-export type Question = { ask: string; yes?: string; no?: string; na?: string };
+export type Question = { ask: string; yes?: string; no?: string; na?: string; /** 要对照对方要的才能判。 */ request?: boolean };
 export type CheckMode = "off" | "note" | "revise";
-export type Audience = Stored & { roles: string[]; plain: number; plainFirst: boolean; checks: Question[] };
+export type Audience = Stored & { roles: string[]; plain: number; checks: Question[] };
 export type Template = Stored & {
   for: "message" | "document"; first: string; fold: string[]; limits: { first?: number; body?: number };
-  avoid: string[]; checks: Question[]; check: CheckMode;
+  checks: Question[]; check: CheckMode;
 };
 export type AnswerFile = Audience | Template;
 export type AnswerLists = { audiences: Audience[]; templates: Template[]; defaultAudience: string; defaultTemplate: string };
@@ -48,8 +48,8 @@ export const templatesFor = (templates: Template[], use: Template["for"], select
 /** 编辑页上的一份；数字框空着就是不限。 */
 export type AnswerForm = {
   id: string; name: string; description: string; body: string;
-  roles: string[]; plain: number | ""; plainFirst: boolean;
-  for: Template["for"]; first: string; fold: string[]; firstMax: number | ""; bodyMax: number | ""; avoid: string[]; check: CheckMode;
+  roles: string[]; plain: number | "";
+  for: Template["for"]; first: string; fold: string[]; firstMax: number | ""; bodyMax: number | ""; check: CheckMode;
   checks: Required<Question>[];
 };
 const EXAMPLE = "### 改写前后\n\n改前：……\n改后：……";
@@ -61,20 +61,20 @@ export function toForm(kind: AnswerKind, file: AnswerFile | null): AnswerForm {
   const a = file as Partial<Audience> | null, t = file as Partial<Template> | null;
   return {
     id: file?.id ?? "", name: file?.name ?? "", description: file?.description ?? "", body: file?.body ?? NEW_BODY[kind],
-    roles: [...(a?.roles ?? [])], plain: a?.plain ?? 1, plainFirst: a?.plainFirst ?? false,
-    for: t?.for ?? "message", avoid: [...(t?.avoid ?? [])], check: t?.check ?? "off",
+    roles: [...(a?.roles ?? [])], plain: a?.plain ?? 1,
+    for: t?.for ?? "message", check: t?.check ?? "off",
     first: t?.first ?? "", fold: [...(t?.fold ?? [])], firstMax: t?.limits?.first ?? "", bodyMax: t?.limits?.body ?? "",
-    checks: (file?.checks ?? []).map((c) => ({ ask: c.ask, yes: c.yes ?? "", no: c.no ?? "", na: c.na ?? "" })),
+    checks: (file?.checks ?? []).map((c) => ({ ask: c.ask, yes: c.yes ?? "", no: c.no ?? "", na: c.na ?? "", request: c.request ?? false })),
   };
 }
 /** 存的时候发给服务端的：这一种的字段加正文，`id` 在地址里。 */
 export function toInput(kind: AnswerKind, f: AnswerForm) {
-  const checks = f.checks.map((c) => ({ ask: c.ask.trim(), yes: c.yes.trim(), no: c.no.trim(), na: c.na.trim() })).filter((c) => c.ask)
-    .map(({ na, ...c }) => (c.yes || c.no ? { ...c, ...(na ? { na } : {}) } : c.ask));
+  const checks = f.checks.map((c) => ({ ask: c.ask.trim(), yes: c.yes.trim(), no: c.no.trim(), na: c.na.trim(), request: c.request })).filter((c) => c.ask)
+    .map(({ na, request, ...c }) => (c.yes || c.no ? { ...c, ...(na ? { na } : {}), ...(request ? { request } : {}) } : c.ask));
   const common = { name: f.name.trim(), ...(f.description.trim() ? { description: f.description.trim() } : {}), checks, body: f.body };
-  if (kind === "audiences") return { ...common, roles: f.roles, plain: Number(f.plain), plainFirst: f.plainFirst };
+  if (kind === "audiences") return { ...common, roles: f.roles, plain: Number(f.plain) };
   return {
-    ...common, for: f.for, first: f.first.trim(), fold: f.fold, avoid: f.avoid, check: f.check,
+    ...common, for: f.for, first: f.first.trim(), fold: f.fold, check: f.check,
     limits: { ...(f.firstMax === "" ? {} : { first: f.firstMax }), ...(f.bodyMax === "" ? {} : { body: f.bodyMax }) },
   };
 }

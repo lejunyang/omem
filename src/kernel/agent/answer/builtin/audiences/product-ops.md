@@ -3,7 +3,6 @@ name: 产品运营
 description: 关心影响到谁、现在好了没有、要不要做什么，不读代码
 roles: [产品, 运营, 商务, 客服, 市场]
 plain: 1
-plainFirst: true
 checks:
   - ask: 不读代码的人读得懂全文吗
     yes: 讲的是用户遇到了什么、谁去处理

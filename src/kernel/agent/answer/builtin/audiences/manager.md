@@ -3,7 +3,6 @@ name: 管理者
 description: 看进度、风险和要不要拍板，没时间读细节
 roles: [总监, 主管, 老板, 总经理, 管理者]
 plain: 2
-plainFirst: true
 checks:
   - ask: 不读代码的人读得懂全文吗
     yes: 讲的是用户遇到了什么、谁去处理

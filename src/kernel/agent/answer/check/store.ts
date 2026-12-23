@@ -3,8 +3,7 @@ import type { App } from "../../../../core/app.ts";
 import { all, one, run } from "../../../../core/db.ts";
 import { json, newId } from "../../../../core/util.ts";
 import type { CheckMode } from "../files.ts";
-import type { Problem } from "./inspect.ts";
-import type { Verdict } from "./judge.ts";
+import type { Problem, Verdict } from "./judge.ts";
 
 /**
  * 最后怎么处理的：
