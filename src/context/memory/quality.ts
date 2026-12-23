@@ -1,3 +1,4 @@
+import { awaitsRewrite } from "../shared/erased.ts";
 import type { App } from "../../core/app.ts";
 import { all, one, run } from "../../core/db.ts";
 import { json, newId, now } from "../../core/util.ts";
@@ -168,7 +169,7 @@ export type ReviewVerdict = "keep" | "rewrite" | "retract" | "unclear";
 export function unreviewedMemories(app: App, spaceId?: string, limit = 30): Memory[] {
   const rows = all<{ id: string }>(
     app.db,
-    `select id from memories where status = 'active' and created_by = 'agent' and reviewed_at is null ${spaceId ? "and space_id = ?" : ""} order by created_at limit ?`,
+    `select id from memories where status = 'active' and created_by = 'agent' and reviewed_at is null and not ${awaitsRewrite("memory", "memories.id")} ${spaceId ? "and space_id = ?" : ""} order by created_at limit ?`,
     ...(spaceId ? [spaceId, limit] : [limit]),
   );
   return rows.map((r) => getMemory(app, r.id));
@@ -176,7 +177,7 @@ export function unreviewedMemories(app: App, spaceId?: string, limit = 30): Memo
 
 /** Spaces that have memories waiting for review. */
 export function spacesWithUnreviewed(app: App) {
-  return all<{ space_id: string; n: number }>(app.db, "select space_id, count(*) n from memories where status = 'active' and created_by = 'agent' and reviewed_at is null group by space_id order by n desc");
+  return all<{ space_id: string; n: number }>(app.db, `select space_id, count(*) n from memories where status = 'active' and created_by = 'agent' and reviewed_at is null and not ${awaitsRewrite("memory", "memories.id")} group by space_id order by n desc`);
 }
 
 export function markReviewed(app: App, id: string, verdict: ReviewVerdict, note: string, reviewer: Provenance) {

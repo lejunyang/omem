@@ -21,6 +21,7 @@ import { getSpace, listSpaces } from "../../core/spaces.ts";
 import { backupOnly } from "../../kernel/base/node-mode.ts";
 import { kindList } from "../../kernel/modules/plugins/catalog/formats.ts";
 import type { SearchResult } from "../search/search-log.ts";
+import { awaitsRewrite } from "../shared/erased.ts";
 import { isWikiKnowledgePage } from "./checks.ts";
 import { sectionRechecks } from "./outline/pages.ts";
 import { APPEND_ONLY, changedPages, listPages, organizeNeeds, staleDetail, type Page } from "./store.ts";
@@ -102,6 +103,8 @@ export function pagesToCheck(app: App, spaceId: string, at = Date.now(), opts: {
     if (at - last < PAGE_COOLDOWN_MS) continue;
     candidates.set(p.slug, { slug: p.slug, since: Math.min(...relevant.map((s) => Date.parse(s.updatedAt))) });
   }
+  // One with paragraphs covered for a deletion is written again on its own (context/erasure/rewrite.ts).
+  for (const { slug } of all<{ slug: string }>(app.db, `select slug from pages where space_id = ? and ${awaitsRewrite("page", "pages.id")}`, spaceId)) candidates.delete(slug);
   return [...candidates.values()].sort((a, b) => a.since - b.since);
 }
 

@@ -158,9 +158,10 @@ export function registerMemoryTools() {
         }),
       ),
     }),
-    handler: (ctx, a) => {
+    handler: async (ctx, a) => {
       const out: string[] = [];
       const reviewer = provenance(ctx);
+      const { erasedVerdict } = await import("../../erasure/memories.ts");
       for (const v of a.verdicts) {
         try {
           if (v.memory_id.startsWith("sw")) {
@@ -173,6 +174,8 @@ export function registerMemoryTools() {
             out.push(`${m.id} 已不是有效状态，跳过`);
             continue;
           }
+          const erased = erasedVerdict(ctx.app, m.id, v);
+          if (erased) { out.push(erased); continue; }
           if (v.verdict === "split" && (v.contents ?? []).filter((c) => c.trim()).length >= 2) {
             const parts = v.contents!.map((c) => c.trim()).filter(Boolean);
             const bad = parts.map((c) => checkMemory(ctx.app, { spaceId: m.spaceId, kind: m.kind, content: c, subject: m.subject, sourceRefs: m.sourceRefs, replacing: m.id })).find((p) => p.length);

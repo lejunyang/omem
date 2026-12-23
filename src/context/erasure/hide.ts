@@ -9,9 +9,10 @@ import { deleteSourceInTransaction, originKeyOf, reindexSource } from "../source
 import { eraseRight } from "./access.ts";
 import { coverLines, uncoverLines } from "./chats.ts";
 import { CARRIERS, type Cited } from "./cited.ts";
+import { goneOf, type Gone } from "./gone.ts";
 import { giveBack, type Hold, type Key } from "./held.ts";
 import { hidePage, pageTexts, restorePage, type CiteGone } from "./pages.ts";
-import { chatBody, Passages } from "./passages.ts";
+import { chatBody, Passages, takeStored } from "./passages.ts";
 import { relatedRuns, sharesOf, touchable, type Plan } from "./plan.ts";
 
 /** What the web shows in a deleted material's place; a chat keeps its name, which “别再收” is lifted by. */
@@ -21,25 +22,30 @@ const IDENTITY = ["via", "chatId", "chatMode", "chatKind", "month", "history", "
 const MESSAGE_LINE = /\((?:om|msg)_[\w-]+\)$/;
 /** Not `push(...)`: a busy chat has more messages than a call takes arguments. */
 const into = (list: string[], more: readonly string[]) => { for (const m of more) list.push(m); };
-const ANSWER_GONE = "这条回答依据的内容已删除";
+export const ANSWER_GONE = "这条回答依据的内容已删除";
 
-type HideItem = { kind: string; ref: string; class: "target" | "only" | "shared" | "trace" | "beyond"; spaceId: string | null; state: "hidden" | "masked" | "rewrite" | "left"; detail?: Record<string, unknown> };
-type Hidden = { items: HideItem[]; passages: Passages; /** Only what nobody else still has: for records that do not say whose they are. */ sole: Passages; pages: boolean };
+export type HideItem = { kind: string; ref: string; class: "target" | "only" | "shared" | "trace" | "beyond"; spaceId: string | null; state: "hidden" | "masked" | "rewrite" | "left"; detail?: Record<string, unknown> };
+export type Hidden = { items: HideItem[]; passages: Passages; /** Only what nobody else still has: for records that do not say whose they are. */ sole: Passages; pages: boolean };
 type Source = { id: string; space_id: string; kind: string; uri: string; title: string; meta: string; text: string };
 
+/** Before anything of the plan is hidden, in the same transaction: none of it is collected again. */
+export const block = (app: App, userId: string, erasureId: string, plan: Plan) => addBlocks(app, userId, erasureId, blocksFor(app, userId, plan));
+
 /**
- * Everything the plan names is out of sight when this returns, inside the caller's one transaction: first “别再收”, then
- * the materials, what was written from them alone, and the paragraphs of pages that cite them.
+ * Everything the plan names is out of sight when this returns, inside the caller's one transaction: the materials, what
+ * was written from them alone, and the paragraphs of pages that cite them. What rests on other things too keeps standing,
+ * without what it repeats of the deleted text. A material that is not here (another device's deletion) is passed over;
+ * what cites it is not. `also`: what is known to be its text besides what is found here.
  */
-export function hide(app: App, userId: string, erasureId: string, plan: Plan, hold: Hold): Hidden {
-  const items: HideItem[] = [], texts: string[] = [], shared: string[] = [], files = new Set<string>();
-  addBlocks(app, userId, erasureId, blocksFor(app, userId, plan));
+export function hide(app: App, userId: string, erasureId: string, plan: Plan, hold: Hold, also: readonly string[] = []): Hidden {
+  const items: HideItem[] = [], texts: string[] = [...also], shared: string[] = [], files = new Set<string>();
 
   const whole: string[] = [], released = new Map<ChannelErasure, Set<string>>();
   /** Every message of this copy's lines, or those given, is let go by the channel that keeps them. */
   const letGo = (s: Source, messages?: Iterable<string>) => { const c = erasureOf(s.uri); if (c) { const to = released.get(c) ?? released.set(c, new Set()).get(c)!; for (const m of messages ?? c.lines(app, s.id).map((l) => l.message)) to.add(m); } };
   for (const [id, lines] of plan.targets) {
-    const s = one<Source>(app.db, "select id, space_id, kind, uri, title, meta, text from sources where id = ?", id)!;
+    const s = one<Source>(app.db, "select id, space_id, kind, uri, title, meta, text from sources where id = ? and deleted_at is null", id);
+    if (!s) continue;
     for (const f of storedFiles(app, id)) files.add(f);
     if (lines) {
       const messages = [...plan.resolved.messages.get(id)?.values() ?? []];
@@ -85,8 +91,13 @@ export function hide(app: App, userId: string, erasureId: string, plan: Plan, ho
   for (const p of pages) texts.push(...pageTexts(app, p.id, p.only, gone, memories));
   const rows = cited.filter((c) => c.kind !== "page");
   for (const c of rows) texts.push(...(c.only ? hideRow(app, hold, c) : []));
-  const passages = Passages.of([...texts, ...shared]), sole = shared.length ? Passages.of(texts) : passages;
-  for (const p of pages) if (hidePage(app, hold, erasureId, p.id, p.only, gone, memories, passages)) items.push({ kind: "page", ref: p.id, class: p.only ? "only" : "shared", spaceId: p.spaceId, state: p.only ? "hidden" : "masked" });
+  const said = [...texts, ...shared], passages = Passages.of(said), sole = shared.length ? Passages.of(texts) : passages;
+  const text = goneOf(app, passages, said);
+  for (const p of pages) {
+    const left = hidePage(app, hold, erasureId, p.id, p.only, gone, memories, text);
+    if (left) items.push({ kind: "page", ref: p.id, class: p.only ? "only" : "shared", spaceId: p.spaceId, state: p.only ? "hidden" : "masked", ...(p.only ? {} : { detail: { left } }) });
+  }
+  for (const c of rows) if (!c.only) freeRow(app, hold, c, text);
   for (const c of rows) items.push({ kind: c.kind, ref: c.id, class: c.only ? "only" : "shared", spaceId: c.spaceId, state: c.only ? "hidden" : c.kind === "answer" ? "masked" : "rewrite", ...(c.itemId ? { detail: { item: c.itemId } } : {}) });
   for (const id of sharesOf(app, cited.flatMap((c) => (c.kind === "answer" ? [c.id] : [])))) items.push({ kind: "share", ref: id, class: "trace", spaceId: null, state: "hidden" });
   for (const id of relatedRuns(app, plan)) items.push({ kind: "run", ref: id, class: "trace", spaceId: null, state: "hidden", detail: { only: plan.runs.has(id) } });
@@ -156,6 +167,31 @@ function hideRow(app: App, hold: Hold, c: Cited): string[] {
     reindexMemory(app, c.id);
   }
   return Object.values(row).filter((v): v is string => !!v);
+}
+
+/** A row that stands on other things too, without what it repeats of the deleted text. */
+function freeRow(app: App, hold: Hold, c: Cited, gone: Gone) {
+  if (c.kind === "page") return;
+  if (c.kind === "answer") {
+    const text = gone.take(one<{ text: string }>(app.db, "select text from messages where id = ?", c.id)!.text, c.spaceId);
+    if (text !== null) hold.patch("messages", [{ id: c.id }], { text });
+    return;
+  }
+  const carrier = CARRIERS[c.kind], id = c.kind === "item-event" ? Number(c.id) : c.id, columns = c.kind === "memory" ? [...carrier.text, "asks", "tags"] : carrier.text;
+  const row = one<Record<string, string | null>>(app.db, `select ${columns.join(", ")} from ${carrier.table} where id = ?`, id)!;
+  const patch: Record<string, string> = {};
+  for (const k of columns) {
+    const was = row[k];
+    if (!was) continue;
+    // A memory's questions and tags are lists: one that names it goes whole.
+    const next = k === "asks" || k === "tags" ? JSON.stringify(json<string[]>(was, []).filter((v) => !gone.in(v, c.spaceId))) : takeStored(was, (t) => gone.take(t, c.spaceId));
+    if (next !== null && next !== was) patch[k] = next;
+  }
+  if (!Object.keys(patch).length) return;
+  hold.patch(carrier.table, [{ id }], { ...patch, ...("updated_at" in carrier.blank({}) ? { updated_at: now() } : {}) });
+  if (c.kind !== "memory") return;
+  run(app.db, "update memories set embedding = null where id = ?", id);
+  reindexMemory(app, c.id);
 }
 
 /** Every address the deleted materials could come back by. */

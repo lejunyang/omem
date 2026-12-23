@@ -448,6 +448,7 @@ export async function checkProposalAnswer(app: App, ask: Ask, context: Record<st
   if (!provides(kind, action) || !canDecide(app, askedProposal(ask.id, context), by))
     throw new HttpError(403, "你不能决定这条提议，或这类提议不支持这个动作");
   if (action === "adopt") await kind.validate(app, p, { userId: by, runId: null });
+  else if (kind.rejectReason && !answerNote(answer).trim()) throw new HttpError(400, "不采纳要写上原因，会告诉提议人");
 }
 
 /**
