@@ -10,6 +10,7 @@ import Skeleton from "../../../ui/Skeleton.vue";
 import UiCheckbox from "../../../ui/UiCheckbox.vue";
 import UiSegmented from "../../../ui/UiSegmented.vue";
 import UiSelect from "../../../ui/UiSelect.vue";
+import Effects from "../components/effects/Effects.vue";
 import PushPosts from "../components/push/PushPosts.vue";
 import TrackingBoard from "../components/TrackingBoard.vue";
 import TrackingSettings from "../components/TrackingSettings.vue";
@@ -19,7 +20,7 @@ import { signalOptions } from "../lib/signals";
 
 /**
  * 一个团队空间的团队跟踪（docs/v2/loops/team-tracking.md 第 10 节）：外部系统里的单子现在到哪，按团队分的列看；
- * 有“管理团队跟踪”的人多两个页签：要发到群里等着确认的，和设置。提醒是插件和团队的标准给的，都没给时只摆事实，不写正常不正常。
+ * 有“管理团队跟踪”的人多三个页签：要发到群里等着确认的，流程、推送、提醒和定级有没有用，和设置。提醒是插件和团队的标准给的，都没给时只摆事实，不写正常不正常。
  */
 const route = useRoute(), router = useRouter();
 const space = pageParam("tracking", "space").value;
@@ -28,8 +29,8 @@ watch(() => state.space, s => { if (s !== space) void router.push(`/tracking/${e
 const here = computed(() => state.spaces.find(s => s.id === space));
 const personal = computed(() => here.value?.kind === "personal");
 const manage = computed(() => !personal.value && capIn("tracking.manage", space));
-type Tab = "overview" | "posts" | "settings";
-const TABS: { value: Tab; label: string }[] = [{ value: "overview", label: "总览" }, { value: "posts", label: "待确认的推送" }, { value: "settings", label: "设置" }];
+type Tab = "overview" | "posts" | "effects" | "settings";
+const TABS: { value: Tab; label: string }[] = [{ value: "overview", label: "总览" }, { value: "posts", label: "待确认的推送" }, { value: "effects", label: "效果" }, { value: "settings", label: "设置" }];
 const tab = computed<Tab>({
   get: () => (manage.value && TABS.find(t => t.value === route.query.tab)?.value || "overview"),
   set: v => void router.replace({ query: v === "overview" ? {} : { tab: v } }),
@@ -79,6 +80,7 @@ const columns = computed(() => (data.value?.columns ?? []).filter(c => !filter.v
 
     <TrackingSettings v-if="tab === 'settings'" :space="space" />
     <PushPosts v-else-if="tab === 'posts'" :space="space" @settings="tab = 'settings'" />
+    <Effects v-else-if="tab === 'effects'" :space="space" />
     <template v-else>
       <p v-if="error" class="err" role="alert">{{ error }} <button class="btn ghost sm" @click="load">重试</button></p>
       <Skeleton v-if="!data && !error" variant="cards" :rows="4" />
