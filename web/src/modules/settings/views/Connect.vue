@@ -10,6 +10,7 @@ import HelpText from "../../../ui/HelpText.vue";
 import { policyKinds, policyLabel, policyOptions, type Policy } from "../../intake/lib/capture-policy";
 import LarkCapturedChats, { type CapturedChat } from "../../intake/components/LarkCapturedChats.vue";
 import ProviderApps from "../../members/components/ProviderApps.vue";
+import SecretHandling from "../components/SecretHandling.vue";
 import SetCard from "../components/SetCard.vue";
 import SourceParsers from "../../sources/components/SourceParsers.vue";
 import SetRow from "../components/SetRow.vue";
@@ -26,14 +27,15 @@ const { config, saveConfig } = useSettings();
 /** The owner's own Feishu (lark-cli): someone else managing settings sees only the shared rows; their own documents are on their account page. */
 const lark = computed(() => moduleOn("lark") && !!config.value?.lark?.capture);
 const isOwner = computed(() => !state.me || state.me.role === "owner");
-type Sub = "docs" | "capture" | "platforms";
+type Sub = "docs" | "capture" | "materials" | "platforms";
 const SUBS: { value: Sub; label: string }[] = [
   { value: "docs", label: "飞书文档" },
   ...(kindOn("chats") ? [{ value: "capture" as const, label: "消息采集" }] : []),
+  { value: "materials", label: "处理" },
   { value: "platforms", label: "其他平台" },
 ];
 const route = useRoute();
-const fromCard: Record<string, Sub> = { "lark-docs": "docs", "lark-recent-docs": "docs", "lark-kb": "docs", "lark-capture": "capture", platforms: "platforms", "source-parsers": "platforms" };
+const fromCard: Record<string, Sub> = { "lark-docs": "docs", "lark-recent-docs": "docs", "lark-kb": "docs", "lark-capture": "capture", platforms: "platforms", "source-parsers": "platforms", secrets: "materials", "materials-plugins": "materials", "materials-redo": "materials" };
 const requested = fromCard[String(route.query.card ?? "")] ?? (SUBS.some((s) => s.value === route.query.sub) ? (route.query.sub as Sub) : "docs");
 const sub = ref<Sub>(SUBS.some(entry => entry.value === requested) ? requested : "docs");
 
@@ -185,7 +187,7 @@ onMounted(() => {
       <span class="grow">关注：{{ listens === null ? "…" : activeListens ? `在关注 ${activeListens} 件事` : "还没有关注" }}</span>
       <RouterLink :to="featureOn('lines') ? '/' : '/listen'">查看关注</RouterLink>
     </div>
-    <UiSegmented v-if="lark" v-model="sub" size="sm" aria-label="采集分类" :options="SUBS" />
+    <UiSegmented :model-value="lark || sub === 'materials' ? sub : 'platforms'" size="sm" aria-label="采集分类" :options="lark ? SUBS : SUBS.slice(-2)" @change="(v) => (sub = v as Sub)" />
 
     <template v-if="lark && sub === 'docs'">
       <SetCard id="set-lark-docs" title="导入飞书文档">
@@ -316,6 +318,7 @@ onMounted(() => {
       </SetCard>
     </template>
 
+    <SecretHandling v-else-if="sub === 'materials'" />
     <template v-else>
       <div id="set-platforms"><ProviderApps /></div>
       <SourceParsers />

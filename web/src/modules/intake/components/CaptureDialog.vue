@@ -2,7 +2,8 @@
 import UiCheckbox from "../../../ui/UiCheckbox.vue";
 import UiSelect from "../../../ui/UiSelect.vue";
 import { computed, nextTick, ref, watch } from "vue";
-import { api, post } from "../../../api";
+import { api, ApiError, post } from "../../../api";
+import { confirmDialog } from "../../../lib/dialog";
 import { state, toast } from "../../../store";
 import Icon from "../../../ui/Icon.vue";
 
@@ -35,19 +36,38 @@ function onPick(e: Event) {
   files.value.push(...Array.from((e.target as HTMLInputElement).files ?? []));
 }
 
+type Uploaded = { name: string; error?: string; held?: boolean };
+const upload = async (list: File[], unseen = false) => {
+  const form = new FormData();
+  for (const f of list) form.append("file", f, f.name);
+  return (await api<{ results: Uploaded[] }>(`/api/sources/upload?space=${space.value}${unseen ? "&unseen=1" : ""}`, { method: "POST", body: form })).results;
+};
+/** 处理插件没有响应：等一会儿再存，还是先存成只有自己能看、等它恢复了再放过去。 */
+const keepUnseen = (why: string) => confirmDialog("处理插件没有响应", {
+  message: `${why}。\n\n点“取消”就先不存，过一会儿再试；也可以先存成“仅私下”：放在你的个人空间，只有你能看，插件恢复后看过再放到你选的空间。`, okText: "先存成仅私下",
+});
+async function add(path: string, body: Record<string, unknown>) {
+  try {
+    await post(path, body);
+  } catch (e) {
+    if (!(e instanceof ApiError) || e.status !== 503 || !(await keepUnseen(e.message))) throw e;
+    await post(path, { ...body, unseen: true });
+  }
+}
+
 async function save() {
   busy.value = true;
   try {
     if (files.value.length) {
-      const form = new FormData();
-      for (const f of files.value) form.append("file", f, f.name);
-      const r = await api<{ results: { name: string; error?: string }[] }>(`/api/sources/upload?space=${space.value}`, { method: "POST", body: form });
+      const first = await upload(files.value), held = first.filter((x) => x.held);
+      const again = held.length && (await keepUnseen(held[0].error!)) ? await upload(files.value.filter((f) => held.some((h) => h.name === f.name)), true) : held;
+      const r = { results: [...first.filter((x) => !x.held), ...again] };
       const failed = r.results.filter((x) => x.error);
       toast(failed.length ? `${r.results.length - failed.length} 个文件已保存，${failed.length} 个失败：${failed[0].error}` : `已保存 ${r.results.length} 个文件`, failed.length ? "error" : "ok");
     }
     if (text.value.trim()) {
-      if (isUrl.value) await post("/api/sources/url", { space: space.value, url: text.value.trim(), ingest: ingest.value });
-      else await post("/api/sources/text", { space: space.value, title: title.value || undefined, text: text.value, ingest: ingest.value });
+      if (isUrl.value) await add("/api/sources/url", { space: space.value, url: text.value.trim(), ingest: ingest.value });
+      else await add("/api/sources/text", { space: space.value, title: title.value || undefined, text: text.value, ingest: ingest.value });
       toast(ingest.value ? "已保存，助理正在整理" : "已保存", "ok");
     }
     text.value = title.value = "";

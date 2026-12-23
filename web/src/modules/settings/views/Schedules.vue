@@ -42,7 +42,7 @@ watch([showRules, () => state.me?.id, () => state.space], async ([show], _, clea
 }, { immediate: true });
 
 const GROUPS: { id: string; label: string; kinds: string[] }[] = [
-  { id: "capture", label: "采集", kinds: ["lark-poll", "lark-docs-watch", "lark-kb-discover", "lark-kb-read", "lark-curate", "platform-sync", "repo-sync", "activity"] },
+  { id: "capture", label: "采集", kinds: ["lark-poll", "lark-docs-watch", "lark-kb-discover", "lark-kb-read", "lark-curate", "platform-sync", "material-checks", "repo-sync", "activity"] },
   { id: "organize", label: "整理", kinds: ["digest", "dream", "memory-organize", "work-state", "wiki-coverage", "wiki-resolve", "asks-backfill", "archive-sweep", "homing-digest"] },
   { id: "items", label: "事项与流程", kinds: ["heartbeat", "item-sweep", "item-digest", "brief", "weekly-report", "rule"] },
   { id: "review", label: "复盘与质量", kinds: ["memory-review", "note-review", "quality-audit", "outcome-review", "replay", "eval-collect", "profile-review"] },
