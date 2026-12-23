@@ -147,5 +147,18 @@ def({ name: "lark_doc_update", …, writes: {
 | --- | --- | --- |
 | `GET /api/answers/outputs` | 所有途径（含插件登记的）：类型、有哪些工具、现在的设置、实际用的模板和 `mode`；跟着运行选的是 `null` | `agents.manage` |
 | `POST /api/answers/check` | 试一试：一段文字加一份还没存的 `template` 或 `audience`（和保存用同一份校验），返回程序筛出的、每题的回答和把握、花了多久。不留记录 | `agents.manage` |
-| `GET /api/runs/:id/output-checks` | 这次运行查过的，两版都在。经工具写出去的只给能看全部空间的人，和运行事件一样 | 能看这次运行 |
+| `GET /api/runs/:id/output-checks` | 这次运行查过的，两版都在，带途径和模板的名字。经工具写出去的只给能看全部空间的人，和运行事件一样 | 能看这次运行 |
 | `GET /api/insights/output-checks?days=` | 按途径和模板：查了多少、没过多少、退回后改好多少、平均多等多久 | 本人 |
+
+## 8. 界面
+
+| 在哪 | 做什么 | 代码 |
+| --- | --- | --- |
+| Agent 页 → 回答方式，点开一份 | 改 `avoid`、`checks`、`check`、`plainFirst`；“试一试”按还没存的内容查一段文字，同一段文字上一次的答案留在旁边对比 | `web/src/modules/agent/components/answer/{AnswerEditor,AnswerChecks,AnswerTry}.vue` |
+| 设置 → 自检与复盘 → 发出前检查 | 每条途径现在会怎样，改 `template` 和 `mode` | `web/src/modules/settings/components/OutputCheckSettings.vue` |
+| 运行页 | 查过的每一处：没过的几条、最后怎样、两版对照。没查过的运行不显示 | `web/src/modules/runs/components/RunOutputChecks.vue` |
+| 数据 → omem 自己 → 回答 | 按途径和模板的次数和平均多等多久。接口只按近几天数，页面选的一段从开始那天算到今天，最多 90 天 | `web/src/modules/insights/components/OutputCheckInsights.vue` |
+
+- 界面上叫“发出前检查”。问题只写一边、或者只写了“什么时候用不上”时不能存，当场说明差哪一处。
+- `PUT /api/settings` 会整块替换 `answers`：改途径时带上 `defaultAudience`，改 `defaultAudience` 时带上 `outputs`。
+- 群、消息和事项的编号人认不出，运行页只给文档、文件和页面显示写到哪里。

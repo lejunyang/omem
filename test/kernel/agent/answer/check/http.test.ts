@@ -79,7 +79,7 @@ it("一次运行的记录和运行本身一样可见；经工具写出去的只�
   settleCheck(app, { id, at: one.at }, "revised");
   addCheck(app, { ...one, output: "lark-message", target: "oc_1", problems: [], outcome: "passed" });
   const mine = await call("xiaolin", "GET", `/api/runs/${run.id}/output-checks`);
-  expect(mine.body.checks).toEqual([expect.objectContaining({ output: "answer", outcome: "revised", text: "原来的", revised: "改后的", revisedProblems: [], problems: [{ rule: "first", text: "第一句太长" }] })]);
+  expect(mine.body.checks).toEqual([expect.objectContaining({ output: "answer", label: "回答", templateName: "问答", outcome: "revised", text: "原来的", revised: "改后的", revisedProblems: [], problems: [{ rule: "first", text: "第一句太长" }] })]);
   expect(mine.body.checks[0].ms).toBeGreaterThanOrEqual(2000);
   expect((await call("owner", "GET", `/api/runs/${run.id}/output-checks`)).body.checks).toHaveLength(2);
   expect((await call("xiaolin", "GET", `/api/runs/${other.id}/output-checks`)).status).toBeGreaterThanOrEqual(403);
