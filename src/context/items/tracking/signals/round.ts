@@ -11,6 +11,7 @@ import { trackingOf } from "../settings.ts";
 import { spaceFacts, type Facts } from "./facts.ts";
 import { askDue, askStandards, judge, whom } from "./judge.ts";
 import type { Standards } from "./schema.ts";
+import type { ObjectLine } from "../overview.ts";
 import { endSignals, NOTHING, ruleOf, sameSignal, saveSignals, stillGiven, storedSignals, TEAM, type KeptSignal, type Signal, type Stored } from "./store.ts";
 
 declare module "../../../../kernel/modules/extension-points.ts" {
@@ -22,20 +23,40 @@ declare module "../../../../kernel/modules/extension-points.ts" {
 
 /** 插件最近一次对一张单子给的，存在 `flow_objects.signals`；`item` 是当时凭哪件事项的事实给的，只算在那件上。写在 loops/flows/plugins/object-assess.ts。 */
 export type Assessed = { item?: string; facts?: string; day?: string; list?: PluginObjectSignal[]; error?: string };
+/** 一张单子跟到几件事项上时，凭每件的事实各给一份，除了第一份都在 `others` 里。 */
+export function assessedIn(signals: string): Assessed[] {
+  const { others = [], ...first } = json<Assessed & { others?: Assessed[] }>(signals, {});
+  return [first, ...others];
+}
 
 /** 这一轮算出来的，还没说从什么时候起。 */
 type Found = Omit<KeptSignal, "since" | "seen"> & { since?: string };
 
 /** 插件给这件需求的提醒，去掉团队关掉的和插件已经不再给的。 */
-function fromPlugins(app: App, f: Facts, off: string[], assessed: Map<string, Assessed>, names: Map<string, string>, matcher: (plugin: string) => Matcher): Found[] {
+function fromPlugins(app: App, f: Facts, off: string[], assessed: Map<string, Assessed[]>, names: Map<string, string>, matcher: (plugin: string) => Matcher): Found[] {
   return f.row.objects.flatMap(o => {
-    const def = pluginObjectKind(o.kind), got = assessed.get(o.id);
-    if (!def?.assess || got?.item !== f.row.item.id) return [];
+    const def = pluginObjectKind(o.kind), got = assessed.get(o.id)?.find(a => a.item === f.row.item.id);
+    if (!def?.assess || !got) return [];
     return (got.list ?? []).filter(s => !off.includes(`${def.plugin}:${s.id}`)).map(s => ({
       key: `${def.plugin}:${s.id}`, object: o.id, name: def.signals![s.id], label: s.label ?? def.signals![s.id], detail: s.detail ?? null, tone: s.tone ?? "warn", source: names.get(def.plugin) ?? def.plugin,
       people: s.people?.length ? s.people.map(p => ({ id: p.id, name: personName(p), userId: matcher(def.plugin)(p) })) : whom(f, { who: "stage" }, o.stages),
       evidence: s.evidence ?? [], ...(s.since ? { since: s.since } : {}),
     }));
+  });
+}
+/**
+ * 需求单和跟着它来的开发单说的是同一种，就是一件事：只留开发单说的那条，写得更细。原来是另一张先说的，还算那一条（`object` 不变），
+ * 不当成新出现的再提醒一遍。
+ */
+function once(found: Found[], rows: ObjectLine[], old: KeptSignal[]): Found[] {
+  const via = new Map(rows.map(o => [o.id, o.follows?.id]));
+  const above = (up: string | null, down: string | null) => { for (let o = via.get(down ?? ""); o; o = via.get(o)) if (o === up) return true; return false; };
+  const kept = found.filter(s => !found.some(x => x.key === s.key && above(s.object, x.object)));
+  const others = old.filter(o => !kept.some(s => sameSignal(o, s)));
+  return kept.map(s => {
+    const was = old.some(o => sameSignal(o, s)) ? undefined : others.find(o => o.key === s.key && (above(o.object, s.object) || above(s.object, o.object)));
+    if (was) others.splice(others.indexOf(was), 1);
+    return was ? { ...s, object: was.object } : s;
   });
 }
 /** 团队标准给的。单子现在读不到时不给新的，原来的留着；都结束了就没有。 */
@@ -86,11 +107,11 @@ export async function refreshSignals(app: App, spaceId: string, { ask = true, no
   for (const f of facts) for (const o of f.row.objects) { const plugin = o.kind.split(":")[0]; names.set(plugin, findPlugin(plugin)?.manifest.name ?? plugin); }
   const matcher = (plugin: string) => matchers.get(plugin) ?? matchers.set(plugin, peopleMatcher(app, spaceId, plugin)).get(plugin)!;
   const assessed = new Map(all<{ id: string; signals: string }>(app.db, `select distinct o.id,o.signals from flow_objects o join item_materials m on m.ref=o.id and m.kind='object' join items i on i.id=m.item_id
-    where i.space_id=? and o.signals<>'{}'`, spaceId).map(o => [o.id, json<Assessed>(o.signals, {})]));
+    where i.space_id=? and o.signals<>'{}'`, spaceId).map(o => [o.id, assessedIn(o.signals)]));
   const given = stillGiven(standards);
   for (const f of facts) {
     const id = f.row.item.id, old = stored.get(id) ?? NOTHING;
-    settle(app, spaceId, id, [...fromPlugins(app, f, standards.off, assessed, names, matcher), ...fromTeam(app, f, standards, old)], old, at, given);
+    settle(app, spaceId, id, [...once(fromPlugins(app, f, standards.off, assessed, names, matcher), f.row.objects, old.signals), ...fromTeam(app, f, standards, old)], old, at, given);
   }
   // 结束了的、不再挂着单子的需求没有提醒，也不用再说一声。
   for (const [id, old] of stored) if (old.signals.length && !facts.some(f => f.row.item.id === id)) saveSignals(app, id, { ...old, signals: [], past: endSignals(old.past, old.signals, at, given) }, at);

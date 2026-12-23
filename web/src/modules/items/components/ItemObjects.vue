@@ -14,6 +14,8 @@ type ItemObject = {
   id: string; kind: string; label: string; title: string; status: string; statusLabel: string; final: boolean; link: string;
   fields: { label: string; value: string }[]; checkedAt: string | null; changedAt: string; error: string | null; disabled: boolean;
   actions?: ObjectAction[];
+  /** The ticket it came along with, by itself; and how many of this one's related tickets are not followed. */
+  follows?: { id: string; label: string; title: string }; leftOut?: number;
 };
 const props = withDefaults(defineProps<{ itemId: string; editable?: boolean }>(), { editable: true });
 const list = ref<ItemObject[] | null>(null), error = ref(""), busy = ref(false);
@@ -62,8 +64,10 @@ async function act(o: ItemObject, a: ObjectAction) {
   }
 }
 async function detach(o: ItemObject) {
-  const generation = epoch;
-  if (!await confirmDialog(`不再跟「${o.title}」`, { message: "只是从这件事上解除，不动平台上的东西。流程里等它的阶段会重新等一个新的链接。", okText: "解除" }) || generation !== epoch || busy.value) return;
+  const generation = epoch, along = list.value!.filter((x) => x.follows?.id === o.id).length;
+  const what = o.follows ? `它是跟着${o.follows.label}「${o.follows.title}」来的。摘掉以后不再自动挂回来，还想跟就把它的链接挂上。`
+    : `只是从这件事上解除，不动平台上的东西。流程里等它的阶段会重新等一个新的链接。${along ? `跟着它来的 ${along} 张也一起撤下。` : ""}`;
+  if (!await confirmDialog(`不再跟「${o.title}」`, { message: what, okText: o.follows ? "摘掉" : "解除" }) || generation !== epoch || busy.value) return;
   busy.value = true; error.value = "";
   try { await del(`/api/items/${props.itemId}/objects/${encodeURIComponent(o.id)}`); if (generation === epoch) await load(); }
   catch (e) { if (generation === epoch) error.value = (e as Error).message; }
@@ -79,7 +83,7 @@ async function detach(o: ItemObject) {
     <div v-for="o in list" :key="o.id" class="object" :class="{ final: o.final, off: o.disabled }">
       <div class="object-head">
         <span class="object-kind">{{ o.label }}</span>
-        <a :href="o.link" target="_blank" rel="noopener noreferrer" class="object-title">{{ o.title }}</a>
+        <a v-if="o.link" :href="o.link" target="_blank" rel="noopener noreferrer" class="object-title">{{ o.title }}</a><span v-else class="object-title">{{ o.title }}</span>
         <span class="object-status" :class="{ final: o.final }">{{ o.statusLabel }}</span>
       </div>
       <dl v-if="o.fields.length" class="object-fields">
@@ -89,13 +93,15 @@ async function detach(o: ItemObject) {
         <button v-for="a in o.actions" :key="a.id" type="button" class="btn sm" :disabled="busy || !!acting" :aria-busy="acting === `${o.id}:${a.id}`" @click="act(o, a)">{{ acting === `${o.id}:${a.id}` ? `${a.label}中…` : a.label }}</button>
       </div>
       <p v-if="failed[o.id]" class="error small" role="alert">{{ failed[o.id] }}</p>
+      <p v-if="o.follows" class="muted small">跟着{{ o.follows.label }}「{{ o.follows.title }}」来的</p>
+      <p v-if="o.leftOut" class="muted small">它关联的单子还有 {{ o.leftOut }} 张没跟：一件事最多自动跟 20 张。</p>
       <div class="object-foot muted">
         <span v-if="o.disabled">读它的插件停用了，状态停在最后一次看到的样子</span>
         <span v-else-if="o.error" class="warn-text" :title="o.error">上次没读到：{{ o.error }}</span>
         <span v-else-if="o.checkedAt">{{ relTime(o.checkedAt) }}看的</span>
         <span v-if="o.changedAt"> · {{ relTime(o.changedAt) }}变成现在这样</span>
         <span class="spacer" />
-        <button v-if="editable" type="button" class="link" :disabled="busy" @click="detach(o)">解除</button>
+        <button v-if="editable" type="button" class="link" :disabled="busy" @click="detach(o)">{{ o.follows ? "摘掉" : "解除" }}</button>
       </div>
     </div>
   </section>
@@ -117,7 +123,7 @@ async function detach(o: ItemObject) {
 .object-fields dt { color: var(--muted); }
 .object-fields dd { margin: 0; min-width: 0; }
 .object-actions { display: flex; flex-wrap: wrap; gap: 6px; padding-top: 2px; }
-.object > .error { margin: 0; }
+.object > p { margin: 0; }
 .object-foot { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 4px; font-size: 12px; }
 .warn-text { color: var(--warn); }
 .link { padding: 0; border: 0; background: none; color: var(--muted); cursor: pointer; font: inherit; }

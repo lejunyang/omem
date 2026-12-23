@@ -5,7 +5,7 @@ import type { Row } from "../lib/overview";
 
 /** 数据截至几点；读不到的写明最后读到是什么时候、为什么。 */
 const props = defineProps<{ row: Row }>();
-const why = computed(() => props.row.objects.find(o => o.unreadable)?.unreadable?.error);
+const why = computed(() => props.row.objects.find(o => o.unreadable && !o.follows)?.unreadable?.error);
 </script>
 
 <template>
