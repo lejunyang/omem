@@ -18,6 +18,7 @@ import { evaluate, judgeReplay, writeWiki, archive, dream } from "./kernel/agent
 import { startSituation, workOnDevice, updateBoard, planTabs, reportWorkState } from "./kernel/agent/fake-acp/work.ts";
 import { firstLook, handleMention, awareness } from "./kernel/agent/fake-acp/messages.ts";
 import { rewriteErased } from "./kernel/agent/fake-acp/erase.ts";
+import { rememberRules } from "./kernel/agent/fake-acp/memory.ts";
 
 function runAcme() {
   return (process.platform === "win32"
@@ -325,6 +326,7 @@ new AgentSideConnection(
       if (process.env.FAKE_MODE === "board") return updateBoard(scenario);
       if (process.env.FAKE_MODE === "wiki") return writeWiki(scenario);
       if (process.env.FAKE_MODE === "erase") return rewriteErased(scenario);
+      if (process.env.FAKE_MODE === "memory") return rememberRules(scenario);
       if (process.env.FAKE_MODE === "archive") return archive(scenario);
       if (process.env.FAKE_MODE === "design") return design(scenario);
       if (process.env.FAKE_MODE === "tasks") return runTasks(scenario);
