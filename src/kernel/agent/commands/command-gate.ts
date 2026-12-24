@@ -111,16 +111,10 @@ export async function gateOperation(app: App, ctx: ToolContext, op: Operation, r
   const operation = entry && call ? await describeCall(app, entry, call) : null;
   if (guest && operation?.dynamic && operation.lendable === false)
     return { decision: "deny", message: "插件没有允许替访客借用登录执行这次调用" };
-  if (guest && operation?.dynamic && operation.resource && knownAccess(app, guest.method.kind, operation.resource, who.member)?.allowed === 0)
+  if (guest && operation?.dynamic && operation.effect === "read" && !operation.resource)
+    return { decision: "deny", message: "无法确认此次查询的具体资源，没有替访客借用登录" };
+  if (guest && operation?.dynamic && operation.resource && knownAccess(app, guest.method.kind, operation.resource, who.member, true)?.allowed === 0)
     return { decision: "deny", message: "该账号没有这个查询目标的读取权限" };
-  // Only probe a holder once their login has been shared for reads or explicitly approved for this call.
-  const allow = async (): Promise<Decision> => {
-    if (guest && operation?.dynamic && operation.effect === "read" && call && req.stage !== "before-wrapper") {
-      const checked = await dynamicReadPermission(app, guest, operation, { holder: who.member, requester: who.member, runId: ctx.runId, args: call.argv });
-      if (checked !== "granted") return { decision: "deny", message: checked === "denied" ? "该账号没有这个查询目标的读取权限" : "没有确认该账号对这个查询目标的读取权限，未借用登录执行" };
-    }
-    return { decision: "allow" };
-  };
   const knownRead = guest && call && guestReadsAllowed(app) ? await credentialReadOnly(app, guest, call, operation) : null;
   const guestRead = !!knownRead?.read;
   // The owner said in this conversation that the turn may use their login (front-desk.ts useOwnerLogin).
@@ -151,14 +145,22 @@ export async function gateOperation(app: App, ctx: ToolContext, op: Operation, r
   if (policy?.approval?.approver === "caller" && (ctx.role === "guest" || ctx.commandHomeUser === null))
     return { decision: "deny", message: "访客运行没有调用者审批权限" };
   auditOperation(app, op, who, policy, decision.action, "策略判定");
-  if (guest && (guestRead || ownerSaid) && decision.action !== "deny" && decision.action !== "approve" && op.kind === "command") {
-    const asker = ctx.runId ? one<{ name: string | null }>(app.db, "select json_extract(trigger, '$.by.name') as name from runs where id = ?", ctx.runId)?.name : undefined;
-    const what = guestRead ? "只读命令" : "命令";
-    const detail = { runId: ctx.runId, holder: OWNER, command: guest.command.name, argsHash: digest(op.argv),
-      reason: `替不是 omem 用户的同事运行${what}，用本人的登录${guestRead ? "" : "（本人在会话里说了这一轮用自己的登录）"}` };
-    audit(app, OWNER, "credentials.command", guest.method.kind, { ...detail, asker: asker ?? null });
-    if (ctx.runId) addRunEvent(app, ctx.runId, "status", { ...detail, text: `替群里的同事${asker ? ` ${asker} ` : ""}运行${what} ${guest.command.name}，用的是${nameForOthers(app, OWNER)}的${guest.method.name}。` });
-  }
+  // Only probe a holder once their login has been shared for reads or explicitly approved for this call.
+  const allow = async (): Promise<Decision> => {
+    if (guest && operation?.dynamic && operation.effect === "read" && call && req.stage !== "before-wrapper") {
+      const checked = await dynamicReadPermission(app, guest, operation, { holder: who.member, requester: who.member, runId: ctx.runId, args: call.argv });
+      if (checked !== "granted") return { decision: "deny", message: checked === "denied" ? "该账号没有这个查询目标的读取权限" : "没有确认该账号对这个查询目标的读取权限，未借用登录执行" };
+    }
+    if (guest && (guestRead || ownerSaid) && decision.action !== "deny" && decision.action !== "approve" && op.kind === "command") {
+      const asker = ctx.runId ? one<{ name: string | null }>(app.db, "select json_extract(trigger, '$.by.name') as name from runs where id = ?", ctx.runId)?.name : undefined;
+      const what = guestRead ? "只读命令" : "命令";
+      const detail = { runId: ctx.runId, holder: OWNER, command: guest.command.name, argsHash: digest(op.argv),
+        reason: `替不是 omem 用户的同事运行${what}，用本人的登录${guestRead ? "" : "（本人在会话里说了这一轮用自己的登录）"}` };
+      audit(app, OWNER, "credentials.command", guest.method.kind, { ...detail, asker: asker ?? null });
+      if (ctx.runId) addRunEvent(app, ctx.runId, "status", { ...detail, text: `替群里的同事${asker ? ` ${asker} ` : ""}运行${what} ${guest.command.name}，用的是${nameForOthers(app, OWNER)}的${guest.method.name}。` });
+    }
+    return { decision: "allow" };
+  };
   if (decision.action === "deny") return { decision: "deny", message: !policy && decision.reason ? decision.reason : `omem 的${op.kind === "command" ? "命令规则" : "操作规则"}「${policy?.title || policy?.id}」不允许 Agent 执行这项操作。` };
   if (req.noApproval && decision.action !== "allow" && decision.action !== "log") return { decision: "deny", message: "评测重答不执行需要审批或无法判定的命令" };
   if (!policy || decision.action !== "approve") {
@@ -411,7 +413,7 @@ export async function requestCommandApproval(ctx: ToolContext, a: { calls: Appro
     if (!hit) throw new HttpError(400, `「${m}」不在审批人里：mentions 只能写 approvers 里的人`);
     return hit;
   });
-  const waiting = needed.map((n) => latestPre(app, chain, { ...n.op, cwd: n.cwd ?? "" })).filter((w) => w && getAsk(app, w.id).status === "pending");
+  const waiting = needed.map((n) => latestPre(app, chain, { ...n.op, cwd: n.cwd ?? "" }, n.policy.dynamic)).filter((w) => w && getAsk(app, w.id).status === "pending");
   if (waiting.length === needed.length) return `这些命令已经有审批卡片在等 ${contextOf(app, waiting[0]!.id).approverName} 批准，没有再发。批准后会唤醒你。${skippedNote}`;
   const hours = Math.min(a.expireHours ?? Infinity, ...needed.map((n) => n.rule.expireHours));
   const names = people.map((p) => p.name).join("、");

@@ -3,8 +3,9 @@ import { rmSync } from "node:fs";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import type { CommandDescription, CredentialCommand } from "../../../../packages/plugin-sdk/credential.ts";
 import { addAskSink, answerAsk, listAsks } from "../../../../src/kernel/asks/asks.ts";
-import { commandGate, gatePaths, syncCommandGate } from "../../../../src/kernel/agent/commands/command-gate.ts";
+import { commandGate, gatePaths, requestCommandApproval, syncCommandGate } from "../../../../src/kernel/agent/commands/command-gate.ts";
 import { registerCredential } from "../../../../src/kernel/agent/credentials/credential-registry.ts";
+import { recordAccess } from "../../../../src/kernel/agent/credentials/credential-access.ts";
 import { credentialCommand, pluginOutcome } from "../../../../src/kernel/agent/credentials/credential-outcome.ts";
 import { confirmCredential, confirmOwnerWrite } from "../../../../src/kernel/agent/credentials/credential-confirm.ts";
 import { credentialReadOnly, describeCall, listOperationFacts, setOperationFact } from "../../../../src/kernel/agent/commands/operation-facts.ts";
@@ -317,6 +318,13 @@ it("严格描述的错误或无效值阻断，而显式 null 保留普通路径"
   expect((await gate("declared")).decision).toBe("deny");
   description.mockReturnValueOnce({ op: "x", effect: "read", dynamic: true, resource: "multi\nline" });
   expect((await gate("declared")).decision).toBe("deny");
+  vi.useFakeTimers();
+  try {
+    description.mockImplementationOnce(() => new Promise(() => {}));
+    const timed = gate("declared");
+    await vi.advanceTimersByTimeAsync(3000);
+    expect((await timed).decision).toBe("deny");
+  } finally { vi.useRealTimers(); }
   description.mockReturnValueOnce(null);
   expect((await gate("declared")).decision).toBe("allow");
 });
@@ -341,4 +349,24 @@ it("范围未知的读取必须由持有人按原参数同意一次，不消费�
   const next = await card();
   await answerAsk(app, next.id, { by: OWNER, choice: 0 });
   expect(await changed).toBe(true);
+});
+
+it("没有自己账号的访客不能借命令放行或自动兜底跳过目标资源检查", async () => {
+  const resource = "opaque-project";
+  description.mockReturnValue({ dynamic: true, op: "query", effect: "read", resource });
+  app.config.security.operationRules = [{ id: "batch", enabled: true, revision: 1, action: "allow", match: { kind: "command", executable: name } }];
+  expect((await gate("declared", true)).decision).toBe("deny");
+  recordAccess(app, plugin, resource, OWNER, false, "precheck");
+  expect(await gate("declared", true)).toMatchObject({ decision: "deny", message: expect.stringContaining("没有这个查询目标") });
+  expect(pending()).toEqual([]);
+  expect(auditLog(app).filter(e => e.action === "credentials.command")).toEqual([]);
+});
+
+it("提前审批动态调用不能省略目录，即使已有命令级放行规则", async () => {
+  app.config.security.operationRules = [{ id: "wide", revision: 1, enabled: true, action: "allow", match: { kind: "command", executable: name } }];
+  description.mockReturnValue({ dynamic: true, op: "query", effect: "unknown" });
+  const ctx = context();
+  await expect(requestCommandApproval(ctx, { calls: [{ command: name, args: ["declared", "change"] }], chatId: "chat", target: {},
+    approvers: ["owner"], title: "申请", summary: "仅限一次" })).rejects.toThrow("请写明执行目录");
+  expect(pending()).toEqual([]);
 });

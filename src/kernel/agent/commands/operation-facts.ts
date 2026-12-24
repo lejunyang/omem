@@ -126,7 +126,8 @@ export function noteOperationFactHit(app: App, runId: string | null, description
 export function operationFactText(description: DescribedOperation) {
   const { op, label, effect, source } = description;
   const known = `${source === "owner" ? "本人已认定为" : "插件判断为"}${effect === "read" ? "只读" : "写操作"}`;
-  return [`操作：${label || op}`, effect === "unknown" ? "" : known].filter(Boolean).join("\n");
+  return [`操作：${label || op}`, effect === "unknown" ? "" : known,
+    ...(description.dynamic ? ["只批准这次的完整参数；预览会遮住凭据、截短过长的参数。"] : [])].filter(Boolean).join("\n");
 }
 
 export function answerOperationFact(app: App, description: DescribedOperation, effect: Effect, by: string, askId: string, runId: string | null) {
