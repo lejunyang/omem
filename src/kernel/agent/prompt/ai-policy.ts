@@ -121,6 +121,8 @@ export function groupPick(app: App, id: string, userId: string, scope?: PolicySc
 export type PolicyScope = {
   classId: RunClass; use: string[]; strict: boolean; order: "fixed" | "choose"; deny: { selector: string; rule: string }[];
   groups: AiGroup[]; said: string[]; members: PickAI[];
+  /** The AI the owner named for this one run: allowed whatever the rest says. */
+  named?: PickAI;
 };
 export function policyScope(app: Pick<App, "config">, kind?: string, role?: string, spec?: Pick<AgentSpec, "ai" | "agent" | "model" | "effort" | "class">): PolicyScope | undefined {
   const classId = runClass(kind, role, spec?.class);
@@ -153,7 +155,7 @@ export function policyScope(app: Pick<App, "config">, kind?: string, role?: stri
   };
 }
 export function policyReason(scope: PolicyScope | undefined, p: PolicyAI): string | undefined {
-  if (!scope) return;
+  if (!scope || scope.named && sameAI(scope.named, p)) return;
   const served = p.keyRef && p.model ? modelDisplayName(p.model) : p.model;
   const blocked = scope.deny.find(d => matchesSelector(d.selector, p) || (served !== p.model && d.selector.startsWith("model:") && matchesSelector(d.selector, { ...p, model: served })));
   if (blocked) return blocked.rule + " 不用 " + blocked.selector;

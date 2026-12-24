@@ -395,7 +395,9 @@ it("同一张预申请只列需要批准的命令，每条按完整参数核销�
   await decideCommandCard(app, { askId: (await card()).id }, false, userId);
   expect((await changed).decision).toBe("deny");
   expect(destinations).toEqual(["ou_owner", "ou_owner"]);
-  expect(JSON.stringify([runEvents(app, ctx.runId), auditLog(app)])).not.toContain(sample);
+  // 参数和别的运行一样记在运行里；审计里只留摘要。
+  expect(runEvents(app, ctx.runId).find(e => e.type === "tool-write")!.data).toMatchObject({ name: "request_command_approval", args: { commands: expect.arrayContaining([{ command, args: read }]) } });
+  expect(JSON.stringify(auditLog(app))).not.toContain(sample);
 });
 
 it("试答里写操作和判不出的命令直接拒绝，不发审批卡", async () => {

@@ -43,7 +43,7 @@ describe("search funnel after moving pages", () => {
 
   it("keeps the first hit across repeated and folder moves after the detail log expires", () => {
     const app = setup(); page(app, "seen"); hit(app, "seen");
-    expect(pruneSearchLog(app, at)).toBe(1);
+    expect(pruneSearchLog(app, at + 60 * 86400_000)).toBe(1);
     expect(searchFunnel(app, range).byKind.page.neverFound).toBe(0);
 
     movePages(app, "personal", [{ from: "seen", to: "guides/seen" }]);

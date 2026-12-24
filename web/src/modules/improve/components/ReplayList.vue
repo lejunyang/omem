@@ -11,7 +11,7 @@ import RichText from "../../../ui/RichText.vue";
  * its time, a baseline against one changed axis. Suggestions that wait for the owner (source levels,
  * imports) are adopted or ignored here or on the morning card.
  */
-type Effect = { id: string; effect: string; targetKind: string; targetId: string | null; note: string; status: string };
+type Effect = { id: string; effect: string; targetKind: string; targetId: string | null; targetName?: string; note: string; status: string };
 type Replay = { id: string; at: string; status: string; signal: string; axis: string; axisLabel: string; verdict: string | null; verdictLabel: string; taskType: string | null; question: string; reason: string; by: string | null; agree: boolean | null; sameFamily: boolean; runId: string | null; checks: { baseline: string[]; variant: string[] }; effects: Effect[] };
 type Status = { enabled: boolean; notice: string | null; judge: { profile: string; model: string | null } | null };
 
@@ -41,7 +41,7 @@ async function decide(e: Effect, action: "adopt" | "ignore") {
 /** What an effect is about, as a reference the citation drawer opens (no bare ids), then its note. */
 function effectText(e: Effect) {
   if (!e.targetId) return e.note;
-  const what = e.targetKind === "source" ? `[材料](src:${e.targetId})` : e.targetKind === "memory" ? `[记忆](mem:${e.targetId})` : e.targetKind === "skill" ? `技能 \`${e.targetId}\`` : "";
+  const what = e.targetKind === "source" ? `[材料](src:${e.targetId})` : e.targetKind === "memory" ? `[记忆](mem:${e.targetId})` : e.targetKind === "skill" ? (e.targetName ? `技能「${e.targetName}」` : "技能") : "";
   return what ? `${what} ${e.note}` : e.note;
 }
 /** The latest few; the rest behind 再看. */

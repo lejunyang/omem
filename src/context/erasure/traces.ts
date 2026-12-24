@@ -214,7 +214,7 @@ function transcriptsPage(app: App, c: SweepContext, s: Sweep): Sweep {
 
 // ---- files ---------------------------------------------------------------------------
 
-/** Searches past their month in `search_log`, a day's file at a time: a record with any of it in its words goes. */
+/** Searches past their time in `search_log`, a day's file at a time: a record with any of it in its words goes. */
 function archivePage(app: App, c: SweepContext, s: Sweep): Sweep {
   const after = String(s.after?.[0] ?? ""), day = archivedDays(app).find((d) => d > after && d >= s.since.slice(0, 10));
   if (!day) return onward(s, null);

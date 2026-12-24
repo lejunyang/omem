@@ -2,6 +2,7 @@ import type { App } from "../../../core/app.ts";
 import type { AgentProfile } from "../../../core/config.ts";
 import { recordModelSend } from "../ai/model-sends.ts";
 import { startAgentSend } from "../ai/lane-admission.ts";
+import { SessionHandover } from "../acp/compaction.ts";
 import { isQuotaMessage, modelAnswered } from "../backends/capacity.ts";
 import { isAgentRunError, type AgentEvent, type AgentResult } from "../types.ts";
 
@@ -35,6 +36,7 @@ export function agentSend(app: App, site: "agent" | "oneoff", task: string) {
         sent.model = result.model ?? sent.model;
         return result;
       } catch (e) {
+        if (e instanceof SessionHandover) throw e; // it wrote its handover: another AI goes on
         if (isAgentRunError(e)) {
           sent.model = e.model ?? sent.model;
           outcome = e.kind === "quota" || e.kind === "rate-limit" ? "refused" : "failed";

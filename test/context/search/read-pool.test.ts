@@ -1,8 +1,9 @@
 import { fork, type ChildProcess } from "node:child_process";
 import { EventEmitter } from "node:events";
 import { availableParallelism } from "node:os";
-import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { closeReadProcess, readProcess, SearchTimeout, type ReadJob } from "../../../src/context/search/read-process.ts";
+import { fitRerankProcesses, rerankStatus } from "../../../src/context/search/rerank.ts";
 import { vectorChanges } from "../../../src/context/search/vectors/vectors.ts";
 import { sqliteTestApp } from "../../helpers.ts";
 
@@ -190,4 +191,110 @@ it("splits auto reranking threads between two workers and keeps explicit thread 
   expect(config.threads).toBe(0);
   for (const worker of workers) worker.reply([1]);
   await Promise.all([auto, manual]);
+});
+
+describe("reranking processes kept in memory", () => {
+  const rerank = (patch: object = {}) => (app.config.rerank = { ...app.config.rerank, enabled: true, model: app.home, threads: 2, ...patch });
+  const kept = (w: Worker) => w.send.mock.calls.map(([m]) => m as { op?: string; on?: boolean }).filter((m) => m.op === "keep").at(-1)?.on;
+  /** Answers every load the pool asks for, one after the other. */
+  const load = async (go: Promise<void>, answers = 8) => {
+    for (let i = 0; i < answers; i++) { await tick(); for (const w of workers) if (w.connected && w.jobs[0]?.job.op === "rerank-load") w.reply(); }
+    await go;
+  };
+  const question = { op: "rerank" as const, query: "退款", passages: ["申请退款"], timeoutMs: 1000 };
+
+  it("loads the model in as many processes as set, and asks a loaded one first", async () => {
+    rerank();
+    const go = fitRerankProcesses(app);
+    await tick();
+    // One at a time: the first load may be a download.
+    expect(workers.map((w) => w.jobs[0]?.job.op)).toEqual(["rerank-load"]);
+    const pool = readProcess(app, "rerank");
+    await load(go);
+    expect(workers).toHaveLength(2);
+    expect(workers.map(kept)).toEqual([true, true]);
+    expect(rerankStatus(app)).toMatchObject({ state: "ready", processes: { loaded: 2 } });
+    await fitRerankProcesses(app);
+    expect(workers.every((w) => !w.jobs.length)).toBe(true);
+
+    // The first one goes: the question takes the other, not a cold start.
+    workers[0].connected = false;
+    workers[0].emit("exit", 0, null);
+    const asked = pool.request({ ...question, config: { rerank: app.config.rerank } });
+    await tick();
+    expect(workers[1].jobs[0].job.op).toBe("rerank");
+    workers[1].reply([1]);
+    await asked;
+    await load(fitRerankProcesses(app));
+    expect(workers).toHaveLength(3);
+    expect(rerankStatus(app)).toMatchObject({ processes: { loaded: 2 } });
+  });
+
+  it("drops to the number set, keeping one that is loaded, and lets them go when switched off", async () => {
+    rerank();
+    await load(fitRerankProcesses(app));
+    workers[0].connected = false;
+    workers[0].emit("exit", 0, null);
+    rerank({ processes: 1 });
+    await load(fitRerankProcesses(app));
+    expect(workers).toHaveLength(2);
+    expect(workers[1].kill).not.toHaveBeenCalled();
+    expect(rerankStatus(app)).toMatchObject({ processes: { loaded: 1 } });
+    rerank({ keepLoaded: false });
+    await fitRerankProcesses(app);
+    expect(kept(workers[1])).toBe(false);
+    expect(workers[1].kill).not.toHaveBeenCalled();
+    rerank({ keepLoaded: true, provider: "api" });
+    await fitRerankProcesses(app);
+    expect(kept(workers[1])).toBe(false);
+  });
+
+  it("starts nothing ahead when reranking is off or not kept", async () => {
+    rerank({ enabled: false });
+    await fitRerankProcesses(app);
+    rerank({ enabled: true, keepLoaded: false });
+    await fitRerankProcesses(app);
+    expect(workers).toEqual([]);
+  });
+
+  it("takes a fresh process for other settings of the model, and leaves one that is scoring for the next time", async () => {
+    rerank({ processes: 1 });
+    await load(fitRerankProcesses(app));
+    const asked = readProcess(app, "rerank").request({ ...question, config: { rerank: app.config.rerank } });
+    await tick();
+    rerank({ maxTokens: 256 });
+    await fitRerankProcesses(app);
+    expect(workers).toHaveLength(1);
+    workers[0].reply([1]);
+    await asked;
+    await load(fitRerankProcesses(app));
+    expect(workers[0].kill).toHaveBeenCalledWith("SIGKILL");
+    expect(workers).toHaveLength(2);
+    expect(rerankStatus(app)).toMatchObject({ processes: { loaded: 1 } });
+  });
+
+  it("waits longer each time before replacing one that keeps dying", async () => {
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    rerank({ processes: 1 });
+    const die = async () => {
+      const go = fitRerankProcesses(app);
+      await tick();
+      workers.at(-1)!.connected = false;
+      workers.at(-1)!.emit("exit", null, "SIGKILL");
+      await go;
+    };
+    await die();
+    await fitRerankProcesses(app);
+    expect(workers).toHaveLength(1);
+    await vi.advanceTimersByTimeAsync(60_000);
+    await die();
+    expect(workers).toHaveLength(2);
+    await vi.advanceTimersByTimeAsync(60_000);
+    await fitRerankProcesses(app);
+    expect(workers).toHaveLength(2);
+    await vi.advanceTimersByTimeAsync(60_000);
+    await load(fitRerankProcesses(app));
+    expect(workers).toHaveLength(3);
+    expect(rerankStatus(app)).toMatchObject({ processes: { loaded: 1 } });
+  });
 });

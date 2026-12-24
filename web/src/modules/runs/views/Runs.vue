@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { channelLabel } from "../../../lib/channel-label";
 import { computed, ref, watch } from "vue";
 import { accountLabel, aiLabel, post, triggerLabel } from "../../../api";
 import Icon from "../../../ui/Icon.vue";
@@ -176,7 +177,7 @@ const kindOptions = computed(() => [
             <span class="muted small">{{ ctxInfo.conversation.own ? "会话" : "结果发到" }}</span>
             <span class="grow">
               <router-link :to="`/ask/${ctxInfo.conversation.id}`">{{ ctxInfo.conversation.title || ctxInfo.conversation.id }}</router-link>
-              <span class="badge">{{ ctxInfo.conversation.work ? "多 Agent 工作会话" : ctxInfo.conversation.topic ? "飞书话题" : ctxInfo.conversation.channel === "lark" ? "飞书会话" : ctxInfo.conversation.channel }}</span>
+              <span class="badge">{{ ctxInfo.conversation.work ? "多 Agent 工作会话" : ctxInfo.conversation.topic ? "飞书话题" : ctxInfo.conversation.channel === "lark" ? "飞书会话" : channelLabel(ctxInfo.conversation.channel) }}</span>
               <span v-if="ctxInfo.conversation.parentTitle" class="muted small">（从「{{ ctxInfo.conversation.parentTitle }}」开出）</span>
             </span>
           </div>
@@ -536,7 +537,7 @@ const kindOptions = computed(() => [
 }
 .ctx-row > .muted {
   flex: none;
-  width: 2.5em;
+  width: 4.5em;
 }
 .ctx-row .badge {
   margin-left: 6px;

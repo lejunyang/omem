@@ -30,8 +30,8 @@ export function ingestPending(app: App, userId: string, sourceId: string) {
 }
 
 /**
- * How long the follow-up waits for 整理 to finish lines it was handed before reading them itself: a
- * few lines of a chat wait `ingest.chatWaitMinutes` for more before 整理 starts, then the run takes a while.
+ * How long the follow-up waits for 整理 to finish lines it was handed before reading them itself:
+ * `ingest.chatWaitMinutes` (设置 → 定时任务) plus 45 minutes for the run. When 整理 starts is the reading tier's (`ingest.tiers`).
  */
 export const ingestWaitMs = (app: App) => (app.config.ingest.chatWaitMinutes + 45) * 60_000;
 

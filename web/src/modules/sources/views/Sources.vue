@@ -17,7 +17,7 @@ import Skeleton from "../../../ui/Skeleton.vue";
 import VirtualList from "../../../ui/VirtualList.vue";
 import SourceTree from "../components/SourceTree.vue";
 import SourceReview from "../components/SourceReview.vue";
-import { readsAsDocument, shouldLoadMore } from "../lib/sources";
+import { isPath, readsAsDocument, shouldLoadMore, treeName } from "../lib/sources";
 import UiSelect from "../../../ui/UiSelect.vue";
 import Icon from "../../../ui/Icon.vue";
 import { confirmDialog } from "../../../lib/dialog";
@@ -285,7 +285,7 @@ const tree = computed(() => {
   const root: Node = { name: "", path: "", dirs: new Map(), files: [] };
   for (const s of list.value) {
     // URLs and conversation identifiers are individual sources, not file paths.
-    if (/^[a-z][a-z\d+.-]*:/i.test(s.uri) && !/^[a-z]:[\\/]/i.test(s.uri)) {
+    if (!isPath(s.uri)) {
       root.files.push(s);
       continue;
     }
@@ -308,7 +308,7 @@ const tree = computed(() => {
       rows.push({ kind: "dir", depth, dir: d.name, path: d.path, count: count(d) });
       if (expanded(d.path)) walk(d, depth + 1);
     }
-    for (const f of n.files.sort((a, b) => a.uri.localeCompare(b.uri))) rows.push({ kind: "file", depth, source: f });
+    for (const f of n.files.sort((a, b) => treeName(a).localeCompare(treeName(b), "zh"))) rows.push({ kind: "file", depth, source: f });
   };
   walk(root, 0);
   return rows;
@@ -421,7 +421,7 @@ const kindIcon: Record<string, string> = { code: "code", doc: "file", chat: "cha
               <Icon :name="expandedInView(r.path)" :size="13" /><Icon name="folder" :size="14" /><span class="ellipsis">{{ r.dir }}</span><span class="muted small">{{ r.count }}</span>
             </button>
             <router-link v-else :to="`/sources/${r.source.id}`" class="row-btn" :class="{ on: r.source.id === id }" :style="{ paddingLeft: 26 + r.depth * 14 + 'px' }">
-              <span class="ellipsis">{{ r.source.uri.split("/").pop() }}</span>
+              <span class="ellipsis" :title="r.source.title">{{ treeName(r.source) }}</span>
             </router-link>
           </template>
         </VirtualList>

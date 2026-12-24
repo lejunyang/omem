@@ -166,7 +166,7 @@ function removeCompare(i: number) {
         <UiCheckbox :model-value="config.agents.promptLog.enabled" switch aria-label="保留提示词原文" @change="(v) => savePromptLog({ enabled: v })" />
       </SetRow>
       <SetRow v-if="config.agents?.promptLog" label="原文保留天数" hint="1–365；这么多天没再用到的清掉" :off="!config.agents.promptLog.enabled">
-        <input class="input set-num" type="number" min="1" max="365" aria-label="原文保留天数" :value="config.agents.promptLog.days" @change="(e) => savePromptLog({ days: intIn(e, 1, 365, 14) })" />
+        <input class="input set-num" type="number" min="1" max="365" aria-label="原文保留天数" :value="config.agents.promptLog.days" @change="(e) => savePromptLog({ days: intIn(e, 1, 365, 90) })" />
       </SetRow>
     </SetCard>
 

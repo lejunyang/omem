@@ -282,7 +282,7 @@ const spaceName = computed(() => state.spaces.find((s) => s.id === space.value)?
             </div>
           </div>
         </div>
-        <Markdown :source="page.body" :space="space" :holder="`page:${space}/${page.slug}`" :existing-pages="slugs" @rendered="onRendered" />
+        <Markdown :source="page.body" :space="space" :holder="`page:${space}/${page.slug}`" :existing-pages="slugs" :page-titles="titles" @rendered="onRendered" />
         <PersonProfile v-if="personCard" :key="page.slug" :slug="page.slug" />
         <footer v-if="page.context.backlinks.length" class="backlinks">
           <div class="section-title">链接到本页</div>
@@ -302,7 +302,7 @@ const spaceName = computed(() => state.spaces.find((s) => s.id === space.value)?
         <div class="section-title">引用的材料</div>
         <a v-for="s in page.context.sources" :key="s.sourceId" href="#" class="src" :class="{ stale: s.stale, deleted: s.deleted }" :title="s.stale ? '写作后这份材料已变化' : s.grew ? '写作后又有了新消息（引用的那几行没变）' : s.uri" @click.prevent="openCitation({ kind: 'source', id: s.sourceId }, true)">
           <Icon :name="s.stale || s.deleted ? 'alert' : 'file'" :size="13" />
-          <span class="ellipsis">{{ s.uri }}</span>
+          <span class="ellipsis">{{ s.title || s.uri }}</span>
         </a>
       </div>
       <WikiChecks v-if="page.checks?.length" :checks="page.checks" class="block" />

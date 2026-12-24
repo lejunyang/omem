@@ -8,7 +8,7 @@ import UiSelect from "../../../ui/UiSelect.vue";
 
 /**
  * 最近的错误 (GET /api/incidents, src/kernel/base/diagnostics/incidents.ts): one record per problem, repeats folded into a count
- * within ten minutes, kept 30 days. Newest first; filter by area. Hidden for whoever may not read them.
+ * within ten minutes, kept 90 days. Newest first; filter by area. Hidden for whoever may not read them.
  */
 const emit = defineEmits<{ hidden: [] }>();
 
@@ -48,13 +48,13 @@ function setArea(v: string) {
   <div class="incidents">
     <div class="inc-head">
       <h3 class="inc-title">最近的错误</h3>
-      <span class="muted small">同一个问题十分钟内合成一条，留 30 天</span>
+      <span class="muted small">同一个问题十分钟内合成一条，留 90 天</span>
       <span class="spacer" />
       <UiSelect :model-value="area" size="sm" width="140px" :options="areaOptions" aria-label="按错误的来源筛选" @change="(v) => setArea(v as string)" />
     </div>
     <p v-if="error" role="alert" class="muted small">错误记录没拿到：{{ error }} <button class="btn ghost sm" @click="load">重试</button></p>
     <Skeleton v-else-if="!list" variant="text" :rows="3" />
-    <p v-else-if="!list.length" class="muted small">{{ area ? `“${AREA_NAME[area]}”这一类最近 30 天没有记录错误。` : "最近 30 天没有记录错误。" }}</p>
+    <p v-else-if="!list.length" class="muted small">{{ area ? `“${AREA_NAME[area]}”这一类最近 90 天没有记录错误。` : "最近 90 天没有记录错误。" }}</p>
     <template v-else>
       <ul class="inc-list">
         <li v-for="i in shown" :key="i.id" :class="i.severity">
