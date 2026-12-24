@@ -125,6 +125,7 @@ export const providersFields = {
           "wiki-exam": z.number().min(0.5).max(0.99).default(DECISION_SCENES["wiki-exam"].default),
           "flow-blocker": z.number().min(0.5).max(0.99).default(DECISION_SCENES["flow-blocker"].default),
           "output-check": z.number().min(0.5).max(0.99).default(DECISION_SCENES["output-check"].default),
+          "ingest-kind": z.number().min(0.5).max(0.99).default(DECISION_SCENES["ingest-kind"].default),
           situation: z.number().min(0.5).max(0.99).default(DECISION_SCENES.situation.default),
           // An older config may still carry "item-place" (the host's own search for an item's chats, now 整理's
           // call): unknown keys are dropped here, so it loads; its old rows in `decisions` stay as they are.
@@ -157,6 +158,8 @@ export const providersFields = {
         if (decision.tasks?.[task]?.onNoJudge === "hold")
           ctx.addIssue({ code: "custom", path: ["decision", "tasks", task, "onNoJudge"], message: `任务 ${task} 没有待判队列，不能选 hold，请选 run 或 skip` });
       }
+      if (decision.tasks?.["ingest-precheck"]?.onNoJudge === "skip")
+        ctx.addIssue({ code: "custom", path: ["decision", "tasks", "ingest-precheck", "onNoJudge"], message: "精读轻判不能选 skip，没判过的消息会漏读，请选 hold 或 run" });
     })
     .default(() => ({ providers: [], voice: { provider: "", api: "live" as const, model: "", voice: "", transcribeModel: "", delegateModel: "" }, decision: { provider: "", model: "", fallback: "general" as const, gatekeeper: true }, image: { provider: "", model: "", size: "", quality: "" } })),
   /** Optional prompt-injection flagging with a local judge (StartLux-Decision). Flags only, never blocks. */

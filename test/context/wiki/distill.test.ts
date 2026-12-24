@@ -529,10 +529,11 @@ describe("数据口径条目", () => {
     run(app.db, "delete from distill_leads where id in ('other-file','other-miss')");
     // A lookup recorded after the change is the sweep's to nominate: not a lead.
     run(app.db, `insert into data_queries(id, task_id, run_id, space_id, question, definition, sources, result, at, updated_at) values('dq2', null, ?, 'shop', '今天退款数', '', '[]', '', ?, ?)`, answer.id, new Date(Date.now() + 1000).toISOString(), new Date().toISOString());
-    // A definition 整理 found in a document.
+    // A definition 整理 left as a finding before it nominated them itself: its lead is still looked into, no new one is queued.
     const doc = writeWorkFile(app, { spaceId: "shop", path: "notes/埋点说明.md", text: "# 埋点说明\n\nrefund_apply：用户点“申请退款”时上报，user_id 必填。\n" });
     run(app.db, `insert into source_findings(id, source_id, kind, topic, summary, refs, "by", created_at, updated_at) values('sf1', ?, 'definition', 'refund_apply', 'refund_apply 在点申请退款时上报', ?, 'ingest', ?, ?)`, doc.id, JSON.stringify([`src:${doc.id}#L3-L3`]), ago(2), ago(2));
-    expect(distill.queueLeads(app)).toBe(1);
+    expect(distill.queueLeads(app)).toBe(0);
+    run(app.db, "insert into distill_leads(id, kind, ref_id, space_id, object, created_at) values('dl-old', 'finding', 'sf1', 'shop', 'refund_apply', ?)", ago(2));
     const leads = all<{ id: string; kind: string; ref_id: string }>(app.db, "select id, kind, ref_id from distill_leads order by kind, ref_id");
     expect(leads.map((l) => `${l.kind}:${l.ref_id}`)).toEqual(["finding:sf1", "query:dq0", "query:dq1"]);
     // An entry already there for one object.

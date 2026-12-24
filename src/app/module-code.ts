@@ -13,7 +13,7 @@ import { contextActive } from "../kernel/modules/context-state.ts";
 import { findDocumentCopy } from "../context/sources/store.ts";
 import { chooseScope, keepPrivate } from "../context/sources/intake/capture-scope.ts";
 import { restoreReading } from "../context/sources/jobs/ingest.ts";
-import { ingestPlan, ingestChatIds, resolvePlanChat } from "../context/sources/ingest-plan.ts";
+import { ingestKindPlan, ingestPlan, ingestChatIds, resolvePlanChat } from "../context/sources/ingest-plan.ts";
 import { docHomingPlanSource } from "../context/sources/intake/doc-homing.ts";
 import { heartbeatPlan } from "../loops/supervise/heartbeat-plan.ts";
 import { notifyKnownPlan } from "../kernel/asks/owner-notification-knowledge.ts";
@@ -127,6 +127,7 @@ extend("sources", "decisionPlan", {
   about: "群消息攒成一批后，先答几道题，再定要不要让模型从头细读、记事实和待办。都答不是的那批只存着，照样能搜到。",
   outcomes: { no: "不细读，只存着", yes: "细读" },
 });
+extend("sources", "decisionPlan", ingestKindPlan);
 // 普通巡检和材料一起常驻，关闭简报与长任务后仍会运行。
 extend("sources", "decisionPlan", { ...heartbeatPlan, resolveChat: resolvePlanChat });
 extend("asks", "decisionPlan", notifyKnownPlan);
