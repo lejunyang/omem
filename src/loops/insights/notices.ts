@@ -12,6 +12,11 @@ type Row = { id: string; at: string; title: string; run_id: string | null; kind:
 const WAYS = { direct: "直接推送", free: "不算上限的", later: "进汇总", over: "到数后进汇总" } as const;
 type Way = keyof typeof WAYS;
 const wayOf = (r: Row): Way => r.daily === "over" ? "over" : r.later ? "later" : r.daily === "free" ? "free" : "direct";
+function groups(rows: Row[], key: (r: Row) => string) {
+  const m = new Map<string, Row[]>();
+  for (const r of rows) m.set(key(r), [...m.get(key(r)) ?? [], r]);
+  return m;
+}
 const kindOf = (r: Row) => r.kind ? runTaskLabel(r.kind) ?? KIND_LABEL[r.kind] ?? r.kind : r.entity === "item" ? "事项的变化" : "omem 自己的通知";
 
 export function noticesSection(c: Ctx): Section {
@@ -28,7 +33,7 @@ export function noticesSection(c: Ctx): Section {
   const of = (way: Way, list = rows) => list.filter((r) => wayOf(r) === way);
   const limit = dailyLimit(c.app, c.viewer), today = localDay(Date.now(), c.app.config.timezone);
   const days = Array.from({ length: c.f.days }, (_, i) => dayAdd(c.f.from, i)), ways = Object.keys(WAYS) as Way[];
-  const byDay = Map.groupBy(rows, (r) => localDay(r.at, c.app.config.timezone));
+  const byDay = groups(rows, (r) => localDay(r.at, c.app.config.timezone));
   const now = of("direct", byDay.get(today) ?? []);
   s.metrics = [
     metric(c, "notices:direct", "直接推送的", of("direct").length, of("direct").map(ref), "条"),
@@ -39,7 +44,7 @@ export function noticesSection(c: Ctx): Section {
   ];
   s.charts.push({ title: "每天几条", kind: "area", stack: true, unit: "条", labels: days, series: ways.map((w) => ({ name: WAYS[w], values: days.map((d) => of(w, byDay.get(d) ?? []).length) })),
     points: days.flatMap((d) => ways.map((w) => { const xs = of(w, byDay.get(d) ?? []); return metric(c, `notices:day:${d}:${w}`, `${d} · ${WAYS[w]}`, xs.length, xs.map(ref)); })) });
-  const kinds = [...Map.groupBy(rows, kindOf)].sort((a, b) => b[1].length - a[1].length).slice(0, 10);
+  const kinds = [...groups(rows, kindOf)].sort((a, b) => b[1].length - a[1].length).slice(0, 10);
   s.charts.push({ title: "哪类最多", kind: "hbar", stack: true, unit: "条", labels: kinds.map(([k]) => k), series: ways.map((w) => ({ name: WAYS[w], values: kinds.map(([, xs]) => of(w, xs).length) })),
     points: kinds.map(([k, xs]) => metric(c, `notices:kind:${k}`, k, xs.length, xs.map(ref))) });
   return s;
