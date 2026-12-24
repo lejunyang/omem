@@ -6,6 +6,7 @@ import { hostAccount } from "../../../kernel/identity/space-jobs.ts";
 import { runUser } from "../../../kernel/identity/run-subjects.ts";
 import { HttpError, now, truncate } from "../../../core/util.ts";
 import { addRunEvent, createRun, getRun, setRunOutput, trackAbort, type Run } from "../../../kernel/agent/run/runs.ts";
+import { fenced, type ScriptArgs, type ScriptRun } from "../../../kernel/runs/script-watch.ts";
 import { execScript, runtimeCommand } from "../script.ts";
 import { PROBE_KEY } from "./probe-key.ts";
 import { extend, extensions } from "../../../kernel/modules/extension-points.ts";
@@ -160,6 +161,21 @@ async function runOne(app: App, probeName: string, o: Parameters<typeof runProbe
   return execute(app, r, p, event, o.signal);
 }
 
+/** Why a script failed, in one line: a stack trace has it after the source line (node) or at the end (python), not at the start. */
+const reasonOf = (text: string) => text.split("\n").findLast((l) => /^\s*[\w.]*(Error|Exception)\b.*:/.test(l))?.trim() ?? text;
+
+/** The code itself, inside a run that is already there. */
+async function runCode(app: App, at: { runId: string; spaceId: string; signal?: AbortSignal }, p: Probe, event: Record<string, unknown>) {
+  const stdin = JSON.stringify(event);
+  const out = await execScript(app, {
+    ...at, runtime: p.runtime, code: p.code, timeoutSec: p.timeoutSec, stdin,
+    env: { OMEM_EVENT: stdin, OMEM_CAPTURES: JSON.stringify(event.captures ?? {}), OMEM_ARGS: JSON.stringify(event.args ?? {}), OMEM_PROBE: p.name },
+  });
+  const ok = out.code === 0 && !out.timedOut && !at.signal?.aborted;
+  const error = ok ? null : out.timedOut ? `超过 ${p.timeoutSec} 秒没结束，已停止` : at.signal?.aborted ? "已取消" : `退出码 ${out.code}：${truncate(reasonOf(out.stderr.trim() || out.stdout.trim()), 300)}`;
+  return { out, ok, error };
+}
+
 /** A probe run created just now: marked running before the worker can pick it, run here, closed here. */
 async function execute(app: App, r: Run, p: Probe, event: Record<string, unknown>, signal?: AbortSignal): Promise<ProbeResult> {
   run(app.db, "update runs set status = 'running', started_at = ? where id = ? and status = 'queued'", now(), r.id);
@@ -168,20 +184,13 @@ async function execute(app: App, r: Run, p: Probe, event: Record<string, unknown
   const stop = () => controller.abort();
   signal?.addEventListener("abort", stop, { once: true });
   const untrack = trackAbort(r.id, controller);
-  const stdin = JSON.stringify(event);
   let result: ProbeResult;
   try {
-    const out = await execScript(app, {
-      runId: r.id, spaceId: r.spaceId ?? "personal", runtime: p.runtime, code: p.code, timeoutSec: p.timeoutSec, stdin,
-      env: { OMEM_EVENT: stdin, OMEM_CAPTURES: JSON.stringify(event.captures ?? {}), OMEM_PROBE: p.name },
-      signal: controller.signal,
-    });
-    const ok = out.code === 0 && !out.timedOut && !controller.signal.aborted;
+    const { out, ok, error } = await runCode(app, { runId: r.id, spaceId: r.spaceId ?? "personal", signal: controller.signal }, p, event);
     const text = (ok ? out.stdout : out.stderr || out.stdout).trim();
     result = { name: p.name, description: p.description, ok, output: truncate(text, PROBE_TEXT_LIMIT), ms: out.ms, timedOut: out.timedOut, exitCode: out.code, direct: p.direct, runId: r.id };
     setRunOutput(app, r.id, { exitCode: out.code, timedOut: out.timedOut, ms: out.ms, stdout: out.stdout, stderr: out.stderr });
     const status = controller.signal.aborted ? "cancelled" : ok ? "done" : "failed";
-    const error = ok ? null : out.timedOut ? `超过 ${p.timeoutSec} 秒没结束，已停止` : controller.signal.aborted ? "已取消" : `退出码 ${out.code}：${truncate(out.stderr.trim() || out.stdout.trim(), 300)}`;
     addRunEvent(app, r.id, ok ? "status" : "error", ok ? { text: `预查完成（${out.ms} 毫秒）` } : { message: error });
     run(app.db, "update runs set status = ?, error = ?, finished_at = ? where id = ?", status, error, now(), r.id);
     app.emit({ type: "run", runId: r.id, status });
@@ -215,11 +224,6 @@ export async function tryProbe(app: App, input: ProbeInput, event: Record<string
   return { matched: true, captures: m.captures, ok: res.ok, output: out.stdout ?? "", stderr: out.stderr ?? "", exitCode: res.exitCode ?? null, timedOut: !!res.timedOut, ms: res.ms, runId: r.id };
 }
 
-/** Text in a fenced block: never read as Markdown or HTML wherever it lands (a model's material, a card, a notification). */
-export function fenced(text: string, limit = PROBE_TEXT_LIMIT) {
-  return "```text\n" + truncate(text, limit).replace(/```/g, "ʼʼʼ") + "\n```";
-}
-
 /** Probe results as material: each with what it is for, its output, or why there is none. */
 export function probesText(results: ProbeResult[], limit = PROBE_TEXT_LIMIT) {
   return results
@@ -227,7 +231,30 @@ export function probesText(results: ProbeResult[], limit = PROBE_TEXT_LIMIT) {
     .join("\n");
 }
 
+// ------------------------------------------------------------------ run on a timer (a wake's on_script)
+
+const timed = (args: ScriptArgs) => ({ kind: "watch", via: "wake", at: now(), args, captures: {} });
+
+/** One of a wake's repeated checks, inside the wake's own run. `match` is about messages: not looked at here. */
+export async function checkProbe(app: App, probeName: string, args: ScriptArgs, at: { runId: string; spaceId: string; signal?: AbortSignal }): Promise<ScriptRun> {
+  const { out, ok, error } = await runCode(app, at, requireProbe(app, probeName), timed(args));
+  return { ok, output: out.stdout.trim(), ms: out.ms, ...(error ? { error } : {}) };
+}
+
+/** The check made while the wake is being set, as a probe run of its own under the run that sets it. */
+export async function tryProbeOnce(app: App, probeName: string, args: ScriptArgs, at: { parentId: string | null; spaceId: string; userId: string; title: string }): Promise<ScriptRun> {
+  const p = requireProbe(app, probeName);
+  const r = createRun(app, { kind: "probe", spaceId: at.spaceId, title: truncate(at.title, 80), input: { probe: p.name, runtime: p.runtime, timeoutSec: p.timeoutSec, args }, parentId: at.parentId, userId: at.userId });
+  const result = await execute(app, r, p, timed(args));
+  const { output, error } = getRun(app, r.id);
+  return { ok: result.ok, output: String(output.stdout ?? "").trim(), ms: result.ms, ...(result.ok ? {} : { error: error ?? "没有跑成" }) };
+}
+
 // ------------------------------------------------------------------ proposals
+
+/** A proposal the owner has not answered: a wake may already wait on the script (`on_script`). */
+const PROPOSED = "rule-probe-proposed:";
+export const probeProposed = (app: App, probeName: string) => !!one(app.db, "select 1 from kv where key = ?", PROPOSED + probeName);
 
 export const proposalSchema = z.object({
   name,
@@ -238,6 +265,9 @@ export const proposalSchema = z.object({
   why: z.string().trim().min(1).max(600),
   timeout_sec: z.number().int().min(1).max(PROBE_TIMEOUT_MAX).optional(),
   direct: z.boolean().optional(),
+  /** New code for a probe already in the library; `base` (set by the host): the saved version it was written against. */
+  replace: z.boolean().optional(),
+  base: z.string().optional(),
 });
 export type Proposal = z.infer<typeof proposalSchema>;
 
@@ -255,8 +285,12 @@ export function registerProbeProposalChannel(module: string, channel: ProbePropo
 
 /** `propose_probe`: the assistant suggests a probe; the owner gets a card with all its code. */
 export async function proposeProbe(app: App, from: { runId: string | null; conversationId?: string | null }, raw: unknown) {
-  const p = proposalSchema.parse(raw);
-  if (getProbe(app, p.name)) throw new HttpError(409, `预查库里已经有「${p.name}」：换个名字，或让本人在预查页改它`);
+  const { base: _, ...asked } = proposalSchema.parse(raw);
+  const known = getProbe(app, asked.name);
+  // What a change does not mention stays as it was saved.
+  const p: Proposal = known && asked.replace ? { ...asked, match: asked.match ?? known.match, timeout_sec: asked.timeout_sec ?? known.timeoutSec, direct: asked.direct ?? known.direct, base: known.updatedAt } : asked;
+  if (known && !p.replace) throw new HttpError(409, `预查库里已经有「${p.name}」：换个名字；要改它的代码，传 replace: true`);
+  if (!known && p.replace) throw new HttpError(404, `预查库里没有「${p.name}」，新的不用传 replace`);
   const { fingerprint, mayPropose } = await import("../../../context/items/choices.ts");
   const may = mayPropose(app, OWNER, "probe", fingerprint(p.name));
   if (!may.ok) throw new HttpError(409, `不再提这个预查：${may.why}`);
@@ -266,18 +300,23 @@ export async function proposeProbe(app: App, from: { runId: string | null; conve
   const channel = probeProposalChannel();
   if (!channel) throw new HttpError(400, "主机器人还不知道你是谁，没法发只给你看的卡片");
   const sent = await channel.send(app, from, p);
+  if (!known) run(app.db, "insert into kv(key,value) values(?,?) on conflict(key) do update set value = excluded.value", PROPOSED + p.name, now());
   if (from.runId) addRunEvent(app, from.runId, "status", { text: `提议了预查「${p.name}」，等本人在卡片上决定` });
-  return `已把预查「${p.name}」连同完整代码发给本人（${sent.inGroup ? "群里只有本人看得到的卡片" : "私聊卡片"}）。本人点“保存”后它才进预查库；点“不要”以后不再提同名的。`;
+  return `已把预查「${p.name}」连同完整代码发给本人（${sent.inGroup ? "群里只有本人看得到的卡片" : "私聊卡片"}）。本人点“保存”后${known ? "才换成新代码，之前照旧代码跑；点“不要”就保留旧的" : "它才进预查库；点“不要”以后不再提同名的。要靠它定时查的，现在就可以用 wake 的 on_script 设上，保存以后开始查"}。`;
 }
 
 /** The owner pressed 保存 or 不要 on a proposal card (lark-actions.ts). Returns the card to show instead. */
 export function decideProposal(app: App, payload: { proposal: Proposal }, act: string, by: string): ProposalDecision {
   const p = proposalSchema.parse(payload.proposal);
   const at = now();
+  run(app.db, "delete from kv where key = ?", PROPOSED + p.name);
+  if (act === "save" && p.base && getProbe(app, p.name)?.updatedAt !== p.base)
+    return { saved: false, by, at, note: "提出以后这个脚本又改过或删了，没有覆盖；要用这版就让助手重新提" };
   if (act === "save") {
     saveProbe(app, { name: p.name, description: p.description, match: p.match, runtime: p.runtime, code: p.code, timeoutSec: p.timeout_sec, direct: p.direct }, OWNER, "proposal");
-    return { saved: true, by, at, note: "已进预查库" };
+    return { saved: true, by, at, note: p.replace ? "已换成新代码" : "已进预查库" };
   }
+  if (p.replace) return { saved: false, by, at, note: "保留原来的代码" };
   recordChoice(app, { userId: OWNER, kind: "probe", target: fingerprint(p.name), choice: "drop", via: "lark-card", reason: truncate(p.description, 200) });
   return { saved: false, by, at, note: "以后不再提同名的预查" };
 }
