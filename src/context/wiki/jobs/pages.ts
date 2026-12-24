@@ -11,6 +11,7 @@ import { syncDirectorySpace } from "../../sources/import.ts";
 import { folderOverview, listPages, organizeNeeds, pageExists, staleDetailFor, syncWiki } from "../store.ts";
 import { citeChanges, citeChangesText } from "../../sources/links/cite-anchors.ts";
 import { createRun, runUser, type RunContext } from "../../../kernel/agent/run/runs.ts";
+import type { Execution } from "../../../kernel/agent/execution.ts";
 import { agent, quietOf } from "../../../kernel/agent/jobs/role.ts";
 import { moduleEnabled } from "../../../kernel/modules/switch.ts";
 import { syncLintPages } from "../upkeep.ts";
@@ -90,11 +91,17 @@ export async function planWiki(ctx: RunContext) {
       .map(r => ({ id: r.id, slug: json<{ brief?: PageBrief }>(r.input, {}).brief?.slug }));
     // 人自己说了要写什么的不判；其余新写的页在核对之前先判该不该单独成页（outline/gate.ts）。
     const named = !!focus && ctx.run.input.auto !== true && !sourceIds?.length;
-    const writes = (sampling ? samplePages(pages) : pages).map((page) => ({ slug: page.slug, title: page.title, runId: existingWrites.find(w => w.slug === page.slug)?.id ?? createRun(ctx.app, { kind: "wiki-write", spaceId, title: `${sampling ? "样张" : "写作"}：${page.title}`, input: { brief: page, ...(sampling ? { sample: true } : !named && { gate: true }), instructions: focus, ...(ctx.run.input.auto === true && { auto: true }), readSpaces: sources, ai: ctx.run.input.ai, generation: ctx.run.id }, parentId: ctx.run.id, userId }).id }));
-    const { startGeneration } = await import("../verify.ts");
-    startGeneration(ctx.app, { id: ctx.run.id, spaceId, userId, planRunId: ctx.run.id, notes: indexes.notes, ...(sampling && { samples: { plan: ctx.run.id } }), writes });
+    await writePlanned(ctx.app, { spaceId, userId, pages, sampling, focus, auto: ctx.run.input.auto === true, gate: !named, readSpaces: sources, ai: ctx.run.input.ai as Execution | undefined, plan: ctx.run.id, notes: indexes.notes, already: existingWrites });
   }
   return { summary: [r.text.trim(), skippedText(skipped)].filter(Boolean).join("\n\n"), pages: pages.length, ...(indexes.synced.length ? { synced: indexes.synced } : {}) };
+}
+
+/** A plan's pages, a writing run each, as one generation: settled and reported when the last one ends (wiki/verify.ts). `plan`: the run that planned them; `already`: its writes from before a restart. */
+export async function writePlanned(app: App, o: { spaceId: string; userId: string; pages: PageBrief[]; sampling?: boolean; focus?: string; auto?: boolean; gate: boolean; readSpaces: string[]; ai?: Execution; plan?: string; notes?: string[]; already?: { id: string; slug?: string }[] }) {
+  const { spaceId, userId, sampling, plan } = o;
+  const writes = (sampling ? samplePages(o.pages) : o.pages).map((page) => ({ slug: page.slug, title: page.title, runId: o.already?.find(w => w.slug === page.slug)?.id ?? createRun(app, { kind: "wiki-write", spaceId, title: `${sampling ? "样张" : "写作"}：${page.title}`, input: { brief: page, ...(sampling ? { sample: true } : o.gate && { gate: true }), instructions: o.focus, ...(o.auto && { auto: true }), readSpaces: o.readSpaces, ai: o.ai, generation: plan }, parentId: plan, userId }).id }));
+  const { startGeneration } = await import("../verify.ts");
+  return startGeneration(app, { id: plan, spaceId, userId, planRunId: plan, notes: o.notes, ...(sampling && { samples: { plan: plan! } }), writes });
 }
 
 export type PageBrief = { slug: string; title: string; kind: string; question: string; outline: string; entry_points: string[]; section?: string; who?: string; overlap?: { pages: string[]; decision: string; reason: string } };

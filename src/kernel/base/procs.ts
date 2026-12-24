@@ -47,6 +47,23 @@ export function killPid(pid: number) {
   }
 }
 
+/**
+ * Stop a process and everything under it for good, agents included: elsewhere than on Windows each of those has a
+ * process group of its own (agent/host/spawn.ts), which `killPid` does not reach.
+ */
+export function killTree(pid: number) {
+  if (process.platform === "win32") return void spawnSync("taskkill", ["/pid", String(pid), "/T", "/F"], { windowsHide: true, stdio: "ignore" });
+  const kids = new Map<number, number[]>();
+  for (const line of (spawnSync("ps", ["-eo", "pid=,ppid="], { encoding: "utf8" }).stdout ?? "").split("\n")) {
+    const [child, parent] = line.trim().split(/\s+/).map(Number);
+    if (child) kids.set(parent, [...(kids.get(parent) ?? []), child]);
+  }
+  const tree = [pid];
+  for (const p of tree) tree.push(...(kids.get(p) ?? []));
+  // What it started first: its own end would be the last thing this does when it is this process.
+  for (const p of tree.reverse()) try { process.kill(p, "SIGKILL"); } catch { /* gone by itself */ }
+}
+
 /** Running processes whose command line matches (a read-only listing: nothing is stopped). */
 export function findProcesses(match: RegExp): { pid: number; cmd: string }[] {
   const r = process.platform === "win32"

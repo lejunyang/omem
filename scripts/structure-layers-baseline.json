@@ -151,6 +151,7 @@
     "loops:flows>loops:rules": 2,
     "loops:improve>adapters:backends/doubao": 3,
     "loops:improve>adapters:remote": 3,
+    "loops:improve>app:app": 1,
     "loops:improve>loops:chat": 3,
     "loops:improve>loops:coding": 6,
     "loops:improve>loops:intake": 2,

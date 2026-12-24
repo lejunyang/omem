@@ -152,7 +152,7 @@ function wasRequested(app: App, id: string, quote: string | undefined, target: T
 }
 
 const redact = (s: string) => s.replace(/^([^\n]*(?:api[-_]?key|token|secret|password|authorization|headers|env)\s*[:=]).*$/gim, "$1 [已省略]");
-function paragraphs(s: string) { return s.trim().split(/\n[ \t]*\n/).flatMap((p) => p.length <= 320 ? [p] : p.split("\n")).filter(Boolean); }
+export function paragraphs(s: string) { return s.trim().split(/\n[ \t]*\n/).flatMap((p) => p.length <= 320 ? [p] : p.split("\n")).filter(Boolean); }
 function display(value: Text, path: string) {
   if (value.text === null) return "";
   if (path === "playbook") return redact(json<{ text: string }>(value.text, { text: "" }).text);
@@ -204,7 +204,7 @@ function similar(a: string, b: string) {
   return (2 * shared) / (x.length + y.length) >= 0.5;
 }
 /** Paragraph diff in document order (longest common subsequence, after the shared head and tail). */
-function diffParagraphs(a: string[], b: string[]): Block[] {
+export function diffParagraphs(a: string[], b: string[]): Block[] {
   const secA = sectionsOf(a), secB = sectionsOf(b);
   let s = 0, e = 0;
   while (s < a.length && s < b.length && a[s] === b[s]) s++;
