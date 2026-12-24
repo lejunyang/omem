@@ -14,9 +14,15 @@ export type Guest = {
   perDay: number;
   perChatDay: number;
   whenMemberPresent?: "guest" | "open";
+  /** Minutes one answer may take; then it writes up what it has. */
+  minutes: number;
+  lookup?: GuestLookup;
 };
+/** A second agent that starts with the answer and only looks data up (src/kernel/agent/session/guest-answer.ts); no `ai`: the profile's own. */
+export type GuestLookup = { task: string; ai?: { use?: string[]; deny?: string[]; strict?: boolean }; skills: string[]; minutes: number };
+export const blankLookup = (): GuestLookup => ({ task: "", skills: [], minutes: 3 });
 
-export const blankGuest = (): Guest => ({ notice: "", noticeEvery: "chat", commands: ["help", "stop"], perDay: 30, perChatDay: 200 });
+export const blankGuest = (): Guest => ({ notice: "", noticeEvery: "chat", commands: ["help", "stop"], perDay: 30, perChatDay: 200, minutes: 10 });
 
 /** What the server sends, filled with the schema's defaults and copied so editing does not touch the loaded spec. */
 export function guestFrom(g: Partial<Guest> | undefined | null): Guest | undefined {
@@ -37,6 +43,8 @@ export function guestFrom(g: Partial<Guest> | undefined | null): Guest | undefin
     perDay: g.perDay ?? b.perDay,
     perChatDay: g.perChatDay ?? b.perChatDay,
     ...(g.whenMemberPresent ? { whenMemberPresent: g.whenMemberPresent } : {}),
+    minutes: g.minutes ?? b.minutes,
+    ...(g.lookup ? { lookup: { ...blankLookup(), ...g.lookup, skills: [...(g.lookup.skills ?? [])] } } : {}),
   };
 }
 

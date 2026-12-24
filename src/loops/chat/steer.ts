@@ -4,32 +4,12 @@ import type { RuleTrigger } from "../rules/actions.ts";
 import { all, one, run } from "../../core/db.ts";
 import { accessibleSpaces, OWNER, userName } from "../../core/users.ts";
 import { addRunEvent, cancelRun, getRun, isAnswer, noteAnswering, passedWorkingRun, queuedInLane, runsInLane, runUser, setRunOutput, stopRequested, updateQueuedRun } from "../../kernel/agent/run/runs.ts";
+import { claimRunNotes } from "../../kernel/agent/run/run-notes.ts";
 import { renderMessages } from "../../kernel/agent/session/sessions.ts";
 import { runningSayTurn } from "./say.ts";
 import { recordWatchMaterial, watchSourceSpaces } from "../../kernel/base/message-origins.ts";
 import { findThread, guestSender, messagesById } from "../../kernel/agent/session/threads.ts";
 import { isTurnAuthor, messagePerson, othersForTurn, othersNote, turnPerson } from "../../kernel/agent/session/turn-others.ts";
-
-type RunNote = { text: string; delivered: () => void; injecting?: boolean };
-const runNotes = new WeakMap<App, Map<string, RunNote[]>>();
-/** Host notes share the normal steering transports without inventing a user message. */
-export function queueRunSteering(app: App, runId: string, text: string, delivered: () => void) {
-  let map = runNotes.get(app);
-  if (!map) runNotes.set(app, map = new Map());
-  const list = map.get(runId) ?? [];
-  const note = { text, delivered };
-  list.push(note);
-  map.set(runId, list);
-  return () => { const at = list.indexOf(note); if (at >= 0) list.splice(at, 1); if (!list.length) map.delete(runId); };
-}
-function claimRunNotes(app: App, runId: string) {
-  const list = runNotes.get(app)?.get(runId);
-  const notes = list?.filter(n => !n.injecting);
-  if (!notes?.length) return null;
-  return { text: notes.map(n => n.text).join("\n\n"), lock: (value: boolean) => { for (const n of notes) n.injecting = value; },
-    commit: () => { for (const n of notes) { const at = list!.indexOf(n); if (at >= 0) { list!.splice(at, 1); n.delivered(); } }
-      if (!list!.length) runNotes.get(app)?.delete(runId); } };
-}
 
 /**
  * Messages sent to a conversation while its turn is running (and wake notes landing there) reach that turn at its next tool call

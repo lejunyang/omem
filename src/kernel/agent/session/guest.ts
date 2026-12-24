@@ -1,10 +1,9 @@
 import type { App } from "../../../core/app.ts";
 import { one, run } from "../../../core/db.ts";
-import { HttpError, now, sha256, stableJson, truncate } from "../../../core/util.ts";
+import { now, sha256, stableJson, truncate } from "../../../core/util.ts";
 import type { AgentSpec } from "../prompt/specs.ts";
 import { callList } from "../run/run-calls.ts";
-import { runRole } from "../run/runner.ts";
-import { replyOf } from "../types.ts";
+import type { runRole } from "../run/runner.ts";
 import { sessionForTurn } from "./live.ts";
 import { personSessions, savePersonSession } from "./person-sessions.ts";
 import { chatSettings, getThread } from "./threads.ts";
@@ -46,20 +45,10 @@ export function guestSession(app: App, threadId: string, senderId: string, userI
   };
 }
 
-const FINISH = "上一轮查到一半就停了，群里还没有看到答复。接着做：还缺关键的一步就查完，不缺就不再查。然后写出完整的答复，只写给提问的人看的内容。";
-/**
- * 访客看到的只有最后那段答复。有的模型查到一半就结束这一轮，或者把工具调用当文字写出来：在同一个会话里让它接着写完。
- * 还是没有就算没答成，不把半截话发出去。
- */
-export async function runGuestAnswer(app: App, input: Parameters<typeof runRole>[1]) {
-  let r = await runRole(app, input);
-  for (let again = 0; again < 2 && r.unfinished && r.sessionId && input.persistSession; again++) {
-    input.onEvent?.({ type: "status", text: "没有写出答复就停了：在同一会话里让它接着写完" });
-    r = await runRole(app, { ...input, task: FINISH, resumeSessionId: r.sessionId, profileId: r.ai.profile, model: r.ai.model, effort: r.ai.effort });
-  }
-  if (r.unfinished || !replyOf(r).trim()) throw new HttpError(502, "AI 没有写出答复就停了");
-  return r;
-}
+/** 查数的小助手先查到的数据（src/kernel/agent/session/guest-answer.ts）发出去时，前面写的话。 */
+export const FACTS_FIRST = "先放查到的数据，原因还在看：";
+/** 数据已经发出去、答复最后没写出来：说一声，不让人一直等着。 */
+export const NO_CAUSE = "原因这次没查出来，要请人接着看。";
 
 /** One guest exchange for whoever takes over: the question, the names and outcomes of its queries, the answer.
  * Never a query's arguments, stdout or tool results. */

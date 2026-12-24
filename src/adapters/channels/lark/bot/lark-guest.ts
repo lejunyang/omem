@@ -9,12 +9,13 @@ import { runReadScope, runUser } from "../../../../kernel/identity/run-subjects.
 import { hostAccount, requireHostAccount } from "../../../../kernel/identity/space-jobs.ts";
 import { jsonIn } from "../../../../kernel/agent/backends/oneshot.ts";
 import { requireGuestSpec, type AgentSpec } from "../../../../kernel/agent/prompt/specs.ts";
-import { guestSession, runGuestAnswer } from "../../../../kernel/agent/session/guest.ts";
+import { FACTS_FIRST, guestSession, NO_CAUSE } from "../../../../kernel/agent/session/guest.ts";
+import { answerGuest } from "../../../../kernel/agent/session/guest-answer.ts";
 import { guestAnswer } from "../../../../kernel/agent/answer/runs.ts";
 import { resolveThread } from "../../../../kernel/agent/session/threads.ts";
 import { runRole } from "../../../../kernel/agent/run/runner.ts";
 import { createRun, getRun, waitForRun, type RunContext } from "../../../../kernel/agent/run/runs.ts";
-import { replyOf } from "../../../../kernel/agent/types.ts";
+import { replyOf, type AgentEvent } from "../../../../kernel/agent/types.ts";
 import { decidedBlocks, type CardBlock } from "../messages/lark-send.ts";
 import { botChannel } from "./lark-bots.ts";
 
@@ -50,7 +51,9 @@ export type GuestAsk = {
   /** Where the answer will be shown and how long it may be (a meeting's chat, meeting-answers.ts); else a chat reply. */
   note?: string;
 };
-export type GuestVerdict = { verdict: "answer" | "refuse" | "ignore"; reason: string; reply?: string; answer?: string };
+/** 同时在跑的查数助手给事件带的标记，换掉内容时留着。 */
+export const eventPhase = (e: AgentEvent) => "phase" in e ? { phase: e.phase } : {};
+export type GuestVerdict = { verdict: "answer" | "refuse" | "ignore"; reason: string; reply?: string; answer?: string; facts?: string };
 
 const members = new Map<string, { at: number; owner: boolean }>();
 /** Whether the owner is in this group (the bot's member list, kept half an hour); unknown counts as no. */
@@ -189,8 +192,13 @@ export function askAsGuest(app: App, q: GuestAsk, spec = q.guestSpec ? requireGu
   });
 }
 
-export async function waitGuest(app: App, runId: string): Promise<GuestVerdict | null> {
-  const done = await waitForRun(app, runId);
+/** 只在本进程里：等着答复的那一边怎么先把查到的数据发出去。 */
+const earlyReplies = new Map<string, (text: string) => Promise<unknown>>();
+export async function waitGuest(app: App, runId: string, early?: (text: string) => Promise<unknown>): Promise<GuestVerdict | null> {
+  let told = false;
+  if (early) earlyReplies.set(runId, async (text) => { await early(text); told = true; });
+  const done = await waitForRun(app, runId).finally(() => earlyReplies.delete(runId));
+  if (done.status === "failed" && told) return { verdict: "answer", reason: "只查到了数据", answer: NO_CAUSE };
   if (done.status !== "done") return null;
   return getRun(app, runId).output as GuestVerdict;
 }
@@ -242,25 +250,32 @@ export async function guestRun(ctx: RunContext): Promise<GuestVerdict> {
   const spec = q.guestSpec ? requireGuestSpec(app, q.guestSpec) : undefined;
   const session = spec && guestSession(app, q.threadId!, q.senderId, userId, spec, spaces);
   const fullAccess = q.fullAccess !== false && larkConfig(app).guests.fullAccess;
-  const r = await (spec ? runGuestAnswer : runRole)(ctx.app, {
-    role: "guest", userId, fullAccess, spaceId, spaces, readScope: spaces, task, runId: ctx.run.id, signal: ctx.signal,
+  const input = {
+    role: "guest" as const, userId, fullAccess, spaceId, spaces, readScope: spaces, task, runId: ctx.run.id, signal: ctx.signal,
     answer: guestAnswer(ctx, q, userId, spec),
-    ...(session && { spec, guestTurn: true, guestSenderId: q.senderId, ...session.resume }),
-    lark: { chats: [] }, onEvent: (e) => {
+    ...(session && { guestTurn: true, guestSenderId: q.senderId, ...session.resume }),
+    lark: { chats: [] }, onEvent: (e: AgentEvent) => {
       // Backends can echo argv in the title as well as the input and output of a command step.
       if (spec && e.type === "tool" && (e.kind === "execute" || /run_protected_command|request_command_approval/.test(e.title)))
-        ctx.event(e.type, { type: e.type, id: e.id, kind: e.kind, title: "访客命令", status: e.status, ms: e.ms });
+        ctx.event(e.type, { type: e.type, id: e.id, kind: e.kind, title: "访客命令", status: e.status, ms: e.ms, ...eventPhase(e) });
       else ctx.event(e.type, e);
     },
-  });
+  };
+  // 先查到的数据：持续跟进的由它发，别的回在提问的消息下面。
+  const early = async (facts: string) => {
+    if (!valid()) return;
+    if (q.follow) ctx.output({ facts });
+    else await earlyReplies.get(run.id)?.(`${FACTS_FIRST}\n\n${facts}`);
+  };
+  const r: Awaited<ReturnType<typeof answerGuest>> = spec ? await answerGuest(ctx, { ...input, spec }, early) : await runRole(ctx.app, input).then(r => ({ ...r, answer: replyOf(r).trim() }));
   if (!valid()) return expired;
-  let answer = replyOf(r).trim();
+  let answer = r.answer;
   if (spec && session && answer) {
     session.save(r);
     if (session.first && spec.guest.notice) answer = `${spec.guest.notice}\n\n${answer}`;
     audit(app, userId, "lark.guest-answer", q.chatId, { senderId: q.senderId, guestSpec: spec.name, runId: run.id });
   }
-  return { verdict, reason, answer };
+  return { verdict, reason, answer, ...(r.facts ? { facts: r.facts } : {}) };
 }
 
 /**

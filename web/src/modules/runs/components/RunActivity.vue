@@ -157,7 +157,7 @@ defineExpose({ text });
           <span class="dot" />
           <span class="ellipsis">{{ stepLabel(s) }}</span>
           <span v-if="viaCall(s)" class="muted via">经 omem_call</span>
-          <span v-if="s.phase" class="badge">{{ s.phase === "reviewer" ? "评审" : s.phase === "pre-check" ? "编码前检查" : "编码" }}</span>
+          <span v-if="s.phase" class="badge">{{ s.phase === "reviewer" ? "评审" : s.phase === "pre-check" ? "编码前检查" : s.phase === "lookup" ? "查数" : "编码" }}</span>
         </button>
         <div v-if="shownStep === s.id" class="step-detail small">
           <div class="muted">参数</div>

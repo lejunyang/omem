@@ -119,7 +119,7 @@ export type RoleRunInput = {
   /** Keep the same judge across sweeps. The caller retries later if that AI is unavailable. */
   fixedAI?: boolean;
   /** Comparison run: writes are recorded, not applied; no fallback. */
-  shadow?: { parentRunId: string | null };
+  shadow?: { parentRunId: string | null }; /** A second agent beside the run's own (a guest answer's lookup): the run's AI, and a turn a restart cut off, are not its. */ aside?: true;
   /** omem tools this run must not have (a consulted agent cannot hand work on). */
   denyTools?: string[];
   /** 完全访问 decided for this run (a rule's switch, the guest setting); undefined = the profile's or role's own (prepareRun). */
@@ -505,7 +505,7 @@ async function runRoleOnce(app: App, request: RoleRunInput & { spec?: AgentSpec;
     say(reason);
     throw runSetupFault(app, "missing-tools", reason, setupAt);
   }
-  if (!primaryKept && !input.shadow) recordRunAI(app, input.runId, base.profile, runKind !== "code" || !(input.reviewCheck || input.reviewLead));
+  if (!primaryKept && !input.shadow && !input.aside) recordRunAI(app, input.runId, base.profile, runKind !== "code" || !(input.reviewCheck || input.reviewLead));
   let orderBy: OrderSource = chosen ? chosen.by : chainOrder ? "member" : "static";
   let orderReason = chosen?.reason ?? "";
   // On first failover of an unranked run, ask the decision model to rank the remaining options.
@@ -574,7 +574,7 @@ async function runRoleOnce(app: App, request: RoleRunInput & { spec?: AgentSpec;
   const skillHits = base.skillSuggest ? await taskSkillHints(app, input, base.skillSuggest) : [];
   // A restart cut this run off (runs.ts markRestarted): the first agent turn it starts again
   // continues in the session it was in, when that is the same AI and folder, told what happened.
-  const restarted = input.runId && !input.shadow && !input.replay ? takeRestart(app, input.runId) : null;
+  const restarted = input.runId && !input.shadow && !input.replay && !input.aside ? takeRestart(app, input.runId) : null;
   const sendTask = row && !someoneWaits(row) ? `${row.kind}:${input.role}` : runKind ?? input.role;
   let commandsMissingSaid = false; const restriction = modelRestrictionNotices(app, input.userId, input.runId, !input.shadow && !input.replay && !input.guestTurn);
   try {
@@ -623,7 +623,7 @@ async function runRoleOnce(app: App, request: RoleRunInput & { spec?: AgentSpec;
       }
       const prep = i === 0 && !retry ? base : prepare(profile);
       const replayChild = input.replay && (runKind === "eval-arm" || runKind === "replay-arm" || runKind === "pair-scout");
-      if (input.shadow ? replayChild : i > 0) recordRunAI(app, input.runId, prep.profile, runKind !== "code" || !(input.reviewCheck || input.reviewLead));
+      if (input.shadow ? replayChild : i > 0 && !input.aside) recordRunAI(app, input.runId, prep.profile, runKind !== "code" || !(input.reviewCheck || input.reviewLead));
       acted = false;
       writesBefore = writes();
       let attemptSession: string | undefined;
@@ -721,7 +721,7 @@ async function runRoleOnce(app: App, request: RoleRunInput & { spec?: AgentSpec;
         revokeToolToken(prep.token);
         if (result.model) {
           ai.model = result.model;
-          if (!input.shadow) recordRunAI(app, input.runId, { ...prep.profile, model: result.model }, runKind !== "code" || !(input.reviewCheck || input.reviewLead));
+          if (!input.shadow && !input.aside) recordRunAI(app, input.runId, { ...prep.profile, model: result.model }, runKind !== "code" || !(input.reviewCheck || input.reviewLead));
         }
         clearDown(app, prep.profile, result.model ?? prep.profile.model);
         restriction.finish(quietRestriction ? undefined : { id: prep.profile.id, model: result.model ?? prep.profile.model });

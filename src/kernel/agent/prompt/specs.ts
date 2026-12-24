@@ -182,9 +182,9 @@ export function saveAgentSpec(app: App, input: Omit<Partial<z.input<typeof agent
   validateGuestCommands(merged.guest);
   for (const field of ["template", "docTemplate"] as const) requireTemplate(app, merged[field], field, prev?.[field]);
   // `group:<id>` is expanded when the profile runs (tool-help.ts expandTools): a group that does not exist would silently give nothing.
-  if (merged.ai) {
+  for (const ai of [merged.ai, merged.guest?.lookup?.ai]) if (ai) {
     const classId = merged.class ?? "agents";
-    validatePolicy(app, { deny: [], classes: { [classId]: classPolicySchema.parse(merged.ai) } });
+    validatePolicy(app, { deny: [], classes: { [classId]: classPolicySchema.parse(ai) } });
   }
   const noGroup = unknownGroups(merged.tools);
   if (noGroup.length) throw new HttpError(400, `没有这些工具分组：${noGroup.join("、")}；可用 ${TOOL_GROUPS.map((g) => `group:${g.id}`).join("、")}`);

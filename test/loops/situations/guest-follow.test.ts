@@ -96,6 +96,46 @@ it("发起人停 2 分钟才答；一直在说最多等 6 分钟；答复发到�
   expect(toMain()).toHaveLength(0);
 });
 
+it("查数的先查到的只先发一次，答完再发答复；草稿模式不单独发", async () => {
+  await say(0, "小李", "导出失败，编号 1001");
+  await tick(2);
+  const [{ id }] = guestRuns();
+  run(app.db, "update runs set status='running', output=? where id=?", JSON.stringify({ facts: "编号 1001 的配额是 0" }), id);
+  await tick(3);
+  await tick(3.5);
+  expect(posted()).toHaveLength(1);
+  expect(posted()[0]).toMatch(/先放查到的数据[\s\S]*配额是 0/);
+  expect(stage()).toMatchObject({ stage: "wait", run: { id, told: true } });
+  await answer(5, "配额用完了，找小王加。");
+  expect(posted()).toHaveLength(2);
+  expect(posted()[1]).not.toContain("先放查到的数据");
+  // 重查时也先发数据；结论没变要说一声，没答成再试时不重发，两次都没有也要说。
+  const early = async (m: number, facts: string) => {
+    at(m);
+    run(app.db, "update runs set status='running', output=? where id=?", JSON.stringify({ facts }), guestRuns().at(-1)!.id);
+    await tickGuests(app);
+  };
+  await say(10, "小李", "再补一个编号 1003");
+  await tick(12);
+  await early(12.5, "编号 1003 的配额是 8");
+  await answer(13, "无需更新");
+  expect(posted().slice(2)).toEqual([expect.stringContaining("配额是 8"), expect.stringContaining("结论和上次说的一样")]);
+  await say(14, "小李", "还有编号 1004");
+  await tick(16);
+  await early(16.5, "编号 1004 的配额是 9");
+  await answer(17, null);
+  await tick(17.5);
+  await early(18, "编号 1004 的配额是 9");
+  await answer(18.5, null);
+  expect(posted().slice(4)).toEqual([expect.stringContaining("配额是 9"), expect.stringContaining("原因这次没查出来")]);
+  saveContext(app, { id: contextId, kind: "situation", knobs: { reply: "draft" } });
+  await say(20, "小李", "编号写错了，是 1002");
+  await tick(22);
+  run(app.db, "update runs set status='running', output=? where id=?", JSON.stringify({ facts: "编号 1002 的配额是 5" }), guestRuns().at(-1)!.id);
+  await tick(23);
+  expect(posted()).toHaveLength(6);
+});
+
 it("催促不重查；关键信息变了接着发一条新的；访客档案说无需更新就不出声", async () => {
   await say(0, "小李", "导出失败，编号 1001");
   await tick(2);
