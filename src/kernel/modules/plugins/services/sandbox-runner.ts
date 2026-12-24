@@ -191,7 +191,7 @@ async function main() {
     },
     itemProvider(def) {
       items.set(def.id, def);
-      declared.items.push({ id: def.id, label: def.label, statuses: def.statuses, targetHint: def.targetHint, object: def.object, writable: !!def.setStatus });
+      declared.items.push({ id: def.id, label: def.label, statuses: def.statuses, targetHint: def.targetHint, object: def.object, tiers: def.tiers, writable: !!def.setStatus });
     },
     deviceProvider(def) {
       if (def.memberCredential !== undefined) throw new Error("只有进程内运行的设备来源可以声明成员凭据");
