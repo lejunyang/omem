@@ -49,13 +49,15 @@ const LOG_TAIL = 4000;
 /** Settings of a replay whatever the frozen ones say: it talks on no channel, looks nothing up outside, opens no other port and leaves no agent behind. */
 function worldConfig(frozen: Record<string, unknown>, given: Settings = {}) {
   const config = { ...frozen, ...given } as Record<string, Record<string, unknown> | undefined>;
-  const { modules, web, agents } = config;
+  const { modules, web, agents, longTasks } = config;
   return {
     ...config,
     modules: { ...modules, disabled: [...new Set([...(modules?.disabled as string[] | undefined ?? []), "lark", "telegram", "onebot"])] },
     web: { ...web, search: { ...(web?.search as object | undefined), providers: [] } },
     // A held agent outlives the process on purpose, for a restart that never comes here.
     agents: { ...agents, restartHold: { enabled: false } },
+    // Work under way when it was frozen is not taken up again, and what it hangs on may not have been frozen with it.
+    longTasks: { ...longTasks, auto: { ...(longTasks?.auto as object | undefined), studies: false, code: false, agentWork: false } },
     https: undefined, preview: undefined,
   };
 }

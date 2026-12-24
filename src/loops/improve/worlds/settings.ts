@@ -34,17 +34,16 @@ export function keptSettings(raw: Section): Section {
 }
 
 /**
- * The config.json of an assembled world: nothing comes in, nothing goes out, nothing starts by itself. Vectors and
- * reranking are off too, since either may send the texts to a service or load a model: a caller that wants them turns
- * them on for its own run, with the model named here.
+ * The config.json of an assembled world: nothing comes in, nothing goes out, nothing starts by itself. Reranking is off,
+ * and vectors are unless a model on this machine is named for them, since either may send the texts to a service.
  */
-export function safeConfig(settings: Section): Section {
+export function safeConfig(settings: Section, vectors?: string): Section {
   const part = (k: string) => (settings[k] ?? {}) as Section;
   return {
     ...settings,
     host: "localhost",
     modules: { disabled: [...new Set([...((part("modules").disabled as string[] | undefined) ?? []), "lark", "telegram", "onebot"])] },
-    embeddings: { ...part("embeddings"), provider: "none" },
+    embeddings: vectors ? { provider: "local", model: vectors } : { ...part("embeddings"), provider: "none" },
     rerank: { ...part("rerank"), enabled: false, provider: "local" },
     node: {}, backups: [],
   };

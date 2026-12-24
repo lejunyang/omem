@@ -54,6 +54,9 @@ describe.skipIf(sqliteOnly("冻结库是 SQLite 文件")).concurrent("a replay i
     const home = library(app => {
       // 冻结时库里正在做的、待判断归属的，都不是这次的事。
       createRun(app, { kind: "wiki-lint", spaceId: "project", userId: "owner", title: "冻结时排着的" });
+      // 等着本人决定的编码，它接着的那一轮没有一起冻进来。
+      const waiting = createRun(app, { kind: "code", spaceId: "project", userId: "owner", title: "冻结时等人定的" });
+      run(app.db, "update runs set status = 'done', input = ?, output = ? where id = ?", JSON.stringify({ continueFrom: "r-not-frozen" }), JSON.stringify({ verdict: "awaiting-owner" }), waiting.id);
       run(app.db, "update runs set created_at = '2026-03-01T00:00:00.000Z'");
       run(app.db, "update source_routes set pending = 1");
     });
@@ -83,7 +86,7 @@ describe.skipIf(sqliteOnly("冻结库是 SQLite 文件")).concurrent("a replay i
     // 冻结库本身没有动过。
     expect(readdirSync(home).sort()).toEqual(files);
     const app = App.open(home);
-    expect(all(app.db, "select status from runs")).toEqual([{ status: "queued" }]);
+    expect(all(app.db, "select status from runs where kind = 'wiki-lint'")).toEqual([{ status: "queued" }]);
     app.db.close();
   });
 

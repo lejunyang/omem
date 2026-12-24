@@ -12,17 +12,18 @@ import { syncWiki } from "../../../context/wiki/store.ts";
 import { safeConfig } from "./settings.ts";
 import { eachLine, isBlob, libraryFile, readManifest, rowsFile, worldChanged, worldDir, worldText, type LibraryFile, type Row, type StoredRow } from "./store.ts";
 import { TABLES, type Part, type WorldTable } from "./tables.ts";
+import { embedWorld } from "./vectors.ts";
 
-export type BuildJob = { evals: string; id: string; home: string; without: Part[] };
+export type BuildJob = { evals: string; id: string; home: string; without: Part[]; vectors?: string };
 /** `world.json` of an assembled world: which one it is, and what of it was gone. */
-export type Stamp = { id: string; at: string; user: string; without: Part[]; missing: string[]; changed: number };
+export type Stamp = { id: string; at: string; user: string; without: Part[]; vectors?: string; missing: string[]; changed: number };
 
 const BATCH = 100;
 
 /** A world's data directory, by the code there is now: its own database, the rows put in, every index made anew. */
-export async function buildWorld({ evals, id, home, without }: BuildJob) {
+export async function buildWorld({ evals, id, home, without, vectors }: BuildJob) {
   const world = readManifest(evals, id), dir = worldDir(evals, id), changed = worldChanged(evals, id);
-  writeFileSync(join(home, "config.json"), JSON.stringify(safeConfig(world.settings), null, 2));
+  writeFileSync(join(home, "config.json"), JSON.stringify(safeConfig(world.settings, vectors), null, 2));
   const app = App.open(home);
   try {
     sqliteExec(app.db, "pragma synchronous = off");
@@ -77,8 +78,9 @@ export async function buildWorld({ evals, id, home, without }: BuildJob) {
     ensureDefaultSchedules(app);
     run(app.db, "update schedules set enabled = 0");
     commitAt(app.libraryDir, world.at);
+    if (vectors) await embedWorld(app);
     sqliteExec(app.db, "pragma optimize");
-    writeFileSync(join(home, "world.json"), JSON.stringify({ id, at: world.at, user: world.user, without, missing: [...missing], changed } satisfies Stamp));
+    writeFileSync(join(home, "world.json"), JSON.stringify({ id, at: world.at, user: world.user, without, ...(vectors && { vectors }), missing: [...missing], changed } satisfies Stamp));
   } finally { app.db.close(); }
 }
 

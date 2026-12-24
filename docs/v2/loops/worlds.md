@@ -60,7 +60,7 @@
 
 ```ts
 type WorldScope = { name: string; spaces: string[]; user: string; nodes?: string[]; chats?: string[]; sources?: string[] }
-type RestoreOptions = { without?: ("pages" | "conversations" | "memories")[] }
+type RestoreOptions = { without?: ("pages" | "conversations" | "memories")[]; vectors?: string }
 freezeWorld(from: { home: string }, evals: string, scope: WorldScope): Promise<Manifest>   // freeze.ts
 restoreWorld(evals: string, id: string, into: string, opts?: RestoreOptions): Promise<void> // restore.ts，into 是一个新的数据目录
 listWorlds(evals: string): Manifest[]; readRows(evals, id, table); worldText(evals, hash)   // store.ts
@@ -71,7 +71,8 @@ listWorlds(evals: string): Manifest[]; readRows(evals, id, table); worldText(eva
 **重建**在一个子进程里做：打开一个数据目录会改掉进程里的模块开关和密钥目录，不能在已经开着库的进程里做。行灌进去以后重新生成切片、全文索引、符号和调用关系、页面索引、文档链接，再把页面的写作时间和引用当时的哈希改回原来的。拼好的目录里：
 
 - `config.json` 关着飞书、Telegram、OneBot，定时全部关掉，`node`、`backups` 是空的。
-- **向量和重排也关着**：打开它们可能把正文发给外部服务，或者在本机算几个小时。要用时由调用方在自己的副本里打开再算，来源用的是哪个模型留在设置里。
+- **重排关着，向量要写明才有**：打开它们可能把正文发给外部服务。`vectors` 给一个这台机器上的模型，就把段落、记忆、问法和技能说明的向量都算上，算一次存进缓存（目录名带 `-by_模型`）。来源用的是哪个模型留在清单的设置里。
+- **回放写作、整理和考试要带向量**：没有向量，助手拿到的是全部技能的目录，而不是相关的几条；搜资料也只剩按字面找。
 - `world.json` 写着是哪一份、当时的时刻、按谁的身份、去掉了什么、缺了哪些正文。
 - 知识库目录有一次提交，时间是冻结的时刻，之后的改动用 Git 就能看出来。
 
@@ -112,6 +113,7 @@ runInWorld<N extends JobName>(job: {
 | 外部搜索 | `web.search.providers` 清空。后端自带的网页搜索关不掉，换用不带它的后端 |
 | 定时、自动更新、节假日、额度和多设备 | `background: false` 时本来就不起 |
 | 冻结时排着的和在跑的运行，启动时会接着跑 | 副本里先标成取消 |
+| 没做完的编码、交办和课题，启动时会自动跟进；它接着的那一轮可能没有一起冻进来 | 设置 `longTasks.auto` 三项都关 |
 | 冻结时留着待清理的后端会话，那是真的会话 | 副本里先删掉这些记录 |
 | 规则会应答任务引出的事件 | 副本里全部停用 |
 | 待判断归属的材料，启动时会起“归档”运行 | 启动前摘下标记，启动后放回 |
@@ -169,7 +171,7 @@ node scripts/eval-world-retrieval.ts --home <数据目录> --evals <评测目录
 
 **像助手那样搜**：和 `search` 工具走同一套可见范围和分享条目，并登记成一次回答，“长期没人打开”的降权照常生效。检索记录和页面展示次数由工具写，这里不写；标注的命中次数用 `countNotes: false` 关掉。所以同一批查询跑两遍结果一样。有一路没跑完或重排没给分的，重跑一次，还不行就在报告里点名。
 
-**合并判分**：几种配置各自的前 20 名合在一起判，0 到 3 分，记在 `<evals>/retrieval/<id>/judgments.jsonl`，键是“问题 + 内容哈希 + 行号”。
+**合并判分**：几种配置各自的前 20 名合在一起判，0 到 3 分，记在 `<evals>/retrieval/<id>/judgments.jsonl`（满 4 MB 接着写 `judgments-2.jsonl`，彻底删除才扫得到，命中时也只丢那一份），键是“问题 + 内容哈希 + 行号”。
 
 - 没判过的才补判，报告写明还有多少没判。没判的按不相关算。
 - 换了切片规则，旧判分照样能用：新片段里装下了判过有用的那一段（三分之二以上），就算有用；八成以上的行都判过、没有有用的，就算不相关；其余的算没判过。

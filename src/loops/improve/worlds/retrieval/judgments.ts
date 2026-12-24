@@ -1,4 +1,4 @@
-import { appendFileSync, existsSync, mkdirSync, readFileSync } from "node:fs";
+import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { json, now } from "../../../../core/util.ts";
 import { linesOf, shared, type Found, type Passage } from "./passages.ts";
@@ -17,8 +17,16 @@ export type Judge = (query: Query, candidates: Candidate[]) => Promise<({ grade:
 /** A line of the file: one batch as it was judged. Plain text, so that a complete deletion finds what it quotes (context/erasure/traces.ts). */
 type Line = { query: string; by: string; at: string; judged: Judged[] };
 export const judgmentsFile = (evals: string, world: string) => join(evals, "retrieval", world, "judgments.jsonl");
+/**
+ * Past this it goes on in `judgments-2.jsonl` and so on. A complete deletion skips a file of more than 8 MB, and takes
+ * a file with something of it whole: in parts nothing is skipped, and only one part has to be judged again.
+ */
+const PART = 4 * 1024 * 1024;
+/** By number; one in the middle may be gone. */
+const partsOf = (file: string) => (existsSync(dirname(file)) ? readdirSync(dirname(file)) : []).flatMap((n) => { const m = /^judgments(?:-(\d+))?\.jsonl$/.exec(n); return m ? [Number(m[1] ?? 1)] : []; }).sort((a, b) => a - b);
+const partFile = (file: string, n: number) => (n === 1 ? file : join(dirname(file), `judgments-${n}.jsonl`));
 
-export function openJudgments(file: string) {
+export function openJudgments(file: string, size = PART) {
   const byQuery = new Map<string, Map<string, Judged>>(), judges = new Map<string, number>();
   const put = (l: Line) => {
     const of = byQuery.get(l.query) ?? byQuery.set(l.query, new Map()).get(l.query)!;
@@ -26,7 +34,7 @@ export function openJudgments(file: string) {
     judges.set(l.by, (judges.get(l.by) ?? 0) + l.judged.length);
   };
   // A line cut short by a crash is judged again.
-  if (existsSync(file)) for (const text of readFileSync(file, "utf8").split("\n")) { const l = json<Line | null>(text, null); if (l) put(l); }
+  for (const n of partsOf(file)) for (const text of readFileSync(partFile(file, n), "utf8").split("\n")) { const l = json<Line | null>(text, null); if (l) put(l); }
   return {
     /** Who graded how many. */
     judges,
@@ -35,7 +43,8 @@ export function openJudgments(file: string) {
     add(query: string, by: string, judged: Judged[]) {
       const line: Line = { query: queryKey(query), by, at: now(), judged };
       mkdirSync(dirname(file), { recursive: true });
-      appendFileSync(file, JSON.stringify(line) + "\n");
+      const last = partsOf(file).at(-1) ?? 1, full = existsSync(partFile(file, last)) && statSync(partFile(file, last)).size >= size;
+      appendFileSync(partFile(file, full ? last + 1 : last), JSON.stringify(line) + "\n");
       put(line);
     },
   };
