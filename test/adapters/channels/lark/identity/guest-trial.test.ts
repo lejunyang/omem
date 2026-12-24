@@ -12,6 +12,8 @@ import { createSpace } from "../../../../../src/core/spaces.ts";
 import { createApiToken, createUser } from "../../../../../src/core/users.ts";
 import { saveAgentSpec } from "../../../../../src/kernel/agent/prompt/specs.ts";
 import { getRun, runEvents, waitForRun } from "../../../../../src/kernel/agent/run/runs.ts";
+import { visibleRunEvent } from "../../../../../src/kernel/agent/run/run-writes.ts";
+import * as runner from "../../../../../src/kernel/agent/run/runner.ts";
 import { unfinishedReply } from "../../../../../src/kernel/agent/types.ts";
 import { releaseAll } from "../../../../../src/kernel/agent/session/sessions.ts";
 import { readyHome } from "../../../../helpers.ts";
@@ -55,6 +57,23 @@ it("按时间一步步答：每步只看到当时已有的消息，同一个会�
   expect(create).not.toHaveBeenCalled();
   // Not a question of the group or of its people: neither their limits nor the usage page count it.
   expect(getRun(app, id)).toMatchObject({ kind: "lark-guest-trial", input: { senderId: "trial" } });
+}, 60_000);
+
+it("命令的参数和输出照别的运行一样记：能看全部空间的人看得到，别的成员只看到这一步的状态", async () => {
+  const input = { server: "omem", tool: "run_protected_command", arguments: { command: "sample-cli", args: ["user", "get", "1001"] } };
+  const step = { type: "tool" as const, id: "t1", title: "mcp.omem.run_protected_command", input, output: "编号 1001：配额 0", status: "completed" };
+  const ran = vi.spyOn(runner, "runRole").mockImplementationOnce(async (_app, i) => {
+    i.onEvent!(step);
+    return { text: "配额用完了。", stopReason: "end_turn", agent: "fake", sessionId: "s1", profileId: "fake", ai: { profile: "fake" } } as never;
+  });
+  const done = await waitForRun(app, startGuestTrial(app, { spec: "duty", chatId, steps: [{ until: iso(2) }] }).id);
+  ran.mockRestore();
+  expect(done.error).toBeNull();
+  const event = runEvents(app, done.id).find(e => e.type === "tool")!;
+  expect(event.data).toMatchObject({ title: step.title, input, output: step.output });
+  createUser(app, { id: "ann", name: "小安", role: "member" });
+  expect(visibleRunEvent(app, "owner", event, true)).toEqual(event);
+  expect(visibleRunEvent(app, "ann", event, true).data).toEqual({ id: "t1", status: "completed" });
 }, 60_000);
 
 it("档案设了查数的小助手：同一次运行里并排查，查到的和用时记进这一步，运行的 AI 还是主的那个", async () => {

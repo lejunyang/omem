@@ -186,6 +186,8 @@ export const actionSchema = z.discriminatedUnion("type", [
       .transform((v) => ({ profile: v.profile, ...(v.model ? { model: v.model } : {}), ...(v.effort ? { effort: v.effort } : {}) }))
       .or(z.string().min(1).transform(profile => ({ profile } as { profile: string; model?: string; effort?: string })))
       .optional(),
+    /** The host's mark: the owner picked `ai` themself (the rules page, or by name in the turn that saved it), so it is used even where the AI rules leave it out. */
+    aiNamed: z.boolean().optional().transform((v) => v || undefined),
     /** The owner's 完全访问 for these runs: commands outside the backend's sandbox, no approvals. Only the owner sets it, on the rules page. */
     fullAccess: z.boolean().optional(),
     /**

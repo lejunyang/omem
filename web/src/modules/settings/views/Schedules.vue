@@ -290,8 +290,8 @@ async function saveIngest(key: "chatLines" | "chatChars" | "chatWaitMinutes", e:
       <SetRow label="攒够几行" hint="1–500">
         <input class="input set-num" type="number" inputmode="numeric" min="1" max="500" aria-label="攒够几行" :value="config.ingest.chatLines" @change="saveIngest('chatLines', $event, 500)" />
       </SetRow>
-      <SetRow label="或攒够几个字" hint="1–20000">
-        <input class="input set-num" type="number" inputmode="numeric" min="1" max="20000" aria-label="或攒够几个字" :value="config.ingest.chatChars" @change="saveIngest('chatChars', $event, 20000)" />
+      <SetRow label="或攒够几个字" hint="1–200000">
+        <input class="input set-num" type="number" inputmode="numeric" min="1" max="200000" aria-label="或攒够几个字" :value="config.ingest.chatChars" @change="saveIngest('chatChars', $event, 200000)" />
       </SetRow>
       <SetRow label="不够时最多等几分钟" hint="1–240">
         <input class="input set-num" type="number" inputmode="numeric" min="1" max="240" aria-label="不够时最多等几分钟" :value="config.ingest.chatWaitMinutes" @change="saveIngest('chatWaitMinutes', $event, 240)" />
