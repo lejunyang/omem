@@ -8,6 +8,9 @@ import { HttpError, now } from "../../../core/util.ts";
 import { credentialArgs, type credentialCommand } from "../credentials/credential-outcome.ts";
 import { describeCredential, readOnlyCredentialCall } from "../credentials/credentials.ts";
 import { addRunEvent } from "../run/runs.ts";
+import type { ToolContext } from "../../tools/context.ts";
+import { commandInputs, type CommandInput } from "./command-inputs.ts";
+import { digest } from "./operation-policy.ts";
 
 type Entry = NonNullable<ReturnType<typeof credentialCommand>>;
 export const operationPluginSchema = z.string().regex(/^[a-z][a-z0-9-]{0,31}:[a-z][a-z0-9-]{0,31}$/);
@@ -18,8 +21,10 @@ const descriptionSchema = z.object({
   op: opSchema, effect: z.enum(["read", "write", "unknown"]), lendable: z.boolean().optional(),
   dynamic: z.literal(true).optional(),
   resource: z.string().min(1).max(1024).refine(key => !/[\p{Cc}\p{Zl}\p{Zp}]/u.test(key)).optional(),
+  group: z.string().min(1).max(200).refine(key => !/[\p{Cc}\p{Zl}\p{Zp}]/u.test(key)).optional(),
   label: z.string().max(120).optional(), why: z.string().max(200).optional(),
-}).strict().refine(value => value.resource === undefined || value.dynamic && value.effect === "read");
+}).strict().refine(value => value.resource === undefined || value.dynamic && value.effect === "read")
+  .refine(value => value.group === undefined || value.dynamic && value.effect === "unknown");
 
 type Effect = z.infer<typeof operationEffectSchema>;
 type FactChange = z.infer<typeof operationFactSchema>;
@@ -30,9 +35,26 @@ type Fact = FactChange & {
 };
 export type DescribedOperation = z.infer<typeof descriptionSchema> & {
   unavailable?: true; plugin: string; declared: z.infer<typeof descriptionSchema>["effect"]; source: "owner" | "plugin";
+  /** Digest of the input files it was judged on (command-inputs.ts). */
+  inputs?: string;
+  /** It names a file that could not be read. */
+  unread?: true;
 };
 
-export async function describeCall(app: App, { method, command }: Entry, call: CommandJudgeCall): Promise<DescribedOperation | null> {
+/** The texts behind `inputs`, for the judge: kept beside the description so they never reach a card or the database. */
+const inputsOf = new WeakMap<DescribedOperation, CommandInput[]>();
+
+/** `ctx`: the run whose files the command line names; without it the plugin judges the arguments alone. */
+export async function describeCall(app: App, entry: Entry, call: CommandJudgeCall, ctx?: Pick<ToolContext, "commandSandbox">): Promise<DescribedOperation | null> {
+  const { inputs, unread } = ctx && entry.command.inputs ? commandInputs(ctx, entry.command, call.argv, call.cwd) : { inputs: [], unread: false };
+  const described = await describeArgs(app, entry, inputs.length ? { ...call, inputs } : call);
+  if (!described || !inputs.length && !unread) return described;
+  const bound = { ...described, ...(inputs.length && { inputs: digest(inputs) }), ...(unread && { unread: true as const }) };
+  inputsOf.set(bound, inputs);
+  return bound;
+}
+
+async function describeArgs(app: App, { method, command }: Entry, call: CommandJudgeCall): Promise<DescribedOperation | null> {
   const failure: DescribedOperation | null = command.strictDescribe ? {
     plugin: method.kind, op: command.name, source: "plugin", effect: "unknown", declared: "unknown",
     dynamic: true, lendable: false, unavailable: true, why: "插件未能核对这次调用",
@@ -67,8 +89,8 @@ export async function describeCall(app: App, { method, command }: Entry, call: C
 
 export function describedCall<T extends CommandJudgeCall>(call: T, description: DescribedOperation | null): T {
   if (!description) return call;
-  const { op, effect, source } = description;
-  return { ...call, described: { op, effect, source, ...(description.dynamic && { dynamic: true }) } };
+  const { op, effect, source } = description, inputs = inputsOf.get(description);
+  return { ...call, ...(inputs && { inputs }), described: { op, effect, source, ...(description.dynamic && { dynamic: true }) } };
 }
 
 export async function credentialReadOnly(app: App, { method, command }: Entry, call: CommandJudgeCall,
@@ -127,7 +149,8 @@ export function operationFactText(description: DescribedOperation) {
   const { op, label, effect, source } = description;
   const known = `${source === "owner" ? "本人已认定为" : "插件判断为"}${effect === "read" ? "只读" : "写操作"}`;
   return [`操作：${label || op}`, effect === "unknown" ? "" : known,
-    ...(description.dynamic ? ["只批准这次的完整参数；预览会遮住凭据、截短过长的参数。"] : [])].filter(Boolean).join("\n");
+    ...(description.dynamic ? [description.group ? "“只这一次”只批准这次的完整参数；“这一轮的同类查询都通过”不含会写数据的命令。预览会遮住凭据、截短过长的参数。"
+      : "只批准这次的完整参数；预览会遮住凭据、截短过长的参数。"] : [])].filter(Boolean).join("\n");
 }
 
 export function answerOperationFact(app: App, description: DescribedOperation, effect: Effect, by: string, askId: string, runId: string | null) {

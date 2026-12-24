@@ -41,6 +41,8 @@ it("reads a refusal the plugin did not declare, and leaves other failures alone"
   expect(undeclaredDenial("sample-cli", ["log", "query"], '获取失败\n错误: {"role":"x"} (errno=401, logid=20261201205938)')).toMatchObject({ area: "access", signature: "access:sample-cli log query" });
   expect(undeclaredDenial("sample-cli", ["get"], '{"error":{"message":"HTTP 403\\nJSON preview"}}')?.area).toBe("access");
   expect(undeclaredDenial("sample-cli", ["get"], "Error: permission denied, please apply")?.area).toBe("access");
+  // The same subcommand on another service or file is the same problem: one notice.
+  expect(undeclaredDenial("sample-cli", ["config", "list", "demo.service.one"], "API error: Unauthorized")).toMatchObject({ signature: "access:sample-cli config list", command: "sample-cli config list demo.service.one" });
   expect(undeclaredDenial("sample-cli", ["get"], "timeout after 403 ms; logid 2026120140112")).toBeNull();
   expect(undeclaredDenial("sample-cli", ["get"], "connection reset")).toBeNull();
   // omem's own notice from a nested command lists "没有权限" among the reasons to report: not the command's refusal.
@@ -58,6 +60,10 @@ it("only an error line counts: source and prose that mention one, and the agent'
   expect(read("open /home/me/.cache/x: read-only file system")).toContain("read-only file system");
   expect(read('src/x.ts:12: if (e.code === "EROFS") return;')).toBeNull();
   expect(read("Mounts the Read-only file system before the tests")).toBeNull();
+  // A program that says it goes on without something failed for another reason.
+  expect(read("WARNING: proceeding, even though we could not update PATH: Read-only file system (os error 30)\nlogin timed out")).toBeNull();
+  expect(read("Warning: failed to open login log file /home/me/x.log: Read-only file system (os error 30)")).toBeNull();
+  expect(read("WARNING: proceeding: Read-only file system\nError: open /home/me/x: Read-only file system")).toBe("Error: open /home/me/x: Read-only file system");
   expect(sandboxTrouble("r1", "status", { text: "Agent 报告 npm 被沙箱挡住：npm error code EROFS", commandTrouble: { program: "npm" } })).toBeNull();
 });
 

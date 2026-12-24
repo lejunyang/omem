@@ -19,7 +19,7 @@ import { truncate } from "../../../core/util.ts";
  */
 export type TroubleArea = "sandbox" | "sandbox-minimal" | "sandbox-check" | "backend-sandbox" | "access" | "login" | "denied" | "missing-tool";
 /** `step`: the failed command as the agent ran it, whole, to see whether it worked later in the run. */
-export type Trouble = { area: TroubleArea; signature: string; line: string; command?: string; step?: string };
+export type Trouble = { area: TroubleArea; signature: string; line: string; command?: string; step?: string; /** Said to the owner instead of the area's usual advice. */ hint?: string };
 
 /** Runs whose commands omem itself put in a sandbox (runner.ts), until their tool token is revoked. */
 const boxed = new Set<string>();
@@ -28,6 +28,9 @@ export function unmarkSandboxedRun(runId: string) { boxed.delete(runId); }
 
 /** An error line itself (a path, then the reason; a code the program names), not prose or source that mentions one. */
 const SANDBOX_LINE = /\bbwrap: (?!['"`{(])\S.*|(?:: |\] )read-only file system(?=$|[:.,'"\s(])|\bEROFS: read-only|\bcode['"]?:? ?['"]?EROFS\b|这台机器不能按账号启动 Agent|数据只读视图不可用/i;
+/** A program saying it goes on without something ("WARNING: proceeding, even though …: Read-only file system") is not why the command failed. */
+const WARNING_LINE = /^(?:\x1b\[[\d;]*m)*\[?(?:warn(?:ing)?|警告)\b/i;
+const sandboxLine = (text: string) => text.split("\n").map(l => l.trim()).find(l => SANDBOX_LINE.test(l) && !WARNING_LINE.test(l));
 const DENIAL = /\b(?:HTTP|status(?:_code)?|errno|code)\W{0,3}(?:401|403)\b|unauthori[sz]ed|forbidden|permission denied|no permission|access denied|not authori[sz]ed|没有权限|无权限|权限不足|无访问权限/i;
 
 /** A login that ran out reads as "unauthorized" too: that is the login's trouble, not a permission nobody declared. */
@@ -36,7 +39,7 @@ const EXPIRY = /\b(?:jwt|token|session|credential|login)s?\b.{0,60}\bexpir|\bexp
 const OMEM_NOTICE = /\[omem\](?:(?!\\n).)*/g;
 
 /** Output a sandbox printed while starting or running the command: about the box, never about a login. */
-export const sandboxFailure = (text: string) => text.split("\n").some(l => SANDBOX_LINE.test(l.trim()));
+export const sandboxFailure = (text: string) => !!sandboxLine(text);
 
 export { troubleSignature } from "../../base/diagnostics/incident-text.ts";
 
@@ -59,7 +62,7 @@ export function sandboxTrouble(runId: string, type: string, data: unknown): Trou
   if (type === "status" && data && typeof data === "object" && ("sandboxRecovery" in data || "commandTrouble" in data)) return null;
   const got = textOf(type, data);
   if (!got?.text) return null;
-  const found = got.text.split("\n").map(l => l.trim()).find(l => SANDBOX_LINE.test(l));
+  const found = sandboxLine(got.text);
   if (!found) return null;
   // A status that quotes the error after its own words (an AI switch “不可用（后端报错：bwrap: …”) keeps the error.
   const at = found.indexOf("bwrap: ");
@@ -77,7 +80,9 @@ export function undeclaredDenial(commandName: string, words: string[], output: s
   const line = output.split("\n").map(l => l.replace(OMEM_NOTICE, "").trim()).find(l => DENIAL.test(l) && !EXPIRY.test(l));
   if (!line) return null;
   const command = [commandName, ...words].join(" ");
-  return { area: "access", signature: `access:${command}`, line: truncate(line, 300), command };
+  // The subcommand names the problem; the file, service or address it was called with does not make it another one.
+  const kind = [commandName, ...words.filter(w => /^[a-z][a-z0-9_-]*$/i.test(w))].join(" ");
+  return { area: "access", signature: `access:${kind}`, line: truncate(line, 300), command };
 }
 
 const TITLES: Record<TroubleArea, string> = {
@@ -157,7 +162,7 @@ function flush(app: App, p: Pending, now = false) {
   const preflight = trouble.area === "sandbox-minimal" || trouble.area === "sandbox-check";
   const users = [...new Set(visible.map(r => r.userId))].map(u => u ? userName(app, u) : "后台");
   const body = [
-    HINTS[trouble.area],
+    trouble.hint ?? HINTS[trouble.area],
     preflight ? trouble.line : `报错：${trouble.line}`,
     trouble.command ? `命令：${trouble.command}` : "",
     `涉及：${users.join("、")}；最近的运行：${visible.slice(-5).map(r => `#/runs/${r.runId}`).join("  ")}`,
