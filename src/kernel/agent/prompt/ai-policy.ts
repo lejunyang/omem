@@ -72,6 +72,10 @@ function itemProfiles(items: AiGroup["items"], profiles: AgentProfile[]) {
   });
 }
 
+/** The AIs a range (`use`: groups and single AIs) names, as configured, without availability filtering or ordering. */
+export const usedProfiles = (app: Pick<App, "config">, use: string[]): AgentProfile[] =>
+  itemProfiles(use.flatMap(ref => ref.startsWith("ai:") ? [parseAI(ref.slice(3))] : groupItems(app, ref)), allProfiles(app.config)).map(x => x.p);
+
 /** All configured members, without availability filtering or ordering. */
 export function groupProfiles(app: Pick<App, "config">, id: string): AgentProfile[] {
   return itemProfiles(groupItems(app, id), allProfiles(app.config)).map(x => x.p);
@@ -236,9 +240,11 @@ export async function waitForPolicy(app: App, scope: PolicyScope, runId: string 
   const saved = getRun(app, runId).output.aiPolicyWaitUntil;
   const deadline = typeof saved === "number" ? saved : Date.now() + app.config.agents.queueTimeoutMinutes * 60_000;
   if (Date.now() >= deadline) {
-    const { notify } = await import("../../asks/notify.ts");
+    const { reportAiTimeout } = await import("./ai-wait-notice.ts");
     const { runBeneficiary } = await import("../../identity/run-subjects.ts");
-    notify(app, { userId: runBeneficiary(app, runId), title: "等待 AI 超时", body: text, runId });
+    // Not being able to say so must not hide why the run failed.
+    try { reportAiTimeout(app, scope, runId, runBeneficiary(app, runId)); }
+    catch (e) { console.warn(`[omem] 等不到 AI 的提醒没有发出：${(e as Error).message}`); }
     throw new Error("等待 AI 超时：" + text);
   }
   if (saved === undefined) {
