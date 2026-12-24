@@ -1,7 +1,7 @@
 import type { App } from "../../../core/app.ts";
 import type { PreparedRun } from "../run/runner.ts";
 import { addRunEvent } from "../run/runs.ts";
-import { citedHits, passiveBlock, passiveRecall } from "../../../context/memory/passive.ts";
+import { citedHits, noteRecallGate, passiveBlock, passiveRecall } from "../../../context/memory/passive.ts";
 import { skillBlock, suggestSkills } from "../../../context/skills/skill-suggest.ts";
 import { recordRecalls } from "../../../context/memory/recall-stats.ts";
 
@@ -34,7 +34,7 @@ export async function passiveForTurn(app: App, runId: string, threadId: string, 
   const seen = (continuing && passiveSeen.get(threadId)) || new Set<string>(prep.lessonIds);
   passiveSeen.set(threadId, seen);
   try {
-    const hits = await passiveRecall(app, { text, sourceSpaces: [prep.recall.sourceSpace], spaces: prep.recall.spaces, userId: prep.recall.userId, spec: prep.recall.own, exclude: seen });
+    const hits = await passiveRecall(app, { text, sourceSpaces: [prep.recall.sourceSpace], spaces: prep.recall.spaces, userId: prep.recall.userId, spec: prep.recall.own, exclude: seen, trace: (t) => noteRecallGate(app, runId, "turn", t) });
     for (const h of hits) seen.add(h.memory.id);
     recordRecalls(app, hits.map((h) => h.memory.id), { runId, profile: prep.profile.id, spec: prep.recall.agent ?? undefined, via: "passive" });
     return hits;
