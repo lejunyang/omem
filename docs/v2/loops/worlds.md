@@ -43,27 +43,43 @@
 <evals>/worlds/<id>/manifest.json       名字、范围、时刻、身份、库的版本、omem 提交、各表行数和字数
 <evals>/worlds/<id>/rows/<表>.jsonl.zst  一行一条，长文字的列换成 {"$blob": 哈希}
 <evals>/worlds/<id>/library.jsonl.zst   知识库目录里的文件：路径和正文哈希
-<evals>/cache/<id>-<库版本>/             拼好的数据目录，随时能删
+<evals>/cache/<id>-<库版本>/             拼好的数据目录，随时能删；去掉一部分内容的另有一份，名字后面带 -no_pages 这样的尾巴
 ```
 
 `<evals>` 默认是 `<数据目录>/evals`，命令行可以另指。
 
 - **存成行，不存 SQLite 文件**：迁移并过基线，太旧的库会被拒绝打开。存成行，哪一版代码都能自己建库再灌进去；多出来的列丢掉，缺的列用默认值。
-- **范围**：目标空间加它的相关空间。可以再切一块：只要某几个知识库目录、某几个群和它们引到的材料。
-- **不进**：密钥、登录、会话令牌、设置里的凭据；切片、全文索引和向量，它们在重建时生成。
-- **来源**：运行中的 omem，或者一份备份的数据目录（只读打开，库的版本可以比代码旧）。
+- **范围**：目标空间加它的相关空间（所属的业务空间、下面的仓库、有关联的），工作副本不算。目标空间的页面、记忆和提名引到别处的材料时，单独带上那一份材料。
+- **切一块**：只要某几个知识库目录、某几个群、某几份材料，加上它们引到和链到的。页面、提名引的材料都在这一块里才带；记忆没写来源的也带，版本链整条带。
+- **身份**：别的成员的个人空间、“仅私下”、限定了谁能看而他不在里面的，都不进。运行记录只带他自己的，和读取范围没超出这份冻结库的。
+- **不进**：密钥、登录、会话令牌、设置里的凭据。设置、空间设置、本人的账号设置都按允许的清单取（`settings.ts`、`tables.ts`），新加的设置不写进清单就不会带。以 `.` 开头的文件、超过 1 MB 的技能附件也不带。
+- **来源**：运行中的 omem，或者一份备份的数据目录。只读打开，整个导出在一个读事务里；库的版本可以比代码旧，缺的表记在清单的 `absent` 里。只支持 SQLite。
+- **哪些表**：`tables.ts` 一张表一行，写着按什么取、留下哪些列、属于哪一部分。规划、写作、整理、检索和记忆带入新读了一张表时，在这里加一行。
 
 接口（`src/loops/improve/worlds/`）：
 
 ```ts
+type WorldScope = { name: string; spaces: string[]; user: string; nodes?: string[]; chats?: string[]; sources?: string[] }
+type RestoreOptions = { without?: ("pages" | "conversations" | "memories")[] }
 freezeWorld(from: { home: string }, evals: string, scope: WorldScope): Promise<Manifest>   // freeze.ts
 restoreWorld(evals: string, id: string, into: string, opts?: RestoreOptions): Promise<void> // restore.ts，into 是一个新的数据目录
-listWorlds(evals: string): Manifest[]; readRows(evals, id, table); worldText(evals, hash)
+listWorlds(evals: string): Manifest[]; readRows(evals, id, table); worldText(evals, hash)   // store.ts
 ```
 
-`RestoreOptions.without` 去掉一部分内容再灌：`pages`（页面、栏目、提名、未决问题、指正，给从 0 到 1 用）、`conversations`（对话记录和工作文件，它们常带旧页面的内容）、`memories`。
+`RestoreOptions.without` 去掉一部分内容再灌：`pages`（页面、栏目、提名、线索、未决问题、指正、提纲提议，给从 0 到 1 用）、`conversations`（对话记录、工作文件、运行记录，它们常带旧页面的内容）、`memories`。
 
-**怎么知道冻全了**：冻结当天，同一批词在原库和重建出来的库里前 10 名一致；重建一次真实写作的任务文字，和当时留下的提示词逐字比（去掉编号和时间）。
+**重建**在一个子进程里做：打开一个数据目录会改掉进程里的模块开关和密钥目录，不能在已经开着库的进程里做。行灌进去以后重新生成切片、全文索引、符号和调用关系、页面索引、文档链接，再把页面的写作时间和引用当时的哈希改回原来的。拼好的目录里：
+
+- `config.json` 关着飞书、Telegram、OneBot，定时全部关掉，`node`、`backups` 是空的。
+- **向量和重排也关着**：打开它们可能把正文发给外部服务，或者在本机算几个小时。要用时由调用方在自己的副本里打开再算，来源用的是哪个模型留在设置里。
+- `world.json` 写着是哪一份、当时的时刻、按谁的身份、去掉了什么、缺了哪些正文。
+- 知识库目录有一次提交，时间是冻结的时刻，之后的改动用 Git 就能看出来。
+
+**彻底删除**会管到数据目录里的 `evals/`（`src/context/erasure/worlds.ts`）：正文按哈希逐份找，行逐段找，找到就去掉，拼好的副本整个清掉等下次重建；撤回时放回来。缺了正文的材料，重建时当作没有。用 `--evals` 放到别处的冻结库它不知道在哪，要自己删。
+
+**怎么知道冻全了**：同一批词在原库和重建出来的库里命中的段落和页面完全一样。前 10 名的次序会有出入：全文检索的词频和平均长度是按整个库算的，只剩几个空间时不一样，所以比较只在同一份冻结库里做。再重建一次真实写作的任务文字，和当时留下的提示词逐字比（去掉编号和时间）。
+
+命令行是 `omem eval world freeze | list | show | restore | rm`。
 
 ## 5. 独立进程
 

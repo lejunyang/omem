@@ -4,10 +4,12 @@ import { waitForRun } from "../../kernel/agent/run/runs.ts";
 import type { App } from "../../core/app.ts";
 import { boot } from "../../main.ts";
 import type { CliRuntime } from "./runtime.ts";
+import { worldCommands } from "./worlds.ts";
 import { moduleEnabled } from "../../kernel/modules/switch.ts";
 import { aiLine } from "../../kernel/agent/ai/model-names.ts";
 
-export function evaluationCommands(program: Command, { home, open: openLibrary, runningServer }: CliRuntime) {
+export function evaluationCommands(program: Command, runtime: CliRuntime) {
+  const { home, open: openLibrary, runningServer } = runtime;
   // The improve module's commands (src/loops/improve/module.ts): refused while it is off, as cli-main.ts does for a module's own.
   const open = () => {
     const app = openLibrary();
@@ -251,4 +253,5 @@ export function evaluationCommands(program: Command, { home, open: openLibrary, 
       const r = (await import("../../loops/improve/evals/cases.ts")).collectNightly(open());
       console.log(`收了 ${r.added.length} 题${r.added.length ? `：${r.added.join(" ")}` : ""}${r.retired ? `，淘汰 ${r.retired} 道最早的` : ""}${r.swept ? `，清掉 ${r.swept} 份过期的工具录像` : ""}`);
     });
+  worldCommands(evals, runtime);
 }
