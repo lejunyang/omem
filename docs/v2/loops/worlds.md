@@ -70,15 +70,66 @@ listWorlds(evals: string): Manifest[]; readRows(evals, id, table); worldText(eva
 模块开关和密钥目录是进程级的，一个进程开不了两个库。每次回放拷一份拼好的数据目录，起一个子进程，跑完收走产物、删掉副本。
 
 ```ts
-runInWorld(job: { home: string; at: string; name: JobName; params: unknown; out: string; config?: Partial<Config>; timeoutMs: number }): Promise<JobResult> // host.ts
+runInWorld<N extends JobName>(job: {
+  home: string;                   // 没人开着的数据目录，只读
+  at: string;                     // 时钟从这一刻往前走
+  name: N; params: JobParams<N>;
+  out: string;                    // 空目录或新目录
+  config?: Settings;              // 按 config.json 的写法；写了哪一段，就整段替换冻结库里的
+  keys?: Record<string, string>;  // 按供应商 id 给的密钥，只写进副本
+  timeoutMs: number;
+}): Promise<{ status: "done" | "failed" | "timeout" | "crashed"; output?: JobOutput<N>; error?: string; log?: string; ms: number }> // host.ts
 ```
 
-- **子进程**（`child.ts`）先把时钟平移到 `at`，再 `boot(home, { background: false })`，按名字找到 `jobs/<名字>.ts` 跑，结果写进 `out/result.json`。
-- **时钟**：替换 `Date`，从 `at` 起照常往前走。SQL 里用数据库自己的“现在”的地方改成传参。
-- **关掉的**：飞书、Telegram、OneBot 模块，定时，自动更新，外部搜索。
-- **模型登录**：只换数据目录，不换用户目录，后端用这台机器现有的登录。要用数据目录里存的密钥时，由宿主另外传进去，不写进冻结库。
-- **等人点头的**（提纲提议、样张）自动同意，原始提议先存进产物。
-- **产物**：运行记录和事件、提示词原文、提纲和计划、每一稿页面、核对意见、记忆的增改、检索的词和结果、用时和用量。
+- **子进程**（`child.ts`）先平移时钟再加载 omem，然后 `boot(home, { background: false })`，按名字跑 `jobs/<名字>.ts`，每个任务都从服务自己用的正式入口发起。
+- **时钟**：替换 `Date`，从 `at` 起照常往前走，计时器不变。SQL 里用数据库自己的“现在”的地方改成传参，提交日期用环境变量给。后端自己的进程不在内：它自带的提示词里写的仍是今天。
+- **模型登录**：只换数据目录，不换用户目录，后端用这台机器现有的登录。
+- **结束**：到时间先停掉还在跑的运行、收好产物，再过一分钟没停下就整个结束掉。无论怎么结束，子进程起的 Agent 都一起结束；没跑完时结果里带原因和日志末尾。
+
+### 关掉的
+
+全部改在副本和它的配置里，生产代码没有为回放加的判断。
+
+| 会自己动的 | 怎么关 |
+| --- | --- |
+| 飞书、Telegram、OneBot | `modules.disabled` |
+| 外部搜索 | `web.search.providers` 清空。后端自带的网页搜索关不掉，换用不带它的后端 |
+| 定时、自动更新、节假日、额度和多设备 | `background: false` 时本来就不起 |
+| 冻结时排着的和在跑的运行，启动时会接着跑 | 副本里先标成取消 |
+| 冻结时留着待清理的后端会话，那是真的会话 | 副本里先删掉这些记录 |
+| 规则会应答任务引出的事件 | 副本里全部停用 |
+| 待判断归属的材料，启动时会起“归档”运行 | 启动前摘下标记，启动后放回 |
+| 插件的代码、服务和登录 | `plugins/` 不拷 |
+| 重启时留住 Agent 等着接回 | `agents.restartHold` 关掉 |
+
+启动后还是有运行排上时，在日志里写明是哪几种，停掉再开始。
+
+### 任务
+
+| 名字 | 做什么 | 结果 |
+| --- | --- | --- |
+| `wiki-plan` | 规划到页面计划为止。空白空间先起草提纲，记下原始提议就自动采纳，再按它规划；样张属于写作，不在这里写 | `outline`、`plan`、没写的主题和理由 |
+| `wiki-write` | 按给定的计划写指定几页，走完考页面、核对和发布 | 每页的状态、是否发布、核对结论；`check.status` 为 `open` 是带着意见发布的 |
+| `wiki-check` | 只核对：给一批页面，可以换掉正文，不改写 | 每页的结论、发现、考页面的结果 |
+| `ingest` | 把给定材料当作新到的整理一次 | 运行；提名和写入在产物里 |
+| `task-text` | 重建一次运行的第一段任务文字，不问模型 | `system`、`message` |
+
+`mutate.ts` 给 `wiki-check` 出题：`mutatePage(body, kind, seed, names?)` 把好页面改错一处（数字、步骤顺序、引用行号、把“不能”改成“能”、换掉一个名字），同样的种子改同一处，没有可改的返回 `null`；`scoreChecks` 数抓到、没抓到和好页面的误报。抓到的意思是有一条发现引的就是改过的那句，别处的发现不算。
+
+`task-diff.ts` 的 `taskDifferences(app, runId, { home, out, timeoutMs })` 是第 4 节说的逐字比：取那次运行的开始时间和参数在 `home` 里重建一次，和提示词记录逐段比，返回对不上的段落，一段不差时是空的。
+
+### 产物
+
+`out/` 下是 `result.json`、`log.txt`、`job.json` 和 `products/`：
+
+| 文件 | 内容 |
+| --- | --- |
+| `timeline.json` | 按时间排好的每一步：哪个角色、做了什么、涉及哪些材料和页面、全文在哪个文件、这一轮用了多少 |
+| `runs.json`、`events.jsonl` | 运行和它每一步的结果，全部事件 |
+| `calls.jsonl` | 每次工具调用的完整参数；检索和读取的结果只留开头 |
+| `prompts/`、`drafts/` | 提示词原文；每一稿页面，被工具退回的也在 |
+| `pages/`、`memories.json`、`nominations.json` | 最后的页面，新增和改过的记忆，提名 |
+| `usage.json` | 按角色加起来的轮数和用量；后端没有上报时是 0 |
 
 ## 6. 检索怎么量
 
