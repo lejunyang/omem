@@ -29,6 +29,7 @@ import { flushRunText, addRunEvent, forgetRunSequence } from "../runs/events.ts"
 import { keyWaitReason } from "../runs/key-wait.ts";
 import { withDefaultChannels } from "../../channels/points.ts";
 import { withOutputs } from "../answer/check/running.ts";
+import { settleCarried } from "../../base/diagnostics/injection-uses.ts";
 
 export { registerHandler, type RunContext, type RunHandler } from "../../runs/handlers.ts";
 export type { RunKind } from "./run-kinds.ts";
@@ -555,6 +556,7 @@ function kick(app: App) {
         const status = controller.signal.aborted ? "cancelled" : "done";
         // A quiet background inspection (nothing new, stay_quiet) stays out of the run list; so does a
         // conversation turn that a wake-up or a watched group's batch started and that had nothing to say.
+        if (status === "done") settleCarried(app, r.id);
         const quiet = status === "done" && out && (out as { quiet?: boolean }).quiet === true && (!INTERACTIVE.has(r.kind) || r.input.wake === true || !!r.input.mention || r.kind === "ask") ? 1 : 0;
         run(app.db, "update runs set status=?, quiet=?, finished_at=? where id=?", status, quiet, now(), r.id);
         if (status === "done" && one(app.db, "select 1 from runs where id = ? and json_extract(output, '$.stayQuietState') = 'unresolved'", r.id)) {
@@ -582,7 +584,7 @@ function kick(app: App) {
           run(app.db, `update runs set status='queued',input=coalesce(?,input),not_before=case
             when ? and json_extract(input, '$.aiLoginWait.ready') = 1 then null else ? end where id=?`,
             wait ? JSON.stringify(wait.input) : null, Number(error instanceof ResumeAfterAiLogin), wait?.ready() ? now() : error.at, r.id);
-          if (wait || r.kind === "wake" || error instanceof ResumeAfterSendBudget) app.emit({ type: "run", runId: r.id, status: "queued" });
+          if (wait || r.kind === "wake" || r.kind === "ingest" || error instanceof ResumeAfterSendBudget) app.emit({ type: "run", runId: r.id, status: "queued" });
           return;
         }
         const failure = controller.signal.reason;

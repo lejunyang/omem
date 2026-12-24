@@ -104,6 +104,8 @@ export async function decideSceneMany<T extends Record<string, SceneQuestion>>(a
   return results as SceneAnswers<T>;
 }
 
+/** 按会话加题的方案要从记录里找回当时是哪个会话。 */
+const planWithSources = new Set(["heartbeat-precheck", "ingest-kind"]);
 type TierVote = { group: string; tier: number | null; shadow: boolean; adopted: boolean; task: string; name: string; stop?: string; threshold: number; at: string; taken?: string };
 
 export function recordDecision(app: App, scene: DecisionScene | undefined, question: DecisionQuestion, material: string, r: DecisionResult,
@@ -115,7 +117,7 @@ export function recordDecision(app: App, scene: DecisionScene | undefined, quest
     run(app.db, `insert into decisions(id,at,scene,"by",question,material,probabilities,choice,taken,threshold,ref,sources,route,
       group_id,tier,shadow,adopted,task,stop_choice) values(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
     id, vote?.at ?? now(), scene ?? vote!.name, r.by, JSON.stringify(question), material, JSON.stringify(r.probabilities), r.choice,
-    taken, threshold, ref ?? null, JSON.stringify(scene === "heartbeat" || vote?.task === "heartbeat-precheck" ? [...new Set(sources ?? [])] : []), routing ? JSON.stringify(routing.route) : null,
+    taken, threshold, ref ?? null, JSON.stringify(scene === "heartbeat" || (vote && planWithSources.has(vote.task)) ? [...new Set(sources ?? [])] : []), routing ? JSON.stringify(routing.route) : null,
     vote?.group ?? null, vote?.tier ?? null, Number(vote?.shadow ?? false), Number(vote?.adopted ?? true), vote?.task ?? null, vote?.stop ?? null);
   } else if (routing) {
     run(app.db, "update decisions set taken=?,route=? where id=?", taken, JSON.stringify(routing.route), id);
@@ -295,7 +297,7 @@ export function decisionReport(app: App, { days = 30 } = {}): DecisionReport {
       return { threshold, ...counts };
     });
     const suggested = thresholds.find((t) => base.labelledRiskyChoices >= 20 && t.labelled > 0 && t.misses / t.labelled <= 0.05)?.threshold ?? null;
-    const labelsEnabled = scene === "heartbeat" || scene === "triage";
+    const labelsEnabled = scene === "heartbeat" || scene === "triage" || scene === "ingest-kind";
     return { scene, ...s, threshold: sceneThreshold(app, scene), ...base, labelled: base.needed + base.unneeded + base.unclear, labelsEnabled, thresholds, suggested: labelsEnabled ? suggested : null,
       suggestion: !labelsEnabled ? "这个场景只记录，不标注结果" : base.labelledRiskyChoices < 20 ? enough : suggested === null ? "已知漏看仍超过 5%，先按现在的门槛" : `可考虑门槛 ${suggested}，只供参考，不会自动修改` };
   });

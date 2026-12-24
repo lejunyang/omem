@@ -395,13 +395,43 @@ export function handlingText(app: App, event: string, limit = 6, except: Handler
   return list.map((h) => `${h.label}${DECISION[h.decision] ?? h.decision}${h.changeId ? `（变化 ${h.changeId}）` : ""}${h.decision === "yielded" && h.by ? `，因为${h.by}已经在处理` : ""}${h.reason ? `：${h.reason}` : ""}`).join("；");
 }
 
+/** 聊天材料里这几行各是哪条消息，按行号排。 */
+const messageLines = (app: App, sourceId: string, from: number, to: number, limit: number) =>
+  all<{ line: number; message_id: string }>(app.db, `select line, message_id from lark_message_lines where source_id = ? and line between ? and ?
+    union select line, message_id from lark_messages where source_id = ? and line between ? and ? order by line limit ?`, sourceId, from, to, sourceId, from, to, limit);
+
+/** 从不打扰本人到要本人定。深查另记自己的结论，交出去的那一步不算。 */
+const CONCLUDED = { quiet: "不用管", notify: "已提醒本人", answered: "已回复", owner: "等本人定" };
+/**
+ * 规则、关注、持续跟进和有人找你已经给过结论的行，写成“L12–L15 不用管；L18 已提醒本人”，没有就是空的。
+ * 只取替这个人运行时下的结论，一条消息有几个时取最要紧的。`only` 是这个副本要读的行。
+ */
+export function verdictsOfLines(app: App, sourceId: string, from: number, to: number, userId: string, only?: number[]): string {
+  const lines = messageLines(app, sourceId, from, to, 400).filter(l => !only || only.includes(l.line));
+  const order = Object.keys(CONCLUDED), best = new Map<string, number>();
+  for (const r of all<{ message_id: string; verdict: string }>(app.db, `select h.message_id, h.verdict from handled_messages h join runs r on r.id = h.run_id
+    where h.verdict is not null and r.user_id = ? and h.message_id in (select message_id from lark_message_lines where source_id = ? and line between ? and ?
+      union select message_id from lark_messages where source_id = ? and line between ? and ?)`, userId, sourceId, from, to, sourceId, from, to)) {
+    const rank = order.indexOf(r.verdict);
+    if (rank > (best.get(r.message_id) ?? -1)) best.set(r.message_id, rank);
+  }
+  const spans: { from: number; to: number; rank: number }[] = [];
+  let open = false;
+  for (const { line, message_id } of lines) {
+    const rank = best.get(message_id), last = spans.at(-1);
+    if (rank === undefined) open = false;
+    else if (open && last!.rank === rank) last!.to = line;
+    else { spans.push({ from: line, to: line, rank }); open = true; }
+  }
+  return spans.map(s => `L${s.from}${s.to > s.from ? `–L${s.to}` : ""} ${Object.values(CONCLUDED)[s.rank]}`).join("；");
+}
+
 /**
  * For read_source on a chat: the lines between `from` and `to` whose message someone handled, each with
  * what became of it (“L12 关注「项目 A」接手了；跟进记成了变化 ic…”). At most `limit` lines; "" when none.
  */
 export function handlingOfLines(app: App, sourceId: string, from: number, to: number, limit = 8): string {
-  const lines = all<{ line: number; message_id: string }>(app.db, `select line, message_id from lark_message_lines where source_id = ? and line between ? and ?
-    union select line, message_id from lark_messages where source_id = ? and line between ? and ? order by line limit 400`, sourceId, from, to, sourceId, from, to);
+  const lines = messageLines(app, sourceId, from, to, 400);
   if (!lines.length) return "";
   const ids = [...new Set(lines.map((l) => l.message_id))];
   const marks = ids.map(() => "?").join(",");

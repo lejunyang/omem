@@ -1,6 +1,6 @@
 import { z } from "zod";
 import {
-  PERSON_ROLES, type Writer as FindingWriter, type Finding, FINDING_KINDS, recordFinding, listFindings,
+  PERSON_ROLES, type Writer as FindingWriter, type Finding, RECORDED_KINDS, recordFinding, listFindings,
   findingChain, currentFinding, requireReadBefore, reviseFinding,
 } from "../../../context/sources/findings.ts";
 import type { ToolContext } from "../../../kernel/tools/context.ts";
@@ -64,11 +64,11 @@ async function wholeChatToItem(ctx: ToolContext, findingId: string, itemId: stri
 export function registerFindingTools() {
   def({
     name: "record_findings",
-    description: "交这批材料的整理结果，一次可交多条。一条 = 一份材料的几行说明了一件事：kind（progress 进展、decision 决定、deadline 改期、blocker 阻塞、result 结果、ask 有人要本人做或答、owner_reply 本人回复或办了、info 背景、definition 数据口径：讲清了某个事件、表、数据集、指标是什么或怎么算，topic 写对象的叫法）、一句话 summary（像事项时间线上的一个节点）、refs 引用、可选 item_id（对上已有事项时；对不上也照样记）、topic（在谈的话题短语，和群画像的话题对得上）、people（相关的人和他在这件事里的角色）。群和话题由宿主从引用的行推出来。带 item_id 且是本人的开着的事项时，宿主把 summary 记到事项时间线（同 propose_item_update，相同的不重复记）。整个群都在谈这件事（为它建的临时群、它的项目群）时再带 whole_chat，宿主把这个群挂进事项材料并开始跟进；公开讨论群、值班群不带，只记这几行。返回每条的 id 和处理结果。",
+    description: "交这批材料的整理结果，一次可交多条。一条 = 一份材料的几行说明了一件事：kind（progress 进展、decision 决定、deadline 改期、blocker 阻塞、result 结果、ask 有人要本人做或答、owner_reply 本人回复或办了、info 背景）、一句话 summary（像事项时间线上的一个节点）、refs 引用、可选 item_id（对上已有事项时；对不上也照样记）、topic（在谈的话题短语，和群画像的话题对得上）、people（相关的人和他在这件事里的角色）。群和话题由宿主从引用的行推出来。带 item_id 且是本人的开着的事项时，宿主把 summary 记到事项时间线（同 propose_item_update，相同的不重复记）。整个群都在谈这件事（为它建的临时群、它的项目群）时再带 whole_chat，宿主把这个群挂进事项材料并开始跟进；公开讨论群、值班群不带，只记这几行。返回每条的 id 和处理结果。",
     write: true,
     schema: z.object({
       findings: z.array(z.object({
-        kind: z.enum(FINDING_KINDS),
+        kind: z.enum(RECORDED_KINDS),
         summary: z.string().trim().min(1).max(300),
         refs: lineRefs,
         item_id: z.string().trim().min(1).optional(),
@@ -125,7 +125,7 @@ export function registerFindingTools() {
     write: true,
     schema: z.object({
       finding_id: z.string(),
-      kind: z.enum(FINDING_KINDS).optional(),
+      kind: z.enum(RECORDED_KINDS).optional(),
       item_id: z.string().trim().min(1).nullable().optional(),
       summary: z.string().trim().min(1).max(300).optional(),
       refs: lineRefs.optional(),

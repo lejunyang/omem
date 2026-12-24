@@ -5851,7 +5851,10 @@ PATH 上 aad 先找到的是 osdk 的 shim（在宿主上能用）时，执行�
 | ig-02a | 项目 A 有一条未写用户的旧队列，另给成员排 41 份材料，开始后追加两份再模拟重启。将成员移出项目后运行剩余批次和对比任务 | 本人的旧队列不变。成员的下一批包含剩下的 1 份和追加的 2 份，对比任务归成员。移出项目后两种任务都在读材料前停止 | `test/context/sources/import/ingest-queue.test.ts` |
 | ig-02b | 将团队空间转给成员，排入 41 份材料。开始后再转回，保留成员的管理权限 | 新材料按成员整理，既有的自动任务不能继续。转回后成员的下一批和对比任务都在调用模型前停止 | `test/context/sources/import/ingest-queue.test.ts` |
 | ig-02c | 合并两批可读范围不同的材料，把其中一份转给别的空间 | 只保留两批都能读的范围。主任务跳过转走的材料，已带原文的对比任务停止 | `test/context/sources/import/ingest-queue.test.ts` |
-| ig-02d | 常规档聊天每 10 分钟追加 3 行，持续 1 小时后停下，再试连续追加 3 小时。另给非聊天材料追加几行，分别让决策模型答“没有”“有”或超时 | 停下 30 分钟后只读一次。持续追加满 180 分钟或积压达 300 行或 30000 字就读。全是自动追加且合计不超过 60 行时，答“没有”只推进已读位置，下次从下一行开始。答“有”或超时照常精读 | `test/context/sources/import/ingest-window.test.ts` |
+| ig-02d | 常规档聊天每 10 分钟追加 3 行，持续 1 小时后停下，再试连续追加 3 小时。另给非聊天材料追加几行，分别让决策模型答“没有”“有”或超时 | 停下 30 分钟后只读一次。持续追加满 180 分钟或积压达 300 行或 30000 字就读。全是自动追加且合计不超过 60 行时，答“没有”只推进已读位置，下次从下一行开始。答“有”照常精读，超时见 ig-02k | `test/context/sources/import/ingest-window.test.ts` |
+| ig-02k | 让决策模型额度用尽、超时，各追加一批常规档和一批“跟”档的新行。等待期间再追加，再手动点读。 | 常规档不起精读，已读位置不动，新行并进同一批，恢复后一起补判。从第一次没判成算起满 24 小时照常读。“跟”档和手动读不等。数据页精读一行写着几批在等、等了多久。 | `test/context/sources/import/ingest-judge.test.ts` |
+| ig-02l | 四道题答有值得看的，第二级分别答闲聊、决定、对上事项、把握不够。 | 闲聊推进已读位置、不起精读，抽查漏看记在 `ingest-kind` 上。类别和事项写进任务，对上事项的用“跟”档的 AI。判不出来照常读，任务里不带提示。 | 同上 |
+| ig-02m | 给汇总档选一个 AI，和“跟”档的材料排在一批。再给一段消息记下“不用管”“已提醒本人”的结论。 | 两档分开读，各用各的 AI，不急的照自己的时间。任务里按行写出已经看过的结论，只取替这个人下的。 | 同上 |
 | ig-02e | 给没有发言的群关联未结事项，再和未参与的通知群一起排队。将另一份聊天固定为常规档，今天已读 6 次，再追加 300 行。 | 前两份等安静 10 分钟一起读。常规档留到实例次日零点，手动整理和带要求的整理仍可发起。运行输入逐份记录档位和理由，材料详情给出当天次数。成员有编辑权限才能固定，不能改本人固定的档位。 | `test/context/sources/import/reading-tier.test.ts`、`test/context/sources/import/ingest-tiers.test.ts`、`test/kernel/identity/permissions.test.ts`、`test/loops/insights/insights-yield.test.ts` |
 | ig-02f | 让常规群精读 3 次，穿插预判跳过。再试第 2 次有结果。降档后分别试发言、被 @ 和关联未结事项。 | 连续 3 次没有结果才按汇总排队，预判跳过不计。发言或被 @ 会清零次数，关联未结事项或关注、精读有结果也会清零。跟档、手动固定和关闭自动降档的会话保持原档。 | `test/context/sources/import/reading-pace.test.ts` |
 | ig-02g | 给聊天设临时档位，再设“提到上线回滚”这个条件。让决策模型回答有、没有或不可用。一天内命中 13 次。 | 临时档位到期自动恢复，手动固定优先。条件命中时立即精读，任务带条件原文，每天另计 12 次。第 13 次、没命中或拿不到结论时按原档位排队。 | `test/context/sources/import/reading-pace.test.ts` |
@@ -5984,10 +5987,11 @@ PATH 上 aad 先找到的是 osdk 的 shim（在宿主上能用）时，执行�
 | ds-08 | `POST /api/distill/backlog {"start":["tasks"]}`，等回扫空闲或回扫跑完一批 | 排出补提名运行，从最新的件开始，不交 `review_reply_outcomes`；下一批接着上一批，每天不超过 6 批 | `test/context/wiki/distill.test.ts` |
 | ds-09 | `POST /api/distill/backlog {"start":["files"]}` 后等一次巡检；再 `POST /api/work-files/records {"action":"undo"}` | 过程记录变成不进检索，再巡检不重复；退回后全部恢复原样 | `test/context/wiki/distill.test.ts` |
 | ds-10 | 打开数据页“知识”一章 | 有“留下了什么”，数字和 `distill_nominations` 对得上 | `test/loops/insights/insights.test.ts` |
-| W8 | 让回答、更正提名、收录、补写和做梦分别写知识页，再手写一页。用两组各 6 页、写成 31 天的记录看“留下了什么” | 回答和更正记 `asked`，后台整理记 `guess`，手写和来由不明的留空。记忆按写入版本归类。本人查看全库时，两组的搜到率分别为 50% 和 0%，打开率为 33.3% 和 0%。只计满 30 天的新页，每组至少 5 页。成员看不到图 | `test/context/wiki/origin.test.ts`、`test/loops/insights/insights-page-producers.test.ts` |
+| W8 | 让回答、更正提名、收录、补写和做梦分别写知识页，再手写一页。用两组各 6 页、写成 31 天的记录看“留下了什么” | 回答和更正记 `asked`，后台整理记 `guess`，手写和来由不明的留空。记忆按写入版本归类。本人查看全库时，两组的搜到率分别为 50% 和 0%，打开率为 33.3% 和 0%。只计满 30 天的新页。成员看不到这张表 | `test/context/wiki/origin.test.ts`、`test/loops/insights/insights-page-producers.test.ts` |
+| W8b | 有人问过的 20 页都有人用，推测来的 20 页没人用，每天算一次；中途让其中一半有人用又没人用；对它选“不要收紧”再改回。另造不满 20 页、不满 30 天和“有人问过”没人用的来源 | 连着 7 天才收紧，连着 7 天才放开，中途翻回去重新数。收紧后它提名的新页面排到最后，一天最多占一半的写作批数，占满后等着；夜里补写减半且至少 3 分。更正的、本人让写的、改已有页面的和手动补写不变。选“不要收紧”立刻放开。数据不够的写差几页、几天，“有人问过”的不收紧。变化记录各有一条，不发消息 | `test/context/wiki/distill/page-sources.test.ts` |
 | ds-11 | 主助手回答时用 `nominate_distill` 提名：不带 `detail`；`target` 指向不存在的文件或页面；已有条目的对象不填 `target`；正确地指向条目 | 前三次被拒，第三次给出已有条目的 `src:`；最后一条来源是 `run`，带 `target`、草稿和这次运行 | `test/context/wiki/distill.test.ts` |
 | ds-12 | 另一次运行提名同一份条目；同一次运行提第 6 条 | 前者并进原来那条（草稿里有“另一次提名”，依据合并）；后者被拒 | `test/context/wiki/distill.test.ts` |
-| ds-13 | 有改动前的查数记录和一条整理读到的定义，开始存量“以前的查数记录”后等巡检 | 宿主以前逐条做的待写数据提名不见了，记录和定义变成线索，排出一个“核查口径线索”运行；它提名的带 `leads`，其余用 `settle_leads` 交，两次没结论的放下 | `test/context/wiki/distill.test.ts` |
+| ds-13 | 有改动前的查数记录和一条以前排进来的数据定义，开始存量“以前的查数记录”后等巡检 | 宿主以前逐条做的待写数据提名不见了，记录变成线索，新的 `definition` 整理结果不再排进来，排出一个“核查口径线索”运行；它提名的带 `leads`，其余用 `settle_leads` 交，两次没结论的放下 | `test/context/wiki/distill.test.ts` |
 | ds-14 | 数据口径批次交给写作 | 任务里有“提名的一方写的草稿”和“你复核”，写作角色不用从头调查 | `test/context/wiki/distill.test.ts` |
 | ds-15 | 上线后第一次巡检 | 每份已有的工作文件一条 `file` 线索，同时排出 3 个“核查工作文件”运行；之后新写的工作文件不再排 | `test/context/wiki/distill.test.ts` |
 | ds-16 | 核查一份计划：提名改它自己，再提名补一份口径条目；其余交 nothing；另两个运行失败 | 两条提名都带这份的线索；失败运行的线索回到队列，`tries` 不变、`failures` 加一，失败 5 次标“核查运行失败了 5 次” | `test/context/wiki/distill.test.ts` |
@@ -6107,7 +6111,8 @@ PATH 上 aad 先找到的是 osdk 的 shim（在宿主上能用）时，执行�
 | sl-03 | 回答引用页面、材料和记忆后结束运行 | 本轮各条记录回填 `cited`，结束清掉内存；以后读取不再归到旧轮 | `test/context/search/search-log.test.ts` |
 | sl-04 | 让记录插入失败；清理超过30天的记录 | 检索结果不变，只警告；每批最多2000条，首次命中保留，两张表不参与设备合并 | `test/context/search/search-log.test.ts`、`test/kernel/peers/pull-complete.test.ts` |
 | sl-05 | 查询页面、有效记忆和口径的合成数据 | 三类漏斗按不同对象去重；旧知识从没命中的数量与最多50条清单一致 | `test/loops/insights/search-log-insights.test.ts` |
-| W1 | 在实例当地同一天发起两次对话。另造两天的注入记录，只查其中一天 | 同一天、同一注入和槽只存一行。字数等于渲染结果的 UTF-16 长度之和，缺条数的块单独计数。本人查看全库时，“知识用上了没有”里“提示里自动带上的知识”两张图只汇总所选日期，同一注入跨槽合计，按字数降序排列。快照排除计数，覆盖后保留本机原值 | `test/kernel/agent/injection-renders.test.ts`、`test/kernel/agent/injection-observability.test.ts`、`test/loops/insights/insights-sections.test.ts`、`test/kernel/peers/pull-complete.test.ts` |
+| W1 | 在实例当地同一天发起两次对话。另造两天的注入记录，只查其中一天 | 同一天、同一注入和槽只存一行。字数等于渲染结果的 UTF-16 长度之和，缺条数的块单独计数。本人查看全库时，“知识用上了没有”里“提示里自动带上的，后来用上没有”一张表只汇总所选日期，同一注入跨槽合计，按字数降序排列。快照排除计数，覆盖后保留本机原值 | `test/kernel/agent/injection-renders.test.ts`、`test/kernel/agent/injection-observability.test.ts`、`test/loops/insights/insights-sections.test.ts`、`test/kernel/peers/pull-complete.test.ts` |
+| W1b | 一次运行带上记忆、技能目录和一份经验文件，打开文件、调用一个技能、在回答里引用一条记忆；另一次运行带同一条记忆不引用；第三次运行失败。再让回扫对带了近况的回答说用上、没用上和不说 | 跑完后按种类计入带了几条、用上几条，没跑完和失败的不计入，另一次运行的记录不变。近况说了才计入，没说的在数据页写“还没记”。重答、影子运行和怎么写回答的说明不记。满 30 天按天合并后合计不变 | `test/kernel/agent/injection-uses.test.ts`、`test/loops/improve/outcome-review.test.ts`、`test/loops/insights/insights-sections.test.ts` |
 | W4 | 回扫一段带了记忆、检索后打开过页面的回答。在 `helped` 里混入清单外的条目，再交一次。同一时段分别以本人和成员身份查看“知识用上了没有” | 每个回答最多列 12 条记忆和 8 页，超出写明余数。工具提示并忽略清单外的条目，重复提交只计一次。有标记时，记忆按来路并列引用和标记次数，成员只看可见运行。本人按日期可看标过的页面数和每页次数 | `test/loops/improve/outcome-review.test.ts`、`test/loops/insights/insights-sections.test.ts` |
 | W13 | 两篇同样相关的 Wiki 知识页，近 30 天分别被搜到 9 次和 10 次。加入 31 天前的记录，再试精确查标题或别名、打开一次、引用一次。查看抽检名单和数据页 | 只把满 10 次且没人打开或引用的知识页往后排，精确匹配照旧。打开或引用一次就恢复。抽检与拆出的新页同档，名额照旧。本人能看页数和每页次数，零页时隐藏 | `test/context/search/search-log.test.ts`、`test/context/sources/quality-audit.test.ts`、`test/loops/insights/search-log-insights.test.ts` |
 | W11 | 最近 90 天自动带上同一条记忆 20 次，再用 `recall` 搜到并引用或标为帮上忙。对照 19 次、91 天前和已帮上忙的记忆 | 从没用上的那条第 21 次由后面的候选补位，搜到并用上后恢复。被动召回和任务挑选合计次数。本人查看全库时能点开明细看每条的次数，条数为零时隐藏 | `test/context/memory/passive-recall.test.ts`、`test/context/memory/memory-recall-scope.test.ts`、`test/loops/insights/insights-sections.test.ts` |

@@ -1,5 +1,5 @@
 {
-  "sqliteVersion": 320,
+  "sqliteVersion": 321,
   "objects": [
     {
       "name": "chunks_fts",
@@ -1051,7 +1051,7 @@
       "references": [
         {
           "file": "src/kernel/asks/decision-log.ts",
-          "line": 216,
+          "line": 218,
           "static": true
         }
       ]
@@ -1240,6 +1240,11 @@
     },
     {
       "table": "injection_renders",
+      "column": "rowid",
+      "references": []
+    },
+    {
+      "table": "injection_uses",
       "column": "rowid",
       "references": []
     },
@@ -2081,13 +2086,13 @@
           "static": true
         },
         {
-          "file": "src/context/sources/jobs/ingest.ts",
-          "line": 297,
+          "file": "src/context/sources/jobs/ingest-queue.ts",
+          "line": 72,
           "static": true
         },
         {
           "file": "src/kernel/agent/run/runs.ts",
-          "line": 436,
+          "line": 437,
           "static": false
         },
         {
@@ -2132,7 +2137,7 @@
         },
         {
           "file": "src/loops/improve/outcome-review.ts",
-          "line": 193,
+          "line": 195,
           "static": true
         },
         {
@@ -2173,7 +2178,7 @@
       "references": [
         {
           "file": "src/kernel/agent/run/runs.ts",
-          "line": 316,
+          "line": 317,
           "static": true
         }
       ]
@@ -2553,7 +2558,7 @@
     },
     {
       "file": "src/kernel/agent/run/runs.ts",
-      "line": 436,
+      "line": 437,
       "sql": "select * from runs q where q.status = 'queued' and json_extract(q.input,'$.boardDevice.mode') is not 'remote' and (q.not_before is null or q.not_before <= ?)\n       and (q.kind != 'wake' or json_extract(q.input, '$.onRunEnd.runId') is null\n         or json_extract(q.input, '$.onRunEnd.expiresAt') <= ?\n         or exists (select 1 from runs target where target.id = json_extract(q.input, '$.onRunEnd.runId') and target.status in ('done','failed','cancelled')))\n       and ${…}\n       and (${…})\n       and (not ${…} or q.user_id is null or q.user_id not in (select value from json_each(?)))\n       and ${…}\n       and (q.lane is null or not exists (select 1 from runs r where r.lane = q.lane and r.status = 'running'))\n       and (q.lane is null or not exists (select 1 from runs r where r.lane = q.lane and r.status = 'queued'\n         and (r.created_at < q.created_at or (r.created_at = q.created_at and r.rowid < q.rowid))))\n     order by ${…}, q.created_at limit 100"
     },
     {

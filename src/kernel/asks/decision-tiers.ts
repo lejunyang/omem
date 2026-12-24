@@ -41,7 +41,7 @@ export async function decideByTier(app: App, material: string | Record<string, u
   });
   const results: Answers = Object.create(null);
   const shadows: Promise<unknown>[] = [];
-  let cooling: DecisionCooling | undefined;
+  let cooling: DecisionCooling | undefined, failed: PromiseRejectedResult | undefined;
   for (const [index, name] of route.entries()) {
     if (opts.signal?.aborted) break;
     const timeout = deadline - Date.now();
@@ -82,6 +82,7 @@ export async function decideByTier(app: App, material: string | Record<string, u
       // 末级把握不足时，由场景或判断方案按自己的门槛处理。
       if (stop || (index === route.length - 1 && (q.scene || opts.planVotes || answer.choice !== q.stop))) results[q.name] = answer;
     }
+    if (replies.every(r => r.status === "rejected" || !r.value)) failed = replies.find(r => r.status === "rejected");
     // 方案已经判完时，不为顺带问的处理选项单独再发请求。
     if (timedOut || replies.every(r => r.status === "rejected" || !r.value) || batch.every(q => results[q.name] || opts.alsoAsk?.has(q.name))) break;
   }
@@ -93,6 +94,8 @@ export async function decideByTier(app: App, material: string | Record<string, u
   if (opts.planVotes) {
     for (const q of batch) for (const vote of q.votes) opts.planVotes.push({ name: q.name, ...vote });
     if (cooling && opts.scenes && (!opts.main || !complete)) throw cooling;
+    // 没有场景的方案自己定模型都答不上时怎么办，要知道原因。
+    if (!opts.scenes && !complete && (cooling || failed)) throw cooling ?? failed!.reason;
     return complete ? results : null;
   }
   const snapshot = capMaterial(material), at = now();

@@ -17,6 +17,7 @@ export const DECISION_SCENES = {
   "wiki-exam": { label: "考 Wiki 页面", risky: "no", cautious: "yes", default: 0.8, help: "有这么大把握页面答不出一个问题，才让写作者改一次。" },
   "flow-blocker": { label: "流程卡点复核", risky: "yes", cautious: "no", default: 0.7, help: "有这么大把握新情况可能改变卡点，才排一次专门的对账。" },
   "output-check": { label: "输出检查", risky: "no", cautious: "yes", default: 0.7, help: "有这么大把握没做到，才算没过：退回去改一次，或者记下来。" },
+  "ingest-kind": { label: "要细读的这批主要说什么", risky: "chat", cautious: "unsure", default: 0.7, help: "有这么大把握只是闲聊或已知的，才不细读。类别和对上的事项也要有这么大把握，才告诉精读。" },
 } as const;
 export type DecisionScene = keyof typeof DECISION_SCENES;
 export const decisionThresholdDefaults = () => Object.fromEntries(Object.entries(DECISION_SCENES).map(([k, v]) => [k, v.default])) as Record<DecisionScene, number>;

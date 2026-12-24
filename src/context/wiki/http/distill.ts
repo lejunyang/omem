@@ -4,6 +4,7 @@ import type { FastifyInstance } from "fastify";
 import { z } from "zod";
 import type { App } from "../../../core/app.ts";
 import { all } from "../../../core/db.ts";
+import { who } from "../../../kernel/http/request.ts";
 
 export function registerDistillRoutes(server: FastifyInstance, app: App) {
   // What the sweep and settled items nominated to keep (../distill.ts): the owner's to look at, and to
@@ -21,6 +22,12 @@ export function registerDistillRoutes(server: FastifyInstance, app: App) {
     const b = z.object({ start: z.array(z.enum(BACKLOG_PARTS)).min(1) }).parse(req.body ?? {});
     startBacklog(app, b.start);
     return backlogEstimate(app);
+  });
+  // 数据页“留下了什么”的来源表：本人选某个来源不要收紧，或者改回去。
+  server.put("/api/wiki/page-sources", async (req) => {
+    const b = z.object({ source: z.string().min(1), keep: z.boolean() }).parse(req.body ?? {});
+    const { keepPageSource } = await import("../distill/page-sources.ts");
+    return keepPageSource(app, who(req), b.source, b.keep);
   });
   server.post("/api/distill/nominations/:id", async (req) => {
     const id = (req.params as { id: string }).id;

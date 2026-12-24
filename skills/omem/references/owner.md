@@ -107,7 +107,7 @@
 
 助手要不要来问本人、要不要替本人记、要不要推给本人，都先由决策模型答几道题。本人说“这类别再问我”“这种一定要告诉我”时，先 `read_decision_plan`（不传 `task` 列出全部判断）找到对应的那一处，再用 `save_decision_plan` 加一道是非题。
 
-没判断出来时（模型出错或超时），实例设置 `ai.decision.tasks[任务名].onNoJudge` 决定这次照常处理（`run`）还是跳过（`skip`）。关注批次 `watch`、事项跟进 `follow`、会议旁听 `meeting` 默认 `run`。`step-ask` 默认 `skip`（只记着），`meeting-outcomes` 默认 `skip`（没确认关联的留在纪要里）。持续跟进归属判断 `situation` 默认 `skip`，改成 `run` 就开新的一回。这几项都只接受 `run` 和 `skip`。
+没判断出来时（模型出错或超时），实例设置 `ai.decision.tasks[任务名].onNoJudge` 决定这次照常处理（`run`）还是跳过（`skip`）。关注批次 `watch`、事项跟进 `follow`、会议旁听 `meeting` 默认 `run`。`step-ask` 默认 `skip`（只记着），`meeting-outcomes` 默认 `skip`（没确认关联的留在纪要里）。持续跟进归属判断 `situation` 默认 `skip`，改成 `run` 就开新的一回。这几项都只接受 `run` 和 `skip`。`ingest-precheck` 默认 `hold`（不急的批次先等着，最多一天），可改 `run`，不收 `skip`。
 
 “有人找你”分诊看 `mentions.noDecision`（默认 `general`，也可设 `notify` 或 `handle`）。规则的模型判断看 `ai.decision.fallback`（默认 `general`，也可设 `none`）。这两项和 `onNoJudge` 都写在实例设置里。
 
@@ -118,6 +118,7 @@
 | `follow` | 事项有新动静要不要跟进：`no` 不跟进 / `yes` 跟进 | 全局、成员 |
 | `meeting-outcomes` | 会议结果要不要记到事项上：`skip` 留在纪要里 / `record` 记上 | 全局、成员 |
 | `ingest-precheck` | 群里的新消息要不要细读 | 全局、单个会话、成员 |
+| `ingest-kind` | 上一题说要看的这批主要说什么：`chat` 只是闲聊或已知的就不细读，其余把类别写进精读任务。附带题 `item` 从候选里选是哪件事项，候选由宿主给，只能改问法 | 全局、单个会话、成员 |
 | `heartbeat-precheck` | 要不要起一次巡检，内置题 `related` 问新材料是否值得看 | 全局、单个会话、成员。整批材料来自同一会话时才用会话设置 |
 | `notify-known` | 后台通知要不要推给你：主问题问本人最近的话是否说明他已知道结论且不用动手，答是（`yes`）就不推飞书，只留在网页 | 只有实例主人的主助手能读和改，统一用 `global` |
 | `triage` | “有人找你”，同名主问题从不用管、简短提醒、先查再告诉本人中选一项 | 依次用全局、消息所在会话和成员的设置。成员的修改只用于找自己的消息 |
@@ -135,7 +136,7 @@
 | 参数 | 写法 |
 | --- | --- |
 | `add`、`edit` | 对象数组。加题填 `id` 和问法 `instructions`，是非题方案可带权重 `weight`。改题填 `id` 和要改的字段。成员可改自己加的题和未锁的主问题。 |
-| 主问题 | 结论由主问题定的判断（`step-ask`、`item`、`follow`、`meeting-outcomes`、`notify-known`、`triage`），主问题一直启用。`triage` 的默认问法取自 `mention-triage` 角色说明。用 `edit` 改问法或按原 id 改选项说明，如 `[{"id":"triage","options":{"notify":"需要本人签字或到场"}}]`。选项 id 和顺序固定。 |
+| 主问题 | 结论由主问题定的判断（`step-ask`、`item`、`follow`、`meeting-outcomes`、`notify-known`、`triage`、`ingest-kind`），主问题一直启用。`triage` 的默认问法取自 `mention-triage` 角色说明。用 `edit` 改问法或按原 id 改选项说明，如 `[{"id":"triage","options":{"notify":"需要本人签字或到场"}}]`。选项 id 和顺序固定。 |
 | 加的题按哪种处理 | 有主问题的判断，`add` 还要填 `pick`：答是且把握达到门槛时按哪个选项处理，能往下压也能往上提，如给 `step-ask` 加 `[{"id":"report-doc","instructions":"是不是在问要不要改本人的汇报文档？","pick":"record"}]`。几道题都答是又不一样时取顺序靠后的。其余判断里 `pick` 只能填 `no`，意思是答是就不做。 |
 | `disable`、`locked` | 分别列停用、锁住的题 id。成员只能停用未锁的题。本人可设锁。 |
 | `enable` | 保存或提议恢复题目时列出题 id，如 `["facts"]`。本人可以在原层恢复，也可以只在某个会话恢复全局停用的题。成员只能恢复自己停用且没锁的题。回放沿用原答案，缺答案的批次计入 `unavailable`。 |
