@@ -11,6 +11,7 @@ import { validateItemRefs } from "../../context/items/work/evidence.ts";
 import { getRun } from "../../kernel/agent/run/runs.ts";
 import { requireReply } from "../../kernel/runs/reply-tools.ts";
 import { isBackgroundNotification } from "../../loops/chat/awareness.ts";
+import { mayStayQuiet } from "../../loops/chat/quiet.ts";
 import { noteBatchAction } from "../../loops/intake/watch-trial.ts";
 import { stageNotice, withoutBareIds, keepFlowCard } from "../../loops/flows/stages/notice.ts";
 import { nameIds, notify } from "../../kernel/asks/notify.ts";
@@ -112,7 +113,9 @@ export function registerNotifyTool() {
         sourceRefs: a.source_refs,
         eventId: a.event_id,
         runId: ctx.runId,
-        ...(ctx.actor === "agent" && from && isBackgroundNotification(ctx.app, from) ? { agentInitiated: true } : {}),
+        ...(background ? { agentInitiated: true } : {}),
+        // What they asked for in a conversation, or what a handling of someone looking for them found: outside the day's number.
+        ...(ctx.actor === "agent" && from && (from.input.mention || !mayStayQuiet(ctx.app, from)) ? { waited: true } : {}),
         replaces,
         ...(a.tone ? { tone: a.tone } : {}),
         // What the nightly tidy-up found is for the owner to know of in the morning, with the day's other news: never a push of its own.

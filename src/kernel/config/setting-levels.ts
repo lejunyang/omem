@@ -83,6 +83,7 @@ export const selfAssistSchema = z.strictObject({
   quietEnd: z.number().int().min(0).max(23).nullable().optional(),
   groupAsk: z.boolean().nullable().optional(),
   joinGroups: z.boolean().nullable().optional(),
+  noticesPerDay: z.number().int().min(0).max(1000).nullable().optional(),
 });
 
 /** 一个人改自己的“有人找你”（PUT /api/mentions/mine）：null 是改回默认。 */

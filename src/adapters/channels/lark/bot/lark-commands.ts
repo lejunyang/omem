@@ -118,7 +118,7 @@ export async function commandRun(ctx: RunContext) {
     const { transcript, other } = await recentChat(app, c, owner);
     return c.kind === "ai" ? await aiReply(ctx, c, transcript, other) : await groupUp(ctx, c, transcript, other);
   } catch (e) {
-    notify(app, { userId, title: `私聊指令没有完成（${c.chatName}）`, body: (e as Error).message, link: `#/runs/${ctx.run.id}` });
+    notify(app, { userId, waited: true, title: `私聊指令没有完成（${c.chatName}）`, body: (e as Error).message, link: `#/runs/${ctx.run.id}` });
     throw e;
   }
 }
@@ -184,7 +184,7 @@ async function doubaoAnswer(ctx: RunContext, c: Command, body: string, other: { 
   const line = doubaoOutcomeLine(d);
   audit(app, userId, "lark.command-reply", c.chatId, { runId: ctx.run.id, command: c.messageId, via: "doubao", ok: d.ok, outcome: d.outcome, report: d.report, problem: d.problem, raw: d.raw, doubaoSession: d.sessionId, doubaoApp: d.appId, messageId: d.messageId, text: truncate(body, 1000) });
   ctx.event("status", { text: line });
-  if (d.outcome !== "verified") notify(app, { userId, title: d.ok ? `已代回 ${name}（未核对）` : `代回 ${name} 没有成功`, body: `${line}\n\n${d.ok ? "发出的内容" : "要发的内容"}：\n${truncate(body, 1500)}`, link: `#/runs/${ctx.run.id}` });
+  if (d.outcome !== "verified") notify(app, { userId, waited: true, title: d.ok ? `已代回 ${name}（未核对）` : `代回 ${name} 没有成功`, body: `${line}\n\n${d.ok ? "发出的内容" : "要发的内容"}：\n${truncate(body, 1500)}`, link: `#/runs/${ctx.run.id}` });
   return { answer, sent: d.ok, via: "doubao", outcome: d.outcome, ...(d.problem ? { problem: d.problem } : {}) };
 }
 

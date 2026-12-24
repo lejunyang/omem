@@ -110,6 +110,8 @@ export const channelsFields = {
       quietEnd: z.number().int().min(0).max(23).default(9),
       /** When what was sent as `later` (nothing to do now: finished background work, reports) goes out together, HH:mm on the server's clock; empty = at once, like normal ones. */
       laterTimes: z.array(z.string().regex(/^([01]?\d|2[0-3]):[0-5]\d$/)).max(12).default(["09:30", "13:30", "18:30"]),
+      /** 每人每天直接推送的条数，到数以后的并进下一次汇总（kernel/asks/daily/limit.ts 写着哪些不算）。0 不限。 */
+      perDay: z.number().int().min(0).max(1000).default(40),
       /**
        * One card in the morning (items/today.ts): the lines' next steps, what waits on the owner, what the
        * night's work proposed. Off: the next-step card, the item digest and the nightly line proposals go out
@@ -124,7 +126,7 @@ export const channelsFields = {
        */
       itemPush: z.object({ owner: z.boolean().default(true) }).default(() => ({ owner: true })),
     })
-    .default(() => ({ outlets: {}, outletAskGrants: {}, onlyUnread: true, learnFromReactions: true, firstNudgeDelayMinutes: 30, quietStart: 22, quietEnd: 9, laterTimes: ["09:30", "13:30", "18:30"], today: { enabled: true, at: "09:30" }, itemPush: { owner: true } })),
+    .default(() => ({ outlets: {}, outletAskGrants: {}, onlyUnread: true, learnFromReactions: true, firstNudgeDelayMinutes: 30, quietStart: 22, quietEnd: 9, laterTimes: ["09:30", "13:30", "18:30"], perDay: 40, today: { enabled: true, at: "09:30" }, itemPush: { owner: true } })),
   /**
    * The fast path (docs/v2/loops/first-look.md): where a first look's message goes when a rule action or a
    * 关注 does not say — the triggering chat, the owning user's private chat with the bot, or a card in

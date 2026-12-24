@@ -23,8 +23,8 @@ import { HttpError } from "../../core/util.ts";
 export const ACCOUNT_USE_LABEL = { own: "成员自己的账号", shared: "共享的 AI", owner: "本人的账号" } as const;
 
 export const SELF_KEYS = selfAssistSchema.pick({ push: true, today: true }).keyof().options;
-/** 只由成员自己定的，不经实例主人：不来问进度的时段，问进度能不能在群里 @ 他，能不能用他的身份把机器人拉进需求群。 */
-const ownKeys = ["quietStart", "quietEnd", "groupAsk", "joinGroups"] as const;
+/** 只由成员自己定的，不经实例主人：不来问进度的时段，问进度能不能在群里 @ 他，能不能用他的身份把机器人拉进需求群，每天最多直接提醒他几条。 */
+const ownKeys = ["quietStart", "quietEnd", "groupAsk", "joinGroups", "noticesPerDay"] as const;
 export type SelfKey = (typeof SELF_KEYS)[number];
 export type SelfAssist = NonNullable<UserSettings["assist"]>;
 
@@ -107,12 +107,12 @@ export function setAssist(app: App, patch: AssistPatch) {
   });
 }
 
-/** 成员设置自己的推送、每日事项卡，团队线问进度的时段、能不能在群里 @ 他，能不能用他的身份拉机器人进需求群。null 恢复默认。 */
+/** 成员设置自己的推送、每日事项卡，团队线问进度的时段、能不能在群里 @ 他，能不能用他的身份拉机器人进需求群，每天最多直接提醒几条。null 恢复默认。 */
 export function setSelfAssist(app: App, userId: string, patch: { [K in keyof SelfAssist]?: SelfAssist[K] | null }) {
   if (userId === OWNER) throw new HttpError(400, "本人的推送和“今天”在 设置 → 通知与打扰 里改");
   const u = findUser(app, userId);
   if (!u) throw new HttpError(404, "没有这个人");
-  if (!selfAssistSchema.safeParse(patch).success) throw new HttpError(400, "只可设置自己的推送、每日事项卡，团队线问进度的时段、能不能在群里 @，和能不能用自己的身份拉机器人进需求群");
+  if (!selfAssistSchema.safeParse(patch).success) throw new HttpError(400, "只可设置自己的推送、每日事项卡，团队线问进度的时段、能不能在群里 @，能不能用自己的身份拉机器人进需求群，和每天最多直接提醒几条");
   const next: SelfAssist = { ...selfAssist(app, userId) };
   for (const k of SELF_KEYS) {
     const v = patch[k];
