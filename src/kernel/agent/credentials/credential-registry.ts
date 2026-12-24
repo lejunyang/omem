@@ -63,6 +63,7 @@ const providesSchema = z.object({
     describe: z.custom<NonNullable<CredentialCommand["describe"]>>(v => typeof v === "function").optional(),
     judge: z.custom<NonNullable<CredentialCommand["judge"]>>(v => typeof v === "function").optional(),
     readOnly: z.array(match).max(256).optional(),
+    inputs: z.custom<NonNullable<CredentialCommand["inputs"]>>(v => typeof v === "function").optional(),
     queries: z.custom<NonNullable<CredentialCommand["queries"]>>(v => typeof v === "function").optional(),
     replay: z.object({
       ignoreOptions: z.array(z.string().regex(/^--?[\w][\w-]*$/).max(100)).max(128).optional(),

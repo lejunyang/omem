@@ -6,6 +6,7 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { accountHome } from "../../../../src/kernel/agent/accounts/accounts.ts";
 import { answerAsk, listAsks } from "../../../../src/kernel/asks/asks.ts";
 import { commandGateDir, gatePaths } from "../../../../src/kernel/agent/commands/command-gate.ts";
+import { rememberExecuted } from "../../../../src/kernel/agent/commands/command-record.ts";
 import { flushTroubles } from "../../../../src/kernel/agent/run/run-trouble.ts";
 import { pathAccess, sandboxView } from "../../../../src/kernel/agent/sandbox/sandbox-access.ts";
 import { addRunEvent, createRun } from "../../../../src/kernel/agent/run/runs.ts";
@@ -126,6 +127,18 @@ it("找不到程序：omem 自己查这一轮的 PATH，有就说有，没有就
   if (known.text.includes("PATH 里没有")) expect(known.text).toContain("omem setup desktop");
   flushTroubles(app);
   expect(troubles().map((t) => t.title)).toContain("命令要的程序没装");
+});
+
+it("缺的是命令要用的包：照命令自己给的装法说，不说 PATH", async () => {
+  rememberExecuted(runId, { holder: "owner", command: tool, args: ["shot"], cwd: home, code: 3, plugin: null, sandbox: false, remind: true, onBehalf: false,
+    output: '{"hint":"Run: npm install -g @sample/shot-lib@24 (uses your browser)","code":"LIB_NOT_FOUND"}\n' });
+  const out = await report({ args: ["shot"], kind: "missing_tool", target: "@sample/shot-lib", why: "shot-lib is required" });
+  expect(out.text).toContain("`npm install -g @sample/shot-lib@24`");
+  expect(out.text).not.toContain("PATH 里没有");
+  flushTroubles(app);
+  expect(troubles()[0]).toMatchObject({ title: "命令要的程序没装" });
+  expect(troubles()[0].body).toContain("npm install -g @sample/shot-lib@24");
+  expect(troubles()[0].body).not.toContain("加进 omem 服务的 PATH");
 });
 
 /** A run in the owner's own sandbox, as own-run.ts plans it: the work folder writable, HOME read-only, a login folder masked. */

@@ -108,7 +108,7 @@ export async function gateOperation(app: App, ctx: ToolContext, op: Operation, r
   const guest = op.kind === "command" && !egress ? guestCredential(ctx, op.executable, op.argv) : undefined;
   const call = op.kind === "command" ? { command: op.executable, argv: op.argv ?? [], cwd: op.cwd ?? "", member: who.member, runId: ctx.runId } : null;
   const entry = call && !egress ? guest || credentialCommand(call.command, [...call.argv]) : undefined;
-  const operation = entry && call ? await describeCall(app, entry, call) : null;
+  const operation = entry && call ? await describeCall(app, entry, call, ctx) : null;
   if (guest && operation?.dynamic && operation.lendable === false)
     return { decision: "deny", message: "插件没有允许替访客借用登录执行这次调用" };
   if (guest && operation?.dynamic && operation.effect === "read" && !operation.resource)
@@ -129,8 +129,8 @@ export async function gateOperation(app: App, ctx: ToolContext, op: Operation, r
       match: { kind: "command", executable: guest.command.name }, action: "approve", title: `替不是 omem 用户的同事运行 ${guest.command.name}`, approval: { approver: "owner" } } };
   };
   const evaluate = async (): Promise<PolicyDecision> => {
-    const fresh = entry && call && operation?.dynamic ? await describeCall(app, entry, call) : operation;
-    if (operation?.dynamic && digest(fresh) !== digest(operation)) return { action: "deny" };
+    const fresh = entry && call && (operation?.dynamic || operation?.inputs) ? await describeCall(app, entry, call, ctx) : operation;
+    if (operation?.dynamic ? digest(fresh) !== digest(operation) : operation?.inputs !== fresh?.inputs) return { action: "deny" };
     return forLend(forGuest(await (egress ? egress.evaluate() : commandPolicy(app, op, who, fresh))));
   };
   const judged: PolicyDecision = await (egress ? egress.evaluate() : commandPolicy(app, op, who, operation));
@@ -162,6 +162,9 @@ export async function gateOperation(app: App, ctx: ToolContext, op: Operation, r
     return { decision: "allow" };
   };
   if (decision.action === "deny") return { decision: "deny", message: !policy && decision.reason ? decision.reason : `omem 的${op.kind === "command" ? "命令规则" : "操作规则"}「${policy?.title || policy?.id}」不允许 Agent 执行这项操作。` };
+  // The shell line that starts this command may only now be writing the file it names (`cat > q.sql; tool --file q.sql`):
+  // the wrapper judges it right before it runs, with the file there.
+  if (req.stage === "before-wrapper" && operation?.unread && judged.plugin && !guest) return { decision: "allow" };
   if (req.noApproval && decision.action !== "allow" && decision.action !== "log") return { decision: "deny", message: "评测重答不执行需要审批或无法判定的命令" };
   if (!policy || decision.action !== "approve") {
     if (req.stage !== "before-wrapper" && (decision.factAllowed || guestRead && !ownerSaid)) noteOperationFactHit(app, ctx.runId, operation);
@@ -181,12 +184,18 @@ export async function gateOperation(app: App, ctx: ToolContext, op: Operation, r
   if (operation?.dynamic) rule.reuse = "once";
   if (egress) rule.waitSeconds = Math.min(rule.waitSeconds, egress.waitSeconds);
   const chain = runId ? chainOf(app, runId) : session ?? randomUUID();
-  const judgedScope = decision.plugin ? [decision.plugin, policy.approval?.approver, decision.reason, policy.title, runId, operation?.dynamic ? null : ctx.commandTurn, ...(decision.askEffect && operation ? [operation.op] : [])] : [];
+  const judgedScope = decision.plugin ? [decision.plugin, policy.approval?.approver, decision.reason, policy.title, ...(decision.askEffect && operation ? [operation.op] : [])] : [];
   const exact = fingerprint(op, policy);
   const target = decision.judgeKey ?? exact;
   const approvalTarget = decision.askEffect && operation ? exact : target;
-  const key = digest([...(operation?.dynamic ? ["invocation-v1", operation.plugin, operation.op, operation.effect, runId] : []), who.member, policy.id, policy.revision, approvalTarget, ...judgedScope, who.role, who.profile, who.space, who.backend]);
-  const runKey = digest([who.member, runId, policy.id, policy.revision, ...(decision.plugin ? [...judgedScope, target] : [])]);
+  // The keys name what was approved, never the run or the prompt: an approval that comes after the wait is used by
+  // the run woken to retry (retryRunId), which has its own id. Which runs may use a grant is checked in takeGrant.
+  const key = digest([...(operation?.dynamic ? ["invocation-v2", operation.plugin, operation.op, operation.effect, operation.inputs ?? null] : []), who.member, policy.id, policy.revision, approvalTarget, ...judgedScope,
+    ...(decision.plugin ? [] : [who.role, who.profile, who.space, who.backend])]);
+  // The plugin read these calls whole and found no write in them: one approval may cover the run's others of the same kind.
+  const group = decision.plugin && operation?.dynamic && operation.effect === "unknown" && !guest && !egress && runId ? operation.group : undefined;
+  const runKey = group ? digest(["group-v1", decision.plugin, group, policy.id, policy.approval?.approver, who.member])
+    : digest([who.member, policy.id, policy.revision, ...(decision.plugin ? [...judgedScope, target] : [])]);
   const takeGrant = () => {
     const current = egress ? egress.evaluate() : decide(app, op, who);
     const latest = forLend(forGuest(current));
@@ -199,9 +208,10 @@ export async function gateOperation(app: App, ctx: ToolContext, op: Operation, r
     } else if (decision.plugin ? current.rule || credentialCommand(command, op.kind === "command" ? op.argv : undefined)?.method.kind !== decision.plugin
       : latest.rule?.id !== policy.id || latest.rule.revision !== policy.revision || latest.action !== "approve") return false;
     if (egress?.fallback && one(app.db, "select 1 from asks where json_extract(context,'$.key')=? and status='answered' and approved=1 and json_extract(context,'$.scope')='always' limit 1", key)) return true;
-    const reusable = !operation?.dynamic && runId && one(app.db, `select 1 from asks where json_extract(context,'$.runKey') = ? and
+    const reusable = (!operation?.dynamic || group) && runId && one(app.db, `select 1 from asks where json_extract(context,'$.runKey') = ? and json_extract(context,'$.chain') = ? and
       json_extract(context,'$.scope') = 'run' and status='answered' and approved=1 and json_extract(context,'$.grantUntil') > ?
-      and exists(select 1 from runs where id=? and status='running') limit 1`, runKey, now(), runId);
+      and (run_id = ? or json_extract(context,'$.retryRunId') = ?)
+      and exists(select 1 from runs where id=? and status='running') limit 1`, runKey, chain, now(), runId, runId, runId);
     if (reusable) return true;
     // A reserved grant can only finish at the wrapper during the prompt that reserved it.
     const wrapperTurn = req.stage === "wrapper" ? ctx.commandTurn ?? null : null;
@@ -253,7 +263,7 @@ export async function gateOperation(app: App, ctx: ToolContext, op: Operation, r
         ...(lending ? { lendChoice: true, ownerChoices: false } : {}),
         ...(preNote ? { preApproved: preNote.text } : {}),
         ...(lend ? { ownerLend: lend, keyed: false, remember: undefined, ownerChoices: false, runChoice: false } : {}),
-        ...(operation?.dynamic ? { keyed: false, remember: undefined, effectChoices: undefined, ownerChoices: false, runChoice: false } : {}) } });
+        ...(operation?.dynamic ? { keyed: false, remember: undefined, effectChoices: undefined, ownerChoices: false, runChoice: false, groupChoice: !!group && !lend } : {}) } });
     // The pre-request led to this card: it is used up, and its own card says the command went on to a second approval.
     if (preNote && markPre(app, preNote.id, preNote.index, `执行时还要 ${approver.name === "本人" ? nameForOthers(app, OWNER) : approver.name} 再批一次`, true)) void refreshCard(app, preNote.id);
     record(app, runId, actor, "command.ask", { command, args: op.kind === "command" ? shownArgv(op.argv!) : args, cwd, approver: approver.name, result: `等 ${approver.name} 批准（${approver.why}）`, rule: index, askId: ask.id });
@@ -607,6 +617,17 @@ export async function expireCommandAsks(app: App) {
   return due.length;
 }
 
+/** "这一轮的同类查询都通过" also answers the cards of the same kind this run already has open. */
+async function settleGroup(app: App, ask: Ask, c: GateContext) {
+  const { answerAsk } = await import("../../asks/asks.ts");
+  const open = all<{ id: string }>(app.db, `select id from asks where status='pending' and run_id=? and user_id=? and json_extract(context,'$.handler')='command-gate'
+    and json_extract(context,'$.groupChoice')=1 and json_extract(context,'$.runKey')=? and json_extract(context,'$.chain')=?`, ask.runId!, ask.userId, c.runKey!, c.chain);
+  for (const { id } of open) {
+    run(app.db, "update asks set context=json_set(context,'$.withAsk',?) where id=? and status='pending'", ask.id, id);
+    await answerAsk(app, id, { approved: true, by: ask.answeredBy!, choice: 0 }).catch(() => { /* Expired or answered meanwhile. */ });
+  }
+}
+
 registerAskHandler("command-gate", async (app, ask, context) => {
   const c = context as unknown as GateContext;
   const by = settled(app, ask).by ?? ask.answeredBy ?? "";
@@ -642,7 +663,10 @@ registerAskHandler("command-gate", async (app, ask, context) => {
   record(app, ask.runId, ask.answeredBy ?? "", ask.approved ? "command.approve" : "command.reject", { command: c.command, args: c.shown ?? c.args, cwd: c.cwd, approver: by, result: ask.approved ? `${by} 批准` : `${by} 拒绝${ask.answer ? `：${truncate(ask.answer, 200)}` : ""}`, rule: c.rule, askId: ask.id });
   const fresh = getAsk(app, ask.id);
   await closeCard(app, fresh, c).catch(() => {});
+  if (ask.approved && c.groupChoice && contextOf(app, ask.id).scope === "run") await settleGroup(app, ask, c);
   if (signalDecision(fresh)) return;
+  // Answered together with another card of its kind: that one tells the run.
+  if (c.withAsk) return;
   if (c.egressFallback !== undefined) return;
   const line = `\`${truncate(commandLine(c.command, c.shown ?? c.args), 300)}\``;
   await tellRun(
@@ -685,6 +709,11 @@ registerAskHandler("command-gate", async (app, ask, context) => {
   if (c.judge && answer.choice === 1 && c.keyed) {
     if (by !== ask.userId || !one(app.db, "select 1 from runs where id=? and status='running'", ask.runId))
       throw new Error("只有审批人能在有效运行中批准同一对象");
+    return;
+  }
+  if (c.groupChoice && answer.choice === 1) {
+    // The run may have stopped waiting: the one woken to retry uses this approval.
+    if (by !== ask.userId) throw new HttpError(403, "只有审批人能让这一轮的同类查询都通过");
     return;
   }
   if (c.lendChoice && answer.choice === 1) {

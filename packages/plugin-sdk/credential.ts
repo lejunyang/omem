@@ -73,6 +73,13 @@ export type CommandDescription = {
   dynamic?: true;
   /** For a dynamic read: opaque, non-secret resource key for exact credential prechecks (1–1024 single-line characters). */
   resource?: string;
+  /**
+   * For a dynamic call of unknown effect whose whole content you read and found no write in: the approver may let the
+   * run's other calls with the same key through (1–200 single-line characters). Leave it out when any part was not
+   * read (a missing file, a template), so such a call is only ever approved once. Hosts without
+   * `supportsDynamicGroup` reject this field.
+   */
+  group?: string;
   /** False if this invocation must never borrow a login, even for a read. */
   lendable?: boolean;
   label?: string;
@@ -84,6 +91,8 @@ export type CommandJudgeCall = {
   command: string; argv: readonly string[]; cwd: string; member: string; runId: string | null;
   /** The host's current reading of the operation, including any owner fact. */
   described?: Pick<CommandDescription, "op" | "effect" | "dynamic"> & { source: "owner" | "plugin" };
+  /** The files the command's `inputs` named, as the run sees them. One that is missing here could not be read. */
+  inputs?: readonly { path: string; text: string }[];
 };
 export type CommandVerdict = {
   action: "allow" | "approve" | "deny" | "log"; title?: string; reason?: string; approver?: "caller" | "owner"; key?: string;
@@ -131,6 +140,12 @@ export type CredentialCommand = {
   ownerCommandEnv?(ctx: CredentialContext, argv: readonly string[]): Promise<Record<string, string>>;
   /** Called after enabled operation rules, with the caller's read-only credential context. */
   judge?(call: CommandJudgeCall, ctx: CredentialContext): Promise<CommandVerdict | null> | CommandVerdict | null;
+  /**
+   * The input files this command line names (`--file query.sql`), at most 4, spelled as in argv. The host reads each
+   * where the run sees it (UTF-8, up to 256 KB) and passes the text to `describe` and `judge` as `call.inputs`; an
+   * approval is bound to that content.
+   */
+  inputs?(argv: readonly string[]): readonly string[];
   /** Fail closed if describe throws, times out or returns an invalid result; intentional null is an ordinary call. */
   strictDescribe?: true;
   /** Classify the full invocation in the owner's read-only context, within 3 seconds. */
@@ -307,6 +322,10 @@ export type CredentialApi = {
   supportsOwnerCommandEnv?: true;
   supportsMemberInstallView?: true;
   supportsDynamicCommandDescription?: true;
+  /** Older hosts omit this flag: they reject a command's `inputs`. */
+  supportsCommandInputs?: true;
+  /** Older hosts omit this flag: they reject a description's `group`. */
+  supportsDynamicGroup?: true;
   /** Older hosts omit this flag: they reject a command's `describe` and a verdict's `askEffect`. */
   supportsCommandDescribe?: true;
   /** Older hosts omit this flag: they reject a command's `queries`. */
