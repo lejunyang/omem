@@ -72,14 +72,16 @@ export async function runTimeline(o: { home: string; days: Day[]; questions: Exa
   return { home, wrote, exams };
 }
 
-/** Every step in a process of its own, its products in `out`; the library is handed on from one to the next, and the one before deleted. */
-export function worldSteps(o: { out: string; spaceId: string } & Pick<WorldJob, "config" | "keys" | "timeoutMs">): Steps {
-  const { out, spaceId, ...world } = o;
+/**
+ * Every step in a process of its own, its products where `dir` says (a new directory for each). The library is handed on
+ * from one to the next in `work`, and the one before deleted: the last one is left there for the caller.
+ */
+export function worldSteps(o: { dir(what: "write" | "exam"): string; work: string; spaceId: string } & Pick<WorldJob, "config" | "keys" | "timeoutMs">): Steps {
+  const { dir, work, spaceId, ...world } = o;
   let n = 0, last: string | undefined;
-  const dir = (what: string) => join(out, `${String(++n).padStart(3, "0")}-${what}`);
   return {
     async write(home, day) {
-      const to = dir("write"), keep = `${to}-home`;
+      const to = dir("write"), keep = join(work, `after-${++n}`);
       const r = await runInWorld({ ...world, home, at: day.at, name: "memory-write", params: { spaceId, materials: day.materials }, out: to, keep });
       if (r.status !== "done") throw new Error(`${day.at.slice(0, 10)} 的材料没有整理完（${to}）：${r.error}`);
       if (last) await rm(last, { recursive: true, force: true, maxRetries: 20, retryDelay: 250 });

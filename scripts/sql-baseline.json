@@ -108,7 +108,7 @@
       "files": {}
     },
     "dynamic": {
-      "count": 777,
+      "count": 778,
       "files": {
         "src/adapters/channels/lark/board-lark-read.ts": 1,
         "src/adapters/channels/lark/bot/lark-actions.ts": 1,
@@ -357,6 +357,7 @@
         "src/loops/improve/worlds/memory/known.ts": 1,
         "src/loops/improve/worlds/memory/timeline.ts": 1,
         "src/loops/improve/worlds/scope.ts": 1,
+        "src/loops/improve/worlds/wiki/materials.ts": 1,
         "src/loops/insights/counting.ts": 2,
         "src/loops/insights/pairing.ts": 1,
         "src/loops/insights/search-funnel.ts": 5,

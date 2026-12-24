@@ -58,7 +58,7 @@ it("finds the materials and pages in a call and its result", () => {
 });
 
 it("says why there is no task text when the run had nothing left to do, instead of waiting for one", async () => {
-  const app = testApp(), world = { app, since: now(), signal: AbortSignal.timeout(20_000), done: () => Promise.reject(new Error("用不到")) };
+  const app = testApp(), world = { app, since: now(), signal: AbortSignal.timeout(20_000), soon: AbortSignal.timeout(20_000), done: () => Promise.reject(new Error("用不到")) };
   startWorker(app);
   await expect(taskText(world, { kind: "distill", title: "挑提名", spaceId: "personal", userId: "owner", input: { nominations: ["dn-gone"] } })).rejects.toThrow(/「挑提名」没有走到给 AI 发任务那一步：.+/);
   stopWorker();

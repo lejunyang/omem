@@ -217,11 +217,11 @@ async function fromMemories() {
       const [spaceId, qs] = next, [{ haystack_sessions, haystack_dates, haystack_session_ids }] = qs, dir = join(`${out}.steps`, spaceId), started = Date.now();
       const sessions = haystack_sessions.map((s, i) => ({ at: moment(haystack_dates[i]), uri: `session-${haystack_session_ids[i]}.md`, title: `Chat ${haystack_dates[i]}`, kind: "chat" as const, text: sessionText(s, haystack_dates[i]) })).sort((a, b) => (a.at < b.at ? -1 : 1));
       const answers = new Map<string, string>();
-      let error = "";
+      let error = "", n = 0;
       try {
         // What an earlier try that did not finish left there.
         await rm(dir, { recursive: true, force: true });
-        const steps = worldSteps({ out: dir, spaceId, config, keys: readKeys(home), timeoutMs: 30 * 60_000 });
+        const steps = worldSteps({ dir: what => join(dir, `${String(++n).padStart(3, "0")}-${what}`), work: dir, spaceId, config, keys: readKeys(home), timeoutMs: 30 * 60_000 });
         let library = emptyLibrary(join(dir, "start"), { id: spaceId, name: spaceId, kind: "personal" });
         for (const day of groupBy(sessions, (s) => s.at.slice(0, 10)).values()) library = (await steps.write(library, { at: day.at(-1)!.at, materials: day.map(({ at: _at, ...m }) => m) })).home;
         // LoCoMo asks everything when the last session is held.
