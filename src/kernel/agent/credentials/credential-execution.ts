@@ -276,8 +276,14 @@ async function fallbackExecution(ctx: Caller, entry: Entry, args: string[], disp
       reason = result.reason;
       applyUrl = result.applyUrl ?? null;
       login = result.login ?? method;
-    } else if (ownHome) return { notice: `无法用${name}自己的${method.name}运行这条命令` };
-    // Not isolated and his login cannot be started here: the owner's login below still answers.
+    } else {
+      // The login is usable; no CLI result established either a missing login
+      // or loss of entitlement. Do not request another login or silently
+      // change identities because the executor could not start the command.
+      const message = `发起人的${method.name}登录有效，但这条命令无法启动，请检查命令安装或沙箱环境。`;
+      if (!runSignal.aborted && live()) addRunEvent(app, runId, "status", { stage: "credential-command-setup", text: message });
+      return { decision: "deny" as const, message };
+    }
   }
   const resource = await lendResource(ctx, entry, args);
   if (resource && reason === "denied" && !said)

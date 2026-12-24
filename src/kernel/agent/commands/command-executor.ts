@@ -63,12 +63,32 @@ function program(name: string, writable: string[]) {
     const file = realpathSync(handler.installation().binary);
     return { real: file, path: file };
   }
-  for (const dir of (process.env.PATH ?? "").split(":").filter(isAbsolute)) {
-    if (writable.some(path => under(canonical(dir), path)) || dir.endsWith("/guarded")) continue;
+  const globalBins: { root: string; dir: string }[] = [];
+  const candidate = (dir: string) => {
+    const realDir = canonical(dir);
+    if (writable.some(path => under(realDir, path)) || dir.endsWith("/guarded")) return null;
     const file = join(dir, name);
-    try { accessSync(file, constants.X_OK); } catch { continue; }
+    try { accessSync(file, constants.X_OK); if (!statSync(file).isFile()) return null; } catch { return null; }
+    return { real: realpathSync(file), path: join(realDir, name) };
+  };
+  for (const dir of (process.env.PATH ?? "").split(":").filter(isAbsolute)) {
+    const found = candidate(dir);
+    if (!found) continue;
     // The executor does not see osdk's state, so its shim cannot pick a program there.
-    if (!isOsdkShim(file)) return { real: realpathSync(file), path: join(canonical(dir), name) };
+    if (!isOsdkShim(found.path)) return found;
+    // A shim on the host's PATH may represent a redirected package-manager global
+    // install. Follow the data directory of that very shim, not a hardcoded HOME,
+    // Node version or an environment supplied by the requesting agent.
+    const shimDir = canonical(dir);
+    if (basename(shimDir) !== "shims") continue;
+    const root = join(dirname(shimDir), "global");
+    for (const rel of ["npm/bin", "pnpm/bin", "pnpm", "yarn/node_modules/.bin", "bun/bin", "deno/bin"])
+      globalBins.push({ root, dir: join(root, rel) });
+  }
+  for (const { root, dir } of globalBins) {
+    const found = candidate(dir);
+    if (found && under(found.real, root) && !isOsdkShim(found.path) && !writable.some(path => under(found.real, path)))
+      return found;
   }
   throw new Error("宿主没有安装命令 " + name);
 }

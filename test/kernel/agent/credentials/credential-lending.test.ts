@@ -11,7 +11,7 @@ import { ownerLendLine } from "../../../../src/kernel/agent/credentials/credenti
 import { noteOwnerLent, takeOwnerLent } from "../../../../src/kernel/agent/credentials/credential-outcome.ts";
 import { digest } from "../../../../src/kernel/agent/commands/operation-policy.ts";
 import { knownAccess } from "../../../../src/kernel/agent/credentials/credential-access.ts";
-import { credentialHold, registerCredential, setCredentialSharing } from "../../../../src/kernel/agent/credentials/credentials.ts";
+import { credentialHold, inviteCredential, registerCredential, setCredentialSharing, startCredentialLogin } from "../../../../src/kernel/agent/credentials/credentials.ts";
 import { credentialWaits } from "../../../../src/kernel/agent/credentials/credential-wait.ts";
 import { createRun } from "../../../../src/kernel/agent/run/runs.ts";
 import { createThread } from "../../../../src/kernel/agent/session/threads.ts";
@@ -626,4 +626,34 @@ console.log(JSON.stringify({ok, passportPresent:fs.existsSync(missing), otherHid
     expect(link.message).toBe(rejected.message);
     expect(readFileSync(join(dir, "unrelated"), "utf8")).toBe("keep");
   } finally { revokeToolToken(owner); }
+});
+
+
+it.skipIf(!linuxSandbox)("成员登录有效而命令无法启动时，不换成主人的登录、不要求再授权", async () => {
+  app.config.credentials.ownerFallback = true;
+  hold("reader", "self");
+  rmSync(join(app.home, "bin-fixtures", name), { force: true });
+  const result = await gate();
+  expect(result.decision).toBe("deny");
+  expect(result.message).toContain("登录有效，但这条命令无法启动");
+  expect(credentialHold(app, "reader", kind).state).toBe("logged-in");
+  expect(credentialHold(app, "reader", kind).notified.invite).toBeUndefined();
+});
+
+it.skipIf(!linuxSandbox)("当天授权成功也保留自动邀请去重，过时的无登录结果不再发卡", async () => {
+  const { requireCredential } = await import("../../../../src/kernel/agent/credentials/credential-registry.ts");
+  const method = requireCredential(kind);
+  let calls = 0;
+  setLogin(async () => { calls++; return { user: "demo" }; });
+  inviteCredential(app, "reader", method, "none", { command: name, applyUrl: null, covered: true });
+  await vi.waitFor(() => expect(credentialHold(app, "reader", kind).state).toBe("logged-in"));
+  const invited = credentialHold(app, "reader", kind).notified.invite;
+  expect(invited).toBeTruthy();
+  inviteCredential(app, "reader", method, "none", { command: name, applyUrl: null, covered: true });
+  expect(calls).toBe(1);
+  expect(credentialHold(app, "reader", kind).notified.invite).toBe(invited);
+  // Manual re-authorization remains possible; the automatic invitation is not reset.
+  await startCredentialLogin(app, "reader", kind);
+  expect(calls).toBe(2);
+  expect(credentialHold(app, "reader", kind).notified.invite).toBe(invited);
 });
