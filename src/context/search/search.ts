@@ -73,10 +73,12 @@ export type SearchOptions = {
   sourceKinds?: string[];
   /** Also return sources marked “ignore” (looking for one on purpose). */
   includeIgnored?: boolean;
-  /** Disable individual recall routes (evaluation and debugging). */
-  routes?: { fts?: boolean; vector?: boolean; symbol?: boolean; plugins?: boolean };
+  /** Disable individual recall routes (evaluation and debugging). `fts` is the words of materials, `text` those of pages, memories and requirement points. */
+  routes?: { fts?: boolean; text?: boolean; vector?: boolean; symbol?: boolean; plugins?: boolean };
   /** false: do not retain query diagnostics or attach them to a run (browser context). */
   record?: boolean;
+  /** false: the notes that shaped the result are not counted for the review list (a measurement is not someone looking). */
+  countNotes?: boolean;
   /** RRF weight of the full-text route when dense vectors are also used. */
   ftsWeight?: number;
   /** Only sources below this catalog node of a space (sources/catalog.ts); pages and memories are left out. */
@@ -328,7 +330,7 @@ async function searchInner(app: App, query: string, input: SearchOptions): Promi
   const searchTerms = queryTerms(query);
   const match = searchTerms.length > 0;
 
-  const route = { fts: true, vector: true, symbol: true, ...opts.routes };
+  const route = { fts: true, text: true, vector: true, symbol: true, ...opts.routes };
   // A folder of the catalog: its sources only.
   const underIds = opts.under ? sourcesUnder(catalog(app, opts.under.space), opts.under.node) : (opts.sourceIds ?? null);
   if (underIds) for (const t of ["page", "memory", "requirement"] as const) types.delete(t);
@@ -388,7 +390,7 @@ async function searchInner(app: App, query: string, input: SearchOptions): Promi
     }
   }
 
-  if (match && types.has("page")) {
+  if (match && types.has("page") && route.text) {
     const rows = (await queryText(app, "pages", "page", { terms: searchTerms, spaces: opts.spaces, limit: pool, ...(off.pages.length ? { visibility: { excludeClasses: off.pages } } : {}) })).map(r => r.data);
     lists.push(
       rows.map((r, i) => ({
@@ -401,7 +403,7 @@ async function searchInner(app: App, query: string, input: SearchOptions): Promi
   }
 
   // Requirement points (items/requirements.ts): the title is the path in the tree; test points are not indexed.
-  if (match && types.has("requirement")) {
+  if (match && types.has("requirement") && route.text) {
     const rows = (await queryText(app, "requirements", "requirement", { terms: searchTerms, spaces: opts.spaces, limit: pool })).map(r => r.data);
     lists.push(
       rows.map((r, i) => ({
@@ -413,7 +415,7 @@ async function searchInner(app: App, query: string, input: SearchOptions): Promi
     );
   }
 
-  if (match && types.has("memory")) {
+  if (match && types.has("memory") && route.text) {
     const rows = (await queryText(app, "memories", "memory", { terms: searchTerms, spaces: opts.spaces, limit: pool, visibility: { includeHistory: opts.includeHistory } })).map(r => r.data);
     lists.push(
       rows.map((r, i) => ({
@@ -559,7 +561,7 @@ async function searchInner(app: App, query: string, input: SearchOptions): Promi
   if (reranking) await rerankHits(app, query, out, opts, unopened);
   out.splice(limit);
   // Which notes shaped what was returned (the review list is ordered by this).
-  countNoteHits(app, out.flatMap((h) => h.noteIds ?? []));
+  if (opts.countNotes !== false) countNoteHits(app, out.flatMap((h) => h.noteIds ?? []));
   for (const h of out) {
     delete h.noteIds;
     delete h.hash;
