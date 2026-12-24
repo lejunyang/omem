@@ -14,16 +14,15 @@ import { splice } from "../../../src/context/erasure/splice.ts";
 import { readPage, writePage } from "../../../src/context/wiki/store.ts";
 import { pagesToCheck } from "../../../src/context/wiki/upkeep.ts";
 import { testApp } from "../../helpers.ts";
-import { capture, member, message, tablesWith, textOf, wang } from "./fixture.ts";
+import { capture, clock, member, message, NOON_ZONE, tablesWith, textOf, wang } from "./fixture.ts";
 
 const apps: App[] = [];
-const today = new Date();
 /** That hour by the app's own clock, some days from now. */
 const at = (hour: number, days: number) => {
   vi.useFakeTimers({ toFake: ["Date"] });
-  vi.setSystemTime(Date.UTC(today.getUTCFullYear(), today.getUTCMonth(), today.getUTCDate() + days, hour));
+  vi.setSystemTime(clock(hour, days));
 };
-const open = () => { const app = testApp(); apps.push(app); app.config.timezone = "UTC"; return app; };
+const open = () => { const app = testApp(); apps.push(app); app.config.timezone = NOON_ZONE; return app; };
 afterEach(async () => {
   for (const app of apps.splice(0)) { try { await goOn(app); app.db.close(); } catch {} }
   vi.useRealTimers();
