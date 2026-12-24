@@ -5,7 +5,8 @@ import type { MemoryVectorHit } from "../search/asks/ask-vectors.ts";
 import { all, one } from "../../core/db.ts";
 import { now } from "../../core/util.ts";
 import { embedQuery, embeddingSpaces } from "../search/vectors/embeddings.ts";
-import { rerankScores } from "../search/rerank.ts";
+import { countPassiveRerank, rerankScores } from "../search/rerank.ts";
+import { addRunEvent } from "../../kernel/agent/run/runs.ts";
 import { citeText } from "../sources/links/cite-anchors.ts";
 import { similarity } from "./quality.ts";
 import { getMemory, type Memory } from "./store.ts";
@@ -67,22 +68,38 @@ export async function nearMemories(app: App, input: NearInput): Promise<PassiveH
 
 /** With reranking, the cosine only gathers candidates; the reranker's score decides (docs/v2/evaluation.md). */
 export const RERANK_PREFILTER = 0.4;
-/** The turn waits for this, so the reranker gets less time than a search (then the cosine gate applies). */
+/** The turn waits for this, so the reranker gets less time than a search. */
 const RERANK_WAIT_MS = 3000;
+/**
+ * The cosine gate when the reranker scored nothing in time. Real memories are close to one another: at 0.6, the
+ * gate without reranking, nearly any message fills all five places. At 0.7 about as many unrelated ones come as
+ * past the reranker (docs/v2/evaluation.md).
+ */
+export const RERANK_MISSED_GATE = 0.7;
+
+/** How one automatic recall was decided with reranking on: by scores for all candidates, for the closest ones only, or by the cosine because there were none. */
+export type RecallGate = { gate: "rerank" | "partial" | "missed"; candidates: number; scored: number; carried: number; ms: number };
+
+/** Kept with the run (event `memories`) and counted for settings → 检索. */
+export function noteRecallGate(app: App, runId: string, about: "turn" | "task", t: RecallGate) {
+  countPassiveRerank(t.gate);
+  addRunEvent(app, runId, "memories", { about, ...t });
+}
 
 /**
  * Passive recall: before a chat turn or a task, memories close enough to the new message (or the
  * task) are put in front of the agent so it does not have to think of calling `recall` first. Only
  * a gate decides — below it nothing is added, so an unrelated message costs no tokens. The gate is
  * the cosine, or with reranking on, the reranker's relevance of the closest candidates (`score` is
- * then that relevance); when the reranker gives no answer in time, the cosine gate applies.
+ * then that relevance). It scores the closest first; those it did not get to in time are left out,
+ * and when it got to none, a stricter cosine gate applies.
  * Every kind of memory takes part. What the run was already told (the preferences and experience in
  * its instructions, runner.ts) comes in `exclude`: a run is told only so many of those, and the rest
  * reach it this way.
  */
 export async function passiveRecall(
   app: App,
-  input: { text: string; spaces: string[] | null; sourceSpaces?: readonly string[]; userId: string; spec?: string | null; exclude?: Set<string>; threshold?: number; limit?: number; asOf?: string },
+  input: { text: string; spaces: string[] | null; sourceSpaces?: readonly string[]; userId: string; spec?: string | null; exclude?: Set<string>; threshold?: number; limit?: number; asOf?: string; trace?: (t: RecallGate) => void },
 ): Promise<PassiveHit[]> {
   if (!moduleEnabled("memory")) return [];
   const cfg = app.config.memory.passive;
@@ -98,15 +115,18 @@ export async function passiveRecall(
     const candidates = toScore.map(({ memory: m }) => ({
       type: "memory" as const, id: m.id, spaceId: m.spaceId, text: m.subject ? `${m.subject}：${m.content}` : m.content,
     }));
-    const { scores, provider } = await rerankScores(app, input.text, candidates, { timeoutMs: RERANK_WAIT_MS, userId: input.userId });
-    if (scores) {
-      const gate = provider === "local" ? rr.passiveThreshold : rr.pluginPassiveThreshold;
-      return toScore
+    const started = Date.now();
+    const { scores, provider } = await rerankScores(app, input.text, candidates, { timeoutMs: RERANK_WAIT_MS, userId: input.userId, partial: true });
+    const gate = provider === "local" ? rr.passiveThreshold : rr.pluginPassiveThreshold;
+    const carried = scores
+      ? toScore
+        .slice(0, scores.length)
         .flatMap((h, i) => (gate === undefined ? h.score >= threshold : scores[i] >= gate) ? [{ ...h, score: scores[i] }] : [])
         .sort((a, b) => b.score - a.score)
-        .slice(0, limit);
-    }
-    return pool.filter((h) => h.score >= threshold).slice(0, limit);
+      : pool.filter((h) => h.score >= Math.max(threshold, RERANK_MISSED_GATE));
+    const hits = carried.slice(0, limit);
+    input.trace?.({ gate: !scores ? "missed" : scores.length < toScore.length ? "partial" : "rerank", candidates: toScore.length, scored: scores?.length ?? 0, carried: hits.length, ms: Date.now() - started });
+    return hits;
   }
   return nearMemories(app, { ...near, threshold, limit });
 }

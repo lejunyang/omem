@@ -11,7 +11,7 @@ import type { RunKind } from "./run-kinds.ts";
 import { lentByOthers, localOnly } from "../../peers/mesh.ts";
 import type { App } from "../../../core/app.ts";
 import { peerProfile, allProfiles, type AgentProfile, type RoleName } from "../../../core/config.ts";
-import { citedHits, passiveRecall } from "../../../context/memory/passive.ts";
+import { citedHits, noteRecallGate, passiveRecall } from "../../../context/memory/passive.ts";
 import { recallPurpose, recordRecalls } from "../../../context/memory/recall-stats.ts";
 import { one, run } from "../../../core/db.ts";
 import { HttpError, json, now } from "../../../core/util.ts";
@@ -564,7 +564,7 @@ async function runRoleOnce(app: App, request: RoleRunInput & { spec?: AgentSpec;
     const count = !!input.runId && !input.shadow;
     if (count) recordRecalls(app, told.ids, { ...by, via: "lesson" });
     try {
-      hits = await passiveRecall(app, { text: input.task.slice(0, ABOUT_CHARS), sourceSpaces: [base.recall.sourceSpace], spaces: base.recall.spaces, userId: base.recall.userId, spec: base.recall.own, exclude: new Set(told.ids) });
+      hits = await passiveRecall(app, { text: input.task.slice(0, ABOUT_CHARS), sourceSpaces: [base.recall.sourceSpace], spaces: base.recall.spaces, userId: base.recall.userId, spec: base.recall.own, exclude: new Set(told.ids), trace: count ? (t) => noteRecallGate(app, input.runId!, "task", t) : undefined });
       if (count) recordRecalls(app, hits.map((h) => h.memory.id), { ...by, via: "passive" });
     } catch (e) {
       console.warn("[omem] 给任务带上相关记忆失败：", (e as Error).message);
