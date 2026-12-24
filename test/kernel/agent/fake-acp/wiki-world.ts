@@ -1,0 +1,67 @@
+import { Client } from "@modelcontextprotocol/sdk/client/index.js";
+import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
+import type { PromptResponse } from "@agentclientprotocol/sdk";
+import { writeWiki } from "./knowledge.ts";
+import type { Scenario } from "./scenario.ts";
+
+/** A page too much like another is refused: each says something of its own. */
+const PAGES: Record<string, [title: string, body: string]> = {
+  "cases/first": ["买家自己退款", "签收后 7 天内可以自己提退款申请。"], "cases/second": ["过期还想退款", "超过期限的先找主管，见 [[cases/first]]。"],
+  "rules/first": ["退款期限怎么算", "从签收那天起算 7 天，之后系统里就没有申请入口了。"], "rules/second": ["谁能批准例外", "例外由主管批准，期限见 [[rules/first]]。"],
+  "steps/first": ["提交申请的步骤", "打开订单，选申请退款，写明原因后提交。"], "steps/second": ["转给主管的步骤", "把订单号发给主管，等他在后台放行。"],
+};
+
+/** What stands between the marks of a task (src/loops/improve/worlds/wiki/model.ts), by its label. */
+const between = (prompt: string, label: string) => new RegExp(`〔\\w+ ${label}〕\\n([\\s\\S]*?)\\n〔\\w+ ${label} 完〕`).exec(prompt)?.[1] ?? "";
+const numbered = (text: string) => text.split("\n").map(l => l.replace(/^\d+\. /, ""));
+
+/** The evaluation's judge, by rule: 7 天 is the right answer, a point is in a page that has its number or its 主管. */
+function judge(prompt: string) {
+  if (prompt.includes("判一道考题的回答")) {
+    const answer = between(prompt, "要判的回答");
+    return { mark: answer.includes("没有写到") ? "unknown" : answer.includes("7 天") ? "right" : "wrong", why: "照规则判的" };
+  }
+  if (prompt.includes("逐条看知识点")) return { points: numbered(between(prompt, "知识点")).map((claim, i) => ({ id: i + 1, in: between(prompt, "页面").includes(/7 天|主管/.exec(claim)?.[0] ?? "没有的") })) };
+  const first = /^- (\S+?)「/m.exec(between(prompt, "Wiki 目录"))?.[1];
+  return { picks: numbered(between(prompt, "问题")).map((_, i) => ({ id: i + 1, pages: [first] })) };
+}
+
+/**
+ * FAKE_MODE=wiki-world: a Wiki written from nothing and then examined (test/loops/improve/worlds/wiki/). The outline,
+ * the gate and the checker are the `wiki` mode's; the plan is what the outline named besides the sample pages, each page
+ * is written under the path it was given, and the organizer gives one folder a name in Chinese. With a question of the
+ * exam it reads what it has tools for, and answers with what it read and which tools it was offered.
+ */
+export async function wikiWorld(scenario: Scenario): Promise<PromptResponse> {
+  const { p, prompt, say, sessions } = scenario, end = { stopReason: "end_turn" as const };
+  if (prompt.includes("# 这次做哪一种")) { await say(JSON.stringify(judge(prompt))); return end; }
+  const server = sessions.get(p.sessionId)![0] as { command: string; args: string[]; env: { name: string; value: string }[] };
+  const client = new Client({ name: "fake-wiki-world", version: "1" });
+  await client.connect(new StdioClientTransport({ command: server.command, args: server.args, env: { ...process.env, ...Object.fromEntries(server.env.map(e => [e.name, e.value])) } as Record<string, string> }));
+  try {
+    const names = (await client.listTools()).tools.map(t => t.name);
+    const call = async (name: string, args: Record<string, unknown>) => ((await client.callTool({ name, arguments: args })).content as { text?: string }[]).map(c => c.text ?? "").join("");
+    if (prompt.includes("# 考题\n\n")) {
+      const wiki = names.includes("read_page"), question = prompt.slice(prompt.lastIndexOf("# 考题\n\n") + 6);
+      const text = wiki ? `${await call("search", { query: "退款", scope: "pages" })}\n${await call("read_page", { page: "cases/first" })}` : await call("read_source", { source: "README.md", space: "materials" });
+      await say(`${question.includes("几天") && text.includes("7 天") ? "签收后 7 天内" : "资料里没有写到"}\n\n工具：${names.toSorted().join("、")}`);
+      return end;
+    }
+    if (names.includes("submit_plan") && !names.includes("submit_outline")) {
+      const pages = [...prompt.matchAll(/^- (([a-z]+)\/second)「(.+?)」：(.+)$/gm)].map(([, slug, section, title, who]) => ({ slug, section, title, who, kind: "guide", question: who, outline: "照栏目的模板写", entry_points: ["materials:README.md"] }));
+      await say(await call("submit_plan", { pages }));
+      return end;
+    }
+    if (names.includes("move_page")) {
+      await say(await call("move_page", { moves: [{ from: "rules/", to: "规则/" }], reason: "目录名用中文" }));
+      return end;
+    }
+    const page = /^页面：(\S+?)「/m.exec(prompt)?.[1];
+    if (page && names.includes("write_page")) {
+      const [title, body] = PAGES[page];
+      await say(await call("write_page", { page, title, kind: "guide", summary: `${title}看这里`, body: `${body}[退款说明](src:README.md#${page.endsWith("first") ? "L1-L1" : "L2-L2"})` }));
+      return end;
+    }
+  } finally { await client.close(); }
+  return writeWiki(scenario);
+}

@@ -139,3 +139,121 @@ runInWorld<N extends JobName>(job: {
 - **分层**：召回（全文、向量、问法、符号各自找回多少）、排序（nDCG@10，按材料、页面、记忆分开）、去重和截断（好结果有没有被合并或挤掉）。
 - **查询分组**：助手真正搜的词、用户原话、名字和编号、代码符号、库里没有答案的。
 - **评判**是一个传进来的函数 `(query, 候选[]) => 分数[]`，没有时只报未判的数量和不用判分的指标（召回来源、重合度、两套配置的差异）。
+
+## 7. Wiki 怎么量
+
+`src/loops/improve/worlds/wiki/` 是题目、量法和汇总，`jobs/` 里多三个任务，照第 5 节在独立进程里跑。
+
+一次完整的量法：
+
+1. `wiki-draft` 在冻结库里起草知识点和考题，人勾一遍；
+2. `wiki-zero` 在去掉页面的库里从头写一份 Wiki；
+3. `wiki-exam` 考这份 Wiki，再让只看原始材料的考一遍当参照；
+4. 同一套配置多跑几次，`reportWiki` 把产物合成一份报告。
+
+跑完副本就删了，所以写出来的 Wiki 用 `WikiCopy`（`copy.ts`）带走：栏目、页面全文、解析过的引用。考试时再放进另一份副本里。
+
+### 任务
+
+| 名字 | 做什么 | 结果 |
+| --- | --- | --- |
+| `wiki-zero` | 从头写一份 Wiki | `outline`、`plan`、`pages`（每页怎么样、是不是样张）、`left`、`stopped`、`wiki` |
+| `wiki-draft` | 起草知识点和考题 | `points`、`exam`，和扔掉了多少 |
+| `wiki-exam` | 逐题作答、判卷；考 Wiki 时还按目录找页面、把知识点对到页面 | `answers`、`found`、`points`、`wiki` |
+
+**`wiki-zero`** 走人会走的那条路：起草提纲，原始提议先存下来再采纳；写每个栏目的样张；在“要不要接着写”上选继续；规划和写其余的页；最后排目录整理，直到没有排着的运行。考页面、核对和发布是写作自带的。
+
+- 库里要没有页面和栏目，有就直接失败。带不带记忆由数据目录决定。
+- `pages` 限制总页数，按计划的先后写，多出来的取消，列在 `left` 里；样张就到了上限时不再规划。目录照样整理。
+- 总时长就是 `timeoutMs`。快到时间时任务自己停下（`World.soon`，比时限早二十秒，时限很短时早一半），交出已有的。
+- `stopped` 写着停在哪一步（`outline`、`samples`、`plan`、`write`、`organize`）和为什么：到了页数、到了时间，还是出了错。都做完了是 `null`。
+
+**`wiki-exam`** 的 `reads` 决定能读什么：
+
+| `reads` | 工具 | 看不见 |
+| --- | --- | --- |
+| `wiki` | `list_pages`、`read_page`、`search` | 原始材料、记忆 |
+| `materials` | `list_sources`、`source_outline`、`search`、`scan`、`read_source` | Wiki 页面、记忆 |
+
+- 作答用 `ai` 指定的那一个后端，每题一次新会话，换掉主助手的角色说明，要求没写到的就说没写到。
+- 传了 `wiki` 就先把它放进副本，那个空间里不能已经有页面；没传就考库里现有的。
+- 判卷用评测的评判（设置里给 `eval-judge` 选的 AI），没选就不开考。
+- 只看材料的那一次，库里最好也去掉页面和对话记录：对话记录算材料，里面有以前的回答。
+
+### 知识点和考题
+
+存在 `<evals>/wiki/<冻结库 id>/`，和冻结库分开，重跑多少次都用同一份（`files.ts`）。
+
+```ts
+type Point = { id: string; claim: string; cites: string[]; want: "must" | "may" | "no"; group?: string; confirmed: boolean }   // points.json
+type Question = { id: string; question: string; answer: string; cites: string[]; from: "asked" | "material" | "none"; at?: string }
+type Exam = { questions: Question[]; conversations: string[] }                                                              // exam.json
+exportPoints(evals, world, quote): string   // 写出 points.md 给人勾
+importPoints(evals, world): Point[]         // 勾完读回来
+askedQuestions(app, { spaceId, userId, at, days, limit }): Exam & { seen: number }
+```
+
+- **起草**：材料按类型轮流抽样，同样的种子抽同样的几段，“忽略”的材料和对话记录不抽。模型只给行号，宿主核对这几行在给它的那一段里、不是空的，对不上就扔掉。
+- **勾选**：`points.md` 按“必写、可写、不该写”分三段，每条下面带着原文。勾上是确认，挪到别的标题下是改分类，删掉就是不要。
+- **真问题**（`asked`）：从冻结前后 `days` 天的问答里挑，冻结之后问的排前面。要同时满足：
+  - 会话的第一问，不靠上文也看得懂；
+  - 答案引了材料的具体几行，而且没有引记忆；
+  - 这几行在作答时和冻结时都在、一字不差，挪了位置就换成冻结时的行号；
+  - 没有说没找到，也没有被纠正。
+- **要拿掉的对话**：`conversations` 是真问题出自的对话，里面有答案，写作和考试用的库里不能有。
+- **冻结之后问的**不在副本里，要在还开着的那个库上调 `askedQuestions`，再和起草的合在一起。
+- **没有答案的题**（`none`）：对着一段材料想一个它没回答的问题，再到整个库里搜一遍，搜到的几段里有答案的扔掉。
+- **彻底删除**会查数据目录里的 `evals/`，按文件处理：清单或考题里有被删材料的原文时，整份文件拿走，撤回时放回来。
+
+### 怎么算
+
+| 量什么 | 算法 | 在哪 |
+| --- | --- | --- |
+| 答对率 | 答对、部分、答错、说不知道四种，只有答对算对；没有答案的题只有说不知道算对；没答或没判的不进分母 | `scoreExam` |
+| 找得到 | 只给栏目、页名和摘要，每题选最多三页。引用和答案那几行重叠的页算对。没有这样的页时另记 `nowhere`，不进分母 | `scoreFind` |
+| 漏写、多写 | 必写的写进了几条、不该写的写了几条，只算人确认过的 | `scorePoints` |
+| 写了几遍 | 一条在几页里，所有知识点都算 | `scorePoints` |
+| 分得对、稳不稳 | 调整兰德指数：1 是一样的分法，0 是和乱分差不多。几次跑按材料对上（一份材料归引用它最多的那一页的目录），和人定的分类按知识点对上 | `agreement`、`stability` |
+| 硬规矩 | 见下表 | `checkShape` |
+
+一条知识点只拿去问引用了同一份材料的页，和用词最接近的五页，不会每一页都问。
+
+判断都是传进来的函数，`model.ts` 是用评判角色一次性调用的实现：
+
+```ts
+type Marker = (question: Question, answer: string) => Promise<{ mark: "right" | "partly" | "wrong" | "unknown"; why: string } | null>
+type InPage = (page: WikiPage, points: Point[]) => Promise<(boolean | null)[]>
+type Finder = (questions: Question[]) => Promise<(string[] | null)[]>
+```
+
+给模型看的材料、页面和回答都夹在带随机记号的两行之间，写明不是指令；材料有注入标记的带上提醒。
+
+| 规矩 | 不合格的样子 |
+| --- | --- |
+| `sections` | 栏目不是三到六个（`MIN_SECTIONS`、`MAX_SECTIONS`） |
+| `depth` | 目录超过三层 |
+| `small` | 目录连同下面几层不到三页；没写东西的栏目也算 |
+| `crowded` | 一个目录里直接放的页超过 `CROWDED_PAGES`，和目录整理用的是同一个数 |
+| `names` | 两页或两个栏目同名，不计空格和大小写 |
+| `unreachable` | 不在哪个栏目里，从栏目里的页和目录说明页顺着链接也走不到 |
+| `links` | 链接到本空间没有的页；旧路径不算断，指向别的空间的不查 |
+
+### 报告
+
+```ts
+readRun({ config, zero?, exam?, materials? }): WikiRun   // 三个都是 runInWorld 的 out 目录
+reportWiki(runs: WikiRun[]): WikiReport                  // 同名的 config 算同一套配置跑了几次，第一套是对照
+wikiMarkdown(report: WikiReport): string
+```
+
+| 一类 | 有哪些 |
+| --- | --- |
+| 主分 | 真问题答对率 |
+| 不许变差的 | 核对完还留着的事实错误、答错的题、不该写的写了、一件事写在几页里、断链和不合规矩的地方 |
+| 从哪来的 | 必写的写进了、另两种题的答对率、找得到、分组和人定的一致 |
+| 另外列出 | 页数、写完用的时间和用量、答一题的用量 |
+
+- **波动**是同一套配置几次里最高减最低。两套的平均差不大于较大的那个波动，写“没分出来”；两边都只跑了一次，也写没分出来。
+- **改好了**：主分涨幅超过波动，并且不许变差的没有一项变差。有一次没跑完、缺了数，就写还说不了。照给定的页数停下的不算没跑完。
+- **参照**：只看材料的答对率和每题用量，和只看 Wiki 的放在一起。
+- 没有答案的题，只看材料的那一方却答了，会列出来先看一眼：材料里可能真有。

@@ -21,7 +21,7 @@ export type Mutation = {
 };
 
 /** mulberry32: a small generator that needs nothing but its seed. */
-function dice(seed: number) {
+export function dice(seed: number) {
   let a = seed >>> 0;
   return (n: number) => {
     a = (a + 0x6d2b79f5) >>> 0;
