@@ -39,16 +39,17 @@ it("同类故障按原运行分别统计，筛选权限后再取最近一条", (
   expect(listIncidents(app, { area: "tool", limit: 10 }, "owner")).toHaveLength(3);
 });
 
-it("keeps at most twenty thousand rows and expires rows after thirty days", () => {
-  const past = new Date(Date.now() - 31 * 86400_000).toISOString();
+it("keeps at most twenty thousand rows and expires rows after ninety days", () => {
+  const past = new Date(Date.now() - 91 * 86400_000).toISOString();
   tx(app.db, () => {
     const insert = app.db.prepare("insert into incidents(id,area,code,severity,message,fingerprint,first_at,last_at) values(?,'host','test','warn','test',?,?,?)");
     for (let i = 0; i < INCIDENT_LIMIT; i++) insert.run(String(i), String(i), past, past);
   });
   recordIncident(app, failure);
   expect(one<{ n: number }>(app.db, "select count(*) n from incidents")?.n).toBe(INCIDENT_LIMIT);
+  run(app.db, "update incidents set last_at=? where id='7'", new Date(Date.now() - 80 * 86400_000).toISOString());
   cleanupIncidents(app);
-  expect(all(app.db, "select id from incidents")).toHaveLength(1);
+  expect(all(app.db, "select id from incidents")).toHaveLength(2);
 });
 it("does not throw when recording fails or install handlers in tests", () => {
   const errors = vi.spyOn(console, "error").mockImplementation(() => {});
