@@ -27,7 +27,7 @@ export async function buildWorld({ evals, id, home, without, vectors }: BuildJob
   const app = App.open(home);
   try {
     sqliteExec(app.db, "pragma synchronous = off");
-    const missing = new Set<string>(), here = new Set<string>();
+    const missing = new Set<string>(), here = new Set<string>(), known = new Set<string>();
     const partOf = (t: WorldTable, row: Row) => (typeof t.part === "function" ? t.part(row) : t.part);
     /** Rows as today's tables have them: a column no longer there is dropped, one that is new takes its default. */
     const put = (t: WorldTable, verb = "insert or replace") => {
@@ -43,7 +43,9 @@ export async function buildWorld({ evals, id, home, without, vectors }: BuildJob
         const part = partOf(t, row);
         // A material whose text is gone is not there, and what hangs on it is not either.
         if (part && without.includes(part) || (t.name === "sources" ? row.text === null : typeof row.source_id === "string" && !here.has(row.source_id))) continue;
+        if (typeof row.memory_id === "string" && !known.has(row.memory_id)) continue;
         if (t.name === "sources") here.add(String(row.id));
+        if (t.name === "memories") known.add(String(row.id));
         // Every row of a table was written with the same columns: one statement, not one for each of a hundred thousand.
         if (!names) {
           names = Object.keys(row).filter((c) => columns.has(c));
@@ -91,6 +93,7 @@ function afterIndex(app: App, put: (t: WorldTable, verb?: string) => void, dir: 
   for (const t of TABLES) if (t.after && t.name !== "pages") put(t);
   run(app.db, "delete from page_cites where page_id not in (select id from pages)");
   run(app.db, "delete from cite_anchors where holder like 'page:%' and substr(holder, 6) not in (select id from pages)");
+  run(app.db, "delete from cite_anchors where holder like 'mem:%' and substr(holder, 5) not in (select id from memories)");
   for (const p of eachLine<Row>(rowsFile(dir, "pages"))) run(app.db, "update pages set created_at = ?, updated_at = ? where id = ?", p.created_at ?? p.updated_at, p.updated_at, p.id);
   // Those that are in the table alone, not in the page's own header, were taken out as it was indexed.
   put(TABLES.find((t) => t.name === "page_aliases")!, "insert or ignore");

@@ -170,6 +170,7 @@ describe.skipIf(sqliteOnly("冻结只从 SQLite 的数据目录来"))("冻结库
     const add = (spaceId: string, kind: "preference" | "experience" | "fact", content: string, more: { agent?: string; userId?: string } = {}) => remember(app, { spaceId, kind, content, ...more }).id;
     const style = add("personal", "preference", "写文档时先给做法"), learnt = add("proj", "experience", "写流程页要先核对谁来批", { agent: "wiki-writer" });
     const others = [add("proj", "experience", "项目 A 的报销单周五之前交"), add("personal", "fact", "本人在写差旅制度")];
+    for (const id of [learnt, others[0]]) run(app.db, "insert into memory_recalls(memory_id, run_id, at, purpose, via) values(?, 'r1', ?, 'task', 'lesson')", id, now());
     const groups = JSON.stringify({ groups: { 旧的: { enabled: false } }, skills: { 做法: { group: "旧的" } } });
     writeFileSync(join(app.libraryDir, "skill-groups.json"), groups);
     const ids = (id: string) => readRows<{ id: string }>(evals, id, "memories").map((r) => r.id).sort();
@@ -179,11 +180,15 @@ describe.skipIf(sqliteOnly("冻结只从 SQLite 的数据目录来"))("冻结库
     expect(ids(part.id)).toEqual(expect.arrayContaining([style, learnt]));
     expect(w.spaces.find((s) => s.id === "personal")?.why).toBe("cited");
     expect(readRows(evals, w.id, "sources").some((r) => r.id === own)).toBe(false);
-    const home = fresh();
-    await restoreWorld(evals, w.id, home);
+    const home = fresh(), bare = fresh();
+    await Promise.all([restoreWorld(evals, w.id, home), restoreWorld(evals, part.id, bare, { without: ["memories"] })]);
     expect(readFileSync(join(home, "library", "skill-groups.json"), "utf8")).toBe(groups);
+    // 不带记忆时，写法要求照旧：带过几次也留着，哪条算闲置才和原来一样。
+    expect(rowsOf<{ id: string }>(bare, "select id from memories").map((r) => r.id).sort()).toEqual([style, learnt].sort());
+    expect(rowsOf(bare, "select memory_id from memory_recalls")).toEqual([{ memory_id: learnt }]);
     for (const id of [w.id, part.id]) dropWorld(evals, id);
     rmSync(join(app.libraryDir, "skill-groups.json"));
+    run(app.db, "delete from memory_recalls");
     run(app.db, "delete from memories where id in (select value from json_each(?))", JSON.stringify([style, learnt, ...others]));
   }, 120_000);
 
