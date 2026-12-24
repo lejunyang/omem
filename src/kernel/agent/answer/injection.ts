@@ -61,19 +61,22 @@ function audienceText({ audiences: [first, ...rest], extra }: AnswerStyle) {
   ].join("\n\n");
 }
 
+/** 说的是怎么写，没有用没用上一说。 */
+const notKnowledge = () => [];
+
 export function bindAnswerInjections(): void {
   const owner = "answers";
   registerContextPredicate<"environment", AnswerTemplateEnvironmentInput>(owner, "answers.chosen", "environment", "AnswerTemplateEnvironmentInput", input => !!input.answer);
   registerContextInjection<"environment", AnswerTemplateEnvironmentInput>(owner, "answers.template", "environment", "AnswerTemplateEnvironmentInput", {
-    mode: "sync", render: input => templateText(input.answer!.template, input.tools) + documentText(input.answer!.document),
+    mode: "sync", render: input => templateText(input.answer!.template, input.tools) + documentText(input.answer!.document), refs: notKnowledge,
   });
   registerContextPredicate<"task", AnswerAudienceTaskInput>(owner, "answers.audienceChosen", "task", "AnswerAudienceTaskInput", input => !!input.answer);
   registerContextInjection<"task", AnswerAudienceTaskInput>(owner, "answers.audience", "task", "AnswerAudienceTaskInput", {
-    mode: "sync", render: input => audienceText(input.answer!),
+    mode: "sync", render: input => audienceText(input.answer!), refs: notKnowledge,
   });
   registerContextPredicate<"turn", AnswerAudienceTurnInput>(owner, "answers.audienceChosen", "turn", "AnswerAudienceTurnInput", input => !!input.answer);
   registerContextInjection<"turn", AnswerAudienceTurnInput>(owner, "answers.audience", "turn", "AnswerAudienceTurnInput", {
-    mode: "sync",
+    mode: "sync", refs: notKnowledge,
     render: ({ answer, seen, tools }) => {
       const now = seenOf(answer!);
       // 会话进行中换了模板或改了它的内容：系统提示里还是旧的，这一轮把新的给出来。

@@ -31,6 +31,7 @@ export const consumers: readonly ConsumerDeclaration[] = [
       { kind: "definitions", required: false }, { kind: "memory", required: false }, { kind: "requirements", required: false },
       { kind: "search", required: false }, { kind: "skills", required: false }, { kind: "cases", required: false },
       { kind: "people", required: false }, { kind: "work", required: false }, { kind: "flows", required: false }, { kind: "items", required: false },
+      { kind: "repo-lessons", required: false },
     ],
     writes: [{ kind: "cases", required: true }, { kind: "memory", required: false }, { kind: "pages", required: false }],
     files: ["outcome-review.ts"],

@@ -16,6 +16,7 @@ import { groupPick, policyScope } from "../../kernel/agent/prompt/ai-policy.ts";
 import { canReadRun, canAccessRun } from "../../kernel/identity/permissions.ts";
 import { longTaskForRun } from "../../loops/supervise/supervisor-code.ts";
 import { def } from "../../kernel/tools/registry.ts";
+import { markCarried } from "../../kernel/base/diagnostics/injection-uses.ts";
 import { readAgentSpec, findAgentSpec } from "../../kernel/agent/prompt/specs.ts";
 import { dispatchBoard, readBoard, reviewBoard, cancelBoard } from "../../context/work/work-board.ts";
 import { getThread } from "../../kernel/agent/session/threads.ts";
@@ -309,6 +310,7 @@ export function registerDelegationTools() {
       const execution = validateExecution(ctx.app, a.execution, beneficiaryFor(ctx), false, policyScope(ctx.app, "agent", undefined, findAgentSpec(ctx.app, a.name) ?? undefined));
       const spec = delegatableRole(a.name) ? { name: a.name, status: "active", space: undefined } : readAgentSpec(ctx.app, a.name);
       if (spec.status !== "active") throw new HttpError(400, `档案 ${a.name} 是草稿，需要本人先启用`);
+      markCarried(ctx.app, ctx.runId, [`agent:${spec.name}`]);
       const extraTools = lendTools(ctx, a.extra_tools);
       if (extraTools.length && (ctx.peer || (ctx.runId && (getRun(ctx.app, ctx.runId).input as { rule?: unknown }).rule))) throw new HttpError(400, "从别的设备交办、或在规则的运行里交办时不能借工具");
       if (ctx.peer) return peerDispatch(ctx, spec, a.task, execution, a.space);
@@ -385,6 +387,7 @@ ${r.answer}${r.missed.length ? `
       const execution = validateExecution(ctx.app, a.execution, beneficiaryFor(ctx), false, policyScope(ctx.app, "agent", undefined, spec));
       if (spec.status !== "active") throw new HttpError(400, `档案 ${a.name} 是草稿，需要本人先启用`);
       if (spec.name === ctx.spec) throw new HttpError(400, "不能请教自己");
+      markCarried(ctx.app, ctx.runId, [`agent:${spec.name}`]);
       // From another device the answer can take longer than a forwarded request waits: queue it like run_agent.
       if (ctx.peer) return peerDispatch(ctx, spec, a.question, execution);
       const { consultAgent } = await import("../../loops/coding/consult.ts");

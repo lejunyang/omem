@@ -4,7 +4,7 @@ import type { RunTrigger } from "../../kernel/runs/run-trigger.ts";
 import { isSearchAnswer } from "../search/answer.ts";
 import type { NominationRow } from "./distill/nominations.ts";
 
-type Origin = "asked" | "guess";
+export type Origin = "asked" | "guess";
 type Writer = { kind: string; input: string; trigger: string | null; coverage?: boolean; corrected?: boolean };
 type WriteInput = Record<string, unknown> & {
   brief?: { slug: string }; distill?: string[]; ids?: string[]; questionIds?: string[]; generation?: string;
@@ -42,6 +42,13 @@ function nominationsFor(app: App, ids: string[]) {
   return ids.map(id => one<Nomination>(app.db, `select n.origin,n.corrected,n.result,n.batch_run,n.write_run,r.kind,r.input,
     exists(select 1 from distill_leads l where l.nomination=n.id and l.kind='miss') as miss
     from distill_nominations n left join runs r on r.id=n.run_id where n.id=?`, id)).filter(n => n !== undefined);
+}
+
+/** 这条提名写成新页面以后算在哪几类推测来的页面里：写页面的运行，和提名的那种运行。有人问过的、来由不清楚的没有。 */
+export function guessedKinds(app: App, id: string): string[] {
+  const nominations = nominationsFor(app, [id]);
+  if (derivedOrigin({ kind: "wiki-write", input: "{}", trigger: null }, {}, nominations) !== "guess") return [];
+  return ["wiki-write", ...nominations.flatMap(n => n.kind ?? [])];
 }
 
 export function pageOrigin(app: App, runId: string, spaceId: string, slug: string): Origin | null {

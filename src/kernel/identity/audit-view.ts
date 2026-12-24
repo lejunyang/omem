@@ -75,6 +75,7 @@ const LABELS: Record<string, string> = {
   "operation.rules": "保存操作规则", "command.rules": "保存命令规则",
   "operation.pack.enable": "启用规则包", "operation.pack.disable": "停用规则包", "operation.approve": "批准了一次操作",
   "agents.network-policies": "保存 AI 后端的网络条件",
+  "wiki.source.tighten": "收紧了一类来源的新页面名额", "wiki.source.loosen": "放开了一类来源的新页面名额",
 };
 const OP_KIND: Record<string, string> = { command: "命令", http: "HTTP 请求", file: "文件", tool: "工具" };
 /** An operation's last word: what the rules or the approver did with it. */
