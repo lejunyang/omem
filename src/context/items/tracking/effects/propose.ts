@@ -3,7 +3,7 @@ import { all } from "../../../../core/db.ts";
 import { listSpaces } from "../../../../core/spaces.ts";
 import { isSharedSpace } from "../../members/people.ts";
 import { getItem } from "../../store.ts";
-import { tierRequest } from "../classify.ts";
+import { tierRequest } from "../tier-material.ts";
 import { publicTitle } from "../groups/find.ts";
 import { KIND_LABEL } from "../push/direct.ts";
 import { hereSince } from "../push/here.ts";

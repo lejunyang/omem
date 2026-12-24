@@ -13,7 +13,7 @@ import { liftBlock, listBlocks } from "../../../src/kernel/identity/capture/bloc
 import { upsertSource } from "../../../src/context/sources/store.ts";
 import { cleanupFetched, mergeLibrary, overwriteLocal, snapshotStream, type Fetched } from "../../../src/kernel/peers/pull.ts";
 import { sqliteOnly, testApp } from "../../helpers.ts";
-import { capture, filesWith, finishedRun, mei, member, message, tablesWith, textOf, wang } from "./fixture.ts";
+import { clock, NOON_ZONE, capture, filesWith, finishedRun, mei, member, message, tablesWith, textOf, wang } from "./fixture.ts";
 
 const apps: App[] = [];
 const open = () => { const app = testApp(); apps.push(app); return app; };
@@ -89,7 +89,7 @@ describe.skipIf(sqliteOnly("设备间拉取按 SQLite 文件打包、合并"))("
 /** One person's data on two devices: the same chat and document, and what was written from them on the first. */
 async function two(): Promise<{ here: App; there: App; chat: string; doc: string }> {
   const here = open(), there = open();
-  for (const app of [here, there]) app.config.timezone = "UTC";
+  for (const app of [here, there]) app.config.timezone = NOON_ZONE;
   const space = member(here, "mei", "小梅");
   capture(here, "mei", "oc_a", [message("oc_a", "a1", SECRET, wang), message("oc_a", "a2", "值班改成两周一轮", wang)]);
   const chat = sourceId(here, "lark:oc_a")!, doc = upsertSource(here, { spaceId: space, kind: "doc", uri: "note/duty", title: "值班", text: "值班两周一轮\n周一上午交接" }).id;
@@ -105,9 +105,8 @@ const SECRET = "下个月要调去别的城市，先别告诉大家";
 const status = (app: App, id: string) => one<{ status: string }>(app.db, "select status from erasures where id = ?", id)?.status;
 const clean = (app: App) => { expect(tablesWith(app, SECRET, ["erasure_held"])).toEqual([]); expect(filesWith(app, SECRET)).toEqual([]); };
 const forget = (app: App, chat: string, now = false) => confirm(app, "mei", { scope: { kind: "chat", source: chat }, now });
-const today = new Date();
 /** Three in the morning, some days from now. */
-const night = (n: number) => { vi.useFakeTimers({ toFake: ["Date"] }); vi.setSystemTime(Date.UTC(today.getUTCFullYear(), today.getUTCMonth(), today.getUTCDate() + n, 3)); };
+const night = (n: number) => { vi.useFakeTimers({ toFake: ["Date"] }); vi.setSystemTime(clock(3, n)); };
 const days = (n: number) => { vi.useFakeTimers({ toFake: ["Date"] }); vi.setSystemTime(Date.now() + n * 86400_000); };
 
 describe.skipIf(sqliteOnly("设备间拉取按 SQLite 文件打包、合并"))("删除跟着人的几台设备走", () => {

@@ -790,9 +790,9 @@ const payloads = toOtlp(events, {
 
 ## 把平台条目同步成事项
 
-插件声明 `permissions.itemProvider: true`，通过 `api.itemProvider({ id, label, statuses, targetHint?, object?, pull, setStatus? })` 注册。`targetHint` 是一句话，说明订阅时“目标”填什么（如“仓库，写成 owner/repo”），显示在网页的输入框旁。宿主给接口加插件前缀，例如 `sample:issues`。`statuses` 把外部状态映射为 `active`、`done` 或 `cancelled`。`pull(ctx, { target, cursor })` 返回一页 `{ items, cursor, done }`。每条至少有稳定的 `key`、`url`、`title`、外部 `status` 和 `updatedAt`。可附修订号、父条目键、负责人、类型及摘要。
+插件声明 `permissions.itemProvider: true`，通过 `api.itemProvider({ id, label, statuses, targetHint?, object?, tiers?, pull, setStatus? })` 注册。`targetHint` 是一句话，说明订阅时“目标”填什么（如“仓库，写成 owner/repo”），显示在网页的输入框旁。宿主给接口加插件前缀，例如 `sample:issues`。`statuses` 把外部状态映射为 `active`、`done` 或 `cancelled`。`pull(ctx, { target, cursor })` 返回一页 `{ items, cursor, done }`。每条至少有稳定的 `key`、`url`、`title`、外部 `status` 和 `updatedAt`。可附修订号、父条目键、负责人、类型及摘要。
 
-`object` 写本插件的一种对象（不带前缀）：条目的 `key` 就是对象的键，导入的事项自动挂上它，状态由下一轮 `object-poll` 去读。负责人 `assignee` 写账号，或 `{ id, name?, email? }`，团队订阅靠邮箱把他对应到成员。
+`object` 写本插件的一种对象（不带前缀）：条目的 `key` 就是对象的键，导入的事项自动挂上它，状态由下一轮 `object-poll` 去读。条目不是需求时（比如发布单）写 `tiers: false`，团队跟踪就不给它们定级。负责人 `assignee` 写账号，或 `{ id, name?, email? }`，团队订阅靠邮箱把他对应到成员。
 
 本人在 设置 → 推进工作 → 事项同步（`web/src/modules/items/components/ItemSyncSettings.vue`）订阅、调整和暂停，接口是：`GET /api/item-sync` 查看数据源和已启用的目标（每个目标带 `items` 已导入几件、`synced_at` 上次读到的时间、`error`），`PUT /api/item-sync` 指定空间、目标、建事项及回写方式，`POST /api/item-sync/:id/pull` 现在读一次。默认先建候选，状态回写前询问本人。开启同步时可选择直接建事项或直接写回。宿主保管游标。对同一提供者、同一用户和连接账号，相同外部键归首次导入它的空间（`external_item_links.home_space` 记这张单子归谁：个人订阅是他的个人空间，团队订阅是那个空间）。该空间的重叠订阅更新同一件事项，其他空间跳过该键。父键可指向同页或已导入的条目，父子须同空间、同提供者、同连接主体，并遵守事项树的三层限制。
 
