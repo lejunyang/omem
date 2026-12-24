@@ -97,7 +97,7 @@ export function judgeWaiting(app: App, now = Date.now()): Verdict {
     body: [
       runs.length ? `${runs.length} 件后台任务排了很久还没开始，最早的等了 ${hours(now - Date.parse(runs[0].at))}。` : "",
       held.length ? `${held.length} 份材料等决策模型判要不要细读，最早的等了 ${hours(now - held[0].since)}；等满一天就照常读。` : "",
-      "多半是 AI 的额度用完了或并行的名额不够：看 运行 页排队的，和 设置 → Agent → 并行。",
+      "多半是 AI 的额度用完了或并行的名额不够：看 运行 页排队的，和 设置 → 后端与模型。",
     ].filter(Boolean).join("\n") };
   const users = [...new Set([...runs, ...held].map((r) => r.user_id))], only = users.length === 1 && members(app).find((u) => u.id === users[0]);
   if (only) tell(app, only.id, { ...v, title: "替你整理的材料等了很久还没处理" });
@@ -127,5 +127,5 @@ export function judgeQuiet(app: App, now = Date.now()): Verdict {
   }
   // `at` 不是今天：同一次变化只说一遍，两周后它就成了平时的比例。
   return { kind: "quiet-rate", bad: lines.length > 0, at: day, title: "消息突然大多判成了“不用管”",
-    body: [...lines, "刚改过规则、关注或判断方案就不用管；不然到 数据 → 各入口的结论 看看判成“不用管”的，有该提醒的点“这条该提醒我”。"].join("\n") };
+    body: [...lines, "刚改过规则、关注或判断方案就不用管；不然到 数据 → 后台任务留下了什么 → 四个入口各出了什么结论，点“没做什么”的数字看看，有该提醒的点“这条该提醒我”。"].join("\n") };
 }
