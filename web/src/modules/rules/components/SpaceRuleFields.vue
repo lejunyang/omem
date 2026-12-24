@@ -7,7 +7,7 @@ import CronEditor from "../../runs/components/CronEditor.vue";
 import RuleConditions from "./RuleConditions.vue";
 import type { Rule } from "../lib/rule-model";
 import ItemActionFields from "./ItemActionFields.vue";
-import { actions, events, fields, newAction, newTrigger, ops, triggers } from "../lib/space-rule";
+import { actions, events, fields, metricOps, newAction, newTrigger, ops, triggers } from "../lib/space-rule";
 
 const form = defineModel<Rule>({ required: true });
 const adding = ref<typeof actions[number]["value"] | null>(null);
@@ -33,7 +33,7 @@ function move(i: number) {
     <template v-else>
       <UiSelect v-if="form.trigger.event === 'omem'" :model-value="form.trigger.omemTypes ?? []" multiple @update:model-value="v => form.trigger.omemTypes = v" :options="events" aria-label="事件" />
       <p class="small muted">切换触发方式会清空原有条件。</p>
-      <RuleConditions :key="form.trigger.event" v-model="form.conditions" structured-only :fields="fields[form.trigger.event]" :ops="ops" />
+      <RuleConditions :key="form.trigger.event" v-model="form.conditions" structured-only :fields="fields[form.trigger.event]" :ops="ops" :field-ops="metricOps" />
     </template>
     <UiSelect v-model="form.judge" size="sm" aria-label="判断方式" :options="[{ value: 'code', label: '按条件判断' }, { value: 'code+ai', label: '命中后由模型确认' }, { value: 'ai', label: '让模型按说明判断' }]" />
   </section>
