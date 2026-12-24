@@ -1,9 +1,9 @@
 import { json } from "../../../core/util.ts";
 import { OUTLINE_KIND } from "../../../context/wiki/outline/schema.ts";
-import { refsOf, sourcesIn, type Reach } from "./scope.ts";
+import { isLesson, refsOf, sourcesIn, type Reach } from "./scope.ts";
 import type { Row } from "./store.ts";
 
-/** What can be left out when a world is assembled (restore.ts). */
+/** What can be left out when a world is assembled (restore.ts). `memories` are what is known; preferences and what a role has learnt stay, or the writing would change with them. */
 export type Part = "pages" | "conversations" | "memories";
 /** Which rows of a table go into a world, in the order they are read and put back. */
 export type WorldTable = {
@@ -93,9 +93,9 @@ export const TABLES: WorldTable[] = [
   { name: "wiki_node_homes", rows: bySpace },
 
   // Memories. Of what was brought to mind, only as far back as passive recall looks.
-  { name: "memories", rows: by("id", (r) => r.memories), drop: ["embedding"], part: "memories" },
+  { name: "memories", rows: by("id", (r) => r.memories), drop: ["embedding"], part: (m) => (isLesson(m) ? null : "memories") },
   { name: "memory_folders", rows: bySpace, part: "memories" },
-  { name: "memory_recalls", rows: by("memory_id", (r) => r.memories), keep: (x, r) => String(x.at) >= r.since, part: "memories" },
+  { name: "memory_recalls", rows: by("memory_id", (r) => r.memories), keep: (x, r) => String(x.at) >= r.since },
 
   // Pages, and what they are written from. Their text is in the library; the row says when each was written.
   { name: "pages", rows: by("id", (r) => r.pages), drop: ["body"], part: "pages", after: true },
@@ -131,7 +131,7 @@ export const TABLES: WorldTable[] = [
   { name: "search_log", keep: (s, r) => s.user_id === r.user && String(s.at) >= r.since, part: "conversations" },
   { name: "page_reads", rows: bySpace, part: "pages" },
 
-  { name: "cite_anchors", rows: bySource, part: (a) => holderPart(String(a.holder)), after: true, keep: (a, r) => {
+  { name: "cite_anchors", rows: bySource, part: (a) => (String(a.holder).startsWith("page:") ? "pages" : null), after: true, keep: (a, r) => {
     const holder = String(a.holder), id = holder.slice(holder.indexOf(":") + 1);
     return ({ page: r.pages, mem: r.memories, sf: r.wanted.findings, pf: r.wanted.facts } as Record<string, Set<string>>)[holder.slice(0, holder.indexOf(":"))]?.has(id);
   } },

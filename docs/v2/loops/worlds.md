@@ -67,7 +67,7 @@ restoreWorld(evals: string, id: string, into: string, opts?: RestoreOptions): Pr
 listWorlds(evals: string): Manifest[]; readRows(evals, id, table); worldText(evals, hash)   // store.ts
 ```
 
-`RestoreOptions.without` 去掉一部分内容再灌：`pages`（页面、栏目、提名、线索、未决问题、指正、提纲提议，给从 0 到 1 用）、`conversations`（对话记录、工作文件、运行记录，它们常带旧页面的内容）、`memories`。
+`RestoreOptions.without` 去掉一部分内容再灌：`pages`（页面、栏目、提名、线索、未决问题、指正、提纲提议，给从 0 到 1 用）、`conversations`（对话记录、工作文件、运行记录，它们常带旧页面的内容）、`memories`（记住的事；本人的偏好和角色学到的经验照样带，不然写法也跟着变，比不出记忆的作用）。
 
 **重建**在一个子进程里做：打开一个数据目录会改掉进程里的模块开关和密钥目录，不能在已经开着库的进程里做。行灌进去以后重新生成切片、全文索引、符号和调用关系、页面索引、文档链接，再把页面的写作时间和引用当时的哈希改回原来的。拼好的目录里：
 

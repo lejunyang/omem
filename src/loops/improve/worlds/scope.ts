@@ -34,6 +34,8 @@ export const refsOf = (value: unknown): string[] => (typeof value === "string" ?
 /** The materials among some references: `src:<id>#L1-L3`. */
 export const sourcesIn = (refs: Iterable<string>) => [...refs].flatMap((r) => /^src:([A-Za-z0-9_-]+)/.exec(r)?.[1] ?? []);
 const list = (ids: Iterable<string>) => JSON.stringify([...ids]);
+/** A way of working rather than something known: it goes with a run's role, wherever it works (kernel/agent/run/lessons.ts). */
+export const isLesson = (m: Row) => m.kind === "preference" || m.kind === "experience" && !!m.agent;
 export const hasTable = (db: Db, name: string) => !!one(db, "select 1 from sqlite_schema where type = 'table' and name = ?", name);
 /** A table's rows for a list of values; none when an older source has no such table. */
 function rowsIn(db: Db, table: string, column: string, ids: Iterable<string>, columns = "*"): Row[] {
@@ -100,11 +102,11 @@ export function reachOf(db: Db, home: string, scope: WorldScope, library: string
 
   const memories = new Map(rowsIn(db, "memories", "space_id", whole).filter(seen).map((m) => [String(m.id), m]));
   const kept = new Set([...memories.values()].filter((m) => within([...canonical(db, new Set(sourcesIn(refsOf(m.source_refs))))], true)).map((m) => String(m.id)));
-  // What a run is told along with its role wherever it works (kernel/agent/run/lessons.ts): this account's preferences,
-  // and what each role and profile has learnt. In a slice too, like the roles themselves.
+  // What a run is told along with its role wherever it works: this account's preferences, and what each role and profile
+  // has learnt. In a slice too, like the roles themselves.
   for (const m of rowsIn(db, "memories", "space_id", readable.keys()).filter(seen)) {
     const own = readable.get(String(m.space_id))!, at = String(m.space_id);
-    if (m.kind === "preference" ? own.kind !== "personal" || (m.user_id ?? "owner") !== scope.user : m.kind !== "experience" || !m.agent) continue;
+    if (!isLesson(m) || m.kind === "preference" && (own.kind !== "personal" || (m.user_id ?? "owner") !== scope.user)) continue;
     memories.set(String(m.id), m);
     kept.add(String(m.id));
     if (!why.has(at)) why.set(at, "cited");
