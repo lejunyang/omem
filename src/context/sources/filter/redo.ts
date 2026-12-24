@@ -15,6 +15,7 @@ import { hostAccount, personalSpaceOwner } from "../../../kernel/identity/space-
 import { changeRange } from "../../shared/range.ts";
 import { chooseScope, keepPrivate } from "../intake/capture-scope.ts";
 import { deleteSource, getSource, sourceText, upsertSource, type Source } from "../store.ts";
+import { forgetVersions } from "../versions.ts";
 import { bringIn } from "./intake.ts";
 import { byRule, judgeWaiting } from "./judged.ts";
 import { withoutQuote, writeLine } from "./lines.ts";
@@ -54,7 +55,10 @@ export async function again(app: App, id: string, messages?: ReadonlySet<string>
     if (typeof meant === "string") await asMeant(app, id, userId!, meant);
   }
   for (const c of all<{ id: string }>(app.db, "select source_id id from source_routes where copy_of = ?", id)) await catchUp(app, c.id, true);
-  return lost ? "lost" : changed(app, id, before);
+  const result = changed(app, id, before);
+  // What it said before a plugin covered some of it is not kept either.
+  if (result === "changed") forgetVersions(app, id);
+  return lost ? "lost" : result;
 }
 function changed(app: App, id: string, before: string): Again {
   const s = getSource(app, id);
