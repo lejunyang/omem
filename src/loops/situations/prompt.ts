@@ -11,6 +11,8 @@ import { situationMember } from "./settings.ts";
 import { personalReply } from "./addressing.ts";
 import { guestFollowTurn, guestMaterial } from "./guest/prompt.ts";
 import { userName } from "../../core/users.ts";
+import { isOwner } from "../../kernel/identity/permissions.ts";
+import { wakeScripts } from "../../kernel/runs/script-watch.ts";
 
 export { guestFollowTurn };
 
@@ -42,8 +44,16 @@ export function situationPrompt(app: App, i: SituationInstance, material: string
     `## 新信号与进展\n${material}`,
     messages.some(m => m.meta.situationStart === true) ? "窗口内别的运行记到本事项的发现会送进来，和这一次的材料一起判断。发现和这一次有关的异常，指出依据最支持的原因；还不能确定就说清楚。" : "",
     reply,
-    after ? `${after}${withTools ? "用 update_situation 留现状。" : ""}` : withTools ? `开始时先查清这一次的范围，把范围和依据记到事项；${watching.length ? "" : "查清后用 update_situation(title=看得懂是哪一次的标题, watch=[服务名、发布单名或单号、项目名…]) 改标题、登记要盯的标识，别的会话里（含机器人发的卡片）出现这些标识的新消息会送进来；"}窗口内按说明盯着，自己用 wake 排窗口内下一次复查。用 update_situation 留现状，到结束时写小结。${closingSend}已经发过或没有新情况要说就 stay_quiet。` : "按说明判断这一次的范围、进展和下一步。",
+    after ? `${after}${withTools ? "用 update_situation 留现状。" : ""}` : withTools ? `开始时先查清这一次的范围，把范围和依据记到事项；${watching.length ? "" : "查清后用 update_situation(title=看得懂是哪一次的标题, watch=[服务名、发布单名或单号、项目名…]) 改标题、登记要盯的标识，别的会话里（含机器人发的卡片）出现这些标识的新消息会送进来；"}窗口内按说明盯着，自己用 wake 排窗口内下一次复查。${scriptNote(app, i)}用 update_situation 留现状，到结束时写小结。${closingSend}已经发过或没有新情况要说就 stay_quiet。` : "按说明判断这一次的范围、进展和下一步。",
   ].filter(Boolean).join("\n\n");
+}
+
+/** 反复查同样几项的，交给宿主按间隔跑脚本：没事的时候不起模型（docs/v2/loops/script-wake.md）。脚本用本人的登录执行，只在为本人做时提。 */
+function scriptNote(app: App, i: SituationInstance) {
+  const lib = isOwner(app, i.userId) ? wakeScripts() : undefined;
+  if (!lib) return "";
+  const list = lib.list(app).slice(0, 20).map(p => `「${p.name}」${truncate(p.description, 80)}`);
+  return `要隔一阵就查同样几项的（指标、发布进度、有没有新报错），不要隔几分钟醒来自己查一遍：用 wake 的 on_script，宿主按间隔跑脚本，输出满足条件才叫醒你。条件写需要你处理的情况，比如越线、状态变了、出现新报错；每次醒来按看到的改参数、条件和间隔，再设下一个。${list.length ? `现有脚本：${list.join("；")}。` : ""}${list.length ? "没有合适的" : "还没有脚本，"}就用 propose_probe 提一个：对象、时间窗做成参数，输出 JSON，提了就能先用 on_script 设上，本人保存后开始查。脚本判断不了、要读内容的才用 after，间隔放宽。`;
 }
 
 /** 一单一群里常有同事在跟：先认清是谁在处理，别把每一步都交给本人确认。 */

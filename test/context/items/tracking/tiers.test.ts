@@ -9,14 +9,16 @@ import { createSpace } from "../../../../src/core/spaces.ts";
 import { addMember, createApiToken, createUser } from "../../../../src/core/users.ts";
 import { startServer } from "../../../../src/app/http/server.ts";
 import { callTool, type ToolContext } from "../../../../src/agents/tools.ts";
-import { gradeItem, tierMaterial } from "../../../../src/context/items/tracking/classify.ts";
+import { gradeItem } from "../../../../src/context/items/tracking/classify.ts";
 import { trackingChanges } from "../../../../src/context/items/tracking/changes.ts";
 import { saveTracking } from "../../../../src/context/items/tracking/settings.ts";
+import { DOCS, tierMaterial } from "../../../../src/context/items/tracking/tier-material.ts";
 import { tiersOf } from "../../../../src/context/items/tracking/tiers.ts";
 import { getItem, itemEvents, upsertItem } from "../../../../src/context/items/store.ts";
 import { setKey } from "../../../../src/kernel/agent/ai/ai-keys.ts";
 import { resetDecisionCooldownForTests, setDecisionFetchForTests } from "../../../../src/kernel/asks/decision.ts";
 import { closeVault } from "../../../../src/kernel/identity/vault.ts";
+import { itemProviders } from "../../../../src/kernel/modules/plugins/hooks/process-hooks.ts";
 import { forgetPlugin, loadPlugins, trustPlugin } from "../../../../src/kernel/modules/plugins/registry.ts";
 import { seedBuiltinFlows } from "../../../../src/loops/flows/definitions.ts";
 import { pollObjects } from "../../../../src/loops/flows/plugins/objects.ts";
@@ -158,7 +160,71 @@ it("固定条件能看外部单子的状态和字段", async () => {
   run(app.db, "insert into item_materials(item_id,kind,ref,label,added_by,created_at,meta) values(?,'object','o1','','user','2026-01-01','{}')", item.id);
   await gradeItem(app, item.id);
   expect(graded(item.id)).toEqual({ tier: "big", tier_by: "rule" });
-  expect(tierMaterial(app, getItem(app, item.id)).外部单子).toBe("状态：进行中\n规模：大");
+  expect(tierMaterial(app, getItem(app, item.id)).外部单子).toBe("规模：大");
+});
+
+const doc = (id: string, uri: string, text: string, space = "team", visibility = "space") =>
+  run(app.db, "insert into sources(id,space_id,kind,uri,title,hash,text,visibility,captured_at,updated_at) values(?,?,'doc',?,?,'h',?,?,'2026-01-01','2026-01-01')", id, space, uri, `文档 ${id}`, text, visibility);
+it("决策模型看得到参与的人、关联的单子和单子链接的文档；链接和状态不给，看不到的文档不带", async () => {
+  createSpace(app, { id: "other", name: "项目 B", kind: "project" });
+  doc("d1", "https://demo.example.test/wiki/A1", `# 一、背景\n${"很长的背景。".repeat(400)}\n## 功能点 1：<b>导出</b>\n正文`);
+  doc("d2", "https://demo.example.test/wiki/A2", "别的空间的", "other");
+  doc("d3", "https://demo.example.test/wiki/A3", "只给指定的人看的", "team", "restricted");
+  const item = make("列表页导出", { detail: "右上角加一个按钮\n\nhttps://demo.example.test/stories/S-1" });
+  const facts = { people: [{ id: "a", role: "前端" }, { id: "b", role: "前端" }, { id: "a", role: "产品" }], links: [{ kind: "build", key: "B-1" }, { kind: "build", key: "B-2" }] };
+  run(app.db, `insert into flow_objects(id,kind,key,title,status,link,fields,changed_at,updated_at,workflow,facts) values('o1','demo:story','S-1','单子','进行中','x',?,'2026-01-01','2026-01-01','{}',?)`,
+    JSON.stringify([{ label: "优先级", value: "P0" }, ...["A1?from=copy", "A2", "A3"].map(k => ({ label: "需求文档", value: `https://demo.example.test/wiki/${k}` }))]), JSON.stringify(facts));
+  run(app.db, "insert into item_materials(item_id,kind,ref,label,added_by,created_at,meta) values(?,'object','o1','','user','2026-01-01','{}')", item.id);
+  const { [DOCS]: brief, ...rest } = tierMaterial(app, getItem(app, item.id));
+  expect(rest).toEqual({ 标题: "列表页导出", 说明: "右上角加一个按钮", 外部单子: "优先级：P0", 参与的人: "前端 2 人；产品 1 人", 关联的单子: "build 2 张" });
+  expect(brief).toMatch(/^《文档 d1》，\d+ 字\n目录：一、背景；功能点 1：导出\n开头：一、背景 很长的背景。/);
+  expect(brief.length).toBeLessThan(1400);
+  expect(brief).not.toContain("d2"); expect(brief).not.toContain("d3");
+});
+
+it("需求文档后来才进库的，读到单子时重判一次；人定过的不动，同一篇不反复判", async () => {
+  await installDemo(app);
+  const asked = model("tweak", 0.9);
+  signIn(app, "lead");
+  setStory(app, "S-1", { title: "列表页导出", fields: [{ label: "需求文档", value: "https://demo.example.test/wiki/A1" }] });
+  const { id } = (await call("lead", "PUT", "/api/tracking/team/sources", { provider: STORIES, target: "shop", readBy: "lead" })).json();
+  await call("lead", "POST", `/api/tracking/team/sources/${id}/pull`);
+  await pollObjects(app);
+  const item = one<{ id: string }>(app.db, "select id from items where space_id='team'")!.id;
+  await vi.waitFor(() => expect(graded(item)).toEqual({ tier: "tweak", tier_by: "model" }));
+  let at = Date.now();
+  const again = () => pollObjects(app, new Date(at += 20 * 60_000));
+  await again();
+  expect(asked).toHaveLength(1);
+  doc("d1", "https://demo.example.test/wiki/A1", "# 整套报表中心");
+  await again();
+  await vi.waitFor(() => expect(asked).toHaveLength(2));
+  expect(asked[1]).toContain("整套报表中心");
+  await again();
+  expect(asked).toHaveLength(2);
+});
+
+it("来源说自己的单子不是需求（发布单），就不定级；以前自动定的清掉，人定的留着", async () => {
+  await installDemo(app);
+  const asked = model("tweak", 0.9);
+  signIn(app, "lead");
+  setStory(app, "S-1", { title: "12 月 31 日发布" });
+  const { id } = (await call("lead", "PUT", "/api/tracking/team/sources", { provider: STORIES, target: "shop", readBy: "lead" })).json();
+  const provider = itemProviders.get(STORIES)!.def;
+  provider.tiers = false;
+  try {
+    await call("lead", "POST", `/api/tracking/team/sources/${id}/pull`);
+    await pollObjects(app);
+    const item = one<{ id: string }>(app.db, "select id from items where space_id='team'")!.id;
+    await new Promise(r => setTimeout(r, 200));
+    expect([asked.length, graded(item)]).toEqual([0, { tier: null, tier_by: null }]);
+    let at = Date.now();
+    for (const [by, left] of [["model", { tier: null, tier_by: null }], ["person:lin", { tier: "normal", tier_by: "person:lin" }]] as const) {
+      run(app.db, "update items set tier='normal',tier_by=?,tier_at='2026-01-01' where id=?", by, item);
+      await pollObjects(app, new Date(at += 20 * 60_000));
+      expect(graded(item)).toEqual(left);
+    }
+  } finally { delete provider.tiers; }
 });
 
 it("把握不够记拿不准，不硬选；已经有级别的不清掉", async () => {

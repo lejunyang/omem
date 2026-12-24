@@ -14,6 +14,9 @@ export const SQLITE_FILE_MODULES: ReadonlyArray<{ file: string; reason: string }
   { file: "src/context/search/read-worker.ts", reason: "独立进程打开本机只读文件，执行检索任务" },
   { file: "src/kernel/identity/vault.ts", reason: "独立密钥库文件，有自己的表结构与连接生命周期" },
   { file: "src/kernel/db/sqlite-file.ts", reason: "按文件只读查询、空闲页统计与 vacuum 压缩" },
+  { file: "src/loops/improve/worlds/scope.ts", reason: "只读打开冻结的来源库，按它实际有的表和列圈出范围" },
+  { file: "src/loops/improve/worlds/freeze.ts", reason: "只读打开冻结的来源库，在一个读事务里逐表导出" },
+  { file: "src/loops/improve/worlds/build.ts", reason: "把冻结的行灌进刚建的 SQLite 数据目录" },
 ];
 export type DirectKind = "prepare" | "exec" | "connection" | "isTransaction" | "driver";
 /** An exception must name a function or an inline marker and explain the preserved behavior. */

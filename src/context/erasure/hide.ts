@@ -6,6 +6,7 @@ import { channelErasures, erasureOf, type ChannelErasure } from "../../kernel/ch
 import { addBlocks, chatAddress, materialRef, type BlockKind } from "../../kernel/identity/capture/blocks.ts";
 import { reindexMemory } from "../memory/store.ts";
 import { deleteSourceInTransaction, originKeyOf, reindexSource } from "../sources/store.ts";
+import { versionFile } from "../sources/versions.ts";
 import { eraseRight } from "./access.ts";
 import { coverLines, uncoverLines } from "./chats.ts";
 import { CARRIERS, type Cited } from "./cited.ts";
@@ -130,11 +131,13 @@ function hideSource(app: App, hold: Hold, s: Source): string[] {
     ...(s.kind === "chat" ? {} : { title: GONE_TITLE, uri: `erased:${s.id}` }), text: "", hash: sha256(""), attention_reason: "", reading_store_hint: null,
     meta: JSON.stringify(Object.fromEntries(IDENTITY.flatMap((k) => (meta[k] === undefined ? [] : [[k, meta[k]]])))), deleted_at: at, updated_at: at,
   });
+  hideVersions(app, hold, s.id);
   deleteSourceInTransaction(app, s.id);
   // A copy merged into this one kept its text.
   const merged = all<{ id: string; text: string }>(app.db, "select s.id, s.text from source_aliases a join sources s on s.id = a.alias_id where a.source_id = ?", s.id);
   for (const a of merged) {
     texts.push(a.text);
+    hideVersions(app, hold, a.id);
     hold.patch("sources", [{ id: a.id }], { title: GONE_TITLE, uri: `erased:${a.id}`, text: "", meta: "{}", updated_at: at });
     hold.patch("source_aliases", [{ alias_id: a.id }], { detail: "{}" });
   }
@@ -147,6 +150,13 @@ function hideSource(app: App, hold: Hold, s: Source): string[] {
   hold.remove("kv", "key = ?", `ingest_to:${s.id}`);
   hold.remove("kv", "key >= 'ingest_read:' and key < 'ingest_read;' and key like ?", `%:${s.id}`);
   return texts;
+}
+/** What it said before it was changed (sources/versions.ts), and the files of those texts nothing else has. */
+function hideVersions(app: App, hold: Hold, id: string) {
+  const hashes = all<{ hash: string }>(app.db, "select distinct hash from source_versions where source_id = ?", id);
+  if (!hashes.length) return;
+  hold.remove("source_versions", "source_id = ?", id);
+  for (const { hash } of hashes) if (!one(app.db, "select 1 from source_versions where hash = ? limit 1", hash)) hold.file(versionFile(hash));
 }
 const keys = (app: App, table: string, key: string, where: string, ...params: string[]): Key[] => all<{ k: string | number }>(app.db, `select ${key} k from ${table} where ${where}`, ...params).map((r) => ({ [key]: r.k }));
 

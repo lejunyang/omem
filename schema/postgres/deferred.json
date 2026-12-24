@@ -1,5 +1,5 @@
 {
-  "sqliteVersion": 317,
+  "sqliteVersion": 318,
   "objects": [
     {
       "name": "chunks_fts",
@@ -2082,7 +2082,7 @@
         },
         {
           "file": "src/kernel/agent/run/runs.ts",
-          "line": 427,
+          "line": 434,
           "static": false
         },
         {
@@ -2129,6 +2129,16 @@
           "file": "src/loops/improve/outcome-review.ts",
           "line": 193,
           "static": true
+        },
+        {
+          "file": "src/loops/improve/worlds/inside.ts",
+          "line": 98,
+          "static": true
+        },
+        {
+          "file": "src/loops/improve/worlds/products.ts",
+          "line": 32,
+          "static": true
         }
       ]
     },
@@ -2158,7 +2168,7 @@
       "references": [
         {
           "file": "src/kernel/agent/run/runs.ts",
-          "line": 309,
+          "line": 315,
           "static": true
         }
       ]
@@ -2276,6 +2286,11 @@
     },
     {
       "table": "source_routes",
+      "column": "rowid",
+      "references": []
+    },
+    {
+      "table": "source_versions",
       "column": "rowid",
       "references": []
     },
@@ -2533,7 +2548,7 @@
     },
     {
       "file": "src/kernel/agent/run/runs.ts",
-      "line": 427,
+      "line": 434,
       "sql": "select * from runs q where q.status = 'queued' and json_extract(q.input,'$.boardDevice.mode') is not 'remote' and (q.not_before is null or q.not_before <= ?)\n       and (q.kind != 'wake' or json_extract(q.input, '$.onRunEnd.runId') is null\n         or json_extract(q.input, '$.onRunEnd.expiresAt') <= ?\n         or exists (select 1 from runs target where target.id = json_extract(q.input, '$.onRunEnd.runId') and target.status in ('done','failed','cancelled')))\n       and ${…}\n       and (${…})\n       and (not ${…} or q.user_id is null or q.user_id not in (select value from json_each(?)))\n       and ${…}\n       and (q.lane is null or not exists (select 1 from runs r where r.lane = q.lane and r.status = 'running'))\n       and (q.lane is null or not exists (select 1 from runs r where r.lane = q.lane and r.status = 'queued'\n         and (r.created_at < q.created_at or (r.created_at = q.created_at and r.rowid < q.rowid))))\n     order by ${…}, q.created_at limit 100"
     },
     {
@@ -2595,6 +2610,11 @@
       "file": "src/loops/coding/code-auto-follow.ts",
       "line": 64,
       "sql": "select coalesce(json_extract(c.input,'$.continueFrom'),c.id) id\n      from runs r join runs c on c.id=case r.kind when 'code' then r.id when 'review' then json_extract(r.input,'$.codeRunId')\n        when 'ask' then case json_extract(r.input,'$.handoff.kind') when 'code-tasks' then json_extract(r.input,'$.handoff.workId') end end\n      where r.status in ('queued','running') and c.kind='code'\n      union\n      select coalesce(json_extract(c.input,'$.continueFrom'),c.id) from runs c indexed by runs_done_code_verdict\n      where c.kind='code' and c.status='done' and json_extract(c.output,'$.verdict') in\n        ('awaiting-plan','awaiting-design','awaiting-owner','awaiting-assistant','awaiting-peer','awaiting-peer-code',\n         'paused','changes-requested','sync-conflict')\n      -- A previous round can still carry its waiting verdict after the work advanced or was discarded.\n      and not exists (select 1 from runs n where n.kind='code'\n        and json_extract(n.input,'$.continueFrom')=coalesce(json_extract(c.input,'$.continueFrom'),c.id)\n        and ((n.created_at,n.rowid)>(c.created_at,c.rowid)\n          or json_extract(n.output,'$.discardedAt') is not null or json_extract(n.output,'$.appliedAt') is not null))"
+    },
+    {
+      "file": "src/loops/improve/worlds/freeze.ts",
+      "line": 79,
+      "sql": "select ${…} from ${…} ${…} order by rowid"
     },
     {
       "file": "src/loops/situations/teaching.ts",

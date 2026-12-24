@@ -127,6 +127,9 @@ omem eval run --set default --config "" --config "ai=<后端>,<模型>" # 同一
 omem eval run --config "pairing=off" --config "pairing=scout;pair-ai=<后端>,<模型>,low" # 对比独立帮查，查完后用最终回答打分
 omem eval show <评测id> --compare A,B                    # 逐题对照两个配置；omem eval case <题id> 看冻结的材料
 omem eval retrieval [--no-rerank] [--rerank-model <id>]  # 不起 Agent，只看当时引用的证据在现在的检索里排第几
+omem eval world freeze --space <空间id> [--from <备份目录>] # 把空间和相关空间这一刻的整份知识冻结下来，只读来源；--node、--chat、--source 只切一块
+omem eval world list | show <id> | rm <id>              # 看有哪些、一份里有什么、删掉
+omem eval world restore <id> <新目录> [--without pages]  # 重建成独立的数据目录，渠道和定时都关着；--without 不带页面、对话记录或记忆；--vectors 用本机的模型把向量也算上
 omem decision report [--days N]                         # 查看各决策场景的门槛表现与 AI 组选型完成率
 omem decision replay --scene <scene> --model <提供方>:<模型> # 用其他模型离线回放对比决策记录
 omem modules                                             # 列出内置模块和开关状态

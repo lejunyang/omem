@@ -1,6 +1,7 @@
 export type ChartSeries = {
   name: string;
-  values: number[];
+  /** null: no figure at that label. A line breaks there and a column is left out; it is never drawn as 0. */
+  values: (number | null)[];
   /** Colour slot (0–7). Defaults to the series' position; give it when a series must keep its colour while others come and go. */
   slot?: number;
   /** Per label: where this series' value at that label is listed (omem's own pages). */
@@ -26,6 +27,9 @@ export type ChartSpec = {
   /** The numbers as a table under the chart (default on). */
   table?: boolean;
 };
+/** A spec made ready to draw: every value a number, and which of them only stand for a missing one. */
+export type DrawnSeries = Omit<ChartSeries, "values"> & { values: number[]; gaps?: boolean[] };
+export type DrawnSpec = Omit<ChartSpec, "series"> & { series: DrawnSeries[] };
 /** `good`: which way is good news (up by default); `trend` is read off the change's sign when not given; `spark` is its recent course. */
 export type MetricItem = {
   label: string;

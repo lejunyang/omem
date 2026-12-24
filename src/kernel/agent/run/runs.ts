@@ -221,16 +221,22 @@ setDefaultAiPriority(() => answering.has(searchRun.getStore() ?? "") ? ANSWER_PR
  */
 const BULK = new Set<string>(["digest", "triage", "wiki-sweep"]);
 export const bulkSlots = (app: App) => Math.max(1, Math.floor(app.config.concurrency / 3));
-type Cls = "interactive" | "background" | "bulk";
+/**
+ * A wake's checks of its script (loops/supervise/script-wake.ts): seconds each and no model, but due every
+ * few minutes. Slots of their own, so long background work never holds up a watch, nor a slow script that work.
+ */
+const CHECK_SLOTS = 3;
+const checkSql = (t = "") => `(${t}kind = 'wake' and json_extract(${t}input, '$.onScript') is not null)`;
+type Cls = "interactive" | "background" | "bulk" | "check";
 /** Answers take the conversation slots; everything else the background (or bulk) ones, whatever its kind. */
-const classOf = (r: { kind: string; input: string }): Cls => (rowAnswer(r) ? "interactive" : BULK.has(r.kind) ? "bulk" : "background");
+const classOf = (r: { kind: string; input: string }): Cls => (rowAnswer(r) ? "interactive" : BULK.has(r.kind) ? "bulk" : r.kind === "wake" && json<Record<string, unknown>>(r.input, {}).onScript ? "check" : "background");
 /**
  * `interactiveConcurrency` is each person's: one person's long conversations never hold up another's.
  * All of them together stop at a few people's worth, which only protects the machine (each backend
  * and model has its own limits, capacity.ts).
  */
 const INTERACTIVE_TOTAL_PEOPLE = 3;
-const limitOf = (app: App, cls: Cls) => (cls === "interactive" ? app.config.interactiveConcurrency * INTERACTIVE_TOTAL_PEOPLE : cls === "bulk" ? bulkSlots(app) : app.config.concurrency);
+const limitOf = (app: App, cls: Cls) => (cls === "interactive" ? app.config.interactiveConcurrency * INTERACTIVE_TOTAL_PEOPLE : cls === "bulk" ? bulkSlots(app) : cls === "check" ? CHECK_SLOTS : app.config.concurrency);
 function inList(s: ReadonlySet<string>) { return [...s].map((k) => `'${k}'`).join(","); }
 // Older child runs may only carry a parent. Resolve them the same way as their handler.
 const personOf = (app: App, row: Pick<Row, "id" | "user_id">) => row.user_id ?? runUser(app, row.id);
@@ -242,10 +248,10 @@ const codeSlot = `(q.kind != 'code' or exists (select 1 from users u where u.id 
   or (select count(*) from runs mine where mine.status = 'running' and mine.kind = 'code' and mine.user_id = q.user_id) < ?)`;
 /** Answers this worker runs, by person: like `active`, what decides whether one more may start. */
 const activeBy = new Map<string, number>();
-const classSql = (cls: Cls, t = "") => (cls === "interactive" ? answerSql(t) : cls === "bulk" ? `${t}kind in (${inList(BULK)})` : `not ${answerSql(t)} and ${t}kind not in (${inList(BULK)})`);
+const classSql = (cls: Cls, t = "") => (cls === "interactive" ? answerSql(t) : cls === "bulk" ? `${t}kind in (${inList(BULK)})` : cls === "check" ? checkSql(t) : `not ${answerSql(t)} and ${t}kind not in (${inList(BULK)}) and not ${checkSql(t)}`);
 /** Where a queued run stands in its class: answers, then the runs a person may have been waiting on (a wake-up, a 持续跟进 turn), then the rest. */
 const rankSql = (t = "") => `case when ${answerSql(t)} then 0 when ${t}kind in (${inList(PERSONAL)}) then 1 else 2 end`;
-const active: Record<Cls, number> = { interactive: 0, background: 0, bulk: 0 };
+const active: Record<Cls, number> = { interactive: 0, background: 0, bulk: 0, check: 0 };
 let started = false;
 /** Last activity (run event / output) per live run; watchdog fails interactive
  *  runs silent for too long, so a dead agent process cannot wedge a whole
@@ -368,6 +374,7 @@ export function queueReason(app: App, r: Run): string | null {
   if (row.not_before && row.not_before > now() && r.output.sendBudgetUntil === row.not_before) return "这一档今天的模型请求到上限了，零点后继续";
   // A coding round put back for a spent quota (code-stops.ts quotaPlan).
   if (r.kind === "code" && r.output.quotaWait && row.not_before && row.not_before > now()) return `等 AI 额度恢复，${localStamp(row.not_before, app.config.timezone)} 接着做`;
+  if (r.kind === "wake" && r.input.onScript && row.not_before && row.not_before > now()) return `脚本${localStamp(row.not_before, app.config.timezone)} 再查一次，满足条件才唤醒`;
   if (row.not_before && row.not_before > now()) return `定时，${localStamp(row.not_before, app.config.timezone)} 开始`;
   if (row.lane) {
     const busy = one<{ id: string }>(app.db, "select id from runs where lane = ? and status = 'running'", row.lane);
@@ -392,7 +399,7 @@ export function queueReason(app: App, r: Run): string | null {
   const personal = cls === "background" && PERSONAL.has(row.kind);
   const before = cls !== "background" ? "created_at < ?" : personal ? `kind in (${inList(PERSONAL)}) and created_at < ?` : `(kind in (${inList(PERSONAL)}) or created_at < ?)`;
   const ahead = one<{ n: number }>(app.db, `select count(*) n from runs where status = 'queued' and ${same} and ${before} and (not_before is null or not_before <= ?)`, row.created_at, now())!.n;
-  return `等${cls === "interactive" ? "对话总" : cls === "bulk" ? "存量整理" : "后台任务"}空位：同时最多 ${limit} 个${cls === "interactive" ? `（每人 ${app.config.interactiveConcurrency} 个）` : ""}，正在运行 ${running} 个${ahead ? `，前面还排着 ${ahead} 个` : ""}`;
+  return `等${cls === "interactive" ? "对话总" : cls === "bulk" ? "存量整理" : cls === "check" ? "脚本检查" : "后台任务"}空位：同时最多 ${limit} 个${cls === "interactive" ? `（每人 ${app.config.interactiveConcurrency} 个）` : ""}，正在运行 ${running} 个${ahead ? `，前面还排着 ${ahead} 个` : ""}`;
 }
 
 // Count physical attempts, including a cancelled worker that is still releasing its slot.
@@ -422,7 +429,7 @@ function claimRun(app: App, row: Row, person: string) {
 function nextRunnable(app: App): Row | undefined {
   // A backup-only instance (base/node-mode.ts) runs what someone starts and the trials another device sent; its other background and bulk runs wait in the queue.
   const backup = backupOnly(app);
-  const open = ((backup ? ["interactive", "background"] : ["interactive", "background", "bulk"]) as Cls[]).filter((c) => active[c] < limitOf(app, c));
+  const open = ((backup ? ["interactive", "background"] : ["interactive", "background", "bulk", "check"]) as Cls[]).filter((c) => active[c] < limitOf(app, c));
   if (!open.length) return;
   const candidates = all<Row>(
     app.db,
@@ -573,7 +580,7 @@ function kick(app: App) {
           run(app.db, `update runs set status='queued',input=coalesce(?,input),not_before=case
             when ? and json_extract(input, '$.aiLoginWait.ready') = 1 then null else ? end where id=?`,
             wait ? JSON.stringify(wait.input) : null, Number(error instanceof ResumeAfterAiLogin), wait?.ready() ? now() : error.at, r.id);
-          if (wait || error instanceof ResumeAfterSendBudget) app.emit({ type: "run", runId: r.id, status: "queued" });
+          if (wait || r.kind === "wake" || error instanceof ResumeAfterSendBudget) app.emit({ type: "run", runId: r.id, status: "queued" });
           return;
         }
         const failure = controller.signal.reason;

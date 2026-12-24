@@ -105,7 +105,7 @@ function tile(m: Metric): MetricItem {
   const has = m.points > 0 && !!m.change;
   const many = m.groups > 1 && m.figure ? `共 ${m.groups} 组，点开比较` : "";
   const taken = m.source === "omem" ? `每天${m.lastAt ? ` · 上次 ${shortDay(m.lastAt)}` : ""}` : takenText(m);
-  const note = [m.change?.flagged && m.status === "active" && m.source !== "omem" ? "越过门槛" : "", many || taken].filter(Boolean).join(" · ");
+  const note = [m.change?.flagged && m.status === "active" && m.source !== "omem" ? "越过门槛" : "", m.lastError && m.status !== "paused" ? "上次没取到" : "", many || taken].filter(Boolean).join(" · ");
   return {
     label: m.name,
     ...(has && m.unit === "token" ? tokenFigure(m.change!.value) : { value: has ? full(m.change!.value) : "", unit: m.unit }),

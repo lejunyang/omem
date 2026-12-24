@@ -4,7 +4,8 @@
  */
 import { z } from "zod";
 
-/** 一份提纲最多几个栏目：再多，规划和回答时就分不清该看哪一个。 */
+/** 起草一份提纲至少几个栏目，一份提纲最多几个：再多，规划和回答时就分不清该看哪一个。 */
+export const MIN_SECTIONS = 3;
 export const MAX_SECTIONS = 6;
 
 export const sectionIdSchema = z.string().regex(/^[a-z0-9][a-z0-9-]{0,47}$/, "栏目 id 只能用小写字母、数字和连字符");
@@ -51,7 +52,7 @@ export type PlannedPage = z.output<typeof plannedPage>;
 export const outlineSchema = z.object({
   space: z.string().min(1),
   sections: z.array(sectionSchema.omit({ order: true }).extend({ id: sectionIdSchema, pages: z.array(plannedPage).max(3).default([]).describe("打算写的两三页，第一页先写成样张；空间已有页面时不填") }))
-    .min(3).max(MAX_SECTIONS).describe("三到六个栏目，按先后排"),
+    .min(MIN_SECTIONS).max(MAX_SECTIONS).describe("三到六个栏目，按先后排"),
   questions: z.array(z.string().trim().min(1).max(300)).max(10).default([]).describe("要由决定的人回答的问题，如看不出写给谁看"),
 }).strict();
 export type OutlineInput = z.output<typeof outlineSchema>;

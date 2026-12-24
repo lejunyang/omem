@@ -5,10 +5,12 @@ import type { SQLInputValue } from "node:sqlite";
 import type { App } from "../../core/app.ts";
 import { all, one, run, withinTx } from "../../core/db.ts";
 import { json, now } from "../../core/util.ts";
+import { archivedDays, archivedLines, archiveFile, writeArchive } from "../search/search-archive.ts";
 import { upsertSource } from "../sources/store.ts";
 import { onlyAbout } from "./cited.ts";
 import type { Hold } from "./held.ts";
 import { blankStored, REMOVED, type Passages } from "./passages.ts";
+import { WORLD_DIRS, worldsPage } from "./worlds.ts";
 
 /**
  * Going through what was recorded along the way (what a run read and said, what a judgement was shown, a card, a
@@ -90,7 +92,7 @@ const TRACES: Trace[] = [
   { table: "team_posts", key: ["id"], text: ["items", "why", "text", "snapshot"], at: "created_at" },
 ];
 
-/** Where a sweep has got to. `step`: 0 the runs, then TRACES in order, then the transcripts, then the files. */
+/** Where a sweep has got to. `step`: 0 the runs, then TRACES in order, then the transcripts, the search records put aside, the frozen worlds, the files. */
 export type Sweep = { step: number; after: SQLInputValue[] | null; since: string; found: Record<string, number> };
 export const newSweep = (since: string, found: Record<string, number> = {}): Sweep => ({ step: 0, after: null, since, found });
 
@@ -109,7 +111,7 @@ const RUNS = 5, ROWS = 100;
 export function sweepPage(app: App, c: SweepContext, s: Sweep): Sweep | null {
   const next = withinTx(app.db, () => {
     const to = s.step === 0 ? runsPage(app, c, s) : s.step <= TRACES.length ? tablePage(app, c, s, TRACES[s.step - 1])
-      : s.step === TRACES.length + 1 ? transcriptsPage(app, c, s) : null;
+      : s.step === TRACES.length + 1 ? transcriptsPage(app, c, s) : s.step === TRACES.length + 2 ? archivePage(app, c, s) : s.step === TRACES.length + 3 ? frozenPage(app, c, s) : null;
     if (to) run(app.db, "update erasures set sweep = ?, updated_at = ? where id = ?", JSON.stringify(to), now(), c.erasureId);
     return to;
   });
@@ -212,6 +214,30 @@ function transcriptsPage(app: App, c: SweepContext, s: Sweep): Sweep {
 
 // ---- files ---------------------------------------------------------------------------
 
+/** Searches past their month in `search_log`, a day's file at a time: a record with any of it in its words goes. */
+function archivePage(app: App, c: SweepContext, s: Sweep): Sweep {
+  const after = String(s.after?.[0] ?? ""), day = archivedDays(app).find((d) => d > after && d >= s.since.slice(0, 10));
+  if (!day) return onward(s, null);
+  const lines = archivedLines(app, day), left = lines.filter((l) => {
+    const r = JSON.parse(l) as { query: string; user_id: string | null; run_id: string | null }, related = !!r.run_id && c.related.has(r.run_id);
+    if (!related && r.user_id && c.people && !c.people.has(r.user_id)) return true;
+    return !(related || r.user_id && c.people ? c.all : c.sole).find(r.query, related).length;
+  });
+  if (left.length < lines.length) {
+    c.hold.file(archiveFile(day));
+    writeArchive(app, day, left);
+    count(s, "search_archive");
+  }
+  return onward(s, [day]);
+}
+
+/** Frozen worlds (worlds.ts), a page of texts or rows at a time. */
+function frozenPage(app: App, c: SweepContext, s: Sweep): Sweep {
+  const { found, after } = worldsPage(app, c, s.after, s.found.worlds ?? 0);
+  if (found) s.found.worlds = (s.found.worlds ?? 0) + found;
+  return onward(s, after);
+}
+
 /** What a turn was sent, kept by its hash (kernel/agent/prompt/prompt-log.ts): the whole file goes, the page says it was not kept. */
 function keptPrompts(app: App, c: SweepContext, data: string, close: boolean) {
   let hit = false;
@@ -233,7 +259,7 @@ function scratch(app: App, c: SweepContext, dir: string, passages = c.all, close
   let n = 0;
   for (const e of readdirSync(root, { withFileTypes: true })) {
     const path = join(dir, e.name);
-    if (e.isDirectory()) { if (e.name !== ".git" && e.name !== "node_modules") n += scratch(app, c, path, passages, close); continue; }
+    if (e.isDirectory()) { if (e.name !== ".git" && e.name !== "node_modules" && !WORLD_DIRS.has(path)) n += scratch(app, c, path, passages, close); continue; }
     if (!e.isFile() || statSync(join(app.home, path)).size > MAX_FILE) continue;
     const text = readFileSync(join(app.home, path), "utf8");
     if (text.includes("\u0000") || !passages.find(text, close).length) continue;

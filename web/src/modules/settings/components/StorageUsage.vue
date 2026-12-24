@@ -2,6 +2,7 @@
 import { computed, onBeforeUnmount, onMounted, ref } from "vue";
 import { authUrl, get, post } from "../../../api";
 import Icon from "../../../ui/Icon.vue";
+import MaterialVersions from "./MaterialVersions.vue";
 import MediaCompress from "./MediaCompress.vue";
 import Skeleton from "../../../ui/Skeleton.vue";
 import UiSegmented from "../../../ui/UiSegmented.vue";
@@ -31,7 +32,7 @@ type Status = { report: Report | null; running: string | null; error: string | n
 
 const DIRS: Record<string, string> = {
   "omem.db": "数据库", "omem.db-wal": "数据库预写日志", "omem.db-shm": "数据库共享内存", files: "附件与图片（files）", library: "知识库（Wiki、技能、档案）",
-  runs: "运行目录", workspaces: "编码工作区", repos: "仓库", ide: "网页版 VS Code", plugins: "插件", "plugin-data": "插件数据", service: "服务日志", secrets: "凭据", bin: "命令行垫片", "config.json": "配置",
+  "source-versions": "材料的旧版", "search-archive": "检索记录归档", evals: "评测", "prompt-log": "提示词原文", runs: "运行目录", workspaces: "编码工作区", repos: "仓库", ide: "网页版 VS Code", plugins: "插件", "plugin-data": "插件数据", service: "服务日志", secrets: "凭据", bin: "命令行垫片", "config.json": "配置",
 };
 const ORIGINS: Record<string, string> = { chat: "群聊和私聊附件", "doc-media": "在线文档里的图片和附件", import: "导入或上传的材料", unreferenced: "没有引用的文件" };
 const TYPES: Record<string, string> = { image: "图片", video: "视频", audio: "音频", document: "文档", archive: "压缩包", other: "其他" };
@@ -130,6 +131,7 @@ const sourceMax = computed(() => Math.max(1, ...(report.value?.db.sources ?? [])
     </div>
     <div v-if="status?.error" class="card pad small danger-text">{{ status.report || status.running ? "上次统计失败" : "读取失败" }}：{{ status.error }}</div>
     <Skeleton v-if="!status || (status.running && !report)" variant="lines" :rows="6" />
+    <MaterialVersions />
     <MediaCompress v-if="status && !report" />
 
     <template v-if="report">

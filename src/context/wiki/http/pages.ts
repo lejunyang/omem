@@ -168,8 +168,8 @@ export function registerWikiRoutes(server: FastifyInstance, app: App) {
     const space = (req.params as { space: string }).space;
     if (!canWrite(app, who(req), space)) throw new HttpError(403, `不能修改空间 ${space} 的 Wiki`);
     const b = q(z.object({ moves: z.array(z.object({ from: z.string(), to: z.string() })).min(1).max(300) }), req.body);
-    const r = movePages(app, space, b.moves, { actor: "user" });
-    return { moved: r.moved, linksFixed: r.linksFixed };
+    const r = movePages(app, space, b.moves, { actor: "user", userId: who(req) });
+    return { moved: r.moved, linksFixed: r.linksFixed, sections: r.sections };
   });
   // Sort pages into folders: a run of the wiki-organizer role.
   server.post("/api/wiki/:space/organize", async (req) => {

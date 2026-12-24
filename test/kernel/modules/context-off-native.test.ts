@@ -26,7 +26,7 @@ import { setParent } from "../../../src/context/items/parent.ts";
 import { upsertItem } from "../../../src/context/items/store.ts";
 import { memoryModule } from "../../../src/context/memory/module.ts";
 import { metricsModule } from "../../../src/context/metrics/module.ts";
-import * as metrics from "../../../src/context/metrics/metrics.ts";
+import * as metrics from "../../../src/context/metrics/collect.ts";
 import { profilesModule } from "../../../src/context/profiles/module.ts";
 import { closeReadProcess } from "../../../src/context/search/read-process.ts";
 import { search } from "../../../src/context/search/search.ts";
