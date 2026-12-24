@@ -8,6 +8,10 @@ import { releaseBackgroundSessions } from "../../../kernel/agent/session/backgro
 import { TAPED_KINDS } from "../evals/tape.ts";
 import type { ChildJob, JobResult } from "./host.ts";
 import { ingest } from "./jobs/ingest.ts";
+import { memoryAnswer } from "./jobs/memory-answer.ts";
+import { memoryRecall } from "./jobs/memory-recall.ts";
+import { memoryReview } from "./jobs/memory-review.ts";
+import { memoryWrite } from "./jobs/memory-write.ts";
 import { taskText } from "./jobs/task-text.ts";
 import { wikiCheck } from "./jobs/wiki-check.ts";
 import { wikiPlan } from "./jobs/wiki-plan.ts";
@@ -27,7 +31,8 @@ export type World = {
 /** main.ts `boot`, handed in: child.ts alone reaches up to the assembled service. */
 type Boot = (home: string, opts: { port: number; host: string; quiet: boolean; background: boolean }) => Promise<{ app: App }>;
 
-const jobs = { "wiki-plan": wikiPlan, "wiki-write": wikiWrite, "wiki-check": wikiCheck, ingest, "task-text": taskText };
+const jobs = { "wiki-plan": wikiPlan, "wiki-write": wikiWrite, "wiki-check": wikiCheck, ingest, "task-text": taskText,
+  "memory-recall": memoryRecall, "memory-write": memoryWrite, "memory-review": memoryReview, "memory-answer": memoryAnswer };
 export type JobName = keyof typeof jobs;
 export type JobParams<N extends JobName> = Parameters<(typeof jobs)[N]>[1];
 export type JobOutput<N extends JobName> = Awaited<ReturnType<(typeof jobs)[N]>>;
@@ -35,7 +40,7 @@ export type JobOutput<N extends JobName> = Awaited<ReturnType<(typeof jobs)[N]>>
 /** How long runs that were stopped get to put down how they ended, and sessions kept for reuse to be deleted. */
 const SETTLE_MS = 15_000;
 /** The kinds of run a job starts: their tool calls are recorded in full (evals/tape.ts), for the products. */
-const KINDS: RunKind[] = ["wiki-plan", "wiki-write", "quality-audit", "ingest", "archive"];
+const KINDS: RunKind[] = ["wiki-plan", "wiki-write", "quality-audit", "ingest", "archive", "memory-review", "eval-arm"];
 
 /**
  * The copy, before it is started: what the library was in the middle of when it was frozen is not this job's work.
