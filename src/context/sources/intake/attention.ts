@@ -2,8 +2,9 @@ import { z } from "zod";
 import type { App } from "../../../core/app.ts";
 import { all, one, run, tx, withinTx, stmt } from "../../../core/db.ts";
 import { inBackground } from "../../../kernel/db/busy.ts";
-import { HttpError, json, newId, now, truncate } from "../../../core/util.ts";
+import { HttpError, json, newId, now, sha256, truncate } from "../../../core/util.ts";
 import { archiveCondition, matchesArchive, type ArchiveCondition } from "./archive.ts";
+import { RETRY_AFTER, seenBefore } from "../../shared/batch-results.ts";
 import { hashOf, passageOf, quoteOf, locate } from "../links/anchor.ts";
 import { catalog, catalogSourceChanged, nodePath, ROW_SQL, sourcesUnder, type Catalog, type CatalogRow } from "../catalog.ts";
 import { timed } from "../../../kernel/base/diagnostics/loop-monitor.ts";
@@ -663,29 +664,54 @@ export function reviewQueue(app: App, spaceId: string, limit = 200) {
   return { notes, levels: [...levels, ...documents], counts, rejected };
 }
 
-/** Agent notes eligible for independent review, ranking judgements and search impact first. */
-export function noteReviewCandidates(app: App, spaceId: string, limit: number, visible?: (sourceId: string) => boolean) {
-  // The text is read afterwards, and only for the few picked that kept no quote: sorting every pending
-  // note with its source's whole text would read the library through.
-  type Candidate = NoteRow & { title: string };
-  const picked: Candidate[] = [];
+/** Every agent note still waiting for a verdict, oldest first; `misses`: how many batches in a row left it out. */
+export const notesAwaitingReview = (app: App) =>
+  all<{ id: string; source_id: string; space_id: string; created_at: string; misses: number }>(app.db, `select cast(n.id as text) id, n.source_id, s.space_id, n.created_at, coalesce(b.misses, 0) misses
+    from source_notes n join sources s on s.id = n.source_id left join batch_results b on b.task = 'note-review' and b.target = cast(n.id as text)
+    where s.deleted_at is null and n.by != 'owner' and n.status = 'pending' and n.reviewed_at is null and n.stale_at is null order by n.created_at, n.id`);
+
+type Candidate = NoteRow & { title: string; hash: string };
+/** What a reviewer judges a note by: where it points, what it says and the text it is about. */
+const versionOf = (r: Pick<Candidate, "source_id" | "kind" | "note" | "ref" | "line_start" | "quote_hash" | "hash">) =>
+  sha256(JSON.stringify([r.source_id, r.kind, r.note, r.ref, r.line_start === null, r.quote_hash ?? r.hash]));
+export const noteVersion = (app: App, id: number) => versionOf(one<Candidate>(app.db, "select n.*, s.hash from source_notes n join sources s on s.id = n.source_id where n.id = ?", id)!);
+
+/**
+ * Agent notes waiting for independent review: left out of the last batch first, then ranking judgements and search
+ * impact. `limit` counts those to look at; one whose content was judged before comes along with that result (`last`).
+ * Notes two batches in a row left out are not here: `ids` asks for exactly those (context/shared/batch-results.ts).
+ */
+export function noteReviewCandidates(app: App, spaceId: string, limit: number, visible?: (sourceId: string) => boolean, ids?: string[]) {
+  const picked: (SourceNote & { title: string; passage: string; version: string; last?: "fine" | "changed" | "unsure" })[] = [];
   // A restricted note at the top must not permanently block the next readable one.
   const batch = Math.max(32, limit);
-  for (let offset = 0; picked.length < limit; offset += batch) {
-    const rows = all<Candidate>(app.db, `select n.*, s.title from source_notes n
+  for (let offset = 0, fresh = 0; fresh < limit; offset += batch) {
+    const rows = all<Candidate>(app.db, `select n.*, s.title, s.hash from source_notes n
       join sources s on s.id = n.source_id left join source_note_hits h on h.note_id = n.id
+        left join batch_results b on b.task = 'note-review' and b.target = cast(n.id as text)
       where s.space_id = ? and s.deleted_at is null and n.by != 'owner' and n.status = 'pending'
-        and n.reviewed_at is null and n.stale_at is null
-      order by (n.kind in ('wrong','outdated','exclude')) desc, coalesce(h.n, 0) desc, n.created_at, n.id limit ? offset ?`, spaceId, batch, offset);
+        and n.reviewed_at is null and n.stale_at is null and case when coalesce(b.misses, 0) < ? then 0 else 1 end = ?
+      order by coalesce(b.misses, 0) desc, (n.kind in ('wrong','outdated','exclude')) desc, coalesce(h.n, 0) desc, n.created_at, n.id limit ? offset ?`,
+      spaceId, RETRY_AFTER, ids ? 1 : 0, batch, offset);
     for (const r of rows) {
-      if (!visible || visible(r.source_id)) picked.push(r);
-      if (picked.length === limit) break;
+      if (visible && !visible(r.source_id) || ids && !ids.includes(String(r.id))) continue;
+      const version = versionOf(r), last = seenBefore(app, "note-review", spaceId, version);
+      // The text is read only for the few picked that kept no quote: every pending note with its source's whole text would read the library through.
+      const text = r.quote || last ? "" : one<{ text: string }>(app.db, "select text from sources where id = ?", r.source_id)?.text ?? "";
+      picked.push({ ...toNote(r), title: r.title, version, last, passage: (r.quote || (r.line_start === null ? text : passageOf(text, r.line_start, r.line_end ?? r.line_start))).slice(0, 600) });
+      if (!last && ++fresh === limit) break;
     }
     if (rows.length < batch) break;
   }
-  return picked.map((r) => {
-    const text = r.quote ? "" : one<{ text: string }>(app.db, "select text from sources where id = ?", r.source_id)?.text ?? "";
-    return { ...toNote(r), title: r.title, passage: (r.quote || (r.line_start === null ? text : passageOf(text, r.line_start, r.line_end ?? r.line_start))).slice(0, 600) };
-  });
+  return picked;
 }
 
+/** Agent notes settled before any review looked at them, of the last seven days: the passage or the material is gone, or a person decided. */
+export function notesSettledUnseen(app: App, spaceId: string) {
+  return all<{ id: string; why: "gone" | "owner" }>(app.db, `select cast(n.id as text) id, case when n.status in ('confirmed','rejected') then 'owner' else 'gone' end why
+    from source_notes n join sources s on s.id = n.source_id
+    where s.space_id = ? and n.by = 'agent' and n.reviewed_at is null and n.created_at >= ?
+      and (n.status in ('confirmed','rejected') or n.stale_at is not null or s.deleted_at is not null)
+      and not exists (select 1 from batch_results b where b.task = 'note-review' and b.target = cast(n.id as text))
+    order by n.id`, spaceId, new Date(Date.now() - 7 * 86400_000).toISOString());
+}

@@ -14,7 +14,7 @@ export const contextDeclarations: readonly ContextDeclaration[] = [
     write: {
       tools: [
         "import_url", "save_note", "write_file", "move_file", "describe_source", "classify_source", "set_source_attention", "set_reading_pace",
-        "annotate_source", "review_notes", "record_findings", "revise_source_finding", "lark_wiki_crawl", "peer_read",
+        "annotate_source", "review_notes", "digest_results", "record_findings", "revise_source_finding", "lark_wiki_crawl", "peer_read",
         "save_rule", "save_situation", "wake",
       ],
     },

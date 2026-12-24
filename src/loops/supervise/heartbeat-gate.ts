@@ -17,6 +17,8 @@ import { runWrites } from "../../kernel/agent/run/run-writes.ts";
 import { chatsOfSources } from "../../context/sources/run-context.ts";
 import { ingestedTo, ingestRead, sourceLineCount } from "../../context/sources/store.ts";
 import { digested } from "../../context/sources/intake/chat-copies.ts";
+import { workChanges } from "../../context/work/changes.ts";
+import { personalContextSpaces } from "../../kernel/identity/context-ownership.ts";
 import { watchMatches, type Reading, type WatchItem } from "../../context/sources/jobs/ingest-follow.ts";
 import type { IngestInput } from "../../context/sources/jobs/ingest-schedule.ts";
 import { newChatLines, type FreshSource } from "./heartbeat-material.ts";
@@ -158,18 +160,10 @@ export function freshPage(app: App, userId: string, since: string, at: string, l
   const { until, last } = cursor;
   // Leave the boundary millisecond to the next window, even across a restart. Never move back.
   if (until <= since) return { sources: [], since, prior, next: { since } };
-  const rows = all<SourceRow>(app.db,
-    `select id,space_id,uri,title,kind,updated_at,hash from sources
-      where updated_at>=? and updated_at<? and (updated_at>? or (updated_at=? and id>?))
-        and deleted_at is null and kind in ('chat','doc','note','web')
-        and (?=1 or kind<>'chat')
-        and space_id in (select id from spaces where kind<>'personal' or owner_id=?)
-      order by updated_at,id limit ?`,
-    since, until, last?.at ?? since, last?.at ?? since, last?.id ?? "", Number(contextActive("chats")), userId, limit + 1);
-  const sources = rows.slice(0, limit);
-  const tail = sources.at(-1);
-  const next = rows.length > limit && tail ? { since, until, last: { at: tail.updated_at, id: tail.id } } : { since: until };
-  return { sources: sources.map(withRevision), since, prior, next };
+  // The page comes from the shared list of changes; the saved place keeps the bare source id, as it always did.
+  const { changes, next } = workChanges(app, { userId, spaces: personalContextSpaces(app, userId), since, until, limit, kinds: ["doc", "chat"], alone: true,
+    after: last && { at: last.at, id: `src:${last.id}` } });
+  return { sources: changes.map(c => withRevision(c.source!)), since, prior, next: next ? { since, until, last: { at: next.at, id: next.id.slice(4) } } : { since: until } };
 }
 
 /** Start the next window at `at`, dropping any page in progress. */

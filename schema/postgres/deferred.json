@@ -1,5 +1,5 @@
 {
-  "sqliteVersion": 318,
+  "sqliteVersion": 319,
   "objects": [
     {
       "name": "chunks_fts",
@@ -833,7 +833,7 @@
       "references": [
         {
           "file": "src/context/sources/intake/attention.ts",
-          "line": 370,
+          "line": 371,
           "static": true
         }
       ]
@@ -850,6 +850,11 @@
     },
     {
       "table": "auth_states",
+      "column": "rowid",
+      "references": []
+    },
+    {
+      "table": "batch_results",
       "column": "rowid",
       "references": []
     },
