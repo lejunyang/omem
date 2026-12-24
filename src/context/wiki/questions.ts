@@ -81,7 +81,7 @@ export function addQuestions(app: App, spaceId: string, page: string, items: Que
 }
 
 export function getQuestion(app: App, id: string): WikiQuestion | null {
-  const r = one<Row>(app.db, `select q.*, ${reads30Sql} reads30 from wiki_questions q where id = ?`, id);
+  const r = one<Row>(app.db, `select q.*, ${reads30Sql} reads30 from wiki_questions q where id = ?`, reads30Since(), id);
   return r ? toQuestion(r) : null;
 }
 
@@ -95,7 +95,7 @@ export function listQuestions(app: App, opts: { spaceId: string; page?: string; 
     if (!opts.ids.length) return [];
     where.push(`id in (${opts.ids.map(() => "?").join(",")})`), params.push(...opts.ids);
   }
-  return all<Row>(app.db, `select q.*, ${reads30Sql} reads30 from wiki_questions q where ${where.join(" and ")} order by importance desc, created_at limit ? offset ?`, ...params, opts.limit ?? 500, opts.offset ?? 0).map(toQuestion);
+  return all<Row>(app.db, `select q.*, ${reads30Sql} reads30 from wiki_questions q where ${where.join(" and ")} order by importance desc, created_at limit ? offset ?`, reads30Since(), ...params, opts.limit ?? 500, opts.offset ?? 0).map(toQuestion);
 }
 
 /** A question can quote a restricted original. Its body, title and counts have the same visibility. */
@@ -117,7 +117,8 @@ export function reviewQuestions(app: App, spaceId: string, userId: string, opts:
 }
 
 // Only answer/action runs record page_reads; opening a page in the web does not inflate it.
-const reads30Sql = "coalesce((select sum(n) from page_reads r where r.space_id = q.space_id and r.slug = q.page and r.day >= date('now', '-30 days')), 0)";
+const reads30Sql = "coalesce((select sum(n) from page_reads r where r.space_id = q.space_id and r.slug = q.page and r.day >= ?), 0)";
+const reads30Since = () => new Date(Date.now() - 30 * 86400_000).toISOString().slice(0, 10);
 
 /** Lapse only old open questions on pages nobody has used throughout the expiry window. */
 export function lapseQuestions(app: App) {
@@ -144,7 +145,7 @@ export function nightlyQuestionCandidates(app: App, day = new Date().toISOString
   return all<Row>(app.db, `select * from (select q.*, ${reads30Sql} reads30 from wiki_questions q where q.status in ('open','needs-owner')
     ${busy.length ? `and q.space_id not in (${busy.map(() => "?").join(",")})` : ""})
     where status = 'open' or (updated_at < ? and reads30 > 0)
-    order by reads30 desc, status = 'open' desc, importance desc, created_at, id limit ?`, ...busy, retryBefore, app.config.wiki.questions.nightly).map(toQuestion);
+    order by reads30 desc, status = 'open' desc, importance desc, created_at, id limit ?`, reads30Since(), ...busy, retryBefore, app.config.wiki.questions.nightly).map(toQuestion);
 }
 
 export function reopenQuestion(app: App, id: string) {

@@ -83,6 +83,7 @@ import { seedMaterial } from "./doc-screens-material.ts";
 import { seedEffects } from "./doc-screens-effects.ts";
 import { seedTracking } from "./doc-screens-tracking.ts";
 import { seedOutputChecks } from "./doc-screens-checks.ts";
+import { seedWorldResults } from "./doc-screens-worlds.ts";
 import { defineMetric, recordPoints } from "../src/context/metrics/metrics.ts";
 import { snapshotOmemUsage } from "../src/context/metrics/omem-usage.ts";
 import { writeWorkFile } from "../src/context/sources/work.ts";
@@ -1482,6 +1483,7 @@ let eraseDemo: Promise<EraseDemo> | undefined;
 const seedDeleting = async () => { await seedMyMaterial(); return (eraseDemo ??= seedErasures(app, "xiaolin")); };
 // 发出前检查 (scripts/doc-screens-checks.ts), last: it gives the demo a decision model.
 let checkedRun = "";
+const worldResult = seedWorldResults(app);
 const seedChecks = async () => void (checkedRun ||= seedOutputChecks(app));
 async function fastLane() {
 if (fastLaneSeeded) return;
@@ -2793,6 +2795,7 @@ if (serveOnly) {
     question: "成员的运行里的 node 要读 ~/datasets/coupon-rules（/home/demo/datasets/coupon-rules）。要把这个目录开放给沙箱吗？同意后从下一轮运行起生效，在 设置 → 安全 里可以撤销。\nAgent 给出的原因：核对满减券分摊要读规则表",
     options: [{ label: "让他的运行可以读" }, { label: "这个空间的运行都可以读" }, { label: "不行", style: "default" }],
     context: { handler: "sandbox-grant", key: "grant:xiaolin:/home/demo/datasets/coupon-rules" } });
+  console.log(`冻结库上的评测 ${url}/#/evolution?tab=evals&result=${worldResult}`);
   console.log(`命令审批卡片（带选项）${url}/#/ui/${gateAsk.id}；沙箱挂载卡片 ${url}/#/ui/${grantAsk.id}；操作认定和挂载授权 ${url}/#/settings?card=operation-facts`);
   // A stage handed to 小林 on the owner's item (src/loops/flows/people.ts): 等 小林 for the owner, 交给你 for him.
   const handed = upsertItem(app, undefined, { spaceId: "shop", kind: "todo", title: "订单导出上线", detail: "导出金额口径和财务对齐后上线。" }, "user");
@@ -3208,6 +3211,8 @@ const shots: { name: string; path: string; width?: number; dark?: boolean; space
       await route.fulfill({ json: { ...real, judge: { profile: "claude", model: "judge-demo" }, notice: null } });
     });
   }, prepare: async (p) => { await p.locator(".rv .line").first().waitFor(); } },
+  // 冻结库上的评测: two setups' figures, and what two of the replays did side by side.
+  { name: "evals-worlds", path: `/evolution?tab=evals&result=${worldResult}`, prepare: async (p) => { await p.locator(".rv .totals").first().waitFor(); } },
   { name: "ai-network-conditions", path: "/settings?tab=agents&focus=network-conditions", before: prepareNetworkDemo, prepare: async (p) => { await p.locator(".be-head", { hasText: "Claude Code" }).click(); await p.waitForTimeout(400); await p.locator(".be.open").scrollIntoViewIfNeeded(); } },
   { name: "ai-network-conditions-mobile", path: "/settings?tab=agents&focus=network-conditions", width: 390, before: prepareNetworkDemo, prepare: async (p) => { await p.locator(".be-head", { hasText: "Claude Code" }).click(); await p.locator(".be.open").getByRole("button", { name: "编辑", exact: true }).click(); await p.locator(".net-editor").scrollIntoViewIfNeeded(); if (await p.evaluate(() => document.documentElement.scrollWidth > innerWidth)) throw new Error("网络条件表单横向溢出"); } },
   // 设置 → 安全: the rules in the order they apply (two from a pack), the packs below, one with a newer version.

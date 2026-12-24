@@ -54,7 +54,12 @@
 
 - 等具体编码轮次结束用 `wake(note, on_run_end: {run_id, purpose?})`，不和 `after` 或 `on_message` 一起传。`run_id` 是这一轮的编码运行 id，不是会话 id；完成、失败和取消都触发。为同一个人设定时，相同会话、同一轮、同一目的的待触发唤醒只保留一个；没传 `purpose` 时按完整备注去重。超过 7 天没结束就不再等。
 
-- `wake(note, after? | on_message?: {chat_id, contains?, from?, mentions_owner?, include_bots?, expires?, once?}, agent?, skip_if_owner_replies?)` / `cancel_wake(id?)`：过一段时间（after）、或某个飞书群出现符合条件的消息时（on_message）唤醒，二选一。omem 里的会话由它的 Agent 接着做；在外部 Agent 里调用要用 `agent` 指定唤醒哪个档案。
+- `wake(note, after? | on_script? | on_message?: {chat_id, contains?, from?, mentions_owner?, include_bots?, expires?, once?}, agent?, skip_if_owner_replies?)` / `cancel_wake(id?)`：过一段时间（after）、或某个飞书群出现符合条件的消息时（on_message）、或脚本的输出满足条件时（on_script）唤醒，只选一种。omem 里的会话由它的 Agent 接着做；在外部 Agent 里调用要用 `agent` 指定唤醒哪个档案。
+- `on_script: {script, args?, when, times?, every?, at_most?}`：宿主每隔 `every`（默认 5m，1m 到 1d）跑一次预查库里的脚本，输出连续 `times` 次满足 `when` 才唤醒，没事时不起模型。要隔一阵就查同样几项时用它，不要用 `after` 隔几分钟醒来自己查。
+  - `when` 写 `{field, op, value}`，可用 `all` / `any` / `not` 组合。`field`：`text` 整段输出；`json.<路径>` 一个值，如 `json.errors`；`changed` 整段和开始时不一样；`changed.<路径>` 只看这个值变没变（`op: "is", value: true`）。`op` 有 `contains`、`equals`、`matches`、`gte`、`lte`、`is` 等。取不到值算没查成，不当成 0。
+  - 设的时候先跑一次：没查成就不设并说明原因；条件已经满足也不设，直接给你输出。不填 `script` 只列出现有脚本。
+  - 连续 3 次没查成、到 `at_most`（默认 4h，最多 7d，持续跟进里不超过窗口）也会唤醒，并写明原因。醒来按看到的改参数、条件、间隔再设一次，不用本人确认。
+  - 没有合适的脚本就用 `propose_probe` 提，提了就能先设，本人保存后开始查。只有为本人做事时能用。
 - 每个人在同一会话里最多有 5 个待触发的唤醒，没有会话时按档案计。最远 7 天。`cancel_wake` 不带参数只列出当前用户在这里的唤醒。`skip_if_owner_replies` 只看这个人设定后有没有说话。
 - 规则只借登录时，唤醒仍归本人。选了“为成员做”时，定时和编码轮次唤醒归该成员，只能等有权查看的轮次。`on_message` 只限为本人做事时使用。
 - 档案在会话外唤醒自己，只有仍在为同一人做事且有权读原空间时，才延续原空间、话题和回复权限（含草稿 / 静默）。交给其他档案不会继承原运行的渠道权限。
@@ -137,8 +142,8 @@
 ## 预查
 
 - 预查是本人存好的只读脚本（名字、一句话说明、可选的匹配正则、node / python / bash、代码、超时、`direct`）。规则、关注、持续跟进和“有人找你”都可以在帮你回复前跑预查，见 docs/v2/loops/first-look.md。只有本人能存、改、删。
-- `propose_probe(name, description, match?, runtime, code, why, timeout_sec?, direct?)`：同一类消息你每次都要先跑同样几条只读查询（同一个命令、同一个接口、同一段 SQL）时提议存成预查。宿主把完整代码发给本人，本人点“保存”才进预查库，点“不要”以后不再提同名的；已有同名的会被拒绝。
-- 代码写法：只读，不改任何东西；从标准输入读事件 JSON（也在环境变量 `OMEM_EVENT`），正则取到的值在 `captures` 里（`"0"` 是整段匹配，`"1"` 起是分组，命名组按名字；也在 `OMEM_CAPTURES`）。不要把消息内容拼进命令行或 SQL。输出写清楚、短，后面的模型直接读它；`direct: true` 只给输出本身就是答案的预查（结果会原样发出，不经模型）。
+- `propose_probe(name, description, match?, runtime, code, why, timeout_sec?, direct?, replace?)`：同一类消息你每次都要先跑同样几条只读查询（同一个命令、同一个接口、同一段 SQL），或者要隔一阵就查同样几项时，提议存成预查。宿主把完整代码发给本人，本人点“保存”才进预查库，点“不要”以后不再提同名的；已有同名的，改代码要传 `replace: true`，保存前照旧代码跑，没写的字段沿用原来的。
+- 代码写法：只读，不改任何东西；从标准输入读事件 JSON（也在环境变量 `OMEM_EVENT`），正则取到的值在 `captures` 里（`"0"` 是整段匹配，`"1"` 起是分组，命名组按名字；也在 `OMEM_CAPTURES`），唤醒给的参数在 `args`（也在 `OMEM_ARGS`）。给唤醒用的，对象和时间窗做成参数，在 `description` 里写清，输出 JSON。node 按 ES 模块运行，用 `import`。不要把消息内容拼进命令行或 SQL。输出写清楚、短，后面的模型直接读它；`direct: true` 只给输出本身就是答案的预查（结果会原样发出，不经模型）。
 - 规则里：`agent` 动作可写 `firstLook: true`、`probes: ["名字"]`、`firstTo`（`chat` / `dm` / `ephemeral`）；单独的 `{"type": "probe", "name": …}` 动作当场跑一个预查，输出交给后面的动作。
 - 每条规则默认每天帮你回复 30 次（`firstLook.rulePerDay`），每小时请模型判断条件 60 次（`rules.aiPerHour`，进程内计数）。两个上限都在实例设置里填非负整数。
 - “有人找你”的 `mentions.firstLook` 默认 `false`。写 `true` 或对象都开启。`mentions.firstLook.probes` 默认空，最多填 8 个预查名。`mentions.firstLook.canContinue` 默认关，开了可在提醒卡上点“接着查”，交给分诊选的处理者。

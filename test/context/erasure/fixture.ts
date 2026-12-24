@@ -33,6 +33,15 @@ export function filesWith(app: App, word: string, dir = "."): string[] {
 
 export const member = (app: App, id: string, name: string) => { createUser(app, { id, name }); return personalSpaceId(id); };
 
+const started = Date.now(), east = 12 - new Date(started).getUTCHours();
+/** A zone where it is about noon as the tests start: what waits for the night (rewrite.ts) must not find it is night already. */
+export const NOON_ZONE = `Etc/GMT${east > 0 ? "-" : "+"}${Math.abs(east)}`;
+/** That hour in `NOON_ZONE`, some days from now. */
+export function clock(hour: number, days: number) {
+  const day = new Date(started + east * 3600_000);
+  return Date.UTC(day.getUTCFullYear(), day.getUTCMonth(), day.getUTCDate() + days, hour - east);
+}
+
 let minute = 0;
 export function message(chat: string, id: string, text: string, from: { id: string; name: string }, more: Partial<LarkMessage> = {}): LarkMessage {
   const at = new Date(Date.UTC(2026, 11, 1, 2, minute++)).toISOString();

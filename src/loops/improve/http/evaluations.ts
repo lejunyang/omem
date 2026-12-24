@@ -3,6 +3,7 @@ import { z } from "zod";
 import type { App } from "../../../core/app.ts";
 import { allProfiles } from "../../../core/config.ts";
 import { OWNER } from "../../../core/users.ts";
+import { HttpError } from "../../../core/util.ts";
 import { q, who } from "../../../kernel/http/request.ts";
 
 export async function registerEvaluationRoutes(server: FastifyInstance, app: App) {
@@ -104,5 +105,27 @@ export async function registerEvaluationRoutes(server: FastifyInstance, app: App
   server.post("/api/evals/retrieval", async (req) => {
     const b = q(z.object({ set: z.string().max(200).optional(), caseIds: z.array(evalCaseId).max(500).optional(), rerank: z.boolean().optional() }), req.body ?? {});
     return (await import("../evals/retrieval.ts")).evalRetrieval(app, { ...b, userId: who(req) });
+  });
+  // What was measured on frozen libraries (worlds/results.ts): made by the scripts, looked at here.
+  const evals = async () => (await import("../evals/cases.ts")).evalsDir(app), results = () => import("../worlds/results.ts");
+  const resultId = z.object({ id: z.string().regex(/^e[0-9a-z]{6,40}$/) });
+  server.get("/api/evals/results", async () => {
+    const { listResults, RESULT_KINDS } = await results();
+    return { kinds: RESULT_KINDS, results: listResults(await evals()).map(({ replays, notes, lines, ...r }) => ({ ...r, replays: replays.length, notes: notes.length, main: lines.filter((l) => l.group === lines[0].group) })) };
+  });
+  server.get("/api/evals/results/:id", async (req) => {
+    const { readResult, readResultFile, RESULT_KINDS } = await results(), { id } = q(resultId, req.params);
+    const result = readResult(await evals(), id);
+    return { ...result, kindLabel: RESULT_KINDS[result.kind], report: readResultFile(await evals(), id, "report.md") };
+  });
+  server.get("/api/evals/results/:id/file", async (req) => {
+    const { path } = q(z.object({ path: z.string().min(1).max(300) }), req.query ?? {});
+    const text = (await results()).readResultFile(await evals(), q(resultId, req.params).id, path);
+    if (text === null) throw new HttpError(404, "没有这个文件，或者太大了，直接到评测目录里看");
+    return { text };
+  });
+  server.delete("/api/evals/results/:id", async (req) => {
+    (await results()).dropResult(await evals(), q(resultId, req.params).id);
+    return { ok: true };
   });
 }

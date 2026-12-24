@@ -31,7 +31,7 @@ const kindOptions = computed(() => {
       <div class="field"><span>{{ ASKS.follow }}</span><UiSelect :model-value="draft.follow" size="sm" :aria-label="ASKS.follow" :options="FOLLOW" @change="follow => set({ follow })" /></div>
     </div>
     <label class="field"><span>什么样的需求算这一级</span>
-      <textarea class="textarea says" maxlength="500" rows="2" :value="draft.hint" placeholder="例如：一个人、一处，不用设计和评审，一两天做完" @input="e => set({ hint: (e.target as HTMLTextAreaElement).value })" />
+      <textarea class="textarea says" maxlength="500" rows="2" :value="draft.hint" placeholder="例如：改动集中在一处，开发一天左右能写完" @input="e => set({ hint: (e.target as HTMLTextAreaElement).value })" />
       <span class="hint">决策模型照这句话选级别，写得越具体越准。</span>
     </label>
     <div class="field"><span>什么情况直接算这一级</span>

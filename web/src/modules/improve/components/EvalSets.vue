@@ -7,6 +7,7 @@ import { HEALTH, RUN_STATUS, origin, pct, type EvalCase, type EvalItem, type Ret
 import EvalCaseSheet from "./EvalCaseSheet.vue";
 import EvalNewSheet from "./EvalNewSheet.vue";
 import EvalRunView from "./EvalRunView.vue";
+import WorldResults from "./WorldResults.vue";
 import HelpText from "../../../ui/HelpText.vue";
 import Skeleton from "../../../ui/Skeleton.vue";
 import UiSegmented from "../../../ui/UiSegmented.vue";
@@ -18,11 +19,12 @@ import MetricRow from "../../../ui/charts/MetricRow.vue";
  * 评测集 (src/evals, docs/v2/loops/evals.md): questions the owner asked, kept as cases with the evidence
  * their answer stood on and what the outside lookups returned; evaluations answer them again under
  * one or more configurations side by side. Two lists — the cases and the evaluations — each opening
- * in place: a case in a side sheet, an evaluation as the comparison view.
+ * in place: a case in a side sheet, an evaluation as the comparison view. Beside them what was measured
+ * on frozen libraries (WorldResults.vue), which has its own questions.
  */
 type Status = { judge: { profile: string; model: string | null } | null; notice: string | null; cases: { active: number; stale: number; retired: number; byAssistant: number }; running: string | null; lastCollect: { at: string; added: string[]; retired: number } | null };
 
-const tab = ref<"cases" | "runs">("cases");
+const tab = ref<"cases" | "runs" | "worlds">("cases");
 const status = ref<Status | null>(null);
 const cases = ref<EvalCase[] | null>(null);
 const runs = ref<EvalItem[] | null>(null);
@@ -57,8 +59,9 @@ async function load() {
 // A link may name what to open: `?case=<题>` (the run page's 已在评测集) or `?eval=<评测>`.
 const route = useRoute();
 watch(
-  () => [route.query.case, route.query.eval],
-  ([c, e]) => {
+  () => [route.query.case, route.query.eval, route.query.result],
+  ([c, e, r]) => {
+    if (typeof r === "string") tab.value = "worlds";
     if (typeof c === "string" && /^ec[0-9a-z]+$/.test(c)) openCase.value = c;
     if (typeof e === "string" && /^ev[0-9a-z]+$/.test(e)) {
       tab.value = "runs";
@@ -130,15 +133,20 @@ const runLine = (r: EvalItem) => {
 
 <template>
   <section class="ev">
-    <HelpText lead>
+    <HelpText v-if="tab !== 'worlds'" lead>
       把问过的问题固定成题，换模型、提示词或技能时拿它们重答一遍，并排比较谁答得好。一道题留下问题、当时引用的证据和外部查询的返回。重跑时知识库照常现查（只看得到提问那一刻之前的内容），外部查询只给当时查到过的结果，不会真的再查。同一次评测里的几个配置是同一时间在同一份知识库上跑的，可以互相比；不同日期的两次评测之间知识库变了，分数不能直接比。
     </HelpText>
+    <HelpText v-else lead>把某一刻的整份知识库冻结下来，在副本里重写 Wiki、更新页面、整理记忆、检索，看换了设置之后变好还是变差。库不再变，隔多久跑的结果都能直接比。冻结和跑评测用命令行，这里看结果。</HelpText>
     <div class="ev-head">
-      <UiSegmented v-model="tab" size="sm" aria-label="看题还是看评测" :options="[{ value: 'cases', label: `题${cases ? ` ${cases.length}` : ''}` }, { value: 'runs', label: `评测${runs ? ` ${runs.length}` : ''}` }]" @change="openRun = null" />
+      <UiSegmented v-model="tab" size="sm" aria-label="看题、评测，还是冻结库上的结果" :options="[{ value: 'cases', label: `题${cases ? ` ${cases.length}` : ''}` }, { value: 'runs', label: `评测${runs ? ` ${runs.length}` : ''}` }, { value: 'worlds', label: '冻结库' }]" @change="openRun = null" />
       <span class="spacer" />
+      <template v-if="tab !== 'worlds'">
       <button type="button" class="btn ghost sm" :disabled="retrieving || !cases?.length" title="不起 Agent：用每道题的问题查现在的索引，看当时引用的证据排在哪" @click="runRetrieval">{{ retrieving ? "正在查…" : "检索评测" }}</button>
       <button type="button" class="btn primary sm" :disabled="!cases?.length" @click="creating = true">新建一次评测</button>
+      </template>
     </div>
+    <WorldResults v-if="tab === 'worlds'" />
+    <template v-else>
     <p v-if="status?.notice" class="warn small">{{ status.notice }} <RouterLink :to="{ path: '/agents', query: { tab: 'agents', role: 'eval-judge' } }">去选</RouterLink></p>
 
     <div v-if="retrieval" class="retrieval">
@@ -211,6 +219,7 @@ const runLine = (r: EvalItem) => {
           <span class="muted small line">{{ runLine(r) }}</span>
         </button>
       </template>
+    </template>
     </template>
 
     <EvalCaseSheet v-if="openCase" :id="openCase" @close="openCase = null" @changed="load" />

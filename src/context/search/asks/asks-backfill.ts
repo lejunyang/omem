@@ -23,15 +23,16 @@ export function pendingAsks(app: App, spaceIds: string[] | null) {
 
 /** Opening/citation counters already exist independently of search logging. */
 export function askCandidates(app: App, spaceId?: string, exclude: string[] = []): AskCandidate[] {
+  const since = new Date(Date.now() - 30 * 86400_000).toISOString().slice(0, 10);
   const candidates = all<AskCandidate>(app.db, `with candidates as (
     select 'page:'||p.id target, p.space_id spaceId, p.title, p.updated_at updatedAt,
-      coalesce((select sum(n) from page_reads where space_id=p.space_id and slug=p.slug and day >= date('now','-30 day')),0) opened,
+      coalesce((select sum(n) from page_reads where space_id=p.space_id and slug=p.slug and day >= ?),0) opened,
       0 cited
     from pages p where ?=1 and p.asks='[]' and p.visibility <> 'private'
     union all
     select 'mem:'||m.id, m.space_id, m.subject, m.updated_at,
-      (select count(*) from memory_recalls where memory_id=m.id and purpose='answer' and at >= date('now','-30 day')),
-      (select count(*) from memory_recalls where memory_id=m.id and purpose='answer' and at >= date('now','-30 day') and used=1)
+      (select count(*) from memory_recalls where memory_id=m.id and purpose='answer' and at >= ?),
+      (select count(*) from memory_recalls where memory_id=m.id and purpose='answer' and at >= ? and used=1)
     from memories m where ?=1 and m.asks='[]' and m.status='active' and m.visibility <> 'private' and m.kind in ('fact','experience')
       and (m.valid_to is null or m.valid_to > ?) and (m.valid_from is null or m.valid_from <= ?)
   ) select c.* from candidates c join spaces s on s.id=c.spaceId
@@ -43,7 +44,7 @@ export function askCandidates(app: App, spaceId?: string, exclude: string[] = []
       and not exists (select 1 from runs r where r.id=json_extract(k.value,'$.runId') and r.status in ('queued','running'))
     order by (case when c.target like 'page:%' then c.opened=0 else c.cited=0 end) desc, c.updatedAt desc, c.target limit 20`,
   // Pages and memories only while their kind is on (kernel/modules/context-state.ts: the wiki module off takes pages with it).
-  contextActive("pages") ? 1 : 0, contextActive("memory") ? 1 : 0, now(), now(), spaceId ?? null, spaceId ?? null, JSON.stringify(exclude));
+  since, contextActive("pages") ? 1 : 0, since, since, contextActive("memory") ? 1 : 0, now(), now(), spaceId ?? null, spaceId ?? null, JSON.stringify(exclude));
   return !spaceId && candidates.length ? askCandidates(app, candidates[0].spaceId, exclude) : candidates;
 }
 

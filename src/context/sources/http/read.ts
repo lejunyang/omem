@@ -13,6 +13,7 @@ import { can, spacePredicate } from "../../../kernel/identity/permissions.ts";
 import { readerAccessNow } from "../../../kernel/identity/chat-readers.ts";
 import { canReadConversation, canWrite, scopeFor } from "../../../core/users.ts";
 import { eraseRight } from "../../erasure/access.ts";
+import { versionUsage } from "../versions.ts";
 import { getSource, listSourcePaths, readSource, resolveSourceUris, sourceOutline } from "../store.ts";
 import { anchorsOf, anchorSummary, citeView, holderCiteList } from "../links/cite-anchors.ts";
 import { parserList } from "../../../kernel/modules/plugins/catalog/formats.ts";
@@ -50,6 +51,8 @@ export function registerSourceReadRoutes(server: FastifyInstance, app: App) {
     catalogChanged(app, undefined, undefined, "知识库命名");
     return { ok: true };
   });
+  // What materials said before they were changed (sources/versions.ts): how many are kept, how much they take, since when.
+  server.get("/api/sources/versions", async () => ({ ...versionUsage(app), days: app.config.materials.versions.days }));
   server.get("/api/sources/paths", async (req) => {
     const o = q(z.object({ space: z.string(), kind: z.string().optional(), q: z.string().optional() }), req.query);
     return listSourcePaths(app, { userId: who(req), spaceId: o.space, kind: o.kind, q: o.q });

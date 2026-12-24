@@ -4,11 +4,20 @@
  * omem tools. A judge model grades against the reference answer.
  *
  *   node scripts/eval-longmemeval.ts <longmemeval_s_cleaned.json> [--per-type 4] [--types a,b] [--profile id]
- *        [--judge-model haiku] [--home DIR] [--concurrency 3] [--out results.jsonl]
+ *        [--judge-model haiku | --no-judge] [--home DIR] [--concurrency 3] [--out results.jsonl]
  *
  * This measures "retrieve and reason over raw history with tools" (no
  * pre-ingestion into memories). Use a cheap model for smoke runs; report the
- * model when quoting numbers.
+ * model when quoting numbers. --no-judge leaves the answers ungraded; --rejudge
+ * grades what is in --out later.
+ *
+ * Remember first, then answer:
+ *
+ *   node scripts/eval-longmemeval.ts <file.json> --memories [the options above]
+ *
+ * takes each history in as memories, a day at a time on that day's clock, and asks its questions of those memories
+ * alone (docs/v2/loops/worlds.md 第 8 节). Every day is a replay in a process of its own, so --concurrency counts
+ * histories. Settings and keys are those of --home; the answers go to results-memories.jsonl, what each day did beside it.
  *
  * Session-level retrieval only, no model (cheap; run it first):
  *
@@ -40,7 +49,8 @@ const profileId = opt("--profile", "");
 const judgeModel = opt("--judge-model", "haiku");
 const home = opt("--home", join(process.cwd(), ".scratch", "eval-lme"));
 const concurrency = Number(opt("--concurrency", "3"));
-const out = opt("--out", join(home, "results.jsonl"));
+const memoryMode = args.includes("--memories");
+const out = opt("--out", join(home, memoryMode ? "results-memories.jsonl" : "results.jsonl"));
 
 type Q = { question_id: string; question_type: string; question: string; question_date: string; answer: string; haystack_dates: string[]; haystack_session_ids: string[]; haystack_sessions: { role: string; content: string }[][]; answer_session_ids?: string[]; /** Questions sharing one history (LoCoMo) share a space. */ haystack_key?: string };
 const data = JSON.parse(readFileSync(dataPath, "utf8")) as Q[];
@@ -52,6 +62,12 @@ const done = new Set(existsSync(out) ? readFileSync(out, "utf8").split("\n").fil
 
 if (recallMode) {
   await sessionRecall();
+  process.exit(0);
+}
+
+if (memoryMode) {
+  await fromMemories();
+  summary();
   process.exit(0);
 }
 
@@ -105,6 +121,10 @@ function spaceOf(q: Q) {
   return `lme-${(q.haystack_key ?? q.question_id).toLowerCase().replace(/[^a-z0-9]+/g, "-")}`;
 }
 
+function sessionText(session: Q["haystack_sessions"][number], date: string) {
+  return `# Chat session ${date}\n\n` + session.map((t) => `**${t.role}** (${date}): ${t.content}`).join("\n\n");
+}
+
 /** One space per question; one chat source per history session (uri session-<id>.md). */
 function loadInto(target: import("../src/core/app.ts").App, q: Q) {
   const spaceId = spaceOf(q);
@@ -112,8 +132,7 @@ function loadInto(target: import("../src/core/app.ts").App, q: Q) {
   createSpace(target, { id: spaceId, name: spaceId, kind: "personal" });
   q.haystack_sessions.forEach((session, i) => {
     const date = q.haystack_dates[i];
-    const text = `# Chat session ${date}\n\n` + session.map((t) => `**${t.role}** (${date}): ${t.content}`).join("\n\n");
-    upsertSource(target, { spaceId, kind: "chat", uri: `session-${q.haystack_session_ids[i]}.md`, title: `Chat ${date}`, text, meta: { date } });
+    upsertSource(target, { spaceId, kind: "chat", uri: `session-${q.haystack_session_ids[i]}.md`, title: `Chat ${date}`, text: sessionText(session, date), meta: { date } });
   });
   return spaceId;
 }
@@ -162,11 +181,57 @@ async function solve(q: Q) {
   } catch (e) {
     error = (e as Error).message;
   }
-  const verdict = error ? { ok: false, raw: "" } : await judge(q, answer);
+  await record(q, answer, error, started);
+}
+
+async function record(q: Q, answer: string, error: string, started: number) {
+  const verdict = error ? { ok: false, raw: "" } : args.includes("--no-judge") ? { ok: null, raw: "" } : await judge(q, answer);
   const correct = verdict.ok;
   const row = { id: q.question_id, type: q.question_type, correct, judge: verdict.raw, seconds: Math.round((Date.now() - started) / 1000), question: q.question, gold: q.answer, answer: answer.slice(0, 2000), error };
   appendFileSync(out, JSON.stringify(row) + "\n");
-  console.error(`${correct ? "✓" : "✗"} [${q.question_type}] ${q.question.slice(0, 70)}  (${row.seconds}s)${error ? " ERR " + error.slice(0, 80) : ""}`);
+  console.error(`${correct === null ? "·" : correct ? "✓" : "✗"} [${q.question_type}] ${q.question.slice(0, 70)}  (${row.seconds}s)${error ? " ERR " + error.slice(0, 80) : ""}`);
+}
+
+/** “2023/05/20 (Sat) 02:21” (LongMemEval) or “1:56 pm on 8 May, 2023” (LoCoMo), taken as UTC. */
+function moment(date: string) {
+  const d = /^(\d+)\/(\d+)\/(\d+)\D+(\d+):(\d+)/.exec(date)?.slice(1).map(Number);
+  return new Date(d ? Date.UTC(d[0], d[1] - 1, d[2], d[3], d[4]) : `${date.split(" on ").reverse().join(" ")} UTC`).toISOString();
+}
+
+function groupBy<T>(list: T[], key: (x: T) => string) {
+  const groups = new Map<string, T[]>();
+  for (const x of list) groups.set(key(x), [...(groups.get(key(x)) ?? []), x]);
+  return groups;
+}
+
+async function fromMemories() {
+  const { rm } = await import("node:fs/promises");
+  const { readConfigDocument } = await import("../src/core/config.ts");
+  const { readKeys } = await import("../src/kernel/agent/ai/ai-keys.ts");
+  const { emptyLibrary, worldSteps } = await import("../src/loops/improve/worlds/memory/timeline.ts");
+  const settings = readConfigDocument(home) as import("../src/loops/improve/worlds/host.ts").Settings;
+  const config = { ...settings, agents: { ...settings.agents, ...(profileId && { default: profileId }) } };
+  const left = [...groupBy(picked.filter((q) => !done.has(q.question_id)), spaceOf)];
+  await Promise.all(Array.from({ length: concurrency }, async () => {
+    for (let next = left.shift(); next; next = left.shift()) {
+      const [spaceId, qs] = next, [{ haystack_sessions, haystack_dates, haystack_session_ids }] = qs, dir = join(`${out}.steps`, spaceId), started = Date.now();
+      const sessions = haystack_sessions.map((s, i) => ({ at: moment(haystack_dates[i]), uri: `session-${haystack_session_ids[i]}.md`, title: `Chat ${haystack_dates[i]}`, kind: "chat" as const, text: sessionText(s, haystack_dates[i]) })).sort((a, b) => (a.at < b.at ? -1 : 1));
+      const answers = new Map<string, string>();
+      let error = "", n = 0;
+      try {
+        // What an earlier try that did not finish left there.
+        await rm(dir, { recursive: true, force: true });
+        const steps = worldSteps({ dir: what => join(dir, `${String(++n).padStart(3, "0")}-${what}`), work: dir, spaceId, config, keys: readKeys(home), timeoutMs: 30 * 60_000 });
+        let library = emptyLibrary(join(dir, "start"), { id: spaceId, name: spaceId, kind: "personal" });
+        for (const day of groupBy(sessions, (s) => s.at.slice(0, 10)).values()) library = (await steps.write(library, { at: day.at(-1)!.at, materials: day.map(({ at: _at, ...m }) => m) })).home;
+        // LoCoMo asks everything when the last session is held.
+        for (const [at, asked] of groupBy(qs, (q) => [moment(q.question_date), sessions.at(-1)!.at].sort()[1])) for (const a of await steps.ask(library, at, asked.map((q) => ({ id: q.question_id, question: q.question })))) answers.set(a.id, a.answer);
+      } catch (e) {
+        error = (e as Error).message;
+      }
+      for (const q of qs) await record(q, answers.get(q.question_id) ?? "", error, started);
+    }
+  }));
 }
 
 if (args.includes("--rejudge") && existsSync(out)) {
@@ -183,14 +248,20 @@ await Promise.all(
   }),
 );
 await server.close();
+summary();
 
-const rows = readFileSync(out, "utf8").split("\n").filter(Boolean).map((l) => JSON.parse(l) as { type: string; correct: boolean });
-const byType = new Map<string, { n: number; ok: number }>();
-for (const r of rows) {
-  const t = byType.get(r.type) ?? { n: 0, ok: 0 };
-  t.n++;
-  t.ok += r.correct ? 1 : 0;
-  byType.set(r.type, t);
+function summary() {
+  const all = readFileSync(out, "utf8").split("\n").filter(Boolean).map((l) => JSON.parse(l) as { type: string; correct: boolean | null });
+  const rows = all.filter((r) => r.correct !== null);
+  if (rows.length < all.length) console.error(`${all.length - rows.length} 题还没有判对错：--rejudge 补判`);
+  if (!rows.length) return;
+  const byType = new Map<string, { n: number; ok: number }>();
+  for (const r of rows) {
+    const t = byType.get(r.type) ?? { n: 0, ok: 0 };
+    t.n++;
+    t.ok += r.correct ? 1 : 0;
+    byType.set(r.type, t);
+  }
+  const total = rows.filter((r) => r.correct).length;
+  console.log(JSON.stringify({ total: rows.length, accuracy: ((100 * total) / rows.length).toFixed(1), byType: Object.fromEntries([...byType].map(([k, v]) => [k, `${v.ok}/${v.n}`])) }, null, 1));
 }
-const total = rows.filter((r) => r.correct).length;
-console.log(JSON.stringify({ total: rows.length, accuracy: ((100 * total) / rows.length).toFixed(1), byType: Object.fromEntries([...byType].map(([k, v]) => [k, `${v.ok}/${v.n}`])) }, null, 1));

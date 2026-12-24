@@ -3,7 +3,7 @@ import type { ConsumerDeclaration } from "../../kernel/modules/context-types.ts"
 // required 表示缺少此种类就失去本消费者的职责；工具可用不表示每轮都会使用。
 // 共享 search/read_source/read_page 的子类按能力展开，种类开关与空间权限另行判定。
 export const consumers: readonly ConsumerDeclaration[] = [
-  // metrics.ts collectDue / recordPoints / tellChange：采集指标，记录关联事项和会话。
+  // collect.ts collectDue、script-take.ts 取数，metrics.ts recordPoints / tellChange：采集指标，记录关联事项和会话。
   {
     id: "metrics.collect-due",
     roles: [],
@@ -17,7 +17,7 @@ export const consumers: readonly ConsumerDeclaration[] = [
       { kind: "metrics", required: true }, { kind: "items", required: false }, { kind: "lines", required: false },
       { kind: "chats", required: false }, { kind: "asks", required: false },
     ],
-    files: ["metrics.ts"],
+    files: ["metrics.ts", "collect.ts", "script-take.ts"],
   },
   // agent-collection.ts：主助手采指标；metric_record 仍经 tellChange 写关联事项和会话。
   {

@@ -20,9 +20,9 @@ declare module "../../../kernel/modules/extension-points.ts" {
 
 /** 没有插件时用的三级，团队复制后随便改。 */
 export const BUILTIN_TIERS: readonly Tier[] = [
-  { id: "tweak", label: "小改动", hint: "一个人、一处，不用设计和评审，一两天做完", flow: "delivery", split: "none", create: [], confirm: "requester", follow: "light" },
-  { id: "normal", label: "常规需求", hint: "一次上线，但要设计、评审或提测，两三个角色接力", flow: "delivery", split: "stages", create: [], confirm: "requester", follow: "normal" },
-  { id: "project", label: "大需求", hint: "多端或多个团队，或者分几次上线", flow: "delivery", split: "line", create: [], confirm: "both", follow: "full" },
+  { id: "tweak", label: "小改动", hint: "改动集中在一处，开发一天左右能写完。比如改文案、换链接、调上限、修一个报错、加一个入口或一个埋点", flow: "delivery", split: "none", create: [], confirm: "requester", follow: "light" },
+  { id: "normal", label: "常规需求", hint: "开发要两三天到两周，一次上线做完。要先定方案，再开发、测试", flow: "delivery", split: "stages", create: [], confirm: "requester", follow: "normal" },
+  { id: "project", label: "大需求", hint: "开发要两周以上，得拆成几件分别做，或者分几次上线", flow: "delivery", split: "line", create: [], confirm: "both", follow: "full" },
 ];
 
 /** 用得上这个空间的插件清单：没声明空间的插件哪里都算，声明了的只在它自己的空间。 */

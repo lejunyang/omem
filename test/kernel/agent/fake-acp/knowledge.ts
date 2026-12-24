@@ -110,7 +110,8 @@ export async function writeWiki({ p, prompt, say, sessions }: Scenario): Promise
     const call = (name: string, args: Record<string, unknown>) => client.callTool({ name, arguments: args });
     // The page's checker (src/context/wiki/verify.ts). FAKE_WIKI_CHECK_FILE holds how it judges: pass (default),
     // once (one finding in the first round, none after), always (a finding every round), unsure (the first round finds
-    // something nobody is sure of: it should leave the page and become one of its open questions), nothing (it ends
+    // something nobody is sure of: it should leave the page and become one of its open questions), find <text> (one finding on
+    // the line of the draft that has the text, if any does), nothing (it ends
     // without a conclusion), nothing-once (the same, until it is told so and asked again), fresh (a new finding each round).
     const control = (env: string, fallback: string) => (process.env[env] && existsSync(process.env[env]!) ? readFileSync(process.env[env]!, "utf8").trim() : fallback);
     if (names.includes("submit_level_check") && prompt.includes("定级抽检：")) {
@@ -135,7 +136,8 @@ export async function writeWiki({ p, prompt, say, sessions }: Scenario): Promise
       const finding = { quote: "示例正文", kind: "negative", problem: "说没有转写，材料里有转写", basis: "materials:README.md 第 1 行", fix: "删掉这句" };
       const unsure = { quote: "上限待确认", kind: "unsure", problem: "退款上限没查清，写成了待确认", basis: "材料里没有上限", fix: "从页面拿掉", question: "A 业务的退款上限是多少？" };
       const sameMistake = mode === "corrections" && /## 草稿全文\s+[^#]*错误样本/.test(prompt);
-      const findings = sameMistake ? [finding] : mode === "cite" ? [{ ...finding, kind: "cite" }] : mode === "fresh" ? [{ ...finding, quote: `第 ${round} 轮新看到的一句` }] : mode === "always" || (mode === "once" && round === 1) ? [finding] : mode === "unsure" && round === 1 ? [unsure] : [];
+      const spot = mode.startsWith("find ") ? (/## 草稿全文\n\n([\s\S]*?)\n\n## 草稿引用的材料行/.exec(prompt)?.[1] ?? "").split("\n").find(line => line.includes(mode.slice(5))) : undefined;
+      const findings = spot ? [{ ...finding, quote: spot, kind: "cite", problem: "和材料对不上" }] : sameMistake ? [finding] : mode === "cite" ? [{ ...finding, kind: "cite" }] : mode === "fresh" ? [{ ...finding, quote: `第 ${round} 轮新看到的一句` }] : mode === "always" || (mode === "once" && round === 1) ? [finding] : mode === "unsure" && round === 1 ? [unsure] : [];
       const checked = await call("submit_page_check", { findings, summary: findings.length ? "有一处不属实" : "可以发布" });
       await say(JSON.stringify({ prompt, checked, round }));
       return { stopReason: "end_turn" as const };
@@ -163,6 +165,20 @@ export async function writeWiki({ p, prompt, say, sessions }: Scenario): Promise
     if (prompt.includes("核对角色看了你提交的页面")) {
       const written = await call("write_page", { page: /页面 ([^\s「]+)「/.exec(prompt)?.[1] ?? "overview", title: "概览", kind: "guide", summary: "示例说明", body: "示例正文（已按核对改）[材料](src:README.md#L1-L1)" });
       await say(JSON.stringify({ prompt, revised: true, written }));
+      return { stopReason: "end_turn" as const };
+    }
+    // A space with neither outline nor pages (src/context/wiki/outline/): three sections, two pages planned in each; the plan after it follows them.
+    if (names.includes("submit_outline")) {
+      const outline = await call("submit_outline", { questions: ["主要写给谁看？"], sections: ["cases", "rules", "steps"].map(id => ({ id, name: `栏目 ${id}`, answers: `${id} 怎么查`, collect: "定下来的做法", skip: "没有结论的讨论", readers: ["值班的人"], when: `问到 ${id}`, folder: id, body: "## 做法\n\n（一步一条）",
+        pages: ["first", "second"].map(n => ({ slug: `${id}/${n}`, title: `${id} ${n}`, who: `值班的人来查 ${id}` })) })) });
+      await say(JSON.stringify({ prompt, outline }));
+      return { stopReason: "end_turn" as const };
+    }
+    const sections = names.includes("submit_plan") ? [...prompt.matchAll(/^### ([a-z0-9-]+)「/gm)].map(m => m[1]) : [];
+    if (sections.length) {
+      const planned = await call("submit_plan", { skipped: [{ topic: "某次讨论的经过", to: "source", reason: "原文直接查就行" }],
+        pages: sections.map(id => ({ slug: `${id}/first`, title: `${id} first`, kind: "guide", section: id, who: `值班的人来查 ${id}`, question: `${id} 怎么查？`, outline: "照栏目的模板写", entry_points: ["materials:README.md"] })) });
+      await say(JSON.stringify({ prompt, planned }));
       return { stopReason: "end_turn" as const };
     }
     const read = await call("list_sources", { space: "materials" });
