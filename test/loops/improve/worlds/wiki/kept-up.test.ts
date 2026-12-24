@@ -112,9 +112,11 @@ describe("what became of a Wiki after a change", () => {
     const claim = (had: string[], still: string[], put: "place" | "nowhere" | null) => ({ id: "x", was: "旧", now: put && "新", cites: [], had, still, put, at: [] });
     const result = (o: Partial<CaseResult>) => ({ id: "u", what: "fact" as const, claims: [], aside: [], created: [], paragraphs: { of: 0, lost: 0 }, checked: [], relapsed: [], unsure: 0, unfinished: null, ms: 60_000, tokens: 0, ...o });
     expect(updateFigures([
-      result({ claims: [claim(["a"], [], "place"), claim([], [], "nowhere")] }), result({ claims: [claim(["a", "b"], ["b"], null)], aside: ["z"] }),
+      result({ claims: [claim(["a"], [], "place"), claim([], [], "nowhere")], checked: [{ slug: "a", how: "changed" }] }),
+      // b 也写着旧说法，没有被找出来。
+      result({ claims: [claim(["a", "b"], ["b"], null)], aside: ["z"], checked: [{ slug: "a", how: "changed" }] }),
       result({ what: "reworded", checked: [{ slug: "a", how: "confirmed" }, { slug: "b", how: "changed" }, { slug: "c", how: "left" }], paragraphs: { of: 4, lost: 1 } }),
-    ])).toEqual({ gone: 0.5, place: 1, elsewhere: 0, nowhere: 0, still: 0.5, relapsed: 0, aside: 1 / 3, lost: 0.25, quiet: 2 / 3, left: 1 / 3, created: 0, minutes: 1, tokens: null });
+    ])).toEqual({ gone: 0.5, place: 1, elsewhere: 0, nowhere: 0, noticed: 2 / 3, still: 0.5, relapsed: 0, aside: 1 / 3, lost: 0.25, quiet: 2 / 3, left: 1 / 5, created: 0, minutes: 1, tokens: null });
     expect(Object.values(updateFigures([])).every(v => v === null)).toBe(true);
   });
 });

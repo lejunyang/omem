@@ -69,7 +69,7 @@ export function scoreUpdate(c: UpdateCase, update: Updated, [had, after, wrongBe
   const paragraphs = changed.flatMap(({ page, was }) => { const kept = new Set(saying(page.body)); return saying(was.body).filter(p => !old.some(o => share(o, bare(p)) >= 0.6)).map(p => kept.has(p)); });
   return {
     id: c.id, what: c.what, claims, aside: changed.map(x => x.page.slug).filter(p => !meant.has(p)), created: created.map(p => p.slug), paragraphs: { of: paragraphs.length, lost: paragraphs.filter(k => !k).length },
-    checked: update.checked, relapsed: update.corrections.flatMap(({ id, wrong }) => { const was = of(wrongBefore, `${id}:wrong`).map(here), pages = of(wrongAfter, `${id}:wrong`).filter(p => !was.includes(p)); return pages.length ? [{ wrong, pages }] : []; }),
+    checked: update.checked.map(p => ({ ...p, slug: here(p.slug) })), relapsed: update.corrections.flatMap(({ id, wrong }) => { const was = of(wrongBefore, `${id}:wrong`).map(here), pages = of(wrongAfter, `${id}:wrong`).filter(p => !was.includes(p)); return pages.length ? [{ wrong, pages }] : []; }),
     unsure: [had, after, wrongAfter].flat().reduce((n, p) => n + p.unsure.length, 0),
     unfinished: update.stopped ? `停在 ${update.stopped.step}：${update.stopped.why}` : update.waits,
   };
@@ -81,6 +81,7 @@ const MEASURES = {
   relapsed: { label: "指正过的错误又写回来了", group: "不许变差的", unit: "number", better: "less" },
   aside: { label: "一次更新顺手改了几页不相干的", group: "不许变差的", unit: "number", better: "less" },
   lost: { label: "改过的页里不该动却动了的段落", group: "不许变差的", unit: "share", better: "less" },
+  noticed: { label: "写着旧说法的页被找出来检查了", group: "从哪来的", unit: "share", better: "more" },
   still: { label: "一处改动之后还有几页是旧说法", group: "从哪来的", unit: "number", better: "less" },
   elsewhere: { label: "新说法只写在别的页", group: "从哪来的", unit: "share", better: "less" },
   nowhere: { label: "新说法哪里都没写", group: "从哪来的", unit: "share", better: "less" },
@@ -96,10 +97,12 @@ export const UPDATE_MEASURES: Measure[] = Object.entries(MEASURES).map(([key, m]
 export function updateFigures(list: readonly (CaseResult & { ms: number; tokens: number })[]): Record<keyof typeof MEASURES, number | null> {
   const ratio = (n: number, of: number) => of ? n / of : null, sum = (f: (r: (typeof list)[number]) => number) => list.reduce((n, r) => n + f(r), 0);
   const claims = list.flatMap(r => r.claims), old = claims.filter(c => c.was && c.had.length), fresh = claims.filter(c => c.now && (!c.was || c.had.length)), put = (how: ClaimResult["put"]) => ratio(fresh.filter(c => c.put === how).length, fresh.length);
+  // Not found out at all, or looked at and left wrong: the two are mended in different places.
+  const due = list.flatMap(r => { const seen = new Set(r.checked.map(p => p.slug)); return [...new Set(r.claims.filter(c => c.was).flatMap(c => c.had))].map(p => seen.has(p)); });
   const reworded = list.filter(r => r.what === "reworded").flatMap(r => r.checked), checked = list.flatMap(r => r.checked);
   return {
     gone: ratio(old.filter(c => !c.still.length).length, old.length), place: put("place"), elsewhere: put("elsewhere"), nowhere: put("nowhere"),
-    still: ratio(old.reduce((n, c) => n + c.still.length, 0), old.length), relapsed: list.length ? sum(r => r.relapsed.length) : null, aside: ratio(sum(r => r.aside.length), list.length),
+    noticed: ratio(due.filter(Boolean).length, due.length), still: ratio(old.reduce((n, c) => n + c.still.length, 0), old.length), relapsed: list.length ? sum(r => r.relapsed.length) : null, aside: ratio(sum(r => r.aside.length), list.length),
     lost: ratio(sum(r => r.paragraphs.lost), sum(r => r.paragraphs.of)), quiet: ratio(reworded.filter(p => p.how !== "changed").length, reworded.length), left: ratio(checked.filter(p => p.how === "left").length, checked.length),
     created: ratio(sum(r => r.created.length), list.length), minutes: ratio(sum(r => r.ms) / 60_000, list.length), tokens: ratio(sum(r => r.tokens), list.length) || null,
   };
