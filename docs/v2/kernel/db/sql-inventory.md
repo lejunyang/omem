@@ -2,7 +2,7 @@
 
 由 `node scripts/sql-inventory.ts` 生成。扫描 `src/`、`plugins/`、`packages/` 的非测试 TypeScript，不连接数据库。逐条 JSON 用 `--json <路径>` 导出，不提交。
 
-共 **6995** 个 SQL 执行点或迁移项，涉及 **963** 个文件；静态 **6215**（88.8%），动态 **780**（11.2%）。扫描 2118 个文件。SQL 参数入口：`stmt`、`iterate`、`exec`、`sqliteAll`、`sqliteOne`、`sqliteRun`、`sqliteExec`、`all`、`one`、`run`。
+共 **6995** 个 SQL 执行点或迁移项，涉及 **963** 个文件；静态 **6215**（88.8%），动态 **780**（11.2%）。扫描 2120 个文件。SQL 参数入口：`stmt`、`iterate`、`exec`、`sqliteAll`、`sqliteOne`、`sqliteRun`、`sqliteExec`、`all`、`one`、`run`。
 
 执行点按调用位置和迁移数组元素计，不按运行次数，也不把一个 exec/迁移里的多条 SQL 拆开。变量传入即算动态，即使能追到字符串初始化；插值统一记为 `${…}`，额外保留可见静态片段。
 

@@ -11,14 +11,15 @@ type Request = AgentRequest & { app?: App };
 /**
  * One prompt turn against an ACP agent (Codex/TraeX/Claude Code adapters…). A session whose context is full
  * again after its last compaction hands over to a new one, which gets the task and the handover
- * (compaction.ts); `note`: a handover an earlier session already wrote for this turn.
+ * (compaction.ts), unless the caller has another AI for the rest (`leaveFull`); `note`: a handover an
+ * earlier session already wrote for this turn.
  */
 export async function runAcp(profile: AgentProfile, req: Request, emit: (e: AgentEvent) => void, note?: string): Promise<AgentResult> {
   for (let moved = 0; ; moved++) {
     try {
       return await oneSession(profile, note ? { ...req, resumeSessionId: undefined } : req, emit, note, moved < MAX_HANDOVERS);
     } catch (e) {
-      if (!(e instanceof SessionHandover)) throw e;
+      if (!(e instanceof SessionHandover) || req.leaveFull?.()) throw e;
       note = e.note;
       emit({ type: "status", text: `${e.message}，换第 ${moved + 2} 个会话接着做。交接：\n${truncate(note, 1500)}` });
     }

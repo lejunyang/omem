@@ -11,7 +11,7 @@ import { runUser } from "../../../../kernel/identity/run-subjects.ts";
 import { chatSpace } from "../lark-personal.ts";
 import { groupName } from "../messages/lark-watch.ts";
 import { isHuman, messagesBetween, transcript } from "./guest-transcript.ts";
-import { emptyGuestSpace, eventPhase, guestSpaces } from "./lark-guest.ts";
+import { emptyGuestSpace, guestSpaces } from "./lark-guest.ts";
 
 /**
  * 访客试答（docs/v2/loops/replay.md 第十节）：拿一个群里已经发生过的对话，按当时看得到的资料、按访客的权限
@@ -95,9 +95,6 @@ export async function guestTrialRun(ctx: RunContext) {
         if (e.type === "tool") {
           const command = commandOf(e.input) ?? commands.get(e.id)?.run;
           if (command) commands.set(e.id, { run: truncate(command, 400), status: e.status, ms: e.ms });
-          // As in a guest's run: what a command was given and printed stays off the run page.
-          if (command || e.kind === "execute" || /run_protected_command/.test(e.title))
-            return ctx.event(e.type, { type: e.type, id: e.id, kind: e.kind, title: "访客命令", status: e.status, ms: e.ms, ...eventPhase(e) });
         }
         ctx.event(e.type, e);
       },

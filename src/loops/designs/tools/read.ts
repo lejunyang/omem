@@ -3,7 +3,8 @@ import type { ToolContext } from "../../../kernel/tools/context.ts";
 import { canRead, writeSpace, space, inScope } from "../../../kernel/tools/scope.ts";
 import { HttpError } from "../../../core/util.ts";
 import { moduleDef } from "../../../kernel/tools/registry.ts";
-import { executionSchema, validateExecution } from "../../../kernel/agent/execution.ts";
+import { executionSchema } from "../../../kernel/agent/execution.ts";
+import { toolExecution } from "../../../kernel/tools/named-ai.ts";
 import { policyScope } from "../../../kernel/agent/prompt/ai-policy.ts";
 import { getItem } from "../../../context/items/store.ts";
 import { beneficiaryFor } from "../../../kernel/identity/run-subjects.ts";
@@ -41,7 +42,7 @@ function registerDesignReviewTools() {
     }),
     handler: async (ctx, a) => {
       const userId = beneficiaryFor(ctx);
-      const execution = validateExecution(ctx.app, a.execution, userId, false, policyScope(ctx.app, "design"));
+      const execution = toolExecution(ctx, a.execution, userId, policyScope(ctx.app, "design"));
       const item = a.item_id ? getItem(ctx.app, itemFor(ctx, a.item_id)) : null;
       const target = writeSpace(ctx, a.space ?? item?.spaceId);
       const repos = [...new Set((a.repo_spaces ?? []).map((id) => space(ctx, id)))];

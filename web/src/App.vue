@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, onBeforeUnmount, ref, watch } from "vue";
+import { computed, nextTick, onMounted, onBeforeUnmount, ref, watch } from "vue";
 import { useRoute, useRouter } from "vue-router";
 import CaptureDialog from "./modules/intake/components/CaptureDialog.vue";
 import CitationDrawer from "./ui/citations/CitationDrawer.vue";
@@ -136,6 +136,10 @@ const shownNav = computed(() => (state.me ? withModuleNav(nav.value) : [])
     return pageOn(target.path, target.query.tab) && allowed(entry);
   })
   .filter(entry => !(owner.value && pageOn("/") && (entry.to === "/board" || entry.to === "/listen"))));
+// The list scrolls on its own in a short window: keep the current page's entry in sight.
+watch([() => route.path, () => shownNav.value.length], () => {
+  void nextTick(() => document.querySelector(".side nav .nav.on")?.scrollIntoView({ block: "nearest" }));
+});
 // A page of a module that is off (an old link, a bookmark) goes to the start page, for the owner too.
 const moduleOff = computed(() => !!state.me && routed.value && (!pageOn(route.path, route.query.tab) || (typeof route.meta.module === "string" && !moduleOn(route.meta.module))));
 // Pages someone other than the owner may open: the nav they see, a line's page under 工作, the graph (Wiki), their account, what deleting something would touch,
@@ -341,9 +345,14 @@ const cycleTheme = () => (state.theme = state.theme === "auto" ? "dark" : state.
 .search-btn span {
   flex: 1;
 }
+/* With many modules on, the pages scroll and the buttons under them (save, notices, account, settings) stay on screen. */
 nav {
   display: grid;
+  align-content: start;
   gap: 1px;
+  min-height: 160px;
+  overflow-y: auto;
+  scrollbar-width: thin;
 }
 .nav {
   display: flex;
