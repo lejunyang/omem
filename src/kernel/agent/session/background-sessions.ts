@@ -125,7 +125,7 @@ async function pooledTurn(app: App, prep: PreparedRun, req: AgentRequest, task: 
   } catch (e) {
     await release(app, entry, req.signal?.reason instanceof NetworkUnavailableError);
     // Its context was full for good: the rest of the turn goes on in a session of its own.
-    if (e instanceof SessionHandover) {
+    if (e instanceof SessionHandover && !req.leaveFull?.()) {
       emit({ type: "status", text: `${e.message}，换一个新会话接着做。交接：\n${truncate(e.note, 1500)}` });
       return runAcp(prep.profile, { ...req, app }, emit, e.note);
     }

@@ -20,7 +20,8 @@ export const executionSchema = z.object({
   source: z.enum(["user", "auto", "flow"]).default("auto").describe("本人明确指定用 user；助手根据任务选择用 auto；流程指定用 flow"),
   reason: z.string().min(1).max(1000).describe("本人指定的要求，或为什么这个任务适合此 AI"),
 });
-export type Execution = z.infer<typeof executionSchema>;
+/** `named`: the owner said this AI's name themself, checked by the host (tools/named-ai.ts); never read from a tool's arguments. */
+export type Execution = z.infer<typeof executionSchema> & { named?: true };
 
 function executionContext(app: App, backend: AgentProfile, e: Execution, userId: string, ownAccountOnly = false) {
   const candidate = { ...backend, model: e.model ?? backend.model };
@@ -55,7 +56,7 @@ export function memberLoginGroupPick(app: App, id: string, userId: string, scope
 /** `userId`: whose run it is: a member logged in to the backend is checked against their own account's models. */
 export function validateExecution(app: App, choice: Execution | undefined, userId: string, recorded = false, scope: PolicyScope | null | undefined = policyScope(app, "agent"), ownerNamed = false, ownAccountOnly = false): Execution | undefined {
   if (!choice) return undefined;
-  const e = executionSchema.parse(choice);
+  const e: Execution = executionSchema.parse(choice);
   if (e.source === "auto" && !app.config.agents.routing.automatic) throw new HttpError(403, "已关闭助手自主选型；使用档案默认值，只有本人明确指定才能临时更换");
   if (app.config.agents.groups.some(g => g.id === e.profile)) {
     const pick = scope?.classId === "supervise" && isAiMember(app, userId)
@@ -73,6 +74,7 @@ export function validateExecution(app: App, choice: Execution | undefined, userI
   const effective = plan?.kind === "ready" ? { ...plan.profile, model: e.model ?? backend.model } : candidate;
   const reason = policyReason(scope ?? undefined, { ...effective, model: e.model ?? effective.model, effort: e.effort ?? effective.effort });
   if (reason && !ownerNamed) throw new HttpError(400, "所选 AI 不符合规则：" + reason);
+  if (ownerNamed) e.named = true;
   if (!recorded && e.source === "auto" && !ineligible && (plan?.kind === "blocked" || (plan?.kind !== "login" && excluded(app, effective))))
     throw new HttpError(400, `${e.profile}${e.model ? ` · ${e.model}` : ""} 当前不可自动使用：${plan?.kind === "blocked" ? plan.reason : excludedReason(app, effective) ?? "不可用"}，换一个`);
   const levels = e.model ? effortsFor(probe, e.model) : [];

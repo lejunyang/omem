@@ -19,6 +19,7 @@ import { executionArgs, validateExecution, type Execution } from "../execution.t
 import { reviewProfileAllowed } from "../backends/models.ts";
 import { runBackend } from "./dispatch.ts";
 import { agentSend } from "./agent-send.ts";
+import { type LeftBecause, passOn, uncappedNext, whyMoved } from "./handover.ts";
 import { backgroundTurn } from "../session/background-sessions.ts";
 import { backendAvailable } from "../backends/availability.ts";
 import { networkReason, refreshForRun } from "../egress/network-policy.ts";
@@ -225,9 +226,13 @@ async function runRoleOnce(app: App, request: RoleRunInput & { spec?: AgentSpec;
   const specified = !!(personal.profile || personal.model || personal.effort);
   const requested = input.execution ?? (ownAI ? undefined : runInput.ai);
   const coding = input.codingRecovery;
-  let execution: Execution | undefined;
+  let execution: Execution | undefined, crossed: string | undefined;
   try {
-    execution = input.borrow || login || (specified && requested?.source === "auto") ? undefined : validateExecution(app, requested, input.userId, !!coding, scope ?? null);
+    execution = input.borrow || login || (specified && requested?.source === "auto") ? undefined : validateExecution(app, requested, input.userId, !!coding, scope ?? null, requested?.named);
+    if (scope && execution?.named) {
+      crossed = policyReason(scope, { ...allProfiles(app.config).find(p => p.id === execution!.profile)!, model: execution.model, effort: execution.effort });
+      scope.named = { profile: execution.profile, model: execution.model, effort: execution.effort };
+    }
   } catch (e) {
     // Coding named for a group none of whose members can run, at least one of them for a spent quota: a
     // stop on that quota like any other (code-stops.ts), with when the first of them is due back.
@@ -349,7 +354,7 @@ async function runRoleOnce(app: App, request: RoleRunInput & { spec?: AgentSpec;
   if (internal) {
     // nothing to record
   } else if (login) notChosen("继续等待登录前的 AI 选择");
-  else if (execution) notChosen(`${execution.source === "flow" ? "流程指定了" : execution.source === "user" ? member ? "成员指定了" : "本人指定了" : "助手交办时选了"} ${aiLabel(execution)}（${execution.reason}）`);
+  else if (execution) notChosen(`${execution.source === "flow" ? "流程指定了" : execution.source === "user" ? member ? "成员指定了" : "本人指定了" : "助手交办时选了"} ${aiLabel(execution)}（${execution.reason}）${crossed ? `，越过了「${crossed}」` : ""}`);
   else if (specified) notChosen("成员指定了个人默认 AI");
   else if (shared) notChosen("按后台角色的共享后端设置选择", shared.profile);
   else if (memberOrder) notChosen("按成员 AI 顺序选择", memberOrder[0]?.profile);
@@ -402,7 +407,7 @@ async function runRoleOnce(app: App, request: RoleRunInput & { spec?: AgentSpec;
     scene: input.scene ?? { kind: runKind, chat: !internal && (runKind === "ask" || runKind === "guest" || runKind === "lark-command"), awareness: !internal && !!runInput.turnContext, data: runKind !== "guest" && dataActive(app, [input.spaceId, ...(input.spaces ?? []), ...(input.alsoRead ?? [])]), itemWatch: !!input.ingestItems?.watch.length },
     awarenessNote: internal ? undefined : withTools => awarenessNote(app, input.runId, withTools),
   });
-  if (execution && primary.id === execution.profile) validateExecution(app, { ...execution, model: primary.model, effort: primary.effort }, input.userId, !!coding, scope ?? null);
+  if (execution && primary.id === execution.profile) validateExecution(app, { ...execution, model: primary.model, effort: primary.effort }, input.userId, !!coding, scope ?? null, execution.named);
   // Named AIs wait for capacity. Fallbacks follow the member order, chooser ranking or static role order.
   const single = !eligibility(primary) && fixed;
   if (eligibility(primary)) say(`跳过后端 ${primary.id}：${eligibility(primary)}`);
@@ -523,7 +528,7 @@ async function runRoleOnce(app: App, request: RoleRunInput & { spec?: AgentSpec;
   let lastError: unknown;
   let failed = false;
   /** Why the previous backend was left: busy (queue, rate limit, quota), it failed before doing anything, or it broke down midway. */
-  let leftBecause: { busy: boolean; untouched: boolean; why: string; first?: boolean } | null = null;
+  let leftBecause: LeftBecause | null = null;
   /** What a backend that broke down midway already did, for the one taking over. */
   let carry = "";
   let acted = false;
@@ -670,6 +675,7 @@ async function runRoleOnce(app: App, request: RoleRunInput & { spec?: AgentSpec;
           persistSession: input.persistSession ?? !!input.resumeSessionId,
           // The turn may live on through a restart of omem; the re-run takes it back by run and role or check (hosted.ts).
           hostSlot: hostSlot?.slot,
+          leaveFull: () => uncappedNext(app, chain, i, input.userId) > 0,
           cloudGit: cloudWorkspace(profile) ? scope?.classId === "coding" && !codeReview && (input.role === "coder" || prep.allowWrites) ? "write" as const : "read" as const : undefined,
           queueTimeoutMs: input.queueUntil === undefined ? app.config.agents.queueTimeoutMinutes * 60_000 : Math.max(1, input.queueUntil - Date.now()),
           // Someone is waiting on this run (an answer, a colleague's question): ahead of background work in an
@@ -678,15 +684,7 @@ async function runRoleOnce(app: App, request: RoleRunInput & { spec?: AgentSpec;
         };
         if (shared?.why && !failed) say(`角色配置的后端不可用，原因是${shared.why}，改用 ${aiLabel(pickOf(profile))}`);
         if (i > 0 && !retry) {
-          const network = networkReason(app, chain[0]);
-          const why = shared?.profile && (!failed || leftBecause?.first) ? `角色配置的后端不可用，原因是${leftBecause?.why ?? network ?? nearlySpent ?? downReason(app, chain[0]) ?? "并发已满"}`
-            : network ? `${firstWho}网络受限（${network}）` : leftBecause && !leftBecause.busy && !moved
-            ? `${leftBecause.first ? firstWho : "上一个后端"}${leftBecause.untouched ? "没有开始工作就失败了" : "中途出错"}（${leftBecause.why}）`
-            : failed && !moved ? `${firstWho}不可用（${leftBecause?.why ?? "排队、限流或额度用完"}）`
-            : failed ? "重试时原来的模型已满"
-            : loadAvoid(app, chain[0]) ?? (nearlySpent ? `${firstWho}的额度快用完了（${nearlySpent}）` : null)
-            ?? downReason(app, chain[0])
-            ?? `${firstWho}的模型已满`;
+          const why = whyMoved(app, chain[0], { who: firstWho, left: leftBecause, moved, failed, shared: !!shared?.profile, nearlySpent });
           const to = aiLabel({ profile: profile.id, model: profile.model, effort: profile.effort });
           if (shared && !input.onEvent) say(`${why}，改用 ${to}`);
           emit({ type: "status", text: `${why}，改用 ${profile.name ?? backendLabel(profile.id)}${profile.model ? ` · ${modelLabel(profile.model, profile.id)}` : ""}（${ORDER_LABEL[orderBy]}）`, failover: { inScope: !policyReason(scope, profile), from: aiLabel({ profile: chain[0].id, model: chain[0].model, effort: chain[0].effort }), to, why, orderBy: ORDER_LABEL[orderBy], ...(orderReason ? { orderReason } : {}), ...(pinned ? { pinned: true } : {}), ...(own ? { chosen: true } : {}), ...(i >= belowFrom ? { belowFloor: belowWhy } : {}) } });
@@ -729,6 +727,8 @@ async function runRoleOnce(app: App, request: RoleRunInput & { spec?: AgentSpec;
       } catch (e) {
         revokeToolToken(prep.token);
         if (memberSpend(prep.profile)) throw e;
+        const passed = passOn(app, chain, i, e, input.userId, emit);
+        if (passed) { ({ carry, leftBecause } = passed); lastError = e; failed = true; continue; }
         if (e instanceof ModelRestrictedError) {
           restriction.note(e);
           if (!e.canRetry || acted || writes() > writesBefore || input.signal?.aborted) throw e;
