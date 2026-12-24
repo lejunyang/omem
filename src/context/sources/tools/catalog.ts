@@ -279,4 +279,15 @@ export function registerAttentionTools() {
       return `已开整理任务 ${job.id}：${job.total} 份材料，已做过 ${job.done} 份。${job.status === "done" ? "没有要做的。" : `已排队 ${job.body.parallel ?? 1} 批，进度用 action=status 看。`}`;
     },
   });
+
+  def({
+    name: "digest_results",
+    description: "整理存量材料时，给这一批里的每份材料交一个结果：wrote 记下了东西（写了页面、提名、标注、记忆或调了关注程度）；nothing 看过，没什么可记；unread 没读完，留到下一批。可以分几次交，交了的不会再读第二遍；没交的按没读完算。",
+    write: true,
+    schema: z.object({ results: z.array(z.object({ source_id: z.string(), result: z.enum(["wrote", "nothing", "unread"]) })).min(1).max(300) }),
+    handler: async (ctx, a) => {
+      if (ctx.role !== "distiller" || !ctx.runId) throw new HttpError(403, "只有整理存量材料的批次能交逐份结果");
+      return (await import("../../memory/digest.ts")).recordDigestResults(ctx.app, ctx.runId, a.results);
+    },
+  });
 }

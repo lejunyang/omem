@@ -5,7 +5,8 @@ import { casesText, NOT_MEETING, type CaseLite } from "../intake/listen-cases.ts
 import { listContexts, type ListenContext } from "../intake/listen.ts";
 import { OWNER } from "../../core/users.ts";
 import { CASE_REASONS, creatorLabel } from "../../context/items/work/auto-cases.ts";
-import { changeOf, describeChange, listMetrics, metricPoints, type Metric } from "../../context/metrics/metrics.ts";
+import { flaggedMetrics } from "../../context/metrics/flagged.ts";
+import { listMetrics } from "../../context/metrics/metrics.ts";
 import { listRules, type Firing } from "../rules/store.ts";
 
 /**
@@ -157,23 +158,6 @@ export function ruleDigest(app: App, since: string) {
     lines.push(`- 「${rule.name}」${rule.id}${rule.enabled ? "" : "（已停用）"}：触发 ${rows.length} 次，做了 ${acted}、让开 ${skipped}、失败 ${bad}${lastBad ? `；最近一次失败 ${lastBad}` : ""}`);
   }
   return { text: lines.length ? ["### 规则（上次以来触发过的）", ...lines].join("\n") : "", n: lines.length, failed };
-}
-
-/** Active metrics with a point recorded after `since` whose series' newest point is past its threshold. */
-export function flaggedMetrics(app: App, since: string): { metric: Metric; line: string }[] {
-  const out: { metric: Metric; line: string }[] = [];
-  for (const m of listMetrics(app, { activeOnly: true })) {
-    if (!m.lastAt || m.lastAt <= since) continue;
-    // Only the series that got a point since: one not taken again says nothing new tonight.
-    const series = all<{ dims: string }>(app.db, "select distinct dims from metric_points where metric_id = ? and created_at > ?", m.id, since);
-    for (const s of series) {
-      const dims = json<Record<string, string>>(s.dims, {});
-      const c = changeOf(m, metricPoints(app, m.id, { dims, limit: 30 }));
-      if (!c?.flagged) continue;
-      out.push({ metric: m, line: `- ${Object.keys(dims).length ? `[${Object.entries(dims).map(([a, b]) => `${a}=${b}`).join(",")}] ` : ""}${describeChange(m, c)}（${m.id}${m.itemId ? `，事项 ${m.itemId}` : ""}${m.contextId ? `，关注 ${m.contextId}` : ""}）` });
-    }
-  }
-  return out;
 }
 
 /** What the owner works on, and which items already have a 关注 or metrics: for proposing either where one is missing. */

@@ -18,7 +18,7 @@ export const consumers: readonly ConsumerDeclaration[] = [
     writes: [{ kind: "items", required: false }, { kind: "lines", required: false }],
     files: ["heartbeat-gate.ts", "heartbeat-material.ts", "heartbeat-plan.ts"],
   },
-  // brief.md / periodic.ts：日常简报可写事项和工作文件。
+  // brief.md / daily-brief.ts：日常简报可写事项和工作文件。
   {
     id: "brief",
     roles: ["brief"],
@@ -34,6 +34,7 @@ export const consumers: readonly ConsumerDeclaration[] = [
       { kind: "sources", required: false }, { kind: "definitions", required: false }, { kind: "cases", required: false },
       { kind: "items", required: false }, { kind: "lines", required: false },
     ],
+    files: ["daily-brief.ts"],
   },
   // weekly-report.ts：禁 upsert_item，补 metric_read，周报专门写工作文件。
   {
