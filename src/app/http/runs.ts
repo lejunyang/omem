@@ -24,7 +24,7 @@ export function registerRunRoutes(server: FastifyInstance, app: App) {
     // Someone other than the owner: their own runs and the ones they may read (src/kernel/identity/permissions.ts).
     const visibleTo = runAudience(app, who(req));
     const opts = { reviewAudience: runAudience(app,who(req),"code.review.view"), id: o.id, kind: o.kind, exclude: o.exclude, spaceIds: o.space ? spaceFamily(app, o.space) : undefined, status: o.status, parentId: o.parent, includeQuiet: o.all, q: o.q, by: o.by, via: o.via, ai: o.ai, model: o.model, visibleTo };
-    const runs = listRuns(app, { ...opts, limit: o.limit, offset: o.offset, brief: o.brief }).map((r) => shownRun(r.status === "queued" ? { ...r, waiting: queueReason(app, r) } : r));
+    const runs = listRuns(app, { ...opts, limit: o.limit, offset: o.offset, brief: o.brief }).map((r) => shownRun(["queued", "running"].includes(r.status) ? { ...r, waiting: queueReason(app, r) } : r));
     return { runs, total: countRuns(app, opts) };
   });
   // Assistants (agents/assistants.ts): the main one and the bots of lark.bots, each someone's. Members add and manage their own.

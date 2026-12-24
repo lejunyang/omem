@@ -4,8 +4,8 @@ import type { App } from "../../../../src/core/app.ts";
 import { configSchema, type Config } from "../../../../src/core/config.ts";
 
 type Provider = Config["ai"]["providers"][number];
-const makeProvider = (limits?: Provider["limits"]) => configSchema.parse({
-  ai: { providers: [{ id: "example", kind: "ark", limits }] },
+const makeProvider = (limits?: Provider["limits"], kind = "openai-compatible") => configSchema.parse({
+  ai: { providers: [{ id: "example", kind, limits }] },
 }).ai.providers[0];
 const live = () => ({ signal: new AbortController().signal });
 const ID = "ep-example";
@@ -124,6 +124,46 @@ describe("API key minute limits", () => {
     expect(queue.snapshot(Date.now())).toMatchObject({ queued: 3 });
     for (let i = 0; i < 3; i++) await vi.advanceTimersByTimeAsync(AI_MINUTE);
     await Promise.all(background);
+  });
+
+  it("counts Ark's tokens as a bucket: large requests go while anything is left, and the debt is paid off by the refill", async () => {
+    const provider = makeProvider({ tpm: 500_000 }, "ark");
+    const queue = aiRateLimit(app, provider, ID)!;
+    const sent = vi.fn();
+    // Three requests of 180K go at once: the bucket still held 140K before the last of them.
+    for (let i = 0; i < 3; i++) await queue.acquire(180_000, live());
+    const fourth = queue.acquire(180_000, live()).then(sent);
+    // 40K in debt, at 500K a minute.
+    await vi.advanceTimersByTimeAsync(4_700);
+    expect(sent).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(200);
+    await fourth;
+    expect(queue.snapshot(Date.now())).toMatchObject({ requests: 4, tokens: 720_000 });
+    // One larger than the whole minute goes too, and what it used is owed.
+    await vi.advanceTimersByTimeAsync(AI_MINUTE);
+    const settle = await queue.acquire(900_000, live());
+    const next = queue.acquire(10, live()).then(sent);
+    await vi.advanceTimersByTimeAsync(40_000);
+    expect(sent).toHaveBeenCalledTimes(1);
+    // The provider's own count replaces the estimate, also after the request left the minute.
+    settle(600_000);
+    await next;
+    expect(sent).toHaveBeenCalledTimes(2);
+  });
+
+  it("empties Ark's bucket on a refusal, so the ones behind do not all go at once after the pause", async () => {
+    const queue = aiRateLimit(app, makeProvider({ tpm: 600_000 }, "ark"), ID)!;
+    queue.defer(Date.now() + 15_000);
+    const sent: number[] = [];
+    for (const n of [1, 2, 3]) void queue.acquire(200_000, live()).then(() => sent.push(n));
+    await vi.advanceTimersByTimeAsync(15_000);
+    // A quarter of a minute's allowance refilled: one request, then 50K in debt.
+    expect(sent).toEqual([1]);
+    await vi.advanceTimersByTimeAsync(5_100);
+    expect(sent).toEqual([1, 2]);
+    // A model in debt is not forgotten when another one is used.
+    expect(aiRateLimit(app, makeProvider({ tpm: 600_000 }, "ark"), "another")).toBeDefined();
+    expect(aiRateLimit(app, makeProvider({ tpm: 600_000 }, "ark"), ID)).toBeDefined();
   });
 
   it("removes canceled waiters and skips a reserve that cannot make its deadline", async () => {

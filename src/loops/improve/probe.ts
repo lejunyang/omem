@@ -3,7 +3,7 @@ import { doubaoRunCredential } from "../../adapters/backends/doubao/doubao-auth.
 import { withNetworkPolicy } from "../../kernel/agent/egress/network-policy.ts";
 import type { AgentProfile } from "../../core/config.ts";
 import { commandExists } from "../../kernel/agent/host/spawn.ts";
-import { runAcp } from "../../kernel/agent/acp/acp.ts";
+import { runAcp } from "../../kernel/agent/acp/run-acp.ts";
 import { probeDoubaoCli } from "../../adapters/backends/doubao/doubao-cli.ts";
 import { all, one, run, tx, type Db } from "../../core/db.ts";
 import type { App } from "../../core/app.ts";

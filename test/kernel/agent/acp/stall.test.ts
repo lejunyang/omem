@@ -1,6 +1,7 @@
 import { resolve } from "node:path";
 import { describe, expect, it } from "vitest";
-import { runAcp, setCommandLookForTests } from "../../../../src/kernel/agent/acp/acp.ts";
+import { setCommandLookForTests } from "../../../../src/kernel/agent/acp/acp.ts";
+import { runAcp } from "../../../../src/kernel/agent/acp/run-acp.ts";
 import { setCommandProbeForTests } from "../../../../src/kernel/agent/commands/command-activity.ts";
 import { isBackendDown, isRetryableAgentError, noteBreakdown } from "../../../../src/kernel/agent/run/runner.ts";
 import { downReason } from "../../../../src/kernel/agent/backends/capacity.ts";

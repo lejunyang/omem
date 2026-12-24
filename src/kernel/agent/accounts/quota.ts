@@ -363,7 +363,7 @@ async function readClaude(app: App, p: AgentProfile, signal?: AbortSignal): Prom
   // A user's own account keeps it: read in their sandbox, from their account folder (never the data folder).
   const account = accountOf(p);
   const acp = account && !accountOf(found) ? { ...found, ownAccount: account } : found;
-  const { runAcp } = await import("../acp/acp.ts");
+  const { runAcp } = await import("../acp/run-acp.ts");
   const { sessionCleanup } = await import("../session/session-cleanup.ts");
   const cwd = account?.home ?? app.home;
   const cleanup = await sessionCleanup(app, acp, { cwd }, () => {});

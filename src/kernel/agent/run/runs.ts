@@ -26,6 +26,7 @@ import { disabledRunModule, hasDisabledRuns, handlers, type RunContext } from ".
 import type { RunKind } from "./run-kinds.ts";
 import { type Run, type Row, toRun, getRun } from "../runs/read.ts";
 import { flushRunText, addRunEvent, forgetRunSequence } from "../runs/events.ts";
+import { keyWaitReason } from "../runs/key-wait.ts";
 import { withDefaultChannels } from "../../channels/points.ts";
 import { withOutputs } from "../answer/check/running.ts";
 
@@ -360,10 +361,11 @@ export function startWorker(app: App) {
 }
 
 /**
- * Why a queued run has not started. This is omem's own queue: the backend and model are chosen
+ * Why a queued run has not started, or that a running one waits in its API key's minute queue. The first is omem's own queue: the backend and model are chosen
  * only when the run starts. A backend's own queue (a provider queue) shows inside a running run.
  */
 export function queueReason(app: App, r: Run): string | null {
+  if (r.status === "running") return keyWaitReason(r.id);
   if (r.status !== "queued") return null;
   const row = one<Row>(app.db, "select * from runs where id = ?", r.id);
   if (!row) return null;

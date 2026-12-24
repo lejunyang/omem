@@ -705,7 +705,7 @@ ${WAKE_NOTE}`
         }
         if (r.model) recordRunAI(app, ctx.run.id, { ...curPrep.profile, model: r.model }, true);
         credentialSucceeded(app, curPrep.profile);
-        save(l.handle.sessionId, mode === "fresh" ? 1 : (mine?.turns ?? 0) + 1, curPrep, r.model);
+        save(l.handle.sessionId, r.worn ? maxTurns : mode === "fresh" ? 1 : (mine?.turns ?? 0) + 1, curPrep, r.model);
         retireReplaced(l.handle.sessionId);
         answer = replyOf(r); fallbackAnswer = { id: curPrep.profile.id, model: r.model ?? curPrep.profile.model };
         done = true;

@@ -8,6 +8,7 @@ import { inBackground, isDbBusy } from "../../db/busy.ts";
 import { json, now } from "../../../core/util.ts";
 import { keepPromptTexts } from "../prompt/prompt-log.ts";
 import type { TokenCounts } from "../types.ts";
+import { forgetKeyWait, noteKeyWait } from "./key-wait.ts";
 import { runTokenUsage } from "./run-tokens.ts";
 
 // ---- events -------------------------------------------------------------
@@ -102,6 +103,7 @@ export function addRunEvent(app: App, runId: string, type: string, data: unknown
       if (safe !== raw) data = JSON.parse(safe);
     }
   }
+  noteKeyWait(runId, type, data);
   telemetryRunEvent(app, runId, type, data);
   if (type === "text" || type === "thought") {
     const { text, ...tags } = data as { text: string } & Record<string, unknown>;
@@ -142,6 +144,7 @@ export function runEvents(app: App, runId: string, afterSeq = 0) {
 
 export function forgetRunSequence(runId: string) {
   seqs.delete(runId);
+  forgetKeyWait(runId);
 }
 
 export type SourcePassage = { source: string; from: number; to: number; version?: string };

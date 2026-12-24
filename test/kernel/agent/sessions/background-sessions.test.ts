@@ -4,7 +4,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import { answerAsk, listAsks } from "../../../../src/kernel/asks/asks.ts";
 import { releaseBackgroundSessions } from "../../../../src/kernel/agent/session/background-sessions.ts";
 import { archiveSession } from "../../../../src/kernel/agent/session/session-archive.ts";
-import { runAcp } from "../../../../src/kernel/agent/acp/acp.ts";
+import { runAcp } from "../../../../src/kernel/agent/acp/run-acp.ts";
 import { codexArgs, claudeArgs } from "../../../../src/kernel/agent/backends/cli.ts";
 import { runRole, type RoleRunInput } from "../../../../src/kernel/agent/run/runner.ts";
 import { createRun } from "../../../../src/kernel/agent/run/runs.ts";

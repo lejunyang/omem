@@ -20,6 +20,7 @@ import { startSituation, workOnDevice, updateBoard, planTabs, reportWorkState } 
 import { firstLook, handleMention, awareness } from "./kernel/agent/fake-acp/messages.ts";
 import { rewriteErased } from "./kernel/agent/fake-acp/erase.ts";
 import { rememberRules } from "./kernel/agent/fake-acp/memory.ts";
+import { cancelLong, longTask } from "./kernel/agent/fake-acp/long.ts";
 
 function runAcme() {
   return (process.platform === "win32"
@@ -205,7 +206,7 @@ new AgentSideConnection(
       }
       return {};
     },
-    async cancel() {},
+    async cancel(p) { cancelLong(p.sessionId); },
     async prompt(p) {
       const prompt = p.prompt.map((b) => (b.type === "text" ? b.text : "")).join("");
       if (process.env.FAKE_USAGE_FILE) {
@@ -220,6 +221,7 @@ new AgentSideConnection(
       const scenario = { p, prompt, say, conn, sessions, cwds, fixScripts, resumed, state };
       if (process.env.FAKE_MODE === "channel-a") return (await import("./scenarios/channel-a-agent.ts")).channelA(scenario);
       if (process.env.FAKE_MODE === "situation") return startSituation(scenario);
+      if (process.env.FAKE_MODE === "long") return longTask(scenario);
       if (process.env.FAKE_MODE === "uidesign") return designUI(scenario);
       if (process.env.FAKE_MODE === "uidesign-proto") return prototypeUI(scenario);
       if (process.env.FAKE_MODE === "mcp-names") {

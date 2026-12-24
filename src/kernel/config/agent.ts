@@ -1,6 +1,7 @@
 import { isIP } from "node:net";
 import { z } from "zod";
 import { classSchema, emptyGroups, groupsSchema, policySchema } from "../agent/ai/ai-policy-schema.ts";
+import { keyLimitsSchema } from "./key-limits.ts";
 
 /**
  * What a cloud backend may be allowed to call over HTTP: a few read tools, and the tools a study stage
@@ -146,6 +147,8 @@ export const agentProfileSchema = z.object({
    * through the agent's own model list, which knows only its vendor's models.
    */
   keyModels: z.array(z.string()).optional(),
+  /** The key's minute caps, for what depends on them at launch (kernel/agent/ai/key-budget.ts). */
+  keyLimits: keyLimitsSchema.optional(),
   /** Another login of the owner's (agents/login-slots.ts): the folder its `env` points the backend's login at. */
   loginDir: z.string().optional(),
   /**

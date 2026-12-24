@@ -1,4 +1,4 @@
-import type { TokenCounts } from "../types.ts";
+import type { KeyWait, TokenCounts } from "../types.ts";
 import { createHmac, randomBytes, timingSafeEqual } from "node:crypto";
 import { ANSWER_PRIORITY } from "./ai-rate-limit.ts";
 
@@ -79,7 +79,8 @@ export function answerRelay(answering: () => boolean): RelayOptions {
   return { maxWaitMs: () => answering() ? CONVERSATION_RELAY_WAIT_MS : undefined, priority: () => answering() ? ANSWER_PRIORITY : 0 };
 }
 
-type RelayActivity = (text: string) => void;
+/** `keyWait`: this line is about time spent in the key's minute queue (types.ts KeyWait). */
+export type RelayActivity = (text: string, keyWait?: KeyWait) => void;
 type RelayClient = RelayOptions & { backend: string; activity: RelayActivity };
 const clients = new Map<string, RelayClient>();
 export function forgetRelayClientsForTests() { clients.clear(); }

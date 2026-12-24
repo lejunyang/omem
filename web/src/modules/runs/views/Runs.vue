@@ -11,6 +11,7 @@ import UiSegmented from "../../../ui/UiSegmented.vue";
 import UiSelect from "../../../ui/UiSelect.vue";
 import Markdown from "../../../ui/Markdown.vue";
 import RunOutputChecks from "../components/RunOutputChecks.vue";
+import RunTiming from "../components/RunTiming.vue";
 import RunResult from "../components/RunResult.vue";
 import RunActivity from "../components/RunActivity.vue";
 import TaskBoard from "../components/TaskBoard.vue";
@@ -159,7 +160,8 @@ const kindOptions = computed(() => [
           </div>
           <h1 :title="hintOf(detail.run)">{{ detail.run.title }}</h1>
           <p v-if="detail.kept" class="muted small">这次运行用到了别人设成仅私下的内容，读了什么、答了什么只有他自己能看。</p>
-          <p v-if="detail.run.waiting" class="muted small waiting" title="omem 自己的排队：开始运行时才选定后端和模型">排队中：{{ detail.run.waiting }}。开始运行时才选定后端和模型；后端自己的排队会在开始后的过程里显示。</p>
+          <RunTiming :run="detail.run" :events="detail.events" />
+          <p v-if="detail.run.status === 'queued' && detail.run.waiting" class="muted small waiting" title="omem 自己的排队：开始运行时才选定后端和模型">排队中：{{ detail.run.waiting }}。开始运行时才选定后端和模型；后端自己的排队会在开始后的过程里显示。</p>
           <div v-if="mayOperate" class="row wrap">
             <button v-if="['queued', 'running'].includes(detail.run.status)" class="btn sm" @click="act('cancel')"><Icon name="stop" :size="13" />停止</button>
             <button v-if="['failed', 'cancelled'].includes(detail.run.status)" class="btn sm" @click="act('retry')"><Icon name="refresh" :size="13" />重试</button>
@@ -285,7 +287,7 @@ const kindOptions = computed(() => [
           </RunActivity>
         </section>
 
-        <RunResult :key="detail.run.id" :text="detail.run.kind === 'wiki-write' && out.gate ? '' : String(finalText)" :reply="ctxInfo?.reply" :space="detail.run.spaceId ?? undefined" />
+        <RunResult :key="detail.run.id" :text="detail.run.kind === 'wiki-write' && out.gate ? '' : String(finalText)" :facts="typeof out.facts === 'string' ? out.facts : undefined" :reply="ctxInfo?.reply" :space="detail.run.spaceId ?? undefined" />
         <!-- What it wrote for people and was looked over first (docs/v2/kernel/output-check.md): nothing on a run without. -->
         <RunOutputChecks :key="`checks:${detail.run.id}`" :run-id="detail.run.id" :status="detail.run.status" :space="detail.run.spaceId ?? undefined" />
 

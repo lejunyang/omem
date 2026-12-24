@@ -169,11 +169,11 @@ describe("the API-key relay", () => {
     setRelayFetchForTests(null);
   });
 
-  async function setupLimited(limits: { rpm?: number; tpm?: number; backgroundWaitMinutes?: number }) {
+  async function setupLimited(limits: { rpm?: number; tpm?: number; backgroundWaitMinutes?: number }, kind = "ark") {
     const b = await boot(readyHome(mkdtempSync(join(tmpdir(), "omem-relay-limits-"))), { port: 0, quiet: true, background: false });
     servers.push(b.server);
     const providers = configSchema.parse({
-      ai: { providers: [{ id: "ark", kind: "ark", baseUrl: "https://ark.example.com/api/v3", models: ["ep-example"], backends: ["codex", "claude"], limits }] },
+      ai: { providers: [{ id: "ark", kind, baseUrl: "https://ark.example.com/api/v3", models: ["ep-example"], backends: ["codex", "claude"], limits }] },
     }).ai.providers;
     b.app.config.ai.providers = providers;
     setKey(b.app.home, "ark", "example-key");
@@ -209,7 +209,7 @@ describe("the API-key relay", () => {
     } finally { client.close(); }
   });
 
-  it("waits a minute on an upstream RPM error without pausing the key or returning 429", async () => {
+  it("waits out an upstream RPM error without pausing the key or returning 429, and says how long", async () => {
     const { app, server, call, stats } = await setupLimited({ rpm: 10 });
     const profile = keyedProfiles(app.config).find((p) => p.id === "codex@ark")!;
     const running = vi.fn(), unrelated = vi.fn();
@@ -228,16 +228,20 @@ describe("the API-key relay", () => {
       expect(attempts).toBe(1);
       expect(downReason(app, profile)).toBeNull();
       expect(relayFailure(app, profile, start)).toBeNull();
-      await vi.advanceTimersByTimeAsync(AI_MINUTE);
+      // Ark refills all the time: the first pause is a quarter of a minute.
+      await vi.advanceTimersByTimeAsync(15_000);
       expect((await pending).statusCode).toBe(200);
       expect(attempts).toBe(2);
       expect(oldWait).not.toHaveBeenCalled();
-      expect(running).toHaveBeenCalledExactlyOnceWith("按 API key 的限额等了 60 秒");
+      expect(running.mock.calls).toEqual([
+        ["提供方按每分钟限额拒绝了这次请求（ModelAccountRpmRateLimitExceeded），15 秒后再发"],
+        ["按 API key 的限额等了 15 秒", { ms: 15_000 }],
+      ]);
       expect(unrelated).not.toHaveBeenCalled();
       expect(downReason(app, profile)).toBeNull();
       const view = (await server.inject({ method: "GET", url: "/api/ai" })).json();
       expect(view.providers[0]).toMatchObject({ limits: { rpm: 10 }, relay: null, rateLimit: {
-        waits: { count: 1, ms: AI_MINUTE }, windows: [{ model: "ep-example", requests: 1, tokens: 4, queued: 0 }],
+        waits: { count: 1, ms: 15_000 }, windows: [{ model: "ep-example", requests: 2, tokens: 4, queued: 0 }],
       } });
     } finally {
       client.close();
@@ -267,7 +271,7 @@ describe("the API-key relay", () => {
       await vi.waitFor(() => expect(stats().windows[0]).toMatchObject({ queued: 1 }));
       await vi.advanceTimersByTimeAsync(AI_MINUTE);
       expect((await queued).statusCode).toBe(200);
-      expect(background).toHaveBeenCalledExactlyOnceWith(expect.stringContaining("按 API key 的限额等了"));
+      expect(background).toHaveBeenCalledExactlyOnceWith("按 API key 的限额等了 60 秒", { ms: expect.any(Number) });
     } finally {
       talking.close();
       working.close();
@@ -334,7 +338,7 @@ describe("the API-key relay", () => {
       return new Response('data: {"choices":[],"usage":{"total_tokens":8}}\n\ndata: [DONE]\n\n', { headers: { "content-type": "text/event-stream" } });
     });
     setRelayFetchForTests(upstream);
-    const first = call("v1/messages", { model: "another-model", max_tokens: 89 }, "claude");
+    const first = call("v1/messages", { model: "another-model", max_tokens: 200 }, "claude");
     await vi.waitFor(() => expect(upstream).toHaveBeenCalledTimes(1));
     const second = call("chat/completions", { max_tokens: 89, stream: true });
     await vi.waitFor(() => expect(stats().windows[0].queued).toBe(1));
@@ -349,7 +353,7 @@ describe("the API-key relay", () => {
   });
 
   it("gives a large background request one empty-minute retry, then switches without waiting out the key", async () => {
-    const { app, call } = await setupLimited({ tpm: 1000, backgroundWaitMinutes: 30 });
+    const { app, call } = await setupLimited({ tpm: 1000, backgroundWaitMinutes: 30 }, "openai-compatible");
     let refuse = true;
     const fetchUpstream = vi.fn(async () => refuse
       ? Response.json({ error: { code: "RateLimitExceeded.EndpointTPMExceeded" } }, { status: 429 })
@@ -376,7 +380,7 @@ describe("the API-key relay", () => {
   });
 
   it("isolates an oversized answer from other prompts and does not treat RPM as TPM", async () => {
-    const { app, call } = await setupLimited({ tpm: 1000 });
+    const { app, call } = await setupLimited({ tpm: 1000 }, "openai-compatible");
     const usage = relayUsage();
     const client = registerRelayClient("codex@ark", vi.fn(), { usage, ...answerRelay(() => true) });
     const profile = keyedProfiles(app.config).find(p => p.id === "codex@ark")!;
@@ -409,18 +413,18 @@ describe("the API-key relay", () => {
     const fetchUpstream = vi.fn(async () => Response.json({ error: { code } }, { status: 429 }));
     setRelayFetchForTests(fetchUpstream);
     const pending = call("responses");
-    for (let i = 1; i <= 4; i++) {
+    for (const [i, pause] of [15_000, 30_000, AI_MINUTE, AI_MINUTE, AI_MINUTE, AI_MINUTE].entries()) {
       await vi.waitFor(() => expect(stats().windows[0]).toMatchObject({ queued: 1, blockedUntil: expect.any(Number) }));
-      expect(fetchUpstream).toHaveBeenCalledTimes(i);
-      await vi.advanceTimersByTimeAsync(AI_MINUTE);
+      expect(fetchUpstream).toHaveBeenCalledTimes(i + 1);
+      await vi.advanceTimersByTimeAsync(pause);
     }
     expect((await pending).statusCode).toBe(429);
-    expect(fetchUpstream).toHaveBeenCalledTimes(5);
+    expect(fetchUpstream).toHaveBeenCalledTimes(7);
     expect(relayStats(app, "ark")?.last.message).toContain("排队重试过");
     expect(downReason(app, profile)).toMatch(/限流/);
     code = "ModelAccountTpdRateLimitExceeded";
     expect((await call("responses")).statusCode).toBe(400);
-    expect(fetchUpstream).toHaveBeenCalledTimes(6);
+    expect(fetchUpstream).toHaveBeenCalledTimes(8);
   });
 });
 

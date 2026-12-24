@@ -192,11 +192,11 @@ ACP 提供的模式里没有“只读且不询问”。独立 CLI 有 `--sandbox
 }
 ```
 
-同一个提供方编号和请求里的模型 ID，在当前 omem 进程内共用滚动 60 秒窗口。接入点调用用请求里的 `ep-…` 配置；页面显示的底层模型名用于辨认。请求排在队尾，到 RPM 和 TPM 都有位置才发。窗口里的容量随较早的请求到期而释放。有多批排队时，队尾可能跨多个 60 秒。单个请求预估超过整个 TPM 时按 RPM 和在先顺序照发，由上游判定。
+同一个提供方编号和请求里的模型 ID，在当前 omem 进程内共用一个队列。接入点调用用请求里的 `ep-…` 配置；页面显示的底层模型名用于辨认。请求排在队尾，到 RPM 和 TPM 都有位置才发。方舟按桶放行，其他提供方按滚动 60 秒窗口；单个请求预估超过整个 TPM 时照发，由上游判定。怎么放行、上下文到多少就压缩（`compactAt`、`compactTimes`）、排了多久在哪里看，见 [ai-key-limits.md](./ai-key-limits.md)。
 
-若预估超过整个 TPM 且上游明确按 TPM 拒绝，对话不重发。后台在等待时限内最多再试一次，给输出预留量估得偏高的请求一次空窗口。仍被拒时，中转向客户端返回 400 和错误码 `omem_request_tpm`，响应头 `x-omem-relay-status` 保留上游状态码。运行按本轮限流处理，走已有备选，不把整个后端标成不可用。
+除方舟外，若预估超过整个 TPM 且上游明确按 TPM 拒绝，对话不重发。后台在等待时限内最多再试一次，给输出预留量估得偏高的请求一次空窗口。仍被拒时，中转向客户端返回 400 和错误码 `omem_request_tpm`，响应头 `x-omem-relay-status` 保留上游状态码。运行按本轮限流处理，走已有备选，不把整个后端标成不可用。
 
-方舟的 [突发流量处理最佳实践](https://docs.volcengine.com/docs/ark/traffic-burst-handling-best-practices?lang=zh) 说明普通 TPM 计入输入和输出，按主账号下的模型或推理接入点算。[常见问题](https://docs.volcengine.com/docs/ark/modelark-faq?lang=zh) 说明在收到请求时按输入和预估输出预扣。公开资料未说明输出预扣是否严格取请求上限、服务端窗口如何对齐，也未列出可依赖的剩余额度或重置时间响应头。omem 用滚动 60 秒做本地预算，输入按请求体 UTF-8 字节数除以 4 估算，输出取 `max_completion_tokens`、`max_output_tokens`、`max_tokens` 之一。未填时普通生成预留 4096、决策 256，向量、重排和图片只预估输入。音频转写按 RPM 准入，有 token 用量才计入 TPM。多模态请求的估算与提供方分词、媒体折算可能不同，同账号其他 key 和进程的用量由方舟统一计算。
+方舟的 [突发流量处理最佳实践](https://docs.volcengine.com/docs/ark/traffic-burst-handling-best-practices?lang=zh) 说明普通 TPM 计入输入和输出，按主账号下的模型或推理接入点算。[常见问题](https://docs.volcengine.com/docs/ark/modelark-faq?lang=zh) 说明在收到请求时按输入和预估输出预扣。公开资料未说明输出预扣是否严格取请求上限、服务端窗口如何对齐，也未列出可依赖的剩余额度或重置时间响应头。真实流量试出来的是一个桶：按实际用量扣，每秒回补，命中缓存的输入也算。omem 做本地预算时，输入按请求体 UTF-8 字节数除以 4 估算，输出取 `max_completion_tokens`、`max_output_tokens`、`max_tokens` 之一。未填时普通生成预留 4096、决策 256，向量、重排和图片只预估输入。音频转写按 RPM 准入，有 token 用量才计入 TPM。多模态请求的估算与提供方分词、媒体折算可能不同，同账号其他 key 和进程的用量由方舟统一计算。
 
 收到 JSON 或流式 `usage` 后按实际 token 修正，包含 Anthropic 的 `message_start` 输入和 `message_delta` 累计输出。配置限额或为运行采集用量时，方舟和 OpenAI 的流式 Chat 请求会让上游附带 `usage`。上游省略用量、流被中断或用量所在单个响应帧超过读取上限时，当前窗口沿用已有的计数。
 
@@ -206,7 +206,7 @@ ACP 提供的模式里没有“只读且不询问”。独立 CLI 有 `--sandbox
 
 API key 检查逐一试调用已配置的格式。同一模型的两种格式共用额度，各次请求发往上游时才开始计 30 秒超时。
 
-单模型的决策调用默认 30 秒，有备用模型时每家最多 15 秒。等待会用完本次时限时跳过该提供方，下次仍按原顺序尝试。全部因等待时限跳过时，是否判断按失败处理，`fallback: general` 转通用模型，`fallback: none` 按否处理。直连服务各自沿用原有调用时限。Agent 等待时中转保持同一 HTTP 请求，保留最终状态码。运行事件会写“按 API key 的限额等了 N 秒”。Codex 源码的流空闲默认值是 [300 秒](https://github.com/openai/codex/blob/main/codex-rs/model-provider-info/src/lib.rs)。Claude Code 的 [API 请求默认 600 秒](https://code.claude.com/docs/en/env-vars#look-up-the-variables-claude-code-reads)，[首字节和非流式时限](https://code.claude.com/docs/en/errors#no-response-from-api)还随版本和连接方式变化。默认时限给单次分钟等待留有余量。连续多批等待、上游生成时间和自行调短的客户端时限都会影响一次 HTTP 请求能等多久。
+单模型的决策调用默认 30 秒，有备用模型时每家最多 15 秒。等待会用完本次时限时跳过该提供方，下次仍按原顺序尝试。全部因等待时限跳过时，是否判断按失败处理，`fallback: general` 转通用模型，`fallback: none` 按否处理。直连服务各自沿用原有调用时限。Agent 等待时中转保持同一 HTTP 请求，保留最终状态码。运行事件会写“按 API key 的限额等了 N 秒”，等的时候每分钟记一次。Codex 源码的流空闲默认值是 [300 秒](https://github.com/openai/codex/blob/main/codex-rs/model-provider-info/src/lib.rs)。Claude Code 的 [API 请求默认 600 秒](https://code.claude.com/docs/en/env-vars#look-up-the-variables-claude-code-reads)，[首字节和非流式时限](https://code.claude.com/docs/en/errors#no-response-from-api)还随版本和连接方式变化。默认时限给单次分钟等待留有余量。连续多批等待、上游生成时间和自行调短的客户端时限都会影响一次 HTTP 请求能等多久。
 
 本人的 `GET /api/ai` 在每个 `providers[]` 返回 `limits` 和 `rateLimit`。后者是 `null`（未配置时），或包含以下字段：
 
@@ -221,7 +221,7 @@ Agent 拿到提供方的报错后，往往不带原来的错误码，只用自�
 
 | 类别 | 例子 | omem 怎么做 |
 | --- | --- | --- |
-| `rate` 限流 | 方舟 `RateLimitExceeded.EndpointRPMExceeded`、`ModelAccountTpmRateLimitExceeded`、`ServerOverloaded`；OpenAI `rate_limit_exceeded`；Anthropic `overloaded_error`；Cloudflare 3040 | 除了上面单次请求超过 TPM 的情况，有配置限额且上游明确报每分钟限额时，同模型的队列等 60 秒，再用同一 key 和模型发。一般最多重试三轮，后台可在设置的等待时间内继续重试。一直被拒才把 429 交给 Agent 并按原逻辑避让 1 分钟，同时记下核对限额的提示。其他临时限流或未配置限额时，沿用 2、5、10 秒重试（提供方给了不超过 15 秒的 `Retry-After` 就按它）及原有的避让 |
+| `rate` 限流 | 方舟 `RateLimitExceeded.EndpointRPMExceeded`、`ModelAccountTpmRateLimitExceeded`、`ServerOverloaded`；OpenAI `rate_limit_exceeded`；Anthropic `overloaded_error`；Cloudflare 3040 | 除了上面单次请求超过 TPM 的情况，有配置限额且上游明确报每分钟限额时，同模型的队列等 60 秒（方舟先等 15、30 秒），再用同一 key 和模型发。一般最多重试三轮，后台可在设置的等待时间内继续重试。一直被拒才把 429 交给 Agent 并按原逻辑避让 1 分钟，同时记下核对限额的提示。其他临时限流或未配置限额时，沿用 2、5、10 秒重试（提供方给了不超过 15 秒的 `Retry-After` 就按它）及原有的避让 |
 | `daily` 每日用量 | 方舟 `ModelAccountTpdRateLimitExceeded`；OpenAI 写明 per day 的限流；Cloudflare 3036 | 改成 400 交给 Agent（没有 Agent 会重试 400，几秒内结束），这个 key 的后端停到本人时区的午夜 |
 | `quota` 额度或欠费 | 方舟 `SetLimitExceeded`、`AccountQuotaExceeded`、`QuotaExceeded.*`、`AccountOverdueError`；OpenAI `insufficient_quota`；Anthropic `billing_error` | 改成 400；停到点“检查”通过为止（最多一天）；通知本人一次（同一个 key 6 小时内不重复） |
 | `auth` key 被拒 | 方舟 `AuthenticationError`；OpenAI `invalid_api_key` | 同上，状态码不改 |

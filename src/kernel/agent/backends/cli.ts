@@ -6,6 +6,7 @@ import { cutSegment, replyFromSegments, unfinishedReply, type AgentEvent, type A
 import { claudeRateLimitEvent } from "../accounts/quota.ts";
 import { keyEnv } from "../ai/ai-keys.ts";
 import { registerRelayClient, relayUsage } from "../ai/ai-relay-addr.ts";
+import { keyBudget } from "../ai/key-budget.ts";
 import { backendProgram } from "./backend-names.ts";
 import { codexNoPluginPrefetch } from "./codex-launch.ts";
 import { launchSwitches } from "./catalog.ts";
@@ -41,6 +42,8 @@ export function codexArgs(profile: AgentProfile, req: AgentRequest) {
   // A third party's model: its context length from the key's listing (Codex has no metadata for it).
   const context = profile.keyModels ? keyedModelInfo(profile)?.context : undefined;
   if (context) args.push("-c", `model_context_window=${context}`);
+  const budget = keyBudget(profile, context);
+  if (budget) args.push("-c", `model_auto_compact_token_limit=${budget.compactAt}`);
   if (req.mcp) {
     args.push("-c", `mcp_servers.omem.command=${tomlString(req.mcp.stdio.command)}`);
     args.push("-c", `mcp_servers.omem.args=[${req.mcp.stdio.args.map(tomlString).join(",")}]`);
@@ -84,9 +87,9 @@ export async function runCli(profile: AgentProfile, req: AgentRequest, emit: (e:
   let touch = () => {};
   const usage = relayUsage();
   usage.begin();
-  const relay = profile.keyRelay ? registerRelayClient(profile.id, (text) => {
+  const relay = profile.keyRelay ? registerRelayClient(profile.id, (text, keyWait) => {
     touch();
-    emit({ type: "status", text });
+    emit({ type: "status", text, ...(keyWait ? { keyWait } : {}) });
   }, { ...req.relay, usage }) : undefined;
   const child = await (await import("../egress/egress-run.ts")).launchRun(profile, req, (sandbox, ownSandbox) => launch(profile.command, args, { cwd: req.cwd, workspace: req.workspace, ownSandbox, env: { ...launchSwitches(profile).env, ...profile.env, ...keyEnv(profile, relay?.token), ...req.mcp?.env, ...req.env }, sandbox })).catch((error) => {
     relay?.close();

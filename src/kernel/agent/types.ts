@@ -15,8 +15,9 @@ export type AgentEvent =
   | { type: "thought"; text: string }
   | { type: "tool"; id: string; title: string; kind?: string; status?: string; input?: unknown; /** Duration, on the completed/failed event. */ ms?: number; /** What a command printed (the end of it), on the completed/failed event, so a later round can read it. */ output?: string }
   | { type: "plan"; entries: { content: string; status: string }[] }
-  // `choice`: how the AI was chosen before the run (choose-ai.ts ChoiceRecord); `failover`: why it moved to another AI (runner.ts).
-  | { type: "status"; text: string; choice?: Record<string, unknown>; failover?: Record<string, unknown> }
+  // `choice`: how the AI was chosen before the run (choose-ai.ts ChoiceRecord); `failover`: why it moved to another AI (runner.ts);
+  // `keyWait`: time in the API key's minute queue; `compact`: the session's context was compacted (acp/compaction.ts).
+  | { type: "status"; text: string; choice?: Record<string, unknown>; failover?: Record<string, unknown>; keyWait?: KeyWait; compact?: { times: number; used?: number } }
   // The agent session this turn runs in (known before the turn ends).
   | { type: "session"; sessionId: string; resumed: boolean }
   // Provider-side queue (traex session_info_update._meta.trae.queueStatus, or queue text).
@@ -24,6 +25,8 @@ export type AgentEvent =
   // The account's plan limit as the agent reports it during a turn (agents/quota.ts takes it out of the stream).
   | { type: "rate-limit"; window: string; usedPercent?: number; resetsAt?: string };
 
+/** Time one request spent in its API key's minute queue. `open`: still there, `ms` so far; the line that closes it carries the whole wait. */
+export type KeyWait = { ms: number; open?: true };
 /** `input` counts every input token, cache reads and writes included; `cached` is the part read from cache. */
 export type TokenCounts = { input: number; output: number; cached?: number };
 export type TokenEvent = { type: "tokens"; source?: "relay" | "rollout" } & TokenCounts;
@@ -152,6 +155,8 @@ export type AgentResult = {
   model?: string;
   /** Latest measured context occupancy, not cumulative billed tokens. */
   contextUsage?: { used: number; size: number };
+  /** The session has been compacted as often as it may be: the next turn starts a new one. */
+  worn?: boolean;
   /** Everything the agent said this turn, narration between tool calls included. */
   text: string;
   /** What it said after its last tool call: the reply to show (falls back to text). */

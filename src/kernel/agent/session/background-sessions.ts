@@ -1,12 +1,15 @@
 import { createHash } from "node:crypto";
 import type { App } from "../../../core/app.ts";
-import { openAcp, runAcp, type AcpHandle } from "../acp/acp.ts";
+import { openAcp, type AcpHandle } from "../acp/acp.ts";
+import { SessionHandover } from "../acp/compaction.ts";
+import { runAcp } from "../acp/run-acp.ts";
 import type { PreparedRun } from "../run/runner.ts";
 import { issueToolToken, retargetToolToken, revokeToolToken, toolContextForToken } from "../../../agents/tools.ts";
 import { sessionPrompt, type AgentEvent, type AgentRequest, type AgentResult } from "../types.ts";
 import { sessionCleanup } from "./session-cleanup.ts";
 import { accountOf } from "../sandbox/sandbox.ts";
 import { afterTurn, quotaEvents } from "../accounts/quota.ts";
+import { truncate } from "../../../core/util.ts";
 import { NetworkUnavailableError, networkEnvironment, withNetworkPolicy } from "../egress/network-policy.ts";
 
 type Live = { key: string; handle: AcpHandle; token: string; busy: boolean; usedAt: number; usage?: AgentResult["contextUsage"]; timer?: NodeJS.Timeout; releasing?: Promise<void> };
@@ -85,7 +88,7 @@ async function pooledTurn(app: App, prep: PreparedRun, req: AgentRequest, task: 
     const token = issueToolToken({ ...scope, runId });
     try {
       const mcp = { ...prep.mcp, token, env: { ...prep.mcp.env, OMEM_TOKEN: token } };
-      const handle = await openAcp(prep.profile, { ...req, app, mcp, host: req.hostSlot && runId ? { runId, slot: req.hostSlot } : undefined }, emit);
+      const handle = await openAcp(prep.profile, { ...req, app, mcp, handover: true, host: req.hostSlot && runId ? { runId, slot: req.hostSlot } : undefined }, emit);
       if (req.signal?.aborted) { await handle.discard(); throw new Error("CANCELLED"); }
       entry = { key, token, handle, busy: true, usedAt: Date.now() };
       // Another completed entry may have removed the empty pool while this one connected.
@@ -108,7 +111,7 @@ async function pooledTurn(app: App, prep: PreparedRun, req: AgentRequest, task: 
     const result = await entry.handle.prompt(prompt, emit, req.signal);
     entry.usage = result.contextUsage;
     entry.usedAt = Date.now();
-    if (!entry.usage || tooFull(entry.usage, config) || result.stopReason !== "end_turn") {
+    if (!entry.usage || tooFull(entry.usage, config) || result.worn || result.stopReason !== "end_turn") {
       emit({ type: "status", text: !entry.usage ? "后端未上报本轮上下文用量，下次使用新会话" : `释放后台会话 · 上下文 ${Math.round(entry.usage.used / entry.usage.size * 100)}%（${Math.round(entry.usage.used / 1000)}k）` });
       await release(app, entry);
     } else {
@@ -121,6 +124,11 @@ async function pooledTurn(app: App, prep: PreparedRun, req: AgentRequest, task: 
     return result;
   } catch (e) {
     await release(app, entry, req.signal?.reason instanceof NetworkUnavailableError);
+    // Its context was full for good: the rest of the turn goes on in a session of its own.
+    if (e instanceof SessionHandover) {
+      emit({ type: "status", text: `${e.message}，换一个新会话接着做。交接：\n${truncate(e.note, 1500)}` });
+      return runAcp(prep.profile, { ...req, app }, emit, e.note);
+    }
     throw e;
   } finally { req.signal?.removeEventListener("abort", networkStop); }
 }
