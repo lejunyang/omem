@@ -93,6 +93,7 @@ export async function draftRule(app: App, userId: string, description: string, c
     "- 本人说对象“有更新/有新提交/有新评论”（状态没变）时：object 规则的 objectChanges 写 [\"updated\"]（状态变化和有更新都要就写 [\"status\", \"updated\"]，不写只算状态变化）；object.change 是 status 或 updated，object.note 是这次变了什么。",
     "- 本人说“来了新单子/有新的需求单进来”时：object 规则的 objectChanges 写 [\"new\"]（第一次读到的单子才算新的）。",
     `- 本人说 omem 自己的事“运行结束/失败了、评审结束、交办应用了、提问被回答了、事项新建或状态变了、流程到了某一段、插件发了信号”时：trigger.event 用 omem，omemTypes 至少写一种（${OMEM_TYPES.map((t) => `${t} ${OMEM_TYPE_LABEL[t]}`).join("、")}）；条件只能用 omem.* 字段（运行类型 omem.kind、档案 omem.profile、新状态 omem.status、事项 omem.item、流程和阶段 omem.flow / omem.stage）。动作同文档变化规则；规则自己起的运行结束时不会再叫醒这类规则。`,
+    "- 本人说工作指标、数据“超过门槛/异常/掉了/涨了就……”“恢复了就……”时：trigger.event 用 omem，omemTypes 写 metric.crossed（刚越过指标自己的门槛）或 metric.back（回到门槛内），两样都要就都写。条件按需要写：指标名 omem.title（本人没给全名用 contains），偏高偏低 omem.side（up / down），变差还是向好 omem.kind（worse / better），现在的数 omem.value、平时的数 omem.usual、差百分之几 omem.change（用 gte / lte，30 就是 30%），按什么拆开的哪一份 omem.dims（contains 平台=新）。例：“新平台报错率异常变差、超过平时一半就让助手查原因”写 omemTypes [\"metric.crossed\"]，conditions 全部满足 omem.title contains 报错率、omem.dims contains 平台=新、omem.kind equals worse、omem.change gte 50。",
     "- 不要生成 script 动作：脚本由本人在规则页自己写。",
     "- 未指定专用档案的任务交给 assistant（主助手），不选择第一个或最接近的档案。本人点名的档案不存在时不要替换，改用 notify 提示缺档案。定时任务允许 reply=auto 发回创建时的会话。",
     "- 本人说“交给某某关注”“放进某某那个关注里处理”，而上面列出了这个关注时，动作用 context（写它的 id）；本人没点名关注就不用 context，点名的关注不在列表里时不要猜，改用 notify 提示没有这个关注。",
@@ -138,6 +139,10 @@ export function eventSummary(e: RuleEvent, textLimit = 1500) {
 
 /** One of omem's own events for the model and the firing log (rules/omem-events.ts). */
 function omemSummary(o: NonNullable<RuleEvent["omem"]>, textLimit: number) {
+  if (o.type === "metric.crossed" || o.type === "metric.back") return [
+    `${OMEM_TYPE_LABEL[o.type]}：${o.text}${o.type === "metric.back" ? `，之前偏${o.side === "up" ? "高" : "低"}` : ""}`, `${o.day} 的数`,
+    o.item ? `事项「${truncate(o.item.title, 80)}」（${o.item.id}）` : "", `空间 ${o.space}`,
+  ].filter(Boolean).join("；");
   const parts = [
     `omem 里：${OMEM_TYPE_LABEL[o.type]}（${o.type}）「${truncate(o.title, 200)}」`,
     o.kind ? `类型 ${o.kind}` : "", o.profile ? `档案 ${o.profile}` : "", o.via ? `来自 ${o.via}` : "",

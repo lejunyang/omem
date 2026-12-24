@@ -14,7 +14,7 @@ function toggleFiring(id: number) {
   if (!openFirings.value.delete(id)) openFirings.value.add(id);
 }
 const HOW = { timed: "到时间", event: "等到符合条件的消息", script: "脚本的输出满足条件" };
-const checkOf = (c: { ok: boolean; met?: boolean }) => !c.ok ? "没查成" : c.met ? "满足" : "没满足";
+const checkOf = (c: { ok: boolean; met?: boolean; thin?: boolean }) => !c.ok ? "没查成" : c.thin ? "量不够" : c.met ? "满足" : "没满足";
 // The temporary rule's history is available only to global rule editors.
 type History = { canEdit?: boolean; conditionText?: string; firings?: Firing[] };
 const wakeRule = ref<History>();
@@ -35,7 +35,7 @@ watch(() => props.selectedWake, async (w, _, cleanup) => {
       <strong class="grow">临时唤醒</strong>
       <button class="btn sm danger" @click="emit('cancel', selectedWake)"><Icon name="x" :size="14" />取消唤醒</button>
     </header>
-    <p class="muted small">Agent 为自己后续的工作设的：{{ HOW[selectedWake.kind] }}就在原来的会话里接着做，触发一次或到期后自动删除。这里只能查看和取消。</p>
+    <p class="muted small">Agent 为自己后续的工作设的：{{ HOW[selectedWake.kind] }}就在原来的会话里接着做，{{ selectedWake.script?.keep ? "之后接着盯，到时间自动停" : "触发一次或到期后自动删除" }}。这里只能查看和取消。</p>
     <section class="block">
       <div class="block-head"><h3>要做什么</h3></div>
       <div class="note">{{ selectedWake.note }}</div>
@@ -44,9 +44,14 @@ watch(() => props.selectedWake, async (w, _, cleanup) => {
       <div class="block-head"><h3>什么时候</h3></div>
       <div v-if="selectedWake.kind === 'timed'" class="small">{{ fmtTime(selectedWake.at!) }}（{{ relTime(selectedWake.at!) }}）</div>
       <template v-else-if="selectedWake.script">
-        <div class="small">脚本「{{ selectedWake.script.name }}」{{ selectedWake.script.every }}查一次，等到 {{ selectedWake.script.condition }}，就唤醒</div>
+        <div class="small">脚本「{{ selectedWake.script.name }}」{{ selectedWake.script.every }}查一次，等到 {{ selectedWake.script.condition }}，就唤醒<template v-if="selectedWake.script.enough">；{{ selectedWake.script.enough }}</template></div>
         <div v-if="Object.keys(selectedWake.script.args).length" class="small args">参数：<span v-for="(v, k) in selectedWake.script.args" :key="k"><code>{{ k }}</code> {{ v }}</span></div>
-        <div class="muted small">一直没满足，最晚 {{ fmtTime(selectedWake.expiresAt!) }} 也会唤醒（{{ relTime(selectedWake.expiresAt!) }}）；连续 3 次没查成同样会。查的时候不用 AI。</div>
+        <template v-if="selectedWake.script.keep">
+          <div class="small">唤醒以后接着盯：{{ selectedWake.script.keep }}</div>
+          <div class="small">已唤醒 {{ selectedWake.script.wakes }} 次<template v-if="selectedWake.script.badSince">，{{ fmtTime(selectedWake.script.badSince) }} 开始的异常还没恢复</template></div>
+          <div class="muted small">盯到 {{ fmtTime(selectedWake.expiresAt!) }}（{{ relTime(selectedWake.expiresAt!) }}），停的时候说一声现在怎么样；连续 3 次没查成会唤醒一次。查的时候不用 AI。</div>
+        </template>
+        <div v-else class="muted small">一直没满足，最晚 {{ fmtTime(selectedWake.expiresAt!) }} 也会唤醒（{{ relTime(selectedWake.expiresAt!) }}）；连续 3 次没查成同样会。查的时候不用 AI。</div>
       </template>
       <template v-else>
         <div class="small">{{ wakeRule?.conditionText || selectedWake.detail }}</div>
