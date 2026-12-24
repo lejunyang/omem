@@ -19,6 +19,9 @@ import { changeTake, scriptDue, scriptGone, scriptVersion, takeByScript, TRIES }
  * is asked for one account and space goes into one run.
  */
 
+/** The periodic jobs (kernel/agent/jobs/periodic.ts) reach the module through this file only. */
+export { sweepMetricProposals } from "./metrics.ts";
+
 /** When the next point is due: null when it is not taken on a schedule (or not taken at all); now when never taken yet. */
 export function nextTake(app: App, m: Metric): string | null {
   if (m.schedule === "none" || !COLLECTED.includes(m.status)) return null;
