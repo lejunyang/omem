@@ -6546,6 +6546,7 @@ PATH 上 aad 先找到的是 osdk 的 shim（在宿主上能用）时，执行�
 | 重新检查 | 点“重新检查”后按钮禁用并显示“检查中… N 秒”，过 10 秒下面说明最多两分钟；完成后换成新结果，失败时写原因 | 手动（演示里把 `POST /api/security/sandbox/conformance` 延迟 12 秒） |
 | 网页上的命令审批选项 | `command-gate` 的审批带选项时，网页卡片按顺序画每个选项（第一个是主按钮），点第 N 个发 `{ approved: true, choice: N }`，“拒绝”发 `{ approved: false, text? }`；回执里有写动词的提醒时以红色提示显示；没有选项的审批仍是“批准 / 拒绝”；沙箱挂载卡（普通提问）照常画选项 | 手动：`doc-screens.ts --serve` 打印的两张卡片 |
 | HOME 链接与旧数据目录 | HOME 是符号链接，数据目录经该链接访问；预建 `remote/profiles/默认/`、`remote/profiles/@member/`、`accounts/`、`library/`、`artifacts/`、`runs/`、`sandbox/`，两个浏览器资料各有文件；本人沙箱 prefer、writable/hidden 为空、有 includeKinds，出网 all-sandboxed，假凭据插件声明 12 个状态目录和 2 个文件。`own-rw`、`own-ro`、`account`、`executor` 均为 done，合成后端计划也为 done。 | `test/kernel/agent/sandbox/sandbox-conformance.test.ts`，真实 bubblewrap |
+| 成员 Git 工作区经 HOME 链接访问 | 首次准备时挂载真实的私有 Git 目录和只读指针；沙箱内能解析原提交、正常创建私有提交。模拟旧别名指针后再次准备，指针恢复真实路径，成员的 HEAD、暂存区、接收登记、宿主原 Git 指针和分支不变；沙箱仍能读取私有提交。 | `test/context/work/workspace-mounts.test.ts`，真实 bubblewrap |
 | 检查失败白名单 | 两个新 HOME 故意缺 Git 作者名，只允许 own-rw 的 git-commit 因空作者名 fail；旧数据夹具配置虚构 Git 作者，所有检查禁止 fail。跳过只允许缺缓存、缺可选 Python、没有工作目录层、合成后端没有命令沙箱入口，并检查具体原因。 | 同上 |
 | 真实启动链对照 | 同一个旧数据夹具经 prepareRun、launchRun、launch 启动 Node 探针，确实得到本人沙箱并退出 0；不调用模型或真实后端。 | 同上 |
 | 错误通知 | 只有 error 时标题和正文写计划没能跑起来，列计划和原因；只有 fail 时维持检查失败通知；同时有两者时在同一通知中分别列出。重复运行同一组结果只存一条通知。 | 同上，3 种通知夹具 |
