@@ -1,5 +1,6 @@
 import type { App } from "../../../core/app.ts";
 import type { Config } from "../../../core/config.ts";
+import { minuteLimits } from "./key-budget.ts";
 
 export const AI_MINUTE = 60_000;
 const HOUR_SECONDS = 3600;
@@ -35,14 +36,14 @@ export class AiRateLimitWaitExpired extends Error {
   }
 }
 
-function limitsFor(provider: Provider, model: string): Limits | undefined {
-  const limits = provider.limits;
-  if (!limits) return;
-  const specific = limits.models && Object.hasOwn(limits.models, model) ? limits.models[model] : undefined;
-  const rpm = specific?.rpm ?? limits.rpm;
-  const tpm = specific?.tpm ?? limits.tpm;
-  if (rpm !== undefined || tpm !== undefined) return { rpm, tpm };
-}
+/**
+ * Providers that count tokens as a bucket: it holds one minute's allowance, refills at that rate, and a
+ * request goes through while anything is left in it, whatever its own size, leaving the bucket in debt.
+ * Measured on Volcengine Ark with real traffic (docs/v2/kernel/ai-key-limits.md): three or four large
+ * requests in a row, one refusal, and through again within the minute. Cached input counts in full.
+ * Everyone else keeps the stricter sliding minute.
+ */
+const BUCKET_KINDS = new Set<string>(["ark"]);
 
 class MinuteQueue {
   private usage: Usage[] = [];
@@ -54,11 +55,32 @@ class MinuteQueue {
   /** The provider refused background work: background waits, answers may still try (ANSWER_PRIORITY and up). */
   private backgroundBlockedUntil = 0;
   limits: Limits;
+  /** Tokens are counted as a bucket (BUCKET_KINDS). */
+  readonly bucket: boolean;
+  /** What is left in the bucket at `levelAt`; below zero while in debt. */
+  private level: number;
+  private levelAt = Date.now();
   private waited: (ms: number) => void;
 
-  constructor(limits: Limits, waited: (ms: number) => void) {
+  constructor(limits: Limits, bucket: boolean, waited: (ms: number) => void) {
     this.limits = limits;
+    this.bucket = bucket;
+    this.level = limits.tpm ?? 0;
     this.waited = waited;
+  }
+
+  private refill(now: number) {
+    const { tpm = 0 } = this.limits;
+    this.level = Math.min(tpm, this.level + Math.max(0, now - this.levelAt) * tpm / AI_MINUTE);
+    this.levelAt = now;
+  }
+
+  /** Nothing to remember: no request in the last minute, none waiting, no refusal to sit out, no debt. */
+  idle(now: number) {
+    this.expire(now);
+    this.refill(now);
+    return !this.usage.length && !this.pending.length && Math.max(this.blockedUntil, this.backgroundBlockedUntil) <= now
+      && (!this.bucket || this.level >= (this.limits.tpm ?? 0));
   }
 
   private expire(now: number) {
@@ -74,6 +96,13 @@ class MinuteQueue {
   private readyAt(tokens: number, now: number, priority: number) {
     const { rpm = Infinity, tpm = Infinity } = this.limits;
     let requests = this.usage.length;
+    if (this.bucket) {
+      let ready = Math.max(now, this.blockedUntil, priority < ANSWER_PRIORITY ? this.backgroundBlockedUntil : 0);
+      if (requests >= rpm) ready = Math.max(ready, this.usage[requests - rpm].at + AI_MINUTE);
+      this.refill(now);
+      if (tpm !== Infinity && this.level <= 0) ready = Math.max(ready, now + Math.floor(-this.level * AI_MINUTE / tpm) + 1);
+      return ready;
+    }
     // A request larger than the whole minute counts as the whole minute: it goes once the window is empty.
     // The provider has let such requests through (its own count discounts cached input or allows bursts).
     let total = this.tokens + Math.min(tokens, tpm);
@@ -119,8 +148,16 @@ class MinuteQueue {
       const sent = { at: now, tokens: head.tokens };
       this.usage.push(sent);
       this.tokens += sent.tokens;
+      this.level -= sent.tokens;
       head.resolve((actual) => {
-        if (sent.at + AI_MINUTE <= Date.now()) return;
+        this.refill(Date.now());
+        this.level += sent.tokens - actual;
+        if (sent.at + AI_MINUTE <= Date.now()) {
+          // Out of the window already; only the bucket still counts it.
+          sent.tokens = actual;
+          if (this.bucket) this.pump();
+          return;
+        }
         this.tokens += actual - sent.tokens;
         sent.tokens = actual;
         this.pump();
@@ -167,6 +204,9 @@ class MinuteQueue {
   defer(until: number, priority = 0) {
     if (priority >= ANSWER_PRIORITY) this.blockedUntil = Math.max(this.blockedUntil, until);
     else this.backgroundBlockedUntil = Math.max(this.backgroundBlockedUntil, until);
+    // It refused, so its bucket is empty whatever this one says (other traffic on the same account).
+    this.refill(Date.now());
+    this.level = Math.min(this.level, 0);
     this.pump();
   }
 
@@ -192,7 +232,7 @@ function pruneWaits(state: ProviderState, second: number) {
 
 /** One queue per configured key and the model ID actually sent on the wire. */
 export function aiRateLimit(app: App, provider: Provider, model: string) {
-  const limits = limitsFor(provider, model);
+  const limits = minuteLimits(provider.limits, model);
   if (!limits) return;
   let providers = states.get(app);
   if (!providers) states.set(app, providers = new Map());
@@ -204,10 +244,9 @@ export function aiRateLimit(app: App, provider: Provider, model: string) {
     // Forget inactive model IDs when a new one is used. Queued and recently used IDs keep their state.
     const now = Date.now();
     for (const [id, existing] of entry.models) {
-      const s = existing.snapshot(now);
-      if (!s.requests && !s.queued && !s.blockedUntil) entry.models.delete(id);
+      if (existing.idle(now)) entry.models.delete(id);
     }
-    queue = new MinuteQueue(limits, (ms) => {
+    queue = new MinuteQueue(limits, BUCKET_KINDS.has(provider.kind), (ms) => {
       const second = Math.floor(Date.now() / 1000);
       pruneWaits(entry, second);
       const bucket = entry.waits.get(second) ?? { count: 0, ms: 0 };
@@ -233,7 +272,7 @@ export function aiRateLimitStats(app: App, provider: Provider, now = Date.now())
       waits.ms += bucket.ms;
     }
     for (const [model, queue] of state.models) {
-      const limits = limitsFor(provider, model);
+      const limits = minuteLimits(provider.limits, model);
       if (limits) windows.push({ model, ...queue.snapshot(now), ...limits });
     }
   }

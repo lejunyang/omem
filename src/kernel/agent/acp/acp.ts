@@ -3,7 +3,7 @@ import { rolloutReader } from "./rollout-usage.ts";
 import { pluginBackendStatus } from "../backends/catalog.ts";
 import { isTraeModelRestriction, modelRestriction, noteModelRestriction, sourceOf } from "../backends/model-restriction.ts";
 import { modelDisplayName } from "../ai/ai-keys.ts";
-import { keyedModelEnv } from "../../../core/config.ts";
+import { keyedModelEnv, keyedModelInfo } from "../../../core/config.ts";
 import { packageVersion } from "../../../core/version.ts";
 import { ClientSideConnection, ndJsonStream, type RequestPermissionRequest, type SessionConfigOption } from "@agentclientprotocol/sdk";
 import { Readable } from "node:stream";
@@ -21,7 +21,9 @@ import { queueUnavailableReason } from "../backends/capacity.ts";
 import { claudeRateLimitEvent } from "../accounts/quota.ts";
 import { agentRunError, cutSegment, replyFromSegments, sessionPrompt, unfinishedReply, type AgentEvent, type AgentRequest, type AgentResult } from "../types.ts";
 import { keyEnv } from "../ai/ai-keys.ts";
-import { registerRelayClient, relayUsage } from "../ai/ai-relay-addr.ts";
+import { registerRelayClient, relayUsage, type RelayActivity } from "../ai/ai-relay-addr.ts";
+import { keyBudget } from "../ai/key-budget.ts";
+import { compactionWatch, handoverNote, handoverPrompt, SessionHandover, wrapUpPrompt } from "./compaction.ts";
 import { NetworkUnavailableError } from "../egress/network-policy.ts";
 import { QUEUE_TEXT, QUEUE_END_TEXT, promptUsageReader, splitNotices, codexErrorReply, safeguardRefusal, STREAM_QUOTA_NOTICE, keptInput, toolOutput, watchQueueLines, rememberCallShape } from "./updates.ts";
 import { type PromptQueue, watchPrompt } from "./watch.ts";
@@ -168,10 +170,8 @@ async function openAcpOnce(profile: AgentProfile, opts: AcpOpenOptions & { toler
   const taken = opts.attached ?? (hosted && opts.host ? await hosted.claimHost(opts.app!, opts.host, profile.id, opts.cwd, opts.mcp?.token) : null);
   const usage = relayUsage();
   const relayOptions = { ...opts.relay, usage };
-  const relay = !taken && profile.keyRelay && !opts.probe ? registerRelayClient(profile.id, (text) => {
-    touch();
-    emit({ type: "status", text });
-  }, relayOptions) : undefined;
+  const relaySays: RelayActivity = (text, keyWait) => { touch(); emit({ type: "status", text, ...(keyWait ? { keyWait } : {}) }); };
+  const relay = !taken && profile.keyRelay && !opts.probe ? registerRelayClient(profile.id, relaySays, relayOptions) : undefined;
   if (hostLaunch && relay) hostLaunch.relayToken = relay.token;
   const memberLaunch = modelLaunchInfo(profile) && opts.app ? await materializeModelLaunch(opts.app,profile) : undefined;
   const overrides = { ...atLaunch, ...opts.mcp?.env, ...opts.env, ...memberLaunch?.env };
@@ -191,7 +191,7 @@ async function openAcpOnce(profile: AgentProfile, opts: AcpOpenOptions & { toler
   if (guardedToken) (await import("../../../agents/tools.ts")).trackCommandTurns(guardedToken);
   const stopped = new Promise<void>((resolve) => { child.once("exit", () => resolve()); child.once("error", () => resolve()); });
   void stopped.then(() => { memberLaunch?.close();relay?.close(); });
-  if (hosted && child instanceof hosted.HostedChild) await hosted.configureHost(opts.app!, child, profile, opts.mcp?.token, text => { touch(); emit({ type: "status", text }); }, opts.signal, taken ?? undefined, relayOptions);
+  if (hosted && child instanceof hosted.HostedChild) await hosted.configureHost(opts.app!, child, profile, opts.mcp?.token, relaySays, opts.signal, taken ?? undefined, relayOptions);
   let stderr = "";
   child.stderr.on("data", (d: Buffer) => {
     stderr = (stderr + d.toString()).slice(-4000);
@@ -216,6 +216,7 @@ async function openAcpOnce(profile: AgentProfile, opts: AcpOpenOptions & { toler
   let onAnnounced: (() => void) | null = null;
   let text = "";
   let contextUsage: AgentResult["contextUsage"];
+  const compaction = compactionWatch(keyBudget(profile, profile.keyRef ? keyedModelInfo(profile)?.context : undefined));
   let sessionId = "";
   let discard: (() => Promise<void>) | undefined;
   /** Set when setup gives up on a session it resumed that is still good (a cut-down catalog): it is not deleted. */
@@ -299,6 +300,7 @@ async function openAcpOnce(profile: AgentProfile, opts: AcpOpenOptions & { toler
         if (replaying) return; // history replayed by session/load is not new output
         const emit = quiet ? () => {} : emitNow;
         const promptQueue = quiet ? null : queueNow();
+        if (compaction.update(update as Parameters<typeof compaction.update>[0], emit) && !quiet) void connection.cancel({ sessionId }).catch(() => {});
         switch (update.sessionUpdate) {
           case "usage_update": {
             // claude-agent-acp passes Claude's rate-limit info along on a usage update.
@@ -306,6 +308,7 @@ async function openAcpOnce(profile: AgentProfile, opts: AcpOpenOptions & { toler
             if (limit) emit(limit);
             if (Number.isFinite(update.used) && update.used >= 0 && Number.isFinite(update.size) && update.size > 0) {
               contextUsage = { used: update.used, size: update.size };
+              compaction.usage(update.used);
               emit({ type: "usage", ...contextUsage });
             }
             break;
@@ -413,7 +416,7 @@ async function openAcpOnce(profile: AgentProfile, opts: AcpOpenOptions & { toler
     const init = taken ? { agentCapabilities: JSON.parse(taken.row.caps) as unknown, agentInfo: { name: taken.row.agent, version: "" } } : await Promise.race([
       connection.initialize({
         protocolVersion: 1,
-        clientCapabilities: { fs: { readTextFile: false, writeTextFile: false }, terminal: false },
+        clientCapabilities: { fs: { readTextFile: false, writeTextFile: false }, terminal: false, session: { compaction: {} } },
         clientInfo: { name: "omem", version: packageVersion() },
       }),
       failed,
@@ -685,6 +688,7 @@ async function openAcpOnce(profile: AgentProfile, opts: AcpOpenOptions & { toler
         segments = [""];
         gotOutput = usedTool = false;
         inTool = null;
+        compaction.begin();
         turnStartedAt = Date.now();
         // A fresh failure channel for this turn: an earlier exit error has already been consumed.
         failed = new Promise<never>((_, reject) => (fail = reject));
@@ -727,6 +731,18 @@ async function openAcpOnce(profile: AgentProfile, opts: AcpOpenOptions & { toler
             ? noteModelRestriction(opts.app, profile, !gotOutput && !usedTool && !refused && !held) : promptError(e));
           let result = await Promise.race([asked, failed]).catch(async (e) => { throw turnError(await whyClosed(e)); });
           await spent(result);
+          // Stopped here for its context (compaction.ts): a handover for a new session, or the answer as far as it got.
+          if (compaction.asked() && result.stopReason === "cancelled" && !signal?.aborted) {
+            const said = segments.join("\n\n"), shown = emit;
+            segments = [""];
+            if (opts.handover) emit = (e) => { if (e.type !== "text" && e.type !== "thought") shown(e); };
+            since = Date.now();
+            usage.begin();
+            result = await Promise.race([connection.prompt({ sessionId, prompt: [{ type: "text", text: (opts.handover ? handoverPrompt : wrapUpPrompt)(compaction.times()) }] }), failed]).catch((e) => { throw turnError(e); });
+            await spent(result);
+            emit = shown;
+            if (opts.handover && !signal?.aborted) throw new SessionHandover(handoverNote(segments.join("\n\n"), said));
+          }
           // Some agents (codex and its kin) end the whole turn when one operation is refused. A refusal
           // answers that one step, it does not stop the work: say why in the same session and let it go on.
           // Only an end that follows the refusal closely is its doing; a later one is something else (a stop signal).
@@ -754,7 +770,7 @@ async function openAcpOnce(profile: AgentProfile, opts: AcpOpenOptions & { toler
           if (refusal) throw refusal;
           const codexError = codexErrorReply(last);
           if (codexError) throw codexError;
-          return { text, reply: replyFromSegments(segments), unfinished: unfinishedReply(segments), stopReason: result.stopReason, sessionId, agent: agentName, contextUsage, model: profile.keyModels ? profile.model : selectedModel };
+          return { text, reply: replyFromSegments(segments), unfinished: unfinishedReply(segments), stopReason: result.stopReason, sessionId, agent: agentName, contextUsage, ...(compaction.worn() ? { worn: true } : {}), model: profile.keyModels ? profile.model : selectedModel };
         } finally {
           if (usage.current()) await spent();
           endCommandTurn?.();
@@ -780,21 +796,5 @@ async function openAcpOnce(profile: AgentProfile, opts: AcpOpenOptions & { toler
     // The agent quit while starting: what it printed says why better than the closed connection.
     const why = dead && error instanceof Error && /connection closed/i.test(error.message) && stderr.trim() ? exitError(child.exitCode) : error;
     throw sandboxStartError(accountOf(profile), stderr) ?? explain(why, profile);
-  }
-}
-
-/** One prompt turn against an ACP agent (Codex/TraeX/Claude Code adapters…). */
-export async function runAcp(profile: AgentProfile, req: AgentRequest & { app?: App }, emit: (e: AgentEvent) => void): Promise<AgentResult> {
-  const host = req.hostSlot && req.runId && !req.probe ? { runId: req.runId, slot: req.hostSlot } : undefined;
-  const handle = await openAcp(profile, { app: req.app, runId: req.runId, signal: req.signal, cwd: req.cwd, workspace: req.workspace, ownSandbox: req.ownSandbox, cleanup: req.cleanup, mcp: req.mcp, extraMcp: req.extraMcp, allowWrites: req.allowWrites, modes: req.modes, fullAccess: req.fullAccess, backendFull: req.backendFull, acpWritable: req.acpWritable, env: req.env, resumeSessionId: req.resumeSessionId, system: req.system, probe: req.probe, strictSelection: req.strictSelection, queueTimeoutMs: req.queueTimeoutMs, relay: req.relay, host }, emit);
-  try {
-    if (req.probe) return { text: "", stopReason: "probe", agent: handle.agent, probe: handle.probe };
-    if (req.signal?.aborted) throw new Error("CANCELLED");
-    const prompt = handle.resumed ? req.prompt : req.freshPrompt ?? req.prompt;
-    return await handle.prompt(sessionPrompt(handle, req, prompt, emit), emit, req.signal);
-  } finally {
-    if (req.signal?.reason instanceof NetworkUnavailableError) { handle.close(); await handle.stopped; }
-    else if (!req.persistSession && !handle.resumed) await handle.discard();
-    else handle.close();
   }
 }

@@ -13,6 +13,8 @@ type Provider = Config["ai"]["providers"][number];
 type Settle = (tokens: number) => void;
 type Result = { response: Response; errorText?: string; settle?: Settle; minuteRetriesExhausted?: boolean; oversized?: { tokens: number; tpm: number } };
 const MINUTE_RETRIES = 3;
+/** After a refusal by a provider that counts a bucket: it refills all the time, so a short wait is often enough. */
+const BUCKET_WAITS = [15_000, 30_000, AI_MINUTE];
 export const MINUTE_LIMIT_EXHAUSTED = "按 API key 的分钟限额排队重试过，上游仍然拒绝。请核对 RPM / TPM 设置和同一账号的其他流量。";
 /** The request estimate exceeds this model’s minute allowance and the provider refused it for TPM. */
 export const oversizedText = (model: string, o: { tokens: number; tpm: number }) =>
@@ -20,8 +22,9 @@ export const oversizedText = (model: string, o: { tokens: number; tpm: number })
 
 /**
  * Admit every upstream attempt, including retries, through the same key/model queue. A minute-limit
- * refusal stops the model's queue for a minute and puts the retry at its tail, three times, or for as long
- * as `retryUntil` allows when that is later (background work that may wait).
+ * refusal stops the model's queue for a minute (less with a provider that counts a bucket) and puts the
+ * retry at its tail, three times, or for as long as `retryUntil` allows when that is later (background work
+ * that may wait). `onRetry`: what the provider said, and how long the queue stands still for it.
  */
 export async function requestWithAiLimit<T = never>(
   app: App,
@@ -30,7 +33,7 @@ export async function requestWithAiLimit<T = never>(
   estimate: () => number,
   options: { signal?: AbortSignal; deadline?: number; retryUntil?: number; onWait?: (ms: number) => void; priority?: number },
   send: () => Promise<Response>,
-  onRetry?: (errorText: string) => void,
+  onRetry?: (errorText: string, waitMs: number) => void,
   checkPause?: () => T | null,
 ): Promise<Result | T> {
   const { retryUntil, ...rest } = options;
@@ -59,19 +62,21 @@ export async function requestWithAiLimit<T = never>(
     const tpm = queue.limits.tpm;
     // An estimate includes reserved output. Give a background call one empty-minute
     // retry for shared traffic, but never spend the full wait on an impossible request.
-    const oversized = tpm && tokens > tpm && isTokenMinuteLimit(error) ? { tokens, tpm } : undefined;
-    // Another minute would pass the caller's deadline, or the retries (and the time allowed for more) are used up.
-    const late = wait.deadline !== undefined && Date.now() + AI_MINUTE >= wait.deadline;
-    if (late || (oversized && (!retryUntil || retry > 0)) || (retry >= MINUTE_RETRIES && !(retryUntil && Date.now() + AI_MINUTE < retryUntil))) {
+    // A provider that counts a bucket takes a request of any size once its bucket has refilled.
+    const oversized = tpm && tokens > tpm && !queue.bucket && isTokenMinuteLimit(error) ? { tokens, tpm } : undefined;
+    const pause = queue.bucket ? BUCKET_WAITS[Math.min(retry, BUCKET_WAITS.length - 1)] : AI_MINUTE;
+    // Another wait would pass the caller's deadline, or the retries (and the time allowed for more) are used up.
+    const late = wait.deadline !== undefined && Date.now() + pause >= wait.deadline;
+    if (late || (oversized && (!retryUntil || retry > 0)) || (retry >= MINUTE_RETRIES && !(retryUntil && Date.now() + pause < retryUntil))) {
       settle(0);
       return { response, errorText, minuteRetriesExhausted: true, oversized };
     }
     // The provider may be counting traffic from other processes or keys on the same account.
-    // Stop this model's queue for a full minute, then put the retry at its tail.
+    // Stop this model's queue for a while, then put the retry at its tail.
     // Background work refused: it waits, an answer behind it still gets its own try.
-    queue.defer(Date.now() + AI_MINUTE, wait.priority);
     settle(0);
-    onRetry?.(errorText);
+    queue.defer(Date.now() + pause, wait.priority);
+    onRetry?.(errorText, pause);
   }
 }
 

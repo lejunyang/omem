@@ -10,7 +10,7 @@ import { appendToSource, upsertSource } from "../../../../src/context/sources/st
 import { run } from "../../../../src/core/db.ts";
 import { createUser, personalSpaceId } from "../../../../src/core/users.ts";
 import { now } from "../../../../src/core/util.ts";
-import * as acp from "../../../../src/kernel/agent/acp/acp.ts";
+import * as acp from "../../../../src/kernel/agent/acp/run-acp.ts";
 import { scheduleIngest } from "../../../../src/kernel/agent/jobs.ts";
 import { __testHandlers, createRun, getRun, listRuns, setRunOutput } from "../../../../src/kernel/agent/run/runs.ts";
 import { createThread } from "../../../../src/kernel/agent/session/threads.ts";

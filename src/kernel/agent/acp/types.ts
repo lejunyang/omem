@@ -33,6 +33,8 @@ export type AcpOpenOptions = {
    */
   host?: { runId: string; slot: string };
   attached?: import("../host/hosted.ts").Attached;
+  /** Full again after its last compaction, the session writes a handover and prompt() throws it (compaction.ts SessionHandover). Without it the turn ends with what it has. */
+  handover?: boolean;
 };
 
 /**

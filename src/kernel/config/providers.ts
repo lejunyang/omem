@@ -2,14 +2,11 @@ import { z } from "zod";
 import { DECISION_SCENES } from "../asks/decision-scenes.ts";
 import { noJudgeActions } from "../modules/manifest.ts";
 import { modelTask } from "../modules/host.ts";
+import { keyLimitsSchema } from "./key-limits.ts";
 
 /** Agents that can run with an API key (`ai.providers`) instead of the login on this machine. */
 export const AI_KEY_BACKENDS = ["claude", "claude-cli", "codex", "codex-cli", "opencode"] as const;
 export type KeyBackend = (typeof AI_KEY_BACKENDS)[number];
-const aiMinuteLimits = {
-  rpm: z.number().int().positive().optional().describe("每分钟最多发出的请求数"),
-  tpm: z.number().int().positive().optional().describe("每分钟输入和输出的 token 总数"),
-};
 const tierModel = z.object({ provider: z.string().min(1), model: z.string().min(1) });
 export type ApiFormat = "openai" | "anthropic";
 /** The API format each of them speaks: OpenCode either (OpenAI's first). */
@@ -68,18 +65,7 @@ export const providersFields = {
          */
         models: z.array(z.string().trim().min(1).max(200)).max(50).optional(),
         model: z.string().trim().max(200).optional(),
-        limits: z.object({
-          ...aiMinuteLimits,
-          models: z.record(z.string().min(1).max(200), z.object(aiMinuteLimits).strict()).optional()
-            .describe("按请求中的模型名或接入点 ID 覆盖 RPM / TPM，未填的字段继承上面的值"),
-          /**
-           * Background work (no one waiting on the answer): how long one request may wait in the minute
-           * queue and keep retrying after the provider refuses it, before omem passes the refusal on.
-           * Unset: 30 minutes. Answers wait at most 90 seconds and then move to another AI.
-           */
-          backgroundWaitMinutes: z.number().int().min(1).max(720).optional()
-            .describe("后台任务按限额排队、被拒后重试的最长分钟数，不填为 30"),
-        }).strict().optional(),
+        limits: keyLimitsSchema.optional(),
         /** cloudflare: the account whose Workers AI is called (not secret; the API token is the key). */
         accountId: z.string().trim().regex(/^[0-9a-f]{32}$/i, "Cloudflare 账号 ID 是 32 位十六进制").optional(),
         backends: z.array(z.enum(AI_KEY_BACKENDS)).default([]),

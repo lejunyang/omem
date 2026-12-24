@@ -9,7 +9,7 @@ import { saveReqs } from "../../../../src/context/items/work/requirements.ts";
 import { appendToSource, getSource, upsertSource } from "../../../../src/context/sources/store.ts";
 import { run } from "../../../../src/core/db.ts";
 import { createUser, linkIdentity, personalSpaceId } from "../../../../src/core/users.ts";
-import * as acp from "../../../../src/kernel/agent/acp/acp.ts";
+import * as acp from "../../../../src/kernel/agent/acp/run-acp.ts";
 import { scheduleIngest } from "../../../../src/kernel/agent/jobs.ts";
 import { readSkill } from "../../../../src/kernel/agent/prompt/specs.ts";
 import { __testHandlers, getRun, listRuns, setRunOutput } from "../../../../src/kernel/agent/run/runs.ts";

@@ -3,7 +3,7 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { testApp } from "../../../helpers.ts";
 import { all, one, run } from "../../../../src/core/db.ts";
 import { createRun, runUser, addRunEvent, flushRunText } from "../../../../src/kernel/agent/run/runs.ts";
-import { runAcp } from "../../../../src/kernel/agent/acp/acp.ts";
+import { runAcp } from "../../../../src/kernel/agent/acp/run-acp.ts";
 import { agentProfileSchema } from "../../../../src/core/config.ts";
 import { manifestSchema } from "../../../../src/kernel/modules/plugins/registry.ts";
 import { registerProcessHooks } from "../../../../src/kernel/modules/plugins/hooks/process-hooks.ts";

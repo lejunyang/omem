@@ -9,6 +9,7 @@ import { markSecretsChanged } from "../kernel/base/secret-revision.ts";
 import { databaseSelection } from "../kernel/db/sql-driver/config.ts";
 import { decisionThresholdDefaults } from "../kernel/asks/decision-scenes.ts";
 import { relayUrl } from "../kernel/agent/ai/ai-relay-addr.ts";
+import { keyBudget } from "../kernel/agent/ai/key-budget.ts";
 import { systemFields } from "../kernel/config/system.ts";
 import { agentFields, type AgentProfile } from "../kernel/config/agent.ts";
 import { providersFields, BACKEND_FORMATS, keyBackendsOf, providerFormats, type ApiFormat } from "../kernel/config/providers.ts";
@@ -443,6 +444,8 @@ function keyModelsFor(pr: { id: string; models?: string[]; model?: string }, bac
  * The environment that puts a key's backend on one of its models at launch: Claude Code reads its
  * model from variables, OpenCode from its config (Codex takes it through catalog.ts launchConfig).
  */
+/** Claude Code compacts this much before the window it is told: room for the answer and for the summary itself. */
+const CLAUDE_COMPACT_ROOM = 33_000;
 /** What a key's listing says about the model a backend runs on (an endpoint ID: the model it answered as when checked). */
 export function keyedModelInfo(profile: Pick<AgentProfile, "keyRef" | "model">) {
   const listed = profile.keyRef && profile.model ? listedFor(profile.keyRef) : null;
@@ -450,22 +453,25 @@ export function keyedModelInfo(profile: Pick<AgentProfile, "keyRef" | "model">) 
   return listed.info?.[profile.model!] ?? listed.info?.[listed.endpoints?.[profile.model!] ?? ""];
 }
 
-export function keyedModelEnv(profile: Pick<AgentProfile, "id"> & Partial<Pick<AgentProfile, "model" | "env" | "keyModels" | "keyRef">>): Record<string, string> {
+export function keyedModelEnv(profile: Pick<AgentProfile, "id"> & Partial<Pick<AgentProfile, "model" | "env" | "keyModels" | "keyRef" | "keyLimits">>): Record<string, string> {
   const model = profile.model;
-  if (!profile.keyModels || !model) return {};
   const b = profile.id.split("@")[0];
+  const context = profile.keyRef ? keyedModelInfo(profile)?.context : undefined;
+  // A key with a TPM cap: the context is compacted well before the model's window (ai/key-budget.ts).
+  const budget = keyBudget(profile, context);
   // Codex has no metadata for a third party's model ("Model metadata … not found") and would guess its
   // window: the listing's context length tells it when to compact.
-  if (b === "codex" && profile.env?.CODEX_CONFIG) {
-    const context = keyedModelInfo(profile)?.context;
-    if (!context) return {};
+  if (b === "codex" && (profile.keyModels && model && context || budget)) {
     try {
-      return { CODEX_CONFIG: JSON.stringify({ ...JSON.parse(profile.env.CODEX_CONFIG), model_context_window: context }) };
+      return { CODEX_CONFIG: JSON.stringify({ ...JSON.parse(profile.env?.CODEX_CONFIG ?? "{}"), ...(profile.keyModels && context ? { model_context_window: context } : {}), ...(budget ? { model_auto_compact_token_limit: budget.compactAt } : {}) }) };
     } catch {
       return {};
     }
   }
-  if (b === "claude" || b === "claude-cli") return { ANTHROPIC_MODEL: model, ANTHROPIC_DEFAULT_OPUS_MODEL: model, ANTHROPIC_DEFAULT_SONNET_MODEL: model, ANTHROPIC_DEFAULT_HAIKU_MODEL: model, CLAUDE_CODE_SUBAGENT_MODEL: model };
+  const claude = b === "claude" || b === "claude-cli";
+  const compact: Record<string, string> = claude && budget ? { CLAUDE_CODE_AUTO_COMPACT_WINDOW: String(budget.compactAt + CLAUDE_COMPACT_ROOM) } : {};
+  if (!profile.keyModels || !model) return compact;
+  if (claude) return { ...compact, ANTHROPIC_MODEL: model, ANTHROPIC_DEFAULT_OPUS_MODEL: model, ANTHROPIC_DEFAULT_SONNET_MODEL: model, ANTHROPIC_DEFAULT_HAIKU_MODEL: model, CLAUDE_CODE_SUBAGENT_MODEL: model };
   if (b === "opencode" && profile.env?.OPENCODE_CONFIG_CONTENT) {
     try {
       const c = JSON.parse(profile.env.OPENCODE_CONFIG_CONTENT);
@@ -536,7 +542,7 @@ export function keyedProfiles(config: Config): AgentProfile[] {
         if (!relayed) env.OMEM_AI_BASE_URL = at.url;
         env.OPENCODE_CONFIG_CONTENT = JSON.stringify({ model: `omem-key/${name}`, provider: { "omem-key": { npm, name: pr.name || pr.id, options: { baseURL, apiKey: "{env:OMEM_AI_KEY}" }, models: { [name]: {} } } } });
       }
-      out.push({ ...base, id: `${b}@${pr.id}`, name: label, aliases: saved?.aliases, args, model: profileModel, effort: saved?.effort ?? base.effort, env: { ...base.env, ...env }, keyRef: pr.id, keyVars, ...(relayed ? { keyRelay: true } : {}), ...(keyModels ? { keyModels } : {}), source: `key:${pr.id}` });
+      out.push({ ...base, id: `${b}@${pr.id}`, name: label, aliases: saved?.aliases, args, model: profileModel, effort: saved?.effort ?? base.effort, env: { ...base.env, ...env }, keyRef: pr.id, keyVars, ...(relayed ? { keyRelay: true } : {}), ...(keyModels ? { keyModels } : {}), ...(pr.limits ? { keyLimits: pr.limits } : {}), source: `key:${pr.id}` });
     }
   }
   return out;

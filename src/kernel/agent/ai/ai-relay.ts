@@ -25,7 +25,8 @@ import { notifyHost } from "../../asks/notify.ts";
  *   no longer than its client's `maxWaitMs` (ai-relay-addr.ts): past that the request is refused as a
  *   429 at once, and the turn moves on to another AI. Background work waits and retries refused
  *   requests up to the key's `limits.backgroundWaitMinutes` (30 by default), saying every minute that
- *   it still waits so the run is not taken for stuck.
+ *   it still waits so the run is not taken for stuck. Every wait is reported with its length (`keyWait`),
+ *   which the run page adds up.
  * - `daily`: the key's backends left out until the owner's midnight.
  * - `quota` / `auth`: left out until a check on the API key page passes (a day at most), the owner
  *   told once. `daily` and `quota` are passed on as 400, which no agent retries, so the run ends in
@@ -115,6 +116,9 @@ export function forgetRelayErrors(app: App, provider: string) {
 
 const HOP = new Set(["host", "connection", "content-length", "transfer-encoding", "authorization", "x-api-key", "accept-encoding", "keep-alive", "proxy-authorization", "proxy-connection", "te", "upgrade"]);
 const RATE_WAITS = [2_000, 5_000, 10_000];
+/** A request in the key's queue says so after this long, then once a minute (which also keeps the run from being taken for stuck). */
+const STILL_FIRST_MS = 10_000, STILL_MS = 60_000;
+const waitText = (ms: number) => ms < 100_000 ? `${Math.max(1, Math.round(ms / 1000))} 秒` : `${Math.round(ms / 60_000)} 分钟`;
 /** Background work on a key with minute limits: how long one request waits and retries when the key's settings say nothing. */
 export const BACKGROUND_WAIT_MINUTES = 30;
 
@@ -200,12 +204,20 @@ export async function relayRequest(app: App, req: FastifyRequest, reply: Fastify
   const priority = client?.priority?.() ?? 0;
 
   for (let attempt = 0; ; attempt++) {
-    const send = () => relayFetch(url, { method: req.method, headers, body: body ? new Uint8Array(body) : undefined, signal: gone.signal });
+    // Since when this request is waiting for the key; unset while it is with the provider.
+    let queuedAt: number | undefined = Date.now(), told = 0;
+    const send = () => {
+      queuedAt = undefined;
+      return relayFetch(url, { method: req.method, headers, body: body ? new Uint8Array(body) : undefined, signal: gone.signal });
+    };
     let result;
-    const waitStarted = Date.now();
     const still = fields && activity ? setInterval(() => {
-      activity(`还在按 API key 的限额排队或重试，已等 ${Math.round((Date.now() - waitStarted) / 60_000)} 分钟`);
-    }, 60_000) : undefined;
+      if (queuedAt === undefined) return;
+      const ms = Date.now() - queuedAt;
+      if (ms < told + (told ? STILL_MS : STILL_FIRST_MS)) return;
+      told = ms;
+      activity(`还在按 API key 的限额排队，已等 ${waitText(ms)}`, { ms, open: true });
+    }, STILL_FIRST_MS) : undefined;
     try {
       result = fields
         ? await requestWithAiLimit(app, p, fields.model,
@@ -214,8 +226,12 @@ export async function relayRequest(app: App, req: FastifyRequest, reply: Fastify
           deadline,
           retryUntil: answerWaitMs ? undefined : deadline,
           priority,
-          onWait: (ms) => activity?.(`按 API key 的限额等了 ${Math.max(1, Math.round(ms / 1000))} 秒`),
-        }, send)
+          onWait: (ms) => activity?.(`按 API key 的限额等了 ${waitText(ms)}`, { ms }),
+        }, send, (refused, pause) => {
+          queuedAt = Date.now();
+          told = 0;
+          activity?.(`提供方按每分钟限额拒绝了这次请求（${classifyError(p.kind, 429, refused).code || 429}），${Math.round(pause / 1000)} 秒后再发`);
+        })
         : { response: await send() };
     } catch (e) {
       if (gone.signal.aborted) return reply;
