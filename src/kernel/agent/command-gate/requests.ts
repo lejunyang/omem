@@ -62,6 +62,10 @@ export type OperationGrant = {
   ownerChoices: boolean;
   /** The owner may let the rest of this run's calls under the same rule through (a turn answering a colleague): no lasting rule change. */
   runChoice?: boolean;
+  /** The plugin read these calls whole and found no write (`group` of its description): the approver may let the run's others through. */
+  groupChoice?: boolean;
+  /** Answered together with this ask (its "这一轮的同类查询都通过"): only that one tells the run. */
+  withAsk?: string;
   /** On the caller's card: who already approved this command on a pre-request's card, and why it still comes to them. */
   preApproved?: string;
   /** Approving also lends the owner's login for this call (credential-execution.ts ownerLendLine): what the card says about it. */
@@ -246,7 +250,7 @@ export const shownName = (app: App, user: string) => nameForOthers(app, user);
 
 export function commandChoices(c: GateContext) {
   const once = { label: "只这一次", action: "approve" };
-  if (c.operation?.dynamic) return [once];
+  if (c.operation?.dynamic) return c.groupChoice ? [once, { label: "这一轮的同类查询都通过", action: "run" }] : [once];
   const run = { label: "这次运行里的同类操作", action: "run" };
   if (c.effectChoices === "guest") return [
     { label: "只读，以后这类直接跑", action: "effect-read" },
