@@ -199,15 +199,16 @@ describe("search log", () => {
     dropFailure(app.db, "search_log", failure);
     searchRun.run("turn", () => recordSearch(app, "旧", [], [hit("memory", "m")]));
     run(app.db, "update search_log set at = '2026-10-01T00:00:00.000Z'");
-    expect(pruneSearchLog(app, Date.parse("2026-12-05T00:00:00Z"))).toBe(1);
+    expect(pruneSearchLog(app, Date.parse("2026-12-25T00:00:00Z"))).toBe(0); // 85 days: kept for three months
+    expect(pruneSearchLog(app, Date.parse("2027-01-05T00:00:00Z"))).toBe(1);
     expect(all(app.db, "select * from search_seen")).toHaveLength(1);
     searchRun.run("turn", () => recordSearch(app, "新", [], []));
     expect(pruneSearchLog(app)).toBe(0);
     run(app.db, `with recursive n(x) as (select 1 union all select x + 1 from n where x < 2001)
       insert into search_log(id,at,run_id,user_id,purpose,query,query_hash,spaces)
       select 'old-' || x, '2026-10-01T00:00:00.000Z', 'turn', 'owner', 'answer', '', 'hash', 1 from n`);
-    expect(pruneSearchLog(app, Date.parse("2026-12-05T00:00:00Z"))).toBe(2000);
-    expect(pruneSearchLog(app, Date.parse("2026-12-05T00:00:00Z"))).toBe(1);
+    expect(pruneSearchLog(app, Date.parse("2027-01-05T00:00:00Z"))).toBe(2000);
+    expect(pruneSearchLog(app, Date.parse("2027-01-05T00:00:00Z"))).toBe(1);
     expect(all(app.db, "select * from search_log")).toHaveLength(1);
   });
 
