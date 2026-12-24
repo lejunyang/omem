@@ -16,7 +16,12 @@ const profile = { name: "help-desk", description: "答疑助手", prompt: "查�
 it("checks guest settings on structured and raw saves, including tool groups and aliases", () => {
   const app = testApp();
   try {
-    expect(saveAgentSpec(app, profile, "user").guest).toEqual({ notice: "", noticeEvery: "chat", commands: ["help", "stop"], perDay: 30, perChatDay: 200 });
+    expect(saveAgentSpec(app, profile, "user").guest).toEqual({ notice: "", noticeEvery: "chat", commands: ["help", "stop"], perDay: 30, perChatDay: 200, minutes: 10 });
+    const lookup = { task: "查配额", ai: { use: ["ai:codex · mini · low"], strict: true } };
+    expect(saveAgentSpec(app, { ...profile, guest: { minutes: 5, lookup } }, "user").guest).toMatchObject({ minutes: 5, lookup: { ...lookup, skills: [], minutes: 3 } });
+    expect(() => saveAgentSpec(app, { ...profile, guest: { lookup: { task: " " } } }, "user")).toThrow(/要写 task/);
+    expect(() => saveAgentSpec(app, { ...profile, guest: { lookup: { ...lookup, ai: { use: ["没有的组"] } } } }, "user")).toThrow("没有的组");
+    expect(() => saveAgentSpec(app, { ...profile, guest: { minutes: 1 } }, "user")).toThrow();
     // 留空不动，写 null 才去掉访客配置。
     expect(saveAgentSpec(app, { name: profile.name, description: "改了说明" }, "user").guest).toBeDefined();
     expect(saveAgentSpec(app, { name: profile.name, guest: null }, "user").guest).toBeUndefined();

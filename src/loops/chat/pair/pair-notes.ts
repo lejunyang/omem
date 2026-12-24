@@ -8,7 +8,7 @@ import { requireReadable } from "../../../kernel/identity/visibility.ts";
 import { openPage } from "../../../context/wiki/store.ts";
 import { observeSearchRun } from "../../../context/search/search-log.ts";
 import { trackLiveProgress } from "../live-progress.ts";
-import { queueRunSteering } from "../steer.ts";
+import { queueRunSteering } from "../../../kernel/agent/run/run-notes.ts";
 import { prunePairChecks } from "./pair-checks.ts";
 import { PAIR_LABELS } from "./pair-labels.ts";
 import { isHiddenPrivate } from "../../../kernel/identity/visibility/private.ts";

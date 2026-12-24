@@ -5,7 +5,8 @@ import RichText from "../../../ui/RichText.vue";
 import UiView from "../../asks/components/UiView.vue";
 import type { RunAsk, RunReply } from "../lib/run-list";
 
-defineProps<{ text: string; reply?: RunReply; space?: string }>();
+/** `facts`: what a guest answer's lookup helper found, sent before the answer. */
+defineProps<{ text: string; facts?: string; reply?: RunReply; space?: string }>();
 
 const title = (a: RunAsk) => a.kind === "approval" ? "审批" : a.kind === "suggestion" ? "下一步" : a.fields ? "表单" : "提问";
 function status(a: RunAsk) {
@@ -22,7 +23,7 @@ function options(a: RunAsk) {
 </script>
 
 <template>
-  <section v-if="text || reply?.views.length || reply?.asks.length || reply?.interim.length" class="result stack" :class="{ cards: reply?.views.length || reply?.asks.length }" data-quotable data-ask-label="运行结果">
+  <section v-if="text || facts || reply?.views.length || reply?.asks.length || reply?.interim.length" class="result stack" :class="{ cards: reply?.views.length || reply?.asks.length }" data-quotable data-ask-label="运行结果">
     <div class="section-title">结果</div>
     <details v-if="reply?.interim.length" class="interim">
       <summary>中途进展 · {{ reply.interim.length }} 条</summary>
@@ -30,6 +31,10 @@ function options(a: RunAsk) {
         <time class="muted small" :datetime="m.at">{{ fmtTime(m.at) }}</time>
         <Markdown :source="m.text" :space="space" compact />
       </div>
+    </details>
+    <details v-if="facts" class="interim" :open="!text">
+      <summary>小助手查到的数据</summary>
+      <div class="update"><Markdown :source="facts" :space="space" compact /></div>
     </details>
     <div v-if="text" class="card pad"><Markdown :source="text" :space="space" /></div>
     <UiView v-for="v in reply?.views" :key="v.id" :title="v.title" :components="v.components" :space="space" />

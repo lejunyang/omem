@@ -8,6 +8,7 @@ import { notify } from "../../asks/notify.ts";
 import { OWNER } from "../../../core/users.ts";
 import { requireHostRun } from "../../identity/space-jobs.ts";
 import { HttpError, now, truncate } from "../../../core/util.ts";
+import { queueRunSteering } from "../run/run-notes.ts";
 import { addRunEvent, getRun, setRunOutput, stopRun, type Run, type RunContext } from "../run/runs.ts";
 import { firstLookChannel, type FirstLookChannel, type CardBody, type Buttons, type CardPayload, type CardDecision } from "./first-look-channel.ts";
 export { registerFirstLookChannel, DIRECTION_FIELD } from "./first-look-channel.ts";
@@ -683,7 +684,6 @@ async function continueFirstLook(app: App, look: Run, by: string, direction: str
     if (!direction) throw new Error("已经在接着查了；要补充方向，写在框里再提交");
     const entry: Direction = { by, at: now(), text: direction, runId: running };
     setRunOutput(app, look.id, { directions: [...directionsOf(look), entry] });
-    const { queueRunSteering } = await lookParts().steer();
     queueRunSteering(app, running, `本人在帮你回复的卡片上补充了要查的方向：\n${direction}\n\n照这个方向调整接下来的排查；已经查到的不用重查。`, () => {
       setRunOutput(app, look.id, { directions: directionsOf(getRun(app, look.id)).map((x) => (x.at === entry.at && x.text === entry.text ? { ...x, delivered: true } : x)) });
       addRunEvent(app, running, "status", { text: `收到本人补充的方向：${truncate(direction, 120)}` });

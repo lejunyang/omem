@@ -3,8 +3,9 @@ import { computed } from "vue";
 import UiCheckbox from "../../../../ui/UiCheckbox.vue";
 import UiSegmented from "../../../../ui/UiSegmented.vue";
 import UiSelect from "../../../../ui/UiSelect.vue";
-import { GUEST_COMMANDS, blankGuest, type Guest, type GuestAllow } from "../../lib/guest-mode";
+import { GUEST_COMMANDS, blankGuest, type Guest, type GuestAllow, type GuestLookup as Lookup } from "../../lib/guest-mode";
 import GuestCommands from "./GuestCommands.vue";
+import GuestLookup from "./GuestLookup.vue";
 
 /**
  * 访客模式 of an Agent profile: the `guest` block (src/kernel/agent/prompt/guest-policy.ts). With it the
@@ -12,7 +13,8 @@ import GuestCommands from "./GuestCommands.vue";
  * the block; the form cannot take it out (that is done in 原文). `owner`: only the owner sets which commands
  * may run and who approves them; others read them. `error`: the server's message when a save was refused.
  */
-const props = defineProps<{ modelValue: Guest | undefined; saved: boolean; owner: boolean; error?: string }>();
+const props = defineProps<{ modelValue: Guest | undefined; saved: boolean; owner: boolean; error?: string; backends: Backend[]; skills: { value: string; label?: string; hint?: string }[] }>();
+type Backend = InstanceType<typeof GuestLookup>["$props"]["backends"][number];
 const emit = defineEmits<{ "update:modelValue": [value: Guest | undefined] }>();
 
 const on = computed(() => !!props.modelValue);
@@ -23,6 +25,11 @@ function patch(p: Partial<Guest>) {
   if (props.modelValue) emit("update:modelValue", { ...props.modelValue, ...p });
 }
 
+function setLookup(lookup: Lookup | undefined) {
+  if (!props.modelValue) return;
+  const { lookup: _drop, ...rest } = props.modelValue;
+  emit("update:modelValue", lookup ? { ...rest, lookup } : rest);
+}
 function setAllow(allow: GuestAllow[]) {
   if (!props.modelValue) return;
   const { allow: _drop, ...rest } = props.modelValue;
@@ -72,7 +79,16 @@ const badLimit = computed(() => !!props.modelValue && (!(props.modelValue.perDay
         <small v-else class="hint">按服务时区零点重新计数；每人每小时的上限照样生效。</small>
       </div>
 
+      <div class="field">
+        <span>一次最多答多久</span>
+        <label class="limit"><input class="input sm num" type="number" min="2" max="60" step="1" :value="modelValue.minutes" aria-label="一次最多答几分钟" @input="patch({ minutes: limit(($event.target as HTMLInputElement).value) })" /> 分钟</label>
+        <small v-if="!(modelValue.minutes >= 2 && modelValue.minutes <= 60)" class="err small">填 2 到 60</small>
+        <small v-else class="hint">到时间就停下，按已经查到的写答复，没查清的会写明还缺什么。等 AI 限额的时间也算在内。</small>
+      </div>
+
       <GuestCommands :model-value="modelValue.allow" :owner="owner" @update:model-value="setAllow" />
+
+      <GuestLookup :model-value="modelValue.lookup" :backends="backends" :skills="skills" @update:model-value="setLookup" />
 
       <div class="field">
         <span>谁能批准</span>

@@ -4,15 +4,14 @@ import { HttpError, localStamp, truncate } from "../../../../core/util.ts";
 import { guestAnswer } from "../../../../kernel/agent/answer/runs.ts";
 import { shownArgv } from "../../../../kernel/agent/commands/command-args.ts";
 import { requireGuestSpec } from "../../../../kernel/agent/prompt/specs.ts";
-import { runGuestAnswer } from "../../../../kernel/agent/session/guest.ts";
+import { answerGuest } from "../../../../kernel/agent/session/guest-answer.ts";
 import { createRun, setRunOutput, type RunContext } from "../../../../kernel/agent/run/runs.ts";
-import { replyOf } from "../../../../kernel/agent/types.ts";
 import { hostAccount, requireHostAccount } from "../../../../kernel/identity/space-jobs.ts";
 import { runUser } from "../../../../kernel/identity/run-subjects.ts";
 import { chatSpace } from "../lark-personal.ts";
 import { groupName } from "../messages/lark-watch.ts";
 import { isHuman, messagesBetween, transcript } from "./guest-transcript.ts";
-import { emptyGuestSpace, guestSpaces } from "./lark-guest.ts";
+import { emptyGuestSpace, eventPhase, guestSpaces } from "./lark-guest.ts";
 
 /**
  * 访客试答（docs/v2/loops/replay.md 第十节）：拿一个群里已经发生过的对话，按当时看得到的资料、按访客的权限
@@ -26,7 +25,8 @@ export const guestTrialSchema = z.strictObject({
   steps: z.array(z.strictObject({ until: z.iso.datetime({ offset: true }), note: z.string().trim().max(2000).optional() })).min(1).max(6),
 });
 export type GuestTrial = z.infer<typeof guestTrialSchema>;
-type Step = { until: string; answer: string; ms: number; ai: unknown; commands: { run: string; status?: string; ms?: number }[] };
+/** `facts`：查数的助手查到的；比答复早出来时，`factsMs` 是用了多久，群里会先看到它。 */
+type Step = { until: string; answer: string; ms: number; facts?: string; factsMs?: number; ai: unknown; commands: { run: string; status?: string; ms?: number }[] };
 
 /** The chat is read from what is given, never live: the tool would show what was said later. Runs and conversations could hold the original answer. */
 const TRIAL_TOOLS = ["search", "scan", "read_source", "source_outline", "list_sources", "find_symbol", "list_spaces", "list_pages", "read_page", "recall", "list_items",
@@ -84,7 +84,8 @@ export async function guestTrialRun(ctx: RunContext) {
     const commands = new Map<string, Step["commands"][number]>(), started = Date.now();
     ctx.event("status", { text: `试答第 ${steps.length + 1} 步：到 ${localStamp(until, app.config.timezone)}` });
     const limit = AbortSignal.timeout(STEP_MINUTES * 60_000);
-    const r = await runGuestAnswer(app, {
+    let factsMs: number | undefined;
+    const r = await answerGuest({ ...ctx, signal: AbortSignal.any([ctx.signal, limit]) }, {
       role: "guest", userId, fullAccess: false, spaceId, spaces, readScope: spaces, task, runId: run.id,
       signal: AbortSignal.any([ctx.signal, limit]),
       answer: guestAnswer(ctx, { senderId: last.sender_id ?? "", fromApp: false, chatId: q.trial.chatId, chatType: "group" }, userId, spec),
@@ -96,17 +97,17 @@ export async function guestTrialRun(ctx: RunContext) {
           if (command) commands.set(e.id, { run: truncate(command, 400), status: e.status, ms: e.ms });
           // As in a guest's run: what a command was given and printed stays off the run page.
           if (command || e.kind === "execute" || /run_protected_command/.test(e.title))
-            return ctx.event(e.type, { type: e.type, id: e.id, kind: e.kind, title: "访客命令", status: e.status, ms: e.ms });
+            return ctx.event(e.type, { type: e.type, id: e.id, kind: e.kind, title: "访客命令", status: e.status, ms: e.ms, ...eventPhase(e) });
         }
         ctx.event(e.type, e);
       },
-    }).catch(e => {
+    }, () => { factsMs = Date.now() - started; }).catch(e => {
       // Said as what it is: a bare abort would show the trial as cancelled by someone.
       if (limit.aborted && !ctx.signal.aborted) throw new HttpError(504, `第 ${steps.length + 1} 步 ${STEP_MINUTES} 分钟没有答完，试答停在这里。同时试的群太多时会一直排队等 AI 的限额，少几个再试。`);
       throw e;
     });
     resume = { resumeSessionId: r.sessionId, profileId: r.ai.profile, model: r.ai.model, effort: r.ai.effort };
-    steps.push({ until, answer: replyOf(r).trim(), ms: Date.now() - started, ai: r.ai, commands: [...commands.values()] });
+    steps.push({ until, answer: r.answer, ms: Date.now() - started, ...(r.facts && { facts: r.facts, factsMs }), ai: r.ai, commands: [...commands.values()] });
     // Kept as it goes: a later step that fails does not lose the earlier answers.
     setRunOutput(app, run.id, { steps });
   }

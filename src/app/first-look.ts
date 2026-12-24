@@ -17,7 +17,6 @@ const parts = {
   instances: () => import("../loops/situations/instances.ts"),
   settings: () => import("../loops/situations/settings.ts"),
   marks: () => import("../loops/situations/marks.ts"),
-  steer: () => import("../loops/chat/steer.ts"),
 };
 declare module "../kernel/modules/extension-points.ts" {
   interface ExtensionPoints { firstLookParts: typeof parts }

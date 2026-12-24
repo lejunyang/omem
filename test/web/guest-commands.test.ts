@@ -13,6 +13,13 @@ it("访客命令在表单和档案之间来回不丢字段，空行不保存，�
   expect(allowOf([{ ...blankRow(), command: " acct ", lead: " --site=  --json " }])).toEqual([{ command: "acct", readOnly: true, lead: ["--site=", "--json"] }]);
 });
 
+it("限时和查数的小助手也不丢；没设过的用默认时限，不凭空多出小助手", () => {
+  const lookup = { task: "查配额", ai: { use: ["ai:codex · mini · low"], strict: true }, skills: ["quota"], minutes: 2 };
+  expect(guestFrom({ minutes: 5, lookup })).toMatchObject({ minutes: 5, lookup });
+  expect(guestFrom({})).toMatchObject({ minutes: 10 });
+  expect(guestFrom({})).not.toHaveProperty("lookup");
+});
+
 it("只读展示和查询清单写成人能看懂的一行", () => {
   expect(allow.map(allowText)).toEqual(["acct：user get、log（不含 log tail），只能查询", "other-cli：全部子命令"]);
   const list = [{ subcommand: "log", label: "查日志", count: 12 }, { subcommand: "team" }];

@@ -353,7 +353,7 @@ export async function setupLarkBot(app: App, ref: BotRef, client: any) {
     }
     if (recall.bind(m, r.id)) return false;
     const working = await reactLark(m.messageId, "OnIt").catch(() => undefined);
-    const v = await waitGuest(app, r.id).catch(() => null);
+    const v = await waitGuest(app, r.id, async (text) => reply(m.chatId, await toAsker(m, await resolveCitations(app, text, { runId: r.id, chatId: m.chatId })), m.messageId, !!m.topicId)).catch(() => null);
     if (working) await unreactLark(m.messageId, working);
     if (getRun(app, r.id).output.larkRecall) return false;
     if (withOwner && v?.verdict === "answer") return true;

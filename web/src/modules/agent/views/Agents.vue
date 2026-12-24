@@ -598,7 +598,7 @@ async function takeBack() {
               <UiCheckbox :model-value="!form.guest && !!form.fullAccess" switch :disabled="!!form.guest" @change="(v: boolean) => { form.fullAccess = v; dirty = true; }">完全访问：命令不进沙箱、不经审批</UiCheckbox>
               <small class="muted">{{ form.guest ? "访客档案不能开完全访问" : accessHint(form.agent) }}</small>
             </div>
-            <GuestMode :model-value="form.guest" :saved="!creating && !!fullSpec?.guest" :owner="owner" :error="guestError" @update:model-value="(g) => { form.guest = g; if (g) form.fullAccess = false; dirty = true; }" />
+            <GuestMode :model-value="form.guest" :saved="!creating && !!fullSpec?.guest" :owner="owner" :error="guestError" :backends="options.backends" :skills="skillOptions" @update:model-value="(g) => { form.guest = g; if (g) form.fullAccess = false; dirty = true; }" />
             <div class="field">
               <span>MCP 服务</span>
               <p v-if="mcpError" class="error">{{ mcpError }}</p>

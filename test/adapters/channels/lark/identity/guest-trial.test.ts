@@ -25,7 +25,7 @@ beforeAll(async () => {
   const home = mkdtempSync(join(tmpdir(), "omem-trial-"));
   writeFileSync(join(home, "config.json"), JSON.stringify({
     lark: { ownerOpenId: "ou_owner", appId: "cli_bot" }, sessions: { mergeMs: 0 },
-    agents: { default: "fake", profiles: [agent("fake"), agent("leaks", { FAKE_UNFINISHED: '<mcp__omem__run_protected_command">' }), agent("silent", { FAKE_UNFINISHED: "" }), agent("never", { FAKE_UNFINISHED: "", FAKE_UNFINISHED_ALWAYS: "1" })] },
+    agents: { default: "fake", profiles: [agent("fake"), agent("side"), agent("leaks", { FAKE_UNFINISHED: '<mcp__omem__run_protected_command">' }), agent("silent", { FAKE_UNFINISHED: "" }), agent("never", { FAKE_UNFINISHED: "", FAKE_UNFINISHED_ALWAYS: "1" })] },
   }));
   ({ app, server } = await boot(readyHome(home), { port: 0, quiet: true, background: false }));
   setLarkClient({ im: { message: { create, reply: create } } } as never);
@@ -55,6 +55,23 @@ it("按时间一步步答：每步只看到当时已有的消息，同一个会�
   expect(create).not.toHaveBeenCalled();
   // Not a question of the group or of its people: neither their limits nor the usage page count it.
   expect(getRun(app, id)).toMatchObject({ kind: "lark-guest-trial", input: { senderId: "trial" } });
+}, 60_000);
+
+it("档案设了查数的小助手：同一次运行里并排查，查到的和用时记进这一步，运行的 AI 还是主的那个", async () => {
+  saveAgentSpec(app, { name: "duty-pair", description: "答疑助手", prompt: "回答值班问题。", tools: ["search", "list_skills"], space: "team", agent: "fake",
+    guest: { lookup: { task: "按编号查配额", ai: { use: ["ai:side"], strict: true } } } }, "user");
+  const done = await waitForRun(app, startGuestTrial(app, { spec: "duty-pair", chatId, steps: [{ until: iso(2) }] }).id);
+  expect(done.error).toBeNull();
+  const [step] = (done.output as unknown as { steps: { answer: string; facts: string }[] }).steps;
+  expect(runEvents(app, done.id).filter(e => e.type === "status" && String((e.data as { text?: string }).text).includes("没有查成"))).toEqual([]);
+  expect(step.facts).toContain("按编号查配额");
+  expect(step.facts).toContain("编号 1001");
+  expect(step.facts).not.toContain("回答值班问题。");
+  expect(step.answer).toContain("编号 1001");
+  expect(done.ai).toMatchObject({ profile: "fake" });
+  const events = runEvents(app, done.id);
+  expect(events.filter(e => e.type === "session").map(e => (e.data as { phase?: string }).phase ?? "main").sort()).toEqual(expect.arrayContaining(["lookup", "main"]));
+  expect(create).not.toHaveBeenCalled();
 }, 60_000);
 
 it("查到一半就停、把工具调用当文字写出来：接着同一会话写完；一直不写就算没答成，不留半截话", async () => {

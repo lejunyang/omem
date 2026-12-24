@@ -4,6 +4,7 @@ import { HttpError } from "../../../core/util.ts";
 import { tools } from "../../tools/registry.ts";
 import { executableName } from "../commands/operation-policy.ts";
 import { commandDeclarations } from "../credentials/credential-registry.ts";
+import { specAiSchema } from "../ai/ai-policy-schema.ts";
 
 /** The guest commands understood by the chat loop, including its specific refusals. */
 export const guestCommands = new Set(["help", "stop", "复盘", "跟进", "调研", "pair"]);
@@ -13,6 +14,17 @@ const paths = (field: string) => z.array(z.string({ error: `${field} 要写成�
   .overwrite(path => path.trim().split(/\s+/).join(" "))
   .refine(path => !!path && !path.split(" ").some(word => word.startsWith("-")), `${field} 每项写子命令，不能为空，也不带参数`),
 { error: `${field} 要写成子命令的列表，如 ["log", "user get"]` }).min(1, `${field} 不能是空列表，不限就去掉它`);
+
+/** 和主的同时开始、只查数据的小助手（src/kernel/agent/session/guest-answer.ts）。命令名单和登录都照档案自己的。 */
+const lookupSchema = z.strictObject({
+  /** 要查什么、怎么查：对象怎么认、哪几条命令、要哪几项。 */
+  task: z.string({ error: "lookup 要写 task：查什么、怎么查" }).trim().min(1, "lookup 要写 task：查什么、怎么查").max(6000),
+  /** 不填就用档案自己的。 */
+  ai: specAiSchema.optional(),
+  skills: z.array(z.string()).default([]),
+  minutes: z.number().int().min(1).max(10).default(3),
+});
+export type GuestLookup = z.infer<typeof lookupSchema>;
 
 export const guestSchema = z.object({
   notice: z.string().default(""),
@@ -34,6 +46,9 @@ export const guestSchema = z.object({
   approver: z.enum(["owner", "members"]).optional(),
   perDay: z.number().int().positive().default(30),
   perChatDay: z.number().int().positive().default(200),
+  /** 一次最多答这么久：到点就停下，按已经查到的写。 */
+  minutes: z.number().int().min(2).max(60).default(10),
+  lookup: lookupSchema.optional(),
   whenMemberPresent: z.enum(["guest", "open"]).optional().describe("群里有 omem 用户时仍按访客权限回答（guest，默认），或交给主助手（open）"),
 });
 
