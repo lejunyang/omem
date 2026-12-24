@@ -9,6 +9,7 @@ import { runAudience, spacePredicate, spacesWith } from "../../identity/permissi
 import { runPredicate } from "../../identity/run-scope.ts";
 import { troubleSignature } from "./incident-text.ts";
 import { newId } from "../../../core/util.ts";
+import { runDataSince } from "../retention.ts";
 
 export const incidentAreas = ["host", "run", "tool", "backend", "sandbox", "command", "channel", "scheduler", "sync", "plugin", "search"] as const;
 export type IncidentInput = {
@@ -56,7 +57,7 @@ export function recordIncident(app: App, input: IncidentInput): Incident | undef
 }
 
 export function cleanupIncidents(app: App, at = Date.now()) {
-  run(app.db, "delete from incidents where last_at<?", new Date(at - 30 * 86400_000).toISOString());
+  run(app.db, "delete from incidents where last_at<?", runDataSince(at));
 }
 
 export const incidentQuery = z.object({

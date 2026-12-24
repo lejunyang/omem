@@ -363,7 +363,7 @@ function pageProducerChart(c: Ctx, s: Section) {
       const to = new Date(Date.parse(p.at) + period).toISOString();
       if (p.at < first) first = p.at;
       if (to > last) last = to;
-      // search_log 的明细保留 30 天，search_seen 保留 results 里的首次命中。
+      // search_log 的明细保留 90 天，search_seen 保留 results 里的首次命中。
       page = { from: p.at, to, found: !!p.first_at && p.first_at >= p.at && p.first_at < to, opened: false };
       byRef.set(ref, page);
       const label = `${p.producer} · ${WRITE_ORIGINS[p.origin]}`;

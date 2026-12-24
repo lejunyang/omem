@@ -104,7 +104,7 @@ omem doubao status | auth [--app <appId>] | send-test  # 查看豆包权限、�
 ```bash
 # 可选模型与组件安装（经 osdk）
 omem setup embeddings --model bge-small-zh              # 开启本地向量检索（可选 bge-base-zh / bge-m3）
-omem setup rerank [--threads 16]                        # 开启本地重排模型 bge-reranker-v2-m3（--off 关闭）
+omem setup rerank [--threads 16]                        # 开启本地重排模型 bge-reranker-v2-m3（--off 关闭；开几个进程、是否常驻在网页里调）
 omem setup desktop                                      # 安装或更新桌面与浏览器控制组件（aad）
 omem setup device                                       # 安装或更新 Android 设备工具（aactl）
 omem setup emulator                                     # 安装 WasmDroid 页面和系统镜像
