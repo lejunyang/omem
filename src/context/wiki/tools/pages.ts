@@ -365,9 +365,9 @@ export function registerPageWriteTools() {
     }),
     handler: (ctx, a) => {
       const id = wikiSpace(ctx, a.space);
-      const r = movePages(ctx.app, id, a.moves, { actor: ctx.actor, message: `${ctx.actor}: move ${a.moves.length} entries in ${id}${a.reason ? " — " + a.reason : ""}${ctx.runId ? ` (run ${ctx.runId})` : ""}` });
+      const r = movePages(ctx.app, id, a.moves, { actor: ctx.actor, userId: ctx.userId, message: `${ctx.actor}: move ${a.moves.length} entries in ${id}${a.reason ? " — " + a.reason : ""}${ctx.runId ? ` (run ${ctx.runId})` : ""}` });
       appendLog(ctx.app, id, `移动 ${r.moved.length} 页（${r.moved[0].from} → ${r.moved[0].to}${r.moved.length > 1 ? " 等" : ""}）${a.reason ? "：" + a.reason : ""}`);
-      return `已移动 ${r.moved.length} 页，改了 ${r.linksFixed} 个页面里的链接。${r.moved.slice(0, 12).map((m) => `\n- ${m.from} → ${m.to}`).join("")}${r.moved.length > 12 ? `\n…另有 ${r.moved.length - 12} 页` : ""}`;
+      return `已移动 ${r.moved.length} 页，改了 ${r.linksFixed} 个页面里的链接。${r.sections.map((s) => `栏目「${s.name}」的目录跟着从 ${s.from}/ 改成 ${s.to}/。`).join("")}${r.moved.slice(0, 12).map((m) => `\n- ${m.from} → ${m.to}`).join("")}${r.moved.length > 12 ? `\n…另有 ${r.moved.length - 12} 页` : ""}`;
     },
   });
 
