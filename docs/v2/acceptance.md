@@ -4028,6 +4028,8 @@ TraeX 与其他 ACP 的清理补验：
 
 在临时库通过 `PUT /api/ai/policy` 提交 `{"classes":{"routine":{"deny":["model:gemini"]}}}`，导入一份材料，核对 ingest 的选择事件包含类别、采用的 AI 和排除理由。通过 `GET /api/ai/policy` 核对该类别近七天的次数。给同类规则指定组和 strict 后，关掉组内后端，确认排队到期时留下失败通知。用例见 `test/kernel/agent/backends/ai-policy.test.ts`、`test/kernel/config/config-merge.test.ts`。
 
+让两次以上的运行等同一个 AI 到期：通知列表里只有一条“等不到 AI：…”，写着共几次没做成、为什么用不了、最近一次是哪件；飞书上只有一张卡，次数在原卡上更新。把组内后端打开，半小时后这条变成“又能用了：…”，算已读，不再推送。十二小时内再等不到，改的还是这张卡。用例见 `test/kernel/agent/backends/ai-wait-notice.test.ts`；真实飞书上没验过。
+
 网页（演示数据 `node scripts/doc-screens.ts --serve`，截图 `settings-ai-rules`）：
 
 | 编号 | 操作 | 预期 | 状态 |

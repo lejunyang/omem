@@ -65,7 +65,7 @@ it("严格等待重排同一运行，到原定期限失败并通知本人", asyn
   expect(getRun(app, run.id).output.aiPolicyWaitUntil).toEqual(deadline);
   setRunOutput(app, run.id, { aiPolicyWaitUntil: Date.now() - 1 });
   await expect(waitForPolicy(app, scope, run.id)).rejects.toThrow("等待 AI 超时");
-  expect(one(app.db, "select 1 from notifications where user_id='owner' and title='等待 AI 超时'")).toBeTruthy();
+  expect(one(app.db, "select 1 from notifications where user_id='owner' and title like '等不到 AI：%'")).toBeTruthy();
   app.db.close();
 });
 

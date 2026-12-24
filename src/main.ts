@@ -223,6 +223,8 @@ export async function boot(home?: string, opts: BootOptions = {}) {
       console.log("[omem] 仅备份：只做备份、给配对的设备用这台的 Agent；其他定时任务、后台运行、渠道和后台循环都不开（设置 → 设备 → 这台的用途）");
       return { app, server };
     }
+    // Runs that gave up waiting for an AI: one card per AI, counted up and closed when it is over.
+    void import("./kernel/agent/prompt/ai-wait-notice.ts").then((m) => m.startAiWaitNotices(app));
     // Plugins linked for development (omem plugin link): loaded again when their files or links change.
     void import("./kernel/modules/plugins/catalog/links.ts").then((m) => m.watchLinkedPlugins(app));
     // Members' logins through a plugin's method (agents/accounts.ts): refreshed before they run out, from what kv keeps.
