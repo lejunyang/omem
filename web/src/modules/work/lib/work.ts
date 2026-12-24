@@ -28,7 +28,7 @@ export type StageLite = { id: string; name: string; state: string; enteredAt: st
 export const stageHolder = (s: StageLite) => s.assignee && s.waitingOn && s.waitingOn !== "owner" && s.state !== "blocked" ? { id: s.assignee, name: s.waitingOn } : null;
 export type FlowLite = { name: string; stages: StageLite[]; current: { id: string; name: string; state: string } | null };
 export type Child = { id: string; title: string; kind: string; status: string; dueAt: string | null; parentId: string | null; waitingOn: string | null; flow: FlowLite | null; /** Whose it is (several people's on a shared line). */ userId?: string; children?: Child[] };
-export type LineNow = { text: string; people: { name: string; openId?: string; role: string }[]; weeks: { label: string; text: string }[]; at: string; runId: string | null; summary?: string; summaryAt?: string };
+export type LineNow = { text: string; people: { name: string; openId?: string; role: string }[]; weeks: { label: string; text: string }[]; at: string; runId: string | null; quietSince?: string; summary?: string; summaryAt?: string };
 export type Line = {
   id: string; title: string; kind: string; status: string; dueAt: string | null; spaceId: string; now: LineNow | null;
   counts: { changes: number; today: number; lastAt: string | null }; timeline: ChangeLite[]; next: NextLite[]; children: Child[];

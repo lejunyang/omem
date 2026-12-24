@@ -270,7 +270,7 @@ function route(app: App, kind: ProposalKind, p: Proposal, write: (decision: NonN
     return { routed, ask: askDeciders(app, kind, routed, decision) };
   });
   forgetReminder(app, p.ref);
-  notifyDeciders(app, kind, routed, ask);
+  if (!kind.quiet) notifyDeciders(app, kind, routed, ask);
   return routed;
 }
 

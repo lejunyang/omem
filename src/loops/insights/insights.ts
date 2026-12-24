@@ -14,19 +14,22 @@ import { GROUPS, META, paramsOf, section } from "./meta.ts";
 import { aiOf, context, dayAdd, filterChoices, localDay, metric, normalizeFilters, ORIGIN_LABELS, originOf, refs, runsById, RUN_STATUS, UNKNOWN, type Ctx, type Names } from "./counting.ts";
 import { coverageSection, othersSection, qualitySection, shieldSection, usageSection } from "./sections.ts";
 import { costSection, deliverySection, distillSection, flowsSection, knowledgeSection, sendsSection, studySection } from "./sections-work.ts";
+import { noticesSection } from "./notices.ts";
 import { tokensSection } from "./tokens.ts";
 import { hasYield, yieldSection } from "./yield.ts";
 import type { Breakdown, Overview, RecordRef, Report, ReportOptions, Section, SectionInfo } from "./types.ts";
 
 type Build = (c: Ctx, params: Record<string, string>) => Section;
 const BUILTIN: { id: string; build: Build }[] = [
-  { id: "usage", build: usageSection }, { id: "coverage", build: coverageSection }, { id: "shield", build: shieldSection }, { id: "others", build: othersSection },
+  { id: "usage", build: usageSection }, { id: "coverage", build: coverageSection }, { id: "shield", build: shieldSection }, { id: "notices", build: noticesSection }, { id: "others", build: othersSection },
   { id: "quality", build: qualitySection }, { id: "delivery", build: deliverySection }, { id: "flows", build: flowsSection }, { id: "study", build: studySection },
   { id: "knowledge", build: knowledgeSection }, { id: "distill", build: distillSection },
   { id: "tokens", build: tokensSection }, { id: "sends", build: sendsSection }, { id: "yield", build: yieldSection }, { id: "cost", build: costSection },
 ];
 /** The sections in their place (built-in, then contributions by their anchors), as the modules stand now. */
 const entries = (c: Ctx) => insightEntries<Ctx>(BUILTIN, metric, refs)
+  // 提醒按收的人数，不按空间和运行筛。
+  .filter(e => e.id !== "notices" || (!c.f.space && !runFiltered(c.f)))
   // Model sends belong to the whole instance, with no run or space to filter on.
   .filter(e => e.id !== "sends" || (c.canReadAllRuns && !c.f.space && !runFiltered(c.f)))
   .filter(e => e.id !== "yield" || hasYield(c));

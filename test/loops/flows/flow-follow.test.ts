@@ -28,6 +28,8 @@ const apps: App[] = [];
 const owner = { actor: "owner", userId: "owner" };
 async function setup(stages: object[] = [{ id: "code", name: "编码", by: "wait" }, { id: "verify", name: "验证", by: "wait" }, { id: "end", name: "结束", by: "wait" }]) {
   const app = testApp(); apps.push(app); app.config.flows.autoAdvance = 20;
+  // 这里一批接一批地看；攒到一起的间隔在 follow/pace.test.ts 里测。
+  app.config.flows.follow.gapMinutes = 0;
   const item = upsertItem(app, undefined, { title: "示例商城退款", detail: "退商品款", dueAt: "2026-12-01" }, "user");
   const src = appendToSource(app, { spaceId: "personal", kind: "chat", uri: "lark:oc_example", title: "示例商城讨论", lines: ["原来的需求"], meta: { chatId: "oc_example" } });
   run(app.db, "insert into lark_messages(message_id,chat_id,source_id,line,content,create_ms) values('history','oc_example',?,1,'原来的需求',?)", src.id, Date.now() - 3600000);

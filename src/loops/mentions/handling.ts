@@ -161,7 +161,7 @@ export function shortReminder(app: App, input: Pick<MentionRunInput, "channel" |
     ...(opts.note ? ["", `（${opts.note}）`] : []),
   ].join("\n");
   try {
-    return notify(app, { userId, title, body, sourceRefs: messages.map((m) => m.ref).filter((r): r is string => !!r), runId, link: `#/runs/${runId}`, urgency: opts.later ? laterUrgency(app) : opts.urgency ?? "normal", ...(isOwner(app, userId) ? {} : { personal: true }) });
+    return notify(app, { userId, title, body, sourceRefs: messages.map((m) => m.ref).filter((r): r is string => !!r), runId, waited: true, link: `#/runs/${runId}`, urgency: opts.later ? laterUrgency(app) : opts.urgency ?? "normal", ...(isOwner(app, userId) ? {} : { personal: true }) });
   } catch (e) {
     // Already told by another run a moment ago (409): nothing to add.
     console.warn(`[omem] 有人找你的简短提醒没有发出（${messages[0]?.id}）：${(e as Error).message}`);

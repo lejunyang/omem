@@ -13,6 +13,7 @@ import { createUser } from "../../../src/core/users.ts";
 import { cleanupFetched, mergeLibrary, snapshotStream, type Fetched } from "../../../src/kernel/peers/pull.ts";
 import { pullTables } from "../../../src/kernel/peers/pull-data.ts";
 import { getAsk, listAsks } from "../../../src/kernel/asks/asks.ts";
+import { decideProposal, listVisibleProposals, readProposalDetail } from "../../../src/kernel/proposals/service.ts";
 import { __testHandlers, getRun, listRuns } from "../../../src/kernel/agent/run/runs.ts";
 import { callTool, type ToolContext } from "../../../src/agents/tools.ts";
 import * as runner from "../../../src/kernel/agent/run/runner.ts";
@@ -27,7 +28,7 @@ import { coachIfDue, listReviews, reviewStages, storedReview, type ReviewLogRow 
 import { getStage, itemFlow } from "../../../src/loops/flows/store.ts";
 
 const apps: App[] = [];
-const owner = { actor: "owner", userId: "owner" };
+const owner = { actor: "owner", userId: "owner" }, me = { userId: "owner", runId: null };
 const appFor = () => { const app = testApp(); apps.push(app); app.config.flows.autoAdvance = 20; return app; };
 const flow = (stages: object[], id = "demo") => YAML.stringify({ id, name: "示例交付", stages });
 afterEach(async () => {
@@ -197,6 +198,37 @@ describe("coach 复盘流程定义", () => {
     const guide = runner.toolSections(coach.body, tools, true, ["background", r.kind]);
     expect(guide).toContain("## 读流程回顾");
     expect(guide).not.toContain("## 复盘步骤");
+  });
+  it("复盘运行交的改法放在提议页，不发卡也不通知；采纳才改，能撤销；不采纳的同样改法不再提", async () => {
+    const app = appFor(); saveFlow(app, flow(stages), "owner");
+    for (const t of ["一", "二", "三"]) await ended(app, t);
+    const r = reviews(app)[0], file = () => readFileSync(join(app.libraryDir, "_flows", "demo.yaml"), "utf8"), before = file();
+    run(app.db, "update runs set status='running' where id=?", r.id);
+    const ctx: ToolContext = { app, runId: r.id, spaceId: "personal", spaces: null, tools: new Set(["save_flow"]), actor: "agent", role: "coach", userId: "owner" };
+    const told = all(app.db, "select id from notifications").length;
+    const suggest = (note: string) => callTool(ctx, "save_flow", { yaml: flow([{ id: "only", name: "唯一", by: "wait", note }]), why: "三件事都卡在同一处" });
+    expect((await suggest("写清要求")).text).toContain("提议页");
+    expect(file()).toBe(before);
+    expect(listAsks(app).filter((a) => a.handler === "flow-save")).toEqual([]);
+    expect(all(app.db, "select id from notifications")).toHaveLength(told);
+    const waiting = async () => (await listVisibleProposals(app, me, { state: "pending", kind: "flow-review", limit: 10 })).entries;
+    // 再交一份换掉还没定的那条。
+    await suggest("写清要求和验收");
+    const [p] = await waiting();
+    expect(await waiting()).toHaveLength(1);
+    const detail = await readProposalDetail(app, me, p.ref);
+    expect(detail.diff.find((d) => d.label === "为什么")!.after).toBe("三件事都卡在同一处");
+    expect(detail.diff.find((d) => d.label === "每段怎么走")!.after).toContain("写清要求和验收");
+    const adopted = await decideProposal(app, me, p.ref, { action: "adopt", version: p.version });
+    expect(file()).toContain("写清要求和验收");
+    await decideProposal(app, me, p.ref, { action: "undo", version: adopted.version });
+    expect(file()).toBe(before);
+
+    await suggest("另一种写法");
+    const [other] = await waiting();
+    await decideProposal(app, me, other.ref, { action: "reject", version: other.version, note: "不用改" });
+    expect((await suggest("另一种写法")).text).toContain("没有采纳过");
+    expect(await waiting()).toEqual([]);
   });
   it("coach 的 save_flow 只出等本人启用的草稿；read_flow_reviews 只读自己的", async () => {
     const app = appFor(); saveFlow(app, flow(stages), "owner");

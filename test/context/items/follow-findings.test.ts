@@ -36,6 +36,8 @@ afterEach(async () => {
 async function setup() {
   // 未装载技能的精读仍把整理结果交给独立跟进。这组用例验证这条路径。
   const app = testApp(testHome({ context: { disabled: ["skills"] } })); apps.push(app);
+  // 这里一批接一批地看；攒到一起的间隔在 loops/flows/follow/pace.test.ts 里测。
+  app.config.flows.follow.gapMinutes = 0;
   const item = upsertItem(app, undefined, { title: "示例商城退款改造", detail: "部分发货的订单也能退款" }, "user");
   const src = appendToSource(app, { spaceId: "personal", kind: "chat", uri: "lark:oc_refund", title: "退款改造群", lines: ["原来的需求"], meta: { chatId: "oc_refund" } });
   run(app.db, "insert into lark_messages(message_id,chat_id,source_id,line,content,create_ms) values('history','oc_refund',?,1,'原来的需求',?)", src.id, Date.now() - 3600_000);

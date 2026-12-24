@@ -204,6 +204,16 @@ function keyedChanges(app: App, itemId: string, type: string, keys: string[]): L
       and (source_key in (${marks}) or exists (select 1 from json_each(coalesce(sources,'[]')) j where j.value in (${marks})))
     order by at limit 10`, itemId, type, ...keys, ...keys);
 }
+/** 这几处出处是不是全都已经记在这件事的变化里了（跟进记的、本人让记的、会议记的）。聊天逐行看，有一行没记过就不算。 */
+export function allNoted(app: App, itemId: string, refs: readonly string[]) {
+  const lines = refs.flatMap((ref) => {
+    const m = SRC_REF.exec(ref);
+    if (!m?.[2] || !m[3] || one<{ kind: string }>(app.db, "select kind from sources where id = ?", m[1])?.kind !== "chat") return [ref];
+    return Array.from({ length: Number(m[3]) - Number(m[2]) + 1 }, (_, i) => `src:${m[1]}#L${Number(m[2]) + i}`);
+  });
+  return lines.length > 0 && lines.every((ref) => sourceKeys(app, [ref]).some((key) => one(app.db,
+    "select 1 from item_changes where item_id = ? and origin in ('follow','owner','meeting') and (source_key = ? or sources like ?) limit 1", itemId, key, `%"${key}"%`)));
+}
 /**
  * Which of those this change is. Not one the same run handed in with other words (one writer naming two
  * changes from one message means two), nor one proposing another date: those are changes of their own.

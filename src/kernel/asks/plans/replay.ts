@@ -4,6 +4,7 @@ import { canAccessRun, runAudience } from "../../identity/permissions.ts";
 import { runUser } from "../../identity/run-subjects.ts";
 import { decideMany, type DecisionQuestion, type DecisionResult } from "../decision.ts";
 import { planResult, planRequest, type DecisionPlan } from "../decision-plan.ts";
+import { DECISION_SCENES } from "../decision-scenes.ts";
 import { batchChats, planSource } from "./layers.ts";
 
 type Adopted = {
@@ -70,7 +71,7 @@ export async function replayDecisionPlan(app: App, task: string, base: DecisionP
   }
 
   const transitions: { from: string; to: string; count: number }[] = [];
-  const summary = { recomputed: 0, unavailable: 0, more: 0, less: 0, missed: 0, missedGroups: [] as string[] };
+  const summary = { recomputed: 0, unavailable: 0, more: 0, less: 0, needed: 0, missed: 0, missedGroups: [] as string[] };
   let samples = 0;
   for (const [groupId, { row, answers, read, missed, choice }] of groups) {
     let plan = base;
@@ -121,6 +122,11 @@ export async function replayDecisionPlan(app: App, task: string, base: DecisionP
     summary.recomputed++;
     if (plan.combine.mode === "choice") {
       const to = result.taken[plan.scene!.questionId];
+      // 事后看该提醒的（忽略后本人自己回了，或者标了“这条该提醒我”），这样改还会不会漏掉。
+      if (missed) {
+        summary.needed++;
+        if (to === DECISION_SCENES[plan.scene!.name].risky) summary.missed++;
+      }
       if (choice !== to) {
         const entry = transitions.find(t => t.from === choice && t.to === to);
         if (entry) entry.count++;
@@ -138,6 +144,6 @@ export async function replayDecisionPlan(app: App, task: string, base: DecisionP
     }
   }
   return base.combine.mode === "choice"
-    ? { recomputed: summary.recomputed, unavailable: summary.unavailable, transitions }
-    : summary;
+    ? { recomputed: summary.recomputed, unavailable: summary.unavailable, transitions, needed: summary.needed, missed: summary.missed }
+    : { recomputed: summary.recomputed, unavailable: summary.unavailable, more: summary.more, less: summary.less, missed: summary.missed, missedGroups: summary.missedGroups };
 }
