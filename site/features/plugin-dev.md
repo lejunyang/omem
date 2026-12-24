@@ -1,141 +1,246 @@
-# 怎么写插件
+# 开发插件
 
-插件是一个带 `plugin.yaml` 的目录。只放档案、技能和规则时不用写代码；要加工具、页面、连接外部平台时，再加一个 `server.ts` 和一个 `web/` 目录。写好后用 `omem plugin link` 链接到 omem，改了就自动重新加载。
+插件是一个带 `plugin.yaml` 的目录。只放档案和技能时不用写代码，加一个 `server.mjs` 就能给 Agent 新工具、对接外部系统，加一个 `web/` 就有自己的页面。
 
-<Shot src="plugin-default" caption="没有自己页面的插件用 omem 的默认页：会话、回复和通用的表单、图表块" />
+这一页带你从空目录做出一个能用的插件，再说明每一类能力去哪一页查。只想安装和使用插件，看[插件与场景包](./plugins)。
 
-## 1. 目录和清单
+## 能做什么
+
+| 想做的事 | 怎么做 | 要写代码 | 要在 omem 里运行 |
+| --- | --- | --- | --- |
+| 一个专门的 Agent，带自己的页面 | [清单](../develop/manifest)里写 `agents` 和 `page` | | |
+| 打包技能、规则、流程、空间、MCP | [清单](../develop/manifest#带来的内容)，或直接[打成场景包](../develop/publish#打成场景包) | | |
+| 让使用者填的设置 | [`settings`](../develop/manifest#settings-给使用者填的设置) | | |
+| 加一个 AI 后端 | [`backends`](../develop/manifest#backends-ai-后端) | | |
+| 给 Agent 新工具 | [`api.tool`](../develop/server-api#工具-api-tool) | 是 | |
+| 工单、发布单挂到事项上 | [对象](../develop/extensions#带状态的对象-object) | 是 | |
+| 外部待办同步成事项 | [事项来源](../develop/extensions#事项来源-itemprovider) | 是 | |
+| 参与事项流程 | [信号、执行、检查](../develop/extensions#完成信号-flowsignal) | 是 | |
+| 接收外部系统的回调 | [`api.hook`](../develop/events#接收外部回调) | 是 | |
+| 事项或评审有变化时做点什么 | [`api.subscribe`](../develop/events#订阅事项与评审事件) | 是 | |
+| 把运行数据发到监控 | [`api.telemetry`](../develop/events#运行数据上报) | 是 | |
+| 读新的文件格式、过滤内容 | [解析](../develop/extensions#材料解析-sourceparser)、[处理材料](../develop/extensions#处理材料-materialfilter) | 是 | |
+| 接自己的检索、重排、向量服务 | [检索扩展](../develop/extensions#检索召回-retriever) | 是 | |
+| 新的通知出口 | [通知出口](../develop/extensions#通知出口-notifier) | 是 | |
+| 完全自定义的页面 | [页面与 SDK](../develop/page) | 是 | |
+| 题目、问卷这类要判分的内容 | [自定义内容块](../develop/page#自定义内容块) | 是 | 是 |
+| 在事项页、今日页放一张卡 | [界面插槽](../develop/page#界面插槽) | 是 | 是 |
+| 连接新平台、同步它的内容 | [连接器](../develop/extensions#连接器-connector)、[平台包](../develop/extensions#平台包-platform) | 是 | 是 |
+| 公司统一登录、内部命令行 | [统一凭据](../develop/extensions#统一凭据-credential) | 是 | 是 |
+| 新的聊天渠道 | [聊天渠道](../develop/extensions#聊天渠道-channel) | 是 | 是 |
+
+“要在 omem 里运行”的插件拥有 omem 的全部权限；其余可以隔离运行，读不到 omem 的配置和密钥，别人更容易放心安装。
+
+## 目录结构
 
 ```text
-my-plugin/
-  plugin.yaml           清单（必须有）
-  agents/<名>.md        Agent 档案，对外名字是 <插件 id>-<名>
-  skills/<名>/SKILL.md  技能
-  rules/<名>.yaml       规则（导入后默认停用，由你打开）
-  flows/<id>.yaml       事项流程
-  server.ts             服务端代码：工具、内容块、连接器……（可选）
-  web/                  插件自己的页面（可选）
+habits/
+  plugin.yaml            清单，必须有
+  agents/<名>.md         Agent 档案
+  skills/<名>/SKILL.md   技能
+  rules/<名>.yaml        规则，导入后默认停用
+  flows/<id>.yaml        事项流程
+  server.mjs             服务端代码，也可以是 server.ts 或 server.js
+  web/index.html         自己的页面
 ```
 
-最小的清单只要 `id` 和 `name`。下面是一个带页面、档案和设置的例子：
+除了 `plugin.yaml` 都是可选的。
+
+## 快速开始：做一个习惯打卡插件
+
+需要一个已经装好并在运行的 omem，见[快速开始](../guide/getting-started)。
+
+### 第 1 步：不写代码，先跑起来
+
+新建目录和两个文件：
+
+```bash
+mkdir -p ~/code/habits/agents
+```
 
 ```yaml
-id: journal
-name: 每日复盘
-description: 每晚问三个问题，整理成一页复盘
-icon: book                     # 菜单图标名，或 web/ 里的一个 .svg
-agents: [coach]                # agents/coach.md → journal-coach
-skills: [journal-writing]
-tools: [recall, remember]      # 插件档案还能用的 omem 工具
-page: { title: 每日复盘 }       # 出现在侧栏；没有 web/ 时用默认页
+# ~/code/habits/plugin.yaml
+id: habits
+name: 习惯打卡
+description: 记下每天的小习惯，看一周做得怎么样
+icon: target
+agents: [coach]
+page: { title: 习惯打卡 }
 settings:
-  - { key: hour, label: 几点提醒, type: number, min: 18, max: 23, default: "21" }
-  - { key: token, label: 接口密钥, type: text, secret: true }
+  - { key: goal, label: 每周目标次数, type: number, min: 1, max: 50, default: 5 }
 ```
 
-- **名字带前缀**：档案、工具都以插件 id 开头（`journal-coach`、`journal_save`），避免和内置角色或别的插件撞名。
-- **设置**：`settings` 由 omem 统一画成表单，在 **设置 → 插件** 卡片上的“设置”里改；`secret: true` 的值单独加密保管，接口和页面只看到“已填 / 未填”。
-- **空间、MCP、规则**：清单还能声明要建的空间（`spaces`）、MCP 服务（`mcp`，只写密钥的名字，值由你在 Agent 页填）、规则和流程。
+```md
+---
+description: 帮使用者坚持每天的小习惯，记打卡、看趋势
+---
+你帮使用者坚持每天的小习惯。
 
-## 2. 服务端代码
+- 他说做了什么，就记一次。
+- 他问做得怎么样，先看记录，再用图表展示，最后说一句具体的建议。
+- 不说教，回答控制在三句话以内。
+```
 
-`server.ts`（或构建好的 `server.js` / `server.mjs`）默认导出一个 `register(api)`：
+第二段内容存成 `~/code/habits/agents/coach.md`。然后链接到 omem：
+
+```bash
+omem plugin link ~/code/habits
+omem plugin list
+```
+
+刷新网页，侧栏出现“习惯打卡”。点进去和它说“今天跑了 3 公里”，它能把记录写进插件自己的存储，也能发表单、画图表：每个插件的 Agent 都自带读写记录、提问和展示的工具。
+
+<Shot src="plugin-default" caption="只有清单和一个档案，就已经有能发表单、画图表的页面" />
+
+### 第 2 步：加两个工具
+
+让 Agent 自己决定怎么存，数据格式会慢慢变乱。把读写固定成工具：
 
 ```js
-// server.mjs
+// ~/code/habits/server.mjs
 export default function register(api) {
+  const { z } = api;
+
   api.tool({
-    name: "journal_save",
-    description: "把今晚的复盘存成一条记录",
+    name: "habits_log",
+    description: "记一次打卡。使用者说做完了某个习惯时调用，一次记一个习惯",
     write: true,
-    schema: api.z.object({ text: api.z.string().max(4000) }),
-    async handler(ctx, { text }) {
-      await ctx.store.put("entries", new Date().toISOString().slice(0, 10), { text });
-      return "已保存";
+    page: true,
+    schema: z.object({
+      habit: z.string().trim().min(1).max(40).describe("习惯名，用两三个字，例如 跑步"),
+      minutes: z.number().int().min(0).max(600).optional().describe("用了多少分钟，没说就不填"),
+    }),
+    async handler(ctx, { habit, minutes }) {
+      await ctx.store.put("log", null, { habit, minutes: minutes ?? null });
+      return `已记下：${habit}`;
+    },
+  });
+
+  api.tool({
+    name: "habits_week",
+    description: "看最近 7 天每个习惯做了几次，以及每周目标",
+    page: true,
+    schema: z.object({}),
+    async handler(ctx) {
+      const since = new Date(Date.now() - 7 * 86_400_000).toISOString();
+      const rows = await ctx.store.list("log", { limit: 1000, since });
+      const count = {};
+      for (const { data } of rows) count[data.habit] = (count[data.habit] ?? 0) + 1;
+      return JSON.stringify({ goal: ctx.settings().goal, count });
     },
   });
 }
 ```
 
-| 接口 | 做什么 |
-| --- | --- |
-| `api.tool` | 注册工具。`write: true` 标出会写入；`writes: { kind, label, field, target }` 说明哪个参数是写给人看的文字，写出去前会按回答方式查一遍；`approval: true` 每次调用都先等你批准；`page: true` 让插件页面也能调 |
-| `api.block` | 注册一种内容块（题目、表单），Agent 交出这种块，你在页面上作答，插件判分 |
-| `api.connector` / `api.platform` | 加一个能连接的外部平台，以及把平台内容读成材料的读取器 |
-| `api.hook` | 外部平台有变化时回调 omem，不用一直轮询 |
-| `api.materialFilter` | 材料存下来之前、移到团队空间之前看一遍：不收、打码、改给谁看、贴标签 |
-| `api.telemetry` | 订阅运行数据和错误，上报到自己的监控（见下方“插件上报”） |
-| `api.service(name)` | 启动清单里声明的常驻服务，页面经 omem 和它通信 |
-
-`ctx` 里有这次调用的用户、空间和运行，`ctx.store` 是只属于这个插件、这个用户的存储，`ctx.settings()` 读设置。隔离运行时 `ctx.store` 返回 Promise，所以要写 `await`。页面和服务的帮助函数、对象和上报事件的类型在 [`@omem-ai/plugin-sdk`](https://www.npmjs.com/package/@omem-ai/plugin-sdk)。
-
-清单里要声明代码会做的事，信任之前设置页只能显示这些：
+有工具会写入，在 `plugin.yaml` 末尾声明：
 
 ```yaml
 permissions:
-  write: true                 # 有会写入的工具
-  connectors: [notes-api]     # 注册的连接器
-  platforms: [notes-api]      # 平台读取器挂在哪些连接器上
+  write: true
 ```
 
-代码注册了没声明的东西，加载时直接报错。
+保存后打开 设置 → 系统 → 插件，“习惯打卡”的卡片上提示需要确认。点“信任并运行”，再和 Agent 说一次“今天跑了 3 公里”，它会调用 `habits_log`。以后改代码保存即生效，不用再确认。
 
-### 例子：把薪资数字打码
+出错时看[调试](../develop/publish#调试)。最常见的是忘了写 `permissions`，或工具名没有以 `habits_` 开头。
 
-```yaml
-permissions:
-  material:
-    kinds: [chat, doc, web, note]   # 看哪几类
-    moments: [collect, share]       # 存下来之前、移到团队空间之前
-    can: [redact, tags]             # 结果里能用什么
+### 第 3 步：换成自己的页面
+
+加一个 `web/index.html`，侧栏入口就从默认页变成它：
+
+```html
+<!-- ~/code/habits/web/index.html -->
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <link rel="stylesheet" href="/plugins/_sdk/omem.css" />
+    <title>习惯打卡</title>
+  </head>
+  <body>
+    <main style="padding: 16px; display: grid; gap: 12px; max-width: 560px">
+      <div class="card pad" id="week"></div>
+      <form class="card pad" id="form" style="display: flex; gap: 8px">
+        <input class="input" name="habit" placeholder="做了什么" required maxlength="40" />
+        <button class="btn primary">记一次</button>
+      </form>
+      <p class="muted small" id="error"></p>
+    </main>
+    <script type="module">
+      import { connect, renderView } from "/plugins/_sdk/omem.js";
+
+      const omem = await connect();
+      const week = document.getElementById("week");
+      const form = document.getElementById("form");
+      const error = document.getElementById("error");
+
+      async function load() {
+        const { goal, count } = JSON.parse((await omem.post("call/habits_week", {})).text);
+        const names = Object.keys(count);
+        const total = names.reduce((sum, name) => sum + count[name], 0);
+        renderView(week, [
+          { type: "metric", items: [{ label: "最近 7 天", value: total, unit: "次", note: `目标 ${goal} 次` }] },
+          ...(names.length ? [{ type: "chart", title: "每个习惯", kind: "hbar", labels: names, series: [{ name: "次数", values: names.map((name) => count[name]) }] }] : []),
+        ]);
+      }
+
+      form.onsubmit = async (event) => {
+        event.preventDefault();
+        error.textContent = "";
+        try {
+          await omem.post("call/habits_log", { habit: form.habit.value });
+          form.reset();
+          await load();
+        } catch (e) {
+          error.textContent = e.message;
+        }
+      };
+
+      omem.on((event) => { if (event.type === "plugin" && event.settings) load(); });
+      await load();
+    </script>
+  </body>
+</html>
 ```
 
-```js
-api.materialFilter({
-  id: "payroll", label: "薪酬信息",
-  kinds: ["chat", "doc", "web", "note"], moments: ["collect", "share"], can: ["redact", "tags"],
-  check(ctx, batch) {
-    return batch.items.map((item) => {
-      const redact = findSalary(item.text);   // [{ start, end, label: "薪资" }]
-      return redact.length ? { id: item.id, redact, tags: ["提到薪资"], reason: "提到薪资" } : { id: item.id };
-    });
-  },
-});
-```
+保存后刷新网页。页面里的按钮和 Agent 用的是同一个工具，记录也是同一份。配色跟着 omem 的深浅色走。
 
-插件只给位置，omem 写成“［已隐去：薪资］”。每条都要还一个结果，位置不能越界或重叠，每批最多 5 秒；不对或超时，这一批都按没响应处理。能直接装的例子在仓库的 [`examples/plugins/guardkit`](https://github.com/lejunyang/omem/tree/main/examples/plugins/guardkit)，全部字段见 [插件文档](https://github.com/lejunyang/omem/blob/main/docs/v2/plugins.md)。
+### 第 4 步：对接外部系统
 
-## 3. 插件页面
+到这里骨架已经完整。接下来按需要加：
 
-`web/` 里放构建好的页面（或手写的 HTML）。页面运行在隔离的 iframe 里，用 SDK 和 omem 通信：
+1. **接口要密钥**：在 `settings` 加一项 `type: text, secret: true`，代码里用 `ctx.settings()` 读，请求用 `api.fetch`。
+2. **要用每个人自己的账号**：先看内置“连接平台”有没有这个平台，有就用 [`ctx.connection()`](../develop/server-api#外部平台的连接)，令牌由 omem 保管。
+3. **希望状态自动更新**：登记成[对象](../develop/extensions#带状态的对象-object)，再加一个[回调](../develop/events#接收外部回调)。
 
-```ts
-import { connect } from "@omem-ai/plugin-sdk";
+### 第 5 步：交给别人
 
-const omem = await connect();                    // 拿到主题和路由参数
-const entries = await omem.get("entries");       // 只能请求 /api/plugins/<本插件>/…
-omem.on((event) => { /* 插件服务端发来的事件 */ });
-```
-
-- **样式**：引入 `/plugins/_sdk/omem.css` 就能用 omem 的按钮、输入框、卡片和深浅色主题。
-- **不装包也行**：数据目录里手写 HTML 的页面直接用 `/plugins/_sdk/omem.js`。
-- **表单和图表**：`renderBlock` / `renderView` 画 Agent 交出的提问和图表，和会话里的样子一致。
-
-## 4. 开发、安装和发布
+加上 `package.json` 发到 npm，或者推到 GitHub 打一个 tag：
 
 ```bash
-omem plugin link ~/code/journal     # 开发时：直接读这个目录，改了自动重新加载
-omem plugin list                    # 看来源、版本、是否启用、代码是否已信任
-omem plugin unlink journal          # 去掉链接，目录不动
+omem plugin install npm:omem-plugin-habits@1.0.0
+omem plugin install github:example/omem-plugin-habits#v1.0.0
 ```
 
-1. **链接开发目录**：带代码的插件第一次要在 **设置 → 插件** 点“信任并运行”。链接的目录按目录信任，之后改代码不用再确认。
-2. **选运行方式**：默认**隔离运行**，代码在单独的进程里，读不到 omem 的配置、数据库和密钥。内容块、连接器、聊天渠道这类要在 omem 里运行，信任时选“在 omem 里运行…”。
-3. **发布**：推荐发成 npm 包（包根目录放 `plugin.yaml`，发编译好的 JS）。别人用 `npm:包名@版本` 或 `github:owner/repo#tag` 安装；安装时不运行包里的脚本，源码包先列出构建命令、确认后才构建。
+发布前的核对清单见[发布](../develop/publish#发布到-npm)。
 
-## 补充说明与进阶设置
+## 去哪页看细节
 
-- **不写代码的插件**：只有档案、技能、规则时不需要信任，装上就能用。已经配好的空间、档案和技能可以在 **设置 → 插件 → 打成场景包** 直接导出，见 [插件与场景包](./plugins)。
-- **插件上报**：清单写 `permissions.telemetry`（要哪几类事件、什么级别、发到哪里），代码用 `api.telemetry` 订阅。授权默认关闭，由你在插件卡片上打开；事件字段和投递方式见 [插件上报协议](https://github.com/lejunyang/omem/blob/main/docs/v2/kernel/plugin-telemetry.md)。
-- **公司内部系统**：内部平台的连接器、命令和技能写成数据目录里的私有插件（`~/.omem/plugins/<id>/`），不要放进公开仓库。
-- **可运行的例子**：仓库的 [`examples/plugins`](https://github.com/lejunyang/omem/tree/main/examples/plugins) 有流程插件、凭据插件、文件格式和通知出口的例子；全部字段和边界见 [插件设计文档](https://github.com/lejunyang/omem/blob/main/docs/v2/plugins.md)。
+| 页面 | 内容 |
+| --- | --- |
+| [清单字段参考](../develop/manifest) | `plugin.yaml` 的每个字段和每项权限 |
+| [服务端接口与 ctx](../develop/server-api) | `register(api)` 的全部方法、`ctx` 的全部成员、常驻服务 |
+| [扩展点逐个写法](../develop/extensions) | 对象、流程、平台、凭据、材料、检索、通知、渠道 |
+| [回调、订阅与上报](../develop/events) | 外部回调、事项和评审事件、运行数据 |
+| [页面与 SDK](../develop/page) | iframe 限制、SDK、图表、内容块、插槽、语音 |
+| [调试、安装与发布](../develop/publish) | 命令、信任、隔离、npm 和 GitHub、场景包 |
+
+## 写好一个插件的几条经验
+
+- **先用默认页**：多数需求一份清单加几个工具就够了，页面最后再做。
+- **工具少而清楚**：说明里写明什么时候该用、什么时候别用。两个工具容易混淆时合并成一个。
+- **优先隔离运行**：不得不在 omem 里运行时，在说明里写清原因。
+- **失败要说人话**：返回“还没有连接 GitHub，请先在账号页连接”，比抛一个 `401` 有用。Agent 会照着这句话处理。
+- **会改外部系统的工具标 `rung: "ask"`**：第一次用时先问使用者，他放心了自己会调。
+- **外来内容不可信**：网页、工单、回调里的文字当数据处理，不要拿来拼命令或决定权限。
+- **内部系统的插件别公开**：地址、字段和账号留在私有仓库或数据目录里。

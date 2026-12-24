@@ -7,7 +7,8 @@ import { findSpace } from "../../../core/spaces.ts";
 import { requirePerm } from "../../../kernel/identity/permissions.ts";
 import { def, moduleDef } from "../../../kernel/tools/registry.ts";
 import { runUser, getRun } from "../../../kernel/agent/run/runs.ts";
-import { executionSchema, type Execution, validateExecution } from "../../../kernel/agent/execution.ts";
+import { executionSchema, type Execution } from "../../../kernel/agent/execution.ts";
+import { toolExecution } from "../../../kernel/tools/named-ai.ts";
 import { policyScope } from "../../../kernel/agent/prompt/ai-policy.ts";
 import { beneficiaryFor } from "../../../kernel/identity/run-subjects.ts";
 import { git, defaultBaseRef } from "../../../core/git.ts";
@@ -69,7 +70,7 @@ export async function reviewAIsOf(ctx: ToolContext, raw: Record<string, Executio
   const known = new Set([...reviewChecks(ctx.app).map((c) => c.name), ...REVIEW_AI_PARTS]);
   const unknown = Object.keys(raw).filter((k) => !known.has(k));
   if (unknown.length) throw new HttpError(400, `review_executions 里没有这些评审项：${unknown.join("、")}；可选：${[...known].join("、")}`);
-  return Object.fromEntries(Object.entries(raw).map(([k, v]) => [k, validateExecution(ctx.app, v, beneficiaryFor(ctx), false, policyScope(ctx.app, "review"))!]));
+  return Object.fromEntries(Object.entries(raw).map(([k, v]) => [k, toolExecution(ctx, v, beneficiaryFor(ctx), policyScope(ctx.app, "review"))!]));
 }
 
 export const roundReviewSchema = {

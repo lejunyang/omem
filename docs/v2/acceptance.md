@@ -1162,6 +1162,8 @@ HOME 下有挂载点（2026-12-14，`test/kernel/agent/sandbox/sandbox-home.test
 
 - AI 已完成后模拟飞书卡片更新和回复发送都报 TLS 断开：运行仍为完成，答案复用原会话消息进入持久队列；卡片显示“结果暂未送达”和运行 ID。连接恢复后更新原卡片，不再调用 AI，不新增会话消息；重复检查不重复投递。
 - 不显示气泡时模拟最终回复发送失败：重试保持原请求消息、是否在话题内及同一 UUID；等待期间会话来了新消息，也不改投到新话题。
+- 飞书审核拒收正文（错误码 230028）：让回答里带一个 11 位手机号。原样只发一次，接着发打码的一版，写明打过码并附会话链接；打码的也被拒时，只发一句说明和链接。运行记录写着打过码，会话里存的仍是原文，重发队列里不留这条。`ou_…` 这类标识和更长的数字不打码。汇总的手机号只在折叠明细里时，明细同样打码。
+- 渠道在线但一条存下的回复重发满一天都没成功：停止重试，会话的主人收到一条通知，点开是那个会话；渠道从没连上过的不通知。
 - 气泡首次创建超过 15 秒但仍在等待：不提前显示“暂不可用”；实际失败才退回进度卡，进度卡和失败卡都有运行 ID。
 - AI 后端经 ACP 返回 `Client network socket disconnected before secure TLS connection was established`：角色运行和对话均换到可用兜底，对话下一轮保持接手的后端；明确关闭兜底时仍不切换，证书过期不当作瞬时故障。
 - 自动验证：`test/adapters/channels/lark/lark-bots.test.ts`、`test/adapters/channels/lark/cards/lark-progress.test.ts`、`test/kernel/agent/backends/choose-ai.test.ts`，连同既有 `test/adapters/channels/lark/cards/lark-cot.test.ts` 与 `test/kernel/channels/channel-recovery.test.ts`；飞书写入使用假客户端。
@@ -1481,7 +1483,7 @@ npx vitest run test/context/items/item-providers.test.ts test/kernel/identity/co
 | OTLP 转换 | 只有 started 时无 span；finished 独立转换，运行父子及工具子 span 的稳定 id 为 32/16 位十六进制；失败状态 ERROR，日志 severity 与内容 body 正确；未知类型成 log。上下文占用为 gauge，采样计数和合计为 delta sum，最大值和内存为 gauge；输出通过独立的最小 OTLP JSON 形状校验。 | `test/kernel/modules/telemetry/plugin-otlp.test.ts` |
 | SDK 发布内容 | 构建 SDK 后在 packages/plugin-sdk 执行 npm pack --dry-run，包中含转换函数的 JS、声明与源文件；主入口与 /server 都能导入。 | SDK build、npm pack --dry-run |
 | 隔离 IPC | 隔离插件收到两类事件的数组，ctx 只有 signal/settings/store。 | `test/kernel/modules/telemetry/plugin-telemetry.test.ts`、`test/kernel/modules/plugin-sandbox.test.ts` |
-| 错误留存与退出 | 同一运行、空间和用户的同类错误在 10 分钟内合并，跨域和窗口分开。20,000 行封顶、30 天清理；测试进程不装处理器，子进程的异常与默认拒绝记库后仍以 1 退出。 | `test/kernel/base/incidents.test.ts` |
+| 错误留存与退出 | 同一运行、空间和用户的同类错误在 10 分钟内合并，跨域和窗口分开。20,000 行封顶、90 天清理；测试进程不装处理器，子进程的异常与默认拒绝记库后仍以 1 退出。 | `test/kernel/base/incidents.test.ts` |
 | 入口覆盖 | 工具、沙箱、命令、额度与后端、运行、服务状态、长连接、调度、备份、共享同步、检索和投递暂停各触发错误记录；日志与提醒保持。 | `test/kernel/modules/telemetry/plugin-telemetry-producers.test.ts`、`test/kernel/modules/telemetry/plugin-telemetry-channel.test.ts`、`test/kernel/peers/peer-backup.test.ts`、`test/kernel/peers/federation.test.ts` |
 | 本机表与权限 | incidents 列入本机表，错误读取要求 settings.system.view。关闭个人空间查看权限后，分页、计数和服务告警不再包含受限任务。授权修改仅本人。 | `test/kernel/peers/pull-complete.test.ts`、`test/kernel/peers/pull.test.ts`、`test/kernel/identity/permissions.test.ts` |
 
@@ -2004,7 +2006,7 @@ pnpm run dev                # 打开 http://localhost:5173
 | 18a | 在项目空间里交办，勾选两个仓库（或 `omem delegate <项目> "…" --repos a,b`） | 每个仓库一个 worktree；运行页按仓库显示检查和 diff；评审前后能用 `search`（`space: "*"`）查到改动后的代码；“应用到仓库”两个仓库都变成未提交改动，worktree 和临时空间 `wt-…` 消失；其中一个仓库应用冲突时两个都不动 | 测试覆盖，真实 Agent 待验 |
 | 18g | 运行页“交办 → 评审分支”选仓库和分支（或说“评审 shop-api 的 feature/x”、`omem review-branch shop-api feature/x`） | 分支检出到独立工作区；运行页“要评审的分支”列出提交，diff 只含分支从基线分叉以来的改动（基线之后的新提交不算）；按档位跑各评审项，有结论和问题；没有“应用到仓库”，不续轮；“清理工作区”后原分支还在 | 2026-10-25 测试覆盖（假 ACP），真实 Agent 待验 |
 | 18k | 前端仓库（有 `pnpm-lock.yaml`）不设准备命令，连续交办两次；第一次的还没确认时再交办第三次 | 第一次运行里有“准备依赖：pnpm install --frozen-lockfile …”和用时，第二次没有（锁文件没变）；前两次用同一个 omem 工作区，第三次用另一个；运行页 diff 里没有 `node_modules`；设置 → 空间 → 编辑里列出这些工作区和借给了哪个运行，没有个数、目录、“主目录里改”这些设置 | 2026-10-29 测试覆盖（假 ACP），真实仓库待验 |
-| 18u | 仓库空间关联的是 omem 克隆的目录，在空间设置里点“换目录”，填本机另一份克隆（remote 相同） | 有没确认的交办时先列出来确认丢弃；换完后“仓库目录”显示新路径，下一次交办从它当前的提交切出分支；remote 不同的目录被拒绝 | 2026-10-29 测试覆盖判定、确认和丢弃，真实仓库待验 |
+| 18u | 仓库空间关联的是 omem 克隆的目录，在空间设置里点“换目录”，填本机另一份克隆（remote 相同） | 有没确认的交办时先列出来确认丢弃；换完后“仓库目录”显示新路径，下一次交办在它里面切分支（默认从远端默认分支的最新提交）；remote 不同的目录被拒绝 | 2026-10-29 测试覆盖判定、确认和丢弃，真实仓库待验 |
 | 18q | 交办一次（不指定分支），完成后看运行页“工作分支”；改名，点“在仓库目录检出”，在仓库目录启动服务；再让它续一轮；最后勾“压缩成一个提交”点“确认并推送” | 分支先叫 `omem/<运行id>`，编码 Agent 按功能改了名（或手动改名后各处同步）；每轮至少一个提交，剩下没提交的由宿主提交成“第 N 轮没提交的改动”；检出后第二轮结束仓库目录自动快进到新提交，没提交的无关改动还在；确认后 origin 上有同名分支、设为上游，只有一个提交；工作区归还，分支保留；同时交办的另一个需求用另一条分支和工作区，编码任务里列出了这条分支 | 2026-10-29 假 Agent 端到端测试覆盖（无 origin 时只在本地确认），真实仓库待验 |
 | 18r | 跟助手说“把没应用的交办清理一下”，再说“只清理第一个”；然后“连接受工作区一起看看” | 先列清单（交办、仓库、目录、改了几个文件、遗留工作区），没清任何东西；同意后只处理点名的那个，其余还在；进行中的交办不在清单里 | 2026-10-29 工具测试覆盖，真实数据待验 |
 | 18s | 已有仓库空间 A，把同一仓库另一份克隆（remote 写法不同也行）的路径给助手说“关联这个仓库” | 不新建空间，回答“已经有空间 A”；说“让 A 改用这个目录”后改关联，重新导入；A 有没应用的交办时说明要先清理 | 2026-10-29 工具测试覆盖，真实数据待验 |
@@ -2116,7 +2118,7 @@ pnpm run dev                # 打开 http://localhost:5173
 | 19e-3 | 档案有 20 条自身经验（只有一条较旧的与任务相近）及超过 8 条相近的共享经验、一条无关的共享经验，开启向量检索后执行任务 | 自身经验只带相近的那一条，共享的带最近的 8 条，无关的不带；经验行写着 `mem:<id>`；目录提示注明余下条数，无 recall 工具时不附目录提示；未复核的 Agent 偏好与经验不带；把 `memory.lessonFloor` 设为 0 时回到按名次取满 12 条 | 范围测试覆盖；真实使用待验 |
 | 19e-4 | 开新对话问与常驻偏好、已复核共享经验相近的问题；再发起回答侧任务与 ingest 任务 | 对话自动带上共享经验，不重复常驻偏好；回答侧任务有“按这次任务自动找到的”段落，记录 lesson/passive 与 purpose=answer；ingest 不自动附加这一段、不记自动召回 | 假 ACP 范围测试覆盖；真实使用待验 |
 | 19g | `omem setup rerank`（或 setup 向导勾“重排模型”），再到设置 → 检索与记忆 看重排卡片；用 `omem peer call <机器> search '{"query":"项目 A 发布前要做什么"}'` 或网页搜索问一句 | osdk 下载并锁定 rerank-m3，配置里 rerank.enabled 为 true；卡片先显示“还没用过”，检索一次后变成“已加载 · 用过 1 次，上一次 N 秒”；search 的结果带 `rerank` 分数且排序按它；把超时改成 1 秒再问，结果照常返回（保持融合顺序），卡片记一次超时；关掉开关后结果不再带 `rerank` | 测试覆盖；本机 T2 评测已跑；待常驻服务器实测延迟 |
-| 19h | 开着重排，隔六分钟以上没人用（重排进程已经退出），连发两条普通消息；再看这两轮运行的 `memories` 事件和 设置 → 检索与记忆 的“重排门槛” | 第一轮可能是 `gate: missed`（模型还在装），带的记忆相似度都不低于 0.7 或一条不带；第二轮是 `rerank` 或 `partial`，只带打过分又过了门槛的；重排进程没有重新启动；设置页写着启动后查过几次、几次只排完一部分、几次没来得及排 | 真实模型在本机验过（不经对话，直接连问检索进程）；`test/context/search/rerank.test.ts`、`read-pool.test.ts`；待常驻服务器看真实对话 |
+| 19h | 开着重排、关掉“常驻内存”，隔六分钟以上没人用（重排进程已经退出），连发两条普通消息；再看这两轮运行的 `memories` 事件和 设置 → 检索与记忆 的“重排门槛” | 第一轮可能是 `gate: missed`（模型还在装），带的记忆相似度都不低于 0.7 或一条不带；第二轮是 `rerank` 或 `partial`，只带打过分又过了门槛的；重排进程没有重新启动；设置页写着启动后查过几次、几次只排完一部分、几次没来得及排 | 真实模型在本机验过（不经对话，直接连问检索进程）；`test/context/search/rerank.test.ts`、`read-pool.test.ts`；待常驻服务器看真实对话 |
 | 19f | 开启向量检索，已有“项目 A 每周二下午三点发布”；保存一段群聊说“项目 A 发布改到周四” | 整理运行的任务里附有这条已有记忆；结果是 supersede 成“周四”，不是另写一条；运行事件里如有 remember 被拦，提示列出了旧记忆 | 测试覆盖；待真机验 |
 | 19e | Agent 试图把长篇过程写进档案 | 被拒绝并引导到 save_skill / remember(scope=agent)；本人在网页编辑不受限 | 2026-10-20 |
 | 19j | 规则页新建“报警群里机器人发的卡片交给 alert-analyst 分析，直接在话题里回复”，点“从原话生成”，再“试一试” | 生成的条件是群名包含报警 + 卡片（+ 发送人）；试运行列出最近命中的卡片且不触发任何动作；启用后新的报警卡片下开话题，分析结论发在话题里；触发记录有每次的判断和动作结果 | 2026-10-21 测试覆盖（规则引擎、试运行、动作），真机待验 |
@@ -2765,7 +2767,7 @@ TraeX 与其他 ACP 的清理补验：
 | 让新机器人在群里“@小王 并加急” | 以新机器人的身份 @ 到小王并加急（用通讯录 user_id） | 测试覆盖 id 选择；待真机验 |
 | 把新机器人单独拉进一个主机器人不在的群，群里聊几句 | 这个群的消息被采集成材料，规则照常触发；主机器人也在的群不会重复采集 | 测试覆盖；待真机验 |
 | 私聊新机器人，但扫码时没带回 open_id | 它回一句要在设置里填的 open_id；填上后再私聊就由它的档案回答 | 待真机验 |
-| 设置 → 渠道 → 其他机器人改回答者 | 不用重启，下一条消息起由新档案回答 | 待真机验 |
+| 设置 → 渠道与协作 → 渠道 → 助手 里改回答者 | 不用重启，下一条消息起由新档案回答 | 待真机验 |
 | 有大量飞书历史回溯时看运行页 → 排队中 | “判断材料归属”每个任务最多 40 份、同一材料只排一次；已判断过的会话的新消息和历史月份不再排；升级后第一次启动把旧的积压合并，日志写取消了多少个 | 测试覆盖；待常驻机器验 |
 | 设置 → 后端与模型 → 任务选型开着、列了候选，让助手交办一件简单的整理和一件跨模块的改动 | 两次交办的 `execution` 分别选了合适的候选，`source: auto`，运行详情显示所选模型和理由 | 待真实模型验 |
 | Agent 页、设置页来回切换几次 | 只在第一次没有缓存时检测模型，之后直接显示上次结果和检测时间；点“重新检测”才再问后端 | 本地检查 |
@@ -3871,6 +3873,8 @@ TraeX 与其他 ACP 的清理补验：
 | 后端模型的列表写着只读文字时给它发一张图片 | Agent 直接说这个模型看不了图，不调用图片工具 |
 | 未给 key 配分钟限额时，方舟的接入点限流（`RateLimitExceeded.Endpoint*`）时让 `codex@<编号>` 做一件事 | omem 转发处等几秒重试；还限流则运行以“限流”结束、换下一个后端，key 那一行写“最近 1 小时：限流 1 次……” | 真实 codex-acp / claude-agent-acp 对假接口实测 |
 | 给一个方舟 key 填 TPM，让 `codex@<编号>` 做一件要读很多材料的事，打开它的运行页；再把“上下文到”填 40 千、“一个会话最多”填 1 次重跑 | 标题下面写用时、其中排队多久和几次，正在排队时写已经等了多久，运行列表也写。上下文到 40 千压缩一次；再满时过程里写“换第 2 个会话接着做”，结果里没有交接的话 | `test/kernel/agent/acp/compaction.test.ts`、`test/web/run-timing.test.ts` |
+| 同上，但在“调查与交办”的名单里再列一个没有 TPM 上限的后端，排在后面 | 会话满了写“剩下的交给没有每分钟限额的 AI，改用 …”，由它带着交接做完；原来的 key 没有被记成故障。名单里全是有上限的，留在原来的 key 上换新会话 | `test/kernel/agent/acp/handover.test.ts` |
+| 名单里没有某个后端，在对话里说“这条规则用它跑”；再让助手自己换一个没提过的 | 说过名字的照用，运行里写“越过了「…」”；没提过的被拒，提示要本人点名。群里别人说的不算 | `test/kernel/tools/named-ai.test.ts` |
 | 设置 → 后端与模型 → API key，在一个 key 的“每分钟限额”点“设置”，填 RPM、TPM，再给一个模型单独填 RPM，保存；再点“修改”→“不限了” | 保存后那一行写“每分钟 … 次、… token；1 个模型单独设”和“最近 1 小时没有排队”，`GET /api/ai` 的 `limits` 一致；单独设的模型 TPM 留空显示“同上”；“不限了”后 `limits` 消失、显示“不限”；填 0 或小数时提示要填正整数、不能保存；改这个 key 的其他设置不会丢掉限额 | 2026-11-28 演示数据上走过（1440 / 390） |
 | 给方舟 key 加 `limits.rpm = 2`，通过中转连续发三次 `max_tokens = 1` 的调用 | 前两次直接发，第三次等到第一笔用量满 60 秒才发。三次都返回 200，`GET /api/ai` 显示等待次数、时长和窗口计数 | 2026-11-28 真实方舟 key 小流量验证，第三次排队 58.539 秒，三次各生成 1 token。并发顺序、TPM 预占与实际用量修正、超大请求和 API 字段由假接口覆盖 |
 | 给 key 配分钟限额，让假上游先返回方舟的 RPM / TPM 错误，再返回成功 | 原来的 HTTP 连接等到下一轮，继续用同一 key 和模型。运行记等待时间。连续三轮拒绝才按原方式避让，写出限额提示。每日额度仍立即处理 | `test/kernel/agent/backends/ai-relay.test.ts` |
@@ -6046,7 +6050,7 @@ PATH 上 aad 先找到的是 osdk 的 shim（在宿主上能用）时，执行�
 | hl-01 | 库里有一百条各种终态的旧编码交办，轮询十次 | git 调用、卡片构建和写库都是 0 | `test/adapters/channels/lark/cards/lark-code-progress-poll.test.ts` |
 | hl-02 | 发起一个飞书编码交办，停在等你确认方案 | 进行中卡片照常更新；停下后卡片显示在等你，此后不再重算；点重试会重发；重启后没发完的补发，同一张卡不重复 | `test/adapters/channels/lark/cards/lark-code-progress*.test.ts`、手动 |
 | hl-03 | 上线后看服务日志里的“事件循环卡了” | 每小时从几百上千次降到几十次以内，夜里接近 0；剩下的带来源名字 | 手动 |
-| hl-04 | 服务跑满一小时后查 `metric_points` 里 `omem.health.%` | 有小时点和天点；重启不丢；超过 14 天的小时点被删 | `test/kernel/base/health.test.ts` |
+| hl-04 | 服务跑满一小时后查 `metric_points` 里 `omem.health.%` | 有小时点和天点；重启不丢；超过 90 天的小时点被删，天点一直在 | `test/kernel/base/health.test.ts` |
 | hl-05 | 本人打开 数据 → omem 自己 | 有“服务状态”，正常时只有一行；展开有 24 小时和 14 天走势、卡在哪、检索各阶段、内存。成员看不到，`/api/health` 对成员返回 403 | 手动 |
 | hl-06 | 构造连续 3 小时每小时 240 次卡顿（此前一周每小时 5 次）；之后连续 2 小时正常 | 本人收到一条“omem 服务最近经常卡住”，每小时更新同一条；恢复后收到“已恢复”。成员收不到 | `test/kernel/base/health.test.ts` |
 | hl-15 | 服务进程被 `kill -9`；抛一个没接住的错误；`omem service restart` | 前两种重新起来后本人马上收到一张卡：停了多久、原因、打断了哪些运行、七天几次；一小时内再来的并进同一张。计划内的重启只计数。服务状态写“最近 14 天异常重启 N 次” | `test/kernel/base/service-restarts.test.ts`；真机手动 |
@@ -6129,7 +6133,7 @@ PATH 上 aad 先找到的是 osdk 的 shim（在宿主上能用）时，执行�
 | sl-01 | 用假的 ACP 对话搜索；再做后台整理和无运行检索；成员搜索有权材料、无权页面和记忆，并补搜自己的群聊 | 只记录回答类运行；按工具最终返回的前十记录引用、空间、排名和分数，查询限500字；成员不可见命中不进明细或首次命中表，reader 合并后一次工具调用只记一行，空间数取两次检索范围的并集 | `test/context/search/search-log.test.ts`、`test/context/search/search-log-members.test.ts` |
 | sl-02 | 连续检索后打开结果、整份材料、引用该材料的页面和结果外的材料；成员以借用身份读全部群历史、部分可见行、全被挡的区间和文档 | 结果记到最近匹配记录并去重，分块对应整份材料；结果外加最近记录的 `opened_other`。借用身份读全部群历史（`lines=null`）、部分可见行和文档时均记打开；区间全被挡时不记，也不计结果外打开。已经返回正文的检索退出未打开候选，整轮未打开统计随之更新 | `test/context/search/search-log.test.ts`、`test/context/search/search-log-source-read.test.ts` |
 | sl-03 | 回答引用页面、材料和记忆后结束运行 | 本轮各条记录回填 `cited`，结束清掉内存；以后读取不再归到旧轮 | `test/context/search/search-log.test.ts` |
-| sl-04 | 让记录插入失败；清理超过30天的记录 | 检索结果不变，只警告；每批最多2000条，首次命中保留，两张表不参与设备合并 | `test/context/search/search-log.test.ts`、`test/kernel/peers/pull-complete.test.ts` |
+| sl-04 | 让记录插入失败；清理超过90天的记录 | 检索结果不变，只警告；每批最多2000条，首次命中保留，两张表不参与设备合并 | `test/context/search/search-log.test.ts`、`test/kernel/peers/pull-complete.test.ts` |
 | sl-05 | 查询页面、有效记忆和口径的合成数据 | 三类漏斗按不同对象去重；旧知识从没命中的数量与最多50条清单一致 | `test/loops/insights/search-log-insights.test.ts` |
 | W1 | 在实例当地同一天发起两次对话。另造两天的注入记录，只查其中一天 | 同一天、同一注入和槽只存一行。字数等于渲染结果的 UTF-16 长度之和，缺条数的块单独计数。本人查看全库时，“知识用上了没有”里“提示里自动带上的，后来用上没有”一张表只汇总所选日期，同一注入跨槽合计，按字数降序排列。快照排除计数，覆盖后保留本机原值 | `test/kernel/agent/injection-renders.test.ts`、`test/kernel/agent/injection-observability.test.ts`、`test/loops/insights/insights-sections.test.ts`、`test/kernel/peers/pull-complete.test.ts` |
 | W1b | 一次运行带上记忆、技能目录和一份经验文件，打开文件、调用一个技能、在回答里引用一条记忆；另一次运行带同一条记忆不引用；第三次运行失败。再让回扫对带了近况的回答说用上、没用上和不说 | 跑完后按种类计入带了几条、用上几条，没跑完和失败的不计入，另一次运行的记录不变。近况说了才计入，没说的在数据页写“还没记”。重答、影子运行和怎么写回答的说明不记。满 30 天按天合并后合计不变 | `test/kernel/agent/injection-uses.test.ts`、`test/loops/improve/outcome-review.test.ts`、`test/loops/insights/insights-sections.test.ts` |

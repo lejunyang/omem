@@ -17,6 +17,7 @@ import { moduleEnabled } from "./kernel/modules/switch.ts";
 import { consumerActive, contextActive } from "./kernel/modules/context-state.ts";
 import { embedPending, embedPendingMemories, embedPendingAsks } from "./context/search/vectors/embeddings.ts";
 import { readProcess } from "./context/search/read-process.ts";
+import { fitRerankProcesses } from "./context/search/rerank.ts";
 import { startMemoryWatch } from "./kernel/base/diagnostics/memory-watch.ts";
 import { mark, startLoopMonitor } from "./kernel/base/diagnostics/loop-monitor.ts";
 import { startServer } from "./app/http/server.ts";
@@ -307,6 +308,12 @@ export async function boot(home?: string, opts: BootOptions = {}) {
         // A first load with no snapshot reads every vector (20+ s for a million); it is not cut short.
         readProcess(app, "vector").request({ op: "prepare" }, 10 * 60_000).catch(() => {});
       }, 1000).unref();
+      // The reranking model too, and again whenever a process is gone or the settings changed (search/rerank.ts).
+      const fitRerank = () => void fitRerankProcesses(app).catch((e) => console.warn("[omem] 重排进程没有就位：", (e as Error).message));
+      setTimeout(fitRerank, 1500).unref();
+      const every = setInterval(fitRerank, 60_000).unref();
+      app.events.on("settings.saved", fitRerank);
+      app.events.once("close", () => clearInterval(every));
     }
   }
   return { app, server };

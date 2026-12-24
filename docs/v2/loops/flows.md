@@ -764,7 +764,7 @@ npx vue-tsc --noEmit -p web/tsconfig.json
 
 原样结果：上面 16 个文件一起跑，`Test Files 1 failed | 15 passed (16)`、`Tests 1 failed | 145 passed | 1 skipped (147)`，失败的是 `flow-objects.test.ts` 一个用例的 `beforeEach` 超过 10 秒（同一台机器上别的会话也在跑测试），单独重跑这个文件 `Test Files 1 passed (1)`、`Tests 24 passed (24)`。新测试 `plugin-slots` 10 项、`plugin-dev` 10 项。另跑了也加载插件或改到的相邻测试 `connect-plugin`、`platform-packs`、`plugin-voice`、`peer-plugin-page`、`mcp-servers`、`quality-audit-run`、`flows`：`Test Files 7 passed (7)`、`Tests 71 passed (71)`。三条类型检查都退出 0，`npm run build` 通过。之后给清单的 `server` 加了“不能放在信任不核对的目录里”，重跑 `plugin-dev`、`plugin-slots`、`plugin-install`：`Test Files 3 passed (3)`、`Tests 27 passed (27)`，`tsc` 退出 0。
 
-没做和要注意的：内置的 GitHub 插件没有放插槽；网页没在浏览器里看（插槽、设置页的“开发中”、构建确认弹窗）；链接的插件在 omem 里运行时，Node 只重新加载服务端入口文件，它引用的其他文件改了要重启 omem（隔离运行每次是新进程，没有这个问题）；在 vitest 里同样的原因，测试用隔离运行验证“改了就是新代码”。
+没做和要注意的：内置的 GitHub 插件没有放插槽；网页没在浏览器里看（插槽、设置页的“开发中”、构建确认弹窗）；在 vitest 里模块不会重新加载，测试用隔离运行验证“改了就是新代码”（服务里入口文件和它引用的文件都会重新加载，换了 `node_modules/` 里的依赖才要重启）。
 
 ## 第三期：对象的动作、规则事件和场景包里的流程
 

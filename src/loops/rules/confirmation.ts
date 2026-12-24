@@ -21,6 +21,7 @@ const legacyRevision = (rule: Rule) => sha256(JSON.stringify(rule));
 /** Save from the rules page or save_rule, then request approval for the persisted revision. */
 export function saveRuleWithConfirmation(app: App, input: RuleSaveInput, actor: string, agent?: {
   ownerAsked: boolean; runId: string | null; ownerConversation: string | null; spaces: string[] | null;
+  namedAi?: (ai: { profile: string; model?: string }) => boolean;
 }) {
   const allowed = ruleScope(app, actor, agent?.spaces);
   if (input.temporary != null) throw new HttpError(403, "临时唤醒由唤醒功能管理");

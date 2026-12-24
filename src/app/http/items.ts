@@ -12,7 +12,7 @@ import { getSpace } from "../../core/spaces.ts";
 import { HttpError } from "../../core/util.ts";
 import { sourceReadable } from "../../kernel/identity/visibility.ts";
 import { runAudience, canReadRun } from "../../kernel/identity/permissions.ts";
-import { accessibleSpaces, canWrite, OWNER, personalSpaceId } from "../../core/users.ts";
+import { accessibleSpaces, canWrite, OWNER, personalSpaceId, waitingName } from "../../core/users.ts";
 import { refExcerpt } from "../../context/items/work/evidence.ts";
 import { ITEM_KINDS, itemEvents, listItems, upsertItem } from "../../context/items/store.ts";
 import { addMaterials, materialViews, removeMaterials, type MaterialView } from "../../context/items/work/materials.ts";
@@ -133,6 +133,7 @@ function registerItemPageRoutes(server: FastifyInstance, app: App) {
   });
   server.put("/api/item-sync", async (req) => configureTarget(app, who(req), q(targetInput, req.body)));
   server.post("/api/item-sync/:id/pull", async (req) => syncTarget(app, who(req), (req.params as { id: string }).id));
+  const named = (i: { waitingOn: string | null }) => (i.waitingOn?.startsWith("user:") ? { waitingName: waitingName(app, i.waitingOn) } : {});
   server.get("/api/items", async (req) => {
     const o = q(z.object({ space: z.string().optional(), status: z.string().optional(), kind: z.string().optional(), q: z.string().optional() }), req.query);
     const { itemExpiry } = await import("../../context/items/changes/expiry.ts");
@@ -142,7 +143,7 @@ function registerItemPageRoutes(server: FastifyInstance, app: App) {
     // A candidate shows why the assistant made it and who did (items/auto.ts).
     const { autoInfo, creatorLabel } = await import("../../context/items/work/auto-cases.ts");
     return items.map((item) => {
-      const i = { ...item, flow: flows.get(item.id) ?? null };
+      const i = { ...item, ...named(item), flow: flows.get(item.id) ?? null };
       const a = item.status === "candidate" ? autoInfo(app, item.id) : null;
       const e = itemExpiry(app, i);
       return { ...i, ...(e ? { expiresAt: e.at, expiryText: e.text } : {}), ...(a ? { auto: { why: a.why, by: creatorLabel(a.creator), ...(a.follow ? { follow: a.follow } : {}) } } : {}) };

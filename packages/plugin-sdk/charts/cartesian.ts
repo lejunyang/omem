@@ -67,6 +67,12 @@ export function cartesian(doc: Document, d: DrawnSpec, W: number): HTMLElement[]
   const partW = lastParts.length ? Math.ceil(Math.max(...lastParts.map((p) => textW(p.name, 10.5, 0.8)))) + 14 : 0;
   const stackNamed = lastParts.length > 0 && lastParts.every((p) => p.v > 0) && partW < W * 0.24;
   if (stackNamed) R = Math.max(R, partW);
+  // The last column's value stands above it, unless a taller column beside it would be written over: then to its right.
+  const peakAt = totals.indexOf(Math.max(...totals)), lastText = compact(totals[n - 1]);
+  const reach = Math.ceil(textW(lastText, 12) / 2 / ((W - L - R) / n));
+  const lastBeside = d.kind === "bar" && groups === 1 && !valued && hl < 0 && peakAt !== n - 1 && !none[n - 1] && totals[n - 1] >= 0
+    && totals.slice(Math.max(0, n - 1 - reach), n - 1).some((t) => t > totals[n - 1]);
+  if (lastBeside) R = Math.max(R, Math.ceil(textW(lastText, 12)) + 14);
   const needLegend = m > 1 && !named && !stackNamed;
 
   const y = (v: number) => T + (H - T - B) * (1 - (v - min) / (max - min));
@@ -217,18 +223,20 @@ export function cartesian(doc: Document, d: DrawnSpec, W: number): HTMLElement[]
           const x = cx(i) - (groups * w + gap * (groups - 1)) / 2 + si * (w + gap) + w / 2;
           col.append(anim(s(doc, "text", { x, y: v >= 0 ? y(v) - 6 : y(v) + 13, "text-anchor": "middle", class: `oc-val${keyIdx.has(i) ? " key" : ""}` }, compact(v)), "in", i * colStagger + 600, 260));
         });
-      } else if (!none[i] && (valued || keyIdx.has(i))) {
+      } else if (!none[i] && (valued || keyIdx.has(i)) && !(lastBeside && i === n - 1)) {
         const v = totals[i];
         const hi = stacked ? Math.min(...top.map((t) => y(t[i])), y(0)) : y(v);
         const cls = `oc-val${keyIdx.has(i) || valued ? " key" : ""}${i === accentCol ? " accent" : ""}`;
         col.append(anim(s(doc, "text", { x: cx(i), y: v >= 0 ? hi - 7 : y(v) + 14, "text-anchor": "middle", class: cls }, compact(v)), "in", i * colStagger + Math.min(560, Math.abs(v / u) * perRung) + 120, 260));
       }
     }
-    if (stackNamed) {
-      // Each part of the last column named beside it, at the middle of its rungs.
-      const parts = spread(lastParts.map((p) => ({ ...p, ty: y((base[p.si][n - 1] + top[p.si][n - 1]) / 2) })), T, H - B - 4, 13);
+    if (stackNamed || lastBeside) {
+      // Beside the last column: its value when it has no room above, and each part's name at the middle of its rungs.
+      const beside = lastBeside ? [{ si: -1, v: totals[n - 1], name: lastText, ty: y(totals[n - 1]) - 4 }] : [];
+      const parts = spread([...beside, ...(stackNamed ? lastParts.map((p) => ({ ...p, ty: y((base[p.si][n - 1] + top[p.si][n - 1]) / 2) })) : [])], T, H - B - 4, 14);
       const x0 = cx(n - 1) + w / 2 + 8;
-      for (const p of parts) marks.append(anim(s(doc, "text", { x: x0, y: p.ty + 3.5, class: "oc-name", fill: seriesColor(d.series[p.si], p.si) }, p.name), "in", 900, 260));
+      for (const p of parts) if (p.si < 0) marks.append(anim(s(doc, "text", { x: x0, y: p.ty + 4, class: "oc-val key" }, p.name), "in", 900, 260));
+      else marks.append(anim(s(doc, "text", { x: x0, y: p.ty + 3.5, class: "oc-name", fill: seriesColor(d.series[p.si], p.si) }, p.name), "in", 900, 260));
     }
   }
   // The written key points: a dot and its value above (below when it would leave the chart).

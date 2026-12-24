@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { def } from "./registry.ts";
 import { executionSchema, validateExecution, type Execution, executionArgs } from "../agent/execution.ts";
+import { toolExecution } from "./named-ai.ts";
 import { getRun, listRuns, stopRequested, createRun, runUser, setRunOutput, cancelRun } from "../agent/run/runs.ts";
 import { canAccessRun } from "../identity/permissions.ts";
 import { beneficiaryFor } from "../identity/run-subjects.ts";
@@ -34,13 +35,13 @@ export function registerSwitchRunAiTool() {
       if (root.kind === "code" || root.kind === "review") throw new HttpError(400, "编码交办换 AI 用 continue_code_run 的 execution / review_execution");
       const targets = [root, ...(a.with_children === false ? [] : listRuns(ctx.app, { parentId: root.id, limit: 500 }).filter((r) => visible(r) && r.kind !== "code" && r.kind !== "review"))];
       const rootSpec = typeof root.input.spec === "string" ? findAgentSpec(ctx.app, root.input.spec) : null;
-      const execution = validateExecution(ctx.app, a.execution, runUser(ctx.app, root.id), false, policyScope(ctx.app, root.kind, undefined, rootSpec ?? undefined))!;
+      const execution = toolExecution(ctx, a.execution, runUser(ctx.app, root.id), policyScope(ctx.app, root.kind, undefined, rootSpec ?? undefined))!;
       if (a.member_default && (root.kind !== "ask" || !root.input.conversationId || execution.source !== "user" ||
         caller !== runUser(ctx.app, root.id) || !isAiMember(ctx.app, caller)))
         throw new HttpError(403, "只有成员在自己的对话中明确指定 AI 时，才能保存为个人默认");
       for (const target of targets) {
         const spec = typeof target.input.spec === "string" ? findAgentSpec(ctx.app, target.input.spec) : null;
-        validateExecution(ctx.app, execution, runUser(ctx.app, target.id), false, policyScope(ctx.app, target.kind, undefined, spec ?? undefined));
+        validateExecution(ctx.app, execution, runUser(ctx.app, target.id), false, policyScope(ctx.app, target.kind, undefined, spec ?? undefined), execution.named);
       }
       if (targets.some(r => r.input.boardTaskId && ["queued", "running", "failed"].includes(r.status)))
         throw new HttpError(409, "任务板子任务换 AI 请用 work_review 退回并指定 execution；只切换发起运行可传 with_children=false");
@@ -85,7 +86,7 @@ export function registerSwitchRunAiTool() {
             setMemberThreadAi(ctx.app, conv.id, userId, { profile: undefined, model: undefined, effort: undefined });
             done.push("已保存为你的个人默认 AI");
           } else if (member) setMemberThreadAi(ctx.app, conv.id, userId, pick);
-          else if (!alreadySet) updateThread(ctx.app, conv.id, { settings: { profile: execution.profile, model: execution.model ?? null, effort: execution.effort ?? null } });
+          else if (!alreadySet) updateThread(ctx.app, conv.id, { settings: { profile: execution.profile, model: execution.model ?? null, effort: execution.effort ?? null, ...(execution.named ? { ownerNamedAi: true } : {}) } });
           if (r.status !== "failed" && (alreadyRunning || alreadyTried || (alreadySet && !r.ai && !applied && !r.input.turnAi && r.status !== "queued"))) {
             const selected = aiLine({ profile: target.id, model: target.model, effort: target.effort });
             const actual = r.ai && !alreadyRunning ? `，本轮实际使用 ${aiLine(r.ai)}` : "";

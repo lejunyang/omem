@@ -99,7 +99,7 @@ const toggleVerify = (k: string) => { const s = new Set(verifyOpen.value); s.has
               <span class="cdot" :class="c.state" />
               <strong class="cname">{{ rv.label(c.name) }}</strong>
               <span class="badge" :class="CHECK_STATE[c.state].cls">{{ CHECK_STATE[c.state].text }}</span>
-              <span v-if="c.review" class="muted">{{ c.findings ? `${c.findings} 个问题` : "没有问题" }}</span>
+              <span v-if="c.review" class="muted">{{ c.findings ? `${c.findings} 个问题` : c.review.findings.length ? "没有要改的" : "没有问题" }}</span>
               <span v-else-if="c.startedAt" class="muted">{{ relTime(c.startedAt) }}开始</span>
               <span class="spacer" />
               <span v-if="c.ai" class="muted mono ai" :title="c.ai">{{ c.ai }}</span>
@@ -160,7 +160,7 @@ const toggleVerify = (k: string) => { const s = new Set(verifyOpen.value); s.has
 .cdot.approved { background: var(--ok); }
 .cdot.changes_requested { background: var(--warn); }
 .cdot.failed { background: var(--danger); }
-.ai { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 240px; }
+.ai { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; max-width: 100%; }
 .findings { display: grid; gap: 4px; min-width: 0; }
 .findings .section-title { margin: 0; }
 .f { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 8px; padding: 3px 0; min-width: 0; }

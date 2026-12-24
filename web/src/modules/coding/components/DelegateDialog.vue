@@ -46,7 +46,7 @@ async function loadBranches(fetch = false) {
 }
 const branchOptions = computed(() => (branchList.value?.branches ?? []).map((b) => ({ value: b.name, label: b.name, hint: `${fmtTime(b.at, false)} · ${b.subject}` })));
 const baseOptions = computed(() => [{ value: "", label: `默认（${branchList.value?.base ?? "main"}）` }, ...branchOptions.value]);
-const fromOptions = computed(() => [{ value: "", label: `当前检出（${branchList.value?.current ?? "HEAD"}）` }, ...branchOptions.value]);
+const fromOptions = computed(() => [{ value: "", label: "默认分支的最新提交" }, ...branchOptions.value]);
 const ontoOptions = computed(() => [{ value: "", label: "不合并别的分支" }, ...branchOptions.value]);
 watch(() => task.value.repos[0], () => void loadBranches());
 
@@ -154,6 +154,10 @@ onBeforeUnmount(() => {
   gap: 12px;
   align-items: flex-end;
   flex-wrap: wrap;
+}
+/* As tall as the select it stands beside. */
+.branch-row > .btn {
+  height: 36px;
 }
 .branch-row .grow {
   flex: 1 1 200px;

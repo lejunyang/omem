@@ -400,6 +400,9 @@ export function nameForOthers(app: App, userId: string | null | undefined, known
   if (n && n !== "本人") return n;
   return one<{ value: string }>(app.db, "select value from kv where key = 'owner_lark_name'")?.value || "主人";
 }
+/** Who an item waits for, as shown: `user:<id>` by the person's name, anything else as it was written. */
+export const waitingName = <T extends string | null>(app: App, waitingOn: T): T | string =>
+  waitingOn?.startsWith("user:") ? nameForOthers(app, waitingOn.slice(5)) : waitingOn;
 /**
  * Host wording as someone other than the owner reads it. The host's own texts call the owner “本人”;
  * only for texts the host wrote (a refusal, a status line), never for what a person or a model wrote,

@@ -286,15 +286,15 @@ async function saveIngest(key: "chatLines" | "chatChars" | "chatWaitMinutes", e:
       </div>
     </SetCard>
     <SetCard v-if="kindOn('chats') && config?.ingest" id="set-chat-ingest" title="聊天新消息攒一批再整理" :keys="['ingest']">
-      <template #help>群聊和私聊里来了新消息，不是每来一两句就启动一次整理：零星几句短消息先等一会儿，和之后的消息一起读；没读的攒到下面的行数或字数，就在半分钟内整理。等的时候来了文档，或规则要求马上采集这个群，也不再等。</template>
+      <template #help>群聊和私聊里来了新消息，不是每来一两句就启动一次整理：零星几句短消息先等一会儿，和之后的消息一起读；没读的攒到下面的行数或字数，就在半分钟内整理。没攒够时等多久，按下面“聊天按档位读”里这个会话的档位。等的时候来了文档，或规则要求马上采集这个群，也不再等。</template>
       <SetRow label="攒够几行" hint="1–500">
         <input class="input set-num" type="number" inputmode="numeric" min="1" max="500" aria-label="攒够几行" :value="config.ingest.chatLines" @change="saveIngest('chatLines', $event, 500)" />
       </SetRow>
-      <SetRow label="或攒够几个字" hint="1–20000">
-        <input class="input set-num" type="number" inputmode="numeric" min="1" max="20000" aria-label="或攒够几个字" :value="config.ingest.chatChars" @change="saveIngest('chatChars', $event, 20000)" />
+      <SetRow label="或攒够几个字" hint="1–200000">
+        <input class="input set-num" type="number" inputmode="numeric" min="1" max="200000" aria-label="或攒够几个字" :value="config.ingest.chatChars" @change="saveIngest('chatChars', $event, 200000)" />
       </SetRow>
-      <SetRow label="不够时最多等几分钟" hint="1–240">
-        <input class="input set-num" type="number" inputmode="numeric" min="1" max="240" aria-label="不够时最多等几分钟" :value="config.ingest.chatWaitMinutes" @change="saveIngest('chatWaitMinutes', $event, 240)" />
+      <SetRow label="事项跟进等整理多久" hint="1–240 分钟，另加固定的 45 分钟；整理没读完的，到时间跟进自己读。“常规”档没单独设过安静时间时，也按这个数">
+        <input class="input set-num" type="number" inputmode="numeric" min="1" max="240" aria-label="事项跟进等整理多久（分钟）" :value="config.ingest.chatWaitMinutes" @change="saveIngest('chatWaitMinutes', $event, 240)" />
       </SetRow>
     </SetCard>
     <ReadingTiers v-if="kindOn('chats') && config?.ingest?.tiers" /></template>

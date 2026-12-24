@@ -22,7 +22,8 @@ import { logRejection } from "../../memory/quality.ts";
 import { provenance } from "../../memory/tools/validation.ts";
 import { wikiRoles } from "../module.ts";
 import { beneficiaryFor } from "../../../kernel/identity/run-subjects.ts";
-import { executionSchema, validateExecution } from "../../../kernel/agent/execution.ts";
+import { executionSchema } from "../../../kernel/agent/execution.ts";
+import { toolExecution } from "../../../kernel/tools/named-ai.ts";
 import { generateWiki } from "../generate.ts";
 import { checkOnUse } from "../upkeep.ts";
 import { sectionLengthIssue, sectionOf } from "../outline/planning.ts";
@@ -437,7 +438,7 @@ export function registerGenerateWikiTool() {
       const userId = beneficiaryFor(ctx);
       const space = wikiSpace(ctx, a.space), isNew = isNewWiki(ctx.app, space), sampling = needsSamples(ctx.app, space) && a.auto_write !== false;
       const r = generateWiki(ctx.app, {
-        spaceId: space, focus: a.focus, autoWrite: a.auto_write, sourceSpaces: a.source_spaces, ai: validateExecution(ctx.app, a.execution, userId, false, policyScope(ctx.app, "wiki-write")), pages: a.pages,
+        spaceId: space, focus: a.focus, autoWrite: a.auto_write, sourceSpaces: a.source_spaces, ai: toolExecution(ctx, a.execution, userId, policyScope(ctx.app, "wiki-write")), pages: a.pages,
         userId, parentId: ctx.runId, readable: ctx.spaces, writable: ctx.writable ?? ctx.spaces,
       });
       const writes = (r as { writeRuns?: string[] }).writeRuns;
