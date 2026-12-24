@@ -3,10 +3,11 @@ import { onMounted, ref, watch } from "vue";
 import { get, put } from "../../../api";
 import Skeleton from "../../../ui/Skeleton.vue";
 import { fmtTime, relTime, toast } from "../../../store";
-import type { QuietMessage } from "../../../../../src/loops/intake/quiet-marks";
 
 /** 某个入口最近 7 天判成“不用管”的消息；标上“这条该提醒我”就成了以后判断和复盘的反例，再点一次取消。 */
 const props = defineProps<{ entry: string; label: string }>();
+/** src/loops/intake/quiet-marks.ts `QuietMessage`. */
+type QuietMessage = { id: string; at: string; chat: string; sender: string; text: string; why: string; runId: string | null; source: { id: string; line: number | null } | null; marked: boolean };
 const STEP = 20;
 const messages = ref<QuietMessage[]>([]), more = ref(0), shown = ref(STEP), loading = ref(true), error = ref(""), saving = ref<string[]>([]);
 

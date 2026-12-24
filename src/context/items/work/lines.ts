@@ -17,7 +17,7 @@ import { setParent } from "../parent.ts";
 import { isShared, leadsLine, personOn, proposeFocus, setPart } from "../members/people.ts";
 import { clearTentative, isTentative, markTentative, tentativeAmong } from "../tentative.ts";
 import { judgePhase, saveWrapUp } from "../changes/lifecycle.ts";
-import { addItemEvent, getItem, isClosed, upsertItem, type LineNow } from "../store.ts";
+import { addItemEvent, getItem, isClosed, upsertItem, type Item, type LineNow } from "../store.ts";
 import { checkParent, descendantIds, rootOf } from "../tree.ts";
 
 /**
