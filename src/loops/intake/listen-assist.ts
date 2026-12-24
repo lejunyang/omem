@@ -8,7 +8,7 @@ import { CODE_STARTERS } from "../../agents/tool-help.ts";
 import { lineTimeline } from "../../context/items/changes/changes.ts";
 import { stepBrief } from "../../context/items/changes/change-step-store.ts";
 import { lineEndCases, md } from "../../context/items/changes/lifecycle.ts";
-import { declinedNext, nextOf } from "../../context/items/work/lines.ts";
+import { declinedNext, nextOf, noteQuiet } from "../../context/items/work/lines.ts";
 import { materialsBrief } from "../../context/items/work/materials.ts";
 import { getItem, isClosed, type Item } from "../../context/items/store.ts";
 import { openWaits, type Waiting } from "../../context/items/tracking/plan/store.ts";
@@ -104,7 +104,7 @@ function queue(app: App, c: ListenContext | null, item: Item, mode: "suggest" | 
       },
     });
     run(app.db, "insert into kv(key,value) values(?,?) on conflict(key) do update set value = excluded.value", key(item.id), now());
-    if (item.now?.quietSince) run(app.db, "update items set now = ? where id = ?", JSON.stringify({ ...item.now, quietSince: undefined }), item.id);
+    noteQuiet(app, item);
     return r;
   });
 }
@@ -149,7 +149,7 @@ export async function assistDue(app: App, at = Date.now()) {
     const changed = !look || look.failed || lineChanges(app, item, look, ["item", "flow", "metric"]).length > 0;
     // A quiet line is looked at only when something moved or a date on it came up.
     if (!changed && !dateCame(app, item, look.at, at)) {
-      if (item.now && !item.now.quietSince) run(app.db, "update items set now = ? where id = ?", JSON.stringify({ ...item.now, quietSince: look.at }), item.id);
+      if (!item.now?.quietSince) noteQuiet(app, item, look.at);
       continue;
     }
     const r = await queue(app, c, item, mode, changed ? "有新变化" : "截止时间近了");

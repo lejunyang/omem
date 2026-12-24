@@ -3,9 +3,9 @@ import { all, one, run, tx } from "../../core/db.ts";
 import { HttpError, json, now, truncate } from "../../core/util.ts";
 import { DECISION_SCENES } from "../../kernel/asks/decision-scenes.ts";
 import { addRemindExample, dropRemindExample, listRemindExamples } from "../../kernel/asks/notify-lessons.ts";
-import type { VerdictEntry } from "../../kernel/runs/handling.ts";
+import { quietRows, type QuietRow, type VerdictEntry } from "../../kernel/runs/handling.ts";
 import { requireIntake } from "./enabled.ts";
-import { defaultContext, getContext } from "./listen.ts";
+import { defaultContext, getContext, listContexts } from "./listen.ts";
 import { recordCase } from "./watch-trial.ts";
 
 /**
@@ -14,22 +14,18 @@ import { recordCase } from "./watch-trial.ts";
  */
 const DAYS = 7, LIMIT = 100, MARKED = "本人标了“这条该提醒我”";
 export type QuietMessage = { id: string; at: string; entry: VerdictEntry; chat: string; sender: string; text: string; why: string; runId: string | null; source: { id: string; line: number | null } | null; marked: boolean };
-type Row = { message_id: string; actor: VerdictEntry; rule: string; run_id: string | null; at: string; chat_id: string; chat_name: string | null; sender_name: string; content: string; create_ms: number; source_id: string | null; line: number | null };
 
-/** 这个人的、哪个入口都没提醒没答的消息；成员关注里的不算在本人的里面。一条消息只留最后一个入口的那行。 */
-function quietRows(app: App, userId: string, q: { since?: string; messageId?: string }) {
-  return all<Row>(app.db, `select h.message_id, h.actor, h.rule, h.run_id, h.at, m.chat_id, l.name chat_name, m.sender_name, m.content, m.create_ms, m.source_id, m.line
-    from handled_messages h join lark_messages m on m.message_id = h.message_id left join lark_cursors l on l.chat_id = m.chat_id left join listen_contexts c on c.id = h.rule
-    where h.verdict = 'quiet' and h.channel like 'handled:%' and (c.id is null or c.user_id = ?) and ${q.messageId ? "h.message_id = ?" : "h.at >= ?"}
-      and not exists (select 1 from handled_messages o where o.message_id = h.message_id and o.verdict in ('notify','answered','owner'))
-    order by h.at desc`, userId, q.messageId ?? q.since!);
+/** 这个人的：成员关注里的不算在本人的里面。 */
+function theirs(app: App, userId: string, q: Parameters<typeof quietRows>[1]) {
+  const others = new Set(listContexts(app).filter((c) => c.userId !== userId).map((c) => c.id));
+  return quietRows(app, q).filter((r) => !others.has(r.rule));
 }
 
 /** 最近 7 天某个入口判成“不用管”的消息，新的在前。 */
 export function quietMessages(app: App, userId: string, entry: VerdictEntry): { messages: QuietMessage[]; more: number } {
   requireIntake();
-  const seen = new Map<string, Row>();
-  for (const r of quietRows(app, userId, { since: new Date(Date.now() - DAYS * 86400_000).toISOString() })) if (r.actor === entry && !seen.has(r.message_id)) seen.set(r.message_id, r);
+  const seen = new Map<string, QuietRow>();
+  for (const r of theirs(app, userId, { since: new Date(Date.now() - DAYS * 86400_000).toISOString() })) if (r.actor === entry && !seen.has(r.message_id)) seen.set(r.message_id, r);
   const rows = [...seen.values()].slice(0, LIMIT), marked = new Set(listRemindExamples(app, userId).map((x) => x.id));
   const said = new Map(rows.length ? all<{ id: string; output: string | null }>(app.db, `select id, output from runs where id in (${rows.map(() => "?").join(",")})`, ...rows.map((r) => r.run_id ?? "")).map((r) => {
     const o = json<{ prefiltered?: string; stayQuiet?: string; triage?: { reason?: string }; summary?: string }>(r.output, {});
@@ -47,7 +43,7 @@ export function quietMessages(app: App, userId: string, entry: VerdictEntry): { 
 /** 本人标上或取消“这条该提醒我”。 */
 export function markRemind(app: App, userId: string, messageId: string, remind: boolean) {
   requireIntake();
-  const rows = quietRows(app, userId, { messageId }), m = rows[0];
+  const rows = theirs(app, userId, { messageId }), m = rows[0];
   if (!m) throw new HttpError(404, "没有这条判成“不用管”的消息");
   const at = now(), runs = [...new Set(rows.flatMap((r) => r.run_id ?? []))];
   tx(app.db, () => {
