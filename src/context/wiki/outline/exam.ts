@@ -59,22 +59,26 @@ function reviseTask(draft: Draft, missed: string[], headQuestion: string | null)
   ].filter(Boolean).join("\n\n");
 }
 
+/** 第一遍：拿计划里的问题考这次运行留下的草稿。不考这一页，或者没考成时是空的。 */
+export async function firstExam(ctx: RunContext, brief: PageBrief) {
+  const draft = draftOf(ctx.app, ctx.run.id)!, spaceId = ctx.run.spaceId!;
+  if (!examines(ctx, draft.slug, draft.kind)) return null;
+  // 不用这次交稿带的问法：那是照着自己写的内容出的。
+  const existed = pageExists(ctx.app, spaceId, brief.slug);
+  const before = existed ? readPage(ctx.app, spaceId, brief.slug).meta.asks ?? [] : [];
+  const questions = [...new Set([brief.question, ...brief.asks ?? [], ...before].map((q) => q.trim()))].filter(Boolean).slice(0, MAX_ASKS);
+  const whole = await ask(ctx, draft.title, draft.body, questions);
+  const head = whole && await ask(ctx, draft.title, draft.body.split(/^## /m)[0], questions.slice(0, 1));
+  return head && { asked: questions.length, missed: questions.filter((_, i) => !whole[i]), head: head[0], question: questions[0], existed };
+}
+
 /**
  * 考当前草稿，答不上的让写作者改一次再考那几题。`reply`：改过时写作者的回复。
  * 第一次问、改写、再问各是一个阶段，重启接着跑不重复。
  */
 export async function examPage<R extends { skipped: unknown }>(ctx: RunContext, brief: PageBrief, writer: (task: string, stage: string) => Promise<R>, stage: Stage): Promise<{ exam?: PageExam; reply?: R }> {
-  const draft = draftOf(ctx.app, ctx.run.id)!, spaceId = ctx.run.spaceId!;
-  const first = await stage("wiki/exam/ask", "Wiki 考页面", async () => {
-    if (!examines(ctx, draft.slug, draft.kind)) return null;
-    // 不用这次交稿带的问法：那是照着自己写的内容出的。
-    const existed = pageExists(ctx.app, spaceId, brief.slug);
-    const before = existed ? readPage(ctx.app, spaceId, brief.slug).meta.asks ?? [] : [];
-    const questions = [...new Set([brief.question, ...brief.asks ?? [], ...before].map((q) => q.trim()))].filter(Boolean).slice(0, MAX_ASKS);
-    const whole = await ask(ctx, draft.title, draft.body, questions);
-    const head = whole && await ask(ctx, draft.title, draft.body.split(/^## /m)[0], questions.slice(0, 1));
-    return head && { asked: questions.length, missed: questions.filter((_, i) => !whole[i]), head: head[0], question: questions[0], existed };
-  });
+  const draft = draftOf(ctx.app, ctx.run.id)!;
+  const first = await stage("wiki/exam/ask", "Wiki 考页面", () => firstExam(ctx, brief));
   if (!first) return {};
   const { asked, missed, head, question, existed } = first;
   ctx.event("status", { text: missed.length ? `考页面：${asked} 个问题，${missed.length} 个答不上` : `考页面：${asked} 个问题都答得上` });
