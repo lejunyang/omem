@@ -376,8 +376,8 @@ function stretchText(app: App, rows: OutcomeRow[], n: number, at: number): strin
     }
     // The owner's own replies to someone who came to them (有人找你) in this chat.
     for (const r of all<{ owner_reply: string; owner_reply_at: string }>(app.db,
-      "select owner_reply, owner_reply_at from reply_samples indexed by reply_samples_chat where chat_id = ? and created_at >= ? and created_at <= ? and owner_reply is not null and owner_reply_at > ? and owner_reply_at <= ? limit 5",
-      chat, new Date(start).toISOString(), new Date(end).toISOString(), first.at, new Date(end).toISOString()))
+      "select owner_reply, owner_reply_at from reply_samples indexed by reply_samples_chat where chat_id = ? and user_id = ? and created_at >= ? and created_at <= ? and owner_reply is not null and owner_reply_at > ? and owner_reply_at <= ? limit 5",
+      chat, hostAccount(app).userId, new Date(start).toISOString(), new Date(end).toISOString(), first.at, new Date(end).toISOString()))
       add(r.owner_reply_at, "本人自己回了有人找他的消息：", r.owner_reply, 300);
   }
   lines.sort((a, b) => a.at.localeCompare(b.at));

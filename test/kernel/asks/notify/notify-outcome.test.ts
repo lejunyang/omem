@@ -69,7 +69,7 @@ it("catches up a missed ordinary reaction through the shared lesson path, once",
   labelOutcomes(app);
   await handleNegativeNotification(app, "missed");
   expect(outcome("missed")).toBe("negative");
-  expect(listIgnoreRules(app)).toHaveLength(1);
+  expect(listIgnoreRules(app, "owner")).toHaveLength(1);
   expect(listNotifications(app, "owner").find((r) => r.id === "missed")?.ignoreRule?.rule).toBe(rule);
   expect(listNotifications(app, "owner").find((r) => r.id !== "missed")?.urgency).toBe("later");
   expect(labelOutcomes(app)).toBe(0);
@@ -170,12 +170,12 @@ it("large-table evidence lookups use indexes", () => {
 });
 
 it("mention triage receives this chat's reaction sentence only from five labelled notifications", async () => {
-  const channel: MentionChannel = { id: "test", label: "测试渠道", messages: () => [], spaceOf: () => "personal", ownerSeen: async () => false, takenElsewhere: () => false, ruleKey: (id) => id, talkAround: () => "", senderLine: (_app, m) => m.sender, handedLines: () => [], ownerConversation: () => null, readHint: "" };
+  const channel: MentionChannel = { id: "test", label: "测试渠道", messages: () => [], inChat: () => true, spaceOf: () => "personal", ownerSeen: async () => false, takenElsewhere: () => false, ruleKey: (id) => id, talkAround: () => "", senderLine: (_app, _user, m) => m.sender, handedLines: () => [], ownerConversation: () => null, readHint: "" };
   const source = upsertSource(app, { spaceId: "personal", kind: "chat", uri: "lark:oc_triage", title: "项目 A", text: "退款核对" });
   const input = { chatId: "oc_triage", chatName: "项目 A", chatKind: "group" as const, topicId: null, spaceId: "personal", messages: [{ id: "m", sender: "小王", senderId: null, atMs: Date.now(), text: "退款核对", topicId: null, quoted: null, sourceId: source.id, ref: `src:${source.id}#L1` }] };
   for (let i = 0; i < 4; i++) n(`triage${i}`, { sourceRefs: [`src:${source.id}#L1`] });
   labelOutcomes(app);
-  expect((await triageMaterial(app, channel, input))["本人对这个会话里以往提醒的反应"]).toBeUndefined();
+  expect((await triageMaterial(app, "owner", channel, input))["本人对这个会话里以往提醒的反应"]).toBeUndefined();
   n("triage4", { sourceRefs: [`src:${source.id}#L1`] }); labelOutcomes(app);
-  expect((await triageMaterial(app, channel, input))["本人对这个会话里以往提醒的反应"]).toContain("近 30 天发了 5 条");
+  expect((await triageMaterial(app, "owner", channel, input))["本人对这个会话里以往提醒的反应"]).toContain("近 30 天发了 5 条");
 });

@@ -23,6 +23,12 @@ export async function liveMessage(bot: string, chatId: string, id: string): Prom
   return r.data?.items?.find((m: Message) => m.message_id === id && m.chat_id === chatId && !m.deleted) ?? null;
 }
 
+/** Whether Feishu says the message was recalled, asked as the main bot. */
+export async function isRecalled(id: string) {
+  const r = await larkClientFor("main").im.message.get({ path: { message_id: id } });
+  return !!r?.data?.items?.find((m: Message) => m.message_id === id)?.deleted;
+}
+
 function sentByMain(app: App, message: Message) {
   const sender = message.sender;
   const id = larkConfig(app).appId;

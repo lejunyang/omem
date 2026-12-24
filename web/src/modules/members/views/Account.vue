@@ -6,6 +6,7 @@ import UiSelect from "../../../ui/UiSelect.vue";
 import ReceptionLink from "../components/ReceptionLink.vue";
 import MyMaterial from "../components/mine/MyMaterial.vue";
 import MyAssistant from "../components/MyAssistant.vue";
+import MyMentions from "../components/MyMentions.vue";
 import FlowConsents from "../../flows/components/FlowConsents.vue";
 import AssistantsSettings from "../../settings/components/AssistantsSettings.vue";
 import AgentAccounts from "../../agent/components/AgentAccounts.vue";
@@ -476,6 +477,8 @@ onMounted(() => Promise.all([load(), loadManaged(), loadConnections(), loadToken
       <MyCloudLevels />
 
       <MyAssistant />
+
+      <MyMentions />
 
       <FlowConsents v-if="moduleOn('flows')" />
 

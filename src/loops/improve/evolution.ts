@@ -190,7 +190,7 @@ function replyLevels(app: App, f: EvolutionFilter, since: string | undefined, id
 
 function notifyRules(app: App, f: EvolutionFilter, since: string | undefined, id?: string): EvolutionEntry[] {
   if (!id && (f.profile || f.skill)) return [];
-  return listIgnoreRules(app).filter((r) => (id ? r.id === id : !since || r.createdAt >= since)).map((r) => ({
+  return listIgnoreRules(app, hostAccount(app).userId).filter((r) => (id ? r.id === id : !since || r.createdAt >= since)).map((r) => ({
     id: `notify-rule:${r.id}`, at: r.createdAt, by: by("feedback", "你点的“忽略”"), object: { type: "notify-rule", label: "免提醒规则", name: oneline(r.rule, 30), link: null },
     effect: `这类通知不再推到飞书：${r.rule}`, reason: r.example ? `从这条通知学的：${oneline(r.example, 80)}` : null, state: "applied", actions: ["undo"], daysLeft: null, compare: null, runs: [], tally: null,
   }));
@@ -330,7 +330,7 @@ export async function actOnEvolution(app: App, id: string, action: "undo" | "ado
   else if (source === "lesson") {
     const l = one<{ space_id: string; text: string; pattern: string | null; paths: string | null }>(app.db, "select space_id, text, pattern, paths from repo_lessons where id = ?", raw)!;
     saveLesson(app, l.space_id, { id: raw, text: l.text, pattern: l.pattern, paths: l.paths, state: action === "adopt" ? "on" : "off" });
-  } else if (source === "notify-rule") deleteIgnoreRule(app, raw);
+  } else if (source === "notify-rule") deleteIgnoreRule(app, hostAccount(app).userId, raw);
   return { ok: true };
 }
 

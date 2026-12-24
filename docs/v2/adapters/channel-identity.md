@@ -13,6 +13,7 @@
 - 有人 @ 本人或私聊本人后处理完的回复（“有人找你”，流程在 `src/loops/mentions/`，飞书的回复设置是 `mentions.reply.lark`，实现在 `src/loops/mentions/mention-reply.ts`）——群里只用本人身份把 omem 的机器人拉进群、由机器人回复，私聊按设置建本人、对方和机器人的群（同一个函数，只建一次）或在那个私聊里发一条带署名的回复
 - 默认关闭，“草稿”档由本人在卡片上或 omem 网页上点发送（网页上答的是同一条提问，仍是本人亲自发），“自动”档是本人在 设置 → 代你回复 → 有人找你 里给的持续授权（只在分诊也认为不用本人拍板时生效；同一类会话的草稿连续照发到设定次数后宿主会问一次要不要改成自动，本人在这条询问上点了才改，自动回复的提醒被本人回了负面表情时这一类立刻退回草稿，`src/loops/mentions/reply-ladder.ts`），目标固定为触发的会话和那个人，每次写 `audit_events` 并在提醒里告诉本人回了什么
 - Agent 只有交结果的 `reply_to_asker`，没有任意以本人身份发消息的工具
+- 成员自己的“有人找你”不走这几条：只由机器人以自己的身份在它已经在的群里回，不拉机器人、不建群、不发私聊，成员选“自动”也一样（`src/adapters/channels/lark/messages/mention-reply.ts`；设置见 [mentions.md](../loops/mentions.md) 的“每个人自己的”）
 - 本人在和别人的私聊里打的指令（`lark.commands`，`src/adapters/channels/lark/bot/lark-commands.ts`）——`/ai` 在那个私聊里以本人身份发一条带署名的回复，`/ai拉群` 建一个本人、对方和机器人的群
 - 上面两处“以本人身份在私聊里发一条带署名的回复”（“有人找你”的 `p2pVia = signed` 和 `/ai`）可由本人在设置里改成经豆包发送（`mentions.reply.lark.signedVia` / `lark.commands.signedVia` 为 `doubao`，`src/adapters/channels/lark/messages/doubao-send.ts`，给 lark-cli 发不了私聊的企业用）：宿主把定稿的全文和对方是谁交给一个新建的豆包 OpenAPI 云端会话，只让它原样发到和这个人的私聊，用完删除会话（失败进会话清理），再用 lark-cli 只读那个私聊核对，只有核对上（或豆包说发了而私聊读不了，标“未核对”）才算发出，否则单独告诉本人
 - 草稿、自动的闸门和署名同 lark-cli 方式，每次写 `audit_events`（`lark.mention-reply` / `lark.command-reply`）

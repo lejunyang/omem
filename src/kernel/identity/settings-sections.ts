@@ -49,6 +49,8 @@ export const ownerControls: Record<string, string[]> = {
     "GET /api/lark/doubao-send",
     "POST /api/lark/doubao-send/test",
   ],
+  // Whether members may have 有人找你 for themselves and how much in a day (runs/mention-settings.ts); their own values are /api/mentions/mine.
+  "mentions.members": [],
   "browserBridge": [],
   "sessions.others": [],
   "security": [
@@ -223,7 +225,7 @@ export const ownerControls: Record<string, string[]> = {
   "rerank.model": [],
 };
 export const ownerSettings = Object.keys(ownerControls);
-const corePublicOwnerFields = ["workHours", "shares.expiryDays", "port", "agents.accountIsolation", "auth", "mentions.reply"];
+const corePublicOwnerFields = ["workHours", "shares.expiryDays", "port", "agents.accountIsolation", "auth", "mentions.reply", "mentions.members"];
 const publicOwnerFields = new Set<string>(corePublicOwnerFields);
 const splitRootsOf = (paths: string[]) => paths.filter(p => p.includes(".")).map(p => p.split(".")[0]);
 const coreSplitRoots = splitRootsOf([...Object.keys(coreSectionByPath), ...ownerSettings]);

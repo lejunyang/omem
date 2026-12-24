@@ -34,7 +34,7 @@ it("启动先清待发通知里的草稿、划定关闭区间，再恢复关注�
     if (!off) {
       expect(state.mentionCutoff(running)).toBeGreaterThanOrEqual(attemptedWhileOff);
       const channel = { id: "fixture", messages: () => [], spaceOf: () => "personal" } as unknown as MentionChannel;
-      expect(queueMentions(running, channel, { id: "fixture", name: "示例群", kind: "group" },
+      expect(queueMentions(running, "owner", channel, { id: "fixture", name: "示例群", kind: "group" },
         [{ id: "during-off", atMs: attemptedWhileOff, sender: "示例", topicId: null }])).toBeNull();
     }
   };

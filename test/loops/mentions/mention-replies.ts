@@ -97,7 +97,7 @@ export function registerReplyCases(fixture: MentionFixture) {
     const id = handling({ reply: "draft", ...chat });
     const m = getRun(app, id).input.mention as MentionInfo;
     const lark = mentionChannel("lark");
-    noteAsk(app, `ma_${id}`, lark, { chatId: m.chatId, chatName: m.chatName, chatKind: m.chatKind, topicId: null }, lark.messages(app, m.messageIds));
+    noteAsk(app, "owner", `ma_${id}`, lark, { chatId: m.chatId, chatName: m.chatName, chatKind: m.chatKind, topicId: null }, lark.messages(app, "owner", m.messageIds));
     noteHandling(app, `ma_${id}`, id, "问上线时间");
     noteDraft(app, id, text);
     const r = await draftMentionReply(app, id, m, text, { title: "小王问上线时间：周四可以", markdown: "查了排期，周四下午能上。" }, { chatId: "oc_owner" });
@@ -131,7 +131,7 @@ export function registerReplyCases(fixture: MentionFixture) {
     expect(sample(a.id)).toMatchObject({ decision: "dropped", reason: "wrong", note: "排期改到下周了" });
     expect(one(app.db, "select 1 from audit_events where action = 'lark.mention-reply.drop' and json_extract(detail, '$.note') = '排期改到下周了'")).toBeTruthy();
     // Read first by the next handling of this kind of chat.
-    expect(wrongDrafts(app, { channel: "lark", chatKind: "group" })).toContain("排期改到下周了");
+    expect(wrongDrafts(app, "owner", { channel: "lark", chatKind: "group" })).toContain("排期改到下周了");
     // 不发 with nothing picked: 不用回, and the card says how far that is from resting drafts.
     const b = await draftOnCard("周四可以。");
     const none = JSON.stringify(await click(b.r.messageId, { tag: "button", name: "drop", value: {}, form_value: { reply: "周四可以。", reason: "", why: "" } }));
@@ -178,12 +178,12 @@ export function registerReplyCases(fixture: MentionFixture) {
     }
     // The fifth in a row: drafts rest for group chats, said once on that card with a way back.
     expect(sent[sent.length - 1].content).toContain("还是继续拟");
-    expect(replyRest(app, "lark", "group")).toBeTruthy();
+    expect(replyRest(app, "owner", "lark", "group")).toBeTruthy();
     const undo = one<{ message_id: string }>(app.db, "select message_id from card_interactions where (select json_extract(context,'$.handler') from asks where id=json_extract(card_interactions.payload,'$.askId')) = 'mention-reply-rest' and status = 'open' and run_id = ?", last!.id)!;
     const back = JSON.stringify(await handleCardAction(app, { operator: { open_id: "ou_owner" }, context: { open_message_id: undo.message_id }, action: { tag: "button", value: { action: "keep-drafting" } } }));
     expect(back).toContain("照常拟回复");
     expect(back).not.toContain("keep-drafting");
-    expect(replyRest(app, "lark", "group")).toBeNull();
+    expect(replyRest(app, "owner", "lark", "group")).toBeNull();
     expect(one(app.db, "select 1 from audit_events where action = 'mention-reply.rest-end'")).toBeTruthy();
     app.config.mentions.reply.lark.group = "off";
     freshLadder();

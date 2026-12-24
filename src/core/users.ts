@@ -46,6 +46,8 @@ export interface UserSettings {
    */
   assist?: { push?: boolean; today?: boolean; quietStart?: number; quietEnd?: number; groupAsk?: boolean; joinGroups?: boolean };
   memberAi?: import("../kernel/agent/accounts/member-ai.ts").MemberAi;
+  /** 成员自己的“有人找你”（kernel/runs/mention-settings.ts）。没有的键跟默认；本人的在 `mentions` 设置里。 */
+  mentions?: Partial<import("../kernel/config/setting-levels.ts").MentionPrefs>;
 }
 export type User = {
   id: string;

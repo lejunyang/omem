@@ -38,7 +38,7 @@ it("五个真实入口沿用迁移之前的提示字节及各自预算", async (
     const m = { id: "om_question", sender: "甲", senderId: "ou_a", text: "联调联络单", atMs: Date.now(), topicId: null, quoted: null, sourceId: null, ref: null };
     const input = { chatId, chatName, chatKind: "group" as const, topicId: null, spaceId, messages: [m], messageIds: [m.id] };
     const channel = mentionChannel("lark");
-    const material = await triageMaterial(app, channel, input);
+    const material = await triageMaterial(app, "owner", channel, input);
     const from = createRun(app, { kind: "mention", userId: "owner", spaceId, title: "分诊" });
     const t = { action: "handle" as const, what: "联调", handler: "assistant", urgency: "normal" as const, canProgress: false, reason: "核对", by: "设置" as const };
     const handling = startHandling(app, channel, from, input, [m], t, null, material);

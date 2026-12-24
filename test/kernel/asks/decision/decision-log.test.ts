@@ -105,14 +105,14 @@ it("分诊采用改判动作，直接答复也受门槛约束；交给谁仍是�
   const app = setup();
   const askModel = vi.spyOn(general, "askModel").mockResolvedValue(null);
   fake("ignore", { ignore: 0.58, notify: 0.3, handle: 0.12 });
-  const t = await triage(app, { 材料: "虚构提问" }, { needProgress: false, ref: "mention-demo" });
+  const t = await triage(app, "owner", { 材料: "虚构提问" }, { needProgress: false, ref: "mention-demo" });
   expect(t.action).toBe("notify");
   expect(t.reason).toContain("把握 0.58，不到 0.6，按「简短提醒」处理");
   setDecisionFetchForTests(async () => Response.json({ answers: [
     { type: "choice", name: "triage", choice: "handle", probabilities: [{ value: "handle", probability: 0.9 }] },
     { type: "predicate", name: "progress", probability: 0.65 },
   ] }));
-  const handle = await triage(app, { 材料: "虚构提问" }, { needProgress: true, ref: "mention-demo" });
+  const handle = await triage(app, "owner", { 材料: "虚构提问" }, { needProgress: true, ref: "mention-demo" });
   expect(handle.action).toBe("handle"); expect(handle.canProgress).toBe(false);
   expect(handle.reason).toContain("不到 0.7，按「要本人定」处理");
   expect(askModel).not.toHaveBeenCalled();

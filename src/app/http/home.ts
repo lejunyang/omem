@@ -42,10 +42,10 @@ function scheduleAccess(app: App, userId: string) {
 }
 
 export function registerHomeRoutes(server: FastifyInstance, app: App) {
-  server.get("/api/notify-ignore-rules", async () => ({ rules: listIgnoreRules(app) }));
+  server.get("/api/notify-ignore-rules", async (req) => ({ rules: listIgnoreRules(app, who(req)) }));
   server.post("/api/notify-ignore-rules/delete", async (req) => {
     const id = (req.body as { id?: string } | null)?.id;
-    if (id) deleteIgnoreRule(app, id);
+    if (id) deleteIgnoreRule(app, who(req), id);
     return { ok: true };
   });
   server.get("/api/home", async req => {

@@ -1,10 +1,11 @@
 import type { App } from "../../core/app.ts";
 import { one, run } from "../../core/db.ts";
 import { moduleEnabled } from "../../kernel/modules/switch.ts";
+import { mentionSettings } from "../../kernel/runs/mention-settings.ts";
 
 const OFF_AT = "mentions-module:off";
 const ACCEPT_AFTER = "mentions-module:accept-after";
-export const mentionsEnabled = (app: App) => moduleEnabled("mentions") && app.config.mentions.enabled;
+export const mentionsEnabled = (app: App, userId: string) => moduleEnabled("mentions") && mentionSettings(app, userId).enabled;
 const cutoffs = new WeakMap<App, number>();
 export function mentionCutoff(app: App): number {
   const seen = cutoffs.get(app);

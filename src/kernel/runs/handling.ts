@@ -5,6 +5,7 @@ import type { Run } from "../agent/run/runs.ts";
 import { runBeneficiary } from "../identity/run-subjects.ts";
 import { rawModuleSection } from "../modules/config.ts";
 import { extensions, registeredExtensions } from "../modules/extension-points.ts";
+import { mentionSettings } from "./mention-settings.ts";
 
 /**
  * Who handled an event and who stepped aside for it (docs/v2/architecture.md “变化台账”). An event is a
@@ -205,8 +206,10 @@ const minute = 60_000;
 // Agent 排队按实例上限，运行按默认空闲超时 10 分钟。直接回答在交给会话时结案。
 const STAGE_MS = { direct: 0, rule: 8 * minute, situation: 7 * minute, watch: 5 * minute,
   mention: (4 + 8 + 5 + 3) * minute }; // 搜 @、规则、跟进、整理
-const mentionWindow = (app: App) => ({ waitMs: minute * (app.config.mentions.delayMinutes +
-  app.config.mentions.timeoutMinutes + app.config.notify.firstNudgeDelayMinutes) });
+function mentionWindow(app: App, userId: string) {
+  const { delayMinutes, timeoutMinutes } = mentionSettings(app, userId);
+  return { waitMs: minute * (delayMinutes + timeoutMinutes + app.config.notify.firstNudgeDelayMinutes) };
+}
 
 function leaseOf(app: App, entry: Entry, c: Candidate): Lease {
   const agent = entry === "mention" || entry === "direct" ? 0 : (app.config.agents.queueTimeoutMinutes + 10) * minute;
@@ -236,7 +239,7 @@ function changeLease(app: App, userId: string, messageId: string, change?: Chang
   }
   let finish = false;
   if (change === "mention") {
-    if (row && !("mention" in candidates)) candidates.mention = mentionWindow(app);
+    if (row && !("mention" in candidates)) candidates.mention = mentionWindow(app, userId);
   } else if ("offer" in change) {
     for (const entry of CLAIM_ORDER) {
       const offer = change.offer[entry];
@@ -294,7 +297,7 @@ export function claimMessage(app: App, userId: string, messageId: string, facts:
   if (facts.rule) offer.rule = facts.rule;
   if (facts.situation) offer.situation = facts.situation;
   if (facts.watchMs != null) offer.watch = { waitMs: facts.watchMs };
-  if (facts.mention) offer.mention = mentionWindow(app);
+  if (facts.mention) offer.mention = mentionWindow(app, userId);
   if (Object.keys(offer).length) return withinTx(app.db, () => changeLease(app, userId, messageId, { offer }));
 }
 

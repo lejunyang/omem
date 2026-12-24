@@ -20,7 +20,7 @@ const coding = ["uidesign_fix", "uidesign_proto_promote"];
 const errors: string[] = [];
 const message: MentionMessage = { id: "message-a", sender: "小王", senderId: "sender-a", atMs: Date.now(), text: "退款如何处理？", topicId: null, quoted: null, sourceId: null, ref: null };
 const channel: MentionChannel = {
-  id: "test-cold-start", label: "测试消息", messages: () => [message], spaceOf: () => "personal", ownerSeen: async () => false,
+  id: "test-cold-start", label: "测试消息", messages: () => [message], inChat: () => true, spaceOf: () => "personal", ownerSeen: async () => false,
   takenElsewhere: () => false, ruleKey: id => `test-cold-start:${id}`, talkAround: () => "", senderLine: () => "小王", handedLines: () => [], ownerConversation: () => null, readHint: "读取材料",
 };
 registerMentionChannel(channel);

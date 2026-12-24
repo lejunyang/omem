@@ -8,7 +8,7 @@ import { botRuleMessage } from "../bot/rule-events.ts";
 import type { Inbound } from "../bot/messages.ts";
 import type { ChatKind } from "../personal/chats.ts";
 import { mentionIds, messageText, type LarkMessage } from "./lark-messages.ts";
-import { mentionCandidate, queueMention } from "./lark-mentions.ts";
+import { mentionCandidate, queueMemberMention, queueMention } from "./lark-mentions.ts";
 import { larkOwnerOpenId, postedByOmem } from "./lark-send.ts";
 import { answeredDirectly, routeWatchedMessages, watchReplyWindow } from "./lark-watch.ts";
 
@@ -19,7 +19,7 @@ export const LARK_DISPATCH_ORDER = {
     ["situationQuestion", "await"], ["direct", "sync"], ["rules", "start"], ["watch", "await"],
   ],
   personal: [["watch", "await"], ["ruleEvents", "await"], ["rules", "start"], ["mention", "sync"]],
-  member: [["watch", "await"]],
+  member: [["watch", "await"], ["mention", "await"]],
   search: [["mention", "sync"]],
 } as const;
 
@@ -55,7 +55,8 @@ type Personal = Batch & {
   owner: string | undefined;
   ruleEvents: () => Promise<ChannelEvent[]>;
 };
-type Member = Batch & { route: "member" };
+// `kept`: the messages stored from this capture; `listened`: the group is in someone's 关注.
+type Member = Batch & { route: "member"; kind: "p2p" | "group"; kept: LarkMessage[]; listened: boolean };
 type Search = Batch & { route: "search"; owner: string };
 
 type Order = typeof LARK_DISPATCH_ORDER;
@@ -161,7 +162,8 @@ export function dispatchLarkMessages(app: App, d: Bot | Personal | Member | Sear
     senderId: m.sender?.id, text: messageText(m), topicId: m.thread_id, mentions: mentionIds(m),
   }));
   if (d.route === "member") return inOrder(LARK_DISPATCH_ORDER.member, {
-    watch: () => routeWatchedMessages(app, chatId, name, watched),
+    watch() { if (d.listened) return routeWatchedMessages(app, chatId, name, watched); },
+    mention: () => queueMemberMention(app, d.userId, { id: chatId, name, kind: d.kind }, d.kept, true),
   });
 
   let events: ChannelEvent[] | null;
