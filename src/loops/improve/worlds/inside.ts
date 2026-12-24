@@ -14,8 +14,11 @@ import { memoryReview } from "./jobs/memory-review.ts";
 import { memoryWrite } from "./jobs/memory-write.ts";
 import { taskText } from "./jobs/task-text.ts";
 import { wikiCheck } from "./jobs/wiki-check.ts";
+import { wikiDraft } from "./jobs/wiki-draft.ts";
+import { wikiExam } from "./jobs/wiki-exam.ts";
 import { wikiPlan } from "./jobs/wiki-plan.ts";
 import { wikiWrite } from "./jobs/wiki-write.ts";
+import { wikiZero } from "./jobs/wiki-zero.ts";
 import { collectProducts } from "./products.ts";
 
 /** What a job works with. */
@@ -24,6 +27,8 @@ export type World = {
   /** When the job began, on the world's clock: what has a later time came out of it. */
   since: string;
   signal: AbortSignal;
+  /** Aborted a little before `signal`: a long job goes by this one, and still hands in what it has and where it stopped. */
+  soon: AbortSignal;
   /** Waits for a run to end; one that did not go through is an error. */
   done(run: Pick<Run, "id">): Promise<Run>;
 };
@@ -31,16 +36,21 @@ export type World = {
 /** main.ts `boot`, handed in: child.ts alone reaches up to the assembled service. */
 type Boot = (home: string, opts: { port: number; host: string; quiet: boolean; background: boolean }) => Promise<{ app: App }>;
 
-const jobs = { "wiki-plan": wikiPlan, "wiki-write": wikiWrite, "wiki-check": wikiCheck, ingest, "task-text": taskText,
-  "memory-recall": memoryRecall, "memory-write": memoryWrite, "memory-review": memoryReview, "memory-answer": memoryAnswer };
+const jobs = {
+  "wiki-plan": wikiPlan, "wiki-write": wikiWrite, "wiki-check": wikiCheck, ingest, "task-text": taskText,
+  "wiki-zero": wikiZero, "wiki-draft": wikiDraft, "wiki-exam": wikiExam,
+  "memory-recall": memoryRecall, "memory-write": memoryWrite, "memory-review": memoryReview, "memory-answer": memoryAnswer,
+};
 export type JobName = keyof typeof jobs;
 export type JobParams<N extends JobName> = Parameters<(typeof jobs)[N]>[1];
 export type JobOutput<N extends JobName> = Awaited<ReturnType<(typeof jobs)[N]>>;
 
 /** How long runs that were stopped get to put down how they ended, and sessions kept for reuse to be deleted. */
 const SETTLE_MS = 15_000;
+/** How long before the limit a job that can stop half way is told to. */
+const HAND_IN_MS = 20_000;
 /** The kinds of run a job starts: their tool calls are recorded in full (evals/tape.ts), for the products. */
-const KINDS: RunKind[] = ["wiki-plan", "wiki-write", "quality-audit", "ingest", "archive", "memory-review", "eval-arm"];
+const KINDS: RunKind[] = ["wiki-plan", "wiki-write", "quality-audit", "ingest", "archive", "wiki-resolve", "wiki-organize", "memory-review", "eval-arm"];
 
 /**
  * The copy, before it is started: what the library was in the middle of when it was frozen is not this job's work.
@@ -79,11 +89,11 @@ export async function runJob(job: ChildJob, start: Boot) {
   if (own.length) console.log(`[omem] 启动时自己排了 ${own.length} 个运行，停掉：${own.map(r => r.kind).join("、")}`);
   await stopRuns(app, job.at);
 
-  const limit = AbortSignal.timeout(Math.max(1, Math.round(job.timeoutMs - (performance.now() - began))));
+  const left = Math.max(1, Math.round(job.timeoutMs - (performance.now() - began))), limit = AbortSignal.timeout(left);
   const over = new Promise<never>((_, fail) => limit.addEventListener("abort", () => fail(new Error(`超过 ${Math.round(job.timeoutMs / 1000)} 秒没有跑完`)), { once: true }));
   over.catch(() => {});
   const since = now(), had = one<{ n: number }>(app.db, "select coalesce(max(rowid), 0) n from runs")!.n;
-  const world: World = { app, since, signal: limit, async done({ id }) {
+  const world: World = { app, since, signal: limit, soon: AbortSignal.timeout(Math.round(Math.max(left / 2, left - HAND_IN_MS))), async done({ id }) {
     await waitForRun(app, id);
     const r = getRun(app, id);
     if (r.status !== "done") throw new Error(`「${r.title}」没有跑完：${r.error ?? r.status}`);

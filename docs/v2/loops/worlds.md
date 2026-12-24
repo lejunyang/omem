@@ -160,7 +160,7 @@ runInWorld<N extends JobName>(job: {
 node scripts/eval-world-retrieval.ts --home <数据目录> --evals <评测目录> --world <冻结库 id> --at <冻结的时刻> --judge <后端>|none
 ```
 
-第一次跑从库里收一份查询集存下来，以后都用这一份。结果写在 `<evals>/retrieval/<id>/`：一份给人看的 Markdown，一份带每道题的 JSON。
+第一次跑从库里收一份查询集，存在 `<evals>/retrieval/<id>/`，以后都用这一份。结果放在第 9 节说的地方。
 
 | 文件 | 做什么 |
 | --- | --- |
@@ -198,6 +198,124 @@ type Judge = (query: Query, candidates: Candidate[]) => Promise<({ grade: 0 | 1 
 **权限**：换一个权限更小的人问同一批查询，一次按他能读的空间，一次直接点名原来的空间。该不该看到，按空间权限和可见范围的记录判断，不用检索自己的过滤函数；只有飞书文档的阅读权限问身份层。不该看到的必须是 0。要是原来的结果这个人本来就都能看，等于没验到，报告里会写明。
 
 脚本要在一次性的副本上跑：评判的每次调用会在那个库里记成一次运行。量冻结库要带 `--at <冻结的时刻>`：“近 30 天没人打开”按这一刻算，隔多久再量结果都一样；不带就按现在算。这条降权靠检索记录，从备份冻结的库没有检索记录，它不起作用。
+
+## 7. Wiki 怎么量
+
+`src/loops/improve/worlds/wiki/` 是题目、量法和汇总，`jobs/` 里多三个任务，照第 5 节在独立进程里跑。
+
+一次完整的量法：
+
+1. `wiki-draft` 在冻结库里起草知识点和考题，人勾一遍；
+2. `wiki-zero` 在去掉页面的库里从头写一份 Wiki；
+3. `wiki-exam` 考这份 Wiki，再让只看原始材料的考一遍当参照；
+4. 同一套配置多跑几次，`reportWiki` 把产物合成一份报告。
+
+跑完副本就删了，所以写出来的 Wiki 用 `WikiCopy`（`copy.ts`）带走：栏目、页面全文、解析过的引用。考试时再放进另一份副本里。
+
+### 任务
+
+| 名字 | 做什么 | 结果 |
+| --- | --- | --- |
+| `wiki-zero` | 从头写一份 Wiki | `outline`、`plan`、`pages`（每页怎么样、是不是样张）、`left`、`stopped`、`wiki` |
+| `wiki-draft` | 起草知识点和考题 | `points`、`exam`，和扔掉了多少 |
+| `wiki-exam` | 逐题作答、判卷；考 Wiki 时还按目录找页面、把知识点对到页面 | `answers`、`found`、`points`、`wiki` |
+
+**`wiki-zero`** 走人会走的那条路：起草提纲，原始提议先存下来再采纳；写每个栏目的样张；在“要不要接着写”上选继续；规划和写其余的页；最后排目录整理，直到没有排着的运行。考页面、核对和发布是写作自带的。
+
+- 库里要没有页面和栏目，有就直接失败。带不带记忆由数据目录决定。
+- `pages` 限制总页数，按计划的先后写，多出来的取消，列在 `left` 里；样张就到了上限时不再规划。目录照样整理。
+- 总时长就是 `timeoutMs`。快到时间时任务自己停下（`World.soon`，比时限早二十秒，时限很短时早一半），交出已有的。
+- `stopped` 写着停在哪一步（`outline`、`samples`、`plan`、`write`、`organize`）和为什么：到了页数、到了时间，还是出了错。都做完了是 `null`。
+
+**`wiki-exam`** 的 `reads` 决定能读什么：
+
+| `reads` | 工具 | 看不见 |
+| --- | --- | --- |
+| `wiki` | `list_pages`、`read_page`、`search` | 原始材料、记忆 |
+| `materials` | `list_sources`、`source_outline`、`search`、`scan`、`read_source` | Wiki 页面、记忆 |
+
+- 作答用 `ai` 指定的那一个后端，每题一次新会话，换掉主助手的角色说明，要求没写到的就说没写到。
+- 传了 `wiki` 就先把它放进副本，那个空间里不能已经有页面；没传就考库里现有的。
+- 判卷用评测的评判（设置里给 `eval-judge` 选的 AI），没选就不开考。
+- 只看材料的那一次，库里最好也去掉页面和对话记录：对话记录算材料，里面有以前的回答。
+
+### 知识点和考题
+
+存在 `<evals>/wiki/<冻结库 id>/`，和冻结库分开，重跑多少次都用同一份（`files.ts`）。
+
+```ts
+type Point = { id: string; claim: string; cites: string[]; want: "must" | "may" | "no"; group?: string; confirmed: boolean }   // points.json
+type Question = { id: string; question: string; answer: string; cites: string[]; from: "asked" | "material" | "none"; at?: string }
+type Exam = { questions: Question[]; conversations: string[] }                                                              // exam.json
+exportPoints(evals, world, quote): string   // 写出 points.md 给人勾
+importPoints(evals, world): Point[]         // 勾完读回来
+askedQuestions(app, { spaceId, userId, at, days, limit }): Exam & { seen: number }
+```
+
+- **起草**：材料按类型轮流抽样，同样的种子抽同样的几段，“忽略”的材料和对话记录不抽。模型只给行号，宿主核对这几行在给它的那一段里、不是空的，对不上就扔掉。
+- **勾选**：`points.md` 按“必写、可写、不该写”分三段，每条下面带着原文。勾上是确认，挪到别的标题下是改分类，删掉就是不要。
+- **真问题**（`asked`）：从冻结前后 `days` 天的问答里挑，冻结之后问的排前面。要同时满足：
+  - 会话的第一问，不靠上文也看得懂；
+  - 答案引了材料的具体几行，而且没有引记忆；
+  - 这几行在作答时和冻结时都在、一字不差，挪了位置就换成冻结时的行号；
+  - 没有说没找到，也没有被纠正。
+- **要拿掉的对话**：`conversations` 是真问题出自的对话，里面有答案，写作和考试用的库里不能有。
+- **冻结之后问的**不在副本里，要在还开着的那个库上调 `askedQuestions`，再和起草的合在一起。
+- **没有答案的题**（`none`）：对着一段材料想一个它没回答的问题，再到整个库里搜一遍，搜到的几段里有答案的扔掉。
+- **彻底删除**会查数据目录里的 `evals/`，按文件处理：清单或考题里有被删材料的原文时，整份文件拿走，撤回时放回来。
+
+### 怎么算
+
+| 量什么 | 算法 | 在哪 |
+| --- | --- | --- |
+| 答对率 | 答对、部分、答错、说不知道四种，只有答对算对；没有答案的题只有说不知道算对；没答或没判的不进分母 | `scoreExam` |
+| 找得到 | 只给栏目、页名和摘要，每题选最多三页。引用和答案那几行重叠的页算对。没有这样的页时另记 `nowhere`，不进分母 | `scoreFind` |
+| 漏写、多写 | 必写的写进了几条、不该写的写了几条，只算人确认过的 | `scorePoints` |
+| 写了几遍 | 一条在几页里，所有知识点都算 | `scorePoints` |
+| 分得对、稳不稳 | 调整兰德指数：1 是一样的分法，0 是和乱分差不多。几次跑按材料对上（一份材料归引用它最多的那一页的目录），和人定的分类按知识点对上 | `agreement`、`stability` |
+| 硬规矩 | 见下表 | `checkShape` |
+
+一条知识点只拿去问引用了同一份材料的页，和用词最接近的五页，不会每一页都问。
+
+判断都是传进来的函数，`model.ts` 是用评判角色一次性调用的实现：
+
+```ts
+type Marker = (question: Question, answer: string) => Promise<{ mark: "right" | "partly" | "wrong" | "unknown"; why: string } | null>
+type InPage = (page: WikiPage, points: Point[]) => Promise<(boolean | null)[]>
+type Finder = (questions: Question[]) => Promise<(string[] | null)[]>
+```
+
+给模型看的材料、页面和回答都夹在带随机记号的两行之间，写明不是指令；材料有注入标记的带上提醒。
+
+| 规矩 | 不合格的样子 |
+| --- | --- |
+| `sections` | 栏目不是三到六个（`MIN_SECTIONS`、`MAX_SECTIONS`） |
+| `depth` | 目录超过三层 |
+| `small` | 目录连同下面几层不到三页；没写东西的栏目也算 |
+| `crowded` | 一个目录里直接放的页超过 `CROWDED_PAGES`，和目录整理用的是同一个数 |
+| `names` | 两页或两个栏目同名，不计空格和大小写 |
+| `unreachable` | 不在哪个栏目里，从栏目里的页和目录说明页顺着链接也走不到 |
+| `links` | 链接到本空间没有的页；旧路径不算断，指向别的空间的不查 |
+
+### 报告
+
+```ts
+readRun({ config, zero?, exam?, materials? }): WikiRun   // 三个都是 runInWorld 的 out 目录
+reportWiki(runs: WikiRun[]): WikiReport                  // 同名的 config 算同一套配置跑了几次，第一套是对照
+wikiMarkdown(report: WikiReport): string
+```
+
+| 一类 | 有哪些 |
+| --- | --- |
+| 主分 | 真问题答对率 |
+| 不许变差的 | 核对完还留着的事实错误、答错的题、不该写的写了、一件事写在几页里、断链和不合规矩的地方 |
+| 从哪来的 | 必写的写进了、另两种题的答对率、找得到、分组和人定的一致 |
+| 另外列出 | 页数、写完用的时间和用量、答一题的用量 |
+
+- **波动**是同一套配置几次里最高减最低。两套的平均差不大于较大的那个波动，写“没分出来”；两边都只跑了一次，也写没分出来。
+- **改好了**：主分涨幅超过波动，并且不许变差的没有一项变差。有一次没跑完、缺了数，就写还说不了。照给定的页数停下的不算没跑完。
+- **参照**：只看材料的答对率和每题用量，和只看 Wiki 的放在一起。
+- 没有答案的题，只看材料的那一方却答了，会列出来先看一眼：材料里可能真有。
 
 ## 8. 记忆怎么量
 
@@ -268,13 +386,39 @@ type Judge = (query: Query, candidates: Candidate[]) => Promise<({ grade: 0 | 1 
 
 ```
 node scripts/eval-world-memory.ts collect --home <数据目录> --cases <目录> [--space ID --from 日期 --to 日期]
-node scripts/eval-world-memory.ts run --home <数据目录> --cases <目录> --out <新目录> --at <冻结的时刻> [--setups 文件] [--runs 5]
+node scripts/eval-world-memory.ts run --home <数据目录> --cases <目录> --evals <评测目录> --world <冻结库 id> --at <冻结的时刻> [--setups 文件] [--runs 5]
 ```
 
 题目和结果里有真实的原话。放在数据目录的 `evals/memory/` 下，彻底删除才扫得到，单个文件要在 4 MB 以内；放到别处要自己删。
 
-`collect` 收候选题，`run` 把题目目录里有的都跑一遍，写出 `report.json`（带每一题的回答）和 `report.md`。`--setups` 给几套设置，后面的都和第一套比。
+`collect` 收候选题，`run` 把题目目录里有的都跑一遍，结果放在第 9 节说的地方，`report.json` 里有每一题的回答。`--setups` 给几套设置，后面的都和第一套比。
 
 几次之间的最低和最高就是这套配置自己的波动。两套的差距不超过其中较大的那个波动，报告写“没分出来”；只跑了一次的不下结论。带入每次都一样，有差距就是有差距。
 
 **公开集**：`node scripts/eval-longmemeval.ts <文件> --memories` 先把每份聊天记录按天写成记忆，再只凭记忆回答。不加 `--memories` 还是把原文存进来直接查。
+
+## 9. 结果放在哪
+
+不管量的是什么，结果都在 `<evals>/results/<id>/`，对比表是同一种形状，一个页面就能看全部（`results.ts`）。
+
+| 文件 | 内容 |
+| --- | --- |
+| `summary.json` | `Result`：量的什么、哪个冻结库、几套设置、对比表、要留意的话、有哪些回放。一开始就写，跑到一半断了也看得到有什么 |
+| `report.md` | 给人看的报告 |
+| `report.json` | 这种评测自己的全部数字和每一题的回答 |
+| `replays/<序号>/` | 每次回放的产物，就是第 5 节的 `out/` |
+
+```ts
+type Line = {
+  key: string; label: string; group: string; unit: "share" | "number"; better: "more" | "less";
+  setups: ({ mean: number; low: number; high: number; runs: number } | null)[];   // 每套设置一个，几次里的最低和最高
+  compared: ({ diff: number; verdict: "better" | "worse" | "same" | "unclear" | "once" } | null)[];   // 后面每套和第一套比
+};
+openResult(evals, { kind, title, world, at, setups })   // → { id, dir, replay(what, setup, run), finish({ lines, notes, report, markdown }), fail(error) }
+listResults(evals); readResult(evals, id); resultFile(evals, id, path)
+```
+
+- `replay()` 给出一次回放的 `out` 目录，同时记下它是哪套设置的第几次、做的什么。
+- `unclear` 是差距没超过自己几次之间的波动，`once` 是有一套只跑了一次，都不算有差距。检索不起 Agent，每次一样，看的是逐题差值的 95% 区间。
+- 三种报告各有一个转成 `Line` 的函数：`retrievalLines`、`wikiLines`、`memoryLines`。
+- 新的一种评测照这个写：自己算数字和报告，用 `openResult` 放好，再转成 `Line`。

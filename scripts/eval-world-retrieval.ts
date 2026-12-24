@@ -15,7 +15,7 @@
  * --at        when to ask: the moment the library was frozen, so that the same library ranks the same however long after
  *             it is measured (a page nobody opened for 30 days ranks lower). Default: now.
  *
- * Writes <evals>/retrieval/<world>/<time>.md and .json, named by the real time.
+ * What it comes to goes to <evals>/results/ (worlds/results.ts); queries and judgements stay in <evals>/retrieval/<world>/.
  */
 process.removeAllListeners("warning");
 const { existsSync, mkdirSync, readFileSync, writeFileSync } = await import("node:fs");
@@ -34,7 +34,8 @@ const { closeReadProcess } = await import("../src/context/search/read-process.ts
 const { judgmentsFile, openJudgments } = await import("../src/loops/improve/worlds/retrieval/judgments.ts");
 const { modelJudge } = await import("../src/loops/improve/worlds/retrieval/judge.ts");
 const { collectQueries, makeQuery } = await import("../src/loops/improve/worlds/retrieval/queries.ts");
-const { measure, renderReport } = await import("../src/loops/improve/worlds/retrieval/report.ts");
+const { measure, renderReport, retrievalLines } = await import("../src/loops/improve/worlds/retrieval/report.ts");
+const { openResult } = await import("../src/loops/improve/worlds/results.ts");
 const { CONFIGS } = await import("../src/loops/improve/worlds/retrieval/run.ts");
 type Query = import("../src/loops/improve/worlds/retrieval/queries.ts").Query;
 type RetrievalConfig = import("../src/loops/improve/worlds/retrieval/run.ts").RetrievalConfig;
@@ -66,10 +67,8 @@ const report = { ...await measure(app, {
   world, queries, configs, judgments: openJudgments(judgmentsFile(o.evals, world)), reader: o.reader ?? "nobody", parallel: Number(o.parallel ?? 3),
   ...(backend ? { judge: modelJudge(app, backend, new AbortController().signal), by: [backend.id, backend.model].filter(Boolean).join(" ") } : {}),
 }), at: started, ...(o.at && { asOf: o.at }) };
-const out = join(o.evals, "retrieval", world, started.slice(0, 19).replace(/[:T]/g, "-"));
-mkdirSync(dirname(out), { recursive: true });
-writeFileSync(`${out}.json`, JSON.stringify(report, null, 1));
-writeFileSync(`${out}.md`, renderReport(report));
-console.log(`${out}.md`);
+const result = openResult(o.evals, { kind: "retrieval", title: "检索", world, at: o.at ?? started, setups: configs.map((c) => c.label) });
+result.finish({ lines: retrievalLines(report), notes: report.warnings, report, markdown: renderReport(report) });
+console.log(join(result.dir, "report.md"));
 closeReadProcess(app);
 app.db.close();

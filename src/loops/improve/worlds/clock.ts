@@ -15,3 +15,6 @@ export function shiftClock(at: string) {
   Real.prototype.constructor = shifted;
   globalThis.Date = shifted;
 }
+
+/** The time it really is, whatever the clock was set to: for what is kept outside the library. */
+export const realNow = () => new Date(performance.timeOrigin + performance.now()).toISOString();

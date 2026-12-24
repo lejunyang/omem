@@ -7,7 +7,7 @@ import { callPreview, callList } from "../../../kernel/agent/run/run-calls.ts";
 import { promptOfEvent } from "../../../kernel/agent/prompt/prompt-log.ts";
 import { loadRole } from "../../../kernel/agent/run/runner.ts";
 import type { TokenCounts } from "../../../kernel/agent/types.ts";
-import { pageExists, pageFile, serializePage } from "../../../context/wiki/pages/storage.ts";
+import { pageFile, resolveSlug, serializePage } from "../../../context/wiki/pages/storage.ts";
 import { touched, usageOf, type Step } from "./timeline.ts";
 
 type RunRow = { id: string; kind: string; title: string; roles: string | null };
@@ -75,8 +75,11 @@ export function collectProducts(app: App, { since, after = 0 }: { since: string;
   // Two things in one millisecond stay in the order they were put down in.
   data("timeline.json", steps.sort((a, b) => (a.at < b.at ? -1 : a.at > b.at ? 1 : 0)));
   data("usage.json", { runs: runs.length, ms: runs.reduce((sum, r) => sum + (r.ms ?? 0), 0), roles: usageOf(steps.filter(s => s.type === "task")) });
-  for (const p of all<{ space_id: string; slug: string }>(app.db, "select distinct space_id, slug from page_writes where at >= ? and actor = 'agent'", since))
-    if (pageExists(app, p.space_id, p.slug)) save(`pages/${p.space_id}/${p.slug}.md`, readFileSync(pageFile(app, p.space_id, p.slug), "utf8"));
+  for (const p of all<{ space_id: string; slug: string }>(app.db, "select distinct space_id, slug from page_writes where at >= ? and actor = 'agent'", since)) {
+    // Where the folders were put in order afterwards, it is under its new path.
+    const slug = resolveSlug(app, p.space_id, p.slug);
+    if (slug) save(`pages/${p.space_id}/${slug}.md`, readFileSync(pageFile(app, p.space_id, slug), "utf8"));
+  }
   data("memories.json", all(app.db, `select id, space_id, kind, subject, content, status, valid_from, valid_to, supersedes, superseded_by, source_refs, tags, folder, created_by, created_at, updated_at, run_id
     from memories where created_at >= ? or updated_at >= ? order by created_at, id`, since, since));
   data("nominations.json", all(app.db, "select * from distill_nominations where created_at >= ? order by created_at, id", since));

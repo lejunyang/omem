@@ -5,6 +5,7 @@ import { checkAccess, type AccessCheck } from "./access.ts";
 import { judgePool, RELEVANT, type Judge, type Judgments } from "./judgments.ts";
 import { layers, LOSSES, type Layers, type Loss } from "./layers.ts";
 import { compare, median, scoreList, summarize, type Comparison, type Difference, type Score, type Summary } from "./metrics.ts";
+import type { Line } from "../results.ts";
 import { KINDS, passageText, type Kind } from "./passages.ts";
 import { GROUPS, type Query, type QueryGroup } from "./queries.ts";
 import { runConfig, type ConfigRun, type RetrievalConfig } from "./run.ts";
@@ -71,6 +72,20 @@ function warnings(app: App, figures: ConfigFigures[], configs: RetrievalConfig[]
   }
   for (const f of figures) if (f.late.length) out.push(`“${f.label}”有 ${f.late.length} 题重跑一次后还是缺了一路（${[...new Set(f.late.flatMap((l) => l.parts))].join("、")}），这些题的顺序不可信。`);
   return out;
+}
+
+/** The figures as every evaluation has them (results.ts). Worked out by a program, so once will do; how sure a difference is comes from the queries. */
+export function retrievalLines(r: Report): Line[] {
+  const line = (key: string, label: string, group: string, unit: Line["unit"], better: Line["better"], of: (c: ConfigFigures) => number | null | undefined, differ: (c: Comparison) => Difference | null = () => null): Line => ({
+    key, label, group, unit, better, setups: r.configs.map((c) => { const x = of(c); return x === null || x === undefined ? null : { mean: x, low: x, high: x, runs: 1 }; }),
+    compared: r.compared.map((c) => { const d = differ(c); return d && d.n ? { diff: d.mean, verdict: d.told ? (d.mean > 0 ? "better" : "worse") : "unclear" } : null; }),
+  });
+  return [
+    line("ndcg10", "nDCG@10", "总分", "number", "more", (c) => c.all.ndcg10, (c) => c.ndcg10), line("recall20", "召回@20", "总分", "share", "more", (c) => c.all.recall20, (c) => c.recall20),
+    line("firstAt", "第一条有用的在第几（中位）", "总分", "number", "less", (c) => c.all.firstAt), line("ms", "用时（中位，毫秒）", "总分", "number", "less", (c) => c.medianMs),
+    ...(Object.keys(GROUPS) as QueryGroup[]).filter((g) => g !== "none").map((g) => line(`group.${g}`, `nDCG@10：${GROUPS[g]}`, "按查询分开", "number", "more", (c) => c.groups[g]?.ndcg10)),
+    ...(Object.keys(KINDS) as Kind[]).map((k) => line(`kind.${k}`, `nDCG@10：只看${KINDS[k]}`, "按结果分开", "number", "more", (c) => c.kinds[k].ndcg10)),
+  ].filter((l) => l.setups.some(Boolean));
 }
 
 const num = (x: number | null) => (x === null ? "—" : x.toFixed(3)), signed = (x: number) => `${x > 0 ? "+" : x < 0 ? "−" : ""}${Math.abs(x).toFixed(3)}`;

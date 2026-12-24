@@ -29,6 +29,7 @@ import { passageText, type Found } from "../../../../src/loops/improve/worlds/re
 import { collectQueries, makeQuery, type Query } from "../../../../src/loops/improve/worlds/retrieval/queries.ts";
 import { measure, renderReport } from "../../../../src/loops/improve/worlds/retrieval/report.ts";
 import { askAs, CONFIGS, runConfig, type RetrievalConfig } from "../../../../src/loops/improve/worlds/retrieval/run.ts";
+import { listResults } from "../../../../src/loops/improve/worlds/results.ts";
 
 const apps: App[] = [], dirs: string[] = [];
 function library() { const app = testApp(); apps.push(app); return app; }
@@ -381,8 +382,8 @@ describe("the script", () => {
     expect(later.titles).toHaveLength(2);
     expect(then.titles).toEqual([...later.titles].reverse());
     expect(then.asOf).toBe("2026-03-15T00:00:00.000Z");
-    // Named by the real time: measuring the same moment again does not write over the last report.
+    // Kept by the real time, the newest first, whatever moment was measured.
     expect(Math.abs(Date.parse(then.at) - Date.now())).toBeLessThan(600_000);
-    expect(readdirSync(join(dir, "retrieval", "2026-03-15")).filter((f) => f.endsWith(".md"))[0]).toBe(`${then.at.slice(0, 19).replace(/[:T]/g, "-")}.md`);
+    expect(listResults(dir).map((r) => [r.kind, r.world, r.at])).toEqual(["2026-06-15", "2026-03-15"].map((day) => ["retrieval", day, `${day}T00:00:00.000Z`]));
   }, 120_000);
 });

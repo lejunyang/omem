@@ -1,3 +1,4 @@
+import type { Line as ResultLine, Verdict } from "../results.ts";
 import { ROUTES, type Brought, type RecallScore, type Route } from "./recall.ts";
 import type { ReviewScore } from "./spoil.ts";
 import { EXAM_KINDS, type ExamKind, type ExamScore } from "./timeline.ts";
@@ -94,6 +95,14 @@ export function summarize(at: string, setups: { name: string; runs: Measured[] }
   lines.sort((a, b) => order.indexOf(a.group) - order.indexOf(b.group));
   return { at, setups: setups.map(s => ({ name: s.name, runs: s.runs.length, ms: s.runs.reduce((n, r) => n + r.ms, 0) })), lines, notes };
 }
+
+const verdictOf = (l: Line, { diff, spread, told }: Compared): Verdict => spread === null ? "once" : told ? (diff > 0) === (l.better === "more") ? "better" : "worse" : diff ? "unclear" : "same";
+/** The figures as every evaluation has them (results.ts). */
+export const memoryLines = (r: Report): ResultLine[] => r.lines.map(l => ({
+  key: l.key, label: l.label, group: l.group, unit: l.unit, better: l.better,
+  setups: l.setups.map(s => s && { mean: s.mean, low: s.low, high: s.high, runs: s.runs }),
+  compared: l.compared.map(c => c && { diff: c.diff, verdict: verdictOf(l, c) }),
+}));
 
 const show = (unit: Figure["unit"], x: number) => unit === "share" ? `${Math.round(x * 1000) / 10}%` : String(Math.round(x * 100) / 100);
 const table = (head: string[], rows: string[][]) => [`| ${head.join(" | ")} |`, `| ${head.map(() => "---").join(" | ")} |`, ...rows.map(r => `| ${r.join(" | ")} |`)].join("\n");
