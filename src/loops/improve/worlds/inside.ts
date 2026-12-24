@@ -1,0 +1,104 @@
+import { writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { App } from "../../../core/app.ts";
+import { all, run } from "../../../core/db.ts";
+import { now } from "../../../core/util.ts";
+import { cancelRun, getRun, stopWorker, waitForRun, type Run, type RunKind } from "../../../kernel/agent/run/runs.ts";
+import { releaseBackgroundSessions } from "../../../kernel/agent/session/background-sessions.ts";
+import { TAPED_KINDS } from "../evals/tape.ts";
+import type { ChildJob, JobResult } from "./host.ts";
+import { ingest } from "./jobs/ingest.ts";
+import { taskText } from "./jobs/task-text.ts";
+import { wikiCheck } from "./jobs/wiki-check.ts";
+import { wikiPlan } from "./jobs/wiki-plan.ts";
+import { wikiWrite } from "./jobs/wiki-write.ts";
+import { collectProducts } from "./products.ts";
+
+/** What a job works with. */
+export type World = {
+  app: App;
+  /** When the job began, on the world's clock: what has a later time came out of it. */
+  since: string;
+  signal: AbortSignal;
+  /** Waits for a run to end; one that did not go through is an error. */
+  done(run: Pick<Run, "id">): Promise<Run>;
+};
+
+/** main.ts `boot`, handed in: child.ts alone reaches up to the assembled service. */
+type Boot = (home: string, opts: { port: number; host: string; quiet: boolean; background: boolean }) => Promise<{ app: App }>;
+
+const jobs = { "wiki-plan": wikiPlan, "wiki-write": wikiWrite, "wiki-check": wikiCheck, ingest, "task-text": taskText };
+export type JobName = keyof typeof jobs;
+export type JobParams<N extends JobName> = Parameters<(typeof jobs)[N]>[1];
+export type JobOutput<N extends JobName> = Awaited<ReturnType<(typeof jobs)[N]>>;
+
+/** How long runs that were stopped get to put down how they ended, and sessions kept for reuse to be deleted. */
+const SETTLE_MS = 15_000;
+/** The kinds of run a job starts: their tool calls are recorded in full (evals/tape.ts), for the products. */
+const KINDS: RunKind[] = ["wiki-plan", "wiki-write", "quality-audit", "ingest", "archive"];
+
+/**
+ * The copy, before it is started: what the library was in the middle of when it was frozen is not this job's work.
+ * Its queued and running runs would be taken up again, sessions it kept for deletion are somebody's real ones, its
+ * rules would answer to what the job does. Changed in the copy, so that starting it needs no case of its own.
+ */
+function settle(home: string) {
+  const app = App.open(home);
+  run(app.db, "update runs set status = 'cancelled', finished_at = ? where status in ('queued','running')", now());
+  run(app.db, "delete from session_cleanup");
+  run(app.db, "update rules set enabled = 0");
+  // Starting hands everything still waiting to be filed to a run of its own: put back once it is up.
+  const waiting = all<{ source_id: string }>(app.db, "select source_id from source_routes where pending = 1").map(r => r.source_id);
+  run(app.db, "update source_routes set pending = 0 where pending = 1");
+  app.db.close();
+  return (up: App) => run(up.db, "update source_routes set pending = 1 where source_id in (select value from json_each(?))", JSON.stringify(waiting));
+}
+
+const open = (app: App, since: string) => all<{ id: string; kind: string }>(app.db, "select id, kind from runs where created_at >= ? and status in ('queued','running')", since);
+
+const within = <T>(ms: number, work: Promise<T>) => Promise.race([work, new Promise<void>(ok => setTimeout(ok, ms).unref())]);
+
+async function stopRuns(app: App, since: string) {
+  const left = open(app, since);
+  for (const r of left) cancelRun(app, r.id);
+  await within(SETTLE_MS, Promise.all(left.map(r => waitForRun(app, r.id))));
+}
+
+export async function runJob(job: ChildJob, start: Boot) {
+  const began = performance.now(), restore = settle(job.home);
+  const { app } = await start(job.home, { port: 0, host: "127.0.0.1", quiet: true, background: false });
+  restore(app);
+  for (const kind of KINDS) TAPED_KINDS.add(kind);
+  // Nothing is meant to be going yet; what starting set off all the same is named in the log and stopped.
+  const own = open(app, job.at);
+  if (own.length) console.log(`[omem] 启动时自己排了 ${own.length} 个运行，停掉：${own.map(r => r.kind).join("、")}`);
+  await stopRuns(app, job.at);
+
+  const limit = AbortSignal.timeout(Math.max(1, Math.round(job.timeoutMs - (performance.now() - began))));
+  const over = new Promise<never>((_, fail) => limit.addEventListener("abort", () => fail(new Error(`超过 ${Math.round(job.timeoutMs / 1000)} 秒没有跑完`)), { once: true }));
+  over.catch(() => {});
+  const since = now();
+  const world: World = { app, since, signal: limit, async done({ id }) {
+    await waitForRun(app, id);
+    const r = getRun(app, id);
+    if (r.status !== "done") throw new Error(`「${r.title}」没有跑完：${r.error ?? r.status}`);
+    return r;
+  } };
+  const result: JobResult = { status: "done", ms: 0 };
+  try {
+    const work = jobs[job.name] as (w: World, params: unknown) => Promise<unknown>;
+    result.output = await Promise.race([work(world, job.params), over]);
+  } catch (e) {
+    result.status = limit.aborted ? "timeout" : "failed";
+    result.error = (e as Error).message;
+    console.error(e);
+  }
+  // Nothing new starts (a page that was not written would be tried again), what goes on is stopped and put down.
+  stopWorker();
+  await stopRuns(app, since);
+  collectProducts(app, since, join(job.out, "products"));
+  // Sessions kept open for the next run of a role are in this machine's own login: deleted there, not left behind.
+  await within(SETTLE_MS, releaseBackgroundSessions(app));
+  result.ms = Math.round(performance.now() - began);
+  writeFileSync(join(job.out, "result.json"), JSON.stringify(result, null, 2));
+}
