@@ -201,14 +201,30 @@ type Judge = (query: Query, candidates: Candidate[]) => Promise<({ grade: 0 | 1 
 
 ## 7. Wiki 怎么量
 
-`src/loops/improve/worlds/wiki/` 是题目、量法和汇总，`jobs/` 里多三个任务，照第 5 节在独立进程里跑。
+`src/loops/improve/worlds/wiki/` 是题目、量法和汇总，`jobs/` 里多六个任务，照第 5 节在独立进程里跑。分四种量法：
 
-一次完整的量法：
+| 量什么 | 函数 | 做法 |
+| --- | --- | --- |
+| 从头写 | `runZero` | 在去掉页面的库里写一份 Wiki，考它；只看原始材料的也考一遍当参照 |
+| 更新 | `runUpdates` | 在原来的库里改一份材料，按平时的流程走完，看旧说法还在不在、新说法写到哪了 |
+| 一点点长 | `runGrowth` | 从空库开始，按周放材料、按周更新，和一次写完的考同一份题 |
+| 有没有用 | `runWorth` | 同一份题，只给材料、加 Wiki、加记忆、都给、记忆带错，各答一遍 |
 
-1. `wiki-draft` 在冻结库里起草知识点和考题，人勾一遍；
-2. `wiki-zero` 在去掉页面的库里从头写一份 Wiki；
-3. `wiki-exam` 考这份 Wiki，再让只看原始材料的考一遍当参照；
-4. 同一套配置多跑几次，`reportWiki` 把产物合成一份报告。
+### 怎么跑
+
+题先出好、人看过一遍，之后跑多少次都用同一份。脚本自己从冻结库重建要用的数据目录，跑完删掉。
+
+```bash
+node scripts/eval-world-wiki.ts draft   --evals <评测目录> --world <冻结库 id>      # 起草知识点和考题
+node scripts/eval-world-wiki.ts points  --evals … --world …                        # 勾完 points.md 读回来
+node scripts/eval-world-wiki.ts changes --evals … --world … [--later <冻结库 id>]  # 出更新题
+node scripts/eval-world-wiki.ts zero | update | growth | worth --evals … --world … [--setups 文件] [--runs 3] --reader <后端>[:<模型>[:<思考强度>]]
+```
+
+- `--setups` 是一份 JSON：`[{ "name": "现在的设置", "config": {…} }, …]`，`config` 按 `config.json` 的写法，后面的都和第一套比。第一套里要给角色 `eval-judge` 选好 AI，考试和判卷都用它。
+- `--reader` 是答题的那一个，`zero`、`growth`、`worth` 要写，比较的几边都用它。
+- `--vectors <模型>` 把向量也算上（第 4 节），不写就只按字面搜。
+- 第一次重建一份冻结库要几分钟，之后用缓存。
 
 跑完副本就删了，所以写出来的 Wiki 用 `WikiCopy`（`copy.ts`）带走：栏目、页面全文、解析过的引用。考试时再放进另一份副本里。
 
@@ -218,11 +234,15 @@ type Judge = (query: Query, candidates: Candidate[]) => Promise<({ grade: 0 | 1 
 | --- | --- | --- |
 | `wiki-zero` | 从头写一份 Wiki | `outline`、`plan`、`pages`（每页怎么样、是不是样张）、`left`、`stopped`、`wiki` |
 | `wiki-draft` | 起草知识点和考题 | `points`、`exam`，和扔掉了多少 |
-| `wiki-exam` | 逐题作答、判卷；考 Wiki 时还按目录找页面、把知识点对到页面 | `answers`、`found`、`points`、`wiki` |
+| `wiki-exam` | 逐题作答、判卷；考 Wiki 时还按目录找页面、把知识点对到页面 | `answers`、`found`、`points`、`wiki`、`spoiled` |
+| `wiki-update` | 放进新的或改过的材料，按平时的流程更新 | `before`、`wiki`、`checked`（引用了它的页怎么样了）、`nominations`、`corrections`、`stopped` |
+| `wiki-changes` | 出更新题：编改动不用模型，真的改动由模型说清改了哪些说法 | `cases` |
+| `wiki-points` | 把几组说法对到各自那份 Wiki 的页面 | `sets` |
 
 **`wiki-zero`** 走人会走的那条路：起草提纲，原始提议先存下来再采纳；写每个栏目的样张；在“要不要接着写”上选继续；规划和写其余的页；最后排目录整理，直到没有排着的运行。考页面、核对和发布是写作自带的。
 
 - 库里要没有页面和栏目，有就直接失败。带不带记忆由数据目录决定。
+- 给了 `materials` 就先放进去整理一遍再写，用在从空库开始的时候。
 - `pages` 限制总页数，按计划的先后写，多出来的取消，列在 `left` 里；样张就到了上限时不再规划。目录照样整理。
 - 总时长就是 `timeoutMs`。快到时间时任务自己停下（`World.soon`，比时限早二十秒，时限很短时早一半），交出已有的。
 - `stopped` 写着停在哪一步（`outline`、`samples`、`plan`、`write`、`organize`）和为什么：到了页数、到了时间，还是出了错。都做完了是 `null`。
@@ -233,11 +253,23 @@ type Judge = (query: Query, candidates: Candidate[]) => Promise<({ grade: 0 | 1 
 | --- | --- | --- |
 | `wiki` | `list_pages`、`read_page`、`search` | 原始材料、记忆 |
 | `materials` | `list_sources`、`source_outline`、`search`、`scan`、`read_source` | Wiki 页面、记忆 |
+| `with-wiki` | 上面两行的都有 | 记忆 |
+| `with-memories` | 材料的那几个，加 `recall`、`list_memory_folders`；该自动带入的照常带 | Wiki 页面 |
+| `all` | 都有 | — |
 
 - 作答用 `ai` 指定的那一个后端，每题一次新会话，换掉主助手的角色说明，要求没写到的就说没写到。
 - 传了 `wiki` 就先把它放进副本，那个空间里不能已经有页面；没传就考库里现有的。
 - 判卷用评测的评判（设置里给 `eval-judge` 选的 AI），没选就不开考。
 - 只看材料的那一次，库里最好也去掉页面和对话记录：对话记录算材料，里面有以前的回答。
+- 带记忆时，真问题问完之后才记下的记忆不给看。
+- `wrong: { seed }` 把每题会自动带上的记忆改错一处再考，改了哪几条在 `spoiled` 里。
+
+**`wiki-update`** 用服务自己的几步，只省掉等待（改动安静半小时、没人打开的页不查、提名等两天凑一批、一天几次）：
+
+1. 材料按地址放进去，已有的就是改正文；聊天接在后面。再起一次整理。
+2. 引用了变化材料的页，每十页起一次巡检：`changed` 是改写了，`confirmed` 是看过确认不用改，`left` 是没有结论。聊天这类只会往后加的材料不触发这一步。
+3. 整理时提名的页面，排批、规划、写出来。冻结时就等着的提名和别的空间的不管。
+4. 写了 `organize` 再整理一次目录。
 
 ### 知识点和考题
 
@@ -264,6 +296,24 @@ askedQuestions(app, { spaceId, userId, at, days, limit }): Exam & { seen: number
 - **没有答案的题**（`none`）：对着一段材料想一个它没回答的问题，再到整个库里搜一遍，搜到的几段里有答案的扔掉。
 - **彻底删除**会查数据目录里的 `evals/`，按文件处理：清单或考题里有被删材料的原文时，整份文件拿走，撤回时放回来。
 
+### 更新题
+
+存在 `<evals>/wiki/<冻结库 id>/changes.json`，一题是一两份改过的材料和几条说法：
+
+```ts
+type Claim = { id: string; was: string | null; now: string | null; cites: string[] }   // 以前没说过，was 是空；不再说了，now 是空
+type UpdateCase = { id: string; what: "fact" | "gone" | "reworded" | "real"; materials: Material[]; claims: Claim[]; page?: string }
+```
+
+| `what` | 怎么来的 | 该怎么样 |
+| --- | --- | --- |
+| `fact` | 把页面引用的那句话里的数字、名字或“不能”换掉 | 旧说法没了，新说法写进原来那页 |
+| `gone` | 把那句话删掉 | 旧说法没了 |
+| `reworded` | 只换一个同义的词 | 页面不用重写 |
+| `real` | 同一个空间隔一阵再冻一份，两份之间真的变了的材料（`--later`） | 照模型说的几条看，先过一眼 |
+
+编改动时只挑页面里确实写着、材料里只说了一次的那句；同样的种子出同样的题。另一份材料里可能还是旧说法，所以出完题要看一遍，不合适的从文件里删掉。
+
 ### 怎么算
 
 | 量什么 | 算法 | 在哪 |
@@ -274,6 +324,19 @@ askedQuestions(app, { spaceId, userId, at, days, limit }): Exam & { seen: number
 | 写了几遍 | 一条在几页里，所有知识点都算 | `scorePoints` |
 | 分得对、稳不稳 | 调整兰德指数：1 是一样的分法，0 是和乱分差不多。几次跑按材料对上（一份材料归引用它最多的那一页的目录），和人定的分类按知识点对上 | `agreement`、`stability` |
 | 硬规矩 | 见下表 | `checkShape` |
+
+更新另有几个数（`scoreUpdate`、`updateFigures`），原来的页面里就没写的说法不算：
+
+| 一类 | 有哪些 |
+| --- | --- |
+| 主分 | 旧说法改干净了；新说法写进了该在的页（原来写着旧说法的那页） |
+| 不许变差的 | 指正过的错误又写回来了、顺手改了不相干的页、改过的页里不该动却动了的段落 |
+| 从哪来的 | 还有几页是旧说法、新说法写到了别处或没写、只换说法时没有重写、看过却没有结论 |
+| 另外列出 | 新建了几页、用的时间和 token |
+
+一点点长的考试和从头写的算法一样，另外按周列出页数、新建、改写、搬动留下的旧路径和不合规矩的地方。
+
+有没有用（`worthFigures`）看答对率、答错的、没答案的题有没有照实说，再和“只有材料”逐题比：多答对了几道、反而答错了几道。冻结之前问的真问题，之后写的页面里可能已经有答案，报告里会提醒这几列偏高。
 
 一条知识点只拿去问引用了同一份材料的页，和用词最接近的五页，不会每一页都问。
 
@@ -389,6 +452,8 @@ node scripts/eval-world-memory.ts collect --home <数据目录> --cases <目录>
 node scripts/eval-world-memory.ts run --home <数据目录> --cases <目录> --evals <评测目录> --world <冻结库 id> --at <冻结的时刻> [--setups 文件] [--runs 5]
 ```
 
+记忆有没有用、带错了会怎样，和 Wiki 放在一起量，见第 7 节的 `worth`。
+
 题目和结果里有真实的原话。放在数据目录的 `evals/memory/` 下，彻底删除才扫得到，单个文件要在 4 MB 以内；放到别处要自己删。
 
 `collect` 收候选题，`run` 把题目目录里有的都跑一遍，结果放在第 9 节说的地方，`report.json` 里有每一题的回答。`--setups` 给几套设置，后面的都和第一套比。
@@ -421,4 +486,12 @@ listResults(evals); readResult(evals, id); resultFile(evals, id, path)
 - `replay()` 给出一次回放的 `out` 目录，同时记下它是哪套设置的第几次、做的什么。
 - `unclear` 是差距没超过自己几次之间的波动，`once` 是有一套只跑了一次，都不算有差距。检索不起 Agent，每次一样，看的是逐题差值的 95% 区间。
 - 三种报告各有一个转成 `Line` 的函数：`retrievalLines`、`wikiLines`、`memoryLines`。
-- 新的一种评测照这个写：自己算数字和报告，用 `openResult` 放好，再转成 `Line`。
+- 新的一种评测照这个写：自己算数字和报告，用 `openResult` 放好，再转成 `Line`。每套设置各跑几次、几件同时跑、断了哪几次，用 `suite.ts` 的 `openSuite`。
+
+**在网页上看**：进化页 → 评测集 → 冻结库，只有本人看得到。列表按时间倒着排，点开有三栏：
+
+- **对比**：每套设置一列，数的下面是几次里最低到最高，后面的标着比第一套变好、变差还是没分出来。要留意的话放在最上面。
+- **完整报告**：就是 `report.md`。
+- **过程**：选两次回放左右对照，每一步是哪个角色、做了什么、读了哪些材料，任务原文和每一稿页面点开看。
+
+接口是 `GET /api/evals/results`、`/results/:id`、`/results/:id/file?path=` 和 `DELETE /api/evals/results/:id`，读的是数据目录下的 `evals/`。用 `--evals` 放到别处的结果这里看不到。

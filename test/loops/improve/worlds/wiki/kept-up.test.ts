@@ -26,6 +26,10 @@ describe("changes made up for a Wiki", () => {
     "发货.md": "# 发货\n\n如果仓库缺货，订单会在 48 小时后自动取消。\n补货后重新下单。",
     "签到.md": "# 签到\n\n连续签到 30 天送一张券。\n漏签不补。",
     "客服.md": "# 客服\n\n人工客服 9 点上班。\n其余时间留言。",
+    // 版本号、同一句里已有的名字、一整段网页、只有时间码的一行，改了都不像话。
+    "录音.md": "# 录音\n\n2'15''--3'03''\n没有别的。",
+    "版本.md": "# 版本\n\n网关跑在 Node 20 上，网关兼容 Koa 2.x 的插件，支持 `route.json` 和 `deploy.yml`。\n没有别的。",
+    "网页.md": `# 网页\n\n<ul><li>${"<b>结算</b>说明很长".repeat(40)}每月 5 号结算</li></ul>\n没有别的。`,
     // 两处写着同一句：改一处，材料自己就对不上了。
     "发票.md": "发票在 3 天内开出。\n\n再说一遍：发票在 3 天内开出。",
   };
@@ -35,6 +39,9 @@ describe("changes made up for a Wiki", () => {
   write("发货", `缺货的订单 48 小时后自动取消。[说明](src:${id["发货.md"]}#L3-L3)`);
   write("签到", `连续签到 30 天会送一张券。[说明](src:${id["签到.md"]}#L3-L3)`);
   write("客服", `人工客服早上 9 点上班。[说明](src:${id["客服.md"]}#L3-L3)`);
+  write("版本", `网关跑在 Node 20 上，兼容 Koa 2.x 的插件，支持 \`route.json\` 和 \`deploy.yml\`。[说明](src:${id["版本.md"]}#L3-L3)`);
+  write("录音", `录音 2'15''--3'03''。[说明](src:${id["录音.md"]}#L3-L3)`);
+  write("网页", `结算说明很长，每月 5 号结算。[说明](src:${id["网页.md"]}#L3-L3)`);
   write("发票", `发票 3 天内开出。[说明](src:${id["发票.md"]}#L1-L1)`);
   // 引用了那一行，页面里却没说到那个数。
   write("运费", `运费的事问客服。[说明](src:${id["退款.md"]}#L4-L4)`);
@@ -57,7 +64,7 @@ describe("changes made up for a Wiki", () => {
         else expect(m.text).toBe(texts[m.uri].replace(claims[0].was!, claims[0].now!));
       }
     }
-    expect([...seen].filter(s => /发票|运费/.test(s))).toEqual([]);
+    expect([...seen].filter(s => /发票|运费|版本|网页|录音/.test(s))).toEqual([]);
     expect(new Set([...seen].map(s => s.split(" ")[0]))).toEqual(new Set(["fact", "gone", "reworded"]));
   });
 

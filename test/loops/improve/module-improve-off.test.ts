@@ -35,6 +35,7 @@ const rules = {
   "GET /api/evals/cases/preview": owner, "GET /api/evals/cases/:id": owner, "GET /api/evals/cases/:id/frozen": owner,
   "PATCH /api/evals/cases/:id": owner, "DELETE /api/evals/cases/:id": owner, "GET /api/evals/runs": owner, "POST /api/evals/runs": owner,
   "GET /api/evals/runs/:id": owner, "GET /api/evals/runs/:id/compare": owner, "POST /api/evals/retrieval": owner,
+  "GET /api/evals/results": owner, "GET /api/evals/results/:id": owner, "GET /api/evals/results/:id/file": owner, "DELETE /api/evals/results/:id": owner,
 };
 const kinds = ["replay", "replay-arm", "replay-judge", "eval", "eval-arm", "eval-judge"];
 const own = ["replay-judge", "eval-judge", "replay", "replay-arm", "eval", "eval-arm", "improve.eval-collect"];
