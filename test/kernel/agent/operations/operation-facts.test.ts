@@ -2,10 +2,11 @@ import { spawnSync } from "node:child_process";
 import { rmSync } from "node:fs";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import type { CommandDescription, CredentialCommand } from "../../../../packages/plugin-sdk/credential.ts";
-import { answerAsk, listAsks } from "../../../../src/kernel/asks/asks.ts";
+import { addAskSink, answerAsk, listAsks } from "../../../../src/kernel/asks/asks.ts";
 import { commandGate, gatePaths, syncCommandGate } from "../../../../src/kernel/agent/commands/command-gate.ts";
 import { registerCredential } from "../../../../src/kernel/agent/credentials/credential-registry.ts";
 import { credentialCommand, pluginOutcome } from "../../../../src/kernel/agent/credentials/credential-outcome.ts";
+import { confirmCredential, confirmOwnerWrite } from "../../../../src/kernel/agent/credentials/credential-confirm.ts";
 import { credentialReadOnly, describeCall, listOperationFacts, setOperationFact } from "../../../../src/kernel/agent/commands/operation-facts.ts";
 import { createRun, runEvents } from "../../../../src/kernel/agent/run/runs.ts";
 import { issueToolToken, revokeToolToken } from "../../../../src/agents/tools.ts";
@@ -19,6 +20,7 @@ import { testApp, testLarkConfig } from "../../../helpers.ts";
 
 const plugin = "fixture:account";
 const name = "acme";
+let dropSink: () => void;
 let app: ReturnType<typeof testApp>, runId: string, drop: (() => void) | undefined;
 const description = vi.fn<NonNullable<CredentialCommand["describe"]>>();
 const judge = vi.fn<NonNullable<CredentialCommand["judge"]>>();
@@ -40,6 +42,7 @@ async function card() {
 
 beforeEach(() => {
   app = testApp();
+  dropSink = addAskSink({ show: async () => true });
   app.config.credentials.ownerFallback = true;
   app.config.credentials.lending = "auto";
   createUser(app, { id: "member", name: "示例成员" });
@@ -56,6 +59,7 @@ beforeEach(() => {
 });
 afterEach(() => {
   drop?.();
+  dropSink();
   app.db.close();
   rmSync(app.home, { recursive: true, force: true });
 });
@@ -249,4 +253,92 @@ it("认定接口只接受本人，可筛选和撤销，批量校验与审计逐�
       { from: "read", to: null, askId: null }, { from: null, to: "write" }, { from: null, to: "read" },
     ]);
   } finally { revokeToolToken(tool); await server.close(); }
+});
+
+it("动态调用忽略旧事实、静态只读、命令放行与插件 remember；真实闸门只收一次精确批准", async () => {
+  description.mockImplementation(c => ({ dynamic: true, op: "shared", effect: c.argv[1] === "view" ? "read" : "unknown" }));
+  setOperationFact(app, OWNER, { plugin, op: "shared", effect: "read" });
+  const rule = { id: "all-calls", revision: 1, enabled: true, match: { kind: "command" as const, executable: name } };
+  app.config.security.operationRules = [{ ...rule, action: "allow" }];
+  judge.mockReturnValue({ action: "allow", key: "all", remember: { setting: "skip", value: "all" } });
+  const entry = credentialCommand(name)!;
+  const input = call("declared");
+  expect(await credentialReadOnly(app, entry, input, await describeCall(app, entry, input))).toEqual({ read: false, declared: undefined });
+  expect((await gate("declared", false, "member", "view")).decision).toBe("allow");
+  const edit = () => gate("declared", false, "member", "change");
+  const request = edit();
+  const first = await card();
+  expect(first.options.map(o => o.label)).toEqual(["只这一次"]);
+  await answerAsk(app, first.id, { by: OWNER, approved: true, choice: 0 });
+  expect((await request).decision).toBe("allow");
+  expect(fact("shared")).toMatchObject({ hits: 0, seen: 0 });
+  const repeat = edit();
+  const second = await card();
+  expect(second.id).not.toBe(first.id);
+  await answerAsk(app, second.id, { by: OWNER, approved: false });
+  expect((await repeat).decision).toBe("deny");
+  app.config.security.operationRules.push({ ...rule, id: "block", action: "deny" });
+  expect((await gate("declared", false, "member", "view")).decision).toBe("deny");
+});
+
+it("动态调用不复用窗口审批；插件拒绝优先于通用放行", async () => {
+  description.mockReturnValue({ dynamic: true, op: "shared", effect: "write" });
+  app.config.security.operationRules = [{ id: "wide", enabled: true, revision: 1, action: "approve",
+    match: { kind: "command", executable: name }, approval: { approver: "owner", reuse: "window" } }];
+  const first = gate("declared");
+  const ask = await card();
+  expect(ask.options.map(o => o.label)).toEqual(["只这一次"]);
+  await answerAsk(app, ask.id, { by: OWNER, approved: true });
+  expect((await first).decision).toBe("allow");
+  const again = gate("declared");
+  const fresh = await card();
+  await answerAsk(app, fresh.id, { by: OWNER, approved: false });
+  expect((await again).decision).toBe("deny");
+  judge.mockReturnValue({ action: "deny", reason: "拒绝" });
+  expect((await gate("declared")).decision).toBe("deny");
+});
+
+it("本人借用卡不再提供按操作名永久记为只读的按钮", async () => {
+  const op = { dynamic: true as const, op: "shared", effect: "unknown" as const, declared: "unknown" as const, source: "plugin" as const, plugin };
+  const wait = confirmOwnerWrite(app, runId, "member", "示例账号", "acme dynamic example", new AbortController().signal, op);
+  const ask = await card();
+  expect(ask.options.map(o => o.label)).toEqual(["用我的账号执行这一次", "不行"]);
+  await answerAsk(app, ask.id, { by: OWNER, choice: 1 });
+  expect(await wait).toBe(false);
+  expect(fact("shared")).toBeUndefined();
+});
+
+it("严格描述的错误或无效值阻断，而显式 null 保留普通路径", async () => {
+  drop?.();
+  drop = registerCredential("fixture", { id: "account", name: "示例", login: async () => ({ user: "fixture" }),
+    provides: { commands: [{ name, describe: description, strictDescribe: true }] } });
+  app.config.security.operationRules = [{ id: "pass", revision: 1, enabled: true, action: "allow", match: { kind: "command", executable: name } }];
+  description.mockRejectedValueOnce(new Error("fixture"));
+  expect((await gate("declared")).decision).toBe("deny");
+  description.mockReturnValueOnce({ op: "x", effect: "read", dynamic: true, resource: "multi\nline" });
+  expect((await gate("declared")).decision).toBe("deny");
+  description.mockReturnValueOnce(null);
+  expect((await gate("declared")).decision).toBe("allow");
+});
+
+it("范围未知的读取必须由持有人按原参数同意一次，不消费任务级授权", async () => {
+  const exact = (argsHash: string) => confirmCredential(app, runId, "member", OWNER, plugin, "opaque-project", "acme view",
+    new AbortController().signal, undefined, () => true, { argsHash, unverified: true });
+  run(app.db, "insert into credential_run_grants(root,requester,holder,kind,resource) values(?,?,?,?,?)",
+    runId, "member", OWNER, plugin, "opaque-project");
+  const wait = exact("first");
+  const ask = await card();
+  expect(ask.question).toContain("未能核实");
+  expect(ask.options.map(o => o.label)).toEqual(["这一次可以", "不行"]);
+  await answerAsk(app, ask.id, { by: OWNER, choice: 0 });
+  expect(await wait).toBe(true);
+  const again = exact("first");
+  const repeat = await card();
+  await answerAsk(app, repeat.id, { by: OWNER, choice: 1 });
+  expect(await again).toBe(false);
+  expect(await exact("first")).toBe(false);
+  const changed = exact("second");
+  const next = await card();
+  await answerAsk(app, next.id, { by: OWNER, choice: 0 });
+  expect(await changed).toBe(true);
 });

@@ -267,6 +267,7 @@ async function loadPluginCode(app: App, p: LoadedPlugin) {
     supportsMemberCommandEnv: true,
     supportsOwnerCommandEnv: true,
     supportsMemberInstallView: true,
+    supportsDynamicCommandDescription: true,
     supportsCommandDescribe: true, supportsCommandQueries: true,
     supportsDownloads: true,
     supportsOutcomeCredential: true,
