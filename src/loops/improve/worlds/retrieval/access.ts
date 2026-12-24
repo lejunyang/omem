@@ -5,6 +5,7 @@ import type { Hit } from "../../../../context/search/search.ts";
 import { entryResolver } from "../../../../context/sources/shared/access.ts";
 import type { Capability } from "../../../../kernel/identity/capabilities.ts";
 import { can, isOwner } from "../../../../kernel/identity/permissions.ts";
+import { sourceVisible, sourceVisibleViaEntry } from "../../../../kernel/identity/visibility.ts";
 import type { Query } from "./queries.ts";
 import { askAs, spacesOf } from "./run.ts";
 
@@ -35,8 +36,9 @@ function barred(app: App, reader: string, t: Thing): string | null {
   if (isOwner(app, reader)) return null;
   const id = entry?.originalId ?? t.id;
   if (s.visibility === "restricted" && !can(app, reader, "space.manage", s.space_id) && !one(app.db, "select 1 from source_viewers where source_id = ? and user_id = ?", id, reader)) return "只对部分人开放";
-  const token = json<{ documentId?: string }>(s.meta, {}).documentId, feishu = token && (s.visibility === "lark-access" || json<{ larkAccess?: boolean }>(s.settings, {}).larkAccess);
-  if (feishu && !t.titleOnly && !one(app.db, "select 1 from source_access where source_id = ? and user_id = ? and allowed = 1", id, reader) && !one(app.db, "select 1 from lark_doc_public where token = ? and open = 1", token)) return "没核对过飞书权限就给了正文";
+  const feishu = json<{ documentId?: string }>(s.meta, {}).documentId && (s.visibility === "lark-access" || json<{ larkAccess?: boolean }>(s.settings, {}).larkAccess);
+  // What Feishu answered is the identity layer's to say; here only that no text came before an answer.
+  if (feishu && !t.titleOnly && (entry ? sourceVisibleViaEntry(app, reader, id, entry.entrySpaceId) : sourceVisible(app, reader, id)) !== true) return "没核对过飞书权限就给了正文";
   return null;
 }
 
