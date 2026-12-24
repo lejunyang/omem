@@ -6,7 +6,7 @@ import { callTool, issueToolToken, toolContextForToken } from "../../../src/agen
 import { one, run } from "../../../src/core/db.ts";
 import { OWNER, createUser } from "../../../src/core/users.ts";
 import { __testHandlers, cancelRun, createRun, getRun, listRuns, queueReason, ResumeRunAt, startWorker, stopWorker, waitForRun } from "../../../src/kernel/agent/run/runs.ts";
-import { createThread, threadMessages } from "../../../src/kernel/agent/session/threads.ts";
+import { addMessage, createThread, threadMessages } from "../../../src/kernel/agent/session/threads.ts";
 import { describeOutput, outputCondition, outputHolds, type OutputCondition } from "../../../src/kernel/runs/script-watch.ts";
 import { decideProposal, deleteProbe, getProbe, saveProbe } from "../../../src/loops/rules/probes/probes.ts";
 import { cancelWake, pendingWakes } from "../../../src/loops/supervise/wakes.ts";
@@ -176,7 +176,23 @@ describe("a wake that waits on a script", () => {
     expect((await tick(other)).summary).toContain("不在预查库里");
   }, 60_000);
 
+  it("honours skip_if_owner_replies, and says a script nobody saved in time was never run", async () => {
+    prints('{"errors":1}');
+    const r = await callTool(ctx, "wake", { note: "看一眼", skip_if_owner_replies: true, on_script: { script: "错误数", args: { file }, when: { field: "json.errors", op: "gte", value: "10" } } });
+    addMessage(app, thread.id, "user", "我自己看了", null, { userId: OWNER });
+    prints('{"errors":40}');
+    expect((await tick(idOf(r.text))).summary).toContain("本人之后已经说过话");
+    run(app.db, "insert into kv(key,value) values('rule-probe-proposed:新脚本', '1')");
+    const id = idOf((await set({ script: "新脚本" })).text);
+    run(app.db, "update runs set input = json_set(input, '$.onScript.until', ?) where id = ?", new Date(Date.now() - 1000).toISOString(), id);
+    expect((await tick(id)).summary).toContain("还没保存，一次都没查");
+  }, 60_000);
+
   it("starts its comparison again when the owner changes the code, and wakes when the script is deleted", async () => {
+    prints("a".repeat(30_000));
+    const long = idOf((await set({ when: { field: "changed", op: "is", value: true } })).text);
+    await quietTick(long);
+    cancelRun(app, long);
     prints("a");
     const id = idOf((await set({ when: { field: "changed", op: "is", value: true } })).text);
     await new Promise((r) => setTimeout(r, 5));

@@ -1,7 +1,7 @@
 import type { App } from "../../core/app.ts";
 import { HttpError, localStamp, now, truncate } from "../../core/util.ts";
 import { createRun, setRunOutput, type Run } from "../../kernel/agent/run/runs.ts";
-import { describeOutput, fenced, outputHolds, wakeScripts, type OutputCondition, type ScriptArgs, type ScriptRun } from "../../kernel/runs/script-watch.ts";
+import { comparesChange, describeOutput, fenced, outputHolds, wakeScripts, type OutputCondition, type ScriptArgs, type ScriptRun } from "../../kernel/runs/script-watch.ts";
 
 /**
  * A wake that waits on a script (docs/v2/loops/script-wake.md): a saved read-only script runs every few
@@ -15,7 +15,7 @@ type Seen = { at: string; ok: boolean; met?: boolean; text: string };
 export type ScriptState = {
   checks: number; hits: number; fails: number; since: string;
   version?: string;
-  /** The first output, what `changed` compares with. */
+  /** The first output, whole: what `changed` compares with. Kept only for a condition that asks. */
   baseline?: string;
   /** Not in the library yet: the owner has the card. */
   waiting?: boolean;
@@ -24,8 +24,7 @@ export type ScriptState = {
 
 const FAILS = 3;
 const RECENT = 12;
-/** What is kept of an output for `changed`, and given to the agent. */
-const BASELINE = 20_000;
+/** What the agent is given of an output. */
 const MATERIAL = 4000;
 export const EVERY_DEFAULT = "5m";
 export const UNTIL_DEFAULT = "4h";
@@ -53,7 +52,7 @@ function noted(s: ScriptState, w: OnScript, r: ScriptRun): ScriptState {
     ...s, waiting: false, checks: s.checks + 1,
     hits: met ? s.hits + 1 : 0,
     fails: met === undefined ? s.fails + 1 : 0,
-    baseline: s.baseline ?? (r.ok && met !== undefined ? r.output.slice(0, BASELINE) : undefined),
+    baseline: s.baseline ?? (met !== undefined && comparesChange(w.when) ? r.output : undefined),
     recent: [...s.recent, { at: now(), ok: met !== undefined, ...(met === undefined ? {} : { met }), text: truncate(text, 300) }].slice(-RECENT),
   };
 }
@@ -102,8 +101,9 @@ export async function checkScript(app: App, run: Run, w: OnScript, signal?: Abor
   const until = localStamp(w.until, app.config.timezone);
   const version = lib?.version(app, w.script) ?? null;
   if (!lib || !version) {
-    if (lib?.proposed(app, w.script) && !due) return { next: next(w) };
-    const why = due ? `脚本「${w.script}」到 ${until} 还没保存，一次都没查` : `脚本「${w.script}」不在预查库里（本人没有保存，或者删了）`;
+    const waiting = !s.checks && lib?.proposed(app, w.script);
+    if (waiting && !due) return { next: next(w) };
+    const why = waiting ? `脚本「${w.script}」到 ${until} 还没保存，一次都没查` : `脚本「${w.script}」不在预查库里（本人没有保存，或者删了）`;
     return { fire: why, material: "换个办法接着做：用 after 定时看，或者改了再提。" };
   }
   // The owner saved other code under the same name: what the old one printed is no baseline for it.
