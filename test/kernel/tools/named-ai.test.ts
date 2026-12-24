@@ -1,0 +1,112 @@
+import { afterEach, beforeEach, expect, it } from "vitest";
+import type { App } from "../../../src/core/app.ts";
+import { agentProfileSchema } from "../../../src/core/config.ts";
+import { callTool } from "../../../src/agents/tools.ts";
+import { policySchema } from "../../../src/kernel/agent/ai/ai-policy-schema.ts";
+import type { Execution } from "../../../src/kernel/agent/execution.ts";
+import { runRole } from "../../../src/kernel/agent/run/runner.ts";
+import { createRun, getRun, listRuns, runEvents } from "../../../src/kernel/agent/run/runs.ts";
+import { addMessage, createThread, findThread } from "../../../src/kernel/agent/session/threads.ts";
+import { saysAI } from "../../../src/kernel/tools/named-ai.ts";
+import { ruleAI } from "../../../src/loops/rules/actions.ts";
+import { getRule, saveRule } from "../../../src/loops/rules/store.ts";
+import { resolve } from "node:path";
+import { testApp } from "../../helpers.ts";
+
+let app: App, conversation: string;
+beforeEach(() => {
+  app = testApp();
+  app.baseUrl = "http://127.0.0.1:1";
+  for (const [id, model] of [["team", "flash"], ["mybot", "gpt-6.1-sol"], ["other", "gpt-6.1-sol"]]) app.config.agents.profiles.push(agentProfileSchema.parse({
+    id, name: id, transport: "acp", command: process.execPath, args: [resolve("test/fake-acp-agent.ts")], env: { FAKE_MODE: "thread" }, model }));
+  app.config.agents.policy = policySchema.parse({ classes: { agents: { use: ["ai:team"], order: "fixed", strict: true } } });
+  conversation = createThread(app, { userId: "owner", channel: "web", spaceId: "personal" }).id;
+});
+afterEach(() => app.db.close());
+
+const pick: Execution = { profile: "mybot", source: "user", reason: "本人要求" };
+/** 本人（或别人）说了几句，最后一句开始这一轮。 */
+const turn = (texts: string[], meta: Record<string, unknown> = {}) => {
+  const ids = texts.map(text => addMessage(app, conversation, "user", text, null, meta));
+  return createRun(app, { userId: "owner", kind: "ask", spaceId: "personal", title: texts.at(-1)!, input: { conversationId: conversation, messageIds: [ids.at(-1)!], userId: "owner" } });
+};
+const call = (runId: string, tool: string, args: Record<string, unknown>) =>
+  callTool({ userId: "owner", app, runId, spaceId: "personal", spaces: null, tools: null, actor: "agent" }, tool, args);
+const handed = (runId: string) => listRuns(app, { parentId: runId }).at(-1)?.input.execution as Execution | undefined;
+
+it("认得出后端、模型的说法，不把长单词里的一段当成点名", () => {
+  const says = (text: string, model?: string) => saysAI(app, text, { profile: "mybot", model });
+  expect(says("用mybot跑这个规则")).toBe(true);
+  expect(says("MyBot 吧")).toBe(true);
+  expect(says("看看 mybots 的日志")).toBe(false);
+  expect(says("换成 6.1 sol", "gpt-6.1-sol")).toBe(true);
+  expect(says("solution 写完了吗", "gpt-6.1-sol")).toBe(false);
+  expect(says("用 gpt 就行", "gpt-6.1-sol")).toBe(false);
+});
+
+it("本人在会话里点了名，交办越过名单照用，运行里写明越过了哪条；没点过的、助手自己选的不行", async () => {
+  const silent = turn(["把周报跑出来"]);
+  const refused = await call(silent.id, "run_agent", { name: "assistant", task: "写周报", execution: pick });
+  expect(refused.isError).toBe(true);
+  expect(refused.text).toContain("只用 ai:team");
+  expect(refused.text).toContain("亲口点了");
+  expect((await call(silent.id, "run_agent", { name: "assistant", task: "写周报", execution: { ...pick, named: true } })).isError).toBe(true);
+
+  // 前面点过名，这一轮只说再试：算数。
+  const named = turn(["用 mybot 跑周报", "再试一次"]);
+  expect((await call(named.id, "run_agent", { name: "assistant", task: "写周报", execution: { ...pick, source: "auto" } })).isError).toBe(true);
+  expect((await call(named.id, "run_agent", { name: "assistant", task: "写周报", execution: pick })).isError).toBe(false);
+  expect(handed(named.id)).toEqual({ ...pick, named: true });
+  const child = listRuns(app, { parentId: named.id }).at(-1)!;
+  const r = await runRole(app, { role: "assistant", runId: child.id, spaceId: "personal", userId: "owner", task: "写周报", execution: child.input.execution as Execution, requiredTools: [] });
+  expect(r.ai.profile).toBe("mybot");
+  expect(runEvents(app, child.id).map(e => String((e.data as { text?: string }).text ?? "")).join("\n")).toContain("越过了「调查与交办 只用 ai:team」");
+  // 点的是这一个，别的名单外的 AI 仍然不行。
+  expect((await call(named.id, "run_agent", { name: "assistant", task: "写周报", execution: { ...pick, profile: "other" } })).isError).toBe(true);
+}, 60_000);
+
+it("群里别人说的、唤醒带来的话不算本人点名", async () => {
+  for (const meta of [{ speaker: { id: "ou_x", name: "小王" } }, { wake: true }]) {
+    const r = turn(["用 mybot 跑周报"], meta);
+    expect((await call(r.id, "run_agent", { name: "assistant", task: "写周报", execution: pick })).isError, JSON.stringify(meta)).toBe(true);
+  }
+});
+
+it("换正在跑的 AI 同样认点名；会话之后也按点名的用", async () => {
+  app.config.agents.policy = policySchema.parse({ classes: { agents: { use: ["ai:team"], order: "fixed" }, chat: { use: ["ai:team"], order: "fixed" } } });
+  const work = createRun(app, { userId: "owner", kind: "agent", spaceId: "personal", title: "周报", input: { spec: "assistant", conversationId: conversation } });
+  expect((await call(turn(["太慢了"]).id, "switch_run_ai", { run_id: work.id, execution: pick })).isError).toBe(true);
+  const asked = turn(["太慢了，换 mybot"]);
+  expect((await call(asked.id, "switch_run_ai", { run_id: work.id, execution: pick })).isError).toBe(false);
+  expect(getRun(app, work.id).input.execution).toEqual({ ...pick, named: true });
+  app.db.prepare("update runs set status='failed' where id=?").run(asked.id);
+  expect((await call(asked.id, "switch_run_ai", { run_id: asked.id, execution: pick })).isError).toBe(false);
+  expect(findThread(app, conversation)!.settings).toMatchObject({ profile: "mybot", ownerNamedAi: true });
+});
+
+it("写 Wiki、评审这些交办的 AI 一样认点名", async () => {
+  app.config.agents.policy = policySchema.parse({ classes: Object.fromEntries(["agents", "writing"].map(id => [id, { use: ["ai:team"], order: "fixed", strict: true }])) });
+  const wiki = (r: { id: string }) => call(r.id, "generate_wiki", { space: "personal", execution: pick });
+  expect((await wiki(turn(["把这个空间写成 Wiki"]))).text).toContain("只用 ai:team");
+  expect((await wiki(turn(["把这个空间写成 Wiki，用 mybot"]))).isError).toBe(false);
+  expect(listRuns(app, { kind: "wiki-plan" })[0].input.ai).toEqual({ ...pick, named: true });
+});
+
+it("规则指定的 AI：本人在规则页选的、在对话里点了名让助手改的都照用；助手自己写进去的仍按名单", () => {
+  const rule = { name: "周报", description: "每周五写周报", trigger: { event: "schedule", cron: "0 15 * * 5" }, judge: "code",
+    actions: [{ type: "agent", spec: "assistant", task: "写周报", ai: { profile: "mybot" } }] };
+  const ai = (id: string) => { const r = getRule(app, id), a = r.actions[0]; return a.type === "agent" ? ruleAI(r, a).execution : undefined; };
+  // 自称点过名没有用。
+  const claimed = { ...rule, actions: [{ ...rule.actions[0], aiNamed: true }] };
+  expect(() => saveRule(app, claimed as never, "agent", "owner")).toThrow("只用 ai:team");
+  expect(() => saveRule(app, rule as never, "agent", "owner", { namedAi: () => false })).toThrow("只用 ai:team");
+  const byChat = saveRule(app, rule as never, "agent", "owner", { namedAi: a => a.profile === "mybot" });
+  expect(ai(byChat.id)).toMatchObject({ profile: "mybot", source: "user", named: true });
+  // 助手以后改别的，AI 没换就留着；换成另一个要重新点名。
+  expect(saveRule(app, { ...byChat, description: "改了说明" } as never, "agent", "owner").actions[0]).toMatchObject({ aiNamed: true });
+  expect(() => saveRule(app, { ...byChat, actions: [{ ...byChat.actions[0], ai: { profile: "other" } }] } as never, "agent", "owner")).toThrow("只用 ai:team");
+  const byPage = saveRule(app, rule as never, "user", "owner");
+  expect(ai(byPage.id)).toMatchObject({ named: true });
+  // 不指定 AI 就没有这个标记。
+  expect(saveRule(app, { ...byPage, actions: [{ type: "agent", spec: "assistant", task: "写周报" }] } as never, "user", "owner").actions[0]).not.toHaveProperty("aiNamed", true);
+});

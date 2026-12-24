@@ -27,7 +27,8 @@ export type ReadJob =
   | { op: "prepare"; spaces?: string[] }
   | { op: "vector"; query: string; spaces?: string[]; limit: number; config: Pick<Config, "embeddings">; vector?: Float32Array; entryOriginals?: string[]; excludeSources?: import("../../kernel/modules/context-classes.ts").ClassRule[] }
   | { op: "embed"; texts: string[]; kind: "query" | "passage"; config: Pick<Config, "embeddings"> }
-  | { op: "rerank"; query: string; passages: string[]; config: Pick<Config, "rerank">; timeoutMs: number; partial?: boolean };
+  | { op: "rerank"; query: string; passages: string[]; config: Pick<Config, "rerank">; timeoutMs: number; partial?: boolean }
+  | { op: "rerank-load"; config: Pick<Config, "rerank"> };
 type VectorStats = { spaces: number; vectors: number; bytes: number };
 type Reply = { id: number; result?: unknown; error?: string; timeout?: boolean; phases?: Parameters<typeof searchPhases>[0]; stats?: VectorStats };
 export class SearchTimeout extends Error {
@@ -44,6 +45,12 @@ export class ReadProcess {
   private active: { id: number; reject: (e: Error) => void } | null = null;
   private unlisten: (() => void) | null = null;
   stats = { spaces: 0, vectors: 0, bytes: 0 };
+  /** Reranking: the model loaded in the process now (rerankKey). */
+  model: string | null = null;
+  private kept = false;
+  /** Times in a row it died or could not load its model, and when it may be started ahead of a question again. */
+  private setbacks = 0;
+  retryAt = 0;
   /** The SQLite file, or a JSON DatabaseTarget for PostgreSQL (the process opens its own connection). */
   readonly path: string;
   /** Idle time before the process exits, and whether a timed-out request kills it. */
@@ -68,14 +75,33 @@ export class ReadProcess {
     child.on("exit", (code, signal) => {
       if (this.child !== child) return;
       // Not stopped by us (stop() lets go of the child first) and not its own idle exit: it died.
-      if (code !== 0) readCrashes.push({ at: Date.now(), why: signal ?? `exit ${code}` });
+      if (code !== 0) {
+        readCrashes.push({ at: Date.now(), why: signal ?? `exit ${code}` });
+        this.setback();
+      }
       this.active?.reject(new Error("检索进程已退出"));
       this.child = null;
+      this.model = null;
       this.unlisten?.(); this.unlisten = null;
       this.stats = { spaces: 0, vectors: 0, bytes: 0 };
     });
     child.unref(); child.channel?.unref();
+    if (this.kept) child.send({ op: "keep", on: true }, () => {});
     return child;
+  }
+
+  /** Whether the process stays when it has nothing to do, instead of exiting after its idle time. */
+  keep(on: boolean) {
+    if (this.kept === on) return;
+    this.kept = on;
+    if (this.child?.connected) this.child.send({ op: "keep", on }, () => {});
+  }
+
+  /** Waits 1, 2, 4… up to 30 minutes: a model that does not fit in memory must not be loaded over and over. */
+  setback() {
+    // It ran for an hour after the last one was over: counted from the start again.
+    if (this.retryAt && Date.now() - this.retryAt > 60 * 60_000) this.setbacks = 0;
+    this.retryAt = Date.now() + Math.min(30, 2 ** this.setbacks++) * 60_000;
   }
 
   private listenForVectorChanges(child: ChildProcess) {
@@ -157,6 +183,7 @@ export class ReadProcess {
     this.active?.reject(new Error("检索进程已停止"));
     this.child?.kill("SIGKILL");
     this.child = null;
+    this.model = null;
     this.unlisten?.(); this.unlisten = null;
     this.stats = { spaces: 0, vectors: 0, bytes: 0 };
   }
@@ -164,10 +191,16 @@ export class ReadProcess {
 
 type Lane = "sql" | "vector" | "rerank" | "embedding" | "sandbox" | "documents" | "diagnostics";
 const cpus = availableParallelism();
-// SQLite readers can run in parallel. Limit local reranking to two model instances and keep one
-// copy of the vector matrices and one background embedding worker.
+// SQLite readers can run in parallel. Keep one copy of the vector matrices and one background
+// embedding worker. Reranking takes its number from the settings (rerank.processes).
 // Document imports and sandbox startup must not queue each other or interactive text queries.
-const laneSizes = { sql: Math.min(4, Math.max(2, Math.floor(cpus / 16))), rerank: 2, vector: 1, embedding: 1, sandbox: 1, documents: 1, diagnostics: 1 };
+const laneSizes = { sql: Math.min(4, Math.max(2, Math.floor(cpus / 16))), vector: 1, embedding: 1, sandbox: 1, documents: 1, diagnostics: 1 };
+/** How long loading the reranking model may take before it counts as failed; the first load can be a download. */
+const RERANK_LOAD_MS = 10 * 60_000;
+/** What a loaded reranking model depends on: with another key it is loaded again. */
+export const rerankKey = (c: Config["rerank"]) => `${c.model}|${c.threads}|${c.maxTokens}`;
+/** The settings as a process gets them: threads 0 becomes its share of the cores. */
+const perProcess = (c: Config["rerank"]) => c.threads ? c : { ...c, threads: onnxThreads(0, c.processes) };
 
 class ReadPool {
   private readonly workers: ReadProcess[] = [];
@@ -182,23 +215,66 @@ class ReadPool {
 
   async request<T>(job: ReadJob, budgetMs?: number): Promise<T> {
     if (this.closed) throw new SearchTimeout();
-    const size = laneSizes[this.lane];
-    let worker = this.workers.find(w => w.pending === 0 && w.pid !== null) ?? this.workers.find(w => w.pending === 0);
-    if (!worker && this.workers.length < size) {
-      // Diagnostic reports are infrequent. Release the memory used to aggregate a day of events early.
-      // A reranking request stops by itself at the first batch past its deadline (rerank.ts); ten minutes leave room for a first download.
-      const options = this.lane === "vector" ? { idleMs: 30 * 60_000, killOnTimeout: false }
-        : this.lane === "rerank" ? { killOnTimeout: false, hungMs: 10 * 60_000 }
-        : this.lane === "diagnostics" ? { idleMs: 30_000 } : {};
-      worker = new ReadProcess(this.target, options);
-      this.workers.push(worker);
-    }
+    if (job.op === "rerank") job = { ...job, config: { rerank: perProcess(job.config.rerank) } };
+    const size = job.op === "rerank" ? job.config.rerank.processes : this.lane === "rerank" ? 1 : laneSizes[this.lane];
+    const free = this.workers.filter(w => w.pending === 0);
+    let worker = free.find(w => w.model !== null) ?? free.find(w => w.pid !== null) ?? free[0];
+    if (!worker && this.workers.length < size) worker = this.add();
     worker ??= this.workers.reduce((shortest, next) => next.pending < shortest.pending ? next : shortest);
-    if (this.lane === "rerank" && job.op === "rerank" && job.config.rerank.threads === 0) {
-      job = { ...job, config: { rerank: { ...job.config.rerank, threads: onnxThreads(0, size) } } };
-    }
-    return worker.request<T>(job, budgetMs);
+    const result = await worker.request<T>(job, budgetMs);
+    // Scored: the model is in there now, whether or not this pool loaded it ahead.
+    if (job.op === "rerank" && result) worker.model = rerankKey(job.config.rerank);
+    return result;
   }
+
+  private add() {
+    // Diagnostic reports are infrequent. Release the memory used to aggregate a day of events early.
+    // A reranking request stops by itself at the first batch past its deadline (rerank.ts); ten minutes leave room for a first download.
+    const options = this.lane === "vector" ? { idleMs: 30 * 60_000, killOnTimeout: false }
+      : this.lane === "rerank" ? { killOnTimeout: false, hungMs: 10 * 60_000 }
+      : this.lane === "diagnostics" ? { idleMs: 30_000 } : {};
+    const worker = new ReadProcess(this.target, options);
+    this.workers.push(worker);
+    return worker;
+  }
+
+  /**
+   * The reranking processes as the settings want them: those over the number stop, and with `keep` the missing ones
+   * start and load the model, one after the other, and stay. A process that is scoring is left alone until the next
+   * call. Throws the first load that failed, after trying the others.
+   */
+  async fitRerank(settings: Config["rerank"], keep: boolean) {
+    const cfg = perProcess(settings), key = rerankKey(cfg);
+    // The ones with nothing loaded go first.
+    const spare = this.workers.filter(w => w.pending === 0).sort((x, y) => Number(!!x.model) - Number(!!y.model));
+    for (const extra of spare.slice(0, Math.max(0, this.workers.length - cfg.processes))) {
+      extra.stop();
+      this.workers.splice(this.workers.indexOf(extra), 1);
+    }
+    for (const worker of this.workers) worker.keep(keep);
+    if (!keep) return;
+    let failed: unknown;
+    for (let i = 0; i < cfg.processes && !this.closed; i++) {
+      const worker = this.workers[i] ?? this.add();
+      worker.keep(true);
+      if (worker.pending || worker.model === key || Date.now() < worker.retryAt) continue;
+      // Another model or thread count: a fresh process is sure to give the old copy's memory back.
+      if (worker.model) worker.stop();
+      try {
+        await worker.request({ op: "rerank-load", config: { rerank: cfg } }, RERANK_LOAD_MS);
+        worker.model = key;
+      } catch (e) {
+        if (this.closed) return;
+        // A process that died has counted this itself.
+        if (Date.now() >= worker.retryAt) worker.setback();
+        failed ??= e;
+      }
+    }
+    if (failed) throw failed;
+  }
+
+  /** Processes with the reranking model in memory. */
+  get loaded() { return this.workers.filter(w => w.pid !== null && w.model !== null).length; }
 
   get pids() { return this.workers.flatMap(w => w.pid ?? []); }
 
@@ -247,6 +323,13 @@ export function readProcessStats(app: App) {
     const samples = pids.map(rssOf).filter(mb => mb !== null);
     return [lane, { ...reader.stats, pids, rssMb: samples.length ? samples.reduce((a, b) => a + b, 0) : pids.length ? null : 0 }];
   }));
+}
+
+/** For the settings page: reranking processes with the model in memory, and what they all take (null where it cannot be read). */
+export function rerankProcesses(app: App) {
+  const pool = readers.get(app)?.get("rerank");
+  const sizes = (pool?.pids ?? []).map(rssOf).filter(mb => mb !== null);
+  return { loaded: pool?.loaded ?? 0, rssMb: sizes.length ? sizes.reduce((a, b) => a + b, 0) : null };
 }
 
 /** Without a grant filter the caller gets all known input spaces, to persist with derived material. */
