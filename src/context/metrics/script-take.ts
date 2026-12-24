@@ -270,7 +270,7 @@ async function keep(app: App, m: Metric, o: Outcome, at: number, tell: boolean) 
     if (quiet > STALE[m.schedule] + (byDay(m) ? DAY : 0)) trouble = { kind: "stale", text: newest ? `脚本能跑，但 ${newest.slice(0, 10)} 以后一直没有新数` : "脚本能跑，但一直没有给过数" };
   }
   if (trouble) entry.text = truncate(trouble.text, 400);
-  const jumped = changes.filter((c) => c.fresh).map((c) => dimsText(c.dims) + describeChange(m, c.change!));
+  const jumped = changes.filter((c) => c.fresh && !c.ruled).map((c) => dimsText(c.dims) + describeChange(m, c.change));
   if (tell && jumped.length && m.status === "active" && m.script?.on_change !== "tell") state.jump = { lines: jumped.slice(0, 8), at: iso };
   changeTake(app, m.id, (s) => ({
     ...s, ...state, recent: [...s.recent, entry].slice(-RECENT),

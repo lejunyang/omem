@@ -5,7 +5,7 @@ import { WAKE_KIND, type Wake } from "../lib/rule-access";
 
 defineProps<{ wakes: Wake[]; selected?: string }>();
 const when = (w: Wake) => w.kind === "timed" ? `${fmtTime(w.at!)} 唤醒`
-  : w.script ? `${w.detail} · 最晚 ${fmtTime(w.expiresAt!)}` : `${w.detail} · ${fmtTime(w.expiresAt!)} 失效`;
+  : w.script ? `${w.detail} · ${w.script.keep ? "盯到" : "最晚"} ${fmtTime(w.expiresAt!)}` : `${w.detail} · ${fmtTime(w.expiresAt!)} 失效`;
 const emit = defineEmits<{ pick: [id: string]; cancel: [wake: Wake] }>();
 </script>
 

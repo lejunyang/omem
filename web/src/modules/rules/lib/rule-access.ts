@@ -52,7 +52,9 @@ export const spaceName = (id?: string | null) => id ? state.spaces.find(s => s.i
 /** A wake on a script's output (GET /api/wakes): how often, what it waits for, and the last checks, newest first. */
 export type ScriptWake = {
   name: string; args: Record<string, string | number | boolean>; every: string; condition: string; checks: number; fails: number; waiting: boolean;
-  recent: { at: string; ok: boolean; met?: boolean; text: string }[];
+  /** Only one that goes on after waking has `keep`. */
+  enough?: string; keep?: string; wakes?: number; badSince?: string;
+  recent: { at: string; ok: boolean; met?: boolean; thin?: boolean; text: string }[];
 };
 export const WAKE_KIND = { timed: "定时", event: "消息", script: "脚本" } as const;
 export type Wake = { id: string; kind: keyof typeof WAKE_KIND; script?: ScriptWake; note: string; at: string | null; expiresAt: string | null; setBy: { agent: string; runId: string | null }; target: { conversationId?: string; spec?: string }; detail: string };

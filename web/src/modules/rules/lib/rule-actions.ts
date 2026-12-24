@@ -3,6 +3,7 @@ import { computed, ref } from "vue";
 import { state } from "../../../store";
 import { type Action, type Options, ACTION_LABEL, type AgentAction, TRIGGERS } from "./rule-model";
 import type { useRuleEditor } from "./rule-editor";
+import { metricOps } from "./space-rule";
 
 export function useRuleActions(editor: ReturnType<typeof useRuleEditor>) {
   const { options, form, touch, makeFollow, flOptions, isFollow, FOLLOW_TRIGGERS } = editor;
@@ -224,7 +225,7 @@ export function useRuleActions(editor: ReturnType<typeof useRuleEditor>) {
     else delete f.trigger.objectStatuses;
     touch();
   }
-  const fieldOps = { "meeting.participantCount": ["gte", "lte", "equals"] };
+  const fieldOps = { "meeting.participantCount": ["gte", "lte", "equals"], ...metricOps };
   const meetingSpecOptions = computed(() => [{ value: "", label: "不旁听" }, ...specOptions.value]);
   /** Switching to or from the meeting trigger: keep the actions that still fit, add or drop the meeting one. */
   function onTrigger() {

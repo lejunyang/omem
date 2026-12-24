@@ -2,18 +2,18 @@ import type { App } from "../../core/app.ts";
 import { can, isOwner } from "../../kernel/identity/permissions.ts";
 import { all, one, run as exec, withinTx } from "../../core/db.ts";
 import { activeUser, canWrite, findUser, OWNER, personalSpaceId, turnSpaceFor } from "../../core/users.ts";
-import { HttpError, now, truncate, localStamp } from "../../core/util.ts";
+import { HttpError, now, sameJson, truncate, localStamp } from "../../core/util.ts";
 import { addMessage, findThread, guestSender, messagesById } from "../../kernel/agent/session/threads.ts";
 import { homeFor } from "../../kernel/agent/host/home.ts";
 import { inheritedDocTemplate, inheritedTemplate } from "../../kernel/agent/answer/runs.ts";
-import { cancelRun, createRun, getRun, queuedInLane, registerHandler, ResumeRunAt, runUser, updateQueuedRun } from "../../kernel/agent/run/runs.ts";
-import { checkScript, planScriptWake, scriptDetail, scriptView, type OnScript } from "./script-wake.ts";
+import { cancelRun, createRun, getRun, queuedInLane, registerHandler, ResumeRunAt, runUser, setRunOutput, updateQueuedRun, type Run } from "../../kernel/agent/run/runs.ts";
+import { changeScriptWake, checkScript, planScriptWake, scriptDetail, scriptView, type OnScript } from "./script-wake.ts";
 
 /**
  * Wake-ups an agent sets for itself or for another agent: "look again in 20 minutes", "when someone
  * in this chat mentions the release, pick this up". A timed wake is a queued run (kind "wake") that
- * waits for its time; one on a script goes back to the queue after every check that found nothing
- * (script-wake.ts); an event wake is a temporary rule (rules.temporary) whose only action is to
+ * waits for its time; one on a script goes back to the queue after every check that found nothing, or
+ * after every check when it is to go on (script-wake.ts); an event wake is a temporary rule (rules.temporary) whose only action is to
  * wake. Either way, waking means: the conversation's agent gets a turn with the note (its own
  * session continues), or an agent profile gets a run with the note as its task.
  */
@@ -53,7 +53,7 @@ export function pendingWakes(app: App, opts: { userId?: string; conversationId?:
     const w = JSON.parse(r.input) as WakeInput;
     if (w.onScript) {
       const script = scriptView({ input: w, output: JSON.parse(r.output ?? "{}") });
-      return { id: r.id, kind: "script" as const, note: w.note, at: r.not_before, expiresAt: w.onScript.until, target: w.target, setBy: w.setBy, detail: scriptDetail(script), script };
+      return { id: r.id, kind: "script" as const, note: w.note, at: r.not_before, expiresAt: w.onScript.until, target: w.target, setBy: w.setBy, detail: scriptDetail(script, app.config.timezone), script };
     }
     return w.onRunEnd
       ? { id: r.id, kind: "event" as const, note: w.note, at: null, expiresAt: w.onRunEnd.expiresAt, target: w.target, setBy: w.setBy, detail: `编码轮次 ${w.onRunEnd.runId} 结束` }
@@ -85,6 +85,20 @@ export function scheduleScriptWake(app: App, input: Omit<WakeInput, "setAt" | "o
   checkPending(app, input.target, input.setBy);
   const { onScript, ...rest } = input;
   return planScriptWake(app, onScript, { input: { ...rest, setAt: now() }, userId: setter(app, input.setBy), parentId: input.setBy.runId, title: `唤醒：${input.note.replace(/\s+/g, " ")}` });
+}
+
+/** The wake that already runs this script with these arguments for the same conversation or profile, one that goes on after waking first. */
+export function sameScriptWake(app: App, to: Pick<WakeInput, "target" | "setBy">, script: string, args: OnScript["args"]): { run: Run; at: string } | undefined {
+  const key = ownerKey(to.target, to.setBy);
+  const [w] = pendingWakes(app, { userId: setter(app, to.setBy) })
+    .filter((x) => x.script?.name === script && sameJson(x.script.args, args) && ownerKey(x.target, x.setBy) === key)
+    .sort((a, b) => Number(!!b.script!.keep) - Number(!!a.script!.keep));
+  return w && { run: getRun(app, w.id), at: w.at! };
+}
+/** Set it again: that one goes on, under the new words. */
+export function resetScriptWake(app: App, job: { run: Run; at: string }, input: Omit<WakeInput, "setAt" | "onScript"> & { onScript: OnScript }) {
+  const { onScript, ...rest } = input;
+  return changeScriptWake(app, job.run, job.at, onScript, { input: { ...rest, setAt: now() }, title: `唤醒：${input.note.replace(/\s+/g, " ")}` });
 }
 
 export function scheduleRoundWake(app: App, input: Omit<WakeInput, "setAt" | "onRunEnd">, runId: string, purpose?: string) {
@@ -265,10 +279,14 @@ registerHandler("wake", async (ctx) => {
     const userId = runUser(ctx.app, ctx.run.id);
     const over = wakeOver(ctx.app, w, userId);
     if (over) return { quiet: true, summary: `没有唤醒：${over}` };
-    const checked = await checkScript(ctx.app, ctx.run, w.onScript, ctx.signal);
-    if ("next" in checked) throw new ResumeRunAt(Date.parse(checked.next));
-    const r = deliverWake(ctx.app, w, userId, checked.fire, checked.material);
-    return { quiet: true, summary: r.skipped ? `没有唤醒：${r.skipped}` : `${checked.fire}；已唤醒，运行 ${r.runId}`, runId: r.runId };
+    const { state, next, fire, material } = await checkScript(ctx.app, ctx.run, ctx.signal);
+    // What the check found and the turn it starts go in together: cut off in between, one that goes on would take the agent as told.
+    const r = withinTx(ctx.app.db, () => {
+      if (state) setRunOutput(ctx.app, ctx.run.id, { script: state });
+      return fire ? deliverWake(ctx.app, getRun(ctx.app, ctx.run.id).input as WakeInput, userId, fire, material) : {};
+    });
+    if (next && !r.skipped) throw new ResumeRunAt(Date.parse(next));
+    return { quiet: true, summary: r.skipped ? `没有唤醒：${r.skipped}` : `${fire}；已唤醒，运行 ${r.runId}`, runId: r.runId };
   }
   const code = w.onRunEnd && one<{ id: string; status: string }>(ctx.app.db, "select id, status from runs where id = ? and finished_at <= ? and status in ('done','failed','cancelled')", w.onRunEnd.runId, w.onRunEnd.expiresAt);
   const r = w.onRunEnd && !code ? { skipped: "等待编码轮次结束已到期" } : deliverWake(ctx.app, w, runUser(ctx.app, ctx.run.id), code && !w.childReport ? `编码轮次 ${code.id} 已结束（${code.status}）` : undefined);
