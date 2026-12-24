@@ -74,6 +74,10 @@ export function outputHolds(c: OutputCondition, output: string, baseline?: strin
   });
 }
 
+/** Whether the condition compares with the first output at all. */
+export const comparesChange = (c: OutputCondition): boolean =>
+  "all" in c ? c.all.some(comparesChange) : "any" in c ? c.any.some(comparesChange) : "not" in c ? comparesChange(c.not) : c.field.startsWith("changed");
+
 const OP_TEXT: Record<(typeof OPS)[number], string> = { equals: "是", contains: "包含", startsWith: "开头是", endsWith: "结尾是", matches: "匹配", in: "是其中之一", is: "是", gte: "至少", lte: "至多" };
 
 /** The condition as a person reads it: “errors 至少 10，并且 输出不包含「正常」”. */
