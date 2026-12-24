@@ -1,4 +1,4 @@
-import { type ChartSpec, withUnit, colorOf } from "./values.ts";
+import { type DrawnSpec, withUnit, colorOf } from "./values.ts";
 import { h } from "./dom.ts";
 
 export type TipRow = { key: string; name: string; value: string };
@@ -69,7 +69,7 @@ export function follow(doc: Document, href: string | undefined) {
 }
 
 /** A short legend: a key per series (a little ladder for columns, a stroke for lines), with its total when the series add up. */
-export function legend(doc: Document, d: ChartSpec, totals: boolean) {
+export function legend(doc: Document, d: DrawnSpec, totals: boolean) {
   return h(doc, "div", { class: "oc-legend" }, ...d.series.map((ser, si) => h(doc, "span", { class: "oc-key" },
     h(doc, "i", { class: d.kind === "line" ? "line" : "", style: `--k:${colorOf(d, si)}` }),
     ser.name,

@@ -225,6 +225,9 @@ describe("component blocks", () => {
     expect(spec).toMatchObject({ type: "bar", direction: "horizontal", barMaxWidth: 10, color: [SEQ], bar: { style: { cornerRadius: [0, 2, 2, 0] } } });
     expect(spec.axes[0]).toMatchObject({ orient: "bottom", grid: { visible: true }, domainLine: { visible: false } });
     expect(spec.markLine[0].line.style.lineDash).toEqual([2, 3]);
+    // A label without a figure is sent as null, which VChart leaves open; it is not a 0.
+    const gap = viewSchema.parse([{ type: "chart", title: "每天的退款单", kind: "line", labels: ["周一", "周二"], series: [{ name: "退款", values: [30, null] }] }]);
+    expect((chartSpec(gap[0] as never) as Record<string, any>).data.values).toEqual([{ x: "周一", s: "退款", v: 30 }, { x: "周二", s: "退款", v: null }]);
     const pie = chartSpec({ type: "chart", title: "原因", kind: "pie", labels: ["质量", "其他"], series: [{ name: "单", values: [7, 3] }] }) as Record<string, any>;
     expect(pie).toMatchObject({ innerRadius: 0.64, color: SERIES });
   });
