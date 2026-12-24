@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { testApp } from "../../helpers.ts";
 import { all } from "../../../src/core/db.ts";
-import { addPoints, applyVerdicts, BAD_HOURS, GOOD_HOURS, healthLines, healthReport, healthSeries, judgeHours, sourceLabel, startHealth } from "../../../src/kernel/base/diagnostics/health.ts";
+import { addPoints, applyVerdicts, BAD_HOURS, ensureHealthMetrics, GOOD_HOURS, healthLines, healthReport, healthSeries, judgeHours, sourceLabel, startHealth } from "../../../src/kernel/base/diagnostics/health.ts";
 import { resetLoopStats, startLoopMonitor, stopLoopMonitor, timed } from "../../../src/kernel/base/diagnostics/loop-monitor.ts";
 import { diag } from "../../../src/kernel/peers/peer-exec.ts";
 import { toolLatencyCached } from "../../../src/kernel/peers/tool-latency.ts";
@@ -50,6 +50,22 @@ it("adds a window to its hour and its day: counts add up, maxima keep the larger
   ]);
   const series = healthSeries(app, { hours: 3, now: Date.parse("2026-12-02T04:30:00Z") });
   expect(series.map((b) => [b.at, b.stalls, b.maxMs])).toEqual([["2026-12-02T02:00:00.000Z", 0, 0], ["2026-12-02T03:00:00.000Z", 7, 900], ["2026-12-02T04:00:00.000Z", 0, 0]]);
+});
+
+it("keeps hourly points for three months and daily ones for good", () => {
+  vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
+  const day = 86400_000;
+  ensureHealthMetrics(app);
+  for (const ago of [100, 80]) addPoints(app, T0 - ago * day, [{ metric: "omem.health.memory", dims: { process: "main", m: "rss_mb" }, value: ago }]);
+  let t = T0 - 60_000;
+  const stop = startHealth(app, { now: () => t });
+  try {
+    t = T0 + 60_000;
+    vi.advanceTimersByTime(60_000);
+    const left = all<{ at: string; value: number }>(app.db, "select at, value from metric_points where metric_id = 'omem.health.memory' and value in (80, 100) order by at");
+    expect(left.filter((p) => p.at.length > 10).map((p) => p.value)).toEqual([80]);
+    expect(left.filter((p) => p.at.length === 10).map((p) => p.value)).toEqual([100, 80]);
+  } finally { stop(); vi.useRealTimers(); }
 });
 
 it("judges stalls against the same hours of the week before, and only after three bad hours in a row", () => {

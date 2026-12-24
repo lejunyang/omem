@@ -2,6 +2,7 @@ import { createHash, randomUUID } from "node:crypto";
 import type { App } from "../../core/app.ts";
 import { all, iterate, run, one, tx } from "../../core/db.ts";
 import { now } from "../../core/util.ts";
+import { runDataSince } from "../../kernel/base/retention.ts";
 import { wikiKnowledgePageIds } from "../wiki/checks.ts";
 import { isSearchAnswer } from "./answer.ts";
 import { extractLinks } from "../wiki/store.ts";
@@ -189,7 +190,7 @@ export function finishSearchLog(app: App, runId: string) {
 
 /** One indexed batch per hourly cleanup, put into the archive first (search-archive.ts); leaves time for other work between batches. */
 export function pruneSearchLog(app: App, at = Date.now()) {
-  const rows = all<{ id: string; at: string }>(app.db, "select * from search_log where at < ? order by at limit 2000", new Date(at - 30 * 86400_000).toISOString());
+  const rows = all<{ id: string; at: string }>(app.db, "select * from search_log where at < ? order by at limit 2000", runDataSince(at));
   archiveSearches(app, rows);
   tx(app.db, () => { for (const r of rows) run(app.db, "delete from search_log where id = ?", r.id); });
   return rows.length;

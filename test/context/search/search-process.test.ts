@@ -141,3 +141,19 @@ it("encodes local inputs outside the host, and preserves old vectors when loadin
     expect(app.db.prepare("select length(embedding) n from chunks where source_id=?").get(src.id)).toMatchObject({ n: 8 });
   } finally { rpc.mockRestore(); query.mockRestore(); resetEmbedder(); closeReadProcess(app); app.db.close(); }
 });
+
+it("a kept process stays when idle, and leaves once it is let go", async () => {
+  const app = sqliteTestApp();
+  const reader = new ReadProcess(join(app.home, "omem.db"), { idleMs: 300 });
+  const ask = () => reader.request({ op: "sql", sql: "select 1", params: [] }, 15_000);
+  try {
+    reader.keep(true);
+    await ask();
+    const { pid } = reader;
+    expect(pid).toEqual(expect.any(Number));
+    await new Promise((r) => setTimeout(r, 1000));
+    expect(reader.pid).toBe(pid);
+    reader.keep(false);
+    await vi.waitFor(() => expect(reader.pid).toBeNull(), { timeout: 10_000 });
+  } finally { reader.stop(); app.db.close(); }
+});

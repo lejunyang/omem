@@ -65,7 +65,7 @@ it("每类生产者按新建知识页去重，只算每页头 30 天的命中和
   read("b0", 1);
   search("before", 32, ["b1"], ["b1"]);
   read("b1", 32);
-  pruneSearchLog(app);
+  pruneSearchLog(app, Date.now() + 60 * 86400_000);
 
   const [s] = insights(app, "owner", {}, onlyDistill).sections;
   expect(s.empty).toBeUndefined();

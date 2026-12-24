@@ -1483,7 +1483,7 @@ npx vitest run test/context/items/item-providers.test.ts test/kernel/identity/co
 | OTLP 转换 | 只有 started 时无 span；finished 独立转换，运行父子及工具子 span 的稳定 id 为 32/16 位十六进制；失败状态 ERROR，日志 severity 与内容 body 正确；未知类型成 log。上下文占用为 gauge，采样计数和合计为 delta sum，最大值和内存为 gauge；输出通过独立的最小 OTLP JSON 形状校验。 | `test/kernel/modules/telemetry/plugin-otlp.test.ts` |
 | SDK 发布内容 | 构建 SDK 后在 packages/plugin-sdk 执行 npm pack --dry-run，包中含转换函数的 JS、声明与源文件；主入口与 /server 都能导入。 | SDK build、npm pack --dry-run |
 | 隔离 IPC | 隔离插件收到两类事件的数组，ctx 只有 signal/settings/store。 | `test/kernel/modules/telemetry/plugin-telemetry.test.ts`、`test/kernel/modules/plugin-sandbox.test.ts` |
-| 错误留存与退出 | 同一运行、空间和用户的同类错误在 10 分钟内合并，跨域和窗口分开。20,000 行封顶、30 天清理；测试进程不装处理器，子进程的异常与默认拒绝记库后仍以 1 退出。 | `test/kernel/base/incidents.test.ts` |
+| 错误留存与退出 | 同一运行、空间和用户的同类错误在 10 分钟内合并，跨域和窗口分开。20,000 行封顶、90 天清理；测试进程不装处理器，子进程的异常与默认拒绝记库后仍以 1 退出。 | `test/kernel/base/incidents.test.ts` |
 | 入口覆盖 | 工具、沙箱、命令、额度与后端、运行、服务状态、长连接、调度、备份、共享同步、检索和投递暂停各触发错误记录；日志与提醒保持。 | `test/kernel/modules/telemetry/plugin-telemetry-producers.test.ts`、`test/kernel/modules/telemetry/plugin-telemetry-channel.test.ts`、`test/kernel/peers/peer-backup.test.ts`、`test/kernel/peers/federation.test.ts` |
 | 本机表与权限 | incidents 列入本机表，错误读取要求 settings.system.view。关闭个人空间查看权限后，分页、计数和服务告警不再包含受限任务。授权修改仅本人。 | `test/kernel/peers/pull-complete.test.ts`、`test/kernel/peers/pull.test.ts`、`test/kernel/identity/permissions.test.ts` |
 
@@ -2117,7 +2117,7 @@ pnpm run dev                # 打开 http://localhost:5173
 | 19e-3 | 档案有 20 条自身经验（只有一条较旧的与任务相近）及超过 8 条相近的共享经验、一条无关的共享经验，开启向量检索后执行任务 | 自身经验只带相近的那一条，共享的带最近的 8 条，无关的不带；经验行写着 `mem:<id>`；目录提示注明余下条数，无 recall 工具时不附目录提示；未复核的 Agent 偏好与经验不带；把 `memory.lessonFloor` 设为 0 时回到按名次取满 12 条 | 范围测试覆盖；真实使用待验 |
 | 19e-4 | 开新对话问与常驻偏好、已复核共享经验相近的问题；再发起回答侧任务与 ingest 任务 | 对话自动带上共享经验，不重复常驻偏好；回答侧任务有“按这次任务自动找到的”段落，记录 lesson/passive 与 purpose=answer；ingest 不自动附加这一段、不记自动召回 | 假 ACP 范围测试覆盖；真实使用待验 |
 | 19g | `omem setup rerank`（或 setup 向导勾“重排模型”），再到设置 → 检索与记忆 看重排卡片；用 `omem peer call <机器> search '{"query":"项目 A 发布前要做什么"}'` 或网页搜索问一句 | osdk 下载并锁定 rerank-m3，配置里 rerank.enabled 为 true；卡片先显示“还没用过”，检索一次后变成“已加载 · 用过 1 次，上一次 N 秒”；search 的结果带 `rerank` 分数且排序按它；把超时改成 1 秒再问，结果照常返回（保持融合顺序），卡片记一次超时；关掉开关后结果不再带 `rerank` | 测试覆盖；本机 T2 评测已跑；待常驻服务器实测延迟 |
-| 19h | 开着重排，隔六分钟以上没人用（重排进程已经退出），连发两条普通消息；再看这两轮运行的 `memories` 事件和 设置 → 检索与记忆 的“重排门槛” | 第一轮可能是 `gate: missed`（模型还在装），带的记忆相似度都不低于 0.7 或一条不带；第二轮是 `rerank` 或 `partial`，只带打过分又过了门槛的；重排进程没有重新启动；设置页写着启动后查过几次、几次只排完一部分、几次没来得及排 | 真实模型在本机验过（不经对话，直接连问检索进程）；`test/context/search/rerank.test.ts`、`read-pool.test.ts`；待常驻服务器看真实对话 |
+| 19h | 开着重排、关掉“常驻内存”，隔六分钟以上没人用（重排进程已经退出），连发两条普通消息；再看这两轮运行的 `memories` 事件和 设置 → 检索与记忆 的“重排门槛” | 第一轮可能是 `gate: missed`（模型还在装），带的记忆相似度都不低于 0.7 或一条不带；第二轮是 `rerank` 或 `partial`，只带打过分又过了门槛的；重排进程没有重新启动；设置页写着启动后查过几次、几次只排完一部分、几次没来得及排 | 真实模型在本机验过（不经对话，直接连问检索进程）；`test/context/search/rerank.test.ts`、`read-pool.test.ts`；待常驻服务器看真实对话 |
 | 19f | 开启向量检索，已有“项目 A 每周二下午三点发布”；保存一段群聊说“项目 A 发布改到周四” | 整理运行的任务里附有这条已有记忆；结果是 supersede 成“周四”，不是另写一条；运行事件里如有 remember 被拦，提示列出了旧记忆 | 测试覆盖；待真机验 |
 | 19e | Agent 试图把长篇过程写进档案 | 被拒绝并引导到 save_skill / remember(scope=agent)；本人在网页编辑不受限 | 2026-10-20 |
 | 19j | 规则页新建“报警群里机器人发的卡片交给 alert-analyst 分析，直接在话题里回复”，点“从原话生成”，再“试一试” | 生成的条件是群名包含报警 + 卡片（+ 发送人）；试运行列出最近命中的卡片且不触发任何动作；启用后新的报警卡片下开话题，分析结论发在话题里；触发记录有每次的判断和动作结果 | 2026-10-21 测试覆盖（规则引擎、试运行、动作），真机待验 |
@@ -6010,7 +6010,7 @@ PATH 上 aad 先找到的是 osdk 的 shim（在宿主上能用）时，执行�
 | hl-01 | 库里有一百条各种终态的旧编码交办，轮询十次 | git 调用、卡片构建和写库都是 0 | `test/adapters/channels/lark/cards/lark-code-progress-poll.test.ts` |
 | hl-02 | 发起一个飞书编码交办，停在等你确认方案 | 进行中卡片照常更新；停下后卡片显示在等你，此后不再重算；点重试会重发；重启后没发完的补发，同一张卡不重复 | `test/adapters/channels/lark/cards/lark-code-progress*.test.ts`、手动 |
 | hl-03 | 上线后看服务日志里的“事件循环卡了” | 每小时从几百上千次降到几十次以内，夜里接近 0；剩下的带来源名字 | 手动 |
-| hl-04 | 服务跑满一小时后查 `metric_points` 里 `omem.health.%` | 有小时点和天点；重启不丢；超过 14 天的小时点被删 | `test/kernel/base/health.test.ts` |
+| hl-04 | 服务跑满一小时后查 `metric_points` 里 `omem.health.%` | 有小时点和天点；重启不丢；超过 90 天的小时点被删，天点一直在 | `test/kernel/base/health.test.ts` |
 | hl-05 | 本人打开 数据 → omem 自己 | 有“服务状态”，正常时只有一行；展开有 24 小时和 14 天走势、卡在哪、检索各阶段、内存。成员看不到，`/api/health` 对成员返回 403 | 手动 |
 | hl-06 | 构造连续 3 小时每小时 240 次卡顿（此前一周每小时 5 次）；之后连续 2 小时正常 | 本人收到一条“omem 服务最近经常卡住”，每小时更新同一条；恢复后收到“已恢复”。成员收不到 | `test/kernel/base/health.test.ts` |
 | hl-15 | 服务进程被 `kill -9`；抛一个没接住的错误；`omem service restart` | 前两种重新起来后本人马上收到一张卡：停了多久、原因、打断了哪些运行、七天几次；一小时内再来的并进同一张。计划内的重启只计数。服务状态写“最近 14 天异常重启 N 次” | `test/kernel/base/service-restarts.test.ts`；真机手动 |
@@ -6093,7 +6093,7 @@ PATH 上 aad 先找到的是 osdk 的 shim（在宿主上能用）时，执行�
 | sl-01 | 用假的 ACP 对话搜索；再做后台整理和无运行检索；成员搜索有权材料、无权页面和记忆，并补搜自己的群聊 | 只记录回答类运行；按工具最终返回的前十记录引用、空间、排名和分数，查询限500字；成员不可见命中不进明细或首次命中表，reader 合并后一次工具调用只记一行，空间数取两次检索范围的并集 | `test/context/search/search-log.test.ts`、`test/context/search/search-log-members.test.ts` |
 | sl-02 | 连续检索后打开结果、整份材料、引用该材料的页面和结果外的材料；成员以借用身份读全部群历史、部分可见行、全被挡的区间和文档 | 结果记到最近匹配记录并去重，分块对应整份材料；结果外加最近记录的 `opened_other`。借用身份读全部群历史（`lines=null`）、部分可见行和文档时均记打开；区间全被挡时不记，也不计结果外打开。已经返回正文的检索退出未打开候选，整轮未打开统计随之更新 | `test/context/search/search-log.test.ts`、`test/context/search/search-log-source-read.test.ts` |
 | sl-03 | 回答引用页面、材料和记忆后结束运行 | 本轮各条记录回填 `cited`，结束清掉内存；以后读取不再归到旧轮 | `test/context/search/search-log.test.ts` |
-| sl-04 | 让记录插入失败；清理超过30天的记录 | 检索结果不变，只警告；每批最多2000条，首次命中保留，两张表不参与设备合并 | `test/context/search/search-log.test.ts`、`test/kernel/peers/pull-complete.test.ts` |
+| sl-04 | 让记录插入失败；清理超过90天的记录 | 检索结果不变，只警告；每批最多2000条，首次命中保留，两张表不参与设备合并 | `test/context/search/search-log.test.ts`、`test/kernel/peers/pull-complete.test.ts` |
 | sl-05 | 查询页面、有效记忆和口径的合成数据 | 三类漏斗按不同对象去重；旧知识从没命中的数量与最多50条清单一致 | `test/loops/insights/search-log-insights.test.ts` |
 | W1 | 在实例当地同一天发起两次对话。另造两天的注入记录，只查其中一天 | 同一天、同一注入和槽只存一行。字数等于渲染结果的 UTF-16 长度之和，缺条数的块单独计数。本人查看全库时，“知识用上了没有”里“提示里自动带上的知识”两张图只汇总所选日期，同一注入跨槽合计，按字数降序排列。快照排除计数，覆盖后保留本机原值 | `test/kernel/agent/injection-renders.test.ts`、`test/kernel/agent/injection-observability.test.ts`、`test/loops/insights/insights-sections.test.ts`、`test/kernel/peers/pull-complete.test.ts` |
 | W4 | 回扫一段带了记忆、检索后打开过页面的回答。在 `helped` 里混入清单外的条目，再交一次。同一时段分别以本人和成员身份查看“知识用上了没有” | 每个回答最多列 12 条记忆和 8 页，超出写明余数。工具提示并忽略清单外的条目，重复提交只计一次。有标记时，记忆按来路并列引用和标记次数，成员只看可见运行。本人按日期可看标过的页面数和每页次数 | `test/loops/improve/outcome-review.test.ts`、`test/loops/insights/insights-sections.test.ts` |
