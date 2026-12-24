@@ -2,7 +2,7 @@
  * Measure retrieval on a library of one's own, usually one restored from a frozen world (docs/v2/loops/worlds.md 第 6 节).
  *
  *   node scripts/eval-world-retrieval.ts --home <data dir> --evals <dir> [--world ID] [--queries FILE] [--configs LIST|FILE]
- *     [--judge <backend>|none] [--parallel N] [--reader <user id>]
+ *     [--judge <backend>|none] [--parallel N] [--reader <user id>] [--at TIME]
  *
  * --home      a copy that may be thrown away: a judge's calls are kept there as runs.
  * --world     the frozen library's id; judgements are kept under it (default: the name of --home).
@@ -12,13 +12,20 @@
  *             RetrievalConfig (src/loops/improve/worlds/retrieval/run.ts). The first is what the others are compared with.
  * --judge     a backend of that data directory (设置 → Agent); without one nothing new is judged.
  * --reader    who the same queries are asked as to see that nothing they may not see comes back (default: nobody with an account).
+ * --at        when to ask: the moment the library was frozen, so that the same library ranks the same however long after
+ *             it is measured (a page nobody opened for 30 days ranks lower). Default: now.
  *
- * Writes <evals>/retrieval/<world>/<time>.md and .json.
+ * Writes <evals>/retrieval/<world>/<time>.md and .json, named by the real time.
  */
 process.removeAllListeners("warning");
 const { existsSync, mkdirSync, readFileSync, writeFileSync } = await import("node:fs");
 const { basename, dirname, join, resolve } = await import("node:path");
 const { parseArgs } = await import("node:util");
+const text = { type: "string" } as const;
+const { values: o } = parseArgs({ options: { home: text, evals: text, world: text, queries: text, configs: text, judge: text, parallel: text, reader: text, at: text } });
+const started = new Date().toISOString();
+// Before anything of omem is loaded, as in worlds/child.ts.
+if (o.at) (await import("../src/loops/improve/worlds/clock.ts")).shiftClock(o.at);
 const { App } = await import("../src/core/app.ts");
 const { allProfiles } = await import("../src/core/config.ts");
 const { backendAvailable } = await import("../src/kernel/agent/backends/availability.ts");
@@ -32,8 +39,6 @@ const { CONFIGS } = await import("../src/loops/improve/worlds/retrieval/run.ts")
 type Query = import("../src/loops/improve/worlds/retrieval/queries.ts").Query;
 type RetrievalConfig = import("../src/loops/improve/worlds/retrieval/run.ts").RetrievalConfig;
 
-const text = { type: "string" } as const;
-const { values: o } = parseArgs({ options: { home: text, evals: text, world: text, queries: text, configs: text, judge: text, parallel: text, reader: text } });
 if (!o.home || !o.evals || !existsSync(join(o.home, "omem.db"))) throw new Error("--home 要给一个已有的数据目录，--evals 给评测目录");
 const world = o.world ?? basename(resolve(o.home)), app = App.open(o.home), { userId } = hostAccount(app);
 
@@ -57,11 +62,11 @@ const backend = o.judge && o.judge !== "none" ? allProfiles(app.config).find((p)
 if (backend === undefined) throw new Error(`没有这个后端：${o.judge}`);
 if (backend && !backendAvailable(backend, app.home, app, userId)) throw new Error(`后端 ${o.judge} 现在不可用`);
 
-const report = await measure(app, {
+const report = { ...await measure(app, {
   world, queries, configs, judgments: openJudgments(judgmentsFile(o.evals, world)), reader: o.reader ?? "nobody", parallel: Number(o.parallel ?? 3),
   ...(backend ? { judge: modelJudge(app, backend, new AbortController().signal), by: [backend.id, backend.model].filter(Boolean).join(" ") } : {}),
-});
-const out = join(o.evals, "retrieval", world, report.at.slice(0, 19).replace(/[:T]/g, "-"));
+}), at: started, ...(o.at && { asOf: o.at }) };
+const out = join(o.evals, "retrieval", world, started.slice(0, 19).replace(/[:T]/g, "-"));
 mkdirSync(dirname(out), { recursive: true });
 writeFileSync(`${out}.json`, JSON.stringify(report, null, 1));
 writeFileSync(`${out}.md`, renderReport(report));

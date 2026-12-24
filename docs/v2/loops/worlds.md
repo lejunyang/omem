@@ -136,7 +136,7 @@ runInWorld<N extends JobName>(job: {
 `src/loops/improve/worlds/retrieval/`，输入是一个打开的 `App`（通常是重建出来的库）和一批查询，不起 Agent（评判除外）。
 
 ```bash
-node scripts/eval-world-retrieval.ts --home <数据目录> --evals <评测目录> --world <冻结库 id> --judge <后端>|none
+node scripts/eval-world-retrieval.ts --home <数据目录> --evals <评测目录> --world <冻结库 id> --at <冻结的时刻> --judge <后端>|none
 ```
 
 第一次跑从库里收一份查询集存下来，以后都用这一份。结果写在 `<evals>/retrieval/<id>/`：一份给人看的 Markdown，一份带每道题的 JSON。
@@ -176,4 +176,4 @@ type Judge = (query: Query, candidates: Candidate[]) => Promise<({ grade: 0 | 1 
 
 **权限**：换一个权限更小的人问同一批查询，一次按他能读的空间，一次直接点名原来的空间。该不该看到，按空间权限和可见范围的记录判断，不用检索自己的过滤函数；只有飞书文档的阅读权限问身份层。不该看到的必须是 0。要是原来的结果这个人本来就都能看，等于没验到，报告里会写明。
 
-脚本要在一次性的副本上跑：评判的每次调用会在那个库里记成一次运行。它按当前时间算“近 30 天没人打开”，隔一阵再量同一份冻结库，要放进第 5 节的独立进程，让时钟对上。
+脚本要在一次性的副本上跑：评判的每次调用会在那个库里记成一次运行。量冻结库要带 `--at <冻结的时刻>`：“近 30 天没人打开”按这一刻算，隔多久再量结果都一样；不带就按现在算。这条降权靠检索记录，从备份冻结的库没有检索记录，它不起作用。

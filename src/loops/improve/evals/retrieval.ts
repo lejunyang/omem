@@ -45,7 +45,7 @@ export async function evalRetrieval(app: App, opts: RetrievalOptions): Promise<R
       continue;
     }
     const started = performance.now();
-    const found = await search(app, c.question.slice(0, 500), { spaces, userId, limit: 50, record: false, ...(opts.rerank === false ? { rerank: false } : {}), ...(opts.routes ? { routes: opts.routes } : {}), ...(opts.ftsWeight !== undefined ? { ftsWeight: opts.ftsWeight } : {}) }).catch(() => []);
+    const found = await search(app, c.question.slice(0, 500), { spaces, userId, limit: 50, record: false, countNotes: false, ...(opts.rerank === false ? { rerank: false } : {}), ...(opts.routes ? { routes: opts.routes } : {}), ...(opts.ftsWeight !== undefined ? { ftsWeight: opts.ftsWeight } : {}) }).catch(() => []);
     const hits = filterHits(app, { asOf: c.asOf }, found);
     const ms = performance.now() - started;
     const seen = new Set<string>();
