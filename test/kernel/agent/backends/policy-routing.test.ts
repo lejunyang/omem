@@ -28,6 +28,37 @@ it("internal replay/eval kinds get no policy scope", () => {
   } finally { app.db.close(); }
 });
 
+it("后端级规则允许调查与交办的默认模型通过运行时的第二次校验", async () => {
+  const app = testApp();
+  app.baseUrl = "http://127.0.0.1:1";
+  try {
+    const p = { id: "native", model: "gpt-6.1-sol", effort: "high", transport: "acp" as const,
+      command: process.execPath, args: [], env: {}, idleTimeoutMs: 1000 };
+    app.config.agents.profiles.push(p);
+    const { saveProbe } = await import("../../../../src/loops/improve/probe.ts");
+    saveProbe(app, p.id, { at: new Date().toISOString(), agent: p.id, models: ["GPT-6.1-Sol", "GPT-6.2-Sol"],
+      efforts: ["high", "medium"], effortsByModel: { "GPT-6.1-Sol": ["high", "medium"], "GPT-6.2-Sol": ["high"] } });
+    const backend = vi.spyOn(dispatch, "runBackend").mockImplementation(async (_app, profile) =>
+      ({ agent: profile.id, text: "完成", stopReason: "end_turn" }));
+    for (const [use, model, effort] of [
+      ["ai:native", undefined, undefined],
+      ["ai:native", "GPT-6.2-Sol", "high"],
+      ["ai:native · GPT-6.1-Sol · high", undefined, undefined],
+      ["ai:native · gpt-6.1-sol · high", "GPT-6.1-Sol", "high"],
+    ] as const) {
+      app.config.agents.policy = policySchema.parse({ classes: { agents: { use: [use], strict: true } } });
+      const run = createRun(app, { userId: "owner", kind: "agent", title: "调查与交办" });
+      await expect(runRole(app, { role: "assistant", spaceId: "personal", runId: run.id, task: "核对",
+        execution: { profile: p.id, model, effort, source: "user", reason: "指定后端" } })).resolves.toMatchObject({ profileId: p.id });
+    }
+    expect(backend).toHaveBeenCalledTimes(4);
+    const run = createRun(app, { userId: "owner", kind: "agent", title: "越出指定模型" });
+    await expect(runRole(app, { role: "assistant", spaceId: "personal", runId: run.id, task: "核对",
+      execution: { profile: p.id, model: "GPT-6.2-Sol", effort: "high", source: "user", reason: "指定模型" } })).rejects.toThrow("不符合规则");
+    expect(backend).toHaveBeenCalledTimes(4);
+  } finally { app.db.close(); rmSync(app.home, { recursive: true, force: true }); }
+});
+
 it.each(["automatic", "quota", "pinned"] as const)("本机工作区限制覆盖自动选型、额度换后端和流程指派：%s", async route => {
   const app = testApp();
   app.baseUrl = "http://127.0.0.1:1";

@@ -43,7 +43,7 @@ registerAskHandler(ownerWrite, async (_app, ask) => { signalDecision(ask); }, (_
   if (answer.choice === null) throw new HttpError(400, "请选择是否同意");
 }, undefined, (app, ask, context) => {
   const operation = context.operation as DescribedOperation | undefined;
-  if (operation?.effect !== "unknown" || ask.choice === null || ask.choice > 1) return;
+  if (operation?.dynamic || operation?.effect !== "unknown" || ask.choice === null || ask.choice > 1) return;
   return answerOperationFact(app, operation, ask.choice === 0 ? "read" : "write", ask.answeredBy!, ask.id, String(context.fromRun));
 });
 
@@ -63,7 +63,7 @@ export async function confirmOwnerWrite(app: App, runId: string, requester: stri
   const conversation = conversationOfRun(app, runId) ?? conversationOfRun(app, rootRun(app, runId, { user: OWNER }) ?? null);
   const thread = conversation ? findThread(app, conversation) : null;
   const expiresAt = new Date(Date.now() + timeout).toISOString();
-  const unknown = operation?.effect === "unknown";
+  const unknown = operation?.effect === "unknown" && !operation.dynamic;
   const kind = !operation || operation.effect === "write" ? "写操作" : "命令";
   const ask = createAsk(app, { runId: null, userId: OWNER, allowText: false, options: unknown ? ownerEffectOptions : ownerWriteOptions,
     question: [
@@ -92,32 +92,35 @@ const pendingLoans = new WeakMap<App, Set<string>>();
  * resource is already waiting for them (another call asked first); false: no, or not now.
  */
 export async function confirmCredential(app: App, runId: string, requester: string, holder: string, kind: string,
-  resource: string, line: string, signal: AbortSignal, login?: CredentialMethod, eligible = () => true): Promise<boolean | "pending"> {
+  resource: string, line: string, signal: AbortSignal, login?: CredentialMethod, eligible = () => true,
+  exact?: { argsHash: string; unverified: boolean }): Promise<boolean | "pending"> {
   const task = one<{root: string; title: string}>(app.db, `select root,title from credential_task_runs
     where id=? and status in ('queued','running')`, runId);
   if (!task || signal.aborted || !eligible()) return false;
   const { root, title } = task;
-  const scope = [root, requester, holder, kind, resource], lendingKey = JSON.stringify(scope);
-  const granted = one(app.db, "select 1 from credential_run_grants where root=? and requester=? and holder=? and kind=? and resource=?", ...scope);
+  const scope = [root, requester, holder, kind, resource];
+  const exactKey = exact ? [exact.argsHash] : [];
+  const lendingKey = JSON.stringify([...scope, ...exactKey]);
+  const granted = !exact && one(app.db, "select 1 from credential_run_grants where root=? and requester=? and holder=? and kind=? and resource=?", ...scope);
   if (granted && !login) return true;
   const pending = pendingLoans.get(app) ?? new Set<string>();
   pendingLoans.set(app, pending);
   // A grant belongs only to its task. Avoid asking the same person again across tasks, even
   // while a login link is being prepared and the first card does not exist yet.
   const conversation = conversationOfRun(app, runId) ?? conversationOfRun(app, rootRun(app, runId, { user: OWNER }) ?? null);
-  const contacts = [JSON.stringify(["user", requester, holder, kind, resource])];
-  if (conversation) contacts.push(JSON.stringify(["thread", conversation, holder, kind, resource]));
+  const contacts = [JSON.stringify(["user", requester, holder, kind, resource, ...exactKey])];
+  if (conversation) contacts.push(JSON.stringify(["thread", conversation, holder, kind, resource, ...exactKey]));
   if (contacts.some(key => pending.has(key))) return "pending";
   const since = new Date(Date.now() - contactCooldown).toISOString();
   const earlier = all<{ status: string; context: string }>(app.db, `select status, context from asks
     where user_id=? and json_extract(context,'$.handler')=?
-      and (status='pending' or choice=2 or result in ('持有人没同意','请求已取消'))
+      and (status='pending' or choice=2 or (choice=1 and json_extract(context,'$.exactHash') is not null) or result in ('持有人没同意','请求已取消'))
       and (json_extract(context,'$.lendingKey')=? or coalesce(answered_at,created_at)>?)
     order by status='pending' desc`, holder, handler, lendingKey, since).find(row => {
     const ctx = JSON.parse(row.context);
     if (!ctx.lendingKey) return false;
     const [priorRoot, from, to, type, target] = JSON.parse(ctx.lendingKey);
-    return holder === to && kind === type && resource === target &&
+    return (!ctx.exactHash || ctx.exactHash === exact?.argsHash) && holder === to && kind === type && resource === target &&
       (requester === from || conversation && conversation === (ctx.chatThread ?? conversationOfRun(app, ctx.fromRun) ?? conversationOfRun(app, priorRoot)));
   });
   if (earlier?.status === "pending") return "pending";
@@ -143,10 +146,10 @@ export async function confirmCredential(app: App, runId: string, requester: stri
     const chat = !!channel?.offersChat(thread);
     const ui = { ...(authorization?.url ? { links: [{ text: "登录授权", url: authorization.url }] } : {}),
       ...(chat ? { actions: [{ text: "进入群聊", action: "credential:join" }] } : {}) };
-    const ask = createAsk(app, { runId: null, userId: holder, allowText: false, options,
-      question: `${nameForOthers(app, requester)}想借用你的凭据读取 ${resource}。${authorizationNote}\n任务：${title}${threadLine(thread)}\n命令：\n${line}`,
+    const ask = createAsk(app, { runId: null, userId: holder, allowText: false, options: exact ? [options[0]!, options[2]!] : options,
+      question: `${nameForOthers(app, requester)}想借用你的凭据读取 ${resource}。${exact?.unverified ? "未能核实你的账号有权读取涉及的全部资源。批准只同意执行下面这一条，不代表获得了权限。" : ""}${authorizationNote}\n任务：${title}${threadLine(thread)}\n命令：\n${line}`,
       ...(Object.keys(ui).length ? { ui } : {}),
-      context: { handler, askedBy: requester, fromRun: runId, expiresAt, lendingKey, ...(chat ? { chatThread: thread!.id } : {}) } });
+      context: { handler, askedBy: requester, fromRun: runId, expiresAt, lendingKey, ...(exact && { exactHash: exact.argsHash }), ...(chat ? { chatThread: thread!.id } : {}) } });
     const answerPending = waitDecision(ask.id, Math.max(0, deadline - Date.now()), combined);
     if (chat) void channel!.remindInGroup(app, ask, thread!, runId).catch((error: Error) =>
       addRunEvent(app, runId, "status", { text: `群内确认提醒未送达：${error.message}`, askId: ask.id }));
@@ -157,9 +160,9 @@ export async function confirmCredential(app: App, runId: string, requester: stri
     const detail = { askId: ask.id, runId, requester, holder, kind, resource, choice: answer?.choice ?? null };
     audit(app, requester, "credentials.confirm", kind, detail);
     addRunEvent(app, runId, "status", { text: `凭据确认：${userName(app, holder)} · ${answer?.answer ?? "持有人没同意"}`, ...detail });
-    if (combined.aborted || !answer || answer.choice !== 0 && answer.choice !== 1 || !eligible()) return false;
+    if (combined.aborted || !answer || answer.choice !== 0 && (exact || answer.choice !== 1) || !eligible()) return false;
     // A task-wide grant still applies to the next command if this one times out waiting for login.
-    if (answer.choice === 1 && !run(app.db, `insert or replace into credential_run_grants(root,requester,holder,kind,resource)
+    if (!exact && answer.choice === 1 && !run(app.db, `insert or replace into credential_run_grants(root,requester,holder,kind,resource)
       select ?,?,?,?,? where exists(select 1 from runs where id=? and status in ('running','queued'))`, ...scope, runId).changes) return false;
     if (login && !await waitUntilCredentialReady(app, holder, kind, ready, combined)) {
       addRunEvent(app, runId, "status", { text: "持有人同意了，但没有在时限内完成登录。", ...detail });
