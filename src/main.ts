@@ -278,6 +278,7 @@ export async function boot(home?: string, opts: BootOptions = {}) {
     setInterval(() => {
       void import("./kernel/agent/prompt/prompt-log.ts").then((m) => m.prunePromptLog(app)).catch((e) => console.warn("[omem] 清理提示词原文失败：", (e as Error).message));
       void import("./context/search/search-log.ts").then((m) => m.pruneSearchLog(app)).catch((e) => console.warn("[omem] 清理检索记录失败：", (e as Error).message));
+      void import("./kernel/base/diagnostics/injection-uses.ts").then((m) => m.pruneInjectionUses(app)).catch((e) => console.warn("[omem] 合并自动带上的内容的使用记录失败：", (e as Error).message));
       void import("./context/search/search-archive.ts").then((m) => m.pruneSearchArchive(app)).catch((e) => console.warn("[omem] 清理归档的检索记录失败：", (e as Error).message));
       void import("./context/sources/versions.ts").then((m) => m.pruneVersions(app)).catch((e) => console.warn("[omem] 清理材料旧版失败：", (e as Error).message));
       void import("./loops/chat/pair/pair-notes.ts").then(m => m.prunePairNotes(app)).catch(e => console.warn("[omem] 清理 Pair 记录失败：", (e as Error).message));

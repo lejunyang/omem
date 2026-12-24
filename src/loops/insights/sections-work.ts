@@ -6,6 +6,7 @@ import { modelSendRows } from "../../kernel/agent/ai/model-sends.ts";
 import { IDLE_MEMORY_DAYS, idleMemories } from "../../kernel/agent/run/idle-memories.ts";
 import { DECISION_SCENES, decisionModelStats } from "../../kernel/asks/decision-log.ts";
 import { injectionObservability } from "../../kernel/base/diagnostics/injection-observability.ts";
+import { injectionUses } from "../../kernel/base/diagnostics/injection-uses.ts";
 import { contextDeclarations } from "../../kernel/modules/context-registry.ts";
 import { findProposalKind } from "../../kernel/proposals/registry.ts";
 import { proposalFromRow, type ProposalRow } from "../../kernel/proposals/repository.ts";
@@ -15,8 +16,8 @@ import { fixVerified } from "../studies/fix.ts";
 import { flowLog, reviewStages, type ReviewStageDef } from "../flows/review.ts";
 import { UNOPENED_PAGE_DAYS, UNOPENED_PAGE_MIN_SHOWS, unopenedWikiPages } from "../../context/search/search-log.ts";
 import { distillStats, KIND_LABELS } from "../../context/wiki/distill.ts";
+import { pageSources } from "../../context/wiki/distill/page-sources.ts";
 import { waitingForUse } from "../../context/wiki/upkeep.ts";
-import { isWikiKnowledgePage } from "../../context/wiki/checks.ts";
 import { memoryOrigin } from "../../context/wiki/origin.ts";
 import { isWikiMerge } from "../../context/wiki/proposals/merge.ts";
 import { searchFunnel, searchMissSummary } from "./search-funnel.ts";
@@ -238,13 +239,18 @@ export function knowledgeSection(c: Ctx, params: Record<string, string> = {}): S
         });
       }
       const carried = injectionObservability(c.app, c.f.from, c.f.to).slice(0, 12);
+      const uses = injectionUses(c.app, c.f.from, c.f.to);
       // Several injections of one kind share its name: tell them apart by id.
       const named = carried.map(row => labels.get(row.injection) ?? row.injection);
       const shown = carried.map((row, i) => named.indexOf(named[i]) !== named.lastIndexOf(named[i]) ? `${named[i]}（${row.injection}）` : named[i]);
       if (carried.length) {
-        s.charts.push({ title: "提示里自动带上的知识，各占多少字", kind: "hbar", unit: "字", labels: shown, series: [{ name: "字数", values: carried.map(row => row.chars) }] });
-        s.charts.push({ title: "各带了几次", kind: "hbar", unit: "次", labels: shown, series: [{ name: "次数", values: carried.map(row => row.blocks) }] });
-        s.notes.push(showHelpedMemories ? "注入按次数和字数统计。记忆另按来路统计被引用和回扫标为帮上了的次数。" : "自动带上的只记了带了几次、多少字，还没有记后来用没用上。");
+        s.charts.push({ title: "提示里自动带上的知识，各占多少字", kind: "hbar", unit: "字", tabled: true, labels: shown, series: [{ name: "字数", values: carried.map(row => row.chars) }] });
+        s.charts.push({ title: "各带了几次", kind: "hbar", unit: "次", tabled: true, labels: shown, series: [{ name: "次数", values: carried.map(row => row.blocks) }] });
+        s.carried = carried.map((row, i) => ({ id: row.injection, label: shown[i], times: row.blocks, chars: row.chars, use: uses.get(row.injection) ?? null }));
+        const known = s.carried.filter(row => row.use);
+        if (known.length) s.charts.push({ title: "自动带上的内容，后来用上几成", kind: "hbar", unit: "%", tabled: true, labels: known.map(row => `${row.label}（${row.use!.used} / ${row.use!.carried} 条）`),
+          series: [{ name: "用上", values: known.map(row => ratio(row.use!.used, row.use!.carried)!) }] });
+        s.notes.push(`自动带上的，按跑完的运行数：同一次运行里打开、引用、调用过，或回扫标了帮上忙，算用上。近况、焦点这类整段的只由回扫说，它没说的不计入。带了但还没有结论的写“还没记”。${showHelpedMemories ? "记忆另按来路统计被引用和回扫标为帮上了的次数。" : ""}`);
       }
     }
     const pages = all<{ space_id: string; slug: string }>(c.app.db, "select space_id, slug from pages where visibility <> 'private'").filter(p => visible(p.space_id));
@@ -332,68 +338,17 @@ export function knowledgeSection(c: Ctx, params: Record<string, string> = {}): S
 
 const WRITE_ORIGINS = { asked: "有人问过", guess: "推测会用到" };
 
-function pageProducerChart(c: Ctx, s: Section) {
-  const period = 30 * 86400_000;
-  const cutoff = new Date(Math.min(Date.now(), Date.parse(c.f.end)) - period).toISOString();
-  // 移动页面保留建页时间，按原路径找建页记录。同一毫秒写多次，只取第一笔。
-  // 阅读和检索按现存路径和有效别名归属，已被其他页面占用的路径只算在现存页面上。
-  type Row = { id: string; space_id: string; slug: string; kind: string; path: string; at: string; producer: string; origin: "asked" | "guess"; first_at: string | null; read_day: string | null };
-  const paths = all<Row>(c.app.db, `with paths as (
-      select space_id, slug, slug as path from pages union all select space_id, slug, alias from page_aliases
-    ), created as (
-      select p.id, min(w.id) as write_id from pages p join paths x on x.space_id=p.space_id and x.slug=p.slug
-      join page_writes w on w.space_id=p.space_id and w.slug=x.path and w.at=p.created_at
-      where p.created_at <= ? group by p.id
-    )
-    select p.id,p.space_id,p.slug,p.kind,x.path,w.at,r.kind as producer,w.origin,h.first_at,
-      (select min(d.day) from page_reads d where d.space_id=p.space_id and d.slug=x.path and d.day >= substr(w.at,1,10) and d.n>0) as read_day
-    from created b join pages p on p.id=b.id join paths x on x.space_id=p.space_id and x.slug=p.slug
-    join page_writes w on w.id=b.write_id join runs r on r.id=w.run_id
-    left join search_seen h on h.ref='page:' || p.id
-    where w.origin is not null and (x.path=p.slug or not exists(select 1 from pages live where live.id=p.space_id || '/' || x.path))
-    order by r.kind, w.origin`, cutoff);
-  type PageUse = { from: string; to: string; found: boolean; opened: boolean };
-  const byRef = new Map<string, PageUse>(), groups = new Map<string, PageUse[]>();
-  let first = cutoff, last = "";
-  for (const p of paths) {
-    if (!isWikiKnowledgePage(p.space_id, p.slug, p.kind)) continue;
-    const ref = `page:${p.id}`;
-    let page = byRef.get(ref);
-    if (!page) {
-      const to = new Date(Date.parse(p.at) + period).toISOString();
-      if (p.at < first) first = p.at;
-      if (to > last) last = to;
-      // search_log 的明细保留 30 天，search_seen 保留 results 里的首次命中。
-      page = { from: p.at, to, found: !!p.first_at && p.first_at >= p.at && p.first_at < to, opened: false };
-      byRef.set(ref, page);
-      const label = `${p.producer} · ${WRITE_ORIGINS[p.origin]}`;
-      const group = groups.get(label) ?? [];
-      group.push(page);
-      groups.set(label, group);
-    }
-    byRef.set(`page:${p.space_id}/${p.path}`, page);
-    if (p.read_day && p.read_day < page.to.slice(0, 10)) page.opened = true;
-  }
-  const shown = [...groups].filter(([, pages]) => pages.length >= 5);
+/** 各来源写的页面有没有人用，和新页面的名额：每天凌晨算好存下（context/wiki/distill/page-sources.ts），这里只读。 */
+function pageSourceTable(c: Ctx, s: Section) {
+  s.pageSources = pageSources(c.app);
+  const shown = (s.pageSources?.sources ?? []).filter(p => p.pages >= 5);
   if (!shown.length) return;
-  for (const log of iterate<{ at: string; results: string; opened: string }>(c.app.db,
-    "select at,results,opened from search_log where purpose='answer' and at>=? and at<? and (results like '%page:%' or opened<>'[]')", first, last)) {
-    for (const { ref } of JSON.parse(log.results)) {
-      const page = byRef.get(ref);
-      if (page && log.at >= page.from && log.at < page.to) page.found = true;
-    }
-    for (const ref of JSON.parse(log.opened)) {
-      const page = byRef.get(ref);
-      if (page && log.at >= page.from && log.at < page.to) page.opened = true;
-    }
-  }
-  s.charts.push({ title: "写成 30 天后，各类生产者的页面被搜到、被打开的比例", kind: "hbar", unit: "%",
-    labels: shown.map(([label, pages]) => `${label}（${pages.length} 页）`),
+  s.charts.push({ title: "写成 30 天后，各类生产者的页面被搜到、被打开的比例", kind: "hbar", unit: "%", tabled: true,
+    labels: shown.map(p => `${p.kind} · ${WRITE_ORIGINS[p.origin]}（${p.pages} 页）`),
     series: [
-      { name: "被搜到", values: shown.map(([, pages]) => ratio(pages.filter(p => p.found).length, pages.length)!) },
-      { name: "被打开", values: shown.map(([, pages]) => ratio(pages.filter(p => p.opened).length, pages.length)!) },
+      { name: "被搜到", values: shown.map(p => ratio(p.found, p.pages)!) },
+      { name: "被打开", values: shown.map(p => ratio(p.opened, p.pages)!) },
     ] });
-  s.notes.push("按建页运行和来由分组，统计截至所选结束日已满 30 天的现存知识页，每组至少 5 页。建页后 30 天内，进过回答类检索前十算搜到，打开过检索结果或读过页面算打开。阅读按 UTC 日期计。");
 }
 
 /**
@@ -506,8 +461,8 @@ export function distillSection(c: Ctx): Section {
     s.charts.push({ title: "被退回的页面写入，按角色和模型", kind: "hbar", unit: "次", labels: top.map(([who]) => who), series: [{ name: "退回", values: top.map(([, n]) => n) }] });
   }
   if (st.backfill.started && st.backfill.all) s.metrics.push(metric(c, "distill:backfill", "以前回扫过的件看过的占比", ratio(st.backfill.done, st.backfill.all), [], "%", `共 ${st.backfill.all} 件，看过 ${st.backfill.done} 件；回扫没有新回答要扫时，每天在回扫的时段里补看几批，最新的先。不受期间限制。`));
-  if (c.canReadAllRuns && !c.f.space) pageProducerChart(c, s);
-  if (!s.metrics.length && !s.charts.length) s.empty = "这段时间还没有提名。回扫判完一件、事项收尾时，值得留下的会在这里出现。";
+  if (c.canReadAllRuns && !c.f.space) pageSourceTable(c, s);
+  if (!s.metrics.length && !s.pageSources?.sources.length) s.empty = "这段时间还没有提名。回扫判完一件、事项收尾时，值得留下的会在这里出现。";
   s.notes.push("过期按过期时间计，其余按提名时间计。结果是提名现在的状态。“写成后被用上”只算写成以后的使用。");
   return s;
 }

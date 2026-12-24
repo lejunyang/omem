@@ -23,6 +23,7 @@ const { callTool, issueToolToken, toolContextForToken } = await import("../../..
 const { all, one, run } = await import("../../../src/core/db.ts");
 const { remember } = await import("../../../src/context/memory/store.ts");
 const { recordRecalls, markUsed } = await import("../../../src/context/memory/recall-stats.ts");
+const { carryInjection, injectionUses, markCarried, settleCarried } = await import("../../../src/kernel/base/diagnostics/injection-uses.ts");
 const { writePage } = await import("../../../src/context/wiki/store.ts");
 const { createUser } = await import("../../../src/core/users.ts");
 const { ensureDefaultSchedules, listSchedules } = await import("../../../src/kernel/runs/scheduler.ts");
@@ -183,6 +184,34 @@ describe("回扫回答", () => {
     ]);
     expect(all(app.db, "select memory_id, helped from memory_recalls where used = 1")).toEqual([{ memory_id: ids[1], helped: 0 }]);
     expect(all(app.db, "select * from page_helps")).toEqual([{ space_id: "personal", slug: "guide/7", day: replyOutcome(app, runId)!.at.slice(0, 10), n: 1 }]);
+  });
+
+  it("提示里自动带上的案例、技能和整段也列给回扫，标了用上或没用上就记到那次运行", async () => {
+    const app = fresh();
+    const c = conversation(app);
+    const runId = c.ask(30, "差旅报销怎么办？", "请保留凭据，按项目 A 的进度交。"), other = c.ask(29, "住宿呢？", "附上发票。");
+    run(app.db, "insert into repo_lessons(id,space_id,text,state,created_by,created_at,updated_at) values('l1','personal','金额先核对两遍','on','owner','2026-12-01','2026-12-01')");
+    carryInjection(app, runId, "repo.lessons", ["lesson:l1"]);
+    carryInjection(app, runId, "skills.index", Array.from({ length: 9 }, (_, i) => `skill:s${i}`));
+    markCarried(app, runId, ["skill:s3"]);
+    for (const id of ["work.summary", "items.focus", "people.context"]) carryInjection(app, runId, id, undefined);
+    carryInjection(app, other, "work.summary", undefined);
+    for (const id of [runId, other]) settleCarried(app, id);
+    const [sweep] = scheduleOutcomeReview(app);
+    const task = reviewTask(app, batchOf(sweep.input));
+    expect(task).toContain("lesson:l1 金额先核对两遍");
+    expect(task).toContain("skill:s3");
+    expect(task).not.toContain("skill:s4"); // 成串的目录只列打开过的
+    const blocks = task.match(/整段的：(.+)/)![1];
+    expect([...blocks.matchAll(/block:([\w.]+)（([^）]+)）/g)].map(m => m[1]).sort()).toEqual(["items.focus", "people.context", "work.summary"]);
+    expect(blocks).not.toContain("undefined");
+    const submitted = await callTool(reviewer(app, sweep.id), "review_reply_outcomes", { tasks: [{ title: "差旅报销", type: "咨询答疑", new_type: { description: "咨询办理流程" }, outcome: "done",
+      answers: [{ ...answer(runId, "resolved"), helped: ["block:work.summary", "lesson:l1", "case:没带过"], unused: ["block:items.focus", "skill:s3"] }, answer(other, "resolved")] }] });
+    expect(submitted.text).toContain("已忽略：case:没带过");
+    const today = new Date().toISOString().slice(0, 10), days = (n: number) => new Date(Date.parse(today) + n * 86400_000).toISOString().slice(0, 10);
+    expect(Object.fromEntries(injectionUses(app, days(-1), days(1)))).toEqual({
+      "repo.lessons": { carried: 1, used: 1 }, "skills.index": { carried: 9, used: 1 }, "work.summary": { carried: 1, used: 1 }, "items.focus": { carried: 1, used: 0 },
+    });
   });
 
   it("同一天两次回答用到同一页，按原回答日累计两次", async () => {

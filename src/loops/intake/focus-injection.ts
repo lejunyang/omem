@@ -26,6 +26,6 @@ export function renderCasesFocus(input: Pick<CasesFocusTurnInput, "context">): s
 export function registerCasesFocusInjection(): void {
   registerContextPredicate<"turn", CasesFocusTurnInput>("intake", "cases.focus", "turn", "CasesFocusTurnInput", input => input.context !== null);
   registerContextInjection<"turn", CasesFocusTurnInput>("intake", "cases.focus", "turn", "CasesFocusTurnInput", {
-    mode: "sync", render: renderCasesFocus,
+    mode: "sync", render: renderCasesFocus, refs: ({ context }) => context?.sourceId ? [`src:${context.sourceId}`] : undefined,
   });
 }

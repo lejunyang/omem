@@ -1,6 +1,8 @@
 import type { App } from "../../core/app.ts";
 import { all, one, run, stmt, withinTx } from "../../core/db.ts";
 import { classify } from "../../kernel/modules/context-classes.ts";
+import { carriedBy, markCarried } from "../../kernel/base/diagnostics/injection-uses.ts";
+import { contextDeclarations } from "../../kernel/modules/context-registry.ts";
 import { contextActive } from "../../kernel/modules/context-state.ts";
 import { pageKind } from "../../kernel/modules/plugins/catalog/formats.ts";
 import { hostAccount, isLibraryJob, requireLibraryJob } from "../../kernel/identity/space-jobs.ts";
@@ -287,15 +289,42 @@ function answerKnowledge(app: App, runId: string) {
     lines.push(`  - ${ref}`);
   }
   if (pages.size > 8) lines.push(`  - 另有 ${pages.size - 8} 条页面记录`);
-  return { refs, text: lines.length ? `\n  这次带上的记忆和读过的页面\n${lines.join("\n")}` : "" };
+  const text = (title: string, list: string[]) => (list.length ? `\n  ${title}\n${list.join("\n")}` : "");
+  return { refs, text: text("这次带上的记忆和读过的页面", lines) + text("提示里自动带上的别的内容", carriedLines(app, runId)) };
 }
 
-function markHelped(app: App, answer: OutcomeRow, helped: string[]) {
+/** 案例、仓库约定、文件只有编号时看不出是什么，带上它的一句话；技能和档案看名字就行。 */
+function carriedText(app: App, ref: string) {
+  const id = ref.slice(ref.indexOf(":") + 1);
+  if (ref.startsWith("case:")) return one<{ ask: string }>(app.db, "select ask from reply_samples where id = ?", id)?.ask;
+  if (ref.startsWith("lesson:")) return one<{ text: string }>(app.db, "select text from repo_lessons where id = ?", id)?.text;
+  if (ref.startsWith("src:")) return one<{ title: string }>(app.db, "select title from sources where id = ?", id)?.title;
+}
+/** 记忆和页面以外、自动带进提示的内容（kernel/base/diagnostics/injection-uses.ts）。成串的目录（技能、档案）只列打开过的，分不出条的整段放在最后一行。 */
+function carriedLines(app: App, runId: string) {
+  const lines: string[] = [], blocks: string[] = [], labels = new Map(contextDeclarations().flatMap(({ declaration }) => declaration.read.injections.map(i => [i.id, declaration.label] as const)));
+  for (const { injection, refs } of carriedBy(app, runId)) {
+    const own = Object.keys(refs).filter(ref => !ref.startsWith("mem:"));
+    for (const ref of own.length > 8 ? own.filter(ref => refs[ref]) : own) {
+      if (ref.startsWith("block:")) { blocks.push(`${ref}（${labels.get(injection)}）`); continue; }
+      const text = carriedText(app, ref);
+      const line = `  - ${ref}${text ? ` ${truncate(text.replace(/\s+/g, " "), 50)}` : ""}`;
+      if (!lines.includes(line)) lines.push(line);
+    }
+  }
+  return [...lines, ...(blocks.length ? [`  - 整段的：${blocks.join("、")}`] : [])];
+}
+
+function markHelped(app: App, answer: OutcomeRow, helped: string[], unused: string[]) {
   const { refs } = answerKnowledge(app, answer.run_id);
+  // 只有整段的由回扫说没用上：有标识的条目，运行里打开、引用过没有是记着的。
+  markCarried(app, answer.run_id, unused.filter(ref => ref.startsWith("block:")), false);
+  // 记忆只认清单里列出来的那几条。
+  const carried = markCarried(app, answer.run_id, helped.filter(ref => refs.has(ref) || !ref.startsWith("mem:")));
   const ignored: string[] = [];
   for (const ref of new Set(helped)) {
     const item = refs.get(ref);
-    if (!item) ignored.push(ref);
+    if (!item) { if (!carried.has(ref)) ignored.push(ref); }
     else if (typeof item === "string") {
       run(app.db, "update memory_recalls set helped = 1 where run_id = ? and memory_id = ? and purpose = 'answer'", answer.run_id, item);
     } else {
@@ -442,7 +471,7 @@ export function reviewTask(app: App, picks: BatchPick[], at = Date.now()): strin
 export type SubmittedTask = {
   task?: string; title: string; type: string; new_type?: { parent?: string; description: string }; topics?: string[];
   outcome: "done" | "unfinished" | "handed_over" | "unclear"; note?: string;
-  answers: { run_id: string; label: string; why: string; missing?: string; helped?: string[] }[];
+  answers: { run_id: string; label: string; why: string; missing?: string; helped?: string[]; unused?: string[] }[];
   queries?: { run_id: string; question: string; definition?: string; sources?: string[]; result?: string }[];
 };
 /** New kinds one run may define: a stretch that wants more is splitting hairs. */
@@ -501,8 +530,8 @@ export function submitTasks(app: App, sweepRunId: string, by: string, tasks: Sub
     }
     for (const [i, a] of t.answers.entries()) withinTx(app.db, () => {
       sweepReply(app, a.run_id, { label: a.label, by, why: a.why, missing: a.missing, taskId: id });
-      if (a.helped?.length) {
-        const ignored = markHelped(app, rows[i]!, a.helped);
+      if (a.helped?.length || a.unused?.length) {
+        const ignored = markHelped(app, rows[i]!, a.helped ?? [], a.unused ?? []);
         if (ignored.length) out.push(`${a.run_id} 的清单里没有，已忽略：${ignored.join("、")}`);
       }
     });

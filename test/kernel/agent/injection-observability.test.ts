@@ -36,7 +36,7 @@ it("实际注入出口只记非空渲染、明确未知的条数和 UTF-16 长�
   const obs = all(app.db, "select * from injection_renders order by injection");
   expect(obs).toEqual([
     { day: expect.any(String), injection: "memory.lessons", slot: "environment", blocks: 2, chars: lessons.length + withoutIds.length, items: 1, blocks_without_items: 1 },
-    { day: expect.any(String), injection: "skills.index", slot: "environment", blocks: 1, chars: skills.length, items: 0, blocks_without_items: 1 },
+    { day: expect.any(String), injection: "skills.index", slot: "environment", blocks: 1, chars: skills.length, items: 1, blocks_without_items: 0 },
   ]);
   expect(JSON.stringify(obs)).not.toMatch(/fixture|合成|🚀/);
 });
