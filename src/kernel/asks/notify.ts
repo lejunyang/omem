@@ -9,6 +9,7 @@ import { addItemEvent, getItem, itemEvents } from "../../context/items/store.ts"
 import { validateItemRefs } from "../../context/items/work/evidence.ts";
 import { canWrite, findUser, OWNER } from "../../core/users.ts";
 import { hostAccount } from "../identity/space-jobs.ts";
+import { countsDaily, dailyFull, dailyNote } from "./daily/limit.ts";
 import { itemPushMuted } from "../../context/items/item-push.ts";
 import { HttpError, json, localStamp, newId, now, truncate, webLink, zonedParts } from "../../core/util.ts";
 
@@ -135,6 +136,8 @@ export type Notification = {
   quiet?: string;
   /** A `later` one still waiting for its time of day (releaseLater). */
   held?: boolean;
+  /** `direct`: counted in the day's direct pushes; `over`: held for the next list because the day had its number already (daily/limit.ts). */
+  daily?: "direct" | "over";
   /** The `later` notifications this one lists (they went out as its lines). */
   bundle?: string[];
   /** What it happened for, when the same can happen again (notifyRecurring); `times` and `since` count the repeats folded into it. */
@@ -202,6 +205,8 @@ export function notify(
     askId?: string;
     agentInitiated?: boolean;
     personal?: boolean;
+    /** The person waits for it (what they asked for in a conversation, someone looking for them): outside the day's number of pushes. */
+    waited?: boolean;
     graceDone?: boolean;
     reportTool?: string;
     replyDraft?: string;
@@ -310,9 +315,11 @@ export function notify(
   const noCard = !!replaced && (replaced.held === 1 || replaced.channel === "bundle");
   // An item notice the assistant started for someone who does not get those pushed (core/item-push.ts): only the list.
   const muted = itemPushMuted(app, n);
-  const held = !muted && deliveryPlan(app, { ...n, replaces: noCard ? undefined : n.replaces, outlet: "notify" }).when === "later";
+  const later = deliveryPlan(app, { ...n, replaces: noCard ? undefined : n.replaces, outlet: "notify" }).when === "later";
+  if (!muted && !later && push && countsDaily(n, { edits: !!replaced && !noCard, waited: input.waited })) n.daily = dailyFull(app, userId) ? "over" : "direct";
+  const held = !muted && (later || n.daily === "over");
   if (held) n.held = true;
-  run(app.db, "insert into notifications(id,at,title,body,link,user_id,context) values(?,?,?,?,?,?,?)", n.id, n.at, n.title, n.body, n.link, n.userId, JSON.stringify({ dedupKey: n.dedupKey, askId: n.askId, entity: n.entity, entityId: n.entityId, sourceRefs: n.sourceRefs, eventId: n.eventId, runId: n.runId, agentInitiated: n.agentInitiated, personal: n.personal, reportTool: n.reportTool, urgency: n.urgency, scheduled: n.scheduled, plain: n.plain, digest: n.digest, replaces: n.replaces, tone: n.tone, replyDraft: n.replyDraft, images: n.images, view: n.view, ...(held ? { held: 1 } : {}), bundle: n.bundle, cause: n.cause, times: n.times, since: n.since, need: n.need, ask: n.ask, did: n.did, options: n.options }));
+  run(app.db, "insert into notifications(id,at,title,body,link,user_id,context) values(?,?,?,?,?,?,?)", n.id, n.at, n.title, n.body, n.link, n.userId, JSON.stringify({ dedupKey: n.dedupKey, askId: n.askId, entity: n.entity, entityId: n.entityId, sourceRefs: n.sourceRefs, eventId: n.eventId, runId: n.runId, agentInitiated: n.agentInitiated, personal: n.personal, reportTool: n.reportTool, urgency: n.urgency, scheduled: n.scheduled, plain: n.plain, digest: n.digest, replaces: n.replaces, tone: n.tone, replyDraft: n.replyDraft, images: n.images, view: n.view, ...(held ? { held: 1 } : {}), daily: n.daily, bundle: n.bundle, cause: n.cause, times: n.times, since: n.since, need: n.need, ask: n.ask, did: n.did, options: n.options }));
   // The earlier one is now history: read, and no longer waiting for the morning.
   if (replaced) run(app.db, "update notifications set read_at = coalesce(read_at, ?), context = json_remove(json_set(coalesce(context, '{}'), '$.replacedBy', ?), '$.deferred') where id = ?", n.at, n.id, replaced.id);
   // Only for the owner to know: it is on the item's timeline too, where they look when they want it —
@@ -432,10 +439,10 @@ export function summaryLine(app: App, n: Pick<Notification, "title" | "body" | "
   return `- ${/^https?:\/\//.test(url) ? `[${title}](${url})` : `**${title}**`}${gist ? `：${gist}` : ""}`;
 }
 
-export function laterSummary(app: App, list: Pick<Notification, "title" | "body" | "link">[]) {
+export function laterSummary(app: App, list: Pick<Notification, "title" | "body" | "link" | "daily">[]) {
   const listed = list.slice(-LATER_LISTED);
   const more = list.length - listed.length;
-  return { title: `这段时间的 ${list.length} 条进展`, body: `${listed.map((n) => summaryLine(app, n)).join("\n")}${more ? `\n\n更早的 ${more} 条在网页的通知里。` : ""}` };
+  return { title: `这段时间的 ${list.length} 条进展`, body: [listed.map((n) => summaryLine(app, n)).join("\n"), more ? `更早的 ${more} 条在网页的通知里。` : "", dailyNote(list)].filter(Boolean).join("\n\n") };
 }
 
 /** The latest of the set times of day that has passed today (the owner's `config.timezone`, as quiet hours), as a key; null before the first. */
@@ -478,7 +485,8 @@ export function releaseLater(app: App, at = new Date(), opts: { now?: boolean } 
   let released = 0;
   for (const [userId, list] of byUser) {
     released += list.length;
-    if (list.length <= LATER_SINGLY) {
+    // One held for the day's number says so, in the list, and is not one more push of its own.
+    if (list.length <= LATER_SINGLY && !dailyNote(list)) {
       for (const n of list) deliver(app, { ...n, urgency: "normal" }, n.urgency);
       continue;
     }

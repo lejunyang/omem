@@ -655,7 +655,7 @@ export async function runMentionHandling(ctx: RunContext, inner: (ctx: RunContex
           ask = decide ? (await import("./decide.ts")).askDecision(app, ctx.run.id, m, { title, body, ...decide, links: await cardLinks(app, ctx.run.id) }) : null;
           notify(app, {
             userId,
-            title, body, sourceRefs: requested ? [] : m.refs, runId: ctx.run.id, link: ask ? `#/ui/${ask.id}` : `#/runs/${ctx.run.id}`,
+            title, body, sourceRefs: requested ? [] : m.refs, runId: ctx.run.id, waited: true, link: ask ? `#/ui/${ask.id}` : `#/runs/${ctx.run.id}`,
             urgency: later ? laterUrgency(app) : m.urgency, agentInitiated: true,
             ...(draft ? { replyDraft: draft } : {}), ...(ask ? { askId: ask.id } : {}),
             ...(isOwner(app, userId) ? {} : { personal: true }),

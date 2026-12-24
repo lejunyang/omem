@@ -59,7 +59,7 @@ it("标“这条该提醒我”：进“不用提醒”的反例、判断方案�
   const label = (id: string) => one<{ label: string | null; label_why: string | null }>(app.db, "select label, label_why from decisions where ref = ? and scene = 'triage'", id);
   expect(label(ref)).toMatchObject({ label: "needed", label_why: expect.stringContaining("该提醒我") });
   expect(label(other)!.label).toBeNull();
-  const replay = () => previewDecisionPlan({ app, userId: "owner", spaces: null }, { task: "triage", scope: "global", reason: "试一下", add: [{ id: "later", instructions: "和发布有关？", pick: "notify" }] });
+  const replay = () => previewDecisionPlan({ app, userId: "owner", spaces: null }, { task: "triage", scope: "global", add: [{ id: "later", instructions: "和发布有关？", pick: "notify" }] });
   expect(await replay()).toMatchObject({ recomputed: 2, needed: 1, missed: 1 });
 
   expect(coachTask(app, defaultContext(app))).toContain("发布单还差你点一下");
