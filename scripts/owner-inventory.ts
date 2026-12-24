@@ -95,7 +95,7 @@ const REVIEWED: readonly { file: string; category: Category; gateKind?: GateKind
   { file: "src/kernel/agent/session/inbox.ts", category: "owner-of", reason: "个人会话、空间、附件、工具身份或连接的归属和使用范围", positions: [[116, 57], [316, 108], [341, 73]] },
   { file: "src/kernel/agent/session/inbox.ts", category: "owner-of", reason: "个人连接、探测缓存、演示或对话的归属", positions: [[250, 42]] },
   { file: "src/kernel/agent/session/inbox.ts", category: "recipient", reason: "运行受益人、通知收件人或给收件人的处理策略", positions: [[210, 42], [222, 134]] },
-  { file: "src/context/sources/jobs/ingest.ts", category: "recipient", reason: "运行受益人、通知收件人或给收件人的处理策略", positions: [[428, 27]] },
+  { file: "src/context/sources/jobs/ingest.ts", category: "recipient", reason: "运行受益人、通知收件人或给收件人的处理策略", positions: [[494, 27]] },
   { file: "src/kernel/agent/jobs/periodic.ts", category: "recipient", reason: "运行受益人、通知收件人或给收件人的处理策略", positions: [[64, 19], [64, 67], [68, 30], [87, 16], [136, 57], [152, 138], [156, 33]] },
   { file: "src/loops/chat/live-progress.ts", category: "gate", gateKind: "admin", reason: "后台工具标题含执行细节，按实例管理查看权限隔离", positions: [[40, 38]] },
   { file: "src/kernel/agent/commands/operation-facts.ts", category: "gate", gateKind: "decision", reason: "确认、采纳、续轮或执行授权的决定权", positions: [[73, 14], [82, 14]] },

@@ -1551,7 +1551,7 @@
         "src/context/sources/intake/archive.ts": 2,
         "src/context/sources/intake/attention.ts": 1,
         "src/context/sources/intake/homing.ts": 3,
-        "src/context/sources/jobs/ingest.ts": 1,
+        "src/context/sources/jobs/ingest-queue.ts": 1,
         "src/context/sources/links/doc-links.ts": 2,
         "src/context/wiki/corrections.ts": 2,
         "src/kernel/agent/run/runs.ts": 2,

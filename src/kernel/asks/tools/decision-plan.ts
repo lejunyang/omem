@@ -39,7 +39,7 @@ export function registerDecisionPlanTools() {
   });
   def({
     name: "propose_decision_plan", schema: proposePlan, write: true,
-    description: "整理可提议改 ingest-precheck，巡检可提议改 heartbeat-precheck，接手有人找你的主助手可提议改 triage。限 global 层或本批会话的 chat 层。填写 reason，宿主回放最近 7 天，本人采纳后生效。" + pickHelp,
+    description: "整理可提议改 ingest-precheck 和 ingest-kind，巡检可提议改 heartbeat-precheck，接手有人找你的主助手可提议改 triage。限 global 层或本批会话的 chat 层。填写 reason，宿主回放最近 7 天，本人采纳后生效。" + pickHelp,
     async handler(ctx, args) {
       const source = planSource(args.task);
       if (!source.proposer || ctx.role !== source.proposer || ctx.spec) throw new HttpError(403, `只有执行「${source.label}」的角色可以提议改它`);
