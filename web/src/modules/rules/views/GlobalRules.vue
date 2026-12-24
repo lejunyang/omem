@@ -221,7 +221,7 @@ const SPACE_HINT = "消息和第一次看到的群只看这个空间的会话，
               <span class="small">哪些事</span>
               <UiCheckbox v-for="t in options.omemTypes ?? []" :key="t.type" :model-value="!!form.trigger.omemTypes?.includes(t.type)" size="sm" :title="t.type" @change="(v) => toggleOmemType(t.type, v)">{{ t.label }}</UiCheckbox>
             </div>
-            <small class="muted">{{ form.trigger.omemTypes?.length ? "" : "至少选一种。" }}omem 自己的事：运行结束或失败、评审结束、交办应用或丢弃、提问被回答或失效、事项新建或改了状态、流程阶段变了、插件发了信号。条件里用 omem 的字段细分（运行类型、档案、新状态、事项、流程和阶段）。这类规则自己起的运行结束时不会再叫醒这类规则（防止互相叫醒）；同一件事在同一个状态上十分钟内只算一次。选了空间就只看这个空间里的。</small>
+            <small class="muted">{{ form.trigger.omemTypes?.length ? "" : "至少选一种。" }}omem 自己的事：运行结束或失败、评审结束、交办应用或丢弃、提问被回答或失效、事项新建或改了状态、流程阶段变了、插件发了信号、工作指标越过门槛或回到门槛内。条件里用 omem 的字段细分（运行类型、档案、新状态、事项、流程和阶段；指标的名字、偏高偏低、现在的数、比平时差多少）。指标的每次越线只触发一次，补记和改动旧数不触发；规则处理了的越线，不再另外提醒你。这类规则自己起的运行结束时不会再叫醒这类规则（防止互相叫醒）；同一件事在同一个状态上十分钟内只算一次。选了空间就只看这个空间里的。</small>
           </template>
           <template v-if="docRule">
             <textarea :value="(form.trigger.docs ?? []).join('\n')" class="input mono small" rows="3" placeholder="要盯的飞书文档、电子表格、多维表格或知识库页面的链接，一行一个；不填就看机器人订阅了的所有文档" aria-label="要盯的文档" @input="(e) => ((form!.trigger.docs = docLinks((e.target as HTMLTextAreaElement).value)), touch())" />

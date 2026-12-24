@@ -53,7 +53,7 @@ function scriptNote(app: App, i: SituationInstance) {
   const lib = isOwner(app, i.userId) ? wakeScripts() : undefined;
   if (!lib) return "";
   const list = lib.list(app).slice(0, 20).map(p => `「${p.name}」${truncate(p.description, 80)}`);
-  return `要隔一阵就查同样几项的（指标、发布进度、有没有新报错），不要隔几分钟醒来自己查一遍：用 wake 的 on_script，宿主按间隔跑脚本，输出满足条件才叫醒你。条件写需要你处理的情况，比如越线、状态变了、出现新报错；每次醒来按看到的改参数、条件和间隔，再设下一个。${list.length ? `现有脚本：${list.join("；")}。` : ""}${list.length ? "没有合适的" : "还没有脚本，"}就用 propose_probe 提一个：对象、时间窗做成参数，输出 JSON，提了就能先用 on_script 设上，本人保存后开始查。脚本判断不了、要读内容的才用 after，间隔放宽。`;
+  return `要隔一阵就查同样几项的（指标、发布进度、有没有新报错），不要隔几分钟醒来自己查一遍：用 wake 的 on_script，宿主按间隔跑脚本，输出满足条件才叫醒你。条件写需要你处理的情况，比如越线、状态变了、出现新报错。先用接着盯（keep_watching）：叫醒你以后宿主继续查到窗口结束，同一个异常没恢复不重复叫，更差了或恢复了再叫，不用每次醒来重设；量小时看不准的数加 enough。要改条件或间隔，用同一个脚本和参数再设一次。${list.length ? `现有脚本：${list.join("；")}。` : ""}${list.length ? "没有合适的" : "还没有脚本，"}就用 propose_probe 提一个：对象、时间窗做成参数，输出 JSON，提了就能先用 on_script 设上，本人保存后开始查。脚本判断不了、要读内容的才用 after，间隔放宽。`;
 }
 
 /** 一单一群里常有同事在跟：先认清是谁在处理，别把每一步都交给本人确认。 */

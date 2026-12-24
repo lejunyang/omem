@@ -14,7 +14,8 @@ export const fields: Record<string, Record<string, string>> = {
   "chat-new": chat,
   doc: { "doc.title": "文档标题", "doc.type": "文档类型", "doc.location": "文档所在目录", "change.kind": "变化类型", "change.text": "变化的内容", "change.added": "新增文字", "change.editor": "修改人" },
   object: { "object.title": "对象标题", "object.kind": "对象类型", "object.status": "新状态", "object.from": "原状态", "object.change": "变化类型", "object.note": "变化说明" },
-  omem: { "omem.title": "标题", "omem.kind": "类型", "omem.type": "事件", "omem.status": "新状态", "omem.from": "原状态", "omem.text": "内容", "omem.item": "关联事项" },
+  omem: { "omem.title": "标题", "omem.kind": "类型", "omem.type": "事件", "omem.status": "新状态", "omem.from": "原状态", "omem.text": "内容", "omem.item": "关联事项",
+    "omem.side": "指标偏高偏低（up / down）", "omem.value": "指标现在的数", "omem.usual": "指标平时的数", "omem.change": "指标比平时差百分之几", "omem.dims": "指标按什么拆开的哪一份", "omem.day": "指标是哪天的数" },
   schedule: {},
 };
 export const triggers = TRIGGERS.filter(t => Object.hasOwn(fields, t.value));
@@ -22,8 +23,11 @@ export const events = [
   { value: "run.done", label: "运行结束" }, { value: "run.failed", label: "运行失败" },
   { value: "review.done", label: "评审结束" }, { value: "item.created", label: "新事项" },
   { value: "item.status", label: "事项状态变化" }, { value: "flow.stage", label: "流程阶段变化" },
+  { value: "metric.crossed", label: "工作指标越过门槛" }, { value: "metric.back", label: "工作指标回到门槛内" },
 ];
-export const ops = ["contains", "equals", "startsWith", "endsWith", "in", "matches", "is"];
+export const ops = ["contains", "equals", "startsWith", "endsWith", "in", "matches", "gte", "lte", "is"];
+/** The figures of a metric are compared as numbers. */
+export const metricOps = Object.fromEntries(["omem.value", "omem.usual", "omem.change"].map(f => [f, ["gte", "lte", "equals"]]));
 export const actions = [
   { value: "notify" as const, label: "通知主人" },
   { value: "delay" as const, label: "延时" },

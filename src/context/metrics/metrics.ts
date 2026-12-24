@@ -9,6 +9,7 @@ import { personalSpaceId } from "../../core/users.ts";
 import { hostAccount, spaceJobUser } from "../../kernel/identity/space-jobs.ts";
 import { runBeneficiary } from "../../kernel/identity/run-subjects.ts";
 import { metricAccount } from "./account.ts";
+import { handMove } from "./moves.ts";
 import type { MetricScript, TakeState } from "./script-take.ts";
 import { HttpError, json, newId, now, truncate, sameJson } from "../../core/util.ts";
 import { fingerprint, mayPropose, recordChoice } from "../items/choices.ts";
@@ -34,7 +35,8 @@ import { fingerprint, mayPropose, recordChoice } from "../items/choices.ts";
  * A point recorded is compared with the metric's baseline (its own, or the median of the points before
  * it); a change past the threshold of an active metric is told once, when it crosses: into the
  * conversation of the 关注 it serves, on the item's timeline, and to the owner as a later-urgency
- * notification.
+ * notification. Rules hear of it first, and of the way back (moves.ts); where one acted, the owner is
+ * not notified on top.
  */
 export type MetricSchedule = "none" | "hourly" | "daily" | "weekly";
 export type MetricStatus = "active" | "paused" | "proposed" | "dropped";
@@ -364,7 +366,7 @@ export const describeChange = (m: Metric, c: MetricChange) =>
 /**
  * Record points (from a collection run or by hand); a kept metric that crosses its threshold is told
  * (`tell`: "timeline" leaves the owner's notification to the caller). Returns the change of each series
- * touched; `fresh`: it was not past the threshold before these points.
+ * touched; `fresh`: it was not past the threshold before these points; `ruled`: a rule acted on it.
  */
 export async function recordPoints(app: App, idOrName: string, given: { value: number; at?: string; dims?: Record<string, string>; note?: string }[], runId: string | null = null, opts: { defaultItemId?: string; tell?: "owner" | "timeline" | "none" } = {}) {
   const m = requireMetric(app, idOrName);
@@ -373,7 +375,7 @@ export async function recordPoints(app: App, idOrName: string, given: { value: n
   const at = now();
   const points = given.map((p) => ({ ...p, at: dayKey(app, m, p) }));
   const series = [...new Set(points.map((p) => dimsKey(p.dims)))];
-  const latest = (d: string) => changeOf(m, metricPoints(app, m.id, { dims: json(d, {}), limit: 30 }));
+  const latest = (d: string) => metricPoints(app, m.id, { dims: json(d, {}), limit: 30 });
   const was = new Map(series.map((d) => [d, latest(d)]));
   tx(app.db, () => {
     for (const p of points) {
@@ -383,17 +385,31 @@ export async function recordPoints(app: App, idOrName: string, given: { value: n
     }
     run(app.db, "update metrics set last_at = ?, updated_at = ? where id = ?", at, at, m.id);
   });
-  const changes = series.map((d) => {
-    const change = latest(d);
-    return { dims: json<Record<string, string>>(d, {}), change, fresh: crosses(change, was.get(d)) };
-  });
-  const crossed = changes.filter((c) => c.fresh);
   // A proposal (or a paused metric) is taken but never told: the owner has not said they want it.
+  const tell = m.status === "active" && opts.tell !== "none";
+  const changes = [];
+  for (const d of series) {
+    const kept = latest(d), before = was.get(d)!, change = changeOf(m, kept)!, off = changeOf(m, before);
+    const c = { dims: json<Record<string, string>>(d, {}), change, fresh: crosses(change, off), ruled: false };
+    changes.push(c);
+    // Rules hear of a new figure, not of an older one that was filled in or corrected.
+    const { at: figure } = kept.at(-1)!;
+    if (!tell || figure <= (before.at(-1)?.at ?? "")) continue;
+    // It is back when the figure moved, not when the usual one caught up with it.
+    const back = !!off?.flagged && !change.flagged && !changeOf({ ...m, baseline: off.base! }, kept)!.flagged;
+    if (!c.fresh && !back) continue;
+    c.ruled = await handMove(app, m, {
+      turn: back ? "back" : "crossed", at: figure, wholeDay: m.schedule !== "hourly" && WHOLE_DAY.test(figure), dims: c.dims, now: change, off: back ? off : change,
+      text: dimsText(c.dims) + describeChange(m, back ? { ...change, good: null } : change), itemId: m.itemId ?? opts.defaultItemId, runId,
+    });
+  }
+  const crossed = changes.filter((c) => c.fresh);
   // The newest point recorded names this crossing in the change ledger: collecting the same points again is the same change.
   const newest = points.map((p) => p.at ?? at).sort().at(-1) ?? at;
-  if (crossed.length && m.status === "active" && opts.tell !== "none") {
-    const lines = crossed.map((c) => dimsText(c.dims) + describeChange(m, c.change!));
-    if (opts.tell !== "timeline") await tellOwner(app, m, lines);
+  if (crossed.length && tell) {
+    const line = (c: typeof crossed[number]) => dimsText(c.dims) + describeChange(m, c.change);
+    const lines = crossed.map(line), untold = crossed.filter((c) => !c.ruled).map(line);
+    if (opts.tell !== "timeline" && untold.length) await tellOwner(app, m, untold);
     await noteChange(app, m, lines, m.itemId ?? opts.defaultItemId, `metric:${m.id}@${newest}`);
   }
   return changes;

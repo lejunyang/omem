@@ -154,6 +154,8 @@ function inScope(app: App, r: Rule, e: RuleEvent) {
     // What a rule's own run did never wakes that rule again (rules/omem-events.ts).
     if (e.omem.ruleId === r.id) return false;
     if (r.spaceId && r.spaceId !== e.omem.space) return false;
+    // A figure is for those who may see the metric.
+    if (e.omem.type.startsWith("metric.") && !can(app, ruleAccount(app, r).userId, "metrics.view", e.omem.space!)) return false;
   }
   if (e.doc && r.trigger.docs?.length) return r.trigger.docs.some((link) => ruleContext("lark")?.matchesDoc?.(app, link, e.doc!.token) ?? false);
   return true;

@@ -81,7 +81,7 @@ function registerMetricTools() {
 
   def({
     name: "metric_record",
-    description: "记下指标的值（取数后调用）：每个点一个值，带时间（不传就是现在）和维度。和基线比变化超过门槛时，宿主会告诉本人、写进关联的关注和事项。",
+    description: "记下指标的值（取数后调用）：每个点一个值，带时间（不传就是现在）和维度。和基线比变化超过门槛时，宿主会告诉本人（有规则处理了就不再提醒）、写进关联的关注和事项。",
     write: true,
     schema: z.object({
       metric: z.string().describe("指标 id 或名字"),
@@ -92,8 +92,8 @@ function registerMetricTools() {
       const m = requireMetric(ctx.app, a.metric);
       writeSpace(ctx, m.spaceId, "metrics.edit");
       const changes = await recordPoints(ctx.app, m.id, a.points, ctx.runId, { defaultItemId: !m.itemId && ownTurn(ctx) ? turnLine(ctx, "items.operate")?.id : undefined });
-      const told = (fresh: boolean) => m.status === "active" ? fresh ? "（超过门槛，已告诉本人）" : "（还在门槛以外，越过那次已经告诉过本人）" : m.status === "proposed" ? "（超过门槛；指标还待本人确认，没有通知）" : "（超过门槛；指标暂停中，没有通知）";
-      const lines = changes.filter((c) => c.change).map((c) => `${dimsText(c.dims)}${describeChange(m, c.change!)}${c.change!.flagged ? told(c.fresh) : ""}`);
+      const told = (c: typeof changes[number]) => m.status === "active" ? c.ruled ? "（超过门槛，已由本人的规则处理，没有另外提醒）" : c.fresh ? "（超过门槛，已告诉本人）" : "（还在门槛以外，越过那次已经告诉过本人）" : m.status === "proposed" ? "（超过门槛；指标还待本人确认，没有通知）" : "（超过门槛；指标暂停中，没有通知）";
+      const lines = changes.map((c) => `${dimsText(c.dims)}${describeChange(m, c.change)}${c.change.flagged ? told(c) : ""}`);
       return `已记 ${a.points.length} 个点。${lines.length ? `\n${lines.join("\n")}` : ""}`;
     },
   });
