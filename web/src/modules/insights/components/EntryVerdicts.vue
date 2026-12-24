@@ -1,12 +1,15 @@
 <script setup lang="ts">
-import { computed } from "vue";
+import { computed, ref } from "vue";
 import HelpText from "../../../ui/HelpText.vue";
+import { moduleOn } from "../../../lib/caps";
+import { state } from "../../../store";
+import QuietMessages from "./QuietMessages.vue";
 import type { Section } from "../../../../../src/loops/insights/types";
 
 /**
  * 后台任务那一节里的一小张表：近 7 天四个入口（规则、关注、持续跟进、有人找你）各出了什么结论，
  * 数的是处理台账的行（src/loops/insights/yield.ts `verdicts7d`）。实例开着“一条消息只让一个入口答”时，
- * 下面多一行定了归属、被别的入口接手的条数。没有台账行时整块不出现。
+ * 下面多一行定了归属、被别的入口接手的条数。没有台账行时整块不出现。本人点“没做什么”的数字能看是哪几条，标“这条该提醒我”。
  */
 const props = defineProps<{ section: Section }>();
 
@@ -17,6 +20,8 @@ const COLUMNS = [
 ] as const;
 
 const verdicts = computed(() => props.section.verdicts7d);
+const canMark = computed(() => state.me?.role === "owner" && moduleOn("intake"));
+const opened = ref<(typeof ENTRIES)[number] | null>(null);
 const claims = computed(() => (props.section.claims7d === undefined ? null : { claims: props.section.claims7d, handoffs: props.section.handoffs7d ?? 0 }));
 </script>
 
@@ -32,11 +37,16 @@ const claims = computed(() => (props.section.claims7d === undefined ? null : { c
         <tbody>
           <tr v-for="e in ENTRIES" :key="e.key">
             <th scope="row">{{ e.label }}</th>
-            <td v-for="c in COLUMNS" :key="c.key" :class="{ zero: !verdicts[e.key][c.key] }">{{ verdicts[e.key][c.key] }}</td>
+            <td v-for="c in COLUMNS" :key="c.key" :class="{ zero: !verdicts[e.key][c.key] }">
+              <button v-if="canMark && c.key === 'quiet' && verdicts[e.key].quiet" type="button" class="lnk" :aria-expanded="opened?.key === e.key" :aria-label="`看${e.label}没做什么的 ${verdicts[e.key].quiet} 行是哪些消息`" @click="opened = opened?.key === e.key ? null : e">{{ verdicts[e.key].quiet }}</button>
+              <template v-else>{{ verdicts[e.key][c.key] }}</template>
+            </td>
           </tr>
         </tbody>
       </table>
     </div>
+    <p v-if="canMark && !opened" class="small muted">点“没做什么”下面的数字，看是哪几条；该提醒你的标出来，以后像它的会提醒。</p>
+    <QuietMessages v-if="opened" :entry="opened.key" :label="opened.label" />
     <p v-if="claims" class="small muted">近 7 天 {{ claims.claims }} 条消息定了由谁答，其中 {{ claims.handoffs }} 条被放弃后由别的入口接手。</p>
   </div>
 </template>

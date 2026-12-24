@@ -87,6 +87,8 @@ export type ProposalKind = {
    * Local reads only.
    */
   visibleWhere?(app: App, userId: string): { sql: string; params: SqlValue[] };
+  /** Waits on the 提议 page and in 待处理 without telling its deciders: what the assistant learned by itself is not worth a message each. */
+  quiet?: true;
   /** Whoever says no writes why, whoever says yes may add a word: the person who proposed it is told. */
   rejectReason?: true;
   /** References to what the record takes from that its evidence does not name (`src:`, `mem:`, `page:`). */

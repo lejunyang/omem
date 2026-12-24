@@ -6,7 +6,7 @@ import type { App } from "../../core/app.ts";
 import { all, one } from "../../core/db.ts";
 import { decide, decisionReady, type DecisionOptions, type DecisionResult } from "../../kernel/asks/decision.ts";
 import { sharedLadder } from "../../kernel/runs/ladder.ts";
-import { listIgnoreRules } from "../../kernel/asks/notify-lessons.ts";
+import { listIgnoreRules, remindLines } from "../../kernel/asks/notify-lessons.ts";
 import { findSpace, relatedIds } from "../../core/spaces.ts";
 import { hostAccount } from "../../kernel/identity/space-jobs.ts";
 import { isOwner } from "../../kernel/identity/permissions.ts";
@@ -137,7 +137,7 @@ export async function triageMaterial(app: App, userId: string, channel: MentionC
   const space = findSpace(app, input.spaceId);
   const related = relatedIds(app, input.spaceId).filter((id) => host || !spaces || spaces.includes(id)).map((id) => findSpace(app, id)?.name ?? id);
   const text = input.messages.map((m) => m.text).join("\n");
-  const ignore = listIgnoreRules(app, userId).map((r) => `- ${r.rule}`);
+  const ignore = listIgnoreRules(app, userId).map((r) => `- ${r.rule}`), reminds = remindLines(app, userId);
   const items = itemLines(app, userId, input, spaces);
   const hits = await hitLines(app, text, spaces, userId);
   const links = linkLines(app, userId, input.messages.map((m) => m.text));
@@ -187,6 +187,7 @@ export async function triageMaterial(app: App, userId: string, channel: MentionC
     ...(cases ? { 相近的案例: cases } : {}),
     ...(playbook ? { 有人找你的经验: playbook } : {}),
     ...(ignore.length ? { 本人说过不用提醒的: ignore.join("\n") } : {}),
+    ...(reminds ? { 判成不用管以后本人标过该提醒的: reminds } : {}),
     现在: new Date().toLocaleString("zh-CN", { hour12: false, timeZone: app.config.timezone, weekday: "short", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit" }),
   };
 }

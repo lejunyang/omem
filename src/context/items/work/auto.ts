@@ -96,7 +96,7 @@ export type GateInput = { kind: ItemKind; title: string; detail?: string; dueAt?
 /** What the decision model reads. */
 export async function gateMaterial(app: App, p: GateInput): Promise<Record<string, string>> {
   const { workStateBrief } = await import("../../work/work-state.ts");
-  const { listIgnoreRules } = await import("../../../kernel/asks/notify-lessons.ts");
+  const { listIgnoreRules, remindLines } = await import("../../../kernel/asks/notify-lessons.ts");
   // The work state, 关注, earlier choices and ignore rules are the owner's: a member's item is judged on itself.
   const owner = p.userId === "owner";
   const listens = owner ? await activeListens(app) : [];
@@ -118,6 +118,7 @@ export async function gateMaterial(app: App, p: GateInput): Promise<Record<strin
     本人让助手盯着的关注: listens.map((c) => `- ${c.name}${c.note ? `：${flat(c.note, 120)}` : ""}`).join("\n") || "（没有）",
     本人以往对自动建的事项的取舍: cases.map(caseLine).join("\n") || "（还没有）",
     本人的免提醒规则: rules.map((r) => `- ${r.rule}`).join("\n") || "（没有）",
+    ...(owner && remindLines(app, p.userId) ? { 判成不用管以后本人标过该提醒的消息: remindLines(app, p.userId) } : {}),
   };
 }
 

@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { onMounted, ref } from "vue";
-import { get, post } from "../../../api";
+import { get, post, put } from "../../../api";
 import Icon from "../../../ui/Icon.vue";
 import Skeleton from "../../../ui/Skeleton.vue";
 import Markdown from "../../../ui/Markdown.vue";
@@ -13,13 +13,15 @@ const inFeishu = (n: N) => !!(n.pushed || n.larkMessageId);
 const list = ref<N[]>([]);
 const loading = ref(true);
 const rules = ref<{ id: string; rule: string }[]>([]);
+/** 数据页上标过“这条该提醒我”的消息：判断像不像忽略规则时的反例。 */
+const reminds = ref<{ id: string; text: string }[]>([]);
 const rulesLoading = ref(true);
 const rulesError = ref("");
 const deleting = ref<string[]>([]);
 async function loadRules() {
   rulesError.value = "";
   rulesLoading.value = true;
-  try { rules.value = (await get<{ rules: typeof rules.value }>("/api/notify-ignore-rules")).rules; }
+  try { ({ rules: rules.value, reminds: reminds.value } = await get<{ rules: typeof rules.value; reminds: typeof reminds.value }>("/api/notify-ignore-rules")); }
   catch (e) { rulesError.value = (e as Error).message; }
   finally { rulesLoading.value = false; }
 }
@@ -29,6 +31,14 @@ async function deleteRule(id: string) {
     await post("/api/notify-ignore-rules/delete", { id });
     rules.value = rules.value.filter((r) => r.id !== id);
     toast("已删除忽略规则", "ok");
+  } catch (e) { toast((e as Error).message, "error"); }
+  finally { deleting.value = deleting.value.filter((r) => r !== id); }
+}
+async function unmark(id: string) {
+  deleting.value.push(id);
+  try {
+    await put(`/api/listen/quiet/${encodeURIComponent(id)}`, { remind: false });
+    reminds.value = reminds.value.filter((r) => r.id !== id);
   } catch (e) { toast((e as Error).message, "error"); }
   finally { deleting.value = deleting.value.filter((r) => r !== id); }
 }
@@ -97,6 +107,12 @@ onMounted(async () => {
           <span>{{ rule.rule }}</span><button class="btn sm" :disabled="deleting.includes(rule.id)" :aria-label="`删除忽略规则：${rule.rule}`" @click="deleteRule(rule.id)">删除</button>
         </div>
         <p v-if="!rules.length" class="muted small">还没有忽略规则。</p>
+        <template v-if="reminds.length">
+          <p class="small muted">你标过“该提醒我”的消息，像它们的不会被上面的规则拦下：</p>
+          <div v-for="r in reminds" :key="r.id" class="row rule">
+            <span>{{ r.text }}</span><button class="btn sm" :disabled="deleting.includes(r.id)" :aria-label="`取消标记：${r.text}`" @click="unmark(r.id)">取消</button>
+          </div>
+        </template>
       </template>
     </details>
     <Skeleton v-if="loading" variant="cards" :rows="4" />

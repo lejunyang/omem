@@ -1,7 +1,7 @@
 import type { App } from "../../core/app.ts";
 import { askModel, jsonIn } from "../agent/backends/oneshot.ts";
 import { isOwner } from "../identity/permissions.ts";
-import { addIgnoreRule, IGNORE_GATE_PROMPT, listIgnoreRules, recordIgnoreHit, type IgnoreRule } from "./notify-lessons.ts";
+import { addIgnoreRule, IGNORE_GATE_PROMPT, listIgnoreRules, recordIgnoreHit, remindLines, type IgnoreRule } from "./notify-lessons.ts";
 
 /**
  * Ask the model whether this notification falls under one of its person's own
@@ -15,8 +15,10 @@ export async function aiIgnoreMatch(
   if (n.urgency === "urgent") return null; // never let a learned rule silence something marked urgent
   const rules = listIgnoreRules(app, n.userId);
   if (!rules.length) return null;
+  const reminds = remindLines(app, n.userId);
   const prompt = IGNORE_GATE_PROMPT
     .replace("{rules}", rules.map((r) => `- id=${r.id}：${r.rule}`).join("\n"))
+    .replace("{reminds}", () => reminds ? `\n下面这些消息本人标过“该提醒我”，像它们的不算同类：\n${reminds}\n` : "")
     .replace("{title}", n.title)
     .replace("{body}", (n.body ?? "").slice(0, 1000));
   const verdict = jsonIn<{ mute?: boolean; ruleId?: string | null; reason?: string }>(await askModel(app, prompt, { task: "notify-ignore", userId: n.userId, memberRouting: !isOwner(app, n.userId) }));
