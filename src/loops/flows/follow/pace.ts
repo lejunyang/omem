@@ -5,7 +5,7 @@ import { changeKinds, changeLines, workChanges } from "../../../context/work/cha
 import { parseLineRef, type LineRef } from "../../../context/sources/findings.ts";
 import type { Item } from "../../../context/items/store.ts";
 import { descendantIds } from "../../../context/items/tree.ts";
-import { openIdsOf, writtenBy } from "../../../kernel/identity/chat-readers.ts";
+import { theirsOrNamed } from "../../../kernel/identity/chat-readers.ts";
 import { nearDeadline } from "./budget.ts";
 
 /**
@@ -33,13 +33,9 @@ export function heldWords(app: App, last: Handled, until: Date) {
 
 /** 引用的聊天行里有他自己说的话，或者有人点了他的名。 */
 export function aimedAt(app: App, userId: string, refs: (string | LineRef)[]) {
-  const theirs = writtenBy(app, userId), ids = openIdsOf(app, userId);
-  const named = [`(${theirs.sql})`, ...ids.map(() => "m.mentions like ?")].join(" or ");
-  const args = [...theirs.args, ...ids.map((id) => `%"${id}"%`)];
   return refs.some((r) => {
     const ref = typeof r === "string" ? parseLineRef(r) : r;
-    return !!ref && !!one(app.db, `select 1 from lark_message_lines l join lark_messages m on m.message_id = l.message_id where l.source_id = ? and l.line between ? and ? and (${named})
-      union all select 1 from lark_messages m where m.source_id = ? and m.line between ? and ? and (${named}) limit 1`, ref.sourceId, ref.from, ref.to, ...args, ref.sourceId, ref.from, ref.to, ...args);
+    return !!ref && theirsOrNamed(app, userId, ref);
   });
 }
 

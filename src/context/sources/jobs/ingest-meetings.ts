@@ -5,6 +5,7 @@ import { getRun, ResumeRunAt, runUser, type RunContext } from "../../../kernel/a
 import { runWrites } from "../../../kernel/agent/run/run-writes.ts";
 import { classify } from "../../../kernel/modules/context-classes.ts";
 import { contextActive } from "../../../kernel/modules/context-state.ts";
+import { endedMeetings, type EndedMeeting } from "../run-context.ts";
 import { getSource, sourceText, type Source } from "../store.ts";
 import type { Reading } from "./ingest-follow.ts";
 import { narrowRun, partOf, putBack, queuedIngest } from "./ingest-queue.ts";
@@ -19,17 +20,15 @@ const MINUTE = 60_000, RECENT = 7 * 86400_000, CHAT_AFTER = 86400_000;
 const AGAIN = 3 * MINUTE, WAIT = 60 * MINUTE;
 const LINES = 12;
 
-type Meeting = { meeting_id: string; topic: string; chat_id: string | null; source_id: string | null; minutes_token: string | null; started_at: string; ended_at: string };
-const recentMeetings = (app: App) => all<Meeting>(app.db,
-  "select meeting_id, topic, chat_id, source_id, minutes_token, started_at, ended_at from lark_meetings where ended_at >= ? and plan is not null order by ended_at desc", new Date(Date.now() - RECENT).toISOString());
+const recentMeetings = (app: App) => endedMeetings(app, Date.now() - RECENT);
 /** 替这个人做的会后整理，会中旁听的不算。 */
-const rounds = (app: App, m: Meeting, userId: string) => all<{ id: string; status: string; created_at: string }>(app.db,
+const rounds = (app: App, m: EndedMeeting, userId: string) => all<{ id: string; status: string; created_at: string }>(app.db,
   "select id, status, created_at from runs where lane = ? and kind = 'agent' and user_id = ? and json_extract(input, '$.meetingWindow') is null order by created_at", `meeting:${m.meeting_id}`, userId);
 
 /** 会议自己的那份记录，或它的妙记。 */
-const ownRecord = (m: Meeting, s: Source) => s.id === m.source_id || !!m.minutes_token && s.uri === `lark:minutes:${m.minutes_token}`;
+const ownRecord = (m: EndedMeeting, s: Source) => s.id === m.source_id || !!m.minutes_token && s.uri === `lark:minutes:${m.minutes_token}`;
 /** 开会的群里当天的话、转发的卡片和提到这场会的纪要也算。 */
-function about(app: App, m: Meeting, s: Source, r: Reading, only?: number[]) {
+function about(app: App, m: EndedMeeting, s: Source, r: Reading, only?: number[]) {
   if (ownRecord(m, s)) return true;
   if (s.kind === "chat" && m.chat_id && s.uri.startsWith(`lark:${m.chat_id}`) && s.updatedAt >= m.started_at && Date.now() - Date.parse(m.ended_at) < CHAT_AFTER) return true;
   const text = s.kind === "chat" ? appendedText(app, s.id, r.to - r.from + 1, only) : `${s.title}\n${sourceText(app, s.id).slice(0, 2000)}`;
