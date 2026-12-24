@@ -9,6 +9,7 @@ import { ingestReadRanges } from "../../sources/store.ts";
 import { getItem, isClosed, itemEvents, listItems, upsertItem, type Item, type ItemKind } from "../store.ts";
 import { descendantIds, lineLike } from "../tree.ts";
 import { moduleEnabled } from "../../../kernel/modules/switch.ts";
+import { changeLines, workChanges } from "../../work/changes.ts";
 
 /**
  * Items close themselves, so the owner never has to tick off what they already handled, and is never
@@ -227,9 +228,9 @@ export type OwnerLine = { atMs: number; text: string; ref: string };
 /**
  * `findings`: the 整理结果 about it since the last look (the evidence, each citing its lines), `seen` the ids
  * to remember as judged. `lines`: the owner's later lines no 整理 has read (its fallback), `latestMs` how
- * far those have been looked at. `reactions`: the owner's emoji on the cited message.
+ * far those have been looked at. `reactions`: the owner's emoji on the cited message. `since`: the last look, or when it was made.
  */
-export type Candidate = { item: Item; lines: OwnerLine[]; latestMs: number; reactions: string[]; findings: SettleFinding[]; seen: string[]; more?: number };
+export type Candidate = { item: Item; lines: OwnerLine[]; latestMs: number; reactions: string[]; findings: SettleFinding[]; seen: string[]; more?: number; since: string };
 
 const isDoneReaction = (r: string) => /^(DONE|CHECKMARK|CHECK|已完成)$/i.test(r);
 
@@ -333,7 +334,7 @@ export async function handledCandidates(app: App, opts: { maxReactionChecks?: nu
     if (lineLike(app, item)) continue;
     const chatRefs = item.sourceRefs.filter((r) => r.startsWith("src:"));
     const f = chatRefs.length ? ownerFollowUp(app, chatRefs, 1000, item.userId) : null;
-    const check = one<{ evidence_ms: number; reactions_at: string | null; findings: string }>(app.db, "select evidence_ms, reactions_at, findings from item_checks where item_id = ?", item.id);
+    const check = one<{ checked_at: string; evidence_ms: number; reactions_at: string | null; findings: string }>(app.db, "select checked_at, evidence_ms, reactions_at, findings from item_checks where item_id = ?", item.id);
     let reactions: string[] = [];
     if (f?.triggers.length) {
       const ids = f.triggers.map((t) => t.messageId).filter((x): x is string => !!x);
@@ -364,7 +365,7 @@ export async function handledCandidates(app: App, opts: { maxReactionChecks?: nu
       }
     }
     if (shown.length || lines.length || reactions.length)
-      out.push({ item, lines, latestMs, reactions, findings: shown.map((r) => toSettleFinding(app, r)), seen: fresh.map((r) => r.id), ...(fresh.length > shown.length ? { more: fresh.length - shown.length } : {}) });
+      out.push({ item, lines, latestMs, reactions, findings: shown.map((r) => toSettleFinding(app, r)), seen: fresh.map((r) => r.id), since: check?.checked_at ?? item.createdAt, ...(fresh.length > shown.length ? { more: fresh.length - shown.length } : {}) });
   }
   return out;
 }
@@ -398,10 +399,12 @@ export function candidatesTask(app: App, cs: Candidate[], reads?: SourcePassage[
         if (ref) reads?.push({ source: ref.sourceId, from: ref.from, to: ref.to });
       }
       const fmt = (ms: number) => localStamp(ms, app.config.timezone);
+      const { changes } = workChanges(app, { userId: i.userId, spaces: [i.spaceId], since: c.since, limit: 6, newest: true, kinds: ["item", "flow"], alone: true, items: [i.id] });
       return [
         `### ${i.id} [${i.kind}/${i.status}] ${i.title}`,
         `建于 ${localStamp(i.createdAt, app.config.timezone)}${i.waitingOn ? `；等待 ${i.waitingOn}` : ""}${i.dueAt ? `；截止 ${i.dueAt}` : ""}${i.sourceRefs.length ? `；来源 ${i.sourceRefs.join(" ")}` : ""}`,
         i.detail ? `详情：${truncate(i.detail, 300)}` : "",
+        changes.length ? `${fmt(Date.parse(c.since))} 以后事项上记下的变化（查全了，早的在前）：\n${changeLines(app, changes)}` : "",
         c.reactions.length ? `本人对来源消息回了表情：${c.reactions.join("、")}` : "",
         c.findings.length ? `整理结果（整理读过原话后记下的；依据是每条的引用，要细看用 read_source 读引用前后几行）：\n${c.findings.map((f) => findingLine(f, i)).join("\n")}${c.more ? `\n（还有 ${c.more} 条更早的，需要时用 read_findings 读）` : ""}` : "",
         c.lines.length ? `本人之后在同一会话里说的话（这几行没有经过整理）：\n${c.lines.map((l) => `- ${fmt(l.atMs)} ${truncate(l.text, 200)}（${l.ref}）`).join("\n")}` : "",

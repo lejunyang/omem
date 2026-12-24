@@ -44,7 +44,7 @@ export type Transition = { from: string; to: string; count: number };
 /** 是非题方案回放给多 / 少；多选一方案给每种“从哪种处理变成哪种”的批数（`transitions`）。 */
 export type Replay =
   | { recomputed: number; unavailable: number; more: number; less: number; missed: number; missedGroups: string[]; transitions?: undefined }
-  | { recomputed: number; unavailable: number; transitions: Transition[]; more?: undefined; less?: undefined; missed?: undefined; missedGroups?: undefined };
+  | { recomputed: number; unavailable: number; transitions: Transition[]; needed: number; missed: number; more?: undefined; less?: undefined; missedGroups?: undefined };
 export type Scope = "global" | "chat" | "mine" | "space";
 
 /**
@@ -290,7 +290,7 @@ export function replayText(r: Replay, task: string, days = 7) {
   const gap = r.unavailable ? `；${r.unavailable} ${unit}缺答案没法重算` : "";
   if (r.transitions) {
     const moved = r.transitions.reduce((s, t) => s + t.count, 0);
-    return `最近 ${days} 天重算了 ${r.recomputed} ${unit}：${moved ? `${moved} ${unit}的结论会变` : "结论都不变"}${gap}。`;
+    return `最近 ${days} 天重算了 ${r.recomputed} ${unit}：${moved ? `${moved} ${unit}的结论会变` : "结论都不变"}${r.needed ? `；事后看该提醒的 ${r.needed} ${unit}里，这样改还有 ${r.missed} ${unit}不提醒` : ""}${gap}。`;
   }
   const head = `最近 ${days} 天重算了 ${r.recomputed} ${unit}：会${more} ${r.more} ${unit}，${less} ${r.less} ${unit}`;
   const missed = r.less ? `，其中 ${r.missed} ${unit}抽查时发现过漏看` : "";

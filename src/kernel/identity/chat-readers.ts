@@ -61,6 +61,15 @@ export function wroteSince(app: App, userId: string, at: { chatId: string; topic
     at.chatId, ...theirs.args, at.atMs, at.topicId, at.topicId);
 }
 
+/** One of these lines of a chat is their own, or names them. */
+export function theirsOrNamed(app: App, userId: string, at: { sourceId: string; from: number; to: number }) {
+  const theirs = writtenBy(app, userId), ids = openIdsOf(app, userId);
+  const named = [`(${theirs.sql})`, ...ids.map(() => "m.mentions like ?")].join(" or ");
+  const args = [at.sourceId, at.from, at.to, ...theirs.args, ...ids.map((id) => `%"${id}"%`)];
+  return !!one(app.db, `select 1 from lark_message_lines l join lark_messages m on m.message_id = l.message_id where l.source_id = ? and l.line between ? and ? and (${named})
+    union all select 1 from lark_messages m where m.source_id = ? and m.line between ? and ? and (${named}) limit 1`, ...args, ...args);
+}
+
 function entry(app: App, userId: string, fresh = false): Entry | null {
   if (userId === OWNER) return null;
   let byUser = cache.get(app);

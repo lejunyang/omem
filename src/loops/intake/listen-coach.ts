@@ -3,7 +3,7 @@ import { beforeBehavior, noteBehavior } from "../improve/behavior-changes.ts";
 import { situationCases } from "../situations/instances.ts";
 import type { App } from "../../core/app.ts";
 import { all, one, run } from "../../core/db.ts";
-import { HttpError, now, truncate, sameJson } from "../../core/util.ts";
+import { HttpError, now, truncate } from "../../core/util.ts";
 import { hostAccount, requireHostAccount, requireHostRun } from "../../kernel/identity/space-jobs.ts";
 import { runReadScope, runUser } from "../../kernel/identity/run-subjects.ts";
 import { createRun, type RunContext, runsInLane } from "../../kernel/agent/run/runs.ts";
@@ -11,14 +11,15 @@ import { writeWorkFile } from "../../context/sources/work.ts";
 import { casesText, demoLessonsDir, demoLessonsOf, playbookOf, playbookPath, type CaseLite } from "./listen-cases.ts";
 import { defaultContext, getContext, listContexts, requireContext, saveContext, type ListenContext } from "./listen.ts";
 import { briefText } from "./watch-trial.ts";
+import { declinedStandards, proposeStandard, tighterScenes } from "./watch-standard.ts";
 // The group triage of 关注 kept by several people registers its run kind with the other 关注 jobs (agents/jobs.ts loads this module).
 import "./listen-triage.ts";
 
 /**
  * listen-coach: once a 「关注」 has gathered enough cases the owner had a say in (a decision, their own
  * reply, a correction), it files them into scenes and writes the 关注's lessons (a work file, read by the
- * handler, the screening and “someone looks for you”'s triage). A brief that no longer fits goes to the
- * owner to confirm.
+ * handler, the screening and “someone looks for you”'s triage). A brief that no longer fits, and lessons that
+ * would make it answer less, wait as a proposal for the owner (watch-standard.ts).
  */
 export const COACH_AFTER = 5;
 const COACH_GAP_MS = 12 * 3600_000;
@@ -98,6 +99,7 @@ export function coachTask(app: App, c: ListenContext) {
   const shown = demoLessonsOf(app, c, 6000);
   const problems = problemsMaterial(app, c);
   const situations = c.kind === "situation" ? situationCases(app, c, 30) : [];
+  const declined = declinedStandards(app, c.id);
   return [
     `# 关注「${c.name}」（${c.id}）`,
     "",
@@ -114,6 +116,7 @@ export function coachTask(app: App, c: ListenContext) {
     "",
     ...(problems ? ["## 跟过的问题（助手回完以后接着跟的，新的在前）", "", problems, ""] : []),
     ...(situations.length ? ["## 已收尾的各次跟进", ...situations.map(i => `- ${i.title}（事项 ${i.itemId}）：${truncate(i.summary, 400)}`)] : []),
+    ...(declined ? ["## 本人没采纳过的改法（不要再提一样的）", "", declined, ""] : []),
     "按角色说明整理成场景，用 submit_playbook 交完整的新版本；案例不够看出规律就 stay_quiet。",
   ].filter((x) => x !== "").join("\n");
 }
@@ -129,33 +132,32 @@ export async function runListenCoach(ctx: RunContext) {
 
 export type Scene = { name: string; when: string; reply: "yes" | "no" | "depends"; check?: string; answer?: string; follow?: string; avoid?: string; cases?: string[] };
 
-function render(c: ListenContext, scenes: Scene[], cases: Map<string, CaseLite>, notes?: string) {
+function renderScene(s: Scene, cases: Map<string, CaseLite>) {
   const replyWord = { yes: "要回", no: "不回", depends: "看情况" } as const;
   const example = (id: string) => {
     const x = cases.get(id);
     return x ? `[${id}] ${x.asker_name || "有人"}：${truncate(x.ask.replace(/\s+/g, " "), 60)}${x.owner_reply ? ` → 本人：${truncate(x.owner_reply.replace(/\s+/g, " "), 60)}` : x.decision ? ` → ${x.decision}` : ""}` : `[${id}]`;
   };
   return [
-    `# 关注「${c.name}」的经验`,
+    `## ${s.name}`,
     "",
-    `listen-coach 按以往的案例整理，${now().slice(0, 10)}。和本人这次的话冲突时以本人为准。`,
-    ...(notes ? ["", notes.trim()] : []),
-    ...scenes.flatMap((s) => [
-      "",
-      `## ${s.name}`,
-      "",
-      `- 什么时候：${s.when}`,
-      `- 要不要回：${replyWord[s.reply]}`,
-      ...(s.check ? [`- 查什么：${s.check}`] : []),
-      ...(s.answer ? [`- 怎么回：${s.answer}`] : []),
-      ...(s.follow ? [`- 回完怎么跟：${s.follow}`] : []),
-      ...(s.avoid ? [`- 别这样：${s.avoid}`] : []),
-      ...(s.cases?.length ? [`- 例子：${s.cases.slice(0, 5).map(example).join("；")}`] : []),
-    ]),
+    `- 什么时候：${s.when}`,
+    `- 要不要回：${replyWord[s.reply]}`,
+    ...(s.check ? [`- 查什么：${s.check}`] : []),
+    ...(s.answer ? [`- 怎么回：${s.answer}`] : []),
+    ...(s.follow ? [`- 回完怎么跟：${s.follow}`] : []),
+    ...(s.avoid ? [`- 别这样：${s.avoid}`] : []),
+    ...(s.cases?.length ? [`- 例子：${s.cases.slice(0, 5).map(example).join("；")}`] : []),
   ].join("\n");
 }
+const render = (c: ListenContext, scenes: string[], notes?: string) => [
+  `# 关注「${c.name}」的经验`,
+  `listen-coach 按以往的案例整理，${now().slice(0, 10)}。和本人这次的话冲突时以本人为准。`,
+  ...(notes ? [notes.trim()] : []),
+  ...scenes,
+].join("\n\n");
 
-/** listen-coach's hand-in (tool submit_playbook): write the lessons, file the cases, and maybe propose a new brief. */
+/** listen-coach's hand-in (tool submit_playbook): write the lessons, file the cases; a new brief and lessons that make it answer less are proposed. */
 export async function submitPlaybook(app: App, runId: string | null, input: { scenes: Scene[]; case_scenes?: { case: string; scene: string }[]; brief?: { handle: string[]; skip: string[]; valid: string }; notes?: string; change_effect?: string; change_reason?: string }, actor: "agent" | "user" = "agent") {
   requireIntake();
   const contextId = runId ? (one<{ c: string | null }>(app.db, "select json_extract(input, '$.contextId') c from runs where id = ? and kind = 'listen-coach'", runId)?.c ?? null) : null;
@@ -167,34 +169,23 @@ export async function submitPlaybook(app: App, runId: string | null, input: { sc
     (ids.length ? all<CaseLite>(app.db, `select * from reply_samples where context_id = ? and id in (${ids.map(() => "?").join(",")})`, c.id, ...ids) : []).map((x) => [x.id, x]),
   );
   const tracking = { app, runId, actor };
-  const watch = { kind: "watch", id: c.id } as const;
   const lessons = { kind: "playbook", id: c.id } as const;
   const beforeLessons = beforeBehavior(tracking, lessons);
-  const text = render(c, input.scenes, known, input.notes);
+  const scenes = input.scenes.map((s) => ({ name: s.name, text: renderScene(s, known) }));
+  const tighter = tighterScenes(app, c, scenes), held = new Map(tighter.map((x) => [x.name, x.before]));
+  // 让它少回的几段先不写进去：原来有的照原来的留着。
+  const text = render(c, scenes.flatMap((x) => held.has(x.name) ? held.get(x.name) ?? [] : [x.text]), input.notes);
   const path = playbookPath(c);
   const r = writeWorkFile(app, { spaceId: fileSpace, path, title: `关注「${c.name}」的经验`, text, runId });
   for (const s of input.scenes) for (const id of s.cases ?? []) if (known.has(id)) run(app.db, "update reply_samples set scene = ? where id = ?", s.name, id);
   for (const x of input.case_scenes ?? []) if (known.has(x.case)) run(app.db, "update reply_samples set scene = ? where id = ?", x.scene, x.case);
   saveContext(app, { id: c.id, kind: c.kind, playbookAt: now(), playbookFile: path });
-  noteBehavior(tracking, lessons, c.name, beforeLessons, { change_effect: input.change_effect, change_reason: input.change_reason ?? "整理了近期的案例" });
-  let briefNote = "";
-  if (input.brief && c.kind !== "default" && c.kind !== "situation") {
-    const same = c.brief && sameJson([c.brief.handle, c.brief.skip, c.brief.valid], [input.brief.handle, input.brief.skip, input.brief.valid]);
-    if (!same) {
-      const beforeWatch = beforeBehavior(tracking, watch);
-      saveContext(app, { id: c.id, kind: c.kind, brief: { ...input.brief, at: now() } });
-      noteBehavior(tracking, watch, c.name, beforeWatch, { change_effect: "关注说明里“处理什么、不处理什么”按近期案例重写了，新的说明另外发给你确认。", change_reason: input.change_reason ?? "整理了近期的案例" });
-      try {
-        const { askBrief } = await import("./watch-trial.ts");
-        await askBrief(app, c.id, true);
-        briefNote = "新的关注说明已发给本人确认。";
-      } catch (e) {
-        briefNote = `新的关注说明没能发给本人（${(e as Error).message}）。`;
-      }
-    }
-  }
+  // 改判断说明、让它少回的放成提议等本人定；这里的通知只说已经写进去的。
+  const brief = c.kind === "default" || c.kind === "situation" ? null : input.brief ?? null;
+  const proposed = await proposeStandard(app, c, runId, fileSpace, { brief, scenes: tighter, why: input.change_reason ?? "整理了近期的案例" });
+  noteBehavior(tracking, lessons, c.name, beforeLessons, { change_effect: proposed ? "按近期案例补充了经验：什么时候算、查什么、怎么回。会让它少回少提醒的部分没有直接生效。" : input.change_effect, change_reason: input.change_reason ?? "整理了近期的案例" });
   const unknown = ids.filter((id) => !known.has(id));
-  return `已写好 ${path}（${input.scenes.length} 个场景，${r.lines} 行），${known.size} 个案例标了场景。${unknown.length ? `这些 id 不是这个关注的案例，没有标：${unknown.join("、")}。` : ""}${briefNote}`;
+  return `已写好 ${path}（${input.scenes.length} 个场景，${r.lines} 行），${known.size} 个案例标了场景。${unknown.length ? `这些 id 不是这个关注的案例，没有标：${unknown.join("、")}。` : ""}${proposed}`;
 }
 
 /**

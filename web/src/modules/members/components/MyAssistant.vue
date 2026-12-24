@@ -12,7 +12,7 @@ import { selfHint, SWITCH_LABEL, usesText, type AssistView } from "../lib/member
  * 助手替我做的事 (GET/PUT /api/me/assist, src/kernel/identity/member-assist.ts): what the owner turned on for me — the
  * routine work on my lines and whose AI it uses, the review when a flow of mine ends, my daily item
  * card, whether item notices reach my Feishu, and whether progress is asked with an @ in a group. The last
- * three are mine to turn off. Whether the bot may be brought into my requirements' groups as me is mine alone.
+ * three are mine to turn off; so is how many reminders a day may be pushed to me. Whether the bot may be brought into my requirements' groups as me is mine alone.
  */
 const ownerName = computed(() => ownerCalled(state.me));
 const assist = ref<AssistView | null>(null);
@@ -21,10 +21,16 @@ async function loadAssist() {
   assist.value = await get<AssistView>("/api/me/assist").catch(() => null);
 }
 const routine = computed(() => assist.value?.routine ?? null);
-async function setSelf(key: "push" | "today" | "groupAsk" | "joinGroups", on: boolean) {
+const setSelf = (key: "push" | "today" | "groupAsk" | "joinGroups", on: boolean) => save({ [key]: on }, on ? "已打开" : "已关掉");
+/** 空着是跟默认。 */
+function setPerDay(event: Event) {
+  const text = (event.target as HTMLInputElement).value.trim();
+  void save({ noticesPerDay: text ? Number(text) : null }, text ? "改好了" : "改回默认了");
+}
+async function save(patch: Record<string, unknown>, note: string) {
   try {
-    assist.value = await put<AssistView>("/api/me/assist", { [key]: on });
-    toast(on ? "已打开" : "已关掉", "ok");
+    assist.value = await put<AssistView>("/api/me/assist", patch);
+    toast(note, "ok");
   } catch (e) {
     toast((e as Error).message, "error");
     assist.value = await get<AssistView>("/api/me/assist").catch(() => assist.value);
@@ -97,6 +103,14 @@ onMounted(loadAssist);
         <span class="spacer" />
         <UiCheckbox :model-value="assist.self.joinGroups === true" switch size="sm" aria-label="用我的身份把机器人拉进我的需求群" @change="(v) => setSelf('joinGroups', v)" />
       </div>
+      <div class="row wrap feature">
+        <div class="stack tight">
+          <span>每天最多直接提醒我几条</span>
+          <span class="muted small">再多的进下一次汇总，一条不丢；0 是不限，空着跟默认的 {{ assist.noticesPerDay || "不限" }}。要你回答或审批的、omem 自己出了问题的、紧急的、到点的和别人直接找你的不算。</span>
+        </div>
+        <span class="spacer" />
+        <input class="input sm per-day" type="number" min="0" max="1000" :value="assist.self.noticesPerDay ?? ''" :placeholder="String(assist.noticesPerDay)" aria-label="每天最多直接提醒我几条" @change="setPerDay" />
+      </div>
       <MemberQuietHours v-if="active('lines')" :assist="assist" @update="(v) => (assist = v)" />
     </div>
   </section>
@@ -122,6 +136,9 @@ onMounted(loadAssist);
 }
 .assist .badge {
   margin-left: 8px;
+}
+.per-day {
+  width: 84px;
 }
 .sources {
   margin: 0;

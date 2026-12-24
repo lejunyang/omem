@@ -61,5 +61,5 @@ it("reaction learning defaults on, persists off, and rules can be read and delet
   const rules = await (await request("/api/notify-ignore-rules")).json();
   expect(rules.rules).toHaveLength(1);
   expect((await request("/api/notify-ignore-rules/delete", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ id: rules.rules[0].id }) })).status).toBe(200);
-  expect(await (await request("/api/notify-ignore-rules")).json()).toEqual({ rules: [] });
+  expect(await (await request("/api/notify-ignore-rules")).json()).toEqual({ rules: [], reminds: [] });
 });

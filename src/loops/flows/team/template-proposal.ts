@@ -150,3 +150,42 @@ export const flowTemplateProposalKind: ProposalKind = {
     return { text: `最近连着 ${items.length} 件需求都在自己的步骤里${edit.text}。采纳后流程「${name}」也这样改，正在走的事项不变。`, link: `#/flows?flow=${encodeURIComponent(flow)}` };
   },
 };
+
+/**
+ * 流程复盘（../review.ts）自己看出来该改的定义：放在提议页等决定的人，不发“启用吗”的卡。对话里起草的流程照旧在卡上点启用。
+ */
+const REVIEW = "flow-review";
+type ReviewChange = Omit<Change, "edit"> & { why: string };
+export async function proposeReviewed(app: App, run: { id: string; userId: string; flowId: string; items: string[] }, after: string, why: string) {
+  const f = parseFlow(after, false), file = listFlows(app).find((x) => x.id === run.flowId);
+  if (f.id !== run.flowId || !file) throw new HttpError(400, `这次复盘的是流程 ${run.flowId}：id 保持不变，交完整的 YAML`);
+  if (after.trim() === file.raw.trim()) throw new HttpError(400, "和现在的定义一样，没有要改的：没有站得住的修改就用 stay_quiet");
+  const past = all<{ id: string; state: string; version: string; origin: string; change: string }>(app.db, "select id,state,version,origin,change from proposals where kind=? order by created_at desc", REVIEW)
+    .map((p) => ({ ...p, change: JSON.parse(p.change) as ReviewChange })).filter((p) => p.change.flow === f.id);
+  if (past.some((p) => p.state === "rejected" && p.change.after.trim() === after.trim())) return "同样的改法本人没有采纳过，没有再提。";
+  const waiting = past.find((p) => p.state === "pending");
+  if (waiting) await decideProposal(app, { userId: JSON.parse(waiting.origin).userId, runId: null }, { kind: REVIEW, id: waiting.id }, { action: "withdraw", version: waiting.version });
+  const space = f.space ?? null, change: ReviewChange = { flow: f.id, name: f.name, space, before: file.raw, after, items: run.items, notes: [], why };
+  const level: Level = space ? { level: "space", spaceId: space } : { level: "library" };
+  await submitHostProposal(app, run.userId, { ref: { kind: REVIEW, id: "" }, from: level, to: level, title: `流程「${f.name}」：复盘后建议的改法`, change, evidence: { refs: [`run:${run.id}`] } });
+  return "改法放在提议页等本人决定，采纳前流程不变。";
+}
+export const flowReviewProposalKind: ProposalKind = {
+  ...flowTemplateProposalKind,
+  id: REVIEW, label: "流程复盘", quiet: true,
+  list: (app, query, caller) => listVisibleProposals(app, caller, { ...query, kind: REVIEW }),
+  read: (app, id, caller) => readProposalDetail(app, caller, { kind: REVIEW, id }),
+  async preview(app, p) {
+    const { before, after, items, space, why } = p.change as ReviewChange;
+    return [
+      { label: "每段怎么走", before: inWords(app, before), after: inWords(app, after) },
+      { label: "为什么", before: null, after: why },
+      { label: "依据哪几件", before: null, after: namedItems(app, items, space ? null : hostAccount(app).userId) },
+      { label: "定义原文", before, after },
+    ];
+  },
+  summary(p) {
+    const { name, flow, items } = p.change as ReviewChange;
+    return { text: `复盘了最近结束的 ${items.length} 件事，建议改流程「${name}」。采纳后新开始的事项按新的走，正在走的不变。`, link: `#/flows?flow=${encodeURIComponent(flow)}` };
+  },
+};

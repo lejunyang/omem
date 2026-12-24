@@ -395,6 +395,15 @@ export function handlingText(app: App, event: string, limit = 6, except: Handler
   return list.map((h) => `${h.label}${DECISION[h.decision] ?? h.decision}${h.changeId ? `（变化 ${h.changeId}）` : ""}${h.decision === "yielded" && h.by ? `，因为${h.by}已经在处理` : ""}${h.reason ? `：${h.reason}` : ""}`).join("；");
 }
 
+export type QuietRow = { message_id: string; actor: VerdictEntry; rule: string; run_id: string | null; at: string; chat_id: string; chat_name: string | null; sender_name: string; content: string; create_ms: number; source_id: string | null; line: number | null };
+/** 判成“不用管”、别的入口也没提醒没答的消息，新判的在前。一条消息经过几个入口就有几行。 */
+export const quietRows = (app: App, q: { since: string } | { messageId: string }) => all<QuietRow>(app.db,
+  `select h.message_id, h.actor, h.rule, h.run_id, h.at, m.chat_id, l.name chat_name, m.sender_name, m.content, m.create_ms, m.source_id, m.line
+    from handled_messages h join lark_messages m on m.message_id = h.message_id left join lark_cursors l on l.chat_id = m.chat_id
+    where h.verdict = 'quiet' and h.channel like 'handled:%' and ${"messageId" in q ? "h.message_id = ?" : "h.at >= ?"}
+      and not exists (select 1 from handled_messages o where o.message_id = h.message_id and o.verdict in ('notify','answered','owner'))
+    order by h.at desc`, "messageId" in q ? q.messageId : q.since);
+
 /** 聊天材料里这几行各是哪条消息，按行号排。 */
 const messageLines = (app: App, sourceId: string, from: number, to: number, limit: number) =>
   all<{ line: number; message_id: string }>(app.db, `select line, message_id from lark_message_lines where source_id = ? and line between ? and ?

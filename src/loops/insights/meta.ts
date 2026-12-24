@@ -20,6 +20,7 @@ export const META: Record<string, Meta> = {
   usage: { group: "use", title: "用了多少", description: "这段时间 omem 做了多少件事、有几个人在用。系统自己的整理，和没有新动静的定时巡检，另外算，不计在内。" },
   coverage: { group: "use", title: "用在哪", description: "这些事按用途、空间和 Agent 分别是多少。会话只数次数，不读消息内容。" },
   shield: { group: "notify", title: "替你挡了多少", description: "别人在群里 @ 你或私聊你时，omem 先看了多少、筛掉多少、替你查了多少，以及你看到提醒以后的反应。" },
+  notices: { group: "notify", title: "每天提醒了几条", description: "omem 每天直接推给你几条，几条攒到汇总时间一起发，哪类最多。每天的上限在 设置 → 通知与打扰 里改。" },
   others: { group: "answers", title: "给别人带来什么", description: "同事和别的机器人直接问 omem 的次数，以及多久得到回答。旁边是你自己以往回复别人花的时间，供参照。" },
   quality: { group: "answers", title: "做得怎么样", description: "只数有记录的：大家点的表情、回复草稿你发没发、评审意见采没采纳、每晚抽检和复盘的结果。没人反馈不等于满意。" },
   delivery: { group: "code", title: "编码交付", description: "交给 omem 写代码的事：发起了多少、评审通过多少、已经用上多少。同一次交办的后续几轮算在一起。" },
