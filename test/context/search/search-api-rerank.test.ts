@@ -4,7 +4,7 @@ import { expect, it } from "vitest";
 import { fakeEmbedder, testApp } from "../../helpers.ts";
 import { search } from "../../../src/context/search/search.ts";
 import { remember } from "../../../src/context/memory/store.ts";
-import { passiveRecall } from "../../../src/context/memory/passive.ts";
+import { passiveRecall, RERANK_MISSED_GATE } from "../../../src/context/memory/passive.ts";
 import { rerankStatus } from "../../../src/context/search/rerank.ts";
 import { embedPending, embedPendingMemories, setEmbedderForTests } from "../../../src/context/search/vectors/embeddings.ts";
 
@@ -50,7 +50,7 @@ it("云端按两种协议重排、按外部分数过门槛，超时和坏响应�
   }
 });
 
-it("被动记忆只发前五条给云端，超时按原余弦顺序返回全部十条", async () => {
+it("被动记忆只发前五条给云端，超时从全部候选里按更高的相似度门槛带", async () => {
   const app = testApp();
   let timeout = true;
   const requests: string[][] = [];
@@ -72,7 +72,7 @@ it("被动记忆只发前五条给云端，超时按原余弦顺序返回全部�
     expect(cosine).toHaveLength(10);
     Object.assign(app.config.rerank, { enabled: true, provider: "api", top: 5,
       api: { url: "http://127.0.0.1:" + (service.address() as AddressInfo).port, model: "rank", timeoutMs: 300, apiKeyEnv: "TEST_RANK_KEY" } });
-    expect(await recall()).toEqual(cosine);
+    expect(await recall()).toEqual(cosine.filter(h => h.score >= RERANK_MISSED_GATE));
     timeout = false;
     const ranked = await recall();
     const first = cosine.slice(0, 5).map(h => h.memory);

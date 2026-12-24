@@ -1,8 +1,10 @@
-import { afterEach, describe, expect, it } from "vitest";
-import { passiveRecall } from "../../../src/context/memory/passive.ts";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { all } from "../../../src/core/db.ts";
+import { createRun } from "../../../src/kernel/agent/run/runs.ts";
+import { nearMemories, noteRecallGate, passiveRecall, RERANK_MISSED_GATE, type RecallGate } from "../../../src/context/memory/passive.ts";
 import { remember } from "../../../src/context/memory/store.ts";
 import { embedPending, embedPendingMemories, setEmbedderForTests } from "../../../src/context/search/vectors/embeddings.ts";
-import { rerankScores, rerankStatus, setRerankerForTests } from "../../../src/context/search/rerank.ts";
+import { rerankScores, rerankStatus, scoreInBatches, setRerankerForTests } from "../../../src/context/search/rerank.ts";
 import { search } from "../../../src/context/search/search.ts";
 import { upsertSource } from "../../../src/context/sources/store.ts";
 import { fakeEmbedder, testApp } from "../../helpers.ts";
@@ -78,9 +80,70 @@ describe("rerank", () => {
     expect(hits[0].score).toBe(0.8);
     expect(hits.map((h) => h.memory.id)).not.toContain(near);
 
+    // No scores in time: only what is a good deal closer than the usual gate comes, or nothing.
+    const gates: RecallGate[] = [];
+    const missed = async (threshold = 0.5) => (await passiveRecall(app, { ...ask, threshold, trace: (t) => gates.push(t) })).map((h) => h.memory.id);
     setRerankerForTests(() => {
       throw new Error("boom");
     });
-    expect((await passiveRecall(app, ask)).map((h) => h.memory.id)).toEqual(cosine);
+    const scored = (await nearMemories(app, { ...ask, threshold: 0, limit: 20 }));
+    expect(await missed()).toEqual(scored.filter((h) => h.score >= RERANK_MISSED_GATE).map((h) => h.memory.id));
+    expect(cosine.length).toBeGreaterThan(scored.filter((h) => h.score >= RERANK_MISSED_GATE).length);
+    // A stricter gate of the owner's own still counts.
+    expect(await missed(0.99)).toEqual([]);
+    expect(gates).toEqual([
+      expect.objectContaining({ gate: "missed", candidates: 2, scored: 0 }),
+      expect.objectContaining({ gate: "missed", scored: 0, carried: 0 }),
+    ]);
+  });
+
+  it("carries only what the reranker got to, the closest first, and keeps with the run how it was decided", async () => {
+    const app = testApp();
+    app.config.embeddings.provider = "local";
+    setEmbedderForTests(fakeEmbedder());
+    const close = remember(app, { spaceId: "personal", kind: "fact", content: "项目 A 每周二下午发布，发布前要先跑回归测试。" }).id;
+    const further = remember(app, { spaceId: "personal", kind: "fact", content: "项目 A 每周二下午开周会。" }).id;
+    await embedPending(app);
+    while (await embedPendingMemories(app)) {}
+    app.config.rerank = { ...app.config.rerank, enabled: true, passiveThreshold: 0.5 };
+    const run = createRun(app, { kind: "ask", spaceId: "personal", title: "问发布", userId: "owner" });
+    const ask = { text: "项目 A 周二发布前要做什么？", spaces: ["personal"], userId: "owner", trace: (t: RecallGate) => noteRecallGate(app, run.id, "turn", t) };
+    const before = rerankStatus(app).passive;
+
+    setRerankerForTests((_q, passages) => passages.map(() => 0.9));
+    expect((await passiveRecall(app, ask)).map((h) => h.memory.id)).toEqual([close, further]);
+    setRerankerForTests(() => [0.9]);
+    expect((await passiveRecall(app, ask)).map((h) => h.memory.id)).toEqual([close]);
+    setRerankerForTests(() => null);
+    await passiveRecall(app, ask);
+
+    const events = all<{ data: string }>(app.db, "select data from run_events where run_id = ? and type = 'memories' order by seq", run.id).map((e) => JSON.parse(e.data));
+    expect(events).toEqual([
+      expect.objectContaining({ about: "turn", gate: "rerank", candidates: 2, scored: 2, carried: 2 }),
+      expect.objectContaining({ about: "turn", gate: "partial", candidates: 2, scored: 1, carried: 1 }),
+      expect.objectContaining({ about: "turn", gate: "missed", candidates: 2, scored: 0 }),
+    ]);
+    const after = rerankStatus(app).passive;
+    expect([after.turns - before.turns, after.partial - before.partial, after.missed - before.missed]).toEqual([3, 1, 1]);
+  });
+
+  it("scores in the given order until time is up for a partial answer, and all or nothing otherwise", async () => {
+    vi.useFakeTimers({ toFake: ["Date"], now: 0 });
+    try {
+      const passages = Array.from({ length: 20 }, (_, i) => "字".repeat(20 - i));
+      const seen: number[][] = [];
+      const slow = async (group: number[]) => { seen.push(group); vi.setSystemTime(Date.now() + 1000); return group.map((i) => i / 100); };
+      // Two batches fit in 3 s; a third could end after it.
+      expect(await scoreInBatches(passages, 3000, true, slow)).toEqual(Array.from({ length: 8 }, (_, i) => i / 100));
+      expect(seen).toEqual([[0, 1, 2, 3], [4, 5, 6, 7]]);
+      vi.setSystemTime(0);
+      expect(await scoreInBatches(passages, 1500, false, slow)).toBeNull();
+      vi.setSystemTime(0);
+      expect(await scoreInBatches(passages, 9000, false, slow)).toEqual(passages.map((_, i) => i / 100));
+      // Out of time before the first batch: nothing to give back.
+      expect(await scoreInBatches(passages, Date.now() - 1, true, slow)).toBeNull();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

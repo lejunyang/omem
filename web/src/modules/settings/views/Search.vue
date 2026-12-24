@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { featureOn } from "../../../lib/caps";
-import { ref, watch } from "vue";
+import { computed, ref, watch } from "vue";
 import { aiLine } from "../../agent/lib/model-names";
 import { intIn, useBackends, useSettings, type ModelSource } from "../lib/ctx";
 import AsksBackfillSettings from "../../search/components/AsksBackfillSettings.vue";
@@ -20,7 +20,7 @@ import UiSegmented from "../../../ui/UiSegmented.vue";
 import UiSelect from "../../../ui/UiSelect.vue";
 
 /** 设置 → 知识 → 检索与记忆: vectors, reranking, memories brought into a conversation, and checking what gets written as memory. */
-const { config, profiles, saveConfig } = useSettings();
+const { config, profiles, rerank, saveConfig } = useSettings();
 const { profileOptions, probes, scoped, effortsOf, modelOptionsFor, loadProbes } = useBackends(profiles);
 watch(() => profiles.value.length, (n) => { if (n) void loadProbes(); }, { immediate: true });
 
@@ -39,6 +39,12 @@ function sourceLine(s: ModelSource | null | undefined) {
 function saveRerank(patch: Record<string, unknown>, note = "已保存重排设置") {
   void saveConfig({ rerank: { ...config.value.rerank, ...patch } }, note);
 }
+/** How automatic recall has fared with the reranker's three seconds since the service started (memory/passive.ts). */
+const rerankMissed = computed(() => {
+  const p = rerank.value?.passive;
+  if (!p?.turns) return "";
+  return `。服务启动后查过 ${p.turns} 次，${p.partial || p.missed ? `${p.partial} 次只排完一部分，${p.missed} 次一条都没来得及排` : "都排完了"}`;
+});
 /** Scores from a cloud API or a plugin are on their own scale: their gate is set apart (memory/passive.ts). */
 function setOtherThreshold(e: Event) {
   const raw = (e.target as HTMLInputElement).value.trim();
@@ -111,10 +117,10 @@ function removeCompare(i: number) {
       <SetRow label="开启" hint="需要开启向量检索">
         <UiCheckbox :model-value="config.memory.passive.enabled" switch aria-label="对话前带上相关记忆" @change="(v) => savePassive({ enabled: v })" />
       </SetRow>
-      <SetRow label="相似度门槛" :hint="config.rerank?.enabled ? '0.4–0.9；开着重排时只在重排超时的时候用' : '0.4–0.9；越高带得越少、越准'" :off="!config.memory.passive.enabled">
+      <SetRow label="相似度门槛" :hint="config.rerank?.enabled ? '0.4–0.9；开着重排时，只在重排没来得及打分的时候用，而且至少按 0.7' : '0.4–0.9；越高带得越少、越准'" :off="!config.memory.passive.enabled">
         <input class="input set-num" type="number" inputmode="decimal" min="0.4" max="0.9" step="0.025" aria-label="相似度门槛" :value="config.memory.passive.threshold" @change="savePassive({ threshold: Math.max(0.4, Math.min(0.9, Number(($event.target as HTMLInputElement).value) || 0.6)) })" />
       </SetRow>
-      <SetRow v-if="config.rerank?.enabled && config.rerank.provider === 'local'" label="重排门槛" hint="先按相似度 0.4 以上取候选，再只带重排打分过这个门槛的" :off="!config.memory.passive.enabled">
+      <SetRow v-if="config.rerank?.enabled && config.rerank.provider === 'local'" label="重排门槛" :hint="`先按相似度 0.4 以上取候选，从最像的开始打分，只带过了这个门槛的；3 秒里没排到的不带${rerankMissed}`" :off="!config.memory.passive.enabled">
         <input class="input set-num" type="number" inputmode="decimal" min="0.05" max="0.95" step="0.05" aria-label="重排门槛" :value="config.rerank.passiveThreshold" @change="saveRerank({ passiveThreshold: Math.max(0.05, Math.min(0.95, Number(($event.target as HTMLInputElement).value) || 0.5)) })" />
       </SetRow>
       <SetRow v-else-if="config.rerank?.enabled" label="重排门槛" :off="!config.memory.passive.enabled">
