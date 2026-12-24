@@ -15,23 +15,54 @@ import { rerankers } from "../../kernel/modules/plugins/hooks/process-hooks.ts";
  *
  * Each process scores one question at a time. A call that cannot finish within
  * `rerank.timeoutMs` (waiting included) stops at the next batch and returns null, and the
- * caller keeps its own order.
+ * caller keeps its own order. With `partial` it goes through the passages as given and returns the
+ * scores of those it finished, a shorter list: for a caller that puts the likeliest first.
  */
-type Scorer = { key: string; score(query: string, passages: string[], deadline: number): Promise<number[] | null> };
+type Scorer = { key: string; score(query: string, passages: string[], deadline: number, partial?: boolean): Promise<number[] | null> };
 
 let loaded: { key: string; scorer: Promise<Scorer | null>; failedAt?: number } | null = null;
 let testScorer: Scorer | null = null;
 let queue: Promise<unknown> = Promise.resolve();
 const BATCH = 8;
+/** Smaller for a partial answer: less is lost at the end of the time. */
+const PARTIAL_BATCH = 4;
+/** Left for a partial answer to come back from the search process before its caller stops waiting. */
+const REPLY_MS = 50;
 const lastProvider = new WeakMap<App, string | null>();
 /** What settings → 检索 shows: whether the model loaded, and how the recent calls went. */
 const stats = { state: "idle" as "idle" | "loading" | "ready" | "failed", error: "", calls: 0, timeouts: 0, lastMs: 0 };
+/** Automatic memory recall since the service started: how often only some of the candidates, or none, were scored in time. */
+const passive = { turns: 0, partial: 0, missed: 0 };
+export function countPassiveRerank(gate: "rerank" | "partial" | "missed") {
+  passive.turns++;
+  if (gate !== "rerank") passive[gate]++;
+}
 /** Models that have scored at least once in this run of the service. */
 const everReady = new Set<string>();
 
 function keyOf(app: App) {
   const c = app.config.rerank;
   return `${c.model}|${c.threads}|${c.maxTokens}`;
+}
+
+/** Scores the passages batch by batch until the deadline: all of them or null, and with `partial` those it got to, from the first on. */
+export async function scoreInBatches(passages: string[], deadline: number, partial: boolean | undefined, score: (group: number[]) => Promise<number[]>): Promise<number[] | null> {
+  const out: number[] = [];
+  // Similar lengths together: a batch is padded to its longest pair. For a partial answer the given order counts.
+  const order = passages.map((p, i) => ({ i, n: partial ? i : p.length })).sort((a, b) => a.n - b.n).map((x) => x.i);
+  const size = partial ? PARTIAL_BATCH : BATCH;
+  let took = 0;
+  for (let at = 0; at < order.length; at += size) {
+    const started = Date.now();
+    // Another batch might end too late, and then the caller would get none of what is scored already.
+    if (partial && at && started + took * 1.5 + REPLY_MS > deadline) return out;
+    if (started > deadline) return null;
+    const group = order.slice(at, at + size);
+    const scores = await score(group);
+    group.forEach((i, k) => (out[i] = scores[k]));
+    took = Date.now() - started;
+  }
+  return out;
 }
 
 /** Loaded on first use and again when the model, threads or length change (settings apply without a restart). */
@@ -51,20 +82,11 @@ async function getScorer(app: App): Promise<Scorer | null> {
     stats.error = "";
     return {
       key,
-      async score(query: string, passages: string[], deadline: number) {
-        const out: number[] = new Array(passages.length);
-        // Similar lengths together: a batch is padded to its longest pair.
-        const order = passages.map((p, i) => ({ i, n: p.length })).sort((a, b) => a.n - b.n).map((x) => x.i);
-        for (let at = 0; at < order.length; at += BATCH) {
-          if (Date.now() > deadline) return null;
-          const group = order.slice(at, at + BATCH);
-          const inputs = tok(group.map(() => query), { text_pair: group.map((i) => passages[i]), padding: true, truncation: true, max_length: cfg.maxTokens });
-          const { logits } = await model(inputs);
-          const data = logits.data as Float32Array;
-          group.forEach((i, k) => (out[i] = 1 / (1 + Math.exp(-data[k]))));
-        }
-        return out;
-      },
+      score: (query, passages, deadline, partial) => scoreInBatches(passages, deadline, partial, async (group) => {
+        const inputs = tok(group.map(() => query), { text_pair: group.map((i) => passages[i]), padding: true, truncation: true, max_length: cfg.maxTokens });
+        const { logits } = await model(inputs);
+        return Array.from(logits.data as Float32Array, (x) => 1 / (1 + Math.exp(-x)));
+      }),
     } satisfies Scorer;
   }).catch((e) => {
     console.warn("[omem] 重排模型不可用，检索保持原来的顺序：", (e as Error).message);
@@ -100,9 +122,12 @@ export async function apiScores(app: App, cfg: Config["rerank"], query: string, 
 }
 
 const lastCall = new WeakMap<App, { selected: string; lastMs: number; lastError: string | null }>();
-/** Each provider scores the entire candidate list in input order. Only plugins have a local fallback. */
+/**
+ * Each provider scores the entire candidate list in input order. Only plugins have a local fallback.
+ * `partial`: when the local model runs out of time, the scores of the first candidates it got to (fewer than given).
+ */
 export async function rerankScores(app: App, query: string, candidates: RerankCandidate[],
-  { timeoutMs, userId, shared, config: cfg = app.config.rerank }: { timeoutMs?: number; userId: string; shared?: SharedSearchAccess; config?: Config["rerank"] }) {
+  { timeoutMs, userId, shared, partial, config: cfg = app.config.rerank }: { timeoutMs?: number; userId: string; shared?: SharedSearchAccess; partial?: boolean; config?: Config["rerank"] }) {
   if (!cfg.enabled || !candidates.length || !query.trim()) return { scores: null, provider: null };
   const started = Date.now();
   const budget = Math.min(timeoutMs ?? Infinity, cfg.timeoutMs);
@@ -123,7 +148,7 @@ export async function rerankScores(app: App, query: string, candidates: RerankCa
       }
       if (!scores) {
         provider = "local";
-        scores = await builtinScores(app, query, passages, Math.max(0, started + budget - Date.now()), cfg);
+        scores = await builtinScores(app, query, passages, Math.max(0, started + budget - Date.now()), cfg, partial);
       }
     }
   } catch (e) { error = (e as Error).message; }
@@ -132,8 +157,8 @@ export async function rerankScores(app: App, query: string, candidates: RerankCa
   return { scores, provider: scores ? provider : null };
 }
 
-async function builtinScores(app: App, query: string, passages: string[], timeoutMs?: number, cfg = app.config.rerank) {
-  if (testScorer) return rerankLocally(app, query, passages, timeoutMs, cfg);
+async function builtinScores(app: App, query: string, passages: string[], timeoutMs?: number, cfg = app.config.rerank, partial = false) {
+  if (testScorer) return rerankLocally(app, query, passages, timeoutMs, cfg, partial);
   const model = cfg.model;
   // osdk first (local-models.ts): while it is downloading a model nothing has fetched before, searches
   // keep their own order instead of starting a second download next to it.
@@ -150,7 +175,7 @@ async function builtinScores(app: App, query: string, passages: string[], timeou
   if (!everReady.has(model)) stats.state = "loading";
   const start = performance.now();
   try {
-    const scores = await searchStage("rerank", () => readProcess(app, "rerank").request<number[] | null>({ op: "rerank", query, passages, config: { rerank: cfg }, timeoutMs: budget }, budget));
+    const scores = await searchStage("rerank", () => readProcess(app, "rerank").request<number[] | null>({ op: "rerank", query, passages, config: { rerank: cfg }, timeoutMs: budget, partial }, budget));
     stats.lastMs = Math.round(performance.now() - start);
     if (scores) {
       everReady.add(model);
@@ -172,14 +197,14 @@ async function builtinScores(app: App, query: string, passages: string[], timeou
   }
 }
 
-export async function rerankLocally(app: App, query: string, passages: string[], timeoutMs?: number, cfg = app.config.rerank): Promise<number[] | null> {
+export async function rerankLocally(app: App, query: string, passages: string[], timeoutMs?: number, cfg = app.config.rerank, partial = false): Promise<number[] | null> {
   if (!cfg.enabled || !passages.length || !query.trim()) return null;
   const started = Date.now();
   const deadline = started + Math.min(cfg.timeoutMs, timeoutMs ?? Infinity);
   const run = queue.then(async () => {
     stats.calls++;
     const s = Date.now() > deadline ? null : await getScorer(app);
-    const scores = s ? await s.score(query.slice(0, 1000), passages, deadline) : null;
+    const scores = s ? await s.score(query.slice(0, 1000), passages, deadline, partial) : null;
     if (scores) stats.lastMs = Date.now() - started;
     else if (Date.now() > deadline) stats.timeouts++;
     return scores;
@@ -196,7 +221,7 @@ export function rerankStatus(app: App) {
   const entry = selectedReranker(app);
   const call = lastCall.get(app);
   const last = call?.selected === c.provider ? call : null;
-  return { ...stats, enabled: c.enabled, provider: c.enabled ? c.provider : null, lastProvider: last ? lastProvider.get(app) : null,
+  return { ...stats, passive: { ...passive }, enabled: c.enabled, provider: c.enabled ? c.provider : null, lastProvider: last ? lastProvider.get(app) : null,
     kind: c.provider.startsWith("plugin:") ? "plugin" : c.provider,
     plugin: entry?.plugin ?? null, name: entry?.def.label ?? null,
     model: c.provider === "api" ? c.api?.model : c.provider === "local" ? c.model : null,
@@ -221,6 +246,6 @@ export async function testReranker(app: App, cfg: Config["rerank"], userId: stri
 export const rerankLoadError = () => (stats.state === "failed" ? stats.error || "重排模型没有加载成功" : "");
 
 /** Tests: a stand-in scorer (null turns it back to the model). */
-export function setRerankerForTests(score: ((query: string, passages: string[]) => number[]) | null) {
+export function setRerankerForTests(score: ((query: string, passages: string[]) => number[] | null) | null) {
   testScorer = score ? { key: "test", score: async (q, p) => score(q, p) } : null;
 }
