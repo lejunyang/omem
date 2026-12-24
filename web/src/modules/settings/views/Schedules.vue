@@ -293,7 +293,7 @@ async function saveIngest(key: "chatLines" | "chatChars" | "chatWaitMinutes", e:
       <SetRow label="或攒够几个字" hint="1–200000">
         <input class="input set-num" type="number" inputmode="numeric" min="1" max="200000" aria-label="或攒够几个字" :value="config.ingest.chatChars" @change="saveIngest('chatChars', $event, 200000)" />
       </SetRow>
-      <SetRow label="事项跟进等整理多久" hint="1–240 分钟，另加固定的 45 分钟；整理没读完的，到时间跟进自己读">
+      <SetRow label="事项跟进等整理多久" hint="1–240 分钟，另加固定的 45 分钟；整理没读完的，到时间跟进自己读。“常规”档没单独设过安静时间时，也按这个数">
         <input class="input set-num" type="number" inputmode="numeric" min="1" max="240" aria-label="事项跟进等整理多久（分钟）" :value="config.ingest.chatWaitMinutes" @change="saveIngest('chatWaitMinutes', $event, 240)" />
       </SetRow>
     </SetCard>
