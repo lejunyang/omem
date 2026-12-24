@@ -10,6 +10,7 @@ import { COMMAND_TIMEOUT_SEC, HttpError } from "../../../core/util.ts";
 import { nameForOthers, userName } from "../../../core/users.ts";
 import { beneficiaryFor } from "../../identity/run-subjects.ts";
 import { applicationUrl } from "./credential-access.ts";
+import { describeCall } from "../commands/operation-facts.ts";
 import { commandWords, credentialCommand, pluginOutcome, type CommandTrouble } from "./credential-outcome.ts";
 import { reportedFailure } from "./credential-execution.ts";
 import { baseName, type ExecutedCommand } from "../commands/command-record.ts";
@@ -51,8 +52,13 @@ export async function reportCredentialTrouble(ctx: ToolContext & { runId: string
   last.reported = true;
   const words = [entry.command.name, ...commandWords(a.args, 4)].join(" ");
   // The plugin's own code reads the report first: its answer goes, the agent's only when it has none.
+  const description = await describeCall(app, entry, { command: last.command, argv: last.args, cwd: last.cwd, member: requester, runId });
   const plugin = await pluginOutcome(app, entry, { holder: last.holder, runId, command: last.command, args: last.args, cwd: last.cwd, code: last.code, output: last.output },
-    { kind: said, ...(applyUrl ? { applyUrl } : {}), ...(a.resource ? { resource: a.resource } : {}), why: a.why });
+    { kind: said, ...(applyUrl ? { applyUrl } : {}), ...(a.resource ? { resource: a.resource } : {}), why: a.why }, description);
+  if (!plugin && description?.dynamic) {
+    addRunEvent(app, runId, "status", { text: "本次查询的失败原因未经插件确认，保留原错误和登录状态，未借用其他账号。", commandTrouble: { kind: entry.method.kind, holder: last.holder, check: "unconfirmed" } });
+    return "没有证据确认这次查询是登录或权限问题，保留原错误，不切换账号、不发登录提醒。";
+  }
   if (plugin && (plugin.reason === "failed" || plugin.reason === "ok")) {
     addRunEvent(app, runId, "status", { text: `Agent 报告 ${words} ${KIND_TEXT[said]}，${entry.method.name}的插件判断不是：${plugin.why ?? (plugin.reason === "ok" ? "这次执行成功了" : "别的失败")}`.slice(0, 600),
       commandTrouble: { kind: entry.method.kind, holder: last.holder, reason: said, plugin: plugin.reason } });

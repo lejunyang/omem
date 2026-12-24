@@ -11,10 +11,11 @@ import { commandLine } from "../commands/command-gate.ts";
 import { collectedExecution, ISOLATED_CWD_NOTICE } from "../commands/command-executor.ts";
 import { actingAs } from "../../../loops/rules/acting.ts";
 import { confirmCredential, confirmOwnerWrite } from "./credential-confirm.ts";
-import { recheckDenied, recentApplicationUrl, applicationUrl, checkAccess, knownAccess, lendingHolders, recordAccess } from "./credential-access.ts";
+import { authorizeDynamicRead } from "./dynamic-loan.ts";
+import { dynamicReadPermission, holderCanRead, recheckDenied, recentApplicationUrl, applicationUrl, checkAccess, knownAccess, lendingHolders, recordAccess } from "./credential-access.ts";
 import { baseName, executedCommands, rememberExecuted } from "../commands/command-record.ts";
 import { commandRateLimited, learnOwnerFallback, normalizeOutput, outputApplyUrl } from "../../../loops/improve/command-learning.ts";
-import { borrowedAiLogin, clearDeniedWrite, commandResource, commandWords, credentialCommand, credentialOutcome, deniedWrite, reportable, takeOwnerLent, troubleLogin, type CommandTrouble } from "./credential-outcome.ts";
+import { borrowedAiLogin, clearDeniedWrite, callResource, commandResource, commandWords, credentialCommand, credentialOutcome, deniedWrite, reportable, takeOwnerLent, troubleLogin, type CommandTrouble } from "./credential-outcome.ts";
 import { routeCredentialCall, type CredentialCallFacts } from "./credential-route.ts";
 import { MemberInstallViewError, memberInstallView } from "./member-install-view.ts";
 import { collectLentOutput } from "./lent-output.ts";
@@ -34,7 +35,7 @@ import { beneficiaryFor } from "../../identity/run-subjects.ts";
 import { type Execution, type Entry, collect, launchLent, withNotice, type Ran, THROWAWAY_NOTICE, type Caller as RunCaller } from "./process.ts";
 
 const OWNER_COMMAND_SETUP_FAILED = "这条命令没有启动：omem 未能准备所选账号的命令隔离环境。请检查凭据声明中的目录和文件类型。";
-type Caller = RunCaller & { userId: string; onOwnerSetupFailure?: () => void };
+type Caller = RunCaller & { userId: string; exactHolderApproval?: string; onOwnerSetupFailure?: () => void };
 
 export { collect, evaluationExecution } from "./process.ts";
 export { UNKNOWN_FALLBACK_LIMIT } from "./unknown-retries.ts";
@@ -67,12 +68,12 @@ async function runWith(ctx: Caller, entry: Entry, args: string[], holder: string
     const rule = decide(app, { kind: "command", executable: command.name, argv: args, cwd }, { ...operationWho(ctx), member: holder });
     // The requester's own login: the command gate already decided this command for him, an approval included.
     // Or the owner approved this very call on his own login (ownerWriteExecution), or the holder did on a card (approvedExecution).
-    const approved = rule.action === "approve" && (holder === ctx.userId || owner && !!event?.ownerApproved || !!event?.holderApproved);
+    const approved = rule.action === "approve" && (holder === ctx.userId || owner && !!event?.ownerApproved || !!event?.holderApproved || holder === ctx.exactHolderApproval);
     if (rule.action !== "allow" && rule.action !== "log" && !approved) throw new Error("持有人的命令规则需要另行放行");
     if (holder !== ctx.userId && !event?.ownerApproved && !event?.holderApproved) noteOperationFactHit(app, runId, ctx.operation ?? null);
     // Guest profile calls already have a per-holder audit and run event at the gate.
     if (event && !(event.holderApproved && ctx.role === "guest")) {
-      const detail = { runId, holder, command: command.name, argsHash: digest(args), resource: commandResource(command, args) ?? null, reason: event.reason };
+      const detail = { runId, holder, command: command.name, argsHash: digest(args), resource: callResource(command, args, ctx.operation) ?? null, reason: event.reason };
       if (event.audited) audit(app, ctx.userId, event.audited, method.kind, detail);
       addRunEvent(app, runId, "status", { ...detail, text: event.text, ...(event.failed ? { failed: event.failed } : {}) });
     }
@@ -179,7 +180,7 @@ async function retryUnrecognized(ctx: Caller, entry: Entry, args: string[], own:
   const resource = commandResource(entry.command, args);
   // Read-only by the static declaration can still be a call the plugin says must not run on someone else's login.
   const checked = await readOnlyCall(ctx, entry, args, ctx.commandCwd ?? "");
-  if ((resource && knownAccess(ctx.app, entry.method.kind, resource, OWNER)?.allowed === 0) || !checked.read || checked.operation?.lendable === false) return false;
+  if (checked.operation?.dynamic || (resource && knownAccess(ctx.app, entry.method.kind, resource, OWNER)?.allowed === 0) || !checked.read || checked.operation?.lendable === false) return false;
   const state = retries(ctx.app, ctx.runId);
   return !state.tried.has(retryKey(entry, args)) && state.tried.size < UNKNOWN_FALLBACK_LIMIT;
 }
@@ -281,12 +282,20 @@ async function fallbackExecution(ctx: Caller, entry: Entry, args: string[], disp
   const resource = await lendResource(ctx, entry, args);
   if (resource && reason === "denied" && !said)
     return lendExecution(ctx, entry, args, resource, display, live, runSignal, { denied: true, last, applyUrl });
-  const ownerReady = () => ownerEligible(ctx, entry, eligible, said);
-  const usable = ownerReady() && (said || !resource || knownAccess(app, kind, resource, OWNER)?.allowed !== 0);
+  const owner = fallbackHolder(ctx, entry, eligible, said);
+  const ownerReady = () => !!owner && ownerEligible(ctx, entry, eligible, said);
+  if (ctx.operation?.dynamic && owner && ownerReady()) {
+    const proof = await authorizeDynamicRead(app, entry, ctx.operation, { requester, runId, holder: owner, args },
+      { signal: AbortSignal.any([runSignal, method.signal]), eligible: ownerReady, askUnknown: true });
+    if (!proof.allowed) return last ? { execution: last, notice: proof.message } : { decision: "deny" as const, message: proof.message };
+    if (proof.once) ctx = { ...ctx, exactHolderApproval: owner };
+  }
+  const ready = () => ownerReady() && (!ctx.operation?.dynamic && said || !resource || knownAccess(app, kind, resource, OWNER, ctx.operation?.dynamic)?.allowed !== 0);
+  const usable = ready();
   if (said) {
     if (!usable || !eligible()) return { execution: last, notice: `${nameForOthers(app, OWNER)}说了这一轮用他的${method.name}，但他的登录在这里用不了。` };
     const text = `${nameForOthers(app, OWNER)}在会话里说了这一轮用他的${method.name}；这次用他的登录运行 ${display}。`;
-    return ownerRun(ctx, entry, args, display, ownerReady, runSignal, isolated, last, reason, "本人在会话里说这一轮用他的登录", text);
+    return ownerRun(ctx, entry, args, display, ready, runSignal, isolated || !!ctx.operation?.dynamic, last, reason, "本人在会话里说这一轮用他的登录", text);
   }
   const refreshing = reason !== "denied" && credentialRefreshPending(requester, login, credentialHold(app, requester, login.kind));
   if (!refreshing) inviteCredential(app, requester, login, reason, { command: display, applyUrl, covered: usable });
@@ -299,7 +308,7 @@ async function fallbackExecution(ctx: Caller, entry: Entry, args: string[], disp
       : { execution: last, notice: `${lacks}。` };
   }
   const text = `${lacks}；这次用${nameForOthers(app, OWNER)}的${method.name}运行 ${display}。`;
-  return ownerRun(ctx, entry, args, display, ownerReady, runSignal, isolated || !!resource, last, reason, "发起人的登录查不到，用本人的登录兜底", text,
+  return ownerRun(ctx, entry, args, display, ready, runSignal, isolated || !!resource || !!ctx.operation?.dynamic, last, reason, "发起人的登录查不到，用本人的登录兜底", text,
     resource ? { resource, live, eligible } : undefined);
 }
 
@@ -311,7 +320,7 @@ async function ownerRun(ctx: Caller, entry: Entry, args: string[], display: stri
   if (!isolated && !command.ownerCommandEnv) {
     // The command runs right after this answer, in the owner's environment this run already has.
     if (eligible() && !runSignal.aborted) noteOperationFactHit(app, runId, ctx.operation ?? null);
-    const detail = { runId, holder: OWNER, command: command.name, argsHash: digest(args), resource: commandResource(command, args) ?? null, reason: why };
+    const detail = { runId, holder: OWNER, command: command.name, argsHash: digest(args), resource: callResource(command, args, ctx.operation) ?? null, reason: why };
     audit(app, requester, "credentials.command", kind, detail);
     addRunEvent(app, runId, "status", { ...detail, text });
     return { notice: text, ownerHome: true };
@@ -352,7 +361,7 @@ export function ownerLendLine(app: App, ctx: ToolContext, command: string, args:
 async function ownerWriteExecution(ctx: Caller, entry: Entry, args: string[], display: string, live: () => boolean, runSignal: AbortSignal, executor: boolean, approved: boolean) {
   const { app, runId, userId: requester } = ctx, { method, command } = entry, { kind } = method;
   const name = userName(app, requester), owner = nameForOthers(app, OWNER);
-  const isolated = ctx.commandHomeUser === requester || executor;
+  const isolated = ctx.commandHomeUser === requester || executor || !!ctx.operation?.dynamic;
   const eligible = () => live() && !method.signal.aborted && activeUser(findUser(app, requester)) && ownerFallback(app, ctx);
   if (!availableLogin(app, OWNER, kind) || app.config.agents.accountIsolation === "require" || app.config.security.egress.mode === "all-sandboxed")
     return { decision: "deny" as const, message: `${name}没有权限执行这条写操作，${owner}的${method.name}在这里也用不了；请${name}自己申请权限` };
@@ -364,7 +373,7 @@ async function ownerWriteExecution(ctx: Caller, entry: Entry, args: string[], di
   clearDeniedWrite(requester, kind, args);
   const reason = "发起人没有权限，本人批准用他的登录执行这一次写操作";
   const text = `${name}没有权限；${owner}批准，这次用他的${method.name}运行 ${display}。`;
-  const detail = { runId, holder: OWNER, command: command.name, argsHash: digest(args), resource: commandResource(command, args) ?? null, reason };
+  const detail = { runId, holder: OWNER, command: command.name, argsHash: digest(args), resource: callResource(command, args, ctx.operation) ?? null, reason };
   if (!isolated) {
     // The command runs right after this answer, in the owner's environment this run already has.
     audit(app, requester, "credentials.owner-write", kind, detail);
@@ -385,15 +394,21 @@ export async function approvedExecution(ctx: ToolContext, entry: Entry, args: st
   const { app, runId } = ctx, { method, command } = entry, name = guestLoan ? "出借人" : nameForOthers(app, holder);
   if (!runId) return { decision: "deny" as const, message: "这条命令不在运行里，没有执行" };
   const requester = beneficiaryFor(ctx);
-  if (!guestLoan && holder !== requester && command.describe) {
-    const operation = await describeCall(app, entry, { command: command.name, argv: args, cwd, member: requester, runId });
-    if (operation?.lendable === false) return { decision: "deny" as const, message: "插件判定这次调用不能借用别人的登录，没有执行。" };
+  const guest = ctx.role === "guest" || ctx.commandHomeUser === null;
+  const operation = command.describe && (holder !== requester || guestLoan || guest)
+    ? await describeCall(app, entry, { command: command.name, argv: args, cwd, member: requester, runId }) : null;
+  if (operation?.lendable === false && (holder !== requester && !guestLoan || operation.dynamic)) return { decision: "deny" as const, message: "插件判定这次调用不能借用别人的登录，没有执行。" };
+  if (operation?.dynamic && (guestLoan || operation.effect === "read")) {
+    const proof = await dynamicReadPermission(app, entry, operation, { requester, runId, holder, args });
+    if (proof === "denied" || (guest || guestLoan) && proof !== "granted")
+      return { decision: "deny" as const, message: "未能用这份登录核实本次读取权限，这条命令没有执行。" };
   }
   const display = [command.name, ...commandWords(args)].join(" ");
   const eligible = () => live() && !method.signal.aborted && (holder === OWNER || activeUser(findUser(app, holder))) &&
+    (!operation?.dynamic || !operation.resource || knownAccess(app, method.kind, operation.resource, holder, true)?.allowed !== 0) &&
     (holder === OWNER ? availableLogin(app, OWNER, method.kind) : usableCredential(app, holder, method.kind));
   const reason = guestLoan ?? `按 ${name} 在群里的批准，用 ${name} 的登录执行`;
-  const ran = await runWith({ ...ctx, userId: requester, runId, commandCwd: cwd }, entry, args, holder, eligible, runSignal,
+  const ran = await runWith({ ...ctx, userId: requester, runId, commandCwd: cwd, operation }, entry, args, holder, eligible, runSignal,
     guestLoan ? undefined : { reason, text: `${reason} ${display}。`, audited: "credentials.command", ownerApproved: holder === OWNER, holderApproved: true });
   if (ran === "unavailable") return { decision: "deny" as const, message: `这台机器不能在${name}的账号环境里运行命令（需要沙箱），这条命令没有执行` };
   if (!ran) return { decision: "deny" as const, message: `无法用${name}的${method.name}运行这条命令，没有执行` };
@@ -479,7 +494,7 @@ export async function memberExecution(ctx: RunCaller, entry: Entry, args: string
 /** Only a concrete resource with a live precheck can enter the shared path. */
 function readResource(entry: Entry, args: string[], checked: Awaited<ReturnType<typeof readOnlyCall>>) {
   if (!entry.method.signal.aborted && entry.method.precheck && checked.read && checked.operation?.lendable !== false && (checked.declared || checked.operation))
-    return commandResource(entry.command, args);
+    return callResource(entry.command, args, checked.operation);
 }
 
 export async function lendResource(ctx: ToolContext & { commandCwd?: string; operation?: DescribedOperation | null }, entry: Entry, args: string[], cwd = ctx.commandCwd ?? "") {
@@ -539,11 +554,11 @@ function collectCredentialFacts(ctx: Caller, entry: Entry, args: string[], check
   return {
     caller: ctx.role === "guest" ? "guest" : requester === OWNER ? "owner" : "member",
     readOnly: checked.read, lendable,
-    resource: !retryUnknown && checked.read && lendable && method.precheck ? commandResource(command, args) ?? "" : "",
+    resource: !retryUnknown && checked.read && lendable && method.precheck ? callResource(command, args, checked.operation) ?? "" : "",
     hasPrecheck: !!method.precheck, declaredRead: !!(checked.declared || checked.operation), pluginActive: !method.signal.aborted,
     ownerSaid: !retryUnknown && ownerSaid(app, runId, requester),
     borrowedAi: borrowedAiLogin(ctx), reportsOutcomes: reportable(ctx),
-    deniedWrite: !retryUnknown && lendable && requester !== OWNER && deniedWrite(requester, method.kind, args),
+    deniedWrite: !retryUnknown && lendable && !(checked.operation?.dynamic && checked.read) && requester !== OWNER && deniedWrite(requester, method.kind, args),
     ownerApproval: "unchecked",
     fallbackContext: ownerFallback(app, ctx, true),
     ownerFallbackEnabled: app.config.credentials.ownerFallback, lending: app.config.credentials.lending,
@@ -594,17 +609,19 @@ export async function credentialExecution(ctx: ToolContext, entry: Entry, args: 
       case "owner-write":
         return ownerWriteExecution(caller, entry, args, fullDisplay, live, runSignal, executor, route.approved);
       case "check-login": {
-        if (route.accessResource && facts.lending !== "off") {
+        const scope = route.accessResource || (facts.ownerSaid && checked.operation?.dynamic ? checked.operation.resource : undefined);
+        if (scope && (facts.lending !== "off" || facts.ownerSaid)) {
           const active = () => live() && !runSignal.aborted && !method.signal.aborted;
           const at = Number(getRun(app, runId).output.accessRecheckAt) || 0;
-          await recheckDenied(app, requester, runId, method, route.accessResource, requester, at, active);
-          const holder = fallbackHolder(caller, entry, active);
-          if (holder) await recheckDenied(app, requester, runId, method, route.accessResource, holder, at,
-            () => fallbackHolder(caller, entry, active) === holder);
+          const exact = checked.operation?.dynamic ? { name: command.name, args } : undefined;
+          await recheckDenied(app, requester, runId, method, scope, requester, at, active, exact);
+          const holder = fallbackHolder(caller, entry, active, facts.ownerSaid);
+          if (holder) await recheckDenied(app, requester, runId, method, scope, holder, at,
+            () => fallbackHolder(caller, entry, active, facts.ownerSaid) === holder, exact);
           if (!active()) return { decision: "deny" as const, message: "运行已停止" };
         }
         facts.ownLogin = availableLogin(app, requester, kind) ? "available" : "missing";
-        const access = route.accessResource ? knownAccess(app, kind, route.accessResource, requester) : undefined;
+        const access = route.accessResource ? knownAccess(app, kind, route.accessResource, requester, checked.operation?.dynamic) : undefined;
         facts.knownDenied = access?.allowed === 0;
         applyUrl = access?.apply_url;
         continue;
@@ -690,25 +707,6 @@ async function lendExecution(ctx: Caller, entry: Entry, args: string[], resource
   }
 }
 
-/**
- * On a denied read, whether `holder` has the permission, before anyone asks them to lend: from a recent
- * record, else prechecked with a login that needs nobody's consent (the requester's own, or the owner's
- * when shared with him). Unknown counts as no: nobody gets a card for a login that may not read it either.
- */
-async function holderCanRead(ctx: Caller, method: Entry["method"], resource: string, holder: string, budget: { left: number }) {
-  const { app, runId, userId: requester } = ctx, { kind } = method;
-  const known = knownAccess(app, kind, resource, holder)?.allowed;
-  if (known !== undefined) return known === 1;
-  for (const checker of [...new Set([requester, OWNER])]) {
-    if (checker === holder || !availableLogin(app, checker, kind)) continue;
-    if (checker !== requester && !sharesWith(credentialHold(app, checker, kind), requester)) continue;
-    if (budget.left-- <= 0) return false;
-    const result = await checkAccess(app, requester, runId, method, checker, holder, resource);
-    if (typeof result?.allowed === "boolean") return result.allowed;
-  }
-  return false;
-}
-
 /** No login and no permission share the candidate/consent/execution path, but verify different readers. */
 async function lendOnce(ctx: Caller, entry: Entry, args: string[], resource: string, display: string,
   live: () => boolean, runSignal: AbortSignal, attempt: LendAttempt): Promise<Loan & { lent?: true }> {
@@ -722,14 +720,14 @@ async function lendOnce(ctx: Caller, entry: Entry, args: string[], resource: str
     const user = findUser(app, id);
     if (!activeUser(user) || user.kind !== "person" || id === attempt.skip) return;
     if (id === OWNER ? app.config.agents.accountIsolation === "require" || app.config.security.egress.mode === "all-sandboxed" : !sandboxSupport().ok) return;
-    const access = knownAccess(app, kind, resource, id)?.allowed;
+    const access = knownAccess(app, kind, resource, id, ctx.operation?.dynamic)?.allowed;
     if (access === 0) return;
     const hold = credentialHold(app, id, kind), shared = sharesWith(hold, requester), ready = availableLogin(app, id, kind, hold);
     if (!shared && !denied && !(mode === "auto" && access === 1)) return;
     if (!ready && (access !== 1 || !canStartLogin(app, id, method))) return;
     return { id, shared, ready };
   }
-  const holders = lendingHolders(app, requester, kind, resource).flatMap(({ id }) => candidate(id) ?? []);
+  const holders = lendingHolders(app, requester, kind, resource, ctx.operation?.dynamic).flatMap(({ id }) => candidate(id) ?? []);
   // The enabled owner fallback keeps the owner's open login first, but an eligible denied read still needs precheck.
   if (ownerFallback(app, ctx)) holders.sort((a, b) => Number(b.id === OWNER && b.shared && b.ready) - Number(a.id === OWNER && a.shared && a.ready));
   let applyUrl = attempt.applyUrl, failure: Execution | undefined, confirmation = "", used = 0, notAsked = 0;
@@ -742,14 +740,25 @@ async function lendOnce(ctx: Caller, entry: Entry, args: string[], resource: str
       if (next && (!holder.shared || next.shared)) return next;
     };
     const card = mode === "confirm" || !holder.shared || !holder.ready;
-    // Only someone known to read it is asked: a card to a colleague who cannot read it either only bothers them.
-    if (card && denied && status() && !await holderCanRead(ctx, method, resource, holder.id, budget)) {
-      notAsked++;
-      continue;
-    }
-    used++;
+    const target = denied ? holder.id : requester, dynamic = ctx.operation?.dynamic;
+    const eligible = () => !!status()?.ready && knownAccess(app, kind, resource, target, dynamic)?.allowed !== 0;
     if (!status()) continue;
-    if (card) {
+    // For a private login, check the target using an already authorized checker before using or contacting that holder.
+    const privateCheck = card && (!dynamic && denied || dynamic && !holder.shared);
+    if (privateCheck && !await holderCanRead(ctx, entry, args, resource, holder.id, budget)) { notAsked++; continue; }
+    used++;
+    let exactApproval = false;
+    if (dynamic && ctx.operation) {
+      if (!eligible()) continue;
+      if (target !== holder.id && holder.shared) {
+        const reader = await dynamicReadPermission(app, entry, ctx.operation, { requester, runId, holder: target, checker: holder.id, args });
+        if (reader !== "granted") continue;
+      }
+      const result = await authorizeDynamicRead(app, entry, ctx.operation, { requester, runId, holder: holder.id, args },
+        { signal, eligible, card, preverified: !!privateCheck, askUnknown: holder.shared && ctx.role !== "guest" });
+      if (!result.allowed) { confirmation = result.message ?? ""; continue; }
+      exactApproval = result.once;
+    } else if (card) {
       const answer = await confirmCredential(app, runId, requester, holder.id, kind, resource, commandLine(command.name, args), signal,
         holder.ready ? undefined : method, () => !!status());
       if (answer !== true) {
@@ -758,18 +767,18 @@ async function lendOnce(ctx: Caller, entry: Entry, args: string[], resource: str
         continue;
       }
     }
-    const target = denied ? holder.id : requester;
-    const eligible = () => !!status()?.ready && knownAccess(app, kind, resource, target)?.allowed !== 0;
     if (!eligible()) continue;
-    const permission = await checkAccess(app, requester, runId, method, holder.id, target, resource, { name: command.name, args: [...args] });
-    if (permission?.allowed !== true || permission.verifiedRead !== true) {
-      applyUrl ??= applicationUrl(permission?.applyUrl);
-      continue;
+    if (!dynamic || target !== holder.id && (!holder.shared || exactApproval)) {
+      const permission = await checkAccess(app, requester, runId, method, holder.id, target, resource, { name: command.name, args: [...args] }, undefined, dynamic);
+      if (permission?.allowed !== true || permission.verifiedRead !== true) {
+        applyUrl ??= applicationUrl(permission?.applyUrl);
+        continue;
+      }
     }
-    const reason = denied ? "发起人没有这个资源的权限，资源服务已确认出借人有读取权" : "发起人缺少有效登录，资源服务已确认读取权";
+    const reason = exactApproval ? "持有人只批准用自己的账号执行这一次查询" : denied ? "发起人没有这个资源的权限，资源服务已确认出借人有读取权" : "发起人缺少有效登录，资源服务已确认读取权";
     const holderName = requester === OWNER ? userName(app, holder.id) : nameForOthers(app, holder.id);
     const text = `${reason}；这次用${holderName}的${method.name}运行 ${display} 读取 ${resource}。`;
-    const ran = await runWith(ctx, entry, args, holder.id, eligible, runSignal, { reason, text, audited: "credentials.command" });
+    const ran = await runWith(ctx, entry, args, holder.id, eligible, runSignal, { reason, text, audited: "credentials.command", holderApproved: exactApproval });
     if (!ran || ran === "unavailable") continue;
     if (ran.aborted) return { execution: ran.execution, notice: text };
     const outcome = await credentialOutcome(app, holder.id, runId, { command: command.name, args, code: ran.execution.code, output: ran.output }, false);
