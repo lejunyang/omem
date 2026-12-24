@@ -49,4 +49,10 @@ export const fullRule = (row: SharedRule): row is Rule & { id: string } =>
   "trigger" in row && !!row.trigger && !!row.actions?.length && row.canEdit !== false;
 export const eventOf = (row: SharedRule) => "trigger" in row ? row.trigger.event : row.event;
 export const spaceName = (id?: string | null) => id ? state.spaces.find(s => s.id === id)?.name ?? id : "全局";
-export type Wake = { id: string; kind: "timed" | "event"; note: string; at: string | null; expiresAt: string | null; setBy: { agent: string; runId: string | null }; target: { conversationId?: string; spec?: string }; detail: string };
+/** A wake on a script's output (GET /api/wakes): how often, what it waits for, and the last checks, newest first. */
+export type ScriptWake = {
+  name: string; args: Record<string, string | number | boolean>; every: string; condition: string; checks: number; fails: number; waiting: boolean;
+  recent: { at: string; ok: boolean; met?: boolean; text: string }[];
+};
+export const WAKE_KIND = { timed: "定时", event: "消息", script: "脚本" } as const;
+export type Wake = { id: string; kind: keyof typeof WAKE_KIND; script?: ScriptWake; note: string; at: string | null; expiresAt: string | null; setBy: { agent: string; runId: string | null }; target: { conversationId?: string; spec?: string }; detail: string };

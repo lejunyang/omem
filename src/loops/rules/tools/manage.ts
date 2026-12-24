@@ -102,17 +102,18 @@ export function registerProposeProbeTool() {
   coreDef({
     name: "propose_probe",
     description:
-      "提议把一组只读查询存成预查（rules/probes.ts）：同一类消息每次都要先跑同样几条查询时用。宿主把完整代码发给本人，本人点“保存”才进预查库（以本人名义），点“不要”以后不再提同名的。代码只读；事件 JSON 从标准输入或环境变量 OMEM_EVENT 读，正则取到的值在其中的 captures（也在 OMEM_CAPTURES），不要把消息内容拼进命令。",
+      "提议把一组只读查询存成预查脚本：同一类消息每次都要先跑同样几条查询，或者要隔一阵就查同样几项（wake 的 on_script）时用。宿主把完整代码发给本人，本人点“保存”才进预查库（以本人名义），点“不要”以后不再提同名的；已有的要改代码传 replace: true。代码只读；事件 JSON 从标准输入或环境变量 OMEM_EVENT 读，正则取到的值在其中的 captures（也在 OMEM_CAPTURES），唤醒给的参数在 args（也在 OMEM_ARGS），不要把它们拼进命令。给唤醒用的输出 JSON，会变的（对象、时间窗、阈值以外的条件）做成参数，参数写进 description，以后换对象不用再提一次。",
     write: true,
     schema: z.object({
       name: z.string().describe("预查的名字，短，用文字、数字、下划线或短横线，例如 账号状态"),
-      description: z.string().describe("一句话：它查什么、输出什么"),
+      description: z.string().describe("一句话：它查什么、输出什么、要哪些参数"),
       match: z.string().optional().describe("匹配消息的正则（不区分大小写）；不匹配就跳过，捕获组（含命名组）交给脚本。不写就每条都跑"),
       runtime: z.enum(["node", "python", "bash"]),
-      code: z.string().describe("完整代码，只读；从标准输入读事件 JSON"),
+      code: z.string().describe("完整代码，只读；从标准输入读事件 JSON。node 按 ES 模块运行：用 import，不能用 require"),
       why: z.string().describe("为什么提：哪类消息、之前每次都查了什么"),
       timeout_sec: z.number().int().optional().describe("最长秒数，默认 20，最多 120"),
       direct: z.boolean().optional().describe("输出可以不经模型原样发出（结果本身就是答案时）"),
+      replace: z.boolean().optional().describe("改库里已有的同名脚本：本人保存前照旧代码跑"),
     }),
     handler: async (ctx, a) => {
       if (ctx.userId !== OWNER) throw new HttpError(403, "只有本人的助手可以提议预查");

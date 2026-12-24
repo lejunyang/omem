@@ -1,6 +1,7 @@
 import { extend } from "../kernel/modules/extension-points.ts";
 import { peopleChatsContext, readerFor, sendersOf } from "../context/sources/run-context.ts";
-import { fenced, probesText, runProbes } from "../loops/rules/probes/probes.ts";
+import { fenced } from "../kernel/runs/script-watch.ts";
+import { probesText, runProbes } from "../loops/rules/probes/probes.ts";
 import type { RuleAction, RuleEvent } from "../loops/rules/types.ts";
 import type { MentionInfo } from "../loops/mentions/channel.ts";
 import type { MentionLook } from "../loops/mentions/first-look.ts";

@@ -7,6 +7,7 @@ import { sayApplies } from "../context/sources/filter/judged.ts";
 import { fileSource } from "../context/sources/filter/share.ts";
 import "./context-code.ts";
 import "./first-look.ts";
+import "./wake-scripts.ts";
 import { extend } from "../kernel/modules/extension-points.ts";
 import { contextActive } from "../kernel/modules/context-state.ts";
 import { findDocumentCopy } from "../context/sources/store.ts";
