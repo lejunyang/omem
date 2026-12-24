@@ -92,13 +92,13 @@ describe("有人找你按消息数模型请求", async () => {
   it("原来份额内就能快看，现在总数先到，只提醒，处理份额和深查总数都留着", async () => {
     app.config.firstLook.ladder = "shared";
     const before = ladderToday(app, "owner");
-    const share = mentionUsage(app).handle;
+    const share = mentionUsage(app, "owner").handle;
     app.config.firstLook.perDay.quick = before.quick.used;
     const { calls, triage, verdict } = await ask("handle", true);
     expect(calls).toEqual(["triage"]);
     expect(verdict).toEqual([{ verdict: "notify" }]);
     expect(notifiedBy(triage.id)?.body).toContain("快看次数已到上限");
-    expect(mentionUsage(app).handle).toBe(share);
+    expect(mentionUsage(app, "owner").handle).toBe(share);
     expect(ladderToday(app, "owner").deep).toEqual(before.deep);
     expect(modelSendStats(app, 1).daily).toContainEqual(expect.objectContaining({ task: "first-look:first-look", outcome: "held" }));
   }, 60_000);
@@ -119,7 +119,7 @@ describe("有人找你按消息数模型请求", async () => {
     app.config.firstLook.ladder = "shared";
     app.config.firstLook.perDay.quick = 0;
     const before = ladderToday(app, "owner");
-    const share = mentionUsage(app).handle;
+    const share = mentionUsage(app, "owner").handle;
     app.config.mentions.perDay.handle = share + 1;
     saveProbe(app, { name: "查验收", description: "核对验收日期", runtime: "node", direct: true,
       code: "console.log('周五验收')" }, "owner");
@@ -132,7 +132,7 @@ describe("有人找你按消息数模型请求", async () => {
     expect(next.calls).toEqual(["triage"]);
     expect(next.verdict).toEqual([{ verdict: "notify" }]);
     expect(notifiedBy(next.triage.id)).toBeDefined();
-    expect(mentionUsage(app).handle).toBe(share + 1);
+    expect(mentionUsage(app, "owner").handle).toBe(share + 1);
     expect(ladderToday(app, "owner")).toEqual(before);
   }, 60_000);
 });

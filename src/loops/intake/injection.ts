@@ -13,7 +13,7 @@ import { dropProblemOf, problemLine, problemsOf } from "./listen-problems.ts";
 import { defaultContext, type ListenContext } from "./listen.ts";
 
 type Subject = Pick<InjectionInput, "runId" | "beneficiary" | "spaceId" | "readable">;
-type Target = Parameters<typeof nearCases>[1];
+type Target = Omit<Parameters<typeof nearCases>[1], "userId">;
 type CaseBase<S extends "task" | "turn"> = InjectionInput<S> & { localTools: false; userId: string };
 export type CasesNearTaskInput = CaseBase<"task"> & { target: Target | null };
 export type CasesNearTurnInput = CaseBase<"turn"> & { target: Target; picked: (ids: string[]) => void };
@@ -48,11 +48,11 @@ declare module "../../kernel/modules/extension-points.ts" {
 export function registerCaseInjections() {
   extend("intake", "mentionCases", mentionCases());
   registerContextInjection<"task", CasesNearTaskInput>("intake", "cases.near", "task", "CasesNearTaskInput", {
-    mode: "sync", render: i => i.target && globalCaseHistory(i.app, i.userId, i.readable) ? casesText(nearCases(i.app, i.target, 12).filter(c => c.chat_kind !== "item").slice(0, 6)) : "",
+    mode: "sync", render: i => i.target && globalCaseHistory(i.app, i.userId, i.readable) ? casesText(nearCases(i.app, { ...i.target, userId: i.userId }, 12).filter(c => c.chat_kind !== "item").slice(0, 6)) : "",
   });
   registerContextInjection<"turn", CasesNearTurnInput>("intake", "cases.near", "turn", "CasesNearTurnInput", {
     mode: "sync", render(i) {
-      const rows = nearCases(i.app, i.target, 6);
+      const rows = nearCases(i.app, { ...i.target, userId: i.userId }, 6);
       i.picked(rows.map(r => r.id));
       return casesText(rows);
     },

@@ -9,7 +9,7 @@ import { requireGuestSpec } from "../../../../kernel/agent/prompt/specs.ts";
 import { noteTopicRoot } from "../../../../kernel/agent/host/home.ts";
 import { groupForm, isApp, persistChatMessages, type LarkMessage } from "../messages/lark-messages.ts";
 import { resourceKeys } from "../docs/lark-resource-keys.ts";
-import { queueMention } from "../messages/lark-mentions.ts";
+import { queueMention, queueMentionedMembers } from "../messages/lark-mentions.ts";
 import { chatSpace } from "../lark-personal.ts";
 import * as lark from "@larksuiteoapi/node-sdk";
 import { scheduleIngest } from "../../../../kernel/agent/jobs.ts";
@@ -212,6 +212,8 @@ export async function setupLarkBot(app: App, ref: BotRef, client: any) {
     // Someone @-ing the owner here: triaged, maybe handled, before the owner is told (lark-mentions.ts); an @ of the bot is the bot's to answer.
     // It cites the stored line, so a message not kept is not one it takes; the owner's own words still settle the drafts waiting there.
     if ((r || m.senderId === ownerOpenId()) && !m.mentions.includes(botOpenId ?? "")) queueMention(app, { id: m.chatId, name: before?.title ?? groupName(m.chatId), kind: "group" }, [message], ownerOpenId());
+    // The same for each member it @s who has this on for themselves.
+    if (r && !m.mentions.includes(botOpenId ?? "")) void queueMentionedMembers(app, { id: m.chatId, name: before?.title ?? groupName(m.chatId), kind: "group" }, message).catch((e) => console.warn(`[omem] 群里找成员的消息没能排上：${(e as Error).message}`));
     if (!r?.id || r.status === "unchanged" || !kept.ingest) return;
     scheduleIngest(app, spaceId, [r.id], "", { origin: "飞书群新消息" });
   };

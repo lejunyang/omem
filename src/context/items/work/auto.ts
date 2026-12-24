@@ -101,7 +101,7 @@ export async function gateMaterial(app: App, p: GateInput): Promise<Record<strin
   const owner = p.userId === "owner";
   const listens = owner ? await activeListens(app) : [];
   const cases = owner ? itemCases(app, { creator: p.creator, limit: 10 }) : [];
-  const rules = owner ? listIgnoreRules(app).slice(0, 20) : [];
+  const rules = owner ? listIgnoreRules(app, p.userId).slice(0, 20) : [];
   const tz = app.config.timezone;
   return {
     想建的事项: [

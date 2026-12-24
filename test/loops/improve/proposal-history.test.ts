@@ -38,7 +38,7 @@ it("旧命令提议保留原状态且 actions 为空，不提供复活动作，�
 });
 
 it("进化页现有来源只读桥接，保留原链接并移除原撤回动作", async () => {
-  const rule = addIgnoreRule(app, "例行构建完成不用提醒", "构建完成");
+  const rule = addIgnoreRule(app, "owner", "例行构建完成不用提醒", "构建完成");
   const page = await provider.list(app, { limit: 20 }, caller);
   expect(page.entries).toHaveLength(1);
   const detail = await provider.read(app, `notify-rule:${rule.id}`, caller);

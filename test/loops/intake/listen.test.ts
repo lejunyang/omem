@@ -123,7 +123,7 @@ describe("「关注」", () => {
     add("rs2", "小李", "oc_ops", "周会改时间吗", { owner_reply: "改到周四" });
     add("rs3", "小王", "oc_ops", "能帮忙申请权限吗", { decision: "dropped" });
     add("rs4", "小王", "oc_ops", "没人管的", {});
-    const near = nearCases(app, { contextId: c.id, askerName: "小王", chatId: "oc_ops", text: "UID 456 的主页也打不开" }, 3);
+    const near = nearCases(app, { userId: "owner", contextId: c.id, askerName: "小王", chatId: "oc_ops", text: "UID 456 的主页也打不开" }, 3);
     expect(near.map((x) => x.id)).toEqual(["rs1", "rs3", "rs2"]);
     expect(casesText(near)).toContain("本人自己回了：改到周四");
     expect(all(app.db, "select 1 from reply_samples where id = 'rs4'")).toHaveLength(1);

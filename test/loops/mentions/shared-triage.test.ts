@@ -26,7 +26,7 @@ afterEach(() => {
 
 const judge = (userId: string) => {
   const ref = createRun(app, { kind: "mention", userId, title: "分诊", spaceId: personalSpaceId(userId) }).id;
-  return triage(app, { 消息: "项目 A 来得及吗？" }, { needProgress: true, ref });
+  return triage(app, userId, { 消息: "项目 A 来得及吗？" }, { needProgress: true, ref });
 };
 function requests(choice: string, progress: number) {
   const model = {
@@ -53,11 +53,12 @@ it("先查按旧做法分两次问，共用阶梯下本人只问一次，成员�
   app.config.firstLook.ladder = "shared";
   expect(await judge("owner")).toMatchObject(expected);
   createUser(app, { id: "lin", name: "小林" });
-  expect(await judge("lin")).toMatchObject(expected);
+  // 成员的只交给主助手，不问交给谁。
+  expect(await judge("lin")).toMatchObject({ ...expected, handler: "assistant" });
   expect(calls()).toEqual([
     ["q"], ["handler", "progress"],
     ["triage", "handler", "progress"],
-    ["q"], ["handler", "progress"],
+    ["q"], ["q"],
   ]);
   expect(all(app.db, "select choice,taken,threshold from decisions where scene='progress'")).toEqual(
     Array(3).fill({ choice: "yes", taken: "no", threshold: 0.8 }));

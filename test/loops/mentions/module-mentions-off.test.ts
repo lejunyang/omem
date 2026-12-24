@@ -44,7 +44,7 @@ it("关闭有人找你不挡通用入口，草稿与未处理队列不复活", a
     for (const x of [{ kind: "mention", input: "{}" }, { kind: "agent", input: '{"mention":{}}' }, { kind: "first-look", input: '{"mentionLook":{}}' }])
       expect(disabledRunModule(x, () => undefined)).toBe("mentions");
     expect(disabledRunModule({ kind: "agent", input: "{}" }, () => undefined)).toBeUndefined();
-    expect(queueMentions(app, channel, chat, seen("during", at))).toBeNull();
+    expect(queueMentions(app, "owner", channel, chat, seen("during", at))).toBeNull();
     await expect(decideMentionReply(app, { runId: "missing", text: "示例" }, true, null, "owner")).rejects.toThrow("草稿已失效");
     await expect(answerAsk(app, old.id, { choice: 0, by: "owner" })).rejects.toThrow("模块 mentions 已关闭");
     sweepStaleAsks(app);
@@ -60,8 +60,8 @@ it("关闭有人找你不挡通用入口，草稿与未处理队列不复活", a
   app = testApp(home);
   try {
     syncMentionStartup(app, at + 10);
-    expect(queueMentions(app, channel, chat, seen("during", at))).toBeNull();
-    expect(queueMentions(app, channel, chat, seen("fresh", at + 20))?.kind).toBe("mention");
+    expect(queueMentions(app, "owner", channel, chat, seen("during", at))).toBeNull();
+    expect(queueMentions(app, "owner", channel, chat, seen("fresh", at + 20))?.kind).toBe("mention");
     expect(getAsk(app, old.id).status).not.toBe("pending");
     const context = JSON.parse(one<{ context: string }>(app.db, "select context from notifications where id=?", pending.id)!.context);
     expect(context.replyDraft).toBeUndefined();

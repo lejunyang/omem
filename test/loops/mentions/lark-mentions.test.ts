@@ -42,7 +42,7 @@ describe("someone looking for the owner: free checks, a small triage, then maybe
     expect(getRun(app, merged.id).input.messageIds).toEqual([at.message_id, more.message_id]);
     expect(r.kind).toBe("mention");
     const sourceId = one<{ source_id: string }>(app.db, "select source_id from lark_messages where message_id = ?", at.message_id)!.source_id;
-    expect(handedToMentions(app, [sourceId]).length).toBeGreaterThanOrEqual(2);
+    expect(handedToMentions(app, "owner", [sourceId]).length).toBeGreaterThanOrEqual(2);
     const p2p = msg("在吗，问个事", { chat_id: "oc_p2p", mentions: [] });
     store([p2p], "oc_p2p");
     expect(queueMention(app, { id: "oc_p2p", name: "小王", kind: "p2p" }, [p2p], "ou_owner")).not.toBeNull();
@@ -287,12 +287,12 @@ describe("someone looking for the owner: free checks, a small triage, then maybe
   }, 90000);
 
   it("a handling's tools: what the assistant reads with, without coding, rules or posting", () => {
-    const prep = prepareRun(app, { actor: { role: "assistant" }, spaceId: "personal", spaces: null, denyTools: mentionDeniedTools(), addTools: mentionTools({ reply: "draft" } as MentionInfo), userId: OWNER, runId: null, lark: { chats: [] } });
+    const prep = prepareRun(app, { actor: { role: "assistant" }, spaceId: "personal", spaces: null, denyTools: mentionDeniedTools(), addTools: mentionTools(app, "owner", { reply: "draft" } as MentionInfo), userId: OWNER, runId: null, lark: { chats: [] } });
     const tools = [...(toolContextForToken(app, prep.token)!.tools ?? [])];
     // notify stays (an Agent 档案 may still call it): in a handling it is taken as the hand-in.
     expect(tools).toEqual(expect.arrayContaining(["search", "read_source", "list_items", "upsert_item", "mention_result", "notify", "stay_quiet", "reply_to_asker", "stage_reopen"]));
     for (const t of ["delegate_code", "save_rule", "set_chat_watch", "run_agent", "lark_write"]) expect(tools).not.toContain(t);
-    expect(mentionTools({ reply: "off" } as MentionInfo)).not.toContain("reply_to_asker");
+    expect(mentionTools(app, "owner", { reply: "off" } as MentionInfo)).not.toContain("reply_to_asker");
   });
 
   it.each([
@@ -361,7 +361,7 @@ describe("someone looking for the owner: free checks, a small triage, then maybe
     await waitForRun(app, first.id);
     const calls = decision.calls;
     // Carrying on is not a new matter: today's handlings, even used up, are not touched.
-    const used = mentionUsage(app).handle;
+    const used = mentionUsage(app, "owner").handle;
     app.config.mentions.perDay.handle = used;
     const m2 = msg("@勒 补充：是部分发货的", { thread_id: "omt_f" });
     store([m2]);
@@ -369,7 +369,7 @@ describe("someone looking for the owner: free checks, a small triage, then maybe
     expect(decision.calls).toBe(calls);
     const next = getRun(app, String(again.output.handleRun));
     expect(next.input.resumeFromRun).toBe(first.id);
-    expect(mentionUsage(app).handle).toBe(used);
+    expect(mentionUsage(app, "owner").handle).toBe(used);
     // A new matter is what the allowance stops.
     const other = msg("@勒 另一件事：对账单今天能出吗？", { thread_id: "omt_g" });
     store([other]);
@@ -383,7 +383,7 @@ describe("someone looking for the owner: free checks, a small triage, then maybe
   it("daily limits: past them, the short reminder", async () => {
     useDecision(true);
     const calls = decision.calls;
-    app.config.mentions.perDay.triage = mentionUsage(app).triage;
+    app.config.mentions.perDay.triage = mentionUsage(app, "owner").triage;
     const m = msg("@勒 有空吗", { thread_id: "omt_cap" });
     store([m]);
     const r = await waitForRun(app, queueMention(app, group, [m], "ou_owner")!.id);

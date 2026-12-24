@@ -149,7 +149,7 @@ describe("work state: facts, the nightly write-up, and where it is read", async 
 
   it("goes into the triage of 有人找你: the summary and the sender's card", async () => {
     const m = one<{ message_id: string; source_id: string; line: number }>(app.db, "select message_id, source_id, line from lark_messages where chat_id = 'oc_team' and sender_id = 'ou_li' order by create_ms limit 1")!;
-    const material = await triageMaterial(app, mentionChannel("lark"), {
+    const material = await triageMaterial(app, "owner", mentionChannel("lark"), {
       chatId: "oc_team", chatName: "项目 A 讨论群", chatKind: "group", topicId: null, spaceId: "personal",
       messages: [{ id: m.message_id, sender: "小李", senderId: "ou_li", atMs: base + 20 * 60_000, text: "@本人 周四评审退款改造方案", topicId: null, quoted: null, sourceId: m.source_id, ref: `src:${m.source_id}#L${m.line}` }],
     });
@@ -163,7 +163,7 @@ describe("work state: facts, the nightly write-up, and where it is read", async 
     saveRule(app, { name: "讨论群评审", description: "讨论群里有人约评审就看日历", enabled: true, trigger: { event: "message" }, conditions: { all: [{ field: "chat.id", op: "equals", value: "oc_team" }] }, judge: "code", actions: [{ type: "notify" }] } as never, "user", OWNER);
     const handled = createRun(app, { userId: "owner", kind: "agent", spaceId: "personal", title: "处理", input: { mention: { chatId: "oc_team" } } });
     run(app.db, "update runs set status = 'done', output = ? where id = ?", JSON.stringify({ answer: "小李约了周三的评审，已经回复" }), handled.id);
-    const again = await triageMaterial(app, mentionChannel("lark"), { chatId: "oc_team", chatName: "项目 A 讨论群", chatKind: "group", topicId: null, spaceId: "personal", messages: [] });
+    const again = await triageMaterial(app, "owner", mentionChannel("lark"), { chatId: "oc_team", chatName: "项目 A 讨论群", chatKind: "group", topicId: null, spaceId: "personal", messages: [] });
     expect(again.本人给这个会话设的规则).toContain("讨论群评审");
     expect(again.最近在这个会话里的处理).toContain("小李约了周三的评审");
     app.config.workState.inject = false;

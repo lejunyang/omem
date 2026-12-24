@@ -8,6 +8,10 @@ import { notificationForReaction, queueNegativeNotification } from "../../../../
 import { noteReply } from "../../../../loops/chat/reply-outcomes.ts";
 import { aiLine } from "../../../../kernel/agent/ai/model-names.ts";
 import { messageFeedback } from "../../../../kernel/channels/message-feedback.ts";
+import { openIdsOf } from "../../../../kernel/identity/chat-readers.ts";
+import { mentionSettings } from "../../../../kernel/runs/mention-settings.ts";
+import { findUser } from "../../../../core/users.ts";
+import { capturedUser } from "../auth/lark-readers-sync.ts";
 import { channelOfBot } from "../bot-context.ts";
 import { insertLarkSent } from "./sent-rows.ts";
 
@@ -104,13 +108,16 @@ export function onLarkReaction(app: App, bot: string, d: ReactionEvent, kind: "c
   if (!messageId || !emoji) return { skipped: "no message or emoji" };
   if (d.operator_type && d.operator_type !== "user") return { skipped: "app" };
   const ids = d.user_id ?? {};
-  const actor = ids.user_id || ids.union_id || ids.open_id;
-  if (!actor) return { skipped: "no operator" };
+  const whoever = ids.user_id || ids.union_id || ids.open_id;
+  if (!whoever) return { skipped: "no operator" };
   const sent = one<{ run_id: string | null }>(app.db, "select run_id from lark_sent where message_id = ?", messageId);
   const onBot = !!sent || postedByBot(messageId);
   const actorKind = actorOf({ open_id: ids.open_id, user_id: ids.user_id });
-  // On other people's messages only the owner's reactions matter (the notification gate reads them).
-  if (!onBot && actorKind !== "owner") return { skipped: "not a bot message" };
+  // On other people's messages only the reactions of those who are told less for them matter: the owner's (the notification
+  // gate reads them), and a member's with 有人找你 on, kept under the id they are known by here (memberReacted).
+  const member = !onBot && actorKind === "member" ? capturedUser(app, ids.open_id ?? null) : null;
+  if (!onBot && actorKind !== "owner" && !(member && mentionSettings(app, member).enabled)) return { skipped: "not a bot message" };
+  const actor = member ? ids.open_id! : whoever;
   const id = feedbackId("lark", messageId, actor, emoji);
   if (kind === "deleted") {
     run(app.db, "update feedback set removed_at = ? where id = ? and removed_at is null", atOf(d.action_time), id);
@@ -134,8 +141,13 @@ export function onLarkReaction(app: App, bot: string, d: ReactionEvent, kind: "c
     atOf(d.action_time),
   );
   if (onBot && polarity === "negative") messageFeedback(app, { channel: channelOfBot(bot), messageId, what: "disliked", by: actorKind === "owner" ? hostAccount(app).userId : null });
+  if (actorKind === "member" && onBot && polarity === "negative") {
+    const by = capturedUser(app, ids.open_id ?? null);
+    const notificationId = by && notificationForReaction(app, by, messageId);
+    if (notificationId) queueNegativeNotification(app, notificationId);
+  }
   if (actorKind === "owner" && polarity === "negative") {
-    const notificationId = notificationForReaction(app, messageId);
+    const notificationId = notificationForReaction(app, hostAccount(app).userId, messageId);
     if (notificationId) queueNegativeNotification(app, notificationId);
     // A reply a watched group's handler posted by itself: that group goes back to drafts.
     if (onBot) void import("../../../../loops/intake/watch-trial.ts").then((t) => t.dislikedWatchReply(app, messageId)).catch((e) => console.warn(`[omem] 盯群回复负反馈处理失败：${(e as Error).message}`));
@@ -147,6 +159,13 @@ export function onLarkReaction(app: App, bot: string, d: ReactionEvent, kind: "c
 export function ownerReactionsSeen(app: App, messageId: string): string[] | null {
   const rows = all<{ emoji: string }>(app.db, "select emoji from feedback where message_id = ? and actor_kind = 'owner' and removed_at is null", messageId);
   return rows.length ? rows.map((r) => r.emoji) : null;
+}
+
+/** Whether this member has an emoji on the message now (kept only while they have 有人找你 on). */
+export function memberReacted(app: App, userId: string, messageId: string) {
+  const own = openIdsOf(app, userId, findUser(app, userId)?.email);
+  return all<{ actor_id: string }>(app.db, "select actor_id from feedback where message_id = ? and on_bot = 0 and actor_kind = 'member' and removed_at is null", messageId)
+    .some((r) => own.includes(r.actor_id));
 }
 
 /** Reactions on what one run sent (for the coach's evidence). */

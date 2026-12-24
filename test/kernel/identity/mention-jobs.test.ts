@@ -42,7 +42,7 @@ function setup() {
     topicId: null, quoted: null, sourceId: null, ref: null,
   };
   const channel: MentionChannel = {
-    id: "test-inbox", label: "测试消息", messages: vi.fn(() => [message]), spaceOf: () => team, ownerSeen: async () => false,
+    id: "test-inbox", label: "测试消息", messages: vi.fn(() => [message]), inChat: () => true, spaceOf: () => team, ownerSeen: async () => false,
     takenElsewhere: () => false, ruleKey: id => `test-inbox:${id}`, talkAround: () => "", senderLine: () => message.sender,
     handedLines: () => [], ownerConversation: () => null, readHint: "读取材料",
   };
@@ -55,7 +55,7 @@ function setup() {
 
 it("找本人的消息、规则交回、先看和接着办都记收件人，发送人只作触发来源", () => {
   const { app, channel, message, stored } = setup();
-  const inbox = queueMentions(app, channel, chat, [message])!;
+  const inbox = queueMentions(app, "owner", channel, chat, [message])!;
   const returned = queueReturned(app, channel, input, [message.id], { rule: "退款规则", why: "转交" })!;
   const first = queueMentionLook(app, channel, inbox, input, [message], triage, {});
   const handling = startHandling(app, channel, inbox, input, [message], triage, null);
@@ -67,10 +67,11 @@ it("同一话题有错误的成员任务时，不把新消息并进去，也不�
   const { app, channel, message, handle, model } = setup();
   const old = createRun(app, { kind: "mention", title: "旧任务", userId: member, spaceId: own, lane: `mention:${chat.id}#`,
     input: { ...input, channel: channel.id, messageIds: ["om_old"] } });
-  await expect(handle(old)).rejects.toThrow("主人");
+  // 成员没有打开“有人找你”：什么都不读、不发，悄悄结束。
+  await expect(handle(old)).resolves.toMatchObject({ quiet: true });
   expect(() => queueMentionLook(app, channel, old, input, [message], triage, {})).toThrow("主人");
   expect(channel.messages).not.toHaveBeenCalled();
-  const inbox = queueMentions(app, channel, chat, [message])!;
+  const inbox = queueMentions(app, "owner", channel, chat, [message])!;
   expect(inbox.id).not.toBe(old.id);
   expect(getRun(app, old.id).input.messageIds).toEqual(["om_old"]);
   expect(() => startHandling(app, channel, inbox, input, [message], triage, old.id)).toThrow("主人");

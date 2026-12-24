@@ -50,7 +50,8 @@ import { all, one, run } from "../src/core/db.ts";
 import { audit } from "../src/kernel/identity/permissions.ts";
 import { git } from "../src/core/git.ts";
 import { createSpace, ensurePersonalSpace } from "../src/core/spaces.ts";
-import { addMember, createApiToken, createUser } from "../src/core/users.ts";
+import { addMember, createApiToken, createUser, linkIdentity } from "../src/core/users.ts";
+import { setMemberMentions } from "../src/kernel/runs/mention-settings.ts";
 import { addItemEvent, upsertItem } from "../src/context/items/store.ts";
 import { addMaterials } from "../src/context/items/work/materials.ts";
 import type { ChangeType } from "../src/context/items/changes/changes.ts";
@@ -2492,7 +2493,7 @@ let evolutionCompare = "";
     run(app.db, "insert into replays(id, signal, axis, variant, as_of, base_run_id, status, verdict, judge, at) values(?,?,?,?,?,?,?,?,?,?)", id, "correction", "K1", JSON.stringify({ candidateId: `proposal:${tried}`, question }), new Date().toISOString(), chat.runId, "done", verdict, JSON.stringify({ reason }), new Date(Date.now() - 86400_000).toISOString());
     run(app.db, "insert into replay_effects(id, replay_id, target_kind, target_id, effect, note, status, at) values(?,?,?,?,?,?,?,?)", `fx_demo_${question.length}`, id, "skill", `proposal:${tried}`, "helped", "加上技能后答得更好", "applied", new Date(Date.now() - 86400_000).toISOString());
   }
-  addIgnoreRule(app, "构建成功的例行通知不用提醒", "示例商城：main 构建成功");
+  addIgnoreRule(app, "owner", "构建成功的例行通知不用提醒", "示例商城：main 构建成功");
 }
 // ---- 个人技能 (shots skills-mine, evolution-share; docs/v2/context/personal-skills.md): 小林 has 建自己的技能 and three
 // skills of his own — one with a template under references/, one turned off — used in a few runs; he offered
@@ -3459,6 +3460,16 @@ const shots: { name: string; path: string; width?: number; dark?: boolean; space
   { name: "account-assist", path: "/account", init: { "omem-token": xiaolinToken }, prepare: async (p) => {
     await p.locator(".assist").waitFor();
     await p.locator(".assist").scrollIntoViewIfNeeded();
+    await p.waitForTimeout(300);
+  } },
+  // 账号 → 有人找你 as 小林 sees it: which values are his own, and what does not work for him and why.
+  { name: "account-mentions", path: "/account?card=mentions", init: { "omem-token": xiaolinToken }, before: async () => {
+    app.config.mentions.members.allow = true;
+    linkIdentity(app, xiaolin.id, "lark", "ou_xiaolin", { kind: "alias" });
+    setMemberMentions(app, xiaolin.id, { enabled: true, delayMinutes: 5, guidance: "项目 A 群里问接口的都先查；团建通知不用提醒" });
+  }, prepare: async (p) => {
+    await p.locator("#my-mentions .set-row").first().waitFor();
+    await p.locator("#my-mentions").evaluate((el) => el.scrollIntoView({ block: "start" }));
     await p.waitForTimeout(300);
   } },
   // 设置 → 通知与打扰 → 通知出口: the demo plugin's two outlets under the built-in ones, the second opened.

@@ -29,7 +29,7 @@ const owner = (app: App, runId: string): ToolContext => ({ app, runId, spaceId: 
 const execute = (app: App, r: Run) => handlers.get("agent")!({ app, run: r, signal: new AbortController().signal, event: () => {}, output: () => {} } satisfies RunContext);
 const message: MentionMessage = { id: "message-a", sender: "小王", senderId: "sender-a", atMs: Date.now(), text: "退款如何处理？", topicId: null, quoted: null, sourceId: null, ref: null };
 const channel: MentionChannel = {
-  id: "test-coding-boundary", label: "测试消息", messages: () => [message], spaceOf: () => "personal", ownerSeen: async () => false,
+  id: "test-coding-boundary", label: "测试消息", messages: () => [message], inChat: () => true, spaceOf: () => "personal", ownerSeen: async () => false,
   takenElsewhere: () => false, ruleKey: id => `test-coding-boundary:${id}`, talkAround: () => "", senderLine: () => "小王", handedLines: () => [], ownerConversation: () => null, readHint: "读取材料",
 };
 registerMentionChannel(channel);
