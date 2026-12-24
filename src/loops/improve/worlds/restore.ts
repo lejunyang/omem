@@ -16,6 +16,8 @@ export type RestoreOptions = {
    * `conversations` (records of conversations and work files, which often quote the old pages), `memories`.
    */
   without?: Part[];
+  /** Vectors too, by this model on this machine (search/local-models.ts); it takes as long as embedding all of it does, once. */
+  vectors?: string;
 };
 
 const building = new Map<string, Promise<void>>();
@@ -28,10 +30,11 @@ export async function restoreWorld(evals: string, id: string, into: string, opts
   readManifest(evals, id);
   if (existsSync(into) && readdirSync(into).length) throw new Error(`${into} 里已经有东西了，重建要一个新的目录`);
   const without = [...new Set(opts.without)].sort();
-  const made = join(cacheDir(resolve(evals)), [id, SCHEMA_VERSION, ...without.map((p) => `no_${p}`)].join("-"));
+  const { vectors } = opts;
+  const made = join(cacheDir(resolve(evals)), [id, SCHEMA_VERSION, ...without.map((p) => `no_${p}`), ...(vectors ? [`by_${vectors.replace(/[^\w.]+/g, "_")}`] : [])].join("-"));
   // Several runs of one world start together: the first builds, the others wait for it.
   let work = building.get(made);
-  if (!work) building.set(made, work = assemble(resolve(evals), id, made, without).finally(() => building.delete(made)));
+  if (!work) building.set(made, work = assemble(resolve(evals), id, made, { without, vectors }).finally(() => building.delete(made)));
   await work;
   await copyTree(made, into);
 }
@@ -59,13 +62,13 @@ function current(evals: string, id: string, made: string) {
   return stamp.changed === worldChanged(evals, id) && !stamp.missing.some((h) => existsSync(join(blobsDir(evals), textPath(h))));
 }
 
-async function assemble(evals: string, id: string, made: string, without: Part[]) {
+async function assemble(evals: string, id: string, made: string, how: Pick<BuildJob, "without" | "vectors">) {
   if (current(evals, id, made)) return;
   const part = `${made}.${process.pid}.part`;
   await rm(part, { recursive: true, force: true });
   await mkdir(part, { recursive: true });
   try {
-    await inChild({ evals, id, home: part, without });
+    await inChild({ evals, id, home: part, ...how });
     // Another process may have finished the same one first, and be copying from it.
     if (current(evals, id, made)) return;
     await rm(made, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });

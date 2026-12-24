@@ -137,6 +137,19 @@ describe("judging a pool", () => {
     expect(scoreList(judgments, q[0].text, fresh.answers[0].found)).toMatchObject({ first: 1, recall20: 1, unjudged10: 0 });
   });
 
+  it("goes on in another file past a size, and reads what is left when a deletion took one", () => {
+    const { dir, file } = store(), passage = (hash: string) => ({ kind: "memory" as const, hash, from: 0, to: 0 });
+    const writing = openJudgments(file, 1);
+    for (const hash of ["a", "b", "c"]) writing.add("报销", "评判", [{ ...passage(hash), grade: 3, reason: "写着标准" }]);
+    expect(readdirSync(join(dir, "retrieval", "w1")).sort()).toEqual(["judgments-2.jsonl", "judgments-3.jsonl", "judgments.jsonl"]);
+    rmSync(join(dir, "retrieval", "w1", "judgments-2.jsonl"));
+    const again = openJudgments(file, 1);
+    expect(["a", "b", "c"].map((h) => again.find("报销", passage(h)))).toEqual([3, null, 3]);
+    again.add("报销", "评判", [{ ...passage("b"), grade: 2, reason: "补判" }]);
+    expect(readdirSync(join(dir, "retrieval", "w1")).sort()).toEqual(["judgments-3.jsonl", "judgments-4.jsonl", "judgments.jsonl"]);
+    expect(openJudgments(file).find("报销", passage("b"))).toBe(2);
+  });
+
   it("stops when the judge gives nothing, and keeps what was judged", async () => {
     const app = library(), { file, judgments } = store();
     travel(app);

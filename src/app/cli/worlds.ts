@@ -47,11 +47,12 @@ export function worldCommands(evals: Command, { home }: CliRuntime) {
     for (const [name, t] of Object.entries(w.tables)) if (t.rows) console.log(`  ${name}：${t.rows} 行，${t.chars} 字`);
     console.log(`  知识库目录：${w.library.files} 个文件，${w.library.chars} 字${w.library.skipped ? `，${w.library.skipped} 个太大的没带` : ""}${w.absent.length ? `\n  来源的库里没有：${w.absent.join("、")}` : ""}`);
   });
-  at("restore", "重建成一个新的数据目录：渠道、定时、向量和重排都关着").argument("<id>").argument("<目录>", "还不存在或空着的目录")
+  at("restore", "重建成一个新的数据目录：渠道、定时和重排都关着，向量按需").argument("<id>").argument("<目录>", "还不存在或空着的目录")
     .addOption(new Option("--without <部分...>", "不带哪些：pages 页面、栏目、提名、未决问题、指正；conversations 对话记录和工作文件；memories 记忆").choices(["pages", "conversations", "memories"]))
+    .option("--vectors <模型>", "把向量也算上，用这台机器上的哪个模型，比如 Xenova/bge-small-zh-v1.5；算一次就存着")
     .action(async (id, into, o) => {
       const start = performance.now();
-      await (await import("../../loops/improve/worlds/restore.ts")).restoreWorld(dir(o), id, resolve(into), { without: o.without as Part[] | undefined });
+      await (await import("../../loops/improve/worlds/restore.ts")).restoreWorld(dir(o), id, resolve(into), { without: o.without as Part[] | undefined, vectors: o.vectors });
       console.log(`已重建到 ${resolve(into)}，用时 ${seconds(start)}`);
     });
   at("rm", "删掉一份冻结库，和只有它在用的正文").argument("<id>").action(async (id, o) => {
