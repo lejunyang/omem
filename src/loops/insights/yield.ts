@@ -9,6 +9,7 @@ import { getSource } from "../../context/sources/store.ts";
 import { runFiltered } from "./filters.ts";
 import { parseLineRef } from "../../context/sources/findings.ts";
 import type { ReadingTier } from "../../context/sources/intake/reading-tier.ts";
+import type { IngestInput } from "../../context/sources/jobs/ingest-schedule.ts";
 import { KIND_LABEL } from "../../kernel/agent/run/run-scope.ts";
 import type { MemberAccountUse } from "../../kernel/agent/accounts/accounts.ts";
 import { runNotices } from "../../kernel/asks/notify-outcome.ts";
@@ -35,6 +36,8 @@ const OUTPUT = {
 type RunTier = Exclude<ReadingTier, "store">;
 const TIER_NAMES: Record<RunTier, string> = { follow: "跟", normal: "常规", digest: "汇总" };
 type Output = keyof typeof OUTPUT;
+const ingestRow = () => runTaskLabel("ingest") ?? KIND_LABEL.ingest;
+const waited = (ms: number) => ms < 3600_000 ? `${Math.floor(ms / 60_000)} 分钟` : `${Math.floor(ms / 3600_000)} 小时`;
 type Read = SourcePassage & { run: RunRow; at: string };
 
 function visibleRuns(c: Ctx, rows: RunRow[]) {
@@ -129,6 +132,17 @@ function currentPace(c: Ctx) {
   return pace;
 }
 
+/** 决策模型用不了、先不读的批次：值是最早那份等了多久。 */
+function heldBatches(c: Ctx) {
+  const since = new Map<string, number>();
+  for (const r of iterate<{ id: string; input: string }>(c.app.db, "select id, input from runs where kind = 'ingest' and status = 'queued'")) {
+    const waits = Object.values((JSON.parse(r.input) as IngestInput).appendWindow?.held ?? {}).map(h => h.since);
+    if (waits.length) since.set(r.id, Math.min(...waits));
+  }
+  const rows = visibleRuns(c, [...runsById(c, [...since.keys()]).values()].filter(r => matchesFilters(c.f, r)));
+  return rows.sort((a, b) => since.get(a.id)! - since.get(b.id)!).map(r => ({ ...refRun(r), value: `等了 ${waited(Date.now() - since.get(r.id)!)}` }));
+}
+
 // 巡检运行属于宿主。按空间筛选时，问进度这行看的是线所在的空间。
 const lineResults = new WeakMap<Ctx, ReturnType<typeof teamLineResults>>();
 function lineAsks(c: Ctx) {
@@ -179,7 +193,7 @@ function showTotals(c: Ctx) {
 
 export function hasYield(c: Ctx) {
   if (showTotals(c) && (singleReply(c.app) || sharedLadder(c.app, c.viewer))) return true;
-  if (backgroundRuns(c).length || storedSources(c).length || lineAsks(c)) return true;
+  if (backgroundRuns(c).length || heldBatches(c).length || storedSources(c).length || lineAsks(c)) return true;
   const pace = currentPace(c);
   return !!(pace?.demoted.length || pace?.temporary.length || pace?.fixed.length || pace?.pending.length || verdicts7d(c));
 }
@@ -382,8 +396,11 @@ export function yieldSection(c: Ctx): Section {
   }
   // 固定以后就不再排精读。所选时段里没有精读运行时，也能查到当前设置和待决定的提议。
   const withStoreCounts = () => {
+    const held = heldBatches(c);
+    if (held.length) s.metrics.push(metric(c, "yield:ingest:held", `${ingestRow()} · 等决策模型恢复`, held.length, held, "批",
+      `最久的${held[0].value}。决策模型都用不了时，常规和汇总档的新消息先不读，恢复后再判，满一天照常读。`, { table: "按运行种类", row: ingestRow(), col: "等决策模型恢复" }));
     if (pace && (groups.has("ingest") || pace.fixed.length || pace.pending.length)) {
-      const table = "按运行种类", row = runTaskLabel("ingest") ?? KIND_LABEL.ingest;
+      const table = "按运行种类", row = ingestRow();
       s.metrics.push(
         metric(c, "yield:pace:storeFixed", `${row} · 当前固定为只入库`, pace.fixed.length, pace.fixed, "个",
           `其中 ${pace.adopted} 个会话来自已采纳的提议。`, { table, row, col: "当前固定为只入库" }),

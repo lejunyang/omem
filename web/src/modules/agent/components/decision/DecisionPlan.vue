@@ -369,7 +369,8 @@ const transitions = computed(() => (replay.value ? transitionRows(replay.value, 
               <label v-if="!mainId" class="small muted weight">权重 <input v-model="q.weight" class="input sm set-num" inputmode="decimal" placeholder="1" :aria-label="`题「${q.id}」的权重`" /></label>
             </div>
           </div>
-          <div v-if="(mainId || (info.outcomes && (q.pick || q.added))) && !q.off" class="row wrap floor">
+          <p v-if="q.aside && !q.off" class="small muted">附带问的：选项按每一批列出，答案只给细读的模型当提示，不改上面的结论。</p>
+          <div v-else-if="(mainId || (info.outcomes && (q.pick || q.added))) && !q.off" class="row wrap floor">
             <span class="small muted">答是就</span>
             <UiSelect v-if="q.added || (mainId && editing === q.id)" :model-value="q.pick ?? ''" size="sm" width="170px" :options="picks" placeholder="选一种…" :aria-label="`题「${q.id}」答是时怎么处理`" @change="(v) => (q.pick = v as string)" />
             <span v-else class="small">{{ choiceLabel(task, q.pick ?? "") }}</span>

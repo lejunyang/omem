@@ -580,7 +580,7 @@ function kick(app: App) {
           run(app.db, `update runs set status='queued',input=coalesce(?,input),not_before=case
             when ? and json_extract(input, '$.aiLoginWait.ready') = 1 then null else ? end where id=?`,
             wait ? JSON.stringify(wait.input) : null, Number(error instanceof ResumeAfterAiLogin), wait?.ready() ? now() : error.at, r.id);
-          if (wait || r.kind === "wake" || error instanceof ResumeAfterSendBudget) app.emit({ type: "run", runId: r.id, status: "queued" });
+          if (wait || r.kind === "wake" || r.kind === "ingest" || error instanceof ResumeAfterSendBudget) app.emit({ type: "run", runId: r.id, status: "queued" });
           return;
         }
         const failure = controller.signal.reason;
