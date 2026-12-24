@@ -157,6 +157,7 @@ export async function registerSettingsRoutes(server: FastifyInstance, app: App) 
     for (const id of Object.keys(readKeys(app.home))) if (!id.startsWith("mcp:") && !next.ai.providers.some((p) => p.id === id)) setKey(app.home, id, null);
     const zoneChanged = next.timezone !== app.config.timezone;
     Object.assign(app.config, next);
+    app.events.emit("settings.saved");
     if (library) grantLibraryReaders(app);
     await pollNetworkPolicies(app);
     if (zoneChanged) {
