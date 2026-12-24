@@ -34,7 +34,7 @@ export const BATCH = 10;
 export const DATA_BATCH = 25;
 /** A sort of a space is written once it has this many waiting, or its oldest has waited this long. */
 const READY = 3;
-const WAIT_MS = 2 * DAY;
+export const WAIT_MS = 2 * DAY;
 /** Writing runs a day (each batch is one; a page batch also queues its checked page writes). */
 export const RUNS_PER_DAY = 8;
 /** 这些上限现在都能在设置里改（config.wiki.distill），上面的常量只是默认值。 */
@@ -427,10 +427,14 @@ export async function scheduleDistill(app: App, at = Date.now()): Promise<Run[]>
   const userId = spaceJobUser(app, next.space);
   if (!userId || await writerBlocked(app, userId) || userId !== spaceJobUser(app, next.space) ||
       !can(app, userId, "space.read", next.space)) return started;
+  return [...started, startBatch(app, next, userId)];
+}
+
+export function startBatch(app: App, next: { space: string; group: string; ids: string[] }, userId: string) {
   const label = next.group === "page" ? "案例和知识页" : next.group === "method" ? "查法" : next.group === "experience" ? "经验" : next.group === "file" ? "工作文件" : "数据口径";
   const r = createRun(app, { kind: "distill", spaceId: next.space, userId, title: `沉淀${label}（${next.ids.length} 条提名）`, input: { ids: next.ids, group: next.group } });
   run(app.db, "update distill_nominations set batch_run = ?, updated_at = ? where id in (select value from json_each(?))", r.id, now(), JSON.stringify(next.ids));
-  return [...started, r];
+  return r;
 }
 
 /** Run kind `distill`, registered by the wiki module (module/data.ts). */

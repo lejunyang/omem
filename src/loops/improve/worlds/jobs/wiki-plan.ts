@@ -1,0 +1,30 @@
+import type { Execution } from "../../../../kernel/agent/execution.ts";
+import type { Run } from "../../../../kernel/agent/run/runs.ts";
+import { readProposal } from "../../../../kernel/proposals/repository.ts";
+import { generateWiki } from "../../../../context/wiki/generate.ts";
+import type { PageBrief } from "../../../../context/wiki/jobs/pages.ts";
+import { OUTLINE_KIND, type OutlineChange, type Skipped } from "../../../../context/wiki/outline/schema.ts";
+import { writeSections } from "../../../../context/wiki/outline/sections.ts";
+import type { World } from "../inside.ts";
+
+export type PlanParams = { spaceId: string; userId: string; focus?: string; sourceIds?: string[]; sourceSpaces?: string[]; ai?: Execution };
+
+const planned = ({ output }: Run) => {
+  const { plan, skipped = [], reuse } = output as { plan?: PageBrief[]; skipped?: Skipped[]; reuse?: unknown };
+  // Asked to touch up a page or two, the planner writes them itself and hands in no plan.
+  return { plan: plan ?? null, skipped, reuse };
+};
+
+/**
+ * Planning up to the page plan, nothing written from it. A space with neither outline nor pages gets an outline
+ * proposed first: kept as it was handed in, then taken as it is, and planned on. Taking it here only writes the
+ * sections; the sample pages a person would look at next are writing, and that is `wiki-write`.
+ */
+export async function wikiPlan({ app, done }: World, params: PlanParams) {
+  const { spaceId, userId } = params, plan = (more: { planned?: OutlineChange["sections"][number]["pages"] } = {}) => done(generateWiki(app, { ...params, ...more, autoWrite: false }));
+  const first = await plan(), id = first.output.outline as string | undefined;
+  if (!id) return { outline: null, ...planned(first) };
+  const outline = readProposal(app.db, { kind: OUTLINE_KIND, id })!.change as OutlineChange;
+  writeSections(app, spaceId, outline.sections.map(({ pages, ...s }, i) => ({ ...s, order: i + 1 })), userId, "采纳提纲提议");
+  return { outline, ...planned(await plan({ planned: outline.sections.flatMap(s => s.pages) })) };
+}

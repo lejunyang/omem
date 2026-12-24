@@ -87,7 +87,7 @@
       "files": {}
     },
     "sqlite-file-modules": {
-      "count": 9,
+      "count": 12,
       "files": {
         "src/kernel/peers/pull.ts": 1,
         "src/kernel/peers/pull-data.ts": 1,
@@ -97,7 +97,10 @@
         "src/kernel/db/file-refs-worker.ts": 1,
         "src/context/search/read-worker.ts": 1,
         "src/kernel/identity/vault.ts": 1,
-        "src/kernel/db/sqlite-file.ts": 1
+        "src/kernel/db/sqlite-file.ts": 1,
+        "src/loops/improve/worlds/scope.ts": 1,
+        "src/loops/improve/worlds/freeze.ts": 1,
+        "src/loops/improve/worlds/build.ts": 1
       }
     },
     "exceptions": {
@@ -105,7 +108,7 @@
       "files": {}
     },
     "dynamic": {
-      "count": 772,
+      "count": 780,
       "files": {
         "src/adapters/channels/lark/board-lark-read.ts": 1,
         "src/adapters/channels/lark/bot/lark-actions.ts": 1,
@@ -349,6 +352,13 @@
         "src/loops/improve/replay-view.ts": 2,
         "src/loops/improve/replay.ts": 1,
         "src/loops/improve/replay/views.ts": 2,
+        "src/loops/improve/worlds/build.ts": 1,
+        "src/loops/improve/worlds/freeze.ts": 1,
+        "src/loops/improve/worlds/jobs/wiki-update.ts": 2,
+        "src/loops/improve/worlds/memory/known.ts": 1,
+        "src/loops/improve/worlds/memory/timeline.ts": 1,
+        "src/loops/improve/worlds/scope.ts": 1,
+        "src/loops/improve/worlds/wiki/materials.ts": 1,
         "src/loops/insights/counting.ts": 2,
         "src/loops/insights/pairing.ts": 1,
         "src/loops/insights/search-funnel.ts": 5,
@@ -741,7 +751,7 @@
       }
     },
     "json_each": {
-      "count": 291,
+      "count": 300,
       "files": {
         "src/adapters/channels/lark/auth/lark-readers-sync.ts": 1,
         "src/adapters/channels/lark/board-lark-read.ts": 2,
@@ -879,6 +889,14 @@
         "src/loops/improve/replay.ts": 1,
         "src/loops/improve/replay/questions.ts": 3,
         "src/loops/improve/replay/views.ts": 1,
+        "src/loops/improve/worlds/inside.ts": 1,
+        "src/loops/improve/worlds/jobs/memory-review.ts": 1,
+        "src/loops/improve/worlds/jobs/steps.ts": 1,
+        "src/loops/improve/worlds/memory/known.ts": 2,
+        "src/loops/improve/worlds/memory/timeline.ts": 1,
+        "src/loops/improve/worlds/scope.ts": 1,
+        "src/loops/improve/worlds/tables.ts": 1,
+        "src/loops/improve/worlds/wiki/changes.ts": 1,
         "src/loops/insights/search-funnel.ts": 3,
         "src/loops/intake/listen-http.ts": 1,
         "src/loops/intake/listen.ts": 1,
@@ -1147,20 +1165,16 @@
       }
     },
     "datetime": {
-      "count": 7,
+      "count": 6,
       "files": {
         "src/adapters/channels/lark/bot/actions/chat.ts": 1,
         "src/adapters/channels/lark/bot/actions/context.ts": 4,
-        "src/adapters/channels/lark/cards/lark-asks.ts": 1,
-        "src/context/sources/import.ts": 1
+        "src/adapters/channels/lark/cards/lark-asks.ts": 1
       }
     },
     "date": {
-      "count": 2,
-      "files": {
-        "src/context/search/asks/asks-backfill.ts": 1,
-        "src/context/wiki/questions.ts": 1
-      }
+      "count": 0,
+      "files": {}
     },
     "time": {
       "count": 0,
@@ -1255,7 +1269,7 @@
       "files": {}
     },
     "insert or ignore": {
-      "count": 52,
+      "count": 53,
       "files": {
         "src/adapters/channels/lark/bot/lark-commands.ts": 1,
         "src/adapters/channels/lark/bot/messages.ts": 1,
@@ -1287,6 +1301,7 @@
         "src/loops/flows/definitions.ts": 1,
         "src/loops/flows/object-actions.ts": 1,
         "src/loops/flows/plugins/objects.ts": 1,
+        "src/loops/improve/worlds/build.ts": 1,
         "src/loops/intake/watch-trial.ts": 1,
         "src/loops/mentions/mentions.ts": 1,
         "src/loops/mentions/rule-return.ts": 1,
@@ -1302,7 +1317,7 @@
       }
     },
     "insert or replace": {
-      "count": 28,
+      "count": 29,
       "files": {
         "src/context/search/vectors/embedding-index.ts": 2,
         "src/context/search/vectors/embeddings.ts": 1,
@@ -1325,11 +1340,12 @@
         "src/loops/flows/plugins/object-read.ts": 1,
         "src/loops/flows/signals.ts": 2,
         "src/loops/improve/outcome-review.ts": 2,
+        "src/loops/improve/worlds/build.ts": 1,
         "src/loops/mentions/state.ts": 1
       }
     },
     "on conflict": {
-      "count": 246,
+      "count": 247,
       "files": {
         "src/adapters/channels/lark/auth/lark-readers-sync.ts": 5,
         "src/adapters/channels/lark/bot/lark-bots.ts": 1,
@@ -1478,6 +1494,7 @@
         "src/loops/improve/evals/run.ts": 2,
         "src/loops/improve/probe.ts": 2,
         "src/loops/improve/replay.ts": 1,
+        "src/loops/improve/worlds/memory/known.ts": 1,
         "src/loops/insights/learning-digest.ts": 1,
         "src/loops/intake/listen-assist.ts": 1,
         "src/loops/intake/listen-coach.ts": 2,
@@ -1512,7 +1529,7 @@
       }
     },
     "rowid": {
-      "count": 99,
+      "count": 102,
       "files": {
         "src/adapters/channels/lark/bot/messages.ts": 1,
         "src/adapters/channels/lark/bot/replies.ts": 1,
@@ -1563,6 +1580,9 @@
         "src/loops/improve/outcome-review.ts": 1,
         "src/loops/improve/replay/questions.ts": 4,
         "src/loops/improve/study-user.ts": 1,
+        "src/loops/improve/worlds/freeze.ts": 1,
+        "src/loops/improve/worlds/inside.ts": 1,
+        "src/loops/improve/worlds/products.ts": 1,
         "src/loops/mocks/conversation.ts": 1,
         "src/loops/situations/chat.ts": 1,
         "src/loops/situations/instances.ts": 1,
@@ -1599,7 +1619,7 @@
       }
     },
     "pragma": {
-      "count": 21,
+      "count": 25,
       "files": {
         "src/context/search/read-worker.ts": 1,
         "src/context/sources/profile-coverage.ts": 1,
@@ -1610,7 +1630,9 @@
         "src/kernel/db/sqlite-file.ts": 5,
         "src/kernel/identity/vault.ts": 1,
         "src/kernel/peers/pull-data.ts": 2,
-        "src/kernel/peers/pull-snapshot.ts": 3
+        "src/kernel/peers/pull-snapshot.ts": 3,
+        "src/loops/improve/worlds/build.ts": 3,
+        "src/loops/improve/worlds/freeze.ts": 1
       }
     },
     "match": {
@@ -1709,7 +1731,7 @@
       }
     },
     "other-sqlite": {
-      "count": 77,
+      "count": 78,
       "files": {
         "src/context/items/work/evidence.ts": 1,
         "src/context/items/work/req-tests.ts": 1,
@@ -1755,6 +1777,7 @@
         "src/loops/improve/meeting-outcomes.ts": 1,
         "src/loops/improve/outcome-review.ts": 2,
         "src/loops/improve/replay-skills.ts": 1,
+        "src/loops/improve/worlds/scope.ts": 1,
         "src/loops/mentions/state.ts": 1,
         "src/loops/mocks/sites.ts": 1
       }
