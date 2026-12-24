@@ -1,5 +1,4 @@
 import { allProfiles } from "../../core/config.ts";
-import { OWNER } from "../../core/users.ts";
 import { HttpError } from "../../core/util.ts";
 import { modelDisplayName } from "../agent/ai/ai-keys.ts";
 import { backendLabel } from "../agent/ai/model-names.ts";
@@ -8,6 +7,7 @@ import { validateExecution, type Execution } from "../agent/execution.ts";
 import type { PolicyScope } from "../agent/prompt/ai-policy.ts";
 import type { App } from "../../core/app.ts";
 import { conversationUserMessages } from "../identity/context-ownership.ts";
+import { isOwner } from "../identity/permissions.ts";
 import type { ToolContext } from "./context.ts";
 import { runThread } from "./scope.ts";
 import { ownerAskedThisTurn } from "./turn.ts";
@@ -46,11 +46,11 @@ export function saysAI(app: Pick<App, "config">, said: string, ai: Named) {
 }
 
 export function namedByOwner(ctx: ToolContext, ai: Named & { source?: string } | undefined): boolean {
-  if (!ai || (ai.source ?? "user") !== "user" || ctx.userId !== OWNER || !ownerAskedThisTurn(ctx)) return false;
+  if (!ai || (ai.source ?? "user") !== "user" || !isOwner(ctx.app, ctx.userId) || !ownerAskedThisTurn(ctx)) return false;
   const conversation = runThread(ctx);
   if (!conversation) return false;
   const at = Date.now();
-  return conversationUserMessages(ctx.app, OWNER, conversation, { since: new Date(at - WITHIN_MS).toISOString(), before: new Date(at + 60_000).toISOString(), limit: 500 })
+  return conversationUserMessages(ctx.app, ctx.userId, conversation, { since: new Date(at - WITHIN_MS).toISOString(), before: new Date(at + 60_000).toISOString(), limit: 500 })
     .slice(-WORDS).some(m => saysAI(ctx.app, m.text, ai));
 }
 
@@ -60,7 +60,7 @@ export function toolExecution(ctx: ToolContext, ai: Execution | undefined, userI
   try {
     return validateExecution(ctx.app, ai, userId, false, scope, named);
   } catch (e) {
-    if (named || userId !== OWNER || !(e instanceof HttpError) || !e.message.startsWith("所选 AI 不符合规则")) throw e;
+    if (named || !isOwner(ctx.app, userId) || !(e instanceof HttpError) || !e.message.startsWith("所选 AI 不符合规则")) throw e;
     throw new HttpError(e.status, `${e.message}。本人在这个会话里亲口点了这个后端或模型的名字才能越过：没点过就换一个，或者问本人`);
   }
 }
