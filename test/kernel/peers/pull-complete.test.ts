@@ -95,6 +95,8 @@ describe.skipIf(sqliteOnly("设备间拉取按 SQLite 文件打包、合并"))("
       "plugin_events", "plugin_deliveries", "plugin_subscriptions", "outlet_deliveries", "plugin_hook_deliveries",
       // The archive recheck queue and the evidence each source was judged with (sources/homing.ts): rebuilt by the nightly check.
       "archive_recheck", "archive_evidence",
+      // What a material said before it was changed (sources/versions.ts): the texts are files of this device.
+      "source_versions",
       // Only finished situation cases are portable, not this device’s delivery or dedupe state.
       "situation_feedback", "situation_seen", "situation_guest_asks", "situation_escalations", "situation_marks",
       // Live goals measure this machine's delegation worktree; unlike portable task/checkpoint history, never resume them on a pulled device.
