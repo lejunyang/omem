@@ -8,7 +8,7 @@ export function setupCommand(program: Command, { home, open }: CliRuntime) {
     .option("--model <id-or-dir>", "embeddings：模型 id、本地目录，或 bge-small-zh / bge-base-zh / bge-m3（经 osdk 下载）；rerank：模型 id 或本地目录（默认经 osdk 下载 bge-reranker-v2-m3）")
     .option("--confirm-rebuild <token>", "embeddings：确认上一次预览的索引重建")
     .option("--no-osdk", "不经 osdk，直接从 Hugging Face 下载")
-    .option("--threads <n>", "rerank：onnxruntime 线程数，0 = 全部核")
+    .option("--threads <n>", "rerank：每个进程的 onnxruntime 线程数，0 = 按进程数平分，最多 16")
     .option("--off", "rerank：关闭重排")
     .option("--concurrency <n>", "ffmpeg：同时压缩几个文件")
     .option("--auto <mode>", "ffmpeg：新下载的附件自动压缩，lossy | lossless | off")
@@ -81,7 +81,7 @@ export function setupCommand(program: Command, { home, open }: CliRuntime) {
         const model = o.model ?? (o.osdk !== false && setup.osdkAvailable() ? setup.osdkReranker() : setup.RERANKER.repo);
         if (o.threads !== undefined) {
           const n = Number(o.threads);
-          if (!Number.isInteger(n) || n < 0 || n > 256) throw new Error("--threads 要是 0 到 256 的整数（0 = 全部核）");
+          if (!Number.isInteger(n) || n < 0 || n > 256) throw new Error("--threads 要是 0 到 256 的整数（0 = 按进程数平分，最多 16）");
           app.config.rerank.threads = n;
         }
         app.config.rerank = { ...app.config.rerank, enabled: true, model };

@@ -67,15 +67,28 @@ if (!postgres) sqliteExec(db, "pragma query_only = on; pragma busy_timeout = 100
 let modelKey = "";
 let idle: ReturnType<typeof setTimeout>;
 let queue = Promise.resolve();
-const armIdle = () => { clearTimeout(idle); idle = setTimeout(() => process.exit(0), idleMs); idle.unref(); };
+// Reranking processes can be told to stay (rerank.keepLoaded).
+let keep = false, running = 0;
+const armIdle = () => {
+  clearTimeout(idle);
+  if (keep || running) return;
+  idle = setTimeout(() => process.exit(0), idleMs);
+  idle.unref();
+};
 process.on("disconnect", () => process.exit(0));
-process.on("message", (message: { id: number; job: ReadJob; deadline?: number; op?: string; change?: VectorChange }) => {
+process.on("message", (message: { id: number; job: ReadJob; deadline?: number; op?: string; change?: VectorChange; on?: boolean }) => {
   if (message.op === "invalidate") {
     // Chunk changes reach the matrices through vector_log; only a clear (model change) is sent.
     if (message.change?.op === "clear") vectors?.vectorIndex().clear();
     return;
   }
+  if (message.op === "keep") {
+    keep = !!message.on;
+    armIdle();
+    return;
+  }
   clearTimeout(idle);
+  running++;
   queue = queue.then(async () => {
     const { id, job } = message;
     const phases: Record<string, { ms: number; status: "ok" }> = {};
@@ -122,6 +135,10 @@ process.on("message", (message: { id: number; job: ReadJob; deadline?: number; o
         const { vectorIndex } = await vectorEngine();
         result = await measure("vector.load", () => vectorIndex().prepare({ db } as App, job.spaces));
       }
+      else if (job.op === "rerank-load") {
+        const { loadReranker, rerankLoadError } = await import("./rerank.ts");
+        if (!await loadReranker({ db, config: job.config } as App)) throw new Error(rerankLoadError() || "重排模型没有加载成功");
+      }
       else if (job.op === "rerank") {
         const { rerankLocally, rerankLoadError } = await import("./rerank.ts");
         // The caller has been waiting since it asked, starting this process included.
@@ -153,7 +170,7 @@ process.on("message", (message: { id: number; job: ReadJob; deadline?: number; o
       const timeout = (e as { sqlState?: string }).sqlState === "57014";
       process.send?.({ id: message.id, error: `检索查询失败：${(e as Error).message.slice(0, 300)}`, timeout });
     }
-    finally { armIdle(); }
+    finally { running--; armIdle(); }
   });
 });
 armIdle();

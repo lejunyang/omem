@@ -207,8 +207,10 @@ async function setupRerankSection(config: Config) {
     if (!(await confirm({ message: `先不用 osdk，首次使用时直接从 Hugging Face 下载 ${RERANKER.repo}（${RERANKER.size}）？`, default: true }))) return false;
   }
   const cores = cpus().length;
-  const threads = await number({ message: `重排用几个线程（本机 ${cores} 核；0 = 全部。和别的任务抢 CPU 时调小）`, default: cur.threads, min: 0, max: 256 });
-  config.rerank = { ...cur, enabled: true, model, threads: threads ?? cur.threads };
+  const threads = await number({ message: `重排用几个线程（本机 ${cores} 核；0 = 按进程数平分，每个最多 16。和别的任务抢 CPU 时调小）`, default: cur.threads, min: 0, max: 256 });
+  const processes = await number({ message: "开几个重排进程（同时来几次检索就用得上几个；每个约占 1.8 GB 内存）", default: cur.processes, min: 1, max: 8 });
+  const keepLoaded = await confirm({ message: "服务启动时就装好模型并一直留在内存里？（不留的话闲置 5 分钟释放，下次用要重新装，约 3 秒）", default: cur.keepLoaded });
+  config.rerank = { ...cur, enabled: true, model, threads: threads ?? cur.threads, processes: processes ?? cur.processes, keepLoaded };
   out(`  已开启：${model}。改动在下一次检索时生效，不用重启服务；其余参数在网页 设置 → 检索与记忆。`);
   return true;
 }
