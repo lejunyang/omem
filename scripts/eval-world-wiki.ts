@@ -101,13 +101,14 @@ try {
     console.log(cases.map(c => `${c.id} ${CHANGES[c.what]}（${c.page ?? c.materials[0].title}）${c.claims.map(x => `\n  原来：${x.was ?? "没说过"}\n  现在：${x.now ?? "没有了"}`).join("")}`).join("\n"));
     console.log(`${cases.length} 道，写到 ${wikiFile(evals, id, "changes.json")}；看一遍，不合适的删掉`);
   } else if (what === "zero") {
-    report(await runZero({ ...await measure(await library("empty", ["pages", "conversations", ...(o["no-memories"] ? ["memories" as const] : [])]), 180), ...asked(), spaceId, userId, ai: ai(), pages: o.pages ? n("pages", 0) : undefined }));
+    const exam = { ...asked(), ai: ai() };
+    report(await runZero({ ...await measure(await library("empty", ["pages", "conversations", ...(o["no-memories"] ? ["memories" as const] : [])]), 180), ...exam, spaceId, userId, pages: o.pages ? n("pages", 0) : undefined }));
   } else if (what === "update") {
     const cases = readChanges(evals, id);
     if (!cases.length) throw new Error("还没有更新题，先跑 changes");
     report(await runUpdates({ ...await measure(await library("whole"), 60), spaceId, userId, cases }));
   } else if (what === "growth") {
-    const home = await library("whole", ["conversations"]), app = App.open(home);
+    const exam = { ...asked(), ai: ai() }, home = await library("whole", ["conversations"]), app = App.open(home);
     const { space, days, uris } = (() => {
       try {
         const { id, name, kind } = getSpace(app, spaceId), rows = all<{ id: string; uri: string; at: string }>(app.db, "select id, uri, captured_at at from sources where space_id = ? and deleted_at is null order by captured_at", spaceId);
@@ -116,10 +117,11 @@ try {
       } finally { app.db.close(); }
     })();
     if (days.length < 2) throw new Error("这段时间里进来的材料不够两天");
-    report(await runGrowth({ ...await measure(home, 180), ...asked(), space, userId, weeks: weeksOf(days, n("every", 7)), ai: ai(), uris, pages: o.pages ? n("pages", 0) : undefined }));
+    report(await runGrowth({ ...await measure(home, 180), ...exam, space, userId, weeks: weeksOf(days, n("every", 7)), uris, pages: o.pages ? n("pages", 0) : undefined }));
   } else if (what === "worth") {
     const conditions = (o.conditions ?? Object.keys(CONDITIONS).join(",")).split(",") as Condition[], unknown = conditions.filter(c => !(c in CONDITIONS));
     if (unknown.length) throw new Error(`没有这种条件：${unknown.join("、")}（可用 ${Object.keys(CONDITIONS).join("、")}）`);
-    report(await runWorth({ ...await measure(await library("whole", ["conversations"]), 60), spaceId, ai: ai(), questions: asked().questions, conditions, seed: n("seed", 1) }));
+    const { questions } = asked(), reader = ai();
+    report(await runWorth({ ...await measure(await library("whole", ["conversations"]), 60), spaceId, ai: reader, questions, conditions, seed: n("seed", 1) }));
   } else throw new Error("要做什么：draft、points、changes 出题，zero、update、growth、worth 跑");
 } finally { await drop(); }
