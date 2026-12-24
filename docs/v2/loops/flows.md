@@ -511,7 +511,7 @@ api.slot("item.panel", { block: "ci_summary", when: { object: "pull-request" } }
 
 接口：第一期是 `GET /api/flows`、`PUT/DELETE /api/flows/:id`、`GET/POST/DELETE /api/items/:id/flow`、`POST /api/items/:id/flow/stages/:stage/{confirm,hold,skip,reopen,done}`；具体响应见“第一期的实现”。团队流程：`POST /api/flows/:id/copy`（`{ space, id, name }`）、`GET /api/flows/:id/source`、`POST /api/items/:id/flow/steps`、`GET /api/items/:id/flow/carriers`（换承担人时能选的人和角色）；`GET /api/flows` 每份带 `canEdit`、`hints`，`?item=` 只列这件事项用得上的。补录、签字、授权与 `GET /api/flows/board` 见文末第四期记录；数据页接口另见第 10 节。
 
-设置：`flows: { autoAdvance: 3, staleDays: 2, follow: { enabled: true, quietMinutes: 20, maxMessages: 30 } }`。第二期已有本机 `flow_signals`；`flow_objects`、`item_objects` 留待后续。
+设置：`flows: { autoAdvance: 3, staleDays: 2, follow: { enabled: true, quietMinutes: 20, maxMessages: 30, gapMinutes: 60 } }`。第二期已有本机 `flow_signals`；`flow_objects`、`item_objects` 留待后续。
 
 ## 12. 要本人定的
 
@@ -613,7 +613,7 @@ HTTP 约定：
 
 迁移末尾新增 `item_follow_cursors` 和 `item_changes`。开始流程时游标放到当时末尾；之后新加材料在首次巡检发现时从末尾开始。聊天只按 `(source_id,line)` 查新行，`sender_kind` 只数 user / owner，助手和机器人不计；普通会话从结构化消息按现有转录格式计算行号并跳过助手、斜杠命令；文档和会议按 `updated_at` 判断更新，变更后读前二万四千字，和游标里记的各行哈希（`seen`）比对，只把以前没有的行交出去；只删了行或挪了位置就直接前移游标，不起运行。删掉的材料、不可读材料不再跟。游标是设备本地采集状态；变化按 `updated_at` 随事项拉取，引用沿用 pull 的材料与行号换算。
 
-设置为 `flows.follow: { enabled: true, quietMinutes: 20, maxMessages: 30 }`，旧配置自动补默认值。整件事最后一条有效内容安静满二十分钟，或新消息达到三十条，就提交一批。聊天每个材料每批最多二百条，单条有长度上限；文档读取前二万四千字。预筛材料包括事项标题、详情、需求点背景与每条短节选，总节选不超过一万字。决策场景 `follow` 沿用 watch 的谨慎门槛，默认只有“无关”概率至少 0.6 才跳过，写 decisions 和一行 `context.batch` 并前移游标；没配模型或调用失败仍提炼。
+设置为 `flows.follow: { enabled: true, quietMinutes: 20, maxMessages: 30, gapMinutes: 60 }`，旧配置自动补默认值。`gapMinutes` 是同一件事两次之间至少隔多久（0 不隔）：跟进和接手各自计时，没到的留到点一起看，本人刚说的、三天内到期的、有人直接交办的不等。整理已经把这批消息都记过时不起跟进，`context.batch` 写明原因。整件事最后一条有效内容安静满二十分钟，或新消息达到三十条，就提交一批。聊天每个材料每批最多二百条，单条有长度上限；文档读取前二万四千字。预筛材料包括事项标题、详情、需求点背景与每条短节选，总节选不超过一万字。决策场景 `follow` 沿用 watch 的谨慎门槛，默认只有“无关”概率至少 0.6 才跳过，写 decisions 和一行 `context.batch` 并前移游标；没配模型或调用失败仍提炼。
 
 新角色与运行都是 `item-follow`。角色按本期任务书的正文注册，只给 `read_item / read_source / req_read / note_item_change / stay_quiet`，不发消息、不改事项或需求点。`note_item_change` 是 flow 组中的角色交结果工具，不随分组授出；校验运行正在处理本事项、流程仍有效、当前权限、阶段属于流程、引用确实在本批次展示的材料行内（一段引用的首尾两行都要在这一批里，中间可以隔着没变的行或机器人的行）。deadline 必须提供 ISO 时间或日期；需求点必须在事项空间内。同一件事最多一个排队或运行中的跟进，巡检重入共用同次检查。
 
@@ -854,6 +854,8 @@ npm run build
 **存下来。**`end()` 多一个结束方式参数：`completed`（走完）、`stopped`（本人停止）、`closed`（事项关闭）。以前只有研究流程在事项关闭时结束，现在任何流程都是：事项关闭后推进时结束、撤回提问、取消运行。结束时 `computeReview` 用上面的函数算各段，再加上整件事用了多久、轮次、等本人最久的一段、返工合计，`item_changes`（这段时间跟进记下的变化，按类型和处理结果计数）和 `flow_signals`（本机信号按类型计数），以及 `gates.ts` 里现在的连续直接同意次数和是否已授权，存进 `item_flow_reviews`，以（事项，流程开始时间）为键，随事项拉取。流程被重开后再结束，同一个键重新算一次。`flowView.review` 在流程结束后返回这份回顾，`read_item.flow` 也带上。事项页（`ItemFlow.vue`）在阶段条下面显示“这一次走得怎样”：一行结论、各段“用时 / 等你”的横排（`RankBars`），和最多六行要看的（跳过及原因、卡住及原因、返工、每次都直接同意的关卡）。
 
 **coach。**存回顾后 `coachIfDue` 数这份定义下本人的事项里 coach 还没看过的回顾（`coach_run` 为空，或那次运行失败、取消、不在了），满 3 份就起一个 `flow-review` 运行（通道 `flow-review:<定义 id>`，有排队或在跑的就不再起），把这几份（最多最近 10 份）记上这次运行的 id。运行失败的下次有事结束时再算进来，不新增定时任务。只算本人（omem 主人）的事项：共享定义只有主人能改，成员的事项照样存回顾。运行用 coach 角色，任务写清是哪份定义（id、名称、YAML 原文、已授权的关卡）、哪几件事和各自的回顾（`reviewText` 写成一段一行的文字），禁用 remember、supersede、forget、propose_profile_change、propose_repo_lesson、revise_reply_outcome，只剩读的工具、`save_flow` 和 `stay_quiet`。`save_flow` 还是原来的草稿机制：出一张“启用流程「…」吗？”的卡片，主人点“启用”才写文件。`src/loops/improve/roles/coach.md` 加了“读流程回顾”一节（`<!-- tools: read_flow_reviews -->`），原来的“复盘步骤”标成只给有 `propose_profile_change` 的运行；档案复盘的运行禁用 `save_flow`、`read_flow_reviews`。新工具 `read_flow_reviews(flow?, item?, limit?)` 放在 flow 分组，只读本人自己的、运行可读空间里的回顾。
+
+**复盘改流程先提议（2026-12-25）。**`flow-review` 运行里调 `save_flow` 不再存草稿发卡，改成提议 `flow-review`（`team/template-proposal.ts` 的 `proposeReviewed`），要带 `why`，写明根据哪几件事。提议在提议页等，不发卡、不发通知。
 
 **重开时正在做的下游。**`reopenNow` 对受影响的 doing 下游调用 `askUpstream`：提问用 flow-stage 回答处理（`kind: "upstream"`），存在阶段的 `control.upstream`（不占阶段自己的 askId，所以本人承担的段、等确认的段原来的问题不受影响）。回答仍要事项本人（沿用原校验）。停下照阶段类型取消（`cancelRun`、`cancelTrials`、`cancelFixReruns`，编码交办用 `stopCodeWork`），阶段变 stale，`feedback` 写上重开的原因，`objectAfter` 记当时，上游做完后由原有逻辑重新开始。没答就做完、离开 doing、流程结束、新一轮、重新开始流程、本人在这一段上动作，都撤回卡片；做完的那种在每一遍推进开头（`settleUpstream`）改成 stale，推进时还挂着卡片的段不算满足下游的前提。
 

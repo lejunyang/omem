@@ -36,6 +36,7 @@ import { dataActive, definitionsNamed } from "../../metrics/definitions.ts";
 import { broughtBy } from "../../memory/digest.ts";
 import { agent, quietOf } from "../../../kernel/agent/jobs/role.ts";
 import { prepareIngestFollow, watchedHere, type Reading } from "./ingest-follow.ts";
+import { meetingsDone, waitForMeetings } from "./ingest-meetings.ts";
 
 export { foldQueuedIngest, INGEST_BATCH } from "./ingest-queue.ts";
 
@@ -455,6 +456,7 @@ export async function draftArchiveRule(ctx: RunContext) {
 
 export async function runIngest(ctx: RunContext, hooks: IngestHooks) {
   await beforeReading(ctx);
+  if (waitForMeetings(ctx)) return { quiet: true, summary: "会后整理还没做完，会议记录并进等着的那一批" };
   const batch = takeIngestBatch(ctx);
   // The window is only used for precheck when every source left to read was an automatic append.
   if (!onlyAppends(batch)) delete batch.appendWindow;
@@ -590,7 +592,7 @@ async function readBatch(ctx: RunContext, batch: IngestInput, judging: { candida
   const groupNote = (await import("../../items/members/read-for.ts")).readForTask(ctx.app, user, batch.groupUsers ?? {});
   // Shared lines already on this material (items/shared-lines.ts): what is theirs goes on them, not into another line.
   const sharedNote = contextActive("lines") ? (await import("../../items/members/shared-lines.ts")).sharedLinesTask(ctx.app, user, sourceIds, batch.groupUsers ?? {}) : "";
-  const task = `新进入的材料：\n${lines.join("\n")}${noteText}${whoNote}${groupNote}${sharedNote}${mentions}${outsideNote}${precheck?.hint ? hintText(precheck.hint) : ""}${chatsBefore}${judging.section}${known}${defined}${lessons ? `\n\n${lessons}` : ""}`;
+  const task = `新进入的材料：\n${lines.join("\n")}${noteText}${whoNote}${groupNote}${sharedNote}${mentions}${outsideNote}${meetingsDone(ctx.app, reading, user, spaces, batch.copyLines)}${precheck?.hint ? hintText(precheck.hint) : ""}${chatsBefore}${judging.section}${known}${defined}${lessons ? `\n\n${lessons}` : ""}`;
   checkIngestPrompt(ctx, user, !!batch.spaceJob, sourceIds, spaces);
   // Comparison: the same material through other backends/models; their writes are only recorded.
   for (const c of ctx.app.config.memory.compare)
