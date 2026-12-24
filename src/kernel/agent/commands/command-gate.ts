@@ -1,6 +1,7 @@
 import { redactBody } from "../../../adapters/remote/recording/redact.ts";
 import { credentialCommand, guestCredential, noteOwnerLent } from "../credentials/credential-outcome.ts";
 import { answerOperationFact, credentialReadOnly, describeCall, noteOperationFactHit, operationFactText } from "./operation-facts.ts";
+import { dynamicReadPermission, knownAccess } from "../credentials/credential-access.ts";
 import { sandboxSupport } from "../sandbox/sandbox.ts";
 import { shownArgv } from "./command-args.ts";
 import { auditOperation, currentRules, decide, digest, executableName, fingerprint, operationWho, saveOperationRules, type Operation } from "./operation-policy.ts";
@@ -108,6 +109,18 @@ export async function gateOperation(app: App, ctx: ToolContext, op: Operation, r
   const call = op.kind === "command" ? { command: op.executable, argv: op.argv ?? [], cwd: op.cwd ?? "", member: who.member, runId: ctx.runId } : null;
   const entry = call && !egress ? guest || credentialCommand(call.command, [...call.argv]) : undefined;
   const operation = entry && call ? await describeCall(app, entry, call) : null;
+  if (guest && operation?.dynamic && operation.lendable === false)
+    return { decision: "deny", message: "插件没有允许替访客借用登录执行这次调用" };
+  if (guest && operation?.dynamic && operation.resource && knownAccess(app, guest.method.kind, operation.resource, who.member)?.allowed === 0)
+    return { decision: "deny", message: "该账号没有这个查询目标的读取权限" };
+  // Only probe a holder once their login has been shared for reads or explicitly approved for this call.
+  const allow = async (): Promise<Decision> => {
+    if (guest && operation?.dynamic && operation.effect === "read" && call && req.stage !== "before-wrapper") {
+      const checked = await dynamicReadPermission(app, guest, operation, { holder: who.member, requester: who.member, runId: ctx.runId, args: call.argv });
+      if (checked !== "granted") return { decision: "deny", message: checked === "denied" ? "该账号没有这个查询目标的读取权限" : "没有确认该账号对这个查询目标的读取权限，未借用登录执行" };
+    }
+    return { decision: "allow" };
+  };
   const knownRead = guest && call && guestReadsAllowed(app) ? await credentialReadOnly(app, guest, call, operation) : null;
   const guestRead = !!knownRead?.read;
   // The owner said in this conversation that the turn may use their login (front-desk.ts useOwnerLogin).
@@ -118,10 +131,14 @@ export async function gateOperation(app: App, ctx: ToolContext, op: Operation, r
     if (d.rule && d.action === "approve")
       return d.rule.approval?.approver === "caller" ? { ...d, rule: { ...d.rule, approval: { ...d.rule.approval, approver: "owner" } } } : d;
     if (ownerSaid || guestRead && guestReadsAllowed(app)) return d;
-    return { action: "approve", rule: { id: `guest/${guest.method.kind}/${guest.command.name}`, enabled: true, revision: 1,
+    return { action: "approve", ...(operation?.dynamic && { dynamic: true as const }), rule: { id: `guest/${guest.method.kind}/${guest.command.name}`, enabled: true, revision: 1,
       match: { kind: "command", executable: guest.command.name }, action: "approve", title: `替不是 omem 用户的同事运行 ${guest.command.name}`, approval: { approver: "owner" } } };
   };
-  const evaluate = async (): Promise<PolicyDecision> => forLend(forGuest(await (egress ? egress.evaluate() : commandPolicy(app, op, who, operation))));
+  const evaluate = async (): Promise<PolicyDecision> => {
+    const fresh = entry && call && operation?.dynamic ? await describeCall(app, entry, call) : operation;
+    if (operation?.dynamic && digest(fresh) !== digest(operation)) return { action: "deny" };
+    return forLend(forGuest(await (egress ? egress.evaluate() : commandPolicy(app, op, who, fresh))));
+  };
   const judged: PolicyDecision = await (egress ? egress.evaluate() : commandPolicy(app, op, who, operation));
   if (req.browser && op.kind === "http") return browserDecision(app, ctx, op, judged, req.browser, req.page ?? "");
   if (judged.plugin) {
@@ -142,11 +159,11 @@ export async function gateOperation(app: App, ctx: ToolContext, op: Operation, r
     audit(app, OWNER, "credentials.command", guest.method.kind, { ...detail, asker: asker ?? null });
     if (ctx.runId) addRunEvent(app, ctx.runId, "status", { ...detail, text: `替群里的同事${asker ? ` ${asker} ` : ""}运行${what} ${guest.command.name}，用的是${nameForOthers(app, OWNER)}的${guest.method.name}。` });
   }
-  if (decision.action === "deny") return { decision: "deny", message: `omem 的${op.kind === "command" ? "命令规则" : "操作规则"}「${policy?.title || policy?.id}」不允许 Agent 执行这项操作。` };
+  if (decision.action === "deny") return { decision: "deny", message: !policy && decision.reason ? decision.reason : `omem 的${op.kind === "command" ? "命令规则" : "操作规则"}「${policy?.title || policy?.id}」不允许 Agent 执行这项操作。` };
   if (req.noApproval && decision.action !== "allow" && decision.action !== "log") return { decision: "deny", message: "评测重答不执行需要审批或无法判定的命令" };
   if (!policy || decision.action !== "approve") {
     if (req.stage !== "before-wrapper" && (decision.factAllowed || guestRead && !ownerSaid)) noteOperationFactHit(app, ctx.runId, operation);
-    return { decision: "allow" };
+    return allow();
   }
   if (op.kind === "command" && (!op.argv || !op.cwd)) return { decision: "deny", message: "缺少命令参数或工作目录，无法绑定授权" };
   await expireCommandAsks(app);
@@ -159,21 +176,28 @@ export async function gateOperation(app: App, ctx: ToolContext, op: Operation, r
   const actor = who.member;
   const index = currentRules(app).findIndex(r => r.id === policy.id);
   const rule = approvalRule(policy, command);
+  if (operation?.dynamic) rule.reuse = "once";
   if (egress) rule.waitSeconds = Math.min(rule.waitSeconds, egress.waitSeconds);
   const chain = runId ? chainOf(app, runId) : session ?? randomUUID();
-  const judgedScope = decision.plugin ? [decision.plugin, policy.approval?.approver, decision.reason, policy.title, runId, ctx.commandTurn, ...(decision.askEffect && operation ? [operation.op] : [])] : [];
+  const judgedScope = decision.plugin ? [decision.plugin, policy.approval?.approver, decision.reason, policy.title, runId, operation?.dynamic ? null : ctx.commandTurn, ...(decision.askEffect && operation ? [operation.op] : [])] : [];
   const exact = fingerprint(op, policy);
   const target = decision.judgeKey ?? exact;
   const approvalTarget = decision.askEffect && operation ? exact : target;
-  const key = digest([who.member, policy.id, policy.revision, approvalTarget, ...judgedScope, who.role, who.profile, who.space, who.backend]);
+  const key = digest([...(operation?.dynamic ? ["invocation-v1", operation.plugin, operation.op, operation.effect, runId] : []), who.member, policy.id, policy.revision, approvalTarget, ...judgedScope, who.role, who.profile, who.space, who.backend]);
   const runKey = digest([who.member, runId, policy.id, policy.revision, ...(decision.plugin ? [...judgedScope, target] : [])]);
   const takeGrant = () => {
     const current = egress ? egress.evaluate() : decide(app, op, who);
     const latest = forLend(forGuest(current));
-    if (decision.plugin ? current.rule || credentialCommand(command, op.kind === "command" ? op.argv : undefined)?.method.kind !== decision.plugin
+    if (operation?.dynamic) {
+      const currentRestriction = decide(app, op, who, true);
+      if (op.kind !== "command" || credentialCommand(command, op.argv)?.method.kind !== operation.plugin ||
+          currentRestriction.action === "deny" || currentRestriction.action === "unavailable" ||
+          (currentRestriction.rule ? currentRestriction.rule.id !== policy.id || currentRestriction.rule.revision !== policy.revision
+            : !decision.plugin && !policy.id.startsWith("guest/"))) return false;
+    } else if (decision.plugin ? current.rule || credentialCommand(command, op.kind === "command" ? op.argv : undefined)?.method.kind !== decision.plugin
       : latest.rule?.id !== policy.id || latest.rule.revision !== policy.revision || latest.action !== "approve") return false;
     if (egress?.fallback && one(app.db, "select 1 from asks where json_extract(context,'$.key')=? and status='answered' and approved=1 and json_extract(context,'$.scope')='always' limit 1", key)) return true;
-    const reusable = runId && one(app.db, `select 1 from asks where json_extract(context,'$.runKey') = ? and
+    const reusable = !operation?.dynamic && runId && one(app.db, `select 1 from asks where json_extract(context,'$.runKey') = ? and
       json_extract(context,'$.scope') = 'run' and status='answered' and approved=1 and json_extract(context,'$.grantUntil') > ?
       and exists(select 1 from runs where id=? and status='running') limit 1`, runKey, now(), runId);
     if (reusable) return true;
@@ -189,12 +213,12 @@ export async function gateOperation(app: App, ctx: ToolContext, op: Operation, r
   };
   if (takeGrant()) {
     auditOperation(app, op, who, policy, "allow", "使用已有授权");
-    return { decision: "allow" };
+    return allow();
   }
   // An approval the agent asked for in advance on a card in the business chat (request_command_approval).
   let preNote: { text: string; id: string; index: number } | undefined;
   if (op.kind === "command" && !guest && !egress && preEligible(ctx)) {
-    const pre = await usePreRequest(app, ctx, op as CommandOp, who, { rule, chain, index, stage: req.stage, holderExecution: !!req.holderExecution, nominated: req.approver });
+    const pre = await usePreRequest(app, ctx, op as CommandOp, who, { rule, chain, index, exactDirectory: !!operation?.dynamic, stage: req.stage, holderExecution: !!req.holderExecution, nominated: req.approver });
     if (pre && "decision" in pre) return pre.decision;
     preNote = pre;
   }
@@ -226,7 +250,8 @@ export async function gateOperation(app: App, ctx: ToolContext, op: Operation, r
         runChoice: policy.id.startsWith("guest/") && !!runId && approver.userId === OWNER && (!approver.lark || approver.lark.id === ownerLark(app)),
         ...(lending ? { lendChoice: true, ownerChoices: false } : {}),
         ...(preNote ? { preApproved: preNote.text } : {}),
-        ...(lend ? { ownerLend: lend, keyed: false, remember: undefined, ownerChoices: false, runChoice: false } : {}) } });
+        ...(lend ? { ownerLend: lend, keyed: false, remember: undefined, ownerChoices: false, runChoice: false } : {}),
+        ...(operation?.dynamic ? { keyed: false, remember: undefined, effectChoices: undefined, ownerChoices: false, runChoice: false } : {}) } });
     // The pre-request led to this card: it is used up, and its own card says the command went on to a second approval.
     if (preNote && markPre(app, preNote.id, preNote.index, `执行时还要 ${approver.name === "本人" ? nameForOthers(app, OWNER) : approver.name} 再批一次`, true)) void refreshCard(app, preNote.id);
     record(app, runId, actor, "command.ask", { command, args: op.kind === "command" ? shownArgv(op.argv!) : args, cwd, approver: approver.name, result: `等 ${approver.name} 批准（${approver.why}）`, rule: index, askId: ask.id });
@@ -247,7 +272,7 @@ export async function gateOperation(app: App, ctx: ToolContext, op: Operation, r
     const allowed = contextOf(app, ask.id).scope === "always" && !decision.plugin ? latest.rule : undefined;
     if ((same && takeGrant()) || (allowed?.id === policy.id && allowed.revision === policy.revision + 1 && allowed.action === "allow")) {
       record(app, runId, actor, "command.allow", { command, args, cwd, approver: approverName, result: `${approverName} 批准，放行`, rule: index, askId: ask.id });
-      return { decision: "allow" };
+      return allow();
     }
     return { decision: "deny", message: "授权已失效或已被消费" };
   }
@@ -271,8 +296,8 @@ export async function gateOperation(app: App, ctx: ToolContext, op: Operation, r
  * he already approved. A refusal refuses the call. Each call on the card runs once.
  */
 async function usePreRequest(app: App, ctx: ToolContext, op: CommandOp, who: ReturnType<typeof operationWho>,
-  c: { rule: CommandRule; chain: string; index: number; stage?: "before-wrapper" | "wrapper"; holderExecution: boolean; nominated?: string }): Promise<{ decision: Decision } | { text: string; id: string; index: number } | undefined> {
-  const found = latestPre(app, c.chain, op);
+  c: { rule: CommandRule; chain: string; index: number; exactDirectory: boolean; stage?: "before-wrapper" | "wrapper"; holderExecution: boolean; nominated?: string }): Promise<{ decision: Decision } | { text: string; id: string; index: number } | undefined> {
+  const found = latestPre(app, c.chain, op, c.exactDirectory);
   if (!found) return;
   const { id, index } = found;
   let ask = getAsk(app, id);
@@ -371,6 +396,7 @@ export async function requestCommandApproval(ctx: ToolContext, a: { calls: Appro
     const policy = await commandPolicy(app, op, who);
     if (policy.action === "deny") throw new HttpError(403, `omem 的命令规则「${policy.rule?.title || policy.rule?.id}」不允许执行 ${line}，没有发审批卡片。`);
     if (!policy.rule || policy.action !== "approve") { skipped.push(line); continue; }
+    if (policy.dynamic && !cwd) throw new HttpError(400, "这条命令需要按完整参数和目录逐次批准，请写明执行目录");
     if (needed.some((n) => n.op.executable === executable && digest(n.op.argv) === digest(call.args) && n.cwd === cwd)) continue;
     needed.push({ op, cwd, policy: policy as Needed["policy"], rule: approvalRule(policy.rule, executable) });
   }
@@ -389,7 +415,10 @@ export async function requestCommandApproval(ctx: ToolContext, a: { calls: Appro
   if (waiting.length === needed.length) return `这些命令已经有审批卡片在等 ${contextOf(app, waiting[0]!.id).approverName} 批准，没有再发。批准后会唤醒你。${skippedNote}`;
   const hours = Math.min(a.expireHours ?? Infinity, ...needed.map((n) => n.rule.expireHours));
   const names = people.map((p) => p.name).join("、");
-  const commands: PreCommand[] = needed.map((n) => ({ command: n.op.executable, shown: shownArgv(n.op.argv), argsHash: digest(n.op.argv), cwd: n.cwd, ...(n.policy.reason ? { judgeReason: n.policy.reason } : {}) }));
+  const commands: PreCommand[] = needed.map((n) => {
+    const judgeReason = [n.policy.reason, n.policy.dynamic ? "只批准所列参数和目录一次；如用批准人的登录执行，批准不代表有目标资源的权限。" : ""].filter(Boolean).join("；");
+    return { command: n.op.executable, shown: shownArgv(n.op.argv), argsHash: digest(n.op.argv), cwd: n.cwd, ...(judgeReason && { judgeReason }) };
+  });
   const first = needed[0];
   const context: GateContext = {
     handler: "command-gate", key: "pre:" + randomUUID(), chain, command: first.op.executable, args: [], shown: commands[0].shown, cwd: first.cwd ?? "",

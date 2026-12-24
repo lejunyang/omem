@@ -16,8 +16,10 @@ const opSchema = z.string().min(1).max(300).refine(op => !/[\p{Cc}\p{Zl}\p{Zp}]/
 export const operationFactSchema = z.object({ plugin: operationPluginSchema, op: opSchema, effect: operationEffectSchema.nullable() }).strict();
 const descriptionSchema = z.object({
   op: opSchema, effect: z.enum(["read", "write", "unknown"]), lendable: z.boolean().optional(),
+  dynamic: z.literal(true).optional(),
+  resource: z.string().min(1).max(1024).refine(key => !/[\p{Cc}\p{Zl}\p{Zp}]/u.test(key)).optional(),
   label: z.string().max(120).optional(), why: z.string().max(200).optional(),
-}).strict();
+}).strict().refine(value => value.resource === undefined || value.dynamic && value.effect === "read");
 
 type Effect = z.infer<typeof operationEffectSchema>;
 type FactChange = z.infer<typeof operationFactSchema>;
@@ -27,16 +29,27 @@ type Fact = FactChange & {
   hits: number; last_hit_at: string | null; created_at: string; updated_at: string;
 };
 export type DescribedOperation = z.infer<typeof descriptionSchema> & {
-  plugin: string; declared: z.infer<typeof descriptionSchema>["effect"]; source: "owner" | "plugin";
+  unavailable?: true; plugin: string; declared: z.infer<typeof descriptionSchema>["effect"]; source: "owner" | "plugin";
 };
 
 export async function describeCall(app: App, { method, command }: Entry, call: CommandJudgeCall): Promise<DescribedOperation | null> {
-  if (!command.describe) return null;
+  const failure: DescribedOperation | null = command.strictDescribe ? {
+    plugin: method.kind, op: command.name, source: "plugin", effect: "unknown", declared: "unknown",
+    dynamic: true, lendable: false, unavailable: true, why: "插件未能核对这次调用",
+  } : null;
   const hook = command.describe;
-  const described = await describeCredential(app, method, async (input, ctx) =>
-    descriptionSchema.parse(await hook(input, ctx)), { ...call, argv: [...call.argv] });
-  if (!described || method.signal.aborted) return null;
+  if (!hook || method.signal.aborted) return failure;
+  let described;
+  try {
+    described = await describeCredential(app, method, async (input, ctx) => {
+      const value = await hook(input, ctx);
+      return value === null ? null : descriptionSchema.parse(value);
+    }, { ...call, argv: [...call.argv] }, command.strictDescribe);
+  } catch { return failure; }
+  if (method.signal.aborted) return failure;
+  if (!described) return null;
   const { op, effect: declared, label, why } = described, plugin = method.kind;
+  if (described.dynamic) return { ...described, plugin, declared, source: "plugin" };
   const fact = one<Fact>(app.db, "select * from operation_facts where plugin=? and op=?", plugin, op);
   const at = now(), cutoff = new Date(Date.parse(at) - 60_000).toISOString();
   // Read facts on every call. Throttle only observation writes, without delaying an owner edit.
@@ -55,11 +68,12 @@ export async function describeCall(app: App, { method, command }: Entry, call: C
 export function describedCall<T extends CommandJudgeCall>(call: T, description: DescribedOperation | null): T {
   if (!description) return call;
   const { op, effect, source } = description;
-  return { ...call, described: { op, effect, source } };
+  return { ...call, described: { op, effect, source, ...(description.dynamic && { dynamic: true }) } };
 }
 
 export async function credentialReadOnly(app: App, { method, command }: Entry, call: CommandJudgeCall,
   description: DescribedOperation | null, legacy = true) {
+  if (description?.dynamic) return { read: description.effect === "read" && description.lendable !== false, declared: undefined };
   const declared = command.readOnly?.find(credentialArgs(call.argv).matches);
   if (description?.source === "owner")
     return { read: description.effect === "read" && description.lendable !== false, declared };
@@ -103,7 +117,7 @@ export function clearOperationFact(app: App, by: string, key: Pick<FactChange, "
 }
 
 export function noteOperationFactHit(app: App, runId: string | null, description: DescribedOperation | null) {
-  if (description?.source !== "owner" || description.effect !== "read" || description.lendable === false) return;
+  if (description?.dynamic || description?.source !== "owner" || description.effect !== "read" || description.lendable === false) return;
   const { plugin, op } = description;
   const hit = run(app.db, "update operation_facts set hits=hits+1, last_hit_at=? where plugin=? and op=? and effect='read'", now(), plugin, op);
   if (hit.changes && runId) addRunEvent(app, runId, "status", { text: `按本人的认定：只读（${op}）`, plugin, op });
@@ -116,6 +130,7 @@ export function operationFactText(description: DescribedOperation) {
 }
 
 export function answerOperationFact(app: App, description: DescribedOperation, effect: Effect, by: string, askId: string, runId: string | null) {
+  if (description.dynamic) return;
   const { plugin, op, label, why } = description;
   setOperationFact(app, by, { plugin, op, effect }, { askId, runId, label, why });
   const writeVerb = /(?:^|[^a-z0-9])(?:create|update|delete|send|remove|insert|write|modify|patch|publish|submit|deploy)(?=$|[^a-z0-9])/i;

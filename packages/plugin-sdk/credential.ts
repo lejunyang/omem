@@ -69,6 +69,10 @@ export type CommandDescription = {
   op: string;
   /** Effect on the remote service. Writing a local output file does not count. */
   effect: "read" | "write" | "unknown";
+  /** Reclassify each invocation. Never use an operation fact, command-wide allow or reusable approval. */
+  dynamic?: true;
+  /** For a dynamic read: opaque, non-secret resource key for exact credential prechecks (1–1024 single-line characters). */
+  resource?: string;
   /** False if this invocation must never borrow a login, even for a read. */
   lendable?: boolean;
   label?: string;
@@ -79,7 +83,7 @@ export type CommandQueries = { subcommand: string; label?: string; count?: numbe
 export type CommandJudgeCall = {
   command: string; argv: readonly string[]; cwd: string; member: string; runId: string | null;
   /** The host's current reading of the operation, including any owner fact. */
-  described?: Pick<CommandDescription, "op" | "effect"> & { source: "owner" | "plugin" };
+  described?: Pick<CommandDescription, "op" | "effect" | "dynamic"> & { source: "owner" | "plugin" };
 };
 export type CommandVerdict = {
   action: "allow" | "approve" | "deny" | "log"; title?: string; reason?: string; approver?: "caller" | "owner"; key?: string;
@@ -127,6 +131,8 @@ export type CredentialCommand = {
   ownerCommandEnv?(ctx: CredentialContext, argv: readonly string[]): Promise<Record<string, string>>;
   /** Called after enabled operation rules, with the caller's read-only credential context. */
   judge?(call: CommandJudgeCall, ctx: CredentialContext): Promise<CommandVerdict | null> | CommandVerdict | null;
+  /** Fail closed if describe throws, times out or returns an invalid result; intentional null is an ordinary call. */
+  strictDescribe?: true;
   /** Classify the full invocation in the owner's read-only context, within 3 seconds. */
   describe?(call: CommandJudgeCall, ctx: CredentialContext): Promise<CommandDescription | null> | CommandDescription | null;
   readOnly?: CommandMatch[];
@@ -300,6 +306,7 @@ export type CredentialApi = {
   supportsMemberCommandEnv?: true;
   supportsOwnerCommandEnv?: true;
   supportsMemberInstallView?: true;
+  supportsDynamicCommandDescription?: true;
   /** Older hosts omit this flag: they reject a command's `describe` and a verdict's `askEffect`. */
   supportsCommandDescribe?: true;
   /** Older hosts omit this flag: they reject a command's `queries`. */
