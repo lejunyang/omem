@@ -879,7 +879,7 @@ api.reranker({
   "rerank": {
     "enabled": true, "provider": "plugin:demo:rank",
     "model": "onnx-community/bge-reranker-v2-m3-ONNX",
-    "top": 20, "maxTokens": 512, "threads": 0,
+    "top": 20, "maxTokens": 512, "threads": 0, "processes": 2, "keepLoaded": true,
     "timeoutMs": 10000, "passiveThreshold": 0.5, "pluginPassiveThreshold": -2
   }
 }

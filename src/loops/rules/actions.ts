@@ -419,7 +419,7 @@ async function contextAction(app: App, rule: Rule, a: Extract<RuleAction, { type
 
 /** The AI the owner picked for this rule's runs: the run's `execution`, as run_agent passes one. */
 export function ruleAI(rule: Rule, a: Extract<RuleAction, { type: "agent" }>) {
-  return { ...(a.ai ? { execution: { ...a.ai, source: "user" as const, reason: `规则「${rule.name}」指定` } } : {}), ...(a.fullAccess ? { fullAccess: true } : {}) };
+  return { ...(a.ai ? { execution: { ...a.ai, source: "user" as const, reason: `规则「${rule.name}」指定`, ...(a.aiNamed ? { named: true as const } : {}) } } : {}), ...(a.fullAccess ? { fullAccess: true } : {}) };
 }
 
 /** Urgent and members-only messages: only when the rule allows them. */

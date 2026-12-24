@@ -1,7 +1,8 @@
 import { beneficiaryFor } from "../../../kernel/identity/run-subjects.ts";
 import { z } from "zod";
 import { moduleDef } from "../../../kernel/tools/registry.ts";
-import { executionSchema, validateExecution } from "../../../kernel/agent/execution.ts";
+import { executionSchema } from "../../../kernel/agent/execution.ts";
+import { toolExecution } from "../../../kernel/tools/named-ai.ts";
 import { HttpError, truncate } from "../../../core/util.ts";
 import { policyScope } from "../../../kernel/agent/prompt/ai-policy.ts";
 import { delegateSpace, space, inScope, canRead } from "../../../kernel/tools/scope.ts";
@@ -47,10 +48,10 @@ export function registerDelegateCodeTool() {
     handler: async (ctx, a) => {
       const userId = beneficiaryFor(ctx);
       if (ctx.peer && (a.execution || a.sync)) throw new HttpError(400, "设备的外部 Agent 交办的编码由它自己做：不能指定这台机器的编码 AI，Git 同步也用不上");
-      const execution = validateExecution(ctx.app, a.execution, userId, false, policyScope(ctx.app, "code"));
+      const execution = toolExecution(ctx, a.execution, userId, policyScope(ctx.app, "code"));
       await validateReviewChecks(ctx, a.review_checks);
       if (a.sync_only && !a.sync) throw new HttpError(400, "sync_only 需要同时给出 sync（拉取或合并 / 变基到哪个分支）");
-      const reviewExecution = validateExecution(ctx.app, a.review_execution, userId, false, policyScope(ctx.app, "review"));
+      const reviewExecution = toolExecution(ctx, a.review_execution, userId, policyScope(ctx.app, "review"));
       // A business space stands for its repository when it has just one (codeRepos).
       const ids = [...new Set((await import("../../../loops/coding/code.ts")).codeRepos(ctx.app, "", a.repo_spaces.map((r) => delegateSpace(ctx, r))).map((r) => r.id))];
       // Without one, work on a branch belongs to the item its earlier delegations were done for.
@@ -149,7 +150,7 @@ export function registerReviewBranchTool() {
         const { startRereview } = await import("../../../loops/coding/review/rereview.ts");
         const r = await startRereview(ctx.app, a.rereview_of, {
           note: a.note, inputs: a.inputs, fetch: a.fetch, spaces: (id) => space(ctx, id), itemFor: (id) => itemFor(ctx, id), peerReviewer,
-          reviewExecution: validateExecution(ctx.app, a.review_execution, userId, false, policyScope(ctx.app, "review")), reviewExecutions,
+          reviewExecution: toolExecution(ctx, a.review_execution, userId, policyScope(ctx.app, "review")), reviewExecutions,
         }, userId, ctx.runId);
         if (peerReviewer) return `已开始准备复审，运行 ${r.id}：用 review_task（run_id=${r.id}）取材料（里面有上次以后的改动和要逐条判断的旧问题），评审后用 submit_review 逐项提交，旧问题的结论放在 prior 里。`;
         return `已开始复审，运行 ${r.id}（复审 ${a.rereview_of}）。完成后会通知；进度用 read_run 查看。`;
@@ -157,7 +158,7 @@ export function registerReviewBranchTool() {
       if (!a.repo_spaces?.length || !a.branch) throw new HttpError(400, "要写 repo_spaces 和 branch；复审已评审过的分支传 rereview_of");
       const repoSpaces = a.repo_spaces, branch = a.branch;
       const readSpaces = (a.read_spaces ?? []).map((r) => space(ctx, r));
-      const reviewExecution = validateExecution(ctx.app, a.review_execution, userId, false, policyScope(ctx.app, "review"));
+      const reviewExecution = toolExecution(ctx, a.review_execution, userId, policyScope(ctx.app, "review"));
       const ids = [...new Set(repoSpaces.map((r) => space(ctx, r)))];
       for (const id of ids) requirePerm(ctx.app, ctx.userId, "code.delegate", id);
       const itemId = a.item_id ? itemFor(ctx, a.item_id) : undefined;

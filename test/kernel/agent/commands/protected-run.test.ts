@@ -54,7 +54,7 @@ afterEach(async () => {
 
 const runTool = (a: Record<string, unknown>) => callTool(toolContextForToken(app, token)!, "run_protected_command", { command: tool, ...a });
 
-it("访客通过命令垫片读本人登录，ACP 的一次批准只交给本轮垫片，工具记录不留参数或输出", async () => {
+it("访客通过命令垫片读本人登录，ACP 的一次批准只交给本轮垫片；参数和输出照常记在运行里，审计不留", async () => {
   const drop = registerCredential("fixture", { id: "account", name: "示例账号", login: async () => ({ user: "demo" }),
     provides: { commands: [{ name: tool, readOnly: [{ subcommand: ["get"] }] }] } });
   const guestSpec = "help-desk";
@@ -88,7 +88,8 @@ it("访客通过命令垫片读本人登录，ACP 的一次批准只交给本轮
     expect(listAsks(app, { runId })).toHaveLength(1);
     const logged = auditLog(app).filter(e => e.action === "credentials.command");
     expect(logged.map(e => e.detail.decision)).toEqual(["allow", "deny", "deny", "deny", "allow"]);
-    expect(JSON.stringify([runEvents(app, runId), auditLog(app)])).not.toMatch(/sample-owner|sample-guest-parameter/);
+    expect(runEvents(app, runId).find(e => e.type === "tool-write")!.data).toMatchObject({ name: "run_protected_command", args: { args: ["get", key] }, result: expect.stringContaining("sample-owner") });
+    expect(JSON.stringify(auditLog(app))).not.toMatch(/sample-owner|sample-guest-parameter/);
   } finally { finish!(); drop(); }
 });
 

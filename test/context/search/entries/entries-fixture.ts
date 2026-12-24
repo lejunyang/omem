@@ -5,7 +5,7 @@ import { upsertSource } from "../../../../src/context/sources/store.ts";
 import { insertEntry } from "../../../../src/context/sources/shared/entries.ts";
 import { hitFilter } from "../../../../src/kernel/identity/visibility.ts";
 import { search, type SearchOptions } from "../../../../src/context/search/search.ts";
-import { closeReadProcess } from "../../../../src/context/search/read-process.ts";
+import { closeReadProcess, readProcess } from "../../../../src/context/search/read-process.ts";
 
 export type App = ReturnType<typeof testApp>;
 
@@ -32,7 +32,17 @@ export function entriesFixture() {
 }
 
 /** What an entry point does: the person's spaces, their usual source check, entries on. */
-export const find = (app: App, userId: string, opts: Partial<SearchOptions> = {}, query = "退款审核") =>
-  search(app, query, { userId, spaces: ["shop"], types: ["chunk"], record: false, visible: hitFilter(app, userId), entries: true, ...opts });
+export const find = async (app: App, userId: string, opts: Partial<SearchOptions> = {}, query = "退款审核") => {
+  await warm(app);
+  return search(app, query, { userId, spaces: ["shop"], types: ["chunk"], record: false, visible: hitFilter(app, userId), entries: true, ...opts });
+};
+/** 检索的子进程先起好：每个用例的库都是新的，机器忙时起进程就用掉检索的五秒，搜到的成了空的。两个一起要，进程池里的都起来。 */
+const started = new WeakSet<App>();
+async function warm(app: App) {
+  if (started.has(app)) return;
+  started.add(app);
+  const one = () => readProcess(app).request({ op: "sql", sql: "select 1", params: [] }, 60_000);
+  await Promise.all([one(), one()]);
+}
 
 export const done = (app: App) => { closeReadProcess(app); app.db.close(); };

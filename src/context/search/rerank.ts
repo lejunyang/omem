@@ -3,7 +3,7 @@ import { searchPost } from "./api.ts";
 import type { Config } from "../../core/config.ts";
 import { loadLocalModel } from "./vectors/embeddings.ts";
 import { pluginScores, selectedReranker, pluginHitFilter, type RerankCandidate, type SharedSearchAccess } from "./providers.ts";
-import { readProcess } from "./read-process.ts";
+import { readProcess, rerankKey, rerankProcesses } from "./read-process.ts";
 import { searchStage } from "./trace.ts";
 import { modelSource, onnxThreads, prepareLocalModel } from "./local-models.ts";
 import { rerankers } from "../../kernel/modules/plugins/hooks/process-hooks.ts";
@@ -40,11 +40,6 @@ export function countPassiveRerank(gate: "rerank" | "partial" | "missed") {
 /** Models that have scored at least once in this run of the service. */
 const everReady = new Set<string>();
 
-function keyOf(app: App) {
-  const c = app.config.rerank;
-  return `${c.model}|${c.threads}|${c.maxTokens}`;
-}
-
 /** Scores the passages batch by batch until the deadline: all of them or null, and with `partial` those it got to, from the first on. */
 export async function scoreInBatches(passages: string[], deadline: number, partial: boolean | undefined, score: (group: number[]) => Promise<number[]>): Promise<number[] | null> {
   const out: number[] = [];
@@ -68,7 +63,7 @@ export async function scoreInBatches(passages: string[], deadline: number, parti
 /** Loaded on first use and again when the model, threads or length change (settings apply without a restart). */
 async function getScorer(app: App): Promise<Scorer | null> {
   if (testScorer) return testScorer;
-  const key = keyOf(app);
+  const key = rerankKey(app.config.rerank);
   // A failed load is tried again after a minute (the model may have been downloaded since).
   if (loaded && loaded.key === key && (!loaded.failedAt || Date.now() - loaded.failedAt < 60_000)) return loaded.scorer;
   const cfg = app.config.rerank;
@@ -157,18 +152,71 @@ export async function rerankScores(app: App, query: string, candidates: RerankCa
   return { scores, provider: scores ? provider : null };
 }
 
+/** Loads the model ahead of the first question, in the process that will use it. */
+export async function loadReranker(app: App) {
+  const scorer = await getScorer(app);
+  // The first score allocates the working memory; the question that comes first need not wait for that either.
+  await scorer?.score(RERANK_TEST_QUERY, RERANK_TEST_DOCUMENTS, Infinity);
+  return !!scorer;
+}
+
+/** osdk is still fetching the model and there is no other copy: nothing to load yet. Starts that download. */
+function stillDownloading(model: string) {
+  const src = modelSource(model);
+  if (src.via !== "hub" || !src.osdk || !src.known) return false;
+  void prepareLocalModel(model);
+  return !!modelSource(model).syncing && !src.cached;
+}
+
+const fitting = new WeakMap<App, { again: boolean }>();
+/**
+ * Brings the local reranking processes in line with the settings (`rerank.processes`, `rerank.keepLoaded`). The
+ * service calls it at start, when settings are saved and every minute, so a process that died, or a model that
+ * finished downloading, does not wait for the next question. With another provider the processes are let go when idle.
+ */
+export async function fitRerankProcesses(app: App): Promise<void> {
+  if (testScorer) return;
+  const running = fitting.get(app);
+  if (running) { running.again = true; return; }
+  const state = { again: false };
+  fitting.set(app, state);
+  try {
+    do {
+      state.again = false;
+      const cfg = app.config.rerank;
+      const keep = cfg.enabled && cfg.provider === "local" && cfg.keepLoaded;
+      if (keep && stillDownloading(cfg.model)) {
+        stats.state = "loading";
+        return;
+      }
+      if (keep && !everReady.has(cfg.model)) stats.state = "loading";
+      try {
+        const pool = readProcess(app, "rerank");
+        await pool.fitRerank(cfg, keep);
+        if (keep && pool.loaded) {
+          everReady.add(cfg.model);
+          stats.state = "ready";
+          stats.error = "";
+        }
+      } catch (e) {
+        console.warn("[omem] 重排模型没有提前装好：", (e as Error).message);
+        if (!everReady.has(cfg.model)) {
+          stats.state = "failed";
+          stats.error = (e as Error).message;
+        }
+      }
+    } while (state.again);
+  } finally { fitting.delete(app); }
+}
+
 async function builtinScores(app: App, query: string, passages: string[], timeoutMs?: number, cfg = app.config.rerank, partial = false) {
   if (testScorer) return rerankLocally(app, query, passages, timeoutMs, cfg, partial);
   const model = cfg.model;
   // osdk first (local-models.ts): while it is downloading a model nothing has fetched before, searches
   // keep their own order instead of starting a second download next to it.
-  const src = modelSource(model);
-  if (src.via === "hub" && src.osdk && src.known) {
-    void prepareLocalModel(model);
-    if (modelSource(model).syncing && !src.cached) {
-      stats.state = "loading";
-      return null;
-    }
+  if (stillDownloading(model)) {
+    stats.state = "loading";
+    return null;
   }
   const budget = Math.min(cfg.timeoutMs, timeoutMs ?? Infinity);
   stats.calls++;
@@ -221,7 +269,7 @@ export function rerankStatus(app: App) {
   const entry = selectedReranker(app);
   const call = lastCall.get(app);
   const last = call?.selected === c.provider ? call : null;
-  return { ...stats, passive: { ...passive }, enabled: c.enabled, provider: c.enabled ? c.provider : null, lastProvider: last ? lastProvider.get(app) : null,
+  return { ...stats, passive: { ...passive }, ...(c.provider !== "api" && { processes: rerankProcesses(app) }), enabled: c.enabled, provider: c.enabled ? c.provider : null, lastProvider: last ? lastProvider.get(app) : null,
     kind: c.provider.startsWith("plugin:") ? "plugin" : c.provider,
     plugin: entry?.plugin ?? null, name: entry?.def.label ?? null,
     model: c.provider === "api" ? c.api?.model : c.provider === "local" ? c.model : null,

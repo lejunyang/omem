@@ -4,7 +4,7 @@ import { gunzipSync, gzipSync } from "node:zlib";
 import type { App } from "../../core/app.ts";
 
 /**
- * Search records past the month `search_log` keeps, one gzipped JSONL file a day under `<home>/search-archive`: the words
+ * Search records past the three months `search_log` keeps, one gzipped JSONL file a day under `<home>/search-archive`: the words
  * the assistant really searched with, what it was given, opened and cited are what a retrieval measure is made of
  * (docs/v2/loops/worlds.md). Kept as long as the earlier texts of materials (`materials.versions.days`).
  */

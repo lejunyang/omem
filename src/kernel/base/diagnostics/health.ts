@@ -19,13 +19,14 @@ import { recentToolBugs, takeToolBugWindow, TOOL_BUGS_BAD } from "./tool-bugs.ts
 import { recentSetupFaults, setupFaultIsBad, setupFaultLines } from "../../runs/run-setup.ts";
 import { driverStatus } from "../../db/sql-driver/setup.ts";
 import { walHealth } from "../../db/wal-checkpoint.ts";
+import { runDataSince } from "../retention.ts";
 
 /**
  * The service's own health, kept and watched (docs/v2/status.md “服务状态”). Every few minutes the
  * numbers since the last time are added to the hour they fall in and to the day: main-thread stalls
  * (core/loop-monitor.ts) and what they were under, searches and the slow ones' stages
  * (search/trace.ts), the main and search processes' memory, how long runs waited to start, how many
- * failed. They are metric points (source `omem`, ids `omem.health.*`; hourly points two weeks,
+ * failed. They are metric points (source `omem`, ids `omem.health.*`; hourly points three months,
  * daily ones for good), so a restart loses at most the last few minutes and the data page can draw
  * them. When a number gets clearly worse than its own usual for hours, or something breaks outright,
  * the owner is told once; the same notification is updated while it lasts and says when it is over.
@@ -34,9 +35,6 @@ import { walHealth } from "../../db/wal-checkpoint.ts";
 
 const FLUSH_MS = 5 * 60_000;
 const TICK_MS = 60_000;
-/** Hourly points are kept this long; daily points stay. */
-const KEEP_HOURS_DAYS = 14;
-
 // ---- thresholds (constants on purpose: no settings; why each value is what it is) ----------------
 
 /** Hours in a row a number must be bad before the owner hears of it: one bad hour is a busy hour (a pull, an import). */
@@ -473,8 +471,8 @@ export function startHealth(app: App, opts: { now?: () => number } = {}) {
       if (newHour || t - last >= FLUSH_MS) flush(t);
       if (newHour) {
         cleanupIncidents(app, t);
-        // Hourly points of two weeks ago go; the daily ones stay.
-        run(app.db, "delete from metric_points where metric_id like 'omem.health.%' and length(at) > 10 and at < ?", hourKey(t - KEEP_HOURS_DAYS * 86400_000));
+        // Hourly points past their time go; the daily ones stay.
+        run(app.db, "delete from metric_points where metric_id >= 'omem.health.' and metric_id < 'omem.health/' and length(at) > 10 and at < ?", hourKey(Date.parse(runDataSince(t))));
         applyVerdicts(app, judgeHours(app, t), GOOD_HOURS);
       }
       const crashes = one<{ n: number }>(app.db, "select coalesce(sum(value), 0) n from metric_points where metric_id = 'omem.health.search' and at = ? and dims = ?", hourKey(t), dimsKey({ m: "crashes" }))?.n ?? 0;
