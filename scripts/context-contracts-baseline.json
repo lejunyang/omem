@@ -200,5 +200,5 @@
     "implementation | wiki.coverage | read | items | src/context/wiki/coverage.ts | - | SQL read item_materials": 1,
     "implementation | wiki.coverage | read | items | src/context/wiki/coverage.ts | - | SQL read items": 1
   },
-  "ambiguities": 1681
+  "ambiguities": 1676
 }

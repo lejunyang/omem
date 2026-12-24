@@ -61,18 +61,35 @@ export function entryMatches(app: App, entry: string, wanted: string) {
 
 /** What a plugin's judge offers for "以后不再审批": one of its own text settings and the entry to add to it. */
 export type Remember = { setting: string; value: string; label?: string };
-export type PolicyDecision = ReturnType<typeof decide> & { plugin?: string; judgeKey?: string; reason?: string; remember?: Remember; askEffect?: boolean; factAllowed?: boolean };
+export type PolicyDecision = ReturnType<typeof decide> & { plugin?: string; judgeKey?: string; reason?: string; remember?: Remember; askEffect?: boolean; factAllowed?: boolean; dynamic?: true };
 
 export async function commandPolicy(app: App, op: Operation, who: ReturnType<typeof operationWho>, description?: DescribedOperation | null): Promise<PolicyDecision> {
   const first = decide(app, op, who);
-  // A guest profile cannot override the plugin's refusal with a matching allow rule.
-  if ((first.rule && (!who.guestSpec || first.action === "deny")) || op.kind !== "command" || !op.argv || !op.cwd) return first;
+  if (first.action === "deny" || op.kind !== "command") return first;
   const entry = credentialCommand(op.executable, op.argv);
-  if (!entry?.command.judge) return first;
-  const { method } = entry;
+  if (!entry) return first;
+  const { method, command } = entry;
+  if (!op.argv || !op.cwd) return command.strictDescribe ? { action: "deny", reason: "缺少判定此次调用所需的参数或目录" } : first;
   const call = { command: op.executable, argv: [...op.argv], cwd: op.cwd, member: who.member, runId: who.runId ?? null };
   if (description === undefined) description = await describeCall(app, entry, call);
-  const verdict = await judgeCredential(app, method, entry.command.judge, describedCall(call, description));
+  if (description?.unavailable) return { action: "deny", plugin: method.kind, reason: description.why };
+  if (!description?.dynamic && (first.rule && !who.guestSpec || !command.judge)) return first;
+  const verdict = command.judge ? await judgeCredential(app, method, command.judge, describedCall(call, description)) : null;
+  if (description?.dynamic) {
+    // A pass rule is not evidence of the current arguments' effect. Keep restrictions,
+    // even when a command-wide allow appears before them in the configured rule list.
+    const restriction = decide(app, op, who, true);
+    if (restriction.action === "deny" || restriction.action === "unavailable") return { ...restriction, action: "deny" };
+    if (method.signal.aborted || verdict?.action === "deny") return { action: "deny", plugin: method.kind, reason: safeReason(verdict?.reason) };
+    if (restriction.rule) return { ...restriction, dynamic: true };
+    if (description.effect === "read" && verdict?.action !== "approve") return { action: "allow", dynamic: true };
+    const rule: OperationRule = {
+      id: "invocation/" + method.kind + "/" + command.name, enabled: true, revision: 1, action: "approve",
+      match: { kind: "command", executable: command.name }, title: verdict?.title || "按这次命令的完整参数确认",
+      approval: { approver: verdict?.approver ?? "owner", reuse: "once" },
+    };
+    return { rule, action: "approve", dynamic: true, plugin: method.kind, reason: safeReason(verdict?.reason) };
+  }
   const current = decide(app, op, who);
   if (current.rule && (!who.guestSpec || current.action === "deny" || verdict?.action !== "deny")) return current;
   if (method.signal.aborted) return { action: "deny" };

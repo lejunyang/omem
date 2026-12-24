@@ -2,7 +2,7 @@ import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, wri
 import { dirname, join, relative, resolve, sep } from "node:path";
 import YAML from "yaml";
 import type { App } from "../../core/app.ts";
-import { all, one, run } from "../../core/db.ts";
+import { all, one, run, withinTx } from "../../core/db.ts";
 import { holderAnchors, inheritAnchors, refreshAnchors } from "../sources/links/cite-anchors.ts";
 import { entryCite, entryCiteView, ORIGINAL_GONE, type EntryCiteView } from "../sources/shared/cites.ts";
 import { commitLibrary, git } from "../../core/git.ts";
@@ -10,6 +10,8 @@ import { getSpace, spaceDir } from "../../core/spaces.ts";
 import { HttpError, now } from "../../core/util.ts";
 import { type PageMeta, citeStale, checkSlug, wikiDir, pageFile, parsePage, serializePage, indexPage, removeIndex, resolveSlug, aliasesOf, type PageSummary, listPages, savePageEdit } from "./pages/storage.ts";
 import { hiddenPrivate } from "../../kernel/identity/visibility/private.ts";
+import { audit } from "../../kernel/identity/permissions.ts";
+import { sectionsToFollow } from "./outline/sections.ts";
 
 export { type PageMeta, type Page, APPEND_ONLY, type PageCite, checkSlug, parsePage, serializePage, extractLinks, extractCites, resolveSourceRef, writePage, addPageAsks, replacePageAsks, deletePage, resolveSlug, readPage, openPage, pageExists, pageContext, pageAsOf, pagesWrittenAfter, pageVersion, type PageSummary, listPages, syncWiki } from "./pages/storage.ts";
 
@@ -194,12 +196,40 @@ function pruneEmptyDirs(dir: string, root: string) {
   }
 }
 
+/** Files changed as one: `before` is called with a file about to be written or removed, `undo` puts every one of them back. */
+function fileChanges(root: string) {
+  const was = new Map<string, Buffer | null>();
+  return {
+    before(file: string) {
+      if (!was.has(file)) was.set(file, existsSync(file) ? readFileSync(file) : null);
+    },
+    undo() {
+      for (const [file, content] of was) {
+        // One that cannot be put back (held by another program) must not keep the others from it.
+        try {
+          if (!content) {
+            rmSync(file, { force: true });
+            pruneEmptyDirs(dirname(file), root);
+          } else if (!existsSync(file) || !readFileSync(file).equals(content)) {
+            mkdirSync(dirname(file), { recursive: true });
+            writeFileSync(file, content);
+          }
+        } catch (e) {
+          console.warn(`[omem] 移动页面没有成功，${file} 放不回原样：${(e as Error).message}`);
+        }
+      }
+    },
+  };
+}
+
 /**
  * Move or rename pages (and whole folders). Each page keeps its content and its recorded state
  * of what it cited; its old path is kept as an alias so links, memories and bookmarks that use it
- * still open the page, and `[[links]]` in other pages are rewritten to the new path. One commit.
+ * still open the page, and `[[links]]` in other pages are rewritten to the new path. An outline
+ * section whose folder was emptied into one other folder follows it (outline/sections.ts), so new
+ * pages are planned where the old ones went. All of it or nothing, in one commit.
  */
-export function movePages(app: App, spaceId: string, input: PageMove[], opts: { actor?: string; message?: string } = {}) {
+export function movePages(app: App, spaceId: string, input: PageMove[], opts: { actor?: string; userId?: string; message?: string } = {}) {
   const moves = expandMoves(app, spaceId, input);
   if (!moves.length) throw new HttpError(400, "没有要移动的页面");
   if (moves.length > 300) throw new HttpError(400, `一次最多移动 300 页（这次 ${moves.length} 页），分几次做`);
@@ -225,6 +255,7 @@ export function movePages(app: App, spaceId: string, input: PageMove[], opts: { 
     }
     if ([...live, ...tos].some((s) => s.startsWith(m.to + "/"))) throw new HttpError(409, `${m.to} 是一个目录，不能作为页面路径`);
   }
+  const sections = sectionsToFollow(app, spaceId, moves, live, input.filter((m) => m.from.endsWith("/")).map((m) => checkSlug(m.from)));
   const oldIds = moves.map((m) => `${spaceId}/${m.from}`);
   const linkers = new Set(all<{ from_id: string }>(app.db, `select distinct from_id from page_links where to_id in (${oldIds.map(() => "?").join(",")})`, ...oldIds).map((r) => r.from_id));
   // 1. Read everything first (a target may be another move's source).
@@ -236,47 +267,66 @@ export function movePages(app: App, spaceId: string, input: PageMove[], opts: { 
     return { ...m, meta, body, was, anchors: holderAnchors(app, `page:${spaceId}/${m.from}`), createdAt: stored?.created_at, firstAt: stored?.first_at };
   });
   const root = wikiDir(app, spaceId);
-  // 2. Old files and index rows out, new files in.
-  for (const r of read) {
-    rmSync(pageFile(app, spaceId, r.from));
-    removeIndex(app, `${spaceId}/${r.from}`);
-    // A reused path must get the incoming page's observation, including never having been found.
-    run(app.db, "delete from search_seen where ref = ?", `page:${spaceId}/${r.to}`);
-  }
   const map = new Map(moves.map((m) => [m.from, m.to]));
-  for (const r of read) {
-    const aliases = [...new Set([...(r.meta.aliases ?? []), r.from])].filter((a) => a !== r.to && !tos.has(a));
-    const meta: PageMeta = { ...r.meta, aliases };
-    // A moved page's own links to other moved pages are fixed too.
-    const body = rewriteLinks(r.body, spaceId, { space: spaceId, map });
-    const file = pageFile(app, spaceId, r.to);
-    mkdirSync(dirname(file), { recursive: true });
-    writeFileSync(file, serializePage(meta, body));
-    indexPage(app, spaceId, r.to, meta, body.trim() + "\n", statSync(file).mtime.toISOString(), undefined, r.createdAt);
-    if (r.firstAt) run(app.db, "insert into search_seen(ref,space_id,first_at) values(?,?,?)", `page:${spaceId}/${r.to}`, spaceId, r.firstAt);
-    // The page did not change, so what it cited was checked as long ago as before the move.
-    for (const c of r.was) run(app.db, "update page_cites set hash = ? where page_id = ? and source_id = ? and coalesce(entry_id, '') = ?", c.hash, `${spaceId}/${r.to}`, c.source_id, c.entry_id ?? "");
-    inheritAnchors(app, `page:${spaceId}/${r.to}`, r.anchors);
-  }
-  for (const r of read) pruneEmptyDirs(dirname(pageFile(app, spaceId, r.from)), root);
-  // A page's open questions (wiki/questions.ts) go with it.
-  for (const m of moves) run(app.db, "update wiki_questions set page = ? where space_id = ? and page = ?", m.to, spaceId, m.from);
-  // 3. Other pages that link to a moved page.
+  const followed = sections.map((f) => `栏目「${f.name}」的目录跟着改成 ${f.to}/`).join("，");
+  const files = fileChanges(root);
   let linksFixed = 0;
-  for (const id of linkers) {
-    const sp = id.slice(0, id.indexOf("/"));
-    const slug0 = id.slice(sp.length + 1);
-    const slug = sp === spaceId ? (map.get(slug0) ?? slug0) : slug0;
-    const file = pageFile(app, sp, slug);
-    if (!existsSync(file)) continue;
-    const { meta, body } = parsePage(readFileSync(file, "utf8"));
-    const next = rewriteLinks(body, sp, { space: spaceId, map });
-    if (next === body) continue;
-    savePageEdit(app, sp, slug, meta, next);
-    linksFixed++;
+  try {
+    withinTx(app.db, () => {
+      // 2. Old files and index rows out, new files in.
+      for (const r of read) {
+        files.before(pageFile(app, spaceId, r.from));
+        rmSync(pageFile(app, spaceId, r.from));
+        removeIndex(app, `${spaceId}/${r.from}`);
+        // A reused path must get the incoming page's observation, including never having been found.
+        run(app.db, "delete from search_seen where ref = ?", `page:${spaceId}/${r.to}`);
+      }
+      for (const r of read) {
+        const aliases = [...new Set([...(r.meta.aliases ?? []), r.from])].filter((a) => a !== r.to && !tos.has(a));
+        const meta: PageMeta = { ...r.meta, aliases };
+        // A moved page's own links to other moved pages are fixed too.
+        const body = rewriteLinks(r.body, spaceId, { space: spaceId, map });
+        const file = pageFile(app, spaceId, r.to);
+        files.before(file);
+        mkdirSync(dirname(file), { recursive: true });
+        writeFileSync(file, serializePage(meta, body));
+        indexPage(app, spaceId, r.to, meta, body.trim() + "\n", statSync(file).mtime.toISOString(), undefined, r.createdAt);
+        if (r.firstAt) run(app.db, "insert into search_seen(ref,space_id,first_at) values(?,?,?)", `page:${spaceId}/${r.to}`, spaceId, r.firstAt);
+        // The page did not change, so what it cited was checked as long ago as before the move.
+        for (const c of r.was) run(app.db, "update page_cites set hash = ? where page_id = ? and source_id = ? and coalesce(entry_id, '') = ?", c.hash, `${spaceId}/${r.to}`, c.source_id, c.entry_id ?? "");
+        inheritAnchors(app, `page:${spaceId}/${r.to}`, r.anchors);
+      }
+      for (const r of read) pruneEmptyDirs(dirname(pageFile(app, spaceId, r.from)), root);
+      // A page's open questions (wiki/questions.ts) go with it.
+      for (const m of moves) run(app.db, "update wiki_questions set page = ? where space_id = ? and page = ?", m.to, spaceId, m.from);
+      // 3. Other pages that link to a moved page.
+      for (const id of linkers) {
+        const sp = id.slice(0, id.indexOf("/"));
+        const slug0 = id.slice(sp.length + 1);
+        const slug = sp === spaceId ? (map.get(slug0) ?? slug0) : slug0;
+        const file = pageFile(app, sp, slug);
+        if (!existsSync(file)) continue;
+        const { meta, body } = parsePage(readFileSync(file, "utf8"));
+        const next = rewriteLinks(body, sp, { space: spaceId, map });
+        if (next === body) continue;
+        files.before(file);
+        savePageEdit(app, sp, slug, meta, next);
+        linksFixed++;
+      }
+      // 4. Outline sections whose folder moved.
+      for (const f of sections) {
+        files.before(f.file);
+        writeFileSync(f.file, f.text);
+      }
+      if (sections.length) audit(app, opts.userId ?? opts.actor ?? "agent", "wiki.outline", spaceId, { sections: sections.map((f) => f.id), why: followed });
+    });
+  } catch (e) {
+    files.undo();
+    throw e;
   }
-  commitLibrary(app.libraryDir, opts.message ?? `${opts.actor ?? "agent"}: move ${moves.length} pages in ${spaceId}`);
-  return { moved: moves, linksFixed };
+  commitLibrary(app.libraryDir, [opts.message ?? `${opts.actor ?? "agent"}: move ${moves.length} pages in ${spaceId}`, followed].filter(Boolean).join("；"));
+  if (sections.length) app.emit({ type: "changed", entity: "space", id: spaceId });
+  return { moved: moves, linksFixed, sections: sections.map(({ id, name, from, to }) => ({ id, name, from, to })) };
 }
 
 /**
