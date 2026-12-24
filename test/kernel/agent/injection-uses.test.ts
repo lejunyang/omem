@@ -94,7 +94,7 @@ it("重答、影子运行和没有运行的不记，怎么写回答的说明也�
 it("案例和仓库约定从渲染出的文字里认出每一条", () => {
   createSpace(app, { id: "shop-web", name: "示例前端", kind: "repo" });
   run(app.db, `insert into repo_lessons(id,space_id,text,state,created_by,created_at,updated_at) values('l1','shop-web','先补测试','on','owner','2026-12-01','2026-12-01')`);
-  run(app.db, `insert into reply_samples(id,channel,chat_id,chat_kind,ask,last_ms,decision,draft,created_at) values('demo-case','lark','oc_demo','p2p','发票抬头怎么改',1,'sent','在订单页改。',?)`, new Date().toISOString());
+  run(app.db, `insert into reply_samples(id,user_id,channel,chat_id,chat_kind,ask,last_ms,decision,draft,created_at) values('demo-case','owner','lark','oc_demo','p2p','发票抬头怎么改',1,'sent','在订单页改。',?)`, new Date().toISOString());
   injected("repo.lessons", { ...base("review-run"), slot: "task", readable: ["shop-web"] });
   injected("cases.near", { ...base("answer-run"), slot: "task", userId: "owner", target: { chatId: "oc_demo", text: "发票抬头怎么改" } });
   expect(carriedBy(app, "review-run")).toEqual([{ injection: "repo.lessons", refs: { "lesson:l1": 0 } }]);
