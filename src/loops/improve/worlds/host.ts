@@ -24,6 +24,8 @@ export type WorldJob<N extends JobName = JobName> = {
   params: JobParams<N>;
   /** An empty or new directory. */
   out: string;
+  /** Where the copy goes once the job went through, for a next one that takes up from there: a new directory. Otherwise it is deleted. */
+  keep?: string;
   /** Settings for this replay; a section given here takes the place of the whole section in the frozen one. */
   config?: Settings;
   /** API keys the backends or the decision model need, by provider id: they go into the copy only. */
@@ -84,6 +86,8 @@ export async function runInWorld<N extends JobName>(job: WorldJob<N>): Promise<J
       : { status: "crashed", error: ended.why, ms: Date.now() - started };
     if (result.status !== "done") result.log = readFileSync(join(out, "log.txt"), "utf8").slice(-LOG_TAIL);
     writeFileSync(join(out, "result.json"), JSON.stringify(result, null, 2));
+    // The keys were for this process alone.
+    if (job.keep && result.status === "done") await cp(copy, resolve(job.keep), { recursive: true, errorOnExist: true, force: false, filter: path => path !== join(copy, "secrets") });
     return result;
   } finally {
     // Windows lets go of a killed process's files a moment later.
