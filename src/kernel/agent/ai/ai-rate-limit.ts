@@ -3,6 +3,8 @@ import type { Config } from "../../../core/config.ts";
 import { minuteLimits } from "./key-budget.ts";
 
 export const AI_MINUTE = 60_000;
+/** A provider refuses over a limit at once: this long without a refusal, the request was let in. */
+export const FIRST_TRY_MS = 10_000;
 const HOUR_SECONDS = 3600;
 type Provider = Config["ai"]["providers"][number];
 type Limits = { rpm?: number; tpm?: number };
@@ -45,6 +47,8 @@ export class AiRateLimitWaitExpired extends Error {
  */
 const BUCKET_KINDS = new Set<string>(["ark"]);
 
+const refusedLevel = (priority: number) => priority >= ANSWER_PRIORITY ? 1 : 0;
+
 class MinuteQueue {
   private usage: Usage[] = [];
   private tokens = 0;
@@ -54,6 +58,13 @@ class MinuteQueue {
   private blockedUntil = 0;
   /** The provider refused background work: background waits, answers may still try (ANSWER_PRIORITY and up). */
   private backgroundBlockedUntil = 0;
+  /**
+   * After a refusal one request goes first and the rest wait for how it went, so a minute that is still
+   * full is found out once and not by everyone waiting. `unproven`: which work was refused (1: answers
+   * too, 0: background only), until a request got through; `first`: the one trying.
+   */
+  private unproven: 0 | 1 | null = null;
+  private first?: { settle: Settle; timer: ReturnType<typeof setTimeout> };
   limits: Limits;
   /** Tokens are counted as a bucket (BUCKET_KINDS). */
   readonly bucket: boolean;
@@ -140,6 +151,11 @@ class MinuteQueue {
         this.timer = setTimeout(() => this.pump(), ready - now);
         return;
       }
+      const held = this.unproven !== null && refusedLevel(head.priority) <= this.unproven;
+      if (held && this.first) {
+        this.waitForFirst(now);
+        return;
+      }
       this.remove(head, now);
       if (head.deadline !== undefined && now >= head.deadline) {
         head.reject(new AiRateLimitWaitExpired());
@@ -149,7 +165,7 @@ class MinuteQueue {
       this.usage.push(sent);
       this.tokens += sent.tokens;
       this.level -= sent.tokens;
-      head.resolve((actual) => {
+      const settle: Settle = (actual) => {
         this.refill(Date.now());
         this.level += sent.tokens - actual;
         if (sent.at + AI_MINUTE <= Date.now()) {
@@ -161,8 +177,43 @@ class MinuteQueue {
         this.tokens += actual - sent.tokens;
         sent.tokens = actual;
         this.pump();
-      });
+      };
+      if (held) this.first = { settle, timer: setTimeout(() => this.gotThrough(settle), FIRST_TRY_MS) };
+      head.resolve(settle);
     }
+  }
+
+  private waitForFirst(now: number) {
+    let next = Infinity;
+    for (const req of [...this.pending]) {
+      req.queued = true;
+      if (req.deadline === undefined) continue;
+      if (req.deadline > now) next = Math.min(next, req.deadline);
+      else {
+        this.remove(req, now);
+        req.reject(new AiRateLimitWaitExpired());
+      }
+    }
+    if (next < Infinity) this.timer = setTimeout(() => this.pump(), next - now);
+  }
+
+  private endFirst(settle: Settle) {
+    if (this.first?.settle !== settle) return false;
+    clearTimeout(this.first.timer);
+    this.first = undefined;
+    return true;
+  }
+
+  /** The provider took this request: if the others were waiting on it, they go. */
+  gotThrough(settle: Settle) {
+    if (!this.endFirst(settle)) return;
+    this.unproven = null;
+    this.pump();
+  }
+
+  /** This request ended without the provider's word on the limit: the next one tries. */
+  gaveUp(settle: Settle) {
+    if (this.endFirst(settle)) this.pump();
   }
 
   private remove(req: Request, now: number) {
@@ -200,10 +251,16 @@ class MinuteQueue {
     });
   }
 
-  /** The provider refused a request of this priority: hold that work, and anything below it, until then. */
-  defer(until: number, priority = 0) {
+  /**
+   * The provider refused a request of this priority: hold that work, and anything below it, until then.
+   * `settle`: that request's own, given back here so that nothing slips out between the two.
+   */
+  defer(until: number, priority = 0, settle?: Settle) {
     if (priority >= ANSWER_PRIORITY) this.blockedUntil = Math.max(this.blockedUntil, until);
     else this.backgroundBlockedUntil = Math.max(this.backgroundBlockedUntil, until);
+    if (refusedLevel(priority) || this.unproven === null) this.unproven = refusedLevel(priority);
+    if (this.first) this.endFirst(this.first.settle);
+    settle?.(0);
     // It refused, so its bucket is empty whatever this one says (other traffic on the same account).
     this.refill(Date.now());
     this.level = Math.min(this.level, 0);

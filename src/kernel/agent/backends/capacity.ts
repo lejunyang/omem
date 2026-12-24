@@ -23,7 +23,8 @@ export { sourceOf } from "./model-restriction.ts";
  * same limits, so one person's runs never fill the slots of another's login.
  */
 
-type Slot = { key: string; runId: string | null; waiting: boolean };
+/** `trying`: the pauses that had run out when this one started, while its model has not answered yet (`firstTry`). */
+type Slot = { key: string; runId: string | null; waiting: boolean; trying?: string[] };
 type State = { slots: Set<Slot>; wake: Set<() => void> };
 const states = new WeakMap<App, State>();
 function state(app: App) {
@@ -189,11 +190,19 @@ export function backendUsedOf(app: App, p: AgentProfile) {
   return [...state(app).slots].filter((s) => s.key.startsWith(src) && !s.waiting).length;
 }
 
-export const hasRoom = (app: App, p: AgentProfile) => usedOf(app, p) < limitOf(app, p) && backendUsedOf(app, p) < (backendLimitOf(app, p) ?? Infinity);
+/**
+ * An account whose spent quota should be back: the first run to start on it goes alone, and the others
+ * start once its model answered (`pauseOver`) or it ended.
+ */
+const firstTry = (app: App, p: AgentProfile) => {
+  const trying = [...state(app).slots].flatMap(s => s.trying ?? []);
+  return trying.length > 0 && pauseKeys(app, p).some(k => trying.includes(k));
+};
+export const hasRoom = (app: App, p: AgentProfile) => !firstTry(app, p) && usedOf(app, p) < limitOf(app, p) && backendUsedOf(app, p) < (backendLimitOf(app, p) ?? Infinity);
 
-function take(app: App, p: AgentProfile, runId: string | null) {
+function take(app: App, p: AgentProfile, runId: string | null, trying?: string[]) {
   const s = state(app);
-  const slot: Slot = { key: slotKeyOf(p), runId, waiting: false };
+  const slot: Slot = { key: slotKeyOf(p), runId, waiting: false, trying };
   s.slots.add(slot);
   let done = false;
   return () => {
@@ -367,6 +376,7 @@ function clearSharedDown(app: App, p: AgentProfile) {
   strikes.get(app)?.delete(keyOf(p));
 }
 export function clearDown(app: App, p: AgentProfile, queueModel = p.model) {
+  modelAnswered(app, p);
   clearSharedDown(app, p);
   downs.get(app)?.queue.delete(queueDownKey({ ...p, model: queueModel }));
 }
@@ -427,12 +437,29 @@ export class ModelUnavailableError extends Error {
     this.name = "ModelUnavailableError";
   }
 }
+/** Where a pause of this profile is kept. The owner's account being spent says nothing about a user's own, nor the other way round. */
+const pauseKeys = (app: App, p: AgentProfile) => [sourceOf(p), keyOf(p), keyOf(queueProfileOf(app, p))].map(k => accountScope(p) + k);
+/** Pauses that ran out and that no answer has ended yet. A daily queue hold is omem's own rule, not a refusal to try again. */
+function endedPauses(app: App, keys: string[]) {
+  const st = quotaState(app), at = Date.now();
+  return keys.filter(k => st[k] && st[k].reason !== "queue" && Date.parse(st[k].until) <= at);
+}
+export const endedKeyPauses = (app: App, provider: string, model: string) => endedPauses(app, ["key:" + provider, modelKey("key:" + provider, model)]);
+/** The provider answered: these pauses are done with, and what waited behind the first one starts. */
+export function pauseOver(app: App, keys: string[]) {
+  const ended = endedPauses(app, keys);
+  if (!ended.length) return;
+  savePauses(app, Object.fromEntries(Object.entries(quotaState(app)).filter(([k]) => !ended.includes(k))));
+  const s = state(app);
+  for (const slot of s.slots) slot.trying = slot.trying?.filter(k => !ended.includes(k));
+  for (const w of [...s.wake]) w();
+}
+/** This backend's model answered (agent-send.ts, and every turn that ended well through clearDown). */
+export const modelAnswered = (app: App, p: AgentProfile) => pauseOver(app, pauseKeys(app, p));
 function outOfQuotaEntry(app: App, p: AgentProfile, at = new Date()) {
-  // The owner's account being spent says nothing about a user's own, nor the other way round.
-  const scope = accountScope(p);
   const st = quotaState(app);
-  for (const k of [sourceOf(p), keyOf(p), keyOf(queueProfileOf(app, p))]) {
-    const e = st[scope + k];
+  for (const k of pauseKeys(app, p)) {
+    const e = st[k];
     if (e && Date.parse(e.until) > at.getTime()) return e;
   }
   return null;
@@ -443,9 +470,14 @@ export function markOutOfQuota(app: App, p: AgentProfile, message: string, at = 
   saveQuotaPause(app, accountScope(p) + (perModel ? keyOf(p) : sourceOf(p)), message, at, until, reason);
   return until;
 }
+/** A pause that ran out stays on record until an answer ends it (`pauseOver`), or a week of nobody using that account. */
+const KEEP_ENDED_MS = 7 * 86_400_000;
 function saveQuotaPause(app: App, source: string, message: string, at: Date, until: Date, reason?: "queue" | KeyPauseReason) {
-  const st = Object.fromEntries(Object.entries(quotaState(app)).filter(([, e]) => Date.parse(e.until) > at.getTime()));
+  const st = Object.fromEntries(Object.entries(quotaState(app)).filter(([, e]) => Date.parse(e.until) > at.getTime() - (e.reason === "queue" ? 0 : KEEP_ENDED_MS)));
   st[source] = { markedAt: at.getTime(), until: until.toISOString(), message: message.slice(0, 300), ...(reason ? { reason } : {}) };
+  savePauses(app, st);
+}
+function savePauses(app: App, st: ReturnType<typeof quotaState>) {
   run(app.db, "insert into kv(key, value) values(?, ?) on conflict(key) do update set value = excluded.value", QUOTA_KEY, JSON.stringify(st));
 }
 /** Only lift the account hold. A concurrent refusal, a model limit or a queue hold still stands. */
@@ -468,7 +500,7 @@ export function clearOutOfQuota(app: App, source: string, answeredModel?: string
   else if (source.startsWith("key:") && !source.includes("|")) {
     for (const k of Object.keys(st)) if (k.startsWith(source + "|")) delete st[k];
   }
-  run(app.db, "insert into kv(key, value) values(?, ?) on conflict(key) do update set value = excluded.value", QUOTA_KEY, JSON.stringify(st));
+  savePauses(app, st);
   const counts = queueCounts(app);
   delete counts[source];
   saveQueueCounts(app, counts);
@@ -565,13 +597,15 @@ export async function acquire(app: App, options: AgentProfile[], opts: { runId: 
       if (opts.signal?.aborted) throw new Error("CANCELLED");
       const candidates = usable.filter(p => !queueUnavailableReason(app, queueProfileOf(app, p)));
       if (!candidates.length) throw new ModelUnavailableError(app, usable);
-      const free = candidates.find((p) => hasRoom(app, p));
-      if (free) return { index: options.indexOf(free), release: take(app, free, opts.runId) };
+      // One of them may have run out of quota while this run waited: the others first.
+      const open = candidates.filter(p => !outOfQuotaUntil(app, p));
+      const free = (open.length ? open : candidates).find((p) => hasRoom(app, p));
+      if (free) return { index: options.indexOf(free), release: take(app, free, opts.runId, endedPauses(app, pauseKeys(app, free))) };
       if (opts.noWait) throw new Error("模型没有空位，跳过本次运行");
       if (opts.waitUntil !== undefined && Date.now() >= opts.waitUntil) throw new Error("等待模型空位超时（排队）");
       if (!told) {
         s.slots.add(marker);
-        opts.onWait?.(`等模型空位：${usable.map((p) => `${label(p)} ${usedOf(app, p)}/${limitOf(app, p)}${backendLimitOf(app, p) !== undefined ? `（${p.id} 共 ${backendUsedOf(app, p)}/${backendLimitOf(app, p)}）` : ""}`).join("，")}`);
+        opts.onWait?.(usable.every(p => firstTry(app, p)) ? "额度应该已经恢复，先让一个任务试，通了再开始" : `等模型空位：${usable.map((p) => `${label(p)} ${usedOf(app, p)}/${limitOf(app, p)}${backendLimitOf(app, p) !== undefined ? `（${p.id} 共 ${backendUsedOf(app, p)}/${backendLimitOf(app, p)}）` : ""}`).join("，")}`);
         told = true;
       }
       await new Promise<void>((resolve) => {

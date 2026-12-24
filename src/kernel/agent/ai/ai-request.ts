@@ -6,7 +6,8 @@ import type { Config } from "../../../core/config.ts";
 import { json } from "../../../core/util.ts";
 import { inlineImages } from "../../base/media/image-tokens.ts";
 import { recordModelSend } from "./model-sends.ts";
-import { keyPaused, markKeyPaused } from "../backends/capacity.ts";
+import { endedKeyPauses, keyPaused, markKeyPaused } from "../backends/capacity.ts";
+import { goFirst } from "./key-resume.ts";
 import { SendBudgetHeld, startHttpSend } from "./lane-admission.ts";
 
 type Provider = Config["ai"]["providers"][number];
@@ -46,37 +47,46 @@ export async function requestWithAiLimit<T = never>(
   const wait = { ...rest, priority: aiPriority(options.priority), signal: options.signal ?? new AbortController().signal };
   for (let retry = 0; ; retry++) {
     const settle = await queue.acquire(tokens, wait);
-    wait.signal.throwIfAborted();
-    // Another model on the key may have spent its allowance while this one waited.
-    const paused = checkPause?.();
-    if (paused) {
-      settle(0);
-      return paused;
+    try {
+      wait.signal.throwIfAborted();
+      // Another model on the key may have spent its allowance while this one waited.
+      const paused = checkPause?.();
+      if (paused) {
+        settle(0);
+        return paused;
+      }
+      const response = await send();
+      if (response.ok) {
+        queue.gotThrough(settle);
+        return { response, settle };
+      }
+      const errorText = await response.text().catch(() => "");
+      wait.signal.throwIfAborted();
+      const error = classifyError(provider.kind, response.status, errorText);
+      if (!isMinuteRateLimit(error)) {
+        queue.gotThrough(settle);
+        return { response, errorText };
+      }
+      const tpm = queue.limits.tpm;
+      // An estimate includes reserved output. Give a background call one empty-minute
+      // retry for shared traffic, but never spend the full wait on an impossible request.
+      // A provider that counts a bucket takes a request of any size once its bucket has refilled.
+      const oversized = tpm && tokens > tpm && !queue.bucket && isTokenMinuteLimit(error) ? { tokens, tpm } : undefined;
+      const pause = queue.bucket ? BUCKET_WAITS[Math.min(retry, BUCKET_WAITS.length - 1)] : AI_MINUTE;
+      // Another wait would pass the caller's deadline, or the retries (and the time allowed for more) are used up.
+      const late = wait.deadline !== undefined && Date.now() + pause >= wait.deadline;
+      if (late || (oversized && (!retryUntil || retry > 0)) || (retry >= MINUTE_RETRIES && !(retryUntil && Date.now() + pause < retryUntil))) {
+        settle(0);
+        return { response, errorText, minuteRetriesExhausted: true, oversized };
+      }
+      // The provider may be counting traffic from other processes or keys on the same account.
+      // Stop this model's queue for a while, then put the retry at its tail.
+      // Background work refused: it waits, an answer behind it still gets its own try.
+      queue.defer(Date.now() + pause, wait.priority, settle);
+      onRetry?.(errorText, pause);
+    } finally {
+      queue.gaveUp(settle);
     }
-    const response = await send();
-    if (response.ok) return { response, settle };
-    const errorText = await response.text().catch(() => "");
-    wait.signal.throwIfAborted();
-    const error = classifyError(provider.kind, response.status, errorText);
-    if (!isMinuteRateLimit(error)) return { response, errorText };
-    const tpm = queue.limits.tpm;
-    // An estimate includes reserved output. Give a background call one empty-minute
-    // retry for shared traffic, but never spend the full wait on an impossible request.
-    // A provider that counts a bucket takes a request of any size once its bucket has refilled.
-    const oversized = tpm && tokens > tpm && !queue.bucket && isTokenMinuteLimit(error) ? { tokens, tpm } : undefined;
-    const pause = queue.bucket ? BUCKET_WAITS[Math.min(retry, BUCKET_WAITS.length - 1)] : AI_MINUTE;
-    // Another wait would pass the caller's deadline, or the retries (and the time allowed for more) are used up.
-    const late = wait.deadline !== undefined && Date.now() + pause >= wait.deadline;
-    if (late || (oversized && (!retryUntil || retry > 0)) || (retry >= MINUTE_RETRIES && !(retryUntil && Date.now() + pause < retryUntil))) {
-      settle(0);
-      return { response, errorText, minuteRetriesExhausted: true, oversized };
-    }
-    // The provider may be counting traffic from other processes or keys on the same account.
-    // Stop this model's queue for a while, then put the retry at its tail.
-    // Background work refused: it waits, an answer behind it still gets its own try.
-    settle(0);
-    queue.defer(Date.now() + pause, wait.priority);
-    onRetry?.(errorText, pause);
   }
 }
 
@@ -154,7 +164,9 @@ export async function requestModelText(
   const { site, task, trial, ...wait } = options;
   const target = { site, task, provider: typeof provider === "string" ? provider : provider.id, model };
   let at: number | undefined;
+  let first: Awaited<ReturnType<typeof goFirst>>;
   const attempt = () => {
+    first?.sent();
     // fetch rejects an already aborted request without sending it.
     if (!wait.signal?.aborted) return startHttpSend(app, target, start => { at = start; return send(); });
     return send();
@@ -169,6 +181,7 @@ export async function requestModelText(
   let outcome: "ok" | "refused" | "failed" = "failed";
   const usage = new TokenUsage();
   try {
+    if (!trial && endedKeyPauses(app, target.provider, model).length) first = await goFirst(app, target.provider, model, wait);
     const result = await requestWithAiLimit(app, provider, model, estimate, wait, attempt, retry, trial ? undefined : () => {
       const paused = keyPaused(app, target.provider, model);
       return paused && { paused };
@@ -190,9 +203,13 @@ export async function requestModelText(
     if (response.ok) {
       if (settle) usage.apply(settle);
       outcome = "ok";
+      first?.done(true);
     } else {
       const kind = classifyError(typeof provider === "string" ? provider : provider.kind, response.status, text).kind;
-      if (site === "oneoff" && (kind === "daily" || kind === "quota" || kind === "auth")) markKeyPaused(app, target.provider, model, kind);
+      if (kind === "daily" || kind === "quota" || kind === "auth") {
+        // A decision marks its own (decision.ts pauseAfter), but those waiting on this one look right after it.
+        if (site === "oneoff" || first) markKeyPaused(app, target.provider, model, kind);
+      } else if (response.status < 500) first?.done(true);
       if (kind === "rate" || kind === "daily" || kind === "quota") outcome = "refused";
     }
     return { response, text, payload, parseError, minuteRetriesExhausted };
@@ -202,6 +219,7 @@ export async function requestModelText(
     const response = new Response(e.message, { status: 429 });
     return { response, text: e.message, payload: undefined, parseError: undefined, minuteRetriesExhausted: undefined };
   } finally {
+    first?.done(false);
     if (at !== undefined) recordModelSend(app, { ...target, at }, outcome, usage.measured());
   }
 }
