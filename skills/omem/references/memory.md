@@ -1,6 +1,6 @@
 # 记忆（memory）
 
-`remember` 可给 `asks`；`supersede` 不给时沿用旧版，给了则替换，`[]` 清空。每条 4–80 字，最多 5 条，自动去重修剪。只补问法用 `add_asks(target="mem:<id>", asks)`，不创建新版本；工具说明见 [wiki.md](wiki.md)。记忆复核角色交完 `review_memories` 后，也可给保留、改写或拆出的真实记忆补问法（改写、拆分用返回的新 id）；`sw` 提案不补。
+`remember` 可给 `asks`；`supersede` 不给时沿用旧版，给了则替换，`[]` 清空。每条 4–80 字，最多 5 条，自动去重修剪。只补问法用 `add_asks(target="mem:<id>", asks)`，不创建新版本；工具说明见 [wiki.md](wiki.md)。记忆复核角色用 `review_memories` 逐条交结论：keep / rewrite / split / retract，读了来源仍判断不了的交 `unsure`、原样留着。可以分几次交，这次没交的下一批先看。交完后，也可给保留、改写或拆出的真实记忆补问法（改写、拆分用返回的新 id）；`sw` 提案不补。
 
 ## 查
 

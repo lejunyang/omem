@@ -1,4 +1,5 @@
 import { awaitsRewrite } from "../shared/erased.ts";
+import { RETRY_AFTER } from "../shared/batch-results.ts";
 import type { App } from "../../core/app.ts";
 import { all, one, run } from "../../core/db.ts";
 import { json, newId, now } from "../../core/util.ts";
@@ -165,20 +166,27 @@ export function formatProblems(problems: MemoryProblem[]) {
 
 export type ReviewVerdict = "keep" | "rewrite" | "retract" | "unclear";
 
-/** Agent-written memories nobody has reviewed yet, oldest first. */
-export function unreviewedMemories(app: App, spaceId?: string, limit = 30): Memory[] {
-  const rows = all<{ id: string }>(
-    app.db,
-    `select id from memories where status = 'active' and created_by = 'agent' and reviewed_at is null and not ${awaitsRewrite("memory", "memories.id")} ${spaceId ? "and space_id = ?" : ""} order by created_at limit ?`,
-    ...(spaceId ? [spaceId, limit] : [limit]),
-  );
-  return rows.map((r) => getMemory(app, r.id));
-}
+type Awaiting = { id: string; space_id: string; created_at: string; misses: number };
 
-/** Spaces that have memories waiting for review. */
-export function spacesWithUnreviewed(app: App) {
-  return all<{ space_id: string; n: number }>(app.db, `select space_id, count(*) n from memories where status = 'active' and created_by = 'agent' and reviewed_at is null and not ${awaitsRewrite("memory", "memories.id")} group by space_id order by n desc`);
-}
+/** Every agent-written memory still waiting for a verdict, oldest first; `misses`: how many batches in a row left it out. */
+export const awaitingReview = (app: App) =>
+  all<Awaiting & { user_id: string | null; content: string }>(app.db, `select memories.id, memories.space_id, memories.user_id, memories.content, memories.created_at, coalesce(b.misses, 0) misses
+    from memories left join batch_results b on b.task = 'memory-review' and b.target = memories.id
+    where memories.status = 'active' and memories.created_by = 'agent' and memories.reviewed_at is null and not ${awaitsRewrite("memory", "memories.id")} order by memories.created_at, memories.id`);
+
+/** What comparison runs would have written, still waiting for a verdict. */
+export const proposalsAwaitingReview = (app: App) =>
+  all<Awaiting & { args: string }>(app.db, `select w.id, w.space_id, w.args, w.at created_at, coalesce(b.misses, 0) misses
+    from shadow_writes w left join batch_results b on b.task = 'memory-review' and b.target = w.id
+    where w.verdict is null and w.tool in ('remember','supersede') and w.space_id is not null order by w.at, w.id`);
+
+/** Left out of the last batch first, the rest as they come; those two batches in a row left out get a run of their own. */
+export const forNextBatch = <T extends Awaiting>(waiting: T[], spaceId?: string) =>
+  waiting.filter((w) => (!spaceId || w.space_id === spaceId) && w.misses < RETRY_AFTER).sort((a, b) => b.misses - a.misses);
+
+/** Agent-written memories nobody has reviewed yet, those the next batch takes first. */
+export const unreviewedMemories = (app: App, spaceId?: string, limit = 30): Memory[] =>
+  forNextBatch(awaitingReview(app), spaceId).slice(0, limit).map((r) => getMemory(app, r.id));
 
 export function markReviewed(app: App, id: string, verdict: ReviewVerdict, note: string, reviewer: Provenance) {
   run(

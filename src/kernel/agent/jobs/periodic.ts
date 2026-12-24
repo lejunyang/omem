@@ -1,4 +1,4 @@
-import { can, requirePerm } from "../../identity/permissions.ts";
+import { requirePerm } from "../../identity/permissions.ts";
 import { logCleanupError, pruneSandboxTmp } from "../sandbox/sandbox-tmp.ts";
 import { labelDecisions } from "../../asks/decision-log.ts";
 import { labelOutcomes, outcomeLine, outcomeStats } from "../../asks/notify-outcome.ts";
@@ -504,63 +504,4 @@ async function finishDream(ctx: RunContext, task: string, consolidate: ReturnTyp
   const drafts = markDreamFolders(app, consolidate, ctx.run.id);
   // The report is its last message; the narration before it was progress.
   return { summary: [replyOf(r).trim(), drafts.length ? `经验目录提炼的技能（已经生效）：\n${drafts.map((s) => `- ${s.skill}（${s.profile} · ${s.folder}）`).join("\n")}` : ""].filter(Boolean).join("\n\n") };
-}
-
-// -------------------------------------------------------------------- brief
-
-export async function brief(ctx: RunContext, readsSince: (app: App, since: string) => string) {
-  const app = ctx.app;
-  const { userId, spaceId } = requireHostJob(app, ctx.run);
-  const until = now();
-  const since = one<{ value: string }>(app.db, "select value from kv where key = 'brief_at'")?.value ?? new Date(Date.now() - 86400_000).toISOString();
-  const items = listItems(app, { status: "active", userId });
-  const fresh = all<{ id: string; space_id: string; uri: string; title: string; kind: string }>(
-    app.db,
-    // Pages the nightly reading brought from mapped knowledge bases are backlog, not changes: one line below says how many.
-    `select id, space_id, uri, title, kind from sources where updated_at > ? and deleted_at is null and kind not in ('code', 'conversation') and space_id in (select id from spaces where kind <> 'personal' or owner_id = ?)
-       and not (captured_at > ? and coalesce(json_extract(meta, '$.wikiSpaceId'), '') in (select id from wiki_spaces where status = 'mapped' and discovered_at is not null))
-       order by updated_at desc limit 60`,
-    since, userId,
-    since,
-  );
-  const runs = all<{ id: string; kind: string; title: string; status: string }>(app.db, "select id, kind, title, status from runs where finished_at > ? and coalesce(beneficiary_id,user_id,?)=? and kind in ('code','wiki-plan','wiki-write','ingest') order by finished_at desc limit 30", since, userId, userId);
-  const exploration = (await Promise.all(extensions("briefSections").map((section) => section(app, since, until)))).filter(Boolean).join("\n\n");
-  // What the owner is working on these weeks (work-state.ts): the brief prepares the next step of each line where it can.
-  const { workStateBrief } = await import("../../../context/work/work-state.ts");
-  const lines = workStateBrief(app, 4000);
-  // With 今天 on, the brief is that card's first paragraph (items/today.ts attachBrief), not a notification of its own.
-  const { todayOn } = await import("../../../context/items/today-time.ts");
-  const merged = todayOn(app);
-  const task = [
-    merged
-      ? "这次并进“今天”：写好的简报是早上“今天”那张卡的开头一段，宿主放进去。不要调用 notify；最后一条消息只写简报正文，按角色说明里“并进今天”的写法。"
-      : "这次单独发：按角色说明的结构写，最后调用 notify。",
-    `时间范围：${since} 至今`,
-    exploration,
-    lines ? `本人近况（他这段时间在推进的线；按角色说明先替他备好今天用得上的）：\n${lines}` : "",
-    `进行中的事项（${items.length}）：\n${items.map((i) => `- ${i.id} [${i.kind}/${i.status}] ${i.title}${i.dueAt ? " 截止 " + i.dueAt : ""}${i.remindAt ? " 提醒 " + i.remindAt : ""}${i.waitingOn ? " 等待 " + i.waitingOn : ""}（更新于 ${localStamp(i.updatedAt, app.config.timezone)}）`).join("\n") || "（无）"}`,
-    `期间新增或更新的材料（${fresh.length}）：\n${fresh.map((s) => `- ${s.id} ${s.space_id}:${s.uri}「${s.title}」(${s.kind})`).join("\n") || "（无）"}`,
-    `期间完成的后台运行：\n${runs.map((r) => `- ${r.id} [${r.kind}/${r.status}] ${r.title}`).join("\n") || "（无）"}`,
-    (() => {
-      const kb = readsSince(app, since);
-      return kb ? `飞书知识库：上次简报以来${kb}，已交给整理。简报里用一句话提到。` : "";
-    })(),
-    (() => {
-      const s = extensions("studySummary")[0]?.(app, userId);
-      return s?.due ? `学习：${s.due} 张卡片到期待复习（共 ${s.total} 张，今天已复习 ${s.reviewedToday} 张），简报里提一句并给出“学习”页入口。` : "";
-    })(),
-    itemLessons(app, "brief"),
-  ]
-    .filter(Boolean)
-    .join("\n\n");
-  const spaces = personalContextSpaces(app, userId);
-  const r = await agent(ctx, "brief", spaceId, task, spaces, spaces, merged ? ["notify"] : undefined);
-  run(app.db, "insert into kv(key,value) values('brief_at', ?) on conflict(key) do update set value = excluded.value", until);
-  if (!merged) return { summary: r.text.trim() };
-  const text = replyOf(r).trim();
-  const { attachBrief, todayTitle } = await import("../../../context/items/today.ts");
-  const where = await attachBrief(app, text);
-  // The morning's card was answered before the brief was done: it goes out as it did before 今天.
-  if (where === "late" && text) notify(app, { userId, title: `简报 · ${todayTitle(app).replace(/^今天 · /, "")}`, body: truncate(text, 1500), runId: ctx.run.id, agentInitiated: true });
-  return { summary: text, today: where };
 }

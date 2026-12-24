@@ -13,6 +13,7 @@
     "audit_events",
     "auth_sessions",
     "auth_states",
+    "batch_results",
     "board_peer_polls",
     "browser_watches",
     "capture_blocks",

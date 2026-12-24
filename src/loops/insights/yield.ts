@@ -1,8 +1,10 @@
 import { all, iterate } from "../../core/db.ts";
 import { personalSpaceId } from "../../core/users.ts";
-import { now } from "../../core/util.ts";
+import { now, truncate } from "../../core/util.ts";
 import { teamLineResults } from "../../context/items/members/team-line-results.ts";
-import { effectiveLevel } from "../../context/sources/intake/attention.ts";
+import { awaitingReview } from "../../context/memory/quality.ts";
+import type { BatchResult, SkipReason } from "../../context/shared/batch-results.ts";
+import { effectiveLevel, notesAwaitingReview } from "../../context/sources/intake/attention.ts";
 import { readingPace } from "../../context/sources/intake/reading.ts";
 import type { ReadingStoreChange } from "../../context/sources/intake/reading-store.ts";
 import { getSource } from "../../context/sources/store.ts";
@@ -345,6 +347,42 @@ function results(c: Ctx, runs: Map<string, RunRow>) {
   return { counts, writes, reads, materials, tiers, follows, accounts, materialAgent, materialIngest, watchItems };
 }
 
+// 复核和存量整理按条记结果（context/shared/batch-results.ts），一条只算最近一次。等着的是现在的数，不随日期变。
+const BATCHES = { "note-review": "材料标注复核", "memory-review": "记忆复核", digest: "整理存量材料" };
+const REVIEWED = { fine: "没问题", changed: "改了", withdrawn: "撤了", unsure: "拿不准" }, DIGESTED = { wrote: "记下了", nothing: "没什么可记" };
+const SKIPPED: Record<SkipReason, string> = { same: "内容和上次看过时一样", gone: "已经被取代或删掉", owner: "本人写的或改过的" };
+function itemResults(c: Ctx, s: Section) {
+  const kinds = new Map(visibleRuns(c, c.runs.filter(r => r.kind in BATCHES)).map(r => [r.id, r.kind as keyof typeof BATCHES]));
+  const rows = kinds.size ? all<{ target: string; result: BatchResult | ""; skipped: SkipReason | ""; run_id: string; at: string }>(c.app.db,
+    `select b.target, b.result, b.skipped, b.run_id, b.at from runs r cross join batch_results b
+     where r.created_at >= ? and r.created_at < ? and b.run_id = r.id order by b.at desc, b.target`, c.f.start, c.f.end).filter(b => kinds.has(b.run_id)) : [];
+  const access = capabilityAccess(c.app, c.viewer);
+  const waiting: Partial<Record<keyof typeof BATCHES, RecordRef[]>> = runFiltered(c.f) ? {} : (() => {
+    const notes = notesAwaitingReview(c.app), materials = visibleMaterials(c, notes.map(n => n.source_id));
+    return {
+      "note-review": notes.flatMap(n => { const m = materials.get(n.source_id); return m ? [{ id: n.id, at: n.created_at, label: m.title, link: `#/sources/${encodeURIComponent(m.id)}` }] : []; }),
+      "memory-review": awaitingReview(c.app).filter(m => (!c.f.space || m.space_id === c.f.space) && access.source("memories.view", m.space_id) && (c.owner || !m.user_id || m.user_id === c.viewer))
+        .map(m => ({ id: m.id, at: m.created_at, label: truncate(m.content, 60), link: "#/memory" })),
+    };
+  })();
+  for (const [kind, row] of Object.entries(BATCHES) as [keyof typeof BATCHES, string][]) {
+    const mine = rows.filter(b => kinds.get(b.run_id) === kind), left = waiting[kind];
+    if (!mine.length && !left?.length) continue;
+    const cell = (key: string, col: string, of: typeof mine, note?: string) =>
+      s.metrics.push(metric(c, `yield:items:${kind}:${key}`, `${row} · ${col}`, of.length, of.map(b => ({ id: b.target, at: b.at, label: `${row} ${b.target}`, link: `#/runs/${b.run_id}`, ...(b.skipped ? { value: SKIPPED[b.skipped] } : {}) })),
+        "条", note, { table: "复核和整理的每一条", row, col }));
+    if (left) s.metrics.push(metric(c, `yield:items:${kind}:waiting`, `${row} · 等着`, left.length, left, "条", undefined, { table: "复核和整理的每一条", row, col: "等着" }));
+    const looked = mine.filter(b => !b.skipped), names: Record<string, string> = kind === "digest" ? DIGESTED : REVIEWED;
+    cell("looked", "看了", looked.filter(b => b.result in names));
+    for (const [result, col] of Object.entries(names)) cell(result, col, looked.filter(b => b.result === result));
+    cell("missed", "这次没轮到", looked.filter(b => b.result === "missed"));
+    cell("gave-up", "没看成", looked.filter(b => b.result === "gave-up"));
+    if (kind === "digest") continue;
+    const skipped = mine.filter(b => b.skipped);
+    cell("skipped", "筛掉", skipped, skipped.length ? `${row}里${Object.entries(SKIPPED).map(([why, words]) => `${words} ${skipped.filter(b => b.skipped === why).length} 条`).join("，")}。` : undefined);
+  }
+}
+
 export function yieldSection(c: Ctx): Section {
   const s = section("yield");
   s.verdicts7d = verdicts7d(c);
@@ -375,6 +413,7 @@ export function yieldSection(c: Ctx): Section {
   }
   if (stored.length) s.metrics.push(metric(c, "yield:tier:store:sources", "只入库 · 材料", stored.length, stored, "份",
     "所选日期内最后更新、当前只入库的追加材料。", { table: "按精读档位", row: "只入库", col: "材料" }));
+  itemResults(c, s);
   const pace = currentPace(c);
   if (pace && hasYield(c)) {
     s.metrics.push(metric(c, "yield:pace:demoted", "当前自动降档的会话", pace.demoted.length, pace.demoted, "个"),

@@ -1,6 +1,6 @@
 ---
 description: 精读一批已入库的材料，提炼成知识页、案例页、材料标注和必要的记忆
-tools: [read_source, source_outline, search, scan, list_sources, list_pages, read_page, write_page, nominate_distill, settle_wiki_question, recall, remember, supersede, list_memory_folders, annotate_source, set_source_attention, list_items, read_item, read_skill, stay_quiet]
+tools: [read_source, source_outline, search, scan, list_sources, list_pages, read_page, write_page, nominate_distill, settle_wiki_question, recall, remember, supersede, list_memory_folders, annotate_source, set_source_attention, digest_results, list_items, read_item, read_skill, stay_quiet]
 skills: [wiki-writing]
 writes: false
 modes: [read-only, default, plan]
