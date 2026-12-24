@@ -166,6 +166,27 @@ describe.skipIf(sqliteOnly("冻结只从 SQLite 的数据目录来"))("冻结库
     expect(holding(only, "住宿每晚上限五百元").length).toBeGreaterThan(0);
   }, 60_000);
 
+  it("运行在哪都会被告知的一起带上：本人的偏好、角色学到的经验、技能的分组和停用；别人的偏好和普通记忆不带", async () => {
+    const add = (spaceId: string, kind: "preference" | "experience" | "fact", content: string, more: { agent?: string; userId?: string } = {}) => remember(app, { spaceId, kind, content, ...more }).id;
+    const style = add("personal", "preference", "写文档时先给做法"), learnt = add("proj", "experience", "写流程页要先核对谁来批", { agent: "wiki-writer" });
+    const others = [add("proj", "experience", "项目 A 的报销单周五之前交"), add("personal", "fact", "本人在写差旅制度")];
+    const groups = JSON.stringify({ groups: { 旧的: { enabled: false } }, skills: { 做法: { group: "旧的" } } });
+    writeFileSync(join(app.libraryDir, "skill-groups.json"), groups);
+    const ids = (id: string) => readRows<{ id: string }>(evals, id, "memories").map((r) => r.id).sort();
+    // 项目 B 和个人空间、项目 A 都没有关联；切一块时也带。
+    const w = await freezeWorld({ home: app.home }, evals, { ...scope, spaces: ["other"] }), part = await freezeWorld({ home: app.home }, evals, { ...scope, sources: [flow] });
+    expect(ids(w.id)).toEqual([style, learnt].sort());
+    expect(ids(part.id)).toEqual(expect.arrayContaining([style, learnt]));
+    expect(w.spaces.find((s) => s.id === "personal")?.why).toBe("cited");
+    expect(readRows(evals, w.id, "sources").some((r) => r.id === own)).toBe(false);
+    const home = fresh();
+    await restoreWorld(evals, w.id, home);
+    expect(readFileSync(join(home, "library", "skill-groups.json"), "utf8")).toBe(groups);
+    for (const id of [w.id, part.id]) dropWorld(evals, id);
+    rmSync(join(app.libraryDir, "skill-groups.json"));
+    run(app.db, "delete from memories where id in (select value from json_each(?))", JSON.stringify([style, learnt, ...others]));
+  }, 120_000);
+
   it("切一块：只要这份材料和它引到的，靠不上它们的页面、记忆和提名不带", async () => {
     const root = doc("proj", "index", "目录", `先看 src:${flow}，再看别的。`);
     const w = await freezeWorld({ home: app.home }, evals, { ...scope, sources: [root] });

@@ -41,7 +41,7 @@ export function worldCommands(evals: Command, { home }: CliRuntime) {
     const { readManifest, worldSize } = await import("../../loops/improve/worlds/store.ts");
     const w = readManifest(dir(o), id);
     if (o.json) return void console.log(JSON.stringify(w, null, 1));
-    const size = worldSize(dir(o), id), why = { asked: "目标", related: "相关", cited: "只有被引到的材料" };
+    const size = worldSize(dir(o), id), why = { asked: "目标", related: "相关", cited: "只有被引到的材料和随角色带上的经验" };
     console.log(`${line(w)}\n按 ${w.user} 能看到的 · 来源的库 ${w.schema} · omem ${w.omem}${w.commit ? `（${w.commit.slice(0, 9)}）` : ""} · 压缩后 ${mb(size.rows + size.texts)}`);
     for (const s of w.spaces) console.log(`  ${s.id} ${s.name}（${why[s.why]}）`);
     for (const [name, t] of Object.entries(w.tables)) if (t.rows) console.log(`  ${name}：${t.rows} 行，${t.chars} 字`);
