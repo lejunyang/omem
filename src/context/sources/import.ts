@@ -10,7 +10,7 @@ import { headCommit, listRepoFiles } from "../../core/git.ts";
 import { getSpace, updateSpace } from "../../core/spaces.ts";
 import { toolCommand } from "../../core/tools.ts";
 import { execFileAsync } from "../../kernel/runs/spawner.ts";
-import { HttpError, newId, sha256 } from "../../core/util.ts";
+import { HttpError, newId, now, sha256 } from "../../core/util.ts";
 import { hasStoredFile, markStoredFileAdded } from "../../kernel/db/stored-files.ts";
 import { spaceJobUser } from "../../kernel/identity/space-jobs.ts";
 import { can } from "../../kernel/identity/permissions.ts";
@@ -391,6 +391,6 @@ export async function importUrl(app: App, spaceId: string, url: string, opts: { 
 }
 
 export function recordImport(app: App, spaceId: string, label: string, report: ImportReport) {
-  run(app.db, "update spaces set updated_at = datetime('now') where id = ?", spaceId);
+  run(app.db, "update spaces set updated_at = ? where id = ?", now(), spaceId);
   return { label, ...report };
 }
