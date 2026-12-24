@@ -6,7 +6,7 @@ import { getSpace } from "../../core/spaces.ts";
 import { getThread } from "../../kernel/agent/session/threads.ts";
 import { all, one, run } from "../../core/db.ts";
 import { deleteSchedule, upsertSchedule } from "../../kernel/runs/scheduler.ts";
-import { HttpError, json, newId, now } from "../../core/util.ts";
+import { HttpError, json, newId, now, stableJson } from "../../core/util.ts";
 import { readAgentSpec, requireGuestSpec } from "../../kernel/agent/prompt/specs.ts";
 import { validateExecution } from "../../kernel/agent/execution.ts";
 import { requireTemplate } from "../../kernel/agent/answer/files.ts";
@@ -181,7 +181,9 @@ export function getRule(app: App, id: string): Rule {
 }
 
 export type RuleSaveInput = RuleInput & { id?: string; temporary?: Temporary };
-type SaveOptions = { reconfirm?: boolean; ownerAsked?: boolean; origin?: Rule["origin"]; allowed?: Set<string> | null };
+type SaveOptions = { reconfirm?: boolean; ownerAsked?: boolean; origin?: Rule["origin"]; allowed?: Set<string> | null;
+  /** Whether the owner named this AI in the turn that saves the rule (kernel/tools/named-ai.ts). */
+  namedAi?: (ai: { profile: string; model?: string }) => boolean };
 
 export function saveRule(app: App, input: RuleSaveInput, by: "user" | "agent" = "user", actor?: string, opts: SaveOptions = {}): Rule {
   return persistRule(app, input, by, actor, opts).rule;
@@ -195,10 +197,12 @@ export function persistRule(app: App, input: RuleSaveInput, by: "user" | "agent"
     throw new HttpError(409, "这是持续跟进的规则：在规则页改它，或用 save_situation");
   const r = ruleInputSchema.parse(input);
   if (opts.allowed && !ruleVisible(r, opts.allowed)) throw new HttpError(403, "不能访问这条规则涉及的空间");
-  if (r.actions.some((a) => a.type === "script") && (by !== "user" || actor !== OWNER || input.temporary))
+  // Saved by the owner on the rules page.
+  const own = by === "user" && actor === OWNER && !input.temporary;
+  if (!own && r.actions.some((a) => a.type === "script"))
     throw new HttpError(403, "带脚本的规则只能由本人在规则页保存：脚本在这台机器上执行");
   // 完全访问 is the owner's decision on the rules page; an agent saving the rule keeps what was there.
-  if (by !== "user" || actor !== OWNER || input.temporary) {
+  if (!own) {
     const before = input.id ? one<{ actions: string }>(app.db, "select actions from rules where id = ?", input.id) : undefined;
     const had = (before ? JSON.parse(before.actions) as RuleAction[] : []).filter((a) => a.type === "agent" && a.fullAccess).map((a) => (a as { spec: string }).spec);
     for (const a of r.actions) {
@@ -222,6 +226,10 @@ export function persistRule(app: App, input: RuleSaveInput, by: "user" | "agent"
     const targets = (before ? JSON.parse(before.actions) as RuleAction[] : []).flatMap((a) => (a.type === "forward" ? [target(a)] : []));
     for (const a of r.actions) if (a.type === "forward" && !targets.includes(target(a)) && !(opts.ownerAsked && !input.temporary)) throw new HttpError(403, "转发的目标要本人亲自指定（规则页，或本人在对话里要求的这一轮）：可能要以本人身份拉机器人进群或建群");
   }
+  // An AI the owner picked themself goes past the AI rules; one an agent wrote in does not, whatever it claims.
+  const picked = existing?.actions.flatMap((a) => (a.type === "agent" && a.ai && a.aiNamed ? [stableJson([a.spec, a.ai])] : [])) ?? [];
+  for (const a of r.actions) if (a.type === "agent")
+    a.aiNamed = !!a.ai && (own || picked.includes(stableJson([a.spec, a.ai])) || !input.temporary && !!opts.namedAi?.(a.ai)) || undefined;
   if (r.actions.some((a) => a.type === "forward") && r.trigger.event !== "message") throw new HttpError(400, "转发只用于“新消息”触发：要有一条消息可转发");
   for (const a of r.actions) if (a.type === "forward" && a.to.kind !== "origin" && !a.to.chatId) throw new HttpError(400, "转发要选一个目标会话");
   checkWaitRule(r);
@@ -240,7 +248,7 @@ export function persistRule(app: App, input: RuleSaveInput, by: "user" | "agent"
     if (a.type === "agent" || a.type === "watch") {
       if (a.type === "agent" && a.space) getSpace(app, a.space);
       // The backend must exist and offer the model and effort (checked against its last detection).
-      if (a.type === "agent" && a.ai) validateExecution(app, { ...a.ai, source: "user", reason: `规则「${r.name}」指定` }, actor ?? hostAccount(app).userId, false, policyScope(app, "agent", undefined, a.spec === "assistant" ? undefined : readAgentSpec(app, a.spec)));
+      if (a.type === "agent" && a.ai) validateExecution(app, { ...a.ai, source: "user", reason: `规则「${r.name}」指定` }, actor ?? hostAccount(app).userId, false, policyScope(app, "agent", undefined, a.spec === "assistant" ? undefined : readAgentSpec(app, a.spec)), !!a.aiNamed);
       if (a.type === "agent" && a.runAs) {
         if (a.runAs.includes(OWNER)) throw new HttpError(400, "以谁的身份运行只列成员：本人的身份不用列");
         for (const u of a.runAs) if (!findUser(app, u)) throw new HttpError(400, `没有这个成员：${u}`);

@@ -125,6 +125,11 @@ export type AgentRequest = {
    * omem under an agent host and be taken back by the re-run (agents/hosted.ts). Set by the runner.
    */
   hostSlot?: string;
+  /**
+   * Asked when the session is full for good (acp/compaction.ts): true hands the rest back to the caller, which
+   * has an AI without a token cap for it (run/handover.ts); otherwise a new session of this one goes on.
+   */
+  leaveFull?: () => boolean;
   doubaoTurn?: { sessionId: string; queryId: string; replyId?: string; deadline?: number };
   onDoubaoTurn?: (turn: NonNullable<AgentRequest["doubaoTurn"]>) => void;
 };
