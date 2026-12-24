@@ -1013,7 +1013,7 @@
       "files": {
         "src/adapters/channels/lark/messages/lark-messages.ts": 1,
         "src/context/metrics/agent-collection.ts": 1,
-        "src/context/metrics/metrics.ts": 1,
+        "src/context/metrics/collect.ts": 1,
         "src/kernel/agent/session/inbox.ts": 1,
         "src/kernel/asks/asks.ts": 1,
         "src/loops/flows/reconcile.ts": 1,

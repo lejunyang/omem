@@ -31,7 +31,7 @@ const chart = z.object({
     .default("bar")
     .describe("bar 柱状（对比）；line 折线（趋势）；area 面积（趋势里看量）；hbar 横向条形（排行、标签长）；pie 饼图（构成，最多 8 块）"),
   labels: z.array(z.string().max(40)).min(1).max(60).describe("横轴标签（饼图是各块的名字；hbar 是每一行的名字，按要展示的顺序）"),
-  series: z.array(z.object({ name: z.string().max(40), values: z.array(z.number()) })).min(1).max(4).describe("饼图只用第一组"),
+  series: z.array(z.object({ name: z.string().max(40), values: z.array(z.number().nullable()) })).min(1).max(4).describe("饼图只用第一组；没有数写 null，不写 0"),
   stack: z.boolean().optional().describe("几组数据堆叠起来（bar / hbar / area），看合计和构成"),
   goal: z.number().optional().describe("目标线的值（bar / hbar / line / area）"),
   unit: z.string().max(10).optional(),
@@ -218,7 +218,7 @@ export function checkView(view: ViewComponent[]) {
     if (c.type === "chart" && c.kind !== "pie") for (const s of c.series) if (s.values.length !== c.labels.length) throw new HttpError(400, `图表“${c.title}”的“${s.name}”有 ${s.values.length} 个值，横轴有 ${c.labels.length} 个标签，要一样多`);
     if (c.type === "chart" && c.kind === "pie" && c.series[0].values.length !== c.labels.length) throw new HttpError(400, `饼图“${c.title}”的值和名字要一样多`);
     if (c.type === "chart" && c.kind === "pie" && c.labels.length > 8) throw new HttpError(400, `饼图“${c.title}”有 ${c.labels.length} 块，最多 8 块：小的并成“其他”，或改用 hbar`);
-    if (c.type === "chart" && c.kind === "pie" && c.series[0].values.some((v) => v < 0)) throw new HttpError(400, `饼图“${c.title}”有负数，构成不能是负的：改用 bar`);
+    if (c.type === "chart" && c.kind === "pie" && c.series[0].values.some((v) => (v ?? 0) < 0)) throw new HttpError(400, `饼图“${c.title}”有负数，构成不能是负的：改用 bar`);
     if (c.type === "chart" && c.highlight !== undefined && !c.labels.includes(c.highlight)) throw new HttpError(400, `图表“${c.title}”的 highlight “${c.highlight}”不在 labels 里：写成其中一项`);
     if (c.type === "image" && !c.url === !c.path) throw new HttpError(400, "图片的 url 和 path 给一个：网上的图给 url，本机生成的图给 path（文件路径）");
     if (c.type === "compare") {

@@ -91,9 +91,9 @@ export function chartSpec(c: Extract<ViewComponent, { type: "chart" }>): Record<
   const small = { fontSize: 10, fill: MUTED };
   if (c.kind === "pie") {
     const s = c.series[0];
-    const total = s.values.reduce((a, b) => a + Math.max(0, b), 0) || 1;
+    const parts = s.values.map((v) => Math.max(0, v ?? 0)), total = parts.reduce((a, b) => a + b, 0) || 1;
     // The share rides in the name, so the legend and the labels both carry it.
-    const values = c.labels.map((l, i) => ({ type: `${l} ${Math.round((Math.max(0, s.values[i]) / total) * 100)}%`, value: s.values[i] }));
+    const values = c.labels.map((l, i) => ({ type: `${l} ${Math.round((parts[i] / total) * 100)}%`, value: s.values[i] ?? 0 }));
     return {
       type: "pie", data: { values }, valueField: "value", categoryField: "type", color: SERIES,
       outerRadius: 0.8, innerRadius: 0.64, padAngle: 0.6, pie: { style: { stroke: "#ffffff", lineWidth: 1 } },
@@ -103,6 +103,7 @@ export function chartSpec(c: Extract<ViewComponent, { type: "chart" }>): Record<
   const several = c.series.length > 1;
   const stack = several && !!c.stack && c.kind !== "line";
   const horizontal = c.kind === "hbar";
+  // A null value stays null: VChart breaks the line there and draws no column.
   const values = c.series.flatMap((s) => c.labels.map((l, i) => ({ x: l, s: s.name, v: s.values[i] })));
   const points = c.labels.length * (stack ? 1 : c.series.length);
   const labelled = points <= 12;
@@ -130,7 +131,7 @@ export function chartSpec(c: Extract<ViewComponent, { type: "chart" }>): Record<
       ...(labelled && !several ? { label: { visible: true, style: { fontSize: 11 } } } : {}),
     };
   }
-  const nonNegative = c.series.every((s) => s.values.every((v) => v >= 0));
+  const nonNegative = c.series.every((s) => s.values.every((v) => (v ?? 0) >= 0));
   // Slightly rounded at the data end, square at the baseline; stacked segments stay square.
   const radius = stack || !nonNegative ? 0 : horizontal ? [0, 2, 2, 0] : [2, 2, 0, 0];
   const grouped = several && !stack ? ["x", "s"] : "x";

@@ -5,7 +5,8 @@ import { testApp } from "../../helpers.ts";
 import { all, run } from "../../../src/core/db.ts";
 import { createSpace } from "../../../src/core/spaces.ts";
 import { addMember, createApiToken, createUser, personalSpaceId, removeMember } from "../../../src/core/users.ts";
-import { collectDue, defineMetric, getMetric, recordPoints } from "../../../src/context/metrics/metrics.ts";
+import { collectDue } from "../../../src/context/metrics/collect.ts";
+import { defineMetric, getMetric, recordPoints } from "../../../src/context/metrics/metrics.ts";
 import { __testHandlers, getRun, runUser, type Run } from "../../../src/kernel/agent/run/runs.ts";
 import * as runner from "../../../src/kernel/agent/run/runner.ts";
 

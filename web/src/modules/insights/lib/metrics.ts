@@ -18,7 +18,38 @@ export type Metric = {
   itemId: string | null; itemTitle: string | null; lineId: string | null; lineTitle: string | null; spaceId: string;
   /** 不要时留的一句话；助手自己按门槛收掉的以 HOST_DROPPED 开头（src/context/metrics/metrics.ts）。 */
   ownerNote?: string | null; droppedAt?: string | null;
+  lastError?: string;
+  /** Taken by a saved script; everything but its name is the owner's to see (src/context/metrics/script-take.ts). */
+  script?: { name: string; args?: Record<string, string | number | boolean>; after?: string; on_change?: "look" | "tell" };
+  scriptState?: "ready" | "waiting" | "gone";
+  take?: {
+    trouble?: { kind: "run" | "output" | "dims" | "differs" | "stale" | "gone"; text: string; at: string };
+    asked?: { runId: string; at: string };
+    recent: { at: string; ok: boolean; runId?: string; words: string }[];
+  };
 };
+/** What is wrong with the script, in two or three words. */
+const TROUBLE = { run: "脚本没跑成", output: "输出读不出来", dims: "数的分法变了", differs: "和已有的数对不上", stale: "一直没有新数", gone: "脚本不在了" };
+export const troubleNow = (m: Metric) => (m.take?.trouble ? TROUBLE[m.take.trouble.kind] : "");
+
+/** The script part of the edit form; `args` as typed: 名字=值, several with commas. */
+export type TakeForm = { name: string; args: string; after: string; onChange: "look" | "tell" };
+const argsText = (a: NonNullable<Metric["script"]>["args"]) => Object.entries(a ?? {}).map(([k, v]) => `${k}=${v}`).join("，");
+export const takeForm = (m: Metric): TakeForm => ({ name: m.script?.name ?? "", args: argsText(m.script?.args), after: m.script?.after ?? "", onChange: m.script?.on_change ?? "look" });
+const typed = (v: string) => (/^-?\d+(\.\d+)?$/.test(v) ? Number(v) : v === "true" || v === "false" ? v === "true" : v);
+/** The script as the form has it; undefined when nothing about it changed, null when an agent takes it again. */
+export function scriptOf(m: Metric, f: TakeForm): Metric["script"] | null | undefined {
+  const was = takeForm(m);
+  if (f.name === was.name && f.args === was.args && f.after === was.after && f.onChange === was.onChange) return undefined;
+  if (!f.name) return null;
+  // Arguments that were not touched keep their types.
+  const args = f.args === was.args ? m.script?.args : Object.fromEntries(f.args.split(/[,，]/).map((x) => x.trim()).filter(Boolean).map((x) => {
+    const i = x.indexOf("=");
+    if (i < 1) throw new Error(`参数写成 名字=值：${x}`);
+    return [x.slice(0, i).trim(), typed(x.slice(i + 1).trim())];
+  }));
+  return { name: f.name, ...(args && Object.keys(args).length ? { args } : {}), ...(f.after.trim() ? { after: f.after.trim() } : {}), ...(f.onChange === "tell" ? { on_change: "tell" as const } : {}) };
+}
 export const HOST_DROPPED = "助手自己收掉的：";
 export type MetricTable = { labels: string[]; series: { name: string; values: (number | null)[] }[] };
 export type MetricDetail = { kind: ViewKind; charts: import("@omem-ai/plugin-sdk/charts").ChartSpec[]; table: MetricTable; points: { at: string; value: number; dims: Record<string, string> }[] };
