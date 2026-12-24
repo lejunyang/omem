@@ -1,9 +1,10 @@
 import type { App } from "../../core/app.ts";
 import { askModel, jsonIn } from "../agent/backends/oneshot.ts";
+import { isOwner } from "../identity/permissions.ts";
 import { addIgnoreRule, IGNORE_GATE_PROMPT, listIgnoreRules, recordIgnoreHit, type IgnoreRule } from "./notify-lessons.ts";
 
 /**
- * Ask the model whether this notification falls under one of the owner's
+ * Ask the model whether this notification falls under one of its person's own
  * "don't ping me for this" rules. Returns the matched rule, or null to allow
  * the push. No rules → no call, allow. Any uncertainty → allow.
  */
@@ -12,17 +13,17 @@ export async function aiIgnoreMatch(
   n: { userId: string; title: string; body?: string; urgency?: string },
 ): Promise<{ rule: IgnoreRule; reason: string } | null> {
   if (n.urgency === "urgent") return null; // never let a learned rule silence something marked urgent
-  const rules = listIgnoreRules(app);
+  const rules = listIgnoreRules(app, n.userId);
   if (!rules.length) return null;
   const prompt = IGNORE_GATE_PROMPT
     .replace("{rules}", rules.map((r) => `- id=${r.id}：${r.rule}`).join("\n"))
     .replace("{title}", n.title)
     .replace("{body}", (n.body ?? "").slice(0, 1000));
-  const verdict = jsonIn<{ mute?: boolean; ruleId?: string | null; reason?: string }>(await askModel(app, prompt, { task: "notify-ignore", userId: n.userId }));
+  const verdict = jsonIn<{ mute?: boolean; ruleId?: string | null; reason?: string }>(await askModel(app, prompt, { task: "notify-ignore", userId: n.userId, memberRouting: !isOwner(app, n.userId) }));
   if (!verdict || verdict.mute !== true || !verdict.ruleId) return null;
   const rule = rules.find((r) => r.id === verdict.ruleId);
   if (!rule) return null;
-  recordIgnoreHit(app, rule.id);
+  recordIgnoreHit(app, n.userId, rule.id);
   return { rule, reason: verdict.reason ?? "" };
 }
 
@@ -37,7 +38,7 @@ const LEARN_PROMPT = `本人点了一条通知的“忽略”。请总结成一�
 /** Summarize an ignored notification into a reusable rule (best-effort). */
 export async function learnIgnoreFromNotification(app: App, n: { userId: string; title: string; body?: string }): Promise<IgnoreRule | null> {
   const prompt = LEARN_PROMPT.replace("{title}", n.title).replace("{body}", (n.body ?? "").slice(0, 1000));
-  const rule = (jsonIn<{ rule?: string }>(await askModel(app, prompt, { task: "notify-learn", userId: n.userId }))?.rule ?? "").trim();
+  const rule = (jsonIn<{ rule?: string }>(await askModel(app, prompt, { task: "notify-learn", userId: n.userId, memberRouting: !isOwner(app, n.userId) }))?.rule ?? "").trim();
   if (rule.length < 6) return null;
-  return addIgnoreRule(app, rule, n.title);
+  return addIgnoreRule(app, n.userId, rule, n.title);
 }

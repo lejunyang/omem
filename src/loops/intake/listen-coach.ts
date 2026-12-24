@@ -246,10 +246,10 @@ export function learnFromHistory(app: App, contextId: string, opts: { chats: str
       const at = new Date(m.create_ms).toISOString();
       run(
         app.db,
-        `insert into reply_samples(id,channel,chat_id,chat_kind,chat_name,asker_name,ask,message_ids,last_ms,owner_reply,owner_reply_at,settled_at,created_at,context_id,source)
-         values(?,'lark',?,'group',?,?,?,?,?,?,?,?,?,?,?)`,
+        `insert into reply_samples(id,channel,chat_id,chat_kind,chat_name,asker_name,ask,message_ids,last_ms,owner_reply,owner_reply_at,settled_at,created_at,context_id,source,user_id)
+         values(?,'lark',?,'group',?,?,?,?,?,?,?,?,?,?,?,?)`,
         id, chatId, name, asked.sender_name, truncate(asked.content, 800), JSON.stringify([asked.message_id]), m.create_ms,
-        truncate(m.content, 800), at, at, at, c.id, c.kind === "item" ? "item" : "watch",
+        truncate(m.content, 800), at, at, at, c.id, c.kind === "item" ? "item" : "watch", c.userId,
       );
       added++;
     }
@@ -285,10 +285,10 @@ export function collectOwnerReplies(app: App) {
       const name = one<{ name: string }>(app.db, "select name from lark_cursors where chat_id = ?", m.chat_id)?.name ?? m.chat_id;
       run(
         app.db,
-        `insert into reply_samples(id,channel,chat_id,chat_kind,chat_name,asker_name,ask,message_ids,last_ms,owner_reply,owner_reply_at,settled_at,created_at,context_id,source)
-         values(?,'lark',?,'group',?,?,?,?,?,?,?,?,?,?,?) on conflict(id) do nothing`,
+        `insert into reply_samples(id,channel,chat_id,chat_kind,chat_name,asker_name,ask,message_ids,last_ms,owner_reply,owner_reply_at,settled_at,created_at,context_id,source,user_id)
+         values(?,'lark',?,'group',?,?,?,?,?,?,?,?,?,?,?,?) on conflict(id) do nothing`,
         ownCaseId(app, m.message_id, c.id), m.chat_id, name, asked.sender_name, truncate(asked.content, 800), JSON.stringify([m.parent_id]), m.create_ms,
-        truncate(m.content, 800), new Date(m.create_ms).toISOString(), at, at, c.id, c.kind === "item" ? "item" : "watch",
+        truncate(m.content, 800), new Date(m.create_ms).toISOString(), at, at, c.id, c.kind === "item" ? "item" : "watch", c.userId,
       );
       n++;
     }

@@ -1,5 +1,6 @@
 import type { App } from "../../core/app.ts";
 import { one, run } from "../../core/db.ts";
+import { isOwner } from "../identity/permissions.ts";
 
 /**
  * Notification "ignore" lessons — semantic, not keyword matching.
@@ -9,7 +10,8 @@ import { one, run } from "../../core/db.ts";
  * class of things should no longer ping. Before pushing, the rules are given
  * back to the model with the new notification, and it decides whether it is
  * the same kind of thing. Rules stay in kv, count their hits, and can be seen
- * and deleted.
+ * and deleted. Everyone has their own: one person's say nothing about another's
+ * notifications.
  */
 export type IgnoreRule = {
   id: string;
@@ -21,10 +23,11 @@ export type IgnoreRule = {
   hits: number;
 };
 
-const KEY = "notify_ignore_rules";
+/** The owner's key is the one kept before others had theirs. */
+const keyOf = (app: App, userId: string) => (isOwner(app, userId) ? "notify_ignore_rules" : `notify_ignore_rules:${userId}`);
 
-export function listIgnoreRules(app: App): IgnoreRule[] {
-  const raw = one<{ value: string }>(app.db, "select value from kv where key = ?", KEY)?.value;
+export function listIgnoreRules(app: App, userId: string): IgnoreRule[] {
+  const raw = one<{ value: string }>(app.db, "select value from kv where key = ?", keyOf(app, userId))?.value;
   if (!raw) return [];
   try {
     const v = JSON.parse(raw);
@@ -34,32 +37,32 @@ export function listIgnoreRules(app: App): IgnoreRule[] {
   }
 }
 
-function saveRules(app: App, rules: IgnoreRule[]) {
-  run(app.db, "insert into kv(key,value) values(?,?) on conflict(key) do update set value = excluded.value", KEY, JSON.stringify(rules.slice(0, 100)));
+function saveRules(app: App, userId: string, rules: IgnoreRule[]) {
+  run(app.db, "insert into kv(key,value) values(?,?) on conflict(key) do update set value = excluded.value", keyOf(app, userId), JSON.stringify(rules.slice(0, 100)));
 }
 
 /** Persist a rule the model summarized from an ignore action; duplicates (same rule) are skipped. */
-export function addIgnoreRule(app: App, rule: string, example: string): IgnoreRule {
-  const rules = listIgnoreRules(app);
+export function addIgnoreRule(app: App, userId: string, rule: string, example: string): IgnoreRule {
+  const rules = listIgnoreRules(app, userId);
   const trimmed = rule.trim().slice(0, 300);
   const existing = rules.find((r) => r.rule === trimmed);
   if (existing) return existing;
   const saved: IgnoreRule = { id: `ir_${Date.now().toString(36)}`, rule: trimmed, example, createdAt: new Date().toISOString(), hits: 0 };
   rules.unshift(saved);
-  saveRules(app, rules);
+  saveRules(app, userId, rules);
   return saved;
 }
 
-export function recordIgnoreHit(app: App, id: string) {
-  const rules = listIgnoreRules(app);
+export function recordIgnoreHit(app: App, userId: string, id: string) {
+  const rules = listIgnoreRules(app, userId);
   const r = rules.find((x) => x.id === id);
   if (!r) return;
   r.hits++;
-  saveRules(app, rules);
+  saveRules(app, userId, rules);
 }
 
-export function deleteIgnoreRule(app: App, id: string) {
-  saveRules(app, listIgnoreRules(app).filter((r) => r.id !== id));
+export function deleteIgnoreRule(app: App, userId: string, id: string) {
+  saveRules(app, userId, listIgnoreRules(app, userId).filter((r) => r.id !== id));
 }
 
 /** System prompt fragment for the model that decides whether a notification may push. */

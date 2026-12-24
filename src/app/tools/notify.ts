@@ -68,7 +68,7 @@ export function registerNotifyTool() {
       if (notice && ctx.actor === "agent") {
         notice.checkItemNotice({ title: a.title, body: a.body, need, ask: a.ask, did: a.did, options: a.options }, { background, structured: background && notice.STRUCTURED_KINDS.has(from!.kind) });
         // Another path already on this matter (a 有人找你 handling, a 持续跟进 round) tells the owner: this one writes it down.
-        const busy = background && need !== "fyi" ? notice.busyElsewhere(ctx.app, ctx.runId, a.entity_id, a.source_refs ?? []) : null;
+        const busy = background && need !== "fyi" ? notice.busyElsewhere(ctx.app, to, ctx.runId, a.entity_id, a.source_refs ?? []) : null;
         if (busy) throw new HttpError(409, `${busy}，由它告诉本人，这里不再提醒。你读到的新情况用 upsert_item 记到这件事项上（note，source_refs 带材料），在处理的那一路会看到；没有新情况就不用记。`);
         // 本批代巡检看的事项直接发事项通知。其余本人的事项照旧先交给“有人找你”。
         if (from?.kind === "ingest" && to === OWNER && (need === "decide" || need === "act")) {

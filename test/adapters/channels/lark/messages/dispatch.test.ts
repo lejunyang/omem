@@ -22,7 +22,8 @@ const before = {
   // lark-personal.ts:206–220
   personal: [["watch", "await"], ["ruleEvents", "await"], ["rules", "start"], ["mention", "sync"]],
   // lark-member-capture.ts:92–105
-  member: [["watch", "await"]],
+  // 成员自己的“有人找你”排在关注后面，不挡关注。
+  member: [["watch", "await"], ["mention", "await"]],
   // lark-personal.ts:309–315
   search: [["mention", "sync"]],
 } as const;
@@ -73,7 +74,8 @@ function record() {
   const route = vi.spyOn(watch, "routeWatchedMessages").mockImplementation(() => pause("watch", 0));
   const emit = vi.spyOn(channel, "emitChannelEvents").mockImplementation(() => pause("rules", undefined));
   const queue = vi.spyOn(mentions, "queueMention").mockImplementation(() => { sync("mention"); return null; });
-  return { calls, advance, sync, pause, route, emit, queue };
+  const personal = vi.spyOn(mentions, "queueMemberMention").mockImplementation(() => pause("mention", null));
+  return { calls, advance, sync, pause, route, emit, queue, personal };
 }
 
 function bot(log: ReturnType<typeof record>) {
@@ -112,12 +114,19 @@ it("本人轮询等整批关注和规则事件构造，发出规则后立即排�
   expect(log.queue.mock.calls).toEqual([[app, { id: chatId, name, kind: "group" }, batch.messages, owner]]);
 });
 
-it("成员采集只等整批关注，沿用四个实参", async () => {
+it("成员采集先等整批关注，沿用四个实参；再把存下的消息交给他自己的有人找你", async () => {
   const log = record();
-  await dispatchLarkMessages(app, { ...batch, route: "member" });
+  const kept = batch.messages.slice(0, 1);
+  await dispatchLarkMessages(app, { ...batch, route: "member", kind: "group", kept, listened: true });
   log.advance();
   expect(log.calls).toEqual(LARK_DISPATCH_ORDER.member);
   expect(log.route.mock.calls).toEqual([[app, chatId, name, watched]]);
+  expect(log.personal.mock.calls).toEqual([[app, "lin", { id: chatId, name, kind: "group" }, kept, true]]);
+  // 没有人关注的群、私聊：不进关注，照样看是不是在找他。
+  log.route.mockClear();
+  await dispatchLarkMessages(app, { ...batch, route: "member", kind: "p2p", kept, listened: false });
+  expect(log.route).not.toHaveBeenCalled();
+  expect(log.personal).toHaveBeenLastCalledWith(app, "lin", { id: chatId, name, kind: "p2p" }, kept, true);
 });
 
 it("搜 @我同步排一条提前找到的消息", () => {

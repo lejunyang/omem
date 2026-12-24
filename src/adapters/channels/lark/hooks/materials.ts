@@ -107,7 +107,7 @@ async function rereadChat(app: App, { userId, target: chatId, spaceId, messages:
     const r = persistChatMessages(app, { chatId, spaceId, ...(goes?.place() ?? {}), name, chat: groupForm(app, chatId), messages: heard.messages, owner, scope: goes?.said, scopeBy: goes?.scopeBy, keeps: goes?.keeps, ...heard.store });
     await goes?.stored(r.id);
     // Someone else's goes where their own capture hands it: to the 关注 that read this group.
-    if (unheard && userId && userId !== host) await dispatchLarkMessages(app, { route: "member", userId, chatId, name, messages: heard.messages });
+    if (unheard && userId && userId !== host) await dispatchLarkMessages(app, { route: "member", userId, chatId, name, messages: heard.messages, kind: groupForm(app, chatId).mode === "p2p" ? "p2p" : "group", kept: heard.messages, listened: true });
     else if (unheard) {
       const form = groupForm(app, chatId), alone = form.mode === "p2p";
       await dispatchLarkMessages(app, { route: "personal", userId: host, chatId, name, messages: heard.messages, owner, kind: alone ? form.kind as ChatKind : "group", ruleEvents: () => ruleEvents(app, { chatId, name, mode: alone ? "p2p" : "group" }, heard.messages, owner, false) });

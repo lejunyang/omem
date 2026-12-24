@@ -7,10 +7,12 @@ import type { App } from "../../../../core/app.ts";
 import { all, one } from "../../../../core/db.ts";
 import { deferNotification, markPushed, markQuiet, markReadIds, notificationCardOf, setNotificationCard, takeDeferred, withDeferredPush, type Notification } from "../../../../kernel/asks/notify.ts";
 import { OWNER } from "../../../../core/users.ts";
+import { isOwner } from "../../../../kernel/identity/permissions.ts";
+import { mentionSettings } from "../../../../kernel/runs/mention-settings.ts";
 import { larkOpenIdOf } from "../identity/open-id.ts";
 import { webLink } from "../../../../core/util.ts";
 import { botOfChannel, withBot } from "../bot-context.ts";
-import { bundledNotifications, deliveryPlan, inQuietHours, laterSummary, summaryLine, QUIET_HANDLED } from "../../../../kernel/asks/notify.ts";
+import { bundledNotifications, deliveryPlan, inQuietHours, laterSummary, quietOf, stoppedNotice, summaryLine, QUIET_HANDLED } from "../../../../kernel/asks/notify.ts";
 import { quietHandledNotification } from "../../../../kernel/asks/notify-gate.ts";
 import { postNotificationAsk } from "../cards/lark-asks.ts";
 import { buildCard, recordInteraction, sendLark, type Target } from "../messages/lark-send.ts";
@@ -51,28 +53,30 @@ export function larkNotificationOutlet(app: App) {
   };
   /**
    * A reminder of someone @-ing the owner in a group, sent into that group as a card only the owner sees
-   * (mentions.to = ephemeral). False, to go the usual way (the private chat): another setting or channel,
-   * a private chat, a digest, the owner or the main bot not in that group, or Feishu refusing it.
+   * (mentions.to = ephemeral); a member's by their own setting, to them. False, to go the usual way (the private chat): another
+   * setting or channel, a private chat, a digest, the person or the main bot not in that group, or Feishu refusing it.
    * A card only one person sees cannot be replied to, so carrying on is done with its buttons or the web.
    */
   const mentionInGroup = async (n: Notification, images: Awaited<ReturnType<typeof cardImages>>, withAsk: boolean) => {
-    if (n.userId !== OWNER || app.config.mentions.to !== "ephemeral" || n.bundle?.length || n.digest || n.entityId) return false;
+    if (mentionSettings(app, n.userId).to !== "ephemeral" || n.bundle?.length || n.digest || n.entityId) return false;
     let m: ReturnType<typeof mentionOf> = null;
     try { m = mentionOf(app, n.runId); } catch { return false; }
     if (!m || m.chatKind !== "group" || (m.channel && m.channel !== "lark")) return false;
+    const host = isOwner(app, n.userId);
     const { ownerInChatKnown } = await import("./lark-guest.ts");
-    if ((await ownerInChatKnown(app, m.chatId).catch(() => null)) === false) return false;
+    const { memberInChatNow } = await import("../auth/lark-readers-sync.ts");
+    if ((host ? await ownerInChatKnown(app, m.chatId).catch(() => null) : await memberInChatNow(app, n.userId, m.chatId)) === false) return false;
     const { larkOwnerOpenId, sendEphemeral } = await import("../messages/lark-send.ts");
-    const owner = larkOwnerOpenId(app, "main");
-    if (!owner) return false;
+    const person = host ? larkOwnerOpenId(app, "main") : larkOpenIdOf(app, n.userId);
+    if (!person) return false;
     try {
       const ask = withAsk && n.askId ? (await import("../../../../kernel/asks/asks.ts")).getAsk(app, n.askId) : null;
       if (ask && ask.status !== "pending") return false;
       let sent;
-      if (ask) sent = await (await import("../cards/lark-asks.ts")).postEphemeralAsk(app, ask, m.chatId, "main", owner, n.title);
+      if (ask) sent = await (await import("../cards/lark-asks.ts")).postEphemeralAsk(app, ask, m.chatId, "main", person, n.title);
       else {
         const card = notificationCard(app, n, images);
-        sent = await sendReminder(n, card, () => sendEphemeral(m.chatId, owner, card, "main"), m.chatId);
+        sent = await sendReminder(n, card, () => sendEphemeral(m.chatId, person, card, "main"), m.chatId);
       }
       setNotificationCard(app, n.id, sent.messageId, "main");
       return true;
@@ -83,7 +87,7 @@ export function larkNotificationOutlet(app: App) {
   };
   const push = (n: Notification, deferred = false) => withBot(notifyConversation(n)?.bot, async () => {
     const to = targetOf(n);
-    if (!to) return;
+    if (!to || stoppedNotice(app, n)) return;
     // A handling of someone looking for the owner (mentions/mentions.ts): its card carries the run, so replying to it carries on with that work.
     const target = { ...to, purpose: "notification" as const, ...(isMentionRun(app, n.runId) ? { runId: n.runId } : {}) };
     // The newer state of a card already sent (an authorization now done): edit that card, no new ping.
@@ -180,15 +184,14 @@ export function larkNotificationOutlet(app: App) {
 }
 
 async function withoutKnownConclusions(app: App, items: Notification[]) {
-  const quiet = await Promise.all(items.map(n => n.quiet === QUIET_HANDLED || (n.agentInitiated && quietHandledNotification(app, n))));
+  const quiet = await Promise.all(items.map(n => n.quiet === QUIET_HANDLED || stoppedNotice(app, n) || (n.agentInitiated && quietHandledNotification(app, n))));
   return items.filter((_, i) => !quiet[i]);
 }
 
 /** Morning delivery. A batch snapshot can become stale while the previous card is in flight. */
 async function sendDeferredLark(app: App, push: (n: Notification, deferred: boolean) => Promise<void>, targetOf: (n: Notification) => Target | null) {
-  if (inQuietHours(app)) return;
   const byUser = new Map<string, Notification[]>();
-  for (const n of takeDeferred(app)) {
+  for (const n of takeDeferred(app, (n) => !inQuietHours(app, new Date(), quietOf(n)))) {
     const items = byUser.get(n.userId);
     if (items) items.push(n);
     else byUser.set(n.userId, [n]);

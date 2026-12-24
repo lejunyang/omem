@@ -128,7 +128,7 @@ export function registerAskRoutes(server: FastifyInstance, app: App) {
     const { sourceId } = q(z.object({ sourceId: z.string().min(1) }), req.body);
     const s = one<{ title: string }>(app.db, "select title from sources where id = ? and kind = 'chat' and deleted_at is null", sourceId);
     if (!s) throw new HttpError(404, "没有这个会话材料");
-    const rule = addIgnoreRule(app, `${s.title} 里的消息不用提醒我，点名我或限时的事除外`, s.title);
+    const rule = addIgnoreRule(app, who(req), `${s.title} 里的消息不用提醒我，点名我或限时的事除外`, s.title);
     return { rule };
   });
 }

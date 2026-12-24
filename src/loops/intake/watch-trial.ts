@@ -48,10 +48,10 @@ export function recordCase(app: App, c: ListenContext, x: { chatId: string; chat
   const at = now();
   run(
     app.db,
-    `insert into reply_samples(id,handle_run,channel,chat_id,chat_kind,chat_name,asker_name,ask,message_ids,last_ms,draft,decision,final,reason,decided_at,created_at,context_id,source,reply_id)
-     values(?,?,'lark',?,'group',?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+    `insert into reply_samples(id,handle_run,channel,chat_id,chat_kind,chat_name,asker_name,ask,message_ids,last_ms,draft,decision,final,reason,decided_at,created_at,context_id,source,reply_id,user_id)
+     values(?,?,'lark',?,'group',?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
     id, x.runId, x.chatId, x.chatName, x.asker ?? "", x.ask, JSON.stringify(x.replyTo ? [x.replyTo] : []), Date.now(), x.draft ?? null,
-    x.decision ?? null, x.final ?? null, x.reason ?? null, x.decision ? at : null, at, c.id, caseSource(c), x.replyId ?? null,
+    x.decision ?? null, x.final ?? null, x.reason ?? null, x.decision ? at : null, at, c.id, caseSource(c), x.replyId ?? null, c.userId,
   );
   if (x.runId) run(app.db, "update reply_samples set checked = ? where id = ?", checkedOf(app, x.runId), id);
   return id;
@@ -574,10 +574,10 @@ export function noteQuiet(app: App, c: ListenContext, runId: string, messageIds:
   const at = now();
   run(
     app.db,
-    `insert into reply_samples(id,handle_run,channel,chat_id,chat_kind,chat_name,asker_name,ask,message_ids,last_ms,decision,reason,decided_at,created_at,context_id,source,checked)
-     values(?,?,'lark',?,'group',?,?,?,?,?,'quiet',?,?,?,?,?,?)`,
+    `insert into reply_samples(id,handle_run,channel,chat_id,chat_kind,chat_name,asker_name,ask,message_ids,last_ms,decision,reason,decided_at,created_at,context_id,source,checked,user_id)
+     values(?,?,'lark',?,'group',?,?,?,?,?,'quiet',?,?,?,?,?,?,?)`,
     id, runId, chatId, chatName(app, chatId), String(first.meta.speaker ?? ""), truncate(msgs.map((m) => `${m.meta.speaker}：${m.text}`).join("\n"), 800),
-    JSON.stringify(msgs.map((m) => m.meta.externalId).filter(Boolean)), Date.now(), truncate(reason, 300), at, at, c.id, caseSource(c), checkedOf(app, runId),
+    JSON.stringify(msgs.map((m) => m.meta.externalId).filter(Boolean)), Date.now(), truncate(reason, 300), at, at, c.id, caseSource(c), checkedOf(app, runId), c.userId,
   );
   return id;
 }

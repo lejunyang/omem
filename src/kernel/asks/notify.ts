@@ -1,3 +1,5 @@
+import { extensions } from "../modules/extension-points.ts";
+import "./channel-points.ts";
 import { emitTelemetry } from "../modules/plugins/telemetry/telemetry.ts";
 import { telemetryRunScope } from "../modules/plugins/telemetry/telemetry-context.ts";
 import type { App } from "../../core/app.ts";
@@ -64,19 +66,22 @@ export function inQuietHours(app: App, at = new Date(), userId?: string) {
 }
 
 /** Batch timing belongs to notify; quiet hours apply at the Feishu outlet. */
-export function deliveryPlan(app: App, input: { urgency?: NotifyUrgency; scheduled?: boolean; replaces?: string; outlet: "notify" | "lark" | "plugin" }, at = new Date()):
+export function deliveryPlan(app: App, input: { urgency?: NotifyUrgency; scheduled?: boolean; replaces?: string; userId?: string; personal?: boolean; outlet: "notify" | "lark" | "plugin" }, at = new Date()):
   { when: "now" } | { when: "later"; at?: string } {
   if (input.outlet === "notify") {
     return input.urgency === "later" && !input.replaces && app.config.notify.laterTimes.length ? { when: "later" } : { when: "now" };
   }
-  if (input.urgency === "urgent" || input.scheduled || !inQuietHours(app, at)) return { when: "now" };
+  const whose = quietOf(input);
+  if (input.urgency === "urgent" || input.scheduled || !inQuietHours(app, at, whose)) return { when: "now" };
   let next = at;
   do {
     const { minute } = zonedParts(next, app.config.timezone);
     next = new Date(Math.floor(next.getTime() / 60000) * 60000 + (60 - minute) * 60000);
-  } while (inQuietHours(app, next));
+  } while (inQuietHours(app, next, whose));
   return { when: "later", at: next.toISOString() };
 }
+/** Whose quiet hours a notification keeps to: the installation's, or for a `personal` one those its person set. */
+export const quietOf = (n: { userId?: string; personal?: boolean }) => (n.personal ? n.userId : undefined);
 
 export type Notification = {
   dedupKey?: string;
@@ -96,6 +101,8 @@ export type Notification = {
   runId?: string | null;
   /** The background Agent chose to report this conclusion. */
   agentInitiated?: boolean;
+  /** Someone looked for this member themselves (loops/mentions): their own quiet hours count, and what the owner has read says nothing about it. */
+  personal?: boolean;
   /** The tool this report-rung completion is about (approval-ladder.ts). */
   reportTool?: string;
   /** Negative feedback was applied once; a null rule means a one-off, not a reusable lesson. */
@@ -194,6 +201,7 @@ export function notify(
     /** The host already gave the owner their time before this run started (mentions/mentions.ts): no first-nudge grace. */
     askId?: string;
     agentInitiated?: boolean;
+    personal?: boolean;
     graceDone?: boolean;
     reportTool?: string;
     replyDraft?: string;
@@ -269,6 +277,7 @@ export function notify(
     eventId: input.eventId,
     runId: input.runId,
     ...(input.agentInitiated ? { agentInitiated: true } : {}),
+    ...(input.personal ? { personal: true } : {}),
     ...(input.reportTool ? { reportTool: input.reportTool } : {}),
     at: now(),
     title: input.title,
@@ -303,7 +312,7 @@ export function notify(
   const muted = itemPushMuted(app, n);
   const held = !muted && deliveryPlan(app, { ...n, replaces: noCard ? undefined : n.replaces, outlet: "notify" }).when === "later";
   if (held) n.held = true;
-  run(app.db, "insert into notifications(id,at,title,body,link,user_id,context) values(?,?,?,?,?,?,?)", n.id, n.at, n.title, n.body, n.link, n.userId, JSON.stringify({ dedupKey: n.dedupKey, askId: n.askId, entity: n.entity, entityId: n.entityId, sourceRefs: n.sourceRefs, eventId: n.eventId, runId: n.runId, agentInitiated: n.agentInitiated, reportTool: n.reportTool, urgency: n.urgency, scheduled: n.scheduled, plain: n.plain, digest: n.digest, replaces: n.replaces, tone: n.tone, replyDraft: n.replyDraft, images: n.images, view: n.view, ...(held ? { held: 1 } : {}), bundle: n.bundle, cause: n.cause, times: n.times, since: n.since, need: n.need, ask: n.ask, did: n.did, options: n.options }));
+  run(app.db, "insert into notifications(id,at,title,body,link,user_id,context) values(?,?,?,?,?,?,?)", n.id, n.at, n.title, n.body, n.link, n.userId, JSON.stringify({ dedupKey: n.dedupKey, askId: n.askId, entity: n.entity, entityId: n.entityId, sourceRefs: n.sourceRefs, eventId: n.eventId, runId: n.runId, agentInitiated: n.agentInitiated, personal: n.personal, reportTool: n.reportTool, urgency: n.urgency, scheduled: n.scheduled, plain: n.plain, digest: n.digest, replaces: n.replaces, tone: n.tone, replyDraft: n.replyDraft, images: n.images, view: n.view, ...(held ? { held: 1 } : {}), bundle: n.bundle, cause: n.cause, times: n.times, since: n.since, need: n.need, ask: n.ask, did: n.did, options: n.options }));
   // The earlier one is now history: read, and no longer waiting for the morning.
   if (replaced) run(app.db, "update notifications set read_at = coalesce(read_at, ?), context = json_remove(json_set(coalesce(context, '{}'), '$.replacedBy', ?), '$.deferred') where id = ?", n.at, n.id, replaced.id);
   // Only for the owner to know: it is on the item's timeline too, where they look when they want it —
@@ -463,6 +472,7 @@ export function releaseLater(app: App, at = new Date(), opts: { now?: boolean } 
   for (const r of rows) {
     if (r.read_at || at.getTime() - Date.parse(r.at) > LATER_KEEP_MS) continue;
     const n: Notification = { ...json<Partial<Notification>>(r.context, {}), id: r.id, at: r.at, title: r.title, body: r.body, link: r.link, readAt: null, userId: r.user_id, held: false };
+    if (stoppedNotice(app, n)) continue;
     byUser.set(n.userId, [...(byUser.get(n.userId) ?? []), n]);
   }
   let released = 0;
@@ -628,6 +638,15 @@ export function markQuiet(app: App, id: string, why: string) {
   run(app.db, "update notifications set context = json_set(coalesce(context, '{}'), '$.quiet', ?) where id = ?", why, id);
 }
 
+/** Not to be delivered any more, as a module says (channel-points.ts noticeStop): it stays in the web list with why. */
+export function stoppedNotice(app: App, n: Pick<Notification, "id" | "runId">) {
+  for (const stop of extensions("noticeStop")) {
+    const why = stop(app, n);
+    if (why) return markQuiet(app, n.id, `${why}，没有再推`), true;
+  }
+  return false;
+}
+
 /** Notifications read some other way (in Feishu, by dealing with what they were about). */
 export function markReadIds(app: App, ids: string[]) {
   if (!ids.length) return 0;
@@ -651,9 +670,10 @@ export async function withDeferredPush(app: App, ids: string[], send: () => Prom
   finally { for (const id of ids) if (active.get(id) === turn) active.delete(id); }
 }
 
-/** The pushes quiet hours held back, taken once: those still unread and less than a day old come back to send. */
-export function takeDeferred(app: App): Notification[] {
-  const rows = all<{ id: string; at: string; title: string; body: string; link: string | null; user_id: string; read_at: string | null; context: string | null }>(app.db, "select * from notifications where json_extract(context, '$.deferred') = 1 order by at");
+/** The pushes quiet hours held back, taken once (only those `due`, when it says which): those still unread and less than a day old come back to send. */
+export function takeDeferred(app: App, due: (n: Pick<Notification, "userId" | "personal">) => boolean = () => true): Notification[] {
+  const rows = all<{ id: string; at: string; title: string; body: string; link: string | null; user_id: string; read_at: string | null; context: string | null }>(app.db, "select * from notifications where json_extract(context, '$.deferred') = 1 order by at")
+    .filter((r) => due({ userId: r.user_id, personal: json<Partial<Notification>>(r.context, {}).personal }));
   if (!rows.length) return [];
   run(app.db, `update notifications set context = json_remove(context, '$.deferred') where id in (${rows.map(() => "?").join(",")})`, ...rows.map((r) => r.id));
   return rows

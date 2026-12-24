@@ -2,7 +2,7 @@ import type { App } from "../../core/app.ts";
 import { NOT_MEETING } from "../../context/cases/records.ts";
 import { all, one } from "../../core/db.ts";
 import { accessibleSpaces, personalSpaceId } from "../../core/users.ts";
-import { can } from "../../kernel/identity/permissions.ts";
+import { can, isOwner } from "../../kernel/identity/permissions.ts";
 import { readableSourceIds, sourceVisible } from "../../kernel/identity/visibility.ts";
 import { truncate } from "../../core/util.ts";
 import type { ListenContext } from "./listen.ts";
@@ -107,17 +107,18 @@ function overlap(a: Set<string>, b: Set<string>) {
 }
 
 /**
- * The cases closest to a new message: of this 关注 (or the default one), the same person and group
+ * The cases closest to a new message: of this 关注 (or all of this person's own; for the owner also those of the
+ * members' 关注, as before: a caller asks only where all of them may be read, injection.ts globalCaseHistory), the same person and group
  * first, then by how alike the question reads, newer ahead of older. Only cases that teach something:
  * the owner decided, replied themselves, corrected it, or the assistant stayed quiet for a reason.
  */
-export function nearCases(app: App, to: { contextId?: string | null; askerId?: string | null; askerName?: string | null; chatId?: string | null; text: string }, limit = 6): CaseLite[] {
+export function nearCases(app: App, to: { userId: string; contextId?: string | null; askerId?: string | null; askerName?: string | null; chatId?: string | null; text: string }, limit = 6): CaseLite[] {
   const rows = all<CaseLite>(
     app.db,
     `select id, context_id, chat_id, chat_kind, chat_name, settled_at, asker_id, asker_name, ask, draft, decision, final, reason, owner_reply, verdict, note, scene, checked, created_at
      from reply_samples where (decision is not null or owner_reply is not null or verdict is not null or settled_at is not null)
-     and ${NOT_MEETING} and ${to.contextId ? "context_id = ?" : "1 = 1"} order by created_at desc limit 400`,
-    ...(to.contextId ? [to.contextId] : []),
+     and ${NOT_MEETING} and ${to.contextId ? "context_id = ?" : `(user_id = ?${isOwner(app, to.userId) ? " or context_id is not null" : ""})`} order by created_at desc limit 400`,
+    to.contextId || to.userId,
   );
   const q = grams(to.text);
   const nowMs = Date.now();

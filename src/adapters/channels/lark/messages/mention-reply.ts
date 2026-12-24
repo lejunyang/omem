@@ -4,13 +4,15 @@ import { all, one, run } from "../../../../core/db.ts";
 import { HttpError, now, truncate } from "../../../../core/util.ts";
 import { getRun, setRunOutput } from "../../../../kernel/agent/run/runs.ts";
 import { notifyHost } from "../../../../kernel/asks/notify.ts";
-import { audit } from "../../../../kernel/identity/permissions.ts";
+import { audit, isOwner } from "../../../../kernel/identity/permissions.ts";
+import { mentionSettings, setMemberMentions } from "../../../../kernel/runs/mention-settings.ts";
+import { larkOpenIdOf } from "../identity/open-id.ts";
 import { runUser } from "../../../../kernel/identity/run-subjects.ts";
 import { moduleEnabled } from "../../../../kernel/modules/switch.ts";
 import { hostAccount } from "../../../../kernel/identity/space-jobs.ts";
 import { createAsk, markAskSent, type Ask } from "../../../../kernel/asks/asks.ts";
 import {
-  atAsker, draftMentionReply, DRAFT_HANDLER, DROP, DROP_REASONS, mentionLinkList, mentionLinks, mentionOf, reasonChoice, restAsk, SEND, whereOf,
+  atAsker, draftMentionReply, DRAFT_HANDLER, DROP, DROP_REASONS, mentionLinkList, mentionLinks, mentionOf, mentionStop, reasonChoice, restAsk, SEND, whereOf,
   type Decided, type DraftHead, type DraftPayload, type DropEffect, type MentionChannel, type MentionInfo, type MentionLinks, type OpenDraft, type Replied,
 } from "../../../../loops/mentions/mention-reply.ts";
 import { asLarkUser } from "../auth/lark-user.ts";
@@ -31,6 +33,9 @@ import { buildCard, cardText, decidedBlocks, larkOwnerOpenId, recordInteraction,
  * checked by reading the chat back). Draft: the owner sends it from a card. Auto: the owner's standing
  * permission in settings → 渠道 → 有人找你 (`mentions.reply.lark`), and only when the triage found it can
  * move on alone (the handling's `reply` is auto). Every reply goes to audit_events.
+ *
+ * For a member (docs/v2/loops/mentions.md “每个人自己的”) only the bot answers, as itself, in a group it is
+ * already in: never as the member, never with the owner's identity, never in a private chat.
  *
  * The draft form and 还是继续拟 are separate questions on the same message. bot/actions/ask.ts
  * translates each card's input to its question's answer.
@@ -54,7 +59,8 @@ function replyGroup(app: App, to: ForwardTarget, person?: { id: string; name: st
 const viaDoubao = (app: App, m: Pick<MentionInfo, "chatKind">) => m.chatKind === "p2p" && app.config.mentions.reply.lark.p2pVia === "signed" && app.config.mentions.reply.lark.signedVia === "doubao";
 
 /** How a reply goes out, in a sentence (the handler's task, the draft card). `you`: “你” on the owner's card. */
-function replyHow(app: App, m: Pick<MentionInfo, "chatKind" | "senderName">, you = "本人") {
+function replyHow(app: App, userId: string, m: Pick<MentionInfo, "chatKind" | "senderName">, you = "本人") {
+  if (!isOwner(app, userId)) return "机器人以自己的身份在对方那条消息的话题里回复";
   if (m.chatKind === "group") return "机器人在对方那条消息的话题里回复（机器人不在群里时先用本人身份把它拉进来）";
   const signature = larkConfig(app).commands.signature;
   if (app.config.mentions.reply.lark.p2pVia === "group") return `拉一个${you}、${m.senderName} 和机器人的群（只建一次），机器人在群里回复`;
@@ -83,8 +89,8 @@ function mentionLinkBlock(l: MentionLinks | null): CardBlock[] {
  * (none picked is 不用回) and a sentence on what was wrong (可不填); 发送 and 不发. What the owner picks is
  * what the next drafts learn from (mentions/reply-learn.ts, reply-ladder.ts).
  */
-function draftBlocks(app: App, m: MentionInfo, text: string, withHead: boolean): CardBlock[] {
-  const how = m.chatKind === "group" ? "机器人在对方那条消息的话题里回复" : replyHow(app, m, "你");
+function draftBlocks(app: App, userId: string, m: MentionInfo, text: string, withHead: boolean): CardBlock[] {
+  const how = m.chatKind === "group" ? "机器人在对方那条消息的话题里回复" : replyHow(app, userId, m, "你");
   return [
     { markdown: withHead ? `**拟好的回复**（${how}；发之前可以改）` : `${whereOf(m)}${m.what ? `：${m.what}` : ""}
 发送方式：${how}` },
@@ -106,11 +112,17 @@ function draftBlocks(app: App, m: MentionInfo, text: string, withHead: boolean):
 /** The draft card: the reminder on top when it carries one, the reply to send, then the message itself and what the assistant looked up as a line of links (apart from the buttons that send or drop). */
 export function draftCard(app: App, m: MentionInfo, draft: DraftPayload) {
   const { runId, text, head } = draft;
-  const links = mentionLinkBlock(mentionLinks(app, runId));
+  const links = mentionLinkBlock(mentionLinks(app, runId)), userId = runUser(app, runId);
   return head
-    ? buildCard({ title: head.title, color: "orange", blocks: [{ markdown: head.markdown || " " }, ...draftBlocks(app, m, text, true), ...links] })
-    : buildCard({ title: `回复 ${m.senderName} 吗？`, color: "orange", blocks: [...draftBlocks(app, m, text, false), ...links] });
+    ? buildCard({ title: head.title, color: "orange", blocks: [{ markdown: head.markdown || " " }, ...draftBlocks(app, userId, m, text, true), ...links] })
+    : buildCard({ title: `回复 ${m.senderName} 吗？`, color: "orange", blocks: [...draftBlocks(app, userId, m, text, false), ...links] });
 }
+
+/** Whose card it is, in the main bot's ids: the owner's, or the member's the handling works for. */
+const answerer = (app: App, runId: string) => {
+  const userId = runUser(app, runId);
+  return isOwner(app, userId) ? larkOwnerOpenId(app, "main") : larkOpenIdOf(app, userId);
+};
 
 /** Off while the Feishu module is: the same answer as without a bot. */
 function ready() {
@@ -120,20 +132,20 @@ function ready() {
 /**
  * The card the owner sends the reply from. With `head` (the handling's reminder) it is one card: the
  * reminder on top, the draft under it — not a draft card and a reminder card about the same message.
- * `to`: where the reminder goes (the notification sink's target); else the owner's private chat.
+ * `to`: where the reminder goes (the notification sink's target); else their private chat with the bot.
  * Returns the interaction's id and the card's message id.
  */
 async function present(app: App, askId: string, m: MentionInfo, draft: DraftPayload, to?: Record<string, unknown>) {
   ready();
-  const owner = larkOwnerOpenId(app, "main");
-  const dm = one<{ value: string }>(app.db, "select value from kv where key = 'lark_owner_chat'")?.value;
-  if (!to && !owner && !dm) throw new HttpError(400, "主机器人还不知道你是谁，没法发草稿卡片");
+  const person = answerer(app, draft.runId), host = isOwner(app, runUser(app, draft.runId));
+  const dm = host ? one<{ value: string }>(app.db, "select value from kv where key = 'lark_owner_chat'")?.value : undefined;
+  if (host ? !to && !person && !dm : !person) throw new HttpError(400, "主机器人还不知道你是谁，没法发草稿卡片");
   const card = draftCard(app, m, draft);
   if (draft.head) (await import("../hooks/rules-cards.ts")).appendMentionContinue(app, draft.runId, card);
-  const target = (to ?? (dm ? { chatId: dm, bot: "main" } : { userId: owner!, bot: "main" })) as Parameters<typeof sendLark>[0];
+  const target = (to ?? (dm ? { chatId: dm, bot: "main" } : { userId: person!, bot: "main" })) as Parameters<typeof sendLark>[0];
   const sent = await sendLark({ ...target, runId: draft.runId, purpose: "card" } as Parameters<typeof sendLark>[0], { card });
   const chatId = (target as { chatId?: string }).chatId ?? dm ?? null;
-  const id = recordInteraction(app, { messageId: sent.messageId, chatId, conversationId: null, runId: draft.runId, purpose: "ask", allowed: owner ? [owner] : [], payload: { askId, runId: draft.runId, text: draft.text, ...(draft.head ? { head: draft.head } : {}) }, bot: "main" });
+  const id = recordInteraction(app, { messageId: sent.messageId, chatId, conversationId: null, runId: draft.runId, purpose: "ask", allowed: person ? [person] : [], payload: { askId, runId: draft.runId, text: draft.text, ...(draft.head ? { head: draft.head } : {}) }, bot: "main" });
   setContext(app, askId, { card: id });
   markAskSent(app, askId);
   return { id, messageId: sent.messageId };
@@ -204,10 +216,10 @@ const withRestButton = (card: CardSpec): CardSpec => ({ ...card, blocks: [...car
  */
 function withUndo(app: App, payload: DraftPayload, m: MentionInfo, shown: Shown | undefined, rested: boolean, card: CardSpec): CardSpec {
   if (!rested || !shown?.messageId) return card;
-  const owner = larkOwnerOpenId(app, "main");
+  const person = answerer(app, payload.runId);
   const rest = { runId: payload.runId, channel: m.channel ?? "lark", kind: m.chatKind, card };
   const ask = createAsk(app, restAsk(rest, runUser(app, payload.runId)));
-  const id = recordInteraction(app, { messageId: shown.messageId, chatId: null, conversationId: null, runId: payload.runId, purpose: "ask", allowed: owner ? [owner] : [], payload: { askId: ask.id, ...rest }, ...(shown.bot ? { bot: shown.bot } : {}) });
+  const id = recordInteraction(app, { messageId: shown.messageId, chatId: null, conversationId: null, runId: payload.runId, purpose: "ask", allowed: person ? [person] : [], payload: { askId: ask.id, ...rest }, ...(shown.bot ? { bot: shown.bot } : {}) });
   setContext(app, ask.id, { card: id });
   markAskSent(app, ask.id);
   return withRestButton(card);
@@ -357,6 +369,11 @@ async function sendMentionReply(app: App, runId: string, text: string, by: "auto
   const m = mentionOf(app, runId);
   if (!m) throw new HttpError(404, "找不到这次处理");
   if (by === "auto" && m.reply !== "auto") throw new HttpError(403, "本人没有允许这次自动回复对方");
+  const userId = runUser(app, runId), host = isOwner(app, userId);
+  // Asked again right before it leaves: the member may have turned this off or left since.
+  const stopped = mentionStop(app, runId);
+  if (stopped) throw new HttpError(409, stopped);
+  if (!host && m.chatKind !== "group") throw new HttpError(403, "私聊里不能替成员回复");
   const prev = getRun(app, runId).output.mentionReply as Partial<Replied> & { draft?: string } | undefined;
   if (prev?.via && !fromDraft) throw new HttpError(409, "这次已经回复过对方");
   const cfg = moduleEnabled("lark") ? larkConfig(app) : null;
@@ -364,11 +381,12 @@ async function sendMentionReply(app: App, runId: string, text: string, by: "auto
   let r: Replied;
   let note = "";
   if (m.chatKind === "group") {
-    note = (await replyGroup(app, { chatId: m.chatId, name: m.chatName, kind: "group" })).note;
+    // A member's goes out only where the bot already is: the owner's identity is not used to bring it in.
+    if (host) note = (await replyGroup(app, { chatId: m.chatId, name: m.chatName, kind: "group" })).note;
     const at = botIdOf(app, m.senderId);
     const posted = await sendLark({ replyTo: m.lastMessageId, inThread: true, runId, purpose: "answer" }, { markdown: atAsker(text, m.senderName, at) });
     r = { via: "group", by, at: new Date().toISOString(), messageId: posted.messageId, chatId: m.chatId, where: `在${whereOf(m)}里 ${m.senderName} 那条消息的话题里` };
-    follow(app, runId, m.chatId, posted.threadId ?? m.topicId, m.chatName, posted.messageId, atAsker(text, m.senderName, null));
+    if (host) follow(app, runId, m.chatId, posted.threadId ?? m.topicId, m.chatName, posted.messageId, atAsker(text, m.senderName, null));
   } else if (app.config.mentions.reply.lark.p2pVia === "group") {
     const person = cliIdOf(app, m.senderId);
     const t = await replyGroup(app, { chatId: m.chatId, name: m.senderName, kind: "p2p" }, person ? { id: person, name: m.senderName } : undefined);
@@ -454,8 +472,9 @@ function follow(app: App, runId: string, chatId: string, topicId: string | null,
 
 /** Answering the asker on Feishu: MentionChannel.reply, registered by lark-mentions.ts. Off while the Feishu module is. */
 export const larkReply: NonNullable<MentionChannel["reply"]> = {
-  mode: (app, kind) => (moduleEnabled("lark") ? app.config.mentions.reply.lark[kind] : "off"),
-  setMode: (app, kind, mode) => {
+  mode: (app, userId, kind) => (moduleEnabled("lark") ? mentionSettings(app, userId).reply.lark[kind] : "off"),
+  setMode: (app, userId, kind, mode) => {
+    if (!isOwner(app, userId)) return setMemberMentions(app, userId, kind === "group" ? { "reply.group": mode } : {});
     app.config.mentions.reply.lark[kind] = mode;
     saveConfig(app.config, app.home);
   },

@@ -34,7 +34,7 @@ describe("进化: one list of what changed how the assistant works", () => {
     run(app.db, "insert into replays(id, signal, axis, variant, as_of, base_run_id, status, verdict, judge, at) values(?,?,?,?,?,?,?,?,?,?)", replay, "correction", "K1", JSON.stringify({ candidateId: `proposal:${tried}`, question: "退款到账要几天" }), now(), base, "done", "win", JSON.stringify({ reason: "加上技能后引了材料" }), now());
     run(app.db, "insert into replay_effects(id, replay_id, target_kind, target_id, effect, note, status, at) values(?,?,?,?,?,?,?,?)", newId("fx"), replay, "skill", `proposal:${tried}`, "helped", "", "applied", now());
     run(app.db, "insert into audit_events(at, actor, action, target, detail) values(?,?,?,?,?)", now(), "owner", "mention-reply.demote", "lark:group", JSON.stringify({ runId: base }));
-    const rule = addIgnoreRule(app, "构建成功的例行通知不用提醒", "构建成功");
+    const rule = addIgnoreRule(app, "owner", "构建成功的例行通知不用提醒", "构建成功");
 
     const { entries, summary, days } = listEvolution(app);
     expect(days).toBe(30);
@@ -66,7 +66,7 @@ describe("进化: one list of what changed how the assistant works", () => {
     await actOnEvolution(app, `proposal:${tried}`, "adopt", "owner");
     expect(findSkill(app, "audit")).toMatchObject({ status: "active" });
     await actOnEvolution(app, `notify-rule:${rule.id}`, "undo", "owner");
-    expect(listIgnoreRules(app)).toHaveLength(0);
+    expect(listIgnoreRules(app, "owner")).toHaveLength(0);
     const after = listEvolution(app);
     expect(after.summary).toEqual({ applied: 3, undone: 1, pending: 0 });
     expect(after.entries.find((e) => e.id === `proposal:${prompt}`)).toMatchObject({ state: "rejected", actions: [] });
@@ -143,7 +143,7 @@ describe("进化: one list of what changed how the assistant works", () => {
     expect(findSkill(app, "notes")!.body).toBe("按主题记");
     expect(listEvolution(app).entries.find((e) => e.id === next.id)).toMatchObject({ state: "undone", revise: false });
     // What the assistant has no tool for is not offered.
-    const rule = addIgnoreRule(app, "构建成功的例行通知不用提醒", "构建成功");
+    const rule = addIgnoreRule(app, "owner", "构建成功的例行通知不用提醒", "构建成功");
     expect(listEvolution(app).entries.find((e) => e.id === `notify-rule:${rule.id}`)).toMatchObject({ revise: false });
     expect(() => reviseTopic(app, `notify-rule:${rule.id}`)).toThrow("不能接着改");
   });

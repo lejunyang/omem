@@ -82,8 +82,16 @@ export const channelsFields = {
           promoteAfter: z.number().int().min(0).max(100).optional(),
         })
         .default({ lark: { group: "off", p2p: "off", p2pVia: "group", signedVia: "lark-cli" } }),
+      /**
+       * The members' own 有人找你 (kernel/runs/mention-settings.ts): whether they may turn it on for themselves,
+       * and the most each of them gets in a day. What they set for themselves never goes past it. Owner only.
+       */
+      members: z.object({
+        allow: z.boolean().default(false),
+        perDay: z.object({ triage: z.number().int().min(0).max(1000).default(30), handle: z.number().int().min(0).max(1000).default(10) }).default({ triage: 30, handle: 10 }),
+      }).default({ allow: false, perDay: { triage: 30, handle: 10 } }),
     })
-    .default({ enabled: true, p2p: true, delayMinutes: 3, skipWhen: { read: true, reacted: true, replied: true }, timeoutMinutes: 10, guidance: "", noDecision: "general", perDay: { triage: 80, handle: 1000 }, firstLook: false, to: "ephemeral", reply: { lark: { group: "off", p2p: "off", p2pVia: "group", signedVia: "lark-cli" } } }),
+    .default({ enabled: true, p2p: true, delayMinutes: 3, skipWhen: { read: true, reacted: true, replied: true }, timeoutMinutes: 10, guidance: "", noDecision: "general", perDay: { triage: 80, handle: 1000 }, firstLook: false, to: "ephemeral", reply: { lark: { group: "off", p2p: "off", p2pVia: "group", signedVia: "lark-cli" } }, members: { allow: false, perDay: { triage: 30, handle: 10 } } }),
   /**
    * When omem may push to chat channels. Defaults:
    * - quiet hours: nothing outside urgent/overdue 22:00–09:00 local;

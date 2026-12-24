@@ -26,7 +26,7 @@ function seed(a: ReturnType<typeof setup>, kind = "ask", opts: { id?: string; at
 function report(a: ReturnType<typeof setup>, f: Filters = {}, viewer = "owner") { return insights(a, viewer, { ...filters, ...f }); }
 function metric(a: ReturnType<typeof setup>, key: string, f: Filters = {}, viewer = "owner") { const r = report(a, f, viewer); expect(r.sections.filter(s => s.error)).toEqual([]); return r.sections.flatMap(s => s.metrics).find(m => m.key === key)!; }
 function sample(a: ReturnType<typeof setup>, id: string, decision: string | null = null, delay?: number, handle?: string) {
-  run(a.db, `insert into reply_samples(id,handle_run,channel,chat_id,chat_kind,ask,last_ms,created_at,decision,owner_reply_at) values(?,?,?,?,?,?,?,?,?,?)`, id, handle ?? null, "lark", "chat-a", "group", "不应返回的本人问题正文", Date.parse("2026-11-05T02:00:00Z"), "2026-11-05T02:00:00.000Z", decision, delay === undefined ? null : new Date(Date.parse("2026-11-05T02:00:00Z") + delay * 1000).toISOString());
+  run(a.db, `insert into reply_samples(id,user_id,handle_run,channel,chat_id,chat_kind,ask,last_ms,created_at,decision,owner_reply_at) values(?,'owner',?,?,?,?,?,?,?,?,?)`, id, handle ?? null, "lark", "chat-a", "group", "不应返回的本人问题正文", Date.parse("2026-11-05T02:00:00Z"), "2026-11-05T02:00:00.000Z", decision, delay === undefined ? null : new Date(Date.parse("2026-11-05T02:00:00Z") + delay * 1000).toISOString());
   clearInsightsCache(a);
 }
 function study(a: ReturnType<typeof setup>, space = "personal") {

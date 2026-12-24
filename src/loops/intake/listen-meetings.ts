@@ -155,9 +155,9 @@ function meetingCase(app: App, c: ListenContext, row: MeetingRow, decision: "sen
   const ask = `会议「${topicOf(row) || "无标题"}」${row.chat_name ? `，在群「${row.chat_name}」` : "，本人加入的"}`;
   run(
     app.db,
-    `insert into reply_samples(id,channel,chat_id,chat_kind,chat_name,asker_name,ask,last_ms,decision,reason,decided_at,settled_at,created_at,context_id,source)
-     values(?,'lark',?,'meeting',?,?,?,?,?,?,?,?,?,?,'meeting')`,
-    newId("rs"), row.chat_id ?? row.meeting_id, row.chat_name ?? "", row.started_by ?? "", ask, Date.now(), decision, reason, at, at, at, c.id,
+    `insert into reply_samples(id,channel,chat_id,chat_kind,chat_name,asker_name,ask,last_ms,decision,reason,decided_at,settled_at,created_at,context_id,source,user_id)
+     values(?,'lark',?,'meeting',?,?,?,?,?,?,?,?,?,?,'meeting',?)`,
+    newId("rs"), row.chat_id ?? row.meeting_id, row.chat_name ?? "", row.started_by ?? "", ask, Date.now(), decision, reason, at, at, at, c.id, c.userId,
   );
 }
 
