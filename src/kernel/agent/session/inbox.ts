@@ -16,6 +16,7 @@ import { createRun, getRun, queuedInLane, runUser, stopRequested, updateQueuedRu
 import { larkBy, userBy } from "../../runs/run-trigger.ts";
 import { overDailyLimit } from "../../../loops/chat/assistants.ts";
 import { moveHome, runOfLarkMessage } from "../host/home.ts";
+import { notify } from "../../asks/notify.ts";
 import { addMessage, createThread, findThread, resolveThread, updateThread, type Thread, type ThreadAddress, type ThreadMessage } from "./threads.ts";
 
 /**
@@ -462,6 +463,16 @@ function moduleAllowsReply(app: App, t: Thread, runId: unknown, at: string | und
   return modules().every(m => m.recoveredReplyAllowed?.(app, from) !== false);
 }
 
+/** The channel is connected and refused the reply all day: whoever the conversation belongs to hears where to read it. */
+function tellUndelivered(app: App, t: Thread, messageId: string, at: string | undefined) {
+  const message = one<{ meta: string }>(app.db, "select meta from messages where id = ? and conversation_id = ?", messageId, t.id);
+  const runId = message && (JSON.parse(message.meta) as { runId?: unknown }).runId;
+  if (!message || !moduleAllowsReply(app, t, runId, at)) return;
+  notify(app, { userId: t.userId, title: "有一条回复没能发给你", link: `#/ask/${encodeURIComponent(t.id)}`, runId: typeof runId === "string" ? runId : null,
+    // Not the conversation's title: what the channel refuses may be in it too.
+    body: "它重发了一天都没成功，已经停止重试。点开是那个会话，全文在里面。" });
+}
+
 /** Retry saved channel replies after a restart or a failed live delivery. */
 export async function flushRecoveredReplies(app: App) {
   for (const row of all<{ key: string; value: string }>(app.db, "select key,value from kv where key glob 'recovered-reply:*' order by key")) {
@@ -475,6 +486,7 @@ export async function flushRecoveredReplies(app: App) {
     // sender at all) or kept failing for a day: the reply stays in the conversation, not in the queue.
     if (!t || (at && Date.now() - Date.parse(at) > RECOVER_FOR_MS)) {
       if (t) console.warn(`[omem] 恢复会话 ${t.id} 的回复一天内没能发出，不再重试（回复在会话记录里）`);
+      if (t && send) tellUndelivered(app, t, messageId, at);
       run(app.db, "delete from kv where key = ?", row.key);
       continue;
     }

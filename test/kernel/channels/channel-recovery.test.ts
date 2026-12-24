@@ -6,6 +6,8 @@ import { releaseAll } from "../../../src/kernel/agent/session/sessions.ts";
 import { createThread, threadMessages } from "../../../src/kernel/agent/session/threads.ts";
 import { App } from "../../../src/core/app.ts";
 import { all, run } from "../../../src/core/db.ts";
+import { createUser, personalSpaceId } from "../../../src/core/users.ts";
+import { listNotifications } from "../../../src/kernel/asks/notify.ts";
 import { boot } from "../../../src/main.ts";
 import { syncModules } from "../../../src/kernel/modules/host.ts";
 import { testApp, writeHomeConfig } from "../../helpers.ts";
@@ -98,7 +100,26 @@ it("drops a recovered reply its channel never takes after a day, keeping it in t
   await flushRecoveredReplies(app);
   expect(all(app.db, "select key from kv where key glob 'recovered-reply:*'")).toEqual([]);
   expect(threadMessages(app, t.thread.id).some((m) => m.role === "assistant" && m.text === "结论")).toBe(true);
+  expect(listNotifications(app, "owner")).toEqual([]);
   app.db.close();
+});
+
+it("渠道在线却一天都没收下的回复，停止重试时告诉会话的主人去网页看", async () => {
+  const app = testApp();
+  createUser(app, { id: "member", name: "示例成员" });
+  const thread = createThread(app, { userId: "member", channel: "refusing-test", key: "room", spaceId: personalSpaceId("member"), title: "核对项目 A" });
+  let attempts = 0;
+  const unregister = registerThreadSender("refusing-test", async () => { attempts++; throw new Error("refused"); });
+  try {
+    await deliverToThread(app, thread.id, "结论", { recoverReply: true });
+    expect(listNotifications(app, "member")).toEqual([]);
+    run(app.db, "update kv set value = json_set(value, '$.at', ?) where key glob 'recovered-reply:*'", new Date(Date.now() - 25 * 3600_000).toISOString());
+    await flushRecoveredReplies(app);
+    await flushRecoveredReplies(app);
+    expect(attempts).toBe(1);
+    expect(listNotifications(app, "member")).toMatchObject([{ title: "有一条回复没能发给你", link: `#/ask/${thread.id}` }]);
+    expect(listNotifications(app, "owner")).toEqual([]);
+  } finally { unregister(); app.db.close(); }
 });
 
 it("持续跟进关着时不补发它会话里存下的回复，别的会话照发", async () => {
