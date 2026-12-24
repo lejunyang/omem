@@ -40,6 +40,8 @@ export type ItemProvider = {
   targetHint?: string;
   /** The object kind (yours, no prefix) these entries are too: each entry's `key` is the object's key, and the item it becomes follows that object. */
   object?: string;
+  /** `false`: these entries are not requirements (releases, say), so a team that follows them gives them no level. */
+  tiers?: false;
   pull(ctx: CallContext, req: { target: string; cursor?: string }): Promise<{ items: ExternalItem[]; cursor?: string; done: boolean }>;
   setStatus?(ctx: WriteContext, req: { key: string; status: string; expectedRevision?: string }): Promise<{ revision?: string; status: string }>;
 };

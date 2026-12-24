@@ -40,7 +40,7 @@ type Declared = {
   parsers: Omit<import("../types.ts").SourceParser, "parse">[];
   materials: Omit<import("../types.ts").MaterialFilter, "check">[];
   kinds: (Omit<import("../types.ts").WikiPageKind, "check"> & { checked: boolean })[];
-  items: (Pick<import("../types.ts").ItemProvider, "id" | "label" | "statuses" | "targetHint" | "object"> & { writable: boolean })[];
+  items: (Pick<import("../types.ts").ItemProvider, "id" | "label" | "statuses" | "targetHint" | "object" | "tiers"> & { writable: boolean })[];
   devices: (Pick<import("../types.ts").DeviceProvider, "id" | "label" | "access"> & { renews: boolean })[];
   retrievers: { id: string; label: string }[];
   rerankers: { id: string; label: string }[];
