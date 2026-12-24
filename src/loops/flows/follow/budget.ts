@@ -6,7 +6,7 @@ import { stageTiming } from "../timing.ts";
 
 export const extraFollowNote = "临近计划时间或截止时间，今天的批数放宽一倍";
 
-function nearDeadline(app: App, id: string, at: Date) {
+export function nearDeadline(app: App, id: string, at: Date) {
   const tz = app.config.timezone, from = at.getTime(), to = from + 48 * 3600_000;
   const near = (value: string | null | undefined) => {
     if (!value) return false;

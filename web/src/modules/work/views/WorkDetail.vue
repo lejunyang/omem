@@ -397,7 +397,7 @@ const editing = ref(false);
             <span v-if="item.dueAt" :class="{ overdue: daysAgo(item.dueAt) > 0 }">截止 {{ dayLabel(item.dueAt) }}</span>
             <span v-if="item.spaceId !== 'personal'">{{ spaceName(item.spaceId) }}</span>
             <span>{{ d.timeline.length }} 条变化</span>
-            <span v-if="d.now">{{ dayLabel(d.now.at) }}整理</span>
+            <span v-if="d.now">{{ dayLabel(d.now.at) }}整理{{ d.now.quietSince ? "，之后没有变化" : "" }}</span>
           </p>
           <div v-if="leading" class="acts row wrap">
             <button v-if="editable" type="button" class="btn ghost sm" @click="editing = true"><Icon name="edit" :size="14" />编辑</button>

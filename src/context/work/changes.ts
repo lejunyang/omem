@@ -42,6 +42,8 @@ export type WorkChange = Cursor & {
   refs: string[];
   /** 事项现在的种类和状态。 */
   state?: string;
+  /** 记下它的那次运行：看过一遍的运行自己写的，下次不算新的变化。 */
+  runId?: string | null;
   source?: { id: string; space_id: string; uri: string; title: string; kind: string; updated_at: string; hash: string };
 };
 export type ChangeQuery = {
@@ -60,6 +62,8 @@ export type ChangeQuery = {
   newest?: boolean;
   /** 不算夜里从对应的知识库补读进来的旧页面。 */
   skipBacklog?: boolean;
+  /** 只要和这几件事项有关的（事项自己的、流程、挂着的指标、为它做的编码），共同的线下面别人的事项也在内；哪些能看由调用方定好。 */
+  items?: string[];
 };
 
 export const STAGE_WORDS: Record<string, string> = { pending: "未开始", gated: "等本人同意", doing: "进行中", blocked: "卡住", done: "完成", skipped: "跳过", stale: "要复核" };
@@ -71,7 +75,9 @@ const until = (q: ChangeQuery) => q.until ?? "9999";
 /** 这一页从哪一刻取起。同一刻里已经给过的，由 workChanges 按标识去掉。 */
 const from = (q: ChangeQuery) => q.after?.at ?? q.since;
 
-type ItemRow = { at: string; id: string; item_id: string; space_id: string; visibility: string; title: string; state: string };
+type ItemRow = { at: string; id: string; item_id: string; space_id: string; visibility: string; title: string; state: string; run_id?: string | null };
+/** 哪些事项：点名的几件，否则是这个人自己的。 */
+const whose = (q: ChangeQuery) => q.items ? { sql: `i.id in (${q.items.map(() => "?").join(",")})`, args: q.items } : { sql: "i.user_id = ?", args: [q.userId] };
 /** 事项的变化里这个人能看的。自己的事项一直能看，不要求能看空间里别人的。 */
 function ownItems(app: App, q: ChangeQuery) {
   const own = capabilityAccess(app, q.userId).range("items.view", true), spaces = new Set(own ? q.spaces.filter((s) => own.includes(s)) : q.spaces);
@@ -81,27 +87,29 @@ function ownItems(app: App, q: ChangeQuery) {
 
 function itemChanges(app: App, q: ChangeQuery): WorkChange[] {
   type Row = ItemRow & { text: string; refs: string };
+  const who = whose(q);
   return [
-    ...all<Row>(app.db, `select e.at, 'event:' || e.id id, e.item_id, i.space_id, i.visibility, i.title, i.kind || '/' || i.status state, e.text, e.source_refs refs from items i join item_events e on e.item_id = i.id
-      where i.user_id = ? and i.status != 'candidate' and e.kind in ('created','status','note','updated','stage','decision') and e.at >= ? and e.at < ?`, q.userId, from(q), until(q)),
+    ...all<Row>(app.db, `select e.at, 'event:' || e.id id, e.item_id, i.space_id, i.visibility, i.title, i.kind || '/' || i.status state, e.text, e.source_refs refs, e.run_id from items i join item_events e on e.item_id = i.id
+      where ${who.sql} and i.status != 'candidate' and e.kind in ('created','status','note','updated','stage','decision') and e.at >= ? and e.at < ?`, ...who.args, from(q), until(q)),
     // 流程阶段和指标另有自己的一类。
-    ...all<Row>(app.db, `select c.at, 'change:' || c.id id, c.item_id, i.space_id, i.visibility, i.title, i.kind || '/' || i.status state, c.summary text, c.refs from items i join item_changes c on c.item_id = i.id
-      where i.user_id = ? and i.status != 'candidate' and c.noise = 0 and c.origin not in ('flow','metric') and c.at >= ? and c.at < ?`, q.userId, from(q), until(q)),
+    ...all<Row>(app.db, `select c.at, 'change:' || c.id id, c.item_id, i.space_id, i.visibility, i.title, i.kind || '/' || i.status state, c.summary text, c.refs, c.run_id from items i join item_changes c on c.item_id = i.id
+      where ${who.sql} and i.status != 'candidate' and c.noise = 0 and c.origin not in ('flow','metric') and c.at >= ? and c.at < ?`, ...who.args, from(q), until(q)),
     // 改了却没记到时间线上的（换了上级、延长观察）。
     ...all<Row>(app.db, `select i.updated_at at, 'item:' || i.id id, i.id item_id, i.space_id, i.visibility, i.title, i.kind || '/' || i.status state, '有更新' text, i.source_refs refs from items i
-      where i.user_id = ? and i.status != 'candidate' and i.updated_at >= ? and i.updated_at < ? and not exists (select 1 from item_events e where e.item_id = i.id and e.at >= ? and e.at < ?)
-        and not exists (select 1 from item_changes c where c.item_id = i.id and c.at >= ? and c.at < ?)`, q.userId, from(q), until(q), q.since, until(q), q.since, until(q)),
-  ].filter(ownItems(app, q)).map((r) => ({ at: r.at, id: r.id, kind: "item", about: r.item_id, title: r.title, text: r.text, refs: json<string[]>(r.refs, []), state: r.state }));
+      where ${who.sql} and i.status != 'candidate' and i.updated_at >= ? and i.updated_at < ? and not exists (select 1 from item_events e where e.item_id = i.id and e.at >= ? and e.at < ?)
+        and not exists (select 1 from item_changes c where c.item_id = i.id and c.at >= ? and c.at < ?)`, ...who.args, from(q), until(q), q.since, until(q), q.since, until(q)),
+  ].filter(ownItems(app, q)).map((r) => ({ at: r.at, id: r.id, kind: "item", about: r.item_id, title: r.title, text: r.text, refs: json<string[]>(r.refs, []), state: r.state, runId: r.run_id }));
 }
 
 function flowChanges(app: App, q: ChangeQuery): WorkChange[] {
+  const who = whose(q);
   const rows = all<ItemRow & { stage_id: string; to_state: string; note: string; refs: string; definition: string | null }>(app.db,
-    `select l.at, 'stage:' || l.id id, l.item_id, i.space_id, i.visibility, i.title, i.kind || '/' || i.status state, l.stage_id, l.to_state, l.note, l.refs, f.definition
+    `select l.at, 'stage:' || l.id id, l.item_id, i.space_id, i.visibility, i.title, i.kind || '/' || i.status state, l.stage_id, l.to_state, l.note, l.refs, l.run_id, f.definition
      from items i join item_stage_log l on l.item_id = i.id left join item_flows f on f.item_id = i.id
-     where i.user_id = ? and i.status != 'candidate' and l.to_state in ('done','skipped','blocked','gated') and l.at >= ? and l.at < ?`, q.userId, from(q), until(q));
+     where ${who.sql} and i.status != 'candidate' and l.to_state in ('done','skipped','blocked','gated') and l.at >= ? and l.at < ?`, ...who.args, from(q), until(q));
   return rows.filter(ownItems(app, q)).map((r) => {
     const name = json<{ stages?: { id: string; name?: string }[] }>(r.definition ?? "{}", {}).stages?.find((s) => s.id === r.stage_id)?.name ?? r.stage_id;
-    return { at: r.at, id: r.id, kind: "flow", about: r.item_id, title: r.title, state: r.state, refs: json<string[]>(r.refs, []),
+    return { at: r.at, id: r.id, kind: "flow", about: r.item_id, title: r.title, state: r.state, refs: json<string[]>(r.refs, []), runId: r.run_id,
       text: `${name} ${STAGE_WORDS[r.to_state]}${r.to_state === "blocked" && r.note ? `（${truncate(r.note.replace(/\s+/g, " "), 60)}）` : ""}` };
   });
 }
@@ -124,12 +132,13 @@ function meetingChanges(app: App, q: ChangeQuery): WorkChange[] {
 
 const metricChanges = (app: App, q: ChangeQuery): WorkChange[] =>
   flaggedMetrics(app, q.since, { until: q.until, spaces: q.spaces.filter((s) => can(app, q.userId, "metrics.view", s)) })
+    .filter((f) => !q.items || !!f.metric.itemId && q.items.includes(f.metric.itemId))
     .map((f) => ({ at: f.at, id: `metric:${f.metric.id}:${f.dims}`, kind: "metric", about: f.metric.id, title: f.metric.name, text: f.line.slice(2), refs: [] }));
 
 /** 一件交办只算最近一次：再动了就挪到新的时间上。 */
 const codeChanges = (app: App, q: ChangeQuery): WorkChange[] =>
   listCodeWorks(app, { forUserId: q.userId, ended: true, limit: 500 })
-    .filter((w) => w.updatedAt >= q.since && w.updatedAt < until(q) && (!w.spaceId || q.spaces.includes(w.spaceId)))
+    .filter((w) => w.updatedAt >= q.since && w.updatedAt < until(q) && (!w.spaceId || q.spaces.includes(w.spaceId)) && (!q.items || !!w.item && q.items.includes(w.item.id)))
     .map((w) => ({
       at: w.updatedAt, id: `work:${w.rootId}`, kind: "code", about: w.rootId, title: w.title, refs: [`run:${w.latestId}`],
       text: `${w.branchReview ? "（评审分支）" : ""}${w.repos.length ? ` ${w.repos.map((r) => `${r.space}${r.branch ? `@${r.branch}` : ""}`).join("、")}` : ""}：${w.stage.text}${w.now ? `，${truncate(w.now, 60)}` : ""}${w.item ? `；事项 ${w.item.id}` : ""}`,
@@ -212,6 +221,18 @@ export const meetingLines = (app: App, changes: WorkChange[]) =>
 export const codeLines = (changes: WorkChange[]) =>
   changes.filter((c) => c.kind === "code").reverse().map((c) => `- ${c.about}「${truncate(c.title, 50)}」${c.text}`);
 export const metricLines = (changes: WorkChange[]) => changes.filter((c) => c.kind === "metric").map((c) => `- ${c.text}`);
+
+/** 逐条列出，早的在前，带出处：交给处理这件事的运行，它照着用，不用再逐个去查。时间线和关键变化记了同一句的只列一次。 */
+export function changeLines(app: App, changes: WorkChange[], limit = 40) {
+  const seen = new Set<string>();
+  const rows = changes.flatMap((c) => {
+    const text = c.kind === "metric" ? c.text : `${c.about}「${truncate(c.title, 40)}」${c.kind === "code" ? c.text : `：${flat(c.text, 200)}`}`;
+    if (seen.has(text)) return [];
+    seen.add(text);
+    return [`- ${localStamp(c.at, app.config.timezone, { short: true })} ${text}${c.refs.slice(0, 3).map((r) => ` ${r}`).join("")}`];
+  });
+  return [...(rows.length > limit ? [`（更早的 ${rows.length - limit} 条没有列）`] : []), ...rows.slice(-limit)].join("\n") || NO_CHANGE;
+}
 
 /** 没有变化的一段写明，读的人不用再查。 */
 export const NO_CHANGE = "（没有变化，不用再查）";

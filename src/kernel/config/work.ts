@@ -203,11 +203,13 @@ export const workFields = {
       quietMinutes: z.number().min(0).max(1440).default(20),
       maxMessages: z.number().int().min(1).max(1000).default(30),
       maxRunsPerDay: z.number().int().min(0).max(100000).default(12),
-    }).default(() => ({ enabled: true, quietMinutes: 20, maxMessages: 30, maxRunsPerDay: 12 })),
+      /** 同一件事刚跟进或接手过，这么多分钟里的新变化攒到一起处理。0 是不攒。 */
+      gapMinutes: z.number().min(0).max(1440).default(60),
+    }).default(() => ({ enabled: true, quietMinutes: 20, maxMessages: 30, maxRunsPerDay: 12, gapMinutes: 60 })),
     idleRounds: z.number().int().min(1).max(100).default(3),
     autoAdvance: z.number().int().min(1).max(20).default(3),
     staleDays: z.number().min(1).max(365).default(2),
-  }).default(() => ({ commits: { enabled: true, quietMinutes: 30 }, autoAdvance: 3, staleDays: 2, idleRounds: 3, gateLadder: { enabled: true, after: 5 }, follow: { enabled: true, quietMinutes: 20, maxMessages: 30, maxRunsPerDay: 12 } })),
+  }).default(() => ({ commits: { enabled: true, quietMinutes: 30 }, autoAdvance: 3, staleDays: 2, idleRounds: 3, gateLadder: { enabled: true, after: 5 }, follow: { enabled: true, quietMinutes: 20, maxMessages: 30, maxRunsPerDay: 12, gapMinutes: 60 } })),
   /**
    * Work lines (items/lifecycle.ts): a line that looks done is watched `watchDays` (its 关注 still reads its
    * groups, its metrics are still taken) and ends by itself once nothing new came up in that time.
