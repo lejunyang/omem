@@ -6,7 +6,7 @@
 
 用 `GET /api/runs/sends` 查下表的 `task`。`daily.site` 区分决策请求（`decision`）、一次性调用（`oneoff`）和 Agent 启动（`agent`）。`daily.lane` 和 `byLane` 按发送时的通道统计。升级前的记录、未登记的任务和没有独立通道的步骤都计入空串。
 
-`byTask` 合并同一任务在各发送处的次数，附当前登记的 `label` 和 `lane`。关掉模块仍可查到名称。表中“轻判不可用时”列写登记值，横线表示没有这一步。`run` 沿用原流程，`hold` 留到补看，`skip` 跳过这批。实例设置目前由心跳巡检读取。
+`byTask` 合并同一任务在各发送处的次数，附当前登记的 `label` 和 `lane`。关掉模块仍可查到名称。表中“轻判不可用时”列写登记值，横线表示没有这一步。`run` 沿用原流程，`hold` 留到补看，`skip` 跳过这批。各任务运行时读取自己的登记值和实例设置，见各模块的 `modelTasks`。
 
 | 任务 | 发送计数的 `task` | 通道 | 轻判不可用时 | 当前一批 / 限制 | 先做的改动 |
 | --- | --- | --- | --- | --- | --- |
@@ -26,7 +26,7 @@
 | [事项结算](../../../src/kernel/agent/jobs/periodic.ts#L59)、跟进和到期检查 | `item-settle:item-follow`、`follow`、`item-follow:item-follow`、`item-deadline-check:assistant` | P1 | 预筛和跟进为 `run`，其余为 — | 周期筛选的结算每类取至多 20 个候选，持续跟进另外由对象状态、群消息触发。精读按“事项跟进”技能记下本次任务所属用户的事项变化。读完或预判跳过就推进游标。其他人的事项仍由单独的事项跟进接手。精读没读到或等过时限的行由事项跟进读原文，结算和到期检查仍按时执行。 | 已接手、已答复、到期和明确转换可以确定性判断。只订阅与下一步相关的证据，防止每条群消息都唤起每个开放事项。 |
 | [帮你回复](../../../src/loops/rules/listen/first-look.ts)、[联合分诊](../../../src/loops/intake/listen-triage.ts)、[在跟的问题](../../../src/loops/intake/listen-problems.ts) | `firstlook`、`first-look:first-look`、`listen-triage:listen-triage`、`watch` | P1 | `run` | 帮你回复限时 90 秒，超时、出错都按“接着查”起深查；规则每条每天 30 次，超过后直接交给 Agent。联合分诊本身是一次 Agent 运行，失败时每个关注照常各跑一批。在跟的问题到回查时间不过预筛，也不占关注的每日次数。 | 并进总方案 2.1 的阶梯，和有人找你共用结论和每日次数；轻判不可用时按任务的配置处理，联合分诊失败不扩散到每个关注。 |
 | [规则引擎](../../../src/loops/rules/engine.ts)的模型判断 | `rule-judge`、`rule-check` | P1 | `run` | 每条规则每小时最多 60 次模型判断，计数只在内存里；另有 `check` 动作、60 秒一次的快速检查、定时、文档轮询、对象和内部事件、网页观察自动建的规则。 | 判断计数持久化并进统一预算；同一事件多条规则共用一次事实整理，不各问一遍。 |
-| [持续跟进](../../../src/loops/situations/instances.ts)、[工作线现状](../../../src/loops/intake/listen-assist.ts)、[流程接手](../../../src/loops/flows/takeover.ts)、长任务和编码的自动跟进 | `situation`、`situation-awareness`、`situation-teaching`、`item-takeover:assistant`、`supervise:supervisor` | P1 | 持续跟进为 `run`，其余为 — | 持续跟进每条每天 12 次（硬上限 100），归属由决策模型判；工作线每人每天 8 次；接手每件每天 6 次；长任务按检查间隔唤醒。 | 都按订阅的变化触发，没有变化不唤醒；各自的每日次数并进按人的预算。 |
+| [持续跟进](../../../src/loops/situations/instances.ts)、[工作线现状](../../../src/loops/intake/listen-assist.ts)、[流程接手](../../../src/loops/flows/takeover.ts)、长任务和编码的自动跟进 | `situation`、`situation-awareness`、`situation-teaching`、`item-takeover:assistant`、`supervise:supervisor` | P1 | 持续跟进的归属为 `skip`，进展和提议为 `run`，其余为 — | 持续跟进每条每天 12 次（硬上限 100），归属由决策模型判；工作线每人每天 8 次；接手每件每天 6 次；长任务按检查间隔唤醒。 | 都按订阅的变化触发，没有变化不唤醒；各自的每日次数并进按人的预算。 |
 | 自动建事项、流程判断和对账 | `item`、`flow-blocker`、`flow-when`、`flow-done`、`flow-reconcile:flow-reconcile` | P1 | `run` | 按候选事项和正在推进的阶段判断。 | 按变化触发。 |
 | 认领代码提交和执行流程阶段 | `commit-claim:commit-claim`、`flow-stage:角色` | P1 | — | 流程按阶段选择内置角色，档案用 `assistant`。 | 按变化触发。 |
 | 档案、关注和流程复盘，重答、评测、问法补写、未搜到的核查和归档夜扫 | `profile-review:coach`、`listen-coach:listen-coach`、`flow-review:coach`、`replay-arm:assistant`、`eval-arm:assistant`、`asks-backfill:asks-writer`、`miss-scout:miss-scout` | P3 | — | 各有批量或每日上限。归档夜扫选出材料后交给自动归档。 | 按可延迟的任务安排。 |

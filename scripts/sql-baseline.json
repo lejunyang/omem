@@ -427,7 +427,7 @@
       }
     },
     "json_extract": {
-      "count": 676,
+      "count": 677,
       "files": {
         "src/adapters/channels/lark/auth/lark-readers-sync.ts": 3,
         "src/adapters/channels/lark/bot/actions/context.ts": 1,
@@ -559,7 +559,7 @@
         "src/kernel/agent/run/profiles.ts": 2,
         "src/kernel/agent/run/run-scope.ts": 1,
         "src/kernel/agent/run/run-writes.ts": 1,
-        "src/kernel/agent/run/runs.ts": 9,
+        "src/kernel/agent/run/runs.ts": 10,
         "src/kernel/agent/runs/read.ts": 8,
         "src/kernel/agent/sandbox/sandbox-assets.ts": 1,
         "src/kernel/agent/session/history.ts": 2,
@@ -1329,7 +1329,7 @@
       }
     },
     "on conflict": {
-      "count": 245,
+      "count": 246,
       "files": {
         "src/adapters/channels/lark/auth/lark-readers-sync.ts": 5,
         "src/adapters/channels/lark/bot/lark-bots.ts": 1,
@@ -1489,7 +1489,7 @@
         "src/loops/rules/fast.ts": 1,
         "src/loops/rules/members/personal.ts": 1,
         "src/loops/rules/own-writes.ts": 1,
-        "src/loops/rules/probes/probes.ts": 1,
+        "src/loops/rules/probes/probes.ts": 2,
         "src/loops/rules/run-as.ts": 1,
         "src/loops/rules/store.ts": 1,
         "src/loops/situations/chat.ts": 1,
