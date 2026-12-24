@@ -1519,7 +1519,7 @@
       }
     },
     "rowid": {
-      "count": 100,
+      "count": 102,
       "files": {
         "src/adapters/channels/lark/bot/messages.ts": 1,
         "src/adapters/channels/lark/bot/replies.ts": 1,
@@ -1571,6 +1571,8 @@
         "src/loops/improve/replay/questions.ts": 4,
         "src/loops/improve/study-user.ts": 1,
         "src/loops/improve/worlds/freeze.ts": 1,
+        "src/loops/improve/worlds/inside.ts": 1,
+        "src/loops/improve/worlds/products.ts": 1,
         "src/loops/mocks/conversation.ts": 1,
         "src/loops/situations/chat.ts": 1,
         "src/loops/situations/instances.ts": 1,

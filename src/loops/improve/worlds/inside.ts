@@ -1,7 +1,7 @@
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { App } from "../../../core/app.ts";
-import { all, run } from "../../../core/db.ts";
+import { all, one, run } from "../../../core/db.ts";
 import { now } from "../../../core/util.ts";
 import { cancelRun, getRun, stopWorker, waitForRun, type Run, type RunKind } from "../../../kernel/agent/run/runs.ts";
 import { releaseBackgroundSessions } from "../../../kernel/agent/session/background-sessions.ts";
@@ -77,7 +77,7 @@ export async function runJob(job: ChildJob, start: Boot) {
   const limit = AbortSignal.timeout(Math.max(1, Math.round(job.timeoutMs - (performance.now() - began))));
   const over = new Promise<never>((_, fail) => limit.addEventListener("abort", () => fail(new Error(`超过 ${Math.round(job.timeoutMs / 1000)} 秒没有跑完`)), { once: true }));
   over.catch(() => {});
-  const since = now();
+  const since = now(), had = one<{ n: number }>(app.db, "select coalesce(max(rowid), 0) n from runs")!.n;
   const world: World = { app, since, signal: limit, async done({ id }) {
     await waitForRun(app, id);
     const r = getRun(app, id);
@@ -96,7 +96,7 @@ export async function runJob(job: ChildJob, start: Boot) {
   // Nothing new starts (a page that was not written would be tried again), what goes on is stopped and put down.
   stopWorker();
   await stopRuns(app, since);
-  collectProducts(app, since, join(job.out, "products"));
+  collectProducts(app, { since, after: had }, join(job.out, "products"));
   // Sessions kept open for the next run of a role are in this machine's own login: deleted there, not left behind.
   await within(SETTLE_MS, releaseBackgroundSessions(app));
   result.ms = Math.round(performance.now() - began);

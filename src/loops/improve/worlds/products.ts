@@ -22,14 +22,14 @@ const roleOf = (app: App, roles: string[], system: string | null) => roles.lengt
  * version of a page handed in, refused ones too), `pages/`, `memories.json`, `nominations.json`, `usage.json`, and
  * `timeline.json`, which says what happened in order and names the files above.
  */
-export function collectProducts(app: App, since: string, dir: string) {
+export function collectProducts(app: App, { since, after = 0 }: { since: string; /** The last run (rowid) that was there before: one that the frozen library has from later than `since` is not of this replay. */ after?: number }, dir: string) {
   const save = (name: string, text: string) => {
     mkdirSync(dirname(join(dir, name)), { recursive: true });
     writeFileSync(join(dir, name), text);
     return name;
   };
   const data = (name: string, value: unknown) => save(name, JSON.stringify(value, null, 2));
-  const rows = all<RunRow>(app.db, "select id, kind, title, roles from runs where created_at >= ? order by created_at, id", since);
+  const rows = all<RunRow>(app.db, "select id, kind, title, roles from runs where created_at >= ? and rowid > ? order by created_at, id", since, after);
   const steps: Step[] = [], lines = { events: [] as string[], calls: [] as string[] };
   /** Numbered as they come, so that a folder's listing reads in order. */
   const files = { prompts: 0, drafts: 0 };
