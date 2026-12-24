@@ -136,8 +136,8 @@ export type Notification = {
   quiet?: string;
   /** A `later` one still waiting for its time of day (releaseLater). */
   held?: boolean;
-  /** `direct`: counted in the day's direct pushes; `over`: held for the next list because the day had its number already (daily/limit.ts). */
-  daily?: "direct" | "over";
+  /** `direct`: counted in the day's direct pushes; `over`: held for the next list because the day had its number already; `free`: pushed outside that number (daily/limit.ts). */
+  daily?: "direct" | "over" | "free";
   /** The `later` notifications this one lists (they went out as its lines). */
   bundle?: string[];
   /** What it happened for, when the same can happen again (notifyRecurring); `times` and `since` count the repeats folded into it. */
@@ -316,7 +316,7 @@ export function notify(
   // An item notice the assistant started for someone who does not get those pushed (core/item-push.ts): only the list.
   const muted = itemPushMuted(app, n);
   const later = deliveryPlan(app, { ...n, replaces: noCard ? undefined : n.replaces, outlet: "notify" }).when === "later";
-  if (!muted && !later && push && countsDaily(n, { edits: !!replaced && !noCard, waited: input.waited })) n.daily = dailyFull(app, userId) ? "over" : "direct";
+  if (!muted && !later && push && n.urgency !== "silent" && (!replaced || noCard)) n.daily = !countsDaily(n, input.waited) ? "free" : dailyFull(app, userId) ? "over" : "direct";
   const held = !muted && (later || n.daily === "over");
   if (held) n.held = true;
   run(app.db, "insert into notifications(id,at,title,body,link,user_id,context) values(?,?,?,?,?,?,?)", n.id, n.at, n.title, n.body, n.link, n.userId, JSON.stringify({ dedupKey: n.dedupKey, askId: n.askId, entity: n.entity, entityId: n.entityId, sourceRefs: n.sourceRefs, eventId: n.eventId, runId: n.runId, agentInitiated: n.agentInitiated, personal: n.personal, reportTool: n.reportTool, urgency: n.urgency, scheduled: n.scheduled, plain: n.plain, digest: n.digest, replaces: n.replaces, tone: n.tone, replyDraft: n.replyDraft, images: n.images, view: n.view, ...(held ? { held: 1 } : {}), daily: n.daily, bundle: n.bundle, cause: n.cause, times: n.times, since: n.since, need: n.need, ask: n.ask, did: n.did, options: n.options }));
