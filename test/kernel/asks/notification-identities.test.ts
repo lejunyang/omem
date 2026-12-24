@@ -49,7 +49,7 @@ it("成员等模型超时后，提醒回到该次运行的用户", async () => {
   app.config.agents.policy = policySchema.parse({ classes: { routine: { use: ["cheap"], strict: true } } });
   setRunOutput(app, run.id, { aiPolicyWaitUntil: Date.now() - 1 });
   await expect(waitForPolicy(app, policyScope(app, "ingest")!, run.id)).rejects.toThrow(/等待 AI 超时/);
-  expect(sent()).toMatchObject([{ title: "等待 AI 超时", user_id: userId }]);
+  expect(sent()).toMatchObject([{ title: expect.stringMatching(/^等不到 AI：/), user_id: userId }]);
 });
 
 it("命令审批过期且已没有会话接收回执时，结果归发起人", async () => {
