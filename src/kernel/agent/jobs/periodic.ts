@@ -72,7 +72,7 @@ export async function sweepItems(app: App) {
   const expired = expireDue(app);
   (await import("../../../context/items/work/auto.ts")).sweepCandidates(app);
   try { (await import("../../../context/items/changes/update-proposals.ts")).settleItemUpdates(app); } catch (e) { console.warn(`[omem] 跨空间的事项进展没并入：${(e as Error).message}`); }
-  try { await (await import("../../../context/metrics/metrics.ts")).sweepMetricProposals(app); } catch (e) { console.warn(`[omem] 指标提议没清点：${(e as Error).message}`); }
+  try { await (await metricModule()).sweepMetricProposals(app); } catch (e) { console.warn(`[omem] 指标提议没清点：${(e as Error).message}`); }
   // Each person's items in a run of their own (their AI login first, then the owner's: member-run-ai.ts
   // QUIET_MEMBER_KINDS), one at a time per person. The owner's id stays in `settle`; members' in `members`.
   const people = [OWNER, ...listUsers(app).filter((u) => u.id !== OWNER && activeUser(u) && u.kind === "person").map((u) => u.id)];
@@ -105,7 +105,7 @@ function itemsOfNote(ctx: RunContext, user: string) {
   return `\n\n这些是 ${name} 的事项：下面说的“本人”是 ${name}（聊天里标“（本人）”的发言人）。只按 ${name} 自己的话和动作判断；结论只记在事项上，不发消息。`;
 }
 
-const metricModule = () => import("../../../context/metrics/metrics.ts");
+const metricModule = () => import("../../../context/metrics/collect.ts");
 export async function checkScheduledTask(ctx: RunContext) {
   if (!ctx.run.input.metricCollect) return null;
   const { metricRunScope } = await metricModule();
@@ -227,7 +227,7 @@ export async function heartbeat(ctx: RunContext, { offerDeadlineChecks, queueDea
   } catch (e) {
     console.warn(`[omem] 关注的案例和经验：${(e as Error).message}`);
   }
-  // Metrics (src/context/metrics/metrics.ts): scheduled ones get their collection run; omem's own use is kept day by day.
+  // Metrics (src/context/metrics/collect.ts): scheduled ones get their collection run; omem's own use is kept day by day.
   try {
     if (consumerActive("metrics.collect-due")) await (await metricModule()).collectDue(app);
     // Where each line stands (channels/listen-assist.ts), and once a day one card with their next steps (items/lines.ts).

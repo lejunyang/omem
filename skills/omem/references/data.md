@@ -3,16 +3,19 @@
 本人工作上的数据由 omem 记下来、按时取、看变化：需求的埋点事件量、上线后的报错和使用量、迁移时旧平台和新平台的对比、本人关心的业务指标。后台可以调用插件数据源取数，也可以让 Agent 按技能读取。
 
 - 权限按指标所在空间检查：「看指标」只读业务指标；「维护工作指标」才能定义、记录、保留或弃用业务指标。它们不授予查看其他成员运行用量的权限。
-- `metric_define(name, why, query?, providerId?, providerQuery?, plan_ref?, source?, description?, unit?, item?, context?, schedule?, baseline?, threshold?, direction?, view?, status?)`：定义或修改一个指标（同名即更新）。
+- `metric_define(name, why, query?, providerId?, providerQuery?, script?, accept_diff?, plan_ref?, source?, description?, unit?, item?, context?, schedule?, baseline?, threshold?, direction?, view?, status?)`：定义或修改一个指标（同名即更新）。
   - `why` 一句话写这个数回答本人的什么问题，新建必填；从观测计划来的写 `plan_ref`（`src:<计划的材料 id>#L起-L止`）。本人在数据页凭这两样决定留不留。
   - 配置插件采集时，`providerId` 填数据源全名（如 `example:requests`），`providerQuery` 按该数据源的查询结构填写。可用数据源和查询结构见 `GET /api/metrics/providers`。到期时相同空间、用户和数据源的查询会合批执行。
   - 使用 Agent 采集时，`query` 要写到另一个 Agent 照着能取到同样的数：技能名、命令或查询语句、参数、时间范围、取哪一列；只写只读的查法。已有指标传 `providerId: null` 和文字查法可切回 Agent。
+  - 查法每次都一样、不用判断的，用脚本取，不花 AI：`script: {name, args?, after?, on_change?}`，`name` 是预查库里的脚本，没有就先用 `propose_probe` 提，提了就能绑，本人保存后开始用。`after` 是每天几点以后取（默认 09:00），`on_change` 填 `look`（数变化大时先叫 AI 看，默认）或 `tell`（直接通知本人）。`script: null` 改回按 `query` 取。只有本人的指标能用。
+    - 脚本从事件 JSON 的 `args` 读 `from`、`to`（每天和每周是日期，两头都含，到昨天；每小时是 ISO 时间）和自己的参数，输出 `[{"at": "2026-01-05", "value": 12, "dims": {"端": "PC"}}]`。没有数的日子不列，不要写 0；取不到就报错退出，不要输出空数组。
+    - 绑的时候先跑一次，没取成或和已有的数对不上就不保存。先查清哪边的口径对，脚本才对的再传 `accept_diff: true`。
   - `source` 用数据源目录里的叫法；挂到事项（`item`）或关注（`context`）上，事项页和关注会话会看到它的变化。
   - `schedule`（none / hourly / daily / weekly）是后台多久取一次：到时间由相应的数据源或 Agent 取数。Agent 按空间和采集人分批。改查法、来源、名称或单位后用编辑人的账号，单改门槛或频率不换人。没有空间写权限就停止采集。
   - `threshold` 是相对变化（默认 0.3），`direction` 说哪个方向是好的（报错 down-good，使用量 up-good）。
   - `view` 是网页上的画法：`{kind: line | area | bar | stack | compare | pie | table | number, compareBy?, ratio?, focus?}`。分维度的（新 / 旧、PC / H5）用 `compare`，`compareBy` 写维度名；`ratio: true` 另画一张占比，`focus` 是卡片上显示、占比里画的那一组；`pie` 画最近一次的构成；`number` 只看最新的数；不传是走势线。只有一两天的数时网页直接写数和日期，不画空的线。
 - 谁定的算数：本人这一轮亲口要的（或网页上本人改的）直接生效；其余（后台运行、观测计划）新建的都是**提议**，照样按时取数，变化不通知本人，放在数据页，不会去问本人（本人想看时点“保留 / 改 / 不要”）。提议有门槛：必须是会反复出现在业务汇报里的业务或产品数字，有持续更新的数据来源（所以要写 `schedule`；观测计划里等上线后才有数的可以先用 none，但必须带 `plan_ref`），和所属事项或工作线的目标直接相关。单件事的完成进度计数（“还剩几条没做”）、一次性试验或验收里量出来的值、排查过程中的中间数不是指标，记到事项的进展或工作文件里。既没写 `schedule` 又没有 `plan_ref` 的会被拒绝，有决策模型时宿主还会按这条门槛判一次；已有的提议里不合门槛的、7 天（等上线的 30 天）没取到过数的，宿主会自己收掉并在数据页留一句原因。每天看线的运行不能新建指标，只能给已有的记数。本人不要过的指标不能再提（同名会被拒绝）；本人在对话里说留下某个提议时传 `status: "active"`，说不要时传 `"dropped"`。
-- `metric_record(metric, points: [{value, at?, dims?, note?}])`：记下取到的值。`at` 写数据所属的时间（日数据写那一天），分维度的每个维度一条（`dims: {平台: "新"}`，维度名和 `view.compareBy` 一致）。和基线（`baseline`，或前几次的中位数）比变化超过门槛时，本人留下的指标由宿主告诉本人，写进关联的关注会话和事项时间线；提议和暂停的指标只记数不通知。
+- `metric_record(metric, points: [{value, at?, dims?, note?}])`：记下取到的值。`at` 写数据所属的时间（日数据写那一天），分维度的每个维度一条（`dims: {平台: "新"}`，维度名和 `view.compareBy` 一致）。和基线（`baseline`，或前几次的中位数）比，刚越过门槛时（一直在门槛外不重复说），本人留下的指标由宿主告诉本人，写进关联的关注会话和事项时间线；提议和暂停的指标只记数不通知。
 - 本人在线的对话里记数时，指标已有的事项关联优先；指标没有关联事项时，越过门槛的变化及时间线事件记到当轮工作线。
 - `metric_read(metric?, item?, context?, days?, dims?, chart?)`：不传 `metric` 列出指标、各自最近的变化，以及“AI 提议的指标最近的去留”（本人留下、不要的，和宿主按门槛收掉的）；传了给出定义、最近的点和变化。`chart: true` 时按指标的 `view` 附 ` ```chart ` 代码块（图的数据，带占比的有两段），写报表时原样放进工作文件，网页上会画成图。
 

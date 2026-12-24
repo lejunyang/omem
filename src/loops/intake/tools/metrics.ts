@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { moduleDef } from "../../../kernel/tools/registry.ts";
 import { metricViewSchema } from "../../../context/metrics/metrics.ts";
+import { metricScriptSchema } from "../../../context/metrics/script-take.ts";
 import { requireItem } from "../../../context/items/access.ts";
 import { can } from "../../../kernel/identity/permissions.ts";
 import { OWNER } from "../../../core/users.ts";
@@ -28,6 +29,8 @@ function registerMetricTools() {
       providerId: z.string().min(1).nullable().optional().describe("插件数据源全名；传 null 改回 Agent 按 query 取数"),
       providerQuery: z.unknown().optional().describe("按数据源查询结构填写的参数"),
       query: z.string().max(4000).optional().describe("怎么查：技能名、命令或查询语句、参数和时间范围，另一个 Agent 照着能取到同样的数"),
+      script: metricScriptSchema.nullable().optional().describe("用预查库里的脚本取数，不花 AI；传 null 改回按 query 取。脚本从事件的 args 读 from、to（含两头的日期，hourly 是 ISO 时间）和自己的参数，输出 JSON 数组 [{at: \"2026-01-05\", value: 12, dims: {端: \"PC\"}}]，没有数的日子不列，不要写 0。绑定时先跑一次，和已有的数对不上不会保存"),
+      accept_diff: z.boolean().optional().describe("查清是脚本的口径才对时传 true：已有的数换成脚本的"),
       item: z.string().optional().describe("关联的事项 id"),
       context: z.string().optional().describe("关联的关注 id"),
       space: z.string().optional(),
@@ -39,7 +42,8 @@ function registerMetricTools() {
       status: z.enum(["active", "paused", "dropped"]).optional().describe("本人亲口说留下 active / 暂停 paused / 不要 dropped；后台运行不用传"),
     }),
     handler: async (ctx, a) => {
-      const { defineMetric, getMetric, metricLessons } = await import("../../../context/metrics/metrics.ts");
+      const { getMetric, metricLessons } = await import("../../../context/metrics/metrics.ts");
+      const { saveMetric } = await import("../../../context/metrics/script-take.ts");
       if (a.item) {
         const item = requireItem(ctx.app, a.item, ctx.userId, "write");
         inScope(ctx, item.spaceId, "指标关联的事项", "items.edit");
@@ -56,19 +60,19 @@ function registerMetricTools() {
       // A new proposal is held against the bar before it is made (data/metrics.ts METRIC_BAR).
       if (!prev && by === "agent" && ((a.schedule && a.schedule !== "none") || a.plan_ref)) {
         const { judgeMetricProposal, METRIC_BAR } = await import("../../../context/metrics/metrics.ts");
-        const v = await judgeMetricProposal(ctx.app, { name: a.name, why: a.why ?? "", unit: a.unit ?? "", query: a.query ?? "", schedule: a.schedule ?? "none（观测计划里的，等上线后再定）", itemId: a.item ?? null });
+        const v = await judgeMetricProposal(ctx.app, { name: a.name, why: a.why ?? "", unit: a.unit ?? "", query: a.query ?? (a.script ? `预查库的脚本「${a.script.name}」` : ""), schedule: a.schedule ?? "none（观测计划里的，等上线后再定）", itemId: a.item ?? null });
         if (getMetric(ctx.app, a.id ?? a.name)) throw new HttpError(409, "这个指标刚刚有了变化，请重新读取后再决定");
         writeSpace(ctx, spaceId, "metrics.edit");
         if (a.item) requireItem(ctx.app, a.item, ctx.userId, "write");
         if (v && !v.ok) throw new HttpError(409, `没有建这个指标（${v.why}）。${METRIC_BAR}这个数值得留的话记到事项的进展或工作文件里；本人让你做数据、报表时再按他要的定义。`);
       }
-      const m = defineMetric(ctx.app, {
+      const { metric: m, note } = await saveMetric(ctx.app, {
         id: a.id, name: a.name, why: a.why, planRef: a.plan_ref, description: a.description, unit: a.unit, source: a.source, query: a.query,
-        providerId: a.providerId, providerQuery: a.providerQuery,
+        providerId: a.providerId, providerQuery: a.providerQuery, script: a.script, acceptDiff: a.accept_diff,
         itemId: a.item, contextId: a.context, spaceId,
         schedule: a.schedule, baseline: a.baseline, threshold: a.threshold, direction: a.direction, view: a.view, status: a.status,
       }, { by, runId: ctx.runId, userId: ctx.userId });
-      const taking = `采集：${m.schedule}${m.schedule === "none" ? "" : "，后台到时间按查法取数"}。现在就有数的用 metric_record 记下。`;
+      const taking = note || `采集：${m.schedule}${m.schedule === "none" ? "" : m.script ? "，后台到时间跑脚本取数" : "，后台到时间按查法取数"}。${m.script ? "" : "现在就有数的用 metric_record 记下。"}`;
       if (m.status !== "proposed") return `已${a.id ? "更新" : "保存"}指标「${m.name}」（${m.id}）：${m.status === "active" ? "在看" : m.status === "paused" ? "暂停" : "本人不要了，不再取数"}。${m.status === "dropped" ? "" : taking}`;
       const lessons = can(ctx.app, ctx.userId, "metrics.view", m.spaceId) ? metricLessons(ctx.app, { spaces: [m.spaceId] }) : "";
       return `已${a.id ? "更新" : "提议"}指标「${m.name}」（${m.id}）：放在数据页，本人想看时留下、改或不要，不会去问他；照样取数，变化不通知本人。${taking}${lessons ? `\n\n${lessons}` : ""}`;
@@ -84,12 +88,12 @@ function registerMetricTools() {
       points: z.array(z.object({ value: z.number(), at: z.string().optional().describe("数据所属的时间（ISO），例如昨天的日数据写昨天"), dims: dimsSchema, note: z.string().max(300).optional() })).min(1).max(200),
     }),
     handler: async (ctx, a) => {
-      const { recordPoints, requireMetric, describeChange } = await import("../../../context/metrics/metrics.ts");
+      const { recordPoints, requireMetric, describeChange, dimsText } = await import("../../../context/metrics/metrics.ts");
       const m = requireMetric(ctx.app, a.metric);
       writeSpace(ctx, m.spaceId, "metrics.edit");
-      const changes = await recordPoints(ctx.app, m.id, a.points, ctx.runId, !m.itemId && ownTurn(ctx) ? turnLine(ctx, "items.operate")?.id : undefined);
-      const told = m.status === "active" ? "（超过门槛，已告诉本人）" : m.status === "proposed" ? "（超过门槛；指标还待本人确认，没有通知）" : "（超过门槛；指标暂停中，没有通知）";
-      const lines = changes.filter((c) => c.change).map((c) => `${Object.keys(c.dims).length ? `[${Object.entries(c.dims).map(([k, v]) => `${k}=${v}`).join(",")}] ` : ""}${describeChange(m, c.change!)}${c.change!.flagged ? told : ""}`);
+      const changes = await recordPoints(ctx.app, m.id, a.points, ctx.runId, { defaultItemId: !m.itemId && ownTurn(ctx) ? turnLine(ctx, "items.operate")?.id : undefined });
+      const told = (fresh: boolean) => m.status === "active" ? fresh ? "（超过门槛，已告诉本人）" : "（还在门槛以外，越过那次已经告诉过本人）" : m.status === "proposed" ? "（超过门槛；指标还待本人确认，没有通知）" : "（超过门槛；指标暂停中，没有通知）";
+      const lines = changes.filter((c) => c.change).map((c) => `${dimsText(c.dims)}${describeChange(m, c.change!)}${c.change!.flagged ? told(c.fresh) : ""}`);
       return `已记 ${a.points.length} 个点。${lines.length ? `\n${lines.join("\n")}` : ""}`;
     },
   });

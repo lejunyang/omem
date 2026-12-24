@@ -7,21 +7,26 @@ import { extensions } from "../modules/extension-points.ts";
 /**
  * Reading what a saved script printed, without a model (docs/v2/loops/script-wake.md): the conditions on
  * its output, and where the scripts themselves come from. The library is the rules module's 预查库; the
- * app layer puts it in here (app/wake-scripts.ts), so a wake can use it without importing that loop.
+ * app layer puts it in here (app/wake-scripts.ts), so a wake, or a metric that a script takes
+ * (context/metrics/script-take.ts), can use it without importing that loop.
  */
 
 export type ScriptArgs = Record<string, string | number | boolean>;
 export type ScriptRun = { ok: boolean; output: string; error?: string; ms: number };
+/** `via`: what it runs for, in its event. `outputLimit`: how much it may print (20 000 characters unless said). */
+export type ScriptTry = { parentId: string | null; spaceId: string; userId: string; title: string; via?: "wake" | "metric"; outputLimit?: number };
 export type WakeScripts = {
   list(app: App): { name: string; description: string }[];
   /** Changes whenever the owner saves the script again; null when there is none by this name. */
   version(app: App, name: string): string | null;
+  /** What it does, whole: for whoever is asked to mend it. */
+  code(app: App, name: string): { runtime: string; code: string } | null;
   /** Put to the owner on a card that is still unanswered. */
   proposed(app: App, name: string): boolean;
   /** Run it once inside an existing run (no run of its own): the repeated checks of one wake. */
   check(app: App, name: string, args: ScriptArgs, at: { runId: string; spaceId: string; signal?: AbortSignal }): Promise<ScriptRun>;
   /** Run it once as a probe run under `parentId`, to be seen on the runs page. */
-  tryOnce(app: App, name: string, args: ScriptArgs, at: { parentId: string | null; spaceId: string; userId: string; title: string }): Promise<ScriptRun>;
+  tryOnce(app: App, name: string, args: ScriptArgs, at: ScriptTry): Promise<ScriptRun & { runId: string }>;
 };
 declare module "../modules/extension-points.ts" {
   interface ExtensionPoints { wakeScripts: WakeScripts }
