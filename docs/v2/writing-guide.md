@@ -5,14 +5,21 @@
 ## 1. 各文档的定位与分工（严禁变成流水账堆砌）
 
 - **`README.md`（仓库门面，保持克制精炼）**：
-  - 只写四块核心内容：**一句话定位 + 核心差异化特色总览表（6 大板块） + 基本工作原理（架构图与四层核心机制） + 快速开始与目录结构概要**。
-  - **禁止在 `README.md` 中堆砌细枝末节**：具体功能的配置步骤、边缘开关、接口字段、长篇“日常用途”问答表以及命令全集，一律放进 `site/` 对应章节或 `docs/v2/` 设计文档，在 `README.md` 中用链接指向它们。新增小特性或子开关时，不要直接往 `README.md` 顶部或段落末尾硬塞几百字的长自然段。
-- **`site/`（VitePress 用户文档站，全面且直白易懂）**：
-  - **首页（`site/index.md`）与介绍页（`site/guide/what-is-omem.md`）**：突出 omem 与普通知识库（RAG）、普通聊天机器人、普通 IDE 编程助手的核心差异（统一材料上下文、行级精确溯源、飞书双身份协同、工作线与事项闭环推进、六维独立代码评审、版本化自检记忆与开放 Agent 调度）。
-  - **各功能章节（`site/features/*.md`、`site/guide/*.md`）**：必须遵守**“重点前置、补充后置”**的层次结构：
-    1. **开篇一句话直击核心价值**：第一段用一两句大白话讲清楚这一页的功能解决什么痛点、核心机制是什么，紧跟最能代表该功能的 `<Shot>` 截图。
-    2. **重点功能与主流程放前面**：用带编号的二级标题（`## 1. …`、`## 2. …`）讲清楚最核心的 2–4 个能力模块和用户最常用的主路径。
-    3. **补充说明、进阶配置与边界细节放后面**：把低频设置项、权限补齐细节、异常兜底策略、底层配置键名收拢到页面末尾的 `## 补充说明与进阶设置` 小节中，不打断主线阅读。
+  - 定位是“适合工作场景和复杂个人事务的全面个人助理”。飞书只是接入的渠道之一，不拿它当定位。
+  - 内容是：定位、亮点表、适合什么场景、很短的工作方式、快速开始与目录结构。
+  - **亮点只挑用户能感受到的**：表格里每格分点写（`<ul><li>`），不写实现与原理，不写算法、分数、库名。
+  - **不堆细枝末节**：配置步骤、开关、接口字段、命令全集放进 `site/` 或 `docs/v2/`，README 用链接指过去。
+- **`site/`（VitePress 用户文档站）**分三块，各有自己的侧栏：
+
+  | 分块 | 目录 | 放什么 |
+  | --- | --- | --- |
+  | 功能 | `guide/`、`features/` | 解决什么、怎么用、主路径、边界行为。页末用 `## 相关设置` 链过去 |
+  | 设置 | `settings/` | 能设什么、默认值、什么时候改、在哪改。每页按“装好后通常要设的 / 常用调整 / 深度定制”排 |
+  | 开发插件 | `features/plugin-dev.md`、`develop/` | 接入方照着就能写出插件；不用链到源码或 `docs/v2` 代替说明 |
+
+  - **首页（`site/index.md`）与介绍页（`guide/what-is-omem.md`）**：按场景讲能帮什么，分点写，不写实现。
+  - **功能页**：开篇两句话说清解决什么，紧跟代表性的 `<Shot>`，再按主次用编号二级标题展开。
+  - **加设置项**时，在 `settings/` 对应页的表里加一行，功能页只在行为变了时改。
 - **`docs/v2/*.md` 与 `.repo-review/wiki/`（内部设计与开发验收文档）**：
   - 数据库表结构、HTTP 接口请求体/响应体细节、分期实施过程、内部状态机边界与验收用例写在 `docs/v2/`（如 `architecture.md`、`status.md`、`acceptance.md`）和 `.repo-review/wiki/reference/changes-since-*.md` 中，不要原样照搬到面向普通用户的 `README.md` 和 `site/` 里。
 
@@ -39,4 +46,7 @@
   - VS Code 插件在 `vscode/`（`pnpm install && pnpm --filter omem-vscode run build`；`node test/run.mjs` 在真实 VS Code 里测）。它只调 HTTP API，宿主改了运行、评审、问答、交办的接口要一起看它；设计在 `docs/v2/adapters/ide.md`。
   - Chrome 扩展在 `chrome/`（`omem-chrome`，`pnpm --filter omem-chrome run check`，e2e 用 `run test:e2e`）：默认不连 `chrome.debugger`，扩展约定在 `chrome/AGENTS.md`。
   - 文档站在 `site/`（VitePress，`omem-docs`，`pnpm --filter omem-docs run dev`；推到 main 后由 `.github/workflows/docs.yml` 发布到 GitHub Pages）。主题沿用 `web/src/styles.css` 的 token（`site/.vitepress/theme/custom.css`）。
-- **截图生成与更新**：`site/public/screens/*.png` 按功能命名，文档站和 README 共用。只有对应 UI 变化时才更新相应截图：`pnpm run build && node scripts/doc-screens.ts --only=<截图名,截图名>`，不要因提交而刷新未改界面的截图。脚本使用虚构的演示数据（示例商城 · 退款改造），严禁换成本机或常驻服务器的真实数据截图。
+- **截图生成与更新**：`site/public/screens/*.png` 按功能命名，文档站和 README 共用。界面变了就重画对应的：`pnpm run build && node scripts/doc-screens.ts --only=<截图名,截图名>`。
+  - **只改样式也算界面变了**：修了某页的布局或改了公共样式，同一个提交里重画用到它的截图，并打开图逐张看。修好了代码、图还是旧的，读者看到的仍是坏的。
+  - 改了公共样式（`web/src/styles.css`、`web/src/ui/`）时整套重画。
+  - 脚本使用虚构的演示数据（示例商城 · 退款改造），严禁换成本机或常驻服务器的真实数据截图。

@@ -125,7 +125,7 @@ it("also drops a current rule model removed after the rule was saved", async () 
   const app = fixture(), rule = currentRule(app, [{ type: "agent", spec: "assistant", reply: "auto", ai: { profile: "first", model: "current-model" } }]);
   saveProbe(app, "first", { at: new Date().toISOString(), agent: "first", models: ["new-model"], efforts: [] });
   const next = await click(app, { rule: { id: rule.id }, execution: oldExecution });
-  expect(next.input.execution).toEqual({ profile: "first", source: "user", reason: "规则「当前规则」指定" });
+  expect(next.input.execution).toEqual({ profile: "first", source: "user", reason: "规则「当前规则」指定", named: true });
   expect(() => validateExecution(app, next.input.execution as Execution, "owner")).not.toThrow();
 });
 

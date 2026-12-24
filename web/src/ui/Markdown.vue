@@ -9,14 +9,24 @@ import { previewFromClick } from "../lib/image-preview";
 /**
  * `runId`: the text is about a coding run (a review finding); `路径:行` opens that run's file instead of an indexed original.
  * `holder`: the material this text is (page:…, design:<id>@<版本>, finding:…): citations open with it (lib/cite-click.ts).
+ * `pageTitles`: this space's pages by slug; a bare `[[slug]]` to one of them reads as its title.
  * `compact`: the text sits in a card, a rail or a drawer, not on a reading page (styles.css `.prose.compact`).
  */
-const props = withDefaults(defineProps<{ source: string; space?: string; linkify?: boolean; existingPages?: string[]; breaks?: boolean; runId?: string; holder?: string; compact?: boolean }>(), { linkify: true });
+const props = withDefaults(defineProps<{ source: string; space?: string; linkify?: boolean; existingPages?: string[]; pageTitles?: Record<string, string>; breaks?: boolean; runId?: string; holder?: string; compact?: boolean }>(), { linkify: true });
 const root = ref<HTMLElement>();
 const router = useRouter();
 const emit = defineEmits<{ rendered: [el: HTMLElement] }>();
 const html = computed(() => renderMarkdown(props.source, { breaks: props.breaks }));
 
+/** A link written as a bare slug takes the page's title; the list of pages may come after the text. */
+function nameWikiLinks() {
+  if (!props.pageTitles) return;
+  for (const a of root.value?.querySelectorAll<HTMLAnchorElement>("a.wikilink") ?? []) {
+    const [space, slug] = a.dataset.wiki!.includes(":") ? a.dataset.wiki!.split(":") : [props.space, a.dataset.wiki!];
+    const title = space === props.space ? props.pageTitles[slug] : undefined;
+    if (title && a.textContent === slug.split("/").pop()) a.textContent = title;
+  }
+}
 async function enhance() {
   await nextTick();
   if (!root.value) return;
@@ -32,6 +42,7 @@ async function enhance() {
       if (space === props.space && !set.has(slug)) a.classList.add("missing"), (a.title = "页面尚不存在");
     }
   }
+  nameWikiLinks();
   root.value.querySelectorAll<HTMLElement>("h2, h3").forEach((h, i) => (h.id ||= `s-${i + 1}`));
   emit("rendered", root.value);
   void renderMermaid(root.value);
@@ -39,6 +50,7 @@ async function enhance() {
 }
 onMounted(enhance);
 watch(html, enhance);
+watch(() => props.pageTitles, nameWikiLinks);
 
 function onClick(e: MouseEvent) {
   // A picture opens in the page's preview with the text's other pictures, not in a new tab.

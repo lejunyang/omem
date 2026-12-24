@@ -51,8 +51,6 @@ export type GuestAsk = {
   /** Where the answer will be shown and how long it may be (a meeting's chat, meeting-answers.ts); else a chat reply. */
   note?: string;
 };
-/** 同时在跑的查数助手给事件带的标记，换掉内容时留着。 */
-export const eventPhase = (e: AgentEvent) => "phase" in e ? { phase: e.phase } : {};
 export type GuestVerdict = { verdict: "answer" | "refuse" | "ignore"; reason: string; reply?: string; answer?: string; facts?: string };
 
 const members = new Map<string, { at: number; owner: boolean }>();
@@ -254,12 +252,7 @@ export async function guestRun(ctx: RunContext): Promise<GuestVerdict> {
     role: "guest" as const, userId, fullAccess, spaceId, spaces, readScope: spaces, task, runId: ctx.run.id, signal: ctx.signal,
     answer: guestAnswer(ctx, q, userId, spec),
     ...(session && { guestTurn: true, guestSenderId: q.senderId, ...session.resume }),
-    lark: { chats: [] }, onEvent: (e: AgentEvent) => {
-      // Backends can echo argv in the title as well as the input and output of a command step.
-      if (spec && e.type === "tool" && (e.kind === "execute" || /run_protected_command|request_command_approval/.test(e.title)))
-        ctx.event(e.type, { type: e.type, id: e.id, kind: e.kind, title: "访客命令", status: e.status, ms: e.ms, ...eventPhase(e) });
-      else ctx.event(e.type, e);
-    },
+    lark: { chats: [] }, onEvent: (e: AgentEvent) => ctx.event(e.type, e),
   };
   // 先查到的数据：持续跟进的由它发，别的回在提问的消息下面。
   const early = async (facts: string) => {

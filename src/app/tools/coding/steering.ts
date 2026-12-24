@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { moduleDef } from "../../../kernel/tools/registry.ts";
-import { executionSchema, validateExecution, type Execution } from "../../../kernel/agent/execution.ts";
+import { executionSchema, type Execution } from "../../../kernel/agent/execution.ts";
+import { toolExecution } from "../../../kernel/tools/named-ai.ts";
 import { beneficiaryFor } from "../../../kernel/identity/run-subjects.ts";
 import { HttpError, sameJson } from "../../../core/util.ts";
 import { policyScope } from "../../../kernel/agent/prompt/ai-policy.ts";
@@ -50,8 +51,8 @@ export function registerCodeSteeringTools() {
         if (a.apply_first) throw new HttpError(403, "应用交办涉及推送，请在报告中交给本人确认");
         if (a.task) a = { ...a, task: a.task + "\n\n跟进依据：" + a.basis };
       }
-      const execution = validateExecution(ctx.app, a.execution, userId, false, policyScope(ctx.app, "code"));
-      const reviewExecution = validateExecution(ctx.app, a.review_execution, userId, false, policyScope(ctx.app, "review"));
+      const execution = toolExecution(ctx, a.execution, userId, policyScope(ctx.app, "code"));
+      const reviewExecution = toolExecution(ctx, a.review_execution, userId, policyScope(ctx.app, "review"));
       if (a.onto_latest_target && !a.apply_first && !a.fix?.length && !a.later?.length && !a.wontfix?.length) {
         const { latestRound, roundStage } = await import("../../../loops/coding/code-steer.ts");
         const round = latestRound(ctx.app, a.run_id);
@@ -221,7 +222,7 @@ export function registerCodeSteeringTools() {
       delegatedRun(ctx, r);
       const { requestSplit } = await import("../../../loops/coding/review/review-chain.ts");
       const userId = beneficiaryFor(ctx);
-      const split = await requestSplit(ctx.app, r.id, { note: a.request, revise: true, userId, execution: validateExecution(ctx.app, a.execution, userId, false, policyScope(ctx.app, "req-split")) });
+      const split = await requestSplit(ctx.app, r.id, { note: a.request, revise: true, userId, execution: toolExecution(ctx, a.execution, userId, policyScope(ctx.app, "req-split")) });
       return `已安排${(split.input as { revise?: boolean }).revise ? "重新整理需求拆分" : "需求拆分"}，运行 ${split.id}；完成后在运行页的“变更”里看，进度用 read_run 查看。`;
     },
   });

@@ -6,6 +6,7 @@ import Markdown from "../../../ui/Markdown.vue";
 import UiSegmented from "../../../ui/UiSegmented.vue";
 import UiSelect from "../../../ui/UiSelect.vue";
 import { confirmDialog } from "../../../lib/dialog";
+import { refWords } from "../../../lib/refs";
 import { fmtTime, toast } from "../../../store";
 
 /**
@@ -85,7 +86,7 @@ async function removeNote(n: SourceNote) {
   }
 }
 const lines = (n: SourceNote) => (n.lineStart === null ? "整份" : n.lineEnd && n.lineEnd !== n.lineStart ? `L${n.lineStart}–${n.lineEnd}` : `L${n.lineStart}`);
-const refMarkdown = (r: string) => (/^(src|mem):|^\[\[/.test(r) ? (r.startsWith("[[") ? r : `[${r}](${r})`) : r);
+const refMarkdown = (r: string) => (/^(src|mem):|^\[\[/.test(r) ? (r.startsWith("[[") ? r : `[${refWords(r)}](${r})`) : r);
 </script>
 
 <template>

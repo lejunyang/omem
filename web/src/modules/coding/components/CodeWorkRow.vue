@@ -15,9 +15,9 @@ const about = computed(() => [props.work.item?.title, props.work.reqs.length ? `
 <template>
   <button type="button" class="cw-row" :class="{ on: active, ended: work.stage.group === 'ended' }" :title="work.title" @click="$emit('pick')">
     <span class="top"><strong>{{ work.title }}</strong><span class="badge" :class="work.stage.cls">{{ work.stage.text }}</span></span>
-    <span class="meta">{{ progressText(work) }} · {{ relTime(work.updatedAt) }}</span>
-    <span v-if="branch" class="meta"><Icon name="branch" :size="12" />{{ branch }}</span>
-    <span v-if="about" class="meta"><Icon name="target" :size="12" />{{ about }}</span>
+    <span class="meta"><span class="ellipsis">{{ progressText(work) }} · {{ relTime(work.updatedAt) }}</span></span>
+    <span v-if="branch" class="meta"><Icon name="branch" :size="12" /><span class="ellipsis">{{ branch }}</span></span>
+    <span v-if="about" class="meta"><Icon name="target" :size="12" /><span class="ellipsis">{{ about }}</span></span>
   </button>
 </template>
 
@@ -29,6 +29,7 @@ const about = computed(() => [props.work.item?.title, props.work.reqs.length ? `
 .top { display: flex; align-items: center; gap: 8px; min-width: 0; }
 .top strong { flex: 1; min-width: 0; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .top .badge { flex: none; }
-.meta { display: flex; align-items: center; gap: 5px; font-size: 12px; color: var(--muted); min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.meta { display: flex; align-items: center; gap: 5px; font-size: 12px; color: var(--muted); min-width: 0; }
+.meta .ellipsis { min-width: 0; }
 .meta :deep(svg) { flex: none; }
 </style>

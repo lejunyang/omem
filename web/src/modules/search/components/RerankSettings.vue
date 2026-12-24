@@ -79,6 +79,12 @@ const line = computed(() => {
 });
 const problem = computed(() => rerankProblem(draft.value));
 const showTuning = ref(false);
+/** What the local processes hold right now; the size is only known where the machine reports it (Linux). */
+const held = computed(() => {
+  const p = rerank.value?.processes;
+  if (!p?.loaded) return "";
+  return `；现在 ${p.loaded} 个装好了${p.rssMb ? `，共占 ${(p.rssMb / 1024).toFixed(1)} GB` : ""}`;
+});
 function numberIn(e: Event, min: number, max: number, fallback: number) {
   const n = Number((e.target as HTMLInputElement).value);
   return Number.isFinite(n) ? Math.max(min, Math.min(max, Math.round(n))) : fallback;
@@ -128,13 +134,19 @@ async function save() {
           <template #hint><span :class="{ 'sr-bad': rerank?.source?.error }">{{ props.sourceLine(rerank?.source) || "osdk 下载的本地目录，或 Hugging Face 上的 ONNX 模型 id（首次使用时下载，不锁定版本）" }}</span></template>
           <input class="input mono" :value="config.rerank.model" aria-label="重排模型" @change="saveRerank({ model: ($event.target as HTMLInputElement).value.trim() || config.rerank.model })" />
         </SetRow>
+        <SetRow label="常驻内存" :hint="`${config.rerank.keepLoaded ? '服务启动时就装好模型，检索不用等' : '闲置 5 分钟就释放，下次用要重新装，约 3 秒'}${held}`">
+          <UiCheckbox :model-value="config.rerank.keepLoaded" switch aria-label="重排模型常驻内存" @change="(v) => saveRerank({ keepLoaded: v })" />
+        </SetRow>
+        <SetRow label="进程数" hint="1–8；同时来几次检索就用得上几个，每个约占 1.8 GB 内存">
+          <input class="input set-num" type="number" inputmode="numeric" min="1" max="8" aria-label="重排进程数" :value="config.rerank.processes" @change="saveRerank({ processes: numberIn($event, 1, 8, config.rerank.processes) })" />
+        </SetRow>
         <SetRow label="条数、长度和线程" hint="前 20 条、每条 512 token 时效果和前 50 条差不多；减半大约快一倍">
           <button class="btn ghost sm" :aria-expanded="showTuning" @click="showTuning = !showTuning">{{ showTuning ? "收起" : `${config.rerank.top} 条 · ${config.rerank.maxTokens} token` }}</button>
         </SetRow>
         <template v-if="showTuning">
           <SetRow label="重排条数" hint="5–100"><input class="input set-num" type="number" inputmode="numeric" min="5" max="100" aria-label="重排条数" :value="config.rerank.top" @change="saveRerank({ top: numberIn($event, 5, 100, config.rerank.top) })" /></SetRow>
           <SetRow label="每条 token" hint="128–1024"><input class="input set-num" type="number" inputmode="numeric" min="128" max="1024" step="64" aria-label="每条 token" :value="config.rerank.maxTokens" @change="saveRerank({ maxTokens: numberIn($event, 128, 1024, config.rerank.maxTokens) })" /></SetRow>
-          <SetRow label="线程数" hint="0 自动：一半的核，最多 16 个；和别的任务抢 CPU 时调小"><input class="input set-num" type="number" inputmode="numeric" min="0" max="256" aria-label="线程数" :value="config.rerank.threads" @change="saveRerank({ threads: numberIn($event, 0, 256, config.rerank.threads) })" /></SetRow>
+          <SetRow label="线程数" hint="每个进程用几个；0 自动：按进程数平分核数，最多 16 个。和别的任务抢 CPU 时调小"><input class="input set-num" type="number" inputmode="numeric" min="0" max="256" aria-label="线程数" :value="config.rerank.threads" @change="saveRerank({ threads: numberIn($event, 0, 256, config.rerank.threads) })" /></SetRow>
           <SetRow label="超时（秒）" hint="超时就保持原来的顺序"><input class="input set-num" type="number" inputmode="numeric" min="1" max="120" aria-label="超时秒数" :value="config.rerank.timeoutMs / 1000" @change="saveRerank({ timeoutMs: numberIn($event, 1, 120, config.rerank.timeoutMs / 1000) * 1000 })" /></SetRow>
         </template>
       </template>

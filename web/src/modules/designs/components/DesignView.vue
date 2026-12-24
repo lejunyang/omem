@@ -12,7 +12,7 @@ import UiSegmented from "../../../ui/UiSegmented.vue";
 import UiSelect from "../../../ui/UiSelect.vue";
 import { promptDialog } from "../../../lib/dialog";
 import { diffLayout, diffLayoutOptions } from "../../../lib/diffLayout";
-import { refAction } from "../../../lib/refs";
+import { refAction, refWords } from "../../../lib/refs";
 import { useCiteMarks } from "../../../lib/cite-marks";
 import { parsePatches } from "../../coding/lib/reviews";
 import {
@@ -296,9 +296,9 @@ watch(() => props.designId, () => {
           <span v-if="!counts.levels.length && detail.origin === 'external'" class="muted">没有未解决的意见</span>
         </div>
         <div v-if="detail.sources.length || detail.item || (detail.work && !embedded) || detail.repos.length" class="row wrap small links">
-          <template v-for="s in detail.sources" :key="s">
+          <template v-for="(s, i) in detail.sources" :key="s">
             <a v-if="/^https?:\/\//.test(s)" :href="s" target="_blank" rel="noopener" class="link ellipsis" :title="s"><Icon name="file" :size="13" />{{ sourceLabel(s) }}</a>
-            <a v-else-if="refOpen(s)" href="#" class="link ellipsis" :title="s" @click.prevent="refOpen(s)!()"><Icon name="file" :size="13" />方案文档 <span class="mono muted">{{ s }}</span></a>
+            <a v-else-if="refOpen(s)" href="#" class="link ellipsis" :title="s" @click.prevent="refOpen(s)!()"><Icon name="file" :size="13" />方案文档{{ detail.sources.length > 1 ? ` ${i + 1}` : "" }}</a>
             <span v-else class="mono muted">{{ s }}</span>
           </template>
           <router-link v-if="detail.item" :to="`/items/${detail.item.id}`" class="link ellipsis" :title="detail.item.title">事项：{{ detail.item.title }}</router-link>
@@ -323,7 +323,7 @@ watch(() => props.designId, () => {
             <li v-for="(f, i) in body.facts" :key="i">
               <Markdown class="inline-md" :source="f.text" :space="detail.spaceId" :run-id="workRun" :holder="holder" />
               <span v-if="f.refs?.length" class="refs small">
-                <template v-for="r in f.refs" :key="r"><a v-if="refOpen(r)" href="#" class="mono" @click.prevent="refOpen(r)!()">{{ r }}</a><span v-else class="mono muted">{{ r }}</span></template>
+                <template v-for="r in f.refs" :key="r"><a v-if="refOpen(r)" href="#" :title="r" @click.prevent="refOpen(r)!()">{{ refWords(r) }}</a><span v-else class="mono muted">{{ r }}</span></template>
               </span>
             </li>
           </ul>

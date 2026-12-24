@@ -8,7 +8,7 @@ import UiSegmented from "../../../ui/UiSegmented.vue";
 import UiCheckbox from "../../../ui/UiCheckbox.vue";
 import ReviewSync from "./ReviewSync.vue";
 import { relTime, toast } from "../../../store";
-import { refAction } from "../../../lib/refs";
+import { refAction, refWords } from "../../../lib/refs";
 import { useCiteMarks } from "../../../lib/cite-marks";
 import CiteMark from "../../../ui/citations/CiteMark.vue";
 import { findingMarkdown } from "../../profiles/lib/findingText";
@@ -341,7 +341,7 @@ async function answer(choice: number | null) {
           <span class="st" :class="r.verdict" :title="r.verdict" />
           <span class="check-name"><strong>{{ rv.label(r.check_name) }}</strong><span v-if="r.independence === 'same'" class="badge warn">同一家模型</span></span>
           <span class="muted small ellipsis" :title="r.summary">{{ r.verdict === "failed" ? `没有完成：${r.summary}` : r.summary.split("\n")[0] }}</span>
-          <span class="row sev"><span v-for="c in severityCounts(r)" :key="c.s" class="badge" :class="SEV[c.s].cls">{{ SEV[c.s].text }} {{ c.n }}</span><span v-if="!severityCounts(r).length && r.verdict === 'approved'" class="badge">无问题</span></span>
+          <span class="row sev"><span v-for="c in severityCounts(r)" :key="c.s" class="badge" :class="SEV[c.s].cls">{{ SEV[c.s].text }} {{ c.n }}</span><span v-if="!severityCounts(r).length && r.verdict === 'approved'" class="badge">{{ r.findings.length ? "没有要改的" : "无问题" }}</span></span>
           <span class="muted small mono ai">{{ reviewAi(r) }}</span>
         </div>
       </div>
@@ -420,7 +420,7 @@ async function answer(choice: number | null) {
         </div>
         <div v-if="open.has(f.id)" class="more small">
           <Markdown v-if="f.detail" class="fd" :source="findingMarkdown(f.detail)" :run-id="runOf(f)" :holder="findingHolder(f)" breaks />
-          <p v-if="extraEvidence(f).length" class="muted">{{ f.detail ? "其他依据" : "依据" }}：<template v-for="(e, i) in extraEvidence(f)" :key="i"><a v-if="refAction(e, runOf(f))" href="#" class="mono" @click.prevent="refAction(e, runOf(f), findingHolder(f))!()">{{ e }}</a><span v-else class="mono">{{ e }}</span>{{ i < extraEvidence(f).length - 1 ? "、" : "" }}</template></p>
+          <p v-if="extraEvidence(f).length" class="muted">{{ f.detail ? "其他依据" : "依据" }}：<template v-for="(e, i) in extraEvidence(f)" :key="i"><a v-if="refAction(e, runOf(f))" href="#" :class="{ mono: refWords(e) === e }" :title="e" @click.prevent="refAction(e, runOf(f), findingHolder(f))!()">{{ refWords(e) }}</a><span v-else class="mono">{{ e }}</span>{{ i < extraEvidence(f).length - 1 ? "、" : "" }}</template></p>
           <details v-if="originalOf(f)" class="orig"><summary class="muted">评审原来的描述</summary><p class="muted"><strong>{{ originalOf(f)!.title }}</strong></p><Markdown class="fd muted" :source="findingMarkdown(originalOf(f)!.detail)" :run-id="runOf(f)" :holder="findingHolder(f)" breaks /></details>
           <div v-if="editingSug === f.id" class="sug-edit">
             <textarea v-model="sugText" class="textarea" rows="4" :aria-label="`改写 #${f.id} 的建议`" placeholder="写清楚要怎么改；下一轮按这段改，不再看评审的原建议" @keydown.esc.stop="editingSug = null" />
@@ -492,6 +492,7 @@ async function answer(choice: number | null) {
 .lnk { border: 0; background: none; padding: 0; font: inherit; color: var(--accent); cursor: pointer; }
 .lnk:hover { text-decoration: underline; }
 .findings { display: grid; grid-template-columns: minmax(0, 1fr); gap: 0; }
+.findings > .row + .rsync, .findings > .rsync + p { margin-top: 10px; }
 .finding { border-top: 1px solid var(--line); padding: 10px 0; display: grid; grid-template-columns: minmax(0, 1fr); gap: 4px; }
 .findings > .row + .finding, .findings > .row + p + .finding { border-top-color: var(--line); }
 /* Wraps by its own width, not the window's: beside the requirement tree the pane is narrow on a wide screen too. */

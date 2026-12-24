@@ -213,8 +213,8 @@ onMounted(() => load().catch(fail));
     <div class="card pad stack">
       <div class="section-title">新的共享</div>
       <div class="row wrap">
-        <input v-model="form.label" class="input" placeholder="对方的名字（如：项目 A 的服务器）" aria-label="对方的名字" style="width: 240px" />
-        <input v-model="form.url" class="input grow" placeholder="对方访问本机的地址（可选）" aria-label="对方访问本机的地址" />
+        <input v-model="form.label" class="input half" placeholder="对方的名字（如：项目 A 的服务器）" aria-label="对方的名字" />
+        <input v-model="form.url" class="input half" placeholder="对方访问本机的地址（可选）" aria-label="对方访问本机的地址" />
       </div>
       <UiSelect :model-value="''" size="sm" width="200px" placeholder="加一个空间…" aria-label="共享的空间" :options="spaceOptions.filter((o) => !form.shares.some((s) => s.space === o.value))" @change="(v) => form.shares.push({ space: v, mode: 'query', kinds: ['wiki', 'memory', 'doc'] })" />
       <div v-for="s in form.shares" :key="s.space" class="share-row stack">
@@ -314,6 +314,11 @@ onMounted(() => load().catch(fail));
 .num {
   width: 72px;
   margin: 0 6px;
+}
+.half {
+  flex: 1 1 280px;
+  width: auto;
+  min-width: 0;
 }
 .share-row {
   border-top: 1px solid var(--line);

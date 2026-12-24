@@ -38,6 +38,8 @@ function onKey(e: KeyboardEvent, options: { value: V }[], current: V) {
 <style scoped>
 .ui-seg {
   display: inline-flex;
+  /* As wide as its choices, in a grid or a column too: stretched, the row ends in an empty grey bar. */
+  width: fit-content;
   padding: 2px;
   gap: 2px;
   border-radius: 9px;

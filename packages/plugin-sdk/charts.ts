@@ -56,6 +56,9 @@ export function mountChart(el: HTMLElement, spec: ChartSpec): () => void {
   const note = d.note ? h(doc, "p", { class: "oc-note" }, d.note) : null;
   // Rows already show every value as text; the others fold their numbers into a table.
   const table = d.table !== false && d.kind !== "hbar";
+  // Past a handful of columns a row of bars squeezes to nothing and the headings run over each
+  // other: the numbers themselves are the picture then.
+  const columns = d.kind === "hbar" && d.series.length + (d.extras?.length ?? 0) > MOST_ROW_COLUMNS;
   el.replaceChildren(...[head, body, note, table ? dataTable(doc, d) : null].filter((x): x is HTMLElement => !!x));
   let stopMotion = () => {};
   let counters: Element[] = [];
@@ -76,7 +79,7 @@ export function mountChart(el: HTMLElement, spec: ChartSpec): () => void {
     // A redraw after the entrance has played draws the marks plain.
     if (played) body.classList.remove("oc-anim", "oc-run");
     drawnAt = w;
-    const out = d.kind === "pie" ? dial(doc, d, w) : d.kind === "hbar" ? rows(doc, d, w) : cartesian(doc, d, w);
+    const out = columns ? [numberTable(doc, d, true)] : d.kind === "pie" ? dial(doc, d, w) : d.kind === "hbar" ? rows(doc, d, w) : cartesian(doc, d, w);
     counters = Array.from(out.flatMap((x) => Array.from(x.querySelectorAll(".oc-count"))));
     body.replaceChildren(...out);
     arm();
@@ -101,8 +104,15 @@ function normalize(spec: ChartSpec): DrawnSpec {
   return { ...spec, series };
 }
 
+const MOST_ROW_COLUMNS = 6;
+
 /** The numbers as a table, folded under the chart: the way to read it without the picture. */
 function dataTable(doc: Document, d: DrawnSpec) {
+  return h(doc, "details", {}, h(doc, "summary", {}, "看数据"), numberTable(doc, d));
+}
+
+/** `wide`: shown in place of the chart, so headings wrap and the table takes the width there is. */
+function numberTable(doc: Document, d: DrawnSpec, wide = false) {
   const unit = d.unit ?? "";
   const cell = (ser: DrawnSeries, i: number) => {
     if (ser.gaps?.[i]) return h(doc, "td", { class: "num" }, "—");
@@ -111,16 +121,15 @@ function dataTable(doc: Document, d: DrawnSpec) {
     return h(doc, "td", { class: "num" }, href ? h(doc, "a", { href }, text) : text);
   };
   const extras = d.extras ?? [];
-  return h(
-    doc,
-    "details",
-    {},
-    h(doc, "summary", {}, "看数据"),
-    h(doc, "div", { class: "oc-scroll" }, h(doc, "table", {},
-      h(doc, "thead", {}, h(doc, "tr", {}, h(doc, "th", {}, ""), ...d.series.map((ser) => h(doc, "th", {}, ser.name)), ...extras.map((x) => h(doc, "th", {}, x.name)))),
-      h(doc, "tbody", {}, ...d.labels.map((l, i) => h(doc, "tr", {}, h(doc, "th", {}, l), ...d.series.map((ser) => cell(ser, i)), ...extras.map((x) => h(doc, "td", { class: "num" }, x.values[i] ?? "")))))),
-    ),
-  );
+  const extra = (x: (typeof extras)[number], i: number) => {
+    const text = x.values[i] || (wide ? "—" : "");
+    const href = x.links?.[i];
+    return h(doc, "td", { class: "num" }, href && text ? h(doc, "a", { href }, text) : text);
+  };
+  return h(doc, "div", { class: "oc-scroll" }, h(doc, "table", wide ? { class: "oc-wide" } : {},
+    h(doc, "thead", {}, h(doc, "tr", {}, h(doc, "th", {}, ""), ...d.series.map((ser) => h(doc, "th", {}, ser.name)), ...extras.map((x) => h(doc, "th", {}, x.name)))),
+    h(doc, "tbody", {}, ...d.labels.map((l, i) => h(doc, "tr", {}, h(doc, "th", {}, l), ...d.series.map((ser) => cell(ser, i)), ...extras.map((x) => extra(x, i))))),
+  ));
 }
 
 // ------------------------------------------------------------------ rows

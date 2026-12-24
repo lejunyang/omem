@@ -29,7 +29,7 @@ import PreCheckCard from "./PreCheckCard.vue";
 import { ApiError } from "../../../api";
 import { confirmDialog } from "../../../lib/dialog";
 import { addQuote, quotesOf, type QuoteKind } from "../../runs/lib/quotes";
-import { refAction } from "../../../lib/refs";
+import { refAction, refWords } from "../../../lib/refs";
 import { CHECK_STATE, checkRows, findingWhere, parsePatches, pointCount, pointQuote, POINT_STATUS, SEV, useReviews, type ChangePoint } from "../lib/reviews";
 import { progressText, stripAnsi, type CodeWorkDetail, type WorkAction } from "../lib/works";
 import { loginPage, type PushLogin } from "../lib/push-login";
@@ -588,7 +588,7 @@ const ctx = computed(() => detail.value?.context ?? null);
           <template v-if="explaining.requirement"><div class="ex-h">需求怎么说</div><Markdown :source="explaining.requirement" :space="run.spaceId ?? undefined" /></template>
           <template v-if="explaining.implementation"><div class="ex-h">代码怎么做</div><Markdown :source="explaining.implementation" :space="run.spaceId ?? undefined" /></template>
           <template v-if="explaining.locations.length"><div class="ex-h">位置</div><div class="mono small locs"><a v-for="(l, i) in explaining.locations" :key="i" href="#" @click.prevent="openCitation({ kind: 'file', runId: run.id, path: l.file, from: l.start, to: l.end ?? l.start }, true)">{{ l.file }}{{ l.start ? `:${l.start}${l.end && l.end !== l.start ? `-${l.end}` : ""}` : "" }}</a></div></template>
-          <template v-if="explaining.refs.length"><div class="ex-h">依据</div><div class="small"><template v-for="(r, i) in explaining.refs" :key="i"><a v-if="refAction(r, run.id)" href="#" class="mono" @click.prevent="refAction(r, run.id)!()">{{ r }}</a><span v-else class="mono">{{ r }}</span>{{ i < explaining.refs.length - 1 ? "、" : "" }}</template></div></template>
+          <template v-if="explaining.refs.length"><div class="ex-h">依据</div><div class="small"><template v-for="(r, i) in explaining.refs" :key="i"><a v-if="refAction(r, run.id)" href="#" :title="r" @click.prevent="refAction(r, run.id)!()">{{ refWords(r) }}</a><span v-else class="mono">{{ r }}</span>{{ i < explaining.refs.length - 1 ? "、" : "" }}</template></div></template>
           <template v-if="pointFindings.length"><div class="ex-h">这些文件上的问题</div><div v-for="f in pointFindings" :key="f.id" class="small ex-f"><span class="badge" :class="SEV[f.severity].cls">{{ SEV[f.severity].text }}</span> {{ f.title }} <span class="mono muted">{{ findingWhere(f) }}</span></div></template>
         </div>
       </AskAboutRun>

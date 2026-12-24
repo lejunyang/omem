@@ -109,7 +109,7 @@ describe("材料改动前的文字", () => {
     expect(one(app.db, "select 1 from erasure_held where erasure_id = ?", second.id)).toBeUndefined();
   });
 
-  it("过了一个月的检索记录按天归档；删掉的内容在归档里也找不到", async () => {
+  it("过了保留期的检索记录按天归档；删掉的内容在归档里也找不到", async () => {
     capture(app, "mei", "oc_wang", [message("oc_wang", "m1", "这次的口令改成了乌木长颈鹿十二号，周五之前别说出去", wang), message("oc_wang", "m2", "好的", mei)]);
     const chat = one<{ id: string }>(app.db, "select id from sources where uri = 'lark:oc_wang'")!.id;
     run(app.db, "update sources set captured_at = ? where id = ?", ago(60), chat);
@@ -118,7 +118,7 @@ describe("材料改动前的文字", () => {
     add("q2", 40, "报销上限");
     add("q3", 35, "报销要几天");
     add("q4", 3, "最近的一次");
-    expect(pruneSearchLog(app)).toBe(3);
+    expect(pruneSearchLog(app, Date.now() + 60 * 86400_000)).toBe(3);
     expect(all<{ id: string }>(app.db, "select id from search_log").map((r) => r.id)).toEqual(["q4"]);
     expect(archivedDays(app)).toEqual([ago(40).slice(0, 10), ago(35).slice(0, 10)]);
     const ids = () => archivedDays(app).flatMap((d) => archivedLines(app, d).map((l) => JSON.parse(l).id as string)).sort();
