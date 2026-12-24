@@ -18,6 +18,7 @@ export const knowledgeRoutes: Record<string, RouteRule> = {
   "GET /api/sources/review": cap("sources.view", "q.space"),
   "GET /api/sources/tree": cap("sources.view", "q.space"),
   "GET /api/sources/paths": cap("sources.view", "q.space"),
+  "GET /api/sources/versions": cap("settings.knowledge.view"),
   "GET /api/sources/resolve": cap("sources.view", "q.space"),
   // 读者可调临时档位，改关注级别或固定档位由接口另查 sources.edit。
   "PUT /api/sources/:id/attention": cap("sources.view", "src:p.id"),
