@@ -63,4 +63,6 @@ export const materialsConfig = z.object({
       .default(() => ({ domains: [], words: ["测试账号"], sources: [] })),
   }).default(() => ({ rules: [], except: { domains: [], words: ["测试账号"], sources: [] } })),
   judge: judgeSetting.default(() => FOLLOW),
-}).default(() => ({ filters: {}, order: [], judge: FOLLOW, secrets: { rules: [], except: { domains: [], words: ["测试账号"], sources: [] } } }));
+  /** How long the text a material had before it was changed is kept (src/context/sources/versions.ts), and the search records put aside: 0 not at all, null for good. */
+  versions: z.object({ days: z.number().int().min(0).max(36500).nullable().default(365) }).default(() => ({ days: 365 })),
+}).default(() => ({ filters: {}, order: [], judge: FOLLOW, versions: { days: 365 }, secrets: { rules: [], except: { domains: [], words: ["测试账号"], sources: [] } } }));

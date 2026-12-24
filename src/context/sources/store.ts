@@ -4,6 +4,7 @@ import { applyAttentionRules, effectiveLevel, levelSql, relocateNotes } from "./
 import { goneAnchors, relocateAnchors } from "./links/cite-anchors.ts";
 import { catalogSourceChanged, watchCatalog } from "./catalog.ts";
 import { aliasTarget } from "./links/duplicates.ts";
+import { forgetVersions, keepVersion } from "./versions.ts";
 import type { App } from "../../core/app.ts";
 import { all, one, run, tx, withinTx, stmt } from "../../core/db.ts";
 import { HttpError, json, newId, now, sameJson, sha256, sliceLines } from "../../core/util.ts";
@@ -142,8 +143,8 @@ export class WrittenElsewhere extends Error {
 }
 
 /**
- * Store the latest version of a source and rebuild its chunks/index. Code and
- * documents keep only the newest original; conversation sources append.
+ * Store the latest version of a source and rebuild its chunks/index. This table has the newest
+ * original only (what a document said before is in versions.ts); conversation sources append.
  */
 export function upsertSource(app: App, input: UpsertInput): UpsertResult {
   watchCatalog(app);
@@ -190,6 +191,7 @@ export function upsertSource(app: App, input: UpsertInput): UpsertResult {
     const patched = chatBefore !== null && patchChatIndex(app, id, input.spaceId, input.uri, input.title, chatBefore, text);
     if (existing) {
       if (!patched) clearIndex(app, id);
+      if (existing.hash !== hash) keepVersion(app, id, at);
       run(
         app.db,
         "update sources set kind=?, title=?, mime=?, hash=?, text=?, meta=?, updated_at=?, deleted_at=null, origin_key=coalesce(?, origin_key) where id=?",
@@ -326,6 +328,7 @@ export function deleteSource(app: App, id: string) {
 export function deleteSourceInTransaction(app: App, id: string) {
   clearIndex(app, id);
   run(app.db, "update sources set text = '', deleted_at = ?, updated_at = ? where id = ?", now(), now(), id);
+  forgetVersions(app, id);
   goneAnchors(app, id);
 }
 
@@ -334,6 +337,7 @@ export function purgeSource(app: App, id: string) {
   tx(app.db, () => {
     clearIndex(app, id);
     run(app.db, "delete from sources where id = ?", id);
+    forgetVersions(app, id);
     goneAnchors(app, id);
   });
   catalogSourceChanged(app, id, { gone: true });
@@ -351,6 +355,7 @@ export function purgeSources(app: App, ids: string[], budgetMs = Infinity) {
     for (const id of ids) {
       clearIndex(app, id);
       run(app.db, "delete from sources where id = ?", id);
+      forgetVersions(app, id);
       goneAnchors(app, id);
       n++;
       if (performance.now() - start >= budgetMs) break;
