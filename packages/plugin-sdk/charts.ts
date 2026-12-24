@@ -1,5 +1,5 @@
 import {
-  type ChartSeries, type ChartSpec, type MetricItem, type MetricGroup, type MetricsOptions, full, compact, withUnit, rungUnit, dialTicks, textW, clip, curve, fmtUnit,
+  type ChartSpec, type DrawnSeries, type DrawnSpec, type MetricItem, type MetricGroup, type MetricsOptions, full, compact, withUnit, rungUnit, dialTicks, textW, clip, curve, fmtUnit,
   seriesColor, ACCENT,
 } from "./charts/values.ts";
 import { ensureChartStyle, h, s, linkOr, anim, playWhenSeen, countUp } from "./charts/dom.ts";
@@ -91,16 +91,21 @@ export function mountChart(el: HTMLElement, spec: ChartSpec): () => void {
   };
 }
 
-function normalize(spec: ChartSpec): ChartSpec {
+function normalize(spec: ChartSpec): DrawnSpec {
   const n = spec.labels.length;
-  const series = (spec.kind === "pie" ? spec.series.slice(0, 1) : spec.series).map((x) => ({ ...x, values: Array.from({ length: n }, (_, i) => (Number.isFinite(x.values[i]) ? x.values[i] : 0)) }));
+  const series = (spec.kind === "pie" ? spec.series.slice(0, 1) : spec.series).map((x): DrawnSeries => ({
+    ...x,
+    values: Array.from({ length: n }, (_, i) => (Number.isFinite(x.values[i]) ? x.values[i]! : 0)),
+    ...(x.values.includes(null) ? { gaps: Array.from({ length: n }, (_, i) => x.values[i] === null) } : {}),
+  }));
   return { ...spec, series };
 }
 
 /** The numbers as a table, folded under the chart: the way to read it without the picture. */
-function dataTable(doc: Document, d: ChartSpec) {
+function dataTable(doc: Document, d: DrawnSpec) {
   const unit = d.unit ?? "";
-  const cell = (ser: ChartSeries, i: number) => {
+  const cell = (ser: DrawnSeries, i: number) => {
+    if (ser.gaps?.[i]) return h(doc, "td", { class: "num" }, "—");
     const text = `${full(ser.values[i])}${unit}`;
     const href = ser.links?.[i] ?? (d.series.length === 1 ? d.links?.[i] : undefined);
     return h(doc, "td", { class: "num" }, href ? h(doc, "a", { href }, text) : text);
@@ -127,7 +132,7 @@ function dataTable(doc: Document, d: ChartSpec) {
  * room there is, rows can be links and nothing needs redrawing. A table of one or two rows is a number
  * and a thin bar: a run of ticks would only look odd there.
  */
-function rows(doc: Document, d: ChartSpec, W: number): HTMLElement[] {
+function rows(doc: Document, d: DrawnSpec, W: number): HTMLElement[] {
   const n = d.labels.length;
   const m = d.series.length;
   const stacked = m > 1 && !!d.stack;
@@ -247,7 +252,7 @@ function rows(doc: Document, d: ChartSpec, W: number): HTMLElement[] {
  * Shares of a whole as a dial: a hundred ticks round a circle, one tick a percent, coloured by part
  * from twelve o'clock clockwise, each part named with its share at the rim, the total in the middle.
  */
-function dial(doc: Document, d: ChartSpec, W: number): HTMLElement[] {
+function dial(doc: Document, d: DrawnSpec, W: number): HTMLElement[] {
   const ser = d.series[0];
   const values = ser.values.map((v) => Math.max(0, v));
   const total = values.reduce((a, b) => a + b, 0) || 1;

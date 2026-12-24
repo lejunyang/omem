@@ -5,7 +5,7 @@ import { itemAccess, requireItem } from "../../items/access.ts";
 import type { FastifyInstance, FastifyRequest } from "fastify";
 import { z } from "zod";
 import type { App } from "../../../core/app.ts";
-import { can } from "../../../kernel/identity/permissions.ts";
+import { can, isOwner } from "../../../kernel/identity/permissions.ts";
 import { all, tx } from "../../../core/db.ts";
 import { HttpError, json } from "../../../core/util.ts";
 import { metricProviders } from "../../../kernel/modules/plugins/hooks/process-hooks.ts";
@@ -13,13 +13,16 @@ import { getItem } from "../../items/store.ts";
 import { visibleBranchIds } from "../../items/members/member-work.ts";
 import { rootOf } from "../../items/tree.ts";
 import { listDefinitions } from "../definitions.ts";
-import { changeOf, defineMetric, latestOf, listMetrics, metricPoints, metricTable, metricViewSchema, nextTake, readMetric, requireMetric, tileSeries } from "../metrics.ts";
+import { wakeScripts } from "../../../kernel/runs/script-watch.ts";
+import { nextTake } from "../collect.ts";
+import { changeOf, defineMetric, latestOf, listMetrics, metricPoints, metricTable, metricViewSchema, readMetric, requireMetric, tileSeries, type Metric } from "../metrics.ts";
+import { metricScriptSchema, saveMetric, scriptVersion, takeByScript, takeText } from "../script-take.ts";
 
 /**
  * Metrics on the web: the list (an item's and those under it, a 关注's, or all one may read), one metric
  * with its points and the charts its view draws, the work files behind them (catalog, observation plans,
  * collection notes, reports), and a person keeping, changing or dropping a metric. Background collection is in
- * src/context/metrics/metrics.ts.
+ * src/context/metrics/collect.ts.
  */
 export function registerMetricRoutes(server: FastifyInstance, app: App, who: (req: FastifyRequest) => string) {
   const readable = (req: FastifyRequest) => spacesWithCapability(app, who(req), "metrics.view");
@@ -32,6 +35,17 @@ export function registerMetricRoutes(server: FastifyInstance, app: App, who: (re
     return [...metricProviders].filter(([, entry]) => !entry.spaces.length || !spaces || entry.spaces.some(id => spaces.includes(id)))
       .map(([id, { def }]) => ({ id, label: def.label, querySchema: z.toJSONSchema(def.querySchema, { io: "input" }) }));
   });
+
+  // The owner's saved scripts, to pick one that takes a metric; nobody else runs or sees them.
+  server.get("/api/metrics/scripts", async (req) => (isOwner(app, who(req)) ? wakeScripts()?.list(app) ?? [] : []));
+  /** How the script's takes went, for its owner; another reader learns only that a script takes it. */
+  const shown = (m: Metric, userId: string) => {
+    const { take, script, ...rest } = m;
+    if (!script) return rest;
+    if (!isOwner(app, userId)) return { ...rest, ...(rest.lastError ? { lastError: "脚本没取成" } : {}), script: { name: script.name } };
+    const lib = wakeScripts();
+    return { ...rest, script, take: take && { ...take, recent: take.recent.map((t) => ({ ...t, words: takeText(t) })) }, scriptState: scriptVersion(app, m) ? "ready" : lib?.proposed(app, script.name) ? "waiting" : "gone" };
+  };
 
   server.get("/api/metrics", async (req) => {
     const q = z.object({ item: z.string().optional(), context: z.string().optional(), source: z.string().optional(), dropped: z.string().optional() }).parse(req.query ?? {});
@@ -66,7 +80,7 @@ export function registerMetricRoutes(server: FastifyInstance, app: App, who: (re
       // Which matter, and which work line above it, the metric watches: the data page groups by the line.
       const line = q.item ? visibleRoot : m.itemId ? rootOf(app, m.itemId) : null;
       return {
-        ...m, change: changeOf(m, fig.values.map((value) => ({ value }))), spark: fig.values.slice(-30), figure: fig.name, groups: fig.groups, latest: latestOf(metricTable(m, pts)), points: pts.length, nextAt: nextTake(m),
+        ...shown(m, who(req)), change: changeOf(m, fig.values.map((value) => ({ value }))), spark: fig.values.slice(-30), figure: fig.name, groups: fig.groups, latest: latestOf(metricTable(m, pts)), points: pts.length, nextAt: nextTake(app, m),
         plan: plans.get(planId(m.planRef)) ?? null, itemTitle: items.get(m.itemId ?? "") ?? null, lineId: line && items.has(line) ? line : null, lineTitle: items.get(line ?? "") ?? null,
       };
     });
@@ -107,7 +121,18 @@ export function registerMetricRoutes(server: FastifyInstance, app: App, who: (re
     const spaces = readable(req);
     if (spaces && !spaces.includes(m.spaceId)) throw new HttpError(404, "没有这个指标");
     const q = z.object({ days: z.coerce.number().int().min(1).max(365).optional() }).parse(req.query ?? {});
-    return readMetric(app, m.id, { days: q.days });
+    const r = readMetric(app, m.id, { days: q.days });
+    return { ...r, metric: shown(r.metric, who(req)) };
+  });
+
+  // The script now, instead of at its time.
+  server.post("/api/metrics/:id/take", async (req) => {
+    const m = requireMetric(app, (req.params as { id: string }).id), userId = who(req);
+    if (!can(app, userId, "metrics.edit", m.spaceId)) throw new HttpError(403, "不能改这个指标");
+    if (!isOwner(app, userId)) throw new HttpError(403, "脚本以本人的登录执行，只有本人能现在取一次");
+    const t = await takeByScript(app, m.id);
+    if (!t) throw new HttpError(409, "现在不能用脚本取：指标停了，或者脚本不在预查库里");
+    return { ...t, words: takeText(t) };
   });
 
   // Several proposals decided at once (a group, or all of them): kept, or dropped with an optional word why.
@@ -133,6 +158,8 @@ export function registerMetricRoutes(server: FastifyInstance, app: App, who: (re
       providerId: z.string().min(1).nullable().optional(),
       providerQuery: z.unknown().optional(),
       query: z.string().max(4000).optional(),
+      script: metricScriptSchema.nullable().optional(),
+      acceptDiff: z.boolean().optional(),
       unit: z.string().trim().max(20).optional(),
       why: z.string().trim().max(300).optional(),
       description: z.string().max(2000).optional(),
@@ -147,6 +174,7 @@ export function registerMetricRoutes(server: FastifyInstance, app: App, who: (re
     if (!b.success) throw new HttpError(400, `参数错误：${b.error.issues.map((i) => `${i.path.join(".")} ${i.message}`).join("；")}`);
     // Changes to text sent to the collector bind the next round to this editor's account.
     const { note, name, ...rest } = b.data;
-    return defineMetric(app, { id: m.id, name: name ?? m.name, ...rest, ...(note !== undefined ? { ownerNote: note } : {}) }, { by: "owner", userId: who(req) });
+    const { metric, note: said } = await saveMetric(app, { id: m.id, name: name ?? m.name, ...rest, ...(note !== undefined ? { ownerNote: note } : {}) }, { by: "owner", userId: who(req) });
+    return { ...shown(metric, who(req)), ...(said ? { said } : {}) };
   });
 }

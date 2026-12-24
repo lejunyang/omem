@@ -5,9 +5,11 @@ import { cap, type RouteRule } from "../../../kernel/identity/routes/rule.ts";
 const rules: Record<string, RouteRule> = {
   "GET /api/metrics": cap("metrics.view", "list"),
   "GET /api/metrics/providers": cap("metrics.view", "list"),
+  "GET /api/metrics/scripts": cap("metrics.view", "list"),
   "GET /api/metrics/files": cap("metrics.view", "list"),
   "GET /api/metrics/:id": cap("metrics.view", "metric:p.id"),
   "PUT /api/metrics/:id": cap("metrics.edit", "metric:p.id"),
+  "POST /api/metrics/:id/take": cap("metrics.edit", "metric:p.id"),
   "POST /api/metrics/decide": "self",
 };
 

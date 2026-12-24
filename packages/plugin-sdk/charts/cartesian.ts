@@ -1,11 +1,11 @@
-import { type ChartSpec, full, compact, axisFormat, niceScale, rungUnit, textW, clip, shortLabel, weekdays, curve, fmtUnit, seriesColor, colorOf, ACCENT } from "./values.ts";
+import { type DrawnSpec, full, compact, axisFormat, niceScale, rungUnit, textW, clip, shortLabel, weekdays, curve, fmtUnit, seriesColor, colorOf, ACCENT } from "./values.ts";
 import { h, s, anim } from "./dom.ts";
 import { type TipRow, tooltip, hover, follow, legend, spread } from "./interaction.ts";
 
 // ------------------------------------------------------------------ columns, lines, areas
 
 /** Columns (ladders of rungs), lines and areas over one value axis. */
-export function cartesian(doc: Document, d: ChartSpec, W: number): HTMLElement[] {
+export function cartesian(doc: Document, d: DrawnSpec, W: number): HTMLElement[] {
   const n = d.labels.length;
   const m = d.series.length;
   const unit = d.unit ?? "";
@@ -26,8 +26,14 @@ export function cartesian(doc: Document, d: ChartSpec, W: number): HTMLElement[]
     }));
   }
   const totals = d.labels.map((_, i) => d.series.reduce((a, x) => a + x.values[i], 0));
+  // A label without a figure: for one series, and for all of them (a stack is only missing where every part is).
+  const lacks = (si: number, i: number) => !!d.series[si].gaps?.[i];
+  const none = d.labels.map((_, i) => d.series.every((_, si) => lacks(si, i)));
+  const missing = (si: number, i: number) => (stacked ? none[i] : lacks(si, i));
+  const lastOf = (si: number) => Math.max(0, d.labels.findLastIndex((_, i) => !missing(si, i)));
+  const peakOf = (si: number) => d.series[si].values.reduce((best, v, i, all) => (!missing(si, i) && (best < 0 || v > all[best]) ? i : best), -1);
   const whole = d.series.every((x) => x.values.every(Number.isInteger)) && (d.goal === undefined || Number.isInteger(d.goal));
-  const data = [...top.flat(), ...(stacked ? base.flat() : []), ...(d.goal !== undefined ? [d.goal] : [])];
+  const data = [...top.flatMap((t, si) => t.filter((_, i) => !missing(si, i))), ...(d.series.every((_, si) => d.labels.every((_, i) => missing(si, i))) ? [0] : []), ...(stacked ? base.flat() : []), ...(d.goal !== undefined ? [d.goal] : [])];
   const groups = stacked || d.kind !== "bar" ? 1 : m;
   // Columns are ladders while they can be counted; past sixty a column is a thin solid bar.
   const ladder = d.kind === "bar" && n * groups <= 60;
@@ -47,7 +53,7 @@ export function cartesian(doc: Document, d: ChartSpec, W: number): HTMLElement[]
   const L = ticks.length ? Math.ceil(Math.max(...tickLabels.map((t) => textW(t, 10, 1)))) + 12 : 4;
 
   // Lines are named where they end; when the names would take too much of a narrow chart, a legend does it.
-  const ends = lineLike && !stacked ? d.series.map((ser, si) => ({ si, v: top[si][n - 1], text: compact(ser.values[n - 1]), name: single ? "" : ser.name })) : [];
+  const ends = lineLike && !stacked ? d.series.map((ser, si) => ({ si, v: top[si][lastOf(si)], text: compact(ser.values[lastOf(si)]), name: single ? "" : ser.name })) : [];
   const endW = (e: { text: string; name: string }) => textW(e.text, 12) + (e.name ? textW(e.name, 10.5, 0.8) + 6 : 0);
   let named = ends.length > 0 && !single;
   let R = ends.length ? Math.ceil(Math.max(...ends.map(endW))) + 16 : 8;
@@ -115,10 +121,15 @@ export function cartesian(doc: Document, d: ChartSpec, W: number): HTMLElement[]
       groupsBy.push(g);
       marks.append(g);
       const pts = top[si].map((v, i) => [cx(i), y(v)] as [number, number]);
-      const peak = hl >= 0 ? hl : ser.values.indexOf(Math.max(...ser.values));
+      const peak = hl >= 0 && !missing(si, hl) ? hl : Math.max(0, peakOf(si)), end = lastOf(si);
+      // The stretches between gaps, each drawn on its own; a figure alone between two gaps is a dot.
+      const runs: [number, number][][] = [];
+      pts.forEach((p, i) => { if (missing(si, i)) return; if (i && !missing(si, i - 1)) runs[runs.length - 1].push(p); else runs.push([p]); });
+      if (!runs.length) return;
       if (d.kind === "area" && (single || stacked)) {
         // One hairline per label from the floor (or the part below) up to the line: the area is made of countable days.
         pts.forEach(([px, py], i) => {
+          if (missing(si, i)) return;
           const from = stacked ? y(base[si][i]) : y(0);
           if (Math.abs(from - py) < 0.5) return;
           const key = !stacked && i === peak;
@@ -127,23 +138,24 @@ export function cartesian(doc: Document, d: ChartSpec, W: number): HTMLElement[]
         });
       } else if (d.kind === "area") {
         // Several areas on their own: the lines, each over the faintest wash of its colour.
-        g.append(anim(s(doc, "path", { d: `${curve(pts)} L${cx(n - 1)},${y(0)} L${cx(0)},${y(0)} Z`, fill: color, "fill-opacity": 0.07, stroke: "none" }), "in", 300, 600));
+        g.append(anim(s(doc, "path", { d: runs.map((r) => `${curve(r)} L${r[r.length - 1][0]},${y(0)} L${r[0][0]},${y(0)} Z`).join(" "), fill: color, "fill-opacity": 0.07, stroke: "none" }), "in", 300, 600));
       }
       if (!stacked || si === m - 1) {
         // A stack's outline is the total's.
-        const path = s(doc, "path", { d: curve(pts), fill: "none", stroke: stacked ? "var(--ink-2)" : single && d.kind === "area" ? "var(--chart-seq-4)" : color, "stroke-width": single ? 1.5 : 1.75, "stroke-linejoin": "round", "stroke-linecap": "round", pathLength: 1, "stroke-dasharray": "1 2" });
+        const path = s(doc, "path", { d: runs.map(curve).join(" "), fill: "none", stroke: stacked ? "var(--ink-2)" : single && d.kind === "area" ? "var(--chart-seq-4)" : color, "stroke-width": single ? 1.5 : 1.75, "stroke-linejoin": "round", "stroke-linecap": "round", pathLength: 1, "stroke-dasharray": "1 2" });
         g.append(anim(path, "draw", 0, DRAW));
+        if (!dotsOn) for (const r of runs) if (r.length === 1) g.append(anim(s(doc, "circle", { cx: r[0][0], cy: r[0][1], r: 2, fill: color, class: "oc-dot" }), "pop", at(r[0][0]), 200));
       }
       if (dotsOn) pts.forEach(([px, py], i) => {
-        if (i === n - 1 || i === peak) return;
+        if (i === end || i === peak || missing(si, i)) return;
         const hollow = days && (days[i] === 0 || days[i] === 6);
         const dot = s(doc, "circle", { cx: px, cy: py, r: n <= 14 ? 2.6 : 2.1, fill: hollow ? undefined : color, stroke: hollow ? color : undefined, class: hollow ? "oc-hollow" : "" });
         g.append(anim(dot, "pop", at(px), 200));
       });
       if (!stacked) {
-        if (peak !== n - 1 && (single || hl >= 0)) keyPoints.push({ x: pts[peak][0], y: pts[peak][1], text: compact(ser.values[peak]), color: single ? ACCENT : color, accent: single, delay: at(pts[peak][0]) });
-        else if (!single && peak !== n - 1) g.append(anim(s(doc, "circle", { cx: pts[peak][0], cy: pts[peak][1], r: 2.5, fill: color, class: "oc-dot" }), "pop", at(pts[peak][0]), 200));
-        g.append(anim(s(doc, "circle", { cx: pts[n - 1][0], cy: pts[n - 1][1], r: 3.75, fill: single ? "var(--chart-seq-4)" : color, class: "oc-dot" }), "pop", DRAW - 60, 240));
+        if (peak !== end && (single || hl >= 0)) keyPoints.push({ x: pts[peak][0], y: pts[peak][1], text: compact(ser.values[peak]), color: single ? ACCENT : color, accent: single, delay: at(pts[peak][0]) });
+        else if (!single && peak !== end) g.append(anim(s(doc, "circle", { cx: pts[peak][0], cy: pts[peak][1], r: 2.5, fill: color, class: "oc-dot" }), "pop", at(pts[peak][0]), 200));
+        g.append(anim(s(doc, "circle", { cx: pts[end][0], cy: pts[end][1], r: 3.75, fill: single ? "var(--chart-seq-4)" : color, class: "oc-dot" }), "pop", DRAW - 60, 240));
       }
     });
     if (stacked) {
@@ -200,11 +212,12 @@ export function cartesian(doc: Document, d: ChartSpec, W: number): HTMLElement[]
       });
       if (!stacked && groups > 1 && (valued || keyIdx.has(i))) {
         d.series.forEach((ser, si) => {
+          if (lacks(si, i)) return;
           const v = ser.values[i];
           const x = cx(i) - (groups * w + gap * (groups - 1)) / 2 + si * (w + gap) + w / 2;
           col.append(anim(s(doc, "text", { x, y: v >= 0 ? y(v) - 6 : y(v) + 13, "text-anchor": "middle", class: `oc-val${keyIdx.has(i) ? " key" : ""}` }, compact(v)), "in", i * colStagger + 600, 260));
         });
-      } else if (valued || keyIdx.has(i)) {
+      } else if (!none[i] && (valued || keyIdx.has(i))) {
         const v = totals[i];
         const hi = stacked ? Math.min(...top.map((t) => y(t[i])), y(0)) : y(v);
         const cls = `oc-val${keyIdx.has(i) || valued ? " key" : ""}${i === accentCol ? " accent" : ""}`;
@@ -241,7 +254,7 @@ export function cartesian(doc: Document, d: ChartSpec, W: number): HTMLElement[]
   const tip = tooltip(doc, plot);
   const slotAt = (x: number) => (x < L || x > W - R ? -1 : Math.min(n - 1, Math.max(0, Math.floor((x - L) / band))));
   const scale = () => W / (svg.getBoundingClientRect().width || W);
-  const nearestSeries = (i: number, py: number) => (py < 0 || m < 2 ? -1 : top.map((t, k) => [Math.abs(y(t[i]) - py * scale()), k]).sort((a, b) => a[0] - b[0])[0][1]);
+  const nearestSeries = (i: number, py: number) => (py < 0 || m < 2 ? -1 : top.map((t, k) => [lacks(k, i) ? Infinity : Math.abs(y(t[i]) - py * scale()), k]).sort((a, b) => a[0] - b[0])[0][1]);
   hover(
     plot,
     hit,
@@ -257,15 +270,15 @@ export function cartesian(doc: Document, d: ChartSpec, W: number): HTMLElement[]
         const near = stacked ? -1 : nearestSeries(i, py);
         groupsBy.forEach((g, k) => g.classList.toggle("on", near < 0 || k === near));
         const fs = near >= 0 ? near : single ? 0 : -1;
-        if (fs >= 0) {
+        if (fs >= 0 && !lacks(fs, i)) {
           focusDot.setAttribute("cx", String(cx(i)));
           focusDot.setAttribute("cy", String(y(top[fs][i])));
           focusDot.setAttribute("visibility", "visible");
         } else focusDot.setAttribute("visibility", "hidden");
       } else groupsBy.forEach((g, k) => g.classList.toggle("on", k === i));
-      const out: TipRow[] = d.series.map((ser, si) => ({ key: colorOf(d, si), name: ser.name, value: `${full(ser.values[i])}${unit}` }));
-      if (stacked) out.push({ key: "transparent", name: "合计", value: `${full(totals[i])}${unit}` });
-      tip.show(cx(i) / scale(), Math.min(...top.map((t) => y(t[i]))) / scale(), d.labels[i], out);
+      const out: TipRow[] = d.series.map((ser, si) => ({ key: colorOf(d, si), name: ser.name, value: lacks(si, i) ? "没有数" : `${full(ser.values[i])}${unit}` }));
+      if (stacked && !none[i]) out.push({ key: "transparent", name: "合计", value: `${full(totals[i])}${unit}` });
+      tip.show(cx(i) / scale(), Math.min(H - B, ...top.flatMap((t, si) => (lacks(si, i) ? [] : [y(t[i])]))) / scale(), d.labels[i], out);
     },
     () => {
       svg.classList.remove("oc-hovering");
@@ -296,15 +309,17 @@ export function cartesian(doc: Document, d: ChartSpec, W: number): HTMLElement[]
       : d.kind === "area" && (single || stacked)
         ? [days ? "一根竖线一天" : "一根竖线一个值", single ? "最高的那根加深" : "按种类分段"]
         : [];
+  const absent = d.labels.filter((_, i) => none[i]);
+  if (absent.length) rule.push(`${absent.slice(0, 3).map(shortLabel).join("、")}${absent.length > 3 ? ` 等 ${absent.length} ${days ? "天" : "处"}` : ""} 没有数`);
   const foot = rule.filter(Boolean).length ? h(doc, "p", { class: "oc-foot" }, rule.filter(Boolean).join(" · ")) : null;
   return [needLegend ? legend(doc, d, stacked) : null, plot, foot].filter((x): x is HTMLElement => !!x);
 }
-const pointsOn = (d: ChartSpec, band: number) => d.series.length === 1 && d.labels.length <= 45 && band >= 6;
+const pointsOn = (d: DrawnSpec, band: number) => d.series.length === 1 && d.labels.length <= 45 && band >= 6;
 
 /** What a screen reader hears for the picture: the title, the range of labels and each series' total or last value. */
-export function ariaSummary(d: ChartSpec) {
+export function ariaSummary(d: DrawnSpec) {
   const n = d.labels.length;
   const range = n > 1 ? `${d.labels[0]} 到 ${d.labels[n - 1]}` : d.labels[0] ?? "";
-  const per = d.series.map((x) => `${x.name} ${d.kind === "line" ? `最后 ${full(x.values[n - 1])}` : `合计 ${full(x.values.reduce((a, b) => a + b, 0))}`}`).join("，");
+  const per = d.series.map((x) => `${x.name} ${d.kind === "line" ? `最后 ${full(x.values[Math.max(0, x.values.findLastIndex((_, i) => !x.gaps?.[i]))])}` : `合计 ${full(x.values.reduce((a, b) => a + b, 0))}`}`).join("，");
   return `${d.title ?? "图表"}${d.unit ? `（${d.unit}）` : ""}：${range}；${per}`;
 }
