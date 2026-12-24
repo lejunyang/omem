@@ -1,4 +1,4 @@
-import { mkdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import type { CredentialCommand } from "../../../../packages/plugin-sdk/credential.ts";
@@ -174,16 +174,26 @@ it("只读得到这一轮看得见的普通文本文件", () => {
 });
 
 it.runIf(process.platform !== "win32")("沙箱里的 /tmp 是这一轮自己的，指到外面的链接和看不见的路径不读", () => {
-  const work = join(app.home, "work"), tmp = join(app.home, "private-tmp"), hidden = join(app.home, "hidden");
-  for (const dir of [work, tmp, hidden]) { mkdirSync(dir); writeFileSync(join(dir, "q.sql"), dir); }
-  symlinkSync(join(hidden, "q.sql"), join(tmp, "link.sql"));
-  const scope = { profile: { env: {} }, workspace: { ro: [], rw: [work], privateTmp: tmp },
-    own: { env: {}, home: app.home, hidden: [], plan: { privateTmp: tmp, ro: [], rw: [work], hide: [hidden], masked: [], privateDirs: [] } } } as never;
-  const read = (cwd: string, file: string) => commandInputs({ commandSandbox: scope }, { name, inputs: argv => argv }, [file], cwd).inputs[0]?.text;
-  expect(read("/tmp", "q.sql")).toBe(tmp);
-  expect(read(work, "/tmp/q.sql")).toBe(tmp);
-  expect(read(work, "q.sql")).toBe(work);
-  expect(read(tmp, "q.sql")).toBe(tmp);
-  expect(read("/tmp", "link.sql")).toBeUndefined();
-  expect(read("/tmp", join(hidden, "q.sql"))).toBeUndefined();
+  // Outside /tmp, like the data folder: only there the run also sees its private /tmp under the host's path (privateTmpAlias).
+  const outside = mkdtempSync(join(realpathSync("/var/tmp"), "omem-inputs-")), inside = mkdtempSync("/tmp/omem-inputs-");
+  try {
+    const reader = (home: string) => {
+      const work = join(home, "work"), tmp = join(home, "private-tmp"), hidden = join(home, "hidden");
+      for (const dir of [work, tmp, hidden]) { mkdirSync(dir); writeFileSync(join(dir, "q.sql"), dir); }
+      symlinkSync(join(hidden, "q.sql"), join(tmp, "link.sql"));
+      const scope = { profile: { env: {} }, workspace: { ro: [], rw: [work], privateTmp: tmp },
+        own: { env: {}, home, hidden: [], plan: { privateTmp: tmp, ro: [], rw: [work], hide: [hidden], masked: [], privateDirs: [] } } } as never;
+      const read = (cwd: string, file: string) => commandInputs({ commandSandbox: scope }, { name, inputs: argv => argv }, [file], cwd).inputs[0]?.text;
+      return { work, tmp, hidden, read };
+    };
+    for (const home of [outside, inside]) {
+      const { work, tmp, hidden, read } = reader(home);
+      expect(read("/tmp", "q.sql")).toBe(tmp);
+      expect(read(work, "/tmp/q.sql")).toBe(tmp);
+      expect(read(work, "q.sql")).toBe(work);
+      expect(read(tmp, "q.sql")).toBe(home === outside ? tmp : undefined);
+      expect(read("/tmp", "link.sql")).toBeUndefined();
+      expect(read("/tmp", join(hidden, "q.sql"))).toBeUndefined();
+    }
+  } finally { for (const dir of [outside, inside]) rmSync(dir, { recursive: true, force: true }); }
 });
