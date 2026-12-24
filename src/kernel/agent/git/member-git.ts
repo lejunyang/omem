@@ -1,7 +1,7 @@
 import { promisify } from "node:util";
 import { execFile, spawn, spawnSync } from "node:child_process";
 import { closeSync, copyFileSync, createReadStream, readSync, existsSync, lstatSync, mkdirSync, mkdtempSync, openSync, readFileSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
-import { dirname, join, resolve } from "node:path";
+import { basename, dirname, join, resolve } from "node:path";
 import { pipeline } from "node:stream/promises";
 import type { App } from "../../../core/app.ts";
 import { git, type GitIdentity } from "../../../core/git.ts";
@@ -14,12 +14,19 @@ import { sandboxSupport } from "../sandbox/sandbox.ts";
 
 type State = { tree: string; admin: string; common: string; ref: string; base: string; format: string; renameTo?: string; pending?: string };
 
-const location = (app: App, actor: string, space: string) => join(app.runsDir, actor, "member-git", space);
+// The host may reach its data through a linked HOME. Mounts and gitfiles must use
+// the same physical path, since the alias's parent can be hidden in the namespace.
+const location = (app: App, actor: string, space: string) => join(realpathSync(app.runsDir), actor, "member-git", space);
+function assertPhysicalDirectory(path: string) {
+  if (!lstatSync(path).isDirectory() || realpathSync(path) !== path) throw new Error("成员 Git 目录不是宿主登记的真实目录");
+}
 const hooksOff = ["-c", "core.hooksPath=/dev/null", "-c", "core.fsmonitor=false", "--no-replace-objects"];
 function readState(app: App, actor: string, space: string): { root: string; file: string; state: State } | null {
   const root = location(app, actor, space);
   const file = join(root, "state");
   if (!existsSync(file)) return null;
+  assertPhysicalDirectory(root);
+  if (!lstatSync(file).isFile()) throw new Error("成员 Git 接收登记不是普通文件");
   return { root, file, state: JSON.parse(readFileSync(file, "utf8")) as State };
 }
 
@@ -61,8 +68,10 @@ export function memberGitMount(app: App, actor: string, space: string, tree: str
     const dot = join(tree, ".git");
     if (!lstatSync(dot).isFile()) throw new Error("成员提交需要独立的 Git 工作树");
     const line = readFileSync(dot, "utf8").trim();
-    const admin = resolve(tree, line.slice("gitdir: ".length));
-    if (!line.startsWith("gitdir: ") || dirname(admin) !== join(common, "worktrees") || realpathSync(admin) !== admin) throw new Error("Git 工作树与登记仓库不一致");
+    if (!line.startsWith("gitdir: ")) throw new Error("Git 工作树与登记仓库不一致");
+    const namedAdmin = resolve(tree, line.slice("gitdir: ".length));
+    const admin = join(realpathSync(dirname(namedAdmin)), basename(namedAdmin));
+    if (dirname(admin) !== join(common, "worktrees") || !lstatSync(admin).isDirectory() || realpathSync(admin) !== admin) throw new Error("Git 工作树与登记仓库不一致");
     const registeredTree = readFileSync(join(admin, "gitdir"), "utf8").trim();
     if (realpathSync(resolve(admin, registeredTree)) !== dot) throw new Error("Git 工作树与登记仓库不一致");
     const args = ["--git-dir", admin];
@@ -71,6 +80,7 @@ export function memberGitMount(app: App, actor: string, space: string, tree: str
     const base = checked(common, [...args, "rev-parse", "HEAD"]);
     const format = checked(common, [...args, "rev-parse", "--show-object-format"]);
     mkdirSync(dirname(root), { recursive: true });
+    assertPhysicalDirectory(dirname(root));
     const tmp = mkdtempSync(join(dirname(root), ".prepare-"));
     try {
       const repo = join(tmp, "git");
@@ -87,6 +97,23 @@ export function memberGitMount(app: App, actor: string, space: string, tree: str
       writeFileSync(join(tmp, "pointer"), "gitdir: " + dir + "\n");
       save(join(tmp, "state"), { tree, admin, common, ref, base, format });
       renameSync(tmp, root);
+    } finally { rmSync(tmp, { recursive: true, force: true }); }
+  }
+  assertPhysicalDirectory(root);
+  assertPhysicalDirectory(dir);
+  if (!lstatSync(pointer).isFile() || !lstatSync(stateFile).isFile()) throw new Error("成员 Git 指针或接收登记不是普通文件");
+  // Do not reset the member's branch, index or receipt on a resumed turn. Only the
+  // host-owned gitfile (mounted read-only over the real worktree's .git) needs repair.
+  const expected = "gitdir: " + dir + "\n";
+  const old = readFileSync(pointer, "utf8");
+  if (old !== expected) {
+    const legacy = "gitdir: " + join(app.runsDir, actor, "member-git", space, "git") + "\n";
+    if (old !== legacy) throw new Error("成员 Git 指针与登记目录不一致");
+    const tmp = mkdtempSync(join(root, ".pointer-"));
+    try {
+      const next = join(tmp, "pointer");
+      writeFileSync(next, expected, { flag: "wx" });
+      renameSync(next, pointer);
     } finally { rmSync(tmp, { recursive: true, force: true }); }
   }
   return { dir, pointer };

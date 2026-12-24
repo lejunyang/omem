@@ -254,10 +254,11 @@ export async function commandLogin(app: App, holder: string, method: CredentialM
   }
 }
 
-export async function describeCredential(app: App, method: CredentialMethod, describe: NonNullable<CredentialCommand["describe"]>, call: CommandJudgeCall) {
+export async function describeCredential(app: App, method: CredentialMethod, describe: NonNullable<CredentialCommand["describe"]>, call: CommandJudgeCall, strict = false) {
   try {
     return await timed(method, 3000, async signal => await describe(call, context(app, OWNER, method, signal, "check")));
-  } catch {
+  } catch (error) {
+    if (strict) throw error;
     return null;
   }
 }
