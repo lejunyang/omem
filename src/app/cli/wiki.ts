@@ -61,7 +61,7 @@ export function wikiCommands(program: Command, { open: openLibrary, runJob: runA
     .action(async (sp, from, to) => {
       const { movePages } = await import("../../context/wiki/store.ts");
       const r = movePages(open(), sp, [{ from, to }], { actor: "user" });
-      console.log(`已移动 ${r.moved.length} 页，改了 ${r.linksFixed} 个页面里的链接。`);
+      console.log(`已移动 ${r.moved.length} 页，改了 ${r.linksFixed} 个页面里的链接。${r.sections.map((s) => `栏目「${s.name}」的目录跟着改成 ${s.to}/。`).join("")}`);
     });
   wiki
     .command("organize <space>")
