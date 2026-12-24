@@ -131,8 +131,8 @@ const LOGIN_COMMANDS: Record<string, string> = {
   kubectl: "按集群的方式更新 ~/.kube/config",
 };
 
-function troubleFor(app: App, runId: string, area: TroubleArea, program: string, line: string, command: string) {
-  reportTrouble(app, runId, { area, signature: `${area}:${program}`, line: truncate(line, 300), command: truncate(command, 160) });
+function troubleFor(app: App, runId: string, area: TroubleArea, program: string, line: string, command: string, hint?: string) {
+  reportTrouble(app, runId, { area, signature: `${area}:${program}`, line: truncate(line, 300), command: truncate(command, 160), ...(hint ? { hint } : {}) });
 }
 
 /** no_login / expired / denied on a command no credential plugin owns; `learned`: recognized from an earlier report, not reported now. */
@@ -187,6 +187,17 @@ const INSTALL: Record<string, string> = {
   "llama-server": "osdk install conda:llama.cpp",
 };
 
+const INSTALL_LINE = /\b(?:npm|pnpm|yarn|bun|pip3?|uv|brew|cargo|gem)\s+(?:global\s+add|pip\s+install|tool\s+install|install|add|i)\b[\w@./+=~^ -]{1,120}/g;
+/** The install line a failed command printed for what it lacks ("Run: npm install -g sample-lib@2"): a package it loads, not a program on PATH. */
+function printedInstall(output: string, wanted: string) {
+  const names = (word: string) => [word, word.replace(/(?<=.)@[^/]*$/, "")].flatMap(w => [w, w.split("/").at(-1)]);
+  for (const [line] of output.matchAll(INSTALL_LINE)) {
+    const words = line.trim().split(/\s+/), at = words.findIndex(w => names(w).includes(wanted));
+    if (at > 0) return words.slice(0, at + 1).join(" ");
+  }
+  return null;
+}
+
 function missingTool(ctx: ToolContext, runId: string, a: TroubleReport, last?: ExecutedCommand) {
   const { app } = ctx;
   const program = (a.target ?? a.command).trim().split(/[\\/]/).pop() ?? "";
@@ -203,6 +214,12 @@ function missingTool(ctx: ToolContext, runId: string, a: TroubleReport, last?: E
   addRunEvent(app, runId, "status", { text: `Agent 报告找不到 ${program}：${a.why}`.slice(0, 600), commandTrouble: { program, reason: "missing_tool", found: found ?? null } });
   if (found) return seen + `omem 检查的 PATH 上有 ${program}（${shortPath(found)}）。实际执行的 shell 可能用了不同的 PATH。若换目录后才报错，保留原来的启动目录，在同一条命令里先 cd 到可写目录，再按原命令名重试。不要直接执行上面的路径。`;
   const install = INSTALL[program];
+  const printed = !install && last ? printedInstall(last.output, program) : null;
+  if (printed) {
+    troubleFor(app, runId, "missing-tool", program, `缺 ${program}；命令自己给的装法：${printed}（${a.why}）`, shown(last!.command, last!.args),
+      "这条命令已经装好，缺的是它要用的一个包。用得上这项功能就在运行 omem 的机器上照下面的装法装；不需要就不用管。");
+    return `${program} 是这条命令要用的包，不是 PATH 上的程序。命令自己给的装法是 \`${printed}\`；装不装由本人定，已告诉本人，不要自己装。这一轮先换不需要它的办法，或告诉对方缺这个包。`;
+  }
   troubleFor(app, runId, "missing-tool", program, `找不到 ${program}${install ? `；安装：${install}` : ""}（${a.why}）`, last ? shown(last.command, last.args) : program);
   return seen + `这台机器上这一轮的 PATH 里没有 ${program}（查了 ${dirs.length} 个目录）。` +
     (install ? `omem 知道怎么装：在运行 omem 的机器上执行 \`${install}\`；已告诉本人。` : "omem 不知道怎么装它；已记给本人。") +

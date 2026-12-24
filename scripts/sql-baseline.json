@@ -437,7 +437,7 @@
       }
     },
     "json_extract": {
-      "count": 677,
+      "count": 678,
       "files": {
         "src/adapters/channels/lark/auth/lark-readers-sync.ts": 3,
         "src/adapters/channels/lark/bot/actions/context.ts": 1,
@@ -553,7 +553,7 @@
         "src/kernel/agent/backends/cloud-tools.ts": 1,
         "src/kernel/agent/command-gate/requests.ts": 7,
         "src/kernel/agent/commands/command-gate-watch.ts": 1,
-        "src/kernel/agent/commands/command-gate.ts": 7,
+        "src/kernel/agent/commands/command-gate.ts": 8,
         "src/kernel/agent/commands/command-trouble.ts": 1,
         "src/kernel/agent/credentials/credential-access.ts": 1,
         "src/kernel/agent/credentials/credential-confirm.ts": 2,
@@ -952,7 +952,7 @@
       }
     },
     "json_set": {
-      "count": 88,
+      "count": 89,
       "files": {
         "src/adapters/channels/lark/bot/actions/context.ts": 1,
         "src/adapters/channels/lark/bot/messages.ts": 1,
@@ -975,7 +975,7 @@
         "src/context/work/agent-work.ts": 1,
         "src/context/work/work-board.ts": 4,
         "src/kernel/agent/command-gate/requests.ts": 6,
-        "src/kernel/agent/commands/command-gate.ts": 2,
+        "src/kernel/agent/commands/command-gate.ts": 3,
         "src/kernel/agent/credentials/credential-wait.ts": 2,
         "src/kernel/agent/host/home.ts": 1,
         "src/kernel/agent/run/profiles.ts": 1,

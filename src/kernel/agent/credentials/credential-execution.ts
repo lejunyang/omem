@@ -42,10 +42,9 @@ export { UNKNOWN_FALLBACK_LIMIT } from "./unknown-retries.ts";
 import { UNKNOWN_FALLBACK_LIMIT, retries, retryKey, withoutNotices, type UnknownFailure } from "./unknown-retries.ts";
 
 /**
- * The requester's own login in a sandboxed run: the command runs in the run's executor, as it would
- * when streamed (command-executor.ts), so it sees this turn's /tmp and workspace and runs where the
- * agent is. Never for someone else's login: a folder the agent can write is no place to run another
- * person's login from (a tool may read its settings from there), so those keep a throwaway directory.
+ * The requester's own login in a sandboxed run: the command runs in the run's executor, as it would when streamed
+ * (command-executor.ts), so it sees this turn's /tmp and workspace. Never for someone else's login: a tool may read its
+ * settings from a folder the agent can write, so those keep a throwaway directory.
  */
 function inRunExecutor(ctx: Caller, holder: string) {
   return holder === ctx.userId && !!ctx.commandSandbox && ctx.actor === "agent" && !ctx.shadow && !ctx.view && !ctx.boardAccess &&
@@ -53,10 +52,9 @@ function inRunExecutor(ctx: Caller, holder: string) {
 }
 
 /**
- * Run one declared command with `holder`'s login (the owner's machine login, or a member's
- * account directory): the requester's own in the run's executor when it has one (inRunExecutor),
- * otherwise in a throwaway directory. "unavailable": this machine cannot run it as that
- * holder (no sandbox); undefined: starting it failed.
+ * Run one declared command with `holder`'s login (the owner's machine login, or a member's account directory): the
+ * requester's own in the run's executor when it has one (inRunExecutor), otherwise in a throwaway directory.
+ * "unavailable": this machine cannot run it as that holder (no sandbox); undefined: starting it failed.
  */
 async function runWith(ctx: Caller, entry: Entry, args: string[], holder: string, eligible: () => boolean,
   runSignal: AbortSignal, event?: { reason: string; text: string; audited?: string; ownerApproved?: boolean; holderApproved?: boolean; failed?: string }): Promise<Ran | "unavailable" | undefined> {
@@ -277,9 +275,7 @@ async function fallbackExecution(ctx: Caller, entry: Entry, args: string[], disp
       applyUrl = result.applyUrl ?? null;
       login = result.login ?? method;
     } else {
-      // The login is usable; no CLI result established either a missing login
-      // or loss of entitlement. Do not request another login or silently
-      // change identities because the executor could not start the command.
+      // A command that could not start says nothing about his usable login: no new login, and nobody else's.
       const message = `发起人的${method.name}登录有效，但这条命令无法启动，请检查命令安装或沙箱环境。`;
       if (!runSignal.aborted && live()) addRunEvent(app, runId, "status", { stage: "credential-command-setup", text: message });
       return { decision: "deny" as const, message };
@@ -402,7 +398,7 @@ export async function approvedExecution(ctx: ToolContext, entry: Entry, args: st
   const requester = beneficiaryFor(ctx);
   const guest = ctx.role === "guest" || ctx.commandHomeUser === null;
   const operation = command.describe && (holder !== requester || guestLoan || guest)
-    ? await describeCall(app, entry, { command: command.name, argv: args, cwd, member: requester, runId }) : null;
+    ? await describeCall(app, entry, { command: command.name, argv: args, cwd, member: requester, runId }, ctx) : null;
   if (operation?.lendable === false && (holder !== requester && !guestLoan || operation.dynamic)) return { decision: "deny" as const, message: "插件判定这次调用不能借用别人的登录，没有执行。" };
   if (operation?.dynamic && (guestLoan || operation.effect === "read")) {
     const proof = await dynamicReadPermission(app, entry, operation, { requester, runId, holder, args });
@@ -509,17 +505,16 @@ export async function lendResource(ctx: ToolContext & { commandCwd?: string; ope
 
 export async function readOnlyCall(ctx: ToolContext & { operation?: DescribedOperation | null }, entry: Entry, args: string[], cwd = "", legacy = beneficiaryFor(ctx) !== OWNER) {
   const call = { command: entry.command.name, argv: args, cwd, member: beneficiaryFor(ctx), runId: ctx.runId };
-  const operation = ctx.operation === undefined ? await describeCall(ctx.app, entry, call) : ctx.operation;
+  const operation = ctx.operation === undefined ? await describeCall(ctx.app, entry, call, ctx) : ctx.operation;
   return { ...await credentialReadOnly(ctx.app, entry, call, operation, legacy), operation };
 }
 
 /**
  * The agent read why a credential command of this run failed (report_command_trouble, credential-report.ts) where
  * the plugin's outcomes recognized nothing. The host does what it does when the outcomes say so for that execution:
- * credentialOutcome with the agent's verdict (expire the login and start it or remind, record the denial with the
- * apply link, mark a member's denied write for the owner's approval), then, for a member's read on his own login,
- * the owner fallback (fallbackExecution, as if his login had just answered so) or, without it, the lending retry the
- * command wrapper would ask for (retryDenied). On someone else's login (a fallback or a loan) only the denial is
+ * credentialOutcome with the agent's verdict (expire or start the login, record the denial with the apply link, mark a
+ * member's denied write for the owner's approval), then, for a member's read on his own login, the owner fallback
+ * (fallbackExecution) or, without it, the wrapper's lending retry (retryDenied). On someone else's login (a fallback or a loan) only the denial is
  * recorded for that holder and the apply link sent to the requester: a borrower's run never expires a lender's login.
  */
 export async function reportedFailure(ctx: ToolContext & { runId: string }, entry: Entry, args: string[], trouble: CommandTrouble,
