@@ -19,6 +19,8 @@ import MetricFiles from "../components/MetricFiles.vue";
 import InsightDrawer from "../components/InsightDrawer.vue";
 import SearchFunnel from "../components/SearchFunnel.vue";
 import EntryVerdicts from "../components/EntryVerdicts.vue";
+import CarriedKnowledge from "../components/CarriedKnowledge.vue";
+import PageSources from "../components/PageSources.vue";
 import ReportSection from "../components/ReportSection.vue";
 import InsightsNav from "../components/InsightsNav.vue";
 import InsightsFilters from "../components/InsightsFilters.vue";
@@ -380,7 +382,9 @@ const answered = computed(() => loader.block("shield").section?.metrics.find(m =
                 <ReportSection v-if="!item.client" :info="item" :block="loader.block(item.id)" :layout="layout" :values="ownParams(item.id)"
                   :funnel="item.id === 'knowledge' && funnelShown" @param="(k, v) => setOwn(item, k, v)" @retry="loader.again(item.id)">
                   <SearchFunnel v-if="item.id === 'knowledge' && funnelShown" :from="overview.from" :to="overview.to" :space="q('space') || undefined" :owner="owner" :kind="ownParams('knowledge').kind" />
+                  <CarriedKnowledge v-if="item.id === 'knowledge' && loader.block(item.id).section?.carried" :rows="loader.block(item.id).section!.carried!" />
                   <EntryVerdicts v-if="item.id === 'yield' && loader.block(item.id).section" :section="loader.block(item.id).section!" />
+                  <PageSources v-if="item.id === 'distill' && loader.block(item.id).section?.pageSources !== undefined && !loader.block(item.id).section!.empty" :section="loader.block(item.id).section!" :owner="owner" />
                 </ReportSection>
                 <LazyBlock v-else :id="item.id" :show="mounted.has(item.id)" @empty="onDrawn(item.id, $event)">
                   <NotifyEffect v-if="item.client === 'notify'" />

@@ -45,10 +45,13 @@ declare module "../../kernel/modules/extension-points.ts" {
   interface ExtensionPoints { mentionCases: MentionCases }
 }
 
+/** 一条案例一行，开头是它的 id（listen-cases.ts casesText）。 */
+function caseRefs(_: unknown, text: string) { return Array.from(text.matchAll(/^- \[([^\]]+)\]/gm), m => `case:${m[1]}`); }
+
 export function registerCaseInjections() {
   extend("intake", "mentionCases", mentionCases());
   registerContextInjection<"task", CasesNearTaskInput>("intake", "cases.near", "task", "CasesNearTaskInput", {
-    mode: "sync", render: i => i.target && globalCaseHistory(i.app, i.userId, i.readable) ? casesText(nearCases(i.app, i.target, 12).filter(c => c.chat_kind !== "item").slice(0, 6)) : "",
+    mode: "sync", render: i => i.target && globalCaseHistory(i.app, i.userId, i.readable) ? casesText(nearCases(i.app, i.target, 12).filter(c => c.chat_kind !== "item").slice(0, 6)) : "", refs: caseRefs,
   });
   registerContextInjection<"turn", CasesNearTurnInput>("intake", "cases.near", "turn", "CasesNearTurnInput", {
     mode: "sync", render(i) {
@@ -56,6 +59,7 @@ export function registerCaseInjections() {
       i.picked(rows.map(r => r.id));
       return casesText(rows);
     },
+    refs: caseRefs,
   });
   const book = (i: CasesPlaybookTurnInput | CasesPlaybookTaskInput) => playbookOf(i.app, i.context(),
     i.slot === "turn" ? 4000 : i.site === "triage" ? 2500 : 3000, { userId: i.userId, readable: i.readable === null ? null : [...i.readable] });

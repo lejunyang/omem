@@ -4,7 +4,9 @@ export type RecordRef = { id: string; label: string; at: string; link: string; v
 export type Metric = { key: string; label: string; value: number | null; previous?: number | null; unit?: string; link: string; note?: string; samples?: number;
   /** This number is one cell of a small table of its section (the page lays such numbers out as a table, not as figures). */
   cell?: { table: string; row: string; col: string } };
-export type Chart = { title: string; kind: "area" | "line" | "hbar"; labels: string[]; series: { name: string; values: number[] }[]; stack?: boolean; unit?: string; points?: Metric[] };
+export type Chart = { title: string; kind: "area" | "line" | "hbar"; labels: string[]; series: { name: string; values: number[] }[]; stack?: boolean; unit?: string; points?: Metric[];
+  /** 页面用自己的表格显示这些数，这张图只留在导出的报告里。 */
+  tabled?: boolean };
 export type Section = {
   id: string; title: string; description: string; empty?: string; error?: string; off?: string; metrics: Metric[]; charts: Chart[]; notes: string[];
   /** The models that swept this period's answers (most answers first): reply outcomes of two periods compare only under the same ones. */
@@ -15,6 +17,14 @@ export type Section = {
   }>;
   claims7d?: number;
   handoffs7d?: number;
+  /** 知识用上了没有：提示里自动带上的每一种，带了多少、后来用上几条（kernel/base/diagnostics/injection-uses.ts）；use 为空是还没有能说的。 */
+  carried?: { id: string; label: string; times: number; chars: number; use: { carried: number; used: number } | null }[];
+  /** 留下了什么：各来源写的页面写成后 30 天内有没有人用，和新页面的名额（context/wiki/distill/page-sources.ts，每天算一次）。null 是还没算过。 */
+  pageSources?: {
+    at: string; average: { found: number; opened: number } | null;
+    sources: { kind: string; origin: "asked" | "guess"; pages: number; found: number; opened: number; need: { pages: number } | { days: number } | null;
+      tight: { since: string; why: string } | null; turning: string | null; keep: boolean }[];
+  } | null;
   ladderToday?: Record<"quick" | "deep", { used: number; limit: number | null }>;
 };
 /** One record in a number's breakdown: who started it, how long it took and how it ended, when it is a run (or belongs to one). */
