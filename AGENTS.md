@@ -61,11 +61,12 @@
 
 ## 文档
 
-- **各归各位**：`README.md` 只写定位、特色总览、工作原理、快速开始；功能的配置和用法进 `site/`；表结构、接口细节、分期过程进 `docs/v2/`。
-- **同一个提交里同步**：功能或用法变了，同步 `site/` 对应章节、`docs/v2/status.md`、`acceptance.md` 和变更记录；动了 omem 工具同步 `skills/omem/references/`，动了网页约定同步 `.agents/skills/omem-design`。
+- **各归各位**：`README.md` 只写定位、特色总览、工作方式、快速开始，亮点分点、不写实现；表结构、接口细节、分期过程进 `docs/v2/`。
+- **文档站三块**：功能用法进 `site/features/`、`site/guide/`，能设什么进 `site/settings/`，插件怎么接入进 `site/develop/`。
+- **同一个提交里同步**：功能或用法变了，同步 `site/` 对应章节、`docs/v2/status.md`、`acceptance.md` 和变更记录；加了设置项同步 `site/settings/`；动了 omem 工具同步 `skills/omem/references/`，动了网页约定同步 `.agents/skills/omem-design`。
 - **融进原有结构**：把改动写进它所属的小节或表格，不在文首或段尾一段段追加；README 和文档站不罗列普通 bug 修复。
 - **中文直白**：一段不超过四五行，并列的东西用列表或表格；成稿符合 `.agents/skills/lieflat-less-ai-tone/SKILL.md`。
-- **截图**：`site/` 里用 `<Shot>` 组件；只在对应界面变了时用 `scripts/doc-screens.ts` 重画，脚本用虚构的演示数据。
+- **截图**：`site/` 里用 `<Shot>` 组件；界面变了（只改样式也算）就用 `scripts/doc-screens.ts` 重画对应的图并逐张看，脚本用虚构的演示数据。
 
 完整的分工、排版和配套包说明在 `docs/v2/writing-guide.md`。
 
