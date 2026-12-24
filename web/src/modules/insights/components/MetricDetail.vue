@@ -9,11 +9,13 @@
 import { computed, nextTick, onBeforeUnmount, ref, watch } from "vue";
 import { exactTokens, tokenText } from "../lib/report-layout";
 import { full, type ChartSpec, type MetricItem } from "@omem-ai/plugin-sdk/charts";
-import { get, put } from "../../../api";
+import { ApiError, get, put } from "../../../api";
 import { promptDialog } from "../../../lib/dialog";
 import { capIn, featureOn } from "../../../lib/caps";
 import { editableMetric } from "../lib/metric-access";
-import { additive, dimName, dimValue, KINDS, kindLabel, notYetLong, origin, SCHEDULE, SCHEDULES, when, type Metric, type MetricDetail, type MetricView, type ViewKind } from "../lib/metrics";
+import { additive, dimName, dimValue, KINDS, kindLabel, notYetLong, origin, SCHEDULE, SCHEDULES, scriptOf, takeForm, when, type Metric, type MetricDetail, type MetricView, type TakeForm, type ViewKind } from "../lib/metrics";
+import MetricTake from "./MetricTake.vue";
+import MetricTakeFields from "./MetricTakeFields.vue";
 import Chart from "../../../ui/charts/Chart.vue";
 import MetricRow from "../../../ui/charts/MetricRow.vue";
 import RankBars from "../../../ui/charts/RankBars.vue";
@@ -48,7 +50,7 @@ async function load() {
     if (n === seq) failed.value = (e as Error).message;
   }
 }
-watch(() => [m.value.id, m.value.view, days.value], load, { immediate: true, deep: true });
+watch(() => [m.value.id, m.value.view, m.value.lastAt, days.value], load, { immediate: true, deep: true });
 
 const display = (v: number) => m.value.unit === "token" ? tokenText(v) : full(v);
 const unitText = computed(() => (m.value.unit === "%" ? "%" : m.value.unit ? ` ${m.value.unit}` : ""));
@@ -93,7 +95,7 @@ const charts = computed<ChartSpec[]>(() => {
   if (t.series.length > 1 && !m.value.view?.compareBy && additive(m.value)) {
     const kind = m.value.view?.kind;
     const col = m.value.source === "omem" || kind === "bar" || kind === "stack" || !kind;
-    return [{ kind: col ? "bar" : kind === "area" ? "area" : "line", title: `每${per.value}合计`, unit: m.value.unit, caption: col ? `一根一${per.value}` : `一个点一${per.value}`, labels: t.labels, series: [{ name: "合计", values: t.labels.map((_, i) => t.series.reduce((a, s) => a + (s.values[i] ?? 0), 0)) }] }];
+    return [{ kind: col ? "bar" : kind === "area" ? "area" : "line", title: `每${per.value}合计`, unit: m.value.unit, caption: col ? `一根一${per.value}` : `一个点一${per.value}`, labels: t.labels, series: [{ name: "合计", values: t.labels.map((_, i) => t.series.every((s) => s.values[i] === null) ? null : t.series.reduce((a, s) => a + (s.values[i] ?? 0), 0)) }] }];
   }
   return d.charts.map((c) => ({ ...c, title: c.title === m.value.name ? undefined : c.title, series: c.series.map((s) => ({ ...s, name: seriesName(s.name) })), labels: c.kind === "pie" ? c.labels.map(seriesName) : c.labels }));
 });
@@ -129,11 +131,14 @@ const queryOpen = ref(false);
 // ---- 保留 / 改 / 不要
 const saving = ref(false);
 const error = ref("");
+/** The script's figures disagree with the older ones: what was sent, to send again once they are said to be right. */
+const disagreed = ref<Record<string, unknown> | null>(null);
 async function save(body: Record<string, unknown>, dropped = false) {
   if (disposed || !editable.value || saving.value) return false;
   const before = m.value;
   saving.value = true;
   error.value = "";
+  disagreed.value = null;
   try {
     await put(`/api/metrics/${encodeURIComponent(m.value.id)}`, body);
     if (disposed || before !== m.value || !editable.value) return false;
@@ -142,6 +147,7 @@ async function save(body: Record<string, unknown>, dropped = false) {
     return true;
   } catch (e) {
     error.value = (e as Error).message;
+    if (body.script && e instanceof ApiError && e.status === 409) disagreed.value = body;
     return false;
   } finally {
     saving.value = false;
@@ -154,11 +160,12 @@ async function drop() {
   await save({ status: "dropped", ...(note.trim() ? { note: note.trim() } : {}) }, true);
 }
 
-type Form = { name: string; unit: string; why: string; schedule: string; threshold: number; direction: string; kind: ViewKind; compareBy: string; focus: string; ratio: boolean };
+type Form = { name: string; unit: string; why: string; schedule: string; threshold: number; direction: string; kind: ViewKind; compareBy: string; focus: string; ratio: boolean; take: TakeForm };
 const editing = ref<Form | null>(null);
 watch([editable, () => m.value.id], () => setEditing(null));
 function setEditing(f: Form | null) {
   editing.value = f;
+  disagreed.value = null;
   emit("editing", !!f);
 }
 const THRESHOLDS = [0.1, 0.2, 0.3, 0.5, 1];
@@ -171,14 +178,16 @@ const dimNames = computed(() => [...new Set((detail.value?.points ?? []).flatMap
 const dimValues = (dim: string) => [...new Set((detail.value?.points ?? []).map((p) => p.dims[dim]).filter((v): v is string => !!v))];
 function startEdit() {
   const x = m.value;
-  setEditing({ name: x.name, unit: x.unit, why: x.why, schedule: x.schedule, threshold: x.threshold ?? 0.3, direction: x.direction ?? "neutral", kind: x.view?.kind ?? "line", compareBy: x.view?.compareBy ?? "", focus: x.view?.focus ?? "", ratio: !!x.view?.ratio });
+  setEditing({ name: x.name, unit: x.unit, why: x.why, schedule: x.schedule, threshold: x.threshold ?? 0.3, direction: x.direction ?? "neutral", kind: x.view?.kind ?? "line", compareBy: x.view?.compareBy ?? "", focus: x.view?.focus ?? "", ratio: !!x.view?.ratio, take: takeForm(x) });
   void nextTick(() => root.value?.querySelector<HTMLInputElement>(".edit input")?.focus());
 }
 function submitEdit(andKeep: boolean) {
   const f = editing.value;
   if (!f) return;
   const view: MetricView = { kind: f.kind, ...(f.compareBy ? { compareBy: f.compareBy } : {}), ...(f.compareBy && f.focus ? { focus: f.focus } : {}), ...(f.ratio ? { ratio: true } : {}) };
-  void save({ name: f.name.trim(), unit: f.unit.trim(), why: f.why.trim(), schedule: f.schedule, threshold: f.threshold, direction: f.direction, view, ...(andKeep ? { status: "active" } : {}) });
+  let script: Metric["script"] | null | undefined;
+  try { script = scriptOf(m.value, f.take); } catch (e) { error.value = (e as Error).message; return; }
+  void save({ name: f.name.trim(), unit: f.unit.trim(), why: f.why.trim(), schedule: f.schedule, threshold: f.threshold, direction: f.direction, view, ...(script !== undefined ? { script } : {}), ...(andKeep ? { status: "active" } : {}) });
 }
 /** Esc from the board: the form first. */
 function escape() {
@@ -220,6 +229,7 @@ defineExpose({ escape });
         <label class="field narrow"><span>单位</span><input v-model="editing.unit" class="input" maxlength="20" placeholder="次、%、单" /></label>
         <label class="field wide"><span>它回答什么问题</span><textarea v-model="editing.why" class="textarea" rows="2" maxlength="300" placeholder="例如：部分发货改造上线后，退款接口有没有更容易出错" /></label>
         <div class="field"><span>取数</span><UiSelect v-model="editing.schedule" :options="SCHEDULES" aria-label="取数频率" /></div>
+        <MetricTakeFields v-if="work" v-model="editing.take" :daily="editing.schedule !== 'hourly'" :query="!!metric.query.trim()" />
         <div class="field"><span>变化超过多少告诉你</span><UiSelect v-model="editing.threshold" :options="thresholdOptions" aria-label="门槛" /></div>
         <div class="field wide"><span>哪个方向是好的</span><UiSegmented v-model="editing.direction" size="sm" aria-label="哪个方向是好的" :options="[{ value: 'up-good', label: '变多是好' }, { value: 'down-good', label: '变少是好' }, { value: 'neutral', label: '不分好坏' }]" /></div>
         <div class="field"><span>画法</span><UiSelect v-model="editing.kind" :options="KINDS" aria-label="画法" /></div>
@@ -227,8 +237,10 @@ defineExpose({ escape });
         <div v-if="editing.compareBy" class="field"><span>格子上显示哪一组</span><UiSelect v-model="editing.focus" :options="[{ value: '', label: '第一组' }, ...dimValues(editing.compareBy).map((v) => ({ value: v, label: v }))]" aria-label="格子上显示哪一组" /></div>
         <div v-if="editing.compareBy || dimNames.length" class="field check"><UiCheckbox v-model="editing.ratio" switch>另画一张各组的占比</UiCheckbox></div>
       </div>
-      <p v-if="error" class="err small">{{ error }}</p>
+      <p v-if="error" class="err small" role="alert">{{ error }}</p>
+      <p v-else-if="saving && editing.take.name" class="muted small" role="status">先跑一次脚本看看取到的数，可能要几十秒…</p>
       <div class="row wrap acts">
+        <button v-if="disagreed" type="button" class="btn sm" :disabled="saving" @click="save({ ...disagreed, acceptDiff: true })">脚本的才对，换成它的数</button>
         <button v-if="metric.status === 'proposed'" type="submit" class="btn primary sm" :disabled="saving">保存并保留</button>
         <button type="button" :class="['btn', 'sm', metric.status === 'proposed' ? 'ghost' : 'primary']" :disabled="saving" @click="submitEdit(false)">{{ metric.status === "proposed" ? "只保存，先不定" : "保存" }}</button>
         <button type="button" class="btn ghost sm" @click="setEditing(null)">取消</button>
@@ -270,6 +282,7 @@ defineExpose({ escape });
             <button v-if="longQuery" type="button" class="linkish small" :aria-expanded="queryOpen" @click="queryOpen = !queryOpen">{{ queryOpen ? "收起" : "看全部" }}</button>
           </dd>
         </template>
+        <template v-if="metric.script && work"><dt>谁来取</dt><dd>{{ metric.scriptState === "waiting" || metric.scriptState === "gone" ? `脚本「${metric.script.name}」${metric.scriptState === "waiting" ? "等你保存" : "不在预查库里了"}${metric.query ? "，先由 AI 按查法取" : ""}` : `脚本「${metric.script.name}」，不用 AI` }}<span v-if="metric.script.args && Object.keys(metric.script.args).length" class="muted"> · {{ Object.entries(metric.script.args).map(([k, v]) => `${k}=${v}`).join("，") }}</span></dd></template>
         <template v-if="work"><dt>基线</dt><dd>{{ metric.baseline != null ? `${metric.baseline}${unitText}` : "前 7 个点的中位数" }}，变化超过 {{ Math.round((metric.threshold ?? 0.3) * 100) }}%{{ metric.status === "active" ? "告诉你" : "算越过（确认后才告诉你）" }}</dd></template>
         <dt>多久取一次</dt>
         <dd>{{ metric.source === "omem" ? "每天统计一次" : SCHEDULE[metric.schedule] ?? metric.schedule }}{{ metric.status === "paused" ? "（暂停中）" : "" }}<span class="muted">{{ metric.lastAt ? ` · 上次 ${when(metric.lastAt)}` : " · 还没取过" }}{{ metric.nextAt && metric.lastAt ? ` · 下次约 ${when(metric.nextAt)}` : "" }}</span></dd>
@@ -279,6 +292,8 @@ defineExpose({ escape });
         <template v-if="work"><dt>画法</dt><dd>{{ viewText(metric.view) }}</dd></template>
       </dl>
     </div>
+
+    <MetricTake v-if="metric.scriptState" :metric="metric" :busy="saving" @taken="emit('changed', false)" @accept="save({ script: metric.script, acceptDiff: true })" />
 
     <div v-if="splits.length" class="splits">
       <div v-for="s in splits" :key="s.key" class="split">
