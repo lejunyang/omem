@@ -37,13 +37,13 @@ export function proposalCard(p: Proposal, state?: { saved: boolean; by: string; 
     { markdown: "```" + lang(p.runtime) + "\n" + p.code.replace(/```/g, "ʼʼʼ") + "\n```" },
   ];
   if (!state) {
-    blocks.push({ note: "保存后以你的名义放进预查库，规则和关注才能用它；代码在这台机器上执行，读到的事件是 JSON（标准输入和 OMEM_EVENT）。" });
+    blocks.push({ note: p.replace ? "预查库里已经有这个名字：保存后换成上面这版，用它的规则、关注和唤醒都跟着用新的；点“不要”就保留现在的代码。" : "保存后以你的名义放进预查库，规则和关注才能用它；代码在这台机器上执行，读到的事件是 JSON（标准输入和 OMEM_EVENT）。" });
     blocks.push({ buttons: [{ text: "保存", value: "save", style: "primary" }, { text: "不要", value: "drop" }] });
   } else {
     const time = new Date(state.at).toLocaleString("zh-CN", { hour12: false, month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", ...(timeZone ? { timeZone } : {}) });
     blocks.push({ note: `${state.by} ${time} ${state.saved ? "保存了" : "不要"}${state.note ? `：${state.note}` : ""}` });
   }
-  return { title: state ? `预查「${p.name}」${state.saved ? "已保存" : "没有保存"}` : `要保存预查「${p.name}」吗？`, color: state ? (state.saved ? "green" : "grey") : "blue", blocks };
+  return { title: state ? `预查「${p.name}」${state.saved ? "已保存" : "没有保存"}` : p.replace ? `要把预查「${p.name}」换成新代码吗？` : `要保存预查「${p.name}」吗？`, color: state ? (state.saved ? "green" : "grey") : "blue", blocks };
 }
 
 export const renderers = new Map<string, AskRenderer>();

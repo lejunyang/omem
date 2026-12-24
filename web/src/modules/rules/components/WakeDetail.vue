@@ -3,7 +3,7 @@ import { ref, watch } from "vue";
 import { get } from "../../../api";
 import { fmtTime, relTime } from "../../../store";
 import Icon from "../../../ui/Icon.vue";
-import { ruleAccess, type Wake } from "../lib/rule-access";
+import { ruleAccess, WAKE_KIND, type Wake } from "../lib/rule-access";
 import type { Firing } from "../lib/rule-model";
 
 const props = defineProps<{ selectedWake: Wake }>();
@@ -13,6 +13,8 @@ const longSummary = (t: string) => t.length > 180 || t.split("\n").length > 3;
 function toggleFiring(id: number) {
   if (!openFirings.value.delete(id)) openFirings.value.add(id);
 }
+const HOW = { timed: "到时间", event: "等到符合条件的消息", script: "脚本的输出满足条件" };
+const checkOf = (c: { ok: boolean; met?: boolean }) => !c.ok ? "没查成" : c.met ? "满足" : "没满足";
 // The temporary rule's history is available only to global rule editors.
 type History = { canEdit?: boolean; conditionText?: string; firings?: Firing[] };
 const wakeRule = ref<History>();
@@ -29,11 +31,11 @@ watch(() => props.selectedWake, async (w, _, cleanup) => {
 <template>
   <div class="page">
     <header class="dh row">
-      <span class="badge accent">{{ selectedWake.kind === "timed" ? "定时唤醒" : "消息唤醒" }}</span>
+      <span class="badge accent">{{ WAKE_KIND[selectedWake.kind] }}唤醒</span>
       <strong class="grow">临时唤醒</strong>
       <button class="btn sm danger" @click="emit('cancel', selectedWake)"><Icon name="x" :size="14" />取消唤醒</button>
     </header>
-    <p class="muted small">Agent 为自己后续的工作设的：{{ selectedWake.kind === "timed" ? "到时间" : "等到符合条件的消息" }}就在原来的会话里接着做，触发一次或到期后自动删除。这里只能查看和取消。</p>
+    <p class="muted small">Agent 为自己后续的工作设的：{{ HOW[selectedWake.kind] }}就在原来的会话里接着做，触发一次或到期后自动删除。这里只能查看和取消。</p>
     <section class="block">
       <div class="block-head"><h3>要做什么</h3></div>
       <div class="note">{{ selectedWake.note }}</div>
@@ -41,10 +43,23 @@ watch(() => props.selectedWake, async (w, _, cleanup) => {
     <section class="block">
       <div class="block-head"><h3>什么时候</h3></div>
       <div v-if="selectedWake.kind === 'timed'" class="small">{{ fmtTime(selectedWake.at!) }}（{{ relTime(selectedWake.at!) }}）</div>
+      <template v-else-if="selectedWake.script">
+        <div class="small">脚本「{{ selectedWake.script.name }}」{{ selectedWake.script.every }}查一次，等到 {{ selectedWake.script.condition }}，就唤醒</div>
+        <div v-if="Object.keys(selectedWake.script.args).length" class="small args">参数：<span v-for="(v, k) in selectedWake.script.args" :key="k"><code>{{ k }}</code> {{ v }}</span></div>
+        <div class="muted small">一直没满足，最晚 {{ fmtTime(selectedWake.expiresAt!) }} 也会唤醒（{{ relTime(selectedWake.expiresAt!) }}）；连续 3 次没查成同样会。查的时候不用 AI。</div>
+      </template>
       <template v-else>
         <div class="small">{{ wakeRule?.conditionText || selectedWake.detail }}</div>
         <div class="muted small">{{ fmtTime(selectedWake.expiresAt!) }} 前没等到就失效（{{ relTime(selectedWake.expiresAt!) }}）</div>
       </template>
+    </section>
+    <section v-if="selectedWake.script" class="block">
+      <div class="block-head"><h3>最近几次检查</h3><span class="muted small">{{ selectedWake.script.waiting ? "等你在卡片上保存脚本，保存后开始查" : `共 ${selectedWake.script.checks} 次${selectedWake.at ? `，下次 ${fmtTime(selectedWake.at)}` : ""}` }}</span></div>
+      <div v-for="c in selectedWake.script.recent" :key="c.at" class="check small">
+        <span class="muted">{{ fmtTime(c.at) }}</span>
+        <span class="badge" :class="{ warn: !c.ok, accent: c.met }">{{ checkOf(c) }}</span>
+        <code class="out">{{ c.text }}</code>
+      </div>
     </section>
     <section class="block">
       <div class="block-head"><h3>谁设的、唤醒谁</h3></div>
@@ -67,3 +82,10 @@ watch(() => props.selectedWake, async (w, _, cleanup) => {
 </template>
 
 <style scoped src="../styles/rules.css"></style>
+<style scoped>
+.args { display: flex; flex-wrap: wrap; gap: 4px 12px; margin-top: 4px; }
+.check { display: grid; grid-template-columns: auto auto minmax(0, 1fr); gap: 8px; align-items: baseline; padding: 6px 0; border-top: 1px solid var(--line); }
+.check .badge { justify-self: start; }
+.check .out { white-space: pre-wrap; overflow-wrap: anywhere; color: var(--ink); }
+@media (max-width: 640px) { .check { grid-template-columns: auto 1fr; } .check .out { grid-column: 1 / -1; } }
+</style>
