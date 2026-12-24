@@ -27,7 +27,7 @@ export type ReadJob =
   | { op: "prepare"; spaces?: string[] }
   | { op: "vector"; query: string; spaces?: string[]; limit: number; config: Pick<Config, "embeddings">; vector?: Float32Array; entryOriginals?: string[]; excludeSources?: import("../../kernel/modules/context-classes.ts").ClassRule[] }
   | { op: "embed"; texts: string[]; kind: "query" | "passage"; config: Pick<Config, "embeddings"> }
-  | { op: "rerank"; query: string; passages: string[]; config: Pick<Config, "rerank">; timeoutMs: number };
+  | { op: "rerank"; query: string; passages: string[]; config: Pick<Config, "rerank">; timeoutMs: number; partial?: boolean };
 type VectorStats = { spaces: number; vectors: number; bytes: number };
 type Reply = { id: number; result?: unknown; error?: string; timeout?: boolean; phases?: Parameters<typeof searchPhases>[0]; stats?: VectorStats };
 export class SearchTimeout extends Error {
@@ -49,10 +49,13 @@ export class ReadProcess {
   /** Idle time before the process exits, and whether a timed-out request kills it. */
   private idleMs: number;
   private killOnTimeout: boolean;
-  constructor(path: string, opts: { idleMs?: number; killOnTimeout?: boolean } = {}) {
+  /** With killOnTimeout off: a request that still has not answered this long after its timeout has hung, and the process is stopped. */
+  private hungMs: number;
+  constructor(path: string, opts: { idleMs?: number; killOnTimeout?: boolean; hungMs?: number } = {}) {
     this.path = path;
     this.idleMs = opts.idleMs ?? 300_000;
     this.killOnTimeout = opts.killOnTimeout ?? true;
+    this.hungMs = opts.hungMs ?? 0;
   }
 
   private start() {
@@ -103,11 +106,15 @@ export class ReadProcess {
         dequeue();
         // A request still running is abandoned and the process stopped, unless its work is worth
         // finishing (loading vectors: killing it threw a 20-second load away, and the next search
-        // started over and timed out again).
-        if (this.active?.id === id && this.killOnTimeout) {
+        // started over and timed out again; loading the reranking model takes about as long as the
+        // turn before a chat answer waits, so there every such turn started over).
+        const abandon = () => {
+          if (this.active?.id !== id) return;
           this.active.reject(new SearchTimeout());
           this.stop();
-        }
+        };
+        if (this.killOnTimeout) abandon();
+        else if (this.hungMs && this.active?.id === id) setTimeout(abandon, this.hungMs).unref();
         reject(new SearchTimeout());
       }, budgetMs);
     });
@@ -179,7 +186,9 @@ class ReadPool {
     let worker = this.workers.find(w => w.pending === 0 && w.pid !== null) ?? this.workers.find(w => w.pending === 0);
     if (!worker && this.workers.length < size) {
       // Diagnostic reports are infrequent. Release the memory used to aggregate a day of events early.
+      // A reranking request stops by itself at the first batch past its deadline (rerank.ts); ten minutes leave room for a first download.
       const options = this.lane === "vector" ? { idleMs: 30 * 60_000, killOnTimeout: false }
+        : this.lane === "rerank" ? { killOnTimeout: false, hungMs: 10 * 60_000 }
         : this.lane === "diagnostics" ? { idleMs: 30_000 } : {};
       worker = new ReadProcess(this.target, options);
       this.workers.push(worker);

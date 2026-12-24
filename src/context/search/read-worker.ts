@@ -124,7 +124,9 @@ process.on("message", (message: { id: number; job: ReadJob; deadline?: number; o
       }
       else if (job.op === "rerank") {
         const { rerankLocally, rerankLoadError } = await import("./rerank.ts");
-        result = await measure("rerank.score", () => rerankLocally({ db, config: job.config } as App, job.query, job.passages, job.timeoutMs));
+        // The caller has been waiting since it asked, starting this process included.
+        const left = Math.min(job.timeoutMs, (message.deadline ?? Infinity) - Date.now());
+        result = await measure("rerank.score", () => rerankLocally({ db, config: job.config } as App, job.query, job.passages, left, job.config.rerank, job.partial));
         // No scores because the model would not load: say why, so the settings page can show it.
         if (result === null && rerankLoadError()) throw new Error(rerankLoadError());
       } else {

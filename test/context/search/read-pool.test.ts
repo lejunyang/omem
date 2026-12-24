@@ -152,6 +152,31 @@ it("keeps one vector worker alive through a timeout and forwards invalidation", 
   await next;
 });
 
+it("lets a reranking worker finish loading after a timeout, and stops it only when it has hung", async () => {
+  const pool = readProcess(app, "rerank");
+  const job = { op: "rerank" as const, query: "退款", passages: ["申请退款"], config: { rerank: app.config.rerank }, timeoutMs: 20, partial: true };
+  const timedOut = expect(pool.request(job, 20)).rejects.toBeInstanceOf(SearchTimeout);
+  await vi.advanceTimersByTimeAsync(20);
+  await timedOut;
+  expect(workers[0].kill).not.toHaveBeenCalled();
+  // Loaded by now: the next question goes to the same process.
+  workers[0].reply(null);
+  await tick();
+  const next = pool.request(job, 20);
+  await tick();
+  expect(workers).toHaveLength(1);
+  workers[0].reply([0.9]);
+  await expect(next).resolves.toEqual([0.9]);
+  await vi.advanceTimersByTimeAsync(10 * 60_000);
+  expect(workers[0].kill).not.toHaveBeenCalled();
+
+  const hung = expect(pool.request(job, 20)).rejects.toBeInstanceOf(SearchTimeout);
+  await vi.advanceTimersByTimeAsync(20);
+  await hung;
+  await vi.advanceTimersByTimeAsync(10 * 60_000);
+  expect(workers[0].kill).toHaveBeenCalledWith("SIGKILL");
+});
+
 it("splits auto reranking threads between two workers and keeps explicit thread counts", async () => {
   const pool = readProcess(app, "rerank");
   const config = app.config.rerank;
