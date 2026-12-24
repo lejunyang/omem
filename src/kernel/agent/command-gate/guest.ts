@@ -10,7 +10,7 @@ import { shownArgv } from "../commands/command-args.ts";
 import type { ApprovalCall } from "../commands/command-gate.ts";
 import { credentialReadOnly, describeCall, noteOperationFactHit } from "../commands/operation-facts.ts";
 import { digest, executableName, type Operation, type OperationWho } from "../commands/operation-policy.ts";
-import { dynamicReadPermission, selectReadLogin } from "../credentials/credential-access.ts";
+import { dynamicReadPermission, knownAccess, selectReadLogin } from "../credentials/credential-access.ts";
 import { credentialCommand } from "../credentials/credential-outcome.ts";
 import { availableLogin } from "../credentials/credentials.ts";
 import { matchesGuestArgs } from "../prompt/guest-policy.ts";
@@ -57,6 +57,7 @@ async function review(g: Guest, op: Command) {
   const call = { command, argv, cwd: op.cwd, member: who.member, runId };
   const description = await describeCall(app, entry, call);
   if (description?.dynamic && description.lendable === false) return { denied: unavailable };
+  if (description?.dynamic && description.effect === "read" && !description.resource) return { denied: "无法确认此次查询的具体资源，没有替访客借用登录" };
   const policy = await commandPolicy(app, op, who, description);
   if (policy.action === "deny") return { denied: policy.plugin ? "凭据插件拒绝了这条命令" : "操作规则拒绝了这条命令" };
   const { read } = await credentialReadOnly(app, entry, call, description);
@@ -72,7 +73,8 @@ type Request = { calls: ApprovalCall[]; title: string; summary: string; target: 
 async function openCard(g: Guest, calls: (Reviewed & { cwd: string | null })[], request?: Request) {
   const { app, guestSpec, runId, chatId, who } = g;
   const channel = commandApprovals()!;
-  const hasLogins = (id: string) => calls.every(c => availableLogin(app, id, c.kind));
+  const hasLogins = (id: string) => calls.every(c => availableLogin(app, id, c.kind) &&
+    (!c.description?.dynamic || !c.description.resource || knownAccess(app, c.kind, c.description.resource, id, true)?.allowed !== 0));
   const group = g.guest.approver === "members";
   const bot = group ? g.bot : null;
   const people: PreRequest["approvers"] = [];
