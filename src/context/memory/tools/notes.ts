@@ -15,6 +15,8 @@ import { memoryProblems, provenance } from "./validation.ts";
 import { ownProfile, checkProfile } from "../../../kernel/tools/turn.ts";
 import { one, run } from "../../../core/db.ts";
 import { refreshAnchors } from "../../sources/links/cite-anchors.ts";
+import { noteVersion } from "../../sources/intake/attention.ts";
+import { record } from "../../shared/batch-results.ts";
 
 /** A memory this call may read or change by its id; one kept from it (仅私下) is as missing as an unknown id. */
 function memoryFor(ctx: ToolContext, id: string) {
@@ -145,13 +147,13 @@ export function registerMemoryTools() {
   def({
     name: "review_memories",
     description:
-      "记忆复核：对任务里列出的每条记忆给出结论。keep：可复用、有来源支撑；rewrite：有价值但写法不对，给出改好的一句话（会作为新版本替代旧的）；split：一条里塞了几条互相独立的结论，在 contents 里分别写好（第一条替代原记忆，其余新建，来源沿用）；retract：不是记忆（事件流水、摘要、免责式、无来源推测、重复），撤回。每条都要写简短理由。",
+      "记忆复核：对任务里列出的每条记忆给出结论。keep：可复用、有来源支撑；rewrite：有价值但写法不对，给出改好的一句话（会作为新版本替代旧的）；split：一条里塞了几条互相独立的结论，在 contents 里分别写好（第一条替代原记忆，其余新建，来源沿用）；retract：不是记忆（事件流水、摘要、免责式、无来源推测、重复），撤回；unsure：读了来源仍判断不了，原样留着。每条都要写简短理由。可以分几次交，交了的马上生效；这次没交的留到下一批。",
     write: true,
     schema: z.object({
       verdicts: z.array(
         z.object({
           memory_id: z.string().describe("记忆 id（m_…）或对比运行提案 id（sw_…）"),
-          verdict: z.enum(["keep", "rewrite", "split", "retract"]),
+          verdict: z.enum(["keep", "rewrite", "split", "retract", "unsure"]),
           reason: z.string(),
           content: z.string().optional().describe("rewrite 时的新内容"),
           contents: z.array(z.string()).optional().describe("split 时拆出的各条，每条一句"),
@@ -165,7 +167,8 @@ export function registerMemoryTools() {
       for (const v of a.verdicts) {
         try {
           if (v.memory_id.startsWith("sw")) {
-            run(ctx.app.db, "update shadow_writes set verdict = ?, verdict_note = ? where id = ?", v.verdict === "split" ? "rewrite" : v.verdict, v.reason, v.memory_id);
+            run(ctx.app.db, "update shadow_writes set verdict = ?, verdict_note = ? where id = ?", v.verdict === "split" ? "rewrite" : v.verdict === "unsure" ? "unclear" : v.verdict, v.reason, v.memory_id);
+            record(ctx.app, ctx.runId, v.memory_id, ({ keep: "fine", rewrite: "changed", split: "changed", retract: "withdrawn", unsure: "unsure" } as const)[v.verdict]);
             out.push(`${v.memory_id} ${v.verdict}`);
             continue;
           }
@@ -192,6 +195,7 @@ export function registerMemoryTools() {
               markReviewed(ctx.app, n.id, "keep", "复核拆分出的一条", reviewer);
               ids.push(n.id);
             }
+            record(ctx.app, ctx.runId, m.id, "changed", "");
             out.push(`${m.id} 已拆成 ${ids.join(", ")}`);
           } else if (v.verdict === "rewrite" && v.content?.trim()) {
             const problems = checkMemory(ctx.app, { spaceId: m.spaceId, kind: m.kind, content: v.content, subject: m.subject, sourceRefs: m.sourceRefs, replacing: m.id });
@@ -203,15 +207,22 @@ export function registerMemoryTools() {
             markReviewed(ctx.app, m.id, "rewrite", v.reason, reviewer);
             // The rewrite is the reviewer's own text: it counts as reviewed.
             markReviewed(ctx.app, n.id, "keep", "复核改写的新版本", reviewer);
+            record(ctx.app, ctx.runId, m.id, "changed", "");
             out.push(`${m.id} → ${n.id} 已改写`);
           } else if (v.verdict === "retract") {
             retract(ctx.app, m.id, `复核：${v.reason}`);
             markReviewed(ctx.app, m.id, "retract", v.reason, reviewer);
+            record(ctx.app, ctx.runId, m.id, "withdrawn");
             out.push(`${m.id} 已撤回`);
+          } else if (v.verdict === "unsure") {
+            markReviewed(ctx.app, m.id, "unclear", v.reason, reviewer);
+            record(ctx.app, ctx.runId, m.id, "unsure");
+            out.push(`${m.id} 拿不准，原样留着`);
           } else {
             markReviewed(ctx.app, m.id, "keep", v.reason, reviewer);
             // Kept against the sources as they are now: a cited passage that had changed is the one it rests on from here.
             refreshAnchors(ctx.app, `mem:${m.id}`);
+            record(ctx.app, ctx.runId, m.id, "fine");
             out.push(`${m.id} 保留`);
           }
         } catch (e) {
@@ -307,7 +318,7 @@ const folderOp = z.object({
 export function registerNoteReviewTool() {
   coreDef({
     name: "review_notes",
-    description: "复核 Agent 的材料标注：keep 保留（可在 note 改好标注），reject 撤回，unsure 留给本人；每条给出依据和理由。",
+    description: "复核 Agent 的材料标注：keep 保留（可在 note 改好标注），reject 撤回，unsure 留给本人；每条给出依据和理由。可以分几次交，交了的马上生效；这次没交的留到下一批。",
     write: true,
     schema: z.object({ verdicts: z.array(z.object({ note_id: z.number().int(), verdict: z.enum(["keep", "reject", "unsure"]), reason: z.string(), note: z.string().optional() })) }),
     handler: (ctx, a) => {
@@ -317,8 +328,8 @@ export function registerNoteReviewTool() {
       const by = [reviewer.agentProfile, reviewer.model].filter(Boolean).join(" · ") || "agent";
       return a.verdicts.map((v) => {
         try {
-          const n = one<{ by: string; status: string; space_id: string; source_id: string }>(ctx.app.db,
-            "select n.by, n.status, s.space_id, n.source_id from source_notes n join sources s on s.id = n.source_id where n.id = ? and s.deleted_at is null", v.note_id);
+          const n = one<{ by: string; status: string; note: string; space_id: string; source_id: string }>(ctx.app.db,
+            "select n.by, n.status, n.note, s.space_id, n.source_id from source_notes n join sources s on s.id = n.source_id where n.id = ? and s.deleted_at is null", v.note_id);
           if (!n || !can(ctx.app, userId, "sources.edit", { kind: "source", id: n.source_id }))
             return `${v.note_id} 不存在或不可用，跳过`;
           inScope(ctx, n.space_id, "材料标注", "sources.edit");
@@ -327,6 +338,8 @@ export function registerNoteReviewTool() {
           note = case when ? then ? else note end where id = ?`,
             v.verdict === "keep" ? "reviewed" : v.verdict === "reject" ? "rejected" : "pending", now(), by, v.reason,
             v.verdict === "keep" && v.note !== undefined ? 1 : 0, v.note ?? "", v.note_id);
+          const changed = v.verdict === "keep" && v.note !== undefined && v.note !== n.note;
+          record(ctx.app, ctx.runId, String(v.note_id), v.verdict === "reject" ? "withdrawn" : v.verdict === "unsure" ? "unsure" : changed ? "changed" : "fine", changed ? noteVersion(ctx.app, v.note_id) : undefined);
           ctx.app.emit({ type: "changed", entity: "source", id: n.source_id, spaceId: n.space_id });
           return `${v.note_id} ${v.verdict}`;
         } catch (e) {

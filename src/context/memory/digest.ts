@@ -11,13 +11,14 @@ import { executionSchema, validateExecution, type Execution } from "../../kernel
 import { quietReason } from "../../loops/chat/quiet.ts";
 import { runRole } from "../../kernel/agent/run/runner.ts";
 import { recordSourceBatch, type SourcePassage } from "../../kernel/agent/runs/events.ts";
-import { createRun, getRun, registerHandler, ResumeAfterSendBudget, runUser, type RunContext } from "../../kernel/agent/run/runs.ts";
+import { createRun, getRun, registerHandler, ResumeAfterSendBudget, runUser, type Run, type RunContext } from "../../kernel/agent/run/runs.ts";
 import { can, isOwner } from "../../kernel/identity/permissions.ts";
 import { runReadScope } from "../../kernel/identity/run-subjects.ts";
 import { hostAccount } from "../../kernel/identity/space-jobs.ts";
 import { readableSourceIds, readableSourceQuery } from "../../kernel/identity/visibility.ts";
 import { hiddenPrivate, privateFilter } from "../../kernel/identity/visibility/private.ts";
 import { readAgentSpec } from "../../kernel/agent/prompt/specs.ts";
+import { finish, offer, record, RETRY_AFTER, RETRY_BATCH } from "../shared/batch-results.ts";
 import { classExclusion, closedClassRules } from "../../kernel/modules/context-classes.ts";
 
 /**
@@ -34,7 +35,8 @@ import { classExclusion, closedClassRules } from "../../kernel/modules/context-c
  * A job runs `parallel` batches at a time (each on whichever of the role's models has room, see
  * capacity.ts); the `digest` schedule (every 10 minutes) and each finished batch queue the next.
  * A digest batch carries the sources' text in the task, so the Agent reads a large batch in one go.
- * Sources done are remembered with their hash, so a changed source is read again.
+ * Sources done are remembered with their hash, so a changed source is read again. The distiller says per source what
+ * came of it (recordDigestResults); one it did not get to stays for the next batch.
  */
 
 export const digestInput = z.object({
@@ -199,18 +201,23 @@ function inflight(app: App, jobId: string) {
 }
 
 /**
- * The next sources of a job, leaving out those other batches took: focus first, then the most recently updated.
+ * The next sources of a job, leaving out those other batches took: what the last batch did not get through, then focus,
+ * then the most recently updated.
  * A normal level is null, so the focus test is a case rather than a bare comparison (null sorts differently per database).
  */
 function nextBatch(app: App, job: DigestJob, taken: Set<string>) {
   const q = pendingSql(app, job);
-  const rows = all<{ id: string; size: number }>(
+  const waiting = all<{ id: string; size: number; misses: number }>(
     app.db,
-    `select s.id, length(s.text) size ${q.from} and (d.source_id is null or d.hash != s.hash) order by case when ${levelSql()} = 'focus' then 0 else 1 end, s.updated_at desc, s.id limit ?`,
+    `select s.id, length(s.text) size, coalesce((select b.misses from batch_results b where b.task = ? and b.target = s.id), 0) misses ${q.from} and (d.source_id is null or d.hash != s.hash) order by misses desc, case when ${levelSql()} = 'focus' then 0 else 1 end, s.updated_at desc, s.id limit ?`,
+    resultsTask(job.id),
     ...q.params,
     400 + taken.size,
   ).filter((r) => !taken.has(r.id));
-  if (job.mode === "triage") return rows.slice(0, job.body.batch ?? TRIAGE_BATCH).map((r) => r.id);
+  if (job.mode === "triage") return waiting.slice(0, job.body.batch ?? TRIAGE_BATCH).map((r) => r.id);
+  // Two batches in a row did not get through these: a few on their own.
+  const stuck = waiting.filter((r) => r.misses >= RETRY_AFTER);
+  const rows = stuck.length ? stuck.slice(0, RETRY_BATCH) : waiting;
   const max = job.body.batch ?? DIGEST_MAX;
   const budget = job.body.chars ?? DIGEST_CHARS;
   const out: string[] = [];
@@ -406,8 +413,34 @@ function pauseForAccess(app: App, id: string) {
   run(app.db, "update digest_jobs set status='paused', run_id=null, updated_at=? where id=? and status='active'", now(), id);
 }
 
-function requireBatchUser(ctx: RunContext, job: DigestJob) {
-  const { app, run } = ctx;
+/** The job's rows in the shared record of batch results (context/shared/batch-results.ts). */
+const resultsTask = (jobId: string) => `digest:${jobId}`;
+
+const markDone = (app: App, jobId: string, sourceId: string, hash: string) =>
+  run(app.db, "insert into digest_done(job_id, source_id, hash, at) values(?,?,?,?) on conflict(job_id, source_id) do update set hash = excluded.hash, at = excluded.at", jobId, sourceId, hash, now());
+
+/**
+ * What the distiller says about each source of its batch (tool `digest_results`): written down or looked at and nothing
+ * worth keeping counts as read, at once; not finished waits for the next batch, like a source it says nothing about.
+ */
+export function recordDigestResults(app: App, runId: string, results: { source_id: string; result: "wrote" | "nothing" | "unread" }[]) {
+  const batch = getRun(app, runId);
+  if (batch.kind !== "digest") throw new HttpError(403, "只有整理存量材料的批次能交逐份结果");
+  const job = getDigestJob(app, (batch.input as { jobId: string }).jobId);
+  const userId = requireBatchUser(app, batch, job);
+  const offered = new Map(all<{ target: string; version: string }>(app.db, "select target, version from batch_results where task = ? and run_id = ?", resultsTask(job.id), runId).map((r) => [r.target, r.version]));
+  const hashes = batchSources(app, userId, job.spaceId, results.map((r) => r.source_id));
+  return results.map(({ source_id: id, result }) => {
+    if (!offered.has(id)) return `${id} 不在这一批里，跳过`;
+    if (result === "unread") return `${id} 留到下一批`;
+    if (hashes.get(id) !== offered.get(id)) return `${id} 开始整理后内容变了或已经读不到，跳过`;
+    record(app, runId, id, result);
+    markDone(app, job.id, id, offered.get(id)!);
+    return `${id} ${result === "wrote" ? "记下了" : "看过，没什么可记"}`;
+  }).join("\n");
+}
+
+function requireBatchUser(app: App, run: Run, job: DigestJob) {
   const userId = digestUser(app, job);
   if (run.kind !== job.mode || run.spaceId !== job.spaceId || runUser(app, run.id) !== userId)
     throw new HttpError(403, "整理批次和任务归属不一致");
@@ -434,8 +467,10 @@ function batchSources(app: App, userId: string, spaceId: string, ids: string[]) 
 async function runBatch(ctx: RunContext, mode: "triage" | "digest") {
   const { jobId, sourceIds: requested } = ctx.run.input as { jobId: string; sourceIds: string[] };
   const job = getDigestJob(ctx.app, jobId);
-  const userId = requireBatchUser(ctx, job);
+  const userId = requireBatchUser(ctx.app, ctx.run, job);
   const hashes = batchSources(ctx.app, userId, job.spaceId, requested);
+  // Started over after a restart: what was answered before it is not read again.
+  for (const [id, hash] of hashes) if (one(ctx.app.db, "select 1 from digest_done where job_id = ? and source_id = ? and hash = ?", jobId, id, hash)) hashes.delete(id);
   const sourceIds = [...hashes.keys()];
   const reader = isOwner(ctx.app, userId) ? { userId, scope: [job.spaceId] } : null;
   const b = job.body;
@@ -447,7 +482,7 @@ async function runBatch(ctx: RunContext, mode: "triage" | "digest") {
   const reads: SourcePassage[] = [];
   const task = mode === "triage"
     ? `给下面 ${sourceIds.length} 份材料分级（空间 ${job.spaceId}）。${goal}${choices ? `\n\n## 本人在这个空间定过的档\n\n${choices}` : ""}${folders ? `\n\n## 所在目录\n\n${folders}` : ""}\n\n## 材料\n\n${sourceLines(ctx.app, sourceIds, 300, reader, reads, reader ? job.spaceId : undefined)}`
-    : `整理下面 ${sourceIds.length} 份已经入库的材料（空间 ${job.spaceId}）。${goal}${forAgent}\n\n## 材料（重点关注的在前）\n\n${sourceLines(ctx.app, sourceIds, 0, reader, reads)}\n\n## 正文（带行号，标注时用这些行号）\n\n${sourceBodies(ctx.app, sourceIds, b.chars ?? DIGEST_CHARS, reads)}`;
+    : `整理下面 ${sourceIds.length} 份已经入库的材料（空间 ${job.spaceId}）。每份看完用 \`digest_results\` 交一个结果，没什么可记的也要交；没交的下一批会再读一遍。${goal}${forAgent}\n\n## 材料（重点关注的在前）\n\n${sourceLines(ctx.app, sourceIds, 0, reader, reads)}\n\n## 正文（带行号，标注时用这些行号）\n\n${sourceBodies(ctx.app, sourceIds, b.chars ?? DIGEST_CHARS, reads)}`;
   let ok = false, deferred = false;
   try {
     if (!sourceIds.length) {
@@ -455,6 +490,7 @@ async function runBatch(ctx: RunContext, mode: "triage" | "digest") {
       return { quiet: true, summary: "本批没有仍可读取的材料" };
     }
     recordSourceBatch(ctx.app, ctx.run.id, reads);
+    if (mode === "digest") offer(ctx.app, { kind: resultsTask(jobId), spaceId: job.spaceId, runId: ctx.run.id }, [...hashes].map(([id, version]) => ({ id, version })));
     const r = await runRole(ctx.app, {
       role: mode === "triage" ? "triager" : "distiller",
       userId,
@@ -468,7 +504,7 @@ async function runBatch(ctx: RunContext, mode: "triage" | "digest") {
       signal: ctx.signal,
       onEvent: (e) => ctx.event(e.type, e),
     });
-    requireBatchUser(ctx, job);
+    requireBatchUser(ctx.app, ctx.run, job);
     run(ctx.app.db, "update runs set profile_id = ? where id = ?", r.profileId, ctx.run.id);
     ok = true;
     const reason = quietReason(ctx.app, ctx.run.id);
@@ -481,17 +517,16 @@ async function runBatch(ctx: RunContext, mode: "triage" | "digest") {
   }
 
   function finishBatch() {
-    const at = now();
+    // Grading does the whole batch in one go. A digest batch has its results already; what three batches did not get through is left at that.
     if (ok) {
-      for (const [id, hash] of batchSources(ctx.app, userId, job.spaceId, sourceIds)) {
-        if (hash === hashes.get(id)) run(ctx.app.db, "insert into digest_done(job_id, source_id, hash, at) values(?,?,?,?) on conflict(job_id, source_id) do update set hash = excluded.hash, at = excluded.at", jobId, id, hash, at);
-      }
+      const done = mode === "triage" ? sourceIds : finish(ctx.app, ctx.run.id), still = batchSources(ctx.app, userId, job.spaceId, done);
+      for (const [id, hash] of still) if (hash === hashes.get(id)) markDone(ctx.app, jobId, id, hash);
     }
     // Too many failures in a row pause the job (the model is out of quota, the backend is down…).
     const latest = getDigestJob(ctx.app, jobId);
     const failures = ok ? 0 : (latest.body.failures ?? 0) + 1;
     const paused = failures >= MAX_FAILURES && latest.status === "active";
-    run(ctx.app.db, "update digest_jobs set body = ?, status = ?, run_id = case when run_id = ? then null else run_id end, updated_at = ? where id = ?", JSON.stringify({ ...latest.body, failures }), paused ? "paused" : latest.status, ctx.run.id, at, jobId);
+    run(ctx.app.db, "update digest_jobs set body = ?, status = ?, run_id = case when run_id = ? then null else run_id end, updated_at = ? where id = ?", JSON.stringify({ ...latest.body, failures }), paused ? "paused" : latest.status, ctx.run.id, now(), jobId);
     if (paused) notify(ctx.app, { userId, title: `整理任务暂停：连续 ${failures} 批失败`, body: `${latest.body.title ?? describeJob(latest)}。看运行记录里的错误，处理后在材料页继续。`, link: `#/runs/${ctx.run.id}` });
     if (!ctx.signal.aborted) queueNextBatch(ctx.app, jobId, ctx.run.id);
   }

@@ -92,6 +92,8 @@ describe.skipIf(sqliteOnly("设备间拉取按 SQLite 文件打包、合并"))("
       // What was sent back for review after a correction (wiki/distill.ts) and the log of filing this
       // device's work files as process records (sources/work.ts): bookkeeping of this device's runs.
       "distill_rechecks", "work_record_changes",
+      // What the reviewers and the backlog reader said about each entry (context/shared/batch-results.ts): this device's runs.
+      "batch_results",
       "plugin_events", "plugin_deliveries", "plugin_subscriptions", "outlet_deliveries", "plugin_hook_deliveries",
       // The archive recheck queue and the evidence each source was judged with (sources/homing.ts): rebuilt by the nightly check.
       "archive_recheck", "archive_evidence",

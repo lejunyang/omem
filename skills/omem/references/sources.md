@@ -42,9 +42,9 @@
 
 ### 复核标注（仅 note-reviewer）
 
-`review_notes(verdicts: [{ note_id, verdict, reason, note? }])` 一次提交逐条结论。`keep` 保留为 reviewed，给了 `note` 就替换标注文字。`reject` 撤回。`unsure` 保持 pending，写清拿不准的原因，交给本人，不再自动排这条。三者都记录复核时间、后端与模型、理由。
+`review_notes(verdicts: [{ note_id, verdict, reason, note? }])` 提交逐条结论，可以分几次交，交了的马上生效。`keep` 保留为 reviewed，给了 `note` 就替换标注文字。`reject` 撤回。`unsure` 保持 pending，写清拿不准的原因，交给本人，不再自动排这条。三者都记录复核时间、后端与模型、理由。
 
-只处理本次可写空间里的待复核标注。提交时逐条检查材料权限。已删除或无权读取的材料、本人标的和非 pending 的标注都会跳过。没有提交结论的仍会再排。这个工具只给 note-reviewer，不随 curate 分组授权。
+只处理本次可写空间里的待复核标注。提交时逐条检查材料权限。已删除或无权读取的材料、本人标的和非 pending 的标注都会跳过。没有提交结论的下一批先看，连着三次没有的留给本人。这个工具只给 note-reviewer，不随 curate 分组授权。
 
 ## 保存与整理材料
 
@@ -59,6 +59,7 @@
   - **取消** 只传 `source` 和 `clear: true`。到期也会自动失效。
 - **`digest_sources`** 一次整理一个空间的存量材料。只在获准“整理存量材料”的空间发起，精读还需要读材料、写记忆；分级还需要改材料。进度、暂停、继续、停止、调速都只对发起人自己的任务生效。整理整个项目只填 `space` 限定范围。用户明确要求筛选材料标题时才填 `title_contains`。
   - **任务归属** 只能查看和控制自己发起的任务。`after` 也只能填自己的任务号，例如等分级完成再精读。每批只读当前仍可见的材料。
+  - **逐份结果** 精读的批次（distiller 角色）用 `digest_results(results: [{ source_id, result }])` 给每份材料交一个结果：`wrote` 记下了东西，`nothing` 看过、没什么可记，`unread` 没读完。前两种算读过，不再读第二遍；没读完和没交的留到下一批。这个工具只给 distiller，不随分组授权。
   - **速度** 用 `parallel` 控制同时运行的批数，`batch` 控制每批份数，`chars` 控制每批精读正文的字数。用 `action: "pace"` 调整已有任务。
 
 ## 找出要删的

@@ -654,15 +654,16 @@ export const RECHECK_KINDS = ["code", "doc", "note", "web"] as const; // also sp
  * since the memory was last reviewed; oldest change first. A memory kept on review is anchored again
  * (refreshAnchors) and its review time passes the change, so it comes back only when a passage
  * changes again. Not done in upsertSource: the memory review's hourly scheduling asks (agents/jobs.ts).
+ * `by`: whose memories. What a person wrote or changed is not reviewed by an agent; the review only counts those.
  */
-export function citedForReview(app: App, limit: number, spaceId?: string): { id: string; spaceId: string; at: string }[] {
+export function citedForReview(app: App, limit: number, spaceId?: string, by: "agent" | "user" = "agent"): { id: string; spaceId: string; at: string }[] {
   if (limit <= 0) return [];
   return all<{ id: string; space_id: string; at: string }>(app.db,
     `select m.id, m.space_id, min(a.checked_at) at from memories m
        join cite_anchors a on a.holder = 'mem:' || m.id
        left join sources s on s.id = a.source_id
-     where m.status = 'active' and not ${awaitsRewrite("memory", "m.id")} and (? is null or m.space_id = ?) and a.state in ('changed','gone')
+     where m.status = 'active' and m.created_by = ? and not ${awaitsRewrite("memory", "m.id")} and (? is null or m.space_id = ?) and a.state in ('changed','gone')
        and (m.reviewed_at is null or a.checked_at > m.reviewed_at) and (s.id is null or s.kind in ('code','doc','note','web'))
      group by m.id, m.space_id order by at, m.id limit ?`,
-    spaceId ?? null, spaceId ?? null, limit).map((r) => ({ id: r.id, spaceId: r.space_id, at: r.at }));
+    by, spaceId ?? null, spaceId ?? null, limit).map((r) => ({ id: r.id, spaceId: r.space_id, at: r.at }));
 }

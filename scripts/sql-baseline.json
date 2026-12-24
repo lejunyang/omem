@@ -185,7 +185,7 @@
         "src/context/memory/gaps.ts": 1,
         "src/context/memory/http/memories.ts": 1,
         "src/context/memory/passive.ts": 2,
-        "src/context/memory/quality.ts": 2,
+        "src/context/memory/quality.ts": 1,
         "src/context/memory/recall-stats.ts": 6,
         "src/context/memory/store.ts": 3,
         "src/context/metrics/definitions.ts": 2,
@@ -244,6 +244,7 @@
         "src/context/wiki/store.ts": 2,
         "src/context/wiki/upkeep.ts": 2,
         "src/context/wiki/verify.ts": 1,
+        "src/context/work/changes.ts": 1,
         "src/context/work/work-board.ts": 7,
         "src/context/work/work-state.ts": 1,
         "src/core/db.ts": 18,
@@ -547,6 +548,7 @@
         "src/context/wiki/miss-scout.ts": 1,
         "src/context/wiki/questions.ts": 1,
         "src/context/work/agent-work.ts": 6,
+        "src/context/work/changes.ts": 2,
         "src/context/work/peer-work.ts": 3,
         "src/context/work/work-board.ts": 7,
         "src/kernel/agent/accounts/quota.ts": 2,
@@ -563,7 +565,6 @@
         "src/kernel/agent/egress/egress-run.ts": 1,
         "src/kernel/agent/host/home.ts": 2,
         "src/kernel/agent/host/peer-agent.ts": 1,
-        "src/kernel/agent/jobs/periodic.ts": 1,
         "src/kernel/agent/prompt/ai-policy.ts": 1,
         "src/kernel/agent/prompt/policy-proposal-provider.ts": 2,
         "src/kernel/agent/prompt/specs.ts": 1,
@@ -748,7 +749,7 @@
         "src/loops/supervise/supervisor.ts": 3,
         "src/loops/supervise/tools/asks.ts": 2,
         "src/loops/supervise/wakes.ts": 5,
-        "src/loops/supervise/weekly-report.ts": 2
+        "src/loops/supervise/weekly-report.ts": 1
       }
     },
     "json_each": {
@@ -1440,7 +1441,7 @@
         "src/kernel/agent/credentials/credential-wait.ts": 1,
         "src/kernel/agent/credentials/credentials.ts": 2,
         "src/kernel/agent/host/home.ts": 1,
-        "src/kernel/agent/jobs/periodic.ts": 5,
+        "src/kernel/agent/jobs/periodic.ts": 4,
         "src/kernel/agent/session/person-sessions.ts": 1,
         "src/kernel/agent/session/session-cleanup.ts": 2,
         "src/kernel/agent/session/threads.ts": 1,
@@ -1512,6 +1513,7 @@
         "src/loops/rules/store.ts": 1,
         "src/loops/situations/chat.ts": 1,
         "src/loops/studies/scope.ts": 1,
+        "src/loops/supervise/daily-brief.ts": 1,
         "src/loops/supervise/weekly-report.ts": 2
       }
     },
