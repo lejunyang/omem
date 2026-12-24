@@ -8,6 +8,7 @@ import type { Scenario } from "./scenario.ts";
 const PAGES: Record<string, [title: string, body: string]> = {
   "cases/first": ["买家自己退款", "签收后 7 天内可以自己提退款申请。"], "cases/second": ["过期还想退款", "超过期限的先找主管，见 [[cases/first]]。"],
   "rules/first": ["退款期限怎么算", "从签收那天起算 7 天，之后系统里就没有申请入口了。"], "rules/second": ["谁能批准例外", "例外由主管批准，期限见 [[rules/first]]。"],
+  "rules/third": ["大促期间怎么退款", "大促那几天自助入口关着，要退款的请主管登记。"],
   "steps/first": ["提交申请的步骤", "打开订单，选申请退款，写明原因后提交。"], "steps/second": ["转给主管的步骤", "把订单号发给主管，等他在后台放行。"],
 };
 
@@ -19,9 +20,9 @@ const numbered = (text: string) => text.split("\n").map(l => l.replace(/^\d+\. /
 function judge(prompt: string) {
   if (prompt.includes("判一道考题的回答")) {
     const answer = between(prompt, "要判的回答");
-    return { mark: answer.includes("没有写到") ? "unknown" : answer.includes("7 天") ? "right" : "wrong", why: "照规则判的" };
+    return { mark: answer.includes("没有写到") ? "unknown" : answer.includes(/\d+ 天/.exec(between(prompt, "标准答案"))?.[0] ?? "7 天") ? "right" : "wrong", why: "照规则判的" };
   }
-  if (prompt.includes("逐条看知识点")) return { points: numbered(between(prompt, "知识点")).map((claim, i) => ({ id: i + 1, in: between(prompt, "页面").includes(/7 天|主管/.exec(claim)?.[0] ?? "没有的") })) };
+  if (prompt.includes("逐条看知识点")) return { points: numbered(between(prompt, "知识点")).map((claim, i) => ({ id: i + 1, in: between(prompt, "页面").includes(/\d+ 天|大促|主管/.exec(claim)?.[0] ?? "没有的") })) };
   const first = /^- (\S+?)「/m.exec(between(prompt, "Wiki 目录"))?.[1];
   return { picks: numbered(between(prompt, "问题")).map((_, i) => ({ id: i + 1, pages: [first] })) };
 }
@@ -31,6 +32,9 @@ function judge(prompt: string) {
  * the gate and the checker are the `wiki` mode's; the plan is what the outline named besides the sample pages, each page
  * is written under the path it was given, and the organizer gives one folder a name in Chinese. With a question of the
  * exam it reads what it has tools for, and answers with what it read and which tools it was offered.
+ *
+ * Kept up afterwards: 整理 nominates a page for 例外.md, the planner of nominations plans it, and the linter puts the
+ * document's days into the pages that say otherwise and confirms the rest.
  */
 export async function wikiWorld(scenario: Scenario): Promise<PromptResponse> {
   const { p, prompt, say, sessions } = scenario, end = { stopReason: "end_turn" as const };
@@ -40,15 +44,39 @@ export async function wikiWorld(scenario: Scenario): Promise<PromptResponse> {
   await client.connect(new StdioClientTransport({ command: server.command, args: server.args, env: { ...process.env, ...Object.fromEntries(server.env.map(e => [e.name, e.value])) } as Record<string, string> }));
   try {
     const names = (await client.listTools()).tools.map(t => t.name);
-    const call = async (name: string, args: Record<string, unknown>) => ((await client.callTool({ name, arguments: args })).content as { text?: string }[]).map(c => c.text ?? "").join("");
+    const call = async (name: string, args: Record<string, unknown>) => ((await client.callTool(names.includes(name) ? { name, arguments: args } : { name: "omem_call", arguments: { tool: name, args } })).content as { text?: string }[]).map(c => c.text ?? "").join("");
     if (prompt.includes("# 考题\n\n")) {
       const wiki = names.includes("read_page"), question = prompt.slice(prompt.lastIndexOf("# 考题\n\n") + 6);
-      const text = wiki ? `${await call("search", { query: "退款", scope: "pages" })}\n${await call("read_page", { page: "cases/first" })}` : await call("read_source", { source: "README.md", space: "materials" });
-      await say(`${question.includes("几天") && text.includes("7 天") ? "签收后 7 天内" : "资料里没有写到"}\n\n工具：${names.toSorted().join("、")}`);
+      const text = [wiki ? `${await call("search", { query: "退款", scope: "pages" })}\n${await call("read_page", { page: "cases/first" })}` : await call("read_source", { source: "README.md", space: "materials" }), names.includes("recall") ? await call("recall", { query: question }) : ""].join("\n");
+      const days = /(\d+) 天/.exec(text)?.[1];
+      await say(`${question.includes("几天") && days ? `签收后 ${days} 天内` : "资料里没有写到"}\n\n工具：${names.toSorted().join("、")}`);
+      return end;
+    }
+    if (prompt.includes("\n新进入的材料：\n")) {
+      const text = await call("read_source", { source: "例外.md" });
+      if (text.includes("大促")) await call("nominate_distill", { kind: "knowledge", conclusion: "大促期间不能自己退款，由主管登记", detail: "写一页大促期间怎么退款：自助入口关着，由主管登记后处理。", refs: ["src:例外.md#L1-L1"] });
+      await call("stay_quiet", { reason: "读完了" });
+      await say("整理完了");
+      return end;
+    }
+    if (names.includes("confirm_page")) {
+      const days = /(\d+) 天/.exec(await call("read_source", { source: "README.md" }))?.[1];
+      for (const [, slug] of prompt.matchAll(/^- (\S+?\/\S+?)：/gm)) {
+        const [title, body] = PAGES[slug] ?? PAGES[slug.replace("规则/", "rules/")], stale = /(\d+) 天/.exec(body);
+        if (!stale || stale[1] === days) await call("confirm_page", { page: slug });
+        else await call("write_page", { page: slug, title, kind: "guide", summary: `${title}看这里`, body: `${body.replace("7 天", `${days} 天`)}[退款说明](src:README.md#L1-L1)`, reason: "期限改了" });
+      }
+      await say("都看过了");
+      return end;
+    }
+    if (names.includes("settle_nominations")) {
+      const ids = [...new Set(prompt.match(/\bdn[0-9a-z]+/g) ?? [])], folder = prompt.includes("规则/") ? "规则" : "rules";
+      await call("settle_nominations", { items: ids.map(id => ({ id, decision: "page", page: `${folder}/third`, note: "" })) });
+      await say(await call("submit_plan", { pages: [{ slug: `${folder}/third`, section: "rules", title: "大促期间怎么退款", who: "值班的人", kind: "guide", question: "大促期间怎么退款", outline: "照栏目的模板写", entry_points: ["例外.md"] }] }));
       return end;
     }
     if (names.includes("submit_plan") && !names.includes("submit_outline")) {
-      const pages = [...prompt.matchAll(/^- (([a-z]+)\/second)「(.+?)」：(.+)$/gm)].map(([, slug, section, title, who]) => ({ slug, section, title, who, kind: "guide", question: who, outline: "照栏目的模板写", entry_points: ["materials:README.md"] }));
+      const pages = [...prompt.matchAll(/^- (([a-z]+)\/second)「(.+?)」：(.+)$/gm)].map(([, slug, section, title, who]) => ({ slug, section, title, who, kind: "guide", question: who, outline: "照栏目的模板写", entry_points: [prompt.includes("materials") ? "materials:README.md" : "README.md"] }));
       await say(await call("submit_plan", { pages }));
       return end;
     }
@@ -58,8 +86,8 @@ export async function wikiWorld(scenario: Scenario): Promise<PromptResponse> {
     }
     const page = /^页面：(\S+?)「/m.exec(prompt)?.[1];
     if (page && names.includes("write_page")) {
-      const [title, body] = PAGES[page];
-      await say(await call("write_page", { page, title, kind: "guide", summary: `${title}看这里`, body: `${body}[退款说明](src:README.md#${page.endsWith("first") ? "L1-L1" : "L2-L2"})` }));
+      const [title, body] = PAGES[page.replace("规则/", "rules/")];
+      await say(await call("write_page", { page, title, kind: "guide", summary: `${title}看这里`, body: `${body}${page.endsWith("third") ? "[例外](src:例外.md#L1-L1)" : `[退款说明](src:README.md#${page.endsWith("first") ? "L1-L1" : "L2-L2"})`}` }));
       return end;
     }
   } finally { await client.close(); }

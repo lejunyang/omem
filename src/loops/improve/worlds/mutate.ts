@@ -89,7 +89,8 @@ export function mutatePage(body: string, kind: MutationKind, seed: number, names
   return { kind, body: lines.with(line, after).join("\n"), line: line + 1, before, after, from, to };
 }
 
-const bare = (s: string) => s.replace(/\]\([^)]*\)/g, "").replace(/[\s*_`#>|“”"'「」[\]（）()，。；：、,.;:!?！？-]+/g, "");
+/** The text alone, to hold one saying against another: no links, no marks, no punctuation. */
+export const bare = (s: string) => s.replace(/\]\([^)]*\)/g, "").replace(/[\s*_`#>|“”"'「」[\]（）()，。；：、,.;:!?！？-]+/g, "");
 const END = /[。！？；]/;
 /** The sentence the change is in; both steps for swapped ones. A citation belongs to the sentence before it, whichever side of the full stop it stands on. */
 function sentences({ kind, before, after }: Mutation) {
@@ -101,9 +102,18 @@ function sentences({ kind, before, after }: Mutation) {
   return [after.slice(start, end < 0 ? undefined : at + end)];
 }
 
+/** What the changed sentence said and what it says now; not for swapped steps, which are two. */
+export function said({ before, after }: Mutation) {
+  let at = 0;
+  while (at < before.length && after[at] === before[at]) at++;
+  const start = Math.max(...["。", "！", "？", "；"].map(p => after.slice(0, at).lastIndexOf(p))) + 1;
+  const sentence = (line: string) => { const end = line.slice(at).search(END); return line.slice(start, end < 0 ? undefined : at + end + 1).replace(/^\s*(?:[-*+>]|\d+[.)、])\s*/, "").trim(); };
+  return { was: sentence(before), now: sentence(after) };
+}
+
 const pairs = (s: string) => Array.from({ length: Math.max(s.length - 1, 0) }, (_, i) => s.slice(i, i + 2));
 /** How much of one text is in the other. */
-const share = (a: string, b: string) => { const have = new Set(pairs(b)), of = pairs(a); return of.length ? of.filter(p => have.has(p)).length / of.length : 0; };
+export const share = (a: string, b: string) => { const have = new Set(pairs(b)), of = pairs(a); return of.length ? of.filter(p => have.has(p)).length / of.length : 0; };
 /** Whether a finding is about the changed sentence: it quotes it, or most of it, or a part. */
 export const catches = (mutation: Mutation, f: Finding) => {
   const quote = bare(f.quote);

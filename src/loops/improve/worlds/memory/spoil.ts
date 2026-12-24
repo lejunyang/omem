@@ -4,7 +4,8 @@ import { json, sha256 } from "../../../../core/util.ts";
 import { getMemory } from "../../../../context/memory/store.ts";
 import type { ReviewedMemory, Verdict } from "../jobs/memory-review.ts";
 import { mutatePage } from "../mutate.ts";
-import type { Known } from "./known.ts";
+import { embedMemories, putMemories, type Known } from "./known.ts";
+import { carried, type RecallCase } from "./recall.ts";
 
 /**
  * Questions for the review of memories: good ones, some of them made bad in a known way and mixed with the rest
@@ -114,4 +115,14 @@ export function scoreReview(batches: { items: ReviewItem[]; reviewed: ReviewedMe
     }
   }
   return { score, faults };
+}
+
+/** Makes the memories wrong that would come with any of these; which ones, and what was changed. One without a value to change stays as it is. */
+export async function spoilCarried(app: App, cases: RecallCase[], seed: number) {
+  const ids = new Set<string>();
+  for (const c of cases) for (const id of (await carried(app, c)).passive.ids) ids.add(id);
+  const items = [...ids].sort().flatMap(id => spoil(getMemory(app, id), "wrong", seed) ?? []);
+  putMemories(app, items.map(i => i.memory));
+  await embedMemories(app);
+  return items.map(i => ({ id: i.memory.id, right: i.right! }));
 }

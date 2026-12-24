@@ -1,12 +1,13 @@
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { z } from "zod";
+import { updateCaseSchema, type UpdateCase } from "./changes.ts";
 import type { Cite } from "./copy.ts";
 import { examSchema, type Exam } from "./exam.ts";
 import { pointSchema, pointsMarkdown, readPointsMarkdown, type Point } from "./points.ts";
 
 /** What belongs to one frozen library and outlasts every replay of it: `<evals>/wiki/<id>/`. */
-export function wikiFile(evals: string, world: string, name: "points.json" | "points.md" | "exam.json") {
+export function wikiFile(evals: string, world: string, name: "points.json" | "points.md" | "exam.json" | "changes.json") {
   if (!/^w[0-9a-z]+$/.test(world)) throw new Error(`冻结库的 id 不对：${world}`);
   return join(evals, "wiki", world, name);
 }
@@ -32,3 +33,5 @@ export function importPoints(evals: string, world: string): Point[] {
 }
 export const readExam = (evals: string, world: string) => read(wikiFile(evals, world, "exam.json"), examSchema, { questions: [], conversations: [] });
 export const saveExam = (evals: string, world: string, exam: Exam) => save(wikiFile(evals, world, "exam.json"), examSchema.parse(exam));
+export const readChanges = (evals: string, world: string) => read(wikiFile(evals, world, "changes.json"), z.array(updateCaseSchema), []);
+export const saveChanges = (evals: string, world: string, cases: UpdateCase[]) => save(wikiFile(evals, world, "changes.json"), z.array(updateCaseSchema).parse(cases));

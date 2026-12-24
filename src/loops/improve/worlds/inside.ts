@@ -13,10 +13,13 @@ import { memoryRecall } from "./jobs/memory-recall.ts";
 import { memoryReview } from "./jobs/memory-review.ts";
 import { memoryWrite } from "./jobs/memory-write.ts";
 import { taskText } from "./jobs/task-text.ts";
+import { wikiChanges } from "./jobs/wiki-changes.ts";
 import { wikiCheck } from "./jobs/wiki-check.ts";
 import { wikiDraft } from "./jobs/wiki-draft.ts";
 import { wikiExam } from "./jobs/wiki-exam.ts";
 import { wikiPlan } from "./jobs/wiki-plan.ts";
+import { wikiPoints } from "./jobs/wiki-points.ts";
+import { wikiUpdate } from "./jobs/wiki-update.ts";
 import { wikiWrite } from "./jobs/wiki-write.ts";
 import { wikiZero } from "./jobs/wiki-zero.ts";
 import { collectProducts } from "./products.ts";
@@ -38,7 +41,7 @@ type Boot = (home: string, opts: { port: number; host: string; quiet: boolean; b
 
 const jobs = {
   "wiki-plan": wikiPlan, "wiki-write": wikiWrite, "wiki-check": wikiCheck, ingest, "task-text": taskText,
-  "wiki-zero": wikiZero, "wiki-draft": wikiDraft, "wiki-exam": wikiExam,
+  "wiki-zero": wikiZero, "wiki-draft": wikiDraft, "wiki-exam": wikiExam, "wiki-update": wikiUpdate, "wiki-points": wikiPoints, "wiki-changes": wikiChanges,
   "memory-recall": memoryRecall, "memory-write": memoryWrite, "memory-review": memoryReview, "memory-answer": memoryAnswer,
 };
 export type JobName = keyof typeof jobs;
@@ -50,7 +53,7 @@ const SETTLE_MS = 15_000;
 /** How long before the limit a job that can stop half way is told to. */
 const HAND_IN_MS = 20_000;
 /** The kinds of run a job starts: their tool calls are recorded in full (evals/tape.ts), for the products. */
-const KINDS: RunKind[] = ["wiki-plan", "wiki-write", "quality-audit", "ingest", "archive", "wiki-resolve", "wiki-organize", "memory-review", "eval-arm"];
+const KINDS: RunKind[] = ["wiki-plan", "wiki-write", "quality-audit", "ingest", "archive", "wiki-resolve", "wiki-organize", "wiki-lint", "distill", "memory-review", "eval-arm"];
 
 /**
  * The copy, before it is started: what the library was in the middle of when it was frozen is not this job's work.

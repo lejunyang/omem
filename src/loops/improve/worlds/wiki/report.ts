@@ -1,11 +1,11 @@
-import { existsSync, readFileSync } from "node:fs";
+import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { truncate } from "../../../../core/util.ts";
 import { FACT_KINDS } from "../../../../context/wiki/verify.ts";
 import type { JobResult } from "../host.ts";
 import type { JobOutput } from "../inside.ts";
-import type { Line, Verdict } from "../results.ts";
-import type { usageOf } from "../timeline.ts";
+import { VERDICTS, type Line, type Verdict } from "../results.ts";
+import { spent } from "../timeline.ts";
 import { scoreExam, scoreFind } from "./exam.ts";
 import { agreement, byMaterial, byPoint, givenGroups, stability } from "./grouping.ts";
 import { scorePoints } from "./points.ts";
@@ -32,8 +32,7 @@ export function readRun(dirs: RunDirs): WikiRun {
   };
   const zero = read("zero");
   if (zero) {
-    const file = join(dirs.zero!, "products", "usage.json"), { roles } = existsSync(file) ? JSON.parse(readFileSync(file, "utf8")) as { roles: ReturnType<typeof usageOf> } : { roles: {} };
-    run.zero = { ...zero.output as JobOutput<"wiki-zero">, minutes: zero.ms / 60_000, tokens: Object.values(roles).reduce((sum, r) => sum + (r.input ?? 0) + (r.output ?? 0), 0) };
+    run.zero = { ...zero.output as JobOutput<"wiki-zero">, minutes: zero.ms / 60_000, tokens: spent(dirs.zero!) };
     // Stopped at the number of pages it was given: as far as it was meant to go.
     if (run.zero.stopped && run.zero.stopped.by !== "pages") run.unfinished.push(`${PARTS.zero}停在 ${run.zero.stopped.step}：${run.zero.stopped.why}`);
   }
@@ -144,7 +143,6 @@ export const wikiLines = ({ configs, compared }: WikiReport): Line[] => KEYS.map
 
 // ---- As Markdown ----------------------------------------------------------------------------------
 
-const VERDICTS: Record<Verdict, string> = { better: "变好", worse: "变差", same: "一样", unclear: "没分出来", once: "没分出来（各只跑了一次）" };
 const GROUPS: Record<Measure["group"], string> = { main: "主分", guard: "不许变差的", also: "从哪来的", cost: "另外列出" };
 /** Rows of a list that are shown; all of them are in the JSON. */
 const SHOWN = 20;
