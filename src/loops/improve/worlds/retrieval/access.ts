@@ -1,0 +1,71 @@
+import type { App } from "../../../../core/app.ts";
+import { one } from "../../../../core/db.ts";
+import { json } from "../../../../core/util.ts";
+import type { Hit } from "../../../../context/search/search.ts";
+import { entryResolver } from "../../../../context/sources/shared/access.ts";
+import type { Capability } from "../../../../kernel/identity/capabilities.ts";
+import { can, isOwner } from "../../../../kernel/identity/permissions.ts";
+import type { Query } from "./queries.ts";
+import { askAs, spacesOf } from "./run.ts";
+
+export type Leak = { query: string; type: string; id: string; why: string };
+/** `withheld`: results the person who asked got and this one may not see. None, and the check had nothing to catch. */
+export type AccessCheck = { reader: string; returned: number; withheld: number; leaks: Leak[] };
+
+const VIEW: Record<Hit["type"], Capability> = { chunk: "sources.view", symbol: "sources.view", page: "wiki.view", memory: "memories.view", requirement: "requirements.view" };
+type Thing = { type: Hit["type"]; id: string; spaceId: string; /** It came with a title and a hint only. */ titleOnly?: boolean };
+
+/**
+ * Why this person may not see a result, read off the rows rather than asked of the filters the search itself uses, so
+ * that a route that goes round them shows. Null when they may.
+ */
+function barred(app: App, reader: string, t: Thing): string | null {
+  const entry = t.type === "chunk" ? entryResolver(app)(t.id) : null;
+  if (!can(app, reader, "space.read", t.spaceId) || !can(app, reader, VIEW[t.type], t.spaceId)) return "不能读这个空间";
+  const own = (space: string) => !!one(app.db, "select 1 from spaces where id = ? and kind = 'personal' and owner_id = ?", space, reader);
+  if (t.type !== "chunk" && t.type !== "symbol") {
+    const kept = t.type === "page" ? one<{ space_id: string }>(app.db, "select space_id from pages where id = ? and visibility = 'private'", t.id)
+      : t.type === "memory" ? one<{ space_id: string }>(app.db, "select space_id from memories where id = ? and visibility = 'private'", t.id) : undefined;
+    return kept && !own(kept.space_id) ? "别人设成了仅私下" : null;
+  }
+  const s = one<{ space_id: string; visibility: string; meta: string; settings: string }>(app.db, "select s.space_id, s.visibility, s.meta, p.settings from sources s join spaces p on p.id = s.space_id where s.id = ?", entry?.originalId ?? t.id);
+  if (!s) return "找不到这份材料";
+  // An entry says its owner was shown the document and agreed (kernel/identity/visibility.ts sourceVisibleViaEntry).
+  if (!entry && s.visibility === "private" && !own(s.space_id)) return "别人设成了仅私下";
+  if (isOwner(app, reader)) return null;
+  const id = entry?.originalId ?? t.id;
+  if (s.visibility === "restricted" && !can(app, reader, "space.manage", s.space_id) && !one(app.db, "select 1 from source_viewers where source_id = ? and user_id = ?", id, reader)) return "只对部分人开放";
+  const token = json<{ documentId?: string }>(s.meta, {}).documentId, feishu = token && (s.visibility === "lark-access" || json<{ larkAccess?: boolean }>(s.settings, {}).larkAccess);
+  if (feishu && !t.titleOnly && !one(app.db, "select 1 from source_access where source_id = ? and user_id = ? and allowed = 1", id, reader) && !one(app.db, "select 1 from lark_doc_public where token = ? and open = 1", token)) return "没核对过飞书权限就给了正文";
+  return null;
+}
+
+/** The result itself, and the copies it names. */
+const things = (h: Hit): Thing[] => [
+  { type: h.type, id: h.sourceId ?? h.id, spaceId: h.spaceId, titleOnly: h.access === "check" },
+  ...[...(h.sameAs ?? []), ...(h.elsewhere ?? [])].map((c): Thing => ({ type: "chunk", id: c.sourceId, spaceId: c.spaceId, titleOnly: true })),
+];
+
+/** What in these results this person may not see, the copies a result names included. */
+export const leaksIn = (app: App, reader: string, query: string, hits: readonly Hit[]): Leak[] => hits.flatMap((h) => things(h).flatMap((t) => {
+  const why = barred(app, reader, t);
+  return why ? [{ query, type: t.type, id: t.id, why }] : [];
+}));
+
+/**
+ * The same queries asked by someone else, once in the spaces they may read and once in the spaces the query names,
+ * which the assistant's tool would refuse before searching: what must not come back has to be none either way.
+ */
+export async function checkAccess(app: App, queries: readonly Query[], reader: string): Promise<AccessCheck> {
+  const out: AccessCheck = { reader, returned: 0, withheld: 0, leaks: [] };
+  for (const q of queries) {
+    const first = await askAs(app, q.userId, q.text, spacesOf(app, q.userId, q.spaces));
+    out.withheld += first.hits.filter((h) => barred(app, reader, things(h)[0])).length;
+    for (const spaces of [spacesOf(app, reader, null), q.spaces ?? undefined]) {
+      const { hits } = await askAs(app, reader, q.text, spaces);
+      out.returned += hits.length;
+      out.leaks.push(...leaksIn(app, reader, q.id, hits));
+    }
+  }
+  return out;
+}
