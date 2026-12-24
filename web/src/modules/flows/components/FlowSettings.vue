@@ -12,7 +12,7 @@ import UiSelect from "../../../ui/UiSelect.vue";
  * documents while its flow runs, offering to stop asking at a gate the owner keeps agreeing to, and
  * the places a study's trials may run in.
  */
-type Follow = { enabled: boolean; quietMinutes: number; maxMessages: number; maxRunsPerDay?: number };
+type Follow = { enabled: boolean; quietMinutes: number; maxMessages: number; maxRunsPerDay?: number; gapMinutes?: number };
 type Ladder = { enabled: boolean; after: number };
 type Env = { id: string; name: string; note: string; ai?: string | { profile: string; model?: string; effort?: string }; thirdParty: boolean; peer?: string };
 type Commits = { enabled: boolean; quietMinutes: number };
@@ -22,7 +22,7 @@ type Studies = { envs?: Env[] } & Record<string, unknown>;
 const props = defineProps<{ flows?: Flows; studies?: Studies }>();
 const emit = defineEmits<{ save: [partial: Record<string, unknown>, note: string] }>();
 
-const follow = computed<Follow>(() => ({ enabled: true, quietMinutes: 20, maxMessages: 30, maxRunsPerDay: 12, ...(props.flows?.follow ?? {}) }));
+const follow = computed<Follow>(() => ({ enabled: true, quietMinutes: 20, maxMessages: 30, maxRunsPerDay: 12, gapMinutes: 60, ...(props.flows?.follow ?? {}) }));
 const ladder = computed<Ladder>(() => ({ enabled: true, after: 5, ...(props.flows?.gateLadder ?? {}) }));
 const number = (raw: string, min: number, max: number, fallback: number) => { const n = Number(raw); return Number.isFinite(n) && raw.trim() !== "" ? Math.max(min, Math.min(max, Math.round(n))) : fallback; };
 const saveFollow = (patch: Partial<Follow>, note: string) => emit("save", { flows: { ...(props.flows ?? {}), follow: { ...follow.value, ...patch } } }, note);
@@ -79,6 +79,9 @@ function reset() { dirty.value = false; problem.value = ""; envs.value = (props.
     </SetRow>
     <SetRow label="攒够多少条就不等安静了" hint="1–1000" :off="!follow.enabled">
       <input class="input set-num" type="number" inputmode="numeric" min="1" max="1000" aria-label="攒够多少条就不等安静了" :value="follow.maxMessages" :disabled="!follow.enabled" @change="saveFollow({ maxMessages: number(($event.target as HTMLInputElement).value, 1, 1000, 30) }, '已保存')" />
+    </SetRow>
+    <SetRow label="同一件事刚处理过，多少分钟内的新变化攒到一起" hint="0 是不攒；你自己说的、点了你名的、快到期的不等" :off="!follow.enabled">
+      <input class="input set-num" type="number" inputmode="numeric" min="0" max="1440" aria-label="同一件事刚处理过，多少分钟内的新变化攒到一起" :value="follow.gapMinutes" :disabled="!follow.enabled" @change="saveFollow({ gapMinutes: number(($event.target as HTMLInputElement).value, 0, 1440, 60) }, '已保存')" />
     </SetRow>
     <SetRow label="一件事一天最多读几批" hint="0 是不限；到了以后剩下的攒到第二天" :off="!follow.enabled">
       <input class="input set-num" type="number" inputmode="numeric" min="0" max="200" aria-label="一件事一天最多读几批" :value="follow.maxRunsPerDay ?? 12" :disabled="!follow.enabled" @change="saveFollow({ maxRunsPerDay: number(($event.target as HTMLInputElement).value, 0, 200, 12) }, '已保存')" />

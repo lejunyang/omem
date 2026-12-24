@@ -56,7 +56,7 @@ export function focusBlock(app: App, focus: Focus, userId: string) {
   const base: InjectionBase = { app, runId: null, beneficiary: userId, spaceId: item.spaceId, readable: spaces, tools: new Set(), scene: ["chat"], localTools: false };
   if (line) {
     const phase = context.line?.phase;
-    block("工作线", [`工作线《${compact(line.title, 70)}》 · ${phase === "ended" ? "已结束" : phase === "watching" ? "观察中" : "进行中"}`, ...(line.now ? [`现状（${date(line.now.at)}） ${compact(line.now.text, 180)}`] : [])], 300);
+    block("工作线", [`工作线《${compact(line.title, 70)}》 · ${phase === "ended" ? "已结束" : phase === "watching" ? "观察中" : "进行中"}`, ...(line.now ? [`现状（${date(line.now.at)}${line.now.quietSince ? "，之后没有变化" : ""}） ${compact(line.now.text, 180)}`] : [])], 300);
     const next = all<{ text: string }>(app.db, "select text from item_next where item_id=? and status in ('open','doing') order by created_at,id limit 3", line.id);
     block("下一步", next.map(n => `下一步 · ${compact(n.text, 68)}`), 225);
   }

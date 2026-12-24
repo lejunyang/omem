@@ -57,7 +57,7 @@ async function refresh() {
         <button type="button" class="btn ghost sm" title="现在整理这条线的现状和下一步" @click="refresh"><Icon name="refresh" :size="14" />更新</button>
       </span>
     </header>
-    <p v-if="l.now" class="now">{{ l.now.text }}<span v-if="stale" class="muted small"> · {{ dayLabel(l.now.at) }}整理</span></p>
+    <p v-if="l.now" class="now">{{ l.now.text }}<span v-if="l.now.quietSince" class="muted small"> · {{ dayLabel(l.now.quietSince) }}起没有变化</span><span v-else-if="stale" class="muted small"> · {{ dayLabel(l.now.at) }}整理</span></p>
     <p v-else-if="l.partial" class="part">这条线有一部分你看不到，下面只列你能看的事项。</p>
     <p v-else-if="operable" class="now muted">还没整理过这条线的现状。<button type="button" class="lnk" @click="refresh">现在整理</button></p>
     <!-- On a shared line someone else keeps (src/context/items/members/people.ts): the line's word on what is the reader's. -->

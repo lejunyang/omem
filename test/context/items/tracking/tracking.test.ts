@@ -281,7 +281,8 @@ describe("状态变了以后", () => {
     const watch = setItemListening(app, line.id, true, { reply: "none" })!;
     const last = new Date(Date.now() - 30 * 3600_000).toISOString();
     run(app.db, "insert into kv(key,value) values(?,?)", `listen_assist:${watch.id}`, last);
-    run(app.db, "update items set updated_at='2026-01-01T00:00:00.000Z'"); run(app.db, "delete from item_changes");
+    // 上次看的时候这些都已经在了。
+    run(app.db, "update items set updated_at='2026-01-01T00:00:00.000Z'"); run(app.db, "update item_events set at='2026-01-01T00:00:00.000Z'"); run(app.db, "delete from item_changes");
     expect(await assistDue(app)).toEqual([]);
     setStory(app, "S-1", { stages: [{ id: "qa" }] });
     await pollObjects(app, later(20));
