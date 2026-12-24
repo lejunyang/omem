@@ -17,7 +17,7 @@
 | 字段 | 说明 |
 | --- | --- |
 | `name` | 名字，文字、数字、下划线、点或短横线，最多 40 字 |
-| `description` | 一句话：它查什么、输出什么（模型读预查结果时看到） |
+| `description` | 一句话：它查什么、输出什么、要哪些参数（模型读预查结果、选脚本时看到） |
 | `match` | 可选，正则（不区分大小写）；消息不匹配就跳过，不起运行。捕获组交给脚本：`"0"` 是整段匹配，`"1"` 起是分组，命名组按名字 |
 | `runtime` | `node` / `python` / `bash` |
 | `code` | 代码，最多 5 万字 |
@@ -28,12 +28,12 @@
 
 - 只有本人能保存、修改、删除预查（`saveProbe` / `deleteProbe` 的 `actor` 必须是本人，HTTP 接口也只给本人）。Agent 只能用 `propose_probe` 提议，本人在卡片上看完整代码后点“保存”才进库。规则里引用的预查必须已在库里，保存规则时检查。
 - 执行沿用规则脚本的 `execScript`（`src/loops/rules/script.ts`，从 `runScript` 抽出，没有另写一份）：在数据目录 `rules/scripts/<运行>` 里跑，跑完删掉；环境只带 PATH、HOME、语言、临时目录，拿不到 omem 的密钥和令牌；超时杀掉；命令门禁照旧。
-- 事件以 JSON 交给脚本：标准输入和环境变量 `OMEM_EVENT`，捕获组另在 `OMEM_CAPTURES`，预查名在 `OMEM_PROBE`；消息内容不拼进代码或命令行。
+- 事件以 JSON 交给脚本：标准输入和环境变量 `OMEM_EVENT`，捕获组另在 `OMEM_CAPTURES`，[唤醒](script-wake.md)给的参数在 `args`（另有 `OMEM_ARGS`），预查名在 `OMEM_PROBE`；消息内容不拼进代码或命令行。
 - 每次执行是一个 `probe` 运行（运行页能看到输出、退出码和耗时），挂在帮你回复或规则触发下面。
-- 失败、超时或跳过不挡后面：结果里写“失败 / 超时 / 不匹配”，后面的模型当作没有这条信息。
+- 失败、超时或跳过不挡后面：结果里写“失败 / 超时 / 不匹配”和报错那一行，后面的模型当作没有这条信息。
 - 输出交给后面时截短（单条 4000 字，帮你回复里 3000 字），放进 ```` ```text ```` 代码块（输出里的三个反引号换掉），所以在卡片、通知、模型材料里都不会被当成 Markdown 或 HTML。
 
-**提议**：`propose_probe(name, description, match?, runtime, code, why, timeout_sec?, direct?)`，只有本人的助手能用。宿主私聊本人一张卡片（完整代码、为什么提），点“保存”以本人名义存入（`via: "proposal"`），点“不要”记进 `items/choices.ts`（种类 `probe`，按名字），以后同名的不再提；库里已有同名的直接拒绝。主助手的角色说明里写了什么时候提（`src/loops/chat/roles/assistant.md`「一类会反复发生的事」）。
+**提议**：`propose_probe(name, description, match?, runtime, code, why, timeout_sec?, direct?, replace?)`，只有本人的助手能用。宿主私聊本人一张卡片（完整代码、为什么提），点“保存”以本人名义存入（`via: "proposal"`），点“不要”记进 `items/choices.ts`（种类 `probe`，按名字），以后同名的不再提。库里已有同名的，要传 `replace: true` 才能提，卡片写明是换掉哪个；提出以后本人又改过的，保存时不覆盖。主助手的角色说明里写了什么时候提（`src/loops/chat/roles/assistant.md`「一类会反复发生的事」）。
 
 ## 帮你回复
 

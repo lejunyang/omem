@@ -133,7 +133,7 @@ export async function threadTurn(ctx: RunContext, threadId: string, messages: Th
   // One agent session serves every kind of turn, so it always has stay_quiet; the tool refuses a turn
   // that answers someone (quiet.ts), and only the turns allowed to stay quiet mention it.
   const guestSenderId = guestSender(messages);
-  const addTools = ["stay_quiet", ...(situation ? ["update_situation", "escalate_situation", "mark_situation", "read_situation_review"] : t.channel === "listen" ? ["track_problem"] : []),
+  const addTools = ["stay_quiet", ...(situation ? ["update_situation", "escalate_situation", "mark_situation", "read_situation_review", ...(userId === "owner" ? ["propose_probe"] : [])] : t.channel === "listen" ? ["track_problem"] : []),
     ...((situationReply === "draft" || situationReply === "auto" || situationReply === "shadow") && !denyTools?.includes("lark_send") ? ["lark_send"] : []), ...(approvedStep ? ["submit_item_step"] : []), ...(ctx.run.input.pairMerge ? ["pair_merge"] : []),
     ...(t.settings.conversationReview && userId === "owner" && guestSenderId === undefined ? ["nominate_distill", "collect_eval_case"] : [])];
   const { guestTurn, person, stored, mine, historyScope, maxTurns, who } = sessionForTurn(app, t, guestSenderId, userId, space);
