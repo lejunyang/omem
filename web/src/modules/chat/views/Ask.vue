@@ -13,6 +13,7 @@ import Markdown from "../../../ui/Markdown.vue";
 import RunActivity from "../../runs/components/RunActivity.vue";
 import PairNoteLine from "../components/PairNoteLine.vue";
 import PairRewriteChoice from "../components/PairRewriteChoice.vue";
+import { channelLabel } from "../lib/channel-label";
 import { isPairMeta, pairRuns, type PairVersion } from "../lib/pairing";
 import VoiceChat from "../components/VoiceChat.vue";
 import { recordSpeech, voiceStatus } from "../lib/voice";
@@ -277,11 +278,6 @@ async function send() {
     sending.value = false;
   }
 }
-function channelLabel(c: Conversation) {
-  const name = ({ lark: "飞书", telegram: "Telegram", onebot: "QQ/微信", cli: "命令行" } as Record<string, string>)[c.channel] ?? c.channel;
-  const key = c.external_id ?? "";
-  return `${name}${key.includes("#") ? " · 话题" : /group|^oc_|^-/.test(key) ? " · 群" : ""}`;
-}
 /** Only the owner looks back on their own conversations, once one has an answer to look at. */
 const reviewable = computed(() => !!id.value && !reviewing.value && (!state.me || (state.me.role === "owner" && conversationOwner.value === state.me.id)) && messages.value.some((m) => m.role === "assistant" && m.runId && !m.meta?.interim && !m.meta?.front));
 async function reviewConversation() {
@@ -314,7 +310,7 @@ watch(text, () => void nextTick(autosize), { flush: "post" });
 </script>
 
 <template>
-  <div class="ask" :class="{ 'list-open': showList }">
+  <div class="ask-page" :class="{ 'list-open': showList }">
     <aside class="convs">
       <div class="row head">
         <strong>对话</strong>
@@ -325,7 +321,7 @@ watch(text, () => void nextTick(autosize), { flush: "post" });
         <router-link v-for="c in conversations" :key="c.id" :to="`/ask/${c.id}`" class="li conv" :class="{ active: c.id === id }">
           <div class="grow">
             <div class="clamp2" :title="c.title || ''">{{ c.title || "新对话" }}</div>
-            <div class="muted small" :title="c.summary || ''"><span v-if="reviewOf(c)" class="badge review" title="复盘另一段对话的会话">复盘</span>{{ relTime(c.updated_at) }}<span v-if="c.channel !== 'web'"> · {{ channelLabel(c) }}</span><span v-if="c.status === 'archived'"> · 已归档</span></div>
+            <div class="muted small" :title="c.summary || ''"><span v-if="reviewOf(c)" class="badge review" title="复盘另一段对话的会话">复盘</span>{{ relTime(c.updated_at) }}<span v-if="c.channel !== 'web'"> · {{ channelLabel(c.channel, c.external_id) }}</span><span v-if="c.status === 'archived'"> · 已归档</span></div>
           </div>
           <button class="btn ghost sm icon del" title="删除" @click.prevent="remove(c)"><Icon name="trash" :size="14" /></button>
         </router-link>
@@ -438,7 +434,8 @@ watch(text, () => void nextTick(autosize), { flush: "post" });
 </template>
 
 <style scoped>
-.ask {
+/* Not `.ask`: the question cards inside are `.ask` too, and a child's root element also takes this page's scoped rules. */
+.ask-page {
   display: flex;
   height: 100%;
 }

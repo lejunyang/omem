@@ -11,7 +11,7 @@
  * demo data and prints the address, to look around by hand; `--only=name,name` captures just those.
  */
 import { larkConfig } from "../src/adapters/channels/lark/module/config.ts";
-import { cpSync, mkdirSync, mkdtempSync, rmSync, writeFileSync, readFileSync } from "node:fs";
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { chromium, type Page } from "playwright";
@@ -98,6 +98,9 @@ const scenarioB = serveOnly && process.argv.includes("--scenario=b");
 const only = process.argv.find((a) => a.startsWith("--only="))?.slice(7).split(",");
 const out = resolve(process.argv.slice(2).find((a) => !a.startsWith("--")) ?? "site/public/screens");
 mkdirSync(out, { recursive: true });
+// Rebuilding only the web app empties web/dist: plugin pages would be captured as a "not built" notice.
+const unbuilt = readdirSync("plugins").filter((id) => existsSync(join("plugins", id, "web", "index.html")) && !existsSync(join("web", "dist", "plugins", id, "index.html")));
+if (unbuilt.length) throw new Error(`插件页面还没有构建（${unbuilt.join("、")}），先运行 pnpm run build`);
 const home = mkdtempSync(join(tmpdir(), "omem-screens-"));
 const app = App.open(home);
 ensurePersonalSpace(app);
@@ -3015,7 +3018,7 @@ const shots: { name: string; path: string; width?: number; dark?: boolean; space
   { name: "today-card", path: "/", prepare: async (p) => { await p.locator("#work-waiting .li", { hasText: "今天 ·" }).first().click(); await p.waitForTimeout(800); } },
   // Below the lines: the one being watched, then the lines that ended, by month.
   { name: "work-ended", path: "/", init: { "omem.workEnded": "1" }, prepare: async (p) => {
-    await p.locator(".watching").evaluate((el) => {
+    await p.locator("section.watching:not(.tentative)").evaluate((el) => {
       el.scrollIntoView({ block: "start" });
       // A little of the last line above it shows where the group sits.
       let s: HTMLElement | null = el.parentElement;
@@ -3156,7 +3159,7 @@ const shots: { name: string; path: string; width?: number; dark?: boolean; space
       await new Promise((resolve) => setTimeout(resolve, 2000));
       await route.continue().catch(() => {});
     });
-    await p.locator(".list-col .pick").filter({ hasText: "退款记录页" }).click();
+    await p.locator(".list-col .pick").filter({ hasText: "退款记录页" }).first().click();
     await p.locator("main.detail [aria-busy='true']").waitFor();
   } },
   { name: "review-overview", path: `/code/${r.id}` },
@@ -3199,8 +3202,8 @@ const shots: { name: string; path: string; width?: number; dark?: boolean; space
   // 技能 → 我的 as 小林 sees it: his own skills, one open with its template under references/.
   { name: "skills-mine", path: "/agents?tab=skills&mine=daily-standup", init: { "omem-token": xiaolinToken }, prepare: async (p) => { await p.locator(".ref-row").first().click(); await p.locator(".ref-body textarea").waitFor(); } },
   // 进化: 小林's skill offered to the shop space, opened to the team's version and its template.
-  { name: "evolution-share", path: "/evolution", prepare: async (p) => { const e = p.locator(".entry", { hasText: "提给团队的技能" }).first(); await e.locator(".fold").click(); await p.locator(".team-copy").waitFor(); await e.locator(".team-copy details summary").first().click(); await p.waitForTimeout(300); } },
-  { name: "evolution", path: "/evolution", prepare: async (p) => { await p.locator(".entry", { hasText: "refund-eta" }).locator(".fold").click(); await p.locator(".replay").first().waitFor(); } },
+  { name: "evolution-share", path: "/evolution?tab=changes", prepare: async (p) => { const e = p.locator(".entry", { hasText: "提给团队的技能" }).first(); await e.locator(".fold").click(); await p.locator(".team-copy").waitFor(); await e.locator(".team-copy details summary").first().click(); await p.waitForTimeout(300); } },
+  { name: "evolution", path: "/evolution?tab=changes", prepare: async (p) => { await p.locator(".entry", { hasText: "refund-eta" }).locator(".fold").click(); await p.locator(".replay").first().waitFor(); } },
   // The full comparison of one change, old and new side by side, in the sheet over the list.
   { name: "evolution-compare", path: `/evolution?change=change:${evolutionCompare}`, init: { "omem.diffLayout": "split" }, prepare: async (p) => { await p.locator(".side-sheet .pair").first().waitFor(); } },
   // 评测集: one evaluation's two configurations set against each other. The demo has no judge chosen, so the
