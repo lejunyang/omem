@@ -108,7 +108,7 @@
       "files": {}
     },
     "dynamic": {
-      "count": 780,
+      "count": 784,
       "files": {
         "src/adapters/channels/lark/board-lark-read.ts": 1,
         "src/adapters/channels/lark/bot/lark-actions.ts": 1,
@@ -128,7 +128,7 @@
         "src/adapters/channels/lark/lark-meetings.ts": 2,
         "src/adapters/channels/lark/meetings/join.ts": 1,
         "src/adapters/channels/lark/messages/fill-resources.ts": 2,
-        "src/adapters/channels/lark/messages/lark-mentions.ts": 4,
+        "src/adapters/channels/lark/messages/lark-mentions.ts": 5,
         "src/adapters/channels/lark/messages/lark-messages.ts": 1,
         "src/adapters/channels/lark/module/start.ts": 1,
         "src/adapters/channels/lark/tools/administration.ts": 1,
@@ -281,6 +281,7 @@
         "src/kernel/identity/audit-view.ts": 1,
         "src/kernel/identity/capabilities.ts": 1,
         "src/kernel/identity/capture/blocks.ts": 5,
+        "src/kernel/identity/chat-readers.ts": 1,
         "src/kernel/identity/context-ownership.ts": 2,
         "src/kernel/identity/permissions.ts": 1,
         "src/kernel/identity/shares.ts": 1,
@@ -379,8 +380,8 @@
         "src/loops/learn/jobs/cards.ts": 1,
         "src/loops/mentions/handling.ts": 1,
         "src/loops/mentions/mentions.ts": 1,
-        "src/loops/mentions/reply-learn.ts": 7,
-        "src/loops/mentions/triage.ts": 1,
+        "src/loops/mentions/reply-learn.ts": 8,
+        "src/loops/mentions/triage.ts": 2,
         "src/loops/mocks/proposal-provider.ts": 1,
         "src/loops/mocks/proposals.ts": 3,
         "src/loops/mocks/sites.ts": 1,

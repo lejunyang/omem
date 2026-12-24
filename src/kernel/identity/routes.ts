@@ -283,7 +283,6 @@ export const ROUTE_RULES: Record<string, RouteRule> = {
       "GET /api/roles", "GET /api/roles/:name", "PUT /api/roles/:name", "PUT /api/roles/:name/defaults", "PUT /api/roles/:name/full-access", "POST /api/roles/:name/customize", "POST /api/roles/:name/follow-source", "POST /api/roles/:name/reset",
       "GET /api/profile-options", "PUT /api/profiles/:name/skills", "POST /api/profile-proposals/:id/apply", "POST /api/profile-proposals/:id/reject",
       "GET /api/library-files/skill/:name", "PUT /api/library-files/skill/:name",
-      "GET /api/notify-ignore-rules", "POST /api/notify-ignore-rules/delete",
       "GET /api/archive-rules", "GET /api/archive-options", "POST /api/archive-rules", "PUT /api/archive-rules/order", "PUT /api/archive-rules/:id", "DELETE /api/archive-rules/:id", "POST /api/archive-rules/draft",
       "POST /api/archive/preview", "POST /api/archive/apply", "POST /api/archive/classify",
       "GET /api/archive/homing", "POST /api/archive/homing/assign", "POST /api/archive/homing/sweep",

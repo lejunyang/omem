@@ -219,7 +219,7 @@ describe("流程上下文跟进", () => {
     const args = { item: t.item.id, stage: "code", reason: "附件保存后丢失，补齐保存并用验收样例复测", refs: [ref] };
     t.app.baseUrl = "http://127.0.0.1:1";
     const prep = runner.prepareRun(t.app, { actor: { role: "assistant" }, spaceId: "personal", runId: m.id,
-      denyTools: mentionDeniedTools(), addTools: mentionTools(info), lark: { chats: [] } });
+      denyTools: mentionDeniedTools(), addTools: mentionTools(t.app, "owner", info), lark: { chats: [] } });
     const ctx = toolContextForToken(t.app, prep.token)!;
     try {
       expect(ctx.tools?.has("stage_reopen")).toBe(true);

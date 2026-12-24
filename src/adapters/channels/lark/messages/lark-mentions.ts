@@ -1,4 +1,10 @@
 import { hostAccount } from "../../../../kernel/identity/space-jobs.ts";
+import { openIdsOf, readerChats, writtenBy, wroteSince } from "../../../../kernel/identity/chat-readers.ts";
+import { isOwner } from "../../../../kernel/identity/permissions.ts";
+import { sourceVisible } from "../../../../kernel/identity/visibility.ts";
+import { mentionSettings } from "../../../../kernel/runs/mention-settings.ts";
+import { capturedUser, memberInChat, memberInChatNow } from "../auth/lark-readers-sync.ts";
+import { memberReacted } from "../cards/lark-feedback.ts";
 import { asSaidTo } from "./covered.ts";
 import { heldMessage } from "../../../../kernel/base/message-origins.ts";
 import { currentLarkMaterials } from "./recall-material.ts";
@@ -6,6 +12,7 @@ import type { App } from "../../../../core/app.ts";
 import { all, one } from "../../../../core/db.ts";
 import { hostCaptureSpace } from "../../../../kernel/identity/capture-space.ts";
 import { storedChannelSemantics } from "../../../../kernel/channels/stored-semantics.ts";
+import { channelOf } from "../../../../kernel/channels/registry.ts";
 import { truncate } from "../../../../core/util.ts";
 import { messageClaims, singleReply } from "../../../../kernel/runs/handling.ts";
 import { handledKey, registerMentionChannel, type MentionChannel, type MentionChat, type MentionMessage } from "../../../../loops/mentions/channel.ts";
@@ -16,7 +23,7 @@ import { flattenReplies, isApp, mentionIds, messageText, timeMs, type LarkMessag
 import { larkCli } from "../lark-cli.ts";
 import { larkConfig } from "../module/config.ts";
 import { ownerAlreadyHandled } from "../../../../kernel/asks/notify-gate.ts";
-import { OWNER } from "../../../../core/users.ts";
+import { accessibleSpaces, findUser } from "../../../../core/users.ts";
 import { resolveCitationsSync } from "../../../../kernel/channels/citations.ts";
 import { larkReply, settleAnsweredDrafts } from "./mention-reply.ts";
 import { buildCard, type CardBlock, type CardButton } from "./lark-send.ts";
@@ -26,20 +33,27 @@ import { buildCard, type CardBlock, type CardButton } from "./lark-send.ts";
  * messages look for the owner, what the flow reads about them (stored messages and their chat lines,
  * read state, the talk around them, the sender), what else takes them here (a watched chat, the bot
  * answering an @ of itself), the reminder's card, and how an answer to the asker goes out (mention-reply.ts).
+ *
+ * For a member (docs/v2/loops/mentions.md “每个人自己的”) the messages come from the groups the bot and they are both in and
+ * from their own capture, as the structured @ says, never by name. They read only the chats they are in, from
+ * where their history there starts; whether they have read a message nobody here can tell.
  */
 export type { MentionChat } from "../../../../loops/mentions/channel.ts";
 
 /** Messages older than this when first seen (a chat read for the first time) are history, not someone waiting. */
 const FRESH_MS = 6 * 3600_000;
 
-const inboxClaims = (app: App, chatId: string, messageId: string) =>
-  messageClaims(app, { channel: "lark", chatId, messageId, userId: OWNER, entry: "mention" });
+const inboxClaims = (app: App, userId: string, chatId: string, messageId: string) =>
+  messageClaims(app, { channel: "lark", chatId, messageId, userId, entry: "mention" });
 
 /** Whether this message is someone (not the owner, not a bot) looking for the owner. */
 function looksForOwner(appId: string | undefined, kind: string, m: LarkMessage, owner: string) {
-  if (m.msg_type === "system" || !m.sender?.id || m.sender.id === owner || isApp(m) || m.sender.id === appId) return false;
-  if (Date.now() - timeMs(m.create_time) > FRESH_MS) return false;
-  return kind === "p2p" || mentionIds(m).includes(owner);
+  return fromPerson(appId, m, [owner]) && (kind === "p2p" || mentionIds(m).includes(owner));
+}
+/** Someone else's words, fresh: not theirs (`own`), not a bot's, not a system line. */
+function fromPerson(appId: string | undefined, m: LarkMessage, own: string[]) {
+  if (m.msg_type === "system" || !m.sender?.id || own.includes(m.sender.id) || isApp(m) || m.sender.id === appId) return false;
+  return Date.now() - timeMs(m.create_time) <= FRESH_MS;
 }
 
 /** 分发时只用渠道已知的事实。提前搜到和正常采集沿用相同的时限和点名条件。 */
@@ -58,26 +72,67 @@ export function mentionCandidate(app: App, kind: string, m: LarkMessage, owner: 
  */
 export function queueMention(app: App, chat: MentionChat, messages: LarkMessage[], owner: string | undefined, opts: { ahead?: boolean } = {}) {
   if (!moduleEnabled("mentions") || !app.config.mentions.enabled || !owner) return null;
+  const { userId } = hostAccount(app);
   messages = currentLarkMaterials(app, chat.id, messages);
   // The owner wrote here: a draft card waiting on a message here may be one they answered themselves (mention-reply.ts).
   if (messages.some((m) => m.sender?.id === owner && m.msg_type !== "system")) void settleAnsweredDrafts(app, chat.id).catch((e) => console.warn(`[omem] 看你有没有自己回时出错：${(e as Error).message}`));
   // single 先排原来的运行，关注让出消息时还能唤醒它。
-  if (!singleReply(app) && messages.length && inboxClaims(app, chat.id, messages[0].message_id).replyContext) return null;
+  if (!singleReply(app) && messages.length && inboxClaims(app, userId, chat.id, messages[0].message_id).replyContext) return null;
   const { appId } = larkConfig(app);
-  const picked = messages.filter((m) => looksForOwner(appId, chat.kind, m, owner)).map((m) => ({ id: m.message_id, topicId: m.thread_id ?? null, sender: m.sender?.name ?? "", atMs: timeMs(m.create_time) }));
-  return picked.length ? queueMentions(app, lark, chat, picked, opts) : null;
+  const found = picked(messages.filter((m) => looksForOwner(appId, chat.kind, m, owner)));
+  return found.length ? queueMentions(app, userId, lark, chat, found, opts) : null;
+}
+const picked = (messages: LarkMessage[]) => messages.map((m) => ({ id: m.message_id, topicId: m.thread_id ?? null, sender: m.sender?.name ?? "", atMs: timeMs(m.create_time) }));
+
+/**
+ * The same for one member who has it on: the messages that @ them by id (in their private chats, every
+ * one). `captured`: from their own capture, so the bot may not be there. Call after the messages are stored.
+ */
+export async function queueMemberMention(app: App, userId: string, chat: MentionChat, messages: LarkMessage[], captured: boolean) {
+  const settings = mentionSettings(app, userId);
+  if (!moduleEnabled("mentions") || !settings.enabled || (chat.kind === "p2p" && !settings.p2p)) return null;
+  messages = currentLarkMaterials(app, chat.id, messages);
+  const own = openIdsOf(app, userId, findUser(app, userId)?.email);
+  if (messages.some((m) => m.sender?.id && own.includes(m.sender.id) && m.msg_type !== "system")) void settleAnsweredDrafts(app, chat.id).catch((e) => console.warn(`[omem] 看成员有没有自己回时出错：${(e as Error).message}`));
+  const { appId } = larkConfig(app);
+  const found = picked(messages.filter((m) => fromPerson(appId, m, own) && (chat.kind === "p2p" || mentionIds(m).some((id) => own.includes(id)))));
+  if (!found.length || (chat.kind === "group" && !(await memberInChatNow(app, userId, chat.id)))) return null;
+  return queueMentions(app, userId, lark, chat, found, { botless: captured && chat.kind === "group" && !(await channelOf(app, "lark")?.inChat?.(chat.id)) });
 }
 
+/** A message the bot heard in a group: each member it @s who has this on, and is in that group. */
+export async function queueMentionedMembers(app: App, chat: MentionChat, m: LarkMessage) {
+  if (!moduleEnabled("mentions") || !app.config.mentions.members.allow) return;
+  const people = new Set(mentionIds(m).flatMap((id) => capturedUser(app, id) ?? []));
+  // One of them writing there may have answered a draft of theirs.
+  const sender = capturedUser(app, m.sender?.id ?? null);
+  if (sender) people.add(sender);
+  for (const userId of people) {
+    if (!isOwner(app, userId)) await queueMemberMention(app, userId, chat, [m], false);
+  }
+}
+
+/** Where a message is filed, as this person may cite it: for a member a copy they can read, in a space of theirs when there is one. */
+function citedAt(app: App, userId: string, id: string, sourceId: string | null) {
+  const at = all<{ source_id: string; line: number; space_id: string }>(app.db, "select l.source_id, l.line, s.space_id from lark_message_lines l join sources s on s.id = l.source_id where l.message_id = ? and s.deleted_at is null order by (l.source_id = ?) desc, s.captured_at", id, sourceId ?? "");
+  if (isOwner(app, userId)) return at[0];
+  const spaces = accessibleSpaces(app, userId);
+  const seen = at.filter((x) => sourceVisible(app, userId, x.source_id));
+  return seen.find((x) => !spaces || spaces.includes(x.space_id)) ?? seen[0];
+}
+
+/** What this person may read of a chat: all of it, or from where their history there starts. */
+const startOf = (app: App, userId: string, chatId: string) => (isOwner(app, userId) ? 0 : readerChats(app, userId).get(chatId) ?? 0);
+
 /** The stored messages with the chat line each one is (its citation). */
-function storedMessages(app: App, ids: string[]): MentionMessage[] {
+function storedMessages(app: App, userId: string, ids: string[]): MentionMessage[] {
   const out: MentionMessage[] = [];
   for (const id of ids) {
-    const m = one<{ message_id: string; thread_id: string | null; parent_id: string | null; sender_id: string | null; sender_name: string; msg_type: string; content: string; create_ms: number; source_id: string | null }>(app.db, "select * from lark_messages where message_id = ?", id);
+    const m = one<{ message_id: string; chat_id: string; thread_id: string | null; parent_id: string | null; sender_id: string | null; sender_name: string; msg_type: string; content: string; create_ms: number; source_id: string | null }>(app.db, "select * from lark_messages where message_id = ?", id);
     if (!m) continue;
-    const { userId } = hostAccount(app);
     asSaidTo(app, userId, [m]);
-    const at = one<{ source_id: string; line: number }>(app.db, "select l.source_id, l.line from lark_message_lines l join sources s on s.id = l.source_id where l.message_id = ? and s.deleted_at is null order by (l.source_id = ?) desc, s.captured_at limit 1", id, m.source_id ?? "");
-    const parent = m.parent_id ? one<{ message_id: string; sender_name: string; content: string }>(app.db, `select message_id, sender_name, content from lark_messages where message_id = ? and ${heldMessage("lark_messages")}`, m.parent_id) : undefined;
+    const at = citedAt(app, userId, id, m.source_id);
+    const parent = m.parent_id ? one<{ message_id: string; sender_name: string; content: string }>(app.db, `select message_id, sender_name, content from lark_messages where message_id = ? and create_ms >= ? and ${heldMessage("lark_messages")}`, m.parent_id, startOf(app, userId, m.chat_id)) : undefined;
     if (parent) asSaidTo(app, userId, [parent]);
     out.push({
       id,
@@ -95,21 +150,22 @@ function storedMessages(app: App, ids: string[]): MentionMessage[] {
 }
 
 /** The talk around the messages: the same topic (or the chat), up to LIMITS before and a few after. */
-function talkAround(app: App, chatId: string, topicId: string | null, messages: MentionMessage[]) {
+function talkAround(app: App, userId: string, chatId: string, topicId: string | null, messages: MentionMessage[]) {
   // No messages, nothing to be around (and min / max of nothing are infinities, which PostgreSQL will not compare with a bigint).
   if (!messages.length) return "";
   const ids = new Set(messages.map((m) => m.id));
   const first = Math.min(...messages.map((m) => m.atMs));
   const last = Math.max(...messages.map((m) => m.atMs));
   const topic = topicId ? " and thread_id = ?" : "";
+  const from = startOf(app, userId, chatId);
   const args = topicId ? [chatId, topicId] : [chatId];
   type Row = { message_id: string; sender_name: string; sender_kind: string; msg_type: string; content: string; create_ms: number };
-  const before = all<Row>(app.db, `select message_id, sender_name, sender_kind, msg_type, content, create_ms from lark_messages where chat_id = ?${topic} and create_ms <= ? and ${heldMessage("lark_messages")} order by create_ms desc limit ?`, ...args, first, LIMITS.around + ids.size).reverse();
+  const before = all<Row>(app.db, `select message_id, sender_name, sender_kind, msg_type, content, create_ms from lark_messages where chat_id = ?${topic} and create_ms <= ? and create_ms >= ? and ${heldMessage("lark_messages")} order by create_ms desc limit ?`, ...args, first, from, LIMITS.around + ids.size).reverse();
   const after = all<Row>(app.db, `select message_id, sender_name, sender_kind, msg_type, content, create_ms from lark_messages where chat_id = ?${topic} and create_ms > ? and ${heldMessage("lark_messages")} order by create_ms limit 5`, ...args, last);
   const lines: string[] = [];
   let chars = 0;
   // Newest first, so the budget keeps what is closest to the messages.
-  for (const r of asSaidTo(app, hostAccount(app).userId, [...before, ...after]).filter((r) => !ids.has(r.message_id)).reverse()) {
+  for (const r of asSaidTo(app, userId, [...before, ...after]).filter((r) => !ids.has(r.message_id)).reverse()) {
     const line = `[${localTime(app, r.create_ms)}] ${r.sender_name || "?"}${r.sender_kind === "owner" ? "（本人）" : r.sender_kind === "app" ? "（机器人）" : ""}：${truncate(messageText({ content: r.content, msg_type: r.msg_type }).replace(/\s+/g, " "), 300)}`;
     if (chars + line.length > LIMITS.aroundChars) break;
     chars += line.length;
@@ -119,12 +175,15 @@ function talkAround(app: App, chatId: string, topicId: string | null, messages: 
 }
 
 /** Who sent it, as far as capture knows: how often they write, whether they write to the owner one-to-one. */
-function senderLine(app: App, m: MentionMessage) {
+function senderLine(app: App, userId: string, m: MentionMessage) {
   if (!m.senderId) return m.sender;
   const since = Date.now() - 30 * 86400_000;
-  const n = one<{ n: number }>(app.db, "select count(*) n from lark_messages where sender_id = ? and create_ms > ?", m.senderId, since)?.n ?? 0;
-  const p2p = !!one(app.db, "select 1 from lark_messages m join lark_cursors c on c.chat_id = m.chat_id where m.sender_id = ? and c.kind = 'p2p' limit 1", m.senderId);
-  const asked = one<{ n: number }>(app.db, "select count(*) n from handled_messages h join lark_messages m on m.message_id = h.message_id where h.channel = ? and m.sender_id = ? and m.create_ms > ?", handledKey(lark), m.senderId, since)?.n ?? 0;
+  // Only what this person can see of the sender counts: for a member, the chats they are in.
+  const own = isOwner(app, userId) ? null : readerChats(app, userId);
+  const sees = (c: { chat_id: string }) => !own || own.has(c.chat_id);
+  const n = all<{ chat_id: string; n: number }>(app.db, "select chat_id, count(*) n from lark_messages where sender_id = ? and create_ms > ? group by chat_id", m.senderId, since).filter(sees).reduce((sum, c) => sum + c.n, 0);
+  const p2p = all<{ chat_id: string }>(app.db, "select distinct m.chat_id from lark_messages m join lark_cursors c on c.chat_id = m.chat_id where m.sender_id = ? and c.kind = 'p2p'", m.senderId).some(sees);
+  const asked = one<{ n: number }>(app.db, "select count(*) n from handled_messages h join lark_messages m on m.message_id = h.message_id where h.channel = ? and m.sender_id = ? and m.create_ms > ?", handledKey(app, lark, userId), m.senderId, since)?.n ?? 0;
   return `${m.sender}（近 30 天在你能看到的会话里发过 ${n} 条消息${p2p ? "，和你有私聊" : ""}${asked > 1 ? `，找过你 ${asked} 次` : ""}）`;
 }
 
@@ -145,42 +204,57 @@ const lark: MentionChannel = {
     if (kind === "bot" || kind === "own-bot") return null;
     return { id: m.chat_id, name: c?.name || s?.title || m.chat_id, kind: kind === "p2p" ? "p2p" : "group" };
   },
-  ownerSeen: async (app, m, skipWhen) => !!m.ref && (await ownerAlreadyHandled(app, { sourceRefs: [m.ref] }, skipWhen)),
+  inChat: (app, userId, chatId) => isOwner(app, userId) || memberInChat(app, userId, chatId),
+  ownerSeen: async (app, userId, m, skipWhen) => {
+    if (isOwner(app, userId)) return !!m.ref && (await ownerAlreadyHandled(app, { sourceRefs: [m.ref] }, skipWhen));
+    // A member's read state is not known here: what they wrote there since, or the emoji they put on it.
+    const chatId = one<{ chat_id: string }>(app.db, "select chat_id from lark_messages where message_id = ?", m.id)?.chat_id;
+    return !!skipWhen?.replied && !!chatId && wroteSince(app, userId, { ...m, chatId }) || !!skipWhen?.reacted && memberReacted(app, userId, m.id);
+  },
   // Recalled since it was collected: Feishu still returns the message, marked deleted. Unknown (no CLI, no access) counts as there.
-  gone: async (_app, messages) => {
+  gone: async (app, userId, messages) => {
     const ids = messages.map((m) => m.id).filter((id) => id.startsWith("om_")).slice(0, 50);
     if (!ids.length) return [];
+    // For a member the bot asks for itself: the owner's sign-in is not used for them.
+    if (!isOwner(app, userId)) {
+      const { isRecalled } = await import("./chat-actions.ts");
+      const gone = await Promise.all(ids.map((id) => isRecalled(id).catch(() => false)));
+      return ids.filter((_, i) => gone[i]);
+    }
     try {
       const v = await larkCli(["im", "+messages-mget", "--message-ids", ids.join(","), "--no-reactions", "--as", "user", "--format", "json"], 20_000);
       return flattenReplies((v.data?.messages ?? []) as LarkMessage[]).filter((m) => m.deleted && ids.includes(m.message_id)).map((m) => m.message_id);
     } catch { return []; }
   },
-  takenElsewhere(app, chatId, m) {
-    const claims = inboxClaims(app, chatId, m.id);
+  takenElsewhere(app, userId, chatId, m) {
+    // A member's: only their own 关注 on the chat, or the bot answering it. The owner's handling of it is no concern of theirs.
+    const claims = inboxClaims(app, userId, chatId, m.id);
     if (claims.lease) return claims.blocked;
-    return !!claims.replyContext || claims.delivery?.readOnly === false || claims.addressed;
+    return !!claims.replyContext || (isOwner(app, userId) && claims.delivery?.readOnly === false) || claims.addressed;
   },
   ruleKey: (id) => `lark:${id}`,
   talkAround,
   senderLine,
-  handedLines: (app, sourceIds, since) =>
+  handedLines: (app, userId, sourceIds, since) =>
     all<{ source_id: string; line: number }>(app.db,
       `select l.source_id, l.line from handled_messages h join lark_message_lines l on l.message_id = h.message_id
         where h.channel = ? and h.at > ? and l.source_id in (${sourceIds.map(() => "?").join(",")}) order by l.source_id, l.line`,
-      handledKey(lark), since, ...sourceIds).map((r) => `src:${r.source_id}#L${r.line}`),
-  // The owner's own chat with the bot.
-  ownerConversation: (app) => {
+      handledKey(app, lark, userId), since, ...sourceIds).map((r) => `src:${r.source_id}#L${r.line}`),
+  // Their own chat with the bot.
+  ownerConversation: (app, userId) => {
+    if (!isOwner(app, userId)) return all<{ id: string; settings: string }>(app.db, "select id, settings from conversations where channel = 'lark' and user_id = ? and status = 'active' and external_id is not null order by updated_at desc limit 50", userId)
+      .find((c) => !(JSON.parse(c.settings) as { group?: boolean }).group)?.id ?? null;
     const chat = one<{ value: string }>(app.db, "select value from kv where key = 'lark_owner_chat'")?.value;
     return chat ? one<{ id: string }>(app.db, "select id from conversations where channel = 'lark' and external_id = ? and status = 'active' order by updated_at desc limit 1", chat)?.id ?? null : null;
   },
   // The owner's own messages after the ask: under it (a quote reply, the topic), or the next ones in a
   // private chat; in a group's main stream only within two hours. Signed ones were sent by omem.
-  ownerSaid: (app, at, afterMs, beforeMs) => {
-    const semantics = storedChannelSemantics("lark");
+  ownerSaid: (app, userId, at, afterMs, beforeMs) => {
+    const semantics = storedChannelSemantics("lark"), theirs = writtenBy(app, userId);
     const ids = at.messageIds.length ? at.messageIds : [""];
     const rows = all<{ content: string; create_ms: number; parent_id: string | null; thread_id: string | null }>(app.db,
-      `select content, create_ms, parent_id, thread_id from lark_messages where chat_id = ? and sender_kind = 'owner' and create_ms > ? and create_ms < ? and msg_type in ('text', 'post') order by create_ms limit 20`,
-      at.chatId, afterMs, beforeMs);
+      `select content, create_ms, parent_id, thread_id from lark_messages where chat_id = ? and ${theirs.sql} and create_ms > ? and create_ms < ? and msg_type in ('text', 'post') order by create_ms limit 20`,
+      at.chatId, ...theirs.args, afterMs, beforeMs);
     return rows
       .filter((r) => (r.parent_id && ids.includes(r.parent_id)) || (at.topicId ? r.thread_id === at.topicId : at.chatKind === "p2p" || (!r.thread_id && r.create_ms < afterMs + 2 * 3600_000)))
       .filter((r) => r.content.trim() && !semantics?.isSyntheticOwnerMessage(app, { text: r.content }))

@@ -137,7 +137,7 @@ it("现状 3，后续切片会改。持续跟进接手，有人找你只等该�
   const after = messageClaims(app, query);
   expect(after.situation).toMatchObject({ actor: "situation", runId: null });
   expect(after.toldOwner).toBeNull();
-  expect(mentionChannel("lark").takenElsewhere(app, chat.id, { ...message, atMs: Date.now() })).toBe(false);
+  expect(mentionChannel("lark").takenElsewhere(app, "owner", chat.id, { ...message, atMs: Date.now() })).toBe(false);
 });
 
 it("现状 4，后续切片会改。只读关注收到消息，有人找你仍会接手", async () => {
@@ -147,7 +147,7 @@ it("现状 4，后续切片会改。只读关注收到消息，有人找你仍�
   expect(claims.delivery).toMatchObject({ actor: "watch", by: c.id, readOnly: true });
   expect(claims.replyContext).toBeNull();
   expect(claims.holder).toBeNull();
-  expect(mentionChannel("lark").takenElsewhere(app, chat.id, { ...message, atMs: Date.now() })).toBe(false);
+  expect(mentionChannel("lark").takenElsewhere(app, "owner", chat.id, { ...message, atMs: Date.now() })).toBe(false);
   app.config.mentions.enabled = true;
   queueMention(app, chat, [{ message_id: message.id, msg_type: "text", content: message.text, create_time: String(Date.now()),
     sender: { id: message.senderId, sender_type: "user" }, mentions: [{ id: "ou_owner" }] }], "ou_owner");

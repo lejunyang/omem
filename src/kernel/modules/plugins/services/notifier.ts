@@ -4,7 +4,7 @@ import type { App } from "../../../../core/app.ts";
 import { all, one, run } from "../../../../core/db.ts";
 import { activeUser, canWrite, findUser, getUser, identitiesOf, identityOwner } from "../../../../core/users.ts";
 import { HttpError, json, now, untilAbort, webLink } from "../../../../core/util.ts";
-import { addNotificationSink, deliveryPlan, withDeferredPush, markPushed, notify, type Notification } from "../../../asks/notify.ts";
+import { addNotificationSink, deliveryPlan, stoppedNotice, withDeferredPush, markPushed, notify, type Notification } from "../../../asks/notify.ts";
 import { answerAsk, getAsk, type Ask } from "../../../asks/asks.ts";
 import { channelOf, reach as reachChannel } from "../../../channels/registry.ts";
 import { askUrgency } from "../../../asks/ask-urgency.ts";
@@ -116,12 +116,12 @@ async function send(app: App, row: Delivery, def: Notifier, signal: AbortSignal)
   if (setting && rank[urgency] < rank[setting.minUrgency]) return;
   const expiresAt = ask ? expiry(app, ask) : null;
   if (ask && (!def.ask || !allowsAsk(app, ask, setting) || !live(ask, expiresAt))) return;
-  if (!ask && (!n || n.read_at || n.quiet)) return;
+  if (!ask && (!n || n.read_at || n.quiet || stoppedNotice(app, { id, runId: n.runId }))) return;
   const previous = n?.replaces ? one<{ref: string | null}>(app.db,
     "select ref from outlet_deliveries where outlet=? and dedup=? and state='sent' and seq<? order by seq desc limit 1", outlet, row.dedup, row.seq) : undefined;
   if (!previous) {
     if (row.state === "deferred" && n && (n.pushed || Date.now() - Date.parse(n.at) >= 86400000)) return;
-    const plan = deliveryPlan(app, { outlet: "plugin", urgency, scheduled: n?.scheduled });
+    const plan = deliveryPlan(app, { outlet: "plugin", urgency, scheduled: n?.scheduled, userId, personal: n?.personal });
     if (plan.when === "later") return { due: Date.parse(plan.at!) };
   }
   const user = recipient(app, userId);

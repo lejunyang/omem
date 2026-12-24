@@ -31,7 +31,9 @@ export const mentionsModule: ModuleManifest = {
     legacy: ["GET /api/mentions"],
     rules: {
       "GET /api/mentions": { cap: "settings.assistant.view", at: "global" },
-      "POST /api/mentions/reply-rest/end": "owner",
+      "POST /api/mentions/reply-rest/end": "self",
+      "GET /api/mentions/mine": "self",
+      "PUT /api/mentions/mine": "self",
     },
     async register(server, app, who) {
       (await import("./http.ts")).registerMentionRoutes(server, app, who);

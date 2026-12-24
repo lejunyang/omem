@@ -27,7 +27,7 @@ let seq = 0;
 function drafted(kind: "p2p" | "group", decision: "sent" | "edited" | "dropped", minutesAgo: number) {
   const n = ++seq;
   const chat = kind === "p2p" ? { chatId: "oc_wang", chatName: "小王", chatKind: kind, topicId: null } : { chatId: "oc_a", chatName: "项目 A 群", chatKind: kind, topicId: null };
-  noteAsk(app, `m${n}`, mentionChannel("lark"), chat, [msg(`om_${n}`, "灰度什么时候开始？")]);
+  noteAsk(app, "owner", `m${n}`, mentionChannel("lark"), chat, [msg(`om_${n}`, "灰度什么时候开始？")]);
   noteHandling(app, `m${n}`, `h${n}`, "问灰度时间");
   noteDraft(app, `h${n}`, "12-08 开始，先 5%");
   noteDecision(app, `h${n}`, decision, decision === "dropped" ? null : decision === "sent" ? "12-08 开始，先 5%" : "下周一", decision === "dropped" ? "no-need" : null);
@@ -42,8 +42,8 @@ it("counts the drafts sent as they were, per kind of chat, back to the first one
   drafted("group", "dropped", 25);
   drafted("p2p", "sent", 20);
   drafted("group", "sent", 10);
-  expect(draftStreak(app, "lark", "p2p")).toBe(2);
-  expect(draftStreak(app, "lark", "group")).toBe(1);
+  expect(draftStreak(app, "owner", "lark", "p2p")).toBe(2);
+  expect(draftStreak(app, "owner", "lark", "group")).toBe(1);
 });
 
 it("asks once, after enough drafts in a row sent unchanged, whether such replies may go out by themselves; only the owner's yes changes the setting", async () => {
@@ -51,17 +51,17 @@ it("asks once, after enough drafts in a row sent unchanged, whether such replies
   app.config.mentions.reply.promoteAfter = 3;
   drafted("p2p", "sent", 30);
   drafted("p2p", "sent", 20);
-  expect(suggestReplyPromotion(app, "lark", "p2p")).toBeNull();
+  expect(suggestReplyPromotion(app, "owner", "lark", "p2p")).toBeNull();
   drafted("p2p", "sent", 10);
   // Group chats have their own count and their own setting.
-  expect(suggestReplyPromotion(app, "lark", "group")).toBeNull();
-  const q = suggestReplyPromotion(app, "lark", "p2p")!;
+  expect(suggestReplyPromotion(app, "owner", "lark", "group")).toBeNull();
+  const q = suggestReplyPromotion(app, "owner", "lark", "p2p")!;
   // The question reaches the owner as a notification (no chat to put it in) a moment later.
   await vi.waitFor(() => expect(listNotifications(app, "owner").map((n) => n.title)).toContain("有问题等你回答"));
   expect(q.question).toContain("最近 3 次给私聊里找你的人拟的回复，你都原样发了");
   expect(q.options.map((o) => o.label)).toEqual(["直接发，发完告诉我", "继续先给我看"]);
   // Not asked again within the month.
-  expect(suggestReplyPromotion(app, "lark", "p2p")).toBeNull();
+  expect(suggestReplyPromotion(app, "owner", "lark", "p2p")).toBeNull();
   await answerAsk(app, q.id, { choice: 0, by: "owner" });
   expect(mode("p2p")).toBe("auto");
   expect(mode("group")).toBe("off");
@@ -77,12 +77,12 @@ it("leaves the setting alone on a no, when asking is turned off, and when replie
   drafted("group", "sent", 20);
   drafted("group", "sent", 10);
   app.config.mentions.reply.promoteAfter = 0;
-  expect(suggestReplyPromotion(app, "lark", "group")).toBeNull();
+  expect(suggestReplyPromotion(app, "owner", "lark", "group")).toBeNull();
   app.config.mentions.reply.promoteAfter = 2;
   app.config.mentions.reply.lark.group = "off";
-  expect(suggestReplyPromotion(app, "lark", "group")).toBeNull();
+  expect(suggestReplyPromotion(app, "owner", "lark", "group")).toBeNull();
   app.config.mentions.reply.lark.group = "draft";
-  const q = suggestReplyPromotion(app, "lark", "group")!;
+  const q = suggestReplyPromotion(app, "owner", "lark", "group")!;
   // The question reaches the owner as a notification (no chat to put it in) a moment later.
   await vi.waitFor(() => expect(listNotifications(app, "owner").map((n) => n.title)).toContain("有问题等你回答"));
   await answerAsk(app, q.id, { choice: 1, by: "owner" });
@@ -115,11 +115,11 @@ it("goes back to drafts at once when the owner dislikes a reminder of a reply se
   expect(told[0]).toMatchObject({ title: "替你回复改回先给你看草稿", urgency: "later" });
   expect(told[0].body).toContain("你对替你回复 小王 的那条表示了不满意");
   expect(vi.mocked(askModel)).not.toHaveBeenCalled();
-  expect(listIgnoreRules(app)).toHaveLength(0);
+  expect(listIgnoreRules(app, "owner")).toHaveLength(0);
   expect(all(app.db, "select 1 from audit_events where action = 'mention-reply.demote'")).toHaveLength(1);
   // The count starts again: the earlier unchanged drafts no longer lead to the question.
-  expect(draftStreak(app, "lark", "p2p")).toBe(0);
-  expect(suggestReplyPromotion(app, "lark", "p2p")).toBeNull();
+  expect(draftStreak(app, "owner", "lark", "p2p")).toBe(0);
+  expect(suggestReplyPromotion(app, "owner", "lark", "p2p")).toBeNull();
   // The same reaction delivered again changes nothing more.
   app.config.mentions.reply.lark.p2p = "auto";
   dislike(n);
@@ -133,14 +133,14 @@ it("treats a disliked reminder as before when the reply was the owner's own clic
   dislike(n);
   await handleNegativeNotification(app, n.id);
   expect(mode("p2p")).toBe("auto");
-  expect(listIgnoreRules(app)).toHaveLength(1);
+  expect(listIgnoreRules(app, "owner")).toHaveLength(1);
 });
 
 /** A draft for this kind of chat turned down: on its card with a reason, or answered by the owner before it reached them. */
 function refused(kind: "p2p" | "group", how: "no-need" | "self" | "wrong" | "preempted", minutesAgo: number) {
   const n = ++seq;
   const chat = kind === "p2p" ? { chatId: "oc_wang", chatName: "小王", chatKind: kind, topicId: null } : { chatId: "oc_a", chatName: "项目 A 群", chatKind: kind, topicId: null };
-  noteAsk(app, `m${n}`, mentionChannel("lark"), chat, [msg(`om_${n}`, "灰度什么时候开始？")]);
+  noteAsk(app, "owner", `m${n}`, mentionChannel("lark"), chat, [msg(`om_${n}`, "灰度什么时候开始？")]);
   noteHandling(app, `m${n}`, `h${n}`, "问灰度时间");
   noteDraft(app, `h${n}`, "12-08 开始，先 5%");
   if (how === "preempted") noteOwnerAnswered(app, `h${n}`, { text: "下周", atMs: Date.now() }, true);
@@ -158,45 +158,45 @@ it("rests drafts for a kind of chat after five in a row answered by the owner or
   // Another kind of chat counts apart.
   refused("p2p", "self", 45);
   refused("group", "wrong", 40);
-  expect(refusalStreak(app, "lark", "group")).toBe(0);
+  expect(refusalStreak(app, "owner", "lark", "group")).toBe(0);
   refused("group", "self", 30);
   refused("group", "preempted", 20);
-  expect(refusalStreak(app, "lark", "group")).toBe(2);
+  expect(refusalStreak(app, "owner", "lark", "group")).toBe(2);
   // What the card says: how far from resting.
-  expect(afterRefusal(app, "lark", "group")).toMatchObject({ rested: null, left: REST_AFTER - 2 });
-  expect(afterRefusal(app, "lark", "group").line).toContain("已经连续 2 次没用上，再有 3 次就先停 7 天不拟");
+  expect(afterRefusal(app, "owner", "lark", "group")).toMatchObject({ rested: null, left: REST_AFTER - 2 });
+  expect(afterRefusal(app, "owner", "lark", "group").line).toContain("已经连续 2 次没用上，再有 3 次就先停 7 天不拟");
   refused("group", "no-need", 15);
   refused("group", "self", 10);
   refused("group", "preempted", 5);
-  const r = afterRefusal(app, "lark", "group");
+  const r = afterRefusal(app, "owner", "lark", "group");
   expect(r.rested).toBeTruthy();
   expect(r.line).toContain(`${REST_DAYS} 天内群里找你的消息不再拟回复，只提醒你`);
-  expect(replyRest(app, "lark", "group")).toMatchObject({ why: expect.stringContaining("最近 5 条") });
-  expect(replyRests(app)).toHaveProperty("group");
-  expect(replyRests(app)).not.toHaveProperty("p2p");
+  expect(replyRest(app, "owner", "lark", "group")).toMatchObject({ why: expect.stringContaining("最近 5 条") });
+  expect(replyRests(app, "owner")).toHaveProperty("group");
+  expect(replyRests(app, "owner")).not.toHaveProperty("p2p");
   expect(one(app.db, "select 1 from audit_events where action = 'mention-reply.rest'")).toBeTruthy();
   // Said once: the next refusal only says it already rests.
-  expect(afterRefusal(app, "lark", "group")).toMatchObject({ rested: null });
-  expect(afterRefusal(app, "lark", "group").line).toContain("已经先不拟回复了");
+  expect(afterRefusal(app, "owner", "lark", "group")).toMatchObject({ rested: null });
+  expect(afterRefusal(app, "owner", "lark", "group").line).toContain("已经先不拟回复了");
   // Only on drafts: off or auto do not rest.
-  expect(afterRefusal(app, "lark", "p2p")).toMatchObject({ line: "", rested: null });
+  expect(afterRefusal(app, "owner", "lark", "p2p")).toMatchObject({ line: "", rested: null });
 });
 
 it("a rest ends by itself after its days, or at once on 还是继续拟; either way the count starts again", () => {
   app.config.mentions.reply.lark.group = "draft";
   for (let i = 0; i < 5; i++) refused("group", "self", 50 - i);
-  expect(afterRefusal(app, "lark", "group").rested).toBeTruthy();
-  expect(endReplyRest(app, "lark", "group")).toBe(true);
-  expect(replyRest(app, "lark", "group")).toBeNull();
-  expect(refusalStreak(app, "lark", "group")).toBe(0);
-  expect(endReplyRest(app, "lark", "group")).toBe(false);
+  expect(afterRefusal(app, "owner", "lark", "group").rested).toBeTruthy();
+  expect(endReplyRest(app, "owner", "lark", "group")).toBe(true);
+  expect(replyRest(app, "owner", "lark", "group")).toBeNull();
+  expect(refusalStreak(app, "owner", "lark", "group")).toBe(0);
+  expect(endReplyRest(app, "owner", "lark", "group")).toBe(false);
   expect(one(app.db, "select 1 from audit_events where action = 'mention-reply.rest-end'")).toBeTruthy();
   // Past its days: gone, and only refusals after its end count.
   // (Turned down after 还是继续拟: a moment later.)
   for (let i = 0; i < 5; i++) refused("group", "self", -(i + 1) / 60);
-  expect(afterRefusal(app, "lark", "group").rested).toBeTruthy();
+  expect(afterRefusal(app, "owner", "lark", "group").rested).toBeTruthy();
   const until = new Date(Date.now() - 60_000).toISOString();
   run(app.db, "update kv set value = json_set(value, '$.until', ?) where key = 'reply_rest:lark:group'", until);
-  expect(replyRest(app, "lark", "group")).toBeNull();
+  expect(replyRest(app, "owner", "lark", "group")).toBeNull();
   expect(one<{ value: string }>(app.db, "select value from kv where key = 'reply_streak_reset:lark:group'")?.value).toBe(until);
 });

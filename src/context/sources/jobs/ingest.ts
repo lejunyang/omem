@@ -37,7 +37,7 @@ import { prepareIngestFollow, watchedHere, type Reading } from "./ingest-follow.
 
 // The entry point supplies channel and follow-up operations. Load them only at the original call sites.
 type IngestHooks = {
-  handedToMentions: (app: App, sourceIds: string[]) => string[];
+  handedToMentions: (app: App, userId: string, sourceIds: string[]) => string[];
   replyLine: (app: App, chatId: string) => string;
   guests: () => Promise<{ ownerInChatKnown(app: App, chatId: string): Promise<boolean | null> }>;
   findings: () => Promise<{ noteIngestRead: typeof import("../store.ts").noteIngestRead }>;
@@ -675,8 +675,7 @@ async function readBatch(ctx: RunContext, batch: IngestInput & { copySkips?: Rec
   });
   const known = await knownNearMaterial(ctx.app, user, spaceId, spaces, sourceIds, sourceStarts);
   // Someone looking for the owner in these lines: triaged and maybe handled apart (mentions/mentions.ts), which tells the owner.
-  // “有人找你” handles those looking for the owner only: a member's batch has no lines to leave to it.
-  const handed = owners ? handedToMentions(ctx.app, sourceIds) : [];
+  const handed = handedToMentions(ctx.app, user, sourceIds);
   const mentions = handed.length ? `\n\n有人找本人的这几条消息另有“有人找你”的运行分诊、需要时查背景后提醒本人，不要为它们 notify（记忆、事项照常处理）：${handed.join("、")}。别的消息里读到要本人定或做的，照角色说明第 6 步用 notify 交出（need=decide/act），宿主交给同一个处理先查清再问本人。` : "";
   // Groups the owner is not in (the bot's member list): other people's business, no items or notices for the owner.
   const outside: string[] = [];

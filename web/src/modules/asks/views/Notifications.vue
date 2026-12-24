@@ -73,7 +73,7 @@ function bodyOf(n: N) {
   });
 }
 onMounted(async () => {
-  await Promise.all([load(), state.me?.id === "owner" ? loadRules() : Promise.resolve()]);
+  await Promise.all([load(), loadRules()]);
 });
 </script>
 
@@ -87,7 +87,7 @@ onMounted(async () => {
       <span class="spacer" />
       <button class="btn sm" @click="readAll">全部标为已读</button>
     </div>
-    <details v-if="state.me?.id === 'owner'" id="ignore-rules" class="rules">
+    <details v-if="state.me?.role === 'owner' || rules.length" id="ignore-rules" class="rules">
       <summary class="small">忽略规则<span class="muted"> · {{ rulesLoading ? "…" : rules.length ? `${rules.length} 条` : "还没有" }}</span></summary>
       <HelpText>助手从你的“忽略”和负面表情记下的规则。不合适的删掉，以后这类提醒就可以再发。</HelpText>
       <p v-if="rulesError" role="alert">{{ rulesError }} <button class="btn sm" @click="loadRules">重试</button></p>
