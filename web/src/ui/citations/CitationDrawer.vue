@@ -13,6 +13,7 @@ import UiSegmented from "../UiSegmented.vue";
 import { readsAsDocument } from "../../modules/sources/lib/sources";
 import { citedDocumentParts } from "../../lib/cited-document";
 import { citeCommit, citeNotice, citeSpan, type CiteView } from "../../lib/cite-state";
+import { refWords } from "../../lib/refs";
 import { proposalQuery } from "../../modules/improve/lib/proposals";
 
 const router = useRouter();
@@ -301,7 +302,7 @@ const title = computed(() => {
           <div v-if="memory.memory.sourceRefs.length" class="refs">
             <div class="section-title">来源</div>
             <template v-for="r in memory.memory.sourceRefs" :key="r">
-              <a v-if="parseRef(r)" href="#" class="ref mono small" @click.prevent="openCitation(withHolder(parseRef(r)!, `mem:${memory.memory.id}`))">{{ r }}</a>
+              <a v-if="parseRef(r)" href="#" class="ref small" :title="r" @click.prevent="openCitation(withHolder(parseRef(r)!, `mem:${memory.memory.id}`))">{{ refWords(r) }}</a>
               <span v-else class="mono small muted">{{ r }}</span>
             </template>
           </div>

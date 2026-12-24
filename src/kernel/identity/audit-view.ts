@@ -74,15 +74,50 @@ const LABELS: Record<string, string> = {
   "plugin.hook": "插件回调", "object.action": "对平台上的对象操作",
   "operation.rules": "保存操作规则", "command.rules": "保存命令规则",
   "operation.pack.enable": "启用规则包", "operation.pack.disable": "停用规则包", "operation.approve": "批准了一次操作",
-  "agents.network-policies": "保存 AI 后端的网络条件",
+  "agents.network-policies": "保存 AI 后端的网络条件", "agents.login.add": "加一个 AI 登录账号", "agents.login.remove": "去掉一个 AI 登录账号",
+  "account.team-homing": "归到团队空间的提问设置", "member.capabilities": "成员能用的功能", "modules.update": "开关模块", "context.update": "开关知识种类", "settings.update": "改设置",
+  "ask.group-step": "在群里的卡片上点了一步", "asks.join_source_chat": "进提问来源的群", "notify.answer": "在通知出口回答提问",
+  "browser.answer": "回答浏览器操作的审批", "browser.judge": "判断浏览器发出的请求", "browser.task": "让浏览器做一件事", "browser.skill-rules": "技能带的网站规则",
+  "browser.login.propose": "回答登录一个网站的提议", "browser.tabs.plan": "整理标签页", "browser.tabs.propose": "提议整理标签页",
+  "browser.lend.ask": "请人借用浏览器", "browser.lend.answer": "回答借用浏览器的请求", "browser.lend.start": "开始借用浏览器", "browser.lend.end": "结束借用浏览器", "browser.lend.run-wide": "借出的浏览器这一轮都放行",
+  "capture.filter": "采集过滤条件", "capture.judge": "用哪个模型判断采集", "capture.judged": "纠正采集的判断", "capture.redo": "按新条件重过一遍材料", "capture.setting": "采集设置", "capture.unblock": "恢复采集",
+  "capture.rule.add": "添加采集规则", "capture.rule.change": "改采集规则", "capture.rule.order": "调整采集规则的顺序", "capture.rule.remove": "删除采集规则", "materials.filter": "材料过滤设置",
+  "cloud-identity.whoami": "核对云端登录是谁", "cloud-tools.issue": "给云端 Agent 发工具令牌", "cloud-tools.revoke": "收回云端 Agent 的工具令牌",
+  "code.setup": "给交办准备依赖", "code.check": "跑仓库的检查命令", "code.ci.fix": "流水线没过，交回去修", "code.ci.gave-up": "流水线没过，不再自动修", "code.ci.redeliver": "修好以后重新交付",
+  "command.protected.settings": "保存受保护的命令", "operation.reject": "没有批准一次操作", "operation.remember": "批准时记住了一项设置", "operation.fact": "认定一种操作是读还是写",
+  "connection.doc-capture": "文档的采集设置", "connections.sharing": "应用连接的共享设置",
+  "credentials.borrow": "借用登录账号", "credentials.cancel-wait": "不再等人登录", "credentials.command": "借用登录跑命令", "credentials.confirm": "确认借出登录", "credentials.confirm.invite": "拉人进群确认借用登录", "credentials.confirm.join": "进群确认借用登录",
+  "credentials.logout": "退出一个登录", "credentials.owner-login": "放行一轮用你的登录", "credentials.owner-write": "批准后用你的登录写了一次", "credentials.precheck": "用登录预检权限", "credentials.refresh.retry": "续期登录没成，稍后再试", "credentials.sharing": "登录的借用设置",
+  "decision-plan.save": "保存判断方案", "decision-plan.revert": "判断方案退回以前的版本", "doubao.artifact": "豆包交了一份产物", "doubao.ask-members": "豆包可以问哪些成员",
+  "egress.settings": "保存出网代理设置", "sandbox.settings": "保存沙箱设置", "sandbox.conformance.run": "跑沙箱检查", "sandbox.grant": "沙箱里多放行一处", "sandbox.grant.revoke": "收回沙箱的放行", "sandbox.layer.clear": "清掉沙箱里装的东西",
+  "emulator.access": "Android 设备给不给助手操作", "emulator.control": "助手操作 Android 设备", "emulator.manual": "手动操作 Android 设备", "emulator.start": "启动 Android 设备", "emulator.stop": "停止 Android 设备",
+  "erasure.confirm": "彻底删除内容", "erasure.again": "再删一遍", "erasure.undo": "撤销删除", "erasure.now": "不等期限，马上删除", "erasure.received": "按另一台设备的删除同步删除", "erasure.rewrite": "改写提到它的内容", "erasure.rewritten": "提到它的内容改写好了", "erasure.wiped": "删除的内容清干净了",
+  "erasure.history": "从版本历史里清掉", "erasure.history-restored": "恢复清理前的版本历史",
+  "figma.canvas.draw": "在 Figma 画布上画", "figma.canvas.annotate": "在 Figma 画布上标注", "flow.checks": "保存流程的检查", "flow.gate-override": "检查没过，仍然通过", "object.create": "在平台上建单", "request.accept": "接下一个需求",
+  "lark.chat-create": "建群", "lark.chat-manage": "管理群", "lark.guest-answer": "回答了访客", "lark.invite-own-bot": "把自己的机器人拉进群", "lark.member-added": "新人进群", "lark.recall": "撤回消息", "lark.run-as.write": "以成员的身份写飞书",
+  "lark.reception.created": "建了接待群", "lark.reception.link": "接待链接的开关", "lark.reception.share-failed": "接待群没能分享出去",
+  "line.ask": "在群里问进度的开关", "line.breakdown": "把工作线拆成事项", "line.fold": "工作线并回事项", "line.milestone": "工作线的节点", "line.owner": "换工作线的主人", "line.steward": "工作线的代理负责人", "line.unfold": "撤销并回，恢复工作线", "line.upgrade": "事项升成工作线",
+  "line-routine.on": "打开工作线的例行推进", "line-routine.off": "关掉工作线的例行推进", "member-assist.self": "成员改自己的推进设置", "member-progress.ask": "向成员问进度", "team-line.ask": "为团队工作线问成员",
+  "memory.asks": "改记忆能回答的问题", "wiki.asks": "改页面能回答的问题", "wiki.outline": "改 Wiki 的栏目", "range.private": "范围改成仅私下", "range.mine": "范围改成跟着我",
+  "plugin.tool.write": "插件工具写入", "plugins.telemetry": "插件收运行数据的开关", "plugins.telemetry.destination": "运行数据发到哪里", "plugins.trust.permanent": "一直信任插件", "plugins.trust.permanent.off": "不再一直信任插件",
+  "queries.create": "存下一个查询", "queries.delete": "删除查询", "queries.preview": "试跑查询", "queries.start": "开始跑查询", "queries.done": "查询跑完了", "queries.failed": "查询没跑成",
+  "queries.add": "授权别人用查询", "queries.revoke": "收回查询的授权", "queries.mode": "查询授权要不要先问", "queries.audience": "查询授权给谁看", "queries.pause": "暂停查询的授权", "queries.resume": "恢复查询的授权",
+  "reading-pace.set": "指定多久读一次", "reading-pace.clear": "读的节奏改回自动", "remote.grant": "授权使用远程设备", "remote.revoke": "收回远程设备的授权", "remote.device.acquire": "占用远程设备", "remote.device.release": "释放远程设备", "remote.device.renew": "续用远程设备",
+  "review.publish": "把评审意见发到平台", "review.resolve": "把平台上的评审意见标成已解决", "study.push": "推送课题的改动",
+  "rule.guest": "规则交给访客档案回答", "rule.handover": "访客问答交接给助手", "rule.run-as.command": "规则以成员的身份跑命令", "rule.run-as.grant": "同意规则用自己的身份", "rule.run-as.decline": "不同意规则用自己的身份", "rule.run-as.revoke": "收回规则用自己身份的授权",
+  "situation.invite": "把人拉进跟进的群", "source.delete": "删除材料", "source.team_file": "把材料归到团队空间", "source.team_return": "把材料从团队空间收回",
+  "tracking.direct": "团队跟踪的通知要不要先确认", "tracking.post": "团队跟踪在群里发了通知", "tracking.push-here": "团队跟踪改由这台设备发", "tracking.settings": "团队跟踪设置", "tracking.source": "团队跟踪的来源",
   "wiki.source.tighten": "收紧了一类来源的新页面名额", "wiki.source.loosen": "放开了一类来源的新页面名额",
 };
+/** The recorded name in words; a channel's own identities are `<channel>.identity.configured`. Unknown ones stay as recorded. */
+export const auditLabel = (action: string) => LABELS[action] ?? (/^[\w-]+\.identity\.configured$/.test(action) ? "按渠道配置认出了成员" : action);
 const OP_KIND: Record<string, string> = { command: "命令", http: "HTTP 请求", file: "文件", tool: "工具" };
 /** An operation's last word: what the rules or the approver did with it. */
-const OP_VERB: Record<string, { text: string; tone: AuditTone | null }> = {
+export const OP_VERB: Record<string, { text: string; tone: AuditTone | null }> = {
   allow: { text: "放行", tone: "ok" }, deny: { text: "拒绝", tone: "danger" }, approve: { text: "批准", tone: "ok" },
   ask: { text: "等批准", tone: "warn" }, pending: { text: "还没批准，先返回", tone: "warn" },
   expire: { text: "审批过期，没有放行", tone: "danger" }, reject: { text: "没有批准", tone: "danger" }, log: { text: "只记录", tone: null },
+  execute: { text: "运行", tone: null }, judge: { text: "插件判断", tone: null }, remember: { text: "没能记住这次的批准", tone: "warn" },
 };
 /** Results some callers wrote as codes. */
 const RESULT: Record<string, string> = {
@@ -131,7 +166,7 @@ function names(app: App, viewer: string) {
 
 function describe(app: App, r: Raw, d: Record<string, unknown>, n: ReturnType<typeof names>, rules: Map<string, string>): Pick<AuditRow, "text" | "target" | "result" | "tone" | "rule" | "runId"> {
   const runId = str(d.runId) ?? str(d.run) ?? (RUN_ID.test(r.target) ? r.target : null);
-  const op = /^(command|http|file|tool)\.([a-z]+)$/.exec(r.action);
+  const op = LABELS[r.action] ? null : /^(command|http|file|tool)\.([a-z]+)$/.exec(r.action);
   if (op) {
     const verb = OP_VERB[op[2]] ?? { text: op[2], tone: null };
     // The rules deciding “要批准” is a question, not yet an answer.
@@ -146,7 +181,7 @@ function describe(app: App, r: Raw, d: Record<string, unknown>, n: ReturnType<ty
       runId,
     };
   }
-  const base = { text: LABELS[r.action] ?? r.action, target: n.target(r.target), tone: null as AuditTone | null, rule: null as string | null, runId };
+  const base = { text: auditLabel(r.action), target: n.target(r.target), tone: null as AuditTone | null, rule: null as string | null, runId };
   switch (r.action) {
     case "operation.approve":
       return { ...base, target: r.target, tone: "ok", rule: str(d.ruleId) ? rules.get(String(d.ruleId)) ?? null : null, result: str(d.member) ? `给 ${n.user(String(d.member))}` : null };

@@ -39,7 +39,7 @@ describe("prompt log", () => {
     const record = (e: AgentEvent) => addRunEvent(app, run.id, e.type, e);
     sessionPrompt({ resumed: false }, { system: "说明" }, "任务一", record);
     const dir = join(app.home, "prompt-log");
-    const old = new Date(Date.now() - 20 * 86_400_000);
+    const old = new Date(Date.now() - 91 * 86_400_000);
     for (const f of files(dir)) utimesSync(f, old, old);
     // Used again by a later turn: the instructions stay, the old message goes.
     sessionPrompt({ resumed: false }, { system: "说明" }, "任务二", record);

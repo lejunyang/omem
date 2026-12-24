@@ -43,6 +43,9 @@ const CSS = `
 .oc thead th { color: var(--muted); font-weight: 550; white-space: nowrap; }
 .oc td.num { text-align: right; font-variant-numeric: tabular-nums; }
 .oc td a { color: inherit; }
+.oc table.oc-wide { width: 100%; }
+.oc table.oc-wide thead th { min-width: 4.5em; white-space: normal; text-align: right; vertical-align: bottom; }
+.oc table.oc-wide tbody th, .oc table.oc-wide td { white-space: nowrap; }
 /* rows: a ranking, long names, several measures side by side */
 .oc-rows { display: grid; gap: 1px; min-width: 0; --label-w: 9.5em; }
 .oc-row { display: grid; grid-template-columns: minmax(0, var(--label-w)) minmax(48px, 1fr) var(--extras, 0); align-items: center; column-gap: 14px; padding: 4px 0; font-size: 13px; color: inherit; text-decoration: none; min-width: 0; transition: opacity .18s; }

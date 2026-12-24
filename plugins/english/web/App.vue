@@ -393,7 +393,8 @@ onBeforeUnmount(() => {
 
 <style scoped>
 .page {
-  max-width: 1120px;
+  /* The two columns below (760 + 20 + 280) and the padding: the header ends where they do. */
+  max-width: 1108px;
   margin: 0 auto;
   padding: 20px 24px 28px;
   display: grid;

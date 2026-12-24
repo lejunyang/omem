@@ -72,7 +72,7 @@
 
 `<!-- when: -->` 的场景词实际是 `chat/background/memory-write/awareness/situation/data` 加 `run/run-kinds.ts` 全部运行种类，以及全部模块声明的 runKinds。`memory-write` 来自 remember 或 supersede，`data` 由调用者判断空间有没有数据工作。`tools:` 每行任一工具匹配，多行仍全部满足；`needs:` 只接受 local 或 tools。when 每行全部满足，多行任一满足，`!` 取反；即使小节已被工具隐藏，未知词仍报错。只有紧跟二级标题的注释解析，返回文本统一 LF 并 trim；HTTP 模式还去掉提及 unavailable 工具的整段。依据：`src/kernel/agent/prompt/instruction-sections.ts:5–45`；`run/run-kinds.ts:1–13`；`context/metrics/definitions.ts:123` 的 `dataActive`。
 
-提示词日志保存 system 和 message，按内容 hash 压缩；默认开、保留 14 天，每段最多保存 400000 字。续会话事件的 system 可能是“此刻重新准备的 system”，以 systemSent 标志判断是否真的发送。预算测试是上限断言，长度相同仍可改字，因此它不足以证明逐字兼容。依据：`src/kernel/agent/prompt/prompt-log.ts:17–39,51–88`；`test/kernel/agent/prompt-budget.test.ts:157–160,209`。
+提示词日志保存 system 和 message，按内容 hash 压缩；默认开、保留 90 天，每段最多保存 400000 字。续会话事件的 system 可能是“此刻重新准备的 system”，以 systemSent 标志判断是否真的发送。预算测试是上限断言，长度相同仍可改字，因此它不足以证明逐字兼容。依据：`src/kernel/agent/prompt/prompt-log.ts:17–39,51–88`；`test/kernel/agent/prompt-budget.test.ts:157–160,209`。
 
 ### 1.4 环节读写矩阵
 

@@ -15,6 +15,11 @@ export function shouldLoadMore(s: { paged: boolean; loading: boolean; loaded: nu
   return s.distance < (s.threshold ?? 500);
 }
 
+/** The address is a path in a directory tree (`docs/x.md`, `C:/x`); an address with a scheme (a URL, `lark:…`, `conversation:…`) is one original on its own. */
+export const isPath = (uri: string) => !/^[a-z][a-z\d+.-]*:/i.test(uri) || /^[a-z]:[\\/]/i.test(uri);
+/** Its name in the tree: a file by its file name, the rest by title (their address says nothing to a person). */
+export const treeName = (s: { uri: string; title: string }) => (isPath(s.uri) ? s.uri.split(/[\\/]/).pop()! : s.title || s.uri);
+
 export function readsAsDocument(s: { kind: string; uri: string }) {
   return /\.(md|markdown|mdx)$/i.test(s.uri) || ["note", "web", "doc", "image", "conversation", "work"].includes(s.kind);
 }
