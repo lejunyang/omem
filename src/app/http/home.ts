@@ -4,7 +4,7 @@ import { listRuns, shownRun } from "../../kernel/agent/run/runs.ts";
 import type { App } from "../../core/app.ts";
 import { all } from "../../core/db.ts";
 import { listNotifications } from "../../kernel/asks/notify.ts";
-import { deleteIgnoreRule, listIgnoreRules } from "../../kernel/asks/notify-lessons.ts";
+import { deleteIgnoreRule, listIgnoreRules, listRemindExamples } from "../../kernel/asks/notify-lessons.ts";
 import { defaultSchedule, listSchedules, nextRuns, scheduleLabels, triggerSchedule, upsertSchedule, type Schedule } from "../../kernel/runs/scheduler.ts";
 import { asksBackfillConfig, pendingAsks } from "../../context/search/asks/asks-backfill.ts";
 import { HttpError } from "../../core/util.ts";
@@ -42,7 +42,7 @@ function scheduleAccess(app: App, userId: string) {
 }
 
 export function registerHomeRoutes(server: FastifyInstance, app: App) {
-  server.get("/api/notify-ignore-rules", async (req) => ({ rules: listIgnoreRules(app, who(req)) }));
+  server.get("/api/notify-ignore-rules", async (req) => ({ rules: listIgnoreRules(app, who(req)), reminds: listRemindExamples(app, who(req)) }));
   server.post("/api/notify-ignore-rules/delete", async (req) => {
     const id = (req.body as { id?: string } | null)?.id;
     if (id) deleteIgnoreRule(app, who(req), id);

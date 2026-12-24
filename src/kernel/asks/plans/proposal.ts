@@ -14,7 +14,7 @@ function summary(p: Proposal) {
   const { reason, replay: r } = p.change as Change;
   if ("transitions" in r) {
     const changes = r.transitions.map(t => `${t.from} → ${t.to} ${t.count} 组`).join("，");
-    return `${reason}\n最近 7 天重算 ${r.recomputed} 组，${changes || "去向没变"}。另有 ${r.unavailable} 组没法重算。`;
+    return `${reason}\n最近 7 天重算 ${r.recomputed} 组，${changes || "去向没变"}。${r.needed ? `事后看该提醒的 ${r.needed} 组里，这样改还有 ${r.missed} 组不提醒。` : ""}另有 ${r.unavailable} 组没法重算。`;
   }
   return `${reason}\n最近 7 天重算 ${r.recomputed} 组，多读 ${r.more} 组，少读 ${r.less} 组，其中抽查漏看 ${r.missed} 组。另有 ${r.unavailable} 组没法重算。`;
 }
