@@ -55,6 +55,9 @@ function addTime() {
         <button class="btn ghost sm" :disabled="config.notify.laterTimes.length >= 12" @click="addTime"><Icon name="plus" :size="13" />添加时间</button>
       </div>
     </SetRow>
+    <SetRow label="每天最多直接提醒几条" hint="每个人各算各的，再多的进下一次汇总，一条不丢；0 是不限。要你回答或审批的、紧急的、到点的提醒、别人直接找你的和你在对话里要的结果不算。没设汇总时间就不限">
+      <input class="input set-num" type="number" min="0" max="1000" aria-label="每天最多直接提醒几条" :value="config.notify.perDay" @change="saveNotify({ perDay: Number(($event.target as HTMLInputElement).value) })" />
+    </SetRow>
     <SetRow label="从负面表情学习不再提醒的事" hint="你对通知回了负面表情，这类以后不再提醒；紧急提醒不受影响">
       <UiCheckbox switch :model-value="config.notify.learnFromReactions" aria-label="从负面表情学习不再提醒的事" @change="saveNotify({ learnFromReactions: $event })" />
     </SetRow>

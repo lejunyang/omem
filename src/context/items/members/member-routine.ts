@@ -159,6 +159,7 @@ export function assistView(app: App, userId: string) {
     push: { on: assistOn(app, userId, "push"), locked: ownerSaysOff(app, userId, "push"), lark },
     today: { on: assistOn(app, userId, "today"), locked: ownerSaysOff(app, userId, "today"), at: todayAtFor(app, userId), lark },
     routine: lineRoutine(app, userId),
+    noticesPerDay: app.config.notify.perDay,
   };
 }
 
