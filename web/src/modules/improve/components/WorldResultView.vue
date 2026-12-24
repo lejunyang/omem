@@ -123,7 +123,7 @@ h3 { margin: 0; font-size: 16px; font-weight: 650; overflow-wrap: anywhere; }
 .notes ul { padding-left: 18px; }
 .table-wrap { overflow-x: auto; min-width: 0; }
 /* The setups' columns stand under each other from one table to the next. */
-.totals { width: 100%; min-width: calc(150px + var(--setups) * 112px); table-layout: fixed; border-collapse: collapse; font-size: 13px; }
+.totals { width: 100%; min-width: calc(120px + var(--setups) * 104px); table-layout: fixed; border-collapse: collapse; font-size: 13px; }
 .totals th, .totals td { padding: 6px 12px 6px 0; border-bottom: 1px solid var(--line); text-align: left; vertical-align: top; }
 .totals th { font-weight: 500; font-size: 12px; color: var(--muted); }
 .totals th:first-child { color: var(--ink); font-weight: 600; }

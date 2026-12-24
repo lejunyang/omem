@@ -2129,6 +2129,16 @@
           "file": "src/loops/improve/outcome-review.ts",
           "line": 193,
           "static": true
+        },
+        {
+          "file": "src/loops/improve/worlds/inside.ts",
+          "line": 98,
+          "static": true
+        },
+        {
+          "file": "src/loops/improve/worlds/products.ts",
+          "line": 32,
+          "static": true
         }
       ]
     },

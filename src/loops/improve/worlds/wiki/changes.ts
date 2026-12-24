@@ -32,6 +32,26 @@ function states(body: string, m: Mutation) {
   return body.split("\n").some(l => m.kind === "negation" ? share(bare(was), bare(l)) >= 0.5 : whole.test(l) && share(bare(was), bare(l)) >= 0.3);
 }
 
+/** The sentence as a reader sees it: documents from the web keep their markup. */
+const shown = (s: string) => s.replace(/<\/?[a-z][^<>]*>/gi, "").replace(/\s+/g, " ").trim();
+/** A sentence of this many characters says too much for one of its words to be what a page took from it. */
+const LONGEST = 160;
+/**
+ * Whether the change reads like something that could have been written: not the version of something named (“Node 20”,
+ * “0.x”), not a name put beside itself, and not a line of markup taken for a sentence.
+ */
+function plausible(m: Mutation) {
+  const { was } = said(m), text = shown(was);
+  // Letters: “2'15''–3'03''” says nothing.
+  if (text.length > LONGEST || text.replace(/[^\p{L}]/gu, "").length < 6) return false;
+  if (m.kind === "name") return !was.includes(m.to);
+  if (m.kind !== "number") return true;
+  let at = 0;
+  while (m.after[at] === m.before[at]) at++;
+  while (/\d/.test(m.before[at - 1] ?? "")) at--;
+  return !/[A-Za-z][\s\-_]*$/.test(m.before.slice(0, at)) && !/^\d+\.x/i.test(m.before.slice(at));
+}
+
 /**
  * `count` changes made to documents this space's pages cite, one a document, the kinds taking turns; the same seed makes
  * the same ones. Only where the page does say what is changed, and the document says it once: a person should look them
@@ -61,12 +81,12 @@ export function makeChanges(app: App, o: { spaceId: string; userId: string; coun
       continue;
     }
     const kinds = ([["number", "negation", "name"], ["negation", "name", "number"], ["name", "number", "negation"]] satisfies MutationKind[][])[roll(3)];
-    const m = kinds.flatMap(kind => mutatePage(there.join("\n"), kind, o.seed + out.length) ?? []).find(m => states(cite.body, m));
+    const m = kinds.flatMap(kind => [0, 1, 2].flatMap(again => mutatePage(there.join("\n"), kind, o.seed + out.length + again * 7919) ?? [])).find(m => states(cite.body, m) && plausible(m) && (what !== "gone" || !said(m).was.includes("<")));
     if (!m) continue;
     const { was, now } = said(m);
     if (lines.some((l, i) => (i < cite.from - 1 || i >= cite.to) && share(bare(was), bare(l)) >= 0.6)) continue;
-    if (what === "gone") add(there.with(m.line - 1, m.before.replace(was, "")).filter((l, i) => i !== m.line - 1 || l.replace(/[\s\-*+>|\d.)、]/g, "")), [{ was, now: null }]);
-    else add(m.body.split("\n"), [{ was, now }]);
+    if (what === "gone") add(there.with(m.line - 1, m.before.replace(was, "")).filter((l, i) => i !== m.line - 1 || l.replace(/[\s\-*+>|\d.)、]/g, "")), [{ was: shown(was), now: null }]);
+    else add(m.body.split("\n"), [{ was: shown(was), now: shown(now) }]);
   }
   return out;
 }
