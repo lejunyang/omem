@@ -5,7 +5,7 @@ import { privateFilter } from "../../../kernel/identity/visibility/private.ts";
 import { requireOpenClass } from "../../../kernel/modules/context-classes.ts";
 import type { App } from "../../../core/app.ts";
 import { all, one, run, setKv } from "../../../core/db.ts";
-import { accessibleSpaces, findUser, OWNER } from "../../../core/users.ts";
+import { accessibleSpaces, findUser, OWNER, waitingName } from "../../../core/users.ts";
 import { HttpError, json, newId, now, zonedParts, zoneMidnight } from "../../../core/util.ts";
 import { lineAccess, requireItem, requireLine, writableParents } from "../access.ts";
 import { teamLineOverview } from "../members/line-overview.ts";
@@ -58,7 +58,7 @@ export type Line = {
 export type GateLite = { itemId: string; title: string; flowName: string; stage: { id: string; name: string; state: string }; since: string; askId: string | null };
 export type ChatActivity = { chatId: string; name: string; total: number; perDay: number[]; lastAt: string | null };
 
-const lite = (i: Item): ItemLite => ({ id: i.id, title: i.title, kind: i.kind, status: i.status, dueAt: i.dueAt, remindAt: i.remindAt, waitingOn: i.waitingOn, spaceId: i.spaceId, updatedAt: i.updatedAt });
+const lite = (app: App, i: Item): ItemLite => ({ id: i.id, title: i.title, kind: i.kind, status: i.status, dueAt: i.dueAt, remindAt: i.remindAt, waitingOn: waitingName(app, i.waitingOn), spaceId: i.spaceId, updatedAt: i.updatedAt });
 const OPEN = "status not in ('done','cancelled','expired','candidate')";
 
 /** A work item's flow: every stage with its state and dates, and the one it is at (waiting on the owner first, then under way, then next). */
@@ -86,7 +86,7 @@ export function childrenOf(app: App, id: string, viewer: string, depth = 0): Chi
       order by case when status in ('done','cancelled','expired') then 1 else 0 end, created_at, id`, id, ...own.params);
   return rows.map((r) => {
     const kids = childrenOf(app, r.id, viewer, depth + 1);
-    return { id: r.id, title: r.title, kind: r.kind, status: r.status, dueAt: r.due_at, parentId: r.parent_id, waitingOn: r.waiting_on, flow: flowLite(app, r.id), userId: r.u, ...(kids.length ? { children: kids } : {}) };
+    return { id: r.id, title: r.title, kind: r.kind, status: r.status, dueAt: r.due_at, parentId: r.parent_id, waitingOn: waitingName(app, r.waiting_on), flow: flowLite(app, r.id), userId: r.u, ...(kids.length ? { children: kids } : {}) };
   });
 }
 
@@ -141,7 +141,7 @@ export async function workOverview(app: App, userId: string) {
     const l = getItem(app, id);
     if (l.userId !== OWNER) lines.push({ ...lineView(app, l, userId), mine: false, person: { id: l.userId, name: displayName(app, l.userId) }, can: { edit: true, operate: true } });
   }
-  const loose = top.filter((i) => !isLine(i)).map(lite);
+  const loose = top.filter((i) => !isLine(i)).map((i) => lite(app, i));
 
   const allowed = accessibleSpaces(app, userId);
   const { pending, asks, gates, candidates, changes, drafts, roots } = await pendingView(app, userId);
@@ -151,7 +151,7 @@ export async function workOverview(app: App, userId: string) {
   }));
   // Lines that ended lately (items/lifecycle.ts); older ones page through /api/work/ended.
   const ended = endedLines(app, userId, { limit: 20, spaces: allowed });
-  return { lines, loose, pending, waiting: { total: pending.length, asks, gates, candidates: candidates.map(lite), changes: changeViews, drafts }, places, ended: ended.items, endedMore: ended.more };
+  return { lines, loose, pending, waiting: { total: pending.length, asks, gates, candidates: candidates.map((i) => lite(app, i)), changes: changeViews, drafts }, places, ended: ended.items, endedMore: ended.more };
 }
 
 /** Changes of the caller's items by day, filtered by type, origin and line; the days of the range with their counts. */

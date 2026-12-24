@@ -222,7 +222,7 @@ const nothing = computed(() => !rows.value.length && !gates.value.length && !cha
     <SideSheet v-if="opened" :label="`需要你处理：${opened.lead}`" :tag="opened.label" :tone="opened.group === 'approve' ? 'warn' : 'accent'" @close="openId = null">
       <template #head><span class="muted small">{{ relTime(opened.ask.createdAt) }}</span></template>
       <AskCard :ask="opened.ask" compact full @answered="answered" />
-      <template #foot>
+      <template v-if="opened.ask.conversationId || opened.ask.runId || !opened.ask.handler" #foot>
         <router-link v-if="opened.ask.conversationId" :to="`/ask/${opened.ask.conversationId}`" class="btn ghost sm">打开对话</router-link>
         <router-link v-if="opened.ask.runId" :to="`/runs/${opened.ask.runId}`" class="btn ghost sm">看这次运行</router-link>
         <span class="spacer" />

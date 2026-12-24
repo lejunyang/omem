@@ -13,7 +13,7 @@ import Markdown from "../../../ui/Markdown.vue";
 import RunActivity from "../../runs/components/RunActivity.vue";
 import PairNoteLine from "../components/PairNoteLine.vue";
 import PairRewriteChoice from "../components/PairRewriteChoice.vue";
-import { channelLabel } from "../lib/channel-label";
+import { channelLabel } from "../../../lib/channel-label";
 import { isPairMeta, pairRuns, type PairVersion } from "../lib/pairing";
 import VoiceChat from "../components/VoiceChat.vue";
 import { recordSpeech, voiceStatus } from "../lib/voice";

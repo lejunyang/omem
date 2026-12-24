@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed } from "vue";
+import { refWords } from "../../../lib/refs";
 import { openCitation, state, type CitationTarget } from "../../../store";
 
 /**
@@ -30,8 +31,8 @@ const parts = computed<Part[]>(() => {
     } else if (m[3]) {
       const r = /^src:([^#]+)(?:#L(\d+)(?:-L?(\d+))?)?/.exec(m[4]);
       out.push(r ? { text: m[3], target: src(r[1], r[2], r[3]) } : { text: m[0] });
-    } else if (m[5] === "src") out.push({ text: m[0], target: src(m[6], m[7], m[8]) });
-    else out.push({ text: m[0], target: { kind: m[5] === "mem" ? "memory" : "message", id: m[6] } });
+    } else if (m[5] === "src") out.push({ text: refWords(m[0]), target: src(m[6], m[7], m[8]) });
+    else out.push({ text: refWords(m[0]), target: { kind: m[5] === "mem" ? "memory" : "message", id: m[6] } });
   }
   if (last < props.text.length) out.push({ text: props.text.slice(last) });
   return out;
@@ -60,7 +61,6 @@ function open(e: MouseEvent, t: CitationTarget) {
 .ref-source,
 .ref-memory,
 .ref-message {
-  font-family: var(--mono, ui-monospace, monospace);
-  font-size: 0.88em;
+  font-size: 0.92em;
 }
 </style>
