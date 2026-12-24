@@ -517,6 +517,6 @@ registerAskHandler("line-propose", async (app, ask, ctx) => {
 export const lineOf = (app: App, itemId: string) => getItem(app, rootOf(app, itemId));
 
 /** 现状从什么时候起没有变化；不给 `since` 就去掉（又要看了）。 */
-export function noteQuiet(app: App, item: Item, since?: string) {
+export function noteUnchanged(app: App, item: Item, since?: string) {
   if (item.now && item.now.quietSince !== since) run(app.db, "update items set now = ? where id = ?", JSON.stringify({ ...item.now, quietSince: since }), item.id);
 }
