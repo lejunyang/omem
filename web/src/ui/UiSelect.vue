@@ -277,7 +277,7 @@ onBeforeUnmount(() => {
   flex: none;
   transition: transform 0.15s;
 }
-.open .chev {
+.ui-select.open > .chev {
   transform: rotate(180deg);
 }
 </style>

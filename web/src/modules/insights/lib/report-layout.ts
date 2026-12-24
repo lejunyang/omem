@@ -63,7 +63,7 @@ function tableBlocks(s: Section): Block[] {
     const unitOf = (col: string) => rows.map(([, cells]) => cells.get(col)?.unit).find(u => u !== undefined);
     const unit = unitOf(t.cols[0]);
     const bars = t.cols.filter(c => unitOf(c) === unit), extras = t.cols.filter(c => unitOf(c) !== unit);
-    const series = bars.map((col, slot) => ({ name: col, slot, values: rows.map(([, cells]) => cells.get(col)?.value ?? 0), links: bars.length > 1 ? rows.map(([, cells]) => cells.get(col)?.link) : undefined }));
+    const series = bars.map((col, slot) => ({ name: col, slot, values: rows.map(([, cells]) => cells.get(col)?.value ?? null), links: bars.length > 1 ? rows.map(([, cells]) => cells.get(col)?.link) : undefined }));
     // Rows that are weeks or days read as a course: one line per column, each point opening its records.
     if (bars.length > 1 && !extras.length && rows.length >= 3 && rows.every(([label]) => /^\d{4}-\d{2}-\d{2}/.test(label)))
       return { key: `t:${title}`, kind: "trend" as const, wide: true, spec: { title, unit, labels: rows.map(([label]) => label), series: series.map(x => ({ ...x, links: rows.map(([, cells]) => cells.get(x.name)?.link) })) } };

@@ -10,6 +10,7 @@ import type { AgentProfile } from "../../../core/config.ts";
 import { credentialSucceeded } from "../credentials/credentials.ts";
 import { findAcpSession } from "../acp/acp.ts";
 import { runAcp } from "../acp/run-acp.ts";
+import { SessionHandover } from "../acp/compaction.ts";
 import { runCli } from "../backends/cli.ts";
 import { doubaoAppFor, doubaoApps, resumeDoubaoReply, runDoubao } from "../../../adapters/backends/doubao/doubao.ts";
 import { retireRecordedSession, sessionCleanup } from "../session/session-cleanup.ts";
@@ -55,7 +56,7 @@ export async function runBackend(app: App, profile: AgentProfile, req: AgentRequ
         const seen = relayFailure(app, p, started);
         if (seen && (seen as { kind?: string }).kind === "quota") throw seen;
         return r;
-      }, (e) => { throw (e as Error).message === "CANCELLED" ? e : relayFailure(app, p, started) ?? e; });
+      }, (e) => { throw (e as Error).message === "CANCELLED" || e instanceof SessionHandover ? e : relayFailure(app, p, started) ?? e; });
     });
     credentialSucceeded(app, profile);
     return result;

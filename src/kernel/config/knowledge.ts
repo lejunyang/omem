@@ -267,12 +267,16 @@ export const knowledgeFields = {
       maxTokens: z.number().int().min(128).max(1024).default(512),
       /** ONNX Runtime threads per process; 0 splits available cores across the pool, at most 16 per process. */
       threads: z.number().int().min(0).max(256).default(0),
+      /** Local model: how many processes, each with its own copy (about 1.8 GB), score questions side by side. */
+      processes: z.number().int().min(1).max(8).default(2),
+      /** Local model: loaded when the service starts and kept in memory; off, a process gives it back after five idle minutes and the next question loads it again (about 3 s). */
+      keepLoaded: z.boolean().default(true),
       /** Past this the hits keep the fused order (the work stops at the next batch). */
       timeoutMs: z.number().int().min(500).max(120_000).default(10_000),
       passiveThreshold: z.number().min(0).max(1).default(0.5),
       pluginPassiveThreshold: z.number().finite().optional(),
     })
-    .default({ enabled: false, provider: "local", model: "onnx-community/bge-reranker-v2-m3-ONNX", top: 20, maxTokens: 512, threads: 0, timeoutMs: 10_000, passiveThreshold: 0.5 }),
+    .default({ enabled: false, provider: "local", model: "onnx-community/bge-reranker-v2-m3-ONNX", top: 20, maxTokens: 512, threads: 0, processes: 2, keepLoaded: true, timeoutMs: 10_000, passiveThreshold: 0.5 }),
   documents: z
     .object({
       parserOrder: z.array(z.string()).optional(),

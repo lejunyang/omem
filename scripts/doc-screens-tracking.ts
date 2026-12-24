@@ -69,11 +69,11 @@ async function seedPosts(app: App, itemOf: (key: string) => string) {
   const about = (key: string, userId: string, text: string) => [{ itemId: itemOf(key), userId: `team-${userId}`, text, key: `demo:${key}`, title: "" }];
   done(1, { ...plan, kind: "change", why: "有需要大家知道的变化", text: "[《商品评价加图片》](https://demo.example.test/stories/S-1008)：已上线" }, {});
   done(2, { ...needs, kind: "nudge", why: "需求上有提醒", items: about("S-1002", "wang", ""), text: "《退款详情页改版》有提醒「快到期还没提测」。现在怎么样了，还差什么？直接回复这条消息就行。" }, { outcome: { reply: { by: "team-wang", at: date(-1) } } });
-  done(3, { ...plan, kind: "status", why: "到了设定的时间", text: "**「项目 A」的需求现在到哪了**\n共 11 件：设计中 3 件 · 开发中 6 件 · 测试 3 件" }, { edited: true });
+  done(3, { ...plan, kind: "status", why: "到了设定的时间", text: "**「项目 A」的需求现在到哪了**\n共 11 件：设计中 3 件 · 开发中 5 件 · 测试 2 件 · 灰度 1 件" }, { edited: true });
   done(4, { ...needs, kind: "nudge", why: "有人在等他", items: about("S-1001", "lin", ""), text: "《订单列表支持批量导出》在等你：导出字段要确认。今天能给吗？直接回复这条消息就行。" }, { state: "lapsed", reason: "当天没处理", decidedBy: null, sentAt: null });
   setKv(app.db, `tracking_nudge_stuck:${SPACE}`, JSON.stringify([{ itemId: itemOf("S-1004"), who: "运营", why: "还没对应到成员" }, { itemId: itemOf("S-1009"), who: "小王", why: "没有需求群" }]));
   addPost(app, { ...plan, kind: "status", why: "到了设定的时间", text: [
-    "**「项目 A」的需求现在到哪了**\n共 11 件：设计中 3 件 · 开发中 6 件 · 测试 3 件\n有提醒的 5 件，读不到的 1 件\n和 12 月 21 日那次比，动了 3 件，结束 1 件：[《商品评价加图片》](https://demo.example.test/stories/S-1008)",
+    "**「项目 A」的需求现在到哪了**\n共 11 件：设计中 3 件 · 开发中 5 件 · 测试 2 件 · 灰度 1 件\n有提醒的 5 件，读不到的 1 件\n和 12 月 21 日那次比，动了 3 件，结束 1 件：[《商品评价加图片》](https://demo.example.test/stories/S-1008)",
     "- 优惠券叠加规则停得最久，明天就到期（[《优惠券叠加规则调整》](https://demo.example.test/stories/S-1004)）",
     "**[《订单列表支持批量导出》](https://demo.example.test/stories/S-1001)**\n现在在前端开发（停了 2 个工作日）、后端开发（停了 3 个工作日），负责人小林\n截止 12 月 29 日，计划 12 月 31 日上线",
     "- [《优惠券叠加规则调整》](https://demo.example.test/stories/S-1004) · 后端开发（停了 7 个工作日） · 小王 · 截止 12 月 24 日 · ⚠ 停太久、快到期还没提测\n- [《发票抬头可以保存多个》](https://demo.example.test/stories/S-1003) · 前端开发、测试 · 小陈 · 截止 12 月 27 日",

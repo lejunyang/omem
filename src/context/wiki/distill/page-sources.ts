@@ -77,7 +77,7 @@ function writtenPages(app: App, at: number) {
     let page = byRef.get(`page:${p.id}`);
     if (!page) {
       const to = new Date(Date.parse(p.at) + PERIOD).toISOString();
-      // search_log 的明细保留 30 天，search_seen 保留 results 里的首次命中。
+      // search_log 的明细保留 90 天，search_seen 保留 results 里的首次命中。
       page = { from: p.at, to, found: !!p.first_at && p.first_at >= p.at && p.first_at < to, opened: false };
       byRef.set(`page:${p.id}`, page);
       const key = sourceKey({ kind: p.producer, origin: p.origin });

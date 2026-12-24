@@ -1,4 +1,5 @@
 import { deliverAnswer } from "../messages/answer.ts";
+import { maskPhones, pastAudit } from "../messages/audit.ts";
 import { updateThread, type Thread } from "../../../../kernel/agent/session/threads.ts";
 import { homeOf, noteAnchor, replyAnchor } from "../../../../kernel/agent/host/home.ts";
 import { registerThreadSender } from "../../../../kernel/agent/session/inbox.ts";
@@ -66,8 +67,15 @@ export function registerBotReplies(app: App, ref: BotRef, client: any, channel: 
     if (!chatId) return;
     const runId = typeof meta.runId === "string" ? meta.runId : null;
     const text = uiReplyText(app, raw, meta);
+    const at = { runId, conversationId: thread.id };
     try {
-      await postToThread(thread, chatId, keyTopic, text, meta, omemId, runId);
+      // Words said on the way are replaced by the answer: a refused one is only skipped.
+      if (meta.interim === true) await postToThread(thread, chatId, keyTopic, text, meta, omemId, runId);
+      else {
+        const folded = typeof meta.details === "string" ? meta.details : "";
+        await pastAudit(app, { ...at, folded }, text, (body, stage) => postToThread(thread, chatId, keyTopic, body,
+          stage && folded ? { ...meta, details: stage === "masked" ? maskPhones(folded) : "" } : meta, omemId, runId));
+      }
     } catch (e) {
       // The topic or chat is gone for the bot (deleted, bot removed): the private chat of the person the
       // conversation belongs to (the owner's chat with the bot, a member's own), saying what it follows up.
@@ -79,7 +87,7 @@ export function registerBotReplies(app: App, ref: BotRef, client: any, channel: 
       const line = homeOf(app, runId);
       const lead = `（${line ? `「${truncateTitle(line.title)}」的后续` : "后续消息"}：原来的${keyTopic || thread.settings.lastTopicId ? "话题" : "群"}发不进去了，改发在这里）\n\n`;
       const markdown = await resolveCitations(app, text, { ...citationScope(meta, runId), chatId: "chatId" in to ? to.chatId : undefined });
-      const posted = await sendLark({ ...to, bot: "main", purpose: "answer", runId, conversationId: thread.id }, { markdown: lead + markdown });
+      const posted = await pastAudit(app, at, markdown, body => sendLark({ ...to, bot: "main", purpose: "answer", runId, conversationId: thread.id }, { markdown: lead + body }));
       run(app.db, "update messages set meta = json_set(meta, '$.larkMessageId', ?, '$.fallback', 'owner-chat') where id = ?", posted.messageId, omemId);
     }
   }));

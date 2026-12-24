@@ -359,6 +359,12 @@ kbd {
   border-color: var(--accent);
   box-shadow: 0 0 0 3px var(--accent-soft);
 }
+/* Not editable now: as faded as a disabled select (UiSelect.vue). */
+.input:disabled,
+.textarea:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
 input[type="number"].input {
   -moz-appearance: textfield;
   appearance: textfield;

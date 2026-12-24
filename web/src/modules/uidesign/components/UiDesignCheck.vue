@@ -572,9 +572,10 @@ const spaceName = (id: string) => state.spaces.find((s) => s.id === id)?.name ??
   padding: 0;
   display: grid;
 }
+/* The kept pairs and the form below share their columns: the last one is as wide as the wider button (加一对). */
 .ud-kept-list li {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr) auto;
+  grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr) 68px;
   gap: 6px 10px;
   align-items: center;
   padding: 8px 0;
@@ -598,8 +599,8 @@ const spaceName = (id: string) => state.spaces.find((s) => s.id === id)?.name ??
 }
 .ud-add {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr) auto;
-  gap: 8px;
+  grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr) 68px;
+  gap: 8px 10px;
   align-items: end;
 }
 .ud-add .ud-arrow {
