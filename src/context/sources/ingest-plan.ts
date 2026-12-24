@@ -1,6 +1,7 @@
 import type { App } from "../../core/app.ts";
 import { iterate, one } from "../../core/db.ts";
 import { HttpError } from "../../core/util.ts";
+import { sceneThreshold } from "../../kernel/asks/decision-log.ts";
 import type { DecisionPlan } from "../../kernel/asks/decision-plan.ts";
 import { chatOfUri } from "../../kernel/channels/chat-uri.ts";
 import { sourceVisible } from "../../kernel/identity/visibility.ts";
@@ -47,3 +48,27 @@ export function resolvePlanChat(app: App, chat: string, userId: string, spaces: 
   }
   throw new HttpError(403, "找不到可读的会话材料");
 }
+
+export const INGEST_KINDS = { chat: "只是闲聊或已知的", unsure: "说不准是哪一类", fact: "新的事实", decision: "决定或进展", todo: "要办的事", correction: "更正旧结论" };
+
+/** 四道题说有值得看的之后再问一次：主要说什么，是不是在说某件没结的事项。候选事项由宿主按这批内容列出。 */
+export const ingestKindPlan = {
+  task: "ingest-kind",
+  label: "要细读的这批主要说什么",
+  about: "上一步说这批有值得看的，再判一次主要说什么、是不是在说你某件没结的事项。只是闲聊或已知的不细读，其余把判断交给细读的模型先核对。判不出来就照常细读。",
+  outcomes: INGEST_KINDS,
+  proposer: "ingest",
+  chatIds: ingestChatIds,
+  resolveChat: resolvePlanChat,
+  plan(app: App): DecisionPlan {
+    return {
+      task: this.task, scene: { name: "ingest-kind", questionId: this.task },
+      questions: [
+        { id: this.task, type: "choice", instructions: "新行主要在说什么？背景里最近的整理结果已经有的不算新。几类都有时，选对本人最要紧的一类。", options: INGEST_KINDS },
+        { id: "item", type: "choice", aside: true, instructions: "新行主要在说下面哪一件没结的事项？说的是同一件事才选，只是主题相近选 none。", options: { none: "都不是" } },
+      ],
+      context: { chat: 500, people: 800, items: 1000, findings: 800 },
+      combine: { mode: "choice", threshold: sceneThreshold(app, "ingest-kind"), order: Object.keys(INGEST_KINDS) },
+    };
+  },
+};

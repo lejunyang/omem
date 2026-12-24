@@ -2,13 +2,16 @@
 import { computed } from "vue";
 import { toast } from "../../../store";
 import { useSettings } from "../lib/ctx";
+import type { AiPick } from "../../agent/lib/ai-policy";
+import ReadingTierAi from "./ReadingTierAi.vue";
 import SetCard from "./SetCard.vue";
 import SetRow from "./SetRow.vue";
 
 /**
  * 设置 → 定时任务 → 读的档位 (config `ingest.tiers`, src/kernel/config/knowledge.ts): how long a chat
  * of each tier waits before it is read, at most how long, and how many readings a day; when an
- * ordinary chat that keeps reading empty drops to 汇总; how many skipped batches are read anyway.
+ * ordinary chat that keeps reading empty drops to 汇总; how many skipped batches are read anyway;
+ * which AI reads each tier.
  * Every save sends the whole `ingest` object (a partial PUT replaces it).
  */
 const { config, saveConfig } = useSettings();
@@ -48,6 +51,10 @@ async function saveTier(tier: Tier, field: Field, e: Event, max: number) {
     if (row.maxWaitMinutes < row.quietMinutes) toast("最多等的时间比安静的时间短：到了最多等的时间就读，不等安静", "info");
   }
   await save({ tiers: { ...tiers.value, [tier]: { ...tiers.value[tier], [field]: n } } });
+}
+async function saveAi(tier: Tier, ai: string | AiPick | undefined) {
+  const { ai: _, ...rest } = tiers.value[tier];
+  await save({ tiers: { ...tiers.value, [tier]: ai ? { ...rest, ai } : rest } });
 }
 async function saveDemote(e: Event) {
   const n = whole(e, 0, 100, tiers.value.demoteAfterEmpty);
@@ -89,10 +96,11 @@ async function saveAudit(e: Event) {
         </div>
       </div>
     </div>
+    <ReadingTierAi v-for="t in TIERS" :key="`ai-${t.id}`" :tier="`${t.label}档`" :ai="tiers[t.id].ai" @save="(ai) => saveAi(t.id, ai)" />
     <SetRow label="连续几次读空后降到汇总" hint="常规档的会话连着几次读完都没有要留的，就先按汇总读；有人 @ 你或转到跟档时恢复。0 是不降">
       <input class="input set-num" type="number" inputmode="numeric" min="0" max="100" step="1" aria-label="连续几次读空后降到汇总" :value="tiers.demoteAfterEmpty" @change="saveDemote" />
     </SetRow>
-    <SetRow label="跳过的批次抽查比例（%）" hint="预判说不用读的批次，按这个比例照样读一遍，看预判有没有漏；0 是不抽查">
+    <SetRow label="跳过的批次抽查比例（%）" hint="预判说不用读、或只是闲聊的批次，按这个比例照样读一遍，看预判有没有漏；0 是不抽查">
       <input class="input set-num" type="number" inputmode="decimal" min="0" max="100" step="0.1" aria-label="跳过的批次抽查比例（百分比）" :value="auditPercent" @change="saveAudit" />
     </SetRow>
   </SetCard>

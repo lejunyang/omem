@@ -7,7 +7,8 @@ import { capMaterial, decideScene, DECISION_SCENES, recordDecision, sceneThresho
 type PlanQuestion = { id: string; weight?: number } & (
   /** `pick`：答是（把握达到门槛）就按哪个结论处理。主问题方案填它的选项，几道题合起来算的方案只能填 no（答是就不做）。 */
   | (Extract<DecisionQuestion, { type: "yesno" }> & { pick?: string })
-  | (Extract<DecisionQuestion, { type: "choice" }> & { positive?: string })
+  /** `aside`：答案只交给调用方当提示，不影响结论。选项由调用方按这一批补上。 */
+  | (Extract<DecisionQuestion, { type: "choice" }> & { positive?: string; aside?: true })
 );
 export type DecisionPlan = {
   task: string;
@@ -100,7 +101,7 @@ export async function decideScenePlan(app: App, plan: DecisionPlan, material: Re
   return (await evaluateDecisionPlan(app, plan, material, opts)).decision;
 }
 
-/** 一次发出所有题。每次判断留一组记录，没答上的题也保留问法和材料。 */
+/** 一次发出所有题。每次判断留一组记录，没答上的题也保留问法和材料。没有场景的方案不抛错，`failure` 是模型都没答上的原因。 */
 export async function evaluateDecisionPlan(app: App, plan: DecisionPlan, material: Record<string, unknown>,
   { ref, signal, context, sources, modelTask = plan.task, timeoutMs, alsoAsk }: PlanOptions & Pick<DecisionOptions, "alsoAsk">) {
   const { task } = plan, scene = plan.scene?.name;
@@ -121,7 +122,7 @@ export async function evaluateDecisionPlan(app: App, plan: DecisionPlan, materia
       if (answer) answers = { [first]: answer };
     } else answers = await decideMany(app, input, questions, opts);
   } catch (e) {
-    if (scene) failure = e;
+    failure = e;
   }
   const result = answers && !signal?.aborted ? planResult(plan, answers) : null;
   const group = newId("dg"), at = now(), snapshot = scene ? capMaterial(input) : JSON.stringify(input);
@@ -147,6 +148,6 @@ export async function evaluateDecisionPlan(app: App, plan: DecisionPlan, materia
     }
   });
   signal?.throwIfAborted();
-  if (failure) throw failure;
-  return { group, task, answers, match: result?.match ?? null, decision };
+  if (scene && failure) throw failure;
+  return { group, task, answers, match: result?.match ?? null, decision, failure };
 }

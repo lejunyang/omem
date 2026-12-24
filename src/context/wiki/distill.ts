@@ -53,7 +53,7 @@ const groupOf = (kind: NominationKind) => (kind === "case" || kind === "knowledg
  * What was there before nominating existed is a one-time job of its own size (hundreds of recorded
  * lookups and judged tasks, days of writing runs, work files leaving search): it starts when the owner
  * says so, part by part, having seen what it comes to (`backlogEstimate`). Until then only what is new
- * since this first ran is nominated. `lookups`: recorded data lookups and definition findings; `tasks`:
+ * since this first ran is nominated. `lookups`: recorded data lookups; `tasks`:
  * tasks the sweep judged earlier (the backfill); `files`: filing the work files already there.
  */
 export const BACKLOG_PARTS = ["lookups", "tasks", "files"] as const;
@@ -86,8 +86,7 @@ export async function backlogEstimate(app: App) {
   const n = (sql: string, ...args: (string | number)[]) => one<{ n: number }>(app.db, sql, ...args)?.n ?? 0;
   // Before the owner starts it: what would become leads; after: the leads still waiting for the check.
   const lookups = backlogStarted(app, "lookups") ? n("select count(*) n from distill_leads where outcome is null and kind in ('query','finding')")
-    : n("select count(*) n from data_queries q where q.at < ? and not exists(select 1 from distill_nominations d where d.query_id = q.id)", since)
-      + n("select count(*) n from source_findings f where f.kind = 'definition' and f.created_at < ? and not exists(select 1 from distill_nominations d where d.finding_id = f.id)", since);
+    : n("select count(*) n from data_queries q where q.at < ? and not exists(select 1 from distill_nominations d where d.query_id = q.id)", since);
   const tasks = n("select count(*) n from reply_tasks where nominated_at is null and rounds > 0");
   const { fileWorkRecords } = await import("../sources/work.ts");
   return {
@@ -127,9 +126,10 @@ function lookupSpace(app: App, q: { space_id: string | null; run_id: string }) {
 
 /**
  * Leads nobody with the context has looked into, queued for the checks rather than nominated as they
- * are: definitions 整理 found in documents (always), data lookups the sweep recorded before nominations
- * carried a draft (the sweep nominates what it found itself since), and, once, every work file there was
- * then (what is written after is written by a run that knows what it is). The first time, waiting
+ * are: data lookups the sweep recorded before nominations carried a draft (the sweep nominates what it
+ * found itself since), and, once, every work file there was then (what is written after is written by a
+ * run that knows what it is). Definitions 整理 reads are nominated by it on the spot; those it left as
+ * findings before are looked into while their leads last. The first time, waiting
  * nominations the host had made of lookups one each go back to leads.
  */
 export function queueLeads(app: App, misses = false) {
@@ -151,11 +151,6 @@ export function queueLeads(app: App, misses = false) {
        and not exists(select 1 from distill_leads l where l.kind = 'query' and l.ref_id = q.id)`, from, cutover)) {
     const space = lookupSpace(app, q);
     if (space) n += add("query", q.id, space, json<string[]>(q.sources, [])[0] ?? q.question);
-  }
-  for (const f of all<{ id: string; space_id: string; topic: string | null }>(app.db,
-    `select f.id, s.space_id, f.topic from source_findings f join sources s on s.id = f.source_id where f.kind = 'definition' and f.superseded_at is null and f.retracted = 0 and f.created_at >= ?
-       and not exists(select 1 from distill_nominations d where d.finding_id = f.id) and not exists(select 1 from distill_leads l where l.kind = 'finding' and l.ref_id = f.id)`, from)) {
-    n += add("finding", f.id, f.space_id, f.topic ?? "");
   }
   if (!kv(app, FILES_KEY)) {
     tx(app.db, () => {

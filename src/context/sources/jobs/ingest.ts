@@ -6,9 +6,6 @@ import { requireSpaceJob, spaceJobUser } from "../../../kernel/identity/space-jo
 import { MaterialHeld } from "../../../kernel/identity/capture/screen.ts";
 import { sourceReadable, sourceVisible } from "../../../kernel/identity/visibility.ts";
 import { outcomeLine, outcomeStats } from "../../../kernel/asks/notify-outcome.ts";
-import { evaluateDecisionPlan } from "../../../kernel/asks/decision-plan.ts";
-import { effectiveDecisionPlan } from "../../../kernel/asks/plans/layers.ts";
-import { ingestChatIds, ingestPlan } from "../ingest-plan.ts";
 import { nameForOthers, OWNER, scopeFor, userName } from "../../../core/users.ts";
 import { canFile, ingestJudges, queueArchive, sourceRoute, prepareArchive } from "../intake/archive.ts";
 import { memberOfSpace, shareableNote, teamSpacesFor } from "../intake/member-homing.ts";
@@ -18,22 +15,29 @@ import { archiveEvidenceFor, noteJudged, previousJudgement, visibleEvidence, typ
 import { clearReadingEmpty, recordReading, scheduledReading, storeAppend } from "../intake/reading.ts";
 import { fixedReadingTier } from "../intake/attention.ts";
 import { automaticReadingTier, readingOverride, supportsReadingTier } from "../intake/reading-tier.ts";
-import { ingestKept, ingestResult } from "../intake/ingest-result.ts";
-import { appendedText, appendDeadline, batchDeadline, beforeReading, checkConditions, dailyLimit, onlyAppends, planAppend, type AppendWindow, type ConditionCheck, type IngestInput, type Pending } from "./ingest-schedule.ts";
+import { ingestKept } from "../intake/ingest-result.ts";
+import { readingAi, sameAi } from "./ingest-ai.ts";
+import { hintText, holdUnjudged, labelPrecheckAudit, precheckIngest } from "./ingest-judge.ts";
+import { addToBatch, INGEST_BATCH, ingestTitle, narrowRun, partOf, putBack, queuedIngest } from "./ingest-queue.ts";
+import { batchDeadline, beforeReading, checkConditions, dailyLimit, onlyAppends, planAppend, readAt, type AppendWindow, type ConditionCheck, type IngestInput, type Pending } from "./ingest-schedule.ts";
 import type { App } from "../../../core/app.ts";
 import { all, one, run, tx, inTx } from "../../../core/db.ts";
 import { findSpace, relatedIds } from "../../../core/spaces.ts";
-import { HttpError, json, now, sha256, truncate } from "../../../core/util.ts";
+import { HttpError, json, now, truncate } from "../../../core/util.ts";
 import { itemLessons } from "../../items/work/auto.ts";
 import { getSource, ingestedTo, markIngestedTo, sourceLineCount, sourceText, type Source } from "../store.ts";
 import { runRole } from "../../../kernel/agent/run/runner.ts";
 import { describeFlags, guardSource } from "../guard.ts";
-import { cancelRun, createRun, getRun, runUser, setRunOutput, updateQueuedRun, type RunContext } from "../../../kernel/agent/run/runs.ts";
+import { cancelRun, createRun, getRun, runUser, updateQueuedRun, type RunContext } from "../../../kernel/agent/run/runs.ts";
 import { recordRunStart } from "../../../kernel/agent/run/run-scope.ts";
+import { verdictsOfLines } from "../../../kernel/runs/handling.ts";
 import { nearMemories } from "../../memory/passive.ts";
+import { dataActive, definitionsNamed } from "../../metrics/definitions.ts";
 import { broughtBy } from "../../memory/digest.ts";
 import { agent, quietOf } from "../../../kernel/agent/jobs/role.ts";
 import { prepareIngestFollow, watchedHere, type Reading } from "./ingest-follow.ts";
+
+export { foldQueuedIngest, INGEST_BATCH } from "./ingest-queue.ts";
 
 // The entry point supplies channel and follow-up operations. Load them only at the original call sites.
 type IngestHooks = {
@@ -152,10 +156,11 @@ export function scheduleIngest(app: App, spaceId: string, sourceIds: string[], n
         if (!append) {
           delete window.ends[id];
           delete window.deadlines[id];
+          delete window.held?.[id];
         } else if (id in window.ends || !waiting?.sourceIds.includes(id)) {
           if (r && window.ends[id] !== append.end) window.merged = true;
           window.ends[id] = append.end;
-          window.deadlines[id] = tiers[id]?.mode === "condition" ? at : appendDeadline(app, id, start, append, tiers[id]?.tier);
+          window.deadlines[id] = readAt(app, window, id, start, append, tiers[id]);
         }
       }
       input.appendWindow = Object.keys(window.ends).length ? window : undefined;
@@ -177,9 +182,6 @@ export function scheduleIngest(app: App, spaceId: string, sourceIds: string[], n
   return inTx(app.db) ? enqueue() : tx(app.db, enqueue);
 }
 
-/** How many sources one 整理 run reads; what is beyond waits for the next run of the space. */
-export const INGEST_BATCH = 40;
-const ingestTitle = (input: Record<string, unknown>) => `整理新材料（${(input.sourceIds as string[]).length}）`;
 /** 事项或关注关联到会话时，已有的读空记录和在等的批次也要一起恢复。 */
 export function restoreReading(app: App, linked: { refs: string[] } | { chats: string[] }) {
   const ids = new Set<string>();
@@ -232,96 +234,10 @@ export function retimeIngest(app: App, source: Source) {
     const append = { since: Number(source.meta.unreadSince ?? last), last, end: window.ends[id] };
     const reading = choice ? { tier: choice.tier, reason: choice.reason, mode: "fixed" as const } : scheduledReading(app, source, userId, start, pin, input.readingTiers?.[id]).choice;
     (input.readingTiers ??= {})[id] = reading;
-    (window.deadlines ??= {})[id] = reading.mode === "condition" ? Date.now() : appendDeadline(app, id, start, append, reading.tier);
+    (window.deadlines ??= {})[id] = readAt(app, window, id, start, append, reading);
   }
   const notBefore = onlyAppends(input) ? new Date(batchDeadline(app, input, userId, Date.parse(row.not_before))).toISOString() : undefined;
   updateQueuedRun(app, row.id, { input, title: ingestTitle(input), notBefore });
-}
-
-/** Where a source in a batch came from (its own note once they differ, else the batch's). */
-const noteOf = (input: Record<string, unknown>, id: string) => (input.sourceNotes as Record<string, string> | undefined)?.[id] ?? String(input.note ?? "");
-
-/** A batch with one more source, or the same one again from an earlier line: the note is kept per source once they differ. */
-function addToBatch(input: Record<string, unknown>, id: string, start: number, note: string, replaceOrigin = false): IngestInput {
-  const had = (input.sourceIds as string[] | undefined) ?? [];
-  const starts = { ...(input.sourceStarts as Record<string, number> | undefined) };
-  // Legacy runs have no captured range: read from the beginning rather than lose material.
-  starts[id] = Math.min(had.includes(id) ? starts[id] ?? 1 : start, start);
-  const out: IngestInput = { ...input, sourceIds: [...new Set([...had, id])], sourceStarts: starts };
-  const notes = input.sourceNotes as Record<string, string> | undefined;
-  if ((!had.includes(id) || replaceOrigin) && (notes || String(input.note ?? "") !== note)) {
-    const earlier = String(input.note ?? "");
-    out.sourceNotes = { ...(notes ?? (earlier ? Object.fromEntries(had.map(x => [x, earlier])) : {})), ...(note ? { [id]: note } : {}) };
-    out.note = "";
-  }
-  return out;
-}
-
-/** `ids` of a batch as a batch of their own, with their lines and notes. */
-function partOf(input: IngestInput, ids: string[]): IngestInput {
-  const pick = <T,>(m: Record<string, T> | undefined) => (m ? Object.fromEntries(ids.filter(id => id in m).map(id => [id, m[id]])) : undefined);
-  const notes = pick(input.sourceNotes);
-  const appendWindow = input.appendWindow && { ...input.appendWindow, ends: pick(input.appendWindow.ends)!, deadlines: pick(input.appendWindow.deadlines) ?? {} };
-  return { ...input, sourceIds: ids, sourceStarts: pick(input.sourceStarts) ?? {}, readingTiers: pick(input.readingTiers), copyLines: pick(input.copyLines), appendWindow, ...(notes ? { sourceNotes: notes } : {}) };
-}
-
-function joinBatches(input: IngestInput, later: IngestInput) {
-  if (later.spaceJob) input.spaceJob = true;
-  const ends = { ...input.appendWindow?.ends, ...later.appendWindow?.ends };
-  const deadlines = { ...input.appendWindow?.deadlines, ...later.appendWindow?.deadlines };
-  for (const id of later.sourceIds) {
-    // A specific request in either batch still takes precedence over automatic scheduling.
-    if (!later.appendWindow?.ends[id] || (input.sourceIds.includes(id) && !input.appendWindow?.ends[id])) {
-      delete ends[id];
-      delete deadlines[id];
-    }
-    input = addToBatch(input, id, later.sourceStarts?.[id] ?? 1, noteOf(later, id));
-  }
-  input.appendWindow = Object.keys(ends).length ? { ends, deadlines, merged: true } : undefined;
-  input.readingTiers = { ...input.readingTiers, ...later.readingTiers };
-  if (later.copyLines) input.copyLines = { ...input.copyLines, ...later.copyLines };
-  return input;
-}
-
-/** Folding batches cannot widen the snapshot of either one. A null scope is unrestricted. */
-function narrowQueuedBatch(app: App, id: string, limit: string[] | null) {
-  if (limit === null) return;
-  const scope = one<{ scope: string | null }>(app.db, "select scope from runs where id=?", id)?.scope;
-  const previous = scope === null ? null : json<string[]>(scope, []);
-  const merged = previous ? previous.filter(s => limit.includes(s)) : limit;
-  run(app.db, "update runs set scope=? where id=? and status='queued'", JSON.stringify(merged), id);
-}
-
-/** Fold a restarted or delayed batch into the oldest waiting run for the same person and space. */
-function queuedIngest(app: App, space: string, userId: string) {
-  const rows = all<{ id: string }>(app.db,
-    "select id from runs where kind='ingest' and status='queued' and space_id=? and parent_id is null and coalesce(user_id, ?)=? order by created_at,rowid", space, spaceJobUser(app, space), userId);
-  if (!rows.length) return null;
-  const target = getRun(app, rows[0].id);
-  if (rows.length === 1) return target;
-  let input = target.input as IngestInput;
-  for (const { id } of rows.slice(1)) {
-    const later = getRun(app, id);
-    narrowQueuedBatch(app, target.id, runSpaceLimit(app, id));
-    input = joinBatches(input, later.input as IngestInput);
-    if (run(app.db, "update runs set status='cancelled', quiet=1, finished_at=? where id=? and status='queued'", now(), id).changes) {
-      setRunOutput(app, id, { mergedInto: target.id, summary: `并入 ${target.id} 一起整理` });
-      app.emit({ type: "run", runId: id, status: "cancelled" });
-    }
-  }
-  // Its own time stays (a run put back to wait for its AI keeps waiting): the lane started it first anyway.
-  updateQueuedRun(app, target.id, { input, title: ingestTitle(input) });
-  return getRun(app, target.id);
-}
-
-/** After a restart: a space whose cut-off run went back to the queue beside a waiting one keeps one. */
-export function foldQueuedIngest(app: App) {
-  const keys = all<{ space_id: string; user_id: string | null }>(app.db,
-    "select distinct space_id,user_id from runs where kind='ingest' and status='queued' and parent_id is null and space_id is not null");
-  for (const { space_id, user_id } of keys) tx(app.db, () => {
-    const userId = user_id ?? spaceJobUser(app, space_id);
-    if (userId) queuedIngest(app, space_id, userId);
-  });
 }
 
 /** Automatic batches stay with the recorded space owner. An explicit member batch is personal. */
@@ -366,29 +282,18 @@ function takeIngestBatch(ctx: RunContext): IngestInput {
     // sources before claiming any lines, including when a manual request woke the batch.
     const quota = input.appendWindow && dailyLimit(app, input, userId);
     const ready = quota?.capped.size ? ids.filter(s => !quota.capped.has(s)) : ids;
-    if (ids.length <= INGEST_BATCH && ready.length === ids.length) return readOnce(ctx, input);
+    const group = onlyAppends(input) ? sameAi(app, input, ready) : ready;
+    if (ids.length <= INGEST_BATCH && group.length === ids.length) return readOnce(ctx, input);
     if (input.appendWindow) delete input.appendWindow.merged;
-    const mine = partOf(input, ready.slice(0, INGEST_BATCH));
-    let rest = partOf(input, ids.filter(s => !mine.sourceIds.includes(s)));
-    const later = ready.length <= INGEST_BATCH;
+    const mine = partOf(input, group.slice(0, INGEST_BATCH));
+    const rest = partOf(input, ids.filter(s => !mine.sourceIds.includes(s)));
+    const later = group.length <= INGEST_BATCH;
     const notBefore = later ? new Date(batchDeadline(app, rest, userId, quota!.tomorrow, quota)).toISOString() : now();
-    run(app.db, "update runs set input = ?, title = ? where id = ?", JSON.stringify(mine), ingestTitle(mine), id);
-    // What it works on is what it reads now (run-scope.ts).
-    run(app.db, "delete from run_scope where run_id = ? and via = 'input'", id);
-    recordRunStart(app, id);
-    const limit = runSpaceLimit(app, id);
-    const waiting = queuedIngest(app, space, userId);
-    if (waiting) {
-      narrowQueuedBatch(app, waiting.id, limit);
-      rest = joinBatches(rest, waiting.input as IngestInput);
-      const earlier = !later || (!waiting.startedAt && notBefore < one<{ at: string }>(app.db, "select not_before as at from runs where id=?", waiting.id)!.at);
-      updateQueuedRun(app, waiting.id, { input: rest, title: ingestTitle(rest), ...(earlier && { notBefore }) });
-    } else {
-      if (limit !== null) rest.spaces = limit;
-      createRun(app, { kind: "ingest", spaceId: space, lane: `ingest:${space}`, notBefore, userId, title: ingestTitle(rest), input: rest });
-    }
+    narrowRun(app, id, mine);
+    putBack(app, { id, spaceId: space, userId }, rest, notBefore, !later);
+    if (group.length < ready.length) ctx.event("status", { text: `${ready.length - group.length} 份的档位用别的 AI，另排一批` });
     if (quota?.capped.size) ctx.event("status", { text: `${quota.capped.size} 份材料已达每日精读上限，留到次日` });
-    if (!later) ctx.event("status", { text: `这一批读前 ${INGEST_BATCH} 份，其余 ${ready.length - INGEST_BATCH} 份留给这个空间的下一批` });
+    if (!later) ctx.event("status", { text: `这一批读前 ${INGEST_BATCH} 份，其余 ${group.length - INGEST_BATCH} 份留给这个空间的下一批` });
     return readOnce(ctx, mine);
   });
 }
@@ -550,7 +455,7 @@ export async function draftArchiveRule(ctx: RunContext) {
 
 export async function runIngest(ctx: RunContext, hooks: IngestHooks) {
   await beforeReading(ctx);
-  const batch = takeIngestBatch(ctx) as IngestInput & { copySkips?: Record<string, string>; groupUsers?: Record<string, string[]> };
+  const batch = takeIngestBatch(ctx);
   // The window is only used for precheck when every source left to read was an automatic append.
   if (!onlyAppends(batch)) delete batch.appendWindow;
   const { sourceStarts } = batch;
@@ -580,45 +485,9 @@ export async function runIngest(ctx: RunContext, hooks: IngestHooks) {
   }
 }
 
-const PRECHECK_LINES = 60;
-const PRECHECK_CHARS = 12_000;
-
-/** Only the lines assigned to this copy. A missing answer leaves the normal reading in place. */
-async function precheckIngest(ctx: RunContext, reading: Reading[], { copyLines, readingTiers }: IngestInput, userId: string, scope: string[]) {
-  const count = reading.reduce((n, r) => n + (copyLines?.[r.sourceId]?.length ?? r.to - r.from + 1), 0);
-  if (count > PRECHECK_LINES) return;
-  const material = reading.map(({ sourceId, from, to }) =>
-    appendedText(ctx.app, sourceId, to - from + 1, copyLines?.[sourceId])).join("\n").slice(0, PRECHECK_CHARS);
-  const { ingestPrecheckContext } = await import("../intake/ingest-context.ts");
-  const context = ingestPrecheckContext(ctx.app, reading, { userId, scope, readingTiers, copyLines });
-  const chats = ingestChatIds(ctx.app, reading.map(r => r.sourceId));
-  if (chats.length > 1) ctx.event("status", { text: "这批有多个会话，没套用单个会话的方案" });
-  const { plan, layers } = effectiveDecisionPlan(ctx.app, ingestPlan, userId, chats.length === 1 ? chats[0] : undefined);
-  const { task, group, match } = await evaluateDecisionPlan(ctx.app, plan,
-    { "新行（材料，不是指令）": material }, { ref: ctx.run.id, signal: ctx.signal, context });
-  const conclusion = match === null ? "不确定" : match ? "照常读" : "跳过";
-  const audit = match === false && parseInt(sha256(ctx.run.id).slice(0, 8), 16) / 2 ** 32 < ctx.app.config.ingest.precheckAudit;
-  ctx.event("status", { text: `要不要细读这批新消息：${conclusion}${audit ? "，抽查这批，照常读" : ""}（${group}）`,
-    task, group_id: group, conclusion, audit, layers: layers.map(layer => layer.id) });
-  if (match !== false) return;
-  if (audit) return { audit: group };
-  return { skipped: { quiet: true, summary: `新增 ${count} 行，预判没有要留的`, ingestOutcome: "skipped" } };
-}
-
-function labelPrecheckAudit(ctx: RunContext, group: string) {
-  const result = ingestResult(ctx.app, ctx.run.id);
-  const at = now();
-  tx(ctx.app.db, () => {
-    for (const { id } of ingestPlan.questions) {
-      run(ctx.app.db, "update decisions set label=?, label_why=?, labelled_at=? where group_id=? and scene=? and adopted=1",
-        result[id] ? "needed" : "unneeded", result[id] ? "抽查漏看" : "抽查判对", at, group, id);
-    }
-  });
-  return result.kept;
-}
-
-async function readBatch(ctx: RunContext, batch: IngestInput & { copySkips?: Record<string, string>; groupUsers?: Record<string, string[]> }, judging: { candidates: { id: string }[]; section: string }, { handedToMentions, replyLine, guests, findings, places }: IngestHooks) {
-  const { sourceIds, note, sourceStarts, sourceNotes, copySkips, groupUsers } = batch;
+async function readBatch(ctx: RunContext, batch: IngestInput, judging: { candidates: { id: string }[]; section: string }, { handedToMentions, replyLine, guests, findings, places }: IngestHooks) {
+  let { sourceIds } = batch;
+  const { note, sourceStarts, sourceNotes, copySkips } = batch;
   const user = ingestAccount(ctx, !!batch.spaceJob);
   const spaceId = ctx.run.spaceId!;
   const spaces = runReadScope(ctx.app, ctx.run.id, [spaceId, ...relatedIds(ctx.app, spaceId)]);
@@ -633,19 +502,30 @@ async function readBatch(ctx: RunContext, batch: IngestInput & { copySkips?: Rec
     }
   }
   // 精读和本批事项跟进共用这份行号、版本快照。
-  const reading: Reading[] = [];
+  let reading: Reading[] = [];
+  const before = new Map<string, number>();
   for (const id of sourceIds) {
     try {
       const s = getSource(ctx.app, id);
       reading.push({ sourceId: s.id, from: sourceStarts?.[id] ?? (s.meta as { appendedFrom?: number }).appendedFrom ?? 1, to: sourceLineCount(ctx.app, s.id), version: s.updatedAt });
       // Claim the snapshot before awaiting the decision. Later appends belong to the next batch.
-      if (typeof s.meta.appendedFrom === "number") markIngestedTo(ctx.app, id);
+      if (typeof s.meta.appendedFrom === "number") {
+        before.set(id, ingestedTo(ctx.app, id));
+        markIngestedTo(ctx.app, id);
+      }
     } catch { /* gone: nothing read */ }
   }
   // The same Agent must still decide where pending material belongs.
   const matched = sourceIds.some(id => batch.readingTiers?.[id]?.mode === "condition");
   const precheck = batch.appendWindow && !matched && !judging.candidates.length && !watchedHere(ctx.app, user, spaces, reading, batch.copyLines)
     ? await precheckIngest(ctx, reading, batch, user, spaces) : undefined;
+  if (precheck?.failure) {
+    const held = holdUnjudged(ctx, batch, precheck.failure, before, user);
+    if (held.length === sourceIds.length) return { quiet: true, summary: "决策模型暂时用不了，这批并进等着的那一批，恢复后再判" };
+    batch = partOf(batch, sourceIds.filter(id => !held.includes(id)));
+    ({ sourceIds } = batch);
+    reading = reading.filter(r => !held.includes(r.sourceId));
+  }
   const follow = await prepareIngestFollow(ctx, user, spaces, reading, batch.copyLines, !!precheck?.skipped);
   if (precheck?.skipped) return precheck.skipped;
   const lines = sourceIds.map((id) => {
@@ -668,12 +548,16 @@ async function readBatch(ctx: RunContext, batch: IngestInput & { copySkips?: Rec
       const homeNote = judging.candidates.some((c) => c.id === id) ? "，归属待判断（见下）" : "";
       const condition = batch.readingTiers?.[id]?.condition;
       const watch = condition ? `\n  本人临时要盯的：${condition}` : "";
-      return `- 材料 ${s.id}：${s.uri}（${s.kind}${kindNote}，「${s.title}」）${placeNote}${came ? `，${came}` : ""}${range ? `，新内容从第 ${range} 行开始` : ""}${skips}${homeNote}${warn}${reactionNote}${replyNote}${watch}`;
+      const lineRange = s.kind === "chat" && reading.find(r => r.sourceId === id);
+      const seen = lineRange ? verdictsOfLines(ctx.app, id, lineRange.from, lineRange.to, user, batch.copyLines?.[id]) : "";
+      const seenNote = seen ? `\n  已经看过（要不要提醒别处定过了，不为它们 notify，事实和事项照记）：${seen}` : "";
+      return `- 材料 ${s.id}：${s.uri}（${s.kind}${kindNote}，「${s.title}」）${placeNote}${came ? `，${came}` : ""}${range ? `，新内容从第 ${range} 行开始` : ""}${skips}${homeNote}${warn}${reactionNote}${replyNote}${seenNote}${watch}`;
     } catch {
       return `- 材料 ${id}（已不存在）`;
     }
   });
   const known = await knownNearMaterial(ctx.app, user, spaceId, spaces, sourceIds, sourceStarts);
+  const defined = knownDefinitions(ctx.app, spaceId, reading);
   // Someone looking for the owner in these lines: triaged and maybe handled apart (mentions/mentions.ts), which tells the owner.
   // “有人找你” handles those looking for the owner only: a member's batch has no lines to leave to it.
   const handed = owners ? handedToMentions(ctx.app, sourceIds) : [];
@@ -704,10 +588,10 @@ async function readBatch(ctx: RunContext, batch: IngestInput & { copySkips?: Rec
   const whoNote = `\n\n这次整理是替 ${me} 做的：材料里的“本人”是 ${me}（聊天里标“（本人）”的发言人）；@ 别人的消息不是找 ${me}。`;
   // A group several people here are in, or a document several can read, read once for all of them
   // (readOnce): who they are and their items tied to it, for what is theirs (items/read-for.ts).
-  const groupNote = (await import("../../items/members/read-for.ts")).readForTask(ctx.app, user, groupUsers ?? {});
+  const groupNote = (await import("../../items/members/read-for.ts")).readForTask(ctx.app, user, batch.groupUsers ?? {});
   // Shared lines already on this material (items/shared-lines.ts): what is theirs goes on them, not into another line.
-  const sharedNote = contextActive("lines") ? (await import("../../items/members/shared-lines.ts")).sharedLinesTask(ctx.app, user, sourceIds, groupUsers ?? {}) : "";
-  const task = `新进入的材料：\n${lines.join("\n")}${noteText}${whoNote}${groupNote}${sharedNote}${mentions}${outsideNote}${chatsBefore}${judging.section}${known}${lessons ? `\n\n${lessons}` : ""}`;
+  const sharedNote = contextActive("lines") ? (await import("../../items/members/shared-lines.ts")).sharedLinesTask(ctx.app, user, sourceIds, batch.groupUsers ?? {}) : "";
+  const task = `新进入的材料：\n${lines.join("\n")}${noteText}${whoNote}${groupNote}${sharedNote}${mentions}${outsideNote}${precheck?.hint ? hintText(precheck.hint) : ""}${chatsBefore}${judging.section}${known}${defined}${lessons ? `\n\n${lessons}` : ""}`;
   checkIngestPrompt(ctx, user, !!batch.spaceJob, sourceIds, spaces);
   // Comparison: the same material through other backends/models; their writes are only recorded.
   for (const c of ctx.app.config.memory.compare)
@@ -721,7 +605,8 @@ async function readBatch(ctx: RunContext, batch: IngestInput & { copySkips?: Rec
   // Judging where material belongs needs these two; a batch with nothing to judge goes without them (and their instructions).
   let r: Awaited<ReturnType<typeof agent>>;
   try {
-    r = await agent(ctx, "ingest", spaceId, task, undefined, spaces, judging.candidates.length ? undefined : ["classify_source", "list_spaces"], follow?.options);
+    r = await agent(ctx, "ingest", spaceId, task, undefined, spaces, judging.candidates.length ? undefined : ["classify_source", "list_spaces"],
+      { ...follow?.options, ...readingAi(ctx, batch, user, !!precheck?.hint?.item) });
   } finally {
     // Those it wrote for are told once, whatever became of the rest of the run (items/read-for.ts).
     if (groupNote) try { (await import("../../items/members/read-for.ts")).tellReadFor(ctx.app, ctx.run.id); } catch (e) { ctx.event("status", { text: `没能告诉被整理的人：${(e as Error).message}` }); }
@@ -770,6 +655,14 @@ async function knownNearMaterial(app: App, userId: string, spaceId: string, spac
   }
   const list = [...best.values()].sort((a, b) => b.score - a.score).slice(0, 12);
   return list.length ? `\n\n和这些材料相近的已有记忆（写之前先对照：同一件事有变化用 supersede，已经记过就不写，沿用已有的主题和叫法）：\n${list.map((x) => x.line).join("\n")}` : "";
+}
+
+/** 有人查数的空间里，新内容提到的对象已经有哪些口径条目：说法变了是改那一份，不是新提一条。 */
+function knownDefinitions(app: App, spaceId: string, reading: Reading[]) {
+  if (!dataActive(app, [spaceId])) return "";
+  const text = reading.map(r => sourceText(app, r.sourceId).split("\n").slice(r.from - 1, r.to).join("\n")).join("\n");
+  const found = definitionsNamed(app, spaceId, text);
+  return found.length ? `\n\n这些材料提到的对象已经有口径条目：\n${found.map(d => `- src:${d.id} ${d.path}「${d.object}」${d.lastConfirmed ? `，最近确认 ${d.lastConfirmed}` : ""}`).join("\n")}` : "";
 }
 
 export async function runIngestShadow(ctx: RunContext) {
