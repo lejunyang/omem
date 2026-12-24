@@ -86,6 +86,8 @@ export async function replayDecisionPlan(app: App, task: string, base: DecisionP
       continue;
     }
     const missing = plan.questions.filter(q => {
+      // 附带问的不影响结论，选项又是当时那批才有的，不重问。
+      if (q.type === "choice" && q.aside) return false;
       if (!Object.hasOwn(answers, q.id)) return true;
       if (task !== plan.scene?.name) return false;
       const old = answers[q.id].question!;

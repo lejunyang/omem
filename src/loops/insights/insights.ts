@@ -8,6 +8,7 @@ import type { App } from "../../core/app.ts";
 import { accessibleSpaces } from "../../core/users.ts";
 import { runAudience } from "../../kernel/identity/permissions.ts";
 import { HttpError } from "../../core/util.ts";
+import { pageSources } from "../../context/wiki/distill/page-sources.ts";
 import { sceneOf, scenes, sceneTable } from "./scenes.ts";
 import { GROUPS, META, paramsOf, section } from "./meta.ts";
 import { aiOf, context, dayAdd, filterChoices, localDay, metric, normalizeFilters, ORIGIN_LABELS, originOf, refs, runsById, RUN_STATUS, UNKNOWN, type Ctx, type Names } from "./counting.ts";
@@ -83,7 +84,8 @@ function built(app: App, e: Entry, list: InsightEntry<Ctx>[], id: string, given:
   const entry = list.find(x => x.id === id);
   if (!entry) throw new HttpError(404, "没有这一块");
   const params = paramsOf(META[id]?.filters ?? entry.filters, given);
-  const key = `${id}?${new URLSearchParams(params)}`;
+  // The owner changes the pages' sources on the page itself: a reload must show it.
+  const key = `${id}?${new URLSearchParams(params)}${id === "distill" ? JSON.stringify(pageSources(app)) : ""}`;
   const hit = e.built.get(key);
   if (hit) return hit;
   let s: Section;

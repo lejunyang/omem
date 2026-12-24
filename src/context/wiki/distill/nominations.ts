@@ -118,7 +118,7 @@ export function nominatorOf(app: App, runId: string, o: { task?: string; item?: 
   return me.kind === "distill-scout" || me.kind === "file-scout" || me.kind === "miss-scout" ? "scout" : "run";
 }
 
-/** Nominations one run may make: an everyday run mentions a few things it ran into; the lead check one per object. */
+/** Nominations one run may make: an everyday run mentions a few things it ran into; the lead check, and 整理 for the data objects a batch defines, one per object. */
 const PER_RUN: Partial<Record<Origin, number>> = { run: 5, scout: 30 };
 
 /**
@@ -224,7 +224,7 @@ export function nominate(app: App, input: NominateInput): { id: string; status: 
   if (input.origin === "review" && !review) throw new HttpError(403, "没有本人的复盘会话");
   // An everyday run or the lead check: the material is where the run was, the person is whom it worked for.
   const self = (input.origin === "run" || input.origin === "scout") && input.runId
-    ? one<{ space_id: string | null; user_id: string | null }>(app.db, "select space_id, user_id from runs where id = ?", input.runId) : null;
+    ? one<{ space_id: string | null; user_id: string | null; kind: string }>(app.db, "select space_id, user_id, kind from runs where id = ?", input.runId) : null;
   if ((input.origin === "run" || input.origin === "scout") && !self) throw new HttpError(400, "提名要在一次运行里做");
   const leads = [...new Set(input.leads ?? [])];
   if (leads.length && input.origin !== "scout") throw new HttpError(400, "leads 只在核查线索的运行里填");
@@ -305,8 +305,11 @@ export function nominate(app: App, input: NominateInput): { id: string; status: 
     : target ? one<Same>(app.db, `${waiting} and target = ?`, input.kind, target.ref)
     : (input.kind === "data" && object && one<Same>(app.db, `${waiting} and target is null and space_id = ? and lower(object) = lower(?)`, input.kind, space, object))
       || one<Same>(app.db, `${waiting} and ((? is not null and task_id = ?) or (? is not null and item_id = ?))`, input.kind, task?.id ?? null, task?.id ?? null, item?.id ?? null, item?.id ?? null);
-  const cap = PER_RUN[input.origin];
-  if (!same && cap && input.runId && (one<{ n: number }>(app.db, "select count(*) n from distill_nominations where run_id = ?", input.runId)?.n ?? 0) >= cap)
+  // 整理 counts the data objects apart, so a document full of definitions leaves room for the rest.
+  const reading = input.origin === "run" && self!.kind === "ingest", data = input.kind === "data";
+  const cap = reading && data ? PER_RUN.scout : PER_RUN[input.origin];
+  const made = input.runId ? one<{ n: number; data: number }>(app.db, "select count(*) n, coalesce(sum(case when kind = 'data' then 1 else 0 end), 0) data from distill_nominations where run_id = ?", input.runId)! : null;
+  if (!same && cap && made && (!reading ? made.n : data ? made.data : made.n - made.data) >= cap)
     throw new HttpError(429, `这次运行已经提名了 ${cap} 条：只提最要紧的`);
   let draft = input.detail?.trim() ?? "";
   if (same && same.run_id !== (input.runId ?? null)) {
