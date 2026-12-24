@@ -1224,7 +1224,7 @@ let longWork = "";
   const checks9 = ["review-simplify", "review-business", "review-arch", "reviewer", "review-history"];
   const ev: [number, string, Record<string, unknown>][] = [[100, "prompt", { phase: "coder", via: "resumed", message: 2_400 }]];
   for (let i = 0; i < 60; i++) ev.push([99 - i, "tool", { phase: "coder", id: `c${i}`, title: ["读文件 src/after-sale/entry.js", "改文件 src/refund/records.js", "运行 node test.js", "搜索 showAfterSale", "读材料 退款改造需求"][i % 5], status: "completed" }]);
-  ev.push([88, "status", { text: "规范验证 T11（编码 Agent 接着做别的项）" }], [87, "status", { phase: "reviewer", check: "review-style", verify: true, text: "使用 AI：codex · gpt-6.2-sol · high" }]);
+  ev.push([88, "status", { text: "规范验证 T11（编码 Agent 接着做别的项）" }], [87, "status", { phase: "reviewer", check: "review-style", verify: true, text: "使用 AI：Codex (ACP) · gpt-6.2-sol · high" }]);
   for (let i = 0; i < 6; i++) ev.push([86 - i, "tool", { phase: "reviewer", check: "review-style", verify: true, id: `v${i}`, title: "读文件 src/after-sale/entry.js", status: "completed" }]);
   ev.push([70, "status", { text: "业务（复看）验证 T23、T24、T25（编码 Agent 接着做别的项）" }], [64, "status", { text: "本人补充：切换商家后入口要按新商家的权限显示（编码已结束，下一轮带上）" }]);
   ev.push([58, "text", { phase: "coder", text: "T24 的缓存改成按商家 id 分开，切换商家时清掉上一个商家的入口权限；补了切换商家的回归用例。" }]);
@@ -1234,7 +1234,7 @@ let longWork = "";
   ev.push([35, "check", { command: "node test.js", code: 0, ms: 284_000, output: `${log}\n\n160 个用例全部通过`, space: "shop" }], [35, "status", { text: "检查点 9：完成 T12、T15、T16、T23、T24、T26、T27" }]);
   ev.push([34, "status", { text: "评审负责人决定这次评审看什么" }], [34, "session", { phase: "lead" }], [32, "status", { text: "阶段评审：review-simplify、review-business、review-arch、reviewer、review-history（这一段看入口权限能否收成一处，再核对导入旧订单的金额和切换商家）" }]);
   checks9.forEach((c, k) => {
-    ev.push([31, "status", { phase: "reviewer", check: c, text: `开始评审：${c}` }], [31, "status", { phase: "reviewer", check: c, text: "使用 AI：codex · gpt-6.2-sol · high（本人指定）" }]);
+    ev.push([31, "status", { phase: "reviewer", check: c, text: `开始评审：${c}` }], [31, "status", { phase: "reviewer", check: c, text: "使用 AI：Codex (ACP) · gpt-6.2-sol · high（本人指定）" }]);
     for (let i = 0; i < 8 + k * 3; i++) ev.push([30 - i, "tool", { phase: "reviewer", check: c, id: `${c}-${i}`, title: ["读文件 src/after-sale/entry.js", "find_symbol showAfterSale", "读材料 退款改造需求", "运行 node test.js"][i % 4], status: i === 7 + k * 3 && k > 1 ? "in_progress" : "completed" }]);
   });
   ev.sort((a, b) => b[0] - a[0]);
@@ -1603,7 +1603,11 @@ run(app.db, "update items set updated_at = ? where id = ?", ago(0, 6), ticketLin
   /** How a run came about, by kind: conversations and what they hand on are someone's; the rest is omem on its own. */
   const via = (kind: string) => kind === "guest" ? "guest" : kind === "mention" ? "mention" : kind === "heartbeat" || kind === "brief" ? "schedule" : kind === "ingest" ? pick(["schedule", "rule"]) : "chat";
   const scale: Record<string, number> = { code: 30, review: 6, agent: 4, brief: 2 };
-  const day0 = Date.now() - 29 * 86400_000;
+  // Whole working days by the clock (8 to 19, and up to seven hours for what follows a run), the last one that is over: whatever time this runs, nothing is ahead of now.
+  const lastDay = new Date();
+  if (lastDay.getHours() < 23) lastDay.setDate(lastDay.getDate() - 1);
+  lastDay.setHours(0, 0, 0, 0);
+  const day0 = lastDay.getTime() - 29 * 86400_000;
   let k = 0;
   for (let d = 0; d < 30; d++) {
     // A working week: busier on weekdays, a little busier towards now.
@@ -1611,7 +1615,7 @@ run(app.db, "update items set updated_at = ? where id = ?", ago(0, 6), ticketLin
     const n = Math.round((weekday === 0 || weekday === 6 ? 3 : 9) * (0.7 + d / 60) + rnd() * 5);
     for (let j = 0; j < n; j++) {
       const kind = pick(bag);
-      const at = day0 + d * 86400_000 + Math.floor((8 + rnd() * 11) * 3600_000);
+      const at = Math.min(day0 + d * 86400_000 + Math.floor((8 + rnd() * 8) * 3600_000), Date.now() - 8 * 3600_000);
       const took = kind === "code" ? 1200 + rnd() * 3600 : 20 + rnd() * 400;
       const status = rnd() < 0.06 ? "failed" : "done";
       const id = `r_demo_insight_${k++}`;
@@ -2492,7 +2496,7 @@ let evolutionCompare = "";
   ago(tried, 2, "profile_proposals");
   for (const [verdict, question, reason] of [["win", "退款到银行卡要几天到账", "加上以后先分了渠道，给的时间对"], ["win", "微信退款多久到", "加上以后引了《退款改造需求》的到账说明"]] as const) {
     const id = `rp_demo_${question.length}`;
-    run(app.db, "insert into replays(id, signal, axis, variant, as_of, base_run_id, status, verdict, judge, at) values(?,?,?,?,?,?,?,?,?,?)", id, "correction", "K1", JSON.stringify({ candidateId: `proposal:${tried}`, question }), new Date().toISOString(), chat.runId, "done", verdict, JSON.stringify({ reason }), new Date(Date.now() - 86400_000).toISOString());
+    run(app.db, "insert into replays(id, signal, axis, variant, as_of, base_run_id, status, verdict, judge, at) values(?,?,?,?,?,?,?,?,?,?)", id, "correction", "K1", JSON.stringify({ candidateId: `proposal:${tried}`, skillName: "refund-eta", question }), new Date().toISOString(), chat.runId, "done", verdict, JSON.stringify({ reason }), new Date(Date.now() - 86400_000).toISOString());
     run(app.db, "insert into replay_effects(id, replay_id, target_kind, target_id, effect, note, status, at) values(?,?,?,?,?,?,?,?)", `fx_demo_${question.length}`, id, "skill", `proposal:${tried}`, "helped", "加上技能后答得更好", "applied", new Date(Date.now() - 86400_000).toISOString());
   }
   addIgnoreRule(app, "构建成功的例行通知不用提醒", "示例商城：main 构建成功");
@@ -2933,6 +2937,11 @@ if (serveOnly) {
   process.once("SIGINT", cleanup); process.once("SIGTERM", cleanup);
   await new Promise(() => {});
 }
+// A run ahead of now reads “18 小时后” in every list: the seeds place them by the clock, this holds them to it.
+{
+  const ahead = all<{ id: string; created_at: string; finished_at: string | null }>(app.db, "select id, created_at, finished_at from runs where max(created_at, coalesce(started_at, ''), coalesce(finished_at, '')) > ?", new Date().toISOString());
+  if (ahead.length) throw new Error(`演示数据里有 ${ahead.length} 次运行排在现在之后：${ahead.slice(0, 3).map((r) => `${r.id} ${r.finished_at ?? r.created_at}`).join("，")}`);
+}
 const browser = await chromium.launch(process.env.CHROMIUM ? { executablePath: process.env.CHROMIUM } : { channel: process.platform === "win32" ? "msedge" : "chrome" });
 // Network screenshots use fictional interfaces and an identity response; no real proxy or provider is contacted.
 const networkDemo = networkPolicySchema.parse({ id: "jp-egress", name: "日本出口", backends: ["claude", "claude-cli"], connection: { type: "system" }, watch: { interface: "demo-tun" }, probe: { url: "https://claude.ai/cdn-cgi/trace" }, require: { countries: ["JP"] }, ipv6: { enabled: true }, dns: { enabled: true } });
@@ -2941,6 +2950,7 @@ async function prepareNetworkDemo(page: Page) {
   const states = [{ id: networkDemo.id, status: "ready", reason: null, localReason: null, ip: "203.0.113.10", country: "JP", checkedAt, runs: [], ipv6: { status: "unknown", checkedAt, observations: [], source: "dns.google", reason: "有 IPv6 地址但连不上，这台机器多半没有 IPv6 出口，请求会走 IPv4" }, dns: { status: "inspected", checkedAt, servers: ["192.0.2.53"], source: "操作系统各接口 DNS 配置", warnings: [] } }];
   await page.route("**/api/agents/network-policies", (route) => route.fulfill({ json: { policies: [networkDemo], states, interfaces: [{ name: "demo-tun", addresses: ["192.0.2.1"] }] } }));
   await page.route("**/api/agents/*/probe", (route) => route.fulfill({ json: { at: new Date().toISOString(), agent: "演示 Agent", models: ["default"], efforts: [] } }));
+  await page.route("**/api/agents/*/adapter**", (route) => route.request().method() !== "GET" ? route.fallback() : route.fulfill({ json: { id: "claude", package: "claude-agent-acp", version: "1.4.2", latest: "1.4.2", upgradable: false, via: "npm", job: null } }));
   // The machine taking the shot may or may not be logged in to these: shown as a fictional account that is.
   await page.route("**/api/agents/*/machine-login**", (route) => route.request().method() !== "GET" ? route.fallback() : route.fulfill({ json: {
     backend: decodeURIComponent(route.request().url().split("/api/agents/")[1].split("/")[0]), name: "演示 Agent", canLogin: true, canCheck: true, canAdd: true, extra: false,
@@ -3139,7 +3149,7 @@ const shots: { name: string; path: string; width?: number; dark?: boolean; space
   { name: "ask-citations", path: `/ask/${t.id}` },
   { name: "wiki-tree", path: "/wiki/shop/refund/cases/partial-shipment-over-refund" },
   { name: "wiki-tree-mobile", path: "/wiki/shop/refund/cases/partial-shipment-over-refund", width: 390, prepare: async (p) => { await p.getByRole("button", { name: "目录" }).click(); await p.waitForTimeout(400); } },
-  { name: "search-hits", path: "/", prepare: async (p) => { await p.keyboard.press("Control+k"); await p.getByPlaceholder(/搜索材料/).fill("尾差 分摊"); await p.waitForTimeout(1500); } },
+  { name: "search-hits", path: "/", prepare: async (p) => { await p.keyboard.press("Control+k"); await p.getByPlaceholder(/搜索材料/).fill("尾差 分摊"); await p.getByText("搜索中…").waitFor({ state: "hidden", timeout: 20_000 }); await p.waitForTimeout(400); } },
   { name: "wiki-citations", path: "/wiki/shop/refund/amount", prepare: async (p) => { await p.getByText("refund.js 第 10–21 行").first().click(); await p.waitForTimeout(1000); } },
   { name: "citations-table", path: "/wiki/shop/refund/confirmation", prepare: async (p) => {
     await p.getByText("第 7—29 项确认表").click();
@@ -3216,7 +3226,9 @@ const shots: { name: string; path: string; width?: number; dark?: boolean; space
   }, prepare: async (p) => { await p.locator(".rv .line").first().waitFor(); } },
   // 冻结库上的评测: two setups' figures, and what two of the replays did side by side.
   { name: "evals-worlds", path: `/evolution?tab=evals&result=${worldResult}`, prepare: async (p) => { await p.locator(".rv .totals").first().waitFor(); } },
-  { name: "ai-network-conditions", path: "/settings?tab=agents&focus=network-conditions", before: prepareNetworkDemo, prepare: async (p) => { await p.locator(".be-head", { hasText: "Claude Code" }).click(); await p.waitForTimeout(400); await p.locator(".be.open").scrollIntoViewIfNeeded(); } },
+  { name: "ai-network-conditions", path: "/settings?tab=agents&focus=network-conditions", before: prepareNetworkDemo, prepare: async (p) => { await p.locator(".be-head", { hasText: "Claude Code" }).click(); await p.getByText("查询版本…").waitFor({ state: "hidden", timeout: 20_000 });
+    // The part this shot is about, whole: its heading in the upper part of the window, what comes before it still in sight.
+    await p.locator(".be.open").getByText("网络条件", { exact: true }).first().evaluate((el) => { el.style.scrollMarginTop = "260px"; el.scrollIntoView({ block: "start" }); el.style.scrollMarginTop = ""; }); await p.waitForTimeout(300); } },
   { name: "ai-network-conditions-mobile", path: "/settings?tab=agents&focus=network-conditions", width: 390, before: prepareNetworkDemo, prepare: async (p) => { await p.locator(".be-head", { hasText: "Claude Code" }).click(); await p.locator(".be.open").getByRole("button", { name: "编辑", exact: true }).click(); await p.locator(".net-editor").scrollIntoViewIfNeeded(); if (await p.evaluate(() => document.documentElement.scrollWidth > innerWidth)) throw new Error("网络条件表单横向溢出"); } },
   // 设置 → 安全: the rules in the order they apply (two from a pack), the packs below, one with a newer version.
   { name: "security-rules", path: "/settings?tab=security", before: async (p) => {

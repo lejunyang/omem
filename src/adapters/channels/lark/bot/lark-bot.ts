@@ -467,7 +467,7 @@ export async function setupLarkBot(app: App, ref: BotRef, client: any) {
     const { ruled, supervisorThreadId } = group;
     if (!ownerOpenId()) {
       await reply(m.chatId, extra
-        ? `这个机器人还没有确认主人：在 omem 设置 → 渠道 → 其他机器人里，把 ${ref} 的主人 open_id 填为 \`${m.senderId}\`。`
+        ? `这个机器人还没有确认主人：在 omem 设置 → 渠道与协作 → 渠道 → 助手里，把 ${ref} 的“建它的人在这个应用里的 open_id”填为 \`${m.senderId}\`。`
         : `这个机器人还没有绑定主人。请在 omem 配置中设置 \`lark.ownerOpenId\` 为：\`${m.senderId}\`，然后重启服务。`, m.messageId);
       return;
     }

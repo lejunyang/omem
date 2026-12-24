@@ -127,7 +127,7 @@ const runs = computed(() => (status.value?.runs ?? []).slice(0, allRuns.value ? 
             <RouterLink v-if="r.runId" class="small" :to="`/runs/${r.runId}`">打开这个运行</RouterLink>
             <div v-for="h in r.hosts" :key="h.host" class="eg-host small">
               <MonoLine :text="h.host" />
-              <span class="muted">{{ h.count }} 次{{ h.backend ? " · 后端" : "" }}</span>
+              <span class="muted eg-count">{{ h.count }} 次{{ h.backend ? " · 后端" : "" }}</span>
               <span v-if="h.denied" class="eg-denied" :title="h.error ?? ''">拒绝 {{ h.denied }}</span>
             </div>
           </div>
@@ -138,7 +138,7 @@ const runs = computed(() => (status.value?.runs ?? []).slice(0, allRuns.value ? 
         <span class="eg-k">最近被拒的</span>
         <div v-for="(d, i) in status.denied.slice(0, 6)" :key="i" class="eg-host small">
           <MonoLine :text="d.host" />
-          <span class="muted">{{ d.count }} 次 · {{ d.at ? relTime(new Date(d.at).toISOString()) : "" }}</span>
+          <span class="muted eg-count">{{ d.count }} 次 · {{ d.at ? relTime(new Date(d.at).toISOString()) : "" }}</span>
           <RouterLink v-if="d.runId" class="eg-deny-run" :to="`/runs/${d.runId}`" :title="d.reason ?? ''">{{ runName(d) }}</RouterLink>
         </div>
       </div>
@@ -256,17 +256,27 @@ const runs = computed(() => (status.value?.runs ?? []).slice(0, allRuns.value ? 
   padding: 0 0 8px 12px;
   border-left: 2px solid var(--line);
 }
+/* Each host is a grid of its own: the last column is always there, so the counts line up on the right. */
 .eg-host {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) auto auto;
+  grid-template-columns: minmax(0, 1fr) auto 4.5em;
   align-items: center;
   gap: 12px;
   min-width: 0;
 }
+.eg-host:has(> .eg-deny-run) {
+  grid-template-columns: minmax(0, 1fr) auto 160px;
+}
+.eg-count {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
 .eg-denied {
   color: var(--danger);
+  text-align: right;
 }
 .eg-deny-run {
+  text-align: right;
   max-width: 160px;
   overflow: hidden;
   text-overflow: ellipsis;

@@ -3,7 +3,7 @@ import { can, canReadRun } from "../../../kernel/identity/permissions.ts";
 import { privateFilter } from "../../../kernel/identity/visibility/private.ts";
 import type { App } from "../../../core/app.ts";
 import { all, one } from "../../../core/db.ts";
-import { nameForOthers, OWNER } from "../../../core/users.ts";
+import { nameForOthers, OWNER, waitingName } from "../../../core/users.ts";
 import { HttpError, zonedParts, zoneMidnight } from "../../../core/util.ts";
 import { itemContext } from "../../../loops/intake/listen.ts";
 import { lineAccess } from "../access.ts";
@@ -211,7 +211,7 @@ export async function memberOverview(app: App, userId: string) {
   const ownerTop = v.work.size ? all<{ id: string }>(app.db, `select i.id from items i where coalesce(i.user_id,'owner')='owner' and i.parent_id is null and i.status='open'
       and i.space_id in (select value from json_each(?)) and ${IS_LINE} order by i.updated_at desc limit 200`, JSON.stringify([...v.work])).map((r) => getItem(app, r.id)) : [];
   const ownLineIds = new Set(all<{ id: string }>(app.db, `select i.id from items i where i.id in (select value from json_each(?)) and ${IS_LINE}`, JSON.stringify(ownTop.map((i) => i.id))).map((r) => r.id));
-  const lite = (i: Item): ItemLite => ({ id: i.id, title: i.title, kind: i.kind, status: i.status, dueAt: i.dueAt, remindAt: i.remindAt, waitingOn: i.waitingOn, spaceId: i.spaceId, updatedAt: i.updatedAt });
+  const lite = (i: Item): ItemLite => ({ id: i.id, title: i.title, kind: i.kind, status: i.status, dueAt: i.dueAt, remindAt: i.remindAt, waitingOn: waitingName(app, i.waitingOn), spaceId: i.spaceId, updatedAt: i.updatedAt });
   // Shared lines they are on that someone else (not the owner, listed above) keeps (items/people.ts).
   const listed = new Set([...ownTop.map((i) => i.id), ...ownerTop.map((i) => i.id)]);
   const followed = followedLines(app, userId).filter((id) => !listed.has(id)).map((id) => getItem(app, id)).filter((i) => seesLine(v, i, true));

@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, ref, watch } from "vue";
 import { get, post } from "../../../api";
+import { refWords } from "../../../lib/refs";
 import { toast } from "../../../store";
 import Skeleton from "../../../ui/Skeleton.vue";
 import VirtualList from "../../../ui/VirtualList.vue";
@@ -87,7 +88,7 @@ async function decide(i: Item, decision: "confirm" | "reject") {
           <router-link :to="linkOf(i.note)" class="ttl ellipsis" :title="i.note.title">{{ i.note.title }} · {{ lines(i.note) }}</router-link>
           <div v-if="i.note.quote" class="quote small">“{{ i.note.quote }}”</div>
           <div v-if="i.note.reviewNote" class="small why">复核：{{ i.note.reviewNote }}<span class="muted"> · {{ i.note.reviewedBy }}</span></div>
-          <div class="small why">{{ i.note.note }}<span v-if="i.note.ref" class="muted"> · 以 {{ i.note.ref }} 为准</span></div>
+          <div class="small why">{{ i.note.note }}<span v-if="i.note.ref" class="muted" :title="i.note.ref"> · 以 {{ refWords(i.note.ref) }} 为准</span></div>
         </template>
         <div class="row gap acts">
           <button class="btn sm" type="button" :disabled="busy.has(keyOf(i))" @click="decide(i, 'confirm')">{{ i.type === 'level' && i.level.auditId ? '采纳' : '确认' }}</button>

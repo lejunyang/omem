@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import Markdown from "../../../ui/Markdown.vue";
-import { refAction } from "../../../lib/refs";
+import { refAction, refWords } from "../../../lib/refs";
 import { LEVEL_CLS, LEVEL_LABELS, STATE_LABELS, type Concern, type ConcernState } from "../lib/designs";
 
 /**
@@ -32,7 +32,7 @@ const byText = (by?: string) => (!by ? "" : by === "owner" ? "你" : by);
       <Markdown class="small" :source="c.text" :space="space" :run-id="runId" :holder="holder" />
       <div v-if="c.where?.length || c.refs?.length" class="small muted where">
         <template v-if="c.where?.length">位置：<template v-for="(w, i) in c.where" :key="w"><a v-if="refAction(w, runId, holder)" href="#" class="mono" @click.prevent="refAction(w, runId, holder)!()">{{ w }}</a><span v-else class="mono">{{ w }}</span>{{ i < c.where.length - 1 ? "、" : "" }}</template></template>
-        <template v-if="c.refs?.length"><span v-if="c.where?.length"> · </span>依据：<template v-for="(r, i) in c.refs" :key="r"><a v-if="refAction(r, runId, holder)" href="#" class="mono" @click.prevent="refAction(r, runId, holder)!()">{{ r }}</a><span v-else class="mono">{{ r }}</span>{{ i < c.refs.length - 1 ? "、" : "" }}</template></template>
+        <template v-if="c.refs?.length"><span v-if="c.where?.length"> · </span>依据：<template v-for="(r, i) in c.refs" :key="r"><a v-if="refAction(r, runId, holder)" href="#" :title="r" @click.prevent="refAction(r, runId, holder)!()">{{ refWords(r) }}</a><span v-else class="mono">{{ r }}</span>{{ i < c.refs.length - 1 ? "、" : "" }}</template></template>
       </div>
       <p v-if="c.note" class="small muted note">说明：{{ c.note }}</p>
     </div>

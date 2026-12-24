@@ -245,7 +245,7 @@ const outcomeOff = computed(() => config.value?.replies?.outcome?.enabled === fa
           <div v-if="config.mentions?.reply?.lark?.signedVia === 'doubao'" class="set-pad"><DoubaoSendStatus /></div>
         </template>
         <SetRow v-if="replyOn" :keys="['mentions.reply']" label="连续照发几次草稿后问我要不要改成自动" hint="0 = 不问；群里和私聊分开数" :off="off">
-          <input class="input set-num" type="number" inputmode="numeric" min="0" max="100" aria-label="连续照发多少次草稿后问要不要改成自动" :value="config.mentions?.reply?.promoteAfter ?? 10" @change="saveMentions({ reply: { ...(config.mentions?.reply ?? {}), promoteAfter: Math.max(0, Math.min(100, Math.round(Number(($event.target as HTMLInputElement).value)) || 0)) } })" />
+          <input :disabled="off" class="input set-num" type="number" inputmode="numeric" min="0" max="100" aria-label="连续照发多少次草稿后问要不要改成自动" :value="config.mentions?.reply?.promoteAfter ?? 10" @change="saveMentions({ reply: { ...(config.mentions?.reply ?? {}), promoteAfter: Math.max(0, Math.min(100, Math.round(Number(($event.target as HTMLInputElement).value)) || 0)) } })" />
         </SetRow>
       </template>
       <div v-if="replyStats?.samples" class="set-pad small muted">
@@ -365,7 +365,7 @@ const outcomeOff = computed(() => config.value?.replies?.outcome?.enabled === fa
         />
       </SetRow>
       <SetRow label="每人每小时最多提问" hint="1–200" :off="guestsOff">
-        <input class="input set-num" type="number" inputmode="numeric" min="1" max="200" aria-label="每人每小时最多提问" :value="config.lark.guests?.perHour ?? 20" @change="saveGuests({ perHour: Math.max(1, Math.min(200, Math.round(Number(($event.target as HTMLInputElement).value) || 20))) })" />
+        <input :disabled="guestsOff" class="input set-num" type="number" inputmode="numeric" min="1" max="200" aria-label="每人每小时最多提问" :value="config.lark.guests?.perHour ?? 20" @change="saveGuests({ perHour: Math.max(1, Math.min(200, Math.round(Number(($event.target as HTMLInputElement).value) || 20))) })" />
       </SetRow>
       <SetRow label="回答访客时完全访问" :off="guestsOff">
         <template #hint>
@@ -382,10 +382,10 @@ const outcomeOff = computed(() => config.value?.replies?.outcome?.enabled === fa
         <UiCheckbox :model-value="!commandsOff" switch aria-label="开启私聊指令" @change="(v) => saveCommands({ enabled: v }, v ? '已开启私聊指令' : '已关闭私聊指令')" />
       </SetRow>
       <SetRow label="代回" hint="读最近的私聊和指令后面的说明，以你的身份回复对方" :off="commandsOff">
-        <input class="input sm mono cmd-in" aria-label="代回指令" :value="config.lark.commands?.ai ?? '/ai'" @change="saveCommands({ ai: ($event.target as HTMLInputElement).value.trim() || '/ai' })" />
+        <input :disabled="commandsOff" class="input sm mono cmd-in" aria-label="代回指令" :value="config.lark.commands?.ai ?? '/ai'" @change="saveCommands({ ai: ($event.target as HTMLInputElement).value.trim() || '/ai' })" />
       </SetRow>
       <SetRow label="拉群" hint="建一个你、对方和机器人的群，机器人在群里接着处理" :off="commandsOff">
-        <input class="input sm mono cmd-in" aria-label="拉群指令" :value="config.lark.commands?.group ?? '/ai拉群'" @change="saveCommands({ group: ($event.target as HTMLInputElement).value.trim() || '/ai拉群' })" />
+        <input :disabled="commandsOff" class="input sm mono cmd-in" aria-label="拉群指令" :value="config.lark.commands?.group ?? '/ai拉群'" @change="saveCommands({ group: ($event.target as HTMLInputElement).value.trim() || '/ai拉群' })" />
       </SetRow>
       <SetRow label="代回怎么发" :off="commandsOff">
         <template v-if="config.lark.commands?.signedVia === 'doubao'" #hint>每次代回建一个新的豆包会话，只交给它定稿的回复和对方是谁，原样发出后删除；发完读私聊核对</template>
@@ -393,10 +393,10 @@ const outcomeOff = computed(() => config.value?.replies?.outcome?.enabled === fa
       </SetRow>
       <div v-if="config.lark.commands?.signedVia === 'doubao'" class="set-pad"><DoubaoSendStatus /></div>
       <SetRow label="代回消息结尾的署名" :off="commandsOff">
-        <input class="input sm sig-in" aria-label="代回消息结尾的署名" :value="config.lark.commands?.signature ?? '（此消息由 AI 代发）'" @change="saveCommands({ signature: ($event.target as HTMLInputElement).value.trim() || '（此消息由 AI 代发）' })" />
+        <input :disabled="commandsOff" class="input sm sig-in" aria-label="代回消息结尾的署名" :value="config.lark.commands?.signature ?? '（此消息由 AI 代发）'" @change="saveCommands({ signature: ($event.target as HTMLInputElement).value.trim() || '（此消息由 AI 代发）' })" />
       </SetRow>
       <SetRow label="读最近多少条私聊" hint="1–100" :off="commandsOff">
-        <input class="input set-num" type="number" inputmode="numeric" min="1" max="100" aria-label="读最近多少条私聊" :value="config.lark.commands?.context ?? 30" @change="saveCommands({ context: Math.max(1, Math.min(100, Math.round(Number(($event.target as HTMLInputElement).value) || 30))) })" />
+        <input :disabled="commandsOff" class="input set-num" type="number" inputmode="numeric" min="1" max="100" aria-label="读最近多少条私聊" :value="config.lark.commands?.context ?? 30" @change="saveCommands({ context: Math.max(1, Math.min(100, Math.round(Number(($event.target as HTMLInputElement).value) || 30))) })" />
       </SetRow>
     </SetCard>
 
@@ -420,22 +420,22 @@ const outcomeOff = computed(() => config.value?.replies?.outcome?.enabled === fa
         <UiCheckbox :model-value="!outcomeOff" switch aria-label="按回复之后大家说的话判断它有没有用" @change="(v: boolean) => saveConfig({ replies: { ...config.replies, outcome: { ...(config.replies?.outcome ?? {}), enabled: v } } }, v ? '回复发出后会看后续' : '不再看回复的后续')" />
       </SetRow>
       <SetRow label="发出几小时后判断" hint="1–72" :off="outcomeOff">
-        <input class="input set-num" type="number" inputmode="numeric" min="1" max="72" aria-label="发出几小时后判断" :value="config.replies?.outcome?.afterHours ?? 6" @change="saveReplyHours(($event.target as HTMLInputElement).value)" />
+        <input :disabled="outcomeOff" class="input set-num" type="number" inputmode="numeric" min="1" max="72" aria-label="发出几小时后判断" :value="config.replies?.outcome?.afterHours ?? 6" @change="saveReplyHours(($event.target as HTMLInputElement).value)" />
       </SetRow>
       <SetRow label="回扫" :off="outcomeOff">
         <template #hint><HelpText>发出满一天的回答，由 outcome-reviewer 读那个会话的整段对话：分成一件件事，重新判每次回答的结果、缺了什么，记下任务类型和查数记录；第一遍的标注留着，你标的和按表情记的不改。回扫只用 Agent 页给它选的那个 AI，它用不了时等它恢复，不换别的模型。</HelpText></template>
-        <UiCheckbox :model-value="config.replies?.outcome?.review?.enabled !== false" switch aria-label="回扫回答" @change="(v: boolean) => saveReplyReview({ enabled: v }, v ? '回扫回答' : '不再回扫回答')" />
+        <UiCheckbox :disabled="outcomeOff" :model-value="config.replies?.outcome?.review?.enabled !== false" switch aria-label="回扫回答" @change="(v: boolean) => saveReplyReview({ enabled: v }, v ? '回扫回答' : '不再回扫回答')" />
       </SetRow>
       <SetRow label="回扫的时段" hint="只在这段时间里排新的一段，默认凌晨；两个数一样是全天。按定时任务页的时区" :off="outcomeOff || config.replies?.outcome?.review?.enabled === false">
         <label class="hour-pair">
-          <input class="input set-num" type="number" inputmode="numeric" min="0" max="23" aria-label="回扫开始（时）" :value="config.replies?.outcome?.review?.fromHour ?? 0" @change="saveReplyReviewHour('fromHour', ($event.target as HTMLInputElement).value)" />
+          <input :disabled="outcomeOff || config.replies?.outcome?.review?.enabled === false" class="input set-num" type="number" inputmode="numeric" min="0" max="23" aria-label="回扫开始（时）" :value="config.replies?.outcome?.review?.fromHour ?? 0" @change="saveReplyReviewHour('fromHour', ($event.target as HTMLInputElement).value)" />
           <span class="muted small">点到</span>
-          <input class="input set-num" type="number" inputmode="numeric" min="0" max="24" aria-label="回扫结束（时）" :value="config.replies?.outcome?.review?.toHour ?? 7" @change="saveReplyReviewHour('toHour', ($event.target as HTMLInputElement).value)" />
+          <input :disabled="outcomeOff || config.replies?.outcome?.review?.enabled === false" class="input set-num" type="number" inputmode="numeric" min="0" max="24" aria-label="回扫结束（时）" :value="config.replies?.outcome?.review?.toHour ?? 7" @change="saveReplyReviewHour('toHour', ($event.target as HTMLInputElement).value)" />
           <span class="muted small">点</span>
         </label>
       </SetRow>
       <SetRow label="每天最多回扫几次回答" hint="1–5000" :off="outcomeOff || config.replies?.outcome?.review?.enabled === false">
-        <input class="input set-num" type="number" inputmode="numeric" min="1" max="5000" aria-label="每天最多回扫几次回答" :value="config.replies?.outcome?.review?.max ?? 200" @change="saveReplyReviewMax(($event.target as HTMLInputElement).value)" />
+        <input :disabled="outcomeOff || config.replies?.outcome?.review?.enabled === false" class="input set-num" type="number" inputmode="numeric" min="1" max="5000" aria-label="每天最多回扫几次回答" :value="config.replies?.outcome?.review?.max ?? 200" @change="saveReplyReviewMax(($event.target as HTMLInputElement).value)" />
       </SetRow>
     </SetCard>
   </div>

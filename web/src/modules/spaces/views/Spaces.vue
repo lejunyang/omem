@@ -210,7 +210,7 @@ async function removeSpace() {
 async function changeRoot() {
   const s = editing.value;
   if (!s) return;
-  const path = (await promptDialog("换一个仓库目录", { message: "填同一个仓库（git remote 相同）在这台机器上的另一份克隆，比如你平时开发的目录。交办从它当前的提交切出工作分支，在这里检出的分支每轮结束会自动快进。", value: s.rootPath ?? "", placeholder: "/home/me/code/app", okText: "换" }))?.trim();
+  const path = (await promptDialog("换一个仓库目录", { message: "填同一个仓库（git remote 相同）在这台机器上的另一份克隆，比如你平时开发的目录。新的交办从远端默认分支的最新提交切出工作分支，在这里检出的分支每轮结束会自动快进。", value: s.rootPath ?? "", placeholder: "/home/me/code/app", okText: "换" }))?.trim();
   if (path && path !== s.rootPath) await relink(path);
 }
 
@@ -390,11 +390,11 @@ onMounted(() => {
           <div v-if="editing.rootPath" class="sp-sec">
             <h4>代码</h4>
             <div v-if="editing.kind === 'repo'" class="field">
-              <span>仓库目录（交办从这里当前的提交切出工作分支）</span>
+              <span>仓库目录（交办在这个仓库里切工作分支，默认从远端默认分支的最新提交切）</span>
               <div class="row"><MonoLine class="grow" :text="editing.rootPath" copy /><button v-if="mayLink()" class="btn sm" @click="changeRoot">换目录</button></div>
             </div>
             <div v-if="editing.kind === 'repo' && repoBranch && mayDelegate(editing.id)" class="field">
-              <span>检出的分支（新的交办从它切出；没有 origin 时，确认交办会合回这条分支）</span>
+              <span>检出的分支（没有 origin 时，确认交办会合回这条分支）</span>
               <div class="row">
                 <UiSelect v-model="repoBranch.pick" class="grow" aria-label="仓库目录检出的分支" :options="repoBranch.options" :disabled="switchingBranch" />
                 <button class="btn sm" :disabled="switchingBranch || repoBranch.pick === repoBranch.current" @click="switchRepoBranch">{{ switchingBranch ? "切换中…" : "切换" }}</button>

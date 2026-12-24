@@ -141,7 +141,8 @@ header { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; padding:
 .grow { flex: 1; }
 .rows { list-style: none; margin: 0; padding: 0; }
 .rows > li + li { border-top: 1px solid var(--line); }
-.row { all: unset; box-sizing: border-box; display: grid; grid-template-columns: 22px minmax(0, 1.1fr) minmax(80px, 1fr) auto 64px; align-items: center; gap: 12px; width: 100%; padding: 10px 16px; cursor: pointer; }
+/* Each row is a grid of its own: the state's column is as wide as its longest word (交了，等验收), or the bars would not share one time axis. */
+.row { all: unset; box-sizing: border-box; display: grid; grid-template-columns: 22px minmax(0, 1.1fr) minmax(80px, 1fr) 74px 64px; align-items: center; gap: 12px; width: 100%; padding: 10px 16px; cursor: pointer; }
 .row:hover { background: var(--hover); }
 .row:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
 .n { font-size: 12px; color: var(--muted); font-variant-numeric: tabular-nums; text-align: right; }
