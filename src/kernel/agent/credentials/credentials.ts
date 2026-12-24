@@ -364,6 +364,9 @@ export function inviteCredential(app: App, id: string, m: CredentialMethod, reas
   if (m.signal.aborted || (id === OWNER ? reason === "denied" || !canStartLogin(app, id, m) : !member(app, id)) ||
       (reason === "denied" && !detail.applyUrl)) return;
   const hold = credentialHold(app, id, m.kind), today = day(app);
+  // A stale "no login" decision or a command that did not start must not
+  // create a login after the member has already obtained a valid credential.
+  if (reason !== "denied" && usableCredential(app, id, m.kind, hold)) return;
   // The owner's login already answered this call: one reminder a day for the credential, not one per resource.
   const key = reason !== "denied" ? "invite" : detail.covered ? "denied:covered" : `denied:${detail.applyUrl!.slice(0, 300)}`;
   if (hold.notified[key] === today) return;
@@ -479,7 +482,8 @@ export function startCredentialLogin(app: App, id: string, kind: string, why?: s
       save(app, id, kind, { ...credentialHold(app, id, kind), ...result, suppliedBackends: m.provides.backends, expiresAt: result.expiresAt, state: "logged-in",
         refreshAt: owner ? undefined : refreshAt(m, result.expiresAt), checkedAt: now(), checkedDay: day(app), error: undefined,
         // The day of this login: its reminders follow for two weeks even before a command uses it (idleHold).
-        notified: { login: day(app) } });
+        notified: { ...Object.fromEntries(Object.entries(credentialHold(app, id, kind).notified)
+          .filter(([key, at]) => at === day(app) && (key === "invite" || key.startsWith("denied:")))), login: day(app) } });
       loginChangedAt.set(key, Date.now());
       settleLoginCard(app, id, m, p, "done");
       remindHold(app, id, m);

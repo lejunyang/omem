@@ -164,3 +164,30 @@ it.skipIf(process.platform === "win32")("aad 和 git 一样另挂一份到 /tmp/
   // Only the shim on PATH: that is what there is.
   expect(commandMounts(guarded, shims).join(" ")).toContain(`--ro-bind ${multi} /tmp/.omem-programs/aad`);
 });
+
+
+it.skipIf(process.platform === "win32")("解析 OneSDK 共享 npm 的真实命令，不挂载宿主 shim 或整个 SDK 数据目录", () => {
+  const data = join(root, "osdk"), shims = join(data, "shims"), prefix = join(data, "global/npm");
+  const file = join(prefix, "lib/node_modules/sample-tool/bin.js"), bin = join(prefix, "bin/sample-tool");
+  const shim = join(root, "manager/osdk-shim");
+  for (const dir of [shims, dirname(file), dirname(bin), dirname(shim)]) mkdirSync(dir, { recursive: true });
+  writeFileSync(shim, "#!/bin/sh\nexit 127\n", { mode: 0o755 });
+  writeFileSync(file, "#!/usr/bin/env node\nconsole.log('ok')\n", { mode: 0o755 });
+  symlinkSync(shim, join(shims, "sample-tool"));
+  symlinkSync(file, bin);
+  vi.stubEnv("PATH", shims);
+  const profile = agentProfileSchema.parse({ id: "fixture", command: process.execPath, transport: "acp" });
+  const scope = { profile, workspace: { ro: [], rw: [] } };
+  const call = { command: "sample-tool", args: [], cwd: home };
+  const plan = executorMounts(app, "owner", scope, call, undefined, false, false);
+  expect(plan.file).toBe(bin);
+  expect(plan.ro).toContain(file);
+  expect(plan.ro).toContain(join(prefix, "lib/node_modules"));
+  expect(plan.ro).not.toContain(data);
+  expect(plan.ro).not.toContain(shim);
+  expect(plan.links).toContainEqual({ path: bin, target: file });
+  // A global launcher is not a grant to arbitrary files outside its install.
+  rmSync(bin);
+  symlinkSync(shim, bin);
+  expect(() => executorMounts(app, "owner", scope, call, undefined, false, false)).toThrow("宿主没有安装命令");
+});
