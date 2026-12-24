@@ -1,5 +1,5 @@
 {
-  "sqliteVersion": 317,
+  "sqliteVersion": 318,
   "objects": [
     {
       "name": "chunks_fts",
@@ -2276,6 +2276,11 @@
     },
     {
       "table": "source_routes",
+      "column": "rowid",
+      "references": []
+    },
+    {
+      "table": "source_versions",
       "column": "rowid",
       "references": []
     },

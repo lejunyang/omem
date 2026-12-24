@@ -6,6 +6,7 @@ import { wikiKnowledgePageIds } from "../wiki/checks.ts";
 import { isSearchAnswer } from "./answer.ts";
 import { extractLinks } from "../wiki/store.ts";
 import type { Hit } from "./search.ts";
+import { archiveSearches } from "./search-archive.ts";
 import { searchRun } from "./trace.ts";
 
 export type SearchResult = { kind: Hit["type"]; ref: string; space: string; rank: number; score: number; via: string[] };
@@ -186,7 +187,10 @@ export function finishSearchLog(app: App, runId: string) {
   finally { turns.get(app)?.delete(runId); }
 }
 
-/** One indexed batch per hourly cleanup; leaves time for other work between batches. */
+/** One indexed batch per hourly cleanup, put into the archive first (search-archive.ts); leaves time for other work between batches. */
 export function pruneSearchLog(app: App, at = Date.now()) {
-  return Number(run(app.db, "delete from search_log where id in (select id from search_log where at < ? order by at limit 2000)", new Date(at - 30 * 86400_000).toISOString()).changes);
+  const rows = all<{ id: string; at: string }>(app.db, "select * from search_log where at < ? order by at limit 2000", new Date(at - 30 * 86400_000).toISOString());
+  archiveSearches(app, rows);
+  tx(app.db, () => { for (const r of rows) run(app.db, "delete from search_log where id = ?", r.id); });
+  return rows.length;
 }
