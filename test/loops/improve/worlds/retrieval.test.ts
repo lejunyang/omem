@@ -230,6 +230,8 @@ it("gives nothing to someone who may not see it, whichever way they ask", async 
   doc(app, "open.md", "# 公开\n报销标准：每晚 600 元。", "team");
   const kept = doc(app, "kept.md", "# 受限\n报销标准：每晚 600 元，只给经理看。", "team");
   run(app.db, "update sources set visibility = 'restricted' where id = ?", kept);
+  const asked = doc(app, "asked.md", "# 要问飞书\n报销标准：每晚 600 元。", "team");
+  run(app.db, "update sources set visibility = 'lark-access', meta = ? where id = ?", JSON.stringify({ documentId: "docx1" }), asked);
   const q = [query("报销标准", { spaces: null }), query("报销标准", { spaces: ["personal"] })];
   const check = await checkAccess(app, q, "li");
   expect(check.leaks).toEqual([]);
@@ -239,6 +241,7 @@ it("gives nothing to someone who may not see it, whichever way they ask", async 
   const theirs = await search(app, "报销标准", { userId: "owner", record: false });
   const why = new Map(leaksIn(app, "li", "q", theirs).map((l) => [l.id, l.why]));
   expect(why.get(kept)).toBe("只对部分人开放");
+  expect(why.get(asked)).toBe("没核对过飞书权限就给了正文");
   expect([...why.values()]).toContain("不能读这个空间");
   expect(leaksIn(app, "li", "q", theirs.filter((h) => h.uri === "open.md"))).toEqual([]);
   expect((await checkAccess(app, q, "nobody"))).toMatchObject({ returned: 0, leaks: [] });
