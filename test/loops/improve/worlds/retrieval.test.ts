@@ -1,4 +1,5 @@
-import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { execFileSync } from "node:child_process";
+import { mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
@@ -343,4 +344,32 @@ describe("the report", () => {
     expect(r.compared[0].shared10).toBeCloseTo(1 / 6, 10);
     expect(renderReport(r)).toContain("还没有判分");
   });
+});
+
+describe("the script", () => {
+  it("asks at the moment it is given: a page ranks lower while nobody opened it in the 30 days before, whenever it is measured", () => {
+    const app = library(), { dir } = store(), home = app.home;
+    const write = (slug: string, title: string, body: string) => writePage(app, "personal", slug, { meta: { title }, body }, { actor: "agent", commit: false });
+    write("guide", "差旅指南", "报销先看制度。");
+    write("desk", "财务窗口", "报销先看制度，再问财务，窗口在三楼，周一到周五都有人。");
+    const shown = JSON.stringify([{ kind: "page", ref: "page:personal/guide", space: "personal", rank: 1, score: 1, via: ["知识页"] }]);
+    for (let i = 0; i < 10; i++) run(app.db, "insert into search_log(id, at, run_id, user_id, purpose, query, query_hash, results) values(?,?,'r','owner','answer','报销','h',?)", `l${i}`, `2026-03-0${i % 9 + 1}T08:00:00.000Z`, shown);
+    closeReadProcess(app);
+    app.db.close();
+    apps.splice(0);
+    writeFileSync(join(dir, "configs.json"), JSON.stringify([{ key: "pages", label: "只搜页面", search: { types: ["page"], rerank: false } }]));
+    writeFileSync(join(dir, "queries.jsonl"), JSON.stringify({ text: "报销", group: "agent", spaces: ["personal"] }) + "\n");
+    const measured = (at: string) => {
+      const md = execFileSync(process.execPath, ["scripts/eval-world-retrieval.ts", "--home", home, "--evals", dir, "--world", at.slice(0, 10), "--configs", join(dir, "configs.json"), "--queries", join(dir, "queries.jsonl"), "--at", at], { encoding: "utf8" }).trim();
+      const r = JSON.parse(readFileSync(md.replace(/md$/, "json"), "utf8"));
+      return { at: r.at as string, asOf: r.asOf as string, titles: r.queries[0].results.pages.found.map((f: { id: string }) => f.id) as string[] };
+    };
+    const then = measured("2026-03-15T00:00:00.000Z"), later = measured("2026-06-15T00:00:00.000Z");
+    expect(later.titles).toHaveLength(2);
+    expect(then.titles).toEqual([...later.titles].reverse());
+    expect(then.asOf).toBe("2026-03-15T00:00:00.000Z");
+    // Named by the real time: measuring the same moment again does not write over the last report.
+    expect(Math.abs(Date.parse(then.at) - Date.now())).toBeLessThan(600_000);
+    expect(readdirSync(join(dir, "retrieval", "2026-03-15")).filter((f) => f.endsWith(".md"))[0]).toBe(`${then.at.slice(0, 19).replace(/[:T]/g, "-")}.md`);
+  }, 120_000);
 });

@@ -19,7 +19,7 @@ type ConfigFigures = {
   late: { id: string; parts: string[] }[];
 };
 export type Report = {
-  world: string; at: string; judged: { pooled: number; added: number; left: number; by: Record<string, number> };
+  world: string; at: string; /** The moment the queries were asked at, when the clock was set to one. */ asOf?: string; judged: { pooled: number; added: number; left: number; by: Record<string, number> };
   configs: ConfigFigures[]; layers: Layers | null; compared: Comparison[]; access: AccessCheck | null; warnings: string[];
   queries: (Query & { results: Record<string, { score: Score; found: { id: string; lines: string; via: string[]; grade: number | null }[] }> })[];
 };
@@ -85,7 +85,7 @@ export function renderReport(r: Report): string {
   const cell = (s: Summary | undefined) => (s?.queries ? `${num(s.ndcg10)}（${s.queries}）` : "—");
   return [
     `# 检索评测：${r.world}`,
-    `${r.at.slice(0, 16).replace("T", " ")} UTC。${r.queries.length} 个查询：${counts.join("、")}。\n\n各配置前 20 名合起来 ${r.judged.pooled} 条，这次新判 ${r.judged.added} 条，还有 ${r.judged.left} 条没判（按不相关算）。${by ? `判分来自：${by}。` : ""}`,
+    `${r.at.slice(0, 16).replace("T", " ")} UTC${r.asOf ? `，时钟拨到 ${r.asOf.slice(0, 16).replace("T", " ")}` : ""}。${r.queries.length} 个查询：${counts.join("、")}。\n\n各配置前 20 名合起来 ${r.judged.pooled} 条，这次新判 ${r.judged.added} 条，还有 ${r.judged.left} 条没判（按不相关算）。${by ? `判分来自：${by}。` : ""}`,
     r.warnings.length ? `## 先看这几条\n\n${r.warnings.map((w) => `- ${w}`).join("\n")}` : "",
     scored ? `## 总分\n\n${table(["配置", "有答案的题", "nDCG@10", "召回@20", "第一条有用的在第几（中位）", "前 20 名里没有有用的", "前 10 名没判的", "用时（中位）"], r.configs.map((c) => [c.label, c.all.queries, num(c.all.ndcg10), num(c.all.recall20), c.all.firstAt ?? "—", c.all.none, c.all.unjudged10, `${c.medianMs} ms`]))}` : "## 总分\n\n还没有判分，只有下面不用判分的部分。",
     r.compared.length ? `## 和“${r.configs[0].label}”比\n\n差值后面括号里是 95% 区间，区间含 0 或题数太少就是没分出来。\n\n${table(["配置", "nDCG@10", "召回@20", "变好 / 变差的题", "前 10 名相同的部分", "前 10 名一模一样的题"], r.compared.map((c) => [name.get(c.b)!, verdict(c.ndcg10), verdict(c.recall20), `${c.ndcg10.better} / ${c.ndcg10.worse}`, `${Math.round(c.shared10 * 100)}%`, c.same10]))}` : "",
