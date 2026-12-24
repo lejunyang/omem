@@ -17,6 +17,7 @@ const DIRECT: Record<string, [number, string]> = {
   "src/context/sources/work.ts": [1, "工作文件"],
   "src/context/sources/code/code-baseline.ts": [1, "代码索引"],
   "src/loops/coding/branch/worktree-index.ts": [1, "代码索引"],
+  "src/loops/improve/worlds/intake.ts": [2, "评测回放：只往临时重建的冻结库里放，那些材料收进来时已经处理过"],
   "src/loops/mocks/assist.ts": [1, "Mock 助手这次用的页面采样"],
   "src/context/erasure/chats.ts": [2, "删除：把几行换成“已删除”，和放回去"],
   "src/context/erasure/traces.ts": [1, "删除：清掉和助手的对话里带出来的几段"],
