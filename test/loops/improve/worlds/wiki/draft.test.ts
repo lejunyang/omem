@@ -3,6 +3,7 @@ import "../../../../../src/main.ts";
 import type { App } from "../../../../../src/core/app.ts";
 import { agentProfileSchema } from "../../../../../src/core/config.ts";
 import { run } from "../../../../../src/core/db.ts";
+import { readProcess } from "../../../../../src/context/search/read-process.ts";
 import { upsertSource } from "../../../../../src/context/sources/store.ts";
 import * as replays from "../../../../../src/loops/improve/replay.ts";
 import type { World } from "../../../../../src/loops/improve/worlds/inside.ts";
@@ -17,6 +18,8 @@ import { at, oldSource, pastAsk, testApp } from "../../eval-fixture.ts";
 let app: App;
 beforeEach(() => { app = testApp(); });
 const me = { spaces: ["personal"], userId: "owner" };
+/** 检索的子进程先起好：机器忙时起进程就用掉检索的五秒，搜到的成了空的。 */
+const warm = () => readProcess(app).request({ op: "sql", sql: "select 1", params: [] }, 60_000);
 /** 照顺序给出准备好的回答，记下每次问的是什么。 */
 function answering(...replies: unknown[]) {
   const asked: { title: string; prompt: string }[] = [];
@@ -61,6 +64,7 @@ describe("what the points and the questions are drafted from", () => {
   });
 
   it("throws away a question the library answers after all", async () => {
+    await warm();
     const source = oldSource(app, "refund", "退款说明", "退款超过 7 天由主管批准，金额上限是五百元。");
     const passage = { source, kind: "doc", title: "退款说明", from: 1, lines: ["退款超过 7 天由主管批准。"] };
     const ask = (reply: unknown) => answering({ question: "退款的金额上限是多少？" }, reply);
@@ -139,6 +143,7 @@ describe("the drafting job", () => {
   const params = { spaceId: "personal", points: 2, asked: { days: 30, limit: 5 }, material: 1, none: 1, seed: 1 };
 
   it("makes both lists in one go, each from materials of its own, with the judge that was chosen", async () => {
+    await warm();
     await expect(wikiDraft(world(), params)).rejects.toThrow("eval-judge");
     const profile = agentProfileSchema.parse({ id: "judge", transport: "acp", command: process.execPath });
     app.config.agents.profiles = [profile];
