@@ -72,7 +72,7 @@ export async function sweepItems(app: App) {
   const expired = expireDue(app);
   (await import("../../../context/items/work/auto.ts")).sweepCandidates(app);
   try { (await import("../../../context/items/changes/update-proposals.ts")).settleItemUpdates(app); } catch (e) { console.warn(`[omem] 跨空间的事项进展没并入：${(e as Error).message}`); }
-  try { await (await import("../../../context/metrics/metrics.ts")).sweepMetricProposals(app); } catch (e) { console.warn(`[omem] 指标提议没清点：${(e as Error).message}`); }
+  try { await (await metricModule()).sweepMetricProposals(app); } catch (e) { console.warn(`[omem] 指标提议没清点：${(e as Error).message}`); }
   // Each person's items in a run of their own (their AI login first, then the owner's: member-run-ai.ts
   // QUIET_MEMBER_KINDS), one at a time per person. The owner's id stays in `settle`; members' in `members`.
   const people = [OWNER, ...listUsers(app).filter((u) => u.id !== OWNER && activeUser(u) && u.kind === "person").map((u) => u.id)];
