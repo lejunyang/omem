@@ -100,6 +100,15 @@ export function reachOf(db: Db, home: string, scope: WorldScope, library: string
 
   const memories = new Map(rowsIn(db, "memories", "space_id", whole).filter(seen).map((m) => [String(m.id), m]));
   const kept = new Set([...memories.values()].filter((m) => within([...canonical(db, new Set(sourcesIn(refsOf(m.source_refs))))], true)).map((m) => String(m.id)));
+  // What a run is told along with its role wherever it works (kernel/agent/run/lessons.ts): this account's preferences,
+  // and what each role and profile has learnt. In a slice too, like the roles themselves.
+  for (const m of rowsIn(db, "memories", "space_id", readable.keys()).filter(seen)) {
+    const own = readable.get(String(m.space_id))!, at = String(m.space_id);
+    if (m.kind === "preference" ? own.kind !== "personal" || (m.user_id ?? "owner") !== scope.user : m.kind !== "experience" || !m.agent) continue;
+    memories.set(String(m.id), m);
+    kept.add(String(m.id));
+    if (!why.has(at)) why.set(at, "cited");
+  }
   // A version chain goes whole or a correction points at nothing.
   for (let more = true; more;) {
     more = false;
@@ -174,6 +183,9 @@ const SPACE_FILES = new Set(["SPACE.md", "log.md", "wiki", "sections"]);
 /** What the runs are told by, shared by every space. */
 export const SHARED = ["_roles", "_skills", "_agents", "_answers", "_flows"];
 
+/** Which skills are put together or switched off (context/skills/skill-groups.ts): without it a run is told of every one. */
+const SHARED_FILES = ["skill-groups.json"];
+
 /** The library's files that go in, as paths with forward slashes under `library/`. */
 export function* libraryPaths(home: string, r: Reach): Generator<string> {
   const root = join(home, "library");
@@ -190,5 +202,6 @@ export function* libraryPaths(home: string, r: Reach): Generator<string> {
     for (const path of walk(`${space}/${name}`)) if (name !== "wiki" || !path.endsWith(".md") || r.pages.has(`${space}/${path.slice(space.length + 6, -3)}`)) yield path;
   }
   for (const dir of SHARED) yield* walk(dir);
+  for (const name of SHARED_FILES) if (existsSync(join(root, name))) yield name;
 }
 export const readLibrary = (home: string, path: string) => readFileSync(join(home, "library", path));

@@ -25,7 +25,7 @@ export type Manifest = {
   /** The last thing that had happened in the library when it was frozen. */
   at: string;
   createdAt: string;
-  /** `asked` and `related` whole; of a `cited` one only the materials the others rest on. */
+  /** `asked` and `related` whole; of a `cited` one only the materials the others rest on and what runs are told from it. */
   spaces: { id: string; name: string; kind: string; why: "asked" | "related" | "cited" }[];
   /** The source's database version, and the omem that froze it. */
   schema: number; omem: string; commit: string | null;
