@@ -193,10 +193,10 @@ export type ScriptResult = { code: number | null; stdout: string; stderr: string
  * Runs code the owner saved, the one way scripts run on this machine (a rule's script action, a probe
  * of rules/probes.ts): a directory of its own under the data directory, a small environment (`env` adds
  * OMEM_* values — never omem's secrets), the input on stdin, the command rules' wrappers in front of
- * PATH, output capped at COMMAND_OUTPUT_LIMIT, killed at the timeout or the signal. The directory is
+ * PATH, output capped at `outputLimit` (COMMAND_OUTPUT_LIMIT), killed at the timeout or the signal. The directory is
  * removed afterwards. Never throws for the script's own failure: the caller reads `code` / `timedOut`.
  */
-export async function execScript(app: App, o: { runId: string; spaceId: string; runtime: ScriptAction["runtime"]; code: string; timeoutSec: number; stdin: string; env: Record<string, string>; signal?: AbortSignal }): Promise<ScriptResult> {
+export async function execScript(app: App, o: { runId: string; spaceId: string; runtime: ScriptAction["runtime"]; code: string; timeoutSec: number; stdin: string; env: Record<string, string>; signal?: AbortSignal; outputLimit?: number }): Promise<ScriptResult> {
   const { cmd, ext } = runtimeCommand(o.runtime);
   // Command rules apply to scripts too (agents/command-gate.ts): the wrappers in front of PATH, and a
   // token that only identifies this run to the gate (no tools).
@@ -221,7 +221,7 @@ export async function execScript(app: App, o: { runId: string; spaceId: string; 
       const timer = setTimeout(() => ((timedOut = true), stop()), o.timeoutSec * 1000);
       if (o.signal?.aborted) stop();
       o.signal?.addEventListener("abort", stop, { once: true });
-      p.stdout.setEncoding("utf8").on("data", (d: string) => (stdout = (stdout + d).slice(-COMMAND_OUTPUT_LIMIT)));
+      p.stdout.setEncoding("utf8").on("data", (d: string) => (stdout = (stdout + d).slice(-(o.outputLimit ?? COMMAND_OUTPUT_LIMIT))));
       p.stderr.setEncoding("utf8").on("data", (d: string) => (stderr = (stderr + d).slice(-COMMAND_OUTPUT_LIMIT)));
       p.on("error", (err) => (stderr += `\n${err.message}`));
       p.on("close", (code) => {

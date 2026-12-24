@@ -4,9 +4,9 @@ import { all, one, run } from "../../../core/db.ts";
 import { OWNER } from "../../../core/users.ts";
 import { hostAccount } from "../../../kernel/identity/space-jobs.ts";
 import { runUser } from "../../../kernel/identity/run-subjects.ts";
-import { HttpError, now, truncate } from "../../../core/util.ts";
+import { COMMAND_OUTPUT_LIMIT, HttpError, now, truncate } from "../../../core/util.ts";
 import { addRunEvent, createRun, getRun, setRunOutput, trackAbort, type Run } from "../../../kernel/agent/run/runs.ts";
-import { fenced, type ScriptArgs, type ScriptRun } from "../../../kernel/runs/script-watch.ts";
+import { fenced, type ScriptArgs, type ScriptRun, type ScriptTry } from "../../../kernel/runs/script-watch.ts";
 import { execScript, runtimeCommand } from "../script.ts";
 import { PROBE_KEY } from "./probe-key.ts";
 import { extend, extensions } from "../../../kernel/modules/extension-points.ts";
@@ -165,7 +165,7 @@ async function runOne(app: App, probeName: string, o: Parameters<typeof runProbe
 const reasonOf = (text: string) => text.split("\n").findLast((l) => /^\s*[\w.]*(Error|Exception)\b.*:/.test(l))?.trim() ?? text;
 
 /** The code itself, inside a run that is already there. */
-async function runCode(app: App, at: { runId: string; spaceId: string; signal?: AbortSignal }, p: Probe, event: Record<string, unknown>) {
+async function runCode(app: App, at: { runId: string; spaceId: string; signal?: AbortSignal; outputLimit?: number }, p: Probe, event: Record<string, unknown>) {
   const stdin = JSON.stringify(event);
   const out = await execScript(app, {
     ...at, runtime: p.runtime, code: p.code, timeoutSec: p.timeoutSec, stdin,
@@ -176,8 +176,11 @@ async function runCode(app: App, at: { runId: string; spaceId: string; signal?: 
   return { out, ok, error };
 }
 
-/** A probe run created just now: marked running before the worker can pick it, run here, closed here. */
-async function execute(app: App, r: Run, p: Probe, event: Record<string, unknown>, signal?: AbortSignal): Promise<ProbeResult> {
+/**
+ * A probe run created just now: marked running before the worker can pick it, run here, closed here.
+ * `whole`: takes an output longer than a run keeps (`outputLimit`); the run then has its beginning.
+ */
+async function execute(app: App, r: Run, p: Probe, event: Record<string, unknown>, signal?: AbortSignal, whole?: { outputLimit: number; stdout: string }): Promise<ProbeResult> {
   run(app.db, "update runs set status = 'running', started_at = ? where id = ? and status = 'queued'", now(), r.id);
   app.emit({ type: "run", runId: r.id, status: "running" });
   const controller = new AbortController();
@@ -186,10 +189,11 @@ async function execute(app: App, r: Run, p: Probe, event: Record<string, unknown
   const untrack = trackAbort(r.id, controller);
   let result: ProbeResult;
   try {
-    const { out, ok, error } = await runCode(app, { runId: r.id, spaceId: r.spaceId ?? "personal", signal: controller.signal }, p, event);
+    const { out, ok, error } = await runCode(app, { runId: r.id, spaceId: r.spaceId ?? "personal", signal: controller.signal, outputLimit: whole?.outputLimit }, p, event);
+    if (whole) whole.stdout = out.stdout;
     const text = (ok ? out.stdout : out.stderr || out.stdout).trim();
     result = { name: p.name, description: p.description, ok, output: truncate(text, PROBE_TEXT_LIMIT), ms: out.ms, timedOut: out.timedOut, exitCode: out.code, direct: p.direct, runId: r.id };
-    setRunOutput(app, r.id, { exitCode: out.code, timedOut: out.timedOut, ms: out.ms, stdout: out.stdout, stderr: out.stderr });
+    setRunOutput(app, r.id, { exitCode: out.code, timedOut: out.timedOut, ms: out.ms, stdout: truncate(out.stdout, COMMAND_OUTPUT_LIMIT), stderr: out.stderr });
     const status = controller.signal.aborted ? "cancelled" : ok ? "done" : "failed";
     addRunEvent(app, r.id, ok ? "status" : "error", ok ? { text: `预查完成（${out.ms} 毫秒）` } : { message: error });
     run(app.db, "update runs set status = ?, error = ?, finished_at = ? where id = ?", status, error, now(), r.id);
@@ -231,9 +235,9 @@ export function probesText(results: ProbeResult[], limit = PROBE_TEXT_LIMIT) {
     .join("\n");
 }
 
-// ------------------------------------------------------------------ run on a timer (a wake's on_script)
+// ------------------------------------------------------------------ run on a timer (a wake's on_script, a metric taken by a script)
 
-const timed = (args: ScriptArgs) => ({ kind: "watch", via: "wake", at: now(), args, captures: {} });
+const timed = (args: ScriptArgs, via: ScriptTry["via"] = "wake") => ({ kind: "watch", via, at: now(), args, captures: {} });
 
 /** One of a wake's repeated checks, inside the wake's own run. `match` is about messages: not looked at here. */
 export async function checkProbe(app: App, probeName: string, args: ScriptArgs, at: { runId: string; spaceId: string; signal?: AbortSignal }): Promise<ScriptRun> {
@@ -241,13 +245,13 @@ export async function checkProbe(app: App, probeName: string, args: ScriptArgs, 
   return { ok, output: out.stdout.trim(), ms: out.ms, ...(error ? { error } : {}) };
 }
 
-/** The check made while the wake is being set, as a probe run of its own under the run that sets it. */
-export async function tryProbeOnce(app: App, probeName: string, args: ScriptArgs, at: { parentId: string | null; spaceId: string; userId: string; title: string }): Promise<ScriptRun> {
+/** One run of it as a probe run of its own: the check made while a wake is being set, a metric's numbers. */
+export async function tryProbeOnce(app: App, probeName: string, args: ScriptArgs, at: ScriptTry): Promise<ScriptRun & { runId: string }> {
   const p = requireProbe(app, probeName);
   const r = createRun(app, { kind: "probe", spaceId: at.spaceId, title: truncate(at.title, 80), input: { probe: p.name, runtime: p.runtime, timeoutSec: p.timeoutSec, args }, parentId: at.parentId, userId: at.userId });
-  const result = await execute(app, r, p, timed(args));
-  const { output, error } = getRun(app, r.id);
-  return { ok: result.ok, output: String(output.stdout ?? "").trim(), ms: result.ms, ...(result.ok ? {} : { error: error ?? "没有跑成" }) };
+  const whole = { outputLimit: at.outputLimit ?? COMMAND_OUTPUT_LIMIT, stdout: "" };
+  const result = await execute(app, r, p, timed(args, at.via), undefined, whole);
+  return { ok: result.ok, output: whole.stdout.trim(), ms: result.ms, runId: r.id, ...(result.ok ? {} : { error: getRun(app, r.id).error ?? "没有跑成" }) };
 }
 
 // ------------------------------------------------------------------ proposals
