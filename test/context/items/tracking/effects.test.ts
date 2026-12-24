@@ -224,7 +224,9 @@ describe("定级准不准", () => {
     const { diff } = await detail("tracking-tune", p.id);
     expect(diff[1].after).toMatch(/^决策模型定成「小改动」的，有 3 件后来被人改成了「常规需求」。\n是这 3 件：(《需求 S-[123]》){3}$/);
     await decide("tracking-tune", p, "adopt");
-    expect(trackingOf(app, "team").tiers!.find(x => x.id === "normal")!.hint).toMatch(/两三个角色接力。像(《需求 S-[123]》){3}这样的也算这一级$/);
+    const { hint } = trackingOf(app, "team").tiers!.find(x => x.id === "normal")!, old = `${BUILTIN_TIERS[1].hint}。`;
+    expect(hint.startsWith(old)).toBe(true);
+    expect(hint.slice(old.length)).toMatch(/^像(《需求 S-[123]》){3}这样的也算这一级$/);
     await decide("tracking-tune", p, "undo");
     expect(trackingOf(app, "team").tiers).toBeUndefined();
     at(4); await reviewEffects(app);
