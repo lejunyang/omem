@@ -1,3 +1,5 @@
+import { existsSync, readFileSync } from "node:fs";
+import { join } from "node:path";
 import type { TokenCounts } from "../../../kernel/agent/types.ts";
 
 /** One thing a run did, in the order it happened (`products/timeline.json`): what an attribution reads first. */
@@ -42,4 +44,9 @@ export function usageOf(turns: Turn[]) {
     for (const k of ["input", "output", "cached"] as const) sum[k] = (sum[k] ?? 0) + (tokens?.[k] ?? 0);
   }
   return by;
+}
+/** What a replay cost, in and out, by the products in its `out`; 0 when the backend does not say. */
+export function spent(out: string) {
+  const file = join(out, "products", "usage.json"), { roles } = existsSync(file) ? JSON.parse(readFileSync(file, "utf8")) as { roles: ReturnType<typeof usageOf> } : { roles: {} };
+  return Object.values(roles).reduce((sum, r) => sum + (r.input ?? 0) + (r.output ?? 0), 0);
 }

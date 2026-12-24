@@ -5,11 +5,12 @@ import { all } from "../../../../core/db.ts";
 import { createSpace, ensurePersonalSpace, findSpace } from "../../../../core/spaces.ts";
 import { NOT_FOUND } from "../../../../context/memory/gaps.ts";
 import { levelSql } from "../../../../context/sources/intake/attention.ts";
-import { getSource, sourceText } from "../../../../context/sources/store.ts";
+import { sourceText } from "../../../../context/sources/store.ts";
 import { versionAt } from "../../../../context/sources/versions.ts";
 import { TIME_CUT_KINDS, visibleLines } from "../../replay-view.ts";
 import { runInWorld, type WorldJob } from "../host.ts";
-import type { Material, MemoryChanges } from "../jobs/memory-write.ts";
+import { asMaterial, type Material } from "../intake.ts";
+import type { MemoryChanges } from "../jobs/memory-write.ts";
 
 /**
  * Weeks of material taken in day by day, with an examination at the end of every week (docs/v2/loops/worlds.md
@@ -117,9 +118,9 @@ export function materialDays(app: App, spaceId: string, from: string, to: string
   const rows = all<{ id: string; captured_at: string; updated_at: string }>(app.db, `select s.id, s.captured_at, s.updated_at from sources s where s.space_id = ? and s.deleted_at is null
     and s.updated_at > ? and s.captured_at < ? and s.kind not in (select value from json_each(?)) and coalesce(${levelSql("s")}, 'normal') in ('focus', 'normal') order by s.captured_at, s.id`, spaceId, from, to, JSON.stringify(LEFT_OUT));
   for (const row of rows) {
-    const { kind, uri, title, meta: { appendedFrom: _from, unreadSince: _since, ...meta } } = getSource(app, row.id), as = { kind, uri, title, meta };
-    if (TIME_CUT_KINDS.has(kind)) {
-      const text = sourceText(app, row.id), lines = text.split("\n"), cut = Array.from({ length: count + 1 }, (_, i) => visibleLines(app, { asOf: at(i) }, row.id, text));
+    const as = asMaterial(app, row.id), { text } = as;
+    if (TIME_CUT_KINDS.has(as.kind)) {
+      const lines = text.split("\n"), cut = Array.from({ length: count + 1 }, (_, i) => visibleLines(app, { asOf: at(i) }, row.id, text));
       for (const [i, day] of days.entries()) {
         const said = lines.filter((_, n) => cut[i + 1][n] && !cut[i][n]);
         if (said.length) day.materials.push({ ...as, text: said.join("\n") });
@@ -130,7 +131,7 @@ export function materialDays(app: App, spaceId: string, from: string, to: string
     for (const [i, day] of days.entries()) {
       if (!changes.some(t => t >= at(i) && t < at(i + 1))) continue;
       const then = versionAt(app, row.id, new Date(start + (i + 1) * DAY - 1).toISOString());
-      if (then) day.materials.push(then === "now" ? { ...as, text: sourceText(app, row.id) } : { ...as, uri: then.uri, title: then.title, meta: then.meta, text: then.text });
+      if (then) day.materials.push(then === "now" ? as : { ...as, uri: then.uri, title: then.title, meta: then.meta, text: then.text });
     }
   }
   return days.filter(d => d.materials.length);

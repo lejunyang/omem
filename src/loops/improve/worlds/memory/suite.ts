@@ -3,16 +3,17 @@ import { rm } from "node:fs/promises";
 import { join } from "node:path";
 import { readConfigDocument } from "../../../../core/config.ts";
 import { readKeys } from "../../../../kernel/agent/ai/ai-keys.ts";
+import { gate } from "../gate.ts";
 import { runInWorld, type Settings, type WorldJob } from "../host.ts";
 import { scoreRecall, type RecallCase } from "./recall.ts";
 import { openResult } from "../results.ts";
+import type { Setup } from "../suite.ts";
 import { memoryLines, renderReport, summarize, type Measured, type Report } from "./report.ts";
 import { reviewItems, scoreReview } from "./spoil.ts";
 import type { Known } from "./known.ts";
 import { emptyLibrary, runTimeline, scoreExams, worldSteps, type Day, type ExamQuestion, type Marker } from "./timeline.ts";
 import { scoreWrites, type Same, type WriteCase } from "./writes.ts";
 
-export type Setup = { name: string; config?: Settings };
 export type Cases = {
   recall?: RecallCase[];
   write?: WriteCase[];
@@ -35,16 +36,6 @@ export type SuiteInput = Pick<WorldJob, "home" | "keys" | "timeoutMs"> & {
   /** A model's word instead of the rules on whether two texts say the same, or an answer is right. */
   same?: Same; mark?: Marker;
 };
-
-/** `n` at a time, in order. */
-function gate(n: number) {
-  const waiting: (() => void)[] = [];
-  let free = n;
-  return async <T>(work: () => Promise<T>): Promise<T> => {
-    if (free) free--; else await new Promise<void>(go => waiting.push(go));
-    try { return await work(); } finally { const next = waiting.shift(); if (next) next(); else free++; }
-  };
-}
 
 /**
  * All the questions there are, for every configuration as many times as asked. What did not go through is named in the

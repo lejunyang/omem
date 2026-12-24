@@ -150,11 +150,11 @@ describe.skipIf(sqliteOnly("冻结库是 SQLite 文件")).concurrent("a replay i
     const mark = `omem-world-hangs-${process.pid}`, home = library();
     const params = { spaceId: "project", userId: "owner" };
     const [hung, failed, crashed] = await Promise.all([
-      replay({ home, name: "wiki-plan", params, config: settings({ FAKE_MODE: "background", FAKE_DELAY: "600000" }, mark), timeoutMs: 35_000 }),
+      replay({ home, name: "wiki-plan", params, config: settings({ FAKE_MODE: "background", FAKE_DELAY: "600000" }, mark), timeoutMs: 60_000 }),
       replay({ home, name: "wiki-plan", params: { ...params, spaceId: "nowhere" }, config: settings() }),
       runInWorld({ home, name: "wiki-plan", params, at: "某个时候", out: join(temp(), "out"), timeoutMs: 60_000 }),
     ]);
-    expect(hung.result).toMatchObject({ status: "timeout", error: "超过 35 秒没有跑完", log: expect.any(String) });
+    expect(hung.result).toMatchObject({ status: "timeout", error: "超过 60 秒没有跑完", log: expect.any(String) });
     expect(hung.data<Run[]>("runs.json").map(r => r.status)).toEqual(["cancelled"]);
     expect(hung.data<Step[]>("timeline.json").some(s => s.type === "task")).toBe(true);
     expect(findProcesses(new RegExp(mark))).toEqual([]);

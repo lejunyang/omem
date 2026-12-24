@@ -108,7 +108,7 @@
       "files": {}
     },
     "dynamic": {
-      "count": 778,
+      "count": 780,
       "files": {
         "src/adapters/channels/lark/board-lark-read.ts": 1,
         "src/adapters/channels/lark/bot/lark-actions.ts": 1,
@@ -354,6 +354,7 @@
         "src/loops/improve/replay/views.ts": 2,
         "src/loops/improve/worlds/build.ts": 1,
         "src/loops/improve/worlds/freeze.ts": 1,
+        "src/loops/improve/worlds/jobs/wiki-update.ts": 2,
         "src/loops/improve/worlds/memory/known.ts": 1,
         "src/loops/improve/worlds/memory/timeline.ts": 1,
         "src/loops/improve/worlds/scope.ts": 1,
@@ -750,7 +751,7 @@
       }
     },
     "json_each": {
-      "count": 298,
+      "count": 300,
       "files": {
         "src/adapters/channels/lark/auth/lark-readers-sync.ts": 1,
         "src/adapters/channels/lark/board-lark-read.ts": 2,
@@ -890,10 +891,12 @@
         "src/loops/improve/replay/views.ts": 1,
         "src/loops/improve/worlds/inside.ts": 1,
         "src/loops/improve/worlds/jobs/memory-review.ts": 1,
+        "src/loops/improve/worlds/jobs/steps.ts": 1,
         "src/loops/improve/worlds/memory/known.ts": 2,
         "src/loops/improve/worlds/memory/timeline.ts": 1,
         "src/loops/improve/worlds/scope.ts": 1,
         "src/loops/improve/worlds/tables.ts": 1,
+        "src/loops/improve/worlds/wiki/changes.ts": 1,
         "src/loops/insights/search-funnel.ts": 3,
         "src/loops/intake/listen-http.ts": 1,
         "src/loops/intake/listen.ts": 1,
