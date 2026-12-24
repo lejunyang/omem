@@ -62,6 +62,11 @@ describe("how much context a rate-limited key carries", () => {
     say({ sessionUpdate: "tool_call", toolCallId: "c", title: "Compact conversation", status: "in_progress" });
     expect(say({ sessionUpdate: "tool_call_update", toolCallId: "c", status: "completed" })).toBe(false);
     expect(seen.map((e) => e.type === "status" && e.compact)).toEqual([{ times: 1, used: 101_000 }, { times: 2 }]);
+    // Codex: the context after the compaction comes before the compaction itself.
+    const late = compactionWatch({ compactAt: 100_000, times: 3 }), told: AgentEvent[] = [];
+    for (const n of [60_000, 101_000, 88_000, 29_000]) late.usage(n);
+    late.update({ sessionUpdate: "compaction_update", compactionId: "b", status: "completed" } as never, (e) => told.push(e));
+    expect(told).toMatchObject([{ text: "上下文到 101K，压缩了第 1 次，剩 29K（最多 3 次）", compact: { times: 1, used: 101_000 } }]);
     // Full a third time while two calls run side by side: the second one is let finish.
     say({ sessionUpdate: "tool_call", toolCallId: "1", title: "read", status: "in_progress" });
     say({ sessionUpdate: "tool_call", toolCallId: "2", title: "read", status: "in_progress" });

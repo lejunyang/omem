@@ -40,7 +40,7 @@ export async function standardOptions(app: App, spaceId: string, { stages, rows 
   }
   return {
     /** 这个空间的单子会有的插件提醒，每种能单独关。 */
-    given: pluginObjectKinds().filter(k => used.has(k.plugin)).flatMap(k => Object.entries(k.signals ?? {}).map(([id, label]) => ({ key: `${k.plugin}:${id}`, label, source: nameOf(k.plugin), object: k.label }))),
+    given: [...new Map(pluginObjectKinds().filter(k => used.has(k.plugin)).flatMap(k => Object.entries(k.signals ?? {}).map(([id, label]) => [`${k.plugin}:${id}`, { key: `${k.plugin}:${id}`, label, source: nameOf(k.plugin), object: k.label }] as const)).reverse()).values()].reverse(),
     problems: [...failed.values()],
     /** 一句话的标准现在判不判得了。 */
     canAsk: decisionReady(app, TASK),

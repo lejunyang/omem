@@ -5,7 +5,7 @@ import { saveAgentSpec, requireGuestSpec } from "../../../../src/kernel/agent/pr
 import * as runner from "../../../../src/kernel/agent/run/runner.ts";
 import { createRun, getRun, type RunContext } from "../../../../src/kernel/agent/run/runs.ts";
 import type { AgentSpec } from "../../../../src/kernel/agent/prompt/specs.ts";
-import { answerGuest } from "../../../../src/kernel/agent/session/guest-answer.ts";
+import { answerGuest, factsOf } from "../../../../src/kernel/agent/session/guest-answer.ts";
 import { takeSteering } from "../../../../src/loops/chat/steer.ts";
 import { testApp } from "../../../helpers.ts";
 
@@ -40,6 +40,16 @@ function ask(lookup?: object, onFacts = vi.fn()) {
   return { id, done, onFacts };
 }
 const status = () => events.filter(e => e.type === "status").map(e => e.data.text).join("\n");
+
+it("只发列成条的数据；没查到时解释的话不发出去", () => {
+  expect(factsOf("没有查到。")).toBe("");
+  expect(factsOf("消息里没有新的编号，只是在追问流程。回一行即可。\n\n没有查到")).toBe("");
+  expect(factsOf("- 编号 1001：配额 0\n- 最近 7 天没有导出记录\n")).toBe("- 编号 1001：配额 0\n- 最近 7 天没有导出记录");
+  expect(factsOf("查到的情况如下：\n\n- 编号 1001：配额 0\n  - 12 月 1 日用完\n\n要往下查得先有主体名。")).toBe("- 编号 1001：配额 0\n  - 12 月 1 日用完");
+  expect(factsOf("无需更新。\n\n这条新消息没有新的编号，归值班的人答复。")).toBe("");
+  expect(factsOf("没有查到：消息里没有编号。\n\n对照以前的案例，多半是配额用完了。")).toBe("");
+  expect(factsOf("没有查到编号 1001 的导出记录，配额是 0")).toBe("没有查到编号 1001 的导出记录，配额是 0");
+});
 
 it("查数的和主的同时开始：查到的先交出去，再递给正在排查的那个，最后只发一条答复", async () => {
   const { id, done, onFacts } = ask({ task: "按编号查配额和最近一次导出", minutes: 3 });

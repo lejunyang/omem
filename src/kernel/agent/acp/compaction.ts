@@ -30,17 +30,21 @@ type Update = { sessionUpdate: string; status?: string | null; compactionId?: st
 
 export function compactionWatch(budget: KeyBudget | null) {
   const done = new Set<string>(), running = new Set<string>(), compacting = new Set<string>();
-  let used = 0, asked = false;
+  let used = 0, peak = 0, asked = false;
   const spent = () => !!budget && (done.size > budget.times || (done.size === budget.times && used >= budget.compactAt * NEARLY));
   const finished = (id: string, emit: (e: AgentEvent) => void) => {
     if (done.has(id)) return;
     done.add(id);
-    emit({ type: "status", text: `上下文${used ? `到 ${kilo(used)}，` : ""}压缩了第 ${done.size} 次${budget ? `（最多 ${budget.times} 次）` : ""}`, compact: { times: done.size, ...(used ? { used } : {}) } });
+    // Codex reports the smaller context first and the compaction after it: say what it was before.
+    const from = peak, to = used < peak ? used : 0;
+    peak = 0;
+    emit({ type: "status", text: `上下文${from ? `到 ${kilo(from)}，` : ""}压缩了第 ${done.size} 次${to ? `，剩 ${kilo(to)}` : ""}${budget ? `（最多 ${budget.times} 次）` : ""}`,
+      compact: { times: done.size, ...(from ? { used: from } : {}) } });
     used = 0;
   };
   return {
     begin() { asked = false; running.clear(); },
-    usage(n: number) { used = n; },
+    usage(n: number) { used = n; peak = Math.max(peak, n); },
     /** Reads one session update; true when the turn is to be stopped here for a handover (said once per turn). */
     update(u: Update, emit: (e: AgentEvent) => void): boolean {
       if (u.sessionUpdate === "compaction_update") {

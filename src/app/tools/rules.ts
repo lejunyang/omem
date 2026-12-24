@@ -14,6 +14,7 @@ import { saveRuleWithConfirmation } from "../../loops/rules/confirmation.ts";
 import { findSpace } from "../../core/spaces.ts";
 import { ruleSpace } from "../../loops/rules/tools/manage.ts";
 import { ruleScope } from "../../loops/rules/visibility.ts";
+import { namedByOwner } from "../../kernel/tools/named-ai.ts";
 import { runLarkChat, ownerAskedThisTurn } from "../../kernel/tools/turn.ts";
 
 const def = moduleDef(RULES_MODULE);
@@ -83,7 +84,7 @@ export function registerSaveRuleTool() {
       const oldRule = beforeBehavior(ctx, { kind: "rule", id: a.id ?? "" });
       const { rule: saved, confirmation } = saveRuleWithConfirmation(ctx.app, {
         ...input, id: a.id, name: a.name ?? (input.name as string), enabled: a.enabled ?? current?.enabled ?? false,
-      } as never, ctx.userId, { ownerAsked, runId: origin ? ctx.runId : null, ownerConversation, spaces: ctx.spaces });
+      } as never, ctx.userId, { ownerAsked, runId: origin ? ctx.runId : null, ownerConversation, spaces: ctx.spaces, namedAi: ai => namedByOwner(ctx, ai) });
       noteBehavior(ctx, { kind: "rule", id: saved.id }, saved.name, oldRule, a);
       const where = (id?: string) => (id ? `空间「${findSpace(ctx.app, id)?.name ?? id}」（${id}）` : "全局（不属于哪个空间）");
       const placed = current && (current.spaceId ?? null) !== (saved.spaceId ?? null) ? `从${where(current.spaceId)}挪到了${where(saved.spaceId)}，它的工作文件一起挪过去` : `建在${where(saved.spaceId)}`;

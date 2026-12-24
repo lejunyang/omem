@@ -1,8 +1,11 @@
+import { readdirSync, readFileSync } from "node:fs";
+import { join } from "node:path";
+import ts from "typescript";
 import { afterEach, expect, it } from "vitest";
 import type { FastifyInstance } from "fastify";
 import { saveOperationRules } from "../../../src/kernel/agent/commands/operation-policy.ts";
 import { createRun } from "../../../src/kernel/agent/run/runs.ts";
-import { auditRows } from "../../../src/kernel/identity/audit-view.ts";
+import { auditLabel, auditRows, OP_VERB } from "../../../src/kernel/identity/audit-view.ts";
 import { audit } from "../../../src/kernel/identity/permissions.ts";
 import { createSpace } from "../../../src/core/spaces.ts";
 import { addMember, createApiToken, createUser } from "../../../src/core/users.ts";
@@ -81,4 +84,43 @@ it("GET /api/security/audit 要能管成员才看得到", async () => {
   const headers = { authorization: `Bearer ${createApiToken(app, "wang", "test")}` };
   expect((await server.inject({ url: "/api/security/audit", headers })).statusCode).toBe(403);
   expect((await server.inject("/api/security/audit?group=nope")).statusCode).toBe(400);
+});
+
+it("代码里会记下的每一种动作都有中文名", () => {
+  // The names a caller puts together at run time, as they come out.
+  const built = ["code.setup", "code.check", "figma.canvas.draw", "figma.canvas.annotate", "rule.run-as.grant", "rule.run-as.decline", "rule.run-as.revoke",
+    "erasure.confirm", "erasure.again", "erasure.received", "credentials.command", "credentials.owner-write", "study.push", "lark.identity.configured", "telegram.identity.configured",
+    ...["add", "revoke", "mode", "audience", "pause", "resume"].map((x) => `queries.${x}`)];
+  const found = new Set(built), verbs = new Set<string>();
+  const scan = (path: string) => {
+    const text = readFileSync(path, "utf8");
+    if (!/\b(audit|record)\(/.test(text)) return;
+    const file = ts.createSourceFile(path, text, ts.ScriptTarget.Latest, true);
+    const literals = (n: ts.Node): string[] => ts.isConditionalExpression(n) ? [...literals(n.whenTrue), ...literals(n.whenFalse)] : ts.isStringLiteralLike(n) ? [n.text] : [];
+    const walk = (n: ts.Node) => {
+      if (ts.isCallExpression(n) && ts.isIdentifier(n.expression)) {
+        if (n.expression.text === "audit" && n.arguments[2]) for (const a of literals(n.arguments[2])) found.add(a);
+        // The command gate's own record: `command.<verb>`.
+        if (n.expression.text === "record" && n.arguments[3]) for (const a of literals(n.arguments[3])) if (/^command\./.test(a)) found.add(a);
+      }
+      ts.forEachChild(n, walk);
+    };
+    walk(file);
+  };
+  for (const root of ["src", "plugins"]) for (const f of readdirSync(root, { recursive: true, encoding: "utf8" })) if (f.endsWith(".ts") && !/node_modules|[\\/]dist[\\/]/.test(f)) scan(join(root, f));
+  expect(found.size).toBeGreaterThan(150);
+  const unnamed = [...found].filter((a) => {
+    const op = /^(command|http|file|tool)\.([a-z]+)$/.exec(a);
+    if (op) verbs.add(op[2]);
+    return auditLabel(a) === a && !(op && OP_VERB[op[2]]);
+  });
+  expect(unnamed).toEqual([]);
+  expect(verbs.has("execute")).toBe(true);
+});
+
+it("保存命令规则不当成跑了一条命令", () => {
+  const app = testApp();
+  audit(app, "owner", "command.rules", "", { count: 2 });
+  audit(app, "owner", "command.protected.settings", "security", {});
+  expect(auditRows(app, "owner").rows.map((r) => [r.group, r.text])).toEqual([["ops", "保存受保护的命令"], ["ops", "保存命令规则"]]);
 });

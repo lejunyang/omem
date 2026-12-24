@@ -135,7 +135,7 @@ async function addNote() {
       <section v-for="c in columns" :key="c.key" class="col">
         <h2 class="section-title row"><Icon :name="c.icon" :size="14" />{{ c.title }} <span class="count">{{ c.items.length }}</span></h2>
         <div class="cards">
-          <router-link v-for="i in c.items" :key="i.id" :to="pageOf(i)" class="card item" :class="{ on: detail?.item.id === i.id, p1: i.priority === 1 }">
+          <router-link v-for="i in c.items" :key="i.id" :to="pageOf(i)" class="card item" :class="{ on: detail?.item.id === i.id, p1: i.priority === 1, tick: mayTick(i) }">
             <div class="row top">
               <button v-if="mayTick(i)" class="check" :title="'标记完成'" @click.prevent="setStatus(i, 'done')"><Icon name="check" :size="12" /></button>
               <span class="ttl" :title="i.title">{{ i.title }}</span>
@@ -144,7 +144,7 @@ async function addNote() {
             <div class="sub muted small row wrap">
               <span v-if="i.remindAt" :class="{ due: new Date(i.remindAt) < new Date() }"><Icon name="bell" :size="12" /> {{ fmtTime(i.remindAt) }}</span>
               <span v-if="i.dueAt"><Icon name="clock" :size="12" /> 截止 {{ fmtTime(i.dueAt) }}</span>
-              <span v-if="i.waitingOn" class="wait"><Icon name="user" :size="12" /><span>{{ i.waitingOn }}</span></span>
+              <span v-if="i.waitingOn" class="wait"><Icon name="user" :size="12" /><span>{{ i.waitingName ?? i.waitingOn }}</span></span>
               <span v-if="i.parentId && titleOf(i.parentId)" class="under" :title="titleOf(i.parentId)">在「{{ titleOf(i.parentId) }}」下</span>
               <span v-if="closesSoon(i)" class="expiring" :title="i.expiryText">{{ closesSoon(i) }}</span>
               <span v-if="i.spaceId !== 'personal'" class="badge space" :title="spaceName(i.spaceId)">{{ spaceName(i.spaceId) }}</span>
@@ -201,7 +201,7 @@ async function addNote() {
             </dd>
             <template v-if="detail.item.dueAt"><dt>截止</dt><dd>{{ fmtTime(detail.item.dueAt) }}</dd></template>
             <template v-if="detail.item.remindAt"><dt>提醒</dt><dd>{{ fmtTime(detail.item.remindAt) }}</dd></template>
-            <template v-if="detail.item.waitingOn"><dt>等待</dt><dd>{{ detail.item.waitingOn }}</dd></template>
+            <template v-if="detail.item.waitingOn"><dt>等待</dt><dd>{{ detail.item.waitingName ?? detail.item.waitingOn }}</dd></template>
             <dt>优先级</dt><dd>{{ priorityText[detail.item.priority] ?? detail.item.priority }}</dd>
             <template v-if="detail.item.spaceId !== 'personal'"><dt>空间</dt><dd>{{ spaceName(detail.item.spaceId) }}</dd></template>
           </dl>
@@ -231,7 +231,7 @@ async function addNote() {
           </div>
           <div class="field"><span>提醒时间</span><UiDateTime :model-value="detail.item.remindAt" aria-label="提醒时间" @change="(v) => save({ remindAt: v })" /></div>
           <div class="field"><span>截止时间</span><UiDateTime :model-value="detail.item.dueAt" aria-label="截止时间" @change="(v) => save({ dueAt: v })" /></div>
-          <label class="field"><span>等待对象</span><input class="input" :value="detail.item.waitingOn ?? ''" @change="save({ waitingOn: ($event.target as HTMLInputElement).value || null })" /></label>
+          <label class="field"><span>等待对象</span><input class="input" :value="detail.item.waitingName ?? detail.item.waitingOn ?? ''" @change="save({ waitingOn: ($event.target as HTMLInputElement).value || null })" /></label>
           <div class="field"><span>优先级</span>
             <UiSegmented :model-value="detail.item.priority" aria-label="优先级" :options="[{ value: 1, label: '高' }, { value: 2, label: '中' }, { value: 3, label: '低' }]" @change="(v) => save({ priority: v })" />
           </div>
@@ -352,7 +352,7 @@ async function addNote() {
   margin: -4px 0 12px;
 }
 .flow-tag { max-width: 50%; white-space: normal; overflow-wrap: anywhere; flex-shrink: 0; }
-.under { min-width: 0; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.under { white-space: nowrap; }
 .backlog {
   gap: 10px;
   padding: 10px 14px;
@@ -589,6 +589,9 @@ async function addNote() {
 }
 .sub {
   gap: 10px;
+}
+/* Under the title, which starts after the round button when there is one. */
+.tick .sub {
   padding-left: 26px;
 }
 .sub > span {
@@ -613,7 +616,8 @@ async function addNote() {
   line-clamp: 2;
   overflow: hidden;
 }
-.sub > .space {
+.sub > .space,
+.sub > .under {
   display: inline-block;
   overflow: hidden;
   text-overflow: ellipsis;
