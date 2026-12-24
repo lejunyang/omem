@@ -1,11 +1,12 @@
-import { flushRecoveredReplies, retryChannelReply } from "../../../../../src/kernel/agent/session/inbox.ts";
+import { deliverToThread, flushRecoveredReplies, retryChannelReply } from "../../../../../src/kernel/agent/session/inbox.ts";
 import { registerBotReplies } from "../../../../../src/adapters/channels/lark/bot/replies.ts";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { testApp } from "../../../../helpers.ts";
-import { createRun, getRun } from "../../../../../src/kernel/agent/run/runs.ts";
+import { createRun, getRun, runEvents } from "../../../../../src/kernel/agent/run/runs.ts";
 import { addMessage, conversationMessages, createThread } from "../../../../../src/kernel/agent/session/threads.ts";
 import { setLarkClient } from "../../../../../src/adapters/channels/lark/messages/lark-send.ts";
 import { deliverAnswer } from "../../../../../src/adapters/channels/lark/messages/answer.ts";
+import { maskPhones } from "../../../../../src/adapters/channels/lark/messages/audit.ts";
 import { larkConfig } from "../../../../../src/adapters/channels/lark/module/config.ts";
 import { setTurnCard, startProgress, turnCard } from "../../../../../src/adapters/channels/lark/cards/lark-progress.ts";
 
@@ -152,4 +153,73 @@ it("handles a direct message rejected for size without repeating its content in 
   const second = bot.im.message.reply.mock.calls[1][0].data.content;
   expect(second).toContain(url);
   expect(second).not.toContain("展开引用");
+});
+
+// ---- Feishu's audit refuses the text itself ------------------------------------------
+const phone = "13800138000";
+const refusal = () => Object.assign(new Error("Request failed with status code 400"), { response: { data: { code: 230028, msg: "The messages do NOT pass the audit, ext=contain sensitive data: CHINA_PHONE_NUMBER" } } });
+/** Refuses what `bad` matches, like Feishu does with the numbers it finds. */
+function audit(bad: RegExp) {
+  const check = (args: any) => { if (bad.test(args.data.content)) throw refusal(); };
+  bot.im.message.patch.mockImplementation(async args => { check(args); return ok; });
+  bot.im.message.reply.mockImplementation(async args => { check(args); return { ...ok, data: { message_id: "om_reply" } }; });
+}
+const events = (runId: string) => runEvents(app, runId).map(e => (e.data as { text?: string }).text);
+
+it("hides phone numbers, not the digits of ids and longer numbers", () => {
+  expect(maskPhones(`电话${phone}、+86 138-0013-8000、86${phone}、{"phone":"${phone}"}`)).toBe('电话138****8000、+86 138****8000、86138****8000、{"phone":"138****8000"}');
+  const kept = `ou_${phone}ab、7${phone}0123456、1380013800、12800138000`;
+  expect(maskPhones(kept)).toBe(kept);
+});
+
+it("sends a refused answer once more with the phone number hidden, on the same card, linking to the original", async () => {
+  app.config.webUrl = "https://omem.example.com";
+  audit(new RegExp(phone));
+  const to = target();
+  expect(await deliverAnswer(app, to, "om_card", `商家电话 ${phone}，已核对`, "id test")).toBe("om_card");
+  expect(bot.im.message.reply).not.toHaveBeenCalled();
+  expect(bot.im.message.patch).toHaveBeenCalledTimes(2);
+  const shown = bot.im.message.patch.mock.calls[1][0].data.content;
+  expect(shown).toContain("138****8000，已核对");
+  expect(shown).toContain(`https://omem.example.com/#/ask/${getRun(app, to.runId).input.conversationId}`);
+  expect(events(to.runId)).toContain("飞书审核没放行这条回复，把像手机号的数字打码后发出");
+
+  // Without a card each attempt has a key of its own: Feishu must not answer the second with the first.
+  await deliverAnswer(app, to, null, `商家电话 ${phone}`);
+  expect(bot.im.message.reply.mock.calls.map(([a]) => a.data.uuid)).toEqual([to.uuid, `${to.uuid}-masked`]);
+});
+
+it("says so with a link when the masked answer is refused too, and other failures still reach the retry queue", async () => {
+  audit(/客户名单/);
+  const to = target();
+  await deliverAnswer(app, to, null, `客户名单：${phone}`);
+  await deliverAnswer(app, to, null, "客户名单：略");
+  const sent = bot.im.message.reply.mock.calls.map(([a]) => a.data.content as string);
+  // Three attempts with a number to hide, two without.
+  expect(sent).toHaveLength(5);
+  for (const i of [2, 4]) { expect(sent[i]).toContain("飞书审核没放行"); expect(sent[i]).not.toContain("客户名单"); }
+  bot.im.message.reply.mockReset().mockRejectedValue(new Error("socket hang up"));
+  await expect(deliverAnswer(app, to, null, `电话 ${phone}`)).rejects.toThrow("socket hang up");
+  expect(bot.im.message.reply).toHaveBeenCalledTimes(1);
+});
+
+it("a saved reply Feishu refuses leaves the queue after one round, and a digest's folded record is masked with it", async () => {
+  registerBotReplies(app, "main", bot, "lark", {});
+  audit(new RegExp(phone));
+  const to = target();
+  const conversationId = getRun(app, to.runId).input.conversationId as string;
+  addMessage(app, conversationId, "assistant", `电话 ${phone}`, to.runId);
+  expect(retryChannelReply(app, to.runId, { replyTo: at.messageId, inThread: true })).toBe(true);
+  await flushRecoveredReplies(app);
+  await flushRecoveredReplies(app);
+  expect(bot.im.message.reply.mock.calls.map(([a]) => a.data.uuid)).toEqual([to.uuid, `${to.uuid}-masked`]);
+  const saved = conversationMessages(app, conversationId).at(-1)!;
+  expect(saved).toMatchObject({ text: `电话 ${phone}`, meta: { deliveredAt: expect.any(String) } });
+
+  bot.im.message.reply.mockClear();
+  expect(await deliverToThread(app, conversationId, "今天的汇总", { details: `联系人 ${phone}`, larkReplyTo: at.messageId })).toBe(true);
+  const [first, second] = bot.im.message.reply.mock.calls.map(([a]) => a.data.content as string);
+  expect(first).toContain(phone);
+  expect(second).toContain("联系人 138****8000");
+  expect(bot.im.message.reply).toHaveBeenCalledTimes(2);
 });

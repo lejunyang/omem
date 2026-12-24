@@ -1,6 +1,7 @@
 import type { App } from "../../../../core/app.ts";
 import { larkCardMarkdown } from "../cards/lark-markdown.ts";
 import { answerDocument } from "../docs/answer-document.ts";
+import { auditRefused, pastAudit } from "./audit.ts";
 import { buildCard, larkClient, larkErrorText, replyTargetGone, sendLark, updateLarkCard, type CardButton, type Target } from "./lark-send.ts";
 
 // Leave room under 30 KB for escaping, mentions and Feishu's own formatting.
@@ -48,7 +49,7 @@ async function post(to: Target, cardId: string | null, markdown: string, note?: 
       await updateLarkCard(cardId, cardFor(markdown, note, buttons));
       return cardId;
     } catch (e) {
-      if (rejectedCard(e)) throw e;
+      if (rejectedCard(e) || auditRefused(e)) throw e;
       // The original message may have been recalled. Reply at the original address.
       if (replyTargetGone(e)) cardId = null;
     }
@@ -93,8 +94,12 @@ async function sendText(to: Target, text: string) {
 }
 
 /** Only final conversation answers use this path. Interactive cards and tool sends keep their own contracts. */
-export async function deliverAnswer(app: App, to: Target, cardId: string | null, answer: string, note?: string, extras?: AnswerExtras) {
-  const markdown = answer || "（没有回答）";
+export function deliverAnswer(app: App, to: Target, cardId: string | null, answer: string, note?: string, extras?: AnswerExtras) {
+  return pastAudit(app, to, answer || "（没有回答）", (markdown, stage) =>
+    deliver(app, stage && to.uuid ? { ...to, uuid: `${to.uuid}-${stage}` } : to, cardId, markdown, note, extras));
+}
+
+async function deliver(app: App, to: Target, cardId: string | null, markdown: string, note?: string, extras?: AnswerExtras) {
   const show = async (body: string) => {
     const id = await post(to, cardId, body, note, extras?.buttons);
     extras?.posted(id, body);
