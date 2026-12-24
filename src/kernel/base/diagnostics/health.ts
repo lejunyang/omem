@@ -9,7 +9,7 @@ import type { App } from "../../../core/app.ts";
 import { all, one, run, setKv } from "../../../core/db.ts";
 import { LONG_STALL_MS, takeLoopWindow, timed, UNTIMED } from "./loop-monitor.ts";
 import { memoryNow, rssOf } from "./memory-watch.ts";
-import { notifyHost, type NotifyInput } from "../../asks/notify.ts";
+import { notifyHost, notifyHostRecurring, type NotifyInput } from "../../asks/notify.ts";
 import { localStamp } from "../../../core/util.ts";
 import { defineMetric, getMetric } from "../../../context/metrics/metrics.ts";
 import { readCrashes, readProcessPids } from "../../../context/search/read-process.ts";
@@ -19,6 +19,7 @@ import { recentToolBugs, takeToolBugWindow, TOOL_BUGS_BAD } from "./tool-bugs.ts
 import { recentSetupFaults, setupFaultIsBad, setupFaultLines } from "../../runs/run-setup.ts";
 import { driverStatus } from "../../db/sql-driver/setup.ts";
 import { walHealth } from "../../db/wal-checkpoint.ts";
+import { judgePolicy } from "./policy-health.ts";
 
 /**
  * The service's own health, kept and watched (docs/v2/status.md “服务状态”). Every few minutes the
@@ -278,7 +279,7 @@ export function searchStages(app: App, hours = 24, now = Date.now()) {
 
 // ---- judging -----------------------------------------------------------------------------------------
 
-export type AlertKind = "loop" | "search" | "crash" | "memory" | "collect" | "tool" | "run-setup" | "sql-driver" | "command-gate-bypass" | "page-probe" | "send-budget";
+export type AlertKind = "loop" | "search" | "crash" | "memory" | "collect" | "tool" | "run-setup" | "sql-driver" | "command-gate-bypass" | "page-probe" | "send-budget" | "sources" | "decision" | "backlog" | "quiet-rate";
 type Open = { id: string; since: string; lastSeen?: string; good: number; last: string; lanes?: Verdict["lanes"] };
 const ALERTS_KEY = "health_alerts";
 const loadAlerts = (app: App): Partial<Record<AlertKind, Open>> => JSON.parse(one<{ value: string }>(app.db, "select value from kv where key = ?", ALERTS_KEY)?.value ?? "{}");
@@ -400,19 +401,20 @@ const LINK = "#/insights?tab=omem&health=1";
 /**
  * Open, update or close the owner's notification of each kind. A bad verdict opens one (once); while it
  * stays bad, the hourly verdict updates the same one; `goodFor` fine verdicts in a row close it with a
- * last update saying so. Never to members.
+ * last update saying so. Never to members. `onceADay`: bad again within a day of the first time, the same
+ * card is edited instead of a second one going out.
  */
-export function applyVerdicts(app: App, verdicts: Verdict[], goodFor: number, opts: { update?: boolean; repeatDaily?: boolean } = {}) {
+export function applyVerdicts(app: App, verdicts: Verdict[], goodFor: number, opts: { update?: boolean; repeatDaily?: boolean; onceADay?: boolean } = {}) {
   const open = loadAlerts(app);
   const before = JSON.stringify(open);
   for (const v of verdicts) {
-    const cur = open[v.kind];
+    const cur = open[v.kind], cause = opts.onceADay ? `health:${v.kind}` : undefined;
     const base: Omit<NotifyInput, "userId"> = { title: v.title, body: v.body, link: LINK, plain: true };
     try {
       if (v.bad) {
         const today = dayKey(app, Date.now());
         if (!cur || opts.repeatDaily && dayKey(app, Date.parse(cur.since)) !== today && (!v.at || dayKey(app, Date.parse(v.at)) === today)) {
-          const n = notifyHost(app, { ...base, tone: "warning", ...(cur && { replaces: cur.id }) });
+          const n = cause && !cur ? notifyHostRecurring(app, cause, { ...base, tone: "warning" }, { hours: 24 }) : notifyHost(app, { ...base, tone: "warning", cause, ...(cur && { replaces: cur.id }) });
           open[v.kind] = { id: n.id, since: n.at, good: 0, last: v.body };
           recordIncident(app, { area: "host", code: `health-${v.kind}`, severity: "warn", message: v.body, fingerprint: v.kind });
           if (!cur) emitTelemetry(app, "health.alert.opened", () => ({ fields: { metrics: { kind: v.kind }, meta: { title: v.title, message: v.body } } }));
@@ -427,7 +429,7 @@ export function applyVerdicts(app: App, verdicts: Verdict[], goodFor: number, op
         if (v.kind === "command-gate-bypass") open[v.kind]!.lastSeen = new Date().toISOString();
         if (v.lanes) open[v.kind]!.lanes = v.lanes;
       } else if (cur && ++cur.good >= goodFor) {
-        notifyHost(app, { title: `已恢复：${v.title.replace(/^omem /, "")}`, body: `${localStamp(cur.since, app.config.timezone, { short: true })} 提醒的问题，最近 ${goodFor} 次检查都正常了。`, link: LINK, plain: true, replaces: cur.id, tone: "done", urgency: "silent" });
+        notifyHost(app, { title: `已恢复：${v.title.replace(/^omem /, "")}`, body: `${localStamp(cur.since, app.config.timezone, { short: true })} 提醒的问题，最近 ${goodFor} 次检查都正常了。`, link: LINK, plain: true, replaces: cur.id, tone: "done", urgency: "silent", ...(cause && { cause, since: cur.since }) });
         emitTelemetry(app, "health.alert.closed", () => ({ fields: { metrics: { kind: v.kind, durationMs: Date.now() - Date.parse(cur.since) }, meta: { title: v.title } } }));
         delete open[v.kind];
       }
@@ -476,6 +478,7 @@ export function startHealth(app: App, opts: { now?: () => number } = {}) {
         // Hourly points of two weeks ago go; the daily ones stay.
         run(app.db, "delete from metric_points where metric_id like 'omem.health.%' and length(at) > 10 and at < ?", hourKey(t - KEEP_HOURS_DAYS * 86400_000));
         applyVerdicts(app, judgeHours(app, t), GOOD_HOURS);
+        applyVerdicts(app, judgePolicy(app, t), 1, { repeatDaily: true, onceADay: true });
       }
       const crashes = one<{ n: number }>(app.db, "select coalesce(sum(value), 0) n from metric_points where metric_id = 'omem.health.search' and at = ? and dims = ?", hourKey(t), dimsKey({ m: "crashes" }))?.n ?? 0;
       applyVerdicts(app, [...judgeNow(app, mem, crashes + readCrashes.length), judgeTools(t)], 30, { update: false });

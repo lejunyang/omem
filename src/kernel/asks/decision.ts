@@ -151,6 +151,16 @@ async function askTask(app: App, material: Material, questions: Questions, opts:
     decideQuestions(app, material, pending, { ...opts, timeoutMs }, single, { model, tier, shadow }));
 }
 
+/** 从什么时候起一次都没答上来：哪个模型答上一次就清，重启后重新算。`until`：模型都停用着时最早什么时候恢复。 */
+type Outage = { since: number; last: number; n: number; why: string; until: number };
+const outages = new WeakMap<App, Outage>();
+export const decisionOutage = (app: App) => outages.get(app);
+function unanswered(app: App, e: unknown) {
+  const o = outages.get(app), at = Date.now();
+  outages.set(app, { since: o?.since ?? at, last: at, n: (o?.n ?? 0) + 1, why: (e as Error).message, until: e instanceof DecisionCooling ? e.until : 0 });
+  return e;
+}
+
 async function decideQuestions(app: App, material: Material, questions: Questions, opts: DecisionOptions, single: boolean,
   tierModel?: { model: DecisionChoice; tier: number; shadow: boolean }): Promise<Record<string, DecisionResult> | null> {
   const order = decisionOrder(app, Math.random, tierModel?.model ?? opts.only ?? opts.pick, !!(tierModel ?? opts.pick));
@@ -167,7 +177,11 @@ async function decideQuestions(app: App, material: Material, questions: Question
   const trial = !!opts.only;
   const replay = modelTask(opts.task)?.replayOf;
   const asked = trial ? able : able.filter((s) => !s.pausedUntil);
-  if (!asked.length) throw new DecisionCooling(Math.min(...able.map((s) => s.pausedUntil)));
+  const counted = !trial && !replay && !opts.probe;
+  if (!asked.length) {
+    const cooling = new DecisionCooling(Math.min(...able.map((s) => s.pausedUntil)));
+    throw counted ? unanswered(app, cooling) : cooling;
+  }
   // With others to fall back on, a hung one is not waited out in full.
   const each = asked.length > 1 ? Math.min(opts.timeoutMs ?? 30_000, 15_000) : (opts.timeoutMs ?? 30_000);
   const passed: string[] = [];
@@ -176,6 +190,7 @@ async function decideQuestions(app: App, material: Material, questions: Question
     try {
       const deadline = Date.now() + each;
       const { answers, by } = await ask(app, s, material, questions, AbortSignal.any([AbortSignal.timeout(each), ...(opts.signal ? [opts.signal] : [])]), media, single, deadline, opts, trial);
+      if (counted) outages.delete(app);
       if (!replay && !opts.probe) down.delete(choiceKey(s));
       if (!replay && keyPaused(app, s.provider, s.model)) clearOutOfQuota(app, `key:${s.provider}`, s.model);
       const via = passed.length ? `${by}；${passed.join("、")}没答上，换了一个` : by;
@@ -203,7 +218,9 @@ async function decideQuestions(app: App, material: Material, questions: Question
     for (const [name] of questions) opts.planVotes.push({ name, tier: tierModel?.tier ?? null, shadow: tierModel?.shadow ?? false,
       answer: { choice: "", probabilities: {}, by: passed.at(-1)!, confidence: null } });
   }
-  throw last ?? new AiRateLimitWaitExpired();
+  const failure = last ?? new AiRateLimitWaitExpired();
+  // A refusal is an answer of a kind: the model is there.
+  throw counted && !(failure instanceof DecisionRefused) ? unanswered(app, failure) : failure;
 }
 
 /** Failures of each decision model in the last hour, and when the owner was last told of one (tellFailure). */
