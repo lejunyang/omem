@@ -9,6 +9,7 @@ import { loadSkillGroups } from "../skill-groups.ts";
 import { sharedSkillReader } from "../shared-reader.ts";
 import { notePersonalSkillRead } from "../skill-promote.ts";
 import { ownTurn } from "../../../kernel/tools/turn.ts";
+import { markCarried } from "../../../kernel/base/diagnostics/injection-uses.ts";
 
 /**
  * Whose personal skills a call reads and writes (agents/personal-skills.ts): the person the run is for.
@@ -89,6 +90,7 @@ function registerSkillReadTools() {
     handler: async (ctx, a) => {
       const hidden = hiddenSkills(ctx);
       if (hidden?.has(a.name) || (ctx.role === "guest" && !ctx.profileSkills?.includes(a.name))) throw new HttpError(404, `没有名为 ${a.name} 的技能`);
+      markCarried(ctx.app, ctx.runId, [`skill:${a.name}`]);
       if (ctx.role !== "guest" && !findSkill(ctx.app, a.name)) {
         const { groupHub } = await import("../agent-skills.ts");
         const reader = sharedReader(ctx);

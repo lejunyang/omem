@@ -20,6 +20,7 @@ import { plannerAI } from "./outline/planning.ts";
 import { PAGE_WAITS, pagesWait } from "./outline/state.ts";
 import { DEMAND_DAYS, matchedQueryWords } from "./distill/demand.ts";
 import { readableRefs, taskCorrection, UNREADABLE_NOTE, type NominationKind, type NominationStatus, type NominationRow } from "./distill/nominations.ts";
+import { slowNominations } from "./distill/page-sources.ts";
 import { scoutTask, nominationText, rowsOf, pageTask, experienceTask, methodTask, fileTask, readSpacesFor, dataTask, briefFor } from "./distill/tasks.ts";
 
 export { NOMINATION_KINDS, type NominationKind, KIND_LABELS, type NominationStatus, STATUS_LABELS, type NominationRow, existingWrites, nominatorOf, type NominateInput, nominate, reviewCorrected, type Settlement, settleNominations, afterSweep } from "./distill/nominations.ts";
@@ -358,9 +359,11 @@ export function nextBatch(app: App, at = Date.now()): { space: string; group: st
     return one<{ at: string | null }>(app.db, "select max(created_at) at from runs where kind = 'distill' and space_id = ? and json_extract(input, '$.group') = ?", space, group)?.at ?? "";
   };
   const demand = new Map<string, number>();
+  // 名额收紧了的来源（distill/page-sources.ts）：提名排在后面，当天占满一半批数的先等着。
+  const slow = slowNominations(app, [...groups.values()].filter(rs => groupOf(rs[0].kind) === "page").flat(), at);
   for (const [key, rs] of groups) {
     // 提纲或样张还没定的空间，页面提名先等着，也不算过期（outline/state.ts）。
-    if (groupOf(rs[0].kind) === "page" && due(rs, at)) groups.set(key, pagesWait(app, rs[0].space_id) ? [] : pageDemand(app, rs, at, demand));
+    if (groupOf(rs[0].kind) === "page" && due(rs, at)) groups.set(key, pagesWait(app, rs[0].space_id) ? [] : pageDemand(app, rs, at, demand).filter(n => !slow.wait.has(n.id)));
   }
   const ready = [...groups].filter(([, rs]) => due(rs, at))
     .map(([key, rs]) => ({ key, rs, last: lastRun(key) }))
@@ -379,7 +382,7 @@ export function nextBatch(app: App, at = Date.now()): { space: string; group: st
     for (const batch of eligible) {
       for (const n of batch[1]) {
         const score = demand.get(n.id);
-        if (score !== undefined && score > highest) {
+        if (score !== undefined && !slow.last.has(n.id) && score > highest) {
           next = batch;
           highest = score;
         }
@@ -388,7 +391,7 @@ export function nextBatch(app: App, at = Date.now()): { space: string; group: st
   }
   const [key, rs] = next;
   const [space, group] = key.split("\u0000");
-  const sorted = [...rs].sort((a, b) => (demand.get(b.id) ?? 0) - (demand.get(a.id) ?? 0) ||
+  const sorted = [...rs].sort((a, b) => Number(slow.last.has(a.id)) - Number(slow.last.has(b.id)) || (demand.get(b.id) ?? 0) - (demand.get(a.id) ?? 0) ||
     a.topic.localeCompare(b.topic) || b.corrected - a.corrected || a.created_at.localeCompare(b.created_at));
   return { space, group, ids: sorted.slice(0, group === "data" ? limits(app).writing.dataBatch : limits(app).writing.batch).map((r) => r.id) };
 }
