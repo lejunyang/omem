@@ -287,7 +287,7 @@ const outcomeOff = computed(() => config.value?.replies?.outcome?.enabled === fa
           <input class="input set-num" type="number" inputmode="numeric" min="0" max="1000" aria-label="每天最多分诊" :disabled="off" :value="config.mentions?.perDay?.triage ?? 80" @change="saveMentions({ perDay: { ...(config.mentions?.perDay ?? { triage: 80, handle: 1000 }), triage: Math.max(0, Math.min(1000, Math.round(Number(($event.target as HTMLInputElement).value)) || 0)) } })" />
         </SetRow>
         <SetRow label="每天最多交给助手查" hint="次；超过就只发简短提醒" :off="off">
-          <input class="input set-num" type="number" inputmode="numeric" min="0" max="10000" aria-label="每天最多交给助手查" :disabled="off" :value="config.mentions?.perDay?.handle ?? 1000" @change="saveMentions({ perDay: { ...(config.mentions?.perDay ?? { triage: 80, handle: 1000 }), handle: Math.max(0, Math.min(500, Math.round(Number(($event.target as HTMLInputElement).value)) || 0)) } })" />
+          <input class="input set-num" type="number" inputmode="numeric" min="0" max="10000" aria-label="每天最多交给助手查" :disabled="off" :value="config.mentions?.perDay?.handle ?? 1000" @change="saveMentions({ perDay: { ...(config.mentions?.perDay ?? { triage: 80, handle: 1000 }), handle: Math.max(0, Math.min(10000, Math.round(Number(($event.target as HTMLInputElement).value)) || 0)) } })" />
         </SetRow>
         <SetRow label="查背景最多几分钟" hint="1–60；超过就发简短提醒" :off="off">
           <input class="input set-num" type="number" inputmode="numeric" min="1" max="60" aria-label="查背景最多几分钟" :disabled="off" :value="config.mentions?.timeoutMinutes ?? 10" @change="saveMentions({ timeoutMinutes: intIn($event, 1, 60, 10) })" />
