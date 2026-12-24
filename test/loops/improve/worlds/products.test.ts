@@ -3,11 +3,12 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, it } from "vitest";
 import "../../../../src/main.ts";
-import { run } from "../../../../src/core/db.ts";
+import { one, run } from "../../../../src/core/db.ts";
 import { now } from "../../../../src/core/util.ts";
-import { addRunEvent, createRun } from "../../../../src/kernel/agent/run/runs.ts";
+import { addRunEvent, createRun, startWorker, stopWorker } from "../../../../src/kernel/agent/run/runs.ts";
 import { loadRole } from "../../../../src/kernel/agent/run/runner.ts";
 import { recordTool, TAPED_KINDS } from "../../../../src/loops/improve/evals/tape.ts";
+import { taskText } from "../../../../src/loops/improve/worlds/jobs/task-text.ts";
 import { collectProducts } from "../../../../src/loops/improve/worlds/products.ts";
 import { touched, type Step } from "../../../../src/loops/improve/worlds/timeline.ts";
 import { testApp } from "../../../helpers.ts";
@@ -16,6 +17,10 @@ it("puts what a run was told, called and spent in order, by role", async () => {
   const app = testApp(), since = now(), dir = join(mkdtempSync(join(tmpdir(), "omem-products-")), "products");
   createRun(app, { kind: "wiki-lint", spaceId: "personal", userId: "owner", title: "更早的" });
   run(app.db, "update runs set created_at = '2020-01-01T00:00:00.000Z'");
+  // 时钟拨到冻结之前时，库里那之后真实发生过的运行不是这次的。
+  const later = createRun(app, { kind: "wiki-lint", spaceId: "personal", userId: "owner", title: "库里后来的" });
+  run(app.db, "update runs set created_at = '2099-01-01T00:00:00.000Z' where id = ?", later.id);
+  const after = one<{ n: number }>(app.db, "select max(rowid) n from runs")!.n;
   const { id } = createRun(app, { kind: "wiki-write", spaceId: "personal", userId: "owner", title: "写作：概览" });
   run(app.db, "update runs set status = 'done', started_at = ?, roles = '|wiki-writer|wiki-checker|' where id = ?", since, id);
   // 一轮：发任务、调工具、报用量。每一步隔一毫秒，先后按时间排。
@@ -30,7 +35,7 @@ it("puts what a run was told, called and spent in order, by role", async () => {
   await turn("wiki-checker", "核对草稿", () => recordTool(app, id, "read_source", { source: "s1" }, { text: "没有这份材料", isError: true }, 5, false), 40);
   addRunEvent(app, id, "status", { text: "核对第 1 轮：没有问题" });
 
-  collectProducts(app, since, dir);
+  collectProducts(app, { since, after }, dir);
   TAPED_KINDS.delete("wiki-write");
   const data = <T>(name: string) => JSON.parse(readFileSync(join(dir, name), "utf8")) as T;
   expect(data<Step[]>("timeline.json").map(({ at: _at, run: _run, kind: _kind, what, ...s }) => ({ ...s, what: what.split(" ").slice(0, 2).join(" ") }))).toEqual([
@@ -51,3 +56,10 @@ it("finds the materials and pages in a call and its result", () => {
   expect(touched({ source: "src:s1", query: "退款" }, "命中 [说明](src:s2#L1-L9)，见 [[project:guide/start|概览]]")).toEqual({ sources: ["s1", "s2#L1-L9"], pages: ["project:guide/start"] });
   expect(touched({ page: "guide/start", body: "按 `src:README.md#L2` 写" }, "")).toEqual({ sources: ["README.md#L2"], pages: ["guide/start"] });
 });
+
+it("says why there is no task text when the run had nothing left to do, instead of waiting for one", async () => {
+  const app = testApp(), world = { app, since: now(), signal: AbortSignal.timeout(20_000), done: () => Promise.reject(new Error("用不到")) };
+  startWorker(app);
+  await expect(taskText(world, { kind: "distill", title: "挑提名", spaceId: "personal", userId: "owner", input: { nominations: ["dn-gone"] } })).rejects.toThrow(/「挑提名」没有走到给 AI 发任务那一步：.+/);
+  stopWorker();
+}, 30_000);

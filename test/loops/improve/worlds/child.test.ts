@@ -50,6 +50,12 @@ async function replay<N extends JobName>(job: Omit<WorldJob<N>, "at" | "out" | "
 }
 
 describe.skipIf(sqliteOnly("冻结库是 SQLite 文件")).concurrent("a replay in a process of its own", () => {
+  it("does not go back to before the library was frozen", async () => {
+    const home = temp(), out = join(temp(), "out");
+    writeFileSync(join(home, "world.json"), JSON.stringify({ at: "2026-03-02T01:30:01.000Z" }));
+    await expect(runInWorld({ home, at: AT, name: "wiki-plan", params: { spaceId: "project", userId: "owner" }, out, timeoutMs: 1000 })).rejects.toThrow("早于冻结的时刻");
+  });
+
   it("plans a new space up to the page plan, on the frozen clock, with the same task both times", async () => {
     const home = library(app => {
       // 冻结时库里正在做的、待判断归属的，都不是这次的事。

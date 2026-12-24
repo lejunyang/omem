@@ -2,7 +2,7 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { allProfiles } from "../../../../core/config.ts";
 import { one } from "../../../../core/db.ts";
-import { cancelRun, createRun, runUser, type Run, type RunKind } from "../../../../kernel/agent/run/runs.ts";
+import { cancelRun, createRun, getRun, runUser, type Run, type RunKind } from "../../../../kernel/agent/run/runs.ts";
 import { promptOfEvent } from "../../../../kernel/agent/prompt/prompt-log.ts";
 import type { App, AppEvent } from "../../../../core/app.ts";
 import type { World } from "../inside.ts";
@@ -36,13 +36,17 @@ export async function taskText({ app, signal }: World, task: Task): Promise<{ ru
   await new Promise<void>((ok, fail) => {
     const listen = (e: AppEvent) => {
       if (e.type === "run-event" && e.runId === run.id && e.event.type === "prompt") ok();
-      else if (e.type === "run" && e.runId === run.id && e.status === "failed") ok();
+      // Over without having told one anything: it failed, or what it was to do has been done since.
+      else if (e.type === "run" && e.runId === run.id && ["done", "failed", "cancelled"].includes(e.status)) ok();
     };
     app.events.on("event", listen);
     signal.addEventListener("abort", () => fail(signal.reason), { once: true });
   });
   cancelRun(app, run.id);
   const texts = firstPrompt(app, run.id);
-  if (!texts) throw new Error(`「${task.title}」没有走到给 AI 发任务那一步：${one<{ error: string | null }>(app.db, "select error from runs where id = ?", run.id)?.error ?? "没有留下原文"}`);
+  if (!texts) {
+    const { error, output } = getRun(app, run.id);
+    throw new Error(`「${task.title}」没有走到给 AI 发任务那一步：${error ?? output.summary ?? "没有留下原文"}`);
+  }
   return { run: run.id, texts };
 }

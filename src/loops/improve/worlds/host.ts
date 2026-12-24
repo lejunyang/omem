@@ -1,5 +1,5 @@
 import { fork } from "node:child_process";
-import { closeSync, constants, mkdirSync, openSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { closeSync, constants, existsSync, mkdirSync, openSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { cp, rm } from "node:fs/promises";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -69,6 +69,9 @@ export async function runInWorld<N extends JobName>(job: WorldJob<N>): Promise<J
   const started = Date.now(), home = resolve(job.home), out = resolve(job.out), copy = join(out, "home");
   mkdirSync(out, { recursive: true });
   if (readdirSync(out).length) throw new Error(`产物目录不是空的：${out}`);
+  // Earlier than the library tells of, it would work with what had not happened yet. Only a past run's text is asked for so.
+  const frozen = existsSync(join(home, "world.json")) ? (JSON.parse(readFileSync(join(home, "world.json"), "utf8")) as { at: string }).at : null;
+  if (frozen && job.name !== "task-text" && Date.parse(job.at) < Date.parse(frozen)) throw new Error(`回放的时刻 ${job.at} 早于冻结的时刻 ${frozen}：库里已经有那之后的内容`);
   try {
     await cp(home, copy, { recursive: true, filter: copied(home), mode: constants.COPYFILE_FICLONE });
     writeFileSync(join(copy, "config.json"), JSON.stringify(worldConfig(readConfigDocument(home), job.config), null, 2));
