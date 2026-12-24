@@ -206,14 +206,14 @@ const preMatches = (p: PreCommand, op: CommandOp) =>
   p.command === executableName(op.executable) && p.argsHash === digest(op.argv) && (p.cwd === null || p.cwd === cwdKey(op.cwd));
 
 /** The newest pre-request in this chain that lists exactly this call: still waiting, or answered with this call not used yet. */
-export function latestPre(app: App, chain: string, op: CommandOp): { id: string; index: number } | undefined {
+export function latestPre(app: App, chain: string, op: CommandOp, exactDirectory = false): { id: string; index: number } | undefined {
   const at = now();
   const rows = all<{ id: string; status: string; context: string }>(app.db, `select id, status, context from asks where json_extract(context,'$.handler')='command-gate'
     and json_extract(context,'$.pre') is not null and json_extract(context,'$.chain')=?
     and ((status='pending' and json_extract(context,'$.expiresAt') > ?) or (status='answered' and json_extract(context,'$.grantUntil') > ?))
     order by created_at desc limit 50`, chain, at, at);
   for (const r of rows) {
-    const hit = preCommands(safeJson(r.context) as GateContext).find((p) => preMatches(p, op) && (r.status === "pending" || !p.used));
+    const hit = preCommands(safeJson(r.context) as GateContext).find((p) => (!exactDirectory || p.cwd !== null) && preMatches(p, op) && (r.status === "pending" || !p.used));
     if (hit) return { id: r.id, index: hit.index };
   }
 }
@@ -246,6 +246,7 @@ export const shownName = (app: App, user: string) => nameForOthers(app, user);
 
 export function commandChoices(c: GateContext) {
   const once = { label: "只这一次", action: "approve" };
+  if (c.operation?.dynamic) return [once];
   const run = { label: "这次运行里的同类操作", action: "run" };
   if (c.effectChoices === "guest") return [
     { label: "只读，以后这类直接跑", action: "effect-read" },

@@ -136,6 +136,11 @@ export function commandResource(command: CredentialCommand, args: string[], { ma
   }
 }
 
+/** Dynamic invocations have no command-wide resource. An absent resource stays unknown. */
+export function callResource(command: CredentialCommand, args: string[], operation?: DescribedOperation | null) {
+  return operation?.dynamic ? operation.resource : commandResource(command, args);
+}
+
 function parseObject(s: string): object | undefined {
   try {
     const data: unknown = JSON.parse(s);
@@ -278,7 +283,7 @@ export async function credentialOutcome(app: App, user: string, runId: string, r
   const canAskOwner = remind && user !== OWNER && app.config.credentials.ownerFallback;
   const member = command.describe ? runBeneficiary(app, runId) : user;
   const call = { command: req.command, argv: req.args, cwd: req.cwd ?? "", member, runId };
-  const described = !verdict && command.outcome ? await describeCall(app, entry, call) : undefined;
+  const described = command.describe ? await describeCall(app, entry, call) : null;
   // The plugin's code first; without an answer from it, the declared JSON fields.
   const hook = verdict ? null : await pluginOutcome(app, entry, { holder: user, runId, command: req.command, args: req.args, cwd: req.cwd, code: req.code, output: req.output }, undefined, described);
   const seen = { plugin: method.kind, program: baseName(req.command), argsHash: digest(req.args), holder: user, runId };
@@ -298,13 +303,13 @@ export async function credentialOutcome(app: App, user: string, runId: string, r
   const diagnosticDenial = common?.reason === "denied" && !priorMessageDenial(frame, req.code) && !verdict && !hook && !declaredResult;
   // An authentication error is evidence about this request, not the account. Only
   // a matching, previously confirmed login example can ask the credential to check itself.
-  const learned = verdict || hook || declaredResult || (common?.definitive && !common.authentication) ? null :
+  const learned = described?.dynamic || verdict || hook || declaredResult || (common?.definitive && !common.authentication) ? null :
     learnedTrouble(app, { ...seen, code: req.code, output: req.output }, common?.authentication ? ["expired", "unauthenticated"] : undefined);
   const succeeded = !verdict && (hook ? hook.reason === "ok" : req.code === 0 && !declaredResult && !common);
-  const resource = (verdict ?? hook)?.resource ?? commandResource(command, req.args);
+  const resource = (verdict ?? hook)?.resource ?? callResource(command, req.args, described);
   if (succeeded) {
     record();
-    if (resource) recordAccess(app, method.kind, resource, user, true, runId);
+    if (resource && !described?.dynamic) recordAccess(app, method.kind, resource, user, true, runId); // Submission alone is not a verified read.
     run(app.db, "update credential_holds set last_used_at=? where user_id=? and kind=?", now(), user, method.kind);
     commandSucceeded(app, seen, (holder) => !["expired", "missing"].includes(credentialHold(app, holder, method.kind).state));
     return {};
@@ -375,9 +380,12 @@ export async function credentialOutcome(app: App, user: string, runId: string, r
       notice = `已把${method.name}的登录链接发给${userName(app, user)}，授权完成后这段对话会自动接着做。不要自己发起登录，也不要为等授权设唤醒或轮询；先把这次没查到的告诉对方。`;
     }
   }
-  if (resource && result.reason === "denied") recordAccess(app, method.kind, resource, user, false, runId, result.applyUrl ?? undefined);
+  if (result.reason === "denied") {
+    for (const scope of new Set([resource, described?.dynamic ? described.resource : undefined]))
+      if (scope) recordAccess(app, method.kind, scope, user, false, runId, result.applyUrl ?? undefined);
+  }
   if (result.reason === "denied" && canAskOwner) {
-    const description = described === undefined ? await describeCall(app, entry, call) : described;
+    const description = described;
     const { read } = await credentialReadOnly(app, entry, call, description, false);
     if (!read && description?.lendable !== false) {
       for (const [key, at] of deniedWrites) if (Date.now() - at >= DENIED_WRITE_MS) deniedWrites.delete(key);

@@ -4,6 +4,7 @@ import { runKinds } from "../../../../src/kernel/agent/run/run-kinds.ts";
 import { classIds, internalKinds, runClass, runClasses } from "../../../../src/kernel/agent/run/run-classes.ts";
 import { policySchema } from "../../../../src/kernel/agent/ai/ai-policy-schema.ts";
 import { chooseAI } from "../../../../src/kernel/agent/backends/choose-ai.ts";
+import { declarePluginBackends } from "../../../../src/kernel/agent/backends/catalog.ts";
 import { groupPick, inHours, matchesSelector, policyReason, policyScope } from "../../../../src/kernel/agent/prompt/ai-policy.ts";
 import { validateExecution } from "../../../../src/kernel/agent/execution.ts";
 import { failoverProfiles } from "../../../../src/kernel/agent/run/runner.ts";
@@ -49,6 +50,55 @@ it("档案直接列出的 AI 按写的先后用，不再问决策模型；列了
   expect(policyScope(app, "guest", undefined, { ai: { use: ["cheap", "ai:first"], strict: true } })?.order).toBe("choose");
   expect(policyScope(app, "guest", undefined, {})?.order).toBe("choose");
   app.db.close();
+});
+
+it("规则只限制明确选定的后端、模型和强度，原生模型名称忽略大小写", () => {
+  const app = testApp();
+  try {
+    const native = { ...profile("native", "gpt-6.1-sol"), effort: "high" };
+    app.config.agents.profiles.push(native);
+    app.config.agents.groups.push({ id: "native-group", name: "示例", items: [{ profile: native.id }] });
+    const scopeFor = (use: string[], deny: string[] = []) => {
+      app.config.agents.policy = policySchema.parse({ classes: { agents: { use, deny, strict: true } } });
+      return policyScope(app, "agent");
+    };
+    const actual = { ...native, model: "GPT-6.1-Sol" };
+    const otherModel = { ...native, model: "GPT-6.2-Sol" };
+    const otherEffort = { ...actual, effort: "medium" };
+    for (const use of [["ai:native"], ["native-group"]]) {
+      const scope = scopeFor(use);
+      expect(policyReason(scope, actual)).toBeUndefined();
+      expect(policyReason(scope, otherModel)).toBeUndefined();
+      expect(policyReason(scope, otherEffort)).toBeUndefined();
+      expect(policyReason(scope, { ...actual, id: "different" })).toContain("只用");
+    }
+    const modelOnly = scopeFor(["ai:native · gpt-6.1-sol"]);
+    expect(policyReason(modelOnly, actual)).toBeUndefined();
+    expect(policyReason(modelOnly, otherEffort)).toBeUndefined();
+    expect(policyReason(modelOnly, otherModel)).toContain("只用");
+    // The rules never conflate distinct model IDs merely because they look alike.
+    expect(policyReason(modelOnly, { ...actual, model: "GPT-6.1-Sol-Preview" })).toContain("只用");
+    expect(policyReason(modelOnly, { ...actual, model: "GPT-6.1_Sol" })).toContain("只用");
+    const exact = scopeFor(["ai:native · gpt-6.1-sol · high"]);
+    expect(policyReason(exact, actual)).toBeUndefined();
+    expect(policyReason(exact, otherEffort)).toContain("只用");
+    expect(policyReason(scopeFor(["ai:native"], ["ai:native · gpt-6.1-sol"]), actual)).toContain("不用");
+    expect(policyReason(scopeFor(["ai:native"], ["backend:native"]), actual)).toContain("不用");
+    // A key-backed endpoint or a delegated remote ID may be opaque: exact values only.
+    expect(policyReason(exact, { ...actual, keyRef: "fixture" })).toContain("只用");
+    expect(policyReason(exact, { ...actual, peer: { id: "fixture", agent: "native" } })).toContain("只用");
+  } finally { app.db.close(); }
+});
+
+it("成员计费方案的模型 ID 不因大小写折叠", () => {
+  const plugin = "policy-fixture";
+  declarePluginBackends(plugin, "示例", [{ id: "code", name: "编码", command: process.execPath, memberModelSource: "plans" }]);
+  try {
+    const p = profile(plugin + ":code", "TeamPlan/Model");
+    expect(matchesSelector("ai:" + p.id + " · TeamPlan/Model", p)).toBe(true);
+    expect(matchesSelector("ai:" + p.id + " · teamplan/model", p)).toBe(false);
+    expect(matchesSelector("ai:" + p.id, p)).toBe(true);
+  } finally { declarePluginBackends(plugin, "示例", []); }
 });
 
 it("严格等待重排同一运行，到原定期限失败并通知本人", async () => {

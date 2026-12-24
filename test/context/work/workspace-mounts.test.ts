@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { tmpdir } from "node:os";
 import { afterAll, describe, expect, it, vi } from "vitest";
@@ -268,6 +268,52 @@ describe("delegation sandbox mounts", () => {
       expect(plan.rw).not.toContain(dirname(dir));
     }
     expect(plan.rw).not.toContain(realpathSync(join(a.root, ".git")));
+  });
+
+  it.skipIf(!sandboxSupport().ok || process.platform !== "linux")("mounts a member gitdir through a linked data home, including a legacy pointer on resume", () => {
+    const root = realpathSync(mkdtempSync(join(tmpdir(), "linked-member-git-")));
+    const physical = join(root, "physical-home");
+    const alias = join(root, "linked-home");
+    mkdirSync(physical);
+    symlinkSync(physical, alias, "dir");
+    const linked = testApp(join(alias, ".omem"));
+    try {
+      const repo = join(physical, "repo"), tree = join(physical, "work");
+      mkdirSync(repo);
+      const git = (cwd: string, ...args: string[]) => execFileSync("git", args, { cwd, encoding: "utf8" }).trim();
+      git(repo, "init", "-q");
+      git(repo, "-c", "user.name=Test", "-c", "user.email=test@example.org", "commit", "-qm", "base", "--allow-empty");
+      git(repo, "worktree", "add", "-qb", "topic", tree);
+      createSpace(linked, { id: "fixture-repo", name: "fixture", kind: "repo", rootPath: repo });
+      const actor = "linked-run", wt = { path: tree, space: "fixture-repo", branch: "topic", commits: true };
+      const prepare = () => workspaceMounts(linked, [wt], actor);
+      const oldDot = readFileSync(join(tree, ".git"));
+      const base = git(tree, "rev-parse", "HEAD");
+      const oldDir = join(linked.runsDir, actor, "member-git", wt.space, "git");
+      let plan = prepare();
+      const dir = realpathSync(oldDir), pointer = plan.pointers![0].source;
+      expect(plan.rw).toContain(dir);
+      expect(plan.rw).not.toContain(oldDir);
+      expect(pointer).toBe(realpathSync(pointer));
+      expect(readFileSync(pointer, "utf8")).toBe("gitdir: " + dir + "\n");
+      const home = join(physical, "member-home");
+      mkdirSync(home);
+      const run = (script: string, ...args: string[]) => {
+        const cmd = sandboxCommand({ file: "/bin/sh", prefix: [] }, ["-ec", script, "sh", ...args], {}, tree,
+          { userId: "member", backend: "test", home, env: {}, hide: [physical], ro: [] }, plan);
+        return execFileSync(cmd.file, cmd.args, { env: cmd.env, encoding: "utf8" }).trim();
+      };
+      expect(run('test ! -w .git && test ! -w "$1" && git cat-file -t HEAD && git rev-parse HEAD', join(repo, ".git", "config"))).toBe("commit\n" + base);
+      const tip = run('echo draft > draft && git add draft && git commit -qm private && git rev-parse HEAD');
+      const saved = ["HEAD", "index", "../state"].map(file => readFileSync(join(dir, file)));
+      writeFileSync(pointer, "gitdir: " + oldDir + "\n");
+      plan = prepare();
+      expect(readFileSync(pointer, "utf8")).toBe("gitdir: " + dir + "\n");
+      expect(["HEAD", "index", "../state"].map(file => readFileSync(join(dir, file)))).toEqual(saved);
+      expect(run("git cat-file -t HEAD && git rev-parse HEAD && git show HEAD:draft")).toBe("commit\n" + tip + "\ndraft");
+      expect(readFileSync(join(tree, ".git"))).toEqual(oldDot);
+      expect(git(tree, "rev-parse", "HEAD")).toBe(base);
+    } finally { linked.db.close(); rmSync(root, { recursive: true, force: true }); }
   });
 
   it.skipIf(!sandboxSupport().ok)("keeps shared commits once and preserves attribution when either ref is unreadable", async () => {

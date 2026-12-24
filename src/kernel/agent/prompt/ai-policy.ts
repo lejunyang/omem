@@ -1,4 +1,5 @@
 import { backendAllowedClasses } from "../backends/backend-eligibility.ts";
+import { usesMemberModels } from "../backends/member-spend.ts";
 
 import type { App } from "../../../core/app.ts";
 import { allProfiles, type AgentProfile } from "../../../core/config.ts";
@@ -23,7 +24,12 @@ const parseAI = (text: string): PickAI => {
   return { profile, model, effort };
 };
 export type PolicyAI = Pick<AgentProfile, "id" | "model" | "effort" | "peer" | "keyRef" | "source" | "stateLayout"> & { command?: string };
-const sameAI = (ai: PickAI, p: PolicyAI) => ai.profile === p.id && (!ai.model || ai.model === p.model) && (!ai.effort || ai.effort === p.effort);
+// Native Agent catalogs may change only the spelling's case between login and launch.
+// Billing/endpoint identifiers and member plan IDs are opaque and stay exact; no
+// fuzzy name, family, version or thinking-level matching for a policy selector.
+const samePolicyModel = (model: string, p: PolicyAI) => model === p.model ||
+  (!!p.model && !p.keyRef && !p.peer && !usesMemberModels(p) && model.toLowerCase() === p.model.toLowerCase());
+const sameAI = (ai: PickAI, p: PolicyAI) => ai.profile === p.id && (!ai.model || samePolicyModel(ai.model, p)) && (!ai.effort || ai.effort === p.effort);
 export function matchesSelector(selector: string, p: PolicyAI): boolean {
   const pos = selector.indexOf(":");
   const value = selector.slice(pos + 1).trim();
@@ -129,11 +135,10 @@ export function policyScope(app: Pick<App, "config">, kind?: string, role?: stri
     const g = config.groups.find(g => g.id === ref);
     return { id: ref, name: g?.name ?? ref, items: groupItems(app, ref) };
   });
-  const catalog = groups.length ? allProfiles(app.config) : [];
-  const members = groups.flatMap(g => g.items.map(item => {
-    const base = catalog.find(p => p.id === item.profile);
-    return effectivePick(item, base);
-  }));
+  // Selection fills in the backend defaults (itemProfiles); permission matching
+  // keeps the dimensions explicitly named by the rule. A backend-only selector
+  // includes its models, and a model-only selector includes its effort levels.
+  const members = groups.flatMap(g => g.items.map(({ profile, model, effort }) => ({ profile, model, effort })));
   return {
     classId, use, groups, members,
     // A profile that lists single AIs has already put them in order; only groups are weighed against the task.

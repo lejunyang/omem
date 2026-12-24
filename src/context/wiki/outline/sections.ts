@@ -7,12 +7,13 @@ import { join } from "node:path";
 import YAML from "yaml";
 import type { z } from "zod";
 import type { App } from "../../../core/app.ts";
+import { all } from "../../../core/db.ts";
 import { commitLibrary } from "../../../core/git.ts";
 import { spaceDir } from "../../../core/spaces.ts";
 import { HttpError } from "../../../core/util.ts";
 import { audit } from "../../../kernel/identity/permissions.ts";
 import { knownKind } from "../../../kernel/modules/plugins/catalog/formats.ts";
-import { checkSlug, pageExists } from "../store.ts";
+import { checkSlug, pageExists } from "../pages/storage.ts";
 import { MAX_SECTIONS, sectionIdSchema, sectionSchema, type Section, type SectionPatch } from "./schema.ts";
 
 const sectionsDir = (app: App, spaceId: string) => join(spaceDir(app, spaceId), "sections");
@@ -73,6 +74,45 @@ function settle(app: App, spaceId: string, userId: string, why: string, ids: str
   commitLibrary(app.libraryDir, `${userId}: ${spaceId} 的收录提纲：${why}`);
   audit(app, userId, "wiki.outline", spaceId, { sections: ids, why });
   app.emit({ type: "changed", entity: "space", id: spaceId });
+}
+
+// ---- 目录改名 ---------------------------------------------------------------------------------
+
+type Moves = { from: string; to: string }[];
+const dirOf = (slug: string) => slug.slice(0, Math.max(0, slug.lastIndexOf("/")));
+const inside = (slug: string, folder: string) => slug.startsWith(`${folder}/`);
+
+/** 这些页面一起搬到了哪个目录：跟着走的子目录算在它上面那一层。分到几个目录，或者搬到了顶层，是空的。 */
+function commonFolder(folder: string, moves: Moves) {
+  const [base = ""] = moves.map(m => {
+    const to = dirOf(m.to), sub = dirOf(m.from.slice(folder.length + 1));
+    return sub && to.endsWith(`/${sub}`) ? to.slice(0, -sub.length - 1) : to;
+  }).sort((a, b) => a.length - b.length);
+  return base && moves.every(m => inside(m.to, base)) ? base : "";
+}
+
+/**
+ * 移动页面时要跟着改目录的栏目：目录下的页面全部搬到了同一个新目录。`text` 是改好的栏目文件，
+ * 由 movePages 和页面一起写、一起提交。`stay` 是这次不动的页面，`renamed` 是整个移动的目录。
+ */
+export function sectionsToFollow(app: App, spaceId: string, moves: Moves, stay: Iterable<string>, renamed: string[]) {
+  const staying = [...stay];
+  return listSections(app, spaceId).flatMap(s => {
+    // 人手写的文件可能带着首尾的斜杠。
+    const from = s.folder.replace(/^\/+|\/+$/g, ""), leaving = moves.filter(m => inside(m.from, from));
+    if (!leaving.length || staying.some(slug => inside(slug, from)) || moves.some(m => inside(m.to, from))) return [];
+    const to = commonFolder(from, leaving);
+    if (!to) return [];
+    // 一页一页分几次搬的，这是最后一批：前几批（旧路径留作别名）去了别的目录，就是搬散了。
+    if (!renamed.some(dir => dir === from || inside(from, dir))) {
+      const now = new Map(moves.map(m => [m.from, m.to]));
+      const left = all<{ alias: string; slug: string }>(app.db, "select alias, slug from page_aliases where space_id = ?", spaceId).filter(a => inside(a.alias, from));
+      if (left.some(a => !inside(now.get(a.slug) ?? a.slug, to))) return [];
+    }
+    const parsed = sectionSchema.safeParse({ ...s, folder: to });
+    if (!parsed.success) throw new HttpError(400, `没有移动：栏目「${s.name}」的目录要跟着改成 ${to}/，但是${issuesText(parsed.error)}`);
+    return [{ id: s.id, name: s.name, from, to, file: join(sectionsDir(app, spaceId), `${s.id}.md`), text: serializeSection({ ...parsed.data, id: s.id }) }];
+  });
 }
 
 /** 新增或改一个栏目：只改给了的字段。 */

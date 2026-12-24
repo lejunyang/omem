@@ -1,3 +1,5 @@
+import type { DescribedOperation } from "../commands/operation-facts.ts";
+import type { Entry } from "./process.ts";
 import type { App } from "../../../core/app.ts";
 import { all, one, run } from "../../../core/db.ts";
 import { now } from "../../../core/util.ts";
@@ -7,7 +9,8 @@ import { addRunEvent } from "../run/runs.ts";
 import { credentialMethods, type CredentialMethod } from "./credential-registry.ts";
 import { availableLogin, checkCredential, credentialHold, precheckCredential, toolCredentialContext, usableCredential } from "./credentials.ts";
 
-const cutoff = () => new Date(Date.now() - 30 * 86400_000).toISOString();
+const retryDeniedAfter = 5 * 60_000;
+const cutoff = (dynamic = false) => new Date(Date.now() - (dynamic ? retryDeniedAfter : 30 * 86400_000)).toISOString();
 const shares = `(json_extract(h.sharing,'$.scope')='all' or
   (json_extract(h.sharing,'$.scope')='members' and exists(select 1 from json_each(h.sharing,'$.members') where value=?)))`;
 
@@ -35,8 +38,8 @@ function visibleRecords(app: App, requester: string, resource: string, kind?: st
     resource, cutoff(), ...(kind ? [kind] : []), requester, OWNER, requester, requester);
 }
 
-export function knownAccess(app: App, kind: string, resource: string, user: string) {
-  const since = cutoff();
+export function knownAccess(app: App, kind: string, resource: string, user: string, dynamic = false) {
+  const since = cutoff(dynamic);
   return one<{ allowed: number; apply_url: string | null }>(app.db,
     "select allowed,case when apply_at>? then apply_url end as apply_url from credential_access where kind=? and resource=? and user_id=? and observed_at>?",
     since, kind, resource, user, since);
@@ -72,22 +75,21 @@ export function borrowLogin(app: App, borrower: string, holder: string, kind: st
 }
 
 /** Includes private holders and known readers without a login; execution filters them by lending mode. */
-export function lendingHolders(app: App, requester: string, kind: string, resource: string) {
+export function lendingHolders(app: App, requester: string, kind: string, resource: string, dynamic = false) {
   return all<{ id: string }>(app.db, `select u.id from users u
     left join credential_holds h on h.user_id=u.id and h.kind=?
     left join credential_access a on a.kind=? and a.resource=? and a.user_id=u.id and a.observed_at>?
     where u.id<>? and u.disabled_at is null and u.status='active' and u.kind='person'
       and coalesce(a.allowed,1)=1 and (h.kind is not null or a.allowed=1)
-    order by a.allowed desc,(u.id=?) desc,h.last_used_at desc,u.id`, kind, kind, resource, cutoff(), requester, OWNER);
+    order by a.allowed desc,(u.id=?) desc,h.last_used_at desc,u.id`, kind, kind, resource, cutoff(dynamic), requester, OWNER);
 }
 
 const refreshes = new WeakMap<App, Map<string, Promise<void>>>();
-const retryDeniedAfter = 5 * 60_000;
 
 /** A cached refusal is a routing hint. Only an explicit precheck can reverse it here.
  * Loan execution still needs its own verification of the exact command. */
 export async function recheckDenied(app: App, requester: string, runId: string, method: CredentialMethod,
-  resource: string, holder: string, promptedAt: number, eligible: () => boolean) {
+  resource: string, holder: string, promptedAt: number, eligible: () => boolean, command?: { name: string; args: readonly string[] }) {
   const { kind } = method;
   if (!method.precheck || !eligible()) return;
   const denial = one<{ observed_at: string }>(app.db,
@@ -102,14 +104,14 @@ export async function recheckDenied(app: App, requester: string, runId: string, 
     if (!availableLogin(app, holder, kind) && credentialHold(app, holder, kind).state === "expired" && method.check)
       await checkCredential(app, holder, kind, { remind: false, timeoutMs: 5000 });
     if (!eligible() || !availableLogin(app, holder, kind)) return;
-    await checkAccess(app, requester, runId, method, holder, holder, resource, undefined, denial.observed_at);
+    await checkAccess(app, requester, runId, method, holder, holder, resource, command, denial.observed_at);
   })();
   pending.set(key, task);
   try { await task; } finally { pending.delete(key); }
 }
 
 export async function checkAccess(app: App, requester: string, runId: string | null, method: CredentialMethod,
-  holder: string, target: string, resource: string, command?: { name: string; args: readonly string[] }, deniedAt?: string) {
+  holder: string, target: string, resource: string, command?: { name: string; args: readonly string[] }, deniedAt?: string, dynamic = false) {
   const detail = { holder, target, resource, runId };
   audit(app, requester, "credentials.precheck", method.kind, detail);
   if (runId) addRunEvent(app, runId, "status", { text: `使用${userName(app, holder)}的${method.name}预检${resource}，查询对象为${userName(app, target)}。`, ...detail });
@@ -119,11 +121,45 @@ export async function checkAccess(app: App, requester: string, runId: string | n
       method.kind, resource, target, deniedAt)) return;
     if (command && result.allowed === true) {
       // A denial received during this check takes precedence over the in-flight confirmation.
-      if (result.verifiedRead !== true || knownAccess(app, method.kind, resource, target)?.allowed === 0) return;
+      if (result.verifiedRead !== true || !deniedAt && knownAccess(app, method.kind, resource, target, dynamic)?.allowed === 0) return;
     }
     if (typeof result.allowed === "boolean") recordAccess(app, method.kind, resource, target, result.allowed, "precheck", result.applyUrl);
     return result;
   } catch { /* A failed or cancelled check leaves access unknown. */ }
+}
+
+/** The checker must already be entitled to use this login. A saved grant is not proof for this call. */
+export async function dynamicReadPermission(app: App, entry: Entry, operation: DescribedOperation | null | undefined,
+  { requester, runId, holder, checker = holder, args }: { requester: string; runId: string | null; holder: string; checker?: string; args: readonly string[] }) {
+  if (!operation?.dynamic || operation.effect !== "read" || !operation.resource) return "unknown";
+  const { method, command } = entry, resource = operation.resource;
+  if (knownAccess(app, method.kind, resource, holder, true)?.allowed === 0) return "denied";
+  if (!method.precheck || method.signal.aborted || !availableLogin(app, checker, method.kind)) return "unknown";
+  const result = await checkAccess(app, requester, runId, method, checker, holder, resource, { name: command.name, args: [...args] }, undefined, true);
+  return result?.allowed === true && result.verifiedRead === true && !method.signal.aborted ? "granted" : result?.allowed === false ? "denied" : "unknown";
+}
+
+/** Before asking, use only an already available/shared checker, never an unshared candidate's login. */
+export async function holderCanRead(ctx: { app: App; runId: string; userId: string; operation?: DescribedOperation | null },
+  entry: Entry, args: string[], resource: string, holder: string, budget: { left: number }) {
+  const { app, runId, userId: requester } = ctx, { method } = entry, { kind } = method;
+  const dynamic = ctx.operation?.dynamic;
+  const known = knownAccess(app, kind, resource, holder, dynamic)?.allowed;
+  if (known === 0 || !dynamic && known === 1) return known === 1;
+  for (const checker of new Set([...(dynamic ? [holder] : []), requester, OWNER])) {
+    if (!dynamic && checker === holder || !availableLogin(app, checker, kind)) continue;
+    const share = credentialHold(app, checker, kind).sharing;
+    if (checker !== requester && !(share.scope === "all" || share.scope === "members" && share.members.includes(requester))) continue;
+    if (budget.left-- <= 0) return false;
+    if (dynamic) {
+      const result = await dynamicReadPermission(app, entry, ctx.operation, { requester, runId, checker, holder, args });
+      if (result !== "unknown") return result === "granted";
+    } else {
+      const result = await checkAccess(app, requester, runId, method, checker, holder, resource);
+      if (typeof result?.allowed === "boolean") return result.allowed;
+    }
+  }
+  return false;
 }
 
 export async function whoCan(app: App, requester: string, runId: string | null, resource: string, kind?: string) {

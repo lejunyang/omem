@@ -59,6 +59,7 @@ const providesSchema = z.object({
     memberInstallView: z.custom<NonNullable<CredentialCommand["memberInstallView"]>>(v => typeof v === "function").optional(),
     ownerCommandEnv: z.custom<NonNullable<CredentialCommand["ownerCommandEnv"]>>(v => typeof v === "function").optional(),
     memberCommandEnv: z.custom<NonNullable<CredentialCommand["memberCommandEnv"]>>(v => typeof v === "function").optional(),
+    strictDescribe: z.literal(true).optional(),
     describe: z.custom<NonNullable<CredentialCommand["describe"]>>(v => typeof v === "function").optional(),
     judge: z.custom<NonNullable<CredentialCommand["judge"]>>(v => typeof v === "function").optional(),
     readOnly: z.array(match).max(256).optional(),
@@ -73,7 +74,7 @@ const providesSchema = z.object({
     outcomes: z.object({ unauthenticated: z.array(outcome).optional(), expired: z.array(outcome).optional(),
       denied: z.array(outcome.refine(o => !o.credential, "只有 unauthenticated 和 expired 可以指向另一个凭据")).optional(), applyUrl: z.union([z.string().startsWith("$."), z.array(z.string().startsWith("$.")).min(1).max(8)]).optional(),
       applyHosts: z.array(hostPattern("申请链接的域名写成 example.com 或 *.example.com")).min(1).max(16).optional() }).strict().optional(),
-  }).strict()).max(128).default([]),
+  }).strict().refine(cmd => !cmd.strictDescribe || !!cmd.describe, "严格判定需要 describe 回调")).max(128).default([]),
 }).strict();
 /** A command's login state, folders and files: what is masked, mounted and cleared as its login. */
 export const commandStateRels = (c: Pick<CredentialCommand, "state" | "stateFiles">) => [...(c.state ?? []), ...(c.stateFiles ?? [])];

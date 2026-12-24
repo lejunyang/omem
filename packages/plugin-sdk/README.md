@@ -286,6 +286,7 @@ const checks: PluginSlotBlock<Checks> = {
 `api.credential(def)` 登记一种凭据（`@omem-ai/plugin-sdk/server` 导出 `CredentialDef / CredentialContext / CredentialCommand / CommandDescription / CommandOutcomeCall / CommandOutcomeVerdict` 等类型），清单声明 `permissions.credential: true`，只在 omem 进程里运行。`provides.commands` 列出它供给的命令行；每条命令可以带：
 
 - **描述性质**。`describe(call, ctx)` 返回 `{ op, effect, lendable?, label?, why? }`，其中 `op` 是稳定的单行键（1–300 字、无控制字符），`effect` 为 `read`、`write` 或 `unknown`。`label` 最多 120 字，`why` 最多 200 字。读取本地输入、换端点或换身份时可返回 `lendable: false`。本地输出文件不计入远端影响。上下文属于本人，回调超时为 3 秒。返回 `null`、无效结果或执行出错时保留旧规则。
+- **按实际参数判定的命令**。先检测 `api.supportsDynamicCommandDescription`；在命令上声明 `strictDescribe: true`，对这类调用返回 `dynamic: true`。宿主不采纳过去按操作名保存的性质、命令前缀的放行、整轮批准或插件记忆；保留明确的拒绝和审批。写或未知只可批准当前完整参数及目录一次。动态读取可提供不含命令原文或秘密的单行 `resource`（1–1024 字），用来预检真正执行这条调用的账号；不能借用时设 `lendable: false`。严格模式下，显式返回 `null` 仍是普通命令，但异常、超时或无效描述会拒绝，不退回命令规则。
 - **列出能查什么**。宿主有 `api.supportsCommandQueries` 时，`queries()` 返回 `[{ subcommand, label?, count? }]`，本人在访客档案的“能跑的命令”里从中选。它只提供选项，15 秒内返回；每次调用仍按 `readOnly` 和 `describe` 判定。
 - **决定是否执行**。`judge(call, ctx)` 返回放行、审批或拒绝。因性质待定而要求审批时，可以返回 `action: "approve", askEffect: true`。审批人是本人且有待认定的键，才提供读写认定选项。读认定可免这类审批，写认定仅放行当前一次。
 - **读取宿主认定**。`judge`、`readOnlyCall` 和 `outcome` 的调用数据可带 `described: { op, effect, source: "owner" | "plugin" }`。本人认定由所有人共用，授权的作用范围仍按人和规则确定。只读判断依次采用本人认定、静态 `readOnly` 和插件描述，缺少有效描述时回退到 `readOnlyCall`。借用时还会检查这次调用是否可出借。`resource` 用于预检具体资源。
