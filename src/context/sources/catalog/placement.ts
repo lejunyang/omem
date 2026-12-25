@@ -68,6 +68,8 @@ export type Catalog = {
   nodeOf: Map<string, string>;
   rows: Map<string, CatalogRow>;
   builtAt: number;
+  /** When it was last seen to hold what its space holds. */
+  checkedAt: number;
 };
 
 export const ROOT = "";

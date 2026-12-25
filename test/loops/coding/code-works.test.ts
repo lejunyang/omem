@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { codeWork, listCodeWorks } from "../../../src/loops/coding/tasks/code-works.ts";
+import { codeWork, listCodeWorks, readCodeWorks } from "../../../src/loops/coding/tasks/code-works.ts";
 import { addTask } from "../../../src/loops/coding/tasks/code-tasks.ts";
 import { addRunEvent, createRun, runUser, listRuns, setRunOutput } from "../../../src/kernel/agent/run/runs.ts";
 import { recordReview } from "../../../src/loops/coding/review/review.ts";
@@ -14,7 +14,7 @@ const done = (app: ReturnType<typeof testApp>, ...ids: string[]) => { for (const
 const wt = (space: string, branch: string) => ({ space, path: "work", branch, targetBranch: branch, base: "abc", cutFrom: "main", newBranch: true, commits: true });
 
 describe("coding work for the run page", () => {
-  it("puts each delegation in one entry with who it waits on and what comes next", () => {
+  it("puts each delegation in one entry with who it waits on and what comes next", async () => {
     const app = testApp();
     try {
       // Coding now.
@@ -44,7 +44,7 @@ describe("coding work for the run page", () => {
       setRunOutput(app, pushed.id, { verdict: "approved", appliedAt: "2026-10-01T00:00:00Z", worktrees: [wt("personal", "feat/filter")], pushed: [{ space: "personal", branch: "feat/filter", at: "2026-10-01T00:00:00Z" }] });
       done(app, pushed.id);
 
-      const works = listCodeWorks(app);
+      const works = await readCodeWorks(app);
       const by = (id: string) => works.find((w) => w.rootId === id)!;
       expect(works).toHaveLength(5);
       expect(by(coding.id)).toMatchObject({ stage: { key: "running", text: "编码中", group: "active" }, progress: { build: [1, 2], fix: [0, 1] }, next: { actions: ["stop"] }, repos: [{ branch: "feat/refund-shipped", cutFrom: "main" }] });
@@ -54,14 +54,21 @@ describe("coding work for the run page", () => {
       expect(by(asked.id).stage).toMatchObject({ key: "owner-tasks", group: "idle" });
       expect(by(asked.id).stage.text).toMatch(/^等你决定 1 项 · \d+ 天没动$/);
       expect(by(pushed.id)).toMatchObject({ stage: { text: "已推送", group: "ended" }, repos: [{ pushedAt: "2026-10-01T00:00:00Z" }] });
+      // Read on the main thread for a few works, the same entries: by their ids, or by when a round of theirs moved.
+      expect(listCodeWorks(app, { roots: works.map((w) => w.rootId), ended: true })).toEqual(works);
+      expect(listCodeWorks(app, { changedSince: "2026-06-01", ended: true })).toEqual(works.filter((w) => w.updatedAt >= "2026-06-01"));
+      expect(works.filter((w) => w.updatedAt < "2026-06-01").map((w) => w.rootId)).toEqual([asked.id]);
+      // The first round is old, the second is not.
+      run(app.db, "update runs set created_at = '2026-01-02T00:00:00Z', finished_at = '2026-01-02T00:00:00Z' where id = ?", ready.id);
+      expect(listCodeWorks(app, { changedSince: "2026-06-01" }).map((w) => w.rootId)).toContain(ready.id);
       // Ended work comes last.
       expect(works.at(-1)!.rootId).toBe(pushed.id);
       // Searching finds a work by one of its later rounds.
-      expect(listCodeWorks(app, { q: "修改项 T2" }).map((w) => w.rootId)).toEqual([ready.id]);
+      expect((await readCodeWorks(app, { q: "修改项 T2" })).map((w) => w.rootId)).toEqual([ready.id]);
     } finally { app.db.close(); }
   });
 
-  it("finds work by the repository it changes and opens it from any round with its requirement points", () => {
+  it("finds work by the repository it changes and opens it from any round with its requirement points", async () => {
     const app = testApp();
     try {
       const { keys } = saveReqs(app, [{ op: "add", key: "m", kind: "module", title: "售后" }, { op: "add", key: "f", parent: "$m", kind: "feature", title: "可退金额只算未发货的行" }], { by: "user", label: "本人" }, { canWrite: () => {}, canRead: () => {}, defaultSpace: "personal" });
@@ -70,8 +77,8 @@ describe("coding work for the run page", () => {
       const root = createRun(app, { userId: "owner", kind: "code", spaceId: "personal", title: "退款", input: { task: "退款按行算", itemId: item.id, repos: ["mall-web"] } });
       const round = createRun(app, { userId: "owner", kind: "code", spaceId: "personal", title: "交办第 2 轮", input: { continueFrom: root.id, round: 2 } });
       done(app, root.id, round.id);
-      expect(listCodeWorks(app, { spaces: ["mall-web"] }).map((w) => w.rootId)).toEqual([root.id]);
-      expect(listCodeWorks(app, { spaces: ["english"] })).toEqual([]);
+      expect((await readCodeWorks(app, { spaces: ["mall-web"] })).map((w) => w.rootId)).toEqual([root.id]);
+      expect(await readCodeWorks(app, { spaces: ["english"] })).toEqual([]);
       const w = codeWork(app, round.id)!;
       expect(w).toMatchObject({ rootId: root.id, task: "退款按行算", item: { id: item.id, title: "退款改造" }, reqs: [{ id: keys.m, title: "售后" }] });
       expect(w.roundList.map((r) => r.id)).toEqual([root.id, round.id]);

@@ -64,8 +64,8 @@ export function registerRunRoutes(server: FastifyInstance, app: App) {
   server.get("/api/code-works", async (req) => {
     const o = q(z.object({ space: z.string().optional(), q: z.string().optional(), ended: z.coerce.boolean().optional(), limit: z.coerce.number().optional() }), req.query);
     const visibleTo = runAudience(app, who(req), "code.work.view");
-    const { listCodeWorks } = await import("../../loops/coding/tasks/code-works.ts");
-    return listCodeWorks(app, { spaces: o.space ? spaceFamily(app, o.space) : undefined, q: o.q, ended: o.ended, limit: o.limit, visibleTo });
+    const { readCodeWorks } = await import("../../loops/coding/tasks/code-works.ts");
+    return readCodeWorks(app, { spaces: o.space ? spaceFamily(app, o.space) : undefined, q: o.q, ended: o.ended, limit: o.limit, visibleTo });
   });
   server.get("/api/code-works/:id", async (req) => {
     const visibleTo = runAudience(app, who(req), "code.work.view");

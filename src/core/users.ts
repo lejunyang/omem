@@ -379,7 +379,10 @@ export function revokeTokenValue(app: App, token: string) {
   return n > 0;
 }
 
-/** The user a bearer token stands for: the configured token is the owner's. */
+/**
+ * The user a bearer token stands for: the configured token is the owner's.
+ * @apart When a token was last used is only shown: each request writes it, and none waits for another over it.
+ */
 export function userForToken(app: App, token: string): string | null {
   if (!token) return null;
   if (app.config.token && sameSecret(token, app.config.token)) return OWNER;

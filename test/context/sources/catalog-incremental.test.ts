@@ -1,14 +1,15 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { recordWikiNodes, type WikiNode } from "../../../src/adapters/channels/lark/docs/lark-wiki.ts";
-import { all, stmt, tx } from "../../../src/core/db.ts";
+import { all, run, stmt, tx } from "../../../src/core/db.ts";
 import { createSpace } from "../../../src/core/spaces.ts";
 import { moveSource } from "../../../src/context/sources/intake/archive.ts";
 import { nearestLevel, nodeLevels, setAttention, setNodeLevel, type Level, type SetBy } from "../../../src/context/sources/intake/attention.ts";
-import { buildCatalog, catalog, catalogStats, chainOf, type Catalog } from "../../../src/context/sources/catalog.ts";
+import { buildCatalog, catalog, catalogStats, chainOf, wikiNodesChanged, type Catalog } from "../../../src/context/sources/catalog.ts";
 import { appendToSource, deleteSource, upsertSource } from "../../../src/context/sources/store.ts";
 import { testApp } from "../../helpers.ts";
 
-afterEach(() => { vi.useRealTimers(); });
+// Minutes of synchronous work in one file: the loop is let go between tests, or the runner takes the worker for lost.
+afterEach(async () => { vi.useRealTimers(); await new Promise<void>((done) => setImmediate(done)); });
 
 const ORIGIN = "https://tenant.larkoffice.com";
 /** The same tenant under another host: greyed nodes take their link from the first page of their knowledge base. */
@@ -209,8 +210,11 @@ describe("the cached tree takes source changes in place, exactly as building it 
       for (let step = 0; step < 200; step++) {
         r.pick(ops)();
         vi.advanceTimersByTime(3500);
+        const kept = new Map(spaces.map((s) => [s, catalog(app, s)]));
+        // The trees to compare with read the knowledge-base nodes from the table, not the nodes kept in memory.
+        wikiNodesChanged(app);
         for (const s of spaces) {
-          const cached = catalog(app, s);
+          const cached = kept.get(s)!;
           const fresh = buildCatalog(app, s);
           expect(plain(cached), `seed ${seed} step ${step} space ${s}`).toEqual(plain(fresh));
           // Every source carries the folder level nearest above it, as a whole pass would write it.
@@ -273,6 +277,47 @@ describe("source changes that do not need the whole tree", () => {
     expect(catalogStats().builds).toBe(builds);
     expect(chainOf(cat, month)).toEqual(["chat:group", "chat:oc_n", `src:${month}`]);
     expect(all(app.db, "select node_level from sources where id = ?", month)).toEqual([{ node_level: "ignore" }]);
+    expect(plain(cat)).toEqual(plain(buildCatalog(app, "proj")));
+  });
+
+  it("a tree that is still right is kept after ten minutes; a change nobody announced builds it again, an hour does anyway", () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date("2026-11-20T10:00:00Z"));
+    const app = testApp();
+    createSpace(app, { id: "proj", name: "项目 A", kind: "project" });
+    const id = upsertSource(app, { spaceId: "proj", kind: "note", uri: "note/one", title: "想法", text: "x" }).id;
+    const first = catalog(app, "proj"), at = catalogStats();
+    const later = (minutes: number) => { vi.advanceTimersByTime(minutes * 60_000); return catalog(app, "proj"); };
+    expect(later(11)).toBe(first);
+    expect(catalogStats()).toMatchObject({ builds: at.builds, checked: at.checked + 1 });
+    // Checked a moment ago: not again.
+    expect(later(1)).toBe(first);
+    expect(catalogStats().checked).toBe(at.checked + 1);
+    run(app.db, "update sources set title = '改过', updated_at = ? where id = ?", new Date().toISOString(), id);
+    const second = later(11);
+    expect(second).not.toBe(first);
+    expect(second.rows.get(id)!.title).toBe("改过");
+    expect(later(11)).toBe(second);
+    run(app.db, "update sources set deleted_at = ? where id = ?", new Date().toISOString(), id);
+    const third = later(11);
+    expect(third.rows.size).toBe(0);
+    expect(later(61)).not.toBe(third);
+    expect(catalogStats().buildsBy).toMatchObject({ "和材料对不上": (at.buildsBy["和材料对不上"] ?? 0) + 2, "缓存过期": (at.buildsBy["缓存过期"] ?? 0) + 1 });
+  });
+
+  it("knowledge-base nodes written one after another are read one by one, not the table each time", () => {
+    const app = testApp();
+    createSpace(app, { id: "proj", name: "项目 A", kind: "project" });
+    recordWikiNodes(app, [wn("w2", "w1", "退款"), wn("w1", undefined, "根目录")], { spaceName: "项目 A 知识库" });
+    upsertSource(app, { spaceId: "proj", kind: "doc", uri: `${ORIGIN}/wiki/w2`, title: "退款", text: "x", meta: { via: "lark-cli", url: `${ORIGIN}/wiki/w2`, wikiNodeToken: "w2", wikiSpaceId: KB } });
+    catalog(app, "proj");
+    const before = catalogStats();
+    recordWikiNodes(app, [wn("w2", "w1", "退款（新）"), wn("w1", undefined, "根目录")]);
+    recordWikiNodes(app, [wn("w3", "w1", "台账")]);
+    const cat = catalog(app, "proj");
+    expect(cat.nodes.get("wn:w3")!.title).toBe("台账");
+    expect(catalogStats()).toMatchObject({ wikiReads: before.wikiReads, wikiPatched: before.wikiPatched + 2 });
+    wikiNodesChanged(app);
     expect(plain(cat)).toEqual(plain(buildCatalog(app, "proj")));
   });
 
