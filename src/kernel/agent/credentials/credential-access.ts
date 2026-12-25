@@ -7,7 +7,7 @@ import { OWNER, userName } from "../../../core/users.ts";
 import { audit } from "../../identity/permissions.ts";
 import { addRunEvent } from "../run/runs.ts";
 import { credentialMethods, type CredentialMethod } from "./credential-registry.ts";
-import { precheckCredential, toolCredentialContext } from "./credential-hooks.ts";
+import { pluginLogins, precheckCredential } from "./credential-hooks.ts";
 import { availableLogin, checkCredential, credentialHold, usableCredential } from "./credentials.ts";
 
 const retryDeniedAfter = 5 * 60_000;
@@ -67,12 +67,17 @@ export function lentLogin(app: App, borrower: string, holder: string, kind: stri
   return holder === borrower || app.config.credentials.lending === "auto" && sharedHolders(app, borrower, kind).some(u => u.id === holder);
 }
 
-/** That login for a plugin's read (a team subscription reads with one named person's), null when it is not lent or not usable. */
-export function borrowLogin(app: App, borrower: string, holder: string, kind: string) {
-  if (!lentLogin(app, borrower, holder, kind)) return null;
+/** `ctx.credential` for a plugin's read with a named person's login (a team subscription's): null for one that is not lent or not usable. */
+export function borrowedLogins(app: App, borrower: string, holder: string, plugin: string) {
+  const lent = new Set(credentialMethods().filter((m) => m.plugin === plugin && lentLogin(app, borrower, holder, m.kind)).map((m) => m.kind));
+  const logins = pluginLogins(app, holder, plugin);
   // In use: its holder keeps hearing before it expires (credentials.ts idleHold).
-  run(app.db, "update credential_holds set last_used_at=? where user_id=? and kind=?", now(), holder, kind);
-  return toolCredentialContext(app, holder, kind);
+  const used = async (kind: string) => { run(app.db, "update credential_holds set last_used_at=? where user_id=? and kind=?", now(), holder, kind); };
+  return (id: string) => {
+    const kind = `${plugin}:${id}`, login = lent.has(kind) ? logins(id) : null;
+    if (login) void used(kind).catch((e) => console.warn(`[omem] 没有记下 ${kind} 用过：${(e as Error).message}`));
+    return login;
+  };
 }
 
 /** Includes private holders and known readers without a login; execution filters them by lending mode. */

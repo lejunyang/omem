@@ -8,7 +8,7 @@ import type { App } from "../../../core/app.ts";
 import { all, one, run, tx } from "../../../core/db.ts";
 import { canWrite } from "../../../core/users.ts";
 import { HttpError, json } from "../../../core/util.ts";
-import { toolCredentialContext } from "../../../kernel/agent/credentials/credential-hooks.ts";
+import { pluginLogins } from "../../../kernel/agent/credentials/credential-hooks.ts";
 import { pluginConnection } from "../../../kernel/identity/connections/connections.ts";
 import { pluginContext } from "../../../kernel/modules/plugins/catalog/blocks.ts";
 import { parseFacts, parseWorkflow } from "../../../kernel/modules/plugins/catalog/object-facts.ts";
@@ -108,7 +108,7 @@ export async function contextFor(app: App, def: RegisteredObject, reader: Reader
   const ctx = pluginContext(app, getPlugin(def.plugin).env, { userId: reader.userId, spaceId: reader.spaceId, runId: null, actor: "user" });
   const team = reader.team;
   if (team) return withTeamLogin(app, team, def.plugin, ctx, async (provider) => pluginConnection(app, team.read_by, provider));
-  return { ...ctx, credential: (id) => toolCredentialContext(app, reader.userId, `${def.plugin}:${id}`) };
+  return { ...ctx, credential: pluginLogins(app, reader.userId, def.plugin) };
 }
 
 // ------------------------------------------------------------------ 读和存

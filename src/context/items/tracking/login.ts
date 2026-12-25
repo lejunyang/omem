@@ -2,7 +2,7 @@ import type { App } from "../../../core/app.ts";
 import { one, run } from "../../../core/db.ts";
 import { findSpace } from "../../../core/spaces.ts";
 import { activeUser, findUser, listUsers, nameForOthers } from "../../../core/users.ts";
-import { borrowLogin, lentLogin } from "../../../kernel/agent/credentials/credential-access.ts";
+import { borrowedLogins, lentLogin } from "../../../kernel/agent/credentials/credential-access.ts";
 import { credentialMethods } from "../../../kernel/agent/credentials/credential-registry.ts";
 import { notify } from "../../../kernel/asks/notify.ts";
 import { lentConnection } from "../../../kernel/identity/connections/connection-sharing.ts";
@@ -52,7 +52,7 @@ export function withTeamLogin<T extends Pick<CallContext, "connection">>(app: Ap
   return {
     ...base,
     connection: async provider => (lentConnection(app, t.user_id, t.read_by, provider) ? connect(provider) : null),
-    credential: id => borrowLogin(app, t.user_id, t.read_by, `${plugin}:${id}`),
+    credential: borrowedLogins(app, t.user_id, t.read_by, plugin),
   };
 }
 

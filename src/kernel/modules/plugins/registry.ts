@@ -8,7 +8,7 @@ import { registerAuthenticator } from "../../identity/login/authenticators.ts";
 import { registerAgentLogin } from "../../agent/accounts/agent-logins.ts";
 import { registerCredential } from "../../agent/credentials/credential-registry.ts";
 import { loginEnvSchema } from "../../base/protected-commands.ts";
-import { toolCredentialContext } from "../../agent/credentials/credential-hooks.ts";
+import { pluginLogins } from "../../agent/credentials/credential-hooks.ts";
 import { accountCatalog, declarePluginBackends, registerPluginBackends } from "../../agent/backends/catalog.ts";
 import { replaceSubscriptions } from "./hooks/event-store.ts";
 import { registerProcessHooks, rememberGateScopes, stopDeviceProviders, subscriptions } from "./hooks/process-hooks.ts";
@@ -36,7 +36,7 @@ import { describeHooks, registerHook } from "./hooks/hooks.ts";
 import { htmlToMarkdown } from "../../../context/sources/html.ts";
 import { blockTool, materialSpaceScope, pluginContext, type PluginEnv } from "./catalog/blocks.ts";
 import { ensureService, stopPluginServices } from "./services/services.ts";
-import { pluginSettings, savePluginSettings } from "./settings.ts";
+import { ownerSettings, pluginSettings, savePluginSettings } from "./settings.ts";
 import { acceptCredentialDeclarations, checkTelemetryTrust, codeHash, setTrust, setTrustPermanent, trustMode, trustPermanent, trustState, type RunMode } from "./trust.ts";
 import { startSandbox } from "./services/sandbox.ts";
 import { forgetPluginToolCapabilities, setPluginToolCapabilities } from "../../identity/tools.ts"; import { materialWords } from "../../config/materials.ts"; import { pluginWrites } from "./tool-writes.ts";
@@ -201,6 +201,7 @@ async function loadPluginCode(app: App, p: LoadedPlugin) {
   const prefix = `${manifest.id}_`;
   if (p.source === "data" && trustMode(app, manifest.id) === "isolated") return loadIsolated(app, p);
   const credentials: Parameters<PluginApi["credential"]>[0][] = [];
+  const ownSettings = await ownerSettings(app, manifest.id, manifest.settings);
   const api: PluginApi = {
     ...processApi(p),
     answerAsk: outletAnswerFor(app, p),
@@ -225,7 +226,7 @@ async function loadPluginCode(app: App, p: LoadedPlugin) {
       const audited = p.source === "builtin" && !!t.write;
       // A credential plugin's tool may act with the caller's login of its own credential (an access request, say).
       const withLogin = (ctx: ToolContext) => manifest.permissions.credential
-        ? { ...asPlugin(p.env, ctx), credential: (id: string) => toolCredentialContext(ctx.app, asActing(ctx).userId, `${manifest.id}:${id}`) }
+        ? { ...asPlugin(p.env, ctx), credential: pluginLogins(ctx.app, asActing(ctx).userId, manifest.id) }
         : asPlugin(p.env, ctx);
       registerTool({ name: t.name, description: t.description, schema: t.schema, write: t.write, writes: pluginWrites(manifest.id, t, t.schema.shape), available: t.whenConnected ? connectedTo(manifest.id, () => p.platforms) : undefined, handler: withObjectActions(manifest.id, t.name, (ctx, args) => t.handler(withLogin(ctx), args), audited) }, { approval: t.approval });
       p.tools.push({ name: t.name, page: !!t.page, write: !!t.write, approval: !!t.approval, members: !!t.members, ...(t.group ? { group: t.group } : {}), ...(t.rung ? { rung: t.rung } : {}) });
@@ -274,7 +275,7 @@ async function loadPluginCode(app: App, p: LoadedPlugin) {
       if (!manifest.permissions.credential) throw new Error(`插件 ${manifest.id} 没有声明 permissions.credential`);
       credentials.push(def);
     },
-    settings: () => pluginSettings(app, manifest.id, manifest.settings, OWNER),
+    settings: ownSettings,
     resolveCommand: name => hostProgram(name, { keepOut: [app.home] }),
     fetch: authFetch,
     platform(def) {

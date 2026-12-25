@@ -1,7 +1,7 @@
 import type { App } from "../../../core/app.ts";
 import { HttpError, sha256, webLink } from "../../../core/util.ts";
 import { credentialMethods } from "../../../kernel/agent/credentials/credential-registry.ts";
-import { toolCredentialContext } from "../../../kernel/agent/credentials/credential-hooks.ts";
+import { pluginLogins } from "../../../kernel/agent/credentials/credential-hooks.ts";
 import { credentialHold, credentialRefreshPending, loginLink, usableCredential } from "../../../kernel/agent/credentials/credentials.ts";
 import { connectLink } from "../../../kernel/identity/connections/connect-wait.ts";
 import { pluginConnection } from "../../../kernel/identity/connections/connections.ts";
@@ -58,7 +58,7 @@ export async function findMade(app: App, def: Creatable, who: Who, key: string):
   const ctx = {
     ...pluginContext(app, getPlugin(def.plugin).env, { ...who, actor: "user" }),
     connection: async (provider: string) => pluginConnection(app, who.userId, provider),
-    credential: (id: string) => toolCredentialContext(app, who.userId, `${def.plugin}:${id}`),
+    credential: pluginLogins(app, who.userId, def.plugin),
   };
   const link = await timed(() => def.create.find!(ctx, key));
   return link ? linkIn(def, link) : null;
