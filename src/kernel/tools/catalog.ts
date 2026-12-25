@@ -74,10 +74,9 @@ const hinted = <T extends { name: string }>(t: T): T & { annotations?: { readOnl
 
 /**
  * What a run of omem's own lists, marked for Claude Code to load at the start: by default it keeps MCP tools behind a
- * search of its own, and nearly every run spent its first round on that. omem_call stays behind it: its index is longer
- * than the description of a tool loaded at the start may be (4,096 characters, the rest is cut).
+ * search of its own, and nearly every run spent its first round on that.
  */
-export const atHand = <T extends { name: string }>(listed: T[]) => listed.map((t) => t.name === "omem_call" ? t : { ...t, _meta: { "anthropic/alwaysLoad": true } });
+export const atHand = <T extends { name: string }>(listed: T[]) => listed.map((t) => ({ ...t, _meta: { "anthropic/alwaysLoad": true } }));
 
 /** Tool.brief: the parameter stays; an object or a list takes anything of its kind, and what is said of it is the brief text. */
 function inBrief<T extends { name: string; inputSchema: Record<string, unknown> }>(t: T): T {

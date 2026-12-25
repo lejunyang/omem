@@ -98,11 +98,13 @@ export function argNamesText(tool: string, c: ArgCheck) {
 /** From this limit on a field takes prose; below it, a label or a name. */
 const PROSE = 200;
 const SLACK = 1.5;
+/** Words: an address, a path or an id has neither a space nor Chinese in it, and one over its limit is a mistake. */
+const WORDS = /[\s\u3000-\u9fff\uff00-\uffef]/;
 
 /**
  * The arguments by the tool's schema, with prose up to half over its limit taken as it is. An agent writes up to the
  * limit it is told and cannot count: of the texts sent back for their length most were a tenth over, and each came again
- * whole. The limit told stays the same, and so do those of short fields.
+ * whole. The limit told stays the same, and so do those of short fields and of what is not in words.
  */
 export function parseArgs<S extends z.ZodType>(schema: S, args: unknown): z.ZodSafeParseResult<z.output<S>> {
   const parsed = schema.safeParse(args);
@@ -111,7 +113,7 @@ export function parseArgs<S extends z.ZodType>(schema: S, args: unknown): z.ZodS
   const put = (o: unknown, path: PropertyKey[], text: string) => { (at(o, path.slice(0, -1)) as Record<PropertyKey, unknown>)[path.at(-1)!] = text; };
   const over = parsed.error.issues.map((i) => {
     const max = i.code === "too_big" && i.origin === "string" ? Number(i.maximum) : 0, text = at(args, i.path);
-    return i.path.length && max >= PROSE && typeof text === "string" && text.trim().length <= max * SLACK ? { path: i.path, max, text: text.trim() } : null;
+    return i.path.length && max >= PROSE && typeof text === "string" && text.trim().length <= max * SLACK && WORDS.test(text.trim()) ? { path: i.path, max, text: text.trim() } : null;
   });
   if (over.some((x) => !x)) return parsed;
   // Everything else is checked with them cut to size, then they go back in whole.

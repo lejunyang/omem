@@ -86,7 +86,7 @@ describe("a tool's argument names", () => {
     const args = { note: words(310) };
     ok(args);
     expect(args.note).toHaveLength(310);
-    for (const bad of [{ note: words(451) }, { note: words(303), label: words(41) }, { note: words(303), points: [{ text: "一" }, { text: "二" }, { text: "三" }] }, { note: words(303), points: "不是列表" }])
+    for (const bad of [{ note: words(451) }, { note: words(303), label: words(41) }, { note: words(303), points: [{ text: "一" }, { text: "二" }, { text: "三" }] }, { note: words(303), points: "不是列表" }, { note: "x".repeat(301) }])
       expect(ok(bad).success, JSON.stringify(bad).slice(0, 40)).toBe(false);
   });
 
