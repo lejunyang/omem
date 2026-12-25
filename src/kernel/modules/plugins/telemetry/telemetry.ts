@@ -102,9 +102,11 @@ export function telemetryPacketEvent(app: App, entry: TelemetryEntry, packet: Te
   return project(packet, levels[Math.min(levels.indexOf(grant.level), levels.indexOf(packet.telemetry.level))]);
 }
 
-/** A lazy fact lets the hot path return after a single in-memory set lookup. */
+/** A lazy fact lets the hot path return after a single in-memory set lookup. Nobody waits for the rest of it. */
 export function emitTelemetry(app: App, type: TelemetryType, make: TelemetryFact | (() => TelemetryFact)) {
-  if (!subscribed.has(type)) return;
+  if (subscribed.has(type)) void report(app, type, make);
+}
+async function report(app: App, type: TelemetryType, make: TelemetryFact | (() => TelemetryFact)) {
   try {
     const fact = typeof make === "function" ? make() : make;
     const targets = [...telemetrySubscriptions.entries()].map(([key, entry]) => ({ key, entry,

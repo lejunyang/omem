@@ -120,7 +120,7 @@ export async function waitThenAct(app: App, input: { ruleId: string; key: string
   }
   if (signal?.aborted) throw new HttpError(499, "CANCELLED");
   const reply = ruleReply(app, rule, input.event);
-  if (input.wait.onTimeout === "notify" && !reply?.blocked) {
+  if (input.wait.onTimeout === "notify" && !reply?.blocked()) {
     notify(app, { userId, title: `规则「${rule.name}」`, body: `等了 ${input.wait.minutes} 分钟，「${name}」没有新的${input.wait.contains ? `含“${input.wait.contains}”的` : ""}消息，后面的动作没有做。`, link: `#/rules?id=${rule.id}` });
     reply?.finish();
   } else reply?.release(rule.id);

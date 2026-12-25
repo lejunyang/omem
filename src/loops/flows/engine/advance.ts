@@ -100,7 +100,7 @@ export async function advanceNow(app: App, itemId: string, _cause: string, at = 
     for (const d of itemFlow(app, itemId)!.definition.stages) {
       const f = itemFlow(app, itemId)!;
       let s = getStage(app, itemId, d.id);
-      const missing = (rows = itemStages(app, itemId)) => unmetNeed(f.definition.stages, d.needs, rows);
+      const missing = (rows?: ReturnType<typeof itemStages>) => unmetNeed(f.definition.stages, d.needs, rows ?? itemStages(app, itemId));
       if (s.state === "doing" && d.needs.length) {
         const upstream = missing();
         const carrier = upstream && s.control.runId ? getRun(app, s.control.runId) : null;

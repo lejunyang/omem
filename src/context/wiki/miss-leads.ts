@@ -1,5 +1,5 @@
 import type { App } from "../../core/app.ts";
-import { all, dbBackend, one, run, sqliteFunction, stmt, withinTx } from "../../core/db.ts";
+import { all, one, run, stmt, withinTx } from "../../core/db.ts";
 import { json, newId, now, truncate, zonedParts, zoneMidnight } from "../../core/util.ts";
 import { relatedIds } from "../../core/spaces.ts";
 import { scopeFor } from "../../core/users.ts";
@@ -60,9 +60,10 @@ export function missCandidates(app: App, opts: { at?: string; limit?: number; sp
   const used = one<{ n: number }>(app.db, "select count(*) n from distill_leads where kind='miss' and created_at>=?", missDayStart(app, at))!.n;
   const limit = Math.max(0, Math.min(opts.limit ?? 60, 60 - used));
   if (!limit) return [];
-  // PostgreSQL has the same test as omem_compat.miss_knowledge_query (compat.sql; test/kernel/db/postgres/sql-pg-check.test.ts
-  // compares the two), which the translation layer calls instead.
-  if (dbBackend(app.db) === "sqlite") sqliteFunction(app.db, "miss_knowledge_query", { deterministic: true }, value => knowledgeQuery(String(value)) ? 1 : 0);
+  const recent = new Date(Date.parse(at) - 3 * DAY).toISOString();
+  const asking = all<{ id: string; query: string }>(app.db, `select id, query from search_log indexed by search_log_at
+    where at>=? and at<? and purpose='answer' and opened='[]' and opened_other=0`, recent, at).filter(s => knowledgeQuery(s.query)).map(s => s.id);
+  if (!asking.length) return [];
   const rows = stmt(app.db, `with
     recent as materialized (select s.*, r.space_id from search_log s indexed by search_log_at join runs r on r.id=s.run_id
       join spaces p on p.id=r.space_id where s.at>=:recent and s.at<:at and s.purpose='answer'
@@ -80,13 +81,13 @@ export function missCandidates(app: App, opts: { at?: string; limit?: number; sp
         and (t.outcome='unfinished' or t.corrections>0 or t.supplements>0)) bad,
       not exists(select 1 from search_log x where x.run_id=s.run_id and (x.opened<>'[]' or x.opened_other>0)) whole
       from recent s left join repeats p on p.query_hash=s.query_hash and p.user_id=s.user_id and p.space_id=s.space_id
-      where s.opened='[]' and s.opened_other=0 and miss_knowledge_query(s.query)=1
+      where s.id in (select value from json_each(:asking))
       and not exists(select 1 from cooled c where c.hash=s.query_hash and c.space_id=s.space_id and c.user_id=s.user_id)
       and not exists(select 1 from distill_leads l where l.kind='miss' and l.ref_id=s.run_id))
     select run_id runId, space_id spaceId, user_id userId, min(at) at, max(bad) bad, max(whole) wholeRun, max(repeated) repeated,
       json_group_array(id) eligibleIds from eligible where bad or whole or repeated>=2
     group by run_id, space_id, user_id order by bad desc, repeated desc, at desc, run_id limit :limit`).all({
-      recent: new Date(Date.parse(at) - 3 * DAY).toISOString(), week: new Date(Date.parse(at) - 7 * DAY).toISOString(),
+      recent, asking: JSON.stringify(asking), week: new Date(Date.parse(at) - 7 * DAY).toISOString(),
       month: new Date(Date.parse(at) - 30 * DAY).toISOString(), at, space: opts.spaceId ?? null, limit,
     }) as { runId: string; spaceId: string; userId: string; at: string; bad: number; wholeRun: number; repeated: number; eligibleIds: string }[];
   if (!rows.length) return [];

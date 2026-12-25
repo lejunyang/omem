@@ -101,7 +101,7 @@ export function connectionGranted(app: App, userId: string, provider: string) {
   const all = waiting(app, userId);
   const list = all.filter((w) => providerOf(w) === provider);
   if (!list.length) return;
-  const granted = (w: Waiting, c = findConnection(app, userId, provider)) => {
+  const granted = (w: Waiting, c: ReturnType<typeof findConnection>) => {
     if (!c || c.status !== "active") return false;
     const have = new Set(usableFeatures(app, c)), scopes = new Set(c.scopes);
     return w.features.every((f) => have.has(f)) && w.scopes.every((s) => scopes.has(s));
@@ -114,7 +114,7 @@ export function connectionGranted(app: App, userId: string, provider: string) {
   for (const w of ready) {
     void import("../../agent/session/inbox.ts")
       .then(({ receive }) => {
-        if (!canResumeLogin(app, userId, w.conversationId, w.runId) || !granted(w)) return;
+        if (!canResumeLogin(app, userId, w.conversationId, w.runId) || !granted(w, findConnection(app, userId, provider))) return;
         return receive(app, { conversationId: w.conversationId, text: `[授权] ${userName(app, userId)}已在${label}完成授权。接着做刚才因为没有授权没做成的事（${w.reason}），做完照常回复。`, userId, fromAsk: true });
       })
       .catch((e) => console.warn(`[omem] 授权后接着做没有开始：${(e as Error).message}`));

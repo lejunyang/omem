@@ -5,21 +5,21 @@ const K = ts.SyntaxKind;
 const ENTRY = new Set(["all", "one", "run", "exec", "tx", "withinTx", "iterate", "sqliteAll", "sqliteOne", "sqliteRun", "sqliteExec", "setKv"]);
 const STMT = new Set(["all", "get", "run", "iterate", "columns"]);
 // 这些文件自己开连接、在别的线程或启动时跑，留着同步
-const SYNC_FILES = /^(src\/core\/db\.ts|src\/kernel\/modules\/migrations\.ts|src\/kernel\/db\/(?!storage\.ts|stored-files\.ts)|test\/kernel\/db\/turns\.test\.ts)/;
+const SYNC_FILES = /^(src\/core\/(db|seq|event-bus)\.ts|src\/kernel\/modules\/migrations\.ts|src\/kernel\/db\/(?!storage\.ts|stored-files\.ts)|test\/kernel\/db\/turns\.test\.ts)/;
 // 分析要用改之前的类型：那时入口还是同步的
 const BASE = process.env.ASYNC_BASE ?? "ae6b0dc06";
 function load(opts = {}) {
   const root = process.cwd(), cfg = ts.getParsedCommandLineOfConfigFile("tsconfig.json", {}, { ...ts.sys, onUnRecoverableConfigFileDiagnostic: e => { throw e; } });
   const base = root.replace(/\\/g, "/") + "/", rel = f => f.fileName.replace(base, "");
-  const files = cfg.fileNames.filter(f => opts.tests ? /\/(src|test|scripts)\//.test(f) : /\/src\//.test(f)).filter(f => !/\/(web|chrome)\//.test(f.replace(base, "/")));
+  const files = cfg.fileNames.filter(f => opts.tests ? !/\/scripts\/async-db\//.test(f) : /\/src\//.test(f.replace(base, "/"))).filter(f => !/^\/(web|chrome)\//.test(f.replace(base, "/")));
   const host = ts.createCompilerHost(cfg.options), read = host.readFile.bind(host), old = require("child_process").execFileSync("git", ["show", BASE + ":src/core/db.ts"], { encoding: "utf8", maxBuffer: 1 << 26 });
-  host.readFile = f => (f.replace(/\\/g, "/").endsWith("/src/core/db.ts") ? old : read(f));
+  host.readFile = f => { const p = f.replace(/\\/g, "/"); return p.endsWith("/src/core/db.ts") ? old : p.endsWith("/src/core/event-bus.ts") ? read(f).replace("async emit(name: string, ...args: unknown[]): Promise<void>", "emit(name: string, ...args: unknown[]): void").replace("await waits", "void waits") : read(f); };
   const program = ts.createProgram(files, cfg.options, host), ck = program.getTypeChecker();
   const isFn = n => !!n && ts.isFunctionLike(n) && !!n.body;
   const isSig = n => !!n && ts.isFunctionLike(n);
   const has = (f, k) => ts.canHaveModifiers(f) && !!ts.getModifiers(f)?.some(m => m.kind === k);
   const isAsync = f => isFn(f) && has(f, K.AsyncKeyword);
-  const mine = n => { const r = rel(n.getSourceFile()); return /^(src|test|scripts|packages)\//.test(r); };
+  const mine = n => { const r = rel(n.getSourceFile()); return /^(src|test|scripts|packages|plugins)\//.test(r); };
   const unparen = e => { while (e && (ts.isParenthesizedExpression(e) || ts.isNonNullExpression(e) || ts.isAsExpression(e) || ts.isSatisfiesExpression?.(e))) e = e.expression; return e; };
   const fnOf = n => { let p = n.parent; while (p && !isFn(p)) p = p.parent; return p ?? n.getSourceFile(); };
   const sym = e => { let s = ck.getSymbolAtLocation(ts.isPropertyAccessExpression(e) ? e.name : e); if (s && s.flags & ts.SymbolFlags.Alias) s = ck.getAliasedSymbol(s); return s; };
@@ -28,19 +28,20 @@ function load(opts = {}) {
   // 实现变成异步，它要满足的签名就得允许异步；反过来不用
   const link = (impl, sig) => { if (impl === sig || !mine(impl) || !mine(sig)) return; get(impl).links.add(sig); };
   const lib = []; // 传给库里的回调：{ f, call, name }
-  for (const sf of program.getSourceFiles()) { const r = rel(sf); if (!/^(src|test|scripts)\//.test(r) || SYNC_FILES.test(r)) continue;
+  for (const sf of program.getSourceFiles()) { const r = rel(sf); if (!/^(src|test|scripts|packages|plugins)\//.test(r) || SYNC_FILES.test(r) || sf.isDeclarationFile) continue;
     (function visit(n) {
-      if (isFn(n)) get(n);
+      if (isFn(n)) { get(n); if (ts.isFunctionDeclaration(n) || ts.isMethodDeclaration(n)) for (const d of (n.name && ck.getSymbolAtLocation(n.name)?.declarations) ?? []) if (d !== n && isSig(d)) link(n, d); }
       if (ts.isCallExpression(n)) { const from = get(fnOf(n)), sg = ck.getResolvedSignature(n), d = sg?.declaration, s = sym(n.expression); let kind = null;
         const df = d && rel(d.getSourceFile());
         if (df === "src/core/db.ts") { if (s && ENTRY.has(s.name) && !ts.isMethodSignature(d)) kind = s.name; else if (ts.isMethodSignature(d) && STMT.has(d.name.getText())) kind = "stmt." + d.name.getText(); }
+        if (df === "src/core/event-bus.ts" && d.name?.getText() === "emit") kind = "emit";
         if (kind) from.db.push({ n, kind }); else if (d && isSig(d) && mine(d)) from.calls.push({ to: d, n }); }
       // 值放到一个有函数类型的位置：实现 ↔ 签名
       if (ts.isExpression(n) && (isFn(n) || ts.isIdentifier(n) || ts.isPropertyAccessExpression(n)) && !(ts.isPropertyAccessExpression(n.parent) && n.parent.name === n)) {
         const callee = ts.isCallExpression(n.parent) && n.parent.expression === n;
         if (!callee) { let impl = null; if (isFn(n)) impl = n; else { const t = ck.getTypeAtLocation(n); const ds = sigDecls(t); if (ds.length) impl = ds[0]; }
           if (impl) { const want = (() => { try { return ck.getContextualType(n); } catch { return null; } })(); const ds = sigDecls(want); for (const d of ds) { if (mine(d)) link(impl, d); } 
-            if (ts.isCallExpression(n.parent) && n.parent.arguments.includes(n) && ds.length && ds.every(d => !mine(d))) lib.push({ f: impl, n, call: n.parent, name: ts.isPropertyAccessExpression(n.parent.expression) ? n.parent.expression.name.text : n.parent.expression.getText().slice(0, 30) }); } } }
+            if (ts.isCallExpression(n.parent) && n.parent.arguments.includes(n) && ds.length && ds.every(d => !mine(d) || rel(d.getSourceFile()) === "src/core/event-bus.ts")) lib.push({ f: impl, n, call: n.parent, name: ts.isPropertyAccessExpression(n.parent.expression) ? n.parent.expression.name.text : n.parent.expression.getText().slice(0, 30) }); } } }
       if (ts.isShorthandPropertyAssignment(n)) { const v = ck.getShorthandAssignmentValueSymbol(n), t = v && ck.getTypeOfSymbolAtLocation(v, n), ds = sigDecls(t); const obj = n.parent, ct = ck.getContextualType(obj), p = ct && ck.getPropertyOfType(ct, n.name.text); if (ds.length && p) for (const d of sigDecls(ck.getTypeOfSymbolAtLocation(p, n))) link(ds[0], d); }
       if ((ts.isMethodDeclaration(n) && ts.isObjectLiteralExpression(n.parent))) { const ct = ck.getContextualType(n.parent), p = ct && ck.getPropertyOfType(ct, n.name.getText()); if (p) for (const d of sigDecls(ck.getTypeOfSymbolAtLocation(p, n))) link(n, d); }
       // 有类型标注的变量、返回值里整个对象换类型：结构赋值，成员对成员

@@ -1,4 +1,4 @@
-import { EventEmitter } from "node:events";
+import { EventBus } from "../../../src/core/event-bus.ts";
 import { rmSync } from "node:fs";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { App } from "../../../src/core/app.ts";
@@ -25,7 +25,7 @@ vi.mock("../../../src/context/sources/code/code-index.ts", async (importOriginal
 }));
 
 // The bus only needs the App's emitter. The rule entry is mocked; no agent or browser starts.
-const appForBus = () => ({ events: new EventEmitter() }) as App;
+const appForBus = () => ({ events: new EventBus() }) as App;
 const subscription = "../../../src/loops/rules/channel-events.ts";
 const at = "2026-12-13T03:00:00.000Z";
 const event: ChannelEvent = {

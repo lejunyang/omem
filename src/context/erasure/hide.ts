@@ -212,7 +212,9 @@ function blocksFor(app: App, userId: string, plan: Plan) {
   const own = personalSpaceId(userId);
   const chats = new Set<string>();
   const sources = [...plan.targets.keys()].map((id) => one<{ id: string; space_id: string; kind: string; uri: string; meta: string }>(app.db, "select id, space_id, kind, uri, meta from sources where id = ?", id)!);
-  const add = (kind: BlockKind, ref: string, s: { id: string; space_id: string }, spaceId = eraseRight(app, userId, s.id) === "manage" ? s.space_id : own) => out.push({ kind, ref, spaceId, sourceId: s.id });
+  const add = (kind: BlockKind, ref: string, s: { id: string; space_id: string }, spaceId?: string) => {
+    out.push({ kind, ref, spaceId: spaceId ?? (eraseRight(app, userId, s.id) === "manage" ? s.space_id : own), sourceId: s.id });
+  };
   for (const s of sources) if (s.kind === "chat" && plan.targets.get(s.id) === null && !/[@/]/.test(s.uri)) { chats.add(s.uri); add("chat", s.uri, s); }
   for (const s of sources) {
     if (chats.has(chatAddress(s.uri))) continue;

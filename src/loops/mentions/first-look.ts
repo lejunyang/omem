@@ -127,7 +127,7 @@ export async function settleMentionLook(app: App, r: Run, input: FirstLookInput,
   const ml = input.mentionLook!;
   const recordOutcome = () => noteLookVerdict(app, r, input, messages, o.outcome);
   const claims = mentionReplyClaims(app, userId, m.channel, m.messageIds);
-  if (claims.blocked) {
+  if (claims.blocked()) {
     recordOutcome();
     return { to: "none", why: ["别的入口已经接手，这里不再提醒"] };
   }

@@ -58,7 +58,7 @@ export function triagePerson(app: App, contexts: ListenContext[]): string | null
     return space && findSpace(app, space)?.kind !== "personal" ? 0 : 1;
   };
   const who = (c: ListenContext) => (c.userId === OWNER ? 0 : 1 + Math.max(0, order.indexOf(c.userId)));
-  const sorted = [...contexts].sort((a, b) => team(a) - team(b) || who(a) - who(b));
+  const sorted = contexts.map((c) => ({ c, team: team(c) })).sort((a, b) => a.team - b.team || who(a.c) - who(b.c)).map((x) => x.c);
   return sorted.find((c) => !memberRunBlock(app, c, { joining: false }))?.userId ?? null;
 }
 

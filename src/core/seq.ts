@@ -33,6 +33,11 @@ export async function seqFindIndex<T>(items: Items<T>, fn: Each<T, unknown>): Pr
   for (const x of items) { if (await fn(x, i)) return i; i++; }
   return -1;
 }
+export async function seqFindLast<T>(items: Items<T>, fn: Each<T, unknown>): Promise<T | undefined> {
+  const all = [...items];
+  for (let i = all.length - 1; i >= 0; i--) if (await fn(all[i], i)) return all[i];
+  return undefined;
+}
 export async function seqSome<T>(items: Items<T>, fn: Each<T, unknown>): Promise<boolean> { return (await seqFindIndex(items, fn)) >= 0; }
 export async function seqEvery<T>(items: Items<T>, fn: Each<T, unknown>): Promise<boolean> {
   let i = 0;
@@ -44,10 +49,12 @@ export async function seqReduce<T, A>(items: Items<T>, fn: (acc: A, value: T, in
   for (const x of items) acc = await fn(acc, x, i++);
   return acc;
 }
+/** `items?.map(…)` with a callback to wait for: nothing for nothing. */
+export async function maybe<T, U>(value: T, fn: (value: NonNullable<T>) => U | Promise<U>): Promise<U | undefined> { return value == null ? undefined : fn(value); }
 /** `text.replace(re, fn)` with an `fn` that has to be waited for (`match`, its groups; no offsets). */
 export async function seqReplace(text: string, re: RegExp, fn: (match: string, ...groups: string[]) => string | Promise<string>): Promise<string> {
   const found = re.global ? [...text.matchAll(re)] : [re.exec(text)].filter((m) => m !== null);
   let out = "", at = 0;
-  for (const m of found) { out += text.slice(at, m.index) + (await fn(...(m as [string, ...string[]]))); at = m.index + m[0].length; }
+  for (const m of found) { out += text.slice(at, m.index) + (await fn(m[0], ...m.slice(1))); at = m.index + m[0].length; }
   return out + text.slice(at);
 }

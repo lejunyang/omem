@@ -8,7 +8,7 @@ const { connection, dir, parentPid, record } = workerData as { connection: { hos
 const writer = new PostgresDriver({ dir, connection }), monitor = new PostgresDriver({ dir, connection });
 try {
   const db = sqlDriverDb(writer), observer = sqlDriverDb(monitor);
-  const index = new PostgresTextSwitch({} as App, db); // put only uses the caller's connection.
+  const index = PostgresTextSwitch.open({} as App, db); // put only uses the caller's connection.
   tx(db, () => {
     run(db, "update pages set asks=asks where id=?", record.id);
     parentPort!.postMessage("locked");

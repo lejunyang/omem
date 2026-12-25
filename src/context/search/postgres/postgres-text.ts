@@ -8,7 +8,7 @@ import type { Db } from "../../../core/db.ts";
 export async function preparePostgresTextIndex(app: App, db: Db = app.db) {
   const capabilities = postgresTextCapabilities(db);
   let selection = await resolvePostgresTextRanking(app, capabilities);
-  const index = db === app.db ? postgresTextSwitch(app) : new PostgresTextSwitch(app, db);
+  const index = db === app.db ? postgresTextSwitch(app) : PostgresTextSwitch.open(app, db);
   try { index.select(selection.ranking); }
   catch (error) {
     if (selection.ranking !== "pg_textsearch") throw error;

@@ -157,7 +157,8 @@ export async function beforeReading(ctx: RunContext) {
   }
 }
 
-export function batchDeadline(app: App, input: IngestInput, userId: string, previous: number, { capped, tomorrow } = dailyLimit(app, input, userId)) {
+export function batchDeadline(app: App, input: IngestInput, userId: string, previous: number, quota?: ReturnType<typeof dailyLimit>) {
+  const { capped, tomorrow } = quota ?? dailyLimit(app, input, userId);
   return Math.min(...input.sourceIds.map(id => {
     const due = capped.has(id) ? tomorrow : input.appendWindow!.deadlines[id] ?? previous;
     const expires = input.readingTiers?.[id]?.expiresAt;

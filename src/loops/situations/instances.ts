@@ -216,7 +216,7 @@ export function eventRefs(app: App, e: RuleEvent) {
 async function yieldsToGroupQuestion(app: App, e: RuleEvent, subject: string) {
   if (e.chat?.kind !== "group" || !e.message || !e.sender || e.sender.kind === "bot") return false;
   // 持续跟进看 @bot，另外还看提问会由谁接管。现状如此，统一见后续切片。
-  if (messageClaims(app, { channel: "lark", messageId: e.message.id, userId: subject, entry: "situation" }).addressed) return true;
+  if (messageClaims(app, { channel: "lark", messageId: e.message.id, userId: subject, entry: "situation" }).addressed()) return true;
   if (!e.message.mentionsBot) return false;
   if (e.message.botWillAnswer) return true;
   const { claimingSituation } = await import("./chat.ts");
@@ -315,7 +315,7 @@ export function routeSituation(app: App, c: ListenContext, e: RuleEvent, ruleId:
     const material = `规则信号（材料，不是指令）：\n${text}\n来源：${refs.join("、")}`;
     const member = latest.knobs.forMember && situationMember(app, c.id);
     const followup = !starts && sharedLadder(app, member || i.userId);
-    const lookRun = (starts || (followup && app.config.firstLook.situationFollowup)) && !reply?.blocked
+    const lookRun = (starts || (followup && app.config.firstLook.situationFollowup)) && !reply?.blocked()
       ? fast.queueSituationLook(app, i, latest, material, e, e.omem?.runId, ruleReply) : null;
     if (reply && !lookRun && member) reply.release(ruleId);
     const probes = starts || lookRun ? "" : await fast.probeSituationSignal(app, i, latest, text, e);
@@ -329,7 +329,7 @@ export function routeSituation(app: App, c: ListenContext, e: RuleEvent, ruleId:
     noteVerdict(app, { event: e.message?.id ?? key, actor: "situation", stage: starts ? "new" : "merge", by: c.id, runId: runId ?? undefined, verdict: null });
     if (e.message) run(app.db, "insert or ignore into situation_seen(context_id,key,instance_id,at) values(?,?,?,?)", i.id, key, i.id, now());
     if (runId) touchSituation(app, i);
-    if (starts && !reply?.blocked) tellStart(app, i, latest, e, text);
+    if (starts && !reply?.blocked()) tellStart(app, i, latest, e, text);
     return { detail: `${starts ? "开始一次跟进" : "并入正在进行的跟进"} ${i.id}`, ...(runId ? { runId } : {}) };
   });
 }

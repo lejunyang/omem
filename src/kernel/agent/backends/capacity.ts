@@ -432,10 +432,11 @@ export function queueUnavailableReason(app: App, p: AgentProfile): string | null
   return `${label(p)}：${e.message}（${until} 恢复）`;
 }
 export class ModelUnavailableError extends Error {
-  constructor(app: App, profiles: AgentProfile[]) {
-    super(`当前没有可用模型：${profiles.map(p => queueUnavailableReason(app, queueProfileOf(app, p))).filter(Boolean).join("；")}`);
+  constructor(reasons: string[]) {
+    super(`当前没有可用模型：${reasons.join("；")}`);
     this.name = "ModelUnavailableError";
   }
+  static of(app: App, profiles: AgentProfile[]) { return new ModelUnavailableError(profiles.map(p => queueUnavailableReason(app, queueProfileOf(app, p))).filter(r => r != null)); }
 }
 /** Where a pause of this profile is kept. The owner's account being spent says nothing about a user's own, nor the other way round. */
 const pauseKeys = (app: App, p: AgentProfile) => [sourceOf(p), keyOf(p), keyOf(queueProfileOf(app, p))].map(k => accountScope(p) + k);
@@ -584,7 +585,7 @@ export async function acquire(app: App, options: AgentProfile[], opts: { runId: 
   const usable = [0, 1, 2, 3].flatMap((r) => allowed.filter((p) => pressureRank(app, p) === r));
   if (!usable.length) {
     const index = options.findIndex(p => !queueUnavailableReason(app, queueProfileOf(app, p)));
-    if (index < 0 || opts.noWait) throw new ModelUnavailableError(app, options);
+    if (index < 0 || opts.noWait) throw ModelUnavailableError.of(app, options);
     const reason = networkReason(app, options[index]);
     if (reason) throw new NetworkUnavailableError(reason);
     return { index, release: take(app, options[index], opts.runId) };
@@ -596,7 +597,7 @@ export async function acquire(app: App, options: AgentProfile[], opts: { runId: 
     for (;;) {
       if (opts.signal?.aborted) throw new Error("CANCELLED");
       const candidates = usable.filter(p => !queueUnavailableReason(app, queueProfileOf(app, p)));
-      if (!candidates.length) throw new ModelUnavailableError(app, usable);
+      if (!candidates.length) throw ModelUnavailableError.of(app, usable);
       // One of them may have run out of quota while this run waited: the others first.
       const open = candidates.filter(p => !outOfQuotaUntil(app, p));
       const free = (open.length ? open : candidates).find((p) => hasRoom(app, p));

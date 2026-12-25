@@ -169,7 +169,7 @@ export function queueTeamLooks(app: App, c: ListenContext, e: RuleEvent) {
       brief: "替群里被 @ 的成员拟一条回复。只用这条消息和该成员能读的本项目资料。能答完就选 answered，只有这时成员才会看到建议。已经有人回答、无需回复或没有可靠依据时选 quiet。不要替人承诺。",
       probes: [], to: "ephemeral", direct: false,
     };
-    if (lookClaims(app, input, [message]).blocked) continue;
+    if (lookClaims(app, input, [message]).blocked()) continue;
     const plan = extensions("watchContexts")[0]?.teamLookPlan(app, member);
     if (!plan) continue;
     const created = withinTx(app.db, () => {
@@ -200,7 +200,7 @@ export async function runTeamLook(ctx: RunContext, input: FirstLookInput, look: 
   const allowed = () => {
     const watch = extensions("watchContexts")[0];
     const c = watch?.getContext(app, team.contextId);
-    if (ctx.signal.aborted || claims.blocked || !c || c.spaceId !== job.spaceId || c.updatedAt !== team.revision ||
+    if (ctx.signal.aborted || claims.blocked() || !c || c.spaceId !== job.spaceId || c.updatedAt !== team.revision ||
         !teamEnabled(app, c, Date.parse(message.at)) || !runSpaceLimit(app, job.id)?.includes(job.spaceId!)) return false;
     const p = teamRecipient(app, c, team.mention, team.via, chat.id, message);
     if (p?.userId !== userId || p.address !== team.address) return false;

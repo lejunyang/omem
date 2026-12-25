@@ -700,7 +700,7 @@ async function finishImport(client: PgClient, tables: string[], replication: Imp
 async function rebuildText(home: string, config: Config, database: Config["database"], facade: ReturnType<typeof postgresDriver>, signal: AbortSignal | undefined, log: (line: string) => void): Promise<boolean> {
   const db = sqlDriverDb(facade);
   const app = new App(home, { ...config, database }, db);
-  const index = new PostgresTextSwitch(app, db);
+  const index = PostgresTextSwitch.open(app, db);
   if (!index.state()?.building) return true;
   let last = performance.now(), steps = 0;
   for (;;) {

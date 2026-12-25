@@ -13,9 +13,10 @@ export function larkChatOfUri(uri: string) {
 type SourceCopy = { id: string; space_id: string; captured_at: string };
 /** Prefer the item's own space, then a writable and earlier copy. */
 export function mainMaterialCopy<S extends SourceCopy>(app: App, item: { spaceId: string; userId: string }, copies: S[]) {
+  const writable = new Set(copies.map((c) => c.space_id).filter((id) => canWrite(app, item.userId, id)));
   return [...copies].sort((a, b) =>
     Number(b.space_id === item.spaceId) - Number(a.space_id === item.spaceId) ||
-    Number(canWrite(app, item.userId, b.space_id)) - Number(canWrite(app, item.userId, a.space_id)) ||
+    Number(writable.has(b.space_id)) - Number(writable.has(a.space_id)) ||
     a.captured_at.localeCompare(b.captured_at) || a.id.localeCompare(b.id))[0];
 }
 

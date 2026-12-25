@@ -1,4 +1,3 @@
-import { once } from "node:events";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { dispatchLarkMessages } from "../../../../src/adapters/channels/lark/messages/dispatch.ts";
 import { saveAgentSpec } from "../../../../src/kernel/agent/prompt/specs.ts";
@@ -57,7 +56,7 @@ async function fast(id: string) {
 async function capture(id: string, text = "何时验收？") {
   const event = incoming(id, text);
   const at = event.at;
-  const judged = once(app.events, "rules-judged");
+  const judged = new Promise((heard) => { app.events.once("rules-judged", heard); });
   await dispatchLarkMessages(app, {
     route: "personal", chatId: chat.id, name: chat.name, kind: chat.kind, owner, userId: "owner",
     messages: [{ message_id: id, msg_type: "text", content: text, create_time: at, sender: { ...sender, sender_type: "user" }, mentions: [{ id: owner }] }],
@@ -75,14 +74,14 @@ it("原来等待中的规则挡不住关注批次，现在等完只交给规则�
   const r = saveRule(app, { ...rule, trigger: { event: "message", waitMinutes: 10 } });
   const e = await capture("om_wait");
   const batch = claims("om_wait", "watch");
-  expect(batch.delivery?.actor).toBe("watch");
-  expect(batch.lease).toMatchObject({ actor: "rule", status: "waiting" });
-  expect(batch.blocked).toBe(true);
+  expect(batch.delivery()?.actor).toBe("watch");
+  expect(batch.lease()).toMatchObject({ actor: "rule", status: "waiting" });
+  expect(batch.blocked()).toBe(true);
   expect(listRuns(app, { kind: "agent" })).toHaveLength(0);
   expect(listRuns(app, { kind: "rule-fire" })).toHaveLength(1);
   await fireAfterWait(app, r.id, e.key, e);
   expect(listRuns(app, { kind: "agent" })).toMatchObject([{ input: { rule: { id: r.id } } }]);
-  expect(batch.blocked).toBe(true);
+  expect(batch.blocked()).toBe(true);
 });
 
 it("原来认领到期就转给有人找你，现在规则起的运行还在排队就续着", async () => {
@@ -91,13 +90,13 @@ it("原来认领到期就转给有人找你，现在规则起的运行还在排�
   const [job] = listRuns(app, { kind: "agent" });
   expect(job.status).toBe("queued");
   const mention = claims("om_queued", "mention");
-  const at = mention.lease!.expiresAt;
+  const at = mention.lease()!.expiresAt;
   vi.spyOn(Date, "now").mockReturnValue(at + 60_000);
-  expect(mention.lease).toMatchObject({ actor: "rule", status: "held" });
-  expect(mention.lease!.expiresAt).toBeGreaterThan(at + 60_000);
+  expect(mention.lease()).toMatchObject({ actor: "rule", status: "held" });
+  expect(mention.lease()!.expiresAt).toBeGreaterThan(at + 60_000);
   cancelRun(app, job.id);
   vi.mocked(Date.now).mockReturnValue(at + 3600_000);
-  expect(mention.lease?.actor).toBe("mention");
+  expect(mention.lease()?.actor).toBe("mention");
 });
 
 it("原来各条等待规则各自退让，现在一条被 unless 跳过，另一条判为不匹配后才交给关注", async () => {
@@ -110,11 +109,11 @@ it("原来各条等待规则各自退让，现在一条被 unless 跳过，另�
   expect(model).not.toHaveBeenCalled();
   setDiscussionForTests(async () => [{ id: "om_answer", who: "小林", text: "我来答", at: Date.now(), kind: "user", topicId: null, parentId: "om_wait_no" }]);
   expect((await fireAfterWait(app, first.id, e.key, e)).summary).toContain("已经有人回复");
-  expect(batch.blocked).toBe(true);
+  expect(batch.blocked()).toBe(true);
   await fireAfterWait(app, second.id, e.key, e);
   expect(model).toHaveBeenCalledTimes(1);
-  expect(batch.lease?.actor).toBe("watch");
-  expect(batch.blocked).toBe(false);
+  expect(batch.lease()?.actor).toBe("watch");
+  expect(batch.blocked()).toBe(false);
   expect(listRuns(app, { kind: "agent" })).toHaveLength(0);
 });
 
@@ -122,14 +121,14 @@ it("原来按点火记录判断动作失败，现在规则全失败就把认领�
   const r = saveRule(app, { ...rule, actions: [{ ...agent, spec: "missing-profile" }] });
   await capture("om_failed");
   expect(listFirings(app, r.id)[0].results).toMatchObject([{ action: "agent", ok: false }]);
-  expect(claims("om_failed", "mention").lease?.actor).toBe("mention");
+  expect(claims("om_failed", "mention").lease()?.actor).toBe("mention");
 });
 
 it("原来只通知的规则也会挤掉有人找你，现在通知动作不认领，未命中的答复规则也不认领", async () => {
   saveRule(app, rule);
   saveRule(app, { ...rule, conditions: { ...conditions, value: "明天" }, actions: [{ type: "notify" }] });
   await capture("om_notify", "明天几点开会？");
-  expect(claims("om_notify", "mention").lease?.actor).toBe("mention");
+  expect(claims("om_notify", "mention").lease()?.actor).toBe("mention");
   expect(listNotifications(app, "owner")).toHaveLength(0);
 });
 
@@ -139,12 +138,12 @@ it("原来快规则单独点火，现在采集认得它的等待，判为不匹�
   const r = saveRule(app, { ...rule, judge: "code+ai", trigger: { event: "message", fast: true, waitMinutes: 5 } });
   await fast("om_fast");
   const batch = claims("om_fast", "watch");
-  expect(batch.lease).toMatchObject({ actor: "rule", status: "waiting" });
+  expect(batch.lease()).toMatchObject({ actor: "rule", status: "waiting" });
   const e = await capture("om_fast");
-  expect(batch.blocked).toBe(true);
+  expect(batch.blocked()).toBe(true);
   expect(listRuns(app, { kind: "rule-fire" })).toHaveLength(1);
   await fireAfterWait(app, r.id, e.key, e);
-  expect(batch.lease?.actor).toBe("watch");
+  expect(batch.lease()?.actor).toBe("watch");
 });
 
 it("原来快规则失败靠点火记录判断，现在先释放，采集才命中的另一条规则仍然接手", async () => {
@@ -152,9 +151,9 @@ it("原来快规则失败靠点火记录判断，现在先释放，采集才命�
   const ordinary = saveRule(app, { ...rule, name: "普通规则" });
   await fast("om_fast_no");
   const mention = claims("om_fast_no", "mention");
-  expect(mention.lease?.status).toBe("released");
+  expect(mention.lease()?.status).toBe("released");
   await capture("om_fast_no");
-  expect(mention.lease?.actor).toBe("rule");
+  expect(mention.lease()?.actor).toBe("rule");
   expect(listRuns(app, { kind: "agent" })).toMatchObject([{ input: { rule: { id: ordinary.id } } }]);
 });
 
@@ -164,7 +163,7 @@ it("原来开启后续关注也算规则接手，现在照常开关注，本条�
   saveRule(app, { ...rule, actions: [{ type: "watch", spec: "project-helper" }] });
   await capture("om_after");
   expect(begin).toHaveBeenCalledOnce();
-  expect(claims("om_after", "mention").lease?.actor).toBe("mention");
+  expect(claims("om_after", "mention").lease()?.actor).toBe("mention");
 });
 
 it("原来规则交给关注后只读批次记录，现在当场已答的消息仍可读，批次发卡时须让开", async () => {
@@ -175,32 +174,32 @@ it("原来规则交给关注后只读批次记录，现在当场已答的消息�
   expect(listFirings(app, r.id)[0].results).toMatchObject([{ action: "context", ok: true }]);
   const [job] = listRuns(app, { kind: "ask" });
   const [trigger] = watchRunClaims(app, job, {});
-  expect(trigger.lease?.actor).toBe("direct");
-  expect(trigger.blocked).toBe(true);
+  expect(trigger.lease()?.actor).toBe("direct");
+  expect(trigger.blocked()).toBe(true);
 });
 
 it("原来只等持续跟进的帮你回复，现在跟进接手就让开，归属判为无关才交给有人找你", async () => {
   await saveSituation(app, "owner", { name: "验收", note: "核对日期", rule: { judge: "code", conditions } });
   await capture("om_first");
   expect(listSituations(app, "owner")).toHaveLength(1);
-  expect(claims("om_first", "mention").lease?.actor).toBe("situation");
-  expect(claims("om_first", "mention").blocked).toBe(true);
+  expect(claims("om_first", "mention").lease()?.actor).toBe("situation");
+  expect(claims("om_first", "mention").blocked()).toBe(true);
   let held: string | undefined;
   const decide = vi.spyOn(scenes, "decideScene").mockImplementationOnce(async () => {
-    held = claims("om_other", "mention").lease?.actor;
+    held = claims("om_other", "mention").lease()?.actor;
     return { taken: "unrelated" } as never;
   });
   await capture("om_other");
   expect(decide).toHaveBeenCalledTimes(1);
   expect(held).toBe("situation");
-  expect(claims("om_other", "mention").lease?.actor).toBe("mention");
+  expect(claims("om_other", "mention").lease()?.actor).toBe("mention");
 });
 
 it("原来同群另一个问题不唤醒持续跟进，现在也沿用原唤醒条件，没接手就交回", async () => {
   await saveSituation(app, "owner", { name: "验收", note: "核对日期", rule: { judge: "code", conditions }, knobs: { instanceKey: "chat" } });
   await capture("om_first");
   await capture("om_else", "明天几点开会？");
-  expect(claims("om_else", "mention").lease?.actor).toBe("mention");
+  expect(claims("om_else", "mention").lease()?.actor).toBe("mention");
   expect(listRuns(app, { kind: "ask" })).toHaveLength(1);
 });
 });

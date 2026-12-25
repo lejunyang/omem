@@ -177,8 +177,8 @@ function claimsFor(app: App, userId: string, channel: MentionChannel, chatId: st
 
 function ruleOn(claims: ReturnType<typeof messageClaims>) {
   // 有分发认领时按它接手，先前点火的记录仍留在原处。
-  if (claims.lease) return null;
-  const claim = claims.rule;
+  if (claims.lease()) return null;
+  const claim = claims.rule();
   return claim?.failed ? null : claim;
 }
 
@@ -210,7 +210,7 @@ function waitReady(app: App, wait: MentionWait, ingestBy: string, runId: string)
 function pendingClaims(app: App, userId: string, ids: string[]) {
   const wait = { kind: "claim" as const, keys: [] as string[], until: Infinity };
   for (const messageId of ids) {
-    const claim = messageClaims(app, { channel: "lark", messageId, userId, entry: "mention" }).lease;
+    const claim = messageClaims(app, { channel: "lark", messageId, userId, entry: "mention" }).lease();
     if (claim && claim.actor !== "mention" && (claim.status === "waiting" || claim.status === "held")) {
       wait.keys.push(messageId);
       wait.until = Math.min(wait.until, claim.expiresAt);
@@ -221,7 +221,7 @@ function pendingClaims(app: App, userId: string, ids: string[]) {
 
 function followLooking(app: App, userId: string, chatId: string, messageId: string) {
   const claims = messageClaims(app, { channel: "lark", messageId, chatId, userId, entry: "mention" });
-  return !claims.lease && !!claims.situation?.runId;
+  return !claims.lease() && !!claims.situation()?.runId;
 }
 
 function wakeWaitingMentions(app: App, kind: MentionWait["kind"], matches: (wait: MentionWait) => boolean = () => true) {
@@ -289,7 +289,7 @@ async function nudgeIfUnanswered(app: App, userId: string, channel: MentionChann
   const open: MentionMessage[] = [];
   for (const m of stored) {
     const claims = claimsFor(app, userId, channel, input.chatId, m);
-    if (channel.takenElsewhere(app, userId, input.chatId, m) || (isOwner(app, userId) && !claims.lease && claims.toldOwner)) continue;
+    if (channel.takenElsewhere(app, userId, input.chatId, m) || (isOwner(app, userId) && !claims.lease() && claims.toldOwner())) continue;
     if (await channel.ownerSeen(app, userId, m, mentionSettings(app, userId).skipWhen)) continue;
     open.push(m);
   }
@@ -367,8 +367,8 @@ export async function runMention(ctx: RunContext) {
   const claimsOf = (m: MentionMessage) => claimsFor(app, userId, channel, input.chatId, m);
   for (const m of stored) {
     const claims = claimsOf(m);
-    const lease = claims.lease;
-    if (lease && claims.blocked) {
+    const lease = claims.lease();
+    if (lease && claims.blocked()) {
       const to = HANDLERS[lease.actor];
       taken.push(`${to}已经接手`);
       yielded({ event: m.id, actor: "mention", to, reason: "分发时已认领", runId: ctx.run.id });
@@ -382,11 +382,11 @@ export async function runMention(ctx: RunContext) {
     }
     if (!lease && channel.takenElsewhere(app, userId, input.chatId, m)) {
       // Who: the path before this one that took it (core/handling.ts REPLY_ORDER), or the 关注 replying in this chat.
-      const holder = claims.yieldTo;
+      const holder = claims.yieldTo();
       yielded({ event: m.id, actor: "mention", to: holder?.label ?? "这个群的关注", reason: holder ? `${holder.label}已经接手` : "这个群的关注在管这里的回复", runId: ctx.run.id });
       continue;
     }
-    const told = host && !lease && claims.toldOwner;
+    const told = host && !lease && claims.toldOwner();
     if (told) {
       taken.push(`${told.label}${told.decision === "replied" ? "已经在群里答了" : "已经告诉你了"}`);
       yielded({ event: m.id, actor: "mention", to: told.label, reason: `${told.label}已经接手`, runId: ctx.run.id });
@@ -404,7 +404,7 @@ export async function runMention(ctx: RunContext) {
   }
   // Sample once, after waiting, so it includes messages merged into the queued run.
   settleSamples(app);
-  noteAsk(app, userId, ctx.run.id, channel, input, open.length ? open : stored.filter((m) => !claimsOf(m).blocked && !(host && ruleOn(claimsOf(m)))));
+  noteAsk(app, userId, ctx.run.id, channel, input, open.length ? open : stored.filter((m) => !claimsOf(m).blocked() && !(host && ruleOn(claimsOf(m)))));
   if (!open.length && recalled) return { quiet: true, summary: "对方已经撤回了消息，不用提醒" };
   if (!open.length) return { quiet: true, summary: taken.length ? `${[...new Set(taken)].join("；")}，这里不再处理` : "本人已经看过或回复了，或者已经有别的处理者在管，不用提醒" };
   if (input.triagedBy && open.length !== input.messageIds.length) return { quiet: true, summary: "已有消息交给了别的处理者，原来的合并提醒不再发送" };
@@ -445,7 +445,7 @@ export async function runMention(ctx: RunContext) {
     for (const m of open) noteStage({ event: m.id, actor: "mention", stage: "triage", verdict, runId: ctx.run.id });
   }
   const claims = mentionReplyClaims(app, userId, channel.id, open.map(m => m.id));
-  if (claims.blocked) {
+  if (claims.blocked()) {
     const messageIds = open.map(m => m.id);
     const wait = pendingClaims(app, userId, messageIds);
     if (wait.keys.length) {
@@ -539,7 +539,7 @@ export async function runMentionHandling(ctx: RunContext, inner: (ctx: RunContex
   // A choice or a request to investigate on the card is the owner's own, with a new result about the same messages.
   const requested = !!(ctx.run.input.decided || ctx.run.input.firstLookRequested);
   const claims = mentionReplyClaims(app, userId, m.channel, m.messageIds);
-  if (!requested && claims.blocked) return { quiet: true, summary: "别的入口已经接手，没有再查" };
+  if (!requested && claims.blocked()) return { quiet: true, summary: "别的入口已经接手，没有再查" };
   // Its own (the owner's choice), or handed back by a rule whose run did not finish (rule-return.ts): it does not step aside for a rule.
   const own = requested || !!ctx.run.input.afterRule;
   const yielded = (rule: { rule: string; waiting: boolean }, when: string) => {
@@ -582,7 +582,7 @@ export async function runMentionHandling(ctx: RunContext, inner: (ctx: RunContex
       record(sent ? "answered" : "quiet");
       return { ...out, quiet: true };
     }
-    if (!requested && claims.blocked) {
+    if (!requested && claims.blocked()) {
       drop("别的入口已经接手");
       return { ...out, quiet: true };
     }

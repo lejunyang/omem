@@ -68,16 +68,16 @@ it("原来只等持续跟进的帮你回复，现在等它判断归属，判为�
   const judge = vi.spyOn(decisions, "decideScene").mockReturnValueOnce(new Promise(resolve => { decide = resolve; }));
   const id = "om_situation", runId = await dispatch(id);
   await vi.waitFor(() => expect(judge).toHaveBeenCalledOnce());
-  expect(claims(id).lease?.actor).toBe("situation");
+  expect(claims(id).lease()?.actor).toBe("situation");
   await expect(attempt(runId)).rejects.toMatchObject({ wait: { input: { wait: { kind: "claim" } } } });
   expect(triage.triage).not.toHaveBeenCalled();
   expect(reminders()).toBe(0);
   decide({ id: "d_example", by: "测试", taken: "unrelated", choice: "unrelated", probabilities: {}, lowered: false, threshold: 0.6, confidence: null });
-  await vi.waitFor(() => expect(claims(id).lease?.actor).toBe("mention"));
+  await vi.waitFor(() => expect(claims(id).lease()?.actor).toBe("mention"));
   await attempt(runId);
   expect(triage.triage).toHaveBeenCalledOnce();
   expect(reminders()).toBe(1);
-  expect(claims(id).lease?.status).toBe("done");
+  expect(claims(id).lease()?.status).toBe("done");
 });
 
 it("原来只看规则还在排队，现在到期就由有人找你接手，原来的规则记录仍在", async () => {
@@ -85,14 +85,14 @@ it("原来只看规则还在排队，现在到期就由有人找你接手，原�
   const id = "om_expired", runId = await dispatch(id);
   await vi.waitFor(() => expect(listRuns(app, { kind: "rule-fire" })).toHaveLength(1));
   const claim = claims(id);
-  expect(claim.lease).toMatchObject({ actor: "rule", status: "waiting" });
-  await expect(attempt(runId)).rejects.toMatchObject({ at: new Date(claim.lease!.expiresAt).toISOString() });
+  expect(claim.lease()).toMatchObject({ actor: "rule", status: "waiting" });
+  await expect(attempt(runId)).rejects.toMatchObject({ at: new Date(claim.lease()!.expiresAt).toISOString() });
   vi.useFakeTimers({ toFake: ["Date"] });
-  vi.setSystemTime(claim.lease!.expiresAt + 1);
-  expect(claim.rule?.waiting).toBe(true);
+  vi.setSystemTime(claim.lease()!.expiresAt + 1);
+  expect(claim.rule()?.waiting).toBe(true);
   await attempt(runId);
   expect(reminders()).toBe(1);
-  expect(claim.lease).toMatchObject({ actor: "mention", status: "done" });
+  expect(claim.lease()).toMatchObject({ actor: "mention", status: "done" });
 });
 
 it("同一话题原来合批分诊，现在新消息按时提醒，等规则的那条留在原队列接着等", async () => {
@@ -100,7 +100,7 @@ it("同一话题原来合批分诊，现在新消息按时提醒，等规则的�
   const pending = "om_pending", fresh = "om_fresh";
   const runId = await dispatch(pending);
   await vi.waitFor(() => expect(listRuns(app, { kind: "rule-fire" })).toHaveLength(1));
-  const until = claims(pending).lease!.expiresAt;
+  const until = claims(pending).lease()!.expiresAt;
   updateQueuedRun(app, runId, {
     input: { ...getRun(app, runId).input, wait: { kind: "claim", keys: [pending], until }, ingestBy: new Date().toISOString() },
     notBefore: new Date(until).toISOString(),
@@ -116,7 +116,7 @@ it("同一话题原来合批分诊，现在新消息按时提醒，等规则的�
   });
   expect(reminders()).toBe(1);
   expect(one<{ body: string }>(app.db, "select body from notifications")!.body).toContain("请确认评审时间");
-  expect(claims(pending).lease?.status).toBe("waiting");
+  expect(claims(pending).lease()?.status).toBe("waiting");
 });
 
 it("原来分诊期间规则迟到仍会先提醒，现在等规则交回后沿用原结论，只分诊一次", async () => {
@@ -129,12 +129,12 @@ it("原来分诊期间规则迟到仍会先提醒，现在等规则交回后沿�
   });
   await attempt(runId);
   expect(reminders()).toBe(0);
-  expect(claims(id).lease?.actor).toBe("rule");
+  expect(claims(id).lease()?.actor).toBe("rule");
   const held = listRuns(app, { kind: "mention" }).find(r => r.parentId === runId)!;
   expect(held.input.wait).toMatchObject({ kind: "claim", keys: [id] });
   await vi.waitFor(() => expect(listRuns(app, { kind: "rule-fire" })).toHaveLength(1));
   cancelRun(app, listRuns(app, { kind: "rule-fire" })[0].id);
-  expect(claims(id).lease?.actor).toBe("mention");
+  expect(claims(id).lease()?.actor).toBe("mention");
   await attempt(held.id);
   expect(reminders()).toBe(1);
   expect(triage.triage).toHaveBeenCalledOnce();
@@ -158,7 +158,7 @@ it("原来重启后等判断的运行会直接醒来，现在重开库仍等规�
   try {
     startWorker(app);
     await vi.waitFor(() => expect(getRun(app, runId).input.wait).toMatchObject({ kind: "claim", keys: [id] }), { timeout: 5000 });
-    expect(claims(id).lease?.actor).toBe("rule");
+    expect(claims(id).lease()?.actor).toBe("rule");
     expect(mentionUsage(app, "owner").triage).toBe(0);
     expect(reminders()).toBe(0);
     cancelRun(app, rule.id);
