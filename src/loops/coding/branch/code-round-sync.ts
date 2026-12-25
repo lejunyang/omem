@@ -258,6 +258,8 @@ export async function syncBranchTool(app: App, runId: string, args: Args, allow:
     return `${wt.space} 已放弃同步，工作区回到同步前；HEAD ${head(wt.path)}。`;
   }
   const item = active?.request ?? pending ?? { id: newId("sync"), space: wt.space, sync: normalizeBranchSync(args) };
+  // Another call may have begun one while this one read what is waiting.
+  if (live.busy) throw new HttpError(409, "已经有一个同步工具调用在进行，请等它返回");
   const operation = dbTurn(() => perform(live, item, args.resolved));
   live.busy = operation;
   try {

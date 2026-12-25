@@ -1,7 +1,7 @@
 import { seqMap } from "../../../core/seq.ts";
 import { z } from "zod";
 import type { App } from "../../../core/app.ts";
-import { all } from "../../../core/db.ts";
+import { all, dbTurn } from "../../../core/db.ts";
 import { accessibleSpaces, OWNER } from "../../../core/users.ts";
 import { HttpError } from "../../../core/util.ts";
 import { readSettingsRecord, writeSettingsRecord } from "./store.ts";
@@ -88,7 +88,7 @@ export async function ownerSettings(app: App, plugin: string, fields: SettingFie
   };
   await read();
   return () => {
-    void read().catch((e) => console.warn(`[omem] 插件 ${plugin} 的设置没有重新读到：${(e as Error).message}`));
+    void dbTurn(() => read()).catch((e) => console.warn(`[omem] 插件 ${plugin} 的设置没有重新读到：${(e as Error).message}`));
     return { ...kept.get(plugin)! };
   };
 }

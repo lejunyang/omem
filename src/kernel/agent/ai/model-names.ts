@@ -1,5 +1,5 @@
 import { allProfiles, listedModelsOf, type Config } from "../../../core/config.ts";
-import { one, run, type Db } from "../../../core/db.ts";
+import { dbTurn, one, run, type Db } from "../../../core/db.ts";
 
 /**
  * The one place a model ID becomes the name a person reads, and a backend ID its name. Every display
@@ -50,16 +50,19 @@ async function stored(): Promise<Record<string, string>> {
 export async function rememberModelNames(names: Record<string, string> | undefined) {
   const fresh = Object.entries(names ?? {}).filter(([id, name]) => name && name !== id);
   if (!fresh.length) return;
-  if (!bound) {
+  const to = bound;
+  if (!to) {
     for (const [id, name] of fresh) unbound.set(id, name);
     return;
   }
-  const now = await stored();
-  if (fresh.every(([id, name]) => now[id] === name)) return;
-  const next = { ...now, ...Object.fromEntries(fresh) };
-  const value = JSON.stringify(next);
-  if (!(await run(bound.db, "update kv set value = ? where key = ?", value, KV_KEY)).changes) await run(bound.db, "insert into kv(key, value) values(?, ?)", KV_KEY, value);
-  memo = { db: bound.db, at: Date.now(), names: next };
+  await dbTurn(async () => {
+    const now = await stored();
+    if (fresh.every(([id, name]) => now[id] === name)) return;
+    const next = { ...now, ...Object.fromEntries(fresh) };
+    const value = JSON.stringify(next);
+    if (!(await run(to.db, "update kv set value = ? where key = ?", value, KV_KEY)).changes) await run(to.db, "insert into kv(key, value) values(?, ?)", KV_KEY, value);
+    memo = { db: to.db, at: Date.now(), names: next };
+  });
 }
 
 /** Every model ID with a name of its own: endpoints, then probed names. */

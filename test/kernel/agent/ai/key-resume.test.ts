@@ -12,7 +12,7 @@ import { testApp, testHome } from "../../../helpers.ts";
 /** A pause that ran out lets one request (or one run) go first; the rest wait for how it went. */
 let app: App;
 let home: string;
-const settle = async () => { for (let i = 0; i < 20; i++) await Promise.resolve(); };
+const settle = async () => { for (let i = 0; i < 400; i++) await Promise.resolve(); };
 
 beforeEach(async () => {
   home = await testHome({

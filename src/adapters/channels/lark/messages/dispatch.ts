@@ -1,4 +1,4 @@
-import { dbTurn } from "../../../../core/db.ts";
+import { dbStart, dbTurn } from "../../../../core/db.ts";
 import type { App } from "../../../../core/app.ts";
 import { emitChannelEvents, type ChannelEvent } from "../../../../kernel/channels/events.ts";
 import { hostAccount } from "../../../../kernel/identity/space-jobs.ts";
@@ -63,18 +63,12 @@ type Search = Batch & { route: "search"; owner: string };
 type Order = typeof LARK_DISPATCH_ORDER;
 type Step = Order[keyof Order][number];
 
-// 步骤返回 false 时结束分发。跳过的步骤不产生等待，搜 @我整段同步执行。
-function inOrder<K extends Step[0]>(order: readonly (readonly [K, Step[1]])[], steps: Record<K, () => void | false | Promise<unknown>>) {
-  let index = 0;
-  function next(): void | Promise<void> {
-    while (index < order.length) {
-      const [entry, mode] = order[index++];
-      const result = steps[entry]();
-      if (result === false) return;
-      if (mode === "await" && result) return result.then(next);
-    }
+// 步骤返回 false 时结束分发。start：起了就往下走，只等它头一段（登记正在判断的消息）；其余做完才到下一步。
+async function inOrder<K extends Step[0]>(order: readonly (readonly [K, Step[1]])[], steps: Record<K, () => void | false | Promise<unknown>>) {
+  for (const [entry, mode] of order) {
+    if (mode === "start") await dbStart(steps[entry]);
+    else if (await steps[entry]() === false) return;
   }
-  return next();
 }
 
 export async function dispatchLarkMessages(app: App, d: Bot | Personal | Member | Search) {

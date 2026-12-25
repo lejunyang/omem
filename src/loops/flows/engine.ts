@@ -5,7 +5,7 @@ import { continuedUpstream, overrideStageGate } from "./plugins/gates.ts";
 import { spacesWithCapability } from "../../kernel/identity/capabilities.ts";
 import { itemAccess, requireItem } from "../../context/items/access.ts";
 import type { App, AppEvent } from "../../core/app.ts";
-import { all, one, run, dbTurnAtFirstQuery, dbTurn } from "../../core/db.ts";
+import { all, one, run, dbTurnAtFirstQuery, dbTurn, dbBegun } from "../../core/db.ts";
 import { notify } from "../../kernel/asks/notify.ts";
 import { HttpError, now } from "../../core/util.ts";
 import { getAsk, registerAskHandler } from "../../kernel/asks/asks.ts";
@@ -247,7 +247,7 @@ export function attachFlows(app: App) {
     if (e.type === "changed" && e.entity === "item") {
       await noticeItem(app, e.id);
       const f = await itemFlow(app, e.id);
-      if (f && !f.endedAt && isClosed((await getItem(app, e.id)).status)) void advance(app, e.id, "事项关闭").catch((err) => console.warn(`[omem] 事项关闭时结束流程失败：${(err as Error).message}`));
+      if (f && !f.endedAt && isClosed((await getItem(app, e.id)).status)) { void dbTurn(() => advance(app, e.id, "事项关闭")).catch((err) => console.warn(`[omem] 事项关闭时结束流程失败：${(err as Error).message}`)); await dbBegun(); }
       return;
     }
     if (e.type !== "run" && e.type !== "ask" && !(e.type === "run-event" && e.event.type === "flow-push") && !(e.type === "changed" && ["code-task", "design"].includes(e.entity))) return;
@@ -272,7 +272,7 @@ export function attachFlows(app: App) {
       if (d?.work_id) runIds.add(d.work_id);
     }
     for (const r of runIds) for (const m of await all<{ item_id: string }>(app.db, "select m.item_id from item_materials m join item_flows f on f.item_id=m.item_id where m.kind='run' and m.ref=? and f.ended_at is null", r)) ids.add(m.item_id);
-    for (const id of ids) if ((await itemFlow(app, id))?.endedAt === null) void advance(app, id, e.type === "run" ? `运行 ${e.status}` : e.type === "run-event" ? "编码交办已推送" : e.type === "ask" ? "交办等确认推送" : e.entity).catch((err) => console.warn(`[omem] 流程推进失败：${(err as Error).message}`));
+    for (const id of ids) if ((await itemFlow(app, id))?.endedAt === null) { void dbTurn(() => advance(app, id, e.type === "run" ? `运行 ${e.status}` : e.type === "run-event" ? "编码交办已推送" : e.type === "ask" ? "交办等确认推送" : e.entity)).catch((err) => console.warn(`[omem] 流程推进失败：${(err as Error).message}`)); await dbBegun(); }
   });
   // Due jobs are taken directly from the deadline index even when every background slot is busy.
   let sweeping = false;

@@ -134,16 +134,17 @@ export function watchQueueLines(stdout: Readable, touch: () => void, emit: (even
   // Tap raw lines: the SDK validates session/update against its schema and drops
   // non-standard kinds (traex queue_begin/queue_end), so queue state is read here.
   let pending = "";
-  stdout.on("data", (chunk: Buffer) => dbTurn(async () => {
+  stdout.on("data", (chunk: Buffer) => {
     pending += chunk.toString("utf8");
     let nl: number;
     while ((nl = pending.indexOf("\n")) >= 0) {
       const line = pending.slice(0, nl);
       pending = pending.slice(nl + 1);
-      if (/queue/i.test(line)) await sniffQueue(line);
+      // At once: the watchdogs hear of it before the rest of the output is looked at.
+      if (/queue/i.test(line)) void sniffQueue(line).catch((e) => console.warn(`[omem] 处理模型排队的消息失败：${(e as Error).message}`));
     }
     if (pending.length > 1_000_000) pending = "";
-  }));
+  });
   async function sniffQueue(line: string) {
     let msg: { method?: string; params?: { update?: Record<string, unknown> } };
     try {

@@ -64,7 +64,7 @@ export async function registerRemoteRoutes(server: FastifyInstance, app: App, wh
   // Nothing lent to a run survives a restart (lending.ts).
   await voidLendsAfterRestart(app);
   // Temporary profiles past their date go once nothing uses them (profiles.ts).
-  const sweep = () => void sweepExpired(app, openProfiles).then(gone => {
+  const sweep = () => void dbTurn(() => sweepExpired(app, openProfiles)).then(gone => {
     if (gone.length) console.log(`[omem] 删除了到期的临时浏览器资料：${gone.join("、")}`);
   }).catch(() => {});
   const sweeping = setInterval(sweep, 60 * 60_000);

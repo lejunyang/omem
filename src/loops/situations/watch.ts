@@ -3,7 +3,7 @@ import { otherTarget } from "./addressing.ts";
 import { situationCutoff, situationResumable } from "./state.ts";
 import { moduleEnabled } from "../../kernel/modules/switch.ts";
 import type { App } from "../../core/app.ts";
-import { all, one, run } from "../../core/db.ts";
+import { all, one, run, dbLater } from "../../core/db.ts";
 import { json, now, truncate } from "../../core/util.ts";
 
 /**
@@ -97,7 +97,7 @@ function queue(app: App, instanceId: string, messageId: string) {
   set.add(messageId);
   p.ids.set(instanceId, set);
   if (!p.timer) {
-    p.timer = setTimeout(() => { void flushWatchSignals(app); }, THROTTLE_MS);
+    p.timer = setTimeout(() => { dbLater(() => flushWatchSignals(app)); }, THROTTLE_MS);
     p.timer.unref?.();
   }
 }

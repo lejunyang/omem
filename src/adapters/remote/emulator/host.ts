@@ -1,4 +1,4 @@
-import { dbTurn } from "../../../core/db.ts";
+import { dbTurn, dbLater } from "../../../core/db.ts";
 import { spawn } from "node:child_process";
 import { mkdir } from "node:fs/promises";
 import { join } from "node:path";
@@ -58,6 +58,6 @@ export async function launchHosted(app: App, p: Phone) {
       if (child.exitCode == null && !child.killed) child.kill();
     };
     child.once("error", () => finish(failure));
-    child.once("exit", () => dbTurn(() => stop(app, p)));
+    child.once("exit", () => dbLater(() => stop(app, p)));
   });
 }

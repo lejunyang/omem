@@ -70,5 +70,5 @@ async function applyNegative(app: App, id: string, via: "reaction" | "ignore") {
 
 /** Event callbacks and the synchronous outcome pass leave model work in the background. */
 export function queueNegativeNotification(app: App, id: string) {
-  void handleNegativeNotification(app, id).catch((e) => console.warn(`[omem] 通知负反馈处理失败：${(e as Error).message}`));
+  void dbTurn(() => handleNegativeNotification(app, id)).catch((e) => console.warn(`[omem] 通知负反馈处理失败：${(e as Error).message}`));
 }

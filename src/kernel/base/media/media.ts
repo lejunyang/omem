@@ -614,6 +614,7 @@ export async function startMediaJob(app: App, o: CompressOptions) {
   await cleanPending(app);
   let list = await candidates(app, o);
   if (o.limit > 0) list = list.slice(0, o.limit);
+  if (job && !job.finishedAt) throw new Error("已有压缩在进行");
   return runJob(app, o, list);
 }
 
@@ -733,7 +734,7 @@ export async function tickAutoCompress(app: App) {
   const o: CompressOptions = { types: a.types, mode: a.mode, quality: a.quality, maxSide: a.maxSide, minBytes: a.minBytes, deleteOriginals: a.deleteOriginals, limit: 0 };
   await cleanPending(app);
   const list = await candidates(app, o, since, added.all ? undefined : added.names);
-  return list.length ? await runJob(app, o, list, undefined, true) : null;
+  return list.length && !(job && !job.finishedAt) ? await runJob(app, o, list, undefined, true) : null;
 }
 
 /** Delete originals that already have a compressed copy (compressed with "keep originals"). */

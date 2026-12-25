@@ -192,7 +192,7 @@ async function beginLogin(app: App, userId: string, backend: string, method: str
       Object.assign(pending, found);
       const overall = setTimeout(() => stop(child), spec.timeoutMs ?? 600_000);
       overall.unref?.();
-      child.once("close", (exit) => dbTurn(async () => {
+      child.once("close", (exit) => dbLater(async () => {
         clearTimeout(overall);
         if (!current()) return;
         logins.delete(key);
@@ -228,7 +228,7 @@ async function beginLogin(app: App, userId: string, backend: string, method: str
     };
     child.stdout.on("data", look);
     child.stderr.on("data", look);
-    child.once("error", (e) => dbTurn(() => finish(new HttpError(500, `启动登录失败：${e.message}`))));
+    child.once("error", (e) => dbLater(() => finish(new HttpError(500, `启动登录失败：${e.message}`))));
     child.once("close", (code) => {
       if (settled) return;
       if (code === 0 && entry.account.status && current()) {

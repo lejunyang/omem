@@ -734,7 +734,7 @@ export async function recallCot(app: App, runId: string, bot: string, chatId: st
   if (!st) {
     const b = (await openBubbles(app))[runId];
     if (!b || b.bot !== bot || b.chatId !== chatId) return;
-    st = adopt(app, runId, b, false);
+    st = states.get(runId) ?? adopt(app, runId, b, false);
   }
   if (st.bot !== bot || st.chatId !== chatId) return;
   const bubble = st;

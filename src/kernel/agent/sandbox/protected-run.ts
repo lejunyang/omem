@@ -1,4 +1,4 @@
-import { dbTurn } from "../../../core/db.ts";
+import { dbTurn, dbLater } from "../../../core/db.ts";
 import { spawn } from "node:child_process";
 import { statSync } from "node:fs";
 import { isAbsolute, join, posix } from "node:path";
@@ -101,7 +101,7 @@ export async function runProtectedCommand(ctx: ToolContext, a: Args) {
       off();
       resolve({ code, signal, stdout, stderr, cutOut, cutErr, timedOut, ended, error });
     });
-    child.once("spawn", () => dbTurn(() => noteOperationFactHit(app, ctx.runId, operation)));
+    child.once("spawn", () => dbLater(() => noteOperationFactHit(app, ctx.runId, operation)));
     child.stdin.on("error", () => {});
     child.stdin.end(a.stdin ?? "");
   });

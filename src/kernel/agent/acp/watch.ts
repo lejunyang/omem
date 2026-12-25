@@ -1,4 +1,4 @@
-import { dbLater } from "../../../core/db.ts";
+import { dbLater, dbStart } from "../../../core/db.ts";
 import { backendLabel, modelLabel } from "../ai/model-names.ts";
 import type { AgentProfile } from "../../../core/config.ts";
 import { idleWatchdog } from "../host/spawn.ts";
@@ -108,8 +108,8 @@ export function watchPrompt(
     queueW?.close();
     abandoned();
     const text = `${profile.name ?? backendLabel(profile.id)} · ${await modelLabel(profile.model, profile.id) || "默认模型"} 排队${lastPosition === undefined ? "" : `第 ${lastPosition} 位 / `}已等 ${Math.round((Date.now() - queuedAt) / 1000)} 秒，换备选`;
-    if (progress) void progress.finish(true);
-    else if (opts.app) void noteQueueAbandoned(opts.app, profile);
+    if (progress) await dbStart(() => progress!.finish(true));
+    else if (opts.app) await dbStart(() => noteQueueAbandoned(opts.app!, profile));
     emit({ type: "status", text });
     fail(agentRunError(text, "queue", true, profile.model));
     close();
@@ -142,7 +142,8 @@ export function watchPrompt(
       if (!repeated) emit({ type: "status", text: `模型排队中${position ? `，前方约 ${position} 位` : ""}…${estimate?.text ?? ""}` });
     },
     exit() {
-      void progress?.finish(false);
+      const was = progress;
+      if (was) dbLater(() => was.finish(false));
       progress = undefined;
       if (entered) emit({ type: "status", text: `排队结束（约 ${Math.max(1, Math.round((Date.now() - queuedAt) / 1000))} 秒），开始处理` });
       entered = false;

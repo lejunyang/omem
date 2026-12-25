@@ -112,63 +112,66 @@ export async function confirmCredential(app: App, runId: string, requester: stri
   const contacts = [JSON.stringify(["user", requester, holder, kind, resource, ...exactKey])];
   if (conversation) contacts.push(JSON.stringify(["thread", conversation, holder, kind, resource, ...exactKey]));
   if (contacts.some(key => pending.has(key))) return "pending";
-  const since = new Date(Date.now() - contactCooldown).toISOString();
-  const earlier = await seqFind(await all<{ status: string; context: string }>(app.db, `select status, context from asks
-    where user_id=? and json_extract(context,'$.handler')=?
-      and (status='pending' or choice=2 or (choice=1 and json_extract(context,'$.exactHash') is not null) or result in ('持有人没同意','请求已取消'))
-      and (json_extract(context,'$.lendingKey')=? or coalesce(answered_at,created_at)>?)
-    order by status='pending' desc`, holder, handler, lendingKey, since), async row => {
-    const ctx = JSON.parse(row.context);
-    if (!ctx.lendingKey) return false;
-    const [priorRoot, from, to, type, target] = JSON.parse(ctx.lendingKey);
-    return (!ctx.exactHash || ctx.exactHash === exact?.argsHash) && holder === to && kind === type && resource === target &&
-      (requester === from || conversation && conversation === (ctx.chatThread ?? await conversationOfRun(app, ctx.fromRun) ?? await conversationOfRun(app, priorRoot)));
-  });
-  if (earlier?.status === "pending") return "pending";
-  if (earlier) return false;
+  // Taken before the first look at the database: another call of the same must find it.
   for (const key of contacts) pending.add(key);
-  const deadline = Date.now() + timeout, expiresAt = new Date(deadline).toISOString();
-  const controller = new AbortController(), timer = setTimeout(() => controller.abort(), timeout);
-  const combined = AbortSignal.any([signal, controller.signal]);
   try {
-    const ready = () => availableLogin(app, holder, kind);
-    const authorization = login && !await ready()
-      ? await untilAbort(combined, async () => await canStartLogin(app, holder, login)
-        ? startCredentialLogin(app, holder, kind, undefined, !!granted) : Promise.resolve(undefined)).catch(() => undefined)
-      : undefined;
-    if (combined.aborted || !await eligible() || login && !await ready() && !authorization?.url) return false;
-    if (granted) return await waitUntilCredentialReady(app, holder, kind, ready, combined) && await eligible();
-    const thread = conversation ? await findThread(app, conversation) : null;
-    const authorizationNote = authorization?.url ? `\n还需要登录${login!.name}${authorization.code ? `（验证码 ${authorization.code}）` : ""}。登录和同意都完成后才会执行。` : "";
-    // Loaded here as the channel's file was before: the question is still created after this await, as it always was.
-    const channel = (await import("./channel-points.ts")).credentialConfirmChannel();
-    // The source group is offered, never forced: the holder presses 进入群聊 to be added (the channel's card action).
-    // With the channel's module off there is no channel: no 进入群聊 and no reminder in the group.
-    const chat = !!channel?.offersChat(thread);
-    const ui = { ...(authorization?.url ? { links: [{ text: "登录授权", url: authorization.url }] } : {}),
-      ...(chat ? { actions: [{ text: "进入群聊", action: "credential:join" }] } : {}) };
-    const ask = await createAsk(app, { runId: null, userId: holder, allowText: false, options: exact ? [options[0]!, options[2]!] : options,
-      question: `${await nameForOthers(app, requester)}想借用你的凭据读取 ${resource}。${exact?.unverified ? "未能核实你的账号有权读取涉及的全部资源。批准只同意执行下面这一条，不代表获得了权限。" : ""}${authorizationNote}\n任务：${title}${threadLine(thread)}\n命令：\n${line}`,
-      ...(Object.keys(ui).length ? { ui } : {}),
-      context: { handler, askedBy: requester, fromRun: runId, expiresAt, lendingKey, ...(exact && { exactHash: exact.argsHash }), ...(chat ? { chatThread: thread!.id } : {}) } });
-    const answerPending = waitDecision(ask.id, Math.max(0, deadline - Date.now()), combined);
-    if (chat) void channel!.remindInGroup(app, ask, thread!, runId).catch((error: Error) =>
-      dbTurn(() => addRunEvent(app, runId, "status", { text: `群内确认提醒未送达：${error.message}`, askId: ask.id })));
-    if (thread) void import("../session/inbox.ts").then(({ deliverToThread }) =>
-      dbTurn(async () => deliverToThread(app, thread.id, `已请 ${await nameForOthers(app, holder)} 确认，等对方答复。`))).catch(() => {});
-    const answer = await answerPending;
-    if (!answer) await cancelAsk(app, ask.id, signal.aborted ? "请求已取消" : "持有人没同意");
-    const detail = { askId: ask.id, runId, requester, holder, kind, resource, choice: answer?.choice ?? null };
-    await audit(app, requester, "credentials.confirm", kind, detail);
-    await addRunEvent(app, runId, "status", { text: `凭据确认：${await userName(app, holder)} · ${answer?.answer ?? "持有人没同意"}`, ...detail });
-    if (combined.aborted || !answer || answer.choice !== 0 && (exact || answer.choice !== 1) || !await eligible()) return false;
-    // A task-wide grant still applies to the next command if this one times out waiting for login.
-    if (!exact && answer.choice === 1 && !(await run(app.db, `insert or replace into credential_run_grants(root,requester,holder,kind,resource)
-      select ?,?,?,?,? where exists(select 1 from runs where id=? and status in ('running','queued'))`, ...scope, runId)).changes) return false;
-    if (login && !await waitUntilCredentialReady(app, holder, kind, ready, combined)) {
-      await addRunEvent(app, runId, "status", { text: "持有人同意了，但没有在时限内完成登录。", ...detail });
-      return false;
-    }
-    return !combined.aborted && await eligible();
-  } finally { clearTimeout(timer); for (const key of contacts) pending.delete(key); }
+    const since = new Date(Date.now() - contactCooldown).toISOString();
+    const earlier = await seqFind(await all<{ status: string; context: string }>(app.db, `select status, context from asks
+      where user_id=? and json_extract(context,'$.handler')=?
+        and (status='pending' or choice=2 or (choice=1 and json_extract(context,'$.exactHash') is not null) or result in ('持有人没同意','请求已取消'))
+        and (json_extract(context,'$.lendingKey')=? or coalesce(answered_at,created_at)>?)
+      order by status='pending' desc`, holder, handler, lendingKey, since), async row => {
+      const ctx = JSON.parse(row.context);
+      if (!ctx.lendingKey) return false;
+      const [priorRoot, from, to, type, target] = JSON.parse(ctx.lendingKey);
+      return (!ctx.exactHash || ctx.exactHash === exact?.argsHash) && holder === to && kind === type && resource === target &&
+        (requester === from || conversation && conversation === (ctx.chatThread ?? await conversationOfRun(app, ctx.fromRun) ?? await conversationOfRun(app, priorRoot)));
+    });
+    if (earlier?.status === "pending") return "pending";
+    if (earlier) return false;
+    const deadline = Date.now() + timeout, expiresAt = new Date(deadline).toISOString();
+    const controller = new AbortController(), timer = setTimeout(() => controller.abort(), timeout);
+    const combined = AbortSignal.any([signal, controller.signal]);
+    try {
+      const ready = () => availableLogin(app, holder, kind);
+      const authorization = login && !await ready()
+        ? await untilAbort(combined, async () => await canStartLogin(app, holder, login)
+          ? startCredentialLogin(app, holder, kind, undefined, !!granted) : Promise.resolve(undefined)).catch(() => undefined)
+        : undefined;
+      if (combined.aborted || !await eligible() || login && !await ready() && !authorization?.url) return false;
+      if (granted) return await waitUntilCredentialReady(app, holder, kind, ready, combined) && await eligible();
+      const thread = conversation ? await findThread(app, conversation) : null;
+      const authorizationNote = authorization?.url ? `\n还需要登录${login!.name}${authorization.code ? `（验证码 ${authorization.code}）` : ""}。登录和同意都完成后才会执行。` : "";
+      // Loaded here as the channel's file was before: the question is still created after this await, as it always was.
+      const channel = (await import("./channel-points.ts")).credentialConfirmChannel();
+      // The source group is offered, never forced: the holder presses 进入群聊 to be added (the channel's card action).
+      // With the channel's module off there is no channel: no 进入群聊 and no reminder in the group.
+      const chat = !!channel?.offersChat(thread);
+      const ui = { ...(authorization?.url ? { links: [{ text: "登录授权", url: authorization.url }] } : {}),
+        ...(chat ? { actions: [{ text: "进入群聊", action: "credential:join" }] } : {}) };
+      const ask = await createAsk(app, { runId: null, userId: holder, allowText: false, options: exact ? [options[0]!, options[2]!] : options,
+        question: `${await nameForOthers(app, requester)}想借用你的凭据读取 ${resource}。${exact?.unverified ? "未能核实你的账号有权读取涉及的全部资源。批准只同意执行下面这一条，不代表获得了权限。" : ""}${authorizationNote}\n任务：${title}${threadLine(thread)}\n命令：\n${line}`,
+        ...(Object.keys(ui).length ? { ui } : {}),
+        context: { handler, askedBy: requester, fromRun: runId, expiresAt, lendingKey, ...(exact && { exactHash: exact.argsHash }), ...(chat ? { chatThread: thread!.id } : {}) } });
+      const answerPending = waitDecision(ask.id, Math.max(0, deadline - Date.now()), combined);
+      if (chat) void channel!.remindInGroup(app, ask, thread!, runId).catch((error: Error) =>
+        dbTurn(() => addRunEvent(app, runId, "status", { text: `群内确认提醒未送达：${error.message}`, askId: ask.id })));
+      if (thread) void import("../session/inbox.ts").then(({ deliverToThread }) =>
+        dbTurn(async () => deliverToThread(app, thread.id, `已请 ${await nameForOthers(app, holder)} 确认，等对方答复。`))).catch(() => {});
+      const answer = await answerPending;
+      if (!answer) await cancelAsk(app, ask.id, signal.aborted ? "请求已取消" : "持有人没同意");
+      const detail = { askId: ask.id, runId, requester, holder, kind, resource, choice: answer?.choice ?? null };
+      await audit(app, requester, "credentials.confirm", kind, detail);
+      await addRunEvent(app, runId, "status", { text: `凭据确认：${await userName(app, holder)} · ${answer?.answer ?? "持有人没同意"}`, ...detail });
+      if (combined.aborted || !answer || answer.choice !== 0 && (exact || answer.choice !== 1) || !await eligible()) return false;
+      // A task-wide grant still applies to the next command if this one times out waiting for login.
+      if (!exact && answer.choice === 1 && !(await run(app.db, `insert or replace into credential_run_grants(root,requester,holder,kind,resource)
+        select ?,?,?,?,? where exists(select 1 from runs where id=? and status in ('running','queued'))`, ...scope, runId)).changes) return false;
+      if (login && !await waitUntilCredentialReady(app, holder, kind, ready, combined)) {
+        await addRunEvent(app, runId, "status", { text: "持有人同意了，但没有在时限内完成登录。", ...detail });
+        return false;
+      }
+      return !combined.aborted && await eligible();
+    } finally { clearTimeout(timer); }
+  } finally { for (const key of contacts) pending.delete(key); }
 }

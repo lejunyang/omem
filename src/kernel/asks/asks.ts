@@ -2,7 +2,7 @@ import { seqFilter } from "../../core/seq.ts";
 import { emitTelemetry } from "../modules/plugins/telemetry/telemetry.ts";
 import { telemetryRunScope } from "../modules/plugins/telemetry/telemetry-context.ts";
 import type { App } from "../../core/app.ts";
-import { all, one, run, tx, withinTx, dbTurn, dbStart } from "../../core/db.ts";
+import { all, one, run, tx, withinTx, dbTurn, dbStart, dbBegun } from "../../core/db.ts";
 import { HttpError, newId, now, truncate, webLink } from "../../core/util.ts";
 import { addressAsk, addressedTo, requireAnswerer, saveAddressedAsk, type AnswerPolicy, type AskAddress } from "./recipients.ts";
 import { OPTION_LABEL_MAX, fieldsText, hasUi, normalizeAnswers, summarizeAnswers, viewText, type AskUi, type ViewComponent } from "./ui-blocks.ts";
@@ -450,7 +450,7 @@ async function closed(app: App, ask: Ask) {
   await app.events.emit("outlet-close", ask);
   await app.emit({ type: "ask", id: ask.id, status: ask.status, conversationId: ask.conversationId });
   await nudgePlugin(app, ask.conversationId);
-  for (const s of sinks) s.closed?.(app, ask).catch(() => {});
+  for (const s of sinks) { dbTurn(() => s.closed?.(app, ask)).catch(() => {}); await dbBegun(); }
 }
 
 const waiters = new Map<string, Set<(a: Ask) => unknown>>();
@@ -471,6 +471,8 @@ export async function waitForAnswer(app: App, id: string, ms: number, requester?
     };
     const timer = setTimeout(() => dbTurn(async () => done(await getAsk(app, id))), ms);
     set.add(done);
+    // Answered between the look above and this: nobody was there to be told.
+    void getAsk(app, id).then((a) => { if (a.status !== "pending" && set.has(done)) return done(a); }).catch(() => {});
   });
 }
 

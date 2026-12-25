@@ -1,6 +1,6 @@
 import type { ChildProcessWithoutNullStreams } from "node:child_process";
 import type { App } from "../../../core/app.ts";
-import { run as runSql, one, dbTurn, dbStart } from "../../../core/db.ts";
+import { run as runSql, one, dbTurn, dbStart, dbLater } from "../../../core/db.ts";
 import { HttpError, now } from "../../../core/util.ts";
 import { accountEntry, checkFailure, clean, cliOf, type AccountEntry } from "./accounts.ts";
 import { forgetAvailability } from "../backends/availability.ts";
@@ -191,7 +191,7 @@ export function startMachineLogin(app: App, backend: string): Promise<MachineLog
     };
     child.stdout.on("data", look);
     child.stderr.on("data", look);
-    child.once("error", (err) => dbTurn(() => finish(new HttpError(500, `启动登录失败：${err.message}`))));
+    child.once("error", (err) => dbLater(() => finish(new HttpError(500, `启动登录失败：${err.message}`))));
     child.once("close", (code) => {
       if (!settled) finish(new HttpError(502, `登录命令退出了（${code}），没有给出链接：${clean(out).trim().slice(-300) || "没有输出"}`));
     });

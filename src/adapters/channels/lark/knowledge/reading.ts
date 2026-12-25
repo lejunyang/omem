@@ -1,6 +1,6 @@
 import { seqFilter, seqMap } from "../../../../core/seq.ts";
 import type { App } from "../../../../core/app.ts";
-import { all, one, run, stmt, withinTx } from "../../../../core/db.ts";
+import { all, one, run, stmt, withinTx, dbTurn } from "../../../../core/db.ts";
 import { findSpace } from "../../../../core/spaces.ts";
 import { HttpError, json, now } from "../../../../core/util.ts";
 import { cliUser } from "../identity/lark-auth.ts";
@@ -187,7 +187,7 @@ export const readingRunning = (app: App) => reading.has(app);
 /** Reading in the background (a manual “read now”, a peer). */
 export function startReading(app: App, opts: { limit?: number; kb?: string } = {}) {
   if (reading.has(app)) return { started: false, running: true };
-  void readKnowledgeDaily(app, opts).catch((e) => console.warn(`[omem] 读飞书知识库失败：${(e as Error).message}`));
+  void dbTurn(() => readKnowledgeDaily(app, opts)).catch((e) => console.warn(`[omem] 读飞书知识库失败：${(e as Error).message}`));
   return { started: true, running: true };
 }
 

@@ -8,7 +8,7 @@ import { hostAccount, requireHostJob } from "../../identity/space-jobs.ts";
 import { runReadScope } from "../../identity/run-subjects.ts";
 import { personalContextSpaces, recentUserMessages } from "../../identity/context-ownership.ts";
 import type { App } from "../../../core/app.ts";
-import { all, one, run } from "../../../core/db.ts";
+import { all, one, run, dbTurn, dbBegun } from "../../../core/db.ts";
 import { notify, releaseLater } from "../../asks/notify.ts";
 import { listSpaces, relatedSpaces } from "../../../core/spaces.ts";
 import { now, truncate, localStamp } from "../../../core/util.ts";
@@ -259,7 +259,7 @@ export async function heartbeat(ctx: RunContext, { offerDeadlineChecks, queueDea
   await labelOutcomes(app);
   await labelDecisions(app, { limit: 200 });
   // Not awaited: each label asks the decision model, and the patrol does not wait for that.
-  if (consumerActive("chat.reply-outcomes")) void labelReplies(app).catch((e: Error) => console.warn("[omem] 判断回复有没有用失败：", e.message));
+  if (consumerActive("chat.reply-outcomes")) { void dbTurn(() => labelReplies(app)).catch((e: Error) => console.warn("[omem] 判断回复有没有用失败：", e.message)); await dbBegun(); }
   // The sweep reads answers a day old, one stretch at a time (agents/outcome-review.ts).
   if (consumerActive("outcome-review")) try { await (await import("../../../loops/improve/outcome-review.ts")).scheduleOutcomeReview(app); } catch (e) { console.warn("[omem] 回扫回答排队失败：", (e as Error).message); }
   // What the sweep and settled items nominated is written in batches by the Wiki roles (wiki/distill.ts).

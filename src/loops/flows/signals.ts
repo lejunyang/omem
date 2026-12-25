@@ -5,7 +5,7 @@ import { existsSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { App } from "../../core/app.ts";
-import { all, one, run, withinTx, dbTurn } from "../../core/db.ts";
+import { all, one, run, withinTx, dbTurn, dbStart } from "../../core/db.ts";
 import { git, gitAsync } from "../../core/git.ts";
 import { findSpace } from "../../core/spaces.ts";
 import { getRun } from "../../kernel/agent/run/runs.ts";
@@ -171,7 +171,7 @@ async function checkNow(app: App) {
     json_extract(d.value,'$.done.signal') as signal from item_stages s join item_flows f on f.item_id=s.item_id,
     json_each(f.definition,'$.stages') d where s.state='doing' and f.ended_at is null and json_extract(d.value,'$.id')=s.stage_id
     and json_extract(d.value,'$.done.signal') is not null order by s.item_id,s.stage_id`);
-  checkPluginSignals(app, rows.filter(row => row.signal.includes(":")));
+  await dbStart(() => checkPluginSignals(app, rows.filter(row => row.signal.includes(":"))));
   for (const row of rows) {
     if (row.signal.includes(":")) continue;
     const { item_id: itemId, stage_id: stageId } = row;

@@ -1,4 +1,4 @@
-import { dbTurn } from "../../core/db.ts";
+import { dbTurn, dbLater } from "../../core/db.ts";
 import type { Server } from "node:http";
 import type { App } from "../../core/app.ts";
 import { parsePortRange } from "../../core/config.ts";
@@ -64,10 +64,10 @@ export async function startPreviewDirect(app: App, host: string, ownPorts: numbe
     return chain;
   };
   const off = onPreviewsChanged((a) => {
-    if (a === app) void sync();
+    if (a === app) dbLater(() => sync());
   });
   // Ended ones stop answering after a while: looked at once a minute.
-  const timer = setInterval(() => void sync(), 60_000);
+  const timer = setInterval(() => dbLater(() => sync()), 60_000);
   timer.unref();
   await sync();
   if (!quiet) console.log(`omem 预览直通端口：${host}:${range.from}-${range.to}（每个预览一个）`);

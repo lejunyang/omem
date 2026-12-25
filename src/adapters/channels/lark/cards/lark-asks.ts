@@ -474,13 +474,14 @@ export async function releaseDeferredAsks(app: App, at = new Date()) {
   for (const { id } of rows) {
     if (registered.get(app) !== registration || !registration.available()) return;
     if (sending.has(id)) continue;
-    // Recheck after awaiting the previous card; another heartbeat or an answer can settle it.
-    if (!await one(app.db, "select 1 from asks where id=? and status='pending' and json_extract(context,'$.deferredUntil') is not null", id)) continue;
-    const ask = await getAsk(app, id);
-    const to = await targetFor(app, ask, registration.ownerOpenId());
-    if (!to) continue;
     sending.add(id);
-    try { await postAsk(app, ask, to); }
+    try {
+      // Recheck after awaiting the previous card; another heartbeat or an answer can settle it.
+      if (!await one(app.db, "select 1 from asks where id=? and status='pending' and json_extract(context,'$.deferredUntil') is not null", id)) continue;
+      const ask = await getAsk(app, id);
+      const to = await targetFor(app, ask, registration.ownerOpenId());
+      if (to) await postAsk(app, ask, to);
+    }
     catch (e) { console.warn("[omem] 提问卡补发失败", e); }
     finally { sending.delete(id); }
   }
