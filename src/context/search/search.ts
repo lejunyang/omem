@@ -355,17 +355,11 @@ async function searchInner(app: App, query: string, input: SearchOptions): Promi
   const underParams = underIds ? [JSON.stringify(underIds)] : [];
   // Originals outside a source list would only be dropped after the queries: leave them out of the queries.
   const opened = entry ? [...entry.values()].filter(s => !inUnder || inUnder.has(s.originalId)) : undefined;
-  if (match && types.has("chunk") && route.fts) {
-    const rows = (await queryText(app, "fts", "chunk", { terms: searchTerms, spaces: opts.spaces, limit: pool, visibility: { excludeSpaces: ov.exclude, sourceKinds: opts.sourceKinds, sourceIds: underIds ?? undefined, includeIgnored: opts.includeIgnored, ...(opened?.length ? { entrySources: opened.map(s => ({ originalId: s.originalId, entryId: s.entryId })) } : {}), ...(off.sources.length ? { excludeClasses: off.sources } : {}) } })).map(r => r.data);
-    lists.push(
-      rows.map((r, i) => ({
-        key: `chunk:${r.id}`,
-        rank: i,
-        via: "全文",
-        hit: chunkHit(r, query),
-      })),
-    );
-  }
+  // Passages by their words take the longest: asked for while the rest is, one after the other, and put in front of it below.
+  const byWords = match && types.has("chunk") && route.fts ? queryText(app, "fts", "chunk", { terms: searchTerms, spaces: opts.spaces, limit: pool, visibility: { excludeSpaces: ov.exclude, sourceKinds: opts.sourceKinds, sourceIds: underIds ?? undefined, includeIgnored: opts.includeIgnored, ...(opened?.length ? { entrySources: opened.map(s => ({ originalId: s.originalId, entryId: s.entryId })) } : {}), ...(off.sources.length ? { excludeClasses: off.sources } : {}) } }).then((rows) =>
+    rows.map(({ data: r }, i): Ranked => ({ key: `chunk:${r.id}`, rank: i, via: "全文", hit: chunkHit(r, query) }))) : null;
+  // What goes wrong there is thrown where it is awaited.
+  byWords?.catch(() => {});
 
   if ((types.has("chunk") || types.has("symbol")) && route.symbol) {
     const idents = [...new Set(query.match(/[A-Za-z_$][\w$]{2,}/g) ?? [])];
@@ -488,6 +482,8 @@ async function searchInner(app: App, query: string, input: SearchOptions): Promi
       if (used.length) lists.push(await passages("uses.hydrate", used.map((u) => u.chunkId), "以往用过"));
     }
   }
+
+  if (byWords) lists.unshift(await byWords);
 
   if (plugins) {
     const existing = lists.flat().filter(r => r.hit.type === "chunk").sort((a, b) => a.rank - b.rank);
