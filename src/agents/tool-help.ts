@@ -89,7 +89,7 @@ export const TOOL_GROUPS: { capability: ToolCapability; id: string; label: strin
   { id: "code-handin", capability: "code.delegate", label: "编码与评审角色交结果", doc: "code", tools: ["review_task", "code_workspace", "submit_review", "submit_change_points", "rule_review", "plan_tasks", "finish_task", "report_task", "ask_reviewer", "dispatch_tasks", "verify_tasks", "plan_review", "rule_dispute", "submit_brief", "submit_design"] },
   { id: "code-results", capability: "code.delegate", label: "编码的验证结果：截图、报告与测试结果", doc: "code", tools: ["attach_artifact", "report_tests"] },
   { id: "commands", capability: "ask.send", label: "执行命令：终端执行不了时经 omem 运行受保护命令，报告命令为什么失败（登录、权限、沙箱、找不到程序）", doc: "commands", tools: ["run_protected_command", "report_command_trouble"] },
-  { id: "media", capability: "owner", label: "图片生成与二维码", doc: "media", tools: ["generate_image", "make_qr"] },
+  { id: "media", capability: "owner", label: "数据图表、图片生成与二维码", doc: "media", tools: ["make_chart", "generate_image", "make_qr"] },
   { id: "plugins", capability: "owner", label: "插件", doc: "plugins", tools: ["plugin_query", "plugin_put"] },
   // Filled by the plugin of the same id when it loads (connect_list, connect_read…): roles name the group
   // before the plugin is there, and its tools come with it.
