@@ -52,7 +52,7 @@ export function lookupId(app: App, raw: string, userId: string): IdHit[] {
   const c = one<{ id: string; space_id: string; title: string; channel: string; user_id: string }>(app.db, "select id, space_id, title, channel, user_id from conversations where id = ?", id);
   if (c && (owner || c.user_id === userId && can(app, userId, "conversations.view"))) out.push({ type: "conversation", id: c.id, title: c.title || "对话", snippet: c.channel, spaceId: c.space_id });
   if (owner) {
-    const rule = one<{ id: string; name: string; description: string }>(app.db, "select id, name, description from rules where id = ?", id);
+    const rule = one<{ id: string; name: string; description: string }>(app.db, "select id, name, description from rules where id = ? and user_id is null", id);
     if (rule) out.push({ type: "rule", id: rule.id, title: rule.name, snippet: clip(rule.description), spaceId: null });
     const n = one<{ id: string; title: string; body: string; at: string }>(app.db, "select id, title, body, at from notifications where id = ?", id);
     if (n) out.push({ type: "notification", id: n.id, title: n.title, snippet: clip(n.body), spaceId: null, at: n.at });

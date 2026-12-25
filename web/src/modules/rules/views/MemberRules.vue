@@ -7,15 +7,16 @@ import { fmtTime, state, toast } from "../../../store";
 import Icon from "../../../ui/Icon.vue";
 import Skeleton from "../../../ui/Skeleton.vue";
 import UiCheckbox from "../../../ui/UiCheckbox.vue";
-import UiSegmented from "../../../ui/UiSegmented.vue";
 import RuleScopes from "../components/RuleScopes.vue";
 import RuleSummary from "../components/RuleSummary.vue";
-import SpaceRuleFields from "../components/SpaceRuleFields.vue";
+import MemberRuleFields from "../components/MemberRuleFields.vue";
+import OwnRuleDetail from "../components/OwnRuleDetail.vue";
 import WakeList from "../components/WakeList.vue";
 import WakeDetail from "../components/WakeDetail.vue";
 import { eventOf, ruleAccess, spaceName, type Scope, type SharedRule, type Wake } from "../lib/rule-access";
 import { quietLine, TRIGGERS, type Rule } from "../lib/rule-model";
 import { blankRule, canEditSpaceRule, spaceBody } from "../lib/space-rule";
+import { blankOwnRule, ownBody, type OwnRule, type OwnRules } from "../lib/own-rule";
 
 const props = defineProps<{ scope: Scope }>();
 const router = useRouter();
@@ -27,9 +28,11 @@ onBeforeUnmount(() => { active = false; });
 const current = () => active && user === state.me?.id && space === state.space && ruleAccess()[scope];
 const personal = scope === "personal";
 const shared = scope === "shared";
-const title = personal ? "个人规则" : shared ? "共享规则" : "临时唤醒";
+const title = personal ? "我的规则" : shared ? "共享规则" : "临时唤醒";
 const endpoint = personal ? "/api/rules/personal" : shared ? "/api/rules" : "/api/wakes";
-const mayCreate = computed(() => personal || (shared && ruleAccess().spaceEdit));
+/** 自己的规则，和这个人现在能用什么。 */
+const own = ref<OwnRules>();
+const mayCreate = computed(() => (personal && !!own.value?.edit) || (shared && ruleAccess().spaceEdit));
 const selected = computed(() => {
   const value = scope === "wakes" ? route.query.wake : route.query.id;
   return typeof value === "string" ? value : "";
@@ -39,12 +42,8 @@ function pick(id?: string, create = false) {
   return router.replace({ query: { scope, ...(create ? { new: "1" } : id ? scope === "wakes" ? { wake: id } : { id } : {}) } });
 }
 
-type Kind = "ask" | "code" | "agent";
-type Personal = { id?: string; name: string; event: "run.done" | "run.failed"; kinds: Kind[]; enabled: boolean; lastAt?: string };
-const events = [{ value: "run.done" as const, label: "运行结束" }, { value: "run.failed" as const, label: "运行失败" }];
-const kinds = [{ value: "ask" as const, label: "问答" }, { value: "code" as const, label: "编码" }, { value: "agent" as const, label: "Agent" }];
-const labelOf = (row: SharedRule) => TRIGGERS.find(t => t.value === eventOf(row))?.label ?? eventOf(row);
-const mine = ref<Personal[]>([]);
+const labelOf = (row: SharedRule | OwnRule) => TRIGGERS.find(t => t.value === eventOf(row))?.label ?? eventOf(row);
+const mine = computed(() => own.value?.rules ?? []);
 const rules = ref<SharedRule[]>([]);
 const wakes = ref<Wake[]>([]);
 const wake = computed(() => !loading.value && !error.value ? wakes.value.find(w => w.id === selected.value) : undefined);
@@ -61,8 +60,8 @@ async function load() {
   loading.value = true;
   try {
     if (personal) {
-      const list = await get<Personal[]>(endpoint);
-      if (current()) mine.value = list;
+      const list = await get<OwnRules>(endpoint);
+      if (current()) own.value = list;
     } else if (shared) {
       const list = await get<SharedRule[]>(`${endpoint}?space=${encodeURIComponent(space)}`);
       if (current()) rules.value = list.filter(r => r.spaceId === space || (!r.spaceId && ruleAccess().globalView));
@@ -78,9 +77,7 @@ async function load() {
 }
 void load();
 
-const ownForm = ref<Personal>();
-const spaceForm = ref<Rule>();
-const form = computed(() => ownForm.value ?? spaceForm.value);
+const form = ref<Rule>();
 const summary = ref<SharedRule>();
 const reading = ref(false);
 const detailError = ref("");
@@ -95,15 +92,14 @@ watch([selected, creating, loading, retry], async ([id, create], _, cleanup) => 
   cleanup(() => { live = false; });
   reading.value = false;
   detailError.value = "";
-  spaceForm.value = undefined;
-  ownForm.value = undefined;
+  form.value = undefined;
   summary.value = undefined;
   if (loading.value || error.value || scope === "wakes") return;
   if (personal) {
     const r = mine.value.find(p => p.id === id);
-    if (create) ownForm.value = { name: "", enabled: true, event: "run.done", kinds: [] };
-    else if (r) ownForm.value = { ...r, kinds: [...(r.kinds ?? [])] };
-  } else if (create) spaceForm.value = blankRule(space);
+    if (create) form.value = blankOwnRule();
+    else if (r) form.value = JSON.parse(JSON.stringify(r)) as OwnRule;
+  } else if (create) form.value = blankRule(space);
   else if (row.value) {
     // A summary stays read-only even if a direct detail request would return more.
     if (!editable(row.value)) summary.value = row.value;
@@ -113,7 +109,7 @@ watch([selected, creating, loading, retry], async ([id, create], _, cleanup) => 
         const detail = await get<SharedRule>(`${endpoint}/${encodeURIComponent(id)}`);
         if (!live || !current()) return;
         if (detail.id !== id || detail.spaceId !== space) throw new Error("当前空间没有这条规则");
-        if (canEditSpaceRule(detail, space)) spaceForm.value = detail;
+        if (canEditSpaceRule(detail, space)) form.value = detail;
         else summary.value = detail;
       } catch (e) {
         if (live && current()) detailError.value = (e as Error).message;
@@ -129,18 +125,15 @@ function mayWrite(id?: string) {
   if (!current() || busy.value || loading.value || error.value) return false;
   if (!id) return creating.value;
   if (personal) return mine.value.some(r => r.id === id);
-  if (shared) return id === selected.value && row.value && editable(row.value) && spaceForm.value?.id === id && spaceForm.value.canEdit === true;
+  if (shared) return id === selected.value && row.value && editable(row.value) && form.value?.id === id && form.value.canEdit === true;
   return wakes.value.some(w => w.id === id);
 }
-async function save(toggle?: Personal) {
+async function save(toggle?: OwnRule) {
   const f = toggle ?? form.value;
   if (!f || !mayWrite(f.id)) return;
-  if (!f.name.trim()) return toast("请写一个规则名", "error");
   busy.value = true;
   try {
-    const body = "trigger" in f
-      ? spaceBody(f, space)
-      : { name: f.name.trim(), event: f.event, kinds: f.kinds?.length ? f.kinds : undefined, enabled: toggle ? !f.enabled : f.enabled };
+    const body = personal ? ownBody(toggle ? { ...f, enabled: !f.enabled } : f) : spaceBody(f, space);
     type Result = { id?: string; enabled?: boolean };
     const result = f.id ? await put<Result>(`${endpoint}/${encodeURIComponent(f.id)}`, body) : await post<Result>(endpoint, body);
     if (!current()) return;
@@ -154,7 +147,7 @@ async function save(toggle?: Personal) {
     busy.value = false;
   }
 }
-async function remove(item: Personal | Rule | Wake) {
+async function remove(item: Rule | Wake) {
   const id = item.id;
   if (!id || !mayWrite(id)) return;
   const cancel = "note" in item;
@@ -200,12 +193,14 @@ async function remove(item: Personal | Rule | Wake) {
           <div v-for="r in mine" :key="r.id" class="li" :class="{ on: r.id === selected }">
             <button class="grow pick" type="button" @click="pick(r.id)">
               <div class="ellipsis">{{ r.name }}</div>
-              <div class="small muted">{{ r.event === "run.done" ? "运行结束" : "运行失败" }} · {{ r.kinds?.length ? kinds.filter(k => r.kinds.includes(k.value)).map(k => k.label).join("、") : "全部类型" }}</div>
+              <div v-if="r.description !== r.name" class="muted small clamp">{{ r.description }}</div>
+              <div v-if="r.enabled && r.stopped" class="warn-text small">不触发：{{ r.stopped }}</div>
+              <div class="small muted">{{ labelOf(r) }} · {{ r.lastFiredAt ? `上次触发 ${fmtTime(r.lastFiredAt)}` : "还没有触发过" }}</div>
             </button>
-            <UiCheckbox :model-value="r.enabled" switch size="sm" :disabled="busy || dirty" :aria-label="`启用 ${r.name}`" @change="save(r)" />
+            <UiCheckbox v-if="own?.edit" :model-value="r.enabled" switch size="sm" :disabled="busy || dirty" :aria-label="`启用 ${r.name}`" @change="save(r)" />
           </div>
           <WakeList :wakes="wakes" :selected="selected" @pick="pick" @cancel="remove" />
-          <p v-if="!count" class="muted small hint">还没有{{ title }}。{{ mayCreate ? "点“新建”添加一条。" : "" }}</p>
+          <p v-if="!count" class="muted small hint">还没有{{ personal ? "自己的规则" : title }}。{{ mayCreate ? "点“新建”添加一条。" : "" }}</p>
         </template>
       </div>
     </aside>
@@ -216,30 +211,21 @@ async function remove(item: Personal | Rule | Wake) {
       <RuleSummary v-else-if="summary" :rule="summary" />
       <div v-else-if="form" :key="selected" class="page" :inert="busy || undefined">
         <header class="dh row">
-          <input v-model="form.name" class="input title" maxlength="60" aria-label="规则名" placeholder="规则名" />
-          <UiCheckbox v-model="form.enabled" switch>启用</UiCheckbox>
-          <button class="btn sm primary" :disabled="busy || !dirty" @click="save()">保存</button>
+          <input v-model="form.name" class="input title" :readonly="personal && !own?.edit" maxlength="60" aria-label="规则名" placeholder="规则名" />
+          <template v-if="!personal || own?.edit">
+            <UiCheckbox v-model="form.enabled" switch>启用</UiCheckbox>
+            <button class="btn sm primary" :disabled="busy || !dirty" @click="save()">保存</button>
+          </template>
           <button v-if="form.id" class="btn ghost sm danger" @click="remove(form)">删除</button>
         </header>
-        <template v-if="ownForm">
-          <p class="muted small">个人规则只适用于你自己的运行。留空类型时，三类运行都包括在内。</p>
-          <section class="block">
-            <div class="block-head"><h3>什么时候</h3>
-              <UiSegmented v-model="ownForm.event" size="sm" :options="events" aria-label="运行事件" />
-            </div>
-            <div class="row wrap">
-              <UiCheckbox v-for="k in kinds" :key="k.value" v-model="ownForm.kinds" :value="k.value" :aria-label="k.label">{{ k.label }}</UiCheckbox>
-            </div>
-          </section>
-          <p v-if="ownForm.lastAt" class="muted small">上次触发于 {{ fmtTime(ownForm.lastAt) }}</p>
-        </template>
-        <SpaceRuleFields v-else-if="spaceForm" v-model="spaceForm" />
+        <OwnRuleDetail v-if="personal && own" v-model="form" :own="own" :dirty="dirty" />
+        <MemberRuleFields v-else v-model="form" />
       </div>
       <div v-else-if="!loading && !error" class="empty">
         <Icon name="zap" :size="34" />
         <h3>{{ title }}</h3>
         <p v-if="selected">找不到这条记录，可能已删除或不在当前范围内。</p>
-        <p v-else-if="personal">自己的问答、编码或 Agent 运行结束时，按个人规则提醒你。</p>
+        <p v-else-if="personal">在你看得到的事上触发：群里有人说了什么、文档改了、自己的运行结束了、到了某个时间。触发后告诉你，{{ own?.ai ? "或者先交给助手处理" : "" }}结果只给你。</p>
         <p v-else-if="shared">选择一条规则，查看它在什么情况下触发、触发后做什么。</p>
         <p v-else>助手为后续工作设置的唤醒会列在这里。可以查看或取消，触发或到期后自动移除。</p>
       </div>

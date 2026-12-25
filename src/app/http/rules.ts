@@ -5,14 +5,15 @@ import { z } from "zod";
 import type { App } from "../../core/app.ts";
 import { HttpError } from "../../core/util.ts";
 import { can, isOwner } from "../../kernel/identity/permissions.ts";
-import { accessibleSpaces, OWNER } from "../../core/users.ts";
+import { accessibleSpaces, getUser, OWNER } from "../../core/users.ts";
 import { ruleAccess, requireRuleEdit, sharedRuleGrant } from "../../loops/rules/members/access.ts";
-import { ownRules, changeOwnRule } from "../../loops/rules/members/personal.ts";
+import { deleteOwnRule, ownOptions, ownRuleInput, ownRules, ownRuleUsage, saveOwnRule } from "../../loops/rules/members/personal.ts";
 import { registerLarkWatchRoutes, registerRuleOptionsRoutes } from "./server.ts";
 import { q, who } from "../../kernel/http/request.ts";
 
 export function registerRuleRoutes(server: FastifyInstance, app: App) {
   // ------------------------------------------------------------------- rules
+  const trial = z.object({ rule: z.record(z.string(), z.unknown()), chatId: z.string().optional(), days: z.number().optional(), ai: z.boolean().optional() });
   const ruleView = (req: FastifyRequest) => {
     type Rule = import("../../loops/rules/types.ts").Rule;
     const spaces = accessibleSpaces(app, who(req));
@@ -44,10 +45,27 @@ export function registerRuleRoutes(server: FastifyInstance, app: App) {
       return { canEdit: edit, ...(edit ? { ...r, conditionText: describe(r.conditions), ...follow(r) } : view.summary(r)), quietStats: { days7, days30 } };
     });
   });
-  server.get("/api/rules/personal", async req => ownRules(app, who(req)));
-  server.post("/api/rules/personal", async req => changeOwnRule(app, who(req), undefined, req.body));
-  server.put("/api/rules/personal/:id", async req => changeOwnRule(app, who(req), (req.params as { id: string }).id, req.body));
-  server.delete("/api/rules/personal/:id", async req => changeOwnRule(app, who(req), (req.params as { id: string }).id, undefined, true));
+  server.get("/api/rules/personal", async req => ({ ...ownRules(app, who(req)), options: ownOptions(app, who(req)) }));
+  server.get("/api/members/:id/rules", async req => ownRuleUsage(app, getUser(app, (req.params as { id: string }).id).id));
+  server.post("/api/rules/personal", async req => saveOwnRule(app, who(req), undefined, req.body, "user"));
+  server.put("/api/rules/personal/:id", async req => saveOwnRule(app, who(req), (req.params as { id: string }).id, req.body, "user"));
+  server.delete("/api/rules/personal/:id", async req => {
+    deleteOwnRule(app, who(req), (req.params as { id: string }).id);
+    return { ok: true };
+  });
+  // Trying one checks it as saving does: nothing they could not save is looked up for them.
+  server.post("/api/rules/personal/test", async req => {
+    const { rule, ...opts } = q(trial, req.body);
+    return (await import("../../loops/rules/engine.ts")).testRule(app, who(req), await ownRuleInput(app, who(req), rule), { ...opts, own: true });
+  });
+  server.post("/api/rules/personal/replay", async req => {
+    const { oldRule, rule, ...opts } = q(trial.extend({ oldRule: z.string().min(1) }), req.body);
+    return (await import("../../loops/rules/engine.ts")).replayRule(app, who(req), oldRule, await ownRuleInput(app, who(req), rule), { ...opts, own: true });
+  });
+  server.post("/api/rules/personal/draft", async req => {
+    const b = q(z.object({ description: z.string().min(1).max(2000), current: z.record(z.string(), z.unknown()).optional() }), req.body);
+    return (await import("../../loops/rules/members/draft.ts")).draftOwnRule(app, who(req), b.description, b.current);
+  });
   // Wake-ups agents set for themselves: timed (queued runs) and on a message (temporary rules).
   server.get("/api/wakes", async req => (await import("../../loops/supervise/wakes.ts")).pendingWakes(app, isOwner(app, who(req)) ? {} : { userId: who(req) }));
   registerLarkWatchRoutes(server, app);
@@ -131,7 +149,6 @@ export function registerRuleRoutes(server: FastifyInstance, app: App) {
     return (await import("../../loops/rules/compile.ts")).draftRule(app, who(req), b.description, b.current as never, b.follow);
   });
   // Try a rule on recent captured messages without firing anything.
-  const trial = z.object({ rule: z.record(z.string(), z.unknown()), chatId: z.string().optional(), days: z.number().optional(), ai: z.boolean().optional() });
   server.post("/api/rules/test", async (req) => {
     const b = q(trial, req.body);
     return (await import("../../loops/rules/engine.ts")).testRule(app, who(req), b.rule as never, { chatId: b.chatId, days: b.days, ai: b.ai });

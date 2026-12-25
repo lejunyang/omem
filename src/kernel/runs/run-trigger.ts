@@ -72,7 +72,7 @@ export function triggerFor(app: App, r: NewRun): RunTrigger | null {
     return {
       via: "rule",
       source: { kind: "rule", id: rule.id, name },
-      ...(e?.sender?.name && e.sender.kind !== "owner" ? { by: larkBy(e.sender.id, e.sender.name, e.sender.kind === "bot") } : e?.sender?.kind === "owner" ? { by: userBy(app, OWNER) } : {}),
+      ...(e?.sender?.name && e.sender.kind !== "owner" ? { by: larkBy(e.sender.id, e.sender.name, e.sender.kind === "bot") } : e?.sender?.kind === "owner" ? { by: userBy(app, r.userId) } : {}),
       ...(e?.chat?.name ? { where: e.chat.name } : {}),
     };
   }
