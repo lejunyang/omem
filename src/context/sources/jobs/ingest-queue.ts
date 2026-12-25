@@ -68,16 +68,26 @@ function narrowQueuedBatch(app: App, id: string, limit: string[] | null) {
   run(app.db, "update runs set scope=? where id=? and status='queued'", JSON.stringify(merged), id);
 }
 
-/** Fold a restarted or delayed batch into the oldest waiting run for the same person and space. */
+/** Cut off by a restart and not yet taken up again in its agent session (runs.ts markRestarted). */
+const goesOn = (input: Record<string, unknown>) => {
+  const mark = input.restarted as { sessionId?: string; used?: boolean } | undefined;
+  return !!mark?.sessionId && !mark.used;
+};
+
+/**
+ * Fold a restarted or delayed batch into the oldest waiting run for the same person and space. One that goes on in
+ * its agent session keeps what it had, as while it ran: the agent is on that batch already and would never hear of more.
+ */
 export function queuedIngest(app: App, space: string, userId: string) {
   const rows = all<{ id: string }>(app.db,
-    "select id from runs where kind='ingest' and status='queued' and space_id=? and parent_id is null and coalesce(user_id, ?)=? order by created_at,rowid", space, spaceJobUser(app, space), userId);
+    "select id from runs where kind='ingest' and status='queued' and space_id=? and parent_id is null and coalesce(user_id, ?)=? order by created_at,rowid", space, spaceJobUser(app, space), userId)
+    .map(r => getRun(app, r.id)).filter(r => !goesOn(r.input));
   if (!rows.length) return null;
-  const target = getRun(app, rows[0].id);
+  const target = rows[0];
   if (rows.length === 1) return target;
   let input = target.input as IngestInput;
-  for (const { id } of rows.slice(1)) {
-    const later = getRun(app, id);
+  for (const later of rows.slice(1)) {
+    const { id } = later;
     narrowQueuedBatch(app, target.id, runSpaceLimit(app, id));
     input = joinBatches(input, later.input as IngestInput);
     noteNotRead(app, later, (later.input as IngestInput).sourceIds, "merged");
@@ -91,7 +101,7 @@ export function queuedIngest(app: App, space: string, userId: string) {
   return getRun(app, target.id);
 }
 
-/** After a restart: a space whose cut-off run went back to the queue beside a waiting one keeps one. */
+/** After a restart: a space whose cut-off run went back to the queue beside a waiting one keeps one, unless that run goes on in its session. */
 export function foldQueuedIngest(app: App) {
   const keys = all<{ space_id: string; user_id: string | null }>(app.db,
     "select distinct space_id,user_id from runs where kind='ingest' and status='queued' and parent_id is null and space_id is not null");
@@ -112,6 +122,8 @@ export function narrowRun(app: App, id: string, input: IngestInput) {
 /** 这次不读的放回这个人在这个空间等着的那一批，没有就新排一批。`now` 是等着的那批也要马上读。 */
 export function putBack(app: App, from: { id: string; spaceId: string; userId: string }, rest: IngestInput, notBefore: string, now = false) {
   const { spaceId, userId } = from;
+  // The mark of a restart is the run's own: another batch must not go on in its session.
+  delete rest.restarted;
   const limit = runSpaceLimit(app, from.id);
   const waiting = queuedIngest(app, spaceId, userId);
   if (waiting) {
