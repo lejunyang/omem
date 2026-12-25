@@ -58,11 +58,13 @@ export async function proposeReadingStore(app: App) {
   if (!threshold || !contextActive("chats")) return;
   const since = Date.now() - 30 * day;
   const pending = new Set<string>(), undone = new Set<string>();
-  for (const row of all<{ state: string; origin: string; from_scope: string; result_refs: string }>(app.db,
-    `select state,origin,from_scope,result_refs from proposals where kind=? and
-      (state='pending' or (state='withdrawn' and decided_at>?))`, kind, new Date(since).toISOString())) {
+  for (const row of all<{ state: string; origin: string; from_scope: string; result_refs: string; change: string }>(app.db,
+    `select state,origin,from_scope,result_refs,change from proposals where kind=? and
+      (state='pending' or (state='withdrawn' and decided_at>?) or (state='expired' and updated_at>?))`, kind, new Date(since).toISOString(), new Date(since).toISOString())) {
     const { userId } = JSON.parse(row.origin);
     if (row.state === "pending") pending.add(`${userId}/${JSON.parse(row.from_scope).spaceId}`);
+    // 放到过期的和撤销一样，30 天内不再提这几个会话。
+    else if (row.state === "expired") for (const c of (JSON.parse(row.change) as ReadingStoreChange).chats) undone.add(`${userId}/src:${c.sourceId}`);
     else for (const ref of JSON.parse(row.result_refs)) undone.add(`${userId}/${ref}`);
   }
   const batches = new Map<string, { userId: string; spaceId: string; scope: Level; chats: Chat[] }>();
