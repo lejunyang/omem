@@ -4,8 +4,8 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { App } from "../../../src/core/app.ts";
 import type { ChannelEvent } from "../../../src/kernel/channels/events.ts";
 
-const { dispatchRuleEvents } = vi.hoisted(() => ({ dispatchRuleEvents: vi.fn() }));
-vi.mock("../../../src/loops/rules/engine.ts", () => ({ dispatchRuleEvents, replyCandidates: vi.fn().mockResolvedValue({}) }));
+const { dispatchRuleEvents, dispatchOwnRules } = vi.hoisted(() => ({ dispatchRuleEvents: vi.fn(), dispatchOwnRules: vi.fn() }));
+vi.mock("../../../src/loops/rules/engine.ts", () => ({ dispatchRuleEvents, dispatchOwnRules, replyCandidates: vi.fn().mockResolvedValue({}) }));
 vi.mock("../../../src/kernel/agent/run/runs.ts", async (importOriginal) => ({
   ...await importOriginal<typeof import("../../../src/kernel/agent/run/runs.ts")>(),
   startWorker: vi.fn(),

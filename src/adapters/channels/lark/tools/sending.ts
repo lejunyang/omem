@@ -7,6 +7,7 @@ import { requireReply } from "../../../../kernel/runs/reply-tools.ts";
 import { HttpError, now, localStamp } from "../../../../core/util.ts";
 import { one } from "../../../../core/db.ts";
 import { OWNER, userName } from "../../../../core/users.ts";
+import { isOwner } from "../../../../kernel/identity/permissions.ts";
 import { larkOpenIdOf } from "../identity/open-id.ts";
 import { moduleDef } from "../../../../kernel/tools/registry.ts";
 import { runThread, writeSpace } from "../../../../kernel/tools/scope.ts";
@@ -141,7 +142,8 @@ export async function larkPost(ctx: ToolContext, t: LarkTargetArgs, content: imp
   if (ctx.larkDraft) {
     // Draft: the owner sees exactly what would be sent and decides. In a rule working for the member it
     // switched to (runAsFor member), that member is who confirms: the card goes to their private chat.
-    const member = actingFor(ctx);
+    // Someone's own rule (rules/members/actions.ts) drafts to them.
+    const member = actingFor(ctx) ?? (isOwner(ctx.app, ctx.userId) ? null : ctx.userId);
     const ownerTarget = member ? larkOpenIdOf(ctx.app, member) : larkConfig(ctx.app).ownerOpenId;
     if (!ownerTarget) throw new HttpError(400, member ? `草稿要发给${userName(ctx.app, member)}确认，但他没有关联飞书账号` : "草稿需要知道本人的飞书 open_id（lark.ownerOpenId）");
     const preview = "markdown" in content ? content.markdown : "text" in content ? content.text : "post" in content ? content.post.markdown : "card" in content ? "（一张交互卡片，发送后可见）" : "（图片或文件）";

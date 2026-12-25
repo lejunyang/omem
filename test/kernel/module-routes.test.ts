@@ -13,6 +13,7 @@ import { createApiToken, createUser } from "../../src/core/users.ts";
 import { extensions, modules, setModulesForTests, syncModules } from "../../src/kernel/modules/host.ts";
 import type { ModuleManifest } from "../../src/kernel/modules/manifest.ts";
 import type {} from "../../src/kernel/tools/module-hooks.ts";
+import { fixRunTool } from "../../src/loops/uidesign/fix-runs.ts";
 import { boot } from "../../src/main.ts";
 import { registeredRoutes, startServer } from "../../src/app/http/server.ts";
 
@@ -145,7 +146,8 @@ describe("模块的权限、接口和工具扩展", () => {
       expect(saveRole(app, { id: "design-space-role", name: "设计空间角色", scope: "space", permissions: ["uidesign.fix"] }).permissions).toEqual(["uidesign.fix"]);
       expect(() => saveRole(app, { name: "设计规范空间角色", scope: "space", permissions: ["uidesign.spec.edit"] })).toThrow("不认识的权限");
       expect(extensions("finishChecks")).toEqual([]);
-      expect(extensions("runToolGrants")).toEqual([]);
+      // “有人找你”也登记了一个放行（成员交自己那次处理的结果），关设计模块不影响它。
+      expect(extensions("runToolGrants")).not.toContain(fixRunTool);
       expect((await server.inject("/api/uidesign/specs")).statusCode).toBe(404);
       expect((await server.inject("/api/modules")).json().some((m: { id: string }) => m.id === "uidesign")).toBe(false);
     } finally {

@@ -28,6 +28,8 @@ export const CORE_TOOLS = new Set([
  * A new tool that queues coding or review rounds goes here.
  */
 export const CODE_STARTERS = ["delegate_code", "review_branch", "continue_code_run", "settle_code_task"];
+/** What a run started for someone with nobody there may not do: coding, rules, handing work on, or changing anything in Feishu. */
+export const unattendedDenied = () => [...CODE_STARTERS, "apply_code_run", "code_branch", "clean_code_runs", "set_code_workspaces", "code_git_action", "code_ci", "save_rule", "set_chat_watch", "run_agent", "ask_agent", "lark_write", "lark_invite", "lark_chat_create", "lark_chat_manage", "lark_doc_create", "lark_doc_update", "lark_doc_move", "lark_doc_copy", "lark_doc_authorize"];
 
 /** Local conversation work. The writes require run_agent; none are lent to workers. */
 export const WORK_BOARD_TOOLS = ["dispatch_work", "work_status", "work_review", "work_cancel"];

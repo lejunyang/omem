@@ -88,7 +88,7 @@ export function runWrites(app: App, run: Run): RunWrite[] {
       const item = id ? one<{ id: string; title: string; space_id: string }>(app.db, "select id, title, space_id from items where id = ?", id) : undefined;
       add({ tool: name, label: item?.title ?? String(args.title ?? args.id ?? "事项"), action: action ?? (args.id ? "更新" : "新建"), space: item?.space_id, target: item ? { kind: "item", id: item.id } : undefined });
     } else if (name === "save_rule") {
-      const id = /规则 (\S+?)「/.exec(result ?? "")?.[1] ?? (args.id ? String(args.id) : one<{ id: string }>(app.db, "select id from rules where updated_at >= ? order by updated_at desc limit 1", since)?.id);
+      const id = /规则 (\S+?)「/.exec(result ?? "")?.[1] ?? (args.id ? String(args.id) : one<{ id: string }>(app.db, "select id from rules where updated_at >= ? and user_id is null order by updated_at desc limit 1", since)?.id);
       add({ tool: name, label: args.name ? String(args.name) : clip(args.description, 40) || "规则", action: action ?? (args.id ? "更新" : "新建"), target: id ? { kind: "rule", id } : undefined });
     } else {
       const same = out.find((w) => w.tool === name && !w.target);
